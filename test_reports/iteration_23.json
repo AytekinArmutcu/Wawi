@@ -1,0 +1,81 @@
+{
+  "summary": "Tested new transport calculator features: threshold field in Business Rules, transport modal with target country prices, invalid value marking, and auto-trigger on quote creation. All 7 backend tests passed and frontend features verified.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_transport_features.py",
+    "/app/test_reports/pytest/pytest_transport_features.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_transport_features.py"
+  ],
+  "success_rate": {
+    "backend": "100% - 7/7 tests passed",
+    "frontend": "100% - All features verified via UI testing"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Used existing quotes ANG-2026-00004 (draft status)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Transport features fully tested and working. The transport_min_threshold field in Business Rules > Transport tab controls which transport prices are marked as 'ungültig'. Auto-trigger populates transport_calculation_data on newly created quotes.",
+  "features_tested": {
+    "1_business_rules_transport_threshold_field": {
+      "status": "PASS",
+      "description": "Business Rules > Transport tab shows 'Mindestbetrag Transportkosten (€)' field with data-testid='transport-min-threshold-input'. Field has help text explaining invalid values."
+    },
+    "2_threshold_value_persistence": {
+      "status": "PASS",
+      "description": "Threshold value can be saved via 'Regeln speichern' button and persists on page reload. Backend API /api/settings/business-rules correctly stores and returns transport_min_threshold."
+    },
+    "3_transport_modal_opens_and_berechnen_works": {
+      "status": "PASS",
+      "description": "Transport calculator modal opens via truck icon button (data-testid='transport-calc-btn'). 'Berechnen' button triggers Make.com webhook and shows loading state."
+    },
+    "4_target_country_prices_visible": {
+      "status": "PASS",
+      "description": "After calculation, target country prices are shown directly (not collapsed) in 'Preise DE' section with clickable buttons per provider (Raben, PM Logistics, Hellmann, Paul Weidlich)."
+    },
+    "5_invalid_values_marked_ungultig": {
+      "status": "PASS",
+      "description": "Transport prices below the configured threshold are marked with '(ungültig)' label, shown in red/strikethrough styling, and are disabled (not clickable)."
+    },
+    "6_combination_invalid_badge": {
+      "status": "PASS",
+      "description": "When all target country options for a combination are invalid, the combination shows 'Nicht lieferbar' badge in red."
+    },
+    "7_auto_trigger_on_quote_creation": {
+      "status": "PASS",
+      "description": "When a purchase inquiry is converted to sales quote, transport_calculation_data is populated with auto_calculated=True. Verified via API: ANG-2026-00007 shows auto_calculated=True."
+    }
+  },
+  "api_endpoints_tested": [
+    "GET /api/settings/business-rules - Returns parcel_shipping.transport_min_threshold",
+    "PUT /api/settings/business-rules - Updates transport_min_threshold",
+    "POST /api/transport-calculations/webhook - Triggers transport calculation",
+    "POST /api/purchase-inquiries/{id}/convert-to-quote - Auto-triggers transport calculation",
+    "GET /api/sales-quotes/{id} - Returns transport_calculation_data"
+  ],
+  "screenshots": {
+    "transport_tab_full.png": "Business Rules > Transport tab showing Mindestbetrag field set to 75.5",
+    "threshold_persisted.png": "Transport tab after reload showing persisted value",
+    "transport_modal.png": "Transport calculator modal with PLZ, combinations, and Berechnen button",
+    "transport_results_final.png": "Results showing 'Preise DE' with ungültig markers on all providers below threshold"
+  },
+  "key_observations": [
+    "Transport webhook calls external Make.com service - response takes ~25 seconds",
+    "Threshold value in screenshots was 75.5, but API shows different values in different tests (indicates data persists correctly but was overwritten by test cleanup)",
+    "3 out of 7 quotes have transport_calculation_data, with ANG-2026-00007 showing auto_calculated=True confirming the auto-trigger feature"
+  ]
+}

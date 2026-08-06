@@ -1,0 +1,129 @@
+"""
+Business Central ERP - Main Server v2.1
+Refactored structure with separate models and routes
+"""
+from fastapi import FastAPI
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+from dotenv import load_dotenv
+from pathlib import Path
+import os
+import logging
+
+# Configure logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# Load environment - explicitly don't override deployment env vars
+ROOT_DIR = Path(__file__).parent
+load_dotenv(ROOT_DIR / '.env', override=False)
+
+# MongoDB connection setup
+def setup_mongodb():
+    """Setup MongoDB connection with proper database selection"""
+    original_url = os.environ.get('MONGO_URL', '')
+    if not original_url:
+        logger.error("MONGO_URL not set!")
+        raise ValueError("MONGO_URL environment variable is required")
+    
+    db_name = os.environ.get('DB_NAME', 'business_central').strip()
+    modified_url = original_url
+    
+    try:
+        if 'mongodb+srv://' in original_url or 'mongodb://' in original_url:
+            if 'mongodb+srv://' in original_url:
+                prefix = 'mongodb+srv://'
+                rest = original_url[len('mongodb+srv://'):]
+            else:
+                prefix = 'mongodb://'
+                rest = original_url[len('mongodb://'):]
+            
+            if '@' in rest:
+                at_pos = rest.find('@')
+                after_at = rest[at_pos + 1:]
+                
+                if '/' in after_at:
+                    slash_pos = after_at.find('/')
+                    host_part = after_at[:slash_pos]
+                    path_and_query = after_at[slash_pos + 1:]
+                    
+                    if '?' in path_and_query:
+                        old_db, query = path_and_query.split('?', 1)
+                        modified_url = f"{prefix}{rest[:at_pos + 1]}{host_part}/{db_name}?{query}"
+                    else:
+                        modified_url = f"{prefix}{rest[:at_pos + 1]}{host_part}/{db_name}"
+                    
+                    logger.info(f"Replaced database in URL: '{path_and_query.split('?')[0] if '?' in path_and_query else path_and_query}' -> '{db_name}'")
+                else:
+                    if '?' in after_at:
+                        host, query = after_at.split('?', 1)
+                        modified_url = f"{prefix}{rest[:at_pos + 1]}{host}/{db_name}?{query}"
+                    else:
+                        modified_url = f"{prefix}{rest[:at_pos + 1]}{after_at}/{db_name}"
+                    logger.info(f"Added database to URL: '{db_name}'")
+    except Exception as e:
+        logger.warning(f"Could not modify MONGO_URL, using as-is: {e}")
+    
+    logger.info(f"Target database: {db_name}")
+    
+    client = AsyncIOMotorClient(modified_url)
+    db = client[db_name]
+    
+    return client, db, db_name
+
+client, db, db_name = setup_mongodb()
+logger.info(f"MongoDB connection established for database: {db_name}")
+
+# Create FastAPI app
+app = FastAPI(title="Business Central API", version="2.1.0")
+
+# Import routes and set database
+from routes import api_router, set_database
+set_database(db)
+
+# Include API router
+app.include_router(api_router)
+
+# Health check endpoint for Kubernetes
+@app.get("/health")
+async def health_check():
+    return {"status": "healthy", "version": "2.1"}
+
+# CORS middleware - always allow all origins for deployment compatibility
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.on_event("startup")
+async def startup_event():
+    logger.info("=== Business Central API v2.1 STARTED ===")
+    logger.info(f"Database: {db_name}")
+    # Start background worker for scheduled packing-item sends
+    import asyncio
+    asyncio.create_task(_scheduled_packing_sends_worker())
+
+
+async def _scheduled_packing_sends_worker():
+    """Background worker: every 60 s flips packing_items with
+    `scheduled_send_at <= now` and `status='offen'` to `in_verpackung`."""
+    import asyncio
+    from routes.logistics import _process_scheduled_sends_internal
+    await asyncio.sleep(15)  # let startup settle
+    while True:
+        try:
+            result = await _process_scheduled_sends_internal()
+            if result.get("processed"):
+                logger.info(f"[scheduled-send-worker] processed {result['processed']} items")
+        except Exception as e:
+            logger.warning(f"[scheduled-send-worker] error: {e}")
+        await asyncio.sleep(60)
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    logger.info("Shutting down Business Central API...")
+    client.close()

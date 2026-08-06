@@ -1,0 +1,137 @@
+"""
+Variant fingerprinting & duplicate detection.
+
+The hash produced here MUST stay in sync with the frontend implementation in
+``frontend/src/utils/itemFingerprint.js`` so that duplicate detection produces
+the same result on both sides.
+"""
+import hashlib
+from typing import Optional
+
+
+def normalize_numeric(value) -> float:
+    """Normalize numeric values for consistent hashing - None, null, empty string all become 0.0"""
+    if value is None or value == '' or value == 'null':
+        return 0.0
+    try:
+        return round(float(value), 2)
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def normalize_string(value) -> str:
+    """Normalize string values for consistent hashing - None, null, none become empty string"""
+    if value is None or value == 'null' or value == 'none':
+        return ''
+    return str(value).lower().strip()
+
+
+def normalize_numeric_as_str(value) -> str:
+    """Return numeric value as normalized string: no trailing zeros, 4 decimal precision."""
+    try:
+        num = float(value)
+        if num == int(num):
+            return str(int(num))
+        return f"{num:.4f}".rstrip('0').rstrip('.')
+    except (ValueError, TypeError):
+        return ''
+
+
+def normalize_template_value(value) -> str:
+    """Normalize a single dynamic-template field value for hashing.
+
+    Stable representation across string/number/bool/list/date inputs.
+    Supports the structured alternatives format::
+
+        { "primary": X, "alternatives": [...] }
+
+    → only ``primary`` is hashed (alternatives are variants, not identity).
+    Must match the frontend itemFingerprint.js implementation.
+    """
+    if value is None or value == '' or value == 'null':
+        return ''
+    if isinstance(value, bool):
+        return '1' if value else '0'
+    if isinstance(value, (int, float)):
+        return normalize_numeric_as_str(value)
+    if isinstance(value, list):
+        parts = sorted(normalize_template_value(v) for v in value)
+        return '[' + ','.join(parts) + ']'
+    if isinstance(value, dict):
+        # Alternatives-Struktur: nur primary hashen
+        if 'primary' in value and 'alternatives' in value:
+            return normalize_template_value(value.get('primary'))
+        parts = sorted(f"{k}={normalize_template_value(v)}" for k, v in value.items())
+        return '{' + ','.join(parts) + '}'
+    # string / date fallback
+    return str(value).lower().strip()
+
+
+def normalize_template_values(values) -> str:
+    """Normalize a template_values dict to a deterministic string for hashing.
+
+    Only field_keys that have a non-empty normalized value are included, so
+    that an item with e.g. ``{"eilauftrag": false}`` and one with ``{}`` are
+    treated as semantically identical (both "no rush"). This keeps the
+    fingerprint stable across UI default handling.
+    """
+    if not values or not isinstance(values, dict):
+        return ''
+    parts = []
+    for key in sorted(values.keys()):
+        norm_val = normalize_template_value(values[key])
+        if norm_val == '' or norm_val == '0':
+            # Treat empty / falsy defaults as absent – avoids fingerprint
+            # drift when a field is later removed from a template.
+            continue
+        parts.append(f"{normalize_string(key)}={norm_val}")
+    return '|'.join(parts)
+
+
+# Fixed core fields that always feed into the variant fingerprint.
+_HASH_NUMERIC_FIELDS = (
+    'material_thickness', 'width', 'length', 'bottom_width', 'bottom_fold',
+    'header_size', 'side_pocket', 'folds', 'flap',
+)
+_HASH_STRING_FIELDS = ('material', 'material_look', 'print_sides', 'color_count', 'print_motif')
+
+
+def generate_variant_property_hash(variant: dict) -> str:
+    """Generate a unique hash from variant properties for duplicate detection.
+    All values are normalized to ensure consistent comparison regardless of data source."""
+    properties = {f: normalize_string(variant.get(f)) for f in _HASH_STRING_FIELDS}
+    properties.update({f: normalize_numeric(variant.get(f)) for f in _HASH_NUMERIC_FIELDS})
+
+    # Verbundsmaterialien (compound_materials) in den Hash einbeziehen
+    compound_materials = variant.get('compound_materials', [])
+    if compound_materials:
+        cm_parts = [
+            f"{normalize_string(cm.get('material'))}:{normalize_numeric(cm.get('thickness'))}"
+            for cm in sorted(
+                compound_materials,
+                key=lambda c: (normalize_string(c.get('material', '')), normalize_numeric(c.get('thickness'))),
+            )
+        ]
+        properties['compound_materials'] = '|'.join(cm_parts)
+    else:
+        properties['compound_materials'] = ''
+
+    # Dynamische Template-Werte (Form Builder) in den Hash einbeziehen
+    # Achtung: NICHT template_id/template_version hashen – zwei Positionen
+    # mit semantisch gleichen Werten aus unterschiedlichen Template-Versionen
+    # sollen als Duplikat erkannt werden.
+    properties['template_values'] = normalize_template_values(variant.get('template_values'))
+
+    property_string = '|'.join(f"{k}:{v}" for k, v in sorted(properties.items()))
+    return hashlib.sha256(property_string.encode()).hexdigest()[:16]
+
+
+def find_duplicate_variant(variants: list, new_variant: dict) -> Optional[dict]:
+    """Find an existing variant with the same properties.
+    Always recalculates hash for comparison to ensure consistency."""
+    new_hash = generate_variant_property_hash(new_variant)
+    for existing_variant in variants:
+        existing_dict = existing_variant if isinstance(existing_variant, dict) else existing_variant.dict()
+        if generate_variant_property_hash(existing_dict) == new_hash:
+            return existing_dict
+    return None

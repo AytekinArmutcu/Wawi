@@ -1,0 +1,134 @@
+import React from 'react';
+import { Plus, Save, X } from 'lucide-react';
+import { Button } from '../../ui/button';
+import { Input } from '../../ui/input';
+import { InquiryPositionForm } from './InquiryPositionForm';
+
+const SalesInquiryFormView = ({ si }) => (
+  <form onSubmit={si.handleSubmit} className="space-y-6">
+    {si.createForPurchaseMode && (
+      <div className="bg-purple-50 border border-purple-200 rounded-lg p-4">
+        <p className="text-sm text-purple-800">
+          <strong>Neue Einkaufsanfrage:</strong> Füllen Sie das Formular aus.
+          Nach dem Speichern wird automatisch eine Einkaufsanfrage erstellt.
+        </p>
+      </div>
+    )}
+    {si.editingInquiryId && (
+      <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+        <p className="text-sm text-blue-800">
+          <strong>Bearbeitungs-Modus:</strong> Sie bearbeiten eine bestehende Anfrage.
+          Alle Änderungen werden beim Speichern übernommen.
+        </p>
+      </div>
+    )}
+
+    {/* Customer and Folder Selection */}
+    <div className="card">
+      <div className="card-header">
+        <h3 className="card-title">{si.createForPurchaseMode ? 'Neue Einkaufsanfrage' : (si.editingInquiryId ? 'Anfrage bearbeiten' : 'Kunde und Ordner')}</h3>
+      </div>
+      <div className="card-body space-y-4">
+        <div className="relative" onClick={(e) => e.stopPropagation()}>
+          <label className="form-label">Kunde auswählen *</label>
+          <Input type="text" className="form-input w-full"
+            value={si.customerSearchTerm}
+            onChange={(e) => { si.setCustomerSearchTerm(e.target.value); si.setShowCustomerDropdown(true); if (!e.target.value) si.selectCustomer({ id: '' }); }}
+            onFocus={() => si.setShowCustomerDropdown(true)}
+            placeholder="Kunde suchen (Name, Firma, Nummer)..." required data-testid="customer-search-input" />
+          {si.showCustomerDropdown && (
+            <div className="absolute z-50 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-60 overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+              {si.getFilteredCustomers().map(customer => (
+                <div key={customer.id} className="p-3 hover:bg-gray-50 cursor-pointer border-b last:border-b-0"
+                  onClick={() => si.selectCustomer(customer)}>
+                  <div className="flex items-center gap-2">
+                    <p className="font-medium text-sm">{customer.company || `${customer.first_name} ${customer.last_name}`}</p>
+                    {customer.customer_type === 'interessent' && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Interessent</span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500">#{customer.customer_number} {customer.email && `• ${customer.email}`}</p>
+                </div>
+              ))}
+              {si.customerSearchTerm.trim() && !si.customers.some(c =>
+                (c.company || `${c.first_name} ${c.last_name}`).toLowerCase() === si.customerSearchTerm.trim().toLowerCase()
+              ) && (
+                <div className="p-3 hover:bg-amber-50 cursor-pointer border-t bg-amber-50/50" onClick={si.quickCreateCustomer}>
+                  <p className="font-medium text-sm text-amber-800">+ "{si.customerSearchTerm.trim()}" als Interessent anlegen</p>
+                  <p className="text-xs text-amber-600">Wird ohne weitere Daten im Kundenstamm erstellt</p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        <div>
+          <label className="form-label">Ordner (optional)</label>
+          <select className="form-input w-full" value={si.selectedFolderForNewInquiry} onChange={(e) => si.setSelectedFolderForNewInquiry(e.target.value)}>
+            <option value="">Kein Ordner</option>
+            {si.folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+          </select>
+        </div>
+      </div>
+    </div>
+
+    {/* Positions */}
+    {si.positions.map((position, posIndex) => (
+      <InquiryPositionForm key={posIndex}
+        position={position} posIndex={posIndex} canRemove={si.positions.length > 1}
+        articles={si.articles} suppliers={si.suppliers}
+        productSettings={si.productSettings} weightRules={si.weightRules} productTemplates={si.productTemplates}
+        articleSearchTerm={si.articleSearchTerms[posIndex] || ''}
+        onArticleSearchTermChange={(val) => si.setArticleSearchTerms(prev => ({ ...prev, [posIndex]: val }))}
+        showArticleDropdown={si.showArticleDropdown[posIndex] || false}
+        onShowArticleDropdown={(val) => si.setShowArticleDropdown(prev => ({ ...prev, [posIndex]: val }))}
+        variantSearchTerm={si.variantSearchTerms[posIndex] || ''}
+        onVariantSearchTermChange={(val) => si.setVariantSearchTerms(prev => ({ ...prev, [posIndex]: val }))}
+        showVariantDropdown={si.showVariantDropdown[posIndex] || false}
+        onShowVariantDropdown={(val) => si.setShowVariantDropdown(prev => ({ ...prev, [posIndex]: val }))}
+        poSearch={{
+          term: si.poSearchTerm, results: si.poSearchResults, showDropdown: si.showPoSearchDropdown,
+          loading: si.loadingPoSearch, onSearch: si.searchPurchaseOrders,
+          onSelect: si.selectPurchaseOrderForImport, onShowDropdown: si.setShowPoSearchDropdown
+        }}
+        uploadingFile={si.uploadingFile}
+        onUpdate={(field, value) => si.updatePosition(posIndex, field, value)}
+        onPatchPosition={(patch) => si.updatePositionFields(posIndex, patch)}
+        onRemove={() => si.removePosition(posIndex)}
+        onAddRptInfo={() => si.addRptInfo(posIndex)}
+        onUpdateRptInfo={(rptIdx, field, val) => si.updateRptInfo(posIndex, rptIdx, field, val)}
+        onRemoveRptInfo={(rptIdx) => si.removeRptInfo(posIndex, rptIdx)}
+        onFileUpload={(e) => si.handleFileUpload(e, posIndex)}
+        onRemoveAttachment={(attId) => si.removeAttachment(posIndex, attId)}
+        onDuplicateForDimensions={() => si.duplicatePositionForDimensions(posIndex)}
+        groupPositions={si.positions.filter((p, i) => p.group_id && p.group_id === position.group_id && i !== posIndex)}
+      />
+    ))}
+
+    <div className="flex justify-center">
+      <Button type="button" variant="outline" onClick={si.addPosition} data-testid="add-position-btn">
+        <Plus className="h-4 w-4 mr-2" />Weitere Position hinzufügen
+      </Button>
+    </div>
+
+    {/* Notes */}
+    <div className="card">
+      <div className="card-header"><h3 className="card-title">Notizen</h3></div>
+      <div className="card-body">
+        <textarea className="form-input w-full" rows="4" value={si.notes}
+          onChange={(e) => si.setNotes(e.target.value)} placeholder="Optionale Notizen zur Anfrage..." data-testid="inquiry-notes" />
+      </div>
+    </div>
+
+    {/* Action Buttons */}
+    <div className="flex justify-end space-x-3 pb-6">
+      <Button type="button" variant="outline" onClick={si.resetForm} data-testid="cancel-inquiry-btn">
+        <X className="h-4 w-4 mr-2" />Abbrechen
+      </Button>
+      <Button type="submit" data-testid="save-inquiry-btn">
+        <Save className="h-4 w-4 mr-2" />{si.createForPurchaseMode ? 'Einkaufsanfrage erstellen' : 'Anfrage speichern'}
+      </Button>
+    </div>
+  </form>
+);
+
+export default SalesInquiryFormView;

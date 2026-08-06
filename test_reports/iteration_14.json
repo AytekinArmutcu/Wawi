@@ -1,0 +1,85 @@
+{
+  "summary": "Fixed email preview issue - After editing email text, preview now shows formatted HTML with yellow stripe styling. Added new POST /purchase-inquiries/{id}/email-preview endpoint that accepts custom_text and returns properly formatted HTML.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_email_preview_fix.py"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "New POST endpoint for email preview with custom text correctly parses intro/closing and generates formatted HTML",
+    "Frontend now calls backend API when switching from edit mode to preview mode with modified text",
+    "Yellow stripe styling (border-left: 3px solid #f59e0b) is preserved in both preview and sent email",
+    "**bold** markers are correctly converted to <strong> tags in custom intro/closing"
+  ],
+  "updated_files": [
+    "/app/backend/routes/purchase.py - Added POST /purchase-inquiries/{id}/email-preview endpoint",
+    "/app/frontend/src/components/purchase/PurchaseInquiryDetailPage.js - Added fetchFormattedPreview function and toggleEmailEditMode handler"
+  ],
+  "success_rate": {
+    "backend": "100% - 5/5 tests passed",
+    "frontend": "100% - All features tested and working"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Used existing purchase inquiry EA-2026-00008 (ID: 993bc9ac-1e4e-4850-b784-7724535d8f68)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Email preview fix implemented. When user edits email text and clicks 'Vorschau', frontend calls POST /purchase-inquiries/{id}/email-preview with custom_text to get formatted HTML preview with styled positions.",
+  "features_tested": {
+    "preview_shows_edited_text_with_formatting": {
+      "status": "PASS",
+      "description": "After editing email text and clicking 'Vorschau', preview shows formatted HTML with yellow stripe on positions. Custom intro/closing are converted to HTML with **bold** -> <strong> conversion."
+    },
+    "sent_email_matches_preview": {
+      "status": "PASS",
+      "description": "Both preview and send-email endpoints use the same generate_purchase_inquiry_email_html function with custom_intro/custom_closing parameters, ensuring sent email matches preview."
+    },
+    "bold_markers_converted": {
+      "status": "PASS",
+      "description": "**text** markers in custom intro/closing are converted to <strong>text</strong> in both preview and sent email."
+    },
+    "modal_stays_open_after_send": {
+      "status": "PASS",
+      "description": "Modal remains open after sending email, recipients are cleared, ready for next supplier."
+    },
+    "yellow_stripe_preserved": {
+      "status": "PASS",
+      "description": "Position formatting with yellow stripe (border-left: 3px solid #f59e0b) is preserved even when custom intro/closing is provided."
+    }
+  },
+  "test_flow": [
+    "1. Login with admin@test.de / admin123",
+    "2. Navigate to /purchase/inquiries/993bc9ac-1e4e-4850-b784-7724535d8f68",
+    "3. Click 'Per E-Mail senden' button - modal opens with formatted preview (yellow stripe visible)",
+    "4. Click 'Bearbeiten' button - textarea appears for editing",
+    "5. Modify email text (e.g., add **bold** markers, change intro)",
+    "6. Click 'Vorschau' button - frontend calls POST /email-preview with custom_text",
+    "7. Preview shows formatted HTML with yellow stripe on positions and custom intro/closing",
+    "8. Send email - email HTML matches preview"
+  ],
+  "backend_tests": {
+    "test_get_email_preview_default": "PASS - GET endpoint returns preview with yellow stripe",
+    "test_post_email_preview_with_custom_text": "PASS - POST endpoint returns formatted preview with custom intro/closing",
+    "test_post_email_preview_preserves_position_formatting": "PASS - Custom text doesn't break position formatting",
+    "test_post_email_preview_without_custom_text": "PASS - POST without custom_text returns default preview",
+    "test_post_email_preview_with_filter": "PASS - POST with supplier filter works correctly"
+  },
+  "fix_details": {
+    "root_cause": "Frontend used simple renderEmailPreview() function that only converted **bold** to <strong> and newlines to <br>, losing the styled position formatting (yellow stripe)",
+    "solution": "Added new POST /purchase-inquiries/{id}/email-preview endpoint that accepts custom_text and returns properly formatted HTML. Frontend now calls this endpoint when switching from edit mode to preview mode with modified text.",
+    "files_changed": [
+      "/app/backend/routes/purchase.py - Added POST endpoint (lines 496-560)",
+      "/app/frontend/src/components/purchase/PurchaseInquiryDetailPage.js - Added fetchFormattedPreview(), toggleEmailEditMode(), emailPreviewLoading state"
+    ]
+  }
+}

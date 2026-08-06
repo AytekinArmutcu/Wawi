@@ -1,0 +1,44 @@
+{
+  "summary": "Tested conditional-fields feature in product templates. Backend: 10/10 tests PASS (create/update with condition, validation rejects, parent-delete cleanup, renderer visibility, PDF/Email spec filtering). Frontend: DynamicFormRenderer.js has CRITICAL implementation gaps - uses undefined references (useMemo/useEffect not imported, eslint-disable referencing unknown rule, and evaluateCondition function entirely missing). This breaks every page that renders a sales/purchase inquiry with template values. Could not verify E2E conditional-visibility flow or builder UI because the dev-overlay/runtime errors block all navigation after login.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "DynamicFormRenderer", "issue": "ReferenceError: evaluateCondition is not defined. Called in useMemo (Line 97) but the function is NEVER declared anywhere in the file. Breaks any page rendering this component.", "selector": "[data-testid='dynamic-form-renderer']", "priority": "CRITICAL"},
+      {"component": "DynamicFormRenderer", "issue": "Missing imports for useMemo and useEffect from 'react'. Caused ReferenceError until fixed in this iteration.", "selector": "", "priority": "CRITICAL (fixed by testing agent)"},
+      {"component": "DynamicFormRenderer", "issue": "Comments `// eslint-disable-next-line react-hooks/exhaustive-deps` reference an ESLint rule that is not configured in this project, causing webpack 'Compiled with problems' overlay that blocks clicks. Worked around by replacing with generic eslint-disable.", "selector": "", "priority": "HIGH (worked-around)"}
+    ],
+    "integration_issues": [
+      {"flow": "Inquiry/Quote rendering with templated items (DynamicFormRenderer)", "issue": "Entire component throws runtime error because evaluateCondition is undefined. Auto-clear useEffect that depends on visibleFields therefore never runs either.", "affected_selectors": ["[data-testid='dynamic-form-renderer']", "[data-testid^='dyn-field-']"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_conditional_fields.py",
+    "/app/test_reports/pytest/pytest_conditional_fields.xml"
+  ],
+  "action_items": [
+    "CRITICAL: Define `evaluateCondition(field, values)` in /app/frontend/src/components/shared/DynamicFormRenderer.js — must mirror backend is_field_visible: no condition -> visible; empty triggers -> visible; parent value from values[cond.field_key] (unwrap {primary,alternatives}); select/date/text/number -> string equality; multiselect -> any trigger in list; toggle -> bool stringified ('true'/'false') matches. It must be declared BEFORE useMemo on line 97, e.g. as a module-level or inside-component function.",
+    "Re-verify frontend E2E flow after implementing evaluateCondition: (a) create template with Stanzung+Durchmesser(condition luftloch), (b) open it in an inquiry, (c) confirm Durchmesser only appears when Stanzung=luftloch, (d) confirm Durchmesser value is removed from templateValues when Stanzung switches away from luftloch.",
+    "Pre-existing minor: test_product_templates.py::TestFieldLibrary::test_update_and_delete fails because field-library PUT does not support `placeholder`. Not related to this iteration (legacy test)."
+  ],
+  "critical_code_review_comments": [
+    "DynamicFormRenderer.js was shipped without `useMemo`/`useEffect` imports even though both hooks are used — points to missing smoke-test before handoff.",
+    "Use of `// eslint-disable-next-line react-hooks/exhaustive-deps` is not safe in this project because the rule is not configured; CRA surfaces this as compile error that escalates to a dev overlay blocking the entire UI.",
+    "`evaluateCondition` is called inside the filter/useMemo but is never defined – this means the feature has never successfully rendered once in this branch.",
+    "Backend validation and renderer logic are clean and well-covered; suggest also adding E2E pytest that creates a sales inquiry with condition_NOT_met and asserts PDF body excludes the hidden field label (nice-to-have)."
+  ],
+  "updated_files": [
+    "/app/frontend/src/components/shared/DynamicFormRenderer.js (added useEffect+useMemo imports; replaced `// eslint-disable-next-line react-hooks/exhaustive-deps` with generic `// eslint-disable-next-line`)",
+    "/app/backend/tests/test_conditional_fields.py (new file, 10 tests)"
+  ],
+  "success_rate": {"backend": "100% (10/10 new + prior regressions green for iter119/customer_analytics/template_fingerprint)", "frontend": "0% (blocked by undefined evaluateCondition)"},
+  "test_credentials": "admin@test.de / admin123",
+  "seed_data_creation": "Test-templates created with name prefix TEST_COND_* were cleaned up in fixtures; one or two may remain from the frontend attempt - safe to leave or cleanup via API.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend conditional-field logic is fully correct and verified. Focus next iteration exclusively on frontend DynamicFormRenderer once main agent implements `evaluateCondition`. Use /app/backend/tests/test_conditional_fields.py as regression. The builder UI (ProductTemplatesPage) selectors confirmed exist: field-condition-toggle, field-condition-parent-select, field-condition-value-{slug}, field-condition-badge-{field_id}. Could not execute builder E2E because runtime error from DynamicFormRenderer (rendered elsewhere in layout/nav) prevented navigation to /settings/product-templates.",
+  "rca of the issue": "Frontend broken because DynamicFormRenderer.js references three identifiers that do not exist at runtime: useMemo (fixed: import added), useEffect (fixed: import added), and evaluateCondition (NOT fixed — function missing entirely, must be added by main agent). Additionally the `react-hooks/exhaustive-deps` eslint rule is not configured, turning two disable-comments into compile errors (fixed: replaced with generic disable). Reproduction: log in → any page that imports DynamicFormRenderer (sales inquiries, quotes) → uncaught ReferenceError. Mitigation: implement evaluateCondition mirroring backend services/template_renderer.py is_field_visible, place it above useMemo call."
+}

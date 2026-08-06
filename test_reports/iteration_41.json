@@ -1,0 +1,95 @@
+{
+  "summary": "Frontend-only testing of automatic variant generation feature for purchase inquiry positions. Variants are generated from Material × Quantities (base + staffed prices). Testing verified EA-2026-00002 (3 variants with saved EK values) and EA-2026-00004 (no variants as expected). Edit mode allows editing EK, supplier, delivery time per variant. Data persistence verified after save and page reload.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    ".screenshots/variants_table_ea002.png",
+    ".screenshots/variants_ea004_initial.png",
+    ".screenshots/variants_edit_table.png",
+    ".screenshots/variants_edit_filled.png",
+    ".screenshots/variants_saved_view.png",
+    ".screenshots/variants_after_reload.png"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "VariantsTable component properly implements variant generation logic from Material × Quantities",
+    "Variant generation correctly returns empty array when only 1 material AND 1 quantity (line 50: if (materials.length <= 1 && quantities.length <= 1) return [])",
+    "Basis badge correctly shown on variant where is_base is true (line 130)",
+    "Edit mode correctly shows input fields for EK, supplier dropdown, delivery time min/max",
+    "Existing variant data is properly pre-filled via editForm.salesItems[index].variants initialization (PurchaseInquiryDetailPage.js line 117)",
+    "Variants are saved to backend in purchase inquiry items (line 208)",
+    "All interactive elements have proper data-testid attributes: variant-ek-{index}, variant-supplier-{index}, variant-dt-min-{index}, variant-dt-max-{index}",
+    "variants-section has data-testid='variants-section' for automated testing"
+  ],
+  "updated_files": [],
+  "success_rate": {
+    "backend": "N/A (frontend only test)",
+    "frontend": "100%"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Modified EA-2026-00002 variant 2 (50k): EK=38.50€, Supplier=Folienfabrik Rhein GmbH, Delivery=3-5 weeks",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Variant generation feature fully tested and working. EA-2026-00002 has 3 variants (LDPE 50µ × 10k/25k/50k) with saved EK values (45.50€, 42.00€, 38.50€). EA-2026-00004 correctly shows no variants. Edit mode works for all variant fields. The VariantsTable component is located at /app/frontend/src/components/purchase/inquiry/VariantsTable.js",
+  "features_tested": {
+    "ea_2026_00002_variants_display": {
+      "status": "PASS",
+      "evidence": "3 variants shown in table: LDPE 50µ Glänzend × 10k/25k/50k with saved EK values 45.50€, 42.00€, 38.50€"
+    },
+    "ea_2026_00004_no_variants": {
+      "status": "PASS",
+      "evidence": "No Staffelmengen section and no Varianten section found (correct behavior for 1 material + 1 quantity)"
+    },
+    "basis_badge": {
+      "status": "PASS",
+      "evidence": "Blue 'Basis' badge displayed on first variant (LDPE 50µ Glänzend – 10.000 Stk)"
+    },
+    "edit_mode_variant_fields": {
+      "status": "PASS",
+      "evidence": "EK inputs (variant-ek-0/1/2), supplier dropdowns (variant-supplier-0/1/2), delivery time inputs (variant-dt-min/max-0/1/2) all editable"
+    },
+    "edit_mode_prefilled_data": {
+      "status": "PASS",
+      "evidence": "EK input 0 value: 45.5, EK input 1 value: 42, EK input 2 value: (empty initially)"
+    },
+    "data_persistence": {
+      "status": "PASS",
+      "evidence": "After save and reload - Variant 2 EK: 38.50 €, Supplier: Folienfabrik Rhein GmbH, Delivery Time: 3–5"
+    },
+    "email_modal_working": {
+      "status": "PASS",
+      "evidence": "Email modal 'Anfrage per E-Mail versenden' opens with all fields visible"
+    },
+    "specs_display": {
+      "status": "PASS",
+      "evidence": "Material: LDPE 50 µ Glänzend, Druck: Einseitig / 4-farbig / Vollflächiges Design displayed correctly"
+    },
+    "notes_section": {
+      "status": "PASS",
+      "evidence": "Notes section found and displays 'Keine Notizen'"
+    }
+  },
+  "variant_generation_logic_verified": {
+    "condition": "materials.length <= 1 && quantities.length <= 1 → no variants",
+    "ea_002_data": {
+      "materials": 1,
+      "quantities_from_staffed_prices": 3,
+      "total_variants": 3
+    },
+    "ea_004_data": {
+      "materials": 1,
+      "quantities": 1,
+      "total_variants": 0
+    }
+  }
+}

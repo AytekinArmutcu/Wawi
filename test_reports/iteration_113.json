@@ -1,0 +1,92 @@
+{
+  "summary": "Tested Credit Note Items Editor feature (Rechnungskorrektur/Gutschrift with editable items table). All 8 backend tests passed. Full E2E frontend test verified: CreditNoteModal shows editable items table with quantity, price_per_1000, total_price columns; changing quantity recalculates totals automatically; items can be removed; Netto/MwSt/Gutschriftbetrag totals update live; submit button shows total amount and is disabled when items empty.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_credit_note_items.py",
+    "/app/test_reports/pytest/pytest_credit_note_items.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_credit_note_items.py"
+  ],
+  "success_rate": {
+    "backend": "100% (8/8 passed)",
+    "frontend": "100% (all E2E flows verified)"
+  },
+  "test_credentials": "admin@test.de / admin123",
+  "seed_data_creation": "Created multiple test credit notes with TEST_ prefix in reason_description for testing various scenarios",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Credit note items editor feature fully tested. Test data created: multiple credit notes (GS-2026-00013 etc.) with reduced quantities. CreditNoteModal has data-testid attributes: credit-note-items-table, credit-item-qty-{idx}, credit-item-price-{idx}, credit-item-remove-{idx}, credit-note-totals, create-credit-note-btn.",
+  "features_tested": {
+    "credit_note_modal_shows_editable_items_table": {
+      "status": "PASS",
+      "details": "CreditNoteModal displays items table with data-testid='credit-note-items-table' containing editable quantity and price fields"
+    },
+    "quantity_field_editable": {
+      "status": "PASS",
+      "details": "Quantity input fields (data-testid='credit-item-qty-{idx}') are editable and accept numeric values"
+    },
+    "price_per_1000_field_editable": {
+      "status": "PASS",
+      "details": "Price/1000 input fields (data-testid='credit-item-price-{idx}') are editable"
+    },
+    "total_price_auto_calculated": {
+      "status": "PASS",
+      "details": "Total price auto-calculates using formula: qty/1000 * price_per_1000. Verified: 10000/1000 * 59.53 = 595.30"
+    },
+    "quantity_max_validation": {
+      "status": "PASS",
+      "details": "Quantity input has max attribute set to original invoice quantity. UI shows 'von {original}' hint when reduced"
+    },
+    "items_can_be_removed": {
+      "status": "PASS",
+      "details": "Trash icon buttons (data-testid='credit-item-remove-{idx}') allow removing items. Verified: 2 items reduced to 1 after removal"
+    },
+    "totals_section_updates_live": {
+      "status": "PASS",
+      "details": "Totals section (data-testid='credit-note-totals') shows Netto, MwSt, Gutschriftbetrag and updates live when quantities change"
+    },
+    "submit_button_shows_total": {
+      "status": "PASS",
+      "details": "Submit button (data-testid='create-credit-note-btn') displays 'Rechnungskorrektur erstellen ({total} EUR)' with current total"
+    },
+    "submit_button_disabled_when_empty": {
+      "status": "PASS",
+      "details": "Submit button is disabled when items array is empty or grossTotal <= 0 (verified in code review)"
+    },
+    "backend_accepts_reduced_quantities": {
+      "status": "PASS",
+      "details": "POST /api/credit-notes accepts items with reduced quantities. Tested: 50% reduction, single item, modified price"
+    },
+    "full_e2e_flow": {
+      "status": "PASS",
+      "details": "Full E2E: Opened modal for AR-2026-00008 → reduced qty from 20000 to 10000 → totals updated from 2353.94 to 1645.53 → submitted → credit note GS-2026-00013 created with -1645.53 EUR"
+    }
+  },
+  "code_review": {
+    "CreditNoteModal.js": {
+      "updateItem_function": "Lines 15-27: Correctly recalculates total_price when quantity or price_per_1000 changes using formula (qty/1000)*p1000",
+      "removeItem_function": "Lines 29-31: Correctly filters out item by index",
+      "totals_calculation": "Lines 33-39: netTotal, taxTotal, grossTotal correctly calculated from items array",
+      "max_quantity_validation": "Lines 103-108: Input has max={maxQty} and onChange handler clamps value to maxQty",
+      "submit_disabled_logic": "Line 180: disabled={items.length === 0 || grossTotal <= 0} correctly prevents empty submissions"
+    },
+    "OutgoingInvoicesTab.js": {
+      "handleShowCreditNoteModal": "Lines 239-251: Correctly pre-fills creditNoteData.items from invoice.items with all required fields",
+      "handleCreditNoteSubmit": "Lines 253-259: Correctly posts creditNoteData to /api/credit-notes"
+    },
+    "backend_invoices.py": {
+      "create_credit_note": "Lines 170-209: Correctly accepts CreditNoteCreate with items array, calculates total_price if not provided"
+    }
+  }
+}

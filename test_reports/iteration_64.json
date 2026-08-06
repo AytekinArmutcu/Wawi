@@ -1,0 +1,71 @@
+{
+  "summary": "Tested Order Confirmation (Auftragsbestätigung) detail page features. All backend tests passed (9/9). Frontend UI tests verified all key features: QuoteItemCard with product specs, Notizen with template dropdown, Interne Notizen with amber styling, Senden dropdown with email option, Transportrechner button, PDF download button.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_order_confirmation_features.py",
+    "/app/test_reports/pytest/pytest_order_confirmation.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_order_confirmation_features.py"
+  ],
+  "success_rate": {
+    "backend": "100% (9/9 tests passed)",
+    "frontend": "100% (all UI elements verified)"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "features_tested": {
+    "backend_apis": {
+      "GET /api/order-confirmations": "PASS - Returns list of confirmations",
+      "GET /api/order-confirmations/{id}": "PASS - Returns confirmation with items, notes, internal_notes, project_number",
+      "PUT /api/order-confirmations/{id}": "PASS - Updates and returns confirmation with notes/internal_notes",
+      "GET /api/order-confirmations/{id}/pdf": "PASS - PDF endpoint exists and generates PDF",
+      "POST /api/order-confirmations/{id}/send-email": "PASS - Email endpoint exists"
+    },
+    "frontend_ui": {
+      "detail_page_loads": "PASS - AB detail page loads with QuoteItemCard showing product specs",
+      "notizen_section": "PASS - Notizen section visible with content",
+      "interne_notizen_section": "PASS - Interne Notizen section visible with 'Nur intern — nicht im PDF' label",
+      "amber_border_styling": "PASS - Interne Notizen has amber border (border-l-amber-400)",
+      "senden_dropdown": "PASS - Senden dropdown button visible with 'Per E-Mail senden' option",
+      "transportrechner_button": "PASS - Transportrechner button visible in both view and edit mode",
+      "pdf_download_button": "PASS - PDF download button visible",
+      "edit_mode": "PASS - Edit mode works with notes/internal_notes textareas",
+      "template_dropdown": "PASS - 'Vorlage einfügen' button visible in edit mode with templates",
+      "manage_templates_button": "PASS - Settings icon (manage templates) visible next to template dropdown"
+    },
+    "notes_carryover": {
+      "confirmation_has_notes": "PASS - Confirmations have notes field from purchase order",
+      "confirmation_has_internal_notes": "PASS - Confirmations have internal_notes field from purchase order",
+      "confirmation_has_project_number": "PASS - Confirmations have project_number field"
+    }
+  },
+  "data_verified": {
+    "test_confirmation": {
+      "confirmation_number": "AB-2026-00003",
+      "customer_name": "Oezdemir Plastik A.S.",
+      "linked_quote": "ANG-2026-00002",
+      "linked_order": "BEST-2026-00002-2",
+      "status": "Versendet",
+      "total_amount": "656.24 €",
+      "items_count": 1,
+      "item_article": "Headerbeutel",
+      "product_specs_visible": true
+    }
+  },
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Order Confirmation detail page fully implemented with same features as Sales Quote detail page. Backend: routes/sales.py has /order-confirmations/{id}/send-email endpoint (line 1561) and /order-confirmations/{id}/pdf endpoint (line 1528). Frontend: OrderConfirmationDetailPage.js uses QuoteItemCard component with saveEndpoint prop for generic save functionality. EmailModal uses documentType='confirmation' prop. TransportCalculatorModal uses saveEndpoint prop. Notes carry-over from purchase order to AB is implemented in routes/purchase.py line 347-348 when status changes to 'ordered'."
+}

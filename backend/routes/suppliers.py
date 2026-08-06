@@ -1,0 +1,140 @@
+"""
+Supplier Routes für das ERP-System
+"""
+from fastapi import APIRouter, HTTPException, Depends
+from typing import List
+from datetime import datetime, timezone
+
+from models import User, UserRole, Supplier, SupplierCreate
+from .helpers import get_db, get_current_user, generate_supplier_number
+
+router = APIRouter()
+
+
+# ============================================================================
+# HELPER FUNCTIONS
+# ============================================================================
+
+def prepare_supplier_for_mongo(supplier_data: dict) -> dict:
+    """Prepare supplier data for MongoDB storage"""
+    import uuid
+    
+    if supplier_data.get('supplier_address') and isinstance(supplier_data['supplier_address'], dict):
+        if not supplier_data['supplier_address'].get('id'):
+            supplier_data['supplier_address']['id'] = str(uuid.uuid4())
+    
+    if supplier_data.get('contacts'):
+        for contact in supplier_data['contacts']:
+            if isinstance(contact, dict) and not contact.get('id'):
+                contact['id'] = str(uuid.uuid4())
+    
+    return supplier_data
+
+
+def parse_supplier_from_mongo(supplier_data: dict) -> dict:
+    """Parse supplier data from MongoDB"""
+    if '_id' in supplier_data:
+        del supplier_data['_id']
+    return supplier_data
+
+
+# ============================================================================
+# SUPPLIER CRUD ROUTES
+# ============================================================================
+
+@router.post("/suppliers", response_model=Supplier)
+async def create_supplier(supplier_data: SupplierCreate, current_user: User = Depends(get_current_user)):
+    """Create a new supplier"""
+    db = get_db()
+    
+    # Generate supplier number if not provided
+    if not supplier_data.supplier_number:
+        supplier_data.supplier_number = await generate_supplier_number()
+    
+    # Convert to dict and prepare for MongoDB
+    supplier_dict = supplier_data.dict()
+    supplier_dict = prepare_supplier_for_mongo(supplier_dict)
+    
+    # Create supplier object with generated ID and timestamps
+    supplier = Supplier(**supplier_dict)
+    await db.suppliers.insert_one(supplier.dict())
+    return supplier
+
+
+@router.get("/suppliers", response_model=List[Supplier])
+async def get_suppliers(current_user: User = Depends(get_current_user)):
+    """Get all suppliers"""
+    db = get_db()
+    
+    suppliers = await db.suppliers.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    result = []
+    for supplier in suppliers:
+        try:
+            supplier = parse_supplier_from_mongo(supplier)
+            result.append(Supplier(**supplier))
+        except Exception as e:
+            print(f"Error parsing supplier {supplier.get('id', 'unknown')}: {e}")
+            continue
+    return result
+
+
+@router.get("/suppliers/{supplier_id}", response_model=Supplier)
+async def get_supplier(supplier_id: str, current_user: User = Depends(get_current_user)):
+    """Get a specific supplier"""
+    db = get_db()
+    
+    supplier = await db.suppliers.find_one({"id": supplier_id})
+    if not supplier:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    
+    supplier = parse_supplier_from_mongo(supplier)
+    return Supplier(**supplier)
+
+
+@router.put("/suppliers/{supplier_id}", response_model=Supplier)
+async def update_supplier(supplier_id: str, supplier_data: SupplierCreate, current_user: User = Depends(get_current_user)):
+    """Update a supplier"""
+    db = get_db()
+    
+    existing_supplier = await db.suppliers.find_one({"id": supplier_id})
+    if not existing_supplier:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    
+    update_data = supplier_data.dict()
+    update_data = prepare_supplier_for_mongo(update_data)
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    
+    if not update_data.get("supplier_number"):
+        update_data["supplier_number"] = existing_supplier.get("supplier_number")
+    
+    await db.suppliers.update_one({"id": supplier_id}, {"$set": update_data})
+    
+    supplier = await db.suppliers.find_one({"id": supplier_id})
+    supplier = parse_supplier_from_mongo(supplier)
+    return Supplier(**supplier)
+
+
+@router.delete("/suppliers/{supplier_id}")
+async def delete_supplier(supplier_id: str, current_user: User = Depends(get_current_user)):
+    """Delete a supplier (admin only)"""
+    db = get_db()
+    
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    result = await db.suppliers.delete_one({"id": supplier_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    return {"message": "Supplier deleted successfully"}
+
+
+@router.post("/suppliers/bulk-delete")
+async def bulk_delete_suppliers(supplier_ids: List[str], current_user: User = Depends(get_current_user)):
+    """Bulk delete suppliers (admin only)"""
+    db = get_db()
+    
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    result = await db.suppliers.delete_many({"id": {"$in": supplier_ids}})
+    return {"message": f"{result.deleted_count} suppliers deleted successfully", "deleted_count": result.deleted_count}

@@ -1,0 +1,83 @@
+{
+  "summary": "Tested Freight to Warehouse flow (Fracht → Warenausgang). All 18 backend tests passed (1 skipped). Frontend UI verified: FreightTab shows 'Im Warenausgang' badge for sent freight, WarenAusgangTab displays items with status flow buttons, delivery note links, and history modal.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_freight_to_warehouse.py",
+    "/app/test_reports/pytest/pytest_freight_to_warehouse.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_freight_to_warehouse.py"
+  ],
+  "success_rate": {
+    "backend": "100% (18/18 tests passed, 1 skipped)",
+    "frontend": "100% (all UI elements verified)"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "features_tested": {
+    "backend_apis": {
+      "POST /api/registered-freight/{id}/send-to-warehouse": "PASS - Sets sent_to_warehouse=true, outgoing_status='packed'",
+      "POST /api/registered-freight/{id}/send-to-warehouse (already sent)": "PASS - Returns 400 if already sent",
+      "POST /api/registered-freight/{id}/send-to-warehouse (invalid id)": "PASS - Returns 404 for invalid freight ID",
+      "GET /api/warehouse/outgoing/items": "PASS - Returns list of freight items with sent_to_warehouse=true",
+      "GET /api/warehouse/outgoing/items (structure)": "PASS - Includes id, outgoing_status, outgoing_status_history, documents, delivery_note_number",
+      "GET /api/warehouse/outgoing/items (default)": "PASS - Hides picked_up items by default",
+      "GET /api/warehouse/outgoing/items?show_picked_up=true": "PASS - Shows all items including picked_up",
+      "PUT /api/warehouse/outgoing/update-status (invalid status)": "PASS - Returns 400 for invalid status",
+      "PUT /api/warehouse/outgoing/update-status (invalid freight_id)": "PASS - Returns 404 for invalid freight_id",
+      "PUT /api/warehouse/outgoing/update-status (packed → labeled)": "PASS - Advances status correctly",
+      "PUT /api/warehouse/outgoing/update-status (labeled → ready)": "PASS - Advances status correctly",
+      "PUT /api/warehouse/outgoing/update-status (ready → picked_up)": "PASS - Advances status correctly",
+      "PUT /api/warehouse/outgoing/update-status (history)": "PASS - Records status history with from_status, to_status, changed_at, changed_by",
+      "GET /api/delivery-notes/{id}/pdf": "PASS - Returns PDF content",
+      "GET /api/registered-freight/{id}/documents/{doc_id}/download": "PASS - Endpoint exists"
+    },
+    "frontend_ui": {
+      "freight_tab": {
+        "im_warenausgang_badge": "PASS - Shows 'Im Warenausgang' badge for sent freight",
+        "an_warenausgang_button": "PASS - Shows 'An Warenausgang' button for unsent freight",
+        "lieferschein_pdf_button": "PASS - Shows 'Lieferschein PDF' button",
+        "transportrechner_button": "PASS - Shows 'Transportrechner' button",
+        "document_upload": "PASS - Shows Palettenschein and Paket-Etikett upload buttons"
+      },
+      "warenausgang_tab": {
+        "items_display": "PASS - Shows freight items sent from Logistik",
+        "status_filters": "PASS - Shows Verpackt, Beklebt, Bereit filter buttons with counts",
+        "delivery_note_link": "PASS - Shows clickable LS-number (e.g., LS-2026-00001)",
+        "status_badge": "PASS - Shows current status (Verpackt, Palettenschein beklebt, etc.)",
+        "action_button": "PASS - Shows next status action button (e.g., 'Palettenschein beklebt', 'Bereit zur Abholung')",
+        "undo_button": "PASS - Shows undo button to go back to previous status",
+        "history_button": "PASS - Shows history button to view status changes",
+        "history_modal": "PASS - Opens modal showing status change history with timestamps and user",
+        "search_input": "PASS - Shows search input for filtering",
+        "toggle_picked_up": "PASS - Shows toggle to show/hide picked up items"
+      }
+    }
+  },
+  "flow_verified": {
+    "status_flow": "packed → labeled → ready → picked_up",
+    "send_to_warehouse": "PASS - POST /api/registered-freight/{id}/send-to-warehouse sets sent_to_warehouse=true",
+    "status_update": "PASS - PUT /api/warehouse/outgoing/update-status advances status and records history",
+    "history_tracking": "PASS - Status changes recorded with from_status, to_status, changed_at, changed_by"
+  },
+  "seed_data_used": {
+    "freight_items": "2 registered freight items in database",
+    "sent_to_warehouse": "Both items already sent to warehouse during testing",
+    "delivery_note": "LS-2026-00001"
+  },
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "The Freight to Warehouse flow is: Logistik/Angemeldete Fracht → click 'An Warenausgang' → freight appears in Lager/Warenausgang with status 'Verpackt'. Status flow: packed → labeled → ready → picked_up. The WarenAusgangTab now reads from registered_freight collection (not purchase_orders). Status history is tracked in outgoing_status_history array. Delivery note PDF can be downloaded via LS-number link."
+}

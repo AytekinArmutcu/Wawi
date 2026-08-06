@@ -1,0 +1,96 @@
+import React from 'react';
+import { ArrowLeft, Edit, Save, X, Mail, FileText, Trash2, GitBranch } from 'lucide-react';
+import { Button } from '../../ui/button';
+
+const PurchaseOrderHeader = ({
+  order,
+  editing,
+  generatingPDF,
+  onNavigateBack,
+  onEdit,
+  onCancelEdit,
+  onSave,
+  onOpenEmailModal,
+  onDownloadPDF,
+  onDelete,
+  onShowProjectModal,
+}) => {
+  return (
+    <div className="flex items-center justify-between">
+      <div className="flex items-center gap-4">
+        <Button variant="ghost" onClick={onNavigateBack}>
+          <ArrowLeft className="h-4 w-4 mr-2" />
+          Zurück
+        </Button>
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">
+            Bestellung {order.order_number}
+          </h1>
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="text-gray-600">Von Angebot: {order.quote_number}</p>
+            {order.project_number && (
+              <button onClick={onShowProjectModal} className="inline-flex items-center gap-1 text-xs font-medium text-[#86154B] bg-[#86154B]/10 px-2 py-0.5 rounded-full hover:bg-[#86154B]/20 transition-colors" data-testid="project-number-badge">
+                <GitBranch className="h-3 w-3" />{order.project_number}
+              </button>
+            )}
+            {order.merged_into && (
+              <span className="text-xs px-2 py-0.5 bg-orange-100 text-orange-700 rounded-full font-medium" data-testid="merged-into-badge">
+                Zusammengeführt in {order.merged_into}
+              </span>
+            )}
+            {order.merged_from?.length > 0 && (
+              <span className="text-xs px-2 py-0.5 bg-green-100 text-green-700 rounded-full font-medium" data-testid="merged-from-badge">
+                Sammelbestellung aus {order.merged_from.join(', ')}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex gap-2">
+        {!editing ? (
+          <>
+            <Button variant="outline" onClick={onEdit}>
+              <Edit className="h-4 w-4 mr-2" />
+              Bearbeiten
+            </Button>
+            <Button variant="outline" onClick={onOpenEmailModal} data-testid="send-email-btn">
+              <Mail className="h-4 w-4 mr-2" />
+              Per E-Mail senden
+            </Button>
+            <Button onClick={onDownloadPDF} disabled={generatingPDF}>
+              {generatingPDF ? (
+                <>
+                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
+                  Generiere...
+                </>
+              ) : (
+                <>
+                  <FileText className="h-4 w-4 mr-2" />
+                  Bestellung PDF
+                </>
+              )}
+            </Button>
+            <Button variant="outline" onClick={onDelete} data-testid="delete-order-btn" className="text-red-600 border-red-200 hover:bg-red-50">
+              <Trash2 className="h-4 w-4 mr-2" />
+              Löschen
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={onCancelEdit}>
+              <X className="h-4 w-4 mr-2" />
+              Abbrechen
+            </Button>
+            <Button onClick={onSave}>
+              <Save className="h-4 w-4 mr-2" />
+              Speichern
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default PurchaseOrderHeader;

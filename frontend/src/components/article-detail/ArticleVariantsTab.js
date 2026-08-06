@@ -1,0 +1,81 @@
+import React from 'react';
+import { Button } from '../ui/button';
+import { Plus, Trash2, Package } from 'lucide-react';
+
+const ArticleVariantsTab = ({ article, onAddVariant, onDeleteVariant }) => (
+  <div className="space-y-6">
+    <div className="flex justify-between items-center">
+      <h3 className="text-lg font-semibold">Artikel</h3>
+      <Button onClick={onAddVariant} data-testid="add-variant-btn">
+        <Plus className="h-4 w-4 mr-2" />Neuen Artikel erstellen
+      </Button>
+    </div>
+
+    {article.variants && article.variants.length > 0 ? (
+      <div className="grid grid-cols-1 gap-4">
+        {article.variants.map((variant, index) => (
+          <div key={variant.id || index} className="card">
+            <div className="card-body">
+              <div className="flex justify-between items-start mb-4">
+                <h4 className="font-semibold text-gray-900 text-lg">{variant.article_number_7 || variant.name}</h4>
+                <Button size="sm" variant="ghost" onClick={() => onDeleteVariant(index)}>
+                  <Trash2 className="h-4 w-4 text-red-500" />
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* Grunddaten & Maße */}
+                <div className="space-y-2">
+                  <h5 className="font-medium text-sm text-gray-700">Grunddaten & Maße</h5>
+                  {variant.unit_price && <p className="text-sm"><strong>Preis:</strong> {variant.unit_price.toFixed(2)} €</p>}
+                  {variant.width && <p className="text-sm"><strong>Breite:</strong> {variant.width} mm</p>}
+                  {variant.length && <p className="text-sm"><strong>Länge:</strong> {variant.length} mm</p>}
+                  {variant.bottom_width && <p className="text-sm"><strong>Breite unten:</strong> {variant.bottom_width} mm</p>}
+                  {variant.bottom_fold && <p className="text-sm"><strong>Bodenfalte:</strong> {variant.bottom_fold} mm</p>}
+                  {variant.header_size && <p className="text-sm"><strong>Header:</strong> {variant.header_size} mm</p>}
+                  {variant.side_pocket && <p className="text-sm"><strong>Seitentasche:</strong> {variant.side_pocket} mm</p>}
+                  {variant.folds && <p className="text-sm"><strong>Falten:</strong> {variant.folds} mm</p>}
+                  {variant.flap && <p className="text-sm"><strong>Klappe:</strong> {variant.flap} mm</p>}
+                  {variant.weight_per_1000 && <p className="text-sm"><strong>Gewicht/1000:</strong> {variant.weight_per_1000} kg</p>}
+                </div>
+
+                {/* Material & Druck */}
+                <div className="space-y-2">
+                  {article.has_material && variant.material && (
+                    <>
+                      <h5 className="font-medium text-sm text-gray-700">Material</h5>
+                      <p className="text-sm"><strong>Typ:</strong> {variant.material?.toUpperCase()}</p>
+                      {variant.material_thickness && <p className="text-sm"><strong>Stärke:</strong> {variant.material_thickness} µ</p>}
+                    </>
+                  )}
+                  {article.has_printing && (
+                    <>
+                      <h5 className="font-medium text-sm text-gray-700">Druck</h5>
+                      {variant.print_sides && variant.print_sides !== 'none' && (
+                        <p className="text-sm"><strong>Seiten:</strong> {variant.print_sides === 'one_sided' ? 'Einseitig' : 'Beidseitig'}</p>
+                      )}
+                      {variant.color_count && variant.color_count !== '0' && (
+                        <p className="text-sm"><strong>Farben:</strong> {variant.color_count}</p>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    ) : (
+      <div className="card">
+        <div className="card-body text-center py-12">
+          <Package className="h-16 w-16 mx-auto mb-4 text-gray-300" />
+          <h3 className="text-lg font-medium text-gray-900 mb-2">Keine Artikel</h3>
+          <p className="text-gray-500 mb-4">Erstellen Sie Artikel mit spezifischen Eigenschaften</p>
+          <Button onClick={onAddVariant}><Plus className="h-4 w-4 mr-2" />Ersten Artikel erstellen</Button>
+        </div>
+      </div>
+    )}
+  </div>
+);
+
+export default ArticleVariantsTab;

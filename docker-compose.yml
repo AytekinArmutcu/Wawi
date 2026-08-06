@@ -1,0 +1,105 @@
+version: '3.8'
+
+services:
+  # MongoDB Database
+  mongodb:
+    image: mongo:7.0
+    container_name: business_central_mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: business_central_2024
+      MONGO_INITDB_DATABASE: business_central
+    volumes:
+      - mongodb_data:/data/db
+      - ./mongodb/init:/docker-entrypoint-initdb.d
+    networks:
+      - business_central_network
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # FastAPI Backend
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: business_central_backend
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    environment:
+      - MONGO_URL=mongodb://admin:business_central_2024@mongodb:27017/business_central?authSource=admin
+      - DB_NAME=business_central
+      - CORS_ORIGINS=http://localhost:3000,http://localhost:80
+      - JWT_SECRET=your-production-jwt-secret-change-this
+      - PYTHONPATH=/app
+    volumes:
+      - ./backend:/app
+      - pdf_temp:/tmp/einvoices
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - business_central_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # React Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - REACT_APP_BACKEND_URL=http://localhost:8001
+    container_name: business_central_frontend
+    restart: unless-stopped
+    ports:
+      # nginx im Container lauscht laut frontend/nginx.conf auf 3000, nicht auf 80
+      - "3000:3000"
+    depends_on:
+      - backend
+    networks:
+      - business_central_network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # Nginx Reverse Proxy (Optional für Produktion)
+  nginx:
+    image: nginx:alpine
+    container_name: business_central_nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./nginx/ssl:/etc/nginx/ssl
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - business_central_network
+
+volumes:
+  mongodb_data:
+    driver: local
+  pdf_temp:
+    driver: local
+
+networks:
+  business_central_network:
+    driver: bridge

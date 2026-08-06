@@ -1,0 +1,129 @@
+"""
+Customer Models für das ERP-System
+"""
+from pydantic import BaseModel, Field, EmailStr
+from typing import List, Optional
+from datetime import datetime, timezone
+import uuid
+
+from .enums import PaymentTerms, PaymentMethod, BusinessLanguage, PalletType
+from .common import Address, AddressCreate, ContactPerson, ContactPersonCreate
+
+
+class Customer(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    customer_number: str
+    customer_type: str = "kunde"  # "interessent" or "kunde"
+    
+    # Grunddaten
+    company: Optional[str] = None
+    first_name: str
+    last_name: str
+    
+    # Adressen
+    billing_address: Optional[Address] = None
+    delivery_addresses: List[Address] = []
+    
+    # E-Mail-Adressen
+    email_order_confirmation: Optional[EmailStr] = None
+    email_invoices: Optional[EmailStr] = None
+    
+    # Ansprechpartner
+    contacts: List[ContactPerson] = []
+    
+    # Erweiterte Infos
+    payment_terms: PaymentTerms = PaymentTerms.NET_30
+    payment_method: PaymentMethod = PaymentMethod.BANK_TRANSFER
+    vat_id: Optional[str] = None
+    language: BusinessLanguage = BusinessLanguage.GERMAN
+    
+    # Vertreter
+    sales_representative: Optional[str] = None
+    
+    # Lieferpräferenzen
+    delivery_times: Optional[str] = None
+    has_loading_dock: bool = False
+    max_pallet_height: Optional[float] = None
+    pallet_type: PalletType = PalletType.EURO_PALLET
+    neutral_labels: bool = False
+    frei_haus: bool = False
+    
+    # MwSt.
+    is_vat_free: bool = False
+    
+    # Lager-Kunde (genau einer systemweit)
+    is_internal_warehouse: bool = False
+    
+    # Notizen
+    notes: Optional[str] = None
+    
+    # System-Felder
+    is_active: bool = True
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class CustomerCreate(BaseModel):
+    customer_number: Optional[str] = None
+    customer_type: str = "kunde"  # "interessent" or "kunde"
+    
+    # Grunddaten
+    company: Optional[str] = None
+    first_name: str
+    last_name: str
+    
+    # Adressen
+    billing_address: Optional[AddressCreate] = None
+    delivery_addresses: List[AddressCreate] = []
+    
+    # E-Mail-Adressen
+    email_order_confirmation: Optional[EmailStr] = None
+    email_invoices: Optional[EmailStr] = None
+    
+    # Ansprechpartner
+    contacts: List[ContactPersonCreate] = []
+    
+    # Erweiterte Infos
+    payment_terms: PaymentTerms = PaymentTerms.NET_30
+    payment_method: PaymentMethod = PaymentMethod.BANK_TRANSFER
+    vat_id: Optional[str] = None
+    language: BusinessLanguage = BusinessLanguage.GERMAN
+    
+    # Vertreter
+    sales_representative: Optional[str] = None
+    
+    # Lieferpräferenzen
+    delivery_times: Optional[str] = None
+    has_loading_dock: bool = False
+    max_pallet_height: Optional[float] = None
+    pallet_type: PalletType = PalletType.EURO_PALLET
+    neutral_labels: bool = False
+    frei_haus: bool = False
+    
+    # MwSt.
+    is_vat_free: bool = False
+    
+    # Lager-Kunde (genau einer systemweit)
+    is_internal_warehouse: bool = False
+    
+    # Notizen
+    notes: Optional[str] = None
+    
+    is_active: bool = True
+
+
+class CustomerHistory(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    customer_id: str
+    interaction_type: str  # "email", "phone", "meeting", "order", "complaint", "note"
+    subject: str
+    description: str
+    user_id: str
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class CustomerHistoryCreate(BaseModel):
+    customer_id: str
+    interaction_type: str
+    subject: str
+    description: str

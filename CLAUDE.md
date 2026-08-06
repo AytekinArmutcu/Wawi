@@ -1,0 +1,335 @@
+# CLAUDE.md — Business Central ERP (Lager-/Warenwirtschaftssystem)
+
+Arbeitsanweisungen und Systemüberblick für Claude Code. Sprache im Projekt: **Deutsch**
+(UI-Texte, Feldlabels, Commits, Doku). Code-Bezeichner sind Englisch.
+
+---
+
+## 1. Was ist das?
+
+Ein vollständiges Warenwirtschafts-/ERP-System für einen deutschen Verpackungs-/Folienhändler
+(Beutel, Folien, Kartonagen). Es bildet die komplette Kette ab:
+
+```
+Verkaufsanfrage → Angebot → Auftragsbestätigung
+       ↓                ↓
+Einkaufsanfrage → Bestellung → Produktionsplan (Lieferungen je KW)
+                                     ↓
+                            Wareneingang → Verpackung → Warenausgang
+                                     ↓
+                    Packliste → Fracht → Lieferschein → Rechnung
+                                     ↓
+                    Buchhaltung (Zahlung, Gutschrift, Mahnwesen, Provision)
+```
+
+Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
+
+---
+
+## 2. Tech-Stack
+
+| Schicht      | Technologie |
+|--------------|-------------|
+| Frontend     | React 19, React Router 7, CRA + **CRACO**, Tailwind CSS 3, **shadcn/ui** (Radix), lucide-react, axios, sonner (Toasts), DOMPurify |
+| Backend      | **FastAPI** 0.110 (Python 3.11), Pydantic v2, uvicorn |
+| Datenbank    | **MongoDB 7** via `motor` (async) — kein ODM, rohe Collections |
+| Auth         | JWT (PyJWT) + bcrypt/passlib |
+| PDF          | **WeasyPrint** (HTML→PDF), PyPDF2 (ZUGFeRD-Embedding), reportlab/qrcode |
+| E-Mail       | **Resend** API |
+| E-Rechnung   | XRechnung 3.0 / ZUGFeRD 2.0 Basic (Factur-X) via `lxml` |
+| Deployment   | Docker Compose (mongodb, backend:8001, frontend:3000, nginx:80/443) |
+| Sonstiges    | Make.com-Webhooks für Transportkalkulation |
+
+Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
+
+---
+
+## 3. Verzeichnisstruktur
+
+```
+/
+├── backend/
+│   ├── server.py                 # FastAPI-App, Mongo-Setup, Background-Worker
+│   ├── einvoice_generator.py     # XRechnung/ZUGFeRD-XML-Erzeugung
+│   ├── requirements.txt
+│   ├── models/                   # Pydantic-Modelle (article, customer, sales,
+│   │                             #   purchase, invoice, logistics, settings,
+│   │                             #   product_template, user, common, enums)
+│   ├── routes/                   # 12 Domain-Router (siehe unten)
+│   │   └── helpers/              # Paket: auth, business, numbering, entities,
+│   │                             #   variants, logistics, inquiries, templates, audit
+│   ├── services/                 # pdf_service, email_service, template_renderer,
+│   │                             #   logistics_service, customer_analytics
+│   │   └── templates/            # HTML-Templates je Belegart
+│   ├── utils/                    # weight.py (Gewichtsformel), pricing.py, address.py
+│   ├── constants/price_calc.py   # Feste Kalkulations-Wertelisten
+│   ├── scripts/                  # Einmalige DB-Migrationen
+│   └── tests/                    # ~90 pytest-Dateien (Integrationstests gegen laufende API)
+├── frontend/src/
+│   ├── App.js                    # Routing + apiClient (axios) + Permission-Gates
+│   ├── components/               # Seiten + Feature-Ordner (sales, purchase,
+│   │                             #   logistics, warehouse, accounting, settings,
+│   │                             #   shared, ui = shadcn)
+│   ├── hooks/                    # useConfirm (Sandbox-sicherer Confirm-Dialog), use-toast
+│   └── utils/                    # apiClient, itemFingerprint, downloadFile, propertyResolver
+├── memory/PRD.md                 # ⭐ Chronologisches Änderungs-/Feature-Log (683 Zeilen)
+├── test_result.md                # Testprotokoll (Agenten-Kommunikationsformat, YAML)
+├── test_reports/                 # iteration_*.json — Testlauf-Ergebnisse
+├── docker-compose.yml / .prod.yml
+└── uploads/, backend/uploads/    # Datei-Uploads (Eingangsrechnungen, Frachtdokumente)
+```
+
+> **`memory/PRD.md` ist die wichtigste Kontextquelle.** Dort steht jedes Feature/Bugfix
+> mit Datum, Root-Cause und betroffenen Dateien. Vor größeren Änderungen dort nachschlagen
+> und nach Abschluss einen Eintrag ergänzen (bestehendes Format beibehalten).
+
+---
+
+## 4. Backend-Architektur
+
+### Router (`backend/routes/`, alle unter Prefix `/api`)
+
+| Modul | Inhalt |
+|-------|--------|
+| `auth.py` | Login/Register, User-CRUD |
+| `dashboard.py` | Kennzahlen |
+| `customers.py` | Kunden, Interessenten, Historie, Analytics (Sales/Products/Documents) |
+| `suppliers.py` | Lieferanten |
+| `articles.py` | Artikel + Varianten + Lagerbestand/Bewegungen |
+| `sales.py` (1930 Z.) | Verkaufsanfragen, Angebote, Auftragsbestätigungen, Laufzettel, Ordner, Konvertierungen, PDFs/E-Mails |
+| `purchase.py` (2187 Z.) | Einkaufsanfragen, Bestellungen, **Produktionsplan + Lieferungen** |
+| `warehouse.py` (1337 Z.) | Wareneingang, Verpackung, Warenausgang, Toleranzprüfung, Abweichungs-Mails |
+| `logistics.py` | Packliste, Frachtgruppen, angemeldete Fracht, Lieferscheine, Lager-Pick |
+| `invoices.py` (2529 Z.) | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen, Provisionen, E-Rechnung |
+| `settings.py` | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln, Nummernkreise |
+| `product_templates.py` | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
+
+Registrierung: `routes/main_router.py` → `api_router` → `server.py`.
+DB-Injection über `set_database(db)` → `routes/helpers/_state.py` (`get_db()`).
+
+### Services
+
+- **`pdf_service.py`** — alle Belege-PDFs, einheitliches Branding aus `company_settings`.
+- **`email_service.py`** — Versand via Resend, Sprachen DE/EN/TR.
+- **`template_renderer.py`** — *Single Source of Truth* für die Darstellung von
+  Template-Werten (Alternativen, select/multiselect, toggle, date, Bedingungen,
+  `allow_multiple`). PDF- und E-Mail-Service delegieren hierhin — **nie duplizieren**.
+- **`logistics_service.py`** — Packing-Item-Enrichment, Split, geplanter Versand,
+  Lieferschein-Nummern, FIFO-Lager-Pick.
+- **`customer_analytics.py`** — Umsatz-/Produkt-/Dokument-Aggregationen.
+
+### Background-Worker
+
+`server.py::_scheduled_packing_sends_worker` — läuft alle 60 s und schaltet
+Packing-Items mit fälligem `scheduled_send_at` von `offen` auf `in_verpackung`.
+
+---
+
+## 5. Zentrale Konzepte
+
+### 5.1 Produkt-Templates (wichtigstes Architekturkonzept)
+
+Statt fester Produkteigenschaften-Felder gibt es **pro Artikel genau ein aktives,
+dynamisches Formular-Template** (1:1-Bindung, Unique-Constraint).
+
+- Admin-UI: `/settings/product-templates` (`ProductTemplatesPage.js`, 1441 Z.)
+- Feldtypen: `text`, `number`, `textarea`, `select`, `multiselect`, `toggle`, `date`
+- Optionen tragen Übersetzungen (`translations: {en, tr}`); interner Key wird
+  serverseitig per `slugify(label)` erzeugt.
+- **Versionierung**: Jede Feldänderung erhöht `version` + Snapshot in
+  `product_template_versions`. Belege speichern `template_id` + `template_version`.
+- **Alternativen** (`allow_alternatives`): Wert wird als `{primary, alternatives: []}`
+  gespeichert. Werden bei der **Angebotsfreigabe** (`ApprovalModal`) auf einen Einzelwert
+  aufgelöst und propagieren dann in AB/Bestellung/Produktionsplan/Rechnung.
+- **Bedingte Felder** (`condition: {field_key, values[]}`): Feld nur sichtbar, wenn
+  Elternfeld passenden Wert hat. Logik ist in Frontend (`DynamicFormRenderer.evaluateCondition`)
+  und Backend (`template_renderer.is_field_visible`) **gespiegelt** — beide Seiten
+  immer synchron halten.
+- **`allow_multiple`**: mehrere Instanzen eines Feldes mit eigenen Kind-Feldern.
+  Storage: `template_values[key] = [{ [key]: <wert>, children: {…} }, …]`
+- Werte laufen als `template_values` durch die gesamte Belegkette und werden in
+  Anzeige (`TemplateValuesDisplay`), PDF und E-Mail gerendert.
+
+**Legacy-Warnung:** In `models/enums.py` existieren noch alte Enums
+(`BoxType`, `InlayType`, `DieCutType`, `MaterialFinish` …). Die zugehörigen
+statischen Item-Felder wurden **entfernt** — nicht wiederbeleben, alles Neue gehört
+ins Template-System. Ausnahmen, die bewusst Kernfelder blieben: `material`,
+`material_thickness`, `material_look`, `print_sides`, `color_count`, `print_motif`,
+Maße (`width`, `length`, `bottom_*`, `header_size`, `side_pocket`, `folds`, `flap`),
+`weight_per_1000`, `compound_materials`, `staffed_prices`.
+
+### 5.2 Duplikat-Erkennung (Fingerprint)
+
+`routes/helpers/variants.py::generate_variant_property_hash` (Backend) und
+`frontend/src/utils/itemFingerprint.js` (Frontend) müssen **bit-identisch** normalisieren.
+Gehasht werden Kern-Spezifikation + `template_values` (nicht `template_id`/`template_version`).
+Falsy-Werte (`None`/`""`/`False`/`0`) gelten als „abwesend".
+
+### 5.3 Nummernkreise
+
+`routes/helpers/numbering.py` — Präfixe konfigurierbar über
+`business_rules.number_sequences` (UI: Einstellungen → Geschäftsregeln), mit Defaults:
+
+`VA` Verkaufsanfrage · `ANG` Angebot · `AB` Auftragsbestätigung · `EA` Einkaufsanfrage ·
+`BEST` Bestellung · `AR`/`ER` Aus-/Eingangsrechnung · `GS` Gutschrift · `SR` Storno ·
+`MH` Mahnung · `LS` Lieferschein · `PRJ` Projekt · `K`/`L`/`INT` Kunde/Lieferant/Interessent
+
+Format: `PREFIX-JJJJ-NNNNN`. Cache wird bei Regeländerung invalidiert
+(`invalidate_number_sequence_cache()`).
+
+### 5.4 Gewichts- und Preisberechnung
+
+- `utils/weight.py` — Formel-Parser mit **AST-basiertem Safe-Evaluator** (kein `eval`!),
+  Variablen-Mapping DE→Feldname, Materialdichte aus Geschäftsregeln, µm→mm-Umrechnung.
+  Die Logik ist in `InquiryFormHelpers.js::calculateWeight` gespiegelt.
+- `utils/pricing.py` — `calculate_item_total`: vor Freigabe Basis-Variante,
+  nach Freigabe die per `selected_quantity` gewählte Variante.
+- `constants/price_calc.py` — feste Kalkulations-Wertelisten (Folientyp, Material,
+  Klebverschluss, Stanzung, Druck, Inlay), gespiegelt in `purchase/inquiry/calcUtils.js`.
+
+### 5.5 Toleranzprüfung Wareneingang
+
+`routes/warehouse.py::check_tolerance`: < 20.000 Stk → −10 % / +20 %;
+≥ 20.000 Stk → −10 % / +10 %. Bei Abweichung: Kunden-Mail, Nachproduktion,
+KW-Verschiebung — die Aktionen liegen im **Produktionsplan**, der Wareneingang zeigt nur Status.
+
+### 5.6 Auth & Berechtigungen
+
+JWT im `localStorage`, Bearer-Header via axios-Interceptor. Für Downloads akzeptiert
+`get_current_user` den Token zusätzlich als `?token=`-Query-Parameter (siehe 7.).
+Rollen: `admin` | `employee`; feingranulare `can_view_*`-Permissions
+(`models/user.py::UserPermissions`), im Frontend über `ProtectedRoute` in `App.js`.
+`JWT_SECRET` hat **keinen** Fallback — fehlt es, startet der Dienst nicht (Absicht).
+
+---
+
+## 6. MongoDB-Collections
+
+`users` · `customers` (inkl. Interessenten) · `suppliers` · `articles` · `stock` ·
+`stock_movements` · `sales_inquiries` · `sales_quotes` · `order_confirmations` ·
+`purchase_inquiries` · `purchase_orders` · `production_plan` · `running_sheets` ·
+`decorated_articles` · `packing_items` · `registered_freight` · `delivery_notes` ·
+`invoices` · `incoming_invoices` · `credit_notes` · `dunning_processes` ·
+`commissions` · `commission_partners` · `product_templates` ·
+`product_template_versions` · `field_library` · `product_settings` ·
+`company_settings` · `business_rules` · `note_templates` · `email_attachments` ·
+`inquiry_translations` · `transport_providers` · `customer_history` ·
+Ordner: `sales_folders`, `quote_folders`, `confirmation_folders`, `purchase_folders`, `order_folders`
+
+Ordner sind **user-privat**, sofern nicht `is_public: true`; nur der Ersteller darf
+umbenennen/löschen (sonst 403).
+
+Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
+
+---
+
+## 7. Bekannte Fallstricke
+
+- **Kein `window.confirm` / `window.alert`** — die App lief in einer Sandbox-Iframe-Umgebung,
+  wo native Dialoge blockieren. Stattdessen `hooks/useConfirm.jsx` verwenden.
+- **Keine Blob-Downloads** — Chrome blockiert `blob:`-URLs im Iframe. Downloads laufen über
+  `utils/downloadFile.js::downloadViaServerUrl(path)` (Top-Level-Navigation + `?token=`).
+- **`dangerouslySetInnerHTML` immer mit `DOMPurify.sanitize(...)`.**
+- **Keine Index-as-Key** in React-Listen — es wurde bereits systematisch bereinigt
+  (composite Keys / `crypto.randomUUID()`-`_uid`).
+- **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,
+  Gewichtsformel und Preis-Kalk-Listen existieren doppelt. Änderungen immer beidseitig.
+- **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte
+  Emergent-Sandbox (`/app/backend/…`). Lokal entspricht das dem Repo-Root.
+- **CORS steht auf `*`** (`server.py`) — für echte Produktion einschränken.
+- `ProductSettingsPage.js.bak`, `README-Docker.md.backup` und die leere Datei `=`
+  sind Altlasten ohne Funktion.
+
+---
+
+## 8. Entwicklung
+
+### Lokal mit Docker
+
+```bash
+docker-compose up -d --build          # mongodb + backend:8001 + frontend:3000 + nginx
+docker-compose logs -f backend
+curl http://localhost:8001/health
+# API-Doku: http://localhost:8001/docs
+```
+
+### Ohne Docker
+
+```bash
+# Backend
+cd backend && pip install -r requirements.txt
+uvicorn server:app --host 0.0.0.0 --port 8001 --reload
+
+# Frontend
+cd frontend && yarn install && yarn start   # craco start, Port 3000
+```
+
+### Erforderliche Umgebungsvariablen
+
+| Variable | Ort | Zweck |
+|----------|-----|-------|
+| `MONGO_URL` | backend | Pflicht, sonst Startabbruch |
+| `DB_NAME` | backend | Default `business_central` |
+| `JWT_SECRET` | backend | Pflicht, kein Fallback |
+| `RESEND_API_KEY`, `SENDER_EMAIL` | backend | E-Mail-Versand |
+| `REACT_APP_BACKEND_URL` | frontend | leer ⇒ relatives `/api` |
+| `TEST_ADMIN_EMAIL`, `TEST_ADMIN_PASSWORD` | tests | Test-Login |
+
+`.env`-Dateien sind gitignored und liegen dem Repo nicht bei.
+
+### Tests
+
+```bash
+cd backend && python -m pytest tests/ -v          # benötigt laufendes Backend + DB
+python -m pytest tests/test_template_fingerprint.py -v
+cd frontend && npx eslint src/...                 # Lint muss grün sein
+```
+
+Die Tests in `backend/tests/` sind überwiegend **Integrationstests**, die per `requests`
+gegen die laufende API sprechen — kein reines Unit-Setup, kein `conftest.py`.
+Ergebnisse werden historisch in `test_reports/iteration_*.json` und `test_result.md` abgelegt.
+
+---
+
+## 9. Arbeitsweise in diesem Repo
+
+1. **Vor Änderungen**: relevanten Abschnitt in `memory/PRD.md` lesen — oft ist ein
+   Problem dort schon analysiert oder eine Designentscheidung dokumentiert.
+2. **Refactoring-Konvention**: Große Dateien werden in einen Unterordner mit
+   `useXyz.js`-Hook + Sub-Komponenten zerlegt, die Seite bleibt als dünne Shell
+   (Beispiele: `company-settings/`, `commissions/`, `logistics/freight/`,
+   `purchase/production/`). Bei neuen großen Komponenten dieses Muster fortsetzen.
+3. **`data-testid`-Attribute** sind Teil des Vertrags mit den E2E-Tests — beim
+   Umbau von Komponenten unverändert übernehmen.
+4. **Nach Abschluss**: Eintrag in `memory/PRD.md` ergänzen (Titel mit Status/Datum,
+   Problem, Fix, betroffene Dateien, Verifikation).
+5. Migrationen für Datenmodell-Änderungen in `backend/scripts/` ablegen und
+   **idempotent** schreiben.
+
+---
+
+## 10. Offene Punkte (Backlog aus PRD)
+
+- **P2** PDF-/E-Mail-Vorschau vor dem Senden (Modal mit gerendertem PDF)
+- **P2** Export/Import (CSV, XML, DATEV, EDIFACT)
+- **P2** Component Library / Style Guide
+- **P3** DB-Query-Optimierung: Pagination für Kunden-Historie, Gutschriften, Packlisten
+- Konsolidierung der sehr ähnlichen Folder-CRUD-Blöcke in `sales.py` / `purchase.py`
+  (als Factory-Helper markiert, nicht blockierend)
+
+---
+
+## 11. UI-Referenz
+
+**Navigation (Sidebar):** Dashboard · Verkauf (Anfragen/Angebote/Auftragsbestätigungen) ·
+Einkauf (Anfragen/Bestellungen) · Produktionsplan · Stammdaten (Kunden/Lieferanten/Produkte) ·
+Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
+
+**Tabs:**
+- Lager: Wareneingang · Verpackung · Warenausgang
+- Logistik: Packliste · Lagerbestand · Fracht · Lieferschein
+- Buchhaltung: Ausgangsrechnungen · Eingangsrechnungen · Rechnungskorrekturen · Mahnwesen
+- Einstellungen: Profil · Unternehmen · Produkt · E-Mail-Anlagen · Geschäftsregeln ·
+  Mitarbeiter* · Datenbank* · Produkt-Templates* (*= admin-only)
+
+**Markenfarbe:** `#86154B` (Bordeaux/Violett) — für aktive Nav-Zustände und Akzente.

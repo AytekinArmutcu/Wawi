@@ -1,0 +1,434 @@
+import React, { useState, useRef, useCallback } from 'react';
+import DOMPurify from 'dompurify';
+import { Button } from '../../ui/button';
+import { Input } from '../../ui/input';
+import { Mail, Plus, X, ChevronDown, ChevronRight } from 'lucide-react';
+import { useToast } from '../../../hooks/use-toast';
+
+const emailTemplates = {
+  de: { intro: 'Sehr geehrte Damen und Herren,\nanbei erhalten Sie unsere Anfrage', closing: 'Bitte senden Sie uns Ihr Angebot.\n\nMit freundlichen Grüßen' },
+  en: { intro: 'Dear Sir or Madam,\nplease find our inquiry', closing: 'Please send us your quote.\n\nBest regards' },
+  tr: { intro: 'Sayın Yetkili,\ntalebimizi ekte bulabilirsiniz', closing: 'Lütfen teklifinizi gönderin.\n\nSaygılarımızla' }
+};
+
+const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseInquiry, salesInquiry, onClose }) => {
+  const { toast } = useToast();
+  const introRef = useRef(null);
+  const closingRef = useRef(null);
+
+  const [emailPreview, setEmailPreview] = useState('');
+  const [emailIntro, setEmailIntro] = useState(emailTemplates.de.intro);
+  const [emailClosing, setEmailClosing] = useState(emailTemplates.de.closing);
+  const [recipientEmails, setRecipientEmails] = useState([]);
+  const [customEmail, setCustomEmail] = useState('');
+  const [emailLanguage, setEmailLanguage] = useState('de');
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [includeAttachments, setIncludeAttachments] = useState(true);
+  const [emailAttachments, setEmailAttachments] = useState([]);
+  const [selectedAttachments, setSelectedAttachments] = useState([]);
+  const [customFileAttachment, setCustomFileAttachment] = useState(null);
+  const [emailSupplierMap, setEmailSupplierMap] = useState({});
+  const [initialized, setInitialized] = useState(false);
+
+  // Position & RPT selection state
+  // { itemId: { selected: true, rptSelections: { 0: true, 1: false, ... } } }
+  const [itemSelections, setItemSelections] = useState({});
+  const [positionSectionExpanded, setPositionSectionExpanded] = useState(true);
+
+  // Get RPT infos for a purchase inquiry item from the linked sales inquiry
+  const getItemRptInfos = useCallback((piItem) => {
+    if (!salesInquiry?.items) return [];
+    const siItem = salesInquiry.items.find(si =>
+      (piItem.variant_id && piItem.variant_id === si.variant_id) ||
+      (!piItem.variant_id && piItem.article_id && piItem.article_id === si.article_id)
+    );
+    return siItem?.rpt_infos || [];
+  }, [salesInquiry]);
+
+  // Build selection payload for backend
+  const getSelectionPayload = useCallback((selections) => {
+    const selectedItemIds = [];
+    const rptSelectionsMap = {};
+    for (const [itemId, sel] of Object.entries(selections)) {
+      if (!sel.selected) continue;
+      selectedItemIds.push(itemId);
+      const selectedRptIndices = [];
+      for (const [idx, checked] of Object.entries(sel.rptSelections || {})) {
+        if (checked) selectedRptIndices.push(parseInt(idx));
+      }
+      rptSelectionsMap[itemId] = selectedRptIndices;
+    }
+    return { selected_item_ids: selectedItemIds, rpt_selections: rptSelectionsMap };
+  }, []);
+
+  // Update preview from backend
+  const updatePreview = useCallback(async (lang, selections) => {
+    try {
+      const { selected_item_ids, rpt_selections } = getSelectionPayload(selections);
+      const response = await apiClient.post(`/purchase-inquiries/${inquiryId}/email-preview`, {
+        language: lang,
+        selected_item_ids,
+        rpt_selections
+      });
+      setEmailPreview(response.data.positions_html || response.data.html);
+    } catch (error) {
+      console.error('Error updating preview:', error);
+    }
+  }, [apiClient, inquiryId, getSelectionPayload]);
+
+  // Load on mount
+  React.useEffect(() => {
+    if (initialized) return;
+    setInitialized(true);
+    (async () => {
+      try {
+        // Initialize item selections
+        const items = purchaseInquiry?.items || [];
+        const initial = {};
+        items.forEach(item => {
+          const rptInfos = getItemRptInfos(item);
+          const rptSel = {};
+          rptInfos.forEach((_, idx) => { rptSel[idx] = true; });
+          initial[item.id] = { selected: true, rptSelections: rptSel };
+        });
+        setItemSelections(initial);
+
+        // Load preview with all items selected
+        const { selected_item_ids, rpt_selections } = getSelectionPayload(initial);
+        const response = await apiClient.post(`/purchase-inquiries/${inquiryId}/email-preview`, {
+          language: 'de',
+          selected_item_ids,
+          rpt_selections
+        });
+        setEmailPreview(response.data.positions_html || response.data.html);
+        try { const r = await apiClient.get('/email-attachments/list'); setEmailAttachments(r.data); } catch { setEmailAttachments([]); }
+      } catch (error) {
+        toast({ title: "Fehler", description: "E-Mail-Vorschau konnte nicht geladen werden", variant: "destructive" });
+      }
+    })();
+  }, [initialized, apiClient, inquiryId, toast, purchaseInquiry, getItemRptInfos, getSelectionPayload]);
+
+  const wrapBold = (ref, setter) => {
+    const el = ref.current;
+    if (!el) return;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const val = el.value;
+    if (start === end) return;
+    const newVal = val.slice(0, start) + '**' + val.slice(start, end) + '**' + val.slice(end);
+    setter(newVal);
+    setTimeout(() => { el.selectionStart = start + 2; el.selectionEnd = end + 2; el.focus(); }, 0);
+  };
+
+  const loadEmailTemplate = async (lang) => {
+    const tmpl = emailTemplates[lang] || emailTemplates.de;
+    setEmailIntro(tmpl.intro);
+    setEmailClosing(tmpl.closing);
+    await updatePreview(lang, itemSelections);
+  };
+
+  const toggleItemSelection = async (itemId) => {
+    const updated = { ...itemSelections, [itemId]: { ...itemSelections[itemId], selected: !itemSelections[itemId]?.selected } };
+    setItemSelections(updated);
+    await updatePreview(emailLanguage, updated);
+  };
+
+  const toggleRptSelection = async (itemId, rptIdx) => {
+    const itemSel = { ...itemSelections[itemId] };
+    itemSel.rptSelections = { ...itemSel.rptSelections, [rptIdx]: !itemSel.rptSelections[rptIdx] };
+    const updated = { ...itemSelections, [itemId]: itemSel };
+    setItemSelections(updated);
+    await updatePreview(emailLanguage, updated);
+  };
+
+  const selectAllPositions = async () => {
+    const updated = { ...itemSelections };
+    for (const itemId of Object.keys(updated)) {
+      updated[itemId] = { ...updated[itemId], selected: true };
+    }
+    setItemSelections(updated);
+    await updatePreview(emailLanguage, updated);
+  };
+
+  const deselectAllPositions = async () => {
+    const updated = { ...itemSelections };
+    for (const itemId of Object.keys(updated)) {
+      updated[itemId] = { ...updated[itemId], selected: false };
+    }
+    setItemSelections(updated);
+    await updatePreview(emailLanguage, updated);
+  };
+
+  const addSupplierEmail = (supplier) => {
+    const email = supplier.email_inquiries;
+    if (email && !recipientEmails.includes(email)) {
+      setRecipientEmails([...recipientEmails, email]);
+      setEmailSupplierMap(prev => ({ ...prev, [email]: supplier.id }));
+    }
+  };
+
+  const addCustomEmail = () => {
+    if (customEmail && !recipientEmails.includes(customEmail)) {
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customEmail)) {
+        setRecipientEmails([...recipientEmails, customEmail]);
+        setCustomEmail('');
+      } else {
+        toast({ title: "Fehler", description: "Bitte gültige E-Mail-Adresse eingeben", variant: "destructive" });
+      }
+    }
+  };
+
+  const removeEmail = (emailToRemove) => {
+    setRecipientEmails(recipientEmails.filter(e => e !== emailToRemove));
+    setEmailSupplierMap(prev => { const next = { ...prev }; delete next[emailToRemove]; return next; });
+  };
+
+  const handleFileAttachment = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) { setCustomFileAttachment(null); return; }
+    const reader = new FileReader();
+    reader.onload = () => { setCustomFileAttachment({ filename: file.name, content: reader.result.split(',')[1] }); };
+    reader.readAsDataURL(file);
+  };
+
+  const sendEmail = async () => {
+    if (recipientEmails.length === 0) { toast({ title: "Fehler", description: "Bitte mindestens eine E-Mail-Adresse hinzufügen", variant: "destructive" }); return; }
+    setSendingEmail(true);
+    try {
+      const customText = `${emailIntro}\n\nPosition 1\n\n${emailClosing}`;
+      const { selected_item_ids, rpt_selections } = getSelectionPayload(itemSelections);
+      const results = await Promise.allSettled(
+        recipientEmails.map(email => {
+          const supplierId = emailSupplierMap[email] || null;
+          return apiClient.post(`/purchase-inquiries/${inquiryId}/send-email`, {
+            recipient_email: email, language: emailLanguage, custom_text: customText,
+            include_attachments: includeAttachments, attachment_ids: selectedAttachments,
+            filter_supplier_id: supplierId, custom_attachment: customFileAttachment,
+            selected_item_ids, rpt_selections
+          });
+        })
+      );
+      const successCount = results.filter(r => r.status === 'fulfilled').length;
+      const failCount = results.filter(r => r.status === 'rejected').length;
+      const attachmentText = selectedAttachments.length > 0 ? ` mit ${selectedAttachments.length} zusätzlichen Anlage(n)` : '';
+      if (successCount > 0) {
+        toast({ title: "Erfolg", description: `E-Mail an ${successCount} Empfänger gesendet${attachmentText}${failCount > 0 ? ` (${failCount} fehlgeschlagen)` : ''}` });
+        setRecipientEmails([]); setCustomEmail('');
+      }
+      if (failCount > 0 && successCount === 0) { toast({ title: "Fehler", description: "E-Mails konnten nicht gesendet werden", variant: "destructive" }); }
+      setSelectedAttachments([]);
+    } catch (error) {
+      toast({ title: "Fehler", description: error.response?.data?.detail || "E-Mail konnte nicht gesendet werden", variant: "destructive" });
+    } finally { setSendingEmail(false); }
+  };
+
+  const items = purchaseInquiry?.items || [];
+  const selectedCount = Object.values(itemSelections).filter(s => s.selected).length;
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal max-w-4xl" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3 className="modal-title flex items-center gap-2"><Mail className="h-5 w-5" />Anfrage per E-Mail versenden</h3>
+        </div>
+        <div className="modal-body max-h-[70vh] overflow-y-auto space-y-4">
+          {/* Supplier Selection */}
+          <div>
+            <label className="form-label">Lieferant auswählen (Mehrfachauswahl)</label>
+            <select className="form-input w-full" value="" onChange={(e) => { const s = suppliers.find(x => x.id === e.target.value); if (s) addSupplierEmail(s); }} data-testid="supplier-email-select">
+              <option value="">-- Lieferant auswählen --</option>
+              {suppliers.filter(s => s.email_inquiries).map(s => {
+                const posCount = purchaseInquiry?.items?.filter(it => it.supplier_id === s.id).length || 0;
+                return <option key={s.id} value={s.id} disabled={recipientEmails.includes(s.email_inquiries)}>{s.name}{posCount > 0 ? ` (${posCount} Pos.)` : ''} – {s.email_inquiries} {recipientEmails.includes(s.email_inquiries) ? '✓' : ''}</option>;
+              })}
+            </select>
+          </div>
+
+          {/* Custom Email */}
+          <div>
+            <label className="form-label">Eigene E-Mail-Adresse hinzufügen</label>
+            <div className="flex gap-2">
+              <Input type="email" value={customEmail} onChange={(e) => setCustomEmail(e.target.value)} placeholder="beispiel@email.de" onKeyPress={(e) => e.key === 'Enter' && addCustomEmail()} data-testid="custom-email-input" />
+              <Button variant="outline" onClick={addCustomEmail} data-testid="add-email-btn"><Plus className="h-4 w-4" /></Button>
+            </div>
+          </div>
+
+          {/* Selected Recipients */}
+          <div>
+            <label className="form-label">Ausgewählte Empfänger ({recipientEmails.length})</label>
+            {recipientEmails.length > 0 ? (
+              <div className="flex flex-wrap gap-2 p-3 bg-gray-50 rounded-lg border">
+                {recipientEmails.map(email => {
+                  const suppId = emailSupplierMap[email];
+                  const supplier = suppId ? suppliers.find(s => s.id === suppId) : null;
+                  const posCount = supplier ? purchaseInquiry?.items?.filter(it => it.supplier_id === suppId).length : null;
+                  return (
+                    <span key={email} className="px-3 py-1.5 bg-[#86154B]/10 text-[#86154B] rounded-full text-sm flex items-center gap-2">
+                      {supplier ? supplier.name : email}
+                      {posCount != null && <span className="text-xs opacity-70">({posCount} Pos.)</span>}
+                      <button onClick={() => removeEmail(email)} className="hover:text-red-600"><X className="h-3.5 w-3.5" /></button>
+                    </span>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="p-3 bg-gray-50 rounded-lg border text-gray-500 text-sm">Keine Empfänger ausgewählt.</div>
+            )}
+          </div>
+
+          {/* Language & Custom File */}
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="form-label">Sprache</label>
+              <select className="form-input w-full" value={emailLanguage} onChange={(e) => { setEmailLanguage(e.target.value); loadEmailTemplate(e.target.value); }} data-testid="email-language-select">
+                <option value="de">Deutsch</option><option value="en">English</option><option value="tr">Türkçe</option>
+              </select>
+            </div>
+            <div>
+              <label className="form-label">Individueller Anhang</label>
+              <input type="file" onChange={handleFileAttachment} className="block w-full text-sm text-gray-500 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-sm file:font-medium file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" data-testid="email-custom-file" />
+              {customFileAttachment && (
+                <div className="flex items-center gap-2 mt-1 text-xs text-green-700">
+                  <span>{customFileAttachment.filename}</span>
+                  <button onClick={() => setCustomFileAttachment(null)} className="text-red-500 hover:text-red-700"><X className="h-3 w-3" /></button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Position Selection */}
+          <div className="bg-gray-50 border rounded-lg overflow-hidden" data-testid="position-selection-section">
+            <div
+              className="w-full flex items-center justify-between px-3 py-2 bg-gray-100 hover:bg-gray-200 transition-colors cursor-pointer"
+              onClick={() => setPositionSectionExpanded(!positionSectionExpanded)}
+            >
+              <span className="text-sm font-medium text-gray-700 flex items-center gap-2">
+                {positionSectionExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                Positionen auswählen ({selectedCount}/{items.length})
+              </span>
+              <div className="flex gap-2">
+                <span className="text-xs px-2 py-0.5 rounded bg-white border hover:bg-blue-50 text-blue-700 cursor-pointer" role="button" onClick={(e) => { e.stopPropagation(); selectAllPositions(); }}>Alle</span>
+                <span className="text-xs px-2 py-0.5 rounded bg-white border hover:bg-red-50 text-red-700 cursor-pointer" role="button" onClick={(e) => { e.stopPropagation(); deselectAllPositions(); }}>Keine</span>
+              </div>
+            </div>
+            {positionSectionExpanded && (
+              <div className="divide-y divide-gray-200">
+                {items.map((item, idx) => {
+                  const rptInfos = getItemRptInfos(item);
+                  const sel = itemSelections[item.id] || { selected: false, rptSelections: {} };
+                  const supplierName = item.supplier_id ? suppliers.find(s => s.id === item.supplier_id)?.name : null;
+                  return (
+                    <div key={item.id} className={`px-3 py-2 ${sel.selected ? 'bg-white' : 'bg-gray-50 opacity-60'}`}>
+                      <label className="flex items-center gap-3 cursor-pointer" data-testid={`position-checkbox-${idx}`}>
+                        <input
+                          type="checkbox"
+                          checked={sel.selected}
+                          onChange={() => toggleItemSelection(item.id)}
+                          className="h-4 w-4 rounded border-gray-300 text-[#86154B] focus:ring-[#86154B]"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <span className="text-sm font-medium text-gray-800">
+                            Pos. {item.position_number || idx + 1} – {item.article_name || 'Artikel'}
+                          </span>
+                          {item.quantity > 0 && (
+                            <span className="ml-2 text-xs text-gray-500">({item.quantity?.toLocaleString('de-DE')} Stk)</span>
+                          )}
+                          {supplierName && (
+                            <span className="ml-2 text-xs px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">{supplierName}</span>
+                          )}
+                        </div>
+                      </label>
+                      {/* RPT Info Checkboxes */}
+                      {rptInfos.length > 0 && sel.selected && (
+                        <div className="ml-7 mt-1.5 space-y-1">
+                          {rptInfos.map((rpt, rptIdx) => {
+                            const rptChecked = sel.rptSelections[rptIdx] !== false;
+                            const rptParts = [];
+                            if (rpt.order_number) rptParts.push(rpt.order_number);
+                            if (rpt.date) {
+                              try { rptParts.push(new Date(rpt.date).toLocaleDateString('de-DE')); } catch { rptParts.push(rpt.date); }
+                            }
+                            if (rpt.quantity) rptParts.push(`${parseInt(rpt.quantity).toLocaleString('de-DE')} Stk`);
+                            if (rpt.price_per_1000) rptParts.push(`${parseFloat(rpt.price_per_1000).toFixed(2).replace('.', ',')} €/1000`);
+                            const rptSupplierName = rpt.supplier_id ? suppliers.find(s => s.id === rpt.supplier_id)?.name : null;
+                            return (
+                              <label key={rptIdx} className="flex items-center gap-2 cursor-pointer group" data-testid={`rpt-checkbox-${idx}-${rptIdx}`}>
+                                <input
+                                  type="checkbox"
+                                  checked={rptChecked}
+                                  onChange={() => toggleRptSelection(item.id, rptIdx)}
+                                  className="h-3.5 w-3.5 rounded border-gray-300 text-amber-600 focus:ring-amber-500"
+                                />
+                                <span className="text-xs text-gray-600 group-hover:text-gray-800">
+                                  RPT: {rptParts.join(' – ')}
+                                  {rptSupplierName && <span className="ml-1 text-gray-400">({rptSupplierName})</span>}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Email Content */}
+          <div className="space-y-3">
+            <label className="form-label mb-0">E-Mail-Inhalt:</label>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs text-gray-500">Einleitung</label>
+                <button type="button" onClick={() => wrapBold(introRef, setEmailIntro)} className="text-xs px-1.5 py-0.5 rounded bg-gray-200 hover:bg-gray-300 font-bold" title="Markierten Text fett machen">B</button>
+              </div>
+              <textarea ref={introRef} className="form-input w-full text-sm" rows="3" value={emailIntro} onChange={(e) => setEmailIntro(e.target.value)} data-testid="email-intro-input" />
+            </div>
+            <div className="border rounded-lg bg-gray-50 overflow-hidden">
+              <div className="px-3 py-1.5 bg-gray-100 border-b text-xs text-gray-500 font-medium">Positionen (automatisch generiert – {selectedCount} ausgewählt)</div>
+              <div className="p-3 text-sm max-h-[200px] overflow-y-auto" style={{ lineHeight: '1.5' }} dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(emailPreview) }} data-testid="email-positions-preview" />
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs text-gray-500">Schluss</label>
+                <button type="button" onClick={() => wrapBold(closingRef, setEmailClosing)} className="text-xs px-1.5 py-0.5 rounded bg-gray-200 hover:bg-gray-300 font-bold" title="Markierten Text fett machen">B</button>
+              </div>
+              <textarea ref={closingRef} className="form-input w-full text-sm" rows="3" value={emailClosing} onChange={(e) => setEmailClosing(e.target.value)} data-testid="email-closing-input" />
+            </div>
+          </div>
+
+          {/* Attachments Checkbox */}
+          <div className="flex items-center gap-2">
+            <input type="checkbox" id="include-attachments" checked={includeAttachments} onChange={(e) => setIncludeAttachments(e.target.checked)} className="h-4 w-4 rounded border-gray-300" />
+            <label htmlFor="include-attachments" className="text-sm text-gray-700">Anhänge mitsenden ({salesInquiry?.items?.reduce((acc, item) => acc + (item.attachments?.length || 0), 0) || 0} Dateien)</label>
+          </div>
+
+          {/* Fixed Email Attachments */}
+          {emailAttachments.length > 0 && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Zusätzliche Anlagen (optional)</label>
+              <div className="border rounded-lg divide-y max-h-32 overflow-auto">
+                {emailAttachments.map(att => (
+                  <label key={att.id} className="flex items-center gap-3 p-2 hover:bg-gray-50 cursor-pointer">
+                    <input type="checkbox" checked={selectedAttachments.includes(att.id)} onChange={() => setSelectedAttachments(prev => prev.includes(att.id) ? prev.filter(id => id !== att.id) : [...prev, att.id])} className="rounded" />
+                    <div className="flex-1"><div className="font-medium text-sm">{att.name}</div><div className="text-xs text-gray-500">{att.filename}</div></div>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="modal-footer flex justify-between">
+          <Button variant="ghost" onClick={onClose} data-testid="close-email-btn"><X className="h-4 w-4 mr-2" />Fertig</Button>
+          <Button onClick={sendEmail} disabled={sendingEmail || recipientEmails.length === 0 || selectedCount === 0} data-testid="send-email-submit-btn">
+            {sendingEmail ? (<><div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>Sende...</>) : (<><Mail className="h-4 w-4 mr-2" />Senden {recipientEmails.length > 0 && `(${recipientEmails.length})`}{selectedAttachments.length > 0 && ` +${selectedAttachments.length} Anlage${selectedAttachments.length > 1 ? 'n' : ''}`}</>)}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default PurchaseInquiryEmailModal;

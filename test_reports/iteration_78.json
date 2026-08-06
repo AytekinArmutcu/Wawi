@@ -1,0 +1,101 @@
+{
+  "summary": "Tested customer delivery note upload and delivery address selector features. All backend API tests passed (7/7). Frontend UI tests confirmed: 'Kunden-Lieferschein hochladen' checkbox visible, file upload area appears/disappears correctly, delivery address dropdown shows when customer has multiple addresses, address selection auto-fills fields.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_customer_delivery_note_upload.py",
+    "/app/test_reports/pytest/pytest_customer_delivery_note.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "FreightTab.js lines 31-33: New states for uploadDeliveryNote and deliveryNoteFile correctly initialized",
+    "FreightTab.js lines 233-234: skip_auto_delivery_note correctly set based on uploadDeliveryNote && deliveryNoteFile",
+    "FreightTab.js lines 246-255: Customer delivery note upload via multipart/form-data after freight creation",
+    "FreightTab.js lines 316-330: downloadDeliveryNotePdf correctly checks has_customer_delivery_note and downloads customer PDF",
+    "FreightTab.js lines 645-661: Delivery address dropdown only shows when customerDeliveryAddresses.length > 1",
+    "logistics.py lines 449-453: skip_auto_delivery_note check prevents auto-creation of delivery note",
+    "logistics.py lines 610-656: upload-delivery-note endpoint correctly replaces existing customer_delivery_note and sets has_customer_delivery_note=true",
+    "models/logistics.py line 241: has_customer_delivery_note field added to RegisteredFreight model",
+    "models/logistics.py line 284: skip_auto_delivery_note field added to RegisteredFreightCreate model"
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_customer_delivery_note_upload.py"
+  ],
+  "success_rate": {
+    "backend": "100% (7/7 tests passed)",
+    "frontend": "100%"
+  },
+  "test_credentials": "Email: admin@test.de, Password: admin123",
+  "seed_data_creation": "Created test customer with multiple delivery addresses and packing item for testing, cleaned up after tests",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Customer delivery note upload feature fully tested. Backend endpoints: POST /api/registered-freight with skip_auto_delivery_note=true, POST /api/registered-freight/{id}/upload-delivery-note, GET /api/registered-freight/{id}/documents/{doc_id}/download. Frontend: 'Kunden-Lieferschein hochladen' checkbox in freight modal, file upload area with drag & drop, delivery address dropdown for customers with multiple addresses.",
+  "features_tested": {
+    "skip_auto_delivery_note_flag": {
+      "status": "PASS",
+      "details": {
+        "endpoint": "POST /api/registered-freight",
+        "behavior": "When skip_auto_delivery_note=true, no delivery_note_id is created",
+        "test_file": "/app/backend/tests/test_customer_delivery_note_upload.py"
+      }
+    },
+    "upload_customer_delivery_note": {
+      "status": "PASS",
+      "details": {
+        "endpoint": "POST /api/registered-freight/{id}/upload-delivery-note",
+        "behavior": "Accepts PDF upload, sets has_customer_delivery_note=true, stores file",
+        "test_file": "/app/backend/tests/test_customer_delivery_note_upload.py"
+      }
+    },
+    "upload_replaces_existing": {
+      "status": "PASS",
+      "details": {
+        "behavior": "Uploading new customer delivery note removes previous one, only 1 customer_delivery_note doc exists"
+      }
+    },
+    "download_uploaded_delivery_note": {
+      "status": "PASS",
+      "details": {
+        "endpoint": "GET /api/registered-freight/{id}/documents/{doc_id}/download",
+        "behavior": "Returns uploaded file with correct content"
+      }
+    },
+    "has_customer_delivery_note_field": {
+      "status": "PASS",
+      "details": {
+        "model": "RegisteredFreight",
+        "field": "has_customer_delivery_note: bool = False",
+        "behavior": "Set to true after upload, used by frontend to determine PDF download source"
+      }
+    },
+    "frontend_upload_checkbox": {
+      "status": "PASS",
+      "details": {
+        "selector": "[data-testid='upload-delivery-note-checkbox']",
+        "label": "Kunden-Lieferschein hochladen",
+        "behavior": "Checkbox visible in freight registration modal"
+      }
+    },
+    "frontend_upload_area": {
+      "status": "PASS",
+      "details": {
+        "selector": "[data-testid='delivery-note-drop-area']",
+        "behavior": "Appears when checkbox checked, disappears when unchecked"
+      }
+    },
+    "frontend_delivery_address_dropdown": {
+      "status": "PASS",
+      "details": {
+        "selector": "[data-testid='delivery-address-select']",
+        "behavior": "Shows when customer has multiple delivery_addresses, selecting address auto-fills street/PLZ/city/country"
+      }
+    }
+  }
+}

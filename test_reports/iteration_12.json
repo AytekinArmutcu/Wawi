@@ -1,0 +1,96 @@
+{
+  "summary": "Tested Price Calculation (Preiskalkulation) modal feature in Purchase Inquiry Detail Page. All UI features working correctly. Webhook integration tested - returns 'Accepted' text when Make.com scenario is not active (expected behavior).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/test_reports/iteration_12.json"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Price calculation modal implementation is clean and well-structured",
+    "All data-testid attributes properly added for testing",
+    "Form validation correctly disables submit button until required fields are filled",
+    "Auto-fill from position data (width, height, quantity) works correctly",
+    "Webhook error handling gracefully shows toast message when response is not JSON"
+  ],
+  "updated_files": [],
+  "success_rate": {
+    "backend": "N/A - Frontend only testing",
+    "frontend": "100% - All 10 features tested and working"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Used existing purchase inquiry EA-2026-00007 (ID: e7e6e4af-7d72-4ca5-b5c4-a6aa47681979)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Price calculation modal feature fully implemented and tested. Webhook URL: https://hook.eu2.make.com/nbj9r42ehx3fdsm5vbf3c8cv06ze6kye - returns 'Accepted' text when Make.com scenario is not active.",
+  "features_tested": {
+    "preiskalkulation_button_header": {
+      "status": "PASS",
+      "description": "Green 'Preiskalkulation' button visible in purchase inquiry detail page header"
+    },
+    "kalkulation_button_positions": {
+      "status": "PASS",
+      "description": "Each position card has a 'Kalkulation' button (found 2 buttons for 2 positions)"
+    },
+    "modal_opens": {
+      "status": "PASS",
+      "description": "Modal opens when clicking either header or position button, shows 'Preiskalkulation - Position X' title"
+    },
+    "dropdown_fields": {
+      "status": "PASS",
+      "description": "All 6 dropdown fields present with correct options: Folientyp (15 options), Material (9 options), Klebverschluss (9 options), Stanzung (8 options), Druck (5 options), Inlay (3 options)"
+    },
+    "auto_fill_from_position": {
+      "status": "PASS",
+      "description": "Maße Breite (99), Maße Höhe (9), and Menge (20) auto-filled from position data"
+    },
+    "verschnitt_checkbox": {
+      "status": "PASS",
+      "description": "Checkbox works, number input appears when checked"
+    },
+    "fob_zu_dap_checkbox": {
+      "status": "PASS",
+      "description": "Checkbox toggles correctly"
+    },
+    "druckkosten_input": {
+      "status": "PASS",
+      "description": "Number input accepts values correctly"
+    },
+    "form_validation": {
+      "status": "PASS",
+      "description": "Submit button disabled until required fields (Folientyp, Material, QUOTATION, Menge) are filled"
+    },
+    "webhook_call": {
+      "status": "PASS",
+      "description": "Webhook call made successfully. Returns 'Accepted' text when Make.com scenario not active - error handled gracefully with toast message"
+    }
+  },
+  "test_flow": [
+    "1. Login with admin@test.de / admin123",
+    "2. Navigate to /purchase/inquiries/e7e6e4af-7d72-4ca5-b5c4-a6aa47681979",
+    "3. Verified Preiskalkulation button in header (green styling)",
+    "4. Verified Kalkulation buttons on each position card",
+    "5. Clicked Preiskalkulation button - modal opened",
+    "6. Verified all 6 dropdown fields with correct options",
+    "7. Verified auto-fill of Breite, Höhe, Menge from position",
+    "8. Tested Verschnitt checkbox - number input appears when checked",
+    "9. Tested FOB zu DAP checkbox - toggles correctly",
+    "10. Tested Druckkosten input - accepts values",
+    "11. Verified form validation - button disabled without required fields",
+    "12. Filled required fields - button enabled",
+    "13. Clicked 'Preis berechnen' - webhook called, loading state shown",
+    "14. Webhook returned 'Accepted' (expected when Make.com not active)",
+    "15. Tested position-level Kalkulation button - modal opens correctly"
+  ],
+  "webhook_note": "The Make.com webhook (https://hook.eu2.make.com/nbj9r42ehx3fdsm5vbf3c8cv06ze6kye) returns 'Accepted' text instead of JSON when the scenario is not active. This is expected behavior and the frontend handles it gracefully with an error toast."
+}

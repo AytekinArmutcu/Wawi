@@ -1,0 +1,87 @@
+{
+  "summary": "Tested Zahlungsbedingungen (payment_terms) and Lieferbedingungen (delivery_terms) feature for Angebot and Auftragsbestätigung. All frontend UI tests passed. Both fields are correctly implemented in the Status card with proper read-only and edit modes.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "payment_terms select has correct data-testid='payment-terms-select' with all required options: Keine, Sofort, 7/14/30/60 Tage netto",
+    "delivery_terms input has correct data-testid='delivery-terms-input' with helpful placeholder 'z.B. Europalette, frei Haus, ab Werk...'",
+    "Both fields are in a 2-column grid with border-t separator below the main 5-column status row",
+    "Read-only mode correctly shows '–' when values are not set",
+    "Edit mode correctly shows dropdown for payment_terms and text input for delivery_terms",
+    "Values persist correctly after save and page reload",
+    "Implementation is consistent between SalesQuoteDetailPage.js and OrderConfirmationDetailPage.js"
+  ],
+  "updated_files": [],
+  "success_rate": {
+    "backend": "N/A (frontend only test)",
+    "frontend": "100% (all UI tests passed)"
+  },
+  "test_credentials": "Email: admin@test.de, Password: admin123",
+  "seed_data_creation": "Set payment_terms='30 Tage netto' and delivery_terms='Europalette, frei Haus' on ANG-2026-00001; Set payment_terms='14 Tage netto' and delivery_terms='Ab Werk, Selbstabholung' on AB-2026-00001",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Zahlungsbedingungen and Lieferbedingungen feature fully tested and working on both Angebot (SalesQuoteDetailPage) and Auftragsbestätigung (OrderConfirmationDetailPage). Test data: ANG-2026-00001 has payment_terms='30 Tage netto' and delivery_terms='Europalette, frei Haus'. AB-2026-00001 has payment_terms='14 Tage netto' and delivery_terms='Ab Werk, Selbstabholung'.",
+  "features_tested": {
+    "login": {
+      "status": "PASS",
+      "details": "Login with admin@test.de / admin123 works correctly"
+    },
+    "angebot_zahlungsbedingungen_label": {
+      "status": "PASS",
+      "details": "Zahlungsbedingungen label visible in Status card on ANG-2026-00001"
+    },
+    "angebot_lieferbedingungen_label": {
+      "status": "PASS",
+      "details": "Lieferbedingungen label visible in Status card on ANG-2026-00001"
+    },
+    "angebot_readonly_mode": {
+      "status": "PASS",
+      "details": "Both fields show '–' when not set in read-only mode"
+    },
+    "angebot_edit_mode_payment_dropdown": {
+      "status": "PASS",
+      "details": "Edit mode shows dropdown with options: – Keine –, Sofort, 7/14/30/60 Tage netto"
+    },
+    "angebot_edit_mode_delivery_input": {
+      "status": "PASS",
+      "details": "Edit mode shows text input with placeholder 'z.B. Europalette, frei Haus, ab Werk...'"
+    },
+    "angebot_save_and_persist": {
+      "status": "PASS",
+      "details": "Selected '30 Tage netto' for payment, entered 'Europalette, frei Haus' for delivery, saved and reloaded - values persisted correctly"
+    },
+    "ab_zahlungsbedingungen_label": {
+      "status": "PASS",
+      "details": "Zahlungsbedingungen label visible in Status card on AB-2026-00001"
+    },
+    "ab_lieferbedingungen_label": {
+      "status": "PASS",
+      "details": "Lieferbedingungen label visible in Status card on AB-2026-00001"
+    },
+    "ab_readonly_mode": {
+      "status": "PASS",
+      "details": "Both fields show '–' when not set in read-only mode"
+    },
+    "ab_edit_mode_payment_dropdown": {
+      "status": "PASS",
+      "details": "Edit mode shows dropdown with same options as Angebot"
+    },
+    "ab_edit_mode_delivery_input": {
+      "status": "PASS",
+      "details": "Edit mode shows text input with same placeholder as Angebot"
+    },
+    "ab_save_and_persist": {
+      "status": "PASS",
+      "details": "Selected '14 Tage netto' for payment, entered 'Ab Werk, Selbstabholung' for delivery, saved and reloaded - values persisted correctly"
+    }
+  }
+}

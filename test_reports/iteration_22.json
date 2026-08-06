@@ -1,0 +1,86 @@
+{
+  "summary": "Frontend testing for Freigabe (Approval) Modal feature completed. All 9 test cases passed. Fixed missing 'approved' field in QuoteItem model.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/test_reports/iteration_22.json"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "FIXED: Added missing 'approved' field to QuoteItem model in /app/backend/models/sales.py (line ~366) - was preventing position-level approval badges from displaying"
+  ],
+  "updated_files": [
+    "/app/backend/models/sales.py"
+  ],
+  "success_rate": {
+    "backend": "100% - POST /api/sales-quotes/{id}/approve working correctly",
+    "frontend": "100% - All 9 features tested and working"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Used existing quotes ANG-2026-00001 (ef29318e-794e-4bc3-817c-5a3be98543cb) and ANG-2026-00002 (6a1e18a5-fa2b-4525-82c6-47bdad208e2c)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Approval modal feature fully tested. QuoteItem model was missing 'approved' field which was preventing position badges from appearing - this has been fixed.",
+  "features_tested": {
+    "1_freigeben_button_opens_modal": {
+      "status": "PASS",
+      "description": "On non-approved quote, clicking 'Freigeben' (approve-quote-btn) opens Approval Modal with position checkboxes"
+    },
+    "2_position_checkbox_deselect": {
+      "status": "PASS",
+      "description": "Unchecking a position checkbox deselects it (opacity change visible, shows '0 von 1 Position(en) ausgewählt')"
+    },
+    "3_approval_success_toast": {
+      "status": "PASS",
+      "description": "Clicking 'Freigeben' (confirm-approval-btn) in modal approves quote, shows success toast 'Angebot freigegeben (N Position)', updates status to 'approved'"
+    },
+    "4_laufzettel_button_appears": {
+      "status": "PASS",
+      "description": "After approval, 'Laufzettel' button (running-sheet-btn) appears instead of 'Freigeben' button"
+    },
+    "5_eigenschaftsauswahl_removed": {
+      "status": "PASS",
+      "description": "Old 'Eigenschaftsauswahl' section is removed from detail page - no trace found"
+    },
+    "6_purchase_order_non_approved_error": {
+      "status": "PASS",
+      "description": "Clicking 'Weiterschicken' > 'Einkaufsbestellung' on non-approved (draft) quote shows error toast 'Nicht freigegeben - Das Angebot muss zuerst freigegeben werden...'"
+    },
+    "7_purchase_order_approved_confirm": {
+      "status": "PASS",
+      "description": "Clicking 'Weiterschicken' > 'Einkaufsbestellung' on approved quote shows confirm dialog 'Angebot in Einkaufsbestellung konvertieren?'"
+    },
+    "8_position_badges_display": {
+      "status": "PASS",
+      "description": "After approval, position items show 'Freigegeben' badge (green); deselected items show 'Nicht gewählt' badge (red)"
+    },
+    "9_backend_approve_endpoint": {
+      "status": "PASS",
+      "description": "POST /api/sales-quotes/{id}/approve correctly marks quote as approved, sets approved_by, approved_at, status='approved'"
+    }
+  },
+  "screenshots": {
+    "quote_detail_non_approved.png": "Non-approved quote showing Freigeben button and no Laufzettel button",
+    "approval_modal_open.png": "Approval Modal showing position checkbox with '1 von 1 Position(en) ausgewählt'",
+    "approval_modal_unchecked.png": "Approval Modal with position unchecked showing '0 von 1 Position(en) ausgewählt' and grayed row",
+    "quote_after_approval.png": "Quote after approval showing 'approved' status and 'Freigegeben am' date",
+    "purchase_order_error_toast.png": "Error toast 'Nicht freigegeben' when trying to convert non-approved quote to purchase order",
+    "badge_after_fix.png": "Position showing 'Freigegeben' badge after fix",
+    "badges_both.png": "Position 1 with 'Freigegeben' badge, Position 2 with 'Nicht gewählt' badge"
+  },
+  "bug_fixed": {
+    "description": "QuoteItem model was missing 'approved' field - added 'approved: Optional[bool] = None' to enable position-level approval status",
+    "file": "/app/backend/models/sales.py",
+    "line": "~366 (after decorations field)"
+  }
+}

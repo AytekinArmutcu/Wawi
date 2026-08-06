@@ -1,0 +1,1423 @@
+"""
+PDF Service - Centralized PDF generation for all document types
+Supports: Invoices, Credit Notes, Sales Quotes, Purchase Orders, Order Confirmations,
+          Packing Lists, Running Sheets
+"""
+import re
+from pathlib import Path
+from datetime import datetime, timedelta
+import tempfile
+import weasyprint
+from typing import Optional
+
+from utils.pricing import compute_position_total
+
+
+# =========================================================================
+# CONSTANTS
+# =========================================================================
+
+PRIMARY_COLOR = "#86154B"
+
+# Property keys used for translation lookups
+TRANSLATION_PROP_KEYS = [
+    'material_types', 'print_sides_options', 'color_count_options',
+    'material_look_options', 'print_motif_options',
+]
+
+FINISH_MAPS = {
+    "de": {"matte": "MATT", "glossy": "GLÄNZEND", "semi_gloss": "HALBGLÄNZEND"},
+    "en": {"matte": "MATTE", "glossy": "GLOSSY", "semi_gloss": "SEMI-GLOSS"},
+    "tr": {"matte": "MAT", "glossy": "PARLAK", "semi_gloss": "YARI PARLAK"},
+}
+
+SIDES_MAPS = {
+    "de": {"one_sided": "1-seitig", "two_sided": "2-seitig"},
+    "en": {"one_sided": "1-sided", "two_sided": "2-sided"},
+    "tr": {"one_sided": "1 taraflı", "two_sided": "2 taraflı"},
+}
+
+EXTRA_DIM_FIELDS = [
+    ('bottom_width', 'Breite unten'),
+    ('bottom_fold', 'Bodenfalte'),
+    ('header_size', 'Header'),
+    ('side_pocket', 'Seitentasche'),
+    ('folds', 'Falten'),
+    ('flap', 'Klappe'),
+]
+
+
+class PDFService:
+    """Centralized PDF generation service"""
+
+    def __init__(self, company_info: dict = None):
+        self.company_info = company_info or self._default_company_info()
+        self._product_settings_cache = None
+        self._articles_cache = []
+        # Key: f"{template_id}:{template_version}" (version can be None -> "latest")
+        self._templates_cache = {}
+
+    # =====================================================================
+    # CORE UTILITIES
+    # =====================================================================
+
+    def _format_number(self, value: int) -> str:
+        """Format number with German thousands separator"""
+        return f"{value:,}".replace(",", ".")
+
+    def _safe_date(self, value, default_days_offset: int = 0) -> datetime:
+        """Safely parse a date value, returning a default if None or invalid"""
+        if value is None:
+            return datetime.now() + timedelta(days=default_days_offset)
+
+        if isinstance(value, datetime):
+            return value
+
+        if isinstance(value, str):
+            try:
+                return datetime.fromisoformat(value.replace('Z', '+00:00'))
+            except (ValueError, TypeError):
+                return datetime.now() + timedelta(days=default_days_offset)
+
+        return datetime.now() + timedelta(days=default_days_offset)
+
+    def _default_company_info(self) -> dict:
+        return {
+            "name": "Business Central GmbH",
+            "address": "Musterstraße 123",
+            "city": "12345 Berlin",
+            "phone": "+49 30 123456789",
+            "email": "info@business-central.de",
+            "tax_number": "DE123456789",
+            "website": "www.business-central.de",
+            "bank_name": "",
+            "iban": "",
+            "bic": ""
+        }
+
+    def set_company_info(self, company_settings: dict):
+        """Update company info from database settings"""
+        if company_settings:
+            self.company_info = {
+                "name": f"{company_settings.get('company_name', 'Business Central')} {company_settings.get('legal_form', '')}".strip(),
+                "company_name": company_settings.get('company_name', 'Business Central'),
+                "street": company_settings.get('street', ''),
+                "address": company_settings.get('street', ''),
+                "postal_code": company_settings.get('postal_code', ''),
+                "city": company_settings.get('city', ''),
+                "phone": company_settings.get('phone', ''),
+                "fax": company_settings.get('fax', ''),
+                "email": company_settings.get('email', ''),
+                "tax_number": company_settings.get('vat_id', '') or company_settings.get('tax_number', ''),
+                "website": company_settings.get('website', ''),
+                "managing_director": company_settings.get('managing_director', ''),
+                "commercial_register": company_settings.get('commercial_register', ''),
+                "commercial_register_number": company_settings.get('commercial_register_number', ''),
+                "bank_name": company_settings.get('bank_name', ''),
+                "iban": company_settings.get('iban', ''),
+                "bic": company_settings.get('bic', ''),
+                "logo_data": company_settings.get('logo_data', ''),
+                "logo_url": company_settings.get('logo_url', '')
+            }
+
+    def set_translation_data(self, product_settings: dict = None, articles: list = None):
+        """Set product settings and articles for translation lookups"""
+        self._product_settings_cache = product_settings
+        self._articles_cache = articles or []
+
+    def set_templates_data(self, templates_map: dict = None):
+        """Provide pre-loaded Product-Templates keyed by f"{template_id}:{version}".
+
+        templates_map:
+          {
+            "<tpl_id>:<version>": {"id":..., "name":..., "fields":[...], "version":...},
+            "<tpl_id>:latest":    {...},   # Fallback-Schema
+          }
+        """
+        self._templates_cache = templates_map or {}
+
+    def _resolve_template_schema(self, template_id, template_version):
+        """Resolve the template schema for an item – uses the shared renderer."""
+        from services.template_renderer import resolve_template_schema
+        return resolve_template_schema(self._templates_cache, template_id, template_version)
+
+    @staticmethod
+    def _escape(text) -> str:
+        """HTML-escape – delegates to shared renderer."""
+        from services import template_renderer
+        return template_renderer._escape(text)
+
+    # =====================================================================
+    # SHARED FORMATTING HELPERS
+    # =====================================================================
+
+    def _base_styles(self, primary_color: str = "#2563eb") -> str:
+        """Common CSS styles for all PDF documents"""
+        return f"""
+            @page {{ margin: 2cm; }}
+            body {{ font-family: 'Arial', sans-serif; font-size: 11pt; line-height: 1.4; color: #333; }}
+            .header {{ display: flex; justify-content: space-between; margin-bottom: 30px; }}
+            .company-info {{ flex: 1; }}
+            .company-info h1 {{ color: {primary_color}; font-size: 18pt; margin: 0 0 10px 0; }}
+            .document-info {{ text-align: right; flex: 1; }}
+            .document-title {{ font-size: 24pt; font-weight: bold; color: {primary_color}; margin-bottom: 20px; }}
+            .address-box {{ margin: 30px 0; padding: 20px; background-color: #f8fafc; border-left: 4px solid {primary_color}; }}
+            .items-table {{ width: 100%; border-collapse: collapse; margin: 30px 0; }}
+            .items-table th {{ background-color: {primary_color}; color: white; padding: 12px; text-align: left; }}
+            .items-table td {{ padding: 8px; border-bottom: 1px solid #eee; }}
+            .totals {{ float: right; margin-top: 20px; }}
+            .totals table {{ border-collapse: collapse; }}
+            .totals td {{ padding: 8px 12px; }}
+            .totals .total-row {{ font-weight: bold; font-size: 12pt; background-color: #f8fafc; }}
+            .footer {{ margin-top: 50px; padding-top: 20px; border-top: 1px solid #eee; font-size: 9pt; color: #666; clear: both; }}
+            .payment-info {{ margin: 30px 0; padding: 15px; background-color: #fef3c7; border-left: 4px solid #f59e0b; }}
+            .notes {{ margin-top: 20px; padding: 15px; background-color: #f8fafc; border-radius: 4px; }}
+        """
+
+    def _format_customer(self, customer_data: dict) -> tuple:
+        """Format customer name and address"""
+        if not customer_data:
+            return "Unbekannter Kunde", ""
+
+        company = customer_data.get("company") or customer_data.get("company_name")
+        first_name = customer_data.get("first_name", "")
+        last_name = customer_data.get("last_name", "")
+
+        if company:
+            name = company
+            if first_name and last_name:
+                name += f"<br>z.Hd. {first_name} {last_name}"
+            elif first_name or last_name:
+                name += f"<br>z.Hd. {first_name} {last_name}".strip()
+        else:
+            name = f"{first_name} {last_name}".strip()
+
+        billing = customer_data.get("billing_address") or {}
+        street = billing.get("street") or customer_data.get("street") or customer_data.get("address") or ""
+        postal_code = billing.get("postal_code") or customer_data.get("postal_code") or ""
+        city = billing.get("city") or customer_data.get("city") or ""
+        country = billing.get("country") or customer_data.get("country") or ""
+
+        address = ""
+        if street:
+            address = street
+        if postal_code or city:
+            address += f"<br>{postal_code} {city}".strip()
+        if country and country.lower() != "deutschland":
+            address += f"<br>{country}"
+
+        return name, address
+
+    def _generate_items_table(self, items: list, columns: list) -> str:
+        """Generate HTML table for line items"""
+        header_map = {
+            "description": ("Beschreibung", "40%", "left"),
+            "article_name": ("Artikel", "25%", "left"),
+            "variant_number": ("Variante", "15%", "left"),
+            "quantity": ("Menge", "10%", "center"),
+            "unit": ("Einheit", "8%", "center"),
+            "unit_price": ("Einzelpreis", "15%", "right"),
+            "price_per_1000": ("Preis/1000", "15%", "right"),
+            "tax_rate": ("MwSt.", "10%", "right"),
+            "net_amount": ("Netto", "15%", "right"),
+            "total": ("Gesamt", "15%", "right"),
+        }
+
+        html = "<table class='items-table'><thead><tr>"
+        for col in columns:
+            label, width, align = header_map.get(col, (col, "auto", "left"))
+            html += f"<th style='width: {width}; text-align: {align};'>{label}</th>"
+        html += "</tr></thead><tbody>"
+
+        for item in items:
+            html += "<tr>"
+            for col in columns:
+                _, _, align = header_map.get(col, (col, "auto", "left"))
+                value = item.get(col, "")
+                if col in ["unit_price", "price_per_1000", "net_amount", "total"]:
+                    value = f"{float(value or 0):.2f} €"
+                elif col == "tax_rate":
+                    value = f"{float(value or 0):.0f}%"
+                elif col == "quantity":
+                    value = self._format_number(int(value or 0))
+                html += f"<td style='text-align: {align};'>{value}</td>"
+            html += "</tr>"
+
+        html += "</tbody></table>"
+        return html
+
+    def _company_header(self) -> str:
+        """Generate company header HTML"""
+        return f"""
+            <div class="company-info">
+                <h1>{self.company_info['name']}</h1>
+                <p>
+                    {self.company_info['address']}<br>
+                    {self.company_info['city']}<br>
+                    {f"Tel: {self.company_info['phone']}<br>" if self.company_info.get('phone') else ''}
+                    {f"E-Mail: {self.company_info['email']}<br>" if self.company_info.get('email') else ''}
+                    {f"Web: {self.company_info['website']}" if self.company_info.get('website') else ''}
+                </p>
+            </div>
+        """
+
+    def _company_footer(self) -> str:
+        """Generate company footer HTML"""
+        return f"""
+            <div class="footer">
+                <p><strong>{self.company_info['name']}</strong></p>
+                <p>{self.company_info['address']} | {self.company_info['city']}
+                    {f" | Tel: {self.company_info['phone']}" if self.company_info.get('phone') else ''}
+                    {f" | {self.company_info['email']}" if self.company_info.get('email') else ''}
+                </p>
+                {f"<p>USt-IdNr.: {self.company_info['tax_number']}</p>" if self.company_info.get('tax_number') else ''}
+            </div>
+        """
+
+    # =====================================================================
+    # SHARED TRANSLATION & SPEC HELPERS
+    # =====================================================================
+
+    @staticmethod
+    def _is_valid(val) -> bool:
+        """Check if a value is meaningful (not None/empty/'-'/'0')"""
+        if not val:
+            return False
+        if isinstance(val, str) and val.lower() in ('none', '', '-', '0'):
+            return False
+        return True
+
+    @staticmethod
+    def _decorate(decorations: dict, key: str, value: str) -> str:
+        """Append decoration text for a property if it exists"""
+        d = decorations.get(key)
+        return f"{value} {d}" if d else value
+
+    @staticmethod
+    def _tr_prop(translations: dict, prop_key: str, value):
+        """Translate a property value using label from product settings"""
+        if not value:
+            return value
+        return translations.get(prop_key, {}).get(value, value)
+
+    @staticmethod
+    def _tr_article(article_translations: dict, language: str, article_id: str, fallback: str) -> str:
+        """Translate article name if translation exists"""
+        if language == "de":
+            return fallback
+        return article_translations.get(article_id, fallback)
+
+    @staticmethod
+    def _get_finish_map(language: str) -> dict:
+        """Get material finish label map for given language"""
+        return FINISH_MAPS.get(language, FINISH_MAPS["de"])
+
+    @staticmethod
+    def _get_sides_map(language: str) -> dict:
+        """Get print sides label map for given language"""
+        return SIDES_MAPS.get(language, SIDES_MAPS["de"])
+
+    @staticmethod
+    def _get_cliche_label(language: str) -> str:
+        """Get cliche costs label for given language"""
+        return {
+            "de": "Klischeekosten zu",
+            "en": "Cliché costs for",
+            "tr": "Klişe maliyeti",
+        }.get(language, "Klischeekosten zu")
+
+    @staticmethod
+    def _get_colors_label(language: str) -> str:
+        """Get 'colors' label for given language"""
+        return {"de": "Farben", "en": "colors", "tr": "renk"}.get(language, "Farben")
+
+    def _build_translations(self, language: str) -> dict:
+        """Build translation lookup dict from product settings cache"""
+        translations = {}
+        ps = getattr(self, '_product_settings_cache', None)
+        if not ps:
+            return translations
+        for prop_key in TRANSLATION_PROP_KEYS:
+            lookup = {}
+            for item in ps.get(prop_key, []):
+                val = item.get('value', '')
+                tr = (
+                    item.get('translations', {}).get(language)
+                    or item.get('label')
+                    or item.get('translations', {}).get('de')
+                )
+                if tr:
+                    lookup[val] = tr
+                    lookup[val.lower()] = tr
+                    lookup[val.upper()] = tr
+            if lookup:
+                translations[prop_key] = lookup
+        return translations
+
+    def _build_article_translations(self, language: str) -> dict:
+        """Build article name translations for non-German languages"""
+        article_translations = {}
+        if language != "de" and hasattr(self, '_articles_cache'):
+            for art in self._articles_cache:
+                art_tr = art.get('translations', {}).get(language, {})
+                if art_tr.get('name'):
+                    article_translations[art.get('id', '')] = art_tr['name']
+        return article_translations
+
+    def _extract_company_display(self, primary: str) -> dict:
+        """Extract company display info for PDF header"""
+        company_name = (
+            self.company_info.get('company_name')
+            or self.company_info.get('name')
+            or 'Business Central'
+        )
+        company_street = self.company_info.get('street') or self.company_info.get('address') or ''
+        company_plz = self.company_info.get('postal_code') or ''
+        company_city = self.company_info.get('city') or ''
+        company_plz_city = f"{company_plz} {company_city}".strip()
+        company_phone = self.company_info.get('phone') or ''
+        company_fax = self.company_info.get('fax') or ''
+        company_email = self.company_info.get('email') or ''
+        company_logo = self.company_info.get('logo_data') or self.company_info.get('logo_url') or ''
+
+        if company_logo:
+            logo_html = f'<img src="{company_logo}" style="max-height: 50px; max-width: 150px; object-fit: contain;" />'
+        else:
+            logo_html = (
+                f'<div style="font-size: 18px; font-weight: bold; color: {primary};">'
+                f'{company_name}</div>'
+            )
+
+        return {
+            'company_name': company_name,
+            'company_street': company_street,
+            'company_plz_city': company_plz_city,
+            'company_phone': company_phone,
+            'company_fax': company_fax,
+            'company_email': company_email,
+            'logo_html': logo_html,
+        }
+
+    @staticmethod
+    def _build_extra_dims(item: dict) -> list:
+        """Build extra dimension strings for an item"""
+        extra_dims = []
+        for field, label in EXTRA_DIM_FIELDS:
+            val = item.get(field)
+            if val:
+                extra_dims.append(f"{label}: {val} mm")
+        return extra_dims
+
+    def _build_item_specs(
+        self, item: dict, translations: dict, language: str,
+        finish_map: dict, sides_map: dict,
+        include_delivery_time: bool = False,
+        show_alternatives: bool = True,
+    ) -> list:
+        """Build product specification lines for a position/item.
+
+        Returns a list of spec strings to be joined with <br>.
+        """
+        specs = []
+        decorations = item.get('decorations') or {}
+
+        # 1. Format (dimensions)
+        width = item.get('width')
+        length_val = item.get('length')
+        if width or length_val:
+            specs.append(f"{width or '-'} x {length_val or '-'} mm")
+
+        # Extra dimensions
+        extra_dims = self._build_extra_dims(item)
+        if extra_dims:
+            specs.append(" | ".join(extra_dims))
+
+        # 2. Weight per 1000
+        weight = item.get('weight_per_1000')
+        if weight:
+            specs.append(f"{weight} kg/1000")
+
+        # 3. Material + thickness
+        material_raw = (item.get('material') or '').lower()
+        if material_raw:
+            material_display = (
+                self._tr_prop(translations, 'material_types', material_raw)
+                or material_raw.upper()
+            )
+            mat_str = material_display
+            thickness = item.get('material_thickness')
+            if thickness:
+                mat_str += f" {thickness} µ"
+            # Material-Optik anhängen
+            mat_look = item.get('material_look')
+            if mat_look:
+                ml_display = self._tr_prop(translations, 'material_look_options', mat_look) or mat_look
+                mat_str += f", {ml_display}"
+            specs.append(self._decorate(decorations, 'material', mat_str))
+        elif item.get('material_look'):
+            ml = item.get('material_look')
+            ml_display = self._tr_prop(translations, 'material_look_options', ml) or ml
+            specs.append(ml_display)
+
+        # 3b. Compound materials
+        for cm in (item.get('compound_materials') or []):
+            cm_mat = (cm.get('material') or '').lower()
+            cm_display = (
+                self._tr_prop(translations, 'material_types', cm_mat)
+                or cm_mat.upper()
+            )
+            cm_thick = cm.get('thickness')
+            if cm_mat and cm_thick:
+                specs.append(f"+ {cm_display} {cm_thick} µ")
+
+        # 4. Print: sides / color count
+        colors_label = self._get_colors_label(language)
+        print_sides = item.get('print_sides')
+        color_count = item.get('color_count')
+        print_parts = []
+        if self._is_valid(print_sides):
+            print_parts.append(
+                self._decorate(decorations, 'print_sides', sides_map.get(print_sides, print_sides))
+            )
+        if color_count and str(color_count) != '0':
+            print_parts.append(f"{color_count} {colors_label}")
+        # Druckmotiv anhängen
+        print_motif = item.get('print_motif')
+        if print_motif:
+            pm_display = self._tr_prop(translations, 'print_motif_options', print_motif) or print_motif
+            motif_label = {"de": "Motiv", "en": "Motif", "tr": "Motif"}.get(language, "Motiv")
+            print_parts.append(f"{motif_label}: {pm_display}")
+        if print_parts:
+            specs.append(' / '.join(print_parts))
+
+        # 5. Dynamic Product-Template values (dyn. Formular-Builder)
+        template_specs = self._build_template_specs(item, language, show_alternatives=show_alternatives)
+        specs.extend(template_specs)
+
+        # Delivery time (only for sales quotes)
+        if include_delivery_time:
+            self._append_delivery_time_spec(item, specs, language)
+
+        return specs
+
+    def _build_template_specs(self, item: dict, language: str, show_alternatives: bool = True) -> list:
+        """Render dynamic Product-Template values as spec-lines.
+
+        Delegates to the shared renderer; expects pre-loaded templates via
+        set_templates_data().
+        Returns list like ["<b>Bündelung:</b> 5er",
+                          "<b>Druck-Motiv:</b> 242 <i>(Alt: 342)</i>"].
+        """
+        from services import template_renderer
+        return template_renderer.build_template_specs_html(
+            item, self._templates_cache, language, show_alternatives=show_alternatives,
+        )
+
+    @staticmethod
+    def _append_delivery_time_spec(item: dict, specs: list, language: str):
+        """Append delivery time spec line if delivery times are present"""
+        dt_min = item.get('delivery_time_min')
+        dt_max = item.get('delivery_time_max')
+        sdt_min = item.get('supplier_delivery_time_min')
+        sdt_max = item.get('supplier_delivery_time_max')
+        if not (dt_min or dt_max):
+            return
+        combined_min = (int(dt_min) if dt_min else 0) + (int(sdt_min) if sdt_min else 0)
+        combined_max = (int(dt_max) if dt_max else 0) + (int(sdt_max) if sdt_max else 0)
+        weeks_label = {"de": "Wochen", "en": "weeks", "tr": "hafta"}.get(language, "Wochen")
+        if combined_min and combined_max:
+            specs.append(f"{combined_min}-{combined_max} {weeks_label}")
+        elif combined_min:
+            specs.append(f"ab {combined_min} {weeks_label}")
+        elif combined_max:
+            specs.append(f"bis {combined_max} {weeks_label}")
+
+    @staticmethod
+    def _render_position_row(
+        pos_counter: int, article_name: str, specs: list,
+        qty_cell: str, unit_price_str: str, total_price_str: str,
+        primary: str,
+    ) -> str:
+        """Render a standard item position row"""
+        specs_html = "<br>".join(specs) if specs else ""
+        specs_div = (
+            f'<div style="font-size:9px; color:#6b7280; margin-top:4px;">{specs_html}</div>'
+            if specs_html else ''
+        )
+        return f"""
+                <tr>
+                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600; color: {primary};">{pos_counter}</td>
+                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
+                        <div style="font-weight: 600; color: #1f2937;">{article_name}</div>
+                        {specs_div}
+                    </td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
+                        {qty_cell}
+                    </td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
+                        <div>{unit_price_str}</div>
+                    </td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{total_price_str}</td>
+                </tr>
+            """
+
+    @staticmethod
+    def _render_cliche_row(
+        pos_counter: int, cliche_label: str, article_name: str,
+        cliche_val: float, primary: str,
+    ) -> str:
+        """Render a cliche cost position row"""
+        return f"""
+                <tr>
+                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600; color: {primary};">{pos_counter}</td>
+                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
+                        <div style="font-weight: 600; color: #1f2937;">{cliche_label} {article_name}</div>
+                    </td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">1</td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{cliche_val:.2f} €</td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{cliche_val:.2f} €</td>
+                </tr>
+                """
+
+    def _build_staffed_qty_html(self, staffed_prices: list) -> str:
+        """Build stacked quantity HTML for tiered pricing"""
+        html = ""
+        for tier in (staffed_prices or []):
+            tier_qty = tier.get('quantity', 0)
+            if tier_qty:
+                html += (
+                    f"<div style='color:#666; font-size:8px;'>"
+                    f"{self._format_number(tier_qty)} Stk.</div>"
+                )
+        return html
+
+    # =====================================================================
+    # INVOICE PDF
+    # =====================================================================
+
+    def generate_invoice_html(self, invoice: dict, customer_data: dict = None) -> str:
+        """Generate HTML for invoice PDF - matches ENOL design"""
+        from .templates import invoice as invoice_tpl
+        customer_name, customer_address = self._format_customer(customer_data)
+
+        primary = PRIMARY_COLOR
+        cd = self._extract_company_display(primary)
+
+        positions = invoice.get('items', [])
+        translations = self._build_translations("de")
+        finish_map = self._get_finish_map("de")
+        sides_map = self._get_sides_map("de")
+
+        items_html = ""
+        net_total = 0.0
+        cliche_total = 0.0
+        pos_counter = 0
+
+        for pos in positions:
+            qty = float(pos.get('quantity', 0) or 0)
+            price_per_1000 = float(pos.get('price_per_1000', 0) or 0)
+            total_price = compute_position_total(qty, price_per_1000, pos.get('total_price', 0))
+            net_total += total_price
+
+            cliche = pos.get('cliche_costs')
+            cliche_val = float(cliche) if cliche and float(cliche) > 0 else 0
+            if cliche_val > 0:
+                cliche_total += cliche_val
+
+            pos_counter += 1
+            article_name = pos.get('article_name', '')
+            article_number = pos.get('article_number', '')
+            qty_formatted = self._format_number(int(qty)) if qty == int(qty) else f"{qty:,.0f}".replace(',', '.')
+
+            # Build specs: prefer stored description, fallback to computed specs
+            desc = pos.get('description', '')
+            if desc:
+                # Use pre-generated description text (from AB-like format)
+                desc_lines = desc.replace('\n', '<br>')
+                specs_html = f'<div style="font-size: 8px; color: #666; margin-top: 3px;">{desc_lines}</div>'
+            else:
+                # Fallback: compute specs from individual fields (legacy invoices)
+                specs = self._build_item_specs(
+                    pos, translations, "de", finish_map, sides_map,
+                    include_delivery_time=False,
+                    show_alternatives=False,
+                )
+                specs_html = ""
+                if specs:
+                    specs_html = f'<div style="font-size: 8px; color: #666; margin-top: 3px;">{"<br>".join(specs)}</div>'
+
+                # Weight info (only for legacy, new description already includes it)
+                w1000 = pos.get('weight_per_1000')
+                if w1000:
+                    specs_html += f'<div style="font-size: 8px; color: #888; margin-top: 2px;">Nettogewicht/1.000 Stk.: {w1000} kg</div>'
+
+            items_html += f"""
+                <tr>
+                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{pos_counter}</td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{qty_formatted}</td>
+                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{article_number}</td>
+                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">
+                        <div style="font-weight: 600;">{article_name}</div>
+                        {specs_html}
+                    </td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{price_per_1000:,.2f} EUR</td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0; font-weight: 600;">{total_price:,.2f} EUR</td>
+                </tr>
+            """
+
+            # Cliche costs as separate position
+            if cliche_val > 0:
+                pos_counter += 1
+                items_html += f"""
+                <tr>
+                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{pos_counter}</td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">1</td>
+                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;"></td>
+                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">
+                        <div style="font-weight: 600;">Klischeekosten zu {article_name}</div>
+                    </td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{cliche_val:,.2f} EUR</td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0; font-weight: 600;">{cliche_val:,.2f} EUR</td>
+                </tr>
+                """
+
+        if cliche_total > 0:
+            net_total += cliche_total
+        tax_total = net_total * 0.19
+        gross_total = net_total + tax_total
+
+        invoice_date = self._safe_date(invoice.get('invoice_date') or invoice.get('created_at'))
+        due_date = self._safe_date(invoice.get('due_date'), default_days_offset=30)
+
+        return invoice_tpl.render(
+            invoice=invoice, customer_name=customer_name, customer_address=customer_address,
+            items_html=items_html, net_total=net_total, tax_total=tax_total,
+            gross_total=gross_total, invoice_date=invoice_date, due_date=due_date,
+            primary=primary, company_name=cd['company_name'],
+            company_street=cd['company_street'], company_plz_city=cd['company_plz_city'],
+            company_phone=cd['company_phone'], company_fax=cd['company_fax'],
+            company_email=cd['company_email'], logo_html=cd['logo_html'],
+            company_info=self.company_info,
+        )
+
+    # =====================================================================
+    # CREDIT NOTE PDF
+    # =====================================================================
+
+    def generate_credit_note_html(self, credit_note: dict, customer_data: dict = None) -> str:
+        """Generate HTML for credit note PDF"""
+        from .templates import credit_note as credit_note_tpl
+        customer_name, customer_address = self._format_customer(customer_data)
+        items = credit_note.get('items', [])
+        net_total = sum(float(item.get('net_amount', 0)) for item in items)
+        tax_total = sum(float(item.get('tax_amount', 0)) for item in items)
+        gross_total = sum(float(item.get('gross_amount', 0)) for item in items)
+        credit_note_date = self._safe_date(
+            credit_note.get('credit_note_date') or credit_note.get('created_at')
+        )
+
+        items_html = ""
+        for item in items:
+            items_html += f"""
+                <tr>
+                    <td>{item.get('description', '')}</td>
+                    <td style="text-align: center;">{item.get('quantity', 0)}</td>
+                    <td style="text-align: right;">{float(item.get('unit_price', 0)):.2f} €</td>
+                    <td style="text-align: right;">{float(item.get('tax_rate', 19)):.0f}%</td>
+                    <td style="text-align: right; font-weight: bold;">{float(item.get('net_amount', 0)):.2f} €</td>
+                </tr>
+            """
+
+        reason = credit_note.get('reason', '')
+        if hasattr(reason, 'value'):
+            reason = reason.value
+
+        return credit_note_tpl.render(
+            base_styles=self._base_styles("#059669"),
+            company_header=self._company_header(),
+            company_footer=self._company_footer(),
+            credit_note=credit_note, customer_name=customer_name,
+            customer_address=customer_address,
+            items_html=items_html, net_total=net_total, tax_total=tax_total,
+            gross_total=gross_total, credit_note_date=credit_note_date, reason=reason
+        )
+
+    # =====================================================================
+    # DUNNING LETTER PDF
+    # =====================================================================
+
+    def generate_dunning_html(self, dunning: dict, invoice: dict, customer_data: dict = None) -> str:
+        """Generate HTML for dunning letter PDF"""
+        from .templates import dunning as dunning_tpl
+        customer_name, customer_address = self._format_customer(customer_data)
+        primary = PRIMARY_COLOR
+        cd = self._extract_company_display(primary)
+
+        return dunning_tpl.render(
+            dunning=dunning,
+            invoice=invoice,
+            customer_name=customer_name,
+            customer_address=customer_address,
+            primary=primary,
+            company_name=cd["company_name"],
+            company_street=cd["company_street"],
+            company_plz_city=cd["company_plz_city"],
+            company_phone=cd["company_phone"],
+            company_fax=cd["company_fax"],
+            company_email=cd["company_email"],
+            logo_html=cd["logo_html"],
+            company_info=self.company_info,
+        )
+
+    # =====================================================================
+    # SALES QUOTE PDF
+    # =====================================================================
+
+    def generate_sales_quote_html(
+        self, quote: dict, customer_data: dict = None,
+        language: str = "de", business_rules: dict = None,
+    ) -> str:
+        """Generate HTML for sales quote PDF"""
+        from .templates import sales_quote as sales_quote_tpl
+        customer_name, customer_address = self._format_customer(customer_data)
+
+        positions = quote.get('items', []) or quote.get('positions', [])
+        net_total = sum(float(p.get('total_price', 0) or 0) for p in positions)
+
+        quote_date = self._safe_date(quote.get('quote_date') or quote.get('created_at'))
+        valid_until = self._safe_date(quote.get('valid_until'), default_days_offset=30)
+
+        primary = PRIMARY_COLOR
+        cd = self._extract_company_display(primary)
+        cliche_label = self._get_cliche_label(language)
+        translations = self._build_translations(language)
+        article_translations = self._build_article_translations(language)
+        finish_map = self._get_finish_map(language)
+        sides_map = self._get_sides_map(language)
+
+        items_html = ""
+        cliche_total = 0.0
+        pos_counter = 0
+
+        for pos in positions:
+            qty = int(pos.get('quantity', 0) or 0)
+            qty_formatted = self._format_number(qty)
+            price_per_1000 = float(pos.get('price_per_1000', 0) or 0)
+            total_price = float(pos.get('total_price', 0) or 0)
+
+            cliche = pos.get('cliche_costs')
+            cliche_val = float(cliche) if cliche and float(cliche) > 0 else 0
+            if cliche_val > 0:
+                cliche_total += cliche_val
+
+            # Build specs
+            specs = self._build_item_specs(
+                pos, translations, language, finish_map, sides_map,
+                include_delivery_time=True,
+            )
+
+            # Staffed quantities
+            staffed_qty_html = self._build_staffed_qty_html(pos.get('staffed_prices', []))
+
+            pos_counter += 1
+            article_name = self._tr_article(
+                article_translations, language,
+                pos.get('article_id', ''), pos.get('article_name', ''),
+            )
+            qty_cell = (
+                staffed_qty_html if staffed_qty_html
+                else f'<div style="font-weight: 600;">{qty_formatted}</div>'
+            )
+
+            items_html += self._render_position_row(
+                pos_counter, article_name, specs, qty_cell,
+                f"{price_per_1000:.2f} €", f"{total_price:.2f} €", primary,
+            )
+
+            # Variants table
+            variants = pos.get('variants', [])
+            if variants:
+                items_html += self._render_variants_table(
+                    variants, translations, language, finish_map, primary,
+                )
+
+            # Cliche costs
+            if cliche_val > 0:
+                pos_counter += 1
+                items_html += self._render_cliche_row(
+                    pos_counter, cliche_label, article_name, cliche_val, primary,
+                )
+
+        # Add cliche total to net_total
+        if cliche_total > 0:
+            net_total += cliche_total
+        tax_total = net_total * 0.19
+        gross_total = net_total + tax_total
+
+        transport_table_html = self._build_transport_table_html(
+            quote, business_rules, primary, customer_data,
+        )
+
+        return sales_quote_tpl.render(
+            quote=quote, customer_name=customer_name, customer_address=customer_address,
+            items_html=items_html, net_total=net_total, tax_total=tax_total,
+            gross_total=gross_total, quote_date=quote_date, valid_until=valid_until,
+            primary=primary, company_name=cd['company_name'],
+            company_street=cd['company_street'], company_plz_city=cd['company_plz_city'],
+            company_phone=cd['company_phone'], company_fax=cd['company_fax'],
+            company_email=cd['company_email'], logo_html=cd['logo_html'],
+            company_info=self.company_info, language=language,
+            transport_table_html=transport_table_html,
+        )
+
+    def _render_variants_table(
+        self, variants: list, translations: dict, language: str,
+        finish_map: dict, primary: str,
+    ) -> str:
+        """Render variants sub-table HTML for a sales quote position"""
+        variants_label = {"de": "Varianten", "en": "Variants", "tr": "Varyantlar"}.get(language, "Varianten")
+        qty_label = {"de": "Menge", "en": "Quantity", "tr": "Miktar"}.get(language, "Menge")
+        vk_label = {"de": "VK/1.000", "en": "SP/1,000", "tr": "SF/1.000"}.get(language, "VK/1.000")
+        dt_label = {"de": "Lieferzeit", "en": "Delivery", "tr": "Teslimat"}.get(language, "Lieferzeit")
+        mat_label = {"de": "Material", "en": "Material", "tr": "Malzeme"}.get(language, "Material")
+        weeks_label_short = {"de": "Wo.", "en": "wk.", "tr": "hf."}.get(language, "Wo.")
+
+        variants_rows = ""
+        for v in variants:
+            v_desc = self._build_variant_material_desc(v, translations, finish_map)
+
+            v_qty = self._format_number(int(v.get('quantity', 0) or 0))
+            v_vk = (
+                f"{v['selected_vk_per_1000']:.2f} \u20ac"
+                if v.get('selected_vk_per_1000') else "\u2013"
+            )
+
+            v_dt_min = (v.get('delivery_time_min') or 0) + (v.get('supplier_delivery_time_min') or 0)
+            v_dt_max = (v.get('delivery_time_max') or 0) + (v.get('supplier_delivery_time_max') or 0)
+            if v_dt_min and v_dt_max:
+                v_delivery = f"{v_dt_min}\u2013{v_dt_max} {weeks_label_short}"
+            elif v_dt_min:
+                v_delivery = f"ab {v_dt_min} {weeks_label_short}"
+            elif v_dt_max:
+                v_delivery = f"bis {v_dt_max} {weeks_label_short}"
+            else:
+                v_delivery = "\u2013"
+
+            is_base = v.get('is_base', False)
+            row_bg = "background-color: rgba(134, 21, 75, 0.04);" if is_base else ""
+            base_badge = (
+                f'<span style="font-size:7px; background:#f3e8ee; color:{primary}; '
+                f'padding:1px 4px; border-radius:3px; margin-right:4px; font-weight:600;">'
+                f'Basis</span>'
+            ) if is_base else ''
+
+            variants_rows += f"""
+                        <tr style="{row_bg}">
+                            <td style="padding: 4px 6px; border-bottom: 1px solid #f3f4f6;">{base_badge}{v_desc}</td>
+                            <td style="padding: 4px 6px; text-align: right; border-bottom: 1px solid #f3f4f6;">{v_qty}</td>
+                            <td style="padding: 4px 6px; text-align: right; border-bottom: 1px solid #f3f4f6; font-weight: 600; color: {primary};">{v_vk}</td>
+                            <td style="padding: 4px 6px; text-align: right; border-bottom: 1px solid #f3f4f6;">{v_delivery}</td>
+                        </tr>"""
+
+        return f"""
+                <tr>
+                    <td style="border-bottom: 1px solid #e5e7eb;"></td>
+                    <td colspan="4" style="padding: 0 8px 10px 0; border-bottom: 1px solid #e5e7eb;">
+                        <div style="font-size: 9px; font-weight: 600; color: {primary}; margin-bottom: 4px;">{variants_label} ({len(variants)})</div>
+                        <table style="width: 100%; font-size: 9px; border-collapse: collapse;">
+                            <thead>
+                                <tr style="background-color: #f9fafb;">
+                                    <th style="text-align: left; padding: 4px 6px; border-bottom: 1px solid #e5e7eb; color: #6b7280; font-size: 8px; font-weight: 600;">{mat_label}</th>
+                                    <th style="text-align: right; padding: 4px 6px; border-bottom: 1px solid #e5e7eb; color: #6b7280; font-size: 8px; font-weight: 600;">{qty_label}</th>
+                                    <th style="text-align: right; padding: 4px 6px; border-bottom: 1px solid #e5e7eb; color: #6b7280; font-size: 8px; font-weight: 600;">{vk_label}</th>
+                                    <th style="text-align: right; padding: 4px 6px; border-bottom: 1px solid #e5e7eb; color: #6b7280; font-size: 8px; font-weight: 600;">{dt_label}</th>
+                                </tr>
+                            </thead>
+                            <tbody>{variants_rows}</tbody>
+                        </table>
+                    </td>
+                </tr>
+                """
+
+    def _build_variant_material_desc(
+        self, variant: dict, translations: dict, finish_map: dict,
+    ) -> str:
+        """Build material description string for a variant"""
+        v_mat_raw = (variant.get('material') or '').lower()
+        v_mat = self._tr_prop(translations, 'material_types', v_mat_raw) or v_mat_raw.upper()
+        v_thick = variant.get('material_thickness')
+        v_desc = v_mat
+        if v_thick:
+            v_desc += f" {v_thick} \u00b5"
+        # Compound materials
+        for cm in (variant.get('compound_materials') or []):
+            cm_mat_raw = (cm.get('material') or '').lower()
+            cm_mat = self._tr_prop(translations, 'material_types', cm_mat_raw) or cm_mat_raw.upper()
+            cm_thick = cm.get('thickness')
+            if cm_mat and cm_thick:
+                v_desc += f" + {cm_mat} {cm_thick} \u00b5"
+        return v_desc
+
+    # =====================================================================
+    # TRANSPORT TABLE (for Sales Quote PDF)
+    # =====================================================================
+
+    def _build_transport_table_html(
+        self, quote: dict, business_rules: dict = None,
+        primary: str = PRIMARY_COLOR, customer_data: dict = None,
+    ) -> str:
+        """Build transport calculation table for the PDF"""
+        tcd = quote.get("transport_calculation_data")
+        if not tcd:
+            return ""
+
+        combinations = tcd.get("combinations", [])
+        results = tcd.get("results", [])
+        saved_country = tcd.get("country")
+
+        # Fallback: resolve country from customer data
+        if not saved_country and customer_data:
+            ba = customer_data.get("billing_address") or {}
+            country_raw = (ba.get("country", "") or "").lower()
+            country_map = {
+                'deutschland': 'de', 'germany': 'de',
+                'österreich': 'au', 'austria': 'au',
+                'schweiz': 'ch', 'switzerland': 'ch',
+                'niederlande': 'nl', 'netherlands': 'nl',
+                'belgien': 'be', 'belgium': 'be',
+                'frankreich': 'fr', 'france': 'fr',
+                'dänemark': 'dk', 'denmark': 'dk',
+                'schweden': 'swe', 'sweden': 'swe',
+                'tschechien': 'cze', 'czech': 'cze',
+                'türkei': 'tr', 'turkey': 'tr',
+            }
+            saved_country = country_map.get(country_raw, country_raw[:2] if country_raw else 'de')
+        saved_country = saved_country or 'de'
+
+        if not combinations:
+            return ""
+
+        # Business rules
+        parcel_shipping = (business_rules or {}).get("parcel_shipping", {})
+        free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
+        min_threshold = parcel_shipping.get("transport_min_threshold", 0)
+
+        # Country key mappings
+        country_aliases = {
+            'de': ['de'], 'au': ['au'], 'ch': ['ch'], 'nl': ['nl'],
+            'be': ['be', 'bel'], 'fr': ['fr'], 'dk': ['dk', 'dk_1palette'],
+            'swe': ['swe', 'swe_1palette'], 'cze': ['cze'],
+        }
+        target_keys = country_aliases.get(saved_country, [saved_country])
+
+        combo_selections = tcd.get("combo_selections", {})
+
+        def fmt_eur(v):
+            return f"{v:,.2f} €".replace(',', 'X').replace('.', ',').replace('X', '.')
+
+        # Build rows - only include combinations selected for quote
+        selected_indices = set(tcd.get("selected_for_quote", range(len(combinations))))
+        rows_html = ""
+        for ci, combo in enumerate(combinations):
+            if ci not in selected_indices:
+                continue
+            label = combo.get("label", "")
+            value = combo.get("wert_eur", 0)
+            is_free = value >= free_threshold
+            sel = combo_selections.get(label, {})
+
+            # Determine transport cost display
+            if is_free:
+                cost_display = '<span style="color: #16a34a; font-weight: 600;">0,00 € (Frei Haus)</span>'
+            elif sel and sel.get("finalPrice", 0) > 0:
+                fp = sel["finalPrice"]
+                base_name = sel.get("baseName", "")
+                express = sel.get("express", 0)
+                nd_slot = sel.get("ndSlot", "")
+
+                cost_display = f'<span style="font-weight: 700;">{fmt_eur(fp)}</span>'
+
+                parts = []
+                palette = sel.get("palette", 0)
+                if palette > 0:
+                    if base_name:
+                        parts.append(f'{base_name} → Europalette: {fmt_eur(palette)}')
+                    else:
+                        parts.append(f'Europalette: {fmt_eur(palette)}')
+                elif base_name:
+                    parts.append(f'{base_name}: {fmt_eur(sel.get("basePrice", 0))}')
+                if express > 0:
+                    slot_label = f' ({nd_slot})' if nd_slot else ''
+                    parts.append(f'+Day Express{slot_label}: {fmt_eur(express)}')
+            else:
+                cheapest = self._find_cheapest_transport(
+                    results, label, target_keys, min_threshold,
+                )
+                if cheapest is not None:
+                    cost_display = f'<span style="color: #374151;">ab {fmt_eur(cheapest)}</span>'
+                else:
+                    cost_display = '<span style="color: #9ca3af;">–</span>'
+
+            value_str = f"{value:,.2f} €".replace(',', 'X').replace('.', ',').replace('X', '.')
+            bg = "background: #f0fdf4;" if is_free else ""
+            bold = "font-weight: 600;" if combo.get("isAll") else ""
+
+            rows_html += f"""
+                <tr style="{bg}">
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; {bold}">{label}</td>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right; font-family: monospace;">{value_str}</td>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{cost_display}</td>
+                </tr>"""
+
+        return f"""
+                <table style="width: 100%; border-collapse: collapse; font-size: 8px;">
+                    <thead>
+                        <tr style="background: #f3f4f6;">
+                            <th style="padding: 4px 6px; text-align: left; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">Kombination</th>
+                            <th style="padding: 4px 6px; text-align: right; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">Warenwert</th>
+                            <th style="padding: 4px 6px; text-align: right; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">Transportkosten</th>
+                        </tr>
+                    </thead>
+                    <tbody>{rows_html}</tbody>
+                </table>"""
+
+    @staticmethod
+    def _find_cheapest_transport(
+        results: list, label: str, target_keys: list, min_threshold: float,
+    ) -> Optional[float]:
+        """Find cheapest valid transport price for a combination"""
+        result_entry = None
+        for r in results:
+            if r.get("titel") == label:
+                result_entry = r
+                break
+
+        if not result_entry:
+            return None
+
+        cheapest = None
+        prov_data = result_entry.get("daten", [{}])[0] if result_entry.get("daten") else {}
+        for prov_val in prov_data.values():
+            if not isinstance(prov_val, dict):
+                continue
+            for tk in target_keys:
+                raw = prov_val.get(tk)
+                if not raw:
+                    continue
+                cleaned = re.sub(r'[^\d.,]', '', str(raw)).replace(',', '.')
+                try:
+                    price = float(cleaned)
+                except ValueError:
+                    continue
+                if price <= 0:
+                    continue
+                if min_threshold > 0 and price < min_threshold:
+                    continue
+                if cheapest is None or price < cheapest:
+                    cheapest = price
+
+        return cheapest
+
+    # =====================================================================
+    # PURCHASE ORDER PDF
+    # =====================================================================
+
+    def generate_purchase_order_html(
+        self, order: dict, supplier_data: dict = None, language: str = "de",
+    ) -> str:
+        """Generate HTML for purchase order PDF - matching sales quote style"""
+        from .templates import purchase_order as purchase_order_tpl
+
+        supplier_name, supplier_address, supplier_contact = self._format_supplier(supplier_data)
+
+        items = order.get('items', [])
+        net_total = sum(float(item.get('total_price') or 0) for item in items)
+
+        # Date handling
+        order_date = self._safe_date(order.get('order_date') or order.get('created_at'))
+        delivery_date = order.get('delivery_date') or order.get('liefertermin', '')
+        if delivery_date:
+            delivery_date = self._safe_date(delivery_date).strftime('%d.%m.%Y')
+        shipping_date = order.get('shipping_date') or order.get('versanddatum', '')
+        if shipping_date:
+            shipping_date = self._safe_date(shipping_date).strftime('%d.%m.%Y')
+        payment_terms = order.get('payment_terms') or order.get('zahlungsfrist', '')
+        if payment_terms and isinstance(payment_terms, (int, float)):
+            payment_terms = f"{int(payment_terms)} Tage netto"
+        delivery_method = order.get('delivery_method') or order.get('lieferart', '')
+
+        # Translation helpers
+        translations = self._build_translations(language)
+        article_translations = self._build_article_translations(language)
+        finish_map = self._get_finish_map(language)
+        sides_map = self._get_sides_map(language)
+        cliche_label = self._get_cliche_label(language)
+
+        primary = PRIMARY_COLOR
+        items_html = ""
+        cliche_total = 0.0
+        pos_counter = 0
+
+        for item in items:
+            qty_formatted = self._format_number(int(item.get('quantity', 0)))
+
+            cliche = item.get('cliche_costs')
+            cliche_val = float(cliche) if cliche and float(cliche) > 0 else 0
+            if cliche_val > 0:
+                cliche_total += cliche_val
+
+            # Build specs
+            specs = self._build_item_specs(
+                item, translations, language, finish_map, sides_map,
+                include_delivery_time=False,
+                show_alternatives=False,
+            )
+
+            pos_counter += 1
+            article_name = self._tr_article(
+                article_translations, language,
+                item.get('article_id', ''), item.get('article_name', ''),
+            )
+            purchase_price = float(item.get('purchase_price_per_1000') or 0)
+            total_price = float(item.get('total_price') or 0)
+
+            items_html += self._render_position_row(
+                pos_counter, article_name, specs, qty_formatted,
+                f"{purchase_price:.2f} €", f"{total_price:.2f} €", primary,
+            )
+
+            if cliche_val > 0:
+                pos_counter += 1
+                items_html += self._render_cliche_row(
+                    pos_counter, cliche_label, article_name, cliche_val, primary,
+                )
+
+        if cliche_total > 0:
+            net_total += cliche_total
+        tax_total = net_total * 0.19
+        gross_total = net_total + tax_total
+
+        return purchase_order_tpl.render(
+            company_info=self.company_info, order=order,
+            supplier_name=supplier_name, supplier_address=supplier_address,
+            supplier_contact=supplier_contact,
+            items_html=items_html, net_total=net_total, tax_total=tax_total,
+            gross_total=gross_total, order_date=order_date,
+            delivery_date=delivery_date, shipping_date=shipping_date,
+            payment_terms=payment_terms, delivery_method=delivery_method,
+            language=language, primary=primary,
+        )
+
+    @staticmethod
+    def _format_supplier(supplier_data: dict) -> tuple:
+        """Format supplier name, address, and contact"""
+        if not supplier_data:
+            return "Unbekannter Lieferant", "", ""
+
+        supplier_name = (
+            supplier_data.get('name', '')
+            or supplier_data.get('company_name', '')
+            or "Unbekannter Lieferant"
+        )
+        addr = supplier_data.get('supplier_address') or {}
+        addr_parts = []
+        if addr.get('street'):
+            addr_parts.append(addr['street'])
+        plz_city = f"{addr.get('postal_code', '')} {addr.get('city', '')}".strip()
+        if plz_city:
+            addr_parts.append(plz_city)
+        if addr.get('country'):
+            addr_parts.append(addr['country'])
+        supplier_address = "<br>".join(addr_parts)
+        supplier_contact = (
+            supplier_data.get('email_orders')
+            or supplier_data.get('email_inquiries')
+            or supplier_data.get('email', '')
+        )
+        return supplier_name, supplier_address, supplier_contact
+
+    # =====================================================================
+    # ORDER CONFIRMATION PDF
+    # =====================================================================
+
+    def generate_order_confirmation_html(
+        self, confirmation: dict, customer_data: dict = None, language: str = "de",
+        business_rules: dict = None,
+    ) -> str:
+        """Generate HTML for order confirmation PDF - matches sales quote design"""
+        from .templates import order_confirmation as oc_tpl
+        customer_name, customer_address = self._format_customer(customer_data)
+
+        items = confirmation.get('items', [])
+        net_total = sum(float(item.get('total_price', 0) or 0) for item in items)
+
+        confirmation_date = self._safe_date(
+            confirmation.get('confirmation_date') or confirmation.get('created_at')
+        )
+
+        primary = PRIMARY_COLOR
+        cd = self._extract_company_display(primary)
+
+        # Translation helpers
+        translations = self._build_translations(language)
+        article_translations = self._build_article_translations(language)
+        finish_map = self._get_finish_map(language)
+        sides_map = self._get_sides_map(language)
+
+        cliche_total = 0.0
+        pos_counter = 0
+        items_html = ""
+
+        for pos in items:
+            qty = int(pos.get('quantity', 0) or 0)
+            qty_formatted = self._format_number(qty)
+            unit_price = float(pos.get('unit_price', 0) or 0)
+            total_price = float(pos.get('total_price', 0) or 0)
+
+            cliche = pos.get('cliche_costs')
+            cliche_val = float(cliche) if cliche and float(cliche) > 0 else 0
+            if cliche_val > 0:
+                cliche_total += cliche_val
+
+            # Build specs
+            specs = self._build_item_specs(
+                pos, translations, language, finish_map, sides_map,
+                include_delivery_time=False,
+                show_alternatives=False,
+            )
+
+            # Staffed quantities
+            staffed_qty_html = self._build_staffed_qty_html(pos.get('staffed_prices', []))
+
+            pos_counter += 1
+            article_name = self._tr_article(
+                article_translations, language,
+                pos.get('article_id', ''), pos.get('article_name', ''),
+            )
+            qty_cell = (
+                staffed_qty_html if staffed_qty_html
+                else f'<div style="font-weight: 600;">{qty_formatted}</div>'
+            )
+
+            items_html += self._render_position_row(
+                pos_counter, article_name, specs, qty_cell,
+                f"{unit_price:.2f} €", f"{total_price:.2f} €", primary,
+            )
+
+            if cliche_val > 0:
+                pos_counter += 1
+                items_html += self._render_cliche_row(
+                    pos_counter, "Klischeekosten zu", article_name, cliche_val, primary,
+                )
+
+        if cliche_total > 0:
+            net_total += cliche_total
+        tax_total = net_total * 0.19
+        gross_total = net_total + tax_total
+
+        # Extract free shipping threshold from business rules
+        parcel_shipping = (business_rules or {}).get("parcel_shipping", {})
+        free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
+
+        return oc_tpl.render(
+            confirmation=confirmation, customer_name=customer_name,
+            customer_address=customer_address,
+            items_html=items_html, net_total=net_total, tax_total=tax_total,
+            gross_total=gross_total, confirmation_date=confirmation_date, primary=primary,
+            company_name=cd['company_name'], company_street=cd['company_street'],
+            company_plz_city=cd['company_plz_city'], company_phone=cd['company_phone'],
+            company_fax=cd['company_fax'], company_email=cd['company_email'],
+            logo_html=cd['logo_html'], company_info=self.company_info,
+            free_threshold=free_threshold,
+        )
+
+    # =====================================================================
+    # RUNNING SHEET PDF
+    # =====================================================================
+
+    def generate_running_sheet_html(self, sheet: dict) -> str:
+        """Generate HTML for running sheet PDF"""
+        from .templates import running_sheet as rs_tpl
+        sheet_date = self._safe_date(sheet.get('created_at'))
+
+        articles_html = ""
+        for article in sheet.get('articles', []):
+            qty_formatted = self._format_number(int(article.get('quantity', 0) or 0))
+            price = float(article.get('price', 0) or 0)
+            articles_html += f"""
+                <tr>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{article.get('article_name', '')}</td>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{article.get('info', '')}</td>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{article.get('material', '')}</td>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{qty_formatted}</td>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{price:.2f} €</td>
+                </tr>
+            """
+
+        if not articles_html:
+            for item in sheet.get('items', []):
+                qty_formatted = self._format_number(int(item.get('quantity', 0) or 0))
+                articles_html += f"""
+                    <tr>
+                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{item.get('article_name', '')}</td>
+                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{item.get('variant_number', '')}</td>
+                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{item.get('material', '')}</td>
+                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{qty_formatted}</td>
+                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">-</td>
+                    </tr>
+                """
+
+        sheet_number = sheet.get('sheet_number') or sheet.get('quote_number') or ''
+        return rs_tpl.render(
+            company_info=self.company_info, sheet=sheet,
+            articles_html=articles_html, sheet_date=sheet_date,
+            sheet_number=sheet_number,
+        )
+
+    # =====================================================================
+    # PACKING LIST PDF
+    # =====================================================================
+
+    def generate_packing_list_html(self, packing_list: dict) -> str:
+        """Generate HTML for packing list PDF"""
+        from .templates import packing_list as pl_tpl
+        packed_at = self._safe_date(
+            packing_list.get('packed_at') or packing_list.get('created_at')
+        )
+
+        items_html = ""
+        for item in packing_list.get('items', []):
+            total_weight = float(item.get('quantity', 0)) * float(item.get('weight_per_unit', 0))
+            items_html += f"""
+                <tr>
+                    <td>{item.get('article_name', '')}</td>
+                    <td>{item.get('article_number', '')}</td>
+                    <td style="text-align: center;">{item.get('quantity', 0)}</td>
+                    <td style="text-align: right;">{float(item.get('weight_per_unit', 0)):.2f}</td>
+                    <td style="text-align: right;">{total_weight:.2f}</td>
+                    <td>{item.get('special_handling', '') or '-'}</td>
+                </tr>
+            """
+
+        return pl_tpl.render(
+            packing_list=packing_list, items_html=items_html, packed_at=packed_at,
+        )
+
+    # =====================================================================
+    # PDF GENERATION
+    # =====================================================================
+
+    def generate_pdf(self, html_content: str, filename: str, output_dir: str = "/tmp/pdfs") -> str:
+        """Generate PDF from HTML content"""
+        Path(output_dir).mkdir(parents=True, exist_ok=True)
+        pdf_path = Path(output_dir) / filename
+        weasyprint.HTML(string=html_content).write_pdf(str(pdf_path))
+        return str(pdf_path)
+
+    def generate_pdf_bytes(self, html_content: str) -> bytes:
+        """Generate PDF and return as bytes"""
+        return weasyprint.HTML(string=html_content).write_pdf()
+
+
+# Singleton instance
+pdf_service = PDFService()

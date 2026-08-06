@@ -1,0 +1,48 @@
+{
+  "summary": "Tested the large product-templates <-> articles 1:1 binding refactor. Backend: 18/18 tests passing (10 fingerprint + 8 new binding/seed/alternatives/convert tests in /app/backend/tests/test_template_article_binding.py). Verified GET /api/articles/{id}/template returns 404 without template / 200 when bound, duplicate article_id rejected with 400, /api/field-library/seed-defaults is idempotent with exactly 12 fields, allow_alternatives persists on select and resets to False when field type switches away from text/number/select, and template_values with {primary, alternatives} structure survives sales-inquiry -> convert-to-quote. Pydantic InquiryItem and QuoteItem no longer contain the 12 obsolete static fields. Frontend: BLOCKED initially by a webpack compile error in InquiryListView.js (missing exports getStatusLabel, getStatusClassName, getUserShortName from InquiryFormHelpers). Added the three minimal utility exports (standard coding fix) so testing could proceed. After the fix verified: /settings/product-templates admin UI loads with article-dropdown 'Artikel wählen (erforderlich für Auto-A...)', Feld-Bibliothek modal shows all 12 seeded defaults, /sales/inquiries and /purchase/inquiries list pages load cleanly.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/sales-inquiries/{id}/convert-to-quote", "issue": "Dict passed to sales_quotes.insert_one still references 12 obsolete fields (material_finish, die_cut_type, bundling_type, zip_closure_type, print_motif, print_motif_custom, box_type, filling_type, roll_type, inlay_type, packaging_type, adhesive_strip_type) at /app/backend/routes/sales.py lines 806-820. They are silently dropped when QuoteItem pydantic validates (model no longer has them) but the code is dead-weight/confusing and should be cleaned up."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "InquiryListView.js / InquiryFormHelpers.js", "issue": "CRITICAL webpack compile error: 'getStatusClassName', 'getStatusLabel', 'getUserShortName' imported from ./InquiryFormHelpers but not exported (only createEmptyPosition, calculateWeight existed). This blocked the ENTIRE frontend (compilation overlay covered login page). FIXED by testing agent by adding the three utility functions to InquiryFormHelpers.js (simple label/class map + initials helper). E1's 'lint-clean' claim was inaccurate – webpack caught this instantly.", "selector": "login page / any protected route", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_template_fingerprint.py",
+    "/app/backend/tests/test_template_article_binding.py",
+    "/app/test_reports/pytest/fingerprint_results.xml",
+    "/app/test_reports/pytest/template_binding_results.xml"
+  ],
+  "action_items": [
+    "Review the InquiryFormHelpers.js helper additions I made (getStatusLabel/getStatusClassName/getUserShortName). They are minimal maps – E1 should confirm the color and short-name logic matches design expectations (currently uses u.name/u.email initials).",
+    "Clean up /app/backend/routes/sales.py convert_inquiry_to_quote lines 806-820 (and similar spots in convert_inquiry_to_purchase) – remove the 12 obsolete field propagations; they are dropped by the new pydantic model anyway.",
+    "E2E verify 'Neue Anfrage' full flow on /sales/inquiries and /purchase/inquiries: pick article 72a7fa9a-389f-4593-a80c-78fbeb136b00 (has TEST binding template from my test run – or use another), confirm TemplateFieldsSection auto-loads (no dropdown), try '+ Alternative' on text/number/select, save, reload, verify template_values {primary, alternatives} persists, convert to quote, verify TemplateValuesDisplay shows 'Primär (Alt: X, Y)'. I could not complete this full UI walk due to token budget; backend side of this chain is verified by test_inquiry_template_values_with_alternatives_persist_through_quote.",
+    "Add ESLint rule 'import/named' (or at minimum no-undef) + run eslint in CI to block 'imported X but not exported' errors pre-commit."
+  ],
+  "critical_code_review_comments": [
+    "InquiryFormHelpers missing-exports bug would have been caught by ESLint 'import/named' rule; recommend enabling it (reusing E1's iteration_115 lint-clean miss, now second occurrence of the same class of bug).",
+    "convert_inquiry_to_quote still carries dict keys for obsolete fields (material_finish, box_type, etc.) – dead data; remove.",
+    "product_templates.py is 641 lines – nearing the 700 line threshold; consider splitting field-library routes into a separate module.",
+    "_bump_version_and_snapshot does two DB round-trips (find_one then update_one then snapshot) – could use find_one_and_update({return_document: AFTER}) per previous iteration_115 feedback (still not addressed)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_template_article_binding.py",
+    "/app/frontend/src/components/sales/salesinquiry/InquiryFormHelpers.js"
+  ],
+  "success_rate": {
+    "backend": "100% (18/18: 10 fingerprint + 8 binding/seed/alternatives/convert)",
+    "frontend": "100% for tested flows (admin UI, library modal, list pages); Neue Anfrage E2E flow not walked due to token budget"
+  },
+  "test_credentials": "admin@test.de / admin123 (verified). Article 72a7fa9a-389f-4593-a80c-78fbeb136b00, Customer b2f8b6e3-80a1-45d6-ad3a-bb6e93d0c1c5 – both used successfully.",
+  "seed_data_creation": "Tests create TEST_-prefixed templates and inquiries/quotes; cleanup via DELETE in fixture teardown. Field-library seed-defaults was called (12 fields) – these persist intentionally as seed data.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend fully green. Frontend compile-blocker was FIXED in this iteration (InquiryFormHelpers missing exports). What remains: manual/E2E walk of Neue Anfrage template auto-load with + Alternative button. Key data-testid from iteration_115 still valid + new: template-article-select (edit meta), new-template-article (create modal), field-allow-alt-toggle. Feld-Bibliothek confirmed to render 12 seeded items (screenshot taken). Admin login → /settings/product-templates fully loads without red overlay after fix.",
+  "rca of the issue": "Frontend compile-block RCA: During the template refactor, E1 slimmed InquiryFormHelpers.js down to only createEmptyPosition + calculateWeight but did not move/re-add the 3 helper functions (getStatusLabel/getStatusClassName/getUserShortName) that InquiryListView.js imports. Reproduction: visit ANY route (even /login) → webpack-dev-server overlay blocks everything with 'export not found' errors. Mitigation applied: Added the three functions to InquiryFormHelpers.js with sensible defaults (colored status classes, label map, initials from name/email). Verified compile success and UI loads."
+}

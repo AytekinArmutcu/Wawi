@@ -1,0 +1,68 @@
+{
+  "summary": "Tested new Wareneingang workflow: Items now only appear in Wareneingang after 'Geliefert' (delivered_quantity) is entered in Produktionsplan. Backend tests pass (9/9, 2 skipped). Frontend UI verified working correctly.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_warehouse_incoming_workflow.py",
+    "/app/test_reports/pytest/pytest_warehouse_incoming_workflow.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_warehouse_incoming_workflow.py"
+  ],
+  "success_rate": {
+    "backend": "100% (9 passed, 2 skipped)",
+    "frontend": "100%"
+  },
+  "test_credentials": "admin@test.de / admin123",
+  "seed_data_creation": "None - used existing PO entries in Produktionsplan (KW 14)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Wareneingang workflow verified. 3 POs in Produktionsplan (BEST-2026-00003, BEST-2026-00002, BEST-2026-00001). All existing items have ready_for_incoming=true and sent_to_logistics=true, so Wareneingang shows 0 Offen and 4 In Logistik. To test full new flow: create new PO, set to 'ordered', verify in Produktionsplan, enter delivered qty, verify in Wareneingang.",
+  "features_tested": {
+    "backend_delivered_quantity_endpoint": "PASS - PUT /api/production-plan/{id}/items/{idx}/delivered-quantity sets ready_for_incoming=true",
+    "backend_auto_status_update": "PASS - PO status auto-updates to 'delivered' when delivered_quantity > 0",
+    "backend_warehouse_incoming_items": "PASS - GET /api/warehouse/incoming/items only shows items with ready_for_incoming=true",
+    "backend_soll_menge_is_delivered_qty": "PASS - expected_quantity in Wareneingang = delivered_quantity from Produktionsplan",
+    "backend_receive_items": "PASS - PUT /api/warehouse/incoming/receive saves received_quantity (Ist-Menge)",
+    "backend_send_to_logistics": "PASS - POST /api/warehouse/incoming/send-to-logistics marks items",
+    "backend_filter_by_supplier": "PASS - Filtering by supplier works",
+    "backend_filter_by_week": "PASS - Filtering by KW works",
+    "frontend_produktionsplan_geliefert_column": "PASS - 'Geliefert' column shows in main table",
+    "frontend_expanded_row_geliefert_input": "PASS - Expanded row shows 'Geliefert:' input per position",
+    "frontend_save_button": "PASS - 'Speichern' button present and functional",
+    "frontend_im_wareneingang_badge": "PASS - 'Im Wareneingang' badge appears after saving delivered qty",
+    "frontend_percentage_indicator": "PASS - Shows '160% der Bestellmenge' percentage",
+    "frontend_wareneingang_offen_tab": "PASS - Shows 0 Offen (all items sent to logistics)",
+    "frontend_wareneingang_in_logistik_tab": "PASS - Shows 4 In Logistik (migrated items)",
+    "frontend_soll_ist_columns": "PASS - Soll-Menge and Ist-Menge columns present in Wareneingang"
+  },
+  "workflow_verified": {
+    "step1_po_ordered": "PO with status 'ordered' appears in Produktionsplan",
+    "step2_enter_geliefert": "User enters 'Geliefert' quantity per position in expanded row",
+    "step3_save_marks_ready": "Saving sets ready_for_incoming=true on item",
+    "step4_appears_in_wareneingang": "Item now appears in Wareneingang 'Offen' tab",
+    "step5_soll_menge": "Soll-Menge = delivered_quantity from Produktionsplan",
+    "step6_ist_menge_empty": "Ist-Menge starts empty for new items",
+    "step7_send_to_logistics": "After entering Ist-Menge, can send to logistics"
+  },
+  "test_data_observed": {
+    "produktionsplan_entries": [
+      {"order": "BEST-2026-00003", "customer": "Schmidt und Soehne KG", "menge": 5000, "geliefert": 8000},
+      {"order": "BEST-2026-00002", "customer": "Müller Verpackungen GmbH", "menge": 10000, "geliefert": 1000},
+      {"order": "BEST-2026-00001", "customer": "Schmidt und Soehne KG", "menge": 5000, "geliefert": 4999}
+    ],
+    "wareneingang_counts": {
+      "offen": 0,
+      "in_logistik": 4
+    }
+  }
+}

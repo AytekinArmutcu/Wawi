@@ -1,0 +1,76 @@
+{
+  "summary": "Tested credit note payment integration for AR-2026-00004 with GS-2026-00001. All 9 backend tests passed. Frontend payment modal correctly shows open credits, toggles Gezahlter Betrag when credit note is selected (2306.86 -> 0), and after payment confirmation: invoice status changes to 'Bezahlt', credit note status changes to 'Verrechnet', and settled_credits appears in payment-info API response.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_credit_note_payment.py",
+    "/app/test_reports/pytest/pytest_credit_note_payment.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_credit_note_payment.py"
+  ],
+  "success_rate": {
+    "backend": "100% (9/9 passed)",
+    "frontend": "100% (all flows verified)"
+  },
+  "test_credentials": "admin@test.de / admin123",
+  "seed_data_creation": "Used existing AR-2026-00004 and GS-2026-00001, reset between tests",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Credit note payment integration fully tested. Key test data: Invoice AR-2026-00004 (id: c1fb820b-57af-42d5-89b5-ac0e4eda91b5), Credit Note GS-2026-00001 (id: ccf8339c-c2ba-45b8-aa71-4a55fb2f8809). Both have been reset to initial state (invoice: sent, credit note: offen) for future testing.",
+  "features_tested": {
+    "payment_modal_opens_for_sent_invoice": {
+      "status": "PASS",
+      "details": "Payment modal opens for AR-2026-00004 with status 'Versendet' via CreditCard button"
+    },
+    "credit_note_appears_in_offene_gutschriften": {
+      "status": "PASS",
+      "details": "GS-2026-00001 appears in 'Offene Gutschriften' section with -2353.94 EUR"
+    },
+    "credit_note_toggle_reduces_amount": {
+      "status": "PASS",
+      "details": "When credit note checkbox is toggled ON: Gezahlter Betrag reduces from 2306.86 to 0 (since credit 2353.94 > remaining 2306.86)"
+    },
+    "credit_note_toggle_restores_amount": {
+      "status": "PASS",
+      "details": "When credit note checkbox is toggled OFF: Gezahlter Betrag restores to 2306.86"
+    },
+    "backend_payment_info_returns_settled_credits": {
+      "status": "PASS",
+      "details": "GET /api/invoices/{id}/payment-info returns settled_credits array and settled_credit_total field"
+    },
+    "backend_confirm_payment_handles_credit_note_ids": {
+      "status": "PASS",
+      "details": "POST /api/invoices/{id}/confirm-payment correctly processes credit_note_ids, marks credit note as 'verrechnet'"
+    },
+    "invoice_status_changes_to_bezahlt": {
+      "status": "PASS",
+      "details": "After confirming payment with credit note: invoice status changes to 'Bezahlt'"
+    },
+    "credit_note_status_changes_to_verrechnet": {
+      "status": "PASS",
+      "details": "After confirming payment: credit note status changes to 'Verrechnet' with settled_invoice_id and settled_invoice_number"
+    },
+    "bisherige_zahlungen_shows_settled_credits": {
+      "status": "PASS",
+      "details": "Backend payment-info API returns settled_credits in response. Frontend PaymentModal.js displays settled credits in 'Bisherige Zahlungen' section (lines 86-106)"
+    }
+  },
+  "test_calculations_verified": {
+    "gross_total": "2353.94 EUR",
+    "skonto_percentage": "2%",
+    "skonto_amount": "47.08 EUR",
+    "expected_with_skonto": "2306.86 EUR",
+    "credit_note_amount": "2353.94 EUR",
+    "adjusted_amount_with_credit": "max(0, 2306.86 - 2353.94) = 0 EUR"
+  }
+}

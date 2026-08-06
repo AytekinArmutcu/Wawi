@@ -1,0 +1,62 @@
+{
+  "summary": "Tested Quote Variant Total Calculation Fix. Bug: Gesamtbetrag was always 0,00€ when items had variants with selected_vk_per_1000 prices. Fix: Backend helper calculate_item_total() and recalculate_quote_totals() now correctly sum variant-level VK prices. All backend tests pass (8/8). Frontend displays correct totals.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_quote_variant_totals.py",
+    "/app/test_reports/pytest/pytest_quote_variant_totals.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_quote_variant_totals.py"
+  ],
+  "success_rate": {
+    "backend": "100% (8/8 tests passed)",
+    "frontend": "100%"
+  },
+  "test_credentials": "admin@test.de / admin123",
+  "seed_data_creation": "None - used existing test quotes ANG-2026-00003 (variant-based) and ANG-2026-00001 (non-variant)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Quote variant total calculation fix verified. ANG-2026-00003 has 2 variants: Variant A (qty=5000, VK=50.0€/1000) and Variant B (qty=10000, VK=420.0€/1000). Total correctly calculated as 4450.0€ subtotal + 845.5€ tax = 5295.5€. Non-variant quote ANG-2026-00001 also calculates correctly (500.0€ subtotal, 595.0€ total). Frontend edit mode shows VK input fields with data-testid='quote-variant-vk-input-{index}'.",
+  "features_tested": {
+    "backend_calculate_item_total": "PASS - Correctly sums variant VK prices (selected_vk_per_1000 * quantity / 1000)",
+    "backend_recalculate_quote_totals": "PASS - Correctly calculates subtotal, tax (19%), and total",
+    "get_sales_quote_endpoint": "PASS - Returns correct totals for variant-based quotes",
+    "list_sales_quotes_endpoint": "PASS - Returns correct totals in list view",
+    "non_variant_calculation": "PASS - price_per_1000 * quantity / 1000 still works",
+    "frontend_total_display": "PASS - Gesamtbetrag shows correct value (5295.50 €)",
+    "frontend_tax_display": "PASS - MwSt. shows correct value (845.50 €)",
+    "frontend_vk_input_fields": "PASS - VK input fields visible in edit mode with correct data-testid"
+  },
+  "test_data_verified": {
+    "ANG-2026-00003": {
+      "quote_id": "c4ee4d9d-1479-46dd-822d-5903b692e959",
+      "type": "variant-based",
+      "variants": [
+        {"label": "Variante A - 5.000", "quantity": 5000, "selected_vk_per_1000": 50.0, "calculated": 250.0},
+        {"label": "Variante B - 10.000", "quantity": 10000, "selected_vk_per_1000": 420.0, "calculated": 4200.0}
+      ],
+      "subtotal": 4450.0,
+      "tax_amount": 845.5,
+      "total_amount": 5295.5
+    },
+    "ANG-2026-00001": {
+      "quote_id": "37ee6bf4-94d7-4722-9cae-8c44696648dc",
+      "type": "non-variant",
+      "price_per_1000": 50.0,
+      "quantity": 10000,
+      "subtotal": 500.0,
+      "tax_amount": 95.0,
+      "total_amount": 595.0
+    }
+  }
+}

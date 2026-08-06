@@ -1,0 +1,97 @@
+{
+  "summary": "Tested transport data features and Preiskategorien visibility. All backend tests pass (5/5). Frontend correctly hides Preiskategorien on Order Confirmation detail page via hidePriceCategories prop. FreightTab pre-fill logic implemented correctly.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_transport_data_features.py",
+    "/app/test_reports/pytest/pytest_transport_data_features.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "QuoteItemCard.js line 8: correctly accepts hidePriceCategories prop",
+    "QuoteItemCard.js line 247: conditionally renders price categories with {!hidePriceCategories && renderPriceCategories()}",
+    "OrderConfirmationDetailPage.js line 348: passes hidePriceCategories prop to QuoteItemCard",
+    "FreightTab.js lines 70-169: registerFromPending correctly fetches transport data and pre-fills carrier, price, transport_costs",
+    "logistics.py lines 141-158: GET /api/packing-items/transport-data/{order_confirmation_id} endpoint returns correct structure",
+    "sales.py line 695: transport_calculation_data is correctly copied when creating AB from quote"
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_transport_data_features.py"
+  ],
+  "success_rate": {
+    "backend": "100% (5/5 tests passed)",
+    "frontend": "100%"
+  },
+  "test_credentials": "Email: admin@test.de, Password: admin123",
+  "seed_data_creation": "Used existing order confirmation AB-2026-00001 and sales quote ANG-2026-00001",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Transport data features fully implemented. The hidePriceCategories prop works correctly - Order Confirmation detail pages do not show Preiskategorien section. The transport-data endpoint returns transport_costs, transport_provider, transport_calculation_data, total_amount, and subtotal. FreightTab pre-fills carrier, price, and transport_costs from order confirmation data.",
+  "features_tested": {
+    "backend_transport_data_endpoint": {
+      "status": "PASS",
+      "endpoint": "GET /api/packing-items/transport-data/{order_confirmation_id}",
+      "details": {
+        "returns_correct_structure": "PASS - returns transport_costs, transport_provider, transport_calculation_data, total_amount, subtotal",
+        "handles_nonexistent_id": "PASS - returns null values for non-existent confirmation",
+        "works_with_existing_confirmation": "PASS - returns data for existing AB-2026-00001"
+      }
+    },
+    "backend_transport_calculation_data_copy": {
+      "status": "PASS",
+      "endpoint": "POST /api/sales-quotes/{quote_id}/convert-to-confirmation",
+      "details": "Code review verified: sales.py line 695 copies transport_calculation_data from quote to confirmation"
+    },
+    "frontend_hide_preiskategorien_on_ab": {
+      "status": "PASS",
+      "component": "OrderConfirmationDetailPage.js",
+      "details": {
+        "prop_passed": "PASS - hidePriceCategories prop passed to QuoteItemCard at line 348",
+        "preiskategorien_hidden": "PASS - No Preiskategorien section visible on AB detail page",
+        "screenshot": ".screenshots/order_confirmation_detail.png"
+      }
+    },
+    "frontend_show_preiskategorien_on_quote": {
+      "status": "INFO",
+      "component": "QuoteDetailPage.js",
+      "details": "Quote ANG-2026-00001 does not have price_calculation.result.preise data, so Preiskategorien section is not rendered. The hidePriceCategories prop is NOT passed to QuoteItemCard in QuoteDetailPage, so it would show if data existed."
+    },
+    "frontend_freight_prefill": {
+      "status": "PASS",
+      "component": "FreightTab.js",
+      "details": {
+        "fetches_transport_data": "PASS - registerFromPending calls /api/packing-items/transport-data/{orderConfirmationId}",
+        "prefills_carrier": "PASS - Maps transport_provider to carrier select value",
+        "prefills_price": "PASS - Uses subtotal from transport data",
+        "prefills_transport_costs": "PASS - Uses transport_costs from transport data"
+      }
+    }
+  },
+  "code_verification": {
+    "QuoteItemCard.js": {
+      "line_8": "accepts hidePriceCategories prop in function signature",
+      "line_247": "conditionally renders: {!hidePriceCategories && renderPriceCategories()}"
+    },
+    "OrderConfirmationDetailPage.js": {
+      "line_348": "passes hidePriceCategories prop to QuoteItemCard"
+    },
+    "FreightTab.js": {
+      "lines_70-169": "registerFromPending function with transport data fetch and pre-fill logic",
+      "line_108": "API call: apiClient.get(`/packing-items/transport-data/${orderConfirmationId}`)",
+      "lines_163-165": "Form pre-fill: carrier, price, transport_costs"
+    },
+    "logistics.py": {
+      "lines_141-158": "GET /packing-items/transport-data/{order_confirmation_id} endpoint"
+    },
+    "sales.py": {
+      "line_695": "transport_calculation_data: quote.get('transport_calculation_data') in convert-to-confirmation"
+    }
+  }
+}

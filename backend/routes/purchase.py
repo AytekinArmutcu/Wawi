@@ -1,0 +1,2195 @@
+"""
+Purchase Routes für das ERP-System
+Enthält: Purchase Inquiries, Purchase Orders, Purchase Folders, Order Folders, Production Plan
+"""
+from fastapi import APIRouter, HTTPException, Depends, Body
+from typing import List, Dict, Any
+from datetime import datetime, timezone
+import uuid
+
+from models import (
+    User, UserRole,
+    PurchaseInquiry, PurchaseInquiryCreate,
+    PurchaseOrder, PurchaseOrderUpdate,
+    PurchaseFolder, PurchaseFolderCreate, PurchaseFolderUpdate,
+    OrderFolder, OrderFolderCreate, OrderFolderUpdate,
+    ProductionPlanEntry, ProductionPlanEntryUpdate
+)
+from .helpers import get_db, get_current_user, generate_order_number
+
+router = APIRouter()
+
+
+def _visible_folder_query(current_user: User) -> dict:
+    """Folders are private per creator unless is_public=True."""
+    return {"$or": [{"is_public": True}, {"created_by": current_user.id}]}
+
+
+# ============================================================================
+# PURCHASE FOLDER ROUTES
+# ============================================================================
+
+@router.post("/purchase-folders", response_model=PurchaseFolder)
+async def create_purchase_folder(folder_data: PurchaseFolderCreate, current_user: User = Depends(get_current_user)):
+    """Create a new purchase folder"""
+    db = get_db()
+    folder = PurchaseFolder(**folder_data.dict(), created_by=current_user.id)
+    await db.purchase_folders.insert_one(folder.dict())
+    return folder
+
+
+@router.get("/purchase-folders", response_model=List[PurchaseFolder])
+async def get_purchase_folders(current_user: User = Depends(get_current_user)):
+    """Get purchase folders visible to the current user (own + public)."""
+    db = get_db()
+    folders = await db.purchase_folders.find(_visible_folder_query(current_user), {"_id": 0}).to_list(1000)
+    return [PurchaseFolder(**folder) for folder in folders]
+
+
+@router.put("/purchase-folders/{folder_id}", response_model=PurchaseFolder)
+async def update_purchase_folder(folder_id: str, data: PurchaseFolderUpdate, current_user: User = Depends(get_current_user)):
+    """Rename or toggle visibility of a purchase folder (owner only)."""
+    db = get_db()
+    folder = await db.purchase_folders.find_one({"id": folder_id})
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    if folder.get("created_by") != current_user.id:
+        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner ändern")
+    updates = {k: v for k, v in data.dict().items() if v is not None}
+    if updates:
+        await db.purchase_folders.update_one({"id": folder_id}, {"$set": updates})
+    updated = await db.purchase_folders.find_one({"id": folder_id}, {"_id": 0})
+    return PurchaseFolder(**updated)
+
+
+@router.delete("/purchase-folders/{folder_id}")
+async def delete_purchase_folder(folder_id: str, current_user: User = Depends(get_current_user)):
+    """Delete a purchase folder (owner only)."""
+    db = get_db()
+    folder = await db.purchase_folders.find_one({"id": folder_id})
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    if folder.get("created_by") != current_user.id:
+        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner löschen")
+    await db.purchase_inquiries.update_many(
+        {"folder_id": folder_id},
+        {"$set": {"folder_id": None, "folder_name": None}}
+    )
+    await db.purchase_folders.delete_one({"id": folder_id})
+    return {"message": "Folder deleted successfully"}
+
+
+# ============================================================================
+# ORDER FOLDER ROUTES
+# ============================================================================
+
+@router.post("/order-folders", response_model=OrderFolder)
+async def create_order_folder(folder_data: OrderFolderCreate, current_user: User = Depends(get_current_user)):
+    """Create a new order folder"""
+    db = get_db()
+    folder = OrderFolder(**folder_data.dict(), created_by=current_user.id)
+    await db.order_folders.insert_one(folder.dict())
+    return folder
+
+
+@router.get("/order-folders", response_model=List[OrderFolder])
+async def get_order_folders(current_user: User = Depends(get_current_user)):
+    """Get order folders visible to the current user (own + public)."""
+    db = get_db()
+    folders = await db.order_folders.find(_visible_folder_query(current_user), {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return [OrderFolder(**folder) for folder in folders]
+
+
+@router.put("/order-folders/{folder_id}", response_model=OrderFolder)
+async def update_order_folder(folder_id: str, data: OrderFolderUpdate, current_user: User = Depends(get_current_user)):
+    """Rename or toggle visibility of an order folder (owner only)."""
+    db = get_db()
+    folder = await db.order_folders.find_one({"id": folder_id})
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    if folder.get("created_by") != current_user.id:
+        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner ändern")
+    updates = {k: v for k, v in data.dict().items() if v is not None}
+    if updates:
+        await db.order_folders.update_one({"id": folder_id}, {"$set": updates})
+    updated = await db.order_folders.find_one({"id": folder_id}, {"_id": 0})
+    return OrderFolder(**updated)
+
+
+@router.delete("/order-folders/{folder_id}")
+async def delete_order_folder(folder_id: str, current_user: User = Depends(get_current_user)):
+    """Delete an order folder (owner only)."""
+    db = get_db()
+    folder = await db.order_folders.find_one({"id": folder_id})
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    if folder.get("created_by") != current_user.id:
+        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner löschen")
+    await db.purchase_orders.update_many(
+        {"folder_id": folder_id},
+        {"$set": {"folder_id": None, "folder_name": None}}
+    )
+    await db.order_folders.delete_one({"id": folder_id})
+    return {"message": "Folder deleted successfully"}
+
+
+# ============================================================================
+# PURCHASE INQUIRY ROUTES
+# ============================================================================
+
+@router.post("/purchase-inquiries", response_model=PurchaseInquiry)
+async def create_purchase_inquiry(inquiry_data: PurchaseInquiryCreate, current_user: User = Depends(get_current_user)):
+    """Create a new purchase inquiry"""
+    db = get_db()
+    
+    # Generate number
+    inquiries = await db.purchase_inquiries.find().sort("inquiry_number", -1).limit(1).to_list(1)
+    if inquiries:
+        try:
+            last = inquiries[0].get("inquiry_number", "").replace("EINK-", "")
+            number = f"EINK-{str(int(last) + 1).zfill(6)}"
+        except:
+            number = f"EINK-{datetime.now().strftime('%y%m%d')}01"
+    else:
+        number = "EINK-000001"
+    
+    # Get customer name
+    customer = await db.customers.find_one({"id": inquiry_data.customer_id})
+    customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}" if customer else "Unknown"
+    
+    inquiry = {
+        'id': str(uuid.uuid4()),
+        'inquiry_number': number,
+        'sales_inquiry_id': inquiry_data.sales_inquiry_id,
+        'customer_id': inquiry_data.customer_id,
+        'customer_name': customer_name,
+        'folder_id': inquiry_data.folder_id,
+        'items': [item.dict() if hasattr(item, 'dict') else item for item in inquiry_data.items],
+        'notes': inquiry_data.notes,
+        'status': inquiry_data.status,
+        'created_by': current_user.id,
+        'created_at': datetime.now(timezone.utc)
+    }
+    
+    await db.purchase_inquiries.insert_one(inquiry)
+    return PurchaseInquiry(**inquiry)
+
+
+@router.get("/purchase-inquiries", response_model=List[PurchaseInquiry])
+async def get_purchase_inquiries(current_user: User = Depends(get_current_user)):
+    """Get all purchase inquiries"""
+    db = get_db()
+    inquiries = await db.purchase_inquiries.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return [PurchaseInquiry(**inquiry) for inquiry in inquiries]
+
+
+@router.get("/purchase-inquiries/{inquiry_id}", response_model=PurchaseInquiry)
+async def get_purchase_inquiry(inquiry_id: str, current_user: User = Depends(get_current_user)):
+    """Get a specific purchase inquiry"""
+    db = get_db()
+    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Purchase inquiry not found")
+    return PurchaseInquiry(**inquiry)
+
+
+@router.put("/purchase-inquiries/{inquiry_id}")
+async def update_purchase_inquiry(inquiry_id: str, inquiry_data: dict, current_user: User = Depends(get_current_user)):
+    """Update a purchase inquiry and sync changes with linked sales inquiry"""
+    db = get_db()
+    
+    existing = await db.purchase_inquiries.find_one({"id": inquiry_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Purchase inquiry not found")
+    
+    # Remove fields that should not be updated directly
+    update_data = {k: v for k, v in inquiry_data.items() if k not in ['id', 'inquiry_number', 'created_at', 'created_by']}
+    update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    
+    # Update purchase inquiry
+    await db.purchase_inquiries.update_one({"id": inquiry_id}, {"$set": update_data})
+    
+    # Sync changes to linked sales inquiry if exists
+    sales_inquiry_id = existing.get("sales_inquiry_id")
+    if sales_inquiry_id and "items" in update_data:
+        # Update sales inquiry items with purchase-specific data (cliche_costs, delivery_time, purchase_price)
+        sales_inquiry = await db.sales_inquiries.find_one({"id": sales_inquiry_id})
+        if sales_inquiry:
+            sales_items = sales_inquiry.get("items", [])
+            purchase_items = update_data.get("items", [])
+            
+            for p_item in purchase_items:
+                # Find matching sales item by position_number
+                for s_item in sales_items:
+                    if s_item.get("position_number") == p_item.get("position_number"):
+                        # Sync purchase-specific fields to sales inquiry
+                        s_item["cliche_costs"] = p_item.get("cliche_costs")
+                        s_item["delivery_time_min"] = p_item.get("delivery_time_min")
+                        s_item["delivery_time_max"] = p_item.get("delivery_time_max")
+                        s_item["supplier_id"] = p_item.get("supplier_id")
+                        s_item["supplier_name"] = p_item.get("supplier_name")
+                        if p_item.get("quantity"):
+                            s_item["quantity"] = p_item.get("quantity")
+                        break
+            
+            await db.sales_inquiries.update_one(
+                {"id": sales_inquiry_id},
+                {"$set": {"items": sales_items, "updated_at": datetime.now(timezone.utc).isoformat()}}
+            )
+    
+    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    return inquiry
+
+
+@router.delete("/purchase-inquiries/{inquiry_id}")
+async def delete_purchase_inquiry(inquiry_id: str, current_user: User = Depends(get_current_user)):
+    """Delete a purchase inquiry (admin only)"""
+    db = get_db()
+    
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    result = await db.purchase_inquiries.delete_one({"id": inquiry_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Purchase inquiry not found")
+    return {"message": "Purchase inquiry deleted successfully"}
+
+
+# ============================================================================
+# PURCHASE ORDER ROUTES
+# ============================================================================
+
+@router.get("/purchase-orders")
+async def get_purchase_orders(current_user: User = Depends(get_current_user)):
+    """Get all purchase orders"""
+    db = get_db()
+    orders = await db.purchase_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    
+    # Handle legacy data with missing required fields
+    for order in orders:
+        if not order.get("sales_quote_id"):
+            order["sales_quote_id"] = order.get("quote_id", "unknown")
+        if not order.get("quote_number"):
+            order["quote_number"] = order.get("order_number", "N/A")
+        if order.get("total_amount") is None:
+            items = order.get("items", [])
+            order["total_amount"] = sum(float(item.get("total_price", 0) or 0) for item in items)
+        if not order.get("customer_id"):
+            order["customer_id"] = "unknown"
+        if not order.get("customer_name"):
+            order["customer_name"] = "Unbekannt"
+        if not order.get("created_by"):
+            order["created_by"] = "system"
+    
+    return orders
+
+
+@router.get("/purchase-orders/search/by-number")
+async def search_purchase_orders_by_number(q: str, current_user: User = Depends(get_current_user)):
+    """Search purchase orders by order number"""
+    db = get_db()
+    
+    orders = await db.purchase_orders.find(
+        {"order_number": {"$regex": q, "$options": "i"}},
+        {"_id": 0}
+    ).sort("created_at", -1).limit(20).to_list(20)
+    
+    # Return simplified list for dropdown
+    return [{
+        "id": order.get("id"),
+        "order_number": order.get("order_number"),
+        "customer_name": order.get("customer_name"),
+        "created_at": order.get("created_at"),
+        "items_count": len(order.get("items", []))
+    } for order in orders]
+
+
+@router.get("/purchase-orders/{order_id}")
+async def get_purchase_order(order_id: str, current_user: User = Depends(get_current_user)):
+    """Get a specific purchase order"""
+    db = get_db()
+    order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    return order
+
+
+@router.put("/purchase-orders/{order_id}")
+async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate, current_user: User = Depends(get_current_user)):
+    """Update a purchase order"""
+    db = get_db()
+    
+    existing = await db.purchase_orders.find_one({"id": order_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    
+    update_data = {}
+    if order_update.status is not None:
+        update_data["status"] = order_update.status
+    if order_update.notes is not None:
+        update_data["notes"] = order_update.notes
+    if order_update.folder_id is not None:
+        update_data["folder_id"] = order_update.folder_id
+
+    # -------- Lieferantenwechsel (Bestell-Ebene + Positions-Ebene) --------
+    ALLOWED_SUPPLIER_CHANGE_STATUS = ("draft", "pending", "confirmed")
+    order_supplier_changing = (
+        order_update.supplier_id is not None
+        and order_update.supplier_id != existing.get("supplier_id")
+    )
+    item_supplier_changing = False
+    if order_update.items is not None:
+        existing_items_list = existing.get("items") or []
+        for i, new_it in enumerate(order_update.items):
+            new_sid = new_it.get("supplier_id") if isinstance(new_it, dict) else getattr(new_it, "supplier_id", None)
+            old_sid = existing_items_list[i].get("supplier_id") if i < len(existing_items_list) else None
+            if new_sid != old_sid:
+                item_supplier_changing = True
+                break
+
+    if (order_supplier_changing or item_supplier_changing) and existing.get("status") not in ALLOWED_SUPPLIER_CHANGE_STATUS:
+        raise HTTPException(
+            status_code=400,
+            detail="Lieferantenwechsel ist nur bei Status 'draft', 'pending' oder 'confirmed' möglich.",
+        )
+
+    if order_update.items is not None:
+        update_data["items"] = [item.dict() if hasattr(item, 'dict') else item for item in order_update.items]
+        # Recalculate total_amount from items
+        update_data["total_amount"] = sum(float(it.get("total_price", 0) if isinstance(it, dict) else getattr(it, 'total_price', 0) or 0) for it in order_update.items)
+        # Audit-Log: Änderungen an Positionen protokollieren
+        from .helpers import build_item_audit_entries
+        new_entries = build_item_audit_entries(
+            existing.get("items") or [],
+            update_data["items"],
+            user_email=current_user.email,
+            context="purchase_order_update",
+        )
+        if new_entries:
+            existing_log = existing.get("audit_log") or []
+            update_data["audit_log"] = existing_log + new_entries
+
+    # Order-level supplier change: also propagate to all items
+    if order_supplier_changing:
+        update_data["supplier_id"] = order_update.supplier_id
+        update_data["supplier_name"] = order_update.supplier_name
+        items = update_data.get("items")
+        if items is None:
+            items = [dict(it) for it in (existing.get("items") or [])]
+        for it in items:
+            if isinstance(it, dict):
+                it["supplier_id"] = order_update.supplier_id
+                it["supplier_name"] = order_update.supplier_name
+        update_data["items"] = items
+        # Rebuild total_amount if items list was newly constructed
+        if "total_amount" not in update_data:
+            update_data["total_amount"] = sum(float(it.get("total_price", 0) or 0) for it in items)
+        # Audit-log: order-level supplier change
+        supplier_audit = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "user_email": current_user.email,
+            "action": "supplier_change_order",
+            "old_supplier_id": existing.get("supplier_id"),
+            "old_supplier_name": existing.get("supplier_name"),
+            "new_supplier_id": order_update.supplier_id,
+            "new_supplier_name": order_update.supplier_name,
+        }
+        existing_log = update_data.get("audit_log") or existing.get("audit_log") or []
+        update_data["audit_log"] = existing_log + [supplier_audit]
+
+    if order_update.total_amount is not None and "total_amount" not in update_data:
+        update_data["total_amount"] = order_update.total_amount
+    # Neue Lieferdetails-Felder
+    if order_update.delivery_method is not None:
+        update_data["delivery_method"] = order_update.delivery_method
+    if order_update.delivery_date is not None:
+        update_data["delivery_date"] = order_update.delivery_date
+    if order_update.shipping_date is not None:
+        update_data["shipping_date"] = order_update.shipping_date
+        # KW automatisch aus Versanddatum berechnen
+        try:
+            from datetime import date as date_cls
+            sd = date_cls.fromisoformat(str(order_update.shipping_date)[:10])
+            iso_year, iso_week, _ = sd.isocalendar()
+            update_data["delivery_week"] = iso_week
+            update_data["delivery_year"] = iso_year
+        except (ValueError, TypeError):
+            pass
+    if order_update.payment_terms is not None:
+        update_data["payment_terms"] = order_update.payment_terms
+    
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    
+    await db.purchase_orders.update_one({"id": order_id}, {"$set": update_data})
+    
+    # Auto-create order confirmation when status changes to "ordered"
+    if order_update.status == "ordered":
+        # Check: Angebot muss freigegeben sein
+        quote_id = existing.get("sales_quote_id") or existing.get("quote_id")
+        if quote_id:
+            linked_quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0, "status": 1})
+            if linked_quote and linked_quote.get("status") != "approved" and linked_quote.get("status") != "ordered":
+                raise HTTPException(status_code=400, detail="Das verknüpfte Angebot muss zuerst freigegeben werden, bevor eine Auftragsbestätigung erstellt werden kann")
+        
+        existing_conf = await db.order_confirmations.find_one({"purchase_order_id": order_id})
+        if not existing_conf:
+            from .helpers import generate_confirmation_number
+            import uuid as uuid_module
+            conf_number = await generate_confirmation_number()
+            
+            items = existing.get("items", [])
+            subtotal = sum(float(it.get("total_price", 0) or 0) for it in items)
+            tax_amount = round(subtotal * 0.19, 2)
+            total_amount = round(subtotal + tax_amount, 2)
+            
+            confirmation = {
+                "id": str(uuid_module.uuid4()),
+                "confirmation_number": conf_number,
+                "purchase_order_id": order_id,
+                "order_number": existing.get("order_number"),
+                "project_number": existing.get("project_number"),
+                "sales_quote_id": existing.get("sales_quote_id") or existing.get("quote_id"),
+                "quote_number": existing.get("quote_number"),
+                "customer_id": existing.get("customer_id"),
+                "customer_name": existing.get("customer_name"),
+                "items": items,
+                "subtotal": subtotal,
+                "tax_amount": tax_amount,
+                "total_amount": total_amount,
+                "transport_costs": existing.get("transport_costs"),
+                "transport_provider": existing.get("transport_provider"),
+                "notes": existing.get("notes"),
+                "internal_notes": existing.get("internal_notes"),
+                "status": "confirmed",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "created_by": current_user.id
+            }
+            await db.order_confirmations.insert_one(confirmation)
+        
+        # Auto-upgrade: Interessent → Kunde bei Auftragsbestätigung
+        from .helpers import generate_customer_number
+        
+        # Collect all unique customer IDs (main + from items' source_customer_id for Sammelbestellungen)
+        customer_ids_to_check = set()
+        main_cid = existing.get("customer_id")
+        if main_cid:
+            customer_ids_to_check.add(main_cid)
+        for item in existing.get("items", []):
+            src_cid = item.get("source_customer_id")
+            if src_cid:
+                customer_ids_to_check.add(src_cid)
+        
+        for cid in customer_ids_to_check:
+            customer = await db.customers.find_one({"id": cid}, {"_id": 0})
+            if customer and customer.get("customer_type") == "interessent":
+                new_number = await generate_customer_number()
+                await db.customers.update_one(
+                    {"id": cid},
+                    {"$set": {"customer_type": "kunde", "customer_number": new_number, "updated_at": datetime.now(timezone.utc).isoformat()}}
+                )
+    
+    order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
+    return order
+
+
+@router.delete("/purchase-orders/{order_id}")
+async def delete_purchase_order(order_id: str, current_user: User = Depends(get_current_user)):
+    """Delete a purchase order (admin only)"""
+    db = get_db()
+    
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    result = await db.purchase_orders.delete_one({"id": order_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    return {"message": "Purchase order deleted successfully"}
+
+
+
+@router.post("/purchase-orders/quick-create")
+async def quick_create_purchase_order(payload: dict = Body(...), current_user: User = Depends(get_current_user)):
+    """Schnellanlage einer Bestellung direkt aus dem Produktionsplan.
+
+    Body schema:
+      - customer_id: str (required)
+      - supplier_id: str (required)
+      - delivery_week: int | None
+      - delivery_year: int | None
+      - status_target: 'draft' | 'ordered' (default 'draft')
+      - create_sales_quote: bool (default False) – legt ein freigegebenes Schatten-
+        Angebot mit `sales_quote_id` an, damit Folgebelege (AB → Lieferschein →
+        Rechnung) wie üblich greifen.
+      - items: List[item dict] – jede Position mit article_id, article_name,
+        quantity, purchase_price_per_1000, sales_price_per_1000, Maße,
+        Material-/Druckfeldern, optional template_id/template_version/template_values.
+    """
+    db = get_db()
+    customer_id = payload.get("customer_id")
+    supplier_id = payload.get("supplier_id")
+    items_in = payload.get("items") or []
+    status_target = payload.get("status_target") or "draft"
+    create_sales_quote = bool(payload.get("create_sales_quote"))
+
+    if not customer_id:
+        raise HTTPException(status_code=400, detail="customer_id ist Pflicht")
+    if not supplier_id:
+        raise HTTPException(status_code=400, detail="supplier_id ist Pflicht")
+    if not items_in:
+        raise HTTPException(status_code=400, detail="Mindestens eine Position erforderlich")
+    if status_target not in ("draft", "ordered"):
+        raise HTTPException(status_code=400, detail="status_target muss 'draft' oder 'ordered' sein")
+
+    # Load customer + supplier
+    customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+    if not customer:
+        raise HTTPException(status_code=404, detail="Kunde nicht gefunden")
+    supplier = await db.suppliers.find_one({"id": supplier_id}, {"_id": 0})
+    if not supplier:
+        raise HTTPException(status_code=404, detail="Lieferant nicht gefunden")
+
+    # Resolve display names from real customer/supplier doc shapes
+    def _cust_name(c):
+        return (c.get("company")
+                or " ".join(filter(None, [c.get("first_name"), c.get("last_name")])).strip()
+                or c.get("name")
+                or "")
+    def _sup_name(s):
+        return s.get("company") or s.get("name") or " ".join(filter(None, [s.get("first_name"), s.get("last_name")])).strip() or ""
+
+    customer_display = _cust_name(customer)
+    supplier_display = _sup_name(supplier)
+
+    # Normalise items – fill required fields, compute totals
+    processed_items = []
+    for idx, raw in enumerate(items_in):
+        if not raw.get("article_id"):
+            raise HTTPException(status_code=400, detail=f"Position {idx + 1}: article_id fehlt")
+        if not raw.get("article_name"):
+            raise HTTPException(status_code=400, detail=f"Position {idx + 1}: article_name fehlt")
+        qty = float(raw.get("quantity") or 0)
+        if qty <= 0:
+            raise HTTPException(status_code=400, detail=f"Position {idx + 1}: quantity muss > 0 sein")
+        purchase_price = float(raw.get("purchase_price_per_1000") or 0)
+        sales_price = float(raw.get("sales_price_per_1000") or 0)
+        item = {
+            **raw,
+            "position_number": raw.get("position_number") or (idx + 1),
+            "quantity": qty,
+            "purchase_price_per_1000": purchase_price,
+            "sales_price_per_1000": sales_price,
+            "total_price": round(qty / 1000.0 * purchase_price, 2),
+            "supplier_id": supplier_id,
+            "supplier_name": supplier_display,
+            "approved": True,
+        }
+        processed_items.append(item)
+
+    # Variants-Auflösung (Fingerprint + Auto-Create) wie in sales.py
+    from .sales import _auto_link_articles
+    pseudo = {"items": processed_items}
+    pseudo = await _auto_link_articles(db, pseudo)
+    processed_items = pseudo["items"]
+
+    total_amount = round(sum(it.get("total_price", 0) for it in processed_items), 2)
+
+    now = datetime.now(timezone.utc)
+    order_number = await generate_order_number()
+    po_id = str(uuid.uuid4())
+
+    quote_id = None
+    if create_sales_quote:
+        # Schatten-Quote anlegen (approved), damit Folgebelege referenzieren können
+        from .helpers import generate_quote_number
+        q_id = str(uuid.uuid4())
+        q_number = await generate_quote_number()
+        quote_items = []
+        for it in processed_items:
+            qi = {**it}
+            unit_price = it.get("sales_price_per_1000", 0)
+            qty = it.get("quantity", 0)
+            qi["unit_price"] = unit_price
+            qi["total_price"] = round(qty / 1000.0 * unit_price, 2)
+            quote_items.append(qi)
+        q_subtotal = round(sum(qi.get("total_price", 0) for qi in quote_items), 2)
+        q_tax = round(q_subtotal * 0.19, 2)
+        customer_name = customer_display
+        quote_doc = {
+            "id": q_id,
+            "quote_number": q_number,
+            "customer_id": customer_id,
+            "customer_name": customer_name,
+            "customer_address": customer.get("address"),
+            "items": quote_items,
+            "subtotal": q_subtotal,
+            "tax_amount": q_tax,
+            "total_amount": round(q_subtotal + q_tax, 2),
+            "status": "approved",
+            "approved": True,
+            "purchase_order_id": po_id,
+            "created_at": now,
+            "updated_at": now,
+            "created_by": current_user.id,
+            "source": "quick_create_from_production_plan",
+        }
+        await db.sales_quotes.insert_one(quote_doc)
+        quote_id = q_id
+
+    order_doc = {
+        "id": po_id,
+        "order_number": order_number,
+        "customer_id": customer_id,
+        "customer_name": customer_display,
+        "supplier_id": supplier_id,
+        "supplier_name": supplier_display,
+        "items": processed_items,
+        "total_amount": total_amount,
+        "status": status_target,
+        "sales_quote_id": quote_id,
+        "delivery_week": payload.get("delivery_week"),
+        "delivery_year": payload.get("delivery_year"),
+        "created_at": now,
+        "updated_at": now,
+        "created_by": current_user.id,
+        "source": "quick_create_from_production_plan",
+    }
+    await db.purchase_orders.insert_one(order_doc)
+
+    # If status_target == "ordered" → auto-create order confirmation (analog zum PUT-Endpoint)
+    if status_target == "ordered":
+        from .helpers import generate_confirmation_number
+        conf_number = await generate_confirmation_number()
+        subtotal_oc = round(sum(float(it.get("quantity", 0)) / 1000.0 * float(it.get("sales_price_per_1000", 0)) for it in processed_items), 2)
+        tax_oc = round(subtotal_oc * 0.19, 2)
+        await db.order_confirmations.insert_one({
+            "id": str(uuid.uuid4()),
+            "confirmation_number": conf_number,
+            "customer_id": customer_id,
+            "customer_name": customer_display,
+            "items": processed_items,
+            "subtotal": subtotal_oc,
+            "tax_amount": tax_oc,
+            "total_amount": round(subtotal_oc + tax_oc, 2),
+            "status": "pending",
+            "purchase_order_id": po_id,
+            "sales_quote_id": quote_id,
+            "created_at": now,
+            "updated_at": now,
+            "created_by": current_user.id,
+        })
+
+    return {"order_id": po_id, "order_number": order_number, "sales_quote_id": quote_id}
+
+
+@router.post("/purchase-orders/combine")
+async def combine_purchase_orders(data: dict, current_user: User = Depends(get_current_user)):
+    """Combine multiple purchase orders into one. Orders must share the same supplier and be in draft/pending status."""
+    db = get_db()
+    order_ids = data.get("order_ids", [])
+    
+    if len(order_ids) < 2:
+        raise HTTPException(status_code=400, detail="Mindestens 2 Bestellungen zum Kombinieren erforderlich")
+    
+    # Load all selected orders
+    orders = []
+    for oid in order_ids:
+        order = await db.purchase_orders.find_one({"id": oid}, {"_id": 0})
+        if not order:
+            raise HTTPException(status_code=404, detail=f"Bestellung {oid} nicht gefunden")
+        orders.append(order)
+    
+    # Validate: every order must have a supplier_id AND they must all match
+    missing_supplier = [o["order_number"] for o in orders if not o.get("supplier_id")]
+    if missing_supplier:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Folgende Bestellungen haben keinen Lieferanten zugeordnet und können nicht kombiniert werden: {', '.join(missing_supplier)}",
+        )
+    supplier_ids = set(o.get("supplier_id") for o in orders)
+    if len(supplier_ids) > 1:
+        raise HTTPException(status_code=400, detail="Alle Bestellungen müssen denselben Lieferanten haben")
+    
+    # Validate: all must be in combinable status (not ordered/delivered/completed/merged)
+    non_combinable = [o["order_number"] for o in orders if o.get("status") in ("ordered", "delivered", "completed", "merged")]
+    if non_combinable:
+        raise HTTPException(status_code=400, detail=f"Folgende Bestellungen können nicht kombiniert werden (bereits versendet/abgeschlossen): {', '.join(non_combinable)}")
+    
+    # Validate: none already merged
+    already_merged = [o["order_number"] for o in orders if o.get("merged_into")]
+    if already_merged:
+        raise HTTPException(status_code=400, detail=f"Folgende Bestellungen sind bereits zusammengeführt: {', '.join(already_merged)}")
+    
+    # Generate new order number
+    new_order_number = await generate_order_number()
+    
+    # Combine all items, re-numbering positions
+    combined_items = []
+    pos = 1
+    combined_notes_parts = []
+    source_quote_numbers = []
+    source_customer_names = set()
+    
+    for order in orders:
+        source_customer_names.add(order.get("customer_name", ""))
+        source_quote_numbers.append(order.get("quote_number", ""))
+        for item in order.get("items", []):
+            item_copy = dict(item)
+            item_copy["position_number"] = pos
+            # Tag origin
+            item_copy["source_order_number"] = order["order_number"]
+            item_copy["source_customer_id"] = order.get("customer_id", "")
+            item_copy["source_customer_name"] = order.get("customer_name", "")
+            combined_items.append(item_copy)
+            pos += 1
+        if order.get("notes"):
+            combined_notes_parts.append(f"[{order['order_number']}] {order['notes']}")
+    
+    total_amount = sum(float(it.get("total_price", 0) or 0) for it in combined_items)
+    combined_notes = "\n".join(combined_notes_parts) if combined_notes_parts else None
+    
+    # Use first order's supplier info
+    first_with_supplier = next((o for o in orders if o.get("supplier_id")), orders[0])
+    
+    new_order = {
+        "id": str(uuid.uuid4()),
+        "order_number": new_order_number,
+        "project_number": orders[0].get("project_number"),
+        "parent_order_number": None,
+        "sales_quote_id": orders[0].get("sales_quote_id", ""),
+        "quote_number": ", ".join(dict.fromkeys(source_quote_numbers)),
+        "customer_id": orders[0].get("customer_id", ""),
+        "customer_name": ", ".join(sorted(source_customer_names)) if len(source_customer_names) > 1 else orders[0].get("customer_name", ""),
+        "supplier_id": first_with_supplier.get("supplier_id"),
+        "supplier_name": first_with_supplier.get("supplier_name"),
+        "folder_id": orders[0].get("folder_id"),
+        "items": combined_items,
+        "total_amount": total_amount,
+        "notes": combined_notes,
+        "status": "pending",
+        "merged_into": None,
+        "merged_from": [o["order_number"] for o in orders],
+        "delivery_method": orders[0].get("delivery_method"),
+        "delivery_date": None,
+        "payment_terms": orders[0].get("payment_terms"),
+        "shipping_date": None,
+        "delivery_week": None,
+        "delivery_year": None,
+        "created_by": current_user.id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": None
+    }
+    
+    await db.purchase_orders.insert_one(new_order)
+    
+    # Mark old orders as merged
+    for order in orders:
+        await db.purchase_orders.update_one(
+            {"id": order["id"]},
+            {"$set": {
+                "status": "merged",
+                "merged_into": new_order_number,
+                "updated_at": datetime.now(timezone.utc).isoformat()
+            }}
+        )
+    
+    return {**new_order, "_id": None}
+
+
+# ============================================================================
+# PRODUCTION PLAN ROUTES
+# ============================================================================
+
+def _split_entry_id(entry_id: str):
+    """Parse a production-plan entry_id.
+
+    Returns (real_po_id, supplier_id_or_None). Erwartetes Format:
+        `{po_id}::{supplier_id_or_none}::{suffix}`  (KW-Suffix ist optional)
+
+    Robustness: Wird eine 2-Segment-ID übergeben und das zweite Segment sieht
+    aus wie ein KW-Suffix ("rest" oder "{kw}-{year}"), wird supplier_id als None
+    interpretiert (kein Split nach Lieferant). So bleibt der Item-Filter korrekt,
+    selbst wenn ein Client noch das alte 2-Segment-Format sendet.
+    """
+    if "::" not in entry_id:
+        return entry_id, None
+    parts = entry_id.split("::")
+    po_id = parts[0]
+    sid_raw = parts[1] if len(parts) > 1 else None
+    if sid_raw is None:
+        return po_id, None
+    # KW-Suffix am mittleren Segment (nur bei alten 2-Segment-IDs möglich)
+    if sid_raw == "rest" or ("-" in sid_raw and sid_raw.replace("-", "").isdigit()):
+        return po_id, None
+    return po_id, (None if sid_raw == "none" else sid_raw)
+
+
+@router.get("/production-plan", response_model=List[ProductionPlanEntry])
+async def get_production_plan(
+    week: int = None, 
+    year: int = None,
+    supplier_id: str = None,
+    current_user: User = Depends(get_current_user)
+):
+    """Get production plan entries, optionally filtered by week, year, and supplier.
+
+    Bei Bestellungen mit unterschiedlichen Positions-Lieferanten wird pro Lieferant
+    ein separater Eintrag zurückgegeben. Die Entry-ID ist dann `{po_id}::{supplier_id}`.
+    Mengen (quantity, total_delivered) werden pro Lieferant aggregiert.
+    Der Filter `supplier_id` matcht Bestellungen, sobald irgendeine Position (oder der
+    Header) diesen Lieferanten hat.
+    """
+    db = get_db()
+    
+    # Build query filter
+    query = {}
+    if week is not None and year is not None:
+        query = {
+            "$or": [
+                {"delivery_week": week, "delivery_year": year},
+                {"delivery_week": None},
+                {"delivery_week": {"$exists": False}}
+            ]
+        }
+    
+    # Etappe 3.2: Wir filtern NICHT mehr auf DB-Ebene nach delivery_week/delivery_year,
+    # weil eine Bestellung Lieferungen in beliebigen KWs haben kann. Der Post-Filter
+    # nach Aufbau der Zeilen prüft KW/Jahr auf jeder erzeugten Zeile.
+    status_filter = {"status": {"$in": ["ordered", "delivered", "completed"]}}
+    filters = [status_filter]
+    if supplier_id:
+        # Matcht Header ODER irgendeine Position mit diesem Lieferanten
+        filters.append({"$or": [
+            {"supplier_id": supplier_id},
+            {"items.supplier_id": supplier_id},
+        ]})
+    
+    final_query = {"$and": filters} if len(filters) > 1 else filters[0]
+    
+    orders = await db.purchase_orders.find(final_query, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    
+    entries = []
+    for order in orders:
+        # Get customer number
+        customer = await db.customers.find_one({"id": order.get("customer_id")})
+        customer_number = customer.get("customer_number") if customer else None
+        
+        # Anonym: from order or customer neutral_labels
+        anonymous = order.get("anonymous_labels")
+        if anonymous is None and customer:
+            anonymous = customer.get("neutral_labels", False)
+        
+        # RPT: check if any item has rpt_infos
+        has_rpt = order.get("is_repeat_order")
+        if has_rpt is None:
+            # Check linked sales inquiry items for rpt_infos
+            quote_id = order.get("sales_quote_id") or order.get("quote_id")
+            if quote_id:
+                quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0, "inquiry_id": 1})
+                if quote and quote.get("inquiry_id"):
+                    si = await db.sales_inquiries.find_one({"id": quote["inquiry_id"]}, {"_id": 0, "items": 1})
+                    if si:
+                        has_rpt = any(item.get("rpt_infos") for item in si.get("items", []))
+            if has_rpt is None:
+                has_rpt = False
+        
+        # KW aus Versanddatum berechnen
+        shipping_date_str = order.get("shipping_date")
+        calc_week = order.get("delivery_week")
+        calc_year = order.get("delivery_year")
+        if shipping_date_str:
+            try:
+                from datetime import date as date_cls
+                sd = date_cls.fromisoformat(str(shipping_date_str)[:10])
+                calc_year, calc_week, _ = sd.isocalendar()
+            except (ValueError, TypeError):
+                pass
+        # Fallback: Bestellungen ohne shipping_date UND ohne delivery_week/-year
+        # (z. B. neue Bestellungen, die direkt auf "bestellt" gesetzt wurden) landen
+        # in der aktuellen KW, damit sie im Produktionsplan überhaupt sichtbar sind.
+        if calc_week is None or calc_year is None:
+            from datetime import date as _dc
+            _today = _dc.today()
+            _y, _w, _ = _today.isocalendar()
+            calc_week = calc_week or _w
+            calc_year = calc_year or _y
+
+        order_items = order.get("items") or []
+        # Gruppierung nach Positions-Lieferant. Positionen ohne supplier_id fallen auf
+        # den Header-Lieferanten zurück, damit "alt-Bestellungen" weiterhin funktionieren.
+        header_sid = order.get("supplier_id")
+        header_sname = order.get("supplier_name")
+        groups: Dict[str, Dict[str, Any]] = {}
+        for it in order_items:
+            sid = it.get("supplier_id") or header_sid
+            sname = it.get("supplier_name") or header_sname
+            key = sid or "__none__"
+            g = groups.setdefault(key, {"supplier_id": sid, "supplier_name": sname, "items": []})
+            g["items"].append(it)
+        if not groups:
+            groups["__none__"] = {"supplier_id": header_sid, "supplier_name": header_sname, "items": []}
+
+        split = len(groups) > 1
+
+        for key, g in groups.items():
+            if supplier_id and g["supplier_id"] != supplier_id:
+                continue
+            grp_items = g["items"]
+            total_quantity = sum(item.get("quantity", 0) for item in grp_items)
+            total_delivered_sum = sum(int(d.get("quantity") or 0) for it in grp_items for d in (it.get("deliveries") or []))
+            first_item = grp_items[0] if grp_items else {}
+
+            # -------- KW-Split (Etappe 3.2) --------
+            # Aggregiere Lieferungs-Mengen pro (KW, Jahr).
+            from datetime import date as _date
+            kw_buckets: Dict[tuple, int] = {}
+            for it in grp_items:
+                for d in (it.get("deliveries") or []):
+                    ddate = d.get("delivered_date")
+                    if not ddate:
+                        continue
+                    try:
+                        dt = _date.fromisoformat(str(ddate)[:10])
+                        yr, wk, _wd = dt.isocalendar()
+                        kw_buckets[(wk, yr)] = kw_buckets.get((wk, yr), 0) + int(d.get("quantity") or 0)
+                    except (ValueError, TypeError):
+                        continue
+
+            def _base_entry_id() -> str:
+                # Immer 3-Segment-Format `{poId}::{sid_or_none}::{suffix}` verwenden,
+                # damit das mittlere Segment eindeutig die supplier_id ist. Sonst
+                # würde `_split_entry_id` bei nicht-gesplitteten Bestellungen den
+                # KW-/rest-Suffix als supplier_id missinterpretieren.
+                return f"{order.get('id')}::{g['supplier_id'] or 'none'}"
+
+            def _build_entry(row_id_suffix: str, quantity_in_kw: int, dw, dyr, is_remainder: bool):
+                base = _base_entry_id()
+                entry_id_final = f"{base}::{row_id_suffix}" if row_id_suffix else base
+                return ProductionPlanEntry(
+                    id=entry_id_final,
+                    purchase_order_id=order.get("id"),
+                    order_number=order.get("order_number"),
+                    customer_number=customer_number,
+                    customer_name=order.get("customer_name") or "Unbekannt",
+                    supplier_name=g["supplier_name"],
+                    supplier_id=g["supplier_id"],
+                    is_printed=first_item.get("print_sides") not in [None, "none", ""],
+                    anonymous_labels=anonymous or False,
+                    is_repeat_order=has_rpt or False,
+                    format=f"{int(float(first_item.get('width', 0) or 0))} x {int(float(first_item.get('length', 0) or 0))} mm",
+                    material=first_item.get("material"),
+                    specifications=None,
+                    quantity=total_quantity,
+                    total_delivered=total_delivered_sum,
+                    quantity_in_kw=quantity_in_kw,
+                    is_remainder=is_remainder,
+                    delivery_week=dw,
+                    delivery_year=dyr,
+                    notes=order.get("notes"),
+                    created_at=order.get("created_at"),
+                )
+
+            # 1) Eine Zeile pro belegter KW-Lieferung
+            for (wk, yr), qty in sorted(kw_buckets.items(), key=lambda x: (x[0][1], x[0][0])):
+                entries.append(_build_entry(f"{wk}-{yr}", qty, wk, yr, False))
+
+            # 2) Rest-Zeile in delivery_week (falls Bestellmenge > Summe Lieferungen
+            #    ODER wenn noch keine Lieferung angelegt wurde). `quantity_in_kw` immer 0
+            #    für die Rest-Zeile — es ist ja per Definition NICHT in dieser KW geliefert.
+            #    Der offene Rest ergibt sich aus `quantity` (Bestellmenge) - `total_delivered`.
+            #
+            #    ACHTUNG: Nur anlegen, wenn in `calc_week` nicht bereits eine Lieferzeile
+            #    dieser Gruppe steht. Sonst erschiene die Bestellung in derselben Woche
+            #    zweimal — einmal als KW-Lieferung, einmal als Rest. Das trat bei jeder
+            #    Teillieferung auf, weil `calc_week` ohne `delivery_week`/`shipping_date`
+            #    auf die aktuelle KW zurückfällt und Lieferungen typischerweise genau
+            #    dort eingetragen werden. Die verbleibende Zeile zeigt den offenen Rest
+            #    weiterhin über `quantity` vs. `total_delivered`.
+            rest = max(int(total_quantity) - int(total_delivered_sum), 0)
+            if (rest > 0 or total_delivered_sum == 0) and (calc_week, calc_year) not in kw_buckets:
+                entries.append(_build_entry("rest", 0, calc_week, calc_year, True))
+
+    # Post-Filter: bei week+year nur Zeilen dieser KW behalten (KW-Split kann
+    # Zeilen in eine andere KW als die des PO-delivery_week verschieben).
+    if week is not None and year is not None:
+        entries = [e for e in entries if e.delivery_week == week and e.delivery_year == year]
+    return entries
+
+
+@router.get("/production-plan/{po_id}/items")
+async def get_production_plan_items(po_id: str, current_user: User = Depends(get_current_user)):
+    """Get items for a specific purchase order in production plan.
+
+    Bei composite entry_id (`{po_id}::{supplier_id}`) werden nur die Positionen
+    des jeweiligen Lieferanten zurückgegeben. Jede Position bekommt zusätzlich
+    `_real_index` (der echte Index in der raw PO items[]-Liste), damit
+    nachgelagerte Endpoints (Reorder, Deviation-Mail, Wareneingang-CRUD) den
+    korrekten Positions-Index adressieren können.
+    """
+    db = get_db()
+
+    real_po_id, sid_filter = _split_entry_id(po_id)
+    order = await db.purchase_orders.find_one({"id": real_po_id})
+    if not order:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+
+    items = order.get("items", [])
+    if sid_filter is not None:
+        header_sid = order.get("supplier_id")
+        return [{**it, "_real_index": i} for i, it in enumerate(items) if (it.get("supplier_id") or header_sid) == sid_filter]
+    return [{**it, "_real_index": i} for i, it in enumerate(items)]
+
+
+@router.get("/production-plan/{po_id}/order-items")
+async def get_production_plan_order_items(po_id: str, current_user: User = Depends(get_current_user)):
+    """Get items for a specific purchase order in production plan (alternative endpoint).
+
+    Wie /items, aber Response als `{items: [...], customer: {...}}`. Enthält
+    ebenfalls `_real_index` pro Position. Der Customer-Block liefert Name +
+    (Order-Bestätigungs-)E-Mail für Downstream-Aktionen (Deviation-Mail).
+    """
+    db = get_db()
+
+    real_po_id, sid_filter = _split_entry_id(po_id)
+    order = await db.purchase_orders.find_one({"id": real_po_id})
+    if not order:
+        raise HTTPException(status_code=404, detail="Production plan entry not found")
+
+    items = order.get("items", [])
+    if sid_filter is not None:
+        header_sid = order.get("supplier_id")
+        filtered = [{**it, "_real_index": i} for i, it in enumerate(items) if (it.get("supplier_id") or header_sid) == sid_filter]
+    else:
+        filtered = [{**it, "_real_index": i} for i, it in enumerate(items)]
+
+    # Kundendaten für Deviation-Mail auflösen
+    customer = None
+    if order.get("customer_id"):
+        customer = await db.customers.find_one({"id": order["customer_id"]}, {"_id": 0}) or None
+    customer_email = None
+    if customer:
+        emails = customer.get("emails") or []
+        for kind in ("order_confirmation", "invoice"):
+            for c in emails:
+                if c.get("type") == kind and c.get("email"):
+                    customer_email = c["email"]
+                    break
+            if customer_email:
+                break
+        customer_email = customer_email or customer.get("email_order_confirmation") or customer.get("email")
+
+    return {
+        "items": filtered,
+        "customer": {
+            "id": order.get("customer_id"),
+            "name": order.get("customer_name"),
+            "email": customer_email,
+        },
+    }
+
+
+@router.put("/production-plan/{entry_id}")
+async def update_production_plan_entry(entry_id: str, entry_update: ProductionPlanEntryUpdate, current_user: User = Depends(get_current_user)):
+    """Update a production plan entry.
+
+    Bei composite entry_id (`{po_id}::{supplier_id}`) wird die zugrundeliegende
+    Purchase-Order über die reine PO-ID aktualisiert – Metadaten (Notizen, KW,
+    Wiederholung, Anonym) gelten immer für die gesamte Bestellung.
+    """
+    db = get_db()
+
+    real_entry_id, _ = _split_entry_id(entry_id)
+    order = await db.purchase_orders.find_one({"id": real_entry_id})
+    if not order:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+
+    update_data = {}
+    if entry_update.notes is not None:
+        update_data["notes"] = entry_update.notes
+    if entry_update.delivery_week is not None:
+        update_data["delivery_week"] = entry_update.delivery_week
+    if entry_update.delivery_year is not None:
+        update_data["delivery_year"] = entry_update.delivery_year
+    if entry_update.is_repeat_order is not None:
+        update_data["is_repeat_order"] = entry_update.is_repeat_order
+    if entry_update.anonymous_labels is not None:
+        update_data["anonymous_labels"] = entry_update.anonymous_labels
+    if entry_update.total_delivered is not None:
+        update_data["total_delivered"] = entry_update.total_delivered
+
+    update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    await db.purchase_orders.update_one({"id": real_entry_id}, {"$set": update_data})
+
+    return {"message": "Production plan entry updated successfully"}
+
+
+def _resolve_item_index(order: dict, entry_id: str, item_index: int):
+    """Löst composite-entry-ID + Item-Index auf den realen Item-Index in der PO auf."""
+    _, sid_filter = _split_entry_id(entry_id)
+    items = order.get("items", [])
+    if sid_filter is not None:
+        header_sid = order.get("supplier_id")
+        filtered_indices = [i for i, it in enumerate(items) if (it.get("supplier_id") or header_sid) == sid_filter]
+        if item_index < 0 or item_index >= len(filtered_indices):
+            raise HTTPException(status_code=400, detail="Invalid item index")
+        return filtered_indices[item_index]
+    if item_index < 0 or item_index >= len(items):
+        raise HTTPException(status_code=400, detail="Invalid item index")
+    return item_index
+
+
+def _sync_item_delivered(item: dict) -> int:
+    """Rechnet delivered_quantity und ready_for_incoming aus deliveries neu.
+
+    Muss nach jedem CRUD auf deliveries aufgerufen werden, bevor gespeichert wird.
+    """
+    deliveries = item.get("deliveries") or []
+    total = sum(int(d.get("quantity") or 0) for d in deliveries)
+    item["delivered_quantity"] = total if total > 0 else None
+    item["ready_for_incoming"] = total > 0
+    return total
+
+
+async def _persist_items(db, real_entry_id: str, order: dict, items: list):
+    """Speichert die Items zurück und aktualisiert order.total_delivered und ggf. Status."""
+    total_delivered = sum(int(it.get("delivered_quantity") or 0) for it in items)
+    update_fields = {
+        "items": items,
+        "total_delivered": total_delivered,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if total_delivered > 0 and order.get("status") == "ordered":
+        update_fields["status"] = "delivered"
+    await db.purchase_orders.update_one({"id": real_entry_id}, {"$set": update_fields})
+
+
+@router.put("/production-plan/{entry_id}/items/{item_index}/delivered-quantity")
+async def update_delivered_quantity(entry_id: str, item_index: int, data: dict, current_user: User = Depends(get_current_user)):
+    """LEGACY: Setzt die gesamte gelieferte Menge auf einen einzelnen Wert.
+
+    Intern wird das im neuen `deliveries`-Array abgebildet: bestehende
+    Teillieferungen werden durch EINE Teillieferung mit dem übergebenen Wert
+    ersetzt. Datum = heute. Für granulare Steuerung neue Endpoints unter
+    `/deliveries` nutzen.
+    """
+    db = get_db()
+    real_entry_id, _ = _split_entry_id(entry_id)
+    order = await db.purchase_orders.find_one({"id": real_entry_id})
+    if not order:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    items = order.get("items", [])
+    real_index = _resolve_item_index(order, entry_id, item_index)
+
+    delivered_qty = data.get("delivered_quantity")
+    if delivered_qty and int(delivered_qty) > 0:
+        items[real_index]["deliveries"] = [{
+            "id": str(uuid.uuid4()),
+            "quantity": int(delivered_qty),
+            "delivered_date": datetime.now(timezone.utc).date().isoformat(),
+            "notes": None,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_by": current_user.email,
+        }]
+    else:
+        items[real_index]["deliveries"] = []
+    _sync_item_delivered(items[real_index])
+    await _persist_items(db, real_entry_id, order, items)
+    return {
+        "message": "Delivered quantity updated",
+        "ready_for_incoming": bool(items[real_index].get("ready_for_incoming")),
+    }
+
+
+@router.get("/production-plan/{entry_id}/items/{item_index}/deliveries")
+async def list_deliveries(entry_id: str, item_index: int, current_user: User = Depends(get_current_user)):
+    """Alle Teillieferungen einer Position auflisten."""
+    db = get_db()
+    real_entry_id, _ = _split_entry_id(entry_id)
+    order = await db.purchase_orders.find_one({"id": real_entry_id})
+    if not order:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    real_index = _resolve_item_index(order, entry_id, item_index)
+    return {"deliveries": order["items"][real_index].get("deliveries") or []}
+
+
+@router.post("/production-plan/{entry_id}/items/{item_index}/deliveries")
+async def add_delivery(entry_id: str, item_index: int, data: dict, current_user: User = Depends(get_current_user)):
+    """Fügt eine neue Teillieferung zu einer Position hinzu.
+
+    Body: {quantity: int, delivered_date: 'YYYY-MM-DD', notes?: str}
+    """
+    db = get_db()
+    real_entry_id, _ = _split_entry_id(entry_id)
+    order = await db.purchase_orders.find_one({"id": real_entry_id})
+    if not order:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    items = order.get("items", [])
+    real_index = _resolve_item_index(order, entry_id, item_index)
+
+    quantity = data.get("quantity")
+    delivered_date = data.get("delivered_date")
+    if not quantity or int(quantity) <= 0:
+        raise HTTPException(status_code=400, detail="quantity muss > 0 sein")
+    if not delivered_date:
+        raise HTTPException(status_code=400, detail="delivered_date ist erforderlich (YYYY-MM-DD)")
+
+    entry = {
+        "id": str(uuid.uuid4()),
+        "quantity": int(quantity),
+        "delivered_date": str(delivered_date)[:10],
+        "notes": data.get("notes"),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_by": current_user.email,
+    }
+    deliveries = items[real_index].get("deliveries") or []
+    deliveries.append(entry)
+    items[real_index]["deliveries"] = deliveries
+    _sync_item_delivered(items[real_index])
+    await _persist_items(db, real_entry_id, order, items)
+    return {"message": "Teillieferung hinzugefügt", "delivery": entry, "deliveries": deliveries}
+
+
+@router.put("/production-plan/{entry_id}/items/{item_index}/deliveries/{delivery_id}")
+async def update_delivery(entry_id: str, item_index: int, delivery_id: str, data: dict, current_user: User = Depends(get_current_user)):
+    """Aktualisiert eine bestehende Teillieferung."""
+    db = get_db()
+    real_entry_id, _ = _split_entry_id(entry_id)
+    order = await db.purchase_orders.find_one({"id": real_entry_id})
+    if not order:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    items = order.get("items", [])
+    real_index = _resolve_item_index(order, entry_id, item_index)
+
+    deliveries = items[real_index].get("deliveries") or []
+    for d in deliveries:
+        if d.get("id") == delivery_id:
+            if "quantity" in data and data["quantity"] is not None:
+                q = int(data["quantity"])
+                if q <= 0:
+                    raise HTTPException(status_code=400, detail="quantity muss > 0 sein")
+                d["quantity"] = q
+            if "delivered_date" in data and data["delivered_date"]:
+                d["delivered_date"] = str(data["delivered_date"])[:10]
+            if "notes" in data:
+                d["notes"] = data["notes"]
+            d["updated_at"] = datetime.now(timezone.utc).isoformat()
+            d["updated_by"] = current_user.email
+            break
+    else:
+        raise HTTPException(status_code=404, detail="Teillieferung nicht gefunden")
+
+    items[real_index]["deliveries"] = deliveries
+    _sync_item_delivered(items[real_index])
+    await _persist_items(db, real_entry_id, order, items)
+    return {"message": "Teillieferung aktualisiert", "deliveries": deliveries}
+
+
+@router.delete("/production-plan/{entry_id}/items/{item_index}/deliveries/{delivery_id}")
+async def delete_delivery(entry_id: str, item_index: int, delivery_id: str, current_user: User = Depends(get_current_user)):
+    """Löscht eine Teillieferung."""
+    db = get_db()
+    real_entry_id, _ = _split_entry_id(entry_id)
+    order = await db.purchase_orders.find_one({"id": real_entry_id})
+    if not order:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    items = order.get("items", [])
+    real_index = _resolve_item_index(order, entry_id, item_index)
+
+    deliveries = items[real_index].get("deliveries") or []
+    new_deliveries = [d for d in deliveries if d.get("id") != delivery_id]
+    if len(new_deliveries) == len(deliveries):
+        raise HTTPException(status_code=404, detail="Teillieferung nicht gefunden")
+    items[real_index]["deliveries"] = new_deliveries
+    _sync_item_delivered(items[real_index])
+    await _persist_items(db, real_entry_id, order, items)
+    return {"message": "Teillieferung gelöscht", "deliveries": new_deliveries}
+
+
+# ============================================================================
+# PURCHASE INQUIRY EMAIL ROUTES
+# ============================================================================
+
+@router.get("/purchase-inquiries/{inquiry_id}/email-preview")
+async def get_purchase_inquiry_email_preview(inquiry_id: str, language: str = "de", filter_supplier_id: str = None, current_user: User = Depends(get_current_user)):
+    """Get email preview for purchase inquiry with optional supplier filtering for RPT infos"""
+    from services import email_service
+    
+    db = get_db()
+    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Purchase inquiry not found")
+    
+    # Get RPT infos from the linked sales inquiry
+    sales_inquiry_id = inquiry.get("sales_inquiry_id")
+    if sales_inquiry_id:
+        sales_inquiry = await db.sales_inquiries.find_one({"id": sales_inquiry_id}, {"_id": 0})
+        if sales_inquiry:
+            sales_items = sales_inquiry.get("items", [])
+            inquiry_items = inquiry.get("items", [])
+            
+            # Merge RPT infos from sales inquiry items into purchase inquiry items
+            # Match by variant_id or article_id
+            for pi_item in inquiry_items:
+                pi_variant_id = pi_item.get("variant_id")
+                pi_article_id = pi_item.get("article_id")
+                
+                for si_item in sales_items:
+                    si_variant_id = si_item.get("variant_id")
+                    si_article_id = si_item.get("article_id")
+                    
+                    # Match items
+                    if (pi_variant_id and pi_variant_id == si_variant_id) or \
+                       (not pi_variant_id and pi_article_id and pi_article_id == si_article_id):
+                        # Copy RPT infos to purchase inquiry item
+                        if si_item.get("rpt_infos"):
+                            pi_item["rpt_infos"] = si_item["rpt_infos"]
+                        break
+            
+            inquiry["items"] = inquiry_items
+    
+    supplier_data = None
+    if inquiry.get("supplier_id"):
+        supplier_data = await db.suppliers.find_one({"id": inquiry["supplier_id"]}, {"_id": 0})
+    
+    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    if company_settings:
+        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
+    
+    product_settings = await db.product_settings.find_one({}, {"_id": 0}) or {}
+
+    # Load dynamic Product-Templates for positions
+    from .helpers import load_templates_for_items
+    templates_map = await load_templates_for_items(inquiry.get('items') or [])
+    email_service.set_templates_data(templates_map)
+
+    # Load article translations
+    article_translations = {}
+    article_ids = list(set(item.get('article_id') for item in inquiry.get('items', []) if item.get('article_id')))
+    if article_ids and language != "de":
+        async for art in db.articles.find({"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}):
+            if art.get('translations', {}).get(language):
+                article_translations[art['id']] = art['translations'][language]
+    
+    html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations)
+    positions_html = email_service.generate_purchase_inquiry_positions_html(inquiry, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations)
+    
+    return {
+        "subject": f"Anfrage {inquiry.get('inquiry_number', '')}",
+        "html": html_content,
+        "positions_html": positions_html,
+        "language": language,
+        "filter_supplier_id": filter_supplier_id
+    }
+
+
+@router.post("/purchase-inquiries/{inquiry_id}/email-preview")
+async def get_purchase_inquiry_email_preview_with_custom_text(inquiry_id: str, preview_data: dict, current_user: User = Depends(get_current_user)):
+    """Get email preview for purchase inquiry with custom text - returns formatted HTML with styled positions"""
+    from services import email_service
+    import re
+    
+    db = get_db()
+    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Purchase inquiry not found")
+    
+    language = preview_data.get("language", "de")
+    filter_supplier_id = preview_data.get("filter_supplier_id")
+    custom_text = preview_data.get("custom_text", "").strip()
+    selected_item_ids = preview_data.get("selected_item_ids")
+    rpt_selections = preview_data.get("rpt_selections")
+    
+    # Get RPT infos from the linked sales inquiry
+    sales_inquiry_id = inquiry.get("sales_inquiry_id")
+    if sales_inquiry_id:
+        sales_inquiry = await db.sales_inquiries.find_one({"id": sales_inquiry_id}, {"_id": 0})
+        if sales_inquiry:
+            sales_items = sales_inquiry.get("items", [])
+            inquiry_items = inquiry.get("items", [])
+            
+            for pi_item in inquiry_items:
+                pi_variant_id = pi_item.get("variant_id")
+                pi_article_id = pi_item.get("article_id")
+                
+                for si_item in sales_items:
+                    si_variant_id = si_item.get("variant_id")
+                    si_article_id = si_item.get("article_id")
+                    
+                    if (pi_variant_id and pi_variant_id == si_variant_id) or \
+                       (not pi_variant_id and pi_article_id and pi_article_id == si_article_id):
+                        if si_item.get("rpt_infos"):
+                            pi_item["rpt_infos"] = si_item["rpt_infos"]
+                        break
+            
+            inquiry["items"] = inquiry_items
+    
+    supplier_data = None
+    if inquiry.get("supplier_id"):
+        supplier_data = await db.suppliers.find_one({"id": inquiry["supplier_id"]}, {"_id": 0})
+    
+    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    if company_settings:
+        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
+    
+    product_settings = await db.product_settings.find_one({}, {"_id": 0}) or {}
+
+    # Load dynamic Product-Templates for positions
+    from .helpers import load_templates_for_items
+    templates_map = await load_templates_for_items(inquiry.get('items') or [])
+    email_service.set_templates_data(templates_map)
+
+    article_translations = {}
+    article_ids = list(set(item.get('article_id') for item in inquiry.get('items', []) if item.get('article_id')))
+    if article_ids and language != "de":
+        async for art in db.articles.find({"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}):
+            if art.get('translations', {}).get(language):
+                article_translations[art['id']] = art['translations'][language]
+    
+    if custom_text:
+        position_match = re.search(r'\n\s*Position\s+\d+', custom_text, re.IGNORECASE)
+        
+        closing_markers = [
+            r'Bitte\s+senden\s+Sie\s+uns',
+            r'Please\s+send\s+us',
+            r'Lütfen\s+teklifinizi',
+            r'Mit\s+freundlichen\s+Grüßen',
+            r'Best\s+regards',
+            r'Saygılarımızla'
+        ]
+        
+        closing_match = None
+        for marker in closing_markers:
+            match = re.search(marker, custom_text, re.IGNORECASE)
+            if match:
+                if closing_match is None or match.start() < closing_match.start():
+                    closing_match = match
+        
+        custom_intro = None
+        custom_closing = None
+        
+        if position_match:
+            custom_intro = custom_text[:position_match.start()].strip()
+        
+        if closing_match:
+            custom_closing = custom_text[closing_match.start():].strip()
+        
+        html_content = email_service.generate_purchase_inquiry_email_html(
+            inquiry, supplier_data, language, filter_supplier_id,
+            custom_intro=custom_intro,
+            custom_closing=custom_closing,
+            product_settings=product_settings,
+            article_translations=article_translations,
+            selected_item_ids=selected_item_ids,
+            rpt_selections=rpt_selections
+        )
+    else:
+        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections)
+    
+    positions_html = email_service.generate_purchase_inquiry_positions_html(inquiry, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections)
+    
+    return {
+        "subject": f"Anfrage {inquiry.get('inquiry_number', '')}",
+        "html": html_content,
+        "positions_html": positions_html,
+        "language": language
+    }
+
+
+@router.post("/purchase-inquiries/{inquiry_id}/send-email")
+async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+    """Send purchase inquiry via email with RPT info filtered by supplier"""
+    from services import email_service
+    import base64
+    
+    db = get_db()
+    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Purchase inquiry not found")
+    
+    recipient_email = email_data.get("recipient_email")
+    if not recipient_email:
+        raise HTTPException(status_code=400, detail="Recipient email is required")
+    
+    language = email_data.get("language", "de")
+    include_attachments = email_data.get("include_attachments", False)
+    filter_supplier_id = email_data.get("filter_supplier_id")
+    selected_item_ids = email_data.get("selected_item_ids")
+    rpt_selections = email_data.get("rpt_selections")
+    
+    # Get RPT infos from the linked sales inquiry
+    sales_inquiry_id = inquiry.get("sales_inquiry_id")
+    if sales_inquiry_id:
+        sales_inquiry = await db.sales_inquiries.find_one({"id": sales_inquiry_id}, {"_id": 0})
+        if sales_inquiry:
+            sales_items = sales_inquiry.get("items", [])
+            inquiry_items = inquiry.get("items", [])
+            
+            # Merge RPT infos from sales inquiry items into purchase inquiry items
+            for pi_item in inquiry_items:
+                pi_variant_id = pi_item.get("variant_id")
+                pi_article_id = pi_item.get("article_id")
+                
+                for si_item in sales_items:
+                    si_variant_id = si_item.get("variant_id")
+                    si_article_id = si_item.get("article_id")
+                    
+                    if (pi_variant_id and pi_variant_id == si_variant_id) or \
+                       (not pi_variant_id and pi_article_id and pi_article_id == si_article_id):
+                        if si_item.get("rpt_infos"):
+                            pi_item["rpt_infos"] = si_item["rpt_infos"]
+                        break
+            
+            inquiry["items"] = inquiry_items
+    
+    supplier_data = None
+    if inquiry.get("supplier_id"):
+        supplier_data = await db.suppliers.find_one({"id": inquiry["supplier_id"]}, {"_id": 0})
+    
+    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    if company_settings:
+        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
+    
+    product_settings = await db.product_settings.find_one({}, {"_id": 0}) or {}
+
+    # Load dynamic Product-Templates for positions
+    from .helpers import load_templates_for_items
+    templates_map = await load_templates_for_items(inquiry.get('items') or [])
+    email_service.set_templates_data(templates_map)
+
+    article_translations = {}
+    article_ids = list(set(item.get('article_id') for item in inquiry.get('items', []) if item.get('article_id')))
+    if article_ids and language != "de":
+        async for art in db.articles.find({"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}):
+            if art.get('translations', {}).get(language):
+                article_translations[art['id']] = art['translations'][language]
+    
+    # Check if custom text was provided (user edited the email)
+    custom_text = email_data.get("custom_text", "").strip()
+    
+    if custom_text:
+        import re
+        
+        position_match = re.search(r'\n\s*Position\s+\d+', custom_text, re.IGNORECASE)
+        
+        closing_markers = [
+            r'Bitte\s+senden\s+Sie\s+uns',
+            r'Please\s+send\s+us',
+            r'Lütfen\s+teklifinizi',
+            r'Mit\s+freundlichen\s+Grüßen',
+            r'Best\s+regards',
+            r'Saygılarımızla'
+        ]
+        
+        closing_match = None
+        for marker in closing_markers:
+            match = re.search(marker, custom_text, re.IGNORECASE)
+            if match:
+                if closing_match is None or match.start() < closing_match.start():
+                    closing_match = match
+        
+        custom_intro = None
+        custom_closing = None
+        
+        if position_match:
+            custom_intro = custom_text[:position_match.start()].strip()
+        
+        if closing_match:
+            custom_closing = custom_text[closing_match.start():].strip()
+        
+        html_content = email_service.generate_purchase_inquiry_email_html(
+            inquiry, supplier_data, language, filter_supplier_id,
+            custom_intro=custom_intro,
+            custom_closing=custom_closing,
+            product_settings=product_settings,
+            article_translations=article_translations,
+            selected_item_ids=selected_item_ids,
+            rpt_selections=rpt_selections
+        )
+    else:
+        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections)
+    
+    # Prepare attachments
+    attachments = []
+    
+    # 1. Item attachments - only if include_attachments is checked
+    if include_attachments:
+        # Get attachments from inquiry items
+        for item in inquiry.get("items", []):
+            for att in item.get("attachments", []):
+                # Check for file_data (frontend) or data (legacy)
+                file_content = att.get("file_data") or att.get("data")
+                if file_content and att.get("filename"):
+                    attachments.append({
+                        "filename": att.get("filename"),
+                        "content": file_content  # Already base64 encoded
+                    })
+        
+        # Also check sales inquiry for attachments if linked
+        if inquiry.get("sales_inquiry_id"):
+            sales_inquiry = await db.sales_inquiries.find_one({"id": inquiry["sales_inquiry_id"]}, {"_id": 0})
+            if sales_inquiry:
+                for item in sales_inquiry.get("items", []):
+                    for att in item.get("attachments", []):
+                        # Check for file_data (frontend) or data (legacy)
+                        file_content = att.get("file_data") or att.get("data")
+                        if file_content and att.get("filename"):
+                            # Avoid duplicates by filename
+                            if not any(a.get("filename") == att.get("filename") for a in attachments):
+                                attachments.append({
+                                    "filename": att.get("filename"),
+                                    "content": file_content  # Already base64 encoded
+                                })
+    
+    # 2. Global email attachments - ALWAYS process if selected (independent of include_attachments checkbox)
+    selected_attachment_ids = email_data.get("attachment_ids") or email_data.get("selected_attachments", [])
+    if selected_attachment_ids:
+        for att_id in selected_attachment_ids:
+            email_att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
+            if email_att:
+                file_content = email_att.get("file_data") or email_att.get("data")
+                if file_content and email_att.get("filename"):
+                    attachments.append({
+                        "filename": email_att.get("filename"),
+                        "content": file_content
+                    })
+    
+    # 3. Custom file attachment (individueller Anhang)
+    custom_attachment = email_data.get("custom_attachment")
+    if custom_attachment and custom_attachment.get("content"):
+        attachments.append({"filename": custom_attachment.get("filename", "Anhang.pdf"), "content": custom_attachment["content"]})
+    
+    result = await email_service.send_email(
+        to=recipient_email,
+        subject=f"Anfrage {inquiry.get('inquiry_number', '')}",
+        html_content=html_content,
+        attachments=attachments if attachments else None
+    )
+    
+    if result.get("success"):
+        await db.purchase_inquiries.update_one(
+            {"id": inquiry_id},
+            {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
+        )
+    
+    return result
+
+
+@router.put("/purchase-inquiries/{inquiry_id}/items/{item_index}/price-calculation")
+async def save_price_calculation(inquiry_id: str, item_index: int, calc_data: dict, current_user: User = Depends(get_current_user)):
+    """Save price calculation data for a specific item in a purchase inquiry"""
+    db = get_db()
+    
+    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Purchase inquiry not found")
+    
+    items = inquiry.get("items", [])
+    if item_index < 0 or item_index >= len(items):
+        raise HTTPException(status_code=404, detail="Item not found")
+    
+    # Verkaufspreis aus Kalkulation übernehmen
+    selected_verkaufspreis = calc_data.pop("selected_verkaufspreis", None)
+    
+    # Speichere die Preiskalkulation im Item
+    items[item_index]["price_calculation"] = calc_data
+    if selected_verkaufspreis is not None:
+        items[item_index]["sales_price_per_1000"] = selected_verkaufspreis
+    
+    # Update in der Datenbank
+    await db.purchase_inquiries.update_one(
+        {"id": inquiry_id},
+        {"$set": {"items": items, "updated_at": datetime.now(timezone.utc)}}
+    )
+    
+    # Auch in der Sales Inquiry aktualisieren wenn vorhanden
+    sales_inquiry_id = inquiry.get("sales_inquiry_id")
+    if sales_inquiry_id:
+        sales_inquiry = await db.sales_inquiries.find_one({"id": sales_inquiry_id}, {"_id": 0})
+        if sales_inquiry:
+            sales_items = sales_inquiry.get("items", [])
+            position_number = items[item_index].get("position_number")
+            for i, s_item in enumerate(sales_items):
+                if s_item.get("position_number") == position_number:
+                    sales_items[i]["price_calculation"] = calc_data
+                    if selected_verkaufspreis is not None:
+                        sales_items[i]["price_per_1000"] = selected_verkaufspreis
+                    break
+            
+            await db.sales_inquiries.update_one(
+                {"id": sales_inquiry_id},
+                {"$set": {"items": sales_items, "updated_at": datetime.now(timezone.utc)}}
+            )
+    
+    return {"success": True, "message": "Price calculation saved"}
+
+
+@router.put("/purchase-inquiries/{inquiry_id}/items/{item_index}/variants")
+async def save_item_variants(inquiry_id: str, item_index: int, variants: list = Body(...), current_user: User = Depends(get_current_user)):
+    """Save variants (with optional price_calculation) for a specific item in a purchase inquiry"""
+    db = get_db()
+
+    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Purchase inquiry not found")
+
+    items = inquiry.get("items", [])
+    if item_index < 0 or item_index >= len(items):
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    items[item_index]["variants"] = variants
+
+    await db.purchase_inquiries.update_one(
+        {"id": inquiry_id},
+        {"$set": {"items": items, "updated_at": datetime.now(timezone.utc)}}
+    )
+
+    return {"success": True, "message": "Variants saved"}
+
+
+
+@router.post("/purchase-inquiries/{inquiry_id}/convert-to-quote")
+async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user: User = Depends(get_current_user)):
+    """Convert a purchase inquiry to a sales quote"""
+    from .helpers import generate_quote_number
+    from .settings import apply_cliche_cost_rounding
+    import uuid as uuid_module
+    
+    db = get_db()
+    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Purchase inquiry not found")
+    
+    # Validate required fields per position
+    missing = []
+    for item in inquiry.get("items", []):
+        pos = item.get("position_number", 1)
+        item_variants = item.get("variants", [])
+        fields = []
+        
+        if item_variants:
+            # Varianten vorhanden: Jede Variante muss EK, Lieferant und Lieferzeit haben
+            for vi, v in enumerate(item_variants):
+                vf = []
+                if not v.get("purchase_price_per_1000"):
+                    vf.append("EK/1.000")
+                if not v.get("supplier_id"):
+                    vf.append("Lieferant")
+                if not v.get("delivery_time_min") and not v.get("delivery_time_max"):
+                    vf.append("Lieferzeit")
+                if vf:
+                    label = v.get("label", f"Variante {vi+1}")
+                    fields.append(f"{label}: {', '.join(vf)}")
+        else:
+            # Keine Varianten: Item-level Felder prüfen
+            if not item.get("delivery_time_min") and not item.get("delivery_time_max"):
+                fields.append("Lieferzeit")
+            if not item.get("purchase_price_per_1000"):
+                fields.append("Einkaufspreis")
+        
+        if fields:
+            missing.append(f"Position {pos}: {' | '.join(fields)}")
+    if missing:
+        raise HTTPException(status_code=400, detail="Pflichtfelder fehlen – " + " | ".join(missing))
+    
+    # Get the linked sales inquiry for customer data
+    sales_inquiry = None
+    if inquiry.get("sales_inquiry_id"):
+        sales_inquiry = await db.sales_inquiries.find_one({"id": inquiry["sales_inquiry_id"]}, {"_id": 0})
+    
+    # Get business rules for cliche cost rounding
+    business_rules = await db.business_rules.find_one()
+    cliche_rounding_rules = None
+    if business_rules and business_rules.get("cliche_cost_rounding", {}).get("apply_on_conversion", False):
+        cliche_rounding_rules = business_rules.get("cliche_cost_rounding")
+    
+    quote_number = await generate_quote_number()
+    
+    # Transform purchase inquiry items to sales quote items
+    quote_items = []
+    # Cache supplier delivery times to avoid repeated DB lookups
+    supplier_cache = {}
+    
+    for item in inquiry.get("items", []):
+        quantity = item.get("quantity", 0)
+        # Bestellungen: EK als Basis-Preis verwenden
+        ek_price = item.get("purchase_price_per_1000") or 0
+        vk_price = item.get("sales_price_per_1000", 0) or 0
+        price_per_1000 = ek_price if ek_price else vk_price
+        # Calculate unit_price (price per piece = price_per_1000 / 1000)
+        unit_price = price_per_1000 / 1000 if price_per_1000 else 0
+        # Calculate total_price based on EK
+        total_price = (quantity * price_per_1000 / 1000) if quantity and price_per_1000 else 0
+        
+        # Apply cliche cost rounding if enabled
+        cliche_costs = item.get("cliche_costs") if item.get("cliche_costs") is not None else 0.0
+        if cliche_costs and cliche_rounding_rules:
+            cliche_costs = apply_cliche_cost_rounding(cliche_costs, cliche_rounding_rules)
+        
+        # Fetch supplier delivery time from supplier master data
+        supplier_delivery_time_min = None
+        supplier_delivery_time_max = None
+        supplier_id = item.get("supplier_id")
+        if supplier_id:
+            if supplier_id not in supplier_cache:
+                supplier_doc = await db.suppliers.find_one({"id": supplier_id}, {"_id": 0, "delivery_time_min": 1, "delivery_time_max": 1})
+                supplier_cache[supplier_id] = supplier_doc or {}
+            cached = supplier_cache[supplier_id]
+            supplier_delivery_time_min = cached.get("delivery_time_min")
+            supplier_delivery_time_max = cached.get("delivery_time_max")
+        
+        quote_item = {
+            "id": str(uuid_module.uuid4()),
+            "position_number": item.get("position_number", 1),
+            "article_id": item.get("article_id") or "unknown",
+            "article_name": item.get("article_name") or "Unbekannt",
+            "variant_id": item.get("variant_id"),
+            "variant_number": item.get("variant_number"),
+            "quantity": quantity,
+            "price_per_1000": price_per_1000,
+            "unit_price": unit_price,
+            "total_price": total_price,
+            "description": item.get("notes"),
+            "purchase_price_per_1000": ek_price or item.get("purchase_price_per_1000"),
+            "sales_price_per_1000": vk_price,
+            "cliche_costs": cliche_costs,
+            "cliche_costs_original": item.get("cliche_costs"),  # Store original for reference
+            "delivery_time_min": item.get("delivery_time_min"),
+            "delivery_time_max": item.get("delivery_time_max"),
+            "supplier_delivery_time_min": supplier_delivery_time_min,
+            "supplier_delivery_time_max": supplier_delivery_time_max,
+            "material": item.get("material"),
+            "material_thickness": item.get("material_thickness"),
+            "material_look": item.get("material_look"),
+            "print_sides": item.get("print_sides"),
+            "color_count": item.get("color_count"),
+            "print_motif": item.get("print_motif"),
+            "width": item.get("width"),
+            "length": item.get("length"),
+            "weight_per_1000": item.get("weight_per_1000"),
+            "bottom_width": item.get("bottom_width"),
+            "bottom_fold": item.get("bottom_fold"),
+            "header_size": item.get("header_size"),
+            "side_pocket": item.get("side_pocket"),
+            "folds": item.get("folds"),
+            "flap": item.get("flap"),
+            "compound_materials": item.get("compound_materials", []),
+            "staffed_prices": item.get("staffed_prices", []),
+            "attachments": item.get("attachments", []),
+            "supplier_id": item.get("supplier_id"),
+            "supplier_name": item.get("supplier_name"),
+            # Copy alternatives (Material- und Druck-Gruppe)
+            "material_alternatives": item.get("material_alternatives", []),
+            "print_alternatives": item.get("print_alternatives", []),
+            "selected_material_alt": -1,
+            "selected_print_alt": -1,
+            "price_calculation": item.get("price_calculation"),
+            "variants": item.get("variants", []),
+            "group_id": item.get("group_id"),
+            # Propagate dynamic product template values
+            "template_id": item.get("template_id"),
+            "template_version": item.get("template_version"),
+            "template_values": item.get("template_values") or {},
+        }
+        
+        # Enrich variants with supplier delivery times from master data
+        enriched_variants = []
+        for v in quote_item.get("variants", []):
+            v_supplier_id = v.get("supplier_id")
+            if v_supplier_id:
+                if v_supplier_id not in supplier_cache:
+                    supplier_doc = await db.suppliers.find_one({"id": v_supplier_id}, {"_id": 0, "delivery_time_min": 1, "delivery_time_max": 1})
+                    supplier_cache[v_supplier_id] = supplier_doc or {}
+                cached_s = supplier_cache[v_supplier_id]
+                v["supplier_delivery_time_min"] = cached_s.get("delivery_time_min")
+                v["supplier_delivery_time_max"] = cached_s.get("delivery_time_max")
+            enriched_variants.append(v)
+        quote_item["variants"] = enriched_variants
+        
+        quote_items.append(quote_item)
+    
+    # Recalculate totals including variant prices
+    from .sales import recalculate_quote_totals
+    subtotal, tax_amount, total_amount = recalculate_quote_totals(quote_items)
+    
+    quote = {
+        "id": str(uuid_module.uuid4()),
+        "quote_number": quote_number,
+        "project_number": inquiry.get("project_number"),
+        "inquiry_id": inquiry.get("sales_inquiry_id"),
+        "purchase_inquiry_id": inquiry_id,
+        "customer_id": inquiry.get("customer_id") or (sales_inquiry.get("customer_id") if sales_inquiry else None),
+        "customer_name": inquiry.get("customer_name") or (sales_inquiry.get("customer_name") if sales_inquiry else None),
+        "items": quote_items,
+        "subtotal": subtotal,
+        "tax_amount": tax_amount,
+        "total_amount": total_amount,
+        "notes": inquiry.get("notes"),
+        "status": "draft",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_by": current_user.id
+    }
+    
+    await db.sales_quotes.insert_one(quote)
+    
+    # Update purchase inquiry status
+    await db.purchase_inquiries.update_one(
+        {"id": inquiry_id}, 
+        {"$set": {"status": "quoted", "updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    
+    # Auto-trigger transport calculation in background
+    import asyncio
+    asyncio.ensure_future(_auto_calculate_transport(db, quote))
+    
+    return {"message": "Sales quote created", "id": quote["id"], "quote_id": quote["id"], "quote_number": quote_number}
+
+
+
+async def _auto_calculate_transport(db, quote: dict):
+    """Auto-trigger transport calculation after quote creation using customer PLZ"""
+    import httpx
+    import math
+    
+    try:
+        customer_id = quote.get("customer_id")
+        if not customer_id:
+            return
+        
+        customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+        if not customer:
+            return
+        
+        # Get PLZ from billing address
+        ba = customer.get("billing_address") or {}
+        postal_code = ba.get("postal_code", "") or ""
+        plz = postal_code[:2] if postal_code else ""
+        if not plz:
+            return
+        
+        # Get country
+        country_raw = (ba.get("country", "") or "").lower()
+        country_map = {
+            'deutschland': 'de', 'germany': 'de',
+            'österreich': 'au', 'austria': 'au',
+            'schweiz': 'ch', 'switzerland': 'ch',
+            'niederlande': 'nl', 'netherlands': 'nl',
+            'belgien': 'be', 'belgium': 'be',
+            'frankreich': 'fr', 'france': 'fr',
+            'dänemark': 'dk', 'denmark': 'dk',
+            'schweden': 'swe', 'sweden': 'swe',
+            'tschechien': 'cze', 'czech': 'cze',
+            'türkei': 'tr', 'turkey': 'tr'
+        }
+        country = country_map.get(country_raw, country_raw[:2] if country_raw else 'de')
+        
+        # Get business rules for free shipping threshold
+        business_rules = await db.business_rules.find_one()
+        parcel_shipping = (business_rules or {}).get("parcel_shipping", {})
+        free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
+        
+        # Calculate weight combinations from quote items
+        items = quote.get("items", [])
+        pos_weights = []
+        for i, item in enumerate(items):
+            qty = float(item.get("quantity") or 0)
+            w_per_1000 = float(item.get("weight_per_1000") or 0)
+            total_price = float(item.get("total_price") or 0)
+            weight = round((qty / 1000) * (w_per_1000 / 1000) * 100) / 100  # w_per_1000 is in grams → /1000 for kg
+            value = round(total_price * 100) / 100
+            if weight > 0 or value > 0:
+                pos_weights.append({
+                    "index": i,
+                    "position": item.get("position_number", i + 1),
+                    "weight": weight,
+                    "value": value
+                })
+        
+        if not pos_weights:
+            return
+        
+        # Generate all combinations (2^n - 1)
+        n = len(pos_weights)
+        combos = []
+        for mask in range(1, 1 << n):
+            selected = []
+            total_w = 0
+            total_v = 0
+            for j in range(n):
+                if mask & (1 << j):
+                    selected.append(pos_weights[j])
+                    total_w += pos_weights[j]["weight"]
+                    total_v += pos_weights[j]["value"]
+            label = "Alle Positionen" if len(selected) == n and n > 1 else " + ".join(f"Pos. {s['position']}" for s in selected)
+            combos.append({
+                "label": label,
+                "positionen": [s["position"] for s in selected],
+                "gewicht_kg": round(total_w * 100) / 100,
+                "wert_eur": round(total_v * 100) / 100,
+                "isAll": len(selected) == n and n > 1
+            })
+        
+        # Sort: "Alle" first, then singles, then combos
+        combos.sort(key=lambda c: (0 if c.get("isAll") else 1, len(c["positionen"]), c["positionen"][0] if c["positionen"] else 0))
+        
+        # Only send combinations that are NOT free shipping
+        combos_to_calc = [c for c in combos if c["wert_eur"] < free_threshold]
+        
+        results = []
+        if combos_to_calc:
+            webhook_url = "https://hook.eu2.make.com/kqfc3qe21lzblh545h8rvr5wq2s9ev4b"
+            payload = {
+                "plz": plz,
+                "gewicht_kombinationen": [
+                    {"label": c["label"], "positionen": c["positionen"], "gewicht_kg": c["gewicht_kg"]}
+                    for c in combos_to_calc
+                ]
+            }
+            async with httpx.AsyncClient(timeout=60) as client:
+                response = await client.post(webhook_url, json=payload)
+            if response.status_code == 200:
+                try:
+                    results = response.json()
+                except Exception:
+                    results = []
+        
+        # Save results to quote
+        transport_data = {
+            "plz": plz,
+            "country": country,
+            "combinations": combos,
+            "results": results if isinstance(results, list) else [],
+            "calculated_at": datetime.now(timezone.utc).isoformat(),
+            "auto_calculated": True
+        }
+        
+        await db.sales_quotes.update_one(
+            {"id": quote["id"]},
+            {"$set": {"transport_calculation_data": transport_data}}
+        )
+    except Exception as e:
+        # Silently fail - transport calculation is non-critical
+        print(f"Auto transport calculation failed for quote {quote.get('id')}: {e}")
+
+
+# ============================================================================
+# PURCHASE ORDER PDF & EMAIL ROUTES
+# ============================================================================
+
+@router.get("/purchase-orders/{order_id}/pdf")
+async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get_current_user)):
+    """Generate PDF for purchase order"""
+    from fastapi.responses import FileResponse
+    from services import pdf_service
+    from .helpers import load_templates_for_items
+    
+    db = get_db()
+    order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    
+    supplier_data = None
+    if order.get("supplier_id"):
+        supplier_data = await db.suppliers.find_one({"id": order["supplier_id"]}, {"_id": 0})
+    
+    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    if company_settings:
+        pdf_service.set_company_info(company_settings)
+    
+    # Load product settings for German labels
+    product_settings = await db.product_settings.find_one({}, {"_id": 0})
+    pdf_service.set_translation_data(product_settings, [])
+
+    # Load dynamic Product-Templates for positions
+    templates_map = await load_templates_for_items(order.get('items') or [])
+    pdf_service.set_templates_data(templates_map)
+    
+    html_content = pdf_service.generate_purchase_order_html(order, supplier_data)
+    pdf_path = pdf_service.generate_pdf(html_content, f"order_{order['order_number']}.pdf", "/tmp/orders")
+    
+    return FileResponse(
+        path=pdf_path,
+        filename=f"Bestellung_{order['order_number']}.pdf",
+        media_type="application/pdf"
+    )
+
+
+@router.post("/purchase-orders/{order_id}/send-email")
+async def send_purchase_order_email(order_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+    """Send purchase order via email"""
+    from services import email_service, pdf_service
+    from .helpers import load_templates_for_items
+    
+    db = get_db()
+    order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    
+    recipient_email = email_data.get("recipient_email")
+    if not recipient_email:
+        raise HTTPException(status_code=400, detail="Recipient email is required")
+    
+    language = email_data.get("language", "de")
+    subject = email_data.get("subject") or f"Bestellung {order['order_number']}"
+    message = email_data.get("message", "")
+    
+    supplier_data = None
+    if order.get("supplier_id"):
+        supplier_data = await db.suppliers.find_one({"id": order["supplier_id"]}, {"_id": 0})
+    
+    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    if company_settings:
+        pdf_service.set_company_info(company_settings)
+        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
+
+    # Load dynamic Product-Templates for positions (for both PDF and email)
+    templates_map = await load_templates_for_items(order.get('items') or [])
+    pdf_service.set_templates_data(templates_map)
+    email_service.set_templates_data(templates_map)
+
+    html_content = email_service.generate_purchase_order_email_html(order, supplier_data, language=language, custom_message=message)
+    
+    # Load translation data for non-German PDFs
+    if language != "de":
+        product_settings = await db.product_settings.find_one({}, {"_id": 0})
+        article_ids = [item.get('article_id') for item in order.get('items', []) if item.get('article_id')]
+        articles = []
+        if article_ids:
+            articles = await db.articles.find({"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}).to_list(100)
+        pdf_service.set_translation_data(product_settings, articles)
+    else:
+        pdf_service.set_translation_data(None, [])
+
+    pdf_html = pdf_service.generate_purchase_order_html(order, supplier_data, language=language)
+    pdf_bytes = pdf_service.generate_pdf_bytes(pdf_html)
+    
+    attachments = [{
+        "filename": f"Bestellung_{order['order_number']}.pdf",
+        "content": __import__('base64').b64encode(pdf_bytes).decode('utf-8')
+    }]
+    
+    # Saved attachments
+    attachment_ids = email_data.get("attachment_ids", [])
+    for att_id in attachment_ids:
+        att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
+        if att and att.get("file_data"):
+            attachments.append({"filename": att.get("filename", "attachment.pdf"), "content": att["file_data"]})
+    
+    # Custom one-time attachment
+    custom_attachment = email_data.get("custom_attachment")
+    if custom_attachment and custom_attachment.get("content"):
+        attachments.append({"filename": custom_attachment.get("filename", "Anhang.pdf"), "content": custom_attachment["content"]})
+    
+    result = await email_service.send_email(
+        to=recipient_email,
+        subject=subject,
+        html_content=html_content,
+        attachments=attachments
+    )
+    
+    if result.get("success"):
+        await db.purchase_orders.update_one(
+            {"id": order_id},
+            {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
+        )
+    
+    return result

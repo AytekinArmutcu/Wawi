@@ -1,0 +1,125 @@
+{
+  "summary": "Tested Frei-Haus transport calculator features and FreightTab Warenwert decimal rounding. All features working correctly. Backend: 6/6 tests passed. Frontend: All UI elements verified.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_transport_frei_haus.py",
+    "/app/test_reports/pytest/pytest_frei_haus.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "FreightTab.js line 111: Math.round(td.subtotal * 100) / 100 correctly rounds Warenwert to 2 decimal places",
+    "TransportCalculatorModal.js line 288: combosToCalc = combos (no filtering) - ALL combinations sent to webhook",
+    "TransportCalculatorModal.js lines 645-661: Frei-Haus combos have chevron, badge, and are expandable/clickable",
+    "TransportCalculatorModal.js lines 665-717: Carrier prices shown for Frei-Haus combos without !isFree guard",
+    "TransportCalculatorModal.js lines 589-595: Global Frei-Haus message is info text only, no 'Kostenlos übernehmen' button",
+    "pdf_service.py lines 978-984: is_free check displays '0,00 € (Frei Haus)' for combos above threshold"
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_transport_frei_haus.py"
+  ],
+  "success_rate": {
+    "backend": "100% (6/6 tests passed)",
+    "frontend": "100%"
+  },
+  "test_credentials": "Email: admin@test.de, Password: admin123",
+  "seed_data_creation": "Used existing quote ANG-2026-00001 and order confirmation AB-2026-00002",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Frei-Haus transport calculator features fully implemented and tested. The Warenwert field in Fracht-Anmeldung modal correctly shows max 2 decimal places (e.g., 3734.72 not 3734.7200000000003). Transport calculator shows all combinations including Frei-Haus ones, with expandable sections showing carrier prices.",
+  "features_tested": {
+    "freight_tab_warenwert_decimal_rounding": {
+      "status": "PASS",
+      "component": "FreightTab.js",
+      "details": {
+        "code_line": "line 111: Math.round(td.subtotal * 100) / 100",
+        "test_value": "API returns subtotal: 3734.7200000000003",
+        "displayed_value": "3734.72 (correctly rounded to 2 decimals)",
+        "screenshot": ".screenshots/fracht_modal_prefill.png"
+      }
+    },
+    "transport_calculator_all_combos_sent": {
+      "status": "PASS",
+      "component": "TransportCalculatorModal.js",
+      "details": {
+        "code_line": "line 288: combosToCalc = combos (no filtering by threshold)",
+        "verification": "All combinations including Frei-Haus ones are sent to webhook"
+      }
+    },
+    "transport_calculator_frei_haus_expandable": {
+      "status": "PASS",
+      "component": "TransportCalculatorModal.js",
+      "details": {
+        "chevron_visible": "PASS - ChevronDown icon present in header",
+        "frei_haus_badge": "PASS - Green 'Frei Haus' badge shown",
+        "expandable": "PASS - Clicking header expands/collapses section",
+        "screenshot": ".screenshots/transport_modal_frei_haus.png"
+      }
+    },
+    "transport_calculator_carrier_prices_for_frei_haus": {
+      "status": "PASS",
+      "component": "TransportCalculatorModal.js",
+      "details": {
+        "quick_prices_visible": "PASS - Carrier prices shown without !isFree guard",
+        "carriers_shown": "Paul Weidlich, Raben visible in expanded section",
+        "ubernehmen_button": "PASS - 'Übernehmen' button available for saving selection"
+      }
+    },
+    "transport_calculator_overview_table": {
+      "status": "PASS",
+      "component": "TransportCalculatorModal.js",
+      "details": {
+        "frei_haus_badge_in_table": "PASS - Green 'Frei Haus' badge in Status column",
+        "gewahlt_badge": "PASS - Blue 'Gewählt' badge shown when carrier selected",
+        "actual_price_shown": "PASS - Selected price (e.g., 85.22 €) shown in Transportkosten column"
+      }
+    },
+    "transport_calculator_no_kostenlos_button": {
+      "status": "PASS",
+      "component": "TransportCalculatorModal.js",
+      "details": {
+        "kostenlos_ubernehmen_removed": "PASS - No 'Kostenlos übernehmen' button found",
+        "info_text_present": "PASS - Info text about selecting carrier internally shown"
+      }
+    },
+    "pdf_service_frei_haus_display": {
+      "status": "PASS",
+      "component": "pdf_service.py",
+      "details": {
+        "code_lines": "lines 978-984",
+        "is_free_check": "is_free = value >= free_threshold",
+        "display_text": "'0,00 € (Frei Haus)' shown for combos above threshold regardless of saved cost"
+      }
+    },
+    "transport_data_endpoint": {
+      "status": "PASS",
+      "endpoint": "GET /api/packing-items/transport-data/{id}",
+      "details": {
+        "returns_correct_structure": "PASS",
+        "handles_nonexistent_id": "PASS"
+      }
+    }
+  },
+  "code_verification": {
+    "FreightTab.js": {
+      "line_111": "prefillPrice = Math.round(td.subtotal * 100) / 100 - rounds to 2 decimal places"
+    },
+    "TransportCalculatorModal.js": {
+      "line_288": "combosToCalc = combos - no filtering, all combos sent",
+      "line_539": "isFree = c.wert_eur >= ft - Frei-Haus threshold check",
+      "lines_645-661": "Frei-Haus combo header with chevron, badge, expandable",
+      "lines_665-717": "Carrier prices shown without !isFree guard",
+      "lines_589-595": "Global Frei-Haus message - info text only, no button"
+    },
+    "pdf_service.py": {
+      "lines_978-984": "is_free check for PDF display - shows '0,00 € (Frei Haus)'"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+# Docker liest .dockerignore aus dem Build-Kontext (hier ./backend), nicht aus dem
+# Repo-Root. Ohne diese Datei landen lokale Entwicklungs-Artefakte im Image.
+
+# Lokale Python-Umgebungen (Windows-Binaries, im Linux-Image nutzlos)
+.venv/
+venv/
+env/
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Secrets: werden über docker-compose als Umgebungsvariablen gesetzt
+.env
+*.env
+
+# Testartefakte und Uploads
+tests/
+uploads/
+*.log

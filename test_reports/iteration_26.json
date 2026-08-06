@@ -1,0 +1,78 @@
+{
+  "summary": "Verified price calculation modal UI changes: Quotation & Menge moved to top in blue section, Quotation pre-filled from Einkaufspreis (29), and new RPT-Info fields (Klebverschluss, Druck, Material, Verbundmaterial) displayed in amber section with correct auto-fill logic.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/test_reports/iteration_26.json"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "buildItemCalcDefaults helper (lines 148-212) correctly implements RPT-Info auto-fill: rpt_klebverschluss='Ja' when not OHNE, rpt_druck='Ja' when not OHNE, rpt_material from material mapping, rpt_verbundmaterial='Ja' when compound_materials exist",
+    "Quotation pre-fill from purchase_price_per_1000 (line 196) working correctly",
+    "calculatePrice webhook payload (lines 466-518) sends only 1 RPT-Info block with all 4 RPT fields",
+    "calculateAllPositions webhook payload (lines 362-407) sends same 1 RPT-Info structure per position"
+  ],
+  "updated_files": [],
+  "success_rate": {
+    "backend": "N/A - Frontend only testing",
+    "frontend": "100% - All 3 test scenarios passed"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Used existing purchase inquiry EA-2026-00005 (ID: 0c99b647-fef1-4f91-be96-243c56f17f5a)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Price calculation modal changes verified: Quotation/Menge at top, RPT-Info fields (Klebverschluss, Druck, Material, Verbundmaterial) shown in amber section with auto-fill. Position 1 (Headerbeutel) has compound_materials, Position 2 (Druckverschlussbeutel) does not.",
+  "features_tested": {
+    "1_single_item_modal_layout": {
+      "status": "PASS",
+      "description": "Quotation (29) and Menge (1 T.) displayed at top in blue section. RPT-Info fields in amber section below."
+    },
+    "2_all_items_modal_layout": {
+      "status": "PASS",
+      "description": "Both Position 1 (Headerbeutel) and Position 2 (Druckverschlussbeutel) show Quotation & Menge at top, RPT-Info fields in amber section per position."
+    },
+    "3_quotation_prefill_from_einkaufspreis": {
+      "status": "PASS",
+      "description": "Quotation field pre-filled with 29 (matching Einkaufspreis/purchase_price_per_1000 value)."
+    },
+    "4_rpt_info_auto_fill_logic": {
+      "status": "PASS",
+      "description": "Position 1: Klebverschluss=Ja (REVERSIBEL not OHNE), Druck=Ja (AB 2 FARBE not OHNE), Material=HDPE, Verbundmaterial=Ja (has LDPE+CPP compound_materials). Position 2: Klebverschluss=Nein, Druck=Ja, Material=LDPE, Verbundmaterial=Nein (no compound_materials)."
+    }
+  },
+  "test_flow": [
+    "1. Login with admin@test.de / admin123",
+    "2. Navigate to purchase inquiry EA-2026-00005",
+    "3. Click 'Kalkulation' button for Position 1 - verified Quotation=29, Menge=1, RPT fields auto-filled",
+    "4. Click 'Alle kalkulieren' button - verified same layout for both positions with correct RPT values"
+  ],
+  "verified_ui_elements": {
+    "single_item_modal": {
+      "title": "Preiskalkulation - Position 1",
+      "blue_section": "Contains QUOTATION (29) and Menge (T.) (1) at top",
+      "amber_section": "Contains Klebverschluss (Ja), Druck (Ja), Material (HDPE), Verbundmaterial (Ja)",
+      "verbundmaterialien": "Shows LDPE (34μ) and CPP (111μ)"
+    },
+    "all_items_modal": {
+      "title": "Kalkulation - Alle Positionen",
+      "position_1": "QUOTATION=29, Menge=1, Klebverschluss=Ja, Druck=Ja, Material=HDPE, Verbundmaterial=Ja",
+      "position_2": "QUOTATION=32, Menge=10, Klebverschluss=Nein, Druck=Ja, Material=LDPE, Verbundmaterial=Nein"
+    }
+  },
+  "rpt_info_auto_fill_verification": {
+    "klebverschluss_logic": "Sets 'Ja' when klebverschluss field is not 'OHNE' - VERIFIED",
+    "druck_logic": "Sets 'Ja' when druck field is not 'OHNE' - VERIFIED",
+    "material_logic": "Copies material field value from calc form - VERIFIED",
+    "verbundmaterial_logic": "Sets 'Ja' when verbund_materialien array has items - VERIFIED"
+  }
+}

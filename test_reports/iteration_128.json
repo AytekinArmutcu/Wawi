@@ -1,0 +1,26 @@
+{
+  "summary": "Regression test of production-plan fallback fix for orders with status='ordered' but without shipping_date AND without delivery_week/delivery_year. Backend + frontend tested. BEST-2026-00001 now correctly appears as remainder row in current-week (KW 32/2026) production plan.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_production_plan_fallback.py",
+    "/app/test_reports/pytest/pytest_production_plan_fallback.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "purchase.py: The DB-level query still contains an unused `query` dict (lines 834-842) that is never applied to the actual find() – the code correctly uses `final_query` only with the status/supplier filters. Dead code, safe to remove for clarity.",
+    "Fallback logic (line 899-904): Uses `date.today()` at request time which means once the KW/year of `today` change, orders without delivery_week/year will 'follow' the current week. That is the intended behaviour per spec but worth documenting.",
+    "purchase.py is 1300+ lines – consider splitting into inquiries/orders/production_plan modules for maintainability."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_production_plan_fallback.py",
+    "/app/test_reports/pytest/pytest_production_plan_fallback.xml"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "test_credentials": "admin@test.de / admin123",
+  "seed_data_creation": "None. Used existing DB-seeded BEST-2026-00001 (status=ordered, qty=10000, deliveries=None, delivery_week/year=None, shipping_date=None).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Fix for production-plan fallback verified. Backend GET /api/production-plan?week={curr}&year={curr} returns BEST-2026-00001 with is_remainder=true, quantity=10000, total_delivered=0. Frontend /purchase/production-plan default view (KW 32/2026) displays the row with '0 von 10.000' (amber). Order does NOT leak to other weeks. Global (no week filter) also lists it. Three pytest tests all pass.",
+  "rca of the issue": "Root cause: In GET /production-plan, when an order had no shipping_date and no delivery_week/year, calc_week/calc_year were None. The post-filter `entry.delivery_week == week and entry.delivery_year == year` therefore always evaluated to False (None==int is False), so the order was excluded from every KW-scoped view. It only showed up in the global 'Alle Wochen' search that skips the post-filter. Fix: In purchase.py lines 899-904, if calc_week or calc_year is None after the shipping_date-based computation, fall back to the current ISO week/year via `date.today().isocalendar()`. This makes the remainder row appear in the current KW. Regression check confirmed that orders WITH delivery_week/year still land in the correct KW (fallback only fires when both are None), and multi-KW splits via `deliveries[].delivered_date` remain unaffected because the fallback only affects the remainder row's delivery_week/year, not the KW buckets. Verified via pytest (3/3 pass) and Playwright screenshot showing the row in KW 32/2026 with '0 von 10.000'."
+}

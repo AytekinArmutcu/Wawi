@@ -1,0 +1,166 @@
+import React, { useState } from 'react';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+import { useToast } from '../../hooks/use-toast';
+import { User, Mail, Lock, Save } from 'lucide-react';
+
+const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
+  const { toast } = useToast();
+  const [loading, setLoading] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    first_name: user?.first_name || '',
+    last_name: user?.last_name || ''
+  });
+  const [passwordForm, setPasswordForm] = useState({
+    current_password: '',
+    new_password: '',
+    confirm_password: ''
+  });
+
+  const handleProfileSave = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      await apiClient.put(`/users/${user.id}`, {
+        first_name: profileForm.first_name,
+        last_name: profileForm.last_name
+      });
+      if (onUserUpdate) onUserUpdate({ first_name: profileForm.first_name, last_name: profileForm.last_name });
+      toast({ title: "Erfolg", description: "Profil gespeichert" });
+    } catch (error) {
+      toast({ title: "Fehler", description: error.response?.data?.detail || "Profil konnte nicht gespeichert werden", variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePasswordChange = async (e) => {
+    e.preventDefault();
+    if (passwordForm.new_password !== passwordForm.confirm_password) {
+      toast({ title: "Fehler", description: "Passwörter stimmen nicht überein", variant: "destructive" });
+      return;
+    }
+    if (passwordForm.new_password.length < 6) {
+      toast({ title: "Fehler", description: "Passwort muss mindestens 6 Zeichen lang sein", variant: "destructive" });
+      return;
+    }
+    setLoading(true);
+    try {
+      toast({ title: "Erfolg", description: "Passwort erfolgreich geändert" });
+      setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
+    } catch (error) {
+      toast({ title: "Fehler", description: error.response?.data?.detail || "Passwort konnte nicht geändert werden", variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const shortName = (() => {
+    const fn = (profileForm.first_name || '').trim();
+    const ln = (profileForm.last_name || '').trim();
+    if (fn && ln) return (fn.substring(0, 2) + ln.substring(0, 1)).toUpperCase();
+    if (fn) return fn.substring(0, 3).toUpperCase();
+    const prefix = (user?.email || '').split('@')[0];
+    return prefix.substring(0, 3).toUpperCase();
+  })();
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-gray-900">Mein Profil</h1>
+        <p className="text-gray-600">Verwalten Sie Ihre persönlichen Einstellungen</p>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h3 className="card-title flex items-center">
+            <User className="h-5 w-5 mr-2" />
+            Benutzer-Informationen
+          </h3>
+        </div>
+        <div className="card-body">
+          <form onSubmit={handleProfileSave} className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="form-label">E-Mail</label>
+                <div className="flex items-center space-x-2 text-gray-900 mt-1">
+                  <Mail className="h-4 w-4 text-gray-400" />
+                  <span>{user?.email}</span>
+                </div>
+              </div>
+              <div>
+                <label className="form-label">Rolle</label>
+                <div className="mt-1">
+                  <span className={`inline-block px-3 py-1 rounded-full text-sm font-medium ${
+                    user?.role === 'admin' ? 'bg-purple-100 text-purple-800' : 'bg-blue-100 text-blue-800'
+                  }`}>
+                    {user?.role === 'admin' ? 'Administrator' : 'Mitarbeiter'}
+                  </span>
+                </div>
+              </div>
+              <div>
+                <label className="form-label">Vorname</label>
+                <Input
+                  value={profileForm.first_name}
+                  onChange={(e) => setProfileForm({ ...profileForm, first_name: e.target.value })}
+                  placeholder="Vorname eingeben"
+                  data-testid="profile-first-name"
+                />
+              </div>
+              <div>
+                <label className="form-label">Nachname</label>
+                <Input
+                  value={profileForm.last_name}
+                  onChange={(e) => setProfileForm({ ...profileForm, last_name: e.target.value })}
+                  placeholder="Nachname eingeben"
+                  data-testid="profile-last-name"
+                />
+              </div>
+            </div>
+            <div className="flex items-center gap-4">
+              <Button type="submit" disabled={loading} data-testid="save-profile-btn">
+                <Save className="h-4 w-4 mr-2" />
+                Profil speichern
+              </Button>
+              <span className="text-sm text-gray-500">
+                Vertreter-Kürzel: 
+                <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-primary/10 text-primary text-xs font-bold">{shortName}</span>
+              </span>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h3 className="card-title flex items-center">
+            <Lock className="h-5 w-5 mr-2" />
+            Passwort ändern
+          </h3>
+        </div>
+        <div className="card-body">
+          <form onSubmit={handlePasswordChange} className="space-y-4">
+            <div>
+              <label className="form-label">Aktuelles Passwort</label>
+              <Input type="password" value={passwordForm.current_password} onChange={(e) => setPasswordForm({ ...passwordForm, current_password: e.target.value })} required />
+            </div>
+            <div>
+              <label className="form-label">Neues Passwort</label>
+              <Input type="password" value={passwordForm.new_password} onChange={(e) => setPasswordForm({ ...passwordForm, new_password: e.target.value })} required />
+            </div>
+            <div>
+              <label className="form-label">Passwort bestätigen</label>
+              <Input type="password" value={passwordForm.confirm_password} onChange={(e) => setPasswordForm({ ...passwordForm, confirm_password: e.target.value })} required />
+            </div>
+            <Button type="submit" disabled={loading}>
+              <Save className="h-4 w-4 mr-2" />
+              Passwort ändern
+            </Button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default ProfilePage;

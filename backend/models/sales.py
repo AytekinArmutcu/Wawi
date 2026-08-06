@@ -1,0 +1,567 @@
+"""
+Sales Models für das ERP-System (Verkaufsanfragen, Angebote)
+"""
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime, timezone
+import uuid
+
+from .common import Attachment, ItemVariant
+
+
+# ============================================================================
+# ALTERNATIVES MODELS
+# ============================================================================
+
+class MaterialAlternative(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    material: Optional[str] = None
+    material_thickness: Optional[float] = None
+    material_look: Optional[str] = None  # Material-Optik-Alternative
+    compound_materials: List[Dict[str, Any]] = []  # Verbundmaterialien für alternative Materialien
+
+
+class PrintAlternative(BaseModel):
+    """Druck-Alternative (Hauptauswahl)"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    print_sides: Optional[str] = None
+    color_count: Optional[str] = None
+    print_motif: Optional[str] = None
+
+
+# ============================================================================
+# PRICE & INFO MODELS
+# ============================================================================
+
+class RptInfo(BaseModel):
+    """RPT-Info - Bestellnummer, Datum, Menge, Preis, Lieferant"""
+    order_number: Optional[str] = None
+    date: Optional[datetime] = None
+    quantity: Optional[int] = 0
+    price_per_1000: Optional[float] = 0
+    supplier_id: Optional[str] = None
+    supplier_name: Optional[str] = None
+
+
+class StaffedPrice(BaseModel):
+    """Staffelmenge"""
+    quantity: int
+    price_per_1000: Optional[float] = None
+
+
+# ============================================================================
+# SALES INQUIRY MODELS
+# ============================================================================
+
+class InquiryItem(BaseModel):
+    """Position in einer Verkaufsanfrage"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    position_number: int
+    
+    # RPT-Infos (mehrere möglich)
+    rpt_infos: List[RptInfo] = []
+    
+    # Grunddaten (Legacy)
+    order_number: Optional[str] = None
+    date: Optional[datetime] = None
+    quantity: Optional[int] = 0
+    price_per_1000: Optional[float] = 0
+    
+    # Produkt
+    article_id: str
+    article_name: str
+    variant_id: Optional[str] = None
+    variant_number: Optional[str] = None
+    
+    # Lieferant
+    supplier_id: Optional[str] = None
+    supplier_name: Optional[str] = None
+    
+    # Einkaufs-spezifische Felder
+    cliche_costs: Optional[float] = None
+    delivery_time_min: Optional[int] = None  # Lieferzeit von (Wochen)
+    delivery_time_max: Optional[int] = None  # Lieferzeit bis (Wochen)
+    
+    # Produkteigenschaften (Kern)
+    material: Optional[str] = None
+    material_thickness: Optional[float] = None
+    material_look: Optional[str] = None  # Material-Optik (z.B. Glanz/Matt) – Hauptauswahl
+    
+    # Alternativen
+    material_alternatives: List[MaterialAlternative] = []
+    
+    # Druck (Hauptauswahl)
+    print_sides: Optional[str] = None
+    color_count: Optional[str] = None
+    print_motif: Optional[str] = None  # Druckmotiv – Hauptauswahl
+    print_alternatives: List[PrintAlternative] = []
+    
+    # Maße
+    width: Optional[float] = None
+    length: Optional[float] = None
+    weight_per_1000: Optional[float] = None
+    
+    # Zusätzliche Maße
+    bottom_width: Optional[float] = None
+    bottom_fold: Optional[float] = None
+    header_size: Optional[float] = None
+    side_pocket: Optional[float] = None
+    folds: Optional[float] = None
+    flap: Optional[float] = None
+    
+    # Verbundmaterialien (bis zu 3 Schichten)
+    compound_materials: List[Dict[str, Any]] = []
+    
+    # Staffelmengen
+    staffed_prices: List[StaffedPrice] = []
+    
+    # Group ID for mail grouping (weitere Maße)
+    group_id: Optional[str] = None
+    
+    # Dimension Variants (weitere Maße mit eigenen Staffelmengen)
+    dimension_variants: List[Dict[str, Any]] = []
+    
+    # Anhänge
+    attachments: List[Attachment] = []
+    
+    # Dynamic Product Template (Form Builder)
+    template_id: Optional[str] = None
+    template_version: Optional[int] = None
+    template_values: Dict[str, Any] = {}
+    
+    # Gesamt
+    total_price: Optional[float] = None
+
+
+class SalesInquiry(BaseModel):
+    """Verkaufsanfrage"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    inquiry_number: str
+    project_number: Optional[str] = None
+    
+    customer_id: str
+    customer_name: str
+    
+    folder_id: Optional[str] = None
+    folder_name: Optional[str] = None
+    
+    items: List[InquiryItem] = []
+    
+    notes: Optional[str] = None
+    
+    status: str = "draft"
+    
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: Optional[datetime] = None
+
+
+class SalesInquiryCreate(BaseModel):
+    customer_id: str
+    folder_id: Optional[str] = None
+    items: List[InquiryItem] = []
+    notes: Optional[str] = None
+    status: str = "draft"
+
+
+class InquiryTranslation(BaseModel):
+    """Übersetzung einer Verkaufsanfrage"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    inquiry_id: str
+    language: str
+    
+    notes: Optional[str] = None
+    items: List[Dict[str, Any]] = []
+    
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: Optional[datetime] = None
+
+
+class InquiryTranslationCreate(BaseModel):
+    language: str
+    notes: Optional[str] = None
+    items: List[Dict[str, Any]] = []
+
+
+# ============================================================================
+# FOLDER MODELS
+# ============================================================================
+
+class SalesFolder(BaseModel):
+    """Ordner für Verkaufsanfragen"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: bool = False
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class SalesFolderCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: bool = False
+
+
+class SalesFolderUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: Optional[bool] = None
+
+
+class QuoteFolder(BaseModel):
+    """Ordner für Verkaufsangebote"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: bool = False
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class QuoteFolderCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: bool = False
+
+
+class QuoteFolderUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: Optional[bool] = None
+
+
+class ConfirmationFolder(BaseModel):
+    """Ordner für Auftragsbestätigungen"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: bool = False
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class ConfirmationFolderCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: bool = False
+
+
+class ConfirmationFolderUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: Optional[bool] = None
+
+
+# ============================================================================
+# SALES QUOTE MODELS
+# ============================================================================
+
+class QuoteItem(BaseModel):
+    """Position in einem Angebot"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    position_number: int
+    article_id: str
+    article_name: str
+    variant_id: Optional[str] = None
+    variant_number: Optional[str] = None
+    quantity: int
+    price_per_1000: Optional[float] = None
+    unit_price: float
+    total_price: float
+    description: Optional[str] = None
+    
+    # Produktspezifikationen (Kern)
+    material: Optional[str] = None
+    material_thickness: Optional[float] = None
+    material_look: Optional[str] = None  # Material-Optik (z.B. Glanz/Matt) – Hauptauswahl
+    print_sides: Optional[str] = None
+    color_count: Optional[str] = None
+    print_motif: Optional[str] = None  # Druckmotiv – Hauptauswahl
+    width: Optional[float] = None
+    length: Optional[float] = None
+    weight_per_1000: Optional[float] = None
+    
+    # Zusätzliche Maße
+    bottom_width: Optional[float] = None
+    bottom_fold: Optional[float] = None
+    header_size: Optional[float] = None
+    side_pocket: Optional[float] = None
+    folds: Optional[float] = None
+    flap: Optional[float] = None
+    
+    # Verbundmaterialien
+    compound_materials: List[Dict[str, Any]] = []
+    
+    # Einkaufs-spezifische Felder
+    cliche_costs: Optional[float] = None
+    cliche_costs_original: Optional[float] = None
+    delivery_time_min: Optional[int] = None  # Lieferzeit von (Wochen)
+    delivery_time_max: Optional[int] = None  # Lieferzeit bis (Wochen)
+    purchase_price_per_1000: Optional[float] = None
+    
+    # Alternativen (nur Material-Gruppe – Rest wird über Template-Alternativen gelöst)
+    material_alternatives: List[MaterialAlternative] = []
+    print_alternatives: List[PrintAlternative] = []
+    
+    # Ausgewählte Alternativen (Legacy-Feld für Material-Gruppe)
+    selected_material_alt: int = -1
+    selected_print_alt: int = -1
+    
+    # Ausgewählte Einzeleigenschaften (Material + Druck-Hauptauswahl)
+    selected_material: Optional[str] = None
+    selected_material_source: Optional[int] = None
+    selected_material_thickness: Optional[float] = None
+    selected_material_thickness_source: Optional[int] = None
+    selected_material_look: Optional[str] = None
+    selected_material_look_source: Optional[int] = None
+    # Druck
+    selected_print_sides: Optional[str] = None
+    selected_print_sides_source: Optional[int] = None
+    selected_color_count: Optional[str] = None
+    selected_color_count_source: Optional[int] = None
+    selected_print_motif: Optional[str] = None
+    selected_print_motif_source: Optional[int] = None
+    
+    # Staffelmengen
+    staffed_prices: List[StaffedPrice] = []
+    
+    # Anhänge
+    attachments: List[Attachment] = []
+    
+    # Lieferant
+    supplier_id: Optional[str] = None
+    supplier_name: Optional[str] = None
+    supplier_delivery_time_min: Optional[int] = None
+    supplier_delivery_time_max: Optional[int] = None
+    
+    # Geschmückter Artikel
+    decorated_article_id: Optional[str] = None
+    decorated_number: Optional[str] = None
+    decoration_name: Optional[str] = None
+    decorations: Optional[Dict[str, str]] = None
+    
+    # Sammelbestellung: Herkunftsdaten
+    source_customer_id: Optional[str] = None
+    source_customer_name: Optional[str] = None
+    source_order_number: Optional[str] = None
+    
+    # Position approval status
+    approved: Optional[bool] = None
+    selected_quantity: Optional[int] = None
+
+    # Teillieferungen (Etappe 2). Jede Teillieferung = angekündigte Menge + Datum
+    # (+ optional Notiz). delivered_quantity ist die Summe aller quantity-Werte
+    # und wird beim Persistieren automatisch neu berechnet.
+    deliveries: Optional[List[Dict[str, Any]]] = None
+    
+    # Varianten (Material × Staffelmenge)
+    variants: List[ItemVariant] = []
+    
+    # Dynamic Product Template (Form Builder)
+    template_id: Optional[str] = None
+    template_version: Optional[int] = None
+    template_values: Dict[str, Any] = {}
+
+
+class SalesQuote(BaseModel):
+    """Verkaufsangebot"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    quote_number: str
+    project_number: Optional[str] = None
+    customer_id: str
+    customer_name: str
+    sales_inquiry_id: Optional[str] = None
+    purchase_inquiry_id: Optional[str] = None
+    folder_id: Optional[str] = None
+    items: List[QuoteItem] = []
+    subtotal: float = 0.0
+    tax_rate: float = 19.0
+    tax_amount: float = 0.0
+    total_amount: float = 0.0
+    notes: Optional[str] = None
+    internal_notes: Optional[str] = None
+    valid_until: Optional[datetime] = None
+    status: str = "draft"
+    approved: bool = False
+    approved_by: Optional[str] = None
+    approved_at: Optional[datetime] = None
+    transport_costs: Optional[float] = None
+    transport_provider: Optional[str] = None
+    transport_calculation_data: Optional[dict] = None
+    delivery_address: Optional[dict] = None  # {id, name, company, street, postal_code, city, country, additional_info}
+    payment_terms: Optional[str] = None    # Zahlungsbedingungen
+    delivery_terms: Optional[str] = None   # Lieferbedingungen
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: Optional[datetime] = None
+
+
+class SalesQuoteCreate(BaseModel):
+    customer_id: str
+    sales_inquiry_id: Optional[str] = None
+    items: List[QuoteItem] = []
+    notes: Optional[str] = None
+    internal_notes: Optional[str] = None
+    valid_until: Optional[datetime] = None
+
+
+# ============================================================================
+# RUNNING SHEET MODELS
+# ============================================================================
+
+class RunningSheetArticle(BaseModel):
+    article_name: str
+    info: Optional[str] = None
+    material: Optional[str] = None
+    quantity: int
+    price: float
+
+
+class RunningSheet(BaseModel):
+    """Laufzettel für Angebot"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    quote_id: str
+    quote_number: str
+    
+    customer_name: str
+    country: str = "Deutschland"
+    contact_person: Optional[str] = None
+    date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    customer_number: Optional[str] = None
+    customer_reference: Optional[str] = None
+    offer_number: Optional[str] = None
+    
+    articles: List[RunningSheetArticle] = []
+    
+    print_approval: Optional[str] = None
+    
+    delivery_address: Optional[str] = None
+    delivery_country: str = "Deutschland"
+    labels: Optional[str] = None
+    shipping_conditions: Optional[str] = None
+    sample_enol: Optional[str] = None
+    delivery_terms: str = "Europalette"
+    price: Optional[float] = None
+    delivery_time: Optional[str] = None
+    calendar_week_request: Optional[int] = None
+    
+    order_confirmation_email: Optional[str] = None
+    invoice_email: Optional[str] = None
+    
+    payment_terms: Optional[str] = None
+    max_pallet_height: Optional[float] = None
+    
+    miscellaneous: Optional[str] = None
+    
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class RunningSheetCreate(BaseModel):
+    quote_id: str
+    customer_name: str
+    country: str = "Deutschland"
+    contact_person: Optional[str] = None
+    customer_number: Optional[str] = None
+    customer_reference: Optional[str] = None
+    articles: List[RunningSheetArticle] = []
+    print_approval: Optional[str] = None
+    delivery_address: Optional[str] = None
+    delivery_country: str = "Deutschland"
+    labels: Optional[str] = None
+    shipping_conditions: Optional[str] = None
+    sample_enol: Optional[str] = None
+    delivery_terms: str = "Europalette"
+    price: Optional[float] = None
+    delivery_time: Optional[str] = None
+    calendar_week_request: Optional[int] = None
+    order_confirmation_email: Optional[str] = None
+    invoice_email: Optional[str] = None
+    payment_terms: Optional[str] = None
+    max_pallet_height: Optional[float] = None
+    miscellaneous: Optional[str] = None
+
+
+# ============================================================================
+# ORDER CONFIRMATION MODEL
+# ============================================================================
+
+# ============================================================================
+# DECORATED ARTICLES (Geschmückte Artikel)
+# ============================================================================
+
+class DecoratedArticle(BaseModel):
+    """Geschmückter Artikel - kundenspezifische Ergänzungen zu Produkteigenschaften"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    decorated_number: str  # VA-001, VA-002, ...
+    decoration_name: Optional[str] = None  # Name/Bezeichnung der Schmückung
+    customer_id: str
+    customer_name: Optional[str] = None
+    article_id: Optional[str] = None
+    article_name: Optional[str] = None
+    variant_id: Optional[str] = None
+    variant_number: Optional[str] = None  # 7-stellige Varianten-Nr
+    version: str = "angebot"  # "angebot" oder "bestellung"
+    # Ergänzungen zu den Produkteigenschaften (Original bleibt, Text wird angehängt)
+    decorations: Dict[str, str] = {}  # z.B. {"print_sides": "nur oben bedruckt", "material": "recycelt"}
+    source_specs: Dict[str, str] = {}  # Original-Spezifikationswerte
+    created_by: Optional[str] = None
+    created_by_name: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: Optional[datetime] = None
+
+class DecoratedArticleCreate(BaseModel):
+    customer_id: str
+    customer_name: Optional[str] = None
+    article_id: Optional[str] = None
+    article_name: Optional[str] = None
+    variant_id: Optional[str] = None
+    variant_number: Optional[str] = None
+    version: str = "angebot"
+    decoration_name: str  # Pflichtfeld: Name/Bezeichnung der Schmückung
+    decorations: Dict[str, str] = {}
+    source_specs: Dict[str, str] = {}
+    created_by: Optional[str] = None
+    created_by_name: Optional[str] = None
+
+
+
+class OrderConfirmation(BaseModel):
+    """Auftragsbestätigung"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    confirmation_number: str
+    project_number: Optional[str] = None
+    purchase_order_id: str
+    order_number: str
+    customer_id: str
+    customer_name: str
+    items: List[QuoteItem] = []
+    total_amount: float
+    notes: Optional[str] = None
+    status: str = "draft"
+    delivery_address: Optional[dict] = None
+    payment_terms: Optional[str] = None
+    delivery_terms: Optional[str] = None
+    # Ordner (nur Ansichts-Struktur pro User)
+    folder_id: Optional[str] = None
+    folder_name: Optional[str] = None
+    # Vorkasse
+    is_vorkasse: bool = False                        # Vorkasse-Bestellung?
+    vorkasse_amount: Optional[float] = None          # Vorauszahlungs-Betrag
+    vorkasse_paid: bool = False                      # Vorkasse bezahlt?
+    vorkasse_paid_date: Optional[str] = None         # Datum der Vorkasse-Zahlung
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: Optional[datetime] = None
+    # Änderungs-Historie (wer/wann/was)
+    audit_log: List[Dict[str, Any]] = []

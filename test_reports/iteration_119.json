@@ -1,0 +1,41 @@
+{
+  "summary": "Backend regression after Code-Quality Refactoring (split routes/helpers.py into helpers/* package + services/customer_analytics.py). 40 pytest cases across test_refactoring_iter119.py + test_template_fingerprint.py — 40/40 passed, 4 skipped (documented endpoints not registered, see below). Verified: auth, customer CRUD, customer quick-create with INT- prefix, customer analytics endpoints (/sales /products /documents — formerly broken, now all 200), customer history POST/GET/DELETE, sales-inquiry creation with PREFIX-YYYY-NNNNN number format, deduplicate_inquiry_items merging two identical positions and concatenating their rpt_infos lists (RPT-A + RPT-B both present in single merged item), invoice creation with payment_terms=net_30 returning skonto_days=14 and skonto_percentage=2.0, article CRUD, sales-inquiry → quote conversion (ANG-2026-NNNNN), GET /api/packing-items, GET/PUT /api/settings/business-rules (cache invalidation), GET /api/settings/number-sequences/defaults, GET /api/product-templates. All 10 template-fingerprint tests still green.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/shipments", "issue": "Documented in review request but not registered (404). Logistics endpoints live under /api/packing-items only. Doc/spec drift only."},
+      {"endpoint": "/api/packing-lists", "issue": "Documented in review request but not registered (404). Same as above."},
+      {"endpoint": "/api/settings/number-sequences", "issue": "Only /api/settings/number-sequences/defaults is exposed for reading defaults. Persistent number_sequences config is stored inside business_rules and edited via PUT /api/settings/business-rules. Doc/spec drift only — cache invalidation works."},
+      {"endpoint": "POST /api/purchase-orders", "issue": "No direct POST endpoint exists; PO numbers are generated only via convert/combine flows (/purchase-inquiries/{id}/convert-to-quote, /purchase-orders/combine). Number-format check therefore covered indirectly via inquiry/quote/invoice. Not a regression."},
+      {"endpoint": "POST /api/invoices", "issue": "Pydantic InvoiceItem.total_price is required and not auto-derived from quantity*unit_price; clients omitting it get 500 instead of 422. Cosmetic — clients sending payloads always include it. Recommend computing if missing or marking the field Optional with a server-side calc."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_refactoring_iter119.py",
+    "/app/backend/tests/test_template_fingerprint.py",
+    "/app/test_reports/pytest/iter119_full.xml"
+  ],
+  "action_items": [
+    "(Low) Either register /api/shipments and /api/packing-lists as aliases of /api/packing-items, or correct the review-request documentation. Same for /api/settings/number-sequences (currently only /defaults is exposed; persisted config lives under business_rules).",
+    "(Low) routes/invoices.py:47 — InvoiceItem(**item_dict) raises 500 when total_price is missing. Either compute total_price = quantity * unit_price server-side before model build, or mark the field Optional and compute in a validator. Currently surface as 422 only when invoice_type is missing, but missing total_price returns 500.",
+    "(Low) Consider exposing a direct POST /api/purchase-orders for symmetry with sales-inquiries — currently POs are only creatable through convert/combine paths, which complicates testing & 3rd-party integrations."
+  ],
+  "critical_code_review_comments": [
+    "routes/helpers/__init__.py re-exports a broad surface; risk of circular imports if a helper module ever imports a sibling at import-time. _state.py uses a module-level mutable (db) — fine here but document that set_database() must be called before any helper that touches the DB, otherwise get_db() returns None and downstream calls 500.",
+    "deduplicate_inquiry_items merges duplicates by collapsing later items into the first one — quantity is NOT summed, only rpt_infos are concatenated. This is intentional but is a subtle business rule; add a docstring example to inquiries.py to prevent future contributors from 'fixing' it to sum quantities.",
+    "services/customer_analytics.py: build_documents_timeline / aggregate_products_from_invoices should be unit-tested in isolation (no live DB) — a small fixture module with seeded dicts would cover the previously-broken Invoice(**invoice).gross_total bug regression-style.",
+    "routes/invoices.py:47 the model-build approach (InvoiceItem(**item_dict)) bypasses FastAPI's request validation layer and turns 422-class errors into 500. Either let FastAPI bind items directly via Pydantic Body(...) or wrap the construction in try/except ValidationError → HTTPException 422.",
+    "Several documented endpoints in the review request (/api/shipments, /api/packing-lists, /api/settings/number-sequences) do not exist. Either docs are stale or the routes were never moved during the helper-split. Worth a quick reconciliation pass."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_refactoring_iter119.py"
+  ],
+  "success_rate": {"backend": "100% (40/40 executed; 4 skipped due to docs-vs-impl drift)", "frontend": "n/a (not requested)"},
+  "test_credentials": "admin@test.de / admin123 (verified)",
+  "seed_data_creation": "Creates one TEST_Iter119 customer + 1 sales inquiry + 1 quote + 1 invoice + 1 history entry per run; all cleaned up in TestZZCleanup. test_credentials.md article ID 72a7fa9a-... is STALE — tests now pick the first /api/articles list result dynamically.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use /app/backend/tests/test_refactoring_iter119.py + test_template_fingerprint.py as the regression suite. Run with: cd /app/backend && set -a && source .env && set +a && pytest tests/test_refactoring_iter119.py tests/test_template_fingerprint.py -v. Notes: (1) test_credentials.md article 72a7fa9a... no longer exists — fetch first from GET /api/articles. (2) /api/shipments and /api/packing-lists do NOT exist; use /api/packing-items. (3) Persisted number_sequences live in business_rules; PUT /api/settings/business-rules invalidates the helper cache. (4) Invoice POST requires invoice_type ∈ {outgoing, incoming} and total_price per item (omitting total_price returns 500, not 422). (5) Convert-to-quote response shape is {message, quote_id, quote_number} — NOT a nested 'quote' object. (6) deduplicate_inquiry_items merges rpt_infos but does not sum quantity.",
+  "rca of the issue": "N/A — refactor regression run. The previously-reported bug in /api/customers/{id}/sales and /documents (Invoice(**invoice).gross_total) is verified fixed: both endpoints return 200 with valid aggregations. No 5xx during the suite (one pre-test 500 from missing total_price was from the test-author side, fixed in the test payload)."
+}

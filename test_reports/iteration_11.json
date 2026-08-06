@@ -1,0 +1,79 @@
+{
+  "summary": "Tested Individual Property Selection feature in Sales Quotes. Found and FIXED a critical bug where individual property selections were not being persisted to the database. After fix, all features work correctly.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_individual_property_selection.py"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "FIXED: Added missing individual property selection fields to QuoteItem model in /app/backend/models/sales.py (lines 286-325)",
+    "The frontend UI correctly shows individual property selection with radio buttons for each property",
+    "Backend conversion logic correctly applies selected individual properties when converting to purchase order"
+  ],
+  "updated_files": [
+    "/app/backend/models/sales.py"
+  ],
+  "success_rate": {
+    "backend": "100% - 5/5 tests passed",
+    "frontend": "100% - All UI features working"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Used existing quote ANG-2026-00007 (ID: 725c4019-4ec2-415f-9b93-0225d6d0e9ec) which has alternatives. Created purchase order BEST-2026-00011 during conversion test.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Individual property selection feature is fully working. Quote ANG-2026-00007 has been used for testing and now has status 'ordered'. The QuoteItem model now includes all selected_* fields for individual property selections.",
+  "features_tested": {
+    "individual_property_selection_ui": {
+      "status": "PASS",
+      "description": "UI shows each property (Druckseiten, Farbanzahl, Stanzung, etc.) separately with radio buttons for Original and Alternative values"
+    },
+    "different_values_for_different_properties": {
+      "status": "PASS",
+      "description": "Can select material from Alt 1, thickness from Original, etc. independently"
+    },
+    "saving_quote_persists_selections": {
+      "status": "PASS",
+      "description": "After fix to QuoteItem model, individual property selections persist correctly"
+    },
+    "conversion_uses_selected_values": {
+      "status": "PASS",
+      "description": "Converting quote to purchase order uses the selected individual property values (verified: print_sides=one_sided, color_count=2, etc.)"
+    },
+    "alternatives_visible_in_view": {
+      "status": "PASS",
+      "description": "All alternatives remain visible in quote view (not just selected ones)"
+    },
+    "properties_without_alternatives": {
+      "status": "PASS",
+      "description": "Properties without alternatives don't show selection UI (only properties with >1 option show radio buttons)"
+    }
+  },
+  "bug_fixed": {
+    "description": "Individual property selections were not being persisted to the database",
+    "root_cause": "The QuoteItem Pydantic model in /app/backend/models/sales.py was missing the new selected_* fields (selected_print_sides, selected_color_count, etc.). Pydantic was stripping these unknown fields when loading data from MongoDB.",
+    "fix_applied": "Added all individual property selection fields to QuoteItem model: selected_material, selected_material_thickness, selected_material_finish, selected_print_sides, selected_color_count, selected_print_motif, selected_die_cut_type, selected_adhesive_strip_type, selected_bundling_type, selected_zip_closure_type, selected_box_type, selected_filling_type, selected_roll_type, selected_inlay_type, selected_packaging_type (plus corresponding _source fields)",
+    "verification": "Tested via API and UI - selections now persist after page reload"
+  },
+  "test_flow": [
+    "1. Login with admin@test.de / admin123",
+    "2. Navigate to /sales/quotes",
+    "3. Click on ANG-2026-00007",
+    "4. Click Bearbeiten (Edit)",
+    "5. Verified individual property selection UI shows for each property with choices from Original and Alternatives",
+    "6. Selected different values for different properties (e.g., Einseitig for Druckseiten, 2 Farben for Farbanzahl, logo for Druckmotiv)",
+    "7. Saved quote - success toast appeared",
+    "8. Reloaded page - verified selections persisted",
+    "9. Tested conversion to purchase order - verified selected values were used in the order"
+  ]
+}

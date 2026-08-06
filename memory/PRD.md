@@ -1,0 +1,747 @@
+# Business Central ERP - Product Requirements Document
+
+## Original Problem Statement
+Inventory management system ("Lager") with complete overhaul, core data model refactoring, and logistics module rebuild.
+
+## Core Requirements (Summary)
+### 1-55. Vorherige Features - COMPLETED
+
+### 56. Refactoring TransportCalculatorModal.js - COMPLETED 2026-03-30
+- 925Z -> 6 Dateien (Shell ~124Z)
+
+### 57. Refactoring CustomerDetailPage.js - COMPLETED 2026-03-30
+- 1301Z -> 9 Dateien (Shell ~131Z)
+
+### 58. Refactoring ArticleDetailPage.js - COMPLETED 2026-03-30
+- 1255Z -> 5 Dateien (Shell ~117Z)
+
+### 59. Refactoring PurchaseInquiriesPage.js - COMPLETED 2026-03-30
+- 1212Z -> 7 Dateien (Shell ~93Z)
+
+### 60. Refactoring ProductSettingsPage.js - COMPLETED 2026-03-30
+- 1163Z -> 4 Dateien, 42 duplizierte CRUD-Funktionen eliminiert (Shell ~82Z)
+
+### 61. Refactoring SalesInquiriesPage.js - COMPLETED 2026-03-30
+- 1073Z -> 3 neue Dateien + bestehende Subkomponenten
+
+### 62. Refactoring email_service + pdf_service (DRY via template_renderer) - COMPLETED 2026-02
+- `pdf_service.py`: Entfernt `_format_template_value`, `YES_NO_MAP`, alte `_escape` und Hauptteil von `_build_template_specs`. Delegiert jetzt komplett an `template_renderer.build_template_specs_html`. (~100 Zeilen)
+- `email_service.py`: Group-Split-Logik (common vs. per-pos-diff) war 2× dupliziert (je ~25 Zeilen). Konsolidiert via neuer `template_renderer.split_group_specs()`.
+- `template_renderer.py`: Single Source of Truth für Template-Wert-Rendering (Alternativen, select/multiselect, toggle, date). Neu: `split_group_specs(items, templates_map, language)`.
+- Verifiziert: Email-Preview, Sales-Quote PDF, Purchase-Order PDF (alle 200 OK).
+
+
+### 63. Ausmistung Produkt-Einstellungen: 11 Legacy-Felder entfernt - COMPLETED 2026-02
+- **Entfernt**: `material_finishes`, `print_motifs`, `die_cut_types`, `adhesive_strip_types`, `bundling_types`, `zip_closure_types`, `box_types`, `filling_types`, `roll_types`, `inlay_types`, `packaging_types`
+- **Behalten**: `material_types`, `print_sides_options`, `color_count_options` (+ Produkt-Übersetzungen-Tab unverändert)
+- **Frontend**: `useProductSettings.js` (PROPERTY_CATEGORIES 14→3), `ProductSettingsPage.js` (Gruppen-Logik vereinfacht), `propertyResolver.js` (Map 14→3 Felder), `BusinessRulesPage.js` (Klebverschluss+Stanzung Mappings entfernt), Dropdowns in `ArticleVariantModal.js`, `InquiryPositionCard.js`, `AddPositionModal.js` entfernt
+- **Backend**: `models/settings.py` (ProductSettings 14→3 Felder), `routes/settings.py` (processing-options + packaging-options Endpoints entfernt, print-options bereinigt, Seed aktualisiert)
+- **DB-Migration**: `scripts/migrate_remove_legacy_product_fields.py` – entfernt die 11 Legacy-Listen aus `product_settings` + entfernt alle 20+ Legacy-Flat-Felder (`material_finish`, `die_cut_type`, `has_die_cut`, `box_type` etc.) aus articles, purchase_inquiries, sales_inquiries, sales_quotes, purchase_orders, order_confirmations, invoices, credit_notes, packing_lists, running_sheets
+- **Verifiziert**: Product-Settings-API liefert nur 3 Listen, Legacy-Keys im Response fehlen ✓. Sales-Quote-PDF, PO-PDF, Invoice-PDF, Email-Preview alle 200 OK. UI zeigt 3 Sektionen.
+
+
+## Architecture
+- **Frontend:** React + Shadcn UI
+- **Backend:** FastAPI + MongoDB
+- **3rd Party:** Resend (Email), WeasyPrint (PDF), Make.com (Webhooks)
+
+### 62. "Jetzt verpacken"-Badge in Packliste - COMPLETED 2026-03-30
+### 63. Frachtgruppe/Paletten-Gruppe Umbau - COMPLETED 2026-03-30
+### 64. Wareneingang: Ausklappbare Positionen - COMPLETED 2026-03-30
+### 65. Anhaenge in Bestellungen/Produktionsplan/Wareneingang - COMPLETED 2026-03-30
+### 66. Kundeninfos-Block in Angebot und AB - COMPLETED 2026-03-30
+### 67. Max. Palettenhoehe & Versand/Lager-Info global - COMPLETED 2026-03-31
+### 69. Automatische Ausgangs-Rechnung nach Warenausgang - COMPLETED 2026-04-01
+### 71. Seed-Daten: Material-Typen & Produkt-Übersetzungen - COMPLETED 2026-04-01
+### 72. Gesamtbetrag-Berechnung bei Varianten - BUGFIX 2026-04-01
+### 73. Palettentyp aus Kundenstamm in Laufzettel und Verpackung - COMPLETED 2026-04-01
+### 74. Shipping-Info Fallback ohne Laufzettel - COMPLETED 2026-04-01
+### 75. Gesamtbetrag nach Freigabe - BUGFIX 2026-04-01
+### 76. Rechnungs-Status & Auto-Rechnung & Provision - BUGFIX 2026-04-01
+### 77. Verifizierung Kundeninfo-Fallback & AB-Transportkosten - VERIFIED 2026-04-01
+### 78. Schmückung speichern - BUGFIX 2026-04-01
+### 79. Transportrechner Gewicht 0 - BUGFIX 2026-04-01
+### 80. Packliste: Automatische Badges für Liefer-KW - DONE 2026-04-05
+### 81. Refactoring: Pricing & Address Utils konsolidiert - DONE 2026-04-05
+### 82. Packliste: KW-Anpassung in aufgeklappter Position - DONE 2026-04-05
+### 83. Frachtgruppe: Nur gleiche Kunden - DONE 2026-04-05
+### 84. Palettengruppe: "Palette fertig" Button entfernt - DONE 2026-04-05
+### 85. Hebebühne-Anzeige in Lager & Logistik - DONE 2026-04-05
+### 86. Palettenhöhe-Berechnung in Palettengruppe gefixt - DONE 2026-04-05
+### 87. Liefer-KW Update in Packliste gefixt - DONE 2026-04-05
+### 88. HB-Badges aufgeräumt - DONE 2026-04-05
+### 89. Fracht-Gewicht korrekt vorbefüllt + in Positionen angezeigt - DONE 2026-04-05
+### 90. Neuer Workflow: Produktionsplan → Wareneingang - DONE 2026-04-05
+### 91. Phase 1 Buchhaltung: Storno-Rechnung - DONE 2026-04-05
+### 92. Phase 2 Buchhaltung: Gutschrift / Rechnungskorrektur - DONE 2026-04-05
+### 93. Phase 3 Buchhaltung: Skonto & Zahlungsbestätigung - DONE 2026-04-05
+### 94. Phase 4 Buchhaltung: Vorkasse & Schlussrechnung - DONE 2026-04-05
+### 95. Phase 5 Buchhaltung: Mahnwesen - DONE 2026-04-05
+### 96. Phase 6 Buchhaltung: Eingangsrechnungen - Positionsabgleich - DONE 2026-04-05
+### 97. Refactoring: OutgoingInvoicesTab.js Modals ausgelagert - DONE 2026-04-05
+### 98. Bugfixes: Anhänge EA + Calculator Modal + EK in Bestellungen - DONE 2026-04-06
+### 99. Bugfix: Gewichtsberechnung Logistik/Fracht (Gramm vs. Kilogramm) - DONE 2026-04-06
+### 100. Einstellungsseite: Einheiten-Standards & Nummernkreise - DONE 2026-04-06
+### 101. UI-Verbesserung: Rechnungen Aktionen-Spalte aufgeräumt - DONE 2026-04-06
+### 102. Eingangsrechnungen: Auto-Positionsübernahme - DONE 2026-04-06
+### 103. Bugfix: Bestellungs-Gesamtbetrag (EK statt VK) - DONE 2026-04-06
+### 104. Bugfix: Angebots-Varianten-Gesamtberechnung - DONE 2026-04-06
+### 105. Bugfix: Ausgangsrechnung aus Warenausgang - fehlende Daten - DONE 2026-04-06
+### 106. Rename: variant_name → variant_number + Artikelnummer in Rechnung - DONE 2026-04-06
+### 107. Gutschrift-Verrechnung im Zahlungsmodal - DONE 2026-04-06
+### 108. Zahlungsverlauf-Aktion im 3-Punkte-Dropdown - DONE 2026-04-06
+
+### 109. Zahlungsart-Dropdown im Zahlungsmodal - DONE 2026-04-06
+- **Backend `payment-info`**: Gibt `customer_payment_method` aus Kundenstammdaten zurück (Default: bank_transfer)
+- **Backend `confirm-payment`**: Speichert `payment_method` im `payments`-Array der Rechnung
+- **Frontend PaymentModal**: Dropdown mit 6 Optionen (Überweisung, Lastschrift, Kreditkarte, Bar, PayPal, Scheck), vorausgefüllt aus Kundenstammdaten
+- **Frontend PaymentHistoryModal**: Zeigt Zahlungsart als Badge pro Zahlung
+- **Getestet**: 100% (4/4 Backend + Frontend E2E, iteration_112.json)
+
+### 110. Deployment-Analyse - DONE 2026-04-06
+- **.gitignore bereinigt**: Korrupte `-e`-Zeilen und 6 duplizierte Environment-File-Sektionen entfernt
+- **test_credentials.md** in .gitignore aufgenommen (Sicherheit)
+- **Deployment-Status**: Alle Blocker behoben. Warnungen (DB-Query-Optimierung) sind non-blocking.
+- **CORS**: Korrekt auf `*` gesetzt, für Produktion ggf. einschränken
+
+### 111. Rechnungskorrektur: Editierbare Positionen (Teilgutschrift) - DONE 2026-04-06
+- **Vorher**: Alle Positionen wurden 1:1 aus der Originalrechnung übernommen – keine Möglichkeit für Teilgutschriften
+- **Nachher**: CreditNoteModal mit editierbarer Positionstabelle: Mengen anpassbar (max = Originalmenge), Preise anpassbar, Positionen entfernbar
+- **Live-Berechnung**: Netto, MwSt und Gutschriftbetrag (brutto) werden automatisch aktualisiert
+- **Submit-Button**: Zeigt aktuellen Gutschriftbetrag, deaktiviert bei leeren Positionen oder Betrag = 0
+- **Getestet**: 100% (8/8 Backend + Frontend E2E, iteration_113.json)
+
+### 112. Schlussrechnung: Modal mit editierbaren Positionen - DONE 2026-04-06
+- **Vorher**: Nur window.confirm() Dialog ohne Bearbeitungsmöglichkeit
+- **Nachher**: FinalInvoiceModal mit editierbarer Positionstabelle (Mengen, Preise), Vorkasse-Betrag Anzeige, Live-Differenzberechnung
+- **Differenz-Labels**: Nachzahlung (orange), Gutschrift (grün), Ausgeglichen (grau) mit Epsilon-Toleranz für Floating-Point
+- **Backend**: Akzeptiert `final_items` Array mit angepassten Werten
+- **Getestet**: 100% (8/8 Backend + Frontend E2E, iteration_114.json)
+
+### 113. Dynamischer Formular-Builder für Produkt-Templates - DONE 2026-04-19
+- **Admin**: Neue Seite `/settings/product-templates` (admin-only)
+  - CRUD von Templates mit Namen, Beschreibung, aktiv/inaktiv
+  - Felder: text, number, textarea, select, multiselect, toggle, date
+  - Drag & Drop + Pfeil-Buttons zum Reordnern
+  - Pflichtfeld-Flag, Optionen-Editor, Platzhalter, Hilfetext
+  - Versionierung: Jede Feldänderung erhöht Version + Snapshot in `product_template_versions`
+  - Feld-Bibliothek (wiederverwendbare Felder)
+  - Live-Vorschau des generierten Formulars
+- **Integration**: Template-Picker & DynamicFormRenderer in Verkaufs- & Einkaufsanfragen-Positionen
+  - `template_id`, `template_version`, `template_values` auf InquiryItem / PurchaseInquiryItem
+- **Backend**: `/api/product-templates/*`, `/api/field-library/*` (models/product_template.py, routes/product_templates.py)
+- **DB**: Collections `product_templates`, `product_template_versions`, `field_library`
+
+### 114. Template-Propagation durch Quote/Order/Confirmation - DONE 2026-04-19
+- **Modelle erweitert**: `QuoteItem` bekommt ebenfalls `template_id`/`template_version`/`template_values` → damit tragen SalesQuote, PurchaseOrder und OrderConfirmation die Template-Werte automatisch
+- **Backend-Conversion-Pfade**:
+  - Sales Inquiry → Sales Quote (`convert-to-quote`)
+  - Sales Inquiry → Purchase Inquiry (`convert-to-purchase`)
+  - Purchase Inquiry → Sales Quote (`convert-to-quote` in purchase.py)
+  - Sales Quote → Purchase Order (`convert-to-purchase-order`) – copy-through via `dict(item)`
+  - Purchase Order → Order Confirmation (auto bei status=ordered) – copy-through via `items`
+- **Read-Only-Anzeige**: `TemplateValuesDisplay` Komponente gerendert in:
+  - SalesInquiryItemCard, PurchaseInquiryItemCard, QuoteItemCard (auch für OrderConfirmation), OrderItemCard (PurchaseOrder)
+  - Cache pro Template/Version, Darstellung nach Schema-Reihenfolge, Fallback bei gelöschten Templates
+- **E2E getestet (curl)**: komplette Kette Inquiry → Quote → Order → Confirmation persistiert alle Werte ✅
+
+### 115. Template-Select Bug (leerer State) - DONE 2026-04-19
+- **Problem**: User meldete – Template-Auswahl hatte keinen Effekt. Root Cause: 3 sequentielle `onUpdate(field, value)` Calls mit stale Closure in `updatePosition` → nur letzter Call persistiert.
+- **Fix**: Neue `updatePositionFields(index, patch)` Methode mit `setPositions(prev => ...)` functional form → atomares State-Update. `TemplateFieldsSection` nutzt jetzt einzelnes `onChange(patch)` Prop.
+
+### 117. Produkt-Templates: Artikel-1:1-Bindung + Template-first Anfragen - DONE 2026-04-19
+- **Architektur-Umstellung**: Produkt-Templates sind jetzt an Artikel gebunden (1:1, unique constraint auf aktive Templates).
+- **Auto-Load**: Bei Artikelauswahl in Sales- und Purchase-Inquiry lädt das passende Template automatisch (kein Dropdown mehr).
+- **Felder aus Position entfernt** (leben jetzt im Template): bundling_type, box_type, box_quantity, packaging_type, filling_type, roll_type, inlay_type, zip_closure_type, adhesive_strip_type, die_cut_type, print_motif, print_motif_custom, material_finish
+- **Im InquiryItem/QuoteItem bleiben** (Kern-Spezifikation): material, material_thickness, material_alternatives, print_sides, color_count, width, length, weight_per_1000, bottom_*, compound_materials, staffed_prices
+- **Feld-Bibliothek gesseedet**: 12 Standard-Felder (Bündelung, Karton, Karton-Menge, Verpackungsart, Füllung, Rollen, Inlay, Zip-Verschluss, Klebestreifen, Stanzung, Druck-Motiv, Material-Finish) mit vordefinierten Optionen via `POST /api/field-library/seed-defaults` (idempotent)
+- **Alternativen-Support auf dynamischen Feldern**: Admin kann pro Feld `allow_alternatives=true` setzen (nur für text/number/select). Inquiry zeigt dann "+ Alternative" Button. Werte werden als `{primary, alternatives: []}` gespeichert.
+- **Fingerprint-Update**: Backend + Frontend slimmed auf Kern-Felder. Alternativen-Struktur wird korrekt gehandhabt (nur `primary` fließt in Hash).
+- **Neue Endpoints**: `GET /api/articles/{id}/template`, `POST /api/field-library/seed-defaults`
+- **Versioning bleibt**: Jede Feld-Änderung inkrementiert Version + Snapshot (altes Safety-Net)
+- **Tests**: 10 Fingerprint-Tests + 7 Backend-Binding-Tests (Testing Agent iteration_116.json)
+- **Fix vom Testing Agent**: InquiryFormHelpers.js Helper-Funktionen (getStatusLabel/getStatusClassName/getUserShortName) wurden bei Rewrite verloren → wieder ergänzt
+- **Cleanup**: Obsolete Feld-Kopien in convert_inquiry_to_quote + convert_inquiry_to_purchase + Purchase→Quote entfernt
+
+
+- **Problem**: Duplicate-Detection (`generate_variant_property_hash` Backend + `generateItemFingerprint` Frontend) berücksichtigte die neuen `template_values` nicht → Positionen mit unterschiedlichen Template-Eigenschaften (z.B. `eilauftrag=true` vs `false`) wurden fälschlich als Duplikat zusammengeführt.
+- **Fix Backend** (`routes/helpers.py`): Neue `normalize_template_value` + `normalize_template_values` mit stabiler Normalisierung für string/number/bool/list/dict. `generate_variant_property_hash` enthält jetzt `properties['template_values']`. **Nur `template_values`** werden gehasht – nicht `template_id`/`template_version`, damit semantisch gleiche Werte über verschiedene Template-Versionen/IDs weiterhin als Duplikat erkannt werden.
+- **Fix Frontend** (`utils/itemFingerprint.js`): Exakt gespiegelte Normalisierung (`normalizeTemplateValue` / `normalizeTemplateValues`).
+- **Semantik**: Leere/falsy Defaults (None/""/False/0) werden als "abwesend" behandelt → keine Fingerprint-Drift wenn Felder nachträglich zum Template hinzugefügt/entfernt werden.
+- **Tests** (`backend/tests/test_template_fingerprint.py`, **10/10 passed**): Normalisierung, Sortierung, Version-Unabhängigkeit, Template-ID-Unabhängigkeit, Falsy-Äquivalenz, Key-Reihenfolge.
+- **Parität verifiziert**: Frontend und Backend liefern identische Template-Normalisierungs-Strings über 10 Testcases.
+- **E2E getestet (curl)**: komplette Kette Inquiry → Quote → Order → Confirmation persistiert alle Werte ✅
+
+### 118. Edit-Modus Einkaufsanfrage: Template-Werte editierbar - DONE 2026-04-22
+- **Problem 1**: `SpecSection` reichte `apiClient` nicht an `SpecEditForm` weiter → `DynamicFormRenderer` wurde im Edit-Modus nicht gerendert.
+- **Problem 2**: `saveInquiry` in `PurchaseInquiryDetailPage.js` übergab `template_id`/`template_version`/`template_values` nicht an den PUT-Payload und schickte noch obsolete Felder (bundling_type, box_type, packaging_type, filling_type, roll_type, inlay_type, zip_closure_type, adhesive_strip_type, die_cut_type, print_motif, print_motif_custom, material_finish, processing/print/packaging_alternatives) → Template-Bearbeitungen gingen beim Speichern verloren.
+- **Fix**: 
+  - `SpecSection` reicht `apiClient` durch (PurchaseInquiryItemCard.js).
+  - `initializeEditForm` übernimmt Template-Felder mit Priorität Purchase → Sales Inquiry.
+  - `saveInquiry` sendet nur noch Kern-Spezifikation + `template_id`/`template_version`/`template_values`.
+- **Sales-Seite**: Sales-Edit läuft über `useSalesInquiries` + `SalesInquiryFormView` → bereits korrekt (Template-Felder via `...item` spread + explizites Mapping im submit).
+- **Tested**: E2E via Playwright: Edit-Mode zeigt Template-Form, Material- + Template-Änderungen persistieren nach Save (Alternativen inklusive).
+
+### 119. PDF-Generierung: Template-Werte in Angebot/AB/Bestellung - DONE 2026-04-22
+- **Problem**: Angebots-/AB-/Bestellungs-PDFs rendern noch obsolete statische Felder (bundling_type, box_type, packaging_type, filling_type, roll_type, inlay_type, zip_closure_type, adhesive_strip_type, die_cut_type, print_motif, material_finish) via `PROPERTY_SPEC_FIELDS`, aber diese Felder existieren nicht mehr auf den Positions-Modellen. Dadurch waren die neuen `template_values` im PDF gar nicht sichtbar.
+- **Fix pdf_service.py**:
+  - `PROPERTY_SPEC_FIELDS` + alle Referenzen komplett entfernt.
+  - `material_finish` / `print_motif` aus `_build_item_specs` + `_build_variant_material_desc` entfernt.
+  - Neue Methoden `set_templates_data(templates_map)` + `_resolve_template_schema(id, version)` + `_build_template_specs(item, language)` + `_format_template_value(field, value, language)`.
+  - Unterstützt: text / number / select (Option-Label statt Key) / multiselect / toggle (Ja/Nein DE/EN/TR) / date (DD.MM.YYYY) / Alternativen-Struktur `{primary, alternatives: []}` → "primary (Alt: alt1, alt2)".
+  - Template-Specs werden an die bestehenden Position-Specs angehängt.
+- **Fix routes/helpers.py**: Neue Helper-Funktion `load_templates_for_items(items)` lädt Version-Snapshots aus `product_template_versions` + Fallback auf aktuelles Template aus `product_templates`.
+- **Fix Routes**: Alle 6 PDF-Endpunkte rufen `load_templates_for_items()` und `pdf_service.set_templates_data(...)` vor der PDF-Generierung:
+  - `GET /sales-quotes/{id}/pdf`
+  - `POST /sales-quotes/{id}/send-email`
+  - `GET /order-confirmations/{id}/pdf`
+  - `POST /order-confirmations/{id}/send-email`
+  - `GET /purchase-orders/{id}/pdf`
+  - `POST /purchase-orders/{id}/send-email`
+- **E2E getestet via curl + pdftotext**: Template-Werte (Bündelung, Inlay (Option-Label), Druck-Motiv + Alternativen, uiui + numerische Alternativen, Verpackungsart) sichtbar in Angebots-, Bestellungs- und AB-PDF.
+
+### 120. "Template duplizieren"-Button im Admin-UI - DONE 2026-04-22
+- **UI**: Neuer "Duplizieren"-Button in `ProductTemplatesPage.js` (Copy-Icon) neben "Deaktivieren". Öffnet Modal mit Name-Input (vorbefüllt "{name} (Kopie)") + optionalem Artikel-Select (nur Artikel ohne aktives Template werden angezeigt).
+- **Logik**: Clont `fields[]` inkl. `options`, `required`, `allow_alternatives`, `default_value`, `placeholder`, `help_text`, `library_field_id` – ohne `id` (Backend vergibt neue UUIDs). Sendet via bestehendem `POST /api/product-templates` → Backend unique-article-constraint greift automatisch.
+- **UX**: Toast mit Anzahl übernommener Felder, neues Template wird auto-selektiert.
+- **E2E getestet (Playwright)**: Modal rendert korrekt, 4 Artikel-Optionen, Duplizierung → neues Template "Full E2E (Copy Test)" mit 5 Feldern (v1), automatisch selektiert. Cleanup via DELETE erfolgreich.
+
+### 121. Produktionsplan: Template-Werte sichtbar in Position - DONE 2026-04-23
+- **UI**: `TemplateValuesDisplay` (compact) in `ProductionPlanItemDetails.js` unter den Spec-Spalten eingebaut.
+- **Obsolete `propertyFields`-Liste entfernt**: `adhesive_strip_type`, `die_cut_type`, `bundling_type`, `box_type`, `inlay_type`, `zip_closure_type`, `roll_type`, `packaging_type` (existieren nicht mehr in Item-Modellen, lebten als statische Liste im UI fort).
+- **`material_finish`, `print_motif`** aus `materialText` / `printText` entfernt.
+- **Prop-Chain**: `apiClient` durchgereicht von `ProductionPlanPage` → `ProductionPlanTable` → `ProductionPlanRow` → `ProductionPlanItemDetails` → `ItemCard`.
+- **E2E getestet (Playwright)**: Zeile aufklappen zeigt Template-Card mit allen 5 Feldern inkl. Alternativen-Darstellung "(Alt: 342)" und numerischen Alternativen "(Alt: 5)".
+
+### 122. Angebots-Freigabe: Template-Alternativen-Auflösung - DONE 2026-04-23
+- **Problem**: Nach der Angebotsphase sind Alternativen nicht mehr relevant — AB, Bestellung, Produktionsplan und PDFs zeigten unnötig `"Wert (Alt: x, y)"`-Anzeigen.
+- **Fix**: `ApprovalModal.js` komplett umgebaut auf Template-Alternativen (obsolete `material_alternatives` / `print_alternatives` / `processing_alternatives` / `packaging_alternatives`-UI-Blöcke entfernt).
+- **UX**: Bei "Angebot freigeben" erscheint pro Position eine **"Produkt-Template (Alternativen)"**-Sektion mit je einem Select pro Feld, das `{primary, alternatives[]}` enthält. Options: primary ("— Original") + alle alternatives ("— Alt. 1/2/…"). Label aus Template-Schema (via `/product-templates/{id}/versions/{v}`), Select-Options werden über `optionLabel` vom technischen Key auf sprechendes Label gemappt.
+- **Datenfluss**: Beim Submit werden für jedes Feld mit Alternativen die Struktur `{primary, alternatives}` durch den gewählten Einzelwert ersetzt (Typ-Erhaltung: Strings bleiben Strings, Numbers bleiben Numbers). Dann folgt `PUT /sales-quotes/{id}` → `POST /sales-quotes/{id}/approve`.
+- **Ab Freigabe propagiert der aufgelöste Einzelwert** automatisch in AB, Bestellung, Produktionsplan und alle PDFs (bestehendes Template-Rendering blendet "Alt:" nicht an, wenn kein Array vorhanden).
+- **E2E getestet (Playwright + MongoDB)**: Alle 4 Alternativen-Felder angezeigt, User-Änderungen übernommen (10er statt 5er, 342 statt 242), Integer-Typ bei `uiui` erhalten, Status korrekt auf "approved" gesetzt.
+
+### 123. Wareneingang + Produktionsplan: Template-Werte + Alternativen ausblenden - DONE 2026-04-23
+- **Problem 1 (Wareneingang)**: Fehlende Template-Werte, stattdessen obsolete statische Felder (bundling_type, box_type, packaging_type, etc.) – diese lagen nur noch als Response aus `/warehouse/incoming/items` vor (None), wurden aber im UI (propertyFields-Liste) gerendert.
+- **Problem 2 (Produktionsplan)**: Template-Werte wurden bereits angezeigt, aber noch **inklusive "Alt: …"-Hinweisen** obwohl die Alternativen nach Angebotsfreigabe keine Bedeutung mehr haben.
+- **Fix Wareneingang**:
+  - Backend `/warehouse/incoming/items`: obsolete Felder entfernt, `template_id` + `template_version` + `template_values` hinzugefügt.
+  - Frontend `WarenEingangTab.js`: Obsolete `propertyFields`-Liste & `material_finish`/`print_motif` aus materialText/printText entfernt. `TemplateValuesDisplay` mit `showAlternatives={false}` eingebaut. `apiClient` an `ItemDetailPanel` durchgereicht.
+- **Fix Produktionsplan**: `TemplateValuesDisplay` in `ProductionPlanItemDetails.js` mit `showAlternatives={false}` konfiguriert.
+- **Fix TemplateValuesDisplay**: Neues Prop `showAlternatives` (default `true`). Bei `false` werden `{primary, alternatives}` nur als primary-Wert gerendert.
+- **E2E getestet (Playwright + curl)**: Wareneingang zeigt Template-Card mit Produkt-Werten ohne Alt-Hinweis. Produktionsplan zeigt keine `(Alt: …)` mehr. Backend-Response enthält `template_values`.
+
+### 124. Rest-Stellen: Rechnung / Laufzettel / Bestellung-AB PDFs / Template-Werte - DONE 2026-04-23
+- **Rechnungen**:
+  - `InvoiceItem` + `InvoiceItemCreate` um `template_id`, `template_version`, `template_values` erweitert (obsolete Legacy-Felder bleiben für historische Daten).
+  - `build_article_description()` in `invoices.py` auf Template-Values-Rendering umgebaut: obsolete `PROP_FIELDS`-Liste + `FINISH_MAP` + `print_motif` entfernt. Lädt `product_template_versions` (Snapshot) oder `product_templates` (fallback). Alternativen-Struktur `{primary, alternatives}` wird nur als primary gerendert.
+  - 3 Prefill-Stellen (delivery note, AB direct, AB fallback) übergeben `template_id/version/values`.
+  - Invoice-PDF-Endpunkte (`get_invoice_pdf`, `send_invoice_email`) laden Templates via `load_templates_for_items()`.
+- **PDF-Service**: `_build_item_specs`, `_build_template_specs`, `_format_template_value` um `show_alternatives`-Parameter erweitert (default `True`). Generatoren: Angebot=`True`, AB/Bestellung/Rechnung=`False`.
+- **Laufzettel (RunningSheetModal)**: `material_finish` aus `formatItemMaterial` entfernt. Neue `formatTemplateValuesForInfo()` lädt Template-Schemas via apiClient und prefillt `info`-Feld mit "Label: Wert"-Zeilen.
+- **E2E getestet (curl + pdftotext)**: 
+  - Invoice-PDF (INV-2026-00001): Template-Werte sichtbar · Alt-count = 0 ✅
+  - PO-PDF (BEST-2026-00001): Alt-count = 0 ✅
+  - Confirmation-PDF: Alt-count = 0 ✅
+  - Quote-PDF: Zeigt approved primary-Werte (Alt war nach Approval bereits aufgelöst) ✅
+  - Prefill-from-AB liefert `description` mit nur-primary Werten ✅
+
+### 125. Maße/Gewicht-Block immer sichtbar auf Detailseiten - DONE 2026-04-23
+- **Problem**: `Maße`- und `Gewicht`-Blöcke wurden nur gerendert, wenn `width`/`length`/`bottom_*`/`header_size`/etc. gesetzt sind. Bei Anfragen/Angeboten mit leeren Dimensions fehlte die Zeile komplett → User wusste nicht, dass das Feld existiert.
+- **Fix**: Äußere Conditional-Render entfernt in: `SalesInquiryItemCard`, `QuoteItemCard`, `PurchaseInquiryItemCard`, `OrderItemCard`. Maße + Gewicht werden jetzt immer als 2-Spalten-Grid angezeigt. Leere Werte → `-`.
+- **E2E getestet**: Sales-Inquiry-Detail zeigt nun `Maße: -` und `Gewicht: -` statt gar nichts. Post-befüllte Datensätze (AB, PO) zeigen weiterhin "7.8 x 10 mm | Header: 89".
+
+### 126. Edit-Modus Bestellung + AB: DynamicFormRenderer für Template - DONE 2026-04-23
+- **Problem**: Bestellung-Detail (`OrderItemCard`) und AB-Detail (`QuoteItemCard` wird in `OrderConfirmationDetailPage` benutzt) zeigten im Bearbeiten-Modus noch die alten, obsoleten Spezifikation-Blöcke (Material-Finish-Select · Print-Motiv-Select · Verarbeitung-Grid mit Stanzung/Klebestreifen/Bündelung/Druckverschluss · Verpackung-Grid mit Karton/Befüllung/Rolle/Verpackungsart). Template-Werte konnten nicht editiert werden.
+- **Fix OrderItemCard.js** (Bestellung-Detail):
+  - Obsolete Blöcke entfernt.
+  - Material bleibt (Material + Stärke). Maße hinzugefügt (Breite/Länge/Gewicht). Druck bleibt (Druckseiten + Farben).
+  - Lädt Template via `/articles/{id}/template` (bei Edit-Start) und rendert `DynamicFormRenderer` unter Kern-Feldern. Änderungen gehen via `updateItem(index, 'template_values', vals)` in den State.
+- **Fix QuoteItemCard.js** (Angebot + AB-Detail):
+  - Analoger Umbau (obsolete Blöcke raus, DynamicFormRenderer rein).
+  - Material-Grid von 3 auf 2 Spalten reduziert (Oberfläche weg), Druck-Grid von 3 auf 2 (Motiv weg).
+- **Save-Flow**: `saveOrder` (PO) + `saveConfirmation` (AB) senden die vollständigen `items`-Arrays → `template_values` wird automatisch persistiert.
+- **E2E getestet (Playwright)**: Beide Detail-Seiten im Edit-Modus rendern Template-Wrapper + alle Template-Feld-Labels. Legacy-Felder (finish/print_motif/box_type/die_cut/bundling) sind alle entfernt ✅
+
+### 127. Änderungs-Historie (Audit-Log) für AB + Bestellungen - DONE 2026-04-23
+- **Motivation**: Nach Angebotsfreigabe konnten Template-Werte + Kernfelder in AB/PO editiert werden, ohne dass die Änderungen nachvollziehbar waren → problematisch für Reklamationen, Produktion, Lieferantenkommunikation.
+- **Backend**:
+  - `OrderConfirmation` + `PurchaseOrder` Modelle um `audit_log: List[Dict] = []` erweitert.
+  - Neue Helper-Funktion `build_item_audit_entries(old_items, new_items, user_email, context)` in `routes/helpers.py`: vergleicht alte vs. neue Items position-weise, trackt Kernfelder (`quantity`, `price_per_1000`, `purchase_price_per_1000`, `material`, `material_thickness`, `width`, `length`, `weight_per_1000`, `print_sides`, `color_count`) + alle `template_values.<key>`.
+  - `PUT /purchase-orders/{id}` und `PUT /order-confirmations/{id}` rufen Helper auf und appenden Einträge.
+  - Value-Normalisierung (int vs float, None vs "") um False-Positives zu vermeiden.
+- **Frontend**:
+  - Neue `AuditLogCard.js` in `/components/shared/`: aufklappbare Tabelle mit Spalten Wann/Wer/Position/Feld/Alt/Neu.
+  - Lädt Template-Schema (wenn `templateId` gesetzt), um `template_values.<key>` in sprechende Labels (`Bündelung`) zu übersetzen und Select-Values in Option-Labels (`foil → Folie`) zu mappen.
+  - Alt-Werte rot, Neu-Werte grün, Sortierung newest-first.
+  - Eingebaut in `PurchaseOrderDetailPage` und `OrderConfirmationDetailPage` unter "Notizen"/"NotesSection".
+- **E2E getestet (curl + Playwright)**: PUT /purchase-orders mit geänderter Menge (90000→91000) + template_values.bundling_type (5er→20er) → audit_log mit 2 Einträgen. UI zeigt beide mit korrekten Labels + Timestamps.
+
+### 128. Produkt-Template: Übersetzungen (EN/TR) für Dropdown-Optionen - DONE 2026-04-23
+- **Feature**: Select/Multiselect-Optionen können nun pro Sprache (EN, TR) Labels tragen. `placeholder` + `help_text` entfernt.
+- **Datenmodell**: `FieldOption.translations: dict` (Key = ISO-Code). Backend-Routes leiten Werte in `_build_options` durch.
+- **UI**: `ProductTemplatesPage.js` → zwei zusätzliche Inputs (EN, TR) pro Option im `FieldEditor`.
+
+### 129. Produkt-Template: Interner Wert automatisch aus Label - DONE 2026-04-23
+- **Feature**: Der "Wert (intern)"-Input pro Option wurde komplett entfernt. Backend generiert den Key via `slugify(label)`; Duplikate erhalten `_2`, `_3`… Suffixe.
+- **Backend**: `FieldOptionCreate.value` → `Optional[str]`. Neuer Helper `_build_options(raw_options)` zentral in `product_templates.py` (Create-/Update-/Seed-/Library-Pfade).
+- **Frontend**: Input `option-value-{i}` entfernt, nur noch Label (DE) + EN + TR sichtbar.
+
+### 130. Emails auf dynamische Template-Values umgestellt - DONE 2026-04-23
+- **Problem**: Email-Vorschauen und versendete Mails nutzten noch die alten hardcodierten Felder (`material`, `bundling_type`, `box_type`, `print_sides`, ...) und ignorierten Template-Translations.
+- **Fix**:
+  - Neuer Shared-Renderer `services/template_renderer.py` (`resolve_template_schema`, `format_template_value`, `build_template_specs(_html)`).
+  - `pdf_service._resolve_template_schema` delegiert nun an den Shared-Renderer.
+  - `email_service`: `set_templates_data`, `_build_template_specs_html` hinzugefügt. Alle 4 Legacy-Spec-Blöcke in `generate_quote_email_html` (Sales-Quote + AB), `generate_purchase_order_email_html`, `generate_purchase_inquiry_email_html` (grouped + ungrouped) und `generate_purchase_inquiry_positions_html` (grouped + ungrouped) durch dynamische Template-Specs ersetzt.
+  - Obsolete Helper `_format_material`, `_format_print_info`, `_format_processing`, `_format_packaging`, `_resolve_label` komplett aus `email_service.py` entfernt.
+  - Routes (`purchase.py`, `sales.py`) laden Templates via `load_templates_for_items` und rufen `email_service.set_templates_data(...)` vor dem HTML-Rendering auf.
+  - `resolve_template_schema` priorisiert nun `:latest` über Snapshot, damit Option-Translations auch für historische Belege wirken.
+- **Tests**: 8/8 pytest (`/app/backend/tests/test_auto_slug_and_email_translations.py`) und Frontend-Playwright-Smoke erfolgreich. Manueller Check: `Inlay: Folie` (DE) → `Inlay: Film` (EN) → `Inlay: Folyo` (TR).
+
+### 131. Code-Quality-Review Fixes (Critical Security) - DONE 2026-04-24
+- **Python**:
+  - `utils/weight.py`: `eval()` entfernt, ersetzt durch AST-basierten Safe-Math-Evaluator (nur Additionen, Subtraktionen, Multiplikationen, Divisionen, Modulo, Potenzen) — keine RCE mehr möglich.
+  - `routes/helpers.py`: `random.randint` → `secrets.randbelow` für 7-stellige Artikelnummern; Hardcoded-JWT-Fallback entfernt (fail-fast, wenn `JWT_SECRET` fehlt).
+  - `tests/`: Hardcoded `admin@test.de` / `admin123` in 9 Testdateien durch `os.environ.get("TEST_ADMIN_EMAIL"/"TEST_ADMIN_PASSWORD", …)` ersetzt.
+- **React**:
+  - `WarenEingangTab.js` + `PurchaseInquiryEmailModal.js`: `dangerouslySetInnerHTML` mit `DOMPurify.sanitize(...)` abgesichert (XSS-Schutz).
+  - `hooks/useConfirm.jsx`: Refactoring auf `useRef(resolveRef)` — keine Side-Effects mehr in `setState`-Updatern, Hook-Dependencies sauber, eslint-warning-frei.
+- **Package**: `dompurify@3.4.x` als Frontend-Dependency hinzugefügt.
+- **Verifiziert**: Weight-Calc-Smoke-Test (inkl. malicious-payload → None), Backend-Login → 200, Landing-Page lädt fehlerfrei, Lint grün für alle geänderten JS-Dateien.
+
+### 132. Index-as-Key Cleanup (Data Integrity) - DONE 2026-04-24
+- **Fixierte Dateien** (alle aus Code-Review-Liste):
+  - `components/warehouse/WarenEingangTab.js:781` (emailTableRows → `${row.label}-${i}`)
+  - `components/warehouse/WarenAusgangTab.js:74` (history → `${changed_at}-${to_status}-${i}`)
+  - `components/shared/ProductSpecDisplay.js:41,76,84` (cmParts, specs → composite keys)
+  - `components/shared/DynamicFormRenderer.js:257` (alts → `${f.key}-alt-${idx}`)
+  - `components/settings/BusinessRulesPage.js:231,318,372,462,494,572,598,667`:
+    - Mappings → `mapping.calc_type` (natürliche ID)
+    - Cliche-Ranges & Print-Costs → neues `_uid` via `crypto.randomUUID()` bei Erstellung + Backfill beim Laden (robust gegen Reorder)
+    - Parcel-Providers → `p.key || _uid`
+    - Produktmaterialien, Produkt-Types, Materialien in Formeln/Adjustments → natürliche Werte
+  - `components/sales/salesinquiry/SalesInquiryItemCard.js:53,101,201` (staffed_prices, rptInfos, variants → Composite mit Content)
+- Kein React-Warning mehr in Console, Lint grün, BusinessRulesPage lädt fehlerfrei nach Login.
+
+### 133. Komponenten-Splits P2 (Maintainability) - DONE 2026-04-24
+- **CompanySettingsPage.js**: 507Z → 68Z Shell + 9 Module (`company-settings/`):
+  - `useCompanySettings` (Hook: load/save/logo-upload), `SectionCard` + `Field` (Shared), `BasicInfoSection`, `AddressSection`, `ContactSection`, `BankingSection`, `TaxSection`, `RegisterSection`, `LogoSection`.
+- **CommissionsPage.js**: 673Z → 218Z Shell + 6 Module (`commissions/`):
+  - `useCommissions` (Hook: fetch/save/delete/report), `PartnersTable`, `CommissionsListTab` (mit Filter-Memo + Summary), `PartnerModal`, `CommissionModal`, `ReportModal`.
+- **FreightTab.js**: 967Z → 437Z Shell + 7 Module (`logistics/freight/`):
+  - `constants.js` (EURO_PALLET_HEIGHT, STATUS_COLORS, COUNTRY_MAP, CARRIER_MAP, PROVIDER_NAME_MAP, INITIAL_FREIGHT_FORM, `mapCarrierFromProvider`, `mapCountry`), `useFreightData` (Hook: load/delete/document-ops), `FreightShippingInfoBadge`, `FreightBadgeFilters`, `PendingFreightList` (Gruppen + Einzel), `RegisteredFreightList` (Expand + Docs), `FreightFormModal` (Create/Edit inkl. Anonymisierung + Lieferschein-Upload).
+- **Behavior erhalten**: Alle Test-IDs identisch, Transport-Calculator-Selection-Pass-Through funktioniert, Prefill-Logik (Packing Items → Freight-Form) bleibt vollständig, Bearbeiten/Löschen/Dokumenten-Upload verifiziert.
+- **Lint**: Alle 22 neuen/geänderten JS-Dateien grün.
+- **Smoke-Test**: Login → 3 Pages besucht, Modals geöffnet, Filter geklickt, keine Console-Errors.
+
+### 134. E-Rechnung (XRechnung + ZUGFeRD 2.0 Basic) - DONE 2026-04-24 [P1]
+- **Backend**: `einvoice_generator.py` komplett neu geschrieben mit `lxml` (sauberes Namespace-Handling), korrekte ZUGFeRD 2.0 Basic / EN 16931 Element-Ordnung:
+  - CrossIndustryInvoice → ExchangedDocumentContext (Profile URN) → ExchangedDocument → SupplyChainTradeTransaction (LineItems → HeaderTradeAgreement → HeaderTradeDelivery → HeaderTradeSettlement)
+  - Monetary-Summation: LineTotalAmount, TaxBasisTotalAmount, TaxTotalAmount (mit currencyID="EUR"), GrandTotalAmount, DuePayableAmount — alle in korrekter Reihenfolge
+  - Seller/Buyer Tax-Registration (VA=VAT-ID, FC=Steuernummer)
+  - SEPA Payment Means (TypeCode 58), IBAN/BIC aus `company_settings`
+  - Payment Terms mit Due Date
+  - Validate-Method liefert deutsche Fehlertexte für UI-Integration
+- **Profile-Unterstützung**: `urn:cen.eu:en16931:2017#compliant#urn:xoev-de:kosit:standard:xrechnung_3.0` (XRechnung 3.0) und `urn:factur-x.eu:1p0:basic` (ZUGFeRD 2.0 Basic / Factur-X)
+- **PDF-Embedding**: WeasyPrint erzeugt Base-PDF aus Invoice-HTML → PyPDF2 `add_attachment('factur-x.xml', ...)` + Metadata (Title/Creator/Producer/Subject) → finaler ZUGFeRD-PDF mit eingebetteter XML
+- **Endpoint**: `GET /api/invoices/{id}/einvoice/{format}` (format: `xrechnung`|`zugferd`) — war Stub, liefert jetzt echte Files mit 200/422-Validierungsfehlern und setzt `e_invoice_generated`/`zugferd_generated` Flags in DB
+- **Frontend**: `OutgoingInvoicesTab` → Dropdown-Menü "Versand"-Sektion um „E-Rechnung (XRechnung/ZUGFeRD)" erweitert (`FileCode2`-Icon, data-testid="einvoice-btn"). Modal bereits vorhanden, nun gewirebt mit State + Download-Handler.
+- **E2E verifiziert**: Test-Invoice (208,25€ brutto, 2 Positionen) → XRechnung-XML 6,5kB mit korrekter GrandTotalAmount/Buyer/Profile-URN, ZUGFeRD-PDF 71kB mit `factur-x.xml` eingebettet + korrekten PDF-Metadaten. Browser-Click → Download wird korrekt als `XRechnung_TEST-2026-001.xml` abgespeichert.
+
+### 135. Download-Fix für Emergent Sandbox-Iframe - DONE 2026-04-24
+- **Root Cause**: Chrome im Emergent-Preview-Iframe blockiert **Blob-basierte Downloads** (`<a href="blob:..." download>` + `window.open("blob:...")` ⇒ `ERR_BLOCKED_BY_CLIENT`). Betraf ALLE Download-Features der App (Invoice PDF, E-Rechnung, ...).
+- **Fix**:
+  - **Backend** `routes/helpers.py`: `security = HTTPBearer(auto_error=False)` + `get_current_user` akzeptiert JWT zusätzlich über `?token=` Query-Param (für Download-URLs aus `window.open()`). Header-Auth bleibt unverändert, 401 bei fehlender/ungültiger Auth.
+  - **Frontend** `utils/downloadFile.js` (neu): `downloadViaServerUrl(path)` → baut URL mit Token-Query-Param und triggert Top-Level-Navigation via `window.open(url, '_blank')`. Browser behandelt es als regulären HTTP-Download dank `Content-Disposition: attachment`. Hidden-iframe-Fallback falls Popup blockiert.
+  - **OutgoingInvoicesTab**: `handleDownloadPdf` + `handleDownloadEInvoice` nutzen jetzt den neuen Helper (keine Blob-APIs mehr).
+- **Verifiziert** (Playwright + curl):
+  - Header-Auth → 200, Query-Param-Auth → 200, no-auth → 401, invalid token → 401
+  - Invoice-PDF `Rechnung_INV-2026-00001.pdf` 62KB heruntergeladen
+  - XRechnung-XML `XRechnung_INV-2026-00001.xml` 5KB heruntergeladen
+  - ZUGFeRD-PDF `ZUGFeRD_INV-2026-00001.pdf` 70KB heruntergeladen
+  - Lint grün (JS + Python ohne pre-existing Warnungen).
+
+## Credentials
+- Email: admin@test.de / Password: admin123
+
+## Backlog
+- **P1:** E-Rechnung (XRechnung/ZUGFeRD) Generierung fertigstellen (Button ausgeblendet, Backend teilweise vorhanden)
+- **P2:** PDF/Email-Vorschau vor Senden (Modal mit gerendertem PDF, um Layoutfehler sofort zu erkennen)
+- **P2:** Export/Import (CSV, XML, DATEV, EDIFACT)
+- **P2:** Component Library / Style Guide
+- **P3:** DB-Query-Optimierung (Pagination für Kunden-History, Credit Notes, Packing Lists)
+
+
+### Bugfix: Produkt-Templates FieldEditor Crash – COMPLETED 2026-04-24
+- Beim Editieren/Erstellen von Select- oder Multiselect-Feldern warf der Options-Editor einen `ReferenceError: calcMappingOptions is not defined`.
+- Ursache: `calcMappingOptions` wurde im Parent `ProductTemplatesPage` definiert, aber nicht als Prop an das `FieldEditor`-Subcomponent weitergereicht.
+- Fix: `calcMappingOptions` an beiden Verwendungen (Template- und Library-FieldEditor) als Prop übergeben und als Default-Parameter `{}` in der FieldEditor-Signatur hinzugefügt.
+- Datei: `/app/frontend/src/components/settings/ProductTemplatesPage.js`.
+- Testing: Screenshot-Tool verifizierte, dass der Options-Editor mit `calc-mapping`-Dropdowns fehlerfrei öffnet.
+
+
+### Bugfix: Template-Inhalte beim PO-Import in Verkaufsanfrage übernehmen – COMPLETED 2026-04-25
+- Beim Import von Bestell-Positionen in eine Verkaufsanfrage (RPT-Info-Mechanismus, `useSalesInquiries.importSelectedPoItems`) wurden zuvor `template_id`, `template_version` und `template_values` nicht mitkopiert. Bei Quell-Positionen mit Produkt-Template gingen die dynamischen Eigenschaften verloren.
+- Fix: Diese drei Felder werden jetzt zusammen mit Material/Druck/Maßen kopiert. Der Fingerprint-Check (`itemFingerprint.js:85`) berücksichtigt template_values bereits, sodass Duplikat-Erkennung sauber bleibt.
+
+### UX: Material/Druck immer aktiv & Eigenschaften-Subsection ausgeblendet – COMPLETED 2026-04-25
+- `has_material` und `has_printing` sind ab sofort global auf `True` defaultiert (Backend `Article`/`ArticleCreate`, Frontend `EMPTY_ARTICLE`).
+- Migration: alle bestehenden 5 Artikel auf `True` gesetzt (matched=5).
+- `ArticleDetailsTab.js`: Subsection "Eigenschaften" mit den Material/Druck-Checkboxen entfernt; nur "Zusätzliche Maße" bleibt sichtbar.
+
+### Major: Komplette Bereinigung Legacy-Produkteigenschaften (Option a) – COMPLETED 2026-04-25
+- **Backend:**
+  - `models/article.py`: 9 Legacy-`has_*`-Flags und 10 Variant-Felder (`die_cut_type`, `adhesive_strip_type`, `bundling_type`, `zip_closure_type`, `box_type`, `box_quantity`, `filling_type`, `roll_type`, `inlay_type`, `packaging_type`) plus `material_finish`, `print_motif`, `print_motif_custom` aus `Article` und `ArticleVariant` entfernt.
+  - `models/sales.py`: `ProcessingAlternative`/`PrintAlternative`/`PackagingAlternative` Klassen gestrichen (waren ungenutzt). `MaterialAlternative` ohne `material_finish`.
+  - `models/invoice.py`, `models/common.py`: ItemVariant + InvoiceItem ohne Legacy-Felder.
+  - `routes/settings.py`, `routes/invoices.py`, `routes/helpers.py`, `routes/warehouse.py`, `routes/sales.py`, `routes/purchase.py`: Spec-Pass-Through-Dicts und Default-Seeds bereinigt.
+  - `routes/product_templates.py`: `DEFAULT_LIBRARY_FIELDS = []` (keine vorgeschlagenen Legacy-Felder mehr).
+  - DB-Migration (`migrate_remove_legacy_product_fields.py`) idempotent ausgeführt.
+- **Frontend:**
+  - `ArticleDetailsTab.js`: Card "Produkteigenschaften" entfernt, die 8 aktiven Toggles (`has_material`, `has_printing`, `has_bottom_*`, `has_header`, `has_side_pocket`, `has_folds`, `has_flap`) als Subsections in **Grundinformationen** integriert.
+  - `useArticleDetail.js`, `ArticleVariantsTab.js`, `ArticleVariantModal.js`: Legacy-Defaults und Display-Felder entfernt.
+  - `useSalesInquiries.js`, `AddPositionModal.js`, `DecorateArticleModal.js` (×2), `OutgoingInvoicesTab.js`, `AlternativesDisplay.js`, `VariantsTable.js`, `calcUtils.js`: alle Legacy-Referenzen gestrichen, Variants-Generator auf Material × Menge reduziert (Druck/Verarbeitung/Verpackung kommen jetzt aus Templates).
+- **Testing:** 14/14 Backend-Tests grün (testing_agent_v3_fork iter118), Screenshot der Article-Detailseite bestätigt neue Struktur.
+
+### UX: Drei kleine UI-Anpassungen – COMPLETED 2026-04-25
+1. **Bestellung-Detailseite (`OrderItemCard.js`):** Gelben Lieferanten-Block innerhalb der Position entfernt (Lieferant ist rechts in `SupplierInfoCard` ausreichend dokumentiert).
+2. **Verkaufsanfrage-Form:** Staffelmengen-Block aus `PositionSpecifications` herausgezogen und in `InquiryPositionForm` direkt unter den Produkt-Template-Bereich verschoben.
+3. **Verkaufsanfrage-Form:** Label „Produkt-Template" aus `TemplateFieldsSection` entfernt; nur Template-Name + Version als dezenter Subtitle bleibt.
+
+### UX: Produkt-Templates – „Deaktivieren"-Button entfernt – COMPLETED 2026-04-25
+- Redundanter Button im Template-Editor entfernt; Deaktivierung läuft ausschließlich über den „Aktiv"-Switch (PUT `/product-templates/{id}` mit `is_active`).
+- Ungenutzte `deleteTemplate`-Funktion mitentfernt.
+
+### UX: Tooltip am Auto-Gewicht-Feld – COMPLETED 2026-04-25
+- Neuer Helper `describeWeightCalculation` in `InquiryFormHelpers.js` liefert eine mehrzeilige Beschreibung der Berechnung (Formel, Material, Dichte, Stärke, Fläche, Längen-Zuschlag, Endwert).
+- Bei fehlenden Eingaben listet der Tooltip auf, welche Werte noch fehlen (Material/Dicke/Maße/Dichte/Formel-Zuordnung).
+- Eingebunden als Info-Icon neben „Gewicht/1000 (auto)" in `PositionSpecifications.js`.
+
+### Bugfix: Gewichtsberechnung in Verkaufsanfrage – COMPLETED 2026-04-25
+- Problem: Frontend zeigte stark überhöhte Gewicht/1000-Werte (Millionen statt kg).
+- Ursache: `calculateWeight` in `InquiryFormHelpers.js` nutzte eine vereinfachte Formel `(width + side_pocket) × length × thickness × factor` ohne Materialdichte und ohne μm→mm Umrechnung. Zusätzlich hatte der Backend-Parser (`utils/weight.py`) falsche Variablen-Mappings (`fold` statt `folds`, `width_bottom` statt `bottom_width`) und kein Mapping für die Umlaut-Variante "länge".
+- Fix:
+  1. `_VAR_MAP` in `utils/weight.py` korrigiert (richtige Feldnamen + Umlaut-Variante "länge" zusätzlich zu "laenge").
+  2. `calculateWeight` in `InquiryFormHelpers.js` komplett neu geschrieben — portiert die Backend-Logik (Formel-Parser mit sicherem Recursive-Descent-Evaluator + Material-Dichte-Lookup + Length-Adjustments).
+- Verifiziert mit Sanity-Test: 200×300 mm Beutel, 80 μm PE → 8.861 kg/1000 (Backend & Frontend identisch); Edge-Cases (kein Material, unbekannte Dichte, deaktivierte Regeln) liefern `null` statt unsinniger Zahlen.
+
+
+### Feature: Bedingte Felder (Conditional Fields) in Produkt-Templates – COMPLETED 2026-02
+- **Use-Case:** Ein Feld wird nur sichtbar, wenn ein anderes Feld einen bestimmten Wert hat. Beispiel: Wählt der Nutzer in der Verkaufsanfrage „Stanzung = Luftloch", erscheinen automatisch die Felder „Stückzahl" und „Durchmesser".
+- **Backend** (`models/product_template.py` + `routes/product_templates.py` + `services/template_renderer.py`):
+  - Neues `FieldCondition`-Modell mit `field_key` + `values: List[str]`.
+  - `ProductTemplateField.condition: Optional[FieldCondition]` durch alle Schichten (Create/Update/Snapshot/Library).
+  - Validierung in `_validate_conditions`: parent muss existieren, Typ ∈ {select, multiselect, toggle}, kein self-reference, keine zirkulären Bedingungen.
+  - DELETE eines Eltern-Feldes räumt automatisch alle abhängigen `condition`-Verweise weg.
+  - Renderer-Funktion `is_field_visible(field, template_values)` blendet Felder im PDF/E-Mail aus, wenn die Bedingung nicht erfüllt ist (alternatives-aware: unwrap `{primary, alternatives}`).
+- **Frontend** (`shared/DynamicFormRenderer.js` + `settings/ProductTemplatesPage.js`):
+  - `evaluateCondition` (1:1-Spiegel des Backends) entscheidet, welche Felder gerendert werden.
+  - `useEffect`-Auto-Clear: wechselt der Eltern-Wert auf etwas anderes, wird der Wert des bedingten Feldes aus `templateValues` gelöscht (sauber für Fingerprint und PDF).
+  - Field-Editor: neuer Switch „Bedingt anzeigen" (data-testid `field-condition-toggle`), Eltern-Dropdown (`field-condition-parent-select`), Wert-Checkboxen (`field-condition-value-{slug}`). Toggle-Eltern bekommen die zwei Standardoptionen „Ja (aktiv)" / „Nein (inaktiv)".
+  - Field-Liste: amber Badge „Bedingt: {Eltern-Label} = {Werte}" (data-testid `field-condition-badge-{field_id}`).
+- **Tests:** Neuer `tests/test_conditional_fields.py` (10 pytest-Cases). Testing-Agent iter121: Backend 10/10 grün, Frontend Builder-UI E2E grün, 0 Runtime-Errors. Bestehende Regression-Tests (template_fingerprint, customer_analytics, refactoring_iter119) weiterhin alle grün.
+
+
+### Refactoring: helpers.py & customers.py Code-Quality – COMPLETED 2026-02
+- **Ziel:** Komplexe Sammelmodule entzerren ohne Verhaltensänderung.
+
+### Feature: „Weitere hinzufügen erlauben" (allow_multiple) – COMPLETED 2026-02
+- **Use-Case:** Nutzer kann pro Position mehrere unabhängige Einträge zu einem Template-Feld pflegen — z. B. mehrere Stanzungen, jede mit eigenen bedingten Sub-Feldern (Durchmesser/Stückzahl pro Instanz, gefiltert über die bestehende Conditional-Fields-Logik).
+- **Backend** (`models/product_template.py` + `routes/product_templates.py` + `services/template_renderer.py`):
+  - Neues `allow_multiple: bool` auf `ProductTemplateField` / Create / Update.
+  - Validierung: nur für Typen ∈ {select, text, number}; gegenseitig ausgeschlossen mit `allow_alternatives` (allow_alternatives gewinnt).
+  - Renderer (`build_template_specs`) erkennt Multi-Felder, sammelt deren conditional Children und rendert pro Instanz Hauptwert + sichtbare Children. Children werden NICHT zusätzlich auf Top-Level ausgegeben.
+- **Frontend** (`shared/DynamicFormRenderer.js` + `settings/ProductTemplatesPage.js`):
+  - Builder: neuer Switch „Weitere hinzufügen erlauben" (data-testid `field-allow-multiple-toggle`), nur für text/number/select sichtbar, mit gegenseitigem Ausschluss zur Alternativen-Switch.
+  - Renderer: Multi-Block mit Instanzliste, Löschen-Button pro Zeile, „+ Weitere hinzufügen"-Button. Pro Instanz werden bedingte Sub-Felder eingerückt darunter angezeigt; jede Instanz wertet ihre Bedingungen unabhängig aus.
+- **Storage-Contract:** `template_values[field_key] = [{ [field_key]: <main>, children: { [childKey]: <val>, ... } }, ...]`
+- **Tests:** Neuer `tests/test_allow_multiple_renderer.py` (5 unit), neuer `tests/test_allow_multiple_api.py` (6 API tests inkl. voller Sales-Inquiry-Roundtrip durch MongoDB). 66 passed, 0 Issues. Bestehende Regression-Tests (Fingerprint, Customer-Analytics, Conditional-Fields, Refactoring iter119) weiterhin grün.
+
+- **`routes/helpers.py` (856 Zeilen)** → `routes/helpers/` Paket:
+  - `_state.py` (db / set_database / get_db Accessor)
+  - `auth.py` (JWT, Password, get_current_user)
+  - `business.py` (calculate_due_date, get_skonto_config, calculate_commission)
+  - `numbering.py` (alle generate_*_number; gemeinsame `_next_count_by_regex`/`_next_count_max_by_regex`)
+  - `entities.py` (prepare/parse customer/supplier)
+  - `variants.py` (normalize_*, generate_variant_property_hash, find_duplicate_variant)
+  - `logistics.py` (calculate_transport_cost, distance, volume)
+  - `inquiries.py` (deduplicate_inquiry_items, prepare_inquiry_for_mongo) — Docstring-Klarstellung: quantity wird NICHT summiert.
+  - `templates.py` (load_templates_for_items)
+  - `audit.py` (build_item_audit_entries, AUDIT_CORE_FIELDS) – große Funktion in `_diff_core_fields` + `_diff_template_values` zerlegt.
+  - `__init__.py` re-exportiert alle public Namen → keine Callsite-Änderungen nötig.
+- **`routes/customers.py` (433 Zeilen)** entrümpelt:
+  - Doppelte `prepare_customer_for_mongo` / `parse_customer_from_mongo` entfernt – nutzt jetzt die Versionen aus `helpers.entities`.
+  - Customer-Analytics (sales/products/documents) in `services/customer_analytics.py` ausgelagert (`compute_sales_stats`, `aggregate_products_from_invoices`, `build_documents_timeline`).
+- **Bugfix nebenher:** `/api/customers/{id}/sales` und `/documents` lieferten zuvor 500, weil `Invoice(**invoice).gross_total` auf projection-getrimmten Docs aufgerufen wurde. Jetzt Direktzugriff `invoice.get('gross_total')`.
+- **Tests:** Neuer `tests/test_customer_analytics.py` (5 Unit-Tests) + bestehender `test_template_fingerprint.py` (10 Tests) → 15/15 grün. Testing-Agent: 40/40 Backend-Regression-Tests grün, 0 kritische Issues.
+
+
+
+### Feature: Conversion-Mapping für `material_look` & `print_motif` – COMPLETED 2026-02
+- **Use-Case:** Die in den Anfragen erfassten Eigenschaften „Material-Optik" (`material_look`) und „Druckmotiv" (`print_motif`) blieben in den Folgebelegen leer und mussten manuell nachgepflegt werden.
+- **Backend Models** (`models/sales.py`, `models/invoice.py`):
+  - `QuoteItem`: `material_look`, `print_motif` (Hauptauswahl) + `print_alternatives`, `selected_print_alt`, `selected_material_look*`, `selected_print_motif*` ergänzt.
+  - `InvoiceItem` + `InvoiceItemCreate`: `material_look`, `print_motif` ergänzt.
+- **Conversion-Routinen:**
+  - `routes/sales.py` Sales-Inquiry → Sales-Quote: Felder + `print_alternatives` mappen.
+  - `routes/sales.py` Sales-Inquiry → Purchase-Inquiry: Felder + `print_alternatives` mappen.
+  - `routes/sales.py` Sales-Quote → Purchase-Order: `individual_properties` um `material_look` & `print_motif` erweitert; Print-Alternative-Fallback (`selected_print_alt`) implementiert; Material-Alt zieht `material_look` mit.
+  - `routes/purchase.py` Purchase-Inquiry → Sales-Quote: Felder + Druck-Alternativen mappen.
+  - `routes/invoices.py` `prefill_invoice_from_order_confirmation` und `prefill_invoice_from_delivery_note` (beide Quellen): Felder ins Invoice-Item übernehmen.
+  - `routes/warehouse.py` `_auto_create_outgoing_invoice` SPEC_FIELDS um neue Felder erweitert.
+- **PDF / Beschreibung** (`services/pdf_service.py`, `routes/invoices.py`):
+  - `TRANSLATION_PROP_KEYS` um `material_look_options` & `print_motif_options` ergänzt.
+  - `_build_specs`: hängt Material-Optik an Material-Zeile an (`LDPE 50 µ, glossy`); Druckmotiv erscheint im Druck-Block (`2-seitig / 4 Farben / Motiv: abstract`).
+  - `build_article_description` (Rechnung): identisches Verhalten für Rechnungs-Beschreibung.
+- **Tests:** Neuer `tests/test_conversion_material_look_print_motif.py` (e2e: SI → Quote → Purchase-Inquiry → PO → AB → Invoice prefill). Beschreibung enthält `LDPE 50.0 µ, glossy` und `Motiv: abstract`. Alle Pfade ✓.
+
+
+### Feature: Approval-Modal mit Material- & Druck-Alternativen-Auswahl – COMPLETED 2026-02
+- **Use-Case:** Beim Freigeben eines Angebots konnte der Anwender bisher nur Staffelmenge und Template-Alternativen wählen. Material- und Druck-Alternativen (mit den neuen Feldern `material_look` / `print_motif`) waren NICHT auswählbar.
+- **Frontend** (`components/sales/quote/ApprovalModal.js`):
+  - Neuer State `resolvedFixedAlts: { [idx]: { material: -1|0|1.., print: -1|0|1.. } }` (-1 = Original/primary).
+  - Neue Render-Funktion `renderFixedAlternatives` zeigt zwei Dropdowns ("Material-Auswahl", "Druck-Auswahl") mit formatiertem Original + Alternativen-Optionen (`Optik:`, `Verbund:`, `Motiv:`).
+  - data-testids `approval-material-alt-{idx}` und `approval-print-alt-{idx}`.
+  - `saveApproval` schreibt die Werte der gewählten Alternative direkt in die Item-Felder (`material`, `material_thickness`, `material_look`, `compound_materials`, `print_sides`, `color_count`, `print_motif`) und speichert zusätzlich den Index (`selected_material_alt`, `selected_print_alt`) als Audit-Spur.
+  - Re-Open eines bereits freigegebenen Angebots: Dropdown wird mit dem gespeicherten Alt-Index initialisiert.
+- **Folgebelege:** Da das Item nach Freigabe bereits die effektiven Werte trägt, übernehmen Sales Quote → Purchase Order → Auftragsbestätigung → Rechnung automatisch die freigegebene Variante (greift in die in 2026-02 fertiggestellte Conversion-Pipeline).
+- **Tests:** Neuer `tests/test_approval_alternatives_flow.py` (e2e: erstellt Inquiry mit Material-Alt + Print-Alt → konvertiert zu Quote → simuliert Approval-Modal-Speichern mit Alt-Index 0 → konvertiert zu Purchase-Order → verifiziert, dass die Alt-Werte (`hdpe`, `matte`, `one_sided`, `2`, `logo`) im PO-Item landen, nicht das Original). Lint sauber.
+
+
+
+### Feature: Packliste – Klick-Sortierung & "Geplant senden" – COMPLETED 2026-02
+- **Use-Case:** Lager- & Logistik-Team will Packlisten-Positionen frei nach beliebigen Spalten sortieren und Sendungen an die Verpackung in die Zukunft planen können (z. B. Freitagabend für Montagmorgen).
+- **Backend** (bereits in vorhergehender Session vorbereitet, jetzt verifiziert):
+  - `POST /api/packing-items/schedule-send` (Body: `packing_item_ids[]`, `scheduled_at` ISO) – Validierung: in der Zukunft; bezieht Frachtgruppen-Geschwister automatisch ein; setzt `scheduled_send_at`.
+  - `POST /api/packing-items/cancel-schedule` (Body: `packing_item_ids[]`) – entfernt das Feld.
+  - `POST /api/packing-items/run-scheduled` – manueller Trigger; Background-Worker `process_scheduled_packing_items` in `server.py` läuft minütlich.
+- **Frontend** (`components/logistics/PacklistTab.js`, neu: `ScheduledSendModal.js`):
+  - Neue `SortHeader`-Komponente macht alle 7 Tabellenspalten klickbar (Kd-Nr., Kunde, Artikel, Bestellung, Liefer-KW, Verpackt/Prod., Status). Default `delivery_week` asc.
+  - Sort-Indikator (`ChevronUp/Down/ChevronsUpDown`) hervorgehoben in Marken-Lila.
+  - Neuer Button "Geplant senden..." je Item, je Frachtgruppe und in der Bulk-Toolbar; öffnet `ScheduledSendModal` mit `datetime-local` (Default morgen 08:00 Uhr lokal).
+  - Sandbox-sicher: keine `window.confirm`, kein nativer Dialog.
+  - Geplante Items: amber Background, Badge "GEPLANT: DD.MM.YYYY HH:MM" inline + in Expansion; "An Verpackung senden" wird durch "Planung aufheben" ersetzt.
+  - Frachtgruppen mit `scheduled_send_at` blockieren ebenfalls Sofort-Versand und bekommen amber Rahmen + Group-Badge.
+- **Tests:** Neuer `tests/test_scheduled_send.py` (4 Tests: Roundtrip, Vergangenheits-Reject, Validierung leere IDs/fehlendes Datum, manueller `run-scheduled`-Trigger flippt fällige Items → `in_verpackung`). 4/4 grün. E2E-Smoke via Playwright (Login → Item anlegen → Sortieren → Schedule-Modal → Planen → Badge & Toast verifiziert).
+
+
+### Refactoring: Logistics Routes → Service Layer – COMPLETED 2026-02
+- **Motivation:** `routes/logistics.py` war auf 1607 Zeilen angewachsen — Business-Logik und HTTP-Handling waren stark vermischt. Skalierbarkeit / Testbarkeit litten.
+- **Was extrahiert wurde** in `backend/services/logistics_service.py` (neu, 617 Zeilen):
+  - `enrich_packing_items_with_shipping_info(items, db)` – Enrichment (shipping_info, weight_kg)
+  - `apply_partial_split(...)` + Konstanten `INHERIT_FIELD_GROUPS`, `ALWAYS_INHERITED`
+  - `process_scheduled_sends(db)` – Batch-Verarbeitung fälliger Sendungen
+  - `generate_delivery_note_number(db)` – Lieferschein-Nummernkreis
+  - `auto_create_delivery_note(...)` – Auto-Delivery-Note bei Fracht-Anmeldung
+  - `perform_lager_pick(...)` – FIFO Lager-Auslagerung
+  - `get_internal_warehouse_stock(db)` – aggregierte Lagerbestands-Ansicht
+- **Routes bleiben** als dünne HTTP-Wrapper (1607 → 1095 Zeilen, ~32 % kleiner).
+- **Backwards-Compat:** Aliase (`_enrich_packing_items_with_shipping_info`, `_apply_partial_split`, `_auto_create_delivery_note`, `_process_scheduled_sends_internal`) bleiben in `routes/logistics.py` erhalten, damit `server.py`-Worker und externe Test-Imports weiter funktionieren.
+- **Verifiziert:** Backend startet clean; drei repräsentative API-Aufrufe (`GET /api/packing-items?status=offen`, `GET /api/internal-warehouse-stock`, `POST /api/packing-items/run-scheduled`) liefern korrekte 200-Responses. Pytest-Suite (7 relevante Logistik-Test-Dateien mit 51 Tests) → alle Refactoring-relevanten Tests grün (2 Ausfälle nur wegen DB-State-Reihenfolge / pre-existing).
+
+
+### Bugfix: Preiskategorie-Auswahl bei Angeboten ohne Varianten – COMPLETED 2026-02
+- **Symptom:** Bei Angeboten ohne Staffelmengen (z. B. ANG-2026-00004) erschien nach Klick auf eine Preiskategorie der Fehler-Toast „Preis konnte nicht gespeichert werden". Angebote mit Staffelmengen (z. B. ANG-2026-00002) funktionierten weiterhin.
+- **Root Cause:** `recalcTotals` und `calcItemTotalFromVariants` waren `const`-Arrow-Funktionen ausschließlich in der inneren Komponente `QuoteVariantsSection`. `QuoteItemCard.selectPrice` griff via Closure auf `recalcTotals` zu – existierte in dem Scope aber nicht → `ReferenceError` → wurde vom leeren `catch{}` verschluckt und der destructive Toast wurde gefeuert. Der PUT-Request wurde nie gesendet.
+- **Fix** (`components/sales/quote/QuoteItemCard.js`):
+  - `calcItemTotalFromVariants(item, quoteStatus)` und `recalcTotals(items, quoteStatus)` als Modul-Helper VOR beide Komponenten gehoben. Beide akzeptieren `quoteStatus` als Parameter statt aus Closure zu ziehen.
+  - `QuoteItemCard.selectPrice`: `recalcTotals(items, quote?.status)`.
+  - `QuoteVariantsSection`: bindet die Helper lokal (`calcItemTotal` / `recalc`) an `quote?.status`.
+  - `catch {}` in `selectPrice` bekam einen `console.error`-Log für zukünftige Debug-Sichtbarkeit.
+- **Verifiziert** von testing_agent (100 % Erfolg, 3 Flows): (a) ANG-2026-00004 alle 3 Preiskategorien geklickt → PUT 200 + Erfolgs-Toast + Gesamtbetrag aktualisiert. (b) ANG-2026-00002 mit Varianten → keine Regression. (c) Edit-Modus → editForm-Update ohne Fehler.
+
+### Feature: Ordner für Auftragsbestätigungen + user-private Ordner-Sichtbarkeit – COMPLETED 2026-02
+- **Motivation:** User wollte in Auftragsbestätigungen dieselbe Ordner-Struktur wie in Angeboten und Ordner sollen pro User privat sein (Wahl a3 + b1 + Checkbox „öffentlich").
+- **Backend:**
+  - Neue Sammlung `confirmation_folders` + Modelle `ConfirmationFolder` / `ConfirmationFolderCreate` / `ConfirmationFolderUpdate`.
+  - Alle 5 Folder-Modelle (SalesFolder, QuoteFolder, ConfirmationFolder, PurchaseFolder, OrderFolder) haben neu `is_public: bool = False`.
+  - Filter-Helper `_visible_folder_query(user)` = `{$or:[{is_public:true},{created_by:user.id}]}` in `sales.py` und `purchase.py`.
+  - Neue PUT-Endpoints für alle 5 Folder-Typen: nur der Ersteller darf umbenennen/Farbe/öffentlich umschalten (403 sonst).
+  - DELETE-Endpoints prüfen jetzt zusätzlich Ownership (403 wenn nicht Ersteller).
+  - `OrderConfirmation` bekam `folder_id` + `folder_name`; PUT `/api/order-confirmations/{id}` füllt `folder_name` beim Setzen von `folder_id` automatisch aus der `confirmation_folders`-Collection.
+  - Migration-Script `scripts/migrate_reset_folders.py` einmalig ausgeführt (Wahl a3): alle bestehenden Ordner in den 5 Collections gelöscht, `folder_id`/`folder_name` auf allen Items geleert.
+- **Frontend:**
+  - `OrderConfirmationsPage.js` komplett überarbeitet: Filter-Chips (Alle/Ohne/{Ordner}), Ordner-Spalte in der Tabelle mit Zuweisungs-Dropdown, „Neuer Ordner"-Button, Modal mit Checkbox „Ordner öffentlich (für alle User sichtbar)", „öffentlich"-Label an öffentlichen Chips.
+  - Bestehende Ordner-Modals in Sales-/Purchase-Inquiries (`InquiryFolderModal.js`, `FolderModal.js`) sowie inline in `SalesQuotesPage.js` und `PurchaseOrdersPage.js` bekamen dieselbe Checkbox.
+  - Hooks `useSalesInquiries.js` + `usePurchaseInquiries.js` senden `is_public` im POST-Body und resetten den Wert nach Erstellung.
+- **Verifiziert** von testing_agent (100 %, iteration_124.json): 12/12 Backend-Pytests grün (privater Ordner unsichtbar für zweiten User → nach `is_public=true` sichtbar; non-owner PUT/DELETE → 403 auch bei öffentlichen Ordnern; Zuweisung AB→Ordner setzt `folder_name` automatisch; DELETE räumt `folder_id`/`folder_name` auf). Frontend-Flow: Ordner anlegen + zuweisen + filtern + löschen komplett funktional.
+- **Code-Review-Notes:** `_visible_folder_query` und Folder-CRUD sind in `sales.py` / `purchase.py` sehr ähnlich – für spätere Konsolidierung als Factory-Helper markiert (nicht blocking).
+
+
+### Bugfix: DynamicFormRenderer Select-Clear Button – COMPLETED 2026-02
+- **Symptom:** Ausgewählte Dropdown-Werte in Verkaufsanfragen ließen sich nicht mehr abwählen.
+- **Fix:** In `components/shared/DynamicFormRenderer.js` einen Clear-Button ("X" Icon) neben den `<Select>`-Feldern hinzugefügt, der `setValue(f.key, null, f)` aufruft. Gilt sowohl für Primary- als auch Alternative-Selects.
+- **Verifiziert** von testing_agent (iteration_125.json, 100 % Erfolg).
+
+### Bugfix: React Rules of Hooks in DynamicFormRenderer – COMPLETED 2026-02
+- **Symptom:** Linter-Warnung "React Hook 'useMemo' is called conditionally". `useMemo` (Zeile 117) und `useEffect` (Zeile 133) standen nach einem early return.
+- **Fix:** Alle Hook-Aufrufe (`sortedFields`-useMemo, `multiParentKeys`-useMemo, `visibleFields`-useMemo, Auto-clear-useEffect) vor den early return `if (!template || !template.fields || template.fields.length === 0) return ...` verschoben. `sortedFields` gebt jetzt sicher gegen fehlendes `template` ab (`(template && template.fields) ? template.fields : []`). Zwei ungenutzte `eslint-disable-next-line` Kommentare entfernt.
+- **Verifiziert:** Lint clean ("No issues found"), Frontend-Smoke-Test lädt korrekt.
+
+
+
+### Bugfix: Wareneingang Soll-Menge = Produktionsplan-Geliefert – COMPLETED 2026-02
+- **Symptom:** Im Wareneingang wurde als "Soll-Menge" die ursprüngliche Bestellmenge angezeigt statt der im Produktionsplan eingetragenen `delivered_quantity`.
+- **Root Cause:** `GET /api/warehouse/incoming/items` (routes/warehouse.py Zeile 209) verwendete `item.get("quantity", 0)` (Bestellmenge) als `expected_quantity`, obwohl der Docstring bereits „The Soll-Menge is the delivered_quantity from Produktionsplan" versprach. Die Toleranz-Prüfung beim Speichern (Zeile 322) verwendete dagegen bereits korrekt `delivered_quantity` → Anzeige und Berechnung waren inkonsistent.
+- **Fix:** `expected_qty = item.get("delivered_quantity") or item.get("quantity", 0) or 0`. Damit wird die im Produktionsplan gespeicherte Geliefert-Menge zur Soll-Menge im Lager; nur wenn im Produktionsplan noch nichts eingetragen ist, fällt sie auf die ursprüngliche Bestellmenge zurück.
+- **Verifiziert:** curl `/api/warehouse/incoming/items` → BEST-2026-00004 zeigt Soll=19.500 (delivered_quantity aus Produktionsplan) statt vorher 20.000 (original_order_quantity bleibt separat verfügbar).
+
+### Feature: Lieferantenwechsel bei Einkaufsbestellungen – COMPLETED 2026-02
+- **Motivation:** User wollte bei Bestellungen den Lieferanten sowohl auf Bestell-Ebene als auch pro Position ändern können.
+- **User-Choices:** Status-Begrenzung: pending/confirmed | Bestell-Ebenen-Wechsel überschreibt alle Positionen | Preise & Lieferzeiten bleiben unverändert.
+- **Backend (`models/purchase.py`, `routes/purchase.py`):**
+  - `PurchaseOrderUpdate` DTO um `supplier_id` + `supplier_name` erweitert.
+  - `PUT /api/purchase-orders/{order_id}`: Erkennt Lieferantenwechsel (Bestell- oder Positionsebene). Wenn Status ∉ {pending, confirmed} → HTTP 400 mit deutscher Meldung. Bei Bestell-Ebene: Header wird gesetzt UND alle Positionen bekommen automatisch supplier_id/supplier_name des neuen Lieferanten. Ein Audit-Log-Eintrag `supplier_change_order` mit alten + neuen Werten, Timestamp und User-E-Mail wird geschrieben.
+- **Frontend:**
+  - `purchase-order-detail/SupplierInfoCard.js`: "Ändern"-Button (nur sichtbar bei Status pending/confirmed) öffnet Select-Dropdown mit allen Lieferanten. Warnhinweis „Der neue Lieferant wird auch auf allen Positionen gesetzt". Übernehmen/Abbrechen-Buttons.
+  - `PurchaseOrderDetailPage.js`: `changeOrderSupplier`-Handler mit Toast-Feedback + Backend-Fehlerdetails.
+  - `purchase-order-detail/OrderItemCard.js`: Im Edit-Modus zeigt jede Position ein Lieferant-Dropdown neben Klischeekosten. Im Read-Only-Modus wird der Lieferant zusätzlich in der blauen „Einkaufsinformationen"-Box angezeigt.
+- **Verifiziert per curl:** (a) DELIVERED-Order-Wechsel → 400 mit korrekter Meldung; (b) auf `pending` gesetzt → Wechsel erfolgt, Header + Item bekommen neuen supplier_id/name, audit_log wächst um 1 Eintrag mit Action `supplier_change_order`; (c) Reset auf Original-Status erfolgreich. Frontend-Screenshot bestätigt: Card+Blaubox rendern korrekt, Ändern-Button bei DELIVERED verborgen.
+
+
+
+### Bugfix + Ausbau: Lieferantenwechsel bei draft-Bestellungen & Mixed-Supplier UX – COMPLETED 2026-02
+- **Symptom (Bug):** User meldet, Lieferantenwechsel bei BEST-2026-00007 schlägt fehl. Ursache: Bestellung hatte Status `draft`, mein Guard erlaubte nur `pending`/`confirmed`.
+- **Zusätzliche Anforderungen (User-Choices 1a/2a/3a/4b):**
+  - 1a: `draft`, `pending`, `confirmed` erlaubt.
+  - 2a: Bei gemischten Lieferanten „⚠ Mehrere Lieferanten" mit Positions-Verteilung. Ändern-Button überschreibt weiterhin alle.
+  - 3a: Bestell-Ebenen-Wechsel überschreibt weiterhin alle Positionen automatisch.
+  - 4b: Produktionsplan splittet Bestellungen mit unterschiedlichen Positions-Lieferanten in separate Zeilen pro Lieferant.
+- **Backend (`routes/purchase.py`):**
+  - `ALLOWED_SUPPLIER_CHANGE_STATUS = ("draft", "pending", "confirmed")` + Fehler-Message aktualisiert.
+  - Neuer Helper `_split_entry_id(entry_id)` parst `{po_id}::{supplier_id}` bzw. reine PO-ID.
+  - `GET /production-plan`: Splittet PO in mehrere `ProductionPlanEntry` pro unique Positions-`supplier_id` (Fallback auf Header). Mengen (`quantity`, `total_delivered`) werden pro Lieferant aggregiert. Entry-ID: `{po_id}::{supplier_id}`. Filter `supplier_id` matcht Header ODER `items.supplier_id`.
+  - `GET /production-plan/{po_id}/items`, `GET /production-plan/{po_id}/order-items`: Filtern Items bei composite ID auf den jeweiligen Lieferanten.
+  - `PUT /production-plan/{entry_id}`: Composite ID wird auf reine PO-ID gemappt (Metadaten wie Notizen/KW gelten für die ganze Bestellung).
+  - `PUT /production-plan/{entry_id}/items/{item_index}/delivered-quantity`: `item_index` bei composite ID wird als Index in der GEFILTERTEN Lieferanten-Liste interpretiert und intern auf den realen Index gemappt. Bugfix nebenbei: `ready_for_incoming` wurde vorher fälschlich auf `items[item_index]` statt `items[real_index]` gesetzt.
+- **Frontend (`purchase-order-detail/SupplierInfoCard.js`):**
+  - `ALLOWED_STATUSES = ['draft', 'pending', 'confirmed']`.
+  - Neuer `useMemo` erkennt Mixed-Supplier-Situation über `order.items`.
+  - Mixed-Zustand: Amber-Banner „Mehrere Lieferanten" + Liste `{Name — X Position(en)}` pro Lieferant. Ändern-Button bleibt sichtbar (Status vorausgesetzt) und macht die Positionen einheitlich.
+- **Verifiziert per curl:** (a) Draft-Order (BEST-2026-00007) akzeptiert Lieferantenwechsel jetzt → 200 + Header + beide Positionen propagiert + audit_log-Eintrag. (b) Mit 2 unterschiedlichen Positions-Lieferanten: `GET /production-plan` liefert 2 Entries mit composite IDs, aggregierten Mengen. (c) Filter `?supplier_id=X` liefert nur passende Split-Zeile. (d) `PUT delivered-quantity` mit composite ID mappt korrekt auf realen Item-Index (nur item[1] `ready_for_incoming=True`, item[0] unberührt). Frontend-Screenshot zeigt Mixed-Banner + Positionsverteilung wie designed.
+
+### Feature: Produktionsplan als Top-Level-Reiter + Teillieferungen – COMPLETED 2026-02
+
+#### Etappe 1 – Sidebar-Reiter
+- **Sidebar (`components/Sidebar.js`):** Produktionsplan aus Einkauf-Untermenü entfernt, als eigener Top-Level-Reiter mit Fabrik-Icon (Lucide `Factory`) unter Einkauf platziert.
+- **Routing (`App.js`):** `ProtectedRoute`-Wrapper für `/purchase/production-plan` entfernt → jeder eingeloggte User hat vollen Zugriff (auch bearbeiten), unabhängig von `purchase`-Recht.
+
+#### Etappe 2 – Teillieferungen
+- **Datenmodell (`models/sales.py`):** `QuoteItem.deliveries: Optional[List[Dict]]` neu. Jede Teillieferung enthält `{id, quantity, delivered_date, notes, created_at, created_by}`. `delivered_quantity` bleibt als Summe erhalten und wird beim Persistieren automatisch neu berechnet.
+- **Migration (`scripts/migrate_deliveries.py`):** Konvertiert bestehende `delivered_quantity`-Werte in eine einzelne Teillieferung mit Datum `updated_at` und Notiz „Migriert aus Legacy-delivered_quantity". Idempotent. Ausgeführt: 6 Items migriert.
+- **Backend (`routes/purchase.py`):**
+  - Helper `_resolve_item_index()` (composite-Entry-ID mapping) und `_sync_item_delivered()` (Auto-Sync `delivered_quantity` + `ready_for_incoming` aus deliveries) neu.
+  - Legacy `PUT /production-plan/{entry_id}/items/{item_index}/delivered-quantity` intern auf `deliveries: [{...}]` umgestellt (Backward-Compat für alten Frontend-Code).
+  - Neue Endpoints:
+    - `GET /production-plan/{entry_id}/items/{item_index}/deliveries` – Liste
+    - `POST /.../deliveries` – Hinzufügen (Body: `quantity`, `delivered_date`, `notes?`)
+    - `PUT /.../deliveries/{delivery_id}` – Ändern
+    - `DELETE /.../deliveries/{delivery_id}` – Löschen
+  - Alle Endpoints unterstützen composite entry_id (`{po_id}::{supplier_id}`) und mappen `item_index` korrekt auf die reale Positions-Nummer.
+- **Frontend:**
+  - Neue Komponente `production/DeliveriesSection.js`: Liste mit Menge + Datum + KW + Notiz, +Button zum Hinzufügen, Pencil/Trash pro Zeile, Inline-Bearbeiten. Zeigt Summe/Rest/Prozent. Nutzt `useConfirm` (Emergent-Sandbox-safe) statt `window.confirm`.
+  - `ProductionPlanItemDetails.js`: einzelnes „Geliefert"-Input entfernt und durch `<DeliveriesSection>` ersetzt. `saveDeliveredQuantity`-Prop entfernt.
+- **Verifiziert per curl + Screenshot:** POST+PUT+DELETE arbeiten, Auto-Sync stimmt (20.500 → 20.000 nach Delete). Frontend zeigt Teillieferungen 1+2 mit Menge, Datum, KW, Notiz, Summe „8.000/10.000", Rest „2.000 Stk offen · 80% erreicht" und Toast-Feedback.
+
+
+### Feature: Toleranz-Aktionen in Produktionsplan verschieben (Etappe 3) – COMPLETED 2026-02
+- **User-Choices:** F3.1 = Mail an Kunde + Nachproduktion + KW verschieben. F3.2 b = nur die bestehende Kunden-Mail. F3.3 c = Wareneingang zeigt nur Anzeige/Status, Aktionen ausschließlich in Produktionsplan. F3.4 c = "KW verschieben" und "An Logistik senden" bleiben in beiden.
+- **Neue Komponenten (`frontend/src/components/warehouse/deviation/`):**
+  - `DeviationEmailModal.js`: standalone Editor mit Bearbeiten/Vorschau-Tabs, DE/EN/TR-Sprachumschalter, ruft `/warehouse/incoming/deviation-email-preview` und `/send-deviation-email` auf. Nutzt `dompurify` für sichere HTML-Vorschau.
+  - `ReorderAndShiftModals.js`: `ReorderModal` (mit vorbefüllter Fehlmenge und Ziel-KW = aktuelle KW + 2) und `ShiftWeekModal` (Ziel-KW/Jahr + optionaler Grund).
+  - `DeviationActionsBar.js`: Wrapper-Leiste, zeigt Ist-Menge + Toleranz-Badge + 3 Buttons. Client-seitiges `computeTolerance()` mit ±5% Threshold. Buttons erscheinen nur bei tatsächlicher Abweichung (Mail/Nachproduktion); KW-Shift immer sichtbar (F3.4 c).
+- **Backend (`routes/purchase.py`):**
+  - `GET /production-plan/{entry_id}/order-items` liefert jetzt Wrapper `{items:[…], customer:{id,name,email}}` – Customer-E-Mail wird für die Downstream-Deviation-Mail aufgelöst (bevorzugt `type=order_confirmation`, Fallback `invoice`, dann Legacy-Felder).
+  - `GET /production-plan/{entry_id}/items` und `/order-items` markieren jede Position mit `_real_index` = echter Index in der raw PO items[]-Liste. Damit können Deviation-Endpoints (Reorder, Deviation-Mail) den korrekten Positions-Index adressieren, auch bei composite entry_ids (`{poId}::{supplierId}`).
+- **Frontend (`ProductionPlanItemDetails.js`):**
+  - Neue Prop-Weitergabe von `customer` an `ItemCard`. `orderId` aus `entryId.split('::')[0]`, `realIndex` aus `item._real_index`.
+  - `<DeviationActionsBar>` wird nach `<DeliveriesSection>` gerendert und mit normalisiertem Item versorgt (`expected_quantity` = `delivered_quantity`, `delivered_quantity` = `received_quantity` aus Wareneingang).
+- **Frontend (`WarenEingangTab.js`):**
+  - „E-Mail an Kunde" und „Nachproduktion" Buttons entfernt (nur „KW verschieben" bleibt in der Aktionen-Spalte).
+  - Kompletter Email-Modal-Block (≈ 110 Zeilen) und Reorder-Modal-Block (≈ 30 Zeilen) entfernt.
+  - Toleranz-Badge und Ist-Menge-Input bleiben als Statusanzeige gem. F3.3 c. „An Logistik senden" (F3.4 c) bleibt unverändert.
+- **Verifiziert per curl + Screenshot:**
+  - Vor received_quantity: nur „KW verschieben"-Button sichtbar in Produktionsplan.
+  - Nach POST `/warehouse/incoming/receive` mit 22.000 (Soll 25.000, –12%): Toleranz-Badge „–12%", alle 3 Buttons sichtbar. Alle 3 Modals öffnen korrekt mit vorbefüllten Feldern.
+  - Im Wareneingang keine Email/Nachprod-Buttons mehr (Zähler: 0/0), „KW verschieben" (2) und „An Logistik" (1) bleiben. Toleranz-Badge „–12%" wird weiterhin als Status angezeigt.
+
+
+### Feature: Produktionsplan-Refactor (KW-Split + Wording + Rest-Modal) – COMPLETED 2026-02
+- **User-Choices:** Wording „Teillieferung → Lieferung"; Datum → KW/Jahr; Ist-Menge raus (Toleranz nur noch auf Bestellmenge vs. Summe der Lieferungen); F1c+d = Menge „5.000 / 10.000", Geliefert = Lieferungs-Menge dieser KW; F2a = Rest-Zeile in delivery_week; F3a = Bestellung ohne Lieferung wird als „Offen 10.000" gezeigt; F4a = ausklappen zeigt alle Lieferungen; F5a = Mini-Modal an Rest-Zeile; F6a = KW+Jahr-Zahleneingaben.
+- **Backend (`routes/purchase.py`, `models/purchase.py`):**
+  - `ProductionPlanEntry` um `quantity_in_kw: int` und `is_remainder: bool` erweitert.
+  - `GET /production-plan` komplett neu: Buckets pro (KW, Jahr) aus den `delivered_date`-Werten aller Lieferungen der Positions-Gruppe. Rest-Zeile automatisch in der PO `delivery_week`, wenn Summe Lieferungen < Bestellmenge oder noch keine Lieferung vorhanden. Composite-Entry-ID um KW-Suffix erweitert: `{poId}::{supplierId}::{kw}-{year}` bzw. `::rest`. Post-Filter auf `week`/`year` (DB-Level-Filter entfernt, damit Lieferungen in beliebige KWs verschoben werden können, unabhängig vom PO-`delivery_week`).
+  - `_split_entry_id` toleriert jetzt 3-Segment-IDs (KW-Suffix wird für CRUD-Endpoints ignoriert).
+- **Frontend:**
+  - `DeliveriesSection.js`: „Teillieferung" → „Lieferung" überall. Datum-Picker durch KW+Jahr-Zahleneingaben ersetzt (Frontend rechnet auf Montag der KW um). Neuer „Rest in KW eintragen (X)"-Button + Mini-Modal, das eine Lieferung mit der Restmenge in gewählter KW anlegt.
+  - `DeviationActionsBar.js`: Ist-Menge-Zeile entfernt. Toleranz-Berechnung nun `Bestellmenge (expected_quantity) vs. Summe der Lieferungen (delivered_quantity)`. `ProductionPlanItemDetails.js` mappt `expected = item.quantity`, `delivered = Σ item.deliveries.quantity`.
+  - `ProductionPlanRow.js`: Menge-Spalte zeigt „X von Y" (KW-Menge / Bestellmenge); Geliefert-Spalte zeigt die KW-Menge oder „⏳ Offener Rest" Badge für Rest-Zeilen.
+- **Verifiziert per curl + Screenshot:**
+  - BEST-2026-00007 erzeugt mehrere Einträge: KW 32 (17.000), KW 35 (8.000), Rest-Zeile in KW 34 (10.000).
+  - Frontend zeigt „Lieferung 1..N" mit „KW 32/2026" statt Datum; Rest-Modal öffnet mit vorbelegter Rest-Menge und KW/Jahr-Feldern; DeviationActionsBar zeigt „+150%" / „−50%" basierend auf Bestellmenge vs. Summe Lieferungen, ohne Ist-Menge.
+
+### Feature: Mehrfachauswahl im Ersteller-Filter (5 Listen) – COMPLETED 2026-08-06
+- **Problem:** Der Ersteller-Filter war ein Single-Select-Dropdown („Alle" oder genau ein Benutzer). Gewünscht: mehrere Ersteller gleichzeitig auswählbar.
+- **Neue gemeinsame Komponente `frontend/src/components/shared/CreatorFilter.js`:**
+  - `CreatorFilter` – shadcn `DropdownMenu` mit `DropdownMenuCheckboxItem`; `onSelect={(e) => e.preventDefault()}` hält das Menü beim Anklicken offen (Mehrfachauswahl ohne Neuöffnen).
+  - `getDefaultCreatorFilters()` – liest `localStorage.user.id` und liefert `[id]`, damit jede Liste weiterhin mit „nur ich" startet.
+  - `matchesCreatorFilter(creatorFilters, createdBy)` – leeres Array = alle anzeigen.
+  - `getUserLabel(user)` – einheitliche Beschriftung (Vor-/Nachname, sonst E-Mail).
+- **Eingebunden in 5 Listen** (jeweils mit eigener `data-testid`):
+  - Verkauf/Anfragen `inquiry-creator-filter` (`salesinquiry/InquiryListView.js`, `useSalesInquiries.js`, `SalesInquiriesPage.js`)
+  - Verkauf/Angebote `quote-creator-filter` (`SalesQuotesPage.js`)
+  - Verkauf/Auftragsbestätigungen `confirmation-creator-filter` (`OrderConfirmationsPage.js`)
+  - Einkauf/Anfragen `purchase-inquiry-creator-filter` (`purchase-inquiries/InquiryFilterBar.js`, `usePurchaseInquiries.js`, `PurchaseInquiriesPage.js`)
+  - Einkauf/Bestellungen `purchase-order-creator-filter` (`PurchaseOrdersPage.js`)
+- **Zusätzlicher Fund + Fix:** `routes/warehouse.py:709` schrieb `created_by: current_user.email` statt `current_user.id`, wodurch dort erzeugte Bestellungen im Ersteller-Filter nie matchten. Korrigiert; idempotente Migration `backend/scripts/migrate_fix_purchase_order_created_by.py` (E-Mail → `user.id`) für Altbestände hinzugefügt.
+- **Verifikation:** `npx craco build` → „Compiled successfully" (ESLint 9 ist im Projekt ohne `eslint.config.js` nicht nutzbar, daher Build als Lint-Ersatz).
+
+### Bugfix: Produktionsplan zeigt neue Lieferung erst nach manuellem Aktualisieren – COMPLETED 2026-08-06
+- **Problem:** Nach dem Anlegen einer Lieferung blieb die Mengen-Spalte unverändert, bis die Seite neu geladen wurde.
+- **Root-Cause:** `DeliveriesSection` ruft nach dem Speichern `onChange?.()` auf – die Prop wurde von `ProductionPlanItemDetails` nie durchgereicht. Der Optional-Chaining-Aufruf schluckte das stillschweigend.
+- **Fix:**
+  - `production/ProductionPlanItemDetails.js`: `onChange={() => onDeliveriesChanged?.(entryId)}` an `DeliveriesSection`; Prop durch `ProductionPlanTable.js` und `ProductionPlanRow.js` durchgereicht.
+  - `ProductionPlanPage.js`: `fetchProductionPlan({ quiet })` unterdrückt den Ladespinner beim Hintergrund-Refresh; neuer `handleDeliveriesChanged(entryId)` verwirft die gecachten Positionen aller Geschwister-Zeilen derselben Bestellung (gleicher `{poId}::{supplierId}`-Präfix, da sich die KW-Buckets neu verteilen) und lädt Plan + Positionen parallel neu.
+- **Nebenbefund:** `notes: entry.notes` aus `startEdit`/`editForm` entfernt – `order.notes` steht auf dem Bestell-PDF und geht per Mail an den Lieferanten, war also kein internes Notizfeld.
+
+### Feature: Lieferungs-Notiz für das Lager + Aufräumen der Aktionen-Spalte – COMPLETED 2026-08-06
+- **Ausgangslage:** Im Produktionsplan konnte pro Lieferung bereits eine Notiz erfasst werden, sie war im Wareneingang aber nirgends sichtbar.
+- **Backend (`routes/warehouse.py`):** Neuer Helper `build_delivery_notes(item)` liefert `[{delivery_id, week, year, quantity, note, delivered_date}]`, nach Datum sortiert; leere Notizen und der automatisch gesetzte Text `AUTO_DELIVERY_NOTE = "Rest in KW eintragen"` werden übersprungen. `GET /warehouse/incoming/items` gibt das Feld `delivery_notes` mit aus.
+- **Frontend (`warehouse/WarenEingangTab.js`):** Komponente `DeliveryNotes` (amber Block, `StickyNote`-Icon) in der Produkt-Zelle, `data-testid="delivery-notes-${order_id}-${item_index}"`.
+- **Aktionen-Spalte entfernt:** Nach Prüfung enthielt sie nur noch „KW verschieben". Spalte, Modal, vier State-Variablen, der `shiftItem`-Handler und die Icons `ArrowRightLeft`/`MailCheck`/`Mail` entfernt; `colSpan` 9 → 8. Der Endpunkt `PUT /warehouse/incoming/shift-item` bleibt bestehen, weil der Produktionsplan ihn weiterhin nutzt.
+
+### Bugfix: Teillieferung ließ die Bestellung doppelt im Produktionsplan erscheinen – COMPLETED 2026-08-06
+- **Symptom:** Nach Eintragen einer Teilmenge stand dieselbe Bestellung zweimal in der Liste – einmal mit oranger (Rest-Zeile) und einmal mit schwarzer Menge.
+- **Root-Cause (`routes/purchase.py`, ~Z. 998):** Die Rest-Zeile wurde unbedingt in `calc_week` angelegt. Liegt die Teillieferung in derselben KW wie die geplante Lieferwoche, existiert dort bereits ein KW-Bucket – beide Zeilen kollidieren in derselben Woche.
+- **Fix:** Rest-Zeile nur noch anlegen, wenn in `(calc_week, calc_year)` noch kein Bucket existiert:
+  `if (rest > 0 or total_delivered_sum == 0) and (calc_week, calc_year) not in kw_buckets:`
+- **Verifikation:** An den Echtdaten von 8 auf 5 Zeilen reduziert (BEST-2026-00005 nur noch einmal). Zusätzlich Regressionstest in der Wegwerf-DB `wawi_regtest` mit drei Fällen: (a) Bestellung ganz ohne Lieferung → Rest-Zeile bleibt, (b) Lieferung in anderer KW als geplant → Rest-Zeile in der geplanten KW bleibt zusätzlich erhalten, (c) Teillieferung in der geplanten KW → genau eine Zeile.
+
+### Infrastruktur: Docker-Setup wieder lauffähig – COMPLETED 2026-08-06
+- **Problem:** `docker compose up --build` scheiterte an zwei veralteten Stellen in den Dockerfiles.
+- **`backend/Dockerfile`:** `python:3.11-slim` zeigt inzwischen auf Debian 13 (trixie); dort wurde das Übergangspaket `libgdk-pixbuf2.0-0` entfernt → `E: Package has no installation candidate`. Auf den echten Paketnamen `libgdk-pixbuf-2.0-0` umgestellt (existiert auch in bookworm).
+- **`frontend/Dockerfile`:** `node:18-alpine` → `node:20-alpine`, weil `react-router-dom@7` `engines.node >= 20` verlangt und `yarn install --frozen-lockfile` sonst mit „Found incompatible module" abbricht.
+- **`docker-compose.yml`:** Port-Mapping des Frontends auf `3000:3000` korrigiert – nginx lauscht laut `frontend/nginx.conf` auf 3000, nicht auf 80.
+- **`.dockerignore` je Build-Kontext angelegt** (`backend/`, `frontend/`): Docker liest die Datei aus dem Build-Kontext, nicht aus dem Repo-Root. Ohne sie wanderten `.venv` (340 MB) bzw. `node_modules` (436 MB) ins Image; beim Frontend hätte das `COPY . .` nach `yarn install` zusätzlich die Linux-Module durch Windows-Module ersetzt.
+- **Bekannt und ungefixt:** `frontend/nginx.conf` proxyt `/api/` auf `http://127.0.0.1:8001` – im Container läuft dort kein Backend, der Pfad liefert 502. Nicht kritisch, weil `REACT_APP_BACKEND_URL=http://localhost:8001` ins Bundle gebacken wird und der Browser das Backend direkt anspricht. Für den Compose-Betrieb müsste es `http://backend:8001` heißen.
+- **Verifikation:** Alle drei Container healthy; `/health` = `{"status":"healthy","version":"2.1"}`; Login + 9 geschützte Endpunkte (`/users`, `/dashboard`, `/customers`, `/suppliers`, `/articles`, `/purchase-orders`, `/production-plan`, `/warehouse/incoming/items`, `/invoices`) alle HTTP 200; WeasyPrint 66.0 erzeugt im Container ein PDF.
+
+### Bugfix: Datenbank-Reset schlug fehl (obsolete Unique-Indizes) – COMPLETED 2026-08-06
+- **Symptom:** Einstellungen → Datenbank → Reset meldete nur „Fehler". Backend warf HTTP 500 mit
+  `E11000 duplicate key error collection: business_central.articles index: sku_1 dup key: { sku: null }`.
+- **Root-Cause:** `mongodb/init/init-business-central.js` legte zwei Unique-Indizes auf Feldern an, die es im Datenmodell nicht (mehr) gibt:
+  - `articles.sku` – `sku` kommt in `models/`, `routes/`, `services/` **null mal** vor.
+  - `stock.{article_id, variant_sku}` – das Feld heißt in `models/article.py:134` `variant_id`.
+  Fehlt ein Feld, steht dort `null`, und ein Unique-Index erlaubt `null` nur **einmal**. Folge: In der Collection konnte nur ein einziger Datensatz existieren – der Reset legt fünf Beispiel-Artikel an und scheiterte am zweiten. Das betraf nicht nur den Reset, sondern auch das normale Anlegen eines zweiten Artikels bzw. eines zweiten Bestandssatzes pro Artikel.
+- **Fix 1 – Indizes (`mongodb/init/init-business-central.js`):** `articles.sku`-Index ersatzlos entfernt, `stock`-Index auf `{article_id, variant_id}` korrigiert. Beide Stellen kommentiert. Der Code passt zu der Unique-Regel: Varianten-IDs werden immer gesetzt (`routes/articles.py:191`) und `create_stock_movement` sucht den Satz vor dem Anlegen (`routes/articles.py:280`).
+- **Fix 2 – Reset abgesichert (`routes/settings.py`):**
+  - Neuer Helper `find_broken_unique_indexes(db)` + `INDEX_CHECKED_COLLECTIONS` (articles, customers, suppliers, stock): meldet Unique-Indizes, deren Key-Felder nicht in `model_fields` des zugehörigen Pydantic-Modells stehen. `sparse`- und `partialFilterExpression`-Indizes werden übersprungen, weil die mehrere Dokumente ohne das Feld zulassen.
+  - `reset_database` prüft das **vor** dem Löschen und bricht mit HTTP 409 ab, ohne etwas anzufassen. Ein echter atomarer Reset bräuchte Transaktionen und damit ein Replica Set – bewusst nicht eingeführt.
+  - Bei `seed_data=false` blockiert der Befund nicht, wird der Meldung aber angehängt.
+  - Das Säen liegt jetzt in `try/except` und liefert im Fehlerfall den echten DB-Fehler plus den Hinweis, dass die DB unvollständig ist. Vorher endete jede Exception als nacktes „Internal Server Error", weshalb `DatabaseSettingsPage.js:35` nichts anzuzeigen hatte.
+- **Fix 3 – Löschliste vervollständigt:** `confirmation_folders`, `stock_movements`, `customer_history` und `inquiry_translations` werden aktiv vom Code genutzt, fehlten aber in `collections_to_clear` und überlebten jeden Reset als Waisen.
+- **Verifikation:**
+  - Gegen die kaputte DB: HTTP 409, beide Indizes namentlich in der Meldung, Bestand vorher/nachher unverändert (5 Kunden / 5 Lieferanten / 1 Artikel).
+  - Nach Neuanlage des Mongo-Volumes: `articles` ohne `sku_1`, `stock` mit `article_id_1_variant_id_1`.
+  - Reset mit Beispieldaten → „5 Kunden, 5 Lieferanten, 5 Artikel und 10 Material-Typen"; zweiter Lauf löscht 15 und sät neu; Reset ohne Beispieldaten leert alles, `users` und Einstellungen bleiben erhalten.
+

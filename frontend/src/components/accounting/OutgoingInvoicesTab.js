@@ -1,0 +1,584 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { Plus, Edit, Trash2, FileText, FileCode2, Download, Send, CheckCircle, ClipboardList, Ban, CreditCard, Wallet, MoreVertical, History } from 'lucide-react';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuLabel } from '../ui/dropdown-menu';
+import InvoiceFormModal, { calculateItemTotal, calculateInvoiceTotal } from './modals/InvoiceFormModal';
+import PaymentModal from './modals/PaymentModal';
+import PaymentHistoryModal from './modals/PaymentHistoryModal';
+import VorkasseModal from './modals/VorkasseModal';
+import CreditNoteModal from './modals/CreditNoteModal';
+import EmailModal from './modals/EmailModal';
+import EInvoiceModal from './modals/EInvoiceModal';
+import FinalInvoiceModal from './modals/FinalInvoiceModal';
+import { DeliveryNoteSelectionModal, OrderConfirmationSelectionModal } from './modals/SourceSelectionModals';
+
+import { useConfirm } from '../../hooks/useConfirm';
+import downloadViaServerUrl from '../../utils/downloadFile';
+const EMPTY_ITEM = {
+  article_id: '', article_name: '', article_number: '', description: '',
+  quantity: 0, price_per_1000: 0, total_price: 0, tax_rate: 19.0,
+};
+
+const EMPTY_FORM = {
+  invoice_type: 'outgoing',
+  customer_id: '', supplier_id: '',
+  payment_terms: 'net_30',
+  items: [{ ...EMPTY_ITEM }],
+  notes: '', internal_reference: '',
+  delivery_note_number: '', ordered_by: '', ordered_date: '',
+  customer_vat_id: '', delivery_terms: '', payment_method_text: '',
+  delivery_address_name: '', delivery_address_street: '',
+  delivery_address_city: '', delivery_address_country: '',
+  foil_weight: '',
+};
+
+const statusOptions = [
+  { value: 'draft', label: 'Entwurf', color: 'badge-info' },
+  { value: 'sent', label: 'Versendet', color: 'badge-warning' },
+  { value: 'paid', label: 'Bezahlt', color: 'badge-success' },
+  { value: 'overdue', label: 'Überfällig', color: 'badge-error' },
+  { value: 'cancelled', label: 'Storniert', color: 'badge-error' },
+  { value: 'storniert', label: 'Storniert (SR)', color: 'badge-error' },
+];
+
+const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles, productSettings, deliveryNotes, orderConfirmations }) => {
+  const [invoices, setInvoices] = useState([]);
+  const confirm = useConfirm();
+  const [formData, setFormData] = useState({ ...EMPTY_FORM });
+  const [editingInvoice, setEditingInvoice] = useState(null);
+  const [showModal, setShowModal] = useState(false);
+  const [showFromDeliveryNote, setShowFromDeliveryNote] = useState(false);
+  const [showFromOrderConfirmation, setShowFromOrderConfirmation] = useState(false);
+  const [showEmailModal, setShowEmailModal] = useState(false);
+  const [emailInvoice, setEmailInvoice] = useState(null);
+  const [emailForm, setEmailForm] = useState({ recipient_email: '', subject: '', message: '' });
+  const [showEInvoiceModal, setShowEInvoiceModal] = useState(false);
+  const [selectedInvoiceForEInvoice, setSelectedInvoiceForEInvoice] = useState(null);
+  const [eInvoiceFormats, setEInvoiceFormats] = useState([]);
+  const [showCreditNoteModal, setShowCreditNoteModal] = useState(false);
+  const [selectedInvoiceForCredit, setSelectedInvoiceForCredit] = useState(null);
+  const [creditNoteData, setCreditNoteData] = useState({
+    original_invoice_id: '', reason: 'cancellation',
+    items: [{ article_name: '', description: '', quantity: 1, price_per_1000: 0, total_price: 0, tax_rate: 19.0 }],
+    reason_description: '', notes: '',
+  });
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [paymentInvoice, setPaymentInvoice] = useState(null);
+  const [paymentInfo, setPaymentInfo] = useState(null);
+  const [paymentForm, setPaymentForm] = useState({
+    amount: '', skonto_applied: false, date: '', notes: '', credit_note_ids: [], is_full_payment: true,
+  });
+  const [showVorkasseModal, setShowVorkasseModal] = useState(false);
+  const [vorkasseInvoice, setVorkasseInvoice] = useState(null);
+  const [vorkasseForm, setVorkasseForm] = useState({ amount: '', date: '' });
+  const [showPaymentHistory, setShowPaymentHistory] = useState(false);
+  const [paymentHistoryInvoice, setPaymentHistoryInvoice] = useState(null);
+  const [showFinalInvoiceModal, setShowFinalInvoiceModal] = useState(false);
+  const [finalInvoiceSource, setFinalInvoiceSource] = useState(null);
+
+  const fetchInvoices = useCallback(async () => {
+    try {
+      const res = await apiClient.get('/invoices');
+      setInvoices((res.data || []).filter(i => i.invoice_type === 'outgoing'));
+    } catch (e) { console.error('Fehler beim Laden der Rechnungen:', e); }
+  }, [apiClient]);
+
+  useEffect(() => {
+    fetchInvoices();
+    apiClient.get('/einvoice-formats').then(r => setEInvoiceFormats(r.data.formats)).catch(() => {});
+  }, [fetchInvoices, apiClient]);
+
+  const getCustomerName = (customerId) => {
+    const c = customers.find(c => c.id === customerId);
+    return c ? (c.company_name || `${c.first_name} ${c.last_name}`) : 'Unbekannt';
+  };
+
+  const getStatusBadge = (status) => statusOptions.find(s => s.value === status) || { label: status, color: 'badge-info' };
+
+  // ---- Form Handlers ----
+  const resetForm = () => { setFormData({ ...EMPTY_FORM }); setEditingInvoice(null); setShowModal(false); };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      if (editingInvoice) await apiClient.put(`/invoices/${editingInvoice.id}`, formData);
+      else await apiClient.post('/invoices', formData);
+      fetchInvoices(); resetForm();
+    } catch (e) { console.error('Fehler beim Speichern:', e); }
+  };
+
+  const handleEdit = (invoice) => {
+    setFormData({
+      invoice_type: invoice.invoice_type,
+      customer_id: invoice.customer_id || '', supplier_id: invoice.supplier_id || '',
+      payment_terms: invoice.payment_terms,
+      items: invoice.items.map(item => ({
+        article_id: item.article_id || '', article_name: item.article_name || '', article_number: item.article_number || '',
+        description: item.description || '', quantity: item.quantity || 0, price_per_1000: item.price_per_1000 || 0,
+        total_price: item.total_price || 0, tax_rate: item.tax_rate || 19.0,
+        width: item.width || '', length: item.length || '', weight_per_1000: item.weight_per_1000 || '',
+        material: item.material || '', material_thickness: item.material_thickness || '',
+        print_sides: item.print_sides || '', color_count: item.color_count || '',
+      })),
+      notes: invoice.notes || '', internal_reference: invoice.internal_reference || '',
+      delivery_note_number: invoice.delivery_note_number || '',
+      ordered_by: invoice.ordered_by || '',
+      ordered_date: invoice.ordered_date ? invoice.ordered_date.split('T')[0] : '',
+      customer_vat_id: invoice.customer_vat_id || '', delivery_terms: invoice.delivery_terms || '',
+      payment_method_text: invoice.payment_method_text || '',
+      delivery_address_name: invoice.delivery_address_name || '', delivery_address_street: invoice.delivery_address_street || '',
+      delivery_address_city: invoice.delivery_address_city || '', delivery_address_country: invoice.delivery_address_country || '',
+      foil_weight: invoice.foil_weight || '',
+    });
+    setEditingInvoice(invoice); setShowModal(true);
+  };
+
+  const handleDelete = async (id) => {
+    if ((await confirm('Rechnung wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.'))) {
+      try { await apiClient.delete(`/invoices/${id}`); fetchInvoices(); }
+      catch (e) { console.error('Fehler beim Löschen:', e); }
+    }
+  };
+
+  const handleStatusChange = async (invoiceId, newStatus) => {
+    if (newStatus === 'paid') {
+      const inv = invoices.find(i => i.id === invoiceId);
+      if (inv) { openPaymentModal(inv); return; }
+    }
+    try { await apiClient.put(`/invoices/${invoiceId}/status`, { status: newStatus }); fetchInvoices(); }
+    catch (e) { console.error('Fehler beim Status-Update:', e); }
+  };
+
+  const handleDownloadPdf = (invoiceId, invoiceNumber) => {
+    const ok = downloadViaServerUrl(`/invoices/${invoiceId}/pdf`);
+    if (ok) {
+      toast({ title: 'Download gestartet', description: `Rechnung_${invoiceNumber}.pdf wird heruntergeladen.` });
+    } else {
+      toast({ title: 'Download fehlgeschlagen', description: 'Bitte melde dich neu an.', variant: 'destructive' });
+    }
+  };
+
+  // ---- Delivery Note / OC Prefill ----
+  const handleCreateFromDeliveryNote = async (noteId) => {
+    try {
+      const res = await apiClient.get(`/invoices/prefill-from-delivery-note/${noteId}`);
+      const d = res.data;
+      setFormData({
+        ...EMPTY_FORM, invoice_type: 'outgoing',
+        customer_id: d.customer_id || '', delivery_note_number: d.delivery_note_number || '',
+        ordered_by: d.ordered_by || '', ordered_date: d.ordered_date ? d.ordered_date.split('T')[0] : '',
+        customer_vat_id: d.customer_vat_id || '', delivery_terms: d.delivery_terms || '',
+        payment_method_text: d.payment_method_text || '',
+        delivery_address_name: d.delivery_address_name || '', delivery_address_street: d.delivery_address_street || '',
+        delivery_address_city: d.delivery_address_city || '', delivery_address_country: d.delivery_address_country || '',
+        internal_reference: d.internal_reference || '',
+        items: (d.items || []).map(it => ({
+          ...EMPTY_ITEM, article_id: it.article_id || '', article_name: it.article_name || '',
+          article_number: it.article_number || '', description: it.description || '',
+          quantity: it.quantity || 0, price_per_1000: it.price_per_1000 || 0, total_price: it.total_price || 0,
+        })),
+      });
+      setShowFromDeliveryNote(false); setShowModal(true);
+    } catch (e) { console.error('Fehler beim Laden der Lieferschein-Daten:', e); }
+  };
+
+  const handleCreateFromOrderConfirmation = async (confirmationId) => {
+    try {
+      const res = await apiClient.get(`/invoices/prefill-from-order-confirmation/${confirmationId}`);
+      const d = res.data;
+      setFormData({
+        ...EMPTY_FORM, invoice_type: 'outgoing',
+        customer_id: d.customer_id || '', delivery_note_number: d.delivery_note_number || '',
+        ordered_by: d.ordered_by || '', ordered_date: d.ordered_date ? d.ordered_date.split('T')[0] : '',
+        customer_vat_id: d.customer_vat_id || '', delivery_terms: d.delivery_terms || '',
+        payment_method_text: d.payment_method_text || '',
+        delivery_address_name: d.delivery_address_name || '', delivery_address_street: d.delivery_address_street || '',
+        delivery_address_city: d.delivery_address_city || '', delivery_address_country: d.delivery_address_country || '',
+        internal_reference: d.internal_reference || '', foil_weight: d.foil_weight || '',
+        items: (d.items || []).map(it => ({
+          ...EMPTY_ITEM, article_id: it.article_id || '', article_name: it.article_name || '',
+          article_number: it.article_number || '', description: it.description || '',
+          quantity: it.quantity || 0, price_per_1000: it.price_per_1000 || 0, total_price: it.total_price || 0,
+        })),
+      });
+      setShowFromOrderConfirmation(false); setShowModal(true);
+    } catch (e) { console.error('Fehler beim Laden der AB-Daten:', e); }
+  };
+
+  // ---- Email ----
+  const handleOpenEmailModal = (invoice) => {
+    setEmailInvoice(invoice);
+    const cust = customers.find(c => c.id === invoice.customer_id);
+    const email = cust?.email_invoice || cust?.email_order_confirmation || cust?.email || (cust?.contacts?.[0]?.email) || '';
+    setEmailForm({ recipient_email: email, subject: `Rechnung ${invoice.invoice_number}`, message: '' });
+    setShowEmailModal(true);
+  };
+
+  const handleSendEmail = async (e) => {
+    e.preventDefault();
+    if (!emailInvoice) return;
+    try {
+      await apiClient.post(`/invoices/${emailInvoice.id}/send-email`, emailForm);
+      alert('Rechnung wurde erfolgreich versendet!');
+      setShowEmailModal(false); setEmailInvoice(null); fetchInvoices();
+    } catch (e) { console.error('Fehler beim Senden:', e); alert('Fehler beim Versenden der Rechnung.'); }
+  };
+
+  // ---- E-Invoice ----
+  const handleDownloadEInvoice = (invoiceId, invoiceNumber, format) => {
+    const fileExtension = format === 'xrechnung' ? 'xml' : 'pdf';
+    const filePrefix = format === 'xrechnung' ? 'XRechnung' : 'ZUGFeRD';
+    const filename = `${filePrefix}_${invoiceNumber}.${fileExtension}`;
+    const ok = downloadViaServerUrl(`/invoices/${invoiceId}/einvoice/${format}`);
+    if (ok) {
+      toast({ title: 'Download gestartet', description: `${filename} wird heruntergeladen.` });
+      // DB-Flag wird serverseitig beim Generieren gesetzt – Liste nachladen,
+      // damit die Status-Badges im Modal nach kurzer Zeit grün werden.
+      setTimeout(fetchInvoices, 2500);
+    } else {
+      toast({ title: 'Download fehlgeschlagen', description: 'Bitte melde dich neu an.', variant: 'destructive' });
+    }
+  };
+
+  // ---- Credit Note ----
+  const handleShowCreditNoteModal = (invoice) => {
+    setSelectedInvoiceForCredit(invoice);
+    setCreditNoteData({
+      original_invoice_id: invoice.id, reason: 'cancellation',
+      items: invoice.items.map(item => ({
+        article_name: item.article_name || '', description: item.description || '',
+        quantity: item.quantity, price_per_1000: item.price_per_1000 || 0,
+        total_price: item.total_price || 0, tax_rate: item.tax_rate,
+      })),
+      reason_description: '', notes: '', settlement_type: 'verrechnung',
+    });
+    setShowCreditNoteModal(true);
+  };
+
+  const handleCreditNoteSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await apiClient.post('/credit-notes', creditNoteData);
+      setShowCreditNoteModal(false); setSelectedInvoiceForCredit(null);
+    } catch (e) { console.error('Fehler beim Erstellen der Gutschrift:', e); }
+  };
+
+  // ---- Storno ----
+  const handleStorno = async (invoice) => {
+    if (!(await confirm(`Rechnung ${invoice.invoice_number} wirklich stornieren?\n\nEs wird eine Stornorechnung erstellt und die Originalrechnung auf "Storniert" gesetzt.`))) return;
+    try {
+      const res = await apiClient.post(`/invoices/${invoice.id}/storno`);
+      alert(`Stornorechnung ${res.data.invoice_number} wurde erstellt.`); fetchInvoices();
+    } catch (e) {
+      alert(e.response?.data?.detail || 'Fehler beim Stornieren');
+    }
+  };
+
+  // ---- Payment ----
+  const openPaymentModal = async (invoice) => {
+    setPaymentInvoice(invoice);
+    try {
+      const res = await apiClient.get(`/invoices/${invoice.id}/payment-info`);
+      const info = res.data;
+      setPaymentInfo(info);
+      const today = new Date().toISOString().split('T')[0];
+      // Kunden-Zahlungsart als Vorauswahl
+      const customerPaymentMethod = info.customer_payment_method || 'bank_transfer';
+      setPaymentForm({
+        amount: info.within_skonto ? info.expected_with_skonto : info.remaining_amount,
+        skonto_applied: info.within_skonto, date: today, notes: '', credit_note_ids: [], is_full_payment: true,
+        payment_method: customerPaymentMethod,
+      });
+    } catch (e) { setPaymentInfo(null); }
+    setShowPaymentModal(true);
+  };
+
+  const handlePaymentConfirm = async () => {
+    if (!paymentInvoice) return;
+    try {
+      await apiClient.post(`/invoices/${paymentInvoice.id}/confirm-payment`, {
+        amount: parseFloat(paymentForm.amount) || 0,
+        skonto_applied: paymentForm.skonto_applied, date: paymentForm.date,
+        notes: paymentForm.notes, credit_note_ids: paymentForm.credit_note_ids,
+        is_full_payment: paymentForm.is_full_payment,
+        payment_method: paymentForm.payment_method,
+      });
+      setShowPaymentModal(false); setPaymentInvoice(null); setPaymentInfo(null); fetchInvoices();
+    } catch (e) { alert(e.response?.data?.detail || 'Fehler beim Bestätigen der Zahlung'); }
+  };
+
+  const toggleCreditNote = (id) => {
+    setPaymentForm(prev => {
+      const isSelected = prev.credit_note_ids.includes(id);
+      const newIds = isSelected
+        ? prev.credit_note_ids.filter(x => x !== id)
+        : [...prev.credit_note_ids, id];
+      
+      // Gutschrifts-Summe berechnen und Betrag anpassen
+      const selectedCreditTotal = (paymentInfo?.open_credits || [])
+        .filter(cn => newIds.includes(cn.id))
+        .reduce((sum, cn) => sum + cn.amount, 0);
+      
+      const baseAmount = prev.skonto_applied
+        ? (paymentInfo?.expected_with_skonto || paymentInfo?.remaining_amount || 0)
+        : (paymentInfo?.remaining_amount || 0);
+      
+      const adjustedAmount = Math.max(0, baseAmount - selectedCreditTotal);
+      
+      return {
+        ...prev,
+        credit_note_ids: newIds,
+        amount: parseFloat(adjustedAmount.toFixed(2)),
+      };
+    });
+  };
+
+  // ---- Vorkasse ----
+  const openVorkasseModal = (invoice) => {
+    setVorkasseInvoice(invoice);
+    const total = calculateInvoiceTotal(invoice.items);
+    setVorkasseForm({ amount: total.grossTotal.toFixed(2), date: new Date().toISOString().split('T')[0] });
+    setShowVorkasseModal(true);
+  };
+
+  const handleVorkasseConfirm = async () => {
+    if (!vorkasseInvoice) return;
+    try {
+      await apiClient.post(`/invoices/${vorkasseInvoice.id}/mark-vorkasse`, {
+        vorkasse_amount: parseFloat(vorkasseForm.amount) || 0, vorkasse_paid_date: vorkasseForm.date,
+      });
+      setShowVorkasseModal(false); setVorkasseInvoice(null); fetchInvoices();
+    } catch (e) { alert(e.response?.data?.detail || 'Fehler beim Vermerken der Vorkasse'); }
+  };
+
+  const handleCreateFinalInvoice = (invoice) => {
+    setFinalInvoiceSource(invoice);
+    setShowFinalInvoiceModal(true);
+  };
+
+  const handleFinalInvoiceConfirm = async (finalItems, notes) => {
+    if (!finalInvoiceSource) return;
+    try {
+      const res = await apiClient.post(`/invoices/${finalInvoiceSource.id}/create-final-invoice`, {
+        final_items: finalItems, notes,
+      });
+      const r = res.data;
+      const diffText = r.difference > 0 ? `Nachzahlung: ${r.difference.toFixed(2)} EUR`
+        : r.difference < 0 ? `Gutschrift: ${Math.abs(r.difference).toFixed(2)} EUR` : 'Ausgeglichen';
+      alert(`Schlussrechnung ${r.invoice_number} erstellt.\n\nVorkasse: ${r.vorkasse_amount.toFixed(2)} EUR\nWarenwert: ${r.final_amount.toFixed(2)} EUR\n${diffText}`);
+      setShowFinalInvoiceModal(false); setFinalInvoiceSource(null); fetchInvoices();
+    } catch (e) { alert(e.response?.data?.detail || 'Fehler beim Erstellen der Schlussrechnung'); }
+  };
+
+  return (
+    <>
+      {/* Action Buttons */}
+      <div className="flex justify-end space-x-2 mb-4">
+        <button onClick={() => setShowFromOrderConfirmation(true)} className="btn btn-secondary" data-testid="create-from-order-confirmation-btn">
+          <ClipboardList className="h-4 w-4" /> Aus Auftragsbestätigung
+        </button>
+        <button onClick={() => setShowFromDeliveryNote(true)} className="btn btn-secondary" data-testid="create-from-delivery-note-btn">
+          <FileText className="h-4 w-4" /> Aus Lieferschein
+        </button>
+        <button onClick={() => { setFormData({ ...EMPTY_FORM }); setShowModal(true); }} className="btn btn-primary" data-testid="new-invoice-btn">
+          <Plus className="h-4 w-4" /> Neue Rechnung
+        </button>
+      </div>
+
+      {/* Invoices Table */}
+      <div className="card">
+        <div className="card-body p-0">
+          <table className="table" data-testid="outgoing-invoices-table">
+            <thead>
+              <tr>
+                <th>Rechnungsnummer</th><th>Kunde</th><th>Datum</th><th>Fälligkeitsdatum</th><th>Betrag</th><th>Status</th><th>Aktionen</th>
+              </tr>
+            </thead>
+            <tbody>
+              {invoices.map((invoice) => {
+                const total = calculateInvoiceTotal(invoice.items);
+                const statusBadge = getStatusBadge(invoice.status);
+                const isStorniert = invoice.status === 'storniert';
+                const isStorno = invoice.is_storno;
+                const canStorno = !isStorniert && !isStorno && invoice.status !== 'cancelled';
+                return (
+                  <tr key={invoice.id} data-testid={`invoice-row-${invoice.id}`} className={isStorno ? 'bg-red-50' : isStorniert ? 'opacity-60' : ''}>
+                    <td className="font-mono text-sm font-semibold">
+                      <div className="flex items-center gap-2">
+                        {isStorno && <span className="text-xs bg-red-100 text-red-800 px-1.5 py-0.5 rounded font-medium">SR</span>}
+                        {invoice.is_vorkasse && <span className="text-xs bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded font-medium" data-testid="vorkasse-badge">VK</span>}
+                        {invoice.is_final_invoice && <span className="text-xs bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded font-medium" data-testid="final-invoice-badge">SR</span>}
+                        {invoice.invoice_number}
+                      </div>
+                      {isStorno && invoice.storno_of_invoice_number && (
+                        <div className="text-xs text-gray-500 mt-0.5">Storno zu: {invoice.storno_of_invoice_number}</div>
+                      )}
+                      {isStorniert && invoice.storno_invoice_number && (
+                        <div className="text-xs text-red-500 mt-0.5">SR: {invoice.storno_invoice_number}</div>
+                      )}
+                      {invoice.is_final_invoice && invoice.vorkasse_invoice_number && (
+                        <div className="text-xs text-indigo-600 mt-0.5">Schlussrechnung zu VK: {invoice.vorkasse_invoice_number}</div>
+                      )}
+                      {invoice.is_vorkasse && invoice.vorkasse_invoice_number && !invoice.is_final_invoice && (
+                        <div className="text-xs text-purple-600 mt-0.5">Schlussrg.: {invoice.vorkasse_invoice_number}</div>
+                      )}
+                    </td>
+                    <td>{getCustomerName(invoice.customer_id)}</td>
+                    <td>{new Date(invoice.invoice_date).toLocaleDateString('de-DE')}</td>
+                    <td>{new Date(invoice.due_date).toLocaleDateString('de-DE')}</td>
+                    <td className={`font-semibold ${isStorno ? 'text-red-600' : ''}`}>
+                      {total.grossTotal.toFixed(2)}
+                      {invoice.paid_amount > 0 && invoice.status !== 'paid' && (
+                        <div className="text-xs text-green-600">Bezahlt: {invoice.paid_amount.toFixed(2)}</div>
+                      )}
+                      {invoice.skonto_applied && (
+                        <div className="text-xs text-blue-600">Skonto: -{(invoice.skonto_amount || 0).toFixed(2)}</div>
+                      )}
+                      {invoice.is_final_invoice && invoice.vorkasse_difference != null && (
+                        <div className={`text-xs font-medium ${invoice.vorkasse_difference > 0 ? 'text-orange-600' : invoice.vorkasse_difference < 0 ? 'text-green-600' : 'text-gray-500'}`}>
+                          {invoice.vorkasse_difference > 0 ? `Nachzahlung: ${invoice.vorkasse_difference.toFixed(2)}` :
+                           invoice.vorkasse_difference < 0 ? `Guthaben: ${Math.abs(invoice.vorkasse_difference).toFixed(2)}` : 'Ausgeglichen'}
+                        </div>
+                      )}
+                      {(invoice.payments || []).length > 1 && (
+                        <div className="text-xs text-gray-500">{invoice.payments.length} Zahlungen</div>
+                      )}
+                    </td>
+                    <td>
+                      {isStorniert ? (
+                        <span className="badge badge-error text-xs">Storniert</span>
+                      ) : isStorno ? (
+                        <span className="badge badge-error text-xs">Stornorechnung</span>
+                      ) : (
+                        <select value={invoice.status} onChange={(e) => handleStatusChange(invoice.id, e.target.value)}
+                          className={`badge ${statusBadge.color} border-none text-xs`} style={{ appearance: 'none', background: 'transparent' }}>
+                          {statusOptions.filter(o => o.value !== 'storniert').map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                      )}
+                    </td>
+                    <td>
+                      <div className="flex items-center space-x-1">
+                        {/* Primary actions - always visible */}
+                        <button onClick={() => handleDownloadPdf(invoice.id, invoice.invoice_number)} className="btn btn-sm btn-secondary" title="PDF herunterladen" data-testid="download-pdf-btn"><Download className="h-3 w-3" /></button>
+                        {!isStorno && !isStorniert && invoice.status !== 'paid' && (
+                          <button onClick={() => openPaymentModal(invoice)} className="btn btn-sm btn-primary" title="Zahlung bestätigen" data-testid="confirm-payment-btn"><CreditCard className="h-3 w-3" /></button>
+                        )}
+                        {!isStorno && !isStorniert && (
+                          <button onClick={() => handleEdit(invoice)} className="btn btn-sm btn-secondary" title="Bearbeiten" data-testid="edit-invoice-btn"><Edit className="h-3 w-3" /></button>
+                        )}
+
+                        {/* Three-dot dropdown for secondary actions */}
+                        {(!isStorno && !isStorniert || canStorno) && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <button className="btn btn-sm btn-secondary" data-testid="invoice-actions-menu"><MoreVertical className="h-3 w-3" /></button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-52">
+                              {!isStorno && !isStorniert && (
+                                <>
+                                  <DropdownMenuLabel className="text-xs text-gray-500">Versand</DropdownMenuLabel>
+                                  <DropdownMenuItem onClick={() => handleOpenEmailModal(invoice)} data-testid="send-email-btn">
+                                    <Send className="h-4 w-4 mr-2" /> Per E-Mail versenden
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => { setSelectedInvoiceForEInvoice(invoice); setShowEInvoiceModal(true); }} data-testid="einvoice-btn">
+                                    <FileCode2 className="h-4 w-4 mr-2" /> E-Rechnung (XRechnung/ZUGFeRD)
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuLabel className="text-xs text-gray-500">Finanzen</DropdownMenuLabel>
+                                  <DropdownMenuItem onClick={() => handleShowCreditNoteModal(invoice)}>
+                                    <CheckCircle className="h-4 w-4 mr-2" /> Gutschrift erstellen
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => { setPaymentHistoryInvoice(invoice); setShowPaymentHistory(true); }} data-testid="payment-history-btn">
+                                    <History className="h-4 w-4 mr-2" /> Zahlungsverlauf
+                                  </DropdownMenuItem>
+                                  {invoice.status !== 'paid' && !invoice.is_vorkasse && (
+                                    <DropdownMenuItem onClick={() => openVorkasseModal(invoice)} data-testid="vorkasse-btn">
+                                      <Wallet className="h-4 w-4 mr-2" /> Als Vorkasse markieren
+                                    </DropdownMenuItem>
+                                  )}
+                                  {invoice.is_vorkasse && invoice.status === 'paid' && !invoice.vorkasse_invoice_number && (
+                                    <DropdownMenuItem onClick={() => handleCreateFinalInvoice(invoice)} data-testid="final-invoice-btn">
+                                      <ClipboardList className="h-4 w-4 mr-2" /> Schlussrechnung erstellen
+                                    </DropdownMenuItem>
+                                  )}
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuLabel className="text-xs text-gray-500">Verwaltung</DropdownMenuLabel>
+                                </>
+                              )}
+                              {canStorno && (
+                                <DropdownMenuItem onClick={() => handleStorno(invoice)} className="text-red-600 focus:text-red-600" data-testid="storno-btn">
+                                  <Ban className="h-4 w-4 mr-2" /> Stornieren
+                                </DropdownMenuItem>
+                              )}
+                              {!isStorno && !isStorniert && (
+                                <DropdownMenuItem onClick={() => handleDelete(invoice.id)} className="text-red-600 focus:text-red-600" data-testid="delete-invoice-btn">
+                                  <Trash2 className="h-4 w-4 mr-2" /> Löschen
+                                </DropdownMenuItem>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {invoices.length === 0 && (
+            <div className="text-center py-8 text-gray-500">
+              <FileText className="h-12 w-12 mx-auto mb-4 text-gray-300" />
+              <p>Keine Ausgangsrechnungen gefunden</p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Modals */}
+      {showModal && (
+        <InvoiceFormModal formData={formData} setFormData={setFormData} editingInvoice={editingInvoice}
+          onSubmit={handleSubmit} onClose={resetForm} customers={customers} />
+      )}
+      {showEInvoiceModal && selectedInvoiceForEInvoice && (
+        <EInvoiceModal invoice={selectedInvoiceForEInvoice} formats={eInvoiceFormats}
+          onDownload={handleDownloadEInvoice} onClose={() => setShowEInvoiceModal(false)} />
+      )}
+      {showFromDeliveryNote && (
+        <DeliveryNoteSelectionModal deliveryNotes={deliveryNotes} customers={customers}
+          onSelect={handleCreateFromDeliveryNote} onClose={() => setShowFromDeliveryNote(false)} />
+      )}
+      {showFromOrderConfirmation && (
+        <OrderConfirmationSelectionModal orderConfirmations={orderConfirmations} customers={customers}
+          onSelect={handleCreateFromOrderConfirmation} onClose={() => setShowFromOrderConfirmation(false)} />
+      )}
+      {showCreditNoteModal && selectedInvoiceForCredit && (
+        <CreditNoteModal selectedInvoice={selectedInvoiceForCredit} creditNoteData={creditNoteData}
+          setCreditNoteData={setCreditNoteData} onSubmit={handleCreditNoteSubmit}
+          onClose={() => setShowCreditNoteModal(false)} />
+      )}
+      {showEmailModal && emailInvoice && (
+        <EmailModal emailInvoice={emailInvoice} emailForm={emailForm} setEmailForm={setEmailForm}
+          onSubmit={handleSendEmail} onClose={() => setShowEmailModal(false)} />
+      )}
+      {showPaymentModal && paymentInvoice && (
+        <PaymentModal paymentInvoice={paymentInvoice} paymentInfo={paymentInfo}
+          paymentForm={paymentForm} setPaymentForm={setPaymentForm}
+          onConfirm={handlePaymentConfirm} toggleCreditNote={toggleCreditNote}
+          onClose={() => { setShowPaymentModal(false); setPaymentInvoice(null); }} />
+      )}
+      {showVorkasseModal && vorkasseInvoice && (
+        <VorkasseModal vorkasseInvoice={vorkasseInvoice} vorkasseForm={vorkasseForm}
+          setVorkasseForm={setVorkasseForm} onConfirm={handleVorkasseConfirm}
+          onClose={() => { setShowVorkasseModal(false); setVorkasseInvoice(null); }} />
+      )}
+      <PaymentHistoryModal invoice={paymentHistoryInvoice} open={showPaymentHistory}
+        onClose={() => { setShowPaymentHistory(false); setPaymentHistoryInvoice(null); }} />
+      {showFinalInvoiceModal && finalInvoiceSource && (
+        <FinalInvoiceModal invoice={finalInvoiceSource}
+          onConfirm={handleFinalInvoiceConfirm}
+          onClose={() => { setShowFinalInvoiceModal(false); setFinalInvoiceSource(null); }} />
+      )}
+    </>
+  );
+};
+
+export default OutgoingInvoicesTab;

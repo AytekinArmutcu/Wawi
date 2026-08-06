@@ -1,0 +1,211 @@
+import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Package, Users, AlertTriangle, TrendingUp, UserCheck, FileText, Calculator, CheckCircle } from 'lucide-react';
+
+const Dashboard = ({ apiClient }) => {
+  const navigate = useNavigate();
+  const [stats, setStats] = useState({
+    total_articles: 0,
+    total_suppliers: 0,
+    total_customers: 0,
+    total_invoices: 0,
+    pending_invoices: 0,
+    overdue_invoices: 0,
+    total_credit_notes: 0,
+    total_commissions: 0,
+    low_stock_items: 0,
+    recent_movements: 0
+  });
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchDashboardStats();
+  }, []);
+
+  const fetchDashboardStats = async () => {
+    try {
+      const response = await apiClient.get('/dashboard');
+      setStats(response.data);
+    } catch (error) {
+      console.error('Fehler beim Laden der Dashboard-Statistiken:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const statCards = [
+    {
+      title: 'Produkte gesamt',
+      value: stats.total_articles,
+      icon: Package,
+      color: 'text-[#86154B]',
+      bgColor: 'bg-blue-50'
+    },
+    {
+      title: 'Lieferanten',
+      value: stats.total_suppliers,
+      icon: Users,
+      color: 'text-green-600',
+      bgColor: 'bg-green-50'
+    },
+    {
+      title: 'Kunden',
+      value: stats.total_customers,
+      icon: UserCheck,
+      color: 'text-purple-600',
+      bgColor: 'bg-purple-50'
+    },
+    {
+      title: 'Rechnungen',
+      value: stats.total_invoices,
+      icon: FileText,
+      color: 'text-indigo-600',
+      bgColor: 'bg-indigo-50'
+    },
+    {
+      title: 'Offene Rechnungen',
+      value: stats.pending_invoices,
+      icon: Calculator,
+      color: 'text-orange-600',
+      bgColor: 'bg-orange-50'
+    },
+    {
+      title: 'Überfällige Rechnungen', 
+      value: stats.overdue_invoices,
+      icon: AlertTriangle,
+      color: 'text-red-600',
+      bgColor: 'bg-red-50'
+    },
+    {
+      title: 'Gutschriften',
+      value: stats.total_credit_notes,
+      icon: CheckCircle,
+      color: 'text-teal-600',
+      bgColor: 'bg-teal-50'
+    },
+    {
+      title: 'Provisionen (Monat)',
+      value: `€${stats.total_commissions.toFixed(0)}`,
+      icon: TrendingUp,
+      color: 'text-green-600',
+      bgColor: 'bg-green-50'
+    },
+    {
+      title: 'Niedrige Bestände',
+      value: stats.low_stock_items,
+      icon: AlertTriangle,
+      color: 'text-orange-600',
+      bgColor: 'bg-orange-50'
+    },
+    {
+      title: 'Bewegungen (7 Tage)',
+      value: stats.recent_movements,
+      icon: TrendingUp,
+      color: 'text-purple-600',
+      bgColor: 'bg-purple-50'
+    }
+  ];
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
+        <p className="text-gray-600">Überblick über Ihr Warenwirtschaftssystem</p>
+      </div>
+
+      {/* Stats Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+        {statCards.map((stat, index) => {
+          const Icon = stat.icon;
+          return (
+            <div key={index} className="card">
+              <div className="card-body">
+                <div className="flex items-center">
+                  <div className={`p-3 rounded-lg ${stat.bgColor}`}>
+                    <Icon className={`h-6 w-6 ${stat.color}`} />
+                  </div>
+                  <div className="ml-4">
+                    <p className="text-sm font-medium text-gray-600">{stat.title}</p>
+                    <p className="text-2xl font-bold text-gray-900">{stat.value}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Quick Actions */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="card">
+          <div className="card-header">
+            <h3 className="card-title">Schnellaktionen</h3>
+            <p className="card-subtitle">Häufig verwendete Funktionen</p>
+          </div>
+          <div className="card-body space-y-3">
+            <button 
+              className="btn btn-primary w-full justify-start"
+              onClick={() => navigate('/articles')}
+            >
+              <Package className="h-4 w-4" />
+              Neues Produkt hinzufügen
+            </button>
+            <button 
+              className="btn btn-secondary w-full justify-start"
+              onClick={() => navigate('/customers')}
+            >
+              <UserCheck className="h-4 w-4" />
+              Neuen Kunden hinzufügen
+            </button>
+            <button 
+              className="btn btn-secondary w-full justify-start"
+              onClick={() => navigate('/sales/inquiries')}
+            >
+              <FileText className="h-4 w-4" />
+              Neue Verkaufsanfrage erstellen
+            </button>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-header">
+            <h3 className="card-title">Systemhinweise</h3>
+            <p className="card-subtitle">Wichtige Informationen</p>
+          </div>
+          <div className="card-body space-y-3">
+            {stats.low_stock_items > 0 && (
+              <div className="p-3 bg-orange-50 border border-orange-200 rounded-md">
+                <div className="flex items-center">
+                  <AlertTriangle className="h-4 w-4 text-orange-600 mr-2" />
+                  <span className="text-sm text-orange-800">
+                    {stats.low_stock_items} Produkte haben niedrige Bestände
+                  </span>
+                </div>
+              </div>
+            )}
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-md">
+              <p className="text-sm text-blue-800">
+                System läuft stabil • Alle Services verfügbar
+              </p>
+            </div>
+            <div className="p-3 bg-green-50 border border-green-200 rounded-md">
+              <p className="text-sm text-green-800">
+                DSGVO-konform • Daten werden sicher verarbeitet
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default Dashboard;

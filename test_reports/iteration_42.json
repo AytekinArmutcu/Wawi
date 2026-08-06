@@ -1,0 +1,89 @@
+{
+  "summary": "Multi-Variant Calculation feature testing complete. Backend endpoint PUT /api/purchase-inquiries/{id}/items/{index}/variants works correctly. Frontend PriceCalculationModal and AllCalcModal correctly display variant mode with purple info banners, 'Alle X Varianten berechnen' button, and hidden Material/Menge fields when variants exist.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_multi_variant_calculation.py",
+    "/app/test_reports/pytest/pytest_multi_variant.xml",
+    ".screenshots/ea002_3_variants.png",
+    ".screenshots/price_calc_3_variants.png",
+    ".screenshots/all_calc_3_variants.png"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "PriceCalculationModal.js correctly implements hasVariants check and shows variant UI elements (data-testid='variant-calc-info', data-testid='calc-all-variants-btn')",
+    "AllCalcModal.js correctly shows variant badge and hides Material/Menge fields for positions with variants",
+    "Backend routes/purchase.py line 1072-1092 implements PUT variants endpoint correctly with proper validation",
+    "VariantsTable.js generateVariants() function correctly generates variants from material × quantities (line 50: returns empty if materials <= 1 && quantities <= 1)",
+    "PurchaseInquiryDetailPage.js correctly passes variants prop to PriceCalculationModal (line 399)"
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_multi_variant_calculation.py"
+  ],
+  "success_rate": {
+    "backend": "100% (8/8 tests passed)",
+    "frontend": "100%"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Updated EA-2026-00002 item 0 with 3 variants: LDPE 50µ × 10k/25k/50k with EK prices 78/72/65 EUR",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Multi-variant calculation feature fully tested and working. EA-2026-00002 has 3 variants persisted. PriceCalculationModal shows variant mode when variants exist (purple banner, 'Alle X Varianten berechnen' button, hidden Material/Menge). AllCalcModal shows variant badge and variant info section for positions with variants.",
+  "features_tested": {
+    "backend_variants_endpoint": {
+      "status": "PASS",
+      "endpoint": "PUT /api/purchase-inquiries/{id}/items/{index}/variants",
+      "evidence": "8 pytest tests passed including save, retrieve, validation"
+    },
+    "price_calculation_modal_variant_info_banner": {
+      "status": "PASS",
+      "test_id": "data-testid='variant-calc-info'",
+      "evidence": "Purple banner shows '3 Varianten erkannt (Material x Staffelmenge)'"
+    },
+    "price_calculation_modal_all_variants_button": {
+      "status": "PASS",
+      "test_id": "data-testid='calc-all-variants-btn'",
+      "evidence": "Button shows 'Alle 3 Varianten berechnen' instead of single 'Preis berechnen'"
+    },
+    "price_calculation_modal_hidden_fields": {
+      "status": "PASS",
+      "evidence": "Material and Menge fields are hidden when variants exist (not found in DOM)"
+    },
+    "all_calc_modal_variant_badge": {
+      "status": "PASS",
+      "evidence": "Position 1 shows '3 Varianten' badge in purple"
+    },
+    "all_calc_modal_variant_list": {
+      "status": "PASS",
+      "evidence": "Shows '3 Varianten werden einzeln kalkuliert:' with Basis badge on first variant"
+    },
+    "all_calc_modal_hidden_fields": {
+      "status": "PASS",
+      "evidence": "Material select not visible for positions with variants"
+    },
+    "variants_section_on_detail_page": {
+      "status": "PASS",
+      "test_id": "data-testid='variants-section'",
+      "evidence": "Shows 'Varianten (3)' table with all 3 variants and their EK prices"
+    }
+  },
+  "variant_data_verified": {
+    "inquiry": "EA-2026-00002",
+    "item_index": 0,
+    "variants": [
+      {"label": "LDPE 50 µ - 10.000 Stk", "quantity": 10000, "is_base": true, "purchase_price_per_1000": 78.00},
+      {"label": "LDPE 50 µ - 25.000 Stk", "quantity": 25000, "is_base": false, "purchase_price_per_1000": 72.00},
+      {"label": "LDPE 50 µ - 50.000 Stk", "quantity": 50000, "is_base": false, "purchase_price_per_1000": 65.00}
+    ]
+  }
+}

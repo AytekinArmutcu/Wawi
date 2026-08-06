@@ -1,0 +1,70 @@
+{
+  "summary": "Wareneingang manual 'An Logistik' feature tested successfully. All filter badges, button visibility logic, and send-to-logistics functionality working correctly. Backend APIs verified with pytest, frontend UI verified with Playwright.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_warehouse_incoming_logistics.py",
+    "/app/test_reports/pytest/pytest_warehouse_incoming_logistics.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Code is clean and well-structured",
+    "data-testid attributes properly implemented for filter badges and buttons",
+    "Filter logic correctly uses sent_to_logistics field from API response",
+    "An Logistik button visibility logic correct: shows only when delivered_quantity > 0 AND not sent_to_logistics"
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_warehouse_incoming_logistics.py"
+  ],
+  "success_rate": {
+    "backend": "100% (4 passed, 1 skipped)",
+    "frontend": "100%"
+  },
+  "test_credentials": "Email: admin@test.de, Password: admin123",
+  "seed_data_creation": "Reset one item to sent_to_logistics=False for testing An Logistik button",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Wareneingang manual send-to-logistics feature complete. 8 items in test data, all currently sent to logistics. Filter badges work correctly. To test An Logistik button again, reset an item's sent_to_logistics to False in database.",
+  "features_tested": {
+    "filter_badges": {
+      "status": "PASS",
+      "details": {
+        "offen_badge": "Shows correct count of items not sent to logistics",
+        "in_logistik_badge": "Shows correct count of items sent to logistics",
+        "default_filter": "Offen filter active by default (has ring-2 class)",
+        "toggle_behavior": "Clicking badge toggles filter, clicking both shows all items"
+      }
+    },
+    "an_logistik_button": {
+      "status": "PASS",
+      "details": {
+        "visibility": "Button only visible when delivered_quantity > 0 AND not sent_to_logistics",
+        "click_action": "Sends item to logistics, shows toast, item disappears from Offen list",
+        "badge_update": "Offen count decreases, In Logistik count increases after send"
+      }
+    },
+    "gesendet_status": {
+      "status": "PASS",
+      "details": "Green 'Gesendet' badge shown for items in In Logistik view"
+    },
+    "receive_items_no_auto_send": {
+      "status": "PASS",
+      "details": "PUT /warehouse/incoming/receive does NOT auto-send to logistics - verified via pytest"
+    },
+    "send_to_logistics_endpoint": {
+      "status": "PASS",
+      "details": "POST /warehouse/incoming/send-to-logistics works correctly - creates packing item and marks sent_to_logistics=True"
+    },
+    "sent_to_logistics_field": {
+      "status": "PASS",
+      "details": "GET /warehouse/incoming/items returns sent_to_logistics boolean field correctly"
+    }
+  }
+}

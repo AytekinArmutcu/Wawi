@@ -1,0 +1,326 @@
+"""
+Customer Routes für das ERP-System.
+
+Pure CRUD + history + analytics endpoints. Heavy data-shaping helpers live in
+``routes.helpers.entities`` and the per-customer analytics logic lives in
+``services.customer_analytics`` so this module stays focused on HTTP wiring.
+"""
+from datetime import datetime, timezone
+from typing import List
+import uuid
+
+from fastapi import APIRouter, Body, Depends, HTTPException
+
+from models import (
+    Customer, CustomerCreate, CustomerHistory, CustomerHistoryCreate,
+    User, UserRole,
+)
+from services.customer_analytics import (
+    aggregate_products_from_invoices,
+    build_documents_timeline,
+    compute_sales_stats,
+)
+from .helpers import (
+    generate_customer_number,
+    generate_interessent_number,
+    get_current_user,
+    get_db,
+    parse_customer_from_mongo,
+    prepare_customer_for_mongo,
+)
+
+router = APIRouter()
+
+
+async def _ensure_single_internal_warehouse(db, payload: dict, customer_id: str | None) -> None:
+    """Stellt sicher, dass maximal genau ein Kunde mit `is_internal_warehouse=True`
+    existiert. Bei Verstoß wird `HTTPException(400)` geworfen.
+    """
+    if not payload.get("is_internal_warehouse"):
+        return
+    query = {"is_internal_warehouse": True}
+    if customer_id:
+        query["id"] = {"$ne": customer_id}
+    other = await db.customers.find_one(query, {"_id": 0, "id": 1, "company": 1, "last_name": 1})
+    if other:
+        label = other.get("company") or other.get("last_name") or other.get("id")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Es existiert bereits ein Lager-Kunde: '{label}'. Pro System ist nur ein Lager-Kunde erlaubt.",
+        )
+
+
+# ============================================================================
+# CUSTOMER CRUD ROUTES
+# ============================================================================
+
+@router.get("/customers/internal-warehouse", response_model=Customer)
+async def get_internal_warehouse_customer(current_user: User = Depends(get_current_user)):
+    """Liefert den als Lager markierten Kunden (genau einer). 404, wenn keiner gesetzt ist."""
+    db = get_db()
+    doc = await db.customers.find_one({"is_internal_warehouse": True})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Kein Lager-Kunde definiert")
+    return Customer(**parse_customer_from_mongo(doc))
+
+
+@router.post("/customers", response_model=Customer)
+async def create_customer(customer_data: CustomerCreate, current_user: User = Depends(get_current_user)):
+    """Create a new customer"""
+    db = get_db()
+
+    if not customer_data.customer_number:
+        customer_data.customer_number = await generate_customer_number()
+
+    customer_dict = prepare_customer_for_mongo(customer_data.dict())
+    await _ensure_single_internal_warehouse(db, customer_dict, None)
+    customer = Customer(**customer_dict)
+    await db.customers.insert_one(customer.dict())
+    return customer
+
+
+@router.post("/customers/quick-create")
+async def quick_create_customer(data: dict, current_user: User = Depends(get_current_user)):
+    """Quick-create a customer as Interessent (lead) with just a name"""
+    db = get_db()
+
+    company = data.get("company", "").strip()
+    if not company:
+        raise HTTPException(status_code=400, detail="Firmenname erforderlich")
+
+    interessent_number = await generate_interessent_number()
+    now = datetime.now(timezone.utc).isoformat()
+
+    customer = {
+        "id": str(uuid.uuid4()),
+        "customer_number": interessent_number,
+        "customer_type": "interessent",
+        "company": company,
+        "first_name": "",
+        "last_name": "",
+        "billing_address": None,
+        "delivery_addresses": [],
+        "email_order_confirmation": None,
+        "email_invoices": None,
+        "contacts": [],
+        "payment_terms": "net_30",
+        "payment_method": "bank_transfer",
+        "vat_id": None,
+        "language": "de",
+        "sales_representative": None,
+        "delivery_times": None,
+        "has_loading_dock": False,
+        "max_pallet_height": None,
+        "pallet_type": "euro_pallet",
+        "neutral_labels": False,
+        "is_vat_free": False,
+        "notes": None,
+        "is_active": True,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+    await db.customers.insert_one(customer)
+    customer.pop("_id", None)
+    return customer
+
+
+@router.get("/customers", response_model=List[Customer])
+async def get_customers(current_user: User = Depends(get_current_user)):
+    """Get all customers"""
+    db = get_db()
+
+    customers = await db.customers.find({}, {"_id": 0}).sort("created_at", -1).limit(500).to_list(500)
+    result = []
+    for customer in customers:
+        try:
+            result.append(Customer(**parse_customer_from_mongo(customer)))
+        except Exception as e:
+            print(f"Error parsing customer {customer.get('id', 'unknown')}: {e}")
+            continue
+    return result
+
+
+@router.get("/customers/{customer_id}", response_model=Customer)
+async def get_customer(customer_id: str, current_user: User = Depends(get_current_user)):
+    """Get a specific customer"""
+    db = get_db()
+
+    customer = await db.customers.find_one({"id": customer_id})
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return Customer(**parse_customer_from_mongo(customer))
+
+
+@router.put("/customers/{customer_id}", response_model=Customer)
+async def update_customer(customer_id: str, customer_data: CustomerCreate, current_user: User = Depends(get_current_user)):
+    """Update a customer"""
+    db = get_db()
+
+    existing_customer = await db.customers.find_one({"id": customer_id})
+    if not existing_customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    update_data = prepare_customer_for_mongo(customer_data.dict())
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    await _ensure_single_internal_warehouse(db, update_data, customer_id)
+
+    if not update_data.get("customer_number"):
+        update_data["customer_number"] = existing_customer.get("customer_number")
+
+    await db.customers.update_one({"id": customer_id}, {"$set": update_data})
+
+    customer = await db.customers.find_one({"id": customer_id})
+    return Customer(**parse_customer_from_mongo(customer))
+
+
+@router.delete("/customers/{customer_id}")
+async def delete_customer(customer_id: str, current_user: User = Depends(get_current_user)):
+    """Delete a customer (admin only)"""
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    result = await get_db().customers.delete_one({"id": customer_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return {"message": "Customer deleted successfully"}
+
+
+@router.post("/customers/bulk-delete")
+async def bulk_delete_customers(customer_ids: List[str], current_user: User = Depends(get_current_user)):
+    """Bulk delete customers (admin only)"""
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    result = await get_db().customers.delete_many({"id": {"$in": customer_ids}})
+    return {"message": f"{result.deleted_count} customers deleted successfully", "deleted_count": result.deleted_count}
+
+
+@router.post("/customers/{customer_id}/delivery-addresses")
+async def add_delivery_address(customer_id: str, address: dict = Body(...), current_user: User = Depends(get_current_user)):
+    """Add a delivery address to a customer and return the new address with ID."""
+    db = get_db()
+    customer = await db.customers.find_one({"id": customer_id})
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    new_address = {
+        "id": str(uuid.uuid4()),
+        "address_type": "delivery",
+        "name": address.get("name", ""),
+        "company": address.get("company", ""),
+        "street": address.get("street", ""),
+        "postal_code": address.get("postal_code", ""),
+        "city": address.get("city", ""),
+        "country": address.get("country", "Deutschland"),
+        "additional_info": address.get("additional_info", ""),
+        "is_default": False,
+    }
+
+    await db.customers.update_one(
+        {"id": customer_id},
+        {"$push": {"delivery_addresses": new_address}},
+    )
+    return new_address
+
+
+# ============================================================================
+# CUSTOMER HISTORY ROUTES
+# ============================================================================
+
+@router.post("/customers/{customer_id}/history", response_model=CustomerHistory)
+async def create_customer_history(customer_id: str, history_data: CustomerHistoryCreate, current_user: User = Depends(get_current_user)):
+    """Add history entry for a customer"""
+    db = get_db()
+
+    customer = await db.customers.find_one({"id": customer_id})
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    history = CustomerHistory(**history_data.dict(), user_id=current_user.id)
+    await db.customer_history.insert_one(history.dict())
+    return history
+
+
+@router.get("/customers/{customer_id}/history", response_model=List[CustomerHistory])
+async def get_customer_history(customer_id: str, current_user: User = Depends(get_current_user)):
+    """Get history for a customer"""
+    history = await get_db().customer_history.find({"customer_id": customer_id}).sort("timestamp", -1).to_list(1000)
+    return [CustomerHistory(**item) for item in history]
+
+
+@router.delete("/customers/{customer_id}/history/{history_id}")
+async def delete_customer_history(customer_id: str, history_id: str, current_user: User = Depends(get_current_user)):
+    """Delete a history entry"""
+    result = await get_db().customer_history.delete_one({"id": history_id, "customer_id": customer_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="History entry not found")
+    return {"message": "History entry deleted successfully"}
+
+
+# ============================================================================
+# CUSTOMER DATA ROUTES
+# ============================================================================
+
+async def _ensure_customer_exists(customer_id: str) -> None:
+    if not await get_db().customers.find_one({"id": customer_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+
+@router.get("/customers/{customer_id}/sales")
+async def get_customer_sales(customer_id: str, current_user: User = Depends(get_current_user)):
+    """Get customer sales/revenue data"""
+    await _ensure_customer_exists(customer_id)
+
+    invoices = await get_db().invoices.find(
+        {"customer_id": customer_id},
+        {"_id": 0, "id": 1, "status": 1, "created_at": 1, "gross_total": 1},
+    ).limit(500).to_list(500)
+
+    return {"customer_id": customer_id, **compute_sales_stats(invoices)}
+
+
+@router.get("/customers/{customer_id}/products")
+async def get_customer_products(customer_id: str, current_user: User = Depends(get_current_user)):
+    """Get products/articles purchased by customer"""
+    await _ensure_customer_exists(customer_id)
+
+    invoices = await get_db().invoices.find(
+        {"customer_id": customer_id},
+        {"_id": 0, "id": 1, "status": 1, "items": 1},
+    ).limit(500).to_list(500)
+
+    products = aggregate_products_from_invoices(invoices)
+    return {
+        "customer_id": customer_id,
+        "products": products,
+        "unique_products": len(products),
+        "total_orders": len(invoices),
+    }
+
+
+@router.get("/customers/{customer_id}/documents")
+async def get_customer_documents(customer_id: str, current_user: User = Depends(get_current_user)):
+    """Get document history for customer"""
+    await _ensure_customer_exists(customer_id)
+    db = get_db()
+
+    invoices = await db.invoices.find(
+        {"customer_id": customer_id},
+        {"_id": 0, "id": 1, "invoice_number": 1, "created_at": 1, "status": 1, "gross_total": 1},
+    ).sort("created_at", -1).limit(100).to_list(100)
+    credit_notes = await db.credit_notes.find({"customer_id": customer_id}).sort("created_at", -1).to_list(1000)
+    packing_lists = await db.packing_lists.find({"customer_id": customer_id}).sort("created_at", -1).to_list(1000)
+
+    documents = build_documents_timeline(invoices, credit_notes, packing_lists)
+
+    return {
+        "customer_id": customer_id,
+        "documents": documents,
+        "total_documents": len(documents),
+        "document_types": {
+            "invoices": len([d for d in documents if d["type"] == "invoice"]),
+            "credit_notes": len([d for d in documents if d["type"] == "credit_note"]),
+            "packing_lists": len([d for d in documents if d["type"] == "packing_list"]),
+        },
+    }

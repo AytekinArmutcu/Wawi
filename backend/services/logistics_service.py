@@ -1,0 +1,617 @@
+"""
+Logistics service layer.
+
+Extracts business logic from `routes/logistics.py` so the routes stay thin
+HTTP wrappers. Functions here receive an `AsyncIOMotorDatabase` instance
+explicitly and never depend on FastAPI globals.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import uuid as _uuid
+
+from fastapi import HTTPException
+
+from models import (
+    DeliveryNote, DeliveryNoteItem, RegisteredFreight,
+)
+
+
+# ---------------------------------------------------------------------------
+# Inherit-field mapping for partial splits (Restposten)
+# ---------------------------------------------------------------------------
+
+# Mapping von Modal-Checkbox-Keys zu konkreten PackingItem-Feldlisten.
+# Maße (width/length/height) sind nicht hier, weil sie immer übernommen werden.
+INHERIT_FIELD_GROUPS = {
+    "order_number": ["order_number"],
+    "delivery_week": [
+        "delivery_week_ab", "delivery_year_ab",
+        "delivery_week_customer", "delivery_year_customer",
+    ],
+    "freight_group": [
+        "freight_group_id", "pallet_group_id", "pack_type",
+        "palette_width", "palette_length", "palette_height", "palette_type",
+    ],
+    "urgent_flag": ["is_urgent"],
+    "internal_notes": ["notes"],
+    "references": [
+        "purchase_order_id", "order_confirmation_id", "confirmation_number",
+        "running_sheet_id", "quote_id",
+    ],
+}
+
+# Felder, die UNABHÄNGIG von Checkboxen immer aufs neue Item kopiert werden.
+# Maße (width/length/height) gehören dazu: ohne sie ist der Restposten
+# nicht eindeutig dimensioniert.
+ALWAYS_INHERITED = [
+    "customer_id", "customer_number", "customer_name",
+    "article_id", "article_name", "variant_id", "variant_number",
+    "position_number", "weight_per_1000",
+    "width", "length", "height",
+]
+
+
+# ---------------------------------------------------------------------------
+# Enrichment: shipping_info + weight_kg for packing items
+# ---------------------------------------------------------------------------
+
+async def enrich_packing_items_with_shipping_info(items: list, db) -> list:
+    """Add shipping_info (incl. has_loading_dock) and weight_kg to packing items."""
+    from utils.weight import calculate_weight_per_1000
+
+    customer_ids = list({i.get("customer_id") for i in items if i.get("customer_id")})
+    quote_ids = list({i.get("quote_id") for i in items if i.get("quote_id")})
+    article_ids = list({i.get("article_id") for i in items if i.get("article_id")})
+
+    customers_map = {}
+    if customer_ids:
+        customers = await db.customers.find(
+            {"id": {"$in": customer_ids}},
+            {"_id": 0, "id": 1, "max_pallet_height": 1, "pallet_type": 1,
+             "billing_address": 1, "neutral_labels": 1, "frei_haus": 1, "has_loading_dock": 1}
+        ).to_list(len(customer_ids))
+        customers_map = {c["id"]: c for c in customers}
+
+    sheets_map = {}
+    if quote_ids:
+        sheets = await db.running_sheets.find(
+            {"quote_id": {"$in": quote_ids}},
+            {"_id": 0, "quote_id": 1, "delivery_address": 1, "delivery_country": 1,
+             "labels": 1, "shipping_conditions": 1, "delivery_terms": 1,
+             "delivery_time": 1, "calendar_week_request": 1, "sample_enol": 1,
+             "max_pallet_height": 1}
+        ).to_list(len(quote_ids))
+        sheets_map = {s["quote_id"]: s for s in sheets}
+
+    articles_map = {}
+    if article_ids:
+        articles = await db.articles.find(
+            {"id": {"$in": article_ids}},
+            {"_id": 0, "id": 1, "name": 1, "weight_per_1000": 1, "variants": 1}
+        ).to_list(len(article_ids))
+        articles_map = {a["id"]: a for a in articles}
+
+    # Fetch business rules for weight calculation fallback
+    business_rules = await db.business_rules.find_one({}, {"_id": 0})
+    wc = (business_rules or {}).get("weight_calculation", {})
+    wc_formulas = wc.get("formulas", [])
+    wc_densities = wc.get("material_densities", [])
+    wc_adjustments = wc.get("length_adjustments", [])
+    wc_enabled = wc.get("enabled", False) and wc_formulas and wc_densities
+
+    for item in items:
+        sheet = sheets_map.get(item.get("quote_id"))
+        cust = customers_map.get(item.get("customer_id"))
+        max_ph = None
+        if sheet and sheet.get("max_pallet_height"):
+            max_ph = sheet["max_pallet_height"]
+        elif cust and cust.get("max_pallet_height"):
+            max_ph = cust["max_pallet_height"]
+
+        if sheet:
+            item["shipping_info"] = {
+                "delivery_address": sheet.get("delivery_address"),
+                "delivery_country": sheet.get("delivery_country"),
+                "labels": sheet.get("labels"),
+                "shipping_conditions": sheet.get("shipping_conditions"),
+                "delivery_terms": sheet.get("delivery_terms"),
+                "delivery_time": sheet.get("delivery_time"),
+                "calendar_week_request": sheet.get("calendar_week_request"),
+                "sample_enol": sheet.get("sample_enol"),
+                "max_pallet_height": max_ph,
+                "has_loading_dock": cust.get("has_loading_dock", False) if cust else False,
+            }
+        elif cust:
+            ba = cust.get("billing_address") or {}
+            addr = f"{ba.get('street', '')}, {ba.get('postal_code', '')} {ba.get('city', '')}".strip(", ")
+            label_parts = []
+            if cust.get("neutral_labels"):
+                label_parts.append("neutrale Etiketten")
+            if cust.get("frei_haus"):
+                label_parts.append("Frei Haus")
+            pallet_map = {"euro_pallet": "Europalette", "disposable_pallet": "Einwegpalette"}
+            delivery_terms = pallet_map.get(cust.get("pallet_type"), "")
+            item["shipping_info"] = {
+                "delivery_address": addr if addr else None,
+                "delivery_country": ba.get("country"),
+                "labels": ", ".join(label_parts) if label_parts else None,
+                "delivery_terms": delivery_terms or None,
+                "max_pallet_height": max_ph,
+                "has_loading_dock": cust.get("has_loading_dock", False),
+            }
+        elif max_ph:
+            item["shipping_info"] = {"max_pallet_height": max_ph}
+
+        # Enrich weight_kg from order-flow weight_per_1000, variant, or business rules
+        if not item.get("weight_kg"):
+            qty = float(item.get("quantity_packed") or item.get("quantity_production") or 0)
+            w1000 = None
+
+            # Priority 1: weight_per_1000 carried from order flow (already in kg)
+            if item.get("weight_per_1000"):
+                w1000 = float(item["weight_per_1000"])
+
+            # Priority 2+: fallback to variant / business rules / article
+            if not w1000:
+                article = articles_map.get(item.get("article_id"))
+                if article:
+                    vid = item.get("variant_id")
+                    variant = None
+                    if vid:
+                        variant = next(
+                            (v for v in (article.get("variants") or []) if v.get("id") == vid),
+                            None,
+                        )
+                        if variant and variant.get("weight_per_1000"):
+                            # stored in grams → convert to kg
+                            w1000 = float(variant["weight_per_1000"]) / 1000
+
+                    # Fallback: calculate from business rules
+                    if not w1000 and wc_enabled and variant:
+                        calc_w = calculate_weight_per_1000(
+                            variant=variant,
+                            article_name=article.get("name", ""),
+                            formulas=wc_formulas,
+                            material_densities=wc_densities,
+                            length_adjustments=wc_adjustments,
+                        )
+                        if calc_w:
+                            w1000 = calc_w
+
+                    # Last fallback: article-level weight_per_1000
+                    if not w1000 and article.get("weight_per_1000"):
+                        w1000 = float(article["weight_per_1000"]) / 1000
+
+            if w1000 and qty:
+                item["weight_kg"] = round((qty / 1000) * w1000, 2)
+                item["weight_per_1000"] = round(w1000, 3)
+
+        # Normalize scheduled_send_at to ISO-8601 UTC string so JS clients
+        # interpret it correctly (otherwise naive datetimes are treated as local time).
+        sched = item.get("scheduled_send_at")
+        if isinstance(sched, datetime):
+            if sched.tzinfo is None:
+                sched = sched.replace(tzinfo=timezone.utc)
+            item["scheduled_send_at"] = sched.isoformat()
+
+    return items
+
+
+# ---------------------------------------------------------------------------
+# Partial split (Restposten) for send-to-warehouse
+# ---------------------------------------------------------------------------
+
+async def apply_partial_split(db, candidates, reason, inherit_fields, user_label, now):
+    """Für jedes Kandidaten-Item mit Differenz `quantity_packed < quantity_production`
+    wird ein Restposten angelegt und das Original auf `quantity_packed` reduziert.
+    Bei Grund "Lagerware" wird der Restposten dem Lager-Kunden zugeordnet (Reroute).
+    Gibt die Anzahl erstellter Restposten zurück."""
+    split_count = 0
+    ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
+
+    # Bei "Lagerware" → einmalig den Lager-Kunden laden (falls vorhanden).
+    warehouse_customer = None
+    if reason == "Lagerware":
+        warehouse_customer = await db.customers.find_one({"is_internal_warehouse": True})
+
+    for original in candidates:
+        prod = int(original.get("quantity_production") or 0)
+        packed = int(original.get("quantity_packed") or 0)
+        if not (0 < packed < prod):
+            continue
+        rest = prod - packed
+
+        # Restposten zusammenbauen
+        rest_item = {"id": str(_uuid.uuid4())}
+        for f in ALWAYS_INHERITED:
+            if original.get(f) is not None:
+                rest_item[f] = original[f]
+        for group_key, fields in INHERIT_FIELD_GROUPS.items():
+            if group_key in inherit_fields:
+                for f in fields:
+                    if original.get(f) is not None:
+                        rest_item[f] = original[f]
+
+        # Lagerware: Kunden-Reroute auf den Lager-Kunden, falls definiert.
+        if warehouse_customer:
+            rest_item["customer_id"] = warehouse_customer["id"]
+            rest_item["customer_number"] = warehouse_customer.get("customer_number")
+            rest_item["customer_name"] = (
+                warehouse_customer.get("company")
+                or f"{warehouse_customer.get('first_name','')} {warehouse_customer.get('last_name','')}".strip()
+                or "Eigenes Lager"
+            )
+
+        rest_item.update({
+            "quantity_production": rest,
+            "quantity_packed": 0,
+            "status": "offen",
+            "is_anonymous": original.get("is_anonymous", False),
+            "warehouse_notes": (
+                f"[{ts_label}] Restposten aus Original (Best-Nr "
+                f"{original.get('order_number') or '-'}, {rest} Stk., Grund: {reason}) "
+                f"erzeugt durch {user_label}"
+            ),
+            "created_by": user_label,
+            "created_at": now,
+        })
+
+        await db.packing_items.insert_one(rest_item)
+
+        # Original auf verpackte Menge reduzieren
+        await db.packing_items.update_one(
+            {"id": original["id"]},
+            {"$set": {"quantity_production": packed, "updated_at": now}},
+        )
+        split_count += 1
+
+    return split_count
+
+
+# ---------------------------------------------------------------------------
+# Scheduled sends worker
+# ---------------------------------------------------------------------------
+
+async def process_scheduled_sends(db):
+    """Find scheduled_send_at <= now AND status='offen', flip to 'in_verpackung'."""
+    now = datetime.now(timezone.utc)
+    due = await db.packing_items.find(
+        {"scheduled_send_at": {"$lte": now}, "status": "offen"},
+        {"_id": 0, "id": 1, "freight_group_id": 1},
+    ).to_list(1000)
+    if not due:
+        return {"processed": 0}
+
+    ids = [d["id"] for d in due]
+    group_ids = {d["freight_group_id"] for d in due if d.get("freight_group_id")}
+
+    update_fields = {
+        "status": "in_verpackung",
+        "updated_at": now,
+    }
+    if group_ids:
+        await db.packing_items.update_many(
+            {"freight_group_id": {"$in": list(group_ids)}, "status": "offen"},
+            {"$set": {**update_fields, "pack_type": "palette"}, "$unset": {"scheduled_send_at": ""}},
+        )
+    result = await db.packing_items.update_many(
+        {"id": {"$in": ids}, "status": "offen"},
+        {"$set": update_fields, "$unset": {"scheduled_send_at": ""}},
+    )
+    return {"processed": max(result.modified_count, len(ids))}
+
+
+# ---------------------------------------------------------------------------
+# Delivery note helpers
+# ---------------------------------------------------------------------------
+
+async def generate_delivery_note_number(db) -> str:
+    from routes.helpers import _get_number_config, _format_number
+
+    year = datetime.now().year
+    cfg = await _get_number_config("delivery_note")
+    prefix = cfg["prefix"]
+    search_prefix = f"{prefix}-{year}-"
+    last = await db.delivery_notes.find(
+        {"delivery_note_number": {"$regex": f"^{search_prefix}"}},
+        {"_id": 0, "delivery_note_number": 1}
+    ).sort("delivery_note_number", -1).limit(1).to_list(1)
+    if last:
+        last_num = int(last[0]["delivery_note_number"].split("-")[-1])
+        return _format_number(prefix, cfg["include_year"], cfg["digits"], last_num + 1)
+    return _format_number(prefix, cfg["include_year"], cfg["digits"], 1)
+
+
+async def auto_create_delivery_note(
+    db,
+    freight: RegisteredFreight,
+    packing_item_ids: list,
+    current_user,
+    create_data=None,
+) -> str | None:
+    """Auto-generate a delivery note when freight is registered."""
+    note_items = []
+    packing_items = []
+    if packing_item_ids:
+        packing_items = await db.packing_items.find(
+            {"id": {"$in": packing_item_ids}}, {"_id": 0}
+        ).to_list(100)
+
+    for pi in packing_items:
+        note_items.append(DeliveryNoteItem(
+            position_number=pi.get("position_number") or (len(note_items) + 1),
+            article_name=pi.get("article_name"),
+            variant_number=pi.get("variant_number"),
+            quantity=pi.get("quantity_packed") or pi.get("quantity_production", 0),
+            unit="Stück",
+            notes=None,
+        ))
+
+    # If no packing items, create a single item from content_description
+    if not note_items and freight.content_description:
+        note_items.append(DeliveryNoteItem(
+            position_number=1,
+            article_name=freight.content_description,
+            quantity=1,
+            unit="Stück",
+        ))
+
+    # Sender = company info
+    sender_name = sender_address = sender_zip = sender_city = sender_country = None
+    company = await db.settings.find_one({"type": "company"}, {"_id": 0})
+    if company:
+        cd = company.get("data", {})
+        sender_name = cd.get("name")
+        sender_address = cd.get("address")
+        sender_zip = cd.get("zip")
+        sender_city = cd.get("city")
+        sender_country = cd.get("country", "Deutschland")
+
+    # Anonymization
+    is_anonymous = False
+    anon_sender_name = anon_sender_address = anon_sender_zip = anon_sender_city = anon_sender_country = None
+    if create_data and getattr(create_data, "anonymize_delivery_note", False):
+        is_anonymous = True
+        anon_sender_name = getattr(create_data, "anonymous_sender_name", None)
+        anon_sender_address = getattr(create_data, "anonymous_sender_address", None)
+        anon_sender_zip = getattr(create_data, "anonymous_sender_zip", None)
+        anon_sender_city = getattr(create_data, "anonymous_sender_city", None)
+        anon_sender_country = getattr(create_data, "anonymous_sender_country", None)
+
+    number = await generate_delivery_note_number(db)
+
+    note = DeliveryNote(
+        delivery_note_number=number,
+        order_number=freight.order_number,
+        customer_name=freight.customer_name,
+        customer_id=freight.customer_id,
+        packing_item_ids=packing_item_ids or [],
+        sender_name=sender_name,
+        sender_address=sender_address,
+        sender_zip=sender_zip,
+        sender_city=sender_city,
+        sender_country=sender_country,
+        recipient_name=freight.customer_name,
+        recipient_address=freight.delivery_address,
+        recipient_zip=freight.delivery_zip,
+        recipient_city=freight.delivery_city,
+        recipient_country=freight.delivery_country or "Deutschland",
+        is_anonymous=is_anonymous,
+        anonymous_sender_name=anon_sender_name,
+        anonymous_sender_address=anon_sender_address,
+        anonymous_sender_zip=anon_sender_zip,
+        anonymous_sender_city=anon_sender_city,
+        anonymous_sender_country=anon_sender_country,
+        items=note_items,
+        delivery_date=freight.pickup_date,
+        notes=f"Automatisch erstellt aus Fracht ({freight.carrier or 'Spediteur'})",
+        status="erstellt",
+        created_by=current_user.id,
+    )
+    await db.delivery_notes.insert_one(note.dict())
+
+    # Update packing items with delivery note reference
+    if packing_item_ids:
+        await db.packing_items.update_many(
+            {"id": {"$in": packing_item_ids}},
+            {"$set": {"delivery_note_id": note.id, "delivery_note_requested": True,
+                      "updated_at": datetime.now(timezone.utc)}}
+        )
+
+    return note.id
+
+
+# ---------------------------------------------------------------------------
+# Lager-Pick (FIFO consumption)
+# ---------------------------------------------------------------------------
+
+async def perform_lager_pick(
+    db,
+    *,
+    article_id: str,
+    variant_id: str | None,
+    quantity: int,
+    customer_id: str,
+    transport_provider: str | None,
+    user_label: str,
+) -> dict:
+    """Entnimmt eine Stückzahl per FIFO aus dem Lager-Bestand und erstellt
+    ein neues Verpackungs-Item für den Zielkunden.
+
+    Raises HTTPException for invalid input or missing warehouse.
+    """
+    if not article_id or not customer_id or quantity <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="article_id, customer_id und quantity (>0) sind Pflichtfelder",
+        )
+
+    warehouse = await db.customers.find_one({"is_internal_warehouse": True})
+    if not warehouse:
+        raise HTTPException(status_code=400, detail="Kein Lager-Kunde definiert")
+
+    target_customer = await db.customers.find_one({"id": customer_id})
+    if not target_customer:
+        raise HTTPException(status_code=400, detail="Empfänger-Kunde nicht gefunden")
+    if target_customer.get("is_internal_warehouse"):
+        raise HTTPException(status_code=400, detail="Ziel darf nicht der Lager-Kunde selbst sein")
+
+    query = {"customer_id": warehouse["id"], "article_id": article_id, "status": "offen"}
+    if variant_id:
+        query["variant_id"] = variant_id
+    else:
+        query["$or"] = [{"variant_id": {"$exists": False}}, {"variant_id": None}, {"variant_id": ""}]
+
+    sources = await db.packing_items.find(query).sort("created_at", 1).to_list(1000)
+
+    now = datetime.now(timezone.utc)
+    ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
+    target_name = (
+        target_customer.get("company")
+        or f"{target_customer.get('first_name','')} {target_customer.get('last_name','')}".strip()
+        or "Kunde"
+    )
+
+    remaining = quantity
+    consumed_ids: list[str] = []
+    template_source = None
+    for src in sources:
+        if remaining <= 0:
+            break
+        if template_source is None:
+            template_source = src
+        avail = int(src.get("quantity_production") or 0)
+        if avail <= 0:
+            continue
+        take = min(avail, remaining)
+        new_avail = avail - take
+        upd = {"updated_at": now}
+        if new_avail == 0:
+            # Fully consumed → mark as versendet so it disappears from stock.
+            upd["status"] = "versendet"
+            upd["quantity_production"] = 0
+        else:
+            upd["quantity_production"] = new_avail
+        await db.packing_items.update_one({"id": src["id"]}, {"$set": upd})
+        consumed_ids.append(src["id"])
+        remaining -= take
+
+    consumed_qty = quantity - remaining
+    if consumed_qty <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Kein verfügbarer Lagerbestand für diesen Artikel/diese Variante",
+        )
+
+    # Neues Pick-Item für den Zielkunden
+    pick_item = {"id": str(_uuid.uuid4())}
+    if template_source:
+        for f in ALWAYS_INHERITED:
+            if template_source.get(f) is not None:
+                pick_item[f] = template_source[f]
+    pick_item["customer_id"] = target_customer["id"]
+    pick_item["customer_number"] = target_customer.get("customer_number")
+    pick_item["customer_name"] = target_name
+
+    pick_item.update({
+        "quantity_production": consumed_qty,
+        "quantity_packed": 0,
+        "status": "in_verpackung",
+        "is_anonymous": False,
+        "created_by": user_label,
+        "created_at": now,
+        "warehouse_notes": (
+            f"[{ts_label}] Lager-Pick: {consumed_qty} Stk. aus Lagerbestand an "
+            f"„{target_name}\" durch {user_label}"
+            + (f" · Spediteur: {transport_provider}" if transport_provider else "")
+        ),
+    })
+    if transport_provider:
+        pick_item["transport_provider"] = transport_provider
+
+    await db.packing_items.insert_one(pick_item)
+
+    return {
+        "success": True,
+        "new_item_id": pick_item["id"],
+        "consumed": consumed_ids,
+        "consumed_qty": consumed_qty,
+        "shortfall": remaining,
+        "message": (
+            f"{consumed_qty} Stk. aus Lager an „{target_name}\" ausgelagert"
+            + (f" (Achtung: {remaining} Stk. fehlten im Bestand)" if remaining > 0 else "")
+        ),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Internal warehouse stock aggregation
+# ---------------------------------------------------------------------------
+
+async def get_internal_warehouse_stock(db) -> dict:
+    """Aggregierte Übersicht der Lagerware (Items, deren Kunde der systemweite
+    Lager-Kunde ist). Liefert pro Artikel/Variante Mengen aufgeschlüsselt
+    nach Status.
+    """
+    warehouse = await db.customers.find_one({"is_internal_warehouse": True})
+    if not warehouse:
+        return {"warehouse_customer": None, "items": [], "totals": {}}
+
+    pipeline = [
+        {"$match": {"customer_id": warehouse["id"]}},
+        {
+            "$group": {
+                "_id": {
+                    "article_id": "$article_id",
+                    "article_name": "$article_name",
+                    "variant_id": "$variant_id",
+                    "variant_number": "$variant_number",
+                },
+                "in_production": {
+                    "$sum": {"$cond": [{"$eq": ["$status", "offen"]}, "$quantity_production", 0]}
+                },
+                "in_packaging": {
+                    "$sum": {"$cond": [{"$eq": ["$status", "in_verpackung"]}, "$quantity_production", 0]}
+                },
+                "ready": {
+                    "$sum": {"$cond": [{"$eq": ["$status", "fertig"]}, "$quantity_production", 0]}
+                },
+                "in_stock": {
+                    "$sum": {"$cond": [{"$eq": ["$status", "versendet"]}, "$quantity_production", 0]}
+                },
+                "item_count": {"$sum": 1},
+            }
+        },
+        {"$sort": {"_id.article_name": 1}},
+    ]
+    rows = await db.packing_items.aggregate(pipeline).to_list(2000)
+
+    items = []
+    totals = {"in_production": 0, "in_packaging": 0, "ready": 0, "in_stock": 0}
+    for r in rows:
+        items.append({
+            "article_id": r["_id"].get("article_id"),
+            "article_name": r["_id"].get("article_name") or "—",
+            "variant_id": r["_id"].get("variant_id"),
+            "variant_number": r["_id"].get("variant_number"),
+            "in_production": int(r.get("in_production", 0)),
+            "in_packaging": int(r.get("in_packaging", 0)),
+            "ready": int(r.get("ready", 0)),
+            "in_stock": int(r.get("in_stock", 0)),
+            "item_count": int(r.get("item_count", 0)),
+        })
+        for k in totals:
+            totals[k] += int(r.get(k, 0))
+
+    return {
+        "warehouse_customer": {
+            "id": warehouse["id"],
+            "customer_number": warehouse.get("customer_number"),
+            "company": warehouse.get("company"),
+            "first_name": warehouse.get("first_name"),
+            "last_name": warehouse.get("last_name"),
+        },
+        "items": items,
+        "totals": totals,
+    }

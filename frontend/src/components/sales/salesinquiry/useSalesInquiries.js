@@ -1,0 +1,537 @@
+import { useState, useEffect, useRef } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { createEmptyPosition, calculateWeight } from './InquiryFormHelpers';
+import { findDuplicatePosition } from '../../../utils/itemFingerprint';
+import { getDefaultCreatorFilters } from '../../shared/CreatorFilter';
+
+import { useConfirm } from '../../../hooks/useConfirm';
+export default function useSalesInquiries({ apiClient, toast }) {
+  const navigate = useNavigate();
+  const confirm = useConfirm();
+  const location = useLocation();
+  const fileInputRef = useRef(null);
+
+  const [inquiries, setInquiries] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [articles, setArticles] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [folders, setFolders] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showForm, setShowForm] = useState(false);
+  const [productSettings, setProductSettings] = useState(null);
+  const [weightRules, setWeightRules] = useState(null);
+  const [productTemplates, setProductTemplates] = useState([]);
+
+  // Folder
+  const [folderName, setFolderName] = useState('');
+  const [folderColor, setFolderColor] = useState('#3B82F6');
+  const [folderIsPublic, setFolderIsPublic] = useState(false);
+  const [showFolderModal, setShowFolderModal] = useState(false);
+  const [selectedFolder, setSelectedFolder] = useState('all');
+
+  // Search & Filter
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  // Ersteller-Filter: Liste von user_ids (Mehrfachauswahl). Leere Liste = alle
+  // Ersteller anzeigen, Vorbelegung = nur eigene Anfragen.
+  const [creatorFilters, setCreatorFilters] = useState(getDefaultCreatorFilters);
+
+  // Form
+  const [selectedCustomer, setSelectedCustomer] = useState('');
+  const [selectedFolderForNewInquiry, setSelectedFolderForNewInquiry] = useState('');
+  const [positions, setPositions] = useState([createEmptyPosition(1)]);
+  const [notes, setNotes] = useState('');
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [editingInquiryId, setEditingInquiryId] = useState(null);
+
+  // Article search
+  const [articleSearchTerms, setArticleSearchTerms] = useState({});
+  const [variantSearchTerms, setVariantSearchTerms] = useState({});
+  const [showArticleDropdown, setShowArticleDropdown] = useState({});
+  const [showVariantDropdown, setShowVariantDropdown] = useState({});
+
+  // Customer search
+  const [customerSearchTerm, setCustomerSearchTerm] = useState('');
+  const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
+
+  // Purchase Order Import
+  const [poSearchTerm, setPoSearchTerm] = useState('');
+  const [poSearchResults, setPoSearchResults] = useState([]);
+  const [showPoSearchDropdown, setShowPoSearchDropdown] = useState(false);
+  const [loadingPoSearch, setLoadingPoSearch] = useState(false);
+  const [showPoImportModal, setShowPoImportModal] = useState(false);
+  const [selectedPurchaseOrder, setSelectedPurchaseOrder] = useState(null);
+  const [selectedPoItems, setSelectedPoItems] = useState([]);
+  const [poImportMode, setPoImportMode] = useState('replace');
+
+  // Mode: Create for Purchase Inquiry
+  const [createForPurchaseMode, setCreateForPurchaseMode] = useState(false);
+
+  useEffect(() => {
+    fetchData();
+    const params = new URLSearchParams(location.search);
+    const editId = params.get('edit');
+    if (editId) loadInquiryForEdit(editId);
+    const createForPurchase = params.get('createForPurchase');
+    if (createForPurchase === 'true') { setShowForm(true); setCreateForPurchaseMode(true); }
+    const handleClickOutside = () => { setShowArticleDropdown({}); setShowVariantDropdown({}); setShowCustomerDropdown(false); setShowPoSearchDropdown(false); };
+    document.addEventListener('click', handleClickOutside);
+    return () => document.removeEventListener('click', handleClickOutside);
+  }, [location.search]);
+
+  // ─── Data Loading ─────────────────────────────────────────────
+
+  const fetchData = async () => {
+    try {
+      const [inquiriesRes, customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, usersRes, rulesRes, templatesRes] = await Promise.all([
+        apiClient.get('/sales-inquiries'), apiClient.get('/customers'),
+        apiClient.get('/articles'), apiClient.get('/suppliers'),
+        apiClient.get('/sales-folders'), apiClient.get('/product-settings'),
+        apiClient.get('/users').catch(() => ({ data: [] })),
+        apiClient.get('/settings/business-rules').catch(() => ({ data: null })),
+        apiClient.get('/product-templates').catch(() => ({ data: [] }))
+      ]);
+      setInquiries(inquiriesRes.data); setCustomers(customersRes.data);
+      setArticles(articlesRes.data); setSuppliers(suppliersRes.data);
+      setFolders(foldersRes.data); setProductSettings(settingsRes.data);
+      setUsers(usersRes.data);
+      setProductTemplates(templatesRes.data || []);
+      if (rulesRes.data?.weight_calculation) setWeightRules(rulesRes.data.weight_calculation);
+    } catch (error) { console.error('Error loading data:', error); }
+    finally { setLoading(false); }
+  };
+
+  // Lookup: active template for a given article_id (from loaded list)
+  const templateForArticle = (articleId) => {
+    if (!articleId) return null;
+    return productTemplates.find(
+      (t) => t.is_active && t.article_id === articleId
+    ) || null;
+  };
+
+  const loadInquiryForEdit = async (inquiryId) => {
+    try {
+      const response = await apiClient.get(`/sales-inquiries/${inquiryId}`);
+      const inquiry = response.data;
+      setEditingInquiryId(inquiryId);
+      setSelectedCustomer(inquiry.customer_id);
+      setSelectedFolderForNewInquiry(inquiry.folder_id || '');
+      const transformedItems = (inquiry.items || []).map(item => ({
+        ...item,
+        rpt_infos: item.rpt_infos && item.rpt_infos.length > 0
+          ? item.rpt_infos.map(rpt => ({
+              id: rpt.id || Date.now().toString() + Math.random(),
+              order_number: rpt.order_number || '', date: rpt.date ? rpt.date.split('T')[0] : '',
+              quantity: rpt.quantity || '', price_per_1000: rpt.price_per_1000 || '',
+              supplier_id: rpt.supplier_id || '', supplier_name: rpt.supplier_name || ''
+            }))
+          : []
+      }));
+      setPositions(transformedItems.length > 0 ? transformedItems : [createEmptyPosition(1)]);
+      setNotes(inquiry.notes || '');
+      setShowForm(true);
+      if (inquiry.customer_name) setCustomerSearchTerm(inquiry.customer_name);
+      else { const customer = customers.find(c => c.id === inquiry.customer_id); if (customer) setCustomerSearchTerm(customer.company || `${customer.first_name} ${customer.last_name}`); }
+      const searchTermsObj = {};
+      (inquiry.items || []).forEach((item, index) => { if (item.article_name) searchTermsObj[index] = item.article_name; });
+      setArticleSearchTerms(searchTermsObj);
+      toast({ title: "Bearbeitungs-Modus", description: `Anfrage ${inquiry.inquiry_number} wird bearbeitet` });
+    } catch {
+      toast({ title: "Fehler", description: "Anfrage konnte nicht geladen werden", variant: "destructive" });
+    }
+  };
+
+  // ─── Folder Operations ────────────────────────────────────────
+
+  const createFolder = async () => {
+    if (!folderName.trim()) { alert('Bitte geben Sie einen Ordner-Namen ein'); return; }
+    try {
+      await apiClient.post('/sales-folders', { name: folderName, color: folderColor, is_public: folderIsPublic });
+      toast({ title: "Erfolg", description: "Ordner erfolgreich erstellt" });
+      setFolderName(''); setFolderColor('#3B82F6'); setFolderIsPublic(false); setShowFolderModal(false); fetchData();
+    } catch { toast({ title: "Fehler", description: "Ordner konnte nicht erstellt werden", variant: "destructive" }); }
+  };
+
+  const deleteFolder = async (folderId) => {
+    if (!(await confirm('Ordner wirklich löschen?'))) return;
+    try { await apiClient.delete(`/sales-folders/${folderId}`); toast({ title: "Erfolg", description: "Ordner erfolgreich gelöscht" }); fetchData(); }
+    catch { toast({ title: "Fehler", description: "Ordner konnte nicht gelöscht werden", variant: "destructive" }); }
+  };
+
+  const assignToFolder = async (inquiryId, folderId) => {
+    try { const inquiry = inquiries.find(i => i.id === inquiryId); await apiClient.put(`/sales-inquiries/${inquiryId}`, { ...inquiry, folder_id: folderId }); fetchData(); } catch {}
+  };
+
+  // ─── Position Operations ──────────────────────────────────────
+
+  const addPosition = () => setPositions([...positions, createEmptyPosition(positions.length + 1)]);
+
+  const duplicatePositionForDimensions = (index) => {
+    const source = positions[index];
+    const groupId = source.group_id || `grp_${Date.now()}`;
+    const updated = [...positions];
+    if (!updated[index].group_id) updated[index] = { ...updated[index], group_id: groupId };
+    const newPos = JSON.parse(JSON.stringify(updated[index]));
+    newPos.position_number = positions.length + 1;
+    newPos.group_id = groupId;
+    newPos.width = ''; newPos.length = ''; newPos.bottom_width = ''; newPos.bottom_fold = '';
+    newPos.header_size = ''; newPos.side_pocket = ''; newPos.folds = ''; newPos.flap = '';
+    newPos.weight_per_1000 = ''; newPos.staffed_prices = []; newPos.rpt_infos = [];
+    updated.push(newPos);
+    setPositions(updated);
+    setArticleSearchTerms(prev => ({ ...prev, [updated.length - 1]: articleSearchTerms[index] || '' }));
+    setVariantSearchTerms(prev => ({ ...prev, [updated.length - 1]: variantSearchTerms[index] || '' }));
+  };
+
+  const removePosition = (index) => {
+    if (positions.length > 1) {
+      const updated = positions.filter((_, i) => i !== index);
+      updated.forEach((pos, i) => { pos.position_number = i + 1; });
+      setPositions(updated);
+    }
+  };
+
+  const updatePosition = (index, field, value) => {
+    const updated = [...positions];
+    updated[index] = { ...updated[index], [field]: value };
+    if (field === 'article_id' && value) {
+      const article = articles.find(a => a.id === value);
+      if (article) { updated[index].article_name = article.name; updated[index].variant_id = ''; updated[index].variant_number = ''; }
+    }
+    if (field === 'variant_id' && value) {
+      const article = articles.find(a => a.id === updated[index].article_id);
+      const variant = article?.variants?.find(v => v.id === value);
+      if (variant) {
+        Object.assign(updated[index], {
+          variant_number: variant.name, material: variant.material || null, material_thickness: variant.material_thickness || null,
+          print_sides: variant.print_sides || null,
+          color_count: variant.color_count || null,
+          width: variant.width || null, length: variant.length || null,
+          weight_per_1000: variant.weight_per_1000 || null, bottom_width: variant.bottom_width || null,
+          bottom_fold: variant.bottom_fold || null, header_size: variant.header_size || null,
+          side_pocket: variant.side_pocket || null, folds: variant.folds || null, flap: variant.flap || null,
+          price_per_1000: variant.unit_price || null
+        });
+      }
+    }
+    const weightFields = ['material', 'material_thickness', 'width', 'length', 'side_pocket', 'folds', 'header_size', 'bottom_fold', 'flap', 'bottom_width', 'compound_materials'];
+    if (weightFields.includes(field) || field === 'variant_id') {
+      const calcWeight = calculateWeight(updated[index], updated[index].article_name || '', weightRules, productSettings);
+      if (calcWeight !== null) updated[index].weight_per_1000 = calcWeight;
+    }
+    setPositions(updated);
+  };
+
+  // Patch multiple fields in a single state update (avoids React batching issues
+  // when several related fields must be updated atomically, e.g. template select).
+  const updatePositionFields = (index, patch) => {
+    setPositions((prev) => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], ...patch };
+      return updated;
+    });
+  };
+
+  // ─── RPT-Info Operations ──────────────────────────────────────
+
+  const addRptInfo = (positionIndex) => {
+    const updated = [...positions];
+    if (!updated[positionIndex].rpt_infos) updated[positionIndex].rpt_infos = [];
+    updated[positionIndex].rpt_infos.push({
+      id: Date.now().toString(), order_number: '', date: new Date().toISOString().split('T')[0],
+      quantity: '', price_per_1000: '', supplier_id: '', supplier_name: ''
+    });
+    setPositions(updated);
+  };
+
+  const updateRptInfo = (positionIndex, rptIndex, field, value) => {
+    const updated = [...positions];
+    if (!updated[positionIndex].rpt_infos) return;
+    updated[positionIndex].rpt_infos[rptIndex] = { ...updated[positionIndex].rpt_infos[rptIndex], [field]: value };
+    if (rptIndex === 0) {
+      if (field === 'order_number') updated[positionIndex].order_number = value;
+      if (field === 'date') updated[positionIndex].date = value;
+      if (field === 'quantity') updated[positionIndex].quantity = value;
+      if (field === 'price_per_1000') updated[positionIndex].price_per_1000 = value;
+      if (field === 'supplier_id') updated[positionIndex].supplier_id = value;
+      if (field === 'supplier_name') updated[positionIndex].supplier_name = value;
+    }
+    setPositions(updated);
+  };
+
+  const removeRptInfo = (positionIndex, rptIndex) => {
+    const updated = [...positions];
+    if (!updated[positionIndex].rpt_infos) return;
+    updated[positionIndex].rpt_infos = updated[positionIndex].rpt_infos.filter((_, i) => i !== rptIndex);
+    setPositions(updated);
+  };
+
+  // ─── Purchase Order Import ────────────────────────────────────
+
+  const searchPurchaseOrders = async (searchValue) => {
+    setPoSearchTerm(searchValue);
+    if (searchValue.length < 2) { setPoSearchResults([]); setShowPoSearchDropdown(false); return; }
+    setLoadingPoSearch(true);
+    try {
+      const response = await apiClient.get(`/purchase-orders/search/by-number?q=${encodeURIComponent(searchValue)}`);
+      setPoSearchResults(response.data); setShowPoSearchDropdown(true);
+    } catch { setPoSearchResults([]); } finally { setLoadingPoSearch(false); }
+  };
+
+  const selectPurchaseOrderForImport = async (poSummary) => {
+    setShowPoSearchDropdown(false); setPoSearchTerm(poSummary.order_number);
+    try {
+      const response = await apiClient.get(`/purchase-orders/${poSummary.id}`);
+      const fullOrder = response.data;
+      if (fullOrder.items?.length > 0) {
+        setSelectedPurchaseOrder(fullOrder); setSelectedPoItems(fullOrder.items.map((_, idx) => idx)); setShowPoImportModal(true);
+      } else { toast({ title: "Keine Positionen", description: "Diese Bestellung enthält keine Positionen zum Importieren.", variant: "destructive" }); }
+    } catch { toast({ title: "Fehler", description: "Bestellung konnte nicht geladen werden.", variant: "destructive" }); }
+  };
+
+  const togglePoItemSelection = (itemIndex) => setSelectedPoItems(prev => prev.includes(itemIndex) ? prev.filter(i => i !== itemIndex) : [...prev, itemIndex]);
+
+  const importSelectedPoItems = () => {
+    if (!selectedPurchaseOrder || selectedPoItems.length === 0) { toast({ title: "Keine Auswahl", description: "Bitte wählen Sie mindestens eine Position aus.", variant: "destructive" }); return; }
+    let updatedPositions = poImportMode === 'replace' ? [] : (positions.length === 1 && !positions[0].article_id ? [] : [...positions]);
+    let addedCount = 0, mergedCount = 0;
+    selectedPoItems.sort((a, b) => a - b).forEach((itemIndex) => {
+      const poItem = selectedPurchaseOrder.items[itemIndex];
+      const poDate = poItem.date || selectedPurchaseOrder.created_at ? new Date(poItem.date || selectedPurchaseOrder.created_at).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
+      const newRptInfo = {
+        id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
+        order_number: selectedPurchaseOrder.order_number, date: poDate,
+        quantity: poItem.quantity || '', price_per_1000: poItem.purchase_price_per_1000 || poItem.price_per_1000 || '',
+        supplier_id: poItem.supplier_id || '', supplier_name: poItem.supplier_name || ''
+      };
+      const existingPositionIndex = findDuplicatePosition(updatedPositions, poItem);
+      if (existingPositionIndex !== -1) {
+        if (!updatedPositions[existingPositionIndex].rpt_infos) updatedPositions[existingPositionIndex].rpt_infos = [];
+        updatedPositions[existingPositionIndex].rpt_infos.push(newRptInfo); mergedCount++;
+      } else {
+        updatedPositions.push({
+          position_number: updatedPositions.length + 1, rpt_infos: [newRptInfo],
+          order_number: selectedPurchaseOrder.order_number, date: poDate,
+          quantity: poItem.quantity || '', price_per_1000: poItem.purchase_price_per_1000 || poItem.price_per_1000 || '',
+          article_id: poItem.article_id || '', article_name: poItem.article_name || '',
+          variant_id: poItem.variant_id || '', variant_number: poItem.variant_number || '',
+          supplier_id: poItem.supplier_id || '', supplier_name: poItem.supplier_name || '',
+          material: poItem.material || '', material_thickness: poItem.material_thickness || '',
+          material_alternatives: poItem.material_alternatives || [],
+          print_sides: poItem.print_sides || 'none', color_count: poItem.color_count || '0',
+          width: poItem.width || '', length: poItem.length || '', weight_per_1000: poItem.weight_per_1000 || '',
+          bottom_width: poItem.bottom_width || '', bottom_fold: poItem.bottom_fold || '',
+          header_size: poItem.header_size || '', side_pocket: poItem.side_pocket || '',
+          folds: poItem.folds || '', flap: poItem.flap || '',
+          // Produkt-Template übernehmen, damit Template-Inhalte beim Import erhalten bleiben.
+          template_id: poItem.template_id || null,
+          template_version: poItem.template_version || null,
+          template_values: poItem.template_values || {},
+          staffed_prices: poItem.staffed_prices || [], attachments: [], total_price: poItem.total_price || ''
+        });
+        addedCount++;
+      }
+    });
+    setPositions(updatedPositions);
+    const newSearchTerms = {}, newVariantTerms = {};
+    updatedPositions.forEach((pos, idx) => { if (pos.article_name) newSearchTerms[idx] = pos.article_name; if (pos.variant_number) newVariantTerms[idx] = pos.variant_number; });
+    setArticleSearchTerms(newSearchTerms); setVariantSearchTerms(newVariantTerms);
+    let message = addedCount > 0 && mergedCount > 0 ? `${addedCount} neue Position(en) erstellt, ${mergedCount} RPT-Info(s) zu bestehenden Positionen hinzugefügt.`
+      : addedCount > 0 ? `${addedCount} Position(en) aus Bestellung ${selectedPurchaseOrder.order_number} importiert.`
+      : mergedCount > 0 ? `${mergedCount} RPT-Info(s) zu bestehenden Positionen mit gleichen Eigenschaften hinzugefügt.` : '';
+    toast({ title: "Import erfolgreich", description: message });
+    setShowPoImportModal(false); setSelectedPurchaseOrder(null); setSelectedPoItems([]); setPoSearchTerm(''); setPoImportMode('replace');
+  };
+
+  // ─── File Upload ──────────────────────────────────────────────
+
+  const handleFileUpload = async (event, positionIndex) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { toast({ title: "Fehler", description: "Datei zu groß. Maximum: 5MB", variant: "destructive" }); return; }
+    setUploadingFile(true);
+    try {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const base64Data = e.target.result.split(',')[1];
+        const attachment = { id: Date.now().toString(), filename: file.name, file_type: file.type, file_size: file.size, file_data: base64Data, uploaded_at: new Date().toISOString() };
+        const updated = [...positions];
+        updated[positionIndex].attachments = [...(updated[positionIndex].attachments || []), attachment];
+        setPositions(updated);
+        toast({ title: "Erfolg", description: "Datei hinzugefügt" });
+        setUploadingFile(false);
+        if (event.target) event.target.value = '';
+      };
+      reader.readAsDataURL(file);
+    } catch { toast({ title: "Fehler", description: "Datei konnte nicht verarbeitet werden", variant: "destructive" }); setUploadingFile(false); }
+  };
+
+  const removeAttachment = (positionIndex, attachmentId) => {
+    const updated = [...positions];
+    updated[positionIndex].attachments = updated[positionIndex].attachments.filter(a => a.id !== attachmentId);
+    setPositions(updated);
+  };
+
+  // ─── Form Submit ──────────────────────────────────────────────
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!selectedCustomer) { alert('Bitte wählen Sie einen Kunden aus'); return; }
+    const validPositions = positions.filter(pos => pos.article_id);
+    if (validPositions.length === 0) { alert('Bitte wählen Sie mindestens ein Produkt aus'); return; }
+    try {
+      const inquiryData = {
+        customer_id: selectedCustomer,
+        items: validPositions.map(pos => {
+          const firstRpt = pos.rpt_infos?.[0] || {};
+          return {
+            position_number: pos.position_number,
+            order_number: firstRpt.order_number || pos.order_number || null,
+            date: firstRpt.date || pos.date || null,
+            quantity: parseInt(pos.staffed_prices?.[0]?.quantity) || parseInt(firstRpt.quantity || pos.quantity) || 0,
+            price_per_1000: parseFloat(firstRpt.price_per_1000 || pos.price_per_1000) || 0,
+            rpt_infos: (pos.rpt_infos || []).map(rpt => ({ order_number: rpt.order_number || null, date: rpt.date || null, quantity: parseInt(rpt.quantity) || 0, price_per_1000: parseFloat(rpt.price_per_1000) || 0, supplier_id: rpt.supplier_id || null, supplier_name: rpt.supplier_name || null })),
+            article_id: pos.article_id, article_name: pos.article_name || '',
+            variant_id: pos.variant_id || null, variant_number: pos.variant_number || null,
+            supplier_id: firstRpt.supplier_id || pos.supplier_id || null, supplier_name: firstRpt.supplier_name || pos.supplier_name || null,
+            // Kern-Spezifikation (statisch)
+            material: pos.material || null,
+            material_thickness: pos.material_thickness ? parseFloat(pos.material_thickness) : null,
+            material_look: pos.material_look || null,
+            material_alternatives: (pos.material_alternatives || []).map(alt => ({
+              material: alt.material || null,
+              material_thickness: alt.material_thickness ? parseFloat(alt.material_thickness) : null,
+              material_look: alt.material_look || null,
+              compound_materials: (alt.compound_materials || []).filter(cm => cm.material).map(cm => ({ material: cm.material, thickness: cm.thickness ? parseFloat(cm.thickness) : null })),
+            })),
+            print_sides: pos.print_sides || null,
+            color_count: pos.color_count || null,
+            print_motif: pos.print_motif || null,
+            print_alternatives: (pos.print_alternatives || []).map(alt => ({
+              print_sides: alt.print_sides || null,
+              color_count: alt.color_count || null,
+              print_motif: alt.print_motif || null,
+            })),
+            width: pos.width ? parseFloat(pos.width) : null,
+            length: pos.length ? parseFloat(pos.length) : null,
+            weight_per_1000: pos.weight_per_1000 ? parseFloat(pos.weight_per_1000) : null,
+            bottom_width: pos.bottom_width ? parseFloat(pos.bottom_width) : null,
+            bottom_fold: pos.bottom_fold ? parseFloat(pos.bottom_fold) : null,
+            header_size: pos.header_size ? parseFloat(pos.header_size) : null,
+            side_pocket: pos.side_pocket ? parseFloat(pos.side_pocket) : null,
+            folds: pos.folds ? parseFloat(pos.folds) : null,
+            flap: pos.flap ? parseFloat(pos.flap) : null,
+            compound_materials: (pos.compound_materials || []).map(cm => ({ material: cm.material || null, thickness: parseFloat(cm.thickness) || null })).filter(cm => cm.material && cm.thickness),
+            total_price: pos.total_price ? parseFloat(pos.total_price) : null,
+            staffed_prices: pos.staffed_prices.map(sp => ({ quantity: parseInt(sp.quantity) || 0 })).filter(sp => sp.quantity > 0),
+            group_id: pos.group_id || null,
+            attachments: (pos.attachments || []).map(att => ({ id: att.id, filename: att.filename, file_type: att.file_type, file_size: att.file_size, file_data: att.file_data, uploaded_at: att.uploaded_at })),
+            // Dynamic Product Template
+            template_id: pos.template_id || null,
+            template_version: pos.template_version || null,
+            template_values: pos.template_values || {},
+          };
+        }),
+        notes: notes || null, folder_id: selectedFolderForNewInquiry || null, status: 'draft'
+      };
+
+      let response;
+      if (editingInquiryId) {
+        response = await apiClient.put(`/sales-inquiries/${editingInquiryId}`, inquiryData);
+        toast({ title: "Erfolg", description: `Verkaufsanfrage ${response.data.inquiry_number} erfolgreich aktualisiert` });
+        navigate(`/sales/inquiries/${editingInquiryId}`);
+      } else {
+        response = await apiClient.post('/sales-inquiries', inquiryData);
+        if (createForPurchaseMode) {
+          try {
+            const convertResponse = await apiClient.post(`/sales-inquiries/${response.data.id}/convert-to-purchase`);
+            toast({ title: "Erfolg", description: `Einkaufsanfrage ${convertResponse.data.purchase_inquiry_number} erfolgreich erstellt` });
+            setCreateForPurchaseMode(false); navigate(`/purchase/inquiries/${convertResponse.data.id}`); return;
+          } catch { toast({ title: "Warnung", description: `Verkaufsanfrage erstellt, aber Konvertierung fehlgeschlagen`, variant: "destructive" }); }
+        } else {
+          toast({ title: "Erfolg", description: `Verkaufsanfrage ${response.data.inquiry_number} erfolgreich erstellt` });
+          navigate(`/sales/inquiries/${response.data.id}`); return;
+        }
+      }
+      resetForm(); fetchData();
+    } catch (error) {
+      let errorMessage = "Anfrage konnte nicht erstellt werden";
+      if (error.response?.data?.detail) {
+        const d = error.response.data.detail;
+        if (typeof d === 'string') errorMessage = d;
+        else if (Array.isArray(d)) errorMessage = d.map(e => e.msg || e).join(', ');
+        else errorMessage = JSON.stringify(d);
+      } else if (error.message) errorMessage = error.message;
+      alert('FEHLER: ' + errorMessage);
+      toast({ title: "Fehler", description: errorMessage, variant: "destructive" });
+    }
+  };
+
+  const resetForm = () => {
+    setShowForm(false); setSelectedCustomer(''); setCustomerSearchTerm('');
+    setSelectedFolderForNewInquiry(''); setPositions([createEmptyPosition(1)]);
+    setNotes(''); setEditingInquiryId(null); setCreateForPurchaseMode(false);
+    navigate('/sales/inquiries');
+  };
+
+  // ─── Customer Search ──────────────────────────────────────────
+
+  const getFilteredCustomers = () => {
+    if (!customerSearchTerm) return customers;
+    const term = customerSearchTerm.toLowerCase();
+    return customers.filter(c => c.company?.toLowerCase().includes(term) || c.first_name?.toLowerCase().includes(term) || c.last_name?.toLowerCase().includes(term) || c.customer_number?.toLowerCase().includes(term) || c.email?.toLowerCase().includes(term));
+  };
+
+  const selectCustomer = (customer) => {
+    setSelectedCustomer(customer.id);
+    setCustomerSearchTerm(customer.company || `${customer.first_name} ${customer.last_name}`);
+    setShowCustomerDropdown(false);
+  };
+
+  const quickCreateCustomer = async () => {
+    try {
+      const res = await apiClient.post('/customers/quick-create', { company: customerSearchTerm.trim() });
+      const newCustomer = res.data;
+      setCustomers(prev => [newCustomer, ...prev]);
+      setSelectedCustomer(newCustomer.id);
+      setCustomerSearchTerm(newCustomer.company);
+      setShowCustomerDropdown(false);
+      toast({ title: `Interessent "${newCustomer.company}" angelegt`, description: newCustomer.customer_number });
+    } catch (err) {
+      toast({ title: 'Fehler beim Anlegen', description: err.response?.data?.detail || err.message, variant: 'destructive' });
+    }
+  };
+
+  return {
+    // Data
+    inquiries, customers, articles, suppliers, folders, users, loading,
+    productSettings, weightRules, productTemplates, templateForArticle,
+    // UI state
+    showForm, setShowForm,
+    folderName, setFolderName, folderColor, setFolderColor,
+    folderIsPublic, setFolderIsPublic,
+    showFolderModal, setShowFolderModal, selectedFolder, setSelectedFolder,
+    searchTerm, setSearchTerm, statusFilter, setStatusFilter,
+    creatorFilters, setCreatorFilters,
+    // Form state
+    selectedCustomer, selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
+    positions, notes, setNotes, uploadingFile, editingInquiryId, createForPurchaseMode,
+    articleSearchTerms, setArticleSearchTerms, variantSearchTerms, setVariantSearchTerms,
+    showArticleDropdown, setShowArticleDropdown, showVariantDropdown, setShowVariantDropdown,
+    customerSearchTerm, setCustomerSearchTerm, showCustomerDropdown, setShowCustomerDropdown,
+    // PO import
+    poSearchTerm, poSearchResults, showPoSearchDropdown, loadingPoSearch, showPoImportModal,
+    selectedPurchaseOrder, selectedPoItems, poImportMode, setPoImportMode,
+    setShowPoSearchDropdown, setSelectedPoItems,
+    // Actions
+    createFolder, deleteFolder, assignToFolder,
+    addPosition, removePosition, updatePosition, updatePositionFields, duplicatePositionForDimensions,
+    addRptInfo, updateRptInfo, removeRptInfo,
+    searchPurchaseOrders, selectPurchaseOrderForImport, togglePoItemSelection, importSelectedPoItems,
+    handleFileUpload, removeAttachment,
+    handleSubmit, resetForm,
+    getFilteredCustomers, selectCustomer, quickCreateCustomer,
+    navigate, fileInputRef
+  };
+}

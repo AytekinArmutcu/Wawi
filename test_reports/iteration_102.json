@@ -1,0 +1,84 @@
+{
+  "summary": "Phase 4 Vorkasse & Schlussrechnung feature fully tested. All backend tests pass (15/15). Frontend UI verified with all required elements working correctly.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_vorkasse_schlussrechnung.py",
+    "/app/test_reports/pytest/pytest_vorkasse_schlussrechnung.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_vorkasse_schlussrechnung.py"
+  ],
+  "success_rate": {
+    "backend": "100% (15/15 passed)",
+    "frontend": "100%"
+  },
+  "test_credentials": "admin@test.de / admin123",
+  "seed_data_creation": "Created test invoices via API for Vorkasse/Schlussrechnung testing",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Phase 4 Vorkasse & Schlussrechnung feature fully tested. POST /api/invoices/{id}/mark-vorkasse marks invoice as prepayment (sets is_vorkasse=true, status=paid, adds payment entry). POST /api/invoices/{id}/create-final-invoice creates Schlussrechnung with difference calculation (Nachzahlung/Gutschrift/Ausgeglichen). Bidirectional linking works. Frontend shows VK badge (purple) for Vorkasse, SR badge for Schlussrechnung, difference display in orange (Nachzahlung) or green (Guthaben).",
+  "features_tested": {
+    "backend_mark_vorkasse_success": "PASS - POST /api/invoices/{id}/mark-vorkasse sets is_vorkasse=true, vorkasse_amount, status=paid, paid_amount, paid_date, adds payment entry",
+    "backend_mark_vorkasse_default_date": "PASS - Uses today's date if vorkasse_paid_date not provided",
+    "backend_mark_vorkasse_404": "PASS - Returns 404 for non-existent invoice",
+    "backend_create_final_invoice_success": "PASS - POST /api/invoices/{id}/create-final-invoice creates Schlussrechnung with is_final_invoice=true, vorkasse_invoice_id/number, vorkasse_difference",
+    "backend_create_final_invoice_bidirectional_linking": "PASS - Vorkasse invoice gets vorkasse_invoice_id/number of final invoice after creation",
+    "backend_create_final_invoice_nachzahlung": "PASS - Positive difference calculated correctly (final_amount > vorkasse_amount)",
+    "backend_create_final_invoice_gutschrift": "PASS - Negative difference calculated correctly (final_amount < vorkasse_amount)",
+    "backend_create_final_invoice_ausgeglichen": "PASS - Zero difference calculated correctly (final_amount == vorkasse_amount)",
+    "backend_create_final_invoice_skonto": "PASS - Skonto config (14 days, 2%) applied to Schlussrechnung based on payment_terms",
+    "backend_create_final_invoice_404": "PASS - Returns 404 for non-existent invoice",
+    "backend_create_final_invoice_400_not_vorkasse": "PASS - Returns 400 for non-Vorkasse invoice",
+    "backend_payment_info_vorkasse_fields": "PASS - GET /api/invoices/{id}/payment-info includes is_vorkasse, vorkasse_amount",
+    "backend_payment_info_final_invoice_fields": "PASS - GET /api/invoices/{id}/payment-info includes is_final_invoice, vorkasse_invoice_number, vorkasse_difference",
+    "backend_vorkasse_zero_amount": "PASS - Vorkasse with zero amount accepted",
+    "backend_final_invoice_custom_items": "PASS - Final invoice can be created with custom items (different from original)",
+    "frontend_vorkasse_button_visible": "PASS - Purple wallet icon button visible for non-paid, non-Vorkasse invoices",
+    "frontend_vorkasse_modal_opens": "PASS - Vorkasse modal opens with title 'Vorkasse vermerken'",
+    "frontend_vorkasse_modal_amount_input": "PASS - Modal has Vorauszahlungs-Betrag (EUR) input pre-filled with gross total",
+    "frontend_vorkasse_modal_date_picker": "PASS - Modal has Zahlungsdatum date picker",
+    "frontend_vorkasse_modal_info_text": "PASS - Modal shows helpful info text about Vorkasse process",
+    "frontend_vorkasse_modal_buttons": "PASS - Modal has Abbrechen and Vorkasse bestätigen buttons",
+    "frontend_vk_badge": "PASS - Purple VK badge shown for Vorkasse invoices",
+    "frontend_sr_badge": "PASS - SR badge shown for Schlussrechnungen",
+    "frontend_schlussrechnung_button": "PASS - Clipboard icon button visible for paid Vorkasse invoices without existing final invoice",
+    "frontend_bidirectional_linking_display": "PASS - Shows 'Schlussrechnung zu VK: AR-xxx' and 'Schlussrg.: AR-xxx' links",
+    "frontend_nachzahlung_display": "PASS - Orange 'Nachzahlung: xxx' shown for positive difference",
+    "frontend_guthaben_display": "PASS - Green 'Guthaben: xxx' shown for negative difference",
+    "frontend_ausgeglichen_display": "PASS - 'Ausgeglichen' shown for zero difference"
+  },
+  "test_data_observed": {
+    "vorkasse_invoices": [
+      {"number": "AR-2026-00082", "status": "Bezahlt", "has_final_invoice": true, "final_invoice": "AR-2026-00083"},
+      {"number": "AR-2026-00081", "status": "Bezahlt"},
+      {"number": "AR-2026-00079", "status": "Bezahlt", "has_final_invoice": true, "final_invoice": "AR-2026-00080"},
+      {"number": "AR-2026-00078", "status": "Bezahlt"},
+      {"number": "AR-2026-00075", "status": "Bezahlt", "has_final_invoice": true, "final_invoice": "AR-2026-00076"}
+    ],
+    "schlussrechnungen": [
+      {"number": "AR-2026-00083", "vorkasse_invoice": "AR-2026-00082", "difference": "Nachzahlung: 178.50"},
+      {"number": "AR-2026-00080", "vorkasse_invoice": "AR-2026-00079", "difference": "Ausgeglichen"},
+      {"number": "AR-2026-00076", "vorkasse_invoice": "AR-2026-00075", "difference": "Ausgeglichen"},
+      {"number": "AR-2026-00074", "vorkasse_invoice": "AR-2026-00073", "difference": "Ausgeglichen"}
+    ],
+    "vorkasse_modal_elements_verified": [
+      "Title: Vorkasse vermerken",
+      "Invoice number display",
+      "Vorauszahlungs-Betrag (EUR) input",
+      "Zahlungsdatum date picker",
+      "Info text about Vorkasse process",
+      "Abbrechen button",
+      "Vorkasse bestätigen button"
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "summary": "Frontend-only test des neuen Ersteller-Filters auf /sales/inquiries. Alle Anforderungen erfüllt: Neues Dropdown mit data-testid='inquiry-creator-filter' vorhanden. Standardwert = eigene User-ID (fd5c7799...) aus localStorage.user. Liste initial gefiltert auf 2 eigene Anfragen (VA-2026-00001, VA-2026-00002). 'Alle Ersteller' zeigt weiterhin dieselben 2 (keine fremden vorhanden). Fake user-ID => 0 Rows (korrekt). Regression: Status-Filter kombinierbar (Status=draft => 0 rows, konsistent, da beide Inquiries Status 'in_purchase'). Suchfeld funktioniert (VA-2026 => 2, nonexistent => 0). Dropdown listet alle User (7 Optionen inkl. 'Alle Ersteller').",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/sales/inquiries", "issues": ["Empty-State-Text prüft nur searchTerm & statusFilter, nicht creatorFilter – bei leerem Ergebnis wegen Ersteller-Filter erscheint irreführend 'Noch keine Anfragen vorhanden' inkl. 'Erste Anfrage erstellen'-Button. Empfehlung: creatorFilter in die Bedingung mit einbeziehen."]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": ["Optional: Empty-State-Bedingung in InquiryListView.js (Zeilen 204/208) um creatorFilter !== 'all' erweitern, damit korrekte 'Keine Anfragen gefunden'-Meldung erscheint."],
+  "critical_code_review_comments": [
+    "InquiryListView.js: Empty-State-Meldung berücksichtigt creatorFilter nicht (siehe design_issues).",
+    "useSalesInquiries.js: creatorFilter initialer Read aus localStorage ist lazy und robust – gut. Kein Reset bei Logout/Userwechsel im gleichen SPA-Kontext, aber unkritisch da localStorage bei Login neu geschrieben wird."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "n/a", "frontend": "100%"},
+  "test_credentials": "admin@test.de / admin123",
+  "seed_data_creation": "keine",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Ersteller-Filter (data-testid=inquiry-creator-filter) funktioniert. Nur ein kleines UX-Detail beim Empty-State offen."
+}

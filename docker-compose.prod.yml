@@ -1,0 +1,184 @@
+# Production Docker Compose für Business Central ERP
+version: '3.8'
+
+services:
+  # MongoDB Database - Production
+  mongodb:
+    image: mongo:7.0
+    container_name: business_central_mongodb_prod
+    restart: always
+    ports:
+      - "127.0.0.1:27017:27017"  # Nur localhost binding
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      MONGO_INITDB_DATABASE: business_central
+    volumes:
+      - mongodb_prod_data:/data/db
+      - ./mongodb/init:/docker-entrypoint-initdb.d
+      - ./backups:/backups
+    networks:
+      - business_central_prod_network
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # FastAPI Backend - Production
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    container_name: business_central_backend_prod
+    restart: always
+    ports:
+      - "127.0.0.1:8001:8001"  # Nur localhost binding
+    environment:
+      - MONGO_URL=mongodb://admin:${MONGO_ROOT_PASSWORD}@mongodb:27017/business_central?authSource=admin
+      - DB_NAME=business_central
+      - CORS_ORIGINS=https://${DOMAIN_NAME}
+      - JWT_SECRET=${JWT_SECRET}
+      - PYTHONPATH=/app
+      - ENVIRONMENT=production
+    volumes:
+      - pdf_prod_temp:/tmp/einvoices
+      - ./logs:/app/logs
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - business_central_prod_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # React Frontend - Production
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        - REACT_APP_BACKEND_URL=https://${DOMAIN_NAME}/api
+    container_name: business_central_frontend_prod
+    restart: always
+    depends_on:
+      - backend
+    networks:
+      - business_central_prod_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  # Nginx Reverse Proxy - Production
+  nginx:
+    image: nginx:alpine
+    container_name: business_central_nginx_prod
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN_NAME=${DOMAIN_NAME}
+    volumes:
+      - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+      - ./logs/nginx:/var/log/nginx
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - business_central_prod_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # Redis for Caching (Optional)
+  redis:
+    image: redis:7-alpine
+    container_name: business_central_redis_prod
+    restart: always
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_prod_data:/data
+    networks:
+      - business_central_prod_network
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Backup Service
+  backup:
+    build:
+      context: ./backup
+      dockerfile: Dockerfile
+    container_name: business_central_backup
+    restart: unless-stopped
+    environment:
+      - MONGO_URL=mongodb://admin:${MONGO_ROOT_PASSWORD}@mongodb:27017/business_central?authSource=admin
+      - BACKUP_RETENTION_DAYS=30
+      - S3_BUCKET=${BACKUP_S3_BUCKET}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+    volumes:
+      - ./backups:/backups
+      - mongodb_prod_data:/data/db:ro
+    depends_on:
+      - mongodb
+    networks:
+      - business_central_prod_network
+    # Backup täglich um 2:00 Uhr
+    command: crond -f -l 8
+
+volumes:
+  mongodb_prod_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/business-central/mongodb
+  redis_prod_data:
+    driver: local
+  pdf_prod_temp:
+    driver: local
+
+networks:
+  business_central_prod_network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24

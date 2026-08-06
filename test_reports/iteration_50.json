@@ -1,0 +1,91 @@
+{
+  "summary": "Tested duplicate sales inquiry item detection bug fix. CRITICAL BUG FOUND: The deduplication logic incorrectly merges items with DIFFERENT article_ids when they have the same material properties. 4/10 backend tests passed, 3 failed due to this bug. Frontend loads correctly and basic functionality works.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/sales-inquiries",
+        "issue": "deduplicate_inquiry_items() incorrectly merges items with DIFFERENT article_ids when property fingerprint matches. Example: 'Headerbeutel' (ARTICLE_A) and 'Flachbeutel' (ARTICLE_B) with same HDPE 50µ specs get merged into one item, losing the second article.",
+        "priority": "CRITICAL",
+        "file": "/app/backend/routes/helpers.py",
+        "line": "407-463",
+        "root_cause": "generate_variant_property_hash() does not include article_id in the hash. The deduplication check matches by fingerprint FIRST without verifying article_id matches.",
+        "fix_suggestion": "Modify deduplicate_inquiry_items() to only match by property fingerprint when article_ids are the same OR both are null. Change order: check article_id+variant_name FIRST, then variant_id, then property fingerprint only if article_id matches."
+      },
+      {
+        "endpoint": "PUT /api/sales-inquiries/{id}",
+        "issue": "Same bug as CREATE - prepare_inquiry_for_mongo calls deduplicate_inquiry_items which has the same incorrect merging logic",
+        "priority": "CRITICAL"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "findDuplicatePosition utility",
+        "issue": "Same logical flaw as backend - matches by property fingerprint first without checking article_id. Different articles with same specs would be incorrectly detected as duplicates.",
+        "affected_selectors": [],
+        "file": "/app/frontend/src/utils/itemFingerprint.js",
+        "line": "63-99",
+        "fix_suggestion": "Restructure findDuplicatePosition to check article_id+variant_name FIRST, then property fingerprint only if article_ids match or both are null"
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_duplicate_inquiry_items.py",
+    "/app/test_reports/pytest/pytest_duplicate_inquiry.xml"
+  ],
+  "action_items": [
+    "CRITICAL: Fix backend deduplicate_inquiry_items() in /app/backend/routes/helpers.py - property fingerprint matching should only apply when article_ids are identical or both null",
+    "CRITICAL: Fix frontend findDuplicatePosition() in /app/frontend/src/utils/itemFingerprint.js with same logic change",
+    "The fix should change the check order: 1) article_id+variant_name, 2) variant_id, 3) property fingerprint (only if same article_id)",
+    "Alternatively, include article_id in the property fingerprint hash"
+  ],
+  "critical_code_review_comments": [
+    "Bug in deduplicate_inquiry_items() line 421-428: Matches by property hash without checking article_id first. Two different articles (Headerbeutel, Flachbeutel) with same material specs get incorrectly merged.",
+    "Frontend findDuplicatePosition() line 67-72 has same flaw - fingerprint match without article_id check.",
+    "normalize_string() correctly handles 'none' vs null normalization (line 319-320 helpers.py, line 8-10 itemFingerprint.js)",
+    "rpt_info merging (_merge_rpt_infos) works correctly - tested and passes"
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_duplicate_inquiry_items.py"
+  ],
+  "success_rate": {
+    "backend": "60% (6 passed, 3 failed, 1 skipped)",
+    "frontend": "100% (page loads, login works, navigation works)"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Created test sales inquiries during testing (cleaned up)",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Bug fix for duplicate item detection has a critical flaw - items with DIFFERENT article_ids but same material specs are incorrectly merged. Tests test_different_articles_not_deduplicated and test_same_article_different_variant_not_deduplicated FAIL. The fix needs to ensure property fingerprint only matches when article_ids are the same. Working tests: duplicate items with same article_id+variant_id ARE correctly deduplicated, rpt_infos ARE correctly merged, null vs 'none' normalization works.",
+  "tests_passed": [
+    "test_duplicate_items_same_article_variant_deduplicated_on_create - PASS",
+    "test_duplicate_items_deduplicated_on_update - PASS",
+    "test_normalize_none_vs_null_properties - PASS",
+    "test_rpt_info_duplicate_prevention - PASS",
+    "test_get_sales_inquiries_list - PASS",
+    "test_get_single_inquiry - PASS"
+  ],
+  "tests_failed": [
+    "test_different_articles_not_deduplicated - FAIL: Different articles merged (expected 2 items, got 1)",
+    "test_same_article_different_variant_not_deduplicated - FAIL: Different variants merged (expected 2 items, got 1)",
+    "test_property_fingerprint_deduplication - FAIL: article_id is required field (422 error)"
+  ],
+  "rca_of_the_issue": {
+    "bug_description": "Duplicate detection incorrectly merges items with different article_ids",
+    "reproduction_steps": [
+      "1. Create sales inquiry with 2 items",
+      "2. Item 1: article_id='ARTICLE_A', material='HDPE', material_thickness=50",
+      "3. Item 2: article_id='ARTICLE_B', material='HDPE', material_thickness=50",
+      "4. Result: Only 1 item saved (ARTICLE_B is lost)"
+    ],
+    "root_cause": "deduplicate_inquiry_items() checks property fingerprint hash FIRST (line 421). Since both items have same material/dimensions, they get same hash and item 2 is discarded as duplicate. article_id is not part of the hash calculation.",
+    "mitigation": "Fix deduplication order: check article_id first, only use property fingerprint when article_ids match or both are null"
+  }
+}

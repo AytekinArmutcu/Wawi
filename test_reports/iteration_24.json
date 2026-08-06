@@ -1,0 +1,76 @@
+{
+  "summary": "Tested transport calculator table in PDF generation and transport modal UI features. All 4 backend PDF tests passed and all 3 frontend features verified.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_pdf_transport.py",
+    "/app/test_reports/pytest/pytest_pdf_transport.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_pdf_transport.py"
+  ],
+  "success_rate": {
+    "backend": "100% - 4/4 PDF tests passed",
+    "frontend": "100% - All 3 transport modal features verified"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Used existing quotes: ANG-2026-00007 (with accepted transport), ANG-2026-00004 (with transport data, no accepted), ANG-2026-00006 (no transport data)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Transport PDF table feature tested and working. Modal features (no default expanded combos, auto-expand on price click, Transportkosten column) all verified.",
+  "features_tested": {
+    "1_pdf_with_accepted_transport_costs": {
+      "status": "PASS",
+      "quote": "ANG-2026-00007 (id: b6aed5fa-171b-4d47-9be5-c4e4456e4172)",
+      "description": "PDF generation returns 200 with valid PDF content. Quote has transport_costs=150.49 and transport_provider='PM Logistics DE'."
+    },
+    "2_pdf_with_transport_data_no_accepted": {
+      "status": "PASS",
+      "quote": "ANG-2026-00004 (id: 09f9c5ed-ea86-4a7c-97dd-ecafb7f70c21)",
+      "description": "PDF generation returns 200 with valid PDF content. Quote has transport_calculation_data but no accepted transport_costs."
+    },
+    "3_pdf_without_transport_data": {
+      "status": "PASS",
+      "quote": "ANG-2026-00006 (id: 3786679c-4ae8-4999-9d0b-0e777ad39cb6)",
+      "description": "PDF generation returns 200 with valid PDF content. Quote has no transport data - PDF generates without transport table."
+    },
+    "4_transport_modal_no_expanded_by_default": {
+      "status": "PASS",
+      "description": "Transport modal opens with all combination rows collapsed (no expanded combos visible). Verified by checking for absence of 'rotate-180' class on chevron icons."
+    },
+    "5_transport_modal_auto_expand_on_price_click": {
+      "status": "PASS",
+      "description": "Clicking a target price button (e.g., 'Paul Weidlich 57.87€') causes the combo section to expand automatically, showing detailed pricing table with all providers and countries."
+    },
+    "6_transport_modal_transportkosten_column": {
+      "status": "PASS",
+      "description": "Combo overview table in transport modal has 'Transportkosten' column header visible. Shows '0,00 €' for 'Frei Haus' combos and '-' for combos without selected price."
+    }
+  },
+  "api_endpoints_tested": [
+    "GET /api/sales-quotes/{id}/pdf - PDF generation for all 3 quote scenarios",
+    "GET /api/sales-quotes/{id} - Quote data verification for transport_costs, transport_provider, transport_calculation_data"
+  ],
+  "screenshots": {
+    "transport_modal_initial.png": "Transport modal showing combo overview table with Transportkosten column, no combos expanded",
+    "transport_modal_after_click.png": "Transport modal after clicking target price button, showing expanded combo with detailed pricing table"
+  },
+  "code_review": {
+    "pdf_service.py": "_build_transport_table_html method (line 596) correctly builds transport table HTML with combinations, showing 'ab [cheapest price]' for non-accepted costs or accepted value if set",
+    "sales_quote.py": "Template correctly includes transport_table_html parameter after totals section",
+    "sales.py": "get_sales_quote_pdf endpoint (line 732) loads business_rules and passes to generate_sales_quote_html",
+    "SalesQuoteDetailPage.js": "transportExpandedCombos state initialized as empty object {} (line 54), auto-expand logic in target price click handler (line 2376)"
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "summary": "Verified variant_name -> variant_number rename across entire codebase. All 11 backend API tests passed confirming no variant_name fields in responses. All 6 frontend pages loaded without console errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_variant_number_rename.py",
+    "/app/test_reports/pytest/pytest_variant_number_rename.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/backend/tests/test_variant_number_rename.py"
+  ],
+  "success_rate": {
+    "backend": "100% (11/11 passed)",
+    "frontend": "100% (6/6 pages loaded without errors)"
+  },
+  "test_credentials": "admin@test.de / admin123",
+  "seed_data_creation": "None - used existing data",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Global rename variant_name -> variant_number completed and verified. All backend models (logistics.py, purchase.py, sales.py) use variant_number. All API endpoints return variant_number field (not variant_name). Frontend pages /accounting, /sales/quotes, /sales/inquiries, /purchase/orders, /warehouse all load correctly without console errors.",
+  "features_tested": {
+    "outgoing_invoices_variant_number": {
+      "status": "PASS",
+      "details": "GET /api/invoices - outgoing invoices have article_number from variant_number, no variant_name field"
+    },
+    "order_confirmations_variant_number": {
+      "status": "PASS",
+      "details": "GET /api/order-confirmations - items have variant_number field (not variant_name)"
+    },
+    "sales_quotes_variant_number": {
+      "status": "PASS",
+      "details": "GET /api/sales-quotes - items have variant_number field (not variant_name)"
+    },
+    "sales_inquiries_variant_number": {
+      "status": "PASS",
+      "details": "GET /api/sales-inquiries - items have variant_number field (not variant_name)"
+    },
+    "purchase_orders_variant_number": {
+      "status": "PASS",
+      "details": "GET /api/purchase-orders - items have variant_number field (not variant_name)"
+    },
+    "packing_items_variant_number": {
+      "status": "PASS",
+      "details": "GET /api/packing-items - items have variant_number field (not variant_name)"
+    },
+    "warehouse_incoming_variant_number": {
+      "status": "PASS",
+      "details": "GET /api/warehouse/incoming/items - items have variant_number field (not variant_name)"
+    },
+    "delivery_notes_variant_number": {
+      "status": "PASS",
+      "details": "GET /api/delivery-notes - items have variant_number field (not variant_name)"
+    },
+    "frontend_accounting_page": {
+      "status": "PASS",
+      "details": "/accounting page loads without errors, shows invoices correctly"
+    },
+    "frontend_sales_quotes_page": {
+      "status": "PASS",
+      "details": "/sales/quotes page loads without errors, displays variant_number"
+    },
+    "frontend_purchase_orders_page": {
+      "status": "PASS",
+      "details": "/purchase/orders page loads correctly"
+    },
+    "frontend_warehouse_page": {
+      "status": "PASS",
+      "details": "/warehouse page loads correctly with variant_number references"
+    },
+    "frontend_sales_inquiries_page": {
+      "status": "PASS",
+      "details": "/sales/inquiries page loads without errors"
+    },
+    "no_console_errors": {
+      "status": "PASS",
+      "details": "No console errors about variant_name being undefined on any tested page"
+    }
+  }
+}

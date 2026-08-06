@@ -1,0 +1,443 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { useToast } from '../../hooks/use-toast';
+import { createPropertyResolver } from '../../utils/propertyResolver';
+import { checkConversionWarning } from '../../utils/conversionCheck';
+import ProjectModal from '../ProjectModal';
+import PurchaseInquiryHeader from './inquiry/PurchaseInquiryHeader';
+import PurchaseInquiryStatusCard from './inquiry/PurchaseInquiryStatusCard';
+import PurchaseInquiryItemCard from './inquiry/PurchaseInquiryItemCard';
+import PurchaseInquiryEmailModal from './inquiry/PurchaseInquiryEmailModal';
+import PriceCalculationModal from './inquiry/PriceCalculationModal';
+import AllCalcModal from './inquiry/AllCalcModal';
+import { loadCalcMappings, buildItemCalcDefaults } from './inquiry/calcUtils';
+import { generateVariants } from './inquiry/VariantsTable';
+
+import { useConfirm } from '../../hooks/useConfirm';
+const PurchaseInquiryDetailPage = ({ apiClient }) => {
+  const { inquiryId } = useParams();
+  const confirm = useConfirm();
+  const navigate = useNavigate();
+  const { toast } = useToast();
+
+  // Core state
+  const [purchaseInquiry, setPurchaseInquiry] = useState(null);
+  const [salesInquiry, setSalesInquiry] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [editForm, setEditForm] = useState({ salesItems: [], notes: '', status: '' });
+  const [articles, setArticles] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [processingOptions, setProcessingOptions] = useState({});
+  const [packagingOptions, setPackagingOptions] = useState({});
+  const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
+
+  // UI state
+  const [showForwardMenu, setShowForwardMenu] = useState(false);
+  const [showProjectModal, setShowProjectModal] = useState(false);
+  const forwardMenuRef = useRef(null);
+  const fileInputRefs = useRef([]);
+
+  // Modal state
+  const [showEmailModal, setShowEmailModal] = useState(false);
+  const [showPriceCalcModal, setShowPriceCalcModal] = useState(false);
+  const [showAllCalcModal, setShowAllCalcModal] = useState(false);
+  const [selectedItemForCalc, setSelectedItemForCalc] = useState(null);
+  const [priceCalcForm, setPriceCalcForm] = useState({});
+  const [priceCalcResult, setPriceCalcResult] = useState(null);
+  const [printCostDefaults, setPrintCostDefaults] = useState([]);
+  const [extraBeutelThresholds, setExtraBeutelThresholds] = useState([]);
+  const [calcMappings, setCalcMappings] = useState({ materialMappings: [], dieCutMappings: [], druckMappings: [], klebverschlussMappings: [], folientypMappings: [] });
+  const [allCalcForms, setAllCalcForms] = useState([]);
+  const [selectedItemVariants, setSelectedItemVariants] = useState([]);
+
+  // Close forward menu on outside click
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (forwardMenuRef.current && !forwardMenuRef.current.contains(e.target)) setShowForwardMenu(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Load initial data
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [piRes, suppRes, artRes] = await Promise.all([
+        apiClient.get(`/purchase-inquiries/${inquiryId}`),
+        apiClient.get('/suppliers'),
+        apiClient.get('/articles')
+      ]);
+      setPurchaseInquiry(piRes.data);
+      const suppData = suppRes.data;
+      setSuppliers(Array.isArray(suppData) ? suppData : suppData?.suppliers || []);
+      const artData = artRes.data;
+      setArticles(Array.isArray(artData) ? artData : artData?.articles || []);
+
+      // Load linked sales inquiry
+      if (piRes.data.sales_inquiry_id) {
+        try {
+          const siRes = await apiClient.get(`/sales-inquiries/${piRes.data.sales_inquiry_id}`);
+          setSalesInquiry(siRes.data);
+        } catch { setSalesInquiry(null); }
+      }
+
+      // Load product settings
+      try {
+        const [psRes, procRes, packRes] = await Promise.all([
+          apiClient.get('/product-settings'),
+          apiClient.get('/product-settings/processing-options').catch(() => ({ data: null })),
+          apiClient.get('/product-settings/packaging-options').catch(() => ({ data: null }))
+        ]);
+        if (psRes.data) setResolveProperty(() => createPropertyResolver(psRes.data));
+        setProcessingOptions(procRes.data || {});
+        setPackagingOptions(packRes.data || {});
+      } catch {}
+    } catch (error) {
+      toast({ title: "Fehler", description: "Daten konnten nicht geladen werden", variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  }, [apiClient, inquiryId, toast]);
+
+  useEffect(() => { loadData(); }, [loadData]);
+
+  // Initialize edit form when entering edit mode
+  const initializeEditForm = useCallback(() => {
+    if (!purchaseInquiry) return;
+    const items = salesInquiry?.items || [];
+    const salesItems = items.map((si, i) => {
+      const pi = purchaseInquiry.items?.find(p => p.position_number === si.position_number) || {};
+      return {
+        ...si,
+        purchase_price_per_1000: pi.purchase_price_per_1000 || null,
+        supplier_id: pi.supplier_id || si.supplier_id || null,
+        supplier_name: pi.supplier_name || si.supplier_name || null,
+        cliche_costs: pi.cliche_costs ?? si.cliche_costs ?? null,
+        delivery_time_min: pi.delivery_time_min ?? si.delivery_time_min ?? null,
+        delivery_time_max: pi.delivery_time_max ?? si.delivery_time_max ?? null,
+        quantity: pi.quantity || si.quantity || 0,
+        rpt_purchase_prices: pi.rpt_purchase_prices || si.rpt_purchase_prices || [],
+        variants: pi.variants || [],
+        // Produkt-Template: bevorzuge Werte aus Purchase Inquiry (evtl. überschrieben),
+        // fallback auf Sales Inquiry
+        template_id: pi.template_id ?? si.template_id ?? null,
+        template_version: pi.template_version ?? si.template_version ?? null,
+        template_values: pi.template_values ?? si.template_values ?? {},
+      };
+    });
+    setEditForm({ salesItems, notes: purchaseInquiry.notes || '', status: purchaseInquiry.status || 'pending' });
+  }, [purchaseInquiry, salesInquiry]);
+
+  useEffect(() => { if (editing) initializeEditForm(); }, [editing, initializeEditForm]);
+
+  // Helpers
+  const getArticleForItem = (item) => articles.find(a => a.id === item.article_id) || null;
+
+  const calculateMargin = (salesPrice, purchasePrice) => {
+    if (!salesPrice || !purchasePrice || salesPrice === 0) return null;
+    return ((salesPrice - purchasePrice) / salesPrice * 100).toFixed(1);
+  };
+
+  const updateItem = (index, field, value) => {
+    setEditForm(prev => {
+      const items = [...prev.salesItems];
+      items[index] = { ...items[index], [field]: value };
+      return { ...prev, salesItems: items };
+    });
+  };
+
+  const updateItemMultiple = (index, updates) => {
+    setEditForm(prev => {
+      const items = [...prev.salesItems];
+      items[index] = { ...items[index], ...updates };
+      return { ...prev, salesItems: items };
+    });
+  };
+
+  // File handling
+  const handleFileUpload = async (index, files) => {
+    for (const file of files) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const attachment = {
+          id: `att_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+          filename: file.name, file_type: file.type, file_size: file.size,
+          file_data: reader.result.split(',')[1]
+        };
+        setEditForm(prev => {
+          const items = [...prev.salesItems];
+          items[index] = { ...items[index], attachments: [...(items[index].attachments || []), attachment] };
+          return { ...prev, salesItems: items };
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const removeAttachment = (index, attId) => {
+    setEditForm(prev => {
+      const items = [...prev.salesItems];
+      items[index] = { ...items[index], attachments: (items[index].attachments || []).filter(a => a.id !== attId) };
+      return { ...prev, salesItems: items };
+    });
+  };
+
+  // Save / Delete / Create Quote
+  const saveInquiry = async () => {
+    try {
+      const purchaseItems = editForm.salesItems.map((item, idx) => ({
+        id: purchaseInquiry.items?.[idx]?.id || `item_${Date.now()}_${idx}`,
+        position_number: item.position_number, order_number: item.order_number, date: item.date,
+        quantity: item.quantity || 0, sales_price_per_1000: item.price_per_1000 || 0,
+        purchase_price_per_1000: item.purchase_price_per_1000 ? parseFloat(item.purchase_price_per_1000) : null,
+        article_id: item.article_id || "unknown", article_name: item.article_name || "Unbekannt",
+        variant_id: item.variant_id, variant_number: item.variant_number,
+        supplier_id: item.supplier_id, supplier_name: item.supplier_name,
+        cliche_costs: item.cliche_costs ? parseFloat(item.cliche_costs) : null,
+        delivery_time_min: item.delivery_time_min ? parseInt(item.delivery_time_min) : null,
+        delivery_time_max: item.delivery_time_max ? parseInt(item.delivery_time_max) : null,
+        // Kern-Spezifikation (bleibt fest)
+        material: item.material, material_thickness: item.material_thickness,
+        print_sides: item.print_sides, color_count: item.color_count,
+        width: item.width, length: item.length, weight_per_1000: item.weight_per_1000,
+        bottom_width: item.bottom_width, bottom_fold: item.bottom_fold,
+        header_size: item.header_size, side_pocket: item.side_pocket,
+        folds: item.folds, flap: item.flap,
+        compound_materials: item.compound_materials || [], material_alternatives: item.material_alternatives || [],
+        staffed_prices: item.staffed_prices || [],
+        // Produkt-Template (dynamische Felder)
+        template_id: item.template_id || null,
+        template_version: item.template_version || null,
+        template_values: item.template_values || {},
+        attachments: item.attachments || [], notes: item.notes,
+        rpt_infos: item.rpt_infos || [], rpt_purchase_prices: item.rpt_purchase_prices || [],
+        variants: item.variants || []
+      }));
+      await apiClient.put(`/purchase-inquiries/${inquiryId}`, { items: purchaseItems, notes: editForm.notes, status: editForm.status });
+      toast({ title: "Erfolg", description: "Änderungen gespeichert" });
+      setEditing(false);
+      loadData();
+    } catch (error) {
+      toast({ title: "Fehler", description: error.response?.data?.detail || "Speichern fehlgeschlagen", variant: "destructive" });
+    }
+  };
+
+  const deleteInquiry = async () => {
+    if (!(await confirm('Einkaufsanfrage wirklich löschen?'))) return;
+    try {
+      await apiClient.delete(`/purchase-inquiries/${inquiryId}`);
+      toast({ title: "Erfolg", description: "Einkaufsanfrage gelöscht" });
+      navigate('/purchase/inquiries');
+    } catch (error) {
+      toast({ title: "Fehler", description: error.response?.data?.detail || "Löschen fehlgeschlagen", variant: "destructive" });
+    }
+  };
+
+  const createQuote = async () => {
+    const items = purchaseInquiry?.items || [];
+    const missing = [];
+    items.forEach((item, i) => {
+      const pos = item.position_number || (i + 1);
+      const itemVariants = item.variants || [];
+      const fields = [];
+      if (itemVariants.length > 0) {
+        // Artikel vorhanden: Artikel-Felder prüfen
+        itemVariants.forEach((v, vi) => {
+          const vf = [];
+          if (!v.purchase_price_per_1000) vf.push('EK/1.000');
+          if (!v.supplier_id) vf.push('Lieferant');
+          if (!v.delivery_time_min && !v.delivery_time_max) vf.push('Lieferzeit');
+          if (vf.length > 0) {
+            const label = v.label || `Artikel ${vi + 1}`;
+            fields.push(`${label}: ${vf.join(', ')}`);
+          }
+        });
+      } else {
+        // Keine Artikel: Item-Level-Felder prüfen
+        if (!item.delivery_time_min && !item.delivery_time_max) fields.push('Lieferzeit');
+        if (!item.purchase_price_per_1000) fields.push('Einkaufspreis');
+      }
+      if (fields.length > 0) missing.push(`Position ${pos}: ${fields.join(' | ')}`);
+    });
+    if (missing.length > 0) {
+      toast({ title: "Pflichtfelder fehlen", description: missing.join(' | '), variant: "destructive", duration: 8000 });
+      return;
+    }
+    const proceed = await checkConversionWarning(apiClient, 'purchase_inquiry', inquiryId, 'ein weiteres Angebot', confirm);
+    if (!proceed) return;
+    try {
+      const response = await apiClient.post(`/purchase-inquiries/${inquiryId}/convert-to-quote`);
+      toast({ title: "Erfolg", description: `Angebot ${response.data.quote_number} erstellt` });
+      navigate('/purchase/inquiries');
+    } catch (error) {
+      toast({ title: "Fehler", description: error.response?.data?.detail || "Angebot konnte nicht erstellt werden", variant: "destructive" });
+    }
+  };
+
+  // Price calculation
+  const openPriceCalcModal = async (item, index) => {
+    const existingCalc = item.price_calculation || null;
+    setPriceCalcResult(existingCalc?.result || null);
+    const { printCosts, extraBeutelThresholds: ebt, mappings, templatesMap } = await loadCalcMappings(apiClient);
+    setPrintCostDefaults(printCosts);
+    setExtraBeutelThresholds(ebt);
+    setCalcMappings(mappings);
+    const salesItem = salesInquiry?.items?.find(si => si.position_number === item.position_number);
+    const supplier = suppliers.find(s => s.id === (item.supplier_id || salesItem?.supplier_id));
+    const supplierFobToDap = supplier?.fob_to_dap ?? false;
+    const defaults = buildItemCalcDefaults(item, salesItem, existingCalc, mappings, printCosts, supplierFobToDap, templatesMap);
+    setPriceCalcForm(defaults);
+    setSelectedItemForCalc({ ...item, index });
+
+    // Collect variants for this item
+    const purchaseItem = purchaseInquiry.items?.find(p => p.position_number === item.position_number) || {};
+    const savedVariants = purchaseItem.variants || [];
+    const itemVariants = savedVariants.length > 0
+      ? savedVariants
+      : generateVariants(salesItem || item, resolveProperty, []);
+    setSelectedItemVariants(itemVariants);
+
+    setShowPriceCalcModal(true);
+  };
+
+  const openAllCalcReview = async () => {
+    const { printCosts, extraBeutelThresholds: ebt, mappings, templatesMap } = await loadCalcMappings(apiClient);
+    setPrintCostDefaults(printCosts);
+    setExtraBeutelThresholds(ebt);
+    setCalcMappings(mappings);
+    const items = purchaseInquiry.items || [];
+    const salesItems = salesInquiry?.items || [];
+    const forms = items.map(item => {
+      const salesItem = salesItems.find(si => si.position_number === item.position_number);
+      const existingCalc = item.price_calculation || null;
+      const supplier = suppliers.find(s => s.id === (item.supplier_id || salesItem?.supplier_id));
+      const defaults = buildItemCalcDefaults(item, salesItem, existingCalc, mappings, printCosts, supplier?.fob_to_dap ?? false, templatesMap);
+      // Attach variants to each form
+      const savedVariants = item.variants || [];
+      defaults._variants = savedVariants.length > 0
+        ? savedVariants
+        : generateVariants(salesItem || item, resolveProperty, []);
+      defaults._itemIndex = items.indexOf(item);
+      return defaults;
+    });
+    setAllCalcForms(forms);
+    setShowAllCalcModal(true);
+  };
+
+  // Loading
+  if (loading || !purchaseInquiry) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+
+  const displayItems = editing ? editForm.salesItems : (salesInquiry?.items || purchaseInquiry?.items || []);
+
+  return (
+    <div className="space-y-6 pb-10">
+      <PurchaseInquiryHeader
+        purchaseInquiry={purchaseInquiry}
+        editing={editing}
+        showForwardMenu={showForwardMenu}
+        setShowForwardMenu={setShowForwardMenu}
+        forwardMenuRef={forwardMenuRef}
+        onNavigateBack={() => navigate('/purchase/inquiries')}
+        onEdit={() => setEditing(true)}
+        onCancelEdit={() => { setEditing(false); loadData(); }}
+        onSave={saveInquiry}
+        onDelete={deleteInquiry}
+        onCreateQuote={createQuote}
+        onOpenEmailModal={() => setShowEmailModal(true)}
+        onOpenAllCalcReview={openAllCalcReview}
+        onOpenProjectModal={() => setShowProjectModal(true)}
+      />
+
+      <PurchaseInquiryStatusCard
+        purchaseInquiry={purchaseInquiry}
+        editing={editing}
+        editForm={editForm}
+        setEditForm={setEditForm}
+        displayItemsCount={displayItems.length}
+      />
+
+      {/* Positionen */}
+      {displayItems.map((item, index) => (
+        <PurchaseInquiryItemCard
+          key={item.id || index}
+          item={item}
+          index={index}
+          editing={editing}
+          editForm={editForm}
+          purchaseInquiry={purchaseInquiry}
+          article={getArticleForItem(item)}
+          suppliers={suppliers}
+          processingOptions={processingOptions}
+          packagingOptions={packagingOptions}
+          resolveProperty={resolveProperty}
+          calculateMargin={calculateMargin}
+          updateItem={updateItem}
+          updateItemMultiple={updateItemMultiple}
+          handleFileUpload={handleFileUpload}
+          removeAttachment={removeAttachment}
+          openPriceCalcModal={openPriceCalcModal}
+          fileInputRefs={fileInputRefs}
+          apiClient={apiClient}
+        />
+      ))}
+
+      {/* Notizen */}
+      <div className="card">
+        <div className="card-header"><h3 className="card-title">Notizen</h3></div>
+        <div className="card-body">
+          {editing ? (
+            <textarea className="form-input w-full" rows="4" value={editForm.notes || ''} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} placeholder="Notizen zur Einkaufsanfrage..." data-testid="notes-textarea" />
+          ) : (
+            <p className="text-gray-900 whitespace-pre-wrap">{purchaseInquiry.notes || 'Keine Notizen'}</p>
+          )}
+        </div>
+      </div>
+
+      {/* Modals */}
+      {showEmailModal && (
+        <PurchaseInquiryEmailModal
+          apiClient={apiClient}
+          inquiryId={inquiryId}
+          suppliers={suppliers}
+          purchaseInquiry={purchaseInquiry}
+          salesInquiry={salesInquiry}
+          onClose={() => setShowEmailModal(false)}
+        />
+      )}
+
+      {showPriceCalcModal && (
+        <PriceCalculationModal
+          selectedItem={selectedItemForCalc}
+          initialForm={priceCalcForm}
+          initialResult={priceCalcResult}
+          variants={selectedItemVariants}
+          onClose={() => setShowPriceCalcModal(false)}
+        />
+      )}
+
+      {showAllCalcModal && (
+        <AllCalcModal
+          apiClient={apiClient}
+          inquiryId={inquiryId}
+          initialForms={allCalcForms}
+          onClose={() => setShowAllCalcModal(false)}
+          onSaved={loadData}
+        />
+      )}
+
+      {showProjectModal && purchaseInquiry.project_number && (
+        <ProjectModal projectNumber={purchaseInquiry.project_number} onClose={() => setShowProjectModal(false)} />
+      )}
+    </div>
+  );
+};
+
+export default PurchaseInquiryDetailPage;

@@ -1,0 +1,28 @@
+{
+  "summary": "Verified new Auftragsbestätigungen folder feature + per-user folder visibility across all 5 folder-based sections. Backend: created 12 pytest cases in /app/backend/tests/test_folder_visibility_iter124.py covering (a) private-folder hidden from second user, (b) visible after PUT is_public=true, (c) non-owner PUT/DELETE returns 403 even for public folders, (d) confirmation folder_id assignment auto-populates folder_name via PUT /api/order-confirmations/{id}, (e) deleting a folder clears folder_id+folder_name on linked confirmations. All 12 passed in 9.6s. Frontend: logged in as admin, opened /sales/order-confirmations, verified new-folder-btn opens folder-modal with folder-name-input, folder-color-input, folder-is-public-input, folder-create-btn. Created a public folder 'TFAB65284' - filter chip appeared with 'ÖFFENTLICH' label, new 'Ordner' column with folder-select-{id} present (5 rows), assigned AB to folder via select (PUT 200), clicked chip to filter, deleted folder via folder-delete-{id} + confirm modal 'OK'. Confirmed regression pages /sales/quotes and /purchase/orders still load with Neuer Ordner button and folder column (screenshot attached shows /purchase/orders working with folder select in table).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_folder_visibility_iter124.py",
+    "/app/test_reports/pytest/iter124_folders.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "sales.py and purchase.py duplicate the same _visible_folder_query helper and near-identical PUT/DELETE/POST/GET folder blocks (5x almost identical). Consider extracting a generic folder-router factory to reduce ~250 LOC of duplication.",
+    "confirmation-folders DELETE clears folder_id+folder_name on order_confirmations, but quote-folders DELETE only clears folder_id on sales_quotes (folder_name field on quotes is not cleared - see /app/backend/routes/sales.py:385-388). If quotes carry a cached folder_name, this becomes stale after delete. Same pattern to double-check on order-folders / purchase-folders."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_folder_visibility_iter124.py"
+  ],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "100%"},
+  "test_credentials": "admin@test.de / admin123 (registers a fresh employee user per test module via /api/auth/register)",
+  "seed_data_creation": "Test registers one throwaway employee user (folder_tester_<hex>@test.de) per pytest run. TEST_ prefixed folders are auto-cleaned by tests.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Folder-visibility rule is enforced via _visible_folder_query({$or:[{is_public:true},{created_by:user.id}]}) in both sales.py and purchase.py. PUT/DELETE compare folder.created_by === current_user.id → 403 otherwise. Confirmation folder assignment via PUT /api/order-confirmations/{id} auto-fills folder_name from confirmation_folders collection. Frontend: OrderConfirmationsPage uses in-app 'Bestätigen' modal (not window.confirm) for delete - need to click 'OK' button, not accept a dialog. All data-testids for AB folder feature confirmed: new-folder-btn, folder-modal, folder-name-input, folder-color-input, folder-is-public-input, folder-create-btn, folder-filter-{id}, folder-delete-{id}, folder-select-{confirmationId}.",
+  "rca of the issue": "No bug - feature verification only."
+}

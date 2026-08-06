@@ -1,0 +1,123 @@
+{
+  "summary": "Variant-aware validation and UI hiding feature testing complete. All backend and frontend tests passed. Backend correctly validates variant-level EK, Lieferant, Lieferzeit when variants exist. Frontend EA page correctly hides Menge/EK/Lieferant and Lieferzeit boxes when variants exist, showing only Klischeekosten. Frontend Quote page correctly hides Einkaufsinformationen blue box when variants exist, showing only Klischeekosten separately.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_variant_validation.py",
+    "/app/test_reports/pytest/pytest_variant_validation.xml",
+    ".screenshots/ea_detail_with_variants.png",
+    ".screenshots/quote_detail_with_variants.png"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Backend purchase.py lines 1108-1130 correctly validates variant-level fields when variants exist",
+    "Backend lines 1115-1127 check purchase_price_per_1000, supplier_id, delivery_time for each variant",
+    "Backend lines 1129-1134 falls back to item-level validation when no variants",
+    "Frontend PurchaseInquiryItemCard.js line 45: hasVariants flag correctly computed from variants.length > 0",
+    "Frontend PurchaseInquiryItemCard.js lines 70-76: !hasVariants condition hides RptSection/NoRptSection (Menge/EK/Lieferant/Lieferzeit)",
+    "Frontend PurchaseInquiryItemCard.js lines 79-92: hasVariants shows only Klischeekosten in orange box",
+    "Frontend QuoteItemCard.js line 137: !(item.variants && item.variants.length > 0) hides Einkaufsinformationen blue box",
+    "Frontend QuoteItemCard.js lines 200-212: Shows Klischeekosten separately when variants exist"
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_variant_validation.py"
+  ],
+  "success_rate": {
+    "backend": "100% (7/7 tests passed)",
+    "frontend": "100% (all UI checks passed)"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Used existing EA-2026-00002 and ANG-2026-00010 with variants. Created temporary test inquiries for validation error testing (auto-deleted after tests).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Variant-aware feature complete. EA-2026-00002 (ID: 71387205-517e-4735-b82c-365163c44fa0) has 3 variants with EK, supplier, delivery time. ANG-2026-00010 (ID: 1aa075c5-cd34-4eda-8342-17bb3f1ca1a3) is the corresponding quote. Both correctly hide item-level purchase info boxes and show variant tables instead.",
+  "features_tested": {
+    "backend_variant_validation_for_ek": {
+      "status": "PASS",
+      "endpoint": "POST /api/purchase-inquiries/{id}/convert-to-quote",
+      "evidence": "Returns 400 with 'EK/1.000' in error when variant missing purchase_price_per_1000"
+    },
+    "backend_variant_validation_for_supplier": {
+      "status": "PASS",
+      "endpoint": "POST /api/purchase-inquiries/{id}/convert-to-quote",
+      "evidence": "Returns 400 with 'Lieferant' in error when variant missing supplier_id"
+    },
+    "backend_variant_validation_for_delivery_time": {
+      "status": "PASS",
+      "endpoint": "POST /api/purchase-inquiries/{id}/convert-to-quote",
+      "evidence": "Returns 400 with 'Lieferzeit' in error when variant missing delivery_time"
+    },
+    "backend_conversion_succeeds_with_complete_variants": {
+      "status": "PASS",
+      "endpoint": "POST /api/purchase-inquiries/{id}/convert-to-quote",
+      "evidence": "Conversion succeeds when all variants have required fields"
+    },
+    "backend_item_level_validation_without_variants": {
+      "status": "PASS",
+      "endpoint": "POST /api/purchase-inquiries/{id}/convert-to-quote",
+      "evidence": "Validates item-level Lieferzeit when no variants present"
+    },
+    "frontend_ea_menge_ek_lieferant_hidden": {
+      "status": "PASS",
+      "test_id": "position-0",
+      "evidence": "No 'Einkaufspreis/1000' label found when variants exist"
+    },
+    "frontend_ea_lieferzeit_hidden": {
+      "status": "PASS",
+      "test_id": "position-0",
+      "evidence": "No 'Lieferzeit (Wochen)' label found when variants exist"
+    },
+    "frontend_ea_klischeekosten_visible": {
+      "status": "PASS",
+      "test_id": "position-0",
+      "evidence": "Klischeekosten label found in orange box when variants exist"
+    },
+    "frontend_ea_variants_table_columns": {
+      "status": "PASS",
+      "columns": ["Variante", "Menge", "EK/1.000", "Lieferant", "Lieferzeit (Wo.)"],
+      "evidence": "All column headers found in variants table"
+    },
+    "frontend_quote_einkaufsinformationen_hidden": {
+      "status": "PASS",
+      "component": "QuoteItemCard",
+      "evidence": "No 'Einkaufsinformationen' text found when variants exist"
+    },
+    "frontend_quote_klischeekosten_visible": {
+      "status": "PASS",
+      "component": "QuoteItemCard",
+      "evidence": "Klischeekosten shown separately in orange box when variants exist"
+    },
+    "frontend_quote_variants_table_columns": {
+      "status": "PASS",
+      "columns": ["Variante", "Menge", "EK/1.000", "VK/1.000", "Lieferant", "Lieferzeit"],
+      "evidence": "All column headers found in quote variants table"
+    }
+  },
+  "test_data": {
+    "purchase_inquiry": {
+      "number": "EA-2026-00002",
+      "id": "71387205-517e-4735-b82c-365163c44fa0",
+      "variants_count": 3
+    },
+    "quote": {
+      "number": "ANG-2026-00010",
+      "id": "1aa075c5-cd34-4eda-8342-17bb3f1ca1a3",
+      "variants_count": 3,
+      "variants": [
+        {"label": "Basis LDPE 50 µ - 10.000 Stk", "ek": "78.00 €", "supplier": "Folienfabrik Rhein GmbH", "delivery": "4-6 Wo."},
+        {"label": "LDPE 50 µ - 25.000 Stk", "ek": "72.00 €", "supplier": "Folienfabrik Rhein GmbH", "delivery": "4-6 Wo."},
+        {"label": "LDPE 50 µ - 50.000 Stk", "ek": "65.00 €", "supplier": "Folienfabrik Rhein GmbH", "delivery": "4-6 Wo."}
+      ]
+    }
+  }
+}

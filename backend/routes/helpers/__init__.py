@@ -1,0 +1,90 @@
+"""
+Shared helpers and utilities for the ERP routes.
+
+This package was split out of a single ``helpers.py`` module to keep each
+concern in its own file while still offering a single, stable import surface
+to the rest of the codebase.
+
+All public names are re-exported here, so existing call sites can continue
+to use ``from .helpers import generate_invoice_number`` etc.
+"""
+
+from ._state import db, set_database, get_db  # noqa: F401
+
+from .auth import (  # noqa: F401
+    JWT_SECRET,
+    JWT_ALGORITHM,
+    JWT_EXPIRATION_HOURS,
+    security,
+    create_access_token,
+    verify_password,
+    hash_password,
+    get_current_user,
+)
+
+from .business import (  # noqa: F401
+    calculate_due_date,
+    get_skonto_config,
+    calculate_commission,
+)
+
+from .numbering import (  # noqa: F401
+    _DEFAULT_NUMBER_SEQUENCES,
+    _get_number_config,
+    _format_number,
+    invalidate_number_sequence_cache,
+    generate_invoice_number,
+    generate_credit_note_number,
+    generate_storno_number,
+    generate_dunning_number,
+    generate_shipment_number,
+    generate_packing_list_number,
+    generate_receipt_number,
+    generate_customer_number,
+    generate_interessent_number,
+    generate_supplier_number,
+    generate_variant_article_number,
+    generate_inquiry_number,
+    generate_quote_number,
+    generate_order_number,
+    generate_confirmation_number,
+    generate_purchase_inquiry_number,
+    generate_purchase_order_number,
+    generate_purchase_quote_number,
+    generate_project_number,
+)
+
+from .entities import (  # noqa: F401
+    prepare_customer_for_mongo,
+    prepare_supplier_for_mongo,
+    parse_customer_from_mongo,
+    parse_supplier_from_mongo,
+)
+
+from .variants import (  # noqa: F401
+    normalize_numeric,
+    normalize_string,
+    normalize_numeric_as_str,
+    normalize_template_value,
+    normalize_template_values,
+    generate_variant_property_hash,
+    find_duplicate_variant,
+)
+
+from .logistics import (  # noqa: F401
+    calculate_transport_cost,
+    estimate_distance_from_postal_codes,
+    calculate_volume,
+)
+
+from .inquiries import (  # noqa: F401
+    deduplicate_inquiry_items,
+    prepare_inquiry_for_mongo,
+)
+
+from .templates import load_templates_for_items  # noqa: F401
+
+from .audit import (  # noqa: F401
+    AUDIT_CORE_FIELDS,
+    build_item_audit_entries,
+)

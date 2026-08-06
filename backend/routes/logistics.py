@@ -1,0 +1,1096 @@
+"""
+Logistics Routes - Packliste, Angemeldete Fracht, Lieferschein, Transport
+
+Business logic lives in `services/logistics_service.py`. This module keeps
+only thin HTTP wrappers plus tightly-coupled route-level helpers.
+"""
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Body
+from typing import List, Optional
+from datetime import datetime, timezone
+import uuid
+import os
+import weasyprint
+
+from models import (
+    User,
+    TransportProvider, TransportProviderCreate,
+    PackingItem, PackingItemCreate, PackingItemUpdate,
+    RegisteredFreight, RegisteredFreightCreate, RegisteredFreightUpdate,
+    FreightDocument,
+    DeliveryNote, DeliveryNoteCreate, DeliveryNoteUpdate, DeliveryNoteItem
+)
+from .helpers import get_db, get_current_user
+from services.logistics_service import (
+    ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
+    apply_partial_split,
+    auto_create_delivery_note,
+    enrich_packing_items_with_shipping_info,
+    generate_delivery_note_number as _generate_delivery_note_number,
+    get_internal_warehouse_stock as _get_internal_warehouse_stock,
+    perform_lager_pick,
+    process_scheduled_sends,
+)
+
+router = APIRouter()
+
+UPLOAD_DIR = "/app/backend/uploads/freight_docs"
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+
+# Backwards-compatible aliases (some other modules or tests still import these)
+_enrich_packing_items_with_shipping_info = enrich_packing_items_with_shipping_info
+_apply_partial_split = apply_partial_split
+_auto_create_delivery_note = auto_create_delivery_note
+
+
+
+# ============================================================================
+# TRANSPORT PROVIDERS (kept)
+# ============================================================================
+
+@router.post("/transport-providers", response_model=TransportProvider)
+async def create_transport_provider(data: TransportProviderCreate, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    provider = TransportProvider(**data.dict())
+    await db.transport_providers.insert_one(provider.dict())
+    return provider
+
+
+@router.get("/transport-providers", response_model=List[TransportProvider])
+async def get_transport_providers(current_user: User = Depends(get_current_user)):
+    db = get_db()
+    providers = await db.transport_providers.find({"is_active": True}, {"_id": 0}).to_list(1000)
+    return [TransportProvider(**p) for p in providers]
+
+
+# ============================================================================
+# TRANSPORT CALCULATIONS (webhook - kept)
+# ============================================================================
+
+@router.post("/transport-calculations/webhook")
+async def calculate_transport_webhook(data: dict, current_user: User = Depends(get_current_user)):
+    """Forward transport calculation to Make.com webhook"""
+    import httpx
+    db = get_db()
+    settings = await db.settings.find_one({"type": "business_rules"}, {"_id": 0})
+    webhook_url = None
+    if settings and settings.get("data", {}).get("transport_webhook"):
+        webhook_url = settings["data"]["transport_webhook"]
+    if not webhook_url:
+        webhook_url = "https://hook.eu2.make.com/kqfc3qe21lzblh545h8rvr5wq2s9ev4b"
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.post(webhook_url, json=data)
+        if response.status_code == 200:
+            try:
+                return response.json()
+            except Exception:
+                return {"raw_response": response.text}
+        raise HTTPException(status_code=response.status_code, detail="Webhook error")
+
+
+# ============================================================================
+# PACKLISTE (Packing Items)
+# ============================================================================
+
+@router.get("/packing-items")
+async def get_packing_items(status: Optional[str] = None, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    query = {}
+    if status:
+        query["status"] = status
+    items = await db.packing_items.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    items = await _enrich_packing_items_with_shipping_info(items, db)
+    return items
+
+
+@router.get("/packing-items/pdf/export")
+async def export_packing_list_pdf(current_user: User = Depends(get_current_user)):
+    """Export packing list as PDF"""
+    from fastapi.responses import Response
+    db = get_db()
+    items = await db.packing_items.find({"status": {"$in": ["offen", "in_verpackung", "fertig"]}}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+
+    rows = ""
+    for item in items:
+        kw = item.get("delivery_week_customer") or item.get("delivery_week_ab") or "-"
+        status_map = {"offen": ("#d97706", "Offen"), "in_verpackung": ("#2563eb", "In Verpackung"), "fertig": ("#16a34a", "Fertig"), "versendet": ("#6b7280", "Versendet")}
+        status_color, status_label = status_map.get(item.get("status", "offen"), ("#d97706", "Offen"))
+        rows += f"""<tr>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{item.get('customer_number', '-')}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{item.get('customer_name', '-')}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{item.get('article_name', '-')}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{item.get('order_number', '-')}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;text-align:center;">KW {kw}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;text-align:right;">{item.get('quantity_production', 0)}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;text-align:right;">{item.get('quantity_packed', 0)}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{(item.get('pack_type') or '-').capitalize()}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;color:{status_color};font-weight:bold;">{status_label}</td>
+        </tr>"""
+
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+    body {{ font-family: Arial, sans-serif; font-size: 11px; margin: 20px; }}
+    h1 {{ font-size: 18px; }}
+    table {{ width: 100%; border-collapse: collapse; }}
+    th {{ text-align: left; padding: 6px; background: #f3f4f6; border-bottom: 2px solid #d1d5db; font-size: 10px; }}
+    </style></head><body>
+    <h1>Packliste – {datetime.now().strftime('%d.%m.%Y')}</h1>
+    <table><thead><tr>
+        <th>Kd-Nr.</th><th>Kunde</th><th>Artikel</th><th>Bestellung</th><th>KW</th><th style="text-align:right;">Prod.</th><th style="text-align:right;">Verpackt</th><th>Packart</th><th>Status</th>
+    </tr></thead><tbody>{rows}</tbody></table>
+    </body></html>"""
+
+    pdf = weasyprint.HTML(string=html).write_pdf()
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="Packliste_{datetime.now().strftime("%Y%m%d")}.pdf"'}
+    )
+
+
+@router.get("/packing-items/ready-for-freight")
+async def get_items_ready_for_freight(current_user: User = Depends(get_current_user)):
+    """Get packing items with status 'fertig' - ready for freight registration.
+    Enriched with shipping_info from running sheets / customer data."""
+    db = get_db()
+    items = await db.packing_items.find(
+        {"status": "fertig"},
+        {"_id": 0}
+    ).sort("updated_at", -1).to_list(1000)
+    
+    items = await _enrich_packing_items_with_shipping_info(items, db)
+    return items
+
+
+@router.get("/packing-items/transport-data/{order_confirmation_id}")
+async def get_transport_data_for_confirmation(order_confirmation_id: str, current_user: User = Depends(get_current_user)):
+    """Get transport calculator data from the linked order confirmation for freight pre-fill."""
+    db = get_db()
+    confirmation = await db.order_confirmations.find_one(
+        {"id": order_confirmation_id},
+        {"_id": 0, "transport_costs": 1, "transport_provider": 1, "transport_calculation_data": 1, "total_amount": 1, "subtotal": 1, "items": 1}
+    )
+    if not confirmation:
+        return {"transport_costs": None, "transport_provider": None, "transport_calculation_data": None, "total_amount": None, "items": []}
+    # Extract item weights for freight weight calculation
+    item_weights = []
+    for item in confirmation.get("items", []):
+        item_weights.append({
+            "article_id": item.get("article_id"),
+            "article_name": item.get("article_name"),
+            "quantity": item.get("quantity"),
+            "weight_per_1000": item.get("weight_per_1000"),
+        })
+    return {
+        "transport_costs": confirmation.get("transport_costs"),
+        "transport_provider": confirmation.get("transport_provider"),
+        "transport_calculation_data": confirmation.get("transport_calculation_data"),
+        "total_amount": confirmation.get("total_amount"),
+        "subtotal": confirmation.get("subtotal"),
+        "items": item_weights,
+    }
+
+
+@router.get("/packing-items/{item_id}", response_model=PackingItem)
+async def get_packing_item(item_id: str, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    item = await db.packing_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Packing item not found")
+    return PackingItem(**item)
+
+
+@router.post("/packing-items", response_model=PackingItem)
+async def create_packing_item(data: PackingItemCreate, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    item = PackingItem(**data.dict(), created_by=current_user.id)
+    await db.packing_items.insert_one(item.dict())
+    return item
+
+
+@router.put("/packing-items/{item_id}", response_model=PackingItem)
+async def update_packing_item(item_id: str, data: PackingItemUpdate, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    result = await db.packing_items.update_one({"id": item_id}, {"$set": update_data})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Packing item not found")
+    item = await db.packing_items.find_one({"id": item_id}, {"_id": 0})
+    return PackingItem(**item)
+
+
+@router.delete("/packing-items/{item_id}")
+async def delete_packing_item(item_id: str, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    result = await db.packing_items.delete_one({"id": item_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Packing item not found")
+    return {"message": "Deleted"}
+
+
+@router.post("/packing-items/from-order/{order_id}")
+async def create_packing_items_from_order(order_id: str, current_user: User = Depends(get_current_user)):
+    """Create packing items from a purchase order (AB/Bestellung)"""
+    db = get_db()
+    order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    # Get running sheet for customer wish KW
+    running_sheet = None
+    if order.get("sales_quote_id"):
+        running_sheet = await db.running_sheets.find_one({"quote_id": order["sales_quote_id"]}, {"_id": 0})
+
+    # Get order confirmation
+    confirmation = await db.order_confirmations.find_one({"purchase_order_id": order_id}, {"_id": 0})
+
+    # Get customer info
+    customer = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})
+
+    created = []
+    for item in order.get("items", []):
+        # Check if already exists
+        existing = await db.packing_items.find_one({
+            "purchase_order_id": order_id,
+            "position_number": item.get("position_number")
+        }, {"_id": 0})
+        if existing:
+            continue
+
+        packing = PackingItem(
+            purchase_order_id=order_id,
+            order_number=order.get("order_number"),
+            order_confirmation_id=confirmation.get("id") if confirmation else None,
+            confirmation_number=confirmation.get("confirmation_number") if confirmation else None,
+            running_sheet_id=running_sheet.get("id") if running_sheet else None,
+            quote_id=order.get("sales_quote_id"),
+            customer_id=order.get("customer_id"),
+            customer_number=customer.get("customer_number") if customer else None,
+            customer_name=order.get("customer_name"),
+            article_id=item.get("article_id"),
+            article_name=item.get("article_name"),
+            variant_id=item.get("variant_id"),
+            variant_number=item.get("variant_number"),
+            position_number=item.get("position_number"),
+            width=item.get("width"),
+            length=item.get("length"),
+            quantity_production=item.get("quantity", 0),
+            delivery_week_ab=order.get("delivery_week"),
+            delivery_year_ab=order.get("delivery_year"),
+            delivery_week_customer=running_sheet.get("calendar_week_request") if running_sheet else None,
+            created_by=current_user.id
+        )
+        await db.packing_items.insert_one(packing.dict())
+        created.append(packing)
+
+    return {"message": f"{len(created)} Positionen erstellt", "count": len(created)}
+
+
+@router.post("/packing-items/group-freight")
+async def group_freight(item_ids: List[str], current_user: User = Depends(get_current_user)):
+    """Group multiple packing items into one freight group (same customer only)"""
+    db = get_db()
+    items = await db.packing_items.find({"id": {"$in": item_ids}}, {"_id": 0, "customer_id": 1}).to_list(None)
+    customer_ids = set(i.get("customer_id") for i in items if i.get("customer_id"))
+    if len(customer_ids) > 1:
+        raise HTTPException(status_code=400, detail="Frachtgruppe kann nur aus Positionen desselben Kunden erstellt werden")
+    group_id = str(uuid.uuid4())
+    result = await db.packing_items.update_many(
+        {"id": {"$in": item_ids}},
+        {"$set": {"freight_group_id": group_id, "updated_at": datetime.now(timezone.utc)}}
+    )
+    return {"message": f"{result.modified_count} Positionen gruppiert", "freight_group_id": group_id}
+
+
+@router.post("/packing-items/ungroup-freight")
+async def ungroup_freight(data: dict = Body(...), current_user: User = Depends(get_current_user)):
+    """Remove freight_group_id from all items in a group."""
+    db = get_db()
+    group_id = data.get("freight_group_id")
+    if not group_id:
+        raise HTTPException(status_code=400, detail="freight_group_id required")
+    result = await db.packing_items.update_many(
+        {"freight_group_id": group_id},
+        {"$set": {"freight_group_id": None, "updated_at": datetime.now(timezone.utc)}}
+    )
+    return {"message": f"{result.modified_count} Positionen entgruppiert"}
+
+
+@router.put("/packing-items/{item_id}/toggle-urgent")
+async def toggle_packing_item_urgent(item_id: str, current_user: User = Depends(get_current_user)):
+    """Toggle urgent flag on a packing item."""
+    db = get_db()
+    item = await db.packing_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Packing item not found")
+    
+    new_urgent = not item.get("is_urgent", False)
+    await db.packing_items.update_one(
+        {"id": item_id},
+        {"$set": {"is_urgent": new_urgent, "updated_at": datetime.now(timezone.utc)}}
+    )
+    return {"success": True, "is_urgent": new_urgent}
+
+
+@router.post("/packing-items/toggle-urgent-group")
+async def toggle_packing_group_urgent(data: dict, current_user: User = Depends(get_current_user)):
+    """Toggle urgent flag for all items in a freight group."""
+    db = get_db()
+    group_id = data.get("freight_group_id")
+    is_urgent = data.get("is_urgent", True)
+    if not group_id:
+        raise HTTPException(status_code=400, detail="freight_group_id required")
+    
+    result = await db.packing_items.update_many(
+        {"freight_group_id": group_id},
+        {"$set": {"is_urgent": is_urgent, "updated_at": datetime.now(timezone.utc)}}
+    )
+    return {"success": True, "updated_count": result.modified_count, "is_urgent": is_urgent}
+
+
+@router.put("/packing-items/{item_id}/toggle-anonymous")
+async def toggle_packing_item_anonymous(item_id: str, current_user: User = Depends(get_current_user)):
+    """Toggle anonymous flag on a packing item."""
+    db = get_db()
+    item = await db.packing_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Packing item not found")
+    new_val = not item.get("is_anonymous", False)
+    await db.packing_items.update_one(
+        {"id": item_id},
+        {"$set": {"is_anonymous": new_val, "updated_at": datetime.now(timezone.utc)}}
+    )
+    return {"success": True, "is_anonymous": new_val}
+
+
+@router.post("/packing-items/toggle-anonymous-group")
+async def toggle_packing_group_anonymous(data: dict = Body(...), current_user: User = Depends(get_current_user)):
+    """Toggle anonymous flag for all items in a freight group."""
+    db = get_db()
+    group_id = data.get("freight_group_id")
+    is_anonymous = data.get("is_anonymous", True)
+    if not group_id:
+        raise HTTPException(status_code=400, detail="freight_group_id required")
+    result = await db.packing_items.update_many(
+        {"freight_group_id": group_id},
+        {"$set": {"is_anonymous": is_anonymous, "updated_at": datetime.now(timezone.utc)}}
+    )
+    return {"success": True, "updated_count": result.modified_count, "is_anonymous": is_anonymous}
+
+
+
+@router.post("/packing-items/send-to-warehouse")
+async def send_to_warehouse(data: dict, current_user: User = Depends(get_current_user)):
+    """Send packing items to Verpackung (Lager). Changes status to 'in_verpackung'.
+
+    Body:
+        {
+          "packing_item_ids": [str],
+          "split": {                              # optional
+              "reason": "Lagerware" | "Muster" | "Teilbestellung",
+              "inherit_fields": [str, ...]        # z.B. ["order_number","dimensions",...]
+          }
+        }
+
+    Wenn `split` gesetzt ist, werden Items mit `0 < quantity_packed < quantity_production`
+    automatisch geteilt: Das Original wird auf `quantity_packed` reduziert und an die
+    Verpackung gesendet, ein neuer Restposten mit der Differenz wird im Status `offen`
+    angelegt und erbt die unter `inherit_fields` aufgeführten Stammdaten.
+    Grouped freight-group Items werden NICHT geteilt (sie gehen als komplette Palette raus).
+
+    Also sends all items in the same freight group if any grouped item is included.
+    """
+    db = get_db()
+    item_ids = data.get("packing_item_ids", [])
+    if not item_ids:
+        raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
+
+    split_cfg = data.get("split") or None
+    valid_reasons = {"Lagerware", "Muster", "Teilbestellung"}
+    if split_cfg is not None:
+        reason = (split_cfg.get("reason") or "").strip()
+        if reason not in valid_reasons:
+            raise HTTPException(status_code=400, detail=f"Ungültiger Grund. Erlaubt: {sorted(valid_reasons)}")
+
+    # Also include all items from the same freight groups
+    items = await db.packing_items.find(
+        {"id": {"$in": item_ids}}, {"_id": 0, "freight_group_id": 1, "id": 1}
+    ).to_list(1000)
+
+    all_ids = set(item_ids)
+    group_ids = {i["freight_group_id"] for i in items if i.get("freight_group_id")}
+
+    if group_ids:
+        group_items = await db.packing_items.find(
+            {"freight_group_id": {"$in": list(group_ids)}, "status": "offen"},
+            {"_id": 0, "id": 1}
+        ).to_list(1000)
+        all_ids.update(i["id"] for i in group_items)
+
+    now = datetime.now(timezone.utc)
+    update_fields = {"status": "in_verpackung", "updated_at": now}
+
+    # Schritt 1: Optional Auto-Split für offene Items mit Teilverpackung (nur ungrouped).
+    split_count = 0
+    if split_cfg:
+        candidates = await db.packing_items.find(
+            {
+                "id": {"$in": list(all_ids)},
+                "status": "offen",
+                "freight_group_id": {"$in": [None, ""]},
+            },
+            {"_id": 0},
+        ).to_list(1000)
+        split_count = await _apply_partial_split(
+            db,
+            candidates,
+            reason=split_cfg["reason"],
+            inherit_fields=set(split_cfg.get("inherit_fields") or []),
+            user_label=current_user.email or current_user.id,
+            now=now,
+        )
+
+    # Schritt 2: Status-Flip (auch für gesplittete Originale, die nun reduzierte qty haben).
+    # Grouped items are always palettes
+    if group_ids:
+        await db.packing_items.update_many(
+            {"freight_group_id": {"$in": list(group_ids)}, "status": "offen"},
+            {"$set": {**update_fields, "pack_type": "palette"}}
+        )
+        # Update remaining ungrouped items (if any)
+        ungrouped_ids = all_ids - {i["id"] for i in group_items}
+        if ungrouped_ids:
+            await db.packing_items.update_many(
+                {"id": {"$in": list(ungrouped_ids)}, "status": "offen"},
+                {"$set": update_fields}
+            )
+        updated_count = len(all_ids)
+    else:
+        result = await db.packing_items.update_many(
+            {"id": {"$in": list(all_ids)}, "status": "offen"},
+            {"$set": update_fields}
+        )
+        updated_count = result.modified_count
+
+    message = f"{updated_count} Position(en) an Verpackung gesendet"
+    if split_count:
+        message += f"; {split_count} Restposten in der Packliste angelegt"
+
+    return {
+        "success": True,
+        "updated_count": updated_count,
+        "split_count": split_count,
+        "message": message,
+    }
+
+
+
+@router.post("/packing-items/schedule-send")
+async def schedule_send_to_warehouse(data: dict, current_user: User = Depends(get_current_user)):
+    """Plant das Senden an die Verpackung zu einem bestimmten Zeitpunkt.
+
+    Body: { "packing_item_ids": [str], "scheduled_at": "2026-02-18T08:00:00Z" }
+    Bei gruppierten Items werden alle Items der Fracht-Gruppe gemeinsam geplant.
+    """
+    db = get_db()
+    item_ids = data.get("packing_item_ids") or []
+    scheduled_at = data.get("scheduled_at")
+    if not item_ids:
+        raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
+    if not scheduled_at:
+        raise HTTPException(status_code=400, detail="Zeitpunkt fehlt")
+    try:
+        if isinstance(scheduled_at, str):
+            scheduled_at_dt = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
+        else:
+            scheduled_at_dt = scheduled_at
+        if scheduled_at_dt.tzinfo is None:
+            scheduled_at_dt = scheduled_at_dt.replace(tzinfo=timezone.utc)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(status_code=400, detail=f"Ungültiges Datumsformat: {e}")
+
+    now = datetime.now(timezone.utc)
+    if scheduled_at_dt <= now:
+        raise HTTPException(status_code=400, detail="Geplanter Zeitpunkt muss in der Zukunft liegen")
+
+    # Determine final id set (include freight-group siblings)
+    items = await db.packing_items.find(
+        {"id": {"$in": item_ids}, "status": "offen"},
+        {"_id": 0, "id": 1, "freight_group_id": 1},
+    ).to_list(1000)
+    all_ids = {i["id"] for i in items}
+    group_ids = {i["freight_group_id"] for i in items if i.get("freight_group_id")}
+    if group_ids:
+        siblings = await db.packing_items.find(
+            {"freight_group_id": {"$in": list(group_ids)}, "status": "offen"},
+            {"_id": 0, "id": 1},
+        ).to_list(1000)
+        all_ids.update(s["id"] for s in siblings)
+
+    result = await db.packing_items.update_many(
+        {"id": {"$in": list(all_ids)}, "status": "offen"},
+        {"$set": {"scheduled_send_at": scheduled_at_dt, "updated_at": now}},
+    )
+    return {
+        "success": True,
+        "updated_count": result.modified_count,
+        "scheduled_at": scheduled_at_dt.isoformat(),
+        "message": f"{result.modified_count} Position(en) für {scheduled_at_dt.strftime('%d.%m.%Y %H:%M')} geplant",
+    }
+
+
+@router.post("/packing-items/cancel-schedule")
+async def cancel_schedule(data: dict, current_user: User = Depends(get_current_user)):
+    """Hebt die geplante Sendung an die Verpackung wieder auf."""
+    db = get_db()
+    item_ids = data.get("packing_item_ids") or []
+    if not item_ids:
+        raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
+
+    # Include grouped siblings
+    items = await db.packing_items.find(
+        {"id": {"$in": item_ids}}, {"_id": 0, "id": 1, "freight_group_id": 1},
+    ).to_list(1000)
+    all_ids = {i["id"] for i in items}
+    group_ids = {i["freight_group_id"] for i in items if i.get("freight_group_id")}
+    if group_ids:
+        siblings = await db.packing_items.find(
+            {"freight_group_id": {"$in": list(group_ids)}}, {"_id": 0, "id": 1},
+        ).to_list(1000)
+        all_ids.update(s["id"] for s in siblings)
+
+    result = await db.packing_items.update_many(
+        {"id": {"$in": list(all_ids)}},
+        {"$unset": {"scheduled_send_at": ""}, "$set": {"updated_at": datetime.now(timezone.utc)}},
+    )
+    return {
+        "success": True,
+        "updated_count": result.modified_count,
+        "message": f"Planung für {result.modified_count} Position(en) aufgehoben",
+    }
+
+
+@router.post("/packing-items/return-to-packlist")
+async def return_to_packlist(data: dict, current_user: User = Depends(get_current_user)):
+    """Holt versehentlich versendete/freigegebene Items zurück in die Packliste
+    (Status -> 'offen'). Erlaubte Quell-Status: 'in_verpackung' und 'fertig'.
+    Frachtgruppen-Zuordnung und etwaige geplante Sendungen werden mit zurückgesetzt.
+    An jedes betroffene Item wird eine Audit-Notiz in `warehouse_notes` angehängt.
+    """
+    db = get_db()
+    item_ids = data.get("packing_item_ids") or []
+    if not item_ids:
+        raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
+
+    now = datetime.now(timezone.utc)
+    # Lokale Zeit ist auf Backend nicht zuverlässig — wir loggen UTC mit "Z"-Marker
+    ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
+    user_label = current_user.email or current_user.id
+
+    # Hole die aktuellen Status-Werte, damit wir den Quell-Status in die Audit-Notiz aufnehmen können.
+    existing = await db.packing_items.find(
+        {"id": {"$in": item_ids}, "status": {"$in": ["in_verpackung", "fertig"]}},
+        {"_id": 0, "id": 1, "status": 1, "warehouse_notes": 1},
+    ).to_list(1000)
+
+    status_label_map = {"in_verpackung": "Verpackung", "fertig": "Fertig"}
+    updated_count = 0
+    for itm in existing:
+        src_label = status_label_map.get(itm["status"], itm["status"])
+        audit_line = f"[{ts_label}] Zurück in Packliste aus „{src_label}\" durch {user_label}"
+        existing_notes = (itm.get("warehouse_notes") or "").rstrip()
+        new_notes = f"{existing_notes}\n{audit_line}" if existing_notes else audit_line
+
+        res = await db.packing_items.update_one(
+            {"id": itm["id"], "status": {"$in": ["in_verpackung", "fertig"]}},
+            {
+                "$set": {
+                    "status": "offen",
+                    "warehouse_notes": new_notes,
+                    "updated_at": now,
+                },
+                "$unset": {"freight_group_id": "", "scheduled_send_at": ""},
+            },
+        )
+        updated_count += res.modified_count
+
+    return {
+        "success": True,
+        "updated_count": updated_count,
+        "message": f"{updated_count} Position(en) zurück in der Packliste",
+    }
+
+
+@router.post("/packing-items/run-scheduled")
+async def run_scheduled_sends(current_user: User = Depends(get_current_user)):
+    """Verarbeitet alle fälligen geplanten Sendungen (manueller Trigger /
+    optional vom Background-Worker aufrufbar)."""
+    return await _process_scheduled_sends_internal()
+
+
+async def _process_scheduled_sends_internal():
+    """Backwards-compatible wrapper for the background worker in server.py."""
+    return await process_scheduled_sends(get_db())
+
+
+# ============================================================================
+# ANGEMELDETE FRACHT (Registered Freight)
+# ============================================================================
+
+@router.get("/registered-freight", response_model=List[RegisteredFreight])
+async def get_registered_freight(status: Optional[str] = None, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    query = {}
+    if status:
+        query["status"] = status
+    items = await db.registered_freight.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return [RegisteredFreight(**i) for i in items]
+
+
+@router.get("/registered-freight/{freight_id}", response_model=RegisteredFreight)
+async def get_registered_freight_by_id(freight_id: str, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    item = await db.registered_freight.find_one({"id": freight_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Freight not found")
+    return RegisteredFreight(**item)
+
+
+@router.post("/registered-freight", response_model=RegisteredFreight)
+async def create_registered_freight(data: RegisteredFreightCreate, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    freight = RegisteredFreight(**data.dict(), created_by=current_user.id)
+
+    # Update packing items status
+    if data.packing_item_ids:
+        await db.packing_items.update_many(
+            {"id": {"$in": data.packing_item_ids}},
+            {"$set": {"status": "versendet", "updated_at": datetime.now(timezone.utc)}}
+        )
+
+    # --- Auto-create delivery note from freight + packing items ---
+    skip_auto = getattr(data, 'skip_auto_delivery_note', False)
+    if not skip_auto:
+        delivery_note_id = await _auto_create_delivery_note(db, freight, data.packing_item_ids, current_user, data)
+        if delivery_note_id:
+            freight.delivery_note_id = delivery_note_id
+
+    await db.registered_freight.insert_one(freight.dict())
+
+    # Auto-send to warehouse
+    await db.registered_freight.update_one(
+        {"id": freight.id},
+        {"$set": {
+            "sent_to_warehouse": True,
+            "outgoing_status": "packed",
+            "outgoing_status_history": [],
+            "updated_at": datetime.now(timezone.utc)
+        }}
+    )
+    freight.sent_to_warehouse = True
+    freight.outgoing_status = "packed"
+
+    return freight
+
+
+
+@router.put("/registered-freight/{freight_id}", response_model=RegisteredFreight)
+async def update_registered_freight(freight_id: str, data: RegisteredFreightUpdate, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    result = await db.registered_freight.update_one({"id": freight_id}, {"$set": update_data})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Freight not found")
+    item = await db.registered_freight.find_one({"id": freight_id}, {"_id": 0})
+    return RegisteredFreight(**item)
+
+
+@router.delete("/registered-freight/{freight_id}")
+async def delete_registered_freight(freight_id: str, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    result = await db.registered_freight.delete_one({"id": freight_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Freight not found")
+    return {"message": "Deleted"}
+
+
+@router.post("/registered-freight/{freight_id}/upload-document")
+async def upload_freight_document(
+    freight_id: str,
+    file: UploadFile = File(...),
+    doc_type: str = Form("sonstige"),
+    current_user: User = Depends(get_current_user)
+):
+    """Upload a document (Palettenschein, Etikett) for a freight"""
+    db = get_db()
+    freight = await db.registered_freight.find_one({"id": freight_id}, {"_id": 0})
+    if not freight:
+        raise HTTPException(status_code=404, detail="Freight not found")
+
+    # Save file
+    file_id = str(uuid.uuid4())
+    ext = os.path.splitext(file.filename)[1] if file.filename else ".pdf"
+    file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
+    content = await file.read()
+    with open(file_path, "wb") as f:
+        f.write(content)
+
+    doc = FreightDocument(
+        id=file_id,
+        filename=file.filename or f"document{ext}",
+        file_path=file_path,
+        doc_type=doc_type
+    )
+
+    await db.registered_freight.update_one(
+        {"id": freight_id},
+        {"$push": {"documents": doc.dict()}, "$set": {"updated_at": datetime.now(timezone.utc)}}
+    )
+
+    return {"message": "Document uploaded", "document": doc.dict()}
+
+
+@router.post("/registered-freight/{freight_id}/upload-delivery-note")
+async def upload_customer_delivery_note(
+    freight_id: str,
+    file: UploadFile = File(...),
+    doc_type: str = Form("customer_delivery_note"),
+    current_user: User = Depends(get_current_user)
+):
+    """Upload a customer delivery note PDF for a freight (replaces auto-generated one)."""
+    db = get_db()
+    freight = await db.registered_freight.find_one({"id": freight_id}, {"_id": 0})
+    if not freight:
+        raise HTTPException(status_code=404, detail="Freight not found")
+
+    # Remove any existing customer_delivery_note docs
+    existing_docs = freight.get("documents", [])
+    for d in existing_docs:
+        if d.get("doc_type") == "customer_delivery_note" and os.path.exists(d.get("file_path", "")):
+            os.remove(d["file_path"])
+    await db.registered_freight.update_one(
+        {"id": freight_id},
+        {"$pull": {"documents": {"doc_type": "customer_delivery_note"}}}
+    )
+
+    # Save new file
+    file_id = str(uuid.uuid4())
+    ext = os.path.splitext(file.filename)[1] if file.filename else ".pdf"
+    file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
+    content = await file.read()
+    with open(file_path, "wb") as f:
+        f.write(content)
+
+    doc = FreightDocument(
+        id=file_id,
+        filename=file.filename or f"lieferschein{ext}",
+        file_path=file_path,
+        doc_type="customer_delivery_note"
+    )
+
+    await db.registered_freight.update_one(
+        {"id": freight_id},
+        {
+            "$push": {"documents": doc.dict()},
+            "$set": {"has_customer_delivery_note": True, "updated_at": datetime.now(timezone.utc)}
+        }
+    )
+
+    return {"message": "Kunden-Lieferschein hochgeladen", "document": doc.dict()}
+
+
+@router.delete("/registered-freight/{freight_id}/documents/{doc_id}")
+async def delete_freight_document(freight_id: str, doc_id: str, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    freight = await db.registered_freight.find_one({"id": freight_id}, {"_id": 0})
+    if not freight:
+        raise HTTPException(status_code=404, detail="Freight not found")
+
+    docs = freight.get("documents", [])
+    doc_to_delete = next((d for d in docs if d["id"] == doc_id), None)
+    if doc_to_delete and os.path.exists(doc_to_delete.get("file_path", "")):
+        os.remove(doc_to_delete["file_path"])
+
+    await db.registered_freight.update_one(
+        {"id": freight_id},
+        {"$pull": {"documents": {"id": doc_id}}, "$set": {"updated_at": datetime.now(timezone.utc)}}
+    )
+    return {"message": "Document deleted"}
+
+
+@router.get("/registered-freight/{freight_id}/documents/{doc_id}/download")
+async def download_freight_document(freight_id: str, doc_id: str, current_user: User = Depends(get_current_user)):
+    """Download a freight document"""
+    from fastapi.responses import FileResponse
+    db = get_db()
+    freight = await db.registered_freight.find_one({"id": freight_id}, {"_id": 0})
+    if not freight:
+        raise HTTPException(status_code=404, detail="Freight not found")
+    doc = next((d for d in freight.get("documents", []) if d["id"] == doc_id), None)
+    if not doc or not os.path.exists(doc.get("file_path", "")):
+        raise HTTPException(status_code=404, detail="Document not found")
+    return FileResponse(
+        path=doc["file_path"],
+        filename=doc["filename"],
+        media_type="application/octet-stream"
+    )
+
+
+@router.post("/registered-freight/{freight_id}/send-to-warehouse")
+async def send_freight_to_warehouse(freight_id: str, current_user: User = Depends(get_current_user)):
+    """Send a registered freight to Warenausgang (warehouse outgoing).
+    
+    Sets sent_to_warehouse=True and outgoing_status='packed'.
+    """
+    db = get_db()
+    freight = await db.registered_freight.find_one({"id": freight_id}, {"_id": 0})
+    if not freight:
+        raise HTTPException(status_code=404, detail="Fracht nicht gefunden")
+    
+    if freight.get("sent_to_warehouse"):
+        raise HTTPException(status_code=400, detail="Fracht wurde bereits an Warenausgang gesendet")
+    
+    now = datetime.now(timezone.utc)
+    await db.registered_freight.update_one(
+        {"id": freight_id},
+        {"$set": {
+            "sent_to_warehouse": True,
+            "outgoing_status": "packed",
+            "outgoing_status_history": [],
+            "updated_at": now
+        }}
+    )
+    
+    return {"success": True, "message": "Fracht an Warenausgang gesendet"}
+
+
+# ============================================================================
+# LIEFERSCHEIN (Delivery Notes)
+# ============================================================================
+
+async def generate_delivery_note_number():
+    """Backwards-compatible wrapper — delegates to the service module."""
+    return await _generate_delivery_note_number(get_db())
+
+
+@router.get("/delivery-notes", response_model=List[DeliveryNote])
+async def get_delivery_notes(status: Optional[str] = None, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    query = {}
+    if status:
+        query["status"] = status
+    notes = await db.delivery_notes.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return [DeliveryNote(**n) for n in notes]
+
+
+@router.get("/delivery-notes/{note_id}", response_model=DeliveryNote)
+async def get_delivery_note(note_id: str, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    note = await db.delivery_notes.find_one({"id": note_id}, {"_id": 0})
+    if not note:
+        raise HTTPException(status_code=404, detail="Delivery note not found")
+    return DeliveryNote(**note)
+
+
+@router.post("/delivery-notes", response_model=DeliveryNote)
+async def create_delivery_note(data: DeliveryNoteCreate, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    number = await generate_delivery_note_number()
+
+    # If creating from order confirmation, pull data
+    if data.order_confirmation_id:
+        conf = await db.order_confirmations.find_one({"id": data.order_confirmation_id}, {"_id": 0})
+        if conf and not data.items:
+            data.items = [
+                DeliveryNoteItem(
+                    position_number=item.get("position_number", i + 1),
+                    article_name=item.get("article_name"),
+                    variant_number=item.get("variant_number"),
+                    quantity=item.get("quantity", 0)
+                ) for i, item in enumerate(conf.get("items", []))
+            ]
+            if not data.customer_name:
+                data.customer_name = conf.get("customer_name")
+            if not data.customer_id:
+                data.customer_id = conf.get("customer_id")
+
+    # Pull sender/recipient from running sheet if available
+    if data.running_sheet_id:
+        rs = await db.running_sheets.find_one({"id": data.running_sheet_id}, {"_id": 0})
+        if rs:
+            if not data.recipient_name:
+                data.recipient_name = rs.get("customer_name")
+            if not data.recipient_address:
+                data.recipient_address = rs.get("delivery_address")
+            if not data.recipient_country:
+                data.recipient_country = rs.get("delivery_country")
+
+    # Get company info for sender
+    company = await db.settings.find_one({"type": "company"}, {"_id": 0})
+    if company and not data.sender_name:
+        cd = company.get("data", {})
+        data.sender_name = cd.get("name")
+        data.sender_address = cd.get("address")
+        data.sender_zip = cd.get("zip")
+        data.sender_city = cd.get("city")
+        data.sender_country = cd.get("country", "Deutschland")
+
+    note = DeliveryNote(**data.dict(), delivery_note_number=number, created_by=current_user.id, status="erstellt")
+    await db.delivery_notes.insert_one(note.dict())
+
+    # Update packing items with delivery note reference
+    if data.packing_item_ids:
+        await db.packing_items.update_many(
+            {"id": {"$in": data.packing_item_ids}},
+            {"$set": {"delivery_note_id": note.id, "delivery_note_requested": True, "updated_at": datetime.now(timezone.utc)}}
+        )
+
+    return note
+
+
+@router.put("/delivery-notes/{note_id}", response_model=DeliveryNote)
+async def update_delivery_note(note_id: str, data: DeliveryNoteUpdate, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    result = await db.delivery_notes.update_one({"id": note_id}, {"$set": update_data})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Delivery note not found")
+    note = await db.delivery_notes.find_one({"id": note_id}, {"_id": 0})
+    return DeliveryNote(**note)
+
+
+@router.delete("/delivery-notes/{note_id}")
+async def delete_delivery_note(note_id: str, current_user: User = Depends(get_current_user)):
+    db = get_db()
+    result = await db.delivery_notes.delete_one({"id": note_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Delivery note not found")
+    return {"message": "Deleted"}
+
+
+@router.get("/delivery-notes/{note_id}/pdf")
+async def get_delivery_note_pdf(note_id: str, current_user: User = Depends(get_current_user)):
+    """Generate PDF for delivery note"""
+    from fastapi.responses import Response
+    db = get_db()
+    note = await db.delivery_notes.find_one({"id": note_id}, {"_id": 0})
+    if not note:
+        raise HTTPException(status_code=404, detail="Delivery note not found")
+
+    dn = DeliveryNote(**note)
+
+    # Use anonymous data if set
+    sender_name = dn.anonymous_sender_name if dn.is_anonymous and dn.anonymous_sender_name else dn.sender_name or ""
+    sender_addr = dn.anonymous_sender_address if dn.is_anonymous and dn.anonymous_sender_address else dn.sender_address or ""
+    sender_zip = dn.anonymous_sender_zip if dn.is_anonymous and dn.anonymous_sender_zip else dn.sender_zip or ""
+    sender_city = dn.anonymous_sender_city if dn.is_anonymous and dn.anonymous_sender_city else dn.sender_city or ""
+    sender_country = dn.anonymous_sender_country if dn.is_anonymous and dn.anonymous_sender_country else dn.sender_country or ""
+
+    anon_badge = '<span style="background:#dc2626;color:#fff;padding:2px 8px;border-radius:4px;font-size:11px;margin-left:10px;">ANONYMISIERT</span>' if dn.is_anonymous else ""
+
+    items_html = ""
+    for item in dn.items:
+        items_html += f"""
+        <tr>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{item.position_number}</td>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{item.article_name or '-'}</td>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{item.variant_number or '-'}</td>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;">{item.quantity}</td>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{item.unit}</td>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{item.notes or ''}</td>
+        </tr>"""
+
+    date_str = dn.delivery_date.strftime("%d.%m.%Y") if dn.delivery_date else datetime.now().strftime("%d.%m.%Y")
+
+    html = f"""<!DOCTYPE html>
+    <html><head><meta charset="utf-8"><style>
+    body {{ font-family: Arial, sans-serif; font-size: 12px; margin: 40px; }}
+    h1 {{ font-size: 20px; margin-bottom: 5px; }}
+    .header {{ display: flex; justify-content: space-between; margin-bottom: 30px; }}
+    .addr-block {{ border: 1px solid #d1d5db; padding: 15px; min-width: 250px; border-radius: 4px; }}
+    .addr-label {{ font-size: 10px; color: #6b7280; text-transform: uppercase; margin-bottom: 5px; }}
+    table {{ width: 100%; border-collapse: collapse; margin-top: 20px; }}
+    th {{ text-align: left; padding: 8px; background: #f3f4f6; border-bottom: 2px solid #d1d5db; font-size: 11px; }}
+    .notes {{ margin-top: 30px; padding: 10px; background: #f9fafb; border-radius: 4px; }}
+    </style></head><body>
+    <h1>Lieferschein {dn.delivery_note_number}{anon_badge}</h1>
+    <p style="color:#6b7280;">Datum: {date_str} | {dn.confirmation_number or dn.order_number or ''}</p>
+    <div class="header">
+        <div class="addr-block">
+            <div class="addr-label">Absender</div>
+            <strong>{sender_name}</strong><br>
+            {sender_addr}<br>
+            {sender_zip} {sender_city}<br>
+            {sender_country}
+        </div>
+        <div class="addr-block">
+            <div class="addr-label">Empfänger</div>
+            <strong>{dn.recipient_name or ''}</strong><br>
+            {dn.recipient_address or ''}<br>
+            {dn.recipient_zip or ''} {dn.recipient_city or ''}<br>
+            {dn.recipient_country or ''}
+        </div>
+    </div>
+    <table>
+        <thead><tr>
+            <th>Pos.</th><th>Artikel</th><th>Variante</th><th style="text-align:right;">Menge</th><th>Einheit</th><th>Bemerkung</th>
+        </tr></thead>
+        <tbody>{items_html}</tbody>
+    </table>
+    {"<div class='notes'><strong>Notizen:</strong> " + dn.notes + "</div>" if dn.notes else ""}
+    </body></html>"""
+
+    pdf = weasyprint.HTML(string=html).write_pdf()
+
+    # Mark as printed
+    await db.delivery_notes.update_one({"id": note_id}, {"$set": {"status": "gedruckt", "updated_at": datetime.now(timezone.utc)}})
+
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="Lieferschein_{dn.delivery_note_number}.pdf"'}
+    )
+
+
+# ============================================================================
+# LAGERBESTAND (Stock) – aggregierte Übersicht für den Lager-Kunden
+# ============================================================================
+
+@router.post("/packing-items/lager-pick")
+async def lager_pick(data: dict, current_user: User = Depends(get_current_user)):
+    """Entnimmt eine konfigurierbare Stückzahl aus den Lager-Items eines Artikels
+    (FIFO über `created_at`) und legt eine neue Packing-Position für den
+    angegebenen echten Kunden an (Status: `in_verpackung`).
+
+    Body:
+        article_id (str, required)
+        variant_id (str | null, optional) – falls Artikel ohne Variante
+        quantity (int, required, > 0)
+        customer_id (str, required) – der echte Empfänger
+        transport_provider (str, optional) – z.B. "DPD", "Raben"
+
+    Liefert:
+        - new_item_id (str): ID des neuen Verpackungs-Items
+        - consumed (list): IDs der Original-Lager-Items, von denen abgezogen wurde
+        - shortfall (int): Falls weniger Bestand verfügbar als angefordert, dann > 0
+    """
+    return await perform_lager_pick(
+        get_db(),
+        article_id=data.get("article_id"),
+        variant_id=data.get("variant_id"),
+        quantity=int(data.get("quantity") or 0),
+        customer_id=data.get("customer_id"),
+        transport_provider=(data.get("transport_provider") or "").strip() or None,
+        user_label=current_user.email or current_user.id,
+    )
+
+
+@router.get("/internal-warehouse-stock")
+async def get_internal_warehouse_stock(current_user: User = Depends(get_current_user)):
+    """Aggregierte Übersicht der Lagerware (Items, deren Kunde der systemweite
+    Lager-Kunde ist). Liefert pro Artikel/Variante die Mengen aufgeschlüsselt
+    nach Status (in_production, in_packaging, ready, shipped/eingelagert).
+    """
+    return await _get_internal_warehouse_stock(get_db())

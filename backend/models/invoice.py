@@ -1,0 +1,446 @@
+"""
+Invoice, CreditNote & Dunning Models für das ERP-System
+"""
+from pydantic import BaseModel, Field, EmailStr
+from typing import List, Optional, Dict, Any
+from datetime import datetime, timezone
+import uuid
+
+from .enums import (
+    InvoiceStatus, InvoiceType, PaymentTerms, 
+    CreditNoteReason, DunningLevel, CommissionType
+)
+
+
+class InvoiceItem(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+
+    # Article reference
+    article_id: Optional[str] = None
+    article_name: str = ""
+    article_number: Optional[str] = None
+    description: Optional[str] = None
+
+    # Quantity & Pricing
+    quantity: float = 0
+    price_per_1000: float = 0
+    total_price: float = 0
+    tax_rate: float = 19.0
+
+    # Dimensions
+    width: Optional[float] = None
+    length: Optional[float] = None
+
+    # Weight
+    weight_per_1000: Optional[float] = None
+
+    # Material
+    material: Optional[str] = None
+    material_thickness: Optional[float] = None
+    material_look: Optional[str] = None  # Material-Optik
+    compound_materials: Optional[list] = None
+
+    # Print
+    print_sides: Optional[str] = None
+    color_count: Optional[int] = None
+    print_motif: Optional[str] = None  # Druckmotiv
+
+    # Produkt-Template (dynamic properties)
+    template_id: Optional[str] = None
+    template_version: Optional[int] = None
+    template_values: Dict[str, Any] = {}
+
+    # Extra dimensions
+    bottom_width: Optional[float] = None
+    bottom_fold: Optional[float] = None
+    header_size: Optional[float] = None
+    side_pocket: Optional[float] = None
+    folds: Optional[float] = None
+    flap: Optional[float] = None
+
+    # Cliche
+    cliche_costs: Optional[float] = None
+
+    # Decorations
+    decorations: Optional[dict] = None
+
+    @property
+    def net_amount(self) -> float:
+        if self.total_price:
+            return self.total_price
+        if self.price_per_1000 and self.quantity:
+            return (self.quantity / 1000) * self.price_per_1000
+        return 0
+
+    @property
+    def tax_amount(self) -> float:
+        return self.net_amount * (self.tax_rate / 100)
+
+    @property
+    def gross_amount(self) -> float:
+        return self.net_amount + self.tax_amount
+
+
+class InvoiceItemCreate(BaseModel):
+    article_id: Optional[str] = None
+    article_name: str = ""
+    article_number: Optional[str] = None
+    description: Optional[str] = None
+    quantity: float = 0
+    price_per_1000: float = 0
+    total_price: Optional[float] = None
+    tax_rate: float = 19.0
+    width: Optional[float] = None
+    length: Optional[float] = None
+    weight_per_1000: Optional[float] = None
+    material: Optional[str] = None
+    material_thickness: Optional[float] = None
+    material_look: Optional[str] = None
+    compound_materials: Optional[list] = None
+    print_sides: Optional[str] = None
+    color_count: Optional[int] = None
+    print_motif: Optional[str] = None
+    bottom_width: Optional[float] = None
+    bottom_fold: Optional[float] = None
+    header_size: Optional[float] = None
+    side_pocket: Optional[float] = None
+    folds: Optional[float] = None
+    flap: Optional[float] = None
+    cliche_costs: Optional[float] = None
+    decorations: Optional[dict] = None
+    # Produkt-Template (dynamic properties)
+    template_id: Optional[str] = None
+    template_version: Optional[int] = None
+    template_values: Dict[str, Any] = {}
+
+
+class InvoiceResponse(BaseModel):
+    id: str
+    invoice_number: str
+    invoice_type: InvoiceType
+    status: InvoiceStatus = InvoiceStatus.DRAFT
+
+    customer_id: Optional[str] = None
+    supplier_id: Optional[str] = None
+
+    invoice_date: datetime
+    due_date: datetime
+    payment_terms: PaymentTerms = PaymentTerms.NET_30
+
+    items: List[InvoiceItem] = []
+
+    net_total: float
+    tax_total: float
+    gross_total: float
+
+    notes: Optional[str] = None
+    internal_reference: Optional[str] = None
+
+    # New fields
+    delivery_note_number: Optional[str] = None
+    ordered_by: Optional[str] = None
+    ordered_date: Optional[datetime] = None
+    customer_vat_id: Optional[str] = None
+    delivery_terms: Optional[str] = None
+    payment_method_text: Optional[str] = None
+    delivery_address_name: Optional[str] = None
+    delivery_address_street: Optional[str] = None
+    delivery_address_city: Optional[str] = None
+    delivery_address_country: Optional[str] = None
+    foil_weight: Optional[str] = None
+    order_confirmation_id: Optional[str] = None
+    order_confirmation_number: Optional[str] = None
+    sales_quote_id: Optional[str] = None
+    quote_number: Optional[str] = None
+    order_number: Optional[str] = None
+    customer_name: Optional[str] = None
+    freight_id: Optional[str] = None
+
+    pdf_generated: bool = False
+    e_invoice_generated: bool = False
+    zugferd_generated: bool = False
+
+    # Storno-Referenz
+    storno_of_invoice_id: Optional[str] = None
+    storno_of_invoice_number: Optional[str] = None
+    storno_invoice_id: Optional[str] = None
+    storno_invoice_number: Optional[str] = None
+    is_storno: bool = False
+
+    # Skonto & Zahlungsdetails
+    skonto_days: Optional[int] = None              # z.B. 14 Tage
+    skonto_percentage: Optional[float] = None      # z.B. 2.0 (%)
+    skonto_deadline: Optional[str] = None          # Berechnetes Skonto-Fälligkeitsdatum (ISO)
+
+    # Zahlungsdokumentation
+    paid_date: Optional[str] = None                # Datum der Zahlung
+    paid_amount: Optional[float] = None            # Tatsächlich gezahlter Betrag
+    skonto_applied: bool = False                   # Wurde Skonto abgezogen?
+    skonto_amount: Optional[float] = None          # Skonto-Betrag
+    payment_deviation_reason: Optional[str] = None # Grund für Abweichung (skonto, gutschrift, sonstige)
+    payment_notes: Optional[str] = None            # Freitext-Notiz zur Zahlung
+    applied_credit_note_ids: List[str] = []        # Angewandte Gutschrift-IDs
+    payments: List[dict] = []                      # Teilzahlungen: [{date, amount, skonto_applied, notes}]
+
+    # Vorkasse-Felder
+    is_vorkasse: bool = False                         # Ist dies eine Vorkasse-Rechnung?
+    vorkasse_amount: Optional[float] = None           # Gezahlter Vorauszahlungsbetrag
+    vorkasse_invoice_id: Optional[str] = None         # ID der Vorkasse-Rechnung (bei Schlussrechnung)
+    vorkasse_invoice_number: Optional[str] = None     # Nummer der Vorkasse-Rechnung
+    is_final_invoice: bool = False                    # Schlussrechnung nach Wareneingang?
+    final_amount: Optional[float] = None              # Tatsächlicher Warenwert (nach Lieferung)
+    vorkasse_difference: Optional[float] = None       # Differenz: final_amount - vorkasse_amount
+
+    created_by: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class Invoice(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    invoice_number: str
+    invoice_type: InvoiceType
+    status: InvoiceStatus = InvoiceStatus.DRAFT
+
+    customer_id: Optional[str] = None
+    supplier_id: Optional[str] = None
+
+    invoice_date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    due_date: datetime
+    payment_terms: PaymentTerms = PaymentTerms.NET_30
+
+    items: List[InvoiceItem] = []
+
+    notes: Optional[str] = None
+    internal_reference: Optional[str] = None
+
+    # New fields
+    delivery_note_number: Optional[str] = None
+    ordered_by: Optional[str] = None
+    ordered_date: Optional[datetime] = None
+    customer_vat_id: Optional[str] = None
+    delivery_terms: Optional[str] = None
+    payment_method_text: Optional[str] = None
+    delivery_address_name: Optional[str] = None
+    delivery_address_street: Optional[str] = None
+    delivery_address_city: Optional[str] = None
+    delivery_address_country: Optional[str] = None
+    foil_weight: Optional[str] = None
+    order_confirmation_id: Optional[str] = None
+    order_confirmation_number: Optional[str] = None
+    sales_quote_id: Optional[str] = None
+    quote_number: Optional[str] = None
+    order_number: Optional[str] = None
+    customer_name: Optional[str] = None
+    freight_id: Optional[str] = None
+
+    pdf_generated: bool = False
+    e_invoice_generated: bool = False
+    zugferd_generated: bool = False
+
+    # Storno-Referenz: Verknüpfung zwischen Original und Storno-Rechnung
+    storno_of_invoice_id: Optional[str] = None       # Bei Storno-Rechnung: ID der Original-Rechnung
+    storno_of_invoice_number: Optional[str] = None    # Bei Storno-Rechnung: Nummer der Original-Rechnung
+    storno_invoice_id: Optional[str] = None           # Bei Original: ID der zugehörigen Storno-Rechnung
+    storno_invoice_number: Optional[str] = None       # Bei Original: Nummer der zugehörigen Storno-Rechnung
+    is_storno: bool = False                           # True wenn dies eine Storno-Rechnung ist
+
+    # Skonto & Zahlungsdetails (InvoiceResponse)
+    skonto_days: Optional[int] = None
+    skonto_percentage: Optional[float] = None
+    skonto_deadline: Optional[str] = None
+    paid_date: Optional[str] = None
+    paid_amount: Optional[float] = None
+    skonto_applied: bool = False
+    skonto_amount: Optional[float] = None
+    payment_deviation_reason: Optional[str] = None
+    payment_notes: Optional[str] = None
+    applied_credit_note_ids: List[str] = []
+    payments: List[dict] = []
+
+    # Vorkasse-Felder (InvoiceResponse)
+    is_vorkasse: bool = False
+    vorkasse_amount: Optional[float] = None
+    vorkasse_invoice_id: Optional[str] = None
+    vorkasse_invoice_number: Optional[str] = None
+    is_final_invoice: bool = False
+    final_amount: Optional[float] = None
+    vorkasse_difference: Optional[float] = None
+
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    @property
+    def net_total(self) -> float:
+        return sum(item.net_amount for item in self.items)
+
+    @property
+    def tax_total(self) -> float:
+        return sum(item.tax_amount for item in self.items)
+
+    @property
+    def gross_total(self) -> float:
+        return sum(item.gross_amount for item in self.items)
+
+
+class InvoiceCreate(BaseModel):
+    invoice_type: InvoiceType
+    customer_id: Optional[str] = None
+    supplier_id: Optional[str] = None
+    due_date: Optional[datetime] = None
+    payment_terms: PaymentTerms = PaymentTerms.NET_30
+    items: List[InvoiceItemCreate]
+    notes: Optional[str] = None
+    internal_reference: Optional[str] = None
+    delivery_note_number: Optional[str] = None
+    ordered_by: Optional[str] = None
+    ordered_date: Optional[datetime] = None
+    customer_vat_id: Optional[str] = None
+    delivery_terms: Optional[str] = None
+    payment_method_text: Optional[str] = None
+    delivery_address_name: Optional[str] = None
+    delivery_address_street: Optional[str] = None
+    delivery_address_city: Optional[str] = None
+    delivery_address_country: Optional[str] = None
+    foil_weight: Optional[str] = None
+    order_confirmation_id: Optional[str] = None
+    order_confirmation_number: Optional[str] = None
+    sales_quote_id: Optional[str] = None
+    quote_number: Optional[str] = None
+    order_number: Optional[str] = None
+    customer_name: Optional[str] = None
+    freight_id: Optional[str] = None
+
+
+class CreditNote(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    credit_note_number: str
+    original_invoice_id: str
+    original_invoice_number: Optional[str] = None
+    reason: CreditNoteReason
+    status: InvoiceStatus = InvoiceStatus.DRAFT
+
+    customer_id: str
+
+    credit_date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    items: List[InvoiceItem] = []
+
+    reason_description: Optional[str] = None
+    notes: Optional[str] = None
+
+    # Verrechnungsart & Status
+    settlement_type: Optional[str] = None          # verrechnung / auszahlung
+    settlement_status: str = "offen"               # offen / verrechnet / ausgezahlt
+    settled_invoice_id: Optional[str] = None       # ID der verrechneten Rechnung
+    settled_invoice_number: Optional[str] = None   # Nummer der verrechneten Rechnung
+    settled_date: Optional[str] = None             # Datum der Verrechnung/Auszahlung
+
+    pdf_generated: bool = False
+
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    @property
+    def net_total(self) -> float:
+        return sum(item.net_amount for item in self.items)
+
+    @property
+    def tax_total(self) -> float:
+        return sum(item.tax_amount for item in self.items)
+
+    @property
+    def gross_total(self) -> float:
+        return sum(item.gross_amount for item in self.items)
+
+
+class CreditNoteCreate(BaseModel):
+    original_invoice_id: str
+    reason: CreditNoteReason
+    items: List[InvoiceItemCreate]
+    reason_description: Optional[str] = None
+    notes: Optional[str] = None
+    settlement_type: Optional[str] = None   # verrechnung / auszahlung
+
+
+class DunningProcess(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    dunning_number: Optional[str] = None
+    invoice_id: str
+    invoice_number: Optional[str] = None
+    customer_id: str
+    customer_name: Optional[str] = None
+    dunning_level: DunningLevel
+    dunning_date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    due_amount: float = 0.0
+    dunning_fee: float = 0.0
+    interest_amount: float = 0.0
+    days_overdue: int = 0
+    status: str = "sent"
+    notes: Optional[str] = None
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class DunningProcessCreate(BaseModel):
+    invoice_id: str
+    dunning_level: DunningLevel
+    dunning_fee: float = 0.0
+    notes: Optional[str] = None
+
+
+class CommissionPartner(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str
+    company: Optional[str] = None
+    street: Optional[str] = None
+    house_number: Optional[str] = None
+    postal_code: Optional[str] = None
+    city: Optional[str] = None
+    vat_id: Optional[str] = None
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = None
+    commission_type: CommissionType = CommissionType.PERCENTAGE
+    commission_rate_new: float = 3.0
+    commission_rate_existing: float = 1.0
+    is_active: bool = True
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class CommissionPartnerCreate(BaseModel):
+    name: str
+    company: Optional[str] = None
+    street: Optional[str] = None
+    house_number: Optional[str] = None
+    postal_code: Optional[str] = None
+    city: Optional[str] = None
+    vat_id: Optional[str] = None
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = None
+    commission_type: CommissionType = CommissionType.PERCENTAGE
+    commission_rate_new: float = 3.0
+    commission_rate_existing: float = 1.0
+    is_active: bool = True
+
+
+class Commission(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    partner_id: str
+    invoice_id: str
+    customer_id: str
+    commission_amount: float
+    commission_rate: float
+    invoice_amount: float
+    commission_date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    period_start: datetime
+    period_end: datetime
+    status: str = "calculated"
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class CommissionCreate(BaseModel):
+    partner_id: str
+    invoice_id: str
+    commission_rate: Optional[float] = None

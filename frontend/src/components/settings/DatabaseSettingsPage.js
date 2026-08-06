@@ -1,0 +1,139 @@
+import React, { useState } from 'react';
+import { ArrowLeft, AlertTriangle, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+import { useToast } from '../../hooks/use-toast';
+
+import { useConfirm } from '../../hooks/useConfirm';
+const DatabaseSettingsPage = ({ apiClient }) => {
+  const navigate = useNavigate();
+  const confirm = useConfirm();
+  const { toast } = useToast();
+  const [confirmText, setConfirmText] = useState('');
+  const [resetting, setResetting] = useState(false);
+  const [result, setResult] = useState(null);
+  const [seedData, setSeedData] = useState(true);
+
+  const handleReset = async () => {
+    if (confirmText !== 'RESET') {
+      toast({ title: "Fehler", description: "Bitte geben Sie RESET ein um zu bestätigen", variant: "destructive" });
+      return;
+    }
+    const msg = seedData
+      ? 'Alle Geschäftsdaten werden gelöscht und durch Beispieldaten ersetzt!'
+      : 'Alle Geschäftsdaten werden unwiderruflich gelöscht! Die Datenbank wird komplett leer sein.';
+    if (!(await confirm(msg))) return;
+
+    setResetting(true);
+    try {
+      const res = await apiClient.post('/settings/reset-database', { confirm: 'RESET', seed_data: seedData });
+      setResult(res.data);
+      setConfirmText('');
+      toast({ title: "Datenbank zurückgesetzt", description: res.data.message });
+    } catch (error) {
+      toast({ title: "Fehler", description: error.response?.data?.detail || "Reset fehlgeschlagen", variant: "destructive" });
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  return (
+    <div className="p-6 space-y-6">
+      <div className="flex items-center gap-4">
+        <Button variant="ghost" onClick={() => navigate('/settings')}>
+          <ArrowLeft className="h-4 w-4" />
+        </Button>
+        <div>
+          <h1 className="text-2xl font-bold">Datenbank</h1>
+          <p className="text-gray-600">Datenbank-Verwaltung und Reset</p>
+        </div>
+      </div>
+
+      <div className="card border-red-200">
+        <div className="card-header bg-red-50">
+          <h3 className="card-title flex items-center gap-2 text-red-800">
+            <AlertTriangle className="h-5 w-5" />
+            Datenbank zurücksetzen
+          </h3>
+        </div>
+        <div className="card-body space-y-4">
+          <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
+            <p className="text-sm text-red-800 font-medium mb-2">Diese Aktion löscht alle Geschäftsdaten:</p>
+            <ul className="text-sm text-red-700 space-y-1 ml-4 list-disc">
+              <li>Kunden, Lieferanten, Produkte, Lager</li>
+              <li>Verkaufsanfragen, Angebote, Einkaufsanfragen, Bestellungen</li>
+              <li>Laufzettel, Rechnungen, Gutschriften</li>
+              <li>Geschmückte Produkte, Sendungen, Packlisten</li>
+            </ul>
+            <p className="text-sm text-red-800 font-medium mt-3">Folgende Daten bleiben erhalten:</p>
+            <ul className="text-sm text-green-700 space-y-1 ml-4 list-disc">
+              <li>Benutzer & Zugangsdaten</li>
+              <li>Unternehmenseinstellungen</li>
+              <li>Produkteinstellungen & Geschäftsregeln</li>
+              <li>E-Mail-Vorlagen & Anlagen</li>
+            </ul>
+          </div>
+
+          <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg">
+            <label className="flex items-center gap-3 cursor-pointer" data-testid="seed-data-toggle">
+              <input
+                type="checkbox"
+                checked={seedData}
+                onChange={(e) => setSeedData(e.target.checked)}
+                className="h-4 w-4 rounded border-gray-300"
+              />
+              <div>
+                <span className="text-sm font-medium text-gray-900">Mit Beispieldaten füllen</span>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {seedData
+                    ? '5 Kunden, 5 Lieferanten und 5 Produkte werden als Beispieldaten erstellt'
+                    : 'Die Datenbank wird komplett leer zurückgesetzt'}
+                </p>
+              </div>
+            </label>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Geben Sie <strong>RESET</strong> ein um zu bestätigen
+            </label>
+            <div className="flex gap-3">
+              <Input
+                value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)}
+                placeholder="RESET"
+                className="max-w-xs"
+                data-testid="reset-confirm-input"
+              />
+              <Button
+                onClick={handleReset}
+                disabled={resetting || confirmText !== 'RESET'}
+                className="bg-red-600 hover:bg-red-700 text-white"
+                data-testid="reset-confirm-btn"
+              >
+                <Trash2 className="h-4 w-4 mr-2" />
+                {resetting ? 'Wird zurückgesetzt...' : seedData ? 'Reset mit Beispieldaten' : 'Reset ohne Daten'}
+              </Button>
+            </div>
+          </div>
+
+          {result && (
+            <div className="p-4 bg-green-50 border border-green-200 rounded-lg">
+              <p className="font-medium text-green-800 mb-2">{result.message}</p>
+              {Object.entries(result.details || {}).length > 0 && (
+                <div className="grid grid-cols-2 gap-1 text-sm text-green-700">
+                  {Object.entries(result.details).map(([col, count]) => (
+                    <div key={col}>{col}: {count} gelöscht</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default DatabaseSettingsPage;

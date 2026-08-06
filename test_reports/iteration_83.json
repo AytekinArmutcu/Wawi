@@ -1,0 +1,81 @@
+{
+  "summary": "Frontend-only refactoring test of TransportCalculatorModal.js (>900 lines) into subcomponents. Verified that the refactored modal works correctly in all 3 consumer pages: SalesQuoteDetailPage, OrderConfirmationDetailPage, and FreightTab (standalone mode). All subcomponents (transportConstants.js, useTransportCalculator.js, StandalonePositionsForm.js, CombinationsTable.js, TransportResultCard.js) render and function correctly.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "TransportCalculatorModal.js refactored from >900 lines to ~124 lines shell component",
+    "useTransportCalculator.js custom hook contains all state and logic (~345 lines)",
+    "transportConstants.js contains country/provider mappings and default rules",
+    "StandalonePositionsForm.js handles standalone mode position input",
+    "CombinationsTable.js renders the combinations table with checkboxes",
+    "TransportResultCard.js renders individual result cards with price selection",
+    "All data-testid attributes preserved for testing",
+    "Default export unchanged - no breaking changes for consumers"
+  ],
+  "updated_files": [],
+  "success_rate": {
+    "backend": "N/A (frontend-only test)",
+    "frontend": "100%"
+  },
+  "test_credentials": "Email: admin@test.de, Password: admin123",
+  "seed_data_creation": "Used existing data: ANG-2026-00003, AB-2026-00001, freight items in Logistik > Fracht",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "TransportCalculatorModal refactoring complete. The modal is split into 6 files but maintains the same external interface. All 3 consumer pages (SalesQuoteDetailPage, OrderConfirmationDetailPage, FreightTab) work correctly with the refactored component.",
+  "features_tested": {
+    "sales_quote_detail_page": {
+      "status": "PASS",
+      "details": {
+        "transport_button": "data-testid='transport-calc-btn' works",
+        "modal_opens": true,
+        "plz_field": "Present and functional",
+        "berechnen_button": "Present and functional",
+        "combinations_table": "Present with checkboxes",
+        "select_all_checkbox": "data-testid='transport-select-all-checkbox' works",
+        "individual_checkboxes": "data-testid='transport-combo-check-{i}' works",
+        "schliessen_button": "Present and functional"
+      }
+    },
+    "order_confirmation_detail_page": {
+      "status": "PASS",
+      "details": {
+        "transport_button": "data-testid='transport-calc-btn' works",
+        "modal_opens": true,
+        "saved_calculation_indicator": "Shows 'Gespeicherte Berechnung vom...'",
+        "combinations_table": "Present with saved data",
+        "parcel_options": "DPD and UPS buttons visible",
+        "frei_haus_status": "Shows for items over 900€",
+        "price_selection": "UPS 4x 11,25€ = 45,00€ selected"
+      }
+    },
+    "freight_tab_standalone_mode": {
+      "status": "PASS",
+      "details": {
+        "transportrechner_button": "Present in expanded freight row",
+        "modal_opens": true,
+        "standalone_positions_form": "Present with Bezeichnung, Gewicht, Warenwert fields",
+        "standalone_country_selector": "data-testid='standalone-country' works",
+        "plz_field": "Present with prefilled value",
+        "berechnen_button": "Present and functional",
+        "combinations_table": "Present with checkbox",
+        "frei_haus_indicator": "Shows 'Alle Positionen über 900€ – Frei Haus'"
+      }
+    },
+    "subcomponents_verified": {
+      "transportConstants.js": "Country/provider mappings work correctly",
+      "useTransportCalculator.js": "State management and calculations work",
+      "StandalonePositionsForm.js": "Renders in standalone mode with correct fields",
+      "CombinationsTable.js": "Renders table with checkboxes and status",
+      "TransportResultCard.js": "Renders result cards with price options"
+    }
+  }
+}

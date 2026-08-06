@@ -1,0 +1,65 @@
+{
+  "summary": "Regression test after OutgoingInvoicesTab.js refactoring - All 13 tests PASSED. The file was successfully split from 1093 lines into 507 (main) + 590 (7 modal files). All modals open correctly and all functionality works as expected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/test_reports/iteration_105.json"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [],
+  "success_rate": {
+    "backend": "N/A (frontend-only test)",
+    "frontend": "100% (13/13 passed)"
+  },
+  "test_credentials": "admin@test.de / admin123",
+  "seed_data_creation": "None - used existing data",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "OutgoingInvoicesTab.js refactoring regression test completed successfully. All 8 modals (InvoiceFormModal, PaymentModal, VorkasseModal, CreditNoteModal, EmailModal, EInvoiceModal, DeliveryNoteSelectionModal, OrderConfirmationSelectionModal) work correctly after extraction into separate files under /app/frontend/src/components/accounting/modals/",
+  "features_tested": {
+    "table_visible": "PASS - Outgoing invoices table displays correctly with all columns",
+    "invoice_form_modal": "PASS - 'Neue Rechnung' button opens InvoiceFormModal with customer select, payment terms, and items section",
+    "delivery_note_modal": "PASS - 'Aus Lieferschein' button opens DeliveryNoteSelectionModal",
+    "order_confirmation_modal": "PASS - 'Aus Auftragsbestätigung' button opens OrderConfirmationSelectionModal",
+    "email_modal": "PASS - Email button opens EmailModal with recipient input and send button",
+    "einvoice_modal": "PASS - E-Rechnung button opens EInvoiceModal with XRechnung and ZUGFeRD options",
+    "credit_note_modal": "PASS - Gutschrift button opens CreditNoteModal with Verrechnungsart (verrechnung/auszahlung) radio buttons",
+    "payment_modal": "PASS - Zahlung bestätigen button opens PaymentModal with date, amount, skonto checkbox, full payment checkbox",
+    "vorkasse_modal": "PASS - Vorkasse button opens VorkasseModal with amount and date inputs",
+    "storno_btn": "PASS - Storno button present and clickable",
+    "pdf_download_btn": "PASS - PDF download button present",
+    "status_dropdown": "PASS - Status dropdown present for changing invoice status",
+    "table_badges": "PASS - VK (Vorkasse) and SR (Stornorechnung) badges display correctly"
+  },
+  "refactoring_verification": {
+    "original_file_lines": 1093,
+    "main_file_lines_after": 507,
+    "modal_files_total_lines": 590,
+    "files_created": [
+      "InvoiceFormModal.js (174 lines)",
+      "PaymentModal.js (138 lines)",
+      "VorkasseModal.js (41 lines)",
+      "CreditNoteModal.js (65 lines)",
+      "EmailModal.js (43 lines)",
+      "EInvoiceModal.js (55 lines)",
+      "SourceSelectionModals.js (74 lines - contains DeliveryNoteSelectionModal + OrderConfirmationSelectionModal)"
+    ],
+    "exports_verified": [
+      "InvoiceFormModal (default) + calculateItemTotal, calculateInvoiceTotal (named)",
+      "PaymentModal (default)",
+      "VorkasseModal (default)",
+      "CreditNoteModal (default) + creditNoteReasons (named)",
+      "EmailModal (default)",
+      "EInvoiceModal (default)",
+      "DeliveryNoteSelectionModal, OrderConfirmationSelectionModal (named)"
+    ]
+  }
+}

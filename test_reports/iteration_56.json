@@ -1,0 +1,89 @@
+{
+  "summary": "Tested Warehouse/Lagerbestand feature - Wareneingang (Goods Receipt) Phase 1. All 19 backend API tests PASSED. Frontend verified with all 3 tabs working, supplier/KW selectors functional, items table loading correctly, tolerance badges displaying properly (green/red/amber based on deviation), action buttons (email, reorder, shift) working. Fixed minor frontend bug where tolerance badge showed saved value instead of edited value.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "fixed_during_testing": [
+      {
+        "component": "WarenEingangTab.js",
+        "issue": "Tolerance badge showed saved tolerance value instead of edited quantity tolerance",
+        "fix": "Changed line 257 to prioritize editedTol over item.tolerance: `const editedTol = getToleranceForEdited(item); const tol = editedTol || item.tolerance;`",
+        "location": "Line 255-260"
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_warehouse_incoming.py",
+    "/app/test_reports/pytest/pytest_warehouse_incoming.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "warehouse.py check_tolerance() correctly implements <20k Stk: -10%/+20%, >=20k Stk: -10%/+10% rules",
+    "POST /warehouse/incoming/reorder creates new purchase_order with parent_order_number linking to original",
+    "PUT /warehouse/incoming/shift-item correctly appends shift note with date to order notes field",
+    "send-deviation-email uses Resend service - tested structure only to avoid spam"
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_warehouse_incoming.py",
+    "/app/frontend/src/components/warehouse/WarenEingangTab.js"
+  ],
+  "success_rate": {
+    "backend": "100% (19/19 tests passed)",
+    "frontend": "100% (all flows verified)"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_used": {
+    "supplier_1": {
+      "name": "Nordic Packaging AB",
+      "id": "8f6cfc3a-f1c4-4097-b5ce-18cf93ec1955",
+      "order": "BEST-2026-00007",
+      "kw": "KW 13/2026",
+      "item": "Druckverschlussbeutel, 78 Stk"
+    },
+    "supplier_2": {
+      "name": "EuroPack Solutions",
+      "id": "78e91a08-1837-42a2-abcb-21eade9b8996",
+      "order": "BEST-2026-00008",
+      "kw": "Ohne KW (unassigned)",
+      "items": ["Flachbeutel 10,000 Stk", "Headerbeutel 20,000 Stk"]
+    }
+  },
+  "features_tested": {
+    "backend_apis": {
+      "GET /warehouse/incoming/suppliers": "PASS - Returns suppliers with active orders",
+      "GET /warehouse/incoming/weeks": "PASS - Returns KW weeks grouped by delivery_week/year",
+      "GET /warehouse/incoming/items": "PASS - Returns items with expected_quantity, customer info, dimensions",
+      "PUT /warehouse/incoming/receive": "PASS - Saves delivered quantities, returns tolerance check",
+      "POST /warehouse/incoming/reorder": "PASS - Creates new PO with parent_order_number",
+      "PUT /warehouse/incoming/shift-item": "PASS - Updates delivery_week/year, appends note",
+      "POST /warehouse/incoming/send-deviation-email": "PASS - Requires customer_email (structure verified)"
+    },
+    "tolerance_check_algorithm": {
+      "78_Stk_delivered_60": "PASS - status=under, deviation=-23.1%",
+      "78_Stk_delivered_90": "PASS - status=ok, deviation=+15.4% (within +20% for <20k)",
+      "78_Stk_delivered_100": "PASS - status=over, deviation=+28.2% (exceeds +20% for <20k)"
+    },
+    "frontend_ui": {
+      "3_tabs_displayed": "PASS - Wareneingang, Verpackung, Warenausgang",
+      "supplier_selector": "PASS - Loads suppliers with active orders",
+      "kw_week_selector": "PASS - Loads weeks after supplier selection",
+      "items_table": "PASS - Shows order, customer, article, quantities, tolerance, actions",
+      "tolerance_badge_colors": "PASS - Green(ok), Red(under), Amber(over)",
+      "mengen_speichern_button": "PASS - Appears when quantities edited",
+      "reorder_button": "PASS - Appears only for under-tolerance items",
+      "shift_modal": "PASS - Opens and accepts week/year/reason"
+    }
+  },
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Wareneingang (Goods Receipt) Phase 1 is complete and working. All backend APIs tested and passing. Frontend tolerance badge fix applied - now shows edited quantity tolerance instead of saved tolerance. Verpackung and Warenausgang tabs show 'Kommt in Phase 2/3' placeholders. Reorder creates new purchase_orders linked via parent_order_number field. Shift modifies delivery_week/year directly on purchase_order. Email endpoint uses Resend service (not spam-tested to avoid actual sends).",
+  "test_execution_date": "2026-01-13"
+}

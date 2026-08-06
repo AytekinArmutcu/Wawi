@@ -1,0 +1,257 @@
+// Shared price calculation utilities for PurchaseInquiry components
+
+export const priceCalcOptions = {
+  folientyp: [
+    '2 KLAPPENBEUTEL', 'FLACHBEUTEL', 'HEADERBEUTEL', 'BODENFALTENBEUTEL',
+    'DRUCKVERSCHLUSSBEUTEL', 'FLACHBAHN', 'HAKENBEUTEL', 'HALBSCHLAUCH',
+    'POSTBAG', 'SEITENFALTENBEUTEL', 'SEITENTASCHENBEUTEL', 'SPITZBEUTEL',
+    'TRICHTERBEUTEL', 'ZUSCHNITTE'
+  ],
+  material: ['COEX', 'OPP', 'CPP', 'LDPE', 'PE Reg.', 'MDPE', 'Kraft Pap.', 'HDPE'],
+  klebverschluss: [
+    'OHNE', 'REVERSIBEL', 'PERMANENT', 'SUPER PER.', 'HOTMELT',
+    '2x REVERSIBEL', '2x PERMANENT', '2x SÜPER PER.'
+  ],
+  stanzung: [
+    'OHNE', 'mit Euroloch', 'mit Abgesch.Klappe', 'mit Luftloch',
+    'Daumenloch.', 'mit Rillung', 'mit griffsloch'
+  ],
+  druck: ['OHNE', 'GP-05PP', '1 FARBIG BARCODE-LOGO', 'AB 2 FARBE'],
+  inlay: ['MIT', 'OHNE']
+};
+
+// Reverse-Lookup: welcher Kalk-Wert gehört zu welcher Kategorie?
+// Verbundmaterial teilt sich den Material-Pool (User-Entscheidung).
+const CALC_VALUE_TO_CATEGORY = Object.entries(priceCalcOptions).reduce((acc, [cat, vals]) => {
+  vals.forEach((v) => { acc[v] = cat; });
+  return acc;
+}, {});
+
+/**
+ * Wertet die Option-Mappings eines Templates für einen Item aus.
+ *
+ * Idee: Für jedes Feld des Templates, dessen Wert im Item gesetzt ist,
+ * finde die passende Option und prüfe ihr `calc_mapping`. Ist es gesetzt,
+ * ordne es in die richtige Kalk-Kategorie ein.
+ *
+ * Multiple Material-Werte werden zu `verbund_materialien` (Pool geteilt).
+ *
+ * @returns {object|null} - pro Kategorie der passende Kalk-Wert, oder null wenn keine Mappings greifen
+ */
+export const extractTemplateCalcValues = (item, templatesMap) => {
+  const tplId = item?.template_id;
+  if (!tplId || !templatesMap) return null;
+  const template = templatesMap[tplId];
+  if (!template) return null;
+  const values = item.template_values || {};
+  if (!template.fields?.length) return null;
+
+  const out = {
+    folientyp: null,
+    material: null,
+    verbund_materialien: [],
+    klebverschluss: null,
+    stanzung: null,
+    druck: null,
+    inlay: null,
+  };
+  let hasAnyMapping = false;
+
+  for (const field of template.fields) {
+    const rawValue = values[field.key];
+    if (rawValue === undefined || rawValue === null || rawValue === '') continue;
+    const selectedValues = Array.isArray(rawValue) ? rawValue : [rawValue];
+
+    for (const sel of selectedValues) {
+      const option = (field.options || []).find((o) => o.value === sel);
+      if (!option?.calc_mapping) continue;
+      const category = CALC_VALUE_TO_CATEGORY[option.calc_mapping];
+      if (!category) continue;
+      hasAnyMapping = true;
+
+      if (category === 'material') {
+        // Erste Material-Option wird Hauptmaterial, weitere landen in Verbundmaterial.
+        if (!out.material) out.material = option.calc_mapping;
+        else out.verbund_materialien.push({ material: option.calc_mapping, staerke: '' });
+      } else if (!out[category]) {
+        out[category] = option.calc_mapping;
+      }
+    }
+  }
+
+  return hasAnyMapping ? out : null;
+};
+
+export const buildItemCalcDefaults = (item, salesItem, calc, mappings, printCosts, supplierFobToDap, templatesMap) => {
+  const { materialMappings, druckMappings, folientypMappings } = mappings;
+  const rm = (maps, val, fb) => { if (!val || !maps?.length) return fb; const m = maps.find(x => (x.product_types || []).includes(val)); return m ? m.calc_type : fb; };
+
+  // Template-Option-Mappings haben Vorrang vor Business-Regeln.
+  // Sobald das Item ein Template mit Mappings hat, werden ALLE Business-Regel-
+  // Lookups für dieses Item deaktiviert (User-Entscheidung 2c).
+  const tplCalc = extractTemplateCalcValues(item, templatesMap)
+    || extractTemplateCalcValues(salesItem, templatesMap);
+  const useTemplates = !!tplCalc;
+  // Wenn Template greift, wird rm() zum Fallback-Value ohne Mapping-Lookup.
+  const lookup = (maps, val, fb) => (useTemplates ? fb : rm(maps, val, fb));
+
+  const mat = item.material || salesItem?.material;
+  const cc = item.color_count || salesItem?.color_count;
+  const artName = (salesItem?.article_name || item.article_name || '').toLowerCase();
+
+  let druckkosten = calc?.druckkosten || '';
+  const resolvedDruck = calc?.druck || tplCalc?.druck || lookup(druckMappings, cc, cc > 0 ? 'AB 2 FARBE' : 'OHNE');
+  if (!druckkosten && resolvedDruck && printCosts?.length > 0) {
+    const costMatch = printCosts.find(d => d.print_type === resolvedDruck);
+    if (costMatch?.cost > 0) druckkosten = costMatch.cost;
+  }
+
+  const verbundMat = calc?.verbund_materialien || (() => {
+    // Priorität 1: Template-Mapping (Multi-Material-Optionen)
+    if (tplCalc?.verbund_materialien?.length) return tplCalc.verbund_materialien;
+    const cm = item.compound_materials || salesItem?.compound_materials || [];
+    if (!cm.length) return [];
+    return cm.map(vm => ({
+      material: lookup(materialMappings, vm.material, (vm.material || '').toUpperCase()),
+      staerke: vm.thickness || ''
+    }));
+  })();
+
+  return {
+    position_number: item.position_number,
+    article_name: salesItem?.article_name || salesItem?.variant_number || item.article_name || item.variant_number || '',
+    folientyp: calc?.folientyp || tplCalc?.folientyp || lookup(folientypMappings, artName, ''),
+    material: calc?.material || tplCalc?.material || lookup(materialMappings, mat, (mat || '').toUpperCase()),
+    material_staerke: calc?.material_staerke || item.material_thickness || salesItem?.material_thickness || '',
+    verbund_materialien: verbundMat,
+    klebverschluss: calc?.klebverschluss || tplCalc?.klebverschluss || '',
+    stanzung: calc?.stanzung || tplCalc?.stanzung || 'OHNE',
+    druck: resolvedDruck,
+    inlay: calc?.inlay || tplCalc?.inlay || 'OHNE',
+    masse_breite: calc?.masse_breite || item.width || salesItem?.width || '',
+    masse_laenge: calc?.masse_laenge || item.length || salesItem?.length || '',
+    masse_breite_unten: calc?.masse_breite_unten || item.bottom_width || salesItem?.bottom_width || '',
+    masse_bodenfalte: calc?.masse_bodenfalte || item.bottom_fold || salesItem?.bottom_fold || '',
+    masse_header: calc?.masse_header || item.header_size || salesItem?.header_size || '',
+    masse_seitentasche: calc?.masse_seitentasche || item.side_pocket || salesItem?.side_pocket || '',
+    masse_falten: calc?.masse_falten || item.folds || salesItem?.folds || '',
+    masse_klappe: calc?.masse_klappe || item.flap || salesItem?.flap || '',
+    verschnitt: calc?.verschnitt || false,
+    verschnitt_wert: calc?.verschnitt_wert || '',
+    quotation: calc?.quotation || item.purchase_price_per_1000 || salesItem?.purchase_price_per_1000 || '',
+    menge: calc?.menge || item.quantity || salesItem?.quantity || '',
+    fob_zu_dap: calc?.fob_zu_dap ?? supplierFobToDap,
+    druckkosten: druckkosten,
+    extra_beutel: calc?.extra_beutel || false, extra_beutel_wert: calc?.extra_beutel_wert || '',
+    seitentasche: calc?.seitentasche || !!(item.side_pocket || salesItem?.side_pocket), seitentasche_wert: calc?.seitentasche_wert || String(item.side_pocket || salesItem?.side_pocket || ''),
+    bodenfalte: calc?.bodenfalte || !!(item.bottom_fold || salesItem?.bottom_fold), bodenfalte_wert: calc?.bodenfalte_wert || String(item.bottom_fold || salesItem?.bottom_fold || ''),
+    falten: calc?.falten || !!(item.folds || salesItem?.folds), falten_wert: calc?.falten_wert || String(item.folds || salesItem?.folds || ''),
+    header: calc?.header || !!(item.header_size || salesItem?.header_size), header_wert: calc?.header_wert || String(item.header_size || salesItem?.header_size || ''),
+    breite_unten: calc?.breite_unten || !!(item.bottom_width || salesItem?.bottom_width), breite_unten_wert: calc?.breite_unten_wert || String(item.bottom_width || salesItem?.bottom_width || ''),
+    rpt_infos: salesItem?.rpt_infos || item.rpt_infos || [],
+    rpt_klebverschluss: calc?.rpt_klebverschluss || ((calc?.klebverschluss || tplCalc?.klebverschluss) && (calc?.klebverschluss || tplCalc?.klebverschluss) !== 'OHNE' ? 'Ja' : 'Nein'),
+    rpt_druck: calc?.rpt_druck || ((resolvedDruck && resolvedDruck !== 'OHNE') ? 'Ja' : 'Nein'),
+    rpt_material: calc?.rpt_material || (calc?.material || tplCalc?.material || lookup(materialMappings, mat, (mat || '').toUpperCase())),
+    rpt_verbundmaterial: calc?.rpt_verbundmaterial || (verbundMat.length > 0 ? 'Ja' : 'Nein'),
+    rpt_ek_preis: calc?.rpt_ek_preis || (salesItem?.rpt_infos || item.rpt_infos || [])[0]?.price_per_1000 || '',
+    rpt_menge_val: calc?.rpt_menge_val || (salesItem?.rpt_infos || item.rpt_infos || [])[0]?.quantity || ''
+  };
+};
+
+export const buildCalcPayload = (item, calc, extraBeutelThresholds = []) => {
+  if (!calc) return null;
+  // Helper: format number with comma (German format)
+  const fmtComma = (val) => {
+    const num = parseFloat(val) || 0;
+    return num.toString().replace('.', ',');
+  };
+  return {
+    position_number: item.position_number,
+    article_name: item.article_name || item.variant_number || '',
+    folientyp: calc.folientyp || '',
+    material: calc.material || '',
+    material_staerke: parseFloat(calc.material_staerke) || 0,
+    verbund_materialien: (calc.verbund_materialien || []).map(vm => ({ material: vm.material, staerke: parseFloat(vm.staerke) || 0 })),
+    klebverschluss: calc.klebverschluss || '',
+    stanzung: calc.stanzung || '',
+    druck: calc.druck || '',
+    inlay: calc.inlay || '',
+    masse_breite: parseFloat(calc.masse_breite) || 0,
+    masse_laenge: parseFloat(calc.masse_laenge) || 0,
+    masse_breite_unten: parseFloat(calc.masse_breite_unten) || 0,
+    masse_bodenfalte: parseFloat(calc.masse_bodenfalte) || 0,
+    masse_header: parseFloat(calc.masse_header) || 0,
+    masse_seitentasche: parseFloat(calc.masse_seitentasche) || 0,
+    masse_falten: parseFloat(calc.masse_falten) || 0,
+    masse_klappe: parseFloat(calc.masse_klappe) || 0,
+    verschnitt: calc.verschnitt || false,
+    verschnitt_wert: calc.verschnitt ? parseFloat(calc.verschnitt_wert) || 0 : 0,
+    quotation: parseFloat(calc.quotation) || 0,
+    menge: parseInt(calc.menge) || 0,
+    fob_zu_dap: calc.fob_zu_dap || false,
+    druckkosten: fmtComma(calc.druckkosten),
+    extra_beutel: calc.extra_beutel || false,
+    extra_beutel_wert: calc.extra_beutel ? applyExtraBeutelRule(calc.extra_beutel_wert, extraBeutelThresholds) : "0",
+    seitentasche: calc.seitentasche || false,
+    seitentasche_wert: calc.seitentasche ? parseFloat(calc.seitentasche_wert) || 0 : 0,
+    bodenfalte: calc.bodenfalte || false,
+    bodenfalte_wert: calc.bodenfalte ? parseFloat(calc.bodenfalte_wert) || 0 : 0,
+    falten: calc.falten || false,
+    falten_wert: calc.falten ? parseFloat(calc.falten_wert) || 0 : 0,
+    header: calc.header || false,
+    header_wert: calc.header ? parseFloat(calc.header_wert) || 0 : 0,
+    breite_unten: calc.breite_unten || false,
+    breite_unten_wert: calc.breite_unten ? parseFloat(calc.breite_unten_wert) || 0 : 0,
+    // RPT-Info
+    rpt_menge_1: parseFloat(calc.rpt_menge_val) || 0,
+    rpt_ek_preis: parseFloat(calc.rpt_ek_preis) || 0,
+    rpt_material: calc.rpt_material || '',
+    rpt_klebverschluss: calc.rpt_klebverschluss || '',
+    rpt_druck: calc.rpt_druck || '',
+    rpt_verbundmaterial: calc.rpt_verbundmaterial || ''
+  };
+};
+
+export const loadCalcMappings = async (apiClient) => {
+  let printCosts = [], materialMappings = [], druckMappings = [], folientypMappings = [], extraBeutelThresholds = [];
+  let templatesMap = {};
+  try {
+    const [rulesRes, templatesRes] = await Promise.all([
+      apiClient.get('/settings/business-rules'),
+      apiClient.get('/product-templates', { params: { include_inactive: false } }).catch(() => ({ data: [] })),
+    ]);
+    const r = rulesRes.data;
+    if (r?.print_cost_defaults?.enabled && r.print_cost_defaults.costs) printCosts = r.print_cost_defaults.costs;
+    if (r?.material_mapping?.enabled && r.material_mapping.mappings) materialMappings = r.material_mapping.mappings;
+    if (r?.druck_mapping?.enabled && r.druck_mapping.mappings) druckMappings = r.druck_mapping.mappings;
+    if (r?.folientyp_mapping?.enabled && r.folientyp_mapping.mappings) folientypMappings = r.folientyp_mapping.mappings;
+    if (r?.extra_beutel_rules?.enabled && r.extra_beutel_rules.thresholds) extraBeutelThresholds = r.extra_beutel_rules.thresholds;
+
+    (templatesRes.data || []).forEach((t) => { templatesMap[t.id] = t; });
+  } catch { /* defaults remain empty */ }
+  return {
+    printCosts, extraBeutelThresholds, templatesMap,
+    mappings: { materialMappings, druckMappings, folientypMappings }
+  };
+};
+
+/**
+ * Apply extra beutel threshold rule:
+ * Sort thresholds descending by schwellenwert.
+ * Find first threshold where inputValue > schwellenwert.
+ * Return the mapped wert as comma-formatted string.
+ * If no threshold matches, return the original value as comma-formatted string.
+ */
+export const applyExtraBeutelRule = (inputValue, thresholds) => {
+  const val = parseFloat(inputValue) || 0;
+  if (!thresholds || thresholds.length === 0) return val.toString().replace('.', ',');
+  const sorted = [...thresholds].sort((a, b) => b.schwellenwert - a.schwellenwert);
+  for (const t of sorted) {
+    if (val > t.schwellenwert) {
+      return t.wert.toString().replace('.', ',');
+    }
+  }
+  return val.toString().replace('.', ',');
+};
+
+export const WEBHOOK_URL = 'https://hook.eu2.make.com/nbj9r42ehx3fdsm5vbf3c8cv06ze6kye';

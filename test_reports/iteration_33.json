@@ -1,0 +1,94 @@
+{
+  "summary": "Comprehensive frontend testing of Purchase Orders list page with merged orders (Sammelbestellung) grouped display. All 10 tested features passed - merge group displays correctly with green background, expand/collapse works, sub-rows show with correct styling, navigation works, and combine mode functions properly.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/.screenshots/po_collapsed.png",
+    "/app/.screenshots/po_expanded.png",
+    "/app/.screenshots/po_final_expanded.png",
+    "/app/.screenshots/po_sammel_detail.png",
+    "/app/.screenshots/po_combine_mode.png"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [],
+  "success_rate": {
+    "backend": "N/A (frontend only test)",
+    "frontend": "100% (10/10 features verified)"
+  },
+  "test_credentials": {
+    "email": "admin@test.de",
+    "password": "admin123"
+  },
+  "seed_data_creation": "Used existing data: BEST-2026-00004 (Sammelbestellung), BEST-2026-00003/00002 (merged), BEST-2026-00001 (ordered)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Merged orders grouping feature verified. BEST-2026-00004 has merged_from=['BEST-2026-00003','BEST-2026-00002']. Expand/collapse uses expandedGroups state with key 'merge_BEST-2026-00004'. UI uses data-testid attributes: merge-group-BEST-2026-00004, merge-expand-btn-BEST-2026-00004, merged-child-BEST-2026-00003, merged-child-BEST-2026-00002.",
+  "features_tested": {
+    "1_purchase_orders_list_loads": {
+      "status": "PASS",
+      "details": "Purchase Orders page loads correctly showing all orders"
+    },
+    "2_sammelbestellung_green_header": {
+      "status": "PASS",
+      "details": "BEST-2026-00004 appears as green-highlighted group header row (bg-green-50) with 'Sammel (2)' badge"
+    },
+    "3_expand_button_exists": {
+      "status": "PASS",
+      "details": "Expand button (chevron) exists with data-testid='merge-expand-btn-BEST-2026-00004'"
+    },
+    "4_expand_toggle_works": {
+      "status": "PASS",
+      "details": "Clicking expand button toggles sub-rows visibility correctly"
+    },
+    "5_merged_subrows_appear": {
+      "status": "PASS",
+      "details": "When expanded, BEST-2026-00003 and BEST-2026-00002 appear as indented sub-rows with └ prefix"
+    },
+    "6_subrows_styling": {
+      "status": "PASS",
+      "details": "Merged sub-rows have orange tint (bg-orange-50/40) and 'Zusammengeführt' status badge"
+    },
+    "7_merged_hidden_when_collapsed": {
+      "status": "PASS",
+      "details": "Merged orders do NOT appear as separate standalone rows when collapsed"
+    },
+    "8_sammelbestellung_navigation": {
+      "status": "PASS",
+      "details": "Clicking on Sammelbestellung row (not expand button) navigates to detail page"
+    },
+    "9_subrow_navigation": {
+      "status": "PASS",
+      "details": "Clicking on merged sub-row navigates to its detail page"
+    },
+    "10_combine_mode_works": {
+      "status": "PASS",
+      "details": "Combine mode works with info banner, Sammelbestellung row has no checkbox (correct)"
+    }
+  },
+  "ui_elements_verified": {
+    "data_testids": [
+      "merge-group-BEST-2026-00004 - Green group header row",
+      "merge-expand-btn-BEST-2026-00004 - Expand/collapse button",
+      "merged-child-BEST-2026-00003 - Sub-row for merged order",
+      "merged-child-BEST-2026-00002 - Sub-row for merged order",
+      "combine-mode-btn - Button to enter combine mode"
+    ],
+    "css_classes_verified": [
+      "bg-green-50 - Sammelbestellung header row",
+      "bg-orange-50/40 - Merged sub-rows",
+      "text-orange-400 - └ prefix color"
+    ]
+  },
+  "visual_verification": {
+    "collapsed_state": "Only shows BEST-2026-00004 (with Sammel badge) and BEST-2026-00001 (standalone)",
+    "expanded_state": "Shows 4 rows: BEST-2026-00004 header, └ BEST-2026-00003, └ BEST-2026-00002, BEST-2026-00001"
+  }
+}

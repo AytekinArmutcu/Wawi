@@ -1,0 +1,26 @@
+{
+  "summary": "Validated the two requested changes: (1) Auto-slugify of Option-Value for Product-Template fields + field-library, and (2) Email-preview translations (DE/EN/TR) via the new shared template_renderer. All 8 backend pytest cases pass (3 auto-slug + 3 language preview parametrized + no-legacy-specs + legacy-inquiry regression). Frontend Playwright run on /settings/product-templates confirms the 'Wert (intern)' input is fully removed from the FieldEditor (0 occurrences of data-testid='option-value-*') while the three label inputs (option-label-de/en/tr-*) are present (4 each for the 'Inlay' select field). Label text 'Wert (intern)' also absent from DOM. Email-preview for a freshly created inquiry returns 'Folie' in DE, 'Film' in EN, 'Folyo' in TR, and legacy hardcoded spec field names (Material-Finish, Bündelung, Karton-Typ, Zip-Verschluss, Klebestreifen) no longer leak into positions_html when not defined as template fields.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_auto_slug_and_email_translations.py",
+    "/app/test_reports/pytest/pytest_auto_slug_email_trans.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "template_renderer.py: resolve_template_schema prefers 'latest' over snapshot – this is the correct behavior for option-label updates flowing into historic inquiries, but makes it impossible to honor a hard rollback (deleted options on a new version would still be reachable via snapshot key but masked). If rollback-fidelity is ever needed, document this trade-off explicitly.",
+    "product_templates.py _build_options: counter for duplicate suffix starts at 2 and loops linearly – O(n^2) for very large option lists but fine for realistic <100 options.",
+    "FieldOptionCreate.value is Optional[str] – good. However, the API still accepts a client-supplied 'value'; this is compatible but the UI no longer sends it. Consider adding a deprecation note in the OpenAPI schema.",
+    "resolve_template_schema falls back to snapshot only if latest is absent – correct. But build_template_specs still silently emits raw key:value for legacy items without a template_id. Minor UX nit: surface a placeholder label for such items so users can tell schema is missing."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_auto_slug_and_email_translations.py"
+  ],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "100% for tested flow (Wert-intern removal + 4 DE/EN/TR label inputs visible on Inlay select editor)"},
+  "test_credentials": "admin@test.de / admin123 (verified)",
+  "seed_data_creation": "Tests create TEST_AutoSlug_* product-templates, TEST_Lib_* field-library items, TEST_EmailTrans_* templates + one TEST purchase inquiry; all cleaned up via module-scope teardown.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Key data-testids: field-row-{fid}, field-edit-{fid}, field-delete-{fid}, field-up/down-{fid}, field-label-input, field-type-select, field-required-toggle, field-allow-alt-toggle, save-field-btn, option-label-de/en/tr-{i}. NO option-value-* testid anymore (intentional). Email preview endpoint GET /api/purchase-inquiries/{id}/email-preview?language=de|en|tr – positions_html contains translated option labels via template_renderer. Full E2E template has 5 fields; Inlay field id = 8a3670ea-71e0-4d0d-afee-4819f64fd753 and has the foil/none options with EN/TR translations pre-existing.",
+  "rca of the issue": "N/A (feature validation, no bug)"
+}
