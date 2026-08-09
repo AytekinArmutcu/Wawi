@@ -7,6 +7,7 @@ only thin HTTP wrappers plus tightly-coupled route-level helpers.
 from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Body
 from typing import List, Optional
 from datetime import datetime, timezone
+import logging
 import uuid
 import os
 import weasyprint
@@ -19,7 +20,7 @@ from models import (
     FreightDocument,
     DeliveryNote, DeliveryNoteCreate, DeliveryNoteUpdate, DeliveryNoteItem
 )
-from .helpers import get_db, get_current_user
+from .helpers import get_db, get_current_user, get_transport_webhook_url
 from services.logistics_service import (
     ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
     apply_partial_split,
@@ -32,6 +33,8 @@ from services.logistics_service import (
 )
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 UPLOAD_DIR = "/app/backend/uploads/freight_docs"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -69,23 +72,48 @@ async def get_transport_providers(current_user: User = Depends(get_current_user)
 
 @router.post("/transport-calculations/webhook")
 async def calculate_transport_webhook(data: dict, current_user: User = Depends(get_current_user)):
-    """Forward transport calculation to Make.com webhook"""
+    """Transportkalkulation an den Make.com-Webhook weiterreichen.
+
+    Fehler des externen Dienstes werden als 502 gemeldet, nicht mit dessen
+    eigenem Statuscode: abgelehnt hat der Upstream, nicht diese API. Ein
+    durchgereichter 401/403 von Make.com sähe sonst wie ein Auth-Problem der
+    Wawi aus.
+    """
     import httpx
-    db = get_db()
-    settings = await db.settings.find_one({"type": "business_rules"}, {"_id": 0})
-    webhook_url = None
-    if settings and settings.get("data", {}).get("transport_webhook"):
-        webhook_url = settings["data"]["transport_webhook"]
-    if not webhook_url:
-        webhook_url = "https://hook.eu2.make.com/kqfc3qe21lzblh545h8rvr5wq2s9ev4b"
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.post(webhook_url, json=data)
-        if response.status_code == 200:
-            try:
-                return response.json()
-            except Exception:
-                return {"raw_response": response.text}
-        raise HTTPException(status_code=response.status_code, detail="Webhook error")
+
+    webhook_url = get_transport_webhook_url()
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(webhook_url, json=data)
+    except httpx.TimeoutException as exc:
+        logger.warning("Transport-Webhook Timeout (%s): %s", webhook_url, exc)
+        raise HTTPException(
+            status_code=502,
+            detail="Der Transportrechner-Dienst (Make.com) hat nicht innerhalb von 30 s geantwortet.",
+        )
+    except httpx.HTTPError as exc:
+        logger.warning("Transport-Webhook nicht erreichbar (%s): %s", webhook_url, exc)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Transportrechner-Dienst nicht erreichbar ({type(exc).__name__}).",
+        )
+
+    if response.status_code != 200:
+        logger.warning(
+            "Transport-Webhook antwortete mit HTTP %s: %s",
+            response.status_code, response.text[:500],
+        )
+        raise HTTPException(
+            status_code=502,
+            detail=f"Der Transportrechner-Dienst antwortete mit HTTP {response.status_code}.",
+        )
+
+    try:
+        return response.json()
+    except ValueError:
+        # Bei inaktivem Make.com-Szenario kommt HTTP 200 mit dem Text "Accepted"
+        logger.warning("Transport-Webhook lieferte kein JSON: %s", response.text[:200])
+        return {"raw_response": response.text}
 
 
 # ============================================================================

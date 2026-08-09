@@ -64,8 +64,18 @@ const TransportCalculatorModal = ({ show, onClose, quote, quoteId, apiClient, to
                 onChange={(e) => tc.setTransportForm({ ...tc.transportForm, plz: e.target.value.replace(/\D/g, '').slice(0, 2) })}
                 placeholder="50" maxLength={2} />
             </div>
-            <div className="flex-1" />
-            <Button onClick={tc.calculateTransport} disabled={tc.transportLoading || !tc.transportForm.plz} className="flex-shrink-0">
+            <div className="flex-1">
+              {/* Ohne PLZ ist der Button deaktiviert und damit wortlos tot
+                  (disabled:pointer-events-none) – der Grund gehört sichtbar daneben.
+                  Die PLZ wird sonst aus dem Kunden vorbefüllt. */}
+              {!tc.transportForm.plz && (
+                <p className="text-xs text-amber-700" data-testid="transport-plz-hint">
+                  Bitte die zweistellige PLZ des Empfängers eingeben, um zu berechnen.
+                </p>
+              )}
+            </div>
+            <Button onClick={tc.calculateTransport} disabled={tc.transportLoading || !tc.transportForm.plz}
+              className="flex-shrink-0" data-testid="transport-calculate-btn">
               {tc.transportLoading ? 'Berechne...' : 'Berechnen'}
             </Button>
           </div>

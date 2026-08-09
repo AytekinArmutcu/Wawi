@@ -263,11 +263,20 @@ export default function useTransportCalculator({
             transport_calculation_data: { plz: transportForm.plz, combinations: transportCombinations, results: response.data, calculated_at: new Date().toISOString() }
           });
           await onDataRefresh();
-        } catch {}
+        } catch (err) {
+          // Zwischenspeichern ist nicht kritisch – das Ergebnis steht schon auf dem
+          // Bildschirm. Trotzdem protokollieren statt still zu verschlucken.
+          console.error('Transportberechnung konnte nicht gespeichert werden:', err);
+        }
       }
       toast({ title: 'Erfolg', description: 'Transportkosten berechnet' });
-    } catch {
-      toast({ title: 'Fehler', description: 'Transportkosten konnten nicht berechnet werden', variant: 'destructive' });
+    } catch (err) {
+      console.error('Transportberechnung fehlgeschlagen:', err);
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Transportkosten konnten nicht berechnet werden',
+        variant: 'destructive',
+      });
     } finally {
       setTransportLoading(false);
     }

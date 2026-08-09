@@ -5,6 +5,7 @@ Enthält: Purchase Inquiries, Purchase Orders, Purchase Folders, Order Folders, 
 from fastapi import APIRouter, HTTPException, Depends, Body
 from typing import List, Dict, Any
 from datetime import datetime, timezone
+import logging
 import uuid
 
 from models import (
@@ -15,9 +16,11 @@ from models import (
     OrderFolder, OrderFolderCreate, OrderFolderUpdate,
     ProductionPlanEntry, ProductionPlanEntryUpdate
 )
-from .helpers import get_db, get_current_user, generate_order_number
+from .helpers import get_db, get_current_user, generate_order_number, get_transport_webhook_url
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 
 def _visible_folder_query(current_user: User) -> dict:
@@ -2036,7 +2039,7 @@ async def _auto_calculate_transport(db, quote: dict):
         
         results = []
         if combos_to_calc:
-            webhook_url = "https://hook.eu2.make.com/kqfc3qe21lzblh545h8rvr5wq2s9ev4b"
+            webhook_url = get_transport_webhook_url()
             payload = {
                 "plz": plz,
                 "gewicht_kombinationen": [
@@ -2067,8 +2070,13 @@ async def _auto_calculate_transport(db, quote: dict):
             {"$set": {"transport_calculation_data": transport_data}}
         )
     except Exception as e:
-        # Silently fail - transport calculation is non-critical
-        print(f"Auto transport calculation failed for quote {quote.get('id')}: {e}")
+        # Nicht kritisch: das Angebot bleibt gültig, nur die Transportkosten fehlen.
+        # Aber protokollieren – vorher war das ein blosses print() und der Ausfall
+        # dieses Pfades ist deshalb lange niemandem aufgefallen.
+        logger.warning(
+            "Automatische Transportberechnung für Angebot %s fehlgeschlagen: %s",
+            quote.get("id"), e, exc_info=True,
+        )
 
 
 # ============================================================================

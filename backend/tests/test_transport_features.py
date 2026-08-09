@@ -110,6 +110,11 @@ class TestTransportCalculatorWebhook:
         # Any response other than 404/405 means the endpoint exists
         assert response.status_code != 404, "Transport webhook endpoint not found"
         assert response.status_code != 405, "Transport webhook endpoint method not allowed"
+        # 500 heisst: unser Code ist gestolpert (frueher: ModuleNotFoundError httpx).
+        # Faellt der externe Dienst aus, meldet der Endpunkt 502 – das ist erlaubt.
+        assert response.status_code != 500, (
+            f"Transport webhook crashed server-side: {response.text[:300]}"
+        )
         
         if response.status_code == 200:
             print(f"PASS: Transport webhook returned results")
