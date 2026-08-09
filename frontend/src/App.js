@@ -12,6 +12,7 @@ import LoginForm from './components/LoginForm';
 import Dashboard from './components/Dashboard';
 import ArticlesPage from './components/ArticlesPage';
 import ArticleDetailPage from './components/ArticleDetailPage';
+import SamplesPage from './components/SamplesPage';
 import SuppliersPage from './components/SuppliersPage';
 import SupplierDetailPage from './components/SupplierDetailPage';
 import CustomersPage from './components/CustomersPage';
@@ -325,6 +326,13 @@ function App() {
                 <AppLayout user={user} onLogout={handleLogout}>
                   <ProtectedRoute requiredModule="customers" user={user} hasPermission={hasPermission} canViewModule={canViewModule}>
                     <CustomerDetailPage apiClient={apiClient} />
+                  </ProtectedRoute>
+                </AppLayout>
+              } />
+              <Route path="/samples" element={
+                <AppLayout user={user} onLogout={handleLogout}>
+                  <ProtectedRoute requiredModule="master_data" user={user} hasPermission={hasPermission} canViewModule={canViewModule}>
+                    <SamplesPage apiClient={apiClient} />
                   </ProtectedRoute>
                 </AppLayout>
               } />

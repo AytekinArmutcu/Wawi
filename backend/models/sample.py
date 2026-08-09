@@ -1,0 +1,121 @@
+"""
+Muster (Sample) Models für das ERP-System
+
+Musterartikel sind Exemplare, die aus dem Wareneingang zurückbehalten werden,
+um sie Kunden als Musterbeispiel zu zeigen oder zuzuschicken. Der Versand an den
+Kunden passiert offline – im System wird nur die Menge abgebucht.
+
+Gruppierung: ein Eintrag je Artikel/Variante (``property_hash``), Mengen addieren
+sich. Jede Zu-/Abbuchung wird als ``SampleMovement`` protokolliert.
+"""
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime, timezone
+import uuid
+
+from .enums import SampleMovementType
+
+
+class SampleArticle(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+
+    # Gruppierungsschlüssel (generate_variant_property_hash über die Spezifikation)
+    property_hash: str
+
+    # Artikel-Referenz
+    article_id: Optional[str] = None
+    article_name: Optional[str] = None
+    variant_id: Optional[str] = None
+    variant_number: Optional[str] = None
+
+    # Musterbestand
+    quantity: int = 0
+
+    # Maße
+    width: Optional[float] = None
+    length: Optional[float] = None
+    bottom_width: Optional[float] = None
+    bottom_fold: Optional[float] = None
+    header_size: Optional[float] = None
+    side_pocket: Optional[float] = None
+    folds: Optional[float] = None
+    flap: Optional[float] = None
+    dimensions: Optional[str] = None  # vorgerenderter Anzeigestring
+
+    # Material
+    material: Optional[str] = None
+    material_thickness: Optional[float] = None
+    compound_materials: Optional[List[Dict[str, Any]]] = []
+
+    # Druck
+    print_sides: Optional[str] = None
+    color_count: Optional[str] = None
+    weight_per_1000: Optional[float] = None
+
+    # Dynamic Product Template (Form Builder)
+    template_id: Optional[str] = None
+    template_version: Optional[int] = None
+    template_values: Optional[Dict[str, Any]] = {}
+    template_name: Optional[str] = None  # Produktart (für Filter, beim Buchen aufgelöst)
+
+    # Herkunft
+    customer_id: Optional[str] = None
+    customer_name: Optional[str] = None
+    supplier_id: Optional[str] = None
+    supplier_name: Optional[str] = None
+
+    # Musterlager
+    location: Optional[str] = None  # Lagerplatz, z.B. "Regal B / Fach 3"
+    notes: Optional[str] = None
+
+    # System-Felder
+    created_by: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class SampleArticleUpdate(BaseModel):
+    """Nur die im Musterlager frei pflegbaren Felder."""
+    location: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class SampleMovement(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    sample_id: str
+    movement_type: SampleMovementType
+    quantity: int  # immer positiv, die Richtung steckt im movement_type
+    quantity_after: Optional[int] = None  # Bestand nach der Buchung
+
+    # Herkunft bei IN aus dem Wareneingang
+    source_order_id: Optional[str] = None
+    source_order_number: Optional[str] = None
+    source_item_index: Optional[int] = None
+    supplier_id: Optional[str] = None
+    supplier_name: Optional[str] = None
+
+    # Ziel bei OUT
+    customer_id: Optional[str] = None
+    customer_name: Optional[str] = None
+
+    note: Optional[str] = None
+    created_by: Optional[str] = None
+    created_by_email: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class SampleMovementCreate(BaseModel):
+    movement_type: SampleMovementType
+    quantity: int
+    customer_id: Optional[str] = None
+    customer_name: Optional[str] = None
+    note: Optional[str] = None
+
+
+class SampleFromIncomingCreate(BaseModel):
+    """Muster aus einer Wareneingangs-Position buchen."""
+    order_id: str
+    item_index: int
+    quantity: int
+    location: Optional[str] = None
+    note: Optional[str] = None

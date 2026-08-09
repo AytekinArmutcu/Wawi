@@ -1,6 +1,7 @@
 import React from 'react';
 import { Input } from '../ui/input';
 import { Check, Minus } from 'lucide-react';
+import WeightAssignmentCard from './WeightAssignmentCard';
 
 const PropertyCheckbox = ({ editing, checked, onChange, label }) => (
   <div className="flex items-center space-x-2">
@@ -22,7 +23,10 @@ const EXTRA_DIMENSIONS = [
   { key: 'has_flap', label: 'Klappe' }
 ];
 
-const ArticleDetailsTab = ({ editing, editForm, setEditForm, article, businessRules }) => {
+const ArticleDetailsTab = ({
+  editing, editForm, setEditForm, article, businessRules,
+  weightAssignment, setWeightAssignment,
+}) => {
   const displayData = editing ? editForm : article;
 
   return (
@@ -111,40 +115,14 @@ const ArticleDetailsTab = ({ editing, editForm, setEditForm, article, businessRu
 
       {/* Right Column */}
       <div className="space-y-6">
-        {/* Formeln & Zuordnung */}
-        <div className="card">
-          <div className="card-header"><h3 className="card-title">Formeln & Zuordnung</h3></div>
-          <div className="card-body space-y-3">
-            {(() => {
-              const productName = (displayData.name || '').toLowerCase();
-              const assignments = [];
-              if (businessRules && productName) {
-                (businessRules.weight_calculation?.formulas || []).forEach(f => {
-                  if ((f.product_types || []).some(pt => pt.toLowerCase() === productName))
-                    assignments.push({ category: 'Gewichtsformel', value: f.name, detail: f.formula });
-                });
-                (businessRules.weight_calculation?.length_surcharges || []).forEach(s => {
-                  if ((s.product_types || []).some(pt => pt.toLowerCase() === productName))
-                    assignments.push({ category: 'Längenzuschlag', value: `${s.name} (+${s.add_mm}mm)` });
-                });
-                (businessRules.folientyp_mapping?.mappings || []).forEach(m => {
-                  if ((m.product_types || []).some(pt => pt.toLowerCase() === productName))
-                    assignments.push({ category: 'Folientyp', value: m.calc_type });
-                });
-              }
-              if (assignments.length === 0) return <p className="text-sm text-gray-400">Keine Zuordnungen konfiguriert</p>;
-              return assignments.map((a, i) => (
-                <div key={i} className="flex items-start justify-between text-sm border-b last:border-0 pb-2 last:pb-0">
-                  <span className="text-gray-500">{a.category}</span>
-                  <div className="text-right">
-                    <span className="font-medium text-gray-800">{a.value}</span>
-                    {a.detail && <p className="text-xs text-gray-400 mt-0.5">{a.detail}</p>}
-                  </div>
-                </div>
-              ));
-            })()}
-          </div>
-        </div>
+        {/* Gewichtsformel & Längenzuschläge (Quelle: Geschäftsregeln) */}
+        <WeightAssignmentCard
+          editing={editing}
+          businessRules={businessRules}
+          articleName={displayData.name}
+          assignment={weightAssignment}
+          onChange={setWeightAssignment}
+        />
 
         {/* Status */}
         <div className="card">

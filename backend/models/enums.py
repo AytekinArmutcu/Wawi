@@ -25,6 +25,16 @@ class MovementType(str, Enum):
 
 
 # ============================================================================
+# MUSTER (SAMPLE) ENUMS
+# ============================================================================
+
+class SampleMovementType(str, Enum):
+    IN = "in"                  # Zubuchung (i.d.R. aus dem Wareneingang)
+    OUT = "out"                # Entnahme (an Kunde geschickt / verbraucht)
+    CORRECTION = "correction"  # Bestandskorrektur (Inventur, Fehlbuchung)
+
+
+# ============================================================================
 # INVOICE ENUMS
 # ============================================================================
 

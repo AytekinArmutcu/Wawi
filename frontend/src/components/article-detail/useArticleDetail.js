@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { resolveWeightAssignment } from './weightAssignment';
+
 const EMPTY_ARTICLE = {
   name: '', product_group: '', article_type: 'stock_item', article_text: '',
   supplier_id: '', purchase_price: null, sales_price: null, invoice_price: null,
@@ -37,6 +39,9 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
   const [businessRules, setBusinessRules] = useState(null);
   const [showVariantModal, setShowVariantModal] = useState(false);
   const [variantForm, setVariantForm] = useState(EMPTY_VARIANT_FORM);
+  // Gewichtsformel/Längenzuschläge: liegen in den Geschäftsregeln, nicht am
+  // Artikel – deshalb eigener State und ein eigener Save-Call.
+  const [weightAssignment, setWeightAssignment] = useState({ formula_id: null, length_adjustment_ids: [] });
 
   useEffect(() => {
     if (!isNewArticle) loadArticleData();
@@ -56,6 +61,15 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
     try { const r = await apiClient.get('/settings/business-rules'); setBusinessRules(r.data); } catch {}
   };
 
+  // Zuordnung aus den Geschäftsregeln übernehmen – nur außerhalb des
+  // Bearbeiten-Modus, sonst würde eine laufende Auswahl überschrieben.
+  // Nebeneffekt (gewollt): Abbrechen setzt die Auswahl wieder zurück.
+  useEffect(() => {
+    if (editing || !businessRules) return;
+    const { formulaId, adjustmentIds } = resolveWeightAssignment(businessRules, article?.name);
+    setWeightAssignment({ formula_id: formulaId, length_adjustment_ids: adjustmentIds });
+  }, [businessRules, article?.name, editing]);
+
   const loadArticleData = async () => {
     setLoading(true);
     try {
@@ -65,6 +79,29 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
       toast({ title: 'Fehler', description: 'Produkt konnte nicht geladen werden', variant: 'destructive' });
       navigate('/articles');
     } finally { setLoading(false); }
+  };
+
+  /**
+   * Formel-/Zuschlag-Zuordnung in die Geschäftsregeln schreiben.
+   * Bewusst als eigener Call und nicht Teil des Artikel-Payloads – die
+   * Zuordnung gehört zu den Geschäftsregeln, nicht zum Artikel-Dokument.
+   * Ein Fehler hier darf das Speichern des Produkts nicht scheitern lassen.
+   */
+  const saveWeightAssignment = async (id) => {
+    if (!(businessRules?.weight_calculation?.formulas || []).length) return;
+    try {
+      await apiClient.put(`/articles/${id}/weight-assignment`, {
+        formula_id: weightAssignment.formula_id || null,
+        length_adjustment_ids: weightAssignment.length_adjustment_ids || [],
+      });
+      await loadBusinessRules();
+    } catch (error) {
+      toast({
+        title: 'Zuordnung nicht gespeichert',
+        description: error.response?.data?.detail || 'Gewichtsformel konnte nicht zugeordnet werden',
+        variant: 'destructive',
+      });
+    }
   };
 
   const saveArticle = async () => {
@@ -78,11 +115,15 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
       if (isNewArticle) {
         const r = await apiClient.post('/articles', { ...updateData, variants: [{ name: 'Standard', additional_info: {} }] });
         const d = r.data.article || r.data;
+        await saveWeightAssignment(d.id);
         toast({ title: 'Erfolg', description: 'Produkt erfolgreich erstellt' });
         navigate(`/articles/${d.id}`, { replace: true });
       } else {
         const r = await apiClient.put(`/articles/${articleId}`, updateData);
         const d = r.data.article || r.data;
+        // Nach dem Artikel speichern, damit eine Umbenennung serverseitig schon
+        // durch ist und die Zuordnung auf den neuen Namen geschrieben wird.
+        await saveWeightAssignment(articleId);
         setArticle(d); setEditForm(d); setEditing(false);
         toast({ title: 'Erfolg', description: 'Produkt erfolgreich aktualisiert' });
       }
@@ -161,6 +202,7 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
     article, loading, editing, setEditing, activeTab, setActiveTab,
     editForm, setEditForm, isNewArticle, suppliers,
     productSettings, businessRules,
+    weightAssignment, setWeightAssignment,
     showVariantModal, setShowVariantModal, variantForm, setVariantForm,
     saveArticle, deleteArticle, addVariant, deleteVariant, navigate
   };

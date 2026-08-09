@@ -71,6 +71,15 @@ from .variants import (  # noqa: F401
     find_duplicate_variant,
 )
 
+from .weight_rules import (  # noqa: F401
+    ASSIGNMENT_LISTS,
+    normalize_product_key,
+    rename_product_assignments,
+    remove_product_assignments,
+    read_weight_assignment,
+    set_weight_assignment,
+)
+
 from .logistics import (  # noqa: F401
     calculate_transport_cost,
     estimate_distance_from_postal_codes,

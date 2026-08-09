@@ -1,7 +1,7 @@
 """
 Article & Stock Routes für das ERP-System
 """
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Body
 from typing import List
 from datetime import datetime, timezone
 import uuid
@@ -13,9 +13,46 @@ from models import (
 from .helpers import (
     get_db, get_current_user,
     generate_variant_property_hash, find_duplicate_variant,
-    generate_variant_article_number
+    generate_variant_article_number,
+    read_weight_assignment, set_weight_assignment,
+    rename_product_assignments, remove_product_assignments,
 )
 router = APIRouter()
+
+
+# ============================================================================
+# GEWICHTS-ZUORDNUNG (Geschäftsregeln ↔ Produkt)
+# ============================================================================
+
+async def _load_business_rules() -> tuple[dict, dict | None]:
+    """Geschäftsregeln laden. Liefert (rules_ohne_id, mongo_id)."""
+    doc = await get_db().business_rules.find_one()
+    if not doc:
+        return {}, None
+    mongo_id = doc.pop("_id", None)
+    return doc, mongo_id
+
+
+async def _save_business_rules(rules: dict, mongo_id) -> None:
+    db = get_db()
+    if mongo_id is not None:
+        await db.business_rules.update_one({"_id": mongo_id}, {"$set": rules})
+    else:
+        await db.business_rules.insert_one(rules)
+
+
+async def _sync_assignments_on_rename(old_name: str, new_name: str) -> None:
+    """Formel-/Zuschlag-Zuordnungen einem umbenannten Produkt nachziehen."""
+    rules, mongo_id = await _load_business_rules()
+    if rules and rename_product_assignments(rules, old_name, new_name):
+        await _save_business_rules(rules, mongo_id)
+
+
+async def _drop_assignments(names: List[str]) -> None:
+    """Zuordnungen gelöschter Produkte aufräumen."""
+    rules, mongo_id = await _load_business_rules()
+    if rules and remove_product_assignments(rules, names):
+        await _save_business_rules(rules, mongo_id)
 
 
 # ============================================================================
@@ -114,14 +151,19 @@ async def update_article(article_id: str, article_data: ArticleCreate, current_u
     
     update_data = article_data.dict()
     update_data["updated_at"] = datetime.now(timezone.utc)
-    
+
     # Process variants for duplicates
     duplicate_info = []
     if update_data.get('variants'):
         processed_variants, duplicate_info = process_variants_for_duplicates(update_data['variants'])
         update_data['variants'] = processed_variants
-    
+
     await db.articles.update_one({"id": article_id}, {"$set": update_data})
+
+    # Umbenennung: Formel-/Zuschlag-Zuordnung in den Geschäftsregeln mitziehen,
+    # sie hängt am Produktnamen und würde sonst still verloren gehen.
+    if update_data.get("name") and update_data["name"] != existing_article.get("name"):
+        await _sync_assignments_on_rename(existing_article.get("name"), update_data["name"])
     
     article = await db.articles.find_one({"id": article_id}, {"_id": 0})
     return {
@@ -139,9 +181,12 @@ async def delete_article(article_id: str, current_user: User = Depends(get_curre
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
     
+    article = await db.articles.find_one({"id": article_id}, {"_id": 0, "name": 1})
     result = await db.articles.delete_one({"id": article_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Article not found")
+    if article and article.get("name"):
+        await _drop_assignments([article["name"]])
     return {"message": "Article deleted successfully"}
 
 
@@ -149,12 +194,98 @@ async def delete_article(article_id: str, current_user: User = Depends(get_curre
 async def bulk_delete_articles(article_ids: List[str], current_user: User = Depends(get_current_user)):
     """Bulk delete articles (admin only)"""
     db = get_db()
-    
+
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
-    
+
+    doomed = await db.articles.find({"id": {"$in": article_ids}}, {"_id": 0, "name": 1}).to_list(len(article_ids) or 1)
     result = await db.articles.delete_many({"id": {"$in": article_ids}})
+    await _drop_assignments([a.get("name") for a in doomed if a.get("name")])
     return {"message": f"{result.deleted_count} articles deleted successfully", "deleted_count": result.deleted_count}
+
+
+# ============================================================================
+# GEWICHTSFORMEL & LÄNGENZUSCHLÄGE JE PRODUKT
+# ============================================================================
+
+@router.get("/articles/{article_id}/weight-assignment")
+async def get_article_weight_assignment(article_id: str, current_user: User = Depends(get_current_user)):
+    """Gewichtsformel + Längenzuschläge eines Produkts inkl. Auswahlmöglichkeiten."""
+    db = get_db()
+    article = await db.articles.find_one({"id": article_id}, {"_id": 0, "name": 1})
+    if not article:
+        raise HTTPException(status_code=404, detail="Article not found")
+
+    rules, _ = await _load_business_rules()
+    wc = rules.get("weight_calculation") or {}
+    assignment = read_weight_assignment(rules, article.get("name") or "")
+
+    return {
+        "article_name": article.get("name"),
+        **assignment,
+        "formulas": [
+            {"id": f.get("id"), "name": f.get("name"), "formula": f.get("formula"), "unit": f.get("unit")}
+            for f in (wc.get("formulas") or []) if f.get("id")
+        ],
+        "length_adjustments": [
+            {"id": a.get("id"), "name": a.get("name"), "add_mm": a.get("add_mm"), "materials": a.get("materials") or []}
+            for a in (wc.get("length_adjustments") or []) if a.get("id")
+        ],
+    }
+
+
+@router.put("/articles/{article_id}/weight-assignment")
+async def update_article_weight_assignment(
+    article_id: str,
+    data: dict = Body(...),
+    current_user: User = Depends(get_current_user)
+):
+    """Produkt genau einer Gewichtsformel und n Längenzuschlägen zuordnen.
+
+    Body: ``{"formula_id": str | None, "length_adjustment_ids": [str]}``
+
+    Geschrieben wird in ``business_rules.weight_calculation`` – dieselbe Stelle,
+    die Einstellungen → Geschäftsregeln pflegt. Es gibt bewusst keine Kopie am
+    Artikel, sonst gäbe es zwei Wahrheiten für dieselbe Zuordnung.
+    """
+    db = get_db()
+    article = await db.articles.find_one({"id": article_id}, {"_id": 0, "name": 1})
+    if not article:
+        raise HTTPException(status_code=404, detail="Article not found")
+    if not article.get("name"):
+        raise HTTPException(status_code=400, detail="Produkt hat keinen Namen – Zuordnung nicht möglich")
+
+    rules, mongo_id = await _load_business_rules()
+    wc = rules.get("weight_calculation") or {}
+    formulas = wc.get("formulas") or []
+    adjustments = wc.get("length_adjustments") or []
+    if not formulas:
+        raise HTTPException(
+            status_code=400,
+            detail="In den Geschäftsregeln ist noch keine Gewichtsberechnung gespeichert. "
+                   "Bitte einmal unter Einstellungen → Geschäftsregeln → Gewichtsberechnung speichern.",
+        )
+
+    formula_id = data.get("formula_id") or None
+    adjustment_ids = data.get("length_adjustment_ids") or []
+    if not isinstance(adjustment_ids, list):
+        raise HTTPException(status_code=400, detail="length_adjustment_ids muss eine Liste sein")
+
+    known_formulas = {f.get("id") for f in formulas}
+    if formula_id and formula_id not in known_formulas:
+        raise HTTPException(status_code=400, detail=f"Unbekannte Formel: {formula_id}")
+    known_adjustments = {a.get("id") for a in adjustments}
+    unknown = [a for a in adjustment_ids if a not in known_adjustments]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unbekannter Längenzuschlag: {', '.join(map(str, unknown))}")
+
+    set_weight_assignment(rules, article["name"], formula_id, adjustment_ids)
+    await _save_business_rules(rules, mongo_id)
+
+    return {
+        "message": "Zuordnung gespeichert",
+        **read_weight_assignment(rules, article["name"]),
+    }
 
 
 # ============================================================================

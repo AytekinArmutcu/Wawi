@@ -36,7 +36,7 @@ const Sidebar = ({ user, onLogout }) => {
       ...prev,
       verkauf: prev.verkauf || path.startsWith('/sales'),
       einkauf: prev.einkauf || path.startsWith('/purchase'),
-      stammdaten: prev.stammdaten || ['/customers', '/suppliers', '/articles'].some(p => path.startsWith(p)),
+      stammdaten: prev.stammdaten || ['/customers', '/suppliers', '/articles', '/samples'].some(p => path.startsWith(p)),
       einstellungen: prev.einstellungen || path.startsWith('/settings')
     }));
   }, [location.pathname]);
@@ -79,7 +79,8 @@ const Sidebar = ({ user, onLogout }) => {
       submenu: [
         { name: 'Kunden', href: '/customers' },
         { name: 'Lieferanten', href: '/suppliers' },
-        { name: 'Produkte', href: '/articles' }
+        { name: 'Produkte', href: '/articles' },
+        { name: 'Muster', href: '/samples' }
       ]
     },
     { name: 'Lager', href: '/stock', icon: Warehouse },

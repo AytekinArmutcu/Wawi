@@ -649,6 +649,7 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
         "quote_folders", "order_folders", "purchase_folders", "confirmation_folders",
         "packing_items", "registered_freight", "delivery_notes",
         "stock_movements", "customer_history", "inquiry_translations",
+        "sample_articles", "sample_movements",
     ]
     
     # Collections to KEEP: users, company_settings, product_settings, 

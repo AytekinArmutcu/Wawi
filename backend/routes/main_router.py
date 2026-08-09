@@ -10,6 +10,7 @@ from .dashboard import router as dashboard_router
 from .customers import router as customers_router
 from .suppliers import router as suppliers_router
 from .articles import router as articles_router
+from .samples import router as samples_router
 from .invoices import router as invoices_router
 from .sales import router as sales_router
 from .purchase import router as purchase_router
@@ -27,6 +28,7 @@ api_router.include_router(dashboard_router, tags=["Dashboard"])
 api_router.include_router(customers_router, tags=["Customers"])
 api_router.include_router(suppliers_router, tags=["Suppliers"])
 api_router.include_router(articles_router, tags=["Articles & Stock"])
+api_router.include_router(samples_router, tags=["Muster"])
 api_router.include_router(invoices_router, tags=["Invoices & Accounting"])
 api_router.include_router(sales_router, tags=["Sales"])
 api_router.include_router(purchase_router, tags=["Purchase"])

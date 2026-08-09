@@ -276,10 +276,13 @@ async def get_incoming_items(
                 "item_id": item.get("id", str(idx)),
                 "article_id": item.get("article_id"),
                 "article_name": item.get("article_name", ""),
+                "variant_id": item.get("variant_id"),
                 "variant_number": item.get("variant_number", ""),
                 "dimensions": dims,
                 "expected_quantity": expected_qty,
                 "delivered_quantity": received_qty,
+                # Bereits als Muster zurückbehaltene Menge (Stammdaten → Muster)
+                "sample_quantity": item.get("sample_quantity", 0) or 0,
                 "original_order_quantity": item.get("quantity", 0),
                 "tolerance": tolerance,
                 "customer_id": order.get("customer_id"),
@@ -405,6 +408,13 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
             results.append({"order_id": order_id, "error": "No received quantity"})
             continue
 
+        # Als Muster zurückbehaltene Menge geht nicht an den Kunden raus
+        sample_qty = item.get("sample_quantity") or 0
+        net_qty = max(0, received_qty - sample_qty)
+        if net_qty <= 0:
+            results.append({"order_id": order_id, "error": "Gesamte Menge als Muster gebucht"})
+            continue
+
         # Mark as sent on the order item
         items_list[item_index]["sent_to_logistics"] = True
         await db.purchase_orders.update_one(
@@ -462,8 +472,8 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
                 "width": item.get("width"),
                 "length": item.get("length"),
                 "height": item.get("height"),
-                "quantity_production": received_qty,
-                "quantity_packed": received_qty,
+                "quantity_production": net_qty,
+                "quantity_packed": net_qty,
                 "delivery_week_ab": order.get("delivery_week"),
                 "delivery_year_ab": order.get("delivery_year"),
                 "delivery_week_customer": running_sheet.get("calendar_week_request") if running_sheet else None,
@@ -489,7 +499,7 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
         else:
             await db.packing_items.update_one(
                 {"purchase_order_id": order_id, "position_number": item.get("position_number", item_index + 1)},
-                {"$set": {"quantity_production": received_qty, "updated_at": datetime.now(timezone.utc).isoformat()}}
+                {"$set": {"quantity_production": net_qty, "updated_at": datetime.now(timezone.utc).isoformat()}}
             )
 
         results.append({"order_id": order_id, "item_index": item_index, "sent": True})

@@ -1,12 +1,13 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import DOMPurify from 'dompurify';
-import { Package, ArrowDownToLine, PackageCheck, Truck, AlertTriangle, Check, X, Plus, ChevronDown, ChevronRight, Search, Send, Layers, StickyNote } from 'lucide-react';
+import { Package, ArrowDownToLine, PackageCheck, Truck, AlertTriangle, Check, X, Plus, ChevronDown, ChevronRight, Search, Send, Layers, StickyNote, FlaskConical } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { useToast } from '../../hooks/use-toast';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import AttachmentList from '../shared/AttachmentList';
 import TemplateValuesDisplay from '../shared/TemplateValuesDisplay';
+import SampleBookingModal from './SampleBookingModal';
 
 const getWeekNumber = (date) => {
   const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
@@ -180,6 +181,7 @@ const WarenEingangTab = ({ apiClient }) => {
   const [filterLogistics, setFilterLogistics] = useState('offen');
   const [expandedIds, setExpandedIds] = useState(new Set());
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
+  const [sampleModal, setSampleModal] = useState({ open: false, item: null, submitting: false });
 
   // Load product settings for property resolution
   useEffect(() => {
@@ -412,6 +414,34 @@ const WarenEingangTab = ({ apiClient }) => {
     }
   };
 
+  // Muster: Teilmenge einer Position ins Musterlager (Stammdaten → Muster) buchen.
+  // Die Ist-Menge bleibt stehen, abgezogen wird erst beim Versand an die Logistik.
+  const openSampleModal = (item) => setSampleModal({ open: true, item, submitting: false });
+  const closeSampleModal = () => setSampleModal({ open: false, item: null, submitting: false });
+
+  const confirmSampleBooking = async ({ quantity, location, note }) => {
+    setSampleModal(prev => ({ ...prev, submitting: true }));
+    try {
+      const res = await apiClient.post('/samples/from-incoming', {
+        order_id: sampleModal.item.order_id,
+        item_index: sampleModal.item.item_index,
+        quantity,
+        location,
+        note,
+      });
+      toast({ title: "Ins Musterlager gebucht", description: res.data?.message });
+      closeSampleModal();
+      loadItems();
+    } catch (err) {
+      toast({
+        title: "Fehler",
+        description: err.response?.data?.detail || "Muster konnte nicht gebucht werden",
+        variant: "destructive",
+      });
+      setSampleModal(prev => ({ ...prev, submitting: false }));
+    }
+  };
+
   const openCount = items.filter(i => !i.sent_to_logistics).length;
   const sentCount = items.filter(i => i.sent_to_logistics).length;
 
@@ -505,6 +535,20 @@ const WarenEingangTab = ({ apiClient }) => {
             )}
           </td>
           <td className="py-2.5 px-3 text-center" onClick={e => e.stopPropagation()}>
+            {item.sample_quantity > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 mb-1 rounded-full text-xs font-medium border bg-[#86154B]/10 border-[#86154B]/30 text-[#86154B]"
+                data-testid={`sample-badge-${globalIdx}`}>
+                <FlaskConical className="h-3 w-3" /> {item.sample_quantity.toLocaleString('de-DE')} Stk
+              </span>
+            )}
+            {!item.sent_to_logistics && item.delivered_quantity > 0 ? (
+              <Button size="sm" variant="outline" className="h-7 text-xs px-2 block mx-auto border-[#86154B]/40 text-[#86154B] hover:bg-[#86154B]/10"
+                onClick={() => openSampleModal(item)} data-testid={`sample-book-btn-${globalIdx}`}>
+                <FlaskConical className="h-3 w-3 mr-1 inline" /> Muster
+              </Button>
+            ) : (!item.sample_quantity && <span className="text-xs text-gray-300">–</span>)}
+          </td>
+          <td className="py-2.5 px-3 text-center" onClick={e => e.stopPropagation()}>
             {item.sent_to_logistics ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border bg-green-50 border-green-200 text-green-700">
                 <Check className="h-3 w-3" /> Gesendet
@@ -525,7 +569,7 @@ const WarenEingangTab = ({ apiClient }) => {
         </tr>
         {expanded && (
           <tr>
-            <td colSpan="8" className="p-0 bg-white border-t border-blue-200">
+            <td colSpan="9" className="p-0 bg-white border-t border-blue-200">
               <ItemDetailPanel item={item} resolveProperty={resolveProperty} apiClient={apiClient} />
             </td>
           </tr>
@@ -638,6 +682,7 @@ const WarenEingangTab = ({ apiClient }) => {
                   <th className="text-right py-2.5 px-3 text-xs font-medium text-gray-500">Soll-Menge</th>
                   <th className="text-right py-2.5 px-3 text-xs font-medium text-gray-500 w-36">Ist-Menge</th>
                   <th className="text-center py-2.5 px-3 text-xs font-medium text-gray-500">Toleranz</th>
+                  <th className="text-center py-2.5 px-3 text-xs font-medium text-gray-500">Muster</th>
                   <th className="text-center py-2.5 px-3 text-xs font-medium text-gray-500">Logistik</th>
                 </tr>
               </thead>
@@ -660,7 +705,7 @@ const WarenEingangTab = ({ apiClient }) => {
                               <span className="text-xs text-purple-500">— {custName} — {group.length} Positionen</span>
                             </div>
                           </td>
-                          <td colSpan={1} className="py-2 px-3"></td>
+                          <td colSpan={2} className="py-2 px-3"></td>
                           <td className="py-2 px-3 text-center">
                             {allSent ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 border border-green-200 text-green-700">
@@ -702,6 +747,14 @@ const WarenEingangTab = ({ apiClient }) => {
 
 
       {/* Reorder Modal wurde nach Produktionsplan verschoben (Etappe 3). */}
+
+      <SampleBookingModal
+        open={sampleModal.open}
+        onClose={closeSampleModal}
+        onConfirm={confirmSampleBooking}
+        item={sampleModal.item}
+        submitting={sampleModal.submitting}
+      />
     </div>
   );
 };

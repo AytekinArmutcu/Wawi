@@ -96,6 +96,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 | `customers.py` | Kunden, Interessenten, Historie, Analytics (Sales/Products/Documents) |
 | `suppliers.py` | Lieferanten |
 | `articles.py` | Artikel + Varianten + Lagerbestand/Bewegungen |
+| `samples.py` | **Musterlager** — Buchung aus dem Wareneingang, Bestand je Artikel/Variante, Bewegungshistorie |
 | `sales.py` (1930 Z.) | Verkaufsanfragen, Angebote, Auftragsbestätigungen, Laufzettel, Ordner, Konvertierungen, PDFs/E-Mails |
 | `purchase.py` (2187 Z.) | Einkaufsanfragen, Bestellungen, **Produktionsplan + Lieferungen** |
 | `warehouse.py` (1337 Z.) | Wareneingang, Verpackung, Warenausgang, Toleranzprüfung, Abweichungs-Mails |
@@ -206,7 +207,8 @@ Rollen: `admin` | `employee`; feingranulare `can_view_*`-Permissions
 ## 6. MongoDB-Collections
 
 `users` · `customers` (inkl. Interessenten) · `suppliers` · `articles` · `stock` ·
-`stock_movements` · `sales_inquiries` · `sales_quotes` · `order_confirmations` ·
+`stock_movements` · `sample_articles` · `sample_movements` ·
+`sales_inquiries` · `sales_quotes` · `order_confirmations` ·
 `purchase_inquiries` · `purchase_orders` · `production_plan` · `running_sheets` ·
 `decorated_articles` · `packing_items` · `registered_freight` · `delivery_notes` ·
 `invoices` · `incoming_invoices` · `credit_notes` · `dunning_processes` ·
@@ -322,7 +324,7 @@ Ergebnisse werden historisch in `test_reports/iteration_*.json` und `test_result
 ## 11. UI-Referenz
 
 **Navigation (Sidebar):** Dashboard · Verkauf (Anfragen/Angebote/Auftragsbestätigungen) ·
-Einkauf (Anfragen/Bestellungen) · Produktionsplan · Stammdaten (Kunden/Lieferanten/Produkte) ·
+Einkauf (Anfragen/Bestellungen) · Produktionsplan · Stammdaten (Kunden/Lieferanten/Produkte/Muster) ·
 Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
 
 **Tabs:**

@@ -9,7 +9,8 @@ from .enums import (
     ArticleType, UnitOfMeasurement, MaterialType, MaterialFinish, PrintSides,
     ColorCount, PrintMotif, DieCutType, AdhesiveStrip, Bundling, BoxType,
     FillingType, RollType, ZipClosure, InlayType, PackagingType,
-    BusinessLanguage, PalletType, ContactFunction, ShipmentStatus, ShipmentType
+    BusinessLanguage, PalletType, ContactFunction, ShipmentStatus, ShipmentType,
+    SampleMovementType
 )
 
 # Common Models
@@ -36,6 +37,12 @@ from .supplier import (
 # Article Models
 from .article import (
     ArticleVariant, Article, ArticleCreate, Stock, StockMovement, StockMovementCreate
+)
+
+# Muster (Sample) Models
+from .sample import (
+    SampleArticle, SampleArticleUpdate, SampleMovement, SampleMovementCreate,
+    SampleFromIncomingCreate
 )
 
 # Invoice Models
@@ -92,7 +99,8 @@ __all__ = [
     'ColorCount', 'PrintMotif', 'DieCutType', 'AdhesiveStrip', 'Bundling', 'BoxType',
     'FillingType', 'RollType', 'ZipClosure', 'InlayType', 'PackagingType',
     'BusinessLanguage', 'PalletType', 'ContactFunction', 'ShipmentStatus', 'ShipmentType',
-    
+    'SampleMovementType',
+
     # Common
     'Address', 'AddressCreate', 'ContactPerson', 'ContactPersonCreate',
     'DeliveryPreferences', 'DeliveryPreferencesCreate', 'Attachment',
@@ -108,7 +116,11 @@ __all__ = [
     
     # Article
     'ArticleVariant', 'Article', 'ArticleCreate', 'Stock', 'StockMovement', 'StockMovementCreate',
-    
+
+    # Muster (Sample)
+    'SampleArticle', 'SampleArticleUpdate', 'SampleMovement', 'SampleMovementCreate',
+    'SampleFromIncomingCreate',
+
     # Invoice
     'InvoiceItem', 'InvoiceItemCreate', 'InvoiceResponse', 'Invoice', 'InvoiceCreate',
     'CreditNote', 'CreditNoteCreate', 'DunningProcess', 'DunningProcessCreate',

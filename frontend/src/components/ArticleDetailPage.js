@@ -85,7 +85,8 @@ const ArticleDetailPage = ({ apiClient }) => {
       {/* Details Tab */}
       {(ad.activeTab === 'details' || ad.isNewArticle) && (
         <ArticleDetailsTab editing={ad.editing} editForm={ad.editForm} setEditForm={ad.setEditForm}
-          article={ad.article} businessRules={ad.businessRules} />
+          article={ad.article} businessRules={ad.businessRules}
+          weightAssignment={ad.weightAssignment} setWeightAssignment={ad.setWeightAssignment} />
       )}
 
       {/* Variants Tab */}
