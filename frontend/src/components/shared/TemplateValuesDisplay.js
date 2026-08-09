@@ -9,10 +9,12 @@
  *  - apiClient: axios instance (zum Nachladen der Schema-Info)
  *  - compact: bool (kleinere Darstellung)
  *  - showAlternatives: bool (default true) – "(Alt: …)"-Anzeige an/aus
+ *  - decorations: object – Schmückungen der Position ("tpl:<key>" bzw.
+ *    "tpl:<key>#<instanz>"), werden lila hinter den Wert gehängt
  */
 import React, { useEffect, useState } from 'react';
-
-const cache = new Map();
+import { loadTemplateSchema } from './templateSchema';
+import { decorationKey } from './decorationFields';
 
 const TemplateValuesDisplay = ({
   templateId,
@@ -21,40 +23,32 @@ const TemplateValuesDisplay = ({
   apiClient,
   compact = false,
   showAlternatives = true,
+  decorations = null,
 }) => {
   const [schema, setSchema] = useState(null);
 
   useEffect(() => {
+    let active = true;
     if (!templateId) {
       setSchema(null);
-      return;
+      return undefined;
     }
-    const cacheKey = `${templateId}:${templateVersion || 'latest'}`;
-    if (cache.has(cacheKey)) {
-      setSchema(cache.get(cacheKey));
-      return;
-    }
-    const loader = async () => {
-      try {
-        let data;
-        if (templateVersion) {
-          const res = await apiClient.get(
-            `/product-templates/${templateId}/versions/${templateVersion}`
-          );
-          data = res.data;
-        } else {
-          const res = await apiClient.get(`/product-templates/${templateId}`);
-          data = res.data;
-        }
-        cache.set(cacheKey, data);
-        setSchema(data);
-      } catch (e) {
-        // Silently ignore if template was deleted
-        setSchema(null);
-      }
-    };
-    loader();
+    loadTemplateSchema(apiClient, templateId, templateVersion).then((data) => {
+      if (active) setSchema(data);
+    });
+    return () => { active = false; };
   }, [templateId, templateVersion, apiClient]);
+
+  /** Schmückung als lila Zusatz hinter einen gerenderten Wert hängen. */
+  const withDecoration = (rendered, key) => {
+    const extra = decorations?.[key];
+    if (!extra) return rendered;
+    return (
+      <>
+        {rendered} <span className="text-purple-600">{extra}</span>
+      </>
+    );
+  };
 
   if (!templateId || !templateValues || Object.keys(templateValues).length === 0) {
     return null;
@@ -131,7 +125,7 @@ const TemplateValuesDisplay = ({
             <div key={`${field.key}-disp-${idx}`} className="border-l-2 border-gray-200 pl-2">
               <div>
                 <span className="text-xs text-gray-500">#{idx + 1}: </span>
-                <span>{renderValue(field, main)}</span>
+                <span>{withDecoration(renderValue(field, main), decorationKey(field.key, idx + 1))}</span>
               </div>
               {visibleChildren.length > 0 && (
                 <div className="ml-4 text-xs space-y-0.5">
@@ -208,7 +202,7 @@ const TemplateValuesDisplay = ({
               <span className="font-medium text-gray-800">
                 {isMulti
                   ? renderMultiInstances(field, value)
-                  : renderValue(field, value)}
+                  : withDecoration(renderValue(field, value), decorationKey(key))}
               </span>
             </div>
           );

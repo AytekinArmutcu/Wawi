@@ -511,6 +511,7 @@ class PDFService:
         from services import template_renderer
         return template_renderer.build_template_specs_html(
             item, self._templates_cache, language, show_alternatives=show_alternatives,
+            decorations=item.get('decorations'),
         )
 
     @staticmethod

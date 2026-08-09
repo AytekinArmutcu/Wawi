@@ -21,6 +21,40 @@ YES_NO_MAP = {
     "tr": ("Evet", "Hayır"),
 }
 
+# ---------------------------------------------------------------------------
+# Schmückungen ("Decorations")
+# ---------------------------------------------------------------------------
+# Schmückungen liegen flach in ``item['decorations']`` als {key: zusatztext}.
+# Kernfelder nutzen ihren blanken Feldnamen ("material", "print_sides"),
+# Template-Felder das Präfix unten – sonst könnte ein Template-Feld mit dem
+# Schlüssel "material" die Kernfeld-Schmückung überschreiben.
+#
+# Spiegelbild im Frontend: frontend/src/components/shared/decorationFields.js
+DECORATION_PREFIX = "tpl:"
+
+
+def decoration_key(field_key: str, instance_idx: Optional[int] = None) -> str:
+    """Schlüssel einer Template-Schmückung.
+
+    ``instance_idx`` ist 1-basiert und wird nur bei ``allow_multiple``-Feldern
+    gesetzt – dort wird jede Instanz einzeln geschmückt.
+    """
+    base = f"{DECORATION_PREFIX}{field_key}"
+    return f"{base}#{instance_idx}" if instance_idx is not None else base
+
+
+def apply_decoration(rendered: str, decorations: Optional[dict], key: str) -> str:
+    """Zusatztext an einen fertig gerenderten Wert anhängen.
+
+    Gleiche Semantik wie ``pdf_service._decorate``: das Original bleibt stehen,
+    der Zusatz kommt dahinter. Wird bewusst *nach* dem kompletten Wert
+    angehängt, also auch hinter einem ``(Alt: …)``-Block.
+    """
+    if not rendered or not decorations:
+        return rendered
+    extra = decorations.get(key)
+    return f"{rendered} {_escape(extra)}" if extra else rendered
+
 
 def _escape(text) -> str:
     """HTML-escape to avoid breaking markup."""
@@ -167,15 +201,24 @@ def build_template_specs(
     templates_map: dict,
     language: str,
     show_alternatives: bool = True,
+    decorations: Optional[dict] = None,
 ) -> List[Tuple[str, str]]:
     """Return a list of ``(label, html_value)`` tuples for an item.
 
     Caller decides how to render (inline with ``<b>``, table rows, etc.).
+
+    ``decorations`` sind die Schmückungen der Position; Template-Felder werden
+    darin unter ``tpl:<key>`` bzw. ``tpl:<key>#<instanz>`` geführt. Ohne Angabe
+    werden sie aus ``item['decorations']`` gelesen – sie gehören zur Position,
+    kein Aufrufer soll sie vergessen können. Ohne Schmückungen ist die Ausgabe
+    unverändert.
     """
     template_id = item.get('template_id')
     template_values = item.get('template_values') or {}
     if not template_id or not template_values:
         return []
+    if decorations is None:
+        decorations = item.get('decorations')
 
     schema = resolve_template_schema(templates_map or {}, template_id, item.get('template_version'))
     if not schema:
@@ -184,7 +227,7 @@ def build_template_specs(
         for k, v in template_values.items():
             rendered = format_template_value(None, v, language, show_alternatives=show_alternatives)
             if rendered:
-                out.append((_escape(k), rendered))
+                out.append((_escape(k), apply_decoration(rendered, decorations, decoration_key(k))))
         return out
 
     fields = sorted(schema.get('fields') or [], key=lambda f: f.get('order') or 0)
@@ -221,6 +264,8 @@ def build_template_specs(
                 if not main_rendered:
                     continue
                 inst_label = f"{f.get('label') or key} #{idx}" if len(instances) > 1 else (f.get('label') or key)
+                # Jede Instanz wird einzeln geschmückt (tpl:<key>#<idx>)
+                main_rendered = apply_decoration(main_rendered, decorations, decoration_key(key, idx))
                 out.append((_escape(inst_label), main_rendered))
                 # Kinder gegen die Instanz-Werte (children-dict) auswerten
                 children = inst.get('children') or {}
@@ -239,6 +284,7 @@ def build_template_specs(
         rendered = format_template_value(f, template_values[key], language, show_alternatives=show_alternatives)
         if not rendered:
             continue
+        rendered = apply_decoration(rendered, decorations, decoration_key(key))
         out.append((_escape(f.get('label') or key), rendered))
     return out
 
@@ -256,6 +302,7 @@ def build_template_values_compact(
     templates_map: dict,
     language: str,
     alternative_word: str = "alternativ",
+    decorations: Optional[dict] = None,
 ) -> str:
     """Compact, label-free joined template values.
 
@@ -272,6 +319,8 @@ def build_template_values_compact(
     template_values = item.get('template_values') or {}
     if not template_id or not template_values:
         return ""
+    if decorations is None:
+        decorations = item.get('decorations')
 
     schema = resolve_template_schema(templates_map or {}, template_id, item.get('template_version'))
     if not schema:
@@ -326,7 +375,10 @@ def build_template_values_compact(
                 if (cf.get('condition') or {}).get('field_key') == key
             ]
             instance_parts = []
-            for inst in instances:
+            # 1-basierter Index über das ROHE Array – muss zu build_template_specs
+            # und zum Frontend passen, sonst zeigt eine Schmückung auf die falsche
+            # Instanz, sobald eine davon leer ist.
+            for inst_idx, inst in enumerate(instances, start=1):
                 if not isinstance(inst, dict):
                     continue
                 main_val = inst.get(key)
@@ -346,6 +398,7 @@ def build_template_values_compact(
                         child_strs.append(crendered)
                 suffix = " ".join(child_strs)
                 rendered = render_field_alt_aware(f, main_val, extra_suffix=suffix)
+                rendered = apply_decoration(rendered, decorations, decoration_key(key, inst_idx))
                 if rendered:
                     instance_parts.append(rendered)
             if instance_parts:
@@ -372,6 +425,7 @@ def build_template_values_compact(
                 suffix_parts.append(crendered)
         suffix = " ".join(suffix_parts)
         rendered = render_field_alt_aware(f, main_val, extra_suffix=suffix)
+        rendered = apply_decoration(rendered, decorations, decoration_key(key))
         if rendered:
             out_lines.append(rendered)
 
@@ -383,9 +437,15 @@ def build_template_specs_html(
     templates_map: dict,
     language: str,
     show_alternatives: bool = True,
+    decorations: Optional[dict] = None,
 ) -> List[str]:
     """Return pre-rendered HTML spec lines: ``<b>Label:</b> value``."""
-    return [f"<b>{label}:</b> {value}" for label, value in build_template_specs(item, templates_map, language, show_alternatives)]
+    return [
+        f"<b>{label}:</b> {value}"
+        for label, value in build_template_specs(
+            item, templates_map, language, show_alternatives, decorations=decorations
+        )
+    ]
 
 
 def split_group_specs(
@@ -405,7 +465,12 @@ def split_group_specs(
     """
     group_specs: List[dict] = []
     for it in items:
-        spec_pairs = build_template_specs(it, templates_map, language, show_alternatives=show_alternatives)
+        # Schmückungen je Position: zwei Positionen mit gleichen Template-Werten,
+        # aber unterschiedlicher Schmückung dürfen nicht als "common" gelten.
+        spec_pairs = build_template_specs(
+            it, templates_map, language, show_alternatives=show_alternatives,
+            decorations=it.get('decorations'),
+        )
         group_specs.append({label: value for label, value in spec_pairs})
 
     all_labels: List[str] = []

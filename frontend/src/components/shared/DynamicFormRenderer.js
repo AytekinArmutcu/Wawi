@@ -23,43 +23,15 @@ import { Plus, Trash2, X } from 'lucide-react';
 import {
   Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
 } from '../ui/select';
+import { getPrimary, getAlternatives, evaluateCondition } from './templateValueFormat';
 
 const supportsAlternatives = (fieldType) =>
   fieldType === 'text' || fieldType === 'number' || fieldType === 'select';
 
-// --- Read helpers ---
-const getPrimary = (val) => {
-  if (val && typeof val === 'object' && !Array.isArray(val) && 'primary' in val) {
-    return val.primary;
-  }
-  return val;
-};
-
-const getAlternatives = (val) => {
-  if (val && typeof val === 'object' && !Array.isArray(val) && 'alternatives' in val) {
-    return Array.isArray(val.alternatives) ? val.alternatives : [];
-  }
-  return [];
-};
-
-// --- Conditional visibility ---
-// Mirror of backend services/template_renderer.is_field_visible — keep in sync.
-const evaluateCondition = (field, values) => {
-  const cond = field && field.condition;
-  if (!cond || !cond.field_key) return true;
-  const triggers = (cond.values || []).map((v) => String(v));
-  if (triggers.length === 0) return true;
-  const parentRaw = (values || {})[cond.field_key];
-  const parentVal = getPrimary(parentRaw);
-  if (parentVal === null || parentVal === undefined || parentVal === '') return false;
-  if (Array.isArray(parentVal)) {
-    return parentVal.some((v) => triggers.includes(String(v)));
-  }
-  if (typeof parentVal === 'boolean') {
-    return triggers.includes(String(parentVal));
-  }
-  return triggers.includes(String(parentVal));
-};
+// Lese-Helfer und die bedingte Sichtbarkeit (Spiegel von
+// services/template_renderer.is_field_visible) liegen geteilt in
+// templateValueFormat.js – sonst gäbe es die Logik hier und in
+// TemplateValuesDisplay doppelt.
 
 const DynamicFormRenderer = ({ template, values = {}, onChange, readOnly = false }) => {
   // ---------- Hooks (MUST be called before any early return – Rules of Hooks) ----------

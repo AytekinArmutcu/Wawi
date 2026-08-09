@@ -491,6 +491,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
               templateVersion={item.template_version}
               templateValues={item.template_values}
               apiClient={apiClient}
+              decorations={item.decorations}
             />
 
             {renderAlternatives()}

@@ -33,7 +33,20 @@ class EmailService:
         """Return a list of ``<b>Label:</b> value`` lines for an item's template values."""
         return template_renderer.build_template_specs_html(
             item, self._templates_map, language, show_alternatives=show_alternatives,
+            decorations=item.get("decorations"),
         )
+
+    @staticmethod
+    def _decorate(src: dict, key: str, value: str) -> str:
+        """Schmückung ("Schmücken") an einen Kernfeld-Wert anhängen.
+
+        Gleiche Semantik wie ``pdf_service._decorate``: Original bleibt stehen,
+        der kundenspezifische Zusatz kommt dahinter.
+        """
+        if not value:
+            return value
+        extra = (src.get("decorations") or {}).get(key)
+        return f"{value} {extra}" if extra else value
     
     def _format_number(self, value: int) -> str:
         """Format number with German thousands separator"""
@@ -647,7 +660,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
             thick = src.get("material_thickness")
             if thick not in (None, "", 0):
                 mat_label = f"{mat_label} {self._fmt_dim(thick)} µ"
-            parts.append(mat_label)
+            parts.append(self._decorate(src, "material", mat_label))
         look = src.get("material_look")
         if look:
             parts.append(self._tr_setting(look, "material_look_options", language, product_settings))
@@ -658,7 +671,10 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
         parts = []
         ps = src.get("print_sides")
         if ps and ps not in ("none", "0", 0):
-            parts.append(self._tr_setting(ps, "print_sides_options", language, product_settings))
+            parts.append(self._decorate(
+                src, "print_sides",
+                self._tr_setting(ps, "print_sides_options", language, product_settings),
+            ))
         cc = src.get("color_count")
         if cc and str(cc) not in ("", "0"):
             cc_label = self._tr_setting(cc, "color_count_options", language, product_settings) or str(cc)
@@ -701,7 +717,9 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
         """
         try:
             return template_renderer.build_template_values_compact(
-                item, self._templates_map, language, alternative_word=self._tr_word("alternativ", language)
+                item, self._templates_map, language,
+                alternative_word=self._tr_word("alternativ", language),
+                decorations=item.get("decorations"),
             )
         except AttributeError:
             # Fallback wenn renderer-Funktion (noch) nicht existiert

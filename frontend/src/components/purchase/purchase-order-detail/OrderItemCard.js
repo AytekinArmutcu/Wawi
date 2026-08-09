@@ -306,6 +306,7 @@ const OrderItemCard = ({
               templateVersion={item.template_version}
               templateValues={item.template_values}
               apiClient={apiClient}
+              decorations={item.decorations}
             />
 
             {/* Staffelmengen */}

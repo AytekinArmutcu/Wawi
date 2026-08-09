@@ -15,6 +15,8 @@ import EmailModal from './purchase-order-detail/EmailModal';
 import TemplateManagerModal from './purchase-order-detail/TemplateManagerModal';
 import DecorateArticleModal from './purchase-order-detail/DecorateArticleModal';
 import AuditLogCard from '../shared/AuditLogCard';
+import { loadTemplateSchema } from '../shared/templateSchema';
+import { buildDecoratableFields } from '../shared/decorationFields';
 
 import { useConfirm } from '../../hooks/useConfirm';
 const PurchaseOrderDetailPage = ({ apiClient }) => {
@@ -61,6 +63,8 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   const [decorationName, setDecorationName] = useState('');
   const [customerDecorations, setCustomerDecorations] = useState([]);
   const [savingDecoration, setSavingDecoration] = useState(false);
+  // Schmückbare Felder der geöffneten Position (Kernfelder + Template-Felder)
+  const [decorateFields, setDecorateFields] = useState([]);
 
   useEffect(() => {
     loadOrderData();
@@ -398,6 +402,10 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
       const res = await apiClient.get(`/decorated-articles?customer_id=${customerId}&version=bestellung`);
       setCustomerDecorations(res.data || []);
     } catch { setCustomerDecorations([]); }
+    // Template-Schema laden, damit auch die dynamischen Produktfelder
+    // schmückbar sind. Die Feldliste braucht auch saveDecoration (source_specs).
+    const schema = await loadTemplateSchema(apiClient, item.template_id, item.template_version);
+    setDecorateFields(buildDecoratableFields(item, schema, resolveProperty));
     setDecorateForm(item.decorations || {});
     setDecorationName(item.decoration_name || '');
     setShowDecorateModal(true);
@@ -415,9 +423,16 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
         article_id: item.article_id,
         article_name: item.article_name,
         variant_id: item.variant_id,
+        variant_number: item.variant_number,
         version: 'bestellung',
         decoration_name: decorationName,
-        decorations: decorateForm
+        decorations: decorateForm,
+        // Originalwerte für den Kundenreiter ("Original → Ergänzung") – fehlten
+        // im Bestell-Zweig bisher komplett.
+        source_specs: decorateFields.reduce((acc, f) => {
+          if (decorateForm[f.key]) acc[f.key] = f.displayValue;
+          return acc;
+        }, {})
       });
       const updatedItems = [...order.items];
       updatedItems[decorateItemIndex] = {
@@ -657,7 +672,7 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
           setDecorationName={setDecorationName}
           customerDecorations={customerDecorations}
           savingDecoration={savingDecoration}
-          resolveProperty={resolveProperty}
+          decorateFields={decorateFields}
           onSaveDecoration={saveDecoration}
           onResetDecoration={resetDecoration}
           onClose={() => setShowDecorateModal(false)}

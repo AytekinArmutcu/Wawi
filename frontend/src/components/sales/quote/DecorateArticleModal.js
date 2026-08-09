@@ -4,10 +4,8 @@ import { Input } from '../../ui/input';
 import { Sparkles } from 'lucide-react';
 
 import { useConfirm } from '../../../hooks/useConfirm';
-const DECORATION_FIELDS = [
-  { key: 'material', label: 'Material' },
-  { key: 'print_sides', label: 'Druckseiten' },
-];
+import { loadTemplateSchema } from '../../shared/templateSchema';
+import { buildDecoratableFields, pickApplicableDecorations } from '../../shared/decorationFields';
 
 const DecorateArticleModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolveProperty, itemIndex, onDataRefresh, saveEndpoint: saveProp }) => {
   const saveEndpoint = saveProp || `/sales-quotes/${quoteId}`;
@@ -16,6 +14,7 @@ const DecorateArticleModal = ({ show, onClose, quote, quoteId, apiClient, toast,
   const [decorationName, setDecorationName] = useState('');
   const [customerDecorations, setCustomerDecorations] = useState([]);
   const [savingDecoration, setSavingDecoration] = useState(false);
+  const [schema, setSchema] = useState(null);
 
   useEffect(() => {
     if (show && quote && itemIndex !== null) initModal();
@@ -27,12 +26,25 @@ const DecorateArticleModal = ({ show, onClose, quote, quoteId, apiClient, toast,
       setCustomerDecorations(res.data || []);
     } catch { setCustomerDecorations([]); }
     const item = quote.items[itemIndex];
+    // Template-Schema laden, damit auch die dynamischen Produktfelder
+    // geschmückt werden können (Label + aufgelöster Originalwert).
+    setSchema(await loadTemplateSchema(apiClient, item?.template_id, item?.template_version));
     setDecorateForm(item?.decorations || {});
     setDecorationName(item?.decoration_name || '');
   };
 
+  /** Schmückbare Felder dieser Position: Kernfelder + sichtbare Template-Felder. */
+  const decoratableFields = buildDecoratableFields(
+    itemIndex !== null ? quote?.items?.[itemIndex] : null,
+    schema,
+    resolveProperty,
+  );
+
   const applyExistingDecoration = (decoration) => {
-    setDecorateForm(decoration.decorations || {});
+    // Nur Felder übernehmen, die es an DIESER Position gibt – eine Schmückung
+    // aus einem Artikel mit anderem Template würde sonst unsichtbare
+    // Fremdschlüssel mitschleppen.
+    setDecorateForm(pickApplicableDecorations(decoration.decorations, decoratableFields));
     setDecorationName(decoration.decoration_name || decoration.decorated_number || '');
   };
 
@@ -50,7 +62,12 @@ const DecorateArticleModal = ({ show, onClose, quote, quoteId, apiClient, toast,
         version: 'angebot',
         decoration_name: decorationName,
         decorations: decorateForm,
-        source_specs: Object.keys(decorateForm).reduce((acc, key) => { if (item[key]) acc[key] = item[key]; return acc; }, {})
+        // Originalwerte für den Kundenreiter ("Original → Ergänzung"); für
+        // Template-Felder ist das der aufgelöste Anzeigewert, nicht der Rohwert.
+        source_specs: decoratableFields.reduce((acc, f) => {
+          if (decorateForm[f.key]) acc[f.key] = f.displayValue;
+          return acc;
+        }, {})
       });
       const updatedItems = [...quote.items];
       updatedItems[itemIndex] = {
@@ -138,15 +155,16 @@ const DecorateArticleModal = ({ show, onClose, quote, quoteId, apiClient, toast,
 
           <div className="border-t pt-4">
             <p className="text-sm text-gray-600 mb-3">Ergänzen Sie die Produkteigenschaften. Der Originalwert bleibt erhalten, Ihr Text wird angehängt.</p>
-            <div className="space-y-3">
-              {DECORATION_FIELDS.map(field => {
-                const originalVal = item[field.key];
-                if (!originalVal || originalVal === 'none') return null;
-                const displayVal = resolveProperty(originalVal, field.key);
-                return (
+            {decoratableFields.length === 0 ? (
+              <p className="text-sm text-gray-400">Diese Position hat keine schmückbaren Eigenschaften.</p>
+            ) : (
+              <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                {decoratableFields.map(field => (
                   <div key={field.key} className="flex items-center gap-3">
-                    <label className="w-28 text-sm text-gray-600 font-medium shrink-0">{field.label}</label>
-                    <span className="text-sm text-gray-800 shrink-0">{displayVal}</span>
+                    <label className="w-32 text-sm text-gray-600 font-medium shrink-0">{field.label}</label>
+                    <span className="text-sm text-gray-800 shrink-0 max-w-[10rem] truncate" title={field.displayValue}>
+                      {field.displayValue}
+                    </span>
                     <Input
                       className="flex-1 h-8 text-sm"
                       placeholder="Ergänzung..."
@@ -157,19 +175,24 @@ const DecorateArticleModal = ({ show, onClose, quote, quoteId, apiClient, toast,
                         else delete next[field.key];
                         return next;
                       })}
+                      data-testid={`decoration-input-${field.key}`}
                     />
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {Object.keys(decorateForm).length > 0 && (
             <div className="bg-purple-50 border border-purple-200 rounded-lg p-3">
               <p className="text-xs font-medium text-purple-700 mb-1">Vorschau:</p>
               {Object.entries(decorateForm).map(([key, val]) => {
-                const label = DECORATION_FIELDS.find(f => f.key === key)?.label || key;
-                return <p key={key} className="text-sm">{label}: {resolveProperty(item[key], key)} <strong>{val}</strong></p>;
+                const field = decoratableFields.find(f => f.key === key);
+                return (
+                  <p key={key} className="text-sm">
+                    {field?.label || key}: {field?.displayValue ?? ''} <strong>{val}</strong>
+                  </p>
+                );
               })}
             </div>
           )}

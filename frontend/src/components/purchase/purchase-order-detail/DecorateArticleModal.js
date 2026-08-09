@@ -2,11 +2,7 @@ import React from 'react';
 import { Sparkles } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
-
-const DECORATION_FIELDS = [
-  { key: 'material', label: 'Material' },
-  { key: 'print_sides', label: 'Druckseiten' },
-];
+import { pickApplicableDecorations } from '../../shared/decorationFields';
 
 const DecorateArticleModal = ({
   order,
@@ -17,7 +13,8 @@ const DecorateArticleModal = ({
   setDecorationName,
   customerDecorations,
   savingDecoration,
-  resolveProperty,
+  // Kernfelder + sichtbare Template-Felder, in der Page aufgebaut
+  decorateFields = [],
   onSaveDecoration,
   onResetDecoration,
   onClose,
@@ -40,7 +37,12 @@ const DecorateArticleModal = ({
               <label className="block text-sm font-medium text-gray-700 mb-2">Gespeicherte Schmückungen für Kunden (Bestellung)</label>
               <div className="max-h-32 overflow-y-auto border rounded-lg divide-y">
                 {customerDecorations.map(d => (
-                  <button key={d.id} type="button" onClick={() => { setDecorateForm(d.decorations || {}); setDecorationName(d.decoration_name || d.decorated_number || ''); }}
+                  <button key={d.id} type="button" onClick={() => {
+                    // Nur Felder übernehmen, die es an dieser Position gibt –
+                    // sonst wandern Fremdschlüssel eines anderen Templates mit.
+                    setDecorateForm(pickApplicableDecorations(d.decorations, decorateFields));
+                    setDecorationName(d.decoration_name || d.decorated_number || '');
+                  }}
                     className="w-full text-left p-2 hover:bg-purple-50 text-sm flex justify-between items-center">
                     <span><strong>{d.decoration_name || d.decorated_number}</strong> – {d.article_name || 'Artikel'}</span>
                     <span className="text-xs text-gray-500">{Object.keys(d.decorations || {}).length} Ergänzungen</span>
@@ -58,33 +60,39 @@ const DecorateArticleModal = ({
           </div>
           <div className="border-t pt-4">
             <p className="text-sm text-gray-600 mb-3">Ergänzen Sie die Produkteigenschaften. Der Originalwert bleibt erhalten.</p>
-            <div className="space-y-3">
-              {DECORATION_FIELDS.map(field => {
-                const originalVal = item[field.key];
-                if (!originalVal || originalVal === 'none') return null;
-                const displayVal = resolveProperty(originalVal, field.key);
-                return (
+            {decorateFields.length === 0 ? (
+              <p className="text-sm text-gray-400">Diese Position hat keine schmückbaren Eigenschaften.</p>
+            ) : (
+              <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                {decorateFields.map(field => (
                   <div key={field.key} className="flex items-center gap-3">
-                    <label className="w-28 text-sm text-gray-600 font-medium shrink-0">{field.label}</label>
-                    <span className="text-sm text-gray-800 shrink-0">{displayVal}</span>
+                    <label className="w-32 text-sm text-gray-600 font-medium shrink-0">{field.label}</label>
+                    <span className="text-sm text-gray-800 shrink-0 max-w-[10rem] truncate" title={field.displayValue}>
+                      {field.displayValue}
+                    </span>
                     <Input className="flex-1 h-8 text-sm" placeholder="Ergänzung..."
                       value={decorateForm[field.key] || ''}
                       onChange={(e) => setDecorateForm(prev => {
                         const next = { ...prev };
                         if (e.target.value) next[field.key] = e.target.value; else delete next[field.key];
                         return next;
-                      })} />
+                      })}
+                      data-testid={`decoration-input-${field.key}`} />
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
           {Object.keys(decorateForm).length > 0 && (
             <div className="bg-purple-50 border border-purple-200 rounded-lg p-3">
               <p className="text-xs font-medium text-purple-700 mb-1">Vorschau:</p>
               {Object.entries(decorateForm).map(([key, val]) => {
-                const label = DECORATION_FIELDS.find(f => f.key === key)?.label || key;
-                return <p key={key} className="text-sm">{label}: {resolveProperty(item[key], key)} <strong>{val}</strong></p>;
+                const field = decorateFields.find(f => f.key === key);
+                return (
+                  <p key={key} className="text-sm">
+                    {field?.label || key}: {field?.displayValue ?? ''} <strong>{val}</strong>
+                  </p>
+                );
               })}
             </div>
           )}

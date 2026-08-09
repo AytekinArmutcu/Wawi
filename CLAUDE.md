@@ -150,6 +150,23 @@ dynamisches Formular-Template** (1:1-Bindung, Unique-Constraint).
   Storage: `template_values[key] = [{ [key]: <wert>, children: {…} }, …]`
 - Werte laufen als `template_values` durch die gesamte Belegkette und werden in
   Anzeige (`TemplateValuesDisplay`), PDF und E-Mail gerendert.
+- **„Schmücken"** (kundenspezifischer Zusatztext, Original bleibt stehen) funktioniert
+  auch auf Template-Feldern. Speicher ist das flache `item.decorations`; Kernfelder
+  nutzen ihren blanken Namen (`material`, `print_sides`), Template-Felder das Präfix
+  **`tpl:<key>`** bzw. **`tpl:<key>#<instanz>`** (1-basiert über das *rohe*
+  Instanz-Array). Konvention gespiegelt in `template_renderer.decoration_key` und
+  `frontend/src/components/shared/decorationFields.js`.
+
+### 5.1a Geteilte Frontend-Module fürs Template-System
+
+Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
+`frontend/src/components/shared/`:
+
+| Modul | Inhalt | genutzt von |
+|-------|--------|-------------|
+| `templateSchema.js` | Schema-Loader + Cache (`loadTemplateSchema`) | `TemplateValuesDisplay`, beide `DecorateArticleModal` |
+| `templateValueFormat.js` | `formatTemplateValueText`, `evaluateCondition`, `getPrimary/getAlternatives` | `DynamicFormRenderer`, `decorationFields` |
+| `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
 
 **Legacy-Warnung:** In `models/enums.py` existieren noch alte Enums
 (`BoxType`, `InlayType`, `DieCutType`, `MaterialFinish` …). Die zugehörigen
@@ -274,6 +291,7 @@ cd frontend && yarn install && yarn start   # craco start, Port 3000
 | `DB_NAME` | backend | Default `business_central` |
 | `JWT_SECRET` | backend | Pflicht, kein Fallback |
 | `RESEND_API_KEY`, `SENDER_EMAIL` | backend | E-Mail-Versand |
+| `MAKE_TRANSPORT_WEBHOOK_URL` | backend | optional; Make.com-Webhook der Transportkalkulation, sonst hartcodierter Default |
 | `REACT_APP_BACKEND_URL` | frontend | leer ⇒ relatives `/api` |
 | `TEST_ADMIN_EMAIL`, `TEST_ADMIN_PASSWORD` | tests | Test-Login |
 
