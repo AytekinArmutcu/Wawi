@@ -625,6 +625,8 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
       {/* Modals */}
       {showEmailModal && (
         <EmailModal
+          apiClient={apiClient}
+          orderId={orderId}
           recipientEmails={recipientEmails}
           suppliers={suppliers}
           customEmail={customEmail}

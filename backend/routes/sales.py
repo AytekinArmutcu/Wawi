@@ -2,7 +2,7 @@
 Sales Routes für das ERP-System
 Enthält: Sales Inquiries, Sales Quotes, Sales Folders, Quote Folders, Running Sheets, Order Confirmations
 """
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Body
 from typing import List
 from datetime import datetime, timezone
 import uuid
@@ -1116,34 +1116,82 @@ async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_cu
     )
 
 
-@router.post("/sales-quotes/{quote_id}/send-email")
-async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
-    """Send sales quote via email"""
-    from services import email_service, pdf_service
+async def render_quote_email(db, doc: dict, language: str, message: str):
+    """E-Mail-HTML für Angebot bzw. Auftragsbestätigung aufbauen.
+
+    Wird von **Versand und Vorschau** genutzt – sonst zeigt die Vorschau
+    irgendwann etwas anderes, als tatsächlich rausgeht.
+
+    Liefert ``(html, templates_map, customer_data)``; die Aufrufer im
+    Versandweg nutzen ``templates_map`` gleich für das PDF weiter.
+    """
+    from services import email_service
     from .helpers import load_templates_for_items
-    
+
+    customer_data = None
+    if doc.get("customer_id"):
+        customer_data = await db.customers.find_one({"id": doc["customer_id"]}, {"_id": 0})
+
+    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    if company_settings:
+        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
+
+    templates_map = await load_templates_for_items(doc.get("items") or [])
+    email_service.set_templates_data(templates_map)
+
+    html = email_service.generate_quote_email_html(
+        doc, customer_data, language=language, custom_message=message,
+    )
+    return html, templates_map, customer_data
+
+
+@router.post("/sales-quotes/{quote_id}/email-preview")
+async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(default={}), current_user: User = Depends(get_current_user)):
+    """Angebots-E-Mail rendern, ohne zu versenden.
+
+    Body: ``{"language": "de", "message": "..."}``
+    """
     db = get_db()
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
-    
+
+    language = preview_data.get("language", "de")
+    message = preview_data.get("message", "")
+    html, _, _ = await render_quote_email(db, quote, language, message)
+    return {
+        "subject": preview_data.get("subject") or f"Angebot {quote.get('quote_number', '')}",
+        "html": html,
+        "language": language,
+        "attachment_name": f"Angebot_{quote.get('quote_number', '')}.pdf",
+    }
+
+
+@router.post("/sales-quotes/{quote_id}/send-email")
+async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+    """Send sales quote via email"""
+    from services import email_service, pdf_service
+
+    db = get_db()
+    quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
+    if not quote:
+        raise HTTPException(status_code=404, detail="Sales quote not found")
+
     recipient_email = email_data.get("recipient_email")
     if not recipient_email:
         raise HTTPException(status_code=400, detail="Recipient email is required")
-    
+
     language = email_data.get("language", "de")
     subject = email_data.get("subject") or f"Angebot {quote['quote_number']}"
     message = email_data.get("message", "")
-    
-    customer_data = None
-    if quote.get("customer_id"):
-        customer_data = await db.customers.find_one({"id": quote["customer_id"]}, {"_id": 0})
-    
+
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
     if company_settings:
         pdf_service.set_company_info(company_settings)
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
-    
+
+    # E-Mail-HTML über denselben Helper wie die Vorschau
+    html_content, templates_map, customer_data = await render_quote_email(db, quote, language, message)
+
     # Load translation data for non-German PDFs
     if language != "de":
         product_settings = await db.product_settings.find_one({}, {"_id": 0})
@@ -1156,13 +1204,8 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     else:
         pdf_service.set_translation_data(None, [])
 
-    # Load dynamic Product-Templates for positions (for both PDF and email)
-    templates_map = await load_templates_for_items(quote.get('items') or [])
     pdf_service.set_templates_data(templates_map)
-    email_service.set_templates_data(templates_map)
-    
-    html_content = email_service.generate_quote_email_html(quote, customer_data, language=language, custom_message=message)
-    
+
     pdf_html = pdf_service.generate_sales_quote_html(quote, customer_data, language=language)
     pdf_bytes = pdf_service.generate_pdf_bytes(pdf_html)
     
@@ -1715,34 +1758,51 @@ async def get_order_confirmation_pdf(confirmation_id: str, current_user: User = 
     )
 
 
-@router.post("/order-confirmations/{confirmation_id}/send-email")
-async def send_order_confirmation_email(confirmation_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
-    """Send order confirmation via email"""
-    from services import email_service, pdf_service
-    from .helpers import load_templates_for_items
-    
+@router.post("/order-confirmations/{confirmation_id}/email-preview")
+async def preview_order_confirmation_email(confirmation_id: str, preview_data: dict = Body(default={}), current_user: User = Depends(get_current_user)):
+    """AB-E-Mail rendern, ohne zu versenden. Body: ``{"language", "message"}``"""
     db = get_db()
     confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
     if not confirmation:
         raise HTTPException(status_code=404, detail="Order confirmation not found")
-    
+
+    language = preview_data.get("language", "de")
+    message = preview_data.get("message", "")
+    html, _, _ = await render_quote_email(db, confirmation, language, message)
+    number = confirmation.get("confirmation_number", "")
+    return {
+        "subject": preview_data.get("subject") or f"Auftragsbestätigung {number}",
+        "html": html,
+        "language": language,
+        "attachment_name": f"Auftragsbestaetigung_{number}.pdf",
+    }
+
+
+@router.post("/order-confirmations/{confirmation_id}/send-email")
+async def send_order_confirmation_email(confirmation_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+    """Send order confirmation via email"""
+    from services import email_service, pdf_service
+
+    db = get_db()
+    confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
+    if not confirmation:
+        raise HTTPException(status_code=404, detail="Order confirmation not found")
+
     recipient_email = email_data.get("recipient_email")
     if not recipient_email:
         raise HTTPException(status_code=400, detail="Recipient email is required")
-    
+
     language = email_data.get("language", "de")
     subject = email_data.get("subject") or f"Auftragsbestätigung {confirmation['confirmation_number']}"
     message = email_data.get("message", "")
-    
-    customer_data = None
-    if confirmation.get("customer_id"):
-        customer_data = await db.customers.find_one({"id": confirmation["customer_id"]}, {"_id": 0})
-    
+
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
     if company_settings:
         pdf_service.set_company_info(company_settings)
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
-    
+
+    # E-Mail-HTML über denselben Helper wie die Vorschau
+    html_content, templates_map, customer_data = await render_quote_email(db, confirmation, language, message)
+
     product_settings = await db.product_settings.find_one({}, {"_id": 0})
     business_rules = await db.business_rules.find_one({}, {"_id": 0}) or {}
     if language != "de":
@@ -1754,13 +1814,8 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     else:
         pdf_service.set_translation_data(product_settings, [])
 
-    # Load dynamic Product-Templates for positions (for both PDF and email)
-    templates_map = await load_templates_for_items(confirmation.get('items') or [])
     pdf_service.set_templates_data(templates_map)
-    email_service.set_templates_data(templates_map)
-    
-    html_content = email_service.generate_quote_email_html(confirmation, customer_data, language=language, custom_message=message)
-    
+
     html_pdf = pdf_service.generate_order_confirmation_html(confirmation, customer_data, language=language, business_rules=business_rules)
     pdf_bytes = pdf_service.generate_pdf_bytes(html_pdf)
     

@@ -330,7 +330,9 @@ Ergebnisse werden historisch in `test_reports/iteration_*.json` und `test_result
 
 ## 10. Offene Punkte (Backlog aus PRD)
 
-- **P2** PDF-/E-Mail-Vorschau vor dem Senden (Modal mit gerendertem PDF)
+- **P2** PDF-Vorschau vor dem Senden (Modal mit gerendertem PDF) — die
+  **E-Mail**-Vorschau gibt es seit 2026-08-10 für Angebot, AB und Bestellung
+  (`POST /<beleg>/email-preview`, Frontend `shared/EmailPreviewPanel.jsx`)
 - **P2** Export/Import (CSV, XML, DATEV, EDIFACT)
 - **P2** Component Library / Style Guide
 - **P3** DB-Query-Optimierung: Pagination für Kunden-Historie, Gutschriften, Packlisten

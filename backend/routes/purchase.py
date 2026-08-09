@@ -2121,41 +2121,80 @@ async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get
     )
 
 
-@router.post("/purchase-orders/{order_id}/send-email")
-async def send_purchase_order_email(order_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
-    """Send purchase order via email"""
-    from services import email_service, pdf_service
+async def render_purchase_order_email(db, order: dict, language: str, message: str):
+    """E-Mail-HTML einer Bestellung aufbauen.
+
+    Wird von **Versand und Vorschau** genutzt – sonst zeigt die Vorschau
+    irgendwann etwas anderes, als tatsächlich rausgeht.
+
+    Liefert ``(html, templates_map, supplier_data)``.
+    """
+    from services import email_service
     from .helpers import load_templates_for_items
-    
+
+    supplier_data = None
+    if order.get("supplier_id"):
+        supplier_data = await db.suppliers.find_one({"id": order["supplier_id"]}, {"_id": 0})
+
+    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    if company_settings:
+        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
+
+    templates_map = await load_templates_for_items(order.get("items") or [])
+    email_service.set_templates_data(templates_map)
+
+    html = email_service.generate_purchase_order_email_html(
+        order, supplier_data, language=language, custom_message=message,
+    )
+    return html, templates_map, supplier_data
+
+
+@router.post("/purchase-orders/{order_id}/email-preview")
+async def preview_purchase_order_email(order_id: str, preview_data: dict = Body(default={}), current_user: User = Depends(get_current_user)):
+    """Bestell-E-Mail rendern, ohne zu versenden. Body: ``{"language", "message"}``"""
     db = get_db()
     order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
     if not order:
         raise HTTPException(status_code=404, detail="Purchase order not found")
-    
+
+    language = preview_data.get("language", "de")
+    message = preview_data.get("message", "")
+    html, _, _ = await render_purchase_order_email(db, order, language, message)
+    number = order.get("order_number", "")
+    return {
+        "subject": preview_data.get("subject") or f"Bestellung {number}",
+        "html": html,
+        "language": language,
+        "attachment_name": f"Bestellung_{number}.pdf",
+    }
+
+
+@router.post("/purchase-orders/{order_id}/send-email")
+async def send_purchase_order_email(order_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+    """Send purchase order via email"""
+    from services import email_service, pdf_service
+
+    db = get_db()
+    order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+
     recipient_email = email_data.get("recipient_email")
     if not recipient_email:
         raise HTTPException(status_code=400, detail="Recipient email is required")
-    
+
     language = email_data.get("language", "de")
     subject = email_data.get("subject") or f"Bestellung {order['order_number']}"
     message = email_data.get("message", "")
-    
-    supplier_data = None
-    if order.get("supplier_id"):
-        supplier_data = await db.suppliers.find_one({"id": order["supplier_id"]}, {"_id": 0})
-    
+
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
     if company_settings:
         pdf_service.set_company_info(company_settings)
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
 
-    # Load dynamic Product-Templates for positions (for both PDF and email)
-    templates_map = await load_templates_for_items(order.get('items') or [])
+    # E-Mail-HTML über denselben Helper wie die Vorschau
+    html_content, templates_map, supplier_data = await render_purchase_order_email(db, order, language, message)
     pdf_service.set_templates_data(templates_map)
-    email_service.set_templates_data(templates_map)
 
-    html_content = email_service.generate_purchase_order_email_html(order, supplier_data, language=language, custom_message=message)
-    
     # Load translation data for non-German PDFs
     if language != "de":
         product_settings = await db.product_settings.find_one({}, {"_id": 0})

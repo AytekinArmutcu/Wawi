@@ -2,11 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Mail, Send, Plus, X } from 'lucide-react';
+import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
 
 const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRefresh, documentType, documentNumber }) => {
-  const sendEndpoint = documentType === 'confirmation' 
-    ? `/order-confirmations/${quoteId}/send-email` 
+  const sendEndpoint = documentType === 'confirmation'
+    ? `/order-confirmations/${quoteId}/send-email`
     : `/sales-quotes/${quoteId}/send-email`;
+  const previewEndpoint = documentType === 'confirmation'
+    ? `/order-confirmations/${quoteId}/email-preview`
+    : `/sales-quotes/${quoteId}/email-preview`;
   const docLabel = documentType === 'confirmation' ? 'Auftragsbestätigung' : 'Angebot';
   const docNumber = documentNumber || quote?.quote_number || quote?.confirmation_number || '';
   const [sendingEmail, setSendingEmail] = useState(false);
@@ -295,6 +299,13 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
               <p className="text-xs text-gray-500 mt-1">Diese Dokumente werden zusätzlich zum Angebot-PDF angehängt.</p>
             </div>
           )}
+
+          <EmailPreviewPanel
+            apiClient={apiClient}
+            endpoint={previewEndpoint}
+            payload={{ language: emailLanguage, message: emailForm.message, subject: emailForm.subject }}
+            disabled={sendingEmail}
+          />
         </div>
         <div className="modal-footer">
           <Button variant="ghost" onClick={onClose} disabled={sendingEmail}>Abbrechen</Button>

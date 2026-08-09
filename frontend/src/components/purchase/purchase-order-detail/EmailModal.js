@@ -2,8 +2,11 @@ import React from 'react';
 import { Mail, Send, Plus, X } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
+import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
 
 const EmailModal = ({
+  apiClient,
+  orderId,
   recipientEmails,
   suppliers,
   customEmail,
@@ -169,6 +172,15 @@ const EmailModal = ({
                 ))}
               </div>
             </div>
+          )}
+
+          {apiClient && orderId && (
+            <EmailPreviewPanel
+              apiClient={apiClient}
+              endpoint={`/purchase-orders/${orderId}/email-preview`}
+              payload={{ language: emailLanguage, message: emailForm.message, subject: emailForm.subject }}
+              disabled={sendingEmail}
+            />
           )}
         </div>
         <div className="modal-footer">
