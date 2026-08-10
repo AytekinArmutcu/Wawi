@@ -90,15 +90,16 @@ const SalesInquiryFormView = ({ si }) => (
           loading: si.loadingPoSearch, onSearch: si.searchPurchaseOrders,
           onSelect: si.selectPurchaseOrderForImport, onShowDropdown: si.setShowPoSearchDropdown
         }}
-        uploadingFile={si.uploadingFile}
+        customerId={si.selectedCustomer}
+        apiClient={si.apiClient}
+        toast={si.toast}
         onUpdate={(field, value) => si.updatePosition(posIndex, field, value)}
         onPatchPosition={(patch) => si.updatePositionFields(posIndex, patch)}
         onRemove={() => si.removePosition(posIndex)}
         onAddRptInfo={() => si.addRptInfo(posIndex)}
         onUpdateRptInfo={(rptIdx, field, val) => si.updateRptInfo(posIndex, rptIdx, field, val)}
         onRemoveRptInfo={(rptIdx) => si.removeRptInfo(posIndex, rptIdx)}
-        onFileUpload={(e) => si.handleFileUpload(e, posIndex)}
-        onRemoveAttachment={(attId) => si.removeAttachment(posIndex, attId)}
+        onAttachmentsChange={(next) => si.setAttachments(posIndex, next)}
         onDuplicateForDimensions={() => si.duplicatePositionForDimensions(posIndex)}
         groupPositions={si.positions.filter((p, i) => p.group_id && p.group_id === position.group_id && i !== posIndex)}
       />

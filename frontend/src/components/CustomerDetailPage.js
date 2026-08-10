@@ -121,7 +121,17 @@ const CustomerDetailPage = ({ apiClient }) => {
       )}
 
       {/* Other Tabs */}
-      {cd.activeTab === 'documents' && <CustomerDocumentsTab documentsData={cd.documentsData} />}
+      {cd.activeTab === 'documents' && (
+        <CustomerDocumentsTab
+          documentsData={cd.documentsData}
+          filesData={cd.filesData}
+          filesLoading={cd.filesLoading}
+          filesQuery={cd.filesQuery}
+          setFilesQuery={cd.setFilesQuery}
+          filesTypeFilter={cd.filesTypeFilter}
+          setFilesTypeFilter={cd.setFilesTypeFilter}
+        />
+      )}
       {cd.activeTab === 'products' && <CustomerProductsTab decoratedArticles={cd.decoratedArticles} />}
       {cd.activeTab === 'sales' && <CustomerSalesTab salesData={cd.salesData} productsData={cd.productsData} />}
     </div>

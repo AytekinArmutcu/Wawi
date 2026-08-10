@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { createEmptyPosition, calculateWeight } from './InquiryFormHelpers';
 import { findDuplicatePosition } from '../../../utils/itemFingerprint';
@@ -9,7 +9,6 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const location = useLocation();
-  const fileInputRef = useRef(null);
 
   const [inquiries, setInquiries] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -42,7 +41,6 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const [selectedFolderForNewInquiry, setSelectedFolderForNewInquiry] = useState('');
   const [positions, setPositions] = useState([createEmptyPosition(1)]);
   const [notes, setNotes] = useState('');
-  const [uploadingFile, setUploadingFile] = useState(false);
   const [editingInquiryId, setEditingInquiryId] = useState(null);
 
   // Article search
@@ -344,33 +342,14 @@ export default function useSalesInquiries({ apiClient, toast }) {
     setShowPoImportModal(false); setSelectedPurchaseOrder(null); setSelectedPoItems([]); setPoSearchTerm(''); setPoImportMode('replace');
   };
 
-  // ─── File Upload ──────────────────────────────────────────────
+  // ─── Anhänge ──────────────────────────────────────────────────
+  // Upload und Anzeigename liegen in `shared/AttachmentUploader`; hier wird nur
+  // noch das fertige Referenz-Array in die Position übernommen.
 
-  const handleFileUpload = async (event, positionIndex) => {
-    const file = event.target.files[0];
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) { toast({ title: "Fehler", description: "Datei zu groß. Maximum: 5MB", variant: "destructive" }); return; }
-    setUploadingFile(true);
-    try {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const base64Data = e.target.result.split(',')[1];
-        const attachment = { id: Date.now().toString(), filename: file.name, file_type: file.type, file_size: file.size, file_data: base64Data, uploaded_at: new Date().toISOString() };
-        const updated = [...positions];
-        updated[positionIndex].attachments = [...(updated[positionIndex].attachments || []), attachment];
-        setPositions(updated);
-        toast({ title: "Erfolg", description: "Datei hinzugefügt" });
-        setUploadingFile(false);
-        if (event.target) event.target.value = '';
-      };
-      reader.readAsDataURL(file);
-    } catch { toast({ title: "Fehler", description: "Datei konnte nicht verarbeitet werden", variant: "destructive" }); setUploadingFile(false); }
-  };
-
-  const removeAttachment = (positionIndex, attachmentId) => {
-    const updated = [...positions];
-    updated[positionIndex].attachments = updated[positionIndex].attachments.filter(a => a.id !== attachmentId);
-    setPositions(updated);
+  const setAttachments = (positionIndex, next) => {
+    setPositions(prev => prev.map((pos, i) => (
+      i === positionIndex ? { ...pos, attachments: next } : pos
+    )));
   };
 
   // ─── Form Submit ──────────────────────────────────────────────
@@ -516,7 +495,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
     creatorFilters, setCreatorFilters,
     // Form state
     selectedCustomer, selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
-    positions, notes, setNotes, uploadingFile, editingInquiryId, createForPurchaseMode,
+    positions, notes, setNotes, editingInquiryId, createForPurchaseMode,
     articleSearchTerms, setArticleSearchTerms, variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown, showVariantDropdown, setShowVariantDropdown,
     customerSearchTerm, setCustomerSearchTerm, showCustomerDropdown, setShowCustomerDropdown,
@@ -529,9 +508,11 @@ export default function useSalesInquiries({ apiClient, toast }) {
     addPosition, removePosition, updatePosition, updatePositionFields, duplicatePositionForDimensions,
     addRptInfo, updateRptInfo, removeRptInfo,
     searchPurchaseOrders, selectPurchaseOrderForImport, togglePoItemSelection, importSelectedPoItems,
-    handleFileUpload, removeAttachment,
+    setAttachments,
     handleSubmit, resetForm,
     getFilteredCustomers, selectCustomer, quickCreateCustomer,
-    navigate, fileInputRef
+    navigate,
+    // für den Anhang-Upload in den Positionen
+    apiClient, toast
   };
 }

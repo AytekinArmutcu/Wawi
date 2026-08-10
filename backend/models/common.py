@@ -92,14 +92,69 @@ class DeliveryPreferencesCreate(BaseModel):
 # ============================================================================
 
 class Attachment(BaseModel):
-    """Anhang für Anfragen und Dokumente"""
+    """Referenz auf eine Datei in `customer_files`.
+
+    `id` identifiziert die *Fundstelle* (eine Position eines Belegs), `file_id`
+    die *Datei*. Dieselbe Datei darf über mehrere Positionen/Belege hinweg mit
+    unterschiedlichen `id`s referenziert werden — bei Konvertierungen wird die
+    Referenz einfach mitkopiert.
+
+    Legacy: Vor der Umstellung auf `customer_files` lag die Datei als Base64
+    direkt in `file_data`. Solche Anhänge bleiben lesbar (Reader-Fallback) und
+    werden beim nächsten Speichern des Belegs automatisch adoptiert
+    (`routes/helpers/attachments.py::adopt_inline_attachments`).
+    """
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    file_id: Optional[str] = None       # -> customer_files.id
+    display_name: Optional[str] = None  # vom Nutzer vergebener Anzeigename
     filename: str
-    file_type: str
-    file_size: int
-    file_data: str  # Base64-kodiert
+    file_type: Optional[str] = None
+    file_size: Optional[int] = None
+    file_data: Optional[str] = None  # Base64 — nur noch bei Legacy-Anhängen gesetzt
     uploaded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     uploaded_by: Optional[str] = None
+
+
+# ============================================================================
+# CUSTOMER FILE MODELS (zentrale Dateiablage je Kunde)
+# ============================================================================
+
+class CustomerFile(BaseModel):
+    """Eine beim Kunden hinterlegte Datei. Positionen referenzieren sie über `Attachment.file_id`."""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    customer_id: str
+    display_name: str
+    filename: str
+    file_type: Optional[str] = None
+    file_size: int = 0  # Bytes der Rohdatei, nicht der Base64-Repräsentation
+    file_data: str  # Base64-kodiert
+    content_hash: Optional[str] = None  # sha256(file_data) — Dedupe + Migrations-Idempotenz
+    uploaded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    uploaded_by: Optional[str] = None
+    uploaded_by_name: Optional[str] = None  # denormalisiert, spart den Join im Drucksachen-Tab
+
+
+class CustomerFileCreate(BaseModel):
+    """Upload-DTO. `display_name` leer ⇒ Dateiname ohne Endung."""
+    customer_id: str
+    display_name: Optional[str] = None
+    filename: str
+    file_type: Optional[str] = None
+    file_size: int = 0
+    file_data: str
+
+
+class CustomerFileMeta(BaseModel):
+    """Response-DTO ohne `file_data`."""
+    id: str
+    customer_id: str
+    display_name: str
+    filename: str
+    file_type: Optional[str] = None
+    file_size: int = 0
+    uploaded_at: datetime
+    uploaded_by: Optional[str] = None
+    uploaded_by_name: Optional[str] = None
 
 
 # ============================================================================

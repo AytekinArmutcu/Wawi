@@ -7,6 +7,7 @@ import AlternativesDisplay from '../../shared/AlternativesDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
+import AttachmentUploader from '../../shared/AttachmentUploader';
 import { sumCliche } from '../../../utils/clicheCosts';
 
 // -- shared helpers used by both QuoteItemCard and QuoteVariantsSection --
@@ -540,6 +541,21 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
             )}
           </div>
         )}
+
+        {/* Anh&auml;nge — Dateien werden beim Kunden des Belegs hinterlegt.
+            Bewusst AUSSERHALB des `editing`-Ternaers: die Karte rendert Formular
+            und Ansicht in zwei sich ausschliessenden Zweigen, im Ansichtszweig
+            waere `readOnly` immer true und der Upload-Button nie erreichbar. */}
+        <AttachmentUploader
+          readOnly={!editing}
+          customerId={quote?.customer_id}
+          attachments={(editing ? editItem?.attachments : item.attachments) || []}
+          onChange={(next) => onUpdateItem(index, 'attachments', next)}
+          apiClient={apiClient}
+          toast={toast}
+          readOnlyHint={'Zum Hochladen oben auf „Bearbeiten" klicken'}
+          testIdPrefix={`position-${index}-attachment`}
+        />
       </div>
     </div>
   );

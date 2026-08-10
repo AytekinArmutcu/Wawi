@@ -565,6 +565,8 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
                 updateItem={updateItem}
                 openDecorateModal={openDecorateModal}
                 apiClient={apiClient}
+                order={order}
+                toast={toast}
               />
             ))}
           </div>

@@ -63,8 +63,7 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
           showVariantDropdown={pi.showVariantDropdown} setShowVariantDropdown={pi.setShowVariantDropdown}
           addPosition={pi.addPosition} removePosition={pi.removePosition} updatePosition={pi.updatePosition} updatePositionFields={pi.updatePositionFields}
           selectArticle={pi.selectArticle} selectVariant={pi.selectVariant}
-          fileInputRef={pi.fileInputRef} uploadingFile={pi.uploadingFile}
-          handleFileUpload={pi.handleFileUpload} removeAttachment={pi.removeAttachment}
+          setAttachments={pi.setAttachments} apiClient={pi.apiClient} toast={pi.toast}
           saveInquiry={pi.saveInquiry} resetForm={pi.resetForm}
         />
       )}

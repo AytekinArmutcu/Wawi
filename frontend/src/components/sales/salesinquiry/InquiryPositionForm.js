@@ -1,9 +1,10 @@
 import React from 'react';
-import { Plus, Trash2, X, Search, Upload, Paperclip } from 'lucide-react';
+import { Plus, Trash2, X, Search } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { PositionSpecifications } from './PositionSpecifications';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
+import AttachmentUploader from '../../shared/AttachmentUploader';
 
 export const InquiryPositionForm = ({
   position, posIndex, canRemove,
@@ -13,11 +14,11 @@ export const InquiryPositionForm = ({
   variantSearchTerm, onVariantSearchTermChange,
   showVariantDropdown, onShowVariantDropdown,
   poSearch,
-  uploadingFile,
+  customerId, apiClient, toast,
   onUpdate, onRemove,
   onPatchPosition,
   onAddRptInfo, onUpdateRptInfo, onRemoveRptInfo,
-  onFileUpload, onRemoveAttachment,
+  onAttachmentsChange,
   onSaveVariant,
   onDuplicateForDimensions,
   groupPositions,
@@ -406,58 +407,16 @@ export const InquiryPositionForm = ({
           )}
         </div>
 
-        {/* Anh&auml;nge pro Position */}
-        <div className="border-t pt-4 mt-4">
-          <div className="flex justify-between items-center mb-3">
-            <h5 className="text-sm font-medium text-gray-700">Anh&auml;nge</h5>
-            <div>
-              <input
-                type="file"
-                onChange={onFileUpload}
-                className="hidden"
-                id={`file-upload-${posIndex}`}
-                accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => document.getElementById(`file-upload-${posIndex}`).click()}
-                disabled={uploadingFile}
-              >
-                <Upload className="h-3 w-3 mr-1" />
-                Datei hinzuf&uuml;gen
-              </Button>
-            </div>
-          </div>
-          {position.attachments && position.attachments.length > 0 ? (
-            <div className="space-y-2">
-              {position.attachments.map((attachment) => (
-                <div key={attachment.id} className="flex items-center justify-between p-2 border rounded bg-white">
-                  <div className="flex items-center gap-2">
-                    <Paperclip className="h-4 w-4 text-gray-400" />
-                    <div>
-                      <p className="text-xs font-medium">{attachment.filename}</p>
-                      <p className="text-xs text-gray-500">
-                        {(attachment.file_size / 1024).toFixed(2)} KB
-                      </p>
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => onRemoveAttachment(attachment.id)}
-                  >
-                    <Trash2 className="h-3 w-3 text-red-500" />
-                  </Button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-gray-400 text-center py-2">Keine Anh&auml;nge</p>
-          )}
-        </div>
+        {/* Anh&auml;nge pro Position — Dateien werden beim gew&auml;hlten Kunden hinterlegt */}
+        <AttachmentUploader
+          className="mt-4"
+          customerId={customerId}
+          attachments={position.attachments}
+          onChange={onAttachmentsChange}
+          apiClient={apiClient}
+          toast={toast}
+          testIdPrefix={`position-${posIndex}-attachment`}
+        />
       </div>
     </div>
   );

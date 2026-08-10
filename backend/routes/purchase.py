@@ -18,7 +18,7 @@ from models import (
 )
 from .helpers import (
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
-    load_cliche_multipliers,
+    load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
 )
 from utils.pricing import sum_cliche
 
@@ -197,6 +197,9 @@ async def create_purchase_inquiry(inquiry_data: PurchaseInquiryCreate, current_u
         'created_at': datetime.now(timezone.utc)
     }
     
+    # Legacy-Clients schicken Anhänge noch als Base64 inline mit.
+    await adopt_inline_attachments(db, inquiry['items'], inquiry['customer_id'], current_user)
+
     await db.purchase_inquiries.insert_one(inquiry)
     return PurchaseInquiry(**inquiry)
 
@@ -231,7 +234,14 @@ async def update_purchase_inquiry(inquiry_id: str, inquiry_data: dict, current_u
     # Remove fields that should not be updated directly
     update_data = {k: v for k, v in inquiry_data.items() if k not in ['id', 'inquiry_number', 'created_at', 'created_by']}
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
-    
+
+    # Vor dem Schreiben adoptieren — dieser Endpunkt schreibt in ZWEI Collections,
+    # sonst landen die Blobs über die Rückspiegelung auch in `sales_inquiries`.
+    await adopt_inline_attachments(
+        db, update_data.get("items"),
+        update_data.get("customer_id") or existing.get("customer_id"), current_user,
+    )
+
     # Update purchase inquiry
     await db.purchase_inquiries.update_one({"id": inquiry_id}, {"$set": update_data})
     
@@ -448,7 +458,14 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
         update_data["payment_terms"] = order_update.payment_terms
     
     update_data["updated_at"] = datetime.now(timezone.utc)
-    
+
+    # Bei Sammelbestellungen gehört eine Position fachlich ihrem Herkunftskunden,
+    # nicht dem Sammel-Header — deshalb der Kunde je Position.
+    await adopt_inline_attachments(
+        db, update_data.get("items"), existing.get("customer_id"), current_user,
+        item_customer_id=lambda it: it.get("source_customer_id"),
+    )
+
     await db.purchase_orders.update_one({"id": order_id}, {"$set": update_data})
     
     # Auto-create order confirmation when status changes to "ordered"
@@ -1652,33 +1669,33 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     
     # 1. Item attachments - only if include_attachments is checked
     if include_attachments:
-        # Get attachments from inquiry items
-        for item in inquiry.get("items", []):
-            for att in item.get("attachments", []):
-                # Check for file_data (frontend) or data (legacy)
-                file_content = att.get("file_data") or att.get("data")
-                if file_content and att.get("filename"):
-                    attachments.append({
-                        "filename": att.get("filename"),
-                        "content": file_content  # Already base64 encoded
-                    })
-        
+        # Positions-Anhänge sind Referenzen auf `customer_files`; `resolve_attachment_contents`
+        # lädt sie in EINEM Query nach und respektiert Legacy-Inline-Daten.
+        item_attachments = []
+        seen_refs = set()
+
+        def _collect(source_items):
+            for item in source_items or []:
+                for att in item.get("attachments", []) or []:
+                    # Dedupe über die Datei-Identität, nicht über den Dateinamen:
+                    # dieselbe Datei kann in EA und verknüpfter VA referenziert sein.
+                    key = att.get("file_id") or f"inline:{att.get('filename')}"
+                    if key in seen_refs:
+                        continue
+                    seen_refs.add(key)
+                    item_attachments.append(att)
+
+        _collect(inquiry.get("items"))
+
         # Also check sales inquiry for attachments if linked
         if inquiry.get("sales_inquiry_id"):
             sales_inquiry = await db.sales_inquiries.find_one({"id": inquiry["sales_inquiry_id"]}, {"_id": 0})
             if sales_inquiry:
-                for item in sales_inquiry.get("items", []):
-                    for att in item.get("attachments", []):
-                        # Check for file_data (frontend) or data (legacy)
-                        file_content = att.get("file_data") or att.get("data")
-                        if file_content and att.get("filename"):
-                            # Avoid duplicates by filename
-                            if not any(a.get("filename") == att.get("filename") for a in attachments):
-                                attachments.append({
-                                    "filename": att.get("filename"),
-                                    "content": file_content  # Already base64 encoded
-                                })
-    
+                _collect(sales_inquiry.get("items"))
+
+        attachments.extend(await resolve_attachment_contents(db, item_attachments))
+
+
     # 2. Global email attachments - ALWAYS process if selected (independent of include_attachments checkbox)
     selected_attachment_ids = email_data.get("attachment_ids") or email_data.get("selected_attachments", [])
     if selected_attachment_ids:

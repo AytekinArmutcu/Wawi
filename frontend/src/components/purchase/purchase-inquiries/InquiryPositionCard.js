@@ -1,8 +1,9 @@
 import React from 'react';
-import { Trash2, Upload, Paperclip, X } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
+import AttachmentUploader from '../../shared/AttachmentUploader';
 
 const InquiryPositionCard = ({
   position, index, positionsCount,
@@ -13,7 +14,7 @@ const InquiryPositionCard = ({
   showVariantDropdown, setShowVariantDropdown,
   updatePosition, updatePositionFields, removePosition,
   selectArticle, selectVariant,
-  fileInputRef, uploadingFile, handleFileUpload, removeAttachment
+  customerId, apiClient, toast, setAttachments
 }) => (
   <div className="border rounded-lg p-4 space-y-4 bg-gray-50">
     <div className="flex justify-between items-center">
@@ -147,26 +148,18 @@ const InquiryPositionCard = ({
       }}
     />
 
-    {/* Attachments */}
+    {/* Anh&auml;nge — Dateien werden beim gew&auml;hlten Kunden hinterlegt */}
     <div className="border-t pt-4 mt-4">
       <label className="form-label text-xs">Anhänge</label>
-      <div className="flex items-center gap-2">
-        <input type="file" ref={fileInputRef} className="hidden" multiple onChange={(e) => handleFileUpload(e, index)} />
-        <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={uploadingFile}>
-          <Upload className="h-3 w-3 mr-1" />Datei hochladen
-        </Button>
-        {position.attachments?.length > 0 && <span className="text-xs text-gray-500">{position.attachments.length} Datei(en)</span>}
-      </div>
-      {position.attachments?.length > 0 && (
-        <div className="flex flex-wrap gap-1 mt-2">
-          {position.attachments.map((att, attIdx) => (
-            <span key={attIdx} className="inline-flex items-center gap-1 px-2 py-1 bg-blue-100 text-blue-800 rounded text-xs">
-              <Paperclip className="h-3 w-3" />{att.filename}
-              <button onClick={() => removeAttachment(index, attIdx)} className="hover:text-red-600"><X className="h-3 w-3" /></button>
-            </span>
-          ))}
-        </div>
-      )}
+      <AttachmentUploader
+        compact
+        customerId={customerId}
+        attachments={position.attachments}
+        onChange={(next) => setAttachments(index, next)}
+        apiClient={apiClient}
+        toast={toast}
+        testIdPrefix={`position-${index}-attachment`}
+      />
     </div>
   </div>
 );

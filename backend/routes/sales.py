@@ -24,7 +24,8 @@ from .helpers import (
     generate_inquiry_number, generate_quote_number,
     prepare_inquiry_for_mongo, generate_customer_number,
     generate_variant_property_hash, find_duplicate_variant,
-    generate_variant_article_number, load_cliche_multipliers
+    generate_variant_article_number, load_cliche_multipliers,
+    adopt_inline_attachments
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
@@ -178,7 +179,11 @@ async def create_sales_inquiry(inquiry_data: SalesInquiryCreate, current_user: U
     
     # Prepare for MongoDB
     inquiry_dict = prepare_inquiry_for_mongo(inquiry_dict)
-    
+
+    # Legacy-Clients schicken Anhänge noch als Base64 inline mit — in die zentrale
+    # Kundenablage umschreiben, damit im Beleg nur die Referenz landet.
+    await adopt_inline_attachments(db, inquiry_dict.get('items'), inquiry_dict.get('customer_id'), current_user)
+
     # Save to database
     await db.sales_inquiries.insert_one(inquiry_dict)
     
@@ -258,7 +263,9 @@ async def update_sales_inquiry(inquiry_id: str, inquiry_data: SalesInquiryCreate
     
     # Deduplicate items before saving
     update_data = prepare_inquiry_for_mongo(update_data)
-    
+
+    await adopt_inline_attachments(db, update_data.get('items'), update_data.get('customer_id'), current_user)
+
     await db.sales_inquiries.update_one({"id": inquiry_id}, {"$set": update_data})
     
     inquiry = await db.sales_inquiries.find_one({"id": inquiry_id})
@@ -532,6 +539,10 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
         raise HTTPException(status_code=404, detail="Sales quote not found")
     
     quote_data["updated_at"] = datetime.now(timezone.utc)
+    await adopt_inline_attachments(
+        db, quote_data.get("items"),
+        quote_data.get("customer_id") or existing.get("customer_id"), current_user,
+    )
     await db.sales_quotes.update_one({"id": quote_id}, {"$set": quote_data})
     
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
@@ -795,6 +806,10 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
             confirmation_data["folder_name"] = None
 
     confirmation_data["updated_at"] = datetime.now(timezone.utc)
+    await adopt_inline_attachments(
+        db, confirmation_data.get("items"),
+        confirmation_data.get("customer_id") or existing.get("customer_id"), current_user,
+    )
     await db.order_confirmations.update_one({"id": confirmation_id}, {"$set": confirmation_data})
     
     confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
