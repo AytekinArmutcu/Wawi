@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from .auth import router as auth_router
 from .dashboard import router as dashboard_router
 from .customers import router as customers_router
+from .customer_files import router as customer_files_router
 from .suppliers import router as suppliers_router
 from .articles import router as articles_router
 from .samples import router as samples_router
@@ -26,6 +27,7 @@ api_router = APIRouter(prefix="/api")
 api_router.include_router(auth_router, tags=["Auth & Users"])
 api_router.include_router(dashboard_router, tags=["Dashboard"])
 api_router.include_router(customers_router, tags=["Customers"])
+api_router.include_router(customer_files_router, tags=["Customer Files"])
 api_router.include_router(suppliers_router, tags=["Suppliers"])
 api_router.include_router(articles_router, tags=["Articles & Stock"])
 api_router.include_router(samples_router, tags=["Muster"])

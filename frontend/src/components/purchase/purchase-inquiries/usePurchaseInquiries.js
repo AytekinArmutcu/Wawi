@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 
 import { useConfirm } from '../../../hooks/useConfirm';
@@ -24,7 +24,6 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const location = useLocation();
-  const fileInputRef = useRef(null);
 
   const [inquiries, setInquiries] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -55,7 +54,6 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const [selectedFolderForNewInquiry, setSelectedFolderForNewInquiry] = useState('');
   const [positions, setPositions] = useState([createEmptyPosition(1)]);
   const [notes, setNotes] = useState('');
-  const [uploadingFile, setUploadingFile] = useState(false);
   const [editingInquiryId, setEditingInquiryId] = useState(null);
 
   // Article search
@@ -206,32 +204,12 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     setShowVariantDropdown({ ...showVariantDropdown, [index]: false });
   };
 
-  const handleFileUpload = async (e, positionIndex) => {
-    const files = Array.from(e.target.files);
-    if (files.length === 0) return;
-    setUploadingFile(true);
-    try {
-      const newAttachments = [];
-      for (const file of files) {
-        const reader = new FileReader();
-        const fileData = await new Promise((resolve, reject) => {
-          reader.onload = () => resolve(reader.result.split(',')[1]);
-          reader.onerror = reject; reader.readAsDataURL(file);
-        });
-        newAttachments.push({ id: Date.now().toString() + Math.random().toString(36).substr(2, 9), filename: file.name, file_type: file.type, file_size: file.size, file_data: fileData });
-      }
-      const updated = [...positions];
-      updated[positionIndex] = { ...updated[positionIndex], attachments: [...(updated[positionIndex].attachments || []), ...newAttachments] };
-      setPositions(updated);
-      toast({ title: 'Erfolg', description: `${files.length} Datei(en) hochgeladen` });
-    } catch { toast({ title: 'Fehler', description: 'Dateien konnten nicht hochgeladen werden', variant: 'destructive' }); }
-    finally { setUploadingFile(false); if (fileInputRef.current) fileInputRef.current.value = ''; }
-  };
-
-  const removeAttachment = (positionIndex, attachmentIndex) => {
-    const updated = [...positions];
-    updated[positionIndex].attachments = updated[positionIndex].attachments.filter((_, i) => i !== attachmentIndex);
-    setPositions(updated);
+  // Upload und Anzeigename liegen in `shared/AttachmentUploader`; hier wird nur
+  // noch das fertige Referenz-Array in die Position übernommen.
+  const setAttachments = (positionIndex, next) => {
+    setPositions(prev => prev.map((pos, i) => (
+      i === positionIndex ? { ...pos, attachments: next } : pos
+    )));
   };
 
   const saveInquiry = async () => {
@@ -293,16 +271,18 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     creatorFilters, setCreatorFilters,
     selectedCustomer, setSelectedCustomer,
     selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
-    positions, notes, setNotes, uploadingFile, editingInquiryId,
+    positions, notes, setNotes, editingInquiryId,
     articleSearchTerms, setArticleSearchTerms,
     variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown,
     showVariantDropdown, setShowVariantDropdown,
-    fileInputRef, filteredInquiries,
+    filteredInquiries,
     createFolder, deleteFolder, assignToFolder,
     addPosition, removePosition, updatePosition, updatePositionFields,
     selectArticle, selectVariant,
-    handleFileUpload, removeAttachment,
-    saveInquiry, resetForm, getUserShortName, navigate
+    setAttachments,
+    saveInquiry, resetForm, getUserShortName, navigate,
+    // für den Anhang-Upload in den Positionen
+    apiClient, toast
   };
 }

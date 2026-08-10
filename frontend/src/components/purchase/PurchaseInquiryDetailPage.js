@@ -36,7 +36,6 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const [showForwardMenu, setShowForwardMenu] = useState(false);
   const [showProjectModal, setShowProjectModal] = useState(false);
   const forwardMenuRef = useRef(null);
-  const fileInputRefs = useRef([]);
 
   // Modal state
   const [showEmailModal, setShowEmailModal] = useState(false);
@@ -162,30 +161,12 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     });
   };
 
-  // File handling
-  const handleFileUpload = async (index, files) => {
-    for (const file of files) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const attachment = {
-          id: `att_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          filename: file.name, file_type: file.type, file_size: file.size,
-          file_data: reader.result.split(',')[1]
-        };
-        setEditForm(prev => {
-          const items = [...prev.salesItems];
-          items[index] = { ...items[index], attachments: [...(items[index].attachments || []), attachment] };
-          return { ...prev, salesItems: items };
-        });
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
-  const removeAttachment = (index, attId) => {
+  // Upload und Anzeigename liegen in `shared/AttachmentUploader`; hier wird nur
+  // noch das fertige Referenz-Array in die Position übernommen.
+  const setAttachments = (index, next) => {
     setEditForm(prev => {
       const items = [...prev.salesItems];
-      items[index] = { ...items[index], attachments: (items[index].attachments || []).filter(a => a.id !== attId) };
+      items[index] = { ...items[index], attachments: next };
       return { ...prev, salesItems: items };
     });
   };
@@ -387,10 +368,10 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
           calculateMargin={calculateMargin}
           updateItem={updateItem}
           updateItemMultiple={updateItemMultiple}
-          handleFileUpload={handleFileUpload}
-          removeAttachment={removeAttachment}
+          setAttachments={setAttachments}
+          customerId={purchaseInquiry.customer_id}
+          toast={toast}
           openPriceCalcModal={openPriceCalcModal}
-          fileInputRefs={fileInputRefs}
           apiClient={apiClient}
           colorCountOptions={colorCountOptions}
           productSettings={productSettings}

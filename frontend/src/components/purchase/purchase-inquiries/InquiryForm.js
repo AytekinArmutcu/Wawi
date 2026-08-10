@@ -16,7 +16,7 @@ const InquiryForm = ({
   showVariantDropdown, setShowVariantDropdown,
   addPosition, removePosition, updatePosition, updatePositionFields,
   selectArticle, selectVariant,
-  fileInputRef, uploadingFile, handleFileUpload, removeAttachment,
+  setAttachments, apiClient, toast,
   saveInquiry, resetForm
 }) => (
   <div className="card">
@@ -65,8 +65,8 @@ const InquiryForm = ({
             showVariantDropdown={showVariantDropdown} setShowVariantDropdown={setShowVariantDropdown}
             updatePosition={updatePosition} updatePositionFields={updatePositionFields} removePosition={removePosition}
             selectArticle={selectArticle} selectVariant={selectVariant}
-            fileInputRef={fileInputRef} uploadingFile={uploadingFile}
-            handleFileUpload={handleFileUpload} removeAttachment={removeAttachment}
+            customerId={selectedCustomer} apiClient={apiClient} toast={toast}
+            setAttachments={setAttachments}
           />
         ))}
       </div>

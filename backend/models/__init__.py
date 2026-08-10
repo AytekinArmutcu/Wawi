@@ -16,7 +16,8 @@ from .enums import (
 # Common Models
 from .common import (
     Address, AddressCreate, ContactPerson, ContactPersonCreate,
-    DeliveryPreferences, DeliveryPreferencesCreate, Attachment
+    DeliveryPreferences, DeliveryPreferencesCreate, Attachment,
+    CustomerFile, CustomerFileCreate, CustomerFileMeta
 )
 
 # User Models
@@ -104,6 +105,7 @@ __all__ = [
     # Common
     'Address', 'AddressCreate', 'ContactPerson', 'ContactPersonCreate',
     'DeliveryPreferences', 'DeliveryPreferencesCreate', 'Attachment',
+    'CustomerFile', 'CustomerFileCreate', 'CustomerFileMeta',
     
     # User
     'UserPermissions', 'UserCreate', 'UserLogin', 'User', 'UserUpdate',

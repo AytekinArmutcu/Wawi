@@ -9,6 +9,7 @@ from typing import Optional, List
 from datetime import datetime
 
 from services import template_renderer
+from utils.attachments import attachment_label
 
 
 class EmailService:
@@ -913,7 +914,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                 attachments = first_pos.get('attachments', [])
                 attachments_line = ""
                 if attachments:
-                    att_names = [att.get('filename', '') for att in attachments if att.get('filename')]
+                    att_names = [attachment_label(att) for att in attachments if attachment_label(att)]
                     if att_names:
                         attachments_line = f"<em>{t['attachments']}: {', '.join(att_names)}</em>"
                 
@@ -1033,7 +1034,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
             attachments = pos.get('attachments', [])
             attachments_line = ""
             if attachments:
-                att_names = [att.get('filename', '') for att in attachments if att.get('filename')]
+                att_names = [attachment_label(att) for att in attachments if attachment_label(att)]
                 if att_names:
                     attachments_line = f"<em>{t['attachments']}: {', '.join(att_names)}</em>"
             

@@ -95,6 +95,26 @@ from .inquiries import (  # noqa: F401
     prepare_inquiry_for_mongo,
 )
 
+from .attachments import (  # noqa: F401
+    MAX_CUSTOMER_FILE_BYTES,
+    ALLOWED_EXTENSIONS,
+    DOCUMENT_SOURCES,
+    attachment_label,
+    default_display_name,
+    content_hash,
+    decode_file_data,
+    is_allowed_filename,
+    label_with_suffix,
+    to_file_meta,
+    to_attachment_ref,
+    store_customer_file,
+    adopt_inline_attachments,
+    resolve_attachment_contents,
+    collect_usages_from_documents,
+    build_file_usages,
+    matches_query,
+)
+
 from .templates import load_templates_for_items  # noqa: F401
 
 from .audit import (  # noqa: F401

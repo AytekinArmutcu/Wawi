@@ -1,11 +1,11 @@
 import React from 'react';
-import { Button } from '../../ui/button';
-import { Package, Paperclip, Download } from 'lucide-react';
+import { Package } from 'lucide-react';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
 import AlternativesDisplay from '../../shared/AlternativesDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import { generateVariants } from '../../purchase/inquiry/VariantsTable';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
+import AttachmentList from '../../shared/AttachmentList';
 
 const SalesInquiryItemCard = ({ item, index, resolveProperty, apiClient, colorCountOptions }) => (
   <div className="card" data-testid={`position-${index}`}>
@@ -61,32 +61,9 @@ const SalesInquiryItemCard = ({ item, index, resolveProperty, apiClient, colorCo
     </div>
 
     {/* Anh&auml;nge */}
-    {item.attachments && item.attachments.length > 0 && (
-      <div className="border-t pt-4 mt-4">
-        <h5 className="text-sm font-semibold text-gray-700 mb-2">Anh&auml;nge:</h5>
-        <div className="space-y-2">
-          {item.attachments.map((att, attIndex) => (
-            <div key={att.id || attIndex} className="flex items-center gap-3 p-2 border rounded bg-gray-50">
-              <Paperclip className="h-4 w-4 text-gray-400" />
-              <div className="flex-1">
-                <p className="text-sm font-medium">{att.filename}</p>
-                <p className="text-xs text-gray-500">{(att.file_size / 1024).toFixed(2)} KB</p>
-              </div>
-              <Button size="sm" variant="outline" onClick={() => {
-                const link = document.createElement('a');
-                link.href = `data:${att.file_type};base64,${att.file_data}`;
-                link.download = att.filename;
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
-              }}>
-                <Download className="h-4 w-4" />
-              </Button>
-            </div>
-          ))}
-        </div>
-      </div>
-    )}
+    <div className="px-6 pb-4">
+      <AttachmentList attachments={item.attachments} />
+    </div>
   </div>
 );
 

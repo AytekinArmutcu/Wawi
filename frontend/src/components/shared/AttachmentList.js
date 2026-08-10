@@ -1,5 +1,6 @@
 import React from 'react';
 import { Paperclip, Download, FileText, Image, File } from 'lucide-react';
+import { downloadAttachment, attachmentLabel } from '../../utils/downloadAttachment';
 
 const formatFileSize = (bytes) => {
   if (!bytes) return '';
@@ -15,15 +16,6 @@ const getFileIcon = (fileType) => {
   return File;
 };
 
-const downloadAttachment = (att) => {
-  const link = document.createElement('a');
-  link.href = `data:${att.file_type || 'application/octet-stream'};base64,${att.file_data}`;
-  link.download = att.filename || 'Anhang';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-};
-
 const AttachmentList = ({ attachments, compact = false }) => {
   if (!attachments || attachments.length === 0) return null;
 
@@ -36,11 +28,11 @@ const AttachmentList = ({ attachments, compact = false }) => {
             key={att.id || i}
             onClick={(e) => { e.stopPropagation(); downloadAttachment(att); }}
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors cursor-pointer"
-            title={`${att.filename} (${formatFileSize(att.file_size)})`}
+            title={`${attachmentLabel(att)} (${formatFileSize(att.file_size)})`}
             data-testid={`attachment-download-${i}`}
           >
             <Download className="h-3 w-3" />
-            {att.filename}
+            {attachmentLabel(att)}
           </button>
         ))}
       </div>
@@ -63,11 +55,11 @@ const AttachmentList = ({ attachments, compact = false }) => {
               key={att.id || i}
               onClick={(e) => { e.stopPropagation(); downloadAttachment(att); }}
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm bg-gray-50 border border-gray-200 hover:bg-blue-50 hover:border-blue-300 transition-colors cursor-pointer group"
-              title={`${att.filename} herunterladen`}
+              title={`${attachmentLabel(att)} herunterladen`}
               data-testid={`attachment-download-${i}`}
             >
               <IconComp className="h-4 w-4 text-gray-400 group-hover:text-blue-500" />
-              <span className="font-medium text-gray-700 group-hover:text-blue-700">{att.filename}</span>
+              <span className="font-medium text-gray-700 group-hover:text-blue-700">{attachmentLabel(att)}</span>
               {att.file_size && (
                 <span className="text-xs text-gray-400">{formatFileSize(att.file_size)}</span>
               )}

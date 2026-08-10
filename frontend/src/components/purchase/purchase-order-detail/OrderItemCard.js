@@ -3,7 +3,7 @@ import { Package, Sparkles } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
-import AttachmentList from '../../shared/AttachmentList';
+import AttachmentUploader from '../../shared/AttachmentUploader';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
@@ -19,6 +19,8 @@ const OrderItemCard = ({
   updateItem,
   openDecorateModal,
   apiClient,
+  order,
+  toast,
 }) => {
   const colorCountOptions = productSettings?.color_count_options || [];
 
@@ -328,8 +330,17 @@ const OrderItemCard = ({
           </div>
         )}
 
-        {/* Anhänge */}
-        <AttachmentList attachments={item.attachments} />
+        {/* Anhänge — bei Sammelbestellungen gehört die Position dem Herkunftskunden */}
+        <AttachmentUploader
+          readOnly={!editing}
+          customerId={item.source_customer_id || order?.customer_id}
+          attachments={(editing ? editItem?.attachments : item.attachments) || []}
+          onChange={(next) => updateItem(index, 'attachments', next)}
+          apiClient={apiClient}
+          toast={toast}
+          readOnlyHint={'Zum Hochladen oben auf „Bearbeiten" klicken'}
+          testIdPrefix={`position-${index}-attachment`}
+        />
       </div>
     </div>
   );

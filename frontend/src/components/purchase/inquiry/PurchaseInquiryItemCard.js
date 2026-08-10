@@ -1,13 +1,14 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
-import { Package, Paperclip, Download, Upload, X, Calculator } from 'lucide-react';
+import { Package, Calculator } from 'lucide-react';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
 import AlternativesDisplay from '../../shared/AlternativesDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
 import VariantsTable, { generateVariants } from './VariantsTable';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
+import AttachmentUploader from '../../shared/AttachmentUploader';
 
 const PurchaseInquiryItemCard = ({
   item,
@@ -23,10 +24,10 @@ const PurchaseInquiryItemCard = ({
   calculateMargin,
   updateItem,
   updateItemMultiple,
-  handleFileUpload,
-  removeAttachment,
+  setAttachments,
+  customerId,
+  toast,
   openPriceCalcModal,
-  fileInputRefs,
   apiClient,
   colorCountOptions,
   productSettings,
@@ -145,7 +146,7 @@ const PurchaseInquiryItemCard = ({
         )}
 
         {/* Anhänge */}
-        <AttachmentsSection item={item} purchaseItem={purchaseItem} index={index} editing={editing} editForm={editForm} handleFileUpload={handleFileUpload} removeAttachment={removeAttachment} fileInputRefs={fileInputRefs} />
+        <AttachmentsSection item={item} purchaseItem={purchaseItem} index={index} editing={editing} editForm={editForm} customerId={customerId} apiClient={apiClient} toast={toast} setAttachments={setAttachments} />
       </div>
     </div>
   );
@@ -462,53 +463,26 @@ const SpecSection = ({ item, index, editing, editItem, article, processingOption
 
 const AlternativesSection = AlternativesDisplay;
 
-const AttachmentsSection = ({ item, purchaseItem, index, editing, editForm, handleFileUpload, removeAttachment, fileInputRefs }) => {
+const AttachmentsSection = ({
+  item, purchaseItem, index, editing, editForm,
+  customerId, apiClient, toast, setAttachments,
+}) => {
   // Im Nicht-Edit-Modus: Anhänge aus purchaseItem bevorzugen (dort werden sie gespeichert)
   const displayAttachments = editing
     ? (editForm.salesItems[index]?.attachments || [])
     : (purchaseItem?.attachments || item.attachments || []);
 
   return (
-  <div className="border-t pt-4">
-    <h5 className="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
-      <Paperclip className="h-4 w-4" />
-      Anh&auml;nge
-    </h5>
-    
-    {displayAttachments.length > 0 ? (
-      <div className="space-y-2">
-        {displayAttachments.map((att) => (
-          <div key={att.id} className="flex items-center gap-3 p-2 border rounded bg-gray-50">
-            <Paperclip className="h-4 w-4 text-gray-400" />
-            <div className="flex-1">
-              <p className="text-sm font-medium">{att.filename}</p>
-              <p className="text-xs text-gray-500">{att.file_size ? `${(att.file_size / 1024).toFixed(2)} KB` : ''}</p>
-            </div>
-            <Button size="sm" variant="outline" onClick={() => { const link = document.createElement('a'); link.href = `data:${att.file_type};base64,${att.file_data}`; link.download = att.filename; document.body.appendChild(link); link.click(); document.body.removeChild(link); }}>
-              <Download className="h-4 w-4" />
-            </Button>
-            {editing && (
-              <Button size="sm" variant="outline" className="text-red-600 hover:bg-red-50" onClick={() => removeAttachment(index, att.id)}>
-                <X className="h-4 w-4" />
-              </Button>
-            )}
-          </div>
-        ))}
-      </div>
-    ) : (
-      <p className="text-sm text-gray-500">Keine Anh&auml;nge</p>
-    )}
-    
-    {editing && (
-      <div className="mt-3">
-        <input type="file" multiple ref={el => fileInputRefs.current[index] = el} onChange={(e) => handleFileUpload(index, Array.from(e.target.files))} className="hidden" accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.gif" />
-        <Button type="button" variant="outline" size="sm" onClick={() => fileInputRefs.current[index]?.click()}>
-          <Upload className="h-4 w-4 mr-2" />
-          Datei hinzuf&uuml;gen
-        </Button>
-      </div>
-    )}
-  </div>
+    <AttachmentUploader
+      readOnly={!editing}
+      customerId={customerId}
+      attachments={displayAttachments}
+      onChange={(next) => setAttachments(index, next)}
+      apiClient={apiClient}
+      toast={toast}
+      readOnlyHint={'Zum Hochladen oben auf „Bearbeiten" klicken'}
+      testIdPrefix={`position-${index}-attachment`}
+    />
   );
 };
 

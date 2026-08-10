@@ -11,18 +11,22 @@
  * Authorization-Header setzen), akzeptiert der Backend den JWT-Token auch
  * als `?token=` Query-Parameter (`get_current_user` Helper).
  *
- * @param {string} path  API-Pfad relativ zu `REACT_APP_BACKEND_URL/api`,
+ * @param {string} path  API-Pfad relativ zu `REACT_APP_BACKEND_URL/api` bzw. `/api`,
  *                       z.B. `/invoices/123/pdf`
  * @returns {boolean}   `true` wenn der Download ausgelöst wurde.
  */
 export const downloadViaServerUrl = (path) => {
+  // Leeres `REACT_APP_BACKEND_URL` bedeutet "relatives /api" (siehe `App.js`),
+  // nicht "kein Backend" — ohne diesen Fallback schlüge jeder Download im
+  // Standard-Deployment fehl.
   const base = process.env.REACT_APP_BACKEND_URL;
+  const apiBase = base ? `${base}/api` : '/api';
   const token = localStorage.getItem('token');
-  if (!base || !token) return false;
+  if (!token) return false;
 
   // Query-String robust kombinieren
   const sep = path.includes('?') ? '&' : '?';
-  const url = `${base}/api${path.startsWith('/') ? '' : '/'}${path}${sep}token=${encodeURIComponent(token)}`;
+  const url = `${apiBase}${path.startsWith('/') ? '' : '/'}${path}${sep}token=${encodeURIComponent(token)}`;
 
   // `window.open` auf eine echte HTTP-URL funktioniert auch im sandboxed iframe,
   // weil es sich um Top-Level-Navigation handelt (nicht `blob:` / `data:`).

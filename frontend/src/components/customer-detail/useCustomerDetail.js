@@ -30,6 +30,12 @@ export default function useCustomerDetail({ customerId, apiClient, toast }) {
   const [decoratedArticles, setDecoratedArticles] = useState([]);
   const [documentsData, setDocumentsData] = useState(null);
 
+  // Hinterlegte Dateien (Drucksachen-Tab, oberer Abschnitt)
+  const [filesData, setFilesData] = useState(null);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesQuery, setFilesQuery] = useState('');
+  const [filesTypeFilter, setFilesTypeFilter] = useState('');
+
   useEffect(() => {
     if (!isNewCustomer) loadCustomerData();
   }, [customerId]);
@@ -37,6 +43,32 @@ export default function useCustomerDetail({ customerId, apiClient, toast }) {
   useEffect(() => {
     if (activeTab !== 'details' && !isNewCustomer) loadTabData();
   }, [activeTab, customerId]);
+
+  // Dateiliste: bewusst OHNE den `if (!data)`-Cache-Guard der anderen Tabs —
+  // Suche und Belegart-Filter laufen serverseitig, ein Cache würde sie einfrieren.
+  useEffect(() => {
+    if (activeTab !== 'documents' || isNewCustomer) return undefined;
+    let cancelled = false;
+    const handle = setTimeout(async () => {
+      setFilesLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (filesQuery.trim()) params.set('q', filesQuery.trim());
+        if (filesTypeFilter) params.set('document_type', filesTypeFilter);
+        const qs = params.toString();
+        const response = await apiClient.get(`/customers/${customerId}/files${qs ? `?${qs}` : ''}`);
+        if (!cancelled) setFilesData(response.data);
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Error loading customer files:', error);
+          setFilesData({ files: [], total_files: 0, document_types: {} });
+        }
+      } finally {
+        if (!cancelled) setFilesLoading(false);
+      }
+    }, 300);
+    return () => { cancelled = true; clearTimeout(handle); };
+  }, [activeTab, customerId, filesQuery, filesTypeFilter, isNewCustomer]);
 
   const loadCustomerData = async () => {
     setLoading(true);
@@ -198,6 +230,7 @@ export default function useCustomerDetail({ customerId, apiClient, toast }) {
     customer, loading, editing, setEditing, activeTab, setActiveTab,
     editForm, setEditForm, isNewCustomer,
     salesData, productsData, decoratedArticles, documentsData,
+    filesData, filesLoading, filesQuery, setFilesQuery, filesTypeFilter, setFilesTypeFilter,
     saveCustomer, deleteCustomer,
     addContact, updateContact, removeContact,
     addDeliveryAddress, updateDeliveryAddress, removeDeliveryAddress,
