@@ -111,6 +111,42 @@ async def store_customer_file(
     return doc, True
 
 
+async def relink_orphan_attachment(db, attachment: dict, customer_id: str) -> bool:
+    """Eine Referenz ohne `file_id` und ohne `file_data` wieder an ihre Datei binden.
+
+    Solche „toten Hüllen" entstehen, wenn ein Client die Position über eine
+    unvollständige Feldliste speichert und dabei `file_id` verliert — die Datei
+    liegt dann in der Ablage, die Position zeigt aber ins Leere: kein Download,
+    keine Fundstelle im Drucksachen-Tab.
+
+    Geheilt wird nur bei **genau einem** Treffer über
+    ``(customer_id, filename, file_size)``. Bei mehreren Kandidaten bleibt die
+    Hülle stehen — lieber sichtbar kaputt als falsch verknüpft.
+    """
+    filename = attachment.get('filename')
+    if not filename or not customer_id:
+        return False
+
+    query = {"customer_id": customer_id, "filename": filename}
+    if attachment.get('file_size'):
+        query["file_size"] = attachment['file_size']
+
+    candidates = await db.customer_files.find(
+        query, {"_id": 0, "file_data": 0}
+    ).limit(2).to_list(2)
+    if len(candidates) != 1:
+        return False
+
+    found = candidates[0]
+    attachment['file_id'] = found['id']
+    attachment['display_name'] = attachment.get('display_name') or found.get('display_name')
+    attachment['file_type'] = attachment.get('file_type') or found.get('file_type')
+    attachment['file_size'] = attachment.get('file_size') or found.get('file_size')
+    if not attachment.get('id'):
+        attachment['id'] = str(uuid.uuid4())
+    return True
+
+
 async def adopt_inline_attachments(
     db,
     items: Optional[list],
@@ -164,6 +200,9 @@ async def adopt_inline_attachments(
             # Legacy-Feldname `data` kam aus einer frühen Frontend-Version.
             file_data = attachment.get('file_data') or attachment.get('data')
             if not file_data:
+                # Weder Referenz noch Daten: tote Hülle — wenn möglich neu binden.
+                if await relink_orphan_attachment(db, attachment, target_customer):
+                    adopted += 1
                 continue
 
             try:

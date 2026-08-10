@@ -34,6 +34,9 @@ class _FakeCursor:
     def __init__(self, docs):
         self._docs = docs
 
+    def limit(self, n):
+        return _FakeCursor(self._docs[:n])
+
     async def to_list(self, _length):
         return self._docs
 
@@ -47,8 +50,13 @@ class _FakeCollection:
 
     def find(self, query, _projection=None):
         self.find_calls += 1
-        ids = (query.get("id") or {}).get("$in", [])
-        return _FakeCursor([d for d in self.docs if d["id"] in ids])
+        ids = query.get("id")
+        if isinstance(ids, dict) and "$in" in ids:
+            return _FakeCursor([d for d in self.docs if d["id"] in ids["$in"]])
+        # Gleichheitsabfrage (Relink über customer_id/filename/file_size)
+        return _FakeCursor([
+            d for d in self.docs if all(d.get(k) == v for k, v in query.items())
+        ])
 
     async def find_one(self, query, _projection=None):
         self.find_one_calls += 1
@@ -352,6 +360,62 @@ def test_adopt_migrates_legacy_data_field():
     assert asyncio.run(adopt_inline_attachments(db, items, "K1")) == 1
     assert "data" not in items[0]["attachments"][0]
     assert items[0]["attachments"][0]["file_id"]
+
+
+# ---------------------------------------------------------------------------
+# Tote Referenzen heilen (Whitelist hat `file_id` verschluckt)
+# ---------------------------------------------------------------------------
+
+def _orphan(filename="Logo.pdf", size=1234):
+    """Attachment ohne file_id UND ohne file_data — nicht ladbar, ohne Fundstelle."""
+    return {"id": "a1", "filename": filename, "file_type": "application/pdf", "file_size": size}
+
+
+def test_orphan_is_relinked_on_unique_match():
+    db = _FakeDb([{"id": "f1", "customer_id": "K1", "filename": "Logo.pdf",
+                   "file_size": 1234, "display_name": "Logo 2026"}])
+    items = [{"attachments": [_orphan()]}]
+
+    assert asyncio.run(adopt_inline_attachments(db, items, "K1")) == 1
+    att = items[0]["attachments"][0]
+    assert att["file_id"] == "f1"
+    assert att["display_name"] == "Logo 2026"
+    assert att["id"] == "a1"          # Fundstellen-ID bleibt
+
+
+def test_orphan_is_left_alone_when_ambiguous():
+    """Zwei Kandidaten: lieber sichtbar kaputt als falsch verknuepft."""
+    db = _FakeDb([
+        {"id": "f1", "customer_id": "K1", "filename": "Logo.pdf", "file_size": 1234},
+        {"id": "f2", "customer_id": "K1", "filename": "Logo.pdf", "file_size": 1234},
+    ])
+    items = [{"attachments": [_orphan()]}]
+
+    assert asyncio.run(adopt_inline_attachments(db, items, "K1")) == 0
+    assert items[0]["attachments"][0].get("file_id") is None
+
+
+def test_orphan_of_other_customer_is_not_relinked():
+    db = _FakeDb([{"id": "f1", "customer_id": "K2", "filename": "Logo.pdf", "file_size": 1234}])
+    items = [{"attachments": [_orphan()]}]
+
+    assert asyncio.run(adopt_inline_attachments(db, items, "K1")) == 0
+    assert items[0]["attachments"][0].get("file_id") is None
+
+
+def test_orphan_with_different_size_is_not_relinked():
+    db = _FakeDb([{"id": "f1", "customer_id": "K1", "filename": "Logo.pdf", "file_size": 9999}])
+    items = [{"attachments": [_orphan(size=1234)]}]
+
+    assert asyncio.run(adopt_inline_attachments(db, items, "K1")) == 0
+
+
+def test_intact_reference_is_not_touched_by_relink():
+    db = _FakeDb([{"id": "f1", "customer_id": "K1", "filename": "Logo.pdf", "file_size": 1234}])
+    items = [{"attachments": [{"id": "a1", "file_id": "bereits-da", "filename": "Logo.pdf"}]}]
+
+    assert asyncio.run(adopt_inline_attachments(db, items, "K1")) == 0
+    assert items[0]["attachments"][0]["file_id"] == "bereits-da"
 
 
 def test_adopt_handles_empty_items():

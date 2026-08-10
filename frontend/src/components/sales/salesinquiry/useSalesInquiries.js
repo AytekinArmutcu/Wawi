@@ -484,7 +484,12 @@ export default function useSalesInquiries({ apiClient, toast }) {
             total_price: pos.total_price ? parseFloat(pos.total_price) : null,
             staffed_prices: pos.staffed_prices.map(sp => ({ quantity: parseInt(sp.quantity) || 0 })).filter(sp => sp.quantity > 0),
             group_id: pos.group_id || null,
-            attachments: (pos.attachments || []).map(att => ({ id: att.id, filename: att.filename, file_type: att.file_type, file_size: att.file_size, file_data: att.file_data, uploaded_at: att.uploaded_at })),
+            // Anhänge unverändert durchreichen. Eine Feldliste hatte hier
+            // `file_id`/`display_name` verschluckt (Altlast aus der Base64-Zeit):
+            // die Datei landete in der Ablage, die Position trug aber nur noch
+            // eine tote Hülle — nicht herunterladbar und ohne Beleg-Zuordnung
+            // in den Drucksachen.
+            attachments: pos.attachments || [],
             // Dynamic Product Template
             template_id: pos.template_id || null,
             template_version: pos.template_version || null,

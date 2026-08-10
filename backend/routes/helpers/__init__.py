@@ -108,6 +108,7 @@ from .attachments import (  # noqa: F401
     to_file_meta,
     to_attachment_ref,
     store_customer_file,
+    relink_orphan_attachment,
     adopt_inline_attachments,
     resolve_attachment_contents,
     collect_usages_from_documents,
