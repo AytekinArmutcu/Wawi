@@ -15,7 +15,7 @@ eine getrennte Welt und bleiben davon unberührt.
 from typing import Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 
 from models import CustomerFileCreate, CustomerFileMeta, User
 from .helpers import (
@@ -80,6 +80,49 @@ async def upload_customer_file(
         uploaded_by_name=getattr(current_user, "full_name", None) or current_user.email,
     )
     return CustomerFileMeta(**to_file_meta(file_doc))
+
+
+@router.post("/customer-files/{file_id}/copy", response_model=CustomerFileMeta)
+async def copy_customer_file(
+    file_id: str,
+    payload: dict = Body(...),
+    current_user: User = Depends(get_current_user),
+):
+    """Eine hinterlegte Datei einem weiteren Kunden zuordnen.
+
+    Gebraucht beim RPT-Import in der Verkaufsanfrage: die Anhänge der
+    Quell-Bestellung gehören deren Kunden. Wird in eine Anfrage eines *anderen*
+    Kunden importiert, muss die Datei auch bei diesem hinterlegt sein — sonst
+    hinge sie zwar an der Position, tauchte aber in dessen Drucksachen nie auf.
+
+    Gleicher Kunde oder gleicher Inhalt ⇒ es entsteht nichts Neues,
+    `store_customer_file` dedupliziert über `(customer_id, content_hash)`.
+    """
+    db = get_db()
+    target_customer_id = (payload or {}).get("customer_id")
+    if not target_customer_id:
+        raise HTTPException(status_code=400, detail="customer_id fehlt")
+
+    source = await _get_file_or_404(db, file_id, with_data=True)
+
+    if not await db.customers.find_one({"id": target_customer_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="Kunde nicht gefunden")
+
+    if source["customer_id"] == target_customer_id:
+        return CustomerFileMeta(**to_file_meta(source))
+
+    copied, _ = await store_customer_file(
+        db,
+        target_customer_id,
+        source["filename"],
+        source["file_data"],
+        display_name=source.get("display_name"),
+        file_type=source.get("file_type"),
+        file_size=source.get("file_size"),
+        uploaded_by=current_user.id,
+        uploaded_by_name=getattr(current_user, "full_name", None) or current_user.email,
+    )
+    return CustomerFileMeta(**to_file_meta(copied))
 
 
 @router.get("/customer-files/{file_id}", response_model=CustomerFileMeta)

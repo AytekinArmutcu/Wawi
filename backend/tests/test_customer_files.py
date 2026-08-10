@@ -330,6 +330,68 @@ def test_inline_attachment_is_adopted_on_save(session, customer, cleanup):
 
 
 # ---------------------------------------------------------------------------
+# Kopie zu einem anderen Kunden (RPT-Import aus fremder Bestellung)
+# ---------------------------------------------------------------------------
+
+def test_copy_to_same_customer_returns_the_same_file(session, customer, cleanup):
+    meta = upload_file(session, customer["id"], display_name="Selber Kunde",
+                       data=base64.b64encode(b"%PDF copy-same").decode()).json()
+    cleanup.append(("customer-files", meta["id"]))
+
+    r = session.post(f"{BASE_URL}/api/customer-files/{meta['id']}/copy",
+                     json={"customer_id": customer["id"]}, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == meta["id"], "Gleicher Kunde darf kein Duplikat erzeugen"
+
+
+def test_copy_to_other_customer_creates_own_entry(session, customer, cleanup):
+    """Beim RPT-Import aus der Bestellung eines anderen Kunden muss die Datei
+    auch beim Zielkunden hinterlegt sein — sonst fehlt sie in dessen Drucksachen."""
+    tag = uuid.uuid4().hex[:8]
+    other = session.post(f"{BASE_URL}/api/customers", json={
+        "company": f"Zielkunde {tag}", "first_name": "Z", "last_name": "K",
+        "customer_type": "kunde"}, timeout=TIMEOUT).json()
+    cleanup.append(("customers", other["id"]))
+
+    meta = upload_file(session, customer["id"], display_name="Druckvorlage A",
+                       data=base64.b64encode(b"%PDF copy-cross").decode()).json()
+    cleanup.append(("customer-files", meta["id"]))
+
+    r = session.post(f"{BASE_URL}/api/customer-files/{meta['id']}/copy",
+                     json={"customer_id": other["id"]}, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    copy = r.json()
+    cleanup.append(("customer-files", copy["id"]))
+
+    assert copy["id"] != meta["id"]
+    assert copy["customer_id"] == other["id"]
+    assert copy["display_name"] == "Druckvorlage A"
+
+    # Beim Zielkunden auffindbar
+    listing = session.get(f"{BASE_URL}/api/customers/{other['id']}/files", timeout=TIMEOUT).json()
+    assert any(f["id"] == copy["id"] for f in listing["files"])
+
+    # Zweiter Aufruf dedupliziert über den Inhalts-Hash
+    again = session.post(f"{BASE_URL}/api/customer-files/{meta['id']}/copy",
+                         json={"customer_id": other["id"]}, timeout=TIMEOUT).json()
+    assert again["id"] == copy["id"], "Wiederholtes Kopieren darf nicht duplizieren"
+
+
+def test_copy_rejects_unknown_target_and_missing_id(session, customer, cleanup):
+    meta = upload_file(session, customer["id"],
+                       data=base64.b64encode(b"%PDF copy-invalid").decode()).json()
+    cleanup.append(("customer-files", meta["id"]))
+
+    r404 = session.post(f"{BASE_URL}/api/customer-files/{meta['id']}/copy",
+                        json={"customer_id": "gibt-es-nicht"}, timeout=TIMEOUT)
+    assert r404.status_code == 404
+
+    r400 = session.post(f"{BASE_URL}/api/customer-files/{meta['id']}/copy",
+                        json={}, timeout=TIMEOUT)
+    assert r400.status_code == 400
+
+
+# ---------------------------------------------------------------------------
 # Löschschutz
 # ---------------------------------------------------------------------------
 

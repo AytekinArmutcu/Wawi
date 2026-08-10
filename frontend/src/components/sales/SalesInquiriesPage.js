@@ -66,6 +66,8 @@ const SalesInquiriesPage = ({ apiClient }) => {
         onSelectAll={() => si.setSelectedPoItems(si.selectedPurchaseOrder?.items?.map((_, idx) => idx) || [])}
         onSelectNone={() => si.setSelectedPoItems([])}
         importMode={si.poImportMode} onImportModeChange={si.setPoImportMode}
+        attachmentSelection={si.poAttachmentSelection} onToggleAttachments={si.togglePoAttachmentSelection}
+        targetCustomerId={si.selectedCustomer} importing={si.poImporting}
         onClose={() => si.setShowPoImportModal(false)} onImport={si.importSelectedPoItems} />
     </div>
   );

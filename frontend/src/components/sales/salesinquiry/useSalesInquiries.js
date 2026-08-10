@@ -62,6 +62,10 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const [selectedPurchaseOrder, setSelectedPurchaseOrder] = useState(null);
   const [selectedPoItems, setSelectedPoItems] = useState([]);
   const [poImportMode, setPoImportMode] = useState('replace');
+  // { itemIndex: true } — Anhänge dieser Bestellposition mit übernehmen
+  const [poAttachmentSelection, setPoAttachmentSelection] = useState({});
+  // Der Import kopiert Anhänge ggf. serverseitig — solange läuft er asynchron.
+  const [poImporting, setPoImporting] = useState(false);
 
   // Mode: Create for Purchase Inquiry
   const [createForPurchaseMode, setCreateForPurchaseMode] = useState(false);
@@ -283,19 +287,77 @@ export default function useSalesInquiries({ apiClient, toast }) {
       const response = await apiClient.get(`/purchase-orders/${poSummary.id}`);
       const fullOrder = response.data;
       if (fullOrder.items?.length > 0) {
-        setSelectedPurchaseOrder(fullOrder); setSelectedPoItems(fullOrder.items.map((_, idx) => idx)); setShowPoImportModal(true);
+        setSelectedPurchaseOrder(fullOrder); setSelectedPoItems(fullOrder.items.map((_, idx) => idx));
+        // Anhänge standardmäßig mit übernehmen — abwählbar je Position.
+        const preselected = {};
+        fullOrder.items.forEach((item, idx) => { if (item.attachments?.length > 0) preselected[idx] = true; });
+        setPoAttachmentSelection(preselected);
+        setShowPoImportModal(true);
       } else { toast({ title: "Keine Positionen", description: "Diese Bestellung enthält keine Positionen zum Importieren.", variant: "destructive" }); }
     } catch { toast({ title: "Fehler", description: "Bestellung konnte nicht geladen werden.", variant: "destructive" }); }
   };
 
   const togglePoItemSelection = (itemIndex) => setSelectedPoItems(prev => prev.includes(itemIndex) ? prev.filter(i => i !== itemIndex) : [...prev, itemIndex]);
 
-  const importSelectedPoItems = () => {
+  const togglePoAttachmentSelection = (itemIndex) =>
+    setPoAttachmentSelection(prev => ({ ...prev, [itemIndex]: !prev[itemIndex] }));
+
+  /**
+   * Anhänge einer Bestellposition als Referenzen für die Anfrage aufbereiten.
+   *
+   * Gehört die Bestellung einem anderen Kunden, wird die Datei serverseitig auch
+   * beim Zielkunden hinterlegt (`/customer-files/{id}/copy`, dedupliziert über
+   * den Inhalts-Hash). Ohne das hinge die Datei zwar an der Position, wäre aber
+   * in den Drucksachen des neuen Kunden unsichtbar.
+   */
+  const buildImportedAttachments = async (poItem, sourceCustomerId, targetCustomerId) => {
+    const source = poItem.attachments || [];
+    if (source.length === 0 || !targetCustomerId) return [];
+    const sameCustomer = sourceCustomerId === targetCustomerId;
+    const result = [];
+    for (const att of source) {
+      if (!att.file_id) continue; // Legacy-Inline-Anhang: nicht referenzierbar
+      let fileId = att.file_id;
+      let displayName = att.display_name;
+      if (!sameCustomer) {
+        try {
+          const { data } = await apiClient.post(`/customer-files/${att.file_id}/copy`,
+            { customer_id: targetCustomerId });
+          fileId = data.id; displayName = data.display_name;
+        } catch {
+          continue; // einzelne Datei überspringen statt den Import abzubrechen
+        }
+      }
+      result.push({
+        id: crypto.randomUUID(), file_id: fileId, display_name: displayName,
+        filename: att.filename, file_type: att.file_type, file_size: att.file_size,
+      });
+    }
+    return result;
+  };
+
+  const importSelectedPoItems = async () => {
     if (!selectedPurchaseOrder || selectedPoItems.length === 0) { toast({ title: "Keine Auswahl", description: "Bitte wählen Sie mindestens eine Position aus.", variant: "destructive" }); return; }
+    if (poImporting) return;
+    setPoImporting(true);
+    try {
     let updatedPositions = poImportMode === 'replace' ? [] : (positions.length === 1 && !positions[0].article_id ? [] : [...positions]);
-    let addedCount = 0, mergedCount = 0;
-    selectedPoItems.sort((a, b) => a - b).forEach((itemIndex) => {
+    let addedCount = 0, mergedCount = 0, attachmentCount = 0;
+    const sortedIndexes = [...selectedPoItems].sort((a, b) => a - b);
+    for (const itemIndex of sortedIndexes) {
       const poItem = selectedPurchaseOrder.items[itemIndex];
+
+      // Anhänge nur übernehmen, wenn die Position dafür angehakt ist.
+      const wantsAttachments = Boolean(poAttachmentSelection[itemIndex]) && poItem.attachments?.length > 0;
+      const importedAttachments = wantsAttachments
+        ? await buildImportedAttachments(
+            poItem,
+            poItem.source_customer_id || selectedPurchaseOrder.customer_id,
+            selectedCustomer,
+          )
+        : [];
+      attachmentCount += importedAttachments.length;
+
       const poDate = poItem.date || selectedPurchaseOrder.created_at ? new Date(poItem.date || selectedPurchaseOrder.created_at).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
       const newRptInfo = {
         id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
@@ -305,8 +367,17 @@ export default function useSalesInquiries({ apiClient, toast }) {
       };
       const existingPositionIndex = findDuplicatePosition(updatedPositions, poItem);
       if (existingPositionIndex !== -1) {
-        if (!updatedPositions[existingPositionIndex].rpt_infos) updatedPositions[existingPositionIndex].rpt_infos = [];
-        updatedPositions[existingPositionIndex].rpt_infos.push(newRptInfo); mergedCount++;
+        const target = updatedPositions[existingPositionIndex];
+        if (!target.rpt_infos) target.rpt_infos = [];
+        target.rpt_infos.push(newRptInfo); mergedCount++;
+        // Anhänge an die bestehende Position anhängen, ohne dieselbe Datei doppelt.
+        if (importedAttachments.length > 0) {
+          const known = new Set((target.attachments || []).map(a => a.file_id));
+          target.attachments = [
+            ...(target.attachments || []),
+            ...importedAttachments.filter(a => !known.has(a.file_id)),
+          ];
+        }
       } else {
         updatedPositions.push({
           position_number: updatedPositions.length + 1, rpt_infos: [newRptInfo],
@@ -326,11 +397,12 @@ export default function useSalesInquiries({ apiClient, toast }) {
           template_id: poItem.template_id || null,
           template_version: poItem.template_version || null,
           template_values: poItem.template_values || {},
-          staffed_prices: poItem.staffed_prices || [], attachments: [], total_price: poItem.total_price || ''
+          staffed_prices: poItem.staffed_prices || [], attachments: importedAttachments,
+          total_price: poItem.total_price || ''
         });
         addedCount++;
       }
-    });
+    }
     setPositions(updatedPositions);
     const newSearchTerms = {}, newVariantTerms = {};
     updatedPositions.forEach((pos, idx) => { if (pos.article_name) newSearchTerms[idx] = pos.article_name; if (pos.variant_number) newVariantTerms[idx] = pos.variant_number; });
@@ -338,8 +410,15 @@ export default function useSalesInquiries({ apiClient, toast }) {
     let message = addedCount > 0 && mergedCount > 0 ? `${addedCount} neue Position(en) erstellt, ${mergedCount} RPT-Info(s) zu bestehenden Positionen hinzugefügt.`
       : addedCount > 0 ? `${addedCount} Position(en) aus Bestellung ${selectedPurchaseOrder.order_number} importiert.`
       : mergedCount > 0 ? `${mergedCount} RPT-Info(s) zu bestehenden Positionen mit gleichen Eigenschaften hinzugefügt.` : '';
+    if (attachmentCount > 0) {
+      message += ` ${attachmentCount} Anhang/Anhänge übernommen.`;
+    }
     toast({ title: "Import erfolgreich", description: message });
-    setShowPoImportModal(false); setSelectedPurchaseOrder(null); setSelectedPoItems([]); setPoSearchTerm(''); setPoImportMode('replace');
+    setShowPoImportModal(false); setSelectedPurchaseOrder(null); setSelectedPoItems([]);
+    setPoAttachmentSelection({}); setPoSearchTerm(''); setPoImportMode('replace');
+    } finally {
+      setPoImporting(false);
+    }
   };
 
   // ─── Anhänge ──────────────────────────────────────────────────
@@ -502,6 +581,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
     // PO import
     poSearchTerm, poSearchResults, showPoSearchDropdown, loadingPoSearch, showPoImportModal,
     selectedPurchaseOrder, selectedPoItems, poImportMode, setPoImportMode,
+    poAttachmentSelection, togglePoAttachmentSelection, poImporting,
     setShowPoSearchDropdown, setSelectedPoItems,
     // Actions
     createFolder, deleteFolder, assignToFolder,

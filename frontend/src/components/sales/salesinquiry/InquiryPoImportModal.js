@@ -1,13 +1,21 @@
 import React from 'react';
+import { Paperclip } from 'lucide-react';
 import { Button } from '../../ui/button';
 
 export const InquiryPoImportModal = ({
   show, purchaseOrder, positions, articles,
   selectedItems, onToggleItem, onSelectAll, onSelectNone,
   importMode, onImportModeChange,
+  attachmentSelection = {}, onToggleAttachments, targetCustomerId, importing = false,
   onClose, onImport,
 }) => {
   if (!show || !purchaseOrder) return null;
+
+  // Anhänge der Bestellung gehören deren Kunden. Bei einem anderen Zielkunden
+  // werden sie beim Import zusätzlich dort hinterlegt.
+  const otherCustomer = Boolean(
+    targetCustomerId && purchaseOrder.customer_id && targetCustomerId !== purchaseOrder.customer_id,
+  );
 
   return (
     <div className="modal-overlay" data-testid="po-import-modal" onClick={onClose}>
@@ -90,12 +98,13 @@ export const InquiryPoImportModal = ({
               const variantExistsInPositions = item.variant_id && positions.some(pos => pos.variant_id === item.variant_id);
 
               return (
-                <label
+                <div
                   key={item.id || idx}
-                  className={`flex items-start gap-3 p-3 cursor-pointer hover:bg-gray-50 ${
-                    selectedItems.includes(idx) ? 'bg-blue-50' : ''
-                  } ${variantExistsInPositions ? 'border-l-4 border-l-green-500' : ''}`}
+                  className={`${selectedItems.includes(idx) ? 'bg-blue-50' : ''} ${
+                    variantExistsInPositions ? 'border-l-4 border-l-green-500' : ''
+                  }`}
                 >
+                <label className="flex items-start gap-3 p-3 pb-2 cursor-pointer hover:bg-gray-50">
                   <input
                     type="checkbox"
                     checked={selectedItems.includes(idx)}
@@ -151,6 +160,49 @@ export const InquiryPoImportModal = ({
                     </div>
                   </div>
                 </label>
+
+                {/* Anh&auml;nge der Bestellposition: Uebernahme abfragen.
+                    Bewusst AUSSERHALB des Positions-Labels — eine Checkbox in
+                    einem fremden <label> wuerde beim Klick auch dessen Checkbox
+                    umschalten. */}
+                {item.attachments?.length > 0 && (
+                      <div className="mx-3 mb-3 ml-10 bg-blue-50 border border-blue-200 rounded p-2">
+                        <label className="flex items-start gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(attachmentSelection[idx])}
+                            disabled={!targetCustomerId}
+                            onChange={() => onToggleAttachments(idx)}
+                            className="mt-0.5 rounded"
+                            data-testid={`po-import-attachments-${idx}`}
+                          />
+                          <span className="text-xs text-blue-900">
+                            <strong>
+                              {item.attachments.length === 1
+                                ? 'Anhang mit übernehmen?'
+                                : `${item.attachments.length} Anhänge mit übernehmen?`}
+                            </strong>
+                            <span className="block text-blue-700 mt-0.5">
+                              <Paperclip className="inline h-3 w-3 mr-1" />
+                              {item.attachments
+                                .map((a) => a.display_name || a.filename)
+                                .join(', ')}
+                            </span>
+                            {!targetCustomerId && (
+                              <span className="block text-amber-700 mt-0.5">
+                                Bitte zuerst einen Kunden auswählen
+                              </span>
+                            )}
+                            {targetCustomerId && otherCustomer && (
+                              <span className="block text-blue-700 mt-0.5">
+                                Die Datei wird zusätzlich beim Kunden dieser Anfrage hinterlegt.
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      </div>
+                )}
+                </div>
               );
             })}
           </div>
@@ -162,10 +214,12 @@ export const InquiryPoImportModal = ({
           <Button
             type="button"
             onClick={onImport}
-            disabled={selectedItems.length === 0}
+            disabled={selectedItems.length === 0 || importing}
             data-testid="po-import-confirm-btn"
           >
-            {selectedItems.length} Position(en) {importMode === 'add' ? 'hinzufügen' : 'importieren'}
+            {importing
+              ? 'Wird importiert…'
+              : `${selectedItems.length} Position(en) ${importMode === 'add' ? 'hinzufügen' : 'importieren'}`}
           </Button>
         </div>
       </div>
