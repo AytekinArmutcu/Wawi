@@ -13,6 +13,9 @@ class ProductPropertyOption(BaseModel):
     label: str
     translations: Dict[str, str] = {}
     density: Optional[float] = None  # Materialdichte (g/cm³) - nur für material_types
+    # Klischee-Faktor - nur für color_count_options: Klischees fallen je Farbe an,
+    # der Betrag am Beleg wird damit multipliziert. Fehlt der Wert, gilt 1.
+    cliche_multiplier: Optional[int] = None
     is_active: bool = True
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

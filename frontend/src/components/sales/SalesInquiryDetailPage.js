@@ -183,6 +183,7 @@ const SalesInquiryDetailPage = ({ apiClient }) => {
           index={index}
           resolveProperty={resolveProperty}
           apiClient={apiClient}
+          colorCountOptions={productSettings?.color_count_options}
         />
       ))}
 

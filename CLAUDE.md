@@ -202,6 +202,16 @@ Format: `PREFIX-JJJJ-NNNNN`. Cache wird bei Regeländerung invalidiert
   Die Logik ist in `InquiryFormHelpers.js::calculateWeight` gespiegelt.
 - `utils/pricing.py` — `calculate_item_total`: vor Freigabe Basis-Variante,
   nach Freigabe die per `selected_quantity` gewählte Variante.
+- **Klischeekosten** (`cliche_costs` je Position) sind der Grundbetrag **je Klischee**.
+  Klischees fallen je Farbe an: `resolve_cliche_multiplier` löst über die Farbanzahl
+  (`color_count`) den **Klischee-Faktor** der Option aus Einstellungen → Produkt auf
+  (`ProductPropertyOption.cliche_multiplier`, ohne Wert gilt 1). Effektiv gilt
+  `cliche_costs × Faktor`; das steckt in `recalculate_totals` im **Nettobetrag**,
+  bewusst **nicht** in `calculate_item_total` — das PDF rendert das Klischee als
+  eigene Positionszeile und würde es sonst doppelt zählen. Die Faktoren lädt
+  `routes/helpers/pricing.py::load_cliche_multipliers` einmal je Request
+  (nicht je Beleg — Listen-Endpunkte!). Gespiegelt in `frontend/src/utils/clicheCosts.js`,
+  Anzeige über `components/shared/ClicheCostsDisplay.jsx`.
 - `constants/price_calc.py` — feste Kalkulations-Wertelisten (Folientyp, Material,
   Klebverschluss, Stanzung, Druck, Inlay), gespiegelt in `purchase/inquiry/calcUtils.js`.
 
@@ -252,7 +262,11 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
 - **Keine Index-as-Key** in React-Listen — es wurde bereits systematisch bereinigt
   (composite Keys / `crypto.randomUUID()`-`_uid`).
 - **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,
-  Gewichtsformel und Preis-Kalk-Listen existieren doppelt. Änderungen immer beidseitig.
+  Gewichtsformel, Preis-Kalk-Listen und der Klischee-Faktor
+  (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`) existieren doppelt.
+  Änderungen immer beidseitig.
+- **`db or get_db()` geht nicht**: Motor-`Database`-Objekte werfen bei
+  Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte
   Emergent-Sandbox (`/app/backend/…`). Lokal entspricht das dem Repo-Root.
 - **CORS steht auf `*`** (`server.py`) — für echte Produktion einschränken.
@@ -302,7 +316,10 @@ cd frontend && yarn install && yarn start   # craco start, Port 3000
 ```bash
 cd backend && python -m pytest tests/ -v          # benötigt laufendes Backend + DB
 python -m pytest tests/test_template_fingerprint.py -v
-cd frontend && npx eslint src/...                 # Lint muss grün sein
+cd frontend && npx craco build                    # muss "Compiled successfully" melden
+
+# Undefinierte Bezeichner (z. B. vergessene Props) — der Build fängt die NICHT:
+cd frontend && npx eslint --config eslint.undefcheck.mjs "src/**/*.js" "src/**/*.jsx"
 ```
 
 Die Tests in `backend/tests/` sind überwiegend **Integrationstests**, die per `requests`

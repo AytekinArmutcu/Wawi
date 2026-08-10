@@ -7,6 +7,7 @@ import AlternativesDisplay from '../../shared/AlternativesDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
 import VariantsTable, { generateVariants } from './VariantsTable';
+import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
 
 const PurchaseInquiryItemCard = ({
   item,
@@ -27,6 +28,8 @@ const PurchaseInquiryItemCard = ({
   openPriceCalcModal,
   fileInputRefs,
   apiClient,
+  colorCountOptions,
+  productSettings,
 }) => {
   const purchaseItem = purchaseInquiry.items?.find(p => p.position_number === item.position_number) || {};
   const editItem = editing ? editForm.salesItems[index] : item;
@@ -72,9 +75,9 @@ const PurchaseInquiryItemCard = ({
         {/* RPT/Purchasing fields section - hide Menge/EK/Lieferant when variants exist */}
         {!hasVariants && (
           item.rpt_infos && item.rpt_infos.length > 0 ? (
-            <RptSection item={item} index={index} editing={editing} editForm={editForm} purchaseItem={purchaseItem} purchasePrice={purchasePrice} suppliers={suppliers} updateItem={updateItem} updateItemMultiple={updateItemMultiple} />
+            <RptSection item={item} index={index} editing={editing} editForm={editForm} purchaseItem={purchaseItem} purchasePrice={purchasePrice} suppliers={suppliers} updateItem={updateItem} updateItemMultiple={updateItemMultiple} colorCountOptions={colorCountOptions} />
           ) : (
-            <NoRptSection item={item} index={index} editing={editing} editForm={editForm} purchaseItem={purchaseItem} purchasePrice={purchasePrice} suppliers={suppliers} updateItem={updateItem} updateItemMultiple={updateItemMultiple} />
+            <NoRptSection item={item} index={index} editing={editing} editForm={editForm} purchaseItem={purchaseItem} purchasePrice={purchasePrice} suppliers={suppliers} updateItem={updateItem} updateItemMultiple={updateItemMultiple} colorCountOptions={colorCountOptions} />
           )
         )}
 
@@ -82,14 +85,13 @@ const PurchaseInquiryItemCard = ({
         {hasVariants && (
           <div className="p-3 bg-orange-50 rounded-lg border border-orange-200">
             <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="text-xs text-gray-600 block mb-1">Klischeekosten (€)</label>
-                {editing ? (
-                  <Input type="number" step="0.01" value={editForm.salesItems[index]?.cliche_costs || ''} onChange={(e) => updateItem(index, 'cliche_costs', parseFloat(e.target.value) || null)} placeholder="0.00" className="text-sm" data-testid={`cliche-costs-${index}`} />
-                ) : (
-                  <p className="font-medium">{item.cliche_costs ? `${item.cliche_costs.toFixed(2)} €` : '-'}</p>
-                )}
-              </div>
+              <ClicheCostsDisplay
+                item={editing ? { ...item, ...editForm.salesItems[index] } : item}
+                colorCountOptions={colorCountOptions}
+                editing={editing}
+                onChange={(v) => updateItem(index, 'cliche_costs', v)}
+                testId={index}
+              />
             </div>
           </div>
         )}
@@ -98,7 +100,7 @@ const PurchaseInquiryItemCard = ({
         <ProductSection item={item} />
 
         {/* Produktspezifikation */}
-        <SpecSection item={item} index={index} editing={editing} editItem={editItem} article={article} processingOptions={processingOptions} packagingOptions={packagingOptions} resolveProperty={resolveProperty} updateItem={updateItem} apiClient={apiClient} />
+        <SpecSection item={item} index={index} editing={editing} editItem={editItem} article={article} processingOptions={processingOptions} packagingOptions={packagingOptions} resolveProperty={resolveProperty} productSettings={productSettings} updateItem={updateItem} apiClient={apiClient} />
 
         {/* Staffelmengen */}
         {item.staffed_prices && item.staffed_prices.length > 0 && (
@@ -183,16 +185,15 @@ const PurchaseFields = ({ index, editing, editForm, purchaseItem, purchasePrice,
   </div>
 );
 
-const DeliveryFields = ({ index, editing, editForm, purchaseItem, item, updateItem }) => (
+const DeliveryFields = ({ index, editing, editForm, purchaseItem, item, updateItem, colorCountOptions }) => (
   <div className="grid grid-cols-2 gap-4 p-3 bg-orange-50 rounded-lg border border-orange-200">
-    <div>
-      <label className="text-xs text-gray-600 block mb-1">Klischeekosten (&euro;)</label>
-      {editing ? (
-        <Input type="number" step="0.01" value={editForm.salesItems[index]?.cliche_costs || ''} onChange={(e) => updateItem(index, 'cliche_costs', parseFloat(e.target.value) || null)} placeholder="0.00" className="text-sm" data-testid={`cliche-costs-${index}`} />
-      ) : (
-        <p className="font-medium">{item.cliche_costs ? `${item.cliche_costs.toFixed(2)} €` : '-'}</p>
-      )}
-    </div>
+    <ClicheCostsDisplay
+      item={editing ? { ...item, ...editForm.salesItems[index] } : item}
+      colorCountOptions={colorCountOptions}
+      editing={editing}
+      onChange={(v) => updateItem(index, 'cliche_costs', v)}
+      testId={index}
+    />
     <div>
       <label className="text-xs text-gray-600 block mb-1">Lieferzeit (Wochen)</label>
       {editing ? (
@@ -217,7 +218,7 @@ const DeliveryFields = ({ index, editing, editForm, purchaseItem, item, updateIt
   </div>
 );
 
-const RptSection = ({ item, index, editing, editForm, purchaseItem, purchasePrice, suppliers, updateItem, updateItemMultiple }) => (
+const RptSection = ({ item, index, editing, editForm, purchaseItem, purchasePrice, suppliers, updateItem, updateItemMultiple, colorCountOptions }) => (
   <div className="space-y-2">
     <PurchaseFields index={index} editing={editing} editForm={editForm} purchaseItem={purchaseItem} purchasePrice={purchasePrice} item={item} suppliers={suppliers} updateItem={updateItem} updateItemMultiple={updateItemMultiple} />
     
@@ -258,14 +259,14 @@ const RptSection = ({ item, index, editing, editForm, purchaseItem, purchasePric
       </div>
     ))}
     
-    <DeliveryFields index={index} editing={editing} editForm={editForm} purchaseItem={purchaseItem} item={item} updateItem={updateItem} />
+    <DeliveryFields index={index} editing={editing} editForm={editForm} purchaseItem={purchaseItem} item={item} updateItem={updateItem} colorCountOptions={colorCountOptions} />
   </div>
 );
 
-const NoRptSection = ({ item, index, editing, editForm, purchaseItem, purchasePrice, suppliers, updateItem, updateItemMultiple }) => (
+const NoRptSection = ({ item, index, editing, editForm, purchaseItem, purchasePrice, suppliers, updateItem, updateItemMultiple, colorCountOptions }) => (
   <div className="space-y-4">
     <PurchaseFields index={index} editing={editing} editForm={editForm} purchaseItem={purchaseItem} purchasePrice={purchasePrice} item={item} suppliers={suppliers} updateItem={updateItem} updateItemMultiple={updateItemMultiple} cols={4} />
-    <DeliveryFields index={index} editing={editing} editForm={editForm} purchaseItem={purchaseItem} item={item} updateItem={updateItem} />
+    <DeliveryFields index={index} editing={editing} editForm={editForm} purchaseItem={purchaseItem} item={item} updateItem={updateItem} colorCountOptions={colorCountOptions} />
   </div>
 );
 
@@ -319,7 +320,7 @@ const ProductSection = ({ item }) => (
   </div>
 );
 
-const SpecEditForm = ({ editItem, index, article, updateItem, apiClient }) => {
+const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, apiClient }) => {
   const [template, setTemplate] = useState(null);
 
   useEffect(() => {
@@ -380,8 +381,32 @@ const SpecEditForm = ({ editItem, index, article, updateItem, apiClient }) => {
       {/* Druck (Hauptauswahl) */}
       {article?.has_printing && (
         <div className="grid grid-cols-2 gap-4">
-          <div><label className="text-xs text-gray-600">Druckseiten</label><select className="form-input mt-1 text-sm" value={editItem.print_sides || ''} onChange={(e) => updateItem(index, 'print_sides', e.target.value)}><option value="">Kein Druck</option><option value="one_sided">Einseitig</option><option value="two_sided">Beidseitig</option></select></div>
-          <div><label className="text-xs text-gray-600">Farbanzahl</label><Input type="number" min="0" max="10" value={editItem.color_count || ''} onChange={(e) => updateItem(index, 'color_count', e.target.value)} className="mt-1" /></div>
+          {/* Beide Felder aus Einstellungen → Produkt. Vorher standen hier
+              hartcodierte Werte (one_sided/two_sided) bzw. ein Zahlenfeld — die
+              gepflegten Options-Slugs passten in keins von beidem, die Felder
+              blieben leer und überschrieben den Wert beim Speichern. */}
+          <div>
+            <label className="text-xs text-gray-600">Druckseiten</label>
+            <select className="form-input mt-1 text-sm" value={editItem.print_sides || ''}
+              onChange={(e) => updateItem(index, 'print_sides', e.target.value)}
+              data-testid={`print-sides-${index}`}>
+              <option value="">Kein Druck</option>
+              {(productSettings?.print_sides_options || []).filter(o => o.is_active !== false).map(o => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-xs text-gray-600">Farbanzahl</label>
+            <select className="form-input mt-1 text-sm" value={editItem.color_count || ''}
+              onChange={(e) => updateItem(index, 'color_count', e.target.value)}
+              data-testid={`color-count-${index}`}>
+              <option value="">Keine Angabe</option>
+              {(productSettings?.color_count_options || []).filter(o => o.is_active !== false).map(o => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          </div>
         </div>
       )}
 
@@ -412,14 +437,14 @@ const SpecEditForm = ({ editItem, index, article, updateItem, apiClient }) => {
 };
 
 const SpecReadOnly = ({ item, resolveProperty }) => {
-  return <ProductSpecDisplay item={item} resolveProperty={resolveProperty} showBoxQuantity emptyMessage="Keine Spezifikationen" />;
+  return <ProductSpecDisplay item={item} resolveProperty={resolveProperty}  emptyMessage="Keine Spezifikationen" />;
 };
 
-const SpecSection = ({ item, index, editing, editItem, article, processingOptions, packagingOptions, resolveProperty, updateItem, apiClient }) => (
+const SpecSection = ({ item, index, editing, editItem, article, processingOptions, packagingOptions, resolveProperty, productSettings, updateItem, apiClient }) => (
   <div className="border-t pt-4">
     <h4 className="font-semibold text-gray-900 mb-3">Produktspezifikation</h4>
     {editing ? (
-      <SpecEditForm editItem={editItem} index={index} article={article} processingOptions={processingOptions} packagingOptions={packagingOptions} updateItem={updateItem} apiClient={apiClient} />
+      <SpecEditForm editItem={editItem} index={index} article={article} processingOptions={processingOptions} packagingOptions={packagingOptions} productSettings={productSettings} updateItem={updateItem} apiClient={apiClient} />
     ) : (
       <div className="bg-gray-50 rounded-lg p-3">
         <SpecReadOnly item={item} resolveProperty={resolveProperty} />

@@ -16,11 +16,34 @@ from models import (
     OrderFolder, OrderFolderCreate, OrderFolderUpdate,
     ProductionPlanEntry, ProductionPlanEntryUpdate
 )
-from .helpers import get_db, get_current_user, generate_order_number, get_transport_webhook_url
+from .helpers import (
+    get_db, get_current_user, generate_order_number, get_transport_webhook_url,
+    load_cliche_multipliers,
+)
+from utils.pricing import sum_cliche
 
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
+
+
+# Felder, die eine Einkaufsanfrage in die verknüpfte Verkaufsanfrage zurückspiegelt.
+#
+# Die Verkaufsanfrage führt die Spezifikation: `PurchaseInquiryDetailPage` baut
+# Anzeige und Bearbeiten-Formular aus deren Positionen auf. Ohne Rückspiegelung
+# landet eine im Einkauf geänderte Farbanzahl zwar in der Einkaufsanfrage, wird
+# aber nie angezeigt und beim nächsten Öffnen wieder überschrieben.
+SYNC_PURCHASE_TO_SALES_FIELDS = (
+    # einkaufsseitig erfasst
+    "cliche_costs", "delivery_time_min", "delivery_time_max",
+    "supplier_id", "supplier_name",
+    # Spezifikation, in der Einkaufsmaske editierbar
+    "material", "material_thickness", "print_sides", "color_count",
+    "width", "length", "weight_per_1000",
+    "bottom_width", "bottom_fold", "header_size", "side_pocket", "folds", "flap",
+    "compound_materials",
+    "template_id", "template_version", "template_values",
+)
 
 
 def _visible_folder_query(current_user: User) -> dict:
@@ -225,12 +248,11 @@ async def update_purchase_inquiry(inquiry_id: str, inquiry_data: dict, current_u
                 # Find matching sales item by position_number
                 for s_item in sales_items:
                     if s_item.get("position_number") == p_item.get("position_number"):
-                        # Sync purchase-specific fields to sales inquiry
-                        s_item["cliche_costs"] = p_item.get("cliche_costs")
-                        s_item["delivery_time_min"] = p_item.get("delivery_time_min")
-                        s_item["delivery_time_max"] = p_item.get("delivery_time_max")
-                        s_item["supplier_id"] = p_item.get("supplier_id")
-                        s_item["supplier_name"] = p_item.get("supplier_name")
+                        # Nur mitgeschickte Felder übernehmen: `.get()` hätte bei einem
+                        # Teil-Update die Verkaufsanfrage geleert.
+                        for key in SYNC_PURCHASE_TO_SALES_FIELDS:
+                            if key in p_item:
+                                s_item[key] = p_item[key]
                         if p_item.get("quantity"):
                             s_item["quantity"] = p_item.get("quantity")
                         break
@@ -267,7 +289,10 @@ async def get_purchase_orders(current_user: User = Depends(get_current_user)):
     """Get all purchase orders"""
     db = get_db()
     orders = await db.purchase_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
-    
+
+    # Einmal je Request laden statt pro Beleg
+    cliche_multipliers = await load_cliche_multipliers(db)
+
     # Handle legacy data with missing required fields
     for order in orders:
         if not order.get("sales_quote_id"):
@@ -276,7 +301,7 @@ async def get_purchase_orders(current_user: User = Depends(get_current_user)):
             order["quote_number"] = order.get("order_number", "N/A")
         if order.get("total_amount") is None:
             items = order.get("items", [])
-            order["total_amount"] = sum(float(item.get("total_price", 0) or 0) for item in items)
+            order["total_amount"] = sum(float(item.get("total_price", 0) or 0) for item in items) + sum_cliche(items, cliche_multipliers)
         if not order.get("customer_id"):
             order["customer_id"] = "unknown"
         if not order.get("customer_name"):
@@ -359,7 +384,8 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
     if order_update.items is not None:
         update_data["items"] = [item.dict() if hasattr(item, 'dict') else item for item in order_update.items]
         # Recalculate total_amount from items
-        update_data["total_amount"] = sum(float(it.get("total_price", 0) if isinstance(it, dict) else getattr(it, 'total_price', 0) or 0) for it in order_update.items)
+        _po_items = update_data["items"]
+        update_data["total_amount"] = sum(float(it.get("total_price", 0) or 0) for it in _po_items) + sum_cliche(_po_items, await load_cliche_multipliers(db))
         # Audit-Log: Änderungen an Positionen protokollieren
         from .helpers import build_item_audit_entries
         new_entries = build_item_audit_entries(
@@ -386,7 +412,7 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
         update_data["items"] = items
         # Rebuild total_amount if items list was newly constructed
         if "total_amount" not in update_data:
-            update_data["total_amount"] = sum(float(it.get("total_price", 0) or 0) for it in items)
+            update_data["total_amount"] = sum(float(it.get("total_price", 0) or 0) for it in items) + sum_cliche(items, await load_cliche_multipliers(db))
         # Audit-log: order-level supplier change
         supplier_audit = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -441,7 +467,8 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
             conf_number = await generate_confirmation_number()
             
             items = existing.get("items", [])
-            subtotal = sum(float(it.get("total_price", 0) or 0) for it in items)
+            subtotal = round(sum(float(it.get("total_price", 0) or 0) for it in items)
+                             + sum_cliche(items, await load_cliche_multipliers(db)), 2)
             tax_amount = round(subtotal * 0.19, 2)
             total_amount = round(subtotal + tax_amount, 2)
             
@@ -594,7 +621,9 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
     pseudo = await _auto_link_articles(db, pseudo)
     processed_items = pseudo["items"]
 
-    total_amount = round(sum(it.get("total_price", 0) for it in processed_items), 2)
+    qc_cliche_multipliers = await load_cliche_multipliers(db)
+    total_amount = round(sum(it.get("total_price", 0) for it in processed_items)
+                         + sum_cliche(processed_items, qc_cliche_multipliers), 2)
 
     now = datetime.now(timezone.utc)
     order_number = await generate_order_number()
@@ -609,12 +638,18 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
         quote_items = []
         for it in processed_items:
             qi = {**it}
-            unit_price = it.get("sales_price_per_1000", 0)
+            price_per_1000 = float(it.get("sales_price_per_1000") or 0)
             qty = it.get("quantity", 0)
-            qi["unit_price"] = unit_price
-            qi["total_price"] = round(qty / 1000.0 * unit_price, 2)
+            # unit_price ist überall der Preis JE STÜCK (vgl. sales.py convert-to-quote).
+            # Hier stand vorher der Preis je 1000 – GET /sales-quotes rechnet daraus
+            # per Backfill `price_per_1000 = unit_price * 1000` und kam damit auf das
+            # 1000-fache der echten Summe.
+            qi["price_per_1000"] = price_per_1000
+            qi["unit_price"] = price_per_1000 / 1000 if price_per_1000 else 0
+            qi["total_price"] = round(qty / 1000.0 * price_per_1000, 2)
             quote_items.append(qi)
-        q_subtotal = round(sum(qi.get("total_price", 0) for qi in quote_items), 2)
+        q_subtotal = round(sum(qi.get("total_price", 0) for qi in quote_items)
+                           + sum_cliche(quote_items, qc_cliche_multipliers), 2)
         q_tax = round(q_subtotal * 0.19, 2)
         customer_name = customer_display
         quote_doc = {
@@ -662,7 +697,8 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
     if status_target == "ordered":
         from .helpers import generate_confirmation_number
         conf_number = await generate_confirmation_number()
-        subtotal_oc = round(sum(float(it.get("quantity", 0)) / 1000.0 * float(it.get("sales_price_per_1000", 0)) for it in processed_items), 2)
+        subtotal_oc = round(sum(float(it.get("quantity", 0)) / 1000.0 * float(it.get("sales_price_per_1000", 0)) for it in processed_items)
+                            + sum_cliche(processed_items, qc_cliche_multipliers), 2)
         tax_oc = round(subtotal_oc * 0.19, 2)
         await db.order_confirmations.insert_one({
             "id": str(uuid.uuid4()),
@@ -747,7 +783,7 @@ async def combine_purchase_orders(data: dict, current_user: User = Depends(get_c
         if order.get("notes"):
             combined_notes_parts.append(f"[{order['order_number']}] {order['notes']}")
     
-    total_amount = sum(float(it.get("total_price", 0) or 0) for it in combined_items)
+    total_amount = sum(float(it.get("total_price", 0) or 0) for it in combined_items) + sum_cliche(combined_items, await load_cliche_multipliers(db))
     combined_notes = "\n".join(combined_notes_parts) if combined_notes_parts else None
     
     # Use first order's supplier info
@@ -2110,6 +2146,7 @@ async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get
     # Load dynamic Product-Templates for positions
     templates_map = await load_templates_for_items(order.get('items') or [])
     pdf_service.set_templates_data(templates_map)
+    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
     
     html_content = pdf_service.generate_purchase_order_html(order, supplier_data)
     pdf_path = pdf_service.generate_pdf(html_content, f"order_{order['order_number']}.pdf", "/tmp/orders")
@@ -2194,6 +2231,7 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     # E-Mail-HTML über denselben Helper wie die Vorschau
     html_content, templates_map, supplier_data = await render_purchase_order_email(db, order, language, message)
     pdf_service.set_templates_data(templates_map)
+    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
 
     # Load translation data for non-German PDFs
     if language != "de":

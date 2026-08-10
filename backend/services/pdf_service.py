@@ -125,6 +125,29 @@ class PDFService:
         self._product_settings_cache = product_settings
         self._articles_cache = articles or []
 
+    def set_cliche_multipliers(self, multipliers: dict = None):
+        """Klischee-Faktoren je Farbanzahl (aus den Produkteinstellungen).
+
+        Ohne Aufruf gilt überall Faktor 1 – Bestandsverhalten.
+        """
+        self._cliche_multipliers = multipliers or {}
+
+    def _cliche_for(self, pos: dict):
+        """Effektive Klischeekosten einer Position: ``(betrag, faktor)``.
+
+        Klischees fallen je Farbe an; der erfasste Betrag ist der Grundpreis
+        je Platte. Rechenlogik geteilt mit ``utils/pricing.py``.
+        """
+        from utils.pricing import resolve_cliche_multiplier
+        raw = pos.get('cliche_costs')
+        base = float(raw) if raw and float(raw) > 0 else 0.0
+        if base <= 0:
+            return 0.0, 1
+        factor = resolve_cliche_multiplier(
+            pos.get('color_count'), getattr(self, '_cliche_multipliers', None)
+        )
+        return round(base * factor, 2), factor
+
     def set_templates_data(self, templates_map: dict = None):
         """Provide pre-loaded Product-Templates keyed by f"{template_id}:{version}".
 
@@ -565,17 +588,24 @@ class PDFService:
     @staticmethod
     def _render_cliche_row(
         pos_counter: int, cliche_label: str, article_name: str,
-        cliche_val: float, primary: str,
+        cliche_val: float, primary: str, factor: int = 1,
     ) -> str:
-        """Render a cliche cost position row"""
+        """Render a cliche cost position row.
+
+        ``factor`` ist der Klischee-Faktor der Farbanzahl (ein Klischee je
+        Farbe). Bei 1 bleibt die Zeile wie bisher; darüber wird die Menge als
+        Faktor ausgewiesen und der Einzelpreis ist der Grundbetrag je Platte.
+        """
+        qty = max(int(factor or 1), 1)
+        unit_val = cliche_val / qty if qty else cliche_val
         return f"""
                 <tr>
                     <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600; color: {primary};">{pos_counter}</td>
                     <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
                         <div style="font-weight: 600; color: #1f2937;">{cliche_label} {article_name}</div>
                     </td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">1</td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{cliche_val:.2f} €</td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{qty}</td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{unit_val:.2f} €</td>
                     <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{cliche_val:.2f} €</td>
                 </tr>
                 """
@@ -620,8 +650,7 @@ class PDFService:
             total_price = compute_position_total(qty, price_per_1000, pos.get('total_price', 0))
             net_total += total_price
 
-            cliche = pos.get('cliche_costs')
-            cliche_val = float(cliche) if cliche and float(cliche) > 0 else 0
+            cliche_val, cliche_factor = self._cliche_for(pos)
             if cliche_val > 0:
                 cliche_total += cliche_val
 
@@ -806,8 +835,7 @@ class PDFService:
             price_per_1000 = float(pos.get('price_per_1000', 0) or 0)
             total_price = float(pos.get('total_price', 0) or 0)
 
-            cliche = pos.get('cliche_costs')
-            cliche_val = float(cliche) if cliche and float(cliche) > 0 else 0
+            cliche_val, cliche_factor = self._cliche_for(pos)
             if cliche_val > 0:
                 cliche_total += cliche_val
 
@@ -846,7 +874,7 @@ class PDFService:
             if cliche_val > 0:
                 pos_counter += 1
                 items_html += self._render_cliche_row(
-                    pos_counter, cliche_label, article_name, cliche_val, primary,
+                    pos_counter, cliche_label, article_name, cliche_val, primary, cliche_factor,
                 )
 
         # Add cliche total to net_total
@@ -1162,8 +1190,7 @@ class PDFService:
         for item in items:
             qty_formatted = self._format_number(int(item.get('quantity', 0)))
 
-            cliche = item.get('cliche_costs')
-            cliche_val = float(cliche) if cliche and float(cliche) > 0 else 0
+            cliche_val, cliche_factor = self._cliche_for(item)
             if cliche_val > 0:
                 cliche_total += cliche_val
 
@@ -1190,7 +1217,7 @@ class PDFService:
             if cliche_val > 0:
                 pos_counter += 1
                 items_html += self._render_cliche_row(
-                    pos_counter, cliche_label, article_name, cliche_val, primary,
+                    pos_counter, cliche_label, article_name, cliche_val, primary, cliche_factor,
                 )
 
         if cliche_total > 0:
@@ -1275,8 +1302,7 @@ class PDFService:
             unit_price = float(pos.get('unit_price', 0) or 0)
             total_price = float(pos.get('total_price', 0) or 0)
 
-            cliche = pos.get('cliche_costs')
-            cliche_val = float(cliche) if cliche and float(cliche) > 0 else 0
+            cliche_val, cliche_factor = self._cliche_for(pos)
             if cliche_val > 0:
                 cliche_total += cliche_val
 
@@ -1307,8 +1333,11 @@ class PDFService:
 
             if cliche_val > 0:
                 pos_counter += 1
+                # Label war hier hartcodiert deutsch – eine englische/türkische AB
+                # zeigte trotzdem "Klischeekosten zu".
                 items_html += self._render_cliche_row(
-                    pos_counter, "Klischeekosten zu", article_name, cliche_val, primary,
+                    pos_counter, self._get_cliche_label(language), article_name,
+                    cliche_val, primary, cliche_factor,
                 )
 
         if cliche_total > 0:

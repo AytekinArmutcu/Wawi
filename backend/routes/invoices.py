@@ -18,7 +18,8 @@ from .helpers import (
     get_db, get_current_user,
     generate_invoice_number, generate_credit_note_number, generate_dunning_number,
     generate_storno_number,
-    calculate_due_date, calculate_commission, get_skonto_config
+    calculate_due_date, calculate_commission, get_skonto_config,
+    load_cliche_multipliers
 )
 
 router = APIRouter()
@@ -847,6 +848,7 @@ async def get_invoice_pdf(invoice_id: str, current_user: User = Depends(get_curr
     from .helpers import load_templates_for_items
     templates_map = await load_templates_for_items(invoice.get('items') or [])
     pdf_service.set_templates_data(templates_map)
+    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
     
     html_content = pdf_service.generate_invoice_html(invoice, customer_data)
     is_storno = invoice.get('is_storno', False)
@@ -1932,6 +1934,7 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     from .helpers import load_templates_for_items
     templates_map = await load_templates_for_items(invoice.get('items') or [])
     pdf_service.set_templates_data(templates_map)
+    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
 
     # Build email HTML
     company_name = (company_settings or {}).get("company_name", "Business Central")
@@ -2063,6 +2066,7 @@ async def get_invoice_einvoice(invoice_id: str, format: str, current_user: User 
     pdf_service.set_translation_data(product_settings, articles)
     templates_map = await load_templates_for_items(invoice.get("items") or [])
     pdf_service.set_templates_data(templates_map)
+    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
 
     html_content = pdf_service.generate_invoice_html(invoice, customer)
     pdf_path = generator.build_zugferd_pdf(invoice, html_content, company=company, customer=customer)

@@ -6,6 +6,8 @@ import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
 import AlternativesDisplay from '../../shared/AlternativesDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
+import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
+import { sumCliche } from '../../../utils/clicheCosts';
 
 // -- shared helpers used by both QuoteItemCard and QuoteVariantsSection --
 // Before approval: base variant (first). After approval: user-selected variant.
@@ -27,10 +29,12 @@ const calcItemTotalFromVariants = (item, quoteStatus) => {
   return vk * qty / 1000;
 };
 
-const recalcTotals = (items, quoteStatus) => {
-  const subtotal = items.reduce((sum, it) => {
+// Klischeekosten zählen zum Netto (Spiegel von utils/pricing.recalculate_totals)
+const recalcTotals = (items, quoteStatus, colorCountOptions) => {
+  const goods = items.reduce((sum, it) => {
     return sum + (it.variants?.length > 0 ? calcItemTotalFromVariants(it, quoteStatus) : (it.total_price || 0));
   }, 0);
+  const subtotal = goods + sumCliche(items, colorCountOptions);
   const tax_amount = subtotal * 0.19;
   return { subtotal, tax_amount, total_amount: subtotal + tax_amount };
 };
@@ -38,6 +42,7 @@ const recalcTotals = (items, quoteStatus) => {
 const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
+  const colorCountOptions = productSettings?.color_count_options || [];
 
   // Load product-template for dynamic form in edit mode
   const [template, setTemplate] = useState(null);
@@ -66,14 +71,14 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
     if (editing) {
       const items = [...editForm.items];
       items[index] = { ...items[index], price_per_1000: pricePer1000, unit_price: unitPrice, total_price: totalPrice };
-      const totals = recalcTotals(items, quote?.status);
+      const totals = recalcTotals(items, quote?.status, colorCountOptions);
       setEditForm({ ...editForm, items, ...totals });
       toast({ title: "Preis übernommen", description: `${label}: ${pricePer1000.toFixed(2)} €/1000` });
     } else {
       try {
         const updatedItems = [...quote.items];
         updatedItems[index] = { ...updatedItems[index], price_per_1000: pricePer1000, unit_price: unitPrice, total_price: totalPrice };
-        const totals = recalcTotals(updatedItems, quote?.status);
+        const totals = recalcTotals(updatedItems, quote?.status, colorCountOptions);
         await apiClient.put(endpoint, { ...quote, items: updatedItems, ...totals });
         toast({ title: "Preis übernommen", description: `${label}: ${pricePer1000.toFixed(2)} €/1000` });
         onLoadData();
@@ -225,15 +230,17 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                   <span className="font-medium ml-2">{item.supplier_name}</span>
                 </div>
               )}
-              {(item.cliche_costs !== null && item.cliche_costs !== undefined) && (
-                <div>
-                  <span className="text-[#86154B]">Klischeekosten:</span>
-                  {editing ? (
-                    <Input type="number" step="0.01" className="h-7 w-28 inline-block ml-2 text-sm" value={editItem?.cliche_costs ?? ''} onChange={(e) => onUpdateItem(index, 'cliche_costs', parseFloat(e.target.value) || 0)} />
-                  ) : (
-                    <span className="font-medium ml-2">{item.cliche_costs?.toFixed(2)} €</span>
-                  )}
-                </div>
+              {/* Im Bearbeiten-Modus immer sichtbar – vorher gab es ohne bereits
+                  gesetzten Wert gar kein Eingabefeld (Bestellung machte es anders). */}
+              {(editing || (item.cliche_costs !== null && item.cliche_costs !== undefined)) && (
+                <ClicheCostsDisplay
+                  item={editing ? { ...item, ...editItem } : item}
+                  colorCountOptions={colorCountOptions}
+                  editing={editing}
+                  onChange={(v) => onUpdateItem(index, 'cliche_costs', v)}
+                  testId={index}
+                  compact
+                />
               )}
               {(item.delivery_time_min || item.delivery_time_max) && (
                 <div>
@@ -276,15 +283,17 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
         )}
 
         {/* Klischeekosten bei Artikel separat anzeigen */}
-        {(item.variants && item.variants.length > 0) && (item.cliche_costs !== null && item.cliche_costs !== undefined) && (
+        {(item.variants && item.variants.length > 0) && (editing || (item.cliche_costs !== null && item.cliche_costs !== undefined)) && (
           <div className="bg-orange-50 border border-orange-200 rounded-lg p-3">
             <div className="text-sm">
-              <span className="text-[#86154B]">Klischeekosten:</span>
-              {editing ? (
-                <Input type="number" step="0.01" className="h-7 w-28 inline-block ml-2 text-sm" value={editItem?.cliche_costs ?? ''} onChange={(e) => onUpdateItem(index, 'cliche_costs', parseFloat(e.target.value) || 0)} />
-              ) : (
-                <span className="font-medium ml-2">{item.cliche_costs?.toFixed(2)} €</span>
-              )}
+              <ClicheCostsDisplay
+                item={editing ? { ...item, ...editItem } : item}
+                colorCountOptions={colorCountOptions}
+                editing={editing}
+                onChange={(v) => onUpdateItem(index, 'cliche_costs', v)}
+                testId={`var-${index}`}
+                compact
+              />
             </div>
           </div>
         )}
@@ -469,6 +478,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                 setEditForm={setEditForm}
                 suppliers={suppliers || []}
                 saveEndpoint={endpoint}
+                colorCountOptions={colorCountOptions}
               />
             )}
           </div>
@@ -525,6 +535,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                 setEditForm={setEditForm}
                 suppliers={suppliers || []}
                 saveEndpoint={endpoint}
+                colorCountOptions={colorCountOptions}
               />
             )}
           </div>
@@ -535,7 +546,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
 };
 
 /** Variants table with VK price selection for quotes */
-const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint }) => {
+const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint, colorCountOptions }) => {
   const [expandedVariant, setExpandedVariant] = useState(null);
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
 
@@ -543,7 +554,7 @@ const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClient, toas
 
   // Bind shared helpers to this component's quote status
   const calcItemTotal = (item) => calcItemTotalFromVariants(item, quote?.status);
-  const recalc = (items) => recalcTotals(items, quote?.status);
+  const recalc = (items) => recalcTotals(items, quote?.status, colorCountOptions);
 
   const selectVariantVk = async (vi, priceStr, label) => {
     const vkPer1000 = parsePrice(priceStr);

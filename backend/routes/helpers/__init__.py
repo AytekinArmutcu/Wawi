@@ -71,6 +71,8 @@ from .variants import (  # noqa: F401
     find_duplicate_variant,
 )
 
+from .pricing import load_cliche_multipliers  # noqa: F401
+
 from .weight_rules import (  # noqa: F401
     ASSIGNMENT_LISTS,
     normalize_product_key,

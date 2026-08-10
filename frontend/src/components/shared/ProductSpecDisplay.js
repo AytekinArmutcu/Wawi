@@ -8,7 +8,6 @@ import React from 'react';
  * @param {Object}   item             - The item/position data object
  * @param {Function} resolveProperty  - Resolves property keys to labels
  * @param {Object}   [decorations]    - Optional decoration overrides (purple text)
- * @param {boolean}  [showBoxQuantity]- Show "(X Stk)" after Karton value
  * @param {boolean}  [compoundAsVerbund] - Show compound materials as separate "Verbund X" rows
  * @param {string}   [emptyMessage]   - Custom empty message
  */
@@ -16,7 +15,6 @@ const ProductSpecDisplay = ({
   item,
   resolveProperty,
   decorations,
-  showBoxQuantity = false,
   compoundAsVerbund = false,
   emptyMessage = 'Keine Produktspezifikationen vorhanden',
 }) => {
@@ -50,12 +48,16 @@ const ProductSpecDisplay = ({
 
   // Druck (Hauptauswahl)
   const hasPrintSides = item.print_sides && item.print_sides !== 'none';
-  const hasColorCount = item.color_count && parseInt(item.color_count) > 0;
+  // Farbanzahl ist ein Options-Slug aus den Produkteinstellungen, keine Zahl:
+  // `parseInt('fz2')` ist NaN und hat die Angabe bisher verschluckt.
+  // Spiegel der Backend-Prüfung in email_service.py::_format_print_chunk.
+  const hasColorCount = item.color_count && String(item.color_count) !== '0';
   const hasPrintMotif = !!item.print_motif;
   if (hasPrintSides || hasColorCount || hasPrintMotif) {
     const parts = [
       hasPrintSides ? resolveProperty(item.print_sides, 'print_sides') : null,
-      hasColorCount ? `${resolveProperty(item.color_count, 'color_count')}-farbig` : null,
+      // Kein hartes "-farbig" mehr – das Label kommt aus den Einstellungen
+      hasColorCount ? resolveProperty(item.color_count, 'color_count') : null,
       hasPrintMotif ? `Motiv: ${resolveProperty(item.print_motif, 'print_motif')}` : null,
     ].filter(Boolean).join(' / ');
     specs.push({ label: 'Druck', value: decorate('print_sides', parts) });

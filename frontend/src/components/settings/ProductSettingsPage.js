@@ -46,7 +46,7 @@ const ProductSettingsPage = ({ apiClient }) => {
               title={cat.title} settingsKey={cat.key}
               items={ps.getItems(cat.key)} newItem={ps.newItems[cat.key]}
               setNewItem={ps.setNewItem} placeholder={cat.placeholder}
-              showDensity={cat.showDensity}
+              showDensity={cat.showDensity} showClicheMultiplier={cat.showClicheMultiplier}
               openSections={ps.openSections} setOpenSections={ps.setOpenSections}
               expandedTranslations={ps.expandedTranslations} setExpandedTranslations={ps.setExpandedTranslations}
               addItem={ps.addItem} toggleItem={ps.toggleItem}

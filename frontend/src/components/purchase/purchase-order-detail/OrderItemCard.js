@@ -6,6 +6,7 @@ import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
 import AttachmentList from '../../shared/AttachmentList';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
+import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
 
 const OrderItemCard = ({
   item,
@@ -19,6 +20,8 @@ const OrderItemCard = ({
   openDecorateModal,
   apiClient,
 }) => {
+  const colorCountOptions = productSettings?.color_count_options || [];
+
   // Load product-template for dynamic form in edit mode
   const [template, setTemplate] = useState(null);
   useEffect(() => {
@@ -201,10 +204,13 @@ const OrderItemCard = ({
         {/* Klischeekosten + Lieferant in edit mode */}
         {editing && (
           <div className="grid grid-cols-4 gap-4">
-            <div>
-              <p className="text-xs text-gray-600 mb-1">Klischeekosten (€)</p>
-              <Input type="number" step="0.01" value={editItem?.cliche_costs ?? ''} onChange={(e) => updateItem(index, 'cliche_costs', e.target.value ? parseFloat(e.target.value) : null)} data-testid={`item-cliche-costs-${index}`} />
-            </div>
+            <ClicheCostsDisplay
+              item={{ ...item, ...editItem }}
+              colorCountOptions={colorCountOptions}
+              editing
+              onChange={(v) => updateItem(index, 'cliche_costs', v)}
+              testId={`item-${index}`}
+            />
             <div className="col-span-2">
               <p className="text-xs text-gray-600 mb-1">Lieferant</p>
               <select
@@ -239,10 +245,7 @@ const OrderItemCard = ({
                 </div>
               )}
               {(item.cliche_costs !== null && item.cliche_costs !== undefined) && (
-                <div>
-                  <span className="text-[#86154B]">Klischeekosten:</span>
-                  <span className="font-medium ml-2">{item.cliche_costs?.toFixed(2)} €</span>
-                </div>
+                <ClicheCostsDisplay item={item} colorCountOptions={colorCountOptions} testId={`item-${index}`} compact />
               )}
               {(item.supplier_delivery_time_min || item.supplier_delivery_time_max) && (
                 <div>

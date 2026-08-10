@@ -5,8 +5,9 @@ import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
 import AlternativesDisplay from '../../shared/AlternativesDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import { generateVariants } from '../../purchase/inquiry/VariantsTable';
+import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
 
-const SalesInquiryItemCard = ({ item, index, resolveProperty, apiClient }) => (
+const SalesInquiryItemCard = ({ item, index, resolveProperty, apiClient, colorCountOptions }) => (
   <div className="card" data-testid={`position-${index}`}>
     <div className="card-header">
       <h3 className="card-title">Position {item.position_number}</h3>
@@ -22,10 +23,7 @@ const SalesInquiryItemCard = ({ item, index, resolveProperty, apiClient }) => (
       {/* Klischeekosten und Lieferzeit */}
       {(item.cliche_costs || item.delivery_time_min || item.delivery_time_max) && (
         <div className="grid grid-cols-2 gap-4 p-3 bg-orange-50 rounded-lg border border-orange-200">
-          <div>
-            <p className="text-xs text-gray-600">Klischeekosten</p>
-            <p className="font-medium">{item.cliche_costs ? `${item.cliche_costs.toFixed(2)} €` : '-'}</p>
-          </div>
+          <ClicheCostsDisplay item={item} colorCountOptions={colorCountOptions} testId={index} />
           <div>
             <p className="text-xs text-gray-600">Lieferzeit (Wochen)</p>
             <p className="font-medium">
@@ -165,7 +163,7 @@ const SpecSection = ({ item, resolveProperty, apiClient }) => {
     <div className="border-t pt-4">
       <h4 className="font-semibold text-gray-900 mb-3">Produktspezifikation</h4>
       <div className="bg-gray-50 rounded-lg p-3">
-        <ProductSpecDisplay item={item} resolveProperty={resolveProperty} showBoxQuantity emptyMessage="Keine Spezifikationen" />
+        <ProductSpecDisplay item={item} resolveProperty={resolveProperty}  emptyMessage="Keine Spezifikationen" />
       </div>
 
       <TemplateValuesDisplay

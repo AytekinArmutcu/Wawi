@@ -7,7 +7,8 @@ export const PROPERTY_CATEGORIES = [
   { title: 'Material-Typen', key: 'material_types', placeholder: 'Bezeichnung (z.B. PLA Biokunststoff)', showDensity: true, group: 'material' },
   { title: 'Material-Optik', key: 'material_look_options', placeholder: 'Bezeichnung (z.B. Glänzend)', group: 'material' },
   { title: 'Druckseiten', key: 'print_sides_options', placeholder: 'Bezeichnung (z.B. Einseitig)', group: 'print' },
-  { title: 'Farbanzahl', key: 'color_count_options', placeholder: 'Bezeichnung (z.B. 4 Farben)', group: 'print' },
+  // Klischee-Faktor: ein Klischee je Farbe – multipliziert die Klischeekosten am Beleg
+  { title: 'Farbanzahl', key: 'color_count_options', placeholder: 'Bezeichnung (z.B. 4 Farben)', showClicheMultiplier: true, group: 'print' },
   { title: 'Druckmotiv', key: 'print_motif_options', placeholder: 'Bezeichnung (z.B. Logo)', group: 'print' }
 ];
 
@@ -20,7 +21,7 @@ export default function useProductSettings({ apiClient, toast }) {
   const [loading, setLoading] = useState(true);
   const confirm = useConfirm();
   const [settings, setSettings] = useState(null);
-  const [openSections, setOpenSections] = useState({ 'Material-Typen': true });
+  const [openSections, setOpenSections] = useState({ 'Material-Typen': true, 'Farbanzahl': true });
   const [expandedTranslations, setExpandedTranslations] = useState({});
 
   // Generic new-item forms keyed by settings key

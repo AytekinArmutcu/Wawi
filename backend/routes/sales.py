@@ -24,17 +24,22 @@ from .helpers import (
     generate_inquiry_number, generate_quote_number,
     prepare_inquiry_for_mongo, generate_customer_number,
     generate_variant_property_hash, find_duplicate_variant,
-    generate_variant_article_number
+    generate_variant_article_number, load_cliche_multipliers
 )
-from utils.pricing import calculate_item_total, recalculate_totals
+from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 
 router = APIRouter()
 
 
-def recalculate_quote_totals(items, quote_status=None):
-    """Alias kept for backwards compatibility within this module."""
-    return recalculate_totals(items, quote_status=quote_status)
+def recalculate_quote_totals(items, quote_status=None, cliche_multipliers=None):
+    """Alias kept for backwards compatibility within this module.
+
+    ``cliche_multipliers`` einmal je Request über ``load_cliche_multipliers``
+    laden und hier hineinreichen – bei Listen-Endpunkten sonst ein DB-Zugriff
+    pro Beleg.
+    """
+    return recalculate_totals(items, quote_status=quote_status, cliche_multipliers=cliche_multipliers)
 
 
 async def _auto_link_articles(db, inquiry_dict: dict) -> dict:
@@ -464,10 +469,11 @@ async def get_sales_quotes(current_user: User = Depends(get_current_user)):
             running_sheet_quote_ids.add(rs["quote_id"])
     
     # Recalculate totals dynamically for display
+    cliche_multipliers = await load_cliche_multipliers(db)
     for q in quotes:
         items = q.get("items", [])
         quote_status = q.get("status")
-        subtotal, tax_amount, total_amount = recalculate_quote_totals(items, quote_status)
+        subtotal, tax_amount, total_amount = recalculate_quote_totals(items, quote_status, cliche_multipliers)
         q["subtotal"] = subtotal
         q["tax_amount"] = tax_amount
         q["total_amount"] = total_amount
@@ -493,7 +499,8 @@ async def get_sales_quote(quote_id: str, current_user: User = Depends(get_curren
     
     # Recalculate totals dynamically
     quote_status = quote.get("status")
-    subtotal, tax_amount, total_amount = recalculate_quote_totals(items, quote_status)
+    subtotal, tax_amount, total_amount = recalculate_quote_totals(
+        items, quote_status, await load_cliche_multipliers(db))
     quote["subtotal"] = subtotal
     quote["tax_amount"] = tax_amount
     quote["total_amount"] = total_amount
@@ -555,7 +562,8 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
     # Recalculate totals based on approved items
     items = quote.get("items", [])
     # When approving, the status will become "approved"
-    subtotal, tax_amount, total_amount = recalculate_quote_totals(items, "approved")
+    subtotal, tax_amount, total_amount = recalculate_quote_totals(
+        items, "approved", await load_cliche_multipliers(db))
     
     await db.sales_quotes.update_one(
         {"id": quote_id},
@@ -819,7 +827,8 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
     # Recalculate totals
     items = quote.get("items", [])
     quote_status = quote.get("status")
-    subtotal, tax_amount, total_amount = recalculate_quote_totals(items, quote_status)
+    subtotal, tax_amount, total_amount = recalculate_quote_totals(
+        items, quote_status, await load_cliche_multipliers(db))
     
     # Fetch customer data for address and terms
     customer = await db.customers.find_one({"id": quote.get("customer_id")}, {"_id": 0}) if quote.get("customer_id") else None
@@ -949,7 +958,8 @@ async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends
         quote_items.append(quote_item)
     
     # New quote is draft status
-    subtotal, tax_amount, total_amount = recalculate_quote_totals(quote_items, "draft")
+    subtotal, tax_amount, total_amount = recalculate_quote_totals(
+        quote_items, "draft", await load_cliche_multipliers(db))
     
     quote = {
         "id": str(uuid_module.uuid4()),
@@ -1001,6 +1011,9 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
             "supplier_name": item.get("supplier_name"),
             "purchase_price_per_1000": None,
             "calculated_price": None,
+            # Fehlte bisher: eine in der Verkaufsanfrage erfasste Klischeesumme
+            # ging beim Verschieben verloren.
+            "cliche_costs": item.get("cliche_costs"),
             "article_id": item.get("article_id") or "unknown",
             "article_name": item.get("article_name") or "Unbekannt",
             "variant_id": item.get("variant_id"),
@@ -1102,6 +1115,7 @@ async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_cu
     # Load dynamic Product-Templates for positions
     templates_map = await load_templates_for_items(quote.get('items') or [])
     pdf_service.set_templates_data(templates_map)
+    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
     
     # Load business rules for transport threshold
     business_rules = await db.business_rules.find_one({}, {"_id": 0})
@@ -1205,6 +1219,7 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         pdf_service.set_translation_data(None, [])
 
     pdf_service.set_templates_data(templates_map)
+    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
 
     pdf_html = pdf_service.generate_sales_quote_html(quote, customer_data, language=language)
     pdf_bytes = pdf_service.generate_pdf_bytes(pdf_html)
@@ -1402,7 +1417,9 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         processed_items.append(processed_item)
     
     # Calculate total amount
-    total_amount = sum(float(item.get("total_price", 0) or 0) for item in processed_items)
+    cliche_multipliers = await load_cliche_multipliers(db)
+    total_amount = sum(float(item.get("total_price", 0) or 0) for item in processed_items) \
+        + sum_cliche(processed_items, cliche_multipliers)
     
     # Get running sheet for calendar week
     running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
@@ -1453,7 +1470,8 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         for sid, items_for_supplier in supplier_groups.items():
             sub_index += 1
             sub_order_number = f"{order_number}-{sub_index}"
-            sub_total = sum(float(it.get("total_price", 0) or 0) for it in items_for_supplier)
+            sub_total = sum(float(it.get("total_price", 0) or 0) for it in items_for_supplier) \
+                + sum_cliche(items_for_supplier, cliche_multipliers)
             supplier_name = items_for_supplier[0].get("supplier_name") if items_for_supplier else None
             supplier_id = sid if sid != "_no_supplier" else None
             
@@ -1746,6 +1764,7 @@ async def get_order_confirmation_pdf(confirmation_id: str, current_user: User = 
     # Load dynamic Product-Templates for positions
     templates_map = await load_templates_for_items(confirmation.get('items') or [])
     pdf_service.set_templates_data(templates_map)
+    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
     
     business_rules = await db.business_rules.find_one({}, {"_id": 0}) or {}
     html_content = pdf_service.generate_order_confirmation_html(confirmation, customer_data, business_rules=business_rules)
@@ -1815,6 +1834,7 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
         pdf_service.set_translation_data(product_settings, [])
 
     pdf_service.set_templates_data(templates_map)
+    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
 
     html_pdf = pdf_service.generate_order_confirmation_html(confirmation, customer_data, language=language, business_rules=business_rules)
     pdf_bytes = pdf_service.generate_pdf_bytes(html_pdf)

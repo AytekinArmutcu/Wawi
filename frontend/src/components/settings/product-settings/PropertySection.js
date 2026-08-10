@@ -4,7 +4,7 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 
 const PropertySection = ({
-  title, settingsKey, items, newItem, setNewItem, placeholder, showDensity,
+  title, settingsKey, items, newItem, setNewItem, placeholder, showDensity, showClicheMultiplier,
   openSections, setOpenSections, expandedTranslations, setExpandedTranslations,
   addItem, toggleItem, removeItem, updateItemInline, saveSettings
 }) => (
@@ -27,12 +27,30 @@ const PropertySection = ({
                     <p className="font-medium">{item.label}</p>
                     {!item.is_active && <span className="text-xs text-red-500">Deaktiviert</span>}
                   </div>
+                  {/* Zahlenfelder speichern erst onBlur: updateItemInline ändert nur
+                      den lokalen State, ohne das würde ein getippter Wert beim
+                      Wegnavigieren verloren gehen. */}
                   {showDensity && (
                     <div className="flex items-center gap-1 mr-4">
                       <label className="text-xs text-gray-500">Dichte:</label>
                       <Input type="number" step="0.001" className="w-20 h-7 text-sm text-center"
                         value={item.density || ''}
-                        onChange={(e) => updateItemInline(settingsKey, index, { ...item, density: parseFloat(e.target.value) || null })} />
+                        onChange={(e) => updateItemInline(settingsKey, index, { ...item, density: parseFloat(e.target.value) || null })}
+                        onBlur={() => saveSettings({})}
+                        data-testid={`density-${settingsKey}-${index}`} />
+                    </div>
+                  )}
+                  {showClicheMultiplier && (
+                    <div className="flex items-center gap-1 mr-4">
+                      <label className="text-xs text-gray-500" title="Ein Klischee je Farbe – die Klischeekosten am Beleg werden damit multipliziert.">
+                        Klischee-Faktor:
+                      </label>
+                      <Input type="number" step="1" min="1" className="w-16 h-7 text-sm text-center"
+                        value={item.cliche_multiplier || ''}
+                        placeholder="1"
+                        onChange={(e) => updateItemInline(settingsKey, index, { ...item, cliche_multiplier: parseInt(e.target.value, 10) || null })}
+                        onBlur={() => saveSettings({})}
+                        data-testid={`cliche-multiplier-${index}`} />
                     </div>
                   )}
                   <div className="flex gap-2">

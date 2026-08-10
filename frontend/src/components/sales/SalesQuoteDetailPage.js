@@ -16,6 +16,7 @@ import NoteTemplateManager from './quote/NoteTemplateManager';
 import AddPositionModal from './quote/AddPositionModal';
 import QuoteItemCard from './quote/QuoteItemCard';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
+import { sumCliche } from '../../utils/clicheCosts';
 
 import { useConfirm } from '../../hooks/useConfirm';
 const SalesQuoteDetailPage = ({ apiClient }) => {
@@ -48,8 +49,12 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
     return parseFloat(item.total_price) || 0;
   };
 
+  // Klischeekosten zählen zum Netto (Spiegel von utils/pricing.recalculate_totals).
+  // productSettings wird weiter unten deklariert – hier greift der Closure erst
+  // beim Aufruf, also nach dem Rendern.
   const recalcTotals = (items, quoteStatus) => {
-    const subtotal = items.reduce((sum, it) => sum + calcItemTotal(it, quoteStatus), 0);
+    const goods = items.reduce((sum, it) => sum + calcItemTotal(it, quoteStatus), 0);
+    const subtotal = goods + sumCliche(items, productSettings?.color_count_options);
     const tax_amount = subtotal * 0.19;
     return { subtotal, tax_amount, total_amount: subtotal + tax_amount };
   };

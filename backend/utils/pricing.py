@@ -4,6 +4,47 @@ Used by sales routes and PDF service to avoid duplicated pricing logic.
 """
 
 
+# ---------------------------------------------------------------------------
+# Klischeekosten
+# ---------------------------------------------------------------------------
+# Klischees (Druckplatten) fallen je Farbe an. Der am Beleg erfasste
+# `cliche_costs` ist der Grundbetrag je Klischee; multipliziert wird mit dem
+# Faktor der Farbanzahl-Option (Einstellungen → Produkt).
+#
+# `multipliers` ist ein flaches {color_count_value: faktor}; geladen wird es über
+# routes/helpers/pricing.py::load_cliche_multipliers, damit dieses Modul eine
+# reine Rechenbibliothek ohne DB-Zugriff bleibt.
+#
+# Spiegelbild im Frontend: frontend/src/utils/clicheCosts.js
+
+
+def resolve_cliche_multiplier(color_count, multipliers: dict = None) -> int:
+    """Faktor zu einer Farbanzahl. Ohne Treffer oder ohne gepflegten Wert: 1."""
+    if not multipliers or color_count in (None, ""):
+        return 1
+    raw = multipliers.get(str(color_count))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 1
+    return value if value >= 1 else 1
+
+
+def calculate_item_cliche(item: dict, multipliers: dict = None) -> float:
+    """Effektive Klischeekosten einer Position (Grundbetrag × Faktor)."""
+    if item.get("approved") is False:
+        return 0.0
+    base = float(item.get("cliche_costs") or 0)
+    if not base:
+        return 0.0
+    return round(base * resolve_cliche_multiplier(item.get("color_count"), multipliers), 2)
+
+
+def sum_cliche(items: list, multipliers: dict = None) -> float:
+    """Effektive Klischeekosten aller Positionen."""
+    return round(sum(calculate_item_cliche(it, multipliers) for it in (items or [])), 2)
+
+
 def calculate_item_total(item: dict, quote_status: str = None) -> float:
     """Calculate total_price for a quote/order item, considering variants and approval status.
     
@@ -40,16 +81,23 @@ def calculate_item_total(item: dict, quote_status: str = None) -> float:
     return float(item.get("total_price") or 0)
 
 
-def recalculate_totals(items: list, tax_rate: float = 0.19, quote_status: str = None) -> tuple:
+def recalculate_totals(items: list, tax_rate: float = 0.19, quote_status: str = None,
+                       cliche_multipliers: dict = None) -> tuple:
     """Recalculate subtotal, tax and total for a list of items.
     Returns (subtotal, tax_amount, total_amount).
-    
+
     Args:
         items: List of quote/order items
         tax_rate: Tax rate (default 19%)
         quote_status: Quote status for variant selection logic (approved/ordered uses selected variant)
+        cliche_multipliers: {color_count: faktor} für die Klischeekosten
+
+    Klischeekosten sind Teil des Nettobetrags – sie stecken bewusst NICHT in
+    ``calculate_item_total``, weil das PDF sie als eigene Positionszeile rendert
+    und sie sonst doppelt zählen würde.
     """
-    subtotal = sum(calculate_item_total(item, quote_status) for item in items)
+    goods = sum(calculate_item_total(item, quote_status) for item in items)
+    subtotal = round(goods + sum_cliche(items, cliche_multipliers), 2)
     tax_amount = round(subtotal * tax_rate, 2)
     total_amount = round(subtotal + tax_amount, 2)
     return subtotal, tax_amount, total_amount

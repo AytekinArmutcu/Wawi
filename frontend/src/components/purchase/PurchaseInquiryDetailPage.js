@@ -43,6 +43,8 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const [showPriceCalcModal, setShowPriceCalcModal] = useState(false);
   const [showAllCalcModal, setShowAllCalcModal] = useState(false);
   const [selectedItemForCalc, setSelectedItemForCalc] = useState(null);
+  const [colorCountOptions, setColorCountOptions] = useState([]);
+  const [productSettings, setProductSettings] = useState(null);
   const [priceCalcForm, setPriceCalcForm] = useState({});
   const [priceCalcResult, setPriceCalcResult] = useState(null);
   const [printCostDefaults, setPrintCostDefaults] = useState([]);
@@ -90,7 +92,11 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
           apiClient.get('/product-settings/processing-options').catch(() => ({ data: null })),
           apiClient.get('/product-settings/packaging-options').catch(() => ({ data: null }))
         ]);
-        if (psRes.data) setResolveProperty(() => createPropertyResolver(psRes.data));
+        if (psRes.data) {
+          setResolveProperty(() => createPropertyResolver(psRes.data));
+          setColorCountOptions(psRes.data.color_count_options || []);
+          setProductSettings(psRes.data);
+        }
         setProcessingOptions(procRes.data || {});
         setPackagingOptions(packRes.data || {});
       } catch {}
@@ -386,6 +392,8 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
           openPriceCalcModal={openPriceCalcModal}
           fileInputRefs={fileInputRefs}
           apiClient={apiClient}
+          colorCountOptions={colorCountOptions}
+          productSettings={productSettings}
         />
       ))}
 

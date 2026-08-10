@@ -17,6 +17,7 @@ import DecorateArticleModal from './purchase-order-detail/DecorateArticleModal';
 import AuditLogCard from '../shared/AuditLogCard';
 import { loadTemplateSchema } from '../shared/templateSchema';
 import { buildDecoratableFields } from '../shared/decorationFields';
+import { sumCliche } from '../../utils/clicheCosts';
 
 import { useConfirm } from '../../hooks/useConfirm';
 const PurchaseOrderDetailPage = ({ apiClient }) => {
@@ -172,7 +173,7 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   const saveOrder = async () => {
     try {
       const items = editForm.items || [];
-      const total_amount = items.reduce((sum, it) => sum + (parseFloat(it.total_price) || 0), 0);
+      const total_amount = items.reduce((sum, it) => sum + (parseFloat(it.total_price) || 0), 0) + sumCliche(items, productSettings?.color_count_options);
 
       const response = await apiClient.put(`/purchase-orders/${orderId}`, {
         status: editForm.status,
@@ -234,7 +235,7 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
       items[index].supplier_delivery_time_max = supplier?.delivery_time_max || null;
     }
 
-    const total_amount = items.reduce((sum, it) => sum + (parseFloat(it.total_price) || 0), 0);
+    const total_amount = items.reduce((sum, it) => sum + (parseFloat(it.total_price) || 0), 0) + sumCliche(items, productSettings?.color_count_options);
     setEditForm({ ...editForm, items, total_amount });
   };
 
