@@ -20,7 +20,7 @@ from .helpers import (
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
 )
-from utils.pricing import sum_cliche
+from utils.pricing import sum_cliche, recalculate_totals
 
 router = APIRouter()
 
@@ -84,6 +84,97 @@ def preserve_omitted_item_fields(new_items, existing_items) -> None:
         for key in PRESERVED_ITEM_SPEC_FIELDS:
             if key not in item and key in old:
                 item[key] = old[key]
+
+
+async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
+    """Positionen für die Auftragsbestätigung — mit den Preisen aus dem Angebot.
+
+    Die Auftragsbestätigung geht an den **Kunden** und muss deshalb die
+    Verkaufspreise des Angebots zeigen. Die Bestellung führt bewusst
+    EK-basierte Preise (`convert-to-purchase-order` setzt `total_price` explizit
+    aus `purchase_price_per_1000`) — sie taugt nicht als Preisquelle.
+
+    Zuordnung Bestellposition → Angebotsposition:
+
+    * Normalfall: `order.sales_quote_id` + gleiche `position_number`
+      (`convert-to-purchase-order` übernimmt die Positionsnummer unverändert).
+    * Sammelbestellung: `combine_purchase_orders` nummeriert die Positionen neu
+      durch, kopiert die Position aber sonst 1:1 und merkt sich
+      `source_order_number`. Über die unveränderte Item-`id` findet man die
+      Position in der Ursprungsbestellung zurück — deren `position_number` ist
+      die des Angebots, und deren `sales_quote_id` das richtige Angebot. Der
+      Kopf der Sammelbestellung zeigt dagegen nur auf das *erste* Angebot und
+      wäre für die übrigen Positionen schlicht falsch.
+
+    Positionen ohne auffindbare Angebotsposition bleiben unverändert, damit
+    nichts verloren geht.
+
+    Rückgabe: ``(items, aus_angebot)`` — ``aus_angebot`` ist False, wenn keine
+    einzige Position aufgelöst werden konnte (dann gilt die alte Berechnung).
+    """
+    items = order.get("items") or []
+    if not items:
+        return [], False
+
+    order_cache: dict[str, dict] = {}
+    quote_cache: dict[str, dict] = {}
+    resolved_items = []
+    any_resolved = False
+
+    for item in items:
+        if not isinstance(item, dict):
+            resolved_items.append(item)
+            continue
+
+        quote_id = order.get("sales_quote_id") or order.get("quote_id")
+        position = item.get("position_number")
+
+        source_order_number = item.get("source_order_number")
+        if source_order_number:
+            source_order = order_cache.get(source_order_number)
+            if source_order is None:
+                source_order = await db.purchase_orders.find_one(
+                    {"order_number": source_order_number},
+                    {"_id": 0, "sales_quote_id": 1, "quote_id": 1, "items.id": 1, "items.position_number": 1},
+                ) or {}
+                order_cache[source_order_number] = source_order
+            if source_order:
+                quote_id = source_order.get("sales_quote_id") or source_order.get("quote_id") or quote_id
+                origin = next(
+                    (i for i in source_order.get("items", []) if i.get("id") == item.get("id")),
+                    None,
+                )
+                if origin:
+                    position = origin.get("position_number")
+
+        quote = None
+        if quote_id:
+            quote = quote_cache.get(quote_id)
+            if quote is None:
+                quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0}) or {}
+                quote_cache[quote_id] = quote
+
+        quote_item = None
+        if quote:
+            quote_item = next(
+                (qi for qi in quote.get("items", []) if qi.get("position_number") == position),
+                None,
+            )
+
+        if quote_item:
+            # Angebotsposition übernehmen, aber die Nummerierung der Bestellung
+            # behalten — bei Sammelbestellungen ist sie durchnummeriert.
+            merged = dict(quote_item)
+            merged["position_number"] = item.get("position_number")
+            for key in ("source_order_number", "source_customer_id", "source_customer_name"):
+                if item.get(key) is not None:
+                    merged[key] = item[key]
+            resolved_items.append(merged)
+            any_resolved = True
+        else:
+            resolved_items.append(item)
+
+    return resolved_items, any_resolved
 
 
 def _visible_folder_query(current_user: User) -> dict:
@@ -528,11 +619,19 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
             import uuid as uuid_module
             conf_number = await generate_confirmation_number()
             
-            items = existing.get("items", [])
-            subtotal = round(sum(float(it.get("total_price", 0) or 0) for it in items)
-                             + sum_cliche(items, await load_cliche_multipliers(db)), 2)
-            tax_amount = round(subtotal * 0.19, 2)
-            total_amount = round(subtotal + tax_amount, 2)
+            # Preise aus dem Angebot holen — die Bestellung führt EK-Preise.
+            items, from_quote = await resolve_confirmation_items(db, existing)
+            cliche_multipliers = await load_cliche_multipliers(db)
+            if from_quote:
+                # Gleiche Logik wie `convert-to-confirmation`: nach der Freigabe
+                # zählt die über `selected_quantity` gewählte Variante.
+                subtotal, tax_amount, total_amount = recalculate_totals(
+                    items, quote_status="approved", cliche_multipliers=cliche_multipliers)
+            else:
+                subtotal = round(sum(float(it.get("total_price", 0) or 0) for it in items)
+                                 + sum_cliche(items, cliche_multipliers), 2)
+                tax_amount = round(subtotal * 0.19, 2)
+                total_amount = round(subtotal + tax_amount, 2)
             
             confirmation = {
                 "id": str(uuid_module.uuid4()),
