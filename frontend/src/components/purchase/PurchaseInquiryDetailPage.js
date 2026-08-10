@@ -185,9 +185,13 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         cliche_costs: item.cliche_costs ? parseFloat(item.cliche_costs) : null,
         delivery_time_min: item.delivery_time_min ? parseInt(item.delivery_time_min) : null,
         delivery_time_max: item.delivery_time_max ? parseInt(item.delivery_time_max) : null,
-        // Kern-Spezifikation (bleibt fest)
+        // Kern-Spezifikation (bleibt fest) — die Liste muss vollstaendig sein:
+        // `PUT /purchase-inquiries` ersetzt `items` komplett, jedes hier fehlende
+        // Feld wird aus der Einkaufsanfrage geloescht.
         material: item.material, material_thickness: item.material_thickness,
+        material_look: item.material_look,
         print_sides: item.print_sides, color_count: item.color_count,
+        print_motif: item.print_motif,
         width: item.width, length: item.length, weight_per_1000: item.weight_per_1000,
         bottom_width: item.bottom_width, bottom_fold: item.bottom_fold,
         header_size: item.header_size, side_pocket: item.side_pocket,

@@ -46,6 +46,46 @@ SYNC_PURCHASE_TO_SALES_FIELDS = (
 )
 
 
+# Kern-Spezifikationsfelder, die ein `PUT /purchase-inquiries` nicht durch bloßes
+# Weglassen löschen darf.
+#
+# `PUT` ersetzt `items` als Ganzes; die Bearbeiten-Maske schickt eine explizite
+# Feldliste. Fehlt dort ein Feld, verschwand es bisher still aus der
+# Einkaufsanfrage — genau so gingen `print_motif` und `material_look` verloren
+# (und davor schon einmal `color_count`/`print_sides` über einen anderen Weg).
+# Weglassen heißt jetzt „nicht zuständig", Leeren geht weiterhin über einen
+# explizit mitgeschickten `None`-Wert.
+PRESERVED_ITEM_SPEC_FIELDS = (
+    "material", "material_thickness", "material_look",
+    "print_sides", "color_count", "print_motif",
+    "width", "length", "weight_per_1000",
+    "bottom_width", "bottom_fold", "header_size", "side_pocket", "folds", "flap",
+    "compound_materials", "staffed_prices",
+    "template_id", "template_version", "template_values",
+)
+
+
+def preserve_omitted_item_fields(new_items, existing_items) -> None:
+    """Fehlende Kern-Spezifikationsfelder aus den bestehenden Positionen ergänzen.
+
+    Zuordnung über `id`, ersatzweise über `position_number`. Arbeitet in-place.
+    """
+    if not new_items or not existing_items:
+        return
+    by_id = {it.get("id"): it for it in existing_items if isinstance(it, dict) and it.get("id")}
+    by_pos = {it.get("position_number"): it for it in existing_items if isinstance(it, dict)}
+
+    for item in new_items:
+        if not isinstance(item, dict):
+            continue
+        old = by_id.get(item.get("id")) or by_pos.get(item.get("position_number"))
+        if not old:
+            continue
+        for key in PRESERVED_ITEM_SPEC_FIELDS:
+            if key not in item and key in old:
+                item[key] = old[key]
+
+
 def _visible_folder_query(current_user: User) -> dict:
     """Folders are private per creator unless is_public=True."""
     return {"$or": [{"is_public": True}, {"created_by": current_user.id}]}
@@ -234,6 +274,11 @@ async def update_purchase_inquiry(inquiry_id: str, inquiry_data: dict, current_u
     # Remove fields that should not be updated directly
     update_data = {k: v for k, v in inquiry_data.items() if k not in ['id', 'inquiry_number', 'created_at', 'created_by']}
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    # `items` wird als Ganzes ersetzt: weggelassene Spezifikationsfelder aus dem
+    # Bestand übernehmen, statt sie stillschweigend zu löschen.
+    if "items" in update_data:
+        preserve_omitted_item_fields(update_data.get("items"), existing.get("items"))
 
     # Vor dem Schreiben adoptieren — dieser Endpunkt schreibt in ZWEI Collections,
     # sonst landen die Blobs über die Rückspiegelung auch in `sales_inquiries`.
