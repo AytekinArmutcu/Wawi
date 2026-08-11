@@ -2,7 +2,7 @@
 Dashboard Route für das ERP-System
 """
 from fastapi import APIRouter, Depends
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 from models import User, DashboardStats
 from .helpers import get_db, get_current_user
@@ -40,13 +40,18 @@ async def get_dashboard_stats(current_user: User = Depends(get_current_user)):
     commission_result = await db.commissions.aggregate(commission_pipeline).to_list(1)
     total_commissions = commission_result[0]["total"] if commission_result else 0.0
     
-    # Count low stock items (quantity < 10)
-    low_stock_items = await db.stock.count_documents({"quantity": {"$lt": 10}})
-    
-    # Count recent movements (last 7 days)
-    week_ago = datetime.now(timezone.utc) - timedelta(days=7)
-    recent_movements = await db.stock_movements.count_documents({"timestamp": {"$gte": week_ago}})
-    
+    # Eingelagerte Menge: Lagerware des systemweiten Lager-Kunden im Status
+    # `offen`. Gleiche Zählweise wie Logistik → Lagerbestand.
+    warehouse_stock_quantity = 0
+    warehouse = await db.customers.find_one({"is_internal_warehouse": True}, {"_id": 0, "id": 1})
+    if warehouse:
+        stock_result = await db.packing_items.aggregate([
+            {"$match": {"customer_id": warehouse["id"], "status": "offen"}},
+            {"$group": {"_id": None, "total": {"$sum": "$quantity_production"}}},
+        ]).to_list(1)
+        if stock_result:
+            warehouse_stock_quantity = int(stock_result[0].get("total") or 0)
+
     return DashboardStats(
         total_articles=total_articles,
         total_suppliers=total_suppliers,
@@ -56,6 +61,5 @@ async def get_dashboard_stats(current_user: User = Depends(get_current_user)):
         overdue_invoices=overdue_invoices,
         total_credit_notes=total_credit_notes,
         total_commissions=total_commissions,
-        low_stock_items=low_stock_items,
-        recent_movements=recent_movements
+        warehouse_stock_quantity=warehouse_stock_quantity
     )

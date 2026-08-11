@@ -1118,7 +1118,8 @@ async def lager_pick(data: dict, current_user: User = Depends(get_current_user))
 @router.get("/internal-warehouse-stock")
 async def get_internal_warehouse_stock(current_user: User = Depends(get_current_user)):
     """Aggregierte Übersicht der Lagerware (Items, deren Kunde der systemweite
-    Lager-Kunde ist). Liefert pro Artikel/Variante die Mengen aufgeschlüsselt
-    nach Status (in_production, in_packaging, ready, shipped/eingelagert).
+    Lager-Kunde ist). Liefert pro Artikel/Variante die Mengen je Status
+    (`offen` = eingelagert, `in_verpackung`, `fertig`), Produkt-Eckdaten und
+    die Bewegungs-Historie. `versendet` ist Historie und kein Bestand.
     """
     return await _get_internal_warehouse_stock(get_db())

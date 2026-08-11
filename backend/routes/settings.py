@@ -12,7 +12,7 @@ from models import (
     EmailAttachment, EmailAttachmentCreate,
     ProductSettings,
     ProductionPlanEntry, ProductionPlanEntryUpdate,
-    Article, Customer, Supplier, Stock
+    Article, Customer, Supplier
 )
 from .helpers import get_db, get_current_user
 
@@ -568,13 +568,12 @@ def apply_cliche_cost_rounding(amount, rules: dict) -> float:
 # Hintergrund: Liegt ein Unique-Index auf einem Feld, das es im Modell nicht (mehr)
 # gibt, steht in jedem Dokument dort `null` – und `null` ist unter einem
 # Unique-Index nur EINMAL erlaubt. In der Collection kann dann nur ein einziger
-# Datensatz existieren. Genau das ist mit `articles.sku` und `stock.variant_sku`
-# passiert (siehe mongodb/init/init-business-central.js).
+# Datensatz existieren. Genau das ist historisch mit `articles.sku` passiert
+# (siehe mongodb/init/init-business-central.js).
 INDEX_CHECKED_COLLECTIONS = {
     "articles": Article,
     "customers": Customer,
     "suppliers": Supplier,
-    "stock": Stock,
 }
 
 
@@ -637,7 +636,7 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
 
     # Collections to clear (business data)
     collections_to_clear = [
-        "customers", "suppliers", "articles", "stock",
+        "customers", "suppliers", "articles",
         "sales_inquiries", "sales_quotes", "sales_folders",
         "purchase_inquiries", "purchase_orders", "purchase_quotes",
         "running_sheets", "decorated_articles",
@@ -648,7 +647,7 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
         "order_confirmations", "production_plan",
         "quote_folders", "order_folders", "purchase_folders", "confirmation_folders",
         "packing_items", "registered_freight", "delivery_notes",
-        "stock_movements", "customer_history", "inquiry_translations",
+        "customer_history", "inquiry_translations",
         "sample_articles", "sample_movements",
     ]
     

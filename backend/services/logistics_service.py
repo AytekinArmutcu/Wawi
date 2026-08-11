@@ -549,17 +549,72 @@ async def perform_lager_pick(
 # Internal warehouse stock aggregation
 # ---------------------------------------------------------------------------
 
+# Status, die echten Bestand darstellen. `versendet` ist Historie und zählt
+# bewusst NICHT mit – ausgelagerte Ware ist kein Bestand mehr. Die Schlüssel der
+# Antwort heißen exakt wie die Item-Status, damit die Zählweise eindeutig bleibt.
+STOCK_STATUSES = ("offen", "in_verpackung", "fertig")
+
+# Obergrenze der mitgelieferten Historien-Einträge je Artikel/Variante.
+STOCK_HISTORY_LIMIT = 50
+
+
+def _warehouse_customer_info(warehouse: dict) -> dict:
+    return {
+        "id": warehouse["id"],
+        "customer_number": warehouse.get("customer_number"),
+        "company": warehouse.get("company"),
+        "first_name": warehouse.get("first_name"),
+        "last_name": warehouse.get("last_name"),
+    }
+
+
+def _iso_timestamp(value):
+    """`created_at` liegt je nach Erzeuger als datetime oder als ISO-String vor
+    (Wareneingang schreibt String, Split/Pick schreiben datetime)."""
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.isoformat()
+    return value or None
+
+
+def _build_stock_history(raw_entries: list) -> list:
+    """Führt die `warehouse_notes` aller Items einer Gruppe zu einer flachen,
+    zeitlich absteigenden Liste zusammen (eine Notiz-Zeile = ein Eintrag)."""
+    entries = []
+    for raw in raw_entries:
+        created_at = _iso_timestamp(raw.get("created_at"))
+        for line in (raw.get("notes") or "").split("\n"):
+            line = line.strip()
+            if line:
+                entries.append({
+                    "item_id": raw.get("item_id"),
+                    "text": line,
+                    "created_at": created_at,
+                })
+    entries.sort(key=lambda e: e["created_at"] or "", reverse=True)
+    return entries
+
+
 async def get_internal_warehouse_stock(db) -> dict:
     """Aggregierte Übersicht der Lagerware (Items, deren Kunde der systemweite
-    Lager-Kunde ist). Liefert pro Artikel/Variante Mengen aufgeschlüsselt
-    nach Status.
+    Lager-Kunde ist). Liefert pro Artikel/Variante die Mengen je Status, die
+    Produkt-Eckdaten eines Referenz-Items und die zusammengeführte Historie.
+
+    Zählweise siehe `STOCK_STATUSES`: `versendet` ist kein Bestand.
     """
     warehouse = await db.customers.find_one({"is_internal_warehouse": True})
+    empty_totals = {s: 0 for s in STOCK_STATUSES}
     if not warehouse:
-        return {"warehouse_customer": None, "items": [], "totals": {}}
+        return {"warehouse_customer": None, "items": [], "totals": empty_totals}
+
+    def _sum_for(status):
+        return {"$sum": {"$cond": [{"$eq": ["$status", status]}, "$quantity_production", 0]}}
 
     pipeline = [
-        {"$match": {"customer_id": warehouse["id"]}},
+        {"$match": {"customer_id": warehouse["id"], "status": {"$in": list(STOCK_STATUSES)}}},
+        # Ältestes Item zuerst → `$first` liefert ein stabiles Referenz-Item.
+        {"$sort": {"created_at": 1}},
         {
             "$group": {
                 "_id": {
@@ -568,50 +623,80 @@ async def get_internal_warehouse_stock(db) -> dict:
                     "variant_id": "$variant_id",
                     "variant_number": "$variant_number",
                 },
-                "in_production": {
-                    "$sum": {"$cond": [{"$eq": ["$status", "offen"]}, "$quantity_production", 0]}
-                },
-                "in_packaging": {
-                    "$sum": {"$cond": [{"$eq": ["$status", "in_verpackung"]}, "$quantity_production", 0]}
-                },
-                "ready": {
-                    "$sum": {"$cond": [{"$eq": ["$status", "fertig"]}, "$quantity_production", 0]}
-                },
-                "in_stock": {
-                    "$sum": {"$cond": [{"$eq": ["$status", "versendet"]}, "$quantity_production", 0]}
-                },
+                **{s: _sum_for(s) for s in STOCK_STATUSES},
                 "item_count": {"$sum": 1},
+                "reference_id": {"$first": "$id"},
+                "history": {"$push": {
+                    "item_id": "$id",
+                    "notes": "$warehouse_notes",
+                    "created_at": "$created_at",
+                }},
             }
         },
         {"$sort": {"_id.article_name": 1}},
     ]
     rows = await db.packing_items.aggregate(pipeline).to_list(2000)
+    if not rows:
+        return {
+            "warehouse_customer": _warehouse_customer_info(warehouse),
+            "items": [],
+            "totals": empty_totals,
+        }
+
+    # Referenz-Items nachladen und durch dieselbe Anreicherung schicken wie die
+    # Packliste – damit es keine zweite Gewichtslogik gibt.
+    ref_ids = [r["reference_id"] for r in rows if r.get("reference_id")]
+    refs_map = {}
+    if ref_ids:
+        refs = await db.packing_items.find({"id": {"$in": ref_ids}}, {"_id": 0}).to_list(len(ref_ids))
+        refs = await enrich_packing_items_with_shipping_info(refs, db)
+        refs_map = {r["id"]: r for r in refs}
+
+    # material_look/print_motif stehen nicht auf dem Packing-Item, sondern auf
+    # der Artikel-Variante – für die Produkt-Infos von dort auflösen.
+    article_ids = list({r["_id"].get("article_id") for r in rows if r["_id"].get("article_id")})
+    variants_map = {}
+    if article_ids:
+        arts = await db.articles.find(
+            {"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "variants": 1}
+        ).to_list(len(article_ids))
+        for a in arts:
+            for v in a.get("variants") or []:
+                variants_map[(a["id"], v.get("id"))] = v
 
     items = []
-    totals = {"in_production": 0, "in_packaging": 0, "ready": 0, "in_stock": 0}
+    totals = dict(empty_totals)
     for r in rows:
-        items.append({
-            "article_id": r["_id"].get("article_id"),
-            "article_name": r["_id"].get("article_name") or "—",
-            "variant_id": r["_id"].get("variant_id"),
-            "variant_number": r["_id"].get("variant_number"),
-            "in_production": int(r.get("in_production", 0)),
-            "in_packaging": int(r.get("in_packaging", 0)),
-            "ready": int(r.get("ready", 0)),
-            "in_stock": int(r.get("in_stock", 0)),
+        key = r["_id"]
+        ref = refs_map.get(r.get("reference_id")) or {}
+        variant = variants_map.get((key.get("article_id"), key.get("variant_id"))) or {}
+        history = _build_stock_history(r.get("history") or [])
+
+        row = {
+            "article_id": key.get("article_id"),
+            "article_name": key.get("article_name") or "—",
+            "variant_id": key.get("variant_id"),
+            "variant_number": key.get("variant_number"),
             "item_count": int(r.get("item_count", 0)),
-        })
-        for k in totals:
-            totals[k] += int(r.get(k, 0))
+            "reference": {
+                "width": ref.get("width"),
+                "length": ref.get("length"),
+                "height": ref.get("height"),
+                "material_look": ref.get("material_look") or variant.get("material_look"),
+                "print_motif": ref.get("print_motif") or variant.get("print_motif"),
+                "weight_per_1000": ref.get("weight_per_1000"),
+                "pack_type": ref.get("pack_type"),
+            },
+            "history": history[:STOCK_HISTORY_LIMIT],
+            "history_count": len(history),
+        }
+        for status in STOCK_STATUSES:
+            row[status] = int(r.get(status, 0))
+            totals[status] += row[status]
+        items.append(row)
 
     return {
-        "warehouse_customer": {
-            "id": warehouse["id"],
-            "customer_number": warehouse.get("customer_number"),
-            "company": warehouse.get("company"),
-            "first_name": warehouse.get("first_name"),
-            "last_name": warehouse.get("last_name"),
-        },
+        "warehouse_customer": _warehouse_customer_info(warehouse),
         "items": items,
         "totals": totals,
     }

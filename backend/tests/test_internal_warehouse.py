@@ -119,13 +119,85 @@ def test_stock_endpoint_aggregates_per_article(headers):
     body = r.json()
     assert body["warehouse_customer"]["id"] == wc["id"]
     items_by_article = {i["article_name"]: i for i in body["items"]}
-    assert items_by_article["Artikel A"]["in_production"] == 1000
-    assert items_by_article["Artikel A"]["in_stock"] == 500
-    assert items_by_article["Artikel B"]["in_packaging"] == 300
+    # Schlüssel heißen wie die Item-Status; `versendet` ist Historie und
+    # taucht deshalb weder als Menge noch als eigener Schlüssel auf.
+    assert items_by_article["Artikel A"]["offen"] == 1000
+    assert "versendet" not in items_by_article["Artikel A"]
+    assert items_by_article["Artikel B"]["in_verpackung"] == 300
     # Totals
-    assert body["totals"]["in_production"] == 1000
-    assert body["totals"]["in_stock"] == 500
-    assert body["totals"]["in_packaging"] == 300
+    assert body["totals"]["offen"] == 1000
+    assert body["totals"]["in_verpackung"] == 300
+    assert body["totals"]["fertig"] == 0
+    assert "versendet" not in body["totals"]
+
+
+def test_stock_endpoint_ignores_versendet_completely(headers):
+    """Ein Artikel, von dem nur noch versendete Items existieren, darf gar
+    nicht mehr im Lagerbestand auftauchen."""
+    wc = _create_customer(headers, is_internal_warehouse=True)
+    requests.post(
+        f"{BASE_URL}/api/packing-items",
+        json={
+            "customer_id": wc["id"],
+            "customer_name": wc["company"],
+            "customer_number": wc["customer_number"],
+            "article_id": "art-GONE",
+            "article_name": "Artikel Ausgelagert",
+            "quantity_production": 2500,
+            "quantity_packed": 0,
+            "status": "versendet",
+        },
+        headers=headers, timeout=15,
+    )
+
+    body = requests.get(
+        f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=15
+    ).json()
+    names = [i["article_name"] for i in body["items"]]
+    assert "Artikel Ausgelagert" not in names
+
+
+def test_stock_endpoint_delivers_reference_and_history(headers):
+    """Der Tab rendert Produkt-Infos und Historie direkt aus der Antwort –
+    beide Blöcke müssen deshalb mitgeliefert werden."""
+    wc = _create_customer(headers, is_internal_warehouse=True)
+    item = requests.post(
+        f"{BASE_URL}/api/packing-items",
+        json={
+            "customer_id": wc["id"],
+            "customer_name": wc["company"],
+            "customer_number": wc["customer_number"],
+            "article_id": "art-REF",
+            "article_name": "Artikel Referenz",
+            "quantity_production": 800,
+            "quantity_packed": 0,
+            "status": "offen",
+            "width": 100,
+            "length": 200,
+        },
+        headers=headers, timeout=15,
+    ).json()
+    # warehouse_notes gibt es nur auf PackingItemUpdate – wie im echten Ablauf
+    # (Verpackung/Split/Pick) kommen die Notizen per PUT dazu.
+    requests.put(
+        f"{BASE_URL}/api/packing-items/{item['id']}",
+        json={"warehouse_notes": "[01.01.2026 10:00 UTC] Erste Notiz\n[02.01.2026 10:00 UTC] Zweite Notiz"},
+        headers=headers, timeout=15,
+    )
+
+    body = requests.get(
+        f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=15
+    ).json()
+    row = next(i for i in body["items"] if i["article_name"] == "Artikel Referenz")
+
+    assert row["reference"]["width"] == 100
+    assert row["reference"]["length"] == 200
+    # Zwei Notiz-Zeilen → zwei Historien-Einträge
+    assert row["history_count"] == 2
+    assert {e["text"] for e in row["history"]} == {
+        "[01.01.2026 10:00 UTC] Erste Notiz",
+        "[02.01.2026 10:00 UTC] Zweite Notiz",
+    }
 
 
 def test_split_with_lagerware_reroutes_customer(headers):
@@ -170,4 +242,4 @@ def test_split_with_lagerware_reroutes_customer(headers):
     stock = requests.get(f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=15).json()
     art_n = [i for i in stock["items"] if i["article_name"] == "Artikel N"]
     assert len(art_n) == 1
-    assert art_n[0]["in_production"] == 3000
+    assert art_n[0]["offen"] == 3000

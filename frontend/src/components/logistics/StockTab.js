@@ -38,22 +38,17 @@ const SortHeader = ({ label, sortKey, sortConfig, onSort, align = 'left' }) => {
 /**
  * Detail-Ansicht im aufgeklappten Bereich: Funktionen, Produkt-Informationen und Audit-Historie
  * eines aggregierten Artikel+Varianten-Bestands.
+ *
+ * Produkt-Infos und Historie kommen fertig aufbereitet aus
+ * `GET /api/internal-warehouse-stock` (Referenz-Item + zusammengeführte
+ * warehouse_notes, neueste zuerst).
  */
 const StockGroupDetails = ({ group, onOpenPick }) => {
-  // Produkt-Infos aus dem ersten Item ableiten (Fingerprint garantiert konsistente Werte
-  // innerhalb derselben variant_id).
-  const ref = group.items[0] || {};
+  const ref = group.reference || {};
   const dims = [ref.width, ref.length, ref.height].filter(Boolean);
   const dimStr = dims.length ? dims.join(' × ') + ' mm' : '—';
 
-  // Audit: Notizen aus allen Items zusammenführen, neueste zuerst.
-  const auditEntries = [];
-  group.items.forEach((it) => {
-    const notes = (it.warehouse_notes || '').split('\n').map((l) => l.trim()).filter(Boolean);
-    notes.forEach((n) => auditEntries.push({ item_id: it.id, text: n, created_at: it.created_at }));
-  });
-  // Sortierung: neueste oben (Datum aus [DD.MM.YYYY HH:MM] parsen wäre overkill - wir nutzen created_at).
-  auditEntries.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  const auditEntries = group.history || [];
 
   return (
     <div className="border-t bg-gray-50/60 px-4 py-3 space-y-3" data-testid={`stock-details-${group.key}`}>
@@ -66,7 +61,7 @@ const StockGroupDetails = ({ group, onOpenPick }) => {
               size="sm"
               className="text-xs h-8 bg-[#86154B] hover:bg-[#6e1140]"
               onClick={() => onOpenPick(group)}
-              disabled={group.totals.offen <= 0}
+              disabled={group.offen <= 0}
               data-testid={`stock-action-pick-${group.key}`}
             >
               <Truck className="h-3 w-3 mr-1" /> An Kunde versenden
@@ -95,7 +90,7 @@ const StockGroupDetails = ({ group, onOpenPick }) => {
       {/* Audit-Historie */}
       <div>
         <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 flex items-center gap-1 mb-1.5">
-          <History className="h-3 w-3" /> Historie ({auditEntries.length})
+          <History className="h-3 w-3" /> Historie ({group.history_count || 0})
         </h4>
         {auditEntries.length === 0 ? (
           <p className="text-xs text-gray-400 italic">Noch keine Bewegungs-Notizen vorhanden.</p>
@@ -115,10 +110,13 @@ const StockGroupDetails = ({ group, onOpenPick }) => {
 };
 
 /** Lagerbestand-Tab: Bestände aggregiert pro Artikel + Variante (Fingerprint-konsistent).
- *  Kein Status-Filter, kein Versendet-Counter (Versendetes ist Historie, kein Bestand).
+ *
+ *  Aggregation, Zählweise und Historie kommen serverseitig aus
+ *  `GET /api/internal-warehouse-stock` – dort ist auch festgelegt, dass
+ *  `versendet` Historie und kein Bestand ist (STOCK_STATUSES).
  */
 const StockTab = ({ toast }) => {
-  const [items, setItems] = useState([]);
+  const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [hasWarehouse, setHasWarehouse] = useState(true);
   const [search, setSearch] = useState('');
@@ -131,15 +129,18 @@ const StockTab = ({ toast }) => {
   const load = async () => {
     setLoading(true);
     try {
-      const wcRes = await apiClient.get('/customers/internal-warehouse');
-      const wcId = wcRes.data?.id;
-      setHasWarehouse(true);
-      const itemsRes = await apiClient.get('/packing-items');
-      // Versendete Items NICHT in den Lagerbestand zählen – das ist Historie.
-      setItems((itemsRes.data || []).filter((i) => i.customer_id === wcId && i.status !== 'versendet'));
+      const res = await apiClient.get('/internal-warehouse-stock');
+      // Ohne definierten Lager-Kunden liefert der Endpunkt warehouse_customer: null.
+      setHasWarehouse(Boolean(res.data?.warehouse_customer));
+      setRows(res.data?.items || []);
     } catch (err) {
-      if (err.response?.status === 404) setHasWarehouse(false);
-      setItems([]);
+      // Netzwerk-/Serverfehler ist kein „kein Lager-Kunde" – Hinweis nicht fälschlich zeigen.
+      setRows([]);
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Lagerbestand konnte nicht geladen werden',
+        variant: 'destructive',
+      });
     }
     setLoading(false);
   };
@@ -158,43 +159,27 @@ const StockTab = ({ toast }) => {
     });
   };
 
-  // Filter
-  const filtered = !search ? items : items.filter((i) => {
+  // Filter (die Aggregation selbst kommt bereits fertig vom Server)
+  const filtered = !search ? rows : rows.filter((r) => {
     const s = search.toLowerCase();
-    return (i.article_name || '').toLowerCase().includes(s)
-      || (i.variant_number || '').toLowerCase().includes(s);
+    return (r.article_name || '').toLowerCase().includes(s)
+      || (r.variant_number || '').toLowerCase().includes(s);
   });
 
-  // Aggregation nach (article_id, variant_id)
-  const groupsMap = new Map();
-  filtered.forEach((it) => {
-    const key = `${it.article_id || '_'}|${it.variant_id || '_'}`;
-    if (!groupsMap.has(key)) {
-      groupsMap.set(key, {
-        key,
-        article_id: it.article_id,
-        article_name: it.article_name || '—',
-        variant_id: it.variant_id,
-        variant_number: it.variant_number || '',
-        items: [],
-        totals: { offen: 0, in_verpackung: 0, fertig: 0 },
-      });
-    }
-    const g = groupsMap.get(key);
-    g.items.push(it);
-    const qty = parseInt(it.quantity_production) || 0;
-    if (g.totals[it.status] !== undefined) g.totals[it.status] += qty;
-  });
-  const groups = Array.from(groupsMap.values());
+  const groups = filtered.map((r) => ({
+    ...r,
+    key: `${r.article_id || '_'}|${r.variant_id || '_'}`,
+    variant_number: r.variant_number || '',
+  }));
 
   // Sortierung
   const getVal = (g, key) => {
     switch (key) {
       case 'article_name': return (g.article_name || '').toLowerCase();
       case 'variant_number': return (g.variant_number || '').toLowerCase();
-      case 'eingelagert': return g.totals.offen;
-      case 'in_verpackung': return g.totals.in_verpackung;
-      case 'fertig': return g.totals.fertig;
+      case 'eingelagert': return g.offen;
+      case 'in_verpackung': return g.in_verpackung;
+      case 'fertig': return g.fertig;
       default: return 0;
     }
   };
@@ -293,9 +278,9 @@ const StockTab = ({ toast }) => {
                 {isOpen ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
                 <span className="font-semibold text-gray-900 text-sm truncate">{g.article_name}</span>
                 <span className="text-gray-600 text-sm truncate">{g.variant_number || '—'}</span>
-                <span className="text-right tabular-nums text-sm font-semibold text-[#86154B]">{formatNum(g.totals.offen)}</span>
-                <span className="text-right tabular-nums text-sm">{formatNum(g.totals.in_verpackung)}</span>
-                <span className="text-right tabular-nums text-sm">{formatNum(g.totals.fertig)}</span>
+                <span className="text-right tabular-nums text-sm font-semibold text-[#86154B]">{formatNum(g.offen)}</span>
+                <span className="text-right tabular-nums text-sm">{formatNum(g.in_verpackung)}</span>
+                <span className="text-right tabular-nums text-sm">{formatNum(g.fertig)}</span>
               </button>
 
               {isOpen && <StockGroupDetails group={g} onOpenPick={openPick} />}
@@ -313,7 +298,7 @@ const StockTab = ({ toast }) => {
           article_name: pickModal.group.article_name,
           variant_id: pickModal.group.variant_id,
           variant_number: pickModal.group.variant_number,
-          available_qty: pickModal.group.totals.offen,
+          available_qty: pickModal.group.offen,
         } : null}
         submitting={pickModal.submitting}
       />

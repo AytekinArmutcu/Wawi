@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Package, Users, AlertTriangle, TrendingUp, UserCheck, FileText, Calculator, CheckCircle } from 'lucide-react';
+import { Package, Users, AlertTriangle, TrendingUp, UserCheck, FileText, Calculator, CheckCircle, Warehouse } from 'lucide-react';
 
 const Dashboard = ({ apiClient }) => {
   const navigate = useNavigate();
@@ -13,8 +13,7 @@ const Dashboard = ({ apiClient }) => {
     overdue_invoices: 0,
     total_credit_notes: 0,
     total_commissions: 0,
-    low_stock_items: 0,
-    recent_movements: 0
+    warehouse_stock_quantity: 0
   });
   const [loading, setLoading] = useState(true);
 
@@ -91,18 +90,13 @@ const Dashboard = ({ apiClient }) => {
       bgColor: 'bg-green-50'
     },
     {
-      title: 'Niedrige Bestände',
-      value: stats.low_stock_items,
-      icon: AlertTriangle,
+      // Eingelagerte Lagerware (Status „offen" beim Lager-Kunden) – gleiche
+      // Zählweise wie Logistik → Lagerbestand.
+      title: 'Lagerbestand',
+      value: `${(stats.warehouse_stock_quantity || 0).toLocaleString('de-DE')} Stk.`,
+      icon: Warehouse,
       color: 'text-orange-600',
       bgColor: 'bg-orange-50'
-    },
-    {
-      title: 'Bewegungen (7 Tage)',
-      value: stats.recent_movements,
-      icon: TrendingUp,
-      color: 'text-purple-600',
-      bgColor: 'bg-purple-50'
     }
   ];
 
@@ -181,16 +175,6 @@ const Dashboard = ({ apiClient }) => {
             <p className="card-subtitle">Wichtige Informationen</p>
           </div>
           <div className="card-body space-y-3">
-            {stats.low_stock_items > 0 && (
-              <div className="p-3 bg-orange-50 border border-orange-200 rounded-md">
-                <div className="flex items-center">
-                  <AlertTriangle className="h-4 w-4 text-orange-600 mr-2" />
-                  <span className="text-sm text-orange-800">
-                    {stats.low_stock_items} Produkte haben niedrige Bestände
-                  </span>
-                </div>
-              </div>
-            )}
             <div className="p-3 bg-blue-50 border border-blue-200 rounded-md">
               <p className="text-sm text-blue-800">
                 System läuft stabil • Alle Services verfügbar

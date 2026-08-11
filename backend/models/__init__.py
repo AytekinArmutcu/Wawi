@@ -4,7 +4,7 @@ ERP Models Package - Re-exports all models for backward compatibility
 
 # Enums
 from .enums import (
-    UserRole, MovementType, InvoiceStatus, InvoiceType, EInvoiceFormat,
+    UserRole, InvoiceStatus, InvoiceType, EInvoiceFormat,
     DunningLevel, CreditNoteReason, CreditNoteSettlementType, CreditNoteSettlementStatus, CommissionType, PaymentTerms, PaymentMethod,
     ArticleType, UnitOfMeasurement, MaterialType, MaterialFinish, PrintSides,
     ColorCount, PrintMotif, DieCutType, AdhesiveStrip, Bundling, BoxType,
@@ -37,7 +37,7 @@ from .supplier import (
 
 # Article Models
 from .article import (
-    ArticleVariant, Article, ArticleCreate, Stock, StockMovement, StockMovementCreate
+    ArticleVariant, Article, ArticleCreate
 )
 
 # Muster (Sample) Models
@@ -94,7 +94,7 @@ from .settings import (
 
 __all__ = [
     # Enums
-    'UserRole', 'MovementType', 'InvoiceStatus', 'InvoiceType', 'EInvoiceFormat',
+    'UserRole', 'InvoiceStatus', 'InvoiceType', 'EInvoiceFormat',
     'DunningLevel', 'CreditNoteReason', 'CreditNoteSettlementType', 'CreditNoteSettlementStatus', 'CommissionType', 'PaymentTerms', 'PaymentMethod',
     'ArticleType', 'UnitOfMeasurement', 'MaterialType', 'MaterialFinish', 'PrintSides',
     'ColorCount', 'PrintMotif', 'DieCutType', 'AdhesiveStrip', 'Bundling', 'BoxType',
@@ -117,7 +117,7 @@ __all__ = [
     'Supplier', 'SupplierCreate',
     
     # Article
-    'ArticleVariant', 'Article', 'ArticleCreate', 'Stock', 'StockMovement', 'StockMovementCreate',
+    'ArticleVariant', 'Article', 'ArticleCreate',
 
     # Muster (Sample)
     'SampleArticle', 'SampleArticleUpdate', 'SampleMovement', 'SampleMovementCreate',

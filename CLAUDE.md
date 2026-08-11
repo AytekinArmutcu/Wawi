@@ -221,6 +221,22 @@ Format: `PREFIX-JJJJ-NNNNN`. Cache wird bei Regeländerung invalidiert
 ≥ 20.000 Stk → −10 % / +10 %. Bei Abweichung: Kunden-Mail, Nachproduktion,
 KW-Verschiebung — die Aktionen liegen im **Produktionsplan**, der Wareneingang zeigt nur Status.
 
+### 5.5a Lagerbestand (eigenes Lager)
+
+Es gibt **keine Bestands-Collection**. Der Lagerbestand sind die `packing_items`,
+deren Kunde der systemweite **Lager-Kunde** ist (`customers.is_internal_warehouse`,
+genau einer erlaubt). Ware kommt hinein über den Restposten-Split mit Grund
+„Lagerware" (Reroute auf den Lager-Kunden) oder über eine Bestellung, die direkt
+auf den Lager-Kunden läuft; hinaus geht sie per FIFO über `perform_lager_pick`.
+
+**Zählweise:** `services/logistics_service.py::STOCK_STATUSES` ist die einzige
+Quelle — `offen` (= eingelagert), `in_verpackung`, `fertig`. `versendet` ist
+Historie und **kein** Bestand. Die Antwortschlüssel von
+`GET /api/internal-warehouse-stock` heißen exakt wie die Status. Sowohl der
+Logistik-Tab (`logistics/StockTab.js`) als auch die Dashboard-Kachel
+(`routes/dashboard.py::warehouse_stock_quantity`) hängen daran — Zählweise nie
+clientseitig nachbauen.
+
 ### 5.6 Auth & Berechtigungen
 
 JWT im `localStorage`, Bearer-Header via axios-Interceptor. Für Downloads akzeptiert
@@ -233,8 +249,8 @@ Rollen: `admin` | `employee`; feingranulare `can_view_*`-Permissions
 
 ## 6. MongoDB-Collections
 
-`users` · `customers` (inkl. Interessenten) · `suppliers` · `articles` · `stock` ·
-`stock_movements` · `sample_articles` · `sample_movements` ·
+`users` · `customers` (inkl. Interessenten) · `suppliers` · `articles` ·
+`sample_articles` · `sample_movements` ·
 `sales_inquiries` · `sales_quotes` · `order_confirmations` ·
 `purchase_inquiries` · `purchase_orders` · `production_plan` · `running_sheets` ·
 `decorated_articles` · `packing_items` · `registered_freight` · `delivery_notes` ·

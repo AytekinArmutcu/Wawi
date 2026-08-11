@@ -110,7 +110,7 @@ class BusinessCentralAPITester:
         
         success, response, status = self.make_request('GET', 'dashboard', token=self.admin_token)
         if success and status == 200:
-            required_fields = ['total_articles', 'total_suppliers', 'total_customers', 'low_stock_items', 'recent_movements']
+            required_fields = ['total_articles', 'total_suppliers', 'total_customers', 'warehouse_stock_quantity']
             has_all_fields = all(field in response for field in required_fields)
             self.log_test("Dashboard Stats", has_all_fields, f"- Fields: {list(response.keys())}")
             return has_all_fields

@@ -175,13 +175,6 @@ class TestArticlesModule:
             assert "id" in data
             assert "variants" in data
     
-    def test_get_stock(self):
-        """Test GET /api/stock - Get all stock items"""
-        response = self.session.get(f"{BASE_URL}/api/stock")
-        assert response.status_code == 200, f"Get stock failed: {response.text}"
-        data = response.json()
-        assert isinstance(data, list)
-
 
 class TestInvoicesModule:
     """Test invoices.py routes - Invoices, credit notes, dunning, cost centers"""

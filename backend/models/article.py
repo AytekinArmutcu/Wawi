@@ -1,12 +1,12 @@
 """
-Article & Stock Models für das ERP-System
+Article Models für das ERP-System
 """
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 import uuid
 
-from .enums import ArticleType, UnitOfMeasurement, MovementType
+from .enums import ArticleType, UnitOfMeasurement
 
 
 class ArticleVariant(BaseModel):
@@ -126,35 +126,3 @@ class ArticleCreate(BaseModel):
     has_folds: bool = False
     has_flap: bool = False
     is_active: bool = True
-
-
-class Stock(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    article_id: str
-    variant_id: str = ""
-    quantity: int = 0
-    min_quantity: int = 0
-    max_quantity: int = 0
-    location: str = "default"
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-
-class StockMovement(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    article_id: str
-    variant_id: str = ""
-    movement_type: MovementType
-    quantity: int
-    reference: Optional[str] = None
-    notes: Optional[str] = None
-    created_by: str
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-
-class StockMovementCreate(BaseModel):
-    article_id: str
-    variant_id: str = ""
-    movement_type: MovementType
-    quantity: int
-    reference: Optional[str] = None
-    notes: Optional[str] = None

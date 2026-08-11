@@ -185,8 +185,8 @@ class DashboardStats(BaseModel):
     overdue_invoices: int = 0
     total_credit_notes: int = 0
     total_commissions: float = 0.0
-    low_stock_items: int = 0
-    recent_movements: int = 0
+    # Eingelagerte Stückzahl (Lagerware im Status `offen`) – siehe routes/dashboard.py
+    warehouse_stock_quantity: int = 0
     revenue_this_month: float = 0.0
     outstanding_payments: float = 0.0
     recent_invoices: List[dict] = []

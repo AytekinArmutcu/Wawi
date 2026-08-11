@@ -50,13 +50,9 @@ db.invoices.createIndex({ invoice_date: -1 });
 db.invoices.createIndex({ due_date: 1 });
 db.invoices.createIndex({ status: 1 });
 
-// Stock Collection
-db.createCollection('stock');
-// Das Feld heisst im Modell 'variant_id' (models/article.py::Stock), nicht 'variant_sku'.
-// Mit dem falschen Namen war der Wert immer null und es konnte pro Artikel nur EIN
-// Bestandssatz existieren.
-db.stock.createIndex({ article_id: 1, variant_id: 1 }, { unique: true });
-db.stock.createIndex({ quantity: 1 });
+// Hinweis: Die Collections 'stock' und 'stock_movements' gibt es nicht mehr.
+// Der Lagerbestand wird ueber die packing_items des Lager-Kunden gefuehrt
+// (is_internal_warehouse), siehe services/logistics_service.py.
 
 // Logistik Collections
 db.createCollection('transport_providers');

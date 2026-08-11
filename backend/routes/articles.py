@@ -1,15 +1,12 @@
 """
-Article & Stock Routes für das ERP-System
+Article Routes für das ERP-System
 """
 from fastapi import APIRouter, HTTPException, Depends, Body
 from typing import List
 from datetime import datetime, timezone
 import uuid
 
-from models import (
-    User, UserRole, Article, ArticleCreate, 
-    Stock, StockMovement, StockMovementCreate, MovementType
-)
+from models import User, UserRole, Article, ArticleCreate
 from .helpers import (
     get_db, get_current_user,
     generate_variant_property_hash, find_duplicate_variant,
@@ -108,12 +105,7 @@ async def create_article(article_data: ArticleCreate, current_user: User = Depen
     
     article = Article(**article_dict)
     await db.articles.insert_one(article.dict())
-    
-    # Initialize stock for each variant
-    for variant in article.variants:
-        stock = Stock(article_id=article.id, variant_id=variant.id)
-        await db.stock.insert_one(stock.dict())
-    
+
     return {
         "article": article.dict(),
         "duplicate_variants_removed": duplicate_info,
@@ -337,10 +329,6 @@ async def add_variant_to_article(article_id: str, variant_data: dict, current_us
         {"$set": {"variants": existing_variants, "updated_at": datetime.now(timezone.utc)}}
     )
     
-    # Create stock entry for new variant
-    stock = Stock(article_id=article_id, variant_id=variant_data.get('id', ''))
-    await db.stock.insert_one(stock.dict())
-    
     return {
         "variant": variant_data,
         "is_duplicate": False,
@@ -375,77 +363,6 @@ async def check_variant_duplicate(article_id: str, variant_data: dict, current_u
         "existing_variant": None,
         "message": "Keine Duplikate gefunden. Artikel kann erstellt werden."
     }
-
-
-# ============================================================================
-# STOCK ROUTES
-# ============================================================================
-
-@router.get("/stock", response_model=List[Stock])
-async def get_stock(current_user: User = Depends(get_current_user)):
-    """Get all stock items"""
-    db = get_db()
-    # Optimized: limit results
-    stock_items = await db.stock.find({}, {"_id": 0}).limit(500).to_list(500)
-    return [Stock(**stock) for stock in stock_items]
-
-
-@router.get("/stock/{article_id}")
-async def get_article_stock(article_id: str, current_user: User = Depends(get_current_user)):
-    """Get stock for a specific article"""
-    db = get_db()
-    stock_items = await db.stock.find({"article_id": article_id}, {"_id": 0}).limit(100).to_list(100)
-    return [Stock(**stock) for stock in stock_items]
-
-
-@router.post("/stock/movement", response_model=StockMovement)
-async def create_stock_movement(movement_data: StockMovementCreate, current_user: User = Depends(get_current_user)):
-    """Create a stock movement"""
-    db = get_db()
-    
-    movement = StockMovement(**movement_data.dict(), created_by=current_user.id)
-    await db.stock_movements.insert_one(movement.dict())
-    
-    # Update stock
-    stock_filter = {"article_id": movement_data.article_id, "variant_id": movement_data.variant_id}
-    existing_stock = await db.stock.find_one(stock_filter)
-    
-    if not existing_stock:
-        # Create new stock entry
-        new_quantity = movement_data.quantity if movement_data.movement_type == MovementType.IN else 0
-        stock = Stock(
-            article_id=movement_data.article_id,
-            variant_id=movement_data.variant_id,
-            quantity=new_quantity
-        )
-        await db.stock.insert_one(stock.dict())
-    else:
-        # Update existing stock
-        current_quantity = existing_stock["quantity"]
-        if movement_data.movement_type == MovementType.IN:
-            new_quantity = current_quantity + movement_data.quantity
-        else:
-            new_quantity = max(0, current_quantity - movement_data.quantity)
-        
-        await db.stock.update_one(
-            stock_filter,
-            {"$set": {"quantity": new_quantity, "updated_at": datetime.now(timezone.utc)}}
-        )
-    
-    return movement
-
-
-@router.get("/stock/movements", response_model=List[StockMovement])
-async def get_stock_movements(current_user: User = Depends(get_current_user)):
-    """Get all stock movements"""
-    db = get_db()
-    # Optimized: limit and projection for movement list
-    movements = await db.stock_movements.find(
-        {}, 
-        {"_id": 0, "id": 1, "article_id": 1, "variant_id": 1, "movement_type": 1, "quantity": 1, "created_at": 1, "created_by": 1, "notes": 1}
-    ).sort("created_at", -1).limit(100).to_list(100)
-    return [StockMovement(**movement) for movement in movements]
-
 
 
 @router.post("/articles/migrate-article-numbers")

@@ -79,8 +79,7 @@ class TestDashboardAPI:
         assert "overdue_invoices" in data
         assert "total_credit_notes" in data
         assert "total_commissions" in data
-        assert "low_stock_items" in data
-        assert "recent_movements" in data
+        assert "warehouse_stock_quantity" in data
 
 
 class TestCustomersAPI:
