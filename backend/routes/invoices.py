@@ -1482,7 +1482,10 @@ async def build_article_description(item: dict, db=None) -> str:
         print_parts.append(label('print_sides_options', ps_val) or SIDES_MAP.get(ps_val, ps_val))
     cc = item.get('color_count')
     if cc and str(cc) != '0':
-        print_parts.append(f"{cc} Farben")
+        # Konfiguriertes Label steht für sich, nur reine Zahlen bekommen „Farben"
+        # – sonst entstünde „fz2 Farben". Spiegel von pdf_service.
+        cc_label = label('color_count_options', cc)
+        print_parts.append(cc_label or f"{cc} Farben")
     pm = item.get('print_motif')
     if pm:
         pm_label = label('print_motif_options', pm) or pm

@@ -512,7 +512,12 @@ class PDFService:
                 self._decorate(decorations, 'print_sides', ps_display)
             )
         if color_count and str(color_count) != '0':
-            print_parts.append(f"{color_count} {colors_label}")
+            # Ist die Farbanzahl eine konfigurierte Option, steht ihr Label für
+            # sich – genau wie im Frontend (shared/ProductSpecDisplay.js). Ein
+            # angehängtes „Farben" ergäbe sonst „fz2 Farben". Nur Altdaten mit
+            # reiner Zahl behalten das Suffix („4 Farben").
+            cc_label = translations.get('color_count_options', {}).get(color_count)
+            print_parts.append(cc_label if cc_label else f"{color_count} {colors_label}")
         # Druckmotiv anhängen
         print_motif = item.get('print_motif')
         if print_motif:
