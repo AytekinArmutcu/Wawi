@@ -195,3 +195,77 @@ def test_lager_pick_reduces_packed_quantity_too(headers):
     assert fresh["quantity_production"] == 800
     assert fresh["quantity_packed"] == 800
     assert fresh["quantity_packed"] <= fresh["quantity_production"]
+
+
+def test_lager_pick_scheduled_reserves_now_and_stays_open(headers):
+    """Geplanter Pick: Bestand wird sofort entnommen (reserviert), die neue
+    Position bleibt aber `offen` und traegt `scheduled_send_at` – der Worker
+    schaltet sie zum Termin auf `in_verpackung`."""
+    from datetime import datetime, timedelta, timezone as _tz
+
+    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    target = _create_customer(headers)
+    src = _create_lager_item(headers, wc, "art-S", "var-S", 5000)
+
+    when = (datetime.now(_tz.utc) + timedelta(days=14)).replace(microsecond=0)
+    r = requests.post(
+        f"{BASE_URL}/api/packing-items/lager-pick",
+        json={"article_id": "art-S", "variant_id": "var-S", "quantity": 2000,
+              "customer_id": target["id"], "scheduled_at": when.isoformat()},
+        headers=headers, timeout=15,
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["scheduled_at"] is not None
+
+    # Bestand ist sofort weg (Reservierung)
+    fresh_src = requests.get(f"{BASE_URL}/api/packing-items/{src['id']}", headers=headers, timeout=15).json()
+    assert fresh_src["quantity_production"] == 3000
+
+    # Neue Position wartet auf den Termin
+    new_item = requests.get(
+        f"{BASE_URL}/api/packing-items/{body['new_item_id']}", headers=headers, timeout=15
+    ).json()
+    assert new_item["status"] == "offen"
+    assert new_item["scheduled_send_at"]
+    assert new_item["customer_id"] == target["id"]
+    assert new_item["quantity_production"] == 2000
+
+
+def test_lager_pick_without_schedule_goes_straight_to_packaging(headers):
+    """Regression: ohne `scheduled_at` bleibt das bisherige Verhalten."""
+    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    target = _create_customer(headers)
+    _create_lager_item(headers, wc, "art-T", "var-T", 1000)
+
+    body = requests.post(
+        f"{BASE_URL}/api/packing-items/lager-pick",
+        json={"article_id": "art-T", "variant_id": "var-T", "quantity": 400,
+              "customer_id": target["id"]},
+        headers=headers, timeout=15,
+    ).json()
+
+    new_item = requests.get(
+        f"{BASE_URL}/api/packing-items/{body['new_item_id']}", headers=headers, timeout=15
+    ).json()
+    assert new_item["status"] == "in_verpackung"
+    assert not new_item.get("scheduled_send_at")
+    assert body["scheduled_at"] is None
+
+
+def test_lager_pick_rejects_past_schedule(headers):
+    from datetime import datetime, timedelta, timezone as _tz
+
+    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    target = _create_customer(headers)
+    _create_lager_item(headers, wc, "art-U", "var-U", 1000)
+
+    past = (datetime.now(_tz.utc) - timedelta(days=1)).isoformat()
+    r = requests.post(
+        f"{BASE_URL}/api/packing-items/lager-pick",
+        json={"article_id": "art-U", "variant_id": "var-U", "quantity": 100,
+              "customer_id": target["id"], "scheduled_at": past},
+        headers=headers, timeout=15,
+    )
+    assert r.status_code == 400
+    assert "Zukunft" in r.json()["detail"]

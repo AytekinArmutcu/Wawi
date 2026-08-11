@@ -238,15 +238,18 @@ const StockTab = ({ toast }) => {
   // Pick-Modal
   const openPick = (group) => setPickModal({ open: true, group, submitting: false });
   const closePick = () => setPickModal({ open: false, group: null, submitting: false });
-  const confirmPick = async ({ quantity, customer_id, transport_provider }) => {
+  const confirmPick = async ({ quantity, customer_id, transport_provider, scheduled_at }) => {
     setPickModal((p) => ({ ...p, submitting: true }));
     try {
       const res = await apiClient.post('/packing-items/lager-pick', {
         article_id: pickModal.group.article_id,
         variant_id: pickModal.group.variant_id,
-        quantity, customer_id, transport_provider,
+        quantity, customer_id, transport_provider, scheduled_at,
       });
-      toast({ title: 'Ausgelagert', description: res.data.message });
+      toast({
+        title: scheduled_at ? 'Reserviert & geplant' : 'Ausgelagert',
+        description: res.data.message,
+      });
       closePick();
       load();
     } catch (err) {

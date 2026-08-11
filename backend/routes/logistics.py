@@ -1107,7 +1107,7 @@ async def get_delivery_note_pdf(note_id: str, current_user: User = Depends(get_c
 async def lager_pick(data: dict, current_user: User = Depends(get_current_user)):
     """Entnimmt eine konfigurierbare Stückzahl aus den Lager-Items eines Artikels
     (FIFO über `created_at`) und legt eine neue Packing-Position für den
-    angegebenen echten Kunden an (Status: `in_verpackung`).
+    angegebenen echten Kunden an.
 
     Body:
         article_id (str, required)
@@ -1115,11 +1115,16 @@ async def lager_pick(data: dict, current_user: User = Depends(get_current_user))
         quantity (int, required, > 0)
         customer_id (str, required) – der echte Empfänger
         transport_provider (str, optional) – z.B. "DPD", "Raben"
+        scheduled_at (str, optional) – ISO-Zeitpunkt; ohne ihn geht die Position
+            sofort in die Verpackung, mit ihm bleibt sie `offen` und trägt
+            `scheduled_send_at`. Der Bestand wird in beiden Fällen **sofort**
+            entnommen: die Menge ist damit reserviert und nicht doppelt verplanbar.
 
     Liefert:
         - new_item_id (str): ID des neuen Verpackungs-Items
         - consumed (list): IDs der Original-Lager-Items, von denen abgezogen wurde
         - shortfall (int): Falls weniger Bestand verfügbar als angefordert, dann > 0
+        - scheduled_at (str | null): der gesetzte Termin
     """
     return await perform_lager_pick(
         get_db(),
@@ -1129,6 +1134,7 @@ async def lager_pick(data: dict, current_user: User = Depends(get_current_user))
         customer_id=data.get("customer_id"),
         transport_provider=(data.get("transport_provider") or "").strip() or None,
         user_label=current_user.email or current_user.id,
+        scheduled_at=data.get("scheduled_at") or None,
     )
 
 

@@ -539,6 +539,26 @@ async def auto_create_delivery_note(
 # Lager-Pick (FIFO consumption)
 # ---------------------------------------------------------------------------
 
+def parse_future_timestamp(value, field_label="Zeitpunkt"):
+    """Parst einen ISO-Zeitstempel und stellt sicher, dass er in der Zukunft liegt.
+    Gleiche Konvention wie `POST /packing-items/schedule-send`."""
+    try:
+        if isinstance(value, str):
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        else:
+            parsed = value
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=f"Ungültiges Datumsformat: {exc}")
+
+    if parsed <= datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=400, detail=f"{field_label} muss in der Zukunft liegen"
+        )
+    return parsed
+
+
 async def perform_lager_pick(
     db,
     *,
@@ -548,9 +568,17 @@ async def perform_lager_pick(
     customer_id: str,
     transport_provider: str | None,
     user_label: str,
+    scheduled_at=None,
 ) -> dict:
     """Entnimmt eine Stückzahl per FIFO aus dem Lager-Bestand und erstellt
     ein neues Verpackungs-Item für den Zielkunden.
+
+    Mit `scheduled_at` wird die Auslagerung **geplant**: Der Bestand wird sofort
+    entnommen (die Menge ist damit reserviert und kann nicht doppelt verplant
+    werden), die neue Position bleibt aber im Status `offen` und trägt
+    `scheduled_send_at`. Der Worker in `server.py` schaltet sie zum Termin auf
+    `in_verpackung` — derselbe Mechanismus wie „Geplant senden" in der Packliste,
+    inklusive „Planung aufheben".
 
     Raises HTTPException for invalid input or missing warehouse.
     """
@@ -559,6 +587,8 @@ async def perform_lager_pick(
             status_code=400,
             detail="article_id, customer_id und quantity (>0) sind Pflichtfelder",
         )
+
+    scheduled_dt = parse_future_timestamp(scheduled_at, "Geplanter Zeitpunkt") if scheduled_at else None
 
     warehouse = await db.customers.find_one({"is_internal_warehouse": True})
     if not warehouse:
@@ -632,10 +662,15 @@ async def perform_lager_pick(
     pick_item["customer_number"] = target_customer.get("customer_number")
     pick_item["customer_name"] = target_name
 
+    schedule_label = (
+        f" · geplant für {scheduled_dt.strftime('%d.%m.%Y %H:%M')} (KW {scheduled_dt.isocalendar()[1]})"
+        if scheduled_dt else ""
+    )
     pick_item.update({
         "quantity_production": consumed_qty,
         "quantity_packed": 0,
-        "status": "in_verpackung",
+        # Geplant → bleibt `offen`, der Worker schaltet zum Termin um.
+        "status": "offen" if scheduled_dt else "in_verpackung",
         "is_anonymous": False,
         "created_by": user_label,
         "created_at": now,
@@ -643,12 +678,26 @@ async def perform_lager_pick(
             f"[{ts_label}] Lager-Pick: {consumed_qty} Stk. aus Lagerbestand an "
             f"„{target_name}\" durch {user_label}"
             + (f" · Spediteur: {transport_provider}" if transport_provider else "")
+            + schedule_label
         ),
     })
     if transport_provider:
         pick_item["transport_provider"] = transport_provider
+    if scheduled_dt:
+        pick_item["scheduled_send_at"] = scheduled_dt
 
     await db.packing_items.insert_one(pick_item)
+
+    if scheduled_dt:
+        message = (
+            f"{consumed_qty} Stk. für „{target_name}\" reserviert – Versand geplant für "
+            f"KW {scheduled_dt.isocalendar()[1]}/{scheduled_dt.isocalendar()[0]} "
+            f"({scheduled_dt.strftime('%d.%m.%Y')})"
+        )
+    else:
+        message = f"{consumed_qty} Stk. aus Lager an „{target_name}\" ausgelagert"
+    if remaining > 0:
+        message += f" (Achtung: {remaining} Stk. fehlten im Bestand)"
 
     return {
         "success": True,
@@ -656,10 +705,8 @@ async def perform_lager_pick(
         "consumed": consumed_ids,
         "consumed_qty": consumed_qty,
         "shortfall": remaining,
-        "message": (
-            f"{consumed_qty} Stk. aus Lager an „{target_name}\" ausgelagert"
-            + (f" (Achtung: {remaining} Stk. fehlten im Bestand)" if remaining > 0 else "")
-        ),
+        "scheduled_at": scheduled_dt.isoformat() if scheduled_dt else None,
+        "message": message,
     }
 
 

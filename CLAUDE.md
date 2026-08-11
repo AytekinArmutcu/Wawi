@@ -270,6 +270,15 @@ Lagerbestand-Tab je Einzelposition **Menge korrigieren**
 (`POST /packing-items/lager-correct`, absolute Menge wie bei der Muster-Korrektur)
 und **Löschen** — sonst wäre eine Fehlbuchung dort nicht mehr zu heilen.
 
+**Auslagern, sofort oder geplant** (`POST /packing-items/lager-pick`): Ohne
+`scheduled_at` geht die neue Position direkt in die Verpackung. Mit `scheduled_at`
+bleibt sie `offen` und trägt `scheduled_send_at`; der Worker in `server.py`
+schaltet sie zum Termin um — derselbe Mechanismus wie „Geplant senden" in der
+Packliste, inklusive „Planung aufheben". **Der Bestand wird in beiden Fällen
+sofort entnommen**: die Menge ist damit reserviert und nicht doppelt verplanbar.
+Das UI fragt eine **KW + Jahr** ab und rechnet auf Montag 08:00 lokal um
+(`mondayOfIsoWeek` im `LagerPickModal`).
+
 ### 5.5b Musterlager (Stammdaten → Muster)
 
 Zugänge laufen ausschließlich über `services/sample_service.py::book_sample_in`
