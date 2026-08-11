@@ -9,10 +9,12 @@ import {
 } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
-import { Input } from '../ui/input';
-import { Loader2, Split, PackageCheck, FlaskConical } from 'lucide-react';
+import { Loader2, Split, PackageCheck } from 'lucide-react';
 
-const REASONS = ['Lagerware', 'Muster', 'Teilbestellung'];
+// "Muster" gehört bewusst NICHT hierher: Muster werden über die eigene Aktion
+// "Als Muster buchen" in der Packliste gebucht (SampleBookingModal), mit frei
+// wählbarer Menge statt zwangsweise der Differenz einer Teilverpackung.
+const REASONS = ['Lagerware', 'Teilbestellung'];
 
 // Optionale Stammdaten-Felder. Keys passen zu `_INHERIT_FIELD_GROUPS` im Backend.
 // Maße werden serverseitig immer übernommen und tauchen deshalb hier nicht auf.
@@ -52,42 +54,21 @@ const SplitPartialModal = ({
 }) => {
   const [reason, setReason] = useState(defaultReason);
   const [inheritState, setInheritState] = useState(defaultInheritState);
-  const [sampleLocation, setSampleLocation] = useState('');
-  const [sampleNote, setSampleNote] = useState('');
   const [lastOpen, setLastOpen] = useState(open);
 
   // Reset on transition closed -> open (ohne Side-Effect im useEffect).
   if (open && !lastOpen) {
     setReason(defaultReason);
     setInheritState(defaultInheritState());
-    setSampleLocation('');
-    setSampleNote('');
     setLastOpen(true);
   } else if (!open && lastOpen) {
     setLastOpen(false);
   }
 
-  // Bei "Muster" wird kein Restposten angelegt – die Differenz geht ins
-  // Musterlager. Die Vererbungs-Optionen haben dann keinen Adressaten.
-  const isSample = reason === 'Muster';
-  const totalRest = partialItems.reduce(
-    (sum, it) => sum + Math.max(0, (it.quantity_production || 0) - (it.quantity_packed || 0)),
-    0,
-  );
-
   const toggle = (key) =>
     setInheritState((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const handleSplit = async () => {
-    if (isSample) {
-      await onConfirm({
-        reason,
-        inherit_fields: [],
-        sample_location: sampleLocation.trim() || null,
-        sample_note: sampleNote.trim() || null,
-      });
-      return;
-    }
     const inherit_fields = Object.entries(inheritState)
       .filter(([, v]) => v)
       .map(([k]) => k);
@@ -103,19 +84,21 @@ const SplitPartialModal = ({
       <DialogContent className="sm:max-w-lg" data-testid="split-partial-modal">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            {isSample
-              ? <FlaskConical className="h-5 w-5 text-[#86154B]" />
-              : <Split className="h-5 w-5 text-[#86154B]" />}
-            {isSample ? 'Differenz als Muster buchen?' : 'Restposten anlegen?'}
+            <Split className="h-5 w-5 text-[#86154B]" />
+            Restposten anlegen?
           </DialogTitle>
           <DialogDescription>
-            <strong>{partialItems.length}</strong> der <strong>{totalItemCount}</strong> Positionen
-            {partialItems.length === 1 ? ' wird' : ' werden'} nur teilweise verpackt.
-            {isSample
-              ? ' Die Differenz wird ins Musterlager gebucht.'
-              : partialItems.length === 1
-                ? ' Die Differenz kann automatisch als neuer Restposten in der Packliste angelegt werden.'
-                : ' Die Differenzen können automatisch als neue Restposten in der Packliste angelegt werden.'}
+            {partialItems.length === 1 ? (
+              <>
+                <strong>{partialItems.length}</strong> der <strong>{totalItemCount}</strong> Positionen wird nur teilweise verpackt.
+                Die Differenz kann automatisch als neuer Restposten in der Packliste angelegt werden.
+              </>
+            ) : (
+              <>
+                <strong>{partialItems.length}</strong> der <strong>{totalItemCount}</strong> Positionen werden nur teilweise verpackt.
+                Die Differenzen können automatisch als neue Restposten in der Packliste angelegt werden.
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -153,72 +136,32 @@ const SplitPartialModal = ({
           </div>
         </div>
 
-        {/* Muster: Buchung ins Musterlager statt Restposten */}
-        {isSample ? (
-          <div className="space-y-3 pt-2" data-testid="split-sample-block">
-            <div className="rounded-md border border-[#86154B]/30 bg-[#86154B]/5 p-3 text-xs text-gray-700">
-              <div className="flex items-start gap-2">
-                <FlaskConical className="h-4 w-4 text-[#86154B] flex-shrink-0 mt-0.5" />
-                <div>
-                  <strong>{totalRest.toLocaleString('de-DE')} Stk.</strong> werden ins
-                  Musterlager gebucht (Stammdaten → Muster). Es entsteht{' '}
-                  <strong>kein Restposten</strong> in der Packliste — die Ware geht nicht
-                  an den Kunden, genau wie beim Zurückbehalten im Wareneingang.
+        {/* Inheritance Checkboxes */}
+        <div className="space-y-2 pt-2">
+          <label className="text-xs font-medium text-gray-600">Welche Stammdaten sollen übernommen werden?</label>
+          <div className="grid grid-cols-1 gap-1.5">
+            {INHERIT_OPTIONS.map((opt) => {
+              const id = `split-inherit-${opt.key}`;
+              return (
+                <div key={opt.key} className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    id={id}
+                    checked={inheritState[opt.key]}
+                    onCheckedChange={() => toggle(opt.key)}
+                    data-testid={`split-inherit-${opt.key}`}
+                    className="h-4 w-4 border-2 border-gray-400 bg-white data-[state=checked]:bg-[#86154B] data-[state=checked]:border-[#86154B] data-[state=checked]:text-white"
+                  />
+                  <label htmlFor={id} className="cursor-pointer select-none">
+                    {opt.label}
+                  </label>
                 </div>
-              </div>
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-gray-600">Lagerplatz (optional)</label>
-              <Input
-                value={sampleLocation}
-                onChange={(e) => setSampleLocation(e.target.value)}
-                placeholder="z. B. Regal B / Fach 3"
-                data-testid="split-sample-location"
-              />
-              <p className="text-[11px] text-gray-500 mt-1">
-                Wird nur gesetzt, wenn das Muster noch keinen Lagerplatz hat.
-              </p>
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-gray-600">Notiz (optional)</label>
-              <Input
-                value={sampleNote}
-                onChange={(e) => setSampleNote(e.target.value)}
-                placeholder="z. B. Muster für Messe"
-                data-testid="split-sample-note"
-              />
-            </div>
+              );
+            })}
           </div>
-        ) : (
-          /* Inheritance Checkboxes */
-          <div className="space-y-2 pt-2">
-            <label className="text-xs font-medium text-gray-600">Welche Stammdaten sollen übernommen werden?</label>
-            <div className="grid grid-cols-1 gap-1.5">
-              {INHERIT_OPTIONS.map((opt) => {
-                const id = `split-inherit-${opt.key}`;
-                return (
-                  <div key={opt.key} className="flex items-center gap-2 text-sm">
-                    <Checkbox
-                      id={id}
-                      checked={inheritState[opt.key]}
-                      onCheckedChange={() => toggle(opt.key)}
-                      data-testid={`split-inherit-${opt.key}`}
-                      className="h-4 w-4 border-2 border-gray-400 bg-white data-[state=checked]:bg-[#86154B] data-[state=checked]:border-[#86154B] data-[state=checked]:text-white"
-                    />
-                    <label htmlFor={id} className="cursor-pointer select-none">
-                      {opt.label}
-                    </label>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="text-[11px] text-gray-500 italic">
-              Kunde, Artikel und Maße werden immer übernommen.
-            </p>
-          </div>
-        )}
+          <p className="text-[11px] text-gray-500 italic">
+            Kunde, Artikel und Maße werden immer übernommen.
+          </p>
+        </div>
 
         <DialogFooter className="gap-2 flex-wrap">
           <Button variant="outline" onClick={onClose} disabled={submitting} data-testid="split-cancel">
@@ -238,12 +181,8 @@ const SplitPartialModal = ({
             className="bg-[#86154B] hover:bg-[#6e1140]"
             data-testid="split-confirm"
           >
-            {submitting
-              ? <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-              : isSample
-                ? <FlaskConical className="h-4 w-4 mr-1" />
-                : <Split className="h-4 w-4 mr-1" />}
-            {isSample ? 'Senden & ins Musterlager' : 'Senden & Restposten anlegen'}
+            {submitting ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Split className="h-4 w-4 mr-1" />}
+            Senden &amp; Restposten anlegen
           </Button>
         </DialogFooter>
       </DialogContent>

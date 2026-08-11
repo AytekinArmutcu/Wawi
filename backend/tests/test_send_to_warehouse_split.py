@@ -213,7 +213,7 @@ def test_split_inherit_freight_group(headers):
         f"{BASE_URL}/api/packing-items/send-to-warehouse",
         json={
             "packing_item_ids": [item["id"]],
-            "split": {"reason": "Muster", "inherit_fields": ["urgent_flag", "internal_notes"]}
+            "split": {"reason": "Teilbestellung", "inherit_fields": ["urgent_flag", "internal_notes"]}
         },
         headers=headers, timeout=15,
     )

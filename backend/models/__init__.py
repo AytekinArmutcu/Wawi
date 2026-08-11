@@ -43,7 +43,7 @@ from .article import (
 # Muster (Sample) Models
 from .sample import (
     SampleArticle, SampleArticleUpdate, SampleMovement, SampleMovementCreate,
-    SampleFromIncomingCreate
+    SampleFromIncomingCreate, SampleFromPackingItemCreate
 )
 
 # Invoice Models
@@ -121,7 +121,7 @@ __all__ = [
 
     # Muster (Sample)
     'SampleArticle', 'SampleArticleUpdate', 'SampleMovement', 'SampleMovementCreate',
-    'SampleFromIncomingCreate',
+    'SampleFromIncomingCreate', 'SampleFromPackingItemCreate',
 
     # Invoice
     'InvoiceItem', 'InvoiceItemCreate', 'InvoiceResponse', 'Invoice', 'InvoiceCreate',

@@ -1,12 +1,20 @@
 """
 Muster-Routes (Musterlager) für das ERP-System
 
-Musterartikel werden aus dem Wareneingang gebucht und unter Stammdaten → Muster
-verwaltet. Gruppierung erfolgt je Artikel/Variante über den Property-Hash, jede
-Zu- und Abbuchung landet als Bewegung in ``sample_movements``.
+Musterartikel werden unter Stammdaten → Muster verwaltet. Gruppierung erfolgt je
+Artikel/Variante über den Property-Hash, jede Zu- und Abbuchung landet als
+Bewegung in ``sample_movements``.
 
-Achtung Route-Reihenfolge: literale Pfade (``/samples/from-incoming``) müssen VOR
-``/samples/{sample_id}`` deklariert werden, sonst verschattet der Platzhalter sie.
+Zwei Zubuchungs-Wege, beide über ``services/sample_service.py::book_sample_in``:
+
+  * ``/samples/from-incoming``     – aus dem Wareneingang, bevor die Position an
+    die Logistik geht. Führt ``sample_quantity`` auf der Bestellposition mit.
+  * ``/samples/from-packing-item`` – aus der Packliste, wenn die Ware den
+    Wareneingang schon verlassen hat. Zieht direkt von ``quantity_production`` ab.
+
+Achtung Route-Reihenfolge: literale Pfade (``/samples/from-incoming``,
+``/samples/from-packing-item``) müssen VOR ``/samples/{sample_id}`` deklariert
+werden, sonst verschattet der Platzhalter sie.
 """
 from fastapi import APIRouter, HTTPException, Depends
 from typing import List
@@ -15,9 +23,10 @@ from datetime import datetime, timezone
 from models import (
     User, UserRole,
     SampleArticle, SampleArticleUpdate, SampleMovement, SampleMovementCreate,
-    SampleFromIncomingCreate, SampleMovementType
+    SampleFromIncomingCreate, SampleFromPackingItemCreate, SampleMovementType
 )
 from services.sample_service import book_sample_in, build_dimensions  # noqa: F401
+from services.logistics_service import resolve_source_order_item, append_warehouse_note
 from .helpers import get_db, get_current_user
 
 router = APIRouter()
@@ -116,6 +125,106 @@ async def create_sample_from_incoming(
         "quantity": result["quantity"],
         "created": result["created"],
         "message": f"{data.quantity} Stk. als Muster gebucht",
+    }
+
+
+@router.post("/samples/from-packing-item")
+async def create_sample_from_packing_item(
+    data: SampleFromPackingItemCreate,
+    current_user: User = Depends(get_current_user)
+):
+    """Menge einer Packlisten-Position als Muster ins Musterlager buchen.
+
+    Gegenstück zu `/samples/from-incoming` für Ware, die den Wareneingang schon
+    verlassen hat. Die Mustermenge wird direkt von `quantity_production`
+    abgezogen — anders als im Wareneingang gibt es keinen späteren Abzugspunkt,
+    an dem eine mitgeführte `sample_quantity` noch wirken könnte.
+
+    Die Spezifikation (Material, Druck, `template_values`) kommt aus der
+    **Bestellposition**: Das Packing-Item trägt sie nicht, und ohne sie fielen
+    alle Muster eines Artikels über den Property-Hash in denselben Topf.
+    """
+    db = get_db()
+
+    if data.quantity <= 0:
+        raise HTTPException(status_code=400, detail="Menge muss größer als 0 sein")
+
+    item = await db.packing_items.find_one({"id": data.packing_item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Packlisten-Position nicht gefunden")
+
+    if item.get("status") != "offen":
+        raise HTTPException(
+            status_code=400,
+            detail="Nur offene Positionen können als Muster gebucht werden.",
+        )
+
+    available = int(item.get("quantity_production") or 0)
+    if available <= 0:
+        raise HTTPException(status_code=400, detail="Diese Position hat keine offene Menge mehr.")
+    if data.quantity > available:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Nur noch {available} Stk. in dieser Position verfügbar.",
+        )
+
+    order, order_item, item_index = await resolve_source_order_item(db, item)
+    if order_item is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Zu dieser Position lässt sich keine Bestellposition auflösen — "
+                "ohne sie fehlt die Spezifikation (Material, Druck), über die Muster "
+                "gruppiert werden. Muster bitte im Wareneingang buchen."
+            ),
+        )
+
+    now = datetime.now(timezone.utc)
+    user_label = current_user.email or current_user.id
+
+    result = await book_sample_in(
+        db,
+        spec=order_item,
+        quantity=data.quantity,
+        current_user=current_user,
+        location=data.location,
+        note=data.note,
+        customer_id=order.get("customer_id"),
+        customer_name=order.get("customer_name"),
+        supplier_id=order_item.get("supplier_id") or order.get("supplier_id"),
+        supplier_name=order_item.get("supplier_name") or order.get("supplier_name"),
+        source_order_id=order.get("id"),
+        source_order_number=order.get("order_number"),
+        source_item_index=item_index,
+        now=now,
+    )
+
+    remaining = available - data.quantity
+    await db.packing_items.update_one(
+        {"id": item["id"]},
+        {"$set": {"quantity_production": remaining, "updated_at": now}},
+    )
+    await append_warehouse_note(
+        db,
+        item["id"],
+        item.get("warehouse_notes"),
+        f"[{now.strftime('%d.%m.%Y %H:%M UTC')}] {data.quantity} Stk. als Muster "
+        f"ins Musterlager gebucht durch {user_label}",
+        now,
+    )
+
+    message = f"{data.quantity} Stk. als Muster gebucht"
+    if remaining == 0:
+        message += " – die Position hat keine offene Menge mehr"
+    else:
+        message += f", {remaining} Stk. bleiben in der Packliste"
+
+    return {
+        "sample_id": result["sample_id"],
+        "quantity": result["quantity"],
+        "created": result["created"],
+        "remaining_quantity": remaining,
+        "message": message,
     }
 
 

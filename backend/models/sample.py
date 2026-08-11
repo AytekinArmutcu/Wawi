@@ -119,3 +119,16 @@ class SampleFromIncomingCreate(BaseModel):
     quantity: int
     location: Optional[str] = None
     note: Optional[str] = None
+
+
+class SampleFromPackingItemCreate(BaseModel):
+    """Muster aus einer Packlisten-Position buchen.
+
+    Anders als beim Wareneingang ist die Ware hier schon in der Logistik – die
+    Mustermenge wird deshalb direkt von `quantity_production` abgezogen, statt
+    als `sample_quantity` auf der Bestellposition mitzulaufen.
+    """
+    packing_item_id: str
+    quantity: int
+    location: Optional[str] = None
+    note: Optional[str] = None

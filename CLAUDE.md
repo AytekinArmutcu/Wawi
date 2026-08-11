@@ -237,29 +237,36 @@ Logistik-Tab (`logistics/StockTab.js`) als auch die Dashboard-Kachel
 (`routes/dashboard.py::warehouse_stock_quantity`) hängen daran — Zählweise nie
 clientseitig nachbauen.
 
-**Split-Gründe in der Packliste** (`apply_partial_split`) sind nicht nur
-Notiztext, sie steuern das Ziel der Differenz: `Lagerware` → Restposten beim
-Lager-Kunden, `Teilbestellung` → Restposten beim selben Kunden,
-`Muster` → Buchung ins **Musterlager**, **kein** Restposten (siehe 5.5b).
+**Split-Gründe in der Packliste** (`apply_partial_split`) steuern das Ziel der
+Differenz: `Lagerware` → Restposten beim Lager-Kunden, `Teilbestellung` →
+Restposten beim selben Kunden. **Muster laufen bewusst nicht hierüber**, sondern
+über die eigene Aktion „Als Muster buchen" (siehe 5.5b) — dort ist die Menge
+frei wählbar statt an die Differenz einer Teilverpackung gebunden.
 
 ### 5.5b Musterlager (Stammdaten → Muster)
 
 Zugänge laufen ausschließlich über `services/sample_service.py::book_sample_in`
 — Gruppierung je Artikel/Variante über `property_hash`, jede Buchung als
-`SampleMovement`. Zwei Wege führen dorthin:
+`SampleMovement`. Zwei Endpunkte führen dorthin, beide mit demselben Modal
+(`warehouse/SampleBookingModal.jsx`):
 
-1. **Wareneingang** (`routes/samples.py::create_sample_from_incoming`) — Menge
-   zurückbehalten, bevor die Position an die Logistik geht. Nur hier wird
-   `sample_quantity` auf der Bestellposition mitgeführt (Abzug beim Versand).
-2. **Packliste** (Split mit Grund „Muster") — die Differenz einer Teilverpackung.
-   `sample_quantity` bleibt hier bewusst unangetastet: der Abzug ist längst
-   passiert, die Herkunft steht in der `SampleMovement`.
+1. **Wareneingang** — `POST /samples/from-incoming`. Menge zurückbehalten, bevor
+   die Position an die Logistik geht. Die Ist-Menge bleibt unverändert, die
+   Mustermenge läuft als `sample_quantity` auf der Bestellposition mit und wird
+   erst beim Versand abgezogen (`net_qty = received - sample_qty`).
+2. **Packliste** — `POST /samples/from-packing-item` (Button „Als Muster buchen"
+   neben „An Verpackung senden"). Hier ist die Ware schon in der Logistik, es
+   gibt keinen späteren Abzugspunkt mehr: die Menge wird direkt von
+   `quantity_production` abgezogen, `sample_quantity` bleibt unangetastet.
+   Nur für Positionen im Status `offen`.
 
 **Fallstrick:** Ein Packing-Item trägt **nicht** die volle Spezifikation (kein
 Material, kein Druck, keine `template_values`) — `generate_variant_property_hash`
 darauf ergäbe einen Hash über eine fast leere Spec und alle Muster eines Artikels
-fielen in denselben Topf. Deshalb löst `resolve_source_order_item` erst die
-Bestellposition auf. Schlägt das fehl, entsteht ersatzweise ein Restposten.
+fielen in denselben Topf. Deshalb löst
+`logistics_service.resolve_source_order_item` über `purchase_order_id` +
+`position_number` erst die Bestellposition auf; ohne sie wird die Buchung mit 400
+abgelehnt statt falsch zu gruppieren.
 
 ### 5.6 Auth & Berechtigungen
 

@@ -15,7 +15,6 @@ from fastapi import HTTPException
 from models import (
     DeliveryNote, DeliveryNoteItem, RegisteredFreight,
 )
-from services.sample_service import book_sample_in
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +228,7 @@ async def resolve_source_order_item(db, packing_item):
     return None, None, None
 
 
-async def _append_warehouse_note(db, item_id, existing_notes, line, now):
+async def append_warehouse_note(db, item_id, existing_notes, line, now):
     """Hängt eine Audit-Zeile an `warehouse_notes` an (gleiche Konvention wie
     der Lager-Pick: eine Zeile je Vorgang, Zeitstempel vorne)."""
     base = (existing_notes or "").rstrip()
@@ -239,28 +238,18 @@ async def _append_warehouse_note(db, item_id, existing_notes, line, now):
     )
 
 
-async def apply_partial_split(db, candidates, reason, inherit_fields, user_label, now,
-                              current_user=None, sample_location=None, sample_note=None):
-    """Verarbeitet jedes Kandidaten-Item mit Differenz `quantity_packed < quantity_production`.
-    Das Original wird immer auf `quantity_packed` reduziert; was mit der Differenz
-    passiert, hängt vom Grund ab:
+async def apply_partial_split(db, candidates, reason, inherit_fields, user_label, now):
+    """Für jedes Kandidaten-Item mit Differenz `quantity_packed < quantity_production`
+    wird ein Restposten angelegt und das Original auf `quantity_packed` reduziert.
+    Bei Grund "Lagerware" wird der Restposten dem Lager-Kunden zugeordnet (Reroute).
 
-    - **"Muster"** → die Differenz wird ins **Musterlager** gebucht
-      (`services/sample_service.py::book_sample_in`) und **kein** Restposten
-      angelegt. Das entspricht dem Wareneingang, wo die Mustermenge ebenfalls
-      zurückbehalten wird und nicht an den Kunden geht — beides anzulegen würde
-      dieselbe Ware doppelt zählen. Lässt sich die Bestellposition nicht auflösen
-      (z. B. Restposten eines Restpostens ohne `purchase_order_id`), wird
-      ersatzweise ein Restposten angelegt, damit die Menge nicht verlorengeht.
-    - **"Lagerware"** → Restposten, dem Lager-Kunden zugeordnet (Reroute).
-    - **"Teilbestellung"** → Restposten beim selben Kunden.
+    Muster laufen bewusst **nicht** hierüber, sondern über die eigene Aktion
+    „Als Muster buchen" in der Packliste (`POST /api/samples/from-packing-item`) —
+    dort wird eine frei wählbare Menge gebucht, nicht zwangsweise die Differenz
+    einer Teilverpackung.
 
-    Gibt `{"split_count", "sample_count", "sample_quantity", "sample_unresolved"}` zurück.
-    """
+    Gibt die Anzahl erstellter Restposten zurück."""
     split_count = 0
-    sample_count = 0
-    sample_quantity = 0
-    sample_unresolved = 0
     ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
 
     # Bei "Lagerware" → einmalig den Lager-Kunden laden (falls vorhanden).
@@ -274,50 +263,6 @@ async def apply_partial_split(db, candidates, reason, inherit_fields, user_label
         if not (0 < packed < prod):
             continue
         rest = prod - packed
-
-        # ---- Grund "Muster": ins Musterlager statt in die Packliste ----------
-        if reason == "Muster":
-            order, order_item, item_index = await resolve_source_order_item(db, original)
-            if order_item is not None:
-                await book_sample_in(
-                    db,
-                    spec=order_item,
-                    quantity=rest,
-                    current_user=current_user,
-                    location=sample_location,
-                    note=sample_note or (
-                        f"Aus der Packliste gebucht (Best-Nr "
-                        f"{original.get('order_number') or '-'}, Teilverpackung {packed}/{prod})"
-                    ),
-                    customer_id=order.get("customer_id"),
-                    customer_name=order.get("customer_name"),
-                    supplier_id=order_item.get("supplier_id") or order.get("supplier_id"),
-                    supplier_name=order_item.get("supplier_name") or order.get("supplier_name"),
-                    source_order_id=order.get("id"),
-                    source_order_number=order.get("order_number"),
-                    source_item_index=item_index,
-                    now=now,
-                )
-
-                await db.packing_items.update_one(
-                    {"id": original["id"]},
-                    {"$set": {"quantity_production": packed, "updated_at": now}},
-                )
-                await _append_warehouse_note(
-                    db,
-                    original["id"],
-                    original.get("warehouse_notes"),
-                    f"[{ts_label}] {rest} Stk. als Muster ins Musterlager gebucht "
-                    f"durch {user_label}",
-                    now,
-                )
-                sample_count += 1
-                sample_quantity += rest
-                continue
-
-            # Bestellposition nicht auflösbar → Fallback auf Restposten,
-            # damit die Menge nicht stillschweigend verschwindet.
-            sample_unresolved += 1
 
         # Restposten zusammenbauen
         rest_item = {"id": str(_uuid.uuid4())}
@@ -363,12 +308,7 @@ async def apply_partial_split(db, candidates, reason, inherit_fields, user_label
         )
         split_count += 1
 
-    return {
-        "split_count": split_count,
-        "sample_count": sample_count,
-        "sample_quantity": sample_quantity,
-        "sample_unresolved": sample_unresolved,
-    }
+    return split_count
 
 
 # ---------------------------------------------------------------------------

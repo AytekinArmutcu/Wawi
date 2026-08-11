@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, Package, FileText, Combine, Search, Download, Loader2, Save, Flame, PackageCheck, Unlink, EyeOff, Clock, CalendarClock, X, Undo2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, Package, FileText, Combine, Search, Download, Loader2, Save, Flame, PackageCheck, Unlink, EyeOff, Clock, CalendarClock, X, Undo2, FlaskConical } from 'lucide-react';
 import apiClient from '../../utils/apiClient';
 import { useConfirm } from '../../hooks/useConfirm';
 import ScheduledSendModal from './ScheduledSendModal';
 import SplitPartialModal from './SplitPartialModal';
+import SampleBookingModal from '../warehouse/SampleBookingModal';
 import PacklistBadgeFilters from './PacklistBadgeFilters';
 
 /** Berechnet aktuelle ISO-Woche und liefert KW-Infos des Items */
@@ -106,7 +107,7 @@ const LaufzettelButton = ({ item, toast }) => {
 
 const EURO_PALLET = { width: 80, length: 120, height: 14.4 };
 
-const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onScheduleSend, onCancelSchedule, onReturnToPacklist }) => {
+const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onScheduleSend, onCancelSchedule, onReturnToPacklist, onBookSample }) => {
   const [local, setLocal] = useState({
     quantity_packed: item.quantity_packed ?? 0,
     status: item.status || 'offen',
@@ -197,6 +198,12 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
                 onClick={() => onScheduleSend([item.id])}>
                 <CalendarClock className="h-3 w-3 mr-1" /> Geplant senden...
               </Button>
+              <Button size="sm" variant="outline" className="text-xs h-7"
+                data-testid={`book-sample-${item.id}`}
+                title="Menge ins Musterlager buchen"
+                onClick={() => onBookSample(item)}>
+                <FlaskConical className="h-3 w-3 mr-1" /> Als Muster buchen
+              </Button>
             </>
           )}
           {canSendToWarehouse && isScheduled && (
@@ -260,6 +267,7 @@ const PacklistTab = ({ toast }) => {
   const [sortConfig, setSortConfig] = useState({ key: 'delivery_week', direction: 'asc' });
   const [scheduleModal, setScheduleModal] = useState({ open: false, ids: [], submitting: false });
   const [splitModal, setSplitModal] = useState({ open: false, ids: [], partials: [], submitting: false, defaultReason: 'Teilbestellung' });
+  const [sampleModal, setSampleModal] = useState({ open: false, item: null, submitting: false });
   const [warehouseCustomerId, setWarehouseCustomerId] = useState(null);
 
   useEffect(() => { loadItems(); loadWarehouseCustomer(); }, []);
@@ -423,6 +431,31 @@ const PacklistTab = ({ toast }) => {
     // splitPayload === null -> "Senden ohne Split"
     await sendToWarehouse(splitModal.ids, splitPayload || null);
     closeSplitModal();
+  };
+
+  /** Musterlager-Buchung aus der Packliste – nutzt dasselbe Modal wie der
+   *  Wareneingang, nur mit `quantity_production` als Bezugsmenge. */
+  const openSampleModal = (item) => setSampleModal({ open: true, item, submitting: false });
+  const closeSampleModal = () => setSampleModal({ open: false, item: null, submitting: false });
+
+  const confirmSampleBooking = async ({ quantity, location, note }) => {
+    setSampleModal((prev) => ({ ...prev, submitting: true }));
+    try {
+      const res = await apiClient.post('/samples/from-packing-item', {
+        packing_item_id: sampleModal.item.id,
+        quantity, location, note,
+      });
+      toast({ title: 'Ins Musterlager gebucht', description: res.data.message });
+      closeSampleModal();
+      loadItems();
+    } catch (err) {
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Musterbuchung fehlgeschlagen',
+        variant: 'destructive',
+      });
+      setSampleModal((prev) => ({ ...prev, submitting: false }));
+    }
   };
 
   const openScheduleModal = (itemIds) => {
@@ -709,6 +742,7 @@ const PacklistTab = ({ toast }) => {
             onScheduleSend={openScheduleModal}
             onCancelSchedule={cancelSchedule}
             onReturnToPacklist={returnToPacklist}
+            onBookSample={openSampleModal}
           />
         )}
       </div>
@@ -912,6 +946,16 @@ const PacklistTab = ({ toast }) => {
         totalItemCount={splitModal.ids.length}
         submitting={splitModal.submitting}
         defaultReason={splitModal.defaultReason}
+      />
+
+      <SampleBookingModal
+        open={sampleModal.open}
+        onClose={closeSampleModal}
+        onConfirm={confirmSampleBooking}
+        item={sampleModal.item}
+        submitting={sampleModal.submitting}
+        quantityLabel="Offene Menge"
+        hint="Wird direkt von der offenen Menge dieser Position abgezogen."
       />
     </div>
   );

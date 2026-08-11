@@ -5,18 +5,30 @@ import { Input } from '../ui/input';
 import { Loader2, FlaskConical } from 'lucide-react';
 
 /**
- * Menge einer Wareneingangs-Position ins Musterlager buchen
- * (Stammdaten → Muster).
+ * Menge ins Musterlager buchen (Stammdaten → Muster).
  *
- * Die Ist-Menge im Wareneingang bleibt unverändert – die Mustermenge wird erst
- * beim Versand an die Logistik abgezogen.
+ * Wird aus zwei Kontexten geöffnet und passt sich über die Mengen-Props an:
+ *  - **Wareneingang**: Ist-Menge bleibt unverändert, die Mustermenge wird erst
+ *    beim Versand an die Logistik abgezogen (`delivered_quantity`).
+ *  - **Packliste**: die Ware ist schon in der Logistik, die Mustermenge wird
+ *    direkt von der offenen Menge abgezogen (`quantity_production`).
  *
  * Props:
  *  - open, onClose, submitting
  *  - onConfirm({ quantity, location, note })
- *  - item: die Wareneingangs-Zeile
+ *  - item: die Zeile (Wareneingang oder Packlisten-Position)
+ *  - quantityLabel: Beschriftung der Bezugsmenge (Default "Ist-Menge")
+ *  - hint: Hinweistext unter dem Mengenfeld
  */
-const SampleBookingModal = ({ open, onClose, onConfirm, item, submitting = false }) => {
+const SampleBookingModal = ({
+  open,
+  onClose,
+  onConfirm,
+  item,
+  submitting = false,
+  quantityLabel = 'Ist-Menge',
+  hint = 'Wird beim Versand an die Logistik von der Liefermenge abgezogen.',
+}) => {
   const [quantity, setQuantity] = useState('');
   const [location, setLocation] = useState('');
   const [note, setNote] = useState('');
@@ -34,7 +46,8 @@ const SampleBookingModal = ({ open, onClose, onConfirm, item, submitting = false
     setLastOpen(false);
   }
 
-  const received = item?.delivered_quantity || 0;
+  // Wareneingang liefert `delivered_quantity`, die Packliste `quantity_production`.
+  const received = item?.delivered_quantity ?? item?.quantity_production ?? 0;
   const alreadyBooked = item?.sample_quantity || 0;
   const available = Math.max(0, received - alreadyBooked);
 
@@ -67,7 +80,7 @@ const SampleBookingModal = ({ open, onClose, onConfirm, item, submitting = false
             <strong>{item?.article_name}</strong>
             {item?.variant_number ? ` · ${item.variant_number}` : ''}
             <br />
-            Ist-Menge: {received.toLocaleString('de-DE')} Stk.
+            {quantityLabel}: {received.toLocaleString('de-DE')} Stk.
             {alreadyBooked > 0 && ` · bereits als Muster gebucht: ${alreadyBooked.toLocaleString('de-DE')} Stk.`}
           </DialogDescription>
         </DialogHeader>
@@ -84,9 +97,7 @@ const SampleBookingModal = ({ open, onClose, onConfirm, item, submitting = false
               placeholder={`max. ${available.toLocaleString('de-DE')}`}
               data-testid="sample-booking-qty"
             />
-            <p className="text-[11px] text-gray-500 mt-1">
-              Wird beim Versand an die Logistik von der Liefermenge abgezogen.
-            </p>
+            <p className="text-[11px] text-gray-500 mt-1">{hint}</p>
           </div>
 
           <div>
