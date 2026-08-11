@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   Loader2, AlertCircle, Search, ChevronRight, ChevronDown, ChevronsUpDown, ChevronUp,
-  Truck, History,
+  Truck, History, Layers,
 } from 'lucide-react';
 import { Input } from '../ui/input';
 import { Button } from '../ui/button';
 import apiClient from '../../utils/apiClient';
+import { useConfirm } from '../../hooks/useConfirm';
 import LagerPickModal from './LagerPickModal';
+import StockCorrectModal from './StockCorrectModal';
 
 const formatNum = (n) => (n || 0).toLocaleString('de-DE');
 
@@ -43,12 +45,15 @@ const SortHeader = ({ label, sortKey, sortConfig, onSort, align = 'left' }) => {
  * `GET /api/internal-warehouse-stock` (Referenz-Item + zusammengeführte
  * warehouse_notes, neueste zuerst).
  */
-const StockGroupDetails = ({ group, onOpenPick }) => {
+const StockGroupDetails = ({ group, onOpenPick, onCorrect, onDelete }) => {
   const ref = group.reference || {};
   const dims = [ref.width, ref.length, ref.height].filter(Boolean);
   const dimStr = dims.length ? dims.join(' × ') + ' mm' : '—';
 
   const auditEntries = group.history || [];
+  // Nur eingelagerte Positionen sind korrigierbar – was in der Verpackung oder
+  // fertig ist, wird dort bearbeitet.
+  const openPositions = (group.positions || []).filter((p) => p.status === 'offen');
 
   return (
     <div className="border-t bg-gray-50/60 px-4 py-3 space-y-3" data-testid={`stock-details-${group.key}`}>
@@ -87,6 +92,44 @@ const StockGroupDetails = ({ group, onOpenPick }) => {
         </div>
       </div>
 
+      {/* Einzelpositionen – Korrektur bei Fehlbuchungen */}
+      {openPositions.length > 0 && (
+        <div>
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 flex items-center gap-1 mb-1.5">
+            <Layers className="h-3 w-3" /> Eingelagerte Positionen ({openPositions.length})
+          </h4>
+          <ul className="text-xs divide-y bg-white border rounded" data-testid={`stock-positions-${group.key}`}>
+            {openPositions.map((p) => (
+              <li key={p.id} className="flex items-center justify-between gap-3 px-2 py-1.5">
+                <span className="text-gray-700 truncate">
+                  <span className="tabular-nums font-semibold">{formatNum(p.quantity_production)}</span> Stk.
+                  {p.order_number ? <span className="text-gray-400 ml-1.5">· {p.order_number}</span> : null}
+                  <span className="text-gray-400 ml-1.5">{formatDateTime(p.created_at)}</span>
+                </span>
+                <span className="flex gap-1 flex-shrink-0">
+                  <button
+                    type="button"
+                    className="h-6 px-2 rounded text-[11px] bg-gray-100 text-gray-600 hover:bg-gray-200"
+                    onClick={() => onCorrect(group, p)}
+                    data-testid={`stock-correct-${p.id}`}
+                  >
+                    Menge korrigieren
+                  </button>
+                  <button
+                    type="button"
+                    className="h-6 px-2 rounded text-[11px] bg-red-50 text-red-600 hover:bg-red-100"
+                    onClick={() => onDelete(group, p)}
+                    data-testid={`stock-delete-${p.id}`}
+                  >
+                    Löschen
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Audit-Historie */}
       <div>
         <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 flex items-center gap-1 mb-1.5">
@@ -123,6 +166,8 @@ const StockTab = ({ toast }) => {
   const [expanded, setExpanded] = useState(new Set());
   const [sortConfig, setSortConfig] = useState({ key: 'article_name', direction: 'asc' });
   const [pickModal, setPickModal] = useState({ open: false, group: null, submitting: false });
+  const [correctModal, setCorrectModal] = useState({ open: false, group: null, position: null, submitting: false });
+  const confirm = useConfirm();
 
   useEffect(() => { load(); }, []);
 
@@ -210,6 +255,57 @@ const StockTab = ({ toast }) => {
     }
   };
 
+  // Korrektur einzelner Lager-Positionen: seit Lagerware nicht mehr in der
+  // Packliste steht, ist das hier der einzige Weg, eine Fehlbuchung zu heilen.
+  const openCorrect = (group, position) =>
+    setCorrectModal({ open: true, group, position, submitting: false });
+  const closeCorrect = () =>
+    setCorrectModal({ open: false, group: null, position: null, submitting: false });
+
+  const confirmCorrect = async ({ quantity, note }) => {
+    setCorrectModal((p) => ({ ...p, submitting: true }));
+    try {
+      const res = await apiClient.post('/packing-items/lager-correct', {
+        packing_item_id: correctModal.position.id,
+        quantity, note,
+      });
+      toast({ title: 'Korrigiert', description: res.data.message });
+      closeCorrect();
+      load();
+    } catch (err) {
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Korrektur fehlgeschlagen',
+        variant: 'destructive',
+      });
+      setCorrectModal((p) => ({ ...p, submitting: false }));
+    }
+  };
+
+  const deletePosition = async (group, position) => {
+    const ok = await confirm({
+      title: 'Position löschen',
+      description:
+        `Sollen ${(position.quantity_production || 0).toLocaleString('de-DE')} Stk. `
+        + `„${group.article_name}" endgültig aus dem Lagerbestand entfernt werden? `
+        + 'Die Menge wird nicht an die Ursprungsposition zurückgegeben.',
+      confirmText: 'Löschen',
+      cancelText: 'Abbrechen',
+    });
+    if (!ok) return;
+    try {
+      await apiClient.delete(`/packing-items/${position.id}`);
+      toast({ title: 'Gelöscht', description: 'Position aus dem Lagerbestand entfernt' });
+      load();
+    } catch (err) {
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Löschen fehlgeschlagen',
+        variant: 'destructive',
+      });
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12 text-gray-500">
@@ -283,7 +379,14 @@ const StockTab = ({ toast }) => {
                 <span className="text-right tabular-nums text-sm">{formatNum(g.fertig)}</span>
               </button>
 
-              {isOpen && <StockGroupDetails group={g} onOpenPick={openPick} />}
+              {isOpen && (
+                <StockGroupDetails
+                  group={g}
+                  onOpenPick={openPick}
+                  onCorrect={openCorrect}
+                  onDelete={deletePosition}
+                />
+              )}
             </div>
           );
         })}
@@ -301,6 +404,15 @@ const StockTab = ({ toast }) => {
           available_qty: pickModal.group.offen,
         } : null}
         submitting={pickModal.submitting}
+      />
+
+      <StockCorrectModal
+        open={correctModal.open}
+        onClose={closeCorrect}
+        onConfirm={confirmCorrect}
+        position={correctModal.position}
+        articleName={correctModal.group?.article_name}
+        submitting={correctModal.submitting}
       />
     </div>
   );

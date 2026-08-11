@@ -663,6 +663,69 @@ async def perform_lager_pick(
     }
 
 
+async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_label, now=None):
+    """Korrigiert die Menge einer **Lagerware**-Position (Inventur/Fehlbuchung).
+
+    Nötig, weil Lagerware seit der Packlisten-Bereinigung nur noch im
+    Lagerbestand-Tab auftaucht — ohne diesen Weg wäre eine Fehlbuchung dort
+    nicht mehr zu reparieren.
+
+    Bewusst eine **absolute** Menge (wie die Muster-Korrektur), keine Differenz:
+    bei einer Inventur zählt man den Ist-Bestand, nicht die Abweichung. Die
+    Menge wandert nicht zur Ursprungsposition zurück — die ist längst weiter.
+    """
+    quantity = int(quantity or 0)
+    if quantity <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Menge muss größer als 0 sein. Zum Ausbuchen die Position löschen.",
+        )
+
+    item = await db.packing_items.find_one({"id": packing_item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Position nicht gefunden")
+
+    warehouse = await db.customers.find_one({"is_internal_warehouse": True}, {"_id": 0, "id": 1})
+    if not warehouse or item.get("customer_id") != warehouse["id"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Nur Lagerware-Positionen können hier korrigiert werden.",
+        )
+    if item.get("status") != "offen":
+        raise HTTPException(
+            status_code=400,
+            detail="Nur eingelagerte Positionen (Status offen) können korrigiert werden.",
+        )
+
+    now = now or datetime.now(timezone.utc)
+    before = int(item.get("quantity_production") or 0)
+
+    audit = (
+        f"[{now.strftime('%d.%m.%Y %H:%M UTC')}] Bestand korrigiert: "
+        f"{before} → {quantity} Stk. durch {user_label}"
+    )
+    if note:
+        audit += f" · Notiz: {note}"
+
+    await db.packing_items.update_one(
+        {"id": item["id"]},
+        {"$set": {
+            "quantity_production": quantity,
+            # Verpackte Menge darf die Gesamtmenge nicht übersteigen.
+            "quantity_packed": min(int(item.get("quantity_packed") or 0), quantity),
+            "updated_at": now,
+        }},
+    )
+    await append_warehouse_note(db, item["id"], item.get("warehouse_notes"), audit, now)
+
+    return {
+        "success": True,
+        "quantity_before": before,
+        "quantity": quantity,
+        "message": f"Bestand von {before} auf {quantity} Stk. korrigiert",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Internal warehouse stock aggregation
 # ---------------------------------------------------------------------------
@@ -744,6 +807,15 @@ async def get_internal_warehouse_stock(db) -> dict:
                 **{s: _sum_for(s) for s in STOCK_STATUSES},
                 "item_count": {"$sum": 1},
                 "reference_id": {"$first": "$id"},
+                # Einzelpositionen: der Tab braucht sie, um eine Fehlbuchung
+                # korrigieren oder löschen zu können.
+                "positions": {"$push": {
+                    "id": "$id",
+                    "quantity_production": "$quantity_production",
+                    "status": "$status",
+                    "created_at": "$created_at",
+                    "order_number": "$order_number",
+                }},
                 "history": {"$push": {
                     "item_id": "$id",
                     "notes": "$warehouse_notes",
@@ -807,6 +879,16 @@ async def get_internal_warehouse_stock(db) -> dict:
             },
             "history": history[:STOCK_HISTORY_LIMIT],
             "history_count": len(history),
+            "positions": [
+                {
+                    "id": p.get("id"),
+                    "quantity_production": int(p.get("quantity_production") or 0),
+                    "status": p.get("status"),
+                    "order_number": p.get("order_number"),
+                    "created_at": _iso_timestamp(p.get("created_at")),
+                }
+                for p in (r.get("positions") or [])
+            ],
         }
         for status in STOCK_STATUSES:
             row[status] = int(r.get(status, 0))

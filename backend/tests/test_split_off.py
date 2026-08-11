@@ -288,6 +288,127 @@ def test_send_to_warehouse_sends_full_quantity_without_split(headers):
     assert mine[0]["quantity_production"] == 9000
 
 
+# ---------------------------------------------------------------------------
+# Packlisten-Sicht: Lagerware und erledigte Positionen ausblenden
+# ---------------------------------------------------------------------------
+
+def _packlist_view(headers):
+    return requests.get(
+        f"{BASE_URL}/api/packing-items?for_packlist=true", headers=headers, timeout=TIMEOUT
+    ).json()
+
+
+def test_packlist_view_hides_warehouse_items(headers):
+    """Lagerware gehört in den Lagerbestand-Tab, nicht in die Packliste."""
+    wc = _create_warehouse_customer(headers)
+    item = _create_item(headers, quantity_production=10000)
+    body = _split_off(headers, item["id"], 2000, "lager").json()
+
+    ids_default = {i["id"] for i in _all_items(headers)}
+    ids_packlist = {i["id"] for i in _packlist_view(headers)}
+
+    # Ohne Parameter weiterhin sichtbar (Endpunkt bleibt allgemein nutzbar)
+    assert body["new_item_id"] in ids_default
+    # In der Packlisten-Sicht ausgeblendet, das Original bleibt drin
+    assert body["new_item_id"] not in ids_packlist
+    assert item["id"] in ids_packlist
+
+    requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=TIMEOUT)
+
+
+def test_packlist_view_hides_positions_without_open_quantity(headers):
+    """Vollstaendig abgespaltene Positionen sind erledigt – der Datensatz bleibt
+    aber bestehen, weil `send_to_logistics` an ihm erkennt, dass die
+    Bestellposition schon an die Logistik ging."""
+    item = _create_item(headers, quantity_production=3000)
+    _split_off(headers, item["id"], 3000, "teilbestellung")
+
+    assert item["id"] in {i["id"] for i in _all_items(headers)}
+    assert item["id"] not in {i["id"] for i in _packlist_view(headers)}
+
+
+def test_packlist_view_keeps_normal_positions(headers):
+    item = _create_item(headers, quantity_production=5000)
+    visible = [i for i in _packlist_view(headers) if i["id"] == item["id"]]
+    assert len(visible) == 1
+    assert visible[0]["quantity_production"] == 5000
+
+
+# ---------------------------------------------------------------------------
+# Bestandskorrektur im Lagerbestand
+# ---------------------------------------------------------------------------
+
+def _correct(headers, item_id, quantity, note=None):
+    return requests.post(
+        f"{BASE_URL}/api/packing-items/lager-correct",
+        json={"packing_item_id": item_id, "quantity": quantity, "note": note},
+        headers=headers, timeout=TIMEOUT,
+    )
+
+
+def test_lager_correct_sets_absolute_quantity_with_audit(headers):
+    wc = _create_warehouse_customer(headers)
+    item = _create_item(headers, quantity_production=10000)
+    new_id = _split_off(headers, item["id"], 2000, "lager").json()["new_item_id"]
+
+    r = _correct(headers, new_id, 1800, note="Inventur 08/2026")
+    assert r.status_code == 200, r.text
+    assert r.json()["quantity_before"] == 2000
+    assert r.json()["quantity"] == 1800
+
+    fresh = requests.get(f"{BASE_URL}/api/packing-items/{new_id}", headers=headers, timeout=TIMEOUT).json()
+    assert fresh["quantity_production"] == 1800
+    notes = fresh.get("warehouse_notes") or ""
+    assert "2000 → 1800" in notes or "2000 -> 1800" in notes
+    assert "Inventur 08/2026" in notes
+
+    requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=TIMEOUT)
+
+
+def test_lager_correct_rejects_non_warehouse_item(headers):
+    """Der Weg ist bewusst auf Lagerware beschraenkt – normale Kundenpositionen
+    werden ueber die Packliste gepflegt."""
+    wc = _create_warehouse_customer(headers)
+    item = _create_item(headers, quantity_production=5000)
+
+    r = _correct(headers, item["id"], 100)
+    assert r.status_code == 400
+    assert "Lagerware" in r.json()["detail"]
+
+    requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=TIMEOUT)
+
+
+def test_lager_correct_rejects_zero(headers):
+    wc = _create_warehouse_customer(headers)
+    item = _create_item(headers, quantity_production=4000)
+    new_id = _split_off(headers, item["id"], 1000, "lager").json()["new_item_id"]
+
+    r = _correct(headers, new_id, 0)
+    assert r.status_code == 400
+    assert "löschen" in r.json()["detail"].lower()
+
+    requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=TIMEOUT)
+
+
+def test_stock_aggregation_exposes_positions_for_correction(headers):
+    """Der Tab braucht die Einzelpositionen, um korrigieren zu koennen."""
+    wc = _create_warehouse_customer(headers)
+    item = _create_item(headers, quantity_production=9000)
+    new_id = _split_off(headers, item["id"], 3000, "lager").json()["new_item_id"]
+
+    stock = requests.get(
+        f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=TIMEOUT
+    ).json()
+    row = next(r for r in stock["items"] if r["article_name"] == item["article_name"])
+    ids = [p["id"] for p in row["positions"]]
+    assert new_id in ids
+    pos = next(p for p in row["positions"] if p["id"] == new_id)
+    assert pos["quantity_production"] == 3000
+    assert pos["status"] == "offen"
+
+    requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=TIMEOUT)
+
+
 def test_send_to_warehouse_ignores_legacy_split_param(headers):
     """Ein alter Client mit `split` im Body darf keinen 500er ausloesen."""
     item = _create_item(headers, quantity_production=4000)

@@ -280,25 +280,18 @@ const PacklistTab = ({ toast }) => {
   const [scheduleModal, setScheduleModal] = useState({ open: false, ids: [], submitting: false });
   const [sampleModal, setSampleModal] = useState({ open: false, item: null, submitting: false });
   const [splitOffModal, setSplitOffModal] = useState({ open: false, item: null, target: 'lager', submitting: false });
-  const [warehouseCustomerId, setWarehouseCustomerId] = useState(null);
-
-  useEffect(() => { loadItems(); loadWarehouseCustomer(); }, []);
-
-  const loadWarehouseCustomer = async () => {
-    try {
-      const res = await apiClient.get('/customers/internal-warehouse');
-      setWarehouseCustomerId(res.data?.id || null);
-    } catch {
-      setWarehouseCustomerId(null);
-    }
-  };
+  // Kein `warehouseCustomerId` mehr nötig: Lagerware wird serverseitig über
+  // `for_packlist` ausgeblendet, das Kennzeichnen per Badge entfällt damit.
+  useEffect(() => { loadItems(); }, []);
 
   const loadItems = async () => {
     setLoading(true);
     try {
       // Wir laden alle Status auf einmal, damit die Badge-Counts und der Geplant-Toggle
       // ohne weitere Requests bedient werden können. Die Mongo-Query ist über `to_list(1000)` gedeckelt.
-      const res = await apiClient.get(`/packing-items`);
+      // `for_packlist` blendet serverseitig Lagerware (gehört in den Lagerbestand-Tab)
+      // und erledigte Positionen ohne offene Menge aus – siehe get_packing_items.
+      const res = await apiClient.get(`/packing-items?for_packlist=true`);
       setItems(res.data || []);
     } catch { setItems([]); }
     setLoading(false);
@@ -689,13 +682,6 @@ const PacklistTab = ({ toast }) => {
             <div className="flex items-center justify-end gap-1">
               {item.is_anonymous && (
                 <span className="text-[10px] font-bold text-indigo-600 bg-indigo-100 px-1.5 py-0.5 rounded">ANONYM</span>
-              )}
-              {warehouseCustomerId && item.customer_id === warehouseCustomerId && (
-                <span className="text-[10px] font-bold text-yellow-800 bg-yellow-200 px-1.5 py-0.5 rounded"
-                  data-testid={`lager-badge-${item.id}`}
-                  title="Lagerware (eigenes Lager)">
-                  LAGER
-                </span>
               )}
               {isScheduled && (
                 <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded inline-flex items-center gap-1"

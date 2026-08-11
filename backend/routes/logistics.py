@@ -24,6 +24,7 @@ from .helpers import get_db, get_current_user, get_transport_webhook_url
 from services.logistics_service import (
     ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
     auto_create_delivery_note,
+    correct_stock_quantity,
     enrich_packing_items_with_shipping_info,
     generate_delivery_note_number as _generate_delivery_note_number,
     get_internal_warehouse_stock as _get_internal_warehouse_stock,
@@ -120,11 +121,38 @@ async def calculate_transport_webhook(data: dict, current_user: User = Depends(g
 # ============================================================================
 
 @router.get("/packing-items")
-async def get_packing_items(status: Optional[str] = None, current_user: User = Depends(get_current_user)):
+async def get_packing_items(
+    status: Optional[str] = None,
+    for_packlist: bool = False,
+    current_user: User = Depends(get_current_user),
+):
+    """Packing-Items auflisten.
+
+    `for_packlist=true` liefert die Sicht der Packliste und blendet zwei Arten
+    von Positionen aus, die dort nichts verloren haben:
+
+    - **Lagerware** (Kunde = systemweiter Lager-Kunde). Sie wird im Tab
+      Lagerbestand verwaltet und verlässt ihn über „An Kunde versenden".
+    - **Erledigte Positionen ohne offene Menge** (`quantity_production <= 0`),
+      wie sie entstehen, wenn die komplette Menge ins Lager, ins Musterlager
+      oder als Teilbestellung abgespalten wurde. Der Datensatz bleibt bestehen:
+      `send_to_logistics` erkennt an ihm, dass die Bestellposition bereits an
+      die Logistik ging, und würde sie sonst erneut in voller Menge anlegen.
+
+    Gefiltert wird in der Query, damit das `to_list(1000)`-Limit für die
+    tatsächlich sichtbaren Positionen gilt.
+    """
     db = get_db()
     query = {}
     if status:
         query["status"] = status
+    if for_packlist:
+        query["quantity_production"] = {"$gt": 0}
+        warehouse = await db.customers.find_one(
+            {"is_internal_warehouse": True}, {"_id": 0, "id": 1}
+        )
+        if warehouse:
+            query["customer_id"] = {"$ne": warehouse["id"]}
     items = await db.packing_items.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
     items = await _enrich_packing_items_with_shipping_info(items, db)
     return items
@@ -1100,6 +1128,24 @@ async def lager_pick(data: dict, current_user: User = Depends(get_current_user))
         quantity=int(data.get("quantity") or 0),
         customer_id=data.get("customer_id"),
         transport_provider=(data.get("transport_provider") or "").strip() or None,
+        user_label=current_user.email or current_user.id,
+    )
+
+
+@router.post("/packing-items/lager-correct")
+async def lager_correct(data: dict, current_user: User = Depends(get_current_user)):
+    """Korrigiert die Menge einer Lagerware-Position (Inventur / Fehlbuchung).
+
+    Body: { "packing_item_id": str, "quantity": int, "note": str (optional) }
+
+    `quantity` ist die **neue absolute** Menge. Zum vollständigen Ausbuchen die
+    Position stattdessen löschen (`DELETE /packing-items/{id}`).
+    """
+    return await correct_stock_quantity(
+        get_db(),
+        packing_item_id=(data.get("packing_item_id") or "").strip(),
+        quantity=data.get("quantity"),
+        note=(data.get("note") or "").strip() or None,
         user_label=current_user.email or current_user.id,
     )
 

@@ -253,6 +253,23 @@ Position erbt `ALWAYS_INHERITED + SPLIT_OFF_INHERITED`; `freight_group_id` und
 `pallet_group_id` bewusst **nicht**, sonst träte sie einer bereits kalkulierten
 Palette bei.
 
+**Packlisten-Sicht:** `GET /packing-items?for_packlist=true` blendet zwei Arten
+von Positionen aus — Lagerware (gehört in den Lagerbestand-Tab) und erledigte
+Positionen ohne offene Menge. Gefiltert wird **in der Mongo-Query**, damit das
+`to_list(1000)`-Limit für die sichtbaren Positionen gilt. Ohne den Parameter
+bleibt der Endpunkt allgemein (Tests hängen daran).
+
+> **0-Mengen-Positionen nie löschen.** `send_to_logistics` erkennt über
+> `purchase_order_id + position_number`, ob zu einer Bestellposition schon ein
+> Packing-Item existiert. Fehlt es, legt der Wareneingang die **volle Menge
+> erneut** an — obwohl sie längst abgespalten wurde. Die leere Position ist der
+> Beleg „erledigt", deshalb wird sie nur ausgeblendet.
+
+Weil Lagerware damit nicht mehr über die Packliste erreichbar ist, gibt es im
+Lagerbestand-Tab je Einzelposition **Menge korrigieren**
+(`POST /packing-items/lager-correct`, absolute Menge wie bei der Muster-Korrektur)
+und **Löschen** — sonst wäre eine Fehlbuchung dort nicht mehr zu heilen.
+
 ### 5.5b Musterlager (Stammdaten → Muster)
 
 Zugänge laufen ausschließlich über `services/sample_service.py::book_sample_in`
