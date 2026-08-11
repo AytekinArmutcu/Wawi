@@ -126,6 +126,15 @@ class PackingItem(BaseModel):
     # Geplantes Senden (UTC)
     scheduled_send_at: Optional[datetime] = None
 
+    # Geplante Lager-Auslagerung: Die Position liegt bis kurz vor dem Termin beim
+    # Lager-Kunden (`customer_id`) und ist dort als reservierte Menge sichtbar;
+    # der eigentliche Empfänger steht so lange hier. `handover_planned_lager_picks`
+    # schreibt ihn PLANNED_HANDOVER_LEAD_DAYS vor dem Termin auf `customer_*` um
+    # und leert diese Felder wieder.
+    planned_customer_id: Optional[str] = None
+    planned_customer_number: Optional[str] = None
+    planned_customer_name: Optional[str] = None
+
     # Lager-Pick: Spediteur (z.B. DPD/Raben), nur bei Lager-Pick-Items gesetzt
     transport_provider: Optional[str] = None
     

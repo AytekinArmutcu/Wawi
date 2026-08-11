@@ -199,8 +199,8 @@ def test_lager_pick_reduces_packed_quantity_too(headers):
 
 def test_lager_pick_scheduled_reserves_now_and_stays_open(headers):
     """Geplanter Pick: Bestand wird sofort entnommen (reserviert), die neue
-    Position bleibt aber `offen` und traegt `scheduled_send_at` – der Worker
-    schaltet sie zum Termin auf `in_verpackung`."""
+    Position bleibt `offen` mit `scheduled_send_at` – und zunaechst beim
+    Lager-Kunden, der Empfaenger steht in `planned_customer_id`."""
     from datetime import datetime, timedelta, timezone as _tz
 
     wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
@@ -228,7 +228,8 @@ def test_lager_pick_scheduled_reserves_now_and_stays_open(headers):
     ).json()
     assert new_item["status"] == "offen"
     assert new_item["scheduled_send_at"]
-    assert new_item["customer_id"] == target["id"]
+    assert new_item["customer_id"] == wc["id"], "bleibt bis zur Uebergabe im Lager"
+    assert new_item["planned_customer_id"] == target["id"]
     assert new_item["quantity_production"] == 2000
 
 
@@ -269,3 +270,156 @@ def test_lager_pick_rejects_past_schedule(headers):
     )
     assert r.status_code == 400
     assert "Zukunft" in r.json()["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Geplante Auslagerung bleibt bis kurz vor dem Termin im Lagerbestand
+# ---------------------------------------------------------------------------
+
+def _stock(headers):
+    return requests.get(f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=15).json()
+
+
+def _plan(headers, article_id, variant_id, qty, customer_id, days_ahead):
+    from datetime import datetime, timedelta, timezone as _tz
+    when = (datetime.now(_tz.utc) + timedelta(days=days_ahead)).replace(microsecond=0)
+    return requests.post(
+        f"{BASE_URL}/api/packing-items/lager-pick",
+        json={"article_id": article_id, "variant_id": variant_id, "quantity": qty,
+              "customer_id": customer_id, "scheduled_at": when.isoformat()},
+        headers=headers, timeout=15,
+    )
+
+
+def test_planned_pick_stays_in_stock_as_own_position(headers):
+    """Die reservierte Menge bleibt beim Lager-Kunden, erscheint als eigene
+    geplante Zeile und faellt NICHT in die Bestandszeile des Artikels."""
+    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    target = _create_customer(headers, company="Ziel GmbH")
+    _create_lager_item(headers, wc, "art-PL", "var-PL", 5000)
+
+    body = _plan(headers, "art-PL", "var-PL", 2000, target["id"], 30).json()
+
+    item = requests.get(f"{BASE_URL}/api/packing-items/{body['new_item_id']}", headers=headers, timeout=15).json()
+    assert item["customer_id"] == wc["id"], "bleibt beim Lager-Kunden"
+    assert item["planned_customer_id"] == target["id"]
+    assert item["status"] == "offen"
+
+    stock = _stock(headers)
+    row = next(r for r in stock["items"] if r["article_id"] == "art-PL")
+    assert row["offen"] == 3000, "freier Bestand ohne die reservierte Menge"
+
+    pl = [p for p in stock["planned"] if p["id"] == body["new_item_id"]]
+    assert len(pl) == 1, "geplante Position als eigene Zeile"
+    assert pl[0]["quantity"] == 2000
+    assert pl[0]["planned_customer_name"] == "Ziel GmbH"
+    assert pl[0]["calendar_week"]
+    assert stock["totals"]["geplant"] == 2000
+
+
+def test_planned_pick_not_in_packlist_before_handover(headers):
+    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    target = _create_customer(headers)
+    _create_lager_item(headers, wc, "art-PL2", "var-PL2", 4000)
+    body = _plan(headers, "art-PL2", "var-PL2", 1000, target["id"], 30).json()
+
+    packlist = requests.get(
+        f"{BASE_URL}/api/packing-items?for_packlist=true", headers=headers, timeout=15
+    ).json()
+    assert body["new_item_id"] not in {i["id"] for i in packlist}
+
+
+def test_fifo_skips_reserved_positions(headers):
+    """Eine neue Auslagerung darf reservierte Mengen nicht aufzehren."""
+    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    target = _create_customer(headers)
+    src = _create_lager_item(headers, wc, "art-PL3", "var-PL3", 1000)
+    plan = _plan(headers, "art-PL3", "var-PL3", 400, target["id"], 30).json()
+
+    # Nach der Reservierung sind noch 600 frei -> 700 muessen shortfall geben
+    r = requests.post(
+        f"{BASE_URL}/api/packing-items/lager-pick",
+        json={"article_id": "art-PL3", "variant_id": "var-PL3", "quantity": 700,
+              "customer_id": target["id"]},
+        headers=headers, timeout=15,
+    ).json()
+    assert r["consumed_qty"] == 600
+    assert r["shortfall"] == 100
+
+    reserved = requests.get(
+        f"{BASE_URL}/api/packing-items/{plan['new_item_id']}", headers=headers, timeout=15
+    ).json()
+    assert reserved["quantity_production"] == 400, "Reservierung unangetastet"
+    assert src["id"] != plan["new_item_id"]
+
+
+def test_handover_moves_planned_position_to_packlist(headers):
+    """Innerhalb des Vorlaufs (7 Tage) wandert die Position zum Zielkunden."""
+    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    target = _create_customer(headers, company="Ziel GmbH")
+    _create_lager_item(headers, wc, "art-PL4", "var-PL4", 3000)
+
+    # Termin in 3 Tagen -> Uebergabeschwelle (T-7) ist bereits ueberschritten
+    body = _plan(headers, "art-PL4", "var-PL4", 1200, target["id"], 3).json()
+    r = requests.post(f"{BASE_URL}/api/packing-items/run-scheduled", headers=headers, timeout=15)
+    assert r.status_code == 200
+    assert r.json().get("handed_over", 0) >= 1
+
+    item = requests.get(f"{BASE_URL}/api/packing-items/{body['new_item_id']}", headers=headers, timeout=15).json()
+    assert item["customer_id"] == target["id"], "jetzt beim Zielkunden"
+    assert not item.get("planned_customer_id")
+    assert item["status"] == "offen", "Versand erst zum Termin"
+    assert item["scheduled_send_at"], "Termin bleibt fuer den Status-Flip"
+
+    stock = _stock(headers)
+    assert body["new_item_id"] not in {p["id"] for p in stock["planned"]}
+
+
+def test_handover_leaves_far_future_plan_in_stock(headers):
+    """Ausserhalb des Vorlaufs bleibt die Position im Lager."""
+    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    target = _create_customer(headers)
+    _create_lager_item(headers, wc, "art-PL5", "var-PL5", 3000)
+    body = _plan(headers, "art-PL5", "var-PL5", 900, target["id"], 30).json()
+
+    requests.post(f"{BASE_URL}/api/packing-items/run-scheduled", headers=headers, timeout=15)
+
+    item = requests.get(f"{BASE_URL}/api/packing-items/{body['new_item_id']}", headers=headers, timeout=15).json()
+    assert item["customer_id"] == wc["id"]
+    assert item["planned_customer_id"] == target["id"]
+
+
+def test_cancel_plan_returns_quantity_to_free_stock(headers):
+    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    target = _create_customer(headers)
+    _create_lager_item(headers, wc, "art-PL6", "var-PL6", 5000)
+    body = _plan(headers, "art-PL6", "var-PL6", 2000, target["id"], 30).json()
+
+    assert next(r for r in _stock(headers)["items"] if r["article_id"] == "art-PL6")["offen"] == 3000
+
+    r = requests.post(
+        f"{BASE_URL}/api/packing-items/cancel-lager-plan",
+        json={"packing_item_id": body["new_item_id"]},
+        headers=headers, timeout=15,
+    )
+    assert r.status_code == 200, r.text
+
+    stock = _stock(headers)
+    assert next(x for x in stock["items"] if x["article_id"] == "art-PL6")["offen"] == 5000
+    assert stock["planned"] == [] or body["new_item_id"] not in {p["id"] for p in stock["planned"]}
+
+    item = requests.get(f"{BASE_URL}/api/packing-items/{body['new_item_id']}", headers=headers, timeout=15).json()
+    assert not item.get("planned_customer_id")
+    assert not item.get("scheduled_send_at")
+
+
+def test_cancel_plan_rejects_unplanned_position(headers):
+    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    src = _create_lager_item(headers, wc, "art-PL7", "var-PL7", 1000)
+    r = requests.post(
+        f"{BASE_URL}/api/packing-items/cancel-lager-plan",
+        json={"packing_item_id": src["id"]},
+        headers=headers, timeout=15,
+    )
+    assert r.status_code == 400
+    assert "nicht verplant" in r.json()["detail"]

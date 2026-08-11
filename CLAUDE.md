@@ -270,14 +270,39 @@ Lagerbestand-Tab je Einzelposition **Menge korrigieren**
 (`POST /packing-items/lager-correct`, absolute Menge wie bei der Muster-Korrektur)
 und **Löschen** — sonst wäre eine Fehlbuchung dort nicht mehr zu heilen.
 
-**Auslagern, sofort oder geplant** (`POST /packing-items/lager-pick`): Ohne
-`scheduled_at` geht die neue Position direkt in die Verpackung. Mit `scheduled_at`
-bleibt sie `offen` und trägt `scheduled_send_at`; der Worker in `server.py`
-schaltet sie zum Termin um — derselbe Mechanismus wie „Geplant senden" in der
-Packliste, inklusive „Planung aufheben". **Der Bestand wird in beiden Fällen
-sofort entnommen**: die Menge ist damit reserviert und nicht doppelt verplanbar.
-Das UI fragt eine **KW + Jahr** ab und rechnet auf Montag 08:00 lokal um
-(`mondayOfIsoWeek` im `LagerPickModal`).
+**Auslagern, sofort oder geplant** (`POST /packing-items/lager-pick`): Der Bestand
+wird in beiden Fällen **sofort** entnommen — die Menge ist damit reserviert und
+nicht doppelt verplanbar. Das UI fragt **KW + Jahr** ab und rechnet auf Montag
+08:00 lokal um (`mondayOfIsoWeek` im `LagerPickModal`).
+
+| | ohne `scheduled_at` | mit `scheduled_at` |
+|---|---|---|
+| Kunde der neuen Position | Zielkunde | **Lager-Kunde**, Ziel steht in `planned_customer_*` |
+| Status | `in_verpackung` | `offen` |
+| sichtbar in | Packliste | **Lagerbestand**, als eigene geplante Zeile |
+
+Eine geplante Auslagerung durchläuft damit **zwei Schwellen auf demselben
+`scheduled_send_at`**:
+
+1. **T − `PLANNED_HANDOVER_LEAD_DAYS`** (7 Tage): `handover_planned_lager_picks`
+   schreibt `customer_*` auf den geplanten Kunden um und leert `planned_*`. Ab
+   jetzt steht die Position in der Packliste.
+2. **T**: `process_scheduled_sends` schaltet auf `in_verpackung` (wie bei
+   „Geplant senden").
+
+Beide Durchgänge laufen in dieser Reihenfolge in `_process_scheduled_sends_internal`.
+
+**Folgen, die man leicht übersieht:**
+- Der FIFO in `perform_lager_pick` **überspringt** Positionen mit
+  `planned_customer_id` — sonst zehrte eine neue Auslagerung eine bereits
+  zugesagte Menge auf.
+- `get_internal_warehouse_stock` liefert reservierte Positionen getrennt in
+  `planned`; sie zählen **nicht** in die Artikel-Summen (`items`), sonst wäre
+  nicht erkennbar, dass die Menge schon verplant ist. Summe in `totals.geplant`.
+- `POST /packing-items/cancel-lager-plan` gibt eine Reservierung als freien
+  Bestand zurück. Nach der Übergabe (Schritt 1) ist die Position beim Kunden —
+  „Planung aufheben" in der Packliste macht daraus eine normale offene Position,
+  sie wandert **nicht** ins Lager zurück.
 
 ### 5.5b Musterlager (Stammdaten → Muster)
 

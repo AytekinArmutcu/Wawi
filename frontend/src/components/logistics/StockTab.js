@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Loader2, AlertCircle, Search, ChevronRight, ChevronDown, ChevronsUpDown, ChevronUp,
-  Truck, History, Layers,
+  Truck, History, Layers, CalendarClock, Undo2,
 } from 'lucide-react';
 import { Input } from '../ui/input';
 import { Button } from '../ui/button';
@@ -11,6 +11,10 @@ import LagerPickModal from './LagerPickModal';
 import StockCorrectModal from './StockCorrectModal';
 
 const formatNum = (n) => (n || 0).toLocaleString('de-DE');
+
+// Spaltenraster der Tabelle – einmal definiert, weil Kopfzeile und jede Zeile
+// exakt gleich aufgebaut sein müssen.
+const GRID_COLS = 'grid-cols-[24px_1fr_140px_110px_110px_110px_110px]';
 
 const formatDateTime = (value) => {
   if (!value) return '';
@@ -152,6 +156,56 @@ const StockGroupDetails = ({ group, onOpenPick, onCorrect, onDelete }) => {
   );
 };
 
+/** Detail-Ansicht einer geplanten (reservierten) Auslagerung. */
+const PlannedDetails = ({ planned, onCancelPlan, onDelete }) => (
+  <div className="border-t border-amber-200 bg-amber-50/40 px-4 py-3 space-y-3" data-testid={`planned-details-${planned.id}`}>
+    <div className="grid grid-cols-2 gap-4">
+      <div className="space-y-2">
+        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Planung</h4>
+        <dl className="text-xs grid grid-cols-[130px_1fr] gap-y-1 gap-x-3">
+          <dt className="text-gray-500">Menge</dt>
+          <dd className="text-gray-800 font-medium">{formatNum(planned.quantity)} Stk.</dd>
+          <dt className="text-gray-500">Empfänger</dt>
+          <dd className="text-gray-800">{planned.planned_customer_name || '—'}</dd>
+          <dt className="text-gray-500">Versand</dt>
+          <dd className="text-gray-800">
+            KW {planned.calendar_week}/{planned.calendar_year} · {formatDateTime(planned.scheduled_send_at)}
+          </dd>
+          <dt className="text-gray-500">In die Packliste</dt>
+          <dd className="text-gray-800">{formatDateTime(planned.handover_at) || '—'}</dd>
+          <dt className="text-gray-500">Spediteur</dt>
+          <dd className="text-gray-800">{planned.transport_provider || '—'}</dd>
+        </dl>
+      </div>
+
+      <div className="space-y-2">
+        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Funktionen</h4>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm" variant="outline" className="text-xs h-8"
+            onClick={() => onCancelPlan(planned)}
+            data-testid={`planned-cancel-${planned.id}`}
+          >
+            <Undo2 className="h-3 w-3 mr-1" /> Planung aufheben
+          </Button>
+          <Button
+            size="sm" variant="outline"
+            className="text-xs h-8 border-red-200 text-red-600 hover:bg-red-50"
+            onClick={() => onDelete(planned)}
+            data-testid={`planned-delete-${planned.id}`}
+          >
+            Löschen
+          </Button>
+        </div>
+        <p className="text-[11px] text-gray-500">
+          „Planung aufheben" gibt die Menge als freien Bestand zurück. „Löschen"
+          entfernt sie ganz — die Menge kommt nicht ins Lager zurück.
+        </p>
+      </div>
+    </div>
+  </div>
+);
+
 /** Lagerbestand-Tab: Bestände aggregiert pro Artikel + Variante (Fingerprint-konsistent).
  *
  *  Aggregation, Zählweise und Historie kommen serverseitig aus
@@ -165,6 +219,9 @@ const StockTab = ({ toast }) => {
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState(new Set());
   const [sortConfig, setSortConfig] = useState({ key: 'article_name', direction: 'asc' });
+  const [planned, setPlanned] = useState([]);
+  const [totals, setTotals] = useState({});
+  const [plannedOnly, setPlannedOnly] = useState(false);
   const [pickModal, setPickModal] = useState({ open: false, group: null, submitting: false });
   const [correctModal, setCorrectModal] = useState({ open: false, group: null, position: null, submitting: false });
   const confirm = useConfirm();
@@ -178,9 +235,15 @@ const StockTab = ({ toast }) => {
       // Ohne definierten Lager-Kunden liefert der Endpunkt warehouse_customer: null.
       setHasWarehouse(Boolean(res.data?.warehouse_customer));
       setRows(res.data?.items || []);
+      // Reservierte Positionen kommen getrennt – sie zählen bewusst nicht in die
+      // Bestandszeile des Artikels.
+      setPlanned(res.data?.planned || []);
+      setTotals(res.data?.totals || {});
     } catch (err) {
       // Netzwerk-/Serverfehler ist kein „kein Lager-Kunde" – Hinweis nicht fälschlich zeigen.
       setRows([]);
+      setPlanned([]);
+      setTotals({});
       toast({
         title: 'Fehler',
         description: err.response?.data?.detail || 'Lagerbestand konnte nicht geladen werden',
@@ -204,27 +267,44 @@ const StockTab = ({ toast }) => {
     });
   };
 
-  // Filter (die Aggregation selbst kommt bereits fertig vom Server)
-  const filtered = !search ? rows : rows.filter((r) => {
+  // Freier Bestand und geplante Positionen landen in einer Liste, damit
+  // Sortierung, Suche und Filter einheitlich wirken. Geplante Zeilen sind über
+  // `isPlanned` unterscheidbar und bringen ihre Menge in `quantity` mit.
+  const matchesSearch = (r) => {
+    if (!search) return true;
     const s = search.toLowerCase();
     return (r.article_name || '').toLowerCase().includes(s)
-      || (r.variant_number || '').toLowerCase().includes(s);
-  });
+      || (r.variant_number || '').toLowerCase().includes(s)
+      || (r.planned_customer_name || '').toLowerCase().includes(s);
+  };
 
-  const groups = filtered.map((r) => ({
+  const stockRows = plannedOnly ? [] : rows.filter(matchesSearch).map((r) => ({
     ...r,
+    isPlanned: false,
     key: `${r.article_id || '_'}|${r.variant_id || '_'}`,
     variant_number: r.variant_number || '',
   }));
+
+  const plannedRows = planned.filter(matchesSearch).map((p) => ({
+    ...p,
+    isPlanned: true,
+    key: `planned|${p.id}`,
+    variant_number: p.variant_number || '',
+  }));
+
+  const groups = [...stockRows, ...plannedRows];
 
   // Sortierung
   const getVal = (g, key) => {
     switch (key) {
       case 'article_name': return (g.article_name || '').toLowerCase();
       case 'variant_number': return (g.variant_number || '').toLowerCase();
-      case 'eingelagert': return g.offen;
-      case 'in_verpackung': return g.in_verpackung;
-      case 'fertig': return g.fertig;
+      // Geplante Zeilen führen ihre Menge in `quantity` und haben keine
+      // Status-Mengen – bei den Bestandsspalten zählen sie als 0.
+      case 'eingelagert': return g.isPlanned ? 0 : (g.offen || 0);
+      case 'geplant': return g.isPlanned ? (g.quantity || 0) : 0;
+      case 'in_verpackung': return g.isPlanned ? 0 : (g.in_verpackung || 0);
+      case 'fertig': return g.isPlanned ? 0 : (g.fertig || 0);
       default: return 0;
     }
   };
@@ -285,6 +365,53 @@ const StockTab = ({ toast }) => {
     }
   };
 
+  const cancelPlan = async (p) => {
+    const ok = await confirm({
+      title: 'Planung aufheben',
+      description:
+        `Soll die geplante Auslagerung von ${formatNum(p.quantity)} Stk. „${p.article_name}" `
+        + `an „${p.planned_customer_name || '—'}" (KW ${p.calendar_week}) aufgehoben werden? `
+        + 'Die Menge steht danach wieder als freier Lagerbestand zur Verfügung.',
+      confirmText: 'Planung aufheben',
+      cancelText: 'Abbrechen',
+    });
+    if (!ok) return;
+    try {
+      const res = await apiClient.post('/packing-items/cancel-lager-plan', { packing_item_id: p.id });
+      toast({ title: 'Planung aufgehoben', description: res.data.message });
+      load();
+    } catch (err) {
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Aufheben fehlgeschlagen',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  const deletePlanned = async (p) => {
+    const ok = await confirm({
+      title: 'Geplante Position löschen',
+      description:
+        `Sollen ${formatNum(p.quantity)} Stk. „${p.article_name}" endgültig entfernt werden? `
+        + 'Die Menge kommt nicht in den Lagerbestand zurück – dafür „Planung aufheben" nutzen.',
+      confirmText: 'Löschen',
+      cancelText: 'Abbrechen',
+    });
+    if (!ok) return;
+    try {
+      await apiClient.delete(`/packing-items/${p.id}`);
+      toast({ title: 'Gelöscht', description: 'Geplante Position entfernt' });
+      load();
+    } catch (err) {
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Löschen fehlgeschlagen',
+        variant: 'destructive',
+      });
+    }
+  };
+
   const deletePosition = async (group, position) => {
     const ok = await confirm({
       title: 'Position löschen',
@@ -334,24 +461,42 @@ const StockTab = ({ toast }) => {
 
   return (
     <div className="space-y-4">
-      {/* Suche */}
-      <div className="relative max-w-sm">
-        <Search className="absolute left-2.5 top-2 h-4 w-4 text-gray-400" />
-        <Input
-          className="pl-8 h-8 text-sm"
-          placeholder="Artikel / Variante suchen..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          data-testid="stock-search"
-        />
+      {/* Suche + Filter */}
+      <div className="flex items-center gap-3 flex-wrap">
+        <div className="relative max-w-sm flex-1 min-w-[220px]">
+          <Search className="absolute left-2.5 top-2 h-4 w-4 text-gray-400" />
+          <Input
+            className="pl-8 h-8 text-sm"
+            placeholder="Artikel / Variante suchen..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            data-testid="stock-search"
+          />
+        </div>
+        <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+          <input
+            type="checkbox"
+            className="h-4 w-4 rounded"
+            checked={plannedOnly}
+            onChange={(e) => setPlannedOnly(e.target.checked)}
+            data-testid="stock-planned-only"
+          />
+          Nur geplante
+          {totals.geplant > 0 && (
+            <span className="text-[11px] font-semibold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
+              {formatNum(totals.geplant)} Stk.
+            </span>
+          )}
+        </label>
       </div>
 
       {/* Tabellen-Header */}
-      <div className="grid grid-cols-[24px_1fr_140px_110px_110px_110px] gap-2 px-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
+      <div className={`grid ${GRID_COLS} gap-2 px-3 text-xs font-medium text-gray-500 uppercase tracking-wider`}>
         <span></span>
         <SortHeader label="Artikel" sortKey="article_name" sortConfig={sortConfig} onSort={requestSort} />
         <SortHeader label="Variante" sortKey="variant_number" sortConfig={sortConfig} onSort={requestSort} />
         <SortHeader label="Eingelagert" sortKey="eingelagert" sortConfig={sortConfig} onSort={requestSort} align="right" />
+        <SortHeader label="Geplant" sortKey="geplant" sortConfig={sortConfig} onSort={requestSort} align="right" />
         <SortHeader label="In Verpackung" sortKey="in_verpackung" sortConfig={sortConfig} onSort={requestSort} align="right" />
         <SortHeader label="Fertig" sortKey="fertig" sortConfig={sortConfig} onSort={requestSort} align="right" />
       </div>
@@ -360,24 +505,59 @@ const StockTab = ({ toast }) => {
       <div className="space-y-1.5">
         {groups.length === 0 && (
           <div className="text-center text-gray-400 py-10 border rounded" data-testid="stock-empty">
-            Keine Lagerbestände vorhanden.
+            {plannedOnly ? 'Keine geplanten Auslagerungen vorhanden.' : 'Keine Lagerbestände vorhanden.'}
           </div>
         )}
 
         {groups.map((g) => {
           const isOpen = expanded.has(g.key);
+          if (g.isPlanned) {
+            return (
+              <div key={g.key} className="border rounded-lg bg-amber-50/50 border-amber-200 shadow-sm" data-testid={`stock-planned-${g.id}`}>
+                <button
+                  type="button"
+                  onClick={() => toggle(g.key)}
+                  className={`w-full grid ${GRID_COLS} gap-2 px-3 py-3 items-center hover:bg-amber-50 text-left`}
+                  data-testid={`stock-toggle-${g.key}`}
+                >
+                  {isOpen ? <ChevronDown className="h-4 w-4 text-amber-500" /> : <ChevronRight className="h-4 w-4 text-amber-500" />}
+                  <span className="min-w-0">
+                    <span className="font-semibold text-gray-900 text-sm truncate block">{g.article_name}</span>
+                    <span className="text-[11px] text-amber-800 inline-flex items-center gap-1">
+                      <CalendarClock className="h-3 w-3" />
+                      GEPLANT KW {g.calendar_week}/{g.calendar_year} → {g.planned_customer_name || '—'}
+                    </span>
+                  </span>
+                  <span className="text-gray-600 text-sm truncate">{g.variant_number || '—'}</span>
+                  <span className="text-right text-sm text-gray-300">—</span>
+                  <span className="text-right tabular-nums text-sm font-semibold text-amber-700">{formatNum(g.quantity)}</span>
+                  <span className="text-right text-sm text-gray-300">—</span>
+                  <span className="text-right text-sm text-gray-300">—</span>
+                </button>
+
+                {isOpen && (
+                  <PlannedDetails
+                    planned={g}
+                    onCancelPlan={cancelPlan}
+                    onDelete={deletePlanned}
+                  />
+                )}
+              </div>
+            );
+          }
           return (
             <div key={g.key} className="border rounded-lg bg-white shadow-sm" data-testid={`stock-group-${g.key}`}>
               <button
                 type="button"
                 onClick={() => toggle(g.key)}
-                className="w-full grid grid-cols-[24px_1fr_140px_110px_110px_110px] gap-2 px-3 py-3 items-center hover:bg-gray-50 text-left"
+                className={`w-full grid ${GRID_COLS} gap-2 px-3 py-3 items-center hover:bg-gray-50 text-left`}
                 data-testid={`stock-toggle-${g.key}`}
               >
                 {isOpen ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
                 <span className="font-semibold text-gray-900 text-sm truncate">{g.article_name}</span>
                 <span className="text-gray-600 text-sm truncate">{g.variant_number || '—'}</span>
                 <span className="text-right tabular-nums text-sm font-semibold text-[#86154B]">{formatNum(g.offen)}</span>
+                <span className="text-right text-sm text-gray-300">—</span>
                 <span className="text-right tabular-nums text-sm">{formatNum(g.in_verpackung)}</span>
                 <span className="text-right tabular-nums text-sm">{formatNum(g.fertig)}</span>
               </button>

@@ -7,7 +7,7 @@ explicitly and never depend on FastAPI globals.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import uuid as _uuid
 
 from fastapi import HTTPException
@@ -386,11 +386,120 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
 # Scheduled sends worker
 # ---------------------------------------------------------------------------
 
+async def handover_planned_lager_picks(db):
+    """Übergibt geplante Lager-Auslagerungen an die Packliste.
+
+    Eine geplante Auslagerung liegt bis kurz vor dem Termin beim Lager-Kunden
+    (mit `planned_customer_id`) und ist dort als verplante Position sichtbar.
+    `PLANNED_HANDOVER_LEAD_DAYS` vor dem Versandtermin wird sie auf den
+    Zielkunden umgeschrieben — damit verschwindet sie aus dem Lagerbestand und
+    taucht in der Packliste auf, wo `process_scheduled_sends` sie zum Termin auf
+    `in_verpackung` schaltet. Zwei Schwellen auf demselben `scheduled_send_at`.
+    """
+    now = datetime.now(timezone.utc)
+    threshold = now + timedelta(days=PLANNED_HANDOVER_LEAD_DAYS)
+    due = await db.packing_items.find(
+        {
+            "planned_customer_id": {"$nin": [None, ""]},
+            "scheduled_send_at": {"$lte": threshold},
+            "status": "offen",
+        },
+        {"_id": 0},
+    ).to_list(1000)
+    if not due:
+        return {"handed_over": 0}
+
+    ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
+    for item in due:
+        note = (
+            f"[{ts_label}] Geplante Auslagerung an die Packliste übergeben "
+            f"(Versand {item['scheduled_send_at'].strftime('%d.%m.%Y')}"
+            if isinstance(item.get("scheduled_send_at"), datetime)
+            else f"[{ts_label}] Geplante Auslagerung an die Packliste übergeben ("
+        )
+        note += f", Kunde „{item.get('planned_customer_name') or '-'}\")"
+        base = (item.get("warehouse_notes") or "").rstrip()
+        await db.packing_items.update_one(
+            {"id": item["id"]},
+            {
+                "$set": {
+                    "customer_id": item.get("planned_customer_id"),
+                    "customer_number": item.get("planned_customer_number"),
+                    "customer_name": item.get("planned_customer_name"),
+                    "warehouse_notes": f"{base}\n{note}" if base else note,
+                    "updated_at": now,
+                },
+                "$unset": {
+                    "planned_customer_id": "",
+                    "planned_customer_number": "",
+                    "planned_customer_name": "",
+                },
+            },
+        )
+    return {"handed_over": len(due)}
+
+
+async def cancel_lager_plan(db, *, packing_item_id, user_label, now=None):
+    """Hebt die Planung einer reservierten Lager-Position auf.
+
+    Die Menge wird damit wieder freier Bestand: `planned_*` und
+    `scheduled_send_at` fallen weg, die Position bleibt beim Lager-Kunden und
+    zählt wieder in die Bestandszeile des Artikels. Gegenstück zu
+    „Planung aufheben" in der Packliste — dort ist die Position aber schon
+    übergeben und wird zur normalen Kundenposition.
+    """
+    item = await db.packing_items.find_one({"id": packing_item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Position nicht gefunden")
+    if not item.get("planned_customer_id"):
+        raise HTTPException(
+            status_code=400, detail="Diese Position ist nicht verplant."
+        )
+
+    now = now or datetime.now(timezone.utc)
+    note = (
+        f"[{now.strftime('%d.%m.%Y %H:%M UTC')}] Planung aufgehoben "
+        f"(war: „{item.get('planned_customer_name') or '-'}\") durch {user_label} – "
+        f"Menge wieder frei verfügbar"
+    )
+    base = (item.get("warehouse_notes") or "").rstrip()
+    await db.packing_items.update_one(
+        {"id": item["id"]},
+        {
+            "$set": {"warehouse_notes": f"{base}\n{note}" if base else note, "updated_at": now},
+            "$unset": {
+                "planned_customer_id": "",
+                "planned_customer_number": "",
+                "planned_customer_name": "",
+                "scheduled_send_at": "",
+            },
+        },
+    )
+    return {
+        "success": True,
+        "quantity": int(item.get("quantity_production") or 0),
+        "message": (
+            f"Planung aufgehoben – {int(item.get('quantity_production') or 0)} Stk. "
+            f"wieder frei im Lagerbestand"
+        ),
+    }
+
+
 async def process_scheduled_sends(db):
-    """Find scheduled_send_at <= now AND status='offen', flip to 'in_verpackung'."""
+    """Find scheduled_send_at <= now AND status='offen', flip to 'in_verpackung'.
+
+    Läuft NACH `handover_planned_lager_picks`: eine geplante Lager-Auslagerung
+    muss erst beim Zielkunden angekommen sein, bevor sie in die Verpackung geht.
+    """
     now = datetime.now(timezone.utc)
     due = await db.packing_items.find(
-        {"scheduled_send_at": {"$lte": now}, "status": "offen"},
+        {
+            "scheduled_send_at": {"$lte": now},
+            "status": "offen",
+            # Noch nicht übergebene Lagerware nicht anfassen (Sicherheitsnetz,
+            # falls der Vorlauf einmal 0 wäre).
+            "planned_customer_id": {"$in": [None, ""]},
+        },
         {"_id": 0, "id": 1, "freight_group_id": 1},
     ).to_list(1000)
     if not due:
@@ -539,6 +648,11 @@ async def auto_create_delivery_note(
 # Lager-Pick (FIFO consumption)
 # ---------------------------------------------------------------------------
 
+# Vorlauf, mit dem eine geplante Auslagerung vom Lagerbestand in die Packliste
+# wandert. Bis dahin bleibt die Menge als verplante Position im Lager sichtbar.
+PLANNED_HANDOVER_LEAD_DAYS = 7
+
+
 def parse_future_timestamp(value, field_label="Zeitpunkt"):
     """Parst einen ISO-Zeitstempel und stellt sicher, dass er in der Zukunft liegt.
     Gleiche Konvention wie `POST /packing-items/schedule-send`."""
@@ -600,7 +714,15 @@ async def perform_lager_pick(
     if target_customer.get("is_internal_warehouse"):
         raise HTTPException(status_code=400, detail="Ziel darf nicht der Lager-Kunde selbst sein")
 
-    query = {"customer_id": warehouse["id"], "article_id": article_id, "status": "offen"}
+    # Bereits verplante Positionen sind reserviert und dürfen vom FIFO NICHT
+    # angefasst werden – sonst würde eine neue Auslagerung eine Menge aufzehren,
+    # die für einen anderen Kunden schon fest zugesagt ist.
+    query = {
+        "customer_id": warehouse["id"],
+        "article_id": article_id,
+        "status": "offen",
+        "planned_customer_id": {"$in": [None, ""]},
+    }
     if variant_id:
         query["variant_id"] = variant_id
     else:
@@ -652,24 +774,46 @@ async def perform_lager_pick(
             detail="Kein verfügbarer Lagerbestand für diesen Artikel/diese Variante",
         )
 
-    # Neues Pick-Item für den Zielkunden
+    # Neues Pick-Item.
+    #
+    # Sofort  → gehört dem Zielkunden und geht direkt in die Verpackung.
+    # Geplant → bleibt beim **Lager-Kunden** und trägt den Zielkunden nur in den
+    #           `planned_*`-Feldern. Damit steht die Menge weiter im Lagerbestand
+    #           (als eigene, sichtbar verplante Position) statt wochenlang in der
+    #           Packliste. `handover_planned_lager_picks` schreibt sie
+    #           PLANNED_HANDOVER_LEAD_DAYS vor dem Termin auf den Zielkunden um.
     pick_item = {"id": str(_uuid.uuid4())}
     if template_source:
         for f in ALWAYS_INHERITED:
             if template_source.get(f) is not None:
                 pick_item[f] = template_source[f]
-    pick_item["customer_id"] = target_customer["id"]
-    pick_item["customer_number"] = target_customer.get("customer_number")
-    pick_item["customer_name"] = target_name
+
+    if scheduled_dt:
+        pick_item["customer_id"] = warehouse["id"]
+        pick_item["customer_number"] = warehouse.get("customer_number")
+        pick_item["customer_name"] = (
+            warehouse.get("company")
+            or f"{warehouse.get('first_name','')} {warehouse.get('last_name','')}".strip()
+            or "Eigenes Lager"
+        )
+        pick_item["planned_customer_id"] = target_customer["id"]
+        pick_item["planned_customer_number"] = target_customer.get("customer_number")
+        pick_item["planned_customer_name"] = target_name
+        pick_item["scheduled_send_at"] = scheduled_dt
+    else:
+        pick_item["customer_id"] = target_customer["id"]
+        pick_item["customer_number"] = target_customer.get("customer_number")
+        pick_item["customer_name"] = target_name
 
     schedule_label = (
-        f" · geplant für {scheduled_dt.strftime('%d.%m.%Y %H:%M')} (KW {scheduled_dt.isocalendar()[1]})"
+        f" · geplant für {scheduled_dt.strftime('%d.%m.%Y')} "
+        f"(KW {scheduled_dt.isocalendar()[1]}), Übergabe an die Packliste "
+        f"{PLANNED_HANDOVER_LEAD_DAYS} Tage vorher"
         if scheduled_dt else ""
     )
     pick_item.update({
         "quantity_production": consumed_qty,
         "quantity_packed": 0,
-        # Geplant → bleibt `offen`, der Worker schaltet zum Termin um.
         "status": "offen" if scheduled_dt else "in_verpackung",
         "is_anonymous": False,
         "created_by": user_label,
@@ -683,16 +827,15 @@ async def perform_lager_pick(
     })
     if transport_provider:
         pick_item["transport_provider"] = transport_provider
-    if scheduled_dt:
-        pick_item["scheduled_send_at"] = scheduled_dt
 
     await db.packing_items.insert_one(pick_item)
 
     if scheduled_dt:
+        handover = scheduled_dt - timedelta(days=PLANNED_HANDOVER_LEAD_DAYS)
         message = (
-            f"{consumed_qty} Stk. für „{target_name}\" reserviert – Versand geplant für "
-            f"KW {scheduled_dt.isocalendar()[1]}/{scheduled_dt.isocalendar()[0]} "
-            f"({scheduled_dt.strftime('%d.%m.%Y')})"
+            f"{consumed_qty} Stk. für „{target_name}\" im Lager reserviert – Versand "
+            f"KW {scheduled_dt.isocalendar()[1]}/{scheduled_dt.isocalendar()[0]}, "
+            f"Übergabe an die Packliste am {handover.strftime('%d.%m.%Y')}"
         )
     else:
         message = f"{consumed_qty} Stk. aus Lager an „{target_name}\" ausgelagert"
@@ -830,17 +973,31 @@ async def get_internal_warehouse_stock(db) -> dict:
     Produkt-Eckdaten eines Referenz-Items und die zusammengeführte Historie.
 
     Zählweise siehe `STOCK_STATUSES`: `versendet` ist kein Bestand.
+
+    `items` enthält den **freien** Bestand, `planned` die reservierten Positionen
+    (geplante Auslagerung, noch nicht an die Packliste übergeben) als eigene
+    Zeilen — sie sind bewusst nicht Teil der Artikel-Summen.
     """
     warehouse = await db.customers.find_one({"is_internal_warehouse": True})
     empty_totals = {s: 0 for s in STOCK_STATUSES}
+    empty_totals["geplant"] = 0
     if not warehouse:
-        return {"warehouse_customer": None, "items": [], "totals": empty_totals}
+        return {"warehouse_customer": None, "items": [], "planned": [], "totals": empty_totals}
 
     def _sum_for(status):
         return {"$sum": {"$cond": [{"$eq": ["$status", status]}, "$quantity_production", 0]}}
 
+    # Verplante Positionen (`planned_customer_id`) sind reserviert und dürfen
+    # NICHT in die Bestandszeile des Artikels einfließen – sonst wäre nicht
+    # erkennbar, dass die Menge schon zugesagt ist. Sie kommen weiter unten als
+    # eigene Zeilen zurück.
+    free_match = {
+        "customer_id": warehouse["id"],
+        "status": {"$in": list(STOCK_STATUSES)},
+        "planned_customer_id": {"$in": [None, ""]},
+    }
     pipeline = [
-        {"$match": {"customer_id": warehouse["id"], "status": {"$in": list(STOCK_STATUSES)}}},
+        {"$match": free_match},
         # Ältestes Item zuerst → `$first` liefert ein stabiles Referenz-Item.
         {"$sort": {"created_at": 1}},
         {
@@ -873,11 +1030,52 @@ async def get_internal_warehouse_stock(db) -> dict:
         {"$sort": {"_id.article_name": 1}},
     ]
     rows = await db.packing_items.aggregate(pipeline).to_list(2000)
+
+    # Geplante (reservierte) Positionen: je eine eigene Zeile, mit Zielkunde und
+    # Versand-KW. Sie liegen noch beim Lager-Kunden, sind aber keine freie Ware.
+    planned_docs = await db.packing_items.find(
+        {
+            "customer_id": warehouse["id"],
+            "status": "offen",
+            "planned_customer_id": {"$nin": [None, ""]},
+        },
+        {"_id": 0},
+    ).sort("scheduled_send_at", 1).to_list(1000)
+
+    planned = []
+    for p in planned_docs:
+        sched = p.get("scheduled_send_at")
+        iso_week = iso_year = None
+        handover_at = None
+        if isinstance(sched, datetime):
+            iso_year, iso_week = sched.isocalendar()[0], sched.isocalendar()[1]
+            handover_at = _iso_timestamp(sched - timedelta(days=PLANNED_HANDOVER_LEAD_DAYS))
+        planned.append({
+            "id": p.get("id"),
+            "article_id": p.get("article_id"),
+            "article_name": p.get("article_name") or "—",
+            "variant_id": p.get("variant_id"),
+            "variant_number": p.get("variant_number"),
+            "quantity": int(p.get("quantity_production") or 0),
+            "planned_customer_id": p.get("planned_customer_id"),
+            "planned_customer_name": p.get("planned_customer_name"),
+            "planned_customer_number": p.get("planned_customer_number"),
+            "scheduled_send_at": _iso_timestamp(sched),
+            "handover_at": handover_at,
+            "calendar_week": iso_week,
+            "calendar_year": iso_year,
+            "transport_provider": p.get("transport_provider"),
+        })
+    planned_total = sum(p["quantity"] for p in planned)
+
     if not rows:
+        totals = dict(empty_totals)
+        totals["geplant"] = planned_total
         return {
             "warehouse_customer": _warehouse_customer_info(warehouse),
             "items": [],
-            "totals": empty_totals,
+            "planned": planned,
+            "totals": totals,
         }
 
     # Referenz-Items nachladen und durch dieselbe Anreicherung schicken wie die
@@ -942,8 +1140,11 @@ async def get_internal_warehouse_stock(db) -> dict:
             totals[status] += row[status]
         items.append(row)
 
+    totals["geplant"] = planned_total
+
     return {
         "warehouse_customer": _warehouse_customer_info(warehouse),
         "items": items,
+        "planned": planned,
         "totals": totals,
     }

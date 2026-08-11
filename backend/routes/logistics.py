@@ -24,8 +24,10 @@ from .helpers import get_db, get_current_user, get_transport_webhook_url
 from services.logistics_service import (
     ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
     auto_create_delivery_note,
+    cancel_lager_plan,
     correct_stock_quantity,
     enrich_packing_items_with_shipping_info,
+    handover_planned_lager_picks,
     generate_delivery_note_number as _generate_delivery_note_number,
     get_internal_warehouse_stock as _get_internal_warehouse_stock,
     perform_lager_pick,
@@ -674,8 +676,16 @@ async def run_scheduled_sends(current_user: User = Depends(get_current_user)):
 
 
 async def _process_scheduled_sends_internal():
-    """Backwards-compatible wrapper for the background worker in server.py."""
-    return await process_scheduled_sends(get_db())
+    """Backwards-compatible wrapper for the background worker in server.py.
+
+    Zwei Durchgänge in fester Reihenfolge: erst die Übergabe geplanter
+    Lager-Auslagerungen an die Packliste (T−`PLANNED_HANDOVER_LEAD_DAYS`),
+    dann der Status-Flip fälliger Positionen auf `in_verpackung` (T).
+    """
+    db = get_db()
+    handover = await handover_planned_lager_picks(db)
+    sends = await process_scheduled_sends(db)
+    return {**sends, **handover}
 
 
 # ============================================================================
@@ -1152,6 +1162,23 @@ async def lager_correct(data: dict, current_user: User = Depends(get_current_use
         packing_item_id=(data.get("packing_item_id") or "").strip(),
         quantity=data.get("quantity"),
         note=(data.get("note") or "").strip() or None,
+        user_label=current_user.email or current_user.id,
+    )
+
+
+@router.post("/packing-items/cancel-lager-plan")
+async def cancel_lager_plan_route(data: dict, current_user: User = Depends(get_current_user)):
+    """Hebt die Planung einer reservierten Lager-Position auf.
+
+    Body: { "packing_item_id": str }
+
+    Die Menge wird wieder freier Bestand. Betrifft nur Positionen, die noch beim
+    Lager-Kunden liegen — nach der Übergabe an die Packliste gilt dort
+    „Planung aufheben".
+    """
+    return await cancel_lager_plan(
+        get_db(),
+        packing_item_id=(data.get("packing_item_id") or "").strip(),
         user_label=current_user.email or current_user.id,
     )
 
