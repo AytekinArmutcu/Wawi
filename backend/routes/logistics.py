@@ -416,14 +416,21 @@ async def send_to_warehouse(data: dict, current_user: User = Depends(get_current
           "packing_item_ids": [str],
           "split": {                              # optional
               "reason": "Lagerware" | "Muster" | "Teilbestellung",
-              "inherit_fields": [str, ...]        # z.B. ["order_number","dimensions",...]
+              "inherit_fields": [str, ...],       # z.B. ["order_number","dimensions",...]
+              "sample_location": str,             # nur bei reason="Muster", optional
+              "sample_note": str                  # nur bei reason="Muster", optional
           }
         }
 
     Wenn `split` gesetzt ist, werden Items mit `0 < quantity_packed < quantity_production`
     automatisch geteilt: Das Original wird auf `quantity_packed` reduziert und an die
-    Verpackung gesendet, ein neuer Restposten mit der Differenz wird im Status `offen`
-    angelegt und erbt die unter `inherit_fields` aufgeführten Stammdaten.
+    Verpackung gesendet. Was mit der Differenz passiert, hängt vom Grund ab:
+
+    - "Muster": Buchung ins **Musterlager** (Stammdaten → Muster), kein Restposten.
+    - "Lagerware": Restposten, dem Lager-Kunden zugeordnet.
+    - "Teilbestellung": Restposten beim selben Kunden.
+
+    Restposten erben die unter `inherit_fields` aufgeführten Stammdaten.
     Grouped freight-group Items werden NICHT geteilt (sie gehen als komplette Palette raus).
 
     Also sends all items in the same freight group if any grouped item is included.
@@ -459,7 +466,7 @@ async def send_to_warehouse(data: dict, current_user: User = Depends(get_current
     update_fields = {"status": "in_verpackung", "updated_at": now}
 
     # Schritt 1: Optional Auto-Split für offene Items mit Teilverpackung (nur ungrouped).
-    split_count = 0
+    split_result = {"split_count": 0, "sample_count": 0, "sample_quantity": 0, "sample_unresolved": 0}
     if split_cfg:
         candidates = await db.packing_items.find(
             {
@@ -469,14 +476,18 @@ async def send_to_warehouse(data: dict, current_user: User = Depends(get_current
             },
             {"_id": 0},
         ).to_list(1000)
-        split_count = await _apply_partial_split(
+        split_result = await _apply_partial_split(
             db,
             candidates,
             reason=split_cfg["reason"],
             inherit_fields=set(split_cfg.get("inherit_fields") or []),
             user_label=current_user.email or current_user.id,
             now=now,
+            current_user=current_user,
+            sample_location=(split_cfg.get("sample_location") or "").strip() or None,
+            sample_note=(split_cfg.get("sample_note") or "").strip() or None,
         )
+    split_count = split_result["split_count"]
 
     # Schritt 2: Status-Flip (auch für gesplittete Originale, die nun reduzierte qty haben).
     # Grouped items are always palettes
@@ -501,13 +512,26 @@ async def send_to_warehouse(data: dict, current_user: User = Depends(get_current
         updated_count = result.modified_count
 
     message = f"{updated_count} Position(en) an Verpackung gesendet"
+    if split_result["sample_count"]:
+        message += (
+            f"; {split_result['sample_quantity']} Stk. aus "
+            f"{split_result['sample_count']} Position(en) ins Musterlager gebucht"
+        )
     if split_count:
         message += f"; {split_count} Restposten in der Packliste angelegt"
+    if split_result["sample_unresolved"]:
+        message += (
+            f" (davon {split_result['sample_unresolved']} ohne auflösbare Bestellposition "
+            f"– als Restposten statt Muster angelegt)"
+        )
 
     return {
         "success": True,
         "updated_count": updated_count,
         "split_count": split_count,
+        "sample_count": split_result["sample_count"],
+        "sample_quantity": split_result["sample_quantity"],
+        "sample_unresolved": split_result["sample_unresolved"],
         "message": message,
     }
 

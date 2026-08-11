@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from models import (
     DeliveryNote, DeliveryNoteItem, RegisteredFreight,
 )
+from services.sample_service import book_sample_in
 
 
 # ---------------------------------------------------------------------------
@@ -202,12 +203,64 @@ async def enrich_packing_items_with_shipping_info(items: list, db) -> list:
 # Partial split (Restposten) for send-to-warehouse
 # ---------------------------------------------------------------------------
 
-async def apply_partial_split(db, candidates, reason, inherit_fields, user_label, now):
-    """Für jedes Kandidaten-Item mit Differenz `quantity_packed < quantity_production`
-    wird ein Restposten angelegt und das Original auf `quantity_packed` reduziert.
-    Bei Grund "Lagerware" wird der Restposten dem Lager-Kunden zugeordnet (Reroute).
-    Gibt die Anzahl erstellter Restposten zurück."""
+async def resolve_source_order_item(db, packing_item):
+    """Findet die Bestellposition, aus der ein Packing-Item entstanden ist.
+
+    Nötig, weil das Packing-Item nur Artikel-Referenz und Maße trägt — die
+    **vollständige Spezifikation** (Material, Druck, `template_values`) steht
+    ausschließlich auf der Bestellposition. Ohne sie liefert
+    `generate_variant_property_hash` einen Hash über eine fast leere Spec und
+    alle Muster eines Artikels fielen in denselben Topf.
+
+    Gibt `(order, item, item_index)` zurück oder `(None, None, None)`.
+    """
+    order_id = packing_item.get("purchase_order_id")
+    if not order_id:
+        return None, None, None
+    order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
+        return None, None, None
+
+    items = order.get("items") or []
+    position = packing_item.get("position_number")
+    for idx, item in enumerate(items):
+        if item.get("position_number", idx + 1) == position:
+            return order, item, idx
+    return None, None, None
+
+
+async def _append_warehouse_note(db, item_id, existing_notes, line, now):
+    """Hängt eine Audit-Zeile an `warehouse_notes` an (gleiche Konvention wie
+    der Lager-Pick: eine Zeile je Vorgang, Zeitstempel vorne)."""
+    base = (existing_notes or "").rstrip()
+    merged = f"{base}\n{line}" if base else line
+    await db.packing_items.update_one(
+        {"id": item_id}, {"$set": {"warehouse_notes": merged, "updated_at": now}}
+    )
+
+
+async def apply_partial_split(db, candidates, reason, inherit_fields, user_label, now,
+                              current_user=None, sample_location=None, sample_note=None):
+    """Verarbeitet jedes Kandidaten-Item mit Differenz `quantity_packed < quantity_production`.
+    Das Original wird immer auf `quantity_packed` reduziert; was mit der Differenz
+    passiert, hängt vom Grund ab:
+
+    - **"Muster"** → die Differenz wird ins **Musterlager** gebucht
+      (`services/sample_service.py::book_sample_in`) und **kein** Restposten
+      angelegt. Das entspricht dem Wareneingang, wo die Mustermenge ebenfalls
+      zurückbehalten wird und nicht an den Kunden geht — beides anzulegen würde
+      dieselbe Ware doppelt zählen. Lässt sich die Bestellposition nicht auflösen
+      (z. B. Restposten eines Restpostens ohne `purchase_order_id`), wird
+      ersatzweise ein Restposten angelegt, damit die Menge nicht verlorengeht.
+    - **"Lagerware"** → Restposten, dem Lager-Kunden zugeordnet (Reroute).
+    - **"Teilbestellung"** → Restposten beim selben Kunden.
+
+    Gibt `{"split_count", "sample_count", "sample_quantity", "sample_unresolved"}` zurück.
+    """
     split_count = 0
+    sample_count = 0
+    sample_quantity = 0
+    sample_unresolved = 0
     ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
 
     # Bei "Lagerware" → einmalig den Lager-Kunden laden (falls vorhanden).
@@ -221,6 +274,50 @@ async def apply_partial_split(db, candidates, reason, inherit_fields, user_label
         if not (0 < packed < prod):
             continue
         rest = prod - packed
+
+        # ---- Grund "Muster": ins Musterlager statt in die Packliste ----------
+        if reason == "Muster":
+            order, order_item, item_index = await resolve_source_order_item(db, original)
+            if order_item is not None:
+                await book_sample_in(
+                    db,
+                    spec=order_item,
+                    quantity=rest,
+                    current_user=current_user,
+                    location=sample_location,
+                    note=sample_note or (
+                        f"Aus der Packliste gebucht (Best-Nr "
+                        f"{original.get('order_number') or '-'}, Teilverpackung {packed}/{prod})"
+                    ),
+                    customer_id=order.get("customer_id"),
+                    customer_name=order.get("customer_name"),
+                    supplier_id=order_item.get("supplier_id") or order.get("supplier_id"),
+                    supplier_name=order_item.get("supplier_name") or order.get("supplier_name"),
+                    source_order_id=order.get("id"),
+                    source_order_number=order.get("order_number"),
+                    source_item_index=item_index,
+                    now=now,
+                )
+
+                await db.packing_items.update_one(
+                    {"id": original["id"]},
+                    {"$set": {"quantity_production": packed, "updated_at": now}},
+                )
+                await _append_warehouse_note(
+                    db,
+                    original["id"],
+                    original.get("warehouse_notes"),
+                    f"[{ts_label}] {rest} Stk. als Muster ins Musterlager gebucht "
+                    f"durch {user_label}",
+                    now,
+                )
+                sample_count += 1
+                sample_quantity += rest
+                continue
+
+            # Bestellposition nicht auflösbar → Fallback auf Restposten,
+            # damit die Menge nicht stillschweigend verschwindet.
+            sample_unresolved += 1
 
         # Restposten zusammenbauen
         rest_item = {"id": str(_uuid.uuid4())}
@@ -266,7 +363,12 @@ async def apply_partial_split(db, candidates, reason, inherit_fields, user_label
         )
         split_count += 1
 
-    return split_count
+    return {
+        "split_count": split_count,
+        "sample_count": sample_count,
+        "sample_quantity": sample_quantity,
+        "sample_unresolved": sample_unresolved,
+    }
 
 
 # ---------------------------------------------------------------------------

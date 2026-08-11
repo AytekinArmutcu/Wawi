@@ -17,7 +17,8 @@ from models import (
     SampleArticle, SampleArticleUpdate, SampleMovement, SampleMovementCreate,
     SampleFromIncomingCreate, SampleMovementType
 )
-from .helpers import get_db, get_current_user, generate_variant_property_hash
+from services.sample_service import book_sample_in, build_dimensions  # noqa: F401
+from .helpers import get_db, get_current_user
 
 router = APIRouter()
 
@@ -25,30 +26,6 @@ router = APIRouter()
 # ============================================================================
 # HELPERS
 # ============================================================================
-
-def build_dimensions(item: dict) -> str:
-    """Maß-Anzeigestring aufbauen.
-
-    Gleiche Logik wie in ``routes/warehouse.py::get_incoming_items``, damit die
-    Darstellung im Musterlager mit dem Wareneingang übereinstimmt.
-    """
-    width, length = item.get("width"), item.get("length")
-    if not width and not length:
-        return ""
-    dims = f"{width or '-'} x {length or '-'} mm"
-    extras = []
-    if item.get("header_size"):
-        extras.append(f"H {item['header_size']}")
-    if item.get("bottom_fold"):
-        extras.append(f"BF {item['bottom_fold']}")
-    if item.get("bottom_width"):
-        extras.append(f"BU {item['bottom_width']}")
-    if item.get("side_pocket"):
-        extras.append(f"ST {item['side_pocket']}")
-    if extras:
-        dims += " + " + " + ".join(extras)
-    return dims
-
 
 async def _load_sample(sample_id: str) -> dict:
     db = get_db()
@@ -106,86 +83,24 @@ async def create_sample_from_incoming(
             detail=f"Nur noch {available} Stk. für Muster verfügbar."
         )
 
-    property_hash = generate_variant_property_hash(item)
     now = datetime.now(timezone.utc)
 
-    existing = await db.sample_articles.find_one(
-        {"article_id": item.get("article_id"), "property_hash": property_hash},
-        {"_id": 0}
-    )
-
-    if existing:
-        sample_id = existing["id"]
-        new_quantity = (existing.get("quantity") or 0) + data.quantity
-        update_fields = {"quantity": new_quantity, "updated_at": now}
-        # Lagerplatz nur setzen, wenn noch keiner hinterlegt ist
-        if data.location and not existing.get("location"):
-            update_fields["location"] = data.location
-        await db.sample_articles.update_one({"id": sample_id}, {"$set": update_fields})
-    else:
-        template_name = None
-        if item.get("template_id"):
-            template = await db.product_templates.find_one(
-                {"id": item["template_id"]}, {"_id": 0, "name": 1}
-            )
-            if template:
-                template_name = template.get("name")
-
-        sample = SampleArticle(
-            property_hash=property_hash,
-            article_id=item.get("article_id"),
-            article_name=item.get("article_name"),
-            variant_id=item.get("variant_id"),
-            variant_number=item.get("variant_number"),
-            quantity=data.quantity,
-            width=item.get("width"),
-            length=item.get("length"),
-            bottom_width=item.get("bottom_width"),
-            bottom_fold=item.get("bottom_fold"),
-            header_size=item.get("header_size"),
-            side_pocket=item.get("side_pocket"),
-            folds=item.get("folds"),
-            flap=item.get("flap"),
-            dimensions=build_dimensions(item),
-            material=item.get("material"),
-            material_thickness=item.get("material_thickness"),
-            compound_materials=item.get("compound_materials") or [],
-            print_sides=item.get("print_sides"),
-            color_count=item.get("color_count"),
-            weight_per_1000=item.get("weight_per_1000"),
-            template_id=item.get("template_id"),
-            template_version=item.get("template_version"),
-            template_values=item.get("template_values") or {},
-            template_name=template_name,
-            customer_id=order.get("customer_id"),
-            customer_name=order.get("customer_name"),
-            supplier_id=item.get("supplier_id") or order.get("supplier_id"),
-            supplier_name=item.get("supplier_name") or order.get("supplier_name"),
-            location=data.location,
-            created_by=current_user.id,
-            created_at=now,
-            updated_at=now,
-        )
-        await db.sample_articles.insert_one(sample.dict())
-        sample_id = sample.id
-        new_quantity = sample.quantity
-
-    movement = SampleMovement(
-        sample_id=sample_id,
-        movement_type=SampleMovementType.IN,
+    result = await book_sample_in(
+        db,
+        spec=item,
         quantity=data.quantity,
-        quantity_after=new_quantity,
+        current_user=current_user,
+        location=data.location,
+        note=data.note,
+        customer_id=order.get("customer_id"),
+        customer_name=order.get("customer_name"),
+        supplier_id=item.get("supplier_id") or order.get("supplier_id"),
+        supplier_name=item.get("supplier_name") or order.get("supplier_name"),
         source_order_id=order.get("id"),
         source_order_number=order.get("order_number"),
         source_item_index=data.item_index,
-        supplier_id=item.get("supplier_id") or order.get("supplier_id"),
-        supplier_name=item.get("supplier_name") or order.get("supplier_name"),
-        note=data.note,
-        created_by=current_user.id,
-        created_by_email=current_user.email,
-        created_at=now,
+        now=now,
     )
-    await db.sample_movements.insert_one(movement.dict())
 
     # Mustermenge auf der Bestellposition mitführen (Abzug beim Logistik-Versand)
     await db.purchase_orders.update_one(
@@ -197,9 +112,9 @@ async def create_sample_from_incoming(
     )
 
     return {
-        "sample_id": sample_id,
-        "quantity": new_quantity,
-        "created": not existing,
+        "sample_id": result["sample_id"],
+        "quantity": result["quantity"],
+        "created": result["created"],
         "message": f"{data.quantity} Stk. als Muster gebucht",
     }
 
