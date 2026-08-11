@@ -199,10 +199,19 @@ async def create_sample_from_packing_item(
         now=now,
     )
 
+    # `quantity_packed` MUSS mitsinken: die Ware verlässt die Position physisch.
+    # Ohne das stand in der Packliste z. B. "9900/9800" (verpackt > Gesamtmenge),
+    # und `send-to-warehouse` hätte die Position wegen `packed > production`
+    # weder als vollständig noch als teilverpackt erkannt.
     remaining = available - data.quantity
+    packed_after = max(0, int(item.get("quantity_packed") or 0) - data.quantity)
     await db.packing_items.update_one(
         {"id": item["id"]},
-        {"$set": {"quantity_production": remaining, "updated_at": now}},
+        {"$set": {
+            "quantity_production": remaining,
+            "quantity_packed": packed_after,
+            "updated_at": now,
+        }},
     )
     await append_warehouse_note(
         db,

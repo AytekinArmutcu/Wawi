@@ -223,6 +223,43 @@ def test_booking_reduces_open_quantity_and_notes_it(packing_item):
     assert "Musterlager" in (item.get("warehouse_notes") or "")
 
 
+def test_booking_reduces_packed_quantity_too(packing_item):
+    """Die Ware verlässt die Position physisch – `quantity_packed` muss
+    mitsinken, sonst steht in der Packliste "verpackt > Gesamtmenge"
+    (gemeldet als "9900/9800")."""
+    ctx = packing_item
+    # Position ist voll verpackt: 20.000 von 20.000
+    ctx["session"].put(
+        f"{BASE_URL}/api/packing-items/{ctx['packing_item']['id']}",
+        json={"quantity_packed": 20000},
+        timeout=TIMEOUT,
+    )
+
+    _book(ctx, 100)
+
+    item = _reload_packing_item(ctx)
+    assert item["quantity_production"] == 19900
+    assert item["quantity_packed"] == 19900
+    assert item["quantity_packed"] <= item["quantity_production"]
+
+
+def test_booking_never_pushes_packed_below_zero(packing_item):
+    """Teilverpackte Position: `quantity_packed` darf nicht negativ werden,
+    wenn mehr gebucht wird als verpackt ist."""
+    ctx = packing_item
+    ctx["session"].put(
+        f"{BASE_URL}/api/packing-items/{ctx['packing_item']['id']}",
+        json={"quantity_packed": 50},
+        timeout=TIMEOUT,
+    )
+
+    _book(ctx, 500)
+
+    item = _reload_packing_item(ctx)
+    assert item["quantity_production"] == 19500
+    assert item["quantity_packed"] == 0
+
+
 def test_booking_records_movement_with_order_reference(packing_item):
     ctx = packing_item
     r = _book(ctx, 300, note="Messemuster Halle 4")

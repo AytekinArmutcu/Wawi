@@ -533,8 +533,13 @@ async def perform_lager_pick(
             # Fully consumed → mark as versendet so it disappears from stock.
             upd["status"] = "versendet"
             upd["quantity_production"] = 0
+            upd["quantity_packed"] = 0
         else:
             upd["quantity_production"] = new_avail
+            # `quantity_packed` muss mitsinken, sonst kann es die Gesamtmenge
+            # übersteigen (Anzeige "9900/9800") – dieselbe Falle wie bei der
+            # Musterbuchung aus der Packliste.
+            upd["quantity_packed"] = max(0, int(src.get("quantity_packed") or 0) - take)
         await db.packing_items.update_one({"id": src["id"]}, {"$set": upd})
         consumed_ids.append(src["id"])
         remaining -= take

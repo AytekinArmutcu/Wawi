@@ -168,3 +168,30 @@ def test_lager_pick_marks_fully_consumed_as_versendet(headers):
     fresh = requests.get(f"{BASE_URL}/api/packing-items/{src['id']}", headers=headers, timeout=15).json()
     assert fresh["status"] == "versendet"
     assert fresh["quantity_production"] == 0
+    assert fresh["quantity_packed"] == 0
+
+
+def test_lager_pick_reduces_packed_quantity_too(headers):
+    """`quantity_packed` muss beim Entnehmen mitsinken, sonst kann es die
+    Gesamtmenge übersteigen (Anzeige "900/800" in der Packliste)."""
+    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    target = _create_customer(headers)
+    src = _create_lager_item(headers, wc, "art-P", "var-P", 1000)
+    requests.put(
+        f"{BASE_URL}/api/packing-items/{src['id']}",
+        json={"quantity_packed": 1000},
+        headers=headers, timeout=15,
+    )
+
+    r = requests.post(
+        f"{BASE_URL}/api/packing-items/lager-pick",
+        json={"article_id": "art-P", "variant_id": "var-P", "quantity": 200,
+              "customer_id": target["id"]},
+        headers=headers, timeout=15,
+    )
+    assert r.status_code == 200
+
+    fresh = requests.get(f"{BASE_URL}/api/packing-items/{src['id']}", headers=headers, timeout=15).json()
+    assert fresh["quantity_production"] == 800
+    assert fresh["quantity_packed"] == 800
+    assert fresh["quantity_packed"] <= fresh["quantity_production"]

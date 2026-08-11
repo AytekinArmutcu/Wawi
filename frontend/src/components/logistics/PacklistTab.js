@@ -735,6 +735,12 @@ const PacklistTab = ({ toast }) => {
 
         {expanded && (
           <ExpandedItemForm
+            /* Das Formular hält Menge/Status in lokalem State, der nur beim
+               Mount aus `item` initialisiert wird. Ändern sich die Mengen
+               serverseitig (z. B. durch eine Musterbuchung), bliebe „Stk.
+               verpackt" sonst auf dem alten Wert stehen, bis man die Zeile
+               zuklappt. Der Key erzwingt in genau diesem Fall einen Remount. */
+            key={`${item.id}-${item.quantity_packed}-${item.quantity_production}-${item.status}`}
             item={item}
             toast={toast}
             updateItem={updateItem}
