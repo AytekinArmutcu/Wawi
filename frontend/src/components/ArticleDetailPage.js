@@ -91,7 +91,7 @@ const ArticleDetailPage = ({ apiClient }) => {
 
       {/* Variants Tab */}
       {ad.activeTab === 'variants' && (
-        <ArticleVariantsTab article={ad.article}
+        <ArticleVariantsTab article={ad.article} productSettings={ad.productSettings}
           onAddVariant={() => ad.setShowVariantModal(true)} onDeleteVariant={ad.deleteVariant} />
       )}
 

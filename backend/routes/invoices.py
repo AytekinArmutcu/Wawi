@@ -1477,7 +1477,9 @@ async def build_article_description(item: dict, db=None) -> str:
     print_parts = []
     ps_val = item.get('print_sides')
     if ps_val and ps_val not in ('', 'none', 'null'):
-        print_parts.append(SIDES_MAP.get(ps_val, ps_val))
+        # Zuerst das Label aus Einstellungen → Produkt (Slugs wie `ds1`),
+        # `SIDES_MAP` nur noch als Fallback für Altdaten mit `one_sided`.
+        print_parts.append(label('print_sides_options', ps_val) or SIDES_MAP.get(ps_val, ps_val))
     cc = item.get('color_count')
     if cc and str(cc) != '0':
         print_parts.append(f"{cc} Farben")

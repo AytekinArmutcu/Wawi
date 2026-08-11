@@ -499,8 +499,17 @@ class PDFService:
         color_count = item.get('color_count')
         print_parts = []
         if self._is_valid(print_sides):
+            # Die Optionen aus Einstellungen → Produkt tragen aus dem Label
+            # erzeugte Slugs (z. B. `ds1`), nicht `one_sided`/`two_sided`. Erst
+            # dort nachschlagen – sonst stand im PDF der rohe Slug, während die
+            # E-Mail (email_service._tr_setting) längst das Label zeigte.
+            # `sides_map` bleibt als Fallback für Altdaten mit den Enum-Werten.
+            ps_display = (
+                translations.get('print_sides_options', {}).get(print_sides)
+                or sides_map.get(print_sides, print_sides)
+            )
             print_parts.append(
-                self._decorate(decorations, 'print_sides', sides_map.get(print_sides, print_sides))
+                self._decorate(decorations, 'print_sides', ps_display)
             )
         if color_count and str(color_count) != '0':
             print_parts.append(f"{color_count} {colors_label}")

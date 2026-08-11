@@ -1,8 +1,14 @@
 import React from 'react';
 import { Button } from '../ui/button';
 import { Plus, Trash2, Package } from 'lucide-react';
+import { createPropertyResolver } from '../../utils/propertyResolver';
 
-const ArticleVariantsTab = ({ article, onAddVariant, onDeleteVariant }) => (
+const ArticleVariantsTab = ({ article, productSettings, onAddVariant, onDeleteVariant }) => {
+  // Druckseiten und Farbanzahl sind Options-Slugs aus Einstellungen → Produkt
+  // (z. B. `ds1`, `fz2`). Ohne Auflösung stand hier jeder Wert außer `one_sided`
+  // als „Beidseitig" und die Farbanzahl als roher Slug.
+  const resolveProperty = createPropertyResolver(productSettings);
+  return (
   <div className="space-y-6">
     <div className="flex justify-between items-center">
       <h3 className="text-lg font-semibold">Artikel</h3>
@@ -52,10 +58,10 @@ const ArticleVariantsTab = ({ article, onAddVariant, onDeleteVariant }) => (
                     <>
                       <h5 className="font-medium text-sm text-gray-700">Druck</h5>
                       {variant.print_sides && variant.print_sides !== 'none' && (
-                        <p className="text-sm"><strong>Seiten:</strong> {variant.print_sides === 'one_sided' ? 'Einseitig' : 'Beidseitig'}</p>
+                        <p className="text-sm"><strong>Seiten:</strong> {resolveProperty(variant.print_sides, 'print_sides')}</p>
                       )}
-                      {variant.color_count && variant.color_count !== '0' && (
-                        <p className="text-sm"><strong>Farben:</strong> {variant.color_count}</p>
+                      {variant.color_count && String(variant.color_count) !== '0' && (
+                        <p className="text-sm"><strong>Farben:</strong> {resolveProperty(variant.color_count, 'color_count')}</p>
                       )}
                     </>
                   )}
@@ -74,8 +80,9 @@ const ArticleVariantsTab = ({ article, onAddVariant, onDeleteVariant }) => (
           <Button onClick={onAddVariant}><Plus className="h-4 w-4 mr-2" />Ersten Artikel erstellen</Button>
         </div>
       </div>
-    )}
-  </div>
-);
+      )}
+    </div>
+  );
+};
 
 export default ArticleVariantsTab;

@@ -80,9 +80,16 @@ const ItemCard = ({ item, idx, entryId, resolveProperty, formatDimensions, apiCl
     )
   ].filter(Boolean).join(' / ') : null;
 
-  const printText = ((item.print_sides && item.print_sides !== 'none') || (item.color_count && parseInt(item.color_count) > 0)) ? [
-    item.print_sides && item.print_sides !== 'none' ? (item.print_sides === 'one_sided' ? 'Einseitig' : 'Beidseitig') : null,
-    item.color_count && parseInt(item.color_count) > 0 ? `${item.color_count}-farbig` : null,
+  // `print_sides` und `color_count` sind Options-Slugs aus Einstellungen → Produkt
+  // (z. B. `ds1`/`ds2`, `fz`/`fz2`) – nicht `one_sided`/`two_sided` und keine Zahlen.
+  // Die frühere Hartcodierung zeigte deshalb jeden Wert außer `one_sided` als
+  // „Beidseitig", und `parseInt('fz')` (NaN) verschluckte die Farbanzahl ganz.
+  // Auflösung über den Resolver, wie in shared/ProductSpecDisplay.js.
+  const hasPrintSides = item.print_sides && item.print_sides !== 'none';
+  const hasColorCount = item.color_count && String(item.color_count) !== '0';
+  const printText = (hasPrintSides || hasColorCount) ? [
+    hasPrintSides ? resolveProperty(item.print_sides, 'print_sides') : null,
+    hasColorCount ? resolveProperty(item.color_count, 'color_count') : null,
   ].filter(Boolean).join(' / ') : null;
 
   return (

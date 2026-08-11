@@ -84,9 +84,13 @@ const ItemDetailPanel = ({ item, resolveProperty, apiClient }) => {
     )
   ].filter(Boolean).join(' / ') : null;
 
-  const printText = ((item.print_sides && item.print_sides !== 'none') || (item.color_count && parseInt(item.color_count) > 0)) ? [
-    item.print_sides && item.print_sides !== 'none' ? (item.print_sides === 'one_sided' ? 'Einseitig' : 'Beidseitig') : null,
-    item.color_count && parseInt(item.color_count) > 0 ? `${item.color_count}-farbig` : null,
+  // Options-Slugs statt `one_sided`/Zahlen – siehe ProductionPlanItemDetails.js
+  // und shared/ProductSpecDisplay.js.
+  const hasPrintSides = item.print_sides && item.print_sides !== 'none';
+  const hasColorCount = item.color_count && String(item.color_count) !== '0';
+  const printText = (hasPrintSides || hasColorCount) ? [
+    hasPrintSides ? resolveProperty(item.print_sides, 'print_sides') : null,
+    hasColorCount ? resolveProperty(item.color_count, 'color_count') : null,
   ].filter(Boolean).join(' / ') : null;
 
   const hasTemplateValues = item.template_id && item.template_values && Object.keys(item.template_values).length > 0;
