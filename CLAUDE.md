@@ -333,6 +333,18 @@ curl http://localhost:8001/health
 # API-Doku: http://localhost:8001/docs
 ```
 
+Das Backend läuft im Dev-Compose mit **`--reload`** (`command:` in `docker-compose.yml`),
+Änderungen unter `./backend` sind nach ~3–4 s aktiv. Ein anonymes Volume überdeckt
+`/app/.venv` — ohne das würde der Watcher über 18.000 venv-Dateien laufen und
+zweistellige Sekunden brauchen. `docker-compose.prod.yml` bleibt beim CMD aus dem
+Dockerfile, dort gibt es **kein** Reload.
+
+> Läuft der Container doch mal mit altem Code, meldet sich das gern als
+> **„405 Method Not Allowed"**: Der POST auf eine noch unbekannte Route fällt auf
+> ein Platzhalter-Muster wie `/samples/{sample_id}` durch, das es zwar gibt, aber
+> nicht mit `POST`. Gegenprobe: `curl -s localhost:8001/openapi.json` nach dem
+> Pfad durchsuchen, dann `docker-compose restart backend`.
+
 ### Ohne Docker
 
 ```bash

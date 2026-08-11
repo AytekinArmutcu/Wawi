@@ -31,6 +31,14 @@ services:
       dockerfile: Dockerfile
     container_name: business_central_backend
     restart: unless-stopped
+    # Entwicklungs-Setup: ./backend ist gemountet, uvicorn laedt Aenderungen
+    # selbst nach. Ohne --reload laeuft der Container sonst weiter mit dem Code
+    # vom Containerstart - neue Routen fehlen dann und ein POST darauf faellt
+    # auf /samples/{sample_id} durch, was als "405 Method Not Allowed"
+    # ankommt statt als 404. Kein --workers: mit --reload laeuft genau ein
+    # Prozess. Die Produktion nutzt docker-compose.prod.yml + Dockerfile.prod
+    # und bleibt beim CMD aus dem Dockerfile.
+    command: uvicorn server:app --host 0.0.0.0 --port 8001 --reload
     ports:
       - "8001:8001"
     environment:
@@ -41,6 +49,11 @@ services:
       - PYTHONPATH=/app
     volumes:
       - ./backend:/app
+      # Anonymes Volume ueberdeckt das lokale .venv des Hosts: es macht 18.489
+      # der 18.823 Dateien unter /app aus und bremste den Reload-Watcher auf
+      # zweistellige Sekunden. Der Container braucht es nicht - sein Python
+      # steckt im Image, nicht im gemounteten venv.
+      - /app/.venv
       - pdf_temp:/tmp/einvoices
     depends_on:
       mongodb:
