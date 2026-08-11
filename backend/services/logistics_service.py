@@ -18,37 +18,34 @@ from models import (
 
 
 # ---------------------------------------------------------------------------
-# Inherit-field mapping for partial splits (Restposten)
+# Vererbung beim Abspalten einer Teilmenge
 # ---------------------------------------------------------------------------
 
-# Mapping von Modal-Checkbox-Keys zu konkreten PackingItem-Feldlisten.
-# Maße (width/length/height) sind nicht hier, weil sie immer übernommen werden.
-INHERIT_FIELD_GROUPS = {
-    "order_number": ["order_number"],
-    "delivery_week": [
-        "delivery_week_ab", "delivery_year_ab",
-        "delivery_week_customer", "delivery_year_customer",
-    ],
-    "freight_group": [
-        "freight_group_id", "pallet_group_id", "pack_type",
-        "palette_width", "palette_length", "palette_height", "palette_type",
-    ],
-    "urgent_flag": ["is_urgent"],
-    "internal_notes": ["notes"],
-    "references": [
-        "purchase_order_id", "order_confirmation_id", "confirmation_number",
-        "running_sheet_id", "quote_id",
-    ],
-}
-
-# Felder, die UNABHÄNGIG von Checkboxen immer aufs neue Item kopiert werden.
-# Maße (width/length/height) gehören dazu: ohne sie ist der Restposten
-# nicht eindeutig dimensioniert.
+# Kern-Identität einer Position. Ohne diese Felder ist eine abgespaltene Menge
+# weder zuzuordnen noch eindeutig dimensioniert.
 ALWAYS_INHERITED = [
     "customer_id", "customer_number", "customer_name",
     "article_id", "article_name", "variant_id", "variant_number",
     "position_number", "weight_per_1000",
     "width", "length", "height",
+]
+
+# Zusätzliche Felder, die eine abgespaltene Position übernimmt, damit sie die
+# Belegkette (Verpackung → Warenausgang → Fracht → Lieferschein → Rechnung)
+# genauso durchläuft wie das Original.
+#
+# Bewusst NICHT dabei: `freight_group_id` und `pallet_group_id`. Eine neue
+# Position darf nicht stillschweigend einer bestehenden Frachtgruppe beitreten —
+# die Palette ist bereits kalkuliert. Die Paletten-Maße kommen dagegen mit, sie
+# beschreiben die Verpackungsart des Artikels.
+SPLIT_OFF_INHERITED = [
+    "order_number",
+    "delivery_week_ab", "delivery_year_ab",
+    "delivery_week_customer", "delivery_year_customer",
+    "purchase_order_id", "order_confirmation_id", "confirmation_number",
+    "running_sheet_id", "quote_id",
+    "is_urgent", "notes",
+    "pack_type", "palette_width", "palette_length", "palette_height", "palette_type",
 ]
 
 
@@ -238,77 +235,151 @@ async def append_warehouse_note(db, item_id, existing_notes, line, now):
     )
 
 
-async def apply_partial_split(db, candidates, reason, inherit_fields, user_label, now):
-    """Für jedes Kandidaten-Item mit Differenz `quantity_packed < quantity_production`
-    wird ein Restposten angelegt und das Original auf `quantity_packed` reduziert.
-    Bei Grund "Lagerware" wird der Restposten dem Lager-Kunden zugeordnet (Reroute).
+# Ziele, auf die eine Teilmenge abgespalten werden kann.
+SPLIT_OFF_TARGETS = {
+    # Menge geht als Lagerware an den systemweiten Lager-Kunden und taucht im
+    # Lagerbestand auf (Status `offen` = eingelagert).
+    "lager": {
+        "label": "Lagerware",
+        "status": "offen",
+        "packed_equals_quantity": False,
+    },
+    # Menge geht als Teilbestellung direkt an die Verpackung, Kunde bleibt.
+    # `quantity_packed` = Menge, wie bei einer frisch aus dem Wareneingang
+    # erzeugten Position — die Verpackung korrigiert nach unten, falls weniger
+    # verpackt wurde.
+    "teilbestellung": {
+        "label": "Teilbestellung",
+        "status": "in_verpackung",
+        "packed_equals_quantity": True,
+    },
+}
 
-    Muster laufen bewusst **nicht** hierüber, sondern über die eigene Aktion
-    „Als Muster buchen" in der Packliste (`POST /api/samples/from-packing-item`) —
-    dort wird eine frei wählbare Menge gebucht, nicht zwangsweise die Differenz
-    einer Teilverpackung.
 
-    Gibt die Anzahl erstellter Restposten zurück."""
-    split_count = 0
+async def split_off_quantity(db, *, packing_item_id, quantity, target, note, user_label, now=None):
+    """Spaltet `quantity` von einer Packlisten-Position ab.
+
+    Das **Original bleibt bestehen** und behält den Rest — abgespalten wird die
+    eingegebene Menge als neue Position. Das gilt für beide Ziele, damit sich
+    „Zum Lager schicken" und „Teilbestellung" gleich verhalten (und wie
+    „Als Muster buchen": die eingegebene Menge ist immer das, was die Position
+    verlässt).
+
+    - `target="lager"`          → neue Position beim Lager-Kunden, Status `offen`
+    - `target="teilbestellung"` → neue Position beim selben Kunden, `in_verpackung`
+
+    Raises HTTPException bei ungültiger Eingabe.
+    """
+    cfg = SPLIT_OFF_TARGETS.get(target)
+    if cfg is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ungültiges Ziel. Erlaubt: {sorted(SPLIT_OFF_TARGETS)}",
+        )
+
+    quantity = int(quantity or 0)
+    if quantity <= 0:
+        raise HTTPException(status_code=400, detail="Menge muss größer als 0 sein")
+
+    original = await db.packing_items.find_one({"id": packing_item_id}, {"_id": 0})
+    if not original:
+        raise HTTPException(status_code=404, detail="Packlisten-Position nicht gefunden")
+    if original.get("status") != "offen":
+        raise HTTPException(
+            status_code=400,
+            detail="Nur offene Positionen können aufgeteilt werden.",
+        )
+    if original.get("freight_group_id"):
+        raise HTTPException(
+            status_code=400,
+            detail="Positionen in einer Frachtgruppe können nicht aufgeteilt werden.",
+        )
+
+    available = int(original.get("quantity_production") or 0)
+    if available <= 0:
+        raise HTTPException(status_code=400, detail="Diese Position hat keine offene Menge mehr.")
+    if quantity > available:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Nur noch {available} Stk. in dieser Position verfügbar.",
+        )
+
+    now = now or datetime.now(timezone.utc)
     ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
 
-    # Bei "Lagerware" → einmalig den Lager-Kunden laden (falls vorhanden).
-    warehouse_customer = None
-    if reason == "Lagerware":
-        warehouse_customer = await db.customers.find_one({"is_internal_warehouse": True})
+    new_item = {"id": str(_uuid.uuid4())}
+    for field in ALWAYS_INHERITED + SPLIT_OFF_INHERITED:
+        if original.get(field) is not None:
+            new_item[field] = original[field]
 
-    for original in candidates:
-        prod = int(original.get("quantity_production") or 0)
-        packed = int(original.get("quantity_packed") or 0)
-        if not (0 < packed < prod):
-            continue
-        rest = prod - packed
-
-        # Restposten zusammenbauen
-        rest_item = {"id": str(_uuid.uuid4())}
-        for f in ALWAYS_INHERITED:
-            if original.get(f) is not None:
-                rest_item[f] = original[f]
-        for group_key, fields in INHERIT_FIELD_GROUPS.items():
-            if group_key in inherit_fields:
-                for f in fields:
-                    if original.get(f) is not None:
-                        rest_item[f] = original[f]
-
-        # Lagerware: Kunden-Reroute auf den Lager-Kunden, falls definiert.
-        if warehouse_customer:
-            rest_item["customer_id"] = warehouse_customer["id"]
-            rest_item["customer_number"] = warehouse_customer.get("customer_number")
-            rest_item["customer_name"] = (
-                warehouse_customer.get("company")
-                or f"{warehouse_customer.get('first_name','')} {warehouse_customer.get('last_name','')}".strip()
-                or "Eigenes Lager"
+    target_label = cfg["label"]
+    if target == "lager":
+        warehouse = await db.customers.find_one({"is_internal_warehouse": True})
+        if not warehouse:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Kein Lager-Kunde definiert. Bitte in den Stammdaten bei einem "
+                    "Kunden „Eigenes Lager (Lagerware-Kunde)\" aktivieren."
+                ),
             )
-
-        rest_item.update({
-            "quantity_production": rest,
-            "quantity_packed": 0,
-            "status": "offen",
-            "is_anonymous": original.get("is_anonymous", False),
-            "warehouse_notes": (
-                f"[{ts_label}] Restposten aus Original (Best-Nr "
-                f"{original.get('order_number') or '-'}, {rest} Stk., Grund: {reason}) "
-                f"erzeugt durch {user_label}"
-            ),
-            "created_by": user_label,
-            "created_at": now,
-        })
-
-        await db.packing_items.insert_one(rest_item)
-
-        # Original auf verpackte Menge reduzieren
-        await db.packing_items.update_one(
-            {"id": original["id"]},
-            {"$set": {"quantity_production": packed, "updated_at": now}},
+        new_item["customer_id"] = warehouse["id"]
+        new_item["customer_number"] = warehouse.get("customer_number")
+        new_item["customer_name"] = (
+            warehouse.get("company")
+            or f"{warehouse.get('first_name','')} {warehouse.get('last_name','')}".strip()
+            or "Eigenes Lager"
         )
-        split_count += 1
 
-    return split_count
+    audit = (
+        f"[{ts_label}] {quantity} Stk. aus Position "
+        f"(Best-Nr {original.get('order_number') or '-'}) als {target_label} "
+        f"abgespalten durch {user_label}"
+    )
+    if note:
+        audit += f" · Notiz: {note}"
+
+    new_item.update({
+        "quantity_production": quantity,
+        "quantity_packed": quantity if cfg["packed_equals_quantity"] else 0,
+        "status": cfg["status"],
+        "is_anonymous": original.get("is_anonymous", False),
+        "warehouse_notes": audit,
+        "created_by": user_label,
+        "created_at": now,
+    })
+    await db.packing_items.insert_one(new_item)
+
+    # Original reduzieren. `quantity_packed` sinkt mit, sonst kann es die
+    # Gesamtmenge übersteigen (Anzeige "9900/9800").
+    remaining = available - quantity
+    await db.packing_items.update_one(
+        {"id": original["id"]},
+        {"$set": {
+            "quantity_production": remaining,
+            "quantity_packed": max(0, int(original.get("quantity_packed") or 0) - quantity),
+            "updated_at": now,
+        }},
+    )
+    await append_warehouse_note(db, original["id"], original.get("warehouse_notes"), audit, now)
+
+    if target == "lager":
+        message = f"{quantity} Stk. als Lagerware in den Lagerbestand gebucht"
+    else:
+        message = f"{quantity} Stk. als Teilbestellung an die Verpackung gesendet"
+    message += (
+        " – die Position hat keine offene Menge mehr"
+        if remaining == 0
+        else f", {remaining} Stk. bleiben in der Packliste"
+    )
+
+    return {
+        "success": True,
+        "new_item_id": new_item["id"],
+        "quantity": quantity,
+        "remaining_quantity": remaining,
+        "message": message,
+    }
 
 
 # ---------------------------------------------------------------------------

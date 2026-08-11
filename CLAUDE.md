@@ -237,11 +237,21 @@ Logistik-Tab (`logistics/StockTab.js`) als auch die Dashboard-Kachel
 (`routes/dashboard.py::warehouse_stock_quantity`) hängen daran — Zählweise nie
 clientseitig nachbauen.
 
-**Split-Gründe in der Packliste** (`apply_partial_split`) steuern das Ziel der
-Differenz: `Lagerware` → Restposten beim Lager-Kunden, `Teilbestellung` →
-Restposten beim selben Kunden. **Muster laufen bewusst nicht hierüber**, sondern
-über die eigene Aktion „Als Muster buchen" (siehe 5.5b) — dort ist die Menge
-frei wählbar statt an die Differenz einer Teilverpackung gebunden.
+**Teilmengen aus der Packliste** laufen über je eine eigene Aktion an der
+Position (Status `offen`, keine Frachtgruppe). Jede fragt Menge + Notiz ab, das
+**Original bleibt bestehen und behält den Rest**:
+
+| Button | Endpunkt | Ziel der Menge |
+|--------|----------|----------------|
+| Zum Lager schicken | `POST /packing-items/split-off` `target=lager` | neue Position beim Lager-Kunden, Status `offen` → Lagerbestand |
+| Teilbestellung | `POST /packing-items/split-off` `target=teilbestellung` | neue Position beim selben Kunden, Status `in_verpackung` |
+| Als Muster buchen | `POST /samples/from-packing-item` | Musterlager (siehe 5.5b) |
+
+`POST /packing-items/send-to-warehouse` sendet immer die **komplette** offene
+Menge — es gibt keinen Split-Parameter und kein Split-Modal mehr. Die neue
+Position erbt `ALWAYS_INHERITED + SPLIT_OFF_INHERITED`; `freight_group_id` und
+`pallet_group_id` bewusst **nicht**, sonst träte sie einer bereits kalkulierten
+Palette bei.
 
 ### 5.5b Musterlager (Stammdaten → Muster)
 

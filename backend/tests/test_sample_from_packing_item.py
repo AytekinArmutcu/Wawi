@@ -12,7 +12,6 @@ Deckt ab:
 - Zweite Buchung derselben Variante erhöht denselben Eintrag (Property-Hash).
 - Vollständige Buchung lässt die Position mit 0 zurück.
 - Validierung: zu große Menge, nicht-offene Position, fehlender Bestellbezug.
-- Regression: "Muster" ist als Split-Grund nicht mehr erlaubt.
 """
 import os
 import uuid
@@ -374,26 +373,3 @@ def test_booking_without_order_reference_rejected(session):
     finally:
         for pid in created:
             session.delete(f"{BASE_URL}/api/packing-items/{pid}", timeout=TIMEOUT)
-
-
-# ---------------------------------------------------------------------------
-# Regression: "Muster" ist kein Split-Grund mehr
-# ---------------------------------------------------------------------------
-
-def test_muster_no_longer_a_valid_split_reason(packing_item):
-    ctx = packing_item
-    ctx["session"].put(
-        f"{BASE_URL}/api/packing-items/{ctx['packing_item']['id']}",
-        json={"quantity_packed": 15000},
-        timeout=TIMEOUT,
-    )
-    r = ctx["session"].post(
-        f"{BASE_URL}/api/packing-items/send-to-warehouse",
-        json={
-            "packing_item_ids": [ctx["packing_item"]["id"]],
-            "split": {"reason": "Muster", "inherit_fields": []},
-        },
-        timeout=TIMEOUT,
-    )
-    assert r.status_code == 400
-    assert "Ungültiger Grund" in r.json()["detail"]

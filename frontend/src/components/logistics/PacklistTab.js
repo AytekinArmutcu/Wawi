@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, Package, FileText, Combine, Search, Download, Loader2, Save, Flame, PackageCheck, Unlink, EyeOff, Clock, CalendarClock, X, Undo2, FlaskConical } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, Package, FileText, Combine, Search, Download, Loader2, Save, Flame, PackageCheck, Unlink, EyeOff, Clock, CalendarClock, X, Undo2, FlaskConical, Warehouse, SplitSquareHorizontal } from 'lucide-react';
 import apiClient from '../../utils/apiClient';
 import { useConfirm } from '../../hooks/useConfirm';
 import ScheduledSendModal from './ScheduledSendModal';
-import SplitPartialModal from './SplitPartialModal';
+import SplitOffModal from './SplitOffModal';
 import SampleBookingModal from '../warehouse/SampleBookingModal';
 import PacklistBadgeFilters from './PacklistBadgeFilters';
 
@@ -107,7 +107,7 @@ const LaufzettelButton = ({ item, toast }) => {
 
 const EURO_PALLET = { width: 80, length: 120, height: 14.4 };
 
-const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onScheduleSend, onCancelSchedule, onReturnToPacklist, onBookSample }) => {
+const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onScheduleSend, onCancelSchedule, onReturnToPacklist, onBookSample, onSplitOff }) => {
   const [local, setLocal] = useState({
     quantity_packed: item.quantity_packed ?? 0,
     status: item.status || 'offen',
@@ -204,6 +204,18 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
                 onClick={() => onBookSample(item)}>
                 <FlaskConical className="h-3 w-3 mr-1" /> Als Muster buchen
               </Button>
+              <Button size="sm" variant="outline" className="text-xs h-7"
+                data-testid={`split-off-lager-${item.id}`}
+                title="Menge als Lagerware in den Lagerbestand buchen"
+                onClick={() => onSplitOff(item, 'lager')}>
+                <Warehouse className="h-3 w-3 mr-1" /> Zum Lager schicken
+              </Button>
+              <Button size="sm" variant="outline" className="text-xs h-7"
+                data-testid={`split-off-teilbestellung-${item.id}`}
+                title="Teilmenge an die Verpackung senden, Rest bleibt offen"
+                onClick={() => onSplitOff(item, 'teilbestellung')}>
+                <SplitSquareHorizontal className="h-3 w-3 mr-1" /> Teilbestellung
+              </Button>
             </>
           )}
           {canSendToWarehouse && isScheduled && (
@@ -266,8 +278,8 @@ const PacklistTab = ({ toast }) => {
   const [sendingToWarehouse, setSendingToWarehouse] = useState(false);
   const [sortConfig, setSortConfig] = useState({ key: 'delivery_week', direction: 'asc' });
   const [scheduleModal, setScheduleModal] = useState({ open: false, ids: [], submitting: false });
-  const [splitModal, setSplitModal] = useState({ open: false, ids: [], partials: [], submitting: false, defaultReason: 'Teilbestellung' });
   const [sampleModal, setSampleModal] = useState({ open: false, item: null, submitting: false });
+  const [splitOffModal, setSplitOffModal] = useState({ open: false, item: null, target: 'lager', submitting: false });
   const [warehouseCustomerId, setWarehouseCustomerId] = useState(null);
 
   useEffect(() => { loadItems(); loadWarehouseCustomer(); }, []);
@@ -374,45 +386,17 @@ const PacklistTab = ({ toast }) => {
   };
 
   /**
-   * Sendet eine Liste von Items an die Verpackung.
-   * Hat mindestens eines davon eine Differenz (`quantity_packed < quantity_production`)
-   * und ist NICHT in einer Frachtgruppe, öffnet sich vorher das Split-Modal.
-   * Über `splitPayload` kann der Modal-Flow umgangen werden (direkter Send).
+   * Sendet eine Liste von Items mit ihrer KOMPLETTEN offenen Menge an die
+   * Verpackung. Teilmengen laufen über die eigenen Aktionen der Position
+   * (Teilbestellung / Zum Lager schicken / Als Muster buchen).
    */
-  const sendToWarehouse = async (itemIds, splitPayload = undefined) => {
+  const sendToWarehouse = async (itemIds) => {
     if (!itemIds || itemIds.length === 0) return;
-
-    // Partiell verpackte, ungrouped Items im aktuellen State erkennen.
-    // Wenn das aufrufende UI bereits durch das Modal gegangen ist (splitPayload !== undefined),
-    // überspringen wir die Erkennung.
-    if (splitPayload === undefined) {
-      const partials = items.filter((i) =>
-        itemIds.includes(i.id) &&
-        i.status === 'offen' &&
-        !i.freight_group_id &&
-        (i.quantity_packed || 0) > 0 &&
-        (i.quantity_packed || 0) < (i.quantity_production || 0)
-      );
-      if (partials.length > 0) {
-        // Wenn alle Partial-Items vom Lager-Kunden kommen, Default-Grund "Lagerware".
-        const allFromWarehouse = warehouseCustomerId &&
-          partials.every((p) => p.customer_id === warehouseCustomerId);
-        setSplitModal({
-          open: true,
-          ids: itemIds,
-          partials,
-          submitting: false,
-          defaultReason: allFromWarehouse ? 'Lagerware' : 'Teilbestellung',
-        });
-        return;
-      }
-    }
-
     setSendingToWarehouse(true);
     try {
-      const body = { packing_item_ids: itemIds };
-      if (splitPayload) body.split = splitPayload;
-      const res = await apiClient.post('/packing-items/send-to-warehouse', body);
+      const res = await apiClient.post('/packing-items/send-to-warehouse', {
+        packing_item_ids: itemIds,
+      });
       toast({ title: "Gesendet", description: res.data.message });
       setSelectedIds(new Set());
       loadItems();
@@ -422,15 +406,32 @@ const PacklistTab = ({ toast }) => {
     setSendingToWarehouse(false);
   };
 
-  const closeSplitModal = () => {
-    setSplitModal({ open: false, ids: [], partials: [], submitting: false, defaultReason: 'Teilbestellung' });
-  };
+  /** Teilmenge abspalten – als Lagerware oder als Teilbestellung. */
+  const openSplitOffModal = (item, target) =>
+    setSplitOffModal({ open: true, item, target, submitting: false });
+  const closeSplitOffModal = () =>
+    setSplitOffModal({ open: false, item: null, target: 'lager', submitting: false });
 
-  const confirmSplit = async (splitPayload) => {
-    setSplitModal((prev) => ({ ...prev, submitting: true }));
-    // splitPayload === null -> "Senden ohne Split"
-    await sendToWarehouse(splitModal.ids, splitPayload || null);
-    closeSplitModal();
+  const confirmSplitOff = async ({ quantity, note }) => {
+    setSplitOffModal((prev) => ({ ...prev, submitting: true }));
+    try {
+      const res = await apiClient.post('/packing-items/split-off', {
+        packing_item_id: splitOffModal.item.id,
+        quantity,
+        target: splitOffModal.target,
+        note,
+      });
+      toast({ title: 'Aufgeteilt', description: res.data.message });
+      closeSplitOffModal();
+      loadItems();
+    } catch (err) {
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Aufteilen fehlgeschlagen',
+        variant: 'destructive',
+      });
+      setSplitOffModal((prev) => ({ ...prev, submitting: false }));
+    }
   };
 
   /** Musterlager-Buchung aus der Packliste – nutzt dasselbe Modal wie der
@@ -749,6 +750,7 @@ const PacklistTab = ({ toast }) => {
             onCancelSchedule={cancelSchedule}
             onReturnToPacklist={returnToPacklist}
             onBookSample={openSampleModal}
+            onSplitOff={openSplitOffModal}
           />
         )}
       </div>
@@ -944,16 +946,6 @@ const PacklistTab = ({ toast }) => {
         submitting={scheduleModal.submitting}
       />
 
-      <SplitPartialModal
-        open={splitModal.open}
-        onClose={closeSplitModal}
-        onConfirm={confirmSplit}
-        partialItems={splitModal.partials}
-        totalItemCount={splitModal.ids.length}
-        submitting={splitModal.submitting}
-        defaultReason={splitModal.defaultReason}
-      />
-
       <SampleBookingModal
         open={sampleModal.open}
         onClose={closeSampleModal}
@@ -962,6 +954,15 @@ const PacklistTab = ({ toast }) => {
         submitting={sampleModal.submitting}
         quantityLabel="Offene Menge"
         hint="Wird direkt von der offenen Menge dieser Position abgezogen."
+      />
+
+      <SplitOffModal
+        open={splitOffModal.open}
+        onClose={closeSplitOffModal}
+        onConfirm={confirmSplitOff}
+        item={splitOffModal.item}
+        target={splitOffModal.target}
+        submitting={splitOffModal.submitting}
       />
     </div>
   );

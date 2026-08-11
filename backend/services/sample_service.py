@@ -6,9 +6,8 @@ Ware zu Mustern wird:
 
   1. **Wareneingang** – `routes/samples.py::create_sample_from_incoming`
      behält eine Menge zurück, bevor die Position an die Logistik geht.
-  2. **Packliste** – `services/logistics_service.py::apply_partial_split`
-     bucht die Differenz eines nur teilweise verpackten Postens, wenn beim
-     Split der Grund „Muster" gewählt wurde.
+  2. **Packliste** – `routes/samples.py::create_sample_from_packing_item`
+     bucht eine frei gewählte Menge einer offenen Position („Als Muster buchen").
 
 Beide nutzen `book_sample_in`, damit Gruppierung (`property_hash`), Upsert und
 Bewegungs-Historie identisch sind — sonst entstünden zwei Musterlager-Wahrheiten.

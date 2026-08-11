@@ -23,13 +23,13 @@ from models import (
 from .helpers import get_db, get_current_user, get_transport_webhook_url
 from services.logistics_service import (
     ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
-    apply_partial_split,
     auto_create_delivery_note,
     enrich_packing_items_with_shipping_info,
     generate_delivery_note_number as _generate_delivery_note_number,
     get_internal_warehouse_stock as _get_internal_warehouse_stock,
     perform_lager_pick,
     process_scheduled_sends,
+    split_off_quantity,
 )
 
 router = APIRouter()
@@ -42,7 +42,6 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 # Backwards-compatible aliases (some other modules or tests still import these)
 _enrich_packing_items_with_shipping_info = enrich_packing_items_with_shipping_info
-_apply_partial_split = apply_partial_split
 _auto_create_delivery_note = auto_create_delivery_note
 
 
@@ -412,22 +411,16 @@ async def send_to_warehouse(data: dict, current_user: User = Depends(get_current
     """Send packing items to Verpackung (Lager). Changes status to 'in_verpackung'.
 
     Body:
-        {
-          "packing_item_ids": [str],
-          "split": {                              # optional
-              "reason": "Lagerware" | "Teilbestellung",
-              "inherit_fields": [str, ...]        # z.B. ["order_number","dimensions",...]
-          }
-        }
+        { "packing_item_ids": [str] }
 
-    Wenn `split` gesetzt ist, werden Items mit `0 < quantity_packed < quantity_production`
-    automatisch geteilt: Das Original wird auf `quantity_packed` reduziert und an die
-    Verpackung gesendet, ein neuer Restposten mit der Differenz wird im Status `offen`
-    angelegt und erbt die unter `inherit_fields` aufgeführten Stammdaten. Bei
-    "Lagerware" wird der Restposten dem Lager-Kunden zugeordnet.
+    Sendet die **komplette** offene Menge der Positionen. Teilmengen laufen nicht
+    hierüber, sondern über die eigenen Aktionen in der Packliste:
 
-    Muster laufen NICHT hierüber, sondern über `POST /api/samples/from-packing-item`.
-    Grouped freight-group Items werden NICHT geteilt (sie gehen als komplette Palette raus).
+    - `POST /api/packing-items/split-off` (`target="teilbestellung"`) – Teilmenge
+      an die Verpackung, Rest bleibt beim Kunden in der Packliste
+    - `POST /api/packing-items/split-off` (`target="lager"`) – Teilmenge als
+      Lagerware in den Lagerbestand
+    - `POST /api/samples/from-packing-item` – Teilmenge ins Musterlager
 
     Also sends all items in the same freight group if any grouped item is included.
     """
@@ -435,13 +428,6 @@ async def send_to_warehouse(data: dict, current_user: User = Depends(get_current
     item_ids = data.get("packing_item_ids", [])
     if not item_ids:
         raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
-
-    split_cfg = data.get("split") or None
-    valid_reasons = {"Lagerware", "Teilbestellung"}
-    if split_cfg is not None:
-        reason = (split_cfg.get("reason") or "").strip()
-        if reason not in valid_reasons:
-            raise HTTPException(status_code=400, detail=f"Ungültiger Grund. Erlaubt: {sorted(valid_reasons)}")
 
     # Also include all items from the same freight groups
     items = await db.packing_items.find(
@@ -461,27 +447,6 @@ async def send_to_warehouse(data: dict, current_user: User = Depends(get_current
     now = datetime.now(timezone.utc)
     update_fields = {"status": "in_verpackung", "updated_at": now}
 
-    # Schritt 1: Optional Auto-Split für offene Items mit Teilverpackung (nur ungrouped).
-    split_count = 0
-    if split_cfg:
-        candidates = await db.packing_items.find(
-            {
-                "id": {"$in": list(all_ids)},
-                "status": "offen",
-                "freight_group_id": {"$in": [None, ""]},
-            },
-            {"_id": 0},
-        ).to_list(1000)
-        split_count = await _apply_partial_split(
-            db,
-            candidates,
-            reason=split_cfg["reason"],
-            inherit_fields=set(split_cfg.get("inherit_fields") or []),
-            user_label=current_user.email or current_user.id,
-            now=now,
-        )
-
-    # Schritt 2: Status-Flip (auch für gesplittete Originale, die nun reduzierte qty haben).
     # Grouped items are always palettes
     if group_ids:
         await db.packing_items.update_many(
@@ -503,17 +468,38 @@ async def send_to_warehouse(data: dict, current_user: User = Depends(get_current
         )
         updated_count = result.modified_count
 
-    message = f"{updated_count} Position(en) an Verpackung gesendet"
-    if split_count:
-        message += f"; {split_count} Restposten in der Packliste angelegt"
-
     return {
         "success": True,
         "updated_count": updated_count,
-        "split_count": split_count,
-        "message": message,
+        "message": f"{updated_count} Position(en) an Verpackung gesendet",
     }
 
+
+@router.post("/packing-items/split-off")
+async def split_off_packing_item(data: dict, current_user: User = Depends(get_current_user)):
+    """Spaltet eine Teilmenge von einer Packlisten-Position ab.
+
+    Body:
+        {
+          "packing_item_id": str,
+          "quantity": int,
+          "target": "lager" | "teilbestellung",
+          "note": str                              # optional
+        }
+
+    Das Original bleibt bestehen und behält den Rest; die angegebene Menge wird
+    als neue Position abgespalten — bei `lager` beim Lager-Kunden im Status
+    `offen` (taucht damit im Lagerbestand auf), bei `teilbestellung` beim selben
+    Kunden im Status `in_verpackung`.
+    """
+    return await split_off_quantity(
+        get_db(),
+        packing_item_id=(data.get("packing_item_id") or "").strip(),
+        quantity=data.get("quantity"),
+        target=(data.get("target") or "").strip(),
+        note=(data.get("note") or "").strip() or None,
+        user_label=current_user.email or current_user.id,
+    )
 
 
 @router.post("/packing-items/schedule-send")

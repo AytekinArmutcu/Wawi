@@ -201,11 +201,11 @@ def test_stock_endpoint_delivers_reference_and_history(headers):
 
 
 def test_split_with_lagerware_reroutes_customer(headers):
-    """Restposten muss beim Lager-Kunden landen, wenn Grund="Lagerware"."""
+    """Abgespaltene Lagerware muss beim Lager-Kunden landen und im Bestand auftauchen."""
     wc = _create_customer(headers, is_internal_warehouse=True)
     normal_cust = "real-cust-id"
 
-    # Item gehört einem normalen Kunden, soll bei Split umgeroutet werden
+    # Item gehört einem normalen Kunden, die Teilmenge soll umgeroutet werden
     create = requests.post(
         f"{BASE_URL}/api/packing-items",
         json={
@@ -221,24 +221,23 @@ def test_split_with_lagerware_reroutes_customer(headers):
         headers=headers, timeout=15,
     )
     item = create.json()
-    requests.put(
-        f"{BASE_URL}/api/packing-items/{item['id']}",
-        json={"quantity_packed": 7000},
-        headers=headers, timeout=15,
-    )
 
     r = requests.post(
-        f"{BASE_URL}/api/packing-items/send-to-warehouse",
-        json={
-            "packing_item_ids": [item["id"]],
-            "split": {"reason": "Lagerware", "inherit_fields": []},
-        },
+        f"{BASE_URL}/api/packing-items/split-off",
+        json={"packing_item_id": item["id"], "quantity": 3000, "target": "lager"},
         headers=headers, timeout=15,
     )
     assert r.status_code == 200, r.text
-    assert r.json()["split_count"] == 1
+    assert r.json()["remaining_quantity"] == 7000
 
-    # Aggregation muss den Restposten als Lagerware aufzeigen
+    # Das Original bleibt beim ursprünglichen Kunden
+    fresh = requests.get(
+        f"{BASE_URL}/api/packing-items/{item['id']}", headers=headers, timeout=15
+    ).json()
+    assert fresh["customer_id"] == normal_cust
+    assert fresh["quantity_production"] == 7000
+
+    # Aggregation muss die abgespaltene Menge als Lagerware aufzeigen
     stock = requests.get(f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=15).json()
     art_n = [i for i in stock["items"] if i["article_name"] == "Artikel N"]
     assert len(art_n) == 1
