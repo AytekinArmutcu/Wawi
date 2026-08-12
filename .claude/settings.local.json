@@ -13,7 +13,9 @@
       "Bash(curl -s -m 10 http://localhost:3000/)",
       "Bash(curl -s -m 20 http://localhost:3000/static/js/main.ed1be022.js)",
       "Bash(awk 'NR>=650 && NR<=900' backend/routes/settings.py)",
-      "Bash(docker volume *)"
+      "Bash(docker volume *)",
+      "Bash(git branch *)",
+      "Bash(git push *)"
     ]
   }
 }

@@ -34,9 +34,9 @@ Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
 | Backend      | **FastAPI** 0.110 (Python 3.11), Pydantic v2, uvicorn |
 | Datenbank    | **MongoDB 7** via `motor` (async) — kein ODM, rohe Collections |
 | Auth         | JWT (PyJWT) + bcrypt/passlib |
-| PDF          | **WeasyPrint** (HTML→PDF), PyPDF2 (ZUGFeRD-Embedding), reportlab/qrcode |
+| PDF          | **WeasyPrint** (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML), reportlab/qrcode; PyPDF2 nur noch in Tests |
 | E-Mail       | **Resend** API |
-| E-Rechnung   | XRechnung 3.0 / ZUGFeRD 2.0 Basic (Factur-X) via `lxml` |
+| E-Rechnung   | **ZUGFeRD 2.0 BASIC** (Factur-X 1.0) via `lxml` — XRechnung entfernt (reiner B2B-Betrieb) |
 | Deployment   | Docker Compose (mongodb, backend:8001, frontend:3000, nginx:80/443) |
 | Sonstiges    | Make.com-Webhooks für Transportkalkulation |
 
@@ -50,7 +50,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 /
 ├── backend/
 │   ├── server.py                 # FastAPI-App, Mongo-Setup, Background-Worker
-│   ├── einvoice_generator.py     # XRechnung/ZUGFeRD-XML-Erzeugung
+│   ├── einvoice_generator.py     # ZUGFeRD: CII-XML + PDF/A-3-Hülle
 │   ├── requirements.txt
 │   ├── models/                   # Pydantic-Modelle (article, customer, sales,
 │   │                             #   purchase, invoice, logistics, settings,
@@ -104,6 +104,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 | `invoices.py` (2529 Z.) | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen, Provisionen, E-Rechnung |
 | `settings.py` | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln, Nummernkreise |
 | `product_templates.py` | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
+| `datev.py` | **DATEV-Export**: Buchungsstapel (Vorschau/Download), Debitorenliste |
 
 Registrierung: `routes/main_router.py` → `api_router` → `server.py`.
 DB-Injection über `set_database(db)` → `routes/helpers/_state.py` (`get_db()`).
@@ -225,9 +226,25 @@ KW-Verschiebung — die Aktionen liegen im **Produktionsplan**, der Wareneingang
 
 Es gibt **keine Bestands-Collection**. Der Lagerbestand sind die `packing_items`,
 deren Kunde der systemweite **Lager-Kunde** ist (`customers.is_internal_warehouse`,
-genau einer erlaubt). Ware kommt hinein über den Restposten-Split mit Grund
+genau einer). Ware kommt hinein über den Restposten-Split mit Grund
 „Lagerware" (Reroute auf den Lager-Kunden) oder über eine Bestellung, die direkt
 auf den Lager-Kunden läuft; hinaus geht sie per FIFO über `perform_lager_pick`.
+
+**Der Lager-Kunde legt sich selbst an** (seit 2026-08-12):
+`services/logistics_service.ensure_warehouse_customer` ist die einzige Stelle,
+die ihn erzeugt — idempotent, beim Start (`server.py`) und bei jedem Zugriff.
+Ein vorhandener wird übernommen. Die frühere Checkbox „Eigenes Lager" im
+Kundenformular gibt es nicht mehr; `is_internal_warehouse` ist über die API
+weder setzbar noch löschbar (`routes/customers._protect_warehouse_flag`), und
+der Datensatz lässt sich nicht löschen — daran hängt der gesamte Bestand.
+Er bleibt aber ein **normaler, auswählbarer Kunde**: eine Anfrage oder
+Bestellung darf direkt aufs Lager laufen. In der Kundenliste trägt er dafür das
+Kennzeichen „Eigenes Lager".
+
+> **Testfallstrick:** `test_lager_pick.py` löschte früher in einer
+> `autouse`-Fixture *alle* Positionen des Lager-Kunden. Auf einer Datenbank mit
+> echtem Bestand ist das Datenverlust. Beide Lager-Suiten räumen jetzt nur noch
+> Positionen mit Test-Artikel-ID (`art-…`) auf — echte Artikel tragen UUIDs.
 
 **Zählweise:** `services/logistics_service.py::STOCK_STATUSES` ist die einzige
 Quelle — `offen` (= eingelagert), `in_verpackung`, `fertig`. `versendet` ist
@@ -329,7 +346,80 @@ fielen in denselben Topf. Deshalb löst
 `position_number` erst die Bestellposition auf; ohne sie wird die Buchung mit 400
 abgelehnt statt falsch zu gruppieren.
 
-### 5.6 Auth & Berechtigungen
+### 5.6 Umsatzsteuer, Rechnungs-PDF und E-Rechnung
+
+**Ein Weg, ein Dokument:** `GET /api/invoices/{id}/pdf` liefert das Rechnungs-PDF
+und ist zugleich die E-Rechnung — **ZUGFeRD 2.0 BASIC**, also PDF/A-3b mit
+eingebetteter `factur-x.xml`. Der E-Mail-Versand hängt dasselbe PDF an. XRechnung
+(B2G) gibt es seit 2026-08-12 nicht mehr.
+
+- **PDF/A-3 ohne Zusatzbibliothek:** WeasyPrint 66 kann `pdf_variant='pdf/a-3b'`
+  und setzt über `Attachment(relationship='Data')` sowohl `/AFRelationship` als
+  auch den `/AF`-Eintrag im Katalog. Das von Factur-X geforderte
+  XMP-Extension-Schema hängt `einvoice_generator._wrap_rdf_generator` an — der
+  XMP-Generator ist in `DocumentMetadata.generate_rdf_metadata` austauschbar.
+  Ein `finisher` entdoppelt danach das `/AF`-Array (WeasyPrint trägt jeden Anhang
+  zweimal ein).
+- **Beträge kommen aus einer Stelle:** `utils/pricing.document_lines` erzeugt die
+  Belegzeilen (Position + ggf. Klischeezeile), `utils/tax.document_totals` die
+  Summen je Steuersatz. PDF, XML, Rechnungsliste und DATEV benutzen genau das —
+  vorher rechnete jede Stelle eigenständig und die eingebettete XML wich vom
+  sichtbaren PDF ab.
+- **Preisbasis statt Stückpreis:** In der XML steht der Preis je 1.000 Stück mit
+  `ram:BasisQuantity` = 1000. Als Stückpreis (0,088 €) gerundet würde die
+  EN-16931-Rechenregel „Positionsbetrag = Menge × Einzelpreis" brechen.
+- **Steuerfälle** (`utils/tax.py`, einzige Wahrheit für PDF, XML und DATEV):
+  `is_vat_free` am Kunden entscheidet **ob** steuerfrei, das Land der
+  Rechnungsanschrift **welche** Befreiung — EU-Ausland `K` (innergemeinschaftlich),
+  Drittland `G` (Ausfuhr), sonst `E`. Ohne `is_vat_free` gilt der Steuersatz der
+  Position (19/7/0). Ein unbekanntes Land wird **nicht** zu „DE" geraten, sondern
+  als Validierungsfehler gemeldet. `tax_hints` meldet Auffälligkeiten
+  (EU-Kunde mit USt-ID, aber nicht steuerfrei) ohne die Beträge anzufassen.
+- **Fehlt etwas**, kommt beim Download das gewohnte PDF **ohne** XML (Header
+  `X-EInvoice-Status: plain`), der **E-Mail-Versand bricht dagegen mit 422 ab** —
+  eine Rechnung soll nicht unbemerkt ohne E-Rechnung beim Kunden landen. Die
+  Rechnungsliste liefert `einvoice_ready` + `einvoice_errors` je Rechnung
+  (ein Batch-Query, keine N+1) und zeigt ein Warn-Badge.
+- Gutschriften laufen über denselben Weg (`TypeCode` 381), Storno über 384.
+
+### 5.7 DATEV-Export
+
+Buchhaltung → **DATEV-Export**: Zeitraum wählen, Vorschau prüfen, herunterladen.
+
+- **Buchungsstapel** im DATEV-Format 700 (`EXTF`, Kategorie 21, Formatversion 13,
+  **125 Spalten**, Semikolon, CRLF, **Windows-1252**). Erzeugung in
+  `services/datev_service.py` (ohne DB, dadurch testbar), Zuordnung Beleg →
+  Buchung in `routes/datev.py`.
+- **Gebucht wird brutto je Steuerfall:** eine Rechnung mit 19 % und 7 % ergibt
+  zwei Zeilen, weil jeder Steuerfall ein eigenes Erlöskonto hat.
+
+  | Beleg | S/H | Konto | Gegenkonto |
+  |---|---|---|---|
+  | Ausgangsrechnung | S | Debitor | Erlöskonto |
+  | Storno / Gutschrift | H | Debitor | Erlöskonto |
+  | Eingangsrechnung | S | Wareneingangskonto | Kreditor |
+
+- **Konten** stehen als `datev_debitor_account` am Kunden bzw.
+  `datev_kreditor_account` am Lieferanten. `routes/helpers/datev.ensure_accounts`
+  vergibt fehlende beim Export **und speichert sie** — der Steuerberater führt
+  die offenen Posten je Konto, eine wechselnde Nummer wäre wertlos. Vorab
+  vergeben: `python -m backend.scripts.migrate_datev_accounts`.
+- **Konfiguration** unter `business_rules.datev` (Einstellungen → Geschäftsregeln
+  → DATEV): Berater-/Mandantennummer, Wirtschaftsjahr, Sachkontenlänge,
+  Kontenrahmen (SKR03/SKR04) und alle Konten. Vorbelegung in
+  `routes/helpers/datev.py` — **gespiegelt** im Formular
+  (`settings/BusinessRulesPage.js`), beide Seiten synchron halten.
+- **Doppelbuchungs-Schutz:** Jeder exportierte Beleg bekommt `datev_exported_at`;
+  Standardfilter der Vorschau ist „nur noch nicht exportierte".
+- **Zeitraum nur innerhalb eines Kalenderjahres** — das DATEV-Belegdatum ist
+  `TTMM`, das Jahr steht nur im Kopf der Datei.
+- Die **Debitorenliste** ist bewusst *kein* EXTF-Stammdatenstapel (dessen 243
+  Spalten müssten exakt getroffen werden), sondern eine sprechende CSV zum
+  Anlegen/Abgleichen der Konten.
+- Die Spaltenliste `BOOKING_COLUMNS` sollte beim **ersten Import** einmal gegen
+  die Vorgabe des Steuerberaters gehalten werden; sie steht an genau einer Stelle.
+
+### 5.8 Auth & Berechtigungen
 
 JWT im `localStorage`, Bearer-Header via axios-Interceptor. Für Downloads akzeptiert
 `get_current_user` den Token zusätzlich als `?token=`-Query-Parameter (siehe 7.).
@@ -370,9 +460,14 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
 - **Keine Index-as-Key** in React-Listen — es wurde bereits systematisch bereinigt
   (composite Keys / `crypto.randomUUID()`-`_uid`).
 - **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,
-  Gewichtsformel, Preis-Kalk-Listen und der Klischee-Faktor
-  (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`) existieren doppelt.
-  Änderungen immer beidseitig.
+  Gewichtsformel, Preis-Kalk-Listen, der Klischee-Faktor
+  (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`) und die
+  DATEV-Kontenvorbelegung (`routes/helpers/datev.py` ↔ `settings/BusinessRulesPage.js`)
+  existieren doppelt. Änderungen immer beidseitig.
+- **Beträge nie neu ausrechnen**: Rechnungssummen kommen aus
+  `utils/tax.document_totals` (inkl. Klischee, mit Steuerfall). Die Rechnungsliste
+  im Frontend zeigt `gross_total` vom Server; die Formel in `InvoiceFormModal`
+  dient nur noch dem Eingabeformular und kennt weder Klischee noch Steuerbefreiung.
 - **`db or get_db()` geht nicht**: Motor-`Database`-Objekte werfen bei
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte
@@ -470,7 +565,7 @@ Ergebnisse werden historisch in `test_reports/iteration_*.json` und `test_result
 - **P2** PDF-Vorschau vor dem Senden (Modal mit gerendertem PDF) — die
   **E-Mail**-Vorschau gibt es seit 2026-08-10 für Angebot, AB und Bestellung
   (`POST /<beleg>/email-preview`, Frontend `shared/EmailPreviewPanel.jsx`)
-- **P2** Export/Import (CSV, XML, DATEV, EDIFACT)
+- **P2** Export/Import (CSV, XML, EDIFACT) — **DATEV erledigt** (2026-08-12, §5.7)
 - **P2** Component Library / Style Guide
 - **P3** DB-Query-Optimierung: Pagination für Kunden-Historie, Gutschriften, Packlisten
 - Konsolidierung der sehr ähnlichen Folder-CRUD-Blöcke in `sales.py` / `purchase.py`
@@ -487,7 +582,9 @@ Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
 **Tabs:**
 - Lager: Wareneingang · Verpackung · Warenausgang
 - Logistik: Packliste · Lagerbestand · Fracht · Lieferschein
-- Buchhaltung: Ausgangsrechnungen · Eingangsrechnungen · Rechnungskorrekturen · Mahnwesen
+- Buchhaltung: Ausgangsrechnungen · Eingangsrechnungen · Rechnungskorrekturen · Mahnwesen · DATEV-Export
+- Geschäftsregeln: Preiskalkulation · Gewichtsberechnung · Einkauf · Transport · Einheiten ·
+  Nummernkreise · DATEV
 - Einstellungen: Profil · Unternehmen · Produkt · E-Mail-Anlagen · Geschäftsregeln ·
   Mitarbeiter* · Datenbank* · Produkt-Templates* (*= admin-only)
 
