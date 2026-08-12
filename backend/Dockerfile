@@ -38,6 +38,14 @@ COPY . .
 RUN mkdir -p /tmp/einvoices /tmp/pdfs \
     && chmod 755 /tmp/einvoices /tmp/pdfs
 
+# Upload-Verzeichnisse schon im Image anlegen. Beide Pfade sind im Code
+# hartcodiert (routes/invoices.py, routes/logistics.py) und werden beim Import
+# per os.makedirs erzeugt – das laeuft aber als appuser. Haengt man dort ein
+# benanntes Volume ein, ohne dass das Verzeichnis im Image existiert, gehoert
+# der Mountpoint root und der Import scheitert mit PermissionError. Existiert es
+# dagegen, uebernimmt Docker Inhalt und Eigentuemer ins frische Volume.
+RUN mkdir -p /app/uploads/incoming_invoices /app/backend/uploads/freight_docs
+
 # Create non-root user for security
 RUN adduser --disabled-password --gecos '' --shell /bin/bash appuser \
     && chown -R appuser:appuser /app /tmp/einvoices /tmp/pdfs

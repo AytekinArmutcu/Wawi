@@ -109,3 +109,7 @@ backend/uploads/
 *.backup
 frontend/node_modules/.cache/default-development/17.pack
 frontend/node_modules/.cache/default-development/1.pack_
+
+# Die Vorlage fuer das Server-Deployment gehoert ins Repo; nur die daraus
+# erzeugte deploy/server.env mit den echten Secrets bleibt draussen.
+!deploy/server.env.example

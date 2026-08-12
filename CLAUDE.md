@@ -501,6 +501,18 @@ Dockerfile, dort gibt es **kein** Reload.
 > nicht mit `POST`. Gegenprobe: `curl -s localhost:8001/openapi.json` nach dem
 > Pfad durchsuchen, dann `docker-compose restart backend`.
 
+### Auf einem Server (Demo/Präsentation)
+
+`docker-compose.server.yml` + `deploy/` — Anleitung in **`deploy/README-Server.md`**.
+Caddy als Einstiegspunkt (Auto-HTTPS), Mongo ohne veröffentlichten Port, Uploads
+und DB in benannten Volumes. Update-Zyklus: `git pull` + `up -d --build`.
+
+> `docker-compose.prod.yml` ist **nicht verwendbar** — es verweist auf
+> `Dockerfile.prod` (backend/frontend), `nginx/nginx.prod.conf` und `./backup/`,
+> die es alle nicht gibt. Ebenso läuft der `nginx`-Service in
+> `docker-compose.yml` ins Leere (`./nginx/nginx.conf` existiert nicht, nur
+> `nginx.conf.docker-compose-only`).
+
 ### Ohne Docker
 
 ```bash

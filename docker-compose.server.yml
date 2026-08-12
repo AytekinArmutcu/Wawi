@@ -1,0 +1,151 @@
+# Server-Deployment (Demo/Praesentation) fuer Business Central ERP
+#
+# Unterschiede zu docker-compose.yml (lokale Entwicklung):
+#   * kein --reload und kein ./backend-Bind-Mount. Der Code steckt im Image,
+#     ein Update laeuft ueber `git pull` + Rebuild.
+#   * MongoDB veroeffentlicht keinen Port; sie ist nur im Compose-Netz
+#     erreichbar. Sonst haengt eine passwortgeschuetzte DB offen im Internet.
+#   * Caddy ist der einzige Einstiegspunkt (80/443) und holt das
+#     Let's-Encrypt-Zertifikat selbst. docker-compose.prod.yml wird bewusst
+#     nicht verwendet: es verweist auf Dockerfile.prod, nginx.prod.conf und
+#     ein ./backup-Verzeichnis, die es im Repo alle nicht gibt.
+#   * Uploads, PDF-Temp und die Datenbank liegen in benannten Volumes und
+#     ueberleben damit jeden Rebuild.
+#
+# Start:
+#   docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
+
+name: wawi
+
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: wawi_mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?MONGO_PASSWORD fehlt - siehe deploy/server.env.example}
+      MONGO_INITDB_DATABASE: business_central
+    volumes:
+      - mongodb_data:/data/db
+      - ./mongodb/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - wawi
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: wawi_backend
+    restart: unless-stopped
+    environment:
+      MONGO_URL: mongodb://admin:${MONGO_PASSWORD}@mongodb:27017/business_central?authSource=admin
+      DB_NAME: ${DB_NAME:-business_central}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET fehlt - mit `openssl rand -hex 32` erzeugen}
+      # Leer lassen heisst: der Versand meldet sauber "RESEND_API_KEY not
+      # configured", statt auf dem Demo-Server echte Mails an echte Kunden zu
+      # schicken. Erst setzen, wenn der Versand wirklich gezeigt werden soll.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SENDER_EMAIL: ${SENDER_EMAIL:-}
+      MAKE_TRANSPORT_WEBHOOK_URL: ${MAKE_TRANSPORT_WEBHOOK_URL:-}
+      PYTHONPATH: /app
+    volumes:
+      # Beide Pfade sind im Code hartcodiert, nicht konfigurierbar:
+      #   /app/uploads/incoming_invoices     -> routes/invoices.py
+      #   /app/backend/uploads/freight_docs  -> routes/logistics.py
+      - incoming_invoices:/app/uploads
+      - freight_docs:/app/backend/uploads
+      - pdf_temp:/tmp/einvoices
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - wawi
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        # Bewusst leer: der Produktionsbuild nutzt ohnehin immer das relative
+        # /api (src/utils/apiClient.js prueft NODE_ENV === 'development').
+        # Caddy leitet /api/* am Frontend vorbei direkt ans Backend.
+        REACT_APP_BACKEND_URL: ""
+    container_name: wawi_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    networks:
+      - wawi
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: wawi_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?SITE_ADDRESS fehlt - Domain (wawi.example.de) oder :80 fuer reinen IP-Betrieb}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # caddy_data haelt die Zertifikate. Ohne das Volume holt Caddy nach jedem
+      # Neustart neue und laeuft in das Rate-Limit von Let's Encrypt.
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+      - frontend
+    networks:
+      - wawi
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  mongodb_data:
+  incoming_invoices:
+  freight_docs:
+  pdf_temp:
+  caddy_data:
+  caddy_config:
+
+networks:
+  wawi:
+    driver: bridge

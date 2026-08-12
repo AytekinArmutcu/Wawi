@@ -1,0 +1,54 @@
+# Reverse Proxy fuer das Server-Deployment (docker-compose.server.yml).
+#
+# SITE_ADDRESS steuert, ob es HTTPS gibt:
+#   wawi.example.de  -> Caddy holt automatisch ein Let's-Encrypt-Zertifikat
+#   :80              -> reines HTTP, fuer den Betrieb ueber die nackte IP
+#                       (ohne Domain kann niemand ein Zertifikat ausstellen)
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# Frachtdokumente und Eingangsrechnungen werden hochgeladen; der Default
+	# von 10 MB ist dafuer zu knapp.
+	request_body {
+		max_size 100MB
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	# Alles unter /api geht direkt ans Backend. Das Frontend-Image bringt zwar
+	# einen eigenen /api-Proxy mit, der zeigt aber auf 127.0.0.1:8001 innerhalb
+	# des Frontend-Containers und liefe ins Leere - dieser Block hier greift
+	# vorher.
+	handle /api/* {
+		reverse_proxy backend:8001 {
+			# PDF-Erzeugung (WeasyPrint) und Sammelmails brauchen laenger als
+			# die Default-Timeouts.
+			transport http {
+				response_header_timeout 120s
+				read_timeout 180s
+			}
+		}
+	}
+
+	# React-App (nginx im Frontend-Container lauscht auf 3000, nicht auf 80).
+	handle {
+		reverse_proxy frontend:3000
+	}
+}
+
+# Optionaler Zugriffsschutz, solange nur der Kunde die Demo sehen soll.
+# Hash erzeugen:
+#   docker run --rm caddy:2-alpine caddy hash-password --plaintext 'DeinPasswort'
+# Dann den folgenden Block in die Site oben einfuegen (vor die handle-Bloecke):
+#
+#	basic_auth {
+#		demo $2a$14$...hier.der.hash...
+#	}
+#
+# Achtung: Der Hash enthaelt $-Zeichen. Steht er in einer Compose-Variable,
+# muessen sie als $$ geschrieben werden - direkt im Caddyfile nicht.
