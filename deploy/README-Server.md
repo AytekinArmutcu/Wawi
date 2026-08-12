@@ -151,6 +151,13 @@ chmod 600 deploy/server.env
 
 ## 5. Starten
 
+> **Vorher prüfen, dass hier nicht schon der Dev-Stack läuft** (`docker ps` —
+> keine Container namens `business_central_*`). Beide Compose-Dateien teilen
+> sich denselben Projektnamen und damit dasselbe Mongo-Datenvolume; laufen
+> beide gleichzeitig, landen Anfragen je nach aufgerufenem Port im falschen
+> Stack (siehe Troubleshooting-Tabelle, Schritt 10). Falls doch: `docker
+> compose down` (ohne `-f`, im selben Ordner) stoppt gezielt den Dev-Stack.
+
 ```bash
 cd ~/wawi
 docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
@@ -293,7 +300,9 @@ docker cp wawi_mongodb:/tmp/backup.archive ~/backup-$(date +%F).archive
 |---|---|
 | Build bricht mit „heap out of memory" ab | Zu wenig RAM. Swap anlegen (Schritt 1c). |
 | Kein Zertifikat, Caddy-Log zeigt ACME-Fehler | DNS zeigt nicht auf den Server, oder Port 80 ist zu. `dig +short <domain>` und `sudo ufw status` prüfen. |
-| Seite lädt, aber jede Aktion meldet Netzwerkfehler | Backend nicht gesund: `wawi logs backend`. Fast immer fehlendes `JWT_SECRET` oder falsches `MONGO_PASSWORD`. |
+| Caddy-Log zeigt `lookup ... on 127.0.0.53:53: connection refused` | DNS-Auflösung **im Container** ist kaputt, nicht die Domain. Ursache: der Host nutzt `systemd-resolved`, dessen Stub-Resolver `127.0.0.53` landet über `/etc/resolv.conf` im Container und zeigt dort ins Leere (eigener Netzwerk-Namespace). Fix: `/etc/docker/daemon.json` mit `{"dns": ["1.1.1.1", "8.8.8.8"]}` anlegen, `sudo systemctl restart docker`, danach betroffene Container mit `--force-recreate` neu erzeugen (ein reiner `restart` reicht nicht — die `resolv.conf` eines Containers wird nur beim Erstellen geschrieben). |
+| Server-URL erreichbar, aber Login/jede Aktion schlägt fehl, `docker ps` zeigt Container mit alten Namen (`business_central_*` statt `wawi_*`) | Der alte Dev-Stack (`docker-compose.yml`, ohne Caddy) läuft noch parallel zum Server-Stack. Direkt auf `:3000` zugegriffen landet man im Frontend-Container, dessen eingebautes nginx `/api/` auf `127.0.0.1:8001` proxied — das ist der Frontend-Container selbst, dort läuft kein Backend. Fix: `docker compose down` (ohne `-f`, im selben Ordner) stoppt gezielt den alten Stack; danach `docker-compose.server.yml` sauber hochziehen. Nie beide Stacks gleichzeitig laufen lassen. |
+| Nach dem Wechsel vom Dev- auf den Server-Stack: Backend wird `unhealthy`, Mongo-Auth schlägt fehl | Beide Compose-Dateien teilen sich denselben Projektnamen `wawi` und damit dasselbe Mongo-Datenvolume. Wurde es zuerst vom Dev-Stack mit dessen fest hinterlegtem Passwort (`business_central_2024`) initialisiert, gilt das weiter — ein abweichendes `MONGO_PASSWORD` in `deploy/server.env` wird beim Start **nicht** nachträglich übernommen (Mongo setzt das Root-Passwort nur beim allerersten Init eines leeren Datenordners). Bei noch leerer/nur Test-DB: `docker volume rm wawi_mongodb_data` und neu hochziehen. Mit echten Daten stattdessen das Passwort in der laufenden Mongo per `mongosh`/`changeUserPassword` auf den Wert aus `server.env` ändern. |
 | Login schlägt fehl, obwohl Passwort stimmt | `JWT_SECRET` wurde nach der Anmeldung geändert. Im Browser abmelden / `localStorage` leeren. |
 | „405 Method Not Allowed" auf einer neuen Route | Container läuft mit altem Code — hier gibt es kein `--reload`. `up -d --build backend`. |
 | PDF-Download öffnet leeres Fenster | Popup-Blocker. Downloads laufen über Top-Level-Navigation (`downloadFile.js`). |

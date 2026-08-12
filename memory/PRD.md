@@ -1139,3 +1139,38 @@ Inventory management system ("Lager") with complete overhaul, core data model re
 - **`RESEND_API_KEY` bleibt auf dem Demo-Server leer.** Resend verschickt echt; ein Klick auf „Angebot senden" ginge an die echte Kundenadresse im Datensatz. Ohne Key meldet `email_service.send_email` sauber `RESEND_API_KEY not configured` und schickt nichts.
 - **Betroffene Dateien:** neu `docker-compose.server.yml`, `deploy/Caddyfile`, `deploy/server.env.example`, `deploy/README-Server.md`; geändert `backend/Dockerfile`, `.gitignore` (Negation `!deploy/server.env.example`, sonst hätte `*.env.*` die Vorlage verschluckt).
 - **Verifikation:** `docker compose -f docker-compose.server.yml config` fehlerfrei, `caddy validate` grün für beide Betriebsarten (Domain → Auto-HTTPS mit HTTP→HTTPS-Redirect, `:80` → reines HTTP ohne Domain), Backend-Image mit der Dockerfile-Änderung gebaut. **Nicht verifiziert**, weil kein Server zur Hand: der komplette Durchlauf auf echter Hardware inklusive Zertifikatsausstellung.
+
+### Erstes Server-Deployment: drei Fallstricke live behoben – COMPLETED 2026-08-12
+- **Symptom:** Nach dem ersten `docker compose -f docker-compose.server.yml ... up`
+  meldete der Nutzer „Sehe die Webseite auf Port 3000, kann aber keinen User
+  eingeben" und „Domain nicht erreichbar".
+- **Ursache 1 — Dev-Stack lief parallel:** `docker ps` zeigte Container mit den
+  Namen aus dem alten `docker-compose.yml` (`business_central_*`), nicht die
+  aus `docker-compose.server.yml` (`wawi_*`) — der Dev-Stack war nie gestoppt
+  worden. Ohne Caddy davor proxied das eingebaute nginx im Frontend-Container
+  `/api/` auf `127.0.0.1:8001`, also sich selbst — dort läuft kein Backend.
+  Direkter Zugriff auf `:3000` traf also den funktionslosen Proxy. Fix:
+  `docker compose down` (ohne `-f`, alter Stack) vor dem Server-Stack.
+- **Ursache 2 — Docker-DNS kaputt durch systemd-resolved:** Caddy scheiterte an
+  der Zertifikatsausstellung mit `lookup ... on 127.0.0.53:53: connection
+  refused`. Der Host nutzt `systemd-resolved`, dessen Stub-Resolver
+  `127.0.0.53` landet unverändert in `/etc/resolv.conf` und darüber in jedem
+  Container — dort zeigt die Adresse aber ins Leere (eigener
+  Netzwerk-Namespace). Kein Bug im Caddyfile, ein bekannter
+  Docker+systemd-resolved-Konflikt. Fix: `/etc/docker/daemon.json` mit
+  `{"dns": ["1.1.1.1", "8.8.8.8"]}`, `systemctl restart docker`, betroffene
+  Container mit `--force-recreate` neu erzeugen (ein `restart` schreibt die
+  `resolv.conf` eines Containers nicht neu).
+- **Ursache 3 (verdeckt, vor Datenverlust abgefangen):** `docker-compose.yml`
+  und `docker-compose.server.yml` teilen sich denselben Projektnamen `wawi`
+  und damit dasselbe Mongo-Datenvolume. Der Dev-Stack hatte es zuerst mit dem
+  fest im Repo stehenden Passwort `business_central_2024` initialisiert — ein
+  abweichendes `MONGO_PASSWORD` in `deploy/server.env` hätte beim Hochfahren
+  des Server-Stacks zu fehlschlagender Mongo-Auth geführt (Mongo übernimmt ein
+  geändertes Root-Passwort nur beim allerersten Init eines leeren
+  Datenordners). Vor dem Fix abgefragt, ob schon echte Daten drinstehen —
+  waren noch keine (erster Login stand ja noch aus) — deshalb `docker volume
+  rm wawi_mongodb_data` statt Passwort-Rotation in der laufenden Mongo.
+- **Betroffene Dateien:** `deploy/README-Server.md` (Troubleshooting-Tabelle um
+  alle drei Fälle ergänzt, Warnhinweis vor Schritt 5 „Starten").
+- **Verifikation:** Nutzer bestätigt — Login und Zertifikat funktionieren.
