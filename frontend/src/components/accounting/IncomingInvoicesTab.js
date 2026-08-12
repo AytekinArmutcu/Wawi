@@ -1,19 +1,88 @@
 import React, { useState, useEffect } from 'react';
-import { Upload, FileText, Download, Trash2, Edit2, Check, X, Search, ChevronDown, ChevronRight, DollarSign, Eye, Plus, ArrowRightLeft, AlertTriangle, CheckCircle, XCircle, MinusCircle } from 'lucide-react';
+import { Upload, FileText, Download, Trash2, Edit2, Check, X, Search, ChevronDown, ChevronRight, DollarSign, Eye, Plus } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import apiClient from '../../utils/apiClient';
 
 import { useConfirm } from '../../hooks/useConfirm';
-const STATUS_CONFIG = {
-  ok: { label: 'OK', color: 'bg-green-100 text-green-800 border-green-300', icon: CheckCircle },
-  warning: { label: 'Abweichung', color: 'bg-yellow-100 text-yellow-800 border-yellow-300', icon: AlertTriangle },
-  critical: { label: 'Kritisch', color: 'bg-red-100 text-red-800 border-red-300', icon: XCircle },
-  unmatched: { label: 'Kein Match', color: 'bg-gray-100 text-gray-600 border-gray-300', icon: MinusCircle },
-  missing_in_invoice: { label: 'Fehlt in Rechnung', color: 'bg-orange-100 text-orange-700 border-orange-300', icon: AlertTriangle },
+
+const fmtNum = (v) => (Number(v) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtEur = (v) => (v === null || v === undefined ? '-' : `${fmtNum(v)} EUR`);
+const sumBy = (rows, key) => (rows || []).reduce((sum, row) => sum + (Number(row?.[key]) || 0), 0);
+
+// Kopfdaten für die Kreditorenbuchung im DATEV-Export. Ohne sie taucht die
+// Rechnung dort nur als Warnung auf — gebucht wird der Betrag des Lieferanten,
+// nicht die Summe der erfassten Positionen.
+const EMPTY_BOOKING = {
+  invoice_date: '', due_date: '', supplier_invoice_number: '',
+  supplier_id: '', tax_rate: 19, net_amount: '', gross_amount: '',
 };
 
-const IncomingInvoicesTab = ({ toast }) => {
+const BookingFields = ({ values, onChange, suppliers, testPrefix }) => {
+  const set = (key, value) => {
+    const next = { ...values, [key]: value };
+    // Brutto folgt Netto und Steuersatz, solange es niemand von Hand überschreibt.
+    if (key === 'net_amount' || key === 'tax_rate') {
+      const net = parseFloat(key === 'net_amount' ? value : next.net_amount);
+      const rate = parseFloat(key === 'tax_rate' ? value : next.tax_rate);
+      if (Number.isFinite(net) && Number.isFinite(rate)) {
+        next.gross_amount = (Math.round(net * (1 + rate / 100) * 100) / 100).toFixed(2);
+      }
+    }
+    onChange(next);
+  };
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <div>
+        <label className="text-xs text-gray-500 font-medium">Rechnungsdatum</label>
+        <Input type="date" className="h-8 text-sm mt-1" value={values.invoice_date || ''}
+          onChange={e => set('invoice_date', e.target.value)} data-testid={`${testPrefix}-invoice-date`} />
+      </div>
+      <div>
+        <label className="text-xs text-gray-500 font-medium">Rechnungsnr. des Lieferanten</label>
+        <Input className="h-8 text-sm mt-1" value={values.supplier_invoice_number || ''}
+          onChange={e => set('supplier_invoice_number', e.target.value)}
+          placeholder="Belegfeld 1" data-testid={`${testPrefix}-supplier-invoice-number`} />
+      </div>
+      <div className="col-span-2">
+        <label className="text-xs text-gray-500 font-medium">Lieferant</label>
+        <select className="w-full h-8 text-sm mt-1 border border-gray-300 rounded-md px-2"
+          value={values.supplier_id || ''} onChange={e => set('supplier_id', e.target.value)}
+          data-testid={`${testPrefix}-supplier`}>
+          <option value="">— aus der zugeordneten Bestellung übernehmen —</option>
+          {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      </div>
+      <div>
+        <label className="text-xs text-gray-500 font-medium">Steuersatz %</label>
+        <select className="w-full h-8 text-sm mt-1 border border-gray-300 rounded-md px-2"
+          value={values.tax_rate ?? 19} onChange={e => set('tax_rate', e.target.value)}
+          data-testid={`${testPrefix}-tax-rate`}>
+          <option value="19">19</option><option value="7">7</option><option value="0">0</option>
+        </select>
+      </div>
+      <div>
+        <label className="text-xs text-gray-500 font-medium">Fällig am</label>
+        <Input type="date" className="h-8 text-sm mt-1" value={values.due_date || ''}
+          onChange={e => set('due_date', e.target.value)} data-testid={`${testPrefix}-due-date`} />
+      </div>
+      <div>
+        <label className="text-xs text-gray-500 font-medium">Netto EUR</label>
+        <Input type="number" step="0.01" className="h-8 text-sm mt-1 text-right font-mono"
+          value={values.net_amount ?? ''} onChange={e => set('net_amount', e.target.value)}
+          data-testid={`${testPrefix}-net`} />
+      </div>
+      <div>
+        <label className="text-xs text-gray-500 font-medium">Brutto EUR</label>
+        <Input type="number" step="0.01" className="h-8 text-sm mt-1 text-right font-mono"
+          value={values.gross_amount ?? ''} onChange={e => set('gross_amount', e.target.value)}
+          data-testid={`${testPrefix}-gross`} />
+      </div>
+    </div>
+  );
+};
+
+const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
   const [invoices, setInvoices] = useState([]);
   const confirm = useConfirm();
   const [orders, setOrders] = useState([]);
@@ -28,19 +97,16 @@ const IncomingInvoicesTab = ({ toast }) => {
   const [file, setFile] = useState(null);
   const [selectedOrderIds, setSelectedOrderIds] = useState([]);
   const [notes, setNotes] = useState('');
+  const [booking, setBooking] = useState({ ...EMPTY_BOOKING });
 
   // Edit form
   const [editNotes, setEditNotes] = useState('');
   const [editOrderIds, setEditOrderIds] = useState([]);
+  const [editBooking, setEditBooking] = useState({ ...EMPTY_BOOKING });
 
   // Positions editor
   const [editingPositionsId, setEditingPositionsId] = useState(null);
   const [positionsForm, setPositionsForm] = useState([]);
-
-  // Matching state
-  const [matchingData, setMatchingData] = useState({});
-  const [showMatchingId, setShowMatchingId] = useState(null);
-  const [matchingLoading, setMatchingLoading] = useState(null);
 
   useEffect(() => { loadInvoices(); loadOrders(); }, []);
 
@@ -66,6 +132,7 @@ const IncomingInvoicesTab = ({ toast }) => {
     formData.append('file', file);
     formData.append('purchase_order_ids', selectedOrderIds.join(','));
     formData.append('notes', notes);
+    Object.entries(booking).forEach(([key, value]) => formData.append(key, value ?? ''));
     try {
       const res = await apiClient.post('/incoming-invoices', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
       const newInvoiceId = res.data?.id;
@@ -132,6 +199,20 @@ const IncomingInvoicesTab = ({ toast }) => {
     setEditingId(inv.id);
     setEditNotes(inv.notes || '');
     setEditOrderIds(inv.purchase_order_ids || []);
+    setEditBooking({
+      invoice_date: (inv.invoice_date || '').slice(0, 10),
+      due_date: (inv.due_date || '').slice(0, 10),
+      supplier_invoice_number: inv.supplier_invoice_number || '',
+      supplier_id: inv.supplier_id || '',
+      tax_rate: inv.tax_rate ?? 19,
+      // Netto aus den Positionen vorbelegen (inkl. Klischee), solange nichts erfasst ist
+      net_amount: inv.net_amount ?? (
+        (inv.positions || []).length
+          ? (sumBy(inv.positions, 'total_price') + sumBy(inv.positions, 'cliche_costs')).toFixed(2)
+          : ''
+      ),
+      gross_amount: inv.gross_amount ?? '',
+    });
     setExpandedIds(prev => new Set(prev).add(inv.id));
   };
 
@@ -141,7 +222,9 @@ const IncomingInvoicesTab = ({ toast }) => {
       const oldOrderIds = inv?.purchase_order_ids || [];
       const newOrderIds = editOrderIds.filter(oid => !oldOrderIds.includes(oid));
 
-      await apiClient.put(`/incoming-invoices/${id}`, { notes: editNotes, purchase_order_ids: editOrderIds });
+      await apiClient.put(`/incoming-invoices/${id}`, {
+        notes: editNotes, purchase_order_ids: editOrderIds, ...editBooking,
+      });
 
       // Auto-prefill positions if new orders added and no positions yet
       if (newOrderIds.length > 0 && (!inv?.positions || inv.positions.length === 0)) {
@@ -161,8 +244,6 @@ const IncomingInvoicesTab = ({ toast }) => {
       }
 
       setEditingId(null);
-      // Clear cached matching data so it gets re-fetched
-      setMatchingData(prev => { const next = { ...prev }; delete next[id]; return next; });
       loadInvoices();
     } catch { toast({ title: "Fehler", variant: "destructive" }); }
   };
@@ -170,7 +251,8 @@ const IncomingInvoicesTab = ({ toast }) => {
   const cancelEdit = () => { setEditingId(null); };
 
   const resetUploadForm = () => {
-    setFile(null); setSelectedOrderIds([]); setNotes(''); setShowUploadModal(false);
+    setFile(null); setSelectedOrderIds([]); setNotes(''); setBooking({ ...EMPTY_BOOKING });
+    setShowUploadModal(false);
   };
 
   const toggleOrderSelection = (orderId, setter) => {
@@ -190,13 +272,13 @@ const IncomingInvoicesTab = ({ toast }) => {
     setEditingPositionsId(inv.id);
     setPositionsForm(inv.positions && inv.positions.length > 0
       ? inv.positions.map(p => ({ ...p }))
-      : [{ id: crypto.randomUUID(), article_name: '', quantity: 0, price_per_1000: 0, total_price: 0 }]
+      : [{ id: crypto.randomUUID(), article_name: '', quantity: 0, price_per_1000: 0, cliche_costs: 0, total_price: 0 }]
     );
     setExpandedIds(prev => new Set(prev).add(inv.id));
   };
 
   const addPosition = () => {
-    setPositionsForm(prev => [...prev, { id: crypto.randomUUID(), article_name: '', quantity: 0, price_per_1000: 0, total_price: 0 }]);
+    setPositionsForm(prev => [...prev, { id: crypto.randomUUID(), article_name: '', quantity: 0, price_per_1000: 0, cliche_costs: 0, total_price: 0 }]);
   };
 
   const removePosition = (idx) => {
@@ -222,27 +304,8 @@ const IncomingInvoicesTab = ({ toast }) => {
       await apiClient.put(`/incoming-invoices/${invoiceId}/positions`, { positions: positionsForm });
       toast({ title: "Positionen gespeichert" });
       setEditingPositionsId(null);
-      // Clear cached matching data so it gets re-fetched
-      setMatchingData(prev => { const next = { ...prev }; delete next[invoiceId]; return next; });
       loadInvoices();
     } catch { toast({ title: "Fehler", variant: "destructive" }); }
-  };
-
-  // === Matching ===
-  const loadMatching = async (invoiceId) => {
-    if (showMatchingId === invoiceId) {
-      setShowMatchingId(null);
-      return;
-    }
-    setMatchingLoading(invoiceId);
-    try {
-      const res = await apiClient.get(`/incoming-invoices/${invoiceId}/matching`);
-      setMatchingData(prev => ({ ...prev, [invoiceId]: res.data }));
-      setShowMatchingId(invoiceId);
-    } catch {
-      toast({ title: "Fehler", description: "Abgleich konnte nicht geladen werden", variant: "destructive" });
-    }
-    setMatchingLoading(null);
   };
 
   const paidCount = invoices.filter(i => i.is_paid).length;
@@ -273,17 +336,6 @@ const IncomingInvoicesTab = ({ toast }) => {
   const toggleFilter = (val) => setFilterPaid(prev => prev === val ? null : val);
   const badgeClass = (active) =>
     `rounded-lg px-4 py-2.5 text-sm flex items-center gap-2 cursor-pointer transition-all select-none ${active ? 'ring-2 ring-offset-1 ring-gray-900 shadow-sm' : 'hover:shadow-sm'}`;
-
-  const MatchingStatusBadge = ({ status }) => {
-    const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.unmatched;
-    const Icon = cfg.icon;
-    return (
-      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${cfg.color}`}>
-        <Icon className="h-3 w-3" />
-        {cfg.label}
-      </span>
-    );
-  };
 
   return (
     <div className="space-y-4" data-testid="incoming-invoices-tab">
@@ -332,8 +384,11 @@ const IncomingInvoicesTab = ({ toast }) => {
             const expanded = expandedIds.has(inv.id);
             const isEditing = editingId === inv.id;
             const refs = inv.purchase_order_refs || [];
-            const posCount = (inv.positions || []).length;
-            const ms = inv.matching_status;
+            const positions = inv.positions || [];
+            const posCount = positions.length;
+            // Klischeekosten stehen als eigene Spalte, zählen aber in jede Summe mit.
+            const posTotal = sumBy(positions, 'total_price') + sumBy(positions, 'cliche_costs');
+            const hasPosCliche = sumBy(positions, 'cliche_costs') > 0;
 
             return (
               <div key={inv.id} className={`border rounded-lg ${inv.is_paid ? 'bg-green-50/30 border-green-200' : 'border-gray-200'}`} data-testid={`incoming-invoice-${inv.id}`}>
@@ -355,13 +410,6 @@ const IncomingInvoicesTab = ({ toast }) => {
                       {posCount > 0 && (
                         <span className="text-xs px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-medium">{posCount} Pos.</span>
                       )}
-                      {ms && ms !== 'keine_positionen' && (
-                        <span className={`text-xs px-1.5 py-0.5 rounded font-medium ${
-                          ms === 'ok' ? 'bg-green-100 text-green-700' : ms === 'abweichungen' ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-500'
-                        }`}>
-                          {ms === 'ok' ? 'Abgleich OK' : ms === 'abweichungen' ? 'Abweichungen' : ms}
-                        </span>
-                      )}
                     </div>
                     <div>
                       <button
@@ -378,13 +426,6 @@ const IncomingInvoicesTab = ({ toast }) => {
                       </button>
                     </div>
                     <div className="flex items-center justify-end gap-1">
-                      {refs.length > 0 && (
-                        <button className="h-7 w-7 rounded flex items-center justify-center bg-indigo-50 text-indigo-600 hover:bg-indigo-100"
-                          onClick={(e) => { e.stopPropagation(); loadMatching(inv.id); }}
-                          title="Positionsabgleich" data-testid={`matching-btn-${inv.id}`}>
-                          <ArrowRightLeft className="h-3.5 w-3.5" />
-                        </button>
-                      )}
                       <button className="h-7 w-7 rounded flex items-center justify-center bg-purple-50 text-purple-600 hover:bg-purple-100"
                         onClick={(e) => { e.stopPropagation(); startEditPositions(inv); }}
                         title="Positionen bearbeiten" data-testid={`edit-positions-btn-${inv.id}`}>
@@ -424,6 +465,11 @@ const IncomingInvoicesTab = ({ toast }) => {
                           <OrderSelector orders={availableOrdersForEdit} selectedIds={editOrderIds}
                             onToggle={(id) => toggleOrderSelection(id, setEditOrderIds)} />
                         </div>
+                        <div className="border-t pt-3">
+                          <p className="text-xs font-semibold text-gray-700 mb-2">Buchungsdaten (DATEV)</p>
+                          <BookingFields values={editBooking} onChange={setEditBooking}
+                            suppliers={suppliers} testPrefix="edit-booking" />
+                        </div>
                         <div className="flex gap-2 justify-end">
                           <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={cancelEdit}>Abbrechen</Button>
                           <Button size="sm" className="h-7 text-xs bg-[#86154B] hover:bg-[#6e1140]" onClick={() => saveEdit(inv.id)} data-testid="save-edit-btn">Speichern</Button>
@@ -438,11 +484,20 @@ const IncomingInvoicesTab = ({ toast }) => {
                             <Plus className="h-3 w-3" /> Position hinzufügen
                           </button>
                         </div>
+                        <div className="grid grid-cols-12 gap-2 px-2 pb-1 text-[10px] uppercase tracking-wide text-gray-400">
+                          <div className="col-span-1" />
+                          <div className="col-span-3">Artikel</div>
+                          <div className="col-span-2 text-right">Menge</div>
+                          <div className="col-span-2 text-right">Preis/1000</div>
+                          <div className="col-span-2 text-right">Klischee EUR</div>
+                          <div className="col-span-1 text-right">Gesamt</div>
+                          <div className="col-span-1" />
+                        </div>
                         <div className="space-y-2">
                           {positionsForm.map((pos, idx) => (
                             <div key={pos.id || idx} className="grid grid-cols-12 gap-2 items-center bg-white border rounded p-2" data-testid={`position-row-${idx}`}>
                               <div className="col-span-1 text-xs text-gray-400 text-center font-mono">{idx + 1}</div>
-                              <div className="col-span-4">
+                              <div className="col-span-3">
                                 <Input className="h-7 text-xs" placeholder="Artikelbezeichnung"
                                   value={pos.article_name} data-testid={`pos-article-${idx}`}
                                   onChange={e => updatePosition(idx, 'article_name', e.target.value)} />
@@ -457,8 +512,14 @@ const IncomingInvoicesTab = ({ toast }) => {
                                   type="number" step="0.01" value={pos.price_per_1000 || ''} data-testid={`pos-price-${idx}`}
                                   onChange={e => updatePosition(idx, 'price_per_1000', parseFloat(e.target.value) || 0)} />
                               </div>
-                              <div className="col-span-2 text-xs text-right font-mono text-gray-600">
-                                {pos.total_price?.toLocaleString('de-DE', { minimumFractionDigits: 2 })} EUR
+                              <div className="col-span-2">
+                                <Input className="h-7 text-xs text-right font-mono" placeholder="Klischee"
+                                  type="number" step="0.01" value={pos.cliche_costs || ''} data-testid={`pos-cliche-${idx}`}
+                                  title={pos.cliche_factor > 1 ? `Aus der Bestellung übernommen (Klischee-Faktor ${pos.cliche_factor})` : undefined}
+                                  onChange={e => updatePosition(idx, 'cliche_costs', parseFloat(e.target.value) || 0)} />
+                              </div>
+                              <div className="col-span-1 text-xs text-right font-mono text-gray-600">
+                                {fmtNum((Number(pos.total_price) || 0) + (Number(pos.cliche_costs) || 0))}
                               </div>
                               <div className="col-span-1 flex justify-center">
                                 <button onClick={() => removePosition(idx)} className="text-gray-400 hover:text-red-500" data-testid={`remove-pos-${idx}`}>
@@ -467,6 +528,13 @@ const IncomingInvoicesTab = ({ toast }) => {
                               </div>
                             </div>
                           ))}
+                        </div>
+                        <div className="flex justify-end gap-4 mt-2 px-2 text-xs text-gray-600">
+                          <span>Waren: <span className="font-mono">{fmtEur(sumBy(positionsForm, 'total_price'))}</span></span>
+                          <span>Klischee: <span className="font-mono">{fmtEur(sumBy(positionsForm, 'cliche_costs'))}</span></span>
+                          <span className="font-semibold text-gray-800">
+                            Summe: <span className="font-mono">{fmtEur(sumBy(positionsForm, 'total_price') + sumBy(positionsForm, 'cliche_costs'))}</span>
+                          </span>
                         </div>
                         <div className="flex gap-2 justify-end mt-3">
                           <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setEditingPositionsId(null)}>Abbrechen</Button>
@@ -492,6 +560,26 @@ const IncomingInvoicesTab = ({ toast }) => {
                             <p>{inv.uploaded_by || '-'}</p>
                           </div>
                         </div>
+                        {(inv.invoice_date || inv.gross_amount || inv.supplier_name) && (
+                          <div className="grid grid-cols-4 gap-4 text-sm border-t pt-3">
+                            <div>
+                              <p className="text-xs text-gray-500">Rechnungsdatum</p>
+                              <p>{inv.invoice_date ? new Date(inv.invoice_date).toLocaleDateString('de-DE') : '-'}</p>
+                            </div>
+                            <div>
+                              <p className="text-xs text-gray-500">Rechnungsnr. Lieferant</p>
+                              <p>{inv.supplier_invoice_number || '-'}</p>
+                            </div>
+                            <div>
+                              <p className="text-xs text-gray-500">Lieferant</p>
+                              <p>{inv.supplier_name || '-'}</p>
+                            </div>
+                            <div>
+                              <p className="text-xs text-gray-500">Brutto ({inv.tax_rate ?? 19} %)</p>
+                              <p className="font-mono">{inv.gross_amount != null ? fmtEur(inv.gross_amount) : '-'}</p>
+                            </div>
+                          </div>
+                        )}
                         {inv.notes && (
                           <div>
                             <p className="text-xs text-gray-500">Notiz</p>
@@ -515,27 +603,42 @@ const IncomingInvoicesTab = ({ toast }) => {
                           <div>
                             <p className="text-xs text-gray-500 mb-1">Rechnungspositionen ({posCount})</p>
                             <div className="border rounded overflow-hidden bg-white">
-                              <table className="w-full text-xs">
+                              <table className="w-full text-xs" data-testid={`positions-table-${inv.id}`}>
                                 <thead>
                                   <tr className="bg-gray-50 border-b">
                                     <th className="text-left px-2 py-1.5 font-medium text-gray-600 w-8">#</th>
                                     <th className="text-left px-2 py-1.5 font-medium text-gray-600">Artikel</th>
                                     <th className="text-right px-2 py-1.5 font-medium text-gray-600">Menge</th>
                                     <th className="text-right px-2 py-1.5 font-medium text-gray-600">Preis/1000</th>
+                                    {hasPosCliche && <th className="text-right px-2 py-1.5 font-medium text-gray-600">Klischee</th>}
                                     <th className="text-right px-2 py-1.5 font-medium text-gray-600">Gesamt</th>
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {(inv.positions || []).map((p, i) => (
+                                  {positions.map((p, i) => (
                                     <tr key={p.id || i} className="border-b last:border-0">
                                       <td className="px-2 py-1 text-gray-400 font-mono">{i + 1}</td>
                                       <td className="px-2 py-1">{p.article_name}</td>
                                       <td className="px-2 py-1 text-right font-mono">{p.quantity?.toLocaleString('de-DE')}</td>
-                                      <td className="px-2 py-1 text-right font-mono">{p.price_per_1000?.toLocaleString('de-DE', { minimumFractionDigits: 2 })}</td>
-                                      <td className="px-2 py-1 text-right font-mono font-medium">{p.total_price?.toLocaleString('de-DE', { minimumFractionDigits: 2 })} EUR</td>
+                                      <td className="px-2 py-1 text-right font-mono">{fmtNum(p.price_per_1000)}</td>
+                                      {hasPosCliche && (
+                                        <td className="px-2 py-1 text-right font-mono"
+                                          title={p.cliche_factor > 1 ? `Klischee-Faktor ${p.cliche_factor} (Farbanzahl)` : undefined}>
+                                          {p.cliche_costs ? fmtEur(p.cliche_costs) : '-'}
+                                        </td>
+                                      )}
+                                      <td className="px-2 py-1 text-right font-mono font-medium">
+                                        {fmtEur((Number(p.total_price) || 0) + (Number(p.cliche_costs) || 0))}
+                                      </td>
                                     </tr>
                                   ))}
                                 </tbody>
+                                <tfoot>
+                                  <tr className="bg-gray-50 border-t">
+                                    <td className="px-2 py-1.5 font-medium text-gray-700" colSpan={hasPosCliche ? 5 : 4}>Summe</td>
+                                    <td className="px-2 py-1.5 text-right font-mono font-semibold" data-testid={`invoice-total-${inv.id}`}>{fmtEur(posTotal)}</td>
+                                  </tr>
+                                </tfoot>
                               </table>
                             </div>
                           </div>
@@ -543,14 +646,6 @@ const IncomingInvoicesTab = ({ toast }) => {
                       </>
                     )}
                   </div>
-                )}
-
-                {/* Matching Panel */}
-                {showMatchingId === inv.id && matchingData[inv.id] && (
-                  <MatchingPanel data={matchingData[inv.id]} MatchingStatusBadge={MatchingStatusBadge} />
-                )}
-                {matchingLoading === inv.id && (
-                  <div className="px-4 py-3 border-t text-sm text-gray-500 text-center">Abgleich wird geladen...</div>
                 )}
               </div>
             );
@@ -596,6 +691,14 @@ const IncomingInvoicesTab = ({ toast }) => {
                 <OrderSelector orders={availableOrdersForCreate} selectedIds={selectedOrderIds}
                   onToggle={(id) => toggleOrderSelection(id, setSelectedOrderIds)} />
               </div>
+              <div className="border-t pt-3">
+                <p className="text-xs font-semibold text-gray-700 mb-2">Buchungsdaten (DATEV)</p>
+                <p className="text-xs text-gray-400 mb-2">
+                  Ohne Rechnungsdatum, Lieferant und Bruttobetrag bleibt die Rechnung aus dem Buchungsstapel.
+                </p>
+                <BookingFields values={booking} onChange={setBooking}
+                  suppliers={suppliers} testPrefix="upload-booking" />
+              </div>
             </div>
             <div className="p-4 border-t flex justify-end gap-2">
               <Button variant="ghost" onClick={resetUploadForm}>Abbrechen</Button>
@@ -604,111 +707,6 @@ const IncomingInvoicesTab = ({ toast }) => {
               </Button>
             </div>
           </div>
-        </div>
-      )}
-    </div>
-  );
-};
-
-// === Matching Panel Component ===
-const MatchingPanel = ({ data, MatchingStatusBadge }) => {
-  const { matching_results = [], summary = {} } = data;
-  return (
-    <div className="px-4 pb-4 border-t bg-indigo-50/30" data-testid="matching-panel">
-      {/* Summary */}
-      <div className="flex items-center justify-between py-3">
-        <div className="flex items-center gap-3">
-          <ArrowRightLeft className="h-4 w-4 text-indigo-600" />
-          <span className="text-sm font-semibold text-gray-800">Positionsabgleich</span>
-        </div>
-        <div className="flex items-center gap-3 text-xs">
-          <span className="text-gray-500">Bestellpositionen: <strong>{summary.total_order_positions}</strong></span>
-          <span className="text-gray-500">Rechnungspositionen: <strong>{summary.total_invoice_positions}</strong></span>
-          <span className="text-gray-500">Abgeglichen: <strong>{summary.matched}</strong></span>
-          {summary.deviations > 0 && (
-            <span className="text-orange-600 font-semibold">{summary.deviations} Abweichung(en)</span>
-          )}
-          <span className={`px-2 py-0.5 rounded-full font-medium ${
-            summary.status === 'ok' ? 'bg-green-100 text-green-700' :
-            summary.status === 'abweichungen' ? 'bg-orange-100 text-orange-700' :
-            'bg-gray-100 text-gray-500'
-          }`}>
-            {summary.status === 'ok' ? 'Alles OK' : summary.status === 'abweichungen' ? 'Abweichungen' : summary.status === 'keine_bestellungen' ? 'Keine Bestellungen' : 'Keine Positionen'}
-          </span>
-        </div>
-      </div>
-
-      {/* Results table */}
-      {matching_results.length > 0 ? (
-        <div className="border rounded overflow-hidden bg-white">
-          <table className="w-full text-xs" data-testid="matching-table">
-            <thead>
-              <tr className="bg-gray-50 border-b">
-                <th className="text-left px-2 py-1.5 font-medium text-gray-600">Status</th>
-                <th className="text-left px-2 py-1.5 font-medium text-gray-600">Rechnungsposition</th>
-                <th className="text-left px-2 py-1.5 font-medium text-gray-600">Bestellposition</th>
-                <th className="text-right px-2 py-1.5 font-medium text-gray-600">Menge (RE)</th>
-                <th className="text-right px-2 py-1.5 font-medium text-gray-600">Menge (Best.)</th>
-                <th className="text-right px-2 py-1.5 font-medium text-gray-600">Menge (WE)</th>
-                <th className="text-center px-2 py-1.5 font-medium text-gray-600">Abw. Menge</th>
-                <th className="text-right px-2 py-1.5 font-medium text-gray-600">Preis (RE)</th>
-                <th className="text-right px-2 py-1.5 font-medium text-gray-600">Preis (Best.)</th>
-                <th className="text-center px-2 py-1.5 font-medium text-gray-600">Abw. Preis</th>
-              </tr>
-            </thead>
-            <tbody>
-              {matching_results.map((r, idx) => {
-                const ip = r.invoice_position;
-                const op = r.order_position;
-                const qc = r.quantity_comparison;
-                const pc = r.price_comparison;
-                return (
-                  <tr key={idx} className={`border-b last:border-0 ${
-                    r.status === 'critical' ? 'bg-red-50/50' :
-                    r.status === 'warning' ? 'bg-yellow-50/30' :
-                    r.status === 'unmatched' || r.status === 'missing_in_invoice' ? 'bg-gray-50/50' : ''
-                  }`} data-testid={`matching-row-${idx}`}>
-                    <td className="px-2 py-1.5"><MatchingStatusBadge status={r.status} /></td>
-                    <td className="px-2 py-1.5 font-medium">{ip?.article_name || '-'}</td>
-                    <td className="px-2 py-1.5">
-                      {op ? (
-                        <span>{op.article_name} <span className="text-gray-400">({op.order_number})</span></span>
-                      ) : '-'}
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-mono">{ip ? ip.quantity?.toLocaleString('de-DE') : '-'}</td>
-                    <td className="px-2 py-1.5 text-right font-mono">{op ? op.order_quantity?.toLocaleString('de-DE') : '-'}</td>
-                    <td className="px-2 py-1.5 text-right font-mono">{op ? op.received_quantity?.toLocaleString('de-DE') : '-'}</td>
-                    <td className="px-2 py-1.5 text-center">
-                      {qc ? (
-                        <span className={`font-mono font-medium ${
-                          qc.status === 'ok' ? 'text-green-600' : qc.status === 'critical' ? 'text-red-600' : 'text-yellow-600'
-                        }`}>
-                          {qc.difference > 0 ? '+' : ''}{qc.difference?.toLocaleString('de-DE')} ({qc.difference_pct > 0 ? '+' : ''}{qc.difference_pct}%)
-                        </span>
-                      ) : '-'}
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-mono">{pc ? pc.invoice_price_per_1000?.toLocaleString('de-DE', { minimumFractionDigits: 2 }) : (ip ? ip.price_per_1000?.toLocaleString('de-DE', { minimumFractionDigits: 2 }) : '-')}</td>
-                    <td className="px-2 py-1.5 text-right font-mono">{pc ? pc.order_price_per_1000?.toLocaleString('de-DE', { minimumFractionDigits: 2 }) : (op ? op.purchase_price_per_1000?.toLocaleString('de-DE', { minimumFractionDigits: 2 }) : '-')}</td>
-                    <td className="px-2 py-1.5 text-center">
-                      {pc ? (
-                        <span className={`font-mono font-medium ${
-                          pc.status === 'ok' ? 'text-green-600' : pc.status === 'critical' ? 'text-red-600' : 'text-yellow-600'
-                        }`}>
-                          {pc.difference > 0 ? '+' : ''}{pc.difference?.toLocaleString('de-DE', { minimumFractionDigits: 2 })} ({pc.difference_pct > 0 ? '+' : ''}{pc.difference_pct}%)
-                        </span>
-                      ) : '-'}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div className="text-center py-4 text-xs text-gray-400 bg-white border rounded">
-          {summary.total_invoice_positions === 0
-            ? 'Bitte zuerst Rechnungspositionen erfassen, um den Abgleich durchzuführen.'
-            : 'Keine Bestellpositionen zum Abgleich verfügbar.'}
         </div>
       )}
     </div>

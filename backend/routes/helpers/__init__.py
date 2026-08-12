@@ -72,6 +72,7 @@ from .variants import (  # noqa: F401
 )
 
 from .pricing import load_cliche_multipliers  # noqa: F401
+from .datev import ensure_accounts, load_datev_config  # noqa: F401
 
 from .weight_rules import (  # noqa: F401
     ASSIGNMENT_LISTS,

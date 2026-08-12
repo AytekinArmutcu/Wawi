@@ -98,6 +98,18 @@ const CustomerSettingsSection = ({ editing, editForm, setEditForm, customer, api
         </div>
 
         <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">DATEV-Debitorenkonto</label>
+          {editing ? (
+            <Input value={editForm.datev_debitor_account || ''}
+              onChange={(e) => setEditForm({ ...editForm, datev_debitor_account: e.target.value })}
+              placeholder="z. B. 10001" data-testid="datev-debitor-input" />
+          ) : (
+            <p className="text-gray-900">{customer.datev_debitor_account || '-'}</p>
+          )}
+          <p className="text-xs text-gray-400 mt-1">Leer lassen — beim DATEV-Export wird eine Nummer vergeben.</p>
+        </div>
+
+        <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Sprache</label>
           {editing ? (
             <select value={editForm.language || 'de'} onChange={(e) => setEditForm({ ...editForm, language: e.target.value })}
@@ -169,15 +181,6 @@ const CustomerSettingsSection = ({ editing, editForm, setEditForm, customer, api
         </div>
 
         <CheckboxField editing={editing} checked={editForm.neutral_labels} onChange={(e) => setEditForm({ ...editForm, neutral_labels: e.target.checked })} label="Neutrale Etiketten" customer={customer} field="neutral_labels" />
-
-        <CheckboxField
-          editing={editing}
-          checked={editForm.is_internal_warehouse}
-          onChange={(e) => setEditForm({ ...editForm, is_internal_warehouse: e.target.checked })}
-          label="Eigenes Lager (Lagerware-Kunde)"
-          customer={customer}
-          field="is_internal_warehouse"
-        />
       </div>
     </div>
 

@@ -1,11 +1,14 @@
 """Invoice PDF Template - Professional German invoice matching ENOL design"""
 
+from utils.format import money_de
+
 
 def render(*, invoice, customer_name, customer_address,
            items_html, net_total, tax_total, gross_total,
            invoice_date, due_date, primary, company_name,
            company_street, company_plz_city, company_phone,
-           company_fax, company_email, logo_html, company_info):
+           company_fax, company_email, logo_html, company_info,
+           tax_rows_html="", tax_notes=()):
 
     is_storno = invoice.get('is_storno', False)
     storno_of_number = invoice.get('storno_of_invoice_number', '')
@@ -52,6 +55,25 @@ def render(*, invoice, customer_name, customer_address,
     iban = company_info.get('iban', '')
     bic = company_info.get('bic', '')
     website = company_info.get('website', '')
+
+    # Steuerzeilen: der Aufrufer liefert je Steuersatz eine Zeile. Fällt das aus
+    # (Altaufrufe), bleibt die Summenzeile ohne Steueraufschlüsselung stehen statt
+    # wie früher pauschal 19 % zu behaupten.
+    if not tax_rows_html:
+        tax_rows_html = f"""
+                        <tr>
+                            <td style="padding: 3px 0; color: #666;">zzgl. MwSt</td>
+                            <td style="padding: 3px 0; text-align: right;">{money_de(tax_total)}</td>
+                        </tr>"""
+
+    tax_notes_html = ""
+    if tax_notes:
+        notes_html = "<br>".join(str(n) for n in tax_notes if n)
+        if notes_html:
+            tax_notes_html = (
+                '<div style="font-size: 8.5px; color: #444; margin-bottom: 10px;">'
+                f'{notes_html}</div>'
+            )
 
     # Payment section
     payment_section = ""
@@ -211,20 +233,19 @@ def render(*, invoice, customer_name, customer_address,
                     <table style="width: 100%; border-collapse: collapse;">
                         <tr>
                             <td style="padding: 3px 0; color: #666;">Nettobetrag</td>
-                            <td style="padding: 3px 0; text-align: right; font-weight: 600;">{net_total:,.2f} EUR</td>
+                            <td style="padding: 3px 0; text-align: right; font-weight: 600;">{money_de(net_total)}</td>
                         </tr>
-                        <tr>
-                            <td style="padding: 3px 0; color: #666;">zzgl. MwSt (19%)</td>
-                            <td style="padding: 3px 0; text-align: right;">{tax_total:,.2f} EUR</td>
-                        </tr>
+                        {tax_rows_html}
                         <tr style="border-top: 1px solid #333;">
                             <td style="padding: 6px 0 3px; font-weight: 700; font-size: 11px;">Endbetrag</td>
-                            <td style="padding: 6px 0 3px; text-align: right; font-weight: 700; font-size: 11px;">{gross_total:,.2f} EUR</td>
+                            <td style="padding: 6px 0 3px; text-align: right; font-weight: 700; font-size: 11px;">{money_de(gross_total)}</td>
                         </tr>
                     </table>
                 </td>
             </tr>
         </table>
+
+        {tax_notes_html}
 
         {payment_section}
 

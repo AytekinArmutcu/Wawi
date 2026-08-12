@@ -44,6 +44,15 @@ const BusinessRulesPage = ({ apiClient }) => {
     druck_mapping: { enabled: true, mappings: CALC_DRUCK_OPTIONS.map(opt => ({ calc_type: opt, product_types: [] })) },
     parcel_shipping: { enabled: true, max_total_weight: 100, free_shipping_threshold: 900, transport_min_threshold: 0, providers: [{ name: 'DPD', key: 'dpd_1paket', max_per_parcel: 25 }, { name: 'UPS', key: 'ups_1paket', max_per_parcel: 25 }] },
     extra_beutel_rules: { enabled: true, thresholds: [] },
+    // Spiegel der Vorbelegung in backend/routes/helpers/datev.py – dort steht
+    // die Wahrheit, hier nur, was das Formular ohne gespeicherte Werte zeigt.
+    datev: {
+      consultant_number: '', client_number: '', fiscal_year_start: '0101',
+      account_length: 4, chart_of_accounts: 'SKR03',
+      debitor_start: 10000, creditor_start: 70000, fixate: false,
+      revenue_accounts: { domestic_19: '8400', domestic_7: '8300', intra_community: '8125', export: '8120', exempt: '8200' },
+      expense_accounts: { domestic_19: '3400', domestic_7: '3300', intra_community: '3425', export: '3550', exempt: '3200' },
+    },
     unit_settings: {
       weight_storage_unit: 'g',
       weight_display_unit: 'kg',
@@ -123,6 +132,11 @@ const BusinessRulesPage = ({ apiClient }) => {
           }
           if (rulesRes.data.extra_beutel_rules) loaded.extra_beutel_rules = rulesRes.data.extra_beutel_rules;
           if (rulesRes.data.unit_settings) loaded.unit_settings = { ...loaded.unit_settings, ...rulesRes.data.unit_settings };
+          if (rulesRes.data.datev) loaded.datev = {
+            ...loaded.datev, ...rulesRes.data.datev,
+            revenue_accounts: { ...loaded.datev.revenue_accounts, ...(rulesRes.data.datev.revenue_accounts || {}) },
+            expense_accounts: { ...loaded.datev.expense_accounts, ...(rulesRes.data.datev.expense_accounts || {}) },
+          };
           if (rulesRes.data.weight_calculation) loaded.weight_calculation = { ...loaded.weight_calculation, ...rulesRes.data.weight_calculation };
           return loaded;
         });
@@ -153,6 +167,26 @@ const BusinessRulesPage = ({ apiClient }) => {
   };
 
   const toggleSection = (key) => setOpenSections(prev => ({ ...prev, [key]: !prev[key] }));
+
+  // --- DATEV ---
+  const datev = rules.datev || {};
+  const setDatev = (key, value) => setRules(prev => ({ ...prev, datev: { ...prev.datev, [key]: value } }));
+  const setDatevAccount = (group, key, value) =>
+    setRules(prev => ({ ...prev, datev: { ...prev.datev, [group]: { ...prev.datev[group], [key]: value } } }));
+  // Kontenrahmen wechseln belegt die Konten neu vor – gepflegte Abweichungen
+  // gehen dabei bewusst verloren, sonst mischten sich SKR03- und SKR04-Nummern.
+  const applyChartOfAccounts = (value) => {
+    const presets = value === 'SKR04'
+      ? { revenue: { domestic_19: '4400', domestic_7: '4300', intra_community: '4125', export: '4120', exempt: '4200' },
+          expense: { domestic_19: '5400', domestic_7: '5300', intra_community: '5425', export: '5550', exempt: '5200' } }
+      : { revenue: { domestic_19: '8400', domestic_7: '8300', intra_community: '8125', export: '8120', exempt: '8200' },
+          expense: { domestic_19: '3400', domestic_7: '3300', intra_community: '3425', export: '3550', exempt: '3200' } };
+    setRules(prev => ({
+      ...prev,
+      datev: { ...prev.datev, chart_of_accounts: value,
+        revenue_accounts: presets.revenue, expense_accounts: presets.expense },
+    }));
+  };
 
   // Generate a stable unique id for list rows that have no natural key.
   // Uses crypto.randomUUID() with a non-crypto fallback for older runtimes.
@@ -290,7 +324,8 @@ const BusinessRulesPage = ({ apiClient }) => {
     { key: 'einkauf', label: 'Einkauf' },
     { key: 'transport', label: 'Transport' },
     { key: 'einheiten', label: 'Einheiten' },
-    { key: 'nummernkreise', label: 'Nummernkreise' }
+    { key: 'nummernkreise', label: 'Nummernkreise' },
+    { key: 'datev', label: 'DATEV' }
   ];
 
   return (
@@ -849,6 +884,86 @@ const BusinessRulesPage = ({ apiClient }) => {
                 Änderungen werden erst nach dem Speichern wirksam und gelten nur für <strong>neue</strong> Dokumente.
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* DATEV Tab */}
+      {activeTab === 'datev' && (
+        <div className="space-y-4" data-testid="datev-settings">
+          <div className="card">
+            <div className="card-header"><h3 className="card-title">Kanzlei &amp; Mandant</h3></div>
+            <div className="card-body grid grid-cols-2 md:grid-cols-4 gap-4">
+              {[
+                ['consultant_number', 'Beraternummer', 'vom Steuerberater'],
+                ['client_number', 'Mandantennummer', 'vom Steuerberater'],
+                ['fiscal_year_start', 'Wirtschaftsjahr ab (TTMM)', '0101'],
+                ['account_length', 'Sachkontenlänge', '4'],
+              ].map(([key, label, hint]) => (
+                <div key={key}>
+                  <label className="form-label">{label}</label>
+                  <input className="form-input" value={datev[key] ?? ''} placeholder={hint}
+                    onChange={(e) => setDatev(key, key === 'account_length' ? parseInt(e.target.value, 10) || 4 : e.target.value)}
+                    data-testid={`datev-${key}`} />
+                </div>
+              ))}
+              <div>
+                <label className="form-label">Kontenrahmen</label>
+                <select className="form-input" value={datev.chart_of_accounts || 'SKR03'}
+                  onChange={(e) => applyChartOfAccounts(e.target.value)} data-testid="datev-skr">
+                  <option value="SKR03">SKR03</option>
+                  <option value="SKR04">SKR04</option>
+                </select>
+              </div>
+              <div>
+                <label className="form-label">Debitoren ab</label>
+                <input className="form-input" type="number" value={datev.debitor_start ?? 10000}
+                  onChange={(e) => setDatev('debitor_start', parseInt(e.target.value, 10) || 10000)} />
+              </div>
+              <div>
+                <label className="form-label">Kreditoren ab</label>
+                <input className="form-input" type="number" value={datev.creditor_start ?? 70000}
+                  onChange={(e) => setDatev('creditor_start', parseInt(e.target.value, 10) || 70000)} />
+              </div>
+              <div className="flex items-end">
+                <label className="flex items-center gap-2 text-sm cursor-pointer">
+                  <input type="checkbox" checked={!!datev.fixate}
+                    onChange={(e) => setDatev('fixate', e.target.checked)} />
+                  Festschreibung
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {[
+            ['revenue_accounts', 'Erlöskonten (Ausgangsrechnungen)'],
+            ['expense_accounts', 'Wareneingangskonten (Eingangsrechnungen)'],
+          ].map(([group, title]) => (
+            <div className="card" key={group}>
+              <div className="card-header"><h3 className="card-title">{title}</h3></div>
+              <div className="card-body grid grid-cols-2 md:grid-cols-5 gap-4">
+                {[
+                  ['domestic_19', 'Inland 19 %'],
+                  ['domestic_7', 'Inland 7 %'],
+                  ['intra_community', 'Innergem. Lieferung (EU)'],
+                  ['export', 'Ausfuhr (Drittland)'],
+                  ['exempt', 'Steuerfrei (sonstige)'],
+                ].map(([key, label]) => (
+                  <div key={key}>
+                    <label className="form-label">{label}</label>
+                    <input className="form-input" value={datev[group]?.[key] ?? ''}
+                      onChange={(e) => setDatevAccount(group, key, e.target.value)}
+                      data-testid={`datev-${group}-${key}`} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+
+          <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-800">
+            <strong>Hinweis:</strong> Die Konten sind mit den üblichen Werten des gewählten Kontenrahmens
+            vorbelegt. Welche in deiner Buchhaltung gelten, sagt der Steuerberater — der erste Import
+            sollte ein Testimport sein.
           </div>
         </div>
       )}

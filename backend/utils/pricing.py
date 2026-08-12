@@ -111,3 +111,62 @@ def compute_position_total(qty: float, price_per_1000: float, stored_total: floa
     if price_per_1000 and qty:
         return (qty / 1000) * price_per_1000
     return float(stored_total or 0)
+
+
+#: Positionspreise sind je 1.000 Stück erfasst.
+PRICE_BASIS_QUANTITY = 1000
+
+
+def document_lines(items: list, multipliers: dict = None) -> list:
+    """Belegzeilen einer Rechnung/Gutschrift: je Position der Warenwert, danach
+    — falls vorhanden — die Klischeezeile.
+
+    Genau die Zeilen, die das PDF druckt. Genutzt von der ZUGFeRD-XML, der
+    Summenbildung der Rechnungsliste und dem DATEV-Export, damit alle drei
+    dieselben Beträge sehen.
+    """
+    lines = []
+    for item in items or []:
+        net, cliche, factor = invoice_line_amounts(item, multipliers)
+        name = item.get("article_name") or item.get("description") or item.get("name") or "Position"
+        description = item.get("description")
+        lines.append({
+            "name": str(name)[:250],
+            "description": description if description and description != item.get("article_name") else None,
+            "quantity": float(item.get("quantity") or 0),
+            "price": float(item.get("price_per_1000") or 0),
+            "price_basis": PRICE_BASIS_QUANTITY,
+            "net": net,
+            "tax_rate": item.get("tax_rate"),
+            "is_cliche": False,
+        })
+        if cliche > 0:
+            suffix = f" (Faktor {factor})" if factor > 1 else ""
+            lines.append({
+                "name": f"Klischeekosten zu {name}{suffix}"[:250],
+                "description": None,
+                "quantity": 1.0,
+                "price": cliche,
+                "price_basis": 1,
+                "net": cliche,
+                "tax_rate": item.get("tax_rate"),
+                "is_cliche": True,
+            })
+    return lines
+
+
+def invoice_line_amounts(item: dict, multipliers: dict = None) -> tuple:
+    """Beträge einer Rechnungsposition: ``(warenwert, klischee, klischee_faktor)``.
+
+    Einzige Rechenstelle für das, was auf einer Rechnung als Zeile erscheint —
+    genutzt vom Rechnungs-PDF (`services/pdf_service.generate_invoice_html`)
+    und von der ZUGFeRD-XML (`einvoice_generator`). Beide müssen auf den Cent
+    dieselben Zahlen zeigen: die XML ist das führende Dokument, das PDF das,
+    was der Kunde liest.
+    """
+    qty = float(item.get('quantity') or 0)
+    price_per_1000 = float(item.get('price_per_1000') or 0)
+    net = compute_position_total(qty, price_per_1000, item.get('total_price') or 0)
+    cliche = calculate_item_cliche(item, multipliers)
+    factor = resolve_cliche_multiplier(item.get('color_count'), multipliers) if cliche else 1
+    return round(net, 2), cliche, factor

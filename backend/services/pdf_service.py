@@ -10,7 +10,8 @@ import tempfile
 import weasyprint
 from typing import Optional
 
-from utils.pricing import compute_position_total
+from utils.format import money_de
+from utils.pricing import compute_position_total, invoice_line_amounts
 
 
 # =========================================================================
@@ -654,19 +655,22 @@ class PDFService:
         sides_map = self._get_sides_map("de")
 
         items_html = ""
-        net_total = 0.0
-        cliche_total = 0.0
+        # Steuerzeilen: Warenwert und Klischee je Position mit deren Steuersatz.
+        # Ausgewiesen wird, was `utils/tax.py` daraus macht — nicht mehr pauschal 19 %.
+        tax_lines = []
         pos_counter = 0
 
         for pos in positions:
             qty = float(pos.get('quantity', 0) or 0)
             price_per_1000 = float(pos.get('price_per_1000', 0) or 0)
-            total_price = compute_position_total(qty, price_per_1000, pos.get('total_price', 0))
-            net_total += total_price
-
-            cliche_val, cliche_factor = self._cliche_for(pos)
+            # Beträge über `utils/pricing.invoice_line_amounts` – dieselbe Stelle,
+            # aus der die ZUGFeRD-XML ihre Zeilen zieht.
+            total_price, cliche_val, cliche_factor = invoice_line_amounts(
+                pos, getattr(self, '_cliche_multipliers', None)
+            )
+            tax_lines.append({'net': total_price, 'tax_rate': pos.get('tax_rate')})
             if cliche_val > 0:
-                cliche_total += cliche_val
+                tax_lines.append({'net': cliche_val, 'tax_rate': pos.get('tax_rate')})
 
             pos_counter += 1
             article_name = pos.get('article_name', '')
@@ -704,8 +708,8 @@ class PDFService:
                         <div style="font-weight: 600;">{article_name}</div>
                         {specs_html}
                     </td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{price_per_1000:,.2f} EUR</td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0; font-weight: 600;">{total_price:,.2f} EUR</td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{money_de(price_per_1000)}</td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0; font-weight: 600;">{money_de(total_price)}</td>
                 </tr>
             """
 
@@ -720,15 +724,28 @@ class PDFService:
                     <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">
                         <div style="font-weight: 600;">Klischeekosten zu {article_name}</div>
                     </td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{cliche_val:,.2f} EUR</td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0; font-weight: 600;">{cliche_val:,.2f} EUR</td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{money_de(cliche_val)}</td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0; font-weight: 600;">{money_de(cliche_val)}</td>
                 </tr>
                 """
 
-        if cliche_total > 0:
-            net_total += cliche_total
-        tax_total = net_total * 0.19
-        gross_total = net_total + tax_total
+        from utils.tax import build_tax_groups, totals_from_groups
+
+        tax_groups = build_tax_groups(tax_lines, customer_data)
+        net_total, tax_total, gross_total = totals_from_groups(tax_groups)
+
+        tax_rows_html = ""
+        tax_notes = []
+        for group in tax_groups:
+            # Die Spalte zeigt immer den Steuerbetrag – bei steuerfreien Gruppen
+            # also 0,00 EUR; die Begründung steht als Hinweis unter der Summe.
+            tax_rows_html += f"""
+                        <tr>
+                            <td style="padding: 3px 0; color: #666;">{group.case.label}</td>
+                            <td style="padding: 3px 0; text-align: right;">{money_de(group.tax_amount)}</td>
+                        </tr>"""
+            if group.case.is_exempt and group.case.exemption_reason:
+                tax_notes.append(group.case.exemption_reason)
 
         invoice_date = self._safe_date(invoice.get('invoice_date') or invoice.get('created_at'))
         due_date = self._safe_date(invoice.get('due_date'), default_days_offset=30)
@@ -742,6 +759,7 @@ class PDFService:
             company_phone=cd['company_phone'], company_fax=cd['company_fax'],
             company_email=cd['company_email'], logo_html=cd['logo_html'],
             company_info=self.company_info,
+            tax_rows_html=tax_rows_html, tax_notes=tax_notes,
         )
 
     # =====================================================================
@@ -751,26 +769,50 @@ class PDFService:
     def generate_credit_note_html(self, credit_note: dict, customer_data: dict = None) -> str:
         """Generate HTML for credit note PDF"""
         from .templates import credit_note as credit_note_tpl
+        from utils.tax import build_tax_groups, totals_from_groups
         customer_name, customer_address = self._format_customer(customer_data)
         items = credit_note.get('items', [])
-        net_total = sum(float(item.get('net_amount', 0)) for item in items)
-        tax_total = sum(float(item.get('tax_amount', 0)) for item in items)
-        gross_total = sum(float(item.get('gross_amount', 0)) for item in items)
         credit_note_date = self._safe_date(
-            credit_note.get('credit_note_date') or credit_note.get('created_at')
+            credit_note.get('credit_note_date') or credit_note.get('credit_date')
+            or credit_note.get('created_at')
         )
 
+        # `net_amount`/`tax_amount`/`gross_amount` sind Pydantic-Properties und
+        # stehen deshalb NICHT im gespeicherten Dokument – die Gutschrift zeigte
+        # damit in jeder Zeile 0,00 €. Gerechnet wird jetzt wie auf der Rechnung.
         items_html = ""
+        tax_lines = []
         for item in items:
+            net, cliche, factor = invoice_line_amounts(
+                item, getattr(self, '_cliche_multipliers', None)
+            )
+            tax_lines.append({'net': net, 'tax_rate': item.get('tax_rate')})
+            name = item.get('article_name') or item.get('description', '')
             items_html += f"""
                 <tr>
-                    <td>{item.get('description', '')}</td>
-                    <td style="text-align: center;">{item.get('quantity', 0)}</td>
-                    <td style="text-align: right;">{float(item.get('unit_price', 0)):.2f} €</td>
-                    <td style="text-align: right;">{float(item.get('tax_rate', 19)):.0f}%</td>
-                    <td style="text-align: right; font-weight: bold;">{float(item.get('net_amount', 0)):.2f} €</td>
+                    <td>{name}</td>
+                    <td style="text-align: center;">{self._format_number(int(float(item.get('quantity', 0) or 0)))}</td>
+                    <td style="text-align: right;">{float(item.get('price_per_1000', 0) or 0):.2f} €</td>
+                    <td style="text-align: right;">{float(item.get('tax_rate', 19) or 0):.0f}%</td>
+                    <td style="text-align: right; font-weight: bold;">{net:.2f} €</td>
                 </tr>
             """
+            if cliche > 0:
+                suffix = f" (Faktor {factor})" if factor > 1 else ""
+                tax_lines.append({'net': cliche, 'tax_rate': item.get('tax_rate')})
+                items_html += f"""
+                <tr>
+                    <td>Klischeekosten zu {name}{suffix}</td>
+                    <td style="text-align: center;">1</td>
+                    <td style="text-align: right;">{cliche:.2f} €</td>
+                    <td style="text-align: right;">{float(item.get('tax_rate', 19) or 0):.0f}%</td>
+                    <td style="text-align: right; font-weight: bold;">{cliche:.2f} €</td>
+                </tr>
+            """
+
+        net_total, tax_total, gross_total = totals_from_groups(
+            build_tax_groups(tax_lines, customer_data)
+        )
 
         reason = credit_note.get('reason', '')
         if hasattr(reason, 'value'):

@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Send, FileText, CheckCircle, AlertCircle } from 'lucide-react';
+import { Send, FileText, CheckCircle, AlertCircle, FileSpreadsheet } from 'lucide-react';
 import { useToast } from '../hooks/use-toast';
 import OutgoingInvoicesTab from './accounting/OutgoingInvoicesTab';
 import IncomingInvoicesTab from './accounting/IncomingInvoicesTab';
 import CreditNotesTab from './accounting/CreditNotesTab';
 import DunningTab from './accounting/DunningTab';
+import DatevExportTab from './accounting/DatevExportTab';
 
 const AccountingPage = ({ apiClient }) => {
   const { toast } = useToast();
@@ -57,6 +58,7 @@ const AccountingPage = ({ apiClient }) => {
     { key: 'incoming', label: 'Eingangsrechnungen', icon: FileText },
     { key: 'credit_notes', label: 'Rechnungskorrekturen', icon: CheckCircle },
     { key: 'dunning', label: 'Mahnwesen', icon: AlertCircle },
+    { key: 'datev', label: 'DATEV-Export', icon: FileSpreadsheet },
   ];
 
   return (
@@ -90,13 +92,16 @@ const AccountingPage = ({ apiClient }) => {
           orderConfirmations={orderConfirmations} />
       )}
       {activeTab === 'incoming' && (
-        <div className="card"><div className="card-body"><IncomingInvoicesTab toast={toast} /></div></div>
+        <div className="card"><div className="card-body"><IncomingInvoicesTab toast={toast} suppliers={suppliers} /></div></div>
       )}
       {activeTab === 'credit_notes' && (
         <CreditNotesTab apiClient={apiClient} toast={toast} customers={customers} />
       )}
       {activeTab === 'dunning' && (
         <DunningTab apiClient={apiClient} toast={toast} />
+      )}
+      {activeTab === 'datev' && (
+        <DatevExportTab toast={toast} />
       )}
     </div>
   );

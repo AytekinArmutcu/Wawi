@@ -5,6 +5,7 @@ Enthält: Invoices, Credit Notes, Dunning, Commissions
 from fastapi import APIRouter, HTTPException, Depends, Body
 from typing import List
 from datetime import datetime, timezone, timedelta
+from urllib.parse import quote
 
 from models import (
     User, UserRole,
@@ -21,6 +22,7 @@ from .helpers import (
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers
 )
+from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
 
 router = APIRouter()
 
@@ -97,40 +99,78 @@ async def create_invoice(invoice_data: InvoiceCreate, current_user: User = Depen
 @router.get("/invoices", response_model=List[InvoiceResponse])
 async def get_invoices(current_user: User = Depends(get_current_user)):
     """Get all invoices"""
+    from einvoice_generator import create_einvoice_generator
+    from utils.tax import document_totals
+
     db = get_db()
     invoices = await db.invoices.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
-    
+
+    # E-Rechnungs-Prüfung gleich mitliefern: sonst merkt niemand, dass eine
+    # Rechnung nur als einfaches PDF rausginge. Kunden in einem Rutsch laden,
+    # nicht je Rechnung.
+    company = await db.company_settings.find_one({}, {"_id": 0}) or {}
+    customer_ids = {inv.get("customer_id") for inv in invoices if inv.get("customer_id")}
+    customers = {}
+    if customer_ids:
+        async for cust in db.customers.find({"id": {"$in": list(customer_ids)}}, {"_id": 0}):
+            customers[cust["id"]] = cust
+    generator = create_einvoice_generator()
+    cliche_multipliers = await load_cliche_multipliers(db)
+
     result = []
     for inv_data in invoices:
         try:
             invoice = Invoice(**inv_data)
+            customer = customers.get(inv_data.get("customer_id"))
+            errors = generator.validate(inv_data, company=company, customer=customer)
+            # Summen wie im PDF: inklusive Klischeekosten und mit dem
+            # tatsächlichen Steuerfall (die Model-Properties kennen beides nicht).
+            net_total, tax_total, gross_total, _ = document_totals(
+                inv_data.get("items") or [], customer, cliche_multipliers,
+            )
             result.append(InvoiceResponse(
                 **invoice.dict(),
-                net_total=invoice.net_total,
-                tax_total=invoice.tax_total,
-                gross_total=invoice.gross_total
+                net_total=net_total,
+                tax_total=tax_total,
+                gross_total=gross_total,
+                einvoice_ready=not errors,
+                einvoice_errors=errors,
             ))
         except Exception as e:
             print(f"Error parsing invoice {inv_data.get('id')}: {e}")
             continue
-    
+
     return result
 
 
 @router.get("/invoices/{invoice_id}", response_model=InvoiceResponse)
 async def get_invoice(invoice_id: str, current_user: User = Depends(get_current_user)):
     """Get a specific invoice"""
+    from einvoice_generator import create_einvoice_generator
+    from utils.tax import document_totals
+
     db = get_db()
-    inv_data = await db.invoices.find_one({"id": invoice_id})
+    inv_data = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
     if not inv_data:
         raise HTTPException(status_code=404, detail="Invoice not found")
-    
+
+    customer = None
+    if inv_data.get("customer_id"):
+        customer = await db.customers.find_one({"id": inv_data["customer_id"]}, {"_id": 0})
+    company = await db.company_settings.find_one({}, {"_id": 0}) or {}
+    errors = create_einvoice_generator().validate(inv_data, company=company, customer=customer)
+    net_total, tax_total, gross_total, _ = document_totals(
+        inv_data.get("items") or [], customer, await load_cliche_multipliers(db),
+    )
+
     invoice = Invoice(**inv_data)
     return InvoiceResponse(
         **invoice.dict(),
-        net_total=invoice.net_total,
-        tax_total=invoice.tax_total,
-        gross_total=invoice.gross_total
+        net_total=net_total,
+        tax_total=tax_total,
+        gross_total=gross_total,
+        einvoice_ready=not errors,
+        einvoice_errors=errors,
     )
 
 
@@ -820,46 +860,107 @@ async def get_commission_report(partner_id: str, period_start: str = None, perio
 # INVOICE PDF & E-INVOICE ROUTES
 # ============================================================================
 
-@router.get("/invoices/{invoice_id}/pdf")
-async def get_invoice_pdf(invoice_id: str, current_user: User = Depends(get_current_user)):
-    """Generate PDF for invoice"""
-    from fastapi.responses import FileResponse
+async def _prepare_pdf_service(db, items: list) -> tuple:
+    """``pdf_service`` mit Firmendaten, Übersetzungen, Templates und Klischee-Faktoren bestücken.
+
+    Vier Endpunkte brauchten dieselben fünf Aufrufe in derselben Reihenfolge —
+    wer einen vergaß, bekam ein PDF mit rohen Slugs oder ohne Klischee-Faktor.
+    Rückgabe: ``(company_settings, cliche_multipliers)``.
+    """
     from services import pdf_service
-    
-    db = get_db()
-    invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Invoice not found")
-    
-    customer_data = None
-    if invoice.get("customer_id"):
-        customer_data = await db.customers.find_one({"id": invoice["customer_id"]}, {"_id": 0})
-    
-    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    from .helpers import load_templates_for_items
+
+    company_settings = await db.company_settings.find_one({}, {"_id": 0}) or {}
     if company_settings:
         pdf_service.set_company_info(company_settings)
 
-    # Load product settings for translation of specs
     product_settings = await db.product_settings.find_one({}, {"_id": 0})
     articles = await db.articles.find({}, {"_id": 0}).to_list(1000)
     pdf_service.set_translation_data(product_settings, articles)
 
-    # Load dynamic Product-Templates for positions
-    from .helpers import load_templates_for_items
-    templates_map = await load_templates_for_items(invoice.get('items') or [])
-    pdf_service.set_templates_data(templates_map)
-    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
-    
-    html_content = pdf_service.generate_invoice_html(invoice, customer_data)
-    is_storno = invoice.get('is_storno', False)
-    prefix = "Stornorechnung" if is_storno else "Rechnung"
-    pdf_path = pdf_service.generate_pdf(html_content, f"invoice_{invoice['invoice_number']}.pdf", "/tmp/invoices")
-    
-    return FileResponse(
-        path=pdf_path,
-        filename=f"{prefix}_{invoice['invoice_number']}.pdf",
-        media_type="application/pdf"
+    pdf_service.set_templates_data(await load_templates_for_items(items or []))
+    cliche_multipliers = await load_cliche_multipliers(db)
+    pdf_service.set_cliche_multipliers(cliche_multipliers)
+    return company_settings, cliche_multipliers
+
+
+async def render_zugferd_pdf(db, document: dict, customer: dict | None,
+                             html_content: str, company: dict, cliche_multipliers: dict,
+                             strict: bool = False, type_code: str = None) -> tuple:
+    """Beleg-PDF erzeugen — als ZUGFeRD, wenn die Daten es hergeben.
+
+    Rückgabe ``(pdf_bytes, errors)``. Ist ``errors`` leer, steckt die
+    ``factur-x.xml`` im PDF.
+
+    Mit ``strict=True`` (E-Mail-Versand) gibt es statt eines einfachen PDFs
+    einen 422 mit der Mängelliste: eine Rechnung, die beim Kunden landet, soll
+    nicht unbemerkt ohne E-Rechnung rausgehen. Ohne ``strict`` (Download) wird
+    zurückgefallen, damit fehlende Firmenstammdaten nicht den Druck blockieren.
+    """
+    from services import pdf_service
+    from einvoice_generator import create_einvoice_generator
+
+    generator = create_einvoice_generator()
+    errors = generator.validate(document, company=company, customer=customer)
+    if errors:
+        if strict:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": "E-Rechnung kann nicht erzeugt werden", "errors": errors},
+            )
+        return pdf_service.generate_pdf_bytes(html_content), errors
+
+    pdf_bytes = generator.build_zugferd_pdf_bytes(
+        document, html_content, company=company, customer=customer,
+        cliche_multipliers=cliche_multipliers, type_code=type_code,
     )
+    return pdf_bytes, []
+
+
+@router.get("/invoices/{invoice_id}/pdf")
+async def get_invoice_pdf(invoice_id: str, current_user: User = Depends(get_current_user)):
+    """Rechnungs-PDF — ZUGFeRD 2.0 BASIC mit eingebetteter factur-x.xml.
+
+    Fehlen Pflichtangaben für die E-Rechnung, kommt das gewohnte PDF ohne XML;
+    die Gründe stehen im Header ``X-EInvoice-Errors`` und in der Rechnungsliste
+    (``einvoice_errors``).
+    """
+    from fastapi.responses import Response
+    from services import pdf_service
+
+    db = get_db()
+    invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    customer_data = None
+    if invoice.get("customer_id"):
+        customer_data = await db.customers.find_one({"id": invoice["customer_id"]}, {"_id": 0})
+
+    company_settings, cliche_multipliers = await _prepare_pdf_service(db, invoice.get('items'))
+    html_content = pdf_service.generate_invoice_html(invoice, customer_data)
+    pdf_bytes, errors = await render_zugferd_pdf(
+        db, invoice, customer_data, html_content, company_settings, cliche_multipliers,
+    )
+
+    await db.invoices.update_one(
+        {"id": invoice_id},
+        {"$set": {
+            "pdf_generated": True,
+            "zugferd_generated": not errors,
+            "zugferd_generated_at": datetime.now(timezone.utc).isoformat() if not errors else None,
+        }},
+    )
+
+    prefix = "Stornorechnung" if invoice.get('is_storno') else "Rechnung"
+    headers = {
+        "Content-Disposition": f'attachment; filename="{prefix}_{invoice["invoice_number"]}.pdf"',
+        "X-EInvoice-Status": "zugferd" if not errors else "plain",
+    }
+    if errors:
+        # Header dürfen nur ASCII tragen; Umlaute würden den Response killen.
+        headers["X-EInvoice-Errors"] = quote("; ".join(errors))
+    return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
 
 
 @router.put("/invoices/{invoice_id}/status")
@@ -1926,20 +2027,9 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     if invoice.get("customer_id"):
         customer_data = await db.customers.find_one({"id": invoice["customer_id"]}, {"_id": 0})
 
-    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    company_settings, cliche_multipliers = await _prepare_pdf_service(db, invoice.get('items'))
     if company_settings:
-        pdf_service.set_company_info(company_settings)
         email_service.set_company_name(company_settings.get("company_name", "Business Central"))
-
-    product_settings = await db.product_settings.find_one({}, {"_id": 0})
-    articles = await db.articles.find({}, {"_id": 0}).to_list(1000)
-    pdf_service.set_translation_data(product_settings, articles)
-
-    # Load dynamic Product-Templates for positions
-    from .helpers import load_templates_for_items
-    templates_map = await load_templates_for_items(invoice.get('items') or [])
-    pdf_service.set_templates_data(templates_map)
-    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
 
     # Build email HTML
     company_name = (company_settings or {}).get("company_name", "Business Central")
@@ -1961,9 +2051,13 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     </div>
     """
 
-    # Generate PDF
+    # Anhang ist immer die E-Rechnung: strict=True lässt den Versand mit 422
+    # scheitern, statt dem Kunden ein PDF ohne factur-x.xml zu schicken.
     pdf_html = pdf_service.generate_invoice_html(invoice, customer_data)
-    pdf_bytes = pdf_service.generate_pdf_bytes(pdf_html)
+    pdf_bytes, _ = await render_zugferd_pdf(
+        db, invoice, customer_data, pdf_html, company_settings, cliche_multipliers,
+        strict=True,
+    )
 
     attachments = [{
         "filename": f"Rechnung_{invoice['invoice_number']}.pdf",
@@ -2003,121 +2097,40 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     return result
 
 
-@router.get("/einvoice-formats")
-async def get_einvoice_formats(current_user: User = Depends(get_current_user)):
-    """Get available E-Invoice formats"""
-    return {
-        "formats": [
-            {"value": "xrechnung", "label": "XRechnung (XML)", "description": "Europäischer Standard für öffentliche Auftraggeber"},
-            {"value": "zugferd", "label": "ZUGFeRD 2.0 (PDF+XML)", "description": "Deutscher Standard mit PDF und eingebetteter XML"}
-        ]
-    }
-
-
-@router.post("/einvoice-upload")
-async def upload_einvoice(current_user: User = Depends(get_current_user)):
-    """Upload and parse incoming E-Invoice"""
-    return {"message": "E-Invoice upload feature will be implemented in next phase"}
-
-
-@router.get("/invoices/{invoice_id}/einvoice/{format}")
-async def get_invoice_einvoice(invoice_id: str, format: str, current_user: User = Depends(get_current_user)):
-    """Generate E-Invoice in the requested format (XRechnung XML or ZUGFeRD PDF)."""
-    from fastapi.responses import FileResponse, Response
-    from services import pdf_service
-    from einvoice_generator import create_einvoice_generator
-    from .helpers import load_templates_for_items
-
-    db = get_db()
-    invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Invoice not found")
-
-    if format not in ("xrechnung", "zugferd"):
-        raise HTTPException(status_code=400, detail="Invalid format. Use 'xrechnung' or 'zugferd'")
-
-    # Load related data
-    customer = None
-    if invoice.get("customer_id"):
-        customer = await db.customers.find_one({"id": invoice["customer_id"]}, {"_id": 0})
-    company = await db.company_settings.find_one({}, {"_id": 0}) or {}
-
-    generator = create_einvoice_generator()
-
-    # Validate minimal data
-    errors = generator.validate(invoice)
-    if errors:
-        raise HTTPException(status_code=422, detail={"message": "E-Rechnung-Validierung fehlgeschlagen", "errors": errors})
-
-    invoice_number = str(invoice.get("invoice_number") or invoice_id).replace("/", "_")
-
-    if format == "xrechnung":
-        xml_bytes = generator.build_xml(invoice, company=company, customer=customer, profile="xrechnung")
-        await db.invoices.update_one(
-            {"id": invoice_id},
-            {"$set": {"e_invoice_generated": True, "e_invoice_generated_at": datetime.now(timezone.utc).isoformat()}}
-        )
-        return Response(
-            content=xml_bytes,
-            media_type="application/xml",
-            headers={"Content-Disposition": f'attachment; filename="XRechnung_{invoice_number}.xml"'},
-        )
-
-    # ZUGFeRD (PDF with embedded XML)
-    if company:
-        pdf_service.set_company_info(company)
-    product_settings = await db.product_settings.find_one({}, {"_id": 0})
-    articles = await db.articles.find({}, {"_id": 0}).to_list(1000)
-    pdf_service.set_translation_data(product_settings, articles)
-    templates_map = await load_templates_for_items(invoice.get("items") or [])
-    pdf_service.set_templates_data(templates_map)
-    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
-
-    html_content = pdf_service.generate_invoice_html(invoice, customer)
-    pdf_path = generator.build_zugferd_pdf(invoice, html_content, company=company, customer=customer)
-
-    await db.invoices.update_one(
-        {"id": invoice_id},
-        {"$set": {"zugferd_generated": True, "zugferd_generated_at": datetime.now(timezone.utc).isoformat()}}
-    )
-    return FileResponse(
-        path=pdf_path,
-        filename=f"ZUGFeRD_{invoice_number}.pdf",
-        media_type="application/pdf",
-    )
-
-
 # ============================================================================
 # CREDIT NOTE PDF ROUTE
 # ============================================================================
 
 @router.get("/credit-notes/{credit_note_id}/pdf")
 async def get_credit_note_pdf(credit_note_id: str, current_user: User = Depends(get_current_user)):
-    """Generate PDF for credit note"""
-    from fastapi.responses import FileResponse
+    """Gutschrift-PDF — ebenfalls ZUGFeRD (TypeCode 381), sofern die Daten reichen."""
+    from fastapi.responses import Response
     from services import pdf_service
-    
+    from einvoice_generator import TYPE_CODE_CREDIT_NOTE
+
     db = get_db()
     credit_note = await db.credit_notes.find_one({"id": credit_note_id}, {"_id": 0})
     if not credit_note:
         raise HTTPException(status_code=404, detail="Credit note not found")
-    
+
     customer_data = None
     if credit_note.get("customer_id"):
         customer_data = await db.customers.find_one({"id": credit_note["customer_id"]}, {"_id": 0})
-    
-    company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        pdf_service.set_company_info(company_settings)
-    
+
+    company_settings, cliche_multipliers = await _prepare_pdf_service(db, credit_note.get('items'))
     html_content = pdf_service.generate_credit_note_html(credit_note, customer_data)
-    pdf_path = pdf_service.generate_pdf(html_content, f"credit_note_{credit_note['credit_note_number']}.pdf", "/tmp/credit_notes")
-    
-    return FileResponse(
-        path=pdf_path,
-        filename=f"Gutschrift_{credit_note['credit_note_number']}.pdf",
-        media_type="application/pdf"
+    pdf_bytes, errors = await render_zugferd_pdf(
+        db, credit_note, customer_data, html_content, company_settings, cliche_multipliers,
+        type_code=TYPE_CODE_CREDIT_NOTE,
     )
+
+    headers = {
+        "Content-Disposition": f'attachment; filename="Gutschrift_{credit_note["credit_note_number"]}.pdf"',
+        "X-EInvoice-Status": "zugferd" if not errors else "plain",
+    }
+    if errors:
+        headers["X-EInvoice-Errors"] = quote("; ".join(errors))
+    return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
 
 
 # ============================================================================
@@ -2132,12 +2145,73 @@ from fastapi.responses import FileResponse
 INCOMING_INVOICE_DIR = "/app/uploads/incoming_invoices"
 os.makedirs(INCOMING_INVOICE_DIR, exist_ok=True)
 
+#: Kopffelder der Eingangsrechnung, die für die Kreditorenbuchung im
+#: DATEV-Export gebraucht werden. Ohne sie taucht die Rechnung dort mit
+#: Warnung auf, statt falsch gebucht zu werden.
+INCOMING_BOOKING_FIELDS = (
+    "invoice_date",              # Belegdatum (Rechnungsdatum des Lieferanten)
+    "due_date",
+    "supplier_invoice_number",   # Belegfeld 1
+    "supplier_id",
+    "tax_rate",
+    "net_amount",
+    "gross_amount",
+)
+
+
+def _clean_booking_fields(source: dict) -> dict:
+    """Kopffelder normalisieren: leere Eingaben werden zu ``None``, Zahlen zu Zahlen."""
+    result = {}
+    for key in INCOMING_BOOKING_FIELDS:
+        if key not in source:
+            continue
+        value = source.get(key)
+        if value in ("", None):
+            result[key] = None
+            continue
+        if key in ("tax_rate", "net_amount", "gross_amount"):
+            try:
+                result[key] = round(float(value), 2)
+            except (TypeError, ValueError):
+                result[key] = None
+        else:
+            result[key] = str(value)
+    return result
+
+
+async def _resolve_incoming_supplier(db, doc: dict, order_ids: list) -> None:
+    """Lieferant setzen (in-place): explizit gewählt oder aus der Bestellung.
+
+    Der Name wird mitgeschrieben, damit die Anzeige ohne zweite Abfrage
+    auskommt; gebucht wird über die ID.
+    """
+    supplier_id = doc.get("supplier_id")
+    if not supplier_id and order_ids:
+        order = await db.purchase_orders.find_one(
+            {"id": {"$in": order_ids}, "supplier_id": {"$ne": None}},
+            {"_id": 0, "supplier_id": 1},
+        )
+        supplier_id = (order or {}).get("supplier_id")
+        doc["supplier_id"] = supplier_id
+    if supplier_id:
+        supplier = await db.suppliers.find_one({"id": supplier_id}, {"_id": 0, "name": 1})
+        doc["supplier_name"] = (supplier or {}).get("name")
+    else:
+        doc["supplier_name"] = None
+
 
 @router.post("/incoming-invoices")
 async def create_incoming_invoice(
     file: UploadFile = File(...),
     purchase_order_ids: str = Form(""),
     notes: str = Form(""),
+    invoice_date: str = Form(""),
+    due_date: str = Form(""),
+    supplier_invoice_number: str = Form(""),
+    supplier_id: str = Form(""),
+    tax_rate: str = Form(""),
+    net_amount: str = Form(""),
+    gross_amount: str = Form(""),
     current_user: User = Depends(get_current_user),
 ):
     """Upload an incoming invoice file with optional metadata."""
@@ -2171,13 +2245,18 @@ async def create_incoming_invoice(
         "purchase_order_ids": order_ids,
         "purchase_order_refs": order_refs,
         "positions": [],
-        "matching_status": None,
         "notes": notes or None,
         "is_paid": False,
         "uploaded_by": current_user.email,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": None,
+        **_clean_booking_fields({
+            "invoice_date": invoice_date, "due_date": due_date,
+            "supplier_invoice_number": supplier_invoice_number, "supplier_id": supplier_id,
+            "tax_rate": tax_rate, "net_amount": net_amount, "gross_amount": gross_amount,
+        }),
     }
+    await _resolve_incoming_supplier(db, doc, order_ids)
     await db.incoming_invoices.insert_one(doc)
     doc.pop("_id", None)
     return doc
@@ -2220,6 +2299,16 @@ async def update_incoming_invoice(
             update["purchase_order_refs"] = [{"id": o["id"], "order_number": o.get("order_number", ""), "supplier_name": o.get("supplier_name", "")} for o in orders]
         else:
             update["purchase_order_refs"] = []
+
+    booking_fields = _clean_booking_fields(data)
+    if booking_fields:
+        update.update(booking_fields)
+        merged = {**invoice, **update}
+        await _resolve_incoming_supplier(
+            db, merged, update.get("purchase_order_ids", invoice.get("purchase_order_ids") or []),
+        )
+        update["supplier_id"] = merged.get("supplier_id")
+        update["supplier_name"] = merged.get("supplier_name")
 
     await db.incoming_invoices.update_one({"id": invoice_id}, {"$set": update})
     updated = await db.incoming_invoices.find_one({"id": invoice_id}, {"_id": 0})
@@ -2279,7 +2368,7 @@ async def download_incoming_invoice(invoice_id: str, current_user: User = Depend
 
 
 # ============================================================================
-# EINGANGSRECHNUNGEN - Positionen & Abgleich (Phase 6)
+# EINGANGSRECHNUNGEN - Positionen
 # ============================================================================
 
 @router.get("/incoming-invoices/prefill-from-orders")
@@ -2294,9 +2383,10 @@ async def prefill_positions_from_orders(
         return []
 
     orders = await db.purchase_orders.find({"id": {"$in": ids}}, {"_id": 0}).to_list(100)
+    multipliers = await load_cliche_multipliers(db)
     positions = []
     for order in orders:
-        for item in order.get("items", []):
+        for idx, item in enumerate(order.get("items", [])):
             qty = item.get("received_quantity") or item.get("quantity", 0)
             p1000 = item.get("purchase_price_per_1000") or item.get("price_per_1000") or 0
             total = round((qty / 1000) * p1000, 2) if qty and p1000 else 0
@@ -2306,8 +2396,13 @@ async def prefill_positions_from_orders(
                 "quantity": qty,
                 "price_per_1000": p1000,
                 "total_price": total,
+                # Effektive Klischeekosten der Bestellposition (Grundbetrag ×
+                # Faktor der Farbanzahl) — auf der Rechnungsposition steht damit
+                # der Betrag, nicht mehr der Grundbetrag je Klischee.
+                "cliche_costs": calculate_item_cliche(item, multipliers),
+                "cliche_factor": resolve_cliche_multiplier(item.get("color_count"), multipliers),
                 "matched_order_id": order["id"],
-                "matched_item_index": order.get("items", []).index(item),
+                "matched_item_index": idx,
                 "order_number": order.get("order_number", ""),
             })
     return positions
@@ -2337,6 +2432,11 @@ async def save_incoming_invoice_positions(
             "price_per_unit": pos.get("price_per_unit", 0),
             "price_per_1000": pos.get("price_per_1000", 0),
             "total_price": pos.get("total_price", 0),
+            # Klischeekosten der Position (bereits mit dem Farb-Faktor multipliziert,
+            # siehe prefill-from-orders); sie zählen zusätzlich zum Warenwert und
+            # stecken deshalb NICHT in `total_price`.
+            "cliche_costs": pos.get("cliche_costs") or 0,
+            "cliche_factor": pos.get("cliche_factor"),
             "matched_order_id": pos.get("matched_order_id"),
             "matched_item_index": pos.get("matched_item_index"),
             "notes": pos.get("notes"),
@@ -2348,191 +2448,3 @@ async def save_incoming_invoice_positions(
     )
 
     return {"success": True, "positions": validated}
-
-
-@router.get("/incoming-invoices/{invoice_id}/matching")
-async def get_incoming_invoice_matching(
-    invoice_id: str,
-    current_user: User = Depends(get_current_user),
-):
-    """Positionsabgleich: Vergleicht Rechnungspositionen mit Bestellpositionen und Wareneingang."""
-    db = get_db()
-    invoice = await db.incoming_invoices.find_one({"id": invoice_id}, {"_id": 0})
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Eingangsrechnung nicht gefunden")
-
-    order_ids = invoice.get("purchase_order_ids", [])
-    if not order_ids:
-        return {
-            "invoice_id": invoice_id,
-            "order_positions": [],
-            "invoice_positions": invoice.get("positions", []),
-            "matching_results": [],
-            "summary": {"total_order_positions": 0, "matched": 0, "deviations": 0, "status": "keine_bestellungen"},
-        }
-
-    # Load purchase orders with their items
-    orders = await db.purchase_orders.find({"id": {"$in": order_ids}}, {"_id": 0}).to_list(100)
-
-    # Build order positions list
-    order_positions = []
-    for order in orders:
-        for idx, item in enumerate(order.get("items", [])):
-            order_qty = item.get("quantity", 0) or 0
-            received_qty = item.get("received_quantity") or 0
-            delivered_qty = item.get("delivered_quantity") or 0
-            purchase_price = item.get("purchase_price_per_1000") or item.get("price_per_1000") or 0
-            unit_price = item.get("unit_price", 0) or 0
-
-            order_positions.append({
-                "order_id": order["id"],
-                "order_number": order.get("order_number", ""),
-                "item_index": idx,
-                "article_id": item.get("article_id", ""),
-                "article_name": item.get("article_name", ""),
-                "variant_number": item.get("variant_number", ""),
-                "order_quantity": order_qty,
-                "delivered_quantity": delivered_qty,
-                "received_quantity": received_qty,
-                "purchase_price_per_1000": purchase_price,
-                "unit_price": unit_price,
-                "total_price": item.get("total_price", 0) or 0,
-            })
-
-    # Invoice positions
-    inv_positions = invoice.get("positions", [])
-
-    # Auto-matching
-    matching_results = []
-    matched_order_indices = set()
-    deviations_count = 0
-
-    for inv_pos in inv_positions:
-        best_match = None
-        best_score = -1
-
-        # Try explicit match first
-        explicit_order_id = inv_pos.get("matched_order_id")
-        explicit_item_idx = inv_pos.get("matched_item_index")
-
-        if explicit_order_id is not None and explicit_item_idx is not None:
-            for op_idx, op in enumerate(order_positions):
-                if op["order_id"] == explicit_order_id and op["item_index"] == explicit_item_idx and op_idx not in matched_order_indices:
-                    best_match = op_idx
-                    break
-
-        # Fuzzy match by article name
-        if best_match is None:
-            inv_name = (inv_pos.get("article_name") or "").lower().strip()
-            for op_idx, op in enumerate(order_positions):
-                if op_idx in matched_order_indices:
-                    continue
-                op_name = (op.get("article_name") or "").lower().strip()
-                if inv_name and op_name and (inv_name in op_name or op_name in inv_name):
-                    score = 2
-                elif inv_name and op_name and inv_name[:10] == op_name[:10]:
-                    score = 1
-                else:
-                    score = 0
-                if score > best_score:
-                    best_score = score
-                    best_match = op_idx
-
-        if best_match is not None:
-            matched_order_indices.add(best_match)
-            op = order_positions[best_match]
-
-            # Quantity comparison
-            inv_qty = inv_pos.get("quantity", 0) or 0
-            order_qty = op["order_quantity"]
-            received_qty = op["received_quantity"]
-            compare_qty = received_qty if received_qty > 0 else order_qty
-            qty_diff = inv_qty - compare_qty
-            qty_diff_pct = round((qty_diff / compare_qty * 100), 1) if compare_qty else 0
-
-            # Price comparison
-            inv_price = inv_pos.get("price_per_1000", 0) or 0
-            order_price = op["purchase_price_per_1000"]
-            price_diff = round(inv_price - order_price, 2)
-            price_diff_pct = round((price_diff / order_price * 100), 1) if order_price else 0
-
-            # Determine status
-            qty_ok = abs(qty_diff_pct) <= 5
-            price_ok = abs(price_diff_pct) <= 2
-            if qty_ok and price_ok:
-                status = "ok"
-            elif abs(qty_diff_pct) > 20 or abs(price_diff_pct) > 10:
-                status = "critical"
-                deviations_count += 1
-            else:
-                status = "warning"
-                deviations_count += 1
-
-            matching_results.append({
-                "invoice_position": inv_pos,
-                "order_position": op,
-                "quantity_comparison": {
-                    "invoice_qty": inv_qty,
-                    "order_qty": order_qty,
-                    "received_qty": received_qty,
-                    "compare_qty": compare_qty,
-                    "difference": qty_diff,
-                    "difference_pct": qty_diff_pct,
-                    "status": "ok" if qty_ok else ("critical" if abs(qty_diff_pct) > 20 else "warning"),
-                },
-                "price_comparison": {
-                    "invoice_price_per_1000": inv_price,
-                    "order_price_per_1000": order_price,
-                    "difference": price_diff,
-                    "difference_pct": price_diff_pct,
-                    "status": "ok" if price_ok else ("critical" if abs(price_diff_pct) > 10 else "warning"),
-                },
-                "status": status,
-            })
-        else:
-            # No match found
-            deviations_count += 1
-            matching_results.append({
-                "invoice_position": inv_pos,
-                "order_position": None,
-                "quantity_comparison": None,
-                "price_comparison": None,
-                "status": "unmatched",
-            })
-
-    # Unmatched order positions
-    for op_idx, op in enumerate(order_positions):
-        if op_idx not in matched_order_indices:
-            deviations_count += 1
-            matching_results.append({
-                "invoice_position": None,
-                "order_position": op,
-                "quantity_comparison": None,
-                "price_comparison": None,
-                "status": "missing_in_invoice",
-            })
-
-    matched_count = sum(1 for r in matching_results if r["status"] in ("ok", "warning", "critical"))
-    overall_status = "ok" if deviations_count == 0 and matched_count > 0 else (
-        "abweichungen" if deviations_count > 0 else "keine_positionen"
-    )
-
-    # Save matching status
-    await db.incoming_invoices.update_one(
-        {"id": invoice_id},
-        {"$set": {"matching_status": overall_status}}
-    )
-
-    return {
-        "invoice_id": invoice_id,
-        "order_positions": order_positions,
-        "invoice_positions": inv_positions,
-        "matching_results": matching_results,
-        "summary": {
-            "total_order_positions": len(order_positions),
-            "total_invoice_positions": len(inv_positions),
-            "matched": matched_count,
-            "deviations": deviations_count,
-            "status": overall_status,
-        },
-    }

@@ -31,7 +31,9 @@ const SupplierDetailPage = ({ apiClient }) => {
     payment_terms: 'net_30',
     payment_method: 'bank_transfer',
     language: 'de',
+    vat_id: '',
     is_vat_free: false,
+    datev_kreditor_account: '',
     notes: '',
     is_active: true,
     created_at: new Date().toISOString(),
@@ -300,6 +302,19 @@ const SupplierDetailPage = ({ apiClient }) => {
                 <div>
                   <label className="form-label">Lieferantennummer</label>
                   <p className="text-gray-900">{displayData.supplier_number || '-'}</p>
+                </div>
+                <div>
+                  <label className="form-label">USt-IdNr.</label>
+                  {editing ? (
+                    <Input
+                      value={editForm.vat_id || ''}
+                      onChange={(e) => setEditForm({ ...editForm, vat_id: e.target.value })}
+                      placeholder="z. B. IT01234567890"
+                      data-testid="supplier-vat-id"
+                    />
+                  ) : (
+                    <p className="text-gray-900">{displayData.vat_id || '-'}</p>
+                  )}
                 </div>
               </div>
             </div>
@@ -615,6 +630,22 @@ const SupplierDetailPage = ({ apiClient }) => {
                      displayData.payment_terms === 'net_60' ? '60 Tage' : '-'}
                   </p>
                 )}
+              </div>
+
+              <div>
+                <label className="form-label">DATEV-Kreditorenkonto</label>
+                {editing ? (
+                  <input
+                    className="form-input"
+                    value={editForm.datev_kreditor_account || ''}
+                    onChange={(e) => setEditForm({ ...editForm, datev_kreditor_account: e.target.value })}
+                    placeholder="z. B. 70001"
+                    data-testid="datev-kreditor-input"
+                  />
+                ) : (
+                  <p className="text-gray-900">{displayData.datev_kreditor_account || '-'}</p>
+                )}
+                <p className="text-xs text-gray-400 mt-1">Leer lassen — beim DATEV-Export wird eine Nummer vergeben.</p>
               </div>
 
               <div>

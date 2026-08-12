@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Plus, Edit, Trash2, FileText, FileCode2, Download, Send, CheckCircle, ClipboardList, Ban, CreditCard, Wallet, MoreVertical, History } from 'lucide-react';
+import { Plus, Edit, Trash2, FileText, Download, Send, CheckCircle, ClipboardList, Ban, CreditCard, Wallet, MoreVertical, History, AlertTriangle } from 'lucide-react';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuLabel } from '../ui/dropdown-menu';
 import InvoiceFormModal, { calculateItemTotal, calculateInvoiceTotal } from './modals/InvoiceFormModal';
 import PaymentModal from './modals/PaymentModal';
@@ -7,12 +7,19 @@ import PaymentHistoryModal from './modals/PaymentHistoryModal';
 import VorkasseModal from './modals/VorkasseModal';
 import CreditNoteModal from './modals/CreditNoteModal';
 import EmailModal from './modals/EmailModal';
-import EInvoiceModal from './modals/EInvoiceModal';
 import FinalInvoiceModal from './modals/FinalInvoiceModal';
 import { DeliveryNoteSelectionModal, OrderConfirmationSelectionModal } from './modals/SourceSelectionModals';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import downloadViaServerUrl from '../../utils/downloadFile';
+// Der Server liefert `gross_total` inklusive Klischeekosten und mit dem
+// tatsächlichen Steuerfall (steuerfreie Ausfuhr/EU). Die Clientformel in
+// InvoiceFormModal kennt beides nicht und dient nur noch dem Formular.
+const grossOf = (invoice) =>
+  Number.isFinite(invoice?.gross_total)
+    ? invoice.gross_total
+    : calculateInvoiceTotal(invoice?.items || []).grossTotal;
+
 const EMPTY_ITEM = {
   article_id: '', article_name: '', article_number: '', description: '',
   quantity: 0, price_per_1000: 0, total_price: 0, tax_rate: 19.0,
@@ -51,9 +58,6 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [emailInvoice, setEmailInvoice] = useState(null);
   const [emailForm, setEmailForm] = useState({ recipient_email: '', subject: '', message: '' });
-  const [showEInvoiceModal, setShowEInvoiceModal] = useState(false);
-  const [selectedInvoiceForEInvoice, setSelectedInvoiceForEInvoice] = useState(null);
-  const [eInvoiceFormats, setEInvoiceFormats] = useState([]);
   const [showCreditNoteModal, setShowCreditNoteModal] = useState(false);
   const [selectedInvoiceForCredit, setSelectedInvoiceForCredit] = useState(null);
   const [creditNoteData, setCreditNoteData] = useState({
@@ -84,7 +88,6 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
 
   useEffect(() => {
     fetchInvoices();
-    apiClient.get('/einvoice-formats').then(r => setEInvoiceFormats(r.data.formats)).catch(() => {});
   }, [fetchInvoices, apiClient]);
 
   const getCustomerName = (customerId) => {
@@ -218,26 +221,22 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
     if (!emailInvoice) return;
     try {
       await apiClient.post(`/invoices/${emailInvoice.id}/send-email`, emailForm);
-      alert('Rechnung wurde erfolgreich versendet!');
+      toast({ title: 'Versendet', description: 'Die Rechnung wurde als ZUGFeRD-PDF verschickt.' });
       setShowEmailModal(false); setEmailInvoice(null); fetchInvoices();
-    } catch (e) { console.error('Fehler beim Senden:', e); alert('Fehler beim Versenden der Rechnung.'); }
-  };
-
-  // ---- E-Invoice ----
-  const handleDownloadEInvoice = (invoiceId, invoiceNumber, format) => {
-    const fileExtension = format === 'xrechnung' ? 'xml' : 'pdf';
-    const filePrefix = format === 'xrechnung' ? 'XRechnung' : 'ZUGFeRD';
-    const filename = `${filePrefix}_${invoiceNumber}.${fileExtension}`;
-    const ok = downloadViaServerUrl(`/invoices/${invoiceId}/einvoice/${format}`);
-    if (ok) {
-      toast({ title: 'Download gestartet', description: `${filename} wird heruntergeladen.` });
-      // DB-Flag wird serverseitig beim Generieren gesetzt – Liste nachladen,
-      // damit die Status-Badges im Modal nach kurzer Zeit grün werden.
-      setTimeout(fetchInvoices, 2500);
-    } else {
-      toast({ title: 'Download fehlgeschlagen', description: 'Bitte melde dich neu an.', variant: 'destructive' });
+    } catch (e) {
+      console.error('Fehler beim Senden:', e);
+      // Der Versand bricht ab, wenn die E-Rechnung nicht erzeugt werden kann —
+      // die fehlenden Angaben stehen im Fehlerobjekt und gehören dem Nutzer gesagt.
+      const detail = e?.response?.data?.detail;
+      const errors = detail?.errors;
+      toast({
+        title: errors ? 'E-Rechnung unvollständig' : 'Fehler beim Versenden',
+        description: errors ? errors.join(' · ') : (detail?.message || detail || 'Die Rechnung wurde nicht verschickt.'),
+        variant: 'destructive',
+      });
     }
   };
+
 
   // ---- Credit Note ----
   const handleShowCreditNoteModal = (invoice) => {
@@ -335,8 +334,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   // ---- Vorkasse ----
   const openVorkasseModal = (invoice) => {
     setVorkasseInvoice(invoice);
-    const total = calculateInvoiceTotal(invoice.items);
-    setVorkasseForm({ amount: total.grossTotal.toFixed(2), date: new Date().toISOString().split('T')[0] });
+    setVorkasseForm({ amount: grossOf(invoice).toFixed(2), date: new Date().toISOString().split('T')[0] });
     setShowVorkasseModal(true);
   };
 
@@ -395,7 +393,6 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
             </thead>
             <tbody>
               {invoices.map((invoice) => {
-                const total = calculateInvoiceTotal(invoice.items);
                 const statusBadge = getStatusBadge(invoice.status);
                 const isStorniert = invoice.status === 'storniert';
                 const isStorno = invoice.is_storno;
@@ -408,6 +405,15 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
                         {invoice.is_vorkasse && <span className="text-xs bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded font-medium" data-testid="vorkasse-badge">VK</span>}
                         {invoice.is_final_invoice && <span className="text-xs bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded font-medium" data-testid="final-invoice-badge">SR</span>}
                         {invoice.invoice_number}
+                        {invoice.einvoice_ready === false && (
+                          <span
+                            className="inline-flex items-center gap-1 text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-medium cursor-help"
+                            title={`Keine E-Rechnung möglich:\n• ${(invoice.einvoice_errors || []).join('\n• ')}`}
+                            data-testid="einvoice-warning"
+                          >
+                            <AlertTriangle className="h-3 w-3" /> E-Rechnung
+                          </span>
+                        )}
                       </div>
                       {isStorno && invoice.storno_of_invoice_number && (
                         <div className="text-xs text-gray-500 mt-0.5">Storno zu: {invoice.storno_of_invoice_number}</div>
@@ -426,7 +432,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
                     <td>{new Date(invoice.invoice_date).toLocaleDateString('de-DE')}</td>
                     <td>{new Date(invoice.due_date).toLocaleDateString('de-DE')}</td>
                     <td className={`font-semibold ${isStorno ? 'text-red-600' : ''}`}>
-                      {total.grossTotal.toFixed(2)}
+                      {grossOf(invoice).toFixed(2)}
                       {invoice.paid_amount > 0 && invoice.status !== 'paid' && (
                         <div className="text-xs text-green-600">Bezahlt: {invoice.paid_amount.toFixed(2)}</div>
                       )}
@@ -478,9 +484,6 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
                                   <DropdownMenuLabel className="text-xs text-gray-500">Versand</DropdownMenuLabel>
                                   <DropdownMenuItem onClick={() => handleOpenEmailModal(invoice)} data-testid="send-email-btn">
                                     <Send className="h-4 w-4 mr-2" /> Per E-Mail versenden
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem onClick={() => { setSelectedInvoiceForEInvoice(invoice); setShowEInvoiceModal(true); }} data-testid="einvoice-btn">
-                                    <FileCode2 className="h-4 w-4 mr-2" /> E-Rechnung (XRechnung/ZUGFeRD)
                                   </DropdownMenuItem>
                                   <DropdownMenuSeparator />
                                   <DropdownMenuLabel className="text-xs text-gray-500">Finanzen</DropdownMenuLabel>
@@ -537,10 +540,6 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
       {showModal && (
         <InvoiceFormModal formData={formData} setFormData={setFormData} editingInvoice={editingInvoice}
           onSubmit={handleSubmit} onClose={resetForm} customers={customers} />
-      )}
-      {showEInvoiceModal && selectedInvoiceForEInvoice && (
-        <EInvoiceModal invoice={selectedInvoiceForEInvoice} formats={eInvoiceFormats}
-          onDownload={handleDownloadEInvoice} onClose={() => setShowEInvoiceModal(false)} />
       )}
       {showFromDeliveryNote && (
         <DeliveryNoteSelectionModal deliveryNotes={deliveryNotes} customers={customers}

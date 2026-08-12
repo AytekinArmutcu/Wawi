@@ -48,6 +48,11 @@ class Customer(BaseModel):
     neutral_labels: bool = False
     frei_haus: bool = False
     
+    # DATEV
+    #: Debitorenkonto für den Buchungsstapel. Wird beim Export fortlaufend
+    #: vorbelegt und dann fest gespeichert, damit die Nummer stabil bleibt.
+    datev_debitor_account: Optional[str] = None
+
     # MwSt.
     is_vat_free: bool = False
     
@@ -100,6 +105,11 @@ class CustomerCreate(BaseModel):
     neutral_labels: bool = False
     frei_haus: bool = False
     
+    # DATEV
+    #: Debitorenkonto für den Buchungsstapel. Wird beim Export fortlaufend
+    #: vorbelegt und dann fest gespeichert, damit die Nummer stabil bleibt.
+    datev_debitor_account: Optional[str] = None
+
     # MwSt.
     is_vat_free: bool = False
     

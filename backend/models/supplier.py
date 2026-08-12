@@ -33,7 +33,13 @@ class Supplier(BaseModel):
     payment_method: PaymentMethod = PaymentMethod.BANK_TRANSFER
     language: BusinessLanguage = BusinessLanguage.GERMAN
     
+    # DATEV: Kreditorenkonto für den Buchungsstapel (siehe Kunde/Debitor)
+    datev_kreditor_account: Optional[str] = None
+
     # MwSt.
+    #: USt-IdNr. des Lieferanten — Pflichtangabe bei innergemeinschaftlichem
+    #: Erwerb und Grundlage für einen späteren Kreditoren-Stammdatenexport.
+    vat_id: Optional[str] = None
     is_vat_free: bool = False
     
     # Lieferzeit (Wochen)
@@ -74,7 +80,13 @@ class SupplierCreate(BaseModel):
     payment_method: PaymentMethod = PaymentMethod.BANK_TRANSFER
     language: BusinessLanguage = BusinessLanguage.GERMAN
     
+    # DATEV: Kreditorenkonto für den Buchungsstapel (siehe Kunde/Debitor)
+    datev_kreditor_account: Optional[str] = None
+
     # MwSt.
+    #: USt-IdNr. des Lieferanten — Pflichtangabe bei innergemeinschaftlichem
+    #: Erwerb und Grundlage für einen späteren Kreditoren-Stammdatenexport.
+    vat_id: Optional[str] = None
     is_vat_free: bool = False
     
     # Lieferzeit (Wochen)

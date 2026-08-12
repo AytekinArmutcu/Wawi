@@ -157,8 +157,12 @@ class InvoiceResponse(BaseModel):
     freight_id: Optional[str] = None
 
     pdf_generated: bool = False
-    e_invoice_generated: bool = False
     zugferd_generated: bool = False
+
+    # E-Rechnung: wird beim Lesen geprüft, nicht gespeichert. Fehlt etwas,
+    # kommt das PDF ohne factur-x.xml und der Versand wird abgelehnt.
+    einvoice_ready: bool = True
+    einvoice_errors: List[str] = []
 
     # Storno-Referenz
     storno_of_invoice_id: Optional[str] = None
@@ -235,7 +239,6 @@ class Invoice(BaseModel):
     freight_id: Optional[str] = None
 
     pdf_generated: bool = False
-    e_invoice_generated: bool = False
     zugferd_generated: bool = False
 
     # Storno-Referenz: Verknüpfung zwischen Original und Storno-Rechnung
