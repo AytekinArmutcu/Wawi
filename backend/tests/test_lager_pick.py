@@ -15,30 +15,62 @@ def headers():
     return {"Authorization": f"Bearer {r.json()['access_token']}", "Content-Type": "application/json"}
 
 
+# Artikel-IDs dieser Suite. Echte Artikel tragen UUIDs, sind also von den
+# Aufräumfiltern nie betroffen.
+TEST_ARTICLE_PREFIX = "art-"
+
+#: Kunden, die ein Test angelegt hat – werden nach jedem Test entfernt.
+_created_customers: list = []
+
+
 def _create_customer(headers, **overrides):
-    payload = {"first_name": "X", "last_name": f"Y_{uuid.uuid4().hex[:6]}"}
+    # Nummer explizit setzen: `generate_customer_number` zählt Dokumente, eine
+    # gezogene und dann gelöschte Nummer risse eine Lücke und der nächste echte
+    # Kunde liefe in einen Duplicate-Key.
+    payload = {
+        "first_name": "X",
+        "last_name": f"Y_{uuid.uuid4().hex[:6]}",
+        "customer_number": f"TMP-{uuid.uuid4().hex[:8]}",
+    }
     payload.update(overrides)
     r = requests.post(f"{BASE_URL}/api/customers", json=payload, headers=headers, timeout=15)
+    assert r.status_code == 200, r.text
+    created = r.json()
+    _created_customers.append(created["id"])
+    return created
+
+
+def _warehouse(headers):
+    """Das eigene Lager. Existiert immer – es legt sich selbst an."""
+    r = requests.get(f"{BASE_URL}/api/customers/internal-warehouse", headers=headers, timeout=15)
     assert r.status_code == 200, r.text
     return r.json()
 
 
-def _cleanup_warehouse(headers):
-    r = requests.get(f"{BASE_URL}/api/customers/internal-warehouse", headers=headers, timeout=15)
-    if r.status_code == 200:
-        wc = r.json()
-        all_items = requests.get(f"{BASE_URL}/api/packing-items", headers=headers, timeout=15).json()
-        for i in all_items:
-            if i.get("customer_id") == wc["id"]:
-                requests.delete(f"{BASE_URL}/api/packing-items/{i['id']}", headers=headers, timeout=15)
-        requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=15)
+def _cleanup_test_data(headers):
+    """Positionen mit Test-Artikel-ID wegräumen, dazu die eigenen Testkunden.
+
+    Früher löschte diese Suite **alle** Positionen des Lager-Kunden und den
+    Lager-Kunden gleich mit. Auf einer Datenbank mit echtem Bestand war das
+    Datenverlust — genau so ist am 2026-08-12 eine geplante Auslagerung
+    verschwunden. Gefiltert wird jetzt über die Artikel-ID: echte Artikel tragen
+    UUIDs, `art-…` kommt ausschließlich aus Tests. Damit räumt der Lauf auch
+    Reste anderer Suiten mit auf — gewollt, denn liegengebliebene Testware
+    verfälscht sonst den FIFO.
+    """
+    items = requests.get(f"{BASE_URL}/api/packing-items", headers=headers, timeout=30).json()
+    for item in items:
+        if str(item.get("article_id") or "").startswith(TEST_ARTICLE_PREFIX):
+            requests.delete(f"{BASE_URL}/api/packing-items/{item['id']}", headers=headers, timeout=15)
+    while _created_customers:
+        requests.delete(f"{BASE_URL}/api/customers/{_created_customers.pop()}", headers=headers, timeout=15)
 
 
 @pytest.fixture(autouse=True)
 def reset_warehouse(headers):
-    _cleanup_warehouse(headers)
+    _cleanup_test_data(headers)
     yield
-    _cleanup_warehouse(headers)
+    _cleanup_test_data(headers)
 
 
 def _create_lager_item(headers, wc, article_id, variant_id, qty):
@@ -63,7 +95,7 @@ def _create_lager_item(headers, wc, article_id, variant_id, qty):
 
 
 def test_lager_pick_fifo_consumes_oldest_first(headers):
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers, company="Echter Kunde")
 
     a1 = _create_lager_item(headers, wc, "art-X", "var-X", 1000)  # älter
@@ -98,7 +130,7 @@ def test_lager_pick_fifo_consumes_oldest_first(headers):
 
 
 def test_lager_pick_consumes_across_multiple_items(headers):
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers)
     _create_lager_item(headers, wc, "art-Y", "var-Y", 500)
     _create_lager_item(headers, wc, "art-Y", "var-Y", 800)
@@ -117,7 +149,7 @@ def test_lager_pick_consumes_across_multiple_items(headers):
 
 def test_lager_pick_partial_shortfall(headers):
     """Wenn weniger Bestand als gefordert, wird so viel wie möglich entnommen + Hinweis."""
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers)
     _create_lager_item(headers, wc, "art-Z", "var-Z", 300)
 
@@ -134,7 +166,7 @@ def test_lager_pick_partial_shortfall(headers):
 
 
 def test_lager_pick_rejects_invalid_input(headers):
-    _create_customer(headers, company="Lager", is_internal_warehouse=True)
+    _warehouse(headers)
     # quantity = 0
     r = requests.post(f"{BASE_URL}/api/packing-items/lager-pick",
                       json={"article_id": "x", "quantity": 0, "customer_id": "y"},
@@ -143,7 +175,7 @@ def test_lager_pick_rejects_invalid_input(headers):
 
 
 def test_lager_pick_rejects_warehouse_as_target(headers):
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     _create_lager_item(headers, wc, "art-A", "var-A", 100)
     r = requests.post(f"{BASE_URL}/api/packing-items/lager-pick",
                       json={"article_id": "art-A", "variant_id": "var-A",
@@ -154,7 +186,7 @@ def test_lager_pick_rejects_warehouse_as_target(headers):
 
 def test_lager_pick_marks_fully_consumed_as_versendet(headers):
     """Lager-Item, das auf 0 reduziert wird, bekommt Status 'versendet' (raus aus dem Bestand)."""
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers)
     src = _create_lager_item(headers, wc, "art-Q", "var-Q", 500)
 
@@ -174,7 +206,7 @@ def test_lager_pick_marks_fully_consumed_as_versendet(headers):
 def test_lager_pick_reduces_packed_quantity_too(headers):
     """`quantity_packed` muss beim Entnehmen mitsinken, sonst kann es die
     Gesamtmenge übersteigen (Anzeige "900/800" in der Packliste)."""
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers)
     src = _create_lager_item(headers, wc, "art-P", "var-P", 1000)
     requests.put(
@@ -203,7 +235,7 @@ def test_lager_pick_scheduled_reserves_now_and_stays_open(headers):
     Lager-Kunden, der Empfaenger steht in `planned_customer_id`."""
     from datetime import datetime, timedelta, timezone as _tz
 
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers)
     src = _create_lager_item(headers, wc, "art-S", "var-S", 5000)
 
@@ -235,7 +267,7 @@ def test_lager_pick_scheduled_reserves_now_and_stays_open(headers):
 
 def test_lager_pick_without_schedule_goes_straight_to_packaging(headers):
     """Regression: ohne `scheduled_at` bleibt das bisherige Verhalten."""
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers)
     _create_lager_item(headers, wc, "art-T", "var-T", 1000)
 
@@ -257,7 +289,7 @@ def test_lager_pick_without_schedule_goes_straight_to_packaging(headers):
 def test_lager_pick_rejects_past_schedule(headers):
     from datetime import datetime, timedelta, timezone as _tz
 
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers)
     _create_lager_item(headers, wc, "art-U", "var-U", 1000)
 
@@ -294,7 +326,7 @@ def _plan(headers, article_id, variant_id, qty, customer_id, days_ahead):
 def test_planned_pick_stays_in_stock_as_own_position(headers):
     """Die reservierte Menge bleibt beim Lager-Kunden, erscheint als eigene
     geplante Zeile und faellt NICHT in die Bestandszeile des Artikels."""
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers, company="Ziel GmbH")
     _create_lager_item(headers, wc, "art-PL", "var-PL", 5000)
 
@@ -318,7 +350,7 @@ def test_planned_pick_stays_in_stock_as_own_position(headers):
 
 
 def test_planned_pick_not_in_packlist_before_handover(headers):
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers)
     _create_lager_item(headers, wc, "art-PL2", "var-PL2", 4000)
     body = _plan(headers, "art-PL2", "var-PL2", 1000, target["id"], 30).json()
@@ -331,7 +363,7 @@ def test_planned_pick_not_in_packlist_before_handover(headers):
 
 def test_fifo_skips_reserved_positions(headers):
     """Eine neue Auslagerung darf reservierte Mengen nicht aufzehren."""
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers)
     src = _create_lager_item(headers, wc, "art-PL3", "var-PL3", 1000)
     plan = _plan(headers, "art-PL3", "var-PL3", 400, target["id"], 30).json()
@@ -355,7 +387,7 @@ def test_fifo_skips_reserved_positions(headers):
 
 def test_handover_moves_planned_position_to_packlist(headers):
     """Innerhalb des Vorlaufs (7 Tage) wandert die Position zum Zielkunden."""
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers, company="Ziel GmbH")
     _create_lager_item(headers, wc, "art-PL4", "var-PL4", 3000)
 
@@ -377,7 +409,7 @@ def test_handover_moves_planned_position_to_packlist(headers):
 
 def test_handover_leaves_far_future_plan_in_stock(headers):
     """Ausserhalb des Vorlaufs bleibt die Position im Lager."""
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers)
     _create_lager_item(headers, wc, "art-PL5", "var-PL5", 3000)
     body = _plan(headers, "art-PL5", "var-PL5", 900, target["id"], 30).json()
@@ -390,7 +422,7 @@ def test_handover_leaves_far_future_plan_in_stock(headers):
 
 
 def test_cancel_plan_returns_quantity_to_free_stock(headers):
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     target = _create_customer(headers)
     _create_lager_item(headers, wc, "art-PL6", "var-PL6", 5000)
     body = _plan(headers, "art-PL6", "var-PL6", 2000, target["id"], 30).json()
@@ -414,7 +446,7 @@ def test_cancel_plan_returns_quantity_to_free_stock(headers):
 
 
 def test_cancel_plan_rejects_unplanned_position(headers):
-    wc = _create_customer(headers, company="Lager AG", is_internal_warehouse=True)
+    wc = _warehouse(headers)
     src = _create_lager_item(headers, wc, "art-PL7", "var-PL7", 1000)
     r = requests.post(
         f"{BASE_URL}/api/packing-items/cancel-lager-plan",

@@ -291,7 +291,12 @@ const CustomersPage = ({ apiClient }) => {
                     </div>
                     <p className="text-sm text-gray-500 flex items-center gap-2">
                       #{customer.customer_number}
-                      {customer.customer_type === 'interessent' ? (
+                      {customer.is_internal_warehouse ? (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[#86154B] text-white font-medium"
+                          title="Systemdatensatz für das eigene Lager – auswählbar wie ein Kunde, damit Ware direkt eingelagert werden kann">
+                          Eigenes Lager
+                        </span>
+                      ) : customer.customer_type === 'interessent' ? (
                         <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Interessent</span>
                       ) : (
                         <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-green-100 text-green-700 font-medium">Kunde</span>

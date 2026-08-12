@@ -1,5 +1,13 @@
-"""Tests für den Lager-Kunden (is_internal_warehouse), Stock-Aggregation und
-das Customer-Reroute beim Split mit Grund "Lagerware"."""
+"""Tests für das eigene Lager: Selbstanlage, Schutz des Kennzeichens,
+Bestands-Aggregation und das Customer-Reroute beim Split nach „Lagerware".
+
+Seit 2026-08-12 legt sich der Lager-Kunde selbst an
+(`services/logistics_service.ensure_warehouse_customer`) — es gibt keine
+Checkbox mehr. Die Tests arbeiten deshalb mit dem **vorhandenen** Lager und
+räumen ihre Positionen hinterher weg, statt sich ein eigenes anzulegen.
+Artikel-IDs sind je Lauf eindeutig, damit echter Bestand die Zusicherungen
+nicht stört.
+"""
 import os
 import uuid
 
@@ -7,176 +15,152 @@ import pytest
 import requests
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
+ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")
+ADMIN_PASSWORD = os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
 
 
 @pytest.fixture(scope="module")
 def headers():
-    r = requests.post(
-        f"{BASE_URL}/api/auth/login",
-        json={"email": "admin@test.de", "password": "admin123"},
-        timeout=15,
-    )
-    assert r.status_code == 200, r.text
-    return {
-        "Authorization": f"Bearer {r.json()['access_token']}",
-        "Content-Type": "application/json",
-    }
+    if not BASE_URL:
+        pytest.skip("REACT_APP_BACKEND_URL nicht gesetzt")
+    try:
+        r = requests.post(f"{BASE_URL}/api/auth/login",
+                          json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}, timeout=15)
+    except requests.RequestException as exc:
+        pytest.skip(f"Backend nicht erreichbar: {exc}")
+    if r.status_code != 200:
+        pytest.skip("Login fehlgeschlagen")
+    return {"Authorization": f"Bearer {r.json()['access_token']}",
+            "Content-Type": "application/json"}
 
 
-def _create_customer(headers, **overrides):
-    payload = {
-        "first_name": "Eigen",
-        "last_name": f"Lager_{uuid.uuid4().hex[:6]}",
-        "company": f"Lagerfirma_{uuid.uuid4().hex[:6]}",
-    }
-    payload.update(overrides)
-    r = requests.post(f"{BASE_URL}/api/customers", json=payload, headers=headers, timeout=15)
+@pytest.fixture(scope="module")
+def warehouse(headers):
+    r = requests.get(f"{BASE_URL}/api/customers/internal-warehouse", headers=headers, timeout=15)
     assert r.status_code == 200, r.text
     return r.json()
 
 
-def _delete_customer(headers, cid):
-    requests.delete(f"{BASE_URL}/api/customers/{cid}", headers=headers, timeout=15)
+@pytest.fixture
+def created_items(headers):
+    """Sammelt angelegte Positionen und räumt sie am Ende weg."""
+    ids = []
+    yield ids
+    for item_id in ids:
+        requests.delete(f"{BASE_URL}/api/packing-items/{item_id}", headers=headers, timeout=15)
 
 
-def _delete_warehouse_customer(headers):
-    r = requests.get(f"{BASE_URL}/api/customers/internal-warehouse", headers=headers, timeout=15)
-    if r.status_code == 200:
-        _delete_customer(headers, r.json()["id"])
+def _packing_item(headers, created_items, **fields):
+    payload = {
+        "quantity_packed": 0,
+        "status": "offen",
+        **fields,
+    }
+    r = requests.post(f"{BASE_URL}/api/packing-items", json=payload, headers=headers, timeout=15)
+    assert r.status_code == 200, r.text
+    item = r.json()
+    created_items.append(item["id"])
+    return item
 
 
-@pytest.fixture(autouse=True)
-def cleanup_existing_warehouse(headers):
-    """Stellt sicher, dass keine Vorbedingung übrig bleibt."""
-    _delete_warehouse_customer(headers)
-    yield
-    _delete_warehouse_customer(headers)
+def _stock(headers) -> dict:
+    r = requests.get(f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=15)
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
-def test_create_warehouse_customer_and_get(headers):
-    c = _create_customer(headers, is_internal_warehouse=True)
-    assert c["is_internal_warehouse"] is True
-    r = requests.get(f"{BASE_URL}/api/customers/internal-warehouse", headers=headers, timeout=15)
-    assert r.status_code == 200
-    assert r.json()["id"] == c["id"]
+# --------------------------------------------------------------- Selbstanlage
+
+def test_lager_existiert_immer(warehouse):
+    """Kein Einrichtungsschritt: das Lager ist von Anfang an da."""
+    assert warehouse["is_internal_warehouse"] is True
+    assert warehouse["id"]
 
 
-def test_only_one_warehouse_customer_allowed(headers):
-    _create_customer(headers, is_internal_warehouse=True)
-    # Zweiter Versuch -> 400
+def test_lager_taucht_in_der_kundenliste_auf(headers, warehouse):
+    """Muss auswählbar bleiben — sonst kann man nicht direkt ins Lager bestellen."""
+    customers = requests.get(f"{BASE_URL}/api/customers", headers=headers, timeout=15).json()
+    assert warehouse["id"] in {c["id"] for c in customers}
+
+
+def test_lager_kennzeichen_ist_ueber_die_api_nicht_setzbar(headers):
+    """Sonst gäbe es zwei Lager und der Bestand hinge an zwei IDs."""
     r = requests.post(
         f"{BASE_URL}/api/customers",
-        json={"first_name": "X", "last_name": "Y", "is_internal_warehouse": True},
+        json={"first_name": "Test", "last_name": f"Lagerversuch_{uuid.uuid4().hex[:6]}",
+              "customer_number": f"TMP-{uuid.uuid4().hex[:8]}",
+              "is_internal_warehouse": True},
         headers=headers, timeout=15,
     )
+    assert r.status_code == 200, r.text
+    created = r.json()
+    try:
+        assert created["is_internal_warehouse"] is False
+    finally:
+        requests.delete(f"{BASE_URL}/api/customers/{created['id']}", headers=headers, timeout=15)
+
+
+def test_bearbeiten_verliert_das_kennzeichen_nicht(headers, warehouse):
+    """Das Formular schickt das Feld nicht mehr mit — ohne Schutz wäre der
+    Bestand nach einem simplen „Speichern" nicht mehr auffindbar."""
+    payload = {k: v for k, v in warehouse.items()
+               if k not in ("id", "created_at", "updated_at", "is_internal_warehouse")}
+    r = requests.put(f"{BASE_URL}/api/customers/{warehouse['id']}",
+                     json=payload, headers=headers, timeout=15)
+    assert r.status_code == 200, r.text
+    assert r.json()["is_internal_warehouse"] is True
+
+
+def test_lager_kann_nicht_geloescht_werden(headers, warehouse):
+    r = requests.delete(f"{BASE_URL}/api/customers/{warehouse['id']}", headers=headers, timeout=15)
     assert r.status_code == 400
-    assert "Lager-Kunde" in r.json()["detail"]
+    assert "Lager" in r.json()["detail"]
+    # und es ist wirklich noch da
+    assert requests.get(f"{BASE_URL}/api/customers/internal-warehouse",
+                        headers=headers, timeout=15).status_code == 200
 
 
-def test_update_to_warehouse_when_other_exists_fails(headers):
-    _create_customer(headers, is_internal_warehouse=True)
-    other = _create_customer(headers, is_internal_warehouse=False)
-    # PUT update: setze auf True -> 400
-    r = requests.put(
-        f"{BASE_URL}/api/customers/{other['id']}",
-        json={**other, "is_internal_warehouse": True},
-        headers=headers, timeout=15,
-    )
-    assert r.status_code == 400
+# ------------------------------------------------------------------- Bestand
 
+def test_bestand_aggregiert_je_artikel(headers, warehouse, created_items):
+    tag = uuid.uuid4().hex[:6]
+    art_a, art_b = f"art-A-{tag}", f"art-B-{tag}"
+    base = {"customer_id": warehouse["id"], "customer_name": warehouse.get("company"),
+            "customer_number": warehouse.get("customer_number")}
 
-def test_get_internal_warehouse_returns_404_when_none(headers):
-    r = requests.get(f"{BASE_URL}/api/customers/internal-warehouse", headers=headers, timeout=15)
-    assert r.status_code == 404
+    _packing_item(headers, created_items, **base, article_id=art_a,
+                  article_name=f"Artikel A {tag}", quantity_production=1000, status="offen")
+    _packing_item(headers, created_items, **base, article_id=art_a,
+                  article_name=f"Artikel A {tag}", quantity_production=500, status="versendet")
+    _packing_item(headers, created_items, **base, article_id=art_b,
+                  article_name=f"Artikel B {tag}", quantity_production=300, status="in_verpackung")
 
-
-def test_stock_endpoint_aggregates_per_article(headers):
-    wc = _create_customer(headers, is_internal_warehouse=True)
-
-    # 3 Items beim Lager-Kunden: 2x Artikel A, 1x Artikel B
-    def mk(article, status, qty):
-        return requests.post(
-            f"{BASE_URL}/api/packing-items",
-            json={
-                "customer_id": wc["id"],
-                "customer_name": wc["company"],
-                "customer_number": wc["customer_number"],
-                "article_id": f"art-{article}",
-                "article_name": f"Artikel {article}",
-                "quantity_production": qty,
-                "quantity_packed": 0,
-                "status": status,
-            },
-            headers=headers, timeout=15,
-        ).json()
-
-    mk("A", "offen", 1000)
-    mk("A", "versendet", 500)
-    mk("B", "in_verpackung", 300)
-
-    r = requests.get(f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=15)
-    assert r.status_code == 200
-    body = r.json()
-    assert body["warehouse_customer"]["id"] == wc["id"]
-    items_by_article = {i["article_name"]: i for i in body["items"]}
-    # Schlüssel heißen wie die Item-Status; `versendet` ist Historie und
-    # taucht deshalb weder als Menge noch als eigener Schlüssel auf.
-    assert items_by_article["Artikel A"]["offen"] == 1000
-    assert "versendet" not in items_by_article["Artikel A"]
-    assert items_by_article["Artikel B"]["in_verpackung"] == 300
-    # Totals
-    assert body["totals"]["offen"] == 1000
-    assert body["totals"]["in_verpackung"] == 300
-    assert body["totals"]["fertig"] == 0
+    body = _stock(headers)
+    rows = {i["article_id"]: i for i in body["items"]}
+    # `versendet` ist Historie: weder Menge noch eigener Schlüssel.
+    assert rows[art_a]["offen"] == 1000
+    assert "versendet" not in rows[art_a]
+    assert rows[art_b]["in_verpackung"] == 300
     assert "versendet" not in body["totals"]
 
 
-def test_stock_endpoint_ignores_versendet_completely(headers):
-    """Ein Artikel, von dem nur noch versendete Items existieren, darf gar
-    nicht mehr im Lagerbestand auftauchen."""
-    wc = _create_customer(headers, is_internal_warehouse=True)
-    requests.post(
-        f"{BASE_URL}/api/packing-items",
-        json={
-            "customer_id": wc["id"],
-            "customer_name": wc["company"],
-            "customer_number": wc["customer_number"],
-            "article_id": "art-GONE",
-            "article_name": "Artikel Ausgelagert",
-            "quantity_production": 2500,
-            "quantity_packed": 0,
-            "status": "versendet",
-        },
-        headers=headers, timeout=15,
-    )
-
-    body = requests.get(
-        f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=15
-    ).json()
-    names = [i["article_name"] for i in body["items"]]
-    assert "Artikel Ausgelagert" not in names
+def test_nur_versendete_positionen_sind_kein_bestand(headers, warehouse, created_items):
+    tag = uuid.uuid4().hex[:6]
+    art = f"art-GONE-{tag}"
+    _packing_item(headers, created_items, customer_id=warehouse["id"],
+                  customer_name=warehouse.get("company"), article_id=art,
+                  article_name=f"Ausgelagert {tag}", quantity_production=2500, status="versendet")
+    assert art not in {i["article_id"] for i in _stock(headers)["items"]}
 
 
-def test_stock_endpoint_delivers_reference_and_history(headers):
-    """Der Tab rendert Produkt-Infos und Historie direkt aus der Antwort –
-    beide Blöcke müssen deshalb mitgeliefert werden."""
-    wc = _create_customer(headers, is_internal_warehouse=True)
-    item = requests.post(
-        f"{BASE_URL}/api/packing-items",
-        json={
-            "customer_id": wc["id"],
-            "customer_name": wc["company"],
-            "customer_number": wc["customer_number"],
-            "article_id": "art-REF",
-            "article_name": "Artikel Referenz",
-            "quantity_production": 800,
-            "quantity_packed": 0,
-            "status": "offen",
-            "width": 100,
-            "length": 200,
-        },
-        headers=headers, timeout=15,
-    ).json()
+def test_bestand_liefert_referenz_und_historie(headers, warehouse, created_items):
+    """Der Tab rendert Produkt-Infos und Historie direkt aus der Antwort."""
+    tag = uuid.uuid4().hex[:6]
+    art = f"art-REF-{tag}"
+    item = _packing_item(headers, created_items, customer_id=warehouse["id"],
+                         customer_name=warehouse.get("company"), article_id=art,
+                         article_name=f"Referenz {tag}", quantity_production=800,
+                         status="offen", width=100, length=200)
     # warehouse_notes gibt es nur auf PackingItemUpdate – wie im echten Ablauf
     # (Verpackung/Split/Pick) kommen die Notizen per PUT dazu.
     requests.put(
@@ -185,14 +169,9 @@ def test_stock_endpoint_delivers_reference_and_history(headers):
         headers=headers, timeout=15,
     )
 
-    body = requests.get(
-        f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=15
-    ).json()
-    row = next(i for i in body["items"] if i["article_name"] == "Artikel Referenz")
-
+    row = next(i for i in _stock(headers)["items"] if i["article_id"] == art)
     assert row["reference"]["width"] == 100
     assert row["reference"]["length"] == 200
-    # Zwei Notiz-Zeilen → zwei Historien-Einträge
     assert row["history_count"] == 2
     assert {e["text"] for e in row["history"]} == {
         "[01.01.2026 10:00 UTC] Erste Notiz",
@@ -200,45 +179,30 @@ def test_stock_endpoint_delivers_reference_and_history(headers):
     }
 
 
-def test_split_with_lagerware_reroutes_customer(headers):
-    """Abgespaltene Lagerware muss beim Lager-Kunden landen und im Bestand auftauchen."""
-    wc = _create_customer(headers, is_internal_warehouse=True)
-    normal_cust = "real-cust-id"
+def test_split_nach_lagerware_routet_auf_das_lager_um(headers, warehouse, created_items):
+    """Abgespaltene Lagerware landet beim Lager und taucht im Bestand auf."""
+    tag = uuid.uuid4().hex[:6]
+    art = f"art-N-{tag}"
+    item = _packing_item(headers, created_items, customer_id="real-cust-id",
+                         customer_name="Normaler Kunde", customer_number="K-NORM",
+                         article_id=art, article_name=f"Artikel N {tag}",
+                         quantity_production=10000, status="offen")
 
-    # Item gehört einem normalen Kunden, die Teilmenge soll umgeroutet werden
-    create = requests.post(
-        f"{BASE_URL}/api/packing-items",
-        json={
-            "customer_id": normal_cust,
-            "customer_name": "Normaler Kunde",
-            "customer_number": "K-NORM",
-            "article_id": "art-N",
-            "article_name": "Artikel N",
-            "quantity_production": 10000,
-            "quantity_packed": 0,
-            "status": "offen",
-        },
-        headers=headers, timeout=15,
-    )
-    item = create.json()
-
-    r = requests.post(
-        f"{BASE_URL}/api/packing-items/split-off",
-        json={"packing_item_id": item["id"], "quantity": 3000, "target": "lager"},
-        headers=headers, timeout=15,
-    )
+    r = requests.post(f"{BASE_URL}/api/packing-items/split-off",
+                      json={"packing_item_id": item["id"], "quantity": 3000, "target": "lager"},
+                      headers=headers, timeout=15)
     assert r.status_code == 200, r.text
     assert r.json()["remaining_quantity"] == 7000
+    created_items.append(r.json()["new_item_id"])
 
-    # Das Original bleibt beim ursprünglichen Kunden
-    fresh = requests.get(
-        f"{BASE_URL}/api/packing-items/{item['id']}", headers=headers, timeout=15
-    ).json()
-    assert fresh["customer_id"] == normal_cust
+    fresh = requests.get(f"{BASE_URL}/api/packing-items/{item['id']}",
+                         headers=headers, timeout=15).json()
+    assert fresh["customer_id"] == "real-cust-id"
     assert fresh["quantity_production"] == 7000
 
-    # Aggregation muss die abgespaltene Menge als Lagerware aufzeigen
-    stock = requests.get(f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=15).json()
-    art_n = [i for i in stock["items"] if i["article_name"] == "Artikel N"]
-    assert len(art_n) == 1
-    assert art_n[0]["offen"] == 3000
+    row = next(i for i in _stock(headers)["items"] if i["article_id"] == art)
+    assert row["offen"] == 3000
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

@@ -43,7 +43,8 @@ async def get_dashboard_stats(current_user: User = Depends(get_current_user)):
     # Eingelagerte Menge: Lagerware des systemweiten Lager-Kunden im Status
     # `offen`. Gleiche Zählweise wie Logistik → Lagerbestand.
     warehouse_stock_quantity = 0
-    warehouse = await db.customers.find_one({"is_internal_warehouse": True}, {"_id": 0, "id": 1})
+    from services.logistics_service import ensure_warehouse_customer
+    warehouse = await ensure_warehouse_customer(db)
     if warehouse:
         stock_result = await db.packing_items.aggregate([
             {"$match": {"customer_id": warehouse["id"], "status": "offen"}},

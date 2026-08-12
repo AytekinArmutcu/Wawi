@@ -10,7 +10,7 @@ const EMPTY_CUSTOMER = {
   vat_id: '', language: 'de', sales_representative: '',
   is_vat_free: false, delivery_times: '', has_loading_dock: false,
   max_pallet_height: null, pallet_type: 'euro_pallet',
-  neutral_labels: false, is_internal_warehouse: false, notes: '', is_active: true
+  neutral_labels: false, notes: '', is_active: true
 };
 
 export default function useCustomerDetail({ customerId, apiClient, toast }) {

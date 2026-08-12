@@ -18,6 +18,58 @@ from models import (
 
 
 # ---------------------------------------------------------------------------
+# Der Lager-Kunde
+# ---------------------------------------------------------------------------
+
+# Das eigene Lager ist technisch ein Kunde: die Lagerpositionen sind
+# `packing_items`, und die brauchen einen Kunden. Er wird deshalb **automatisch
+# angelegt** statt von Hand über eine Checkbox markiert — seit 2026-08-12 gibt
+# es die nicht mehr. Sichtbar und auswählbar bleibt er trotzdem: eine Anfrage
+# oder Bestellung kann direkt auf das Lager laufen, damit Ware ohne Umweg
+# eingelagert wird.
+WAREHOUSE_CUSTOMER_NUMBER = "LAGER"
+WAREHOUSE_CUSTOMER_NAME = "Eigenes Lager"
+
+
+async def ensure_warehouse_customer(db) -> dict:
+    """Den Lager-Kunden liefern; ihn anlegen, falls es ihn noch nicht gibt.
+
+    Idempotent und die einzige Stelle, die den Datensatz erzeugt. Ein bereits
+    vorhandener (früher von Hand markierter) Lager-Kunde wird unverändert
+    übernommen — an seiner ID hängt der gesamte Bestand.
+
+    Die Kundennummer ist bewusst ``LAGER`` statt aus dem ``K-``-Kreis: der zählt
+    Dokumente (`generate_customer_number`), und eine gezogene Nummer für einen
+    internen Datensatz verschöbe alle folgenden.
+    """
+    warehouse = await db.customers.find_one({"is_internal_warehouse": True})
+    if warehouse:
+        return warehouse
+
+    company = await db.company_settings.find_one({}, {"_id": 0, "company_name": 1}) or {}
+    label = f"{company.get('company_name')} Lager".strip() if company.get("company_name") else WAREHOUSE_CUSTOMER_NAME
+    now = datetime.now(timezone.utc)
+    warehouse = {
+        "id": str(_uuid.uuid4()),
+        "customer_number": WAREHOUSE_CUSTOMER_NUMBER,
+        "customer_type": "kunde",
+        "company": label,
+        "first_name": "",
+        "last_name": label,
+        "is_internal_warehouse": True,
+        "is_active": True,
+        "contacts": [],
+        "delivery_addresses": [],
+        "notes": "Systemdatensatz für das eigene Lager – wird automatisch geführt.",
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.customers.insert_one(dict(warehouse))
+    warehouse.pop("_id", None)
+    return warehouse
+
+
+# ---------------------------------------------------------------------------
 # Vererbung beim Abspalten einer Teilmenge
 # ---------------------------------------------------------------------------
 
@@ -314,15 +366,7 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
 
     target_label = cfg["label"]
     if target == "lager":
-        warehouse = await db.customers.find_one({"is_internal_warehouse": True})
-        if not warehouse:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Kein Lager-Kunde definiert. Bitte in den Stammdaten bei einem "
-                    "Kunden „Eigenes Lager (Lagerware-Kunde)\" aktivieren."
-                ),
-            )
+        warehouse = await ensure_warehouse_customer(db)
         new_item["customer_id"] = warehouse["id"]
         new_item["customer_number"] = warehouse.get("customer_number")
         new_item["customer_name"] = (
@@ -704,9 +748,7 @@ async def perform_lager_pick(
 
     scheduled_dt = parse_future_timestamp(scheduled_at, "Geplanter Zeitpunkt") if scheduled_at else None
 
-    warehouse = await db.customers.find_one({"is_internal_warehouse": True})
-    if not warehouse:
-        raise HTTPException(status_code=400, detail="Kein Lager-Kunde definiert")
+    warehouse = await ensure_warehouse_customer(db)
 
     target_customer = await db.customers.find_one({"id": customer_id})
     if not target_customer:
@@ -875,7 +917,7 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
     if not item:
         raise HTTPException(status_code=404, detail="Position nicht gefunden")
 
-    warehouse = await db.customers.find_one({"is_internal_warehouse": True}, {"_id": 0, "id": 1})
+    warehouse = await ensure_warehouse_customer(db)
     if not warehouse or item.get("customer_id") != warehouse["id"]:
         raise HTTPException(
             status_code=400,
@@ -978,11 +1020,9 @@ async def get_internal_warehouse_stock(db) -> dict:
     (geplante Auslagerung, noch nicht an die Packliste übergeben) als eigene
     Zeilen — sie sind bewusst nicht Teil der Artikel-Summen.
     """
-    warehouse = await db.customers.find_one({"is_internal_warehouse": True})
+    warehouse = await ensure_warehouse_customer(db)
     empty_totals = {s: 0 for s in STOCK_STATUSES}
     empty_totals["geplant"] = 0
-    if not warehouse:
-        return {"warehouse_customer": None, "items": [], "planned": [], "totals": empty_totals}
 
     def _sum_for(status):
         return {"$sum": {"$cond": [{"$eq": ["$status", status]}, "$quantity_production", 0]}}

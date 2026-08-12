@@ -102,6 +102,14 @@ app.add_middleware(
 async def startup_event():
     logger.info("=== Business Central API v2.1 STARTED ===")
     logger.info(f"Database: {db_name}")
+
+    # Das eigene Lager gibt es immer – sonst müsste man es erst als Kunde
+    # anlegen, bevor man Ware einlagern oder direkt dorthin bestellen kann.
+    # Idempotent: ein vorhandenes Lager wird übernommen.
+    from services.logistics_service import ensure_warehouse_customer
+    warehouse = await ensure_warehouse_customer(db)
+    logger.info(f"Lager-Kunde: {warehouse.get('company')} ({warehouse.get('customer_number')})")
+
     # Start background worker for scheduled packing-item sends
     import asyncio
     asyncio.create_task(_scheduled_packing_sends_worker())

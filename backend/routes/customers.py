@@ -32,22 +32,26 @@ from .helpers import (
 router = APIRouter()
 
 
-async def _ensure_single_internal_warehouse(db, payload: dict, customer_id: str | None) -> None:
-    """Stellt sicher, dass maximal genau ein Kunde mit `is_internal_warehouse=True`
-    existiert. Bei Verstoß wird `HTTPException(400)` geworfen.
+async def _protect_warehouse_flag(db, payload: dict, customer_id: str | None) -> None:
+    """`is_internal_warehouse` gegen die Außenwelt abdichten (in-place).
+
+    Das Lager legt sich seit 2026-08-12 selbst an
+    (`services/logistics_service.ensure_warehouse_customer`); die Checkbox im
+    Kundenformular gibt es nicht mehr. Zwei Dinge müssen deshalb hier passieren:
+
+    * Niemand kann das Kennzeichen über die API **setzen** — sonst gäbe es
+      wieder zwei Lager, und der Bestand hinge an zwei IDs.
+    * Beim Bearbeiten des Lagers darf es nicht **verloren** gehen. Das Formular
+      schickt das Feld nicht mehr mit; ohne diesen Schutz würde ein simples
+      „Speichern" am Lager-Kunden die Markierung stillschweigend löschen und den
+      gesamten Bestand unauffindbar machen.
     """
-    if not payload.get("is_internal_warehouse"):
-        return
-    query = {"is_internal_warehouse": True}
+    existing = None
     if customer_id:
-        query["id"] = {"$ne": customer_id}
-    other = await db.customers.find_one(query, {"_id": 0, "id": 1, "company": 1, "last_name": 1})
-    if other:
-        label = other.get("company") or other.get("last_name") or other.get("id")
-        raise HTTPException(
-            status_code=400,
-            detail=f"Es existiert bereits ein Lager-Kunde: '{label}'. Pro System ist nur ein Lager-Kunde erlaubt.",
+        existing = await db.customers.find_one(
+            {"id": customer_id}, {"_id": 0, "is_internal_warehouse": 1}
         )
+    payload["is_internal_warehouse"] = bool((existing or {}).get("is_internal_warehouse"))
 
 
 # ============================================================================
@@ -56,11 +60,9 @@ async def _ensure_single_internal_warehouse(db, payload: dict, customer_id: str 
 
 @router.get("/customers/internal-warehouse", response_model=Customer)
 async def get_internal_warehouse_customer(current_user: User = Depends(get_current_user)):
-    """Liefert den als Lager markierten Kunden (genau einer). 404, wenn keiner gesetzt ist."""
-    db = get_db()
-    doc = await db.customers.find_one({"is_internal_warehouse": True})
-    if not doc:
-        raise HTTPException(status_code=404, detail="Kein Lager-Kunde definiert")
+    """Das eigene Lager. Existiert immer — wird beim ersten Zugriff angelegt."""
+    from services.logistics_service import ensure_warehouse_customer
+    doc = await ensure_warehouse_customer(get_db())
     return Customer(**parse_customer_from_mongo(doc))
 
 
@@ -73,7 +75,7 @@ async def create_customer(customer_data: CustomerCreate, current_user: User = De
         customer_data.customer_number = await generate_customer_number()
 
     customer_dict = prepare_customer_for_mongo(customer_data.dict())
-    await _ensure_single_internal_warehouse(db, customer_dict, None)
+    await _protect_warehouse_flag(db, customer_dict, None)
     customer = Customer(**customer_dict)
     await db.customers.insert_one(customer.dict())
     return customer
@@ -163,7 +165,7 @@ async def update_customer(customer_id: str, customer_data: CustomerCreate, curre
 
     update_data = prepare_customer_for_mongo(customer_data.dict())
     update_data["updated_at"] = datetime.now(timezone.utc)
-    await _ensure_single_internal_warehouse(db, update_data, customer_id)
+    await _protect_warehouse_flag(db, update_data, customer_id)
 
     if not update_data.get("customer_number"):
         update_data["customer_number"] = existing_customer.get("customer_number")
@@ -180,7 +182,16 @@ async def delete_customer(customer_id: str, current_user: User = Depends(get_cur
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
 
-    result = await get_db().customers.delete_one({"id": customer_id})
+    db = get_db()
+    target = await db.customers.find_one({"id": customer_id}, {"_id": 0, "is_internal_warehouse": 1})
+    if (target or {}).get("is_internal_warehouse"):
+        # Am Lager hängt der gesamte Bestand (packing_items.customer_id).
+        raise HTTPException(
+            status_code=400,
+            detail="Das eigene Lager kann nicht gelöscht werden – daran hängt der Lagerbestand.",
+        )
+
+    result = await db.customers.delete_one({"id": customer_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Customer not found")
     return {"message": "Customer deleted successfully"}
@@ -192,7 +203,10 @@ async def bulk_delete_customers(customer_ids: List[str], current_user: User = De
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
 
-    result = await get_db().customers.delete_many({"id": {"$in": customer_ids}})
+    # Das Lager bleibt auch beim Massenlöschen stehen (siehe delete_customer).
+    result = await get_db().customers.delete_many(
+        {"id": {"$in": customer_ids}, "is_internal_warehouse": {"$ne": True}}
+    )
     return {"message": f"{result.deleted_count} customers deleted successfully", "deleted_count": result.deleted_count}
 
 

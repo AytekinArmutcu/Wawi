@@ -30,6 +30,7 @@ from services.logistics_service import (
     handover_planned_lager_picks,
     generate_delivery_note_number as _generate_delivery_note_number,
     get_internal_warehouse_stock as _get_internal_warehouse_stock,
+    ensure_warehouse_customer as _ensure_warehouse_customer,
     perform_lager_pick,
     process_scheduled_sends,
     split_off_quantity,
@@ -150,11 +151,8 @@ async def get_packing_items(
         query["status"] = status
     if for_packlist:
         query["quantity_production"] = {"$gt": 0}
-        warehouse = await db.customers.find_one(
-            {"is_internal_warehouse": True}, {"_id": 0, "id": 1}
-        )
-        if warehouse:
-            query["customer_id"] = {"$ne": warehouse["id"]}
+        warehouse = await _ensure_warehouse_customer(db)
+        query["customer_id"] = {"$ne": warehouse["id"]}
     items = await db.packing_items.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
     items = await _enrich_packing_items_with_shipping_info(items, db)
     return items

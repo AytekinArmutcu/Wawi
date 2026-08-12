@@ -87,20 +87,26 @@ def _items_of_customer(headers, customer_name):
 
 
 def _create_warehouse_customer(headers):
-    suffix = uuid.uuid4().hex[:6]
-    r = requests.post(
-        f"{BASE_URL}/api/customers",
-        json={
-            "customer_number": f"K-LAGER-{suffix}",
-            "first_name": "Eigen",
-            "last_name": f"Lager_{suffix}",
-            "company": f"Eigenes Lager {suffix}",
-            "is_internal_warehouse": True,
-        },
-        headers=headers, timeout=TIMEOUT,
-    )
+    """Das eigene Lager. Seit 2026-08-12 ein fester Systemdatensatz, der sich
+    selbst anlegt — die Suite legt (und löscht) hier keinen mehr an."""
+    r = requests.get(f"{BASE_URL}/api/customers/internal-warehouse", headers=headers, timeout=TIMEOUT)
     assert r.status_code == 200, r.text
     return r.json()
+
+
+@pytest.fixture(autouse=True)
+def cleanup_split_items(headers):
+    """Positionen dieser Suite hinterher wegräumen.
+
+    Ohne das sammelten sich die `SPLITOFF_ART`-Positionen im Lagerbestand an und
+    verfälschten die Anzeige. Gefiltert wird über den Artikelnamen — echte
+    Artikel heißen nie so.
+    """
+    yield
+    items = requests.get(f"{BASE_URL}/api/packing-items", headers=headers, timeout=30).json()
+    for item in items:
+        if item.get("article_name") == "SPLITOFF_ART":
+            requests.delete(f"{BASE_URL}/api/packing-items/{item['id']}", headers=headers, timeout=TIMEOUT)
 
 
 # ---------------------------------------------------------------------------
@@ -129,19 +135,17 @@ def test_split_off_to_lager_creates_stock_item_and_keeps_rest(headers):
     assert "Lagerware" in (new_item.get("warehouse_notes") or "")
     assert "Rest wartet auf Freigabe" in (new_item.get("warehouse_notes") or "")
 
-    requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=TIMEOUT)
 
 
-def test_split_off_to_lager_without_warehouse_customer_rejected(headers):
-    """Ohne Lager-Kunden gibt es kein Ziel – muss mit klarer Meldung scheitern."""
-    existing = requests.get(f"{BASE_URL}/api/customers/internal-warehouse", headers=headers, timeout=TIMEOUT)
-    if existing.status_code == 200:
-        pytest.skip("Es existiert bereits ein Lager-Kunde in dieser DB")
-
+def test_split_off_to_lager_funktioniert_ohne_einrichtung(headers):
+    """Früher scheiterte das Abspalten, solange kein Lager-Kunde markiert war.
+    Das Lager legt sich jetzt selbst an — es gibt keinen Zustand mehr, in dem
+    das Ziel fehlt."""
     item = _create_item(headers)
     r = _split_off(headers, item["id"], 100, "lager")
-    assert r.status_code == 400
-    assert "Lager-Kunde" in r.json()["detail"]
+    assert r.status_code == 200, r.text
+    new_item = next(i for i in _all_items(headers) if i["id"] == r.json()["new_item_id"])
+    assert new_item["customer_id"] == _create_warehouse_customer(headers)["id"]
 
 
 # ---------------------------------------------------------------------------
@@ -313,7 +317,6 @@ def test_packlist_view_hides_warehouse_items(headers):
     assert body["new_item_id"] not in ids_packlist
     assert item["id"] in ids_packlist
 
-    requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=TIMEOUT)
 
 
 def test_packlist_view_hides_positions_without_open_quantity(headers):
@@ -362,7 +365,6 @@ def test_lager_correct_sets_absolute_quantity_with_audit(headers):
     assert "2000 → 1800" in notes or "2000 -> 1800" in notes
     assert "Inventur 08/2026" in notes
 
-    requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=TIMEOUT)
 
 
 def test_lager_correct_rejects_non_warehouse_item(headers):
@@ -375,7 +377,6 @@ def test_lager_correct_rejects_non_warehouse_item(headers):
     assert r.status_code == 400
     assert "Lagerware" in r.json()["detail"]
 
-    requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=TIMEOUT)
 
 
 def test_lager_correct_rejects_zero(headers):
@@ -387,7 +388,6 @@ def test_lager_correct_rejects_zero(headers):
     assert r.status_code == 400
     assert "löschen" in r.json()["detail"].lower()
 
-    requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=TIMEOUT)
 
 
 def test_stock_aggregation_exposes_positions_for_correction(headers):
@@ -406,7 +406,6 @@ def test_stock_aggregation_exposes_positions_for_correction(headers):
     assert pos["quantity_production"] == 3000
     assert pos["status"] == "offen"
 
-    requests.delete(f"{BASE_URL}/api/customers/{wc['id']}", headers=headers, timeout=TIMEOUT)
 
 
 def test_send_to_warehouse_ignores_legacy_split_param(headers):
