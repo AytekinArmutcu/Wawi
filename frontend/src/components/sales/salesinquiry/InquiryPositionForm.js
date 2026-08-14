@@ -22,6 +22,9 @@ export const InquiryPositionForm = ({
   onSaveVariant,
   onDuplicateForDimensions,
   groupPositions,
+  // RPT-Infos und der Import aus einer früheren Bestellung gehören zur Anfrage.
+  // Das Angebotsformular (quote/form/) blendet den Block aus.
+  showOrderImport = true,
 }) => {
   const selectedArticle = articles.find(a => a.id === position.article_id);
 
@@ -107,6 +110,7 @@ export const InquiryPositionForm = ({
       </div>
       <div className="card-body space-y-6">
         {/* RPT-Info Section */}
+        {showOrderImport && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <label className="form-label mb-0 font-semibold">RPT-Info</label>
@@ -235,6 +239,7 @@ export const InquiryPositionForm = ({
             ))
           )}
         </div>
+        )}
 
         {/* Produktauswahl */}
         <div className={`grid gap-4 ${position.rpt_infos?.length > 0 ? 'grid-cols-2' : 'grid-cols-3'}`}>

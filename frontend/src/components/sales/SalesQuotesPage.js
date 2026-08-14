@@ -1,13 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { FileText, CheckCircle, FolderPlus, X, Search } from 'lucide-react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { FileText, CheckCircle, FolderPlus, Plus, X, Search } from 'lucide-react';
 import ViewRunningSheetModal from './quote/ViewRunningSheetModal';
+import QuoteFormView from './quote/form/QuoteFormView';
 import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { useToast } from '../../hooks/use-toast';
 const SalesQuotesPage = ({ apiClient }) => {
   const navigate = useNavigate();
+  const location = useLocation();
   const confirm = useConfirm();
+  const { toast } = useToast();
+  // Neues Angebot direkt anlegen — ohne vorherige Anfrage. `?duplicate=<id>`
+  // öffnet dasselbe Formular, vorbefüllt aus einem bestehenden Angebot.
+  const [showForm, setShowForm] = useState(false);
+  const duplicateFrom = new URLSearchParams(location.search).get('duplicate');
   const [quotes, setQuotes] = useState([]);
   const [folders, setFolders] = useState([]);
   const [users, setUsers] = useState([]);
@@ -31,6 +39,10 @@ const SalesQuotesPage = ({ apiClient }) => {
   useEffect(() => {
     fetchData();
   }, []);
+
+  useEffect(() => {
+    if (duplicateFrom) setShowForm(true);
+  }, [duplicateFrom]);
 
   const fetchData = async () => {
     try {
@@ -136,6 +148,30 @@ const SalesQuotesPage = ({ apiClient }) => {
     return prefix.substring(0, 3).toUpperCase();
   };
 
+  if (showForm) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">
+            {duplicateFrom ? 'Angebot duplizieren' : 'Neues Angebot'}
+          </h1>
+          <p className="text-gray-600">
+            {duplicateFrom
+              ? 'Kopie anpassen — die Angebotsnummer wird beim Speichern vergeben'
+              : 'Angebot direkt anlegen — ohne vorherige Anfrage'}
+          </p>
+        </div>
+        <QuoteFormView
+          key={duplicateFrom || 'new'}
+          apiClient={apiClient}
+          toast={toast}
+          duplicateFrom={duplicateFrom}
+          onClose={() => { setShowForm(false); navigate('/sales/quotes'); fetchData(); }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center">
@@ -143,13 +179,23 @@ const SalesQuotesPage = ({ apiClient }) => {
           <h1 className="text-2xl font-bold text-gray-900">Verkaufsangebote</h1>
           <p className="text-gray-600">Angebote verwalten und freigeben</p>
         </div>
-        <button
-          onClick={() => setShowFolderModal(true)}
-          className="btn btn-secondary flex items-center gap-2"
-        >
-          <FolderPlus className="h-4 w-4" />
-          Neuer Ordner
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowFolderModal(true)}
+            className="btn btn-secondary flex items-center gap-2"
+          >
+            <FolderPlus className="h-4 w-4" />
+            Neuer Ordner
+          </button>
+          <button
+            onClick={() => setShowForm(true)}
+            className="btn btn-primary flex items-center gap-2"
+            data-testid="new-quote-btn"
+          >
+            <Plus className="h-4 w-4" />
+            Neues Angebot
+          </button>
+        </div>
       </div>
 
       {/* Folder Filter Buttons */}
@@ -307,7 +353,9 @@ const SalesQuotesPage = ({ apiClient }) => {
             <div className="text-center py-12">
               <FileText className="h-16 w-16 mx-auto mb-4 text-gray-300" />
               <p className="text-gray-500">Keine Angebote gefunden</p>
-              <p className="text-sm text-gray-400 mt-2">Erstellen Sie Angebote aus Verkaufs- oder Einkaufsanfragen</p>
+              <p className="text-sm text-gray-400 mt-2">
+                Legen Sie ein Angebot direkt an oder erstellen Sie es aus einer Verkaufs- bzw. Einkaufsanfrage
+              </p>
             </div>
           )}
         </div>

@@ -88,6 +88,12 @@ export const generateVariants = (item, resolveProperty, existingVariants = []) =
         purchase_price_per_1000: existing?.purchase_price_per_1000 ?? null,
         delivery_time_min: existing?.delivery_time_min ?? null,
         delivery_time_max: existing?.delivery_time_max ?? null,
+        // VK und Transportzeit des Lieferanten mit übernehmen — ohne das löscht
+        // jede Regeneration die im Angebotsformular eingegebenen Preise.
+        // In der Einkaufsanfrage werden beide Felder nie gesetzt (No-Op).
+        selected_vk_per_1000: existing?.selected_vk_per_1000 ?? null,
+        supplier_delivery_time_min: existing?.supplier_delivery_time_min ?? null,
+        supplier_delivery_time_max: existing?.supplier_delivery_time_max ?? null,
         price_calculation: existing?.price_calculation || null,
       });
     }

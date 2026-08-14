@@ -382,6 +382,9 @@ class SalesQuote(BaseModel):
     customer_name: str
     sales_inquiry_id: Optional[str] = None
     purchase_inquiry_id: Optional[str] = None
+    # Herkunft, wenn das Angebot durch Duplizieren entstanden ist
+    copied_from_quote_id: Optional[str] = None
+    copied_from_quote_number: Optional[str] = None
     folder_id: Optional[str] = None
     items: List[QuoteItem] = []
     subtotal: float = 0.0
@@ -406,13 +409,77 @@ class SalesQuote(BaseModel):
     updated_at: Optional[datetime] = None
 
 
+class SalesQuoteItemCreate(BaseModel):
+    """Position beim direkten Anlegen eines Angebots (ohne Anfrage).
+
+    Bewusst schlanker als ``QuoteItem``: ``unit_price`` und ``total_price``
+    rechnet der Server aus ``price_per_1000`` × ``quantity``, sie gehören daher
+    nicht ins Request-Schema. ``price_per_1000`` ist der **VK** – der Einkauf
+    steht in ``purchase_price_per_1000`` (siehe utils/pricing.calculate_item_total).
+    """
+    position_number: int
+    article_id: str
+    article_name: str
+    variant_id: Optional[str] = None
+    variant_number: Optional[str] = None
+    quantity: int = 0
+    price_per_1000: Optional[float] = None
+    description: Optional[str] = None
+
+    # Produktspezifikationen (Kern)
+    material: Optional[str] = None
+    material_thickness: Optional[float] = None
+    material_look: Optional[str] = None
+    print_sides: Optional[str] = None
+    color_count: Optional[str] = None
+    print_motif: Optional[str] = None
+    width: Optional[float] = None
+    length: Optional[float] = None
+    weight_per_1000: Optional[float] = None
+    bottom_width: Optional[float] = None
+    bottom_fold: Optional[float] = None
+    header_size: Optional[float] = None
+    side_pocket: Optional[float] = None
+    folds: Optional[float] = None
+    flap: Optional[float] = None
+    compound_materials: List[Dict[str, Any]] = []
+
+    # Einkauf / Kalkulation
+    purchase_price_per_1000: Optional[float] = None
+    cliche_costs: Optional[float] = None
+    delivery_time_min: Optional[int] = None
+    delivery_time_max: Optional[int] = None
+    supplier_id: Optional[str] = None
+    supplier_name: Optional[str] = None
+
+    # Alternativen & Staffelmengen
+    material_alternatives: List[MaterialAlternative] = []
+    print_alternatives: List[PrintAlternative] = []
+    staffed_prices: List[StaffedPrice] = []
+    variants: List[ItemVariant] = []
+
+    attachments: List[Attachment] = []
+    group_id: Optional[str] = None
+
+    # Dynamic Product Template
+    template_id: Optional[str] = None
+    template_version: Optional[int] = None
+    template_values: Dict[str, Any] = {}
+
+
 class SalesQuoteCreate(BaseModel):
     customer_id: str
     sales_inquiry_id: Optional[str] = None
-    items: List[QuoteItem] = []
+    # Gesetzt, wenn das Angebot aus einem bestehenden dupliziert wurde. Reine
+    # Herkunftsangabe – der Beleg ist eigenständig (eigene Nummer, eigenes
+    # Projekt, Freigabe von vorn).
+    copied_from_quote_id: Optional[str] = None
+    folder_id: Optional[str] = None
+    items: List[SalesQuoteItemCreate] = []
     notes: Optional[str] = None
     internal_notes: Optional[str] = None
     valid_until: Optional[datetime] = None
+    status: str = "draft"
 
 
 # ============================================================================

@@ -93,6 +93,7 @@ from .logistics import (  # noqa: F401
 
 from .inquiries import (  # noqa: F401
     deduplicate_inquiry_items,
+    ensure_item_ids,
     prepare_inquiry_for_mongo,
 )
 

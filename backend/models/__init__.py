@@ -72,7 +72,7 @@ from .sales import (
     SalesFolder, SalesFolderCreate, SalesFolderUpdate,
     QuoteFolder, QuoteFolderCreate, QuoteFolderUpdate,
     ConfirmationFolder, ConfirmationFolderCreate, ConfirmationFolderUpdate,
-    QuoteItem, SalesQuote, SalesQuoteCreate,
+    QuoteItem, SalesQuote, SalesQuoteCreate, SalesQuoteItemCreate,
     RunningSheetArticle, RunningSheet, RunningSheetCreate, OrderConfirmation,
     DecoratedArticle, DecoratedArticleCreate
 )
@@ -144,7 +144,7 @@ __all__ = [
     'SalesFolder', 'SalesFolderCreate', 'SalesFolderUpdate',
     'QuoteFolder', 'QuoteFolderCreate', 'QuoteFolderUpdate',
     'ConfirmationFolder', 'ConfirmationFolderCreate', 'ConfirmationFolderUpdate',
-    'QuoteItem', 'SalesQuote', 'SalesQuoteCreate',
+    'QuoteItem', 'SalesQuote', 'SalesQuoteCreate', 'SalesQuoteItemCreate',
     'RunningSheetArticle', 'RunningSheet', 'RunningSheetCreate', 'OrderConfirmation',
     
     # Purchase

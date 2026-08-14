@@ -97,7 +97,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 | `suppliers.py` | Lieferanten |
 | `articles.py` | Artikel + Varianten + Lagerbestand/Bewegungen |
 | `samples.py` | **Musterlager** — Buchung aus dem Wareneingang, Bestand je Artikel/Variante, Bewegungshistorie |
-| `sales.py` (1930 Z.) | Verkaufsanfragen, Angebote, Auftragsbestätigungen, Laufzettel, Ordner, Konvertierungen, PDFs/E-Mails |
+| `sales.py` (2163 Z.) | Verkaufsanfragen, Angebote (inkl. Direktanlage, §5.1b), Auftragsbestätigungen, Laufzettel, Ordner, Konvertierungen, PDFs/E-Mails |
 | `purchase.py` (2187 Z.) | Einkaufsanfragen, Bestellungen, **Produktionsplan + Lieferungen** |
 | `warehouse.py` (1337 Z.) | Wareneingang, Verpackung, Warenausgang, Toleranzprüfung, Abweichungs-Mails |
 | `logistics.py` | Packliste, Frachtgruppen, angemeldete Fracht, Lieferscheine, Lager-Pick |
@@ -176,6 +176,84 @@ ins Template-System. Ausnahmen, die bewusst Kernfelder blieben: `material`,
 `material_thickness`, `material_look`, `print_sides`, `color_count`, `print_motif`,
 Maße (`width`, `length`, `bottom_*`, `header_size`, `side_pocket`, `folds`, `flap`),
 `weight_per_1000`, `compound_materials`, `staffed_prices`.
+
+### 5.1b Wie ein Angebot entsteht
+
+Vier Wege führen zu einem `sales_quote` — drei Konvertierungen und seit
+2026-08-14 die **Direktanlage**:
+
+| Weg | Endpunkt |
+|-----|----------|
+| Verkaufsanfrage → Angebot | `POST /sales-inquiries/{id}/convert-to-quote` |
+| Einkaufsanfrage → Angebot (Hauptweg, bringt Varianten + EK mit) | `POST /purchase-inquiries/{id}/convert-to-quote` |
+| Schatten-Quote beim Quick-Create aus dem Produktionsplan | `purchase.py` |
+| **Direkt, ohne Anfrage** | `POST /sales-quotes` (UI: Verkauf → Angebote → „Neues Angebot") |
+| **Duplizieren eines bestehenden Angebots** | derselbe `POST /sales-quotes` (UI: Detailseite → „Duplizieren") |
+
+Die Direktanlage geht, weil **kein** Folgeschritt auf `sales_inquiries` zugreift —
+Freigabe, PDF, E-Mail, AB und Bestellung kommen ohne Anfrage aus. Zu beachten:
+
+- **`sales.py::build_quote_item` ist die einzige Feldliste** für die
+  Angebotsposition; `convert_inquiry_to_quote` und `POST /sales-quotes` nutzen
+  sie gemeinsam. Sie normalisiert `unit_price`/`total_price`, zieht
+  `supplier_delivery_time_*` aus dem Lieferantenstamm und **spiegelt die
+  Basis-Variante auf Positionsebene** — `convert-to-purchase-order` fällt auf die
+  Positionsfelder zurück und gruppiert über `item.supplier_id`.
+- **`price_per_1000` ist der VK**, der Einkauf steht in
+  `purchase_price_per_1000`. `purchase.py` schreibt im EA-Pfad bewusst den EK in
+  `price_per_1000` — das ist **kein** Vorbild, sonst wäre der Einkaufspreis der
+  Kundenpreis (`utils/pricing.calculate_item_total`).
+- **`prepare_inquiry_for_mongo` nie für Angebote**: es dedupliziert Positionen
+  (`deduplicate_inquiry_items`). Im Angebot sind zwei Positionen mit gleicher
+  Spezifikation, aber anderer Menge oder anderem Lieferanten legitim. Für die
+  ID-Vergabe gibt es `helpers/inquiries.ensure_item_ids`.
+- `_auto_link_articles` und `generate_project_number()` laufen bei der
+  Direktanlage **im Endpunkt** — sonst gäbe es weder Artikel-Variante noch
+  Projektnummer. Vor dem `insert_one` validiert der Endpunkt einmal gegen
+  `SalesQuote`, weil ein unvollständiges Item sonst erst als 500 auf der
+  Detailseite aufschlüge (`response_model`).
+- Die Transportkalkulation läuft bei der Direktanlage **nicht** automatisch
+  (Make.com-Webhook, und der VK steht dort oft erst nach der Variantenwahl fest).
+
+Frontend: `sales/quote/form/` (`useQuoteForm` + `QuoteFormView` +
+`QuotePositionForm`). **Die Menge wird nicht separat erfasst** — die erste
+Staffelmenge *ist* die Menge (`useQuoteForm.positionQuantity`), genau wie in der
+Anfrage (`useSalesInquiries.handleSubmit`), wo die erste Zeile mit „Menge:"
+beschriftet ist. Der Preisblock zeigt sie nur an. Wiederverwendet werden
+`InquiryPositionForm` (Prop `showOrderImport={false}` blendet den
+RPT-/Bestellimport-Block aus) und
+`QuoteVariantsSection` aus `QuoteItemCard` im **Adapter-Modus**
+(`editing={true}`, `quote={{ status: 'draft' }}`, `editForm`/`setEditForm` =
+Formular-State — deshalb ist der State ein Objekt
+`{ items, subtotal, tax_amount, total_amount }`). Summenlogik einmalig in
+`quote/quoteTotals.js`. Das Formular legt **nur an**; bestehende Angebote werden
+weiter auf der Detailseite bearbeitet.
+
+**Duplizieren** ist kein eigener Endpunkt, sondern dasselbe Formular mit
+Vorbefüllung: „Duplizieren" navigiert auf `/sales/quotes?duplicate=<id>`,
+`useQuoteForm.loadTemplateQuote` lädt das Angebot und mappt es über
+`positionFromQuoteItem`. Die neue Nummer wird also erst beim Speichern gezogen —
+ein Abbruch hinterlässt keinen Beleg und keine Lücke im Nummernkreis. Details:
+
+- **Die Kopie ist eigenständig**: eigene Angebots- **und** Projektnummer, Status
+  `draft`, `approved: false`. `copied_from_quote_id`/`-number` am Beleg sind
+  reine Herkunftsangabe (Badge „Kopie von ANG-…" auf der Detailseite).
+- **Nicht mitkopiert**: Freigabe (`approved`, `selected_quantity` und die
+  `selected_*`-Auswahlen aus dem `ApprovalModal`), Teillieferungen,
+  Transportkalkulation, Laufzettel, Anfrage-Verweise. Die Kopie durchläuft die
+  Freigabe von vorn — würde man `selected_material` & Co. mitnehmen, überschriebe
+  eine alte Auswahl in `convert-to-purchase-order` still die im Formular
+  geänderte Spezifikation.
+- **Positions- und Varianten-IDs werden neu vergeben**, sonst trügen zwei Belege
+  dieselben.
+- **Kundenwechsel ist erlaubt.** Dann kopiert `adoptAttachmentsForCustomer` die
+  Positionsanhänge über `POST /customer-files/{id}/copy` in die Ablage des neuen
+  Kunden — ohne das hingen sie am Beleg, wären aber in dessen Drucksachen
+  unsichtbar (gleiche Logik wie beim Bestellimport in `useSalesInquiries`).
+- **Die übernommenen Varianten dürfen nicht neu erzeugt werden**: `loadTemplateQuote`
+  belegt `variantSigRef` und den Orphan-Cache vor, sonst liefe der
+  Regenerierungs-Effekt einmal los und ersetzte die geladenen Varianten samt
+  EK/VK durch frisch generierte.
 
 ### 5.2 Duplikat-Erkennung (Fingerprint)
 

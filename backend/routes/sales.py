@@ -20,9 +20,10 @@ from models import (
     DecoratedArticle, DecoratedArticleCreate
 )
 from .helpers import (
-    get_db, get_current_user, 
+    get_db, get_current_user,
     generate_inquiry_number, generate_quote_number,
-    prepare_inquiry_for_mongo, generate_customer_number,
+    prepare_inquiry_for_mongo, ensure_item_ids, generate_customer_number,
+    generate_project_number,
     generate_variant_property_hash, find_duplicate_variant,
     generate_variant_article_number, load_cliche_multipliers,
     adopt_inline_attachments
@@ -137,6 +138,114 @@ async def _auto_link_articles(db, inquiry_dict: dict) -> dict:
 
 
 # ============================================================================
+# ANGEBOTSPOSITIONEN
+# ============================================================================
+
+# Felder, die 1:1 aus der Quellposition in die Angebotsposition wandern.
+_QUOTE_ITEM_COPIED_FIELDS = [
+    "variant_id", "variant_number", "description",
+    "material", "material_thickness", "material_look",
+    "print_sides", "color_count", "print_motif",
+    "width", "length", "weight_per_1000",
+    "bottom_width", "bottom_fold", "header_size", "side_pocket", "folds", "flap",
+    "cliche_costs", "delivery_time_min", "delivery_time_max",
+    "supplier_id", "supplier_name", "group_id",
+    "template_id", "template_version",
+]
+
+
+async def _supplier_delivery_times(db, supplier_id, cache: dict):
+    """Lieferzeit eines Lieferanten aus dem Stamm, mit Cache gegen N+1."""
+    if not supplier_id:
+        return None, None
+    if supplier_id not in cache:
+        doc = await db.suppliers.find_one(
+            {"id": supplier_id},
+            {"_id": 0, "delivery_time_min": 1, "delivery_time_max": 1},
+        )
+        cache[supplier_id] = doc or {}
+    cached = cache[supplier_id]
+    return cached.get("delivery_time_min"), cached.get("delivery_time_max")
+
+
+async def build_quote_item(db, src: dict, position_number: int = None,
+                           supplier_cache: dict = None) -> dict:
+    """Eine Quellposition in eine Angebotsposition übersetzen.
+
+    Eine Quelle für beide Wege: Konvertierung aus der Verkaufsanfrage und das
+    direkte Anlegen (``POST /sales-quotes``).
+
+    ``price_per_1000`` ist immer der **VK** – der Einkauf steht in
+    ``purchase_price_per_1000``. ``utils/pricing.calculate_item_total`` rechnet
+    ohne Varianten mit ``price_per_1000``; stünde dort der EK, wäre der
+    Einkaufspreis der Kundenpreis.
+    """
+    supplier_cache = {} if supplier_cache is None else supplier_cache
+
+    item = {
+        "id": str(uuid.uuid4()),
+        "position_number": position_number or src.get("position_number") or 1,
+        "article_id": src.get("article_id") or "unknown",
+        "article_name": src.get("article_name") or "Unbekannt",
+        "quantity": int(src.get("quantity") or 0),
+        "purchase_price_per_1000": src.get("purchase_price_per_1000"),
+        "compound_materials": src.get("compound_materials") or [],
+        "staffed_prices": src.get("staffed_prices") or [],
+        "attachments": src.get("attachments") or [],
+        "material_alternatives": src.get("material_alternatives") or [],
+        "print_alternatives": src.get("print_alternatives") or [],
+        "selected_material_alt": -1,
+        "selected_print_alt": -1,
+        "template_values": src.get("template_values") or {},
+        "variants": [dict(v) for v in (src.get("variants") or [])],
+    }
+    for field in _QUOTE_ITEM_COPIED_FIELDS:
+        item[field] = src.get(field)
+
+    price_per_1000 = float(src.get("price_per_1000") or 0)
+
+    # Basis-Variante auf Item-Ebene spiegeln, wo dort nichts steht:
+    # convert-to-purchase-order fällt auf die Item-Felder zurück, wenn die
+    # Varianten-Auflösung nicht greift, und gruppiert die Bestellungen über
+    # item.supplier_id.
+    base_variant = next(
+        (v for v in item["variants"] if v.get("is_base")),
+        item["variants"][0] if item["variants"] else None,
+    )
+    if base_variant:
+        if not item["quantity"]:
+            item["quantity"] = int(base_variant.get("quantity") or 0)
+        if not item.get("purchase_price_per_1000"):
+            item["purchase_price_per_1000"] = base_variant.get("purchase_price_per_1000")
+        if not item.get("supplier_id"):
+            item["supplier_id"] = base_variant.get("supplier_id")
+            item["supplier_name"] = base_variant.get("supplier_name")
+        if item.get("delivery_time_min") is None:
+            item["delivery_time_min"] = base_variant.get("delivery_time_min")
+        if item.get("delivery_time_max") is None:
+            item["delivery_time_max"] = base_variant.get("delivery_time_max")
+        if not price_per_1000:
+            price_per_1000 = float(base_variant.get("selected_vk_per_1000") or 0)
+
+    # Lieferzeiten des Lieferanten (Transport) aus dem Stamm nachziehen –
+    # sowohl fürs Item als auch je Variante (Spalte „Gesamt-Lieferzeit").
+    if item.get("supplier_id"):
+        item["supplier_delivery_time_min"], item["supplier_delivery_time_max"] = \
+            await _supplier_delivery_times(db, item["supplier_id"], supplier_cache)
+    for variant in item["variants"]:
+        if variant.get("supplier_id"):
+            variant["supplier_delivery_time_min"], variant["supplier_delivery_time_max"] = \
+                await _supplier_delivery_times(db, variant["supplier_id"], supplier_cache)
+
+    unit_price = price_per_1000 / 1000 if price_per_1000 else 0
+    item["price_per_1000"] = price_per_1000
+    item["unit_price"] = unit_price
+    item["total_price"] = round(item["quantity"] * unit_price, 2) if item["quantity"] and unit_price else 0
+
+    return item
+
+
+# ============================================================================
 # SALES INQUIRY ROUTES
 # ============================================================================
 
@@ -154,7 +263,6 @@ async def create_sales_inquiry(inquiry_data: SalesInquiryCreate, current_user: U
     
     # Generate inquiry number and project number
     inquiry_number = await generate_inquiry_number()
-    from .helpers import generate_project_number
     project_number = await generate_project_number()
     
     # Get folder name if folder_id is provided
@@ -461,6 +569,95 @@ async def delete_confirmation_folder(folder_id: str, current_user: User = Depend
 # ============================================================================
 # SALES QUOTE ROUTES
 # ============================================================================
+
+@router.post("/sales-quotes")
+async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = Depends(get_current_user)):
+    """Ein Angebot direkt anlegen – ohne vorherige Verkaufs- oder Einkaufsanfrage.
+
+    Alles, was der Folgeprozess braucht, wird hier einmal erfasst: Spezifikation,
+    VK/EK, Lieferant, Lieferzeit und die Varianten je Staffelmenge. Freigabe,
+    Bestellung und Auftragsbestätigung laufen danach unverändert – keiner dieser
+    Schritte greift auf eine Anfrage zurück.
+    """
+    db = get_db()
+
+    customer = await db.customers.find_one({"id": quote_data.customer_id}, {"_id": 0})
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    if not quote_data.items:
+        raise HTTPException(status_code=400, detail="Ein Angebot braucht mindestens eine Position")
+
+    customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}"
+
+    quote_number = await generate_quote_number()
+    project_number = await generate_project_number()
+
+    # Herkunft bei einer Kopie: nur als Hinweis am Beleg. Die Kopie bekommt eine
+    # eigene Angebots- und Projektnummer und startet unfreigegeben.
+    copied_from_number = None
+    if quote_data.copied_from_quote_id:
+        source = await db.sales_quotes.find_one(
+            {"id": quote_data.copied_from_quote_id}, {"_id": 0, "quote_number": 1})
+        copied_from_number = (source or {}).get("quote_number")
+
+    supplier_cache = {}
+    quote_items = []
+    for index, src in enumerate(quote_data.items):
+        item = await build_quote_item(
+            db, src.dict(), position_number=index + 1, supplier_cache=supplier_cache)
+        quote_items.append(ensure_item_ids(item))
+
+    quote = {
+        "id": str(uuid.uuid4()),
+        "quote_number": quote_number,
+        "project_number": project_number,
+        "copied_from_quote_id": quote_data.copied_from_quote_id,
+        "copied_from_quote_number": copied_from_number,
+        "folder_id": quote_data.folder_id,
+        "customer_id": quote_data.customer_id,
+        "customer_name": customer_name,
+        "items": quote_items,
+        "notes": quote_data.notes,
+        "internal_notes": quote_data.internal_notes,
+        "valid_until": quote_data.valid_until,
+        "status": "draft",
+        "approved": False,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_by": current_user.id,
+    }
+
+    # Artikel-Variante je Position anlegen bzw. verknüpfen (Fingerprint). Die
+    # beiden Konvertierungen brauchen das nicht – dort hat es die Anfrage schon
+    # erledigt; hier gibt es keine Anfrage.
+    quote = await _auto_link_articles(db, quote)
+    await adopt_inline_attachments(db, quote.get("items"), quote_data.customer_id, current_user)
+    # Lieferadresse und Bedingungen aus dem Kundenstamm: convert-to-confirmation
+    # liest sie direkt vom Angebot.
+    backfill_customer_data(quote, customer)
+
+    subtotal, tax_amount, total_amount = recalculate_quote_totals(
+        quote_items, "draft", await load_cliche_multipliers(db))
+    quote["subtotal"] = subtotal
+    quote["tax_amount"] = tax_amount
+    quote["total_amount"] = total_amount
+
+    # Vorab validieren: eine unvollständige Position schlüge sonst erst beim
+    # Öffnen der Detailseite als 500 auf (dort hängt response_model=SalesQuote).
+    try:
+        SalesQuote(**quote)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Angebot unvollständig: {exc}") from exc
+
+    await db.sales_quotes.insert_one(quote)
+
+    return {
+        "message": "Sales quote created",
+        "id": quote["id"],
+        "quote_id": quote["id"],
+        "quote_number": quote_number,
+        "project_number": project_number,
+    }
+
 
 @router.get("/sales-quotes")
 async def get_sales_quotes(current_user: User = Depends(get_current_user)):
@@ -920,58 +1117,14 @@ async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends
     
     # Transform inquiry items to quote items (each position = 1 quote position)
     quote_items = []
+    supplier_cache = {}
     for item in inquiry.get("items", []):
-        quantity = item.get("quantity", 0) or 0
-        price_per_1000 = item.get("price_per_1000", 0) or 0
-        unit_price = price_per_1000 / 1000 if price_per_1000 else 0
-        total_price = (quantity * unit_price) if quantity and unit_price else 0
-        
-        quote_item = {
-            "id": str(uuid_module.uuid4()),
-            "position_number": item.get("position_number", len(quote_items) + 1),
-            "article_id": item.get("article_id") or "unknown",
-            "article_name": item.get("article_name") or "Unbekannt",
-            "variant_id": item.get("variant_id"),
-            "variant_number": item.get("variant_number"),
-            "quantity": quantity,
-            "price_per_1000": price_per_1000,
-            "unit_price": unit_price,
-            "total_price": total_price,
-            "supplier_id": item.get("supplier_id"),
-            "supplier_name": item.get("supplier_name"),
-            "cliche_costs": item.get("cliche_costs"),
-            "delivery_time_min": item.get("delivery_time_min"),
-            "delivery_time_max": item.get("delivery_time_max"),
-            "material": item.get("material"),
-            "material_thickness": item.get("material_thickness"),
-            "material_look": item.get("material_look"),
-            "print_sides": item.get("print_sides"),
-            "color_count": item.get("color_count"),
-            "print_motif": item.get("print_motif"),
-            "width": item.get("width"),
-            "length": item.get("length"),
-            "weight_per_1000": item.get("weight_per_1000"),
-            "bottom_width": item.get("bottom_width"),
-            "bottom_fold": item.get("bottom_fold"),
-            "header_size": item.get("header_size"),
-            "side_pocket": item.get("side_pocket"),
-            "folds": item.get("folds"),
-            "flap": item.get("flap"),
-            "compound_materials": item.get("compound_materials", []),
-            "staffed_prices": item.get("staffed_prices", []),
-            "group_id": item.get("group_id"),
-            "attachments": item.get("attachments", []),
-            "material_alternatives": item.get("material_alternatives", []),
-            "print_alternatives": item.get("print_alternatives", []),
-            "selected_material_alt": -1,
-            "selected_print_alt": -1,
-            # Propagate dynamic product template values
-            "template_id": item.get("template_id"),
-            "template_version": item.get("template_version"),
-            "template_values": item.get("template_values") or {},
-        }
-        quote_items.append(quote_item)
-    
+        quote_items.append(await build_quote_item(
+            db, item,
+            position_number=item.get("position_number", len(quote_items) + 1),
+            supplier_cache=supplier_cache,
+        ))
+
     # New quote is draft status
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
         quote_items, "draft", await load_cliche_multipliers(db))

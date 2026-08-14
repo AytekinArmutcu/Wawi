@@ -1,0 +1,542 @@
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { createEmptyPosition, calculateWeight } from '../../salesinquiry/InquiryFormHelpers';
+import { generateVariants } from '../../../purchase/inquiry/VariantsTable';
+import { createPropertyResolver } from '../../../../utils/propertyResolver';
+import { recalcTotals, calcItemTotalFromVariants } from '../quoteTotals';
+
+/**
+ * Angebot direkt anlegen — ohne vorherige Verkaufs- oder Einkaufsanfrage.
+ *
+ * Der State ist bewusst ein Objekt `{ items, subtotal, tax_amount, total_amount }`:
+ * `QuoteVariantsSection` (aus `quote/QuoteItemCard`) schreibt Varianten **und**
+ * Belegsummen über `setEditForm({ ...editForm, items, ...totals })` zurück und
+ * lässt sich so unverändert wiederverwenden.
+ *
+ * Nur Neuanlage — bestehende Angebote werden weiterhin auf der Detailseite
+ * bearbeitet.
+ */
+
+// Felder, aus denen sich die Varianten ergeben (Material × Menge). Nur ihre
+// Änderung darf die Tabelle neu bauen — sonst zerstörte jeder Tastendruck im
+// EK-Feld die bereits eingegebenen Preise.
+const variantSignature = (pos) => JSON.stringify({
+  m: pos.material || '',
+  t: pos.material_thickness || '',
+  cm: (pos.compound_materials || []).map((c) => [c.material || '', c.thickness || '']),
+  alts: (pos.material_alternatives || []).map((a) => [
+    a.material || '', a.material_thickness || '',
+    (a.compound_materials || []).map((c) => [c.material || '', c.thickness || '']),
+  ]),
+  q: Number(pos.quantity) || 0,
+  st: (pos.staffed_prices || []).map((s) => Number(s.quantity) || 0),
+});
+
+const variantKey = (v) => `${v.material}_${v.material_thickness}_${v.quantity}`;
+
+// generateVariants vergleicht Mengen mit `===`. `staffed_prices[].quantity` ist
+// eine Zahl, `position.quantity` startet als String — ohne Normalisierung
+// entstünden Duplikate und die Basis-Variante würde nie erkannt.
+const normalizeForVariants = (pos) => ({
+  ...pos,
+  quantity: Number(pos.quantity) || 0,
+  staffed_prices: (pos.staffed_prices || []).map((s) => ({ ...s, quantity: Number(s.quantity) || 0 })),
+});
+
+// Die **erste Staffelmenge ist die Menge** der Position – dieselbe Konvention
+// wie in der Verkaufsanfrage (`useSalesInquiries.handleSubmit`), wo die Zeile
+// mit „Menge:" beschriftet ist. Ein zweites Mengenfeld gäbe es damit doppelt.
+export const positionQuantity = (pos) => Number(pos?.staffed_prices?.[0]?.quantity) || 0;
+
+const newPosition = (positionNumber) => ({
+  ...createEmptyPosition(positionNumber),
+  _uid: crypto.randomUUID(),
+  // Eine leere Staffelzeile vorgeben: ohne Menge lässt sich nichts anbieten.
+  staffed_prices: [{ quantity: '' }],
+  purchase_price_per_1000: '',
+  cliche_costs: '',
+  delivery_time_min: '',
+  delivery_time_max: '',
+  variants: [],
+});
+
+/**
+ * Eine Position eines bestehenden Angebots in eine Formular-Position übersetzen.
+ *
+ * Was bewusst **nicht** mitkommt: die Freigabe (`approved`, `selected_quantity`)
+ * und die IDs von Position und Varianten — die Kopie ist ein eigener Beleg und
+ * durchläuft die Freigabe von vorn. Die inhaltlichen Auswahlen (gewähltes
+ * Material, aufgelöste Alternativen) bleiben als Ausgangspunkt stehen.
+ */
+const positionFromQuoteItem = (item, index) => {
+  const base = createEmptyPosition(index + 1);
+  // Die Mengen: Basismenge zuerst, danach die weiteren Staffelmengen. Erste
+  // Staffelmenge = Menge der Position (siehe positionQuantity).
+  const quantities = [];
+  [Number(item.quantity) || 0, ...(item.staffed_prices || []).map((sp) => Number(sp.quantity) || 0)]
+    .forEach((q) => { if (q > 0 && !quantities.includes(q)) quantities.push(q); });
+
+  // `deliveries` (Teillieferungen) gehören zum Lebenslauf des Originals.
+  // Der geschmückte Artikel bleibt dagegen erhalten — gleiches Produkt, gleicher Text.
+  const {
+    id: _id, approved: _approved, selected_quantity: _sq, deliveries: _deliveries,
+    unit_price: _up, total_price: _tp, ...rest
+  } = item;
+
+  return {
+    ...base,
+    ...rest,
+    _uid: crypto.randomUUID(),
+    position_number: index + 1,
+    quantity: quantities[0] || 0,
+    staffed_prices: quantities.length > 0 ? quantities.map((q) => ({ quantity: q })) : [{ quantity: '' }],
+    variants: (item.variants || []).map(({ id: _vid, ...variant }) => ({ ...variant })),
+    attachments: item.attachments || [],
+    template_values: item.template_values || {},
+  };
+};
+
+export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom }) {
+  const navigate = useNavigate();
+
+  const [customers, setCustomers] = useState([]);
+  const [articles, setArticles] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [folders, setFolders] = useState([]);
+  const [productSettings, setProductSettings] = useState(null);
+  const [weightRules, setWeightRules] = useState(null);
+  const [productTemplates, setProductTemplates] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const [form, setForm] = useState({
+    items: [newPosition(1)], subtotal: 0, tax_amount: 0, total_amount: 0,
+  });
+  const [selectedCustomer, setSelectedCustomer] = useState('');
+  const [selectedFolder, setSelectedFolder] = useState('');
+  const [notes, setNotes] = useState('');
+  const [internalNotes, setInternalNotes] = useState('');
+  // Beim Duplizieren: das Angebot, aus dem vorbefüllt wurde
+  const [sourceQuote, setSourceQuote] = useState(null);
+
+  const [customerSearchTerm, setCustomerSearchTerm] = useState('');
+  const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
+  const [articleSearchTerms, setArticleSearchTerms] = useState({});
+  const [variantSearchTerms, setVariantSearchTerms] = useState({});
+  const [showArticleDropdown, setShowArticleDropdown] = useState({});
+  const [showVariantDropdown, setShowVariantDropdown] = useState({});
+
+  const colorCountOptions = productSettings?.color_count_options || [];
+  const resolveProperty = useMemo(() => createPropertyResolver(productSettings), [productSettings]);
+
+  useEffect(() => {
+    fetchData();
+    const handleClickOutside = () => {
+      setShowArticleDropdown({}); setShowVariantDropdown({}); setShowCustomerDropdown(false);
+    };
+    document.addEventListener('click', handleClickOutside);
+    return () => document.removeEventListener('click', handleClickOutside);
+  }, [duplicateFrom]);
+
+  const fetchData = async () => {
+    try {
+      const [customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, rulesRes, templatesRes] =
+        await Promise.all([
+          apiClient.get('/customers'), apiClient.get('/articles'),
+          apiClient.get('/suppliers'), apiClient.get('/quote-folders'),
+          apiClient.get('/product-settings'),
+          apiClient.get('/settings/business-rules').catch(() => ({ data: null })),
+          apiClient.get('/product-templates').catch(() => ({ data: [] })),
+        ]);
+      setCustomers(customersRes.data); setArticles(articlesRes.data);
+      setSuppliers(suppliersRes.data); setFolders(foldersRes.data);
+      setProductSettings(settingsRes.data);
+      setProductTemplates(templatesRes.data || []);
+      if (rulesRes.data?.weight_calculation) setWeightRules(rulesRes.data.weight_calculation);
+      if (duplicateFrom) {
+        await loadTemplateQuote(duplicateFrom, customersRes.data,
+          settingsRes.data?.color_count_options || []);
+      }
+    } catch (error) {
+      console.error('Error loading data:', error);
+      toast({ title: 'Fehler', description: 'Stammdaten konnten nicht geladen werden', variant: 'destructive' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /** Formular aus einem bestehenden Angebot vorbefüllen („Duplizieren"). */
+  const loadTemplateQuote = async (quoteId, loadedCustomers, loadedColorOptions) => {
+    try {
+      const { data: source } = await apiClient.get(`/sales-quotes/${quoteId}`);
+      const items = (source.items || []).map(positionFromQuoteItem);
+      const positions = items.length > 0 ? items : [newPosition(1)];
+
+      // Varianten-Signatur vorbelegen, damit der Regenerierungs-Effekt die
+      // übernommenen Varianten (samt EK/VK) nicht sofort neu baut. Der
+      // Orphan-Cache hält sie zusätzlich fest, falls später doch eine Menge
+      // oder ein Material geändert wird.
+      positions.forEach((pos) => {
+        variantSigRef.current[pos._uid] = variantSignature(pos);
+        const cache = orphanRef.current[pos._uid] || (orphanRef.current[pos._uid] = {});
+        (pos.variants || []).forEach((v) => { cache[variantKey(v)] = v; });
+      });
+
+      // Farbanzahl-Optionen explizit durchreichen: der State ist in diesem Tick
+      // noch nicht gesetzt, sonst fehlte der Klischee-Faktor in der Summe.
+      setForm((prev) => ({ ...prev, ...applyTotals(positions, loadedColorOptions) }));
+      setSelectedCustomer(source.customer_id || '');
+      setSelectedFolder(source.folder_id || '');
+      setNotes(source.notes || '');
+      setInternalNotes(source.internal_notes || '');
+      setSourceQuote({ id: source.id, quote_number: source.quote_number, customer_id: source.customer_id });
+
+      const customer = (loadedCustomers || []).find((c) => c.id === source.customer_id);
+      setCustomerSearchTerm(source.customer_name
+        || (customer ? (customer.company || `${customer.first_name} ${customer.last_name}`) : ''));
+      const terms = {};
+      positions.forEach((pos, index) => { if (pos.article_name) terms[index] = pos.article_name; });
+      setArticleSearchTerms(terms);
+
+      toast({
+        title: 'Angebot dupliziert',
+        description: `Kopie von ${source.quote_number} — Nummer wird beim Speichern vergeben`,
+      });
+    } catch (error) {
+      toast({
+        title: 'Fehler',
+        description: 'Das Angebot konnte nicht geladen werden',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  // ─── Summen ───────────────────────────────────────────────────
+  // Positionen ohne Varianten rechnen aus Menge × VK/1.000, Positionen mit
+  // Varianten aus der Basis-Variante (Spiegel von utils/pricing.py).
+
+  const applyTotals = (items, options = colorCountOptions) => {
+    const next = items.map((raw) => {
+      // Menge immer aus der ersten Staffelmenge ableiten, damit Anzeige,
+      // Varianten-Erzeugung und Payload denselben Wert sehen.
+      const pos = { ...raw, quantity: positionQuantity(raw) };
+      if (pos.variants?.length > 0) {
+        return { ...pos, total_price: calcItemTotalFromVariants(pos, 'draft') };
+      }
+      const vk = parseFloat(pos.price_per_1000) || 0;
+      return { ...pos, total_price: pos.quantity && vk ? Math.round((pos.quantity * vk) / 10) / 100 : 0 };
+    });
+    return { items: next, ...recalcTotals(next, 'draft', options) };
+  };
+
+  const patchItems = (updater) => {
+    setForm((prev) => {
+      const items = typeof updater === 'function' ? updater(prev.items) : updater;
+      return { ...prev, ...applyTotals(items) };
+    });
+  };
+
+  // ─── Positionen ───────────────────────────────────────────────
+
+  const addPosition = () => patchItems((items) => [...items, newPosition(items.length + 1)]);
+
+  const removePosition = (index) => patchItems((items) => {
+    if (items.length <= 1) return items;
+    return items.filter((_, i) => i !== index).map((pos, i) => ({ ...pos, position_number: i + 1 }));
+  });
+
+  const duplicatePositionForDimensions = (index) => {
+    const targetIndex = form.items.length;
+    setArticleSearchTerms((prev) => ({ ...prev, [targetIndex]: articleSearchTerms[index] || '' }));
+    setVariantSearchTerms((prev) => ({ ...prev, [targetIndex]: variantSearchTerms[index] || '' }));
+    patchItems((items) => {
+      const groupId = items[index].group_id || `grp_${Date.now()}`;
+      const updated = items.map((pos, i) => (i === index && !pos.group_id ? { ...pos, group_id: groupId } : pos));
+      const copy = JSON.parse(JSON.stringify(updated[index]));
+      Object.assign(copy, {
+        _uid: crypto.randomUUID(), position_number: updated.length + 1, group_id: groupId,
+        width: '', length: '', bottom_width: '', bottom_fold: '', header_size: '',
+        side_pocket: '', folds: '', flap: '', weight_per_1000: '',
+        staffed_prices: [{ quantity: '' }], variants: [],
+      });
+      return [...updated, copy];
+    });
+  };
+
+  // Gewicht kommt aus den Geschäftsregeln, sobald ein Maß oder das Material
+  // steht (Spiegel von backend/utils/weight.py, wie in useSalesInquiries).
+  const WEIGHT_FIELDS = ['material', 'material_thickness', 'width', 'length', 'side_pocket',
+    'folds', 'header_size', 'bottom_fold', 'flap', 'bottom_width', 'compound_materials'];
+
+  const withWeight = (pos) => {
+    const calcWeight = calculateWeight(pos, pos.article_name || '', weightRules, productSettings);
+    return calcWeight !== null ? { ...pos, weight_per_1000: calcWeight } : pos;
+  };
+
+  const updatePosition = (index, field, value) => patchItems((items) => items.map((pos, i) => {
+    if (i !== index) return pos;
+    let next = { ...pos, [field]: value };
+    if (field === 'article_id' && value) {
+      const article = articles.find((a) => a.id === value);
+      if (article) { next.article_name = article.name; next.variant_id = ''; next.variant_number = ''; }
+    }
+    if (WEIGHT_FIELDS.includes(field)) next = withWeight(next);
+    return next;
+  }));
+
+  const updatePositionFields = (index, patch) => patchItems((items) =>
+    items.map((pos, i) => {
+      if (i !== index) return pos;
+      const next = { ...pos, ...patch };
+      // Auch ein Sammel-Patch kann Maße mitbringen (Artikel-Variante übernehmen).
+      return WEIGHT_FIELDS.some((f) => f in patch) ? withWeight(next) : next;
+    }));
+
+  const setAttachments = (index, next) => patchItems((items) =>
+    items.map((pos, i) => (i === index ? { ...pos, attachments: next } : pos)));
+
+  // ─── Varianten (Material × Staffelmenge) ──────────────────────
+  // Ein Orphan-Cache je Position hält EK/VK/Lieferant zu bereits gesehenen
+  // Kombinationen fest: beim Tippen einer Menge durchläuft `quantity` die
+  // Zwischenwerte 2, 25, 250 … und ohne Cache wären die Eingaben danach weg.
+
+  const variantSigRef = useRef({});
+  const orphanRef = useRef({});
+  const positionsSignature = form.items.map((p) => `${p._uid}:${variantSignature(p)}`).join('|');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setForm((prev) => {
+        let changed = false;
+        const items = prev.items.map((pos) => {
+          const sig = variantSignature(pos);
+          if (variantSigRef.current[pos._uid] === sig) return pos;
+          variantSigRef.current[pos._uid] = sig;
+
+          const cache = orphanRef.current[pos._uid] || (orphanRef.current[pos._uid] = {});
+          (pos.variants || []).forEach((v) => { cache[variantKey(v)] = v; });
+
+          const next = generateVariants(normalizeForVariants(pos), resolveProperty, Object.values(cache));
+          if (JSON.stringify(next) === JSON.stringify(pos.variants || [])) return pos;
+          changed = true;
+          return { ...pos, variants: next };
+        });
+        if (!changed) return prev;
+        return { ...prev, ...applyTotals(items) };
+      });
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [positionsSignature, resolveProperty]);
+
+  // ─── Kundensuche ──────────────────────────────────────────────
+
+  const getFilteredCustomers = () => {
+    if (!customerSearchTerm) return customers;
+    const term = customerSearchTerm.toLowerCase();
+    return customers.filter((c) =>
+      c.company?.toLowerCase().includes(term) || c.first_name?.toLowerCase().includes(term)
+      || c.last_name?.toLowerCase().includes(term) || c.customer_number?.toLowerCase().includes(term)
+      || c.email?.toLowerCase().includes(term));
+  };
+
+  const selectCustomer = (customer) => {
+    setSelectedCustomer(customer.id);
+    setCustomerSearchTerm(customer.id ? (customer.company || `${customer.first_name} ${customer.last_name}`) : '');
+    setShowCustomerDropdown(false);
+  };
+
+  const quickCreateCustomer = async () => {
+    try {
+      const res = await apiClient.post('/customers/quick-create', { company: customerSearchTerm.trim() });
+      const newCustomer = res.data;
+      setCustomers((prev) => [newCustomer, ...prev]);
+      setSelectedCustomer(newCustomer.id);
+      setCustomerSearchTerm(newCustomer.company);
+      setShowCustomerDropdown(false);
+      toast({ title: `Interessent "${newCustomer.company}" angelegt`, description: newCustomer.customer_number });
+    } catch (err) {
+      toast({ title: 'Fehler beim Anlegen', description: err.response?.data?.detail || err.message, variant: 'destructive' });
+    }
+  };
+
+  // ─── Speichern ────────────────────────────────────────────────
+
+  const num = (v) => (v === '' || v === null || v === undefined ? null : (parseFloat(v) || 0));
+  const int = (v) => (v === '' || v === null || v === undefined ? null : (parseInt(v, 10) || 0));
+
+  /**
+   * Beim Duplizieren auf einen anderen Kunden müssen die Positionsanhänge in
+   * dessen Ablage liegen — sonst hängen sie zwar am Beleg, sind aber in den
+   * Drucksachen des neuen Kunden unsichtbar. Serverseitiges Kopieren
+   * dedupliziert über den Inhalts-Hash (gleiche Logik wie beim Bestellimport
+   * in `useSalesInquiries.buildImportedAttachments`).
+   */
+  const adoptAttachmentsForCustomer = async (positions) => {
+    if (!sourceQuote || sourceQuote.customer_id === selectedCustomer) return positions;
+    const result = [];
+    for (const pos of positions) {
+      const attachments = [];
+      for (const att of pos.attachments || []) {
+        if (!att.file_id) continue; // Legacy-Inline-Anhang: nicht referenzierbar
+        try {
+          const { data } = await apiClient.post(`/customer-files/${att.file_id}/copy`,
+            { customer_id: selectedCustomer });
+          attachments.push({
+            id: crypto.randomUUID(), file_id: data.id, display_name: data.display_name,
+            filename: att.filename, file_type: att.file_type, file_size: att.file_size,
+          });
+        } catch {
+          // einzelne Datei überspringen statt das Speichern abzubrechen
+        }
+      }
+      result.push({ ...pos, attachments });
+    }
+    return result;
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (saving) return;
+    if (!selectedCustomer) {
+      toast({ title: 'Kunde fehlt', description: 'Bitte wählen Sie einen Kunden aus', variant: 'destructive' });
+      return;
+    }
+    const validPositions = form.items.filter((pos) => pos.article_id);
+    if (validPositions.length === 0) {
+      toast({ title: 'Keine Position', description: 'Bitte wählen Sie mindestens ein Produkt aus', variant: 'destructive' });
+      return;
+    }
+    const withoutQuantity = validPositions.filter((pos) => !positionQuantity(pos));
+    if (withoutQuantity.length > 0) {
+      toast({
+        title: 'Menge fehlt',
+        description: `Bitte tragen Sie bei Position ${withoutQuantity.map((p) => p.position_number).join(', ')} eine Menge ein`,
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setSaving(true);
+    let positionsForSave;
+    try {
+      positionsForSave = await adoptAttachmentsForCustomer(validPositions);
+    } catch (error) {
+      setSaving(false);
+      toast({ title: 'Fehler', description: 'Anhänge konnten nicht übernommen werden', variant: 'destructive' });
+      return;
+    }
+
+    const payload = {
+      customer_id: selectedCustomer,
+      folder_id: selectedFolder || null,
+      notes: notes || null,
+      internal_notes: internalNotes || null,
+      copied_from_quote_id: sourceQuote?.id || null,
+      items: positionsForSave.map((pos, index) => ({
+        position_number: index + 1,
+        article_id: pos.article_id,
+        article_name: pos.article_name || '',
+        variant_id: pos.variant_id || null,
+        variant_number: pos.variant_number || null,
+        quantity: positionQuantity(pos),
+        // VK je 1.000 — der Einkauf läuft über purchase_price_per_1000
+        price_per_1000: num(pos.price_per_1000),
+        purchase_price_per_1000: num(pos.purchase_price_per_1000),
+        cliche_costs: num(pos.cliche_costs),
+        supplier_id: pos.supplier_id || null,
+        supplier_name: pos.supplier_name || null,
+        delivery_time_min: int(pos.delivery_time_min),
+        delivery_time_max: int(pos.delivery_time_max),
+        // Kern-Spezifikation
+        material: pos.material || null,
+        material_thickness: num(pos.material_thickness),
+        material_look: pos.material_look || null,
+        material_alternatives: (pos.material_alternatives || []).map((alt) => ({
+          material: alt.material || null,
+          material_thickness: num(alt.material_thickness),
+          material_look: alt.material_look || null,
+          compound_materials: (alt.compound_materials || []).filter((cm) => cm.material)
+            .map((cm) => ({ material: cm.material, thickness: num(cm.thickness) })),
+        })),
+        print_sides: pos.print_sides || null,
+        color_count: pos.color_count || null,
+        print_motif: pos.print_motif || null,
+        print_alternatives: (pos.print_alternatives || []).map((alt) => ({
+          print_sides: alt.print_sides || null,
+          color_count: alt.color_count || null,
+          print_motif: alt.print_motif || null,
+        })),
+        width: num(pos.width),
+        length: num(pos.length),
+        weight_per_1000: num(pos.weight_per_1000),
+        bottom_width: num(pos.bottom_width),
+        bottom_fold: num(pos.bottom_fold),
+        header_size: num(pos.header_size),
+        side_pocket: num(pos.side_pocket),
+        folds: num(pos.folds),
+        flap: num(pos.flap),
+        compound_materials: (pos.compound_materials || [])
+          .map((cm) => ({ material: cm.material || null, thickness: num(cm.thickness) }))
+          .filter((cm) => cm.material && cm.thickness),
+        staffed_prices: (pos.staffed_prices || [])
+          .map((sp) => ({ quantity: int(sp.quantity) || 0 })).filter((sp) => sp.quantity > 0),
+        variants: (pos.variants || []).map((v) => ({
+          ...v,
+          quantity: int(v.quantity) || 0,
+          material_thickness: num(v.material_thickness),
+          purchase_price_per_1000: num(v.purchase_price_per_1000),
+          selected_vk_per_1000: num(v.selected_vk_per_1000),
+          delivery_time_min: int(v.delivery_time_min),
+          delivery_time_max: int(v.delivery_time_max),
+        })),
+        attachments: pos.attachments || [],
+        group_id: pos.group_id || null,
+        template_id: pos.template_id || null,
+        template_version: pos.template_version || null,
+        template_values: pos.template_values || {},
+      })),
+    };
+
+    try {
+      const response = await apiClient.post('/sales-quotes', payload);
+      toast({ title: 'Erfolg', description: `Angebot ${response.data.quote_number} erfolgreich erstellt` });
+      navigate(`/sales/quotes/${response.data.id}`);
+    } catch (error) {
+      const detail = error.response?.data?.detail;
+      const message = typeof detail === 'string' ? detail
+        : Array.isArray(detail) ? detail.map((d) => d.msg || d).join(', ')
+        : (error.message || 'Angebot konnte nicht erstellt werden');
+      toast({ title: 'Fehler', description: message, variant: 'destructive' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const resetForm = () => {
+    variantSigRef.current = {}; orphanRef.current = {};
+    setForm({ items: [newPosition(1)], subtotal: 0, tax_amount: 0, total_amount: 0 });
+    setSelectedCustomer(''); setCustomerSearchTerm(''); setSelectedFolder('');
+    setNotes(''); setInternalNotes(''); setSourceQuote(null);
+    setArticleSearchTerms({}); setVariantSearchTerms({});
+    if (onClose) onClose();
+  };
+
+  return {
+    // Daten
+    customers, articles, suppliers, folders, productSettings, weightRules,
+    productTemplates, colorCountOptions, loading, saving,
+    // Formular-State
+    form, setForm, selectedCustomer, selectedFolder, setSelectedFolder,
+    notes, setNotes, internalNotes, setInternalNotes, sourceQuote,
+    customerSearchTerm, setCustomerSearchTerm, showCustomerDropdown, setShowCustomerDropdown,
+    articleSearchTerms, setArticleSearchTerms, variantSearchTerms, setVariantSearchTerms,
+    showArticleDropdown, setShowArticleDropdown, showVariantDropdown, setShowVariantDropdown,
+    // Aktionen
+    addPosition, removePosition, updatePosition, updatePositionFields,
+    duplicatePositionForDimensions, setAttachments,
+    getFilteredCustomers, selectCustomer, quickCreateCustomer,
+    handleSubmit, resetForm,
+    // für Anhang-Upload und Varianten-Tabelle
+    apiClient, toast,
+  };
+}

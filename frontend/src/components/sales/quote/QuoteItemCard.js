@@ -8,37 +8,8 @@ import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
 import AttachmentUploader from '../../shared/AttachmentUploader';
-import { sumCliche } from '../../../utils/clicheCosts';
-
-// -- shared helpers used by both QuoteItemCard and QuoteVariantsSection --
-// Before approval: base variant (first). After approval: user-selected variant.
-const calcItemTotalFromVariants = (item, quoteStatus) => {
-  const vars = item.variants || [];
-  if (vars.length === 0) return item.total_price || 0;
-  const isApproved = quoteStatus === 'approved' || quoteStatus === 'ordered';
-  let targetVariant;
-  if (isApproved) {
-    const selectedQty = item.selected_quantity;
-    targetVariant = selectedQty
-      ? vars.find(v => v.quantity === selectedQty) || vars[0]
-      : vars[0];
-  } else {
-    targetVariant = vars[0];
-  }
-  const vk = parseFloat(targetVariant.selected_vk_per_1000) || 0;
-  const qty = parseFloat(targetVariant.quantity) || 0;
-  return vk * qty / 1000;
-};
-
-// Klischeekosten zählen zum Netto (Spiegel von utils/pricing.recalculate_totals)
-const recalcTotals = (items, quoteStatus, colorCountOptions) => {
-  const goods = items.reduce((sum, it) => {
-    return sum + (it.variants?.length > 0 ? calcItemTotalFromVariants(it, quoteStatus) : (it.total_price || 0));
-  }, 0);
-  const subtotal = goods + sumCliche(items, colorCountOptions);
-  const tax_amount = subtotal * 0.19;
-  return { subtotal, tax_amount, total_amount: subtotal + tax_amount };
-};
+// Summenlogik liegt in quoteTotals.js, damit das Neuanlage-Formular dieselbe nutzt.
+import { calcItemTotalFromVariants, recalcTotals } from './quoteTotals';
 
 const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -561,8 +532,14 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
   );
 };
 
-/** Variants table with VK price selection for quotes */
-const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint, colorCountOptions }) => {
+/** Variants table with VK price selection for quotes.
+ *
+ * Auch vom Neuanlage-Formular (`quote/form/QuotePositionForm`) genutzt: dort mit
+ * `editing={true}` und `quote={{ status: 'draft' }}`, sodass der Direkt-PUT-Zweig
+ * nie erreicht wird und alle Änderungen über `setEditForm` in den Formular-State
+ * laufen.
+ */
+export const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint, colorCountOptions }) => {
   const [expandedVariant, setExpandedVariant] = useState(null);
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
 

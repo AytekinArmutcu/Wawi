@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { useToast } from '../../hooks/use-toast';
-import { ArrowLeft, Save, Trash2, CheckCircle, Edit, Package, XCircle, FileDown, Mail, Send, Plus, X, FileText as Template, Settings, Truck, ChevronDown, GitBranch } from 'lucide-react';
+import { ArrowLeft, Save, Trash2, CheckCircle, Edit, Package, XCircle, FileDown, Mail, Send, Plus, X, FileText as Template, Settings, Truck, ChevronDown, GitBranch, Copy } from 'lucide-react';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import { checkConversionWarning } from '../../utils/conversionCheck';
 import ProjectModal from '../ProjectModal';
@@ -319,6 +319,16 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                   <GitBranch className="h-3 w-3" />{quote.project_number}
                 </button>
               )}
+              {quote.copied_from_quote_number && (
+                <button
+                  onClick={() => quote.copied_from_quote_id && navigate(`/sales/quotes/${quote.copied_from_quote_id}`)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full hover:bg-amber-200 transition-colors"
+                  title="Zum Original springen"
+                  data-testid="copied-from-badge"
+                >
+                  <Copy className="h-3 w-3" />Kopie von {quote.copied_from_quote_number}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -341,6 +351,12 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
               <Button variant="outline" onClick={() => setShowTransportModal(true)} data-testid="transport-calc-btn" className="relative group" title="Transportrechner">
                 <Truck className="h-4 w-4" />
                 <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Transportrechner</span>
+              </Button>
+              {/* Duplizieren: öffnet das Angebotsformular vorbefüllt; die neue
+                  Nummer wird erst beim Speichern gezogen. */}
+              <Button variant="outline" onClick={() => navigate(`/sales/quotes?duplicate=${quoteId}`)} data-testid="duplicate-quote-btn" className="relative group" title="Duplizieren">
+                <Copy className="h-4 w-4" />
+                <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Duplizieren</span>
               </Button>
               {quote.status !== 'rejected' && (
                 <>

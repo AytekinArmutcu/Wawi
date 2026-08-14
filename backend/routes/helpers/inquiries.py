@@ -81,18 +81,33 @@ def _ensure_id(record: dict) -> None:
         record['id'] = str(uuid.uuid4())
 
 
+def ensure_item_ids(item: dict) -> dict:
+    """IDs für eine Beleg-Position, ihre Alternativen und Anhänge vergeben.
+
+    Ohne Deduplizierung – deshalb auch für Angebote nutzbar, wo zwei Positionen
+    mit gleicher Spezifikation (andere Menge, anderer Lieferant) ein legitimer
+    Fall sind. ``prepare_inquiry_for_mongo`` ruft dieselbe Funktion.
+    """
+    _ensure_id(item)
+
+    for alt_type in ('material_alternatives', 'processing_alternatives',
+                     'print_alternatives', 'packaging_alternatives'):
+        for alt in item.get(alt_type, []):
+            _ensure_id(alt)
+
+    for attachment in item.get('attachments', []):
+        _ensure_id(attachment)
+
+    return item
+
+
 def prepare_inquiry_for_mongo(inquiry_data: dict) -> dict:
     """Prepare inquiry data for MongoDB storage"""
     # Deduplicate items before saving
     inquiry_data['items'] = deduplicate_inquiry_items(inquiry_data.get('items', []))
 
     for item in inquiry_data.get('items', []):
-        _ensure_id(item)
-
-        for alt_type in ('material_alternatives', 'processing_alternatives',
-                         'print_alternatives', 'packaging_alternatives'):
-            for alt in item.get(alt_type, []):
-                _ensure_id(alt)
+        ensure_item_ids(item)
 
         for rpt in item.get('rpt_infos', []):
             if rpt.get('date') and isinstance(rpt['date'], str):
@@ -100,8 +115,5 @@ def prepare_inquiry_for_mongo(inquiry_data: dict) -> dict:
                     rpt['date'] = datetime.fromisoformat(rpt['date'].replace('Z', '+00:00'))
                 except (ValueError, AttributeError):
                     pass
-
-        for attachment in item.get('attachments', []):
-            _ensure_id(attachment)
 
     return inquiry_data
