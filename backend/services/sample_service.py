@@ -91,7 +91,12 @@ async def book_sample_in(
         # Lagerplatz nur setzen, wenn noch keiner hinterlegt ist
         if location and not existing.get("location"):
             update_fields["location"] = location
-        await db.sample_articles.update_one({"id": sample_id}, {"$set": update_fields})
+        update = {"$set": update_fields}
+        # Bestellnummer für den Filter mitführen — ein Muster wächst über
+        # mehrere Wareneingänge zusammen, daher $addToSet statt Überschreiben.
+        if source_order_number and source_order_number not in (existing.get("source_order_numbers") or []):
+            update["$addToSet"] = {"source_order_numbers": source_order_number}
+        await db.sample_articles.update_one({"id": sample_id}, update)
     else:
         template_name = None
         if spec.get("template_id"):
@@ -131,6 +136,7 @@ async def book_sample_in(
             customer_name=customer_name,
             supplier_id=supplier_id,
             supplier_name=supplier_name,
+            source_order_numbers=[source_order_number] if source_order_number else [],
             location=location,
             created_by=getattr(current_user, "id", None),
             created_at=now,

@@ -141,6 +141,18 @@ async def enrich_packing_items_with_shipping_info(items: list, db) -> list:
         ).to_list(len(article_ids))
         articles_map = {a["id"]: a for a in articles}
 
+    # Mustermenge, die schon im Wareneingang zurückbehalten wurde. Steht nur auf
+    # der Bestellposition (`sample_quantity`); die Packliste braucht sie, um die
+    # Aktion „Als Muster buchen" auszublenden — dort ist die Menge längst weg.
+    # Ein Batch-Query je Bestellung statt einer Auflösung pro Position.
+    order_ids = list({i.get("purchase_order_id") for i in items if i.get("purchase_order_id")})
+    orders_map = {}
+    if order_ids:
+        orders = await db.purchase_orders.find(
+            {"id": {"$in": order_ids}}, {"_id": 0, "id": 1, "items": 1}
+        ).to_list(len(order_ids))
+        orders_map = {o["id"]: o for o in orders}
+
     # Fetch business rules for weight calculation fallback
     business_rules = await db.business_rules.find_one({}, {"_id": 0})
     wc = (business_rules or {}).get("weight_calculation", {})
@@ -150,6 +162,14 @@ async def enrich_packing_items_with_shipping_info(items: list, db) -> list:
     wc_enabled = wc.get("enabled", False) and wc_formulas and wc_densities
 
     for item in items:
+        order = orders_map.get(item.get("purchase_order_id"))
+        if order:
+            position = item.get("position_number")
+            for idx, order_item in enumerate(order.get("items") or []):
+                if order_item.get("position_number", idx + 1) == position:
+                    item["incoming_sample_quantity"] = int(order_item.get("sample_quantity") or 0)
+                    break
+
         sheet = sheets_map.get(item.get("quote_id"))
         cust = customers_map.get(item.get("customer_id"))
         max_ph = None

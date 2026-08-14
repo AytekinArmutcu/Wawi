@@ -63,6 +63,11 @@ class SampleArticle(BaseModel):
     customer_name: Optional[str] = None
     supplier_id: Optional[str] = None
     supplier_name: Optional[str] = None
+    # Bestellungen, aus denen zugebucht wurde. Ein Muster kann über mehrere
+    # Wareneingänge zusammenwachsen, deshalb eine Liste. Wahrheit bleiben die
+    # Bewegungen (`sample_movements.source_order_number`) — hier steht die
+    # denormalisierte Fassung für Filter und Suche.
+    source_order_numbers: List[str] = []
 
     # Musterlager
     location: Optional[str] = None  # Lagerplatz, z.B. "Regal B / Fach 3"

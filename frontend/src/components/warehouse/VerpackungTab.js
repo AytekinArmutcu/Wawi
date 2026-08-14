@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { PackageCheck, Check, Flame, Search, Combine, Save, CheckCircle2, ChevronDown, ChevronRight, EyeOff, Unlink, Layers, Info, AlertTriangle } from 'lucide-react';
+import { PackageCheck, Check, Flame, Search, Combine, Save, CheckCircle2, ChevronDown, ChevronRight, EyeOff, Unlink, Layers, Info, AlertTriangle, FlaskConical } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { useToast } from '../../hooks/use-toast';
@@ -244,6 +244,29 @@ const VerpackungTab = ({ apiClient }) => {
     } finally { setMarkingDone(false); }
   };
 
+  /**
+   * Musterentnahme bestätigen: erst jetzt sinkt die Menge und der Musterbestand
+   * entsteht. Beauftragt wird der Auftrag in der Packliste.
+   */
+  const [confirmingSample, setConfirmingSample] = useState(null);
+
+  const confirmSampleRequest = async (item) => {
+    setConfirmingSample(item.id);
+    try {
+      const res = await apiClient.post(`/samples/packing-request/${item.id}/confirm`);
+      toast({ title: 'Muster entnommen', description: res.data.message });
+      loadItems();
+    } catch (err) {
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Bestätigung fehlgeschlagen',
+        variant: 'destructive',
+      });
+    } finally {
+      setConfirmingSample(null);
+    }
+  };
+
   // Pallet group management
   const createPalletGroup = async () => {
     const ids = Array.from(selectedIds);
@@ -412,6 +435,30 @@ const VerpackungTab = ({ apiClient }) => {
             </div>
           </div>
         </div>
+        {/* Offener Musterauftrag aus der Packliste — bewusst immer sichtbar,
+            nicht erst beim Aufklappen: er ist ein Arbeitsauftrag. */}
+        {item.sample_request && (
+          <div className="mx-3 mb-2 px-3 py-2 rounded border border-purple-200 bg-purple-50 flex items-center justify-between gap-3"
+            data-testid={`sample-request-${item.id}`}>
+            <div className="flex items-center gap-2 text-sm">
+              <FlaskConical className="h-4 w-4 text-purple-700 shrink-0" />
+              <span className="text-purple-900">
+                <strong>Muster entnehmen: {(item.sample_request.quantity || 0).toLocaleString('de-DE')} Stk.</strong>
+                {item.sample_request.location && ` · Lagerplatz ${item.sample_request.location}`}
+                {item.sample_request.note && ` · ${item.sample_request.note}`}
+              </span>
+            </div>
+            <Button
+              size="sm"
+              className="h-7 text-xs bg-purple-700 hover:bg-purple-800 shrink-0"
+              disabled={confirmingSample === item.id}
+              onClick={(e) => { e.stopPropagation(); confirmSampleRequest(item); }}
+              data-testid={`confirm-sample-${item.id}`}
+            >
+              <Check className="h-3.5 w-3.5 mr-1" /> Muster entnommen
+            </Button>
+          </div>
+        )}
         {expanded && (
           <>
             {item.shipping_info && !item.freight_group_id && !item.pallet_group_id && (

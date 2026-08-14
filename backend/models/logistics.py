@@ -123,6 +123,13 @@ class PackingItem(BaseModel):
     notes: Optional[str] = None
     warehouse_notes: Optional[str] = None  # Zusätzliche Notizen aus Lager/Verpackung
 
+    # Offener Musterauftrag für Lager/Verpackung:
+    # {quantity, note, location, requested_by, requested_by_email, requested_at}
+    # Angelegt aus der Packliste, sichtbar und zu bestätigen in Lager →
+    # Verpackung. Die Menge sinkt erst bei der Bestätigung, gleichzeitig mit der
+    # Buchung ins Musterlager (siehe routes/samples.py).
+    sample_request: Optional[Dict[str, Any]] = None
+
     # Geplantes Senden (UTC)
     scheduled_send_at: Optional[datetime] = None
 

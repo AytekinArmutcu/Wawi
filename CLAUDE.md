@@ -410,11 +410,44 @@ Zugänge laufen ausschließlich über `services/sample_service.py::book_sample_i
    die Position an die Logistik geht. Die Ist-Menge bleibt unverändert, die
    Mustermenge läuft als `sample_quantity` auf der Bestellposition mit und wird
    erst beim Versand abgezogen (`net_qty = received - sample_qty`).
-2. **Packliste** — `POST /samples/from-packing-item` (Button „Als Muster buchen"
-   neben „An Verpackung senden"). Hier ist die Ware schon in der Logistik, es
-   gibt keinen späteren Abzugspunkt mehr: die Menge wird direkt von
-   `quantity_production` abgezogen, `sample_quantity` bleibt unangetastet.
-   Nur für Positionen im Status `offen`.
+2. **Packliste** — `POST /samples/from-packing-item` (Button „Muster entnehmen"
+   neben „An Verpackung senden"). Bucht **nicht** sofort: die Ware liegt im
+   Lager und muss erst aus dem Stapel gezogen werden. Der Aufruf hinterlegt
+   deshalb nur einen Auftrag als `sample_request` am Packing-Item; nur für
+   Positionen im Status `offen`, ein erneuter Aufruf ersetzt einen offenen
+   Auftrag.
+
+   **Erledigt wird er in Lager → Verpackung** über
+   `POST /samples/packing-request/{id}/confirm` — erst dort sinken
+   `quantity_production` und `quantity_packed`, und erst dort entsteht der
+   Musterbestand. Vorher wäre die Menge doppelt gezählt (im Stapel und im
+   Musterlager). Die Bestätigung prüft bewusst **keinen** Status: beauftragt
+   wird in der Packliste (`offen`), erledigt in der Verpackung
+   (`in_verpackung`). `DELETE /samples/packing-request/{id}` verwirft.
+
+   Wurde für die Bestellposition schon im **Wareneingang** ein Muster
+   zurückbehalten, lehnt die Beauftragung ab und die Packliste blendet die
+   Aktion aus — die Menge ist dort längst abgezogen. Dafür reichert
+   `logistics_service.enrich_packing_items_with_shipping_info` jede Position mit
+   `incoming_sample_quantity` aus der Bestellposition an (ein Batch-Query je
+   Bestellung, keine Auflösung pro Position).
+
+**Löschen ist zweistufig** (`DELETE /samples/{id}`): Mit Bestand bucht der Aufruf
+nur den Rest aus (Bewegung `out`, Notiz „Als aufgebraucht markiert") — das Muster
+gilt danach als *aufgebraucht*, was im Musterlager nichts anderes ist als
+`quantity == 0` und schon immer als eigener Filter existierte. Weil das über eine
+normale Zubuchung umkehrbar ist, darf es **jeder Mitarbeiter**. Erst der Aufruf
+auf einem aufgebrauchten Muster entfernt Eintrag und Historie endgültig, und das
+nur als **Admin**. Wer in Tests aufräumt, muss also **zweimal** löschen — die
+Fixtures in `test_samples.py` und `test_sample_from_packing_item.py` tun das.
+
+**Filter nach Bestellung:** Die Bestellnummer steht an den Bewegungen
+(`source_order_number`). Fürs Filtern führt der Musterartikel sie zusätzlich als
+Liste `source_order_numbers` mit — ein Muster kann über mehrere Wareneingänge
+zusammenwachsen, `book_sample_in` pflegt sie per `$addToSet`. Bestand alter
+Muster nachziehen: `python -m backend.scripts.migrate_sample_source_orders`
+(idempotent). Im Frontend ist das der einzige `multi`-Eintrag in `SELECTS`
+(`SampleFilterBar.jsx`), bei dem „enthält" statt Gleichheit gilt.
 
 **Fallstrick:** Ein Packing-Item trägt **nicht** die volle Spezifikation (kein
 Material, kein Druck, keine `template_values`) — `generate_variant_property_hash`

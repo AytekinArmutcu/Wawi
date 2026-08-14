@@ -68,6 +68,8 @@ def _teardown(session, created):
     for item_id in created.get("packing_items", []):
         session.delete(f"{BASE_URL}/api/packing-items/{item_id}", timeout=TIMEOUT)
     for sample_id in created.get("samples", []):
+        # Zweistufig: erst aufbrauchen, dann löschen.
+        session.delete(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT)
         session.delete(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT)
     if created.get("order_id"):
         session.delete(f"{BASE_URL}/api/purchase-orders/{created['order_id']}", timeout=TIMEOUT)
@@ -90,7 +92,19 @@ def packing_item(session):
         _teardown(session, created)
 
 
-def _build(session, suffix, created):
+@pytest.fixture
+def packing_item_with_incoming_sample(session):
+    """Wie `packing_item`, aber es wurde schon im **Wareneingang** ein Muster
+    zurückbehalten — die Menge ist an der Packlisten-Position damit weg."""
+    suffix = uuid.uuid4().hex[:6]
+    created = {"samples": [], "packing_items": []}
+    try:
+        yield from _build(session, suffix, created, incoming_sample=50)
+    finally:
+        _teardown(session, created)
+
+
+def _build(session, suffix, created, incoming_sample=0):
     cust = session.post(
         f"{BASE_URL}/api/customers",
         json={
@@ -141,6 +155,17 @@ def _build(session, suffix, created):
     )
     assert r.status_code == 200, r.text
 
+    if incoming_sample:
+        # Muss VOR dem Versand an die Logistik passieren – danach lehnt
+        # `/samples/from-incoming` ab.
+        r = session.post(
+            f"{BASE_URL}/api/samples/from-incoming",
+            json={"order_id": order_id, "item_index": 0, "quantity": incoming_sample},
+            timeout=TIMEOUT,
+        )
+        assert r.status_code == 200, r.text
+        created["samples"].append(r.json()["sample_id"])
+
     r = session.post(
         f"{BASE_URL}/api/warehouse/incoming/send-to-logistics",
         json={"items": [{"order_id": order_id, "item_index": 0}]},
@@ -162,19 +187,46 @@ def _build(session, suffix, created):
         "item": item,
         "customer": created["customer"],
         "supplier": created["supplier"],
-        "available": 20000,
+        # Die Mustermenge aus dem Wareneingang wird beim Versand an die
+        # Logistik abgezogen.
+        "available": 20000 - incoming_sample,
+        "incoming_sample": incoming_sample,
     }
 
 
-def _book(ctx, quantity, **extra):
+def _request_sample(ctx, quantity, **extra):
+    """Erste Stufe: Musterentnahme beauftragen (bucht noch nichts)."""
     payload = {"packing_item_id": ctx["packing_item"]["id"], "quantity": quantity}
     payload.update(extra)
-    r = ctx["session"].post(
+    return ctx["session"].post(
         f"{BASE_URL}/api/samples/from-packing-item", json=payload, timeout=TIMEOUT
+    )
+
+
+def _confirm_sample(ctx):
+    """Zweite Stufe: Entnahme bestätigen – jetzt sinkt die Menge und der
+    Musterbestand entsteht."""
+    r = ctx["session"].post(
+        f"{BASE_URL}/api/samples/packing-request/{ctx['packing_item']['id']}/confirm",
+        timeout=TIMEOUT,
     )
     if r.status_code == 200:
         ctx["created"]["samples"].append(r.json()["sample_id"])
     return r
+
+
+def _cancel_sample(ctx):
+    return ctx["session"].delete(
+        f"{BASE_URL}/api/samples/packing-request/{ctx['packing_item']['id']}", timeout=TIMEOUT
+    )
+
+
+def _book(ctx, quantity, **extra):
+    """Beide Stufen in einem Rutsch — für die Tests, die nur das Ergebnis prüfen."""
+    r = _request_sample(ctx, quantity, **extra)
+    if r.status_code != 200:
+        return r
+    return _confirm_sample(ctx)
 
 
 def _reload_packing_item(ctx):
@@ -302,6 +354,100 @@ def test_booking_full_quantity_leaves_position_empty(packing_item):
 
     item = _reload_packing_item(ctx)
     assert item["quantity_production"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Zweistufig: beauftragen, dann bestätigen
+# ---------------------------------------------------------------------------
+
+def test_request_does_not_touch_quantity(packing_item):
+    """Erste Stufe ist nur ein Auftrag — die Ware liegt noch im Stapel."""
+    ctx = packing_item
+    r = _request_sample(ctx, 500, location="Regal C / Fach 1", note="Messemuster")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "requested"
+
+    item = _reload_packing_item(ctx)
+    assert item["quantity_production"] == ctx["available"]
+    assert item["sample_request"]["quantity"] == 500
+    assert item["sample_request"]["location"] == "Regal C / Fach 1"
+    assert item["sample_request"]["note"] == "Messemuster"
+
+    # Noch kein Musterbestand entstanden
+    samples = ctx["session"].get(f"{BASE_URL}/api/samples", timeout=TIMEOUT).json()
+    assert not any(s.get("article_id") == ctx["item"]["article_id"] for s in samples)
+
+
+def test_confirm_books_sample_and_reduces_quantity(packing_item):
+    """Zweite Stufe: erst jetzt sinkt die Menge und der Musterbestand entsteht."""
+    ctx = packing_item
+    _request_sample(ctx, 500, note="Messemuster")
+    r = _confirm_sample(ctx)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "confirmed"
+    assert body["remaining_quantity"] == ctx["available"] - 500
+
+    item = _reload_packing_item(ctx)
+    assert item["quantity_production"] == ctx["available"] - 500
+    assert item.get("sample_request") is None
+    assert "entnommen" in (item.get("warehouse_notes") or "")
+
+    sample = ctx["session"].get(
+        f"{BASE_URL}/api/samples/{body['sample_id']}", timeout=TIMEOUT
+    ).json()
+    assert sample["quantity"] == 500
+
+
+def test_second_request_replaces_the_open_one(packing_item):
+    """Ein erneuter Auftrag korrigiert die Menge, statt einen zweiten anzulegen."""
+    ctx = packing_item
+    _request_sample(ctx, 500)
+    _request_sample(ctx, 800)
+
+    item = _reload_packing_item(ctx)
+    assert item["sample_request"]["quantity"] == 800
+
+    body = _confirm_sample(ctx).json()
+    assert body["quantity"] == 800
+
+
+def test_request_can_be_cancelled(packing_item):
+    ctx = packing_item
+    _request_sample(ctx, 500)
+
+    r = _cancel_sample(ctx)
+    assert r.status_code == 200, r.text
+    item = _reload_packing_item(ctx)
+    assert item.get("sample_request") is None
+    assert item["quantity_production"] == ctx["available"]
+    assert "verworfen" in (item.get("warehouse_notes") or "")
+
+
+def test_confirm_without_request_rejected(packing_item):
+    r = _confirm_sample(packing_item)
+    assert r.status_code == 400
+    assert "beauftragt" in r.json()["detail"]
+
+
+def test_request_blocked_when_sample_taken_at_incoming(packing_item_with_incoming_sample):
+    """Wurde die Menge schon im Wareneingang zurückbehalten, ist sie hier weg."""
+    r = _request_sample(packing_item_with_incoming_sample, 100)
+    assert r.status_code == 400
+    assert "Wareneingang" in r.json()["detail"]
+
+
+def test_packlist_reports_incoming_sample_quantity(packing_item_with_incoming_sample):
+    """Die Packliste braucht die Wareneingangs-Mustermenge, um die Aktion
+    auszublenden."""
+    ctx = packing_item_with_incoming_sample
+    item = _reload_packing_item(ctx)
+    assert item["incoming_sample_quantity"] == ctx["incoming_sample"]
+    assert item["quantity_production"] == ctx["available"]
+
+
+def test_packlist_without_incoming_sample_reports_zero(packing_item):
+    assert _reload_packing_item(packing_item)["incoming_sample_quantity"] == 0
 
 
 # ---------------------------------------------------------------------------

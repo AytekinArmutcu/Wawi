@@ -107,7 +107,7 @@ const LaufzettelButton = ({ item, toast }) => {
 
 const EURO_PALLET = { width: 80, length: 120, height: 14.4 };
 
-const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onScheduleSend, onCancelSchedule, onReturnToPacklist, onBookSample, onSplitOff }) => {
+const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onScheduleSend, onCancelSchedule, onReturnToPacklist, onBookSample, onCancelSampleRequest, onSplitOff }) => {
   const [local, setLocal] = useState({
     quantity_packed: item.quantity_packed ?? 0,
     status: item.status || 'offen',
@@ -198,12 +198,32 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
                 onClick={() => onScheduleSend([item.id])}>
                 <CalendarClock className="h-3 w-3 mr-1" /> Geplant senden...
               </Button>
-              <Button size="sm" variant="outline" className="text-xs h-7"
-                data-testid={`book-sample-${item.id}`}
-                title="Menge ins Musterlager buchen"
-                onClick={() => onBookSample(item)}>
-                <FlaskConical className="h-3 w-3 mr-1" /> Als Muster buchen
-              </Button>
+              {/* Wurde im Wareneingang schon ein Muster zurückbehalten, ist die
+                  Menge dort längst abgezogen — dann nur der Hinweis. */}
+              {item.incoming_sample_quantity > 0 ? (
+                <span className="text-[11px] text-gray-500 bg-gray-100 px-2 py-1 rounded inline-flex items-center gap-1"
+                  data-testid={`incoming-sample-hint-${item.id}`}>
+                  <FlaskConical className="h-3 w-3" />
+                  Muster: {item.incoming_sample_quantity.toLocaleString('de-DE')} Stk. im Wareneingang
+                </span>
+              ) : item.sample_request ? (
+                <span className="text-[11px] font-semibold text-purple-700 bg-purple-100 px-2 py-1 rounded inline-flex items-center gap-1"
+                  data-testid={`sample-request-badge-${item.id}`}>
+                  <FlaskConical className="h-3 w-3" />
+                  Muster beauftragt: {item.sample_request.quantity.toLocaleString('de-DE')} Stk.
+                  <button type="button" className="ml-1 underline hover:no-underline"
+                    onClick={() => onBookSample(item)}>ändern</button>
+                  <button type="button" className="underline hover:no-underline"
+                    onClick={() => onCancelSampleRequest(item)}>verwerfen</button>
+                </span>
+              ) : (
+                <Button size="sm" variant="outline" className="text-xs h-7"
+                  data-testid={`book-sample-${item.id}`}
+                  title="Musterentnahme für Lager/Verpackung beauftragen"
+                  onClick={() => onBookSample(item)}>
+                  <FlaskConical className="h-3 w-3 mr-1" /> Muster entnehmen
+                </Button>
+              )}
               <Button size="sm" variant="outline" className="text-xs h-7"
                 data-testid={`split-off-lager-${item.id}`}
                 title="Menge als Lagerware in den Lagerbestand buchen"
@@ -427,8 +447,10 @@ const PacklistTab = ({ toast }) => {
     }
   };
 
-  /** Musterlager-Buchung aus der Packliste – nutzt dasselbe Modal wie der
-   *  Wareneingang, nur mit `quantity_production` als Bezugsmenge. */
+  /** Musterentnahme beauftragen – nutzt dasselbe Modal wie der Wareneingang,
+   *  nur mit `quantity_production` als Bezugsmenge. Gebucht wird hier noch
+   *  nichts: die Menge sinkt erst, wenn Lager/Verpackung die Entnahme
+   *  bestätigt. */
   const openSampleModal = (item) => setSampleModal({ open: true, item, submitting: false });
   const closeSampleModal = () => setSampleModal({ open: false, item: null, submitting: false });
 
@@ -439,16 +461,32 @@ const PacklistTab = ({ toast }) => {
         packing_item_id: sampleModal.item.id,
         quantity, location, note,
       });
-      toast({ title: 'Ins Musterlager gebucht', description: res.data.message });
+      toast({ title: 'Musterentnahme beauftragt', description: res.data.message });
       closeSampleModal();
       loadItems();
     } catch (err) {
       toast({
         title: 'Fehler',
-        description: err.response?.data?.detail || 'Musterbuchung fehlgeschlagen',
+        description: err.response?.data?.detail || 'Beauftragung fehlgeschlagen',
         variant: 'destructive',
       });
       setSampleModal((prev) => ({ ...prev, submitting: false }));
+    }
+  };
+
+  /** Offenen Musterauftrag wieder zurücknehmen (es war nie etwas abgezogen). */
+  const cancelSampleRequest = async (item) => {
+    if (!(await confirm(`Musterauftrag über ${item.sample_request?.quantity} Stk. verwerfen?`))) return;
+    try {
+      const res = await apiClient.delete(`/samples/packing-request/${item.id}`);
+      toast({ title: 'Verworfen', description: res.data.message });
+      loadItems();
+    } catch (err) {
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Verwerfen fehlgeschlagen',
+        variant: 'destructive',
+      });
     }
   };
 
@@ -736,6 +774,7 @@ const PacklistTab = ({ toast }) => {
             onCancelSchedule={cancelSchedule}
             onReturnToPacklist={returnToPacklist}
             onBookSample={openSampleModal}
+            onCancelSampleRequest={cancelSampleRequest}
             onSplitOff={openSplitOffModal}
           />
         )}
@@ -939,7 +978,9 @@ const PacklistTab = ({ toast }) => {
         item={sampleModal.item}
         submitting={sampleModal.submitting}
         quantityLabel="Offene Menge"
-        hint="Wird direkt von der offenen Menge dieser Position abgezogen."
+        hint="Wird als Auftrag an Lager/Verpackung hinterlegt. Die Menge sinkt erst, wenn die Entnahme dort bestätigt wird."
+        confirmLabel="Entnahme beauftragen"
+        title="Musterentnahme beauftragen"
       />
 
       <SplitOffModal
