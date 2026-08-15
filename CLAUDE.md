@@ -583,6 +583,10 @@ mitschicken: Einkaufsanfrage, Angebot, Auftragsbestätigung, Bestellung. Die
   Lieferant; der Wert ist `"<supplierId>|<email>"`. Jede behält damit die
   Lieferantenzuordnung — vorher ging nur `email_inquiries`, jede weitere Adresse
   musste getippt werden und verlor die Zuordnung samt richtiger Vorauswahl.
+  Ein Suchfeld darüber filtert nach Name, Adresse und Postfach-Bezeichnung
+  („druck" findet die Druckdaten-Postfächer aller Lieferanten). Trifft der
+  **Name**, bleiben alle Postfächer stehen — sonst müsste man erst den
+  Lieferanten und dann nochmal die Adresse suchen.
 - **Die Zeile „Anhänge: …" im Mailtext folgt der Auswahl.** Versand und Text
   benutzen dieselbe Funktion `utils/attachments.filter_attachments_by_file_ids`
   (deshalb liegt sie in `utils/`, nicht in `routes/helpers/` — `services/` darf

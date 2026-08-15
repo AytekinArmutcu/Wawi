@@ -1291,3 +1291,12 @@ Inventory management system ("Lager") with complete overhaul, core data model re
 - **Versand unverändert:** Die Mails gehen weiter gleichzeitig raus (`Promise.allSettled`), nicht sequentiell.
 - **Betroffene Dateien:** `frontend/src/components/shared/{usePrintFiles.js,PrintDataSelector.jsx}`, `frontend/src/components/purchase/inquiry/PurchaseInquiryEmailModal.js`, `CLAUDE.md` (§5.9).
 - **Verifikation:** Gegen die echte Funktion geprüft — bei S1, bei einem zweiten Postfach von S1, bei S2 und bei einer freien Adresse sind jeweils alle 3 Dateien sichtbar; vorausgewählt sind eigene + nicht zugeordnete (bei freier Adresse alle). Zwei Postfächer desselben Lieferanten verhalten sich identisch. `npx craco build` „Compiled successfully", Undef-Check 0 Fehler.
+
+### Suchfeld für die Lieferantenauswahl im Versand-Dialog – 2026-08-15
+- **Anlass:** Das Dropdown listet je Lieferant alle Postfächer; mit wachsendem Lieferantenstamm wird die Liste unhandlich.
+- **Umsetzung:** `Input` mit clientseitiger Filterung über dem nativen `<select>` — dasselbe Muster wie in StockTab, Packliste und Musterlager. Bewusst **keine** Combobox: `ui/command.jsx` (cmdk) liegt zwar als ungenutztes shadcn-Boilerplate im Projekt, wäre aber das erste Vorkommen und ein neues Bedienparadigma an einer Stelle.
+- **Suchfelder:** Lieferantenname, E-Mail-Adresse und Postfach-Bezeichnung. Trifft der **Name**, bleiben alle Postfächer des Lieferanten stehen — sonst müsste man erst den Namen und dann nochmal die Adresse suchen. Trifft nur eine Adresse oder Rolle, erscheint der Lieferant mit genau diesen Postfächern. Praktischer Nebeneffekt: „druck" sammelt die Druckdaten-Postfächer aller Lieferanten.
+- **Trefferanzeige** („3 von 12 Lieferanten") erscheint nur bei aktiver Suche; Bezugsgröße sind die Lieferanten mit mindestens einer hinterlegten Adresse — die übrigen stehen ohnehin nie zur Wahl.
+- **Betroffene Dateien:** `frontend/src/components/purchase/inquiry/PurchaseInquiryEmailModal.js`, `CLAUDE.md` (§5.9).
+- **Verifikation:** Suchlogik gegen vier Lieferanten geprüft (Name-, Adress-, Rollentreffer, kein Treffer, Lieferant ohne Adresse taucht nie auf). `npx craco build` „Compiled successfully", Undef-Check 0 Fehler.
+- **Nicht angefasst:** Die Kundenauswahl im Angebots-/AB-Modal und die Lieferantenauswahl im Bestell-Modal haben dasselbe Problem, waren aber nicht Teil der Anfrage.

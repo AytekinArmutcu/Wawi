@@ -1,8 +1,8 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useMemo } from 'react';
 import DOMPurify from 'dompurify';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
-import { Mail, Plus, X, ChevronDown, ChevronRight } from 'lucide-react';
+import { Mail, Plus, X, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { useToast } from '../../../hooks/use-toast';
 import PrintDataSelector from '../../shared/PrintDataSelector';
 import { preselectedFileIds, usePrintFiles } from '../../shared/usePrintFiles';
@@ -53,6 +53,7 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
   const [selectedAttachments, setSelectedAttachments] = useState([]);
   const [customFileAttachment, setCustomFileAttachment] = useState(null);
   const [emailSupplierMap, setEmailSupplierMap] = useState({});
+  const [supplierSearch, setSupplierSearch] = useState('');
   const [initialized, setInitialized] = useState(false);
 
   // Position & RPT selection state
@@ -300,6 +301,32 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
   const items = purchaseInquiry?.items || [];
   const selectedCount = Object.values(itemSelections).filter(s => s.selected).length;
 
+  // Lieferanten mit mindestens einer hinterlegten Adresse — nur die lassen sich
+  // überhaupt auswählen und bilden die Bezugsgröße der Trefferanzeige.
+  const selectableSuppliers = useMemo(
+    () => (suppliers || [])
+      .map(supplier => ({ supplier, options: supplierEmailOptions(supplier) }))
+      .filter(entry => entry.options.length > 0),
+    [suppliers],
+  );
+  const selectableSupplierCount = selectableSuppliers.length;
+
+  /* Suche über Lieferantenname, Adresse und Postfach-Bezeichnung. Trifft der
+     Name, bleiben alle Postfächer des Lieferanten stehen — sonst müsste man
+     erst den Namen und dann nochmal die Adresse suchen. */
+  const filteredSuppliers = useMemo(() => {
+    const needle = supplierSearch.trim().toLowerCase();
+    if (!needle) return selectableSuppliers;
+    return selectableSuppliers
+      .map(({ supplier, options }) => {
+        if ((supplier.name || '').toLowerCase().includes(needle)) return { supplier, options };
+        const hits = options.filter(opt =>
+          opt.email.toLowerCase().includes(needle) || opt.role.toLowerCase().includes(needle));
+        return hits.length > 0 ? { supplier, options: hits } : null;
+      })
+      .filter(Boolean);
+  }, [selectableSuppliers, supplierSearch]);
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal max-w-4xl" onClick={(e) => e.stopPropagation()}>
@@ -310,6 +337,23 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
           {/* Supplier Selection */}
           <div>
             <label className="form-label">Lieferant auswählen (Mehrfachauswahl)</label>
+            <div className="relative mb-2">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+              <Input
+                className="pl-8"
+                placeholder="Lieferant, E-Mail oder Postfach suchen..."
+                value={supplierSearch}
+                onChange={(e) => setSupplierSearch(e.target.value)}
+                data-testid="supplier-search"
+              />
+            </div>
+            {supplierSearch && (
+              <p className="text-xs text-gray-500 mb-1" data-testid="supplier-search-count">
+                {filteredSuppliers.length === 0
+                  ? 'Kein Lieferant gefunden'
+                  : `${filteredSuppliers.length} von ${selectableSupplierCount} Lieferanten`}
+              </p>
+            )}
             <select
               className="form-input w-full"
               value=""
@@ -323,9 +367,7 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
               data-testid="supplier-email-select"
             >
               <option value="">-- Lieferant auswählen --</option>
-              {suppliers.map(s => {
-                const options = supplierEmailOptions(s);
-                if (options.length === 0) return null;
+              {filteredSuppliers.map(({ supplier: s, options }) => {
                 const posCount = purchaseInquiry?.items?.filter(it => it.supplier_id === s.id).length || 0;
                 return (
                   <optgroup key={s.id} label={`${s.name}${posCount > 0 ? ` (${posCount} Pos.)` : ''}`}>
