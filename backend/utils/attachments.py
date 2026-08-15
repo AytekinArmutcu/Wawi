@@ -45,6 +45,24 @@ def attachment_label(attachment: dict) -> str:
     return attachment.get('display_name') or attachment.get('filename') or ''
 
 
+def filter_attachments_by_file_ids(attachments, file_ids):
+    """Positions-Anhänge auf eine Auswahl von ``file_id`` einschränken.
+
+    ``None`` bedeutet „keine Einschränkung" (alter Aufrufweg ohne
+    Druckdaten-Auswahl), eine **leere** Liste dagegen ausdrücklich „nichts
+    mitsenden". Genutzt vom Versand (welche Datei hängt dran) und vom
+    E-Mail-HTML (welche Datei steht in der Zeile „Anhänge: …") — beide müssen
+    dieselbe Menge sehen, sonst nennt die Mail eine Datei, die nie ankam.
+    """
+    if file_ids is None:
+        return list(attachments or [])
+    allowed = {fid for fid in file_ids if fid}
+    return [
+        att for att in (attachments or [])
+        if isinstance(att, dict) and (att.get('file_id') or att.get('id')) in allowed
+    ]
+
+
 def default_display_name(filename: str) -> str:
     """Dateiname ohne Endung; leerer/fehlender Name ergibt 'Datei'."""
     stem = Path(filename or '').stem.strip()

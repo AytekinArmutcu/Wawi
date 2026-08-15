@@ -19,6 +19,7 @@ from models import (
 from .helpers import (
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
+    filter_attachments_by_file_ids, resolve_selected_print_files,
 )
 from utils.pricing import sum_cliche, recalculate_totals
 
@@ -1598,6 +1599,8 @@ async def get_purchase_inquiry_email_preview_with_custom_text(inquiry_id: str, p
     custom_text = preview_data.get("custom_text", "").strip()
     selected_item_ids = preview_data.get("selected_item_ids")
     rpt_selections = preview_data.get("rpt_selections")
+    # Die Vorschau zeigt dieselbe Anhänge-Zeile wie die spätere Mail.
+    selected_file_ids = preview_data.get("selected_file_ids")
     
     # Get RPT infos from the linked sales inquiry
     sales_inquiry_id = inquiry.get("sales_inquiry_id")
@@ -1680,11 +1683,12 @@ async def get_purchase_inquiry_email_preview_with_custom_text(inquiry_id: str, p
             product_settings=product_settings,
             article_translations=article_translations,
             selected_item_ids=selected_item_ids,
-            rpt_selections=rpt_selections
+            rpt_selections=rpt_selections,
+            visible_file_ids=selected_file_ids
         )
     else:
-        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections)
-    
+        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections, visible_file_ids=selected_file_ids)
+
     positions_html = email_service.generate_purchase_inquiry_positions_html(inquiry, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections)
     
     return {
@@ -1715,6 +1719,9 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     filter_supplier_id = email_data.get("filter_supplier_id")
     selected_item_ids = email_data.get("selected_item_ids")
     rpt_selections = email_data.get("rpt_selections")
+    # Auswahl der Druckdaten aus dem Versand-Dialog, je Empfänger. `None` = der
+    # alte Weg über `include_attachments` (siehe unten bei den Anhängen).
+    selected_file_ids = email_data.get("selected_file_ids")
     
     # Get RPT infos from the linked sales inquiry
     sales_inquiry_id = inquiry.get("sales_inquiry_id")
@@ -1803,16 +1810,21 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
             product_settings=product_settings,
             article_translations=article_translations,
             selected_item_ids=selected_item_ids,
-            rpt_selections=rpt_selections
+            rpt_selections=rpt_selections,
+            visible_file_ids=selected_file_ids
         )
     else:
-        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections)
-    
+        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections, visible_file_ids=selected_file_ids)
+
     # Prepare attachments
     attachments = []
     
-    # 1. Item attachments - only if include_attachments is checked
-    if include_attachments:
+    # 1. Druckdaten der Positionen.
+    #    `selected_file_ids` ist die Auswahl aus dem Versand-Dialog und gilt je
+    #    Empfänger. Fehlt der Schlüssel ganz, greift der alte Alles-oder-nichts-
+    #    Schalter `include_attachments` — daran hängen ältere Aufrufer und Tests.
+    #    Eine *leere Liste* heißt dagegen ausdrücklich „keine Druckdaten".
+    if selected_file_ids is not None or include_attachments:
         # Positions-Anhänge sind Referenzen auf `customer_files`; `resolve_attachment_contents`
         # lädt sie in EINEM Query nach und respektiert Legacy-Inline-Daten.
         item_attachments = []
@@ -1837,6 +1849,7 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
             if sales_inquiry:
                 _collect(sales_inquiry.get("items"))
 
+        item_attachments = filter_attachments_by_file_ids(item_attachments, selected_file_ids)
         attachments.extend(await resolve_attachment_contents(db, item_attachments))
 
 
@@ -2412,7 +2425,11 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
         "filename": f"Bestellung_{order['order_number']}.pdf",
         "content": __import__('base64').b64encode(pdf_bytes).decode('utf-8')
     }]
-    
+
+    # Druckdaten der Positionen — nur die im Versand-Dialog ausgewählten.
+    attachments.extend(await resolve_selected_print_files(
+        db, "purchase_order", order_id, email_data.get("selected_file_ids")))
+
     # Saved attachments
     attachment_ids = email_data.get("attachment_ids", [])
     for att_id in attachment_ids:

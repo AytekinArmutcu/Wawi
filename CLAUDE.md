@@ -542,6 +542,61 @@ Rollen: `admin` | `employee`; feingranulare `can_view_*`-Permissions
 (`models/user.py::UserPermissions`), im Frontend über `ProtectedRoute` in `App.js`.
 `JWT_SECRET` hat **keinen** Fallback — fehlt es, startet der Dienst nicht (Absicht).
 
+### 5.9 Druckdaten am E-Mail-Versand
+
+Die Positionsanhänge (`item.attachments[]`, Referenzen auf `customer_files`)
+lassen sich beim Versand **einzeln an- und abwählen**. Vier Belege können sie
+mitschicken: Einkaufsanfrage, Angebot, Auftragsbestätigung, Bestellung. Die
+**Rechnung nicht** — ihr Positionsmodell kennt gar keine `attachments`.
+
+- **Auswahlliste:** `GET /api/print-files/{document_type}/{document_id}`
+  (`routes/customer_files.py` → `helpers/attachments.collect_print_files`).
+  Ein Eintrag je Datei, dedupliziert über `file_id`, mit allen Fundstellen in
+  `positions[]` und den Lieferanten in `supplier_ids[]`.
+- **Vorbeleg-Kette:** `PRINT_FILE_SOURCES` läuft die Eltern transitiv ab
+  (AB → Bestellung → Angebot → Einkaufs-/Verkaufsanfrage, max.
+  `MAX_PRINT_FILE_DEPTH`, mit Zyklusschutz). Ohne das fehlten genau die
+  Dateien, die am Anfang der Kette hochgeladen und nie an den Folgebeleg
+  kopiert wurden.
+- **Versand:** Alle vier Endpunkte nehmen `selected_file_ids`.
+  `resolve_selected_print_files` macht daraus Anhänge — **leere oder fehlende
+  Auswahl ⇒ keine Druckdaten**. Einzige Ausnahme ist die Einkaufsanfrage: fehlt
+  `selected_file_ids` ganz, greift dort weiter der alte Schalter
+  `include_attachments` (ältere Aufrufer und `test_email_modal.py`).
+- **Vorauswahl im UI:** Einkaufsanfrage **alles an** (sie hat Druckdaten schon
+  immer mitgeschickt), Angebot/AB/Bestellung **alles aus** — dort gingen nie
+  welche mit, und ein Versand soll das nicht unbemerkt ändern.
+- **Je Empfänger:** Die Einkaufsanfrage geht an mehrere Lieferanten. Die
+  Auswahl liegt deshalb als `{ email: [file_id] }` im Modal.
+- **Sichtbar sind immer alle Dateien** — die Lieferantenzuordnung steuert nur
+  Vorauswahl und Gruppierung, nie die Sichtbarkeit. `groupFilesBySupplier`
+  liefert `own` / `unassigned` / `foreign`, `preselectedFileIds` hakt `own` +
+  `unassigned` an. Fremde Dateien stehen ungehakt darunter („Zugeordnet zu
+  &lt;Lieferant&gt;") und lassen sich zuwählen: mal geht eine Nachproduktion an
+  einen zweiten Lieferanten, und wer die Datei nicht sieht, kann sie auch
+  nicht mitschicken. Frühere Versionen filterten die Liste — dabei
+  verschwanden Dateien wortlos, und bei einer frei eingetippten Adresse
+  (kein `supplierId`) war sie sogar komplett leer.
+- **Mehrere Postfächer je Lieferant:** Der Stamm kennt `email_inquiries`,
+  `email_orders`, `email_print_data` (Druckdatenbearbeitung) und die
+  `contacts[]`. `supplierEmailOptions` bietet alle im Dropdown an, gruppiert je
+  Lieferant; der Wert ist `"<supplierId>|<email>"`. Jede behält damit die
+  Lieferantenzuordnung — vorher ging nur `email_inquiries`, jede weitere Adresse
+  musste getippt werden und verlor die Zuordnung samt richtiger Vorauswahl.
+- **Die Zeile „Anhänge: …" im Mailtext folgt der Auswahl.** Versand und Text
+  benutzen dieselbe Funktion `utils/attachments.filter_attachments_by_file_ids`
+  (deshalb liegt sie in `utils/`, nicht in `routes/helpers/` — `services/` darf
+  nicht auf `routes/` zeigen). Läuft beides auseinander, nennt die Mail eine
+  Datei, die nie ankam.
+- Frontend: `shared/usePrintFiles.js` (Laden, Auswahl, Lieferantenfilter) und
+  `shared/PrintDataSelector.jsx` (Liste), eingebunden in
+  `purchase/inquiry/PurchaseInquiryEmailModal.js`, `sales/quote/EmailModal.js`
+  (Angebot **und** AB) sowie `purchase/purchase-order-detail/EmailModal.js`.
+
+> **Zum Testen nie `send-email` aufrufen** — Resend verschickt mit gültigem Key
+> echte Mails. `tests/test_print_file_selection.py` prüft deshalb nur den
+> Auswahl-Endpunkt und die Filterfunktion.
+
 ---
 
 ## 6. MongoDB-Collections

@@ -3,10 +3,12 @@ import { Mail, Send, Plus, X } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
+import PrintDataSelector from '../../shared/PrintDataSelector';
 
 const EmailModal = ({
   apiClient,
   orderId,
+  printFiles,
   recipientEmails,
   suppliers,
   customEmail,
@@ -149,6 +151,19 @@ const EmailModal = ({
             />
           </div>
 
+          {/* Druckdaten der Positionen */}
+          {printFiles && (
+            <PrintDataSelector
+              files={printFiles.files}
+              loading={printFiles.loading}
+              selectedIds={printFiles.selectedIds}
+              onToggle={printFiles.toggle}
+              onSetAll={printFiles.setAll}
+              testId="order-print-data"
+              hint="Diese Dateien hängen an den Positionen der Bestellung und ihrer Vorbelege. Standardmäßig wird keine mitgeschickt."
+            />
+          )}
+
           {/* Feste E-Mail-Anlagen */}
           {emailAttachments.length > 0 && (
             <div>
@@ -197,7 +212,8 @@ const EmailModal = ({
               <>
                 <Send className="h-4 w-4 mr-2" />
                 An {recipientEmails.length} Empfänger senden
-                {selectedAttachments.length > 0 && ` (+${selectedAttachments.length} Anlage${selectedAttachments.length > 1 ? 'n' : ''})`}
+                {(selectedAttachments.length + (printFiles?.selectedIds.length || 0)) > 0
+                  && ` (+${selectedAttachments.length + (printFiles?.selectedIds.length || 0)} Anhang/Anhänge)`}
               </>
             )}
           </Button>

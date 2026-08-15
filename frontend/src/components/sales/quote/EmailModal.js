@@ -3,6 +3,8 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Mail, Send, Plus, X } from 'lucide-react';
 import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
+import PrintDataSelector from '../../shared/PrintDataSelector';
+import { usePrintFiles } from '../../shared/usePrintFiles';
 
 const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRefresh, documentType, documentNumber }) => {
   const sendEndpoint = documentType === 'confirmation'
@@ -11,6 +13,7 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
   const previewEndpoint = documentType === 'confirmation'
     ? `/order-confirmations/${quoteId}/email-preview`
     : `/sales-quotes/${quoteId}/email-preview`;
+  const printFileDocType = documentType === 'confirmation' ? 'order_confirmation' : 'sales_quote';
   const docLabel = documentType === 'confirmation' ? 'Auftragsbestätigung' : 'Angebot';
   const docNumber = documentNumber || quote?.quote_number || quote?.confirmation_number || '';
   const [sendingEmail, setSendingEmail] = useState(false);
@@ -24,6 +27,14 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
     recipient_emails: [],
     subject: '',
     message: ''
+  });
+
+  // Druckdaten der Positionen. Beim Angebot und der AB gingen sie bisher nie
+  // mit — deshalb standardmäßig nichts angehakt, sonst verschickte der erste
+  // Versand nach dem Update ungefragt Kundendateien zurück an den Kunden.
+  const printFiles = usePrintFiles(apiClient, printFileDocType, quoteId, {
+    enabled: show,
+    defaultSelected: false,
   });
 
   useEffect(() => {
@@ -135,11 +146,15 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
             message: emailForm.message,
             language: emailLanguage,
             attachment_ids: selectedAttachments,
+            selected_file_ids: printFiles.selectedIds,
             custom_attachment: customFileAttachment
           })
         )
       );
-      const attachmentText = selectedAttachments.length > 0 ? ` mit ${selectedAttachments.length} zusätzlichen Anlage(n)` : '';
+      const extras = [];
+      if (printFiles.selectedIds.length > 0) extras.push(`${printFiles.selectedIds.length} Druckdatei(en)`);
+      if (selectedAttachments.length > 0) extras.push(`${selectedAttachments.length} zusätzliche Anlage(n)`);
+      const attachmentText = extras.length > 0 ? ` mit ${extras.join(' und ')}` : '';
       toast({ title: "E-Mail(s) gesendet", description: `${docLabel} wurde an ${emailForm.recipient_emails.length} Empfänger gesendet${attachmentText}` });
       onClose();
       onDataRefresh();
@@ -276,6 +291,17 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
             />
           </div>
 
+          {/* Druckdaten der Positionen */}
+          <PrintDataSelector
+            files={printFiles.files}
+            loading={printFiles.loading}
+            selectedIds={printFiles.selectedIds}
+            onToggle={printFiles.toggle}
+            onSetAll={printFiles.setAll}
+            testId="quote-print-data"
+            hint={`Diese Dateien hängen an den Positionen. Standardmäßig wird keine mitgeschickt — wählen Sie aus, was der Empfänger zum ${docLabel} bekommen soll.`}
+          />
+
           {/* Feste Anlagen */}
           {emailAttachments.length > 0 && (
             <div>
@@ -323,7 +349,8 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
               <>
                 <Send className="h-4 w-4 mr-2" />
                 An {emailForm.recipient_emails?.length || 0} Empfänger senden
-                {selectedAttachments.length > 0 && ` (+${selectedAttachments.length} Anlage${selectedAttachments.length > 1 ? 'n' : ''})`}
+                {(selectedAttachments.length + printFiles.selectedIds.length) > 0
+                  && ` (+${selectedAttachments.length + printFiles.selectedIds.length} Anhang/Anhänge)`}
               </>
             )}
           </Button>

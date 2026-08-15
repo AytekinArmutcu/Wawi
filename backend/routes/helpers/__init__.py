@@ -116,7 +116,12 @@ from .attachments import (  # noqa: F401
     collect_usages_from_documents,
     build_file_usages,
     matches_query,
+    PRINT_FILE_SOURCES,
+    collect_print_files,
+    filter_attachments_by_file_ids,
+    resolve_selected_print_files,
 )
+
 
 from .templates import load_templates_for_items  # noqa: F401
 

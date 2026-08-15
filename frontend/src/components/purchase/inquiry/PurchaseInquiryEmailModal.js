@@ -4,6 +4,32 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Mail, Plus, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { useToast } from '../../../hooks/use-toast';
+import PrintDataSelector from '../../shared/PrintDataSelector';
+import { preselectedFileIds, usePrintFiles } from '../../shared/usePrintFiles';
+
+/**
+ * Alle im Stamm hinterlegten Adressen eines Lieferanten.
+ *
+ * Ein Lieferant hat oft getrennte Postfächer — Anfragen, Bestellungen und
+ * eigens eines für die Druckdatenbearbeitung — plus Kontaktpersonen. Früher bot
+ * der Dialog nur `email_inquiries` an; jede weitere musste man eintippen und
+ * verlor dabei die Lieferantenzuordnung (und damit die richtige Vorauswahl der
+ * Druckdaten).
+ */
+const supplierEmailOptions = (supplier) => {
+  const options = [];
+  const add = (email, role) => {
+    if (email && !options.some(o => o.email === email)) options.push({ email, role });
+  };
+  add(supplier?.email_inquiries, 'Anfragen');
+  add(supplier?.email_orders, 'Bestellungen');
+  add(supplier?.email_print_data, 'Druckdaten');
+  for (const contact of supplier?.contacts || []) {
+    const name = [contact.first_name, contact.last_name].filter(Boolean).join(' ').trim();
+    add(contact.email, name ? `Kontakt: ${name}` : 'Kontakt');
+  }
+  return options;
+};
 
 const emailTemplates = {
   de: { intro: 'Sehr geehrte Damen und Herren,\nanbei erhalten Sie unsere Anfrage', closing: 'Bitte senden Sie uns Ihr Angebot.\n\nMit freundlichen Grüßen' },
@@ -23,7 +49,6 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
   const [customEmail, setCustomEmail] = useState('');
   const [emailLanguage, setEmailLanguage] = useState('de');
   const [sendingEmail, setSendingEmail] = useState(false);
-  const [includeAttachments, setIncludeAttachments] = useState(true);
   const [emailAttachments, setEmailAttachments] = useState([]);
   const [selectedAttachments, setSelectedAttachments] = useState([]);
   const [customFileAttachment, setCustomFileAttachment] = useState(null);
@@ -34,6 +59,50 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
   // { itemId: { selected: true, rptSelections: { 0: true, 1: false, ... } } }
   const [itemSelections, setItemSelections] = useState({});
   const [positionSectionExpanded, setPositionSectionExpanded] = useState(true);
+
+  // Druckdaten je Empfänger: { email: [file_id, ...] }.
+  // Getrennt, weil dieselbe Anfrage an mehrere Lieferanten geht und jeder nur
+  // seine eigenen Druckdaten bekommen soll.
+  const printFiles = usePrintFiles(apiClient, 'purchase_inquiry', inquiryId, { defaultSelected: false });
+  const [filesByRecipient, setFilesByRecipient] = useState({});
+
+  // Ein neuer Empfänger startet mit allem, was ihm zusteht — die Einkaufsanfrage
+  // hat ihre Druckdaten schon immer mitgeschickt, das bleibt die Vorbelegung.
+  // Entfernte Empfänger fliegen wieder raus, sonst würde eine alte Auswahl
+  // wiederbelebt, wenn dieselbe Adresse erneut hinzugefügt wird.
+  React.useEffect(() => {
+    if (printFiles.loading) return;
+    setFilesByRecipient(prev => {
+      const next = {};
+      let changed = false;
+      for (const email of recipientEmails) {
+        if (prev[email] !== undefined) {
+          next[email] = prev[email];
+        } else {
+          next[email] = preselectedFileIds(printFiles.files, emailSupplierMap[email] || null);
+          changed = true;
+        }
+      }
+      if (!changed && Object.keys(prev).length === Object.keys(next).length) return prev;
+      return next;
+    });
+  }, [recipientEmails, emailSupplierMap, printFiles.files, printFiles.loading]);
+
+  const toggleFileForRecipient = (email, fileId) => {
+    setFilesByRecipient(prev => {
+      const current = prev[email] || [];
+      return {
+        ...prev,
+        [email]: current.includes(fileId) ? current.filter(id => id !== fileId) : [...current, fileId],
+      };
+    });
+  };
+
+  const setAllFilesForRecipient = (email, on, ids) => {
+    setFilesByRecipient(prev => ({ ...prev, [email]: on ? ids : [] }));
+  };
+
+  const totalSelectedFiles = Object.values(filesByRecipient).reduce((sum, ids) => sum + ids.length, 0);
 
   // Get RPT infos for a purchase inquiry item from the linked sales inquiry
   const getItemRptInfos = useCallback((piItem) => {
@@ -159,11 +228,11 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
     await updatePreview(emailLanguage, updated);
   };
 
-  const addSupplierEmail = (supplier) => {
-    const email = supplier.email_inquiries;
-    if (email && !recipientEmails.includes(email)) {
-      setRecipientEmails([...recipientEmails, email]);
-      setEmailSupplierMap(prev => ({ ...prev, [email]: supplier.id }));
+  const addSupplierEmail = (supplier, email) => {
+    const address = email || supplier.email_inquiries;
+    if (address && !recipientEmails.includes(address)) {
+      setRecipientEmails([...recipientEmails, address]);
+      setEmailSupplierMap(prev => ({ ...prev, [address]: supplier.id }));
     }
   };
 
@@ -202,7 +271,10 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
           const supplierId = emailSupplierMap[email] || null;
           return apiClient.post(`/purchase-inquiries/${inquiryId}/send-email`, {
             recipient_email: email, language: emailLanguage, custom_text: customText,
-            include_attachments: includeAttachments, attachment_ids: selectedAttachments,
+            // Druckdaten je Empfänger — ersetzt den früheren Alles-oder-nichts-
+            // Schalter `include_attachments`.
+            selected_file_ids: filesByRecipient[email] || [],
+            attachment_ids: selectedAttachments,
             filter_supplier_id: supplierId, custom_attachment: customFileAttachment,
             selected_item_ids, rpt_selections
           });
@@ -210,7 +282,10 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
       );
       const successCount = results.filter(r => r.status === 'fulfilled').length;
       const failCount = results.filter(r => r.status === 'rejected').length;
-      const attachmentText = selectedAttachments.length > 0 ? ` mit ${selectedAttachments.length} zusätzlichen Anlage(n)` : '';
+      const extras = [];
+      if (totalSelectedFiles > 0) extras.push(`${totalSelectedFiles} Druckdatei(en)`);
+      if (selectedAttachments.length > 0) extras.push(`${selectedAttachments.length} zusätzliche Anlage(n)`);
+      const attachmentText = extras.length > 0 ? ` mit ${extras.join(' und ')}` : '';
       if (successCount > 0) {
         toast({ title: "Erfolg", description: `E-Mail an ${successCount} Empfänger gesendet${attachmentText}${failCount > 0 ? ` (${failCount} fehlgeschlagen)` : ''}` });
         setRecipientEmails([]); setCustomEmail('');
@@ -235,11 +310,36 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
           {/* Supplier Selection */}
           <div>
             <label className="form-label">Lieferant auswählen (Mehrfachauswahl)</label>
-            <select className="form-input w-full" value="" onChange={(e) => { const s = suppliers.find(x => x.id === e.target.value); if (s) addSupplierEmail(s); }} data-testid="supplier-email-select">
+            <select
+              className="form-input w-full"
+              value=""
+              onChange={(e) => {
+                // Wert ist "<supplierId>|<email>", weil ein Lieferant mehrere
+                // Postfächer haben kann (Anfragen, Bestellungen, Druckdaten, Kontakte).
+                const [supplierId, email] = e.target.value.split('|');
+                const s = suppliers.find(x => x.id === supplierId);
+                if (s) addSupplierEmail(s, email);
+              }}
+              data-testid="supplier-email-select"
+            >
               <option value="">-- Lieferant auswählen --</option>
-              {suppliers.filter(s => s.email_inquiries).map(s => {
+              {suppliers.map(s => {
+                const options = supplierEmailOptions(s);
+                if (options.length === 0) return null;
                 const posCount = purchaseInquiry?.items?.filter(it => it.supplier_id === s.id).length || 0;
-                return <option key={s.id} value={s.id} disabled={recipientEmails.includes(s.email_inquiries)}>{s.name}{posCount > 0 ? ` (${posCount} Pos.)` : ''} – {s.email_inquiries} {recipientEmails.includes(s.email_inquiries) ? '✓' : ''}</option>;
+                return (
+                  <optgroup key={s.id} label={`${s.name}${posCount > 0 ? ` (${posCount} Pos.)` : ''}`}>
+                    {options.map(opt => (
+                      <option
+                        key={opt.email}
+                        value={`${s.id}|${opt.email}`}
+                        disabled={recipientEmails.includes(opt.email)}
+                      >
+                        {opt.email} – {opt.role}{recipientEmails.includes(opt.email) ? ' ✓' : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                );
               })}
             </select>
           </div>
@@ -264,7 +364,9 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
                   const posCount = supplier ? purchaseInquiry?.items?.filter(it => it.supplier_id === suppId).length : null;
                   return (
                     <span key={email} className="px-3 py-1.5 bg-[#86154B]/10 text-[#86154B] rounded-full text-sm flex items-center gap-2">
-                      {supplier ? supplier.name : email}
+                      {/* Adresse immer mit anzeigen: ein Lieferant kann mit
+                          mehreren Postfächern in der Liste stehen. */}
+                      {supplier ? `${supplier.name} · ${email}` : email}
                       {posCount != null && <span className="text-xs opacity-70">({posCount} Pos.)</span>}
                       <button onClick={() => removeEmail(email)} className="hover:text-red-600"><X className="h-3.5 w-3.5" /></button>
                     </span>
@@ -398,11 +500,36 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
             </div>
           </div>
 
-          {/* Attachments Checkbox */}
-          <div className="flex items-center gap-2">
-            <input type="checkbox" id="include-attachments" checked={includeAttachments} onChange={(e) => setIncludeAttachments(e.target.checked)} className="h-4 w-4 rounded border-gray-300" />
-            <label htmlFor="include-attachments" className="text-sm text-gray-700">Anhänge mitsenden ({salesInquiry?.items?.reduce((acc, item) => acc + (item.attachments?.length || 0), 0) || 0} Dateien)</label>
-          </div>
+          {/* Druckdaten je Empfänger — jeder Lieferant bekommt nur die Dateien
+              seiner eigenen Positionen, plus die ohne Zuordnung. */}
+          {recipientEmails.length === 0 ? (
+            <p className="text-xs text-gray-400" data-testid="print-data-no-recipient">
+              Druckdaten lassen sich auswählen, sobald ein Empfänger hinzugefügt ist.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {recipientEmails.map(email => {
+                const supplierId = emailSupplierMap[email] || null;
+                const supplier = suppliers?.find(s => s.id === supplierId);
+                const recipientLabel = supplier
+                  ? `${supplier.company || supplier.name || 'Lieferant'} · ${email}`
+                  : email;
+                return (
+                  <PrintDataSelector
+                    key={email}
+                    files={printFiles.files}
+                    loading={printFiles.loading}
+                    supplierId={supplierId}
+                    selectedIds={filesByRecipient[email] || []}
+                    onToggle={(fileId) => toggleFileForRecipient(email, fileId)}
+                    onSetAll={(on, ids) => setAllFilesForRecipient(email, on, ids)}
+                    title={`Druckdaten für ${recipientLabel}`}
+                    testId={`print-data-${email}`}
+                  />
+                );
+              })}
+            </div>
+          )}
 
           {/* Fixed Email Attachments */}
           {emailAttachments.length > 0 && (
@@ -423,7 +550,7 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
         <div className="modal-footer flex justify-between">
           <Button variant="ghost" onClick={onClose} data-testid="close-email-btn"><X className="h-4 w-4 mr-2" />Fertig</Button>
           <Button onClick={sendEmail} disabled={sendingEmail || recipientEmails.length === 0 || selectedCount === 0} data-testid="send-email-submit-btn">
-            {sendingEmail ? (<><div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>Sende...</>) : (<><Mail className="h-4 w-4 mr-2" />Senden {recipientEmails.length > 0 && `(${recipientEmails.length})`}{selectedAttachments.length > 0 && ` +${selectedAttachments.length} Anlage${selectedAttachments.length > 1 ? 'n' : ''}`}</>)}
+            {sendingEmail ? (<><div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>Sende...</>) : (<><Mail className="h-4 w-4 mr-2" />Senden {recipientEmails.length > 0 && `(${recipientEmails.length})`}{(selectedAttachments.length + totalSelectedFiles) > 0 && ` +${selectedAttachments.length + totalSelectedFiles} Anhang/Anhänge`}</>)}
           </Button>
         </div>
       </div>

@@ -26,7 +26,7 @@ from .helpers import (
     generate_project_number,
     generate_variant_property_hash, find_duplicate_variant,
     generate_variant_article_number, load_cliche_multipliers,
-    adopt_inline_attachments
+    adopt_inline_attachments, resolve_selected_print_files
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
@@ -1396,7 +1396,11 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         "filename": f"Angebot_{quote['quote_number']}.pdf",
         "content": __import__('base64').b64encode(pdf_bytes).decode('utf-8')
     }]
-    
+
+    # Druckdaten der Positionen — nur die im Versand-Dialog ausgewählten.
+    attachments.extend(await resolve_selected_print_files(
+        db, "sales_quote", quote_id, email_data.get("selected_file_ids")))
+
     # Add saved attachments
     attachment_ids = email_data.get("attachment_ids", [])
     for att_id in attachment_ids:
@@ -2011,7 +2015,11 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
         "filename": f"Auftragsbestaetigung_{confirmation['confirmation_number']}.pdf",
         "content": __import__('base64').b64encode(pdf_bytes).decode('utf-8')
     }]
-    
+
+    # Druckdaten der Positionen — nur die im Versand-Dialog ausgewählten.
+    attachments.extend(await resolve_selected_print_files(
+        db, "order_confirmation", confirmation_id, email_data.get("selected_file_ids")))
+
     attachment_ids = email_data.get("attachment_ids", [])
     for att_id in attachment_ids:
         att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})

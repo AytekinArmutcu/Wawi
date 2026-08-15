@@ -40,6 +40,7 @@ from utils.attachments import (  # noqa: F401  (Re-Export für Aufrufer)
     content_hash,
     decode_file_data,
     default_display_name,
+    filter_attachments_by_file_ids,
     is_allowed_filename,
     label_with_suffix,
     matches_query,
@@ -316,3 +317,156 @@ async def build_file_usages(db, customer_id: str) -> dict[str, list[dict]]:
             usages[file_id].extend(entries)
 
     return dict(usages)
+
+
+# ============================================================================
+# DRUCKDATEN-AUSWAHL FÜR DEN E-MAIL-VERSAND
+# ============================================================================
+
+# Beleg → (Collection, Nummernfeld, Anzeigename, [(Feld mit der Eltern-ID, Eltern-Beleg)])
+# Die Eltern-Kette wird transitiv abgelaufen: eine Auftragsbestätigung erreicht
+# darüber Bestellung → Angebot → Verkaufs-/Einkaufsanfrage. Ohne das fehlten in
+# der Auswahl genau die Dateien, die am Anfang der Kette hochgeladen wurden und
+# nie an den Folgebeleg kopiert werden.
+PRINT_FILE_SOURCES = {
+    "sales_inquiry": ("sales_inquiries", "inquiry_number", "Verkaufsanfrage", []),
+    "purchase_inquiry": ("purchase_inquiries", "inquiry_number", "Einkaufsanfrage",
+                         [("sales_inquiry_id", "sales_inquiry")]),
+    "sales_quote": ("sales_quotes", "quote_number", "Angebot",
+                    [("sales_inquiry_id", "sales_inquiry"),
+                     ("purchase_inquiry_id", "purchase_inquiry")]),
+    "purchase_order": ("purchase_orders", "order_number", "Bestellung",
+                       [("sales_quote_id", "sales_quote")]),
+    "order_confirmation": ("order_confirmations", "confirmation_number", "Auftragsbestätigung",
+                           [("purchase_order_id", "purchase_order")]),
+}
+
+# Schutz gegen Zyklen und ausufernde Ketten (ein Beleg verweist im Bestand
+# vereinzelt auf sich selbst zurück).
+MAX_PRINT_FILE_DEPTH = 5
+
+
+async def collect_print_files(db, document_type: str, document_id: str) -> list[dict]:
+    """Wählbare Druckdaten eines Belegs — inklusive der Dateien seiner Vorbelege.
+
+    Ein Eintrag je Datei (dedupliziert über ``file_id``, denn dieselbe Datei
+    hängt regelmäßig an Anfrage *und* Folgebeleg). Die Fundstellen bleiben als
+    ``positions`` erhalten: das UI gruppiert danach und leitet daraus ab, welchem
+    Lieferanten eine Datei zuzuordnen ist.
+
+    ``supplier_ids`` ist die Menge der Lieferanten aller Fundstellen. Sie ist
+    **leer**, wenn keine Fundstelle einen Lieferanten trägt — solche Dateien
+    gehören keinem Empfänger exklusiv und werden allen angeboten.
+    """
+    if document_type not in PRINT_FILE_SOURCES:
+        return []
+
+    by_file: dict[str, dict] = {}
+    visited: set[tuple[str, str]] = set()
+
+    async def walk(doc_type: str, doc_id: str, depth: int):
+        if not doc_id or depth > MAX_PRINT_FILE_DEPTH or (doc_type, doc_id) in visited:
+            return
+        visited.add((doc_type, doc_id))
+        source = PRINT_FILE_SOURCES.get(doc_type)
+        if not source:
+            return
+        collection, number_field, label, parents = source
+
+        doc = await db[collection].find_one({"id": doc_id}, {"_id": 0})
+        if not doc:
+            return
+
+        for index, item in enumerate(doc.get("items") or []):
+            if not isinstance(item, dict):
+                continue
+            supplier_id = item.get("supplier_id") or _variant_supplier_id(item)
+            usage = {
+                "document_type": doc_type,
+                "document_label": label,
+                "document_number": doc.get(number_field),
+                "position_number": item.get("position_number") or index + 1,
+                "article_name": item.get("article_name"),
+                "item_id": item.get("id"),
+                "supplier_id": supplier_id,
+                "supplier_name": item.get("supplier_name"),
+                "is_own_document": doc_id == document_id,
+            }
+            for att in item.get("attachments") or []:
+                if not isinstance(att, dict):
+                    continue
+                file_id = att.get("file_id") or att.get("id")
+                if not file_id:
+                    continue
+                entry = by_file.get(file_id)
+                if entry is None:
+                    entry = {
+                        "file_id": file_id,
+                        "display_name": attachment_label(att),
+                        "filename": att.get("filename"),
+                        "file_type": att.get("file_type"),
+                        "file_size": att.get("file_size") or 0,
+                        "positions": [],
+                        "supplier_ids": [],
+                    }
+                    by_file[file_id] = entry
+                entry["positions"].append(usage)
+                if supplier_id and supplier_id not in entry["supplier_ids"]:
+                    entry["supplier_ids"].append(supplier_id)
+
+        for field, parent_type in parents:
+            await walk(parent_type, doc.get(field), depth + 1)
+
+    await walk(document_type, document_id, 0)
+
+    # Dateien des Belegs selbst zuerst, danach die aus den Vorbelegen; innerhalb
+    # dessen nach Positionsnummer — dieselbe Reihenfolge wie im Beleg.
+    def sort_key(entry: dict):
+        first = entry["positions"][0]
+        return (0 if any(p["is_own_document"] for p in entry["positions"]) else 1,
+                first.get("position_number") or 0,
+                (entry.get("display_name") or "").lower())
+
+    return sorted(by_file.values(), key=sort_key)
+
+
+async def resolve_selected_print_files(db, document_type: str, document_id: str,
+                                       selected_file_ids: Optional[Iterable[str]]):
+    """Ausgewählte Druckdaten eines Belegs als ``[{filename, content}]``.
+
+    Gegenstück zu ``collect_print_files``: das UI liefert die IDs zurück, hier
+    werden daraus versandfertige Anhänge. Sucht bewusst über dieselbe
+    Vorbeleg-Kette, damit auch eine Datei mitgeht, die nur an der Anfrage hängt
+    und nicht am Beleg selbst.
+
+    Leere oder fehlende Auswahl ⇒ keine Anhänge. Anders als bei der
+    Einkaufsanfrage gibt es hier keinen Alles-Schalter: Angebot, AB und
+    Bestellung haben nie automatisch Druckdaten verschickt, und das soll sich
+    ohne ausdrückliche Auswahl auch nicht ändern.
+    """
+    wanted = {fid for fid in (selected_file_ids or []) if fid}
+    if not wanted:
+        return []
+
+    available = await collect_print_files(db, document_type, document_id)
+    refs = [
+        {"file_id": entry["file_id"],
+         "filename": entry.get("filename"),
+         "display_name": entry.get("display_name")}
+        for entry in available if entry["file_id"] in wanted
+    ]
+    return await resolve_attachment_contents(db, refs)
+
+
+def _variant_supplier_id(item: dict) -> Optional[str]:
+    """Lieferant einer Position — fällt auf die Basis-Variante zurück.
+
+    In der Einkaufsanfrage steht der Lieferant je nach Entstehungsweg an der
+    Position oder nur an ihren Varianten.
+    """
+    for variant in item.get("variants") or []:
+        if isinstance(variant, dict) and variant.get("supplier_id"):
+            return variant["supplier_id"]
+    return None
+
+

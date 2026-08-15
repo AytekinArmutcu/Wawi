@@ -16,6 +16,7 @@ import TemplateManagerModal from './purchase-order-detail/TemplateManagerModal';
 import DecorateArticleModal from './purchase-order-detail/DecorateArticleModal';
 import AuditLogCard from '../shared/AuditLogCard';
 import { loadTemplateSchema } from '../shared/templateSchema';
+import { usePrintFiles } from '../shared/usePrintFiles';
 import { buildDecoratableFields } from '../shared/decorationFields';
 import { sumCliche } from '../../utils/clicheCosts';
 
@@ -53,6 +54,12 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   const [customEmail, setCustomEmail] = useState('');
   const [emailAttachments, setEmailAttachments] = useState([]);
   const [selectedAttachments, setSelectedAttachments] = useState([]);
+  // Druckdaten der Positionen — die Bestellung hat sie bisher nie mitgeschickt,
+  // deshalb ohne Vorauswahl (siehe usePrintFiles).
+  const printFiles = usePrintFiles(apiClient, 'purchase_order', orderId, {
+    enabled: showEmailModal,
+    defaultSelected: false,
+  });
   const [emailLanguage, setEmailLanguage] = useState('de');
   const [customFileAttachment, setCustomFileAttachment] = useState(null);
   const [emailForm, setEmailForm] = useState({ subject: '', message: '' });
@@ -379,11 +386,15 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
             message: emailForm.message,
             language: emailLanguage,
             attachment_ids: selectedAttachments,
+            selected_file_ids: printFiles.selectedIds,
             custom_attachment: customFileAttachment
           })
         )
       );
-      const attachmentText = selectedAttachments.length > 0 ? ` mit ${selectedAttachments.length} zusätzlichen Anlage(n)` : '';
+      const extras = [];
+      if (printFiles.selectedIds.length > 0) extras.push(`${printFiles.selectedIds.length} Druckdatei(en)`);
+      if (selectedAttachments.length > 0) extras.push(`${selectedAttachments.length} zusätzliche Anlage(n)`);
+      const attachmentText = extras.length > 0 ? ` mit ${extras.join(' und ')}` : '';
       toast({ title: "E-Mail(s) gesendet", description: `Bestellung wurde an ${recipientEmails.length} Empfänger gesendet${attachmentText}` });
       setShowEmailModal(false);
       loadOrderData();
@@ -640,6 +651,7 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
           setEmailLanguage={setEmailLanguage}
           emailAttachments={emailAttachments}
           selectedAttachments={selectedAttachments}
+          printFiles={printFiles}
           customFileAttachment={customFileAttachment}
           sendingEmail={sendingEmail}
           onSupplierSelect={onSupplierSelect}
