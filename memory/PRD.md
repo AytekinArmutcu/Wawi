@@ -1300,3 +1300,12 @@ Inventory management system ("Lager") with complete overhaul, core data model re
 - **Betroffene Dateien:** `frontend/src/components/purchase/inquiry/PurchaseInquiryEmailModal.js`, `CLAUDE.md` (§5.9).
 - **Verifikation:** Suchlogik gegen vier Lieferanten geprüft (Name-, Adress-, Rollentreffer, kein Treffer, Lieferant ohne Adresse taucht nie auf). `npx craco build` „Compiled successfully", Undef-Check 0 Fehler.
 - **Nicht angefasst:** Die Kundenauswahl im Angebots-/AB-Modal und die Lieferantenauswahl im Bestell-Modal haben dasselbe Problem, waren aber nicht Teil der Anfrage.
+
+### Suchfeld auch in Bestell- und Angebots-/AB-Versand – 2026-08-15
+- **Anlass:** Dieselbe Enge wie beim Lieferanten-Dropdown der Einkaufsanfrage — das Bestell-Modal listet alle Lieferanten, das Angebots-/AB-Modal sogar den kompletten Kundenstamm.
+- **Gemeinsame Komponente:** `shared/SearchField.jsx` (Eingabefeld + Trefferanzeige). Bewusst **ohne** Filterlogik: die Trefferregeln unterscheiden sich je Liste, ein generischer Matcher-Parameter hätte die Aufrufer nur umständlicher gemacht. Das EA-Modal wurde auf die Komponente umgestellt, seine Suchlogik blieb.
+- **Suchfelder:** Bestellung → Lieferantenname + Adresse (`email_orders` vor `email_inquiries` vor `email`, ausgelagert nach `supplierEmail`). Angebot/AB → Firmierung bzw. Personenname, **Kundennummer** und Adresse; Kundennummer, weil im Alltag oft danach gegriffen wird.
+- **Nebenaufräumung:** Der dreifach wiederholte Fallback für Kundenname und -adresse liegt jetzt je einmal als `customerName`/`customerEmail` im Modul statt inline in der Options-Schleife.
+- **Reset beim Öffnen:** Das Angebots-/AB-Modal bleibt gemountet (`if (!show) return null` greift erst im Render), deshalb setzt `initEmailModal` die Suche zurück — sonst klebte die des letzten Aufrufs. Die beiden anderen Modals werden bedingt gerendert und starten ohnehin frisch.
+- **Betroffene Dateien:** `frontend/src/components/shared/SearchField.jsx` (neu), `frontend/src/components/purchase/{inquiry/PurchaseInquiryEmailModal.js,purchase-order-detail/EmailModal.js}`, `frontend/src/components/sales/quote/EmailModal.js`, `CLAUDE.md` (§5.9).
+- **Verifikation:** Beide Filter gegen Testdaten geprüft — Lieferant über Name und Adresse, Lieferant ohne Adresse taucht nie auf; Kunde über Firmierung, Kundennummer, Personenname und Adresse; kein Treffer ergibt 0. `npx craco build` „Compiled successfully", Undef-Check 0 Fehler.

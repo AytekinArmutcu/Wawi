@@ -1,10 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Mail, Send, Plus, X } from 'lucide-react';
 import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
 import PrintDataSelector from '../../shared/PrintDataSelector';
+import SearchField from '../../shared/SearchField';
 import { usePrintFiles } from '../../shared/usePrintFiles';
+
+/** Anzeigename eines Kunden — Firma vor Personenname. */
+const customerName = (c) =>
+  c?.company || c?.company_name || `${c?.first_name || ''} ${c?.last_name || ''}`.trim();
+
+/** Adresse für Belege: allgemeine vor AB- vor Rechnungs-Postfach, sonst Kontakt. */
+const customerEmail = (c) =>
+  c?.email || c?.email_order_confirmation || c?.email_invoices || c?.contacts?.[0]?.email || '';
 
 const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRefresh, documentType, documentNumber }) => {
   const sendEndpoint = documentType === 'confirmation'
@@ -23,6 +32,7 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
   const [emailLanguage, setEmailLanguage] = useState('de');
   const [customFileAttachment, setCustomFileAttachment] = useState(null);
   const [emailCustomers, setEmailCustomers] = useState([]);
+  const [customerSearch, setCustomerSearch] = useState('');
   const [emailForm, setEmailForm] = useState({
     recipient_emails: [],
     subject: '',
@@ -37,12 +47,26 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
     defaultSelected: false,
   });
 
+  // Die Kundenliste umfasst den gesamten Stamm — ohne Suche wird das Dropdown
+  // schnell unbenutzbar. Gesucht wird auch über die Kundennummer, weil im
+  // Alltag oft danach gegriffen wird.
+  const filteredCustomers = useMemo(() => {
+    const needle = customerSearch.trim().toLowerCase();
+    if (!needle) return emailCustomers;
+    return emailCustomers.filter(c =>
+      customerName(c).toLowerCase().includes(needle)
+      || (c.customer_number || '').toLowerCase().includes(needle)
+      || customerEmail(c).toLowerCase().includes(needle));
+  }, [emailCustomers, customerSearch]);
+
   useEffect(() => {
     if (show && quote) initEmailModal();
   }, [show]);
 
   const initEmailModal = async () => {
     setCustomEmail('');
+    // Das Modal bleibt gemountet — ohne Reset klebte die Suche des letzten Aufrufs.
+    setCustomerSearch('');
     setSelectedAttachments([]);
     setCustomFileAttachment(null);
     setEmailLanguage('de');
@@ -204,15 +228,26 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
           {/* Kunde auswählen */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Kunde auswählen</label>
+            <SearchField
+              className="mb-2"
+              value={customerSearch}
+              onChange={setCustomerSearch}
+              placeholder="Kunde, Kundennummer oder E-Mail suchen..."
+              resultCount={filteredCustomers.length}
+              totalCount={emailCustomers.length}
+              entityLabel="Kunden"
+              emptyText="Kein Kunde gefunden"
+              testId="customer-search"
+            />
             <select
               className="form-input w-full"
               onChange={(e) => { if (e.target.value) { onCustomerSelect(e.target.value); e.target.value = ''; } }}
               data-testid="customer-select"
             >
               <option value="">-- Kunde wählen --</option>
-              {emailCustomers.map(c => {
-                const custEmail = c.email || c.email_order_confirmation || c.email_invoices || c.contacts?.[0]?.email || '';
-                const custName = c.company || c.company_name || `${c.first_name || ''} ${c.last_name || ''}`.trim();
+              {filteredCustomers.map(c => {
+                const custEmail = customerEmail(c);
+                const custName = customerName(c);
                 return (
                   <option key={c.id} value={c.id}>{custName}{custEmail ? ` (${custEmail})` : ''}</option>
                 );

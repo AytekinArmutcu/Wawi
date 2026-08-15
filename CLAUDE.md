@@ -587,6 +587,13 @@ mitschicken: Einkaufsanfrage, Angebot, Auftragsbestätigung, Bestellung. Die
   („druck" findet die Druckdaten-Postfächer aller Lieferanten). Trifft der
   **Name**, bleiben alle Postfächer stehen — sonst müsste man erst den
   Lieferanten und dann nochmal die Adresse suchen.
+- **`shared/SearchField.jsx`** ist das Suchfeld über allen drei
+  Empfänger-Dropdowns (Einkaufsanfrage, Bestellung, Angebot/AB). Es kapselt nur
+  Eingabefeld und Trefferanzeige — **gefiltert wird beim Aufrufer**, weil die
+  Trefferregeln sich unterscheiden: beim Lieferanten zählt die
+  Postfach-Bezeichnung, beim Kunden die Kundennummer. Bezugsgröße der Anzeige
+  („3 von 12") sind jeweils nur die Einträge mit Adresse; wer keine hat, steht
+  ohnehin nie zur Wahl.
 - **Die Zeile „Anhänge: …" im Mailtext folgt der Auswahl.** Versand und Text
   benutzen dieselbe Funktion `utils/attachments.filter_attachments_by_file_ids`
   (deshalb liegt sie in `utils/`, nicht in `routes/helpers/` — `services/` darf

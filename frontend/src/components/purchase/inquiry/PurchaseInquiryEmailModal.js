@@ -2,9 +2,10 @@ import React, { useState, useRef, useCallback, useMemo } from 'react';
 import DOMPurify from 'dompurify';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
-import { Mail, Plus, X, ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { Mail, Plus, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { useToast } from '../../../hooks/use-toast';
 import PrintDataSelector from '../../shared/PrintDataSelector';
+import SearchField from '../../shared/SearchField';
 import { preselectedFileIds, usePrintFiles } from '../../shared/usePrintFiles';
 
 /**
@@ -337,23 +338,17 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
           {/* Supplier Selection */}
           <div>
             <label className="form-label">Lieferant auswählen (Mehrfachauswahl)</label>
-            <div className="relative mb-2">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-              <Input
-                className="pl-8"
-                placeholder="Lieferant, E-Mail oder Postfach suchen..."
-                value={supplierSearch}
-                onChange={(e) => setSupplierSearch(e.target.value)}
-                data-testid="supplier-search"
-              />
-            </div>
-            {supplierSearch && (
-              <p className="text-xs text-gray-500 mb-1" data-testid="supplier-search-count">
-                {filteredSuppliers.length === 0
-                  ? 'Kein Lieferant gefunden'
-                  : `${filteredSuppliers.length} von ${selectableSupplierCount} Lieferanten`}
-              </p>
-            )}
+            <SearchField
+              className="mb-2"
+              value={supplierSearch}
+              onChange={setSupplierSearch}
+              placeholder="Lieferant, E-Mail oder Postfach suchen..."
+              resultCount={filteredSuppliers.length}
+              totalCount={selectableSupplierCount}
+              entityLabel="Lieferanten"
+              emptyText="Kein Lieferant gefunden"
+              testId="supplier-search"
+            />
             <select
               className="form-input w-full"
               value=""
