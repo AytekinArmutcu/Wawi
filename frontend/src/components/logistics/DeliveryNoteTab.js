@@ -399,12 +399,12 @@ const DeliveryNoteTab = ({ toast }) => {
                     <div key={i} className="flex gap-2 items-end">
                       <div className="w-10 text-center text-xs text-gray-400 pt-5">{i + 1}</div>
                       <div className="flex-1">
-                        {i === 0 && <label className="text-xs text-gray-400">Artikel</label>}
-                        <Input className="h-8 text-sm" value={item.article_name} onChange={(e) => updateItem(i, 'article_name', e.target.value)} placeholder="Artikelname" />
+                        {i === 0 && <label className="text-xs text-gray-400">Produkt</label>}
+                        <Input className="h-8 text-sm" value={item.article_name} onChange={(e) => updateItem(i, 'article_name', e.target.value)} placeholder="Produktname" />
                       </div>
                       <div className="w-32">
-                        {i === 0 && <label className="text-xs text-gray-400">Variante</label>}
-                        <Input className="h-8 text-sm" value={item.variant_number} onChange={(e) => updateItem(i, 'variant_number', e.target.value)} placeholder="Variante" />
+                        {i === 0 && <label className="text-xs text-gray-400">Artikel</label>}
+                        <Input className="h-8 text-sm" value={item.variant_number} onChange={(e) => updateItem(i, 'variant_number', e.target.value)} placeholder="Artikel" />
                       </div>
                       <div className="w-20">
                         {i === 0 && <label className="text-xs text-gray-400">Menge</label>}

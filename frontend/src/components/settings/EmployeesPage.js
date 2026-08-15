@@ -482,7 +482,7 @@ const EmployeesPage = ({ apiClient }) => {
                         />
                         <div>
                           <p className="font-medium text-gray-900">Logistik</p>
-                          <p className="text-xs text-gray-500">Versand, Transport, Packlisten</p>
+                          <p className="text-xs text-gray-500">Versand, Transport, Picklisten</p>
                         </div>
                       </label>
 

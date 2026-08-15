@@ -190,7 +190,7 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
               <Button size="sm" className="text-xs h-7 bg-[#86154B] hover:bg-[#6e1140]"
                 data-testid={`send-to-warehouse-${item.id}`}
                 onClick={() => onSendToWarehouse([item.id])}>
-                <PackageCheck className="h-3 w-3 mr-1" /> An Verpackung senden
+                <PackageCheck className="h-3 w-3 mr-1" /> An Kommissionierung senden
               </Button>
               <Button size="sm" variant="outline" className="text-xs h-7"
                 data-testid={`schedule-send-${item.id}`}
@@ -219,7 +219,7 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
               ) : (
                 <Button size="sm" variant="outline" className="text-xs h-7"
                   data-testid={`book-sample-${item.id}`}
-                  title="Musterentnahme für Lager/Verpackung beauftragen"
+                  title="Musterentnahme für Lager/Kommissionierung beauftragen"
                   onClick={() => onBookSample(item)}>
                   <FlaskConical className="h-3 w-3 mr-1" /> Muster entnehmen
                 </Button>
@@ -232,7 +232,7 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
               </Button>
               <Button size="sm" variant="outline" className="text-xs h-7"
                 data-testid={`split-off-teilbestellung-${item.id}`}
-                title="Teilmenge an die Verpackung senden, Rest bleibt offen"
+                title="Teilmenge an die Kommissionierung senden, Rest bleibt offen"
                 onClick={() => onSplitOff(item, 'teilbestellung')}>
                 <SplitSquareHorizontal className="h-3 w-3 mr-1" /> Teilbestellung
               </Button>
@@ -255,7 +255,7 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
             <Button size="sm" variant="outline" className="text-xs h-7 border-amber-300 text-amber-700 hover:bg-amber-50"
               data-testid={`return-to-packlist-${item.id}`}
               onClick={() => onReturnToPacklist([item.id])}>
-              <Undo2 className="h-3 w-3 mr-1" /> Zurück in Packliste
+              <Undo2 className="h-3 w-3 mr-1" /> Zurück in Pickliste
             </Button>
           )}
         </div>
@@ -539,10 +539,10 @@ const PacklistTab = ({ toast }) => {
   const returnToPacklist = async (itemIds) => {
     if (!itemIds || itemIds.length === 0) return;
     const ok = await confirm({
-      title: 'Zurück in Packliste',
+      title: 'Zurück in Pickliste',
       description: itemIds.length === 1
-        ? 'Soll diese Position aus Lager/Verpackung wieder zurück in die Packliste (Status "Offen") geholt werden? Eine bestehende Frachtgruppen-Zuordnung wird aufgehoben.'
-        : `Sollen ${itemIds.length} Positionen aus Lager/Verpackung wieder zurück in die Packliste (Status "Offen") geholt werden? Bestehende Frachtgruppen-Zuordnungen werden aufgehoben.`,
+        ? 'Soll diese Position aus Lager/Kommissionierung wieder zurück in die Pickliste (Status "Offen") geholt werden? Eine bestehende Frachtgruppen-Zuordnung wird aufgehoben.'
+        : `Sollen ${itemIds.length} Positionen aus Lager/Kommissionierung wieder zurück in die Pickliste (Status "Offen") geholt werden? Bestehende Frachtgruppen-Zuordnungen werden aufgehoben.`,
       confirmText: 'Zurückholen',
       cancelText: 'Abbrechen',
     });
@@ -668,7 +668,7 @@ const PacklistTab = ({ toast }) => {
     try {
       const res = await apiClient.get('/packing-items/pdf/export', { responseType: 'blob' });
       const url = window.URL.createObjectURL(new Blob([res.data]));
-      const a = document.createElement('a'); a.href = url; a.download = 'Packliste.pdf'; a.click();
+      const a = document.createElement('a'); a.href = url; a.download = 'Pickliste.pdf'; a.click();
       window.URL.revokeObjectURL(url);
     } catch { toast({ title: "Fehler", description: "PDF Export fehlgeschlagen", variant: "destructive" }); }
   };
@@ -809,7 +809,7 @@ const PacklistTab = ({ toast }) => {
             <Button size="sm" className="h-8 text-xs bg-[#86154B] hover:bg-[#6e1140]" data-testid="send-to-warehouse-selected-btn"
               disabled={sendingToWarehouse}
               onClick={() => sendToWarehouse(selectedOpenItems.map(i => i.id))}>
-              <PackageCheck className="h-3.5 w-3.5 mr-1" /> An Verpackung ({selectedOpenItems.length})
+              <PackageCheck className="h-3.5 w-3.5 mr-1" /> An Kommissionierung ({selectedOpenItems.length})
             </Button>
           )}
           {selectedSchedulableItems.length >= 1 && (
@@ -822,7 +822,7 @@ const PacklistTab = ({ toast }) => {
             <Button size="sm" variant="outline" className="h-8 text-xs border-amber-300 text-amber-700 hover:bg-amber-50"
               data-testid="return-to-packlist-selected-btn"
               onClick={() => returnToPacklist(selectedReturnableItems.map(i => i.id))}>
-              <Undo2 className="h-3.5 w-3.5 mr-1" /> Zurück in Packliste ({selectedReturnableItems.length})
+              <Undo2 className="h-3.5 w-3.5 mr-1" /> Zurück in Pickliste ({selectedReturnableItems.length})
             </Button>
           )}
           <Button size="sm" variant="outline" className="h-8 text-xs" onClick={exportPdf} data-testid="export-packlist-pdf">
@@ -849,7 +849,7 @@ const PacklistTab = ({ toast }) => {
       ) : filtered.length === 0 ? (
         <div className="text-center py-12 text-gray-400">
           <Package className="h-10 w-10 mx-auto mb-2 opacity-50" />
-          <p className="text-sm">Keine Positionen in der Packliste</p>
+          <p className="text-sm">Keine Positionen in der Pickliste</p>
           <p className="text-xs mt-1">Importieren Sie Positionen aus einer Bestellung</p>
         </div>
       ) : (
@@ -936,7 +936,7 @@ const PacklistTab = ({ toast }) => {
                         data-testid={`send-to-warehouse-group-${gid}`}
                         disabled={sendingToWarehouse}
                         onClick={() => sendToWarehouse(gItems.map(i => i.id))}>
-                        <PackageCheck className="h-3 w-3 mr-1" /> An Verpackung senden
+                        <PackageCheck className="h-3 w-3 mr-1" /> An Kommissionierung senden
                       </Button>
                     )}
                     {allOffen && !isGroupScheduled && (
@@ -978,7 +978,7 @@ const PacklistTab = ({ toast }) => {
         item={sampleModal.item}
         submitting={sampleModal.submitting}
         quantityLabel="Offene Menge"
-        hint="Wird als Auftrag an Lager/Verpackung hinterlegt. Die Menge sinkt erst, wenn die Entnahme dort bestätigt wird."
+        hint="Wird als Auftrag an Lager/Kommissionierung hinterlegt. Die Menge sinkt erst, wenn die Entnahme dort bestätigt wird."
         confirmLabel="Entnahme beauftragen"
         title="Musterentnahme beauftragen"
       />

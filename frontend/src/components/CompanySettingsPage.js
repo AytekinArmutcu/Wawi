@@ -27,7 +27,7 @@ const CompanySettingsPage = ({ apiClient }) => {
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Unternehmenseinstellungen</h1>
-          <p className="text-gray-600">Verwalten Sie Ihre Unternehmensdaten für Drucksachen und Rechnungen</p>
+          <p className="text-gray-600">Verwalten Sie Ihre Unternehmensdaten für Belege und Rechnungen</p>
         </div>
         <Button onClick={save} disabled={saving} data-testid="company-settings-save-btn">
           <Save className="h-4 w-4 mr-2" />
@@ -56,7 +56,7 @@ const CompanySettingsPage = ({ apiClient }) => {
           />
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
             <p className="text-sm text-blue-800">
-              <strong>Hinweis:</strong> Diese Daten werden auf allen Drucksachen (Rechnungen, Angebote, Lieferscheine) angezeigt.
+              <strong>Hinweis:</strong> Diese Daten werden auf allen Belegen (Rechnungen, Angebote, Lieferscheine) angezeigt.
             </p>
           </div>
         </div>

@@ -168,7 +168,7 @@ async def export_packing_list_pdf(current_user: User = Depends(get_current_user)
     rows = ""
     for item in items:
         kw = item.get("delivery_week_customer") or item.get("delivery_week_ab") or "-"
-        status_map = {"offen": ("#d97706", "Offen"), "in_verpackung": ("#2563eb", "In Verpackung"), "fertig": ("#16a34a", "Fertig"), "versendet": ("#6b7280", "Versendet")}
+        status_map = {"offen": ("#d97706", "Offen"), "in_verpackung": ("#2563eb", "In Kommissionierung"), "fertig": ("#16a34a", "Fertig"), "versendet": ("#6b7280", "Versendet")}
         status_color, status_label = status_map.get(item.get("status", "offen"), ("#d97706", "Offen"))
         rows += f"""<tr>
             <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{item.get('customer_number', '-')}</td>
@@ -188,7 +188,7 @@ async def export_packing_list_pdf(current_user: User = Depends(get_current_user)
     table {{ width: 100%; border-collapse: collapse; }}
     th {{ text-align: left; padding: 6px; background: #f3f4f6; border-bottom: 2px solid #d1d5db; font-size: 10px; }}
     </style></head><body>
-    <h1>Packliste – {datetime.now().strftime('%d.%m.%Y')}</h1>
+    <h1>Pickliste – {datetime.now().strftime('%d.%m.%Y')}</h1>
     <table><thead><tr>
         <th>Kd-Nr.</th><th>Kunde</th><th>Artikel</th><th>Bestellung</th><th>KW</th><th style="text-align:right;">Prod.</th><th style="text-align:right;">Verpackt</th><th>Packart</th><th>Status</th>
     </tr></thead><tbody>{rows}</tbody></table>
@@ -198,7 +198,7 @@ async def export_packing_list_pdf(current_user: User = Depends(get_current_user)
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="Packliste_{datetime.now().strftime("%Y%m%d")}.pdf"'}
+        headers={"Content-Disposition": f'attachment; filename="Pickliste_{datetime.now().strftime("%Y%m%d")}.pdf"'}
     )
 
 
@@ -499,7 +499,7 @@ async def send_to_warehouse(data: dict, current_user: User = Depends(get_current
     return {
         "success": True,
         "updated_count": updated_count,
-        "message": f"{updated_count} Position(en) an Verpackung gesendet",
+        "message": f"{updated_count} Position(en) an Kommissionierung gesendet",
     }
 
 
@@ -638,11 +638,11 @@ async def return_to_packlist(data: dict, current_user: User = Depends(get_curren
         {"_id": 0, "id": 1, "status": 1, "warehouse_notes": 1},
     ).to_list(1000)
 
-    status_label_map = {"in_verpackung": "Verpackung", "fertig": "Fertig"}
+    status_label_map = {"in_verpackung": "Kommissionierung", "fertig": "Fertig"}
     updated_count = 0
     for itm in existing:
         src_label = status_label_map.get(itm["status"], itm["status"])
-        audit_line = f"[{ts_label}] Zurück in Packliste aus „{src_label}\" durch {user_label}"
+        audit_line = f"[{ts_label}] Zurück in Pickliste aus „{src_label}\" durch {user_label}"
         existing_notes = (itm.get("warehouse_notes") or "").rstrip()
         new_notes = f"{existing_notes}\n{audit_line}" if existing_notes else audit_line
 
@@ -662,7 +662,7 @@ async def return_to_packlist(data: dict, current_user: User = Depends(get_curren
     return {
         "success": True,
         "updated_count": updated_count,
-        "message": f"{updated_count} Position(en) zurück in der Packliste",
+        "message": f"{updated_count} Position(en) zurück in der Pickliste",
     }
 
 
@@ -1088,7 +1088,7 @@ async def get_delivery_note_pdf(note_id: str, current_user: User = Depends(get_c
     </div>
     <table>
         <thead><tr>
-            <th>Pos.</th><th>Artikel</th><th>Variante</th><th style="text-align:right;">Menge</th><th>Einheit</th><th>Bemerkung</th>
+            <th>Pos.</th><th>Produkt</th><th>Artikel</th><th style="text-align:right;">Menge</th><th>Einheit</th><th>Bemerkung</th>
         </tr></thead>
         <tbody>{items_html}</tbody>
     </table>

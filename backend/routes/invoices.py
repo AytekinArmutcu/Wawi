@@ -2393,6 +2393,7 @@ async def prefill_positions_from_orders(
             positions.append({
                 "id": str(uuid.uuid4()),
                 "article_name": item.get("article_name", ""),
+                "variant_number": item.get("variant_number") or "",
                 "quantity": qty,
                 "price_per_1000": p1000,
                 "total_price": total,
@@ -2428,6 +2429,11 @@ async def save_incoming_invoice_positions(
             "id": pos.get("id") or str(uuid.uuid4()),
             "position_number": idx + 1,
             "article_name": pos.get("article_name", ""),
+            # Artikelnummer (Variante) und Bestellnummer stehen sichtbar in der
+            # Positionstabelle. `prefill-from-orders` liefert beide mit; ohne sie
+            # hier fielen sie beim ersten Speichern wieder heraus.
+            "variant_number": pos.get("variant_number") or "",
+            "order_number": pos.get("order_number") or "",
             "quantity": pos.get("quantity", 0),
             "price_per_unit": pos.get("price_per_unit", 0),
             "price_per_1000": pos.get("price_per_1000", 0),

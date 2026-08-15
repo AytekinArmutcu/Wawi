@@ -355,7 +355,7 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
 
     original = await db.packing_items.find_one({"id": packing_item_id}, {"_id": 0})
     if not original:
-        raise HTTPException(status_code=404, detail="Packlisten-Position nicht gefunden")
+        raise HTTPException(status_code=404, detail="Picklisten-Position nicht gefunden")
     if original.get("status") != "offen":
         raise HTTPException(
             status_code=400,
@@ -430,11 +430,11 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
     if target == "lager":
         message = f"{quantity} Stk. als Lagerware in den Lagerbestand gebucht"
     else:
-        message = f"{quantity} Stk. als Teilbestellung an die Verpackung gesendet"
+        message = f"{quantity} Stk. als Teilbestellung an die Kommissionierung gesendet"
     message += (
         " – die Position hat keine offene Menge mehr"
         if remaining == 0
-        else f", {remaining} Stk. bleiben in der Packliste"
+        else f", {remaining} Stk. bleiben in der Pickliste"
     )
 
     return {
@@ -476,10 +476,10 @@ async def handover_planned_lager_picks(db):
     ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
     for item in due:
         note = (
-            f"[{ts_label}] Geplante Auslagerung an die Packliste übergeben "
+            f"[{ts_label}] Geplante Auslagerung an die Pickliste übergeben "
             f"(Versand {item['scheduled_send_at'].strftime('%d.%m.%Y')}"
             if isinstance(item.get("scheduled_send_at"), datetime)
-            else f"[{ts_label}] Geplante Auslagerung an die Packliste übergeben ("
+            else f"[{ts_label}] Geplante Auslagerung an die Pickliste übergeben ("
         )
         note += f", Kunde „{item.get('planned_customer_name') or '-'}\")"
         base = (item.get("warehouse_notes") or "").rstrip()
@@ -833,7 +833,7 @@ async def perform_lager_pick(
     if consumed_qty <= 0:
         raise HTTPException(
             status_code=400,
-            detail="Kein verfügbarer Lagerbestand für diesen Artikel/diese Variante",
+            detail="Kein verfügbarer Lagerbestand für dieses Produkt / diesen Artikel",
         )
 
     # Neues Pick-Item.
@@ -869,7 +869,7 @@ async def perform_lager_pick(
 
     schedule_label = (
         f" · geplant für {scheduled_dt.strftime('%d.%m.%Y')} "
-        f"(KW {scheduled_dt.isocalendar()[1]}), Übergabe an die Packliste "
+        f"(KW {scheduled_dt.isocalendar()[1]}), Übergabe an die Pickliste "
         f"{PLANNED_HANDOVER_LEAD_DAYS} Tage vorher"
         if scheduled_dt else ""
     )
@@ -897,7 +897,7 @@ async def perform_lager_pick(
         message = (
             f"{consumed_qty} Stk. für „{target_name}\" im Lager reserviert – Versand "
             f"KW {scheduled_dt.isocalendar()[1]}/{scheduled_dt.isocalendar()[0]}, "
-            f"Übergabe an die Packliste am {handover.strftime('%d.%m.%Y')}"
+            f"Übergabe an die Pickliste am {handover.strftime('%d.%m.%Y')}"
         )
     else:
         message = f"{consumed_qty} Stk. aus Lager an „{target_name}\" ausgelagert"

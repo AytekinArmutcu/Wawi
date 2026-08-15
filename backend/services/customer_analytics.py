@@ -117,7 +117,7 @@ def _packing_list_doc(packing_list: dict) -> dict:
         "date": packing_list.get("created_at"),
         "status": "completed",
         "amount": 0,
-        "description": f"Packliste {packing_list.get('packing_list_number')}",
+        "description": f"Pickliste {packing_list.get('packing_list_number')}",
     }
 
 

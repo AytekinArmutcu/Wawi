@@ -142,7 +142,7 @@ async def _load_packing_item(packing_item_id: str) -> dict:
     db = get_db()
     item = await db.packing_items.find_one({"id": packing_item_id}, {"_id": 0})
     if not item:
-        raise HTTPException(status_code=404, detail="Packlisten-Position nicht gefunden")
+        raise HTTPException(status_code=404, detail="Picklisten-Position nicht gefunden")
     return item
 
 
@@ -227,7 +227,7 @@ async def create_sample_from_packing_item(
         "quantity": data.quantity,
         "message": (
             f"{data.quantity} Stk. zur Musterentnahme beauftragt – "
-            "Lager/Verpackung bestätigt die Entnahme"
+            "Lager/Kommissionierung bestätigt die Entnahme"
         ),
     }
 

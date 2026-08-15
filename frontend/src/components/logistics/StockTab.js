@@ -171,7 +171,7 @@ const PlannedDetails = ({ planned, onCancelPlan, onDelete }) => (
           <dd className="text-gray-800">
             KW {planned.calendar_week}/{planned.calendar_year} · {formatDateTime(planned.scheduled_send_at)}
           </dd>
-          <dt className="text-gray-500">In die Packliste</dt>
+          <dt className="text-gray-500">In die Pickliste</dt>
           <dd className="text-gray-800">{formatDateTime(planned.handover_at) || '—'}</dd>
           <dt className="text-gray-500">Spediteur</dt>
           <dd className="text-gray-800">{planned.transport_provider || '—'}</dd>
@@ -467,7 +467,7 @@ const StockTab = ({ toast }) => {
           <Search className="absolute left-2.5 top-2 h-4 w-4 text-gray-400" />
           <Input
             className="pl-8 h-8 text-sm"
-            placeholder="Artikel / Variante suchen..."
+            placeholder="Produkt / Artikel suchen..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             data-testid="stock-search"
@@ -493,11 +493,11 @@ const StockTab = ({ toast }) => {
       {/* Tabellen-Header */}
       <div className={`grid ${GRID_COLS} gap-2 px-3 text-xs font-medium text-gray-500 uppercase tracking-wider`}>
         <span></span>
-        <SortHeader label="Artikel" sortKey="article_name" sortConfig={sortConfig} onSort={requestSort} />
-        <SortHeader label="Variante" sortKey="variant_number" sortConfig={sortConfig} onSort={requestSort} />
+        <SortHeader label="Produkt" sortKey="article_name" sortConfig={sortConfig} onSort={requestSort} />
+        <SortHeader label="Artikel" sortKey="variant_number" sortConfig={sortConfig} onSort={requestSort} />
         <SortHeader label="Eingelagert" sortKey="eingelagert" sortConfig={sortConfig} onSort={requestSort} align="right" />
         <SortHeader label="Geplant" sortKey="geplant" sortConfig={sortConfig} onSort={requestSort} align="right" />
-        <SortHeader label="In Verpackung" sortKey="in_verpackung" sortConfig={sortConfig} onSort={requestSort} align="right" />
+        <SortHeader label="In Kommissionierung" sortKey="in_verpackung" sortConfig={sortConfig} onSort={requestSort} align="right" />
         <SortHeader label="Fertig" sortKey="fertig" sortConfig={sortConfig} onSort={requestSort} align="right" />
       </div>
 

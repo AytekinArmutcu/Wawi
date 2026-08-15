@@ -304,7 +304,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
     order_confirmations: 'Auftragsbestätigungen',
     invoices: 'Rechnungen',
     credit_notes: 'Gutschriften',
-    article_variants: 'Artikel-Varianten',
+    article_variants: 'Artikel',
   };
 
   const deleteField = async (fieldId) => {

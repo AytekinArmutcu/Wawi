@@ -151,7 +151,7 @@ const ExpandedPackingForm = ({ item, editedFields, setFieldValue, isGrouped }) =
       )}
       {item.notes && (
         <div>
-          <label className="text-xs text-gray-500">Notiz aus Packliste</label>
+          <label className="text-xs text-gray-500">Notiz aus Pickliste</label>
           <p className="text-sm text-gray-600 bg-white border rounded px-2 py-1.5">{item.notes}</p>
         </div>
       )}
@@ -642,7 +642,7 @@ const VerpackungTab = ({ apiClient }) => {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex gap-4 items-center">
           <div className="bg-gray-50 rounded-lg px-4 py-2.5 text-sm">
-            <span className="text-gray-500">In Verpackung:</span> <span className="font-bold">{items.length}</span> Positionen
+            <span className="text-gray-500">In Kommissionierung:</span> <span className="font-bold">{items.length}</span> Positionen
           </div>
           {anonymousCount > 0 && (
             <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-indigo-100 text-indigo-700">
@@ -681,8 +681,8 @@ const VerpackungTab = ({ apiClient }) => {
       ) : items.length === 0 ? (
         <div className="text-center py-12 text-gray-400">
           <PackageCheck className="h-10 w-10 mx-auto mb-2 opacity-30" />
-          <p>Keine Positionen in der Verpackung</p>
-          <p className="text-xs mt-1 text-gray-300">Positionen werden aus der Packliste (Logistik) hierher gesendet</p>
+          <p>Keine Positionen in der Kommissionierung</p>
+          <p className="text-xs mt-1 text-gray-300">Positionen werden aus der Pickliste (Logistik) hierher gesendet</p>
         </div>
       ) : (
         <>

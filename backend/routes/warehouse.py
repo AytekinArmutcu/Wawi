@@ -1048,7 +1048,7 @@ async def ungroup_pallet(data: dict = Body(...), current_user: User = Depends(ge
 
 OUTGOING_STATUS_FLOW = ["packed", "labeled", "ready", "picked_up"]
 OUTGOING_STATUS_LABELS = {
-    "packed": "Verpackt",
+    "packed": "Kommissioniert",
     "labeled": "Palettenschein beklebt",
     "ready": "Bereit zur Abholung",
     "picked_up": "Abgeholt",

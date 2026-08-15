@@ -86,7 +86,7 @@ const SampleFilterBar = ({ samples, filters, onChange, resolveProperty }) => {
         <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-400" />
         <Input
           className="pl-8"
-          placeholder="Muster suchen (Produkt, Variante, Maße, Material, Lagerplatz, Bestellung)..."
+          placeholder="Muster suchen (Produkt, Artikel, Maße, Material, Lagerplatz, Bestellung)..."
           value={filters.search}
           onChange={(e) => onChange({ ...filters, search: e.target.value })}
           data-testid="sample-search"

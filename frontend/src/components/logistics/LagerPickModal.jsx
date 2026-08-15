@@ -287,10 +287,10 @@ const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = fals
 
             <p className="text-[11px] text-gray-500">
               {timing === 'sofort'
-                ? 'Die Position geht direkt in die Verpackung.'
+                ? 'Die Position geht direkt in die Kommissionierung.'
                 : plannedDate
-                  ? `Wird am Montag, ${plannedDate.toLocaleDateString('de-DE')} um 08:00 automatisch an die Verpackung übergeben. Die Menge ist ab sofort aus dem Bestand reserviert.`
-                  : 'Die Menge wird ab sofort aus dem Bestand reserviert und zum Wochenbeginn der KW an die Verpackung übergeben.'}
+                  ? `Wird am Montag, ${plannedDate.toLocaleDateString('de-DE')} um 08:00 automatisch an die Kommissionierung übergeben. Die Menge ist ab sofort aus dem Bestand reserviert.`
+                  : 'Die Menge wird ab sofort aus dem Bestand reserviert und zum Wochenbeginn der KW an die Kommissionierung übergeben.'}
             </p>
           </div>
 

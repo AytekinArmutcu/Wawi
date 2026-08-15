@@ -32,7 +32,7 @@ export const FreightFormModal = ({
         <div className="p-4 space-y-4">
           {prefillItemIds.length > 0 && (
             <div className="bg-[#86154B]/5 border border-[#86154B]/20 rounded-lg px-3 py-2 text-xs text-[#86154B]">
-              <strong>{prefillItemIds.length} Position(en)</strong> aus der Verpackung übernommen. Daten sind vorausgefüllt.
+              <strong>{prefillItemIds.length} Position(en)</strong> aus der Kommissionierung übernommen. Daten sind vorausgefüllt.
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">

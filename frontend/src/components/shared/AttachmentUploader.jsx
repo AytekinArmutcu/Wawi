@@ -112,7 +112,7 @@ const AttachmentUploader = ({
         <DialogHeader>
           <DialogTitle>Name für {pending.length === 1 ? 'die Datei' : 'die Dateien'} vergeben</DialogTitle>
           <DialogDescription>
-            Unter diesem Namen wird die Datei beim Kunden hinterlegt und ist in den Drucksachen auffindbar.
+            Unter diesem Namen wird die Datei beim Kunden hinterlegt und ist in den Druckdaten auffindbar.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3 max-h-80 overflow-y-auto">

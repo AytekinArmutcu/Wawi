@@ -14,7 +14,7 @@ import CustomerSalesTab from './customer-detail/CustomerSalesTab';
 
 const TABS = [
   { id: 'details', name: 'Kundendetails', icon: Edit },
-  { id: 'documents', name: 'Drucksachen', icon: FileText },
+  { id: 'documents', name: 'Druckdaten', icon: FileText },
   { id: 'products', name: 'Schmückungen', icon: Sparkles },
   { id: 'sales', name: 'Umsätze', icon: TrendingUp }
 ];

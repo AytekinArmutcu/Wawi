@@ -18,6 +18,22 @@ const EMPTY_BOOKING = {
   supplier_id: '', tax_rate: 19, net_amount: '', gross_amount: '',
 };
 
+const EMPTY_POSITION = () => ({
+  id: crypto.randomUUID(), article_name: '', variant_number: '', order_number: '',
+  quantity: 0, price_per_1000: 0, cliche_costs: 0, total_price: 0,
+});
+
+// 16 Spalten statt der Tailwind-Standard-12: die Positionszeile trägt seit der
+// Artikel- und Bestellnummer neun Felder. Header und Zeile teilen das Raster.
+const POSITION_GRID = 'grid-cols-[repeat(16,minmax(0,1fr))]';
+
+/** Bestellnummer einer Position — Positionen aus der Zeit vor der Spalte tragen
+ *  sie nicht am Datensatz, wohl aber über `matched_order_id` an der Rechnung. */
+const orderNumberFor = (pos, refs) =>
+  pos.order_number
+  || (refs || []).find(r => r.id === pos.matched_order_id)?.order_number
+  || '';
+
 const BookingFields = ({ values, onChange, suppliers, testPrefix }) => {
   const set = (key, value) => {
     const next = { ...values, [key]: value };
@@ -270,15 +286,22 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
   // === Position Editor ===
   const startEditPositions = (inv) => {
     setEditingPositionsId(inv.id);
+    const refs = inv.purchase_order_refs || [];
     setPositionsForm(inv.positions && inv.positions.length > 0
-      ? inv.positions.map(p => ({ ...p }))
-      : [{ id: crypto.randomUUID(), article_name: '', quantity: 0, price_per_1000: 0, cliche_costs: 0, total_price: 0 }]
+      ? inv.positions.map(p => ({
+          ...p,
+          variant_number: p.variant_number || '',
+          // Fallback einmalig in den Formular-State ziehen, damit die Nummer
+          // beim nächsten Speichern auch am Datensatz landet.
+          order_number: orderNumberFor(p, refs),
+        }))
+      : [EMPTY_POSITION()]
     );
     setExpandedIds(prev => new Set(prev).add(inv.id));
   };
 
   const addPosition = () => {
-    setPositionsForm(prev => [...prev, { id: crypto.randomUUID(), article_name: '', quantity: 0, price_per_1000: 0, cliche_costs: 0, total_price: 0 }]);
+    setPositionsForm(prev => [...prev, EMPTY_POSITION()]);
   };
 
   const removePosition = (idx) => {
@@ -484,23 +507,35 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
                             <Plus className="h-3 w-3" /> Position hinzufügen
                           </button>
                         </div>
-                        <div className="grid grid-cols-12 gap-2 px-2 pb-1 text-[10px] uppercase tracking-wide text-gray-400">
+                        <div className={`grid ${POSITION_GRID} gap-2 px-2 pb-1 text-[10px] uppercase tracking-wide text-gray-400`}>
                           <div className="col-span-1" />
-                          <div className="col-span-3">Artikel</div>
+                          <div className="col-span-3">Produkt</div>
+                          <div className="col-span-2">Artikel</div>
+                          <div className="col-span-2">Bestellung</div>
                           <div className="col-span-2 text-right">Menge</div>
                           <div className="col-span-2 text-right">Preis/1000</div>
-                          <div className="col-span-2 text-right">Klischee EUR</div>
+                          <div className="col-span-2 text-right">Klischee/Farbe EUR</div>
                           <div className="col-span-1 text-right">Gesamt</div>
                           <div className="col-span-1" />
                         </div>
                         <div className="space-y-2">
                           {positionsForm.map((pos, idx) => (
-                            <div key={pos.id || idx} className="grid grid-cols-12 gap-2 items-center bg-white border rounded p-2" data-testid={`position-row-${idx}`}>
+                            <div key={pos.id || idx} className={`grid ${POSITION_GRID} gap-2 items-center bg-white border rounded p-2`} data-testid={`position-row-${idx}`}>
                               <div className="col-span-1 text-xs text-gray-400 text-center font-mono">{idx + 1}</div>
                               <div className="col-span-3">
-                                <Input className="h-7 text-xs" placeholder="Artikelbezeichnung"
+                                <Input className="h-7 text-xs" placeholder="Produktname"
                                   value={pos.article_name} data-testid={`pos-article-${idx}`}
                                   onChange={e => updatePosition(idx, 'article_name', e.target.value)} />
+                              </div>
+                              <div className="col-span-2">
+                                <Input className="h-7 text-xs font-mono" placeholder="Artikelnr."
+                                  value={pos.variant_number || ''} data-testid={`pos-variant-${idx}`}
+                                  onChange={e => updatePosition(idx, 'variant_number', e.target.value)} />
+                              </div>
+                              <div className="col-span-2">
+                                <Input className="h-7 text-xs font-mono" placeholder="Bestellnr."
+                                  value={pos.order_number || ''} data-testid={`pos-order-${idx}`}
+                                  onChange={e => updatePosition(idx, 'order_number', e.target.value)} />
                               </div>
                               <div className="col-span-2">
                                 <Input className="h-7 text-xs text-right font-mono" placeholder="Menge"
@@ -513,7 +548,7 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
                                   onChange={e => updatePosition(idx, 'price_per_1000', parseFloat(e.target.value) || 0)} />
                               </div>
                               <div className="col-span-2">
-                                <Input className="h-7 text-xs text-right font-mono" placeholder="Klischee"
+                                <Input className="h-7 text-xs text-right font-mono" placeholder="Klischee/Farbe"
                                   type="number" step="0.01" value={pos.cliche_costs || ''} data-testid={`pos-cliche-${idx}`}
                                   title={pos.cliche_factor > 1 ? `Aus der Bestellung übernommen (Klischee-Faktor ${pos.cliche_factor})` : undefined}
                                   onChange={e => updatePosition(idx, 'cliche_costs', parseFloat(e.target.value) || 0)} />
@@ -531,7 +566,7 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
                         </div>
                         <div className="flex justify-end gap-4 mt-2 px-2 text-xs text-gray-600">
                           <span>Waren: <span className="font-mono">{fmtEur(sumBy(positionsForm, 'total_price'))}</span></span>
-                          <span>Klischee: <span className="font-mono">{fmtEur(sumBy(positionsForm, 'cliche_costs'))}</span></span>
+                          <span>Klischee gesamt: <span className="font-mono">{fmtEur(sumBy(positionsForm, 'cliche_costs'))}</span></span>
                           <span className="font-semibold text-gray-800">
                             Summe: <span className="font-mono">{fmtEur(sumBy(positionsForm, 'total_price') + sumBy(positionsForm, 'cliche_costs'))}</span>
                           </span>
@@ -607,10 +642,12 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
                                 <thead>
                                   <tr className="bg-gray-50 border-b">
                                     <th className="text-left px-2 py-1.5 font-medium text-gray-600 w-8">#</th>
+                                    <th className="text-left px-2 py-1.5 font-medium text-gray-600">Produkt</th>
                                     <th className="text-left px-2 py-1.5 font-medium text-gray-600">Artikel</th>
+                                    <th className="text-left px-2 py-1.5 font-medium text-gray-600">Bestellung</th>
                                     <th className="text-right px-2 py-1.5 font-medium text-gray-600">Menge</th>
                                     <th className="text-right px-2 py-1.5 font-medium text-gray-600">Preis/1000</th>
-                                    {hasPosCliche && <th className="text-right px-2 py-1.5 font-medium text-gray-600">Klischee</th>}
+                                    {hasPosCliche && <th className="text-right px-2 py-1.5 font-medium text-gray-600">Klischee/Farbe</th>}
                                     <th className="text-right px-2 py-1.5 font-medium text-gray-600">Gesamt</th>
                                   </tr>
                                 </thead>
@@ -619,6 +656,8 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
                                     <tr key={p.id || i} className="border-b last:border-0">
                                       <td className="px-2 py-1 text-gray-400 font-mono">{i + 1}</td>
                                       <td className="px-2 py-1">{p.article_name}</td>
+                                      <td className="px-2 py-1 font-mono text-gray-600">{p.variant_number || '-'}</td>
+                                      <td className="px-2 py-1 font-mono text-gray-600">{orderNumberFor(p, refs) || '-'}</td>
                                       <td className="px-2 py-1 text-right font-mono">{p.quantity?.toLocaleString('de-DE')}</td>
                                       <td className="px-2 py-1 text-right font-mono">{fmtNum(p.price_per_1000)}</td>
                                       {hasPosCliche && (
@@ -635,7 +674,7 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
                                 </tbody>
                                 <tfoot>
                                   <tr className="bg-gray-50 border-t">
-                                    <td className="px-2 py-1.5 font-medium text-gray-700" colSpan={hasPosCliche ? 5 : 4}>Summe</td>
+                                    <td className="px-2 py-1.5 font-medium text-gray-700" colSpan={hasPosCliche ? 7 : 6}>Summe</td>
                                     <td className="px-2 py-1.5 text-right font-mono font-semibold" data-testid={`invoice-total-${inv.id}`}>{fmtEur(posTotal)}</td>
                                   </tr>
                                 </tfoot>

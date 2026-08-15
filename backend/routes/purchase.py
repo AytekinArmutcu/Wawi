@@ -1977,7 +1977,7 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
                 if not v.get("delivery_time_min") and not v.get("delivery_time_max"):
                     vf.append("Lieferzeit")
                 if vf:
-                    label = v.get("label", f"Variante {vi+1}")
+                    label = v.get("label", f"Artikel {vi+1}")
                     fields.append(f"{label}: {', '.join(vf)}")
         else:
             # Keine Varianten: Item-level Felder prüfen

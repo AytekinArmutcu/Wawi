@@ -397,7 +397,7 @@ const WarenEingangTab = ({ apiClient }) => {
       await apiClient.post('/warehouse/incoming/send-to-logistics', {
         items: [{ order_id: item.order_id, item_index: item.item_index }]
       });
-      toast({ title: "An Logistik gesendet", description: `${item.article_name} wurde zur Packliste geschickt` });
+      toast({ title: "An Logistik gesendet", description: `${item.article_name} wurde zur Pickliste geschickt` });
       loadItems();
     } catch {
       toast({ title: "Fehler", description: "Konnte nicht an Logistik senden", variant: "destructive" });
@@ -411,7 +411,7 @@ const WarenEingangTab = ({ apiClient }) => {
       await apiClient.post('/warehouse/incoming/send-to-logistics', {
         items: eligible.map(i => ({ order_id: i.order_id, item_index: i.item_index }))
       });
-      toast({ title: "An Logistik gesendet", description: `${eligible.length} Position(en) als Frachtgruppe zur Packliste geschickt` });
+      toast({ title: "An Logistik gesendet", description: `${eligible.length} Position(en) als Frachtgruppe zur Pickliste geschickt` });
       loadItems();
     } catch {
       toast({ title: "Fehler", description: "Konnte nicht an Logistik senden", variant: "destructive" });

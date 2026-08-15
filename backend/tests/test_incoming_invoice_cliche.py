@@ -177,6 +177,30 @@ def test_summe_der_positionen_entspricht_der_bestellsumme(headers, order, invoic
     assert summe == po["total_amount"]
 
 
+def test_prefill_liefert_artikel_und_bestellnummer(headers, order):
+    """Beide stehen als eigene Spalte in der Positionstabelle."""
+    positions = _prefill(headers, order["order_id"])
+    assert all("variant_number" in p for p in positions)
+    assert {p["order_number"] for p in positions} == {order["order_number"]}
+
+
+def test_artikel_und_bestellnummer_ueberleben_das_speichern(headers, invoice):
+    """Sie fielen früher beim Speichern heraus — `PUT /positions` verwarf jedes
+    Feld, das es nicht ausdrücklich übernimmt."""
+    r = requests.put(
+        f"{BASE_URL}/api/incoming-invoices/{invoice['id']}/positions",
+        json={"positions": [{"article_name": "Flachbeutel", "variant_number": "1002345",
+                             "order_number": "BEST-2026-09999", "quantity": 1000,
+                             "price_per_1000": 10.0, "total_price": 10.0}]},
+        headers=headers, timeout=15,
+    )
+    assert r.status_code == 200, r.text
+
+    saved = _fetch(headers, invoice["id"])["positions"]
+    assert saved[0]["variant_number"] == "1002345"
+    assert saved[0]["order_number"] == "BEST-2026-09999"
+
+
 def test_positionen_ohne_klischee_bleiben_bei_null(headers, invoice):
     r = requests.put(
         f"{BASE_URL}/api/incoming-invoices/{invoice['id']}/positions",

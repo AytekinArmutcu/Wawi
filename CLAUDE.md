@@ -15,9 +15,9 @@ Verkaufsanfrage → Angebot → Auftragsbestätigung
        ↓                ↓
 Einkaufsanfrage → Bestellung → Produktionsplan (Lieferungen je KW)
                                      ↓
-                            Wareneingang → Verpackung → Warenausgang
+                            Wareneingang → Kommissionierung → Warenausgang
                                      ↓
-                    Packliste → Fracht → Lieferschein → Rechnung
+                    Pickliste → Fracht → Lieferschein → Rechnung
                                      ↓
                     Buchhaltung (Zahlung, Gutschrift, Mahnwesen, Provision)
 ```
@@ -99,8 +99,8 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 | `samples.py` | **Musterlager** — Buchung aus dem Wareneingang, Bestand je Artikel/Variante, Bewegungshistorie |
 | `sales.py` (2163 Z.) | Verkaufsanfragen, Angebote (inkl. Direktanlage, §5.1b), Auftragsbestätigungen, Laufzettel, Ordner, Konvertierungen, PDFs/E-Mails |
 | `purchase.py` (2187 Z.) | Einkaufsanfragen, Bestellungen, **Produktionsplan + Lieferungen** |
-| `warehouse.py` (1337 Z.) | Wareneingang, Verpackung, Warenausgang, Toleranzprüfung, Abweichungs-Mails |
-| `logistics.py` | Packliste, Frachtgruppen, angemeldete Fracht, Lieferscheine, Lager-Pick |
+| `warehouse.py` (1337 Z.) | Wareneingang, Kommissionierung, Warenausgang, Toleranzprüfung, Abweichungs-Mails |
+| `logistics.py` | Pickliste, Frachtgruppen, angemeldete Fracht, Lieferscheine, Lager-Pick |
 | `invoices.py` (2529 Z.) | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen, Provisionen, E-Rechnung |
 | `settings.py` | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln, Nummernkreise |
 | `product_templates.py` | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
@@ -248,7 +248,7 @@ ein Abbruch hinterlässt keinen Beleg und keine Lücke im Nummernkreis. Details:
   dieselben.
 - **Kundenwechsel ist erlaubt.** Dann kopiert `adoptAttachmentsForCustomer` die
   Positionsanhänge über `POST /customer-files/{id}/copy` in die Ablage des neuen
-  Kunden — ohne das hingen sie am Beleg, wären aber in dessen Drucksachen
+  Kunden — ohne das hingen sie am Beleg, wären aber in dessen Druckdaten
   unsichtbar (gleiche Logik wie beim Bestellimport in `useSalesInquiries`).
 - **Die übernommenen Varianten dürfen nicht neu erzeugt werden**: `loadTemplateQuote`
   belegt `variantSigRef` und den Orphan-Cache vor, sonst liefe der
@@ -290,7 +290,11 @@ Format: `PREFIX-JJJJ-NNNNN`. Cache wird bei Regeländerung invalidiert
   eigene Positionszeile und würde es sonst doppelt zählen. Die Faktoren lädt
   `routes/helpers/pricing.py::load_cliche_multipliers` einmal je Request
   (nicht je Beleg — Listen-Endpunkte!). Gespiegelt in `frontend/src/utils/clicheCosts.js`,
-  Anzeige über `components/shared/ClicheCostsDisplay.jsx`.
+  Anzeige über `components/shared/ClicheCostsDisplay.jsx`. Im UI und auf den Belegen
+  heißt der Grundbetrag seit 2026-08-15 **„Klischeekosten pro Farbe"**; die
+  Belegzeile lautet „Klischeekosten pro Farbe zu &lt;Produkt&gt;" und steht wortgleich
+  in `pdf_service._get_cliche_label`, `pdf_service` (Rechnungs-HTML) und
+  `utils/pricing.document_lines` — PDF und ZUGFeRD-XML dürfen nicht auseinanderlaufen.
 - `constants/price_calc.py` — feste Kalkulations-Wertelisten (Folientyp, Material,
   Klebverschluss, Stanzung, Druck, Inlay), gespiegelt in `purchase/inquiry/calcUtils.js`.
 
@@ -332,7 +336,7 @@ Logistik-Tab (`logistics/StockTab.js`) als auch die Dashboard-Kachel
 (`routes/dashboard.py::warehouse_stock_quantity`) hängen daran — Zählweise nie
 clientseitig nachbauen.
 
-**Teilmengen aus der Packliste** laufen über je eine eigene Aktion an der
+**Teilmengen aus der Pickliste** laufen über je eine eigene Aktion an der
 Position (Status `offen`, keine Frachtgruppe). Jede fragt Menge + Notiz ab, das
 **Original bleibt bestehen und behält den Rest**:
 
@@ -348,7 +352,7 @@ Position erbt `ALWAYS_INHERITED + SPLIT_OFF_INHERITED`; `freight_group_id` und
 `pallet_group_id` bewusst **nicht**, sonst träte sie einer bereits kalkulierten
 Palette bei.
 
-**Packlisten-Sicht:** `GET /packing-items?for_packlist=true` blendet zwei Arten
+**Picklisten-Sicht:** `GET /packing-items?for_packlist=true` blendet zwei Arten
 von Positionen aus — Lagerware (gehört in den Lagerbestand-Tab) und erledigte
 Positionen ohne offene Menge. Gefiltert wird **in der Mongo-Query**, damit das
 `to_list(1000)`-Limit für die sichtbaren Positionen gilt. Ohne den Parameter
@@ -360,7 +364,7 @@ bleibt der Endpunkt allgemein (Tests hängen daran).
 > erneut** an — obwohl sie längst abgespalten wurde. Die leere Position ist der
 > Beleg „erledigt", deshalb wird sie nur ausgeblendet.
 
-Weil Lagerware damit nicht mehr über die Packliste erreichbar ist, gibt es im
+Weil Lagerware damit nicht mehr über die Pickliste erreichbar ist, gibt es im
 Lagerbestand-Tab je Einzelposition **Menge korrigieren**
 (`POST /packing-items/lager-correct`, absolute Menge wie bei der Muster-Korrektur)
 und **Löschen** — sonst wäre eine Fehlbuchung dort nicht mehr zu heilen.
@@ -374,14 +378,14 @@ nicht doppelt verplanbar. Das UI fragt **KW + Jahr** ab und rechnet auf Montag
 |---|---|---|
 | Kunde der neuen Position | Zielkunde | **Lager-Kunde**, Ziel steht in `planned_customer_*` |
 | Status | `in_verpackung` | `offen` |
-| sichtbar in | Packliste | **Lagerbestand**, als eigene geplante Zeile |
+| sichtbar in | Pickliste | **Lagerbestand**, als eigene geplante Zeile |
 
 Eine geplante Auslagerung durchläuft damit **zwei Schwellen auf demselben
 `scheduled_send_at`**:
 
 1. **T − `PLANNED_HANDOVER_LEAD_DAYS`** (7 Tage): `handover_planned_lager_picks`
    schreibt `customer_*` auf den geplanten Kunden um und leert `planned_*`. Ab
-   jetzt steht die Position in der Packliste.
+   jetzt steht die Position in der Pickliste.
 2. **T**: `process_scheduled_sends` schaltet auf `in_verpackung` (wie bei
    „Geplant senden").
 
@@ -396,7 +400,7 @@ Beide Durchgänge laufen in dieser Reihenfolge in `_process_scheduled_sends_inte
   nicht erkennbar, dass die Menge schon verplant ist. Summe in `totals.geplant`.
 - `POST /packing-items/cancel-lager-plan` gibt eine Reservierung als freien
   Bestand zurück. Nach der Übergabe (Schritt 1) ist die Position beim Kunden —
-  „Planung aufheben" in der Packliste macht daraus eine normale offene Position,
+  „Planung aufheben" in der Pickliste macht daraus eine normale offene Position,
   sie wandert **nicht** ins Lager zurück.
 
 ### 5.5b Musterlager (Stammdaten → Muster)
@@ -410,23 +414,23 @@ Zugänge laufen ausschließlich über `services/sample_service.py::book_sample_i
    die Position an die Logistik geht. Die Ist-Menge bleibt unverändert, die
    Mustermenge läuft als `sample_quantity` auf der Bestellposition mit und wird
    erst beim Versand abgezogen (`net_qty = received - sample_qty`).
-2. **Packliste** — `POST /samples/from-packing-item` (Button „Muster entnehmen"
-   neben „An Verpackung senden"). Bucht **nicht** sofort: die Ware liegt im
+2. **Pickliste** — `POST /samples/from-packing-item` (Button „Muster entnehmen"
+   neben „An Kommissionierung senden"). Bucht **nicht** sofort: die Ware liegt im
    Lager und muss erst aus dem Stapel gezogen werden. Der Aufruf hinterlegt
    deshalb nur einen Auftrag als `sample_request` am Packing-Item; nur für
    Positionen im Status `offen`, ein erneuter Aufruf ersetzt einen offenen
    Auftrag.
 
-   **Erledigt wird er in Lager → Verpackung** über
+   **Erledigt wird er in Lager → Kommissionierung** über
    `POST /samples/packing-request/{id}/confirm` — erst dort sinken
    `quantity_production` und `quantity_packed`, und erst dort entsteht der
    Musterbestand. Vorher wäre die Menge doppelt gezählt (im Stapel und im
    Musterlager). Die Bestätigung prüft bewusst **keinen** Status: beauftragt
-   wird in der Packliste (`offen`), erledigt in der Verpackung
+   wird in der Pickliste (`offen`), erledigt in der Kommissionierung
    (`in_verpackung`). `DELETE /samples/packing-request/{id}` verwirft.
 
    Wurde für die Bestellposition schon im **Wareneingang** ein Muster
-   zurückbehalten, lehnt die Beauftragung ab und die Packliste blendet die
+   zurückbehalten, lehnt die Beauftragung ab und die Pickliste blendet die
    Aktion aus — die Menge ist dort längst abgezogen. Dafür reichert
    `logistics_service.enrich_packing_items_with_shipping_info` jede Position mit
    `incoming_sample_quantity` aus der Bestellposition an (ein Batch-Query je
@@ -690,7 +694,7 @@ Ergebnisse werden historisch in `test_reports/iteration_*.json` und `test_result
   (`POST /<beleg>/email-preview`, Frontend `shared/EmailPreviewPanel.jsx`)
 - **P2** Export/Import (CSV, XML, EDIFACT) — **DATEV erledigt** (2026-08-12, §5.7)
 - **P2** Component Library / Style Guide
-- **P3** DB-Query-Optimierung: Pagination für Kunden-Historie, Gutschriften, Packlisten
+- **P3** DB-Query-Optimierung: Pagination für Kunden-Historie, Gutschriften, Picklisten
 - Konsolidierung der sehr ähnlichen Folder-CRUD-Blöcke in `sales.py` / `purchase.py`
   (als Factory-Helper markiert, nicht blockierend)
 
@@ -703,8 +707,8 @@ Einkauf (Anfragen/Bestellungen) · Produktionsplan · Stammdaten (Kunden/Liefera
 Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
 
 **Tabs:**
-- Lager: Wareneingang · Verpackung · Warenausgang
-- Logistik: Packliste · Lagerbestand · Fracht · Lieferschein
+- Lager: Wareneingang · Kommissionierung · Warenausgang
+- Logistik: Pickliste · Lagerbestand · Fracht · Lieferschein
 - Buchhaltung: Ausgangsrechnungen · Eingangsrechnungen · Rechnungskorrekturen · Mahnwesen · DATEV-Export
 - Geschäftsregeln: Preiskalkulation · Gewichtsberechnung · Einkauf · Transport · Einheiten ·
   Nummernkreise · DATEV
@@ -712,3 +716,21 @@ Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
   Mitarbeiter* · Datenbank* · Produkt-Templates* (*= admin-only)
 
 **Markenfarbe:** `#86154B` (Bordeaux/Violett) — für aktive Nav-Zustände und Akzente.
+
+**Vokabular UI ↔ Code** (Stand 2026-08-15). Die UI-Begriffe sind bewusst andere als
+die Bezeichner im Code; beim Ändern von Anzeigetexten nie den technischen Wert
+mitziehen:
+
+| UI-Begriff | im Code |
+|---|---|
+| Produkt | `articles` / `article_name` |
+| Artikel | Variante: `variants`, `variant_number`, `variant_id` |
+| Pickliste | `packing_items`, `for_packlist`, `PacklistTab.js` |
+| Kommissionierung | Status `in_verpackung`, Tab-Key `packing`, `VerpackungTab.js` |
+| Kommissioniert (Warenausgang) | Status `packed` |
+| Druckdaten (Kunden-Tab) | `documents` / `customer_files` |
+| Klischeekosten pro Farbe | `cliche_costs` (× `cliche_multiplier`) |
+
+Verbformen im Lager-/Logistikprozess bleiben bewusst beim alten Wort: Status
+„Wird verpackt", Spalte „Verpackt/Prod.", Badge „JETZT VERPACKEN", „Stk. verpackt".
+Ebenso „Verpackungstyp" — das meint das Packmittel, nicht den Arbeitsschritt.

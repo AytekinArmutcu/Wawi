@@ -23,14 +23,14 @@ const TARGETS = {
     title: 'Zum Lager schicken',
     hint: 'Wird als Lagerware dem Lager-Kunden zugebucht und erscheint unter Logistik → Lagerbestand.',
     confirmLabel: 'Ins Lager',
-    restHint: 'Die Restmenge bleibt unverändert beim Kunden in der Packliste.',
+    restHint: 'Die Restmenge bleibt unverändert beim Kunden in der Pickliste.',
   },
   teilbestellung: {
     icon: PackageCheck,
-    title: 'Teilbestellung an die Verpackung',
-    hint: 'Geht als eigene Position sofort in die Verpackung, mit denselben Bezügen wie das Original.',
-    confirmLabel: 'An Verpackung',
-    restHint: 'Die Restmenge bleibt offen beim selben Kunden in der Packliste.',
+    title: 'Teilbestellung an die Kommissionierung',
+    hint: 'Geht als eigene Position sofort in die Kommissionierung, mit denselben Bezügen wie das Original.',
+    confirmLabel: 'An Kommissionierung',
+    restHint: 'Die Restmenge bleibt offen beim selben Kunden in der Pickliste.',
   },
 };
 
@@ -117,7 +117,7 @@ const SplitOffModal = ({ open, onClose, onConfirm, item, target = 'lager', submi
             ) : (
               <>
                 <strong>{parsed.toLocaleString('de-DE')} Stk.</strong> werden abgespalten,{' '}
-                <strong>{rest.toLocaleString('de-DE')} Stk.</strong> bleiben in der Packliste.
+                <strong>{rest.toLocaleString('de-DE')} Stk.</strong> bleiben in der Pickliste.
                 {rest === 0 && ' Die Position hat danach keine offene Menge mehr.'}
               </>
             )}

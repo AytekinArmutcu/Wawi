@@ -35,7 +35,7 @@ const ClicheCostsDisplay = ({
   if (compact) {
     return (
       <div>
-        <span className="text-[#86154B]">Klischeekosten:</span>
+        <span className="text-[#86154B]">Klischeekosten pro Farbe:</span>
         {editing ? (
           <>
             <Input
@@ -59,7 +59,7 @@ const ClicheCostsDisplay = ({
 
   return (
     <div>
-      <label className="text-xs text-gray-600 block mb-1">Klischeekosten (€)</label>
+      <label className="text-xs text-gray-600 block mb-1">Klischeekosten pro Farbe (€)</label>
       {editing ? (
         <>
           <Input

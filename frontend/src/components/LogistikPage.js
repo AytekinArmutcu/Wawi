@@ -7,7 +7,7 @@ import DeliveryNoteTab from './logistics/DeliveryNoteTab';
 import StockTab from './logistics/StockTab';
 
 const tabs = [
-  { key: 'packliste', label: 'Packliste', icon: PackageCheck },
+  { key: 'packliste', label: 'Pickliste', icon: PackageCheck },
   { key: 'lagerbestand', label: 'Lagerbestand', icon: Warehouse },
   { key: 'fracht', label: 'Fracht', icon: Truck },
   { key: 'lieferschein', label: 'Lieferschein', icon: FileText },
@@ -23,7 +23,7 @@ const LogistikPage = () => {
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Logistik</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Packliste, Fracht & Lieferscheine</p>
+          <p className="text-sm text-gray-500 mt-0.5">Pickliste, Fracht & Lieferscheine</p>
         </div>
       </div>
 

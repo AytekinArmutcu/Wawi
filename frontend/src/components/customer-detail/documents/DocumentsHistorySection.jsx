@@ -5,7 +5,7 @@ const formatDate = (dateString) => new Date(dateString).toLocaleDateString('de-D
 
 const DocumentsHistorySection = ({ documentsData }) => (
   <div className="bg-white shadow rounded-lg p-6">
-    <h3 className="text-lg font-medium mb-4">Historie der Drucksachen</h3>
+    <h3 className="text-lg font-medium mb-4">Historie der Druckdaten</h3>
     {documentsData ? (
       documentsData.documents.length > 0 ? (
         <div className="overflow-x-auto">
@@ -23,7 +23,7 @@ const DocumentsHistorySection = ({ documentsData }) => (
               {documentsData.documents.map((doc, index) => (
                 <tr key={index}>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {doc.type === 'invoice' ? 'Rechnung' : doc.type === 'credit_note' ? 'Gutschrift' : 'Packliste'}
+                    {doc.type === 'invoice' ? 'Rechnung' : doc.type === 'credit_note' ? 'Gutschrift' : 'Pickliste'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{doc.number}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{formatDate(doc.date)}</td>

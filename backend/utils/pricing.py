@@ -143,7 +143,7 @@ def document_lines(items: list, multipliers: dict = None) -> list:
         if cliche > 0:
             suffix = f" (Faktor {factor})" if factor > 1 else ""
             lines.append({
-                "name": f"Klischeekosten zu {name}{suffix}"[:250],
+                "name": f"Klischeekosten pro Farbe zu {name}{suffix}"[:250],
                 "description": None,
                 "quantity": 1.0,
                 "price": cliche,
