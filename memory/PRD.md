@@ -1796,3 +1796,29 @@ Inventory management system ("Lager") with complete overhaul, core data model re
   verknüpft, **keine** Geistervariante, **keine** Auftragsbestätigung erzeugt;
   Vorschlagsmenge = Mindestbestand − Bestand. Testdaten entfernt. Frontend
   „Compiled successfully", Undef-Check 0 Fehler, 35 Backend-Tests grün.
+
+### Bestellung aus „Nachbestellen" ließ sich nicht speichern (422) – FIX 2026-08-17
+- **Gemeldet:** Bestellung über „Nachbestellen" angelegt, beim Bearbeiten
+  **422 Unprocessable Entity**.
+- **Ursache, vorbestehend in `quick_create_purchase_order`:** Der Endpunkt setzt
+  `total_price`, aber **nie `unit_price`**. `PurchaseOrder.items` ist
+  `List[QuoteItem]`, und dort ist `unit_price: float` ein **Pflichtfeld**. Der
+  PUT scheiterte deshalb mit `items.0.unit_price: Field required`. Das betrifft
+  **jede** über `quick-create` angelegte Bestellung — auch die Schnellanlage aus
+  dem **Produktionsplan**, nicht nur die Nachbestellung. Der Fehler lag seit
+  Einführung von `quick-create` dort; die Nachbestellung hat ihn nur sichtbar
+  gemacht.
+- **Fix:** `unit_price = sales_price_per_1000 / 1000` (VK je Stück, wie in
+  `build_quote_item`), dazu `price_per_1000` gefüllt. `total_price` bleibt
+  EK-basiert — dieselbe Aufteilung, die `convert-to-purchase-order` erzeugt.
+- **Bestandsdaten repariert:** Die eine betroffene Bestellung (BEST-2026-00038)
+  hat `unit_price` nachgetragen bekommen (0,017 aus VK 17,00/1.000); danach
+  liefert der PUT 200. Das Reparaturskript setzt den Wert nur, wo er fehlt.
+- **Verifikation:** Neuer Test
+  `test_nachbestellung_erzeugt_eine_speicherbare_bestellung` legt über
+  `quick-create` an, prüft `unit_price`/`total_price` und **speichert die
+  Bestellung unverändert zurück**. Mit `git stash` gegengeprüft: ohne den Fix
+  schlägt er fehl („unit_price fehlt"). 102 Tests grün.
+- **Vorbestehend rot:** `test_combine_purchase_orders.py` (4×) erwartet
+  `BEST-2026-00002`/`00004` und mindestens eine kombinierte Bestellung — nach
+  dem DB-Reset existiert genau **eine** Bestellung und keine kombinierte.

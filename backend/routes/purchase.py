@@ -767,6 +767,14 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
             "quantity": qty,
             "purchase_price_per_1000": purchase_price,
             "sales_price_per_1000": sales_price,
+            # `unit_price` ist in `QuoteItem` ein **Pflichtfeld**, und
+            # `PurchaseOrder.items` ist genau diese Liste. Ohne den Wert ließ
+            # sich eine so angelegte Bestellung nie speichern — der PUT scheiterte
+            # mit 422 („items.0.unit_price: Field required"). Wie in
+            # `build_quote_item` ist es der **VK je Stück**; `total_price` bleibt
+            # EK-basiert, so wie `convert-to-purchase-order` es auch anlegt.
+            "unit_price": sales_price / 1000.0,
+            "price_per_1000": raw.get("price_per_1000") or sales_price,
             "total_price": round(qty / 1000.0 * purchase_price, 2),
             "supplier_id": supplier_id,
             "supplier_name": supplier_display,

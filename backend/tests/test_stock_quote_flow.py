@@ -195,6 +195,48 @@ def _stock_row(headers, article_id):
 
 # ---------------------------------------------------------------- Angebot
 
+def test_nachbestellung_erzeugt_eine_speicherbare_bestellung(headers, scenario):
+    """„Nachbestellen" legt über `quick-create` direkt eine Bestellung an — und
+    die muss sich anschließend auch **bearbeiten** lassen.
+
+    `PurchaseOrder.items` ist `List[QuoteItem]`, dort ist `unit_price` ein
+    Pflichtfeld. `quick-create` setzte es nie, weshalb jeder PUT auf eine so
+    angelegte Bestellung mit 422 scheiterte („items.0.unit_price: Field
+    required") — auch bei den Bestellungen aus dem Produktionsplan.
+    """
+    warehouse = requests.get(f"{BASE_URL}/api/customers/internal-warehouse",
+                             headers=headers, timeout=TIMEOUT).json()
+    supplier = requests.get(f"{BASE_URL}/api/suppliers", headers=headers, timeout=TIMEOUT).json()[0]
+    article = scenario["article"]
+
+    r = requests.post(f"{BASE_URL}/api/purchase-orders/quick-create", headers=headers, timeout=TIMEOUT,
+                      json={"customer_id": warehouse["id"], "supplier_id": supplier["id"],
+                            "delivery_week": 40, "delivery_year": 2026, "status_target": "draft",
+                            "items": [{"position_number": 1,
+                                       "article_id": article["id"], "article_name": article["name"],
+                                       "variant_id": article["variants"][0]["id"],
+                                       "quantity": 5000,
+                                       "purchase_price_per_1000": 9.0,
+                                       "sales_price_per_1000": 17.0,
+                                       "is_stock_item": True}]})
+    assert r.status_code == 200, r.text
+    order_id = r.json()["order_id"]
+    scenario["bag"]["orders"].append(order_id)
+
+    order = requests.get(f"{BASE_URL}/api/purchase-orders/{order_id}",
+                         headers=headers, timeout=TIMEOUT).json()
+    item = order["items"][0]
+    assert item.get("unit_price") is not None, "unit_price fehlt — der PUT würde mit 422 scheitern"
+    # VK je Stück, wie in `build_quote_item`; `total_price` bleibt EK-basiert.
+    assert item["unit_price"] == pytest.approx(17.0 / 1000)
+    assert item["total_price"] == pytest.approx(5000 / 1000 * 9.0)
+
+    # Der eigentliche Punkt: unverändert zurückspeichern muss gehen
+    r = requests.put(f"{BASE_URL}/api/purchase-orders/{order_id}", json=order,
+                     headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, f"Bestellung nicht speicherbar: {r.status_code} {r.text}"
+
+
 def test_lagerware_ueberlebt_die_angebotsanlage(headers, scenario):
     """Ohne Modellfeld verwürfe Pydantic die Markierung beim `response_model`."""
     quote_id = _create_quote(headers, scenario, [_stock_position(scenario)])
