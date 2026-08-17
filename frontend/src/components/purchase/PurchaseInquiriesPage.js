@@ -29,12 +29,19 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
           <p className="text-gray-600">Anfragen vom Einkauf verwalten</p>
         </div>
         <div className="flex gap-2">
+          {/* „Neuer Ordner" bleibt: der Dialog legt sich nur darüber, und das
+              Formular hat ein Ordner-Feld — einen Ordner mittendrin anzulegen
+              ist ein sinnvoller Griff (createFolder lädt die Liste neu). */}
           <Button variant="outline" onClick={() => pi.setShowFolderModal(true)}>
             <Folder className="h-4 w-4 mr-2" />Neuer Ordner
           </Button>
-          <Button onClick={() => pi.navigate('/sales/inquiries?createForPurchase=true')}>
-            <Plus className="h-4 w-4 mr-2" />Neue Anfrage
-          </Button>
+          {/* „Neue Anfrage" dagegen navigiert weg und verwürfe eine halb
+              ausgefüllte Anfrage kommentarlos — bei offenem Formular ausblenden. */}
+          {!pi.showForm && (
+            <Button onClick={() => pi.navigate('/sales/inquiries?createForPurchase=true')}>
+              <Plus className="h-4 w-4 mr-2" />Neue Anfrage
+            </Button>
+          )}
         </div>
       </div>
 

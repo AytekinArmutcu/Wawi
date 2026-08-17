@@ -1360,6 +1360,12 @@ Inventory management system ("Lager") with complete overhaul, core data model re
   Formular — dort filterte sie eine Tabelle, die gar nicht sichtbar ist. Jetzt
   nur noch bei `!showForm`. Das betraf alle drei Wege ins Formular (neu,
   bearbeiten, nachbestellen), nicht nur die Nachbestellung.
+- **„Neue Anfrage" ist bei offenem Formular ausgeblendet.** Der Button
+  navigiert auf `/sales/inquiries?createForPurchase=true` und verwarf damit eine
+  halb ausgefüllte Anfrage kommentarlos. **„Neuer Ordner" bleibt** stehen: der
+  Dialog legt sich nur darüber, das Formular hat ein Ordner-Feld, und
+  `createFolder` lädt die Liste neu — einen Ordner mittendrin anzulegen ist ein
+  sinnvoller Griff, kein Datenverlust.
 
 - **Betroffene Dateien:** neu `backend/models/stock_article.py`, `backend/routes/stock_articles.py`, `backend/scripts/migrate_stock_articles.py`, `backend/tests/{test_stock_articles.py,test_stock_quote_flow.py}`, `frontend/src/components/logistics/stock/*`, `frontend/src/components/sales/confirmation/StockPickModal.jsx`, `frontend/src/components/sales/quote/form/StockArticlePicker.jsx`; geändert `backend/{server.py,models/__init__.py,models/sales.py,models/settings.py,routes/dashboard.py,routes/main_router.py,routes/sales.py,services/logistics_service.py}`, `frontend/src/components/{Dashboard.js,LogistikPage.js,logistics/StockTab.js}`, `frontend/src/components/sales/{OrderConfirmationDetailPage.js,SalesQuoteDetailPage.js,SalesQuotesPage.js,quote/form/*}`, `frontend/src/components/purchase/purchase-inquiries/usePurchaseInquiries.js`, `CLAUDE.md` (§5.5c, §5.1b).
 - **Verifikation:** `test_stock_articles.py` **18 passed**, `test_stock_quote_flow.py` **12 passed**; zusammen mit der Regression (`test_internal_warehouse.py`, `test_lager_pick.py`, `test_split_off.py`, `test_sales_quote_direct_create.py`, `test_samples.py`) **110 passed**. Migration zweimal gelaufen → idempotent; Seed-Pfad separat geprüft (ungepflegter Bestand → genau ein inaktiver Stammsatz ohne Preis, zweiter Lauf legt nichts nach). `npx craco build` „Compiled successfully", Undef-Check 0 Fehler. **Nicht** aufgerufen: `send-email` (Resend verschickt mit gültigem Key echt).
