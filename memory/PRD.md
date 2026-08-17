@@ -1708,3 +1708,29 @@ Inventory management system ("Lager") with complete overhaul, core data model re
   fehlgeschlagener Auslagerungen". Bestand danach 45.000, beide ABs wieder bei
   0 ausgelagert. Das Aufräumskript prüfte vorher die erwartete Konstellation
   (genau 8 Positionen, genau 25.000) und hätte sonst abgebrochen.
+
+### Auslagern: Beleg-Bezug zuerst, Buchung je Entnahme – 2026-08-17
+- **Anlass:** Nachtrag zum 500-Fehler. Dort blieb die Position ohne AB-Bezug
+  liegen, weil die Verknüpfung am Packing-Item erst **nach** der Buchführung am
+  Beleg geschrieben wurde und der Absturz dazwischen lag.
+- **Umgestellt in `pick_confirmation_stock`:**
+  1. `perform_lager_pick` (ab hier ist der Bestand entnommen),
+  2. **sofort** `order_confirmation_id`/`confirmation_number`/`quote_id`/
+     `position_number` am neuen Packing-Item,
+  3. dann `picked_quantity`/`stock_picks` — und zwar **je Entnahme** über einen
+     positional update (`items.$`) statt gesammelt am Ende über die ganze
+     `items`-Liste.
+- **Wirkung:** Was nach der Entnahme noch schiefgeht, macht die Position nicht
+  mehr unauffindbar; und der Fehlschlag einer späteren Position kostet nicht
+  mehr die Buchung der bereits erledigten.
+- **Ehrlich zur Testlage:** Beide neuen Tests
+  (`test_entnommene_position_traegt_sofort_den_belegbezug`,
+  `test_fehlschlag_reisst_die_buchung_der_vorherigen_position_nicht_mit`) laufen
+  **auch mit der alten Reihenfolge grün** — mit `git stash` gegengeprüft. Im
+  Erfolgsfall schrieb der gesammelte Update am Ende dasselbe, und eine
+  fachliche Ablehnung wird ohnehin abgefangen. Sie sichern also die
+  Zusicherungen, **nicht** den Umbau; der verkleinert nur das Fenster für
+  unerwartete Fehler und ist über die API nicht beobachtbar. Ein Test dafür
+  bräuchte eine eingeschleuste Störung — dieses Repo testet aber
+  ausschließlich über HTTP gegen die laufende API.
+- **Verifikation:** 98 Tests grün (Lager-, Angebots- und Split-Suiten).

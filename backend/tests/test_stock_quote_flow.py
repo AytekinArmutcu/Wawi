@@ -388,6 +388,101 @@ def test_auslagern_senkt_den_bestand_und_legt_eine_kundenposition_an(headers, sc
     assert mine[0]["quantity_production"] == 4000
 
 
+def test_entnommene_position_traegt_sofort_den_belegbezug(headers, scenario):
+    """Die neue Pickliste-Position trägt ihren Beleg-Bezug.
+
+    Ohne Zuordnung ist eine bereits entnommene Menge in der Pickliste nicht mehr
+    auffindbar, während die AB weiter „nichts ausgelagert" anzeigt — wer dann
+    erneut klickt, entnimmt sie ein zweites Mal. Genau so entstanden am
+    2026-08-17 fünf Positionen für eine Bestellung über 2.000 Stück.
+
+    Hinweis: Der Test prüft das **Ergebnis**, nicht die Reihenfolge der Schreib-
+    vorgänge — er läuft auch mit der früheren Reihenfolge grün. Dass der
+    Beleg-Bezug inzwischen *vor* der Buchführung geschrieben wird, verkleinert
+    nur das Fenster, in dem ein Fehler dazwischen Schaden anrichten kann; das
+    ist über die API nicht beobachtbar.
+    """
+    confirmation_id = _confirmation_from(headers, scenario, [_stock_position(scenario)])
+    preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                           headers=headers, timeout=TIMEOUT).json()
+    item = preview["items"][0]
+
+    r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                      json={"picks": [{"item_id": item["item_id"], "quantity": 4000}]},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200 and r.json()["success"] is True, r.text
+
+    packing = requests.get(f"{BASE_URL}/api/packing-items", headers=headers, timeout=TIMEOUT).json()
+    meine = [p for p in packing if p.get("article_id") == scenario["article"]["id"]
+             and p.get("customer_id") == scenario["customer"]["id"]]
+    for p in meine:
+        scenario["bag"]["packing_items"].append(p["id"])
+
+    assert len(meine) == 1, "Genau eine Position beim Kunden erwartet"
+    pos = meine[0]
+    assert pos["order_confirmation_id"] == confirmation_id, "Beleg-Bezug fehlt"
+    assert pos["confirmation_number"], "Belegnummer fehlt an der Position"
+    assert pos["position_number"] == item["position_number"]
+
+    # und die Buchführung steht ebenfalls schon am Beleg
+    after = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                         headers=headers, timeout=TIMEOUT).json()["items"][0]
+    assert after["picked_quantity"] == 4000
+
+
+def test_fehlschlag_reisst_die_buchung_der_vorherigen_position_nicht_mit(headers, scenario):
+    """Ein Fehlschlag darf die Buchung der erfolgreichen Position nicht kosten.
+
+    Zwei Lagerware-Positionen in einem Aufruf, das Lager reicht nur für die
+    erste: die zweite scheitert. Die Entnahme der ersten muss trotzdem am Beleg
+    stehen — sonst wäre die Ware weg und die AB wüsste nichts davon.
+
+    Hinweis: Auch dieser Test lief mit der früheren, gesammelten Schreibweise
+    grün — eine fachliche Ablehnung (`HTTPException`) wird ja abgefangen und
+    beendet den Aufruf nicht. Er sichert die Zusicherung, nicht den Umbau.
+    """
+    confirmation_id = _confirmation_from(headers, scenario, [
+        _stock_position(scenario, quantity=4000, position_number=1),
+        _stock_position(scenario, quantity=4000, position_number=2),
+    ])
+
+    # Lager auf 4000 korrigieren, damit nur die erste Position bedient werden kann
+    row = _stock_row(headers, scenario["article"]["id"])
+    assert row["offen"] == 10000
+    r = requests.post(f"{BASE_URL}/api/packing-items/lager-correct",
+                      json={"packing_item_id": row["positions"][0]["id"], "quantity": 4000,
+                            "note": "Testaufbau"},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+
+    preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                           headers=headers, timeout=TIMEOUT).json()["items"]
+    assert len(preview) == 2
+
+    r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                      json={"picks": [{"item_id": preview[0]["item_id"], "quantity": 4000},
+                                      {"item_id": preview[1]["item_id"], "quantity": 4000}]},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    ergebnisse = r.json()["results"]
+    assert ergebnisse[0]["ok"] is True, ergebnisse
+    assert ergebnisse[1]["ok"] is False, "Zweite Position kann nicht bedient werden"
+
+    nach = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                        headers=headers, timeout=TIMEOUT).json()["items"]
+    erste = next(i for i in nach if i["position_number"] == 1)
+    zweite = next(i for i in nach if i["position_number"] == 2)
+    assert erste["picked_quantity"] == 4000, "Buchung der erfolgreichen Position ging verloren"
+    assert erste["open_quantity"] == 0
+    assert zweite["picked_quantity"] == 0
+    assert zweite["open_quantity"] == 4000
+
+    packing = requests.get(f"{BASE_URL}/api/packing-items", headers=headers, timeout=TIMEOUT).json()
+    for p in packing:
+        if p.get("article_id") == scenario["article"]["id"]:
+            scenario["bag"]["packing_items"].append(p["id"])
+
+
 def test_teilmengen_sind_wiederholbar(headers, scenario):
     confirmation_id = _confirmation_from(headers, scenario, [_stock_position(scenario)])
     preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",

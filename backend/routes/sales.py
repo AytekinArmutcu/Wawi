@@ -1200,22 +1200,14 @@ async def pick_confirmation_stock(
             continue
 
         consumed = int(outcome.get("consumed_qty") or 0)
-        item["picked_quantity"] = int(item.get("picked_quantity") or 0) + consumed
-        # Bewusst `or []` statt `setdefault`: `stock_picks` ist im Modell
-        # `Optional[...] = None`, und sobald der Beleg einmal durch ein
-        # `response_model` gelaufen ist (z. B. Laden und Zurückspeichern bei der
-        # Freigabe), steht der Schlüssel **mit dem Wert None** im Dokument.
-        # `setdefault` liefert dann None zurück — und das war ein 500 **nach**
-        # der bereits erfolgten Entnahme.
-        item["stock_picks"] = (item.get("stock_picks") or []) + [{
-            "quantity": consumed,
-            "packing_item_id": outcome.get("new_item_id"),
-            "picked_at": now.isoformat(),
-            "picked_by": user_label,
-        }]
-        # Die neue Lagerposition kennt über ALWAYS_INHERITED nur Kunde und
-        # Artikel — den Beleg muss der Endpunkt selbst nachtragen, sonst steht
-        # sie ohne Bezug in Pickliste und Lieferschein.
+
+        # ── Reihenfolge ist hier Absicht ──────────────────────────────
+        # Ab `perform_lager_pick` ist der Bestand entnommen und die Position
+        # existiert. Was jetzt noch schiefgeht, darf sie nicht unauffindbar
+        # machen — deshalb **zuerst** der Beleg-Bezug und erst danach die
+        # Buchführung. Umgekehrt hinterließ ein Fehler dazwischen eine Position
+        # ohne AB in der Pickliste, während die AB weiter „nichts ausgelagert"
+        # anzeigte; wer daraufhin erneut klickte, entnahm die Menge nochmal.
         await db.packing_items.update_one(
             {"id": outcome.get("new_item_id")},
             {"$set": {
@@ -1226,17 +1218,38 @@ async def pick_confirmation_stock(
             }},
         )
 
+        # Bewusst `or []` statt `setdefault`: `stock_picks` ist im Modell
+        # `Optional[...] = None`, und sobald der Beleg einmal durch ein
+        # `response_model` gelaufen ist (z. B. Laden und Zurückspeichern bei der
+        # Freigabe), steht der Schlüssel **mit dem Wert None** im Dokument.
+        # `setdefault` liefert dann None zurück — und das war ein 500 **nach**
+        # der bereits erfolgten Entnahme.
+        item["picked_quantity"] = int(item.get("picked_quantity") or 0) + consumed
+        item["stock_picks"] = (item.get("stock_picks") or []) + [{
+            "quantity": consumed,
+            "packing_item_id": outcome.get("new_item_id"),
+            "picked_at": now.isoformat(),
+            "picked_by": user_label,
+        }]
+
+        # Je Entnahme sofort festschreiben statt gesammelt am Ende: scheitert
+        # eine spätere Position, bleibt die Buchführung der bereits erledigten
+        # erhalten. Der positional operator trifft genau diese Position.
+        await db.order_confirmations.update_one(
+            {"id": confirmation_id, "items.id": item["id"]},
+            {"$set": {
+                "items.$.picked_quantity": item["picked_quantity"],
+                "items.$.stock_picks": item["stock_picks"],
+                "updated_at": now,
+            }},
+        )
+
         results.append({
             "item_id": item["id"], "ok": True,
             "consumed_qty": consumed,
             "shortfall": int(outcome.get("shortfall") or 0),
             "message": outcome.get("message"),
         })
-
-    await db.order_confirmations.update_one(
-        {"id": confirmation_id},
-        {"$set": {"items": items, "updated_at": now}},
-    )
 
     picked_total = sum(r.get("consumed_qty", 0) for r in results if r.get("ok"))
     failed = [r for r in results if not r.get("ok")]
