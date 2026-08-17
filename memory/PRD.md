@@ -1360,6 +1360,23 @@ Inventory management system ("Lager") with complete overhaul, core data model re
   Formular — dort filterte sie eine Tabelle, die gar nicht sichtbar ist. Jetzt
   nur noch bei `!showForm`. Das betraf alle drei Wege ins Formular (neu,
   bearbeiten, nachbestellen), nicht nur die Nachbestellung.
+- **Lieferantenauswahl blieb im Dropdown nicht stehen** (gemeldet über die
+  Nachbestellung, betraf aber jede Einkaufsanfrage). Der `onChange` rief
+  `updatePosition` **zweimal** hintereinander (`supplier_id`, dann
+  `supplier_name`), und die Funktion arbeitete auf der Kopie aus dem Render
+  (`const updated = [...positions]`). Beide Aufrufe gingen damit vom selben
+  alten Stand aus, der zweite überschrieb den ersten — die `supplier_id` ging
+  verloren, nur der Name blieb. Das `<select>` band auf `supplier_id` und sprang
+  deshalb auf „Lieferant wählen…" zurück.
+  - **Fix an beiden Enden:** Der Aufrufer schickt ID und Name als **einen**
+    Patch über `updatePositionFields` (dafür wurde die Funktion angelegt), und
+    `updatePosition` aktualisiert jetzt funktional (`setPositions(prev => …)`) —
+    damit komponieren auch zwei Einzelaufrufe, statt sich zu überschreiben.
+  - **Verifikation:** Alten und neuen Ablauf nachgebildet — alt endet mit
+    `supplier_id: ""` bei gesetztem Namen (genau das gemeldete Verhalten), neu
+    mit beidem; auch zwei Einzelaufrufe kommen jetzt richtig an. Dazu
+    end-to-end: Anfrage mit Lieferant gespeichert und wieder gelesen
+    (`EuroPack Solutions` samt ID im Beleg), Testanfrage entfernt.
 - **„Neue Anfrage" ist bei offenem Formular ausgeblendet.** Der Button
   navigiert auf `/sales/inquiries?createForPurchase=true` und verwarf damit eine
   halb ausgefüllte Anfrage kommentarlos. **„Neuer Ordner" bleibt** stehen: der

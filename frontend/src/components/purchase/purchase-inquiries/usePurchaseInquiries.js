@@ -229,10 +229,15 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
       setPositions(updated);
     }
   };
+  // Funktional aktualisieren (`prev`), nicht über die Kopie aus dem Render:
+  // zwei Aufrufe in **einem** Handler gingen sonst beide vom selben alten Stand
+  // aus, und der zweite überschrieb den ersten. Genau so verlor die
+  // Lieferantenauswahl ihre `supplier_id`, weil direkt danach `supplier_name`
+  // gesetzt wurde.
   const updatePosition = (index, field, value) => {
-    const updated = [...positions];
-    updated[index] = { ...updated[index], [field]: value };
-    setPositions(updated);
+    setPositions((prev) => prev.map((pos, i) => (
+      i === index ? { ...pos, [field]: value } : pos
+    )));
   };
 
   // Patch multiple fields in a single state update (avoids React batching issues
