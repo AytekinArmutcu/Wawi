@@ -428,6 +428,72 @@ def test_mehr_als_offen_wird_abgelehnt(headers, scenario):
     assert _stock_row(headers, scenario["article"]["id"])["offen"] == 10000
 
 
+def test_vollstaendig_ausgelagert_laesst_keine_weitere_entnahme_zu(headers, scenario):
+    """Ist die bestellte Menge erreicht, darf nichts mehr rausgehen — auch
+    nicht, wenn im Lager noch reichlich liegt."""
+    confirmation_id = _confirmation_from(headers, scenario, [_stock_position(scenario)])
+    preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                           headers=headers, timeout=TIMEOUT).json()
+    item_id = preview["items"][0]["item_id"]
+
+    # Die vollen 4000 der Position entnehmen (Lager hat 10000)
+    r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                      json={"picks": [{"item_id": item_id, "quantity": 4000}]},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200 and r.json()["success"] is True, r.text
+
+    after = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                         headers=headers, timeout=TIMEOUT).json()["items"][0]
+    assert after["picked_quantity"] == 4000
+    assert after["open_quantity"] == 0, "Nichts mehr offen — der Dialog blendet die Position aus"
+
+    # Noch im Lager, trotzdem keine weitere Entnahme
+    assert _stock_row(headers, scenario["article"]["id"])["offen"] == 6000
+    r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                      json={"picks": [{"item_id": item_id, "quantity": 1000}]},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    assert r.json()["success"] is False, "Eine übererfüllte Position darf nichts mehr ziehen"
+    assert "offen" in r.json()["results"][0]["message"]
+    # und der Bestand ist unangetastet geblieben
+    assert _stock_row(headers, scenario["article"]["id"])["offen"] == 6000
+
+    packing = requests.get(f"{BASE_URL}/api/packing-items", headers=headers, timeout=TIMEOUT).json()
+    for p in packing:
+        if p.get("order_confirmation_id") == confirmation_id:
+            scenario["bag"]["packing_items"].append(p["id"])
+
+
+def test_summe_mehrerer_entnahmen_bleibt_bei_der_bestellmenge(headers, scenario):
+    """Auch in Teilschritten darf nie mehr als die bestellte Menge rausgehen."""
+    confirmation_id = _confirmation_from(headers, scenario, [_stock_position(scenario)])
+    preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                           headers=headers, timeout=TIMEOUT).json()
+    item_id = preview["items"][0]["item_id"]
+
+    for qty in (1000, 2000, 1000):          # zusammen exakt die bestellten 4000
+        r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                          json={"picks": [{"item_id": item_id, "quantity": qty}]},
+                          headers=headers, timeout=TIMEOUT)
+        assert r.json()["success"] is True, r.text
+
+    # Der vierte Schritt muss abgelehnt werden
+    r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                      json={"picks": [{"item_id": item_id, "quantity": 1}]},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.json()["success"] is False, "Ein Stück über der Bestellmenge muss abgelehnt werden"
+
+    final = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                         headers=headers, timeout=TIMEOUT).json()["items"][0]
+    assert final["picked_quantity"] == 4000
+    assert _stock_row(headers, scenario["article"]["id"])["offen"] == 6000
+
+    packing = requests.get(f"{BASE_URL}/api/packing-items", headers=headers, timeout=TIMEOUT).json()
+    for p in packing:
+        if p.get("order_confirmation_id") == confirmation_id:
+            scenario["bag"]["packing_items"].append(p["id"])
+
+
 def test_unterdeckung_entnimmt_anteilig_statt_abzubrechen(headers, scenario):
     """„Warnen, nicht blockieren": die Differenz wird nachbestellt."""
     confirmation_id = _confirmation_from(headers, scenario,

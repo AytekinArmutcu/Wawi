@@ -60,6 +60,21 @@ const StockPickModal = ({ open, onClose, onConfirm, apiClient, confirmationId, s
   const entnehmbar = openItems.reduce((n, it) => n + Math.min(it.open_quantity, it.available), 0);
   const nichtsAufLager = openItems.length > 0 && entnehmbar === 0;
 
+  /**
+   * Mehr als bestellt lässt sich gar nicht erst eintippen.
+   *
+   * Der Server lehnt Übermengen ohnehin ab („Nur noch N Stk. offen"), aber eine
+   * Eingabe anzubieten, die sicher scheitert, ist keine Bedienung — begrenzt
+   * wird deshalb schon im Feld. Die **Bestandsgrenze** wird bewusst *nicht*
+   * begrenzt: dort gilt „warnen, nicht blockieren", der Server entnimmt was da
+   * ist und meldet den Rest.
+   */
+  const setQty = (it, raw) => {
+    const n = parseInt(raw, 10);
+    const wert = Number.isFinite(n) ? String(Math.min(Math.max(n, 0), it.open_quantity)) : '';
+    setQuantities((prev) => ({ ...prev, [it.item_id]: wert }));
+  };
+
   const handleConfirm = async () => {
     const picks = openItems
       .map((it) => ({ item_id: it.item_id, quantity: parseInt(quantities[it.item_id], 10) || 0 }))
@@ -136,7 +151,7 @@ const StockPickModal = ({ open, onClose, onConfirm, apiClient, confirmationId, s
                       type="number" min="0" max={it.open_quantity}
                       className="w-32 h-8 text-sm"
                       value={quantities[it.item_id] ?? ''}
-                      onChange={(e) => setQuantities((prev) => ({ ...prev, [it.item_id]: e.target.value }))}
+                      onChange={(e) => setQty(it, e.target.value)}
                       data-testid={`stock-pick-qty-${it.item_id}`}
                     />
                     <span className="text-xs text-gray-500">von {formatNum(it.open_quantity)} Stk. offen</span>

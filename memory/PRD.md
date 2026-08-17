@@ -1685,3 +1685,26 @@ Inventory management system ("Lager") with complete overhaul, core data model re
   Er unterscheidet jetzt fachliche Ablehnung (`detail`), Serverfehler
   (Status + Statustext) und ausbleibende Antwort — und loggt den Fehler in die
   Browser-Konsole. Ohne das wäre der 500 weiter unsichtbar geblieben.
+
+### Auslagern: Grenze der bestellten Menge abgesichert – 2026-08-17
+- **Anlass:** Nach dem 500-Fehler oben war unklar, ob die Bestellmenge
+  überhaupt eine harte Grenze ist — im Bestand lagen 10.000 Stk. bei einer AB
+  über 2.000, und fünf Fehlversuche hatten 10.000 entnommen.
+- **Serverseitig galt die Grenze schon** (`quantity > open_qty` → Ablehnung,
+  `open_quantity = quantity − picked_quantity`); sie war nur wirkungslos, weil
+  `picked_quantity` durch den Absturz nie gespeichert wurde.
+- **Jetzt zusätzlich im Eingabefeld:** `setQty` begrenzt die Eingabe auf die
+  offene Menge — eine Eingabe anzubieten, die sicher scheitert, ist keine
+  Bedienung. Die **Bestands**grenze bleibt bewusst offen („warnen, nicht
+  blockieren"): der Server entnimmt, was da ist, und meldet den Rest.
+- **Zwei neue Tests** halten die Grenze fest:
+  `test_vollstaendig_ausgelagert_laesst_keine_weitere_entnahme_zu` (Position
+  voll entnommen, Lager noch voll → weitere Entnahme abgelehnt, Bestand
+  unangetastet) und `test_summe_mehrerer_entnahmen_bleibt_bei_der_bestellmenge`
+  (1000 + 2000 + 1000 = 4000 gehen durch, ein weiteres Stück nicht).
+- **Datenkorrektur beim Nutzer (Testdaten):** Die 8 verwaisten Positionen
+  (25.000 Stk., ohne AB-Bezug) wurden gelöscht und die Menge über die reguläre
+  Zugangsbuchung ins Lager zurückgebucht — mit Notiz „Rücknahme
+  fehlgeschlagener Auslagerungen". Bestand danach 45.000, beide ABs wieder bei
+  0 ausgelagert. Das Aufräumskript prüfte vorher die erwartete Konstellation
+  (genau 8 Positionen, genau 25.000) und hätte sonst abgebrochen.
