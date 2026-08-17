@@ -40,6 +40,12 @@ from .article import (
     ArticleVariant, Article, ArticleCreate
 )
 
+# Lagerartikel (Lagerware) Models
+from .stock_article import (
+    StockArticle, StockArticleCreate, StockArticleUpdate, StockBookingCreate,
+    normalize_variant_id
+)
+
 # Muster (Sample) Models
 from .sample import (
     SampleArticle, SampleArticleUpdate, SampleMovement, SampleMovementCreate,
@@ -118,6 +124,10 @@ __all__ = [
     
     # Article
     'ArticleVariant', 'Article', 'ArticleCreate',
+
+    # Lagerartikel (Lagerware)
+    'StockArticle', 'StockArticleCreate', 'StockArticleUpdate', 'StockBookingCreate',
+    'normalize_variant_id',
 
     # Muster (Sample)
     'SampleArticle', 'SampleArticleUpdate', 'SampleMovement', 'SampleMovementCreate',

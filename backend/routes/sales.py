@@ -59,6 +59,14 @@ async def _auto_link_articles(db, inquiry_dict: dict) -> dict:
         if not article_id:
             continue
 
+        # Lagerware ist per Definition an eine bestehende Variante gebunden –
+        # sie *ist* der Lagerartikel. Die Position trägt aber nicht zwingend die
+        # volle Spezifikation, der Fingerprint träfe also nie und es entstünde
+        # bei jedem Angebot eine neue Geistervariante. Danach stünde die Ware
+        # unter zwei `variant_id`s und `perform_lager_pick` fände nichts mehr.
+        if item.get("is_stock_item") and item.get("variant_id"):
+            continue
+
         # Load article (from cache or DB)
         if article_id not in article_cache:
             article = await db.articles.find_one({"id": article_id}, {"_id": 0})
@@ -198,11 +206,25 @@ async def build_quote_item(db, src: dict, position_number: int = None,
         "selected_print_alt": -1,
         "template_values": src.get("template_values") or {},
         "variants": [dict(v) for v in (src.get("variants") or [])],
+        # Lagerware: aus dem eigenen Lager statt aus einer Bestellung. Bewusst
+        # hier und nicht in `_QUOTE_ITEM_COPIED_FIELDS` — `src.get()` lieferte
+        # dort bei jedem normalen Angebot `None`, und `None` in einem
+        # bool-Feld ließe die Vorabvalidierung `SalesQuote(**quote)` mit 422
+        # scheitern.
+        "is_stock_item": bool(src.get("is_stock_item")),
+        "stock_article_id": src.get("stock_article_id"),
     }
     for field in _QUOTE_ITEM_COPIED_FIELDS:
         item[field] = src.get(field)
 
     price_per_1000 = float(src.get("price_per_1000") or 0)
+
+    # Lagerware hat weder Lieferant noch Staffelvarianten: sie liegt fertig im
+    # Lager und wird zum Festpreis verkauft. Eine Variantentabelle brächte hier
+    # nur einen Einkaufspreis samt Lieferant zurück und machte aus der Position
+    # wieder eine bestellbare.
+    if item["is_stock_item"]:
+        item["variants"] = []
 
     # Basis-Variante auf Item-Ebene spiegeln, wo dort nichts steht:
     # convert-to-purchase-order fällt auf die Item-Felder zurück, wenn die
@@ -1023,6 +1045,206 @@ async def delete_order_confirmation(confirmation_id: str, current_user: User = D
     return {"message": "Order confirmation deleted successfully"}
 
 
+# ============================================================================
+# LAGERWARE AUSLAGERN (Auftragsbestätigung → Pickliste)
+# ============================================================================
+#
+# Lagerware wird nicht bestellt (`convert-to-purchase-order` überspringt sie),
+# sondern hier aus dem eigenen Lager entnommen. Ausgelöst wird das bewusst per
+# Button auf der AB und nicht automatisch bei ihrer Erstellung: der Bestand soll
+# nicht unbemerkt sinken, und Teilmengen müssen möglich bleiben.
+
+
+def _stock_items_of(confirmation: dict) -> list:
+    return [i for i in (confirmation.get("items") or []) if i.get("is_stock_item")]
+
+
+async def _load_confirmation(db, confirmation_id: str) -> dict:
+    confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
+    if not confirmation:
+        raise HTTPException(status_code=404, detail="Auftragsbestätigung nicht gefunden")
+    return confirmation
+
+
+@router.get("/order-confirmations/{confirmation_id}/stock-items")
+async def get_confirmation_stock_items(
+    confirmation_id: str, current_user: User = Depends(get_current_user)
+):
+    """Lagerware-Positionen der AB mit offener Menge und freiem Bestand.
+
+    Vorschau für den Auslager-Dialog. `available` kommt aus derselben Quelle
+    wie der Pick selbst — eine eigene Zählung würde Bestand versprechen, den
+    `perform_lager_pick` nicht liefern kann.
+    """
+    from services.logistics_service import get_free_stock_quantities
+
+    db = get_db()
+    confirmation = await _load_confirmation(db, confirmation_id)
+    items = _stock_items_of(confirmation)
+
+    keys = [(i.get("article_id"), i.get("variant_id") or None) for i in items]
+    free = await get_free_stock_quantities(db, keys)
+
+    result = []
+    for item in items:
+        quantity = int(item.get("quantity") or 0)
+        picked = int(item.get("picked_quantity") or 0)
+        result.append({
+            "item_id": item.get("id"),
+            "position_number": item.get("position_number"),
+            "article_id": item.get("article_id"),
+            "article_name": item.get("article_name"),
+            "variant_id": item.get("variant_id"),
+            "variant_number": item.get("variant_number"),
+            "quantity": quantity,
+            "picked_quantity": picked,
+            "open_quantity": max(0, quantity - picked),
+            "available": free.get((item.get("article_id"), item.get("variant_id") or None), 0),
+        })
+
+    return {
+        "customer_id": confirmation.get("customer_id"),
+        "customer_name": confirmation.get("customer_name"),
+        "items": result,
+    }
+
+
+@router.post("/order-confirmations/{confirmation_id}/pick-stock")
+async def pick_confirmation_stock(
+    confirmation_id: str,
+    data: dict = Body(...),
+    current_user: User = Depends(get_current_user),
+):
+    """Lagerware der AB aus dem Bestand entnehmen.
+
+    Body: ``{"picks": [{"item_id": str, "quantity": int}], "transport_provider": str?}``
+
+    Jede Position läuft über den bestehenden FIFO ``perform_lager_pick`` und
+    landet ohne Termin sofort als Position beim Kunden im Status
+    ``in_verpackung`` — also direkt in der Pickliste.
+
+    Zwei Eigenheiten, die der Endpunkt selbst leistet:
+
+    * **Wiederholbar.** Die entnommene Menge wächst kumulativ in
+      ``item.picked_quantity``; ein zweiter Aufruf zieht nur den Rest. Es gibt
+      keine Mongo-Transaktion, deshalb wird **nur die tatsächlich entnommene**
+      Menge (``consumed_qty``) fortgeschrieben, nie die angeforderte.
+    * **Unterdeckung ist kein Fehler.** War weniger da, wird entnommen was da
+      ist und der Rest gemeldet — passend zur Regel „warnen, nicht blockieren".
+    """
+    from services.logistics_service import perform_lager_pick
+
+    db = get_db()
+    confirmation = await _load_confirmation(db, confirmation_id)
+
+    customer_id = confirmation.get("customer_id")
+    if not customer_id:
+        raise HTTPException(status_code=400, detail="Die Auftragsbestätigung hat keinen Kunden")
+    customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+    if not customer:
+        raise HTTPException(status_code=400, detail="Kunde der Auftragsbestätigung nicht gefunden")
+    # `perform_lager_pick` lehnt den Lager-Kunden als Ziel ab; hier verständlich
+    # abfangen statt den generischen 400 durchzureichen.
+    if customer.get("is_internal_warehouse"):
+        raise HTTPException(status_code=400, detail=(
+            "Diese Auftragsbestätigung läuft auf das eigene Lager – "
+            "eine Auslagerung an das Lager selbst ergibt keinen Sinn."
+        ))
+
+    picks = data.get("picks") or []
+    if not picks:
+        raise HTTPException(status_code=400, detail="Keine Positionen zum Auslagern angegeben")
+
+    items = confirmation.get("items") or []
+    by_id = {i.get("id"): i for i in items}
+    transport_provider = (data.get("transport_provider") or "").strip() or None
+    user_label = current_user.email or current_user.id
+    now = datetime.now(timezone.utc)
+
+    results = []
+    for pick in picks:
+        item = by_id.get(pick.get("item_id"))
+        if not item or not item.get("is_stock_item"):
+            results.append({
+                "item_id": pick.get("item_id"), "ok": False,
+                "message": "Position nicht gefunden oder keine Lagerware",
+            })
+            continue
+
+        quantity = int(pick.get("quantity") or 0)
+        open_qty = max(0, int(item.get("quantity") or 0) - int(item.get("picked_quantity") or 0))
+        if quantity <= 0:
+            results.append({"item_id": item["id"], "ok": False, "message": "Menge muss größer als 0 sein"})
+            continue
+        if quantity > open_qty:
+            results.append({
+                "item_id": item["id"], "ok": False,
+                "message": f"Nur noch {open_qty} Stk. offen in dieser Position",
+            })
+            continue
+
+        try:
+            outcome = await perform_lager_pick(
+                db,
+                article_id=item.get("article_id"),
+                variant_id=item.get("variant_id") or None,
+                quantity=quantity,
+                customer_id=customer_id,
+                transport_provider=transport_provider,
+                user_label=user_label,
+            )
+        except HTTPException as exc:
+            # Teilerfolge sind erlaubt – eine Position ohne Bestand darf die
+            # anderen nicht mitreißen.
+            results.append({"item_id": item["id"], "ok": False, "message": exc.detail})
+            continue
+
+        consumed = int(outcome.get("consumed_qty") or 0)
+        item["picked_quantity"] = int(item.get("picked_quantity") or 0) + consumed
+        item.setdefault("stock_picks", []).append({
+            "quantity": consumed,
+            "packing_item_id": outcome.get("new_item_id"),
+            "picked_at": now.isoformat(),
+            "picked_by": user_label,
+        })
+        # Die neue Lagerposition kennt über ALWAYS_INHERITED nur Kunde und
+        # Artikel — den Beleg muss der Endpunkt selbst nachtragen, sonst steht
+        # sie ohne Bezug in Pickliste und Lieferschein.
+        await db.packing_items.update_one(
+            {"id": outcome.get("new_item_id")},
+            {"$set": {
+                "order_confirmation_id": confirmation_id,
+                "confirmation_number": confirmation.get("confirmation_number"),
+                "quote_id": confirmation.get("sales_quote_id"),
+                "position_number": item.get("position_number"),
+            }},
+        )
+
+        results.append({
+            "item_id": item["id"], "ok": True,
+            "consumed_qty": consumed,
+            "shortfall": int(outcome.get("shortfall") or 0),
+            "message": outcome.get("message"),
+        })
+
+    await db.order_confirmations.update_one(
+        {"id": confirmation_id},
+        {"$set": {"items": items, "updated_at": now}},
+    )
+
+    picked_total = sum(r.get("consumed_qty", 0) for r in results if r.get("ok"))
+    failed = [r for r in results if not r.get("ok")]
+    shortfall_total = sum(r.get("shortfall", 0) for r in results if r.get("ok"))
+
+    message = f"{picked_total} Stk. aus dem Lager entnommen"
+    if shortfall_total:
+        message += f" – {shortfall_total} Stk. fehlten im Bestand"
+    if failed:
+        message += f" · {len(failed)} Position(en) nicht ausgelagert"
+
+    return {"success": picked_total > 0, "results": results, "message": message}
+
+
 @router.post("/sales-quotes/{quote_id}/convert-to-confirmation")
 async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depends(get_current_user)):
     """Convert a sales quote to an order confirmation"""
@@ -1455,10 +1677,34 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
     # Get items from quote - only approved items
     source_items = quote.get("items", []) or quote.get("positions", [])
     source_items = [item for item in source_items if item.get("approved") is not False]
-    
+
+    # Lagerware wird nicht bestellt, sondern aus dem eigenen Lager entnommen
+    # (Auftragsbestätigung → „Lagerware auslagern"). Sie muss hier raus, bevor
+    # gruppiert wird: ohne Lieferant fiele sie in die `_no_supplier`-Gruppe und
+    # erzeugte eine Bestellung ohne Empfänger.
+    stock_items = [item for item in source_items if item.get("is_stock_item")]
+    source_items = [item for item in source_items if not item.get("is_stock_item")]
+
     if not source_items:
+        if stock_items:
+            # Status bleibt bewusst unverändert – `ordered` behauptete, es gäbe
+            # eine Bestellung.
+            raise HTTPException(status_code=400, detail=(
+                "Dieses Angebot besteht nur aus Lagerware – hier ist nichts zu bestellen. "
+                "Die Ware wird über die Auftragsbestätigung ausgelagert "
+                "(Schaltfläche „Lagerware auslagern“)."
+            ))
         raise HTTPException(status_code=400, detail="Keine freigegebenen Positionen vorhanden")
-    
+
+    skipped_stock_items = [
+        {
+            "position_number": item.get("position_number"),
+            "article_name": item.get("article_name"),
+            "quantity": item.get("quantity"),
+        }
+        for item in stock_items
+    ]
+
     # Process items and apply selected individual properties
     processed_items = []
     for item in source_items:
@@ -1673,11 +1919,21 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             created_orders.append({"order_id": order["id"], "order_number": sub_order_number, "supplier_name": supplier_name or "Ohne Lieferant"})
     
     await db.sales_quotes.update_one({"id": quote_id}, {"$set": {"status": "ordered", "updated_at": datetime.now(timezone.utc)}})
-    
+
     if len(created_orders) == 1:
-        return {"message": "Quote converted to purchase order", "order_id": created_orders[0]["order_id"], "order_number": created_orders[0]["order_number"]}
+        result = {"message": "Quote converted to purchase order", "order_id": created_orders[0]["order_id"], "order_number": created_orders[0]["order_number"]}
     else:
-        return {"message": f"{len(created_orders)} Bestellungen erstellt", "orders": created_orders, "order_number": order_number}
+        result = {"message": f"{len(created_orders)} Bestellungen erstellt", "orders": created_orders, "order_number": order_number}
+
+    # Nur bei gemischten Angeboten anhängen: bei einem Angebot ohne Lagerware
+    # darf sich die Antwortform nicht ändern.
+    if skipped_stock_items:
+        result["skipped_stock_items"] = skipped_stock_items
+        result["message"] += (
+            f" · {len(skipped_stock_items)} Lagerware-Position(en) übersprungen – "
+            "diese über die Auftragsbestätigung auslagern"
+        )
+    return result
 
 
 

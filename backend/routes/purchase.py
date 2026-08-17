@@ -18,6 +18,7 @@ from models import (
 )
 from .helpers import (
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
+    generate_purchase_inquiry_number,
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
 )
@@ -300,17 +301,13 @@ async def create_purchase_inquiry(inquiry_data: PurchaseInquiryCreate, current_u
     """Create a new purchase inquiry"""
     db = get_db()
     
-    # Generate number
-    inquiries = await db.purchase_inquiries.find().sort("inquiry_number", -1).limit(1).to_list(1)
-    if inquiries:
-        try:
-            last = inquiries[0].get("inquiry_number", "").replace("EINK-", "")
-            number = f"EINK-{str(int(last) + 1).zfill(6)}"
-        except:
-            number = f"EINK-{datetime.now().strftime('%y%m%d')}01"
-    else:
-        number = "EINK-000001"
-    
+    # Nummer aus dem konfigurierten Nummernkreis (Einstellungen → Geschäftsregeln
+    # → Nummernkreise), Präfix `EA` (§5.3). Bis 2026-08-17 vergab dieser Endpunkt
+    # als einziger eine eigene `EINK-…`-Nummer an `numbering.py` vorbei — der
+    # Konvertierungsweg (`sales.py::convert_inquiry_to_purchase`) nutzt den
+    # Helper seit jeher, weshalb dieselbe Belegart zwei Nummernformate trug.
+    number = await generate_purchase_inquiry_number()
+
     # Get customer name
     customer = await db.customers.find_one({"id": inquiry_data.customer_id})
     customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}" if customer else "Unknown"

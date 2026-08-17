@@ -48,6 +48,22 @@ const normalizeForVariants = (pos) => ({
 // mit „Menge:" beschriftet ist. Ein zweites Mengenfeld gäbe es damit doppelt.
 export const positionQuantity = (pos) => Number(pos?.staffed_prices?.[0]?.quantity) || 0;
 
+// Schlüssel einer Lagerware: Produkt + Artikel(Variante). `''` und `null` sind
+// dieselbe Aussage („ohne Variante") — Spiegel von
+// `models/stock_article.normalize_variant_id`.
+export const stockKey = (articleId, variantId) => `${articleId || ''}|${variantId || ''}`;
+
+// Spezifikationsfelder, die eine Lagerware-Position aus der Artikel-Variante
+// übernimmt. Die Variante ist die Wahrheit über die Ware — im Formular werden
+// sie nur angezeigt, nicht bearbeitet.
+const STOCK_SPEC_FIELDS = [
+  'material', 'material_thickness', 'material_look',
+  'print_sides', 'color_count', 'print_motif',
+  'width', 'length', 'weight_per_1000',
+  'bottom_width', 'bottom_fold', 'header_size', 'side_pocket', 'folds', 'flap',
+  'compound_materials', 'template_id', 'template_version', 'template_values',
+];
+
 const newPosition = (positionNumber) => ({
   ...createEmptyPosition(positionNumber),
   _uid: crypto.randomUUID(),
@@ -68,6 +84,38 @@ const newPosition = (positionNumber) => ({
  * durchläuft die Freigabe von vorn. Die inhaltlichen Auswahlen (gewähltes
  * Material, aufgelöste Alternativen) bleiben als Ausgangspunkt stehen.
  */
+/**
+ * Eine Lagerware in eine Formular-Position übersetzen.
+ *
+ * Preis und EK kommen aus dem Stammsatz (Vorbelegung, im Formular änderbar),
+ * die Spezifikation aus der Artikel-Variante. Die **Menge bleibt leer** — sie
+ * kommt wie überall aus der ersten Staffelmenge (`positionQuantity`).
+ *
+ * Lieferant und Lieferzeit bleiben leer: Lagerware wird nicht bestellt.
+ */
+const positionFromStockArticle = (stockArticle, articles, positionNumber) => {
+  const article = (articles || []).find((a) => a.id === stockArticle.article_id);
+  const variant = (article?.variants || []).find((v) => v.id === stockArticle.variant_id);
+
+  const spec = {};
+  STOCK_SPEC_FIELDS.forEach((field) => {
+    if (variant && variant[field] !== undefined && variant[field] !== null) spec[field] = variant[field];
+  });
+
+  return {
+    ...newPosition(positionNumber),
+    ...spec,
+    article_id: stockArticle.article_id,
+    article_name: stockArticle.article_name || article?.name || '',
+    variant_id: stockArticle.variant_id || '',
+    variant_number: stockArticle.variant_number || variant?.article_number_7 || '',
+    price_per_1000: stockArticle.price_per_1000 ?? '',
+    purchase_price_per_1000: stockArticle.purchase_price_per_1000 ?? '',
+    is_stock_item: true,
+    stock_article_id: stockArticle.id,
+  };
+};
+
 const positionFromQuoteItem = (item, index) => {
   const base = createEmptyPosition(index + 1);
   // Die Mengen: Basismenge zuerst, danach die weiteren Staffelmengen. Erste
@@ -96,13 +144,18 @@ const positionFromQuoteItem = (item, index) => {
   };
 };
 
-export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom }) {
+export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom, stockArticleId }) {
   const navigate = useNavigate();
 
   const [customers, setCustomers] = useState([]);
   const [articles, setArticles] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [folders, setFolders] = useState([]);
+  // Lagerware: Stammsätze (Festpreis) + freier Bestand je Artikel/Variante.
+  // Der Bestand kommt aus derselben Quelle wie der Lagerbestand-Tab, damit das
+  // Formular keine zweite Zählweise erfindet.
+  const [stockArticles, setStockArticles] = useState([]);
+  const [stockLevels, setStockLevels] = useState({});
   const [productSettings, setProductSettings] = useState(null);
   const [weightRules, setWeightRules] = useState(null);
   const [productTemplates, setProductTemplates] = useState([]);
@@ -136,25 +189,40 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom 
     };
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
-  }, [duplicateFrom]);
+  }, [duplicateFrom, stockArticleId]);
 
   const fetchData = async () => {
     try {
-      const [customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, rulesRes, templatesRes] =
+      const [customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, rulesRes, templatesRes,
+        stockArticlesRes, stockRes] =
         await Promise.all([
           apiClient.get('/customers'), apiClient.get('/articles'),
           apiClient.get('/suppliers'), apiClient.get('/quote-folders'),
           apiClient.get('/product-settings'),
           apiClient.get('/settings/business-rules').catch(() => ({ data: null })),
           apiClient.get('/product-templates').catch(() => ({ data: [] })),
+          apiClient.get('/stock-articles?active_only=true').catch(() => ({ data: [] })),
+          apiClient.get('/internal-warehouse-stock').catch(() => ({ data: null })),
         ]);
       setCustomers(customersRes.data); setArticles(articlesRes.data);
       setSuppliers(suppliersRes.data); setFolders(foldersRes.data);
       setProductSettings(settingsRes.data);
       setProductTemplates(templatesRes.data || []);
+      const loadedStockArticles = stockArticlesRes.data || [];
+      setStockArticles(loadedStockArticles);
+      // `offen` ist die auslagerbare Menge – dieselbe Größe, mit der der
+      // Lagerbestand-Tab und `perform_lager_pick` rechnen.
+      const levels = {};
+      (stockRes.data?.items || []).forEach((row) => {
+        levels[stockKey(row.article_id, row.variant_id)] = row.offen || 0;
+      });
+      setStockLevels(levels);
       if (rulesRes.data?.weight_calculation) setWeightRules(rulesRes.data.weight_calculation);
       if (duplicateFrom) {
         await loadTemplateQuote(duplicateFrom, customersRes.data,
+          settingsRes.data?.color_count_options || []);
+      } else if (stockArticleId) {
+        loadStockArticlePosition(stockArticleId, loadedStockArticles, articlesRes.data,
           settingsRes.data?.color_count_options || []);
       }
     } catch (error) {
@@ -209,6 +277,56 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom 
         variant: 'destructive',
       });
     }
+  };
+
+  // ─── Lagerware ────────────────────────────────────────────────
+
+  /** Freier Bestand einer Lagerware (0, wenn nichts da ist). */
+  const availableStock = (articleId, variantId) => stockLevels[stockKey(articleId, variantId)] || 0;
+
+  /**
+   * Eine Position auf eine Lagerware umstellen.
+   *
+   * Belegt zusätzlich `variantSigRef` vor: sonst liefe der Regenerierungs-Effekt
+   * einmal an und baute aus der Staffelmenge eine Variantentabelle — dann
+   * verschwände das VK-Feld mit dem Festpreis (dieselbe Falle wie beim
+   * Duplizieren).
+   */
+  const applyStockArticle = (index, stockArticle) => {
+    patchItems((items) => items.map((pos, i) => {
+      if (i !== index) return pos;
+      const next = {
+        ...positionFromStockArticle(stockArticle, articles, pos.position_number),
+        _uid: pos._uid,
+        // Eine bereits eingetragene Menge bleibt stehen.
+        staffed_prices: pos.staffed_prices?.[0]?.quantity ? pos.staffed_prices : [{ quantity: '' }],
+      };
+      variantSigRef.current[pos._uid] = variantSignature(next);
+      return next;
+    }));
+    setArticleSearchTerms((prev) => ({ ...prev, [index]: stockArticle.article_name || '' }));
+  };
+
+  /** Eine Position von Lagerware zurück auf eine normale Position stellen. */
+  const clearStockArticle = (index) => patchItems((items) => items.map((pos, i) => (
+    i === index ? { ...pos, is_stock_item: false, stock_article_id: null } : pos
+  )));
+
+  /** Formular mit einer Lagerware vorbefüllen (Button „Angebot erstellen"). */
+  const loadStockArticlePosition = (id, loadedStockArticles, loadedArticles, loadedColorOptions) => {
+    const stockArticle = (loadedStockArticles || []).find((sa) => sa.id === id);
+    if (!stockArticle) {
+      toast({
+        title: 'Lagerware nicht gefunden',
+        description: 'Die Lagerware ist inzwischen entfernt oder inaktiv.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    const position = positionFromStockArticle(stockArticle, loadedArticles, 1);
+    variantSigRef.current[position._uid] = variantSignature(position);
+    setForm((prev) => ({ ...prev, ...applyTotals([position], loadedColorOptions) }));
+    setArticleSearchTerms({ 0: position.article_name || '' });
   };
 
   // ─── Summen ───────────────────────────────────────────────────
@@ -309,6 +427,10 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom 
       setForm((prev) => {
         let changed = false;
         const items = prev.items.map((pos) => {
+          // Lagerware hat genau eine Menge und einen Festpreis. Eine
+          // Variantentabelle brächte Lieferant und EK zurück und verdrängte
+          // das VK-Feld — die Position sähe wieder bestellbar aus.
+          if (pos.is_stock_item) return pos;
           const sig = variantSignature(pos);
           if (variantSigRef.current[pos._uid] === sig) return pos;
           variantSigRef.current[pos._uid] = sig;
@@ -491,6 +613,10 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom 
         })),
         attachments: pos.attachments || [],
         group_id: pos.group_id || null,
+        // Lagerware: wird nicht bestellt, sondern über die Auftragsbestätigung
+        // aus dem eigenen Lager entnommen.
+        is_stock_item: Boolean(pos.is_stock_item),
+        stock_article_id: pos.stock_article_id || null,
         template_id: pos.template_id || null,
         template_version: pos.template_version || null,
         template_values: pos.template_values || {},
@@ -525,6 +651,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom 
     // Daten
     customers, articles, suppliers, folders, productSettings, weightRules,
     productTemplates, colorCountOptions, loading, saving,
+    stockArticles, availableStock,
     // Formular-State
     form, setForm, selectedCustomer, selectedFolder, setSelectedFolder,
     notes, setNotes, internalNotes, setInternalNotes, sourceQuote,
@@ -534,6 +661,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom 
     // Aktionen
     addPosition, removePosition, updatePosition, updatePositionFields,
     duplicatePositionForDimensions, setAttachments,
+    applyStockArticle, clearStockArticle,
     getFilteredCustomers, selectCustomer, quickCreateCustomer,
     handleSubmit, resetForm,
     // für Anhang-Upload und Varianten-Tabelle

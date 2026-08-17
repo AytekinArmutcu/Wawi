@@ -915,6 +915,129 @@ async def perform_lager_pick(
     }
 
 
+async def get_free_stock_quantities(db, keys: list[tuple]) -> dict:
+    """Freier Bestand je ``(article_id, variant_id)`` — ein Batch-Query.
+
+    „Frei" heißt: beim Lager-Kunden, Status ``offen``, nicht verplant. Genau die
+    Menge, die ``perform_lager_pick`` entnehmen kann. Wer im UI eine andere Zahl
+    als verfügbar anzeigt, verspricht Ware, die der Pick nicht liefert.
+    """
+    if not keys:
+        return {}
+    warehouse = await ensure_warehouse_customer(db)
+    article_ids = list({k[0] for k in keys if k[0]})
+    if not article_ids:
+        return {}
+
+    rows = await db.packing_items.aggregate([
+        {"$match": {
+            "customer_id": warehouse["id"],
+            "article_id": {"$in": article_ids},
+            "status": "offen",
+            "planned_customer_id": {"$in": [None, ""]},
+        }},
+        {"$group": {
+            "_id": {"article_id": "$article_id", "variant_id": "$variant_id"},
+            "total": {"$sum": "$quantity_production"},
+        }},
+    ]).to_list(2000)
+
+    result = {}
+    for row in rows:
+        key = (row["_id"].get("article_id"), row["_id"].get("variant_id") or None)
+        result[key] = result.get(key, 0) + int(row.get("total") or 0)
+    return {k: result.get((k[0], k[1] or None), 0) for k in keys}
+
+
+async def book_stock_in(
+    db,
+    *,
+    article_id: str,
+    variant_id: str | None,
+    quantity: int,
+    note: str | None,
+    user_label: str,
+    article_name: str | None = None,
+    variant_number: str | None = None,
+    now=None,
+) -> dict:
+    """Bucht eine Menge ohne Bestellung direkt ins Lager (Zugang).
+
+    Der reguläre Weg ins Lager führt über den Wareneingang oder den
+    Restposten-Split. Für Lagerware braucht es zusätzlich die Handbuchung:
+    eine Restmenge taucht auf, eine Inventur findet mehr als gedacht, oder die
+    Ware kam ohne Beleg. Ergebnis ist eine ganz normale Lagerposition
+    (Status ``offen``), damit FIFO, Korrektur und Auslagerung ohne Sonderfall
+    darauf laufen.
+
+    Bewusst **ohne** ``purchase_order_id``: der Wareneingang erkennt über
+    ``purchase_order_id + position_number``, ob zu einer Bestellposition schon
+    ein Packing-Item existiert. Eine Handbuchung mit fremder Bestellnummer
+    würde diese Erkennung verfälschen.
+
+    Maße und Gewicht kommen aus der Artikel-Variante, damit die Position im
+    Lagerbestand dieselben Produkt-Eckdaten zeigt wie eine aus dem Wareneingang.
+    """
+    quantity = int(quantity or 0)
+    if quantity <= 0:
+        raise HTTPException(status_code=400, detail="Menge muss größer als 0 sein")
+    if not article_id:
+        raise HTTPException(status_code=400, detail="article_id ist ein Pflichtfeld")
+
+    variant_id = variant_id or None
+    warehouse = await ensure_warehouse_customer(db)
+    now = now or datetime.now(timezone.utc)
+
+    article = await db.articles.find_one({"id": article_id}, {"_id": 0}) or {}
+    variant = None
+    if variant_id:
+        variant = next(
+            (v for v in (article.get("variants") or []) if v.get("id") == variant_id), None
+        )
+
+    item = {
+        "id": str(_uuid.uuid4()),
+        "customer_id": warehouse["id"],
+        "customer_number": warehouse.get("customer_number"),
+        "customer_name": (
+            warehouse.get("company")
+            or f"{warehouse.get('first_name','')} {warehouse.get('last_name','')}".strip()
+            or "Eigenes Lager"
+        ),
+        "article_id": article_id,
+        "article_name": article_name or article.get("name"),
+        "variant_id": variant_id,
+        "variant_number": variant_number or (variant or {}).get("article_number_7"),
+        "quantity_production": quantity,
+        "quantity_packed": 0,
+        "status": "offen",
+        "is_anonymous": False,
+        "created_by": user_label,
+        "created_at": now,
+    }
+    if variant:
+        for field in ("width", "length", "weight_per_1000"):
+            if variant.get(field) is not None:
+                item[field] = variant[field]
+
+    audit = (
+        f"[{now.strftime('%d.%m.%Y %H:%M UTC')}] Zugang: {quantity} Stk. "
+        f"manuell eingebucht durch {user_label}"
+    )
+    if note:
+        audit += f" · Notiz: {note}"
+    item["warehouse_notes"] = audit
+
+    await db.packing_items.insert_one(item)
+
+    return {
+        "success": True,
+        "packing_item_id": item["id"],
+        "quantity": quantity,
+        "message": f"{quantity} Stk. ins Lager eingebucht",
+    }
+
+
 async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_label, now=None):
     """Korrigiert die Menge einer **Lagerware**-Position (Inventur/Fehlbuchung).
 
@@ -991,6 +1114,58 @@ STOCK_STATUSES = ("offen", "in_verpackung", "fertig")
 STOCK_HISTORY_LIMIT = 50
 
 
+# Warnstufen einer Lagerware. Einzige Stelle, an der entschieden wird, ob eine
+# Ware kritisch ist — der Lagerbestand-Tab und die Dashboard-Kachel hängen beide
+# daran, und zwei Auslegungen derselben Frage hatten wir hier schon einmal.
+STOCK_LEVEL_CRITICAL = ("empty", "low")
+
+
+def stock_level(available_qty: int, master: dict | None) -> str:
+    """Warnstufe einer Ware aus verfügbarer Menge und Stammsatz.
+
+    - ``unmanaged`` – kein Stammsatz **oder ein inaktiver**. Ein Restposten aus
+      einem Split ist keine Lagerware, und eine stillgelegte auch nicht — beide
+      als „leer" zu melden wäre Lärm. Das betrifft besonders die von
+      ``migrate_stock_articles`` angelegten Sätze: die sind bewusst inaktiv und
+      ohne Preis, bis jemand sie pflegt.
+    - ``empty``     – Lagerware ohne verfügbare Menge.
+    - ``low``       – unter dem Mindestbestand (``min_stock`` = 0 heißt „nur bei
+      0 warnen", nicht „immer warnen").
+    - ``ok``        – alles in Ordnung.
+
+    Bezugsgröße ist ausschließlich ``offen``, nicht die Summe über
+    ``STOCK_STATUSES``. Nur diese Menge kann ``perform_lager_pick`` überhaupt
+    entnehmen; was in Kommissionierung liegt oder fertig gepackt ist, gehört
+    schon einem Auftrag. Über die Gesamtsumme zu warnen käme zu spät — der
+    Bestand sähe voll aus, während nichts mehr lieferbar ist. Reservierte
+    (verplante) Positionen sind ohnehin ausgeschlossen, sie zählen gar nicht
+    erst in ``offen``.
+    """
+    if not master or not master.get("is_active", True):
+        return "unmanaged"
+    if available_qty <= 0:
+        return "empty"
+    min_stock = int(master.get("min_stock") or 0)
+    if min_stock > 0 and available_qty < min_stock:
+        return "low"
+    return "ok"
+
+
+def _stock_master_info(master: dict) -> dict:
+    """Die Felder des Stammsatzes, die der Lagerbestand-Tab und das
+    Angebotsformular brauchen — bewusst ohne Menge (die kommt aus dem Bestand)."""
+    return {
+        "id": master.get("id"),
+        "price_per_1000": master.get("price_per_1000"),
+        "purchase_price_per_1000": master.get("purchase_price_per_1000"),
+        "min_stock": int(master.get("min_stock") or 0),
+        "is_active": bool(master.get("is_active", True)),
+        "supplier_id": master.get("supplier_id"),
+        "supplier_name": master.get("supplier_name"),
+        "notes": master.get("notes"),
+    }
+
+
 def _warehouse_customer_info(warehouse: dict) -> dict:
     return {
         "id": warehouse["id"],
@@ -1039,6 +1214,13 @@ async def get_internal_warehouse_stock(db) -> dict:
     `items` enthält den **freien** Bestand, `planned` die reservierten Positionen
     (geplante Auslagerung, noch nicht an die Packliste übergeben) als eigene
     Zeilen — sie sind bewusst nicht Teil der Artikel-Summen.
+
+    Jede Zeile trägt zusätzlich ihren Lagerartikel-Stammsatz (`stock_article`,
+    Festpreis/Mindestbestand) und die daraus abgeleitete Warnstufe
+    (`stock_level`, siehe `stock_level()`). Lagerwaren **ohne** Bestand stehen
+    als eigene Zeilen mit Mengen 0 in `items` — genau dafür gibt es den
+    Stammsatz. `totals` meldet dazu `kritisch` (Anzahl leerer/knapper
+    Lagerwaren) und `lagerartikel` (Anzahl aktiver Stammsätze).
     """
     warehouse = await ensure_warehouse_customer(db)
     empty_totals = {s: 0 for s in STOCK_STATUSES}
@@ -1128,15 +1310,12 @@ async def get_internal_warehouse_stock(db) -> dict:
         })
     planned_total = sum(p["quantity"] for p in planned)
 
-    if not rows:
-        totals = dict(empty_totals)
-        totals["geplant"] = planned_total
-        return {
-            "warehouse_customer": _warehouse_customer_info(warehouse),
-            "items": [],
-            "planned": planned,
-            "totals": totals,
-        }
+    # Lagerartikel-Stammsätze: sie liefern Festpreis und Mindestbestand und
+    # sorgen dafür, dass eine aufgebrauchte Lagerware **sichtbar bleibt** —
+    # ohne sie verschwände die Zeile mit der letzten Position und niemand
+    # erführe, dass nachbestellt werden muss.
+    masters = await db.stock_articles.find({}, {"_id": 0}).to_list(5000)
+    masters_map = {(m.get("article_id"), m.get("variant_id") or None): m for m in masters}
 
     # Referenz-Items nachladen und durch dieselbe Anreicherung schicken wie die
     # Packliste – damit es keine zweite Gewichtslogik gibt.
@@ -1198,9 +1377,46 @@ async def get_internal_warehouse_stock(db) -> dict:
         for status in STOCK_STATUSES:
             row[status] = int(r.get(status, 0))
             totals[status] += row[status]
+
+        master = masters_map.get((key.get("article_id"), key.get("variant_id") or None))
+        row["stock_article"] = _stock_master_info(master) if master else None
+        # `offen` ist die auslagerbare Menge – siehe `stock_level`.
+        row["stock_level"] = stock_level(row["offen"], master)
         items.append(row)
 
+    # Lagerwaren **ohne** Bestandszeile als leere Zeilen anhängen. Das ist der
+    # eigentliche Zweck des Stammsatzes: „nichts mehr da" ist die wichtigste
+    # Information über eine Ware, die wir eigentlich immer vorhalten.
+    seen = {(r["article_id"], r["variant_id"] or None) for r in items}
+    for master_key, master in masters_map.items():
+        if master_key in seen:
+            continue
+        items.append({
+            "article_id": master.get("article_id"),
+            "article_name": master.get("article_name") or "—",
+            "variant_id": master.get("variant_id"),
+            "variant_number": master.get("variant_number"),
+            "item_count": 0,
+            "reference": {
+                "width": None, "length": None, "height": None,
+                "material_look": None, "print_motif": None,
+                "weight_per_1000": None, "pack_type": None,
+            },
+            "history": [],
+            "history_count": 0,
+            "positions": [],
+            **{s: 0 for s in STOCK_STATUSES},
+            "stock_article": _stock_master_info(master),
+            "stock_level": stock_level(0, master),
+        })
+
+    items.sort(key=lambda r: (r.get("article_name") or "", r.get("variant_number") or ""))
+
     totals["geplant"] = planned_total
+    # Nur gepflegte Lagerware zählt als kritisch — ein Restposten ohne
+    # Stammsatz (`unmanaged`) ist kein Versorgungsproblem.
+    totals["kritisch"] = sum(1 for r in items if r["stock_level"] in STOCK_LEVEL_CRITICAL)
+    totals["lagerartikel"] = sum(1 for m in masters if m.get("is_active", True))
 
     return {
         "warehouse_customer": _warehouse_customer_info(warehouse),

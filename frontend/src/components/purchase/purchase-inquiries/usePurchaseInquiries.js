@@ -3,6 +3,22 @@ import { useNavigate, useLocation } from 'react-router-dom';
 
 import { useConfirm } from '../../../hooks/useConfirm';
 import { getDefaultCreatorFilters, matchesCreatorFilter } from '../../shared/CreatorFilter';
+/**
+ * Anzeigename eines Kunden.
+ *
+ * Ein Kunde hat **kein** Feld `name` — er hat `company` oder Vor-/Nachname
+ * (`models/customer.py`). Das Formular las bis 2026-08-17 `c.name` und zeigte
+ * deshalb für **jeden** Kunden einen leeren Eintrag. Auswirkung war rein
+ * optisch: `POST /purchase-inquiries` leitet `customer_name` serverseitig aus
+ * dem Kundenstamm ab (`routes/purchase.py`), gespeichert war also immer das
+ * Richtige.
+ */
+export const customerLabel = (c) => {
+  if (!c) return '';
+  const person = `${c.first_name || ''} ${c.last_name || ''}`.trim();
+  return c.company || person || c.customer_number || 'Unbenannter Kunde';
+};
+
 function createEmptyPosition(positionNumber) {
   return {
     position_number: positionNumber, order_number: '', date: new Date().toISOString().split('T')[0],
@@ -67,6 +83,8 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     const params = new URLSearchParams(location.search);
     const editId = params.get('edit');
     if (editId) loadInquiryForEdit(editId);
+    const stockArticleId = params.get('stock_article');
+    if (stockArticleId) loadStockArticleForReorder(stockArticleId);
     const handleClickOutside = () => { setShowArticleDropdown({}); setShowVariantDropdown({}); };
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
@@ -105,6 +123,77 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
       setShowForm(true);
     } catch {
       toast({ title: 'Fehler', description: 'Anfrage konnte nicht geladen werden', variant: 'destructive' });
+    }
+  };
+
+  /**
+   * Nachbestellung einer Lagerware (Logistik → Lagerbestand → „Nachbestellen").
+   *
+   * Legt bewusst **keinen** Beleg an, sondern befüllt nur das Formular:
+   * Empfänger ist der Lager-Kunde, damit die Ware nach dem Wareneingang direkt
+   * wieder im Lagerbestand landet (CLAUDE.md §5.5a). Ein Abbruch hinterlässt so
+   * weder eine Anfrage noch eine Lücke im Nummernkreis — dieselbe Begründung
+   * wie beim Duplizieren eines Angebots.
+   */
+  const loadStockArticleForReorder = async (stockArticleId) => {
+    try {
+      const [stockRes, customersRes, articlesRes] = await Promise.all([
+        apiClient.get('/stock-articles'),
+        apiClient.get('/customers'),
+        apiClient.get('/articles'),
+      ]);
+      const stockArticle = (stockRes.data || []).find((sa) => sa.id === stockArticleId);
+      if (!stockArticle) {
+        toast({ title: 'Lagerware nicht gefunden', description: 'Sie wurde inzwischen entfernt.', variant: 'destructive' });
+        return;
+      }
+      const warehouse = (customersRes.data || []).find((c) => c.is_internal_warehouse);
+      if (!warehouse) {
+        toast({ title: 'Kein Lager-Kunde', description: 'Der Lager-Kunde konnte nicht ermittelt werden.', variant: 'destructive' });
+        return;
+      }
+      const article = (articlesRes.data || []).find((a) => a.id === stockArticle.article_id);
+      const variant = (article?.variants || []).find((v) => v.id === stockArticle.variant_id);
+
+      const position = {
+        ...createEmptyPosition(1),
+        article_id: stockArticle.article_id,
+        article_name: stockArticle.article_name || article?.name || '',
+        variant_id: stockArticle.variant_id || '',
+        variant_number: stockArticle.variant_number || variant?.article_number_7 || '',
+        supplier_id: stockArticle.supplier_id || '',
+        supplier_name: stockArticle.supplier_name || '',
+        purchase_price_per_1000: stockArticle.purchase_price_per_1000 ?? '',
+        sales_price_per_1000: stockArticle.price_per_1000 ?? '',
+      };
+      if (variant) {
+        Object.assign(position, {
+          material: variant.material || '', material_thickness: variant.material_thickness || '',
+          material_look: variant.material_look || '',
+          width: variant.width || '', length: variant.length || '',
+          weight_per_1000: variant.weight_per_1000 || '',
+          bottom_width: variant.bottom_width || '', bottom_fold: variant.bottom_fold || '',
+          header_size: variant.header_size || '', side_pocket: variant.side_pocket || '',
+          folds: variant.folds || '', flap: variant.flap || '',
+          print_sides: variant.print_sides || 'none',
+          color_count: variant.color_count || '0',
+          print_motif: variant.print_motif || '',
+          compound_materials: variant.compound_materials || [],
+          template_id: variant.template_id || null,
+          template_version: variant.template_version || null,
+          template_values: variant.template_values || {},
+        });
+      }
+
+      setEditingInquiryId(null);
+      setSelectedCustomer(warehouse.id);
+      setPositions([position]);
+      setNotes(`Nachbestellung Lagerware: ${position.article_name}`);
+      setArticleSearchTerms({ 0: position.article_name });
+      setVariantSearchTerms({ 0: position.variant_number });
+      setShowForm(true);
+    } catch {
+      toast({ title: 'Fehler', description: 'Nachbestellung konnte nicht vorbereitet werden', variant: 'destructive' });
     }
   };
 
@@ -225,14 +314,26 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
       bottom_width: parseFloat(p.bottom_width) || null, bottom_fold: parseFloat(p.bottom_fold) || null,
       header_size: parseFloat(p.header_size) || null, side_pocket: parseFloat(p.side_pocket) || null,
       folds: parseFloat(p.folds) || null, flap: parseFloat(p.flap) || null,
-      color_count: parseInt(p.color_count) || 0
+      // Die Farbanzahl ist im Modell ein **String** (`PurchaseInquiryItem`,
+      // ebenso in Verkaufsanfrage und Angebot) — sie kann auch Werte wie „4+1"
+      // tragen. Das frühere `parseInt(...) || 0` schickte eine Zahl, und der
+      // Server lehnte damit **jede** Anfrage aus diesem Formular mit 422 ab.
+      color_count: p.color_count || null,
     }));
-    const data = { customer_id: selectedCustomer, customer_name: customer?.name || '', folder_id: selectedFolderForNewInquiry || null, items, notes, status: 'pending' };
+    const data = { customer_id: selectedCustomer, customer_name: customerLabel(customer), folder_id: selectedFolderForNewInquiry || null, items, notes, status: 'pending' };
     try {
       if (editingInquiryId) { await apiClient.put(`/purchase-inquiries/${editingInquiryId}`, data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage aktualisiert' }); }
       else { await apiClient.post('/purchase-inquiries', data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage erstellt' }); }
       resetForm(); fetchData();
-    } catch { toast({ title: 'Fehler', description: 'Anfrage konnte nicht gespeichert werden', variant: 'destructive' }); }
+    } catch (error) {
+      // Die Server-Meldung durchreichen statt sie zu verschlucken: der
+      // Validierungsfehler oben blieb genau deshalb so lange unentdeckt.
+      const detail = error.response?.data?.detail;
+      const message = typeof detail === 'string' ? detail
+        : Array.isArray(detail) ? detail.map((d) => `${(d.loc || []).slice(-1)[0]}: ${d.msg}`).join(', ')
+        : 'Anfrage konnte nicht gespeichert werden';
+      toast({ title: 'Fehler', description: message, variant: 'destructive', duration: 8000 });
+    }
   };
 
   const resetForm = () => {

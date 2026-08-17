@@ -366,7 +366,24 @@ class QuoteItem(BaseModel):
     
     # Varianten (Material × Staffelmenge)
     variants: List[ItemVariant] = []
-    
+
+    # ── Lagerware ──────────────────────────────────────────────────
+    # Die Position wird nicht bestellt, sondern aus dem eigenen Lager entnommen.
+    # `is_stock_item` steuert den Ablauf (keine Bestellung, dafür Auslagern über
+    # die AB), `stock_article_id` ist reine Herkunft — der Stammsatz ist
+    # löschbar, und danach dürfte die Position nicht plötzlich wieder in
+    # `convert-to-purchase-order` laufen.
+    #
+    # `Optional[bool]`, weil `build_quote_item` das Feld aus rohen dicts
+    # zusammensetzt: ein fehlender Schlüssel liefert `None`, und ein striktes
+    # `bool` würde daran mit 422 scheitern — also bei *jedem* Angebot.
+    is_stock_item: Optional[bool] = False
+    stock_article_id: Optional[str] = None
+    # Aus der Auftragsbestätigung heraus bereits ausgelagerte Menge. Teilmengen
+    # sind erlaubt, deshalb kumulativ.
+    picked_quantity: Optional[int] = None
+    stock_picks: Optional[List[Dict[str, Any]]] = None
+
     # Dynamic Product Template (Form Builder)
     template_id: Optional[str] = None
     template_version: Optional[int] = None
@@ -460,6 +477,10 @@ class SalesQuoteItemCreate(BaseModel):
 
     attachments: List[Attachment] = []
     group_id: Optional[str] = None
+
+    # Lagerware: Position kommt aus dem eigenen Lager statt aus einer Bestellung
+    is_stock_item: bool = False
+    stock_article_id: Optional[str] = None
 
     # Dynamic Product Template
     template_id: Optional[str] = None

@@ -5,8 +5,11 @@ All generator functions resolve the prefix / digits / year-flag from
 ``business_rules.number_sequences`` (with sensible defaults) so that admins
 can change numbering schemes via the UI without redeploying.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 import secrets
+
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from models import InvoiceType
 from ._state import get_db
@@ -63,27 +66,104 @@ def _format_number(prefix: str, include_year: bool, digits: int, counter: int) -
 
 
 # ----------------------------------------------------------------------------
-# Internal helpers shared by most generators
+# Laufende Zähler
 # ----------------------------------------------------------------------------
+#
+# Die Nummern kamen früher aus dem **Bestand**: entweder `count(docs) + 1` oder
+# `max(vorhandene Nummer) + 1`. Beides vergibt nach einer Löschung eine bereits
+# verwendete Nummer erneut — beim Zählen sofort, beim Maximum, sobald der
+# höchste Beleg gelöscht wird. Zwei Belege mit derselben Nummer sind in einer
+# Buchhaltung nicht reparierbar.
+#
+# Deshalb liegt der Zählerstand jetzt **persistent** in `number_counters`, je
+# Belegart und Jahr, und wird per `$inc` atomar hochgezählt (auch bei
+# gleichzeitigen Anfragen eindeutig, anders als Lesen-dann-Schreiben).
+#
+# **Bewusste Folge:** Löschen hinterlässt eine *Lücke* in der Reihe. Das ist der
+# Preis dafür, dass sich keine Nummer wiederholt — und die richtige Seite des
+# Kompromisses: eine erklärbare Lücke ist harmlos, eine doppelte Belegnummer
+# nicht.
 
-async def _next_count_by_regex(collection: str, field: str, prefix: str) -> int:
-    """Count existing docs whose ``field`` starts with ``prefix-YYYY-`` and return ``count + 1``."""
-    current_year = datetime.now().year
-    pattern = f"^{prefix}-{current_year}-"
-    count = await get_db()[collection].count_documents({field: {"$regex": pattern}})
-    return count + 1
+NUMBER_COUNTERS = "number_counters"
 
 
-async def _next_count_max_by_regex(collection: str, field: str, prefix: str, digits: int) -> int:
-    """For collections where docs may be deleted: take the max suffix + 1."""
-    current_year = datetime.now().year
-    pattern = f"^{prefix}-{current_year}-\\d{{{digits}}}$"
-    last = await get_db()[collection].find(
-        {field: {"$regex": pattern}}, {"_id": 0, field: 1}
-    ).sort(field, -1).limit(1).to_list(1)
-    if last:
-        return int(last[0][field].split("-")[-1]) + 1
-    return 1
+def _counter_key(key: str, include_year: bool) -> str:
+    """Zähler je Belegart, bei jahresbezogenen Kreisen zusätzlich je Jahr.
+
+    Bewusst **ohne** das Präfix: wird es in den Geschäftsregeln geändert, läuft
+    die Reihe weiter, statt bei 1 neu zu beginnen und alte Nummern zu spiegeln.
+    """
+    return f"{key}:{datetime.now().year}" if include_year else key
+
+
+def _suffix_pattern(prefix: str, include_year: bool) -> str:
+    """Regex auf eine **vollständige** Nummer.
+
+    `\\d+$` statt einer festen Stellenzahl, damit auch Bestände mit anderer
+    Konfiguration erkannt werden. Unternummern wie ``BEST-2026-00001-2``
+    (Bestell-Split je Lieferant) matchen dadurch **nicht** — der Teil nach dem
+    Präfix enthält dort einen weiteren Bindestrich.
+    """
+    return f"^{prefix}-{datetime.now().year}-\\d+$" if include_year else f"^{prefix}-\\d+$"
+
+
+async def _max_suffix(collection: str, field: str, prefix: str,
+                      include_year: bool, extra: dict = None) -> int:
+    """Höchste bereits vergebene laufende Nummer im Bestand (0, wenn keine).
+
+    Nur für die **Erstbefüllung** des Zählers: ein bestehendes System soll nach
+    dem Update nicht bei 1 anfangen und vorhandene Nummern wiederholen.
+    """
+    query = {field: {"$regex": _suffix_pattern(prefix, include_year)}}
+    if extra:
+        query.update(extra)
+    highest = 0
+    async for doc in get_db()[collection].find(query, {"_id": 0, field: 1}):
+        suffix = str(doc.get(field) or "").rsplit("-", 1)[-1]
+        if suffix.isdigit():
+            highest = max(highest, int(suffix))
+    return highest
+
+
+async def _next_counter(key: str, include_year: bool, seed) -> int:
+    """Nächste Nummer der Belegart — atomar und ohne Wiederverwendung.
+
+    ``seed`` ist eine Coroutine-Funktion, die den höchsten bereits vergebenen
+    Wert liefert; sie läuft **nur beim allerersten Zugriff** auf diesen Zähler.
+    """
+    db = get_db()
+    ckey = _counter_key(key, include_year)
+
+    doc = await db[NUMBER_COUNTERS].find_one_and_update(
+        {"key": ckey}, {"$inc": {"counter": 1}}, return_document=ReturnDocument.AFTER
+    )
+    if doc:
+        return int(doc["counter"])
+
+    # Erstzugriff: am vorhandenen Bestand ausrichten.
+    start = await seed() + 1
+    try:
+        await db[NUMBER_COUNTERS].insert_one({
+            "key": ckey, "counter": start, "created_at": datetime.now(timezone.utc),
+        })
+        return start
+    except DuplicateKeyError:
+        # Zwei Erstzugriffe gleichzeitig — der andere hat den Zähler angelegt.
+        doc = await db[NUMBER_COUNTERS].find_one_and_update(
+            {"key": ckey}, {"$inc": {"counter": 1}}, return_document=ReturnDocument.AFTER
+        )
+        return int(doc["counter"])
+
+
+async def _next_for(key: str, collection: str, field: str, extra: dict = None) -> str:
+    """Standardweg: Konfiguration lesen, Zähler ziehen, Nummer formatieren."""
+    cfg = await _get_number_config(key)
+
+    async def seed():
+        return await _max_suffix(collection, field, cfg["prefix"], cfg["include_year"], extra)
+
+    counter = await _next_counter(key, cfg["include_year"], seed)
+    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)
 
 
 # ----------------------------------------------------------------------------
@@ -91,69 +171,59 @@ async def _next_count_max_by_regex(collection: str, field: str, prefix: str, dig
 # ----------------------------------------------------------------------------
 
 async def generate_invoice_number(invoice_type: InvoiceType) -> str:
+    # Aus- und Eingangsrechnungen liegen in derselben Collection, tragen aber
+    # verschiedene Präfixe und damit eigene Zähler.
     key = "invoice_outgoing" if invoice_type == InvoiceType.OUTGOING else "invoice_incoming"
-    cfg = await _get_number_config(key)
-    current_year = datetime.now().year
-    pattern = f"^{cfg['prefix']}-{current_year}-"
-    count = await get_db().invoices.count_documents({
-        "invoice_type": invoice_type.value,
-        "invoice_number": {"$regex": pattern},
-    })
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], count + 1)
+    return await _next_for(key, "invoices", "invoice_number",
+                           {"invoice_type": invoice_type.value})
 
 
 async def generate_credit_note_number() -> str:
-    cfg = await _get_number_config("credit_note")
-    counter = await _next_count_by_regex("credit_notes", "credit_note_number", cfg["prefix"])
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)
+    return await _next_for("credit_note", "credit_notes", "credit_note_number")
 
 
 async def generate_storno_number() -> str:
-    cfg = await _get_number_config("storno")
-    counter = await _next_count_by_regex("invoices", "invoice_number", cfg["prefix"])
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)
+    return await _next_for("storno", "invoices", "invoice_number")
 
 
 async def generate_dunning_number() -> str:
-    cfg = await _get_number_config("dunning")
-    counter = await _next_count_by_regex("dunning_processes", "dunning_number", cfg["prefix"])
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)
+    return await _next_for("dunning", "dunning_processes", "dunning_number")
 
 
 async def generate_shipment_number() -> str:
-    current_year = datetime.now().year
-    count = await get_db().shipments.count_documents({})
-    return f"SHP-{current_year}-{(count + 1):06d}"
+    # Format hartkodiert (kein Eintrag in den Geschäftsregeln), Zähler aber wie
+    # überall persistent.
+    async def seed():
+        return await _max_suffix("shipments", "shipment_number", "SHP", True)
+
+    counter = await _next_counter("shipment", True, seed)
+    return f"SHP-{datetime.now().year}-{counter:06d}"
 
 
 async def generate_packing_list_number() -> str:
-    current_year = datetime.now().year
-    count = await get_db().packing_lists.count_documents({})
-    return f"PKL-{current_year}-{(count + 1):06d}"
+    async def seed():
+        return await _max_suffix("packing_lists", "packing_list_number", "PKL", True)
+
+    counter = await _next_counter("packing_list", True, seed)
+    return f"PKL-{datetime.now().year}-{counter:06d}"
 
 
 async def generate_receipt_number() -> str:
-    cfg = await _get_number_config("goods_receipt")
-    count = await get_db().goods_receipts.count_documents({})
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], count + 1)
+    return await _next_for("goods_receipt", "goods_receipts", "receipt_number")
 
 
 async def generate_customer_number() -> str:
-    cfg = await _get_number_config("customer")
-    count = await get_db().customers.count_documents({"customer_type": {"$ne": "interessent"}})
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], count + 1)
+    # Kunden und Interessenten teilen sich die Collection, haben aber getrennte
+    # Kreise (`K-` / `INT-`); die Präfix-Regex trennt sie bereits.
+    return await _next_for("customer", "customers", "customer_number")
 
 
 async def generate_interessent_number() -> str:
-    cfg = await _get_number_config("interessent")
-    count = await get_db().customers.count_documents({"customer_type": "interessent"})
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], count + 1)
+    return await _next_for("interessent", "customers", "customer_number")
 
 
 async def generate_supplier_number() -> str:
-    cfg = await _get_number_config("supplier")
-    count = await get_db().suppliers.count_documents({})
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], count + 1)
+    return await _next_for("supplier", "suppliers", "supplier_number")
 
 
 async def generate_variant_article_number() -> str:
@@ -173,60 +243,54 @@ async def generate_variant_article_number() -> str:
 
 
 async def generate_inquiry_number(prefix: str = "VA") -> str:
-    key = "sales_inquiry" if prefix == "VA" else "purchase_inquiry"
-    cfg = await _get_number_config(key)
-    collection = "sales_inquiries" if prefix == "VA" else "purchase_inquiries"
-    counter = await _next_count_by_regex(collection, "inquiry_number", cfg["prefix"])
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)
+    if prefix == "VA":
+        return await _next_for("sales_inquiry", "sales_inquiries", "inquiry_number")
+    return await generate_purchase_inquiry_number()
 
 
 async def generate_quote_number() -> str:
-    cfg = await _get_number_config("sales_quote")
-    counter = await _next_count_by_regex("sales_quotes", "quote_number", cfg["prefix"])
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)
+    return await _next_for("sales_quote", "sales_quotes", "quote_number")
 
 
 async def generate_order_number() -> str:
-    cfg = await _get_number_config("purchase_order")
-    counter = await _next_count_max_by_regex("purchase_orders", "order_number", cfg["prefix"], cfg["digits"])
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)
+    return await generate_purchase_order_number()
 
 
 async def generate_confirmation_number() -> str:
-    cfg = await _get_number_config("order_confirmation")
-    counter = await _next_count_by_regex("order_confirmations", "confirmation_number", cfg["prefix"])
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)
+    return await _next_for("order_confirmation", "order_confirmations", "confirmation_number")
 
 
 async def generate_purchase_inquiry_number() -> str:
-    cfg = await _get_number_config("purchase_inquiry")
-    counter = await _next_count_by_regex("purchase_inquiries", "inquiry_number", cfg["prefix"])
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)
+    return await _next_for("purchase_inquiry", "purchase_inquiries", "inquiry_number")
 
 
 async def generate_purchase_order_number() -> str:
-    cfg = await _get_number_config("purchase_order")
-    counter = await _next_count_max_by_regex("purchase_orders", "order_number", cfg["prefix"], cfg["digits"])
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)
+    # Unternummern (`BEST-2026-00001-2`, ein Auftrag je Lieferant) entstehen im
+    # Aufrufer aus dieser Basisnummer und ziehen keinen eigenen Zähler.
+    return await _next_for("purchase_order", "purchase_orders", "order_number")
 
 
 async def generate_purchase_quote_number() -> str:
-    cfg = await _get_number_config("purchase_quote")
-    counter = await _next_count_by_regex("purchase_quotes", "quote_number", cfg["prefix"])
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)
+    return await _next_for("purchase_quote", "purchase_quotes", "quote_number")
+
+
+# Belegarten, die eine Projektnummer tragen können. Ein Projekt zieht sich durch
+# die ganze Kette, die Nummer steht deshalb in mehreren Collections.
+_PROJECT_COLLECTIONS = [
+    "sales_inquiries", "purchase_inquiries", "sales_quotes",
+    "purchase_orders", "order_confirmations",
+]
 
 
 async def generate_project_number() -> str:
     cfg = await _get_number_config("project")
-    current_year = datetime.now().year
-    pattern = f"^{cfg['prefix']}-{current_year}-"
-    pipeline = [
-        {"$match": {"project_number": {"$regex": pattern}}},
-        {"$group": {"_id": "$project_number"}},
-    ]
-    unique = set()
-    db = get_db()
-    for coll in ['sales_inquiries', 'purchase_inquiries', 'sales_quotes', 'purchase_orders', 'order_confirmations']:
-        async for doc in db[coll].aggregate(pipeline):
-            unique.add(doc["_id"])
-    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], len(unique) + 1)
+
+    async def seed():
+        highest = 0
+        for coll in _PROJECT_COLLECTIONS:
+            highest = max(highest, await _max_suffix(
+                coll, "project_number", cfg["prefix"], cfg["include_year"]))
+        return highest
+
+    counter = await _next_counter("project", cfg["include_year"], seed)
+    return _format_number(cfg["prefix"], cfg["include_year"], cfg["digits"], counter)

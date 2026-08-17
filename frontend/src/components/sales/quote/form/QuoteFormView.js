@@ -11,8 +11,8 @@ import useQuoteForm from './useQuoteForm';
  * auf der Angebotsseite aufgerufen, damit die Stammdaten erst geladen werden,
  * wenn das Formular tatsächlich geöffnet ist.
  */
-const QuoteFormView = ({ apiClient, toast, onClose, duplicateFrom }) => {
-  const qf = useQuoteForm({ apiClient, toast, onClose, duplicateFrom });
+const QuoteFormView = ({ apiClient, toast, onClose, duplicateFrom, stockArticleId }) => {
+  const qf = useQuoteForm({ apiClient, toast, onClose, duplicateFrom, stockArticleId });
 
   if (qf.loading) {
     return (
@@ -31,6 +31,15 @@ const QuoteFormView = ({ apiClient, toast, onClose, duplicateFrom }) => {
           was diesmal anders ist. Beim Speichern entsteht ein eigenständiges
           Angebot mit neuer Nummer und eigener Projektnummer — das Original
           bleibt unverändert.
+        </p>
+      </div>
+    ) : stockArticleId ? (
+      <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4" data-testid="quote-stock-hint">
+        <p className="text-sm text-emerald-900">
+          <strong>Angebot über Lagerware:</strong> Produkt, Spezifikation und
+          Festpreis sind übernommen — tragen Sie noch Kunde und Menge ein. Die
+          Ware wird nicht bestellt, sondern nach der Freigabe über die
+          Auftragsbestätigung aus dem Lager entnommen.
         </p>
       </div>
     ) : (

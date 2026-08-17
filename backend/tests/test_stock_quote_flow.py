@@ -1,0 +1,398 @@
+"""Tests für Lagerware in der Belegkette: Angebot → AB → Auslagern.
+
+Lagerware ist der Sonderweg neben der normalen Kette: sie wird **nicht
+bestellt**, sondern über die Auftragsbestätigung aus dem eigenen Lager
+entnommen. Geprüft wird deshalb vor allem, dass
+
+  * `is_stock_item` alle Konvertierungen überlebt (Pydantic verwirft
+    Unbekanntes — ohne Modellfeld wäre die Markierung auf der Detailseite weg),
+  * `convert-to-purchase-order` die Lagerware überspringt statt eine Bestellung
+    ohne Lieferant zu erzeugen,
+  * `_auto_link_articles` keine Geistervariante anlegt,
+  * `pick-stock` den Bestand senkt, Teilmengen kann und bei Unterdeckung
+    anteilig entnimmt statt abzubrechen.
+
+**Es wird nie `send-email` aufgerufen** — Resend verschickt mit gültigem Key
+echte Mails. Aufgeräumt wird nur über die selbst gesammelten IDs.
+"""
+import os
+import uuid
+
+import pytest
+import requests
+
+BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
+ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")
+ADMIN_PASSWORD = os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
+TIMEOUT = 20
+
+
+@pytest.fixture(scope="module")
+def headers():
+    if not BASE_URL:
+        pytest.skip("REACT_APP_BACKEND_URL nicht gesetzt")
+    try:
+        r = requests.post(f"{BASE_URL}/api/auth/login",
+                          json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}, timeout=TIMEOUT)
+    except requests.RequestException as exc:
+        pytest.skip(f"Backend nicht erreichbar: {exc}")
+    if r.status_code != 200:
+        pytest.skip("Login fehlgeschlagen")
+    return {"Authorization": f"Bearer {r.json()['access_token']}",
+            "Content-Type": "application/json"}
+
+
+@pytest.fixture
+def scenario(headers, request):
+    """Produkt mit Variante, Lagerware dazu, ein Testkunde — und ein Aufräumer.
+
+    Die Kundennummer wird explizit gesetzt: eine gezogene `K-`-Nummer risse beim
+    Löschen eine Lücke im Nummernkreis und ließe nachfolgende Tests an einem
+    Duplicate-Key scheitern.
+
+    Aufgeräumt wird über ``request.addfinalizer`` und **nicht** nach einem
+    ``yield``: scheitert ein späterer Setup-Schritt, erreicht pytest das
+    ``yield`` nie und alles davor bliebe als Leiche in der Datenbank stehen.
+    """
+    tag = uuid.uuid4().hex[:8]
+    bag = {"quotes": [], "confirmations": [], "orders": [],
+           "packing_items": [], "stock_articles": [], "articles": [], "customers": []}
+
+    def _cleanup():
+        for cid in bag["confirmations"]:
+            requests.delete(f"{BASE_URL}/api/order-confirmations/{cid}", headers=headers, timeout=TIMEOUT)
+        for oid in bag["orders"]:
+            requests.delete(f"{BASE_URL}/api/purchase-orders/{oid}", headers=headers, timeout=TIMEOUT)
+        for qid in bag["quotes"]:
+            requests.delete(f"{BASE_URL}/api/sales-quotes/{qid}", headers=headers, timeout=TIMEOUT)
+        # Nur Positionen der eigenen Testartikel — nie „alle Positionen des
+        # Lagers". Auf einer Datenbank mit echtem Bestand wäre das Datenverlust.
+        #
+        # Über `GET /packing-items` und **nicht** über den Lagerbestand: dort
+        # fehlen aufgebrauchte Positionen (Status `versendet`), weil sie
+        # Historie und kein Bestand sind (§5.5a). Genau die blieben sonst nach
+        # jedem Lauf liegen.
+        if bag["articles"]:
+            all_items = requests.get(f"{BASE_URL}/api/packing-items",
+                                     headers=headers, timeout=TIMEOUT).json()
+            for p in all_items:
+                if p.get("article_id") in bag["articles"]:
+                    requests.delete(f"{BASE_URL}/api/packing-items/{p['id']}",
+                                    headers=headers, timeout=TIMEOUT)
+        for pid in bag["packing_items"]:
+            requests.delete(f"{BASE_URL}/api/packing-items/{pid}", headers=headers, timeout=TIMEOUT)
+        for sid in bag["stock_articles"]:
+            requests.delete(f"{BASE_URL}/api/stock-articles/{sid}", headers=headers, timeout=TIMEOUT)
+        for cid in bag["customers"]:
+            requests.delete(f"{BASE_URL}/api/customers/{cid}", headers=headers, timeout=TIMEOUT)
+        for aid in bag["articles"]:
+            requests.delete(f"{BASE_URL}/api/articles/{aid}", headers=headers, timeout=TIMEOUT)
+
+    request.addfinalizer(_cleanup)
+
+    article_payload = {
+        "name": f"ZZ-Test Lagerware Flow {tag}",
+        "article_type": "stock_item",
+        "variants": [{
+            "id": str(uuid.uuid4()),
+            "article_number_7": f"8{tag[:6]}",
+            "material": "PE", "material_thickness": 60.0,
+            "width": 120.0, "length": 240.0,
+        }],
+    }
+    r = requests.post(f"{BASE_URL}/api/articles", json=article_payload, headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    article = r.json()["article"]
+    bag["articles"].append(article["id"])
+
+    r = requests.post(
+        f"{BASE_URL}/api/stock-articles",
+        json={"article_id": article["id"], "variant_id": article["variants"][0]["id"],
+              "price_per_1000": 88.0, "purchase_price_per_1000": 55.0,
+              "min_stock": 1000, "initial_quantity": 10000},
+        headers=headers, timeout=TIMEOUT,
+    )
+    assert r.status_code == 200, r.text
+    stock_article = r.json()
+    bag["stock_articles"].append(stock_article["id"])
+
+    r = requests.post(
+        f"{BASE_URL}/api/customers",
+        json={"company": f"ZZ-Test Kunde {tag}", "customer_number": f"TMP-{tag}",
+              "customer_type": "kunde", "first_name": "Test", "last_name": f"Kunde {tag}"},
+        headers=headers, timeout=TIMEOUT,
+    )
+    assert r.status_code == 200, r.text
+    customer = r.json()
+    bag["customers"].append(customer["id"])
+
+    return {"article": article, "stock_article": stock_article, "customer": customer,
+            "bag": bag, "tag": tag}
+
+
+def _stock_position(scenario, quantity=4000, position_number=1):
+    article = scenario["article"]
+    return {
+        "position_number": position_number,
+        "article_id": article["id"],
+        "article_name": article["name"],
+        "variant_id": article["variants"][0]["id"],
+        "variant_number": article["variants"][0]["article_number_7"],
+        "quantity": quantity,
+        "price_per_1000": 88.0,
+        "purchase_price_per_1000": 55.0,
+        "staffed_prices": [{"quantity": quantity}],
+        "is_stock_item": True,
+        "stock_article_id": scenario["stock_article"]["id"],
+    }
+
+
+def _normal_position(scenario, position_number=2):
+    """Eine ganz gewöhnliche, zu produzierende Position — für den Mischfall."""
+    return {
+        "position_number": position_number,
+        "article_id": scenario["article"]["id"],
+        "article_name": scenario["article"]["name"],
+        "quantity": 20000,
+        "price_per_1000": 120.0,
+        "purchase_price_per_1000": 70.0,
+        "material": "PP", "material_thickness": 80.0,
+        "width": 300.0, "length": 400.0,
+        "staffed_prices": [{"quantity": 20000}],
+    }
+
+
+def _create_quote(headers, scenario, items):
+    r = requests.post(
+        f"{BASE_URL}/api/sales-quotes",
+        json={"customer_id": scenario["customer"]["id"], "items": items},
+        headers=headers, timeout=TIMEOUT,
+    )
+    assert r.status_code == 200, r.text
+    quote_id = r.json()["quote_id"]
+    scenario["bag"]["quotes"].append(quote_id)
+    return quote_id
+
+
+def _get_quote(headers, quote_id):
+    r = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}", headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _approve(headers, quote_id):
+    r = requests.put(f"{BASE_URL}/api/sales-quotes/{quote_id}",
+                     json={"status": "approved", "approved": True},
+                     headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+
+
+def _stock_row(headers, article_id):
+    body = requests.get(f"{BASE_URL}/api/internal-warehouse-stock",
+                        headers=headers, timeout=TIMEOUT).json()
+    return next((i for i in body["items"] if i["article_id"] == article_id), None)
+
+
+# ---------------------------------------------------------------- Angebot
+
+def test_lagerware_ueberlebt_die_angebotsanlage(headers, scenario):
+    """Ohne Modellfeld verwürfe Pydantic die Markierung beim `response_model`."""
+    quote_id = _create_quote(headers, scenario, [_stock_position(scenario)])
+    item = _get_quote(headers, quote_id)["items"][0]
+    assert item["is_stock_item"] is True
+    assert item["stock_article_id"] == scenario["stock_article"]["id"]
+    # Festpreis ist VK, nicht EK (utils/pricing.calculate_item_total)
+    assert item["price_per_1000"] == 88.0
+    assert item["purchase_price_per_1000"] == 55.0
+    assert item["total_price"] == pytest.approx(4000 * 88.0 / 1000, rel=1e-6)
+
+
+def test_normale_position_bleibt_ohne_lagerware_markierung(headers, scenario):
+    """Regressionsschutz: `is_stock_item` darf kein Angebot mit 422 abweisen."""
+    quote_id = _create_quote(headers, scenario, [_normal_position(scenario, position_number=1)])
+    item = _get_quote(headers, quote_id)["items"][0]
+    assert not item.get("is_stock_item")
+
+
+def test_lagerware_erzeugt_keine_neue_variante(headers, scenario):
+    """`_auto_link_articles` muss Lagerware überspringen — sonst stünde die Ware
+    unter zwei variant_ids und der Lager-Pick fände nichts."""
+    article_id = scenario["article"]["id"]
+    before = requests.get(f"{BASE_URL}/api/articles/{article_id}",
+                          headers=headers, timeout=TIMEOUT).json()
+    _create_quote(headers, scenario, [_stock_position(scenario)])
+    after = requests.get(f"{BASE_URL}/api/articles/{article_id}",
+                         headers=headers, timeout=TIMEOUT).json()
+    assert len(after["variants"]) == len(before["variants"])
+
+
+def test_lagerware_bekommt_keine_variantentabelle(headers, scenario):
+    """Varianten brächten Lieferant und EK zurück — die Position sähe wieder
+    bestellbar aus."""
+    position = _stock_position(scenario)
+    position["staffed_prices"] = [{"quantity": 4000}, {"quantity": 8000}]
+    quote_id = _create_quote(headers, scenario, [position])
+    assert _get_quote(headers, quote_id)["items"][0]["variants"] == []
+
+
+# ------------------------------------------------------------- Bestellung
+
+def test_reines_lagerware_angebot_erzeugt_keine_bestellung(headers, scenario):
+    quote_id = _create_quote(headers, scenario, [_stock_position(scenario)])
+    _approve(headers, quote_id)
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/convert-to-purchase-order",
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 400, r.text
+    assert "Lagerware" in r.json()["detail"]
+    # Status darf nicht auf `ordered` springen — es gibt keine Bestellung.
+    assert _get_quote(headers, quote_id)["status"] == "approved"
+
+
+def test_gemischtes_angebot_bestellt_nur_die_produktionsposition(headers, scenario):
+    quote_id = _create_quote(headers, scenario,
+                             [_stock_position(scenario), _normal_position(scenario)])
+    _approve(headers, quote_id)
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/convert-to-purchase-order",
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert len(data.get("skipped_stock_items") or []) == 1
+
+    order_id = data.get("order_id") or data["orders"][0]["order_id"]
+    scenario["bag"]["orders"].append(order_id)
+    order = requests.get(f"{BASE_URL}/api/purchase-orders/{order_id}",
+                         headers=headers, timeout=TIMEOUT).json()
+    assert len(order["items"]) == 1
+    assert not order["items"][0].get("is_stock_item")
+
+
+def test_angebot_ohne_lagerware_meldet_keine_uebersprungenen(headers, scenario):
+    """Die Antwortform darf sich für bestehende Aufrufer nicht ändern."""
+    quote_id = _create_quote(headers, scenario, [_normal_position(scenario, position_number=1)])
+    _approve(headers, quote_id)
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/convert-to-purchase-order",
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    assert "skipped_stock_items" not in r.json()
+    order_id = r.json().get("order_id") or r.json()["orders"][0]["order_id"]
+    scenario["bag"]["orders"].append(order_id)
+
+
+# --------------------------------------------------------- Auslagern (AB)
+
+def _confirmation_from(headers, scenario, items):
+    quote_id = _create_quote(headers, scenario, items)
+    _approve(headers, quote_id)
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/convert-to-confirmation",
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    confirmation_id = r.json()["confirmation_id"]
+    scenario["bag"]["confirmations"].append(confirmation_id)
+    return confirmation_id
+
+
+def test_lagerware_ueberlebt_die_auftragsbestaetigung(headers, scenario):
+    confirmation_id = _confirmation_from(headers, scenario, [_stock_position(scenario)])
+    r = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                     headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    items = r.json()["items"]
+    assert len(items) == 1
+    assert items[0]["open_quantity"] == 4000
+    assert items[0]["available"] == 10000
+
+
+def test_auslagern_senkt_den_bestand_und_legt_eine_kundenposition_an(headers, scenario):
+    confirmation_id = _confirmation_from(headers, scenario, [_stock_position(scenario)])
+    preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                           headers=headers, timeout=TIMEOUT).json()
+    item_id = preview["items"][0]["item_id"]
+
+    r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                      json={"picks": [{"item_id": item_id, "quantity": 4000}]},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    assert r.json()["success"] is True
+    assert r.json()["results"][0]["consumed_qty"] == 4000
+
+    assert _stock_row(headers, scenario["article"]["id"])["offen"] == 6000
+
+    # Position liegt jetzt beim Kunden und damit in der Pickliste
+    packing = requests.get(f"{BASE_URL}/api/packing-items",
+                           headers=headers, timeout=TIMEOUT).json()
+    mine = [p for p in packing
+            if p.get("order_confirmation_id") == confirmation_id]
+    assert len(mine) == 1
+    scenario["bag"]["packing_items"].append(mine[0]["id"])
+    assert mine[0]["customer_id"] == scenario["customer"]["id"]
+    assert mine[0]["status"] == "in_verpackung"
+    assert mine[0]["quantity_production"] == 4000
+
+
+def test_teilmengen_sind_wiederholbar(headers, scenario):
+    confirmation_id = _confirmation_from(headers, scenario, [_stock_position(scenario)])
+    preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                           headers=headers, timeout=TIMEOUT).json()
+    item_id = preview["items"][0]["item_id"]
+
+    for qty in (1500, 2500):
+        r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                          json={"picks": [{"item_id": item_id, "quantity": qty}]},
+                          headers=headers, timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+        assert r.json()["results"][0]["consumed_qty"] == qty
+
+    after = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                         headers=headers, timeout=TIMEOUT).json()["items"][0]
+    assert after["picked_quantity"] == 4000
+    assert after["open_quantity"] == 0
+
+    packing = requests.get(f"{BASE_URL}/api/packing-items", headers=headers, timeout=TIMEOUT).json()
+    for p in packing:
+        if p.get("order_confirmation_id") == confirmation_id:
+            scenario["bag"]["packing_items"].append(p["id"])
+
+
+def test_mehr_als_offen_wird_abgelehnt(headers, scenario):
+    confirmation_id = _confirmation_from(headers, scenario, [_stock_position(scenario)])
+    preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                           headers=headers, timeout=TIMEOUT).json()
+    item_id = preview["items"][0]["item_id"]
+
+    r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                      json={"picks": [{"item_id": item_id, "quantity": 9000}]},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    assert r.json()["success"] is False
+    assert "offen" in r.json()["results"][0]["message"]
+    # Bestand unangetastet
+    assert _stock_row(headers, scenario["article"]["id"])["offen"] == 10000
+
+
+def test_unterdeckung_entnimmt_anteilig_statt_abzubrechen(headers, scenario):
+    """„Warnen, nicht blockieren": die Differenz wird nachbestellt."""
+    confirmation_id = _confirmation_from(headers, scenario,
+                                         [_stock_position(scenario, quantity=15000)])
+    preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                           headers=headers, timeout=TIMEOUT).json()
+    item = preview["items"][0]
+    assert item["open_quantity"] == 15000
+    assert item["available"] == 10000
+
+    r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                      json={"picks": [{"item_id": item["item_id"], "quantity": 15000}]},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    result = r.json()["results"][0]
+    assert result["consumed_qty"] == 10000
+    assert result["shortfall"] == 5000
+    assert _stock_row(headers, scenario["article"]["id"])["stock_level"] == "empty"
+
+    packing = requests.get(f"{BASE_URL}/api/packing-items", headers=headers, timeout=TIMEOUT).json()
+    for p in packing:
+        if p.get("order_confirmation_id") == confirmation_id:
+            scenario["bag"]["packing_items"].append(p["id"])
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

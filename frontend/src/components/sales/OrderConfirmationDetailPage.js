@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Button } from '../ui/button';
 import { useToast } from '../../hooks/use-toast';
-import { ArrowLeft, Save, Trash2, Edit, FileDown, Mail, Send, ChevronDown, Truck, GitBranch, Settings, FileText as Template } from 'lucide-react';
+import { ArrowLeft, Save, Trash2, Edit, FileDown, Mail, Send, ChevronDown, Truck, GitBranch, Settings, FileText as Template, Warehouse } from 'lucide-react';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import ProjectModal from '../ProjectModal';
 import TransportCalculatorModal from './quote/TransportCalculatorModal';
@@ -12,6 +12,7 @@ import DecorateArticleModal from './quote/DecorateArticleModal';
 import QuoteItemCard from './quote/QuoteItemCard';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import AuditLogCard from '../shared/AuditLogCard';
+import StockPickModal from './confirmation/StockPickModal';
 
 import { useConfirm } from '../../hooks/useConfirm';
 const OrderConfirmationDetailPage = ({ apiClient }) => {
@@ -36,6 +37,9 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
   const [showTemplateManager, setShowTemplateManager] = useState(false);
   const [showDecorateModal, setShowDecorateModal] = useState(false);
   const [decorateItemIndex, setDecorateItemIndex] = useState(null);
+  // Lagerware: wird nicht bestellt, sondern hier aus dem eigenen Lager entnommen
+  const [showStockPickModal, setShowStockPickModal] = useState(false);
+  const [stockPickSubmitting, setStockPickSubmitting] = useState(false);
 
   // Notes
   const [noteTemplates, setNoteTemplates] = useState([]);
@@ -135,6 +139,35 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       navigate('/sales/order-confirmations');
     } catch (error) {
       toast({ title: "Fehler", description: "Auftragsbestätigung konnte nicht gelöscht werden.", variant: "destructive" });
+    }
+  };
+
+  // Lagerware wird nicht bestellt: nach der Freigabe wird sie hier aus dem
+  // eigenen Lager entnommen und landet direkt in der Pickliste beim Kunden.
+  // Teilmengen sind erlaubt, der Aufruf ist deshalb wiederholbar.
+  const hasStockItems = (confirmation?.items || []).some((i) => i.is_stock_item);
+
+  const confirmStockPick = async (payload) => {
+    setStockPickSubmitting(true);
+    try {
+      const res = await apiClient.post(`/order-confirmations/${confirmationId}/pick-stock`, payload);
+      const failed = (res.data.results || []).filter((r) => !r.ok);
+      toast({
+        title: res.data.success ? 'Ausgelagert' : 'Nicht ausgelagert',
+        description: res.data.message,
+        variant: res.data.success ? undefined : 'destructive',
+        duration: failed.length ? 8000 : undefined,
+      });
+      setShowStockPickModal(false);
+      loadData();
+    } catch (error) {
+      toast({
+        title: 'Fehler',
+        description: error.response?.data?.detail || 'Auslagern fehlgeschlagen',
+        variant: 'destructive',
+      });
+    } finally {
+      setStockPickSubmitting(false);
     }
   };
 
@@ -242,6 +275,18 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
                 <Truck className="h-4 w-4" />
                 <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Transportrechner</span>
               </Button>
+              {hasStockItems && (
+                <Button
+                  variant="outline"
+                  onClick={() => setShowStockPickModal(true)}
+                  data-testid="confirmation-stock-pick-btn"
+                  className="relative group"
+                  title="Lagerware auslagern"
+                >
+                  <Warehouse className="h-4 w-4 mr-2" />
+                  Lagerware auslagern
+                </Button>
+              )}
               {/* Senden Dropdown */}
               <div className="relative" ref={sendMenuRef}>
                 <Button variant="default" onClick={() => setShowSendMenu(!showSendMenu)} data-testid="send-btn">
@@ -437,6 +482,14 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       <EmailModal show={showEmailModal} onClose={() => setShowEmailModal(false)} quote={confirmation} quoteId={confirmationId} apiClient={apiClient} toast={toast} onDataRefresh={loadData} documentType="confirmation" documentNumber={confirmation.confirmation_number} />
       <TransportCalculatorModal show={showTransportModal} onClose={() => setShowTransportModal(false)} quote={confirmation} quoteId={confirmationId} apiClient={apiClient} toast={toast} editing={editing} editForm={editForm} onDataRefresh={loadData} saveEndpoint={saveEndpoint} />
       <DecorateArticleModal show={showDecorateModal} onClose={() => { setShowDecorateModal(false); setDecorateItemIndex(null); }} quote={confirmation} quoteId={confirmationId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} itemIndex={decorateItemIndex} onDataRefresh={loadData} saveEndpoint={saveEndpoint} />
+      <StockPickModal
+        open={showStockPickModal}
+        onClose={() => setShowStockPickModal(false)}
+        onConfirm={confirmStockPick}
+        apiClient={apiClient}
+        confirmationId={confirmationId}
+        submitting={stockPickSubmitting}
+      />
       {showProjectModal && confirmation.project_number && (
         <ProjectModal projectNumber={confirmation.project_number} onClose={() => setShowProjectModal(false)} />
       )}

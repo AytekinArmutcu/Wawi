@@ -97,6 +97,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 | `suppliers.py` | Lieferanten |
 | `articles.py` | Artikel + Varianten + Lagerbestand/Bewegungen |
 | `samples.py` | **Musterlager** — Buchung aus dem Wareneingang, Bestand je Artikel/Variante, Bewegungshistorie |
+| `stock_articles.py` | **Lagerware** — Stammsätze mit Festpreis und Mindestbestand, Zugangsbuchung (§5.5c) |
 | `sales.py` (2163 Z.) | Verkaufsanfragen, Angebote (inkl. Direktanlage, §5.1b), Auftragsbestätigungen, Laufzettel, Ordner, Konvertierungen, PDFs/E-Mails |
 | `purchase.py` (2187 Z.) | Einkaufsanfragen, Bestellungen, **Produktionsplan + Lieferungen** |
 | `warehouse.py` (1337 Z.) | Wareneingang, Kommissionierung, Warenausgang, Toleranzprüfung, Abweichungs-Mails |
@@ -168,6 +169,24 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `templateSchema.js` | Schema-Loader + Cache (`loadTemplateSchema`) | `TemplateValuesDisplay`, beide `DecorateArticleModal` |
 | `templateValueFormat.js` | `formatTemplateValueText`, `evaluateCondition`, `getPrimary/getAlternatives` | `DynamicFormRenderer`, `decorationFields` |
 | `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
+| `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal` |
+| `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
+
+**Kunden und Ansprechpartner haben kein Feld `name`.** Ein Kunde hat `company`
+oder Vor-/Nachname, ein `ContactPerson` hat `first_name`/`last_name`/`function`
+(Enum, kein `role`). Wer `c.name` liest, rendert stillschweigend nichts — das
+war bis 2026-08-17 im Kunden-Dropdown der Einkaufsanfrage und bei den
+Ansprechpartnern der Bestellung der Fall. Für Kontakte gibt es dafür
+`shared/contactLabels`, für Kunden `customerLabel` in
+`purchase-inquiries/usePurchaseInquiries.js`.
+
+**Produktsuche:** `matchArticles(articles, term)` liefert `{ article, variants }`,
+wobei `variants` **nur die Treffer** über die `article_number_7` enthält. Die
+Oberfläche zeigt sie als eigene, eingerückte Zeilen unter dem Produkt; ein Klick
+darauf setzt Produkt **und** Artikel in einem Patch. Wer eine Nummer eintippt,
+meint genau diesen Artikel und soll sie nicht im zweiten Feld erneut suchen.
+Bis 2026-08-16 filterte `InquiryPositionForm` trotz des Platzhalters
+„Name, Nummer" ausschließlich über den Produktnamen.
 
 **Legacy-Warnung:** In `models/enums.py` existieren noch alte Enums
 (`BoxType`, `InlayType`, `DieCutType`, `MaterialFinish` …). Die zugehörigen
@@ -189,6 +208,7 @@ Vier Wege führen zu einem `sales_quote` — drei Konvertierungen und seit
 | Schatten-Quote beim Quick-Create aus dem Produktionsplan | `purchase.py` |
 | **Direkt, ohne Anfrage** | `POST /sales-quotes` (UI: Verkauf → Angebote → „Neues Angebot") |
 | **Duplizieren eines bestehenden Angebots** | derselbe `POST /sales-quotes` (UI: Detailseite → „Duplizieren") |
+| **Aus Lagerware** | derselbe `POST /sales-quotes`, Position mit `is_stock_item` (§5.5c) |
 
 Die Direktanlage geht, weil **kein** Folgeschritt auf `sales_inquiries` zugreift —
 Freigabe, PDF, E-Mail, AB und Bestellung kommen ohne Anfrage aus. Zu beachten:
@@ -274,6 +294,31 @@ Falsy-Werte (`None`/`""`/`False`/`0`) gelten als „abwesend".
 Format: `PREFIX-JJJJ-NNNNN`. Cache wird bei Regeländerung invalidiert
 (`invalidate_number_sequence_cache()`).
 
+**Die Nummer kommt aus einem persistenten Zähler**, seit 2026-08-17: Collection
+`number_counters`, ein Dokument je Belegart und Jahr (`sales_quote:2026`),
+hochgezählt per atomarem `$inc` in `_next_counter`. Unique-Index auf `key`
+(angelegt in `server.py`), damit zwei gleichzeitige Erstzugriffe nicht beide
+denselben Zähler anlegen.
+
+- **Nie aus dem Bestand ableiten.** Vorher galt `count(docs) + 1` bzw.
+  `max(Nummer) + 1`. Beides vergibt nach einer **Löschung** eine bereits
+  verwendete Nummer erneut, und beides erzeugt bei gleichzeitigen Anfragen
+  Duplikate (nachgewiesen: 10 parallele Anlagen). Zwei Belege mit derselben
+  Nummer sind in einer Buchhaltung nicht reparierbar.
+- **Löschen hinterlässt bewusst eine Lücke.** Das ist die gewollte Seite des
+  Kompromisses — eine erklärbare Lücke ist harmlos, eine doppelte Belegnummer
+  nicht.
+- **Erstbefüllung:** Existiert der Zähler noch nicht, richtet ihn `_max_suffix`
+  am höchsten vorhandenen Beleg aus (`seed`-Funktion je Generator). Ein
+  bestehendes System fängt nach dem Update also **nicht** wieder bei 1 an. Die
+  Funktion läuft nur genau einmal je Zähler.
+- **Unternummern** wie `BEST-2026-00001-2` (ein Auftrag je Lieferant) ziehen
+  **keinen** eigenen Zähler; sie entstehen im Aufrufer aus der Basisnummer. Die
+  Regex `^PREFIX-JJJJ-\d+$` schließt sie deshalb aus.
+- Der Zählerschlüssel enthält **kein Präfix**: wird es in den Geschäftsregeln
+  geändert, läuft die Reihe weiter, statt bei 1 neu zu beginnen und alte
+  Nummern zu spiegeln.
+
 ### 5.4 Gewichts- und Preisberechnung
 
 - `utils/weight.py` — Formel-Parser mit **AST-basiertem Safe-Evaluator** (kein `eval`!),
@@ -305,6 +350,9 @@ Format: `PREFIX-JJJJ-NNNNN`. Cache wird bei Regeländerung invalidiert
 KW-Verschiebung — die Aktionen liegen im **Produktionsplan**, der Wareneingang zeigt nur Status.
 
 ### 5.5a Lagerbestand (eigenes Lager)
+
+> Die **Lagerware-Stammsätze** (Festpreis, Mindestbestand, Warnungen, Verkauf
+> aus dem Lager) stehen in **§5.5c**. Hier geht es nur um den Bestand selbst.
 
 Es gibt **keine Bestands-Collection**. Der Lagerbestand sind die `packing_items`,
 deren Kunde der systemweite **Lager-Kunde** ist (`customers.is_internal_warehouse`,
@@ -461,6 +509,91 @@ fielen in denselben Topf. Deshalb löst
 `position_number` erst die Bestellposition auf; ohne sie wird die Buchung mit 400
 abgelehnt statt falsch zu gruppieren.
 
+### 5.5c Lagerware (Stammsätze, Warnungen, Verkauf aus dem Lager)
+
+Eine **Lagerware** ist ein Produkt, das dauerhaft vorgehalten, regelmäßig
+nachbestellt und oft direkt vom Lager zum Kunden geschickt wird. Seit
+2026-08-16 hat sie einen eigenen Stammsatz in `stock_articles`
+(`models/stock_article.py`, Endpunkte in `routes/stock_articles.py`).
+
+> **Der Stammsatz führt niemals eine Menge.** Der Bestand sind und bleiben die
+> `packing_items` (§5.5a). Im Stammsatz steht nur, was sich daraus *nicht*
+> ableiten lässt: `price_per_1000` (VK-Festpreis), `purchase_price_per_1000`
+> (EK, optional), `min_stock`, Lieferant für die Nachbestellung, `is_active`.
+> Seine bloße Existenz ist der zweite Zweck — ohne ihn verschwände eine
+> aufgebrauchte Ware mitsamt Zeile und niemand erführe, dass sie leer ist.
+
+- **Schlüssel** ist `(article_id, variant_id)`, nach dem Anlegen unveränderlich
+  — daran hängt der bereits gebuchte Bestand. `""` und `None` sind dieselbe
+  Aussage; `normalize_variant_id` (+ Validator im Modell) erzwingt das, weil
+  ein Unique-Index beides unterscheidet, der Join und `perform_lager_pick`
+  aber nicht.
+- **Zugang ohne Bestellung:** `POST /stock-articles/{id}/booking` →
+  `logistics_service.book_stock_in`. Legt **immer eine neue** Lagerposition an
+  (Status `offen`) und schreibt bewusst **keine** `purchase_order_id`: der
+  Wareneingang erkennt über `purchase_order_id + position_number`, ob zu einer
+  Bestellposition schon ein Item existiert. Der zweite Weg ins Lager bleibt die
+  Bestellung auf den Lager-Kunden (§5.5a) — dafür gibt es an der Zeile
+  „Nachbestellen" (`/purchase/inquiries?stock_article=<id>`).
+- **`DELETE /stock-articles/{id}` entfernt nur den Stammsatz.** Die Positionen
+  bleiben stehen — sie sind der echte Bestand, den zu löschen wäre ein
+  Warenverlust per Mausklick. Die Ware fällt auf `unmanaged` zurück.
+- **Warnstufe:** `logistics_service.stock_level(available_qty, master)` ist die
+  **einzige** Stelle der Einstufung — Lagerbestand-Tab und Dashboard-Kachel
+  hängen beide daran, nie clientseitig nachbauen.
+
+  | Stufe | Bedeutung |
+  |---|---|
+  | `unmanaged` | kein **oder inaktiver** Stammsatz — Restposten sind keine Lagerware, stillgelegte auch nicht |
+  | `empty` | Lagerware ohne verfügbare Menge (rot „leer") |
+  | `low` | unter `min_stock` (gelb „fast leer"); `min_stock = 0` heißt „nur bei 0 warnen" |
+  | `ok` | alles in Ordnung |
+
+  Bezugsgröße ist **`offen`**, nicht die Summe über `STOCK_STATUSES`: nur diese
+  Menge kann `perform_lager_pick` entnehmen. Über die Gesamtsumme zu warnen
+  käme zu spät — der Bestand sähe voll aus, während nichts mehr lieferbar ist.
+- **`GET /internal-warehouse-stock` wurde rein additiv erweitert** (§5.5a: die
+  Antwortschlüssel sind Vertrag). Neu je Zeile `stock_article` und
+  `stock_level`, in `totals` die Zähler `kritisch` und `lagerartikel`.
+  Lagerwaren **ohne** Bestand kommen als eigene Zeilen mit Mengen 0 mit.
+- **Migration:** `python -m backend.scripts.migrate_stock_articles` (idempotent)
+  legt den Unique-Index an und erzeugt aus vorhandenem Lagerbestand Stammsätze
+  — **inaktiv und ohne Preis**, weil beides eine kaufmännische Entscheidung ist.
+
+**Verkauf aus dem Lager.** Eine Angebotsposition mit `is_stock_item` wird
+**nicht bestellt**, sondern nach der Freigabe über die Auftragsbestätigung aus
+dem Bestand entnommen:
+
+| Schritt | Stelle |
+|---|---|
+| Auswahl im Angebot | `sales/quote/form/StockArticlePicker.jsx`, oder Deep-Link `/sales/quotes?stock_article=<id>` |
+| Bestellung | `convert-to-purchase-order` **überspringt** Lagerware und meldet sie in `skipped_stock_items` |
+| Auslagern | Button auf der AB → `POST /order-confirmations/{id}/pick-stock` |
+
+- **`build_quote_item` setzt `is_stock_item` explizit über `bool(...)`** und
+  **nicht** über `_QUOTE_ITEM_COPIED_FIELDS` — dort lieferte `src.get()` bei
+  jedem normalen Angebot `None`, und die Vorabvalidierung `SalesQuote(**quote)`
+  scheiterte damit mit 422. Deshalb ist das Feld zusätzlich `Optional[bool]`.
+- **Lagerware bekommt keine Varianten** (`build_quote_item` leert sie) und wird
+  von `_auto_link_articles` **übersprungen**: die Variante existiert bereits,
+  und die Position trägt nicht die volle Spezifikation — der Fingerprint träfe
+  nie und es entstünde bei jedem Angebot eine Geistervariante.
+- **Ohne den Lagerware-Filter in `convert-to-purchase-order`** fiele die
+  Position in die `_no_supplier`-Gruppe und erzeugte eine Bestellung ohne
+  Empfänger. Ein Angebot **nur** aus Lagerware liefert 400; der Status bleibt
+  `approved`, denn `ordered` behauptete eine Bestellung.
+- **Im Formular** überspringt der Varianten-Regenerierungs-Effekt
+  `is_stock_item` und `variantSigRef` wird vorbelegt — sonst baute eine zweite
+  Staffelmenge eine Variantentabelle und verdrängte das VK-Feld mit dem
+  Festpreis (dieselbe Falle wie beim Duplizieren, §5.1b).
+- **Überdeckung wird gewarnt, nicht blockiert** — weder im Angebot noch beim
+  Auslagern. Ein Angebot reserviert nichts; `pick-stock` entnimmt bei
+  Unterdeckung anteilig und meldet den Rest, statt abzubrechen.
+- **`pick-stock` ist wiederholbar:** `item.picked_quantity` wächst kumulativ,
+  ein zweiter Aufruf zieht nur den Rest. Es gibt **keine Mongo-Transaktion**,
+  deshalb wird ausschließlich die tatsächlich entnommene `consumed_qty`
+  fortgeschrieben — nie die angeforderte.
+
 ### 5.6 Umsatzsteuer, Rechnungs-PDF und E-Rechnung
 
 **Ein Weg, ein Dokument:** `GET /api/invoices/{id}/pdf` liefert das Rechnungs-PDF
@@ -613,6 +746,8 @@ mitschicken: Einkaufsanfrage, Angebot, Auftragsbestätigung, Bestellung. Die
 ## 6. MongoDB-Collections
 
 `users` · `customers` (inkl. Interessenten) · `suppliers` · `articles` ·
+`stock_articles` (Lagerware-Stammsätze, §5.5c) ·
+`number_counters` (laufende Belegnummern, §5.3) ·
 `sample_articles` · `sample_movements` ·
 `sales_inquiries` · `sales_quotes` · `order_confirmations` ·
 `purchase_inquiries` · `purchase_orders` · `production_plan` · `running_sheets` ·
@@ -796,6 +931,8 @@ mitziehen:
 | Kommissioniert (Warenausgang) | Status `packed` |
 | Druckdaten (Kunden-Tab) | `documents` / `customer_files` |
 | Klischeekosten pro Farbe | `cliche_costs` (× `cliche_multiplier`) |
+| Lagerware | `stock_articles` (Stammsatz) bzw. `is_stock_item` (Angebotsposition) |
+| Festpreis | `price_per_1000` am Lagerartikel — VK, im Angebot überschreibbar |
 
 Verbformen im Lager-/Logistikprozess bleiben bewusst beim alten Wort: Status
 „Wird verpackt", Spalte „Verpackt/Prod.", Badge „JETZT VERPACKEN", „Stk. verpackt".

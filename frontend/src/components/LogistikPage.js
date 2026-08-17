@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useToast } from '../hooks/use-toast';
 import { PackageCheck, Truck, FileText, Warehouse } from 'lucide-react';
 import PacklistTab from './logistics/PacklistTab';
@@ -15,7 +16,13 @@ const tabs = [
 
 const LogistikPage = () => {
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = useState('packliste');
+  const location = useLocation();
+  // Direktsprung von außen, z. B. aus der Dashboard-Kachel „Lagerware kritisch"
+  // (`?tab=lagerbestand&critical=1`). Nur der Startwert — danach klickt der
+  // Nutzer die Tabs wie gewohnt.
+  const params = new URLSearchParams(location.search);
+  const initialTab = tabs.some(t => t.key === params.get('tab')) ? params.get('tab') : 'packliste';
+  const [activeTab, setActiveTab] = useState(initialTab);
 
   return (
     <div className="p-6 max-w-[1400px] mx-auto">
@@ -59,7 +66,7 @@ const LogistikPage = () => {
         <DeliveryNoteTab toast={toast} />
       )}
       {activeTab === 'lagerbestand' && (
-        <StockTab toast={toast} />
+        <StockTab toast={toast} initialCriticalOnly={params.get('critical') === '1'} />
       )}
     </div>
   );

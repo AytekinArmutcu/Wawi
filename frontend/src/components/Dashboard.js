@@ -13,7 +13,8 @@ const Dashboard = ({ apiClient }) => {
     overdue_invoices: 0,
     total_credit_notes: 0,
     total_commissions: 0,
-    warehouse_stock_quantity: 0
+    warehouse_stock_quantity: 0,
+    critical_stock_articles: 0
   });
   const [loading, setLoading] = useState(true);
 
@@ -96,7 +97,19 @@ const Dashboard = ({ apiClient }) => {
       value: `${(stats.warehouse_stock_quantity || 0).toLocaleString('de-DE')} Stk.`,
       icon: Warehouse,
       color: 'text-orange-600',
-      bgColor: 'bg-orange-50'
+      bgColor: 'bg-orange-50',
+      onClick: () => navigate('/logistik?tab=lagerbestand')
+    },
+    {
+      // Lagerwaren, die leer sind oder unter ihrem Mindestbestand liegen.
+      // Die Einstufung kommt vom Server (`logistics_service.stock_level`) –
+      // hier wird nur angezeigt, nie nachgerechnet.
+      title: 'Lagerware kritisch',
+      value: stats.critical_stock_articles || 0,
+      icon: AlertTriangle,
+      color: stats.critical_stock_articles ? 'text-red-600' : 'text-gray-400',
+      bgColor: stats.critical_stock_articles ? 'bg-red-50' : 'bg-gray-50',
+      onClick: () => navigate('/logistik?tab=lagerbestand&critical=1')
     }
   ];
 
@@ -120,7 +133,12 @@ const Dashboard = ({ apiClient }) => {
         {statCards.map((stat, index) => {
           const Icon = stat.icon;
           return (
-            <div key={index} className="card">
+            <div
+              key={index}
+              className={`card ${stat.onClick ? 'cursor-pointer hover:shadow-md transition-shadow' : ''}`}
+              onClick={stat.onClick}
+              data-testid={stat.onClick ? `dashboard-card-${index}` : undefined}
+            >
               <div className="card-body">
                 <div className="flex items-center">
                   <div className={`p-3 rounded-lg ${stat.bgColor}`}>

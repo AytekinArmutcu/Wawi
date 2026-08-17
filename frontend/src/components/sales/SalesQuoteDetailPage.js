@@ -216,15 +216,28 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
     try {
       const response = await apiClient.post(`/sales-quotes/${quoteId}/convert-to-purchase-order`);
       const data = response.data;
+      // Lagerware wird nicht bestellt — der Server überspringt sie und nennt
+      // sie hier, damit niemand sie später vergeblich in der Bestellung sucht.
+      const skipped = data.skipped_stock_items || [];
+      const skippedNote = skipped.length > 0
+        ? ` Nicht bestellt (Lagerware): ${skipped.map(s => s.article_name).join(', ')} — über die Auftragsbestätigung auslagern.`
+        : '';
       if (data.orders && data.orders.length > 1) {
         const details = data.orders.map(o => `${o.order_number} (${o.supplier_name})`).join(', ');
-        toast({ title: "Erfolg", description: `${data.orders.length} Bestellungen erstellt: ${details}` });
+        toast({ title: "Erfolg", description: `${data.orders.length} Bestellungen erstellt: ${details}${skippedNote}`, duration: skipped.length ? 8000 : undefined });
       } else {
-        toast({ title: "Erfolg", description: `Einkaufsbestellung ${data.order_number} erstellt` });
+        toast({ title: "Erfolg", description: `Einkaufsbestellung ${data.order_number} erstellt${skippedNote}`, duration: skipped.length ? 8000 : undefined });
       }
       navigate(`/sales/quotes`);
     } catch (error) {
-      toast({ title: "Fehler", description: "Konvertierung fehlgeschlagen", variant: "destructive" });
+      // Der „nur Lagerware"-Fall erklärt sich selbst — die Server-Meldung
+      // sagt, wo die Ware stattdessen herkommt.
+      toast({
+        title: "Fehler",
+        description: error.response?.data?.detail || "Konvertierung fehlgeschlagen",
+        variant: "destructive",
+        duration: 8000,
+      });
     }
   };
 

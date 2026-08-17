@@ -13,9 +13,14 @@ const SalesQuotesPage = ({ apiClient }) => {
   const confirm = useConfirm();
   const { toast } = useToast();
   // Neues Angebot direkt anlegen — ohne vorherige Anfrage. `?duplicate=<id>`
-  // öffnet dasselbe Formular, vorbefüllt aus einem bestehenden Angebot.
+  // öffnet dasselbe Formular, vorbefüllt aus einem bestehenden Angebot;
+  // `?stock_article=<id>` vorbefüllt aus einer Lagerware (Logistik →
+  // Lagerbestand → „Angebot erstellen"). Beide legen erst beim Speichern einen
+  // Beleg an, ein Abbruch hinterlässt also keine Lücke im Nummernkreis.
   const [showForm, setShowForm] = useState(false);
-  const duplicateFrom = new URLSearchParams(location.search).get('duplicate');
+  const searchParams = new URLSearchParams(location.search);
+  const duplicateFrom = searchParams.get('duplicate');
+  const stockArticleId = searchParams.get('stock_article');
   const [quotes, setQuotes] = useState([]);
   const [folders, setFolders] = useState([]);
   const [users, setUsers] = useState([]);
@@ -41,8 +46,8 @@ const SalesQuotesPage = ({ apiClient }) => {
   }, []);
 
   useEffect(() => {
-    if (duplicateFrom) setShowForm(true);
-  }, [duplicateFrom]);
+    if (duplicateFrom || stockArticleId) setShowForm(true);
+  }, [duplicateFrom, stockArticleId]);
 
   const fetchData = async () => {
     try {
@@ -153,19 +158,23 @@ const SalesQuotesPage = ({ apiClient }) => {
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">
-            {duplicateFrom ? 'Angebot duplizieren' : 'Neues Angebot'}
+            {duplicateFrom ? 'Angebot duplizieren'
+              : stockArticleId ? 'Angebot über Lagerware' : 'Neues Angebot'}
           </h1>
           <p className="text-gray-600">
             {duplicateFrom
               ? 'Kopie anpassen — die Angebotsnummer wird beim Speichern vergeben'
-              : 'Angebot direkt anlegen — ohne vorherige Anfrage'}
+              : stockArticleId
+                ? 'Ware aus dem eigenen Lager anbieten — Festpreis ist vorbelegt'
+                : 'Angebot direkt anlegen — ohne vorherige Anfrage'}
           </p>
         </div>
         <QuoteFormView
-          key={duplicateFrom || 'new'}
+          key={duplicateFrom || stockArticleId || 'new'}
           apiClient={apiClient}
           toast={toast}
           duplicateFrom={duplicateFrom}
+          stockArticleId={stockArticleId}
           onClose={() => { setShowForm(false); navigate('/sales/quotes'); fetchData(); }}
         />
       </div>

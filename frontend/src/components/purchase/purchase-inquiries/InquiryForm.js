@@ -3,6 +3,7 @@ import { Plus, Save, X } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import InquiryPositionCard from './InquiryPositionCard';
+import { customerLabel } from './usePurchaseInquiries';
 
 const InquiryForm = ({
   editingInquiryId, customers, folders,
@@ -29,9 +30,22 @@ const InquiryForm = ({
       <div className="grid grid-cols-3 gap-4">
         <div>
           <label className="form-label">Kunde *</label>
-          <select className="form-input" value={selectedCustomer} onChange={(e) => setSelectedCustomer(e.target.value)}>
+          <select
+            className="form-input"
+            value={selectedCustomer}
+            onChange={(e) => setSelectedCustomer(e.target.value)}
+            data-testid="inquiry-customer-select"
+          >
             <option value="">Kunde auswählen...</option>
-            {customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {/* `customerLabel`, weil ein Kunde kein Feld `name` hat — das
+                Dropdown zeigte sonst für jeden Eintrag leeren Text. Das eigene
+                Lager wird gekennzeichnet: bei einer Nachbestellung soll auf
+                einen Blick klar sein, dass die Ware dorthin läuft. */}
+            {customers.map(c => (
+              <option key={c.id} value={c.id}>
+                {customerLabel(c)}{c.is_internal_warehouse ? ' (Eigenes Lager)' : ''}
+              </option>
+            ))}
           </select>
         </div>
         <div>

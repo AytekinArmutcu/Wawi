@@ -1,8 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { Warehouse, X } from 'lucide-react';
 import { Input } from '../../../ui/input';
+import { Button } from '../../../ui/button';
 import { InquiryPositionForm } from '../../salesinquiry/InquiryPositionForm';
 import ClicheCostsDisplay from '../../../shared/ClicheCostsDisplay';
 import { QuoteVariantsSection } from '../QuoteItemCard';
+import StockArticlePicker from './StockArticlePicker';
 import { positionQuantity } from './useQuoteForm';
 
 /**
@@ -15,18 +18,71 @@ import { positionQuantity } from './useQuoteForm';
  * Sobald Varianten entstehen (mehrere Mengen oder Material-Alternativen), werden
  * Preise und Lieferant je Variante gepflegt — die Felder auf Positionsebene
  * entfallen dann, der Server spiegelt die Basis-Variante beim Speichern zurück.
+ *
+ * **Lagerware** (`is_stock_item`) ist der Gegenentwurf: die Ware liegt fertig im
+ * Lager, es gibt weder Lieferant noch Lieferzeit noch Varianten. Der Festpreis
+ * ist vorbelegt und bleibt änderbar; übersteigt die Menge den freien Bestand,
+ * warnt das Formular, blockiert aber nicht — die Differenz wird nachbestellt.
  */
 const QuotePositionForm = ({ qf, position, posIndex }) => {
-  const hasVariants = (position.variants || []).length > 0;
+  const isStock = Boolean(position.is_stock_item);
+  const hasVariants = !isStock && (position.variants || []).length > 0;
   const update = (field, value) => qf.updatePosition(posIndex, field, value);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   // Die Menge wird nicht separat erfasst, sondern ist die erste Staffelmenge.
   const quantity = positionQuantity(position);
   const staffedCount = (position.staffed_prices || []).filter((sp) => Number(sp.quantity) > 0).length;
   const positionValue = position.total_price || 0;
 
+  const available = isStock ? qf.availableStock(position.article_id, position.variant_id) : 0;
+  const shortfall = isStock && quantity > available ? quantity - available : 0;
+
   return (
     <div className="space-y-0">
+      {/* Lagerware-Kopfzeile */}
+      <div className="flex items-center gap-2 flex-wrap mb-2" data-testid={`quote-pos-stock-bar-${posIndex}`}>
+        {isStock ? (
+          <>
+            <span className="text-[11px] font-semibold uppercase tracking-wide px-2 py-1 rounded border bg-emerald-50 text-emerald-700 border-emerald-200 inline-flex items-center gap-1">
+              <Warehouse className="h-3 w-3" /> Lagerware
+            </span>
+            <span className="text-xs text-gray-600">
+              Verfügbar: <strong className="tabular-nums">{available.toLocaleString('de-DE')}</strong> Stk.
+            </span>
+            <Button
+              type="button" size="sm" variant="outline" className="text-xs h-7"
+              onClick={() => setPickerOpen(true)}
+              data-testid={`quote-pos-stock-change-${posIndex}`}
+            >
+              Andere Lagerware
+            </Button>
+            <Button
+              type="button" size="sm" variant="ghost" className="text-xs h-7 text-gray-500"
+              onClick={() => qf.clearStockArticle(posIndex)}
+              data-testid={`quote-pos-stock-clear-${posIndex}`}
+            >
+              <X className="h-3 w-3 mr-1" /> Keine Lagerware
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button" size="sm" variant="outline" className="text-xs h-7"
+            onClick={() => setPickerOpen(true)}
+            data-testid={`quote-pos-stock-pick-${posIndex}`}
+          >
+            <Warehouse className="h-3 w-3 mr-1" /> Aus Lagerware wählen
+          </Button>
+        )}
+      </div>
+
+      <StockArticlePicker
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        onSelect={(sa) => { qf.applyStockArticle(posIndex, sa); setPickerOpen(false); }}
+        stockArticles={qf.stockArticles}
+        availableStock={qf.availableStock}
+      />
       <InquiryPositionForm
         showOrderImport={false}
         position={position}
@@ -109,7 +165,20 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
             />
           </div>
 
-          {!hasVariants && (
+          {shortfall > 0 && (
+            <div
+              className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+              data-testid={`quote-pos-stock-warning-${posIndex}`}
+            >
+              <strong>{shortfall.toLocaleString('de-DE')} Stk. mehr als auf Lager.</strong>{' '}
+              Verfügbar sind {available.toLocaleString('de-DE')} Stk. Das Angebot lässt sich
+              trotzdem speichern — die Differenz muss nachbestellt werden.
+            </div>
+          )}
+
+          {/* Lagerware hat keinen Lieferanten und keine Lieferzeit: sie liegt
+              fertig im Lager und wird über die Auftragsbestätigung ausgelagert. */}
+          {!hasVariants && !isStock && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="text-xs text-gray-600 block mb-1">Lieferant</label>
@@ -154,6 +223,13 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
             <p className="text-xs text-gray-500">
               Preise, Lieferant und Lieferzeit werden je Artikel gepflegt (Tabelle unten).
               Die Basis-Zeile gilt als Grundlage für die Position.
+            </p>
+          )}
+
+          {isStock && (
+            <p className="text-xs text-gray-500">
+              Lagerware wird nicht bestellt: nach der Freigabe wird sie auf der
+              Auftragsbestätigung über „Lagerware auslagern" aus dem Bestand entnommen.
             </p>
           )}
 
