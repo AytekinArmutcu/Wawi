@@ -23,6 +23,9 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   // Core state
   const [purchaseInquiry, setPurchaseInquiry] = useState(null);
   const [salesInquiry, setSalesInquiry] = useState(null);
+  // Läuft die Anfrage auf das eigene Lager? Dann gibt es keinen Kunden, dem man
+  // etwas anbietet — und damit den direkten Weg zur Bestellung.
+  const [warehouseId, setWarehouseId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState({ salesItems: [], notes: '', status: '' });
@@ -65,12 +68,14 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [piRes, suppRes, artRes] = await Promise.all([
+      const [piRes, suppRes, artRes, whRes] = await Promise.all([
         apiClient.get(`/purchase-inquiries/${inquiryId}`),
         apiClient.get('/suppliers'),
-        apiClient.get('/articles')
+        apiClient.get('/articles'),
+        apiClient.get('/customers/internal-warehouse').catch(() => ({ data: null })),
       ]);
       setPurchaseInquiry(piRes.data);
+      setWarehouseId(whRes.data?.id || null);
       const suppData = suppRes.data;
       setSuppliers(Array.isArray(suppData) ? suppData : suppData?.suppliers || []);
       const artData = artRes.data;
@@ -226,6 +231,42 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     }
   };
 
+  const isWarehouseInquiry = Boolean(
+    warehouseId && purchaseInquiry?.customer_id === warehouseId);
+
+  /**
+   * Direkt bestellen — nur bei Anfragen auf das eigene Lager.
+   *
+   * Dort gibt es keinen Kunden, dem man etwas anbietet; der Weg übers Angebot
+   * wäre eine Zusage an sich selbst. Der Server prüft das noch einmal und lehnt
+   * fremde Kunden ab.
+   */
+  const createOrder = async () => {
+    const ohneLieferant = (purchaseInquiry?.items || [])
+      .filter((i) => !i.supplier_id)
+      .map((i) => i.position_number);
+    if (ohneLieferant.length > 0) {
+      toast({
+        title: 'Lieferant fehlt',
+        description: `Ohne Lieferant lässt sich nicht bestellen — Position ${ohneLieferant.join(', ')} ergänzen.`,
+        variant: 'destructive', duration: 8000,
+      });
+      return;
+    }
+    try {
+      const res = await apiClient.post(`/purchase-inquiries/${inquiryId}/convert-to-order`);
+      toast({ title: 'Bestellung erstellt', description: res.data.message, duration: 8000 });
+      if (res.data.order_id) navigate(`/purchase/orders/${res.data.order_id}`);
+      else navigate('/purchase/orders');
+    } catch (error) {
+      toast({
+        title: 'Fehler',
+        description: error.response?.data?.detail || 'Bestellung konnte nicht erstellt werden',
+        variant: 'destructive', duration: 8000,
+      });
+    }
+  };
+
   const createQuote = async () => {
     const items = purchaseInquiry?.items || [];
     const missing = [];
@@ -342,6 +383,8 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         onSave={saveInquiry}
         onDelete={deleteInquiry}
         onCreateQuote={createQuote}
+        onCreateOrder={createOrder}
+        isWarehouseInquiry={isWarehouseInquiry}
         onOpenEmailModal={() => setShowEmailModal(true)}
         onOpenAllCalcReview={openAllCalcReview}
         onOpenProjectModal={() => setShowProjectModal(true)}

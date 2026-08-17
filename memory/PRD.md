@@ -1822,3 +1822,35 @@ Inventory management system ("Lager") with complete overhaul, core data model re
 - **Vorbestehend rot:** `test_combine_purchase_orders.py` (4×) erwartet
   `BEST-2026-00002`/`00004` und mindestens eine kombinierte Bestellung — nach
   dem DB-Reset existiert genau **eine** Bestellung und keine kombinierte.
+
+### Einkaufsanfrage fürs Lager direkt bestellbar – 2026-08-17
+- **Gemeldet:** Nach „Preise anfragen" gab es aus der Einkaufsanfrage nur den
+  Weg über ein Angebot — dieselbe Lücke wie beim Nachbestellen, eine Stufe
+  später. Aus einer EA führte bis dahin **ausschließlich**
+  `convert-to-quote`.
+- **Neu:** `POST /purchase-inquiries/{id}/convert-to-order`. Bewusst **auf den
+  Lager-Kunden beschränkt**: Bei einer Kundenanfrage soll der Kunde freigeben,
+  was bestellt wird — dort bleibt das Angebot der richtige Weg, und der Endpunkt
+  lehnt mit 400 und Begründung ab. Nur beim eigenen Lager gibt es niemanden,
+  dem man etwas anbietet.
+- **Verhalten wie `convert-to-purchase-order`:** je Lieferant eine Bestellung
+  (Unternummern `-1`, `-2`, … mit `parent_order_number`), Status `draft`,
+  Positionswert EK-basiert. Zusätzlich: `purchase_inquiry_id` und
+  `inquiry_number` am Beleg als Herkunft, `sales_quote_id` bleibt leer. Die
+  Anfrage wechselt auf `status: "ordered"`.
+- **`unit_price` von Anfang an gesetzt** — die Lehre aus dem quick-create-Fehler
+  vom selben Tag: ohne diesen Wert wäre die Bestellung nicht speicherbar
+  gewesen.
+- **Positionen ohne Lieferant** werden abgelehnt (mit Nennung der
+  Positionsnummern); das Frontend prüft das zusätzlich vorab, damit man den
+  Fehler früher sieht.
+- **UI:** Der Eintrag „Bestellung — Direkt beim Lieferanten bestellen" steht im
+  vorhandenen „Weiterschicken"-Menü der EA-Detailseite, **über** dem
+  Verkaufsangebot und nur bei Lager-Anfragen. Erkennung über
+  `GET /customers/internal-warehouse`.
+- **Verifikation:** 13 Zusicherungen gegen die echte API — zwei Lieferanten
+  ergeben zwei Bestellungen, Empfänger Lager, Entwurf, kein Angebot verknüpft,
+  Herkunft vermerkt, `unit_price` gesetzt, Positionswert EK-basiert, Bestellung
+  **speicherbar**, Anfrage auf `ordered`; Kundenanfrage → 400 mit Verweis aufs
+  Angebot; Anfrage ohne Lieferant → 400. Testdaten entfernt. 99 Tests grün,
+  Frontend „Compiled successfully".

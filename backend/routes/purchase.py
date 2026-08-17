@@ -1965,6 +1965,125 @@ async def save_item_variants(inquiry_id: str, item_index: int, variants: list = 
 
 
 
+@router.post("/purchase-inquiries/{inquiry_id}/convert-to-order")
+async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User = Depends(get_current_user)):
+    """Einkaufsanfrage direkt in eine Bestellung überführen — nur fürs eigene Lager.
+
+    Der normale Weg einer Einkaufsanfrage führt über ein **Angebot**: der Kunde
+    soll sehen und freigeben, was ihn erwartet. Bei einer Nachbestellung ins
+    eigene Lager gibt es aber keinen Kunden — dort wäre das Angebot eine Zusage
+    an sich selbst und der Umweg reine Arbeit. Deshalb ist dieser Weg bewusst
+    **auf den Lager-Kunden beschränkt**; für alle anderen bleibt es beim
+    Angebot.
+
+    Wie `convert-to-purchase-order` entsteht **je Lieferant** eine Bestellung
+    (Unternummern `-1`, `-2`, …), immer als Entwurf.
+    """
+    from services.logistics_service import ensure_warehouse_customer
+    import uuid as uuid_module
+
+    db = get_db()
+    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Einkaufsanfrage nicht gefunden")
+
+    warehouse = await ensure_warehouse_customer(db)
+    if inquiry.get("customer_id") != warehouse["id"]:
+        raise HTTPException(status_code=400, detail=(
+            "Direkt bestellen geht nur bei Anfragen auf das eigene Lager. "
+            "Für einen Kunden führt der Weg über das Angebot – er soll freigeben, "
+            "was bestellt wird."
+        ))
+
+    source_items = inquiry.get("items") or []
+    if not source_items:
+        raise HTTPException(status_code=400, detail="Die Anfrage hat keine Positionen")
+
+    ohne_lieferant = [str(i.get("position_number") or "?") for i in source_items
+                      if not i.get("supplier_id")]
+    if ohne_lieferant:
+        raise HTTPException(status_code=400, detail=(
+            f"Ohne Lieferant lässt sich nicht bestellen – Position(en) "
+            f"{', '.join(ohne_lieferant)} ergänzen."
+        ))
+
+    now = datetime.now(timezone.utc)
+    base_number = await generate_order_number()
+
+    processed = []
+    for idx, raw in enumerate(source_items):
+        qty = float(raw.get("quantity") or 0)
+        if qty <= 0:
+            raise HTTPException(status_code=400,
+                                detail=f"Position {raw.get('position_number') or idx + 1}: Menge fehlt")
+        ek = float(raw.get("purchase_price_per_1000") or 0)
+        vk = float(raw.get("sales_price_per_1000") or raw.get("price_per_1000") or 0)
+        item = {k: v for k, v in raw.items() if k not in ("staffed_prices", "variants")}
+        item.update({
+            "id": str(uuid_module.uuid4()),
+            "position_number": raw.get("position_number") or (idx + 1),
+            "quantity": int(qty),
+            "purchase_price_per_1000": ek,
+            "price_per_1000": vk,
+            # `unit_price` ist in `QuoteItem` Pflicht – fehlt es, lässt sich die
+            # Bestellung später nicht speichern (siehe quick-create, 2026-08-17).
+            "unit_price": vk / 1000.0,
+            "total_price": round(qty / 1000.0 * ek, 2),
+            "approved": True,
+        })
+        processed.append(item)
+
+    cliche_multipliers = await load_cliche_multipliers(db)
+    from collections import defaultdict
+    groups = defaultdict(list)
+    for item in processed:
+        groups[item["supplier_id"]].append(item)
+
+    created = []
+    for sub_index, (supplier_id, items_for_supplier) in enumerate(groups.items(), start=1):
+        number = base_number if len(groups) == 1 else f"{base_number}-{sub_index}"
+        total = round(sum(float(i.get("total_price") or 0) for i in items_for_supplier)
+                      + sum_cliche(items_for_supplier, cliche_multipliers), 2)
+        order = {
+            "id": str(uuid_module.uuid4()),
+            "order_number": number,
+            "parent_order_number": None if len(groups) == 1 else base_number,
+            "project_number": inquiry.get("project_number"),
+            # Herkunft: die Bestellung stammt aus dieser Anfrage, nicht aus einem
+            # Angebot. `sales_quote_id` bleibt bewusst leer.
+            "purchase_inquiry_id": inquiry_id,
+            "inquiry_number": inquiry.get("inquiry_number"),
+            "sales_quote_id": None,
+            "quote_number": "",
+            "customer_id": inquiry.get("customer_id"),
+            "customer_name": inquiry.get("customer_name") or warehouse.get("company"),
+            "supplier_id": supplier_id,
+            "supplier_name": items_for_supplier[0].get("supplier_name"),
+            "items": items_for_supplier,
+            "total_amount": total,
+            "notes": inquiry.get("notes"),
+            "internal_notes": f"Aus Einkaufsanfrage {inquiry.get('inquiry_number') or ''}".strip(),
+            "status": "draft",
+            "created_at": now,
+            "updated_at": now,
+            "created_by": current_user.id,
+            "source": "convert_from_purchase_inquiry",
+        }
+        await db.purchase_orders.insert_one(order)
+        created.append({"order_id": order["id"], "order_number": number,
+                        "supplier_name": order["supplier_name"]})
+
+    await db.purchase_inquiries.update_one(
+        {"id": inquiry_id}, {"$set": {"status": "ordered", "updated_at": now}})
+
+    if len(created) == 1:
+        return {"message": f"Bestellung {created[0]['order_number']} erstellt",
+                "order_id": created[0]["order_id"],
+                "order_number": created[0]["order_number"], "orders": created}
+    return {"message": f"{len(created)} Bestellungen erstellt",
+            "order_number": base_number, "orders": created}
+
+
 @router.post("/purchase-inquiries/{inquiry_id}/convert-to-quote")
 async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user: User = Depends(get_current_user)):
     """Convert a purchase inquiry to a sales quote"""
