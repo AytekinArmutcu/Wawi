@@ -145,7 +145,15 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
   // Lagerware wird nicht bestellt: nach der Freigabe wird sie hier aus dem
   // eigenen Lager entnommen und landet direkt in der Pickliste beim Kunden.
   // Teilmengen sind erlaubt, der Aufruf ist deshalb wiederholbar.
-  const hasStockItems = (confirmation?.items || []).some((i) => i.is_stock_item);
+  const stockItems = (confirmation?.items || []).filter((i) => i.is_stock_item);
+  const hasStockItems = stockItems.length > 0;
+  // Was von der Lagerware noch aussteht. Ist nichts mehr offen, gibt es im
+  // Dialog nichts zu tun — der Knopf wird gesperrt und sagt das selbst, statt
+  // den Nutzer erst hineinklicken zu lassen.
+  const stockOpen = stockItems.reduce(
+    (n, i) => n + Math.max(0, (i.quantity || 0) - (i.picked_quantity || 0)), 0);
+  const stockPicked = stockItems.reduce((n, i) => n + (i.picked_quantity || 0), 0);
+  const stockDone = hasStockItems && stockOpen === 0;
 
   const confirmStockPick = async (payload) => {
     setStockPickSubmitting(true);
@@ -291,16 +299,32 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
                 <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Transportrechner</span>
               </Button>
               {hasStockItems && (
-                <Button
-                  variant="outline"
-                  onClick={() => setShowStockPickModal(true)}
-                  data-testid="confirmation-stock-pick-btn"
-                  className="relative group"
-                  title="Lagerware auslagern"
+                // Tooltip am **umschließenden** Element: ein `disabled`-Button
+                // feuert in den meisten Browsern keine Hover-Events, `title`
+                // und `group-hover` blieben daran unsichtbar.
+                <span
+                  className="relative group inline-block"
+                  title={stockDone
+                    ? `Bereits vollständig ausgelagert (${stockPicked.toLocaleString('de-DE')} Stk.)`
+                    : `Noch ${stockOpen.toLocaleString('de-DE')} Stk. auszulagern`}
                 >
-                  <Warehouse className="h-4 w-4 mr-2" />
-                  Lagerware auslagern
-                </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => setShowStockPickModal(true)}
+                    disabled={stockDone}
+                    data-testid="confirmation-stock-pick-btn"
+                  >
+                    <Warehouse className="h-4 w-4 mr-2" />
+                    {/* Der Zustand steht im Knopf selbst — sonst wäre nach dem
+                        Sperren nirgends mehr ablesbar, was ausgelagert wurde. */}
+                    {stockDone ? 'Lagerware ausgelagert' : 'Lagerware auslagern'}
+                  </Button>
+                  <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">
+                    {stockDone
+                      ? `Bereits vollständig ausgelagert (${stockPicked.toLocaleString('de-DE')} Stk.)`
+                      : `Noch ${stockOpen.toLocaleString('de-DE')} Stk. auszulagern`}
+                  </span>
+                </span>
               )}
               {/* Senden Dropdown */}
               <div className="relative" ref={sendMenuRef}>

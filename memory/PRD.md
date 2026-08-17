@@ -1734,3 +1734,25 @@ Inventory management system ("Lager") with complete overhaul, core data model re
   bräuchte eine eingeschleuste Störung — dieses Repo testet aber
   ausschließlich über HTTP gegen die laufende API.
 - **Verifikation:** 98 Tests grün (Lager-, Angebots- und Split-Suiten).
+
+### Auslager-Knopf sperrt sich, wenn nichts mehr offen ist – 2026-08-17
+- **Vorschlag des Nutzers:** Ist alles ausgelagert, soll der Knopf auf der AB
+  nicht mehr klickbar sein, mit Tooltip.
+- **Umgesetzt, aber nicht nur gesperrt:** Der Dialog war bis dahin die einzige
+  Stelle, an der die bereits ausgelagerte Menge ablesbar war. Ein stumm
+  gesperrter Knopf hätte diese Auskunft ersatzlos genommen. Der Zustand steht
+  deshalb im Knopf selbst — Beschriftung wechselt auf „Lagerware ausgelagert",
+  Tooltip nennt die Menge („Bereits vollständig ausgelagert (2.000 Stk.)")
+  bzw. den Rest („Noch 5.000 Stk. auszulagern").
+- **Fallstrick:** Ein `disabled`-Button feuert in den meisten Browsern **keine**
+  Hover-Events — `title` und der vorhandene `group-hover`-Tooltip wären daran
+  unsichtbar geblieben. Beides hängt deshalb am umschließenden `<span>`.
+- **Berechnung:** `stockOpen = Σ max(0, quantity − picked_quantity)` über die
+  Positionen mit `is_stock_item`. `max(0, …)` fängt eine (theoretische)
+  Überentnahme ab, `|| 0` das `picked_quantity: null` aus dem Modell — derselbe
+  Optional-Wert, der beim Auslagern schon einmal einen 500 ausgelöst hat.
+- **Verifikation:** Zustandsberechnung gegen die echten Belege geprüft
+  (AB-2026-00036 gesperrt bei 2.000 ausgelagert, AB-2026-00023 aktiv bei 5.000
+  offen) und gegen sieben Randfälle (null, Teilmenge, Überentnahme, mehrere
+  Positionen, AB ohne Lagerware, leerer Beleg). Build grün, Undef-Check
+  0 Fehler.
