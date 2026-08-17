@@ -36,9 +36,15 @@ const StockPickModal = ({ open, onClose, onConfirm, apiClient, confirmationId, s
         const res = await apiClient.get(`/order-confirmations/${confirmationId}/stock-items`);
         const loaded = res.data?.items || [];
         setItems(loaded);
-        // Vorschlag ist der offene Rest — der übliche Fall ist „alles auf einmal".
+        // Vorschlag ist das, was tatsaechlich entnommen werden **kann** — der
+        // offene Rest, begrenzt auf den freien Bestand. Vorher stand hier immer
+        // die volle offene Menge: bei knappem Lager fuehrte das Bestaetigen
+        // dann zwangslaeufig in eine Fehlermeldung.
         const initial = {};
-        loaded.forEach((it) => { initial[it.item_id] = String(it.open_quantity || ''); });
+        loaded.forEach((it) => {
+          const moeglich = Math.min(it.open_quantity, it.available);
+          initial[it.item_id] = moeglich > 0 ? String(moeglich) : '';
+        });
         setQuantities(initial);
       } catch (err) {
         setItems([]);
@@ -49,6 +55,10 @@ const StockPickModal = ({ open, onClose, onConfirm, apiClient, confirmationId, s
   }, [open, confirmationId, apiClient]);
 
   const openItems = items.filter((it) => it.open_quantity > 0);
+  // Ohne freien Bestand kann der Server nichts entnehmen — dann darf der Dialog
+  // gar nicht erst bestaetigen lassen.
+  const entnehmbar = openItems.reduce((n, it) => n + Math.min(it.open_quantity, it.available), 0);
+  const nichtsAufLager = openItems.length > 0 && entnehmbar === 0;
 
   const handleConfirm = async () => {
     const picks = openItems
@@ -88,6 +98,19 @@ const StockPickModal = ({ open, onClose, onConfirm, apiClient, confirmationId, s
                   : 'Alle Lagerware-Positionen sind bereits vollständig ausgelagert.'}
               </p>
             )}
+
+            {/* Der haeufigste Fall nach einer Teil-Auslagerung: es ist noch
+                etwas offen, aber das Lager ist leer. Frueher liess sich das
+                bestaetigen und endete in einer roten Fehlermeldung. */}
+            {nichtsAufLager && (
+              <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                   data-testid="stock-pick-no-stock">
+                <strong>Kein Bestand im Lager.</strong> Die offene Menge lässt sich
+                derzeit nicht auslagern. Unter Logistik → Lagerbestand erst einen
+                Zugang buchen oder die Ware nachbestellen — danach hier erneut
+                auslagern.
+              </div>
+            )}
             {openItems.map((it) => {
               const qty = parseInt(quantities[it.item_id], 10) || 0;
               const shortfall = qty > it.available ? qty - it.available : 0;
@@ -118,11 +141,18 @@ const StockPickModal = ({ open, onClose, onConfirm, apiClient, confirmationId, s
                     />
                     <span className="text-xs text-gray-500">von {formatNum(it.open_quantity)} Stk. offen</span>
                   </div>
-                  {shortfall > 0 && (
+                  {shortfall > 0 && it.available > 0 && (
                     <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1"
                        data-testid={`stock-pick-warning-${it.item_id}`}>
                       {formatNum(shortfall)} Stk. mehr als frei verfügbar — es wird entnommen,
                       was da ist, der Rest bleibt offen und muss nachbestellt werden.
+                    </p>
+                  )}
+                  {it.available <= 0 && (
+                    <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1"
+                       data-testid={`stock-pick-empty-${it.item_id}`}>
+                      Für diesen Artikel liegt nichts im Lager — hier ist derzeit
+                      nichts zu entnehmen.
                     </p>
                   )}
                 </div>
@@ -151,7 +181,7 @@ const StockPickModal = ({ open, onClose, onConfirm, apiClient, confirmationId, s
           </Button>
           <Button
             onClick={handleConfirm}
-            disabled={submitting || loading || openItems.length === 0}
+            disabled={submitting || loading || openItems.length === 0 || nichtsAufLager}
             className="bg-[#86154B] hover:bg-[#6e1140]"
             data-testid="stock-pick-confirm"
           >

@@ -151,12 +151,18 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
     setStockPickSubmitting(true);
     try {
       const res = await apiClient.post(`/order-confirmations/${confirmationId}/pick-stock`, payload);
-      const failed = (res.data.results || []).filter((r) => !r.ok);
+      const results = res.data.results || [];
+      const failed = results.filter((r) => !r.ok);
+      // Ein Teilerfolg darf nicht wie ein voller klingen: reichte der Bestand
+      // nicht, bleibt ein Rest offen und muss nachbestellt werden.
+      const rest = results.reduce((n, r) => n + (r.shortfall || 0), 0);
+      const teilweise = res.data.success && (rest > 0 || failed.length > 0);
       toast({
-        title: res.data.success ? 'Ausgelagert' : 'Nicht ausgelagert',
+        title: !res.data.success ? 'Nicht ausgelagert'
+          : teilweise ? 'Teilweise ausgelagert' : 'Ausgelagert',
         description: res.data.message,
         variant: res.data.success ? undefined : 'destructive',
-        duration: failed.length ? 8000 : undefined,
+        duration: (failed.length || rest) ? 8000 : undefined,
       });
       setShowStockPickModal(false);
       loadData();

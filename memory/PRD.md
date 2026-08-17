@@ -1360,6 +1360,31 @@ Inventory management system ("Lager") with complete overhaul, core data model re
   Formular — dort filterte sie eine Tabelle, die gar nicht sichtbar ist. Jetzt
   nur noch bei `!showForm`. Das betraf alle drei Wege ins Formular (neu,
   bearbeiten, nachbestellen), nicht nur die Nachbestellung.
+- **„Lagerware auslagern" endete in einer Fehlermeldung, obwohl der Bestand
+  sank** (gemeldet 2026-08-17). Der Mechanismus war **in Ordnung** — nachgestellt
+  mit Lager 3.000 / AB 5.000: es werden 3.000 entnommen, `success: true`, Rest
+  2.000 bleibt offen. Beim **zweiten** Aufruf ist das Lager leer, und der
+  Dialog liess sich trotzdem bestaetigen: `perform_lager_pick` meldet dann
+  „Kein verfügbarer Lagerbestand", der Endpunkt gibt `success: false` zurück und
+  das UI zeigte einen roten Fehler. Aus Nutzersicht: „Zahl wird verringert, und
+  trotzdem kommt ein Fehler."
+  - **Ursache war die Vorbelegung:** Der Dialog schlug immer die **volle offene
+    Menge** vor. Bei knappem Lager führte Bestätigen damit zwangsläufig in eine
+    Fehlermeldung, obwohl eine Teilentnahme möglich gewesen wäre.
+  - **Fix:** Vorbelegung ist jetzt `min(offene Menge, freier Bestand)` — der
+    Vorschlag ist immer ausführbar. Ist gar nichts verfügbar, bleibt das Feld
+    leer, der Bestätigen-Button ist **gesperrt**, und statt eines Fehlers nach
+    dem Klick steht ein Hinweis im Dialog: erst Zugang buchen oder nachbestellen.
+    Je Position zeigt eine rote Zeile „nichts im Lager"; die gelbe
+    Überdeckungs-Warnung erscheint nur noch, wenn überhaupt etwas da ist.
+  - **Toast:** Ein Teilerfolg heißt jetzt „Teilweise ausgelagert" statt
+    „Ausgelagert" — vorher klang eine Entnahme mit offenem Rest wie ein voller
+    Erfolg.
+  - **Verifikation:** Drei Zustände durchgespielt — Lager 3.000/AB 5.000
+    (Vorbelegung 3.000, Entnahme ohne Shortfall), Lager leer mit 2.000 offen
+    (Vorbelegung leer, Button gesperrt, kein Aufruf), nach einer Zugangsbuchung
+    von 2.000 wieder bedienbar und die AB vollständig ausgelagert. Testdaten
+    entfernt.
 - **Lieferantenauswahl blieb im Dropdown nicht stehen** (gemeldet über die
   Nachbestellung, betraf aber jede Einkaufsanfrage). Der `onChange` rief
   `updatePosition` **zweimal** hintereinander (`supplier_id`, dann
