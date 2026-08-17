@@ -6,7 +6,7 @@ import InquiryPositionCard from './InquiryPositionCard';
 import { customerLabel } from './usePurchaseInquiries';
 
 const InquiryForm = ({
-  editingInquiryId, customers, folders,
+  editingInquiryId, reorderStockArticle, customers, folders,
   selectedCustomer, setSelectedCustomer,
   selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
   notes, setNotes, positions,
@@ -22,7 +22,10 @@ const InquiryForm = ({
 }) => (
   <div className="card">
     <div className="card-header flex justify-between items-center">
-      <h2 className="card-title">{editingInquiryId ? 'Einkaufsanfrage bearbeiten' : 'Neue Einkaufsanfrage'}</h2>
+      <h2 className="card-title">
+        {reorderStockArticle ? 'Lagerware nachbestellen'
+          : editingInquiryId ? 'Einkaufsanfrage bearbeiten' : 'Neue Einkaufsanfrage'}
+      </h2>
       <Button variant="ghost" size="sm" onClick={resetForm}><X className="h-4 w-4" /></Button>
     </div>
     <div className="card-body space-y-6">
@@ -30,23 +33,36 @@ const InquiryForm = ({
       <div className="grid grid-cols-3 gap-4">
         <div>
           <label className="form-label">Kunde *</label>
-          <select
-            className="form-input"
-            value={selectedCustomer}
-            onChange={(e) => setSelectedCustomer(e.target.value)}
-            data-testid="inquiry-customer-select"
-          >
-            <option value="">Kunde auswählen...</option>
-            {/* `customerLabel`, weil ein Kunde kein Feld `name` hat — das
-                Dropdown zeigte sonst für jeden Eintrag leeren Text. Das eigene
-                Lager wird gekennzeichnet: bei einer Nachbestellung soll auf
-                einen Blick klar sein, dass die Ware dorthin läuft. */}
-            {customers.map(c => (
-              <option key={c.id} value={c.id}>
-                {customerLabel(c)}{c.is_internal_warehouse ? ' (Eigenes Lager)' : ''}
-              </option>
-            ))}
-          </select>
+          {reorderStockArticle ? (
+            /* Nachbestellung: Empfänger ist zwingend das eigene Lager — nur so
+               landet die Ware nach dem Wareneingang wieder im Lagerbestand.
+               Eine Auswahl anzubieten hieße, einen falschen Weg zu erlauben. */
+            <>
+              <div className="form-input bg-gray-50 text-gray-700 cursor-not-allowed"
+                   data-testid="inquiry-customer-locked">
+                {customerLabel(customers.find(c => c.id === selectedCustomer))} (Eigenes Lager)
+              </div>
+              <p className="text-[11px] text-gray-500 mt-1">
+                Nachbestellungen laufen immer auf das eigene Lager.
+              </p>
+            </>
+          ) : (
+            <select
+              className="form-input"
+              value={selectedCustomer}
+              onChange={(e) => setSelectedCustomer(e.target.value)}
+              data-testid="inquiry-customer-select"
+            >
+              <option value="">Kunde auswählen...</option>
+              {/* `customerLabel`, weil ein Kunde kein Feld `name` hat — das
+                  Dropdown zeigte sonst für jeden Eintrag leeren Text. */}
+              {customers.map(c => (
+                <option key={c.id} value={c.id}>
+                  {customerLabel(c)}{c.is_internal_warehouse ? ' (Eigenes Lager)' : ''}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <div>
           <label className="form-label">Ordner</label>

@@ -38,20 +38,24 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
         </div>
       </div>
 
-      {/* Filter Bar */}
-      <InquiryFilterBar
-        inquiries={pi.inquiries} folders={pi.folders}
-        selectedFolder={pi.selectedFolder} setSelectedFolder={pi.setSelectedFolder}
-        deleteFolder={pi.deleteFolder}
-        searchTerm={pi.searchTerm} setSearchTerm={pi.setSearchTerm}
-        statusFilter={pi.statusFilter} setStatusFilter={pi.setStatusFilter}
-        users={pi.users} creatorFilters={pi.creatorFilters} setCreatorFilters={pi.setCreatorFilters}
-      />
+      {/* Filter Bar – gehört zur Liste. Über dem Formular filterte sie eine
+          Tabelle, die gar nicht sichtbar ist. */}
+      {!pi.showForm && (
+        <InquiryFilterBar
+          inquiries={pi.inquiries} folders={pi.folders}
+          selectedFolder={pi.selectedFolder} setSelectedFolder={pi.setSelectedFolder}
+          deleteFolder={pi.deleteFolder}
+          searchTerm={pi.searchTerm} setSearchTerm={pi.setSearchTerm}
+          statusFilter={pi.statusFilter} setStatusFilter={pi.setStatusFilter}
+          users={pi.users} creatorFilters={pi.creatorFilters} setCreatorFilters={pi.setCreatorFilters}
+        />
+      )}
 
       {/* Form */}
       {pi.showForm && (
         <InquiryForm
           editingInquiryId={pi.editingInquiryId}
+          reorderStockArticle={pi.reorderStockArticle}
           customers={pi.customers} folders={pi.folders}
           selectedCustomer={pi.selectedCustomer} setSelectedCustomer={pi.setSelectedCustomer}
           selectedFolderForNewInquiry={pi.selectedFolderForNewInquiry} setSelectedFolderForNewInquiry={pi.setSelectedFolderForNewInquiry}

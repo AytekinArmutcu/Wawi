@@ -71,6 +71,10 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const [positions, setPositions] = useState([createEmptyPosition(1)]);
   const [notes, setNotes] = useState('');
   const [editingInquiryId, setEditingInquiryId] = useState(null);
+  // Gesetzt, wenn das Formular aus „Nachbestellen" heraus geöffnet wurde.
+  // Der Empfänger steht dann fest (das eigene Lager) und ist nicht wählbar —
+  // eine Nachbestellung an einen anderen Kunden wäre keine Nachbestellung.
+  const [reorderStockArticle, setReorderStockArticle] = useState(null);
 
   // Article search
   const [articleSearchTerms, setArticleSearchTerms] = useState({});
@@ -187,6 +191,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
 
       setEditingInquiryId(null);
       setSelectedCustomer(warehouse.id);
+      setReorderStockArticle({ ...stockArticle, customer_name: warehouse.company });
       setPositions([position]);
       setNotes(`Nachbestellung Lagerware: ${position.article_name}`);
       setArticleSearchTerms({ 0: position.article_name });
@@ -340,6 +345,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     setShowForm(false); setEditingInquiryId(null); setSelectedCustomer('');
     setSelectedFolderForNewInquiry(''); setPositions([createEmptyPosition(1)]);
     setNotes(''); setArticleSearchTerms({}); setVariantSearchTerms({});
+    setReorderStockArticle(null);
     navigate('/purchase/inquiries', { replace: true });
   };
 
@@ -372,7 +378,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     creatorFilters, setCreatorFilters,
     selectedCustomer, setSelectedCustomer,
     selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
-    positions, notes, setNotes, editingInquiryId,
+    positions, notes, setNotes, editingInquiryId, reorderStockArticle,
     articleSearchTerms, setArticleSearchTerms,
     variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown,
