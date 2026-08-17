@@ -1646,3 +1646,42 @@ Inventory management system ("Lager") with complete overhaul, core data model re
   `test_datev_export.py` legen Rechnungen und Mahnvorgänge an und räumen
   **nicht** auf (für Mahnvorgänge gibt es nicht einmal einen DELETE-Endpunkt).
   Nach einem Lauf bleiben Belege liegen und müssen von Hand entfernt werden.
+
+### Auslagern schlug mit 500 fehl, nachdem der Bestand entnommen war – FIX 2026-08-17
+- **Gemeldet:** „Lagerware auslagern" endet in einer Fehlermeldung, obwohl die
+  Bestandszahl sinkt. Im Network-Reiter: `pick-stock` → **500**.
+- **Ursache:** `routes/sales.py::pick_confirmation_stock` schrieb den
+  Entnahme-Vermerk über `item.setdefault("stock_picks", []).append(...)`.
+  `setdefault` setzt den Standard nur, wenn der Schlüssel **fehlt** — hier
+  existiert er mit dem Wert `None`, und `None.append(...)` wirft
+  `AttributeError`. Ergebnis: HTTP 500 **nach** der bereits erfolgten Entnahme.
+- **Warum `None` und nicht „fehlt":** `stock_picks` ist im Modell
+  `Optional[...] = None`. Die Freigabe im UI lädt das Angebot über
+  `GET /sales-quotes/{id}` (`response_model=SalesQuote` füllt **alle**
+  Modellfelder aus) und speichert es komplett zurück — ab da steht der
+  Schlüssel mit `None` im Beleg und wandert so in die AB.
+- **Warum die Tests es nicht fanden:** `_approve` schickte nur
+  `{"status": "approved"}`. Dabei bleibt der Schlüssel abwesend und
+  `setdefault` funktionierte. Der Fehler hing also an einem Weg, den nur die
+  Oberfläche geht.
+- **Fix:** `item["stock_picks"] = (item.get("stock_picks") or []) + [{…}]`.
+- **Folgeschaden beim Nutzer:** Jeder fehlgeschlagene Versuch hatte den Bestand
+  bereits entnommen und eine Pickliste-Position angelegt; der Vermerk an der AB
+  (`picked_quantity`, `stock_picks`) und die Beleg-Verknüpfung am Packing-Item
+  (`confirmation_number`) werden erst **nach** der Absturzstelle geschrieben.
+  Zurück blieben verwaiste Positionen ohne AB-Bezug, während die AB weiterhin
+  „nichts ausgelagert" anzeigte — mehrfaches Klicken vervielfachte das.
+- **Lehre für die Reihenfolge:** Die Verknüpfung am Packing-Item sollte
+  unmittelbar nach `perform_lager_pick` geschrieben werden, nicht nach der
+  Buchführung am Beleg — dann hinterlässt ein späterer Fehler wenigstens keine
+  unzuordenbare Position. (Nicht umgesetzt, hier notiert.)
+- **Verifikation:** Neuer Regressionstest
+  `test_auslagern_nach_freigabe_ueber_das_ganze_dokument` geht exakt den
+  UI-Weg (Angebot laden, vollständig zurückspeichern, konvertieren) und prüft
+  vorab, dass `stock_picks` als `None` vorliegt. Mit `git stash` gegengeprüft:
+  **ohne** den Fix schlägt er mit 500 fehl, **mit** Fix grün. Insgesamt 32
+  Tests grün.
+- **Nebenbei:** Der `catch` im Frontend zeigte nur „Auslagern fehlgeschlagen".
+  Er unterscheidet jetzt fachliche Ablehnung (`detail`), Serverfehler
+  (Status + Statustext) und ausbleibende Antwort — und loggt den Fehler in die
+  Browser-Konsole. Ohne das wäre der 500 weiter unsichtbar geblieben.

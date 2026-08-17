@@ -1201,12 +1201,18 @@ async def pick_confirmation_stock(
 
         consumed = int(outcome.get("consumed_qty") or 0)
         item["picked_quantity"] = int(item.get("picked_quantity") or 0) + consumed
-        item.setdefault("stock_picks", []).append({
+        # Bewusst `or []` statt `setdefault`: `stock_picks` ist im Modell
+        # `Optional[...] = None`, und sobald der Beleg einmal durch ein
+        # `response_model` gelaufen ist (z. B. Laden und Zurückspeichern bei der
+        # Freigabe), steht der Schlüssel **mit dem Wert None** im Dokument.
+        # `setdefault` liefert dann None zurück — und das war ein 500 **nach**
+        # der bereits erfolgten Entnahme.
+        item["stock_picks"] = (item.get("stock_picks") or []) + [{
             "quantity": consumed,
             "packing_item_id": outcome.get("new_item_id"),
             "picked_at": now.isoformat(),
             "picked_by": user_label,
-        })
+        }]
         # Die neue Lagerposition kennt über ALWAYS_INHERITED nur Kunde und
         # Artikel — den Beleg muss der Endpunkt selbst nachtragen, sonst steht
         # sie ohne Bezug in Pickliste und Lieferschein.

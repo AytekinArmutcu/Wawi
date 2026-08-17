@@ -167,11 +167,20 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       setShowStockPickModal(false);
       loadData();
     } catch (error) {
-      toast({
-        title: 'Fehler',
-        description: error.response?.data?.detail || 'Auslagern fehlgeschlagen',
-        variant: 'destructive',
-      });
+      // „Auslagern fehlgeschlagen" allein sagt nichts. Die drei Fälle sind
+      // grundverschieden und brauchen verschiedene Reaktionen: eine fachliche
+      // Ablehnung (detail), ein Serverfehler (Status) oder gar keine Antwort
+      // (Backend nicht erreichbar / neu gestartet).
+      const detail = error.response?.data?.detail;
+      const message = typeof detail === 'string' ? detail
+        : Array.isArray(detail)
+          ? detail.map((d) => `${(d.loc || []).slice(-1)[0]}: ${d.msg}`).join(', ')
+          : error.response
+            ? `Server antwortete mit ${error.response.status} ${error.response.statusText || ''}`.trim()
+            : `Keine Antwort vom Server – ${error.message}`;
+      toast({ title: 'Auslagern fehlgeschlagen', description: message, variant: 'destructive', duration: 10000 });
+      // Für die Fehlersuche im Browser
+      console.error('pick-stock fehlgeschlagen', error.response?.status, error.response?.data || error.message);
     } finally {
       setStockPickSubmitting(false);
     }

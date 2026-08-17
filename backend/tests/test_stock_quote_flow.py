@@ -302,6 +302,65 @@ def test_lagerware_ueberlebt_die_auftragsbestaetigung(headers, scenario):
     assert items[0]["available"] == 10000
 
 
+def test_auslagern_nach_freigabe_ueber_das_ganze_dokument(headers, scenario):
+    """Der Weg, den die Oberfläche geht — und an dem das Auslagern scheiterte.
+
+    Die Freigabe im UI lädt das Angebot (`response_model=SalesQuote`, füllt
+    **alle** Modellfelder aus) und speichert es komplett zurück. Danach steht
+    `stock_picks` als Schlüssel **mit dem Wert None** im Beleg und wandert so in
+    die AB. `item.setdefault("stock_picks", [])` lieferte dann None statt einer
+    Liste — ein 500, und zwar **nachdem** der Bestand schon entnommen war.
+
+    Der schlanke `_approve`-Weg (nur Status-Feld) trifft das nicht: dort fehlt
+    der Schlüssel ganz und `setdefault` funktionierte.
+    """
+    quote_id = _create_quote(headers, scenario, [_stock_position(scenario)])
+
+    # Freigabe wie im UI: ganzes Dokument laden und zurückschreiben
+    full = _get_quote(headers, quote_id)
+    full["status"] = "approved"
+    full["approved"] = True
+    r = requests.put(f"{BASE_URL}/api/sales-quotes/{quote_id}", json=full,
+                     headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/convert-to-confirmation",
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    confirmation_id = r.json()["confirmation_id"]
+    scenario["bag"]["confirmations"].append(confirmation_id)
+
+    # Genau die Konstellation festhalten, die den Absturz auslöste
+    conf = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}",
+                        headers=headers, timeout=TIMEOUT).json()
+    item = conf["items"][0]
+    assert "stock_picks" in item and item["stock_picks"] is None, (
+        "Vorbedingung des Regressionstests fehlt: stock_picks muss als None vorliegen")
+
+    preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                           headers=headers, timeout=TIMEOUT).json()
+    pick_item = preview["items"][0]
+
+    r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                      json={"picks": [{"item_id": pick_item["item_id"], "quantity": 4000}],
+                            "transport_provider": None},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, f"Auslagern scheiterte: {r.status_code} {r.text}"
+    assert r.json()["success"] is True, r.text
+    assert r.json()["results"][0]["consumed_qty"] == 4000
+
+    # Und die Entnahme ist auch wirklich am Beleg vermerkt
+    after = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                         headers=headers, timeout=TIMEOUT).json()["items"][0]
+    assert after["picked_quantity"] == 4000
+    assert after["open_quantity"] == 0
+
+    packing = requests.get(f"{BASE_URL}/api/packing-items", headers=headers, timeout=TIMEOUT).json()
+    for p in packing:
+        if p.get("order_confirmation_id") == confirmation_id:
+            scenario["bag"]["packing_items"].append(p["id"])
+
+
 def test_auslagern_senkt_den_bestand_und_legt_eine_kundenposition_an(headers, scenario):
     confirmation_id = _confirmation_from(headers, scenario, [_stock_position(scenario)])
     preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
