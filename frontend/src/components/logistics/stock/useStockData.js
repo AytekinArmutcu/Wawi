@@ -15,6 +15,8 @@ const useStockData = ({ toast, initialCriticalOnly = false }) => {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [hasWarehouse, setHasWarehouse] = useState(true);
+  // Der Lager-Kunde ist der Empfänger einer Nachbestellung.
+  const [warehouse, setWarehouse] = useState(null);
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState(new Set());
   const [sortConfig, setSortConfig] = useState({ key: 'article_name', direction: 'asc' });
@@ -32,6 +34,7 @@ const useStockData = ({ toast, initialCriticalOnly = false }) => {
       const res = await apiClient.get('/internal-warehouse-stock');
       // Ohne definierten Lager-Kunden liefert der Endpunkt warehouse_customer: null.
       setHasWarehouse(Boolean(res.data?.warehouse_customer));
+      setWarehouse(res.data?.warehouse_customer || null);
       setRows(res.data?.items || []);
       // Reservierte Positionen kommen getrennt – sie zählen bewusst nicht in die
       // Bestandszeile des Artikels.
@@ -169,6 +172,68 @@ const useStockData = ({ toast, initialCriticalOnly = false }) => {
     await load();
   };
 
+  /**
+   * Nachbestellen als **Bestellung** (Entwurf) über `quick-create`.
+   *
+   * Empfänger ist der Lager-Kunde — nur so landet die Ware nach dem
+   * Wareneingang wieder im Lagerbestand (§5.5a). Bewusst `status_target:
+   * "draft"`: `"ordered"` würde serverseitig zusätzlich eine
+   * Auftragsbestätigung anlegen, und eine AB an das eigene Lager ergibt keinen
+   * Sinn. Ebenso kein Schatten-Angebot — es gibt keine Kundenrechnung, und der
+   * Wareneingang braucht das Angebot nur optional für die Wunsch-KW.
+   */
+  const reorder = async (group, { quantity, week, year }) => {
+    const master = group.stock_article || {};
+    // Spezifikation aus der Artikel-Variante, damit auf der Bestellung steht,
+    // was bestellt wird (Material, Maße) und nicht nur eine Nummer.
+    let variant = null;
+    try {
+      const art = await apiClient.get(`/articles/${group.article_id}`);
+      variant = (art.data?.variants || []).find((v) => v.id === group.variant_id) || null;
+    } catch {
+      // Ohne Variante geht es auch – dann eben ohne Spezifikation.
+    }
+
+    const item = {
+      position_number: 1,
+      article_id: group.article_id,
+      article_name: group.article_name,
+      variant_id: group.variant_id || null,
+      variant_number: group.variant_number || null,
+      quantity,
+      purchase_price_per_1000: master.purchase_price_per_1000 || 0,
+      sales_price_per_1000: master.price_per_1000 || 0,
+      // Schützt vor einer Geistervariante: `_auto_link_articles` überspringt
+      // Lagerware mit `variant_id`, statt über einen unvollständigen
+      // Fingerprint eine neue Variante anzulegen.
+      is_stock_item: true,
+      stock_article_id: master.id || null,
+    };
+    if (variant) {
+      ['material', 'material_thickness', 'material_look', 'print_sides', 'color_count',
+        'print_motif', 'width', 'length', 'weight_per_1000', 'bottom_width', 'bottom_fold',
+        'header_size', 'side_pocket', 'folds', 'flap', 'compound_materials',
+        'template_id', 'template_version', 'template_values',
+      ].forEach((f) => { if (variant[f] !== undefined && variant[f] !== null) item[f] = variant[f]; });
+    }
+
+    const res = await apiClient.post('/purchase-orders/quick-create', {
+      customer_id: warehouse?.id,
+      supplier_id: master.supplier_id,
+      delivery_week: week,
+      delivery_year: year,
+      status_target: 'draft',
+      items: [item],
+    });
+    toast({
+      title: 'Bestellung angelegt',
+      description: `${res.data.order_number} über ${formatNum(quantity)} Stk. — als Entwurf, bitte prüfen und absenden`,
+      duration: 8000,
+    });
+    await load();
+    return res.data;
+  };
+
   const deleteStockArticle = async (group) => {
     const master = group.stock_article;
     if (!master) return;
@@ -251,14 +316,14 @@ const useStockData = ({ toast, initialCriticalOnly = false }) => {
   };
 
   return {
-    loading, hasWarehouse, groups, totals, rows,
+    loading, hasWarehouse, warehouse, groups, totals, rows,
     search, setSearch,
     plannedOnly, setPlannedOnly,
     criticalOnly, setCriticalOnly,
     sortConfig, requestSort,
     expanded, toggle,
     load, fail,
-    pick, correct, saveStockArticle, bookIn, deleteStockArticle,
+    pick, correct, saveStockArticle, bookIn, deleteStockArticle, reorder,
     cancelPlan, deletePlanned, deletePosition,
   };
 };

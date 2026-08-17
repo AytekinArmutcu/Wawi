@@ -4,31 +4,10 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Loader2, Truck, Search } from 'lucide-react';
 import apiClient from '../../utils/apiClient';
+import { getCurrentIsoWeek, mondayOfIsoWeek } from '../../utils/isoWeek';
 
 const PAKET_CARRIERS = ['DPD', 'UPS'];
 const PALETTE_CARRIERS = ['Raben', 'Hellmann', 'PM Logistics', 'Paul Weidlich'];
-
-/** Aktuelle ISO-Kalenderwoche + zugehöriges ISO-Jahr (gleiche Rechnung wie in PacklistTab). */
-const getCurrentIsoWeek = () => {
-  const now = new Date();
-  const tmp = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  tmp.setDate(tmp.getDate() + 3 - ((tmp.getDay() + 6) % 7));
-  const week1 = new Date(tmp.getFullYear(), 0, 4);
-  const week = 1 + Math.round(((tmp - week1) / 86400000 - 3 + ((week1.getDay() + 6) % 7)) / 7);
-  return { week, year: tmp.getFullYear() };
-};
-
-/** Montag 08:00 (lokal) der angegebenen ISO-Kalenderwoche. */
-const mondayOfIsoWeek = (week, year) => {
-  // 4. Januar liegt per Definition immer in KW 1.
-  const jan4 = new Date(year, 0, 4);
-  const mondayOfWeek1 = new Date(jan4);
-  mondayOfWeek1.setDate(jan4.getDate() - ((jan4.getDay() + 6) % 7));
-  const target = new Date(mondayOfWeek1);
-  target.setDate(mondayOfWeek1.getDate() + (week - 1) * 7);
-  target.setHours(8, 0, 0, 0);
-  return target;
-};
 
 /**
  * Modal zum Auslagern (Lager-Pick) einer bestimmten Stückzahl aus dem Bestand

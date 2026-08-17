@@ -12,6 +12,7 @@ import StockGroupDetails from './stock/StockGroupDetails';
 import PlannedDetails from './stock/PlannedDetails';
 import StockArticleModal from './stock/StockArticleModal';
 import StockBookingModal from './stock/StockBookingModal';
+import StockReorderModal from './stock/StockReorderModal';
 import { formatNum, formatPrice, GRID_COLS, SortHeader, StockLevelBadge } from './stock/stockFormat';
 
 /** Lagerbestand-Tab: Bestände aggregiert pro Artikel + Variante (Fingerprint-konsistent),
@@ -33,6 +34,7 @@ const StockTab = ({ toast, initialCriticalOnly = false }) => {
   const [correctModal, setCorrectModal] = useState({ open: false, group: null, position: null, submitting: false });
   const [articleModal, setArticleModal] = useState({ open: false, existing: null, presetGroup: null, submitting: false });
   const [bookingModal, setBookingModal] = useState({ open: false, group: null, submitting: false });
+  const [reorderModal, setReorderModal] = useState({ open: false, group: null, submitting: false });
 
   // ─── Auslagern ──────────────────────────────────────────────────
   const openPick = (group) => setPickModal({ open: true, group, submitting: false });
@@ -110,12 +112,35 @@ const StockTab = ({ toast, initialCriticalOnly = false }) => {
     }
   };
 
-  // ─── Weiterleitungen: Angebot und Nachbestellung ────────────────
-  // Beide legen bewusst **keinen** Beleg an, sondern befüllen nur das jeweilige
-  // Formular. Ein Abbruch hinterlässt so weder einen Beleg noch eine Lücke im
-  // Nummernkreis (gleiche Begründung wie beim Duplizieren, CLAUDE.md §5.1b).
+  // ─── Angebot ────────────────────────────────────────────────────
+  // Befüllt bewusst nur das Formular. Ein Abbruch hinterlässt so weder einen
+  // Beleg noch eine Lücke im Nummernkreis (wie beim Duplizieren, §5.1b).
   const createQuote = (group) => navigate(`/sales/quotes?stock_article=${group.stock_article.id}`);
-  const reorder = (group) => navigate(`/purchase/inquiries?stock_article=${group.stock_article.id}`);
+
+  // ─── Nachbestellen ──────────────────────────────────────────────
+  // Zwei Wege, je nach Datenlage: Steht am Lagerartikel ein Lieferant, ist die
+  // Frage „bei wem und zu welchem Preis" beantwortet — dann entsteht direkt
+  // eine Bestellung. Fehlt er, führt der Weg über die Einkaufsanfrage: dort
+  // fragt man Preise an und trägt den Lieferanten danach am Lagerartikel nach.
+  const openReorder = (group) => {
+    if (group.stock_article?.supplier_id) {
+      setReorderModal({ open: true, group, submitting: false });
+    } else {
+      navigate(`/purchase/inquiries?stock_article=${group.stock_article.id}`);
+    }
+  };
+  const closeReorder = () => setReorderModal({ open: false, group: null, submitting: false });
+  const confirmReorder = async (payload) => {
+    setReorderModal((p) => ({ ...p, submitting: true }));
+    try {
+      const data = await sd.reorder(reorderModal.group, payload);
+      closeReorder();
+      navigate(`/purchase/orders/${data.order_id}`);
+    } catch (err) {
+      sd.fail(err, 'Bestellung konnte nicht angelegt werden');
+      setReorderModal((p) => ({ ...p, submitting: false }));
+    }
+  };
 
   if (sd.loading) {
     return (
@@ -298,7 +323,7 @@ const StockTab = ({ toast, initialCriticalOnly = false }) => {
                   onDeleteMaster={sd.deleteStockArticle}
                   onCreateMaster={openArticleForGroup}
                   onCreateQuote={createQuote}
-                  onReorder={reorder}
+                  onReorder={openReorder}
                 />
               )}
             </div>
@@ -344,6 +369,14 @@ const StockTab = ({ toast, initialCriticalOnly = false }) => {
         onConfirm={confirmBooking}
         group={bookingModal.group}
         submitting={bookingModal.submitting}
+      />
+
+      <StockReorderModal
+        open={reorderModal.open}
+        onClose={closeReorder}
+        onConfirm={confirmReorder}
+        group={reorderModal.group}
+        submitting={reorderModal.submitting}
       />
     </div>
   );

@@ -1756,3 +1756,43 @@ Inventory management system ("Lager") with complete overhaul, core data model re
   offen) und gegen sieben Randfälle (null, Teilmenge, Überentnahme, mehrere
   Positionen, AB ohne Lagerware, leerer Beleg). Build grün, Undef-Check
   0 Fehler.
+
+### Nachbestellen erzeugt direkt eine Bestellung – 2026-08-17
+- **Gemeldet:** „Ich muss erst ein Angebot daraus machen, bevor ich bestellen
+  kann. Ein Angebot brauche ich aber nicht, wenn ich fürs Lager bestelle."
+- **Der Einwand stimmt:** Ein Angebot ist eine Zusage an einen **Kunden**. Bei
+  einer Nachbestellung ans eigene Lager gibt es keinen Kunden — der Umweg
+  Einkaufsanfrage → Angebot → Bestellung ist fachlich sinnlos.
+- **Umgesetzt: verzweigen statt ersetzen.** Die beiden Wege beantworten
+  verschiedene Fragen. Steht am Lagerartikel ein **Lieferant**, ist „bei wem
+  und zu welchem Preis" beantwortet → direkt eine **Bestellung** (Entwurf).
+  Fehlt er → Einkaufsanfrage wie bisher, um überhaupt einen zu finden. Der
+  Knopf heißt entsprechend „Nachbestellen" bzw. „Preise anfragen", damit er
+  nicht überrascht.
+- **Kein neuer Endpunkt nötig:** `POST /purchase-orders/quick-create` gab es
+  schon für die Schnellanlage aus dem Produktionsplan und passt exakt.
+  - **`status_target: "draft"` ist Pflicht** — bei `"ordered"` legt der Endpunkt
+    zusätzlich eine Auftragsbestätigung an; eine AB an das eigene Lager ergibt
+    keinen Sinn.
+  - **Kein `create_sales_quote`** — der Wareneingang liest das Angebot nur
+    optional (Wunsch-KW aus dem Laufzettel), eine Kundenrechnung gibt es nicht.
+    Vorher geprüft: ohne Angebot bleibt das Feld leer, die Ware landet trotzdem
+    im Lagerbestand.
+  - Die Position trägt `is_stock_item` + `variant_id`, damit
+    `_auto_link_articles` sie überspringt — sonst entstünde über einen
+    unvollständigen Fingerprint eine Geistervariante.
+- **Dialog** `stock/StockReorderModal.jsx` fragt Menge und Liefer-KW.
+  Vorbelegt: Fehlmenge zum Mindestbestand (leer, wenn der Bestand darüber
+  liegt — eine geratene Zahl wäre schlechter als keine) und KW + 2. Fehlt der
+  EK am Lagerartikel, warnt der Dialog, dass die Bestellung mit Preis 0
+  entsteht.
+- **Nebenaufräumung:** `getCurrentIsoWeek`/`mondayOfIsoWeek` lagen kopiert in
+  `LagerPickModal` (und sinngemäß in `PacklistTab`) — sie stehen jetzt in
+  `frontend/src/utils/isoWeek.js`, `LagerPickModal` importiert von dort.
+- **Verifikation:** Durchlauf gegen die echte API mit 12 Zusicherungen —
+  Empfänger ist der Lager-Kunde, Lieferant gesetzt, Status `draft`, **kein**
+  Schatten-Angebot, Liefertermin übernommen, Menge und EK korrekt,
+  Positionswert EK-basiert, Spezifikation am Beleg, Variante unverändert
+  verknüpft, **keine** Geistervariante, **keine** Auftragsbestätigung erzeugt;
+  Vorschlagsmenge = Mindestbestand − Bestand. Testdaten entfernt. Frontend
+  „Compiled successfully", Undef-Check 0 Fehler, 35 Backend-Tests grün.

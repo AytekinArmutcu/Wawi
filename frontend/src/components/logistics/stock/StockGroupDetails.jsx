@@ -58,12 +58,19 @@ const StockGroupDetails = ({
                 >
                   <FileText className="h-3 w-3 mr-1" /> Angebot erstellen
                 </Button>
+                {/* Mit hinterlegtem Lieferanten entsteht direkt eine Bestellung,
+                    ohne führt der Weg über die Einkaufsanfrage. Die Beschriftung
+                    sagt, was passiert — ein Knopf soll nicht überraschen. */}
                 <Button
                   size="sm" variant="outline" className="text-xs h-8"
                   onClick={() => onReorder(group)}
+                  title={master.supplier_id
+                    ? `Bestellung an ${master.supplier_name || 'den Lieferanten'} anlegen`
+                    : 'Kein Lieferant hinterlegt – Preise per Einkaufsanfrage einholen'}
                   data-testid={`stock-action-reorder-${group.key}`}
                 >
-                  <ShoppingCart className="h-3 w-3 mr-1" /> Nachbestellen
+                  <ShoppingCart className="h-3 w-3 mr-1" />
+                  {master.supplier_id ? 'Nachbestellen' : 'Preise anfragen'}
                 </Button>
                 <Button
                   size="sm" variant="outline" className="text-xs h-8"

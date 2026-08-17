@@ -533,8 +533,21 @@ nachbestellt und oft direkt vom Lager zum Kunden geschickt wird. Seit
   (Status `offen`) und schreibt bewusst **keine** `purchase_order_id`: der
   Wareneingang erkennt über `purchase_order_id + position_number`, ob zu einer
   Bestellposition schon ein Item existiert. Der zweite Weg ins Lager bleibt die
-  Bestellung auf den Lager-Kunden (§5.5a) — dafür gibt es an der Zeile
-  „Nachbestellen" (`/purchase/inquiries?stock_article=<id>`).
+  Bestellung auf den Lager-Kunden (§5.5a) — dafür gibt es „Nachbestellen".
+- **Nachbestellen verzweigt nach Datenlage.** Steht am Lagerartikel ein
+  **Lieferant**, entsteht über `POST /purchase-orders/quick-create` direkt eine
+  **Bestellung als Entwurf** auf den Lager-Kunden (Dialog fragt Menge und
+  Liefer-KW; Vorschlag ist die Fehlmenge zum Mindestbestand). Fehlt der
+  Lieferant, führt der Knopf wie zuvor in die Einkaufsanfrage
+  (`/purchase/inquiries?stock_article=<id>`) — dort fragt man Preise an und
+  trägt den Lieferanten danach nach. Ein Angebot entsteht in **keinem** Fall:
+  eine Zusage an den eigenen Bestand gibt es nicht.
+  - `status_target` ist zwingend **`draft`**: bei `"ordered"` legt der Endpunkt
+    zusätzlich eine **Auftragsbestätigung** an — an das eigene Lager sinnlos.
+  - Kein `create_sales_quote`: der Wareneingang liest das Angebot nur optional
+    (Wunsch-KW aus dem Laufzettel), eine Kundenrechnung gibt es nicht.
+  - Die Position trägt `is_stock_item` + `variant_id`, damit
+    `_auto_link_articles` sie überspringt und keine Geistervariante anlegt.
 - **`DELETE /stock-articles/{id}` entfernt nur den Stammsatz.** Die Positionen
   bleiben stehen — sie sind der echte Bestand, den zu löschen wäre ein
   Warenverlust per Mausklick. Die Ware fällt auf `unmanaged` zurück.
