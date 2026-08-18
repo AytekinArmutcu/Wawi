@@ -247,7 +247,12 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
     try {
       const response = await apiClient.post(`/sales-quotes/${quoteId}/convert-to-confirmation`);
       toast({ title: "Erfolg", description: `Auftragsbestätigung ${response.data.confirmation_number} erstellt` });
-      navigate(`/sales/order-confirmations/${response.data.confirmation_id}`);
+      // Enthält das Angebot Lagerware, öffnet die AB den Auslager-Dialog von
+      // selbst — mit vorbelegten Mengen. Gebucht wird trotzdem erst auf Klick:
+      // eine Bestandsentnahme ohne Bestätigung wäre nicht rückholbar.
+      const hatLagerware = (quote?.items || []).some((i) => i.is_stock_item);
+      navigate(`/sales/order-confirmations/${response.data.confirmation_id}`
+        + (hatLagerware ? '?auslagern=1' : ''));
     } catch (error) {
       toast({ title: "Fehler", description: error.response?.data?.detail || "Konvertierung fehlgeschlagen", variant: "destructive" });
     }

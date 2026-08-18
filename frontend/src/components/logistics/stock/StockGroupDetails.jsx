@@ -3,6 +3,14 @@ import { Truck, History, Layers, PackagePlus, FileText, ShoppingCart, Pencil } f
 import { Button } from '../../ui/button';
 import { formatNum, formatPrice, formatDateTime } from './stockFormat';
 
+// Farbe sagt die Richtung, das Vorzeichen die Menge. Korrekturen bleiben
+// bewusst neutral — sie sind kein Waren-, sondern ein Zählvorgang.
+const MOVEMENT_STYLES = {
+  in: { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  out: { cls: 'bg-red-50 text-red-600 border-red-200' },
+  correction: { cls: 'bg-gray-100 text-gray-600 border-gray-200' },
+};
+
 /**
  * Detail-Ansicht im aufgeklappten Bereich: Funktionen, Produkt-Informationen und Audit-Historie
  * eines aggregierten Artikel+Varianten-Bestands.
@@ -22,9 +30,8 @@ const StockGroupDetails = ({
   const master = group.stock_article;
 
   const auditEntries = group.history || [];
-  // Nur eingelagerte Positionen sind korrigierbar – was in der Verpackung oder
-  // fertig ist, wird dort bearbeitet.
-  const openPositions = (group.positions || []).filter((p) => p.status === 'offen');
+  // Zugänge und Abgänge, neueste zuerst (`logistics_service._build_stock_movements`).
+  const movements = group.movements || [];
 
   return (
     <div className="border-t bg-gray-50/60 px-4 py-3 space-y-3" data-testid={`stock-details-${group.key}`}>
@@ -139,40 +146,59 @@ const StockGroupDetails = ({
         </div>
       </div>
 
-      {/* Einzelpositionen – Korrektur bei Fehlbuchungen */}
-      {openPositions.length > 0 && (
+      {/* Bewegungen – was kam dazu, was ging raus. Die Zugangszeile ist zugleich
+          die eingelagerte Position: nur an ihr hängen Korrektur und Löschen,
+          und nur solange sie noch im Lager liegt. */}
+      {movements.length > 0 && (
         <div>
           <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 flex items-center gap-1 mb-1.5">
-            <Layers className="h-3 w-3" /> Eingelagerte Positionen ({openPositions.length})
+            <Layers className="h-3 w-3" /> Bewegungen ({group.movement_count || movements.length})
           </h4>
           <ul className="text-xs divide-y bg-white border rounded" data-testid={`stock-positions-${group.key}`}>
-            {openPositions.map((p) => (
-              <li key={p.id} className="flex items-center justify-between gap-3 px-2 py-1.5">
-                <span className="text-gray-700 truncate">
-                  <span className="tabular-nums font-semibold">{formatNum(p.quantity_production)}</span> Stk.
-                  {p.order_number ? <span className="text-gray-400 ml-1.5">· {p.order_number}</span> : null}
-                  <span className="text-gray-400 ml-1.5">{formatDateTime(p.created_at)}</span>
-                </span>
-                <span className="flex gap-1 flex-shrink-0">
-                  <button
-                    type="button"
-                    className="h-6 px-2 rounded text-[11px] bg-gray-100 text-gray-600 hover:bg-gray-200"
-                    onClick={() => onCorrect(group, p)}
-                    data-testid={`stock-correct-${p.id}`}
-                  >
-                    Menge korrigieren
-                  </button>
-                  <button
-                    type="button"
-                    className="h-6 px-2 rounded text-[11px] bg-red-50 text-red-600 hover:bg-red-100"
-                    onClick={() => onDelete(group, p)}
-                    data-testid={`stock-delete-${p.id}`}
-                  >
-                    Löschen
-                  </button>
-                </span>
-              </li>
-            ))}
+            {movements.map((m, i) => {
+              const style = MOVEMENT_STYLES[m.type] || MOVEMENT_STYLES.out;
+              const bearbeitbar = m.type === 'in' && m.position_status === 'offen';
+              const position = { id: m.item_id, quantity_production: m.position_quantity };
+              return (
+                <li
+                  key={`${m.item_id}-${m.created_at}-${i}`}
+                  className="flex items-center justify-between gap-3 px-2 py-1.5"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`tabular-nums font-semibold px-1.5 py-0.5 rounded border flex-shrink-0 ${style.cls}`}
+                      data-testid={`stock-move-qty-${m.item_id}-${i}`}
+                    >
+                      {m.quantity >= 0 ? '+' : '−'} {formatNum(Math.abs(m.quantity))} Stk.
+                    </span>
+                    <span className="text-gray-600 truncate">
+                      {m.text}
+                      <span className="text-gray-400 ml-1.5">{formatDateTime(m.created_at)}</span>
+                    </span>
+                  </span>
+                  {bearbeitbar && (
+                    <span className="flex gap-1 flex-shrink-0">
+                      <button
+                        type="button"
+                        className="h-6 px-2 rounded text-[11px] bg-gray-100 text-gray-600 hover:bg-gray-200"
+                        onClick={() => onCorrect(group, position)}
+                        data-testid={`stock-correct-${m.item_id}`}
+                      >
+                        Menge korrigieren
+                      </button>
+                      <button
+                        type="button"
+                        className="h-6 px-2 rounded text-[11px] bg-red-50 text-red-600 hover:bg-red-100"
+                        onClick={() => onDelete(group, position)}
+                        data-testid={`stock-delete-${m.item_id}`}
+                      >
+                        Löschen
+                      </button>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

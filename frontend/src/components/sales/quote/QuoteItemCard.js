@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
-import { Package, Sparkles, Trash2, Calculator, ChevronDown, ChevronUp } from 'lucide-react';
+import { Package, Sparkles, Trash2, Calculator, ChevronDown, ChevronUp, Warehouse } from 'lucide-react';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
 import AlternativesDisplay from '../../shared/AlternativesDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
@@ -154,20 +154,43 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
   return (
     <div className="card">
       <div className="card-header flex justify-between items-center">
-        <h3 className="card-title flex items-center gap-2">
-          <Package className="h-4 w-4" />
-          Position {item.position_number} - {item.article_name}
-          {item.approved === false && quote.approved && (
-            <span className="text-xs bg-red-100 text-red-600 px-2 py-0.5 rounded-full">Nicht gewählt</span>
+        <div className="min-w-0">
+          <h3 className="card-title flex items-center gap-2 flex-wrap">
+            <Package className="h-4 w-4" />
+            Position {item.position_number} - {item.article_name}
+            {/* Lagerware wird nicht bestellt, sondern über die AB aus dem Bestand
+                entnommen — das muss man der Position ansehen. */}
+            {item.is_stock_item && (
+              <span
+                className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1"
+                data-testid={`quote-item-stock-badge-${index}`}
+              >
+                <Warehouse className="h-3 w-3" /> Lagerware
+              </span>
+            )}
+            {item.approved === false && quote.approved && (
+              <span className="text-xs bg-red-100 text-red-600 px-2 py-0.5 rounded-full">Nicht gewählt</span>
+            )}
+            {item.approved === true && (
+              <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">Freigegeben</span>
+            )}
+            {item.decorated_number && (
+              <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">{item.decoration_name || item.decorated_number}</span>
+            )}
+          </h3>
+          {/* Artikelnummer wie auf dem Beleg (pdf_service._render_position_row):
+              ohne sie ist bei mehreren Artikeln je Produkt nicht erkennbar,
+              welcher gemeint ist. */}
+          {item.variant_number && (
+            <p
+              className="text-xs text-gray-500 mt-0.5"
+              data-testid={`quote-item-variant-number-${index}`}
+            >
+              Artikel {item.variant_number}
+            </p>
           )}
-          {item.approved === true && (
-            <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">Freigegeben</span>
-          )}
-          {item.decorated_number && (
-            <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">{item.decoration_name || item.decorated_number}</span>
-          )}
-        </h3>
-        <div className="flex gap-2">
+        </div>
+        <div className="flex gap-2 flex-shrink-0">
           {!editing && (
             <Button variant="outline" size="sm" onClick={() => onOpenDecorate(item, index)}
               className={`${item.decorations && Object.keys(item.decorations).length > 0 ? 'bg-purple-50 border-purple-300 text-purple-700' : ''}`}

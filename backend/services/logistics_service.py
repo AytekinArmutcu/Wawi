@@ -307,6 +307,27 @@ async def append_warehouse_note(db, item_id, existing_notes, line, now):
     )
 
 
+def stock_movement(kind: str, quantity: int, text: str, user_label: str, now) -> dict:
+    """Eine **Veränderung** an einer bereits eingelagerten Position.
+
+    Bewusst nur Abgänge (`out`) und Korrekturen (`correction`): der Zugang wird
+    nicht mitgeschrieben, sondern in `_build_stock_movements` zurückgerechnet
+    (heutige Menge minus aller seither gebuchten Veränderungen). Damit taucht
+    **jeder** Weg ins Lager in der Bewegungsliste auf — Bestellung,
+    Restposten-Split, manuelle Zugangsbuchung —, ohne dass jede erzeugende
+    Stelle daran denken muss.
+
+    `quantity` ist vorzeichenbehaftet (Abgang negativ).
+    """
+    return {
+        "type": kind,
+        "quantity": int(quantity),
+        "text": text,
+        "user": user_label,
+        "created_at": now,
+    }
+
+
 # Ziele, auf die eine Teilmenge abgespalten werden kann.
 SPLIT_OFF_TARGETS = {
     # Menge geht als Lagerware an den systemweiten Lager-Kunden und taucht im
@@ -825,7 +846,21 @@ async def perform_lager_pick(
             # übersteigen (Anzeige "9900/9800") – dieselbe Falle wie bei der
             # Musterbuchung aus der Packliste.
             upd["quantity_packed"] = max(0, int(src.get("quantity_packed") or 0) - take)
-        await db.packing_items.update_one({"id": src["id"]}, {"$set": upd})
+        # Die Entnahme hinterließ an der Lagerposition bis 2026-08-18 **keine
+        # Spur**: die Menge sank stillschweigend, und im Lagerbestand-Tab war
+        # nicht zu sehen, dass etwas rausgegangen ist. Der Abgang steht deshalb
+        # jetzt als Bewegung an der Quelle — auch dann, wenn die Position
+        # dadurch leer wird und auf `versendet` fällt.
+        abgang = stock_movement(
+            "out", -take,
+            (f"Reserviert für „{target_name}\" · Versand KW {scheduled_dt.isocalendar()[1]}"
+             if scheduled_dt else f"Auslagerung an „{target_name}\"")
+            + (f" · Spediteur: {transport_provider}" if transport_provider else ""),
+            user_label, now,
+        )
+        await db.packing_items.update_one(
+            {"id": src["id"]}, {"$set": upd, "$push": {"stock_movements": abgang}}
+        )
         consumed_ids.append(src["id"])
         remaining -= take
 
@@ -1084,12 +1119,23 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
 
     await db.packing_items.update_one(
         {"id": item["id"]},
-        {"$set": {
-            "quantity_production": quantity,
-            # Verpackte Menge darf die Gesamtmenge nicht übersteigen.
-            "quantity_packed": min(int(item.get("quantity_packed") or 0), quantity),
-            "updated_at": now,
-        }},
+        {
+            "$set": {
+                "quantity_production": quantity,
+                # Verpackte Menge darf die Gesamtmenge nicht übersteigen.
+                "quantity_packed": min(int(item.get("quantity_packed") or 0), quantity),
+                "updated_at": now,
+            },
+            # Vorzeichenbehaftete Differenz, damit die Bewegungsliste zeigt, in
+            # welche Richtung korrigiert wurde — und damit der zurückgerechnete
+            # Zugang (siehe `stock_movement`) weiter stimmt.
+            "$push": {"stock_movements": stock_movement(
+                "correction", quantity - before,
+                f"Bestand korrigiert: {before} → {quantity} Stk."
+                + (f" · {note}" if note else ""),
+                user_label, now,
+            )},
+        },
     )
     await append_warehouse_note(db, item["id"], item.get("warehouse_notes"), audit, now)
 
@@ -1204,6 +1250,58 @@ def _build_stock_history(raw_entries: list) -> list:
     return entries
 
 
+def _build_stock_movements(docs: list) -> list:
+    """Bewegungsliste einer Lagerware: was ist dazugekommen, was ist rausgegangen.
+
+    Je Position (= ein eingelagertes Los) entsteht **ein Zugang**, dazu kommen
+    die an der Position festgehaltenen Abgänge und Korrekturen
+    (`stock_movements`, siehe `stock_movement()`).
+
+    Der Zugang wird **zurückgerechnet** — heutige Menge minus aller seither
+    gebuchten Veränderungen. Dadurch erscheint jeder Weg ins Lager (Bestellung,
+    Restposten-Split, manuelle Zugangsbuchung), ohne dass die erzeugende Stelle
+    davon wissen muss.
+
+    Für Lose, die **vor** Einführung der Bewegungen entnommen wurden, fehlt der
+    Abgang; ihr Zugang erscheint dann in Höhe des Restbestands. Das ist die
+    bewusste Untergrenze — rückwirkend lässt sich der Vorgang nicht mehr
+    rekonstruieren.
+    """
+    entries = []
+    for doc in docs:
+        moves = doc.get("stock_movements") or []
+        delta = sum(int(m.get("quantity") or 0) for m in moves)
+        eingang = int(doc.get("quantity_production") or 0) - delta
+        # Ein leeres Altlos ohne jede Bewegung hat nichts zu erzählen.
+        if eingang <= 0 and not moves:
+            continue
+        if eingang > 0:
+            herkunft = doc.get("order_number")
+            entries.append({
+                "item_id": doc.get("id"),
+                "type": "in",
+                "quantity": eingang,
+                "text": f"Zugang · {herkunft}" if herkunft else "Zugang ins Lager",
+                "created_at": _iso_timestamp(doc.get("created_at")),
+                "user": doc.get("created_by"),
+                # Nur ein noch eingelagertes Los lässt sich korrigieren oder
+                # löschen — die Knöpfe hängen deshalb an seiner Zugangszeile.
+                "position_status": doc.get("status"),
+                "position_quantity": int(doc.get("quantity_production") or 0),
+            })
+        for m in moves:
+            entries.append({
+                "item_id": doc.get("id"),
+                "type": m.get("type") or "out",
+                "quantity": int(m.get("quantity") or 0),
+                "text": m.get("text") or "",
+                "created_at": _iso_timestamp(m.get("created_at")),
+                "user": m.get("user"),
+            })
+    entries.sort(key=lambda e: e["created_at"] or "", reverse=True)
+    return entries
+
+
 async def get_internal_warehouse_stock(db) -> dict:
     """Aggregierte Übersicht der Lagerware (Items, deren Kunde der systemweite
     Lager-Kunde ist). Liefert pro Artikel/Variante die Mengen je Status, die
@@ -1214,6 +1312,11 @@ async def get_internal_warehouse_stock(db) -> dict:
     `items` enthält den **freien** Bestand, `planned` die reservierten Positionen
     (geplante Auslagerung, noch nicht an die Packliste übergeben) als eigene
     Zeilen — sie sind bewusst nicht Teil der Artikel-Summen.
+
+    `movements` je Zeile ist die Bewegungsliste (Zugang / Abgang / Korrektur,
+    vorzeichenbehaftet, neueste zuerst — siehe `_build_stock_movements`). Sie
+    zieht **alle** Positionen des Lager-Kunden heran, auch leergelaufene, sonst
+    fehlte genau die Entnahme, die ein Los aufgebraucht hat.
 
     Jede Zeile trägt zusätzlich ihren Lagerartikel-Stammsatz (`stock_article`,
     Festpreis/Mindestbestand) und die daraus abgeleitete Warnstufe
@@ -1272,6 +1375,26 @@ async def get_internal_warehouse_stock(db) -> dict:
         {"$sort": {"_id.article_name": 1}},
     ]
     rows = await db.packing_items.aggregate(pipeline).to_list(2000)
+
+    # Bewegungen: **alle** Positionen des Lager-Kunden, auch die leergelaufenen
+    # (`versendet`). Ohne sie fiele ausgerechnet die Entnahme aus der Liste, die
+    # ein Los aufgebraucht hat. Reservierte Positionen bleiben außen vor — sie
+    # sind kein eigener Zugang, ihr Abgang steht am Quell-Los.
+    move_docs = await db.packing_items.find(
+        {"customer_id": warehouse["id"], "planned_customer_id": {"$in": [None, ""]}},
+        {"_id": 0, "id": 1, "article_id": 1, "variant_id": 1, "status": 1,
+         "quantity_production": 1, "order_number": 1, "created_at": 1,
+         "created_by": 1, "stock_movements": 1},
+    ).to_list(5000)
+    movements_map: dict = {}
+    for doc in move_docs:
+        movements_map.setdefault(
+            (doc.get("article_id"), doc.get("variant_id") or None), []
+        ).append(doc)
+
+    def _movements_for(article_id, variant_id):
+        built = _build_stock_movements(movements_map.get((article_id, variant_id or None)) or [])
+        return built[:STOCK_HISTORY_LIMIT], len(built)
 
     # Geplante (reservierte) Positionen: je eine eigene Zeile, mit Zielkunde und
     # Versand-KW. Sie liegen noch beim Lager-Kunden, sind aber keine freie Ware.
@@ -1345,6 +1468,7 @@ async def get_internal_warehouse_stock(db) -> dict:
         ref = refs_map.get(r.get("reference_id")) or {}
         variant = variants_map.get((key.get("article_id"), key.get("variant_id"))) or {}
         history = _build_stock_history(r.get("history") or [])
+        movements, movement_count = _movements_for(key.get("article_id"), key.get("variant_id"))
 
         row = {
             "article_id": key.get("article_id"),
@@ -1363,6 +1487,8 @@ async def get_internal_warehouse_stock(db) -> dict:
             },
             "history": history[:STOCK_HISTORY_LIMIT],
             "history_count": len(history),
+            "movements": movements,
+            "movement_count": movement_count,
             "positions": [
                 {
                     "id": p.get("id"),
@@ -1391,6 +1517,10 @@ async def get_internal_warehouse_stock(db) -> dict:
     for master_key, master in masters_map.items():
         if master_key in seen:
             continue
+        # Auch eine leergelaufene Lagerware hat eine Vorgeschichte — gerade sie:
+        # dort steht, wann und wohin der letzte Bestand gegangen ist.
+        leer_movements, leer_count = _movements_for(
+            master.get("article_id"), master.get("variant_id"))
         items.append({
             "article_id": master.get("article_id"),
             "article_name": master.get("article_name") or "—",
@@ -1404,6 +1534,8 @@ async def get_internal_warehouse_stock(db) -> dict:
             },
             "history": [],
             "history_count": 0,
+            "movements": leer_movements,
+            "movement_count": leer_count,
             "positions": [],
             **{s: 0 for s in STOCK_STATUSES},
             "stock_article": _stock_master_info(master),

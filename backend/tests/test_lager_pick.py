@@ -455,3 +455,93 @@ def test_cancel_plan_rejects_unplanned_position(headers):
     )
     assert r.status_code == 400
     assert "nicht verplant" in r.json()["detail"]
+
+
+# ── Bewegungen (Zugang / Abgang / Korrektur) ─────────────────────────
+#
+# Die Entnahme hinterließ bis 2026-08-18 keine Spur am Lager-Los: die Menge sank
+# still, und im Lagerbestand-Tab war nicht zu sehen, dass etwas rausgegangen ist.
+# Der Zugang wird nicht mitgeschrieben, sondern zurückgerechnet — deshalb prüfen
+# die Tests immer beides zusammen.
+
+def _movements(headers, article_id):
+    row = next(r for r in _stock(headers)["items"] if r["article_id"] == article_id)
+    return row["movements"]
+
+
+def test_auslagerung_erscheint_als_abgang(headers):
+    wc = _warehouse(headers)
+    target = _create_customer(headers, company="Bewegungskunde")
+    _create_lager_item(headers, wc, "art-MV1", "var-MV1", 5000)
+
+    requests.post(
+        f"{BASE_URL}/api/packing-items/lager-pick",
+        json={"article_id": "art-MV1", "variant_id": "var-MV1", "quantity": 2000,
+              "customer_id": target["id"]},
+        headers=headers, timeout=15,
+    )
+
+    moves = _movements(headers, "art-MV1")
+    abgang = next(m for m in moves if m["type"] == "out")
+    assert abgang["quantity"] == -2000
+    assert "Bewegungskunde" in abgang["text"]
+
+    # Der Zugang bleibt die **ursprüngliche** Menge, nicht der Restbestand.
+    zugang = next(m for m in moves if m["type"] == "in")
+    assert zugang["quantity"] == 5000
+    assert sum(m["quantity"] for m in moves) == 3000, "Summe = heutiger Bestand"
+
+
+def test_leergelaufenes_los_behaelt_seine_bewegungen(headers):
+    """Ein vollständig entnommenes Los fällt auf `versendet` und damit aus der
+    Bestands-Aggregation. Seine Bewegungen müssen trotzdem stehen bleiben —
+    sonst verschwände ausgerechnet die Entnahme, die es aufgebraucht hat."""
+    wc = _warehouse(headers)
+    target = _create_customer(headers)
+    _create_lager_item(headers, wc, "art-MV2", "var-MV2", 1000)   # wird geleert
+    _create_lager_item(headers, wc, "art-MV2", "var-MV2", 500)    # hält die Zeile am Leben
+
+    requests.post(
+        f"{BASE_URL}/api/packing-items/lager-pick",
+        json={"article_id": "art-MV2", "variant_id": "var-MV2", "quantity": 1000,
+              "customer_id": target["id"]},
+        headers=headers, timeout=15,
+    )
+
+    moves = _movements(headers, "art-MV2")
+    assert sorted(m["quantity"] for m in moves) == [-1000, 500, 1000]
+    assert sum(m["quantity"] for m in moves) == 500
+
+
+def test_korrektur_erscheint_vorzeichenbehaftet(headers):
+    wc = _warehouse(headers)
+    src = _create_lager_item(headers, wc, "art-MV3", "var-MV3", 4000)
+
+    r = requests.post(
+        f"{BASE_URL}/api/packing-items/lager-correct",
+        json={"packing_item_id": src["id"], "quantity": 3500, "note": "Inventur"},
+        headers=headers, timeout=15,
+    )
+    assert r.status_code == 200, r.text
+
+    moves = _movements(headers, "art-MV3")
+    korrektur = next(m for m in moves if m["type"] == "correction")
+    assert korrektur["quantity"] == -500
+    assert "Inventur" in korrektur["text"]
+    assert next(m for m in moves if m["type"] == "in")["quantity"] == 4000
+
+
+def test_geplante_auslagerung_erscheint_als_reservierung(headers):
+    """Auch die geplante Entnahme nimmt den Bestand sofort weg — sie muss als
+    Abgang sichtbar sein, sonst sähe das Los unverändert voll aus."""
+    wc = _warehouse(headers)
+    target = _create_customer(headers, company="Planziel")
+    _create_lager_item(headers, wc, "art-MV4", "var-MV4", 6000)
+    _plan(headers, "art-MV4", "var-MV4", 1500, target["id"], 30)
+
+    moves = _movements(headers, "art-MV4")
+    abgang = next(m for m in moves if m["type"] == "out")
+    assert abgang["quantity"] == -1500
+    assert "Reserviert" in abgang["text"] and "Planziel" in abgang["text"]
+    # Die reservierte Position selbst ist **kein** eigener Zugang.
+    assert [m["quantity"] for m in moves if m["type"] == "in"] == [6000]

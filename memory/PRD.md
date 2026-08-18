@@ -1960,3 +1960,71 @@ Gemeldet an Vorgang PRJ-2026-00355 (Angebot mit Lagerware + Produktionsware).
 - **Noch offen:** Warum die beiden Positionen des Vorgangs gar keine Varianten
   hatten, ist ungeklärt — bei zwei Staffelmengen erzeugt das Formular
   normalerweise welche. Die Kette ist jetzt aber unabhängig davon korrekt.
+
+### Artikelnummer im UI, Lagerware-Badge, Auslager-Dialog und Lager-Bewegungen – 2026-08-18
+Fünf Meldungen aus dem Betrieb, alle rund um die Lagerware.
+
+- **Artikelnummer fehlte in den Detailseiten.** Der Vortag hatte sie nur in die
+  PDFs gebracht (`pdf_service._render_position_row`). Sie steht jetzt auch im
+  UI unter dem Positionstitel — `QuoteItemCard` bedient damit Angebot **und**
+  Auftragsbestätigung, `OrderItemCard` die Bestellung. Der Kopf ist dafür von
+  einer `<h3>` auf einen Block mit Titelzeile + Unterzeile umgestellt.
+- **Lagerware war in der Position nicht erkennbar.** Neues Badge „Lagerware"
+  (grün, Warehouse-Icon) an Angebots- und AB-Positionen mit `is_stock_item`;
+  in der Bestellung markiert „Fehlmenge Lagerware" die `is_stock_shortfall`-
+  Position. Ohne das sah eine Lagerware-Position aus wie jede andere, obwohl
+  sie einen völlig anderen Weg nimmt (keine Bestellung, Entnahme über die AB).
+- **Artikelnummer wurde beim Wählen einer Lagerware nicht ins Formular
+  übernommen.** `applyStockArticle` setzte nur `articleSearchTerms`; die
+  Nummer stand zwar in `position.variant_number`, das Feld „Artikel" ist aber
+  eigener State (`variantSearchTerms`) und blieb leer — es sah aus, als sei
+  kein Artikel gewählt. Gefixt an allen drei Stellen: Picker, Deep-Link
+  (`loadStockArticlePosition`) und **Duplizieren** (`loadTemplateQuote`, hatte
+  denselben Fehler). Die Auflösung liegt jetzt einmalig in `stockVariantNumber`.
+- **„Vorab-Lieferung" wurde als Automatik missverstanden.** Der Haken ist eine
+  reine *Erlaubnis*: gesetzt darf `pick-stock` eine Teilmenge entnehmen, sonst
+  wartet die Position auf vollständige Lieferbarkeit. Auf die Bestellung wirkt
+  er nicht (die Fehlmenge geht so oder so mit). Gebucht wurde bisher erst, wenn
+  jemand auf der AB den Knopf fand.
+  - **Neu:** Enthält das Angebot Lagerware, navigiert die Umwandlung auf
+    `/sales/order-confirmations/<id>?auslagern=1` und die AB öffnet den
+    Auslager-Dialog von selbst — mit den bereits vorbelegten Mengen (voll
+    gedeckt bzw. verfügbare Teilmenge bei Vorab-Lieferung).
+  - **Bewusst keine automatische Buchung:** eine Entnahme ist eine
+    Bestandsbewegung und nur über „Menge korrigieren" wieder geradezuziehen.
+    Ein Klick, aber ein bewusster. Das Flag wird sofort per `replace` aus der
+    URL genommen, sonst käme der Dialog bei jedem Reload wieder.
+- **Lagerbestand zeigt jetzt Bewegungen statt nur Bestände.** Der Block
+  „Eingelagerte Positionen" listete die offenen Lose mit ihrer *aktuellen*
+  Menge. Man sah nicht, was dazugekommen und was rausgegangen ist — schlimmer:
+  **`perform_lager_pick` hinterließ an der Quellposition gar keine Spur.** Die
+  Menge sank still, die Notiz landete am neuen Item beim Zielkunden und damit
+  außerhalb des Lagerbestands.
+  - Abgänge und Korrekturen stehen jetzt als `stock_movements` (vorzeichen-
+    behaftet) an der Lagerposition — `stock_movement()` ist das Format,
+    geschrieben von `perform_lager_pick` (`out`, auch bei geplanter Entnahme:
+    „Reserviert für …") und `correct_stock_quantity` (`correction`, Differenz).
+  - **Der Zugang wird nicht mitgeschrieben, sondern zurückgerechnet**
+    (`_build_stock_movements`): heutige Menge minus aller seither gebuchten
+    Veränderungen. Dadurch erscheint *jeder* Weg ins Lager — Bestellung,
+    Restposten-Split, manuelle Zugangsbuchung — ohne dass die erzeugende Stelle
+    davon wissen muss. Für Lose, die **vor** dieser Änderung entnommen wurden,
+    fehlt der Abgang; ihr Zugang erscheint in Höhe des Restbestands.
+  - **Die Bewegungsabfrage geht über *alle* Positionen des Lager-Kunden**, auch
+    die auf `versendet` gefallenen. Die Bestands-Aggregation blendet die aus
+    (§5.5a) — dort verschwände ausgerechnet die Entnahme, die ein Los
+    aufgebraucht hat. Reservierte Positionen bleiben außen vor: sie sind kein
+    eigener Zugang, ihr Abgang steht am Quell-Los.
+  - Antwort rein additiv erweitert: `movements` + `movement_count` je Zeile,
+    auch an den leeren Lagerwaren-Zeilen (gerade dort steht, wohin der letzte
+    Bestand ging). `positions` bleibt unverändert im Vertrag.
+  - Frontend `StockGroupDetails`: Zugang grün „+ 5.000 Stk.", Abgang rot
+    „− 2.000 Stk.", Korrektur neutral grau mit Vorzeichen. „Menge korrigieren"
+    und „Löschen" hängen an der **Zugangszeile** — sie ist 1:1 die eingelagerte
+    Position — und nur, solange das Los noch im Lager liegt (`offen`).
+- **Verifikation:** Vier neue pytest-Fälle in `test_lager_pick.py` (Abgang
+  sichtbar und Zugang bleibt die Ursprungsmenge; leergelaufenes Los behält
+  seine Bewegungen; Korrektur vorzeichenbehaftet; geplante Entnahme als
+  Reservierung). 21 Tests in `test_lager_pick.py`, 71 in den übrigen
+  Lager-/Lagerware-Suiten grün, Frontend „Compiled successfully", undef-Check
+  ohne neue Befunde.

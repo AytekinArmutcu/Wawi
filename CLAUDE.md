@@ -415,7 +415,30 @@ bleibt der Endpunkt allgemein (Tests hängen daran).
 Weil Lagerware damit nicht mehr über die Pickliste erreichbar ist, gibt es im
 Lagerbestand-Tab je Einzelposition **Menge korrigieren**
 (`POST /packing-items/lager-correct`, absolute Menge wie bei der Muster-Korrektur)
-und **Löschen** — sonst wäre eine Fehlbuchung dort nicht mehr zu heilen.
+und **Löschen** — sonst wäre eine Fehlbuchung dort nicht mehr zu heilen. Beide
+hängen im Aufklappbereich an der **Zugangszeile** der Bewegungsliste (siehe
+unten): die ist 1:1 die eingelagerte Position.
+
+**Bewegungen** (`movements` je Zeile, seit 2026-08-18): Zugang, Abgang und
+Korrektur mit Vorzeichen, neueste zuerst.
+
+- Geschrieben werden nur **Veränderungen** an einer bestehenden Position, als
+  `stock_movements` am Packing-Item (`logistics_service.stock_movement`):
+  `perform_lager_pick` → `out`, `correct_stock_quantity` → `correction`
+  (Differenz). Vorher hinterließ die Entnahme an der Quellposition **gar keine
+  Spur** — die Menge sank still, die Notiz landete am neuen Item beim
+  Zielkunden und damit außerhalb des Lagerbestands.
+- **Der Zugang wird zurückgerechnet**, nicht mitgeschrieben
+  (`_build_stock_movements`: heutige Menge minus aller Veränderungen). Nur so
+  erscheint *jeder* Weg ins Lager — Bestellung, Restposten-Split, manuelle
+  Zugangsbuchung — ohne dass die erzeugende Stelle davon wissen muss. Altlose,
+  die vor der Einführung entnommen wurden, zeigen ihren Zugang in Höhe des
+  Restbestands.
+- Die Bewegungsabfrage läuft über **alle** Positionen des Lager-Kunden, auch
+  die auf `versendet` gefallenen — die Bestands-Aggregation blendet die aus,
+  und dort verschwände ausgerechnet die Entnahme, die ein Los aufgebraucht hat.
+  Reservierte Positionen bleiben außen vor: sie sind kein eigener Zugang, ihr
+  Abgang steht am Quell-Los.
 
 **Auslagern, sofort oder geplant** (`POST /packing-items/lager-pick`): Der Bestand
 wird in beiden Fällen **sofort** entnommen — die Menge ist damit reserviert und
@@ -567,8 +590,10 @@ nachbestellt und oft direkt vom Lager zum Kunden geschickt wird. Seit
   käme zu spät — der Bestand sähe voll aus, während nichts mehr lieferbar ist.
 - **`GET /internal-warehouse-stock` wurde rein additiv erweitert** (§5.5a: die
   Antwortschlüssel sind Vertrag). Neu je Zeile `stock_article` und
-  `stock_level`, in `totals` die Zähler `kritisch` und `lagerartikel`.
-  Lagerwaren **ohne** Bestand kommen als eigene Zeilen mit Mengen 0 mit.
+  `stock_level`, in `totals` die Zähler `kritisch` und `lagerartikel`, dazu
+  `movements`/`movement_count` (§5.5a). Lagerwaren **ohne** Bestand kommen als
+  eigene Zeilen mit Mengen 0 mit — samt Bewegungen, denn gerade dort steht,
+  wohin der letzte Bestand gegangen ist.
 - **Migration:** `python -m backend.scripts.migrate_stock_articles` (idempotent)
   legt den Unique-Index an und erzeugt aus vorhandenem Lagerbestand Stammsätze
   — **inaktiv und ohne Preis**, weil beides eine kaufmännische Entscheidung ist.
@@ -582,6 +607,18 @@ dem Bestand entnommen:
 | Auswahl im Angebot | `sales/quote/form/StockArticlePicker.jsx`, oder Deep-Link `/sales/quotes?stock_article=<id>` |
 | Bestellung | `convert-to-purchase-order` **überspringt** Lagerware und meldet sie in `skipped_stock_items` |
 | Auslagern | Button auf der AB → `POST /order-confirmations/{id}/pick-stock` |
+
+**„Vorab-Lieferung" (`advance_delivery`) ist eine Erlaubnis, keine Automatik.**
+Gesetzt darf `pick-stock` eine **Teilmenge** entnehmen; ohne den Haken wartet
+die Position, bis die ganze offene Menge im Lager liegt. Auf die Bestellung
+wirkt das Kennzeichen **nicht** — die Fehlmenge geht so oder so mit.
+
+Damit die Entnahme nicht vergessen wird, hängt die Umwandlung bei einem Angebot
+mit Lagerware `?auslagern=1` an die AB-URL, und die Detailseite öffnet den
+Auslager-Dialog von selbst (Mengen sind dort bereits vorbelegt). **Gebucht wird
+trotzdem erst auf Klick**: eine Entnahme ist eine Bestandsbewegung und nur über
+„Menge korrigieren" wieder geradezuziehen. Das Flag wird sofort per `replace`
+aus der URL genommen, sonst käme der Dialog bei jedem Reload wieder.
 
 - **`build_quote_item` setzt `is_stock_item` explizit über `bool(...)`** und
   **nicht** über `_QUOTE_ITEM_COPIED_FIELDS` — dort lieferte `src.get()` bei

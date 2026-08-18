@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { Button } from '../ui/button';
 import { useToast } from '../../hooks/use-toast';
 import { ArrowLeft, Save, Trash2, Edit, FileDown, Mail, Send, ChevronDown, Truck, GitBranch, Settings, FileText as Template, Warehouse } from 'lucide-react';
@@ -19,6 +19,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
   const { confirmationId } = useParams();
   const confirm = useConfirm();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToast();
 
   const [confirmation, setConfirmation] = useState(null);
@@ -154,6 +155,23 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
     (n, i) => n + Math.max(0, (i.quantity || 0) - (i.picked_quantity || 0)), 0);
   const stockPicked = stockItems.reduce((n, i) => n + (i.picked_quantity || 0), 0);
   const stockDone = hasStockItems && stockOpen === 0;
+
+  // Direkt nach der Umwandlung (`?auslagern=1`) den Auslager-Dialog von selbst
+  // öffnen — die Mengen sind dort bereits vorbelegt. Vorher musste man daran
+  // denken, den Knopf zu suchen; die Lagerware blieb sonst still liegen.
+  //
+  // Bewusst kein automatisches Buchen: die Entnahme ist eine Bestandsbewegung
+  // und nur über „Menge korrigieren" wieder geradezuziehen.
+  const autoPickDone = useRef(false);
+  useEffect(() => {
+    if (autoPickDone.current || !confirmation) return;
+    if (searchParams.get('auslagern') !== '1') return;
+    autoPickDone.current = true;
+    // Flag sofort aus der URL nehmen, sonst käme der Dialog bei jedem Reload
+    // und nach jedem Zurück-Navigieren erneut.
+    setSearchParams({}, { replace: true });
+    if (hasStockItems && stockOpen > 0) setShowStockPickModal(true);
+  }, [confirmation, searchParams, hasStockItems, stockOpen, setSearchParams]);
 
   const confirmStockPick = async (payload) => {
     setStockPickSubmitting(true);

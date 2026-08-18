@@ -93,6 +93,12 @@ const newPosition = (positionNumber) => ({
  *
  * Lieferant und Lieferzeit bleiben leer: Lagerware wird nicht bestellt.
  */
+const stockVariantNumber = (stockArticle, articles) => {
+  const article = (articles || []).find((a) => a.id === stockArticle.article_id);
+  const variant = (article?.variants || []).find((v) => v.id === stockArticle.variant_id);
+  return stockArticle.variant_number || variant?.article_number_7 || '';
+};
+
 const positionFromStockArticle = (stockArticle, articles, positionNumber) => {
   const article = (articles || []).find((a) => a.id === stockArticle.article_id);
   const variant = (article?.variants || []).find((v) => v.id === stockArticle.variant_id);
@@ -108,7 +114,7 @@ const positionFromStockArticle = (stockArticle, articles, positionNumber) => {
     article_id: stockArticle.article_id,
     article_name: stockArticle.article_name || article?.name || '',
     variant_id: stockArticle.variant_id || '',
-    variant_number: stockArticle.variant_number || variant?.article_number_7 || '',
+    variant_number: stockVariantNumber(stockArticle, articles),
     price_per_1000: stockArticle.price_per_1000 ?? '',
     purchase_price_per_1000: stockArticle.purchase_price_per_1000 ?? '',
     is_stock_item: true,
@@ -263,8 +269,15 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       setCustomerSearchTerm(source.customer_name
         || (customer ? (customer.company || `${customer.first_name} ${customer.last_name}`) : ''));
       const terms = {};
-      positions.forEach((pos, index) => { if (pos.article_name) terms[index] = pos.article_name; });
+      const variantTerms = {};
+      positions.forEach((pos, index) => {
+        if (pos.article_name) terms[index] = pos.article_name;
+        if (pos.variant_number) variantTerms[index] = pos.variant_number;
+      });
       setArticleSearchTerms(terms);
+      // Ohne das blieb das Feld „Artikel" in der Kopie leer, obwohl die Position
+      // die Artikelnummer trägt.
+      setVariantSearchTerms(variantTerms);
 
       toast({
         title: 'Angebot dupliziert',
@@ -305,6 +318,10 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       return next;
     }));
     setArticleSearchTerms((prev) => ({ ...prev, [index]: stockArticle.article_name || '' }));
+    // Die Suchfelder von Produkt **und** Artikel sind eigener State — ohne das
+    // stand die Artikelnummer zwar in der Position, das Feld „Artikel" blieb
+    // aber leer und sah aus wie „kein Artikel gewählt".
+    setVariantSearchTerms((prev) => ({ ...prev, [index]: stockVariantNumber(stockArticle, articles) }));
   };
 
   /** Eine Position von Lagerware zurück auf eine normale Position stellen. */
@@ -327,6 +344,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     variantSigRef.current[position._uid] = variantSignature(position);
     setForm((prev) => ({ ...prev, ...applyTotals([position], loadedColorOptions) }));
     setArticleSearchTerms({ 0: position.article_name || '' });
+    setVariantSearchTerms({ 0: position.variant_number || '' });
   };
 
   // ─── Summen ───────────────────────────────────────────────────
