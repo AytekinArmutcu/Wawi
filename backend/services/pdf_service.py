@@ -575,7 +575,7 @@ class PDFService:
     def _render_position_row(
         pos_counter: int, article_name: str, specs: list,
         qty_cell: str, unit_price_str: str, total_price_str: str,
-        primary: str,
+        primary: str, variant_number: str = None,
     ) -> str:
         """Render a standard item position row"""
         specs_html = "<br>".join(specs) if specs else ""
@@ -583,11 +583,19 @@ class PDFService:
             f'<div style="font-size:9px; color:#6b7280; margin-top:4px;">{specs_html}</div>'
             if specs_html else ''
         )
+        # Die Artikelnummer identifiziert die konkrete Variante — ohne sie ist
+        # auf dem Beleg nicht erkennbar, welcher Artikel gemeint ist, wenn ein
+        # Produkt mehrere hat. Sie stand bis 2026-08-18 in keinem Beleg.
+        artikel_div = (
+            f'<div style="font-size:9px; color:#6b7280;">Artikel {variant_number}</div>'
+            if variant_number else ''
+        )
         return f"""
                 <tr>
                     <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600; color: {primary};">{pos_counter}</td>
                     <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
                         <div style="font-weight: 600; color: #1f2937;">{article_name}</div>
+                        {artikel_div}
                         {specs_div}
                     </td>
                     <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
@@ -917,6 +925,7 @@ class PDFService:
             items_html += self._render_position_row(
                 pos_counter, article_name, specs, qty_cell,
                 f"{price_per_1000:.2f} €", f"{total_price:.2f} €", primary,
+                pos.get('variant_number'),
             )
 
             # Variants table
@@ -1268,6 +1277,7 @@ class PDFService:
             items_html += self._render_position_row(
                 pos_counter, article_name, specs, qty_formatted,
                 f"{purchase_price:.2f} €", f"{total_price:.2f} €", primary,
+                item.get('variant_number'),
             )
 
             if cliche_val > 0:
@@ -1385,6 +1395,7 @@ class PDFService:
             items_html += self._render_position_row(
                 pos_counter, article_name, specs, qty_cell,
                 f"{unit_price:.2f} €", f"{total_price:.2f} €", primary,
+                pos.get('variant_number'),
             )
 
             if cliche_val > 0:

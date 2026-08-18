@@ -336,9 +336,12 @@ def test_fehlmenge_der_lagerware_wird_mitbestellt(headers, scenario):
     fehlmenge = [i for i in order["items"] if i.get("is_stock_shortfall")]
     assert len(fehlmenge) == 1, "Die Fehlmenge muss als Bestellposition auftauchen"
     assert fehlmenge[0]["quantity"] == 5000, "Nur der Rest, nicht die volle Menge"
-    # Die Positionsnummer bleibt die des Angebots — daran hängt die Auflösung
-    # der Auftragsbestätigung.
-    assert fehlmenge[0]["position_number"] == 1
+    # Die Bestellung nummeriert fortlaufend (sonst begänne sie bei „Position 2",
+    # wenn gedeckte Lagerware fehlt). Die Angebotsposition steht in
+    # `quote_position_number` — daran hängt die Auflösung der AB.
+    assert fehlmenge[0]["quote_position_number"] == 1
+    assert [i["position_number"] for i in order["items"]] == [1, 2], \
+        "Positionen müssen lückenlos bei 1 beginnen"
 
 
 def test_lagerware_steht_in_der_auftragsbestaetigung(headers, scenario):

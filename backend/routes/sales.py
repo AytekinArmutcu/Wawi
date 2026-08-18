@@ -28,7 +28,7 @@ from .helpers import (
     generate_variant_article_number, load_cliche_multipliers,
     adopt_inline_attachments, resolve_selected_print_files
 )
-from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche
+from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 
 router = APIRouter()
@@ -1302,9 +1302,13 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
         raise HTTPException(status_code=404, detail="Sales quote not found")
     
     confirmation_number = await generate_confirmation_number()
-    
+
     # Recalculate totals
-    items = quote.get("items", [])
+    # Die Auftragsbestätigung bestätigt dem Kunden die **freigegebene** Menge —
+    # `quantity` trägt aber noch die angebotene Basismenge, die Freigabe steht in
+    # `selected_quantity`. Ohne diese Übernahme bestätigte die AB eine andere
+    # Menge als freigegeben (und der Auslager-Dialog rechnete mit der falschen).
+    items = [{**i, "quantity": effective_quantity(i)} for i in quote.get("items", [])]
     quote_status = quote.get("status")
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
         items, quote_status, await load_cliche_multipliers(db))
@@ -1740,7 +1744,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
     covered_stock_items, shortfall_items = [], []
     for item in stock_items:
         key = (item.get("article_id"), item.get("variant_id") or None)
-        quantity = int(item.get("quantity") or 0)
+        quantity = effective_quantity(item)
         available = int(rest_stock.get(key, 0))
         deckung = min(quantity, max(0, available))
         rest_stock[key] = available - deckung
@@ -1849,6 +1853,14 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             del processed_item[k]
         processed_item.pop('approved', None)
         
+        # ── Freigegebene Menge → Position ─────────────────────────
+        # Die Freigabe wählt eine Staffelmenge; sie steht in
+        # `selected_quantity`, `quantity` bleibt die angebotene Basismenge.
+        # Ohne diese Übernahme bestellte und produzierte man die **falsche**
+        # Menge — und zwar immer dann, wenn die Position keine Varianten hat
+        # (der Zweig unten greift nur mit Varianten).
+        processed_item["quantity"] = effective_quantity(item)
+
         # ── Varianten-Auflösung: freigegebene Variante → Position ──
         variants = processed_item.get("variants", [])
         selected_qty = item.get("selected_quantity")
@@ -1912,8 +1924,19 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         # Varianten und Staffelmengen nicht in die Bestellung übernehmen
         processed_item.pop("variants", None)
         processed_item.pop("staffed_prices", None)
-        
+
         processed_items.append(processed_item)
+
+    # In der Reihenfolge des Angebots sortieren (Fehlmengen-Positionen wurden
+    # hinten angehängt) und dann fortlaufend durchnummerieren. Wird Lagerware
+    # aus dem Bestand gedeckt, fehlt ihre Position in der Bestellung — vorher
+    # begann der Beleg dann sichtbar bei „Position 2". Die Nummer des Angebots
+    # bleibt als `quote_position_number` erhalten: darüber findet die
+    # Auftragsbestätigung ihre Angebotsposition zurück.
+    processed_items.sort(key=lambda i: i.get("position_number") or 0)
+    for neue_nummer, processed_item in enumerate(processed_items, start=1):
+        processed_item["quote_position_number"] = processed_item.get("position_number")
+        processed_item["position_number"] = neue_nummer
     
     # Calculate total amount
     cliche_multipliers = await load_cliche_multipliers(db)

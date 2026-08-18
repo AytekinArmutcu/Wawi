@@ -1906,3 +1906,57 @@ Inventory management system ("Lager") with complete overhaul, core data model re
   Teilentnahme abgelehnt; (C) Bestand deckt alles: nichts bestellt, Lagerware
   trotzdem in der AB und vollständig auslagerbar. Dazu vier neue pytest-Fälle;
   103 Tests grün, Frontend „Compiled successfully".
+
+### Freigegebene Menge, Positionsnummern und Artikelnummer – FIX 2026-08-18
+Gemeldet an Vorgang PRJ-2026-00355 (Angebot mit Lagerware + Produktionsware).
+
+- **Freigegebene Menge wurde ignoriert.** Die Freigabe legt die gewählte
+  Staffelmenge in `selected_quantity`; `quantity` bleibt die angebotene
+  Basismenge. `convert-to-purchase-order` übernahm die Auswahl aber **nur im
+  Varianten-Zweig** (`if variants and selected_qty`). Beide Positionen des
+  Vorgangs hatten **null Varianten** — also gingen 10.000/20.000 in Bestellung,
+  Produktionsplan und AB statt der freigegebenen 20.000/30.000.
+  - **Fix:** Neue Funktion `utils/pricing.effective_quantity(item)` als einzige
+    Wahrheit („`selected_quantity`, sonst `quantity`"). `calculate_item_total`
+    rechnete schon immer so; jetzt ziehen `convert-to-purchase-order`,
+    `convert-to-confirmation`, `resolve_confirmation_items` und die
+    Lagerdeckung ihre Menge ebenfalls dort.
+  - **Produkt-Spezifikationen sind nicht betroffen** (ausdrücklich geprüft):
+    die `selected_material`/`selected_print_*`-Übernahme steht **vor** dem
+    Varianten-Zweig und läuft immer. Im gemeldeten Vorgang waren ohnehin alle
+    `selected_*` leer.
+- **Transportrechner zeigte 3 statt 8 Kombinationen.** `useTransportCalculator`
+  bildete seine „virtuellen Positionen" nur aus **Varianten**; ohne Varianten
+  blieb je Position genau eine Menge übrig. Jetzt kommen die Mengen ersatzweise
+  aus den **Staffelmengen** — bei 2 Positionen mit je 2 Staffelmengen also 4
+  Einzel- + 4 Paar-Kombinationen = 8. Der Wert je Menge kommt aus `price_per_1000`;
+  nur bei einer einzigen Menge gilt weiter der gespeicherte Positionswert.
+- **Bestellung begann bei „Position 2".** Wird Lagerware vom Bestand gedeckt,
+  fehlt ihre Position — die Nummerierung blieb aber die des Angebots. Die
+  Bestellung nummeriert jetzt fortlaufend ab 1 und merkt sich die
+  Angebotsnummer in `quote_position_number`; die AB löst darüber ihre
+  Angebotsposition auf (vorher über `position_number`). Positionen werden vor
+  dem Nummerieren nach Angebotsreihenfolge sortiert, damit angehängte
+  Fehlmengen nicht ans Ende rutschen.
+- **Artikelnummer fehlte auf Angebot und Bestellung.** `_render_position_row`
+  gab nur Produktname und Spezifikation aus. Die `variant_number` steht jetzt
+  als eigene Zeile unter dem Produktnamen — in Angebot, Auftragsbestätigung und
+  Bestellung (dieselbe Funktion bedient alle drei).
+- **Fehler beim Umbau gefunden und behoben:** Der Nachtrag der Lagerware in die
+  AB verglich gegen die **neu vergebene** Positionsnummer der Bestellung und
+  hielt die Position dadurch für schon vorhanden — die Lagerware fehlte weiter.
+  Verglichen wird jetzt über die Angebotsposition
+  (`abgedeckte_angebotspositionen`, `quote_position_number`). Die AB
+  nummeriert am Ende ebenfalls fortlaufend, sonst könnten aufgelöste und
+  nachgetragene Position dieselbe Nummer tragen.
+- **Verifikation:** Durchlauf über die ganze Kette mit 15 Zusicherungen —
+  Freigabe 20.000/30.000 kommt in Bestellung, AB und Auslager-Dialog an;
+  Bestellung beginnt bei Position 1 und vermerkt die Angebotsposition; AB trägt
+  beide Positionen mit eindeutigen Nummern; Lagerware vollständig auslagerbar;
+  Artikelnummer im Angebots-PDF. Separat für Angebots- **und** Bestell-PDF mit
+  Textextraktion geprüft (die erste Fassung suchte in den komprimierten
+  Rohbytes und war untauglich). 111 Backend-Tests grün, Frontend „Compiled
+  successfully".
+- **Noch offen:** Warum die beiden Positionen des Vorgangs gar keine Varianten
+  hatten, ist ungeklärt — bei zwei Staffelmengen erzeugt das Formular
+  normalerweise welche. Die Kette ist jetzt aber unabhängig davon korrekt.

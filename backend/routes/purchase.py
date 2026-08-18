@@ -22,7 +22,7 @@ from .helpers import (
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
 )
-from utils.pricing import sum_cliche, recalculate_totals
+from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 
 router = APIRouter()
 
@@ -130,6 +130,10 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
     quote_cache: dict[str, dict] = {}
     resolved_items = []
     any_resolved = False
+    # Welche **Angebots**positionen die Bestellung bereits abdeckt. Nicht über
+    # die Positionsnummer der Bestellung prüfen: die ist neu vergeben und
+    # stimmt mit der des Angebots nicht überein.
+    abgedeckte_angebotspositionen: set = set()
 
     for item in items:
         if not isinstance(item, dict):
@@ -137,7 +141,10 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
             continue
 
         quote_id = order.get("sales_quote_id") or order.get("quote_id")
-        position = item.get("position_number")
+        # Die Bestellung nummeriert ihre Positionen fortlaufend (übersprungene
+        # Lagerware hinterlässt sonst eine Lücke). Die Nummer im Angebot steht
+        # in `quote_position_number`; nur ältere Belege haben sie nicht.
+        position = item.get("quote_position_number") or item.get("position_number")
 
         source_order_number = item.get("source_order_number")
         if source_order_number:
@@ -145,7 +152,8 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
             if source_order is None:
                 source_order = await db.purchase_orders.find_one(
                     {"order_number": source_order_number},
-                    {"_id": 0, "sales_quote_id": 1, "quote_id": 1, "items.id": 1, "items.position_number": 1},
+                    {"_id": 0, "sales_quote_id": 1, "quote_id": 1, "items.id": 1,
+                     "items.position_number": 1, "items.quote_position_number": 1},
                 ) or {}
                 order_cache[source_order_number] = source_order
             if source_order:
@@ -155,7 +163,7 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
                     None,
                 )
                 if origin:
-                    position = origin.get("position_number")
+                    position = origin.get("quote_position_number") or origin.get("position_number")
 
         quote = None
         if quote_id:
@@ -175,7 +183,15 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
             # Angebotsposition übernehmen, aber die Nummerierung der Bestellung
             # behalten — bei Sammelbestellungen ist sie durchnummeriert.
             merged = dict(quote_item)
+            # Nach der Angebotsposition sortieren, damit die AB dieselbe
+            # Reihenfolge hat wie das Angebot, das der Kunde kennt. Die
+            # endgültige Nummerierung passiert unten in einem Rutsch.
+            merged["_sort"] = (position or 0, item.get("position_number") or 0)
             merged["position_number"] = item.get("position_number")
+            # Freigegebene Menge statt angebotener Basismenge (§ effective_quantity)
+            merged["quantity"] = effective_quantity(quote_item)
+            merged["quote_position_number"] = quote_item.get("position_number")
+            abgedeckte_angebotspositionen.add(quote_item.get("position_number"))
             for key in ("source_order_number", "source_customer_id", "source_customer_name"):
                 if item.get(key) is not None:
                     merged[key] = item[key]
@@ -193,24 +209,39 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
         offene_lagerware = [
             qi for qi in (quote.get("items") or [])
             if qi.get("is_stock_item") and qi.get("approved") is not False
-            and not any(r.get("position_number") == qi.get("position_number") for r in resolved_items)
+            and qi.get("position_number") not in abgedeckte_angebotspositionen
         ]
         if offene_lagerware:
             # Trägt eine andere Auftragsbestätigung desselben Angebots die
-            # Position schon? Dann nicht doppeln.
+            # Position schon? Dann nicht doppeln. Verglichen wird über
+            # `quote_position_number` — die Nummerierung der AB selbst ist neu
+            # vergeben und taugt dafür nicht.
             schon_vergeben = set()
             async for other in db.order_confirmations.find(
-                {"sales_quote_id": quote_id}, {"_id": 0, "items.position_number": 1}
+                {"sales_quote_id": quote_id},
+                {"_id": 0, "items.quote_position_number": 1, "items.position_number": 1},
             ):
                 for oi in other.get("items") or []:
-                    schon_vergeben.add(oi.get("position_number"))
+                    schon_vergeben.add(oi.get("quote_position_number") or oi.get("position_number"))
             for qi in offene_lagerware:
                 if qi.get("position_number") in schon_vergeben:
                     continue
-                resolved_items.append(dict(qi))
+                resolved_items.append({
+                    **qi,
+                    "quantity": effective_quantity(qi),
+                    "quote_position_number": qi.get("position_number"),
+                    "_sort": (qi.get("position_number") or 0, 0),
+                })
                 any_resolved = True
 
-    resolved_items.sort(key=lambda i: i.get("position_number") or 0)
+    # Fortlaufend durchnummerieren. Die nachgetragene Lagerware trägt ihre
+    # Angebotsnummer, die aufgelösten Positionen die der Bestellung — ohne
+    # Neuvergabe könnten zwei Positionen dieselbe Nummer tragen.
+    resolved_items.sort(key=lambda i: i.get("_sort") or (i.get("position_number") or 0, 0))
+    for nummer, entry in enumerate(resolved_items, start=1):
+        if isinstance(entry, dict):
+            entry.pop("_sort", None)
+            entry["position_number"] = nummer
     return resolved_items, any_resolved
 
 
