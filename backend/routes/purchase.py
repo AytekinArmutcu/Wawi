@@ -111,6 +111,14 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
     Positionen ohne auffindbare Angebotsposition bleiben unverändert, damit
     nichts verloren geht.
 
+    **Lagerware** braucht eine Sonderbehandlung: Was der Lagerbestand deckt,
+    steht gar nicht in der Bestellung (`convert-to-purchase-order` bestellt nur
+    die Fehlmenge). Verkauft ist sie trotzdem — ohne Nachtrag fehlte sie in der
+    Auftragsbestätigung, und mit ihr die Schaltfläche „Lagerware auslagern".
+    Solche Positionen werden deshalb aus dem Angebot ergänzt, aber **nur einmal
+    je Angebot**: bei mehreren Lieferanten entsteht je Bestellung eine eigene
+    AB, und die Lagerware darf nicht in jeder davon auftauchen.
+
     Rückgabe: ``(items, aus_angebot)`` — ``aus_angebot`` ist False, wenn keine
     einzige Position aufgelöst werden konnte (dann gilt die alte Berechnung).
     """
@@ -176,6 +184,33 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
         else:
             resolved_items.append(item)
 
+    # ── Lagerware nachtragen ────────────────────────────────────────────
+    quote_id = order.get("sales_quote_id") or order.get("quote_id")
+    if quote_id:
+        quote = quote_cache.get(quote_id)
+        if quote is None:
+            quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0}) or {}
+        offene_lagerware = [
+            qi for qi in (quote.get("items") or [])
+            if qi.get("is_stock_item") and qi.get("approved") is not False
+            and not any(r.get("position_number") == qi.get("position_number") for r in resolved_items)
+        ]
+        if offene_lagerware:
+            # Trägt eine andere Auftragsbestätigung desselben Angebots die
+            # Position schon? Dann nicht doppeln.
+            schon_vergeben = set()
+            async for other in db.order_confirmations.find(
+                {"sales_quote_id": quote_id}, {"_id": 0, "items.position_number": 1}
+            ):
+                for oi in other.get("items") or []:
+                    schon_vergeben.add(oi.get("position_number"))
+            for qi in offene_lagerware:
+                if qi.get("position_number") in schon_vergeben:
+                    continue
+                resolved_items.append(dict(qi))
+                any_resolved = True
+
+    resolved_items.sort(key=lambda i: i.get("position_number") or 0)
     return resolved_items, any_resolved
 
 

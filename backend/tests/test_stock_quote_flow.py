@@ -308,6 +308,131 @@ def test_gemischtes_angebot_bestellt_nur_die_produktionsposition(headers, scenar
     assert not order["items"][0].get("is_stock_item")
 
 
+def test_fehlmenge_der_lagerware_wird_mitbestellt(headers, scenario):
+    """Deckt der Bestand die verkaufte Menge nicht, muss der Rest bestellt werden.
+
+    Vorher wurde die Lagerware **immer** übersprungen — bei 15.000 verkauft und
+    10.000 im Lager fielen 5.000 still unter den Tisch und der Kunde hätte
+    weniger bekommen, als er gekauft hat.
+    """
+    quote_id = _create_quote(headers, scenario, [
+        _stock_position(scenario, quantity=15000),
+        _normal_position(scenario),
+    ])
+    _approve(headers, quote_id)
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/convert-to-purchase-order",
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    data = r.json()
+
+    gemeldet = data["skipped_stock_items"][0]
+    assert gemeldet["from_stock"] == 10000
+    assert gemeldet["shortfall"] == 5000
+
+    order_id = data.get("order_id") or data["orders"][0]["order_id"]
+    scenario["bag"]["orders"].append(order_id)
+    order = requests.get(f"{BASE_URL}/api/purchase-orders/{order_id}",
+                         headers=headers, timeout=TIMEOUT).json()
+    fehlmenge = [i for i in order["items"] if i.get("is_stock_shortfall")]
+    assert len(fehlmenge) == 1, "Die Fehlmenge muss als Bestellposition auftauchen"
+    assert fehlmenge[0]["quantity"] == 5000, "Nur der Rest, nicht die volle Menge"
+    # Die Positionsnummer bleibt die des Angebots — daran hängt die Auflösung
+    # der Auftragsbestätigung.
+    assert fehlmenge[0]["position_number"] == 1
+
+
+def test_lagerware_steht_in_der_auftragsbestaetigung(headers, scenario):
+    """Der gemeldete Fehler: gemischtes Angebot, Bestand deckt die Lagerware —
+    die Bestellung enthält sie zu Recht nicht, die **Auftragsbestätigung** aber
+    sehr wohl. Ohne sie fehlt auch die Schaltfläche „Lagerware auslagern".
+
+    Die AB entsteht hier auf dem Weg, den die Oberfläche geht: automatisch,
+    sobald die Bestellung auf `ordered` gesetzt wird — ihre Positionen kommen
+    also aus der **Bestellung**, nicht aus dem Angebot.
+    """
+    quote_id = _create_quote(headers, scenario, [
+        _stock_position(scenario, quantity=4000),      # vom Bestand (10.000) gedeckt
+        _normal_position(scenario),
+    ])
+    _approve(headers, quote_id)
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/convert-to-purchase-order",
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    order_id = r.json().get("order_id") or r.json()["orders"][0]["order_id"]
+    scenario["bag"]["orders"].append(order_id)
+
+    order = requests.get(f"{BASE_URL}/api/purchase-orders/{order_id}",
+                         headers=headers, timeout=TIMEOUT).json()
+    assert not any(i.get("is_stock_item") for i in order["items"]), \
+        "Gedeckte Lagerware gehört nicht in die Bestellung"
+
+    order["status"] = "ordered"
+    r = requests.put(f"{BASE_URL}/api/purchase-orders/{order_id}", json=order,
+                     headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+
+    confs = [c for c in requests.get(f"{BASE_URL}/api/order-confirmations",
+                                     headers=headers, timeout=TIMEOUT).json()
+             if c.get("purchase_order_id") == order_id]
+    assert len(confs) == 1, "Genau eine Auftragsbestätigung erwartet"
+    scenario["bag"]["confirmations"].append(confs[0]["id"])
+
+    lager = [i for i in confs[0]["items"] if i.get("is_stock_item")]
+    assert len(lager) == 1, "Die Lagerware fehlte in der Auftragsbestätigung"
+    assert lager[0]["quantity"] == 4000
+    # und sie ist damit auch auslagerbar
+    prev = requests.get(f"{BASE_URL}/api/order-confirmations/{confs[0]['id']}/stock-items",
+                        headers=headers, timeout=TIMEOUT).json()["items"]
+    assert len(prev) == 1 and prev[0]["open_quantity"] == 4000
+
+
+def test_ohne_vorab_lieferung_keine_teilmenge(headers, scenario):
+    """Ohne „Vorab-Lieferung" wartet die Position, bis sie vollständig lieferbar
+    ist — eine Teilmenge hat der Kunde so nicht bestellt."""
+    position = _stock_position(scenario, quantity=15000)   # Bestand 10.000
+    position["advance_delivery"] = False
+    confirmation_id = _confirmation_from(headers, scenario, [position])
+
+    prev = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                        headers=headers, timeout=TIMEOUT).json()["items"][0]
+    assert prev["advance_delivery"] is False
+
+    r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                      json={"picks": [{"item_id": prev["item_id"], "quantity": 10000}]},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    assert r.json()["success"] is False
+    assert "Vorab" in r.json()["results"][0]["message"]
+    # Bestand unangetastet
+    assert _stock_row(headers, scenario["article"]["id"])["offen"] == 10000
+
+
+def test_mit_vorab_lieferung_geht_die_teilmenge_raus(headers, scenario):
+    """Mit dem Haken darf die verfügbare Menge sofort raus, der Rest bleibt offen."""
+    position = _stock_position(scenario, quantity=15000)
+    position["advance_delivery"] = True
+    confirmation_id = _confirmation_from(headers, scenario, [position])
+
+    prev = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                        headers=headers, timeout=TIMEOUT).json()["items"][0]
+    assert prev["advance_delivery"] is True
+
+    r = requests.post(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/pick-stock",
+                      json={"picks": [{"item_id": prev["item_id"], "quantity": 10000}]},
+                      headers=headers, timeout=TIMEOUT)
+    assert r.json()["success"] is True
+    assert r.json()["results"][0]["consumed_qty"] == 10000
+
+    after = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
+                         headers=headers, timeout=TIMEOUT).json()["items"][0]
+    assert after["open_quantity"] == 5000, "Der Rest bleibt offen und kommt über die Bestellung"
+
+    packing = requests.get(f"{BASE_URL}/api/packing-items", headers=headers, timeout=TIMEOUT).json()
+    for p in packing:
+        if p.get("order_confirmation_id") == confirmation_id:
+            scenario["bag"]["packing_items"].append(p["id"])
+
+
 def test_angebot_ohne_lagerware_meldet_keine_uebersprungenen(headers, scenario):
     """Die Antwortform darf sich für bestehende Aufrufer nicht ändern."""
     quote_id = _create_quote(headers, scenario, [_normal_position(scenario, position_number=1)])
@@ -632,9 +757,15 @@ def test_summe_mehrerer_entnahmen_bleibt_bei_der_bestellmenge(headers, scenario)
 
 
 def test_unterdeckung_entnimmt_anteilig_statt_abzubrechen(headers, scenario):
-    """„Warnen, nicht blockieren": die Differenz wird nachbestellt."""
-    confirmation_id = _confirmation_from(headers, scenario,
-                                         [_stock_position(scenario, quantity=15000)])
+    """„Warnen, nicht blockieren": die Differenz wird nachbestellt.
+
+    Setzt seit Einführung der **Vorab-Lieferung** deren Kennzeichen voraus:
+    ohne den Haken wartet die Position auf vollständige Lieferbarkeit, statt
+    eine erzwungene Teilmenge rauszuschicken.
+    """
+    position = _stock_position(scenario, quantity=15000)
+    position["advance_delivery"] = True
+    confirmation_id = _confirmation_from(headers, scenario, [position])
     preview = requests.get(f"{BASE_URL}/api/order-confirmations/{confirmation_id}/stock-items",
                            headers=headers, timeout=TIMEOUT).json()
     item = preview["items"][0]

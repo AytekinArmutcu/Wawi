@@ -227,10 +227,30 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
           )}
 
           {isStock && (
-            <p className="text-xs text-gray-500">
-              Lagerware wird nicht bestellt: nach der Freigabe wird sie auf der
-              Auftragsbestätigung über „Lagerware auslagern" aus dem Bestand entnommen.
-            </p>
+            <>
+              <label className="flex items-start gap-2 text-sm cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded mt-0.5"
+                  checked={Boolean(position.advance_delivery)}
+                  onChange={(e) => update('advance_delivery', e.target.checked)}
+                  data-testid={`quote-pos-advance-${posIndex}`}
+                />
+                <span>
+                  <span className="font-medium">Vorab-Lieferung</span>
+                  <span className="block text-[11px] text-gray-500">
+                    Reicht der Bestand nicht, geht die verfügbare Menge sofort raus und
+                    der Rest wird nachgeliefert. Ohne Haken wartet die Position, bis
+                    sie vollständig lieferbar ist.
+                  </span>
+                </span>
+              </label>
+              <p className="text-xs text-gray-500">
+                Lagerware wird nur bestellt, soweit der Bestand sie nicht deckt. Was da
+                ist, wird auf der Auftragsbestätigung über „Lagerware auslagern"
+                entnommen — die Fehlmenge kommt automatisch in die Bestellung.
+              </p>
+            </>
           )}
 
           {hasVariants && (

@@ -1854,3 +1854,55 @@ Inventory management system ("Lager") with complete overhaul, core data model re
   **speicherbar**, Anfrage auf `ordered`; Kundenanfrage → 400 mit Verweis aufs
   Angebot; Anfrage ohne Lieferant → 400. Testdaten entfernt. 99 Tests grün,
   Frontend „Compiled successfully".
+
+### Lagerware in gemischten Angeboten: AB-Lücke und Fehlmenge – 2026-08-18
+- **Gemeldet:** Angebot mit Produktions- **und** Lagerware. In Bestellung und
+  Produktionsplan fehlt die Lagerware zu Recht — in der **Auftragsbestätigung**
+  aber auch, und damit die Schaltfläche „Lagerware auslagern".
+- **Ursache:** Die AB entsteht auf dem UI-Weg **nicht** aus dem Angebot, sondern
+  automatisch aus der **Bestellung** (`PUT /purchase-orders/{id}` mit
+  `status: "ordered"`); ihre Positionen kommen aus `resolve_confirmation_items`
+  über die Bestellpositionen. Da `convert-to-purchase-order` die Lagerware
+  entfernt, fehlte sie auch in der AB. Reproduziert.
+- **Zweites, gravierenderes Loch (dabei gefunden):** Die Lagerware wurde
+  **immer** übersprungen, unabhängig vom Bestand. Bei 10.000 verkauft und 3.000
+  im Lager fielen 7.000 still unter den Tisch — der Kunde hätte weniger
+  bekommen, als er gekauft hat.
+
+**Umgesetzt (nach Rücksprache):**
+- **Fehlmenge wird mitbestellt.** `convert-to-purchase-order` rechnet je
+  Lagerware-Position `Fehlmenge = verkauft − freier Bestand` und legt nur diesen
+  Rest als Bestellposition an — mit **derselben Positionsnummer** wie im
+  Angebot. Ein Bestand bedient dabei mehrere Positionen derselben Ware nur
+  einmal (`rest_stock`). Fehlt der Position ein Lieferant, kommt er aus dem
+  Lagerartikel-Stammsatz. Die Antwort meldet je Position `from_stock` und
+  `shortfall`.
+- **AB wieder vollständig.** `resolve_confirmation_items` ersetzt eine
+  Bestellposition ohnehin durch die Angebotsposition gleicher Nummer — die
+  Fehlmengen-Position wird dadurch automatisch wieder zur **vollen** verkauften
+  Menge. Voll gedeckte Lagerware hat gar keine Bestellposition und wird jetzt
+  aus dem Angebot **nachgetragen**, aber nur einmal je Angebot: bei mehreren
+  Lieferanten entsteht je Bestellung eine AB, und die Lagerware darf nicht in
+  jeder auftauchen.
+- **Neu: „Vorab-Lieferung" je Angebotsposition** (`advance_delivery`,
+  Checkbox an der Lagerware-Position). Gesetzt: die verfügbare Menge geht sofort
+  raus, der Rest kommt über die Bestellung nach. Nicht gesetzt: die Position
+  wartet, bis sie **vollständig lieferbar** ist.
+  - **Korrektur während der Umsetzung:** Die Regel hing zuerst an der
+    *eingegebenen* Menge (`quantity < open_qty`) und blockierte damit auch das
+    Aufteilen bei **ausreichendem** Bestand — zwei bestehende Tests fielen zu
+    Recht darüber. Sie hängt jetzt an der **Verfügbarkeit**: deckt der Bestand
+    die offene Menge, ist ein Aufteilen in mehrere Fuhren eine reine
+    Logistikfrage und bleibt erlaubt.
+  - `test_unterdeckung_entnimmt_anteilig_statt_abzubrechen` setzt jetzt
+    `advance_delivery` — die anteilige Entnahme ist genau das, was der Haken
+    freischaltet.
+- `is_stock_shortfall` markiert die Fehlmengen-Position in der Bestellung.
+  `advance_delivery` ist wie `is_stock_item` `Optional[bool]` und wird in
+  `build_quote_item` über `bool(...)` gesetzt (sonst 422 bei jedem Angebot).
+- **Verifikation:** Drei Szenarien end-to-end mit 16 Zusicherungen — (A) Bestand
+  3.000 / verkauft 10.000 **mit** Vorab: 7.000 mitbestellt, AB zeigt 10.000,
+  Teilmenge darf raus; (B) dasselbe **ohne** Vorab: Fehlmenge trotzdem bestellt,
+  Teilentnahme abgelehnt; (C) Bestand deckt alles: nichts bestellt, Lagerware
+  trotzdem in der AB und vollständig auslagerbar. Dazu vier neue pytest-Fälle;
+  103 Tests grün, Frontend „Compiled successfully".

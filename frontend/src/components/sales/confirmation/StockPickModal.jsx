@@ -42,7 +42,10 @@ const StockPickModal = ({ open, onClose, onConfirm, apiClient, confirmationId, s
         // dann zwangslaeufig in eine Fehlermeldung.
         const initial = {};
         loaded.forEach((it) => {
-          const moeglich = Math.min(it.open_quantity, it.available);
+          // Ohne Vorab-Lieferung gibt es nur ganz oder gar nicht.
+          const moeglich = it.advance_delivery
+            ? Math.min(it.open_quantity, it.available)
+            : (it.available >= it.open_quantity ? it.open_quantity : 0);
           initial[it.item_id] = moeglich > 0 ? String(moeglich) : '';
         });
         setQuantities(initial);
@@ -55,10 +58,19 @@ const StockPickModal = ({ open, onClose, onConfirm, apiClient, confirmationId, s
   }, [open, confirmationId, apiClient]);
 
   const openItems = items.filter((it) => it.open_quantity > 0);
-  // Ohne freien Bestand kann der Server nichts entnehmen — dann darf der Dialog
-  // gar nicht erst bestaetigen lassen.
-  const entnehmbar = openItems.reduce((n, it) => n + Math.min(it.open_quantity, it.available), 0);
+  /** Was aus dieser Position überhaupt rausgehen darf. */
+  const entnehmbarVon = (it) => (it.advance_delivery
+    ? Math.min(it.open_quantity, it.available)
+    // Ohne Vorab-Lieferung wartet die Position, bis sie vollständig lieferbar
+    // ist — eine Teilmenge hat der Kunde so nicht bestellt.
+    : (it.available >= it.open_quantity ? it.open_quantity : 0));
+
+  // Kann nichts entnommen werden, darf der Dialog gar nicht erst bestaetigen
+  // lassen — der Aufruf wuerde sicher scheitern.
+  const entnehmbar = openItems.reduce((n, it) => n + entnehmbarVon(it), 0);
   const nichtsAufLager = openItems.length > 0 && entnehmbar === 0;
+  const wartetAufVollstaendigkeit = openItems.some(
+    (it) => !it.advance_delivery && it.available < it.open_quantity && it.available > 0);
 
   /**
    * Mehr als bestellt lässt sich gar nicht erst eintippen.
@@ -124,6 +136,18 @@ const StockPickModal = ({ open, onClose, onConfirm, apiClient, confirmationId, s
                 derzeit nicht auslagern. Unter Logistik → Lagerbestand erst einen
                 Zugang buchen oder die Ware nachbestellen — danach hier erneut
                 auslagern.
+              </div>
+            )}
+
+            {/* Ohne „Vorab-Lieferung" wartet die Position auf Vollständigkeit —
+                der Bestand reicht, aber nicht für die ganze Menge. */}
+            {wartetAufVollstaendigkeit && (
+              <div className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900"
+                   data-testid="stock-pick-waits-complete">
+                <strong>Wartet auf vollständige Lieferbarkeit.</strong> Für diese
+                Position ist keine Vorab-Lieferung vereinbart, deshalb geht sie erst
+                raus, wenn die ganze Menge im Lager liegt. Die Fehlmenge ist mit der
+                Bestellung unterwegs.
               </div>
             )}
             {openItems.map((it) => {
@@ -196,7 +220,7 @@ const StockPickModal = ({ open, onClose, onConfirm, apiClient, confirmationId, s
           </Button>
           <Button
             onClick={handleConfirm}
-            disabled={submitting || loading || openItems.length === 0 || nichtsAufLager}
+            disabled={submitting || loading || openItems.length === 0 || entnehmbar === 0}
             className="bg-[#86154B] hover:bg-[#6e1140]"
             data-testid="stock-pick-confirm"
           >

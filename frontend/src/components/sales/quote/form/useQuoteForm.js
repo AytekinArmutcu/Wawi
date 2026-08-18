@@ -617,6 +617,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
         // aus dem eigenen Lager entnommen.
         is_stock_item: Boolean(pos.is_stock_item),
         stock_article_id: pos.stock_article_id || null,
+        advance_delivery: Boolean(pos.advance_delivery),
         template_id: pos.template_id || null,
         template_version: pos.template_version || null,
         template_values: pos.template_values || {},

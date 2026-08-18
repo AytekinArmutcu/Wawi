@@ -379,6 +379,15 @@ class QuoteItem(BaseModel):
     # `bool` würde daran mit 422 scheitern — also bei *jedem* Angebot.
     is_stock_item: Optional[bool] = False
     stock_article_id: Optional[str] = None
+    # Vorab-Lieferung: Reicht der Lagerbestand nicht für die verkaufte Menge,
+    # darf die verfügbare Teilmenge **sofort** raus; der Rest kommt über die
+    # Bestellung nach. Ohne das Kennzeichen wartet die Position, bis sie
+    # vollständig lieferbar ist (siehe `pick-stock`).
+    advance_delivery: Optional[bool] = False
+    # Nur an Bestellpositionen: diese Position deckt die **Fehlmenge** einer
+    # Lagerware-Position. Die Auftragsbestätigung zeigt dafür die volle
+    # Angebotsposition, nicht diesen Rest.
+    is_stock_shortfall: Optional[bool] = False
     # Aus der Auftragsbestätigung heraus bereits ausgelagerte Menge. Teilmengen
     # sind erlaubt, deshalb kumulativ.
     picked_quantity: Optional[int] = None
@@ -481,6 +490,8 @@ class SalesQuoteItemCreate(BaseModel):
     # Lagerware: Position kommt aus dem eigenen Lager statt aus einer Bestellung
     is_stock_item: bool = False
     stock_article_id: Optional[str] = None
+    # Verfügbare Teilmenge sofort ausliefern, Rest nachliefern
+    advance_delivery: bool = False
 
     # Dynamic Product Template
     template_id: Optional[str] = None

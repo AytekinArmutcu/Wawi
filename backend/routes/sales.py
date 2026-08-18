@@ -213,6 +213,7 @@ async def build_quote_item(db, src: dict, position_number: int = None,
         # scheitern.
         "is_stock_item": bool(src.get("is_stock_item")),
         "stock_article_id": src.get("stock_article_id"),
+        "advance_delivery": bool(src.get("advance_delivery")),
     }
     for field in _QUOTE_ITEM_COPIED_FIELDS:
         item[field] = src.get(field)
@@ -1100,6 +1101,8 @@ async def get_confirmation_stock_items(
             "picked_quantity": picked,
             "open_quantity": max(0, quantity - picked),
             "available": free.get((item.get("article_id"), item.get("variant_id") or None), 0),
+            # Steuert, ob eine Teilmenge raus darf (siehe `pick-stock`).
+            "advance_delivery": bool(item.get("advance_delivery")),
         })
 
     return {
@@ -1151,6 +1154,13 @@ async def pick_confirmation_stock(
             "eine Auslagerung an das Lager selbst ergibt keinen Sinn."
         ))
 
+    # Freier Bestand einmal für alle Positionen — gebraucht für die Regel
+    # „ohne Vorab-Lieferung erst bei vollständiger Lieferbarkeit".
+    from services.logistics_service import get_free_stock_quantities
+    stock_items_all = _stock_items_of(confirmation)
+    free_stock = await get_free_stock_quantities(
+        db, [(i.get("article_id"), i.get("variant_id") or None) for i in stock_items_all])
+
     picks = data.get("picks") or []
     if not picks:
         raise HTTPException(status_code=400, detail="Keine Positionen zum Auslagern angegeben")
@@ -1182,6 +1192,22 @@ async def pick_confirmation_stock(
                 "message": f"Nur noch {open_qty} Stk. offen in dieser Position",
             })
             continue
+
+        # Ohne „Vorab-Lieferung" wartet die Position, bis sie **vollständig
+        # lieferbar** ist: eine erzwungene Teillieferung hat der Kunde so nicht
+        # bestellt. Bewusst an der Verfügbarkeit festgemacht, nicht an der
+        # eingegebenen Menge — deckt der Bestand die offene Menge, ist ein
+        # Aufteilen in mehrere Fuhren eine reine Logistikfrage und erlaubt.
+        if not item.get("advance_delivery"):
+            verfuegbar = free_stock.get(
+                (item.get("article_id"), item.get("variant_id") or None), 0)
+            if verfuegbar < open_qty:
+                results.append({
+                    "item_id": item["id"], "ok": False,
+                    "message": (f"Ohne Vorab-Lieferung erst auslagern, wenn alle "
+                                f"{open_qty} Stk. im Lager liegen (verfügbar: {verfuegbar})"),
+                })
+                continue
 
         try:
             outcome = await perform_lager_pick(
@@ -1697,32 +1723,68 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
     source_items = quote.get("items", []) or quote.get("positions", [])
     source_items = [item for item in source_items if item.get("approved") is not False]
 
-    # Lagerware wird nicht bestellt, sondern aus dem eigenen Lager entnommen
-    # (Auftragsbestätigung → „Lagerware auslagern"). Sie muss hier raus, bevor
-    # gruppiert wird: ohne Lieferant fiele sie in die `_no_supplier`-Gruppe und
-    # erzeugte eine Bestellung ohne Empfänger.
+    # Lagerware wird nicht bestellt, **soweit sie im Lager liegt** — sie wird
+    # über die Auftragsbestätigung entnommen. Was der Bestand nicht deckt, muss
+    # aber sehr wohl bestellt werden, sonst fiele die Fehlmenge still unter den
+    # Tisch und der Kunde bekäme weniger, als er gekauft hat.
+    from services.logistics_service import get_free_stock_quantities
+
     stock_items = [item for item in source_items if item.get("is_stock_item")]
     source_items = [item for item in source_items if not item.get("is_stock_item")]
+
+    free_stock = await get_free_stock_quantities(
+        db, [(i.get("article_id"), i.get("variant_id") or None) for i in stock_items])
+    # Ein Bestand bedient mehrere Positionen derselben Ware nur einmal.
+    rest_stock = dict(free_stock)
+
+    covered_stock_items, shortfall_items = [], []
+    for item in stock_items:
+        key = (item.get("article_id"), item.get("variant_id") or None)
+        quantity = int(item.get("quantity") or 0)
+        available = int(rest_stock.get(key, 0))
+        deckung = min(quantity, max(0, available))
+        rest_stock[key] = available - deckung
+        fehlmenge = quantity - deckung
+
+        covered_stock_items.append({
+            "position_number": item.get("position_number"),
+            "article_name": item.get("article_name"),
+            "quantity": quantity,
+            "from_stock": deckung,
+            "shortfall": fehlmenge,
+        })
+        if fehlmenge <= 0:
+            continue
+
+        # Die Fehlmenge geht als eigene Bestellposition raus — mit **derselben
+        # Positionsnummer** wie im Angebot. `resolve_confirmation_items` löst die
+        # Auftragsbestätigung darüber wieder auf die volle Angebotsposition auf,
+        # der Kunde sieht also seine gekaufte Menge und nicht diesen Rest.
+        shortfall = dict(item)
+        shortfall["quantity"] = fehlmenge
+        shortfall["is_stock_shortfall"] = True
+        if not shortfall.get("supplier_id") and item.get("stock_article_id"):
+            master = await db.stock_articles.find_one(
+                {"id": item["stock_article_id"]}, {"_id": 0, "supplier_id": 1, "supplier_name": 1})
+            if master:
+                shortfall["supplier_id"] = master.get("supplier_id")
+                shortfall["supplier_name"] = master.get("supplier_name")
+        shortfall_items.append(shortfall)
+
+    source_items = source_items + shortfall_items
 
     if not source_items:
         if stock_items:
             # Status bleibt bewusst unverändert – `ordered` behauptete, es gäbe
             # eine Bestellung.
             raise HTTPException(status_code=400, detail=(
-                "Dieses Angebot besteht nur aus Lagerware – hier ist nichts zu bestellen. "
-                "Die Ware wird über die Auftragsbestätigung ausgelagert "
-                "(Schaltfläche „Lagerware auslagern“)."
+                "Dieses Angebot besteht nur aus Lagerware und der Bestand deckt sie "
+                "vollständig – hier ist nichts zu bestellen. Die Ware wird über die "
+                "Auftragsbestätigung ausgelagert (Schaltfläche „Lagerware auslagern“)."
             ))
         raise HTTPException(status_code=400, detail="Keine freigegebenen Positionen vorhanden")
 
-    skipped_stock_items = [
-        {
-            "position_number": item.get("position_number"),
-            "article_name": item.get("article_name"),
-            "quantity": item.get("quantity"),
-        }
-        for item in stock_items
-    ]
+    skipped_stock_items = covered_stock_items
 
     # Process items and apply selected individual properties
     processed_items = []
@@ -1948,10 +2010,13 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
     # darf sich die Antwortform nicht ändern.
     if skipped_stock_items:
         result["skipped_stock_items"] = skipped_stock_items
-        result["message"] += (
-            f" · {len(skipped_stock_items)} Lagerware-Position(en) übersprungen – "
-            "diese über die Auftragsbestätigung auslagern"
-        )
+        aus_lager = sum(i["from_stock"] for i in skipped_stock_items)
+        fehlt = sum(i["shortfall"] for i in skipped_stock_items)
+        hinweis = (f" · Lagerware: {aus_lager} Stk. aus dem Bestand "
+                   "(über die Auftragsbestätigung auslagern)")
+        if fehlt:
+            hinweis += f", {fehlt} Stk. fehlten und wurden mitbestellt"
+        result["message"] += hinweis
     return result
 
 
