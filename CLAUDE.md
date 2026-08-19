@@ -464,6 +464,31 @@ Position (Status `offen`, keine Frachtgruppe). Jede fragt Menge + Notiz ab, das
 | Teilbestellung | `POST /packing-items/split-off` `target=teilbestellung` | neue Position beim selben Kunden, Status `in_verpackung` |
 | Als Muster buchen | `POST /samples/from-packing-item` | Musterlager (siehe 5.5b) |
 
+**Der Herkunftskunde bleibt erhalten** (seit 2026-08-19). „Zum Lager schicken"
+ersetzt `customer_*` durch den Lager-Kunden — sonst zählte die Menge nicht zum
+Bestand. Der ursprüngliche Kunde wandert deshalb als `origin_customer_*` mit
+(gesetzt in `split_off`, Modellfelder an `PackingItem`; ohne die stripte
+`response_model=PackingItem` sie wieder weg). Echte Lagerware — Zugangsbuchung
+oder Bestellung aufs Lager — hat **keine** Herkunft.
+
+- `GET /internal-warehouse-stock` liefert je Zeile `origin_customers` (je
+  Herkunft eine Zeile mit Menge, `customer_id: null` für Lose ohne) und
+  `origin_customer` — **nur gesetzt, wenn es genau eine gibt** und kein Los ohne
+  Herkunft dazwischenliegt (`_origin_summary`). Bezugsgröße ist `offen`, denn
+  nur diese Menge kann `perform_lager_pick` nehmen.
+- **Warum nur bei Eindeutigkeit:** eine Bestandszeile fasst Produkt + Artikel
+  zusammen und kann Lose verschiedener Kunden enthalten; die Entnahme läuft per
+  FIFO über alle. Ein Vorschlag wäre dann falsch, sobald mehr als eine Herkunft
+  im Spiel ist.
+- **Der FIFO bleibt unberührt.** Die Herkunft ist Information und Vorbelegung,
+  kein Filter — `perform_lager_pick` greift weiter auf das älteste Los.
+- UI: `LagerPickModal` zeigt bei eindeutiger Herkunft den Kunden als Ziel und
+  blendet das Dropdown hinter die Checkbox „Kunde ändern"; bei gemischtem
+  Bestand listet es die Herkünfte auf und lässt normal auswählen. Die
+  Bestandszeile trägt ein Badge („für &lt;Kunde&gt;" bzw. „Herkunft gemischt"),
+  die Zugangszeile der Bewegungen nennt sie im Text, und `SplitOffModal` sagt
+  beim Einlagern zu, dass der Kunde erhalten bleibt.
+
 `POST /packing-items/send-to-warehouse` sendet immer die **komplette** offene
 Menge — es gibt keinen Split-Parameter und kein Split-Modal mehr. Die neue
 Position erbt `ALWAYS_INHERITED + SPLIT_OFF_INHERITED`; `freight_group_id` und

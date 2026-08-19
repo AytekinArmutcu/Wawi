@@ -425,3 +425,110 @@ def test_send_to_warehouse_ignores_legacy_split_param(headers):
     mine = _items_of_customer(headers, item["customer_name"])
     assert len(mine) == 1
     assert mine[0]["quantity_production"] == 4000
+
+
+# ---------------------------------------------------------------------------
+# Herkunftskunde (seit 2026-08-19)
+# ---------------------------------------------------------------------------
+
+def _stock_row(headers, article_id):
+    """Bestandszeile einer Ware aus dem Lagerbestand-Endpunkt."""
+    r = requests.get(f"{BASE_URL}/api/internal-warehouse-stock", headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    return next((row for row in r.json()["items"] if row["article_id"] == article_id), None)
+
+
+def test_lager_split_merkt_sich_den_herkunftskunden(headers):
+    """Der Kunde wird durch den Lager-Kunden ersetzt — er muss als Herkunft bleiben.
+
+    Vorher war er nach dem Einlagern nicht mehr auffindbar, und beim Auslagern
+    musste man ihn im ganzen Kundenstamm neu suchen.
+    """
+    _create_warehouse_customer(headers)
+    item = _create_item(headers, quantity_production=8000,
+                        customer_name="SPLITOFF_HERKUNFT", customer_number="K-HERK")
+
+    r = _split_off(headers, item["id"], 3000, "lager")
+    assert r.status_code == 200, r.text
+    neu_id = r.json()["new_item_id"]
+
+    neu = requests.get(f"{BASE_URL}/api/packing-items/{neu_id}",
+                       headers=headers, timeout=TIMEOUT).json()
+    assert neu["origin_customer_id"] == item["customer_id"]
+    assert neu["origin_customer_name"] == "SPLITOFF_HERKUNFT"
+    assert neu["origin_customer_number"] == "K-HERK"
+    # Der Kunde der Position ist trotzdem das Lager — sonst zählte die Menge
+    # nicht zum Bestand.
+    assert neu["customer_id"] != item["customer_id"]
+    # Und die Notiz nennt die Herkunft.
+    assert "SPLITOFF_HERKUNFT" in (neu.get("warehouse_notes") or "")
+
+
+def test_teilbestellung_bekommt_keine_herkunft(headers):
+    """Sie bleibt beim Kunden — eine Herkunft wäre eine Verdopplung."""
+    item = _create_item(headers, quantity_production=8000)
+
+    r = _split_off(headers, item["id"], 3000, "teilbestellung")
+    assert r.status_code == 200, r.text
+    neu = requests.get(f"{BASE_URL}/api/packing-items/{r.json()['new_item_id']}",
+                       headers=headers, timeout=TIMEOUT).json()
+
+    assert neu["customer_id"] == item["customer_id"]
+    assert not neu.get("origin_customer_id")
+
+
+def test_eindeutige_herkunft_wird_gemeldet(headers):
+    """Ein einziger Herkunftskunde → der Auslager-Dialog kann vorbelegen."""
+    _create_warehouse_customer(headers)
+    article_id = f"art-herk-{uuid.uuid4().hex[:6]}"
+    item = _create_item(headers, quantity_production=8000, article_id=article_id,
+                        customer_name="SPLITOFF_EINDEUTIG")
+
+    assert _split_off(headers, item["id"], 3000, "lager").status_code == 200
+
+    row = _stock_row(headers, article_id)
+    assert row is not None
+    assert row["origin_customer"]["customer_name"] == "SPLITOFF_EINDEUTIG"
+    assert row["origin_customer"]["quantity"] == 3000
+    assert len(row["origin_customers"]) == 1
+
+
+def test_gemischte_herkunft_belegt_nicht_vor(headers):
+    """Zwei Kunden in einer Bestandszeile: kein Vorschlag, aber beide gelistet.
+
+    Die Entnahme läuft per FIFO über alle Lose — ein Vorschlag wäre schlicht
+    falsch, sobald mehr als eine Herkunft im Spiel ist.
+    """
+    _create_warehouse_customer(headers)
+    article_id = f"art-herk-{uuid.uuid4().hex[:6]}"
+    a = _create_item(headers, quantity_production=5000, article_id=article_id,
+                     customer_name="SPLITOFF_KUNDE_A")
+    b = _create_item(headers, quantity_production=5000, article_id=article_id,
+                     customer_name="SPLITOFF_KUNDE_B")
+
+    assert _split_off(headers, a["id"], 2000, "lager").status_code == 200
+    assert _split_off(headers, b["id"], 3000, "lager").status_code == 200
+
+    row = _stock_row(headers, article_id)
+    assert row["origin_customer"] is None, "nicht vorbelegen"
+    namen = {o["customer_name"]: o["quantity"] for o in row["origin_customers"]}
+    assert namen == {"SPLITOFF_KUNDE_A": 2000, "SPLITOFF_KUNDE_B": 3000}
+
+
+def test_los_ohne_herkunft_macht_die_zeile_uneindeutig(headers):
+    """Echte Lagerware neben einem Restposten: auch das ist kein klarer Fall."""
+    _create_warehouse_customer(headers)
+    wc = _create_warehouse_customer(headers)
+    article_id = f"art-herk-{uuid.uuid4().hex[:6]}"
+
+    # Los ohne Herkunft: direkt beim Lager-Kunden angelegt (wie eine Zugangsbuchung).
+    _create_item(headers, quantity_production=10000, article_id=article_id,
+                 customer_id=wc["id"], customer_name=wc.get("company") or "ENOL Lager")
+    mit_kunde = _create_item(headers, quantity_production=5000, article_id=article_id,
+                             customer_name="SPLITOFF_KUNDE_C")
+    assert _split_off(headers, mit_kunde["id"], 2000, "lager").status_code == 200
+
+    row = _stock_row(headers, article_id)
+    assert row["origin_customer"] is None
+    ohne = [o for o in row["origin_customers"] if o["customer_id"] is None]
+    assert ohne and ohne[0]["quantity"] == 10000

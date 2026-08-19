@@ -24,6 +24,10 @@ const TARGETS = {
     hint: 'Wird als Lagerware dem Lager-Kunden zugebucht und erscheint unter Logistik → Lagerbestand.',
     confirmLabel: 'Ins Lager',
     restHint: 'Die Restmenge bleibt unverändert beim Kunden in der Pickliste.',
+    // Der Kunde der Position wird durch den Lager-Kunden ersetzt, sonst zählte
+    // die Menge nicht zum Bestand. Er bleibt aber als Herkunft erhalten — das
+    // muss man hier lesen können, sonst wirkt es wie ein Verlust.
+    originHint: true,
   },
   teilbestellung: {
     icon: PackageCheck,
@@ -53,6 +57,7 @@ const SplitOffModal = ({ open, onClose, onConfirm, item, target = 'lager', submi
   const cfg = TARGETS[target] || TARGETS.lager;
   const Icon = cfg.icon;
   const available = item?.quantity_production || 0;
+  const kundenName = item?.customer_name || 'diesem Kunden';
 
   const handleConfirm = async () => {
     const qty = parseInt(quantity, 10);
@@ -100,6 +105,15 @@ const SplitOffModal = ({ open, onClose, onConfirm, item, target = 'lager', submi
             />
             <p className="text-[11px] text-gray-500 mt-1">{cfg.hint}</p>
           </div>
+
+          {cfg.originHint && (
+            <div className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900"
+                 data-testid="split-off-origin-hint">
+              <strong>{kundenName}</strong> bleibt als Herkunft am Lagerbestand
+              stehen. Beim späteren „An Kunde versenden" ist er vorbelegt — ändern
+              lässt er sich dort weiterhin.
+            </div>
+          )}
 
           <div>
             <label className="text-xs font-medium text-gray-600">Notiz (optional)</label>

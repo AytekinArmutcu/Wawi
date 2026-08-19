@@ -300,6 +300,28 @@ const StockTab = ({ toast, initialCriticalOnly = false }) => {
                     minStock={g.stock_article?.min_stock}
                     testId={`stock-level-${g.key}`}
                   />
+                  {/* Herkunft der eingelagerten Lose. Bei mehreren Kunden in
+                      einer Zeile steht hier „gemischt" — der Auslager-Dialog
+                      belegt dann bewusst nichts vor (§5.5a). */}
+                  {g.origin_customer ? (
+                    <span
+                      className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
+                      title="Für diesen Kunden produziert und über die Pickliste eingelagert"
+                      data-testid={`stock-origin-${g.key}`}
+                    >
+                      für {g.origin_customer.customer_name}
+                    </span>
+                  ) : (g.origin_customers || []).length > 1 && (
+                    <span
+                      className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200"
+                      title={(g.origin_customers || [])
+                        .map((o) => `${o.customer_name || 'ohne Herkunft'}: ${(o.quantity || 0).toLocaleString('de-DE')} Stk.`)
+                        .join('\n')}
+                      data-testid={`stock-origin-mixed-${g.key}`}
+                    >
+                      Herkunft gemischt
+                    </span>
+                  )}
                 </span>
                 <span className="text-gray-600 text-sm truncate">{g.variant_number || '—'}</span>
                 <span className="text-right tabular-nums text-sm text-gray-700">
@@ -340,6 +362,11 @@ const StockTab = ({ toast, initialCriticalOnly = false }) => {
           variant_id: pickModal.group.variant_id,
           variant_number: pickModal.group.variant_number,
           available_qty: pickModal.group.offen,
+          // Herkunftskunde der eingelagerten Lose: `origin_customer` ist nur
+          // gesetzt, wenn er eindeutig ist (§5.5a) — dann belegt der Dialog ihn
+          // vor. `origin_customers` listet bei gemischtem Bestand alle auf.
+          origin_customer: pickModal.group.origin_customer,
+          origin_customers: pickModal.group.origin_customers,
         } : null}
         submitting={pickModal.submitting}
       />

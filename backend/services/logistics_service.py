@@ -406,8 +406,35 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
             new_item[field] = original[field]
 
     target_label = cfg["label"]
+    herkunft_label = None
     if target == "lager":
         warehouse = await ensure_warehouse_customer(db)
+        # Der Kunde der Position wird durch den Lager-Kunden ersetzt — sonst
+        # zählte die Menge nicht zum Lagerbestand. Damit war er bisher weg.
+        # Er wandert jetzt als **Herkunft** mit: die Ware liegt fast immer für
+        # denselben Kunden im Lager, und der Auslager-Dialog belegt ihn damit
+        # vor, statt ihn im ganzen Kundenstamm suchen zu lassen (§5.5a).
+        #
+        # Lag die Position schon im Lager (Split eines Lagerloses), bleibt die
+        # bereits vermerkte Herkunft stehen — der Lager-Kunde selbst ist keine.
+        if original.get("customer_id") == warehouse["id"]:
+            herkunft = {
+                "id": original.get("origin_customer_id"),
+                "number": original.get("origin_customer_number"),
+                "name": original.get("origin_customer_name"),
+            }
+        else:
+            herkunft = {
+                "id": original.get("customer_id"),
+                "number": original.get("customer_number"),
+                "name": original.get("customer_name"),
+            }
+        if herkunft["id"]:
+            new_item["origin_customer_id"] = herkunft["id"]
+            new_item["origin_customer_number"] = herkunft["number"]
+            new_item["origin_customer_name"] = herkunft["name"]
+            herkunft_label = herkunft["name"] or herkunft["number"]
+
         new_item["customer_id"] = warehouse["id"]
         new_item["customer_number"] = warehouse.get("customer_number")
         new_item["customer_name"] = (
@@ -421,6 +448,8 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
         f"(Best-Nr {original.get('order_number') or '-'}) als {target_label} "
         f"abgespalten durch {user_label}"
     )
+    if herkunft_label:
+        audit += f" · Herkunft: {herkunft_label}"
     if note:
         audit += f" · Notiz: {note}"
 
@@ -1252,6 +1281,48 @@ def _iso_timestamp(value):
     return value or None
 
 
+def _origin_summary(positions: list) -> dict:
+    """Herkunftskunden der **entnehmbaren** Lose einer Bestandszeile.
+
+    Ware, die über „Zum Lager schicken" aus der Pickliste kommt, merkt sich den
+    Kunden, für den sie ursprünglich produziert wurde (`origin_customer_*`,
+    gesetzt in `split_off`). Echte Lagerware (Zugangsbuchung, Bestellung aufs
+    Lager) hat keine Herkunft.
+
+    Eine Bestandszeile fasst Produkt + Artikel zusammen und kann deshalb Lose
+    **verschiedener** Herkunft enthalten. Der Auslager-Dialog belegt den
+    Empfänger nur vor, wenn es genau eine gibt und kein Los ohne Herkunft
+    dazwischenliegt — sonst wäre der Vorschlag schlicht falsch, denn die
+    Entnahme läuft per FIFO über alle Lose (`perform_lager_pick`).
+
+    Bezugsgröße ist `offen`: nur diese Menge kann `perform_lager_pick` nehmen.
+
+    Rückgabe:
+        `origin_customers` – je Herkunft eine Zeile mit Menge, `customer_id`
+        ist `None` für Lose ohne Herkunft; nach Menge absteigend.
+        `origin_customer`  – die eine eindeutige Herkunft, sonst `None`.
+    """
+    buckets: dict = {}
+    for p in positions:
+        if p.get("status") != "offen":
+            continue
+        quantity = int(p.get("quantity_production") or 0)
+        if quantity <= 0:
+            continue
+        key = p.get("origin_customer_id") or None
+        entry = buckets.setdefault(key, {
+            "customer_id": key,
+            "customer_number": p.get("origin_customer_number"),
+            "customer_name": p.get("origin_customer_name"),
+            "quantity": 0,
+        })
+        entry["quantity"] += quantity
+
+    origins = sorted(buckets.values(), key=lambda e: -e["quantity"])
+    eindeutig = origins[0] if len(origins) == 1 and origins[0]["customer_id"] else None
+    return {"origin_customers": origins, "origin_customer": eindeutig}
+
+
 def _build_stock_history(raw_entries: list) -> list:
     """Führt die `warehouse_notes` aller Items einer Gruppe zu einer flachen,
     zeitlich absteigenden Liste zusammen (eine Notiz-Zeile = ein Eintrag)."""
@@ -1296,12 +1367,18 @@ def _build_stock_movements(docs: list) -> list:
         if eingang <= 0 and not moves:
             continue
         if eingang > 0:
-            herkunft = doc.get("order_number")
+            beleg = doc.get("order_number")
+            text = f"Zugang · {beleg}" if beleg else "Zugang ins Lager"
+            # Kam das Los aus der Pickliste zurück, steht hier für wen es
+            # ursprünglich produziert wurde — genau die Frage, die man sich beim
+            # Auslagern stellt.
+            if doc.get("origin_customer_name"):
+                text += f" · Herkunft: {doc['origin_customer_name']}"
             entries.append({
                 "item_id": doc.get("id"),
                 "type": "in",
                 "quantity": eingang,
-                "text": f"Zugang · {herkunft}" if herkunft else "Zugang ins Lager",
+                "text": text,
                 "created_at": _iso_timestamp(doc.get("created_at")),
                 "user": doc.get("created_by"),
                 # Nur ein noch eingelagertes Los lässt sich korrigieren oder
@@ -1328,6 +1405,11 @@ async def get_internal_warehouse_stock(db) -> dict:
     Produkt-Eckdaten eines Referenz-Items und die zusammengeführte Historie.
 
     Zählweise siehe `STOCK_STATUSES`: `versendet` ist kein Bestand.
+
+    Je Bestandszeile stehen zusätzlich die **Herkunftskunden** der entnehmbaren
+    Lose (`origin_customers`) und, falls eindeutig, die eine Herkunft in
+    `origin_customer` — siehe `_origin_summary`. Der Auslager-Dialog belegt den
+    Empfänger daraus vor.
 
     `items` enthält den **freien** Bestand, `planned` die reservierten Positionen
     (geplante Auslagerung, noch nicht an die Packliste übergeben) als eigene
@@ -1384,6 +1466,9 @@ async def get_internal_warehouse_stock(db) -> dict:
                     "status": "$status",
                     "created_at": "$created_at",
                     "order_number": "$order_number",
+                    "origin_customer_id": "$origin_customer_id",
+                    "origin_customer_number": "$origin_customer_number",
+                    "origin_customer_name": "$origin_customer_name",
                 }},
                 "history": {"$push": {
                     "item_id": "$id",
@@ -1404,7 +1489,7 @@ async def get_internal_warehouse_stock(db) -> dict:
         {"customer_id": warehouse["id"], "planned_customer_id": {"$in": [None, ""]}},
         {"_id": 0, "id": 1, "article_id": 1, "variant_id": 1, "status": 1,
          "quantity_production": 1, "order_number": 1, "created_at": 1,
-         "created_by": 1, "stock_movements": 1},
+         "created_by": 1, "stock_movements": 1, "origin_customer_name": 1},
     ).to_list(5000)
     movements_map: dict = {}
     for doc in move_docs:
@@ -1516,9 +1601,12 @@ async def get_internal_warehouse_stock(db) -> dict:
                     "status": p.get("status"),
                     "order_number": p.get("order_number"),
                     "created_at": _iso_timestamp(p.get("created_at")),
+                    "origin_customer_id": p.get("origin_customer_id"),
+                    "origin_customer_name": p.get("origin_customer_name"),
                 }
                 for p in (r.get("positions") or [])
             ],
+            **_origin_summary(r.get("positions") or []),
         }
         for status in STOCK_STATUSES:
             row[status] = int(r.get(status, 0))
@@ -1557,6 +1645,7 @@ async def get_internal_warehouse_stock(db) -> dict:
             "movements": leer_movements,
             "movement_count": leer_count,
             "positions": [],
+            **_origin_summary([]),
             **{s: 0 for s in STOCK_STATUSES},
             "stock_article": _stock_master_info(master),
             "stock_level": stock_level(0, master),

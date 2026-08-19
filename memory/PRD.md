@@ -2393,3 +2393,66 @@ Nummern, neue Positions-IDs, Summen, und je ein Fall für fremder Kunde,
 freigegeben, versendet, bereits zusammengeführt, nur ein Angebot, unbekannte ID,
 gesperrte Freigabe, gesperrte AB). Frontend „Compiled successfully", undef-Check
 ohne neue Befunde.
+
+### Herkunftskunde der Lagerware – 2026-08-19
+
+**Problem.** „Zum Lager schicken" aus der Pickliste ersetzt `customer_*` durch
+den Lager-Kunden — anders zählte die Menge nicht zum Lagerbestand (§5.5a). Damit
+war der Kunde, für den die Ware produziert wurde, danach weg: er stand nur noch
+indirekt in der Audit-Notiz (als Bestellnummer). Beim späteren „An Kunde
+versenden" musste man ihn im kompletten Kundenstamm neu heraussuchen, obwohl die
+Ware fast immer an genau diesen Kunden zurückgeht.
+
+**Fix.** Die eingelagerte Position merkt sich den Kunden als **Herkunft**:
+
+- `split_off(target="lager")` schreibt `origin_customer_id/_number/_name`. War
+  die Quelle selbst schon ein Lagerlos, bleibt dessen Herkunft stehen — der
+  Lager-Kunde ist keine. Die Audit-Notiz nennt die Herkunft mit.
+- Die Felder mussten an `PackingItem`: `GET /packing-items/{id}` hängt an
+  `response_model=PackingItem` und stripte sie sonst wieder weg (derselbe
+  Stolperstein wie bei `merged_into` am Angebot).
+- `GET /internal-warehouse-stock` liefert je Zeile `origin_customers` — je
+  Herkunft eine Zeile mit Menge, `customer_id: null` für Lose ohne — und
+  `origin_customer` als **eindeutigen** Vorschlag. Bezugsgröße ist `offen`: nur
+  diese Menge kann `perform_lager_pick` nehmen.
+
+**Die zentrale Entscheidung: nur bei Eindeutigkeit vorbelegen.** Eine
+Bestandszeile fasst Produkt + Artikel zusammen und kann Lose verschiedener
+Kunden enthalten — 2.000 Restposten von A, 3.000 von B, 10.000 aus einer
+Zugangsbuchung ohne Herkunft. Die Entnahme läuft per FIFO über alle Lose. Ein
+Vorschlag wäre deshalb falsch, sobald mehr als eine Herkunft im Spiel ist (auch
+„eine Herkunft plus Lose ohne" zählt als gemischt). `_origin_summary` setzt
+`origin_customer` nur, wenn genau eine Herkunft übrig bleibt.
+
+**Der FIFO bleibt unverändert.** Die Herkunft ist Information und Bequemlichkeit,
+kein Filter: `perform_lager_pick` greift weiter auf das älteste Los, egal woher
+es kam. Bewusst so entschieden — eine herkunftsabhängige Entnahme hätte die
+Reihenfolge für alle geändert.
+
+**UI.**
+
+- `LagerPickModal`: eindeutige Herkunft steht als Ziel sichtbar da, das
+  Kunden-Dropdown erscheint erst über die Checkbox **„Kunde ändern"**. Beim
+  Zurückschalten fällt die Auswahl wieder auf die Herkunft. Bei gemischtem
+  Bestand kein Vorschlag, dafür eine Auflistung, welche Herkünfte mit welcher
+  Menge im Lager liegen — sonst wüsste niemand, wessen Ware da eigentlich liegt.
+- Bestandszeile: Badge „für &lt;Kunde&gt;" bzw. „Herkunft gemischt" (Tooltip mit
+  den Mengen je Herkunft).
+- Bewegungen: die Zugangszeile nennt die Herkunft im Text.
+- `SplitOffModal`: sagt beim Einlagern ausdrücklich zu, dass der Kunde als
+  Herkunft erhalten bleibt und später vorbelegt ist.
+
+**Betroffene Dateien:** `backend/services/logistics_service.py`,
+`backend/models/logistics.py`,
+`frontend/src/components/logistics/LagerPickModal.jsx`,
+`logistics/SplitOffModal.jsx`, `logistics/StockTab.js`,
+`backend/tests/test_split_off.py`.
+
+**Verifikation:** 177 Tests grün, darunter 5 neue in `test_split_off.py`
+(Herkunft wird gemerkt, Teilbestellung bekommt keine, eindeutige Herkunft wird
+gemeldet, gemischte belegt nicht vor, ein Los ohne Herkunft macht die Zeile
+uneindeutig). Frontend „Compiled successfully", undef-Check ohne neue Befunde.
+
+> **Altbestand hat keine Herkunft.** Das Feld entsteht erst beim Einlagern; was
+> vorher im Lager lag, bleibt ohne. Eine Migration wäre Raterei — die Zuordnung
+> ist aus den vorhandenen Daten nicht sicher rekonstruierbar.

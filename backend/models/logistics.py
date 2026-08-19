@@ -142,6 +142,15 @@ class PackingItem(BaseModel):
     planned_customer_number: Optional[str] = None
     planned_customer_name: Optional[str] = None
 
+    # Herkunftskunde einer eingelagerten Position: für wen die Ware ursprünglich
+    # produziert wurde. Gesetzt von `split_off(target="lager")` — dort wird
+    # `customer_*` durch den Lager-Kunden ersetzt, sonst zählte die Menge nicht
+    # zum Bestand, und der Kunde wäre danach nicht mehr auffindbar. Echte
+    # Lagerware (Zugangsbuchung, Bestellung aufs Lager) hat keine Herkunft.
+    origin_customer_id: Optional[str] = None
+    origin_customer_number: Optional[str] = None
+    origin_customer_name: Optional[str] = None
+
     # Lager-Pick: Spediteur (z.B. DPD/Raben), nur bei Lager-Pick-Items gesetzt
     transport_provider: Optional[str] = None
     
