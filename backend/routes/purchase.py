@@ -21,7 +21,7 @@ from .helpers import (
     generate_purchase_inquiry_number,
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
-    inline_pdf,
+    inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 
@@ -688,6 +688,19 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
     if order_update.status == "ordered":
         existing_conf = await db.order_confirmations.find_one({"purchase_order_id": order_id})
         if not existing_conf:
+            # Hat jemand die AB vorher direkt aus dem Angebot erzeugt, trägt sie
+            # keinen Bestellbezug. Sie wird übernommen statt eine zweite mit
+            # denselben Positionen und eigener Nummer anzulegen.
+            existing_conf = await adopt_orphan_confirmation(db, existing)
+        # Bei mehreren Lieferanten hat die erste Bestellung die herrenlose AB
+        # bereits übernommen — die zweite fände keine mehr und bestätigte
+        # Positionen ein zweites Mal. Deshalb zusätzlich prüfen, ob sie
+        # anderswo längst bestätigt sind.
+        bereits_bestaetigt = (
+            existing_conf is not None
+            or await order_positions_already_confirmed(db, existing)
+        )
+        if not bereits_bestaetigt:
             from .helpers import generate_confirmation_number
             import uuid as uuid_module
             conf_number = await generate_confirmation_number()

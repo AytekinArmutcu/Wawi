@@ -735,6 +735,61 @@ sonst ein Dokument zu einer Bestellung, die es im System noch nicht gibt.
   ein zweiter Versuch nach der Freigabe tat gar nichts mehr, weil der Status
   schon passte.
 
+### 5.5e Woran die Auftragsbestätigung hängt
+
+Die AB entstand ursprünglich **nur** aus der Bestellung — das Modell führte
+`purchase_order_id` als Pflichtfeld und kannte gar kein Angebotsfeld. Seit es
+„Angebot → Auftragsbestätigung" gibt, stimmt das nicht mehr. Merksatz:
+
+> **Die Verknüpfung hängt an der Bestellung, der Inhalt kommt aus dem Angebot.**
+
+Drei Stellen schreiben nach `order_confirmations`:
+
+| Weg | `purchase_order_id` | `sales_quote_id` | Status |
+|---|---|---|---|
+| Bestellung → „Bestellt" (`purchase.py`) | gesetzt | vom Auftrag kopiert | `confirmed` |
+| Quick-Create mit `status_target: ordered` | gesetzt | nur mit Schatten-Angebot | `confirmed` |
+| Angebot → AB (`sales.py::convert-to-confirmation`) | **leer** | gesetzt | `draft` |
+
+- **Mindestens einer der beiden Bezüge ist gesetzt, nie zwingend beide.** Im
+  Modell sind deshalb `purchase_order_id`/`order_number` **optional**, und
+  `sales_quote_id`/`quote_number` sind überhaupt erst Felder. Vorher schrieb der
+  Angebots-Weg `None` in zwei Pflichtfelder — das fiel nur nicht auf, weil
+  `OrderConfirmation` nirgends als `response_model` hängt und ABs als rohe Dicts
+  durchlaufen.
+- **Wer eine AB zu einer Bestellung sucht, nimmt
+  `helpers.find_confirmation_for_order(db, order)`** — nie `purchase_order_id`
+  allein. Der Helfer prüft erst die Bestellung und fällt dann aufs Angebot
+  zurück, dort aber **nur auf herrenlose ABs** (ohne Bestellbezug): eine AB, die
+  bereits zu einer *anderen* Bestellung desselben Angebots gehört, ist nicht die
+  gesuchte — bei mehreren Lieferanten entsteht je Bestellung eine eigene.
+  Betroffen sind der Wareneingang (`warehouse.py`) und „an die Logistik geben"
+  (`logistics.py`); vorher trugen deren Verpackungspositionen weder
+  `order_confirmation_id` noch `confirmation_number`, wenn die AB aus dem
+  Angebot kam.
+- **Der Inhalt kommt in jedem Fall aus dem Angebot.**
+  `purchase.resolve_confirmation_items` lehnt die Bestellung als Preisquelle
+  ausdrücklich ab (sie führt EK-Preise) und löst jede Position über
+  `sales_quote_id` + `quote_position_number` zurück ins Angebot auf — samt
+  `effective_quantity` und der Lagerware, die in der Bestellung gar nicht steht.
+
+**Doppelschutz** (seit 2026-08-19 hart, vorher nur eine Rückfrage im UI):
+
+- `convert-to-confirmation` **lehnt ab (400)**, wenn es zum Angebot schon eine AB
+  gibt, und nennt deren Nummer. Dieser Weg legt die AB über das *ganze* Angebot
+  an; eine zweite bestätigte dem Kunden denselben Auftrag erneut und ließe
+  `pick-stock` die Lagerware ein zweites Mal entnehmen.
+- Die Gegenrichtung legt deshalb auch keine zweite an: „Bestellt" **übernimmt**
+  eine herrenlose AB des Angebots (`helpers.adopt_orphan_confirmation` trägt
+  `purchase_order_id` + `order_number` nach). Die Positionen bleiben unberührt —
+  die aus dem Angebot sind vollständiger als die der Bestellung.
+- Bei **mehreren Lieferanten** hätte die zweite Bestellung keine herrenlose AB
+  mehr gefunden und eine mit bereits bestätigten Positionen angelegt. Dagegen
+  prüft `helpers.order_positions_already_confirmed`, ob eine AB desselben
+  Angebots die Angebotspositionen dieser Bestellung schon abdeckt. Im Normalfall
+  — je Bestellung eine eigene AB — greift das nicht, weil die ABs disjunkte
+  Positionen tragen.
+
 ### 5.6 Umsatzsteuer, Rechnungs-PDF und E-Rechnung
 
 **Ein Weg, ein Dokument:** `GET /api/invoices/{id}/pdf` liefert das Rechnungs-PDF
@@ -1021,6 +1076,13 @@ cd frontend && npx eslint --config eslint.undefcheck.mjs "src/**/*.js" "src/**/*
 
 Die Tests in `backend/tests/` sind überwiegend **Integrationstests**, die per `requests`
 gegen die laufende API sprechen — kein reines Unit-Setup, kein `conftest.py`.
+
+> **Unit-Tests, die Backend-Module importieren, brauchen `JWT_SECRET` im
+> Environment** (`test_attachment_helpers`, `test_confirmation_linking` …). Der
+> Import zieht `routes/__init__.py` und damit die ganze App nach sich, und
+> `helpers/auth.py` besteht beim Import auf der Variablen — bewusst ohne Fallback
+> (§5.8). Fehlt sie, bricht schon das Einsammeln der Tests ab. Der Wert ist im
+> Testprozess beliebig.
 Ergebnisse werden historisch in `test_reports/iteration_*.json` und `test_result.md` abgelegt.
 
 ---

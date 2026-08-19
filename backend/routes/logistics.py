@@ -20,7 +20,10 @@ from models import (
     FreightDocument,
     DeliveryNote, DeliveryNoteCreate, DeliveryNoteUpdate, DeliveryNoteItem
 )
-from .helpers import get_db, get_current_user, get_transport_webhook_url
+from .helpers import (
+    get_db, get_current_user, get_transport_webhook_url,
+    find_confirmation_for_order,
+)
 from services.logistics_service import (
     ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
     auto_create_delivery_note,
@@ -298,8 +301,10 @@ async def create_packing_items_from_order(order_id: str, current_user: User = De
     if order.get("sales_quote_id"):
         running_sheet = await db.running_sheets.find_one({"quote_id": order["sales_quote_id"]}, {"_id": 0})
 
-    # Get order confirmation
-    confirmation = await db.order_confirmations.find_one({"purchase_order_id": order_id}, {"_id": 0})
+    # Get order confirmation — über die Bestellung, sonst über das Angebot:
+    # eine direkt aus dem Angebot erzeugte AB trägt keine `purchase_order_id`
+    # und bliebe sonst unsichtbar (`helpers/confirmations.py`).
+    confirmation = await find_confirmation_for_order(db, order)
 
     # Get customer info
     customer = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})

@@ -2226,3 +2226,95 @@ liefern —, dazu die Lager-/Lagerware-Suiten). Per `curl` gegen die laufende AP
 bestätigt: Angebot, AB und Bestellung antworten jetzt mit
 `Content-Disposition: inline`. Frontend „Compiled successfully", undef-Check
 ohne neue Befunde.
+
+### Auftragsbestätigung: Bindung an Bestellung *und* Angebot – 2026-08-19
+
+**Problem.** Die AB entstand ursprünglich nur aus der Bestellung. Das Modell
+`OrderConfirmation` führte `purchase_order_id` und `order_number` als
+**Pflichtfelder** und kannte `sales_quote_id`/`quote_number` überhaupt nicht.
+Seit es „Angebot → Auftragsbestätigung" gibt, schreibt dieser Weg `None` in
+beide Pflichtfelder — was nur deshalb nie auffiel, weil `OrderConfirmation`
+zwar in `routes/sales.py` importiert, aber **nirgends als `response_model`**
+benutzt wird: ABs laufen als rohe Dicts durch.
+
+Drei konkrete Folgen:
+
+1. **Drei Stellen suchten die AB allein über `purchase_order_id`** — der
+   Wareneingang (`warehouse.py`), „an die Logistik geben" (`logistics.py`) und
+   der Doppel-Erzeugungsschutz (`purchase.py`). Eine direkt aus dem Angebot
+   erzeugte AB war für sie unsichtbar; die Verpackungspositionen trugen dann
+   weder `order_confirmation_id` noch `confirmation_number`.
+2. **Zwei ABs zum selben Vorgang.** Wer erst „Angebot → AB" benutzte und danach
+   die Bestellung auf „bestellt" setzte, bekam eine zweite AB mit denselben
+   Positionen und eigener Nummer. Davor warnte nur ein weicher Dialog
+   („Trotzdem erstellen").
+3. Das Modell beschrieb die Daten falsch — in der Datenbank standen bereits ABs
+   beider Sorten (8 über die Bestellung, 2 direkt aus dem Angebot).
+
+**Der Merksatz, der jetzt gilt:** *Die Verknüpfung hängt an der Bestellung, der
+Inhalt kommt aus dem Angebot.* Der zweite Teil war nie strittig —
+`resolve_confirmation_items` lehnt die Bestellung als Preisquelle ausdrücklich
+ab (sie führt EK-Preise) und löst jede Position über `sales_quote_id` +
+`quote_position_number` zurück ins Angebot auf.
+
+**Fix.**
+
+- **Modell** (`models/sales.py`): `purchase_order_id`/`order_number` sind
+  optional, `sales_quote_id`/`quote_number` sind neu, dazu die tatsächlich
+  geschriebenen Felder `subtotal`, `tax_amount`, `internal_notes`,
+  `transport_costs`, `transport_provider`, `transport_calculation_data`.
+  Mindestens einer der beiden Bezüge ist gesetzt, nie zwingend beide.
+- **Neu `routes/helpers/confirmations.py`** als einzige Stelle der Zuordnung:
+  - `find_confirmation_for_order(db, order)` — erst über die Bestellung, dann
+    über das Angebot, dort aber **nur herrenlose ABs**. Eine AB, die schon zu
+    einer *anderen* Bestellung desselben Angebots gehört, ist nicht die
+    gesuchte: bei mehreren Lieferanten entsteht je Bestellung eine eigene.
+  - `adopt_orphan_confirmation(db, order)` — „Bestellt" trägt den Bestellbezug
+    an einer aus dem Angebot erzeugten AB nach, statt eine zweite anzulegen.
+    Die Positionen bleiben unberührt; die aus dem Angebot sind vollständiger
+    als die der Bestellung (Lagerware steht dort gar nicht).
+  - `order_positions_already_confirmed(db, order)` — schließt die Lücke bei
+    **mehreren Lieferanten**: die zweite Bestellung fände keine herrenlose AB
+    mehr und legte eine mit längst bestätigten Positionen an. Im Normalfall —
+    je Bestellung eine eigene AB — greift das nicht, weil die ABs disjunkte
+    Angebotspositionen tragen.
+  - `quote_id_of` / `quote_position_numbers` als geteilte Kleinteile; letzteres
+    kapselt die Regel „`quote_position_number`, sonst `position_number`".
+- **Echter Doppelschutz statt Rückfrage:** `convert-to-confirmation` lehnt mit
+  400 ab, wenn es zum Angebot schon eine AB gibt, und nennt deren Nummer. Das
+  Frontend zeigt die Servermeldung; `checkConversionWarning` entfällt auf
+  diesem Weg (für die Bestell-Umwandlung bleibt es).
+
+**Kein Migrationsbedarf.** Die beiden vorhandenen ABs ohne Bestellbezug
+(AB-2026-00023, AB-2026-00036) gehören zu Angeboten, zu denen es überhaupt
+keine Bestellung gibt — es gäbe nichts zu verknüpfen. Der Fallback zur Laufzeit
+deckt sie ohnehin ab.
+
+**Nebenbei: `test_lager_pick` war nicht wiederholbar.**
+`test_planned_pick_stays_in_stock_as_own_position` prüfte
+`totals["geplant"] == 2000`. Das ist die Summe **aller** reservierten Positionen
+des Lagers — der Test hielt nur auf einer leeren Datenbank und schlug fehl,
+sobald irgendeine andere Reservierung existierte, auch eine aus einem früheren
+Lauf. Geprüft wird jetzt die eigentliche Zusage: die eigene Menge steht in
+`planned`, und `totals.geplant` ist die Summe der gelieferten Zeilen.
+
+**Betroffene Dateien:** `backend/models/sales.py`,
+`backend/routes/helpers/confirmations.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/sales.py`,
+`backend/routes/purchase.py`, `backend/routes/logistics.py`,
+`backend/routes/warehouse.py`,
+`frontend/src/components/sales/SalesQuoteDetailPage.js`,
+`backend/tests/test_confirmation_linking.py` (neu),
+`backend/tests/test_lager_pick.py`.
+
+**Verifikation:** 237 Tests grün, darunter 15 neue in
+`test_confirmation_linking.py` (Fake-Motor für die Zuordnungslogik, drei
+Endpunkt-Tests für Übernahme und Doppelschutz in beiden Richtungen).
+`test_lager_pick` läuft jetzt zweimal hintereinander grün. Frontend
+„Compiled successfully", undef-Check ohne neue Befunde.
+
+> Die bekannten Altlasten-Suiten mit fest verdrahteten IDs
+> (`test_purchase_order_edit`, `test_invoice_prefill_delivery_note`,
+> `test_combine_purchase_orders`, `test_prospect_conversion_combined_order`)
+> scheitern unverändert — die referenzierten Belege existieren in dieser
+> Datenbank nicht und wurden auch vorher nicht gefunden.

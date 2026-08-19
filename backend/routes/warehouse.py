@@ -8,7 +8,10 @@ import uuid
 
 from models import User
 from models.invoice import Invoice, InvoiceItem
-from .helpers import get_db, get_current_user, generate_invoice_number
+from .helpers import (
+    get_db, get_current_user, generate_invoice_number,
+    find_confirmation_for_order,
+)
 
 router = APIRouter()
 
@@ -435,7 +438,10 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
                 running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
 
             customer = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})
-            confirmation = await db.order_confirmations.find_one({"purchase_order_id": order_id}, {"_id": 0})
+            # Über die Bestellung, sonst über das Angebot: eine direkt aus dem
+            # Angebot erzeugte AB trägt keine `purchase_order_id` und bliebe
+            # sonst unsichtbar (`helpers/confirmations.py`).
+            confirmation = await find_confirmation_for_order(db, order)
 
             # Determine anonymous flag from customer or running sheet
             is_anonymous = False

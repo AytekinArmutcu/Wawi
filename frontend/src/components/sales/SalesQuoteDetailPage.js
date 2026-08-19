@@ -233,9 +233,10 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
     }
   };
 
+  // Ohne Rückfrage „trotzdem erstellen": eine zweite AB zum selben Angebot
+  // bestätigt dem Kunden denselben Auftrag ein zweites Mal — das lehnt der
+  // Server ab und nennt die vorhandene Nummer. Die Meldung wird durchgereicht.
   const convertToConfirmation = async () => {
-    const proceed = await checkConversionWarning(apiClient, 'sales_quote', quoteId, 'eine weitere Auftragsbestätigung', confirm);
-    if (!proceed) return;
     try {
       const response = await apiClient.post(`/sales-quotes/${quoteId}/convert-to-confirmation`);
       toast({ title: "Erfolg", description: `Auftragsbestätigung ${response.data.confirmation_number} erstellt` });
@@ -246,7 +247,12 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       navigate(`/sales/order-confirmations/${response.data.confirmation_id}`
         + (hatLagerware ? '?auslagern=1' : ''));
     } catch (error) {
-      toast({ title: "Fehler", description: error.response?.data?.detail || "Konvertierung fehlgeschlagen", variant: "destructive" });
+      toast({
+        title: "Fehler",
+        description: error.response?.data?.detail || "Konvertierung fehlgeschlagen",
+        variant: "destructive",
+        duration: 8000,
+      });
     }
   };
 

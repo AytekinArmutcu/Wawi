@@ -27,7 +27,7 @@ from .helpers import (
     generate_variant_property_hash, find_duplicate_variant,
     generate_variant_article_number, load_cliche_multipliers,
     adopt_inline_attachments, resolve_selected_print_files,
-    inline_pdf,
+    inline_pdf, confirmations_for_quote,
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
@@ -1301,7 +1301,24 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
-    
+
+    # Echter Doppelschutz statt einer Rückfrage im UI: dieser Weg legt die AB
+    # über das **ganze** Angebot an. Eine zweite trüge dieselben Positionen mit
+    # eigener Nummer — der Kunde bekäme denselben Auftrag zweimal bestätigt, und
+    # `pick-stock` könnte die Lagerware doppelt entnehmen.
+    #
+    # Die Gegenrichtung (Bestellung auf „bestellt") legt deshalb auch keine
+    # zweite an, sondern übernimmt eine herrenlose AB dieses Angebots
+    # (`helpers.adopt_orphan_confirmation`).
+    vorhandene = await confirmations_for_quote(db, quote_id)
+    if vorhandene:
+        nummern = ", ".join(c.get("confirmation_number") or "?" for c in vorhandene)
+        raise HTTPException(
+            status_code=400,
+            detail=(f"Zu diesem Angebot gibt es bereits die Auftragsbestätigung {nummern}. "
+                    "Eine zweite würde dieselben Positionen ein weiteres Mal bestätigen."),
+        )
+
     confirmation_number = await generate_confirmation_number()
 
     # Recalculate totals

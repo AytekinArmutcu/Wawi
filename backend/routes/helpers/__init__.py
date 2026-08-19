@@ -127,6 +127,15 @@ from .templates import load_templates_for_items  # noqa: F401
 
 from .responses import inline_pdf  # noqa: F401
 
+from .confirmations import (  # noqa: F401
+    quote_id_of,
+    quote_position_numbers,
+    find_confirmation_for_order,
+    adopt_orphan_confirmation,
+    confirmations_for_quote,
+    order_positions_already_confirmed,
+)
+
 from .audit import (  # noqa: F401
     AUDIT_CORE_FIELDS,
     build_item_audit_entries,

@@ -346,7 +346,15 @@ def test_planned_pick_stays_in_stock_as_own_position(headers):
     assert pl[0]["quantity"] == 2000
     assert pl[0]["planned_customer_name"] == "Ziel GmbH"
     assert pl[0]["calendar_week"]
-    assert stock["totals"]["geplant"] == 2000
+    # `totals.geplant` ist die Summe **aller** reservierten Positionen des
+    # Lagers, nicht nur der eigenen. Ein Gleichheitstest gegen 2000 hielt
+    # deshalb nur auf einer leeren Datenbank und schlug fehl, sobald irgendeine
+    # andere Reservierung existierte — auch eine aus einem früheren Lauf.
+    # Geprüft wird jetzt die eigentliche Zusage: die eigene Menge steht drin,
+    # und die Summe passt zu den gelieferten Zeilen.
+    eigene = sum(p["quantity"] for p in stock["planned"] if p["article_id"] == "art-PL")
+    assert eigene == 2000
+    assert stock["totals"]["geplant"] == sum(p["quantity"] for p in stock["planned"])
 
 
 def test_planned_pick_not_in_packlist_before_handover(headers):
