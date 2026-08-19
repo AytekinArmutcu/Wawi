@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { useToast } from '../../hooks/use-toast';
-import { ArrowLeft, Save, Trash2, CheckCircle, Edit, Package, XCircle, FileDown, Mail, Send, Plus, X, FileText as Template, Settings, Truck, ChevronDown, GitBranch, Copy } from 'lucide-react';
+import { ArrowLeft, Save, Trash2, CheckCircle, Edit, Package, XCircle, FileDown, Mail, Send, Plus, X, FileText as Template, Settings, Truck, ChevronDown, GitBranch, Copy, Combine } from 'lucide-react';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import { checkConversionWarning } from '../../utils/conversionCheck';
 import ProjectModal from '../ProjectModal';
@@ -345,7 +345,32 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                   <Copy className="h-3 w-3" />Kopie von {quote.copied_from_quote_number}
                 </button>
               )}
+              {/* Sammelangebot: `merged_from` steht am Sammelbeleg,
+                  `merged_into` an den Quellen (§5.1c). */}
+              {quote.merged_from?.length > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 text-xs font-medium text-green-800 bg-green-100 px-2 py-0.5 rounded-full"
+                  title="Aus diesen Angeboten zusammengeführt"
+                  data-testid="merged-from-badge"
+                >
+                  <Combine className="h-3 w-3" />Sammelangebot aus {quote.merged_from.join(', ')}
+                </span>
+              )}
+              {quote.merged_into && (
+                <span
+                  className="inline-flex items-center gap-1 text-xs font-medium text-orange-800 bg-orange-100 px-2 py-0.5 rounded-full"
+                  data-testid="merged-into-badge"
+                >
+                  <Combine className="h-3 w-3" />Zusammengeführt in {quote.merged_into}
+                </span>
+              )}
             </div>
+            {quote.merged_into && (
+              <p className="text-xs text-orange-700 mt-1">
+                Dieses Angebot ist aus dem Ablauf raus — freigegeben und weitergeführt
+                wird das Sammelangebot {quote.merged_into}.
+              </p>
+            )}
           </div>
         </div>
         <div className="flex space-x-2">

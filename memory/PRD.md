@@ -2318,3 +2318,78 @@ Endpunkt-Tests für Übernahme und Doppelschutz in beiden Richtungen).
 > `test_combine_purchase_orders`, `test_prospect_conversion_combined_order`)
 > scheitern unverändert — die referenzierten Belege existieren in dieser
 > Datenbank nicht und wurden auch vorher nicht gefunden.
+
+### Sammelangebot: mehrere Angebote zusammenführen – 2026-08-19
+
+Gewünscht als Gegenstück zur Sammelbestellung. Vier Punkte lassen sich nicht
+1:1 übertragen; sie wurden vorab entschieden:
+
+| | Sammelbestellung | Sammelangebot |
+|---|---|---|
+| gemeinsamer Nenner | Lieferant | **Kunde** |
+| erlaubte Status | alles außer ordered/delivered/completed/merged | **nur `draft` und `sent`** |
+| Projektnummer | erbt die der ersten Quelle | **eigene, neue** |
+| Quellen danach | Status `merged` + `merged_into` | genauso |
+
+**Warum der Kunde und nicht der Lieferant.** Bei der Bestellung ist das Bündeln
+über mehrere Kunden gewollt — die Ware geht an einen Lieferanten. Beim Angebot
+ist es umgekehrt: der Beleg geht an genau eine Adresse. Käme er von mehreren
+Kunden, hingen zusätzlich die Positionsanhänge (Druckdaten, §5.9) an fremden
+Kundenablagen.
+
+**Warum nur Entwurf und Versendet.** Die Freigabe hält je Position die gewählte
+Staffelmenge und Spezifikation fest (`selected_*`). Beim Kombinieren ginge sie
+verloren oder wanderte ungeprüft mit, und der Sammelbeleg müsste die Freigabe
+ohnehin neu durchlaufen. „Versendet" ist dagegen unkritisch: der Kunde hat das
+Angebot gesehen, aber nichts zugesagt.
+
+**Umsetzung.**
+
+- `POST /sales-quotes/combine` (`routes/sales.py`). Prüft: mindestens zwei
+  Angebote, alle gefunden, derselbe Kunde, Status in
+  `COMBINABLE_QUOTE_STATUS`, keines schon zusammengeführt.
+- Der Sammelbeleg bekommt **eigene Angebots- und Projektnummer**. Die Herkunft
+  steht am Beleg (`merged_from`) und an **jeder Position**
+  (`source_quote_id`, `source_quote_number`, `source_position_number`) — die
+  Positionsnummer wird fortlaufend neu vergeben, ohne die alte fände man die
+  Position im Quellangebot nicht wieder.
+- **Positions- und Varianten-IDs werden neu vergeben**, anders als bei der
+  Sammelbestellung. Dort bleiben sie, weil `resolve_confirmation_items` über
+  die Item-ID zurückfindet; hier bleiben die Quellangebote als Dokumente
+  bestehen und zwei Belege dürfen nicht dieselben IDs tragen (§5.1b). Die
+  Rückverfolgung läuft über die `source_*`-Felder.
+- **Nicht übernommen:** Transportkalkulation (gilt für die alte
+  Zusammenstellung und wäre danach falsch), Freigabe, die Verweise auf die
+  Anfragen und der Laufzettel. Die Notizen der Quellen wandern mit
+  Herkunftsmarke (`[ANG-…] …`) in die Notiz des Sammelbelegs.
+- **Modell:** `merged_into`/`merged_from` an `SalesQuote`, die `source_*`-Felder
+  an `QuoteItem`. Ohne die Modellfelder stripte `response_model=SalesQuote` sie
+  aus der Detailantwort und die Badges blieben leer.
+- **Die Quellen sind danach aus dem Ablauf raus.** Neben dem Status sperren
+  jetzt `approve` **und** `convert-to-confirmation` ein zusammengeführtes
+  Angebot. Letzteres prüft keinen Status und wäre sonst durchgekommen —
+  dieselben Positionen liefen dann zweimal in eine AB.
+  `convert-to-purchase-order` fällt schon über den Status.
+
+**Frontend.** `SalesQuotesPage` bekommt den Modus „Angebote kombinieren" mit
+Auswahlspalte, Hinweisleiste und Bestätigung — gleiche Bedienung wie bei der
+Bestellung. Der Kunde der ersten Auswahl sperrt alle übrigen Zeilen (dort der
+Lieferant). Die Quellen erscheinen eingeklappt unter dem Sammelbeleg; ist der
+gerade weggefiltert, bleiben sie als eigene Zeile stehen — die Bestellübersicht
+blendet sie in dem Fall wortlos aus. Der Statusfilter kennt neu
+„Zusammengeführt", die Detailseite zeigt „Sammelangebot aus …" bzw.
+„Zusammengeführt in …" samt Hinweis, dass der Sammelbeleg weitergeführt wird.
+Die Zeilen-Darstellung ist dabei aus dem inline-`map` in ein `renderQuoteRow`
+gewandert, weil Gruppenkopf und eingerückte Quellzeile dieselbe Zeile brauchen.
+
+**Betroffene Dateien:** `backend/routes/sales.py`, `backend/models/sales.py`,
+`frontend/src/components/sales/SalesQuotesPage.js`,
+`frontend/src/components/sales/SalesQuoteDetailPage.js`,
+`backend/tests/test_combine_sales_quotes.py` (neu).
+
+**Verifikation:** 264 Tests grün, darunter 12 neue in
+`test_combine_sales_quotes.py` (Normalfall mit Herkunft je Position, eigene
+Nummern, neue Positions-IDs, Summen, und je ein Fall für fremder Kunde,
+freigegeben, versendet, bereits zusammengeführt, nur ein Angebot, unbekannte ID,
+gesperrte Freigabe, gesperrte AB). Frontend „Compiled successfully", undef-Check
+ohne neue Befunde.

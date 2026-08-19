@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { FileText, CheckCircle, FolderPlus, Plus, X, Search } from 'lucide-react';
+import { FileText, CheckCircle, FolderPlus, Plus, X, Search, Combine, ChevronDown, ChevronRight } from 'lucide-react';
 import ViewRunningSheetModal from './quote/ViewRunningSheetModal';
 import QuoteFormView from './quote/form/QuoteFormView';
 import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
@@ -39,6 +39,13 @@ const SalesQuotesPage = ({ apiClient }) => {
   // Search state
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  // Sammelangebot: mehrere Angebote desselben Kunden zu einem zusammenführen —
+  // das Gegenstück zur Sammelbestellung. Dort ist der gemeinsame Nenner der
+  // Lieferant, hier der Kunde: ein Angebot geht an genau eine Adresse.
+  const [combineMode, setCombineMode] = useState(false);
+  const [selectedQuotes, setSelectedQuotes] = useState(new Set());
+  const [combining, setCombining] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState({});
   // Ersteller-Filter (Mehrfachauswahl), Vorbelegung = nur eigene Angebote
   const [creatorFilters, setCreatorFilters] = useState(getDefaultCreatorFilters);
 
@@ -169,6 +176,201 @@ const SalesQuotesPage = ({ apiClient }) => {
     return prefix.substring(0, 3).toUpperCase();
   };
 
+  //: In diesen Status lässt sich ein Angebot kombinieren — gespiegelt aus
+  //  `routes/sales.COMBINABLE_QUOTE_STATUS`. Der Server entscheidet, das hier
+  //  ist nur die Vorab-Sperre in der Oberfläche.
+  const KOMBINIERBAR = ['draft', 'sent'];
+
+  const toggleQuoteSelection = (quoteId) => {
+    setSelectedQuotes((prev) => {
+      const next = new Set(prev);
+      if (next.has(quoteId)) next.delete(quoteId);
+      else next.add(quoteId);
+      return next;
+    });
+  };
+
+  const canCombineSelected = () => {
+    if (selectedQuotes.size < 2) return { ok: false, reason: 'Mindestens 2 Angebote auswählen' };
+    const gewaehlt = quotes.filter((q) => selectedQuotes.has(q.id));
+    const kunden = new Set(gewaehlt.map((q) => q.customer_id).filter(Boolean));
+    if (kunden.size > 1) return { ok: false, reason: 'Nur Angebote desselben Kunden können kombiniert werden' };
+    if (kunden.size === 0) return { ok: false, reason: 'Angebote ohne Kunde' };
+    return { ok: true, reason: null };
+  };
+
+  /** Der Kunde der ersten Auswahl sperrt alle übrigen — wie der Lieferant bei
+   *  der Sammelbestellung. */
+  const lockedCustomerId = quotes.find((q) => selectedQuotes.has(q.id))?.customer_id || null;
+
+  const combineQuotes = async () => {
+    const check = canCombineSelected();
+    if (!check.ok) {
+      toast({ title: "Fehler", description: check.reason, variant: "destructive" });
+      return;
+    }
+    const gewaehlt = quotes.filter((q) => selectedQuotes.has(q.id));
+    const nummern = gewaehlt.map((q) => q.quote_number).join(', ');
+    if (!(await confirm(
+      `${gewaehlt.length} Angebote (${nummern}) zu einem Sammelangebot für `
+      + `${gewaehlt[0]?.customer_name || 'den Kunden'} zusammenführen? `
+      + 'Die Quellangebote werden dabei als zusammengeführt markiert.'
+    ))) return;
+
+    setCombining(true);
+    try {
+      const response = await apiClient.post('/sales-quotes/combine', {
+        quote_ids: [...selectedQuotes],
+      });
+      toast({
+        title: "Erfolg",
+        description: `Sammelangebot ${response.data.quote_number} erstellt (${response.data.items?.length || 0} Positionen)`,
+      });
+      setCombineMode(false);
+      setSelectedQuotes(new Set());
+      fetchData();
+    } catch (error) {
+      toast({
+        title: "Fehler",
+        description: error.response?.data?.detail || "Zusammenführen fehlgeschlagen",
+        variant: "destructive",
+        duration: 8000,
+      });
+    } finally {
+      setCombining(false);
+    }
+  };
+
+  const statusLabel = (status) => ({
+    draft: 'Entwurf', sent: 'Versendet', accepted: 'Angenommen', approved: 'Freigegeben',
+    ordered: 'Bestellt', rejected: 'Abgelehnt', merged: 'Zusammengeführt',
+  }[status] || status);
+
+  const statusClass = (status) => ({
+    draft: 'bg-gray-100 text-gray-800', sent: 'bg-blue-100 text-blue-800',
+    accepted: 'bg-green-100 text-green-800', rejected: 'bg-red-100 text-red-800',
+    merged: 'bg-orange-100 text-orange-800',
+  }[status] || 'bg-gray-100 text-gray-800');
+
+  /**
+   * Eine Zeile der Angebotsliste.
+   *
+   * `quellen` sind die Angebote, die in dieses zusammengeführt wurden — dann ist
+   * die Zeile der Kopf einer aufklappbaren Gruppe. `indent` markiert eine
+   * eingerückte Quellzeile darunter.
+   */
+  const renderQuoteRow = (quote, { quellen = [], indent = false } = {}) => {
+    const istSammel = quellen.length > 0;
+    const istQuelle = Boolean(quote.merged_into);
+    const aufgeklappt = Boolean(expandedGroups[quote.quote_number]);
+
+    let sperrgrund = null;
+    if (combineMode) {
+      if (istQuelle) sperrgrund = 'Bereits zusammengeführt';
+      else if (istSammel) sperrgrund = 'Ist selbst ein Sammelangebot';
+      else if (!KOMBINIERBAR.includes(quote.status)) sperrgrund = `Status „${statusLabel(quote.status)}" lässt sich nicht kombinieren`;
+      else if (lockedCustomerId && quote.customer_id !== lockedCustomerId && !selectedQuotes.has(quote.id)) {
+        sperrgrund = 'Anderer Kunde – nur Angebote desselben Kunden lassen sich kombinieren';
+      }
+    }
+    const auswaehlbar = combineMode && !sperrgrund;
+    const gesperrt = combineMode && Boolean(sperrgrund);
+
+    return (
+      <tr
+        key={quote.id}
+        className={`border-b ${gesperrt ? 'opacity-40 cursor-not-allowed bg-gray-50' : 'hover:bg-gray-50 cursor-pointer'} ${indent ? 'bg-gray-50' : ''} ${selectedQuotes.has(quote.id) ? 'bg-blue-50' : ''}`}
+        title={sperrgrund || undefined}
+        onClick={() => (combineMode
+          ? (auswaehlbar && toggleQuoteSelection(quote.id))
+          : navigate(`/sales/quotes/${quote.id}`))}
+        data-testid={`quote-row-${quote.quote_number}`}
+      >
+        {combineMode && (
+          <td className="py-2 px-2 text-center" onClick={(e) => e.stopPropagation()}>
+            {auswaehlbar && (
+              <input
+                type="checkbox"
+                checked={selectedQuotes.has(quote.id)}
+                onChange={() => toggleQuoteSelection(quote.id)}
+                className="h-4 w-4 rounded cursor-pointer"
+                data-testid={`combine-quote-checkbox-${quote.id}`}
+              />
+            )}
+          </td>
+        )}
+        <td className={`py-3 px-4 font-mono ${indent ? 'pl-10' : ''}`}>
+          <span className="inline-flex items-center gap-2">
+            {indent && <span className="text-orange-400">└</span>}
+            {istSammel && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExpandedGroups((prev) => ({ ...prev, [quote.quote_number]: !prev[quote.quote_number] }));
+                }}
+                className="p-0.5 rounded hover:bg-green-200"
+                data-testid={`merge-expand-quote-${quote.quote_number}`}
+              >
+                {aufgeklappt ? <ChevronDown className="h-4 w-4 text-green-700" /> : <ChevronRight className="h-4 w-4 text-green-700" />}
+              </button>
+            )}
+            {quote.quote_number}
+            {istSammel && (
+              <span className="px-2 py-0.5 bg-green-100 text-green-800 text-xs rounded-full font-medium">
+                Sammel ({quellen.length})
+              </span>
+            )}
+          </span>
+        </td>
+        <td className="py-3 px-4">{quote.customer_name}</td>
+        <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
+          <select
+            value={quote.folder_id || ''}
+            onChange={(e) => assignToFolder(quote.id, e.target.value)}
+            className="text-sm border rounded px-2 py-1"
+          >
+            <option value="">Kein Ordner</option>
+            {folders.map(folder => (
+              <option key={folder.id} value={folder.id}>{folder.name}</option>
+            ))}
+          </select>
+        </td>
+        <td className="py-3 px-4">{quote.items?.length || 0}</td>
+        <td className="py-3 px-4 font-semibold">{quote.total_amount?.toFixed(2)} €</td>
+        <td className="py-3 px-4">
+          <span className={`px-2 py-1 text-xs rounded ${statusClass(quote.status)}`}>
+            {statusLabel(quote.status)}
+          </span>
+        </td>
+        <td className="py-3 px-4">
+          <span
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary/10 text-primary text-xs font-bold"
+            title={users.find(u => u.id === quote.created_by)?.email || ''}
+          >
+            {getUserShortName(quote.created_by)}
+          </span>
+        </td>
+        <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
+          {quote.has_running_sheet ? (
+            <button
+              onClick={(e) => viewRunningSheet(quote.id, e)}
+              className="text-[#86154B] hover:text-blue-800 text-sm underline"
+              data-testid={`running-sheet-link-${quote.id}`}
+            >
+              Laufzettel
+            </button>
+          ) : (
+            <span className="text-xs text-gray-400">-</span>
+          )}
+        </td>
+        <td className="py-3 px-4 text-sm text-gray-600">
+          {new Date(quote.created_at).toLocaleDateString('de-DE')}
+        </td>
+      </tr>
+    );
+  };
+
   if (showForm) {
     return (
       <div className="space-y-6">
@@ -205,23 +407,75 @@ const SalesQuotesPage = ({ apiClient }) => {
           <p className="text-gray-600">Angebote verwalten und freigeben</p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowFolderModal(true)}
-            className="btn btn-secondary flex items-center gap-2"
-          >
-            <FolderPlus className="h-4 w-4" />
-            Neuer Ordner
-          </button>
-          <button
-            onClick={() => setShowForm(true)}
-            className="btn btn-primary flex items-center gap-2"
-            data-testid="new-quote-btn"
-          >
-            <Plus className="h-4 w-4" />
-            Neues Angebot
-          </button>
+          {combineMode ? (
+            <>
+              <button
+                onClick={() => { setCombineMode(false); setSelectedQuotes(new Set()); }}
+                className="btn btn-secondary flex items-center gap-2"
+              >
+                <X className="h-4 w-4" />
+                Abbrechen
+              </button>
+              <button
+                onClick={combineQuotes}
+                disabled={combining || !canCombineSelected().ok}
+                title={canCombineSelected().reason || ''}
+                className="btn btn-primary flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                data-testid="confirm-combine-quotes-btn"
+              >
+                <Combine className="h-4 w-4" />
+                {combining ? 'Wird zusammengeführt...' : `${selectedQuotes.size} Angebote kombinieren`}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={() => setCombineMode(true)}
+                className="btn btn-secondary flex items-center gap-2"
+                data-testid="combine-quotes-mode-btn"
+              >
+                <Combine className="h-4 w-4" />
+                Angebote kombinieren
+              </button>
+              <button
+                onClick={() => setShowFolderModal(true)}
+                className="btn btn-secondary flex items-center gap-2"
+              >
+                <FolderPlus className="h-4 w-4" />
+                Neuer Ordner
+              </button>
+              <button
+                onClick={() => setShowForm(true)}
+                className="btn btn-primary flex items-center gap-2"
+                data-testid="new-quote-btn"
+              >
+                <Plus className="h-4 w-4" />
+                Neues Angebot
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {combineMode && (
+        <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-2 text-sm text-blue-900"
+             data-testid="combine-quotes-hint">
+          Angebote <strong>desselben Kunden</strong> auswählen — nur Entwürfe und
+          versendete Angebote. Die Auswahl wird zu einem neuen Sammelangebot mit
+          eigener Nummer; die Quellen werden als zusammengeführt markiert.
+          {selectedQuotes.size > 0 && (() => {
+            const check = canCombineSelected();
+            const gewaehlt = quotes.filter((q) => selectedQuotes.has(q.id));
+            return (
+              <>
+                {' '}| <strong>{selectedQuotes.size} ausgewählt</strong>
+                {' '}(Kunde: {gewaehlt[0]?.customer_name || '—'})
+                {!check.ok && <span className="text-red-600"> — {check.reason}</span>}
+              </>
+            );
+          })()}
+        </div>
+      )}
 
       {/* Folder Filter Buttons */}
       <div className="flex flex-wrap gap-2">
@@ -283,6 +537,7 @@ const SalesQuotesPage = ({ apiClient }) => {
           <option value="sent">Versendet</option>
           <option value="accepted">Angenommen</option>
           <option value="rejected">Abgelehnt</option>
+          <option value="merged">Zusammengeführt</option>
         </select>
         <CreatorFilter
           users={users}
@@ -299,6 +554,7 @@ const SalesQuotesPage = ({ apiClient }) => {
               <table className="min-w-full">
                 <thead>
                   <tr className="border-b">
+                    {combineMode && <th className="py-2 px-2 w-10"></th>}
                     <SortableTh sort={sort} columnKey="quote_number" className="text-left py-2 px-4">Angebots-Nr.</SortableTh>
                     <SortableTh sort={sort} columnKey="customer" className="text-left py-2 px-4">Kunde</SortableTh>
                     <SortableTh sort={sort} columnKey="folder" className="text-left py-2 px-4">Ordner</SortableTh>
@@ -311,66 +567,29 @@ const SalesQuotesPage = ({ apiClient }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {sort.sorted.map(quote => (
-                    <tr key={quote.id} className="border-b hover:bg-gray-50 cursor-pointer" onClick={() => navigate(`/sales/quotes/${quote.id}`)}>
-                      <td className="py-3 px-4 font-mono">{quote.quote_number}</td>
-                      <td className="py-3 px-4">{quote.customer_name}</td>
-                      <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
-                        <select
-                          value={quote.folder_id || ''}
-                          onChange={(e) => assignToFolder(quote.id, e.target.value)}
-                          className="text-sm border rounded px-2 py-1"
-                        >
-                          <option value="">Kein Ordner</option>
-                          {folders.map(folder => (
-                            <option key={folder.id} value={folder.id}>{folder.name}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-3 px-4">{quote.items?.length || 0}</td>
-                      <td className="py-3 px-4 font-semibold">{quote.total_amount?.toFixed(2)} €</td>
-                      <td className="py-3 px-4">
-                        <span className={`px-2 py-1 text-xs rounded ${
-                          quote.status === 'draft' ? 'bg-gray-100 text-gray-800' :
-                          quote.status === 'sent' ? 'bg-blue-100 text-blue-800' :
-                          quote.status === 'accepted' ? 'bg-green-100 text-green-800' :
-                          quote.status === 'rejected' ? 'bg-red-100 text-red-800' :
-                          'bg-gray-100 text-gray-800'
-                        }`}>
-                          {quote.status === 'draft' ? 'Entwurf' :
-                           quote.status === 'sent' ? 'Versendet' :
-                           quote.status === 'accepted' ? 'Angenommen' :
-                           quote.status === 'approved' ? 'Freigegeben' :
-                           quote.status === 'ordered' ? 'Bestellt' :
-                           quote.status === 'rejected' ? 'Abgelehnt' : quote.status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4">
-                        <span 
-                          className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary/10 text-primary text-xs font-bold"
-                          title={users.find(u => u.id === quote.created_by)?.email || ''}
-                        >
-                          {getUserShortName(quote.created_by)}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
-                        {quote.has_running_sheet ? (
-                          <button
-                            onClick={(e) => viewRunningSheet(quote.id, e)}
-                            className="text-[#86154B] hover:text-blue-800 text-sm underline"
-                            data-testid={`running-sheet-link-${quote.id}`}
-                          >
-                            Laufzettel
-                          </button>
-                        ) : (
-                          <span className="text-xs text-gray-400">-</span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-sm text-gray-600">
-                        {new Date(quote.created_at).toLocaleDateString('de-DE')}
-                      </td>
-                    </tr>
-                  ))}
+                  {(() => {
+                    // Quellen unter ihrem Sammelangebot einklappen. Ist der
+                    // Sammelbeleg gerade weggefiltert, bleibt die Quelle als
+                    // eigene Zeile stehen — sonst verschwände sie ganz.
+                    const mergeMap = {};
+                    sort.sorted.forEach((q) => {
+                      if (!q.merged_into) return;
+                      if (!mergeMap[q.merged_into]) mergeMap[q.merged_into] = [];
+                      mergeMap[q.merged_into].push(q);
+                    });
+                    const sichtbareNummern = new Set(sort.sorted.map((q) => q.quote_number));
+
+                    const rows = [];
+                    sort.sorted.forEach((quote) => {
+                      if (quote.merged_into && sichtbareNummern.has(quote.merged_into)) return;
+                      const quellen = mergeMap[quote.quote_number] || [];
+                      rows.push(renderQuoteRow(quote, { quellen }));
+                      if (quellen.length > 0 && expandedGroups[quote.quote_number]) {
+                        quellen.forEach((q) => rows.push(renderQuoteRow(q, { indent: true })));
+                      }
+                    });
+                    return rows;
+                  })()}
                 </tbody>
               </table>
             </div>

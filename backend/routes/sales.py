@@ -683,6 +683,165 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
     }
 
 
+#: Angebote in diesen Status lassen sich zu einem Sammelangebot zusammenführen.
+#: Bewusst **ohne** freigegebene/angenommene: die Freigabe hält je Position die
+#: gewählte Staffelmenge und Spezifikation fest (`selected_*`, §5.1). Beim
+#: Kombinieren ginge sie entweder verloren oder wanderte ungeprüft mit, und der
+#: Sammelbeleg müsste die Freigabe trotzdem neu durchlaufen.
+COMBINABLE_QUOTE_STATUS = ("draft", "sent")
+
+
+@router.post("/sales-quotes/combine")
+async def combine_sales_quotes(data: dict, current_user: User = Depends(get_current_user)):
+    """Mehrere Angebote zu einem Sammelangebot zusammenführen.
+
+    Das Gegenstück zu `POST /purchase-orders/combine` — mit einem
+    entscheidenden Unterschied: dort ist der gemeinsame Nenner der **Lieferant**
+    (eine Sammelbestellung darf bewusst die Ware mehrerer Kunden bündeln), hier
+    ist es der **Kunde**. Ein Angebot geht an genau eine Adresse; wären mehrere
+    Kunden erlaubt, hingen die Positionsanhänge (Druckdaten) zudem an fremden
+    Kundenablagen.
+
+    Das Sammelangebot bekommt eine eigene Angebots- **und** Projektnummer: es
+    ist ein eigener Vorgang, und die Herkunft steht ohnehin am Beleg
+    (`merged_from`) und an jeder Position (`source_quote_number`). Die Quellen
+    fallen auf `merged` und zeigen über `merged_into` auf den Sammelbeleg.
+
+    Nicht übernommen werden **Transportkalkulation** (die gilt für die alte
+    Zusammenstellung und wäre nach dem Zusammenführen schlicht falsch),
+    **Freigabe** (kommt in diesen Status ohnehin nicht vor) und die Verweise auf
+    die Anfragen — der Sammelbeleg stammt aus mehreren.
+    """
+    db = get_db()
+    quote_ids = data.get("quote_ids") or []
+
+    if len(quote_ids) < 2:
+        raise HTTPException(status_code=400, detail="Mindestens 2 Angebote zum Kombinieren erforderlich")
+
+    quotes = []
+    for qid in quote_ids:
+        quote = await db.sales_quotes.find_one({"id": qid}, {"_id": 0})
+        if not quote:
+            raise HTTPException(status_code=404, detail=f"Angebot {qid} nicht gefunden")
+        quotes.append(quote)
+
+    # Reihenfolge stabil halten: der Aufrufer schickt die Auswahl in beliebiger
+    # Reihenfolge, die Positionen sollen aber nach Angebotsnummer laufen.
+    quotes.sort(key=lambda q: q.get("quote_number") or "")
+
+    customer_ids = {q.get("customer_id") for q in quotes}
+    if len(customer_ids) > 1:
+        raise HTTPException(status_code=400, detail="Alle Angebote müssen denselben Kunden haben")
+    if not customer_ids or not next(iter(customer_ids)):
+        raise HTTPException(status_code=400, detail="Angebot ohne Kunde kann nicht kombiniert werden")
+
+    falscher_status = [q["quote_number"] for q in quotes
+                       if q.get("status") not in COMBINABLE_QUOTE_STATUS]
+    if falscher_status:
+        raise HTTPException(
+            status_code=400,
+            detail=("Nur Angebote im Status Entwurf oder Versendet lassen sich kombinieren. "
+                    f"Nicht möglich: {', '.join(falscher_status)}"),
+        )
+
+    schon_zusammengefuehrt = [q["quote_number"] for q in quotes if q.get("merged_into")]
+    if schon_zusammengefuehrt:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Folgende Angebote sind bereits zusammengeführt: {', '.join(schon_zusammengefuehrt)}",
+        )
+
+    customer_id = next(iter(customer_ids))
+    customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+    if not customer:
+        raise HTTPException(status_code=404, detail="Kunde nicht gefunden")
+
+    quote_number = await generate_quote_number()
+    project_number = await generate_project_number()
+
+    combined_items = []
+    notiz_teile = []
+    position = 1
+    for quote in quotes:
+        for item in quote.get("items") or []:
+            item_copy = dict(item)
+            # Positions- und Varianten-IDs neu vergeben: die Quellangebote
+            # bleiben als Dokumente bestehen, und zwei Belege dürfen nicht
+            # dieselben IDs tragen (gleiche Regel wie beim Duplizieren, §5.1b).
+            item_copy.pop("id", None)
+            item_copy["variants"] = [
+                {k: v for k, v in (variant or {}).items() if k != "id"}
+                for variant in (item.get("variants") or [])
+            ]
+            item_copy["source_quote_id"] = quote["id"]
+            item_copy["source_quote_number"] = quote.get("quote_number")
+            item_copy["source_position_number"] = item.get("position_number")
+            item_copy["position_number"] = position
+            combined_items.append(ensure_item_ids(item_copy))
+            position += 1
+        if quote.get("notes"):
+            notiz_teile.append(f"[{quote['quote_number']}] {quote['notes']}")
+
+    if not combined_items:
+        raise HTTPException(status_code=400, detail="Die gewählten Angebote haben keine Positionen")
+
+    erste = quotes[0]
+    combined = {
+        "id": str(uuid.uuid4()),
+        "quote_number": quote_number,
+        "project_number": project_number,
+        "customer_id": customer_id,
+        "customer_name": erste.get("customer_name"),
+        "folder_id": erste.get("folder_id"),
+        "items": combined_items,
+        "notes": "\n".join(notiz_teile) if notiz_teile else None,
+        "internal_notes": None,
+        "valid_until": erste.get("valid_until"),
+        "status": "draft",
+        "approved": False,
+        "merged_into": None,
+        "merged_from": [q["quote_number"] for q in quotes],
+        "delivery_address": erste.get("delivery_address"),
+        "payment_terms": erste.get("payment_terms"),
+        "delivery_terms": erste.get("delivery_terms"),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_by": current_user.id,
+    }
+    backfill_customer_data(combined, customer)
+
+    subtotal, tax_amount, total_amount = recalculate_quote_totals(
+        combined_items, "draft", await load_cliche_multipliers(db))
+    combined["subtotal"] = subtotal
+    combined["tax_amount"] = tax_amount
+    combined["total_amount"] = total_amount
+
+    # Vorab validieren — dieselbe Absicherung wie beim direkten Anlegen: eine
+    # unvollständige Position schlüge sonst erst beim Öffnen der Detailseite als
+    # 500 auf (dort hängt `response_model=SalesQuote`).
+    try:
+        SalesQuote(**combined)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Sammelangebot unvollständig: {exc}") from exc
+
+    await db.sales_quotes.insert_one(combined)
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.sales_quotes.update_many(
+        {"id": {"$in": [q["id"] for q in quotes]}},
+        {"$set": {"status": "merged", "merged_into": quote_number, "updated_at": now}},
+    )
+
+    return {
+        "message": "Sammelangebot erstellt",
+        "id": combined["id"],
+        "quote_id": combined["id"],
+        "quote_number": quote_number,
+        "project_number": project_number,
+        "merged_from": combined["merged_from"],
+        "items": combined_items,
+    }
+
+
 @router.get("/sales-quotes")
 async def get_sales_quotes(current_user: User = Depends(get_current_user)):
     """Get all sales quotes"""
@@ -790,7 +949,17 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
     quote = await db.sales_quotes.find_one({"id": quote_id})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
-    
+
+    # Ein zusammengeführtes Angebot ist aus dem Ablauf raus — freigegeben wird
+    # der Sammelbeleg. Ohne diese Sperre liefen beide weiter und erzeugten
+    # dieselben Positionen ein zweites Mal in Bestellung und AB.
+    if quote.get("merged_into"):
+        raise HTTPException(
+            status_code=400,
+            detail=(f"Dieses Angebot wurde in {quote['merged_into']} zusammengeführt. "
+                    "Freigegeben wird das Sammelangebot."),
+        )
+
     # Recalculate totals based on approved items
     items = quote.get("items", [])
     # When approving, the status will become "approved"
@@ -1301,6 +1470,16 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
+
+    # Ein zusammengeführtes Angebot ist aus dem Ablauf raus — der Sammelbeleg
+    # führt es weiter. `convert-to-purchase-order` fällt schon über den Status,
+    # dieser Weg prüft ihn nicht und käme sonst durch.
+    if quote.get("merged_into"):
+        raise HTTPException(
+            status_code=400,
+            detail=(f"Dieses Angebot wurde in {quote['merged_into']} zusammengeführt. "
+                    "Die Auftragsbestätigung entsteht aus dem Sammelangebot."),
+        )
 
     # Echter Doppelschutz statt einer Rückfrage im UI: dieser Weg legt die AB
     # über das **ganze** Angebot an. Eine zweite trüge dieselben Positionen mit

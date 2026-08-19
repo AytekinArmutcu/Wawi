@@ -221,6 +221,7 @@ Vier Wege führen zu einem `sales_quote` — drei Konvertierungen und seit
 | **Direkt, ohne Anfrage** | `POST /sales-quotes` (UI: Verkauf → Angebote → „Neues Angebot") |
 | **Duplizieren eines bestehenden Angebots** | derselbe `POST /sales-quotes` (UI: Detailseite → „Duplizieren") |
 | **Aus Lagerware** | derselbe `POST /sales-quotes`, Position mit `is_stock_item` (§5.5c) |
+| **Mehrere Angebote zusammenführen** | `POST /sales-quotes/combine` (§5.1c) |
 
 Die Direktanlage geht, weil **kein** Folgeschritt auf `sales_inquiries` zugreift —
 Freigabe, PDF, E-Mail, AB und Bestellung kommen ohne Anfrage aus. Zu beachten:
@@ -286,6 +287,51 @@ ein Abbruch hinterlässt keinen Beleg und keine Lücke im Nummernkreis. Details:
   belegt `variantSigRef` und den Orphan-Cache vor, sonst liefe der
   Regenerierungs-Effekt einmal los und ersetzte die geladenen Varianten samt
   EK/VK durch frisch generierte.
+
+### 5.1c Sammelangebot (mehrere Angebote zusammenführen)
+
+`POST /sales-quotes/combine` ist das Gegenstück zu `POST /purchase-orders/combine`
+— mit **umgekehrtem gemeinsamem Nenner**: dort der Lieferant (eine
+Sammelbestellung darf bewusst die Ware mehrerer Kunden bündeln), hier der
+**Kunde**. Ein Angebot geht an genau eine Adresse; wären mehrere Kunden erlaubt,
+hingen die Positionsanhänge (Druckdaten, §5.9) zudem an fremden Kundenablagen.
+
+| | Sammelbestellung | Sammelangebot |
+|---|---|---|
+| gemeinsamer Nenner | Lieferant | **Kunde** |
+| erlaubte Status | alles außer ordered/delivered/completed/merged | **nur `draft` und `sent`** (`COMBINABLE_QUOTE_STATUS`) |
+| Projektnummer | erbt die der ersten Quelle | **eigene, neue** |
+| Positions-IDs | bleiben (Rückverfolgung in `resolve_confirmation_items`) | **neu vergeben** |
+| Quellen danach | Status `merged` + `merged_into` | genauso |
+
+- **Freigegebene Angebote bleiben außen vor.** Die Freigabe hält je Position die
+  gewählte Staffelmenge und Spezifikation fest (`selected_*`); beim Kombinieren
+  ginge sie verloren oder wanderte ungeprüft mit, und der Sammelbeleg müsste die
+  Freigabe ohnehin neu durchlaufen.
+- **Eigene Angebots- und Projektnummer:** der Sammelbeleg ist ein eigener
+  Vorgang. Die Herkunft steht am Beleg (`merged_from`, Liste der Quellnummern)
+  und an **jeder Position** (`source_quote_id`, `source_quote_number`,
+  `source_position_number` — die Positionsnummer wird neu vergeben, ohne die
+  alte fände man die Position im Quellangebot nicht wieder).
+- **Positions- und Varianten-IDs werden neu vergeben** (anders als bei der
+  Sammelbestellung): die Quellangebote bleiben als Dokumente bestehen, und zwei
+  Belege dürfen nicht dieselben IDs tragen — dieselbe Regel wie beim
+  Duplizieren (§5.1b). Die Rückverfolgung läuft über die `source_*`-Felder.
+- **Nicht übernommen:** Transportkalkulation (gilt für die alte
+  Zusammenstellung und wäre danach schlicht falsch), Freigabe (kommt in diesen
+  Status nicht vor), die Verweise auf die Anfragen (der Sammelbeleg stammt aus
+  mehreren) und der Laufzettel (hängt an `quote_id`).
+- **Die Quellen sind danach aus dem Ablauf raus.** Status `merged`,
+  `merged_into` zeigt auf den Sammelbeleg. Gesperrt sind deshalb `approve`
+  **und** `convert-to-confirmation` — letzteres prüft keinen Status und käme
+  sonst durch; `convert-to-purchase-order` fällt schon über den Status.
+- `merged_into`/`merged_from` **müssen im Modell stehen**: die Detailseite hängt
+  an `response_model=SalesQuote` und stripte sie sonst weg.
+- Frontend `SalesQuotesPage`: Modus „Angebote kombinieren" mit Auswahlspalte,
+  der Kunde der ersten Auswahl sperrt alle übrigen Zeilen (wie der Lieferant bei
+  der Bestellung). Die Quellen erscheinen eingeklappt unter dem Sammelbeleg —
+  ist der gerade weggefiltert, bleiben sie als eigene Zeile stehen, sonst
+  verschwänden sie ganz.
 
 ### 5.2 Duplikat-Erkennung (Fingerprint)
 

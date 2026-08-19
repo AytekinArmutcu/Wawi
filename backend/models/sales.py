@@ -354,6 +354,12 @@ class QuoteItem(BaseModel):
     source_customer_id: Optional[str] = None
     source_customer_name: Optional[str] = None
     source_order_number: Optional[str] = None
+    # Sammelangebot: Herkunftsdaten. Die Positionsnummer wird beim Kombinieren
+    # neu vergeben — ohne die alte fände man die Position im Quellangebot nicht
+    # wieder.
+    source_quote_id: Optional[str] = None
+    source_quote_number: Optional[str] = None
+    source_position_number: Optional[int] = None
     
     # Position approval status
     approved: Optional[bool] = None
@@ -411,6 +417,12 @@ class SalesQuote(BaseModel):
     # Herkunft, wenn das Angebot durch Duplizieren entstanden ist
     copied_from_quote_id: Optional[str] = None
     copied_from_quote_number: Optional[str] = None
+    # Sammelangebot (analog zur Sammelbestellung): `merged_from` steht am
+    # Sammelbeleg und listet die Quellnummern, `merged_into` an den Quellen und
+    # zeigt auf den Sammelbeleg. Beides muss im Modell stehen — die Detailseite
+    # hängt an `response_model=SalesQuote` und stripte es sonst weg.
+    merged_into: Optional[str] = None
+    merged_from: List[str] = []
     folder_id: Optional[str] = None
     items: List[QuoteItem] = []
     subtotal: float = 0.0
