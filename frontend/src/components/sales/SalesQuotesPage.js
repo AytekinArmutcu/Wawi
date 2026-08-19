@@ -4,6 +4,7 @@ import { FileText, CheckCircle, FolderPlus, Plus, X, Search } from 'lucide-react
 import ViewRunningSheetModal from './quote/ViewRunningSheetModal';
 import QuoteFormView from './quote/form/QuoteFormView';
 import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
+import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { useToast } from '../../hooks/use-toast';
@@ -137,6 +138,21 @@ const SalesQuotesPage = ({ apiClient }) => {
 
     return searchMatch && folderMatch && statusMatch && creatorMatch;
   });
+
+  // Sortiert wird das, was in der Spalte steht — beim Ordner also sein Name,
+  // nicht die ID. Beim Vertreter ist es der Name statt des Kürzels: nach „ABC"
+  // sucht niemand, und zwei Kollegen können dasselbe Kürzel tragen.
+  const sort = useTableSort(filteredQuotes, {
+    quote_number: (q) => q.quote_number,
+    customer: (q) => q.customer_name,
+    folder: (q) => folders.find((f) => f.id === q.folder_id)?.name,
+    positions: (q) => q.items?.length || 0,
+    total: (q) => q.total_amount || 0,
+    status: (q) => q.status,
+    creator: (q) => creatorSortName(users, q.created_by),
+    running_sheet: (q) => (q.has_running_sheet ? 0 : 1),
+    created: (q) => q.created_at,
+  }, 'created', 'desc');
 
   if (loading) {
     return <div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div></div>;
@@ -283,19 +299,19 @@ const SalesQuotesPage = ({ apiClient }) => {
               <table className="min-w-full">
                 <thead>
                   <tr className="border-b">
-                    <th className="text-left py-2 px-4">Angebots-Nr.</th>
-                    <th className="text-left py-2 px-4">Kunde</th>
-                    <th className="text-left py-2 px-4">Ordner</th>
-                    <th className="text-left py-2 px-4">Positionen</th>
-                    <th className="text-left py-2 px-4">Gesamtbetrag</th>
-                    <th className="text-left py-2 px-4">Status</th>
-                    <th className="text-left py-2 px-4">Vertreter</th>
-                    <th className="text-left py-2 px-4">Laufzettel</th>
-                    <th className="text-left py-2 px-4">Erstellt</th>
+                    <SortableTh sort={sort} columnKey="quote_number" className="text-left py-2 px-4">Angebots-Nr.</SortableTh>
+                    <SortableTh sort={sort} columnKey="customer" className="text-left py-2 px-4">Kunde</SortableTh>
+                    <SortableTh sort={sort} columnKey="folder" className="text-left py-2 px-4">Ordner</SortableTh>
+                    <SortableTh sort={sort} columnKey="positions" className="text-left py-2 px-4">Positionen</SortableTh>
+                    <SortableTh sort={sort} columnKey="total" className="text-left py-2 px-4">Gesamtbetrag</SortableTh>
+                    <SortableTh sort={sort} columnKey="status" className="text-left py-2 px-4">Status</SortableTh>
+                    <SortableTh sort={sort} columnKey="creator" className="text-left py-2 px-4">Vertreter</SortableTh>
+                    <SortableTh sort={sort} columnKey="running_sheet" className="text-left py-2 px-4">Laufzettel</SortableTh>
+                    <SortableTh sort={sort} columnKey="created" className="text-left py-2 px-4">Erstellt</SortableTh>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredQuotes.map(quote => (
+                  {sort.sorted.map(quote => (
                     <tr key={quote.id} className="border-b hover:bg-gray-50 cursor-pointer" onClick={() => navigate(`/sales/quotes/${quote.id}`)}>
                       <td className="py-3 px-4 font-mono">{quote.quote_number}</td>
                       <td className="py-3 px-4">{quote.customer_name}</td>

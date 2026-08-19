@@ -2028,3 +2028,117 @@ Fünf Meldungen aus dem Betrieb, alle rund um die Lagerware.
   Reservierung). 21 Tests in `test_lager_pick.py`, 71 in den übrigen
   Lager-/Lagerware-Suiten grün, Frontend „Compiled successfully", undef-Check
   ohne neue Befunde.
+
+### Sortierbare Übersichten, „Bestellt"-Knopf, FIFO-Reihenfolge, freigegebene Menge – 2026-08-19
+
+Sechs gemeldete Punkte aus dem Tagesbetrieb.
+
+**1) Übersichten lassen sich nach Spalten sortieren.** Verkauf (Anfragen,
+Angebote, Auftragsbestätigungen) und Einkauf (Anfragen, Bestellungen) hatten
+feste Reihenfolgen. Neu ist `shared/useTableSort.js` mit `useTableSort()` und
+`<SortableTh>`; jede Übersicht meldet je Spalte nur, **welchen Wert** sie
+sortiert, die Darstellung bleibt beim Aufrufer (die Spalte „Ordner" zeigt ein
+Auswahlfeld, „Vertreter" ein Kürzel).
+
+- Sortiert wird der **angezeigte** Wert — beim Ordner sein Name, nicht die ID.
+  Ausnahme ist der Vertreter: dort sortiert `creatorSortName` nach dem Namen,
+  nicht nach dem Kürzel („ABC" sucht niemand, und zwei Kollegen können dasselbe
+  Kürzel tragen).
+- **Leere Werte stehen immer unten**, in beide Richtungen. Ein Beleg ohne Ordner
+  ist keine „kleinste" Sortierung, sondern eine fehlende Angabe.
+- Zahlen numerisch, alles andere über `localeCompare(…, { numeric: true })` —
+  damit bleibt `ANG-2026-00009` vor `ANG-2026-00010`, auch fünfstellig.
+- Vorbelegung überall „Erstellt, neueste zuerst" — das war bisher die faktische
+  Reihenfolge.
+- In `PurchaseOrdersPage` bleibt die Gruppierung nach Teilbestellungen erhalten:
+  eine Gruppe steht dort, wo ihre erste Bestellung in der Sortierung landet.
+
+**2) Bestellung: „Bestellt" statt sofort „Bestellung PDF".** Das PDF ist der
+Beleg der *abgeschickten* Bestellung; solange sie Entwurf war, ließ sich trotzdem
+eines ziehen. Der Knopf heißt jetzt „Bestellt" (`PUT /purchase-orders/{id}` mit
+`status: "ordered"`), und **erst danach** erscheint „Bestellung PDF".
+
+- Bei `merged` (in einer Sammelbestellung aufgegangen) und `cancelled` gibt es
+  keinen der beiden Knöpfe — beides lässt sich nicht mehr bestellen.
+- Die Rückfrage nennt die Folge: der Statuswechsel legt zusätzlich die
+  **Auftragsbestätigung** an. Die gab es an dieser Stelle schon immer, sie kam
+  nur unangekündigt.
+- **Fix nebenbei:** Der Server prüft „Angebot muss freigegeben sein" jetzt
+  **vor** dem Schreiben. Vorher lief `update_one` zuerst und der `raise` danach —
+  die Bestellung stand nach dem 400 auf „bestellt", ohne dass es eine AB gab, und
+  ein zweiter Versuch nach der Freigabe tat gar nichts mehr, weil der Status
+  schon passte.
+
+**3) BEST-2026-00106: Entnahme in falscher FIFO-Reihenfolge.** Gemeldet als
+„erst 10.000, dann 20.000 statt direkt 30.000". Zwei Befunde:
+
+- Dass **zwei** Lose angefasst wurden, ist richtig — kein einzelnes Los hatte
+  30.000 Stück. Auf der Kundenseite entstand trotzdem *eine* Position über
+  30.000; die zwei Zeilen stehen nur im Lagerbestand, als Abgang je Quell-Los.
+- Die **Reihenfolge** war falsch. `perform_lager_pick` sortierte über
+  `.sort("created_at", 1)`, und `created_at` wurde uneinheitlich geschrieben:
+  der Wareneingang legte es als ISO-**String** an, Restposten-Split und
+  Zugangsbuchung als **datetime**. MongoDB sortiert erst nach BSON-Typ und dann
+  nach Wert — String steht vor Date. Damit lief jedes vom Wareneingang erzeugte
+  Los grundsätzlich vor jedem anderen, unabhängig vom Alter. Konkret: 20.000 aus
+  dem jüngeren Los (17.08. 18:46), danach 10.000 aus dem älteren (17.08. 17:07),
+  statt 18.000 + 12.000.
+- Fix dreifach: `logistics_service.fifo_order()` sortiert **in Python** über
+  `_iso_timestamp` (kommt mit beiden Typen klar), `routes/warehouse.py` schreibt
+  `created_at` künftig als datetime, und
+  `scripts/migrate_packing_item_dates.py` (idempotent) stellt den Altbestand um.
+  Die Python-Sortierung bleibt trotzdem: ein einziger String-Schreiber genügt,
+  um die Reihenfolge wieder zu kippen.
+
+**4) „Vorab-Lieferung" erklärt** — keine Codeänderung, siehe CLAUDE.md §5.5c.
+Der Haken ist eine *Erlaubnis*, keine Automatik: gesetzt darf `pick-stock` eine
+Teilmenge entnehmen, ohne ihn wartet die Position, bis die ganze offene Menge im
+Lager liegt. Auf die Bestellung wirkt er nicht — die Fehlmenge geht so oder so
+mit.
+
+**5) Freigegebene Menge ist am Beleg sichtbar.** Die Freigabe legt die gewählte
+Staffelmenge in `selected_quantity`; `quantity` bleibt die angebotene
+Basismenge. Am Angebot stand die Auswahl nirgends — sie war nur im
+Freigabe-Dialog zu sehen, während Bestellung und AB längst mit der anderen Zahl
+rechneten (`utils/pricing.effective_quantity`).
+
+- Feld „Menge" zeigt jetzt die **wirksame** Menge mit grünem Badge
+  „freigegeben"; weicht sie ab, steht die angebotene klein darunter.
+- Die Staffelmengen-Chips markieren die freigegebene Menge grün. Steht sie in
+  keiner Staffel (Staffeln nach der Freigabe geändert), erscheint ein
+  Hinweis statt gar nichts.
+- Existieren Artikel-Varianten, markiert `QuoteVariantsSection` dieselbe Menge in
+  der Spalte „Menge" (neue Prop `selectedQuantity`).
+- Der Block lag doppelt im Bearbeiten- und im Anzeigemodus und steht jetzt
+  einmal als `staffedPricesBlock`. Gilt über `QuoteItemCard` zugleich für die
+  **Auftragsbestätigung**.
+
+**6) Lagerware-Spezifikationen sind nicht mehr änderbar.** Eine Lagerware liegt
+fertig im Lager; eine im Angebot geänderte Materialstärke gäbe es dort nicht.
+`InquiryPositionForm` kennt dafür `specsLocked`: Produkt, Artikel,
+Produkteigenschaften und Template-Felder werden dann über `ProductSpecDisplay` /
+`TemplateValuesDisplay` **gelesen** statt bearbeitet. Menge, Staffeln, Preis und
+Anhänge bleiben bearbeitbar — die gehören zum Kundenauftrag, nicht zum Produkt.
+Auf der Angebots-Detailseite gilt dasselbe: `QuoteItemCard` fällt bei
+`is_stock_item` auch im Bearbeiten-Modus in die Anzeige-Darstellung.
+
+**Betroffene Dateien:**
+`frontend/src/components/shared/useTableSort.js` (neu),
+`sales/SalesQuotesPage.js`, `sales/OrderConfirmationsPage.js`,
+`sales/salesinquiry/InquiryListView.js`, `purchase/PurchaseOrdersPage.js`,
+`purchase/purchase-inquiries/InquiriesListTable.js`,
+`purchase/purchase-order-detail/PurchaseOrderHeader.js`,
+`purchase/PurchaseOrderDetailPage.js`, `sales/quote/QuoteItemCard.js`,
+`sales/salesinquiry/InquiryPositionForm.js`, `sales/quote/form/QuotePositionForm.js`,
+`backend/routes/purchase.py`, `backend/routes/warehouse.py`,
+`backend/services/logistics_service.py`,
+`backend/scripts/migrate_packing_item_dates.py` (neu),
+`backend/tests/test_fifo_order.py` (neu),
+`backend/tests/test_purchase_order_mark_ordered.py` (neu).
+
+**Verifikation:** 99 Tests grün (`test_lager_pick`, `test_internal_warehouse`,
+`test_stock_articles`, `test_stock_quote_flow`, `test_split_off`,
+`test_fifo_order`, `test_purchase_order_mark_ordered`), Frontend
+„Compiled successfully", undef-Check ohne neue Befunde. Migration auf der
+Entwicklungs-DB gelaufen (5 Positionen umgestellt, zweiter Lauf meldet „nichts
+zu tun").

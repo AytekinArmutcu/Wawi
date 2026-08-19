@@ -171,6 +171,18 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
 | `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal` |
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
+| `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | alle fünf Übersichten in Verkauf und Einkauf |
+
+**Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
+nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
+„Ordner" zeigt ein Auswahlfeld, „Vertreter" ein Kürzel. Sortiert wird der
+angezeigte Wert (beim Ordner also sein Name, nicht die ID); einzige Ausnahme ist
+der Vertreter, wo `creatorSortName` nach dem Namen statt nach dem Kürzel
+sortiert. **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
+ohne Ordner ist keine „kleinste" Sortierung, sondern eine fehlende Angabe.
+Vorbelegung überall „Erstellt, neueste zuerst". In `PurchaseOrdersPage` bleibt
+die Gruppierung nach Teilbestellungen erhalten: die Gruppe steht dort, wo ihre
+erste Bestellung in der Sortierung landet.
 
 **Kunden und Ansprechpartner haben kein Feld `name`.** Ein Kunde hat `company`
 oder Vor-/Nachname, ein `ContactPerson` hat `first_name`/`last_name`/`function`
@@ -326,6 +338,17 @@ denselben Zähler anlegen.
   Die Logik ist in `InquiryFormHelpers.js::calculateWeight` gespiegelt.
 - `utils/pricing.py` — `calculate_item_total`: vor Freigabe Basis-Variante,
   nach Freigabe die per `selected_quantity` gewählte Variante.
+- **`utils/pricing.effective_quantity` ist die einzige Wahrheit zur Menge**:
+  `selected_quantity`, sonst `quantity`. Die Freigabe legt die gewählte
+  Staffelmenge in `selected_quantity`; `quantity` bleibt die **angebotene**
+  Basismenge. `convert-to-purchase-order`, `convert-to-confirmation`,
+  `resolve_confirmation_items` und die Lagerdeckung ziehen dort ihre Menge.
+  Im UI zeigt `QuoteItemCard` seit 2026-08-19 die wirksame Menge mit Badge
+  „freigegeben" (die angebotene klein darunter, wenn sie abweicht) und markiert
+  dieselbe Menge in den Staffelmengen-Chips bzw. in der Spalte „Menge" der
+  Artikeltabelle (`QuoteVariantsSection`, Prop `selectedQuantity`). Ohne das
+  stand die Auswahl nirgends am Beleg, während Bestellung und AB längst mit der
+  anderen Zahl rechneten.
 - **Klischeekosten** (`cliche_costs` je Position) sind der Grundbetrag **je Klischee**.
   Klischees fallen je Farbe an: `resolve_cliche_multiplier` löst über die Farbanzahl
   (`color_count`) den **Klischee-Faktor** der Option aus Einstellungen → Produkt auf
@@ -463,6 +486,20 @@ Eine geplante Auslagerung durchläuft damit **zwei Schwellen auf demselben
 Beide Durchgänge laufen in dieser Reihenfolge in `_process_scheduled_sends_internal`.
 
 **Folgen, die man leicht übersieht:**
+- **Der FIFO sortiert in Python** (`logistics_service.fifo_order`), nicht über
+  `.sort("created_at", 1)`. `created_at` lag je nach Erzeuger als ISO-String
+  oder als BSON-Date vor, und MongoDB sortiert erst nach BSON-Typ und dann nach
+  Wert — String steht vor Date. Damit lief jedes vom Wareneingang angelegte Los
+  grundsätzlich vor jedem per Split oder Zugangsbuchung entstandenen,
+  unabhängig vom Alter (aufgefallen an BEST-2026-00106: 20.000 aus dem
+  jüngeren, danach 10.000 aus dem älteren Los). `routes/warehouse.py` schreibt
+  seit 2026-08-19 ein datetime, Altbestand richtet
+  `python -m backend.scripts.migrate_packing_item_dates` (idempotent). Die
+  Python-Sortierung bleibt trotzdem — **ein einziger String-Schreiber genügt**,
+  um die Reihenfolge wieder zu kippen.
+- Eine Entnahme über **mehrere Lose** ist normal: reicht ein Los nicht, greift
+  der FIFO weiter. Beim Kunden entsteht trotzdem *eine* Position über die volle
+  Menge; die mehreren Zeilen stehen nur im Lagerbestand, als Abgang je Quell-Los.
 - Der FIFO in `perform_lager_pick` **überspringt** Positionen mit
   `planned_customer_id` — sonst zehrte eine neue Auslagerung eine bereits
   zugesagte Menge auf.
@@ -613,6 +650,25 @@ Gesetzt darf `pick-stock` eine **Teilmenge** entnehmen; ohne den Haken wartet
 die Position, bis die ganze offene Menge im Lager liegt. Auf die Bestellung
 wirkt das Kennzeichen **nicht** — die Fehlmenge geht so oder so mit.
 
+Die einzige Stelle, an der es wirkt, ist der Mengenvorschlag und die Sperre im
+Auslager-Dialog (`StockPickModal`), gespiegelt in `routes/sales.py::pick-stock`:
+
+| Bestand vs. offene Menge | mit Vorab-Lieferung | ohne |
+|---|---|---|
+| reicht | volle Menge | volle Menge |
+| reicht teilweise | Teilmenge geht raus, Rest bleibt offen | **0** — die Position wartet |
+| leer | 0 | 0 |
+
+Die Frage dahinter ist kaufmännisch, nicht technisch: **Nimmt der Kunde eine
+Teillieferung an?** Wenn ja, geht der Lagerbestand sofort raus und die Fehlmenge
+folgt aus der Bestellung; wenn nein, geht alles zusammen. Deshalb steht der
+Haken im **Angebot** — dort wird es mit dem Kunden vereinbart — und nicht erst
+beim Auslagern.
+
+> Gesetzt wird er ausschließlich im **Neuanlage-Formular**
+> (`quote/form/QuotePositionForm`). Weder die Angebots-Detailseite noch die AB
+> bieten ihn an; wer ihn nachträglich braucht, muss die Position neu anlegen.
+
 Damit die Entnahme nicht vergessen wird, hängt die Umwandlung bei einem Angebot
 mit Lagerware `?auslagern=1` an die AB-URL, und die Detailseite öffnet den
 Auslager-Dialog von selbst (Mengen sind dort bereits vorbelegt). **Gebucht wird
@@ -643,6 +699,31 @@ aus der URL genommen, sonst käme der Dialog bei jedem Reload wieder.
   ein zweiter Aufruf zieht nur den Rest. Es gibt **keine Mongo-Transaktion**,
   deshalb wird ausschließlich die tatsächlich entnommene `consumed_qty`
   fortgeschrieben — nie die angeforderte.
+- **Die Produktspezifikation einer Lagerware ist im Angebot nur lesbar**
+  (`InquiryPositionForm`, Prop `specsLocked`; `QuoteItemCard` fällt bei
+  `is_stock_item` auch im Bearbeiten-Modus in die Anzeige-Darstellung). Die Ware
+  liegt fertig im Lager — eine hier geänderte Materialstärke gäbe es dort nicht,
+  und der Beleg behauptete etwas, das niemand liefern kann. Menge, Staffeln,
+  Preis und Anhänge bleiben bearbeitbar: die gehören zum Kundenauftrag, nicht
+  zum Produkt. Gepflegt wird die Spezifikation über den Artikel
+  (Stammdaten → Produkte) bzw. den Lagerware-Stammsatz.
+
+### 5.5d Bestellung abschicken: „Bestellt" vor dem PDF
+
+Auf der Bestell-Detailseite steht **„Bestellt"** (`PUT /purchase-orders/{id}`
+mit `status: "ordered"`); **„Bestellung PDF" erscheint erst danach**. Das PDF ist
+der Beleg der *abgeschickten* Bestellung — solange sie Entwurf ist, gäbe es
+sonst ein Dokument zu einer Bestellung, die es im System noch nicht gibt.
+
+- Bei `merged` (in einer Sammelbestellung aufgegangen) und `cancelled` gibt es
+  keinen der beiden Knöpfe.
+- Der Statuswechsel legt zusätzlich die **Auftragsbestätigung** an; die Rückfrage
+  im UI sagt das, sonst käme sie unangekündigt.
+- **Die Vorbedingung „Angebot muss freigegeben sein" wird vor dem Schreiben
+  geprüft.** Vorher lief `update_one` zuerst und der `raise` danach: die
+  Bestellung stand nach dem 400 auf „bestellt", ohne dass es eine AB gab, und
+  ein zweiter Versuch nach der Freigabe tat gar nichts mehr, weil der Status
+  schon passte.
 
 ### 5.6 Umsatzsteuer, Rechnungs-PDF und E-Rechnung
 

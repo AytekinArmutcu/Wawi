@@ -591,6 +591,20 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
             detail="Lieferantenwechsel ist nur bei Status 'draft', 'pending' oder 'confirmed' möglich.",
         )
 
+    # Statuswechsel auf "ordered" zieht weiter unten die Auftragsbestätigung nach
+    # sich. Die Vorbedingung dafür wird **vor** dem Schreiben geprüft: sonst
+    # stünde die Bestellung nach dem 400 auf "bestellt", ohne dass es eine AB
+    # gibt — und ein zweiter Versuch liefe ins Leere, weil der Status schon passt.
+    if order_update.status == "ordered":
+        quote_id = existing.get("sales_quote_id") or existing.get("quote_id")
+        if quote_id:
+            linked_quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0, "status": 1})
+            if linked_quote and linked_quote.get("status") not in ("approved", "ordered"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Das verknüpfte Angebot muss zuerst freigegeben werden, bevor eine Auftragsbestätigung erstellt werden kann",
+                )
+
     if order_update.items is not None:
         update_data["items"] = [item.dict() if hasattr(item, 'dict') else item for item in order_update.items]
         # Recalculate total_amount from items
@@ -669,14 +683,8 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
     await db.purchase_orders.update_one({"id": order_id}, {"$set": update_data})
     
     # Auto-create order confirmation when status changes to "ordered"
+    # (Die Freigabe des Angebots ist oben schon geprüft.)
     if order_update.status == "ordered":
-        # Check: Angebot muss freigegeben sein
-        quote_id = existing.get("sales_quote_id") or existing.get("quote_id")
-        if quote_id:
-            linked_quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0, "status": 1})
-            if linked_quote and linked_quote.get("status") != "approved" and linked_quote.get("status") != "ordered":
-                raise HTTPException(status_code=400, detail="Das verknüpfte Angebot muss zuerst freigegeben werden, bevor eine Auftragsbestätigung erstellt werden kann")
-        
         existing_conf = await db.order_confirmations.find_one({"purchase_order_id": order_id})
         if not existing_conf:
             from .helpers import generate_confirmation_number

@@ -16,6 +16,48 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
   const colorCountOptions = productSettings?.color_count_options || [];
 
+  // Die Freigabe legt die gewählte Staffelmenge in `selected_quantity`;
+  // `quantity` bleibt die angebotene Basismenge. Ab dann zählt die gewählte —
+  // genau wie serverseitig in `utils/pricing.effective_quantity`, aus dem
+  // Bestellung, AB und Produktionsplan ihre Menge ziehen.
+  const releasedQty = item.selected_quantity ?? null;
+  const effectiveQty = releasedQty ?? item.quantity;
+
+  /* Staffelmengen — die freigegebene Menge ist hervorgehoben. Ohne die Markierung
+     stand die Auswahl nirgends am Beleg und war nur im Freigabe-Dialog zu sehen.
+     Der Block steht im Bearbeiten- und im Anzeigemodus, deshalb einmal hier. */
+  const staffedPricesBlock = item.staffed_prices && item.staffed_prices.length > 0 ? (
+    <div className="mt-3 border-t pt-3">
+      <h5 className="font-semibold text-gray-900 mb-2 text-sm">Staffelmengen</h5>
+      <div className="flex flex-wrap gap-2">
+        {item.staffed_prices.map((staff, idx) => {
+          const freigegeben = releasedQty != null && Number(staff.quantity) === Number(releasedQty);
+          return (
+            <span
+              key={idx}
+              className={`border rounded px-3 py-1 text-sm font-medium inline-flex items-center gap-1.5 ${
+                freigegeben
+                  ? 'bg-green-100 border-green-400 text-green-800 font-semibold'
+                  : 'bg-gray-100'
+              }`}
+              data-testid={`quote-staffel-${index}-${idx}`}
+            >
+              {(staff.quantity || 0).toLocaleString('de-DE')} Stk
+              {freigegeben && <span className="text-[10px] uppercase tracking-wide">freigegeben</span>}
+            </span>
+          );
+        })}
+      </div>
+      {releasedQty != null && !item.staffed_prices.some((s) => Number(s.quantity) === Number(releasedQty)) && (
+        // Freigegeben wurde eine Menge, die es als Staffel nicht (mehr) gibt —
+        // etwa weil die Staffeln nach der Freigabe geändert wurden.
+        <p className="text-[11px] text-amber-700 mt-1" data-testid={`quote-staffel-orphan-${index}`}>
+          Freigegeben: {releasedQty.toLocaleString('de-DE')} Stk. — steht in keiner Staffel.
+        </p>
+      )}
+    </div>
+  ) : null;
+
   // Load product-template for dynamic form in edit mode
   const [template, setTemplate] = useState(null);
   useEffect(() => {
@@ -304,7 +346,23 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
             {editing ? (
               <Input type="number" value={editItem?.quantity || ''} onChange={(e) => onUpdateItem(index, 'quantity', parseInt(e.target.value) || 0)} />
             ) : (
-              <p className="font-medium">{item.quantity?.toLocaleString('de-DE')} Stück</p>
+              <>
+                <p className="font-medium" data-testid={`quote-item-quantity-${index}`}>
+                  {effectiveQty?.toLocaleString('de-DE')} Stück
+                  {releasedQty != null && (
+                    <span className="ml-2 text-[10px] uppercase tracking-wide bg-green-100 text-green-800 border border-green-400 px-1.5 py-0.5 rounded-full">
+                      freigegeben
+                    </span>
+                  )}
+                </p>
+                {/* Weicht die freigegebene Menge von der angebotenen ab, muss beides
+                    sichtbar sein — sonst wirkt der Beleg widersprüchlich. */}
+                {releasedQty != null && Number(releasedQty) !== Number(item.quantity) && (
+                  <p className="text-[11px] text-gray-500">
+                    angeboten: {item.quantity?.toLocaleString('de-DE')} Stk.
+                  </p>
+                )}
+              </>
             )}
           </div>
           <div>
@@ -360,8 +418,11 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
           </div>
         </div>
 
-        {/* Produktspezifikation */}
-        {editing ? (
+        {/* Produktspezifikation — Lagerware bleibt auch im Bearbeiten-Modus nur
+            lesbar: die Ware liegt fertig im Lager, ihre Spezifikation gehört zum
+            Artikel und nicht zum Beleg (CLAUDE.md §5.5c). Menge und Preis der
+            Position sind davon nicht betroffen. */}
+        {editing && !item.is_stock_item ? (
           <div className="border-t pt-4">
             <h4 className="font-semibold text-gray-900 text-sm mb-3">Produktspezifikation bearbeiten</h4>
             <div className="space-y-3">
@@ -446,18 +507,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
             </div>
 
             {/* Staffelmengen + Artikel auch im Bearbeitungsmodus */}
-            {item.staffed_prices && item.staffed_prices.length > 0 && (
-              <div className="mt-3 border-t pt-3">
-                <h5 className="font-semibold text-gray-900 mb-2 text-sm">Staffelmengen</h5>
-                <div className="flex flex-wrap gap-2">
-                  {item.staffed_prices.map((staff, idx) => (
-                    <span key={idx} className="bg-gray-100 border rounded px-3 py-1 text-sm font-medium">
-                      {(staff.quantity || 0).toLocaleString('de-DE')} Stk
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
+            {staffedPricesBlock}
 
             {item.variants && item.variants.length > 0 && (
               <QuoteVariantsSection
@@ -474,6 +524,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                 suppliers={suppliers || []}
                 saveEndpoint={endpoint}
                 colorCountOptions={colorCountOptions}
+                selectedQuantity={releasedQty}
               />
             )}
           </div>
@@ -502,18 +553,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
             {renderAlternatives()}
 
             {/* Staffelmengen */}
-            {item.staffed_prices && item.staffed_prices.length > 0 && (
-              <div className="mt-3 border-t pt-3">
-                <h5 className="font-semibold text-gray-900 mb-2 text-sm">Staffelmengen</h5>
-                <div className="flex flex-wrap gap-2">
-                  {item.staffed_prices.map((staff, idx) => (
-                    <span key={idx} className="bg-gray-100 border rounded px-3 py-1 text-sm font-medium">
-                      {(staff.quantity || 0).toLocaleString('de-DE')} Stk
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
+            {staffedPricesBlock}
 
             {/* Artikel */}
             {item.variants && item.variants.length > 0 && (
@@ -531,6 +571,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                 suppliers={suppliers || []}
                 saveEndpoint={endpoint}
                 colorCountOptions={colorCountOptions}
+                selectedQuantity={releasedQty}
               />
             )}
           </div>
@@ -562,7 +603,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
  * nie erreicht wird und alle Änderungen über `setEditForm` in den Formular-State
  * laufen.
  */
-export const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint, colorCountOptions }) => {
+export const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint, colorCountOptions, selectedQuantity = null }) => {
   const [expandedVariant, setExpandedVariant] = useState(null);
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
 
@@ -663,7 +704,21 @@ export const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClien
                         <span className="font-medium">{v.label}</span>
                       </div>
                     </td>
-                    <td className="px-3 py-2 font-medium">{v.quantity?.toLocaleString('de-DE')}</td>
+                    {/* Nach der Freigabe zählt genau diese Menge — sie steht in
+                        `selected_quantity` der Position, nicht am Artikel. */}
+                    <td className="px-3 py-2 font-medium">
+                      {selectedQuantity != null && Number(v.quantity) === Number(selectedQuantity) ? (
+                        <span
+                          className="bg-green-100 border border-green-400 text-green-800 rounded px-2 py-0.5 inline-flex items-center gap-1.5"
+                          data-testid={`quote-variant-selected-${index}-${vi}`}
+                        >
+                          {v.quantity?.toLocaleString('de-DE')}
+                          <span className="text-[10px] uppercase tracking-wide">freigegeben</span>
+                        </span>
+                      ) : (
+                        v.quantity?.toLocaleString('de-DE')
+                      )}
+                    </td>
                     <td className="px-3 py-2">
                       {v.purchase_price_per_1000 != null ? `${v.purchase_price_per_1000.toFixed(2)} €` : '-'}
                     </td>

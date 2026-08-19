@@ -36,6 +36,7 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
   const [productSettings, setProductSettings] = useState(null);
   const [generatingPDF, setGeneratingPDF] = useState(false);
+  const [markingOrdered, setMarkingOrdered] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState(null);
   
@@ -244,6 +245,38 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
 
     const total_amount = items.reduce((sum, it) => sum + (parseFloat(it.total_price) || 0), 0) + sumCliche(items, productSettings?.color_count_options);
     setEditForm({ ...editForm, items, total_amount });
+  };
+
+  /**
+   * Bestellung auf „bestellt" setzen.
+   *
+   * Das ist der Schritt, mit dem die Bestellung beim Lieferanten als raus gilt;
+   * erst danach gibt es das Bestell-PDF. Der Server legt bei diesem Statuswechsel
+   * zusätzlich die Auftragsbestätigung an (`PUT /purchase-orders/{id}`) — das
+   * steht deshalb auch in der Rückfrage, sonst käme die AB unangekündigt.
+   */
+  const markAsOrdered = async () => {
+    if (!(await confirm(
+      `Bestellung ${order.order_number} als bestellt markieren? `
+      + 'Dazu wird die Auftragsbestätigung für den Kunden erzeugt.'
+    ))) return;
+    setMarkingOrdered(true);
+    try {
+      const response = await apiClient.put(`/purchase-orders/${orderId}`, { status: 'ordered' });
+      setOrder(response.data);
+      setEditForm(response.data);
+      toast({ title: "Erfolg", description: `Bestellung ${order.order_number} steht auf bestellt` });
+    } catch (error) {
+      // Häufigster Fall: das verknüpfte Angebot ist noch nicht freigegeben —
+      // der Server sagt das im Detail, deshalb wird es unverändert gezeigt.
+      toast({
+        title: "Fehler",
+        description: error.response?.data?.detail || "Status konnte nicht gesetzt werden",
+        variant: "destructive",
+      });
+    } finally {
+      setMarkingOrdered(false);
+    }
   };
 
   const downloadPurchaseOrderPDF = async () => {
@@ -538,12 +571,14 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
         order={order}
         editing={editing}
         generatingPDF={generatingPDF}
+        markingOrdered={markingOrdered}
         onNavigateBack={() => navigate('/purchase/orders')}
         onEdit={() => setEditing(true)}
         onCancelEdit={() => { setEditing(false); setEditForm(order); }}
         onSave={saveOrder}
         onOpenEmailModal={openEmailModal}
         onDownloadPDF={downloadPurchaseOrderPDF}
+        onMarkOrdered={markAsOrdered}
         onDelete={deleteOrder}
         onShowProjectModal={() => setShowProjectModal(true)}
       />

@@ -6,6 +6,9 @@ import { PositionSpecifications } from './PositionSpecifications';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import AttachmentUploader from '../../shared/AttachmentUploader';
 import { matchArticles } from '../../shared/articleSearch';
+import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
+import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
+import { createPropertyResolver } from '../../../utils/propertyResolver';
 
 export const InquiryPositionForm = ({
   position, posIndex, canRemove,
@@ -26,8 +29,14 @@ export const InquiryPositionForm = ({
   // RPT-Infos und der Import aus einer früheren Bestellung gehören zur Anfrage.
   // Das Angebotsformular (quote/form/) blendet den Block aus.
   showOrderImport = true,
+  // Lagerware: Produkt, Artikel und Spezifikation stehen fest (§5.5c). Sie sind
+  // dann nur noch zu **lesen** — die Ware liegt fertig im Lager, eine hier
+  // geänderte Materialstärke gäbe es dort nicht. Menge, Staffeln und Anhänge
+  // bleiben bearbeitbar, die gehören zum Kundenauftrag und nicht zum Produkt.
+  specsLocked = false,
 }) => {
   const selectedArticle = articles.find(a => a.id === position.article_id);
+  const resolveProperty = createPropertyResolver(productSettings);
 
   // Sucht über Produktname **und** Artikelnummer (`shared/articleSearch`).
   // Treffer über die Nummer kommen als eigene Zeilen unter dem Produkt zurück
@@ -260,6 +269,18 @@ export const InquiryPositionForm = ({
         )}
 
         {/* Produktauswahl */}
+        {specsLocked ? (
+          <div className="grid grid-cols-2 gap-4" data-testid={`position-locked-article-${posIndex}`}>
+            <div>
+              <label className="form-label">Produkt</label>
+              <p className="font-medium text-gray-900">{position.article_name || '—'}</p>
+            </div>
+            <div>
+              <label className="form-label">Artikel</label>
+              <p className="font-medium text-gray-900">{position.variant_number || '—'}</p>
+            </div>
+          </div>
+        ) : (
         <div className={`grid gap-4 ${position.rpt_infos?.length > 0 ? 'grid-cols-2' : 'grid-cols-3'}`}>
           <div className="relative">
             <label className="form-label">Produkt *</label>
@@ -381,30 +402,53 @@ export const InquiryPositionForm = ({
             )}
           </div>
         </div>
+        )}
 
         {/* Produkteigenschaften */}
-        <PositionSpecifications
-          article={selectedArticle}
-          position={position}
-          productSettings={productSettings}
-          weightRules={weightRules}
-          onUpdate={onUpdate}
-          onDuplicateForDimensions={onDuplicateForDimensions}
-          groupPositions={groupPositions}
-        />
+        {specsLocked ? (
+          <div className="border-t pt-4" data-testid={`position-locked-specs-${posIndex}`}>
+            <h4 className="font-semibold text-gray-900 mb-2">Produkteigenschaften</h4>
+            <p className="text-xs text-gray-500 mb-3">
+              Lagerware liegt fertig im Lager — die Spezifikation ist Teil des
+              Artikels und lässt sich hier nicht ändern. Sie wird unter
+              Logistik &rarr; Lagerbestand gepflegt.
+            </p>
+            <div className="bg-gray-50 rounded-lg p-3">
+              <ProductSpecDisplay item={position} resolveProperty={resolveProperty} />
+            </div>
+            <TemplateValuesDisplay
+              templateId={position.template_id}
+              templateVersion={position.template_version}
+              templateValues={position.template_values}
+              apiClient={apiClient}
+            />
+          </div>
+        ) : (
+          <>
+            <PositionSpecifications
+              article={selectedArticle}
+              position={position}
+              productSettings={productSettings}
+              weightRules={weightRules}
+              onUpdate={onUpdate}
+              onDuplicateForDimensions={onDuplicateForDimensions}
+              groupPositions={groupPositions}
+            />
 
-        {/* Dynamic Product Template */}
-        <TemplateFieldsSection
-          template={(productTemplates || []).find((t) => t.is_active && t.article_id === position.article_id) || null}
-          templateValues={position.template_values || {}}
-          onChange={(vals) => {
-            if (onPatchPosition) {
-              onPatchPosition({ template_values: vals });
-            } else {
-              onUpdate('template_values', vals);
-            }
-          }}
-        />
+            {/* Dynamic Product Template */}
+            <TemplateFieldsSection
+              template={(productTemplates || []).find((t) => t.is_active && t.article_id === position.article_id) || null}
+              templateValues={position.template_values || {}}
+              onChange={(vals) => {
+                if (onPatchPosition) {
+                  onPatchPosition({ template_values: vals });
+                } else {
+                  onUpdate('template_values', vals);
+                }
+              }}
+            />
+          </>
+        )}
 
         {/* Staffelmengen (verschoben hinter das Template) */}
         <div className="border-t pt-4 mt-4" data-testid={`staffed-prices-section-${posIndex}`}>

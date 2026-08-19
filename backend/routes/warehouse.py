@@ -492,7 +492,12 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
                 "delivery_note_id": None,
                 "delivery_note_requested": False,
                 "created_by": current_user.id,
-                "created_at": datetime.now(timezone.utc).isoformat(),
+                # Als **datetime**, nicht als ISO-String: der FIFO im Lager
+                # (`perform_lager_pick`) und die Referenzzeile im Lagerbestand
+                # sortieren über dieses Feld, und MongoDB sortiert erst nach
+                # BSON-Typ. Ein String-Datum stünde damit vor jedem echten Datum,
+                # unabhängig vom Alter. Altbestand: `migrate_packing_item_dates`.
+                "created_at": datetime.now(timezone.utc),
                 "updated_at": None
             }
             await db.packing_items.insert_one(packing_item)

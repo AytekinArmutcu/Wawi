@@ -85,6 +85,7 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
       />
       <InquiryPositionForm
         showOrderImport={false}
+        specsLocked={isStock}
         position={position}
         posIndex={posIndex}
         canRemove={qf.form.items.length > 1}
@@ -239,9 +240,14 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
                 <span>
                   <span className="font-medium">Vorab-Lieferung</span>
                   <span className="block text-[11px] text-gray-500">
-                    Reicht der Bestand nicht, geht die verfügbare Menge sofort raus und
-                    der Rest wird nachgeliefert. Ohne Haken wartet die Position, bis
-                    sie vollständig lieferbar ist.
+                    Nimmt der Kunde eine Teillieferung an? Mit Haken geht der
+                    vorhandene Lagerbestand sofort raus und die Fehlmenge folgt aus
+                    der Bestellung; ohne Haken wartet die Position, bis die ganze
+                    Menge im Lager liegt und geht dann komplett.
+                  </span>
+                  <span className="block text-[11px] text-gray-400">
+                    Nachbestellt wird die Fehlmenge in beiden Fällen — der Haken
+                    steuert nur, wann ausgelagert werden darf.
                   </span>
                 </span>
               </label>

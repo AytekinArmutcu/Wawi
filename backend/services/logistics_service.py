@@ -758,6 +758,26 @@ def parse_future_timestamp(value, field_label="Zeitpunkt"):
     return parsed
 
 
+def fifo_order(items: list) -> list:
+    """Lager-Lose in Entnahmereihenfolge: das älteste zuerst.
+
+    Sortiert wird **in Python**, nicht über `.sort("created_at", 1)`.
+    `created_at` liegt je nach Erzeuger als ISO-String oder als BSON-Date vor
+    (siehe `_iso_timestamp`), und MongoDB sortiert erst nach BSON-Typ und dann
+    nach Wert — String steht dabei vor Date. Damit lief jedes vom Wareneingang
+    angelegte Los grundsätzlich vor jedem per Split oder Zugangsbuchung
+    entstandenen, unabhängig vom Alter. Eine Entnahme über zwei Lose griff
+    deshalb in der falschen Reihenfolge zu (aufgefallen an BEST-2026-00106:
+    20.000 aus dem jüngeren, dann 10.000 aus dem älteren Los).
+
+    Der Erzeuger schreibt inzwischen ein datetime und
+    `scripts/migrate_packing_item_dates` räumt den Altbestand auf; diese
+    Sortierung ist trotzdem die Absicherung, weil ein einziger String-Schreiber
+    genügt, um die Reihenfolge wieder zu kippen.
+    """
+    return sorted(items, key=lambda item: _iso_timestamp(item.get("created_at")) or "")
+
+
 async def perform_lager_pick(
     db,
     *,
@@ -811,7 +831,7 @@ async def perform_lager_pick(
     else:
         query["$or"] = [{"variant_id": {"$exists": False}}, {"variant_id": None}, {"variant_id": ""}]
 
-    sources = await db.packing_items.find(query).sort("created_at", 1).to_list(1000)
+    sources = fifo_order(await db.packing_items.find(query).to_list(1000))
 
     now = datetime.now(timezone.utc)
     ts_label = now.strftime("%d.%m.%Y %H:%M UTC")

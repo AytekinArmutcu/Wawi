@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '../../ui/button';
+import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTableSort';
 
 const STATUS_LABELS = {
   pending: 'Ausstehend', ordered: 'Bestellt',
@@ -13,7 +14,19 @@ const STATUS_COLORS = {
   completed: 'bg-green-100 text-green-800'
 };
 
-const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder, getUserShortName, navigate }) => (
+const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder, getUserShortName, navigate }) => {
+  const sort = useTableSort(filteredInquiries, {
+    inquiry_number: (i) => i.inquiry_number,
+    sales_inquiry: (i) => i.sales_inquiry_number,
+    customer: (i) => i.customer_name,
+    folder: (i) => folders.find((f) => f.id === i.folder_id)?.name,
+    positions: (i) => i.items?.length || 0,
+    status: (i) => i.status,
+    created: (i) => i.created_at,
+    creator: (i) => creatorSortName(users, i.created_by),
+  }, 'created', 'desc');
+
+  return (
   <div className="card">
     <div className="card-body">
       {filteredInquiries.length > 0 ? (
@@ -21,18 +34,18 @@ const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder,
           <table className="min-w-full">
             <thead>
               <tr className="border-b">
-                <th className="text-left py-3 px-4">Anfrage-Nr.</th>
-                <th className="text-left py-3 px-4">Von Verkauf</th>
-                <th className="text-left py-3 px-4">Kunde</th>
-                <th className="text-left py-3 px-4">Ordner</th>
-                <th className="text-left py-3 px-4">Positionen</th>
-                <th className="text-left py-3 px-4">Status</th>
-                <th className="text-left py-3 px-4">Erstellt</th>
-                <th className="text-left py-3 px-4">Vertreter</th>
+                <SortableTh sort={sort} columnKey="inquiry_number" className="text-left py-3 px-4">Anfrage-Nr.</SortableTh>
+                <SortableTh sort={sort} columnKey="sales_inquiry" className="text-left py-3 px-4">Von Verkauf</SortableTh>
+                <SortableTh sort={sort} columnKey="customer" className="text-left py-3 px-4">Kunde</SortableTh>
+                <SortableTh sort={sort} columnKey="folder" className="text-left py-3 px-4">Ordner</SortableTh>
+                <SortableTh sort={sort} columnKey="positions" className="text-left py-3 px-4">Positionen</SortableTh>
+                <SortableTh sort={sort} columnKey="status" className="text-left py-3 px-4">Status</SortableTh>
+                <SortableTh sort={sort} columnKey="created" className="text-left py-3 px-4">Erstellt</SortableTh>
+                <SortableTh sort={sort} columnKey="creator" className="text-left py-3 px-4">Vertreter</SortableTh>
               </tr>
             </thead>
             <tbody>
-              {filteredInquiries.map(inquiry => (
+              {sort.sorted.map(inquiry => (
                 <tr key={inquiry.id} className="border-b hover:bg-gray-50 cursor-pointer"
                   onClick={() => navigate(`/purchase/inquiries/${inquiry.id}`)}>
                   <td className="py-3 px-4 font-mono">{inquiry.inquiry_number}</td>
@@ -73,6 +86,7 @@ const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder,
       )}
     </div>
   </div>
-);
+  );
+};
 
 export default InquiriesListTable;
