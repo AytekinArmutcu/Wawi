@@ -915,7 +915,10 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   `utils/downloadFile.js::downloadViaServerUrl(path)` (Top-Level-Navigation + `?token=`).
 - **Beleg-PDFs werden angezeigt, nicht heruntergeladen** (seit 2026-08-19):
   `utils/downloadFile.js::openPdfInNewTab(path)` öffnet die Server-URL in einem
-  neuen Tab. Serverseitig gehört dazu `Content-Disposition: inline` — mit
+  neuen Tab. **`window.open` dabei ohne `noopener`**: mit dem Feature gibt der
+  Aufruf laut Spezifikation *immer* `null` zurück, auch bei Erfolg — als
+  „Popup-Blocker" gelesen meldete das bei jedem geöffneten PDF einen Fehler.
+  Die Trennung zum eigenen Fenster kappt `openTab` danach über `win.opener`. Serverseitig gehört dazu `Content-Disposition: inline` — mit
   `attachment` landete die Datei trotz neuem Tab im Download-Ordner und der Tab
   bliebe leer. Dafür gibt es `routes/helpers/responses.inline_pdf(path, filename)`
   statt `FileResponse(filename=…)`, das immer `attachment` setzt.

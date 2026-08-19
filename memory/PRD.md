@@ -2167,7 +2167,16 @@ Ansehen, nicht Ablegen; wer das PDF behalten will, lädt es aus dem PDF-Viewer.
 
 - Frontend: neu `utils/downloadFile.openPdfInNewTab(path)` neben dem
   bestehenden `downloadViaServerUrl`. Beide bauen die URL jetzt über den
-  gemeinsamen `serverUrl(path)` (Top-Level-Navigation + `?token=`).
+  gemeinsamen `serverUrl(path)` (Top-Level-Navigation + `?token=`) und öffnen
+  über `openTab`.
+- **Nachtrag (gleicher Tag):** `openTab` benutzt `window.open` **ohne**
+  `noopener`. Mit dem Feature gibt der Aufruf laut Spezifikation *immer* `null`
+  zurück, auch bei Erfolg — die Erkennung „Popup-Blocker" schlug deshalb bei
+  jedem geöffneten PDF an und zeigte eine Fehlermeldung, obwohl der Tab offen
+  war. Die Fenstertrennung passiert jetzt nachträglich über `win.opener = null`.
+  Derselbe Denkfehler steckte schon in `downloadViaServerUrl`: dort lief bisher
+  bei *jedem* Download zusätzlich der Hidden-Iframe-Fallback, die Datei wurde
+  also doppelt angefordert.
 - **Bewusst kein Blob.** Chrome blockiert `blob:`-URLs im Iframe; mehrere
   Stellen holten das PDF trotzdem per `responseType: 'blob'` und öffneten es so.
   Die sind mit umgestellt.

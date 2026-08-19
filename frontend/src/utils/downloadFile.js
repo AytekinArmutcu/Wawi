@@ -33,6 +33,23 @@ export const serverUrl = (path) => {
 };
 
 /**
+ * Neuen Tab öffnen und melden, ob es geklappt hat.
+ *
+ * **Ohne `noopener` in den Features**: `window.open(url, '_blank', 'noopener')`
+ * gibt laut Spezifikation *immer* `null` zurück — auch bei Erfolg. Wer das als
+ * „Popup-Blocker" liest, meldet bei jedem geöffneten PDF einen Fehler. Die
+ * Trennung zum eigenen Fenster wird stattdessen nachträglich über `win.opener`
+ * gekappt; bei fremder Herkunft (`REACT_APP_BACKEND_URL` auf anderem Host)
+ * wirft das, was nichts ausmacht — der Tab ist trotzdem offen.
+ */
+const openTab = (url) => {
+  const win = window.open(url, '_blank');
+  if (!win) return false;
+  try { win.opener = null; } catch { /* fremde Herkunft – nicht setzbar */ }
+  return true;
+};
+
+/**
  * openPdfInNewTab – Beleg-PDF in einem neuen Tab **anzeigen** statt herunterladen.
  *
  * Der Regelfall ist Ansehen, nicht Ablegen: wer das PDF behalten will, lädt es
@@ -51,8 +68,7 @@ export const serverUrl = (path) => {
 export const openPdfInNewTab = (path) => {
   const url = serverUrl(path);
   if (!url) return false;
-  const win = window.open(url, '_blank', 'noopener');
-  return Boolean(win);
+  return openTab(url);
 };
 
 export const downloadViaServerUrl = (path) => {
@@ -63,11 +79,9 @@ export const downloadViaServerUrl = (path) => {
   // weil es sich um Top-Level-Navigation handelt (nicht `blob:` / `data:`).
   // Der Server-Header `Content-Disposition: attachment` weist den Browser an,
   // die Antwort als Datei zu speichern statt sie inline darzustellen.
-  const win = window.open(url, '_blank', 'noopener');
-
   // Fallback: Wenn der Popup-Blocker greift, zumindest eine hidden-iframe
   // Navigation triggern — löst den Download ohne neues Fenster aus.
-  if (!win) {
+  if (!openTab(url)) {
     const iframe = document.createElement('iframe');
     iframe.style.display = 'none';
     iframe.src = url;
