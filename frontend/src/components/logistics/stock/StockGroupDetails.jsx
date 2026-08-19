@@ -1,7 +1,36 @@
-import React from 'react';
-import { Truck, History, Layers, PackagePlus, FileText, ShoppingCart, Pencil } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Truck, History, Layers, PackagePlus, FileText, ShoppingCart, Pencil,
+  ChevronDown, ChevronRight,
+} from 'lucide-react';
 import { Button } from '../../ui/button';
 import { formatNum, formatPrice, formatDateTime } from './stockFormat';
+
+/**
+ * Aufklappbarer Abschnitt für Bewegungen und Historie.
+ *
+ * Beide sind **standardmäßig zu**: sie wachsen mit jeder Buchung und schoben
+ * sonst die Funktionen und Produkt-Infos aus dem Blick. Die Zahl im Kopf sagt,
+ * ob sich das Aufklappen lohnt.
+ */
+const CollapsibleBlock = ({ icon: Icon, title, count, testId, children }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center gap-1 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500 hover:text-[#86154B]"
+        data-testid={testId}
+        aria-expanded={open}
+      >
+        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        <Icon className="h-3 w-3" /> {title} ({count})
+      </button>
+      {open && children}
+    </div>
+  );
+};
 
 // Farbe sagt die Richtung, das Vorzeichen die Menge. Korrekturen bleiben
 // bewusst neutral — sie sind kein Waren-, sondern ein Zählvorgang.
@@ -150,10 +179,12 @@ const StockGroupDetails = ({
           die eingelagerte Position: nur an ihr hängen Korrektur und Löschen,
           und nur solange sie noch im Lager liegt. */}
       {movements.length > 0 && (
-        <div>
-          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 flex items-center gap-1 mb-1.5">
-            <Layers className="h-3 w-3" /> Bewegungen ({group.movement_count || movements.length})
-          </h4>
+        <CollapsibleBlock
+          icon={Layers}
+          title="Bewegungen"
+          count={group.movement_count || movements.length}
+          testId={`stock-movements-toggle-${group.key}`}
+        >
           <ul className="text-xs divide-y bg-white border rounded" data-testid={`stock-positions-${group.key}`}>
             {movements.map((m, i) => {
               const style = MOVEMENT_STYLES[m.type] || MOVEMENT_STYLES.out;
@@ -200,14 +231,16 @@ const StockGroupDetails = ({
               );
             })}
           </ul>
-        </div>
+        </CollapsibleBlock>
       )}
 
       {/* Audit-Historie */}
-      <div>
-        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 flex items-center gap-1 mb-1.5">
-          <History className="h-3 w-3" /> Historie ({group.history_count || 0})
-        </h4>
+      <CollapsibleBlock
+        icon={History}
+        title="Historie"
+        count={group.history_count || 0}
+        testId={`stock-history-toggle-${group.key}`}
+      >
         {auditEntries.length === 0 ? (
           <p className="text-xs text-gray-400 italic">Noch keine Bewegungs-Notizen vorhanden.</p>
         ) : (
@@ -220,7 +253,7 @@ const StockGroupDetails = ({
             ))}
           </ul>
         )}
-      </div>
+      </CollapsibleBlock>
     </div>
   );
 };

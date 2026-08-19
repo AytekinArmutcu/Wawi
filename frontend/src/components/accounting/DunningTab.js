@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { AlertCircle, Download, ChevronDown, ChevronUp, Clock, FileText, AlertTriangle, XCircle, CheckCircle } from 'lucide-react';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 
 const LEVEL_LABELS = {
   zahlungserinnerung: 'Zahlungserinnerung',
@@ -96,19 +97,11 @@ const DunningTab = ({ apiClient, toast }) => {
     }
   };
 
-  const handleDownloadPdf = async (dunningId, dunningNumber) => {
-    try {
-      const response = await apiClient.get(`/dunning-processes/${dunningId}/pdf`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `Mahnung_${dunningNumber || dunningId}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-    } catch (e) {
-      toast?.({ title: 'Fehler', description: 'PDF konnte nicht generiert werden', variant: 'destructive' });
+  // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
+  // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
+  const handleDownloadPdf = (dunningId) => {
+    if (!openPdfInNewTab(`/dunning-processes/${dunningId}/pdf`)) {
+      toast?.({ title: 'Fehler', description: 'PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen', variant: 'destructive' });
     }
   };
 

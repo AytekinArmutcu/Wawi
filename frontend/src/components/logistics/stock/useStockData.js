@@ -276,24 +276,10 @@ const useStockData = ({ toast, initialCriticalOnly = false }) => {
     }
   };
 
-  const deletePlanned = async (p) => {
-    const ok = await confirm({
-      title: 'Geplante Position löschen',
-      description:
-        `Sollen ${formatNum(p.quantity)} Stk. „${p.article_name}" endgültig entfernt werden? `
-        + 'Die Menge kommt nicht in den Lagerbestand zurück – dafür „Planung aufheben" nutzen.',
-      confirmText: 'Löschen',
-      cancelText: 'Abbrechen',
-    });
-    if (!ok) return;
-    try {
-      await apiClient.delete(`/packing-items/${p.id}`);
-      toast({ title: 'Gelöscht', description: 'Geplante Position entfernt' });
-      await load();
-    } catch (err) {
-      fail(err, 'Löschen fehlgeschlagen');
-    }
-  };
+  // Ein „Löschen" für geplante Auslagerungen gibt es bewusst **nicht** mehr: es
+  // hätte die reservierte Menge ersatzlos entfernt, ohne sie ins Lager
+  // zurückzubuchen. Wer eine Planung loswerden will, hebt sie auf — dann liegt
+  // die Menge wieder frei im Bestand und lässt sich dort korrigieren.
 
   const deletePosition = async (group, position) => {
     const ok = await confirm({
@@ -324,7 +310,7 @@ const useStockData = ({ toast, initialCriticalOnly = false }) => {
     expanded, toggle,
     load, fail,
     pick, correct, saveStockArticle, bookIn, deleteStockArticle, reorder,
-    cancelPlan, deletePlanned, deletePosition,
+    cancelPlan, deletePosition,
   };
 };
 

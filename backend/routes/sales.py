@@ -26,7 +26,8 @@ from .helpers import (
     generate_project_number,
     generate_variant_property_hash, find_duplicate_variant,
     generate_variant_article_number, load_cliche_multipliers,
-    adopt_inline_attachments, resolve_selected_print_files
+    adopt_inline_attachments, resolve_selected_print_files,
+    inline_pdf,
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
@@ -1530,7 +1531,6 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
 @router.get("/sales-quotes/{quote_id}/pdf")
 async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for sales quote"""
-    from fastapi.responses import FileResponse
     from services import pdf_service
     from .helpers import load_templates_for_items
     
@@ -1562,11 +1562,9 @@ async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_cu
     html_content = pdf_service.generate_sales_quote_html(quote, customer_data, business_rules=business_rules)
     pdf_path = pdf_service.generate_pdf(html_content, f"quote_{quote['quote_number']}.pdf", "/tmp/quotes")
     
-    return FileResponse(
-        path=pdf_path,
-        filename=f"Angebot_{quote['quote_number']}.pdf",
-        media_type="application/pdf"
-    )
+    # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
+    # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
+    return inline_pdf(pdf_path, f"Angebot_{quote['quote_number']}.pdf")
 
 
 async def render_quote_email(db, doc: dict, language: str, message: str):
@@ -2201,7 +2199,6 @@ async def get_project_documents(project_number: str, current_user: User = Depend
 @router.get("/running-sheets/{sheet_id}/pdf")
 async def get_running_sheet_pdf(sheet_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for running sheet"""
-    from fastapi.responses import FileResponse
     from services import pdf_service
     
     db = get_db()
@@ -2219,17 +2216,12 @@ async def get_running_sheet_pdf(sheet_id: str, current_user: User = Depends(get_
     html_content = pdf_service.generate_running_sheet_html(sheet)
     pdf_path = pdf_service.generate_pdf(html_content, f"running_sheet_{sheet_number}.pdf", "/tmp/running_sheets")
     
-    return FileResponse(
-        path=pdf_path,
-        filename=f"Laufzettel_{sheet_number}.pdf",
-        media_type="application/pdf"
-    )
+    return inline_pdf(pdf_path, f"Laufzettel_{sheet_number}.pdf")
 
 
 @router.get("/running-sheets/by-quote/{quote_id}/pdf")
 async def get_running_sheet_by_quote_pdf(quote_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for running sheet by quote ID"""
-    from fastapi.responses import FileResponse
     from services import pdf_service
     
     db = get_db()
@@ -2247,11 +2239,7 @@ async def get_running_sheet_by_quote_pdf(quote_id: str, current_user: User = Dep
     html_content = pdf_service.generate_running_sheet_html(sheet)
     pdf_path = pdf_service.generate_pdf(html_content, f"running_sheet_{sheet_number}.pdf", "/tmp/running_sheets")
     
-    return FileResponse(
-        path=pdf_path,
-        filename=f"Laufzettel_{sheet_number}.pdf",
-        media_type="application/pdf"
-    )
+    return inline_pdf(pdf_path, f"Laufzettel_{sheet_number}.pdf")
 
 
 # ============================================================================
@@ -2261,7 +2249,6 @@ async def get_running_sheet_by_quote_pdf(quote_id: str, current_user: User = Dep
 @router.get("/order-confirmations/{confirmation_id}/pdf")
 async def get_order_confirmation_pdf(confirmation_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for order confirmation"""
-    from fastapi.responses import FileResponse
     from services import pdf_service
     from .helpers import load_templates_for_items
     
@@ -2305,11 +2292,7 @@ async def get_order_confirmation_pdf(confirmation_id: str, current_user: User = 
     html_content = pdf_service.generate_order_confirmation_html(confirmation, customer_data, business_rules=business_rules)
     pdf_path = pdf_service.generate_pdf(html_content, f"confirmation_{confirmation['confirmation_number']}.pdf", "/tmp/confirmations")
     
-    return FileResponse(
-        path=pdf_path,
-        filename=f"Auftragsbestaetigung_{confirmation['confirmation_number']}.pdf",
-        media_type="application/pdf"
-    )
+    return inline_pdf(pdf_path, f"Auftragsbestaetigung_{confirmation['confirmation_number']}.pdf")
 
 
 @router.post("/order-confirmations/{confirmation_id}/email-preview")

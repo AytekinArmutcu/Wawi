@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, Package, FileText, Combine, Search, Download, Loader2, Save, Flame, PackageCheck, Unlink, EyeOff, Clock, CalendarClock, X, Undo2, FlaskConical, Warehouse, SplitSquareHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, Package, FileText, Combine, Search, Download, Save, Flame, PackageCheck, Unlink, EyeOff, Clock, CalendarClock, X, Undo2, FlaskConical, Warehouse, SplitSquareHorizontal } from 'lucide-react';
 import apiClient from '../../utils/apiClient';
 import { useConfirm } from '../../hooks/useConfirm';
 import ScheduledSendModal from './ScheduledSendModal';
 import SplitOffModal from './SplitOffModal';
 import SampleBookingModal from '../warehouse/SampleBookingModal';
 import PacklistBadgeFilters from './PacklistBadgeFilters';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 
 /** Berechnet aktuelle ISO-Woche und liefert KW-Infos des Items */
 const getItemWeekInfo = (item) => {
@@ -71,35 +72,29 @@ const formatScheduled = (value) => {
 };
 
 const LaufzettelButton = ({ item, toast }) => {
-  const [loading, setLoading] = useState(false);
-
-  const openLaufzettel = async () => {
-    setLoading(true);
-    try {
-      let url;
-      if (item.running_sheet_id) {
-        url = `/running-sheets/${item.running_sheet_id}/pdf`;
-      } else if (item.quote_id) {
-        url = `/running-sheets/by-quote/${item.quote_id}/pdf`;
-      } else {
-        toast({ title: "Hinweis", description: "Kein Laufzettel vorhanden", variant: "destructive" });
-        setLoading(false);
-        return;
-      }
-      const res = await apiClient.get(url, { responseType: 'blob' });
-      const blob = new Blob([res.data], { type: 'application/pdf' });
-      const blobUrl = window.URL.createObjectURL(blob);
-      window.open(blobUrl, '_blank');
-    } catch {
-      toast({ title: "Fehler", description: "Laufzettel konnte nicht geladen werden", variant: "destructive" });
+  // Kein Ladezustand mehr: der Laufzettel wird als Server-URL im neuen Tab
+  // geöffnet (`utils/downloadFile.openPdfInNewTab`) — es gibt keinen
+  // Zwischenschritt, auf den zu warten wäre. Bewusst kein Blob: Chrome
+  // blockiert `blob:`-URLs im Iframe.
+  const openLaufzettel = () => {
+    let url;
+    if (item.running_sheet_id) {
+      url = `/running-sheets/${item.running_sheet_id}/pdf`;
+    } else if (item.quote_id) {
+      url = `/running-sheets/by-quote/${item.quote_id}/pdf`;
+    } else {
+      toast({ title: "Hinweis", description: "Kein Laufzettel vorhanden", variant: "destructive" });
+      return;
     }
-    setLoading(false);
+    if (!openPdfInNewTab(url)) {
+      toast({ title: "Fehler", description: "Laufzettel konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
+    }
   };
 
   return (
     <Button size="sm" variant="outline" className="text-xs h-7" onClick={openLaufzettel}
-      disabled={loading} data-testid={`laufzettel-btn-${item.id}`}>
-      {loading ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <FileText className="h-3 w-3 mr-1" />}
+      data-testid={`laufzettel-btn-${item.id}`}>
+      <FileText className="h-3 w-3 mr-1" />
       Laufzettel
     </Button>
   );
@@ -664,13 +659,11 @@ const PacklistTab = ({ toast }) => {
     }
   });
 
-  const exportPdf = async () => {
-    try {
-      const res = await apiClient.get('/packing-items/pdf/export', { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([res.data]));
-      const a = document.createElement('a'); a.href = url; a.download = 'Pickliste.pdf'; a.click();
-      window.URL.revokeObjectURL(url);
-    } catch { toast({ title: "Fehler", description: "PDF Export fehlgeschlagen", variant: "destructive" }); }
+  const exportPdf = () => {
+    // Im neuen Tab anzeigen statt herunterladen (`openPdfInNewTab`).
+    if (!openPdfInNewTab('/packing-items/pdf/export')) {
+      toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
+    }
   };
 
   // Check if selected items can be sent to warehouse (all must be status 'offen' and not scheduled)

@@ -11,7 +11,7 @@ import FinalInvoiceModal from './modals/FinalInvoiceModal';
 import { DeliveryNoteSelectionModal, OrderConfirmationSelectionModal } from './modals/SourceSelectionModals';
 
 import { useConfirm } from '../../hooks/useConfirm';
-import downloadViaServerUrl from '../../utils/downloadFile';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 // Der Server liefert `gross_total` inklusive Klischeekosten und mit dem
 // tatsächlichen Steuerfall (steuerfreie Ausfuhr/EU). Die Clientformel in
 // InvoiceFormModal kennt beides nicht und dient nur noch dem Formular.
@@ -151,12 +151,11 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
     catch (e) { console.error('Fehler beim Status-Update:', e); }
   };
 
-  const handleDownloadPdf = (invoiceId, invoiceNumber) => {
-    const ok = downloadViaServerUrl(`/invoices/${invoiceId}/pdf`);
-    if (ok) {
-      toast({ title: 'Download gestartet', description: `Rechnung_${invoiceNumber}.pdf wird heruntergeladen.` });
-    } else {
-      toast({ title: 'Download fehlgeschlagen', description: 'Bitte melde dich neu an.', variant: 'destructive' });
+  // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
+  // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
+  const handleDownloadPdf = (invoiceId) => {
+    if (!openPdfInNewTab(`/invoices/${invoiceId}/pdf`)) {
+      toast({ title: 'Fehler', description: 'PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen', variant: 'destructive' });
     }
   };
 

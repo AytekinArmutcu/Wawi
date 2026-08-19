@@ -21,6 +21,7 @@ import { buildDecoratableFields } from '../shared/decorationFields';
 import { sumCliche } from '../../utils/clicheCosts';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 const PurchaseOrderDetailPage = ({ apiClient }) => {
   const { orderId } = useParams();
   const confirm = useConfirm();
@@ -35,7 +36,7 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
   const [productSettings, setProductSettings] = useState(null);
-  const [generatingPDF, setGeneratingPDF] = useState(false);
+
   const [markingOrdered, setMarkingOrdered] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState(null);
@@ -279,25 +280,11 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
     }
   };
 
-  const downloadPurchaseOrderPDF = async () => {
-    setGeneratingPDF(true);
-    try {
-      const response = await apiClient.get(`/purchase-orders/${orderId}/pdf`, { responseType: 'blob' });
-      const blob = new Blob([response.data], { type: 'application/pdf' });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `Bestellung_${order.order_number}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      toast({ title: "Erfolg", description: "Bestellung wurde heruntergeladen" });
-    } catch (error) {
-      console.error('Error generating PDF:', error);
-      toast({ title: "Fehler", description: "PDF konnte nicht generiert werden", variant: "destructive" });
-    } finally {
-      setGeneratingPDF(false);
+  // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
+  // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
+  const downloadPurchaseOrderPDF = () => {
+    if (!openPdfInNewTab(`/purchase-orders/${orderId}/pdf`)) {
+      toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };
 
@@ -570,7 +557,6 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
       <PurchaseOrderHeader
         order={order}
         editing={editing}
-        generatingPDF={generatingPDF}
         markingOrdered={markingOrdered}
         onNavigateBack={() => navigate('/purchase/orders')}
         onEdit={() => setEditing(true)}

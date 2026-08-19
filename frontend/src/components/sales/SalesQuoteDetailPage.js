@@ -19,6 +19,7 @@ import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import { sumCliche } from '../../utils/clicheCosts';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 const SalesQuoteDetailPage = ({ apiClient }) => {
   const { quoteId } = useParams();
   const confirm = useConfirm();
@@ -189,20 +190,11 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
     }
   };
 
-  const downloadPDF = async () => {
-    try {
-      const response = await apiClient.get(`/sales-quotes/${quoteId}/pdf`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Angebot_${quote.quote_number}.pdf`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      toast({ title: "PDF heruntergeladen", description: `Angebot ${quote.quote_number} als PDF gespeichert` });
-    } catch (error) {
-      toast({ title: "Fehler", description: "PDF-Generierung fehlgeschlagen", variant: "destructive" });
+  // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
+  // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
+  const downloadPDF = () => {
+    if (!openPdfInNewTab(`/sales-quotes/${quoteId}/pdf`)) {
+      toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };
 

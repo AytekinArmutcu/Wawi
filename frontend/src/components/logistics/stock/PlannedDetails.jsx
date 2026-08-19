@@ -4,7 +4,7 @@ import { Button } from '../../ui/button';
 import { formatNum, formatDateTime } from './stockFormat';
 
 /** Detail-Ansicht einer geplanten (reservierten) Auslagerung. */
-const PlannedDetails = ({ planned, onCancelPlan, onDelete }) => (
+const PlannedDetails = ({ planned, onCancelPlan }) => (
   <div className="border-t border-amber-200 bg-amber-50/40 px-4 py-3 space-y-3" data-testid={`planned-details-${planned.id}`}>
     <div className="grid grid-cols-2 gap-4">
       <div className="space-y-2">
@@ -28,6 +28,9 @@ const PlannedDetails = ({ planned, onCancelPlan, onDelete }) => (
       <div className="space-y-2">
         <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Funktionen</h4>
         <div className="flex flex-wrap gap-2">
+          {/* Bewusst nur „Planung aufheben". Ein „Löschen" hätte die reservierte
+              Menge ersatzlos entfernt, ohne sie ins Lager zurückzubuchen — ein
+              Warenverlust per Mausklick, direkt neben dem harmlosen Knopf. */}
           <Button
             size="sm" variant="outline" className="text-xs h-8"
             onClick={() => onCancelPlan(planned)}
@@ -35,18 +38,10 @@ const PlannedDetails = ({ planned, onCancelPlan, onDelete }) => (
           >
             <Undo2 className="h-3 w-3 mr-1" /> Planung aufheben
           </Button>
-          <Button
-            size="sm" variant="outline"
-            className="text-xs h-8 border-red-200 text-red-600 hover:bg-red-50"
-            onClick={() => onDelete(planned)}
-            data-testid={`planned-delete-${planned.id}`}
-          >
-            Löschen
-          </Button>
         </div>
         <p className="text-[11px] text-gray-500">
-          „Planung aufheben" gibt die Menge als freien Bestand zurück. „Löschen"
-          entfernt sie ganz — die Menge kommt nicht ins Lager zurück.
+          „Planung aufheben" gibt die Menge als freien Bestand zurück. Danach
+          lässt sie sich im Lagerbestand ganz normal korrigieren.
         </p>
       </div>
     </div>

@@ -125,6 +125,8 @@ from .attachments import (  # noqa: F401
 
 from .templates import load_templates_for_items  # noqa: F401
 
+from .responses import inline_pdf  # noqa: F401
+
 from .audit import (  # noqa: F401
     AUDIT_CORE_FIELDS,
     build_item_audit_entries,

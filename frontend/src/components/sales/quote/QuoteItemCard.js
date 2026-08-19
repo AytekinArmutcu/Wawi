@@ -347,13 +347,11 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
               <Input type="number" value={editItem?.quantity || ''} onChange={(e) => onUpdateItem(index, 'quantity', parseInt(e.target.value) || 0)} />
             ) : (
               <>
+                {/* Hier steht die **wirksame** Menge — markiert wird die Freigabe
+                    aber nur an einer Stelle, nämlich bei den Staffelmengen.
+                    Zweimal dasselbe Badge las sich wie zwei Aussagen. */}
                 <p className="font-medium" data-testid={`quote-item-quantity-${index}`}>
                   {effectiveQty?.toLocaleString('de-DE')} Stück
-                  {releasedQty != null && (
-                    <span className="ml-2 text-[10px] uppercase tracking-wide bg-green-100 text-green-800 border border-green-400 px-1.5 py-0.5 rounded-full">
-                      freigegeben
-                    </span>
-                  )}
                 </p>
                 {/* Weicht die freigegebene Menge von der angebotenen ab, muss beides
                     sichtbar sein — sonst wirkt der Beleg widersprüchlich. */}

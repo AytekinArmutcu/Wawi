@@ -2142,3 +2142,78 @@ Auf der Angebots-Detailseite gilt dasselbe: `QuoteItemCard` fällt bei
 „Compiled successfully", undef-Check ohne neue Befunde. Migration auf der
 Entwicklungs-DB gelaufen (5 Positionen umgestellt, zweiter Lauf meldet „nichts
 zu tun").
+
+### PDFs im neuen Tab, aufklappbare Lager-Bewegungen, Feinschliff – 2026-08-19
+
+Vier Nachbesserungen zum Tagesbetrieb.
+
+**1) Bewegungen und Historie im Lagerbestand sind aufklappbar, zu als Vorgabe.**
+Beide Blöcke wachsen mit jeder Buchung und schoben die Funktionen und
+Produkt-Infos aus dem Blick. Neu ist `StockGroupDetails.CollapsibleBlock`: der
+Kopf zeigt Titel und Anzahl, aufgeklappt wird per Klick. Die Zahl allein
+beantwortet die häufigste Frage („gibt es überhaupt Bewegungen?") ohne dass
+etwas aufgeht.
+
+**2) Die Freigabe wird nur noch an einer Stelle markiert.** Die wirksame Menge
+stand im Feld „Menge" mit Badge *und* grün bei den Staffelmengen — zweimal
+dasselbe las sich wie zwei Aussagen. Das Badge im Feld „Menge" ist weg; dort
+steht weiter die wirksame Menge (und, falls abweichend, klein die angebotene).
+Markiert wird ausschließlich bei den Staffelmengen bzw. in der Artikeltabelle —
+dort ist die Auswahl auch inhaltlich zu Hause, weil man erst dort die
+Alternativen sieht.
+
+**3) Beleg-PDFs öffnen im neuen Tab statt herunterzuladen.** Der Regelfall ist
+Ansehen, nicht Ablegen; wer das PDF behalten will, lädt es aus dem PDF-Viewer.
+
+- Frontend: neu `utils/downloadFile.openPdfInNewTab(path)` neben dem
+  bestehenden `downloadViaServerUrl`. Beide bauen die URL jetzt über den
+  gemeinsamen `serverUrl(path)` (Top-Level-Navigation + `?token=`).
+- **Bewusst kein Blob.** Chrome blockiert `blob:`-URLs im Iframe; mehrere
+  Stellen holten das PDF trotzdem per `responseType: 'blob'` und öffneten es so.
+  Die sind mit umgestellt.
+- Backend: `Content-Disposition` muss `inline` sein — mit `attachment` landete
+  die Datei trotz neuem Tab im Download-Ordner und der Tab bliebe leer.
+  `FileResponse(filename=…)` setzt immer `attachment`, deshalb neu
+  `routes/helpers/responses.inline_pdf(path, filename)` (mit `filename*`
+  nach RFC 5987, gleiche Konvention wie `customer_files`).
+- Umgestellt: Angebot, AB, Bestellung, Laufzettel (beide Endpunkte), Rechnung,
+  Gutschrift, Mahnung, Lieferschein, Pickliste.
+- **Nicht umgestellt** — echte Dateidownloads bleiben `attachment`:
+  DATEV-Stapel, Eingangsrechnungs-Dateien, Frachtdokumente, Kundendateien.
+- Nebeneffekte: Der Ladezustand am Laufzettel-Knopf und am Bestell-PDF entfällt
+  (es gibt keinen Zwischenschritt mehr), `ViewRunningSheetModal` ersetzt sein
+  `alert()` durch einen Toast und braucht keinen `apiClient` mehr. Der
+  Lieferschein-Endpunkt setzt den Beleg beim Abruf auf „gedruckt" — weil der
+  Abruf jetzt im anderen Tab läuft, lädt `DeliveryNoteTab` die Liste kurz
+  verzögert nach.
+
+**4) „Löschen" bei einer geplanten Auslagerung entfernt.** Der Knopf saß direkt
+neben „Planung aufheben" und tat etwas ganz anderes: er entfernte die
+reservierte Menge ersatzlos, ohne sie ins Lager zurückzubuchen — Warenverlust
+per Mausklick. Es bleibt „Planung aufheben"; danach liegt die Menge wieder frei
+im Bestand und lässt sich dort ganz normal korrigieren oder löschen.
+`useStockData.deletePlanned` ist entfallen.
+
+**Betroffene Dateien:**
+`frontend/src/utils/downloadFile.js`,
+`frontend/src/components/logistics/stock/StockGroupDetails.jsx`,
+`logistics/stock/PlannedDetails.jsx`, `logistics/stock/useStockData.js`,
+`logistics/StockTab.js`, `logistics/PacklistTab.js`, `logistics/DeliveryNoteTab.js`,
+`logistics/freight/useFreightData.js`, `warehouse/WarenAusgangTab.js`,
+`sales/quote/QuoteItemCard.js`, `sales/quote/ViewRunningSheetModal.js`,
+`sales/SalesQuoteDetailPage.js`, `sales/SalesQuotesPage.js`,
+`sales/OrderConfirmationDetailPage.js`, `sales/OrderConfirmationsPage.js`,
+`purchase/PurchaseOrderDetailPage.js`,
+`purchase/purchase-order-detail/PurchaseOrderHeader.js`,
+`accounting/OutgoingInvoicesTab.js`, `accounting/CreditNotesTab.js`,
+`accounting/DunningTab.js`,
+`backend/routes/helpers/responses.py` (neu), `backend/routes/helpers/__init__.py`,
+`backend/routes/sales.py`, `backend/routes/purchase.py`,
+`backend/routes/invoices.py`, `backend/routes/logistics.py`.
+
+**Verifikation:** 120 Tests grün (u. a. `test_credit_notes`, `test_storno_invoice`,
+`test_customer_files` — letzteres prüft, dass Kundendateien weiter `attachment`
+liefern —, dazu die Lager-/Lagerware-Suiten). Per `curl` gegen die laufende API
+bestätigt: Angebot, AB und Bestellung antworten jetzt mit
+`Content-Disposition: inline`. Frontend „Compiled successfully", undef-Check
+ohne neue Befunde.

@@ -15,6 +15,7 @@ import AuditLogCard from '../shared/AuditLogCard';
 import StockPickModal from './confirmation/StockPickModal';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 const OrderConfirmationDetailPage = ({ apiClient }) => {
   const { confirmationId } = useParams();
   const confirm = useConfirm();
@@ -115,20 +116,11 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
     }
   };
 
-  const downloadPDF = async () => {
-    try {
-      const response = await apiClient.get(`/order-confirmations/${confirmationId}/pdf`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Auftragsbestaetigung_${confirmation.confirmation_number}.pdf`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      toast({ title: "PDF heruntergeladen", description: `Auftragsbestätigung ${confirmation.confirmation_number} als PDF gespeichert` });
-    } catch (error) {
-      toast({ title: "Fehler", description: "PDF-Generierung fehlgeschlagen", variant: "destructive" });
+  // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
+  // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
+  const downloadPDF = () => {
+    if (!openPdfInNewTab(`/order-confirmations/${confirmationId}/pdf`)) {
+      toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };
 

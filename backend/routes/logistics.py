@@ -198,7 +198,9 @@ async def export_packing_list_pdf(current_user: User = Depends(get_current_user)
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="Pickliste_{datetime.now().strftime("%Y%m%d")}.pdf"'}
+        # `inline` – der Browser zeigt das PDF im neuen Tab an, statt es in den
+        # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
+        headers={"Content-Disposition": f'inline; filename="Pickliste_{datetime.now().strftime("%Y%m%d")}.pdf"'}
     )
 
 
@@ -1103,7 +1105,8 @@ async def get_delivery_note_pdf(note_id: str, current_user: User = Depends(get_c
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="Lieferschein_{dn.delivery_note_number}.pdf"'}
+        # `inline` – siehe Pickliste.
+        headers={"Content-Disposition": f'inline; filename="Lieferschein_{dn.delivery_note_number}.pdf"'}
     )
 
 

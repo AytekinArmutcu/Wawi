@@ -8,7 +8,6 @@ const BESTELLT_STATUS = ['ordered', 'delivered', 'completed'];
 const PurchaseOrderHeader = ({
   order,
   editing,
-  generatingPDF,
   markingOrdered,
   onNavigateBack,
   onEdit,
@@ -87,18 +86,9 @@ const PurchaseOrderHeader = ({
               </Button>
             )}
             {bereitsBestellt && (
-              <Button onClick={onDownloadPDF} disabled={generatingPDF} data-testid="download-pdf-btn">
-                {generatingPDF ? (
-                  <>
-                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                    Generiere...
-                  </>
-                ) : (
-                  <>
-                    <FileText className="h-4 w-4 mr-2" />
-                    Bestellung PDF
-                  </>
-                )}
+              <Button onClick={onDownloadPDF} data-testid="download-pdf-btn">
+                <FileText className="h-4 w-4 mr-2" />
+                Bestellung PDF
               </Button>
             )}
             <Button variant="outline" onClick={onDelete} data-testid="delete-order-btn" className="text-red-600 border-red-200 hover:bg-red-50">

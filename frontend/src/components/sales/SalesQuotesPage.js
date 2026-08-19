@@ -391,7 +391,6 @@ const SalesQuotesPage = ({ apiClient }) => {
         <ViewRunningSheetModal
           sheet={selectedRunningSheet}
           onClose={() => setShowRunningSheetModal(false)}
-          apiClient={apiClient}
         />
       )}
 

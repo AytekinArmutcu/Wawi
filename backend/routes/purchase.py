@@ -21,6 +21,7 @@ from .helpers import (
     generate_purchase_inquiry_number,
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
+    inline_pdf,
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 
@@ -2494,7 +2495,6 @@ async def _auto_calculate_transport(db, quote: dict):
 @router.get("/purchase-orders/{order_id}/pdf")
 async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for purchase order"""
-    from fastapi.responses import FileResponse
     from services import pdf_service
     from .helpers import load_templates_for_items
     
@@ -2523,11 +2523,9 @@ async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get
     html_content = pdf_service.generate_purchase_order_html(order, supplier_data)
     pdf_path = pdf_service.generate_pdf(html_content, f"order_{order['order_number']}.pdf", "/tmp/orders")
     
-    return FileResponse(
-        path=pdf_path,
-        filename=f"Bestellung_{order['order_number']}.pdf",
-        media_type="application/pdf"
-    )
+    # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
+    # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
+    return inline_pdf(pdf_path, f"Bestellung_{order['order_number']}.pdf")
 
 
 async def render_purchase_order_email(db, order: dict, language: str, message: str):

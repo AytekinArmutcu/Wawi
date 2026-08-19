@@ -343,12 +343,13 @@ denselben Zähler anlegen.
   Staffelmenge in `selected_quantity`; `quantity` bleibt die **angebotene**
   Basismenge. `convert-to-purchase-order`, `convert-to-confirmation`,
   `resolve_confirmation_items` und die Lagerdeckung ziehen dort ihre Menge.
-  Im UI zeigt `QuoteItemCard` seit 2026-08-19 die wirksame Menge mit Badge
-  „freigegeben" (die angebotene klein darunter, wenn sie abweicht) und markiert
-  dieselbe Menge in den Staffelmengen-Chips bzw. in der Spalte „Menge" der
-  Artikeltabelle (`QuoteVariantsSection`, Prop `selectedQuantity`). Ohne das
-  stand die Auswahl nirgends am Beleg, während Bestellung und AB längst mit der
-  anderen Zahl rechneten.
+  Im UI zeigt `QuoteItemCard` seit 2026-08-19 im Feld „Menge" die **wirksame**
+  Menge (die angebotene klein darunter, wenn sie abweicht). **Markiert** wird
+  die Freigabe genau an *einer* Stelle: grün bei den Staffelmengen-Chips bzw.
+  in der Spalte „Menge" der Artikeltabelle (`QuoteVariantsSection`, Prop
+  `selectedQuantity`) — zweimal dasselbe Badge las sich wie zwei Aussagen.
+  Ohne diese Markierung stand die Auswahl nirgends am Beleg, während Bestellung
+  und AB längst mit der anderen Zahl rechneten.
 - **Klischeekosten** (`cliche_costs` je Position) sind der Grundbetrag **je Klischee**.
   Klischees fallen je Farbe an: `resolve_cliche_multiplier` löst über die Farbanzahl
   (`color_count`) den **Klischee-Faktor** der Option aus Einstellungen → Produkt auf
@@ -443,7 +444,10 @@ hängen im Aufklappbereich an der **Zugangszeile** der Bewegungsliste (siehe
 unten): die ist 1:1 die eingelagerte Position.
 
 **Bewegungen** (`movements` je Zeile, seit 2026-08-18): Zugang, Abgang und
-Korrektur mit Vorzeichen, neueste zuerst.
+Korrektur mit Vorzeichen, neueste zuerst. Im Aufklappbereich stehen sie — wie
+die Historie — in einem **standardmäßig zugeklappten** Abschnitt
+(`StockGroupDetails.CollapsibleBlock`): beide wachsen mit jeder Buchung und
+schoben sonst Funktionen und Produkt-Infos aus dem Blick.
 
 - Geschrieben werden nur **Veränderungen** an einer bestehenden Position, als
   `stock_movements` am Packing-Item (`logistics_service.stock_movement`):
@@ -510,6 +514,12 @@ Beide Durchgänge laufen in dieser Reihenfolge in `_process_scheduled_sends_inte
   Bestand zurück. Nach der Übergabe (Schritt 1) ist die Position beim Kunden —
   „Planung aufheben" in der Pickliste macht daraus eine normale offene Position,
   sie wandert **nicht** ins Lager zurück.
+- **Eine geplante Auslagerung lässt sich nicht löschen**, nur aufheben
+  (`PlannedDetails` zeigt allein „Planung aufheben"). Ein „Löschen" hätte die
+  reservierte Menge ersatzlos entfernt, ohne sie ins Lager zurückzubuchen — ein
+  Warenverlust per Mausklick, direkt neben dem harmlosen Knopf. Nach dem
+  Aufheben liegt die Menge wieder frei im Bestand und lässt sich dort ganz
+  normal korrigieren oder löschen.
 
 ### 5.5b Musterlager (Stammdaten → Muster)
 
@@ -903,6 +913,16 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   wo native Dialoge blockieren. Stattdessen `hooks/useConfirm.jsx` verwenden.
 - **Keine Blob-Downloads** — Chrome blockiert `blob:`-URLs im Iframe. Downloads laufen über
   `utils/downloadFile.js::downloadViaServerUrl(path)` (Top-Level-Navigation + `?token=`).
+- **Beleg-PDFs werden angezeigt, nicht heruntergeladen** (seit 2026-08-19):
+  `utils/downloadFile.js::openPdfInNewTab(path)` öffnet die Server-URL in einem
+  neuen Tab. Serverseitig gehört dazu `Content-Disposition: inline` — mit
+  `attachment` landete die Datei trotz neuem Tab im Download-Ordner und der Tab
+  bliebe leer. Dafür gibt es `routes/helpers/responses.inline_pdf(path, filename)`
+  statt `FileResponse(filename=…)`, das immer `attachment` setzt.
+  Betroffen sind Angebot, AB, Bestellung, Laufzettel, Rechnung, Gutschrift,
+  Mahnung, Lieferschein und die Pickliste. **Echte Dateidownloads bleiben
+  `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien, Frachtdokumente und
+  Kundendateien — die will niemand im Browser ansehen.
 - **`dangerouslySetInnerHTML` immer mit `DOMPurify.sanitize(...)`.**
 - **Keine Index-as-Key** in React-Listen — es wurde bereits systematisch bereinigt
   (composite Keys / `crypto.randomUUID()`-`_uid`).

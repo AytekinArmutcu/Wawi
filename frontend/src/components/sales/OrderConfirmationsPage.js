@@ -6,6 +6,7 @@ import { useConfirm } from '../../hooks/useConfirm';
 import { Search, FileText, Download, FolderPlus, X } from 'lucide-react';
 import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 
 const OrderConfirmationsPage = ({ apiClient }) => {
   const navigate = useNavigate();
@@ -105,27 +106,13 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     return prefix.substring(0, 3).toUpperCase();
   };
 
-  const downloadPDF = async (confirmation) => {
-    try {
-      const response = await apiClient.get(`/order-confirmations/${confirmation.id}/pdf`, {
-        responseType: 'blob'
-      });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Auftragsbestaetigung_${confirmation.confirmation_number}.pdf`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      toast({
-        title: "PDF heruntergeladen",
-        description: `Auftragsbestätigung ${confirmation.confirmation_number} wurde gespeichert`
-      });
-    } catch (error) {
+  // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
+  // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
+  const downloadPDF = (confirmation) => {
+    if (!openPdfInNewTab(`/order-confirmations/${confirmation.id}/pdf`)) {
       toast({
         title: "Fehler",
-        description: "PDF konnte nicht generiert werden",
+        description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen",
         variant: "destructive"
       });
     }

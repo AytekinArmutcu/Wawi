@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { FileText, Download, CheckCircle, ArrowRightLeft, Banknote } from 'lucide-react';
 import { Button } from '../ui/button';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 
 const settlementStatusOptions = [
   { value: 'offen', label: 'Offen', color: 'bg-amber-100 text-amber-800' },
@@ -53,15 +54,12 @@ const CreditNotesTab = ({ apiClient, toast, customers }) => {
     return c ? (c.company_name || `${c.first_name} ${c.last_name}`) : 'Unbekannt';
   };
 
-  const handleDownloadPdf = async (creditNoteId, creditNoteNumber) => {
-    try {
-      const response = await apiClient.get(`/credit-notes/${creditNoteId}/pdf`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
-      const link = document.createElement('a');
-      link.href = url; link.download = `Rechnungskorrektur_${creditNoteNumber}.pdf`;
-      document.body.appendChild(link); link.click(); document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-    } catch (e) { console.error('Fehler beim PDF-Download:', e); }
+  // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
+  // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
+  const handleDownloadPdf = (creditNoteId) => {
+    if (!openPdfInNewTab(`/credit-notes/${creditNoteId}/pdf`)) {
+      toast?.({ title: 'Fehler', description: 'PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen', variant: 'destructive' });
+    }
   };
 
   const openSettleModal = async (cn) => {

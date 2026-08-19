@@ -20,7 +20,7 @@ from .helpers import (
     generate_invoice_number, generate_credit_note_number, generate_dunning_number,
     generate_storno_number,
     calculate_due_date, calculate_commission, get_skonto_config,
-    load_cliche_multipliers
+    load_cliche_multipliers, inline_pdf,
 )
 from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
 
@@ -641,7 +641,6 @@ async def get_dunning_history(invoice_id: str, current_user: User = Depends(get_
 @router.get("/dunning-processes/{dunning_id}/pdf")
 async def get_dunning_pdf(dunning_id: str, current_user: User = Depends(get_current_user)):
     """PDF für Mahnschreiben generieren."""
-    from fastapi.responses import FileResponse
     from services import pdf_service
 
     db = get_db()
@@ -666,11 +665,9 @@ async def get_dunning_pdf(dunning_id: str, current_user: User = Depends(get_curr
     pdf_path = pdf_service.generate_pdf(html_content, f"mahnung_{dunning_nr}.pdf", "/tmp/dunning")
 
     level_label = DUNNING_LEVEL_LABELS.get(dunning.get("dunning_level"), "Mahnung")
-    return FileResponse(
-        path=pdf_path,
-        filename=f"{level_label}_{dunning_nr}.pdf",
-        media_type="application/pdf"
-    )
+    # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
+    # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
+    return inline_pdf(pdf_path, f"{level_label}_{dunning_nr}.pdf")
 
 
 @router.get("/dunning-processes/{dunning_id}")
@@ -953,8 +950,12 @@ async def get_invoice_pdf(invoice_id: str, current_user: User = Depends(get_curr
     )
 
     prefix = "Stornorechnung" if invoice.get('is_storno') else "Rechnung"
+    # `inline`, damit der Browser das PDF im neuen Tab **anzeigt** statt es in den
+    # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
+    # Der Dateiname bleibt im Header — er ist der Vorschlag beim Speichern aus
+    # dem PDF-Viewer heraus.
     headers = {
-        "Content-Disposition": f'attachment; filename="{prefix}_{invoice["invoice_number"]}.pdf"',
+        "Content-Disposition": f'inline; filename="{prefix}_{invoice["invoice_number"]}.pdf"',
         "X-EInvoice-Status": "zugferd" if not errors else "plain",
     }
     if errors:
@@ -2125,7 +2126,8 @@ async def get_credit_note_pdf(credit_note_id: str, current_user: User = Depends(
     )
 
     headers = {
-        "Content-Disposition": f'attachment; filename="Gutschrift_{credit_note["credit_note_number"]}.pdf"',
+        # `inline` – siehe Rechnungs-PDF.
+        "Content-Disposition": f'inline; filename="Gutschrift_{credit_note["credit_note_number"]}.pdf"',
         "X-EInvoice-Status": "zugferd" if not errors else "plain",
     }
     if errors:

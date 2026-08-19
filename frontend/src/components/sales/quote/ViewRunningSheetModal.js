@@ -1,27 +1,20 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Download } from 'lucide-react';
+import { useToast } from '../../../hooks/use-toast';
+import { openPdfInNewTab } from '../../../utils/downloadFile';
 
 const ReadOnlyField = ({ label, value }) => (
   <div className="flex"><span className="w-28 text-gray-600 font-medium">{label}:</span><span className={label === 'Kundenname' ? 'font-semibold' : 'truncate'}>{value || '-'}</span></div>
 );
 
-const ViewRunningSheetModal = ({ sheet, onClose, apiClient }) => {
-  const [downloadingPdf, setDownloadingPdf] = useState(false);
+const ViewRunningSheetModal = ({ sheet, onClose }) => {
+  const { toast } = useToast();
 
-  const downloadPdf = async () => {
-    setDownloadingPdf(true);
-    try {
-      const response = await apiClient.get(`/running-sheets/by-quote/${sheet.quote_id}/pdf`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `Laufzettel_${sheet.quote_number || 'unknown'}.pdf`;
-      link.click();
-      window.URL.revokeObjectURL(url);
-    } catch {
-      alert('PDF konnte nicht erstellt werden');
+  // Im neuen Tab anzeigen statt herunterladen (`openPdfInNewTab`).
+  const downloadPdf = () => {
+    if (!openPdfInNewTab(`/running-sheets/by-quote/${sheet.quote_id}/pdf`)) {
+      toast({ title: 'Fehler', description: 'PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen', variant: 'destructive' });
     }
-    setDownloadingPdf(false);
   };
 
   return (
@@ -32,9 +25,9 @@ const ViewRunningSheetModal = ({ sheet, onClose, apiClient }) => {
             <h3 className="modal-title text-xl font-bold">Laufzettel - {sheet.quote_number}</h3>
             <span className="text-sm text-gray-500">{new Date(sheet.date).toLocaleDateString('de-DE')}</span>
           </div>
-          <button onClick={downloadPdf} disabled={downloadingPdf} className="btn btn-primary flex items-center gap-2">
+          <button onClick={downloadPdf} className="btn btn-primary flex items-center gap-2">
             <Download className="h-4 w-4" />
-            {downloadingPdf ? 'Wird erstellt...' : 'PDF Export'}
+            PDF Export
           </button>
         </div>
         <div className="modal-body p-5" style={{ maxHeight: 'calc(100vh - 160px)', overflowY: 'auto' }}>

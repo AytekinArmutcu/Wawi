@@ -274,7 +274,6 @@ const StockTab = ({ toast, initialCriticalOnly = false }) => {
                   <PlannedDetails
                     planned={g}
                     onCancelPlan={sd.cancelPlan}
-                    onDelete={sd.deletePlanned}
                   />
                 )}
               </div>
