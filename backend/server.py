@@ -110,6 +110,25 @@ async def startup_event():
     warehouse = await ensure_warehouse_customer(db)
     logger.info(f"Lager-Kunde: {warehouse.get('company')} ({warehouse.get('customer_number')})")
 
+    # Eine Lagerware darf nur einen Stammsatz haben, sonst gäbe es zwei
+    # Festpreise für denselben Bestand. Der Endpunkt prüft das ohnehin; der
+    # Index schützt gegen parallele Anlage. Idempotent.
+    try:
+        await db.stock_articles.create_index(
+            [("article_id", 1), ("variant_id", 1)], unique=True, name="stock_article_key"
+        )
+    except Exception as exc:  # bestehende Dubletten sollen den Start nicht verhindern
+        logger.warning(f"Index stock_article_key nicht angelegt: {exc}")
+
+    # Belegnummern kommen aus persistenten Zählern (`routes/helpers/numbering.py`).
+    # Der Unique-Index trägt die Nebenläufigkeit: legen zwei Anfragen denselben
+    # Zähler gleichzeitig erstmalig an, scheitert eine und zieht stattdessen
+    # regulär hoch — ohne ihn bekämen beide dieselbe Nummer.
+    try:
+        await db.number_counters.create_index("key", unique=True, name="number_counter_key")
+    except Exception as exc:
+        logger.warning(f"Index number_counter_key nicht angelegt: {exc}")
+
     # Start background worker for scheduled packing-item sends
     import asyncio
     asyncio.create_task(_scheduled_packing_sends_worker())

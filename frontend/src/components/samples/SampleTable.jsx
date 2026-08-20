@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  ChevronDown, FlaskConical, Trash2, MapPin, ArrowDownToLine, ArrowUpFromLine, Settings2,
+  ChevronDown, FlaskConical, Trash2, MapPin, ArrowDownToLine, ArrowUpFromLine, Settings2, PackageX,
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -245,15 +245,20 @@ const SampleTable = ({
                         >
                           Buchen
                         </Button>
-                        {isAdmin && (
+                        {/* Zweistufig: mit Bestand aufbrauchen (jeder), ohne
+                            Bestand endgültig löschen (nur Admin). */}
+                        {(!isEmpty || isAdmin) && (
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-7 px-2 border-red-200 text-red-600 hover:bg-red-50"
+                            className={`h-7 px-2 ${isEmpty
+                              ? 'border-red-200 text-red-600 hover:bg-red-50'
+                              : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}
                             onClick={() => onDelete(s)}
+                            title={isEmpty ? 'Endgültig löschen' : 'Als aufgebraucht markieren'}
                             data-testid={`sample-delete-btn-${s.id}`}
                           >
-                            <Trash2 className="h-3 w-3" />
+                            {isEmpty ? <Trash2 className="h-3 w-3" /> : <PackageX className="h-3 w-3" />}
                           </Button>
                         )}
                       </div>

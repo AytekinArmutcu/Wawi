@@ -1,12 +1,19 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { Mail, Send, Plus, X } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
+import PrintDataSelector from '../../shared/PrintDataSelector';
+import SearchField from '../../shared/SearchField';
+
+/** Adresse, an die die Bestellung geht — Bestell-Postfach vor Anfrage-Postfach. */
+const supplierEmail = (supplier) =>
+  supplier?.email_orders || supplier?.email_inquiries || supplier?.email || '';
 
 const EmailModal = ({
   apiClient,
   orderId,
+  printFiles,
   recipientEmails,
   suppliers,
   customEmail,
@@ -28,6 +35,22 @@ const EmailModal = ({
   onSendEmail,
   onClose,
 }) => {
+  const [supplierSearch, setSupplierSearch] = useState('');
+
+  // Nur Lieferanten mit Adresse stehen zur Wahl — sie sind die Bezugsgröße
+  // der Trefferanzeige.
+  const selectableSuppliers = useMemo(
+    () => (suppliers || []).filter(s => supplierEmail(s)),
+    [suppliers],
+  );
+  const filteredSuppliers = useMemo(() => {
+    const needle = supplierSearch.trim().toLowerCase();
+    if (!needle) return selectableSuppliers;
+    return selectableSuppliers.filter(s =>
+      (s.name || '').toLowerCase().includes(needle)
+      || supplierEmail(s).toLowerCase().includes(needle));
+  }, [selectableSuppliers, supplierSearch]);
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal max-w-2xl" onClick={(e) => e.stopPropagation()}>
@@ -66,14 +89,25 @@ const EmailModal = ({
           {/* Lieferant auswählen */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Lieferant auswählen</label>
+            <SearchField
+              className="mb-2"
+              value={supplierSearch}
+              onChange={setSupplierSearch}
+              placeholder="Lieferant oder E-Mail suchen..."
+              resultCount={filteredSuppliers.length}
+              totalCount={selectableSuppliers.length}
+              entityLabel="Lieferanten"
+              emptyText="Kein Lieferant gefunden"
+              testId="supplier-search"
+            />
             <select
               className="form-input w-full"
               onChange={(e) => { if (e.target.value) { onSupplierSelect(e.target.value); e.target.value = ''; } }}
               data-testid="supplier-select"
             >
               <option value="">-- Lieferant wählen --</option>
-              {suppliers.filter(s => s.email_orders || s.email_inquiries || s.email).map(s => (
-                <option key={s.id} value={s.id}>{s.name} ({s.email_orders || s.email_inquiries || s.email})</option>
+              {filteredSuppliers.map(s => (
+                <option key={s.id} value={s.id}>{s.name} ({supplierEmail(s)})</option>
               ))}
             </select>
           </div>
@@ -149,6 +183,19 @@ const EmailModal = ({
             />
           </div>
 
+          {/* Druckdaten der Positionen */}
+          {printFiles && (
+            <PrintDataSelector
+              files={printFiles.files}
+              loading={printFiles.loading}
+              selectedIds={printFiles.selectedIds}
+              onToggle={printFiles.toggle}
+              onSetAll={printFiles.setAll}
+              testId="order-print-data"
+              hint="Diese Dateien hängen an den Positionen der Bestellung und ihrer Vorbelege. Standardmäßig wird keine mitgeschickt."
+            />
+          )}
+
           {/* Feste E-Mail-Anlagen */}
           {emailAttachments.length > 0 && (
             <div>
@@ -197,7 +244,8 @@ const EmailModal = ({
               <>
                 <Send className="h-4 w-4 mr-2" />
                 An {recipientEmails.length} Empfänger senden
-                {selectedAttachments.length > 0 && ` (+${selectedAttachments.length} Anlage${selectedAttachments.length > 1 ? 'n' : ''})`}
+                {(selectedAttachments.length + (printFiles?.selectedIds.length || 0)) > 0
+                  && ` (+${selectedAttachments.length + (printFiles?.selectedIds.length || 0)} Anhang/Anhänge)`}
               </>
             )}
           </Button>

@@ -4,46 +4,38 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Loader2, Truck, Search } from 'lucide-react';
 import apiClient from '../../utils/apiClient';
+import { getCurrentIsoWeek, mondayOfIsoWeek } from '../../utils/isoWeek';
 
 const PAKET_CARRIERS = ['DPD', 'UPS'];
 const PALETTE_CARRIERS = ['Raben', 'Hellmann', 'PM Logistics', 'Paul Weidlich'];
-
-/** Aktuelle ISO-Kalenderwoche + zugehöriges ISO-Jahr (gleiche Rechnung wie in PacklistTab). */
-const getCurrentIsoWeek = () => {
-  const now = new Date();
-  const tmp = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  tmp.setDate(tmp.getDate() + 3 - ((tmp.getDay() + 6) % 7));
-  const week1 = new Date(tmp.getFullYear(), 0, 4);
-  const week = 1 + Math.round(((tmp - week1) / 86400000 - 3 + ((week1.getDay() + 6) % 7)) / 7);
-  return { week, year: tmp.getFullYear() };
-};
-
-/** Montag 08:00 (lokal) der angegebenen ISO-Kalenderwoche. */
-const mondayOfIsoWeek = (week, year) => {
-  // 4. Januar liegt per Definition immer in KW 1.
-  const jan4 = new Date(year, 0, 4);
-  const mondayOfWeek1 = new Date(jan4);
-  mondayOfWeek1.setDate(jan4.getDate() - ((jan4.getDay() + 6) % 7));
-  const target = new Date(mondayOfWeek1);
-  target.setDate(mondayOfWeek1.getDate() + (week - 1) * 7);
-  target.setHours(8, 0, 0, 0);
-  return target;
-};
 
 /**
  * Modal zum Auslagern (Lager-Pick) einer bestimmten Stückzahl aus dem Bestand
  * an einen echten Kunden mit optionalem Spediteur. Wird vom Lagerbestand-Tab aus geöffnet.
  *
+ * Der **Herkunftskunde** ist vorbelegt, wenn alle eingelagerten Lose dieser
+ * Ware von demselben Kunden stammen (`origin_customer`, gesetzt beim „Zum Lager
+ * schicken" aus der Pickliste). Dann steht er als Ziel da und das Dropdown
+ * erscheint erst über die Checkbox „Kunde ändern" — der Normalfall ist, dass die
+ * Ware an denselben Kunden zurückgeht.
+ *
+ * Liegen Lose **verschiedener** Herkunft (oder echte Lagerware ohne) in der
+ * Zeile, gibt es keinen Vorschlag: die Entnahme läuft per FIFO über alle Lose,
+ * ein Vorschlag wäre dann schlicht falsch. Stattdessen listet der Dialog auf,
+ * welche Herkünfte im Bestand liegen.
+ *
  * Props:
  *  - open
  *  - onClose
  *  - onConfirm({ quantity, customer_id, transport_provider })
- *  - groupInfo: { article_id, article_name, variant_id, variant_number, available_qty }
+ *  - groupInfo: { article_id, article_name, variant_id, variant_number,
+ *                 available_qty, origin_customer, origin_customers }
  *  - submitting
  */
 const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = false }) => {
   const [quantity, setQuantity] = useState('');
   const [customerId, setCustomerId] = useState('');
+  const [changeCustomer, setChangeCustomer] = useState(false);
   const [customerSearch, setCustomerSearch] = useState('');
   const [customers, setCustomers] = useState([]);
   const [transportProvider, setTransportProvider] = useState('');
@@ -58,7 +50,9 @@ const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = fals
   if (open && !lastOpen) {
     const current = getCurrentIsoWeek();
     setQuantity(String(groupInfo?.available_qty || ''));
-    setCustomerId('');
+    // Eindeutige Herkunft = Vorschlag. Ohne sie bleibt es bei der Auswahl.
+    setCustomerId(groupInfo?.origin_customer?.customer_id || '');
+    setChangeCustomer(!groupInfo?.origin_customer);
     setCustomerSearch('');
     setTransportProvider('');
     setPackType('palette');
@@ -96,6 +90,9 @@ const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = fals
 
   const selectedCustomer = customers.find((c) => c.id === customerId);
   const carriers = packType === 'paket' ? PAKET_CARRIERS : PALETTE_CARRIERS;
+  // Nur eine **eindeutige** Herkunft taugt als Vorschlag (§5.5a).
+  const herkunft = groupInfo?.origin_customer || null;
+  const gemischteHerkunft = groupInfo?.origin_customers || [];
 
   const handleConfirm = async () => {
     const qty = parseInt(quantity);
@@ -176,6 +173,58 @@ const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = fals
           {/* Kunde */}
           <div>
             <label className="text-xs font-medium text-gray-600">Empfänger-Kunde *</label>
+
+            {/* Herkunft eindeutig: der Vorschlag steht sichtbar da, das Dropdown
+                kommt erst auf Wunsch. */}
+            {herkunft && (
+              <div className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 mb-2"
+                   data-testid="lager-pick-origin">
+                <p className="text-sm font-medium text-emerald-900">
+                  {herkunft.customer_number ? `${herkunft.customer_number} · ` : ''}
+                  {herkunft.customer_name}
+                </p>
+                <p className="text-[11px] text-emerald-800">
+                  Herkunft: Diese Ware wurde für diesen Kunden produziert und über
+                  die Pickliste eingelagert.
+                </p>
+                <label className="flex items-center gap-2 text-xs mt-1.5 cursor-pointer select-none text-emerald-900">
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 rounded"
+                    checked={changeCustomer}
+                    onChange={(e) => {
+                      setChangeCustomer(e.target.checked);
+                      // Beim Zurückschalten wieder auf die Herkunft, sonst bliebe
+                      // eine zwischenzeitlich gewählte Adresse unsichtbar stehen.
+                      setCustomerId(e.target.checked ? '' : herkunft.customer_id);
+                    }}
+                    data-testid="lager-pick-change-customer"
+                  />
+                  Kunde ändern
+                </label>
+              </div>
+            )}
+
+            {/* Gemischter Bestand: kein Vorschlag, aber die Herkünfte sichtbar —
+                sonst wüsste niemand, wessen Ware da eigentlich liegt. */}
+            {!herkunft && gemischteHerkunft.length > 1 && (
+              <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 mb-2 text-[11px] text-amber-900"
+                   data-testid="lager-pick-origin-mixed">
+                <strong>Im Bestand liegen mehrere Herkünfte.</strong> Deshalb kein
+                Vorschlag — die Entnahme läuft nach Alter über alle Lose.
+                <ul className="mt-1 space-y-0.5">
+                  {gemischteHerkunft.map((o) => (
+                    <li key={o.customer_id || 'ohne'} className="tabular-nums">
+                      {o.customer_name || 'ohne Herkunft (echte Lagerware)'}
+                      {' · '}{(o.quantity || 0).toLocaleString('de-DE')} Stk.
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {(!herkunft || changeCustomer) && (
+            <>
             <div className="relative mb-1">
               <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
               <Input
@@ -207,6 +256,8 @@ const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = fals
               <p className="text-[11px] text-gray-500 mt-1">
                 Gewählt: {selectedCustomer.customer_number} · {selectedCustomer.company || `${selectedCustomer.first_name || ''} ${selectedCustomer.last_name || ''}`.trim()}
               </p>
+            )}
+            </>
             )}
           </div>
 
@@ -287,10 +338,10 @@ const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = fals
 
             <p className="text-[11px] text-gray-500">
               {timing === 'sofort'
-                ? 'Die Position geht direkt in die Verpackung.'
+                ? 'Die Position geht direkt in die Kommissionierung.'
                 : plannedDate
-                  ? `Wird am Montag, ${plannedDate.toLocaleDateString('de-DE')} um 08:00 automatisch an die Verpackung übergeben. Die Menge ist ab sofort aus dem Bestand reserviert.`
-                  : 'Die Menge wird ab sofort aus dem Bestand reserviert und zum Wochenbeginn der KW an die Verpackung übergeben.'}
+                  ? `Wird am Montag, ${plannedDate.toLocaleDateString('de-DE')} um 08:00 automatisch an die Kommissionierung übergeben. Die Menge ist ab sofort aus dem Bestand reserviert.`
+                  : 'Die Menge wird ab sofort aus dem Bestand reserviert und zum Wochenbeginn der KW an die Kommissionierung übergeben.'}
             </p>
           </div>
 

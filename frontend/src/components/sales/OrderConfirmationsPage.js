@@ -5,6 +5,8 @@ import { useToast } from '../../hooks/use-toast';
 import { useConfirm } from '../../hooks/useConfirm';
 import { Search, FileText, Download, FolderPlus, X } from 'lucide-react';
 import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
+import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 
 const OrderConfirmationsPage = ({ apiClient }) => {
   const navigate = useNavigate();
@@ -104,27 +106,13 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     return prefix.substring(0, 3).toUpperCase();
   };
 
-  const downloadPDF = async (confirmation) => {
-    try {
-      const response = await apiClient.get(`/order-confirmations/${confirmation.id}/pdf`, {
-        responseType: 'blob'
-      });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Auftragsbestaetigung_${confirmation.confirmation_number}.pdf`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      toast({
-        title: "PDF heruntergeladen",
-        description: `Auftragsbestätigung ${confirmation.confirmation_number} wurde gespeichert`
-      });
-    } catch (error) {
+  // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
+  // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
+  const downloadPDF = (confirmation) => {
+    if (!openPdfInNewTab(`/order-confirmations/${confirmation.id}/pdf`)) {
       toast({
         title: "Fehler",
-        description: "PDF konnte nicht generiert werden",
+        description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen",
         variant: "destructive"
       });
     }
@@ -178,6 +166,17 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     const creatorMatch = matchesCreatorFilter(creatorFilters, c.created_by);
     return searchMatch && folderMatch && statusMatch && creatorMatch;
   });
+
+  const sort = useTableSort(filteredConfirmations, {
+    confirmation_number: (c) => c.confirmation_number,
+    order: (c) => c.order_number || c.purchase_order_number,
+    customer: (c) => c.customer_name,
+    folder: (c) => folders.find((f) => f.id === c.folder_id)?.name,
+    total: (c) => c.total_amount || 0,
+    status: (c) => c.status,
+    creator: (c) => creatorSortName(users, c.created_by),
+    created: (c) => c.created_at,
+  }, 'created', 'desc');
 
   if (loading) {
     return <div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div></div>;
@@ -294,19 +293,19 @@ const OrderConfirmationsPage = ({ apiClient }) => {
               <table className="w-full">
                 <thead>
                   <tr className="border-b">
-                    <th className="text-left py-3 px-4">AB-Nr.</th>
-                    <th className="text-left py-3 px-4">Bestellung</th>
-                    <th className="text-left py-3 px-4">Kunde</th>
-                    <th className="text-left py-3 px-4">Ordner</th>
-                    <th className="text-right py-3 px-4">Betrag</th>
-                    <th className="text-left py-3 px-4">Status</th>
-                    <th className="text-left py-3 px-4">Vertreter</th>
-                    <th className="text-left py-3 px-4">Erstellt</th>
+                    <SortableTh sort={sort} columnKey="confirmation_number" className="text-left py-3 px-4">AB-Nr.</SortableTh>
+                    <SortableTh sort={sort} columnKey="order" className="text-left py-3 px-4">Bestellung</SortableTh>
+                    <SortableTh sort={sort} columnKey="customer" className="text-left py-3 px-4">Kunde</SortableTh>
+                    <SortableTh sort={sort} columnKey="folder" className="text-left py-3 px-4">Ordner</SortableTh>
+                    <SortableTh sort={sort} columnKey="total" className="text-right py-3 px-4">Betrag</SortableTh>
+                    <SortableTh sort={sort} columnKey="status" className="text-left py-3 px-4">Status</SortableTh>
+                    <SortableTh sort={sort} columnKey="creator" className="text-left py-3 px-4">Vertreter</SortableTh>
+                    <SortableTh sort={sort} columnKey="created" className="text-left py-3 px-4">Erstellt</SortableTh>
                     <th className="text-right py-3 px-4">Aktionen</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredConfirmations.map((confirmation) => (
+                  {sort.sorted.map((confirmation) => (
                     <tr
                       key={confirmation.id}
                       className="border-b hover:bg-gray-50 cursor-pointer"

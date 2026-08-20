@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useToast } from '../hooks/use-toast';
 import { PackageCheck, Truck, FileText, Warehouse } from 'lucide-react';
 import PacklistTab from './logistics/PacklistTab';
@@ -7,7 +8,7 @@ import DeliveryNoteTab from './logistics/DeliveryNoteTab';
 import StockTab from './logistics/StockTab';
 
 const tabs = [
-  { key: 'packliste', label: 'Packliste', icon: PackageCheck },
+  { key: 'packliste', label: 'Pickliste', icon: PackageCheck },
   { key: 'lagerbestand', label: 'Lagerbestand', icon: Warehouse },
   { key: 'fracht', label: 'Fracht', icon: Truck },
   { key: 'lieferschein', label: 'Lieferschein', icon: FileText },
@@ -15,7 +16,13 @@ const tabs = [
 
 const LogistikPage = () => {
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = useState('packliste');
+  const location = useLocation();
+  // Direktsprung von außen, z. B. aus der Dashboard-Kachel „Lagerware kritisch"
+  // (`?tab=lagerbestand&critical=1`). Nur der Startwert — danach klickt der
+  // Nutzer die Tabs wie gewohnt.
+  const params = new URLSearchParams(location.search);
+  const initialTab = tabs.some(t => t.key === params.get('tab')) ? params.get('tab') : 'packliste';
+  const [activeTab, setActiveTab] = useState(initialTab);
 
   return (
     <div className="p-6 max-w-[1400px] mx-auto">
@@ -23,7 +30,7 @@ const LogistikPage = () => {
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Logistik</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Packliste, Fracht & Lieferscheine</p>
+          <p className="text-sm text-gray-500 mt-0.5">Pickliste, Fracht & Lieferscheine</p>
         </div>
       </div>
 
@@ -59,7 +66,7 @@ const LogistikPage = () => {
         <DeliveryNoteTab toast={toast} />
       )}
       {activeTab === 'lagerbestand' && (
-        <StockTab toast={toast} />
+        <StockTab toast={toast} initialCriticalOnly={params.get('critical') === '1'} />
       )}
     </div>
   );

@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { useToast } from '../../hooks/use-toast';
-import { ArrowLeft, Save, Trash2, CheckCircle, Edit, Package, XCircle, FileDown, Mail, Send, Plus, X, FileText as Template, Settings, Truck, ChevronDown, GitBranch } from 'lucide-react';
+import { ArrowLeft, Save, Trash2, CheckCircle, Edit, Package, XCircle, FileDown, Mail, Send, Plus, X, FileText as Template, Settings, Truck, ChevronDown, GitBranch, Copy, Combine } from 'lucide-react';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import { checkConversionWarning } from '../../utils/conversionCheck';
 import ProjectModal from '../ProjectModal';
@@ -19,6 +19,7 @@ import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import { sumCliche } from '../../utils/clicheCosts';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 const SalesQuoteDetailPage = ({ apiClient }) => {
   const { quoteId } = useParams();
   const confirm = useConfirm();
@@ -189,20 +190,11 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
     }
   };
 
-  const downloadPDF = async () => {
-    try {
-      const response = await apiClient.get(`/sales-quotes/${quoteId}/pdf`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Angebot_${quote.quote_number}.pdf`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      toast({ title: "PDF heruntergeladen", description: `Angebot ${quote.quote_number} als PDF gespeichert` });
-    } catch (error) {
-      toast({ title: "Fehler", description: "PDF-Generierung fehlgeschlagen", variant: "destructive" });
+  // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
+  // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
+  const downloadPDF = () => {
+    if (!openPdfInNewTab(`/sales-quotes/${quoteId}/pdf`)) {
+      toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };
 
@@ -216,27 +208,51 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
     try {
       const response = await apiClient.post(`/sales-quotes/${quoteId}/convert-to-purchase-order`);
       const data = response.data;
+      // Lagerware wird nicht bestellt — der Server überspringt sie und nennt
+      // sie hier, damit niemand sie später vergeblich in der Bestellung sucht.
+      const skipped = data.skipped_stock_items || [];
+      const skippedNote = skipped.length > 0
+        ? ` Nicht bestellt (Lagerware): ${skipped.map(s => s.article_name).join(', ')} — über die Auftragsbestätigung auslagern.`
+        : '';
       if (data.orders && data.orders.length > 1) {
         const details = data.orders.map(o => `${o.order_number} (${o.supplier_name})`).join(', ');
-        toast({ title: "Erfolg", description: `${data.orders.length} Bestellungen erstellt: ${details}` });
+        toast({ title: "Erfolg", description: `${data.orders.length} Bestellungen erstellt: ${details}${skippedNote}`, duration: skipped.length ? 8000 : undefined });
       } else {
-        toast({ title: "Erfolg", description: `Einkaufsbestellung ${data.order_number} erstellt` });
+        toast({ title: "Erfolg", description: `Einkaufsbestellung ${data.order_number} erstellt${skippedNote}`, duration: skipped.length ? 8000 : undefined });
       }
       navigate(`/sales/quotes`);
     } catch (error) {
-      toast({ title: "Fehler", description: "Konvertierung fehlgeschlagen", variant: "destructive" });
+      // Der „nur Lagerware"-Fall erklärt sich selbst — die Server-Meldung
+      // sagt, wo die Ware stattdessen herkommt.
+      toast({
+        title: "Fehler",
+        description: error.response?.data?.detail || "Konvertierung fehlgeschlagen",
+        variant: "destructive",
+        duration: 8000,
+      });
     }
   };
 
+  // Ohne Rückfrage „trotzdem erstellen": eine zweite AB zum selben Angebot
+  // bestätigt dem Kunden denselben Auftrag ein zweites Mal — das lehnt der
+  // Server ab und nennt die vorhandene Nummer. Die Meldung wird durchgereicht.
   const convertToConfirmation = async () => {
-    const proceed = await checkConversionWarning(apiClient, 'sales_quote', quoteId, 'eine weitere Auftragsbestätigung', confirm);
-    if (!proceed) return;
     try {
       const response = await apiClient.post(`/sales-quotes/${quoteId}/convert-to-confirmation`);
       toast({ title: "Erfolg", description: `Auftragsbestätigung ${response.data.confirmation_number} erstellt` });
-      navigate(`/sales/order-confirmations/${response.data.confirmation_id}`);
+      // Enthält das Angebot Lagerware, öffnet die AB den Auslager-Dialog von
+      // selbst — mit vorbelegten Mengen. Gebucht wird trotzdem erst auf Klick:
+      // eine Bestandsentnahme ohne Bestätigung wäre nicht rückholbar.
+      const hatLagerware = (quote?.items || []).some((i) => i.is_stock_item);
+      navigate(`/sales/order-confirmations/${response.data.confirmation_id}`
+        + (hatLagerware ? '?auslagern=1' : ''));
     } catch (error) {
-      toast({ title: "Fehler", description: error.response?.data?.detail || "Konvertierung fehlgeschlagen", variant: "destructive" });
+      toast({
+        title: "Fehler",
+        description: error.response?.data?.detail || "Konvertierung fehlgeschlagen",
+        variant: "destructive",
+        duration: 8000,
+      });
     }
   };
 
@@ -319,7 +335,42 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                   <GitBranch className="h-3 w-3" />{quote.project_number}
                 </button>
               )}
+              {quote.copied_from_quote_number && (
+                <button
+                  onClick={() => quote.copied_from_quote_id && navigate(`/sales/quotes/${quote.copied_from_quote_id}`)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full hover:bg-amber-200 transition-colors"
+                  title="Zum Original springen"
+                  data-testid="copied-from-badge"
+                >
+                  <Copy className="h-3 w-3" />Kopie von {quote.copied_from_quote_number}
+                </button>
+              )}
+              {/* Sammelangebot: `merged_from` steht am Sammelbeleg,
+                  `merged_into` an den Quellen (§5.1c). */}
+              {quote.merged_from?.length > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 text-xs font-medium text-green-800 bg-green-100 px-2 py-0.5 rounded-full"
+                  title="Aus diesen Angeboten zusammengeführt"
+                  data-testid="merged-from-badge"
+                >
+                  <Combine className="h-3 w-3" />Sammelangebot aus {quote.merged_from.join(', ')}
+                </span>
+              )}
+              {quote.merged_into && (
+                <span
+                  className="inline-flex items-center gap-1 text-xs font-medium text-orange-800 bg-orange-100 px-2 py-0.5 rounded-full"
+                  data-testid="merged-into-badge"
+                >
+                  <Combine className="h-3 w-3" />Zusammengeführt in {quote.merged_into}
+                </span>
+              )}
             </div>
+            {quote.merged_into && (
+              <p className="text-xs text-orange-700 mt-1">
+                Dieses Angebot ist aus dem Ablauf raus — freigegeben und weitergeführt
+                wird das Sammelangebot {quote.merged_into}.
+              </p>
+            )}
           </div>
         </div>
         <div className="flex space-x-2">
@@ -341,6 +392,12 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
               <Button variant="outline" onClick={() => setShowTransportModal(true)} data-testid="transport-calc-btn" className="relative group" title="Transportrechner">
                 <Truck className="h-4 w-4" />
                 <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Transportrechner</span>
+              </Button>
+              {/* Duplizieren: öffnet das Angebotsformular vorbefüllt; die neue
+                  Nummer wird erst beim Speichern gezogen. */}
+              <Button variant="outline" onClick={() => navigate(`/sales/quotes?duplicate=${quoteId}`)} data-testid="duplicate-quote-btn" className="relative group" title="Duplizieren">
+                <Copy className="h-4 w-4" />
+                <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Duplizieren</span>
               </Button>
               {quote.status !== 'rejected' && (
                 <>

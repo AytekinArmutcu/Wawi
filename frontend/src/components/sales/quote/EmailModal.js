@@ -1,8 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Mail, Send, Plus, X } from 'lucide-react';
 import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
+import PrintDataSelector from '../../shared/PrintDataSelector';
+import SearchField from '../../shared/SearchField';
+import { usePrintFiles } from '../../shared/usePrintFiles';
+
+/** Anzeigename eines Kunden — Firma vor Personenname. */
+const customerName = (c) =>
+  c?.company || c?.company_name || `${c?.first_name || ''} ${c?.last_name || ''}`.trim();
+
+/** Adresse für Belege: allgemeine vor AB- vor Rechnungs-Postfach, sonst Kontakt. */
+const customerEmail = (c) =>
+  c?.email || c?.email_order_confirmation || c?.email_invoices || c?.contacts?.[0]?.email || '';
 
 const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRefresh, documentType, documentNumber }) => {
   const sendEndpoint = documentType === 'confirmation'
@@ -11,6 +22,7 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
   const previewEndpoint = documentType === 'confirmation'
     ? `/order-confirmations/${quoteId}/email-preview`
     : `/sales-quotes/${quoteId}/email-preview`;
+  const printFileDocType = documentType === 'confirmation' ? 'order_confirmation' : 'sales_quote';
   const docLabel = documentType === 'confirmation' ? 'Auftragsbestätigung' : 'Angebot';
   const docNumber = documentNumber || quote?.quote_number || quote?.confirmation_number || '';
   const [sendingEmail, setSendingEmail] = useState(false);
@@ -20,11 +32,32 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
   const [emailLanguage, setEmailLanguage] = useState('de');
   const [customFileAttachment, setCustomFileAttachment] = useState(null);
   const [emailCustomers, setEmailCustomers] = useState([]);
+  const [customerSearch, setCustomerSearch] = useState('');
   const [emailForm, setEmailForm] = useState({
     recipient_emails: [],
     subject: '',
     message: ''
   });
+
+  // Druckdaten der Positionen. Beim Angebot und der AB gingen sie bisher nie
+  // mit — deshalb standardmäßig nichts angehakt, sonst verschickte der erste
+  // Versand nach dem Update ungefragt Kundendateien zurück an den Kunden.
+  const printFiles = usePrintFiles(apiClient, printFileDocType, quoteId, {
+    enabled: show,
+    defaultSelected: false,
+  });
+
+  // Die Kundenliste umfasst den gesamten Stamm — ohne Suche wird das Dropdown
+  // schnell unbenutzbar. Gesucht wird auch über die Kundennummer, weil im
+  // Alltag oft danach gegriffen wird.
+  const filteredCustomers = useMemo(() => {
+    const needle = customerSearch.trim().toLowerCase();
+    if (!needle) return emailCustomers;
+    return emailCustomers.filter(c =>
+      customerName(c).toLowerCase().includes(needle)
+      || (c.customer_number || '').toLowerCase().includes(needle)
+      || customerEmail(c).toLowerCase().includes(needle));
+  }, [emailCustomers, customerSearch]);
 
   useEffect(() => {
     if (show && quote) initEmailModal();
@@ -32,6 +65,8 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
 
   const initEmailModal = async () => {
     setCustomEmail('');
+    // Das Modal bleibt gemountet — ohne Reset klebte die Suche des letzten Aufrufs.
+    setCustomerSearch('');
     setSelectedAttachments([]);
     setCustomFileAttachment(null);
     setEmailLanguage('de');
@@ -135,11 +170,15 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
             message: emailForm.message,
             language: emailLanguage,
             attachment_ids: selectedAttachments,
+            selected_file_ids: printFiles.selectedIds,
             custom_attachment: customFileAttachment
           })
         )
       );
-      const attachmentText = selectedAttachments.length > 0 ? ` mit ${selectedAttachments.length} zusätzlichen Anlage(n)` : '';
+      const extras = [];
+      if (printFiles.selectedIds.length > 0) extras.push(`${printFiles.selectedIds.length} Druckdatei(en)`);
+      if (selectedAttachments.length > 0) extras.push(`${selectedAttachments.length} zusätzliche Anlage(n)`);
+      const attachmentText = extras.length > 0 ? ` mit ${extras.join(' und ')}` : '';
       toast({ title: "E-Mail(s) gesendet", description: `${docLabel} wurde an ${emailForm.recipient_emails.length} Empfänger gesendet${attachmentText}` });
       onClose();
       onDataRefresh();
@@ -189,15 +228,26 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
           {/* Kunde auswählen */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Kunde auswählen</label>
+            <SearchField
+              className="mb-2"
+              value={customerSearch}
+              onChange={setCustomerSearch}
+              placeholder="Kunde, Kundennummer oder E-Mail suchen..."
+              resultCount={filteredCustomers.length}
+              totalCount={emailCustomers.length}
+              entityLabel="Kunden"
+              emptyText="Kein Kunde gefunden"
+              testId="customer-search"
+            />
             <select
               className="form-input w-full"
               onChange={(e) => { if (e.target.value) { onCustomerSelect(e.target.value); e.target.value = ''; } }}
               data-testid="customer-select"
             >
               <option value="">-- Kunde wählen --</option>
-              {emailCustomers.map(c => {
-                const custEmail = c.email || c.email_order_confirmation || c.email_invoices || c.contacts?.[0]?.email || '';
-                const custName = c.company || c.company_name || `${c.first_name || ''} ${c.last_name || ''}`.trim();
+              {filteredCustomers.map(c => {
+                const custEmail = customerEmail(c);
+                const custName = customerName(c);
                 return (
                   <option key={c.id} value={c.id}>{custName}{custEmail ? ` (${custEmail})` : ''}</option>
                 );
@@ -276,6 +326,17 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
             />
           </div>
 
+          {/* Druckdaten der Positionen */}
+          <PrintDataSelector
+            files={printFiles.files}
+            loading={printFiles.loading}
+            selectedIds={printFiles.selectedIds}
+            onToggle={printFiles.toggle}
+            onSetAll={printFiles.setAll}
+            testId="quote-print-data"
+            hint={`Diese Dateien hängen an den Positionen. Standardmäßig wird keine mitgeschickt — wählen Sie aus, was der Empfänger zum ${docLabel} bekommen soll.`}
+          />
+
           {/* Feste Anlagen */}
           {emailAttachments.length > 0 && (
             <div>
@@ -323,7 +384,8 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
               <>
                 <Send className="h-4 w-4 mr-2" />
                 An {emailForm.recipient_emails?.length || 0} Empfänger senden
-                {selectedAttachments.length > 0 && ` (+${selectedAttachments.length} Anlage${selectedAttachments.length > 1 ? 'n' : ''})`}
+                {(selectedAttachments.length + printFiles.selectedIds.length) > 0
+                  && ` (+${selectedAttachments.length + printFiles.selectedIds.length} Anhang/Anhänge)`}
               </>
             )}
           </Button>

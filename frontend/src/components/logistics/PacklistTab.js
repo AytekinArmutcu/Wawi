@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, Package, FileText, Combine, Search, Download, Loader2, Save, Flame, PackageCheck, Unlink, EyeOff, Clock, CalendarClock, X, Undo2, FlaskConical, Warehouse, SplitSquareHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, Package, FileText, Combine, Search, Download, Save, Flame, PackageCheck, Unlink, EyeOff, Clock, CalendarClock, X, Undo2, FlaskConical, Warehouse, SplitSquareHorizontal } from 'lucide-react';
 import apiClient from '../../utils/apiClient';
 import { useConfirm } from '../../hooks/useConfirm';
 import ScheduledSendModal from './ScheduledSendModal';
 import SplitOffModal from './SplitOffModal';
 import SampleBookingModal from '../warehouse/SampleBookingModal';
 import PacklistBadgeFilters from './PacklistBadgeFilters';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 
 /** Berechnet aktuelle ISO-Woche und liefert KW-Infos des Items */
 const getItemWeekInfo = (item) => {
@@ -71,35 +72,29 @@ const formatScheduled = (value) => {
 };
 
 const LaufzettelButton = ({ item, toast }) => {
-  const [loading, setLoading] = useState(false);
-
-  const openLaufzettel = async () => {
-    setLoading(true);
-    try {
-      let url;
-      if (item.running_sheet_id) {
-        url = `/running-sheets/${item.running_sheet_id}/pdf`;
-      } else if (item.quote_id) {
-        url = `/running-sheets/by-quote/${item.quote_id}/pdf`;
-      } else {
-        toast({ title: "Hinweis", description: "Kein Laufzettel vorhanden", variant: "destructive" });
-        setLoading(false);
-        return;
-      }
-      const res = await apiClient.get(url, { responseType: 'blob' });
-      const blob = new Blob([res.data], { type: 'application/pdf' });
-      const blobUrl = window.URL.createObjectURL(blob);
-      window.open(blobUrl, '_blank');
-    } catch {
-      toast({ title: "Fehler", description: "Laufzettel konnte nicht geladen werden", variant: "destructive" });
+  // Kein Ladezustand mehr: der Laufzettel wird als Server-URL im neuen Tab
+  // geöffnet (`utils/downloadFile.openPdfInNewTab`) — es gibt keinen
+  // Zwischenschritt, auf den zu warten wäre. Bewusst kein Blob: Chrome
+  // blockiert `blob:`-URLs im Iframe.
+  const openLaufzettel = () => {
+    let url;
+    if (item.running_sheet_id) {
+      url = `/running-sheets/${item.running_sheet_id}/pdf`;
+    } else if (item.quote_id) {
+      url = `/running-sheets/by-quote/${item.quote_id}/pdf`;
+    } else {
+      toast({ title: "Hinweis", description: "Kein Laufzettel vorhanden", variant: "destructive" });
+      return;
     }
-    setLoading(false);
+    if (!openPdfInNewTab(url)) {
+      toast({ title: "Fehler", description: "Laufzettel konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
+    }
   };
 
   return (
     <Button size="sm" variant="outline" className="text-xs h-7" onClick={openLaufzettel}
-      disabled={loading} data-testid={`laufzettel-btn-${item.id}`}>
-      {loading ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <FileText className="h-3 w-3 mr-1" />}
+      data-testid={`laufzettel-btn-${item.id}`}>
+      <FileText className="h-3 w-3 mr-1" />
       Laufzettel
     </Button>
   );
@@ -107,7 +102,7 @@ const LaufzettelButton = ({ item, toast }) => {
 
 const EURO_PALLET = { width: 80, length: 120, height: 14.4 };
 
-const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onScheduleSend, onCancelSchedule, onReturnToPacklist, onBookSample, onSplitOff }) => {
+const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onScheduleSend, onCancelSchedule, onReturnToPacklist, onBookSample, onCancelSampleRequest, onSplitOff }) => {
   const [local, setLocal] = useState({
     quantity_packed: item.quantity_packed ?? 0,
     status: item.status || 'offen',
@@ -190,7 +185,7 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
               <Button size="sm" className="text-xs h-7 bg-[#86154B] hover:bg-[#6e1140]"
                 data-testid={`send-to-warehouse-${item.id}`}
                 onClick={() => onSendToWarehouse([item.id])}>
-                <PackageCheck className="h-3 w-3 mr-1" /> An Verpackung senden
+                <PackageCheck className="h-3 w-3 mr-1" /> An Kommissionierung senden
               </Button>
               <Button size="sm" variant="outline" className="text-xs h-7"
                 data-testid={`schedule-send-${item.id}`}
@@ -198,12 +193,32 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
                 onClick={() => onScheduleSend([item.id])}>
                 <CalendarClock className="h-3 w-3 mr-1" /> Geplant senden...
               </Button>
-              <Button size="sm" variant="outline" className="text-xs h-7"
-                data-testid={`book-sample-${item.id}`}
-                title="Menge ins Musterlager buchen"
-                onClick={() => onBookSample(item)}>
-                <FlaskConical className="h-3 w-3 mr-1" /> Als Muster buchen
-              </Button>
+              {/* Wurde im Wareneingang schon ein Muster zurückbehalten, ist die
+                  Menge dort längst abgezogen — dann nur der Hinweis. */}
+              {item.incoming_sample_quantity > 0 ? (
+                <span className="text-[11px] text-gray-500 bg-gray-100 px-2 py-1 rounded inline-flex items-center gap-1"
+                  data-testid={`incoming-sample-hint-${item.id}`}>
+                  <FlaskConical className="h-3 w-3" />
+                  Muster: {item.incoming_sample_quantity.toLocaleString('de-DE')} Stk. im Wareneingang
+                </span>
+              ) : item.sample_request ? (
+                <span className="text-[11px] font-semibold text-purple-700 bg-purple-100 px-2 py-1 rounded inline-flex items-center gap-1"
+                  data-testid={`sample-request-badge-${item.id}`}>
+                  <FlaskConical className="h-3 w-3" />
+                  Muster beauftragt: {item.sample_request.quantity.toLocaleString('de-DE')} Stk.
+                  <button type="button" className="ml-1 underline hover:no-underline"
+                    onClick={() => onBookSample(item)}>ändern</button>
+                  <button type="button" className="underline hover:no-underline"
+                    onClick={() => onCancelSampleRequest(item)}>verwerfen</button>
+                </span>
+              ) : (
+                <Button size="sm" variant="outline" className="text-xs h-7"
+                  data-testid={`book-sample-${item.id}`}
+                  title="Musterentnahme für Lager/Kommissionierung beauftragen"
+                  onClick={() => onBookSample(item)}>
+                  <FlaskConical className="h-3 w-3 mr-1" /> Muster entnehmen
+                </Button>
+              )}
               <Button size="sm" variant="outline" className="text-xs h-7"
                 data-testid={`split-off-lager-${item.id}`}
                 title="Menge als Lagerware in den Lagerbestand buchen"
@@ -212,7 +227,7 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
               </Button>
               <Button size="sm" variant="outline" className="text-xs h-7"
                 data-testid={`split-off-teilbestellung-${item.id}`}
-                title="Teilmenge an die Verpackung senden, Rest bleibt offen"
+                title="Teilmenge an die Kommissionierung senden, Rest bleibt offen"
                 onClick={() => onSplitOff(item, 'teilbestellung')}>
                 <SplitSquareHorizontal className="h-3 w-3 mr-1" /> Teilbestellung
               </Button>
@@ -235,7 +250,7 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
             <Button size="sm" variant="outline" className="text-xs h-7 border-amber-300 text-amber-700 hover:bg-amber-50"
               data-testid={`return-to-packlist-${item.id}`}
               onClick={() => onReturnToPacklist([item.id])}>
-              <Undo2 className="h-3 w-3 mr-1" /> Zurück in Packliste
+              <Undo2 className="h-3 w-3 mr-1" /> Zurück in Pickliste
             </Button>
           )}
         </div>
@@ -427,8 +442,10 @@ const PacklistTab = ({ toast }) => {
     }
   };
 
-  /** Musterlager-Buchung aus der Packliste – nutzt dasselbe Modal wie der
-   *  Wareneingang, nur mit `quantity_production` als Bezugsmenge. */
+  /** Musterentnahme beauftragen – nutzt dasselbe Modal wie der Wareneingang,
+   *  nur mit `quantity_production` als Bezugsmenge. Gebucht wird hier noch
+   *  nichts: die Menge sinkt erst, wenn Lager/Verpackung die Entnahme
+   *  bestätigt. */
   const openSampleModal = (item) => setSampleModal({ open: true, item, submitting: false });
   const closeSampleModal = () => setSampleModal({ open: false, item: null, submitting: false });
 
@@ -439,16 +456,32 @@ const PacklistTab = ({ toast }) => {
         packing_item_id: sampleModal.item.id,
         quantity, location, note,
       });
-      toast({ title: 'Ins Musterlager gebucht', description: res.data.message });
+      toast({ title: 'Musterentnahme beauftragt', description: res.data.message });
       closeSampleModal();
       loadItems();
     } catch (err) {
       toast({
         title: 'Fehler',
-        description: err.response?.data?.detail || 'Musterbuchung fehlgeschlagen',
+        description: err.response?.data?.detail || 'Beauftragung fehlgeschlagen',
         variant: 'destructive',
       });
       setSampleModal((prev) => ({ ...prev, submitting: false }));
+    }
+  };
+
+  /** Offenen Musterauftrag wieder zurücknehmen (es war nie etwas abgezogen). */
+  const cancelSampleRequest = async (item) => {
+    if (!(await confirm(`Musterauftrag über ${item.sample_request?.quantity} Stk. verwerfen?`))) return;
+    try {
+      const res = await apiClient.delete(`/samples/packing-request/${item.id}`);
+      toast({ title: 'Verworfen', description: res.data.message });
+      loadItems();
+    } catch (err) {
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Verwerfen fehlgeschlagen',
+        variant: 'destructive',
+      });
     }
   };
 
@@ -501,10 +534,10 @@ const PacklistTab = ({ toast }) => {
   const returnToPacklist = async (itemIds) => {
     if (!itemIds || itemIds.length === 0) return;
     const ok = await confirm({
-      title: 'Zurück in Packliste',
+      title: 'Zurück in Pickliste',
       description: itemIds.length === 1
-        ? 'Soll diese Position aus Lager/Verpackung wieder zurück in die Packliste (Status "Offen") geholt werden? Eine bestehende Frachtgruppen-Zuordnung wird aufgehoben.'
-        : `Sollen ${itemIds.length} Positionen aus Lager/Verpackung wieder zurück in die Packliste (Status "Offen") geholt werden? Bestehende Frachtgruppen-Zuordnungen werden aufgehoben.`,
+        ? 'Soll diese Position aus Lager/Kommissionierung wieder zurück in die Pickliste (Status "Offen") geholt werden? Eine bestehende Frachtgruppen-Zuordnung wird aufgehoben.'
+        : `Sollen ${itemIds.length} Positionen aus Lager/Kommissionierung wieder zurück in die Pickliste (Status "Offen") geholt werden? Bestehende Frachtgruppen-Zuordnungen werden aufgehoben.`,
       confirmText: 'Zurückholen',
       cancelText: 'Abbrechen',
     });
@@ -626,13 +659,11 @@ const PacklistTab = ({ toast }) => {
     }
   });
 
-  const exportPdf = async () => {
-    try {
-      const res = await apiClient.get('/packing-items/pdf/export', { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([res.data]));
-      const a = document.createElement('a'); a.href = url; a.download = 'Packliste.pdf'; a.click();
-      window.URL.revokeObjectURL(url);
-    } catch { toast({ title: "Fehler", description: "PDF Export fehlgeschlagen", variant: "destructive" }); }
+  const exportPdf = () => {
+    // Im neuen Tab anzeigen statt herunterladen (`openPdfInNewTab`).
+    if (!openPdfInNewTab('/packing-items/pdf/export')) {
+      toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
+    }
   };
 
   // Check if selected items can be sent to warehouse (all must be status 'offen' and not scheduled)
@@ -736,6 +767,7 @@ const PacklistTab = ({ toast }) => {
             onCancelSchedule={cancelSchedule}
             onReturnToPacklist={returnToPacklist}
             onBookSample={openSampleModal}
+            onCancelSampleRequest={cancelSampleRequest}
             onSplitOff={openSplitOffModal}
           />
         )}
@@ -770,7 +802,7 @@ const PacklistTab = ({ toast }) => {
             <Button size="sm" className="h-8 text-xs bg-[#86154B] hover:bg-[#6e1140]" data-testid="send-to-warehouse-selected-btn"
               disabled={sendingToWarehouse}
               onClick={() => sendToWarehouse(selectedOpenItems.map(i => i.id))}>
-              <PackageCheck className="h-3.5 w-3.5 mr-1" /> An Verpackung ({selectedOpenItems.length})
+              <PackageCheck className="h-3.5 w-3.5 mr-1" /> An Kommissionierung ({selectedOpenItems.length})
             </Button>
           )}
           {selectedSchedulableItems.length >= 1 && (
@@ -783,7 +815,7 @@ const PacklistTab = ({ toast }) => {
             <Button size="sm" variant="outline" className="h-8 text-xs border-amber-300 text-amber-700 hover:bg-amber-50"
               data-testid="return-to-packlist-selected-btn"
               onClick={() => returnToPacklist(selectedReturnableItems.map(i => i.id))}>
-              <Undo2 className="h-3.5 w-3.5 mr-1" /> Zurück in Packliste ({selectedReturnableItems.length})
+              <Undo2 className="h-3.5 w-3.5 mr-1" /> Zurück in Pickliste ({selectedReturnableItems.length})
             </Button>
           )}
           <Button size="sm" variant="outline" className="h-8 text-xs" onClick={exportPdf} data-testid="export-packlist-pdf">
@@ -810,7 +842,7 @@ const PacklistTab = ({ toast }) => {
       ) : filtered.length === 0 ? (
         <div className="text-center py-12 text-gray-400">
           <Package className="h-10 w-10 mx-auto mb-2 opacity-50" />
-          <p className="text-sm">Keine Positionen in der Packliste</p>
+          <p className="text-sm">Keine Positionen in der Pickliste</p>
           <p className="text-xs mt-1">Importieren Sie Positionen aus einer Bestellung</p>
         </div>
       ) : (
@@ -897,7 +929,7 @@ const PacklistTab = ({ toast }) => {
                         data-testid={`send-to-warehouse-group-${gid}`}
                         disabled={sendingToWarehouse}
                         onClick={() => sendToWarehouse(gItems.map(i => i.id))}>
-                        <PackageCheck className="h-3 w-3 mr-1" /> An Verpackung senden
+                        <PackageCheck className="h-3 w-3 mr-1" /> An Kommissionierung senden
                       </Button>
                     )}
                     {allOffen && !isGroupScheduled && (
@@ -939,7 +971,9 @@ const PacklistTab = ({ toast }) => {
         item={sampleModal.item}
         submitting={sampleModal.submitting}
         quantityLabel="Offene Menge"
-        hint="Wird direkt von der offenen Menge dieser Position abgezogen."
+        hint="Wird als Auftrag an Lager/Kommissionierung hinterlegt. Die Menge sinkt erst, wenn die Entnahme dort bestätigt wird."
+        confirmLabel="Entnahme beauftragen"
+        title="Musterentnahme beauftragen"
       />
 
       <SplitOffModal

@@ -43,7 +43,9 @@ async def get_dashboard_stats(current_user: User = Depends(get_current_user)):
     # Eingelagerte Menge: Lagerware des systemweiten Lager-Kunden im Status
     # `offen`. Gleiche Zählweise wie Logistik → Lagerbestand.
     warehouse_stock_quantity = 0
-    from services.logistics_service import ensure_warehouse_customer
+    from services.logistics_service import (
+        ensure_warehouse_customer, get_internal_warehouse_stock,
+    )
     warehouse = await ensure_warehouse_customer(db)
     if warehouse:
         stock_result = await db.packing_items.aggregate([
@@ -52,6 +54,12 @@ async def get_dashboard_stats(current_user: User = Depends(get_current_user)):
         ]).to_list(1)
         if stock_result:
             warehouse_stock_quantity = int(stock_result[0].get("total") or 0)
+
+    # Leere/knappe Lagerware. Bewusst über dieselbe Aggregation wie der
+    # Lagerbestand-Tab statt über eine eigene Query — sonst gäbe es zwei
+    # Auffassungen davon, wann eine Ware kritisch ist.
+    stock_overview = await get_internal_warehouse_stock(db)
+    critical_stock_articles = int(stock_overview["totals"].get("kritisch") or 0)
 
     return DashboardStats(
         total_articles=total_articles,
@@ -62,5 +70,6 @@ async def get_dashboard_stats(current_user: User = Depends(get_current_user)):
         overdue_invoices=overdue_invoices,
         total_credit_notes=total_credit_notes,
         total_commissions=total_commissions,
-        warehouse_stock_quantity=warehouse_stock_quantity
+        warehouse_stock_quantity=warehouse_stock_quantity,
+        critical_stock_articles=critical_stock_articles
     )

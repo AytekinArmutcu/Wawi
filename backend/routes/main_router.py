@@ -12,6 +12,7 @@ from .customer_files import router as customer_files_router
 from .suppliers import router as suppliers_router
 from .articles import router as articles_router
 from .samples import router as samples_router
+from .stock_articles import router as stock_articles_router
 from .invoices import router as invoices_router
 from .datev import router as datev_router
 from .sales import router as sales_router
@@ -32,6 +33,7 @@ api_router.include_router(customer_files_router, tags=["Customer Files"])
 api_router.include_router(suppliers_router, tags=["Suppliers"])
 api_router.include_router(articles_router, tags=["Articles & Stock"])
 api_router.include_router(samples_router, tags=["Muster"])
+api_router.include_router(stock_articles_router, tags=["Lagerware"])
 api_router.include_router(invoices_router, tags=["Invoices & Accounting"])
 api_router.include_router(datev_router, tags=["DATEV-Export"])
 api_router.include_router(sales_router, tags=["Sales"])

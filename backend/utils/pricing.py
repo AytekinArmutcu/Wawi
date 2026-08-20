@@ -45,6 +45,30 @@ def sum_cliche(items: list, multipliers: dict = None) -> float:
     return round(sum(calculate_item_cliche(it, multipliers) for it in (items or [])), 2)
 
 
+def effective_quantity(item: dict) -> int:
+    """Die **freigegebene** Menge einer Position.
+
+    Bei der Freigabe wählt man eine der Staffelmengen; sie landet in
+    ``selected_quantity``, während ``quantity`` die ursprünglich angebotene
+    Basismenge bleibt. Wer danach ``quantity`` liest, arbeitet mit der falschen
+    Zahl — genau das ließ Bestellung, Produktionsplan und Auftragsbestätigung
+    eine andere Menge zeigen als freigegeben wurde.
+
+    ``calculate_item_total`` rechnete schon immer so; alle übrigen Stellen
+    ziehen die Menge jetzt ebenfalls hierüber.
+    """
+    selected = item.get("selected_quantity")
+    if selected not in (None, ""):
+        try:
+            return int(selected)
+        except (TypeError, ValueError):
+            pass
+    try:
+        return int(item.get("quantity") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def calculate_item_total(item: dict, quote_status: str = None) -> float:
     """Calculate total_price for a quote/order item, considering variants and approval status.
     
@@ -143,7 +167,7 @@ def document_lines(items: list, multipliers: dict = None) -> list:
         if cliche > 0:
             suffix = f" (Faktor {factor})" if factor > 1 else ""
             lines.append({
-                "name": f"Klischeekosten zu {name}{suffix}"[:250],
+                "name": f"Klischeekosten pro Farbe zu {name}{suffix}"[:250],
                 "description": None,
                 "quantity": 1.0,
                 "price": cliche,

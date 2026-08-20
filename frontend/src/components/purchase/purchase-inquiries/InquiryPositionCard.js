@@ -72,8 +72,18 @@ const InquiryPositionCard = ({
     <div className="grid grid-cols-4 gap-4">
       <div>
         <label className="form-label">Lieferant</label>
-        <select className="form-input" value={position.supplier_id}
-          onChange={(e) => { const s = suppliers.find(s => s.id === e.target.value); updatePosition(index, 'supplier_id', e.target.value); updatePosition(index, 'supplier_name', s?.name || ''); }}>
+        {/* ID und Name gehören zusammen und gehen deshalb als **ein** Patch
+            raus (`updatePositionFields`) — zwei Einzelaufrufe waren genau der
+            Grund, warum die Auswahl im Dropdown nicht stehen blieb. */}
+        <select className="form-input" value={position.supplier_id || ''}
+          onChange={(e) => {
+            const s = suppliers.find(x => x.id === e.target.value);
+            updatePositionFields(index, {
+              supplier_id: e.target.value,
+              supplier_name: s?.name || '',
+            });
+          }}
+          data-testid={`inquiry-supplier-${index}`}>
           <option value="">Lieferant wählen...</option>
           {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { PackageCheck, Check, Flame, Search, Combine, Save, CheckCircle2, ChevronDown, ChevronRight, EyeOff, Unlink, Layers, Info, AlertTriangle } from 'lucide-react';
+import { PackageCheck, Check, Flame, Search, Combine, Save, CheckCircle2, ChevronDown, ChevronRight, EyeOff, Unlink, Layers, Info, AlertTriangle, FlaskConical } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { useToast } from '../../hooks/use-toast';
@@ -151,7 +151,7 @@ const ExpandedPackingForm = ({ item, editedFields, setFieldValue, isGrouped }) =
       )}
       {item.notes && (
         <div>
-          <label className="text-xs text-gray-500">Notiz aus Packliste</label>
+          <label className="text-xs text-gray-500">Notiz aus Pickliste</label>
           <p className="text-sm text-gray-600 bg-white border rounded px-2 py-1.5">{item.notes}</p>
         </div>
       )}
@@ -242,6 +242,29 @@ const VerpackungTab = ({ apiClient }) => {
     } catch {
       toast({ title: "Fehler", variant: "destructive" });
     } finally { setMarkingDone(false); }
+  };
+
+  /**
+   * Musterentnahme bestätigen: erst jetzt sinkt die Menge und der Musterbestand
+   * entsteht. Beauftragt wird der Auftrag in der Packliste.
+   */
+  const [confirmingSample, setConfirmingSample] = useState(null);
+
+  const confirmSampleRequest = async (item) => {
+    setConfirmingSample(item.id);
+    try {
+      const res = await apiClient.post(`/samples/packing-request/${item.id}/confirm`);
+      toast({ title: 'Muster entnommen', description: res.data.message });
+      loadItems();
+    } catch (err) {
+      toast({
+        title: 'Fehler',
+        description: err.response?.data?.detail || 'Bestätigung fehlgeschlagen',
+        variant: 'destructive',
+      });
+    } finally {
+      setConfirmingSample(null);
+    }
   };
 
   // Pallet group management
@@ -412,6 +435,30 @@ const VerpackungTab = ({ apiClient }) => {
             </div>
           </div>
         </div>
+        {/* Offener Musterauftrag aus der Packliste — bewusst immer sichtbar,
+            nicht erst beim Aufklappen: er ist ein Arbeitsauftrag. */}
+        {item.sample_request && (
+          <div className="mx-3 mb-2 px-3 py-2 rounded border border-purple-200 bg-purple-50 flex items-center justify-between gap-3"
+            data-testid={`sample-request-${item.id}`}>
+            <div className="flex items-center gap-2 text-sm">
+              <FlaskConical className="h-4 w-4 text-purple-700 shrink-0" />
+              <span className="text-purple-900">
+                <strong>Muster entnehmen: {(item.sample_request.quantity || 0).toLocaleString('de-DE')} Stk.</strong>
+                {item.sample_request.location && ` · Lagerplatz ${item.sample_request.location}`}
+                {item.sample_request.note && ` · ${item.sample_request.note}`}
+              </span>
+            </div>
+            <Button
+              size="sm"
+              className="h-7 text-xs bg-purple-700 hover:bg-purple-800 shrink-0"
+              disabled={confirmingSample === item.id}
+              onClick={(e) => { e.stopPropagation(); confirmSampleRequest(item); }}
+              data-testid={`confirm-sample-${item.id}`}
+            >
+              <Check className="h-3.5 w-3.5 mr-1" /> Muster entnommen
+            </Button>
+          </div>
+        )}
         {expanded && (
           <>
             {item.shipping_info && !item.freight_group_id && !item.pallet_group_id && (
@@ -595,7 +642,7 @@ const VerpackungTab = ({ apiClient }) => {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex gap-4 items-center">
           <div className="bg-gray-50 rounded-lg px-4 py-2.5 text-sm">
-            <span className="text-gray-500">In Verpackung:</span> <span className="font-bold">{items.length}</span> Positionen
+            <span className="text-gray-500">In Kommissionierung:</span> <span className="font-bold">{items.length}</span> Positionen
           </div>
           {anonymousCount > 0 && (
             <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-indigo-100 text-indigo-700">
@@ -634,8 +681,8 @@ const VerpackungTab = ({ apiClient }) => {
       ) : items.length === 0 ? (
         <div className="text-center py-12 text-gray-400">
           <PackageCheck className="h-10 w-10 mx-auto mb-2 opacity-30" />
-          <p>Keine Positionen in der Verpackung</p>
-          <p className="text-xs mt-1 text-gray-300">Positionen werden aus der Packliste (Logistik) hierher gesendet</p>
+          <p>Keine Positionen in der Kommissionierung</p>
+          <p className="text-xs mt-1 text-gray-300">Positionen werden aus der Pickliste (Logistik) hierher gesendet</p>
         </div>
       ) : (
         <>

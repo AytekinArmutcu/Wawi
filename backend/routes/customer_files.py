@@ -20,7 +20,9 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from models import CustomerFileCreate, CustomerFileMeta, User
 from .helpers import (
     MAX_CUSTOMER_FILE_BYTES,
+    PRINT_FILE_SOURCES,
     build_file_usages,
+    collect_print_files,
     decode_file_data,
     default_display_name,
     get_current_user,
@@ -158,6 +160,32 @@ async def download_customer_file(file_id: str, current_user: User = Depends(get_
         media_type=doc.get("file_type") or "application/octet-stream",
         headers={"Content-Disposition": disposition},
     )
+
+
+@router.get("/print-files/{document_type}/{document_id}")
+async def list_document_print_files(
+    document_type: str,
+    document_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    """Druckdaten, die beim Mailversand dieses Belegs zur Auswahl stehen.
+
+    Speist die Auswahlliste im Versand-Dialog. Enthält auch die Dateien der
+    Vorbelege (Anfrage → Angebot → Bestellung → AB), dedupliziert über
+    ``file_id``. Der Versand bekommt anschließend nur noch die ausgewählten
+    IDs als ``selected_file_ids``.
+    """
+    if document_type not in PRINT_FILE_SOURCES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unbekannte Belegart: {document_type}",
+        )
+    db = get_db()
+    collection = PRINT_FILE_SOURCES[document_type][0]
+    if not await db[collection].find_one({"id": document_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="Beleg nicht gefunden")
+
+    return await collect_print_files(db, document_type, document_id)
 
 
 @router.get("/customers/{customer_id}/files")

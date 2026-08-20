@@ -1174,3 +1174,1341 @@ Inventory management system ("Lager") with complete overhaul, core data model re
 - **Betroffene Dateien:** `deploy/README-Server.md` (Troubleshooting-Tabelle um
   alle drei Fälle ergänzt, Warnhinweis vor Schritt 5 „Starten").
 - **Verifikation:** Nutzer bestätigt — Login und Zertifikat funktionieren.
+
+### Angebot direkt anlegen, ohne vorherige Anfrage – COMPLETED 2026-08-14
+- **Wunsch:** „Ich würde jetzt gerne ermöglichen, dass man aus Verkauf/Angebot ein Angebot erstellen kann, ohne vorher eine Anfrage zu machen. Genau dann muss man halt alle Informationen, die man dafür braucht, einmal dort eingeben können und das dann halt weiter benutzt werden im weiteren Prozess."
+- **Zuschnitt (per Rückfrage bestätigt):** voller Erfassungsumfang inklusive Staffel-Varianten mit EK/VK, inline auf `/sales/quotes` (Muster der Anfragenseite), **nur Neuanlage** — bestehende Angebote werden weiter auf der Detailseite bearbeitet.
+- **Ausgangslage:** Angebote entstanden ausschließlich per Konvertierung (`sales.py::convert_inquiry_to_quote`, `purchase.py::convert_purchase_inquiry_to_sales_quote` und der Schatten-Quote des Produktionsplan-Quick-Create). Ein `POST /sales-quotes` gab es nicht, `SalesQuoteCreate` war toter Code, und die Angebotsliste sagte im Leerzustand ausdrücklich „Erstellen Sie Angebote aus Verkaufs- oder Einkaufsanfragen".
+- **Warum kein Schatten-Beleg:** Kein Folgeschritt greift auf `sales_inquiries` zu — `approve`, PDF, E-Mail, `convert-to-confirmation` und `convert-to-purchase-order` kommen ohne Anfrage aus. Es genügt, das Angebot vollständig zu befüllen. Die Projektnummer zieht der neue Endpunkt selbst über `generate_project_number()`, sonst fehlte das Angebot in `GET /project/{n}/documents` und die Folgebelege erbten nichts.
+- **`prepare_inquiry_for_mongo` ist für Angebote die falsche Funktion.** Sie ruft `deduplicate_inquiry_items`, das zwei Positionen mit gleichem Fingerprint zusammenführt. Im Angebot ist „gleiche Spezifikation, andere Menge oder anderer Lieferant" ein legitimer Zwei-Positionen-Fall — die zweite Position samt EK/VK wäre stillschweigend verschwunden. Herausgelöst wurde deshalb nur die ID-Vergabe als `helpers/inquiries.ensure_item_ids`, die `prepare_inquiry_for_mongo` jetzt ebenfalls benutzt.
+- **`price_per_1000` ist im Angebot der VK.** `utils/pricing.calculate_item_total` rechnet ohne Varianten `price_per_1000 × Menge / 1000` als Warenwert; `purchase.py:2017` setzt dort bewusst den EK ein (`ek_price if ek_price else vk_price`). Dieses Vorbild wurde **nicht** kopiert — sonst stünde der Einkaufspreis als Kundenpreis im PDF. Der Einkauf läuft über `purchase_price_per_1000`.
+- **Gemeinsamer Item-Bauer `sales.py::build_quote_item`** statt einer dritten Kopie der Feldliste: `convert_inquiry_to_quote` nutzt ihn jetzt ebenfalls. Er normalisiert `unit_price`/`total_price`, reichert Varianten **und** Position mit `supplier_delivery_time_*` aus dem Lieferantenstamm an (bisher nur im EA-Pfad) und **spiegelt die Basis-Variante auf Positionsebene**, wo die Positionsfelder leer sind. Letzteres ist kein Schönheitsfehler: `convert-to-purchase-order` fällt auf die Positionsfelder zurück, wenn die Varianten-Auflösung nicht greift, und gruppiert die Bestellungen über `item.supplier_id`.
+- **`_auto_link_articles` muss hier laufen.** Die beiden Konvertierungen rufen es nicht, weil die Anfrage die Artikel-Variante schon angelegt hat — ohne Anfrage gäbe es sonst nie eine.
+- **Vorab-Validierung `SalesQuote(**doc)` vor dem `insert_one`:** eine unvollständige Position schlüge sonst erst beim Öffnen der Detailseite als 500 auf (dort hängt `response_model=SalesQuote`), nicht als sichtbarer Fehler beim Anlegen.
+- **Transportkalkulation läuft bewusst nicht automatisch.** `_auto_calculate_transport` feuert einen Make.com-Webhook mit 2ⁿ−1 Gewichtskombinationen und liest `total_price` + `weight_per_1000`; beim handerfassten Angebot steht der VK oft erst nach der Variantenwahl fest. Die Detailseite hat den manuellen Transportrechner.
+- **Frontend — Wiederverwendung statt Klon:** `InquiryPositionForm` ist rein präsentational und wird unverändert übernommen (neue Prop `showOrderImport`, die nur den RPT-/Bestellimport-Block ausblendet). `QuoteVariantsSection` wurde **nicht** auf ein `variants + onChange`-Interface umgebaut — sie hat zwei Betriebsmodi (Direkt-PUT bzw. `editForm` inklusive Belegsummen) und acht indexbasierte `data-testid`-Familien. Stattdessen ist sie jetzt ein Named Export und läuft im Formular im **Adapter-Modus**: `editing={true}`, `quote={{ status: 'draft' }}`, `editForm`/`setEditForm` = Formular-State. Deshalb ist der State ein Objekt `{ items, subtotal, tax_amount, total_amount }` und kein nacktes Positions-Array. Die Summenlogik wanderte aus `QuoteItemCard` nach `quote/quoteTotals.js`, damit beide Seiten dieselbe nutzen.
+- **Drei Fallen beim Varianten-Lebenszyklus im Formular:** (1) `generateVariants` übernahm aus bestehenden Varianten **nicht** `selected_vk_per_1000` und `supplier_delivery_time_*` — jede Regeneration hätte die eingegebenen VK gelöscht (in `VariantsTable.js` ergänzt, für die Einkaufsanfrage ein No-Op). (2) Beim Tippen von „25000" durchläuft die Menge die Zwischenwerte 2, 25, 250 …; deshalb Debounce (600 ms) plus Orphan-Cache je Position, der EK/VK zu bereits gesehenen Kombinationen festhält. (3) `staffed_prices[].quantity` ist eine Zahl, `position.quantity` startet als String — ohne `Number()`-Normalisierung entstünden Duplikat-Varianten und die Basis-Zeile würde nie erkannt.
+- **Betroffene Dateien:** neu `frontend/src/components/sales/quote/form/{useQuoteForm.js,QuoteFormView.js,QuotePositionForm.js}`, `frontend/src/components/sales/quote/quoteTotals.js`, `backend/tests/test_sales_quote_direct_create.py`; geändert `backend/routes/sales.py`, `backend/routes/helpers/{inquiries.py,__init__.py}`, `backend/models/{sales.py,__init__.py}`, `frontend/src/components/sales/SalesQuotesPage.js`, `frontend/src/components/sales/quote/QuoteItemCard.js`, `frontend/src/components/sales/salesinquiry/InquiryPositionForm.js`, `frontend/src/components/purchase/inquiry/VariantsTable.js`, `CLAUDE.md`.
+- **Verifikation:** `test_sales_quote_direct_create.py` **13 passed** — Nummern (ANG/PRJ), Detailseite lesbar (die zentrale Regression gegen fehlende `QuoteItem`-Pflichtfelder), Positionsfelder ohne Varianten mit VK ≠ EK, Varianten-Roundtrip inklusive Lieferzeit aus dem Stamm und Basis-Spiegelung, Klischee im Netto, zwei identische Positionen bleiben zwei, Artikel-Variante wird angelegt und beim zweiten Mal wiederverwendet, Liste + Projektakte, `check-conversions` ohne `inquiry_id`, Durchstich Freigabe → Bestellung (EK-basierter Wert, Split je Lieferant), 404/400. Zusätzlich der refaktorierte Konvertierungspfad VA → ANG mit 24 Einzelprüfungen gegengeprüft (alle Spezifikations-, Preis- und Alternativfelder, Projektnummer, `check-conversions`). Frontend: `npx craco build` „Compiled successfully", `eslint --config eslint.undefcheck.mjs` 0 Fehler.
+- **Klickpfad im Browser vom Nutzer bestätigt** (2026-08-14).
+- **Stolperstein:** Der Regressionslauf der **bestehenden** Suiten (`test_weitere_masse_fix.py` u. a.) hinterlässt Belege in der DB; 13 Belege vom 14.08. (AB, BEST, ANG, EA, VA) und 5 Artikel-Varianten am „Headerbeutel" wurden hinterher wieder entfernt, die Nummernkreise sind damit lückenlos. Zwölf der Altfehler in diesen Suiten sind vorbestehend (fest verdrahtete Kunden-/Beleg-IDs aus dem anderen Seed-Bestand, `variant_name` statt `variant_number`).
+
+#### Nachtrag 2026-08-14: Menge und Staffelmenge waren doppelt
+- **Rückmeldung des Nutzers:** „Wenn ich ein Angebot erstelle, kann ich Menge und Staffelmenge angeben, aber eigentlich sollte es entweder oder sein."
+- **Ursache:** Der Preisblock hatte ein eigenes Feld „Menge (Stück)", obwohl `InquiryPositionForm` darüber schon die Staffelmengen rendert — deren erste Zeile in der Anfrage mit „Menge:" beschriftet ist und dort per `useSalesInquiries.handleSubmit` die `quantity` liefert. Zwei Eingabestellen für denselben Wert.
+- **Fix:** Das separate Feld ist weg. `useQuoteForm.positionQuantity` leitet die Menge aus `staffed_prices[0]` ab; `applyTotals` schreibt sie bei jeder Änderung in die Position, damit Anzeige, Varianten-Erzeugung und Payload denselben Wert sehen. Der Preisblock zeigt sie nur noch an (rot „fehlt", solange keine da ist), neue Positionen bekommen eine leere Staffelzeile vorgegeben, und `handleSubmit` bricht mit Positionsnummer ab, wenn eine Menge fehlt.
+- **Betroffene Dateien:** `frontend/src/components/sales/quote/form/{useQuoteForm.js,QuotePositionForm.js}`, `CLAUDE.md` (§5.1b).
+- **Verifikation:** `npx craco build` „Compiled successfully", Undef-Check ohne Fehler. Der `ApprovalModal` sammelt die wählbaren Mengen über ein `Set` (`item.quantity` + Staffelmengen + Varianten) — die jetzt doppelte Basismenge erzeugt dort also keinen doppelten Eintrag.
+
+### Angebot duplizieren – COMPLETED 2026-08-14
+- **Wunsch:** „Ich würde gerne beim Verkauf/Angebot die Möglichkeit haben, das Angebot zu duplizieren mit Anpassungen. Also dann sollte die Nummer natürlich fortwährend weitergehen. Das ist für den Fall, wenn ein Kunde schon ein Angebot bekommen hat und diesmal das gleiche haben möchte, z. B. mit einer angepassten Menge. Aber auch andere Sachen sollen angepasst werden können. Und daraus sollte wie gewohnt auch eine AB erstellt werden können."
+- **Zuschnitt (per Rückfrage bestätigt):** Anpassung im **vorbefüllten Formular** (nicht auf der Detailseite), **Kunde wechselbar**, **neue Projektnummer**.
+- **Kein eigener Endpunkt.** Duplizieren ist dasselbe `POST /sales-quotes` wie die Direktanlage, nur mit vorbefülltem Formular: die Detailseite navigiert auf `/sales/quotes?duplicate=<id>`, `useQuoteForm.loadTemplateQuote` lädt das Angebot und mappt es über `positionFromQuoteItem`. Vorteil gegenüber einer serverseitigen Kopie: die Angebotsnummer wird erst beim Speichern gezogen — bricht man ab, entsteht weder ein halbfertiger Beleg noch eine Lücke im (zählenden) Nummernkreis. Und man bekommt die volle Erfassung inklusive Staffelmengen, Alternativen und Template-Feldern, die die Detailseite nur teilweise kann.
+- **Was die Kopie bewusst nicht mitnimmt:** die Freigabe (`approved`, `selected_quantity` **und** die `selected_*`-Auswahlen aus dem `ApprovalModal`), Teillieferungen, Transportkalkulation, Laufzettel und die Anfrage-Verweise. Bei den `selected_*` war das eine bewusste Korrektur der ursprünglichen Absicht: eine mitgeschleppte alte Materialauswahl würde in `convert-to-purchase-order` (`sales.py:1318-1348`) still die im Formular geänderte Spezifikation überschreiben, und das Formular hat keine Oberfläche, um sie zu korrigieren. Die Kopie ist ein Entwurf und durchläuft die Freigabe von vorn.
+- **Positions- und Varianten-IDs werden neu vergeben**, sonst trügen zwei Belege dieselben.
+- **Kundenwechsel:** `adoptAttachmentsForCustomer` kopiert die Positionsanhänge über `POST /customer-files/{id}/copy` in die Ablage des Zielkunden — ohne das hingen sie zwar am Beleg, wären aber in dessen Drucksachen unsichtbar (dieselbe Falle wie beim Bestellimport in `useSalesInquiries.buildImportedAttachments`). Lieferadresse und Zahlungsbedingungen zieht der Endpunkt ohnehin über `backfill_customer_data` vom neuen Kunden.
+- **Fallstrick Varianten-Regenerierung:** Der Debounce-Effekt im Hook baut die Varianten neu, sobald sich die Signatur einer Position ändert. Beim Vorbefüllen ist die Signatur unbekannt, der Effekt liefe also einmal los und ersetzte die geladenen Varianten samt EK/VK durch frisch generierte — bei quantity-only-Varianten mit anderem Ergebnis. `loadTemplateQuote` belegt deshalb `variantSigRef` **und** den Orphan-Cache vor dem ersten Effektlauf.
+- **Klischee-Faktor beim Vorbefüllen:** `applyTotals` nimmt jetzt die Farbanzahl-Optionen als Parameter. Beim Laden ist der `productSettings`-State im selben Tick noch leer, die Anfangssumme hätte den Faktor sonst mit 1 gerechnet.
+- **Betroffene Dateien:** `frontend/src/components/sales/quote/form/{useQuoteForm.js,QuoteFormView.js}`, `frontend/src/components/sales/{SalesQuotesPage.js,SalesQuoteDetailPage.js}`, `backend/models/sales.py` (`copied_from_quote_id/-number` in `SalesQuote` und `SalesQuoteCreate`), `backend/routes/sales.py`, `backend/tests/test_sales_quote_direct_create.py`, `CLAUDE.md` (§5.1b).
+- **Verifikation:** Suite auf **15 passed** erweitert (Kopie bekommt eigene Nummern und Verweis, Original bleibt unverändert, toter Verweis bricht das Anlegen nicht). Zusätzlich ein API-Durchstich, der das Frontend-Mapping nachbildet: Original mit Varianten + Einzelposition → zurückgelesen → Menge verdoppelt → Kopie auf einen **anderen** Kunden → 17 Einzelprüfungen grün (eigene Nummern, Verweis, Kundenwechsel samt Adresse, Varianten mit neuen IDs, VK/EK aus der Basis-Variante gespiegelt, Klischee und Template-Werte erhalten, Original unangetastet) → daraus **AB erzeugt**, die Menge und Projektnummer der Kopie übernimmt. Frontend: `npx craco build` „Compiled successfully", Undef-Check ohne Fehler.
+- **Klickpfad im Browser vom Nutzer bestätigt** (2026-08-14).
+
+### Muster: Löschen wird zweistufig, Filter nach Bestellung – COMPLETED 2026-08-14
+- **Wunsch:** „Wenn ich auf ‚löschen' klicke, dann soll es als ‚Aufgebraucht' gelten. Wenn ich beim ‚Aufgebrauch' noch mal auf ‚löschen' klicke, dann soll es erst wirklich gelöscht werden. Außerdem möchte ich bei den Mustern auch nach Bestellungen filtern können."
+- **„Aufgebraucht" gab es schon** — die Musterseite kennt den Zustand als Badge und meint damit schlicht `quantity == 0` (`SamplesPage.js`, Badge neben „Auf Lager"). Der Wunsch passt damit ohne neues Statusfeld auf das bestehende Modell: `DELETE /samples/{id}` bucht bei Bestand > 0 nur den Rest aus (Bewegung `out`, Notiz „Als aufgebraucht markiert") und löscht erst beim Aufruf auf einem aufgebrauchten Muster endgültig.
+- **Rechte (per Rückfrage):** Aufbrauchen darf **jeder Mitarbeiter** — dieselbe Person kann den Bestand über „Buchen → Entnahme" ohnehin auf 0 bringen, und der Schritt ist über eine Zubuchung umkehrbar. Das endgültige Löschen bleibt **Admins** vorbehalten; der Papierkorb erscheint bei aufgebrauchten Mustern deshalb nur für sie. Die Tabelle zeigt in der ersten Stufe ein `PackageX`-Symbol (wie das Badge), erst in der zweiten den Papierkorb.
+- **Fallstrick, der fast Datenreste hinterlassen hätte:** Die Aufräum-Fixtures in `test_samples.py` und `test_sample_from_packing_item.py` löschten Muster mit **einem** DELETE. Mit der neuen Semantik hätte das nur ausgebucht und die Einträge in der DB gelassen. Beide Fixtures löschen jetzt zweimal.
+- **Filter nach Bestellung:** Die Bestellnummer stand nur an den Bewegungen (`source_order_number`); ein Muster kann über mehrere Wareneingänge zusammenwachsen. Der Musterartikel führt sie deshalb zusätzlich als Liste `source_order_numbers` mit (`book_sample_in`, `$addToSet`), damit die Filterung wie alle anderen clientseitig laufen kann. `SampleFilterBar` bekam dafür das Flag `multi` — bei Listenfeldern gilt „enthält" statt Gleichheit —, und die Freitextsuche findet Bestellnummern mit. Ein Muster aus zwei Bestellungen erscheint bei beiden Filterwerten, mit vollem Bestand: es ist ein physischer Stapel, anteilig ginge nicht.
+- **Migration** `backend/scripts/migrate_sample_source_orders.py` zieht die Nummern für vorhandene Muster aus den Bewegungen nach (idempotent, `--dry-run`).
+- **Betroffene Dateien:** `backend/routes/samples.py`, `backend/models/sample.py`, `backend/services/sample_service.py`, neu `backend/scripts/migrate_sample_source_orders.py`, `frontend/src/components/SamplesPage.js`, `frontend/src/components/samples/{SampleFilterBar.jsx,SampleTable.jsx,useSamples.js}`, `backend/tests/{test_samples.py,test_sample_from_packing_item.py}`, `CLAUDE.md` (§5.5b).
+- **Verifikation:** `test_samples.py` + `test_sample_from_packing_item.py` **30 passed**, darunter vier neue Fälle (erste Stufe bucht aus und protokolliert die Bewegung, zweite Stufe löscht samt Historie, Aufbrauchen ist per Zubuchung umkehrbar, Bestellnummer landet ohne Doppeleintrag am Muster). Migration im Container: Probelauf, echter Lauf (2 Muster ergänzt, eines aus 3 Bestellungen, eines aus 2) und zweiter Lauf mit „nichts zu tun". Frontend: `npx craco build` „Compiled successfully", Undef-Check ohne Fehler.
+- **Nicht verifiziert:** der Klickpfad im Browser.
+
+#### Nachtrag 2026-08-14: Muster aus der Packliste wird zum Auftrag
+- **Wunsch:** „Wenn aus dem Wareneingang der Muster genommen wurde, da bitte aus der Packlist den Button ausblenden. Wenn es dann der Packliste gesagt wird: Muster entnehmen, dann soll die Menge nicht runtergehen sondern als Auftrag/Hinweis für Lager/Verpackung stehen … dann am besten mit einem Button bestätigen, dass es gemacht wurde, und dann erst die Zahl reduzieren."
+- **Warum das richtig ist:** Bisher zog `/samples/from-packing-item` sofort von `quantity_production` ab. Die Ware liegt zu dem Zeitpunkt aber noch im Stapel — auf dem Papier war sie weg, physisch noch da. Jetzt hinterlegt der Aufruf nur einen Auftrag (`sample_request` am Packing-Item), und `POST /samples/packing-request/{id}/confirm` erledigt beides gemeinsam: Musterbuchung **und** Mengenabzug. Damit ist die Menge nie doppelt gezählt. `DELETE /samples/packing-request/{id}` verwirft einen offenen Auftrag.
+- **Zuschnitt (per Rückfrage):** Der Auftrag ist in **Lager → Verpackung** sichtbar und wird dort bestätigt (nicht in der Packliste, nicht im Warenausgang). Der Musterbestand entsteht **erst beim Bestätigen**. Statt des ausgeblendeten Buttons steht in der Packliste ein Hinweis, wenn im Wareneingang schon Muster entnommen wurden.
+- **Bewusst ohne Statusprüfung beim Bestätigen:** Beauftragt wird in der Packliste (`offen`), erledigt wird in der Verpackung (`in_verpackung`) — eine Statusbedingung würde genau den vorgesehenen Weg blockieren.
+- **`incoming_sample_quantity`** kommt neu aus `logistics_service.enrich_packing_items_with_shipping_info`: Die Wareneingangs-Mustermenge steht nur auf der Bestellposition (`sample_quantity`), die Packliste braucht sie zum Ausblenden. Ein Batch-Query je Bestellung statt einer Auflösung pro Position. Das Backend lehnt die Beauftragung in dem Fall zusätzlich ab.
+- **Ein offener Auftrag je Position:** Ein zweiter Aufruf korrigiert die Menge, statt einen zweiten Auftrag anzulegen. In der Packliste wird der Button dann zum Badge „Muster beauftragt: 200 Stk." mit „ändern"/„verwerfen".
+- **Betroffene Dateien:** `backend/routes/samples.py`, `backend/models/logistics.py` (`sample_request`), `backend/services/logistics_service.py`, `frontend/src/components/logistics/PacklistTab.js`, `frontend/src/components/warehouse/{VerpackungTab.js,SampleBookingModal.jsx}`, `backend/tests/test_sample_from_packing_item.py`, `CLAUDE.md` (§5.5b).
+- **Verifikation:** `test_sample_from_packing_item.py` + `test_samples.py` **38 passed**. Die bestehenden Buchungstests laufen über einen Helfer weiter, der beide Stufen nacheinander ausführt; neu sind acht Fälle (Auftrag rührt die Menge nicht an und erzeugt keinen Musterbestand, Bestätigen bucht und zieht ab, zweiter Auftrag ersetzt den ersten, Verwerfen, Bestätigen ohne Auftrag → 400, Beauftragung gesperrt nach Wareneingangs-Muster, `incoming_sample_quantity` mit und ohne Wareneingangs-Muster). Dafür gibt es eine zweite Fixture, die das Muster **vor** dem Versand an die Logistik bucht — danach lehnt `/samples/from-incoming` ab. Angrenzend `test_split_off.py`, `test_lager_pick.py`, `test_internal_warehouse.py` **47 passed**. Frontend: `npx craco build` „Compiled successfully", Undef-Check 0 Fehler.
+- **Nicht verifiziert:** der Klickpfad im Browser.
+
+### Wording-Anpassung: fünf Begriffe im UI und auf den Belegen – COMPLETED 2026-08-15
+- **Problem:** Die Benennung im UI wich vom Sprachgebrauch im Betrieb ab. Fünf Begriffe wurden umbenannt — ausschließlich sichtbarer Text (Labels, Buttons, Toasts, Fehlermeldungen, PDF- und E-Mail-Texte). Datenmodell, Status-Werte, Routen, Komponenten-/Dateinamen und `data-testid` blieben unverändert.
+- **Umbenennungen:** Drucksachen → **Druckdaten** (Kunden-Tab) · Packliste → **Pickliste** · Verpackung → **Kommissionierung** · Variante → **Artikel** · Klischeekosten → **Klischeekosten pro Farbe**.
+- **Drucksachen zweigeteilt:** Der Kunden-Tab heißt „Druckdaten". In den Unternehmenseinstellungen meinte „Drucksachen" dagegen die gedruckten Belege — dort steht jetzt **„Belege"**, weil „Druckdaten" sachlich falsch wäre.
+- **Verpackung nur als Substantiv.** Verbformen bleiben bewusst stehen: Status „Wird verpackt", Spalte „Verpackt/Prod.", Badge „JETZT VERPACKEN", „Stk. verpackt" — sonst hätte man den Statusraum sprachlich zerfasert, ohne dass der DB-Wert `in_verpackung` mitgeht. Ebenso bleibt „Verpackungstyp" (Packmittel, kein Arbeitsschritt). Einzige Ausnahme: der Warenausgangs-Status `packed` heißt jetzt **„Kommissioniert"** — eigener Statusraum, gespiegelt in `warehouse.py::OUTGOING_STATUS_LABELS` und `WarenAusgangTab.js::STATUS_CONFIG`.
+- **Variante → Artikel kollidierte mit dem vorhandenen „Artikel".** Die Umbenennung der Stammdaten-Ebene war schon früher passiert (`articles` = „Produkte", Varianten = „Artikel"); übrig waren Lagerbestand, Lieferschein (+PDF), Lieferanten-Mail, Musterlager-Suche, Schnellbestellung und die PDF-Spaltenkopf-Map. Dort stand „Artikel" (Produktname) direkt neben „Variante" (7-stellige Nummer). Auflösung: **Produktname → „Produkt", Variante → „Artikel"**. Ein flächendeckendes „Artikel → Produkt" über die ganze App war ausdrücklich **nicht** Teil der Änderung — nur die Kollisionsansichten.
+- **Klischee bis auf die Belege.** Vier Backend-Stellen tragen denselben Text „Klischeekosten pro Farbe zu <Produkt>": `pdf_service._get_cliche_label` (Angebot/Bestellung/AB), das hartcodierte zweite PDF-Layout, das Rechnungs-PDF und `utils/pricing.document_lines`. Die letzten beiden **müssen wortgleich bleiben**, sonst weicht die eingebettete ZUGFeRD-XML vom sichtbaren PDF ab (derselbe Fehler wie 2026-08-12). In der Rechnungszeile ist der ausgewiesene Betrag weiterhin der Gesamtbetrag mit Suffix „(Faktor N)"; „pro Farbe" beschreibt dort die Basis, nicht den Betrag — bewusst so, damit alle Belegarten denselben Wortlaut tragen.
+- **Persistierte Altdaten bleiben:** Audit-Notizen in `warehouse_notes` wurden nicht migriert; bereits geschriebene Zeilen tragen weiter „Packliste"/„Verpackung". Neue Zeilen schreiben die neuen Begriffe.
+- **Code-Kommentare und Docstrings wurden nicht angefasst** — nur `CLAUDE.md`/`AGENTS.md` sind nachgezogen, dort mit einer neuen Vokabeltabelle „UI ↔ Code" in §11.
+- **Betroffene Dateien:** Frontend `CustomerDetailPage.js`, `CompanySettingsPage.js`, `StockPage.js`, `LogistikPage.js`, `customer-detail/documents/DocumentsHistorySection.jsx`, `shared/{AttachmentUploader.jsx,ClicheCostsDisplay.jsx}`, `logistics/{PacklistTab.js,StockTab.js,SplitOffModal.jsx,ScheduledSendModal.js,LagerPickModal.jsx,DeliveryNoteTab.js,freight/FreightFormModal.jsx}`, `warehouse/{WarenEingangTab.js,VerpackungTab.js,WarenAusgangTab.js}`, `purchase/QuickPurchaseOrderModal.jsx`, `samples/SampleFilterBar.jsx`, `accounting/IncomingInvoicesTab.js`, `sales/salesinquiry/QuotePreCheckModal.js`, `settings/{BusinessRulesPage.js,ProductTemplatesPage.js,DatabaseSettingsPage.js,EmployeesPage.js,product-settings/PropertySection.js}` · Backend `routes/{logistics.py,samples.py,warehouse.py,purchase.py}`, `services/{pdf_service.py,email_service.py,logistics_service.py,customer_analytics.py,templates/packing_list.py}`, `utils/pricing.py` · Tests `test_return_to_packlist.py`, `test_zugferd.py` · `CLAUDE.md`, `AGENTS.md`.
+- **Verifikation:** Frontend `npx craco build` „Compiled successfully", Undef-Check 0 Fehler. Gegenprobe per grep, dass `in_verpackung`, `for_packlist`, `packing_items`, `variant_number`, `cliche_costs` und alle `data-testid` unverändert sind. Backend **128 passed, 2 skipped**: `test_zugferd.py` + `test_cliche_multiplier.py` (27), `test_return_to_packlist.py` (6 — prüft die neuen Audit-Texte „Zurück in Pickliste"/„Kommissionierung" und belegt damit zugleich, dass der Container den neuen Code fährt), `test_incoming_invoice_cliche.py` + `test_cliche_multiplier_api.py` + `test_split_off.py` + `test_lager_pick.py` (51), `test_packing_warehouse_flow.py` + `test_scheduled_send.py` + `test_internal_warehouse.py` + `test_sample_from_packing_item.py` (44).
+- **Im Browser bestätigt (2026-08-16):** die neuen Bezeichnungen im UI und die Positionszeile „Klischeekosten pro Farbe zu &lt;Produkt&gt;" im gerenderten PDF. Die eingebettete ZUGFeRD-XML trägt denselben Text über `utils/pricing.document_lines`, abgesichert durch die Assertion in `test_zugferd.py` — sie wurde nicht zusätzlich von Hand geöffnet.
+
+### Eingangsrechnung: Artikelnummer und Bestellnummer in der Positionstabelle – COMPLETED 2026-08-15
+- **Problem:** In Buchhaltung → Eingangsrechnungen zeigte die Positionstabelle nur Produktname, Menge, Preis/1000, Klischee und Gesamt. Zu welchem Artikel und zu welcher Bestellung eine Position gehört, war beim Prüfen der Lieferantenrechnung nicht ablesbar — bei mehreren zugeordneten Bestellungen ließ sich eine Position gar nicht mehr zuordnen.
+- **Ursache für die fehlende Bestellnummer:** `prefill-from-orders` lieferte `order_number` bereits mit, aber `PUT /incoming-invoices/{id}/positions` baut die Positionen feldweise neu auf und verwarf jedes nicht ausdrücklich übernommene Feld. Die Nummer war also nach dem ersten Speichern weg. `variant_number` fehlte zusätzlich schon im Prefill.
+- **Fix Backend (`routes/invoices.py`):** `prefill_positions_from_orders` gibt `variant_number` aus der Bestellposition mit; `save_incoming_invoice_positions` reicht `variant_number` und `order_number` durch.
+- **Fix Frontend (`accounting/IncomingInvoicesTab.js`):** Je eine Spalte **Artikel** (`variant_number`) und **Bestellung** (`order_number`) im Positions-Editor und in der gespeicherten Ansicht, beide frei editierbar — manuell erfasste Positionen ohne Bestellbezug lassen sich so ebenfalls beschriften. Die bisherige Spalte „Artikel" heißt jetzt **„Produkt"**, sonst stünden zwei gleichnamige Spalten nebeneinander (dieselbe Auflösung wie im Lagerbestand, §11 Vokabular).
+- **Altdaten heilen sich:** Bestehende Positionen tragen kein `order_number`, wohl aber `matched_order_id`. `orderNumberFor` löst die Nummer über `purchase_order_refs` der Rechnung auf; `startEditPositions` zieht den Fallback in den Formular-State, damit er beim nächsten Speichern am Datensatz landet. Keine Migration nötig.
+- **Layout:** Die Positionszeile trägt jetzt neun Felder — Header und Zeile teilen sich `POSITION_GRID` mit 16 statt der Tailwind-Standard-12 Spalten (arbitrary value, keine Config-Änderung). Der `colSpan` der Summenzeile wurde von 4/5 auf 6/7 nachgezogen.
+- **Betroffene Dateien:** `backend/routes/invoices.py`, `frontend/src/components/accounting/IncomingInvoicesTab.js`, `backend/tests/test_incoming_invoice_cliche.py`.
+- **Verifikation:** `test_incoming_invoice_cliche.py` **7 passed**, davon zwei neue (Prefill liefert beide Nummern; beide überleben den Speicher-Roundtrip — genau der Fall, der vorher brach). Frontend `npx craco build` „Compiled successfully", Undef-Check 0 Fehler; die arbitrary Grid-Klasse ist im gebauten CSS enthalten. Manueller API-Roundtrip mit einer Wegwerf-Rechnung bestätigt, dass beide Felder gespeichert und wieder ausgeliefert werden; Prefill gegen echte Bestellungen liefert 7-stellige Artikelnummern und `BEST-…`-Nummern.
+- **Im Browser bestätigt (2026-08-16):** die Positionstabelle mit beiden neuen Spalten.
+
+### Druckdaten beim E-Mail-Versand einzeln auswählbar – COMPLETED 2026-08-15
+- **Problem:** Beim Mailversand ließ sich nicht steuern, welche Druckdaten mitgehen. Die Einkaufsanfrage hatte nur eine Checkbox „Anhänge mitsenden (N Dateien)" — alles oder nichts. Bei mehreren Lieferanten bekam jeder die Druckdaten *aller* Positionen, auch die fremder Lieferanten. Angebot, AB und Bestellung hängten überhaupt keine Druckdaten an, nannten sie aber im Mailtext.
+- **Auswahlliste:** `GET /api/print-files/{document_type}/{document_id}` (`routes/customer_files.py` → `helpers/attachments.collect_print_files`). Ein Eintrag je Datei, dedupliziert über `file_id`, mit allen Fundstellen (`positions[]`) und Lieferanten (`supplier_ids[]`).
+- **Vorbeleg-Kette:** `PRINT_FILE_SOURCES` läuft die Eltern transitiv ab — eine AB erreicht darüber Bestellung → Angebot → Einkaufsanfrage → Verkaufsanfrage (verifiziert: fünf Ebenen an AB-2026-00142). Zyklusschutz über `visited` + `MAX_PRINT_FILE_DEPTH`, weil vereinzelt Belege auf sich selbst zurückverweisen. Ohne die Kette fehlten genau die Dateien, die am Anfang hochgeladen und nie an den Folgebeleg kopiert werden.
+- **Versand:** Alle vier Endpunkte nehmen `selected_file_ids`; `resolve_selected_print_files` macht daraus Anhänge. Leere oder fehlende Auswahl ⇒ keine Druckdaten. **Ausnahme Einkaufsanfrage:** fehlt der Schlüssel ganz, greift weiter `include_attachments` — daran hängen ältere Aufrufer und `test_email_modal.py`. Eine *leere Liste* heißt dort ausdrücklich „nichts".
+- **Vorauswahl bewusst ungleich:** EA alles an (unverändertes Verhalten), Angebot/AB/Bestellung alles aus. Sonst hätte der erste Versand nach dem Update ungefragt Kundendateien an Kunden und Lieferanten geschickt, die vorher nie mitgingen.
+- **Je Empfänger:** Die EA geht an mehrere Lieferanten, die Auswahl liegt deshalb als `{ email: [file_id] }` im Modal. `splitFilesBySupplier` filtert vor: Dateien mit `supplier_id` nur beim eigenen Lieferanten, Dateien **ohne** Zuordnung bei jedem — abgesetzt dargestellt, weil die Lieferantenzuordnung an den Positionen lückenhaft ist (im Bestand 5 von 9 Positionen). Eine Vorfilterung, die das ignoriert, hätte Dateien stillschweigend unterschlagen.
+- **Korrektur einer Fehlannahme:** `filter_supplier_id` filtert **nur die RPT-Infos**, nicht die Positionsliste — die Positionsauswahl (`selected_item_ids`) gilt global für alle Empfänger. Die Lieferantenzuordnung der Druckdaten musste deshalb neu aus `item.supplier_id` (mit Fallback auf die Varianten) gewonnen werden.
+- **Mailtext folgt der Auswahl:** Die Zeile „Anhänge: …" zeigt nur noch, was tatsächlich anhängt. Versand und Text teilen sich `utils/attachments.filter_attachments_by_file_ids` — die Funktion liegt in `utils/`, nicht in `routes/helpers/`, weil `services/email_service` sie braucht und `services/` nicht auf `routes/` zeigen darf.
+- **Rechnung bleibt außen vor:** Ihr Positionsmodell kennt keine `attachments`; dort gibt es weiterhin nur PDF, globale Anlagen und Einmal-Anhang.
+- **Bekannte Lücke:** Die EA-Vorschau (`positions_html`) rendert gar keine Anhänge-Zeile, deshalb schickt das Frontend dorthin keine `selected_file_ids`. Der Backend-Parameter ist vorhanden (`visible_file_ids`), greift aber nur im vollständigen `html`.
+- **Betroffene Dateien:** `backend/routes/helpers/attachments.py` (+`__init__.py`), `backend/utils/attachments.py`, `backend/routes/{customer_files.py,purchase.py,sales.py}`, `backend/services/email_service.py`, `frontend/src/components/shared/{usePrintFiles.js,PrintDataSelector.jsx}`, `frontend/src/components/purchase/{PurchaseOrderDetailPage.js,inquiry/PurchaseInquiryEmailModal.js,purchase-order-detail/EmailModal.js}`, `frontend/src/components/sales/quote/EmailModal.js`, `backend/tests/test_print_file_selection.py`, `CLAUDE.md` (§5.9).
+- **Verifikation:** `test_print_file_selection.py` **14 passed** (Filterlogik als Unit-Test, Endpunkt je Belegart, Dedupe, Vorbeleg-Kette, 400/404). `test_attachment_helpers.py` + `test_customer_files.py` + `test_purchase_inquiry_email_preview.py` **53 passed**. Frontend `npx craco build` „Compiled successfully", Undef-Check 0 Fehler. Direktprüfung gegen die DB: Auswahl `None`/`[]`/eine/alle/unbekannt ergibt 0/0/1/alle/0 Anhänge.
+- **Im Browser bestätigt (2026-08-16):** echter Mailversand aus allen drei Dialogen — Einkaufsanfrage, Bestellung und Angebot; die ausgewählten Druckdaten kommen als Anhang an. Automatisiert wird `send-email` weiterhin **nicht** aufgerufen, weil Resend mit gültigem Key echte Mails verschickt.
+- **Vorbestehend rot:** `test_email_preview_fix.py` (5×) hängt an einer fest verdrahteten Anfrage-ID, die in dieser DB nicht existiert — unabhängig von dieser Änderung.
+
+### Druckdaten-Auswahl: freie E-Mail-Adresse zeigte keine Dateien – FIX 2026-08-15
+- **Problem:** Wurde im Versand-Dialog eine Adresse von Hand eingetippt (statt einen Lieferanten zu wählen), war die Druckdaten-Liste leer. Auswählen war damit unmöglich — gemeldet direkt nach der Einführung der Auswahl.
+- **Ursache:** `splitFilesBySupplier` (`frontend/src/components/shared/usePrintFiles.js`) sortierte Dateien in `own` nur bei `supplierId && ids.includes(supplierId)`. Ohne `supplierId` fiel jede Datei mit Lieferantenzuordnung durch **beide** Zweige und verschwand. Nur Dateien ganz ohne Zuordnung blieben übrig — und die sind im Bestand die Ausnahme. Der Docstring der Funktion beschrieb bereits das richtige Verhalten („dann trifft der Absender die Auswahl komplett selbst"), der Code setzte es nie um.
+- **Fix:** Ohne `supplierId` landen alle Dateien in `own` und sind damit sichtbar und vorausgewählt. Eine Filterung ist dort sinnlos: Das System weiß nicht, wem die Adresse gehört, und würde nur stillschweigend unterschlagen.
+- **Transparenz statt Filter:** Weil an eine unbekannte Adresse damit auch fremde Druckdaten gehen können, gruppiert `PrintDataSelector.buildGroups` in diesem Fall nach Lieferant („Zugeordnet zu Meier GmbH"), gespeist aus dem neuen `supplierNamesOf` (Namen aus `positions[].supplier_name`). Bei bekanntem Lieferanten bleibt die Darstellung wie zuvor: seine Dateien oben, nicht zugeordnete darunter.
+- **Betroffene Dateien:** `frontend/src/components/shared/{usePrintFiles.js,PrintDataSelector.jsx}`, `CLAUDE.md` (§5.9).
+- **Verifikation:** Filterlogik gegen drei Empfängerarten geprüft — Lieferant S1 sieht 2 (eigene + nicht zugeordnete), S2 sieht 2, freie Adresse sieht alle 3 und hat alle vorausgewählt. `npx craco build` „Compiled successfully", Undef-Check 0 Fehler. Frontend-Tests gibt es im Repo nicht; die Prüfung lief über ein Skript gegen die echte Funktion.
+
+### Druckdaten-Auswahl: immer alle Dateien sichtbar, mehrere Postfächer je Lieferant – 2026-08-15
+- **Problem (aus der Praxis gemeldet):** Die Vorfilterung nach Lieferant schränkte nicht nur die Vorauswahl ein, sondern die **Sichtbarkeit**. Wer die Anfrage an einen anderen Lieferanten schickte, sah dessen fremde Druckdaten gar nicht und konnte sie folglich nicht mitschicken — obwohl das im Alltag vorkommt (Nachproduktion, zweiter Lieferant). Dazu: ein Lieferant hat mehrere Postfächer, im Dialog stand aber nur `email_inquiries` zur Wahl.
+- **Fix Sichtbarkeit:** `splitFilesBySupplier` → `groupFilesBySupplier` mit drei Töpfen (`own`, `unassigned`, `foreign`). **Alle** werden gerendert; die Zuordnung steuert nur noch Gruppenüberschriften und die Vorauswahl (`preselectedFileIds` = `own` + `unassigned`). Fremde Dateien sind sichtbar, aber ungehakt — zuwählen ist eine bewusste Handlung, damit beim schnellen Durchklicken nichts Fremdes mitgeht.
+- **Fix Adressen:** `supplierEmailOptions` sammelt `email_inquiries`, `email_orders`, `email_print_data` und alle `contacts[].email`. Das Dropdown gruppiert sie per `<optgroup>` je Lieferant, der Wert ist `"<supplierId>|<email>"`; `addSupplierEmail(supplier, email)` nimmt die Adresse entgegen. Damit behält **jede** Adresse die Lieferantenzuordnung — vorher verlor jede zusätzliche (getippte) Adresse sie und bekam deshalb die falsche Vorauswahl. Die Empfänger-Chips zeigen jetzt Lieferant **und** Adresse, sonst wären zwei Postfächer desselben Lieferanten nicht unterscheidbar.
+- **Bemerkenswert:** `email_print_data` heißt im Lieferantenstamm „Mail für Druckdatenbearbeitung" — genau das Postfach, an das die Druckdaten gehören. Es war bis dahin im Versand-Dialog nicht erreichbar.
+- **Versand unverändert:** Die Mails gehen weiter gleichzeitig raus (`Promise.allSettled`), nicht sequentiell.
+- **Betroffene Dateien:** `frontend/src/components/shared/{usePrintFiles.js,PrintDataSelector.jsx}`, `frontend/src/components/purchase/inquiry/PurchaseInquiryEmailModal.js`, `CLAUDE.md` (§5.9).
+- **Verifikation:** Gegen die echte Funktion geprüft — bei S1, bei einem zweiten Postfach von S1, bei S2 und bei einer freien Adresse sind jeweils alle 3 Dateien sichtbar; vorausgewählt sind eigene + nicht zugeordnete (bei freier Adresse alle). Zwei Postfächer desselben Lieferanten verhalten sich identisch. `npx craco build` „Compiled successfully", Undef-Check 0 Fehler.
+
+### Suchfeld für die Lieferantenauswahl im Versand-Dialog – 2026-08-15
+- **Anlass:** Das Dropdown listet je Lieferant alle Postfächer; mit wachsendem Lieferantenstamm wird die Liste unhandlich.
+- **Umsetzung:** `Input` mit clientseitiger Filterung über dem nativen `<select>` — dasselbe Muster wie in StockTab, Packliste und Musterlager. Bewusst **keine** Combobox: `ui/command.jsx` (cmdk) liegt zwar als ungenutztes shadcn-Boilerplate im Projekt, wäre aber das erste Vorkommen und ein neues Bedienparadigma an einer Stelle.
+- **Suchfelder:** Lieferantenname, E-Mail-Adresse und Postfach-Bezeichnung. Trifft der **Name**, bleiben alle Postfächer des Lieferanten stehen — sonst müsste man erst den Namen und dann nochmal die Adresse suchen. Trifft nur eine Adresse oder Rolle, erscheint der Lieferant mit genau diesen Postfächern. Praktischer Nebeneffekt: „druck" sammelt die Druckdaten-Postfächer aller Lieferanten.
+- **Trefferanzeige** („3 von 12 Lieferanten") erscheint nur bei aktiver Suche; Bezugsgröße sind die Lieferanten mit mindestens einer hinterlegten Adresse — die übrigen stehen ohnehin nie zur Wahl.
+- **Betroffene Dateien:** `frontend/src/components/purchase/inquiry/PurchaseInquiryEmailModal.js`, `CLAUDE.md` (§5.9).
+- **Verifikation:** Suchlogik gegen vier Lieferanten geprüft (Name-, Adress-, Rollentreffer, kein Treffer, Lieferant ohne Adresse taucht nie auf). `npx craco build` „Compiled successfully", Undef-Check 0 Fehler.
+- **Nicht angefasst:** Die Kundenauswahl im Angebots-/AB-Modal und die Lieferantenauswahl im Bestell-Modal haben dasselbe Problem, waren aber nicht Teil der Anfrage.
+
+### Suchfeld auch in Bestell- und Angebots-/AB-Versand – 2026-08-15
+- **Anlass:** Dieselbe Enge wie beim Lieferanten-Dropdown der Einkaufsanfrage — das Bestell-Modal listet alle Lieferanten, das Angebots-/AB-Modal sogar den kompletten Kundenstamm.
+- **Gemeinsame Komponente:** `shared/SearchField.jsx` (Eingabefeld + Trefferanzeige). Bewusst **ohne** Filterlogik: die Trefferregeln unterscheiden sich je Liste, ein generischer Matcher-Parameter hätte die Aufrufer nur umständlicher gemacht. Das EA-Modal wurde auf die Komponente umgestellt, seine Suchlogik blieb.
+- **Suchfelder:** Bestellung → Lieferantenname + Adresse (`email_orders` vor `email_inquiries` vor `email`, ausgelagert nach `supplierEmail`). Angebot/AB → Firmierung bzw. Personenname, **Kundennummer** und Adresse; Kundennummer, weil im Alltag oft danach gegriffen wird.
+- **Nebenaufräumung:** Der dreifach wiederholte Fallback für Kundenname und -adresse liegt jetzt je einmal als `customerName`/`customerEmail` im Modul statt inline in der Options-Schleife.
+- **Reset beim Öffnen:** Das Angebots-/AB-Modal bleibt gemountet (`if (!show) return null` greift erst im Render), deshalb setzt `initEmailModal` die Suche zurück — sonst klebte die des letzten Aufrufs. Die beiden anderen Modals werden bedingt gerendert und starten ohnehin frisch.
+- **Betroffene Dateien:** `frontend/src/components/shared/SearchField.jsx` (neu), `frontend/src/components/purchase/{inquiry/PurchaseInquiryEmailModal.js,purchase-order-detail/EmailModal.js}`, `frontend/src/components/sales/quote/EmailModal.js`, `CLAUDE.md` (§5.9).
+- **Verifikation:** Beide Filter gegen Testdaten geprüft — Lieferant über Name und Adresse, Lieferant ohne Adresse taucht nie auf; Kunde über Firmierung, Kundennummer, Personenname und Adresse; kein Treffer ergibt 0. `npx craco build` „Compiled successfully", Undef-Check 0 Fehler.
+
+### Lagerware: Stammsätze, Warnungen und Verkauf aus dem Lager – 2026-08-16
+- **Anlass (aus der Praxis):** Lagerwaren sind Produkte, die dauerhaft vorgehalten, regelmäßig erneuert und oft direkt vom Lager zum Kunden geschickt werden. Drei Dinge fehlten dafür: feste (aber änderbare) Preise, Warnungen bei leerem/knappem Bestand und ein Weg, Lagerware im Angebot anzubieten.
+- **Ausgangslage:** Der Lagerbestand-Tab war **rein abgeleitet** — er ist nichts anderes als die `packing_items` des Lager-Kunden, gruppiert nach Artikel+Variante (`logistics_service.get_internal_warehouse_stock`). Folgen: Eine aufgebrauchte Ware verschwand mitsamt Zeile (eine „leer"-Warnung war damit gar nicht möglich), es gab **nirgends** einen Preis im Lagerpfad, und Ware ließ sich nur über Wareneingang oder Restposten-Split einlagern.
+- **Leitplanke:** Der neue Stammsatz führt **niemals eine Menge**. Der Bestand bleibt die `packing_items` — zwei Zahlen für dieselbe Frage waren hier schon einmal ein Fehler.
+
+**Neu: `stock_articles` (Lagerartikel-Stammsatz)**
+- `models/stock_article.py` — Schlüssel `(article_id, variant_id)`, dazu `price_per_1000` (VK-Festpreis), `purchase_price_per_1000` (EK, optional), `min_stock`, `supplier_id/_name` (für die Nachbestellung), `is_active`, `notes`. `normalize_variant_id` + `field_validator` machen aus `""` immer `None` — ein Unique-Index unterscheidet beides, der Bestands-Join und `perform_lager_pick` nicht.
+- `routes/stock_articles.py` — `GET/POST/PUT/DELETE /stock-articles` und `POST /stock-articles/{id}/booking`. `POST` prüft Produkt und Variante gegen den Artikelstamm (404) und Dubletten (409); `initial_quantity` läuft über dieselbe Zugangsbuchung wie der Button. **`DELETE` entfernt nur den Stammsatz** — die Lagerpositionen bleiben stehen, sonst wäre es ein Warenverlust per Mausklick; die Ware fällt zurück auf `unmanaged`.
+- `logistics_service.book_stock_in` — Zugang ohne Bestellung: neue Position beim Lager-Kunden (`offen`), Maße aus der Artikel-Variante, Audit-Zeile über das bestehende `append_warehouse_note`. Bewusst **ohne `purchase_order_id`** und immer eine **neue** Position: der Wareneingang erkennt über `purchase_order_id + position_number`, ob schon ein Item existiert — eine Handbuchung darf das nicht verfälschen (§5.5a).
+- `scripts/migrate_stock_articles.py` (idempotent) legt den Partial-Unique-Index an und erzeugt aus vorhandenem Lagerbestand Stammsätze — **inaktiv und ohne Preis**, denn beides ist eine kaufmännische Entscheidung, die niemand raten darf.
+
+**Bestand + Warnstufe zusammengeführt**
+- `get_internal_warehouse_stock` ist **rein additiv** erweitert: jede Zeile trägt zusätzlich `stock_article` und `stock_level`, `totals` bekommt `kritisch` und `lagerartikel`. Die bestehenden Schlüssel (`items`, `planned`, `totals`, Statusnamen) blieben unangetastet — daran hängen StockTab, Dashboard-Kachel und drei Testsuiten.
+- Lagerwaren **ohne** Bestand werden als eigene Zeilen mit Mengen 0 angehängt. Der frühere `if not rows: return`-Ausstieg musste dafür weg, sonst wären sie bei komplett leerem Lager verschwunden — genau im wichtigsten Fall.
+- `logistics_service.stock_level(available_qty, master)` ist die einzige Stelle der Einstufung: `unmanaged` (kein **oder inaktiver** Stammsatz) · `empty` · `low` (unter `min_stock`) · `ok`.
+  - **Bezugsgröße ist `offen`, nicht die Summe über `STOCK_STATUSES`.** Nur diese Menge kann `perform_lager_pick` entnehmen; über die Gesamtsumme zu warnen käme zu spät — der Bestand sähe voll aus, während nichts mehr lieferbar ist.
+  - **Inaktiv ⇒ `unmanaged`** (beim Testen aufgefallen): sonst hätte jeder von der Migration angelegte Satz sofort „leer" gemeldet, obwohl er bewusst nicht geführt wird.
+- Dashboard: `critical_stock_articles` in `DashboardStats`, Kachel „Lagerware kritisch" (rot bei > 0) mit Deep-Link `/logistik?tab=lagerbestand&critical=1`. `routes/dashboard.py` ruft dafür `get_internal_warehouse_stock` auf statt eine zweite Zählregel zu erfinden. `LogistikPage` wertet `?tab=` jetzt als Startwert aus (vorher fest `packliste`).
+
+**Lagerbestand-Tab (`logistics/StockTab.js` 604 Z. → Shell)**
+- Neuer Unterordner `logistics/stock/`: `useStockData.js` (Laden + alle Mutationen), `StockGroupDetails.jsx`, `PlannedDetails.jsx`, `StockArticleModal.jsx`, `StockBookingModal.jsx`, `stockFormat.jsx` (Raster, Formatierer, `StockLevelBadge`, `SortHeader`). `LagerPickModal`/`StockCorrectModal` unverändert, alle bestehenden `data-testid` übernommen.
+- Neue Spalte **Festpreis**, Warn-Badges an der Zeile, Filter „nur kritische", Button „Lagerware hinzufügen" und je Zeile Zugang buchen · Angebot erstellen · Nachbestellen · bearbeiten/entfernen. **Achtung `GRID_COLS`:** die geplanten Zeilen mussten die neue Spalte als Platzhalter mitrendern, sonst bricht dort allein die Ausrichtung.
+
+**Angebot (§5.1b)**
+- `QuoteItem` + `SalesQuoteItemCreate`: `is_stock_item`, `stock_article_id` (dazu `picked_quantity`, `stock_picks` für die Auslagerung). `is_stock_item` ist **`Optional[bool]`** und wird in `build_quote_item` explizit über `bool(...)` gesetzt — über `_QUOTE_ITEM_COPIED_FIELDS` hätte `src.get()` bei jedem normalen Angebot `None` geliefert und die Vorabvalidierung `SalesQuote(**quote)` wäre mit 422 gescheitert. Also bei *jedem* Angebot.
+- `build_quote_item` leert `variants` für Lagerware (sonst brächte die Basis-Varianten-Spiegelung Lieferant und EK zurück), `_auto_link_articles` überspringt sie (sonst entstünde bei jedem Angebot eine Geistervariante — die Position trägt nicht die volle Spezifikation, der Fingerprint träfe nie).
+- `convert-to-purchase-order` trennt Lagerware **vor** der Lieferanten-Gruppierung heraus; sonst landete sie in `_no_supplier` und erzeugte eine Bestellung ohne Empfänger. Reines Lagerware-Angebot → 400 mit Klartext, **Status bleibt `approved`** (`ordered` behauptete eine Bestellung). Gemischt → Bestellung nur aus den Produktionspositionen, `skipped_stock_items` in der Antwort. Bei Angeboten ohne Lagerware fehlt das Feld, damit sich die Antwortform für bestehende Aufrufer nicht ändert.
+- Formular: `StockArticlePicker.jsx` (Auswahl mit freiem Bestand und Festpreis), `useQuoteForm.applyStockArticle` belegt Spezifikation aus der Variante und Preise aus dem Stammsatz. Der 600-ms-Varianten-Regenerierungs-Effekt **überspringt** `is_stock_item` und `variantSigRef` wird vorbelegt — ohne beides hätte eine zweite Staffelmenge eine Variantentabelle gebaut und das VK-Feld mit dem Festpreis verdrängt (dieselbe Falle wie beim Duplizieren). Menge kommt weiter aus `staffed_prices[0]` (`positionQuantity`). Übersteigt sie den freien Bestand: **gelbe Warnung, keine Blockade**.
+- Deep-Link `/sales/quotes?stock_article=<id>` neben `?duplicate=` — beide legen erst beim Speichern einen Beleg an, ein Abbruch hinterlässt keine Lücke im Nummernkreis.
+
+**Auslagern statt bestellen (Auftragsbestätigung)**
+- `GET /order-confirmations/{id}/stock-items` (Vorschau mit offener Menge und freiem Bestand aus `get_free_stock_quantities` — derselben Quelle, aus der der Pick nimmt) und `POST /order-confirmations/{id}/pick-stock`. Ausgelöst per Button auf der AB, **nicht** automatisch bei ihrer Erstellung: der Bestand soll nicht unbemerkt sinken.
+- Je Position ein Aufruf des bestehenden `perform_lager_pick` ohne Termin → Position landet sofort beim Kunden (`in_verpackung`) und damit in der Pickliste; der Endpunkt trägt `order_confirmation_id`, `confirmation_number` und `quote_id` nach (`ALWAYS_INHERITED` kennt nur Kunde und Artikel).
+- **Keine Mongo-Transaktion**, deshalb: Teilerfolge sind erlaubt, fortgeschrieben wird nur die tatsächlich entnommene `consumed_qty`, und `picked_quantity` wächst kumulativ — ein zweiter Aufruf zieht nur den Rest. Unterdeckung entnimmt anteilig und meldet den Rest, statt abzubrechen. Eine AB auf den Lager-Kunden wird vorher mit verständlicher Meldung abgefangen (`perform_lager_pick` würde generisch 400 werfen).
+- Frontend: `sales/confirmation/StockPickModal.jsx`, Button nur wenn die AB Lagerware enthält.
+
+**Nachbestellen:** `/purchase/inquiries?stock_article=<id>` befüllt die Einkaufsanfrage mit dem Lager-Kunden als Empfänger und der Ware aus dem Stammsatz. Legt bewusst **keinen** Beleg an; dass eine Bestellung auf den Lager-Kunden nach dem Wareneingang im Lagerbestand landet, funktionierte schon (§5.5a).
+
+**Nachtrag 2026-08-17 (aus der Benutzung gemeldet):**
+- **Der Empfänger ist bei einer Nachbestellung nicht wählbar.** Nur wenn die
+  Ware auf den Lager-Kunden läuft, landet sie nach dem Wareneingang wieder im
+  Lagerbestand — eine Auswahl anzubieten hieße, einen falschen Weg zu erlauben.
+  Der Hook führt dafür `reorderStockArticle`; das Formular zeigt statt des
+  Dropdowns ein gesperrtes Feld („ENOL Lager (Eigenes Lager)") mit Hinweis und
+  trägt den Titel „Lagerware nachbestellen".
+- **Die Filterleiste gehört zur Liste, nicht zum Formular.** `InquiryFilterBar`
+  (Suche, Ordner, Status, Ersteller) wurde **immer** gerendert, auch bei offenem
+  Formular — dort filterte sie eine Tabelle, die gar nicht sichtbar ist. Jetzt
+  nur noch bei `!showForm`. Das betraf alle drei Wege ins Formular (neu,
+  bearbeiten, nachbestellen), nicht nur die Nachbestellung.
+- **„Lagerware auslagern" endete in einer Fehlermeldung, obwohl der Bestand
+  sank** (gemeldet 2026-08-17). Der Mechanismus war **in Ordnung** — nachgestellt
+  mit Lager 3.000 / AB 5.000: es werden 3.000 entnommen, `success: true`, Rest
+  2.000 bleibt offen. Beim **zweiten** Aufruf ist das Lager leer, und der
+  Dialog liess sich trotzdem bestaetigen: `perform_lager_pick` meldet dann
+  „Kein verfügbarer Lagerbestand", der Endpunkt gibt `success: false` zurück und
+  das UI zeigte einen roten Fehler. Aus Nutzersicht: „Zahl wird verringert, und
+  trotzdem kommt ein Fehler."
+  - **Ursache war die Vorbelegung:** Der Dialog schlug immer die **volle offene
+    Menge** vor. Bei knappem Lager führte Bestätigen damit zwangsläufig in eine
+    Fehlermeldung, obwohl eine Teilentnahme möglich gewesen wäre.
+  - **Fix:** Vorbelegung ist jetzt `min(offene Menge, freier Bestand)` — der
+    Vorschlag ist immer ausführbar. Ist gar nichts verfügbar, bleibt das Feld
+    leer, der Bestätigen-Button ist **gesperrt**, und statt eines Fehlers nach
+    dem Klick steht ein Hinweis im Dialog: erst Zugang buchen oder nachbestellen.
+    Je Position zeigt eine rote Zeile „nichts im Lager"; die gelbe
+    Überdeckungs-Warnung erscheint nur noch, wenn überhaupt etwas da ist.
+  - **Toast:** Ein Teilerfolg heißt jetzt „Teilweise ausgelagert" statt
+    „Ausgelagert" — vorher klang eine Entnahme mit offenem Rest wie ein voller
+    Erfolg.
+  - **Verifikation:** Drei Zustände durchgespielt — Lager 3.000/AB 5.000
+    (Vorbelegung 3.000, Entnahme ohne Shortfall), Lager leer mit 2.000 offen
+    (Vorbelegung leer, Button gesperrt, kein Aufruf), nach einer Zugangsbuchung
+    von 2.000 wieder bedienbar und die AB vollständig ausgelagert. Testdaten
+    entfernt.
+- **Lieferantenauswahl blieb im Dropdown nicht stehen** (gemeldet über die
+  Nachbestellung, betraf aber jede Einkaufsanfrage). Der `onChange` rief
+  `updatePosition` **zweimal** hintereinander (`supplier_id`, dann
+  `supplier_name`), und die Funktion arbeitete auf der Kopie aus dem Render
+  (`const updated = [...positions]`). Beide Aufrufe gingen damit vom selben
+  alten Stand aus, der zweite überschrieb den ersten — die `supplier_id` ging
+  verloren, nur der Name blieb. Das `<select>` band auf `supplier_id` und sprang
+  deshalb auf „Lieferant wählen…" zurück.
+  - **Fix an beiden Enden:** Der Aufrufer schickt ID und Name als **einen**
+    Patch über `updatePositionFields` (dafür wurde die Funktion angelegt), und
+    `updatePosition` aktualisiert jetzt funktional (`setPositions(prev => …)`) —
+    damit komponieren auch zwei Einzelaufrufe, statt sich zu überschreiben.
+  - **Verifikation:** Alten und neuen Ablauf nachgebildet — alt endet mit
+    `supplier_id: ""` bei gesetztem Namen (genau das gemeldete Verhalten), neu
+    mit beidem; auch zwei Einzelaufrufe kommen jetzt richtig an. Dazu
+    end-to-end: Anfrage mit Lieferant gespeichert und wieder gelesen
+    (`EuroPack Solutions` samt ID im Beleg), Testanfrage entfernt.
+- **„Neue Anfrage" ist bei offenem Formular ausgeblendet.** Der Button
+  navigiert auf `/sales/inquiries?createForPurchase=true` und verwarf damit eine
+  halb ausgefüllte Anfrage kommentarlos. **„Neuer Ordner" bleibt** stehen: der
+  Dialog legt sich nur darüber, das Formular hat ein Ordner-Feld, und
+  `createFolder` lädt die Liste neu — einen Ordner mittendrin anzulegen ist ein
+  sinnvoller Griff, kein Datenverlust.
+
+- **Betroffene Dateien:** neu `backend/models/stock_article.py`, `backend/routes/stock_articles.py`, `backend/scripts/migrate_stock_articles.py`, `backend/tests/{test_stock_articles.py,test_stock_quote_flow.py}`, `frontend/src/components/logistics/stock/*`, `frontend/src/components/sales/confirmation/StockPickModal.jsx`, `frontend/src/components/sales/quote/form/StockArticlePicker.jsx`; geändert `backend/{server.py,models/__init__.py,models/sales.py,models/settings.py,routes/dashboard.py,routes/main_router.py,routes/sales.py,services/logistics_service.py}`, `frontend/src/components/{Dashboard.js,LogistikPage.js,logistics/StockTab.js}`, `frontend/src/components/sales/{OrderConfirmationDetailPage.js,SalesQuoteDetailPage.js,SalesQuotesPage.js,quote/form/*}`, `frontend/src/components/purchase/purchase-inquiries/usePurchaseInquiries.js`, `CLAUDE.md` (§5.5c, §5.1b).
+- **Verifikation:** `test_stock_articles.py` **18 passed**, `test_stock_quote_flow.py` **12 passed**; zusammen mit der Regression (`test_internal_warehouse.py`, `test_lager_pick.py`, `test_split_off.py`, `test_sales_quote_direct_create.py`, `test_samples.py`) **110 passed**. Migration zweimal gelaufen → idempotent; Seed-Pfad separat geprüft (ungepflegter Bestand → genau ein inaktiver Stammsatz ohne Preis, zweiter Lauf legt nichts nach). `npx craco build` „Compiled successfully", Undef-Check 0 Fehler. **Nicht** aufgerufen: `send-email` (Resend verschickt mit gültigem Key echt).
+- **Testhygiene:** Beide neuen Suiten räumen über `request.addfinalizer` statt nach einem `yield` auf — ein Fehler im Fixture-**Setup** erreicht das `yield` nie und hinterließe sonst Leichen in der Datenbank (genau das ist beim ersten Lauf passiert und wurde gezielt nach Namenspräfix wieder aufgeräumt). Gelöscht werden nur Positionen der eigenen Testartikel, nie „alle Positionen des Lagers".
+- **Vorbestehend rot:** `test_quote_variants.py` + `test_quote_variant_totals.py` (11×) hängen an fest verdrahteten IDs und Beträgen aus einem anderen Seed — mit `git stash` gegengeprüft, sie scheitern ohne diese Änderung identisch.
+- **Nachtrag zum Bearbeiten-Dialog:** `PUT /stock-articles/{id}` wertet
+  `exclude_unset` aus statt alle `None` zu verwerfen. Ein mitgeschicktes `null`
+  ist eine Aussage („Festpreis wieder leeren", „Lieferant entfernen") — mit dem
+  ursprünglichen `is not None`-Filter ließ sich ein einmal gesetzter Preis nie
+  mehr entfernen. Abgesichert durch `test_festpreis_laesst_sich_wieder_leeren`.
+- **Produktsuche im Lagerware-Modal (Nachtrag 2026-08-16):** Das separate
+  Suchfeld über dem Produkt-Dropdown ist weg; gesucht wird jetzt **im
+  Produktfeld selbst** (Combobox mit Vorschlagsliste, Muster wie
+  `InquiryPositionForm`). Gefunden wird über den Produktnamen **und** über die
+  `article_number_7` der Varianten. Ein Treffer über die Artikelnummer erscheint
+  als eigene, eingerückte Zeile unter dem Produkt und setzt beim Klick Produkt
+  **und** Variante — wer eine Nummer eintippt, meint genau diesen Artikel und
+  soll sie nicht im zweiten Feld noch einmal suchen müssen. Logik als reine
+  Funktion `matchArticles(articles, term)` exportiert.
+  - **Gleiches Verhalten in der Anfrage (auf Wunsch nachgezogen):**
+    `InquiryPositionForm` versprach im Platzhalter „Produkt suchen (Name,
+    Nummer)…", filterte in `getFilteredArticles` aber ausschließlich über
+    `article.name` — die Artikelnummer fand dort nichts. Die Suche läuft jetzt
+    ebenfalls über `matchArticles`, samt anwählbarer Varianten-Zeilen. Das
+    betrifft **Verkaufsanfrage und Angebotsformular zugleich**, weil beide
+    dieselbe Komponente nutzen.
+  - **Geteiltes Modul:** `matchArticles` liegt in
+    `frontend/src/components/shared/articleSearch.js` (§5.1a) — zwei Kopien
+    derselben Suchregel wären genau die Spiegelung, die dieses Repo an anderer
+    Stelle schon teuer bezahlt hat.
+  - **Ein Patch statt zwei:** Beim Treffer über die Artikelnummer werden
+    Produkt- und Varianten-Patch zusammengeführt (`handleSelectArticleVariant`).
+    Der Produkt-Patch setzt `template_values` zurück; in einem gemeinsamen Patch
+    legt die Variante ihre Werte darüber, ohne von der Reihenfolge zweier
+    `setState`-Aufrufe abzuhängen.
+- **FIX „Bitte ein Produkt auswählen" beim Bearbeiten (2026-08-17, gemeldet):**
+  „Lagerware bearbeiten" → VK ändern → Speichern schlug mit dieser Meldung fehl,
+  obwohl das Produkt dort gar nicht bedienbar ist.
+  - **Ursache:** `StockTab.openEditArticle` baute das `existing`-Objekt allein
+    aus `group.stock_article`. Das ist `_stock_master_info(...)` und enthält
+    bewusst **nur** die Stammsatz-Felder (Preise, Mindestbestand, Lieferant) —
+    `article_id` steht an der Bestandszeile selbst. Im Dialog blieb `articleId`
+    damit leer, und die Pflichtprüfung aus der **Neuanlage** schlug zu.
+  - **Fix zweifach:** `openEditArticle` reicht `article_id`/`variant_id` von der
+    Zeile mit; und die Produktprüfung greift nur noch bei `!isEdit` — beim
+    Bearbeiten liegt das Produkt fest und wandert nicht einmal in die Payload,
+    eine Pflichtprüfung darauf könnte dort nur falsch anschlagen.
+  - **Nicht** geändert: `_stock_master_info` bleibt schlank. Produkt und Artikel
+    stehen bereits an der Zeile; sie zusätzlich in den Stammsatz-Block zu legen
+    hieße, dieselbe Identität an zwei Stellen zu führen.
+  - **Verifikation:** Neuer Test `test_bestandszeile_traegt_produkt_und_artikel`
+    (Zeile trägt `article_id`/`variant_id`, `stock_article` bewusst nicht).
+    Dazu die Modal-Payload direkt gegen `PUT /stock-articles/{id}` gefahren:
+    VK 10,00 → 12,50, im Tab sichtbar. `test_stock_articles.py` **19 passed**.
+- **FIX leeres Kunden-Dropdown in der Einkaufsanfrage (2026-08-17, gemeldet):**
+  Nach „Nachbestellen" war im Formular kein Kunde lesbar.
+  - **Ursache, älter als dieses Feature:** `InquiryForm.js` rendert
+    `{c.name}` — ein Kunde hat aber **kein** Feld `name`, sondern `company` bzw.
+    Vor-/Nachname (`models/customer.py`). Es waren also **alle sechs** Kunden
+    leer, nicht nur das Lager; über den Nachbestell-Weg fiel es nur endlich auf.
+  - **Keine Datenschäden:** `POST /purchase-inquiries` leitet `customer_name`
+    serverseitig aus dem Kundenstamm ab (`routes/purchase.py:316`) — die
+    bestehenden Anfragen tragen korrekte Namen (EA-2026-00011 „ENOL Lager").
+    Der Frontend-Payload schickte trotzdem `''`; jetzt schickt er das Label.
+  - **Fix:** `customerLabel(c)` in `usePurchaseInquiries.js` (exportiert, damit
+    Dropdown und Speichern nicht auseinanderlaufen): `company` → „Vorname
+    Nachname" → Kundennummer → „Unbenannter Kunde". Der Lager-Kunde trägt im
+    Dropdown zusätzlich „(Eigenes Lager)", damit bei einer Nachbestellung klar
+    ist, wohin die Ware läuft.
+  - **Verifikation:** Funktion aus der echten Datei gegen alle 6 Kunden der
+    laufenden API — vorher 6 leere Einträge, jetzt 0; dazu 6 Randfälle
+    (`null`, leeres Objekt, nur Kundennummer, nur Person, Firma schlägt Person,
+    alles leer). Build grün, Undef-Check 0 Fehler, 93 Backend-Tests grün.
+  - **Gleiche Fehlerklasse, auf Wunsch mitbehoben:**
+    `purchase/purchase-order-detail/SupplierInfoCard.js` zeigte Ansprechpartner
+    als `c.name` / `c.role`; `ContactPerson` hat aber `first_name`,
+    `last_name`, `function` — sichtbar war nur die Telefonnummer, bei Kontakten
+    ohne Telefon gar nichts.
+
+### Einkaufsanfrage ließ sich nie speichern (color_count als Zahl) – FIX 2026-08-17
+- **Gemeldet über den Nachbestell-Weg:** Formular öffnet sich, Absenden meldet
+  „Anfrage konnte nicht gespeichert werden".
+- **Ursache, weit älter als das Lagerware-Feature:**
+  `usePurchaseInquiries.saveInquiry` mappte `color_count: parseInt(p.color_count) || 0`.
+  `PurchaseInquiryItem.color_count` ist aber `Optional[str]` — wie in
+  Verkaufsanfrage (`InquiryItem`) und Angebot (`QuoteItem`), die beide korrekt
+  `pos.color_count || null` schicken. Der Server antwortete mit **422**
+  („Input should be a valid string"). Das betraf **jede** Anfrage aus diesem
+  Formular, nicht nur die Nachbestellung — gegengeprüft mit einer von Hand
+  gefüllten Position (`color_count` 0 und 4 → beide 422, `'4'` und `null` → 200).
+- **Warum String:** Die Farbanzahl ist keine Zahl. Die Variante der echten
+  Lagerware trägt `'fz'` (Vollton/Sonderfarbe) — `parseInt('fz')` ergibt `NaN`,
+  daraus wurde `0`. Der Wert war also nicht nur formal falsch, er ging auch
+  inhaltlich verloren.
+- **Warum es so lange unentdeckt blieb:** `catch { toast('Anfrage konnte nicht
+  gespeichert werden') }` verschluckte die Server-Meldung vollständig. Der
+  `catch` reicht jetzt `detail` durch (Feldname + Meldung bei
+  Pydantic-Fehlerlisten), damit der nächste Validierungsfehler sofort lesbar ist.
+- **Betroffene Dateien:**
+  `frontend/src/components/purchase/purchase-inquiries/usePurchaseInquiries.js`.
+- **Verifikation:** Payload des Nachbestell-Wegs gegen `POST /purchase-inquiries`
+  → 200, gespeichert mit Kunde „ENOL Lager", Position „Headerbeutel / 9748627",
+  Material `hdpe`, Farben `'fz'`, EK 10,00. Alle Testanfragen wieder gelöscht
+  (Bestand vorher wie nachher 11). Build grün, Undef-Check 0 Fehler.
+- **Geprüft und widerlegt:** Der Verdacht, `POST /purchase-inquiries` vergebe
+  **doppelte** Nummern, hat sich **nicht** bestätigt — drei aufeinanderfolgende
+  Anlagen ergaben `EINK-26081701/02/03`, also eindeutig.
+
+### Einkaufsanfrage-Nummern: `EINK-…` an `numbering.py` vorbei – FIX 2026-08-17
+- **Problem:** `POST /purchase-inquiries` vergab als **einziger** Endpunkt eine
+  eigene Nummer (`EINK-000001`, bei nicht-numerischem Vorgänger als Fallback
+  `EINK-<JJMMTT>01`) und ging damit am Nummernkreis vorbei. Der
+  Konvertierungsweg `sales.py::convert_inquiry_to_purchase` nutzt seit jeher
+  `generate_purchase_inquiry_number()` und schreibt `EA-JJJJ-NNNNN` (§5.3).
+  Dieselbe Belegart trug damit zwei Nummernformate — sichtbar, sobald man eine
+  Anfrage von Hand statt über die Konvertierung anlegte (etwa beim
+  Nachbestellen von Lagerware).
+- **Fix:** Der Endpunkt ruft jetzt `generate_purchase_inquiry_number()`. Damit
+  gilt auch hier das konfigurierte Präfix aus Einstellungen → Geschäftsregeln →
+  Nummernkreise (`_get_number_config` liest `business_rules.number_sequences`);
+  vorher war `EINK-` hartkodiert und ignorierte die Einstellung.
+- **Gefahrlos umstellbar, weil:** `EINK-` kam im ganzen Code nur an diesen vier
+  Zeilen vor und **kein einziges Dokument** in der Datenbank trug eine solche
+  Nummer — die 11 vorhandenen Anfragen sind alle `EA-2026-000xx`.
+- **Betroffene Dateien:** `backend/routes/purchase.py`.
+- **Verifikation:** Drei Anlagen über den manuellen Endpunkt ergaben
+  `EA-2026-00012/13/14` — Präfix korrekt, eindeutig, lückenlos an
+  `EA-2026-00011` anschließend; Testanfragen danach entfernt (Bestand wieder
+  11). Backend lädt sauber (311 Routen), 93 Tests grün.
+- **Bekannte Eigenschaft, unverändert:** `_next_count_by_regex` zählt
+  vorhandene Dokumente und gibt `count + 1` zurück. Wird eine Anfrage
+  **gelöscht**, kann die nächste Nummer eine bereits vergebene wiederholen —
+  das gilt repo-weit für alle Belegarten (siehe Nummernkreis-Falle) und wurde
+  hier bewusst nicht angefasst.
+
+### Ansprechpartner: Name und Funktion waren unsichtbar – FIX 2026-08-17
+- **Problem:** `SupplierInfoCard` (Bestell-Detailseite) las `c.name`/`c.role`.
+  Beides gibt es an `ContactPerson` nicht — die Zeile blieb leer bzw. zeigte
+  allein die Telefonnummer.
+- **Zweiter Befund:** Die deutschen Funktionsbezeichnungen lagen **dreifach**
+  im Projekt — als Konstante in `CustomerContactsSection`, hartcodiert als
+  `<option>`-Liste in `SupplierDetailPage`, und in der **Anzeige** beider
+  Seiten gar nicht: dort stand `contact.function?.replace('_', ' ')`, also der
+  rohe englische Enum-Wert („managing director" statt „Geschäftsführer") — in
+  einer durchgängig deutschen Oberfläche.
+- **Fix:** Neues `frontend/src/components/shared/contactLabels.js` mit
+  `CONTACT_FUNCTIONS` (die eine Liste), `contactName(c)` und
+  `contactFunctionLabel(value)`. Alle drei Stellen nutzen es jetzt; die beiden
+  Duplikate der Liste sind weg.
+  - `contactFunctionLabel` **verschluckt unbekannte Werte nicht**, sondern macht
+    sie lesbar (`neuer_wert` → „neuer wert"): ein neu hinzugefügter Enum-Wert
+    soll auffallen, nicht unsichtbar werden.
+  - Kontakte ohne Namen fallen in der Bestellansicht auf „—" zurück, damit die
+    Zeile nicht leer wirkt.
+- **Betroffene Dateien:** `frontend/src/components/shared/contactLabels.js`
+  (neu), `frontend/src/components/purchase/purchase-order-detail/SupplierInfoCard.js`,
+  `frontend/src/components/SupplierDetailPage.js`,
+  `frontend/src/components/customer-detail/CustomerContactsSection.js`,
+  `CLAUDE.md` (§5.1a).
+- **Verifikation:** Gegen einen eigens angelegten Testlieferanten mit drei
+  Kontakten geprüft — „Anna Meier (Geschäftsführer) · 0221 12345" statt vorher
+  „ · 0221 12345", „Bernd Schulz (Einkäufer)" statt einer leeren Zeile,
+  namenloser Kontakt als „— (Sonstiges)"; Testlieferant danach entfernt.
+  Alle 8 `ContactFunction`-Werte haben ein deutsches Label. Build grün,
+  Undef-Check 0 Fehler.
+- **Erste Nutzung im Browser (2026-08-16):** Lagerware „Headerbeutel" (VK 10,00 /
+  EK 6,00 je 1.000, Mindestbestand 10.000) angelegt und 22.222 Stk. per Zugang
+  gebucht — Bestand, Stammsatz und Audit-Zeile stehen korrekt im Tab.
+- **Offen:** Angebot aus Lagerware, AB-Auslagerung und Nachbestellen sind im
+  Browser noch nicht durchgeklickt (nur automatisiert geprüft).
+
+### Belegnummern: keine Wiederverwendung nach dem Löschen – 2026-08-17
+- **Anlass (gemeldet):** Nach dem Löschen eines Belegs vergab das System die
+  bereits verwendete Nummer erneut.
+- **Ursache, repo-weit:** Alle Generatoren in `routes/helpers/numbering.py`
+  leiteten die Nummer aus dem **Bestand** ab — `_next_count_by_regex` als
+  `count(docs) + 1`, `_next_count_max_by_regex` als `max(Nummer) + 1`. Beim
+  Zählen wiederholt sich die Nummer nach **jeder** Löschung, beim Maximum,
+  sobald der höchste Beleg gelöscht wird. Dazu kam eine Race Condition: zwei
+  gleichzeitige Anfragen lesen denselben Stand und bekommen dieselbe Nummer.
+- **Fix:** Zählerstand liegt persistent in der neuen Collection
+  `number_counters` (ein Dokument je Belegart und Jahr, Schlüssel z. B.
+  `sales_quote:2026`) und wird per **atomarem `$inc`** in `_next_counter`
+  hochgezählt. Unique-Index auf `key` (`server.py`), damit zwei gleichzeitige
+  **Erst**zugriffe nicht beide einen Zähler anlegen — der Verlierer zieht
+  regulär hoch (`DuplicateKeyError`-Zweig).
+- **Erstbefüllung:** Fehlt der Zähler, richtet ihn `_max_suffix` am höchsten
+  vorhandenen Beleg aus. Ein bestehendes System beginnt nach dem Update also
+  **nicht** wieder bei 1. Die Seed-Funktion läuft genau einmal je Zähler.
+- **Bewusste Folge:** Löschen hinterlässt eine **Lücke** in der Reihe. Das ist
+  die richtige Seite des Kompromisses — eine erklärbare Lücke ist harmlos, eine
+  doppelte Belegnummer nicht.
+- **Umgestellt wurden alle Generatoren** (Verkaufsanfrage, Angebot, AB,
+  Einkaufsanfrage, Bestellung, Einkaufsangebot, Projekt, Aus-/Eingangsrechnung,
+  Gutschrift, Storno, Mahnung, Wareneingang, Kunde, Interessent, Lieferant,
+  Shipment, Packliste). `_next_count_by_regex` und `_next_count_max_by_regex`
+  sind ersatzlos entfallen; der gemeinsame Weg ist `_next_for(key, collection,
+  field)`. `generate_variant_article_number` bleibt unberührt — die
+  7-stellige Artikelnummer ist bewusst zufällig, nicht fortlaufend.
+- **Zwei Details:**
+  - Die Regex `^PREFIX-JJJJ-\d+$` schließt **Unternummern** wie
+    `BEST-2026-00001-2` (ein Auftrag je Lieferant) aus; sie entstehen im
+    Aufrufer aus der Basisnummer und ziehen keinen eigenen Zähler.
+  - Der Zählerschlüssel enthält **kein Präfix**: wird es in den Geschäftsregeln
+    geändert, läuft die Reihe weiter, statt bei 1 neu zu beginnen und damit alte
+    Nummern zu spiegeln.
+  - `generate_receipt_number` zählte vorher **alle** Wareneingänge unabhängig
+    vom Jahr, formatierte die Nummer aber mit Jahr. Jetzt ist der Zähler
+    jahresbezogen wie das Format.
+- **Betroffene Dateien:** `backend/routes/helpers/numbering.py`,
+  `backend/server.py`, `CLAUDE.md` (§5.3, §6).
+- **Verifikation** (gegen die frisch zurückgesetzte DB):
+  - Drei Anfragen anlegen → `EA-2026-00001/02/03`, die mittlere **und** die
+    letzte löschen, zwei neue → `00004/00005`; **keine** Wiederholung. Nach dem
+    Löschen *aller* Anfragen folgt `00006`, nicht wieder `00001`.
+  - Erstbefüllung: Zähler von Hand entfernt (simuliert ein gerade
+    aktualisiertes System) → nächste Nummer setzt am Bestand an (`00007` →
+    `00008`), nicht bei 1.
+  - Nebenläufigkeit: 10 gleichzeitige Anlagen → 10 **verschiedene** Nummern.
+  - Rundlauf über weitere Belegarten: Kunde `K-00006/07`, Lieferant
+    `L-00006/07`, Angebot `ANG-2026-00028/29`, Projekt `PRJ-2026-00028/29`,
+    AB `AB-2026-00006/07` — je eindeutig; nach dem Löschen der Kunden folgt
+    `K-00008`.
+  - 129 Backend-Tests grün. Alle Testdaten wieder entfernt (Belege bei 0,
+    Kunden 5 + Lager-Kunde).
+- **Vorbestehend rot:** `test_conversion_check.py` (3×) hängt an fest
+  verdrahteten Dokument-IDs, die es nach dem DB-Reset nicht mehr gibt —
+  per `GET` gegengeprüft: alle drei liefern 404.
+- **Testhygiene nachgeschärft:** `test_stock_quote_flow.py` räumte seine
+  Lagerpositionen über `GET /internal-warehouse-stock` weg — dort fehlen aber
+  **aufgebrauchte** Positionen (Status `versendet`), weil sie Historie und kein
+  Bestand sind (§5.5a). Nach jedem Lauf blieben deshalb 0-Mengen-Leichen liegen.
+  Aufgeräumt wird jetzt über `GET /packing-items`, gefiltert auf die eigenen
+  Testartikel. Gegenprobe: nach einem vollen Lauf 0 Rückstände.
+- **Bekannt und unverändert:** `test_dunning_mahnwesen.py` und
+  `test_datev_export.py` legen Rechnungen und Mahnvorgänge an und räumen
+  **nicht** auf (für Mahnvorgänge gibt es nicht einmal einen DELETE-Endpunkt).
+  Nach einem Lauf bleiben Belege liegen und müssen von Hand entfernt werden.
+
+### Auslagern schlug mit 500 fehl, nachdem der Bestand entnommen war – FIX 2026-08-17
+- **Gemeldet:** „Lagerware auslagern" endet in einer Fehlermeldung, obwohl die
+  Bestandszahl sinkt. Im Network-Reiter: `pick-stock` → **500**.
+- **Ursache:** `routes/sales.py::pick_confirmation_stock` schrieb den
+  Entnahme-Vermerk über `item.setdefault("stock_picks", []).append(...)`.
+  `setdefault` setzt den Standard nur, wenn der Schlüssel **fehlt** — hier
+  existiert er mit dem Wert `None`, und `None.append(...)` wirft
+  `AttributeError`. Ergebnis: HTTP 500 **nach** der bereits erfolgten Entnahme.
+- **Warum `None` und nicht „fehlt":** `stock_picks` ist im Modell
+  `Optional[...] = None`. Die Freigabe im UI lädt das Angebot über
+  `GET /sales-quotes/{id}` (`response_model=SalesQuote` füllt **alle**
+  Modellfelder aus) und speichert es komplett zurück — ab da steht der
+  Schlüssel mit `None` im Beleg und wandert so in die AB.
+- **Warum die Tests es nicht fanden:** `_approve` schickte nur
+  `{"status": "approved"}`. Dabei bleibt der Schlüssel abwesend und
+  `setdefault` funktionierte. Der Fehler hing also an einem Weg, den nur die
+  Oberfläche geht.
+- **Fix:** `item["stock_picks"] = (item.get("stock_picks") or []) + [{…}]`.
+- **Folgeschaden beim Nutzer:** Jeder fehlgeschlagene Versuch hatte den Bestand
+  bereits entnommen und eine Pickliste-Position angelegt; der Vermerk an der AB
+  (`picked_quantity`, `stock_picks`) und die Beleg-Verknüpfung am Packing-Item
+  (`confirmation_number`) werden erst **nach** der Absturzstelle geschrieben.
+  Zurück blieben verwaiste Positionen ohne AB-Bezug, während die AB weiterhin
+  „nichts ausgelagert" anzeigte — mehrfaches Klicken vervielfachte das.
+- **Lehre für die Reihenfolge:** Die Verknüpfung am Packing-Item sollte
+  unmittelbar nach `perform_lager_pick` geschrieben werden, nicht nach der
+  Buchführung am Beleg — dann hinterlässt ein späterer Fehler wenigstens keine
+  unzuordenbare Position. (Nicht umgesetzt, hier notiert.)
+- **Verifikation:** Neuer Regressionstest
+  `test_auslagern_nach_freigabe_ueber_das_ganze_dokument` geht exakt den
+  UI-Weg (Angebot laden, vollständig zurückspeichern, konvertieren) und prüft
+  vorab, dass `stock_picks` als `None` vorliegt. Mit `git stash` gegengeprüft:
+  **ohne** den Fix schlägt er mit 500 fehl, **mit** Fix grün. Insgesamt 32
+  Tests grün.
+- **Nebenbei:** Der `catch` im Frontend zeigte nur „Auslagern fehlgeschlagen".
+  Er unterscheidet jetzt fachliche Ablehnung (`detail`), Serverfehler
+  (Status + Statustext) und ausbleibende Antwort — und loggt den Fehler in die
+  Browser-Konsole. Ohne das wäre der 500 weiter unsichtbar geblieben.
+
+### Auslagern: Grenze der bestellten Menge abgesichert – 2026-08-17
+- **Anlass:** Nach dem 500-Fehler oben war unklar, ob die Bestellmenge
+  überhaupt eine harte Grenze ist — im Bestand lagen 10.000 Stk. bei einer AB
+  über 2.000, und fünf Fehlversuche hatten 10.000 entnommen.
+- **Serverseitig galt die Grenze schon** (`quantity > open_qty` → Ablehnung,
+  `open_quantity = quantity − picked_quantity`); sie war nur wirkungslos, weil
+  `picked_quantity` durch den Absturz nie gespeichert wurde.
+- **Jetzt zusätzlich im Eingabefeld:** `setQty` begrenzt die Eingabe auf die
+  offene Menge — eine Eingabe anzubieten, die sicher scheitert, ist keine
+  Bedienung. Die **Bestands**grenze bleibt bewusst offen („warnen, nicht
+  blockieren"): der Server entnimmt, was da ist, und meldet den Rest.
+- **Zwei neue Tests** halten die Grenze fest:
+  `test_vollstaendig_ausgelagert_laesst_keine_weitere_entnahme_zu` (Position
+  voll entnommen, Lager noch voll → weitere Entnahme abgelehnt, Bestand
+  unangetastet) und `test_summe_mehrerer_entnahmen_bleibt_bei_der_bestellmenge`
+  (1000 + 2000 + 1000 = 4000 gehen durch, ein weiteres Stück nicht).
+- **Datenkorrektur beim Nutzer (Testdaten):** Die 8 verwaisten Positionen
+  (25.000 Stk., ohne AB-Bezug) wurden gelöscht und die Menge über die reguläre
+  Zugangsbuchung ins Lager zurückgebucht — mit Notiz „Rücknahme
+  fehlgeschlagener Auslagerungen". Bestand danach 45.000, beide ABs wieder bei
+  0 ausgelagert. Das Aufräumskript prüfte vorher die erwartete Konstellation
+  (genau 8 Positionen, genau 25.000) und hätte sonst abgebrochen.
+
+### Auslagern: Beleg-Bezug zuerst, Buchung je Entnahme – 2026-08-17
+- **Anlass:** Nachtrag zum 500-Fehler. Dort blieb die Position ohne AB-Bezug
+  liegen, weil die Verknüpfung am Packing-Item erst **nach** der Buchführung am
+  Beleg geschrieben wurde und der Absturz dazwischen lag.
+- **Umgestellt in `pick_confirmation_stock`:**
+  1. `perform_lager_pick` (ab hier ist der Bestand entnommen),
+  2. **sofort** `order_confirmation_id`/`confirmation_number`/`quote_id`/
+     `position_number` am neuen Packing-Item,
+  3. dann `picked_quantity`/`stock_picks` — und zwar **je Entnahme** über einen
+     positional update (`items.$`) statt gesammelt am Ende über die ganze
+     `items`-Liste.
+- **Wirkung:** Was nach der Entnahme noch schiefgeht, macht die Position nicht
+  mehr unauffindbar; und der Fehlschlag einer späteren Position kostet nicht
+  mehr die Buchung der bereits erledigten.
+- **Ehrlich zur Testlage:** Beide neuen Tests
+  (`test_entnommene_position_traegt_sofort_den_belegbezug`,
+  `test_fehlschlag_reisst_die_buchung_der_vorherigen_position_nicht_mit`) laufen
+  **auch mit der alten Reihenfolge grün** — mit `git stash` gegengeprüft. Im
+  Erfolgsfall schrieb der gesammelte Update am Ende dasselbe, und eine
+  fachliche Ablehnung wird ohnehin abgefangen. Sie sichern also die
+  Zusicherungen, **nicht** den Umbau; der verkleinert nur das Fenster für
+  unerwartete Fehler und ist über die API nicht beobachtbar. Ein Test dafür
+  bräuchte eine eingeschleuste Störung — dieses Repo testet aber
+  ausschließlich über HTTP gegen die laufende API.
+- **Verifikation:** 98 Tests grün (Lager-, Angebots- und Split-Suiten).
+
+### Auslager-Knopf sperrt sich, wenn nichts mehr offen ist – 2026-08-17
+- **Vorschlag des Nutzers:** Ist alles ausgelagert, soll der Knopf auf der AB
+  nicht mehr klickbar sein, mit Tooltip.
+- **Umgesetzt, aber nicht nur gesperrt:** Der Dialog war bis dahin die einzige
+  Stelle, an der die bereits ausgelagerte Menge ablesbar war. Ein stumm
+  gesperrter Knopf hätte diese Auskunft ersatzlos genommen. Der Zustand steht
+  deshalb im Knopf selbst — Beschriftung wechselt auf „Lagerware ausgelagert",
+  Tooltip nennt die Menge („Bereits vollständig ausgelagert (2.000 Stk.)")
+  bzw. den Rest („Noch 5.000 Stk. auszulagern").
+- **Fallstrick:** Ein `disabled`-Button feuert in den meisten Browsern **keine**
+  Hover-Events — `title` und der vorhandene `group-hover`-Tooltip wären daran
+  unsichtbar geblieben. Beides hängt deshalb am umschließenden `<span>`.
+- **Berechnung:** `stockOpen = Σ max(0, quantity − picked_quantity)` über die
+  Positionen mit `is_stock_item`. `max(0, …)` fängt eine (theoretische)
+  Überentnahme ab, `|| 0` das `picked_quantity: null` aus dem Modell — derselbe
+  Optional-Wert, der beim Auslagern schon einmal einen 500 ausgelöst hat.
+- **Verifikation:** Zustandsberechnung gegen die echten Belege geprüft
+  (AB-2026-00036 gesperrt bei 2.000 ausgelagert, AB-2026-00023 aktiv bei 5.000
+  offen) und gegen sieben Randfälle (null, Teilmenge, Überentnahme, mehrere
+  Positionen, AB ohne Lagerware, leerer Beleg). Build grün, Undef-Check
+  0 Fehler.
+
+### Nachbestellen erzeugt direkt eine Bestellung – 2026-08-17
+- **Gemeldet:** „Ich muss erst ein Angebot daraus machen, bevor ich bestellen
+  kann. Ein Angebot brauche ich aber nicht, wenn ich fürs Lager bestelle."
+- **Der Einwand stimmt:** Ein Angebot ist eine Zusage an einen **Kunden**. Bei
+  einer Nachbestellung ans eigene Lager gibt es keinen Kunden — der Umweg
+  Einkaufsanfrage → Angebot → Bestellung ist fachlich sinnlos.
+- **Umgesetzt: verzweigen statt ersetzen.** Die beiden Wege beantworten
+  verschiedene Fragen. Steht am Lagerartikel ein **Lieferant**, ist „bei wem
+  und zu welchem Preis" beantwortet → direkt eine **Bestellung** (Entwurf).
+  Fehlt er → Einkaufsanfrage wie bisher, um überhaupt einen zu finden. Der
+  Knopf heißt entsprechend „Nachbestellen" bzw. „Preise anfragen", damit er
+  nicht überrascht.
+- **Kein neuer Endpunkt nötig:** `POST /purchase-orders/quick-create` gab es
+  schon für die Schnellanlage aus dem Produktionsplan und passt exakt.
+  - **`status_target: "draft"` ist Pflicht** — bei `"ordered"` legt der Endpunkt
+    zusätzlich eine Auftragsbestätigung an; eine AB an das eigene Lager ergibt
+    keinen Sinn.
+  - **Kein `create_sales_quote`** — der Wareneingang liest das Angebot nur
+    optional (Wunsch-KW aus dem Laufzettel), eine Kundenrechnung gibt es nicht.
+    Vorher geprüft: ohne Angebot bleibt das Feld leer, die Ware landet trotzdem
+    im Lagerbestand.
+  - Die Position trägt `is_stock_item` + `variant_id`, damit
+    `_auto_link_articles` sie überspringt — sonst entstünde über einen
+    unvollständigen Fingerprint eine Geistervariante.
+- **Dialog** `stock/StockReorderModal.jsx` fragt Menge und Liefer-KW.
+  Vorbelegt: Fehlmenge zum Mindestbestand (leer, wenn der Bestand darüber
+  liegt — eine geratene Zahl wäre schlechter als keine) und KW + 2. Fehlt der
+  EK am Lagerartikel, warnt der Dialog, dass die Bestellung mit Preis 0
+  entsteht.
+- **Nebenaufräumung:** `getCurrentIsoWeek`/`mondayOfIsoWeek` lagen kopiert in
+  `LagerPickModal` (und sinngemäß in `PacklistTab`) — sie stehen jetzt in
+  `frontend/src/utils/isoWeek.js`, `LagerPickModal` importiert von dort.
+- **Verifikation:** Durchlauf gegen die echte API mit 12 Zusicherungen —
+  Empfänger ist der Lager-Kunde, Lieferant gesetzt, Status `draft`, **kein**
+  Schatten-Angebot, Liefertermin übernommen, Menge und EK korrekt,
+  Positionswert EK-basiert, Spezifikation am Beleg, Variante unverändert
+  verknüpft, **keine** Geistervariante, **keine** Auftragsbestätigung erzeugt;
+  Vorschlagsmenge = Mindestbestand − Bestand. Testdaten entfernt. Frontend
+  „Compiled successfully", Undef-Check 0 Fehler, 35 Backend-Tests grün.
+
+### Bestellung aus „Nachbestellen" ließ sich nicht speichern (422) – FIX 2026-08-17
+- **Gemeldet:** Bestellung über „Nachbestellen" angelegt, beim Bearbeiten
+  **422 Unprocessable Entity**.
+- **Ursache, vorbestehend in `quick_create_purchase_order`:** Der Endpunkt setzt
+  `total_price`, aber **nie `unit_price`**. `PurchaseOrder.items` ist
+  `List[QuoteItem]`, und dort ist `unit_price: float` ein **Pflichtfeld**. Der
+  PUT scheiterte deshalb mit `items.0.unit_price: Field required`. Das betrifft
+  **jede** über `quick-create` angelegte Bestellung — auch die Schnellanlage aus
+  dem **Produktionsplan**, nicht nur die Nachbestellung. Der Fehler lag seit
+  Einführung von `quick-create` dort; die Nachbestellung hat ihn nur sichtbar
+  gemacht.
+- **Fix:** `unit_price = sales_price_per_1000 / 1000` (VK je Stück, wie in
+  `build_quote_item`), dazu `price_per_1000` gefüllt. `total_price` bleibt
+  EK-basiert — dieselbe Aufteilung, die `convert-to-purchase-order` erzeugt.
+- **Bestandsdaten repariert:** Die eine betroffene Bestellung (BEST-2026-00038)
+  hat `unit_price` nachgetragen bekommen (0,017 aus VK 17,00/1.000); danach
+  liefert der PUT 200. Das Reparaturskript setzt den Wert nur, wo er fehlt.
+- **Verifikation:** Neuer Test
+  `test_nachbestellung_erzeugt_eine_speicherbare_bestellung` legt über
+  `quick-create` an, prüft `unit_price`/`total_price` und **speichert die
+  Bestellung unverändert zurück**. Mit `git stash` gegengeprüft: ohne den Fix
+  schlägt er fehl („unit_price fehlt"). 102 Tests grün.
+- **Vorbestehend rot:** `test_combine_purchase_orders.py` (4×) erwartet
+  `BEST-2026-00002`/`00004` und mindestens eine kombinierte Bestellung — nach
+  dem DB-Reset existiert genau **eine** Bestellung und keine kombinierte.
+
+### Einkaufsanfrage fürs Lager direkt bestellbar – 2026-08-17
+- **Gemeldet:** Nach „Preise anfragen" gab es aus der Einkaufsanfrage nur den
+  Weg über ein Angebot — dieselbe Lücke wie beim Nachbestellen, eine Stufe
+  später. Aus einer EA führte bis dahin **ausschließlich**
+  `convert-to-quote`.
+- **Neu:** `POST /purchase-inquiries/{id}/convert-to-order`. Bewusst **auf den
+  Lager-Kunden beschränkt**: Bei einer Kundenanfrage soll der Kunde freigeben,
+  was bestellt wird — dort bleibt das Angebot der richtige Weg, und der Endpunkt
+  lehnt mit 400 und Begründung ab. Nur beim eigenen Lager gibt es niemanden,
+  dem man etwas anbietet.
+- **Verhalten wie `convert-to-purchase-order`:** je Lieferant eine Bestellung
+  (Unternummern `-1`, `-2`, … mit `parent_order_number`), Status `draft`,
+  Positionswert EK-basiert. Zusätzlich: `purchase_inquiry_id` und
+  `inquiry_number` am Beleg als Herkunft, `sales_quote_id` bleibt leer. Die
+  Anfrage wechselt auf `status: "ordered"`.
+- **`unit_price` von Anfang an gesetzt** — die Lehre aus dem quick-create-Fehler
+  vom selben Tag: ohne diesen Wert wäre die Bestellung nicht speicherbar
+  gewesen.
+- **Positionen ohne Lieferant** werden abgelehnt (mit Nennung der
+  Positionsnummern); das Frontend prüft das zusätzlich vorab, damit man den
+  Fehler früher sieht.
+- **UI:** Der Eintrag „Bestellung — Direkt beim Lieferanten bestellen" steht im
+  vorhandenen „Weiterschicken"-Menü der EA-Detailseite, **über** dem
+  Verkaufsangebot und nur bei Lager-Anfragen. Erkennung über
+  `GET /customers/internal-warehouse`.
+- **Verifikation:** 13 Zusicherungen gegen die echte API — zwei Lieferanten
+  ergeben zwei Bestellungen, Empfänger Lager, Entwurf, kein Angebot verknüpft,
+  Herkunft vermerkt, `unit_price` gesetzt, Positionswert EK-basiert, Bestellung
+  **speicherbar**, Anfrage auf `ordered`; Kundenanfrage → 400 mit Verweis aufs
+  Angebot; Anfrage ohne Lieferant → 400. Testdaten entfernt. 99 Tests grün,
+  Frontend „Compiled successfully".
+
+### Lagerware in gemischten Angeboten: AB-Lücke und Fehlmenge – 2026-08-18
+- **Gemeldet:** Angebot mit Produktions- **und** Lagerware. In Bestellung und
+  Produktionsplan fehlt die Lagerware zu Recht — in der **Auftragsbestätigung**
+  aber auch, und damit die Schaltfläche „Lagerware auslagern".
+- **Ursache:** Die AB entsteht auf dem UI-Weg **nicht** aus dem Angebot, sondern
+  automatisch aus der **Bestellung** (`PUT /purchase-orders/{id}` mit
+  `status: "ordered"`); ihre Positionen kommen aus `resolve_confirmation_items`
+  über die Bestellpositionen. Da `convert-to-purchase-order` die Lagerware
+  entfernt, fehlte sie auch in der AB. Reproduziert.
+- **Zweites, gravierenderes Loch (dabei gefunden):** Die Lagerware wurde
+  **immer** übersprungen, unabhängig vom Bestand. Bei 10.000 verkauft und 3.000
+  im Lager fielen 7.000 still unter den Tisch — der Kunde hätte weniger
+  bekommen, als er gekauft hat.
+
+**Umgesetzt (nach Rücksprache):**
+- **Fehlmenge wird mitbestellt.** `convert-to-purchase-order` rechnet je
+  Lagerware-Position `Fehlmenge = verkauft − freier Bestand` und legt nur diesen
+  Rest als Bestellposition an — mit **derselben Positionsnummer** wie im
+  Angebot. Ein Bestand bedient dabei mehrere Positionen derselben Ware nur
+  einmal (`rest_stock`). Fehlt der Position ein Lieferant, kommt er aus dem
+  Lagerartikel-Stammsatz. Die Antwort meldet je Position `from_stock` und
+  `shortfall`.
+- **AB wieder vollständig.** `resolve_confirmation_items` ersetzt eine
+  Bestellposition ohnehin durch die Angebotsposition gleicher Nummer — die
+  Fehlmengen-Position wird dadurch automatisch wieder zur **vollen** verkauften
+  Menge. Voll gedeckte Lagerware hat gar keine Bestellposition und wird jetzt
+  aus dem Angebot **nachgetragen**, aber nur einmal je Angebot: bei mehreren
+  Lieferanten entsteht je Bestellung eine AB, und die Lagerware darf nicht in
+  jeder auftauchen.
+- **Neu: „Vorab-Lieferung" je Angebotsposition** (`advance_delivery`,
+  Checkbox an der Lagerware-Position). Gesetzt: die verfügbare Menge geht sofort
+  raus, der Rest kommt über die Bestellung nach. Nicht gesetzt: die Position
+  wartet, bis sie **vollständig lieferbar** ist.
+  - **Korrektur während der Umsetzung:** Die Regel hing zuerst an der
+    *eingegebenen* Menge (`quantity < open_qty`) und blockierte damit auch das
+    Aufteilen bei **ausreichendem** Bestand — zwei bestehende Tests fielen zu
+    Recht darüber. Sie hängt jetzt an der **Verfügbarkeit**: deckt der Bestand
+    die offene Menge, ist ein Aufteilen in mehrere Fuhren eine reine
+    Logistikfrage und bleibt erlaubt.
+  - `test_unterdeckung_entnimmt_anteilig_statt_abzubrechen` setzt jetzt
+    `advance_delivery` — die anteilige Entnahme ist genau das, was der Haken
+    freischaltet.
+- `is_stock_shortfall` markiert die Fehlmengen-Position in der Bestellung.
+  `advance_delivery` ist wie `is_stock_item` `Optional[bool]` und wird in
+  `build_quote_item` über `bool(...)` gesetzt (sonst 422 bei jedem Angebot).
+- **Verifikation:** Drei Szenarien end-to-end mit 16 Zusicherungen — (A) Bestand
+  3.000 / verkauft 10.000 **mit** Vorab: 7.000 mitbestellt, AB zeigt 10.000,
+  Teilmenge darf raus; (B) dasselbe **ohne** Vorab: Fehlmenge trotzdem bestellt,
+  Teilentnahme abgelehnt; (C) Bestand deckt alles: nichts bestellt, Lagerware
+  trotzdem in der AB und vollständig auslagerbar. Dazu vier neue pytest-Fälle;
+  103 Tests grün, Frontend „Compiled successfully".
+
+### Freigegebene Menge, Positionsnummern und Artikelnummer – FIX 2026-08-18
+Gemeldet an Vorgang PRJ-2026-00355 (Angebot mit Lagerware + Produktionsware).
+
+- **Freigegebene Menge wurde ignoriert.** Die Freigabe legt die gewählte
+  Staffelmenge in `selected_quantity`; `quantity` bleibt die angebotene
+  Basismenge. `convert-to-purchase-order` übernahm die Auswahl aber **nur im
+  Varianten-Zweig** (`if variants and selected_qty`). Beide Positionen des
+  Vorgangs hatten **null Varianten** — also gingen 10.000/20.000 in Bestellung,
+  Produktionsplan und AB statt der freigegebenen 20.000/30.000.
+  - **Fix:** Neue Funktion `utils/pricing.effective_quantity(item)` als einzige
+    Wahrheit („`selected_quantity`, sonst `quantity`"). `calculate_item_total`
+    rechnete schon immer so; jetzt ziehen `convert-to-purchase-order`,
+    `convert-to-confirmation`, `resolve_confirmation_items` und die
+    Lagerdeckung ihre Menge ebenfalls dort.
+  - **Produkt-Spezifikationen sind nicht betroffen** (ausdrücklich geprüft):
+    die `selected_material`/`selected_print_*`-Übernahme steht **vor** dem
+    Varianten-Zweig und läuft immer. Im gemeldeten Vorgang waren ohnehin alle
+    `selected_*` leer.
+- **Transportrechner zeigte 3 statt 8 Kombinationen.** `useTransportCalculator`
+  bildete seine „virtuellen Positionen" nur aus **Varianten**; ohne Varianten
+  blieb je Position genau eine Menge übrig. Jetzt kommen die Mengen ersatzweise
+  aus den **Staffelmengen** — bei 2 Positionen mit je 2 Staffelmengen also 4
+  Einzel- + 4 Paar-Kombinationen = 8. Der Wert je Menge kommt aus `price_per_1000`;
+  nur bei einer einzigen Menge gilt weiter der gespeicherte Positionswert.
+- **Bestellung begann bei „Position 2".** Wird Lagerware vom Bestand gedeckt,
+  fehlt ihre Position — die Nummerierung blieb aber die des Angebots. Die
+  Bestellung nummeriert jetzt fortlaufend ab 1 und merkt sich die
+  Angebotsnummer in `quote_position_number`; die AB löst darüber ihre
+  Angebotsposition auf (vorher über `position_number`). Positionen werden vor
+  dem Nummerieren nach Angebotsreihenfolge sortiert, damit angehängte
+  Fehlmengen nicht ans Ende rutschen.
+- **Artikelnummer fehlte auf Angebot und Bestellung.** `_render_position_row`
+  gab nur Produktname und Spezifikation aus. Die `variant_number` steht jetzt
+  als eigene Zeile unter dem Produktnamen — in Angebot, Auftragsbestätigung und
+  Bestellung (dieselbe Funktion bedient alle drei).
+- **Fehler beim Umbau gefunden und behoben:** Der Nachtrag der Lagerware in die
+  AB verglich gegen die **neu vergebene** Positionsnummer der Bestellung und
+  hielt die Position dadurch für schon vorhanden — die Lagerware fehlte weiter.
+  Verglichen wird jetzt über die Angebotsposition
+  (`abgedeckte_angebotspositionen`, `quote_position_number`). Die AB
+  nummeriert am Ende ebenfalls fortlaufend, sonst könnten aufgelöste und
+  nachgetragene Position dieselbe Nummer tragen.
+- **Verifikation:** Durchlauf über die ganze Kette mit 15 Zusicherungen —
+  Freigabe 20.000/30.000 kommt in Bestellung, AB und Auslager-Dialog an;
+  Bestellung beginnt bei Position 1 und vermerkt die Angebotsposition; AB trägt
+  beide Positionen mit eindeutigen Nummern; Lagerware vollständig auslagerbar;
+  Artikelnummer im Angebots-PDF. Separat für Angebots- **und** Bestell-PDF mit
+  Textextraktion geprüft (die erste Fassung suchte in den komprimierten
+  Rohbytes und war untauglich). 111 Backend-Tests grün, Frontend „Compiled
+  successfully".
+- **Noch offen:** Warum die beiden Positionen des Vorgangs gar keine Varianten
+  hatten, ist ungeklärt — bei zwei Staffelmengen erzeugt das Formular
+  normalerweise welche. Die Kette ist jetzt aber unabhängig davon korrekt.
+
+### Artikelnummer im UI, Lagerware-Badge, Auslager-Dialog und Lager-Bewegungen – 2026-08-18
+Fünf Meldungen aus dem Betrieb, alle rund um die Lagerware.
+
+- **Artikelnummer fehlte in den Detailseiten.** Der Vortag hatte sie nur in die
+  PDFs gebracht (`pdf_service._render_position_row`). Sie steht jetzt auch im
+  UI unter dem Positionstitel — `QuoteItemCard` bedient damit Angebot **und**
+  Auftragsbestätigung, `OrderItemCard` die Bestellung. Der Kopf ist dafür von
+  einer `<h3>` auf einen Block mit Titelzeile + Unterzeile umgestellt.
+- **Lagerware war in der Position nicht erkennbar.** Neues Badge „Lagerware"
+  (grün, Warehouse-Icon) an Angebots- und AB-Positionen mit `is_stock_item`;
+  in der Bestellung markiert „Fehlmenge Lagerware" die `is_stock_shortfall`-
+  Position. Ohne das sah eine Lagerware-Position aus wie jede andere, obwohl
+  sie einen völlig anderen Weg nimmt (keine Bestellung, Entnahme über die AB).
+- **Artikelnummer wurde beim Wählen einer Lagerware nicht ins Formular
+  übernommen.** `applyStockArticle` setzte nur `articleSearchTerms`; die
+  Nummer stand zwar in `position.variant_number`, das Feld „Artikel" ist aber
+  eigener State (`variantSearchTerms`) und blieb leer — es sah aus, als sei
+  kein Artikel gewählt. Gefixt an allen drei Stellen: Picker, Deep-Link
+  (`loadStockArticlePosition`) und **Duplizieren** (`loadTemplateQuote`, hatte
+  denselben Fehler). Die Auflösung liegt jetzt einmalig in `stockVariantNumber`.
+- **„Vorab-Lieferung" wurde als Automatik missverstanden.** Der Haken ist eine
+  reine *Erlaubnis*: gesetzt darf `pick-stock` eine Teilmenge entnehmen, sonst
+  wartet die Position auf vollständige Lieferbarkeit. Auf die Bestellung wirkt
+  er nicht (die Fehlmenge geht so oder so mit). Gebucht wurde bisher erst, wenn
+  jemand auf der AB den Knopf fand.
+  - **Neu:** Enthält das Angebot Lagerware, navigiert die Umwandlung auf
+    `/sales/order-confirmations/<id>?auslagern=1` und die AB öffnet den
+    Auslager-Dialog von selbst — mit den bereits vorbelegten Mengen (voll
+    gedeckt bzw. verfügbare Teilmenge bei Vorab-Lieferung).
+  - **Bewusst keine automatische Buchung:** eine Entnahme ist eine
+    Bestandsbewegung und nur über „Menge korrigieren" wieder geradezuziehen.
+    Ein Klick, aber ein bewusster. Das Flag wird sofort per `replace` aus der
+    URL genommen, sonst käme der Dialog bei jedem Reload wieder.
+- **Lagerbestand zeigt jetzt Bewegungen statt nur Bestände.** Der Block
+  „Eingelagerte Positionen" listete die offenen Lose mit ihrer *aktuellen*
+  Menge. Man sah nicht, was dazugekommen und was rausgegangen ist — schlimmer:
+  **`perform_lager_pick` hinterließ an der Quellposition gar keine Spur.** Die
+  Menge sank still, die Notiz landete am neuen Item beim Zielkunden und damit
+  außerhalb des Lagerbestands.
+  - Abgänge und Korrekturen stehen jetzt als `stock_movements` (vorzeichen-
+    behaftet) an der Lagerposition — `stock_movement()` ist das Format,
+    geschrieben von `perform_lager_pick` (`out`, auch bei geplanter Entnahme:
+    „Reserviert für …") und `correct_stock_quantity` (`correction`, Differenz).
+  - **Der Zugang wird nicht mitgeschrieben, sondern zurückgerechnet**
+    (`_build_stock_movements`): heutige Menge minus aller seither gebuchten
+    Veränderungen. Dadurch erscheint *jeder* Weg ins Lager — Bestellung,
+    Restposten-Split, manuelle Zugangsbuchung — ohne dass die erzeugende Stelle
+    davon wissen muss. Für Lose, die **vor** dieser Änderung entnommen wurden,
+    fehlt der Abgang; ihr Zugang erscheint in Höhe des Restbestands.
+  - **Die Bewegungsabfrage geht über *alle* Positionen des Lager-Kunden**, auch
+    die auf `versendet` gefallenen. Die Bestands-Aggregation blendet die aus
+    (§5.5a) — dort verschwände ausgerechnet die Entnahme, die ein Los
+    aufgebraucht hat. Reservierte Positionen bleiben außen vor: sie sind kein
+    eigener Zugang, ihr Abgang steht am Quell-Los.
+  - Antwort rein additiv erweitert: `movements` + `movement_count` je Zeile,
+    auch an den leeren Lagerwaren-Zeilen (gerade dort steht, wohin der letzte
+    Bestand ging). `positions` bleibt unverändert im Vertrag.
+  - Frontend `StockGroupDetails`: Zugang grün „+ 5.000 Stk.", Abgang rot
+    „− 2.000 Stk.", Korrektur neutral grau mit Vorzeichen. „Menge korrigieren"
+    und „Löschen" hängen an der **Zugangszeile** — sie ist 1:1 die eingelagerte
+    Position — und nur, solange das Los noch im Lager liegt (`offen`).
+- **Verifikation:** Vier neue pytest-Fälle in `test_lager_pick.py` (Abgang
+  sichtbar und Zugang bleibt die Ursprungsmenge; leergelaufenes Los behält
+  seine Bewegungen; Korrektur vorzeichenbehaftet; geplante Entnahme als
+  Reservierung). 21 Tests in `test_lager_pick.py`, 71 in den übrigen
+  Lager-/Lagerware-Suiten grün, Frontend „Compiled successfully", undef-Check
+  ohne neue Befunde.
+
+### Sortierbare Übersichten, „Bestellt"-Knopf, FIFO-Reihenfolge, freigegebene Menge – 2026-08-19
+
+Sechs gemeldete Punkte aus dem Tagesbetrieb.
+
+**1) Übersichten lassen sich nach Spalten sortieren.** Verkauf (Anfragen,
+Angebote, Auftragsbestätigungen) und Einkauf (Anfragen, Bestellungen) hatten
+feste Reihenfolgen. Neu ist `shared/useTableSort.js` mit `useTableSort()` und
+`<SortableTh>`; jede Übersicht meldet je Spalte nur, **welchen Wert** sie
+sortiert, die Darstellung bleibt beim Aufrufer (die Spalte „Ordner" zeigt ein
+Auswahlfeld, „Vertreter" ein Kürzel).
+
+- Sortiert wird der **angezeigte** Wert — beim Ordner sein Name, nicht die ID.
+  Ausnahme ist der Vertreter: dort sortiert `creatorSortName` nach dem Namen,
+  nicht nach dem Kürzel („ABC" sucht niemand, und zwei Kollegen können dasselbe
+  Kürzel tragen).
+- **Leere Werte stehen immer unten**, in beide Richtungen. Ein Beleg ohne Ordner
+  ist keine „kleinste" Sortierung, sondern eine fehlende Angabe.
+- Zahlen numerisch, alles andere über `localeCompare(…, { numeric: true })` —
+  damit bleibt `ANG-2026-00009` vor `ANG-2026-00010`, auch fünfstellig.
+- Vorbelegung überall „Erstellt, neueste zuerst" — das war bisher die faktische
+  Reihenfolge.
+- In `PurchaseOrdersPage` bleibt die Gruppierung nach Teilbestellungen erhalten:
+  eine Gruppe steht dort, wo ihre erste Bestellung in der Sortierung landet.
+
+**2) Bestellung: „Bestellt" statt sofort „Bestellung PDF".** Das PDF ist der
+Beleg der *abgeschickten* Bestellung; solange sie Entwurf war, ließ sich trotzdem
+eines ziehen. Der Knopf heißt jetzt „Bestellt" (`PUT /purchase-orders/{id}` mit
+`status: "ordered"`), und **erst danach** erscheint „Bestellung PDF".
+
+- Bei `merged` (in einer Sammelbestellung aufgegangen) und `cancelled` gibt es
+  keinen der beiden Knöpfe — beides lässt sich nicht mehr bestellen.
+- Die Rückfrage nennt die Folge: der Statuswechsel legt zusätzlich die
+  **Auftragsbestätigung** an. Die gab es an dieser Stelle schon immer, sie kam
+  nur unangekündigt.
+- **Fix nebenbei:** Der Server prüft „Angebot muss freigegeben sein" jetzt
+  **vor** dem Schreiben. Vorher lief `update_one` zuerst und der `raise` danach —
+  die Bestellung stand nach dem 400 auf „bestellt", ohne dass es eine AB gab, und
+  ein zweiter Versuch nach der Freigabe tat gar nichts mehr, weil der Status
+  schon passte.
+
+**3) BEST-2026-00106: Entnahme in falscher FIFO-Reihenfolge.** Gemeldet als
+„erst 10.000, dann 20.000 statt direkt 30.000". Zwei Befunde:
+
+- Dass **zwei** Lose angefasst wurden, ist richtig — kein einzelnes Los hatte
+  30.000 Stück. Auf der Kundenseite entstand trotzdem *eine* Position über
+  30.000; die zwei Zeilen stehen nur im Lagerbestand, als Abgang je Quell-Los.
+- Die **Reihenfolge** war falsch. `perform_lager_pick` sortierte über
+  `.sort("created_at", 1)`, und `created_at` wurde uneinheitlich geschrieben:
+  der Wareneingang legte es als ISO-**String** an, Restposten-Split und
+  Zugangsbuchung als **datetime**. MongoDB sortiert erst nach BSON-Typ und dann
+  nach Wert — String steht vor Date. Damit lief jedes vom Wareneingang erzeugte
+  Los grundsätzlich vor jedem anderen, unabhängig vom Alter. Konkret: 20.000 aus
+  dem jüngeren Los (17.08. 18:46), danach 10.000 aus dem älteren (17.08. 17:07),
+  statt 18.000 + 12.000.
+- Fix dreifach: `logistics_service.fifo_order()` sortiert **in Python** über
+  `_iso_timestamp` (kommt mit beiden Typen klar), `routes/warehouse.py` schreibt
+  `created_at` künftig als datetime, und
+  `scripts/migrate_packing_item_dates.py` (idempotent) stellt den Altbestand um.
+  Die Python-Sortierung bleibt trotzdem: ein einziger String-Schreiber genügt,
+  um die Reihenfolge wieder zu kippen.
+
+**4) „Vorab-Lieferung" erklärt** — keine Codeänderung, siehe CLAUDE.md §5.5c.
+Der Haken ist eine *Erlaubnis*, keine Automatik: gesetzt darf `pick-stock` eine
+Teilmenge entnehmen, ohne ihn wartet die Position, bis die ganze offene Menge im
+Lager liegt. Auf die Bestellung wirkt er nicht — die Fehlmenge geht so oder so
+mit.
+
+**5) Freigegebene Menge ist am Beleg sichtbar.** Die Freigabe legt die gewählte
+Staffelmenge in `selected_quantity`; `quantity` bleibt die angebotene
+Basismenge. Am Angebot stand die Auswahl nirgends — sie war nur im
+Freigabe-Dialog zu sehen, während Bestellung und AB längst mit der anderen Zahl
+rechneten (`utils/pricing.effective_quantity`).
+
+- Feld „Menge" zeigt jetzt die **wirksame** Menge mit grünem Badge
+  „freigegeben"; weicht sie ab, steht die angebotene klein darunter.
+- Die Staffelmengen-Chips markieren die freigegebene Menge grün. Steht sie in
+  keiner Staffel (Staffeln nach der Freigabe geändert), erscheint ein
+  Hinweis statt gar nichts.
+- Existieren Artikel-Varianten, markiert `QuoteVariantsSection` dieselbe Menge in
+  der Spalte „Menge" (neue Prop `selectedQuantity`).
+- Der Block lag doppelt im Bearbeiten- und im Anzeigemodus und steht jetzt
+  einmal als `staffedPricesBlock`. Gilt über `QuoteItemCard` zugleich für die
+  **Auftragsbestätigung**.
+
+**6) Lagerware-Spezifikationen sind nicht mehr änderbar.** Eine Lagerware liegt
+fertig im Lager; eine im Angebot geänderte Materialstärke gäbe es dort nicht.
+`InquiryPositionForm` kennt dafür `specsLocked`: Produkt, Artikel,
+Produkteigenschaften und Template-Felder werden dann über `ProductSpecDisplay` /
+`TemplateValuesDisplay` **gelesen** statt bearbeitet. Menge, Staffeln, Preis und
+Anhänge bleiben bearbeitbar — die gehören zum Kundenauftrag, nicht zum Produkt.
+Auf der Angebots-Detailseite gilt dasselbe: `QuoteItemCard` fällt bei
+`is_stock_item` auch im Bearbeiten-Modus in die Anzeige-Darstellung.
+
+**Betroffene Dateien:**
+`frontend/src/components/shared/useTableSort.js` (neu),
+`sales/SalesQuotesPage.js`, `sales/OrderConfirmationsPage.js`,
+`sales/salesinquiry/InquiryListView.js`, `purchase/PurchaseOrdersPage.js`,
+`purchase/purchase-inquiries/InquiriesListTable.js`,
+`purchase/purchase-order-detail/PurchaseOrderHeader.js`,
+`purchase/PurchaseOrderDetailPage.js`, `sales/quote/QuoteItemCard.js`,
+`sales/salesinquiry/InquiryPositionForm.js`, `sales/quote/form/QuotePositionForm.js`,
+`backend/routes/purchase.py`, `backend/routes/warehouse.py`,
+`backend/services/logistics_service.py`,
+`backend/scripts/migrate_packing_item_dates.py` (neu),
+`backend/tests/test_fifo_order.py` (neu),
+`backend/tests/test_purchase_order_mark_ordered.py` (neu).
+
+**Verifikation:** 99 Tests grün (`test_lager_pick`, `test_internal_warehouse`,
+`test_stock_articles`, `test_stock_quote_flow`, `test_split_off`,
+`test_fifo_order`, `test_purchase_order_mark_ordered`), Frontend
+„Compiled successfully", undef-Check ohne neue Befunde. Migration auf der
+Entwicklungs-DB gelaufen (5 Positionen umgestellt, zweiter Lauf meldet „nichts
+zu tun").
+
+### PDFs im neuen Tab, aufklappbare Lager-Bewegungen, Feinschliff – 2026-08-19
+
+Vier Nachbesserungen zum Tagesbetrieb.
+
+**1) Bewegungen und Historie im Lagerbestand sind aufklappbar, zu als Vorgabe.**
+Beide Blöcke wachsen mit jeder Buchung und schoben die Funktionen und
+Produkt-Infos aus dem Blick. Neu ist `StockGroupDetails.CollapsibleBlock`: der
+Kopf zeigt Titel und Anzahl, aufgeklappt wird per Klick. Die Zahl allein
+beantwortet die häufigste Frage („gibt es überhaupt Bewegungen?") ohne dass
+etwas aufgeht.
+
+**2) Die Freigabe wird nur noch an einer Stelle markiert.** Die wirksame Menge
+stand im Feld „Menge" mit Badge *und* grün bei den Staffelmengen — zweimal
+dasselbe las sich wie zwei Aussagen. Das Badge im Feld „Menge" ist weg; dort
+steht weiter die wirksame Menge (und, falls abweichend, klein die angebotene).
+Markiert wird ausschließlich bei den Staffelmengen bzw. in der Artikeltabelle —
+dort ist die Auswahl auch inhaltlich zu Hause, weil man erst dort die
+Alternativen sieht.
+
+**3) Beleg-PDFs öffnen im neuen Tab statt herunterzuladen.** Der Regelfall ist
+Ansehen, nicht Ablegen; wer das PDF behalten will, lädt es aus dem PDF-Viewer.
+
+- Frontend: neu `utils/downloadFile.openPdfInNewTab(path)` neben dem
+  bestehenden `downloadViaServerUrl`. Beide bauen die URL jetzt über den
+  gemeinsamen `serverUrl(path)` (Top-Level-Navigation + `?token=`) und öffnen
+  über `openTab`.
+- **Nachtrag (gleicher Tag):** `openTab` benutzt `window.open` **ohne**
+  `noopener`. Mit dem Feature gibt der Aufruf laut Spezifikation *immer* `null`
+  zurück, auch bei Erfolg — die Erkennung „Popup-Blocker" schlug deshalb bei
+  jedem geöffneten PDF an und zeigte eine Fehlermeldung, obwohl der Tab offen
+  war. Die Fenstertrennung passiert jetzt nachträglich über `win.opener = null`.
+  Derselbe Denkfehler steckte schon in `downloadViaServerUrl`: dort lief bisher
+  bei *jedem* Download zusätzlich der Hidden-Iframe-Fallback, die Datei wurde
+  also doppelt angefordert.
+- **Bewusst kein Blob.** Chrome blockiert `blob:`-URLs im Iframe; mehrere
+  Stellen holten das PDF trotzdem per `responseType: 'blob'` und öffneten es so.
+  Die sind mit umgestellt.
+- Backend: `Content-Disposition` muss `inline` sein — mit `attachment` landete
+  die Datei trotz neuem Tab im Download-Ordner und der Tab bliebe leer.
+  `FileResponse(filename=…)` setzt immer `attachment`, deshalb neu
+  `routes/helpers/responses.inline_pdf(path, filename)` (mit `filename*`
+  nach RFC 5987, gleiche Konvention wie `customer_files`).
+- Umgestellt: Angebot, AB, Bestellung, Laufzettel (beide Endpunkte), Rechnung,
+  Gutschrift, Mahnung, Lieferschein, Pickliste.
+- **Nicht umgestellt** — echte Dateidownloads bleiben `attachment`:
+  DATEV-Stapel, Eingangsrechnungs-Dateien, Frachtdokumente, Kundendateien.
+- Nebeneffekte: Der Ladezustand am Laufzettel-Knopf und am Bestell-PDF entfällt
+  (es gibt keinen Zwischenschritt mehr), `ViewRunningSheetModal` ersetzt sein
+  `alert()` durch einen Toast und braucht keinen `apiClient` mehr. Der
+  Lieferschein-Endpunkt setzt den Beleg beim Abruf auf „gedruckt" — weil der
+  Abruf jetzt im anderen Tab läuft, lädt `DeliveryNoteTab` die Liste kurz
+  verzögert nach.
+
+**4) „Löschen" bei einer geplanten Auslagerung entfernt.** Der Knopf saß direkt
+neben „Planung aufheben" und tat etwas ganz anderes: er entfernte die
+reservierte Menge ersatzlos, ohne sie ins Lager zurückzubuchen — Warenverlust
+per Mausklick. Es bleibt „Planung aufheben"; danach liegt die Menge wieder frei
+im Bestand und lässt sich dort ganz normal korrigieren oder löschen.
+`useStockData.deletePlanned` ist entfallen.
+
+**Betroffene Dateien:**
+`frontend/src/utils/downloadFile.js`,
+`frontend/src/components/logistics/stock/StockGroupDetails.jsx`,
+`logistics/stock/PlannedDetails.jsx`, `logistics/stock/useStockData.js`,
+`logistics/StockTab.js`, `logistics/PacklistTab.js`, `logistics/DeliveryNoteTab.js`,
+`logistics/freight/useFreightData.js`, `warehouse/WarenAusgangTab.js`,
+`sales/quote/QuoteItemCard.js`, `sales/quote/ViewRunningSheetModal.js`,
+`sales/SalesQuoteDetailPage.js`, `sales/SalesQuotesPage.js`,
+`sales/OrderConfirmationDetailPage.js`, `sales/OrderConfirmationsPage.js`,
+`purchase/PurchaseOrderDetailPage.js`,
+`purchase/purchase-order-detail/PurchaseOrderHeader.js`,
+`accounting/OutgoingInvoicesTab.js`, `accounting/CreditNotesTab.js`,
+`accounting/DunningTab.js`,
+`backend/routes/helpers/responses.py` (neu), `backend/routes/helpers/__init__.py`,
+`backend/routes/sales.py`, `backend/routes/purchase.py`,
+`backend/routes/invoices.py`, `backend/routes/logistics.py`.
+
+**Verifikation:** 120 Tests grün (u. a. `test_credit_notes`, `test_storno_invoice`,
+`test_customer_files` — letzteres prüft, dass Kundendateien weiter `attachment`
+liefern —, dazu die Lager-/Lagerware-Suiten). Per `curl` gegen die laufende API
+bestätigt: Angebot, AB und Bestellung antworten jetzt mit
+`Content-Disposition: inline`. Frontend „Compiled successfully", undef-Check
+ohne neue Befunde.
+
+### Auftragsbestätigung: Bindung an Bestellung *und* Angebot – 2026-08-19
+
+**Problem.** Die AB entstand ursprünglich nur aus der Bestellung. Das Modell
+`OrderConfirmation` führte `purchase_order_id` und `order_number` als
+**Pflichtfelder** und kannte `sales_quote_id`/`quote_number` überhaupt nicht.
+Seit es „Angebot → Auftragsbestätigung" gibt, schreibt dieser Weg `None` in
+beide Pflichtfelder — was nur deshalb nie auffiel, weil `OrderConfirmation`
+zwar in `routes/sales.py` importiert, aber **nirgends als `response_model`**
+benutzt wird: ABs laufen als rohe Dicts durch.
+
+Drei konkrete Folgen:
+
+1. **Drei Stellen suchten die AB allein über `purchase_order_id`** — der
+   Wareneingang (`warehouse.py`), „an die Logistik geben" (`logistics.py`) und
+   der Doppel-Erzeugungsschutz (`purchase.py`). Eine direkt aus dem Angebot
+   erzeugte AB war für sie unsichtbar; die Verpackungspositionen trugen dann
+   weder `order_confirmation_id` noch `confirmation_number`.
+2. **Zwei ABs zum selben Vorgang.** Wer erst „Angebot → AB" benutzte und danach
+   die Bestellung auf „bestellt" setzte, bekam eine zweite AB mit denselben
+   Positionen und eigener Nummer. Davor warnte nur ein weicher Dialog
+   („Trotzdem erstellen").
+3. Das Modell beschrieb die Daten falsch — in der Datenbank standen bereits ABs
+   beider Sorten (8 über die Bestellung, 2 direkt aus dem Angebot).
+
+**Der Merksatz, der jetzt gilt:** *Die Verknüpfung hängt an der Bestellung, der
+Inhalt kommt aus dem Angebot.* Der zweite Teil war nie strittig —
+`resolve_confirmation_items` lehnt die Bestellung als Preisquelle ausdrücklich
+ab (sie führt EK-Preise) und löst jede Position über `sales_quote_id` +
+`quote_position_number` zurück ins Angebot auf.
+
+**Fix.**
+
+- **Modell** (`models/sales.py`): `purchase_order_id`/`order_number` sind
+  optional, `sales_quote_id`/`quote_number` sind neu, dazu die tatsächlich
+  geschriebenen Felder `subtotal`, `tax_amount`, `internal_notes`,
+  `transport_costs`, `transport_provider`, `transport_calculation_data`.
+  Mindestens einer der beiden Bezüge ist gesetzt, nie zwingend beide.
+- **Neu `routes/helpers/confirmations.py`** als einzige Stelle der Zuordnung:
+  - `find_confirmation_for_order(db, order)` — erst über die Bestellung, dann
+    über das Angebot, dort aber **nur herrenlose ABs**. Eine AB, die schon zu
+    einer *anderen* Bestellung desselben Angebots gehört, ist nicht die
+    gesuchte: bei mehreren Lieferanten entsteht je Bestellung eine eigene.
+  - `adopt_orphan_confirmation(db, order)` — „Bestellt" trägt den Bestellbezug
+    an einer aus dem Angebot erzeugten AB nach, statt eine zweite anzulegen.
+    Die Positionen bleiben unberührt; die aus dem Angebot sind vollständiger
+    als die der Bestellung (Lagerware steht dort gar nicht).
+  - `order_positions_already_confirmed(db, order)` — schließt die Lücke bei
+    **mehreren Lieferanten**: die zweite Bestellung fände keine herrenlose AB
+    mehr und legte eine mit längst bestätigten Positionen an. Im Normalfall —
+    je Bestellung eine eigene AB — greift das nicht, weil die ABs disjunkte
+    Angebotspositionen tragen.
+  - `quote_id_of` / `quote_position_numbers` als geteilte Kleinteile; letzteres
+    kapselt die Regel „`quote_position_number`, sonst `position_number`".
+- **Echter Doppelschutz statt Rückfrage:** `convert-to-confirmation` lehnt mit
+  400 ab, wenn es zum Angebot schon eine AB gibt, und nennt deren Nummer. Das
+  Frontend zeigt die Servermeldung; `checkConversionWarning` entfällt auf
+  diesem Weg (für die Bestell-Umwandlung bleibt es).
+
+**Kein Migrationsbedarf.** Die beiden vorhandenen ABs ohne Bestellbezug
+(AB-2026-00023, AB-2026-00036) gehören zu Angeboten, zu denen es überhaupt
+keine Bestellung gibt — es gäbe nichts zu verknüpfen. Der Fallback zur Laufzeit
+deckt sie ohnehin ab.
+
+**Nebenbei: `test_lager_pick` war nicht wiederholbar.**
+`test_planned_pick_stays_in_stock_as_own_position` prüfte
+`totals["geplant"] == 2000`. Das ist die Summe **aller** reservierten Positionen
+des Lagers — der Test hielt nur auf einer leeren Datenbank und schlug fehl,
+sobald irgendeine andere Reservierung existierte, auch eine aus einem früheren
+Lauf. Geprüft wird jetzt die eigentliche Zusage: die eigene Menge steht in
+`planned`, und `totals.geplant` ist die Summe der gelieferten Zeilen.
+
+**Betroffene Dateien:** `backend/models/sales.py`,
+`backend/routes/helpers/confirmations.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/sales.py`,
+`backend/routes/purchase.py`, `backend/routes/logistics.py`,
+`backend/routes/warehouse.py`,
+`frontend/src/components/sales/SalesQuoteDetailPage.js`,
+`backend/tests/test_confirmation_linking.py` (neu),
+`backend/tests/test_lager_pick.py`.
+
+**Verifikation:** 237 Tests grün, darunter 15 neue in
+`test_confirmation_linking.py` (Fake-Motor für die Zuordnungslogik, drei
+Endpunkt-Tests für Übernahme und Doppelschutz in beiden Richtungen).
+`test_lager_pick` läuft jetzt zweimal hintereinander grün. Frontend
+„Compiled successfully", undef-Check ohne neue Befunde.
+
+> Die bekannten Altlasten-Suiten mit fest verdrahteten IDs
+> (`test_purchase_order_edit`, `test_invoice_prefill_delivery_note`,
+> `test_combine_purchase_orders`, `test_prospect_conversion_combined_order`)
+> scheitern unverändert — die referenzierten Belege existieren in dieser
+> Datenbank nicht und wurden auch vorher nicht gefunden.
+
+### Sammelangebot: mehrere Angebote zusammenführen – 2026-08-19
+
+Gewünscht als Gegenstück zur Sammelbestellung. Vier Punkte lassen sich nicht
+1:1 übertragen; sie wurden vorab entschieden:
+
+| | Sammelbestellung | Sammelangebot |
+|---|---|---|
+| gemeinsamer Nenner | Lieferant | **Kunde** |
+| erlaubte Status | alles außer ordered/delivered/completed/merged | **nur `draft` und `sent`** |
+| Projektnummer | erbt die der ersten Quelle | **eigene, neue** |
+| Quellen danach | Status `merged` + `merged_into` | genauso |
+
+**Warum der Kunde und nicht der Lieferant.** Bei der Bestellung ist das Bündeln
+über mehrere Kunden gewollt — die Ware geht an einen Lieferanten. Beim Angebot
+ist es umgekehrt: der Beleg geht an genau eine Adresse. Käme er von mehreren
+Kunden, hingen zusätzlich die Positionsanhänge (Druckdaten, §5.9) an fremden
+Kundenablagen.
+
+**Warum nur Entwurf und Versendet.** Die Freigabe hält je Position die gewählte
+Staffelmenge und Spezifikation fest (`selected_*`). Beim Kombinieren ginge sie
+verloren oder wanderte ungeprüft mit, und der Sammelbeleg müsste die Freigabe
+ohnehin neu durchlaufen. „Versendet" ist dagegen unkritisch: der Kunde hat das
+Angebot gesehen, aber nichts zugesagt.
+
+**Umsetzung.**
+
+- `POST /sales-quotes/combine` (`routes/sales.py`). Prüft: mindestens zwei
+  Angebote, alle gefunden, derselbe Kunde, Status in
+  `COMBINABLE_QUOTE_STATUS`, keines schon zusammengeführt.
+- Der Sammelbeleg bekommt **eigene Angebots- und Projektnummer**. Die Herkunft
+  steht am Beleg (`merged_from`) und an **jeder Position**
+  (`source_quote_id`, `source_quote_number`, `source_position_number`) — die
+  Positionsnummer wird fortlaufend neu vergeben, ohne die alte fände man die
+  Position im Quellangebot nicht wieder.
+- **Positions- und Varianten-IDs werden neu vergeben**, anders als bei der
+  Sammelbestellung. Dort bleiben sie, weil `resolve_confirmation_items` über
+  die Item-ID zurückfindet; hier bleiben die Quellangebote als Dokumente
+  bestehen und zwei Belege dürfen nicht dieselben IDs tragen (§5.1b). Die
+  Rückverfolgung läuft über die `source_*`-Felder.
+- **Nicht übernommen:** Transportkalkulation (gilt für die alte
+  Zusammenstellung und wäre danach falsch), Freigabe, die Verweise auf die
+  Anfragen und der Laufzettel. Die Notizen der Quellen wandern mit
+  Herkunftsmarke (`[ANG-…] …`) in die Notiz des Sammelbelegs.
+- **Modell:** `merged_into`/`merged_from` an `SalesQuote`, die `source_*`-Felder
+  an `QuoteItem`. Ohne die Modellfelder stripte `response_model=SalesQuote` sie
+  aus der Detailantwort und die Badges blieben leer.
+- **Die Quellen sind danach aus dem Ablauf raus.** Neben dem Status sperren
+  jetzt `approve` **und** `convert-to-confirmation` ein zusammengeführtes
+  Angebot. Letzteres prüft keinen Status und wäre sonst durchgekommen —
+  dieselben Positionen liefen dann zweimal in eine AB.
+  `convert-to-purchase-order` fällt schon über den Status.
+
+**Frontend.** `SalesQuotesPage` bekommt den Modus „Angebote kombinieren" mit
+Auswahlspalte, Hinweisleiste und Bestätigung — gleiche Bedienung wie bei der
+Bestellung. Der Kunde der ersten Auswahl sperrt alle übrigen Zeilen (dort der
+Lieferant). Die Quellen erscheinen eingeklappt unter dem Sammelbeleg; ist der
+gerade weggefiltert, bleiben sie als eigene Zeile stehen — die Bestellübersicht
+blendet sie in dem Fall wortlos aus. Der Statusfilter kennt neu
+„Zusammengeführt", die Detailseite zeigt „Sammelangebot aus …" bzw.
+„Zusammengeführt in …" samt Hinweis, dass der Sammelbeleg weitergeführt wird.
+Die Zeilen-Darstellung ist dabei aus dem inline-`map` in ein `renderQuoteRow`
+gewandert, weil Gruppenkopf und eingerückte Quellzeile dieselbe Zeile brauchen.
+
+**Betroffene Dateien:** `backend/routes/sales.py`, `backend/models/sales.py`,
+`frontend/src/components/sales/SalesQuotesPage.js`,
+`frontend/src/components/sales/SalesQuoteDetailPage.js`,
+`backend/tests/test_combine_sales_quotes.py` (neu).
+
+**Verifikation:** 264 Tests grün, darunter 12 neue in
+`test_combine_sales_quotes.py` (Normalfall mit Herkunft je Position, eigene
+Nummern, neue Positions-IDs, Summen, und je ein Fall für fremder Kunde,
+freigegeben, versendet, bereits zusammengeführt, nur ein Angebot, unbekannte ID,
+gesperrte Freigabe, gesperrte AB). Frontend „Compiled successfully", undef-Check
+ohne neue Befunde.
+
+### Herkunftskunde der Lagerware – 2026-08-19
+
+**Problem.** „Zum Lager schicken" aus der Pickliste ersetzt `customer_*` durch
+den Lager-Kunden — anders zählte die Menge nicht zum Lagerbestand (§5.5a). Damit
+war der Kunde, für den die Ware produziert wurde, danach weg: er stand nur noch
+indirekt in der Audit-Notiz (als Bestellnummer). Beim späteren „An Kunde
+versenden" musste man ihn im kompletten Kundenstamm neu heraussuchen, obwohl die
+Ware fast immer an genau diesen Kunden zurückgeht.
+
+**Fix.** Die eingelagerte Position merkt sich den Kunden als **Herkunft**:
+
+- `split_off(target="lager")` schreibt `origin_customer_id/_number/_name`. War
+  die Quelle selbst schon ein Lagerlos, bleibt dessen Herkunft stehen — der
+  Lager-Kunde ist keine. Die Audit-Notiz nennt die Herkunft mit.
+- Die Felder mussten an `PackingItem`: `GET /packing-items/{id}` hängt an
+  `response_model=PackingItem` und stripte sie sonst wieder weg (derselbe
+  Stolperstein wie bei `merged_into` am Angebot).
+- `GET /internal-warehouse-stock` liefert je Zeile `origin_customers` — je
+  Herkunft eine Zeile mit Menge, `customer_id: null` für Lose ohne — und
+  `origin_customer` als **eindeutigen** Vorschlag. Bezugsgröße ist `offen`: nur
+  diese Menge kann `perform_lager_pick` nehmen.
+
+**Die zentrale Entscheidung: nur bei Eindeutigkeit vorbelegen.** Eine
+Bestandszeile fasst Produkt + Artikel zusammen und kann Lose verschiedener
+Kunden enthalten — 2.000 Restposten von A, 3.000 von B, 10.000 aus einer
+Zugangsbuchung ohne Herkunft. Die Entnahme läuft per FIFO über alle Lose. Ein
+Vorschlag wäre deshalb falsch, sobald mehr als eine Herkunft im Spiel ist (auch
+„eine Herkunft plus Lose ohne" zählt als gemischt). `_origin_summary` setzt
+`origin_customer` nur, wenn genau eine Herkunft übrig bleibt.
+
+**Der FIFO bleibt unverändert.** Die Herkunft ist Information und Bequemlichkeit,
+kein Filter: `perform_lager_pick` greift weiter auf das älteste Los, egal woher
+es kam. Bewusst so entschieden — eine herkunftsabhängige Entnahme hätte die
+Reihenfolge für alle geändert.
+
+**UI.**
+
+- `LagerPickModal`: eindeutige Herkunft steht als Ziel sichtbar da, das
+  Kunden-Dropdown erscheint erst über die Checkbox **„Kunde ändern"**. Beim
+  Zurückschalten fällt die Auswahl wieder auf die Herkunft. Bei gemischtem
+  Bestand kein Vorschlag, dafür eine Auflistung, welche Herkünfte mit welcher
+  Menge im Lager liegen — sonst wüsste niemand, wessen Ware da eigentlich liegt.
+- Bestandszeile: Badge „für &lt;Kunde&gt;" bzw. „Herkunft gemischt" (Tooltip mit
+  den Mengen je Herkunft).
+- Bewegungen: die Zugangszeile nennt die Herkunft im Text.
+- `SplitOffModal`: sagt beim Einlagern ausdrücklich zu, dass der Kunde als
+  Herkunft erhalten bleibt und später vorbelegt ist.
+
+**Betroffene Dateien:** `backend/services/logistics_service.py`,
+`backend/models/logistics.py`,
+`frontend/src/components/logistics/LagerPickModal.jsx`,
+`logistics/SplitOffModal.jsx`, `logistics/StockTab.js`,
+`backend/tests/test_split_off.py`.
+
+**Verifikation:** 177 Tests grün, darunter 5 neue in `test_split_off.py`
+(Herkunft wird gemerkt, Teilbestellung bekommt keine, eindeutige Herkunft wird
+gemeldet, gemischte belegt nicht vor, ein Los ohne Herkunft macht die Zeile
+uneindeutig). Frontend „Compiled successfully", undef-Check ohne neue Befunde.
+
+> **Altbestand hat keine Herkunft.** Das Feld entsteht erst beim Einlagern; was
+> vorher im Lager lag, bleibt ohne. Eine Migration wäre Raterei — die Zuordnung
+> ist aus den vorhandenen Daten nicht sicher rekonstruierbar.
+
+### Sortierbare Tabellen in Buchhaltung und Lager – 2026-08-20
+
+Fortsetzung der Sortierung aus den Verkaufs-/Einkaufsübersichten (2026-08-19),
+mit demselben `shared/useTableSort.js`. Keine Backend-Änderung.
+
+**Buchhaltung:**
+
+| Tab | sortierbar nach |
+|---|---|
+| Ausgangsrechnungen | Rechnungsnummer, Kunde, Datum, Fälligkeit, Betrag, Status |
+| Rechnungskorrekturen | Korrektur-Nr., Zu Rechnung, Kunde, Datum, Grund, Betrag, Verrechnungsart, Status |
+| Mahnwesen | Rechnung, Kunde, Fällig seit, Überfällig, Offener Betrag, Letzte/Nächste Stufe |
+| DATEV-Export (Buchungsvorschau) | Belegart, Beleg, Datum, Buchungstext, S/H, Konto, Gegenkonto, USt %, Betrag |
+
+**Lager:** Wareneingang — KW, Bestellung, Kunde, Soll-Menge, Ist-Menge,
+Logistik.
+
+**Sortiert wird durchweg der angezeigte Wert**, nicht der rohe Schlüssel: beim
+Kunden sein Name statt der ID, bei Grund, Status und Mahnstufe das Label. Sonst
+stünde die Liste in einer Reihenfolge, die auf dem Bildschirm keinen Sinn ergibt.
+
+**Vorbelegung je Tabelle fachlich gewählt** statt überall gleich: Rechnungen und
+Korrekturen nach Datum (neueste zuerst), das Mahnwesen nach „am längsten
+überfällig" — das ist die Reihenfolge, in der man die Liste abarbeitet —, die
+DATEV-Vorschau nach Datum aufsteigend (so wird auch gebucht), der Wareneingang
+nach KW.
+
+**Zwei Besonderheiten:**
+
+- **Der Wareneingang sortiert Gruppen, keine Zeilen.** Die Tabelle fasst
+  Positionen je Bestellung zusammen; sortierte man die Positionen, fiele die
+  Gruppierung auseinander. Klickbar sind deshalb nur Spalten mit Bedeutung auf
+  Gruppenebene — KW, Bestellung und Kunde stehen einmal je Gruppe, Soll- und
+  Ist-Menge werden summiert, „Logistik" gilt erst als erledigt, wenn alle
+  Positionen raus sind. „Produkt / Maße", „Toleranz" und „Muster" gehören zur
+  einzelnen Position und bleiben absichtlich unsortierbar.
+- **Die DATEV-Vorschau setzt für fehlende Konten den Platzhalter „fehlt"** statt
+  eines leeren Werts. Leere Werte stehen in `useTableSort` immer unten — genau
+  die Zeilen, die man beim Sortieren nach Konto sucht, wären sonst ans Ende
+  gerutscht.
+
+**Nicht umgesetzt — kartenbasierte Listen ohne Kopfzeile:** Eingangsrechnungen
+(`IncomingInvoicesTab`), Warenausgang (`WarenAusgangTab`) und Kommissionierung
+(`VerpackungTab`) rendern aufklappbare Karten, keine Tabelle. Dort gibt es gar
+keinen Spaltenkopf zum Anklicken; die Kommissionierung gruppiert zusätzlich nach
+Kunde und Palettengruppe, eine flache Sortierung risse die Gruppen auseinander.
+Eine Kopfzeile nachzurüsten wäre ein eigener UI-Umbau.
+
+**Betroffene Dateien:** `accounting/OutgoingInvoicesTab.js`,
+`accounting/CreditNotesTab.js`, `accounting/DunningTab.js`,
+`accounting/DatevExportTab.js`, `warehouse/WarenEingangTab.js`.
+
+**Verifikation:** Frontend „Compiled successfully", undef-Check ohne neue
+Befunde. Rein clientseitige Darstellungsänderung — die Datenpfade sind
+unberührt.

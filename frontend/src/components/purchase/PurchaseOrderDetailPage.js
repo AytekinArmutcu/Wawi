@@ -16,10 +16,12 @@ import TemplateManagerModal from './purchase-order-detail/TemplateManagerModal';
 import DecorateArticleModal from './purchase-order-detail/DecorateArticleModal';
 import AuditLogCard from '../shared/AuditLogCard';
 import { loadTemplateSchema } from '../shared/templateSchema';
+import { usePrintFiles } from '../shared/usePrintFiles';
 import { buildDecoratableFields } from '../shared/decorationFields';
 import { sumCliche } from '../../utils/clicheCosts';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 const PurchaseOrderDetailPage = ({ apiClient }) => {
   const { orderId } = useParams();
   const confirm = useConfirm();
@@ -34,7 +36,8 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
   const [productSettings, setProductSettings] = useState(null);
-  const [generatingPDF, setGeneratingPDF] = useState(false);
+
+  const [markingOrdered, setMarkingOrdered] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState(null);
   
@@ -53,6 +56,12 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   const [customEmail, setCustomEmail] = useState('');
   const [emailAttachments, setEmailAttachments] = useState([]);
   const [selectedAttachments, setSelectedAttachments] = useState([]);
+  // Druckdaten der Positionen — die Bestellung hat sie bisher nie mitgeschickt,
+  // deshalb ohne Vorauswahl (siehe usePrintFiles).
+  const printFiles = usePrintFiles(apiClient, 'purchase_order', orderId, {
+    enabled: showEmailModal,
+    defaultSelected: false,
+  });
   const [emailLanguage, setEmailLanguage] = useState('de');
   const [customFileAttachment, setCustomFileAttachment] = useState(null);
   const [emailForm, setEmailForm] = useState({ subject: '', message: '' });
@@ -239,25 +248,43 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
     setEditForm({ ...editForm, items, total_amount });
   };
 
-  const downloadPurchaseOrderPDF = async () => {
-    setGeneratingPDF(true);
+  /**
+   * Bestellung auf „bestellt" setzen.
+   *
+   * Das ist der Schritt, mit dem die Bestellung beim Lieferanten als raus gilt;
+   * erst danach gibt es das Bestell-PDF. Der Server legt bei diesem Statuswechsel
+   * zusätzlich die Auftragsbestätigung an (`PUT /purchase-orders/{id}`) — das
+   * steht deshalb auch in der Rückfrage, sonst käme die AB unangekündigt.
+   */
+  const markAsOrdered = async () => {
+    if (!(await confirm(
+      `Bestellung ${order.order_number} als bestellt markieren? `
+      + 'Dazu wird die Auftragsbestätigung für den Kunden erzeugt.'
+    ))) return;
+    setMarkingOrdered(true);
     try {
-      const response = await apiClient.get(`/purchase-orders/${orderId}/pdf`, { responseType: 'blob' });
-      const blob = new Blob([response.data], { type: 'application/pdf' });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `Bestellung_${order.order_number}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      toast({ title: "Erfolg", description: "Bestellung wurde heruntergeladen" });
+      const response = await apiClient.put(`/purchase-orders/${orderId}`, { status: 'ordered' });
+      setOrder(response.data);
+      setEditForm(response.data);
+      toast({ title: "Erfolg", description: `Bestellung ${order.order_number} steht auf bestellt` });
     } catch (error) {
-      console.error('Error generating PDF:', error);
-      toast({ title: "Fehler", description: "PDF konnte nicht generiert werden", variant: "destructive" });
+      // Häufigster Fall: das verknüpfte Angebot ist noch nicht freigegeben —
+      // der Server sagt das im Detail, deshalb wird es unverändert gezeigt.
+      toast({
+        title: "Fehler",
+        description: error.response?.data?.detail || "Status konnte nicht gesetzt werden",
+        variant: "destructive",
+      });
     } finally {
-      setGeneratingPDF(false);
+      setMarkingOrdered(false);
+    }
+  };
+
+  // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
+  // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
+  const downloadPurchaseOrderPDF = () => {
+    if (!openPdfInNewTab(`/purchase-orders/${orderId}/pdf`)) {
+      toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };
 
@@ -379,11 +406,15 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
             message: emailForm.message,
             language: emailLanguage,
             attachment_ids: selectedAttachments,
+            selected_file_ids: printFiles.selectedIds,
             custom_attachment: customFileAttachment
           })
         )
       );
-      const attachmentText = selectedAttachments.length > 0 ? ` mit ${selectedAttachments.length} zusätzlichen Anlage(n)` : '';
+      const extras = [];
+      if (printFiles.selectedIds.length > 0) extras.push(`${printFiles.selectedIds.length} Druckdatei(en)`);
+      if (selectedAttachments.length > 0) extras.push(`${selectedAttachments.length} zusätzliche Anlage(n)`);
+      const attachmentText = extras.length > 0 ? ` mit ${extras.join(' und ')}` : '';
       toast({ title: "E-Mail(s) gesendet", description: `Bestellung wurde an ${recipientEmails.length} Empfänger gesendet${attachmentText}` });
       setShowEmailModal(false);
       loadOrderData();
@@ -526,13 +557,14 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
       <PurchaseOrderHeader
         order={order}
         editing={editing}
-        generatingPDF={generatingPDF}
+        markingOrdered={markingOrdered}
         onNavigateBack={() => navigate('/purchase/orders')}
         onEdit={() => setEditing(true)}
         onCancelEdit={() => { setEditing(false); setEditForm(order); }}
         onSave={saveOrder}
         onOpenEmailModal={openEmailModal}
         onDownloadPDF={downloadPurchaseOrderPDF}
+        onMarkOrdered={markAsOrdered}
         onDelete={deleteOrder}
         onShowProjectModal={() => setShowProjectModal(true)}
       />
@@ -640,6 +672,7 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
           setEmailLanguage={setEmailLanguage}
           emailAttachments={emailAttachments}
           selectedAttachments={selectedAttachments}
+          printFiles={printFiles}
           customFileAttachment={customFileAttachment}
           sendingEmail={sendingEmail}
           onSupplierSelect={onSupplierSelect}

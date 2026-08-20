@@ -18,9 +18,12 @@ from models import (
 )
 from .helpers import (
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
+    generate_purchase_inquiry_number,
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
+    filter_attachments_by_file_ids, resolve_selected_print_files,
+    inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
 )
-from utils.pricing import sum_cliche, recalculate_totals
+from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 
 router = APIRouter()
 
@@ -109,6 +112,14 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
     Positionen ohne auffindbare Angebotsposition bleiben unverändert, damit
     nichts verloren geht.
 
+    **Lagerware** braucht eine Sonderbehandlung: Was der Lagerbestand deckt,
+    steht gar nicht in der Bestellung (`convert-to-purchase-order` bestellt nur
+    die Fehlmenge). Verkauft ist sie trotzdem — ohne Nachtrag fehlte sie in der
+    Auftragsbestätigung, und mit ihr die Schaltfläche „Lagerware auslagern".
+    Solche Positionen werden deshalb aus dem Angebot ergänzt, aber **nur einmal
+    je Angebot**: bei mehreren Lieferanten entsteht je Bestellung eine eigene
+    AB, und die Lagerware darf nicht in jeder davon auftauchen.
+
     Rückgabe: ``(items, aus_angebot)`` — ``aus_angebot`` ist False, wenn keine
     einzige Position aufgelöst werden konnte (dann gilt die alte Berechnung).
     """
@@ -120,6 +131,10 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
     quote_cache: dict[str, dict] = {}
     resolved_items = []
     any_resolved = False
+    # Welche **Angebots**positionen die Bestellung bereits abdeckt. Nicht über
+    # die Positionsnummer der Bestellung prüfen: die ist neu vergeben und
+    # stimmt mit der des Angebots nicht überein.
+    abgedeckte_angebotspositionen: set = set()
 
     for item in items:
         if not isinstance(item, dict):
@@ -127,7 +142,10 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
             continue
 
         quote_id = order.get("sales_quote_id") or order.get("quote_id")
-        position = item.get("position_number")
+        # Die Bestellung nummeriert ihre Positionen fortlaufend (übersprungene
+        # Lagerware hinterlässt sonst eine Lücke). Die Nummer im Angebot steht
+        # in `quote_position_number`; nur ältere Belege haben sie nicht.
+        position = item.get("quote_position_number") or item.get("position_number")
 
         source_order_number = item.get("source_order_number")
         if source_order_number:
@@ -135,7 +153,8 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
             if source_order is None:
                 source_order = await db.purchase_orders.find_one(
                     {"order_number": source_order_number},
-                    {"_id": 0, "sales_quote_id": 1, "quote_id": 1, "items.id": 1, "items.position_number": 1},
+                    {"_id": 0, "sales_quote_id": 1, "quote_id": 1, "items.id": 1,
+                     "items.position_number": 1, "items.quote_position_number": 1},
                 ) or {}
                 order_cache[source_order_number] = source_order
             if source_order:
@@ -145,7 +164,7 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
                     None,
                 )
                 if origin:
-                    position = origin.get("position_number")
+                    position = origin.get("quote_position_number") or origin.get("position_number")
 
         quote = None
         if quote_id:
@@ -165,7 +184,15 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
             # Angebotsposition übernehmen, aber die Nummerierung der Bestellung
             # behalten — bei Sammelbestellungen ist sie durchnummeriert.
             merged = dict(quote_item)
+            # Nach der Angebotsposition sortieren, damit die AB dieselbe
+            # Reihenfolge hat wie das Angebot, das der Kunde kennt. Die
+            # endgültige Nummerierung passiert unten in einem Rutsch.
+            merged["_sort"] = (position or 0, item.get("position_number") or 0)
             merged["position_number"] = item.get("position_number")
+            # Freigegebene Menge statt angebotener Basismenge (§ effective_quantity)
+            merged["quantity"] = effective_quantity(quote_item)
+            merged["quote_position_number"] = quote_item.get("position_number")
+            abgedeckte_angebotspositionen.add(quote_item.get("position_number"))
             for key in ("source_order_number", "source_customer_id", "source_customer_name"):
                 if item.get(key) is not None:
                     merged[key] = item[key]
@@ -174,6 +201,48 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
         else:
             resolved_items.append(item)
 
+    # ── Lagerware nachtragen ────────────────────────────────────────────
+    quote_id = order.get("sales_quote_id") or order.get("quote_id")
+    if quote_id:
+        quote = quote_cache.get(quote_id)
+        if quote is None:
+            quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0}) or {}
+        offene_lagerware = [
+            qi for qi in (quote.get("items") or [])
+            if qi.get("is_stock_item") and qi.get("approved") is not False
+            and qi.get("position_number") not in abgedeckte_angebotspositionen
+        ]
+        if offene_lagerware:
+            # Trägt eine andere Auftragsbestätigung desselben Angebots die
+            # Position schon? Dann nicht doppeln. Verglichen wird über
+            # `quote_position_number` — die Nummerierung der AB selbst ist neu
+            # vergeben und taugt dafür nicht.
+            schon_vergeben = set()
+            async for other in db.order_confirmations.find(
+                {"sales_quote_id": quote_id},
+                {"_id": 0, "items.quote_position_number": 1, "items.position_number": 1},
+            ):
+                for oi in other.get("items") or []:
+                    schon_vergeben.add(oi.get("quote_position_number") or oi.get("position_number"))
+            for qi in offene_lagerware:
+                if qi.get("position_number") in schon_vergeben:
+                    continue
+                resolved_items.append({
+                    **qi,
+                    "quantity": effective_quantity(qi),
+                    "quote_position_number": qi.get("position_number"),
+                    "_sort": (qi.get("position_number") or 0, 0),
+                })
+                any_resolved = True
+
+    # Fortlaufend durchnummerieren. Die nachgetragene Lagerware trägt ihre
+    # Angebotsnummer, die aufgelösten Positionen die der Bestellung — ohne
+    # Neuvergabe könnten zwei Positionen dieselbe Nummer tragen.
+    resolved_items.sort(key=lambda i: i.get("_sort") or (i.get("position_number") or 0, 0))
+    for nummer, entry in enumerate(resolved_items, start=1):
+        if isinstance(entry, dict):
+            entry.pop("_sort", None)
+            entry["position_number"] = nummer
     return resolved_items, any_resolved
 
 
@@ -299,17 +368,13 @@ async def create_purchase_inquiry(inquiry_data: PurchaseInquiryCreate, current_u
     """Create a new purchase inquiry"""
     db = get_db()
     
-    # Generate number
-    inquiries = await db.purchase_inquiries.find().sort("inquiry_number", -1).limit(1).to_list(1)
-    if inquiries:
-        try:
-            last = inquiries[0].get("inquiry_number", "").replace("EINK-", "")
-            number = f"EINK-{str(int(last) + 1).zfill(6)}"
-        except:
-            number = f"EINK-{datetime.now().strftime('%y%m%d')}01"
-    else:
-        number = "EINK-000001"
-    
+    # Nummer aus dem konfigurierten Nummernkreis (Einstellungen → Geschäftsregeln
+    # → Nummernkreise), Präfix `EA` (§5.3). Bis 2026-08-17 vergab dieser Endpunkt
+    # als einziger eine eigene `EINK-…`-Nummer an `numbering.py` vorbei — der
+    # Konvertierungsweg (`sales.py::convert_inquiry_to_purchase`) nutzt den
+    # Helper seit jeher, weshalb dieselbe Belegart zwei Nummernformate trug.
+    number = await generate_purchase_inquiry_number()
+
     # Get customer name
     customer = await db.customers.find_one({"id": inquiry_data.customer_id})
     customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}" if customer else "Unknown"
@@ -527,6 +592,20 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
             detail="Lieferantenwechsel ist nur bei Status 'draft', 'pending' oder 'confirmed' möglich.",
         )
 
+    # Statuswechsel auf "ordered" zieht weiter unten die Auftragsbestätigung nach
+    # sich. Die Vorbedingung dafür wird **vor** dem Schreiben geprüft: sonst
+    # stünde die Bestellung nach dem 400 auf "bestellt", ohne dass es eine AB
+    # gibt — und ein zweiter Versuch liefe ins Leere, weil der Status schon passt.
+    if order_update.status == "ordered":
+        quote_id = existing.get("sales_quote_id") or existing.get("quote_id")
+        if quote_id:
+            linked_quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0, "status": 1})
+            if linked_quote and linked_quote.get("status") not in ("approved", "ordered"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Das verknüpfte Angebot muss zuerst freigegeben werden, bevor eine Auftragsbestätigung erstellt werden kann",
+                )
+
     if order_update.items is not None:
         update_data["items"] = [item.dict() if hasattr(item, 'dict') else item for item in order_update.items]
         # Recalculate total_amount from items
@@ -605,16 +684,23 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
     await db.purchase_orders.update_one({"id": order_id}, {"$set": update_data})
     
     # Auto-create order confirmation when status changes to "ordered"
+    # (Die Freigabe des Angebots ist oben schon geprüft.)
     if order_update.status == "ordered":
-        # Check: Angebot muss freigegeben sein
-        quote_id = existing.get("sales_quote_id") or existing.get("quote_id")
-        if quote_id:
-            linked_quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0, "status": 1})
-            if linked_quote and linked_quote.get("status") != "approved" and linked_quote.get("status") != "ordered":
-                raise HTTPException(status_code=400, detail="Das verknüpfte Angebot muss zuerst freigegeben werden, bevor eine Auftragsbestätigung erstellt werden kann")
-        
         existing_conf = await db.order_confirmations.find_one({"purchase_order_id": order_id})
         if not existing_conf:
+            # Hat jemand die AB vorher direkt aus dem Angebot erzeugt, trägt sie
+            # keinen Bestellbezug. Sie wird übernommen statt eine zweite mit
+            # denselben Positionen und eigener Nummer anzulegen.
+            existing_conf = await adopt_orphan_confirmation(db, existing)
+        # Bei mehreren Lieferanten hat die erste Bestellung die herrenlose AB
+        # bereits übernommen — die zweite fände keine mehr und bestätigte
+        # Positionen ein zweites Mal. Deshalb zusätzlich prüfen, ob sie
+        # anderswo längst bestätigt sind.
+        bereits_bestaetigt = (
+            existing_conf is not None
+            or await order_positions_already_confirmed(db, existing)
+        )
+        if not bereits_bestaetigt:
             from .helpers import generate_confirmation_number
             import uuid as uuid_module
             conf_number = await generate_confirmation_number()
@@ -769,6 +855,14 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
             "quantity": qty,
             "purchase_price_per_1000": purchase_price,
             "sales_price_per_1000": sales_price,
+            # `unit_price` ist in `QuoteItem` ein **Pflichtfeld**, und
+            # `PurchaseOrder.items` ist genau diese Liste. Ohne den Wert ließ
+            # sich eine so angelegte Bestellung nie speichern — der PUT scheiterte
+            # mit 422 („items.0.unit_price: Field required"). Wie in
+            # `build_quote_item` ist es der **VK je Stück**; `total_price` bleibt
+            # EK-basiert, so wie `convert-to-purchase-order` es auch anlegt.
+            "unit_price": sales_price / 1000.0,
+            "price_per_1000": raw.get("price_per_1000") or sales_price,
             "total_price": round(qty / 1000.0 * purchase_price, 2),
             "supplier_id": supplier_id,
             "supplier_name": supplier_display,
@@ -1598,6 +1692,8 @@ async def get_purchase_inquiry_email_preview_with_custom_text(inquiry_id: str, p
     custom_text = preview_data.get("custom_text", "").strip()
     selected_item_ids = preview_data.get("selected_item_ids")
     rpt_selections = preview_data.get("rpt_selections")
+    # Die Vorschau zeigt dieselbe Anhänge-Zeile wie die spätere Mail.
+    selected_file_ids = preview_data.get("selected_file_ids")
     
     # Get RPT infos from the linked sales inquiry
     sales_inquiry_id = inquiry.get("sales_inquiry_id")
@@ -1680,11 +1776,12 @@ async def get_purchase_inquiry_email_preview_with_custom_text(inquiry_id: str, p
             product_settings=product_settings,
             article_translations=article_translations,
             selected_item_ids=selected_item_ids,
-            rpt_selections=rpt_selections
+            rpt_selections=rpt_selections,
+            visible_file_ids=selected_file_ids
         )
     else:
-        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections)
-    
+        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections, visible_file_ids=selected_file_ids)
+
     positions_html = email_service.generate_purchase_inquiry_positions_html(inquiry, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections)
     
     return {
@@ -1715,6 +1812,9 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     filter_supplier_id = email_data.get("filter_supplier_id")
     selected_item_ids = email_data.get("selected_item_ids")
     rpt_selections = email_data.get("rpt_selections")
+    # Auswahl der Druckdaten aus dem Versand-Dialog, je Empfänger. `None` = der
+    # alte Weg über `include_attachments` (siehe unten bei den Anhängen).
+    selected_file_ids = email_data.get("selected_file_ids")
     
     # Get RPT infos from the linked sales inquiry
     sales_inquiry_id = inquiry.get("sales_inquiry_id")
@@ -1803,16 +1903,21 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
             product_settings=product_settings,
             article_translations=article_translations,
             selected_item_ids=selected_item_ids,
-            rpt_selections=rpt_selections
+            rpt_selections=rpt_selections,
+            visible_file_ids=selected_file_ids
         )
     else:
-        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections)
-    
+        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections, visible_file_ids=selected_file_ids)
+
     # Prepare attachments
     attachments = []
     
-    # 1. Item attachments - only if include_attachments is checked
-    if include_attachments:
+    # 1. Druckdaten der Positionen.
+    #    `selected_file_ids` ist die Auswahl aus dem Versand-Dialog und gilt je
+    #    Empfänger. Fehlt der Schlüssel ganz, greift der alte Alles-oder-nichts-
+    #    Schalter `include_attachments` — daran hängen ältere Aufrufer und Tests.
+    #    Eine *leere Liste* heißt dagegen ausdrücklich „keine Druckdaten".
+    if selected_file_ids is not None or include_attachments:
         # Positions-Anhänge sind Referenzen auf `customer_files`; `resolve_attachment_contents`
         # lädt sie in EINEM Query nach und respektiert Legacy-Inline-Daten.
         item_attachments = []
@@ -1837,6 +1942,7 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
             if sales_inquiry:
                 _collect(sales_inquiry.get("items"))
 
+        item_attachments = filter_attachments_by_file_ids(item_attachments, selected_file_ids)
         attachments.extend(await resolve_attachment_contents(db, item_attachments))
 
 
@@ -1947,6 +2053,125 @@ async def save_item_variants(inquiry_id: str, item_index: int, variants: list = 
 
 
 
+@router.post("/purchase-inquiries/{inquiry_id}/convert-to-order")
+async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User = Depends(get_current_user)):
+    """Einkaufsanfrage direkt in eine Bestellung überführen — nur fürs eigene Lager.
+
+    Der normale Weg einer Einkaufsanfrage führt über ein **Angebot**: der Kunde
+    soll sehen und freigeben, was ihn erwartet. Bei einer Nachbestellung ins
+    eigene Lager gibt es aber keinen Kunden — dort wäre das Angebot eine Zusage
+    an sich selbst und der Umweg reine Arbeit. Deshalb ist dieser Weg bewusst
+    **auf den Lager-Kunden beschränkt**; für alle anderen bleibt es beim
+    Angebot.
+
+    Wie `convert-to-purchase-order` entsteht **je Lieferant** eine Bestellung
+    (Unternummern `-1`, `-2`, …), immer als Entwurf.
+    """
+    from services.logistics_service import ensure_warehouse_customer
+    import uuid as uuid_module
+
+    db = get_db()
+    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Einkaufsanfrage nicht gefunden")
+
+    warehouse = await ensure_warehouse_customer(db)
+    if inquiry.get("customer_id") != warehouse["id"]:
+        raise HTTPException(status_code=400, detail=(
+            "Direkt bestellen geht nur bei Anfragen auf das eigene Lager. "
+            "Für einen Kunden führt der Weg über das Angebot – er soll freigeben, "
+            "was bestellt wird."
+        ))
+
+    source_items = inquiry.get("items") or []
+    if not source_items:
+        raise HTTPException(status_code=400, detail="Die Anfrage hat keine Positionen")
+
+    ohne_lieferant = [str(i.get("position_number") or "?") for i in source_items
+                      if not i.get("supplier_id")]
+    if ohne_lieferant:
+        raise HTTPException(status_code=400, detail=(
+            f"Ohne Lieferant lässt sich nicht bestellen – Position(en) "
+            f"{', '.join(ohne_lieferant)} ergänzen."
+        ))
+
+    now = datetime.now(timezone.utc)
+    base_number = await generate_order_number()
+
+    processed = []
+    for idx, raw in enumerate(source_items):
+        qty = float(raw.get("quantity") or 0)
+        if qty <= 0:
+            raise HTTPException(status_code=400,
+                                detail=f"Position {raw.get('position_number') or idx + 1}: Menge fehlt")
+        ek = float(raw.get("purchase_price_per_1000") or 0)
+        vk = float(raw.get("sales_price_per_1000") or raw.get("price_per_1000") or 0)
+        item = {k: v for k, v in raw.items() if k not in ("staffed_prices", "variants")}
+        item.update({
+            "id": str(uuid_module.uuid4()),
+            "position_number": raw.get("position_number") or (idx + 1),
+            "quantity": int(qty),
+            "purchase_price_per_1000": ek,
+            "price_per_1000": vk,
+            # `unit_price` ist in `QuoteItem` Pflicht – fehlt es, lässt sich die
+            # Bestellung später nicht speichern (siehe quick-create, 2026-08-17).
+            "unit_price": vk / 1000.0,
+            "total_price": round(qty / 1000.0 * ek, 2),
+            "approved": True,
+        })
+        processed.append(item)
+
+    cliche_multipliers = await load_cliche_multipliers(db)
+    from collections import defaultdict
+    groups = defaultdict(list)
+    for item in processed:
+        groups[item["supplier_id"]].append(item)
+
+    created = []
+    for sub_index, (supplier_id, items_for_supplier) in enumerate(groups.items(), start=1):
+        number = base_number if len(groups) == 1 else f"{base_number}-{sub_index}"
+        total = round(sum(float(i.get("total_price") or 0) for i in items_for_supplier)
+                      + sum_cliche(items_for_supplier, cliche_multipliers), 2)
+        order = {
+            "id": str(uuid_module.uuid4()),
+            "order_number": number,
+            "parent_order_number": None if len(groups) == 1 else base_number,
+            "project_number": inquiry.get("project_number"),
+            # Herkunft: die Bestellung stammt aus dieser Anfrage, nicht aus einem
+            # Angebot. `sales_quote_id` bleibt bewusst leer.
+            "purchase_inquiry_id": inquiry_id,
+            "inquiry_number": inquiry.get("inquiry_number"),
+            "sales_quote_id": None,
+            "quote_number": "",
+            "customer_id": inquiry.get("customer_id"),
+            "customer_name": inquiry.get("customer_name") or warehouse.get("company"),
+            "supplier_id": supplier_id,
+            "supplier_name": items_for_supplier[0].get("supplier_name"),
+            "items": items_for_supplier,
+            "total_amount": total,
+            "notes": inquiry.get("notes"),
+            "internal_notes": f"Aus Einkaufsanfrage {inquiry.get('inquiry_number') or ''}".strip(),
+            "status": "draft",
+            "created_at": now,
+            "updated_at": now,
+            "created_by": current_user.id,
+            "source": "convert_from_purchase_inquiry",
+        }
+        await db.purchase_orders.insert_one(order)
+        created.append({"order_id": order["id"], "order_number": number,
+                        "supplier_name": order["supplier_name"]})
+
+    await db.purchase_inquiries.update_one(
+        {"id": inquiry_id}, {"$set": {"status": "ordered", "updated_at": now}})
+
+    if len(created) == 1:
+        return {"message": f"Bestellung {created[0]['order_number']} erstellt",
+                "order_id": created[0]["order_id"],
+                "order_number": created[0]["order_number"], "orders": created}
+    return {"message": f"{len(created)} Bestellungen erstellt",
+            "order_number": base_number, "orders": created}
+
+
 @router.post("/purchase-inquiries/{inquiry_id}/convert-to-quote")
 async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user: User = Depends(get_current_user)):
     """Convert a purchase inquiry to a sales quote"""
@@ -1977,7 +2202,7 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
                 if not v.get("delivery_time_min") and not v.get("delivery_time_max"):
                     vf.append("Lieferzeit")
                 if vf:
-                    label = v.get("label", f"Variante {vi+1}")
+                    label = v.get("label", f"Artikel {vi+1}")
                     fields.append(f"{label}: {', '.join(vf)}")
         else:
             # Keine Varianten: Item-level Felder prüfen
@@ -2283,7 +2508,6 @@ async def _auto_calculate_transport(db, quote: dict):
 @router.get("/purchase-orders/{order_id}/pdf")
 async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for purchase order"""
-    from fastapi.responses import FileResponse
     from services import pdf_service
     from .helpers import load_templates_for_items
     
@@ -2312,11 +2536,9 @@ async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get
     html_content = pdf_service.generate_purchase_order_html(order, supplier_data)
     pdf_path = pdf_service.generate_pdf(html_content, f"order_{order['order_number']}.pdf", "/tmp/orders")
     
-    return FileResponse(
-        path=pdf_path,
-        filename=f"Bestellung_{order['order_number']}.pdf",
-        media_type="application/pdf"
-    )
+    # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
+    # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
+    return inline_pdf(pdf_path, f"Bestellung_{order['order_number']}.pdf")
 
 
 async def render_purchase_order_email(db, order: dict, language: str, message: str):
@@ -2412,7 +2634,11 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
         "filename": f"Bestellung_{order['order_number']}.pdf",
         "content": __import__('base64').b64encode(pdf_bytes).decode('utf-8')
     }]
-    
+
+    # Druckdaten der Positionen — nur die im Versand-Dialog ausgewählten.
+    attachments.extend(await resolve_selected_print_files(
+        db, "purchase_order", order_id, email_data.get("selected_file_ids")))
+
     # Saved attachments
     attachment_ids = email_data.get("attachment_ids", [])
     for att_id in attachment_ids:

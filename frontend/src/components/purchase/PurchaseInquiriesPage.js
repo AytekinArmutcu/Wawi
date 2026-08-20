@@ -29,29 +29,40 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
           <p className="text-gray-600">Anfragen vom Einkauf verwalten</p>
         </div>
         <div className="flex gap-2">
+          {/* „Neuer Ordner" bleibt: der Dialog legt sich nur darüber, und das
+              Formular hat ein Ordner-Feld — einen Ordner mittendrin anzulegen
+              ist ein sinnvoller Griff (createFolder lädt die Liste neu). */}
           <Button variant="outline" onClick={() => pi.setShowFolderModal(true)}>
             <Folder className="h-4 w-4 mr-2" />Neuer Ordner
           </Button>
-          <Button onClick={() => pi.navigate('/sales/inquiries?createForPurchase=true')}>
-            <Plus className="h-4 w-4 mr-2" />Neue Anfrage
-          </Button>
+          {/* „Neue Anfrage" dagegen navigiert weg und verwürfe eine halb
+              ausgefüllte Anfrage kommentarlos — bei offenem Formular ausblenden. */}
+          {!pi.showForm && (
+            <Button onClick={() => pi.navigate('/sales/inquiries?createForPurchase=true')}>
+              <Plus className="h-4 w-4 mr-2" />Neue Anfrage
+            </Button>
+          )}
         </div>
       </div>
 
-      {/* Filter Bar */}
-      <InquiryFilterBar
-        inquiries={pi.inquiries} folders={pi.folders}
-        selectedFolder={pi.selectedFolder} setSelectedFolder={pi.setSelectedFolder}
-        deleteFolder={pi.deleteFolder}
-        searchTerm={pi.searchTerm} setSearchTerm={pi.setSearchTerm}
-        statusFilter={pi.statusFilter} setStatusFilter={pi.setStatusFilter}
-        users={pi.users} creatorFilters={pi.creatorFilters} setCreatorFilters={pi.setCreatorFilters}
-      />
+      {/* Filter Bar – gehört zur Liste. Über dem Formular filterte sie eine
+          Tabelle, die gar nicht sichtbar ist. */}
+      {!pi.showForm && (
+        <InquiryFilterBar
+          inquiries={pi.inquiries} folders={pi.folders}
+          selectedFolder={pi.selectedFolder} setSelectedFolder={pi.setSelectedFolder}
+          deleteFolder={pi.deleteFolder}
+          searchTerm={pi.searchTerm} setSearchTerm={pi.setSearchTerm}
+          statusFilter={pi.statusFilter} setStatusFilter={pi.setStatusFilter}
+          users={pi.users} creatorFilters={pi.creatorFilters} setCreatorFilters={pi.setCreatorFilters}
+        />
+      )}
 
       {/* Form */}
       {pi.showForm && (
         <InquiryForm
           editingInquiryId={pi.editingInquiryId}
+          reorderStockArticle={pi.reorderStockArticle}
           customers={pi.customers} folders={pi.folders}
           selectedCustomer={pi.selectedCustomer} setSelectedCustomer={pi.setSelectedCustomer}
           selectedFolderForNewInquiry={pi.selectedFolderForNewInquiry} setSelectedFolderForNewInquiry={pi.setSelectedFolderForNewInquiry}

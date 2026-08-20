@@ -354,6 +354,12 @@ class QuoteItem(BaseModel):
     source_customer_id: Optional[str] = None
     source_customer_name: Optional[str] = None
     source_order_number: Optional[str] = None
+    # Sammelangebot: Herkunftsdaten. Die Positionsnummer wird beim Kombinieren
+    # neu vergeben — ohne die alte fände man die Position im Quellangebot nicht
+    # wieder.
+    source_quote_id: Optional[str] = None
+    source_quote_number: Optional[str] = None
+    source_position_number: Optional[int] = None
     
     # Position approval status
     approved: Optional[bool] = None
@@ -366,7 +372,33 @@ class QuoteItem(BaseModel):
     
     # Varianten (Material × Staffelmenge)
     variants: List[ItemVariant] = []
-    
+
+    # ── Lagerware ──────────────────────────────────────────────────
+    # Die Position wird nicht bestellt, sondern aus dem eigenen Lager entnommen.
+    # `is_stock_item` steuert den Ablauf (keine Bestellung, dafür Auslagern über
+    # die AB), `stock_article_id` ist reine Herkunft — der Stammsatz ist
+    # löschbar, und danach dürfte die Position nicht plötzlich wieder in
+    # `convert-to-purchase-order` laufen.
+    #
+    # `Optional[bool]`, weil `build_quote_item` das Feld aus rohen dicts
+    # zusammensetzt: ein fehlender Schlüssel liefert `None`, und ein striktes
+    # `bool` würde daran mit 422 scheitern — also bei *jedem* Angebot.
+    is_stock_item: Optional[bool] = False
+    stock_article_id: Optional[str] = None
+    # Vorab-Lieferung: Reicht der Lagerbestand nicht für die verkaufte Menge,
+    # darf die verfügbare Teilmenge **sofort** raus; der Rest kommt über die
+    # Bestellung nach. Ohne das Kennzeichen wartet die Position, bis sie
+    # vollständig lieferbar ist (siehe `pick-stock`).
+    advance_delivery: Optional[bool] = False
+    # Nur an Bestellpositionen: diese Position deckt die **Fehlmenge** einer
+    # Lagerware-Position. Die Auftragsbestätigung zeigt dafür die volle
+    # Angebotsposition, nicht diesen Rest.
+    is_stock_shortfall: Optional[bool] = False
+    # Aus der Auftragsbestätigung heraus bereits ausgelagerte Menge. Teilmengen
+    # sind erlaubt, deshalb kumulativ.
+    picked_quantity: Optional[int] = None
+    stock_picks: Optional[List[Dict[str, Any]]] = None
+
     # Dynamic Product Template (Form Builder)
     template_id: Optional[str] = None
     template_version: Optional[int] = None
@@ -382,6 +414,15 @@ class SalesQuote(BaseModel):
     customer_name: str
     sales_inquiry_id: Optional[str] = None
     purchase_inquiry_id: Optional[str] = None
+    # Herkunft, wenn das Angebot durch Duplizieren entstanden ist
+    copied_from_quote_id: Optional[str] = None
+    copied_from_quote_number: Optional[str] = None
+    # Sammelangebot (analog zur Sammelbestellung): `merged_from` steht am
+    # Sammelbeleg und listet die Quellnummern, `merged_into` an den Quellen und
+    # zeigt auf den Sammelbeleg. Beides muss im Modell stehen — die Detailseite
+    # hängt an `response_model=SalesQuote` und stripte es sonst weg.
+    merged_into: Optional[str] = None
+    merged_from: List[str] = []
     folder_id: Optional[str] = None
     items: List[QuoteItem] = []
     subtotal: float = 0.0
@@ -406,13 +447,83 @@ class SalesQuote(BaseModel):
     updated_at: Optional[datetime] = None
 
 
+class SalesQuoteItemCreate(BaseModel):
+    """Position beim direkten Anlegen eines Angebots (ohne Anfrage).
+
+    Bewusst schlanker als ``QuoteItem``: ``unit_price`` und ``total_price``
+    rechnet der Server aus ``price_per_1000`` × ``quantity``, sie gehören daher
+    nicht ins Request-Schema. ``price_per_1000`` ist der **VK** – der Einkauf
+    steht in ``purchase_price_per_1000`` (siehe utils/pricing.calculate_item_total).
+    """
+    position_number: int
+    article_id: str
+    article_name: str
+    variant_id: Optional[str] = None
+    variant_number: Optional[str] = None
+    quantity: int = 0
+    price_per_1000: Optional[float] = None
+    description: Optional[str] = None
+
+    # Produktspezifikationen (Kern)
+    material: Optional[str] = None
+    material_thickness: Optional[float] = None
+    material_look: Optional[str] = None
+    print_sides: Optional[str] = None
+    color_count: Optional[str] = None
+    print_motif: Optional[str] = None
+    width: Optional[float] = None
+    length: Optional[float] = None
+    weight_per_1000: Optional[float] = None
+    bottom_width: Optional[float] = None
+    bottom_fold: Optional[float] = None
+    header_size: Optional[float] = None
+    side_pocket: Optional[float] = None
+    folds: Optional[float] = None
+    flap: Optional[float] = None
+    compound_materials: List[Dict[str, Any]] = []
+
+    # Einkauf / Kalkulation
+    purchase_price_per_1000: Optional[float] = None
+    cliche_costs: Optional[float] = None
+    delivery_time_min: Optional[int] = None
+    delivery_time_max: Optional[int] = None
+    supplier_id: Optional[str] = None
+    supplier_name: Optional[str] = None
+
+    # Alternativen & Staffelmengen
+    material_alternatives: List[MaterialAlternative] = []
+    print_alternatives: List[PrintAlternative] = []
+    staffed_prices: List[StaffedPrice] = []
+    variants: List[ItemVariant] = []
+
+    attachments: List[Attachment] = []
+    group_id: Optional[str] = None
+
+    # Lagerware: Position kommt aus dem eigenen Lager statt aus einer Bestellung
+    is_stock_item: bool = False
+    stock_article_id: Optional[str] = None
+    # Verfügbare Teilmenge sofort ausliefern, Rest nachliefern
+    advance_delivery: bool = False
+
+    # Dynamic Product Template
+    template_id: Optional[str] = None
+    template_version: Optional[int] = None
+    template_values: Dict[str, Any] = {}
+
+
 class SalesQuoteCreate(BaseModel):
     customer_id: str
     sales_inquiry_id: Optional[str] = None
-    items: List[QuoteItem] = []
+    # Gesetzt, wenn das Angebot aus einem bestehenden dupliziert wurde. Reine
+    # Herkunftsangabe – der Beleg ist eigenständig (eigene Nummer, eigenes
+    # Projekt, Freigabe von vorn).
+    copied_from_quote_id: Optional[str] = None
+    folder_id: Optional[str] = None
+    items: List[SalesQuoteItemCreate] = []
     notes: Optional[str] = None
     internal_notes: Optional[str] = None
     valid_until: Optional[datetime] = None
+    status: str = "draft"
 
 
 # ============================================================================
@@ -537,21 +648,46 @@ class DecoratedArticleCreate(BaseModel):
 
 
 class OrderConfirmation(BaseModel):
-    """Auftragsbestätigung"""
+    """Auftragsbestätigung.
+
+    Die AB entstand ursprünglich **nur** aus der Bestellung, deshalb waren
+    `purchase_order_id` und `order_number` einmal Pflicht und das Angebot kam im
+    Modell gar nicht vor. Seit es den Weg „Angebot → Auftragsbestätigung" gibt,
+    stimmt das nicht mehr: der Bezug kann an der Bestellung hängen, am Angebot,
+    oder an beidem — **mindestens einer von beiden ist gesetzt**.
+
+    Der Inhalt kommt in jedem Fall aus dem **Angebot**: die Bestellung führt
+    EK-Preise und taugt nicht als Preisquelle (siehe
+    `routes/purchase.resolve_confirmation_items`). Wer eine AB zu einer
+    Bestellung sucht, nimmt `helpers.find_confirmation_for_order` — nie
+    `purchase_order_id` allein.
+    """
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     confirmation_number: str
     project_number: Optional[str] = None
-    purchase_order_id: str
-    order_number: str
+    # Bezug zur Bestellung — fehlt, wenn die AB direkt aus dem Angebot entstand.
+    purchase_order_id: Optional[str] = None
+    order_number: Optional[str] = None
+    # Bezug zum Angebot — fehlt nur bei Bestellungen ohne Angebot
+    # (Quick-Create aus dem Produktionsplan ohne Schatten-Angebot).
+    sales_quote_id: Optional[str] = None
+    quote_number: Optional[str] = None
     customer_id: str
     customer_name: str
     items: List[QuoteItem] = []
+    subtotal: Optional[float] = None
+    tax_amount: Optional[float] = None
     total_amount: float
     notes: Optional[str] = None
+    internal_notes: Optional[str] = None
     status: str = "draft"
     delivery_address: Optional[dict] = None
     payment_terms: Optional[str] = None
     delivery_terms: Optional[str] = None
+    # Transport — nur der Angebots-Weg bringt die Kalkulationsdaten mit.
+    transport_costs: Optional[float] = None
+    transport_provider: Optional[str] = None
+    transport_calculation_data: Optional[Dict[str, Any]] = None
     # Ordner (nur Ansichts-Struktur pro User)
     folder_id: Optional[str] = None
     folder_name: Optional[str] = None

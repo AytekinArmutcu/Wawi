@@ -39,7 +39,7 @@ const QuotePreCheckModal = ({ quotePreItems, updateQuotePreItem, onConfirm, onCl
               </div>
               <div className="grid grid-cols-3 gap-4 mt-2">
                 <div>
-                  <label className="text-xs text-gray-600 font-medium">Klischeekosten (&euro;)</label>
+                  <label className="text-xs text-gray-600 font-medium">Klischeekosten pro Farbe (&euro;)</label>
                   <Input type="number" min="0" step="0.01" value={item.cliche_costs || ''} placeholder="z.B. 150"
                     onChange={e => updateQuotePreItem(idx, 'cliche_costs', e.target.value)} />
                 </div>

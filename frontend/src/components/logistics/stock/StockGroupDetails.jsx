@@ -1,0 +1,261 @@
+import React, { useState } from 'react';
+import {
+  Truck, History, Layers, PackagePlus, FileText, ShoppingCart, Pencil,
+  ChevronDown, ChevronRight,
+} from 'lucide-react';
+import { Button } from '../../ui/button';
+import { formatNum, formatPrice, formatDateTime } from './stockFormat';
+
+/**
+ * Aufklappbarer Abschnitt für Bewegungen und Historie.
+ *
+ * Beide sind **standardmäßig zu**: sie wachsen mit jeder Buchung und schoben
+ * sonst die Funktionen und Produkt-Infos aus dem Blick. Die Zahl im Kopf sagt,
+ * ob sich das Aufklappen lohnt.
+ */
+const CollapsibleBlock = ({ icon: Icon, title, count, testId, children }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center gap-1 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500 hover:text-[#86154B]"
+        data-testid={testId}
+        aria-expanded={open}
+      >
+        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        <Icon className="h-3 w-3" /> {title} ({count})
+      </button>
+      {open && children}
+    </div>
+  );
+};
+
+// Farbe sagt die Richtung, das Vorzeichen die Menge. Korrekturen bleiben
+// bewusst neutral — sie sind kein Waren-, sondern ein Zählvorgang.
+const MOVEMENT_STYLES = {
+  in: { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  out: { cls: 'bg-red-50 text-red-600 border-red-200' },
+  correction: { cls: 'bg-gray-100 text-gray-600 border-gray-200' },
+};
+
+/**
+ * Detail-Ansicht im aufgeklappten Bereich: Funktionen, Produkt-Informationen und Audit-Historie
+ * eines aggregierten Artikel+Varianten-Bestands.
+ *
+ * Produkt-Infos und Historie kommen fertig aufbereitet aus
+ * `GET /api/internal-warehouse-stock` (Referenz-Item + zusammengeführte
+ * warehouse_notes, neueste zuerst). Der Lagerartikel-Stammsatz (Festpreis,
+ * Mindestbestand) hängt als `group.stock_article` an derselben Antwort.
+ */
+const StockGroupDetails = ({
+  group, onOpenPick, onCorrect, onDelete,
+  onBookIn, onEditMaster, onDeleteMaster, onCreateMaster, onCreateQuote, onReorder,
+}) => {
+  const ref = group.reference || {};
+  const dims = [ref.width, ref.length, ref.height].filter(Boolean);
+  const dimStr = dims.length ? dims.join(' × ') + ' mm' : '—';
+  const master = group.stock_article;
+
+  const auditEntries = group.history || [];
+  // Zugänge und Abgänge, neueste zuerst (`logistics_service._build_stock_movements`).
+  const movements = group.movements || [];
+
+  return (
+    <div className="border-t bg-gray-50/60 px-4 py-3 space-y-3" data-testid={`stock-details-${group.key}`}>
+      <div className="grid grid-cols-2 gap-4">
+        {/* Funktionen */}
+        <div className="space-y-2">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Funktionen</h4>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              className="text-xs h-8 bg-[#86154B] hover:bg-[#6e1140]"
+              onClick={() => onOpenPick(group)}
+              disabled={group.offen <= 0}
+              data-testid={`stock-action-pick-${group.key}`}
+            >
+              <Truck className="h-3 w-3 mr-1" /> An Kunde versenden
+            </Button>
+            {master ? (
+              <>
+                <Button
+                  size="sm" variant="outline" className="text-xs h-8"
+                  onClick={() => onBookIn(group)}
+                  data-testid={`stock-action-book-${group.key}`}
+                >
+                  <PackagePlus className="h-3 w-3 mr-1" /> Zugang buchen
+                </Button>
+                <Button
+                  size="sm" variant="outline" className="text-xs h-8"
+                  onClick={() => onCreateQuote(group)}
+                  data-testid={`stock-action-quote-${group.key}`}
+                >
+                  <FileText className="h-3 w-3 mr-1" /> Angebot erstellen
+                </Button>
+                {/* Mit hinterlegtem Lieferanten entsteht direkt eine Bestellung,
+                    ohne führt der Weg über die Einkaufsanfrage. Die Beschriftung
+                    sagt, was passiert — ein Knopf soll nicht überraschen. */}
+                <Button
+                  size="sm" variant="outline" className="text-xs h-8"
+                  onClick={() => onReorder(group)}
+                  title={master.supplier_id
+                    ? `Bestellung an ${master.supplier_name || 'den Lieferanten'} anlegen`
+                    : 'Kein Lieferant hinterlegt – Preise per Einkaufsanfrage einholen'}
+                  data-testid={`stock-action-reorder-${group.key}`}
+                >
+                  <ShoppingCart className="h-3 w-3 mr-1" />
+                  {master.supplier_id ? 'Nachbestellen' : 'Preise anfragen'}
+                </Button>
+                <Button
+                  size="sm" variant="outline" className="text-xs h-8"
+                  onClick={() => onEditMaster(group)}
+                  data-testid={`stock-action-edit-master-${group.key}`}
+                >
+                  <Pencil className="h-3 w-3 mr-1" /> Lagerware bearbeiten
+                </Button>
+                <Button
+                  size="sm" variant="outline"
+                  className="text-xs h-8 border-red-200 text-red-600 hover:bg-red-50"
+                  onClick={() => onDeleteMaster(group)}
+                  data-testid={`stock-action-delete-master-${group.key}`}
+                >
+                  Nicht mehr führen
+                </Button>
+              </>
+            ) : (
+              // Restposten ohne Stammsatz: erst als Lagerware führen, dann gibt
+              // es Festpreis, Mindestbestand und den Weg ins Angebot.
+              <Button
+                size="sm" variant="outline" className="text-xs h-8"
+                onClick={() => onCreateMaster(group)}
+                data-testid={`stock-action-create-master-${group.key}`}
+              >
+                <PackagePlus className="h-3 w-3 mr-1" /> Als Lagerware führen
+              </Button>
+            )}
+          </div>
+          {!master && (
+            <p className="text-[11px] text-gray-500">
+              Diese Ware liegt im Lager, ist aber keine gepflegte Lagerware:
+              ohne Stammsatz gibt es keinen Festpreis, keine Warnung und keinen
+              Weg ins Angebot.
+            </p>
+          )}
+        </div>
+
+        {/* Produkt-Infos */}
+        <div className="space-y-2">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Produkt-Informationen</h4>
+          <dl className="text-xs grid grid-cols-[110px_1fr] gap-y-1 gap-x-3" data-testid={`stock-info-${group.key}`}>
+            <dt className="text-gray-500">Maße</dt>
+            <dd className="text-gray-800 font-medium">{dimStr}</dd>
+            <dt className="text-gray-500">Material-Optik</dt>
+            <dd className="text-gray-800">{ref.material_look || '—'}</dd>
+            <dt className="text-gray-500">Druckmotiv</dt>
+            <dd className="text-gray-800">{ref.print_motif || '—'}</dd>
+            <dt className="text-gray-500">Gewicht / 1.000</dt>
+            <dd className="text-gray-800">{ref.weight_per_1000 ? `${ref.weight_per_1000} kg` : '—'}</dd>
+            <dt className="text-gray-500">Verp.-Typ</dt>
+            <dd className="text-gray-800">{ref.pack_type || '—'}</dd>
+            {master && (
+              <>
+                <dt className="text-gray-500">Festpreis VK</dt>
+                <dd className="text-gray-800 font-medium">{formatPrice(master.price_per_1000)} / 1.000</dd>
+                <dt className="text-gray-500">EK</dt>
+                <dd className="text-gray-800">{formatPrice(master.purchase_price_per_1000)} / 1.000</dd>
+                <dt className="text-gray-500">Mindestbestand</dt>
+                <dd className="text-gray-800">{master.min_stock ? `${formatNum(master.min_stock)} Stk.` : '—'}</dd>
+                <dt className="text-gray-500">Lieferant</dt>
+                <dd className="text-gray-800">{master.supplier_name || '—'}</dd>
+              </>
+            )}
+          </dl>
+        </div>
+      </div>
+
+      {/* Bewegungen – was kam dazu, was ging raus. Die Zugangszeile ist zugleich
+          die eingelagerte Position: nur an ihr hängen Korrektur und Löschen,
+          und nur solange sie noch im Lager liegt. */}
+      {movements.length > 0 && (
+        <CollapsibleBlock
+          icon={Layers}
+          title="Bewegungen"
+          count={group.movement_count || movements.length}
+          testId={`stock-movements-toggle-${group.key}`}
+        >
+          <ul className="text-xs divide-y bg-white border rounded" data-testid={`stock-positions-${group.key}`}>
+            {movements.map((m, i) => {
+              const style = MOVEMENT_STYLES[m.type] || MOVEMENT_STYLES.out;
+              const bearbeitbar = m.type === 'in' && m.position_status === 'offen';
+              const position = { id: m.item_id, quantity_production: m.position_quantity };
+              return (
+                <li
+                  key={`${m.item_id}-${m.created_at}-${i}`}
+                  className="flex items-center justify-between gap-3 px-2 py-1.5"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`tabular-nums font-semibold px-1.5 py-0.5 rounded border flex-shrink-0 ${style.cls}`}
+                      data-testid={`stock-move-qty-${m.item_id}-${i}`}
+                    >
+                      {m.quantity >= 0 ? '+' : '−'} {formatNum(Math.abs(m.quantity))} Stk.
+                    </span>
+                    <span className="text-gray-600 truncate">
+                      {m.text}
+                      <span className="text-gray-400 ml-1.5">{formatDateTime(m.created_at)}</span>
+                    </span>
+                  </span>
+                  {bearbeitbar && (
+                    <span className="flex gap-1 flex-shrink-0">
+                      <button
+                        type="button"
+                        className="h-6 px-2 rounded text-[11px] bg-gray-100 text-gray-600 hover:bg-gray-200"
+                        onClick={() => onCorrect(group, position)}
+                        data-testid={`stock-correct-${m.item_id}`}
+                      >
+                        Menge korrigieren
+                      </button>
+                      <button
+                        type="button"
+                        className="h-6 px-2 rounded text-[11px] bg-red-50 text-red-600 hover:bg-red-100"
+                        onClick={() => onDelete(group, position)}
+                        data-testid={`stock-delete-${m.item_id}`}
+                      >
+                        Löschen
+                      </button>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </CollapsibleBlock>
+      )}
+
+      {/* Audit-Historie */}
+      <CollapsibleBlock
+        icon={History}
+        title="Historie"
+        count={group.history_count || 0}
+        testId={`stock-history-toggle-${group.key}`}
+      >
+        {auditEntries.length === 0 ? (
+          <p className="text-xs text-gray-400 italic">Noch keine Bewegungs-Notizen vorhanden.</p>
+        ) : (
+          <ul className="text-xs space-y-1 max-h-32 overflow-y-auto bg-white border rounded p-2" data-testid={`stock-history-${group.key}`}>
+            {auditEntries.slice(0, 20).map((e, i) => (
+              <li key={`${e.item_id}-${i}`} className="text-gray-700">
+                <span className="text-gray-400 mr-1.5">{formatDateTime(e.created_at)}</span>
+                {e.text}
+              </li>
+            ))}
+          </ul>
+        )}
+      </CollapsibleBlock>
+    </div>
+  );
+};
+
+export default StockGroupDetails;

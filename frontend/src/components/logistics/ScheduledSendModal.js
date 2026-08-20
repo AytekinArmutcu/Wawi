@@ -73,12 +73,12 @@ const ScheduledSendModal = ({ open, onClose, onConfirm, count = 0, submitting = 
       <DialogContent className="sm:max-w-md" data-testid="scheduled-send-modal">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Clock className="h-5 w-5 text-[#86154B]" /> Geplant an Verpackung senden
+            <Clock className="h-5 w-5 text-[#86154B]" /> Geplant an Kommissionierung senden
           </DialogTitle>
           <DialogDescription>
             {count > 0
-              ? `${count} Position${count === 1 ? '' : 'en'} werden zum gewählten Zeitpunkt automatisch an die Verpackung übergeben.`
-              : 'Position wird zum gewählten Zeitpunkt automatisch an die Verpackung übergeben.'}
+              ? `${count} Position${count === 1 ? '' : 'en'} werden zum gewählten Zeitpunkt automatisch an die Kommissionierung übergeben.`
+              : 'Position wird zum gewählten Zeitpunkt automatisch an die Kommissionierung übergeben.'}
           </DialogDescription>
         </DialogHeader>
 

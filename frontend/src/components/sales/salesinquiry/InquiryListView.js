@@ -5,6 +5,7 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { CreatorFilter, matchesCreatorFilter } from '../../shared/CreatorFilter';
 import { getStatusLabel, getStatusClassName, getUserShortName } from './InquiryFormHelpers';
+import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTableSort';
 
 export const InquiryListView = ({
   inquiries, folders, users,
@@ -31,6 +32,16 @@ export const InquiryListView = ({
       || inquiry.folder_id === selectedFolder;
     return searchMatch && statusMatch && creatorMatch && folderMatch;
   });
+
+  const sort = useTableSort(filteredInquiries, {
+    inquiry_number: (i) => i.inquiry_number,
+    customer: (i) => i.customer_name,
+    folder: (i) => folders.find((f) => f.id === i.folder_id)?.name,
+    positions: (i) => i.items?.length || 0,
+    status: (i) => i.status,
+    created: (i) => i.created_at,
+    creator: (i) => creatorSortName(users, i.created_by),
+  }, 'created', 'desc');
 
   return (
     <>
@@ -119,17 +130,17 @@ export const InquiryListView = ({
           <table className="min-w-full">
             <thead className="bg-gray-50 border-b">
               <tr>
-                <th className="text-left py-3 px-6 font-semibold text-gray-700">Anfrage-Nr.</th>
-                <th className="text-left py-3 px-6 font-semibold text-gray-700">Kunde</th>
-                <th className="text-left py-3 px-6 font-semibold text-gray-700">Ordner</th>
-                <th className="text-left py-3 px-6 font-semibold text-gray-700">Positionen</th>
-                <th className="text-left py-3 px-6 font-semibold text-gray-700">Status</th>
-                <th className="text-left py-3 px-6 font-semibold text-gray-700">Erstellt</th>
-                <th className="text-left py-3 px-6 font-semibold text-gray-700">Vertreter</th>
+                <SortableTh sort={sort} columnKey="inquiry_number" className="text-left py-3 px-6 font-semibold text-gray-700">Anfrage-Nr.</SortableTh>
+                <SortableTh sort={sort} columnKey="customer" className="text-left py-3 px-6 font-semibold text-gray-700">Kunde</SortableTh>
+                <SortableTh sort={sort} columnKey="folder" className="text-left py-3 px-6 font-semibold text-gray-700">Ordner</SortableTh>
+                <SortableTh sort={sort} columnKey="positions" className="text-left py-3 px-6 font-semibold text-gray-700">Positionen</SortableTh>
+                <SortableTh sort={sort} columnKey="status" className="text-left py-3 px-6 font-semibold text-gray-700">Status</SortableTh>
+                <SortableTh sort={sort} columnKey="created" className="text-left py-3 px-6 font-semibold text-gray-700">Erstellt</SortableTh>
+                <SortableTh sort={sort} columnKey="creator" className="text-left py-3 px-6 font-semibold text-gray-700">Vertreter</SortableTh>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200">
-              {filteredInquiries.map(inquiry => (
+              {sort.sorted.map(inquiry => (
                 <tr key={inquiry.id} className="hover:bg-gray-50">
                   <td
                     className="py-4 px-6 font-mono cursor-pointer"

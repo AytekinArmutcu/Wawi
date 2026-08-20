@@ -78,7 +78,7 @@ def test_klischee_ist_eine_eigene_position():
     xml = _xml()
     assert _values(xml, "LineTotalAmount")[:3] == ["880.00", "200.00", "100.00"]
     # 100,00 Grundbetrag × Faktor 2 der Farbanzahl
-    assert "Klischeekosten zu Flachbeutel (Faktor 2)" in xml
+    assert "Klischeekosten pro Farbe zu Flachbeutel (Faktor 2)" in xml
 
 
 def test_preis_je_1000_statt_gerundetem_stueckpreis():

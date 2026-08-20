@@ -19,6 +19,9 @@ import { Loader2, FlaskConical } from 'lucide-react';
  *  - item: die Zeile (Wareneingang oder Packlisten-Position)
  *  - quantityLabel: Beschriftung der Bezugsmenge (Default "Ist-Menge")
  *  - hint: Hinweistext unter dem Mengenfeld
+ *  - title, confirmLabel: Überschrift und Beschriftung des Bestätigen-Buttons.
+ *    Aus der Packliste wird nicht gebucht, sondern beauftragt — die Menge sinkt
+ *    erst, wenn Lager/Verpackung die Entnahme bestätigt.
  */
 const SampleBookingModal = ({
   open,
@@ -28,6 +31,8 @@ const SampleBookingModal = ({
   submitting = false,
   quantityLabel = 'Ist-Menge',
   hint = 'Wird beim Versand an die Logistik von der Liefermenge abgezogen.',
+  title = 'Als Muster zurückbehalten',
+  confirmLabel = 'Als Muster buchen',
 }) => {
   const [quantity, setQuantity] = useState('');
   const [location, setLocation] = useState('');
@@ -74,7 +79,7 @@ const SampleBookingModal = ({
       <DialogContent className="sm:max-w-md" data-testid="sample-booking-modal">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <FlaskConical className="h-5 w-5 text-[#86154B]" /> Als Muster zurückbehalten
+            <FlaskConical className="h-5 w-5 text-[#86154B]" /> {title}
           </DialogTitle>
           <DialogDescription>
             <strong>{item?.article_name}</strong>
@@ -134,7 +139,7 @@ const SampleBookingModal = ({
             data-testid="sample-booking-confirm"
           >
             {submitting ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <FlaskConical className="h-4 w-4 mr-1" />}
-            Ins Musterlager
+            {confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

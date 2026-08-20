@@ -20,14 +20,16 @@ from models import (
     DecoratedArticle, DecoratedArticleCreate
 )
 from .helpers import (
-    get_db, get_current_user, 
+    get_db, get_current_user,
     generate_inquiry_number, generate_quote_number,
-    prepare_inquiry_for_mongo, generate_customer_number,
+    prepare_inquiry_for_mongo, ensure_item_ids, generate_customer_number,
+    generate_project_number,
     generate_variant_property_hash, find_duplicate_variant,
     generate_variant_article_number, load_cliche_multipliers,
-    adopt_inline_attachments
+    adopt_inline_attachments, resolve_selected_print_files,
+    inline_pdf, confirmations_for_quote,
 )
-from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche
+from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 
 router = APIRouter()
@@ -56,6 +58,14 @@ async def _auto_link_articles(db, inquiry_dict: dict) -> dict:
     for item in items:
         article_id = item.get("article_id")
         if not article_id:
+            continue
+
+        # Lagerware ist per Definition an eine bestehende Variante gebunden –
+        # sie *ist* der Lagerartikel. Die Position trägt aber nicht zwingend die
+        # volle Spezifikation, der Fingerprint träfe also nie und es entstünde
+        # bei jedem Angebot eine neue Geistervariante. Danach stünde die Ware
+        # unter zwei `variant_id`s und `perform_lager_pick` fände nichts mehr.
+        if item.get("is_stock_item") and item.get("variant_id"):
             continue
 
         # Load article (from cache or DB)
@@ -137,6 +147,129 @@ async def _auto_link_articles(db, inquiry_dict: dict) -> dict:
 
 
 # ============================================================================
+# ANGEBOTSPOSITIONEN
+# ============================================================================
+
+# Felder, die 1:1 aus der Quellposition in die Angebotsposition wandern.
+_QUOTE_ITEM_COPIED_FIELDS = [
+    "variant_id", "variant_number", "description",
+    "material", "material_thickness", "material_look",
+    "print_sides", "color_count", "print_motif",
+    "width", "length", "weight_per_1000",
+    "bottom_width", "bottom_fold", "header_size", "side_pocket", "folds", "flap",
+    "cliche_costs", "delivery_time_min", "delivery_time_max",
+    "supplier_id", "supplier_name", "group_id",
+    "template_id", "template_version",
+]
+
+
+async def _supplier_delivery_times(db, supplier_id, cache: dict):
+    """Lieferzeit eines Lieferanten aus dem Stamm, mit Cache gegen N+1."""
+    if not supplier_id:
+        return None, None
+    if supplier_id not in cache:
+        doc = await db.suppliers.find_one(
+            {"id": supplier_id},
+            {"_id": 0, "delivery_time_min": 1, "delivery_time_max": 1},
+        )
+        cache[supplier_id] = doc or {}
+    cached = cache[supplier_id]
+    return cached.get("delivery_time_min"), cached.get("delivery_time_max")
+
+
+async def build_quote_item(db, src: dict, position_number: int = None,
+                           supplier_cache: dict = None) -> dict:
+    """Eine Quellposition in eine Angebotsposition übersetzen.
+
+    Eine Quelle für beide Wege: Konvertierung aus der Verkaufsanfrage und das
+    direkte Anlegen (``POST /sales-quotes``).
+
+    ``price_per_1000`` ist immer der **VK** – der Einkauf steht in
+    ``purchase_price_per_1000``. ``utils/pricing.calculate_item_total`` rechnet
+    ohne Varianten mit ``price_per_1000``; stünde dort der EK, wäre der
+    Einkaufspreis der Kundenpreis.
+    """
+    supplier_cache = {} if supplier_cache is None else supplier_cache
+
+    item = {
+        "id": str(uuid.uuid4()),
+        "position_number": position_number or src.get("position_number") or 1,
+        "article_id": src.get("article_id") or "unknown",
+        "article_name": src.get("article_name") or "Unbekannt",
+        "quantity": int(src.get("quantity") or 0),
+        "purchase_price_per_1000": src.get("purchase_price_per_1000"),
+        "compound_materials": src.get("compound_materials") or [],
+        "staffed_prices": src.get("staffed_prices") or [],
+        "attachments": src.get("attachments") or [],
+        "material_alternatives": src.get("material_alternatives") or [],
+        "print_alternatives": src.get("print_alternatives") or [],
+        "selected_material_alt": -1,
+        "selected_print_alt": -1,
+        "template_values": src.get("template_values") or {},
+        "variants": [dict(v) for v in (src.get("variants") or [])],
+        # Lagerware: aus dem eigenen Lager statt aus einer Bestellung. Bewusst
+        # hier und nicht in `_QUOTE_ITEM_COPIED_FIELDS` — `src.get()` lieferte
+        # dort bei jedem normalen Angebot `None`, und `None` in einem
+        # bool-Feld ließe die Vorabvalidierung `SalesQuote(**quote)` mit 422
+        # scheitern.
+        "is_stock_item": bool(src.get("is_stock_item")),
+        "stock_article_id": src.get("stock_article_id"),
+        "advance_delivery": bool(src.get("advance_delivery")),
+    }
+    for field in _QUOTE_ITEM_COPIED_FIELDS:
+        item[field] = src.get(field)
+
+    price_per_1000 = float(src.get("price_per_1000") or 0)
+
+    # Lagerware hat weder Lieferant noch Staffelvarianten: sie liegt fertig im
+    # Lager und wird zum Festpreis verkauft. Eine Variantentabelle brächte hier
+    # nur einen Einkaufspreis samt Lieferant zurück und machte aus der Position
+    # wieder eine bestellbare.
+    if item["is_stock_item"]:
+        item["variants"] = []
+
+    # Basis-Variante auf Item-Ebene spiegeln, wo dort nichts steht:
+    # convert-to-purchase-order fällt auf die Item-Felder zurück, wenn die
+    # Varianten-Auflösung nicht greift, und gruppiert die Bestellungen über
+    # item.supplier_id.
+    base_variant = next(
+        (v for v in item["variants"] if v.get("is_base")),
+        item["variants"][0] if item["variants"] else None,
+    )
+    if base_variant:
+        if not item["quantity"]:
+            item["quantity"] = int(base_variant.get("quantity") or 0)
+        if not item.get("purchase_price_per_1000"):
+            item["purchase_price_per_1000"] = base_variant.get("purchase_price_per_1000")
+        if not item.get("supplier_id"):
+            item["supplier_id"] = base_variant.get("supplier_id")
+            item["supplier_name"] = base_variant.get("supplier_name")
+        if item.get("delivery_time_min") is None:
+            item["delivery_time_min"] = base_variant.get("delivery_time_min")
+        if item.get("delivery_time_max") is None:
+            item["delivery_time_max"] = base_variant.get("delivery_time_max")
+        if not price_per_1000:
+            price_per_1000 = float(base_variant.get("selected_vk_per_1000") or 0)
+
+    # Lieferzeiten des Lieferanten (Transport) aus dem Stamm nachziehen –
+    # sowohl fürs Item als auch je Variante (Spalte „Gesamt-Lieferzeit").
+    if item.get("supplier_id"):
+        item["supplier_delivery_time_min"], item["supplier_delivery_time_max"] = \
+            await _supplier_delivery_times(db, item["supplier_id"], supplier_cache)
+    for variant in item["variants"]:
+        if variant.get("supplier_id"):
+            variant["supplier_delivery_time_min"], variant["supplier_delivery_time_max"] = \
+                await _supplier_delivery_times(db, variant["supplier_id"], supplier_cache)
+
+    unit_price = price_per_1000 / 1000 if price_per_1000 else 0
+    item["price_per_1000"] = price_per_1000
+    item["unit_price"] = unit_price
+    item["total_price"] = round(item["quantity"] * unit_price, 2) if item["quantity"] and unit_price else 0
+
+    return item
+
+
+# ============================================================================
 # SALES INQUIRY ROUTES
 # ============================================================================
 
@@ -154,7 +287,6 @@ async def create_sales_inquiry(inquiry_data: SalesInquiryCreate, current_user: U
     
     # Generate inquiry number and project number
     inquiry_number = await generate_inquiry_number()
-    from .helpers import generate_project_number
     project_number = await generate_project_number()
     
     # Get folder name if folder_id is provided
@@ -462,6 +594,254 @@ async def delete_confirmation_folder(folder_id: str, current_user: User = Depend
 # SALES QUOTE ROUTES
 # ============================================================================
 
+@router.post("/sales-quotes")
+async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = Depends(get_current_user)):
+    """Ein Angebot direkt anlegen – ohne vorherige Verkaufs- oder Einkaufsanfrage.
+
+    Alles, was der Folgeprozess braucht, wird hier einmal erfasst: Spezifikation,
+    VK/EK, Lieferant, Lieferzeit und die Varianten je Staffelmenge. Freigabe,
+    Bestellung und Auftragsbestätigung laufen danach unverändert – keiner dieser
+    Schritte greift auf eine Anfrage zurück.
+    """
+    db = get_db()
+
+    customer = await db.customers.find_one({"id": quote_data.customer_id}, {"_id": 0})
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    if not quote_data.items:
+        raise HTTPException(status_code=400, detail="Ein Angebot braucht mindestens eine Position")
+
+    customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}"
+
+    quote_number = await generate_quote_number()
+    project_number = await generate_project_number()
+
+    # Herkunft bei einer Kopie: nur als Hinweis am Beleg. Die Kopie bekommt eine
+    # eigene Angebots- und Projektnummer und startet unfreigegeben.
+    copied_from_number = None
+    if quote_data.copied_from_quote_id:
+        source = await db.sales_quotes.find_one(
+            {"id": quote_data.copied_from_quote_id}, {"_id": 0, "quote_number": 1})
+        copied_from_number = (source or {}).get("quote_number")
+
+    supplier_cache = {}
+    quote_items = []
+    for index, src in enumerate(quote_data.items):
+        item = await build_quote_item(
+            db, src.dict(), position_number=index + 1, supplier_cache=supplier_cache)
+        quote_items.append(ensure_item_ids(item))
+
+    quote = {
+        "id": str(uuid.uuid4()),
+        "quote_number": quote_number,
+        "project_number": project_number,
+        "copied_from_quote_id": quote_data.copied_from_quote_id,
+        "copied_from_quote_number": copied_from_number,
+        "folder_id": quote_data.folder_id,
+        "customer_id": quote_data.customer_id,
+        "customer_name": customer_name,
+        "items": quote_items,
+        "notes": quote_data.notes,
+        "internal_notes": quote_data.internal_notes,
+        "valid_until": quote_data.valid_until,
+        "status": "draft",
+        "approved": False,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_by": current_user.id,
+    }
+
+    # Artikel-Variante je Position anlegen bzw. verknüpfen (Fingerprint). Die
+    # beiden Konvertierungen brauchen das nicht – dort hat es die Anfrage schon
+    # erledigt; hier gibt es keine Anfrage.
+    quote = await _auto_link_articles(db, quote)
+    await adopt_inline_attachments(db, quote.get("items"), quote_data.customer_id, current_user)
+    # Lieferadresse und Bedingungen aus dem Kundenstamm: convert-to-confirmation
+    # liest sie direkt vom Angebot.
+    backfill_customer_data(quote, customer)
+
+    subtotal, tax_amount, total_amount = recalculate_quote_totals(
+        quote_items, "draft", await load_cliche_multipliers(db))
+    quote["subtotal"] = subtotal
+    quote["tax_amount"] = tax_amount
+    quote["total_amount"] = total_amount
+
+    # Vorab validieren: eine unvollständige Position schlüge sonst erst beim
+    # Öffnen der Detailseite als 500 auf (dort hängt response_model=SalesQuote).
+    try:
+        SalesQuote(**quote)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Angebot unvollständig: {exc}") from exc
+
+    await db.sales_quotes.insert_one(quote)
+
+    return {
+        "message": "Sales quote created",
+        "id": quote["id"],
+        "quote_id": quote["id"],
+        "quote_number": quote_number,
+        "project_number": project_number,
+    }
+
+
+#: Angebote in diesen Status lassen sich zu einem Sammelangebot zusammenführen.
+#: Bewusst **ohne** freigegebene/angenommene: die Freigabe hält je Position die
+#: gewählte Staffelmenge und Spezifikation fest (`selected_*`, §5.1). Beim
+#: Kombinieren ginge sie entweder verloren oder wanderte ungeprüft mit, und der
+#: Sammelbeleg müsste die Freigabe trotzdem neu durchlaufen.
+COMBINABLE_QUOTE_STATUS = ("draft", "sent")
+
+
+@router.post("/sales-quotes/combine")
+async def combine_sales_quotes(data: dict, current_user: User = Depends(get_current_user)):
+    """Mehrere Angebote zu einem Sammelangebot zusammenführen.
+
+    Das Gegenstück zu `POST /purchase-orders/combine` — mit einem
+    entscheidenden Unterschied: dort ist der gemeinsame Nenner der **Lieferant**
+    (eine Sammelbestellung darf bewusst die Ware mehrerer Kunden bündeln), hier
+    ist es der **Kunde**. Ein Angebot geht an genau eine Adresse; wären mehrere
+    Kunden erlaubt, hingen die Positionsanhänge (Druckdaten) zudem an fremden
+    Kundenablagen.
+
+    Das Sammelangebot bekommt eine eigene Angebots- **und** Projektnummer: es
+    ist ein eigener Vorgang, und die Herkunft steht ohnehin am Beleg
+    (`merged_from`) und an jeder Position (`source_quote_number`). Die Quellen
+    fallen auf `merged` und zeigen über `merged_into` auf den Sammelbeleg.
+
+    Nicht übernommen werden **Transportkalkulation** (die gilt für die alte
+    Zusammenstellung und wäre nach dem Zusammenführen schlicht falsch),
+    **Freigabe** (kommt in diesen Status ohnehin nicht vor) und die Verweise auf
+    die Anfragen — der Sammelbeleg stammt aus mehreren.
+    """
+    db = get_db()
+    quote_ids = data.get("quote_ids") or []
+
+    if len(quote_ids) < 2:
+        raise HTTPException(status_code=400, detail="Mindestens 2 Angebote zum Kombinieren erforderlich")
+
+    quotes = []
+    for qid in quote_ids:
+        quote = await db.sales_quotes.find_one({"id": qid}, {"_id": 0})
+        if not quote:
+            raise HTTPException(status_code=404, detail=f"Angebot {qid} nicht gefunden")
+        quotes.append(quote)
+
+    # Reihenfolge stabil halten: der Aufrufer schickt die Auswahl in beliebiger
+    # Reihenfolge, die Positionen sollen aber nach Angebotsnummer laufen.
+    quotes.sort(key=lambda q: q.get("quote_number") or "")
+
+    customer_ids = {q.get("customer_id") for q in quotes}
+    if len(customer_ids) > 1:
+        raise HTTPException(status_code=400, detail="Alle Angebote müssen denselben Kunden haben")
+    if not customer_ids or not next(iter(customer_ids)):
+        raise HTTPException(status_code=400, detail="Angebot ohne Kunde kann nicht kombiniert werden")
+
+    falscher_status = [q["quote_number"] for q in quotes
+                       if q.get("status") not in COMBINABLE_QUOTE_STATUS]
+    if falscher_status:
+        raise HTTPException(
+            status_code=400,
+            detail=("Nur Angebote im Status Entwurf oder Versendet lassen sich kombinieren. "
+                    f"Nicht möglich: {', '.join(falscher_status)}"),
+        )
+
+    schon_zusammengefuehrt = [q["quote_number"] for q in quotes if q.get("merged_into")]
+    if schon_zusammengefuehrt:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Folgende Angebote sind bereits zusammengeführt: {', '.join(schon_zusammengefuehrt)}",
+        )
+
+    customer_id = next(iter(customer_ids))
+    customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+    if not customer:
+        raise HTTPException(status_code=404, detail="Kunde nicht gefunden")
+
+    quote_number = await generate_quote_number()
+    project_number = await generate_project_number()
+
+    combined_items = []
+    notiz_teile = []
+    position = 1
+    for quote in quotes:
+        for item in quote.get("items") or []:
+            item_copy = dict(item)
+            # Positions- und Varianten-IDs neu vergeben: die Quellangebote
+            # bleiben als Dokumente bestehen, und zwei Belege dürfen nicht
+            # dieselben IDs tragen (gleiche Regel wie beim Duplizieren, §5.1b).
+            item_copy.pop("id", None)
+            item_copy["variants"] = [
+                {k: v for k, v in (variant or {}).items() if k != "id"}
+                for variant in (item.get("variants") or [])
+            ]
+            item_copy["source_quote_id"] = quote["id"]
+            item_copy["source_quote_number"] = quote.get("quote_number")
+            item_copy["source_position_number"] = item.get("position_number")
+            item_copy["position_number"] = position
+            combined_items.append(ensure_item_ids(item_copy))
+            position += 1
+        if quote.get("notes"):
+            notiz_teile.append(f"[{quote['quote_number']}] {quote['notes']}")
+
+    if not combined_items:
+        raise HTTPException(status_code=400, detail="Die gewählten Angebote haben keine Positionen")
+
+    erste = quotes[0]
+    combined = {
+        "id": str(uuid.uuid4()),
+        "quote_number": quote_number,
+        "project_number": project_number,
+        "customer_id": customer_id,
+        "customer_name": erste.get("customer_name"),
+        "folder_id": erste.get("folder_id"),
+        "items": combined_items,
+        "notes": "\n".join(notiz_teile) if notiz_teile else None,
+        "internal_notes": None,
+        "valid_until": erste.get("valid_until"),
+        "status": "draft",
+        "approved": False,
+        "merged_into": None,
+        "merged_from": [q["quote_number"] for q in quotes],
+        "delivery_address": erste.get("delivery_address"),
+        "payment_terms": erste.get("payment_terms"),
+        "delivery_terms": erste.get("delivery_terms"),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_by": current_user.id,
+    }
+    backfill_customer_data(combined, customer)
+
+    subtotal, tax_amount, total_amount = recalculate_quote_totals(
+        combined_items, "draft", await load_cliche_multipliers(db))
+    combined["subtotal"] = subtotal
+    combined["tax_amount"] = tax_amount
+    combined["total_amount"] = total_amount
+
+    # Vorab validieren — dieselbe Absicherung wie beim direkten Anlegen: eine
+    # unvollständige Position schlüge sonst erst beim Öffnen der Detailseite als
+    # 500 auf (dort hängt `response_model=SalesQuote`).
+    try:
+        SalesQuote(**combined)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Sammelangebot unvollständig: {exc}") from exc
+
+    await db.sales_quotes.insert_one(combined)
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.sales_quotes.update_many(
+        {"id": {"$in": [q["id"] for q in quotes]}},
+        {"$set": {"status": "merged", "merged_into": quote_number, "updated_at": now}},
+    )
+
+    return {
+        "message": "Sammelangebot erstellt",
+        "id": combined["id"],
+        "quote_id": combined["id"],
+        "quote_number": quote_number,
+        "project_number": project_number,
+        "merged_from": combined["merged_from"],
+        "items": combined_items,
+    }
+
+
 @router.get("/sales-quotes")
 async def get_sales_quotes(current_user: User = Depends(get_current_user)):
     """Get all sales quotes"""
@@ -569,7 +949,17 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
     quote = await db.sales_quotes.find_one({"id": quote_id})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
-    
+
+    # Ein zusammengeführtes Angebot ist aus dem Ablauf raus — freigegeben wird
+    # der Sammelbeleg. Ohne diese Sperre liefen beide weiter und erzeugten
+    # dieselben Positionen ein zweites Mal in Bestellung und AB.
+    if quote.get("merged_into"):
+        raise HTTPException(
+            status_code=400,
+            detail=(f"Dieses Angebot wurde in {quote['merged_into']} zusammengeführt. "
+                    "Freigegeben wird das Sammelangebot."),
+        )
+
     # Recalculate totals based on approved items
     items = quote.get("items", [])
     # When approving, the status will become "approved"
@@ -826,6 +1216,250 @@ async def delete_order_confirmation(confirmation_id: str, current_user: User = D
     return {"message": "Order confirmation deleted successfully"}
 
 
+# ============================================================================
+# LAGERWARE AUSLAGERN (Auftragsbestätigung → Pickliste)
+# ============================================================================
+#
+# Lagerware wird nicht bestellt (`convert-to-purchase-order` überspringt sie),
+# sondern hier aus dem eigenen Lager entnommen. Ausgelöst wird das bewusst per
+# Button auf der AB und nicht automatisch bei ihrer Erstellung: der Bestand soll
+# nicht unbemerkt sinken, und Teilmengen müssen möglich bleiben.
+
+
+def _stock_items_of(confirmation: dict) -> list:
+    return [i for i in (confirmation.get("items") or []) if i.get("is_stock_item")]
+
+
+async def _load_confirmation(db, confirmation_id: str) -> dict:
+    confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
+    if not confirmation:
+        raise HTTPException(status_code=404, detail="Auftragsbestätigung nicht gefunden")
+    return confirmation
+
+
+@router.get("/order-confirmations/{confirmation_id}/stock-items")
+async def get_confirmation_stock_items(
+    confirmation_id: str, current_user: User = Depends(get_current_user)
+):
+    """Lagerware-Positionen der AB mit offener Menge und freiem Bestand.
+
+    Vorschau für den Auslager-Dialog. `available` kommt aus derselben Quelle
+    wie der Pick selbst — eine eigene Zählung würde Bestand versprechen, den
+    `perform_lager_pick` nicht liefern kann.
+    """
+    from services.logistics_service import get_free_stock_quantities
+
+    db = get_db()
+    confirmation = await _load_confirmation(db, confirmation_id)
+    items = _stock_items_of(confirmation)
+
+    keys = [(i.get("article_id"), i.get("variant_id") or None) for i in items]
+    free = await get_free_stock_quantities(db, keys)
+
+    result = []
+    for item in items:
+        quantity = int(item.get("quantity") or 0)
+        picked = int(item.get("picked_quantity") or 0)
+        result.append({
+            "item_id": item.get("id"),
+            "position_number": item.get("position_number"),
+            "article_id": item.get("article_id"),
+            "article_name": item.get("article_name"),
+            "variant_id": item.get("variant_id"),
+            "variant_number": item.get("variant_number"),
+            "quantity": quantity,
+            "picked_quantity": picked,
+            "open_quantity": max(0, quantity - picked),
+            "available": free.get((item.get("article_id"), item.get("variant_id") or None), 0),
+            # Steuert, ob eine Teilmenge raus darf (siehe `pick-stock`).
+            "advance_delivery": bool(item.get("advance_delivery")),
+        })
+
+    return {
+        "customer_id": confirmation.get("customer_id"),
+        "customer_name": confirmation.get("customer_name"),
+        "items": result,
+    }
+
+
+@router.post("/order-confirmations/{confirmation_id}/pick-stock")
+async def pick_confirmation_stock(
+    confirmation_id: str,
+    data: dict = Body(...),
+    current_user: User = Depends(get_current_user),
+):
+    """Lagerware der AB aus dem Bestand entnehmen.
+
+    Body: ``{"picks": [{"item_id": str, "quantity": int}], "transport_provider": str?}``
+
+    Jede Position läuft über den bestehenden FIFO ``perform_lager_pick`` und
+    landet ohne Termin sofort als Position beim Kunden im Status
+    ``in_verpackung`` — also direkt in der Pickliste.
+
+    Zwei Eigenheiten, die der Endpunkt selbst leistet:
+
+    * **Wiederholbar.** Die entnommene Menge wächst kumulativ in
+      ``item.picked_quantity``; ein zweiter Aufruf zieht nur den Rest. Es gibt
+      keine Mongo-Transaktion, deshalb wird **nur die tatsächlich entnommene**
+      Menge (``consumed_qty``) fortgeschrieben, nie die angeforderte.
+    * **Unterdeckung ist kein Fehler.** War weniger da, wird entnommen was da
+      ist und der Rest gemeldet — passend zur Regel „warnen, nicht blockieren".
+    """
+    from services.logistics_service import perform_lager_pick
+
+    db = get_db()
+    confirmation = await _load_confirmation(db, confirmation_id)
+
+    customer_id = confirmation.get("customer_id")
+    if not customer_id:
+        raise HTTPException(status_code=400, detail="Die Auftragsbestätigung hat keinen Kunden")
+    customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+    if not customer:
+        raise HTTPException(status_code=400, detail="Kunde der Auftragsbestätigung nicht gefunden")
+    # `perform_lager_pick` lehnt den Lager-Kunden als Ziel ab; hier verständlich
+    # abfangen statt den generischen 400 durchzureichen.
+    if customer.get("is_internal_warehouse"):
+        raise HTTPException(status_code=400, detail=(
+            "Diese Auftragsbestätigung läuft auf das eigene Lager – "
+            "eine Auslagerung an das Lager selbst ergibt keinen Sinn."
+        ))
+
+    # Freier Bestand einmal für alle Positionen — gebraucht für die Regel
+    # „ohne Vorab-Lieferung erst bei vollständiger Lieferbarkeit".
+    from services.logistics_service import get_free_stock_quantities
+    stock_items_all = _stock_items_of(confirmation)
+    free_stock = await get_free_stock_quantities(
+        db, [(i.get("article_id"), i.get("variant_id") or None) for i in stock_items_all])
+
+    picks = data.get("picks") or []
+    if not picks:
+        raise HTTPException(status_code=400, detail="Keine Positionen zum Auslagern angegeben")
+
+    items = confirmation.get("items") or []
+    by_id = {i.get("id"): i for i in items}
+    transport_provider = (data.get("transport_provider") or "").strip() or None
+    user_label = current_user.email or current_user.id
+    now = datetime.now(timezone.utc)
+
+    results = []
+    for pick in picks:
+        item = by_id.get(pick.get("item_id"))
+        if not item or not item.get("is_stock_item"):
+            results.append({
+                "item_id": pick.get("item_id"), "ok": False,
+                "message": "Position nicht gefunden oder keine Lagerware",
+            })
+            continue
+
+        quantity = int(pick.get("quantity") or 0)
+        open_qty = max(0, int(item.get("quantity") or 0) - int(item.get("picked_quantity") or 0))
+        if quantity <= 0:
+            results.append({"item_id": item["id"], "ok": False, "message": "Menge muss größer als 0 sein"})
+            continue
+        if quantity > open_qty:
+            results.append({
+                "item_id": item["id"], "ok": False,
+                "message": f"Nur noch {open_qty} Stk. offen in dieser Position",
+            })
+            continue
+
+        # Ohne „Vorab-Lieferung" wartet die Position, bis sie **vollständig
+        # lieferbar** ist: eine erzwungene Teillieferung hat der Kunde so nicht
+        # bestellt. Bewusst an der Verfügbarkeit festgemacht, nicht an der
+        # eingegebenen Menge — deckt der Bestand die offene Menge, ist ein
+        # Aufteilen in mehrere Fuhren eine reine Logistikfrage und erlaubt.
+        if not item.get("advance_delivery"):
+            verfuegbar = free_stock.get(
+                (item.get("article_id"), item.get("variant_id") or None), 0)
+            if verfuegbar < open_qty:
+                results.append({
+                    "item_id": item["id"], "ok": False,
+                    "message": (f"Ohne Vorab-Lieferung erst auslagern, wenn alle "
+                                f"{open_qty} Stk. im Lager liegen (verfügbar: {verfuegbar})"),
+                })
+                continue
+
+        try:
+            outcome = await perform_lager_pick(
+                db,
+                article_id=item.get("article_id"),
+                variant_id=item.get("variant_id") or None,
+                quantity=quantity,
+                customer_id=customer_id,
+                transport_provider=transport_provider,
+                user_label=user_label,
+            )
+        except HTTPException as exc:
+            # Teilerfolge sind erlaubt – eine Position ohne Bestand darf die
+            # anderen nicht mitreißen.
+            results.append({"item_id": item["id"], "ok": False, "message": exc.detail})
+            continue
+
+        consumed = int(outcome.get("consumed_qty") or 0)
+
+        # ── Reihenfolge ist hier Absicht ──────────────────────────────
+        # Ab `perform_lager_pick` ist der Bestand entnommen und die Position
+        # existiert. Was jetzt noch schiefgeht, darf sie nicht unauffindbar
+        # machen — deshalb **zuerst** der Beleg-Bezug und erst danach die
+        # Buchführung. Umgekehrt hinterließ ein Fehler dazwischen eine Position
+        # ohne AB in der Pickliste, während die AB weiter „nichts ausgelagert"
+        # anzeigte; wer daraufhin erneut klickte, entnahm die Menge nochmal.
+        await db.packing_items.update_one(
+            {"id": outcome.get("new_item_id")},
+            {"$set": {
+                "order_confirmation_id": confirmation_id,
+                "confirmation_number": confirmation.get("confirmation_number"),
+                "quote_id": confirmation.get("sales_quote_id"),
+                "position_number": item.get("position_number"),
+            }},
+        )
+
+        # Bewusst `or []` statt `setdefault`: `stock_picks` ist im Modell
+        # `Optional[...] = None`, und sobald der Beleg einmal durch ein
+        # `response_model` gelaufen ist (z. B. Laden und Zurückspeichern bei der
+        # Freigabe), steht der Schlüssel **mit dem Wert None** im Dokument.
+        # `setdefault` liefert dann None zurück — und das war ein 500 **nach**
+        # der bereits erfolgten Entnahme.
+        item["picked_quantity"] = int(item.get("picked_quantity") or 0) + consumed
+        item["stock_picks"] = (item.get("stock_picks") or []) + [{
+            "quantity": consumed,
+            "packing_item_id": outcome.get("new_item_id"),
+            "picked_at": now.isoformat(),
+            "picked_by": user_label,
+        }]
+
+        # Je Entnahme sofort festschreiben statt gesammelt am Ende: scheitert
+        # eine spätere Position, bleibt die Buchführung der bereits erledigten
+        # erhalten. Der positional operator trifft genau diese Position.
+        await db.order_confirmations.update_one(
+            {"id": confirmation_id, "items.id": item["id"]},
+            {"$set": {
+                "items.$.picked_quantity": item["picked_quantity"],
+                "items.$.stock_picks": item["stock_picks"],
+                "updated_at": now,
+            }},
+        )
+
+        results.append({
+            "item_id": item["id"], "ok": True,
+            "consumed_qty": consumed,
+            "shortfall": int(outcome.get("shortfall") or 0),
+            "message": outcome.get("message"),
+        })
+
+    picked_total = sum(r.get("consumed_qty", 0) for r in results if r.get("ok"))
+    failed = [r for r in results if not r.get("ok")]
+    shortfall_total = sum(r.get("shortfall", 0) for r in results if r.get("ok"))
+
+    message = f"{picked_total} Stk. aus dem Lager entnommen"
+    if shortfall_total:
+        message += f" – {shortfall_total} Stk. fehlten im Bestand"
+    if failed:
+        message += f" · {len(failed)} Position(en) nicht ausgelagert"
+
+    return {"success": picked_total > 0, "results": results, "message": message}
+
+
 @router.post("/sales-quotes/{quote_id}/convert-to-confirmation")
 async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depends(get_current_user)):
     """Convert a sales quote to an order confirmation"""
@@ -836,11 +1470,42 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
-    
+
+    # Ein zusammengeführtes Angebot ist aus dem Ablauf raus — der Sammelbeleg
+    # führt es weiter. `convert-to-purchase-order` fällt schon über den Status,
+    # dieser Weg prüft ihn nicht und käme sonst durch.
+    if quote.get("merged_into"):
+        raise HTTPException(
+            status_code=400,
+            detail=(f"Dieses Angebot wurde in {quote['merged_into']} zusammengeführt. "
+                    "Die Auftragsbestätigung entsteht aus dem Sammelangebot."),
+        )
+
+    # Echter Doppelschutz statt einer Rückfrage im UI: dieser Weg legt die AB
+    # über das **ganze** Angebot an. Eine zweite trüge dieselben Positionen mit
+    # eigener Nummer — der Kunde bekäme denselben Auftrag zweimal bestätigt, und
+    # `pick-stock` könnte die Lagerware doppelt entnehmen.
+    #
+    # Die Gegenrichtung (Bestellung auf „bestellt") legt deshalb auch keine
+    # zweite an, sondern übernimmt eine herrenlose AB dieses Angebots
+    # (`helpers.adopt_orphan_confirmation`).
+    vorhandene = await confirmations_for_quote(db, quote_id)
+    if vorhandene:
+        nummern = ", ".join(c.get("confirmation_number") or "?" for c in vorhandene)
+        raise HTTPException(
+            status_code=400,
+            detail=(f"Zu diesem Angebot gibt es bereits die Auftragsbestätigung {nummern}. "
+                    "Eine zweite würde dieselben Positionen ein weiteres Mal bestätigen."),
+        )
+
     confirmation_number = await generate_confirmation_number()
-    
+
     # Recalculate totals
-    items = quote.get("items", [])
+    # Die Auftragsbestätigung bestätigt dem Kunden die **freigegebene** Menge —
+    # `quantity` trägt aber noch die angebotene Basismenge, die Freigabe steht in
+    # `selected_quantity`. Ohne diese Übernahme bestätigte die AB eine andere
+    # Menge als freigegeben (und der Auslager-Dialog rechnete mit der falschen).
+    items = [{**i, "quantity": effective_quantity(i)} for i in quote.get("items", [])]
     quote_status = quote.get("status")
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
         items, quote_status, await load_cliche_multipliers(db))
@@ -920,58 +1585,14 @@ async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends
     
     # Transform inquiry items to quote items (each position = 1 quote position)
     quote_items = []
+    supplier_cache = {}
     for item in inquiry.get("items", []):
-        quantity = item.get("quantity", 0) or 0
-        price_per_1000 = item.get("price_per_1000", 0) or 0
-        unit_price = price_per_1000 / 1000 if price_per_1000 else 0
-        total_price = (quantity * unit_price) if quantity and unit_price else 0
-        
-        quote_item = {
-            "id": str(uuid_module.uuid4()),
-            "position_number": item.get("position_number", len(quote_items) + 1),
-            "article_id": item.get("article_id") or "unknown",
-            "article_name": item.get("article_name") or "Unbekannt",
-            "variant_id": item.get("variant_id"),
-            "variant_number": item.get("variant_number"),
-            "quantity": quantity,
-            "price_per_1000": price_per_1000,
-            "unit_price": unit_price,
-            "total_price": total_price,
-            "supplier_id": item.get("supplier_id"),
-            "supplier_name": item.get("supplier_name"),
-            "cliche_costs": item.get("cliche_costs"),
-            "delivery_time_min": item.get("delivery_time_min"),
-            "delivery_time_max": item.get("delivery_time_max"),
-            "material": item.get("material"),
-            "material_thickness": item.get("material_thickness"),
-            "material_look": item.get("material_look"),
-            "print_sides": item.get("print_sides"),
-            "color_count": item.get("color_count"),
-            "print_motif": item.get("print_motif"),
-            "width": item.get("width"),
-            "length": item.get("length"),
-            "weight_per_1000": item.get("weight_per_1000"),
-            "bottom_width": item.get("bottom_width"),
-            "bottom_fold": item.get("bottom_fold"),
-            "header_size": item.get("header_size"),
-            "side_pocket": item.get("side_pocket"),
-            "folds": item.get("folds"),
-            "flap": item.get("flap"),
-            "compound_materials": item.get("compound_materials", []),
-            "staffed_prices": item.get("staffed_prices", []),
-            "group_id": item.get("group_id"),
-            "attachments": item.get("attachments", []),
-            "material_alternatives": item.get("material_alternatives", []),
-            "print_alternatives": item.get("print_alternatives", []),
-            "selected_material_alt": -1,
-            "selected_print_alt": -1,
-            # Propagate dynamic product template values
-            "template_id": item.get("template_id"),
-            "template_version": item.get("template_version"),
-            "template_values": item.get("template_values") or {},
-        }
-        quote_items.append(quote_item)
-    
+        quote_items.append(await build_quote_item(
+            db, item,
+            position_number=item.get("position_number", len(quote_items) + 1),
+            supplier_cache=supplier_cache,
+        ))
+
     # New quote is draft status
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
         quote_items, "draft", await load_cliche_multipliers(db))
@@ -1106,7 +1727,6 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
 @router.get("/sales-quotes/{quote_id}/pdf")
 async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for sales quote"""
-    from fastapi.responses import FileResponse
     from services import pdf_service
     from .helpers import load_templates_for_items
     
@@ -1138,11 +1758,9 @@ async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_cu
     html_content = pdf_service.generate_sales_quote_html(quote, customer_data, business_rules=business_rules)
     pdf_path = pdf_service.generate_pdf(html_content, f"quote_{quote['quote_number']}.pdf", "/tmp/quotes")
     
-    return FileResponse(
-        path=pdf_path,
-        filename=f"Angebot_{quote['quote_number']}.pdf",
-        media_type="application/pdf"
-    )
+    # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
+    # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
+    return inline_pdf(pdf_path, f"Angebot_{quote['quote_number']}.pdf")
 
 
 async def render_quote_email(db, doc: dict, language: str, message: str):
@@ -1243,7 +1861,11 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         "filename": f"Angebot_{quote['quote_number']}.pdf",
         "content": __import__('base64').b64encode(pdf_bytes).decode('utf-8')
     }]
-    
+
+    # Druckdaten der Positionen — nur die im Versand-Dialog ausgewählten.
+    attachments.extend(await resolve_selected_print_files(
+        db, "sales_quote", quote_id, email_data.get("selected_file_ids")))
+
     # Add saved attachments
     attachment_ids = email_data.get("attachment_ids", [])
     for att_id in attachment_ids:
@@ -1298,10 +1920,70 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
     # Get items from quote - only approved items
     source_items = quote.get("items", []) or quote.get("positions", [])
     source_items = [item for item in source_items if item.get("approved") is not False]
-    
+
+    # Lagerware wird nicht bestellt, **soweit sie im Lager liegt** — sie wird
+    # über die Auftragsbestätigung entnommen. Was der Bestand nicht deckt, muss
+    # aber sehr wohl bestellt werden, sonst fiele die Fehlmenge still unter den
+    # Tisch und der Kunde bekäme weniger, als er gekauft hat.
+    from services.logistics_service import get_free_stock_quantities
+
+    stock_items = [item for item in source_items if item.get("is_stock_item")]
+    source_items = [item for item in source_items if not item.get("is_stock_item")]
+
+    free_stock = await get_free_stock_quantities(
+        db, [(i.get("article_id"), i.get("variant_id") or None) for i in stock_items])
+    # Ein Bestand bedient mehrere Positionen derselben Ware nur einmal.
+    rest_stock = dict(free_stock)
+
+    covered_stock_items, shortfall_items = [], []
+    for item in stock_items:
+        key = (item.get("article_id"), item.get("variant_id") or None)
+        quantity = effective_quantity(item)
+        available = int(rest_stock.get(key, 0))
+        deckung = min(quantity, max(0, available))
+        rest_stock[key] = available - deckung
+        fehlmenge = quantity - deckung
+
+        covered_stock_items.append({
+            "position_number": item.get("position_number"),
+            "article_name": item.get("article_name"),
+            "quantity": quantity,
+            "from_stock": deckung,
+            "shortfall": fehlmenge,
+        })
+        if fehlmenge <= 0:
+            continue
+
+        # Die Fehlmenge geht als eigene Bestellposition raus — mit **derselben
+        # Positionsnummer** wie im Angebot. `resolve_confirmation_items` löst die
+        # Auftragsbestätigung darüber wieder auf die volle Angebotsposition auf,
+        # der Kunde sieht also seine gekaufte Menge und nicht diesen Rest.
+        shortfall = dict(item)
+        shortfall["quantity"] = fehlmenge
+        shortfall["is_stock_shortfall"] = True
+        if not shortfall.get("supplier_id") and item.get("stock_article_id"):
+            master = await db.stock_articles.find_one(
+                {"id": item["stock_article_id"]}, {"_id": 0, "supplier_id": 1, "supplier_name": 1})
+            if master:
+                shortfall["supplier_id"] = master.get("supplier_id")
+                shortfall["supplier_name"] = master.get("supplier_name")
+        shortfall_items.append(shortfall)
+
+    source_items = source_items + shortfall_items
+
     if not source_items:
+        if stock_items:
+            # Status bleibt bewusst unverändert – `ordered` behauptete, es gäbe
+            # eine Bestellung.
+            raise HTTPException(status_code=400, detail=(
+                "Dieses Angebot besteht nur aus Lagerware und der Bestand deckt sie "
+                "vollständig – hier ist nichts zu bestellen. Die Ware wird über die "
+                "Auftragsbestätigung ausgelagert (Schaltfläche „Lagerware auslagern“)."
+            ))
         raise HTTPException(status_code=400, detail="Keine freigegebenen Positionen vorhanden")
-    
+
+    skipped_stock_items = covered_stock_items
+
     # Process items and apply selected individual properties
     processed_items = []
     for item in source_items:
@@ -1365,6 +2047,14 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             del processed_item[k]
         processed_item.pop('approved', None)
         
+        # ── Freigegebene Menge → Position ─────────────────────────
+        # Die Freigabe wählt eine Staffelmenge; sie steht in
+        # `selected_quantity`, `quantity` bleibt die angebotene Basismenge.
+        # Ohne diese Übernahme bestellte und produzierte man die **falsche**
+        # Menge — und zwar immer dann, wenn die Position keine Varianten hat
+        # (der Zweig unten greift nur mit Varianten).
+        processed_item["quantity"] = effective_quantity(item)
+
         # ── Varianten-Auflösung: freigegebene Variante → Position ──
         variants = processed_item.get("variants", [])
         selected_qty = item.get("selected_quantity")
@@ -1428,8 +2118,19 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         # Varianten und Staffelmengen nicht in die Bestellung übernehmen
         processed_item.pop("variants", None)
         processed_item.pop("staffed_prices", None)
-        
+
         processed_items.append(processed_item)
+
+    # In der Reihenfolge des Angebots sortieren (Fehlmengen-Positionen wurden
+    # hinten angehängt) und dann fortlaufend durchnummerieren. Wird Lagerware
+    # aus dem Bestand gedeckt, fehlt ihre Position in der Bestellung — vorher
+    # begann der Beleg dann sichtbar bei „Position 2". Die Nummer des Angebots
+    # bleibt als `quote_position_number` erhalten: darüber findet die
+    # Auftragsbestätigung ihre Angebotsposition zurück.
+    processed_items.sort(key=lambda i: i.get("position_number") or 0)
+    for neue_nummer, processed_item in enumerate(processed_items, start=1):
+        processed_item["quote_position_number"] = processed_item.get("position_number")
+        processed_item["position_number"] = neue_nummer
     
     # Calculate total amount
     cliche_multipliers = await load_cliche_multipliers(db)
@@ -1516,11 +2217,24 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             created_orders.append({"order_id": order["id"], "order_number": sub_order_number, "supplier_name": supplier_name or "Ohne Lieferant"})
     
     await db.sales_quotes.update_one({"id": quote_id}, {"$set": {"status": "ordered", "updated_at": datetime.now(timezone.utc)}})
-    
+
     if len(created_orders) == 1:
-        return {"message": "Quote converted to purchase order", "order_id": created_orders[0]["order_id"], "order_number": created_orders[0]["order_number"]}
+        result = {"message": "Quote converted to purchase order", "order_id": created_orders[0]["order_id"], "order_number": created_orders[0]["order_number"]}
     else:
-        return {"message": f"{len(created_orders)} Bestellungen erstellt", "orders": created_orders, "order_number": order_number}
+        result = {"message": f"{len(created_orders)} Bestellungen erstellt", "orders": created_orders, "order_number": order_number}
+
+    # Nur bei gemischten Angeboten anhängen: bei einem Angebot ohne Lagerware
+    # darf sich die Antwortform nicht ändern.
+    if skipped_stock_items:
+        result["skipped_stock_items"] = skipped_stock_items
+        aus_lager = sum(i["from_stock"] for i in skipped_stock_items)
+        fehlt = sum(i["shortfall"] for i in skipped_stock_items)
+        hinweis = (f" · Lagerware: {aus_lager} Stk. aus dem Bestand "
+                   "(über die Auftragsbestätigung auslagern)")
+        if fehlt:
+            hinweis += f", {fehlt} Stk. fehlten und wurden mitbestellt"
+        result["message"] += hinweis
+    return result
 
 
 
@@ -1681,7 +2395,6 @@ async def get_project_documents(project_number: str, current_user: User = Depend
 @router.get("/running-sheets/{sheet_id}/pdf")
 async def get_running_sheet_pdf(sheet_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for running sheet"""
-    from fastapi.responses import FileResponse
     from services import pdf_service
     
     db = get_db()
@@ -1699,17 +2412,12 @@ async def get_running_sheet_pdf(sheet_id: str, current_user: User = Depends(get_
     html_content = pdf_service.generate_running_sheet_html(sheet)
     pdf_path = pdf_service.generate_pdf(html_content, f"running_sheet_{sheet_number}.pdf", "/tmp/running_sheets")
     
-    return FileResponse(
-        path=pdf_path,
-        filename=f"Laufzettel_{sheet_number}.pdf",
-        media_type="application/pdf"
-    )
+    return inline_pdf(pdf_path, f"Laufzettel_{sheet_number}.pdf")
 
 
 @router.get("/running-sheets/by-quote/{quote_id}/pdf")
 async def get_running_sheet_by_quote_pdf(quote_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for running sheet by quote ID"""
-    from fastapi.responses import FileResponse
     from services import pdf_service
     
     db = get_db()
@@ -1727,11 +2435,7 @@ async def get_running_sheet_by_quote_pdf(quote_id: str, current_user: User = Dep
     html_content = pdf_service.generate_running_sheet_html(sheet)
     pdf_path = pdf_service.generate_pdf(html_content, f"running_sheet_{sheet_number}.pdf", "/tmp/running_sheets")
     
-    return FileResponse(
-        path=pdf_path,
-        filename=f"Laufzettel_{sheet_number}.pdf",
-        media_type="application/pdf"
-    )
+    return inline_pdf(pdf_path, f"Laufzettel_{sheet_number}.pdf")
 
 
 # ============================================================================
@@ -1741,7 +2445,6 @@ async def get_running_sheet_by_quote_pdf(quote_id: str, current_user: User = Dep
 @router.get("/order-confirmations/{confirmation_id}/pdf")
 async def get_order_confirmation_pdf(confirmation_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for order confirmation"""
-    from fastapi.responses import FileResponse
     from services import pdf_service
     from .helpers import load_templates_for_items
     
@@ -1785,11 +2488,7 @@ async def get_order_confirmation_pdf(confirmation_id: str, current_user: User = 
     html_content = pdf_service.generate_order_confirmation_html(confirmation, customer_data, business_rules=business_rules)
     pdf_path = pdf_service.generate_pdf(html_content, f"confirmation_{confirmation['confirmation_number']}.pdf", "/tmp/confirmations")
     
-    return FileResponse(
-        path=pdf_path,
-        filename=f"Auftragsbestaetigung_{confirmation['confirmation_number']}.pdf",
-        media_type="application/pdf"
-    )
+    return inline_pdf(pdf_path, f"Auftragsbestaetigung_{confirmation['confirmation_number']}.pdf")
 
 
 @router.post("/order-confirmations/{confirmation_id}/email-preview")
@@ -1858,7 +2557,11 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
         "filename": f"Auftragsbestaetigung_{confirmation['confirmation_number']}.pdf",
         "content": __import__('base64').b64encode(pdf_bytes).decode('utf-8')
     }]
-    
+
+    # Druckdaten der Positionen — nur die im Versand-Dialog ausgewählten.
+    attachments.extend(await resolve_selected_print_files(
+        db, "order_confirmation", confirmation_id, email_data.get("selected_file_ids")))
+
     attachment_ids = email_data.get("attachment_ids", [])
     for att_id in attachment_ids:
         att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})

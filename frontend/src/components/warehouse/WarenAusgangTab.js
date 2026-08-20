@@ -3,12 +3,13 @@ import { Truck, Tag, PackageCheck, CheckCircle2, Eye, EyeOff, Search, Undo2, Clo
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { useToast } from '../../hooks/use-toast';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 
 const STATUS_FLOW = ['packed', 'labeled', 'ready', 'picked_up'];
 
 const STATUS_CONFIG = {
   packed: {
-    label: 'Verpackt',
+    label: 'Kommissioniert',
     color: 'bg-gray-50 text-gray-700 border-gray-200',
     dot: 'bg-gray-500',
     icon: PackageCheck,
@@ -109,13 +110,11 @@ const DocumentsSection = ({ item, apiClient, toast }) => {
     }
   };
 
-  const viewDeliveryNote = async () => {
-    try {
-      const res = await apiClient.get(`/delivery-notes/${item.delivery_note_id}/pdf`, { responseType: 'blob' });
-      const blob = new Blob([res.data], { type: 'application/pdf' });
-      window.open(window.URL.createObjectURL(blob), '_blank');
-    } catch {
-      toast({ title: "Fehler", description: "Lieferschein konnte nicht geladen werden", variant: "destructive" });
+  // Im neuen Tab anzeigen — als Server-URL statt Blob (`openPdfInNewTab`):
+  // Chrome blockiert `blob:`-URLs im Iframe.
+  const viewDeliveryNote = () => {
+    if (!openPdfInNewTab(`/delivery-notes/${item.delivery_note_id}/pdf`)) {
+      toast({ title: "Fehler", description: "Lieferschein konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };
 
@@ -233,7 +232,7 @@ const WarenAusgangTab = ({ apiClient }) => {
           <button className={`${badgeClass('packed')} bg-gray-100`} onClick={() => toggleStatusFilter('packed')} data-testid="filter-packed">
             <PackageCheck className="h-4 w-4 text-gray-600" />
             <span className="text-gray-700 font-bold">{counts.packed}</span>
-            <span className="text-gray-500">Verpackt</span>
+            <span className="text-gray-500">Kommissioniert</span>
           </button>
           <button className={`${badgeClass('labeled')} bg-blue-50`} onClick={() => toggleStatusFilter('labeled')} data-testid="filter-labeled">
             <Tag className="h-4 w-4 text-blue-600" />

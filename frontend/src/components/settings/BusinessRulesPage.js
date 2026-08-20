@@ -412,7 +412,7 @@ const BusinessRulesPage = ({ apiClient }) => {
         <div className="space-y-4">
           <Collapsible open={openSections.cliche} onOpenChange={() => toggleSection('cliche')}>
             <div className="card">
-              <SectionHeader icon={Settings} title="Klischeekosten Aufrundung" sectionKey="cliche">
+              <SectionHeader icon={Settings} title="Aufrundung Klischeekosten pro Farbe" sectionKey="cliche">
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={rules.cliche_cost_rounding.enabled}
                     onChange={(e) => setRules({ ...rules, cliche_cost_rounding: { ...rules.cliche_cost_rounding, enabled: e.target.checked } })} className="rounded" />
@@ -421,7 +421,7 @@ const BusinessRulesPage = ({ apiClient }) => {
               </SectionHeader>
               <CollapsibleContent>
                 <div className="card-body">
-                  <p className="text-sm text-gray-600 mb-4">Klischeekosten beim Konvertieren einer Einkaufsanfrage in ein Angebot aufrunden.</p>
+                  <p className="text-sm text-gray-600 mb-4">Klischeekosten pro Farbe beim Konvertieren einer Einkaufsanfrage in ein Angebot aufrunden.</p>
                   <div className="overflow-x-auto">
                     <table className="w-full">
                       <thead><tr className="border-b">
@@ -761,7 +761,7 @@ const BusinessRulesPage = ({ apiClient }) => {
                 {/* Gewicht Speicherung */}
                 <div className="border rounded-lg p-4 space-y-3">
                   <label className="text-sm font-medium">Gewicht (Speicherung)</label>
-                  <p className="text-xs text-gray-500">Einheit, in der <code className="bg-gray-100 px-1 rounded">weight_per_1000</code> auf Varianten gespeichert wird</p>
+                  <p className="text-xs text-gray-500">Einheit, in der <code className="bg-gray-100 px-1 rounded">weight_per_1000</code> auf Artikeln gespeichert wird</p>
                   <select className="form-input text-sm h-9 w-full" data-testid="weight-storage-unit"
                     value={rules.unit_settings?.weight_storage_unit || 'g'}
                     onChange={(e) => setRules({...rules, unit_settings: {...rules.unit_settings, weight_storage_unit: e.target.value}})}>
@@ -769,7 +769,7 @@ const BusinessRulesPage = ({ apiClient }) => {
                     <option value="kg">Kilogramm (kg)</option>
                   </select>
                   <div className="bg-amber-50 border border-amber-200 rounded p-2 text-xs text-amber-700">
-                    Aktuell: Varianten speichern in <strong>{rules.unit_settings?.weight_storage_unit === 'kg' ? 'kg' : 'g'}</strong>, Geschäftsregeln berechnen in <strong>kg</strong>
+                    Aktuell: Artikel speichern in <strong>{rules.unit_settings?.weight_storage_unit === 'kg' ? 'kg' : 'g'}</strong>, Geschäftsregeln berechnen in <strong>kg</strong>
                   </div>
                 </div>
 
@@ -802,7 +802,7 @@ const BusinessRulesPage = ({ apiClient }) => {
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-blue-800">
                 <strong>Hinweis:</strong> Wenn Sie die Speichereinheit ändern, stellen Sie sicher, dass alle bestehenden Werte konvertiert werden. 
                 Die Geschäftsregeln-Berechnung (<code className="bg-blue-100 px-1 rounded">calculate_weight_per_1000</code>) gibt immer <strong>kg</strong> zurück. 
-                Bei Varianten-Eingabe in Gramm erfolgt die Umrechnung automatisch.
+                Bei Artikel-Eingabe in Gramm erfolgt die Umrechnung automatisch.
               </div>
             </div>
           </div>

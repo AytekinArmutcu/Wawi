@@ -7,7 +7,7 @@ def render(*, packing_list, items_html, packed_at):
         <html>
         <head>
             <meta charset="UTF-8">
-            <title>Packliste {packing_list.get('packing_list_number', '')}</title>
+            <title>Pickliste {packing_list.get('packing_list_number', '')}</title>
             <style>
                 body {{ font-family: Arial, sans-serif; margin: 40px; }}
                 .header {{ text-align: center; margin-bottom: 30px; }}
@@ -20,7 +20,7 @@ def render(*, packing_list, items_html, packed_at):
         </head>
         <body>
             <div class="header">
-                <h1>Packliste</h1>
+                <h1>Pickliste</h1>
                 <h2>{packing_list.get('packing_list_number', '')}</h2>
             </div>
             

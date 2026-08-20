@@ -68,6 +68,9 @@ def _teardown(session, created):
     an einem Duplicate-Key scheitern.
     """
     for sample_id in created.get("samples", []):
+        # Zweistufig: der erste Aufruf bucht nur den Restbestand aus
+        # („aufgebraucht"), erst der zweite löscht den Eintrag.
+        session.delete(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT)
         session.delete(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT)
     if created.get("order_id"):
         session.delete(f"{BASE_URL}/api/purchase-orders/{created['order_id']}", timeout=TIMEOUT)
@@ -373,12 +376,38 @@ def test_patch_updates_location_and_notes(incoming_item):
     assert r.json()["notes"] == "nur noch Restposten"
 
 
-def test_delete_removes_sample_and_movements(incoming_item):
+def test_delete_with_stock_marks_used_up(incoming_item):
+    """Erste Stufe: der Restbestand wird ausgebucht, der Eintrag bleibt."""
     ctx = incoming_item
     sample_id = _book_sample(ctx, 100).json()["sample_id"]
 
     r = ctx["session"].delete(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT)
     assert r.status_code == 200, r.text
+    assert r.json()["status"] == "used_up"
+
+    sample = ctx["session"].get(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT)
+    assert sample.status_code == 200
+    assert sample.json()["quantity"] == 0
+
+    # Das Ausbuchen steht als Bewegung in der Historie
+    movements = ctx["session"].get(
+        f"{BASE_URL}/api/samples/{sample_id}/movements", timeout=TIMEOUT
+    ).json()
+    latest = movements[0]
+    assert latest["movement_type"] == "out"
+    assert latest["quantity"] == 100
+    assert latest["quantity_after"] == 0
+
+
+def test_second_delete_removes_sample_and_movements(incoming_item):
+    """Zweite Stufe: auf einem aufgebrauchten Muster wird endgültig gelöscht."""
+    ctx = incoming_item
+    sample_id = _book_sample(ctx, 100).json()["sample_id"]
+
+    ctx["session"].delete(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT)
+    r = ctx["session"].delete(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "deleted"
     ctx["created"]["samples"].remove(sample_id)
 
     assert ctx["session"].get(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT).status_code == 404
@@ -386,6 +415,39 @@ def test_delete_removes_sample_and_movements(incoming_item):
         f"{BASE_URL}/api/samples/{sample_id}/movements", timeout=TIMEOUT
     ).json()
     assert movements == []
+
+
+def test_used_up_sample_can_be_restocked(incoming_item):
+    """Das Aufbrauchen ist umkehrbar — eine Zubuchung reicht."""
+    ctx = incoming_item
+    sample_id = _book_sample(ctx, 100).json()["sample_id"]
+    ctx["session"].delete(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT)
+
+    r = ctx["session"].post(
+        f"{BASE_URL}/api/samples/{sample_id}/movements",
+        json={"movement_type": "in", "quantity": 25},
+        timeout=TIMEOUT,
+    )
+    assert r.status_code == 200, r.text
+    sample = ctx["session"].get(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT).json()
+    assert sample["quantity"] == 25
+
+
+def test_sample_carries_source_order_number(incoming_item):
+    """Für den Bestellfilter führt das Muster die Bestellnummern mit."""
+    ctx = incoming_item
+    order = ctx["session"].get(
+        f"{BASE_URL}/api/purchase-orders/{ctx['order_id']}", timeout=TIMEOUT
+    ).json()
+    sample_id = _book_sample(ctx, 100).json()["sample_id"]
+
+    sample = ctx["session"].get(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT).json()
+    assert sample["source_order_numbers"] == [order["order_number"]]
+
+    # Zweite Buchung aus derselben Bestellung ergibt keinen Doppeleintrag
+    _book_sample(ctx, 50)
+    sample = ctx["session"].get(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT).json()
+    assert sample["source_order_numbers"] == [order["order_number"]]
 
 
 def test_list_contains_booked_sample(incoming_item):

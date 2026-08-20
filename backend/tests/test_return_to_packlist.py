@@ -70,8 +70,8 @@ def test_return_from_in_verpackung(headers):
     assert fresh["status"] == "offen"
     # Audit-Notiz vorhanden
     notes = fresh.get("warehouse_notes") or ""
-    assert "Zurück in Packliste" in notes
-    assert "Verpackung" in notes
+    assert "Zurück in Pickliste" in notes
+    assert "Kommissionierung" in notes
     assert "admin@test.de" in notes
 
 
@@ -94,7 +94,7 @@ def test_return_audit_appends_not_overwrites(headers):
     fresh = _get_item(headers, item["id"])
     notes = fresh.get("warehouse_notes") or ""
     assert "Original-Notiz vom Lager" in notes
-    assert "Zurück in Packliste" in notes
+    assert "Zurück in Pickliste" in notes
 
 
 def test_return_from_fertig(headers):

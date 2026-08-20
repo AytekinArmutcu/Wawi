@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Pencil, Check, X, AlertTriangle } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../../ui/select';
+import { contactName, contactFunctionLabel } from '../../shared/contactLabels';
 
 const ALLOWED_STATUSES = ['draft', 'pending', 'confirmed'];
 
@@ -184,8 +185,15 @@ const SupplierInfoCard = ({ order, suppliers, onSupplierChange, saving = false }
             {headerSupplier?.contacts?.length > 0 && (
               <div>
                 <label className="text-xs font-medium text-gray-500">Ansprechpartner</label>
+                {/* `ContactPerson` hat weder `name` noch `role`, sondern
+                    `first_name`/`last_name`/`function` — bis 2026-08-17 blieben
+                    Name und Funktion hier deshalb unsichtbar. */}
                 {headerSupplier.contacts.map((c, i) => (
-                  <p key={i} className="text-sm">{c.name}{c.role ? ` (${c.role})` : ''}{c.phone ? ` · ${c.phone}` : ''}</p>
+                  <p key={c.id || i} className="text-sm">
+                    {contactName(c) || '—'}
+                    {c.function ? ` (${contactFunctionLabel(c.function)})` : ''}
+                    {c.phone ? ` · ${c.phone}` : ''}
+                  </p>
                 ))}
               </div>
             )}

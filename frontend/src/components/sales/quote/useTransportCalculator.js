@@ -158,9 +158,36 @@ export default function useTransportCalculator({
           virtualPositions.push({ posIndex: i, position: posNum, name, qtyLabel: qty.toLocaleString('de-DE'), weight: data.weight, value: data.value, isVariant: true });
         }
       } else {
-        const qty = parseFloat(item.quantity) || 0;
-        const totalPrice = parseFloat(item.total_price) || 0;
-        virtualPositions.push({ posIndex: i, position: posNum, name, qtyLabel: qty > 0 ? qty.toLocaleString('de-DE') : null, weight: Math.round((qty / 1000) * wPer1000 * 100) / 100, value: Math.round(totalPrice * 100) / 100, isVariant: false });
+        // Ohne Varianten kommen die Mengen aus den **Staffelmengen**: auch eine
+        // variantenlose Position wird in mehreren Mengen angeboten, und der
+        // Transport unterscheidet sich je Menge erheblich. Vorher entstand hier
+        // nur eine einzige virtuelle Position — bei zwei Positionen mit je zwei
+        // Staffelmengen also 3 statt 8 Kombinationen.
+        const vk = parseFloat(item.price_per_1000) || 0;
+        const mengen = [];
+        [item.quantity, ...(item.staffed_prices || []).map(sp => sp.quantity)].forEach(raw => {
+          const qty = parseFloat(raw) || 0;
+          if (qty > 0 && !mengen.includes(qty)) mengen.push(qty);
+        });
+        if (mengen.length === 0) {
+          const totalPrice = parseFloat(item.total_price) || 0;
+          virtualPositions.push({ posIndex: i, position: posNum, name, qtyLabel: null, weight: 0, value: Math.round(totalPrice * 100) / 100, isVariant: false });
+        } else {
+          mengen.forEach(qty => {
+            // Wert je Menge aus dem VK/1.000; nur bei einer einzigen Menge auf
+            // den gespeicherten Positionswert zurückfallen (dort kann ein von
+            // Hand gesetzter Betrag stehen).
+            const value = vk > 0
+              ? Math.round((qty * vk / 1000) * 100) / 100
+              : (mengen.length === 1 ? Math.round((parseFloat(item.total_price) || 0) * 100) / 100 : 0);
+            virtualPositions.push({
+              posIndex: i, position: posNum, name,
+              qtyLabel: qty.toLocaleString('de-DE'),
+              weight: Math.round((qty / 1000) * wPer1000 * 100) / 100,
+              value, isVariant: false,
+            });
+          });
+        }
       }
     });
 

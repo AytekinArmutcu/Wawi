@@ -5,6 +5,10 @@ import { Input } from '../../ui/input';
 import { PositionSpecifications } from './PositionSpecifications';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import AttachmentUploader from '../../shared/AttachmentUploader';
+import { matchArticles } from '../../shared/articleSearch';
+import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
+import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
+import { createPropertyResolver } from '../../../utils/propertyResolver';
 
 export const InquiryPositionForm = ({
   position, posIndex, canRemove,
@@ -22,16 +26,22 @@ export const InquiryPositionForm = ({
   onSaveVariant,
   onDuplicateForDimensions,
   groupPositions,
+  // RPT-Infos und der Import aus einer früheren Bestellung gehören zur Anfrage.
+  // Das Angebotsformular (quote/form/) blendet den Block aus.
+  showOrderImport = true,
+  // Lagerware: Produkt, Artikel und Spezifikation stehen fest (§5.5c). Sie sind
+  // dann nur noch zu **lesen** — die Ware liegt fertig im Lager, eine hier
+  // geänderte Materialstärke gäbe es dort nicht. Menge, Staffeln und Anhänge
+  // bleiben bearbeitbar, die gehören zum Kundenauftrag und nicht zum Produkt.
+  specsLocked = false,
 }) => {
   const selectedArticle = articles.find(a => a.id === position.article_id);
+  const resolveProperty = createPropertyResolver(productSettings);
 
-  const getFilteredArticles = () => {
-    if (!articleSearchTerm) return articles;
-    const term = articleSearchTerm.toLowerCase();
-    return articles.filter(article =>
-      article.name?.toLowerCase().includes(term)
-    );
-  };
+  // Sucht über Produktname **und** Artikelnummer (`shared/articleSearch`).
+  // Treffer über die Nummer kommen als eigene Zeilen unter dem Produkt zurück
+  // und setzen beim Klick Produkt und Artikel in einem Schritt.
+  const articleMatches = matchArticles(articles, articleSearchTerm);
 
   const getFilteredVariants = () => {
     if (!selectedArticle?.variants) return [];
@@ -43,8 +53,17 @@ export const InquiryPositionForm = ({
     );
   };
 
-  const handleSelectArticle = (article) => {
-    // Atomic patch: article + reset template values when article changes
+  const applyPatch = (patch) => {
+    if (onPatchPosition) {
+      onPatchPosition(patch);
+    } else {
+      Object.entries(patch).forEach(([k, v]) => onUpdate(k, v));
+    }
+  };
+
+  // Produkt-Patch: setzt Produkt und **setzt die Template-Werte zurück**, weil
+  // ein anderes Produkt ein anderes Formular bedeutet.
+  const articlePatch = (article) => {
     const tpl = productTemplates.find((t) => t.is_active && t.article_id === article.id);
     const defaults = {};
     (tpl?.fields || []).forEach((f) => {
@@ -52,45 +71,56 @@ export const InquiryPositionForm = ({
         defaults[f.key] = f.default_value;
       }
     });
-    if (onPatchPosition) {
-      onPatchPosition({
-        article_id: article.id,
-        article_name: article.name,
-        template_id: tpl?.id || null,
-        template_version: tpl?.version || null,
-        template_values: defaults,
-      });
-    } else {
-      onUpdate('article_id', article.id);
-    }
-    onArticleSearchTermChange(article.name);
-    onShowArticleDropdown(false);
+    return {
+      article_id: article.id,
+      article_name: article.name,
+      template_id: tpl?.id || null,
+      template_version: tpl?.version || null,
+      template_values: defaults,
+    };
   };
 
-  const handleSelectVariant = (variant) => {
-    // Copy variant properties into the position (so material_look, print_motif,
-    // template_values etc. populate the form when an existing variant is picked).
-    const VARIANT_KEYS = [
-      'material', 'material_thickness', 'material_look',
-      'width', 'length', 'bottom_width', 'bottom_fold',
-      'header_size', 'side_pocket', 'folds', 'flap',
-      'print_sides', 'color_count', 'print_motif',
-      'compound_materials',
-      'template_id', 'template_version', 'template_values',
-    ];
+  // Varianten-Patch: übernimmt die Spezifikation der gewählten Variante, damit
+  // material_look, print_motif, template_values usw. im Formular stehen.
+  const VARIANT_KEYS = [
+    'material', 'material_thickness', 'material_look',
+    'width', 'length', 'bottom_width', 'bottom_fold',
+    'header_size', 'side_pocket', 'folds', 'flap',
+    'print_sides', 'color_count', 'print_motif',
+    'compound_materials',
+    'template_id', 'template_version', 'template_values',
+  ];
+  const variantPatch = (variant) => {
     const patch = { variant_id: variant.id, variant_number: variant.article_number_7 || variant.name || '' };
     VARIANT_KEYS.forEach((k) => {
       if (variant[k] !== undefined && variant[k] !== null) {
         patch[k] = variant[k];
       }
     });
-    if (onPatchPosition) {
-      onPatchPosition(patch);
-    } else {
-      Object.entries(patch).forEach(([k, v]) => onUpdate(k, v));
-    }
+    return patch;
+  };
+
+  const handleSelectArticle = (article) => {
+    applyPatch(articlePatch(article));
+    onArticleSearchTermChange(article.name);
+    onShowArticleDropdown(false);
+  };
+
+  const handleSelectVariant = (variant) => {
+    applyPatch(variantPatch(variant));
     onVariantSearchTermChange(variant.article_number_7 || variant.name || '');
     onShowVariantDropdown(false);
+  };
+
+  /** Treffer über die Artikelnummer: Produkt und Artikel in **einem** Patch.
+   *  Zwei getrennte Aufrufe wären zwar auch korrekt, aber der Produkt-Patch
+   *  setzt `template_values` zurück — in einem Patch kann die Variante ihre
+   *  Werte darüberlegen, ohne auf die Reihenfolge angewiesen zu sein. */
+  const handleSelectArticleVariant = (article, variant) => {
+    applyPatch({ ...articlePatch(article), ...variantPatch(variant) });
+    onArticleSearchTermChange(article.name);
+    onVariantSearchTermChange(variant.article_number_7 || variant.name || '');
+    onShowArticleDropdown(false);
   };
 
   return (
@@ -107,6 +137,7 @@ export const InquiryPositionForm = ({
       </div>
       <div className="card-body space-y-6">
         {/* RPT-Info Section */}
+        {showOrderImport && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <label className="form-label mb-0 font-semibold">RPT-Info</label>
@@ -235,8 +266,21 @@ export const InquiryPositionForm = ({
             ))
           )}
         </div>
+        )}
 
         {/* Produktauswahl */}
+        {specsLocked ? (
+          <div className="grid grid-cols-2 gap-4" data-testid={`position-locked-article-${posIndex}`}>
+            <div>
+              <label className="form-label">Produkt</label>
+              <p className="font-medium text-gray-900">{position.article_name || '—'}</p>
+            </div>
+            <div>
+              <label className="form-label">Artikel</label>
+              <p className="font-medium text-gray-900">{position.variant_number || '—'}</p>
+            </div>
+          </div>
+        ) : (
         <div className={`grid gap-4 ${position.rpt_infos?.length > 0 ? 'grid-cols-2' : 'grid-cols-3'}`}>
           <div className="relative">
             <label className="form-label">Produkt *</label>
@@ -257,22 +301,40 @@ export const InquiryPositionForm = ({
                 onShowArticleDropdown(true);
               }}
               onClick={(e) => e.stopPropagation()}
-              placeholder="Produkt suchen (Name, Nummer)..."
+              placeholder="Produkt oder Artikelnr. suchen..."
               required
               data-testid={`article-search-${posIndex}`}
             />
-            {showArticleDropdown && getFilteredArticles().length > 0 && (
+            {showArticleDropdown && articleMatches.length > 0 && (
               <div
                 className="absolute z-50 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-60 overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
               >
-                {getFilteredArticles().map(article => (
-                  <div
-                    key={article.id}
-                    className="p-3 hover:bg-gray-50 cursor-pointer border-b last:border-b-0"
-                    onClick={() => handleSelectArticle(article)}
-                  >
-                    <p className="font-medium text-sm">{article.name}</p>
+                {articleMatches.map(({ article, variants: hits }) => (
+                  <div key={article.id} className="border-b last:border-b-0">
+                    <div
+                      className="p-3 hover:bg-gray-50 cursor-pointer"
+                      onClick={() => handleSelectArticle(article)}
+                      data-testid={`article-option-${posIndex}-${article.id}`}
+                    >
+                      <p className="font-medium text-sm">{article.name}</p>
+                    </div>
+                    {/* Treffer über die Artikelnummer: direkt anwählbar, sonst
+                        müsste man dieselbe Nummer im Artikel-Feld erneut suchen. */}
+                    {hits.map(v => (
+                      <div
+                        key={v.id}
+                        className="pl-7 pr-3 py-1.5 hover:bg-gray-50 cursor-pointer border-t border-dashed"
+                        onClick={() => handleSelectArticleVariant(article, v)}
+                        data-testid={`article-variant-option-${posIndex}-${v.id}`}
+                      >
+                        <span className="text-xs text-gray-700">
+                          <span className="font-medium">{v.article_number_7 || v.name || v.id}</span>
+                          {v.material ? <span className="text-gray-400"> · {v.material}</span> : null}
+                          {v.material_thickness ? <span className="text-gray-400"> · {v.material_thickness} µm</span> : null}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 ))}
               </div>
@@ -340,30 +402,53 @@ export const InquiryPositionForm = ({
             )}
           </div>
         </div>
+        )}
 
         {/* Produkteigenschaften */}
-        <PositionSpecifications
-          article={selectedArticle}
-          position={position}
-          productSettings={productSettings}
-          weightRules={weightRules}
-          onUpdate={onUpdate}
-          onDuplicateForDimensions={onDuplicateForDimensions}
-          groupPositions={groupPositions}
-        />
+        {specsLocked ? (
+          <div className="border-t pt-4" data-testid={`position-locked-specs-${posIndex}`}>
+            <h4 className="font-semibold text-gray-900 mb-2">Produkteigenschaften</h4>
+            <p className="text-xs text-gray-500 mb-3">
+              Lagerware liegt fertig im Lager — die Spezifikation ist Teil des
+              Artikels und lässt sich hier nicht ändern. Sie wird unter
+              Logistik &rarr; Lagerbestand gepflegt.
+            </p>
+            <div className="bg-gray-50 rounded-lg p-3">
+              <ProductSpecDisplay item={position} resolveProperty={resolveProperty} />
+            </div>
+            <TemplateValuesDisplay
+              templateId={position.template_id}
+              templateVersion={position.template_version}
+              templateValues={position.template_values}
+              apiClient={apiClient}
+            />
+          </div>
+        ) : (
+          <>
+            <PositionSpecifications
+              article={selectedArticle}
+              position={position}
+              productSettings={productSettings}
+              weightRules={weightRules}
+              onUpdate={onUpdate}
+              onDuplicateForDimensions={onDuplicateForDimensions}
+              groupPositions={groupPositions}
+            />
 
-        {/* Dynamic Product Template */}
-        <TemplateFieldsSection
-          template={(productTemplates || []).find((t) => t.is_active && t.article_id === position.article_id) || null}
-          templateValues={position.template_values || {}}
-          onChange={(vals) => {
-            if (onPatchPosition) {
-              onPatchPosition({ template_values: vals });
-            } else {
-              onUpdate('template_values', vals);
-            }
-          }}
-        />
+            {/* Dynamic Product Template */}
+            <TemplateFieldsSection
+              template={(productTemplates || []).find((t) => t.is_active && t.article_id === position.article_id) || null}
+              templateValues={position.template_values || {}}
+              onChange={(vals) => {
+                if (onPatchPosition) {
+                  onPatchPosition({ template_values: vals });
+                } else {
+                  onUpdate('template_values', vals);
+                }
+              }}
+            />
+          </>
+        )}
 
         {/* Staffelmengen (verschoben hinter das Template) */}
         <div className="border-t pt-4 mt-4" data-testid={`staffed-prices-section-${posIndex}`}>

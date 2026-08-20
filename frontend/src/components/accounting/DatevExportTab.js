@@ -4,6 +4,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import apiClient from '../../utils/apiClient';
 import downloadViaServerUrl from '../../utils/downloadFile';
+import { useTableSort, SortableTh } from '../shared/useTableSort';
 
 const DOC_TYPES = [
   { key: 'invoices', label: 'Ausgangsrechnungen & Storno' },
@@ -71,6 +72,24 @@ const DatevExportTab = ({ toast }) => {
 
   const toggleType = (key) =>
     setTypes(prev => (prev.includes(key) ? prev.filter(t => t !== key) : [...prev, key]));
+
+  // Die Vorschau ist die Stelle, an der man die Buchungen prüft — nach Konto
+  // oder Betrag sortiert findet man Ausreißer und fehlende Konten sofort.
+  // `preview` ist vor dem ersten Abruf `null`; der Hook läuft trotzdem
+  // unbedingt, sonst bräche die Hook-Reihenfolge.
+  const sort = useTableSort(preview?.bookings || [], {
+    document_type: (b) => TYPE_LABEL[b.document_type] || b.document_type,
+    document_number: (b) => b.document_number,
+    date: (b) => b.date,
+    booking_text: (b) => b.booking_text,
+    debit_credit: (b) => b.debit_credit,
+    // Fehlende Konten sind der häufigste Befund — sie sollen beim Sortieren
+    // nicht als „leer ans Ende" verschwinden, deshalb der Platzhalter.
+    account: (b) => b.account || 'fehlt',
+    contra_account: (b) => b.contra_account || 'fehlt',
+    tax_rate: (b) => Number(b.tax_rate) || 0,
+    amount: (b) => Number(b.amount) || 0,
+  }, 'date', 'asc');
 
   return (
     <div className="space-y-4" data-testid="datev-export-tab">
@@ -173,21 +192,21 @@ const DatevExportTab = ({ toast }) => {
             <table className="w-full text-xs" data-testid="datev-bookings-table">
               <thead>
                 <tr className="bg-gray-50 border-b">
-                  <th className="text-left px-2 py-1.5 font-medium text-gray-600">Belegart</th>
-                  <th className="text-left px-2 py-1.5 font-medium text-gray-600">Beleg</th>
-                  <th className="text-left px-2 py-1.5 font-medium text-gray-600">Datum</th>
-                  <th className="text-left px-2 py-1.5 font-medium text-gray-600">Buchungstext</th>
-                  <th className="text-center px-2 py-1.5 font-medium text-gray-600">S/H</th>
-                  <th className="text-right px-2 py-1.5 font-medium text-gray-600">Konto</th>
-                  <th className="text-right px-2 py-1.5 font-medium text-gray-600">Gegenkonto</th>
-                  <th className="text-right px-2 py-1.5 font-medium text-gray-600">USt %</th>
-                  <th className="text-right px-2 py-1.5 font-medium text-gray-600">Betrag</th>
+                  <SortableTh sort={sort} columnKey="document_type" className="text-left px-2 py-1.5 font-medium text-gray-600">Belegart</SortableTh>
+                  <SortableTh sort={sort} columnKey="document_number" className="text-left px-2 py-1.5 font-medium text-gray-600">Beleg</SortableTh>
+                  <SortableTh sort={sort} columnKey="date" className="text-left px-2 py-1.5 font-medium text-gray-600">Datum</SortableTh>
+                  <SortableTh sort={sort} columnKey="booking_text" className="text-left px-2 py-1.5 font-medium text-gray-600">Buchungstext</SortableTh>
+                  <SortableTh sort={sort} columnKey="debit_credit" className="text-center px-2 py-1.5 font-medium text-gray-600">S/H</SortableTh>
+                  <SortableTh sort={sort} columnKey="account" className="text-right px-2 py-1.5 font-medium text-gray-600">Konto</SortableTh>
+                  <SortableTh sort={sort} columnKey="contra_account" className="text-right px-2 py-1.5 font-medium text-gray-600">Gegenkonto</SortableTh>
+                  <SortableTh sort={sort} columnKey="tax_rate" className="text-right px-2 py-1.5 font-medium text-gray-600">USt %</SortableTh>
+                  <SortableTh sort={sort} columnKey="amount" className="text-right px-2 py-1.5 font-medium text-gray-600">Betrag</SortableTh>
                 </tr>
               </thead>
               <tbody>
                 {preview.bookings.length === 0 ? (
                   <tr><td colSpan={9} className="text-center py-6 text-gray-400">Keine Buchungen im Zeitraum</td></tr>
-                ) : preview.bookings.map((b, i) => (
+                ) : sort.sorted.map((b, i) => (
                   <tr key={`${b.document_number}-${i}`} className="border-b last:border-0">
                     <td className="px-2 py-1 text-gray-500">{TYPE_LABEL[b.document_type] || b.document_type}</td>
                     <td className="px-2 py-1 font-mono">{b.document_number}</td>

@@ -40,6 +40,12 @@ from .article import (
     ArticleVariant, Article, ArticleCreate
 )
 
+# Lagerartikel (Lagerware) Models
+from .stock_article import (
+    StockArticle, StockArticleCreate, StockArticleUpdate, StockBookingCreate,
+    normalize_variant_id
+)
+
 # Muster (Sample) Models
 from .sample import (
     SampleArticle, SampleArticleUpdate, SampleMovement, SampleMovementCreate,
@@ -72,7 +78,7 @@ from .sales import (
     SalesFolder, SalesFolderCreate, SalesFolderUpdate,
     QuoteFolder, QuoteFolderCreate, QuoteFolderUpdate,
     ConfirmationFolder, ConfirmationFolderCreate, ConfirmationFolderUpdate,
-    QuoteItem, SalesQuote, SalesQuoteCreate,
+    QuoteItem, SalesQuote, SalesQuoteCreate, SalesQuoteItemCreate,
     RunningSheetArticle, RunningSheet, RunningSheetCreate, OrderConfirmation,
     DecoratedArticle, DecoratedArticleCreate
 )
@@ -119,6 +125,10 @@ __all__ = [
     # Article
     'ArticleVariant', 'Article', 'ArticleCreate',
 
+    # Lagerartikel (Lagerware)
+    'StockArticle', 'StockArticleCreate', 'StockArticleUpdate', 'StockBookingCreate',
+    'normalize_variant_id',
+
     # Muster (Sample)
     'SampleArticle', 'SampleArticleUpdate', 'SampleMovement', 'SampleMovementCreate',
     'SampleFromIncomingCreate', 'SampleFromPackingItemCreate',
@@ -144,7 +154,7 @@ __all__ = [
     'SalesFolder', 'SalesFolderCreate', 'SalesFolderUpdate',
     'QuoteFolder', 'QuoteFolderCreate', 'QuoteFolderUpdate',
     'ConfirmationFolder', 'ConfirmationFolderCreate', 'ConfirmationFolderUpdate',
-    'QuoteItem', 'SalesQuote', 'SalesQuoteCreate',
+    'QuoteItem', 'SalesQuote', 'SalesQuoteCreate', 'SalesQuoteItemCreate',
     'RunningSheetArticle', 'RunningSheet', 'RunningSheetCreate', 'OrderConfirmation',
     
     # Purchase

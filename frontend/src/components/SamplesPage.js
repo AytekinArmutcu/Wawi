@@ -54,13 +54,27 @@ const SamplesPage = ({ apiClient }) => {
     else setAdjustModal((prev) => ({ ...prev, submitting: false }));
   };
 
+  /**
+   * Zweistufig: mit Bestand wird zuerst aufgebraucht (Restmenge ausgebucht),
+   * erst der Klick auf einem aufgebrauchten Muster löscht endgültig.
+   */
   const handleDelete = async (sample) => {
-    const confirmed = await confirm({
-      title: 'Muster löschen',
-      description: `„${sample.article_name || 'Muster'}" mit ${(sample.quantity || 0).toLocaleString('de-DE')} Stk. samt Bewegungshistorie endgültig löschen?`,
-      confirmText: 'Löschen',
-      destructive: true,
-    });
+    const name = sample.article_name || 'Muster';
+    const remaining = sample.quantity || 0;
+
+    const confirmed = remaining > 0
+      ? await confirm({
+        title: 'Muster als aufgebraucht markieren',
+        description: `Die restlichen ${remaining.toLocaleString('de-DE')} Stk. von „${name}" werden ausgebucht. Der Eintrag bleibt unter „Aufgebraucht" stehen — erst ein weiterer Klick löscht ihn endgültig.`,
+        confirmText: 'Aufgebraucht',
+      })
+      : await confirm({
+        title: 'Muster endgültig löschen',
+        description: `„${name}" ist aufgebraucht. Eintrag samt Bewegungshistorie endgültig löschen?`,
+        confirmText: 'Endgültig löschen',
+        destructive: true,
+      });
+
     if (confirmed) await deleteSample(sample.id);
   };
 

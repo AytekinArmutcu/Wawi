@@ -141,6 +141,18 @@ async def enrich_packing_items_with_shipping_info(items: list, db) -> list:
         ).to_list(len(article_ids))
         articles_map = {a["id"]: a for a in articles}
 
+    # Mustermenge, die schon im Wareneingang zurückbehalten wurde. Steht nur auf
+    # der Bestellposition (`sample_quantity`); die Packliste braucht sie, um die
+    # Aktion „Als Muster buchen" auszublenden — dort ist die Menge längst weg.
+    # Ein Batch-Query je Bestellung statt einer Auflösung pro Position.
+    order_ids = list({i.get("purchase_order_id") for i in items if i.get("purchase_order_id")})
+    orders_map = {}
+    if order_ids:
+        orders = await db.purchase_orders.find(
+            {"id": {"$in": order_ids}}, {"_id": 0, "id": 1, "items": 1}
+        ).to_list(len(order_ids))
+        orders_map = {o["id"]: o for o in orders}
+
     # Fetch business rules for weight calculation fallback
     business_rules = await db.business_rules.find_one({}, {"_id": 0})
     wc = (business_rules or {}).get("weight_calculation", {})
@@ -150,6 +162,14 @@ async def enrich_packing_items_with_shipping_info(items: list, db) -> list:
     wc_enabled = wc.get("enabled", False) and wc_formulas and wc_densities
 
     for item in items:
+        order = orders_map.get(item.get("purchase_order_id"))
+        if order:
+            position = item.get("position_number")
+            for idx, order_item in enumerate(order.get("items") or []):
+                if order_item.get("position_number", idx + 1) == position:
+                    item["incoming_sample_quantity"] = int(order_item.get("sample_quantity") or 0)
+                    break
+
         sheet = sheets_map.get(item.get("quote_id"))
         cust = customers_map.get(item.get("customer_id"))
         max_ph = None
@@ -287,6 +307,27 @@ async def append_warehouse_note(db, item_id, existing_notes, line, now):
     )
 
 
+def stock_movement(kind: str, quantity: int, text: str, user_label: str, now) -> dict:
+    """Eine **Veränderung** an einer bereits eingelagerten Position.
+
+    Bewusst nur Abgänge (`out`) und Korrekturen (`correction`): der Zugang wird
+    nicht mitgeschrieben, sondern in `_build_stock_movements` zurückgerechnet
+    (heutige Menge minus aller seither gebuchten Veränderungen). Damit taucht
+    **jeder** Weg ins Lager in der Bewegungsliste auf — Bestellung,
+    Restposten-Split, manuelle Zugangsbuchung —, ohne dass jede erzeugende
+    Stelle daran denken muss.
+
+    `quantity` ist vorzeichenbehaftet (Abgang negativ).
+    """
+    return {
+        "type": kind,
+        "quantity": int(quantity),
+        "text": text,
+        "user": user_label,
+        "created_at": now,
+    }
+
+
 # Ziele, auf die eine Teilmenge abgespalten werden kann.
 SPLIT_OFF_TARGETS = {
     # Menge geht als Lagerware an den systemweiten Lager-Kunden und taucht im
@@ -335,7 +376,7 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
 
     original = await db.packing_items.find_one({"id": packing_item_id}, {"_id": 0})
     if not original:
-        raise HTTPException(status_code=404, detail="Packlisten-Position nicht gefunden")
+        raise HTTPException(status_code=404, detail="Picklisten-Position nicht gefunden")
     if original.get("status") != "offen":
         raise HTTPException(
             status_code=400,
@@ -365,8 +406,35 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
             new_item[field] = original[field]
 
     target_label = cfg["label"]
+    herkunft_label = None
     if target == "lager":
         warehouse = await ensure_warehouse_customer(db)
+        # Der Kunde der Position wird durch den Lager-Kunden ersetzt — sonst
+        # zählte die Menge nicht zum Lagerbestand. Damit war er bisher weg.
+        # Er wandert jetzt als **Herkunft** mit: die Ware liegt fast immer für
+        # denselben Kunden im Lager, und der Auslager-Dialog belegt ihn damit
+        # vor, statt ihn im ganzen Kundenstamm suchen zu lassen (§5.5a).
+        #
+        # Lag die Position schon im Lager (Split eines Lagerloses), bleibt die
+        # bereits vermerkte Herkunft stehen — der Lager-Kunde selbst ist keine.
+        if original.get("customer_id") == warehouse["id"]:
+            herkunft = {
+                "id": original.get("origin_customer_id"),
+                "number": original.get("origin_customer_number"),
+                "name": original.get("origin_customer_name"),
+            }
+        else:
+            herkunft = {
+                "id": original.get("customer_id"),
+                "number": original.get("customer_number"),
+                "name": original.get("customer_name"),
+            }
+        if herkunft["id"]:
+            new_item["origin_customer_id"] = herkunft["id"]
+            new_item["origin_customer_number"] = herkunft["number"]
+            new_item["origin_customer_name"] = herkunft["name"]
+            herkunft_label = herkunft["name"] or herkunft["number"]
+
         new_item["customer_id"] = warehouse["id"]
         new_item["customer_number"] = warehouse.get("customer_number")
         new_item["customer_name"] = (
@@ -380,6 +448,8 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
         f"(Best-Nr {original.get('order_number') or '-'}) als {target_label} "
         f"abgespalten durch {user_label}"
     )
+    if herkunft_label:
+        audit += f" · Herkunft: {herkunft_label}"
     if note:
         audit += f" · Notiz: {note}"
 
@@ -410,11 +480,11 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
     if target == "lager":
         message = f"{quantity} Stk. als Lagerware in den Lagerbestand gebucht"
     else:
-        message = f"{quantity} Stk. als Teilbestellung an die Verpackung gesendet"
+        message = f"{quantity} Stk. als Teilbestellung an die Kommissionierung gesendet"
     message += (
         " – die Position hat keine offene Menge mehr"
         if remaining == 0
-        else f", {remaining} Stk. bleiben in der Packliste"
+        else f", {remaining} Stk. bleiben in der Pickliste"
     )
 
     return {
@@ -456,10 +526,10 @@ async def handover_planned_lager_picks(db):
     ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
     for item in due:
         note = (
-            f"[{ts_label}] Geplante Auslagerung an die Packliste übergeben "
+            f"[{ts_label}] Geplante Auslagerung an die Pickliste übergeben "
             f"(Versand {item['scheduled_send_at'].strftime('%d.%m.%Y')}"
             if isinstance(item.get("scheduled_send_at"), datetime)
-            else f"[{ts_label}] Geplante Auslagerung an die Packliste übergeben ("
+            else f"[{ts_label}] Geplante Auslagerung an die Pickliste übergeben ("
         )
         note += f", Kunde „{item.get('planned_customer_name') or '-'}\")"
         base = (item.get("warehouse_notes") or "").rstrip()
@@ -717,6 +787,26 @@ def parse_future_timestamp(value, field_label="Zeitpunkt"):
     return parsed
 
 
+def fifo_order(items: list) -> list:
+    """Lager-Lose in Entnahmereihenfolge: das älteste zuerst.
+
+    Sortiert wird **in Python**, nicht über `.sort("created_at", 1)`.
+    `created_at` liegt je nach Erzeuger als ISO-String oder als BSON-Date vor
+    (siehe `_iso_timestamp`), und MongoDB sortiert erst nach BSON-Typ und dann
+    nach Wert — String steht dabei vor Date. Damit lief jedes vom Wareneingang
+    angelegte Los grundsätzlich vor jedem per Split oder Zugangsbuchung
+    entstandenen, unabhängig vom Alter. Eine Entnahme über zwei Lose griff
+    deshalb in der falschen Reihenfolge zu (aufgefallen an BEST-2026-00106:
+    20.000 aus dem jüngeren, dann 10.000 aus dem älteren Los).
+
+    Der Erzeuger schreibt inzwischen ein datetime und
+    `scripts/migrate_packing_item_dates` räumt den Altbestand auf; diese
+    Sortierung ist trotzdem die Absicherung, weil ein einziger String-Schreiber
+    genügt, um die Reihenfolge wieder zu kippen.
+    """
+    return sorted(items, key=lambda item: _iso_timestamp(item.get("created_at")) or "")
+
+
 async def perform_lager_pick(
     db,
     *,
@@ -770,7 +860,7 @@ async def perform_lager_pick(
     else:
         query["$or"] = [{"variant_id": {"$exists": False}}, {"variant_id": None}, {"variant_id": ""}]
 
-    sources = await db.packing_items.find(query).sort("created_at", 1).to_list(1000)
+    sources = fifo_order(await db.packing_items.find(query).to_list(1000))
 
     now = datetime.now(timezone.utc)
     ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
@@ -805,7 +895,21 @@ async def perform_lager_pick(
             # übersteigen (Anzeige "9900/9800") – dieselbe Falle wie bei der
             # Musterbuchung aus der Packliste.
             upd["quantity_packed"] = max(0, int(src.get("quantity_packed") or 0) - take)
-        await db.packing_items.update_one({"id": src["id"]}, {"$set": upd})
+        # Die Entnahme hinterließ an der Lagerposition bis 2026-08-18 **keine
+        # Spur**: die Menge sank stillschweigend, und im Lagerbestand-Tab war
+        # nicht zu sehen, dass etwas rausgegangen ist. Der Abgang steht deshalb
+        # jetzt als Bewegung an der Quelle — auch dann, wenn die Position
+        # dadurch leer wird und auf `versendet` fällt.
+        abgang = stock_movement(
+            "out", -take,
+            (f"Reserviert für „{target_name}\" · Versand KW {scheduled_dt.isocalendar()[1]}"
+             if scheduled_dt else f"Auslagerung an „{target_name}\"")
+            + (f" · Spediteur: {transport_provider}" if transport_provider else ""),
+            user_label, now,
+        )
+        await db.packing_items.update_one(
+            {"id": src["id"]}, {"$set": upd, "$push": {"stock_movements": abgang}}
+        )
         consumed_ids.append(src["id"])
         remaining -= take
 
@@ -813,7 +917,7 @@ async def perform_lager_pick(
     if consumed_qty <= 0:
         raise HTTPException(
             status_code=400,
-            detail="Kein verfügbarer Lagerbestand für diesen Artikel/diese Variante",
+            detail="Kein verfügbarer Lagerbestand für dieses Produkt / diesen Artikel",
         )
 
     # Neues Pick-Item.
@@ -849,7 +953,7 @@ async def perform_lager_pick(
 
     schedule_label = (
         f" · geplant für {scheduled_dt.strftime('%d.%m.%Y')} "
-        f"(KW {scheduled_dt.isocalendar()[1]}), Übergabe an die Packliste "
+        f"(KW {scheduled_dt.isocalendar()[1]}), Übergabe an die Pickliste "
         f"{PLANNED_HANDOVER_LEAD_DAYS} Tage vorher"
         if scheduled_dt else ""
     )
@@ -877,7 +981,7 @@ async def perform_lager_pick(
         message = (
             f"{consumed_qty} Stk. für „{target_name}\" im Lager reserviert – Versand "
             f"KW {scheduled_dt.isocalendar()[1]}/{scheduled_dt.isocalendar()[0]}, "
-            f"Übergabe an die Packliste am {handover.strftime('%d.%m.%Y')}"
+            f"Übergabe an die Pickliste am {handover.strftime('%d.%m.%Y')}"
         )
     else:
         message = f"{consumed_qty} Stk. aus Lager an „{target_name}\" ausgelagert"
@@ -892,6 +996,129 @@ async def perform_lager_pick(
         "shortfall": remaining,
         "scheduled_at": scheduled_dt.isoformat() if scheduled_dt else None,
         "message": message,
+    }
+
+
+async def get_free_stock_quantities(db, keys: list[tuple]) -> dict:
+    """Freier Bestand je ``(article_id, variant_id)`` — ein Batch-Query.
+
+    „Frei" heißt: beim Lager-Kunden, Status ``offen``, nicht verplant. Genau die
+    Menge, die ``perform_lager_pick`` entnehmen kann. Wer im UI eine andere Zahl
+    als verfügbar anzeigt, verspricht Ware, die der Pick nicht liefert.
+    """
+    if not keys:
+        return {}
+    warehouse = await ensure_warehouse_customer(db)
+    article_ids = list({k[0] for k in keys if k[0]})
+    if not article_ids:
+        return {}
+
+    rows = await db.packing_items.aggregate([
+        {"$match": {
+            "customer_id": warehouse["id"],
+            "article_id": {"$in": article_ids},
+            "status": "offen",
+            "planned_customer_id": {"$in": [None, ""]},
+        }},
+        {"$group": {
+            "_id": {"article_id": "$article_id", "variant_id": "$variant_id"},
+            "total": {"$sum": "$quantity_production"},
+        }},
+    ]).to_list(2000)
+
+    result = {}
+    for row in rows:
+        key = (row["_id"].get("article_id"), row["_id"].get("variant_id") or None)
+        result[key] = result.get(key, 0) + int(row.get("total") or 0)
+    return {k: result.get((k[0], k[1] or None), 0) for k in keys}
+
+
+async def book_stock_in(
+    db,
+    *,
+    article_id: str,
+    variant_id: str | None,
+    quantity: int,
+    note: str | None,
+    user_label: str,
+    article_name: str | None = None,
+    variant_number: str | None = None,
+    now=None,
+) -> dict:
+    """Bucht eine Menge ohne Bestellung direkt ins Lager (Zugang).
+
+    Der reguläre Weg ins Lager führt über den Wareneingang oder den
+    Restposten-Split. Für Lagerware braucht es zusätzlich die Handbuchung:
+    eine Restmenge taucht auf, eine Inventur findet mehr als gedacht, oder die
+    Ware kam ohne Beleg. Ergebnis ist eine ganz normale Lagerposition
+    (Status ``offen``), damit FIFO, Korrektur und Auslagerung ohne Sonderfall
+    darauf laufen.
+
+    Bewusst **ohne** ``purchase_order_id``: der Wareneingang erkennt über
+    ``purchase_order_id + position_number``, ob zu einer Bestellposition schon
+    ein Packing-Item existiert. Eine Handbuchung mit fremder Bestellnummer
+    würde diese Erkennung verfälschen.
+
+    Maße und Gewicht kommen aus der Artikel-Variante, damit die Position im
+    Lagerbestand dieselben Produkt-Eckdaten zeigt wie eine aus dem Wareneingang.
+    """
+    quantity = int(quantity or 0)
+    if quantity <= 0:
+        raise HTTPException(status_code=400, detail="Menge muss größer als 0 sein")
+    if not article_id:
+        raise HTTPException(status_code=400, detail="article_id ist ein Pflichtfeld")
+
+    variant_id = variant_id or None
+    warehouse = await ensure_warehouse_customer(db)
+    now = now or datetime.now(timezone.utc)
+
+    article = await db.articles.find_one({"id": article_id}, {"_id": 0}) or {}
+    variant = None
+    if variant_id:
+        variant = next(
+            (v for v in (article.get("variants") or []) if v.get("id") == variant_id), None
+        )
+
+    item = {
+        "id": str(_uuid.uuid4()),
+        "customer_id": warehouse["id"],
+        "customer_number": warehouse.get("customer_number"),
+        "customer_name": (
+            warehouse.get("company")
+            or f"{warehouse.get('first_name','')} {warehouse.get('last_name','')}".strip()
+            or "Eigenes Lager"
+        ),
+        "article_id": article_id,
+        "article_name": article_name or article.get("name"),
+        "variant_id": variant_id,
+        "variant_number": variant_number or (variant or {}).get("article_number_7"),
+        "quantity_production": quantity,
+        "quantity_packed": 0,
+        "status": "offen",
+        "is_anonymous": False,
+        "created_by": user_label,
+        "created_at": now,
+    }
+    if variant:
+        for field in ("width", "length", "weight_per_1000"):
+            if variant.get(field) is not None:
+                item[field] = variant[field]
+
+    audit = (
+        f"[{now.strftime('%d.%m.%Y %H:%M UTC')}] Zugang: {quantity} Stk. "
+        f"manuell eingebucht durch {user_label}"
+    )
+    if note:
+        audit += f" · Notiz: {note}"
+    item["warehouse_notes"] = audit
+
+    await db.packing_items.insert_one(item)
+
+    return {
+        "success": True,
+        "packing_item_id": item["id"],
+        "quantity": quantity,
+        "message": f"{quantity} Stk. ins Lager eingebucht",
     }
 
 
@@ -941,12 +1168,23 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
 
     await db.packing_items.update_one(
         {"id": item["id"]},
-        {"$set": {
-            "quantity_production": quantity,
-            # Verpackte Menge darf die Gesamtmenge nicht übersteigen.
-            "quantity_packed": min(int(item.get("quantity_packed") or 0), quantity),
-            "updated_at": now,
-        }},
+        {
+            "$set": {
+                "quantity_production": quantity,
+                # Verpackte Menge darf die Gesamtmenge nicht übersteigen.
+                "quantity_packed": min(int(item.get("quantity_packed") or 0), quantity),
+                "updated_at": now,
+            },
+            # Vorzeichenbehaftete Differenz, damit die Bewegungsliste zeigt, in
+            # welche Richtung korrigiert wurde — und damit der zurückgerechnete
+            # Zugang (siehe `stock_movement`) weiter stimmt.
+            "$push": {"stock_movements": stock_movement(
+                "correction", quantity - before,
+                f"Bestand korrigiert: {before} → {quantity} Stk."
+                + (f" · {note}" if note else ""),
+                user_label, now,
+            )},
+        },
     )
     await append_warehouse_note(db, item["id"], item.get("warehouse_notes"), audit, now)
 
@@ -971,6 +1209,58 @@ STOCK_STATUSES = ("offen", "in_verpackung", "fertig")
 STOCK_HISTORY_LIMIT = 50
 
 
+# Warnstufen einer Lagerware. Einzige Stelle, an der entschieden wird, ob eine
+# Ware kritisch ist — der Lagerbestand-Tab und die Dashboard-Kachel hängen beide
+# daran, und zwei Auslegungen derselben Frage hatten wir hier schon einmal.
+STOCK_LEVEL_CRITICAL = ("empty", "low")
+
+
+def stock_level(available_qty: int, master: dict | None) -> str:
+    """Warnstufe einer Ware aus verfügbarer Menge und Stammsatz.
+
+    - ``unmanaged`` – kein Stammsatz **oder ein inaktiver**. Ein Restposten aus
+      einem Split ist keine Lagerware, und eine stillgelegte auch nicht — beide
+      als „leer" zu melden wäre Lärm. Das betrifft besonders die von
+      ``migrate_stock_articles`` angelegten Sätze: die sind bewusst inaktiv und
+      ohne Preis, bis jemand sie pflegt.
+    - ``empty``     – Lagerware ohne verfügbare Menge.
+    - ``low``       – unter dem Mindestbestand (``min_stock`` = 0 heißt „nur bei
+      0 warnen", nicht „immer warnen").
+    - ``ok``        – alles in Ordnung.
+
+    Bezugsgröße ist ausschließlich ``offen``, nicht die Summe über
+    ``STOCK_STATUSES``. Nur diese Menge kann ``perform_lager_pick`` überhaupt
+    entnehmen; was in Kommissionierung liegt oder fertig gepackt ist, gehört
+    schon einem Auftrag. Über die Gesamtsumme zu warnen käme zu spät — der
+    Bestand sähe voll aus, während nichts mehr lieferbar ist. Reservierte
+    (verplante) Positionen sind ohnehin ausgeschlossen, sie zählen gar nicht
+    erst in ``offen``.
+    """
+    if not master or not master.get("is_active", True):
+        return "unmanaged"
+    if available_qty <= 0:
+        return "empty"
+    min_stock = int(master.get("min_stock") or 0)
+    if min_stock > 0 and available_qty < min_stock:
+        return "low"
+    return "ok"
+
+
+def _stock_master_info(master: dict) -> dict:
+    """Die Felder des Stammsatzes, die der Lagerbestand-Tab und das
+    Angebotsformular brauchen — bewusst ohne Menge (die kommt aus dem Bestand)."""
+    return {
+        "id": master.get("id"),
+        "price_per_1000": master.get("price_per_1000"),
+        "purchase_price_per_1000": master.get("purchase_price_per_1000"),
+        "min_stock": int(master.get("min_stock") or 0),
+        "is_active": bool(master.get("is_active", True)),
+        "supplier_id": master.get("supplier_id"),
+        "supplier_name": master.get("supplier_name"),
+        "notes": master.get("notes"),
+    }
+
+
 def _warehouse_customer_info(warehouse: dict) -> dict:
     return {
         "id": warehouse["id"],
@@ -991,6 +1281,48 @@ def _iso_timestamp(value):
     return value or None
 
 
+def _origin_summary(positions: list) -> dict:
+    """Herkunftskunden der **entnehmbaren** Lose einer Bestandszeile.
+
+    Ware, die über „Zum Lager schicken" aus der Pickliste kommt, merkt sich den
+    Kunden, für den sie ursprünglich produziert wurde (`origin_customer_*`,
+    gesetzt in `split_off`). Echte Lagerware (Zugangsbuchung, Bestellung aufs
+    Lager) hat keine Herkunft.
+
+    Eine Bestandszeile fasst Produkt + Artikel zusammen und kann deshalb Lose
+    **verschiedener** Herkunft enthalten. Der Auslager-Dialog belegt den
+    Empfänger nur vor, wenn es genau eine gibt und kein Los ohne Herkunft
+    dazwischenliegt — sonst wäre der Vorschlag schlicht falsch, denn die
+    Entnahme läuft per FIFO über alle Lose (`perform_lager_pick`).
+
+    Bezugsgröße ist `offen`: nur diese Menge kann `perform_lager_pick` nehmen.
+
+    Rückgabe:
+        `origin_customers` – je Herkunft eine Zeile mit Menge, `customer_id`
+        ist `None` für Lose ohne Herkunft; nach Menge absteigend.
+        `origin_customer`  – die eine eindeutige Herkunft, sonst `None`.
+    """
+    buckets: dict = {}
+    for p in positions:
+        if p.get("status") != "offen":
+            continue
+        quantity = int(p.get("quantity_production") or 0)
+        if quantity <= 0:
+            continue
+        key = p.get("origin_customer_id") or None
+        entry = buckets.setdefault(key, {
+            "customer_id": key,
+            "customer_number": p.get("origin_customer_number"),
+            "customer_name": p.get("origin_customer_name"),
+            "quantity": 0,
+        })
+        entry["quantity"] += quantity
+
+    origins = sorted(buckets.values(), key=lambda e: -e["quantity"])
+    eindeutig = origins[0] if len(origins) == 1 and origins[0]["customer_id"] else None
+    return {"origin_customers": origins, "origin_customer": eindeutig}
+
+
 def _build_stock_history(raw_entries: list) -> list:
     """Führt die `warehouse_notes` aller Items einer Gruppe zu einer flachen,
     zeitlich absteigenden Liste zusammen (eine Notiz-Zeile = ein Eintrag)."""
@@ -1009,6 +1341,64 @@ def _build_stock_history(raw_entries: list) -> list:
     return entries
 
 
+def _build_stock_movements(docs: list) -> list:
+    """Bewegungsliste einer Lagerware: was ist dazugekommen, was ist rausgegangen.
+
+    Je Position (= ein eingelagertes Los) entsteht **ein Zugang**, dazu kommen
+    die an der Position festgehaltenen Abgänge und Korrekturen
+    (`stock_movements`, siehe `stock_movement()`).
+
+    Der Zugang wird **zurückgerechnet** — heutige Menge minus aller seither
+    gebuchten Veränderungen. Dadurch erscheint jeder Weg ins Lager (Bestellung,
+    Restposten-Split, manuelle Zugangsbuchung), ohne dass die erzeugende Stelle
+    davon wissen muss.
+
+    Für Lose, die **vor** Einführung der Bewegungen entnommen wurden, fehlt der
+    Abgang; ihr Zugang erscheint dann in Höhe des Restbestands. Das ist die
+    bewusste Untergrenze — rückwirkend lässt sich der Vorgang nicht mehr
+    rekonstruieren.
+    """
+    entries = []
+    for doc in docs:
+        moves = doc.get("stock_movements") or []
+        delta = sum(int(m.get("quantity") or 0) for m in moves)
+        eingang = int(doc.get("quantity_production") or 0) - delta
+        # Ein leeres Altlos ohne jede Bewegung hat nichts zu erzählen.
+        if eingang <= 0 and not moves:
+            continue
+        if eingang > 0:
+            beleg = doc.get("order_number")
+            text = f"Zugang · {beleg}" if beleg else "Zugang ins Lager"
+            # Kam das Los aus der Pickliste zurück, steht hier für wen es
+            # ursprünglich produziert wurde — genau die Frage, die man sich beim
+            # Auslagern stellt.
+            if doc.get("origin_customer_name"):
+                text += f" · Herkunft: {doc['origin_customer_name']}"
+            entries.append({
+                "item_id": doc.get("id"),
+                "type": "in",
+                "quantity": eingang,
+                "text": text,
+                "created_at": _iso_timestamp(doc.get("created_at")),
+                "user": doc.get("created_by"),
+                # Nur ein noch eingelagertes Los lässt sich korrigieren oder
+                # löschen — die Knöpfe hängen deshalb an seiner Zugangszeile.
+                "position_status": doc.get("status"),
+                "position_quantity": int(doc.get("quantity_production") or 0),
+            })
+        for m in moves:
+            entries.append({
+                "item_id": doc.get("id"),
+                "type": m.get("type") or "out",
+                "quantity": int(m.get("quantity") or 0),
+                "text": m.get("text") or "",
+                "created_at": _iso_timestamp(m.get("created_at")),
+                "user": m.get("user"),
+            })
+    entries.sort(key=lambda e: e["created_at"] or "", reverse=True)
+    return entries
+
+
 async def get_internal_warehouse_stock(db) -> dict:
     """Aggregierte Übersicht der Lagerware (Items, deren Kunde der systemweite
     Lager-Kunde ist). Liefert pro Artikel/Variante die Mengen je Status, die
@@ -1016,9 +1406,26 @@ async def get_internal_warehouse_stock(db) -> dict:
 
     Zählweise siehe `STOCK_STATUSES`: `versendet` ist kein Bestand.
 
+    Je Bestandszeile stehen zusätzlich die **Herkunftskunden** der entnehmbaren
+    Lose (`origin_customers`) und, falls eindeutig, die eine Herkunft in
+    `origin_customer` — siehe `_origin_summary`. Der Auslager-Dialog belegt den
+    Empfänger daraus vor.
+
     `items` enthält den **freien** Bestand, `planned` die reservierten Positionen
     (geplante Auslagerung, noch nicht an die Packliste übergeben) als eigene
     Zeilen — sie sind bewusst nicht Teil der Artikel-Summen.
+
+    `movements` je Zeile ist die Bewegungsliste (Zugang / Abgang / Korrektur,
+    vorzeichenbehaftet, neueste zuerst — siehe `_build_stock_movements`). Sie
+    zieht **alle** Positionen des Lager-Kunden heran, auch leergelaufene, sonst
+    fehlte genau die Entnahme, die ein Los aufgebraucht hat.
+
+    Jede Zeile trägt zusätzlich ihren Lagerartikel-Stammsatz (`stock_article`,
+    Festpreis/Mindestbestand) und die daraus abgeleitete Warnstufe
+    (`stock_level`, siehe `stock_level()`). Lagerwaren **ohne** Bestand stehen
+    als eigene Zeilen mit Mengen 0 in `items` — genau dafür gibt es den
+    Stammsatz. `totals` meldet dazu `kritisch` (Anzahl leerer/knapper
+    Lagerwaren) und `lagerartikel` (Anzahl aktiver Stammsätze).
     """
     warehouse = await ensure_warehouse_customer(db)
     empty_totals = {s: 0 for s in STOCK_STATUSES}
@@ -1059,6 +1466,9 @@ async def get_internal_warehouse_stock(db) -> dict:
                     "status": "$status",
                     "created_at": "$created_at",
                     "order_number": "$order_number",
+                    "origin_customer_id": "$origin_customer_id",
+                    "origin_customer_number": "$origin_customer_number",
+                    "origin_customer_name": "$origin_customer_name",
                 }},
                 "history": {"$push": {
                     "item_id": "$id",
@@ -1070,6 +1480,26 @@ async def get_internal_warehouse_stock(db) -> dict:
         {"$sort": {"_id.article_name": 1}},
     ]
     rows = await db.packing_items.aggregate(pipeline).to_list(2000)
+
+    # Bewegungen: **alle** Positionen des Lager-Kunden, auch die leergelaufenen
+    # (`versendet`). Ohne sie fiele ausgerechnet die Entnahme aus der Liste, die
+    # ein Los aufgebraucht hat. Reservierte Positionen bleiben außen vor — sie
+    # sind kein eigener Zugang, ihr Abgang steht am Quell-Los.
+    move_docs = await db.packing_items.find(
+        {"customer_id": warehouse["id"], "planned_customer_id": {"$in": [None, ""]}},
+        {"_id": 0, "id": 1, "article_id": 1, "variant_id": 1, "status": 1,
+         "quantity_production": 1, "order_number": 1, "created_at": 1,
+         "created_by": 1, "stock_movements": 1, "origin_customer_name": 1},
+    ).to_list(5000)
+    movements_map: dict = {}
+    for doc in move_docs:
+        movements_map.setdefault(
+            (doc.get("article_id"), doc.get("variant_id") or None), []
+        ).append(doc)
+
+    def _movements_for(article_id, variant_id):
+        built = _build_stock_movements(movements_map.get((article_id, variant_id or None)) or [])
+        return built[:STOCK_HISTORY_LIMIT], len(built)
 
     # Geplante (reservierte) Positionen: je eine eigene Zeile, mit Zielkunde und
     # Versand-KW. Sie liegen noch beim Lager-Kunden, sind aber keine freie Ware.
@@ -1108,15 +1538,12 @@ async def get_internal_warehouse_stock(db) -> dict:
         })
     planned_total = sum(p["quantity"] for p in planned)
 
-    if not rows:
-        totals = dict(empty_totals)
-        totals["geplant"] = planned_total
-        return {
-            "warehouse_customer": _warehouse_customer_info(warehouse),
-            "items": [],
-            "planned": planned,
-            "totals": totals,
-        }
+    # Lagerartikel-Stammsätze: sie liefern Festpreis und Mindestbestand und
+    # sorgen dafür, dass eine aufgebrauchte Lagerware **sichtbar bleibt** —
+    # ohne sie verschwände die Zeile mit der letzten Position und niemand
+    # erführe, dass nachbestellt werden muss.
+    masters = await db.stock_articles.find({}, {"_id": 0}).to_list(5000)
+    masters_map = {(m.get("article_id"), m.get("variant_id") or None): m for m in masters}
 
     # Referenz-Items nachladen und durch dieselbe Anreicherung schicken wie die
     # Packliste – damit es keine zweite Gewichtslogik gibt.
@@ -1146,6 +1573,7 @@ async def get_internal_warehouse_stock(db) -> dict:
         ref = refs_map.get(r.get("reference_id")) or {}
         variant = variants_map.get((key.get("article_id"), key.get("variant_id"))) or {}
         history = _build_stock_history(r.get("history") or [])
+        movements, movement_count = _movements_for(key.get("article_id"), key.get("variant_id"))
 
         row = {
             "article_id": key.get("article_id"),
@@ -1164,6 +1592,8 @@ async def get_internal_warehouse_stock(db) -> dict:
             },
             "history": history[:STOCK_HISTORY_LIMIT],
             "history_count": len(history),
+            "movements": movements,
+            "movement_count": movement_count,
             "positions": [
                 {
                     "id": p.get("id"),
@@ -1171,16 +1601,63 @@ async def get_internal_warehouse_stock(db) -> dict:
                     "status": p.get("status"),
                     "order_number": p.get("order_number"),
                     "created_at": _iso_timestamp(p.get("created_at")),
+                    "origin_customer_id": p.get("origin_customer_id"),
+                    "origin_customer_name": p.get("origin_customer_name"),
                 }
                 for p in (r.get("positions") or [])
             ],
+            **_origin_summary(r.get("positions") or []),
         }
         for status in STOCK_STATUSES:
             row[status] = int(r.get(status, 0))
             totals[status] += row[status]
+
+        master = masters_map.get((key.get("article_id"), key.get("variant_id") or None))
+        row["stock_article"] = _stock_master_info(master) if master else None
+        # `offen` ist die auslagerbare Menge – siehe `stock_level`.
+        row["stock_level"] = stock_level(row["offen"], master)
         items.append(row)
 
+    # Lagerwaren **ohne** Bestandszeile als leere Zeilen anhängen. Das ist der
+    # eigentliche Zweck des Stammsatzes: „nichts mehr da" ist die wichtigste
+    # Information über eine Ware, die wir eigentlich immer vorhalten.
+    seen = {(r["article_id"], r["variant_id"] or None) for r in items}
+    for master_key, master in masters_map.items():
+        if master_key in seen:
+            continue
+        # Auch eine leergelaufene Lagerware hat eine Vorgeschichte — gerade sie:
+        # dort steht, wann und wohin der letzte Bestand gegangen ist.
+        leer_movements, leer_count = _movements_for(
+            master.get("article_id"), master.get("variant_id"))
+        items.append({
+            "article_id": master.get("article_id"),
+            "article_name": master.get("article_name") or "—",
+            "variant_id": master.get("variant_id"),
+            "variant_number": master.get("variant_number"),
+            "item_count": 0,
+            "reference": {
+                "width": None, "length": None, "height": None,
+                "material_look": None, "print_motif": None,
+                "weight_per_1000": None, "pack_type": None,
+            },
+            "history": [],
+            "history_count": 0,
+            "movements": leer_movements,
+            "movement_count": leer_count,
+            "positions": [],
+            **_origin_summary([]),
+            **{s: 0 for s in STOCK_STATUSES},
+            "stock_article": _stock_master_info(master),
+            "stock_level": stock_level(0, master),
+        })
+
+    items.sort(key=lambda r: (r.get("article_name") or "", r.get("variant_number") or ""))
+
     totals["geplant"] = planned_total
+    # Nur gepflegte Lagerware zählt als kritisch — ein Restposten ohne
+    # Stammsatz (`unmanaged`) ist kein Versorgungsproblem.
+    totals["kritisch"] = sum(1 for r in items if r["stock_level"] in STOCK_LEVEL_CRITICAL)
+    totals["lagerartikel"] = sum(1 for m in masters if m.get("is_active", True))
 
     return {
         "warehouse_customer": _warehouse_customer_info(warehouse),

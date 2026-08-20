@@ -5,6 +5,7 @@ import { FileText, Download, Plus, Search, Edit2, Trash2, Eye, ShieldAlert, Shie
 import apiClient from '../../utils/apiClient';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { openPdfInNewTab } from '../../utils/downloadFile';
 const statusColors = {
   entwurf: 'bg-gray-100 text-gray-700',
   erstellt: 'bg-blue-100 text-blue-800',
@@ -179,14 +180,16 @@ const DeliveryNoteTab = ({ toast }) => {
     } catch { toast({ title: "Fehler", variant: "destructive" }); }
   };
 
-  const downloadPdf = async (id, number) => {
-    try {
-      const res = await apiClient.get(`/delivery-notes/${id}/pdf`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([res.data]));
-      const a = document.createElement('a'); a.href = url; a.download = `Lieferschein_${number}.pdf`; a.click();
-      window.URL.revokeObjectURL(url);
-      loadNotes();
-    } catch { toast({ title: "Fehler", description: "PDF Export fehlgeschlagen", variant: "destructive" }); }
+  // Im neuen Tab anzeigen statt herunterladen (`openPdfInNewTab`).
+  const downloadPdf = (id) => {
+    if (!openPdfInNewTab(`/delivery-notes/${id}/pdf`)) {
+      toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
+      return;
+    }
+    // Der Endpunkt setzt den Lieferschein beim Abruf auf „gedruckt". Weil der
+    // Abruf jetzt im anderen Tab läuft, wird die Liste kurz verzögert neu
+    // geladen — sonst zeigte sie noch den alten Status.
+    setTimeout(loadNotes, 1500);
   };
 
   const addItem = () => {
@@ -399,12 +402,12 @@ const DeliveryNoteTab = ({ toast }) => {
                     <div key={i} className="flex gap-2 items-end">
                       <div className="w-10 text-center text-xs text-gray-400 pt-5">{i + 1}</div>
                       <div className="flex-1">
-                        {i === 0 && <label className="text-xs text-gray-400">Artikel</label>}
-                        <Input className="h-8 text-sm" value={item.article_name} onChange={(e) => updateItem(i, 'article_name', e.target.value)} placeholder="Artikelname" />
+                        {i === 0 && <label className="text-xs text-gray-400">Produkt</label>}
+                        <Input className="h-8 text-sm" value={item.article_name} onChange={(e) => updateItem(i, 'article_name', e.target.value)} placeholder="Produktname" />
                       </div>
                       <div className="w-32">
-                        {i === 0 && <label className="text-xs text-gray-400">Variante</label>}
-                        <Input className="h-8 text-sm" value={item.variant_number} onChange={(e) => updateItem(i, 'variant_number', e.target.value)} placeholder="Variante" />
+                        {i === 0 && <label className="text-xs text-gray-400">Artikel</label>}
+                        <Input className="h-8 text-sm" value={item.variant_number} onChange={(e) => updateItem(i, 'variant_number', e.target.value)} placeholder="Artikel" />
                       </div>
                       <div className="w-20">
                         {i === 0 && <label className="text-xs text-gray-400">Menge</label>}

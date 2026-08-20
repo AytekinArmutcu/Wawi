@@ -6,7 +6,7 @@ import WarenAusgangTab from './warehouse/WarenAusgangTab';
 
 const TABS = [
   { key: 'incoming', label: 'Wareneingang', icon: ArrowDownToLine },
-  { key: 'packing', label: 'Verpackung', icon: PackageCheck },
+  { key: 'packing', label: 'Kommissionierung', icon: PackageCheck },
   { key: 'outgoing', label: 'Warenausgang', icon: Truck },
 ];
 
@@ -17,7 +17,7 @@ const StockPage = ({ apiClient }) => {
     <div className="p-6 space-y-4">
       <div>
         <h1 className="text-2xl font-bold text-gray-900" data-testid="stock-page-title">Lager</h1>
-        <p className="text-sm text-gray-500 mt-0.5">Wareneingang, Verpackung & Warenausgang</p>
+        <p className="text-sm text-gray-500 mt-0.5">Wareneingang, Kommissionierung & Warenausgang</p>
       </div>
 
       {/* Tab Navigation */}

@@ -93,6 +93,7 @@ from .logistics import (  # noqa: F401
 
 from .inquiries import (  # noqa: F401
     deduplicate_inquiry_items,
+    ensure_item_ids,
     prepare_inquiry_for_mongo,
 )
 
@@ -115,9 +116,25 @@ from .attachments import (  # noqa: F401
     collect_usages_from_documents,
     build_file_usages,
     matches_query,
+    PRINT_FILE_SOURCES,
+    collect_print_files,
+    filter_attachments_by_file_ids,
+    resolve_selected_print_files,
 )
 
+
 from .templates import load_templates_for_items  # noqa: F401
+
+from .responses import inline_pdf  # noqa: F401
+
+from .confirmations import (  # noqa: F401
+    quote_id_of,
+    quote_position_numbers,
+    find_confirmation_for_order,
+    adopt_orphan_confirmation,
+    confirmations_for_quote,
+    order_positions_already_confirmed,
+)
 
 from .audit import (  # noqa: F401
     AUDIT_CORE_FIELDS,

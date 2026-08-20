@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import apiClient from '../../../utils/apiClient';
+import { openPdfInNewTab } from '../../../utils/downloadFile';
 
 export function useFreightData(toast) {
   const [freightList, setFreightList] = useState([]);
@@ -102,20 +103,16 @@ export function useFreightData(toast) {
     }
   };
 
-  const downloadDeliveryNotePdf = async (noteId, freight) => {
-    try {
-      if (freight?.has_customer_delivery_note) {
-        const custDoc = (freight.documents || []).find((d) => d.doc_type === 'customer_delivery_note');
-        if (custDoc) {
-          const res = await apiClient.get(`/registered-freight/${freight.id}/documents/${custDoc.id}/download`, { responseType: 'blob' });
-          window.open(window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' })), '_blank');
-          return;
-        }
-      }
-      const res = await apiClient.get(`/delivery-notes/${noteId}/pdf`, { responseType: 'blob' });
-      window.open(window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' })), '_blank');
-    } catch {
-      toast({ title: 'Fehler', variant: 'destructive' });
+  // Im neuen Tab anzeigen — als Server-URL statt Blob (`openPdfInNewTab`):
+  // Chrome blockiert `blob:`-URLs im Iframe.
+  const downloadDeliveryNotePdf = (noteId, freight) => {
+    let path = `/delivery-notes/${noteId}/pdf`;
+    if (freight?.has_customer_delivery_note) {
+      const custDoc = (freight.documents || []).find((d) => d.doc_type === 'customer_delivery_note');
+      if (custDoc) path = `/registered-freight/${freight.id}/documents/${custDoc.id}/download`;
+    }
+    if (!openPdfInNewTab(path)) {
+      toast({ title: 'Fehler', description: 'PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen', variant: 'destructive' });
     }
   };
 

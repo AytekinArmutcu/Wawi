@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { ArrowLeft, Save, Edit, Trash2, Calculator, Send, ChevronDown, FileText, Mail, GitBranch } from 'lucide-react';
+import { ArrowLeft, Save, Edit, Trash2, Calculator, Send, ChevronDown, FileText, Mail, GitBranch, ShoppingCart } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '../../ui/button';
 
@@ -15,6 +15,8 @@ const PurchaseInquiryHeader = ({
   onSave,
   onDelete,
   onCreateQuote,
+  onCreateOrder,
+  isWarehouseInquiry = false,
   onOpenEmailModal,
   onOpenAllCalcReview,
   onOpenProjectModal,
@@ -78,6 +80,23 @@ const PurchaseInquiryHeader = ({
             {showForwardMenu && (
               <div className="absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-lg border border-gray-200 z-50">
                 <div className="py-1">
+                  {/* Nachbestellung ins eigene Lager: dort gibt es keinen
+                      Kunden, dem man etwas anbietet — der Weg übers Angebot
+                      wäre eine Zusage an sich selbst. Deshalb steht die
+                      Bestellung hier oben und nur in diesem Fall. */}
+                  {isWarehouseInquiry && (
+                    <button
+                      onClick={() => { setShowForwardMenu(false); onCreateOrder(); }}
+                      className="w-full px-4 py-2.5 text-left text-sm hover:bg-gray-100 flex items-center gap-3 border-b"
+                      data-testid="forward-to-order-btn"
+                    >
+                      <ShoppingCart className="h-4 w-4 text-[#86154B]" />
+                      <div>
+                        <div className="font-medium">Bestellung</div>
+                        <div className="text-xs text-gray-500">Direkt beim Lieferanten bestellen</div>
+                      </div>
+                    </button>
+                  )}
                   <button
                     onClick={() => { setShowForwardMenu(false); onCreateQuote(); }}
                     className="w-full px-4 py-2.5 text-left text-sm hover:bg-gray-100 flex items-center gap-3"

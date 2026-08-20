@@ -9,7 +9,7 @@ from typing import Optional, List
 from datetime import datetime
 
 from services import template_renderer
-from utils.attachments import attachment_label
+from utils.attachments import attachment_label, filter_attachments_by_file_ids
 
 
 class EmailService:
@@ -131,8 +131,8 @@ class EmailService:
                 "greeting": "Sehr geehrte Damen und Herren,",
                 "intro": "wir bitten um ein Angebot für folgende Artikel:",
                 "position": "Position",
-                "article": "Artikel",
-                "variant": "Variante",
+                "article": "Produkt",
+                "variant": "Artikel",
                 "quantity": "Menge",
                 "material": "Material",
                 "dimensions": "Maße (BxLxH)",
@@ -765,7 +765,8 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
         product_settings: dict = None,
         article_translations: dict = None,
         selected_item_ids: list = None,
-        rpt_selections: dict = None
+        rpt_selections: dict = None,
+        visible_file_ids: list = None
     ) -> str:
         """Generate HTML email content for purchase inquiry (RFQ) - Detailed format
         
@@ -911,7 +912,8 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                 
                 item_notes = first_pos.get('notes', '') or first_pos.get('description', '')
                 notes_line = f"<em>{item_notes}</em>" if item_notes else ""
-                attachments = first_pos.get('attachments', [])
+                attachments = filter_attachments_by_file_ids(
+                    first_pos.get('attachments', []), visible_file_ids)
                 attachments_line = ""
                 if attachments:
                     att_names = [attachment_label(att) for att in attachments if attachment_label(att)]
@@ -1030,8 +1032,10 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
             item_notes = pos.get('notes', '') or pos.get('description', '')
             notes_line = f"<em>{item_notes}</em>" if item_notes else ""
             
-            # Attachments (italic)
-            attachments = pos.get('attachments', [])
+            # Attachments (italic) — nur die tatsächlich mitgesendeten Dateien,
+            # sonst nennt die Mail eine Datei, die der Absender abgewählt hat.
+            attachments = filter_attachments_by_file_ids(
+                pos.get('attachments', []), visible_file_ids)
             attachments_line = ""
             if attachments:
                 att_names = [attachment_label(att) for att in attachments if attachment_label(att)]

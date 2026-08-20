@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Package, Sparkles } from 'lucide-react';
+import { Package, Sparkles, Warehouse } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
@@ -131,18 +131,39 @@ const OrderItemCard = ({
   return (
     <div className="card">
       <div className="card-header flex justify-between items-center">
-        <h3 className="card-title flex items-center gap-2">
-          <Package className="h-4 w-4" />
-          Position {item.position_number} - {item.article_name}
-          {item.decorated_number && (
-            <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">{item.decoration_name || item.decorated_number}</span>
+        <div className="min-w-0">
+          <h3 className="card-title flex items-center gap-2 flex-wrap">
+            <Package className="h-4 w-4" />
+            Position {item.position_number} - {item.article_name}
+            {/* Fehlmenge einer Lagerware: nur der vom Bestand nicht gedeckte
+                Rest wird bestellt (§5.5c). */}
+            {item.is_stock_shortfall && (
+              <span
+                className="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1"
+                data-testid={`order-item-stock-shortfall-${index}`}
+              >
+                <Warehouse className="h-3 w-3" /> Fehlmenge Lagerware
+              </span>
+            )}
+            {item.decorated_number && (
+              <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">{item.decoration_name || item.decorated_number}</span>
+            )}
+            {item.source_order_number && (
+              <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full" title={`Ursprung: ${item.source_order_number}`}>
+                {item.source_order_number}{item.source_customer_name ? ` – ${item.source_customer_name}` : ''}
+              </span>
+            )}
+          </h3>
+          {/* Artikelnummer wie auf dem Beleg (pdf_service._render_position_row). */}
+          {item.variant_number && (
+            <p
+              className="text-xs text-gray-500 mt-0.5"
+              data-testid={`order-item-variant-number-${index}`}
+            >
+              Artikel {item.variant_number}
+            </p>
           )}
-          {item.source_order_number && (
-            <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full" title={`Ursprung: ${item.source_order_number}`}>
-              {item.source_order_number}{item.source_customer_name ? ` – ${item.source_customer_name}` : ''}
-            </span>
-          )}
-        </h3>
+        </div>
         {!editing && (
           <Button variant="outline" size="sm" onClick={() => openDecorateModal(item, index)}
             className={`${item.decorations && Object.keys(item.decorations).length > 0 ? 'bg-purple-50 border-purple-300 text-purple-700' : ''}`}

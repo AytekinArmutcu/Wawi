@@ -2,17 +2,11 @@ import React from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Plus, Trash2 } from 'lucide-react';
+import { CONTACT_FUNCTIONS, contactName, contactFunctionLabel } from '../shared/contactLabels';
 
-const FUNCTIONS = [
-  { value: 'buyer', label: 'Einkäufer' },
-  { value: 'managing_director', label: 'Geschäftsführer' },
-  { value: 'department_head', label: 'Abteilungsleiter' },
-  { value: 'assistant', label: 'Assistent' },
-  { value: 'sales_rep', label: 'Vertriebsmitarbeiter' },
-  { value: 'technical', label: 'Techniker' },
-  { value: 'accounting', label: 'Buchhaltung' },
-  { value: 'other', label: 'Sonstiges' }
-];
+// Bezeichnungen liegen in `shared/contactLabels` — sie standen vorher dreifach
+// im Projekt und die Anzeige zeigte trotzdem den rohen englischen Enum-Wert.
+const FUNCTIONS = CONTACT_FUNCTIONS;
 
 const CustomerContactsSection = ({
   editing, editForm, customer,
@@ -58,8 +52,8 @@ const CustomerContactsSection = ({
             <div key={index} className="border border-gray-200 rounded-lg p-4">
               <div className="flex justify-between items-start">
                 <div>
-                  <h4 className="font-medium">{contact.first_name} {contact.last_name}</h4>
-                  <p className="text-sm text-gray-600 capitalize">{contact.function?.replace('_', ' ')}</p>
+                  <h4 className="font-medium">{contactName(contact)}</h4>
+                  <p className="text-sm text-gray-600">{contactFunctionLabel(contact.function)}</p>
                 </div>
                 <div className="text-right text-sm text-gray-600">
                   {contact.email && <p>{contact.email}</p>}

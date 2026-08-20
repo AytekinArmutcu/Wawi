@@ -64,7 +64,7 @@ const DatabaseSettingsPage = ({ apiClient }) => {
               <li>Kunden, Lieferanten, Produkte, Lager</li>
               <li>Verkaufsanfragen, Angebote, Einkaufsanfragen, Bestellungen</li>
               <li>Laufzettel, Rechnungen, Gutschriften</li>
-              <li>Geschmückte Produkte, Sendungen, Packlisten</li>
+              <li>Geschmückte Produkte, Sendungen, Picklisten</li>
             </ul>
             <p className="text-sm text-red-800 font-medium mt-3">Folgende Daten bleiben erhalten:</p>
             <ul className="text-sm text-green-700 space-y-1 ml-4 list-disc">

@@ -236,8 +236,8 @@ class PDFService:
         """Generate HTML table for line items"""
         header_map = {
             "description": ("Beschreibung", "40%", "left"),
-            "article_name": ("Artikel", "25%", "left"),
-            "variant_number": ("Variante", "15%", "left"),
+            "article_name": ("Produkt", "25%", "left"),
+            "variant_number": ("Artikel", "15%", "left"),
             "quantity": ("Menge", "10%", "center"),
             "unit": ("Einheit", "8%", "center"),
             "unit_price": ("Einzelpreis", "15%", "right"),
@@ -345,10 +345,10 @@ class PDFService:
     def _get_cliche_label(language: str) -> str:
         """Get cliche costs label for given language"""
         return {
-            "de": "Klischeekosten zu",
+            "de": "Klischeekosten pro Farbe zu",
             "en": "Cliché costs for",
             "tr": "Klişe maliyeti",
-        }.get(language, "Klischeekosten zu")
+        }.get(language, "Klischeekosten pro Farbe zu")
 
     @staticmethod
     def _get_colors_label(language: str) -> str:
@@ -575,7 +575,7 @@ class PDFService:
     def _render_position_row(
         pos_counter: int, article_name: str, specs: list,
         qty_cell: str, unit_price_str: str, total_price_str: str,
-        primary: str,
+        primary: str, variant_number: str = None,
     ) -> str:
         """Render a standard item position row"""
         specs_html = "<br>".join(specs) if specs else ""
@@ -583,11 +583,19 @@ class PDFService:
             f'<div style="font-size:9px; color:#6b7280; margin-top:4px;">{specs_html}</div>'
             if specs_html else ''
         )
+        # Die Artikelnummer identifiziert die konkrete Variante — ohne sie ist
+        # auf dem Beleg nicht erkennbar, welcher Artikel gemeint ist, wenn ein
+        # Produkt mehrere hat. Sie stand bis 2026-08-18 in keinem Beleg.
+        artikel_div = (
+            f'<div style="font-size:9px; color:#6b7280;">Artikel {variant_number}</div>'
+            if variant_number else ''
+        )
         return f"""
                 <tr>
                     <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600; color: {primary};">{pos_counter}</td>
                     <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
                         <div style="font-weight: 600; color: #1f2937;">{article_name}</div>
+                        {artikel_div}
                         {specs_div}
                     </td>
                     <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
@@ -722,7 +730,7 @@ class PDFService:
                     <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">1</td>
                     <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;"></td>
                     <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">
-                        <div style="font-weight: 600;">Klischeekosten zu {article_name}</div>
+                        <div style="font-weight: 600;">Klischeekosten pro Farbe zu {article_name}</div>
                     </td>
                     <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{money_de(cliche_val)}</td>
                     <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0; font-weight: 600;">{money_de(cliche_val)}</td>
@@ -802,7 +810,7 @@ class PDFService:
                 tax_lines.append({'net': cliche, 'tax_rate': item.get('tax_rate')})
                 items_html += f"""
                 <tr>
-                    <td>Klischeekosten zu {name}{suffix}</td>
+                    <td>Klischeekosten pro Farbe zu {name}{suffix}</td>
                     <td style="text-align: center;">1</td>
                     <td style="text-align: right;">{cliche:.2f} €</td>
                     <td style="text-align: right;">{float(item.get('tax_rate', 19) or 0):.0f}%</td>
@@ -917,6 +925,7 @@ class PDFService:
             items_html += self._render_position_row(
                 pos_counter, article_name, specs, qty_cell,
                 f"{price_per_1000:.2f} €", f"{total_price:.2f} €", primary,
+                pos.get('variant_number'),
             )
 
             # Variants table
@@ -960,7 +969,7 @@ class PDFService:
         finish_map: dict, primary: str,
     ) -> str:
         """Render variants sub-table HTML for a sales quote position"""
-        variants_label = {"de": "Varianten", "en": "Variants", "tr": "Varyantlar"}.get(language, "Varianten")
+        variants_label = {"de": "Artikel", "en": "Variants", "tr": "Varyantlar"}.get(language, "Artikel")
         qty_label = {"de": "Menge", "en": "Quantity", "tr": "Miktar"}.get(language, "Menge")
         vk_label = {"de": "VK/1.000", "en": "SP/1,000", "tr": "SF/1.000"}.get(language, "VK/1.000")
         dt_label = {"de": "Lieferzeit", "en": "Delivery", "tr": "Teslimat"}.get(language, "Lieferzeit")
@@ -1268,6 +1277,7 @@ class PDFService:
             items_html += self._render_position_row(
                 pos_counter, article_name, specs, qty_formatted,
                 f"{purchase_price:.2f} €", f"{total_price:.2f} €", primary,
+                item.get('variant_number'),
             )
 
             if cliche_val > 0:
@@ -1385,6 +1395,7 @@ class PDFService:
             items_html += self._render_position_row(
                 pos_counter, article_name, specs, qty_cell,
                 f"{unit_price:.2f} €", f"{total_price:.2f} €", primary,
+                pos.get('variant_number'),
             )
 
             if cliche_val > 0:

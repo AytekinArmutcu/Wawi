@@ -88,11 +88,20 @@ export function useSamples(apiClient) {
     }
   };
 
+  /**
+   * Zweistufig, die Stufe entscheidet der Server anhand des Bestands:
+   * mit Bestand wird ausgebucht („aufgebraucht"), ohne Bestand gelöscht.
+   */
   const deleteSample = async (sampleId) => {
     try {
-      await apiClient.delete(`/samples/${sampleId}`);
-      toast({ title: 'Muster gelöscht' });
+      const res = await apiClient.delete(`/samples/${sampleId}`);
+      const usedUp = res.data?.status === 'used_up';
+      toast({
+        title: usedUp ? 'Muster aufgebraucht' : 'Muster gelöscht',
+        description: usedUp ? res.data?.message : undefined,
+      });
       await fetchSamples();
+      if (usedUp) await loadMovements(sampleId, { force: true });
       return true;
     } catch (err) {
       toast({

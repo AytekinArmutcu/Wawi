@@ -269,7 +269,7 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
 
                 <div className="grid grid-cols-3 gap-3">
                   <div>
-                    <label className="form-label text-xs">Artikel *</label>
+                    <label className="form-label text-xs">Produkt *</label>
                     <select className="form-input" value={pos.article_id} onChange={(e) => onArticleChange(idx, e.target.value)} data-testid={`quick-po-article-${idx}`}>
                       <option value="">Bitte wählen…</option>
                       {articles.map((a) => (
@@ -278,7 +278,7 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
                     </select>
                   </div>
                   <div>
-                    <label className="form-label text-xs">Artikelnummer (Variante)</label>
+                    <label className="form-label text-xs">Artikel</label>
                     <select className="form-input" value={pos.variant_id} onChange={(e) => {
                       const v = variants.find((vv) => vv.id === e.target.value);
                       if (v) onSelectVariant(idx, v);

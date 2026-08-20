@@ -7,14 +7,24 @@ Bewegung in ``sample_movements``.
 
 Zwei Zubuchungs-Wege, beide über ``services/sample_service.py::book_sample_in``:
 
-  * ``/samples/from-incoming``     – aus dem Wareneingang, bevor die Position an
-    die Logistik geht. Führt ``sample_quantity`` auf der Bestellposition mit.
-  * ``/samples/from-packing-item`` – aus der Packliste, wenn die Ware den
-    Wareneingang schon verlassen hat. Zieht direkt von ``quantity_production`` ab.
+  * ``/samples/from-incoming`` – aus dem Wareneingang, bevor die Position an die
+    Logistik geht. Bucht sofort und führt ``sample_quantity`` auf der
+    Bestellposition mit.
+  * ``/samples/from-packing-item`` – aus der Packliste. Bucht **nicht** sofort,
+    sondern hinterlegt einen Auftrag (``sample_request`` am Packing-Item). Die
+    Ware liegt im Lager und muss erst aus dem Stapel gezogen werden; Menge und
+    Musterbestand bewegen sich deshalb erst bei
+    ``/samples/packing-request/{id}/confirm`` (Lager → Verpackung).
+    ``DELETE /samples/packing-request/{id}`` verwirft den Auftrag.
+
+Wurde für eine Bestellposition schon im Wareneingang ein Muster zurückbehalten,
+lehnt die Beauftragung ab — die Menge ist dort bereits abgezogen. Die Packliste
+blendet die Aktion dafür aus (``incoming_sample_quantity`` aus der Anreicherung
+in ``services/logistics_service.py``).
 
 Achtung Route-Reihenfolge: literale Pfade (``/samples/from-incoming``,
-``/samples/from-packing-item``) müssen VOR ``/samples/{sample_id}`` deklariert
-werden, sonst verschattet der Platzhalter sie.
+``/samples/from-packing-item``, ``/samples/packing-request/…``) müssen VOR
+``/samples/{sample_id}`` deklariert werden, sonst verschattet der Platzhalter sie.
 """
 from fastapi import APIRouter, HTTPException, Depends
 from typing import List
@@ -128,35 +138,42 @@ async def create_sample_from_incoming(
     }
 
 
+async def _load_packing_item(packing_item_id: str) -> dict:
+    db = get_db()
+    item = await db.packing_items.find_one({"id": packing_item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Picklisten-Position nicht gefunden")
+    return item
+
+
 @router.post("/samples/from-packing-item")
 async def create_sample_from_packing_item(
     data: SampleFromPackingItemCreate,
     current_user: User = Depends(get_current_user)
 ):
-    """Menge einer Packlisten-Position als Muster ins Musterlager buchen.
+    """Musterentnahme an einer Packlisten-Position **beauftragen**.
 
-    Gegenstück zu `/samples/from-incoming` für Ware, die den Wareneingang schon
-    verlassen hat. Die Mustermenge wird direkt von `quantity_production`
-    abgezogen — anders als im Wareneingang gibt es keinen späteren Abzugspunkt,
-    an dem eine mitgeführte `sample_quantity` noch wirken könnte.
+    Anders als `/samples/from-incoming` bucht dieser Aufruf noch nichts: die
+    Ware liegt im Lager und muss erst physisch aus dem Stapel gezogen werden.
+    Der Auftrag hängt als ``sample_request`` an der Position, ist in
+    Lager → Verpackung sichtbar und wird dort über
+    ``/samples/packing-request/{id}/confirm`` bestätigt. **Erst dann** sinkt die
+    Menge und entsteht der Musterbestand.
 
-    Die Spezifikation (Material, Druck, `template_values`) kommt aus der
-    **Bestellposition**: Das Packing-Item trägt sie nicht, und ohne sie fielen
-    alle Muster eines Artikels über den Property-Hash in denselben Topf.
+    Ein zweiter Aufruf ersetzt einen noch offenen Auftrag (Menge korrigieren),
+    statt einen zweiten anzulegen.
     """
     db = get_db()
 
     if data.quantity <= 0:
         raise HTTPException(status_code=400, detail="Menge muss größer als 0 sein")
 
-    item = await db.packing_items.find_one({"id": data.packing_item_id}, {"_id": 0})
-    if not item:
-        raise HTTPException(status_code=404, detail="Packlisten-Position nicht gefunden")
+    item = await _load_packing_item(data.packing_item_id)
 
     if item.get("status") != "offen":
         raise HTTPException(
             status_code=400,
-            detail="Nur offene Positionen können als Muster gebucht werden.",
+            detail="Nur offene Positionen können als Muster beauftragt werden.",
         )
 
     available = int(item.get("quantity_production") or 0)
@@ -168,7 +185,9 @@ async def create_sample_from_packing_item(
             detail=f"Nur noch {available} Stk. in dieser Position verfügbar.",
         )
 
-    order, order_item, item_index = await resolve_source_order_item(db, item)
+    # Ohne Bestellposition fehlt die Spezifikation, über die Muster gruppiert
+    # werden — das jetzt prüfen und nicht erst beim Bestätigen scheitern.
+    order, order_item, _ = await resolve_source_order_item(db, item)
     if order_item is None:
         raise HTTPException(
             status_code=400,
@@ -179,16 +198,95 @@ async def create_sample_from_packing_item(
             ),
         )
 
+    if int(order_item.get("sample_quantity") or 0) > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Für diese Position wurden im Wareneingang bereits "
+                f"{order_item['sample_quantity']} Stk. als Muster zurückbehalten."
+            ),
+        )
+
+    now = datetime.now(timezone.utc)
+    request = {
+        "quantity": data.quantity,
+        "location": data.location,
+        "note": data.note,
+        "requested_by": current_user.id,
+        "requested_by_email": current_user.email,
+        "requested_at": now,
+    }
+    await db.packing_items.update_one(
+        {"id": item["id"]},
+        {"$set": {"sample_request": request, "updated_at": now}},
+    )
+
+    return {
+        "status": "requested",
+        "packing_item_id": item["id"],
+        "quantity": data.quantity,
+        "message": (
+            f"{data.quantity} Stk. zur Musterentnahme beauftragt – "
+            "Lager/Kommissionierung bestätigt die Entnahme"
+        ),
+    }
+
+
+@router.post("/samples/packing-request/{packing_item_id}/confirm")
+async def confirm_packing_sample_request(
+    packing_item_id: str,
+    current_user: User = Depends(get_current_user)
+):
+    """Bestätigen, dass die Muster aus der Position gezogen wurden.
+
+    Jetzt erst passiert alles auf einmal: Buchung ins Musterlager, Abzug von
+    ``quantity_production`` und der Eintrag in den Lagernotizen. So sind
+    Musterbestand und Packlisten-Menge nie doppelt gezählt.
+
+    Bewusst **ohne** Statusprüfung: Der Auftrag entsteht in der Packliste
+    (`offen`) und wird typischerweise erst in der Verpackung (`in_verpackung`)
+    erledigt.
+    """
+    db = get_db()
+    item = await _load_packing_item(packing_item_id)
+
+    request = item.get("sample_request")
+    if not request:
+        raise HTTPException(status_code=400, detail="Für diese Position ist keine Musterentnahme beauftragt.")
+
+    quantity = int(request.get("quantity") or 0)
+    available = int(item.get("quantity_production") or 0)
+    if quantity <= 0:
+        raise HTTPException(status_code=400, detail="Der Musterauftrag hat keine Menge.")
+    if quantity > available:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Der Auftrag lautet auf {quantity} Stk., die Position führt aber nur "
+                f"noch {available} Stk. Bitte den Auftrag anpassen."
+            ),
+        )
+
+    order, order_item, item_index = await resolve_source_order_item(db, item)
+    if order_item is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Zu dieser Position lässt sich keine Bestellposition auflösen — "
+                "ohne sie fehlt die Spezifikation, über die Muster gruppiert werden."
+            ),
+        )
+
     now = datetime.now(timezone.utc)
     user_label = current_user.email or current_user.id
 
     result = await book_sample_in(
         db,
         spec=order_item,
-        quantity=data.quantity,
+        quantity=quantity,
         current_user=current_user,
-        location=data.location,
-        note=data.note,
+        location=request.get("location"),
+        note=request.get("note"),
         customer_id=order.get("customer_id"),
         customer_name=order.get("customer_name"),
         supplier_id=order_item.get("supplier_id") or order.get("supplier_id"),
@@ -203,13 +301,14 @@ async def create_sample_from_packing_item(
     # Ohne das stand in der Packliste z. B. "9900/9800" (verpackt > Gesamtmenge),
     # und `send-to-warehouse` hätte die Position wegen `packed > production`
     # weder als vollständig noch als teilverpackt erkannt.
-    remaining = available - data.quantity
-    packed_after = max(0, int(item.get("quantity_packed") or 0) - data.quantity)
+    remaining = available - quantity
+    packed_after = max(0, int(item.get("quantity_packed") or 0) - quantity)
     await db.packing_items.update_one(
         {"id": item["id"]},
         {"$set": {
             "quantity_production": remaining,
             "quantity_packed": packed_after,
+            "sample_request": None,
             "updated_at": now,
         }},
     )
@@ -217,24 +316,54 @@ async def create_sample_from_packing_item(
         db,
         item["id"],
         item.get("warehouse_notes"),
-        f"[{now.strftime('%d.%m.%Y %H:%M UTC')}] {data.quantity} Stk. als Muster "
-        f"ins Musterlager gebucht durch {user_label}",
+        f"[{now.strftime('%d.%m.%Y %H:%M UTC')}] {quantity} Stk. als Muster "
+        f"entnommen und ins Musterlager gebucht durch {user_label}",
         now,
     )
 
-    message = f"{data.quantity} Stk. als Muster gebucht"
+    message = f"{quantity} Stk. als Muster gebucht"
     if remaining == 0:
         message += " – die Position hat keine offene Menge mehr"
     else:
-        message += f", {remaining} Stk. bleiben in der Packliste"
+        message += f", {remaining} Stk. bleiben in der Position"
 
     return {
+        "status": "confirmed",
         "sample_id": result["sample_id"],
         "quantity": result["quantity"],
         "created": result["created"],
         "remaining_quantity": remaining,
         "message": message,
     }
+
+
+@router.delete("/samples/packing-request/{packing_item_id}")
+async def cancel_packing_sample_request(
+    packing_item_id: str,
+    current_user: User = Depends(get_current_user)
+):
+    """Einen offenen Musterauftrag verwerfen. Die Menge war nie abgezogen."""
+    db = get_db()
+    item = await _load_packing_item(packing_item_id)
+
+    request = item.get("sample_request")
+    if not request:
+        raise HTTPException(status_code=400, detail="Für diese Position ist keine Musterentnahme beauftragt.")
+
+    now = datetime.now(timezone.utc)
+    await db.packing_items.update_one(
+        {"id": item["id"]},
+        {"$set": {"sample_request": None, "updated_at": now}},
+    )
+    await append_warehouse_note(
+        db,
+        item["id"],
+        item.get("warehouse_notes"),
+        f"[{now.strftime('%d.%m.%Y %H:%M UTC')}] Musterauftrag über "
+        f"{request.get('quantity')} Stk. verworfen durch {current_user.email or current_user.id}",
+        now,
+    )
+    return {"status": "cancelled", "message": "Musterauftrag verworfen"}
 
 
 # ============================================================================
@@ -276,17 +405,47 @@ async def update_sample(
 
 @router.delete("/samples/{sample_id}")
 async def delete_sample(sample_id: str, current_user: User = Depends(get_current_user)):
-    """Musterartikel samt Bewegungshistorie löschen (nur Admin)"""
+    """Zweistufig: erst aufbrauchen, dann löschen.
+
+    * **Mit Bestand** wird der Rest ausgebucht (Bewegung ``out``). Das Muster
+      gilt danach als *aufgebraucht* — im Musterlager ist das nichts anderes als
+      ``quantity == 0`` und schon als eigener Filter sichtbar. Umkehrbar über
+      eine normale Zubuchung, deshalb für alle Mitarbeiter erlaubt.
+    * **Ohne Bestand** wird der Eintrag samt Bewegungshistorie endgültig
+      entfernt — das ist Datenverlust und bleibt Admins vorbehalten.
+    """
     db = get_db()
+    sample = await _load_sample(sample_id)
+    remaining = int(sample.get("quantity") or 0)
+    now = datetime.now(timezone.utc)
+
+    if remaining > 0:
+        movement = SampleMovement(
+            sample_id=sample_id,
+            movement_type=SampleMovementType.OUT,
+            quantity=remaining,
+            quantity_after=0,
+            note="Als aufgebraucht markiert",
+            created_by=current_user.id,
+            created_by_email=current_user.email,
+            created_at=now,
+        )
+        await db.sample_movements.insert_one(movement.dict())
+        await db.sample_articles.update_one(
+            {"id": sample_id}, {"$set": {"quantity": 0, "updated_at": now}}
+        )
+        return {
+            "status": "used_up",
+            "quantity": 0,
+            "message": f"{remaining} Stk. ausgebucht – das Muster gilt jetzt als aufgebraucht",
+        }
+
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
 
-    result = await db.sample_articles.delete_one({"id": sample_id})
-    if result.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Muster nicht gefunden")
-
+    await db.sample_articles.delete_one({"id": sample_id})
     await db.sample_movements.delete_many({"sample_id": sample_id})
-    return {"message": "Muster gelöscht"}
+    return {"status": "deleted", "message": "Muster gelöscht"}
 
 
 # ============================================================================

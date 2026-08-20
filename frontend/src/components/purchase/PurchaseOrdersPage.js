@@ -5,6 +5,7 @@ import { useToast } from '../../hooks/use-toast';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
+import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 const PurchaseOrdersPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -159,6 +160,21 @@ const PurchaseOrdersPage = ({ apiClient }) => {
 
     return searchMatch && folderMatch && statusMatch && creatorMatch;
   });
+
+  // Die Gruppierung nach Teilbestellungen bleibt erhalten: eine Gruppe steht
+  // dort, wo ihre erste Bestellung in der Sortierung landet.
+  const sort = useTableSort(filteredOrders, {
+    order_number: (o) => o.order_number,
+    quote: (o) => o.quote_number,
+    customer: (o) => o.customer_name,
+    folder: (o) => folders.find((f) => f.id === o.folder_id)?.name,
+    positions: (o) => o.items?.length || 0,
+    total: (o) => o.total_amount || 0,
+    status: (o) => o.status,
+    created: (o) => o.created_at,
+    creator: (o) => creatorSortName(users, o.created_by),
+  }, 'created', 'desc');
+  const sortedOrders = sort.sorted;
 
   // Status translation
   const getStatusLabel = (status) => {
@@ -335,14 +351,14 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                 <thead>
                   <tr className="border-b">
                     {combineMode && <th className="py-2 px-2 w-10"></th>}
-                    <th className="text-left py-2 px-4">Bestellnummer</th>
-                    <th className="text-left py-2 px-4">Von Angebot</th>
-                    <th className="text-left py-2 px-4">Kunde</th>
-                    <th className="text-left py-2 px-4">Ordner</th>
-                    <th className="text-left py-2 px-4">Positionen</th>
-                    <th className="text-left py-2 px-4">Gesamtbetrag</th>
-                    <th className="text-left py-2 px-4">Status</th>
-                    <th className="text-left py-2 px-4">Erstellt / Vertreter</th>
+                    <SortableTh sort={sort} columnKey="order_number" className="text-left py-2 px-4">Bestellnummer</SortableTh>
+                    <SortableTh sort={sort} columnKey="quote" className="text-left py-2 px-4">Von Angebot</SortableTh>
+                    <SortableTh sort={sort} columnKey="customer" className="text-left py-2 px-4">Kunde</SortableTh>
+                    <SortableTh sort={sort} columnKey="folder" className="text-left py-2 px-4">Ordner</SortableTh>
+                    <SortableTh sort={sort} columnKey="positions" className="text-left py-2 px-4">Positionen</SortableTh>
+                    <SortableTh sort={sort} columnKey="total" className="text-left py-2 px-4">Gesamtbetrag</SortableTh>
+                    <SortableTh sort={sort} columnKey="status" className="text-left py-2 px-4">Status</SortableTh>
+                    <SortableTh sort={sort} columnKey="created" className="text-left py-2 px-4">Erstellt / Vertreter</SortableTh>
                   </tr>
                 </thead>
                 <tbody>
@@ -353,7 +369,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                     
                     // Build merge map: merged_into -> [orders that were merged]
                     const mergeMap = {};
-                    filteredOrders.forEach(order => {
+                    sortedOrders.forEach(order => {
                       if (order.merged_into) {
                         if (!mergeMap[order.merged_into]) mergeMap[order.merged_into] = [];
                         mergeMap[order.merged_into].push(order);
@@ -361,7 +377,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                     });
                     
                     // First pass: identify children and parents
-                    filteredOrders.forEach(order => {
+                    sortedOrders.forEach(order => {
                       const parent = order.parent_order_number;
                       if (parent) {
                         if (!groups[parent]) groups[parent] = [];
@@ -370,7 +386,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                     });
                     
                     // Second pass: find parent orders that have children
-                    filteredOrders.forEach(order => {
+                    sortedOrders.forEach(order => {
                       if (groups[order.order_number]) {
                         parentOrders[order.order_number] = order;
                       }
@@ -380,7 +396,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                     const rendered = new Set();
 
                     // Compute supplier-id of first already-selected order (lock supplier in combine mode)
-                    const selectedOrderObjs = filteredOrders.filter(o => selectedOrders.has(o.id));
+                    const selectedOrderObjs = sortedOrders.filter(o => selectedOrders.has(o.id));
                     const lockedSupplierId = selectedOrderObjs[0]?.supplier_id || null;
 
                     const computeSelectability = (order) => {
@@ -446,7 +462,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                     );
                     };
                     
-                    filteredOrders.forEach(order => {
+                    sortedOrders.forEach(order => {
                       if (rendered.has(order.id)) return;
                       
                       // Skip children – they are rendered as part of their parent group (only if parent exists)

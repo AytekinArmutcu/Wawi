@@ -42,7 +42,7 @@ const PropertySection = ({
                   )}
                   {showClicheMultiplier && (
                     <div className="flex items-center gap-1 mr-4">
-                      <label className="text-xs text-gray-500" title="Ein Klischee je Farbe – die Klischeekosten am Beleg werden damit multipliziert.">
+                      <label className="text-xs text-gray-500" title="Ein Klischee je Farbe – die Klischeekosten pro Farbe am Beleg werden damit multipliziert.">
                         Klischee-Faktor:
                       </label>
                       <Input type="number" step="1" min="1" className="w-16 h-7 text-sm text-center"
