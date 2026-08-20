@@ -90,22 +90,22 @@ services:
       retries: 3
       start_period: 30s
 
-  # Nginx Reverse Proxy (Optional für Produktion)
-  nginx:
-    image: nginx:alpine
-    container_name: business_central_nginx
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
-      - ./nginx/ssl:/etc/nginx/ssl
-    depends_on:
-      - frontend
-      - backend
-    networks:
-      - business_central_network
+  # Hier stand einmal ein `nginx`-Service als Reverse Proxy. Er ist am
+  # 2026-08-20 entfernt worden, weil er nicht startbar war und aktiv geschadet
+  # hat:
+  #
+  #   * Er band `./nginx/nginx.conf` ein — diese Datei gibt es nicht, im Ordner
+  #     `nginx/` liegt nur `nginx.conf.docker-compose-only`. Docker legt eine
+  #     fehlende Bind-Mount-Quelle als **Verzeichnis** an und bricht dann ab:
+  #     „not a directory: Are you trying to mount a directory onto a file".
+  #   * Wer auf dem Demo-Server versehentlich ohne
+  #     `-f docker-compose.server.yml` startete, landete deshalb in genau
+  #     diesem Fehler — und hatte nebenbei den Dev-Stack gegen die
+  #     Server-Datenbank gestartet (beide Dateien teilen sich den Projektnamen
+  #     und damit das Mongo-Volume).
+  #
+  # Für echtes HTTPS gibt es `docker-compose.server.yml` mit Caddy
+  # (siehe `deploy/README-Server.md`). Lokal genügt das Frontend auf :3000.
 
 volumes:
   mongodb_data:

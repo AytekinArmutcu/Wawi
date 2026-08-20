@@ -1119,13 +1119,24 @@ Dockerfile, dort gibt es **kein** Reload.
 
 `docker-compose.server.yml` + `deploy/` — Anleitung in **`deploy/README-Server.md`**.
 Caddy als Einstiegspunkt (Auto-HTTPS), Mongo ohne veröffentlichten Port, Uploads
-und DB in benannten Volumes. Update-Zyklus: `git pull` + `up -d --build`.
+und DB in benannten Volumes. Update-Zyklus, Migrationen und Rollback stehen in
+Schritt 8 der Anleitung.
+
+> **Auf dem Server gehört zu *jedem* Compose-Aufruf `-f docker-compose.server.yml
+> --env-file deploy/server.env`.** Ohne `-f` greift `docker-compose.yml`, also
+> der Dev-Stack. Beide Dateien landen auf demselben Projektnamen `wawi` — der
+> Server-Stack setzt ihn per `name:`, der Dev-Stack erbt ihn vom Ordnernamen —
+> und teilen sich damit das Mongo-Volume. Ein `docker compose down` **ohne**
+> `-f` kann deshalb die Container des Server-Stacks mitreißen; Dev-Container
+> stattdessen gezielt über `docker rm -f business_central_*` entfernen.
 
 > `docker-compose.prod.yml` ist **nicht verwendbar** — es verweist auf
 > `Dockerfile.prod` (backend/frontend), `nginx/nginx.prod.conf` und `./backup/`,
-> die es alle nicht gibt. Ebenso läuft der `nginx`-Service in
-> `docker-compose.yml` ins Leere (`./nginx/nginx.conf` existiert nicht, nur
-> `nginx.conf.docker-compose-only`).
+> die es alle nicht gibt. Der frühere `nginx`-Service in `docker-compose.yml`
+> ist am 2026-08-20 entfernt worden: die von ihm eingebundene
+> `./nginx/nginx.conf` existierte nie (nur `nginx.conf.docker-compose-only`),
+> Docker legte die fehlende Quelle als Verzeichnis an und brach mit „not a
+> directory" ab. Nicht wieder aufnehmen — HTTPS macht Caddy im Server-Stack.
 
 ### Ohne Docker
 

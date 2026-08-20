@@ -155,8 +155,12 @@ chmod 600 deploy/server.env
 > keine Container namens `business_central_*`). Beide Compose-Dateien teilen
 > sich denselben Projektnamen und damit dasselbe Mongo-Datenvolume; laufen
 > beide gleichzeitig, landen Anfragen je nach aufgerufenem Port im falschen
-> Stack (siehe Troubleshooting-Tabelle, Schritt 10). Falls doch: `docker
-> compose down` (ohne `-f`, im selben Ordner) stoppt gezielt den Dev-Stack.
+> Stack (siehe Troubleshooting-Tabelle, Schritt 10). Falls doch: die
+> Dev-Container **gezielt über ihren Namen** entfernen —
+> `docker rm -f business_central_nginx business_central_frontend
+> business_central_backend business_central_mongodb`. Bewusst **kein**
+> `docker compose down` ohne `-f`: wegen des gemeinsamen Projektnamens kann das
+> die Container des Server-Stacks mitreißen.
 
 ```bash
 cd ~/wawi
@@ -256,6 +260,95 @@ Compose baut nur neu, was sich geändert hat, und tauscht die betroffenen
 Container. Die Datenbank und alle Uploads liegen in benannten Volumes und
 bleiben erhalten.
 
+> **`-f docker-compose.server.yml --env-file deploy/server.env` gehört an
+> *jeden* Compose-Aufruf.** Ohne `-f` nimmt Compose `docker-compose.yml`, also
+> den Dev-Stack — und der startet gegen dieselbe Datenbank. Details und die
+> Bereinigung stehen in der Tabelle in Schritt 10.
+
+### 8a. Größeres Update auf einem Server mit echten Daten
+
+Bei einem Sprung über viele Commits lohnt der ausführliche Weg.
+
+**Rollback-Anker setzen.** Der Hash ist dein Rückweg:
+
+```bash
+cd ~/wawi
+git rev-parse --abbrev-ref HEAD    # sollte "main" sein
+git rev-parse --short HEAD         # NOTIEREN
+git status --porcelain             # muss leer sein
+```
+
+**Backup ziehen** — nicht optional, sobald echte Daten drin sind:
+
+```bash
+docker exec wawi_mongodb mongodump --username admin \
+  --password "$(grep '^MONGO_PASSWORD=' ~/wawi/deploy/server.env | cut -d= -f2-)" \
+  --authenticationDatabase admin --db business_central \
+  --archive=/tmp/backup.archive --gzip
+docker cp wawi_mongodb:/tmp/backup.archive ~/backup-vor-update-$(date +%F).archive
+ls -lh ~/backup-vor-update-*.archive     # muss deutlich größer als 0 sein
+```
+
+**Holen und bauen.** `--ff-only` bricht ab, statt still einen Merge zu bauen,
+falls auf dem Server doch eigene Commits liegen:
+
+```bash
+git fetch origin
+git log --oneline HEAD..origin/main | head -20     # was kommt
+git pull --ff-only origin main
+docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
+docker compose -f docker-compose.server.yml --env-file deploy/server.env ps
+```
+
+Die alte Version läuft während des Builds weiter; getauscht wird erst am Ende.
+
+### 8b. Migrationen
+
+Datenmodell-Änderungen kommen mit Skripten in `backend/scripts/`. Sie sind
+**idempotent** — ein zweiter Lauf meldet „nichts zu tun" — und die meisten
+kennen `--dry-run`. Erst trocken, dann echt.
+
+> **Modulpfad im Container ist `scripts.…`, nicht `backend.scripts.…`** wie
+> lokal: im Image *ist* `/app` der `backend`-Ordner.
+
+```bash
+docker exec wawi_backend python -m scripts.migrate_packing_item_dates --dry-run
+docker exec wawi_backend python -m scripts.migrate_packing_item_dates
+```
+
+Die derzeit relevanten:
+
+| Skript | Wofür | Dringlichkeit |
+|---|---|---|
+| `migrate_packing_item_dates` | `created_at` der Verpackungs-Positionen als echtes Datum | **hoch** — ohne sie entnimmt der Lager-FIFO in der falschen Reihenfolge |
+| `migrate_stock_articles` | Lagerware-Stammsätze aus vorhandenem Bestand, **inaktiv und ohne Preis** | mittel — Preis und Mindestbestand danach im UI nachtragen |
+| `migrate_sample_source_orders` | Bestellnummern an vorhandenen Musterartikeln | niedrig — nur für den Filter „nach Bestellung" |
+| `migrate_datev_accounts` | Debitoren-/Kreditorenkonten vorab vergeben | optional — der Export vergibt sie sonst beim ersten Lauf |
+
+Auf einem **frisch aufgesetzten** Server mit leerer Datenbank gibt es nichts zu
+migrieren. Nach einem `mongorestore` aus Schritt 7 ebenfalls nicht, sofern die
+Skripte auf der Quelldatenbank schon gelaufen sind.
+
+### 8c. Zurück, falls etwas schiefgeht
+
+```bash
+cd ~/wawi
+git reset --hard <HASH-AUS-8a>
+docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
+```
+
+Nur wenn auch die Daten zurück müssen — **löscht alles seit dem Backup**:
+
+```bash
+docker cp ~/backup-vor-update-*.archive wawi_mongodb:/tmp/restore.archive
+docker exec wawi_mongodb mongorestore --username admin \
+  --password "$(grep '^MONGO_PASSWORD=' ~/wawi/deploy/server.env | cut -d= -f2-)" \
+  --authenticationDatabase admin --archive=/tmp/restore.archive --gzip --drop
+docker compose -f docker-compose.server.yml --env-file deploy/server.env restart backend
+```
+
+---
+
 Nur Backend neu bauen (schnell, ~1 Minute, ohne React-Build):
 
 ```bash
@@ -301,7 +394,8 @@ docker cp wawi_mongodb:/tmp/backup.archive ~/backup-$(date +%F).archive
 | Build bricht mit „heap out of memory" ab | Zu wenig RAM. Swap anlegen (Schritt 1c). |
 | Kein Zertifikat, Caddy-Log zeigt ACME-Fehler | DNS zeigt nicht auf den Server, oder Port 80 ist zu. `dig +short <domain>` und `sudo ufw status` prüfen. |
 | Caddy-Log zeigt `lookup ... on 127.0.0.53:53: connection refused` | DNS-Auflösung **im Container** ist kaputt, nicht die Domain. Ursache: der Host nutzt `systemd-resolved`, dessen Stub-Resolver `127.0.0.53` landet über `/etc/resolv.conf` im Container und zeigt dort ins Leere (eigener Netzwerk-Namespace). Fix: `/etc/docker/daemon.json` mit `{"dns": ["1.1.1.1", "8.8.8.8"]}` anlegen, `sudo systemctl restart docker`, danach betroffene Container mit `--force-recreate` neu erzeugen (ein reiner `restart` reicht nicht — die `resolv.conf` eines Containers wird nur beim Erstellen geschrieben). |
-| Server-URL erreichbar, aber Login/jede Aktion schlägt fehl, `docker ps` zeigt Container mit alten Namen (`business_central_*` statt `wawi_*`) | Der alte Dev-Stack (`docker-compose.yml`, ohne Caddy) läuft noch parallel zum Server-Stack. Direkt auf `:3000` zugegriffen landet man im Frontend-Container, dessen eingebautes nginx `/api/` auf `127.0.0.1:8001` proxied — das ist der Frontend-Container selbst, dort läuft kein Backend. Fix: `docker compose down` (ohne `-f`, im selben Ordner) stoppt gezielt den alten Stack; danach `docker-compose.server.yml` sauber hochziehen. Nie beide Stacks gleichzeitig laufen lassen. |
+| Server-URL erreichbar, aber Login/jede Aktion schlägt fehl, `docker ps` zeigt Container mit alten Namen (`business_central_*` statt `wawi_*`) | Der alte Dev-Stack (`docker-compose.yml`, ohne Caddy) läuft noch parallel zum Server-Stack. Direkt auf `:3000` zugegriffen landet man im Frontend-Container, dessen eingebautes nginx `/api/` auf `127.0.0.1:8001` proxied — das ist der Frontend-Container selbst, dort läuft kein Backend. Fix: die Dev-Container **gezielt über ihren Namen** entfernen, `docker rm -f business_central_nginx business_central_frontend business_central_backend business_central_mongodb` (ohne `-v`, das Datenvolume bleibt), danach `docker-compose.server.yml` sauber hochziehen. Nie beide Stacks gleichzeitig laufen lassen. |
+| Start bricht ab mit `error mounting ".../nginx/nginx.conf" ... not a directory` | Es wurde **ohne `-f docker-compose.server.yml`** gestartet, also der Dev-Stack. Dessen früherer `nginx`-Service band eine Datei ein, die es nie gab; Docker legt die fehlende Quelle als Verzeichnis an und scheitert. Der Service ist seit 2026-08-20 aus `docker-compose.yml` entfernt — tritt der Fehler trotzdem auf, ist der Server-Klon älter: `git pull`. Aufräumen: `rmdir nginx/nginx.conf nginx/ssl` (nur leere Verzeichnisse, deshalb `rmdir` statt `rm -rf`), dann Dev-Container wie in der Zeile darüber entfernen. |
 | Nach dem Wechsel vom Dev- auf den Server-Stack: Backend wird `unhealthy`, Mongo-Auth schlägt fehl | Beide Compose-Dateien teilen sich denselben Projektnamen `wawi` und damit dasselbe Mongo-Datenvolume. Wurde es zuerst vom Dev-Stack mit dessen fest hinterlegtem Passwort (`business_central_2024`) initialisiert, gilt das weiter — ein abweichendes `MONGO_PASSWORD` in `deploy/server.env` wird beim Start **nicht** nachträglich übernommen (Mongo setzt das Root-Passwort nur beim allerersten Init eines leeren Datenordners). Bei noch leerer/nur Test-DB: `docker volume rm wawi_mongodb_data` und neu hochziehen. Mit echten Daten stattdessen das Passwort in der laufenden Mongo per `mongosh`/`changeUserPassword` auf den Wert aus `server.env` ändern. |
 | Login schlägt fehl, obwohl Passwort stimmt | `JWT_SECRET` wurde nach der Anmeldung geändert. Im Browser abmelden / `localStorage` leeren. |
 | „405 Method Not Allowed" auf einer neuen Route | Container läuft mit altem Code — hier gibt es kein `--reload`. `up -d --build backend`. |

@@ -2512,3 +2512,64 @@ Eine Kopfzeile nachzurüsten wäre ein eigener UI-Umbau.
 **Verifikation:** Frontend „Compiled successfully", undef-Check ohne neue
 Befunde. Rein clientseitige Darstellungsänderung — die Datenpfade sind
 unberührt.
+
+### Toter nginx-Service entfernt, Server-Anleitung um Update und Migrationen ergänzt – 2026-08-20
+
+**Anlass.** Beim Update des Linux-Demoservers brach der Start ab:
+
+```
+error mounting "/home/aytekin/Wawi/nginx/nginx.conf" to rootfs at
+"/etc/nginx/nginx.conf": not a directory
+```
+
+Ursache war ein Aufruf **ohne** `-f docker-compose.server.yml`. Compose nahm
+damit `docker-compose.yml`, also den Dev-Stack. Dessen `nginx`-Service band
+`./nginx/nginx.conf` ein — diese Datei hat es nie gegeben, im Ordner `nginx/`
+liegt nur `nginx.conf.docker-compose-only`. Docker legt eine fehlende
+Bind-Mount-Quelle als **Verzeichnis** an und scheitert dann daran, ein
+Verzeichnis auf eine Datei zu mounten.
+
+Der Service war seit jeher unbrauchbar (CLAUDE.md §8 hielt das schon fest),
+richtete aber Schaden an: Auf dem Server startete er nebenbei den kompletten
+Dev-Stack gegen die **Produktionsdatenbank**, weil beide Compose-Dateien auf
+demselben Projektnamen `wawi` landen — der Server-Stack setzt ihn per `name:`,
+der Dev-Stack erbt ihn vom Ordner — und sich damit das Volume
+`wawi_mongodb_data` teilen.
+
+**Fix.**
+
+- **`nginx`-Service aus `docker-compose.yml` entfernt.** An seiner Stelle steht
+  ein Kommentar mit der Begründung, damit ihn niemand wieder aufnimmt. HTTPS
+  macht Caddy im Server-Stack. Die drei verbleibenden Dienste sind `mongodb`,
+  `backend`, `frontend`; beide Compose-Dateien wurden nach der Änderung gegen
+  einen YAML-Parser geprüft.
+- **`docker compose down` ohne `-f` ist keine Empfehlung mehr.** Wegen des
+  gemeinsamen Projektnamens kann es die Container des Server-Stacks mitreißen.
+  Die Anleitung nennt jetzt an beiden Stellen (Schritt 5 und Schritt 10) den
+  gezielten Weg über `docker rm -f business_central_*`.
+
+**`deploy/README-Server.md` erweitert.** Sie beschrieb bisher nur die
+Erstinstallation und den Kurz-Zyklus `git pull` + `up -d --build`. Neu:
+
+- **8a — größeres Update mit echten Daten:** Rollback-Anker (`git rev-parse
+  --short HEAD` notieren), `mongodump` vor dem Update, `git pull --ff-only`
+  (bricht ab, statt still zu mergen).
+- **8b — Migrationen:** Tabelle der vier relevanten Skripte mit Dringlichkeit.
+  Wichtigster Hinweis: der Modulpfad im Container heißt **`scripts.…`**, nicht
+  `backend.scripts.…` wie lokal — im Image *ist* `/app` der Backend-Ordner.
+  `migrate_packing_item_dates` ist die dringliche: ohne sie entnimmt der
+  Lager-FIFO weiter in der falschen Reihenfolge.
+- **8c — Rollback:** `git reset --hard` auf den notierten Hash, optional
+  `mongorestore --drop` mit der ausdrücklichen Warnung, was das löscht.
+- **Troubleshooting:** neue Zeile für genau diesen Mount-Fehler.
+
+**Betroffene Dateien:** `docker-compose.yml`, `deploy/README-Server.md`,
+`CLAUDE.md` (§8).
+
+**Verifikation:** Beide Compose-Dateien parsen; `docker-compose.yml` führt jetzt
+`mongodb`, `backend`, `frontend`, keine aktiven `nginx`-Verweise mehr. Reine
+Infrastruktur-/Dokumentationsänderung — Anwendungscode unberührt.
+
+> `nginx/nginx.conf.docker-compose-only` bleibt liegen. Sie wird von
+> `docker-compose.prod.yml` (ebenfalls unbrauchbar, §8) und `README-Docker.md`
+> noch erwähnt; ohne den Service ist sie inert.
