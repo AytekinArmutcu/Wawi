@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { FileText, Download, CheckCircle, ArrowRightLeft, Banknote } from 'lucide-react';
 import { Button } from '../ui/button';
 import { openPdfInNewTab } from '../../utils/downloadFile';
+import { useTableSort, SortableTh } from '../shared/useTableSort';
 
 const settlementStatusOptions = [
   { value: 'offen', label: 'Offen', color: 'bg-amber-100 text-amber-800' },
@@ -100,6 +101,20 @@ const CreditNotesTab = ({ apiClient, toast, customers }) => {
     return opt || { label: status || 'Offen', color: 'bg-gray-100 text-gray-800' };
   };
 
+  // Sortiert wird der angezeigte Wert — beim Kunden sein Name, beim Grund und
+  // beim Status das Label, nicht der rohe Schlüssel.
+  const sort = useTableSort(creditNotes, {
+    credit_note_number: (cn) => cn.credit_note_number,
+    original_invoice: (cn) => cn.original_invoice_number,
+    customer: (cn) => getCustomerName(cn.customer_id),
+    credit_date: (cn) => cn.credit_date,
+    reason: (cn) => reasonLabels[cn.reason] || cn.reason,
+    // Betragshöhe, nicht das Vorzeichen: angezeigt wird durchweg negativ.
+    amount: (cn) => calculateTotal(cn.items).grossTotal,
+    settlement_type: (cn) => cn.settlement_type,
+    settlement_status: (cn) => getSettlementBadge(cn.settlement_status).label,
+  }, 'credit_date', 'desc');
+
   // Summary
   const openCount = creditNotes.filter(cn => cn.settlement_status === 'offen').length;
   const openTotal = creditNotes
@@ -125,19 +140,19 @@ const CreditNotesTab = ({ apiClient, toast, customers }) => {
           <table className="table" data-testid="credit-notes-table">
             <thead>
               <tr>
-                <th>Korrektur-Nr.</th>
-                <th>Zu Rechnung</th>
-                <th>Kunde</th>
-                <th>Datum</th>
-                <th>Grund</th>
-                <th>Betrag</th>
-                <th>Verrechnungsart</th>
-                <th>Status</th>
+                <SortableTh sort={sort} columnKey="credit_note_number">Korrektur-Nr.</SortableTh>
+                <SortableTh sort={sort} columnKey="original_invoice">Zu Rechnung</SortableTh>
+                <SortableTh sort={sort} columnKey="customer">Kunde</SortableTh>
+                <SortableTh sort={sort} columnKey="credit_date">Datum</SortableTh>
+                <SortableTh sort={sort} columnKey="reason">Grund</SortableTh>
+                <SortableTh sort={sort} columnKey="amount">Betrag</SortableTh>
+                <SortableTh sort={sort} columnKey="settlement_type">Verrechnungsart</SortableTh>
+                <SortableTh sort={sort} columnKey="settlement_status">Status</SortableTh>
                 <th>Aktionen</th>
               </tr>
             </thead>
             <tbody>
-              {creditNotes.map((cn) => {
+              {sort.sorted.map((cn) => {
                 const total = calculateTotal(cn.items);
                 const badge = getSettlementBadge(cn.settlement_status);
                 return (

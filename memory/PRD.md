@@ -2456,3 +2456,59 @@ uneindeutig). Frontend „Compiled successfully", undef-Check ohne neue Befunde.
 > **Altbestand hat keine Herkunft.** Das Feld entsteht erst beim Einlagern; was
 > vorher im Lager lag, bleibt ohne. Eine Migration wäre Raterei — die Zuordnung
 > ist aus den vorhandenen Daten nicht sicher rekonstruierbar.
+
+### Sortierbare Tabellen in Buchhaltung und Lager – 2026-08-20
+
+Fortsetzung der Sortierung aus den Verkaufs-/Einkaufsübersichten (2026-08-19),
+mit demselben `shared/useTableSort.js`. Keine Backend-Änderung.
+
+**Buchhaltung:**
+
+| Tab | sortierbar nach |
+|---|---|
+| Ausgangsrechnungen | Rechnungsnummer, Kunde, Datum, Fälligkeit, Betrag, Status |
+| Rechnungskorrekturen | Korrektur-Nr., Zu Rechnung, Kunde, Datum, Grund, Betrag, Verrechnungsart, Status |
+| Mahnwesen | Rechnung, Kunde, Fällig seit, Überfällig, Offener Betrag, Letzte/Nächste Stufe |
+| DATEV-Export (Buchungsvorschau) | Belegart, Beleg, Datum, Buchungstext, S/H, Konto, Gegenkonto, USt %, Betrag |
+
+**Lager:** Wareneingang — KW, Bestellung, Kunde, Soll-Menge, Ist-Menge,
+Logistik.
+
+**Sortiert wird durchweg der angezeigte Wert**, nicht der rohe Schlüssel: beim
+Kunden sein Name statt der ID, bei Grund, Status und Mahnstufe das Label. Sonst
+stünde die Liste in einer Reihenfolge, die auf dem Bildschirm keinen Sinn ergibt.
+
+**Vorbelegung je Tabelle fachlich gewählt** statt überall gleich: Rechnungen und
+Korrekturen nach Datum (neueste zuerst), das Mahnwesen nach „am längsten
+überfällig" — das ist die Reihenfolge, in der man die Liste abarbeitet —, die
+DATEV-Vorschau nach Datum aufsteigend (so wird auch gebucht), der Wareneingang
+nach KW.
+
+**Zwei Besonderheiten:**
+
+- **Der Wareneingang sortiert Gruppen, keine Zeilen.** Die Tabelle fasst
+  Positionen je Bestellung zusammen; sortierte man die Positionen, fiele die
+  Gruppierung auseinander. Klickbar sind deshalb nur Spalten mit Bedeutung auf
+  Gruppenebene — KW, Bestellung und Kunde stehen einmal je Gruppe, Soll- und
+  Ist-Menge werden summiert, „Logistik" gilt erst als erledigt, wenn alle
+  Positionen raus sind. „Produkt / Maße", „Toleranz" und „Muster" gehören zur
+  einzelnen Position und bleiben absichtlich unsortierbar.
+- **Die DATEV-Vorschau setzt für fehlende Konten den Platzhalter „fehlt"** statt
+  eines leeren Werts. Leere Werte stehen in `useTableSort` immer unten — genau
+  die Zeilen, die man beim Sortieren nach Konto sucht, wären sonst ans Ende
+  gerutscht.
+
+**Nicht umgesetzt — kartenbasierte Listen ohne Kopfzeile:** Eingangsrechnungen
+(`IncomingInvoicesTab`), Warenausgang (`WarenAusgangTab`) und Kommissionierung
+(`VerpackungTab`) rendern aufklappbare Karten, keine Tabelle. Dort gibt es gar
+keinen Spaltenkopf zum Anklicken; die Kommissionierung gruppiert zusätzlich nach
+Kunde und Palettengruppe, eine flache Sortierung risse die Gruppen auseinander.
+Eine Kopfzeile nachzurüsten wäre ein eigener UI-Umbau.
+
+**Betroffene Dateien:** `accounting/OutgoingInvoicesTab.js`,
+`accounting/CreditNotesTab.js`, `accounting/DunningTab.js`,
+`accounting/DatevExportTab.js`, `warehouse/WarenEingangTab.js`.
+
+**Verifikation:** Frontend „Compiled successfully", undef-Check ohne neue
+Befunde. Rein clientseitige Darstellungsänderung — die Datenpfade sind
+unberührt.

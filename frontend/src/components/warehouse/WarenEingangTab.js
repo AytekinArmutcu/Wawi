@@ -6,6 +6,7 @@ import { Input } from '../../components/ui/input';
 import { useToast } from '../../hooks/use-toast';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import AttachmentList from '../shared/AttachmentList';
+import { useTableSort, SortableTh } from '../shared/useTableSort';
 import TemplateValuesDisplay from '../shared/TemplateValuesDisplay';
 import SampleBookingModal from './SampleBookingModal';
 
@@ -474,6 +475,22 @@ const WarenEingangTab = ({ apiClient }) => {
     return Object.values(map);
   }, [filteredItems]);
 
+  // Sortiert wird über **Gruppen**, nicht über einzelne Positionen — eine
+  // Bestellung bleibt zusammen. Deshalb sind nur die Spalten klickbar, die auf
+  // Gruppenebene überhaupt eine Bedeutung haben: KW, Bestellung und Kunde
+  // stehen einmal je Gruppe, Soll- und Ist-Menge werden aufsummiert, „Logistik"
+  // gilt erst als erledigt, wenn alle Positionen raus sind. „Produkt / Maße",
+  // „Toleranz" und „Muster" gehören zur einzelnen Position und bleiben
+  // absichtlich unsortierbar.
+  const sort = useTableSort(orderGroups, {
+    kw: (g) => g[0]?.kw_wish || g[0]?.delivery_week || null,
+    order_number: (g) => g[0]?.order_number,
+    customer: (g) => g[0]?.customer_name,
+    expected: (g) => g.reduce((sum, i) => sum + (Number(i.expected_quantity) || 0), 0),
+    delivered: (g) => g.reduce((sum, i) => sum + (Number(i.delivered_quantity) || 0), 0),
+    logistics: (g) => (g.every((i) => i.sent_to_logistics) ? 1 : 0),
+  }, 'kw', 'asc');
+
   const renderItemRow = (item, globalIdx, isMulti) => {
     const itemKey = `${item.order_id}_${item.item_index}`;
     const expanded = expandedIds.has(itemKey);
@@ -679,19 +696,19 @@ const WarenEingangTab = ({ apiClient }) => {
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 border-b">
-                  <th className="text-center py-2.5 px-3 text-xs font-medium text-gray-500">KW</th>
-                  <th className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">Bestellung</th>
-                  <th className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">Kunde</th>
+                  <SortableTh sort={sort} columnKey="kw" className="text-center py-2.5 px-3 text-xs font-medium text-gray-500">KW</SortableTh>
+                  <SortableTh sort={sort} columnKey="order_number" className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">Bestellung</SortableTh>
+                  <SortableTh sort={sort} columnKey="customer" className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">Kunde</SortableTh>
                   <th className="text-left py-2.5 px-3 text-xs font-medium text-gray-500">Produkt / Maße</th>
-                  <th className="text-right py-2.5 px-3 text-xs font-medium text-gray-500">Soll-Menge</th>
-                  <th className="text-right py-2.5 px-3 text-xs font-medium text-gray-500 w-36">Ist-Menge</th>
+                  <SortableTh sort={sort} columnKey="expected" className="text-right py-2.5 px-3 text-xs font-medium text-gray-500">Soll-Menge</SortableTh>
+                  <SortableTh sort={sort} columnKey="delivered" className="text-right py-2.5 px-3 text-xs font-medium text-gray-500 w-36">Ist-Menge</SortableTh>
                   <th className="text-center py-2.5 px-3 text-xs font-medium text-gray-500">Toleranz</th>
                   <th className="text-center py-2.5 px-3 text-xs font-medium text-gray-500">Muster</th>
-                  <th className="text-center py-2.5 px-3 text-xs font-medium text-gray-500">Logistik</th>
+                  <SortableTh sort={sort} columnKey="logistics" className="text-center py-2.5 px-3 text-xs font-medium text-gray-500">Logistik</SortableTh>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {orderGroups.map((group) => {
+                {sort.sorted.map((group) => {
                   const isMulti = group.length > 1;
                   const orderNum = group[0].order_number;
                   const custName = group[0].customer_name;

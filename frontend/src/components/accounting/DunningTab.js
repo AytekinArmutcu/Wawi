@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { AlertCircle, Download, ChevronDown, ChevronUp, Clock, FileText, AlertTriangle, XCircle, CheckCircle } from 'lucide-react';
 import { openPdfInNewTab } from '../../utils/downloadFile';
+import { useTableSort, SortableTh } from '../shared/useTableSort';
 
 const LEVEL_LABELS = {
   zahlungserinnerung: 'Zahlungserinnerung',
@@ -122,6 +123,19 @@ const DunningTab = ({ apiClient, toast }) => {
     }
   };
 
+  // Sortiert wird der angezeigte Wert; bei den Mahnstufen das Label statt des
+  // Schlüssels. Vorbelegung „am längsten überfällig zuerst" — das ist die
+  // Reihenfolge, in der man die Liste abarbeitet.
+  const sort = useTableSort(overdueInvoices, {
+    invoice_number: (oi) => oi.invoice_number,
+    customer: (oi) => oi.customer_name,
+    due_date: (oi) => oi.due_date,
+    days_overdue: (oi) => oi.days_overdue || 0,
+    due_amount: (oi) => oi.due_amount || 0,
+    last_level: (oi) => LEVEL_LABELS[oi.last_dunning_level] || oi.last_dunning_level,
+    next_level: (oi) => LEVEL_LABELS[oi.suggested_next_level] || oi.suggested_next_level,
+  }, 'days_overdue', 'desc');
+
   return (
     <div className="space-y-4" data-testid="dunning-tab">
       {/* Summary Bar */}
@@ -162,18 +176,18 @@ const DunningTab = ({ apiClient, toast }) => {
             <thead>
               <tr>
                 <th></th>
-                <th>Rechnung</th>
-                <th>Kunde</th>
-                <th>Fällig seit</th>
-                <th>Überfällig</th>
-                <th>Offener Betrag</th>
-                <th>Letzte Stufe</th>
-                <th>Nächste Stufe</th>
+                <SortableTh sort={sort} columnKey="invoice_number">Rechnung</SortableTh>
+                <SortableTh sort={sort} columnKey="customer">Kunde</SortableTh>
+                <SortableTh sort={sort} columnKey="due_date">Fällig seit</SortableTh>
+                <SortableTh sort={sort} columnKey="days_overdue">Überfällig</SortableTh>
+                <SortableTh sort={sort} columnKey="due_amount">Offener Betrag</SortableTh>
+                <SortableTh sort={sort} columnKey="last_level">Letzte Stufe</SortableTh>
+                <SortableTh sort={sort} columnKey="next_level">Nächste Stufe</SortableTh>
                 <th>Aktionen</th>
               </tr>
             </thead>
             <tbody>
-              {overdueInvoices.map((oi) => (
+              {sort.sorted.map((oi) => (
                 <React.Fragment key={oi.invoice_id}>
                   <tr data-testid={`dunning-row-${oi.invoice_id}`}
                       className={oi.all_levels_exhausted ? 'bg-red-50' : ''}>

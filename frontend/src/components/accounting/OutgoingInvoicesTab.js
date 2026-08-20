@@ -12,6 +12,7 @@ import { DeliveryNoteSelectionModal, OrderConfirmationSelectionModal } from './m
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
+import { useTableSort, SortableTh } from '../shared/useTableSort';
 // Der Server liefert `gross_total` inklusive Klischeekosten und mit dem
 // tatsächlichen Steuerfall (steuerfreie Ausfuhr/EU). Die Clientformel in
 // InvoiceFormModal kennt beides nicht und dient nur noch dem Formular.
@@ -96,6 +97,17 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   };
 
   const getStatusBadge = (status) => statusOptions.find(s => s.value === status) || { label: status, color: 'badge-info' };
+
+  // Sortiert wird der **angezeigte** Wert — beim Kunden also sein Name, nicht
+  // die ID. Datumsfelder als ISO-String, das sortiert korrekt.
+  const sort = useTableSort(invoices, {
+    invoice_number: (i) => i.invoice_number,
+    customer: (i) => getCustomerName(i.customer_id),
+    invoice_date: (i) => i.invoice_date,
+    due_date: (i) => i.due_date,
+    amount: (i) => grossOf(i),
+    status: (i) => getStatusBadge(i.status).label,
+  }, 'invoice_date', 'desc');
 
   // ---- Form Handlers ----
   const resetForm = () => { setFormData({ ...EMPTY_FORM }); setEditingInvoice(null); setShowModal(false); };
@@ -387,11 +399,17 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
           <table className="table" data-testid="outgoing-invoices-table">
             <thead>
               <tr>
-                <th>Rechnungsnummer</th><th>Kunde</th><th>Datum</th><th>Fälligkeitsdatum</th><th>Betrag</th><th>Status</th><th>Aktionen</th>
+                <SortableTh sort={sort} columnKey="invoice_number">Rechnungsnummer</SortableTh>
+                <SortableTh sort={sort} columnKey="customer">Kunde</SortableTh>
+                <SortableTh sort={sort} columnKey="invoice_date">Datum</SortableTh>
+                <SortableTh sort={sort} columnKey="due_date">Fälligkeitsdatum</SortableTh>
+                <SortableTh sort={sort} columnKey="amount">Betrag</SortableTh>
+                <SortableTh sort={sort} columnKey="status">Status</SortableTh>
+                <th>Aktionen</th>
               </tr>
             </thead>
             <tbody>
-              {invoices.map((invoice) => {
+              {sort.sorted.map((invoice) => {
                 const statusBadge = getStatusBadge(invoice.status);
                 const isStorniert = invoice.status === 'storniert';
                 const isStorno = invoice.is_storno;

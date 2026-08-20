@@ -171,7 +171,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
 | `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal` |
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
-| `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | alle fünf Übersichten in Verkauf und Einkauf |
+| `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
 nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
@@ -180,9 +180,27 @@ angezeigte Wert (beim Ordner also sein Name, nicht die ID); einzige Ausnahme ist
 der Vertreter, wo `creatorSortName` nach dem Namen statt nach dem Kürzel
 sortiert. **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
 ohne Ordner ist keine „kleinste" Sortierung, sondern eine fehlende Angabe.
-Vorbelegung überall „Erstellt, neueste zuerst". In `PurchaseOrdersPage` bleibt
-die Gruppierung nach Teilbestellungen erhalten: die Gruppe steht dort, wo ihre
-erste Bestellung in der Sortierung landet.
+Vorbelegung ist jeweils die fachlich sinnvolle Reihenfolge — Belege „Erstellt,
+neueste zuerst", Rechnungen nach Rechnungsdatum, das Mahnwesen „am längsten
+überfällig zuerst", der Wareneingang nach KW.
+
+**Gruppierte Tabellen sortieren über die Gruppe, nicht über die Zeile:**
+
+- `PurchaseOrdersPage` — die Gruppe der Teilbestellungen steht dort, wo ihre
+  erste Bestellung in der Sortierung landet.
+- `SalesQuotesPage` — dasselbe für die Quellen eines Sammelangebots (§5.1c).
+- `WarenEingangTab` — sortiert wird die **Bestellgruppe**, damit sie zusammen
+  bleibt. Klickbar sind deshalb nur Spalten mit Bedeutung auf Gruppenebene: KW,
+  Bestellung und Kunde (stehen einmal je Gruppe), Soll- und Ist-Menge (Summe),
+  „Logistik" (erledigt erst, wenn alle Positionen raus sind). „Produkt / Maße",
+  „Toleranz" und „Muster" gehören zur einzelnen Position und bleiben
+  absichtlich unsortierbar.
+
+**Nicht sortierbar sind die kartenbasierten Listen** — Eingangsrechnungen
+(`IncomingInvoicesTab`), Warenausgang (`WarenAusgangTab`) und Kommissionierung
+(`VerpackungTab`). Sie haben gar keine Kopfzeile zum Anklicken; die
+Kommissionierung gruppiert zudem nach Kunde und Palette, eine flache Sortierung
+würde die Gruppen auseinanderreißen.
 
 **Kunden und Ansprechpartner haben kein Feld `name`.** Ein Kunde hat `company`
 oder Vor-/Nachname, ein `ContactPerson` hat `first_name`/`last_name`/`function`
