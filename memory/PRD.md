@@ -4412,3 +4412,43 @@ behauptete.
 **Verifikation.** `pytest tests/test_reset_und_header.py` → **10 passed**. Die
 Suiten `settings_guard` und `print_file_selection` laufen unverändert
 (39 passed).
+
+---
+
+### Nummer erst nach der Prüfung, keine 500er auf leeren Feldern (Audit-Befunde #42, #43) – 2026-09-09
+
+**#42.** Angebots-, Projekt- und Rechnungsnummer wurden **vor** der
+Validierung gezogen. Ein unvollständiges Item endet in einem 422 — und dann
+war die Nummer schon verbraucht. Lückenlos ist der Nummernkreis ohnehin nicht
+(Löschen reißt bewusst eine Lücke, §5.3), aber eine vermeidbare Lücke ist keine
+gute Lücke. Die Nummern kommen jetzt, wenn nichts mehr fachlich scheitern kann.
+
+> **Über die API ist der 422 heute gar nicht mehr auslösbar**: was
+> `SalesQuote(**quote)` bzw. `InvoiceItem(**item_dict)` abweisen würde, fängt
+> schon das Request-Modell ab. Die Vorabvalidierung steht trotzdem dort (sie
+> fängt, was `build_quote_item` aus einer gültigen Eingabe macht), und die
+> Reihenfolge ist die Zusicherung für den Fall, dass die Modelle wieder
+> auseinanderlaufen. Deshalb prüfen die Tests hier die **Reihenfolge im
+> Quelltext** und zusätzlich, dass die Nummernvergabe im Normalfall
+> fortlaufend bleibt — ein Integrationstest, der den 422 provoziert, wäre eine
+> Behauptung ohne Deckung.
+
+**#43.** `original_invoice["customer_id"]` wirft einen `KeyError`, und
+`it.get("quantity", 0) / 1000` einen `TypeError`, sobald das Feld `null` ist —
+und `quantity` wie `price_per_1000` sind im Modell `Optional`. Beides kam als
+**500** heraus: aus dem Storno, aus der Schlussrechnung und aus jeder
+Zahlungsinformation mit einer solchen Position.
+
+> **Ein leerer Kunde bleibt bewusst erlaubt.** Der erste Entwurf warf dafür
+> einen 400 — und schnitt damit drei bestehende Abläufe ab (Storno,
+> Gutschrift und Schlussrechnung auf Rechnungen mit `customer_id: ""`, wie sie
+> im Bestand vorkommen). Der Befund war der **Absturz**, nicht die fehlende
+> Pflichtangabe; die gehört zum Löschkonzept (#18).
+
+**Betroffene Dateien:** `backend/routes/sales.py`, `backend/routes/invoices.py`,
+`backend/tests/test_nummer_und_null.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_nummer_und_null.py` → **4 passed**. Die
+Rechnungs- und Verkaufs-Suiten (`invoice_status_guards`, `skonto_teilzahlung`,
+`quote_status_guards`) laufen unverändert: 45 passed — sie waren es auch, die
+den zu strengen 400 aufgedeckt haben.

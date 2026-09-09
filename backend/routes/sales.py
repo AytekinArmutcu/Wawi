@@ -616,8 +616,12 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
 
     customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}"
 
-    quote_number = await generate_quote_number()
-    project_number = await generate_project_number()
+    # **Die Nummern kommen erst nach der Validierung** (AUDIT.md #42). Ein
+    # unvollstaendiges Item endet in einem 422 - vorher waren dann schon eine
+    # Angebots- und eine Projektnummer verbraucht. Lueckenlos ist der
+    # Nummernkreis ohnehin nicht (CLAUDE.md 5.3: Loeschen reisst bewusst eine
+    # Luecke), aber eine vermeidbare Luecke ist keine gute Luecke.
+    PLATZHALTER = "wird-vergeben"
 
     # Herkunft bei einer Kopie: nur als Hinweis am Beleg. Die Kopie bekommt eine
     # eigene Angebots- und Projektnummer und startet unfreigegeben.
@@ -636,8 +640,8 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
 
     quote = {
         "id": str(uuid.uuid4()),
-        "quote_number": quote_number,
-        "project_number": project_number,
+        "quote_number": PLATZHALTER,
+        "project_number": PLATZHALTER,
         "copied_from_quote_id": quote_data.copied_from_quote_id,
         "copied_from_quote_number": copied_from_number,
         "folder_id": quote_data.folder_id,
@@ -674,6 +678,12 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
         SalesQuote(**quote)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Angebot unvollständig: {exc}") from exc
+
+    # Jetzt erst die Nummern ziehen - ab hier kann nichts mehr fachlich scheitern.
+    quote_number = await generate_quote_number()
+    project_number = await generate_project_number()
+    quote["quote_number"] = quote_number
+    quote["project_number"] = project_number
 
     await db.sales_quotes.insert_one(quote)
 
