@@ -6,9 +6,9 @@
 #   * MongoDB veroeffentlicht keinen Port; sie ist nur im Compose-Netz
 #     erreichbar. Sonst haengt eine passwortgeschuetzte DB offen im Internet.
 #   * Caddy ist der einzige Einstiegspunkt (80/443) und holt das
-#     Let's-Encrypt-Zertifikat selbst. docker-compose.prod.yml wird bewusst
-#     nicht verwendet: es verweist auf Dockerfile.prod, nginx.prod.conf und
-#     ein ./backup-Verzeichnis, die es im Repo alle nicht gibt.
+#     Let's-Encrypt-Zertifikat selbst. (Die fruehere docker-compose.prod.yml
+#     ist am 2026-09-09 geloescht worden - sie verwies auf Dockerfile.prod,
+#     nginx.prod.conf und ein ./backup-Verzeichnis, die es nie gab.)
 #   * Uploads, PDF-Temp und die Datenbank liegen in benannten Volumes und
 #     ueberleben damit jeden Rebuild.
 #

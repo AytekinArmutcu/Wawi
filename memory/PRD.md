@@ -2687,3 +2687,62 @@ keine Auftragsverarbeiter. Resend (E-Mail, USA) und Make.com (Transport- und
 Preiskalkulation, EU) sind weiter im Einsatz und gehören dort benannt — das
 sind Angaben, die der Betreiber selbst treffen muss (AV-Verträge,
 Speicherorte). Siehe AUDIT.md §C.6.
+
+---
+
+### Dev-Compose entschärft, tote Prod-Datei entfernt (Audit-Befund #21) – 2026-09-09
+
+**Problem.** `docker-compose.yml` war die schwächste Stelle der Konfiguration:
+
+- **Mongo auf `0.0.0.0:27017`** mit dem fest eingetragenen Passwort
+  `business_central_2024`, Backend auf `0.0.0.0:8001`. Im Firmennetz oder
+  Café-WLAN war die Entwicklungsdatenbank damit für jeden im selben Netz offen.
+- **`JWT_SECRET=your-production-jwt-secret-change-this`** fest in der Datei.
+  Ein bekanntes Signaturgeheimnis heißt: wer die API erreicht, stellt sich
+  selbst einen Token für einen beliebigen Nutzer aus — Anmeldung überflüssig.
+- `mongodb/init/init-business-central.js` legte beim ersten Start einen
+  **zweiten DB-Benutzer** `business_central_user` mit Repo-Passwort an. Benutzt
+  hat ihn nie jemand: die Anwendung verbindet sich als `admin`.
+- `docker-compose.prod.yml` verwies auf `backend/Dockerfile.prod`,
+  `frontend/Dockerfile.prod`, `nginx/nginx.prod.conf` und `./backup/` — **keines
+  davon existiert**. Die Datei war nicht startbar, wurde aber in
+  `README-Docker.md` zweimal als Produktionsweg empfohlen.
+
+**Fix.**
+
+- Alle drei Ports hängen an `127.0.0.1`. Mongo bleibt veröffentlicht, damit
+  Compass und `mongosh` weiter drankommen, aber nur vom eigenen Rechner.
+- `MONGO_PASSWORD` und `JWT_SECRET` sind **Pflichtvariablen** (`${VAR:?…}`) —
+  dasselbe Muster, das der Server-Stack schon nutzt. Ohne `.env` startet der
+  Stack nicht. Neu: `.env.example` im Root (Compose liest `.env` dort
+  automatisch) plus `!.env.example` in der `.gitignore`, analog zur
+  bestehenden Ausnahme für `deploy/server.env.example`.
+- Der ungenutzte DB-Benutzer ist raus.
+- `docker-compose.prod.yml` gelöscht.
+
+> **Falle bei bestehenden Volumes.** `MONGO_INITDB_ROOT_PASSWORD` wirkt nur beim
+> allerersten Start; danach steckt das Passwort in `mongodb_data`. Wer schon
+> einen Stack laufen hatte, trägt in die `.env` das **bisherige** Passwort ein
+> (`business_central_2024`) — sonst schlägt die Anmeldung an der DB fehl. Ein
+> neues Passwort erzwingt ein Neuaufsetzen des Volumes, also Datenverlust
+> lokal. Steht so in `.env.example` und in CLAUDE.md §8.
+
+**Betroffene Dateien:** `docker-compose.yml`, `.env.example` (neu),
+`.gitignore`, `mongodb/init/init-business-central.js`,
+`docker-compose.prod.yml` (gelöscht), `README-Docker.md`, `CLAUDE.md` (§8),
+`deploy/README-Server.md`, `docker-compose.server.yml` (nur Kommentar).
+
+`README-Docker.md` enthielt das Mongo-Passwort zusätzlich siebenmal im
+Klartext in Beispielbefehlen; die lesen jetzt `$MONGO_PASSWORD` aus der `.env`.
+Die dort dokumentierten Variablennamen (`MONGO_ROOT_PASSWORD`,
+`MONGO_ROOT_USERNAME`, `MONGO_DATABASE`) passten ohnehin zu keiner
+Compose-Datei und sind korrigiert.
+
+**Verifikation.** Beide Compose-Dateien parsen; Ports und Variablen gegengelesen.
+Abgleich per Skript: die einzigen `${…}`-Variablen in `docker-compose.yml` sind
+`MONGO_PASSWORD` und `JWT_SECRET`, beide Pflicht und beide in `.env.example`
+vorhanden. `.env.example` wird versioniert, eine echte `.env` bleibt ignoriert
+(mit `git add --dry-run` gegengeprüft). Init-Skript mit `node --check` geprüft.
+Kein Treffer mehr auf `business_central_2024` außerhalb der Historien-Notizen.
+**Nicht ausgeführt:** `docker compose config` und ein echter Start — auf diesem
+Rechner ist Docker nicht installiert.

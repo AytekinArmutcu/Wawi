@@ -1097,7 +1097,8 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
 ### Lokal mit Docker
 
 ```bash
-docker-compose up -d --build          # mongodb + backend:8001 + frontend:3000 + nginx
+cp .env.example .env                  # MONGO_PASSWORD + JWT_SECRET setzen (Pflicht)
+docker-compose up -d --build          # mongodb + backend:8001 + frontend:3000
 docker-compose logs -f backend
 curl http://localhost:8001/health
 # API-Doku: http://localhost:8001/docs
@@ -1106,8 +1107,18 @@ curl http://localhost:8001/health
 Das Backend läuft im Dev-Compose mit **`--reload`** (`command:` in `docker-compose.yml`),
 Änderungen unter `./backend` sind nach ~3–4 s aktiv. Ein anonymes Volume überdeckt
 `/app/.venv` — ohne das würde der Watcher über 18.000 venv-Dateien laufen und
-zweistellige Sekunden brauchen. `docker-compose.prod.yml` bleibt beim CMD aus dem
+zweistellige Sekunden brauchen. Der Server-Stack bleibt beim CMD aus dem
 Dockerfile, dort gibt es **kein** Reload.
+
+> **Ohne `.env` startet nichts** (seit 2026-09-09, AUDIT.md #21): `MONGO_PASSWORD`
+> und `JWT_SECRET` sind Pflichtvariablen (`${VAR:?...}`). Vorher standen beide
+> fest in `docker-compose.yml` — ein bekanntes JWT-Secret heißt, dass sich jeder
+> mit Zugang zur API einen Token für einen beliebigen Nutzer ausstellen kann.
+> Alle Ports hängen jetzt an `127.0.0.1`; Mongo und Backend lauschten vorher auf
+> allen Schnittstellen. **Bestehendes Volume:** das Mongo-Passwort steckt seit
+> dem ersten Start in `mongodb_data` und ändert sich durch die Variable nicht —
+> dort das bisherige eintragen oder das Volume neu aufsetzen (siehe
+> `.env.example`).
 
 > Läuft der Container doch mal mit altem Code, meldet sich das gern als
 > **„405 Method Not Allowed"**: Der POST auf eine noch unbekannte Route fällt auf
@@ -1130,9 +1141,10 @@ Schritt 8 der Anleitung.
 > `-f` kann deshalb die Container des Server-Stacks mitreißen; Dev-Container
 > stattdessen gezielt über `docker rm -f business_central_*` entfernen.
 
-> `docker-compose.prod.yml` ist **nicht verwendbar** — es verweist auf
-> `Dockerfile.prod` (backend/frontend), `nginx/nginx.prod.conf` und `./backup/`,
-> die es alle nicht gibt. Der frühere `nginx`-Service in `docker-compose.yml`
+> `docker-compose.prod.yml` ist am 2026-09-09 **gelöscht** worden — sie verwies
+> auf `Dockerfile.prod` (backend/frontend), `nginx/nginx.prod.conf` und
+> `./backup/`, die es alle nie gab; die Datei war nicht startbar. Für den Server
+> gilt allein `docker-compose.server.yml`. Der frühere `nginx`-Service in `docker-compose.yml`
 > ist am 2026-08-20 entfernt worden: die von ihm eingebundene
 > `./nginx/nginx.conf` existierte nie (nur `nginx.conf.docker-compose-only`),
 > Docker legte die fehlende Quelle als Verzeichnis an und brach mit „not a
