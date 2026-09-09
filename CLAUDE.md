@@ -956,8 +956,44 @@ Buchhaltung → **DATEV-Export**: Zeitraum wählen, Vorschau prüfen, herunterla
 
 JWT im `localStorage`, Bearer-Header via axios-Interceptor. Für Downloads akzeptiert
 `get_current_user` den Token zusätzlich als `?token=`-Query-Parameter (siehe 7.).
-Rollen: `admin` | `employee`; feingranulare `can_view_*`-Permissions
-(`models/user.py::UserPermissions`), im Frontend über `ProtectedRoute` in `App.js`.
+Rollen: `admin` | `employee`; feingranulare `can_*`-Permissions
+(`models/user.py::UserPermissions`, 28 Flags), im Frontend über `ProtectedRoute`
+in `App.js`.
+
+**Die Rechte werden seit 2026-09-09 serverseitig geprüft** — vorher las sie
+*kein einziger* Endpunkt (AUDIT.md #3). Der Schutz hängt **am Router**, nicht an
+den 310 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`):
+
+| Methode | Handlung | Flag |
+|---|---|---|
+| GET/HEAD | view | `can_view_<modul>` |
+| POST auf eine Sammlung (`/sales-quotes`) | create | `can_create_<modul>` |
+| POST auf eine Ressource (`/sales-quotes/{id}/approve`) | edit | `can_edit_<modul>` |
+| PUT/PATCH | edit | `can_edit_<modul>` |
+| DELETE | delete | `can_delete_<modul>` |
+
+- **Am Router, damit eine neue Route automatisch geschützt ist.** Wer einen
+  Endpunkt ergänzt, muss an nichts denken; `test_permissions.py` prüft das nach.
+- **`stock` und `settings` kennen nur view und edit** — alles Schreibende fällt
+  dort auf `can_edit_*` zusammen (`MODULE_ACTIONS`).
+- **`invoices.py` führt zwei Module**: `commission_resolver` schickt alles unter
+  `/commission…` auf `commissions`, der Rest ist `accounting`.
+- **Ohne Wächter bleiben** `auth` (Login muss öffentlich sein, Registrierung und
+  Nutzerverwaltung prüfen selbst auf Admin) und `dashboard` (modulübergreifende
+  Kennzahlen, nur „angemeldet").
+- Fehlt das Rechteobjekt ganz, gilt dieselbe Regel wie im Frontend: lesen ja,
+  schreiben nein.
+
+> **Bei der Umstellung Pflicht:**
+> `python -m backend.scripts.migrate_user_permissions --apply`. Die alte
+> Registrierung vergab nur `can_view_*`; ohne den Lauf wären alle Mitarbeiter
+> schlagartig Nur-Lese-Nutzer. Das Skript stellt den bisherigen *tatsächlichen*
+> Zugriff her — wer ein Modul sehen darf, darf darin auch arbeiten. Einschränken
+> danach in Einstellungen → Mitarbeiter.
+
+Passwörter: `POST /auth/change-password` (selbst, mit aktuellem Passwort) und
+`POST /users/{id}/set-password` (Admin). Beide gab es vorher nicht — die
+Profilseite zeigte nur einen Erfolgs-Toast, ohne etwas zu senden.
 `JWT_SECRET` hat **keinen** Fallback — fehlt es, startet der Dienst nicht (Absicht).
 
 **Registrierung ist Admins vorbehalten** (seit 2026-09-09): `POST /auth/register`

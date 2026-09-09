@@ -22,6 +22,17 @@ from .auth import (  # noqa: F401
     get_current_user,
 )
 
+from .permissions import (  # noqa: F401
+    MODULE_ACTIONS,
+    action_for,
+    commission_resolver,
+    module_guard,
+    permission_flag,
+    require_admin,
+    require_permission,
+    user_has_permission,
+)
+
 from .rate_limit import (  # noqa: F401
     LOGIN_MAX_FAILURES,
     LOGIN_WINDOW_SECONDS,

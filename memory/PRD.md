@@ -2884,3 +2884,102 @@ gegengelesen.
 > wurde — eine IP, die einmal danebengriff und nie wiederkam, wäre für immer
 > im Speicher geblieben. `_prune` verwirft jetzt alles, dessen jüngster Eintrag
 > aus dem Fenster gelaufen ist.
+
+---
+
+### Rechte werden serverseitig geprüft (Audit-Befund #3) – 2026-09-09
+
+**Problem.** `UserPermissions` (`models/user.py`) führt 28 Flags. **Kein
+einziger Endpunkt hat je eines davon gelesen** — null Treffer für `can_view_`,
+`can_edit_`, `can_create_`, `can_delete_` in `backend/routes/`. Die Rechte
+wirkten ausschließlich im Frontend, und dort nur als *Routenfilter*
+(`ProtectedRoute` → `canViewModule`): sie blendeten Seiten aus. Wer die Adresse
+eines Endpunkts kannte, kam an allem vorbei. Ein „eingeschränkter" Mitarbeiter
+konnte Rechnungen stornieren, Lagerbestand löschen und Geschäftsregeln ändern.
+
+Dazu hatte `is_active` **überhaupt keine Wirkung**: „Mitarbeiter deaktivieren"
+setzte ein Feld, das niemand las. Der Betroffene arbeitete weiter, und ein Weg,
+sein Passwort zu ändern, existierte auch nicht — `UserUpdate` kennt kein
+Passwortfeld, und die Profilseite zeigte nur einen Erfolgs-Toast, **ohne
+irgendetwas zu senden**.
+
+**Fix.** Neues `routes/helpers/permissions.py`, eingehängt als Wächter **je
+Router** in `main_router.py`.
+
+| Methode | Handlung | Flag |
+|---|---|---|
+| GET/HEAD | view | `can_view_<modul>` |
+| POST auf eine Sammlung (`/sales-quotes`) | create | `can_create_<modul>` |
+| POST auf eine Ressource (`/sales-quotes/{id}/approve`) | edit | `can_edit_<modul>` |
+| PUT/PATCH | edit | `can_edit_<modul>` |
+| DELETE | delete | `can_delete_<modul>` |
+
+> **Warum am Router und nicht an 310 Endpunkten.** Nicht nur wegen des
+> kleineren Eingriffs: eine **neue Route ist damit automatisch geschützt**,
+> statt darauf zu bauen, dass niemand die Dekoration vergisst. Genau dieses
+> Vergessen ist die Fehlerart, die solche Löcher erzeugt.
+
+Der Unterschied bei POST hängt daran, ob nach dem letzten Pfadparameter noch
+ein Segment folgt. Dafür braucht der Wächter die **Pfadvorlage**
+(`/sales-quotes/{id}/approve`), nicht den konkreten Pfad — sonst wäre
+`/sales-quotes/abc/approve` nicht von einer Neuanlage zu unterscheiden. Dass
+`request.scope["route"]` in einer Router-Dependency schon steht, ist eigens
+getestet.
+
+Weitere Festlegungen:
+
+- **`stock` und `settings` kennen nur view und edit** (so das Modell); alles
+  Schreibende fällt dort auf `can_edit_*` zusammen.
+- **`invoices.py` führt zwei Module.** `commission_resolver` schickt alles unter
+  `/commission…` auf `commissions`, der Rest bleibt `accounting`.
+- **Ohne Wächter bleiben** `auth` (der Login muss öffentlich sein; Registrierung
+  und Nutzerverwaltung prüfen selbst auf Admin) und `dashboard`
+  (modulübergreifende Kennzahlen — ein einzelnes Modulrecht passt darauf nicht).
+- Fehlt das Rechteobjekt ganz, gilt dieselbe Regel wie im Frontend: lesen ja,
+  schreiben nein.
+
+Dazu: `get_current_user` prüft `is_active` (deaktivierte Zugänge fliegen sofort
+raus, auch mit gültigem Token), neu `POST /auth/change-password` (selbst, mit
+aktuellem Passwort) und `POST /users/{id}/set-password` (Admin). Der
+Admin-Reset ist keine Bequemlichkeit: es gibt kein Zurücksetzen per E-Mail, und
+ohne ihn käme ein Mitarbeiter, der sein Passwort vergisst, nur durch Löschen und
+Neuanlage wieder hinein — und verlöre die Zuordnung aller Belege auf seine ID.
+Die Profilseite sendet jetzt tatsächlich.
+
+> **Die Migration ist Pflicht, nicht optional.**
+> `python -m backend.scripts.migrate_user_permissions --apply`. Die alte
+> Registrierung vergab als Vorgabe **nur** die `can_view_*`-Flags; bei
+> praktisch jedem bestehenden Mitarbeiter stehen create/edit/delete auf
+> `false`. Ohne den Lauf wären am Tag der Umstellung alle Mitarbeiter
+> schlagartig Nur-Lese-Nutzer — niemand könnte mehr ein Angebot anlegen.
+> Das Skript stellt den **bisherigen tatsächlichen** Zugriff her: wer ein Modul
+> sehen darf, darf darin auch arbeiten. Genau so war es bis heute, nur
+> ungeprüft. Einschränken ist danach eine kaufmännische Entscheidung und gehört
+> in die Oberfläche, nicht in ein Migrationsskript. Standardlauf ist ein
+> Probelauf, `--apply` schreibt; idempotent.
+
+**Betroffene Dateien:** `backend/routes/helpers/permissions.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/helpers/auth.py`,
+`backend/routes/main_router.py`, `backend/routes/auth.py`,
+`backend/scripts/migrate_user_permissions.py` (neu),
+`backend/tests/test_permissions.py` (neu),
+`frontend/src/components/settings/ProfilePage.js`, `CLAUDE.md` (§5.8),
+`AUDIT.md` (Statusblock).
+
+**Verifikation.** `pytest tests/test_permissions.py` → **29 passed**, ohne
+Datenbank. Der Wachdienst läuft dabei an einer Mini-App durch alle vier
+Handlungen; geprüft ist insbesondere, dass „sehen dürfen" **kein** Schreiben
+erlaubt und dass die Pfadvorlage zur Verfügung steht. Über die echte App:
+**310 API-Routen, exakt eine ohne Zugriffsprüfung — `POST /api/auth/login`**,
+und das ist Absicht. Ein Test hält das fest, ein zweiter prüft je Modul
+stichprobenartig, dass der Wächter wirklich hängt. Migrationslogik
+durchgespielt: ohne Rechteobjekt → alle 28 Flags; typischer Bestand (nur view)
+→ 20 Flags ergänzt; ein Mitarbeiter, der nur den Verkauf sieht, bekommt den
+Verkauf voll und die Buchhaltung bleibt zu; zweiter Lauf ändert nichts.
+Frontend `npx craco build` → „Compiled successfully", `undefcheck` sauber.
+Gesamtsammlung 1168 Tests ohne Importfehler.
+
+**Nicht geprüft:** die ~1.100 Integrationstests und ein echter Klickdurchlauf —
+auf diesem Rechner läuft weder MongoDB noch Docker. Nach dem Deploy gehört ein
+Durchgang mit einem *eingeschränkten* Testkonto dazu; die Zuordnung
+Modul → Router ist die Stelle, an der ein Fehler auffiele.

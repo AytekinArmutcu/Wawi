@@ -68,4 +68,10 @@ async def get_current_user(
     user = await get_db().users.find_one({"id": user_id})
     if user is None:
         raise HTTPException(status_code=401, detail="User not found")
+    # Ein deaktivierter Zugang ist sofort draussen - auch mit einem Token, das
+    # noch gueltig waere. Vorher hatte `is_active` ueberhaupt keine Wirkung:
+    # "Mitarbeiter deaktivieren" aenderte ein Feld, das niemand las, und der
+    # Betroffene arbeitete bis zum Ablauf seines Tokens weiter (AUDIT.md #3).
+    if user.get("is_active") is False:
+        raise HTTPException(status_code=401, detail="Account deactivated")
     return User(**user)

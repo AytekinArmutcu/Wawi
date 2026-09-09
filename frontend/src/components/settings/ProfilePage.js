@@ -40,12 +40,20 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
       toast({ title: "Fehler", description: "Passwörter stimmen nicht überein", variant: "destructive" });
       return;
     }
-    if (passwordForm.new_password.length < 6) {
-      toast({ title: "Fehler", description: "Passwort muss mindestens 6 Zeichen lang sein", variant: "destructive" });
+    // Muss zu backend/routes/auth.py::MIN_PASSWORD_LENGTH passen.
+    if (passwordForm.new_password.length < 12) {
+      toast({ title: "Fehler", description: "Passwort muss mindestens 12 Zeichen lang sein", variant: "destructive" });
       return;
     }
     setLoading(true);
     try {
+      // Bis 2026-09-09 stand hier nur der Erfolgs-Toast: das Formular hat nie
+      // etwas gesendet, es gab gar keinen Endpunkt dafuer. Wer sein Passwort
+      // fuer geaendert hielt, benutzte weiter das alte.
+      await apiClient.post('/auth/change-password', {
+        current_password: passwordForm.current_password,
+        new_password: passwordForm.new_password
+      });
       toast({ title: "Erfolg", description: "Passwort erfolgreich geändert" });
       setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
     } catch (error) {

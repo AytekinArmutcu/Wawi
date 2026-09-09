@@ -5,10 +5,15 @@ from fastapi import APIRouter, HTTPException, Depends, Request
 from typing import List
 
 from models import User, UserCreate, UserLogin, UserUpdate, UserRole, UserPermissions
+from datetime import datetime, timezone
+
+from pydantic import BaseModel
+
 from .helpers import (
     get_db, get_current_user, create_access_token, 
     hash_password, verify_password,
     client_ip, login_account_limiter, login_ip_limiter,
+    require_admin,
 )
 
 router = APIRouter()
@@ -140,6 +145,71 @@ async def login(request: Request, user_data: UserLogin):
 
     access_token = create_access_token(data={"sub": user["id"]})
     return {"access_token": access_token, "token_type": "bearer", "user": User(**user)}
+
+
+# ============================================================================
+# PASSWORT
+# ============================================================================
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class PasswordReset(BaseModel):
+    new_password: str
+
+
+@router.post("/auth/change-password")
+async def change_password(data: PasswordChange, current_user: User = Depends(get_current_user)):
+    """Das eigene Passwort aendern.
+
+    Bis 2026-09-09 gab es diesen Weg gar nicht: `UserUpdate` kennt kein
+    Passwortfeld, und die Profilseite zeigte nur eine Erfolgsmeldung, ohne
+    etwas zu senden. Ein kompromittiertes Passwort liess sich damit nur durch
+    Loeschen des Zugangs entschaerfen.
+    """
+    db = get_db()
+    user = await db.users.find_one({"id": current_user.id})
+    if not user or not verify_password(data.current_password, user["password_hash"]):
+        raise HTTPException(status_code=400, detail="Aktuelles Passwort ist falsch")
+    if len(data.new_password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
+        )
+    await db.users.update_one(
+        {"id": current_user.id},
+        {"$set": {"password_hash": hash_password(data.new_password),
+                  "password_changed_at": datetime.now(timezone.utc)}},
+    )
+    return {"message": "Passwort geaendert"}
+
+
+@router.post("/users/{user_id}/set-password")
+async def set_user_password(user_id: str, data: PasswordReset,
+                            current_user: User = Depends(require_admin)):
+    """Passwort eines Mitarbeiters neu setzen - nur Admins.
+
+    Notwendig, weil es kein Selbstzuruecksetzen per E-Mail gibt: wer sein
+    Passwort vergisst, kaeme sonst nur durch Loeschen und Neuanlage des
+    Zugangs wieder hinein - und verloere damit die Zuordnung aller Belege,
+    die auf seine ID zeigen.
+    """
+    db = get_db()
+    if not await db.users.find_one({"id": user_id}):
+        raise HTTPException(status_code=404, detail="User not found")
+    if len(data.new_password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
+        )
+    await db.users.update_one(
+        {"id": user_id},
+        {"$set": {"password_hash": hash_password(data.new_password),
+                  "password_changed_at": datetime.now(timezone.utc)}},
+    )
+    return {"message": "Passwort gesetzt"}
 
 
 # ============================================================================
