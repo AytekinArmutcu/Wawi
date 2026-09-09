@@ -3,7 +3,7 @@ Integrationstests für die zentrale Kundendatei-Ablage (`customer_files`).
 
 Deckt ab:
 * Upload inkl. Anzeigename, Validierung (Kunde, Größe, Dateityp)
-* Download mit ``?token=`` inkl. RFC-5987-Header für Umlaut-Dateinamen
+* Download mit kurzlebigem ``?token=`` (AUDIT.md #9) inkl. RFC-5987-Header
 * Drucksachen-Liste: Fundstellen, Suche, Belegart-Filter
 * Konvertierung VA -> Angebot: eine Datei, zwei Fundstellen
 * Regression: ``PUT /purchase-orders`` darf mit Referenz-Anhängen keinen 422er
@@ -164,15 +164,28 @@ def test_upload_deduplicates_identical_content(session, customer, cleanup):
 # Download
 # ---------------------------------------------------------------------------
 
+def download_token(session, pfad: str) -> str:
+    """Kurzlebiges, pfadgebundenes Token holen (AUDIT.md #9).
+
+    Bis 2026-09-09 hing hier das Anmelde-Token als `?token=` an der URL. Der
+    Weg ist geschlossen: als Query-Parameter nimmt `get_current_user` nur noch
+    ein Download-Token.
+    """
+    r = session.post(f"{BASE_URL}/api/auth/download-token", json={"path": pfad}, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    return r.json()["token"]
+
+
 def test_download_returns_original_bytes_with_token_query(session, customer, cleanup):
     meta = upload_file(session, customer["id"], display_name="Logo 2026").json()
     cleanup.append(("customer-files", meta["id"]))
 
     # Bewusst ohne Authorization-Header: der Download läuft über window.open,
     # das keinen Header setzen kann.
+    pfad = f"/api/customer-files/{meta['id']}/download"
     r = requests.get(
-        f"{BASE_URL}/api/customer-files/{meta['id']}/download",
-        params={"token": session.jwt}, timeout=TIMEOUT,
+        f"{BASE_URL}{pfad}",
+        params={"token": download_token(session, pfad)}, timeout=TIMEOUT,
     )
     assert r.status_code == 200, r.text
     assert r.content == PDF_BYTES
@@ -193,17 +206,19 @@ def test_download_header_encodes_umlauts(session, customer, cleanup):
                        data=base64.b64encode(b"%PDF umlaut").decode()).json()
     cleanup.append(("customer-files", meta["id"]))
 
+    pfad = f"/api/customer-files/{meta['id']}/download"
     r = requests.get(
-        f"{BASE_URL}/api/customer-files/{meta['id']}/download",
-        params={"token": session.jwt}, timeout=TIMEOUT,
+        f"{BASE_URL}{pfad}",
+        params={"token": download_token(session, pfad)}, timeout=TIMEOUT,
     )
     assert r.status_code == 200
     assert "filename*=UTF-8''" in r.headers["Content-Disposition"]
 
 
 def test_download_of_unknown_file_is_404(session):
-    r = requests.get(f"{BASE_URL}/api/customer-files/gibt-es-nicht/download",
-                     params={"token": session.jwt}, timeout=TIMEOUT)
+    pfad = "/api/customer-files/gibt-es-nicht/download"
+    r = requests.get(f"{BASE_URL}{pfad}",
+                     params={"token": download_token(session, pfad)}, timeout=TIMEOUT)
     assert r.status_code == 404
 
 

@@ -118,8 +118,8 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
 
   // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
   // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
-  const downloadPDF = () => {
-    if (!openPdfInNewTab(`/order-confirmations/${confirmationId}/pdf`)) {
+  const downloadPDF = async () => {
+    if (!(await openPdfInNewTab(`/order-confirmations/${confirmationId}/pdf`))) {
       toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };

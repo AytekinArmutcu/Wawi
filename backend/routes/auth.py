@@ -14,6 +14,7 @@ from .helpers import (
     hash_password, verify_password,
     client_ip, login_account_limiter, login_ip_limiter,
     require_admin,
+    create_download_token, DOWNLOAD_TOKEN_SECONDS,
 )
 
 router = APIRouter()
@@ -145,6 +146,33 @@ async def login(request: Request, user_data: UserLogin):
 
     access_token = create_access_token(data={"sub": user["id"]})
     return {"access_token": access_token, "token_type": "bearer", "user": User(**user)}
+
+
+class DownloadTokenRequest(BaseModel):
+    path: str
+
+
+@router.post("/auth/download-token")
+async def issue_download_token(data: DownloadTokenRequest,
+                               current_user: User = Depends(get_current_user)):
+    """Kurzlebiges Token fuer **einen** Download-Pfad (AUDIT.md #9).
+
+    Beleg-PDFs oeffnet das Frontend per `window.open`; einen
+    `Authorization`-Header kann es dabei nicht setzen. Frueher hing deshalb das
+    Anmelde-Token als `?token=` an der URL - 24 Stunden gueltig, mit vollem
+    Zugriff, und damit im Access-Log, in der Browser-History und in der
+    Adresszeile des Tabs. Dieses Token gilt zwei Minuten und nur fuer den
+    angefragten Pfad.
+    """
+    pfad = (data.path or "").strip()
+    # Nur eigene API-Pfade: mit einer absoluten URL liesse sich ein Token fuer
+    # etwas ausstellen, das gar nicht zu dieser Anwendung gehoert.
+    if not pfad.startswith("/api/") or "//" in pfad[1:] or ".." in pfad:
+        raise HTTPException(status_code=400, detail="Ungueltiger Download-Pfad")
+    return {
+        "token": create_download_token(current_user.id, pfad),
+        "expires_in": DOWNLOAD_TOKEN_SECONDS,
+    }
 
 
 # ============================================================================

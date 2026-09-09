@@ -12,6 +12,9 @@ to use ``from .helpers import generate_invoice_number`` etc.
 from ._state import db, set_database, get_db  # noqa: F401
 
 from .auth import (  # noqa: F401
+    DOWNLOAD_SCOPE,
+    DOWNLOAD_TOKEN_SECONDS,
+    create_download_token,
     JWT_SECRET,
     JWT_ALGORITHM,
     JWT_EXPIRATION_HOURS,

@@ -7,7 +7,7 @@ import os
 
 import bcrypt
 import jwt
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, HTTPException, Query, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from models import User
@@ -22,6 +22,14 @@ if not JWT_SECRET:
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRATION_HOURS = 24
 
+#: Lebensdauer eines Download-Tokens. Es wird unmittelbar vor dem Klick geholt
+#: und sofort benutzt - zwei Minuten decken auch eine lahme Verbindung ab.
+DOWNLOAD_TOKEN_SECONDS = 120
+
+#: Kennzeichen im Token. Ein Anmelde-Token traegt es **nicht** und wird als
+#: Query-Parameter deshalb abgelehnt - und umgekehrt.
+DOWNLOAD_SCOPE = "download"
+
 security = HTTPBearer(auto_error=False)
 
 
@@ -30,6 +38,25 @@ def create_access_token(data: dict) -> str:
     expire = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRATION_HOURS)
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def create_download_token(user_id: str, path: str) -> str:
+    """Kurzlebiges Token fuer **genau einen** Download-Pfad (AUDIT.md #9).
+
+    Beleg-PDFs werden ueber `window.open` geoeffnet, und dabei laesst sich kein
+    `Authorization`-Header setzen. Bis 2026-09-09 wanderte deshalb das
+    **Anmelde-Token** als `?token=` in die URL - 24 Stunden gueltig, mit vollem
+    Zugriff, und damit im uvicorn-Access-Log, in der Browser-History und in der
+    Adresszeile des geoeffneten Tabs.
+
+    Dieses Token hier gilt zwei Minuten und nur fuer den Pfad, fuer den es
+    ausgestellt wurde. Wer es aus einem Log fischt, hat nichts davon.
+    """
+    ablauf = datetime.now(timezone.utc) + timedelta(seconds=DOWNLOAD_TOKEN_SECONDS)
+    return jwt.encode(
+        {"sub": user_id, "scope": DOWNLOAD_SCOPE, "path": path, "exp": ablauf},
+        JWT_SECRET, algorithm=JWT_ALGORITHM,
+    )
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
@@ -43,18 +70,25 @@ def hash_password(password: str) -> str:
 
 
 async def get_current_user(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     token: Optional[str] = Query(None, include_in_schema=False),
 ):
-    """Resolve the authenticated user from either the Authorization header
-    or the ``?token=`` query parameter. The query-param path exists specifically
-    for file downloads triggered from sandboxed iframes where injecting an
-    ``Authorization`` header is not possible (e.g. ``window.open(url)``)."""
+    """Angemeldeten Nutzer aus dem ``Authorization``-Header oder aus ``?token=``.
+
+    Der Query-Weg gibt es fuer Downloads, die ueber ``window.open`` laufen -
+    dort laesst sich kein Header setzen. Er nimmt aber **nur** ein
+    Download-Token (`create_download_token`): kurzlebig und an genau einen Pfad
+    gebunden. Ein Anmelde-Token wird dort abgelehnt, sonst waere die
+    Einschraenkung wertlos (AUDIT.md #9).
+    """
     raw_token: Optional[str] = None
+    aus_query = False
     if credentials and credentials.credentials:
         raw_token = credentials.credentials
     elif token:
         raw_token = token
+        aus_query = True
     if not raw_token:
         raise HTTPException(status_code=401, detail="Not authenticated")
     try:
@@ -64,6 +98,22 @@ async def get_current_user(
             raise HTTPException(status_code=401, detail="Invalid token")
     except jwt.PyJWTError:
         raise HTTPException(status_code=401, detail="Invalid token")
+
+    scope = payload.get("scope")
+    if aus_query:
+        if scope != DOWNLOAD_SCOPE:
+            raise HTTPException(
+                status_code=401,
+                detail="Als Query-Parameter ist nur ein Download-Token zulaessig",
+            )
+        if payload.get("path") != request.url.path:
+            raise HTTPException(
+                status_code=401,
+                detail="Download-Token gilt nicht fuer diesen Pfad",
+            )
+    elif scope == DOWNLOAD_SCOPE:
+        # Ein Download-Token oeffnet nicht die ganze API.
+        raise HTTPException(status_code=401, detail="Download-Token ist kein Anmelde-Token")
 
     user = await get_db().users.find_one({"id": user_id})
     if user is None:

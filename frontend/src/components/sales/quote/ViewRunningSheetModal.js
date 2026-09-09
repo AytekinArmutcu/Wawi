@@ -11,8 +11,8 @@ const ViewRunningSheetModal = ({ sheet, onClose }) => {
   const { toast } = useToast();
 
   // Im neuen Tab anzeigen statt herunterladen (`openPdfInNewTab`).
-  const downloadPdf = () => {
-    if (!openPdfInNewTab(`/running-sheets/by-quote/${sheet.quote_id}/pdf`)) {
+  const downloadPdf = async () => {
+    if (!(await openPdfInNewTab(`/running-sheets/by-quote/${sheet.quote_id}/pdf`))) {
       toast({ title: 'Fehler', description: 'PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen', variant: 'destructive' });
     }
   };

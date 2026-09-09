@@ -76,7 +76,7 @@ const LaufzettelButton = ({ item, toast }) => {
   // geöffnet (`utils/downloadFile.openPdfInNewTab`) — es gibt keinen
   // Zwischenschritt, auf den zu warten wäre. Bewusst kein Blob: Chrome
   // blockiert `blob:`-URLs im Iframe.
-  const openLaufzettel = () => {
+  const openLaufzettel = async () => {
     let url;
     if (item.running_sheet_id) {
       url = `/running-sheets/${item.running_sheet_id}/pdf`;
@@ -86,7 +86,7 @@ const LaufzettelButton = ({ item, toast }) => {
       toast({ title: "Hinweis", description: "Kein Laufzettel vorhanden", variant: "destructive" });
       return;
     }
-    if (!openPdfInNewTab(url)) {
+    if (!(await openPdfInNewTab(url))) {
       toast({ title: "Fehler", description: "Laufzettel konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };
@@ -659,9 +659,9 @@ const PacklistTab = ({ toast }) => {
     }
   });
 
-  const exportPdf = () => {
+  const exportPdf = async () => {
     // Im neuen Tab anzeigen statt herunterladen (`openPdfInNewTab`).
-    if (!openPdfInNewTab('/packing-items/pdf/export')) {
+    if (!(await openPdfInNewTab('/packing-items/pdf/export'))) {
       toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };

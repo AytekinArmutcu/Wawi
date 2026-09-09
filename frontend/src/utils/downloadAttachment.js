@@ -20,10 +20,10 @@ const downloadInline = (att) => {
   document.body.removeChild(link);
 };
 
-export const downloadAttachment = (att) => {
+export const downloadAttachment = async (att) => {
   if (!att) return false;
   if (att.file_id) {
-    return downloadViaServerUrl(`/customer-files/${att.file_id}/download`);
+    return await downloadViaServerUrl(`/customer-files/${att.file_id}/download`);
   }
   if (att.file_data) {
     downloadInline(att);

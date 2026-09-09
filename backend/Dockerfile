@@ -74,4 +74,10 @@ EXPOSE 8001
 #
 # --workers 1: der Zaehler der Login-Sperre lebt im Prozess. Mehrere Worker
 # haetten je einen eigenen und das Limit vervielfachte sich.
-CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*"]
+# --no-access-log: uvicorn protokolliert sonst die volle Request-Zeile
+# **inklusive Query-String**. Solange dort ein Token stand, lag es damit im
+# Klartext in `docker logs` (AUDIT.md #9). Die Download-Token sind zwar nur
+# noch zwei Minuten gueltig und an einen Pfad gebunden - im Log haben sie
+# trotzdem nichts zu suchen. Wer Zugriffe mitschreiben will, macht das in
+# Caddy, wo sich die Felder auswaehlen lassen.
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-access-log"]

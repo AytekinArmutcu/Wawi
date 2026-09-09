@@ -3439,3 +3439,69 @@ Suite: **178 failed / 762 passed / 31 errors — identisch**, null Unterschiede.
 > Beim ersten Lauf fiel `.xml` durch die Prüfung. Das war kein Testfehler,
 > sondern eine zu enge Liste: E-Rechnungen kommen als XML. Ergänzt statt den
 > Test angepasst.
+
+---
+
+### Downloads mit kurzlebigem Token statt Anmelde-Token in der URL (Audit-Befund #9) – 2026-09-09
+
+**Problem.** Beleg-PDFs öffnet das Frontend per `window.open`, und dabei lässt
+sich kein `Authorization`-Header setzen. Deshalb hing das **Anmelde-Token** als
+`?token=` an der URL — 24 Stunden gültig, mit vollem Zugriff auf die gesamte
+API. Es landete damit an drei Stellen im Klartext:
+
+- im **uvicorn-Access-Log** (die Request-Zeile enthält den Query-String) und
+  von dort in `docker logs`,
+- in der **Browser-History**,
+- in der **Adresszeile** des geöffneten Tabs, weil Beleg-PDFs bewusst `inline`
+  ausgeliefert werden.
+
+**Fix.** Ein zweiter Token-Typ: `create_download_token(user_id, path)` erzeugt
+ein Token mit `scope: "download"`, dem Zielpfad und **zwei Minuten**
+Lebensdauer. Geholt wird es unmittelbar vor dem Klick über
+`POST /auth/download-token`.
+
+`get_current_user` unterscheidet jetzt beide Wege:
+
+| Herkunft | Anmelde-Token | Download-Token |
+|---|---|---|
+| `Authorization`-Header | erlaubt | **abgelehnt** |
+| `?token=` | **abgelehnt** | erlaubt, aber nur für den eingetragenen Pfad |
+
+Beide Richtungen sind nötig: ohne die erste wäre ein Download-Token ein
+Generalschlüssel, ohne die zweite bliebe der alte Weg offen.
+
+> **Die Reihenfolge im Frontend ist nicht kosmetisch.** `window.open` muss
+> **synchron aus der Klick-Geste** laufen, sonst greift der Popup-Blocker.
+> `oeffneUndNavigiere` öffnet deshalb zuerst ein leeres Fenster, holt danach
+> das Token und leitet das Fenster um. Erst Token holen und dann öffnen hätte
+> in jedem Browser mit Popup-Schutz einen Fehler ergeben.
+
+Dazu läuft uvicorn mit `--no-access-log`. Die Download-Token sind zwar kurz
+und pfadgebunden, im Log haben sie trotzdem nichts zu suchen. Wer Zugriffe
+mitschreiben will, macht das in Caddy, wo sich die Felder auswählen lassen.
+
+**Betroffene Dateien:** `backend/routes/helpers/auth.py`,
+`backend/routes/helpers/__init__.py`, `backend/routes/auth.py`,
+`backend/Dockerfile`, `backend/tests/test_download_token.py` (neu),
+`backend/tests/test_customer_files.py`, `frontend/src/utils/downloadFile.js`
+und **14 Aufrufstellen**, die jetzt `await` verwenden und deren Handler `async`
+sind, `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_download_token.py` → **14 passed**.
+Geprüft ist beides: ein Anmelde-Token als `?token=` wird abgewiesen, ein
+Download-Token für einen **fremden Pfad** ebenfalls, und ein Download-Token im
+Header öffnet nicht die API. Der Ausgabe-Endpunkt lehnt fremde Pfade ab
+(absolute URLs, `..`, Pfade außerhalb `/api/`). Ein Test liest zusätzlich
+`downloadFile.js` und stellt sicher, dass dort kein `localStorage.getItem('token')`
+mehr steht.
+
+Frontend `npx craco build` → „Compiled successfully", `undefcheck` sauber.
+A/B-Lauf über die gesamte Suite: **alter Stand 181/759/31, neuer Stand
+178/762/31 — null Tests scheitern nur im neuen Stand.** Die drei Unterschiede
+liegen umgekehrt: `test_customer_files.py` hängte bisher das Anmelde-Token an
+die Download-URL und ist auf den neuen Endpunkt umgestellt, den es im alten
+Stand nicht gibt.
+
+> Der Build war hier das schärfste Werkzeug: `await` außerhalb einer
+> `async`-Funktion ist ein Syntaxfehler, er hat alle 14 Handler zuverlässig
+> aufgezeigt.

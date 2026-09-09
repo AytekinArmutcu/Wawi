@@ -165,8 +165,8 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
 
   // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
   // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
-  const handleDownloadPdf = (invoiceId) => {
-    if (!openPdfInNewTab(`/invoices/${invoiceId}/pdf`)) {
+  const handleDownloadPdf = async (invoiceId) => {
+    if (!(await openPdfInNewTab(`/invoices/${invoiceId}/pdf`))) {
       toast({ title: 'Fehler', description: 'PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen', variant: 'destructive' });
     }
   };

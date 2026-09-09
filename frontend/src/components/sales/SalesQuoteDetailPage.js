@@ -192,8 +192,8 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
 
   // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
   // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
-  const downloadPDF = () => {
-    if (!openPdfInNewTab(`/sales-quotes/${quoteId}/pdf`)) {
+  const downloadPDF = async () => {
+    if (!(await openPdfInNewTab(`/sales-quotes/${quoteId}/pdf`))) {
       toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };
