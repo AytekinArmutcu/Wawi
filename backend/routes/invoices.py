@@ -15,6 +15,7 @@ from models import (
     CommissionPartner, CommissionPartnerCreate,
     Commission, CommissionCreate
 )
+from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers import (
     get_db, get_current_user,
     generate_invoice_number, generate_credit_note_number, generate_dunning_number,
@@ -2026,11 +2027,10 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     if not invoice:
         raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
 
-    recipient_email = email_data.get("recipient_email")
-    if not recipient_email:
-        raise HTTPException(status_code=400, detail="Empfänger-E-Mail erforderlich")
+    # Adressformat pruefen (AUDIT.md #7).
+    recipient_email = clean_recipient(email_data.get("recipient_email"))
 
-    subject = email_data.get("subject") or f"Rechnung {invoice['invoice_number']}"
+    subject = clean_subject(email_data.get("subject"), f"Rechnung {invoice['invoice_number']}")
     message = email_data.get("message", "")
 
     customer_data = None
@@ -2084,12 +2084,11 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
             })
 
     # Custom attachment
-    custom_attachment = email_data.get("custom_attachment")
-    if custom_attachment and custom_attachment.get("content"):
-        attachments.append({
-            "filename": custom_attachment.get("filename", "Anhang.pdf"),
-            "content": custom_attachment["content"]
-        })
+    # Typ und Groesse pruefen (AUDIT.md #7): vorher ging jeder Base64-Inhalt
+    # unter jedem Dateinamen raus, auch eine .exe.
+    geprueft = clean_attachment(email_data.get("custom_attachment"))
+    if geprueft:
+        attachments.append(geprueft)
 
     result = await email_service.send_email(
         to=recipient_email,

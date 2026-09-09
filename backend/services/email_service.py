@@ -2,6 +2,7 @@
 Email Service - Centralized email sending via Resend
 Supports: Sales Inquiries, Sales Quotes, Purchase Orders, Invoices
 """
+from utils.mail_guard import clean_text_block
 import os
 import asyncio
 import resend
@@ -369,7 +370,11 @@ class EmailService:
         # Custom message block
         custom_msg_html = ""
         if custom_message and custom_message.strip():
-            custom_msg_html = f'<div style="margin: 12px 0; padding: 10px; background: #fff3cd; border: 1px solid #ffc107; border-radius: 4px;">{custom_message}</div>'
+            # Escaped (AUDIT.md #7): der Text kommt aus einem Eingabefeld und
+            # landete unverändert im Mail-HTML. Damit ließen sich fremde Links
+            # und fremdes Layout in eine Mail setzen, die mit Absender und
+            # Briefkopf der Firma beim Kunden ankommt.
+            custom_msg_html = f'<div style="margin: 12px 0; padding: 10px; background: #fff3cd; border: 1px solid #ffc107; border-radius: 4px;">{clean_text_block(custom_message)}</div>'
         
         return f"""<!DOCTYPE html>
 <html>
@@ -499,7 +504,11 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
         
         custom_msg_html = ""
         if custom_message and custom_message.strip():
-            custom_msg_html = f'<div style="margin: 12px 0; padding: 10px; background: #fff3cd; border: 1px solid #ffc107; border-radius: 4px;">{custom_message}</div>'
+            # Escaped (AUDIT.md #7): der Text kommt aus einem Eingabefeld und
+            # landete unverändert im Mail-HTML. Damit ließen sich fremde Links
+            # und fremdes Layout in eine Mail setzen, die mit Absender und
+            # Briefkopf der Firma beim Kunden ankommt.
+            custom_msg_html = f'<div style="margin: 12px 0; padding: 10px; background: #fff3cd; border: 1px solid #ffc107; border-radius: 4px;">{clean_text_block(custom_message)}</div>'
         
         return f"""<!DOCTYPE html>
 <html>

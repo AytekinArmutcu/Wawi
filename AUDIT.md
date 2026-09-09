@@ -63,6 +63,7 @@ Quick Win (Aufwand S) umsetzbar.
 | #1 Offene Registrierung | **erledigt** — Admin-Gate, Rollen-Dropdown raus, `create_admin.py` |
 | #5 WeasyPrint / Escaping | **erledigt** — Ressourcen-Filter an allen 5 Aufrufen, Nutzertexte escaped |
 | #6 Lagerentnahme (Race) | **erledigt** — atomares `$inc` mit Mengenfilter, Split reserviert vor dem Anlegen |
+| #7 Offenes Mail-Relay | **teilweise** — Freitext escaped, Anhänge begrenzt, Abweichungs-Mail an Beleg gebunden; Empfänger bleibt frei (siehe PRD) |
 | #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
 | #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
 | #3 Berechtigungen serverseitig | **erledigt** — Router-Wächter, `is_active`, Passwortwechsel, Migration |

@@ -19,6 +19,7 @@ from models import (
     OrderConfirmation,
     DecoratedArticle, DecoratedArticleCreate
 )
+from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers import (
     get_db, get_current_user,
     generate_inquiry_number, generate_quote_number,
@@ -1857,12 +1858,13 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
 
-    recipient_email = email_data.get("recipient_email")
-    if not recipient_email:
-        raise HTTPException(status_code=400, detail="Recipient email is required")
+    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
+    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
+    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    recipient_email = clean_recipient(email_data.get("recipient_email"))
 
     language = email_data.get("language", "de")
-    subject = email_data.get("subject") or f"Angebot {quote['quote_number']}"
+    subject = clean_subject(email_data.get("subject"), f"Angebot {quote['quote_number']}")
     message = email_data.get("message", "")
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
@@ -1910,12 +1912,11 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
             })
     
     # Add custom (one-time) attachment
-    custom_attachment = email_data.get("custom_attachment")
-    if custom_attachment and custom_attachment.get("content"):
-        attachments.append({
-            "filename": custom_attachment.get("filename", "Anhang.pdf"),
-            "content": custom_attachment["content"]
-        })
+    # Typ und Groesse pruefen (AUDIT.md #7): vorher ging jeder Base64-Inhalt
+    # unter jedem Dateinamen raus, auch eine .exe.
+    geprueft = clean_attachment(email_data.get("custom_attachment"))
+    if geprueft:
+        attachments.append(geprueft)
     
     result = await email_service.send_email(
         to=recipient_email,
@@ -2554,12 +2555,13 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     if not confirmation:
         raise HTTPException(status_code=404, detail="Order confirmation not found")
 
-    recipient_email = email_data.get("recipient_email")
-    if not recipient_email:
-        raise HTTPException(status_code=400, detail="Recipient email is required")
+    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
+    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
+    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    recipient_email = clean_recipient(email_data.get("recipient_email"))
 
     language = email_data.get("language", "de")
-    subject = email_data.get("subject") or f"Auftragsbestätigung {confirmation['confirmation_number']}"
+    subject = clean_subject(email_data.get("subject"), f"Auftragsbestätigung {confirmation['confirmation_number']}")
     message = email_data.get("message", "")
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
@@ -2604,12 +2606,11 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
                 "content": att["file_data"]
             })
     
-    custom_attachment = email_data.get("custom_attachment")
-    if custom_attachment and custom_attachment.get("content"):
-        attachments.append({
-            "filename": custom_attachment.get("filename", "Anhang.pdf"),
-            "content": custom_attachment["content"]
-        })
+    # Typ und Groesse pruefen (AUDIT.md #7): vorher ging jeder Base64-Inhalt
+    # unter jedem Dateinamen raus, auch eine .exe.
+    geprueft = clean_attachment(email_data.get("custom_attachment"))
+    if geprueft:
+        attachments.append(geprueft)
     
     result = await email_service.send_email(
         to=recipient_email,

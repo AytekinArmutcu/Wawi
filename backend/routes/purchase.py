@@ -16,6 +16,7 @@ from models import (
     OrderFolder, OrderFolderCreate, OrderFolderUpdate,
     ProductionPlanEntry, ProductionPlanEntryUpdate
 )
+from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers import (
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
     generate_purchase_inquiry_number,
@@ -1803,9 +1804,10 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     if not inquiry:
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
     
-    recipient_email = email_data.get("recipient_email")
-    if not recipient_email:
-        raise HTTPException(status_code=400, detail="Recipient email is required")
+    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
+    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
+    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    recipient_email = clean_recipient(email_data.get("recipient_email"))
     
     language = email_data.get("language", "de")
     include_attachments = email_data.get("include_attachments", False)
@@ -1960,9 +1962,10 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
                     })
     
     # 3. Custom file attachment (individueller Anhang)
-    custom_attachment = email_data.get("custom_attachment")
-    if custom_attachment and custom_attachment.get("content"):
-        attachments.append({"filename": custom_attachment.get("filename", "Anhang.pdf"), "content": custom_attachment["content"]})
+    # Typ und Groesse pruefen (AUDIT.md #7).
+    geprueft = clean_attachment(email_data.get("custom_attachment"))
+    if geprueft:
+        attachments.append(geprueft)
     
     result = await email_service.send_email(
         to=recipient_email,
@@ -2599,12 +2602,13 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     if not order:
         raise HTTPException(status_code=404, detail="Purchase order not found")
 
-    recipient_email = email_data.get("recipient_email")
-    if not recipient_email:
-        raise HTTPException(status_code=400, detail="Recipient email is required")
+    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
+    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
+    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    recipient_email = clean_recipient(email_data.get("recipient_email"))
 
     language = email_data.get("language", "de")
-    subject = email_data.get("subject") or f"Bestellung {order['order_number']}"
+    subject = clean_subject(email_data.get("subject"), f"Bestellung {order['order_number']}")
     message = email_data.get("message", "")
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
@@ -2647,9 +2651,10 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
             attachments.append({"filename": att.get("filename", "attachment.pdf"), "content": att["file_data"]})
     
     # Custom one-time attachment
-    custom_attachment = email_data.get("custom_attachment")
-    if custom_attachment and custom_attachment.get("content"):
-        attachments.append({"filename": custom_attachment.get("filename", "Anhang.pdf"), "content": custom_attachment["content"]})
+    # Typ und Groesse pruefen (AUDIT.md #7).
+    geprueft = clean_attachment(email_data.get("custom_attachment"))
+    if geprueft:
+        attachments.append(geprueft)
     
     result = await email_service.send_email(
         to=recipient_email,

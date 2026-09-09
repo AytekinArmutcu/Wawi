@@ -3306,3 +3306,76 @@ A/B-Lauf über die gesamte Suite, beide Stände auf frischen Datenbanken:
 **178 failed / 762 passed / 31 errors — identisch**, und die Mengen der
 fehlschlagenden Tests sind deckungsgleich (null Unterschiede in beide
 Richtungen).
+
+---
+
+### E-Mail-Versand abgesichert (Audit-Befund #7, teilweise) – 2026-09-09
+
+**Problem.** Fünf Endpunkte verschicken Post über das Resend-Konto der Firma
+und nahmen Empfänger, Betreff, Text **und** Anhang unverändert aus dem Request:
+
+- Der Freitext landete **roh** im Mail-HTML (`custom_message` →
+  `email_service`). Ein Mitarbeiter konnte damit beliebiges Markup und
+  beliebige Links unterbringen — abgeschickt mit Absenderadresse und Briefkopf
+  der Firma. Das ist der Baustein, der eine Phishing-Mail überzeugend macht.
+- Der Anhang hatte weder Endungs- noch Größenprüfung. Eine `.exe` als Base64
+  ging genauso raus wie ein PDF.
+- Die Abweichungs-Mail im Wareneingang war vollends frei: Empfänger, Betreff
+  und HTML-Rumpf kamen aus dem Request, ein Belegbezug war **optional**. Damit
+  war der Endpunkt ein allgemeiner Mailversand.
+
+**Fix.** Neues `utils/mail_guard.py`:
+
+| Helfer | wirkt auf |
+|---|---|
+| `clean_recipient` | Adressformat, keine Umbrüche, keine Mehrfachadressen im Feld |
+| `clean_subject` | Umbrüche raus, auf 200 Zeichen begrenzt, Rückfall auf die Vorgabe |
+| `clean_text_block` | escaped, `\n` bleibt als `<br>` |
+| `clean_attachment` | Endung gegen `ALLOWED_EXTENSIONS`, Größe gegen `MAX_CUSTOMER_FILE_BYTES`, Pfad aus dem Dateinamen, Base64 geprüft |
+
+Angewandt auf alle fünf Versender. Der Freitext wird zentral in
+`email_service` escaped, damit greift es für alle Aufrufer auf einmal. Die
+**Abweichungs-Mail** verlangt jetzt zwingend `order_id` + `item_index`, und
+beide müssen auf eine existierende Bestellposition zeigen — der Endpunkt kann
+nur noch das, wofür er da ist.
+
+> **Bewusst nicht umgesetzt: die Beschränkung der Empfänger** auf hinterlegte
+> Adressen, wie im Auditbericht vorgeschlagen. Beide Mail-Dialoge haben ein
+> **freies Adressfeld** (`customEmail`, `type="email"` in
+> `sales/quote/EmailModal.js` und `purchase/purchase-order-detail/EmailModal.js`),
+> und CLAUDE.md §5.9 beschreibt genau diesen Fall („bei einer frei eingetippten
+> Adresse"). Eine harte Positivliste bräche also dokumentiertes Verhalten.
+>
+> Das ist eine **kaufmännische Entscheidung**, keine technische: Soll ein
+> Mitarbeiter einen Beleg an eine beliebige Adresse schicken dürfen? Wenn nein,
+> ist die Positivliste einfach nachzurüsten (`clean_recipient` ist die eine
+> Stelle dafür). Bis dahin gilt: der Empfänger ist frei, der **Inhalt** nicht
+> mehr — und seit AUDIT.md #3 kommt ohnehin nur an die Endpunkte, wer das
+> Recht am jeweiligen Modul hat.
+
+**Betroffene Dateien:** `backend/utils/mail_guard.py` (neu),
+`backend/services/email_service.py`, `backend/routes/warehouse.py`,
+`backend/routes/sales.py`, `backend/routes/purchase.py`,
+`backend/routes/invoices.py`, `backend/tests/test_mail_guard.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_mail_guard.py` → **35 passed**.
+**Kein `send-email` wird dabei aufgerufen** — Resend verschickt mit gültigem
+Key echte Mails (CLAUDE.md §5.9). Geprüft sind stattdessen die Helfer und der
+Endpunkt bis zur Ablehnung: die Abweichungs-Mail wird ohne Belegbezug mit 400
+abgewiesen, und zwar **vor** dem Datenbankzugriff.
+
+Zusätzlich am erzeugten Mail-HTML gegengelesen: ein `<a href>` und ein
+`<img onerror>` im Freitext erscheinen in Angebots- **und** Bestellmail nur
+noch als Text, nicht als lebendes Markup.
+
+> Ein erster Selbsttest meldete fälschlich „roher Link enthalten": die
+> Zeichenkette `href="…"` steht auch in der escapten Fassung, weil
+> `clean_text_block` bewusst nur `<` und `>` ersetzt — im Elementinhalt genügt
+> das, und Anführungszeichen im Fließtext zu escapen macht deutschen Text nur
+> hässlich. Geprüft wird deshalb auf das lebende Tag, nicht auf die Adresse.
+
+A/B-Lauf über die gesamte Suite, beide Stände auf frischen Datenbanken:
+**178 failed / 762 passed / 31 errors — identisch**, null Unterschiede in
+beide Richtungen. Die Vorschau-Endpunkte der Mails laufen in dieser Suite mit
+und decken das Escaping ab.
