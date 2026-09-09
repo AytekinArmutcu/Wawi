@@ -59,4 +59,19 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 EXPOSE 8001
 
 # Run the application
-CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1"]
+#
+# --proxy-headers + --forwarded-allow-ips: hinter Caddy steht in request.client
+# sonst die IP des Proxys. Die Login-Sperre (routes/helpers/rate_limit.py)
+# zaehlte dann alle Nutzer in einen Topf - ein einziger Angreifer haette damit
+# das ganze Haus ausgesperrt. Mit den Schaltern setzt uvicorn request.client
+# aus X-Forwarded-For.
+#
+# Das "*" heisst: dem vorgelagerten Proxy wird vertraut. Das ist hier richtig,
+# weil das Backend im Server-Stack keinen veroeffentlichten Port hat und nur
+# ueber Caddy erreichbar ist (docker-compose.server.yml). Wer es direkt ins
+# Netz haengt, muss hier die IP des Proxys eintragen - sonst kann sich jeder
+# per gefaelschtem Header einen eigenen Zaehler verschaffen.
+#
+# --workers 1: der Zaehler der Login-Sperre lebt im Prozess. Mehrere Worker
+# haetten je einen eigenen und das Limit vervielfachte sich.
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*"]

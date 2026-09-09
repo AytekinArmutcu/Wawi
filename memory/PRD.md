@@ -2805,3 +2805,82 @@ Quelltext. Zusätzlich am ASGI-Objekt durchgespielt (mit
 | `GET /health` mit fremdem Origin | 200, **kein** `Allow-Origin` — der Browser lässt das Auslesen nicht zu |
 
 `pytest tests/ --collect-only` sammelt weiterhin 1124 Tests ohne Importfehler.
+
+---
+
+### Login gebremst, Zeitorakel geschlossen (Audit-Befund #23) – 2026-09-09
+
+**Problem.** `POST /auth/login` hatte keinerlei Bremse: kein Limit, keine Sperre
+nach Fehlversuchen, kein Lockout — weder im Backend noch in Caddy. Wer eine
+Mitarbeiteradresse kannte, konnte Passwörter unbegrenzt durchprobieren. Dazu
+zwei Nebenwirkungen:
+
+- **Zeitorakel:** `if not user or not verify_password(...)` schnitt bei
+  unbekannter Adresse kurz. bcrypt lief also nur für existierende Konten. Die
+  Fehlermeldung war zwar für beide Fälle gleich, die Antwortzeit nicht:
+  **≈191 ms gegen ≈0 ms** (gemessen, Kostenfaktor 12).
+- Ein per `is_active: false` deaktivierter Mitarbeiter konnte sich weiter
+  anmelden — das Feld wurde nirgends gelesen.
+
+**Fix.** Neues Modul `routes/helpers/rate_limit.py` mit einem gleitenden
+Zeitfenster: **10 Fehlversuche je 15 Minuten**, gezählt in zwei Dimensionen.
+
+| Zähler | wogegen |
+|---|---|
+| je Herkunfts-IP | ein Angreifer, der viele Konten durchgeht |
+| je E-Mail-Adresse (kleingeschrieben) | verteiltes Raten auf **ein** Konto, bei dem die IP-Zähler nie anschlagen |
+
+Darüber 429 mit `Retry-After`. Gezählt werden **nur Fehlversuche**; eine
+erfolgreiche Anmeldung räumt beide Zähler ab, der normale Betrieb läuft also
+nie in die Sperre. Bei unbekannter Adresse prüft der Endpunkt jetzt gegen einen
+Dummy-Hash, damit bcrypt in beiden Fällen läuft. `is_active` wird beim Login
+geprüft.
+
+> **Bewusst ohne Zusatzbibliothek.** `slowapi` wäre der übliche Griff, bringt
+> aber `limits` und eine optionale Redis-Anbindung mit. Hier läuft genau ein
+> uvicorn-Prozess, es geht um einen einzigen Endpunkt — und entscheidend: die
+> Bibliothek ist auf diesem Rechner nicht installierbar geprüft worden, ein
+> eigener Zähler dagegen vollständig offline testbar. Ungetesteten
+> Sicherheitscode auszuliefern wäre schlechter als 60 Zeilen selbst zu schreiben.
+
+**Zwei Fallen, die daran hängen:**
+
+- **Hinter Caddy steht in `request.client` der Proxy.** Ohne Korrektur zählten
+  alle Nutzer in einen Topf, und ein einziger Angreifer hätte das ganze Haus
+  ausgesperrt. Das `Dockerfile` startet uvicorn deshalb mit `--proxy-headers
+  --forwarded-allow-ips=*`; `client_ip()` fällt zusätzlich auf den linkesten
+  `X-Forwarded-For`-Eintrag zurück. Das `*` ist nur richtig, solange das
+  Backend keinen veröffentlichten Port hat und ausschließlich über Caddy
+  erreichbar ist (so ist `docker-compose.server.yml` gebaut).
+- **Die Zähler leben im Prozess.** `--workers 1` ist damit keine Stilfrage mehr:
+  mit mehreren Workern hätte jeder seinen eigenen Zähler und das Limit
+  vervielfachte sich. Ein Neustart setzt sie zurück.
+
+**Warum 10 und nicht 5:** Es gibt **keinen** Weg, ein Passwort selbst
+zurücksetzen zu lassen, und auch kein Admin kann eines setzen (AUDIT.md #3, noch
+offen). Wer sich aussperrt, käme ohne Datenbankzugriff nicht wieder hinein. Zehn
+Versuche decken Vertipper reichlich ab und bremsen Durchprobieren trotzdem auf
+unter 1.000 Versuche pro Tag und Adresse. Der Preis der Konto-Sperre: wer eine
+Adresse kennt, kann sie 15 Minuten blockieren — das trifft ein Konto, nicht den
+Dienst, und heilt von selbst.
+
+**Betroffene Dateien:** `backend/routes/helpers/rate_limit.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/auth.py`,
+`backend/Dockerfile`, `backend/tests/test_login_rate_limit.py` (neu),
+`CLAUDE.md` (§5.8), `AUDIT.md` (Statusblock).
+
+**Verifikation.** `pytest tests/test_login_rate_limit.py` → **15 passed**, ohne
+Datenbank und ohne Wartezeiten (die Uhr wird injiziert). Abgedeckt: Grenze,
+gleitendes Fenster, Trennung der Schlüssel, Zurücksetzen bei Erfolg, gestaffelte
+Versuche laufen nie in die Sperre, Speicher wächst nicht unbegrenzt,
+IP-Ermittlung mit und ohne `X-Forwarded-For`. Der 429-Fall ist auch am Endpunkt
+geprüft — die Sperre greift **vor** dem Datenbankzugriff, ein Angreifer kommt
+also gar nicht erst bis zur Datenbank. Zeitangleich gemessen: 191,3 ms gegen
+191,4 ms (vorher ≈191 gegen ≈0). Die `CMD`-Zeile des Dockerfiles als JSON
+gegengelesen.
+
+> Ein Testlauf deckte eine echte Schwäche der ersten Fassung auf: abgelaufene
+> Einträge wurden nur aufgeräumt, wenn genau ihr Schlüssel wieder angefasst
+> wurde — eine IP, die einmal danebengriff und nie wiederkam, wäre für immer
+> im Speicher geblieben. `_prune` verwirft jetzt alles, dessen jüngster Eintrag
+> aus dem Fenster gelaufen ist.

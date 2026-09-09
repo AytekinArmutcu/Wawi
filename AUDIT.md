@@ -56,6 +56,20 @@ dann `POST /settings/reset-database`.
 Gesamt: 59 Befunde — 6 kritisch, 21 hoch, 17 mittel, 15 niedrig. Davon sind 26 als
 Quick Win (Aufwand S) umsetzbar.
 
+### Stand der Umsetzung (2026-09-09)
+
+| Befund | Status |
+|---|---|
+| #1 Offene Registrierung | **erledigt** — Admin-Gate, Rollen-Dropdown raus, `create_admin.py` |
+| #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
+| #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
+| #23 Brute Force | **erledigt** — Login gebremst, Zeitorakel geschlossen, `is_active` beim Login |
+| #24 CORS | **erledigt** — `CORS_ORIGINS` wird gelesen, Methoden und Header eingeschränkt |
+| alle übrigen | offen |
+
+Die Fundstellen unten beschreiben weiterhin den **Ausgangszustand**; was daraus
+geworden ist, steht je Fix in `memory/PRD.md`.
+
 ---
 
 ## A) Befunde

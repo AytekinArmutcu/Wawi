@@ -1,13 +1,14 @@
 """
 Auth & User Routes für das ERP-System
 """
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from typing import List
 
 from models import User, UserCreate, UserLogin, UserUpdate, UserRole, UserPermissions
 from .helpers import (
     get_db, get_current_user, create_access_token, 
-    hash_password, verify_password
+    hash_password, verify_password,
+    client_ip, login_account_limiter, login_ip_limiter,
 )
 
 router = APIRouter()
@@ -85,15 +86,58 @@ async def register(user_data: UserCreate, current_user: User = Depends(get_curre
     return user
 
 
+#: Wird geprueft, wenn es die E-Mail-Adresse gar nicht gibt. Ohne das lief
+#: bcrypt nur bei existierenden Konten (~250 ms) und fehlte sonst (~1 ms) - die
+#: Antwortzeit verriet damit, welche Adressen im Haus sind, obwohl die
+#: Fehlermeldung fuer beide Faelle dieselbe ist.
+_DUMMY_PASSWORD_HASH = hash_password("nur-zum-angleichen-der-antwortzeit")
+
+
+def _too_many_attempts(retry_after: float) -> HTTPException:
+    seconds = max(1, int(retry_after + 0.5))
+    return HTTPException(
+        status_code=429,
+        detail=f"Zu viele Anmeldeversuche. Bitte in {seconds} Sekunden erneut versuchen.",
+        headers={"Retry-After": str(seconds)},
+    )
+
+
 @router.post("/auth/login")
-async def login(user_data: UserLogin):
-    """Login and receive JWT token"""
+async def login(request: Request, user_data: UserLogin):
+    """Anmelden und ein JWT erhalten.
+
+    Gebremst wird in zwei Dimensionen (AUDIT.md #23): je Herkunfts-IP und je
+    E-Mail-Adresse. Gezaehlt werden nur **Fehlversuche**; eine erfolgreiche
+    Anmeldung raeumt beide Zaehler ab, damit der normale Betrieb nie in die
+    Sperre laeuft.
+    """
+    ip = client_ip(request)
+    account = (user_data.email or "").strip().lower()
+
+    for limiter, key in ((login_ip_limiter, ip), (login_account_limiter, account)):
+        wait = limiter.retry_after(key)
+        if wait is not None:
+            raise _too_many_attempts(wait)
+
     db = get_db()
-    
     user = await db.users.find_one({"email": user_data.email})
-    if not user or not verify_password(user_data.password, user["password_hash"]):
+
+    # Immer pruefen, auch ohne Treffer - siehe _DUMMY_PASSWORD_HASH.
+    password_ok = verify_password(
+        user_data.password, user["password_hash"] if user else _DUMMY_PASSWORD_HASH
+    )
+
+    # Ein deaktivierter Zugang kommt nicht mehr hinein. Bereits ausgegebene
+    # Tokens bleiben bis zu ihrem Ablauf gueltig - `get_current_user` prueft
+    # `is_active` noch nicht (AUDIT.md #3).
+    if not user or not password_ok or user.get("is_active") is False:
+        login_ip_limiter.record_failure(ip)
+        login_account_limiter.record_failure(account)
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    
+
+    login_ip_limiter.reset(ip)
+    login_account_limiter.reset(account)
+
     access_token = create_access_token(data={"sub": user["id"]})
     return {"access_token": access_token, "token_type": "bearer", "user": User(**user)}
 

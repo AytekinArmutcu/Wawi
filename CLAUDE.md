@@ -960,6 +960,31 @@ Rollen: `admin` | `employee`; feingranulare `can_view_*`-Permissions
 (`models/user.py::UserPermissions`), im Frontend über `ProtectedRoute` in `App.js`.
 `JWT_SECRET` hat **keinen** Fallback — fehlt es, startet der Dienst nicht (Absicht).
 
+**Registrierung ist Admins vorbehalten** (seit 2026-09-09): `POST /auth/register`
+verlangt einen Admin-Token, Passwörter mindestens `MIN_PASSWORD_LENGTH` = 12
+Zeichen. Den ersten Admin legt `backend/scripts/create_admin.py` an — über die
+API ginge es nicht, dafür bräuchte man schon einen.
+
+**Der Login ist gebremst** (`routes/helpers/rate_limit.py`): 10 Fehlversuche je
+15 Minuten, gezählt **je Herkunfts-IP und je E-Mail-Adresse**; darüber 429 mit
+`Retry-After`. Nur Fehlversuche zählen, eine erfolgreiche Anmeldung räumt beide
+Zähler ab. Zwei Dinge hängen daran:
+
+- **Die Zähler leben im Prozess.** Deshalb `--workers 1` im `Dockerfile` — mit
+  mehreren Workern hätte jeder seinen eigenen und das Limit vervielfachte sich.
+  Für mehrere Prozesse bräuchte es einen gemeinsamen Speicher (Redis).
+- **Hinter Caddy steht in `request.client` der Proxy.** Ohne Korrektur zählten
+  alle Nutzer in einen Topf und ein einziger Angreifer sperrte das ganze Haus
+  aus. Dagegen läuft uvicorn mit `--proxy-headers --forwarded-allow-ips=*`;
+  das ist nur richtig, solange das Backend keinen veröffentlichten Port hat
+  und ausschließlich über Caddy erreichbar ist.
+
+Beim Login wird zusätzlich `is_active` geprüft — ein deaktivierter Zugang kommt
+nicht mehr hinein. **Bereits ausgegebene Tokens bleiben gültig**, bis
+`get_current_user` das ebenfalls prüft (AUDIT.md #3, offen). Bei unbekannter
+E-Mail läuft bcrypt gegen einen Dummy-Hash weiter, sonst verriete die
+Antwortzeit (≈191 ms gegen ≈0 ms), welche Adressen es gibt.
+
 ### 5.9 Druckdaten am E-Mail-Versand
 
 Die Positionsanhänge (`item.attachments[]`, Referenzen auf `customer_files`)
