@@ -3740,6 +3740,13 @@ und nicht bloß theoretisch. Die bestehenden Rechnungs-Suiten
 liefern auf beiden Ständen **identisch 71 passed / 5 failed**; die fünf sind
 vorbestehend (vier davon PDF-Rendering, lokal ohne passendes Pango).
 
+**Oberfläche.** Ein Wächter, dessen Meldung niemand sieht, ist halb umgesetzt.
+`OutgoingInvoicesTab` sperrt deshalb bei `paid` das Status-Auswahlfeld und
+blendet „Bearbeiten" aus (bei `storniert` war beides schon vorher weg), und die
+Fehlerzweige zeigen den Servertext als Toast statt ihn nur in die Konsole zu
+schreiben. Drei davon riefen `window.alert` auf — in der Sandbox blockiert
+(§7), die Meldung wäre also gar nicht angekommen.
+
 **Folge fürs Aufräumen.** Belege in einem Endzustand lassen sich nicht mehr
 über die API löschen — das ist der Kern des Fixes, aber es heißt auch, dass
 Testläufe bezahlte und stornierte Rechnungen hinterlassen. Die neue Suite

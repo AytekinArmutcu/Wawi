@@ -112,13 +112,21 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   // ---- Form Handlers ----
   const resetForm = () => { setFormData({ ...EMPTY_FORM }); setEditingInvoice(null); setShowModal(false); };
 
+  // Der Server lehnt gebuchte Belege jetzt mit 409 ab (AUDIT.md #13). Ohne
+  // diese Meldung passierte auf einen Klick sichtbar gar nichts.
+  const zeigeFehler = (e, fallback) => {
+    console.error(fallback, e);
+    toast({ title: 'Nicht möglich', description: e?.response?.data?.detail || fallback,
+            variant: 'destructive' });
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
       if (editingInvoice) await apiClient.put(`/invoices/${editingInvoice.id}`, formData);
       else await apiClient.post('/invoices', formData);
       fetchInvoices(); resetForm();
-    } catch (e) { console.error('Fehler beim Speichern:', e); }
+    } catch (e) { zeigeFehler(e, 'Fehler beim Speichern'); }
   };
 
   const handleEdit = (invoice) => {
@@ -150,7 +158,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   const handleDelete = async (id) => {
     if ((await confirm('Rechnung wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.'))) {
       try { await apiClient.delete(`/invoices/${id}`); fetchInvoices(); }
-      catch (e) { console.error('Fehler beim Löschen:', e); }
+      catch (e) { zeigeFehler(e, 'Fehler beim Löschen'); }
     }
   };
 
@@ -160,7 +168,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
       if (inv) { openPaymentModal(inv); return; }
     }
     try { await apiClient.put(`/invoices/${invoiceId}/status`, { status: newStatus }); fetchInvoices(); }
-    catch (e) { console.error('Fehler beim Status-Update:', e); }
+    catch (e) { zeigeFehler(e, 'Fehler beim Status-Update'); fetchInvoices(); }
   };
 
   // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
@@ -313,7 +321,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         payment_method: paymentForm.payment_method,
       });
       setShowPaymentModal(false); setPaymentInvoice(null); setPaymentInfo(null); fetchInvoices();
-    } catch (e) { alert(e.response?.data?.detail || 'Fehler beim Bestätigen der Zahlung'); }
+    } catch (e) { zeigeFehler(e, 'Fehler beim Bestätigen der Zahlung'); }
   };
 
   const toggleCreditNote = (id) => {
@@ -356,7 +364,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         vorkasse_amount: parseFloat(vorkasseForm.amount) || 0, vorkasse_paid_date: vorkasseForm.date,
       });
       setShowVorkasseModal(false); setVorkasseInvoice(null); fetchInvoices();
-    } catch (e) { alert(e.response?.data?.detail || 'Fehler beim Vermerken der Vorkasse'); }
+    } catch (e) { zeigeFehler(e, 'Fehler beim Vermerken der Vorkasse'); }
   };
 
   const handleCreateFinalInvoice = (invoice) => {
@@ -375,7 +383,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         : r.difference < 0 ? `Gutschrift: ${Math.abs(r.difference).toFixed(2)} EUR` : 'Ausgeglichen';
       alert(`Schlussrechnung ${r.invoice_number} erstellt.\n\nVorkasse: ${r.vorkasse_amount.toFixed(2)} EUR\nWarenwert: ${r.final_amount.toFixed(2)} EUR\n${diffText}`);
       setShowFinalInvoiceModal(false); setFinalInvoiceSource(null); fetchInvoices();
-    } catch (e) { alert(e.response?.data?.detail || 'Fehler beim Erstellen der Schlussrechnung'); }
+    } catch (e) { zeigeFehler(e, 'Fehler beim Erstellen der Schlussrechnung'); }
   };
 
   return (
@@ -473,6 +481,10 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
                         <span className="badge badge-error text-xs">Stornorechnung</span>
                       ) : (
                         <select value={invoice.status} onChange={(e) => handleStatusChange(invoice.id, e.target.value)}
+                          disabled={invoice.status === 'paid'}
+                          title={invoice.status === 'paid'
+                            ? 'Bezahlte Rechnungen sind gebucht — Korrekturen laufen über Storno oder Gutschrift'
+                            : undefined}
                           className={`badge ${statusBadge.color} border-none text-xs`} style={{ appearance: 'none', background: 'transparent' }}>
                           {statusOptions.filter(o => o.value !== 'storniert').map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select>
@@ -485,7 +497,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
                         {!isStorno && !isStorniert && invoice.status !== 'paid' && (
                           <button onClick={() => openPaymentModal(invoice)} className="btn btn-sm btn-primary" title="Zahlung bestätigen" data-testid="confirm-payment-btn"><CreditCard className="h-3 w-3" /></button>
                         )}
-                        {!isStorno && !isStorniert && (
+                        {!isStorno && !isStorniert && invoice.status !== 'paid' && (
                           <button onClick={() => handleEdit(invoice)} className="btn btn-sm btn-secondary" title="Bearbeiten" data-testid="edit-invoice-btn"><Edit className="h-3 w-3" /></button>
                         )}
 
