@@ -3676,3 +3676,73 @@ Stand): drei Unterschiede, alle **datenabhängig** und keine Regression —
 `test_split_off.py::test_los_ohne_herkunft_…` (bekannt) und zwei aus
 `test_variant_name_fix.py`, die auf **beiden** Ständen scheitern, wenn man sie
 einzeln laufen lässt. #12 fasst ausschließlich `routes/sales.py` an.
+
+---
+
+### Statuswächter bei den Rechnungen (Audit-Befund #13) – 2026-09-09
+
+**Problem.** Eine Rechnung ist ein Buchungsbeleg — im Code war sie ein
+beliebig überschreibbares Dokument. Fünf Lücken auf einmal:
+
+1. **Ändern und Löschen in jedem Zustand.** Auch `paid`, `storniert` und nach
+   `datev_exported_at`. Der Doppelbuchungsschutz des DATEV-Exports (§5.7) hängt
+   genau an diesem Feld und sieht eine spätere Änderung nicht — Stapel und
+   System laufen auseinander, ohne dass es jemandem auffällt.
+2. **`PUT /status` ohne Richtung.** `paid → draft`, danach neue Beträge: der
+   Zahlungseingang war spurlos weg.
+3. **Storno und Gutschrift wussten nichts voneinander.** Beides zur selben
+   Rechnung heißt, der Kunde bekommt zweimal Geld zurück.
+4. **Vorkasse überschrieb `paid_amount`** und setzte *jede* Rechnung auf
+   `paid` — auch bei einer Anzahlung von 100 EUR auf 595 EUR. Die Rechnung
+   verschwand damit aus dem Mahnwesen.
+5. **Schlussrechnungen beliebig oft.** `vorkasse_invoice_id` wurde jedes Mal
+   überschrieben; alle waren beim Kunden fällig, nur die letzte noch auffindbar.
+
+**Fix.** Drei kleine Wächter in `routes/invoices.py`, an den Endpunkten
+aufgerufen statt in jeder Route neu geschrieben:
+
+```python
+FINALE_STATUS = ("paid", "storniert")
+
+assert_aenderbar(invoice, aktion)     # DATEV-Export oder Endzustand -> 409
+assert_status_wechsel(invoice, neu)   # aus einem Endzustand kein Rückweg
+folgebelege_der_rechnung(db, invoice) # Gutschrift/Storno/Schlussrechnung/Mahnung
+```
+
+**Wo der Wächter bewusst *nicht* greift**, ist die eigentliche Denkarbeit:
+
+| Weg | erlaubt nach `paid` / DATEV-Export? | warum |
+|---|---|---|
+| `PUT /invoices/{id}` | nein | Beträge sind gebucht |
+| `DELETE` | nein | dito, zusätzlich Folgebelege |
+| `PUT /status` | nur *in* den Endzustand hinein | eine exportierte Rechnung wird später bezahlt |
+| Storno | **ja** | der Storno ist der *richtige* Weg, einen gebuchten Beleg zu korrigieren |
+| Gutschrift | **ja**, aber nicht zusätzlich zum Storno | sonst zweimal erstattet |
+
+Der DATEV-Export sperrt also den **Inhalt**, nicht den Zahlungsweg. Ein
+pauschales „exportiert ⇒ nichts geht mehr" hätte genau die zwei Wege
+blockiert, die eine falsche Rechnung heilen.
+
+Dazu am Rande: `mark-vorkasse` prüft den Betrag jetzt (Zahl, nicht negativ),
+lehnt eine zweite Vorkasse und eine Rechnung mit bereits erfassten Zahlungen
+ab und setzt `paid` **nur, wenn die Vorauszahlung den Beleg deckt**. Der
+Gesamtbetrag kommt wie in `payment-info` aus dem Modell; die Abweichung zu
+`document_totals` ist Befund #17 und bleibt offen.
+
+**Betroffene Dateien:** `backend/routes/invoices.py`,
+`backend/tests/test_invoice_status_guards.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_invoice_status_guards.py` → **29 passed**.
+Gegen den Stand **ohne** #13 scheitern 13 davon — die Lücken sind also real
+und nicht bloß theoretisch. Die bestehenden Rechnungs-Suiten
+(`vorkasse_schlussrechnung`, `final_invoice_modal`, `storno_invoice`,
+`dunning_mahnwesen`, `skonto_payment`, `payment_method`, `invoice_refactor`)
+liefern auf beiden Ständen **identisch 71 passed / 5 failed**; die fünf sind
+vorbestehend (vier davon PDF-Rendering, lokal ohne passendes Pango).
+
+**Folge fürs Aufräumen.** Belege in einem Endzustand lassen sich nicht mehr
+über die API löschen — das ist der Kern des Fixes, aber es heißt auch, dass
+Testläufe bezahlte und stornierte Rechnungen hinterlassen. Die neue Suite
+räumt deshalb über die Datenbank auf, und zwar ausschließlich Dokumente mit
+ihrer eigenen Laufmarke im Feld `notes`. Für alte Suiten bleibt der
+Datenbank-Reset in den Einstellungen der Weg.

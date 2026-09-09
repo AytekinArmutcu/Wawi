@@ -31,6 +31,105 @@ router = APIRouter()
 
 
 # ============================================================================
+# STATUSWAECHTER (AUDIT.md #13)
+# ============================================================================
+#
+# Eine Rechnung ist ein Buchungsbeleg. Bis 2026-09-09 liess sie sich in jedem
+# Zustand aendern und loeschen, `PUT /status` kannte keine Richtung, und Storno
+# und Gutschrift wussten nichts voneinander:
+#
+# * bezahlte Rechnung stornieren **und** gutschreiben -> der Kunde bekommt
+#   zweimal Geld zurueck,
+# * `paid -> draft` und danach neue Betraege eintragen,
+# * eine bereits an DATEV uebergebene Rechnung nachtraeglich aendern - der
+#   Doppelbuchungsschutz (CLAUDE.md 5.7) haengt an `datev_exported_at` und
+#   sieht die Aenderung nicht; Stapel und System laufen auseinander.
+#
+# Fuer die Buchhaltung ist die Unveraenderbarkeit gebuchter Belege eine
+# Anforderung (GoBD), kein Komfortthema.
+
+#: Aus diesen Staenden gibt es keinen Rueckweg. Korrigiert wird ueber einen
+#: **neuen** Beleg - Storno oder Gutschrift -, nie durch Ueberschreiben.
+FINALE_STATUS = ("paid", "storniert")
+
+STATUS_TEXT = {
+    "paid": "bezahlt",
+    "storniert": "storniert",
+    "sent": "versendet",
+    "draft": "Entwurf",
+    "overdue": "ueberfaellig",
+    "cancelled": "abgebrochen",
+}
+
+
+def _status_text(status) -> str:
+    return STATUS_TEXT.get(status, str(status))
+
+
+def assert_aenderbar(invoice: dict, aktion: str) -> None:
+    """Inhaltliche Aenderung an einer gebuchten Rechnung verbieten.
+
+    Gilt fuer `PUT /invoices/{id}` und das Loeschen - **nicht** fuer den
+    Zahlungsweg und nicht fuer Storno oder Gutschrift: eine exportierte
+    Rechnung wird spaeter bezahlt, und der Storno ist gerade der richtige Weg,
+    sie zu korrigieren.
+    """
+    if invoice.get("datev_exported_at"):
+        raise HTTPException(
+            status_code=409,
+            detail=(f"{aktion} nicht moeglich: Die Rechnung wurde bereits an DATEV "
+                    f"uebergeben. Korrekturen laufen ueber Storno oder Gutschrift."),
+        )
+    status = invoice.get("status")
+    if status in FINALE_STATUS:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"{aktion} nicht moeglich: Die Rechnung ist {_status_text(status)}. "
+                    f"Korrekturen laufen ueber Storno oder Gutschrift."),
+        )
+
+
+def assert_status_wechsel(invoice: dict, neu: str) -> None:
+    """Aus `paid` und `storniert` fuehrt kein Weg zurueck."""
+    alt = invoice.get("status")
+    if alt == neu or alt not in FINALE_STATUS:
+        return
+    raise HTTPException(
+        status_code=409,
+        detail=(f"Die Rechnung ist {_status_text(alt)} - der Status laesst sich nicht "
+                f"mehr auf '{_status_text(neu)}' setzen. Korrekturen laufen ueber "
+                f"Storno oder Gutschrift."),
+    )
+
+
+async def folgebelege_der_rechnung(db, invoice: dict) -> list:
+    """Belege, die auf diese Rechnung zeigen und ohne sie ins Leere liefen.
+
+    Das Storno-Dokument selbst bleibt loeschbar - es ist der *Kindbeleg*, und
+    sein Original steht ohnehin auf `storniert` und faellt schon ueber den
+    Status.
+    """
+    treffer = []
+    rid = invoice.get("id")
+
+    gutschriften = await db.credit_notes.find(
+        {"original_invoice_id": rid}, {"_id": 0, "credit_note_number": 1}).to_list(50)
+    treffer += [g.get("credit_note_number") or "Gutschrift" for g in gutschriften]
+
+    kinder = await db.invoices.find(
+        {"$or": [{"storno_of_invoice_id": rid}, {"vorkasse_invoice_id": rid}]},
+        {"_id": 0, "invoice_number": 1},
+    ).to_list(50)
+    treffer += [k.get("invoice_number") or "Rechnung" for k in kinder]
+
+    mahnungen = await db.dunning_processes.find(
+        {"invoice_id": rid}, {"_id": 0, "dunning_number": 1}).to_list(50)
+    treffer += [m.get("dunning_number") or "Mahnung" for m in mahnungen]
+
+    return treffer
+
+
+# ============================================================================
 # INVOICE ROUTES
 # ============================================================================
 
@@ -192,6 +291,7 @@ async def update_invoice(invoice_id: str, invoice_data: dict, current_user: User
     existing = await db.invoices.find_one({"id": invoice_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Invoice not found")
+    assert_aenderbar(existing, "Aendern")
     
     invoice_data = filter_update(invoice_data, Invoice, INVOICE_GESPERRT)
     invoice_data["updated_at"] = datetime.now(timezone.utc)
@@ -209,9 +309,20 @@ async def delete_invoice(invoice_id: str, current_user: User = Depends(get_curre
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    result = await db.invoices.delete_one({"id": invoice_id})
-    if result.deleted_count == 0:
+    invoice = await db.invoices.find_one({"id": invoice_id})
+    if not invoice:
         raise HTTPException(status_code=404, detail="Invoice not found")
+    assert_aenderbar(invoice, "Loeschen")
+    
+    folgebelege = await folgebelege_der_rechnung(db, invoice)
+    if folgebelege:
+        raise HTTPException(
+            status_code=409,
+            detail=("Loeschen nicht moeglich: Es haengen Folgebelege daran ("
+                    + ", ".join(folgebelege) + ")."),
+        )
+    
+    await db.invoices.delete_one({"id": invoice_id})
     return {"message": "Invoice deleted successfully"}
 
 
@@ -228,6 +339,22 @@ async def create_credit_note(credit_note_data: CreditNoteCreate, current_user: U
     original_invoice = await db.invoices.find_one({"id": credit_note_data.original_invoice_id})
     if not original_invoice:
         raise HTTPException(status_code=404, detail="Original invoice not found")
+    
+    # Gegenstueck zur Pruefung im Storno-Endpunkt (AUDIT.md #13): eine bereits
+    # stornierte Rechnung ist vollstaendig rueckabgewickelt, eine Gutschrift
+    # darauf erstattet ein zweites Mal.
+    if original_invoice.get("status") == "storniert":
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Die Rechnung wurde bereits storniert "
+                    f"({original_invoice.get('storno_invoice_number') or 'Storno'}) - "
+                    f"eine Gutschrift wuerde den Betrag doppelt erstatten."),
+        )
+    if original_invoice.get("is_storno"):
+        raise HTTPException(
+            status_code=409,
+            detail="Zu einer Storno-Rechnung gibt es keine Gutschrift.",
+        )
     
     credit_note_number = await generate_credit_note_number()
     
@@ -994,12 +1121,19 @@ async def update_invoice_status(invoice_id: str, status_data: dict, current_user
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid status")
     
-    result = await db.invoices.update_one(
+    # Erst lesen, dann pruefen: aus `paid` und `storniert` gibt es keinen
+    # Rueckweg (AUDIT.md #13). Vorher lief der Wechsel in jede Richtung -
+    # `paid -> draft`, danach neue Betraege, und der Zahlungseingang war
+    # spurlos weg.
+    invoice = await db.invoices.find_one({"id": invoice_id})
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    assert_status_wechsel(invoice, invoice_status.value)
+    
+    await db.invoices.update_one(
         {"id": invoice_id},
         {"$set": {"status": invoice_status.value, "updated_at": datetime.now(timezone.utc)}}
     )
-    if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Invoice not found")
     
     return {"message": "Invoice status updated successfully"}
 
@@ -1024,6 +1158,18 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
         raise HTTPException(status_code=400, detail="Rechnung ist bereits storniert")
     if original.get("is_storno"):
         raise HTTPException(status_code=400, detail="Eine Storno-Rechnung kann nicht erneut storniert werden")
+    
+    # Storno **und** Gutschrift zur selben Rechnung heisst: der Kunde bekommt
+    # zweimal Geld zurueck (AUDIT.md #13).
+    gutschrift = await db.credit_notes.find_one(
+        {"original_invoice_id": invoice_id}, {"_id": 0, "credit_note_number": 1})
+    if gutschrift:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Zur Rechnung gibt es bereits die Gutschrift "
+                    f"{gutschrift.get('credit_note_number')} - ein zusaetzlicher Storno "
+                    f"wuerde den Betrag doppelt erstatten."),
+        )
     
     original_obj = Invoice(**original)
     storno_number = await generate_storno_number()
@@ -1335,15 +1481,41 @@ async def mark_invoice_as_vorkasse(invoice_id: str, data: dict = Body(...), curr
     if not invoice:
         raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
     
+    # Der Vermerk ueberschreibt `paid_amount` und den Status. Auf einer
+    # Rechnung, an der schon Zahlungen haengen, ist das Datenverlust; auf einer
+    # bereits vermerkten macht er die erste Vorkasse unsichtbar (AUDIT.md #13).
+    if invoice.get("is_vorkasse"):
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Die Rechnung ist bereits als Vorkasse vermerkt "
+                    f"({invoice.get('vorkasse_amount')} EUR)."),
+        )
+    if invoice.get("payments"):
+        raise HTTPException(
+            status_code=409,
+            detail="Zur Rechnung sind bereits Zahlungen erfasst - Vorkasse waere ein Rueckschritt.",
+        )
+    assert_aenderbar(invoice, "Vorkasse vermerken")
+    
     vorkasse_amount = data.get("vorkasse_amount", 0)
+    if isinstance(vorkasse_amount, bool) or not isinstance(vorkasse_amount, (int, float)):
+        raise HTTPException(status_code=422, detail="vorkasse_amount muss eine Zahl sein")
+    if vorkasse_amount < 0:
+        raise HTTPException(status_code=422, detail="vorkasse_amount darf nicht negativ sein")
     paid_date = data.get("vorkasse_paid_date") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    
+    # `paid` nur, wenn die Vorauszahlung den Beleg auch deckt. Vorher stand
+    # **jede** Rechnung danach auf bezahlt, auch bei einer Anzahlung von 100 EUR
+    # auf 595 EUR - im Mahnwesen tauchte sie damit nie wieder auf.
+    # (Der Gesamtbetrag kommt wie in `payment-info` aus dem Modell; die
+    # Abweichung zu `document_totals` ist AUDIT.md #17 und offen.)
+    gedeckt = vorkasse_amount + 0.01 >= Invoice(**invoice).gross_total
     
     update = {
         "is_vorkasse": True,
         "vorkasse_amount": vorkasse_amount,
         "paid_amount": vorkasse_amount,
         "paid_date": paid_date,
-        "status": "paid",
         "payments": invoice.get("payments", []) + [{
             "date": paid_date,
             "amount": vorkasse_amount,
@@ -1356,9 +1528,12 @@ async def mark_invoice_as_vorkasse(invoice_id: str, data: dict = Body(...), curr
         }],
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
+    if gedeckt:
+        update["status"] = "paid"
     
     await db.invoices.update_one({"id": invoice_id}, {"$set": update})
-    return {"message": "Vorkasse vermerkt", "vorkasse_amount": vorkasse_amount}
+    return {"message": "Vorkasse vermerkt", "vorkasse_amount": vorkasse_amount,
+            "status": update.get("status", invoice.get("status"))}
 
 
 @router.post("/invoices/{invoice_id}/create-final-invoice")
@@ -1377,6 +1552,17 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
         raise HTTPException(status_code=404, detail="Vorkasse-Rechnung nicht gefunden")
     if not vorkasse_invoice.get("is_vorkasse"):
         raise HTTPException(status_code=400, detail="Rechnung ist keine Vorkasse-Rechnung")
+    
+    # Die Verlinkung unten ueberschreibt `vorkasse_invoice_id`. Ohne diese
+    # Pruefung liessen sich beliebig viele Schlussrechnungen zur selben
+    # Vorkasse anlegen - jede mit eigener Nummer, jede beim Kunden faellig,
+    # und nur die letzte noch auffindbar (AUDIT.md #13).
+    if vorkasse_invoice.get("vorkasse_invoice_id"):
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Zur Vorkasse gibt es bereits die Schlussrechnung "
+                    f"{vorkasse_invoice.get('vorkasse_invoice_number')}."),
+        )
     
     vorkasse_amount = vorkasse_invoice.get("vorkasse_amount") or vorkasse_invoice.get("paid_amount") or 0
     
