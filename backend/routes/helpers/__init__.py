@@ -171,6 +171,8 @@ from .confirmations import (  # noqa: F401
     order_positions_already_confirmed,
 )
 
+from .mail_result import assert_mail_versendet  # noqa: F401
+
 from .merging import (  # noqa: F401
     reserviere_quellen,
     gib_quellen_frei,

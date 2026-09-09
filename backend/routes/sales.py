@@ -31,7 +31,7 @@ from .helpers import (
     filter_update, assert_status_transition,
     QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
-    reserviere_quellen, gib_quellen_frei,
+    reserviere_quellen, gib_quellen_frei, assert_mail_versendet,
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
@@ -1996,11 +1996,13 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         attachments=attachments
     )
     
-    if result.get("success"):
-        await db.sales_quotes.update_one(
-            {"id": quote_id},
-            {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
-        )
+    # Erst pruefen, dann den Status setzen (AUDIT.md #16): sonst meldet die
+    # Oberflaeche "Versendet", waehrend nichts beim Kunden angekommen ist.
+    assert_mail_versendet(result, "Das Angebot")
+    await db.sales_quotes.update_one(
+        {"id": quote_id},
+        {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
+    )
     
     return result
 
@@ -2706,11 +2708,11 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
         attachments=attachments
     )
     
-    if result.get("success"):
-        await db.order_confirmations.update_one(
-            {"id": confirmation_id},
-            {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
-        )
+    assert_mail_versendet(result, "Die Auftragsbestaetigung")
+    await db.order_confirmations.update_one(
+        {"id": confirmation_id},
+        {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
+    )
     
     return result
 

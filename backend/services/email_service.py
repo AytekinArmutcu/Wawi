@@ -3,6 +3,7 @@ Email Service - Centralized email sending via Resend
 Supports: Sales Inquiries, Sales Quotes, Purchase Orders, Invoices
 """
 from utils.mail_guard import clean_text_block
+import logging
 import os
 import asyncio
 import resend
@@ -11,6 +12,8 @@ from datetime import datetime
 
 from services import template_renderer
 from utils.attachments import attachment_label, filter_attachments_by_file_ids
+
+logger = logging.getLogger(__name__)
 
 
 class EmailService:
@@ -86,7 +89,12 @@ class EmailService:
             dict with success status and message/error
         """
         if not self.api_key:
-            return {"success": False, "error": "RESEND_API_KEY not configured"}
+            # `reason` ist die maschinenlesbare Unterscheidung fuer den
+            # Aufrufer (AUDIT.md #16): fehlende Einrichtung ist etwas anderes
+            # als ein gescheiterter Versand und verdient einen eigenen Status.
+            logger.error("E-Mail-Versand nicht moeglich: RESEND_API_KEY fehlt")
+            return {"success": False, "reason": "not_configured",
+                    "error": "RESEND_API_KEY not configured"}
         
         try:
             params = {
@@ -113,7 +121,10 @@ class EmailService:
             }
         
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            # Vollstaendig ins Log, gekuerzt an den Aufrufer - die Antwort
+            # landet als Fehlermeldung in der Oberflaeche.
+            logger.exception("E-Mail an %s fehlgeschlagen", to)
+            return {"success": False, "reason": "send_failed", "error": str(e)[:300]}
     
     # =========================================================================
     # SALES INQUIRY EMAIL

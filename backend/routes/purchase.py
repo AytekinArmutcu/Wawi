@@ -24,7 +24,7 @@ from .helpers import (
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
-    reserviere_quellen, gib_quellen_frei,
+    reserviere_quellen, gib_quellen_frei, assert_mail_versendet,
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 
@@ -2033,11 +2033,11 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
         attachments=attachments if attachments else None
     )
     
-    if result.get("success"):
-        await db.purchase_inquiries.update_one(
-            {"id": inquiry_id},
-            {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
-        )
+    assert_mail_versendet(result, "Die Einkaufsanfrage")
+    await db.purchase_inquiries.update_one(
+        {"id": inquiry_id},
+        {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
+    )
     
     return result
 
@@ -2722,10 +2722,10 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
         attachments=attachments
     )
     
-    if result.get("success"):
-        await db.purchase_orders.update_one(
-            {"id": order_id},
-            {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
-        )
+    assert_mail_versendet(result, "Die Bestellung")
+    await db.purchase_orders.update_one(
+        {"id": order_id},
+        {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
+    )
     
     return result
