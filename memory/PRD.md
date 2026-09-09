@@ -4500,3 +4500,48 @@ dem Betreiber.**
 Sucher über `routes/` und `services/` meldet jede Stelle, die einen
 Ausnahmetext an den Client gibt, jede unmaskierte Webhook-URL im Log und jeden
 ungekürzten Antwortbody — er hat die dritte Stelle selbst gefunden.
+
+---
+
+### Erzeugte PDFs bleiben nicht liegen (Audit-Befund #34) – 2026-09-09
+
+**Problem.** Jede Beleg-PDF-Erzeugung schreibt nach `/tmp/…` und lieferte die
+Datei über `inline_pdf` aus — **ohne sie danach zu entfernen**. Ein
+Rechnungs-PDF trägt Namen und Anschrift des Kunden; die Dateien sammelten sich
+unbegrenzt an, tauchten in keiner Löschkaskade auf und standen in keinem
+Backup-Konzept.
+
+Dazu die zweite Hälfte: `/tmp/einvoices` lag im **persistenten** Volume
+`pdf_temp` — dort überlebten Rechnungs-PDFs jeden Neustart.
+
+**Fix.**
+
+1. `inline_pdf` hängt einen `BackgroundTask` an, der die Datei nach dem
+   Ausliefern entfernt. Ein fehlender Pfad und ein `OSError` werden geschluckt
+   — das Aufräumen darf nie die Antwort kippen. Alle sechs Aufrufer (Angebot,
+   AB, Bestellung, Laufzettel ×2, Mahnung) profitieren auf einen Schlag.
+2. **`build_zugferd_pdf` ist ersatzlos entfallen.** Sie war die einzige Stelle,
+   die nach `/tmp/einvoices` schrieb — und hatte **keinen einzigen Aufrufer**:
+   der Download baut das PDF längst im Speicher (`build_zugferd_pdf_bytes`).
+3. Das Volume `pdf_temp` ist aus `docker-compose.server.yml` raus. Der
+   Altbestand bleibt beim Betreiber liegen, bis er ihn entfernt; der Befehl
+   dafür steht als Kommentar an der Stelle: `docker volume rm wawi_pdf_temp`.
+
+**Betroffene Dateien:** `backend/routes/helpers/responses.py`,
+`backend/einvoice_generator.py`, `docker-compose.server.yml`,
+`backend/tests/test_pdf_aufraeumen.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_pdf_aufraeumen.py` → **8 passed**. Der
+entscheidende Test liefert eine echte Antwort über einen `TestClient` aus und
+prüft danach beides: der Inhalt kam heil an **und** die Datei ist weg. Die
+Beleg-Routen selbst lassen sich hier nicht durchspielen — sie erzeugen das PDF
+mit WeasyPrint, und dem fehlt auf diesem Rechner das passende Pango.
+
+Genau das erklärt auch die zwei zusätzlichen Fehler im A/B-Vergleich der
+PDF-Suiten (9 gegen 7): `test_quote_pdf_generation` und
+`test_ab_pdf_generation_no_errors` **überspringen sich auf der leeren
+Basis-Datenbank** („No sales quotes found") und laufen auf der Testdatenbank
+in genau diesen Pango-Fehler. Datenabhängig, keine Regression.
+
+**Operator-Schritt beim nächsten Deploy:** `docker volume rm wawi_pdf_temp`
+(nach dem Neustart des Stacks, das Volume ist dann nicht mehr eingebunden).
