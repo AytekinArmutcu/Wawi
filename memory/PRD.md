@@ -4545,3 +4545,60 @@ in genau diesen Pango-Fehler. Datenabhängig, keine Regression.
 
 **Operator-Schritt beim nächsten Deploy:** `docker volume rm wawi_pdf_temp`
 (nach dem Neustart des Stacks, das Volume ist dann nicht mehr eingebunden).
+
+---
+
+### Ein abgelaufener Token meldet ab (Audit-Befund #36) – 2026-09-09
+
+**Problem.** Zwei axios-Instanzen mit demselben Request-Interceptor — eine in
+`utils/apiClient.js`, eine in `App.js` — und **keine** von beiden hatte einen
+Response-Interceptor. Nach 24 Stunden lief der Token ab, und der Nutzer blieb
+in einer Shell, die aussah, als wäre er angemeldet: Dropdowns leer, Speichern
+ohne sichtbaren Fehler (#38), keine Erklärung.
+
+Nebenbei liefen die beiden Instanzen mit **verschiedenen Regeln** für die
+Basisadresse: `App.js` nahm `REACT_APP_BACKEND_URL` immer, `apiClient.js` nur
+im Entwicklungsmodus. Im heutigen Betrieb fällt das nicht auf (die Variable ist
+leer), bei einem bewusst auf eine andere Adresse gebauten Frontend schon.
+
+**Fix.** Eine Instanz, und ein Response-Interceptor darin:
+
+```js
+if (fehler.response?.status === 401) {
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+  window.location.replace('/login?sitzung=abgelaufen');
+}
+```
+
+- **Nur 401.** Fehlende Rechte sind seit #3 ein `403` und dürfen niemanden
+  hinauswerfen.
+- **`/login`, nicht `/`.** Unter `/` steht die Marketing-Seite; der Hinweis
+  wäre dort versteckt.
+- **`replace`, nicht `assign`.** Sonst führt der Zurück-Knopf wieder in die
+  tote Shell.
+- Der Fehler wird trotzdem weitergereicht, damit die aufrufende Stelle ihren
+  `catch` sieht.
+- Die Anmeldeseite erklärt den Rauswurf („Ihre Sitzung ist abgelaufen") —
+  sonst stünde der Nutzer wortlos wieder vor dem Formular und hielte es für
+  einen Fehler.
+
+**Betroffene Dateien:** `frontend/src/utils/apiClient.js`,
+`frontend/src/App.js`, `frontend/src/components/LoginForm.js`,
+`backend/tests/test_frontend_auth.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `npx craco build` meldet „Compiled successfully";
+`pytest tests/test_frontend_auth.py` → **8 passed**.
+
+**Im Browser durchgespielt** (der Build hinter einem Server, der `/api` an
+einen Teststand durchreicht): mit einem untauglichen Token im `localStorage`
+`/dashboard` aufgerufen →
+
+| | |
+|---|---|
+| URL danach | `/login?sitzung=abgelaufen` |
+| `localStorage.token` | `null` |
+| `localStorage.user` | `null` |
+| Anmeldeseite | zeigt „Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an." |
+
+Eine anschließende normale Anmeldung führt unverändert ins Dashboard.

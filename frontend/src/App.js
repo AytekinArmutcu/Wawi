@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import axios from 'axios';
 import './App.css';
+import apiClient from './utils/apiClient';
 
 // Toast notification component
 import { Toaster } from './components/ui/toaster';
@@ -53,20 +53,10 @@ import LandingPage from './components/LandingPage';
 import ImpressumPage from './components/ImpressumPage';
 import DatenschutzPage from './components/DatenschutzPage';
 
-const API = process.env.REACT_APP_BACKEND_URL ? `${process.env.REACT_APP_BACKEND_URL}/api` : '/api';
-
-// Create axios instance with interceptor for auth
-const apiClient = axios.create({
-  baseURL: API,
-});
-
-apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem('token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
+// Es gibt genau **eine** axios-Instanz (AUDIT.md #36). Hier stand bis
+// 2026-09-09 eine zweite mit demselben Request-Interceptor, aber anderer Regel
+// fuer die Basisadresse — und ohne den Response-Interceptor, der bei einem
+// abgelaufenen Token abmeldet.
 
 // AppLayout component for authenticated pages
 const AppLayout = ({ children, user, onLogout }) => (

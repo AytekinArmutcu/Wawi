@@ -1,8 +1,14 @@
 import axios from 'axios';
 
-// In production (built app), use relative /api path since frontend and backend
-// share the same domain behind nginx. Only use REACT_APP_BACKEND_URL in development.
-const API = process.env.NODE_ENV === 'development' && process.env.REACT_APP_BACKEND_URL
+// Leeres REACT_APP_BACKEND_URL heisst: relatives `/api`, Frontend und Backend
+// teilen sich den Origin (so laeuft der Server-Stack). Ist die Variable
+// gesetzt, gilt sie — auch im gebauten Stand, sonst zeigte ein bewusst auf
+// eine andere Adresse gebautes Frontend ins Leere.
+//
+// **Das ist die einzige axios-Instanz der Anwendung** (AUDIT.md #36). `App.js`
+// hatte bis 2026-09-09 eine eigene mit derselben Aufgabe, aber anderer Regel
+// fuer die Basisadresse — und ohne den Response-Interceptor unten.
+const API = process.env.REACT_APP_BACKEND_URL
   ? `${process.env.REACT_APP_BACKEND_URL}/api`
   : '/api';
 
@@ -15,5 +21,29 @@ apiClient.interceptors.request.use((config) => {
   }
   return config;
 });
+
+// Abgelaufener oder ungueltiger Token: **abmelden statt weiterlaufen lassen**
+// (AUDIT.md #36). Ohne das blieb der Nutzer nach 24 Stunden in einer Shell,
+// die aussah, als waere er angemeldet: Dropdowns leer, Speichern ohne
+// sichtbaren Fehler, und keine Erklaerung.
+//
+// `401` kommt hier nur von einem untauglichen Token — fehlende Rechte sind
+// `403` (AUDIT.md #3) und duerfen niemanden abmelden.
+apiClient.interceptors.response.use(
+  (antwort) => antwort,
+  (fehler) => {
+    if (fehler.response?.status === 401) {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      // Direkt auf die Anmeldung, nicht auf die Startseite: dort steht sonst
+      // die Marketing-Seite und der Hinweis waere versteckt.
+      // `replace`, damit der Zurueck-Knopf nicht in die tote Shell fuehrt.
+      if (!window.location.search.includes('sitzung=abgelaufen')) {
+        window.location.replace('/login?sitzung=abgelaufen');
+      }
+    }
+    return Promise.reject(fehler);
+  }
+);
 
 export default apiClient;

@@ -15,6 +15,13 @@ import { AlertCircle, Lock, Mail, Building2 } from 'lucide-react';
 const LoginForm = ({ onLogin, apiClient }) => {
   const [formData, setFormData] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
+
+  // Der Response-Interceptor meldet bei einem abgelaufenen Token ab und
+  // schickt hierher zurueck (AUDIT.md #36). Ohne diesen Hinweis staende der
+  // Nutzer wortlos wieder vor der Anmeldung und hielte es fuer einen Fehler.
+  const sitzungAbgelaufen =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('sitzung') === 'abgelaufen';
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
@@ -57,6 +64,14 @@ const LoginForm = ({ onLogin, apiClient }) => {
             <h3 className="text-lg font-semibold text-gray-900 mb-6 text-center">
               Anmelden
             </h3>
+
+            {sitzungAbgelaufen && !error && (
+              <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-md flex items-center text-amber-800"
+                   data-testid="session-expired-hint">
+                <AlertCircle className="h-4 w-4 mr-2" />
+                Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.
+              </div>
+            )}
 
             {error && (
               <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md flex items-center text-red-700">
