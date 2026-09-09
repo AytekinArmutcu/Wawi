@@ -27,7 +27,7 @@ from models import (
 from services.logistics_service import (
     book_stock_in, ensure_warehouse_customer, STOCK_STATUSES,
 )
-from .helpers import get_db, get_current_user
+from .helpers import get_db, get_current_user, nutzer_label
 
 router = APIRouter()
 
@@ -147,7 +147,7 @@ async def create_stock_article(
             variant_id=doc.variant_id,
             quantity=int(data.initial_quantity),
             note=data.initial_note or "Anfangsbestand",
-            user_label=current_user.email or current_user.id,
+            user_label=nutzer_label(current_user),
             article_name=doc.article_name,
             variant_number=doc.variant_number,
         )
@@ -235,7 +235,7 @@ async def book_stock_article_in(
         variant_id=doc.get("variant_id"),
         quantity=data.quantity,
         note=(data.note or "").strip() or None,
-        user_label=current_user.email or current_user.id,
+        user_label=nutzer_label(current_user),
         article_name=doc.get("article_name"),
         variant_number=doc.get("variant_number"),
     )

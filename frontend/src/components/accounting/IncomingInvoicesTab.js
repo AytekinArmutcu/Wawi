@@ -602,7 +602,9 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
                           </div>
                           <div>
                             <p className="text-xs text-gray-500">Hochgeladen von</p>
-                            <p>{inv.uploaded_by || '-'}</p>
+                            {/* Der Server liefert den aufgelösten Namen; alte
+                                Zeilen tragen noch die Adresse (AUDIT.md #35). */}
+                            <p>{inv.uploaded_by_name || inv.uploaded_by || '-'}</p>
                           </div>
                         </div>
                         {(inv.invoice_date || inv.gross_amount || inv.supplier_name) && (

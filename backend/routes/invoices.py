@@ -25,7 +25,7 @@ from .helpers import (
     load_cliche_multipliers, inline_pdf,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     invoice_gross, invoice_totals,
-    auskunft,
+    auskunft, mit_namen,
 )
 from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
 
@@ -2568,7 +2568,8 @@ async def create_incoming_invoice(
         "positions": [],
         "notes": notes or None,
         "is_paid": False,
-        "uploaded_by": current_user.email,
+        # Die ID, nicht die Adresse (AUDIT.md #35).
+        "uploaded_by": current_user.id,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": None,
         **_clean_booking_fields({
@@ -2588,7 +2589,10 @@ async def get_incoming_invoices(current_user: User = Depends(get_current_user)):
     """List all incoming invoices."""
     db = get_db()
     items = await db.incoming_invoices.find({}, {"_id": 0}).sort("created_at", -1).to_list(5000)
-    return items
+    # `uploaded_by` ist seit AUDIT.md #35 die Nutzer-ID; den Namen legt
+    # `mit_namen` als `uploaded_by_name` daneben - ein Zugriff fuer alle
+    # Zeilen, nicht einer je Rechnung.
+    return await mit_namen(db, items)
 
 
 @router.put("/incoming-invoices/{invoice_id}")

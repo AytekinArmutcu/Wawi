@@ -37,7 +37,7 @@ from models import (
 )
 from services.sample_service import book_sample_in, build_dimensions  # noqa: F401
 from services.logistics_service import resolve_source_order_item, append_warehouse_note
-from .helpers import get_db, get_current_user
+from .helpers import get_db, get_current_user, nutzer_label
 
 router = APIRouter()
 
@@ -212,8 +212,9 @@ async def create_sample_from_packing_item(
         "quantity": data.quantity,
         "location": data.location,
         "note": data.note,
+        # `requested_by` traegt die ID; das frueher daneben gefuehrte
+        # `requested_by_email` faellt weg (AUDIT.md #35).
         "requested_by": current_user.id,
-        "requested_by_email": current_user.email,
         "requested_at": now,
     }
     await db.packing_items.update_one(
@@ -278,7 +279,7 @@ async def confirm_packing_sample_request(
         )
 
     now = datetime.now(timezone.utc)
-    user_label = current_user.email or current_user.id
+    user_label = nutzer_label(current_user)
 
     result = await book_sample_in(
         db,
@@ -360,7 +361,7 @@ async def cancel_packing_sample_request(
         item["id"],
         item.get("warehouse_notes"),
         f"[{now.strftime('%d.%m.%Y %H:%M UTC')}] Musterauftrag über "
-        f"{request.get('quantity')} Stk. verworfen durch {current_user.email or current_user.id}",
+        f"{request.get('quantity')} Stk. verworfen durch {nutzer_label(current_user)}",
         now,
     )
     return {"status": "cancelled", "message": "Musterauftrag verworfen"}
@@ -427,7 +428,6 @@ async def delete_sample(sample_id: str, current_user: User = Depends(get_current
             quantity_after=0,
             note="Als aufgebraucht markiert",
             created_by=current_user.id,
-            created_by_email=current_user.email,
             created_at=now,
         )
         await db.sample_movements.insert_one(movement.dict())
@@ -516,7 +516,6 @@ async def create_sample_movement(
         customer_name=customer_name,
         note=movement_data.note,
         created_by=current_user.id,
-        created_by_email=current_user.email,
         created_at=now,
     )
     await db.sample_movements.insert_one(movement.dict())

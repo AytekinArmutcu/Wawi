@@ -105,6 +105,10 @@ class SampleMovement(BaseModel):
 
     note: Optional[str] = None
     created_by: Optional[str] = None
+    #: Altbestand: bis 2026-09-09 stand hier die E-Mail-Adresse des
+    #: Mitarbeiters (AUDIT.md #35). Neue Bewegungen fuellen das Feld nicht
+    #: mehr - `created_by` traegt die ID. Das Feld bleibt im Modell, damit
+    #: alte Bewegungen nicht beim Lesen wegvalidiert werden.
     created_by_email: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

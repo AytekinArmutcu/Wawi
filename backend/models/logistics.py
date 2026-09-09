@@ -124,7 +124,9 @@ class PackingItem(BaseModel):
     warehouse_notes: Optional[str] = None  # Zusätzliche Notizen aus Lager/Verpackung
 
     # Offener Musterauftrag für Lager/Verpackung:
-    # {quantity, note, location, requested_by, requested_by_email, requested_at}
+    # {quantity, note, location, requested_by, requested_at}
+    # `requested_by` ist die Nutzer-ID; bis 2026-09-09 stand daneben die
+    # E-Mail-Adresse (AUDIT.md #35).
     # Angelegt aus der Packliste, sichtbar und zu bestätigen in Lager →
     # Verpackung. Die Menge sinkt erst bei der Bestätigung, gleichzeitig mit der
     # Buchung ins Musterlager (siehe routes/samples.py).

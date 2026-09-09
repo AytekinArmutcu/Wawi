@@ -80,6 +80,22 @@ class User(BaseModel):
     is_active: bool = True
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
+    @property
+    def full_name(self) -> str:
+        """Anzeigename - Vor- und Nachname, sonst die E-Mail-Adresse.
+
+        Es gab diese Property **nicht** (AUDIT.md #35), waehrend zwei Stellen
+        `getattr(current_user, "full_name", None) or current_user.email`
+        schrieben. Das `getattr` lieferte immer `None`, also landete ueberall
+        die E-Mail-Adresse - genau das, was der Ausdruck vermeiden wollte.
+
+        Der Rueckfall auf die Adresse bleibt, aber nur fuer den Fall, dass
+        ueberhaupt kein Name gepflegt ist: ein leeres Feld waere in einer
+        Historie schlimmer als eine Adresse.
+        """
+        name = " ".join(filter(None, [self.first_name, self.last_name])).strip()
+        return name or self.email
+
 
 class UserUpdate(BaseModel):
     email: Optional[EmailStr] = None

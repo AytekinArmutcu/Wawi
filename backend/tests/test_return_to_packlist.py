@@ -72,7 +72,13 @@ def test_return_from_in_verpackung(headers):
     notes = fresh.get("warehouse_notes") or ""
     assert "Zurück in Pickliste" in notes
     assert "Kommissionierung" in notes
-    assert "admin@test.de" in notes
+    # Seit AUDIT.md #35 steht im Freitext der **Name**, nicht die
+    # E-Mail-Adresse: die Adresse ist Anmeldekennung und hat in einer
+    # Lagernotiz nichts zu suchen. Geprüft wird deshalb, dass überhaupt
+    # jemand genannt wird - wer, sagt der Zugang des Testlaufs.
+    assert "durch " in notes, notes
+    assert "@" not in notes.split("durch ", 1)[1], (
+        f"die E-Mail-Adresse steht wieder in der Notiz: {notes}")
 
 
 def test_return_audit_appends_not_overwrites(headers):

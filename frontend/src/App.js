@@ -53,6 +53,7 @@ import Header from './components/Header';
 import LandingPage from './components/LandingPage';
 import ImpressumPage from './components/ImpressumPage';
 import DatenschutzPage from './components/DatenschutzPage';
+import { schlankerNutzer } from './utils/sessionUser';
 
 // Es gibt genau **eine** axios-Instanz (AUDIT.md #36). Hier stand bis
 // 2026-09-09 eine zweite mit demselben Request-Interceptor, aber anderer Regel
@@ -98,19 +99,32 @@ function App() {
   useEffect(() => {
     const token = localStorage.getItem('token');
     const userData = localStorage.getItem('user');
-    
+
     if (token && userData) {
-      setIsAuthenticated(true);
-      setUser(JSON.parse(userData));
+      // Auch der **bereits gespeicherte** Wert wird reduziert (AUDIT.md #35).
+      // Sonst behielte jede laufende Sitzung bis zur nächsten Anmeldung die
+      // alte, vollständige Kopie inklusive E-Mail-Adresse.
+      let gespeichert = null;
+      try {
+        gespeichert = schlankerNutzer(JSON.parse(userData));
+      } catch {
+        gespeichert = null;
+      }
+      if (gespeichert) {
+        localStorage.setItem('user', JSON.stringify(gespeichert));
+        setIsAuthenticated(true);
+        setUser(gespeichert);
+      }
     }
     setLoading(false);
   }, []);
 
   const handleLogin = (token, userData) => {
+    const schlank = schlankerNutzer(userData);
     localStorage.setItem('token', token);
-    localStorage.setItem('user', JSON.stringify(userData));
+    localStorage.setItem('user', JSON.stringify(schlank));
     setIsAuthenticated(true);
-    setUser(userData);
+    setUser(schlank);
   };
 
   const handleLogout = () => {
@@ -379,7 +393,7 @@ function App() {
               {/* Settings */}
               <Route path="/settings/profile" element={
                 <AppLayout user={user} onLogout={handleLogout}>
-                  <ProfilePage apiClient={apiClient} user={user} onUserUpdate={(updated) => { const merged = {...user, ...updated}; setUser(merged); localStorage.setItem('user', JSON.stringify(merged)); }} />
+                  <ProfilePage apiClient={apiClient} user={user} onUserUpdate={(updated) => { const merged = schlankerNutzer({...user, ...updated}); setUser(merged); localStorage.setItem('user', JSON.stringify(merged)); }} />
                 </AppLayout>
               } />
               <Route path="/settings/company" element={

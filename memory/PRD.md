@@ -5083,3 +5083,110 @@ Konto). Gegen den Stand **ohne** #39 antworten alle vier Endpunkte mit 404.
 Der Sucher fand beim ersten Lauf zwei nicht zugeordnete Sammlungen. `npx
 craco build` meldet „Compiled successfully", `eslint.undefcheck` läuft ohne
 Fehler.
+
+---
+
+### Am Beleg steht die Nutzer-ID (Audit-Befund #35) – 2026-09-09
+
+**Problem.** An Belegen, Historien und Bewegungen stand die **E-Mail-Adresse**
+des Mitarbeiters statt seiner ID: in `audit_log[].user_email`, an
+`created_by`/`updated_by` der Bestellung, an der Eingangsrechnung
+(`uploaded_by`), an der automatischen Rechnung aus dem Warenausgang, im
+Statusverlauf der Fracht (`changed_by`), an Musterbewegungen
+(`created_by_email`) und im Freitext der Lager-Historie („abgespalten durch
+max.mustermann@firma.de").
+
+Gebraucht wird davon nur, **wer** es war — dafür genügt die ID. Die Adresse ist
+zugleich Anmeldekennung und Kontaktkanal und lag damit verstreut über ein
+Dutzend Sammlungen: jede einzelne müsste ein Löschbegehren (#18) anfassen, und
+die Auskunft (#39) muss bis heute nach ID **und** Adresse suchen.
+
+Dazu kam ein stiller Fehler: zwei Stellen schrieben
+`getattr(current_user, "full_name", None) or current_user.email`. Die Property
+gab es am Modell **nicht** — das `getattr` lieferte immer `None`, und damit
+landete überall die Adresse. Genau das, was der Ausdruck vermeiden wollte.
+
+**Fix.** Drei Regeln, eine Stelle (`routes/helpers/nutzer.py`):
+
+| | |
+|---|---|
+| gespeichert wird | `current_user.id` |
+| angezeigt wird | der Name, aufgelöst beim Lesen (`mit_namen`) |
+| im **Freitext** steht | der Name (`nutzer_label`) |
+
+> **Warum im Freitext der Name und nicht die ID.** „abgespalten durch
+> 3f8c1e2a-…" hilft niemandem. Der Satz wird gelesen, nicht gejoint. Der Name
+> ist die kleinste Angabe, die den Zweck erfüllt — die Adresse ist mehr, die
+> UUID ist weniger.
+
+`User.full_name` gibt es jetzt wirklich; sie fällt nur dann auf die Adresse
+zurück, wenn überhaupt kein Name gepflegt ist (ein leeres Feld wäre in einer
+Historie schlimmer als eine Adresse).
+
+**Die Anreicherung ist additiv.** `mit_namen` legt `created_by_name` neben
+`created_by` und fasst das Originalfeld nicht an — die Feldnamen sind Vertrag,
+und mehrere Übersichten filtern und sortieren bereits über `created_by`
+(§5.1a). Ein Datenbankzugriff für alle Belege, nicht einer je Beleg. Eingebettete
+Verläufe (`audit_log`, `outgoing_status_history`) stehen als Liste in
+`VERLAEUFE`; ihr Zielfeld ist ausdrücklich angegeben, weil aus `user_id`
+`user_name` werden muss und nicht `user_id_name` — und genau `user_name` liest
+`shared/AuditLogCard.js`.
+
+> **Altbestand bleibt lesbar.** `anzeigename` gibt einen Wert, den es nicht als
+> ID gibt, unverändert zurück. Eine alte Zeile zeigt also weiter die Adresse,
+> statt zu einem Strich zu werden. Aufräumen (idempotent):
+> `python -m backend.scripts.migrate_nutzer_ids`. Das Skript lässt **unbekannte
+> Adressen stehen** — ein Mitarbeiter, den es nicht mehr gibt, lässt sich nicht
+> auflösen, und seine Adresse zu löschen vernichtete die Angabe „wer war das"
+> ersatzlos. Es listet sie auf; die Entscheidung liegt beim Betreiber.
+
+**Im Browser** liegt nur noch, was die Oberfläche braucht:
+`frontend/src/utils/sessionUser.js` reduziert auf `id`, `role`, `first_name`,
+`last_name`, `permissions`. Das läuft **auch beim Start** über den bereits
+gespeicherten Wert — sonst behielte jede laufende Sitzung bis zur nächsten
+Anmeldung die alte, vollständige Kopie. Der Avatar zeigt jetzt Initialen aus
+dem Namen statt des ersten Buchstabens der Adresse („AM" statt „a"), die
+Sidebar den Namen. Die Profilseite holt die Adresse per `GET /users/{id}` —
+sie ist die Anmeldekennung, dort gehört sie hin.
+
+**`customers.sales_representative`** bleibt, wie es ist: das ist mit #48
+geprüft und bewusst nicht entfernt worden (Feld wird in der Kundenmaske
+gepflegt und angezeigt).
+
+**Ein bestehender Test hat das alte Verhalten festgeschrieben.**
+`test_return_to_packlist.py` verlangte `"admin@test.de" in notes`. Das ist
+genau die Zeile, die jetzt „durch Immer" lautet. Der Test prüft nun, dass
+überhaupt jemand genannt wird **und** dass hinter „durch" kein `@` steht — er
+ist damit strenger als vorher.
+
+**Betroffene Dateien:** `backend/routes/helpers/nutzer.py` (neu),
+`backend/routes/helpers/audit.py`, `backend/routes/helpers/__init__.py`,
+`backend/models/user.py`, `backend/models/sample.py`,
+`backend/models/logistics.py`, `backend/routes/purchase.py`,
+`backend/routes/sales.py`, `backend/routes/invoices.py`,
+`backend/routes/warehouse.py`, `backend/routes/logistics.py`,
+`backend/routes/samples.py`, `backend/routes/stock_articles.py`,
+`backend/routes/customer_files.py`, `backend/services/sample_service.py`,
+`backend/scripts/migrate_nutzer_ids.py` (neu),
+`frontend/src/utils/sessionUser.js` (neu), `frontend/src/App.js`,
+`frontend/src/components/Header.js`, `frontend/src/components/Sidebar.js`,
+`frontend/src/components/settings/ProfilePage.js`,
+`frontend/src/components/shared/AuditLogCard.js`,
+`frontend/src/components/accounting/IncomingInvoicesTab.js`,
+`frontend/src/components/warehouse/WarenAusgangTab.js`,
+`backend/tests/test_nutzer_id_statt_adresse.py` (neu),
+`backend/tests/test_return_to_packlist.py`, `AUDIT.md`, `CLAUDE.md`.
+
+**Verifikation.** `pytest tests/test_nutzer_id_statt_adresse.py` →
+**18 passed**, nichts übersprungen. Ein Sucher hält fest, dass
+`current_user.email` außerhalb von `auth.py` nirgends mehr in ein Dokument
+geht. Das Migrationsskript wird auf einem künstlichen Altbestand ausgeführt
+(beide Wegwerf-Datenbanken hatten an den betroffenen Feldern gar keine
+Adressen mehr — die Schreibpfade waren in den Testdaten nie gelaufen), inkl.
+zweitem Lauf mit „nichts zu tun" und dem Fall der nicht auflösbaren Adresse.
+
+Im Browser gegen das gebaute Bundle geprüft: Anmeldung, Dashboard, Sidebar
+(„Immer / Admin" statt der Adresse), Profilseite (E-Mail vom Server geladen),
+`localStorage.user` enthält genau `id`, `role`, `first_name`, `last_name`,
+`permissions` — keine Adresse, kein `created_at`. Keine Konsolenfehler.
+`npx craco build` meldet „Compiled successfully".

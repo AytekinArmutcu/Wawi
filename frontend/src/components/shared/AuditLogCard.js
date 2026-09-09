@@ -5,7 +5,7 @@ import { ChevronDown, ChevronUp, History } from 'lucide-react';
  * Zeigt die Änderungs-Historie (audit_log) einer Entität als aufklappbare Card.
  *
  * Props:
- *  - log: Array[{ timestamp, user_email, position_number, article_name,
+ *  - log: Array[{ timestamp, user_id, user_name, position_number, article_name,
  *                 field, label, old_value, new_value, context }]
  *  - templateId / templateVersion (optional): zum Labeln von template_values.<key>
  *  - apiClient: axios instance (optional; nur gebraucht wenn templateId gesetzt ist)
@@ -111,7 +111,9 @@ const AuditLogCard = ({ log, templateId, templateVersion, apiClient }) => {
                   data-testid={`audit-log-entry-${i}`}
                 >
                   <td className="px-3 py-2 whitespace-nowrap text-gray-700">{formatDateTime(e.timestamp)}</td>
-                  <td className="px-3 py-2 text-gray-700">{e.user_email || '-'}</td>
+                  {/* `user_name` liefert der Server aus `user_id`; `user_email`
+                      steht nur noch an alten Einträgen (AUDIT.md #35). */}
+                  <td className="px-3 py-2 text-gray-700">{e.user_name || e.user_email || '-'}</td>
                   <td className="px-3 py-2 text-gray-700">
                     {e.position_number}
                     {e.article_name && <span className="text-gray-400"> · {e.article_name}</span>}

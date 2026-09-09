@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { useToast } from '../../hooks/use-toast';
 import { User, Mail, Lock, Save } from 'lucide-react';
 import AuskunftButton from '../shared/AuskunftButton';
+import { initialen } from '../../utils/sessionUser';
 
 const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
   const { toast } = useToast();
@@ -17,6 +18,20 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
     new_password: '',
     confirm_password: ''
   });
+
+  // Die E-Mail-Adresse liegt seit AUDIT.md #35 nicht mehr im `localStorage`.
+  // Auf dieser einen Seite wird sie gebraucht — sie ist die Anmeldekennung —,
+  // also wird sie hier geholt. `GET /users/{id}` ist fuer den eigenen Zugang
+  // erlaubt.
+  const [email, setEmail] = useState('');
+  useEffect(() => {
+    if (!user?.id) return;
+    let abgebrochen = false;
+    apiClient.get(`/users/${user.id}`)
+      .then((res) => { if (!abgebrochen) setEmail(res.data?.email || ''); })
+      .catch(() => { /* Ohne Adresse bleibt das Feld leer - kein Grund fuer einen Fehler. */ });
+    return () => { abgebrochen = true; };
+  }, [apiClient, user?.id]);
 
   const handleProfileSave = async (e) => {
     e.preventDefault();
@@ -72,8 +87,7 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
     const ln = (profileForm.last_name || '').trim();
     if (fn && ln) return (fn.substring(0, 2) + ln.substring(0, 1)).toUpperCase();
     if (fn) return fn.substring(0, 3).toUpperCase();
-    const prefix = (user?.email || '').split('@')[0];
-    return prefix.substring(0, 3).toUpperCase();
+    return initialen({ ...user, first_name: fn, last_name: ln });
   })();
 
   return (
@@ -97,7 +111,7 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
                 <label className="form-label">E-Mail</label>
                 <div className="flex items-center space-x-2 text-gray-900 mt-1">
                   <Mail className="h-4 w-4 text-gray-400" />
-                  <span>{user?.email}</span>
+                  <span>{email || '—'}</span>
                 </div>
               </div>
               <div>

@@ -33,11 +33,15 @@ def _normalize_audit_value(val):
     return val
 
 
-def _build_entry(*, timestamp, user_email, position_number, article_name,
+def _build_entry(*, timestamp, user_id, position_number, article_name,
                  field, label, old_value, new_value, context) -> dict:
     return {
         "timestamp": timestamp,
-        "user_email": user_email,
+        # Die **ID**, nicht die E-Mail-Adresse (AUDIT.md #35). Den Namen loest
+        # `helpers/nutzer.mit_namen` beim Lesen auf und legt ihn als
+        # `user_name` daneben; alte Eintraege tragen weiter `user_email` und
+        # bleiben damit lesbar.
+        "user_id": user_id,
         "position_number": position_number,
         "article_name": article_name,
         "field": field,
@@ -75,14 +79,19 @@ def _diff_template_values(old_it: dict, new_it: dict, *, common: dict) -> list:
 def build_item_audit_entries(
     old_items: list,
     new_items: list,
-    user_email: str,
+    user_id: str,
     *,
     context: str = "update",
 ) -> list:
     """Compare old vs. new items list and return a list of audit-log entries.
 
-    Each entry is a dict with: ``timestamp``, ``user_email``, ``position_number``,
-    ``article_name``, ``field``, ``label``, ``old_value``, ``new_value``, ``context``.
+    Each entry is a dict with: ``timestamp``, ``user_id``, ``position_number``,
+    ``article_name``, ``field``, ``label``, ``old_value``, ``new_value``,
+    ``context``.
+
+    ``user_id`` war frueher ``user_email`` (AUDIT.md #35): fuer den Zweck
+    „wer hat das geaendert" genuegt die ID, und die Adresse lag damit
+    verstreut in jedem Beleg.
     """
     now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -98,7 +107,7 @@ def build_item_audit_entries(
         old_it = old_by_pos.get(pos) or {}
         common = {
             "timestamp": now_iso,
-            "user_email": user_email,
+            "user_id": user_id,
             "position_number": pos,
             "article_name": new_it.get("article_name") or old_it.get("article_name") or "",
             "context": context,

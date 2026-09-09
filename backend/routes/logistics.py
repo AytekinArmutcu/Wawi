@@ -26,7 +26,7 @@ from models import (
 )
 from .helpers import (
     get_db, get_current_user, get_transport_webhook_url,
-    find_confirmation_for_order,
+    find_confirmation_for_order, nutzer_label,
 )
 from services.logistics_service import (
     ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
@@ -540,7 +540,7 @@ async def split_off_packing_item(data: dict, current_user: User = Depends(get_cu
         quantity=data.get("quantity"),
         target=(data.get("target") or "").strip(),
         note=(data.get("note") or "").strip() or None,
-        user_label=current_user.email or current_user.id,
+        user_label=nutzer_label(current_user),
     )
 
 
@@ -644,7 +644,7 @@ async def return_to_packlist(data: dict, current_user: User = Depends(get_curren
     now = datetime.now(timezone.utc)
     # Lokale Zeit ist auf Backend nicht zuverlässig — wir loggen UTC mit "Z"-Marker
     ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
-    user_label = current_user.email or current_user.id
+    user_label = nutzer_label(current_user)
 
     # Hole die aktuellen Status-Werte, damit wir den Quell-Status in die Audit-Notiz aufnehmen können.
     existing = await db.packing_items.find(
@@ -1158,7 +1158,7 @@ async def lager_pick(data: dict, current_user: User = Depends(get_current_user))
         quantity=int(data.get("quantity") or 0),
         customer_id=data.get("customer_id"),
         transport_provider=(data.get("transport_provider") or "").strip() or None,
-        user_label=current_user.email or current_user.id,
+        user_label=nutzer_label(current_user),
         scheduled_at=data.get("scheduled_at") or None,
     )
 
@@ -1177,7 +1177,7 @@ async def lager_correct(data: dict, current_user: User = Depends(get_current_use
         packing_item_id=(data.get("packing_item_id") or "").strip(),
         quantity=data.get("quantity"),
         note=(data.get("note") or "").strip() or None,
-        user_label=current_user.email or current_user.id,
+        user_label=nutzer_label(current_user),
     )
 
 
@@ -1194,7 +1194,7 @@ async def cancel_lager_plan_route(data: dict, current_user: User = Depends(get_c
     return await cancel_lager_plan(
         get_db(),
         packing_item_id=(data.get("packing_item_id") or "").strip(),
-        user_label=current_user.email or current_user.id,
+        user_label=nutzer_label(current_user),
     )
 
 
