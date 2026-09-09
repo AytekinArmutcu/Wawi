@@ -4198,3 +4198,48 @@ allein lässt sich überlisten, die zweite allein ist schwer zu lesen.
 darunter genau das Beispiel aus dem Befund. Ein Test prüft zusätzlich, dass
 `generate_pdf` den Helfer auch wirklich benutzt und nicht mehr
 `Path(output_dir) / filename` — eine Sperre, an der man vorbeigeht, ist keine.
+
+---
+
+### Der Formel-Evaluator hat Grenzen (Audit-Befund #29) – 2026-09-09
+
+**Problem.** Die Gewichtsformel steht in den Geschäftsregeln und ist damit
+Eingabe. Die AST-Whitelist war schon richtig — keine Namen, keine Aufrufe,
+keine Attribute —, aber sie kannte keine Grenze für die **Größe** des
+Ergebnisses:
+
+- `breite**9**9**9` beschäftigt den Prozess praktisch endlos. Der Server hat
+  **einen** uvicorn-Worker (§5.8) — eine einzige Gewichtsberechnung legt damit
+  alle Nutzer still.
+- `10.0**400` wirft `OverflowError`. Der war nicht gefangen und kam als **500
+  aus jeder Gewichtsberechnung**, nicht nur aus der einen.
+
+**Fix.** `MAX_EXPONENT = 16` (Quadrat und Kubik bleiben, alles darüber ist kein
+Rechenweg mehr), `MAX_FORMEL_LAENGE = 200`, und der `except`-Zweig fängt jetzt
+auch `OverflowError`, `RecursionError`, `MemoryError` und `TypeError`.
+
+**Dazu die Prüfung beim Speichern.** Die Formel wird bei *jeder* Angebots- und
+Anfrageposition ausgewertet; einmal beim Speichern probezurechnen ist der
+billigste Ort, sie zu prüfen. Dafür ist `_parse_formula` in zwei Teile
+zerlegt:
+
+| Funktion | Verhalten | wo |
+|---|---|---|
+| `formel_ausdruck` | setzt die Werte ein | gemeinsam |
+| `pruefe_formel` | **wirft** bei einem Fehler | beim Speichern |
+| `_parse_formula` | schluckt und liefert `None` | bei jeder Position |
+
+Das Schlucken ist im Alltag richtig — eine kaputte Formel soll die
+Angebotsanlage nicht abbrechen, sondern nur kein Gewicht liefern. Beim
+Speichern ist es genau falsch herum: dort will man den Fehler sehen. Ohne die
+Trennung hätte die Prüfung nichts gemerkt (erster Anlauf: `_pruefe_gewichtsformeln`
+rief `_parse_formula` und ließ jede kaputte Formel durch).
+
+**Betroffene Dateien:** `backend/utils/weight.py`, `backend/routes/settings.py`,
+`backend/tests/test_gewichtsformel_grenzen.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_gewichtsformel_grenzen.py` → **19 passed**.
+Der Potenzturm bricht jetzt in unter 0,5 s ab statt zu hängen; `10.0**400`
+liefert `None` statt eines 500. Die bestehenden Gewichts- und
+Einstellungs-Suiten (`article_weight_assignment`, `freight_weight_calculation`,
+`freight_weight_fix`, `settings_guard`) laufen unverändert: 53 passed.

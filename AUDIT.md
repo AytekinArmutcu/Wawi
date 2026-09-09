@@ -77,6 +77,7 @@ Quick Win (Aufwand S) umsetzbar.
 | #25 Security-Header | **erledigt** — CSP, HSTS (nur über TLS), `Permissions-Policy`, `-Server`; Emergent-Reste aus `index.html` raus, damit `script-src 'self'` trägt |
 | #27 Regex / ReDoS | **erledigt** — Suchbegriffe und Nummernkreis-Präfixe laufen durch `re.escape`, Längenlimit 100 Zeichen |
 | #28 Nummernkreis → Dateipfad | **erledigt** — Präfixprüfung mit #11, dazu `sicherer_ausgabepfad` in `generate_pdf` als zweite Sperre |
+| #29 Formel-Evaluator | **erledigt** — Exponent auf 16 und Formel auf 200 Zeichen begrenzt, `OverflowError` gefangen, Formeln werden beim Speichern probegerechnet |
 | #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
 | #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
 | #2 Secrets | **teilweise** — Resend-Key rotiert (Betreiber), Webhook-URLs aus dem Code und aus dem Bundle; Historie noch nicht bereinigt |

@@ -581,6 +581,49 @@ def _pruefe_nummernkreise(sequenzen) -> None:
             )
 
 
+def _pruefe_gewichtsformeln(block) -> None:
+    """Die Gewichtsformel ist Eingabe, kein Code (AUDIT.md #29).
+
+    Sie wird spaeter bei **jeder** Angebots- und Anfrageposition ausgewertet.
+    Eine kaputte Formel faellt dort nur als „kein Gewicht" auf; eine
+    boesartige (`breite**9**9**9`) beschaeftigt den einzigen uvicorn-Worker.
+    Deshalb wird sie hier einmal mit Dummy-Werten probegerechnet - was hier
+    durchkommt, kann dort nichts mehr anrichten.
+    """
+    if block is None:
+        return
+    if not isinstance(block, dict):
+        raise HTTPException(status_code=422, detail="weight_calculation muss ein Objekt sein")
+
+    from utils.weight import MAX_FORMEL_LAENGE, pruefe_formel
+
+    #: Werte, mit denen sich jede uebliche Flaechenformel rechnen laesst.
+    probe = {"width": 100.0, "length": 200.0, "bottom_fold": 40.0,
+             "bottom_width": 40.0, "side_pocket": 20.0, "header_size": 30.0,
+             "folds": 2.0, "flap": 10.0, "material_thickness": 80.0}
+
+    for nr, eintrag in enumerate(block.get("formulas") or [], 1):
+        if not isinstance(eintrag, dict):
+            raise HTTPException(status_code=422,
+                                detail=f"weight_calculation.formulas[{nr}] muss ein Objekt sein")
+        formel = eintrag.get("formula")
+        if formel is None or formel == "":
+            continue
+        if not isinstance(formel, str):
+            raise HTTPException(status_code=422,
+                                detail=f"Formel {nr}: muss Text sein")
+        if len(formel) > MAX_FORMEL_LAENGE:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Formel {nr}: hoechstens {MAX_FORMEL_LAENGE} Zeichen")
+        try:
+            pruefe_formel(formel, probe)
+        except Exception as fehler:      # pragma: no cover - _parse_formula faengt selbst
+            raise HTTPException(
+                status_code=422,
+                detail=f"Formel {nr} laesst sich nicht auswerten: {fehler}") from fehler
+
+
 @router.put("/settings/business-rules")
 async def update_business_rules(rules: dict, current_user: User = Depends(require_admin)):
     """Geschaeftsregeln aendern - **nur Admins** (AUDIT.md #11).
@@ -600,6 +643,7 @@ async def update_business_rules(rules: dict, current_user: User = Depends(requir
             detail=f"Unbekannte Bloecke in den Geschaeftsregeln: {sorted(unbekannt)}",
         )
     _pruefe_nummernkreise(rules.get("number_sequences"))
+    _pruefe_gewichtsformeln(rules.get("weight_calculation"))
     rules = {k: v for k, v in rules.items() if k in BUSINESS_RULE_BLOCKS}
 
     existing = await db.business_rules.find_one()
