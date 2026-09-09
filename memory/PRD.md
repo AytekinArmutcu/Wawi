@@ -3505,3 +3505,65 @@ Stand nicht gibt.
 > Der Build war hier das schärfste Werkzeug: `await` außerhalb einer
 > `async`-Funktion ist ein Syntaxfehler, er hat alle 14 Handler zuverlässig
 > aufgezeigt.
+
+---
+
+### Webhook-URLs aus Code und Bundle entfernt (Audit-Befund #2, Codeseite) – 2026-09-09
+
+**Ausgangslage.** Der Betreiber hat den **Resend-Key rotiert** — der in der
+Git-Historie liegende Schlüssel ist damit tot. Offen blieben die beiden
+Make.com-Webhooks, und die waren nicht rotiert.
+
+**Warum das zählt.** Eine Make.com-Webhook-URL ist ein Zugangsdatum: wer sie
+kennt, löst das Szenario aus und verbraucht das Kontingent. Sie stand an zwei
+Stellen:
+
+- **Transportkalkulation:** als Vorgabe in `routes/helpers/logistics.py` —
+  also im Repo, das aus einer fremden Sandbox stammt.
+- **Preiskalkulation:** in `frontend/src/.../calcUtils.js`, und das Frontend
+  rief Make.com **direkt aus dem Browser** auf. Die URL ging damit an jeden,
+  der die Seite je geladen hat.
+
+**Fix.**
+
+- Beide URLs kommen ausschließlich aus der Umgebung
+  (`MAKE_TRANSPORT_WEBHOOK_URL`, `MAKE_PRICECALC_WEBHOOK_URL`). Fehlt eine,
+  meldet der Endpunkt **503**, statt still auf einen im Repo stehenden Wert
+  zurückzufallen.
+- Neuer Proxy `POST /api/price-calculations/webhook` in `routes/purchase.py`.
+  Das Frontend ruft ihn über `apiClient` auf; das Ziel ist **nicht** vom
+  Client beeinflussbar. Damit verlässt die URL das Bundle.
+- Logzeilen maskieren die URL (`maskiere_webhook`) — sie ist selbst das
+  Geheimnis und hatte in `docker logs` nichts zu suchen.
+
+**Betroffene Dateien:** `backend/routes/helpers/logistics.py`,
+`backend/routes/helpers/__init__.py`, `backend/routes/logistics.py`,
+`backend/routes/purchase.py`, `backend/tests/test_webhook_secrets.py` (neu),
+`frontend/src/components/purchase/inquiry/calcUtils.js`,
+`frontend/src/components/purchase/inquiry/AllCalcModal.js`, `.env.example`,
+`deploy/server.env.example`, `docker-compose.yml`, `docker-compose.server.yml`,
+`CLAUDE.md`, `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_webhook_secrets.py` → **9 passed**. Ein
+Test durchsucht **Backend und Frontend** nach dem Muster einer
+Make.com-Webhook-URL und schlägt bei jedem Treffer fehl — damit fällt auch ein
+künftiges Wiedereinfügen auf. Geprüft ist außerdem, dass ohne Variable ein 503
+kommt (kein stiller Rückfall) und dass die Maskierung den Schlüsselteil nicht
+zeigt. Im **gebauten** Frontend-Bundle: kein Treffer auf `hook.eu2.make.com`.
+A/B-Lauf über die gesamte Suite: null Tests, die nur im neuen Stand scheitern.
+
+**Was der Betreiber noch tun muss:**
+
+1. **Beide Make.com-Webhooks neu erzeugen** und die neuen URLs in
+   `deploy/server.env` eintragen. Die alten sind seit Jahren im Repo und im
+   Browser-Bundle gewesen.
+2. **JWT-Secret auf dem Server** neu setzen, falls dort je der Wert aus der
+   Historie lief (`business-central-secret-key-2024-production-change-this`).
+   Ein Wechsel meldet alle Nutzer ab.
+
+> **Offen: die Git-Historie.** `backend/.env` mit altem Resend-Key und
+> JWT-Secret steckt weiterhin in der Historie (`git show 5b582401:backend/.env`).
+> Der Key ist rotiert, der praktische Schaden also begrenzt; die Bereinigung
+> mit `git filter-repo` ist trotzdem sinnvoll — sie erfordert aber einen
+> Force-Push und ein Neu-Klonen aller Arbeitskopien und ist deshalb **nicht**
+> ohne ausdrückliche Freigabe ausgeführt worden.

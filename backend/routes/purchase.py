@@ -19,6 +19,7 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers import (
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
+    get_price_calc_webhook_url, maskiere_webhook,
     generate_purchase_inquiry_number,
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
@@ -255,6 +256,51 @@ def _visible_folder_query(current_user: User) -> dict:
 # ============================================================================
 # PURCHASE FOLDER ROUTES
 # ============================================================================
+
+@router.post("/price-calculations/webhook")
+async def calculate_price_webhook(data: dict = Body(...), current_user: User = Depends(get_current_user)):
+    """Preiskalkulation an den Make.com-Webhook weiterreichen (AUDIT.md #2).
+
+    Bis 2026-09-09 rief das **Frontend** den Webhook direkt auf; die URL stand
+    dafuer in `calcUtils.js` und ging damit an jeden Browser. Eine
+    Make.com-Webhook-URL ist aber ein Zugangsdatum: wer sie kennt, loest das
+    Szenario aus und verbraucht das Kontingent. Der Aufruf laeuft deshalb jetzt
+    ueber das Backend, die URL steht nur noch in der Umgebung.
+
+    Der Rumpf wird unveraendert durchgereicht (`{"positions": [...]}`) - das
+    Ziel ist **nicht** vom Client beeinflussbar, es kommt aus
+    `MAKE_PRICECALC_WEBHOOK_URL`.
+    """
+    import httpx
+
+    webhook_url = get_price_calc_webhook_url()
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(webhook_url, json=data)
+    except httpx.TimeoutException as exc:
+        logger.warning("Preis-Webhook Timeout (%s): %s", maskiere_webhook(webhook_url), exc)
+        raise HTTPException(
+            status_code=502,
+            detail="Der Kalkulationsdienst (Make.com) hat nicht innerhalb von 60 s geantwortet.",
+        )
+    except httpx.HTTPError as exc:
+        logger.warning("Preis-Webhook nicht erreichbar (%s): %s", maskiere_webhook(webhook_url), exc)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Kalkulationsdienst nicht erreichbar ({type(exc).__name__}).",
+        )
+
+    if response.status_code != 200:
+        logger.warning("Preis-Webhook antwortete mit HTTP %s", response.status_code)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Der Kalkulationsdienst antwortete mit HTTP {response.status_code}.",
+        )
+    try:
+        return response.json()
+    except ValueError:
+        raise HTTPException(status_code=502, detail="Der Kalkulationsdienst lieferte kein JSON.")
+
 
 @router.post("/purchase-folders", response_model=PurchaseFolder)
 async def create_purchase_folder(folder_data: PurchaseFolderCreate, current_user: User = Depends(get_current_user)):

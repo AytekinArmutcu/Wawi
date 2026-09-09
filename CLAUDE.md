@@ -1255,7 +1255,8 @@ cd frontend && yarn install && yarn start   # craco start, Port 3000
 | `DB_NAME` | backend | Default `business_central` |
 | `JWT_SECRET` | backend | Pflicht, kein Fallback |
 | `RESEND_API_KEY`, `SENDER_EMAIL` | backend | E-Mail-Versand |
-| `MAKE_TRANSPORT_WEBHOOK_URL` | backend | optional; Make.com-Webhook der Transportkalkulation, sonst hartcodierter Default |
+| `MAKE_TRANSPORT_WEBHOOK_URL` | backend | Make.com-Webhook der Transportkalkulation. **Kein Default mehr** — ohne ihn meldet der Endpunkt 503 |
+| `MAKE_PRICECALC_WEBHOOK_URL` | backend | Make.com-Webhook der Preiskalkulation. Lief bis 2026-09-09 direkt aus dem Browser, jetzt über `POST /price-calculations/webhook` |
 | `REACT_APP_BACKEND_URL` | frontend | leer ⇒ relatives `/api` |
 | `TEST_ADMIN_EMAIL`, `TEST_ADMIN_PASSWORD` | tests | Test-Login |
 

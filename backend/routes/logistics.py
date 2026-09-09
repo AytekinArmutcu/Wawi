@@ -14,6 +14,7 @@ import weasyprint
 
 from services.pdf_security import esc, esc_multiline, restricted_url_fetcher
 from utils.uploads import pruefe_upload
+from .helpers import maskiere_webhook
 
 from models import (
     User,
@@ -95,13 +96,13 @@ async def calculate_transport_webhook(data: dict, current_user: User = Depends(g
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(webhook_url, json=data)
     except httpx.TimeoutException as exc:
-        logger.warning("Transport-Webhook Timeout (%s): %s", webhook_url, exc)
+        logger.warning("Transport-Webhook Timeout (%s): %s", maskiere_webhook(webhook_url), exc)
         raise HTTPException(
             status_code=502,
             detail="Der Transportrechner-Dienst (Make.com) hat nicht innerhalb von 30 s geantwortet.",
         )
     except httpx.HTTPError as exc:
-        logger.warning("Transport-Webhook nicht erreichbar (%s): %s", webhook_url, exc)
+        logger.warning("Transport-Webhook nicht erreichbar (%s): %s", maskiere_webhook(webhook_url), exc)
         raise HTTPException(
             status_code=502,
             detail=f"Transportrechner-Dienst nicht erreichbar ({type(exc).__name__}).",

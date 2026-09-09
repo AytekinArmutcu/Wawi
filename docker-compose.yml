@@ -65,6 +65,9 @@ services:
       - DB_NAME=business_central
       - CORS_ORIGINS=http://localhost:3000,http://localhost:80
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET fehlt - mit `openssl rand -hex 32` erzeugen}
+      # Make.com-Webhooks: ohne sie melden Transport- und Preiskalkulation 503.
+      - MAKE_TRANSPORT_WEBHOOK_URL=${MAKE_TRANSPORT_WEBHOOK_URL:-}
+      - MAKE_PRICECALC_WEBHOOK_URL=${MAKE_PRICECALC_WEBHOOK_URL:-}
       - PYTHONPATH=/app
     volumes:
       - ./backend:/app

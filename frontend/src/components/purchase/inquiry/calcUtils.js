@@ -254,4 +254,9 @@ export const applyExtraBeutelRule = (inputValue, thresholds) => {
   return val.toString().replace('.', ',');
 };
 
-export const WEBHOOK_URL = 'https://hook.eu2.make.com/nbj9r42ehx3fdsm5vbf3c8cv06ze6kye';
+// Die Make.com-URL stand bis 2026-09-09 hier — und damit im Browser-Bundle,
+// also bei jedem, der die Seite je geladen hat. Eine Webhook-URL ist ein
+// Zugangsdatum: wer sie kennt, loest das Szenario aus und verbraucht das
+// Kontingent. Der Aufruf laeuft jetzt ueber das Backend (AUDIT.md #2), die
+// URL steht dort in `MAKE_PRICECALC_WEBHOOK_URL`.
+export const PRICE_CALC_ENDPOINT = '/price-calculations/webhook';
