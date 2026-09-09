@@ -19,6 +19,7 @@ from utils.tax import document_totals, tax_hints
 
 from .helpers import (
     ensure_accounts, get_current_user, get_db, load_cliche_multipliers, load_datev_config,
+    require_permission,
 )
 
 router = APIRouter()
@@ -319,9 +320,17 @@ async def datev_buchungsstapel(
     date_from: str, date_to: str,
     types: str = Query(""),
     only_new: bool = True,
-    current_user: User = Depends(get_current_user),
+    # Der einzige **schreibende** GET mit fachlicher Wirkung (AUDIT.md #10):
+    # er setzt `datev_exported_at` und entscheidet damit, welche Belege je
+    # wieder in einem Stapel landen. Der Router-Waechter leitet GET auf
+    # `can_view_accounting` - zum Lesen richtig, hier zu schwach.
+    current_user: User = Depends(require_permission("can_edit_accounting")),
 ):
-    """Buchungsstapel als EXTF-CSV (Windows-1252)."""
+    """Buchungsstapel als EXTF-CSV (Windows-1252).
+
+    **Verlangt Schreibrechte in der Buchhaltung**, nicht nur Leserechte: der
+    Aufruf markiert die enthaltenen Belege als exportiert.
+    """
     db = get_db()
     data = await _prepare(db, date_from, date_to, types, only_new)
     if not data["bookings"]:

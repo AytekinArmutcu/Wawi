@@ -72,6 +72,7 @@ Quick Win (Aufwand S) umsetzbar.
 | #14 Wareneingang | **erledigt** — positionsweises Schreiben statt ganzem `items`-Array, kein Doppelversand an die Logistik, Kennzeichen erst nach dem Anlegen |
 | #15 Sammelbelege | **erledigt** — Quellen werden erst atomar reserviert, dann entsteht der Sammelbeleg; Bedingung im Filter statt in einer vorgelagerten Prüfung |
 | #16 Stille Fehler beim Mailversand | **erledigt** — 502 bzw. 503 statt HTTP 200 mit `success: false`; der Beleg wechselt den Status erst, wenn die Mail wirklich raus ist |
+| #10 Destruktive Endpunkte | **erledigt** — größtenteils schon mit #3 (Router-Wächter leitet DELETE auf `can_delete_*` ab); der DATEV-Download verlangt jetzt `can_edit_accounting`, weil er schreibt |
 | #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
 | #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
 | #2 Secrets | **teilweise** — Resend-Key rotiert (Betreiber), Webhook-URLs aus dem Code und aus dem Bundle; Historie noch nicht bereinigt |

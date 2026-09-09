@@ -3959,3 +3959,43 @@ sie ist die einzige Versand-Route ohne PDF-Anhang und damit die einzige, die
 auf einem Rechner ohne passendes Pango überhaupt bis zum Mailversand kommt.
 Die fünf Beleg-Versender sind end-to-end **nicht** geprüft — dieselbe Grenze
 wie beim PDF-Rendering.
+
+---
+
+### Destruktive Endpunkte haengen an einem Recht (Audit-Befund #10) – 2026-09-09
+
+**Problem.** Der Befund listete 14 Endpunkte, die nur „angemeldet" verlangten:
+Löschen von Angebot, AB, Lagerbestand, Lieferschein und Eingangsrechnung samt
+Datei, Stornieren, Gutschreiben, DATEV-Export.
+
+**Der größte Teil war mit #3 bereits erledigt.** Der Wachdienst hängt am Router
+und leitet die Methode auf ein Recht ab (`DELETE → can_delete_*`, `POST` auf
+eine Ressource → `can_edit_*`). Deshalb steht hier auch kein wiederholter
+Code, sondern ein **Test**, der für jeden Endpunkt der Befundtabelle prüft,
+dass die Ableitung das erwartete Recht ergibt — und dass `DELETE` nie auf
+`view` fällt.
+
+**Übrig blieb genau eine Lücke, die keine Ableitung findet: ein GET, das
+schreibt.** `GET /datev/buchungsstapel` setzt `datev_exported_at` und
+entscheidet damit, welche Belege je wieder in einem Stapel landen (§5.7). Unter
+`can_view_accounting` hätte das jeder Lesende gekonnt — ein Klick auf
+„Herunterladen" nimmt Belege dauerhaft aus dem nächsten Export.
+
+```python
+current_user: User = Depends(require_permission("can_edit_accounting")),
+```
+
+**Der Test sucht die Gattung, nicht den Einzelfall.** Er geht alle GET-Routen
+durch und meldet jede, deren Handler schreibende Mongo-Aufrufe enthält. Sechs
+sind eingeordnet und begründet (PDF-Kennzeichen, idempotente Vorbelegung von
+Einstellungen, Nachziehen von Altbestand), der siebte ist der DATEV-Stapel mit
+eigenem Recht. Eine neue schreibende GET-Route fällt damit auf, statt still
+unter `can_view_*` zu laufen.
+
+**Betroffene Dateien:** `backend/routes/datev.py`,
+`backend/tests/test_destruktive_endpunkte.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_destruktive_endpunkte.py` → **18 passed**.
+Gegenprobe der Flag-Erkennung: `/api/datev/buchungsstapel` liefert
+`{'can_edit_accounting'}`, `/api/datev/preview` und `/api/datev/debitoren`
+liefern nichts — der Sucher unterscheidet also wirklich.
