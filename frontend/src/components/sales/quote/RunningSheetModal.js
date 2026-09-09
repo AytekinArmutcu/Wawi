@@ -123,7 +123,7 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
       try {
         const cRes = await apiClient.get(`/customers/${quote.customer_id}`);
         customerData = cRes.data;
-      } catch {}
+      } catch (e) { console.error('Kundendaten fuer den Laufzettel nicht geladen:', e); }
 
       const paymentTermsMap = {'net_30':'30 Tage netto','net_60':'60 Tage netto','net_14':'14 Tage netto','net_7':'7 Tage netto','immediate':'Sofort','prepaid':'Vorkasse','cod':'Nachnahme'};
 

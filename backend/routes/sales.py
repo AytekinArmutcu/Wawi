@@ -369,6 +369,40 @@ async def get_sales_inquiry(inquiry_id: str, current_user: User = Depends(get_cu
     return SalesInquiry(**inquiry)
 
 
+@router.patch("/sales-inquiries/{inquiry_id}/folder")
+async def set_sales_inquiry_folder(inquiry_id: str, data: dict = Body(...),
+                                   current_user: User = Depends(get_current_user)):
+    """Nur den Ordner einer Verkaufsanfrage setzen (AUDIT.md #38).
+
+    Die Oberflaeche schickte dafuer das komplette, lokal zwischengespeicherte
+    Anfrage-Objekt als PUT zurueck. Hatte ein Kollege die Anfrage inzwischen
+    geaendert, ueberschrieb der **Ordner-Klick seine Positionen** mit dem alten
+    Stand - lautlos, denn der Aufruf hatte einen leeren `catch`.
+
+    Hier geht nur das eine Feld raus. Der Ordner wird wie ueberall auf
+    Sichtbarkeit geprueft (AUDIT.md #30).
+    """
+    db = get_db()
+    inquiry = await db.sales_inquiries.find_one({"id": inquiry_id}, {"_id": 0, "id": 1})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Verkaufsanfrage nicht gefunden")
+
+    folder_id = data.get("folder_id")
+    await assert_ordner_zuweisbar(db, "sales_folders", folder_id, current_user)
+
+    folder_name = None
+    if folder_id:
+        folder = await db.sales_folders.find_one({"id": folder_id}, {"_id": 0, "name": 1})
+        folder_name = (folder or {}).get("name")
+
+    await db.sales_inquiries.update_one(
+        {"id": inquiry_id},
+        {"$set": {"folder_id": folder_id, "folder_name": folder_name,
+                  "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    return {"id": inquiry_id, "folder_id": folder_id, "folder_name": folder_name}
+
+
 @router.put("/sales-inquiries/{inquiry_id}", response_model=SalesInquiry)
 async def update_sales_inquiry(inquiry_id: str, inquiry_data: SalesInquiryCreate, current_user: User = Depends(get_current_user)):
     """Update a sales inquiry"""

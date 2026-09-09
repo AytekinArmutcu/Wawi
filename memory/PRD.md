@@ -4602,3 +4602,52 @@ einen Teststand durchreicht): mit einem untauglichen Token im `localStorage`
 | Anmeldeseite | zeigt „Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an." |
 
 Eine anschließende normale Anmeldung führt unverändert ins Dashboard.
+
+---
+
+### Der Ordner-Klick schickt nur den Ordner (Audit-Befund #38) – 2026-09-09
+
+**Problem.** `assignToFolder` schickte das komplette, lokal
+zwischengespeicherte Anfrage-Objekt als PUT zurück:
+
+```js
+await apiClient.put(`/sales-inquiries/${id}`, { ...inquiry, folder_id })
+```
+
+Hatte ein Kollege die Anfrage inzwischen geändert, überschrieb der
+**Ordner-Klick seine Positionen** mit dem alten Stand — lautlos, denn der
+Aufruf endete auf `catch {}`. Die Einkaufsanfrage machte es schon richtig
+(nur `{folder_id}`); dort fehlte nur die Fehlermeldung.
+
+**Fix.** `PATCH /sales-inquiries/{id}/folder` — ein Feld, ein Zweck. Der
+Ordner wird dabei wie überall auf Sichtbarkeit geprüft (#30), und `folder_name`
+setzt der Server, nicht der Client.
+
+**Die stummen `catch`-Blöcke.** Neun Stellen, in zwei Klassen behandelt:
+
+| Fall | Behandlung |
+|---|---|
+| Nutzeraktion (Ordner zuweisen) | Toast mit dem Servertext |
+| Ladefunktion (Lieferanten, Produkteinstellungen, Geschäftsregeln) | `console.error` — ein Toast je Liste wären drei auf einmal |
+| optionale Nachladung **innerhalb** eines äußeren `try` | `console.error` — die Seite funktioniert weiter, aber der Grund gehört ins Log |
+
+Ein stumm gescheiterter Ladevorgang hinterlässt ein leeres Auswahlfeld ohne
+Erklärung — zusammen mit dem abgelaufenen Token (#36) war das genau die
+Situation, in der die Anwendung „einfach nichts tut".
+
+**Betroffene Dateien:** `backend/routes/sales.py`,
+`frontend/src/components/sales/salesinquiry/useSalesInquiries.js`,
+`frontend/src/components/purchase/purchase-inquiries/usePurchaseInquiries.js`,
+`frontend/src/components/article-detail/useArticleDetail.js`,
+`frontend/src/components/purchase/PurchaseInquiryDetailPage.js`,
+`frontend/src/components/sales/quote/RunningSheetModal.js`,
+`frontend/src/components/sales/SalesInquiryDetailPage.js`,
+`frontend/src/components/sales/SalesQuoteDetailPage.js`,
+`backend/tests/test_ordner_zuweisung_teilupdate.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_ordner_zuweisung_teilupdate.py` →
+**6 passed**, gegen den Stand **ohne** #38 scheitern 3 davon (den Endpunkt gibt
+es dort nicht). Der Kern-Test spielt den Fall wirklich durch: alten Stand
+laden, den Kollegen etwas ändern lassen, dann mit dem alten Stand den Ordner
+klicken — die Änderung des Kollegen bleibt stehen. `npx craco build` meldet
+„Compiled successfully".
