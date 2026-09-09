@@ -2746,3 +2746,62 @@ vorhanden. `.env.example` wird versioniert, eine echte `.env` bleibt ignoriert
 Kein Treffer mehr auf `business_central_2024` außerhalb der Historien-Notizen.
 **Nicht ausgeführt:** `docker compose config` und ein echter Start — auf diesem
 Rechner ist Docker nicht installiert.
+
+---
+
+### CORS kommt aus der Umgebung statt aus dem Code (Audit-Befund #24) – 2026-09-09
+
+**Problem.** `backend/server.py` hatte `allow_origins=["*"]`, `allow_methods=["*"]`
+und `allow_headers=["*"]` **fest verdrahtet** — mit dem Kommentar „always allow
+all origins for deployment compatibility". Gleichzeitig setzte
+`docker-compose.yml` sorgfältig ein `CORS_ORIGINS=http://localhost:3000,…`, das
+**nie gelesen wurde**. Die Konfiguration war reine Dekoration.
+
+Wegen `allow_credentials=False` war das kein CSRF-Hebel — Cookies gibt es nicht,
+der Token liegt im `localStorage`. Die Wirkung war trotzdem real: **jede
+beliebige Website** durfte im Browser eines Nutzers die API ansprechen und die
+Antworten auslesen, sobald sie an einen Token kam. Und ein Betreiber, der die
+Variable setzte, hielt sich für abgesichert, ohne es zu sein.
+
+**Fix.** `_parse_cors_origins()` liest `CORS_ORIGINS` (kommagetrennt).
+
+| Fall | Verhalten |
+|---|---|
+| Variable gesetzt | genau diese Herkünfte, Logzeile „CORS erlaubt: …" |
+| leer / nicht gesetzt | `http://localhost:3000` (Dev-Frontend), Logzeile |
+| `*` ausdrücklich gesetzt | weiterhin möglich, aber mit Warnung im Log |
+
+Zusätzlich eingeschränkt auf das, was die Anwendung wirklich benutzt: Methoden
+`GET/POST/PUT/PATCH/DELETE` (im Backend gezählt: 123 GET, 99 POST, 50 PUT,
+35 DELETE, 1 PATCH; OPTIONS beantwortet die Middleware selbst) und die Header
+`Authorization` und `Content-Type` (mehr schickt das Frontend nicht).
+
+Neu ist `expose_headers` für `Content-Disposition`, `X-EInvoice-Status` und
+`X-EInvoice-Errors`. **Heute liest die niemand** — die Beleg-PDFs gehen über
+einen neuen Tab, nicht über XHR (§7). Ohne die Zeile wären sie für JavaScript
+aber unsichtbar, und wer den ZUGFeRD-Status künftig per `fetch` auswerten will,
+bekäme kommentarlos nichts zurück.
+
+> **Im Server-Stack bleibt `CORS_ORIGINS` leer.** Caddy liefert Frontend und API
+> unter derselben Domain aus, jeder Aufruf ist gleichen Ursprungs und es
+> entsteht gar kein Preflight. Die Variable ist trotzdem neu durchgereicht
+> (`docker-compose.server.yml`, `deploy/server.env.example`), sonst gäbe es
+> keinen Weg, sie zu setzen, falls das Frontend je woanders läuft.
+
+**Betroffene Dateien:** `backend/server.py`, `backend/tests/test_cors_config.py`
+(neu), `docker-compose.server.yml`, `deploy/server.env.example`, `CLAUDE.md`
+(§7), `deploy/README-Server.md`.
+
+**Verifikation.** `pytest tests/test_cors_config.py` → **10 passed**. Der Test
+liest die Optionen der tatsächlich registrierten Middleware, nicht den
+Quelltext. Zusätzlich am ASGI-Objekt durchgespielt (mit
+`CORS_ORIGINS=https://wawi.example.de`):
+
+| Anfrage | Ergebnis |
+|---|---|
+| Preflight erlaubter Origin | 200, `Allow-Origin: https://wawi.example.de` |
+| Preflight fremder Origin | 400, kein `Allow-Origin` |
+| Preflight Methode `TRACE` | 400 |
+| `GET /health` mit fremdem Origin | 200, **kein** `Allow-Origin` — der Browser lässt das Auslesen nicht zu |
+
+`pytest tests/ --collect-only` sammelt weiterhin 1124 Tests ohne Importfehler.

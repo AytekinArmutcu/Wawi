@@ -89,13 +89,49 @@ app.include_router(api_router)
 async def health_check():
     return {"status": "healthy", "version": "2.1"}
 
-# CORS middleware - always allow all origins for deployment compatibility
+def _parse_cors_origins(raw: str) -> list[str]:
+    """Kommagetrennte Liste aus ``CORS_ORIGINS`` in eine Origin-Liste."""
+    return [o.strip() for o in (raw or "").split(",") if o.strip()]
+
+
+#: Fallback, wenn CORS_ORIGINS nicht gesetzt ist: das Frontend im
+#: Entwicklungsmodus (`yarn start`). Im Server-Stack teilen sich Frontend und
+#: API denselben Origin (Caddy reicht /api durch), dort entsteht gar kein
+#: CORS-Preflight - der Wert stoert also nicht.
+DEFAULT_CORS_ORIGINS = ["http://localhost:3000"]
+
+# Bis 2026-09-09 stand hier `allow_origins=["*"]` fest im Code. Die Variable
+# `CORS_ORIGINS`, die docker-compose.yml sorgfaeltig setzt, wurde nie gelesen -
+# die Konfiguration war wirkungslos. Mit `allow_credentials=False` ist "*" zwar
+# kein CSRF-Hebel (Cookies gibt es nicht, der Token liegt im localStorage),
+# aber jede beliebige Seite durfte die API im Browser des Nutzers ansprechen
+# und Antworten auslesen, sobald sie an einen Token kam.
+_cors_origins = _parse_cors_origins(os.environ.get("CORS_ORIGINS", ""))
+if not _cors_origins:
+    _cors_origins = DEFAULT_CORS_ORIGINS
+    logger.info(f"CORS_ORIGINS nicht gesetzt, Standard: {_cors_origins}")
+elif "*" in _cors_origins:
+    logger.warning("CORS_ORIGINS ist '*' - jede Website darf die API ansprechen.")
+else:
+    logger.info(f"CORS erlaubt: {_cors_origins}")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
+    # Keine Cookies, kein Basic-Auth: der Token kommt als Bearer-Header bzw.
+    # als Query-Parameter. Auf True gesetzt waere "*" nicht mehr erlaubt.
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    # Was die Anwendung tatsaechlich benutzt (OPTIONS beantwortet die
+    # Middleware selbst).
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    # Das Frontend schickt nur diese beiden (Bearer-Token + JSON bzw.
+    # multipart bei Uploads).
+    allow_headers=["Authorization", "Content-Type"],
+    # Eigene Antwort-Header sind fuer JavaScript sonst unsichtbar. Heute liest
+    # sie niemand - die PDFs gehen ueber einen neuen Tab, nicht ueber XHR -,
+    # aber wer den ZUGFeRD-Status kuenftig per fetch auswerten will, saehe
+    # ohne diese Zeile stillschweigend nichts.
+    expose_headers=["Content-Disposition", "X-EInvoice-Status", "X-EInvoice-Errors"],
 )
 
 @app.on_event("startup")

@@ -408,8 +408,10 @@ docker cp wawi_mongodb:/tmp/backup.archive ~/backup-$(date +%F).archive
 Es ist ein Demo-/Vorführ-Deployment, kein Produktivbetrieb. Vor echtem
 Wirkbetrieb fehlen mindestens:
 
-- **CORS steht im Code auf `*`** (`backend/server.py`) — für Produktion auf die
-  eigene Domain einschränken.
+- ~~**CORS steht im Code auf `*`.**~~ Erledigt am 2026-09-09: die API liest
+  `CORS_ORIGINS`. Für dieses Deployment bleibt die Variable leer — Frontend und
+  API laufen hinter Caddy auf derselben Domain, es gibt also keinen
+  Cross-Origin-Zugriff.
 - **Kein automatisches Backup.** Schritt 9 ist manuell; produktiv gehört das in
   einen Cronjob mit Off-Site-Kopie.
 - **Kein Monitoring, kein Log-Versand.**

@@ -59,6 +59,10 @@ services:
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       SENDER_EMAIL: ${SENDER_EMAIL:-}
       MAKE_TRANSPORT_WEBHOOK_URL: ${MAKE_TRANSPORT_WEBHOOK_URL:-}
+      # Nur noetig, wenn das Frontend auf einem anderen Origin laeuft. Im
+      # Normalfall reicht Caddy /api am selben Origin durch, dann gibt es gar
+      # keinen CORS-Preflight und der Wert bleibt leer.
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       PYTHONPATH: /app
     volumes:
       # Beide Pfade sind im Code hartcodiert, nicht konfigurierbar:

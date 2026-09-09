@@ -1086,7 +1086,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte
   Emergent-Sandbox (`/app/backend/…`). Lokal entspricht das dem Repo-Root.
-- **CORS steht auf `*`** (`server.py`) — für echte Produktion einschränken.
+- **CORS kommt aus `CORS_ORIGINS`** (`server.py`, seit 2026-09-09). Vorher stand
+  dort `allow_origins=["*"]` fest im Code und die Variable wurde ignoriert.
+  Ohne gesetzte Variable gilt `http://localhost:3000`; im Server-Stack teilen
+  sich Frontend und API einen Origin, dort entsteht gar kein Preflight.
+  Erlaubt sind nur die benutzten Methoden und die Header `Authorization` und
+  `Content-Type`.
 - `ProductSettingsPage.js.bak`, `README-Docker.md.backup` und die leere Datei `=`
   sind Altlasten ohne Funktion.
 
