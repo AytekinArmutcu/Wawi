@@ -1390,12 +1390,25 @@ async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user:
     is_full_payment = data.get("is_full_payment", True)
     payment_method = data.get("payment_method", "")
     
-    # Skonto-Betrag berechnen
+    # Skonto gehoert zu **dieser** Zahlung, nicht zur ganzen Rechnung
+    # (AUDIT.md #31). Vorher stand hier `gross * pct`, also der Skonto auf den
+    # vollen Rechnungsbetrag - und das je Zahlung. Zwei Teilzahlungen mit
+    # Skonto zaehlten ihn damit doppelt in `paid_amount`, und die Rechnung galt
+    # als ueberzahlt, obwohl Geld fehlte.
+    #
+    # Wer 2 % Skonto zieht, ueberweist 98 % der Forderung: die Zahlung tilgt
+    # `betrag / (1 - satz)`, und die Differenz ist der gewaehrte Skonto.
     inv_obj = Invoice(**invoice)
     gross = inv_obj.gross_total
     skonto_pct = invoice.get("skonto_percentage") or 0
-    skonto_amount = round(gross * (skonto_pct / 100), 2) if skonto_applied else 0
-    
+
+    bereits_getilgt = sum(
+        (p.get("amount") or 0) + (p.get("credit_amount") or 0)
+        + ((p.get("skonto_amount") or 0) if p.get("skonto_applied") else 0)
+        for p in (invoice.get("payments") or [])
+    )
+    offen = max(0.0, gross - bereits_getilgt)
+
     # Gutschrift-Beträge berechnen
     credit_total = 0.0
     if credit_note_ids:
@@ -1408,6 +1421,14 @@ async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user:
                     for it in cn_items
                 )
                 credit_total += cn_gross
+    
+    skonto_amount = 0.0
+    if skonto_applied and 0 < skonto_pct < 100:
+        satz = skonto_pct / 100
+        skonto_amount = round((amount / (1 - satz)) - amount, 2)
+        # Nie mehr, als noch offen ist: sonst waere die Rechnung durch Rundung
+        # ueberzahlt.
+        skonto_amount = max(0.0, min(skonto_amount, round(offen - amount - credit_total, 2)))
     
     # Neue Zahlung zur Zahlungsliste hinzufügen
     payment_entry = {

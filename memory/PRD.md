@@ -4279,3 +4279,46 @@ Stand **ohne** #30 scheitern 3 davon: der fremde Privatordner wird
 angenommen, eine erfundene ID auch, und der Admin kommt an den Ordner des
 Kollegen nicht heran. Die Verkaufs-Suiten (`quote_status_guards`,
 `combine_reservation`, `update_whitelist`) laufen unverändert: 61 passed.
+
+---
+
+### Skonto gehört zur Zahlung, nicht zur Rechnung (Audit-Befund #31) – 2026-09-09
+
+**Problem.** `confirm-payment` berechnete den Skonto als `brutto * satz` — also
+auf den **vollen** Rechnungsbetrag — und das **je Zahlung**. Danach summierte
+
+```python
+total_paid = sum(amount + credit_amount) + sum(skonto_amount wenn angewandt)
+```
+
+alles auf. Zwei Teilzahlungen mit Skonto zählten den Skonto damit doppelt: die
+Rechnung galt als getilgt oder überzahlt, obwohl Geld fehlte — und im
+Mahnwesen taucht sie danach nie wieder auf.
+
+**Fix.** Die Sicht der einzelnen Zahlung: wer 2 % Skonto zieht, überweist 98 %
+der Forderung. Die Zahlung tilgt also `betrag / (1 - satz)`, und die Differenz
+ist der gewährte Skonto — gedeckelt auf das, was noch offen ist, damit
+Rundungen die Rechnung nicht überzahlen.
+
+Für eine **volle** Zahlung ändert sich dadurch nichts: dort ist
+`betrag = brutto × (1 − satz)`, und `betrag / (1 − satz)` ergibt wieder genau
+`brutto`. Nur Teilzahlungen rechnen anders — und richtig.
+
+**Betroffene Dateien:** `backend/routes/invoices.py`,
+`backend/tests/test_skonto_teilzahlung.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_skonto_teilzahlung.py` → **5 passed**,
+gegen den Stand **ohne** #31 scheitern 3 davon. Der Vergleich in Zahlen, zwei
+Teilzahlungen von 300 € auf eine Rechnung über 1.190 € brutto mit 2 % Skonto:
+
+| | getilgt |
+|---|---|
+| alter Stand | **647,60 €** (600 € Bargeld + **zweimal** 23,80 € Rechnungsskonto) |
+| neuer Stand | 612,24 € (600 € + der Skonto, der zu 600 € gehört) |
+
+Ein einzelner Test hatte anfangs eine falsche Annahme: zwei Zahlungen über je
+49 % des Bruttobetrags tilgen mit 2 % Skonto die Rechnung **wirklich** — der
+Test hätte also einen richtigen Wert angemahnt. Er prüft jetzt die Eigenschaft
+selbst statt einen Grenzwert. Die bestehenden Suiten `skonto_payment` und
+`dunning_mahnwesen` liefern auf beiden Ständen identisch 30 passed / 2 failed
+(vorbestehend).
