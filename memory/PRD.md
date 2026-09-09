@@ -3234,3 +3234,75 @@ A/B-Lauf gegen zwei laufende Stände: **179/761/31 gegen 178/762/31** — und
 
 **Unberührt:** Die ZUGFeRD-Anlage. Sie wird als `weasyprint.Attachment(string=…)`
 direkt aus Bytes gebaut und läuft nicht über den Ressourcen-Weg.
+
+---
+
+### Lagerentnahme wird atomar (Audit-Befund #6) – 2026-09-09
+
+**Problem.** Drei Stellen lasen eine Menge, verrechneten sie in Python und
+schrieben das Ergebnis **absolut** zurück. Zwischen Lesen und Schreiben liegt
+ein `await`; zwei gleichzeitige Vorgänge lasen damit denselben Stand und
+schrieben beide ihr Ergebnis.
+
+Gemessen gegen den alten Stand (echte MongoDB, `asyncio.gather`):
+
+| Szenario | entnommen | Restbestand | Summe |
+|---|---|---|---|
+| 2 × 8.000 auf 10.000 | 10.000 | 0 | 10.000 (unauffällig) |
+| **10 × 1.500 auf 10.000** | **15.000** | **8.500** | **23.500** |
+| **5 × 3.000 auf 10.000** | **15.000** | **1.000** | **16.000** |
+| **Split 2 × 800 auf 1.000** | beide erfolgreich | 200 + 1.600 | **1.800** |
+
+Es gingen also 15.000 Stück raus, während der Bestand weiterhin 8.500 anzeigte
+— und der Restposten-Split brachte die Menge schlicht doppelt in Umlauf.
+
+**Fix.**
+
+- `perform_lager_pick` entnimmt über den neuen Helfer `_consume_from_lot`:
+  ein `find_one_and_update` mit dem Filter `quantity_production >= take` und
+  `$inc` — eine einzige Operation, die entweder ganz oder gar nicht greift.
+  Greift sie nicht, war jemand schneller; dann wird mit dem **neuen** Stand
+  bis zu dreimal erneut versucht, statt das Los blind zu überspringen.
+- `split_off_quantity` **reserviert zuerst** die Menge am Original (derselbe
+  gefilterte `$inc`) und legt erst danach die neue Position an. Vorher lief es
+  andersherum. Scheitert das Anlegen, wird die Reservierung zurückgenommen —
+  sonst wäre die Menge verschwunden, ohne dass es die Position gibt.
+- `pick-stock` schreibt die Buchführung der AB mit `$inc`/`$push` statt
+  absolutem `$set`.
+
+> **Keine Transaktionen.** Die wären der Lehrbuchweg, brauchen aber ein
+> Replica-Set; die Anwendung läuft gegen ein einzelnes MongoDB
+> (`docker-compose.server.yml`). Atomare Einzeldokument-Updates lösen genau
+> dieses Problem und kommen ohne Umbau der Infrastruktur aus.
+
+**Zwei Fehler, die erst der Test gefunden hat:**
+
+1. Beim Umbau von `split_off_quantity` ist die Variable `remaining`
+   weggefallen, die weiter unten für die Rückmeldung gebraucht wird —
+   `NameError` bei **jedem** Split. Sie wird jetzt aus dem *geschriebenen*
+   Stand gelesen statt aus `available - quantity` gerechnet.
+2. `$inc` und `$push` scheitern an `null`: `picked_quantity` und `stock_picks`
+   sind `Optional[...] = None` und stehen nach einem Durchlauf durch ein
+   `response_model` **mit dem Wert null** im Dokument — genau die Konstellation,
+   die `test_auslagern_nach_freigabe_ueber_das_ganze_dokument` festhält. Der
+   Server antwortete mit 500. Beide Felder werden jetzt vorher normalisiert.
+
+**Betroffene Dateien:** `backend/services/logistics_service.py`,
+`backend/routes/sales.py`, `backend/tests/test_stock_race.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_stock_race.py` → **4 passed**. Der Test
+spricht den Dienst direkt an (nicht über HTTP) und lässt die Entnahmen mit
+`asyncio.gather` echt gleichzeitig laufen; er legt sich eine eigene Datenbank
+an und löscht sie wieder. Dieselben Szenarien gegen den **alten** Stand
+gemessen — Tabelle oben. Neuer Stand: alle vier ergeben `entnommen + Rest =
+Ausgangsmenge`, und beim Split kommt genau einer durch.
+
+> **Nicht jede Verschränkung trifft die Lücke.** Der Fall mit nur zwei
+> Entnahmen lief auch im alten Stand sauber durch — hätte ich nur den geprüft,
+> wäre der Befund als „nicht reproduzierbar" durchgerutscht. Die Fälle mit mehr
+> Gleichzeitigkeit zeigen ihn zuverlässig, und deshalb stehen sie im Test.
+
+A/B-Lauf über die gesamte Suite, beide Stände auf frischen Datenbanken:
+**178 failed / 762 passed / 31 errors — identisch**, und die Mengen der
+fehlschlagenden Tests sind deckungsgleich (null Unterschiede in beide
+Richtungen).

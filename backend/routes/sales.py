@@ -1432,24 +1432,45 @@ async def pick_confirmation_stock(
         # Freigabe), steht der Schlüssel **mit dem Wert None** im Dokument.
         # `setdefault` liefert dann None zurück — und das war ein 500 **nach**
         # der bereits erfolgten Entnahme.
-        item["picked_quantity"] = int(item.get("picked_quantity") or 0) + consumed
-        item["stock_picks"] = (item.get("stock_picks") or []) + [{
+        pick_eintrag = {
             "quantity": consumed,
             "packing_item_id": outcome.get("new_item_id"),
             "picked_at": now.isoformat(),
             "picked_by": user_label,
-        }]
+        }
+        item["picked_quantity"] = int(item.get("picked_quantity") or 0) + consumed
+        item["stock_picks"] = (item.get("stock_picks") or []) + [pick_eintrag]
 
         # Je Entnahme sofort festschreiben statt gesammelt am Ende: scheitert
         # eine spätere Position, bleibt die Buchführung der bereits erledigten
         # erhalten. Der positional operator trifft genau diese Position.
+        # `picked_quantity` und `stock_picks` sind im Modell `Optional[...] = None`.
+        # Sobald der Beleg einmal durch ein `response_model` gelaufen ist, stehen
+        # sie **mit dem Wert null** im Dokument - und daran scheitern `$inc`
+        # ("Cannot apply $inc to a value of non-numeric type") und `$push`.
+        # Deshalb erst normalisieren; der Filter trifft null und fehlend
+        # gleichermaßen, und bei bereits gesetzten Werten passiert nichts.
+        await db.order_confirmations.update_one(
+            {"id": confirmation_id,
+             "items": {"$elemMatch": {"id": item["id"], "picked_quantity": None}}},
+            {"$set": {"items.$.picked_quantity": 0}},
+        )
+        await db.order_confirmations.update_one(
+            {"id": confirmation_id,
+             "items": {"$elemMatch": {"id": item["id"], "stock_picks": None}}},
+            {"$set": {"items.$.stock_picks": []}},
+        )
+
+        # `$inc`/`$push` statt absolutem `$set` (AUDIT.md #6): zwei gleichzeitige
+        # Auslagerungen auf derselben AB lasen sonst denselben Stand und
+        # schrieben beide ihr Ergebnis - eine der Entnahmen fiel aus der
+        # Buchführung, und die Position galt weiter als offen, obwohl der
+        # Bestand längst raus war.
         await db.order_confirmations.update_one(
             {"id": confirmation_id, "items.id": item["id"]},
-            {"$set": {
-                "items.$.picked_quantity": item["picked_quantity"],
-                "items.$.stock_picks": item["stock_picks"],
-                "updated_at": now,
-            }},
+            {"$inc": {"items.$.picked_quantity": consumed},
+             "$push": {"items.$.stock_picks": pick_eintrag},
+             "$set": {"updated_at": now}},
         )
 
         results.append({
