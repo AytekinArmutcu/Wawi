@@ -5,6 +5,7 @@ import apiClient from './utils/apiClient';
 
 // Toast notification component
 import { Toaster } from './components/ui/toaster';
+import { toast } from './hooks/use-toast';
 import { ConfirmProvider } from './hooks/useConfirm';
 
 // Import components
@@ -75,6 +76,24 @@ function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  // Eine gekappte Liste meldet der apiClient als Ereignis (AUDIT.md #20).
+  // Hier wird daraus ein sichtbarer Hinweis — ohne den fehlten die
+  // ältesten Kunden und Produkte lautlos in jedem Auswahlfeld.
+  useEffect(() => {
+    const zeigen = (e) => {
+      const { pfad, geladen, gesamt } = e.detail || {};
+      toast({
+        title: 'Liste unvollständig',
+        description: gesamt
+          ? `Von ${gesamt} Einträgen unter ${pfad} sind ${geladen} geladen. Bitte die Suche benutzen.`
+          : `Die Liste unter ${pfad} ist gekürzt. Bitte die Suche benutzen.`,
+        variant: 'destructive',
+      });
+    };
+    window.addEventListener('liste-gekappt', zeigen);
+    return () => window.removeEventListener('liste-gekappt', zeigen);
+  }, []);
 
   useEffect(() => {
     const token = localStorage.getItem('token');

@@ -4795,3 +4795,52 @@ geht alle Routen durch und meldet jede Stelle, an der ein Wert aus einem
 `dict`-Rumpf in eine Query geht — er betrachtet dabei nur **Endpunkte**, nicht
 Hilfsfunktionen, die ein bereits geladenes Dokument als `dict` bekommen. Die
 Lager- und Muster-Suiten laufen unverändert (40 passed).
+
+---
+
+### Eine gekappte Liste ist nicht mehr still (Audit-Befund #20) – 2026-09-09
+
+**Problem.** `GET /customers` hatte fest `limit(500)` mit
+`sort created_at desc`, `GET /articles` ein `limit(500)` **ganz ohne
+Sortierung**. Ab dem 501. Datensatz fehlten die ältesten Kunden bzw. beliebige
+Produkte in **jedem** Auswahlfeld — für einen Altkunden ließ sich damit kein
+Beleg mehr anlegen, und niemand sah, warum. Ein Verpackungshändler mit einigen
+Jahren Historie erreicht das.
+
+**Fix.** Drei Teile:
+
+1. **`?q=` sucht serverseitig** (über `suchmuster` aus #27, also escaped) —
+   man muss den Stamm nicht mehr komplett laden, um einen alten Kunden zu
+   finden. `?skip=`/`?limit=` kommen an den Rest, `limit` ist auf 10.000
+   gedeckelt, damit ein `?limit=999999` nicht die ganze Sammlung zieht.
+   Die Vorgabe steht bei 2.000 statt 500.
+2. **`X-Total-Count` und `X-Truncated`** sagen, dass etwas fehlt — und stehen
+   in `expose_headers`, sonst sähe das Frontend sie im Entwicklungs-Setup
+   (anderer Origin) gar nicht.
+3. **`GET /customers/lookup`** liefert nur, was ein Auswahlfeld braucht: ID,
+   Nummer, Name. Der volle Kundensatz trägt Adressen, Ansprechpartner und
+   Notizen — für ein Dropdown ist das Ballast.
+
+> **Der Hinweis hängt an einer Stelle**, nicht an 21. Der
+> Response-Interceptor des `apiClient` erkennt `X-Truncated` bei *jeder*
+> Antwort und feuert ein Ereignis; `App.js` macht daraus einen Toast
+> („Von 1.200 Einträgen unter /customers sind 2.000 geladen…"). Einmal je
+> Sitzung und Pfad — derselbe Hinweis bei jedem Seitenwechsel wäre nur noch
+> Rauschen.
+
+**Was offen bleibt.** Die 21 Aufrufstellen im Frontend laden weiterhin die
+volle Liste und filtern im Browser. Bis 2.000 Datensätzen ist das richtig und
+schnell; darüber sagt die Anwendung jetzt Bescheid, statt zu schweigen. Die
+Dropdowns auf `/customers/lookup` mit serverseitiger Suche umzustellen ist der
+nächste Schritt — er gehört zur Pagination der Übersichten (#41) und ist dort
+besser aufgehoben als hier.
+
+**Betroffene Dateien:** `backend/routes/customers.py`,
+`backend/routes/articles.py`, `backend/server.py`,
+`frontend/src/utils/apiClient.js`, `frontend/src/App.js`,
+`backend/tests/test_listen_kappung.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_listen_kappung.py` → **13 passed**, gegen
+den Stand **ohne** #20 scheitern 9 davon. `npx craco build` meldet „Compiled
+successfully". Die Suiten `ordner_zuordnung`, `letzter_admin`, `suchmuster`
+und `id_aus_dem_rumpf` laufen unverändert: 76 passed.

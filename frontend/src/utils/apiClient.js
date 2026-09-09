@@ -29,8 +29,35 @@ apiClient.interceptors.request.use((config) => {
 //
 // `401` kommt hier nur von einem untauglichen Token — fehlende Rechte sind
 // `403` (AUDIT.md #3) und duerfen niemanden abmelden.
+// Eine gekappte Liste soll nicht **still** gekappt sein (AUDIT.md #20).
+// Vorher standen in den Kunden- und Produktlisten fest 500 Eintraege; ab dem
+// 501. fehlten die aeltesten in jedem Auswahlfeld, und niemand sah es. Der
+// Server sagt es jetzt im Header - gemeldet wird hier, an einer Stelle statt
+// an 21 Aufrufstellen.
+//
+// Einmal je Sitzung und Pfad: derselbe Hinweis bei jedem Seitenwechsel waere
+// nur noch Rauschen.
+const gemeldeteKappungen = new Set();
+
+function meldeKappung(antwort) {
+  if (!antwort?.headers?.['x-truncated']) return;
+  const pfad = (antwort.config?.url || '').split('?')[0];
+  if (gemeldeteKappungen.has(pfad)) return;
+  gemeldeteKappungen.add(pfad);
+  window.dispatchEvent(new CustomEvent('liste-gekappt', {
+    detail: {
+      pfad,
+      geladen: Array.isArray(antwort.data) ? antwort.data.length : null,
+      gesamt: Number(antwort.headers['x-total-count']) || null,
+    },
+  }));
+}
+
 apiClient.interceptors.response.use(
-  (antwort) => antwort,
+  (antwort) => {
+    meldeKappung(antwort);
+    return antwort;
+  },
   (fehler) => {
     if (fehler.response?.status === 401) {
       localStorage.removeItem('token');

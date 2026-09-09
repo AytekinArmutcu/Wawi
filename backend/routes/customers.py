@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import List
 import uuid
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Response
 
 from models import (
     Customer, CustomerCreate, CustomerHistory, CustomerHistoryCreate,
@@ -27,11 +27,20 @@ from .helpers import (
     get_db,
     parse_customer_from_mongo,
     prepare_customer_for_mongo,
+    suchmuster,
 )
 
 import logging
 
 router = APIRouter()
+
+#: Standardgroesse einer Liste. Hoch genug, dass ein Verpackungshaendler mit
+#: Jahren Historie sie im Alltag nicht erreicht - und wenn doch, sagt es der
+#: Header `X-Truncated` (AUDIT.md #20).
+STANDARD_LISTE = 2000
+
+#: Harte Obergrenze, damit ein `?limit=999999` nicht die ganze Sammlung zieht.
+MAX_LISTE = 10000
 
 logger = logging.getLogger(__name__)
 
@@ -131,12 +140,58 @@ async def quick_create_customer(data: dict, current_user: User = Depends(get_cur
     return customer
 
 
-@router.get("/customers", response_model=List[Customer])
-async def get_customers(current_user: User = Depends(get_current_user)):
-    """Get all customers"""
-    db = get_db()
+@router.get("/customers/lookup")
+async def lookup_customers(q: str = "", limit: int = 500,
+                           current_user: User = Depends(get_current_user)):
+    """Schlanke Liste fuer Auswahlfelder: nur was ein Dropdown braucht.
 
-    customers = await db.customers.find({}, {"_id": 0}).sort("created_at", -1).limit(500).to_list(500)
+    Der volle Kundensatz traegt Adressen, Ansprechpartner und Notizen; fuer die
+    Auswahl reichen Nummer und Name. Damit laesst sich serverseitig suchen,
+    statt den ganzen Stamm zu laden und im Browser zu filtern (AUDIT.md #20).
+    """
+    db = get_db()
+    filter_ = {}
+    if q.strip():
+        muster = suchmuster(q)
+        filter_ = {"$or": [{"company": muster}, {"customer_number": muster},
+                           {"first_name": muster}, {"last_name": muster}]}
+    treffer = await db.customers.find(
+        filter_, {"_id": 0, "id": 1, "customer_number": 1, "company": 1,
+                  "first_name": 1, "last_name": 1, "is_internal_warehouse": 1,
+                  "customer_type": 1},
+    ).sort("company", 1).limit(max(1, min(limit, MAX_LISTE))).to_list(MAX_LISTE)
+    return treffer
+
+
+@router.get("/customers", response_model=List[Customer])
+async def get_customers(antwort: Response, q: str = "", skip: int = 0,
+                        limit: int = STANDARD_LISTE,
+                        current_user: User = Depends(get_current_user)):
+    """Kundenliste.
+
+    **Die Kappung ist nicht mehr still** (AUDIT.md #20): vorher standen hier
+    fest `limit(500)` mit `sort created_at desc`. Ab dem 501. Kunden fehlten
+    die **aeltesten** in jeder Auswahlliste - fuer einen Altkunden liess sich
+    kein Beleg mehr anlegen, und niemand sah, warum. Jetzt sagt der Header
+    `X-Truncated`, dass etwas fehlt, und `q`/`skip` kommen an den Rest.
+    """
+    db = get_db()
+    limit = max(1, min(limit, MAX_LISTE))
+
+    filter_ = {}
+    if q.strip():
+        muster = suchmuster(q)
+        filter_ = {"$or": [{"company": muster}, {"customer_number": muster},
+                           {"first_name": muster}, {"last_name": muster}]}
+
+    gesamt = await db.customers.count_documents(filter_)
+    antwort.headers["X-Total-Count"] = str(gesamt)
+    if gesamt > skip + limit:
+        antwort.headers["X-Truncated"] = "true"
+
+    customers = await (db.customers.find(filter_, {"_id": 0})
+                       .sort("created_at", -1).skip(max(0, skip)).limit(limit)
+                       .to_list(limit))
     result = []
     for customer in customers:
         try:

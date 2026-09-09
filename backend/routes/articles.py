@@ -1,7 +1,7 @@
 """
 Article Routes für das ERP-System
 """
-from fastapi import APIRouter, HTTPException, Depends, Body
+from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from typing import List
 from datetime import datetime, timezone
 import uuid
@@ -14,8 +14,17 @@ from .helpers import (
     read_weight_assignment, set_weight_assignment,
     rename_product_assignments, remove_product_assignments,
     filter_update,
+    suchmuster,
 )
 router = APIRouter()
+
+#: Standardgroesse einer Liste. Hoch genug, dass ein Verpackungshaendler mit
+#: Jahren Historie sie im Alltag nicht erreicht - und wenn doch, sagt es der
+#: Header `X-Truncated` (AUDIT.md #20).
+STANDARD_LISTE = 2000
+
+#: Harte Obergrenze, damit ein `?limit=999999` nicht die ganze Sammlung zieht.
+MAX_LISTE = 10000
 
 
 # ============================================================================
@@ -115,11 +124,30 @@ async def create_article(article_data: ArticleCreate, current_user: User = Depen
 
 
 @router.get("/articles", response_model=List[Article])
-async def get_articles(current_user: User = Depends(get_current_user)):
-    """Get all articles"""
+async def get_articles(antwort: Response, q: str = "", skip: int = 0,
+                       limit: int = STANDARD_LISTE,
+                       current_user: User = Depends(get_current_user)):
+    """Produktliste.
+
+    Wie bei den Kunden: das feste `limit(500)` kappte still (AUDIT.md #20).
+    Hier war es sogar **ohne Sortierung** - welche Produkte fehlten, hing an
+    der Speicherreihenfolge.
+    """
     db = get_db()
-    # Optimized: limit results for list view
-    articles = await db.articles.find({}, {"_id": 0}).limit(500).to_list(500)
+    limit = max(1, min(limit, MAX_LISTE))
+
+    filter_ = {}
+    if q.strip():
+        muster = suchmuster(q)
+        filter_ = {"$or": [{"name": muster}, {"article_number": muster}]}
+
+    gesamt = await db.articles.count_documents(filter_)
+    antwort.headers["X-Total-Count"] = str(gesamt)
+    if gesamt > skip + limit:
+        antwort.headers["X-Truncated"] = "true"
+
+    articles = await (db.articles.find(filter_, {"_id": 0})
+                      .sort("name", 1).skip(max(0, skip)).limit(limit).to_list(limit))
     return [Article(**article) for article in articles]
 
 
