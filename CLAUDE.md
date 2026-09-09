@@ -1374,6 +1374,16 @@ Schritt 8 der Anleitung.
 > `-f` kann deshalb die Container des Server-Stacks mitreißen; Dev-Container
 > stattdessen gezielt über `docker rm -f business_central_*` entfernen.
 
+> **Sicherung** (seit 2026-09-09, AUDIT.md #37): `deploy/backup.sh` sichert
+> Datenbank **und** beide Upload-Volumes verschlüsselt, liest das Ergebnis
+> gegen, kopiert es nach `BACKUP_REMOTE` und rotiert; `deploy/restore.sh` ist
+> die andere Hälfte und lässt sich mit `--probe` gefahrlos üben.
+> `deploy/wawi-backup.timer` plant es nächtlich ein. Der Handbetrieb aus der
+> alten Anleitung sicherte die Uploads **nicht** mit — nicht wiederbeleben.
+> Beide Skripte lesen `server.env` als `KEY=VALUE` und führen sie **nicht**
+> aus: dort stehen Zugangsdaten, und ein Wert mit Leerzeichen liefe sonst als
+> Befehl.
+
 > `docker-compose.prod.yml` ist am 2026-09-09 **gelöscht** worden — sie verwies
 > auf `Dockerfile.prod` (backend/frontend), `nginx/nginx.prod.conf` und
 > `./backup/`, die es alle nie gab; die Datei war nicht startbar. Für den Server

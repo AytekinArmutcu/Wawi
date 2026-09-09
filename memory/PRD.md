@@ -5281,3 +5281,98 @@ und keine einzige Kopfzeile, hier **1** Eintrag mit `X-Total-Count` und
 `X-Truncated`. Ein Sucher hält fest, dass keine Belegsammlung mehr an einer
 festen Zahl hängt — er hat die drei Arbeitslisten gefunden, die im Befund
 fehlen. `npx craco build` meldet „Compiled successfully".
+
+---
+
+### Sicherung von Datenbank und Uploads (Audit-Befund #37) – 2026-09-09
+
+**Problem.** „Backup" war ein von Hand getipptes `mongodump --gzip` ins
+Home-Verzeichnis: unverschlüsselt, ohne Rotation, ohne Kopie außerhalb des
+Servers — und **ohne die Uploads**. Die Eingangsrechnungen und die
+Frachtdokumente liegen in eigenen Volumes (`incoming_invoices`,
+`freight_docs`); ein Dump der Datenbank allein hätte nach einem Ausfall Belege
+wiederhergestellt, deren Dateien fehlen. Die Anleitung markierte das selbst
+als offen.
+
+**Fix.** `deploy/backup.sh` macht daraus einen Vorgang: Datenbank, beide
+Volumes, Manifest, GnuPG/AES-256, **Gegenlesen**, Off-Site-Kopie, Rotation.
+Dazu `deploy/restore.sh`, `deploy/wawi-backup.service` und `.timer`.
+
+> **Schritt 5 ist kein Beiwerk.** Jede frisch geschriebene Sicherung wird
+> sofort wieder entschlüsselt und ihr Inhalt geprüft. Ohne das fällt eine
+> kaputte Passphrase, ein volles Dateisystem oder ein abgebrochenes `gpg` erst
+> am Tag des Ausfalls auf.
+
+> **Aufgeräumt wird zuletzt.** Andersherum räumte ein Lauf die alten
+> Sicherungen weg und scheiterte danach an der neuen — und man hätte gar keine
+> mehr.
+
+> **Die Passphrase steht nicht in `server.env`.** Dort steht auch das
+> Datenbankpasswort; wer beides hat, hat Sicherung und Schlüssel in einem
+> Griff. Sie liegt in `/etc/wawi/backup.passphrase` mit Modus 600, und das
+> Skript weigert sich zu laufen, wenn die Rechte weiter sind.
+
+**Wiederherstellung mit drei Gängen.** Ohne einen davon tut `restore.sh`
+nichts — ein Wiederherstellen aus Versehen wäre schlimmer als gar keines:
+
+| | |
+|---|---|
+| `--anschauen` | zeigt nur das Manifest |
+| `--probe` | spielt die Datenbank als `business_central_probe` ein, fasst Uploads und Echtbestand nicht an |
+| `--ernstfall` | Datenbank **und** Uploads, nach Eingabe von `JA, WIEDERHERSTELLEN`, mit angehaltenem Backend |
+
+**Zwei Dinge hat erst die Generalprobe gefunden:**
+
+1. **Das Bind-Mount für das Zwischenergebnis.** Die erste Fassung schrieb die
+   Volume-Archive über `-v "$ARBEIT":/ziel` — ein Pfad, den der Docker-Daemon
+   sehen muss. Auf dem Server trifft das zu, aber es machte den Ablauf
+   unprüfbar, sobald man ihn woanders nachstellt. Jetzt kommt das Archiv über
+   **stdout** herein bzw. über **stdin** zurück; ein Mount weniger ist ohnehin
+   richtig.
+2. **`server.env` wurde ausgeführt statt gelesen.** `set -a; . "$UMGEBUNG"`
+   machte aus einer Env-Datei Shell-Code: `BACKUP_VOLUMES=a b` ließ `b` als
+   Befehl laufen. In dieser Datei stehen Zugangsdaten — sie gehört gelesen.
+   Beide Skripte parsen jetzt `KEY=VALUE`, und die Volume-Liste ist
+   kommagetrennt wie `CORS_ORIGINS`.
+
+**`.gitattributes`** (neu): der Entwicklungsrechner steht auf
+`core.autocrlf=true`. Ohne die Regel bekäme `backup.sh` CRLF und der Server
+antwortete mit `/usr/bin/env: 'bash\r': No such file or directory` — nachts um
+03:20 im Journal, wo niemand hinsieht.
+
+**Was beim Betreiber offen bleibt** — und was keine Software erledigen kann:
+
+- `BACKUP_REMOTE` auf ein echtes Ziel setzen (z. B. Hetzner Storage Box). Ohne
+  das liegt die Sicherung neben dem Original und übersteht genau die Ausfälle,
+  die das Original auch überstanden hätte. Das Skript warnt bei jedem Lauf.
+- Die Passphrase an einem zweiten Ort verwahren. Ohne sie ist jede Sicherung
+  wertloses Rauschen, auch für den Betreiber.
+- Den Probelauf einmal im Quartal wirklich machen, an einem ruhigen Vormittag.
+
+**Betroffene Dateien:** `deploy/backup.sh` (neu), `deploy/restore.sh` (neu),
+`deploy/wawi-backup.service` (neu), `deploy/wawi-backup.timer` (neu),
+`deploy/server.env.example`, `deploy/README-Server.md` (neuer Abschnitt 10),
+`.gitattributes` (neu), `backend/tests/test_sicherung.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_sicherung.py` → **36 passed**. Die Tests
+prüfen, was sich am Skript festmachen lässt: Syntax (`bash -n`),
+Ausführbar-Bit **im Git-Index** (NTFS kennt keines), LF-Zeilenenden,
+Abdeckung beider Volumes, Verschlüsselung, Gegenlesen, Reihenfolge von
+Kopie und Rotation, und dass die Wiederherstellung ohne Schalter nichts tut.
+
+Der **vollständige Durchlauf** ist einmal von Hand gelaufen — in einem
+Linux-Container mit Zugriff auf den Docker-Daemon, gegen die Wegwerf-Datenbank
+`wawi_audit_test` und zwei Wegwerf-Volumes:
+
+| Schritt | Ergebnis |
+|---|---|
+| Sicherung | 284 KB, kein Klartext in der Datei |
+| Gegenlesen | Manifest, Datenbank und beide Volumes gefunden |
+| falsche Passphrase | Zugriff verweigert |
+| ohne Schalter | `restore.sh` tut nichts |
+| Probe-Wiederherstellung | 36 Sammlungen, 2.224 Dokumente |
+| Zahlenvergleich | 625 Rechnungen im Original, **625** in der Probe |
+| Volume-Inhalt | Datei kam wortgleich zurück |
+
+Danach Probe-Datenbank und Wegwerf-Volumes wieder entfernt; `business_central`
+war zu keinem Zeitpunkt beteiligt.

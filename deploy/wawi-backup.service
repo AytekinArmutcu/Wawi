@@ -1,0 +1,34 @@
+# Naechtliche Sicherung von Datenbank und Uploads (AUDIT.md #37).
+#
+# Einrichtung: deploy/README-Server.md, Abschnitt 9.
+#
+#   sudo cp deploy/wawi-backup.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now wawi-backup.timer
+#
+# **Kein `Restart=`**: scheitert ein Lauf, soll er scheitern und im Journal
+# stehen. Ein Skript, das sich selbst so lange wiederholt, bis es klappt,
+# verdeckt genau den Fehler, den man sehen muss.
+
+[Unit]
+Description=Wawi: verschluesselte Sicherung von Datenbank und Uploads
+Documentation=file:///home/aytekin/wawi/deploy/README-Server.md
+# Ohne Docker gibt es nichts zu sichern.
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+# Der Pfad des Klons auf dem Server. Bei abweichendem Ort hier anpassen.
+WorkingDirectory=/home/aytekin/wawi
+ExecStart=/home/aytekin/wawi/deploy/backup.sh
+# root, weil die Passphrase unter /etc/wawi liegt und der Docker-Socket
+# root gehoert.
+User=root
+# Eine Sicherung darf dauern, aber nicht ewig - sonst haengt der Timer.
+TimeoutStartSec=3600
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+# Shell-Skripte und systemd-Units laufen auf dem **Linux-Server** (AUDIT.md #37).
+#
+# Der Entwicklungsrechner hier steht auf `core.autocrlf=true`. Ohne diese
+# Regel bekaeme `deploy/backup.sh` beim Auschecken CRLF-Zeilenenden, und der
+# Server antwortete mit
+#
+#     /usr/bin/env: 'bash\r': No such file or directory
+#
+# - ausgerechnet nachts um 03:20 im Journal, wo niemand hinsieht. Diese Dateien
+# tragen immer LF, egal auf welchem Rechner.
+*.sh        text eol=lf
+*.service   text eol=lf
+*.timer     text eol=lf
+Caddyfile   text eol=lf
+Dockerfile  text eol=lf
+*.yml       text eol=lf

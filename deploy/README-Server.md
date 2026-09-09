@@ -278,15 +278,13 @@ git rev-parse --short HEAD         # NOTIEREN
 git status --porcelain             # muss leer sein
 ```
 
-**Backup ziehen** — nicht optional, sobald echte Daten drin sind:
+**Backup ziehen** - nicht optional, sobald echte Daten drin sind. Seit
+2026-09-09 macht das ein Aufruf, und er sichert **auch die Uploads**
+(Abschnitt 10):
 
 ```bash
-docker exec wawi_mongodb mongodump --username admin \
-  --password "$(grep '^MONGO_PASSWORD=' ~/wawi/deploy/server.env | cut -d= -f2-)" \
-  --authenticationDatabase admin --db business_central \
-  --archive=/tmp/backup.archive --gzip
-docker cp wawi_mongodb:/tmp/backup.archive ~/backup-vor-update-$(date +%F).archive
-ls -lh ~/backup-vor-update-*.archive     # muss deutlich größer als 0 sein
+~/wawi/deploy/backup.sh
+ls -lh /var/backups/wawi/          # die neueste muss deutlich groesser als 0 sein
 ```
 
 **Holen und bauen.** `--ff-only` bricht ab, statt still einen Merge zu bauen,
@@ -375,19 +373,141 @@ wawi down                     # alles stoppen (Daten bleiben)
 wawi down -v                  # ACHTUNG: löscht auch Datenbank und Uploads
 ```
 
-Backup der Datenbank vor größeren Änderungen:
+Sicherung von Hand anstoßen (läuft sonst nachts von selbst, siehe Abschnitt 10):
 
 ```bash
-docker exec wawi_mongodb mongodump --username admin \
-  --password "$(grep '^MONGO_PASSWORD=' ~/wawi/deploy/server.env | cut -d= -f2-)" \
-  --authenticationDatabase admin --db business_central \
-  --archive=/tmp/backup.archive --gzip
-docker cp wawi_mongodb:/tmp/backup.archive ~/backup-$(date +%F).archive
+~/wawi/deploy/backup.sh
 ```
 
 ---
 
-## 10. Wenn etwas nicht läuft
+## 10. Sicherung und Wiederherstellung
+
+Bis 2026-09-09 stand hier ein von Hand getipptes `mongodump` ins
+Home-Verzeichnis: unverschlüsselt, ohne Rotation, ohne Kopie außerhalb des
+Servers — und **ohne die Uploads**. Die Eingangsrechnungen und die
+Frachtdokumente liegen in eigenen Volumes; ein Dump der Datenbank allein hätte
+nach einem Ausfall Belege wiederhergestellt, deren Dateien fehlen
+(AUDIT.md #37).
+
+### 10a. Einmalig einrichten
+
+**Passphrase anlegen.** Sie verschlüsselt jede Sicherung. Sie steht bewusst
+**nicht** in `server.env` — dort steht auch das Datenbankpasswort, und wer
+beides hat, hat Sicherung und Schlüssel in einem Griff:
+
+```bash
+sudo mkdir -p /etc/wawi
+openssl rand -base64 48 | sudo tee /etc/wawi/backup.passphrase >/dev/null
+sudo chmod 600 /etc/wawi/backup.passphrase
+sudo cat /etc/wawi/backup.passphrase
+```
+
+> **Diese Passphrase gehört an einen zweiten Ort** — Passwortmanager, Tresor,
+> ausgedruckt im Ordner. Ohne sie ist jede Sicherung wertloses Rauschen, auch
+> für dich. Wer sie zusammen mit dem Server verliert, hat kein Backup.
+
+**Einstellungen ergänzen** in `deploy/server.env` (Vorlage in
+`server.env.example`): `BACKUP_DIR`, `BACKUP_KEEP_DAYS`,
+`BACKUP_PASSPHRASE_FILE`, `BACKUP_VOLUMES` und — wichtig — `BACKUP_REMOTE`.
+
+> **Ohne `BACKUP_REMOTE` liegt die Sicherung neben dem Original** und übersteht
+> genau die Ausfälle, die das Original auch überstanden hätte. Ein
+> Hetzner-Storage-Box-Ziel sieht so aus:
+> `BACKUP_REMOTE=u123456@u123456.your-storagebox.de:wawi`. Vorher einmal
+> `ssh-copy-id` machen, damit der Lauf ohne Passwort durchkommt.
+
+**Probelauf**, er schreibt nichts:
+
+```bash
+cd ~/wawi
+./deploy/backup.sh --probelauf
+```
+
+**Nächtlich einplanen:**
+
+```bash
+sudo cp deploy/wawi-backup.service deploy/wawi-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now wawi-backup.timer
+systemctl list-timers wawi-backup.timer
+```
+
+Die Unit geht von `/home/aytekin/wawi` aus; bei anderem Pfad `WorkingDirectory`
+und `ExecStart` anpassen.
+
+### 10b. Was ein Lauf tut
+
+1. `mongodump` der Datenbank
+2. beide Upload-Volumes als `tar.gz`
+3. Manifest (Datum, Host, Git-Stand, SHA-256 je Teil)
+4. alles zusammen mit GnuPG/AES-256 verschlüsselt
+5. **gegengelesen** — entschlüsseln, Inhalt prüfen
+6. Kopie nach `BACKUP_REMOTE`
+7. Sicherungen älter als `BACKUP_KEEP_DAYS` entfernen
+
+Schritt 5 ist kein Beiwerk. Ohne ihn fällt eine kaputte Passphrase, ein volles
+Dateisystem oder ein abgebrochenes `gpg` erst am Tag des Ausfalls auf. Schritt
+7 kommt bewusst **zuletzt** — andersherum räumte ein Lauf die alten weg und
+scheiterte danach an der neuen.
+
+Nachsehen, ob es lief:
+
+```bash
+systemctl status wawi-backup.service
+journalctl -u wawi-backup.service --since '2 days ago'
+ls -lh /var/backups/wawi/
+```
+
+### 10c. Den Ernstfall proben
+
+**Eine Sicherung, die nie jemand eingespielt hat, ist eine Vermutung.** Der
+Probelauf spielt die Datenbank unter einem anderen Namen ein und rührt weder
+den laufenden Bestand noch die Uploads an:
+
+```bash
+./deploy/restore.sh --datei /var/backups/wawi/wawi-2026-09-09-0320.tar.gz.gpg --probe
+```
+
+Am Ende steht, wie viele Sammlungen und Rechnungen angekommen sind. Nachsehen
+und aufräumen:
+
+```bash
+docker exec -it wawi_mongodb mongosh -u admin --authenticationDatabase admin
+# > db.getSiblingDB('business_central_probe').invoices.countDocuments({})
+# > db.getSiblingDB('business_central_probe').dropDatabase()
+```
+
+> **Einmal im Quartal reicht** — aber einmal muss sein, und zwar an einem
+> ruhigen Vormittag, nicht am Tag des Ausfalls. Wer es tut, notiert Datum und
+> Ergebnis; wer es nie tut, hat kein Backup, sondern eine Datei.
+
+Nur hineinschauen, ohne etwas einzuspielen:
+
+```bash
+./deploy/restore.sh --datei <sicherung> --anschauen
+```
+
+### 10d. Ernstfall
+
+```bash
+./deploy/restore.sh --datei <sicherung> --ernstfall
+```
+
+Das Skript nennt, was überschrieben wird, und verlangt die Eingabe
+`JA, WIEDERHERSTELLEN`. Es hält vorher das Backend an — sonst schriebe die
+Anwendung während der Wiederherstellung weiter und man hätte am Ende zwei
+Stände vermischt — spielt Datenbank **und** Uploads ein und startet es wieder.
+
+Danach zwei Stichproben, die beide Hälften abdecken:
+
+- eine Rechnung öffnen (Datenbank),
+- eine Eingangsrechnungs-Datei herunterladen (Uploads).
+
+---
+
+## 11. Wenn etwas nicht läuft
+
 
 | Symptom | Ursache / Lösung |
 |---|---|
@@ -412,8 +532,12 @@ Wirkbetrieb fehlen mindestens:
   `CORS_ORIGINS`. Für dieses Deployment bleibt die Variable leer — Frontend und
   API laufen hinter Caddy auf derselben Domain, es gibt also keinen
   Cross-Origin-Zugriff.
-- **Kein automatisches Backup.** Schritt 9 ist manuell; produktiv gehört das in
-  einen Cronjob mit Off-Site-Kopie.
+- ~~**Kein automatisches Backup.**~~ Erledigt am 2026-09-09 (AUDIT.md #37):
+  `deploy/backup.sh` mit systemd-Timer, verschlüsselt, rotierend, mit
+  Off-Site-Kopie und Wiederherstellungs-Probe (Abschnitt 10). **Offen bleibt,
+  was nur der Betreiber tun kann**: `BACKUP_REMOTE` auf ein echtes Ziel
+  setzen, die Passphrase an einem zweiten Ort verwahren und den Probelauf
+  einmal wirklich machen.
 - **Kein Monitoring, kein Log-Versand.**
 - ~~`mongodb/init/init-business-central.js` legt einen DB-Benutzer mit fest im
   Repo stehendem Passwort an.~~ Erledigt am 2026-09-09: der Benutzer wurde nie
