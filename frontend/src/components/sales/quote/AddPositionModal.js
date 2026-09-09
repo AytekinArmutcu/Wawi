@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Plus, X } from 'lucide-react';
+import { taxFactorFromDocument } from '../../../utils/taxRate';
 
 const INITIAL_FORM = {
   quantity: '', total_price: '',
@@ -89,7 +90,8 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
 
     const updatedItems = [...existingItems, newItem];
     const subtotal = updatedItems.reduce((sum, it) => sum + (parseFloat(it.total_price) || 0), 0);
-    const tax_amount = subtotal * 0.19;
+    // Steuersatz aus dem Angebot, nicht pauschal 19 % (AUDIT.md #17).
+    const tax_amount = subtotal * taxFactorFromDocument(quote);
     const total_amount = subtotal + tax_amount;
 
     try {

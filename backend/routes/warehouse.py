@@ -15,7 +15,9 @@ from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers import (
     get_db, get_current_user, generate_invoice_number,
     find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
+    load_cliche_multipliers,
 )
+from utils.tax import document_totals
 
 router = APIRouter()
 
@@ -1463,9 +1465,11 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         return None, None
     
     # Calculate totals
-    subtotal = sum(float(i.get("total_price") or 0) for i in invoice_items)
-    tax_amount = round(subtotal * 0.19, 2)
-    total = round(subtotal + tax_amount, 2)
+    # Steuerfall aus dem Kunden, nicht pauschal 19 % (AUDIT.md #17) - sonst
+    # traegt die automatisch erzeugte Rechnung andere Summen als ihr eigenes
+    # PDF, das ueber `document_totals` rechnet.
+    subtotal, tax_amount, total, _gruppen = document_totals(
+        invoice_items, customer, await load_cliche_multipliers(db))
     
     # Payment terms from customer
     payment_terms_map = {

@@ -17,6 +17,7 @@ import AddPositionModal from './quote/AddPositionModal';
 import QuoteItemCard from './quote/QuoteItemCard';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import { sumCliche } from '../../utils/clicheCosts';
+import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
@@ -56,7 +57,10 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   const recalcTotals = (items, quoteStatus) => {
     const goods = items.reduce((sum, it) => sum + calcItemTotal(it, quoteStatus), 0);
     const subtotal = goods + sumCliche(items, productSettings?.color_count_options);
-    const tax_amount = subtotal * 0.19;
+    // Steuersatz aus dem geladenen Beleg statt pauschal 19 % (AUDIT.md #17):
+    // ein steuerfreier Kunde sah hier Mehrwertsteuer, die weder auf dem
+    // Angebots-PDF noch auf der Rechnung dazu auftaucht.
+    const tax_amount = subtotal * taxFactorFromDocument(quote);
     return { subtotal, tax_amount, total_amount: subtotal + tax_amount };
   };
 
@@ -500,7 +504,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
               <p className="font-bold text-xl text-primary mt-1">{displayTotalAmount?.toFixed(2)} €</p>
             </div>
             <div>
-              <p className="text-sm text-gray-600">MwSt. (19%)</p>
+              <p className="text-sm text-gray-600">{taxLabelFromDocument(quote)}</p>
               <p className="font-medium mt-1">{displayTaxAmount?.toFixed(2)} €</p>
             </div>
             <div>

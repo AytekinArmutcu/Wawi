@@ -95,6 +95,7 @@ Quick Win (Aufwand S) umsetzbar.
 | #32 Insert-then-Update | **erledigt** für Storno und Schlussrechnung — erst das Original bedingt markieren, dann einfügen; die beiden Fälle in `purchase.py` tragen ihren Doppelschutz aus §5.5e (Begründung im PRD) |
 | #26 Mongo-Operatoren | **erledigt** — `as_id()` an allen Endpunkten, die eine ID aus einem `dict`-Rumpf in eine Query geben |
 | #20 Kappung | **erledigt** — `?q=`, `?skip=`, `?limit=` und die Header `X-Total-Count`/`X-Truncated`; die Oberfläche meldet eine gekürzte Liste |
+| #17 Beträge | **erledigt** — Rechnung, Angebot und AB rechnen über `document_totals` bzw. `recalculate_totals(customer=…)`; die Bestellung bleibt bewusst beim Regelsatz (Lieferantenseite) |
 | #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
 | #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
 | #2 Secrets | **teilweise** — Resend-Key rotiert (Betreiber), Webhook-URLs aus dem Code und aus dem Bundle; Historie noch nicht bereinigt |

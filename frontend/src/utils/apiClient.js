@@ -44,7 +44,7 @@ function meldeKappung(antwort) {
   const pfad = (antwort.config?.url || '').split('?')[0];
   if (gemeldeteKappungen.has(pfad)) return;
   gemeldeteKappungen.add(pfad);
-  window.dispatchEvent(new CustomEvent('liste-gekappt', {
+  window.dispatchEvent(new window.CustomEvent('liste-gekappt', {
     detail: {
       pfad,
       geladen: Array.isArray(antwort.data) ? antwort.data.length : null,

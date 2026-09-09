@@ -10,6 +10,7 @@ import EmailModal from './quote/EmailModal';
 import NoteTemplateManager from './quote/NoteTemplateManager';
 import DecorateArticleModal from './quote/DecorateArticleModal';
 import QuoteItemCard from './quote/QuoteItemCard';
+import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import AuditLogCard from '../shared/AuditLogCard';
 import StockPickModal from './confirmation/StockPickModal';
@@ -78,7 +79,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       if (!data.subtotal) {
         const items = data.items || [];
         data.subtotal = items.reduce((s, it) => s + (parseFloat(it.total_price) || 0), 0);
-        data.tax_amount = Math.round(data.subtotal * 0.19 * 100) / 100;
+        data.tax_amount = Math.round(data.subtotal * taxFactorFromDocument(data) * 100) / 100;
         data.total_amount = Math.round((data.subtotal + data.tax_amount) * 100) / 100;
       }
       setConfirmation(data);
@@ -214,7 +215,8 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       if (field === 'unit_price') items[index].price_per_1000 = value * 1000;
     }
     const subtotal = items.reduce((sum, item) => sum + (item.total_price || 0), 0);
-    const tax_amount = subtotal * 0.19;
+    // Steuersatz aus der AB, nicht pauschal 19 % (AUDIT.md #17).
+    const tax_amount = subtotal * taxFactorFromDocument(confirmation);
     setEditForm({ ...editForm, items, subtotal, tax_amount, total_amount: subtotal + tax_amount });
   };
 
@@ -225,7 +227,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
     currentItems.splice(index, 1);
     currentItems.forEach((it, i) => { it.position_number = i + 1; });
     const subtotal = currentItems.reduce((sum, it) => sum + (parseFloat(it.total_price) || 0), 0);
-    const tax_amount = subtotal * 0.19;
+    const tax_amount = subtotal * taxFactorFromDocument(confirmation);
     const total_amount = subtotal + tax_amount;
     if (editing) {
       setEditForm({ ...editForm, items: currentItems, subtotal, tax_amount, total_amount });
@@ -403,7 +405,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
               <p className="font-bold text-xl text-primary mt-1">{displayData.total_amount?.toFixed(2)} €</p>
             </div>
             <div>
-              <p className="text-sm text-gray-600">MwSt. (19%)</p>
+              <p className="text-sm text-gray-600">{taxLabelFromDocument(confirmation)}</p>
               <p className="font-medium mt-1">{displayData.tax_amount?.toFixed(2)} €</p>
             </div>
             <div>

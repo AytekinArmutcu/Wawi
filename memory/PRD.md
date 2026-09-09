@@ -4844,3 +4844,124 @@ besser aufgehoben als hier.
 den Stand **ohne** #20 scheitern 9 davon. `npx craco build` meldet „Compiled
 successfully". Die Suiten `ordner_zuordnung`, `letzter_admin`, `suchmuster`
 und `id_aus_dem_rumpf` laufen unverändert: 76 passed.
+
+---
+
+### Ein Betrag je Beleg (Audit-Befund #17) – 2026-09-09
+
+**Problem.** Für dieselbe Rechnung gab es im System zwei Zahlen.
+
+`Invoice.gross_total` summierte schlicht `item.gross_amount` — ohne
+Klischeekosten, ohne den Steuerfall des Kunden, mit dem Positions-Steuersatz.
+PDF, ZUGFeRD-XML, Rechnungsliste und DATEV rechnen dagegen seit 2026-08-12
+über `utils/tax.document_totals` (§5.6). Nachgemessen am steuerfreien
+EU-Kunden mit 1.000 € netto und 200 € Klischee:
+
+| | Betrag |
+|---|---|
+| PDF / XML / DATEV / Rechnungsliste | **1.200,00 €** |
+| `payment-info.gross_total` | **1.190,00 €** |
+
+Der Kunde bekommt eine Rechnung über 1.200 €, das System erwartet 1.190. Die
+volle Überweisung ließ **−10,00 €** stehen — eine Rechnung, die nie zugeht.
+Daran hingen die Skontobasis, das Mahnwesen (mahnte 1.190 an), die
+Provisionsberechnung, die Deckungsprüfung der Vorkasse und die Verrechnung von
+Gutschriften.
+
+Dieselbe Lücke lief eine Stufe früher: `utils/pricing.recalculate_totals`
+rechnete fest 19 %, und die Sprachtabellen von Angebots- und AB-PDF schrieben
+„MwSt. (19%)" in den Text. Ein steuerfreier Kunde bekam also ein Angebot mit
+ausgewiesener Mehrwertsteuer, sagte zu — und die Rechnung nannte einen anderen
+Endbetrag. Im Frontend rechneten zehn Stellen ebenfalls `subtotal * 0.19`.
+
+**Fix.** Ein Helfer statt einer Property:
+
+```python
+async def invoice_totals(db, invoice) -> tuple:   # (netto, steuer, brutto, gruppen)
+    kunde = await db.customers.find_one({"id": invoice.get("customer_id")}, …)
+    return document_totals(invoice.get("items") or [], kunde,
+                           await load_cliche_multipliers(db))
+```
+
+> **Warum keine Property.** Der Vorschlag im Befund war, `Invoice.gross_total`
+> auf `document_totals` umzustellen. Das kann nicht stimmen: der Steuerfall
+> hängt am **Kunden** (`is_vat_free` plus Land der Rechnungsanschrift), und ein
+> Pydantic-Modell kennt ihn nicht. Eine Property, die die Datenbank befragen
+> müsste, ist keine Property. Der Helfer lädt Kunde und Klischee-Faktoren und
+> reicht beides an `document_totals` weiter — an die Funktion also, die PDF,
+> XML und DATEV ohnehin benutzen.
+
+Zehn Stellen in `invoices.py` ziehen ihren Betrag jetzt dort: Mahnwesen
+(Summe der Überfälligen und die Mahnung selbst), `payment-info`,
+`confirm-payment` als Skontobasis, `mark-vorkasse`, die Provision, die
+Schlussrechnung und die Gutschrift an vier Stellen.
+
+Dieselbe Umstellung traf die **automatische Rechnung aus dem Warenausgang**
+(`warehouse.py`): sie legte ihren `subtotal` als reine Summe der
+Positionswerte ab — ohne Klischee und mit festen 19 % — während ihr eigenes
+PDF über `document_totals` rechnete.
+
+Für Angebot und AB bekam `recalculate_totals` einen Parameter `customer`; ist
+er gesetzt, kommt der Satz aus `resolve_tax_case` statt aus dem Regelsatz.
+Die Kunden lädt `helpers/betraege.steuer_kunde` bzw. — für den Listen-Endpunkt
+— `steuer_kunden` in **einem** Zugriff für alle Angebote, dieselbe Überlegung
+wie bei `load_cliche_multipliers` (§5.4). Die PDF-Vorlagen bauen ihre
+Steuerzeile aus dem `TaxCase`; bei Befreiung steht dort der Grund statt eines
+Prozentsatzes, auf englischen und türkischen Belegen das neutrale „VAT"/„KDV"
+(der Befreiungsgrund aus `utils/tax` ist deutsch).
+
+> **Die Bestellung bleibt bewusst bei 19 %** — `purchase_order.py` und der
+> Bestell-PDF. Sie geht an einen **Lieferanten**; `is_vat_free` steht am
+> Kunden und sagt über den Einkauf nichts aus. Ein ausländischer Lieferant
+> wäre ein Reverse-Charge-Fall, den das System nirgends erfasst — den hier zu
+> erfinden wäre keine Korrektur, sondern eine neue Behauptung. Ein Test hält
+> die Entscheidung fest, damit sie nicht als Versehen gelesen wird.
+
+Im Frontend ist `utils/taxRate.js` die einzige Stelle: `taxFactorForCustomer`
+für das Neuanlage-Formular (dort gibt es noch keinen gespeicherten Beleg) und
+`taxFactorFromDocument`, das den Satz aus `subtotal`/`tax_amount` des
+**geladenen** Belegs abliest, statt die Regel ein zweites Mal nachzubauen. Die
+Regel ist binär, deshalb genügt „steht dort überhaupt eine Steuer".
+
+**Betroffene Dateien:** `backend/routes/helpers/betraege.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/invoices.py`,
+`backend/routes/sales.py`, `backend/routes/purchase.py`,
+`backend/routes/warehouse.py`, `backend/utils/pricing.py`,
+`backend/services/pdf_service.py`, `backend/services/templates/sales_quote.py`,
+`backend/services/templates/order_confirmation.py`,
+`backend/services/templates/credit_note.py`,
+`frontend/src/utils/taxRate.js` (neu),
+`frontend/src/components/sales/quote/quoteTotals.js`,
+`frontend/src/components/sales/quote/QuoteItemCard.js`,
+`frontend/src/components/sales/quote/AddPositionModal.js`,
+`frontend/src/components/sales/quote/ApprovalModal.js`,
+`frontend/src/components/sales/quote/form/useQuoteForm.js`,
+`frontend/src/components/sales/quote/form/QuoteFormView.js`,
+`frontend/src/components/sales/quote/form/QuotePositionForm.js`,
+`frontend/src/components/sales/SalesQuoteDetailPage.js`,
+`frontend/src/components/sales/OrderConfirmationDetailPage.js`,
+`backend/tests/test_betrag_eine_quelle.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_betrag_eine_quelle.py` → **22 passed**.
+Gegen den Stand **ohne** #17 scheitern **16** davon, und zwar mit den Zahlen
+aus dem Befund: „Liste 1.428,00 gegen Zahlungsinformation 1.190,00"
+(Klischee), „Liste 1.000,00 gegen 1.190,00" (steuerfrei), „nach der vollen
+Zahlung stehen noch −10,00 offen", „gemahnt werden 1.190,00, auf dem Beleg
+stehen 1.200,00", „190,00 EUR Steuer auf einem steuerfreien Angebot" und
+dasselbe für Angebotsliste und AB. `npx craco build` meldet „Compiled
+successfully", der `eslint.undefcheck` läuft ohne Fehler.
+
+A/B über die ganze Suite (zwei Stände, zwei Wegwerf-Datenbanken): 189 gegen
+186 fehlschlagende Test-IDs. Die drei Unterschiede sind keine Regressionen —
+`test_split_off::test_los_ohne_herkunft…` läuft einzeln grün (Reihenfolge),
+und die beiden PDF-Tests scheitern an der lokalen WeasyPrint-Installation:
+`pango_context_set_round_glyph_positions` fehlt in der geladenen
+`libpango-1.0-0.dll`. Nachgeprüft: **jedes** Angebots-PDF fällt damit auf
+**beiden** Ständen mit demselben Fehler aus, auch auf dem unveränderten.
+
+> **Das Rendern des PDF ist lokal nicht prüfbar.** Deshalb prüfen fünf Tests
+> die Stufe davor: `generate_sales_quote_html`, `generate_order_confirmation_html`
+> und `generate_purchase_order_html` werden direkt aufgerufen und der erzeugte
+> Belegtext gelesen — mit steuerfreiem und mit inländischem Kunden, dazu ein
+> englisches Angebot (dort steht das neutrale „VAT", nicht der deutsche
+> Befreiungsgrund) und die Gegenprobe auf der Bestellung.

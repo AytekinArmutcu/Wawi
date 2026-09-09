@@ -264,6 +264,7 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
             variants={position.variants}
             index={posIndex}
             quote={{ status: 'draft' }}
+            taxFactor={qf.steuerFaktor}
             apiClient={qf.apiClient}
             toast={qf.toast}
             onLoadData={() => {}}

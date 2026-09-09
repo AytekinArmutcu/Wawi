@@ -155,7 +155,7 @@ const QuoteFormView = ({ apiClient, toast, onClose, duplicateFrom, stockArticleI
               <span data-testid="quote-form-subtotal">{(qf.form.subtotal || 0).toFixed(2)} €</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-gray-500">MwSt. 19 %</span>
+              <span className="text-gray-500">{qf.steuerLabel}</span>
               <span>{(qf.form.tax_amount || 0).toFixed(2)} €</span>
             </div>
             <div className="flex justify-between border-t pt-1 font-semibold">

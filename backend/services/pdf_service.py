@@ -968,7 +968,12 @@ class PDFService:
         # Add cliche total to net_total
         if cliche_total > 0:
             net_total += cliche_total
-        tax_total = net_total * 0.19
+        # Steuerfall aus dem Kunden statt pauschal 19 % (AUDIT.md #17): sonst
+        # weist das Angebot Mehrwertsteuer aus, die auf der Rechnung zu
+        # demselben Auftrag nicht mehr auftaucht.
+        from utils.tax import resolve_tax_case
+        fall = resolve_tax_case(19.0, customer_data)
+        tax_total = round(net_total * fall.rate / 100, 2)
         gross_total = net_total + tax_total
 
         transport_table_html = self._build_transport_table_html(
@@ -977,6 +982,8 @@ class PDFService:
 
         return sales_quote_tpl.render(
             quote=quote, customer_name=customer_name, customer_address=customer_address,
+            tax_rate=fall.rate, tax_exempt=fall.is_exempt,
+            tax_exemption_reason=fall.exemption_reason,
             items_html=items_html, net_total=net_total, tax_total=tax_total,
             gross_total=gross_total, quote_date=quote_date, valid_until=valid_until,
             primary=primary, company_name=cd['company_name'],
@@ -1311,6 +1318,11 @@ class PDFService:
 
         if cliche_total > 0:
             net_total += cliche_total
+        # Hier bleiben es bewusst 19 % (AUDIT.md #17 betrifft die Kundenseite):
+        # die Bestellung geht an einen **Lieferanten**. `is_vat_free` steht am
+        # Kunden und sagt ueber den Einkauf nichts aus; ein auslaendischer
+        # Lieferant waere ein Reverse-Charge-Fall, den das System nirgends
+        # erfasst - der waere zu erfinden, nicht zu korrigieren.
         tax_total = net_total * 0.19
         gross_total = net_total + tax_total
 
@@ -1434,7 +1446,10 @@ class PDFService:
 
         if cliche_total > 0:
             net_total += cliche_total
-        tax_total = net_total * 0.19
+        # Wie beim Angebot: der Kunde entscheidet den Steuerfall (AUDIT.md #17).
+        from utils.tax import resolve_tax_case
+        fall = resolve_tax_case(19.0, customer_data)
+        tax_total = round(net_total * fall.rate / 100, 2)
         gross_total = net_total + tax_total
 
         # Extract free shipping threshold from business rules
@@ -1444,6 +1459,8 @@ class PDFService:
         return oc_tpl.render(
             confirmation=confirmation, customer_name=customer_name,
             customer_address=customer_address,
+            tax_rate=fall.rate, tax_exempt=fall.is_exempt,
+            tax_exemption_reason=fall.exemption_reason,
             items_html=items_html, net_total=net_total, tax_total=tax_total,
             gross_total=gross_total, confirmation_date=confirmation_date, primary=primary,
             company_name=cd['company_name'], company_street=cd['company_street'],

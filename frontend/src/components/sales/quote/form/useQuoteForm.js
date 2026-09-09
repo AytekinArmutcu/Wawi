@@ -4,6 +4,7 @@ import { createEmptyPosition, calculateWeight } from '../../salesinquiry/Inquiry
 import { generateVariants } from '../../../purchase/inquiry/VariantsTable';
 import { createPropertyResolver } from '../../../../utils/propertyResolver';
 import { recalcTotals, calcItemTotalFromVariants } from '../quoteTotals';
+import { taxFactorForCustomer, taxLabelForCustomer } from '../../../../utils/taxRate';
 
 /**
  * Angebot direkt anlegen — ohne vorherige Verkaufs- oder Einkaufsanfrage.
@@ -351,6 +352,13 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   // Positionen ohne Varianten rechnen aus Menge × VK/1.000, Positionen mit
   // Varianten aus der Basis-Variante (Spiegel von utils/pricing.py).
 
+  // Der Steuersatz haengt am ausgewaehlten Kunden (AUDIT.md #17). Hier gibt es
+  // noch keinen gespeicherten Beleg, aus dem er sich ablesen liesse — deshalb
+  // die Regel aus `utils/taxRate`, dem Spiegel von `utils/tax.resolve_tax_case`.
+  const steuerKunde = customers.find((c) => c.id === selectedCustomer) || null;
+  const steuerFaktor = taxFactorForCustomer(steuerKunde);
+  const steuerLabel = taxLabelForCustomer(steuerKunde);
+
   const applyTotals = (items, options = colorCountOptions) => {
     const next = items.map((raw) => {
       // Menge immer aus der ersten Staffelmenge ableiten, damit Anzeige,
@@ -362,7 +370,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       const vk = parseFloat(pos.price_per_1000) || 0;
       return { ...pos, total_price: pos.quantity && vk ? Math.round((pos.quantity * vk) / 10) / 100 : 0 };
     });
-    return { items: next, ...recalcTotals(next, 'draft', options) };
+    return { items: next, ...recalcTotals(next, 'draft', options, steuerFaktor) };
   };
 
   const patchItems = (updater) => {
@@ -666,6 +674,14 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     if (onClose) onClose();
   };
 
+  // Ein Kundenwechsel aendert den Steuersatz — ohne das bliebe die
+  // Mehrwertsteuer des vorigen Kunden stehen, bis jemand eine Position anfasst.
+  useEffect(() => {
+    setForm((prev) => ({ ...prev, ...applyTotals(prev.items || []) }));
+    // Absichtlich nur `selectedCustomer`: `applyTotals` haengt am gesamten
+    // Formular-State und wuerde als Abhaengigkeit eine Schleife bauen.
+  }, [selectedCustomer]);
+
   return {
     // Daten
     customers, articles, suppliers, folders, productSettings, weightRules,
@@ -683,6 +699,8 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     applyStockArticle, clearStockArticle,
     getFilteredCustomers, selectCustomer, quickCreateCustomer,
     handleSubmit, resetForm,
+    // Steuerfall des ausgewaehlten Kunden (AUDIT.md #17)
+    steuerFaktor, steuerLabel,
     // für Anhang-Upload und Varianten-Tabelle
     apiClient, toast,
   };

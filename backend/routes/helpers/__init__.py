@@ -177,6 +177,9 @@ from .suche import MAX_SUCHLAENGE, praefix_muster, suchmuster  # noqa: F401
 
 from .ids import MAX_ID_LAENGE, as_id, optional_id  # noqa: F401
 
+from .betraege import (invoice_gross, invoice_totals,  # noqa: F401
+                       steuer_kunde, steuer_kunden, steuersatz)
+
 from .folders import (  # noqa: F401
     assert_ordner_verwaltbar,
     assert_ordner_zuweisbar,

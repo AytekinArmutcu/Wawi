@@ -26,6 +26,7 @@ from .helpers import (
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
+    steuer_kunde, steuersatz,
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 
@@ -770,15 +771,19 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
             # Preise aus dem Angebot holen — die Bestellung führt EK-Preise.
             items, from_quote = await resolve_confirmation_items(db, existing)
             cliche_multipliers = await load_cliche_multipliers(db)
+            # Die AB geht an den Kunden — der Steuerfall haengt an ihm
+            # (AUDIT.md #17), nicht am Regelsatz.
+            ab_kunde = await steuer_kunde(db, existing.get("customer_id"))
             if from_quote:
                 # Gleiche Logik wie `convert-to-confirmation`: nach der Freigabe
                 # zählt die über `selected_quantity` gewählte Variante.
                 subtotal, tax_amount, total_amount = recalculate_totals(
-                    items, quote_status="approved", cliche_multipliers=cliche_multipliers)
+                    items, quote_status="approved", cliche_multipliers=cliche_multipliers,
+                    customer=ab_kunde)
             else:
                 subtotal = round(sum(float(it.get("total_price", 0) or 0) for it in items)
                                  + sum_cliche(items, cliche_multipliers), 2)
-                tax_amount = round(subtotal * 0.19, 2)
+                tax_amount = round(subtotal * steuersatz(ab_kunde), 2)
                 total_amount = round(subtotal + tax_amount, 2)
             
             confirmation = {
@@ -967,7 +972,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
             quote_items.append(qi)
         q_subtotal = round(sum(qi.get("total_price", 0) for qi in quote_items)
                            + sum_cliche(quote_items, qc_cliche_multipliers), 2)
-        q_tax = round(q_subtotal * 0.19, 2)
+        q_tax = round(q_subtotal * steuersatz(customer), 2)
         customer_name = customer_display
         quote_doc = {
             "id": q_id,
@@ -1016,7 +1021,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
         conf_number = await generate_confirmation_number()
         subtotal_oc = round(sum(float(it.get("quantity", 0)) / 1000.0 * float(it.get("sales_price_per_1000", 0)) for it in processed_items)
                             + sum_cliche(processed_items, qc_cliche_multipliers), 2)
-        tax_oc = round(subtotal_oc * 0.19, 2)
+        tax_oc = round(subtotal_oc * steuersatz(customer), 2)
         await db.order_confirmations.insert_one({
             "id": str(uuid.uuid4()),
             "confirmation_number": conf_number,
@@ -2404,7 +2409,10 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     
     # Recalculate totals including variant prices
     from .sales import recalculate_quote_totals
-    subtotal, tax_amount, total_amount = recalculate_quote_totals(quote_items)
+    ea_kunden_id = (inquiry.get("customer_id")
+                    or (sales_inquiry.get("customer_id") if sales_inquiry else None))
+    subtotal, tax_amount, total_amount = recalculate_quote_totals(
+        quote_items, customer=await steuer_kunde(db, ea_kunden_id))
     
     quote = {
         "id": str(uuid_module.uuid4()),
