@@ -36,26 +36,33 @@ docker-compose logs -f
 docker-compose down
 ```
 
-### 2. Produktionsumgebung
+### 2. Server / Demo
+
+Dafuer gibt es einen eigenen Stack mit Caddy und automatischem HTTPS. Die
+Anleitung steht in **`deploy/README-Server.md`**:
 
 ```bash
-# Production Compose File verwenden
-docker-compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
 ```
+
+> `docker-compose.prod.yml` gibt es nicht mehr (entfernt 2026-09-09). Sie
+> verwies auf `Dockerfile.prod`, `nginx.prod.conf` und ein `./backup/`, die es
+> alle nie im Repo gab - die Datei war nicht startbar.
 
 ## Umgebungsvariablen
 
-Erstellen Sie eine `.env` Datei im Root-Verzeichnis:
+`cp .env.example .env` und die beiden Pflichtwerte setzen. Ohne sie startet
+der Stack nicht - das ist Absicht, vorher standen beide fest in
+`docker-compose.yml` und damit im Repo.
 
 ```env
-# MongoDB
-MONGO_ROOT_USERNAME=admin
-MONGO_ROOT_PASSWORD=ihr_sicheres_passwort_hier
-MONGO_DATABASE=business_central
+# Passwort des MongoDB-Root-Users. Wirkt nur beim ERSTEN Start, danach steckt
+# es im Volume mongodb_data. Bestehender Stack: hier das bisherige Passwort
+# eintragen (bis 2026-09-09 war es fest vergeben, siehe .env.example).
+MONGO_PASSWORD=            # openssl rand -base64 24
 
-# Backend
-JWT_SECRET=ihr_jwt_secret_mindestens_32_zeichen
-CORS_ORIGINS=http://localhost:3000,http://localhost
+# Signaturschluessel der Anmelde-Tokens. Ohne ihn startet das Backend nicht.
+JWT_SECRET=                # openssl rand -hex 32
 
 # Backend URL für Frontend
 REACT_APP_BACKEND_URL=http://localhost:8001
@@ -163,6 +170,9 @@ business_central/
 ## Nützliche Docker-Befehle
 
 ### Container-Management:
+> Die folgenden Befehle lesen `$MONGO_PASSWORD` aus der `.env`. In einer
+> neuen Shell zuerst `set -a; . ./.env; set +a` ausfuehren.
+
 ```bash
 # Status aller Services
 docker-compose ps
@@ -178,7 +188,7 @@ docker-compose restart frontend
 
 # In Container-Shell
 docker-compose exec backend /bin/bash
-docker-compose exec mongodb mongosh -u admin -p business_central_2024
+docker-compose exec mongodb mongosh -u admin -p "$MONGO_PASSWORD"
 
 # Resources prüfen
 docker stats
@@ -201,20 +211,20 @@ docker-compose up -d --build
 ### Datenbank-Operationen:
 ```bash
 # MongoDB Shell öffnen
-docker-compose exec mongodb mongosh -u admin -p business_central_2024
+docker-compose exec mongodb mongosh -u admin -p "$MONGO_PASSWORD"
 
 # Backup erstellen
 docker-compose exec mongodb mongodump \
-  --uri="mongodb://admin:business_central_2024@localhost:27017/business_central?authSource=admin" \
+  --uri="mongodb://admin:$MONGO_PASSWORD@localhost:27017/business_central?authSource=admin" \
   --out=/data/backup
 
 # Backup wiederherstellen
 docker-compose exec mongodb mongorestore \
-  --uri="mongodb://admin:business_central_2024@localhost:27017/business_central?authSource=admin" \
+  --uri="mongodb://admin:$MONGO_PASSWORD@localhost:27017/business_central?authSource=admin" \
   /data/backup/business_central
 
 # Alle User Admin-Rechte geben
-docker-compose exec mongodb mongosh -u admin -p business_central_2024 \
+docker-compose exec mongodb mongosh -u admin -p "$MONGO_PASSWORD" \
   --eval "use business_central; db.users.updateMany({}, {\$set: {role: 'admin'}})"
 ```
 
@@ -251,7 +261,7 @@ docker-compose up -d --force-recreate backend
 ```bash
 # Admin-Rechte erforderlich!
 # User zu Admin machen:
-docker-compose exec mongodb mongosh -u admin -p business_central_2024 \
+docker-compose exec mongodb mongosh -u admin -p "$MONGO_PASSWORD" \
   --eval "use business_central; db.users.updateOne({email: 'user@example.com'}, {\$set: {role: 'admin'}})"
 
 # Dann neu einloggen im Frontend
@@ -264,33 +274,26 @@ docker-compose down -v
 docker-compose up -d
 ```
 
-## Produktions-Deployment
+## Server-Deployment
 
-### 1. Umgebungsvariablen anpassen:
-```env
-# Sichere Secrets verwenden!
-JWT_SECRET=generiere-ein-32-zeichen-langes-random-secret
-MONGO_ROOT_PASSWORD=sehr-sicheres-passwort-12345
-CORS_ORIGINS=https://ihre-domain.de
-REACT_APP_BACKEND_URL=https://ihre-domain.de/api
-```
+Die vollstaendige Anleitung steht in **`deploy/README-Server.md`** - inklusive
+Erstinstallation, Update-Zyklus, Migrationen und Rollback. Kurzfassung:
 
-### 2. SSL-Zertifikate:
 ```bash
-# Erstellen Sie nginx/ssl/ Verzeichnis
-mkdir -p nginx/ssl
+cp deploy/server.env.example deploy/server.env
+nano deploy/server.env          # SITE_ADDRESS, MONGO_PASSWORD, JWT_SECRET
+chmod 600 deploy/server.env
 
-# Kopieren Sie Ihre Zertifikate
-cp /path/to/cert.pem nginx/ssl/
-cp /path/to/key.pem nginx/ssl/
-
-# nginx.conf für HTTPS konfigurieren
+docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
 ```
 
-### 3. Docker Compose Prod verwenden:
-```bash
-docker-compose -f docker-compose.prod.yml up -d
-```
+Um HTTPS kuemmert sich Caddy selbst (Let's Encrypt), sobald `SITE_ADDRESS`
+eine Domain ist. Es braucht weder eigene Zertifikate noch eine nginx-Konfiguration.
+
+> **Auf dem Server gehoert zu jedem Compose-Aufruf `-f docker-compose.server.yml
+> --env-file deploy/server.env`.** Ohne `-f` greift `docker-compose.yml`, also
+> der Entwicklungs-Stack - und beide teilen sich den Projektnamen und damit das
+> Mongo-Volume.
 
 ## Monitoring
 
@@ -330,7 +333,7 @@ mkdir -p $BACKUP_DIR
 
 # MongoDB Backup
 docker-compose exec -T mongodb mongodump \
-  --uri="mongodb://admin:business_central_2024@localhost:27017/business_central?authSource=admin" \
+  --uri="mongodb://admin:$MONGO_PASSWORD@localhost:27017/business_central?authSource=admin" \
   --out=$BACKUP_DIR/mongodb
 
 # Retention (30 Tage behalten)

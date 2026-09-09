@@ -1,5 +1,20 @@
 version: '3.8'
 
+# Lokale Entwicklung. Der Server laeuft mit docker-compose.server.yml.
+#
+# Vor dem ersten Start:
+#   cp .env.example .env    und die beiden Werte darin setzen
+#
+# Bis 2026-09-09 standen Mongo-Passwort und JWT_SECRET fest in dieser Datei -
+# also fuer jeden lesbar, der das Repo je geklont hat. Ein bekanntes
+# JWT_SECRET heisst: wer die API erreicht, kann sich selbst einen Token fuer
+# jeden beliebigen Nutzer ausstellen.
+# Beides kommt jetzt aus der .env, und ohne die startet der Stack nicht.
+#
+# Alle Ports haengen bewusst an 127.0.0.1. Vorher lauschten Mongo und Backend
+# auf allen Schnittstellen - im Cafe-WLAN oder Firmennetz war die
+# Entwicklungsdatenbank damit fuer jeden im selben Netz erreichbar.
+
 services:
   # MongoDB Database
   mongodb:
@@ -7,10 +22,14 @@ services:
     container_name: business_central_mongodb
     restart: unless-stopped
     ports:
-      - "27017:27017"
+      # Nur vom eigenen Rechner erreichbar (fuer Compass/mongosh).
+      - "127.0.0.1:27017:27017"
     environment:
       MONGO_INITDB_ROOT_USERNAME: admin
-      MONGO_INITDB_ROOT_PASSWORD: business_central_2024
+      # ACHTUNG: wirkt nur beim allerersten Start, danach steckt das Passwort
+      # im Volume mongodb_data. Ein bestehendes Volume behaelt sein altes
+      # Passwort - siehe .env.example.
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?MONGO_PASSWORD fehlt - siehe .env.example}
       MONGO_INITDB_DATABASE: business_central
     volumes:
       - mongodb_data:/data/db
@@ -36,16 +55,19 @@ services:
     # vom Containerstart - neue Routen fehlen dann und ein POST darauf faellt
     # auf /samples/{sample_id} durch, was als "405 Method Not Allowed"
     # ankommt statt als 404. Kein --workers: mit --reload laeuft genau ein
-    # Prozess. Die Produktion nutzt docker-compose.prod.yml + Dockerfile.prod
-    # und bleibt beim CMD aus dem Dockerfile.
+    # Prozess. Der Server-Stack (docker-compose.server.yml) bleibt beim CMD
+    # aus dem Dockerfile, dort gibt es kein Reload.
     command: uvicorn server:app --host 0.0.0.0 --port 8001 --reload
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
     environment:
-      - MONGO_URL=mongodb://admin:business_central_2024@mongodb:27017/business_central?authSource=admin
+      - MONGO_URL=mongodb://admin:${MONGO_PASSWORD}@mongodb:27017/business_central?authSource=admin
       - DB_NAME=business_central
       - CORS_ORIGINS=http://localhost:3000,http://localhost:80
-      - JWT_SECRET=your-production-jwt-secret-change-this
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET fehlt - mit `openssl rand -hex 32` erzeugen}
+      # Make.com-Webhooks: ohne sie melden Transport- und Preiskalkulation 503.
+      - MAKE_TRANSPORT_WEBHOOK_URL=${MAKE_TRANSPORT_WEBHOOK_URL:-}
+      - MAKE_PRICECALC_WEBHOOK_URL=${MAKE_PRICECALC_WEBHOOK_URL:-}
       - PYTHONPATH=/app
     volumes:
       - ./backend:/app
@@ -78,7 +100,7 @@ services:
     restart: unless-stopped
     ports:
       # nginx im Container lauscht laut frontend/nginx.conf auf 3000, nicht auf 80
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       - backend
     networks:

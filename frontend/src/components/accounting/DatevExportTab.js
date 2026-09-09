@@ -60,8 +60,8 @@ const DatevExportTab = ({ toast }) => {
     setLoading(false);
   };
 
-  const download = (path, label) => {
-    if (downloadViaServerUrl(path)) {
+  const download = async (path, label) => {
+    if (await downloadViaServerUrl(path)) {
       toast({ title: 'Download gestartet', description: `${label} wird heruntergeladen.` });
       // Die Belege werden dabei als exportiert markiert – Vorschau nachziehen.
       setTimeout(loadPreview, 2500);

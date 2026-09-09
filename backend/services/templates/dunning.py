@@ -17,10 +17,14 @@ LEVEL_INTROS = {
 }
 
 
+from services.pdf_security import esc, esc_deep, esc_multiline
+
 def render(*, dunning, invoice, customer_name, customer_address,
            primary, company_name, company_street, company_plz_city,
            company_phone, company_fax, company_email, logo_html, company_info):
     """Render dunning letter HTML."""
+    dunning = esc_deep(dunning)
+    invoice = esc_deep(invoice)
     from datetime import datetime as dt
 
     level = dunning.get("dunning_level", "zahlungserinnerung")

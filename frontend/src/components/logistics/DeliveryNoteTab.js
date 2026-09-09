@@ -181,8 +181,8 @@ const DeliveryNoteTab = ({ toast }) => {
   };
 
   // Im neuen Tab anzeigen statt herunterladen (`openPdfInNewTab`).
-  const downloadPdf = (id) => {
-    if (!openPdfInNewTab(`/delivery-notes/${id}/pdf`)) {
+  const downloadPdf = async (id) => {
+    if (!(await openPdfInNewTab(`/delivery-notes/${id}/pdf`))) {
       toast({ title: "Fehler", description: "PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
       return;
     }

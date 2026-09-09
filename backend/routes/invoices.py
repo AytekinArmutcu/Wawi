@@ -15,12 +15,15 @@ from models import (
     CommissionPartner, CommissionPartnerCreate,
     Commission, CommissionCreate
 )
+from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
+from utils.uploads import pruefe_upload
 from .helpers import (
     get_db, get_current_user,
     generate_invoice_number, generate_credit_note_number, generate_dunning_number,
     generate_storno_number,
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers, inline_pdf,
+    filter_update, INVOICE_GESPERRT,
 )
 from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
 
@@ -176,13 +179,21 @@ async def get_invoice(invoice_id: str, current_user: User = Depends(get_current_
 
 @router.put("/invoices/{invoice_id}")
 async def update_invoice(invoice_id: str, invoice_data: dict, current_user: User = Depends(get_current_user)):
-    """Update an invoice"""
+    """Rechnung aendern.
+
+    Nur die Felder aus `Invoice` abzueglich `INVOICE_GESPERRT` (AUDIT.md #4).
+    Vorher landete der Rumpf unveraendert im `$set`: damit liessen sich
+    `invoice_number`, `status: "paid"`, `paid_amount` oder `datev_exported_at`
+    frei setzen - also die Nummer faelschen, am Zahlungsweg vorbei auf bezahlt
+    stellen oder den Beleg aus dem DATEV-Stapel verstecken.
+    """
     db = get_db()
     
     existing = await db.invoices.find_one({"id": invoice_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Invoice not found")
     
+    invoice_data = filter_update(invoice_data, Invoice, INVOICE_GESPERRT)
     invoice_data["updated_at"] = datetime.now(timezone.utc)
     await db.invoices.update_one({"id": invoice_id}, {"$set": invoice_data})
     
@@ -2017,11 +2028,10 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     if not invoice:
         raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
 
-    recipient_email = email_data.get("recipient_email")
-    if not recipient_email:
-        raise HTTPException(status_code=400, detail="Empfänger-E-Mail erforderlich")
+    # Adressformat pruefen (AUDIT.md #7).
+    recipient_email = clean_recipient(email_data.get("recipient_email"))
 
-    subject = email_data.get("subject") or f"Rechnung {invoice['invoice_number']}"
+    subject = clean_subject(email_data.get("subject"), f"Rechnung {invoice['invoice_number']}")
     message = email_data.get("message", "")
 
     customer_data = None
@@ -2075,12 +2085,11 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
             })
 
     # Custom attachment
-    custom_attachment = email_data.get("custom_attachment")
-    if custom_attachment and custom_attachment.get("content"):
-        attachments.append({
-            "filename": custom_attachment.get("filename", "Anhang.pdf"),
-            "content": custom_attachment["content"]
-        })
+    # Typ und Groesse pruefen (AUDIT.md #7): vorher ging jeder Base64-Inhalt
+    # unter jedem Dateinamen raus, auch eine .exe.
+    geprueft = clean_attachment(email_data.get("custom_attachment"))
+    if geprueft:
+        attachments.append(geprueft)
 
     result = await email_service.send_email(
         to=recipient_email,
@@ -2220,11 +2229,15 @@ async def create_incoming_invoice(
     db = get_db()
 
     invoice_id = str(uuid.uuid4())
-    ext = os.path.splitext(file.filename)[1]
+    content = await file.read()
+    # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8). Vorher landete
+    # jede Datei unter jeder Endung auf der Platte, und `file.content_type`
+    # aus dem Request wurde als Typ gespeichert - das Frontend machte daraus
+    # einen Blob im eigenen Origin.
+    ext, content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
     safe_name = f"{invoice_id}{ext}"
     file_path = os.path.join(INCOMING_INVOICE_DIR, safe_name)
 
-    content = await file.read()
     with open(file_path, "wb") as f:
         f.write(content)
 
@@ -2243,7 +2256,8 @@ async def create_incoming_invoice(
         "id": invoice_id,
         "filename": file.filename,
         "file_path": file_path,
-        "file_type": file.content_type or "application/octet-stream",
+        # Aus der Endung abgeleitet, nicht aus dem Request (AUDIT.md #8).
+        "file_type": content_type,
         "purchase_order_ids": order_ids,
         "purchase_order_refs": order_refs,
         "positions": [],

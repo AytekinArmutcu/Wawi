@@ -18,7 +18,32 @@
       "Bash(git push *)",
       "Bash(./backend/.venv/Scripts/python.exe -c ' *)",
       "Bash(./backend/.venv/Scripts/python.exe -m pip uninstall -y pyyaml -q)",
-      "Bash(grep -v \"^$\")"
+      "Bash(grep -v \"^$\")",
+      "Bash(sort -u -t: -k3)",
+      "Bash(grep -E \"^[0-9a-f]{7,} |re_[A-Za-z0-9]{15,}\")",
+      "Bash(python -m pip_audit --version)",
+      "Bash(pipx --version)",
+      "Bash(yarn --version)",
+      "Bash(npm --version)",
+      "Bash(curl -s -m 10 -o /dev/null -w \"%{http_code}\\\\n\" https://api.osv.dev/v1/query -X POST -d '{\"package\":{\"name\":\"starlette\",\"ecosystem\":\"PyPI\"},\"version\":\"0.37.2\"}')",
+      "Bash(python -m venv auditvenv)",
+      "Bash(./auditvenv/Scripts/python.exe -m pip install --quiet pip-audit)",
+      "Bash(./auditvenv/Scripts/python.exe -m pip_audit --version)",
+      "Read(//c/Users/aytek/Desktop/Business/Wawi-main/Wawi-main/backend/.venv/Lib/site-packages/weasyprint/**)",
+      "Bash(python -c \"import weasyprint,sys;print\\(weasyprint.__version__\\)\")",
+      "Bash(grep -n \"file://\\\\|def default_url_fetcher\\\\|urlopen\\\\|FILE_SCHEME\\\\|scheme\" urls.py)",
+      "Bash(npm audit *)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(python osv_audit.py \"C:/Users/aytek/Desktop/Business/Wawi-main/Wawi-main/.claude/worktrees/web-app-security-audit-122682/backend/requirements.txt\")",
+      "Bash(tee osv-backend.txt)",
+      "Bash(python -)",
+      "Bash(curl -s \"https://endoflife.date/api/nodejs/20.json\")",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('node20 eol:', d.get\\('eol'\\), 'latest:', d.get\\('latest'\\)\\)\")",
+      "Bash(curl -s \"https://endoflife.date/api/python/3.11.json\")",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('python3.11 eol:', d.get\\('eol'\\), 'latest:', d.get\\('latest'\\)\\)\")",
+      "Bash(curl -s \"https://endoflife.date/api/nginx.json\")",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('nginx latest mainline:', d[0]['cycle'], d[0].get\\('latest'\\)\\)\")",
+      "Bash(docker image *)"
     ]
   }
 }

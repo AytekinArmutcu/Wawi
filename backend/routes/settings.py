@@ -14,7 +14,7 @@ from models import (
     ProductionPlanEntry, ProductionPlanEntryUpdate,
     Article, Customer, Supplier
 )
-from .helpers import get_db, get_current_user
+from .helpers import get_db, get_current_user, filter_update
 
 router = APIRouter()
 
@@ -451,6 +451,10 @@ async def get_product_settings(current_user: User = Depends(get_current_user)):
 @router.put("/product-settings", response_model=ProductSettings)
 async def update_product_settings(settings_data: dict, current_user: User = Depends(get_current_user)):
     db = get_db()
+    # Nur Modellfelder (AUDIT.md #4). `id` bleibt draussen: der Endpunkt sucht
+    # den Datensatz ueber `existing["id"]` - ein ueberschriebener Wert machte
+    # die Einstellungen unauffindbar.
+    settings_data = filter_update(settings_data, ProductSettings, {"id", "updated_at"})
     settings_data["updated_at"] = datetime.now(timezone.utc)
     existing = await db.product_settings.find_one()
     if existing:

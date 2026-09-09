@@ -16,8 +16,10 @@ from models import (
     OrderFolder, OrderFolderCreate, OrderFolderUpdate,
     ProductionPlanEntry, ProductionPlanEntryUpdate
 )
+from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers import (
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
+    get_price_calc_webhook_url, maskiere_webhook,
     generate_purchase_inquiry_number,
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
@@ -254,6 +256,51 @@ def _visible_folder_query(current_user: User) -> dict:
 # ============================================================================
 # PURCHASE FOLDER ROUTES
 # ============================================================================
+
+@router.post("/price-calculations/webhook")
+async def calculate_price_webhook(data: dict = Body(...), current_user: User = Depends(get_current_user)):
+    """Preiskalkulation an den Make.com-Webhook weiterreichen (AUDIT.md #2).
+
+    Bis 2026-09-09 rief das **Frontend** den Webhook direkt auf; die URL stand
+    dafuer in `calcUtils.js` und ging damit an jeden Browser. Eine
+    Make.com-Webhook-URL ist aber ein Zugangsdatum: wer sie kennt, loest das
+    Szenario aus und verbraucht das Kontingent. Der Aufruf laeuft deshalb jetzt
+    ueber das Backend, die URL steht nur noch in der Umgebung.
+
+    Der Rumpf wird unveraendert durchgereicht (`{"positions": [...]}`) - das
+    Ziel ist **nicht** vom Client beeinflussbar, es kommt aus
+    `MAKE_PRICECALC_WEBHOOK_URL`.
+    """
+    import httpx
+
+    webhook_url = get_price_calc_webhook_url()
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(webhook_url, json=data)
+    except httpx.TimeoutException as exc:
+        logger.warning("Preis-Webhook Timeout (%s): %s", maskiere_webhook(webhook_url), exc)
+        raise HTTPException(
+            status_code=502,
+            detail="Der Kalkulationsdienst (Make.com) hat nicht innerhalb von 60 s geantwortet.",
+        )
+    except httpx.HTTPError as exc:
+        logger.warning("Preis-Webhook nicht erreichbar (%s): %s", maskiere_webhook(webhook_url), exc)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Kalkulationsdienst nicht erreichbar ({type(exc).__name__}).",
+        )
+
+    if response.status_code != 200:
+        logger.warning("Preis-Webhook antwortete mit HTTP %s", response.status_code)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Der Kalkulationsdienst antwortete mit HTTP {response.status_code}.",
+        )
+    try:
+        return response.json()
+    except ValueError:
+        raise HTTPException(status_code=502, detail="Der Kalkulationsdienst lieferte kein JSON.")
+
 
 @router.post("/purchase-folders", response_model=PurchaseFolder)
 async def create_purchase_folder(folder_data: PurchaseFolderCreate, current_user: User = Depends(get_current_user)):
@@ -1803,9 +1850,10 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     if not inquiry:
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
     
-    recipient_email = email_data.get("recipient_email")
-    if not recipient_email:
-        raise HTTPException(status_code=400, detail="Recipient email is required")
+    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
+    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
+    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    recipient_email = clean_recipient(email_data.get("recipient_email"))
     
     language = email_data.get("language", "de")
     include_attachments = email_data.get("include_attachments", False)
@@ -1960,9 +2008,10 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
                     })
     
     # 3. Custom file attachment (individueller Anhang)
-    custom_attachment = email_data.get("custom_attachment")
-    if custom_attachment and custom_attachment.get("content"):
-        attachments.append({"filename": custom_attachment.get("filename", "Anhang.pdf"), "content": custom_attachment["content"]})
+    # Typ und Groesse pruefen (AUDIT.md #7).
+    geprueft = clean_attachment(email_data.get("custom_attachment"))
+    if geprueft:
+        attachments.append(geprueft)
     
     result = await email_service.send_email(
         to=recipient_email,
@@ -2599,12 +2648,13 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     if not order:
         raise HTTPException(status_code=404, detail="Purchase order not found")
 
-    recipient_email = email_data.get("recipient_email")
-    if not recipient_email:
-        raise HTTPException(status_code=400, detail="Recipient email is required")
+    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
+    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
+    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    recipient_email = clean_recipient(email_data.get("recipient_email"))
 
     language = email_data.get("language", "de")
-    subject = email_data.get("subject") or f"Bestellung {order['order_number']}"
+    subject = clean_subject(email_data.get("subject"), f"Bestellung {order['order_number']}")
     message = email_data.get("message", "")
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
@@ -2647,9 +2697,10 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
             attachments.append({"filename": att.get("filename", "attachment.pdf"), "content": att["file_data"]})
     
     # Custom one-time attachment
-    custom_attachment = email_data.get("custom_attachment")
-    if custom_attachment and custom_attachment.get("content"):
-        attachments.append({"filename": custom_attachment.get("filename", "Anhang.pdf"), "content": custom_attachment["content"]})
+    # Typ und Groesse pruefen (AUDIT.md #7).
+    geprueft = clean_attachment(email_data.get("custom_attachment"))
+    if geprueft:
+        attachments.append(geprueft)
     
     result = await email_service.send_email(
         to=recipient_email,

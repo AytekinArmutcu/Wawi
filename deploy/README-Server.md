@@ -408,16 +408,16 @@ docker cp wawi_mongodb:/tmp/backup.archive ~/backup-$(date +%F).archive
 Es ist ein Demo-/Vorführ-Deployment, kein Produktivbetrieb. Vor echtem
 Wirkbetrieb fehlen mindestens:
 
-- **CORS steht im Code auf `*`** (`backend/server.py`) — für Produktion auf die
-  eigene Domain einschränken.
+- ~~**CORS steht im Code auf `*`.**~~ Erledigt am 2026-09-09: die API liest
+  `CORS_ORIGINS`. Für dieses Deployment bleibt die Variable leer — Frontend und
+  API laufen hinter Caddy auf derselben Domain, es gibt also keinen
+  Cross-Origin-Zugriff.
 - **Kein automatisches Backup.** Schritt 9 ist manuell; produktiv gehört das in
   einen Cronjob mit Off-Site-Kopie.
 - **Kein Monitoring, kein Log-Versand.**
-- `mongodb/init/init-business-central.js` legt beim ersten Start zusätzlich
-  einen DB-Benutzer mit fest im Repo stehendem Passwort an. Die App nutzt ihn
-  nicht, und MongoDB ist hier nicht nach außen veröffentlicht — vor
-  Produktivbetrieb trotzdem entfernen.
-- `docker-compose.prod.yml` im Repo-Root ist **nicht verwendbar**: es verweist
-  auf `backend/Dockerfile.prod`, `frontend/Dockerfile.prod`,
-  `nginx/nginx.prod.conf` und ein `./backup`-Verzeichnis, die alle nicht
-  existieren. Diese Anleitung umgeht das mit `docker-compose.server.yml`.
+- ~~`mongodb/init/init-business-central.js` legt einen DB-Benutzer mit fest im
+  Repo stehendem Passwort an.~~ Erledigt am 2026-09-09: der Benutzer wurde nie
+  benutzt (die App verbindet sich als `admin`) und ist entfernt.
+- ~~`docker-compose.prod.yml` ist nicht verwendbar.~~ Erledigt am 2026-09-09:
+  die Datei ist gelöscht. Für den Server gilt allein `docker-compose.server.yml`,
+  für die lokale Entwicklung `docker-compose.yml`.

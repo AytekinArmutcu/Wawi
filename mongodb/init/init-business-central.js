@@ -4,17 +4,11 @@
 // Datenbank erstellen und verwenden
 db = db.getSiblingDB('business_central');
 
-// Admin-Benutzer erstellen (falls noch nicht vorhanden)
-db.createUser({
-  user: 'business_central_user',
-  pwd: 'bc_user_password_2024',
-  roles: [
-    {
-      role: 'readWrite',
-      db: 'business_central'
-    }
-  ]
-});
+// Hier wurde bis 2026-09-09 ein zweiter DB-Benutzer 'business_central_user'
+// mit einem fest im Repo stehenden Passwort angelegt. Benutzt hat ihn nie
+// jemand - die Anwendung verbindet sich als 'admin' (MONGO_URL in den
+// Compose-Dateien). Es war also nur ein zweiter gueltiger Zugang, dessen
+// Passwort jeder lesen konnte, der das Repo geklont hat.
 
 // Collections erstellen mit Indexes für Performance
 // Users Collection
@@ -100,4 +94,3 @@ db.customer_history.createIndex({ interaction_date: -1 });
 print('Business Central Database initialized successfully!');
 print('Collections created with appropriate indexes for optimal performance.');
 print('Database: business_central');
-print('User: business_central_user created with readWrite permissions.');

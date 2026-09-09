@@ -1,4 +1,5 @@
 """Credit Note PDF Template - Rechnungskorrektur"""
+from services.pdf_security import esc, esc_multiline
 
 
 def render(*, base_styles, company_footer, company_header,
@@ -14,7 +15,7 @@ def render(*, base_styles, company_footer, company_header,
         <html>
         <head>
             <meta charset="UTF-8">
-            <title>Rechnungskorrektur {credit_note.get('credit_note_number', '')}</title>
+            <title>Rechnungskorrektur {esc(credit_note.get('credit_note_number', ''))}</title>
             <style>{base_styles}</style>
         </head>
         <body>
@@ -22,7 +23,7 @@ def render(*, base_styles, company_footer, company_header,
                 {company_header}
                 <div class="document-info">
                     <div class="document-title" style="color: #059669;">RECHNUNGSKORREKTUR</div>
-                    <p><strong>Korrekturnummer:</strong> {credit_note.get('credit_note_number', '')}</p>
+                    <p><strong>Korrekturnummer:</strong> {esc(credit_note.get('credit_note_number', ''))}</p>
                     <p><strong>Datum:</strong> {credit_note_date.strftime('%d.%m.%Y')}</p>
                     <p><strong>Zu Rechnung:</strong> {original_invoice_number}</p>
                     {f'<p><strong>Verrechnungsart:</strong> {settlement_label}</p>' if settlement_label else ''}
@@ -35,8 +36,8 @@ def render(*, base_styles, company_footer, company_header,
                 {customer_address}
             </div>
             
-            <p><strong>Grund:</strong> {reason}</p>
-            {f'<p>{credit_note.get("reason_description", "")}</p>' if credit_note.get('reason_description') else ''}
+            <p><strong>Grund:</strong> {esc(reason)}</p>
+            {f'<p>{esc_multiline(credit_note.get("reason_description", ""))}</p>' if credit_note.get('reason_description') else ''}
             
             <table class="items-table">
                 <thead>

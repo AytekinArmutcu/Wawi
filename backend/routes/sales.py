@@ -19,6 +19,7 @@ from models import (
     OrderConfirmation,
     DecoratedArticle, DecoratedArticleCreate
 )
+from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers import (
     get_db, get_current_user,
     generate_inquiry_number, generate_quote_number,
@@ -27,6 +28,8 @@ from .helpers import (
     generate_variant_property_hash, find_duplicate_variant,
     generate_variant_article_number, load_cliche_multipliers,
     adopt_inline_attachments, resolve_selected_print_files,
+    filter_update, assert_status_transition,
+    QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
@@ -917,7 +920,12 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     existing = await db.sales_quotes.find_one({"id": quote_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Sales quote not found")
-    
+
+    # Nur bearbeitbare Felder (AUDIT.md #4). Vorher war jedes Feld
+    # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
+    quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
+    assert_status_transition(quote_data, existing, QUOTE_GESCHUETZTE_STATUS, "Angebot")
+
     quote_data["updated_at"] = datetime.now(timezone.utc)
     await adopt_inline_attachments(
         db, quote_data.get("items"),
@@ -1172,7 +1180,12 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
     existing = await db.order_confirmations.find_one({"id": confirmation_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Order confirmation not found")
-    
+
+    # Erst filtern (AUDIT.md #4), dann die serverseitigen Felder ergaenzen -
+    # `audit_log` und `folder_name` setzt der Endpunkt selbst und stehen
+    # deshalb auf der Sperrliste.
+    confirmation_data = filter_update(confirmation_data, OrderConfirmation, CONFIRMATION_GESPERRT)
+
     # Audit-Log: Änderungen an Positionen protokollieren
     if "items" in confirmation_data and confirmation_data["items"] is not None:
         from .helpers import build_item_audit_entries
@@ -1420,24 +1433,45 @@ async def pick_confirmation_stock(
         # Freigabe), steht der Schlüssel **mit dem Wert None** im Dokument.
         # `setdefault` liefert dann None zurück — und das war ein 500 **nach**
         # der bereits erfolgten Entnahme.
-        item["picked_quantity"] = int(item.get("picked_quantity") or 0) + consumed
-        item["stock_picks"] = (item.get("stock_picks") or []) + [{
+        pick_eintrag = {
             "quantity": consumed,
             "packing_item_id": outcome.get("new_item_id"),
             "picked_at": now.isoformat(),
             "picked_by": user_label,
-        }]
+        }
+        item["picked_quantity"] = int(item.get("picked_quantity") or 0) + consumed
+        item["stock_picks"] = (item.get("stock_picks") or []) + [pick_eintrag]
 
         # Je Entnahme sofort festschreiben statt gesammelt am Ende: scheitert
         # eine spätere Position, bleibt die Buchführung der bereits erledigten
         # erhalten. Der positional operator trifft genau diese Position.
+        # `picked_quantity` und `stock_picks` sind im Modell `Optional[...] = None`.
+        # Sobald der Beleg einmal durch ein `response_model` gelaufen ist, stehen
+        # sie **mit dem Wert null** im Dokument - und daran scheitern `$inc`
+        # ("Cannot apply $inc to a value of non-numeric type") und `$push`.
+        # Deshalb erst normalisieren; der Filter trifft null und fehlend
+        # gleichermaßen, und bei bereits gesetzten Werten passiert nichts.
+        await db.order_confirmations.update_one(
+            {"id": confirmation_id,
+             "items": {"$elemMatch": {"id": item["id"], "picked_quantity": None}}},
+            {"$set": {"items.$.picked_quantity": 0}},
+        )
+        await db.order_confirmations.update_one(
+            {"id": confirmation_id,
+             "items": {"$elemMatch": {"id": item["id"], "stock_picks": None}}},
+            {"$set": {"items.$.stock_picks": []}},
+        )
+
+        # `$inc`/`$push` statt absolutem `$set` (AUDIT.md #6): zwei gleichzeitige
+        # Auslagerungen auf derselben AB lasen sonst denselben Stand und
+        # schrieben beide ihr Ergebnis - eine der Entnahmen fiel aus der
+        # Buchführung, und die Position galt weiter als offen, obwohl der
+        # Bestand längst raus war.
         await db.order_confirmations.update_one(
             {"id": confirmation_id, "items.id": item["id"]},
-            {"$set": {
-                "items.$.picked_quantity": item["picked_quantity"],
-                "items.$.stock_picks": item["stock_picks"],
-                "updated_at": now,
-            }},
+            {"$inc": {"items.$.picked_quantity": consumed},
+             "$push": {"items.$.stock_picks": pick_eintrag},
+             "$set": {"updated_at": now}},
         )
 
         results.append({
@@ -1824,12 +1858,13 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
 
-    recipient_email = email_data.get("recipient_email")
-    if not recipient_email:
-        raise HTTPException(status_code=400, detail="Recipient email is required")
+    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
+    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
+    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    recipient_email = clean_recipient(email_data.get("recipient_email"))
 
     language = email_data.get("language", "de")
-    subject = email_data.get("subject") or f"Angebot {quote['quote_number']}"
+    subject = clean_subject(email_data.get("subject"), f"Angebot {quote['quote_number']}")
     message = email_data.get("message", "")
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
@@ -1877,12 +1912,11 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
             })
     
     # Add custom (one-time) attachment
-    custom_attachment = email_data.get("custom_attachment")
-    if custom_attachment and custom_attachment.get("content"):
-        attachments.append({
-            "filename": custom_attachment.get("filename", "Anhang.pdf"),
-            "content": custom_attachment["content"]
-        })
+    # Typ und Groesse pruefen (AUDIT.md #7): vorher ging jeder Base64-Inhalt
+    # unter jedem Dateinamen raus, auch eine .exe.
+    geprueft = clean_attachment(email_data.get("custom_attachment"))
+    if geprueft:
+        attachments.append(geprueft)
     
     result = await email_service.send_email(
         to=recipient_email,
@@ -2521,12 +2555,13 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     if not confirmation:
         raise HTTPException(status_code=404, detail="Order confirmation not found")
 
-    recipient_email = email_data.get("recipient_email")
-    if not recipient_email:
-        raise HTTPException(status_code=400, detail="Recipient email is required")
+    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
+    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
+    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    recipient_email = clean_recipient(email_data.get("recipient_email"))
 
     language = email_data.get("language", "de")
-    subject = email_data.get("subject") or f"Auftragsbestätigung {confirmation['confirmation_number']}"
+    subject = clean_subject(email_data.get("subject"), f"Auftragsbestätigung {confirmation['confirmation_number']}")
     message = email_data.get("message", "")
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
@@ -2571,12 +2606,11 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
                 "content": att["file_data"]
             })
     
-    custom_attachment = email_data.get("custom_attachment")
-    if custom_attachment and custom_attachment.get("content"):
-        attachments.append({
-            "filename": custom_attachment.get("filename", "Anhang.pdf"),
-            "content": custom_attachment["content"]
-        })
+    # Typ und Groesse pruefen (AUDIT.md #7): vorher ging jeder Base64-Inhalt
+    # unter jedem Dateinamen raus, auch eine .exe.
+    geprueft = clean_attachment(email_data.get("custom_attachment"))
+    if geprueft:
+        attachments.append(geprueft)
     
     result = await email_service.send_email(
         to=recipient_email,

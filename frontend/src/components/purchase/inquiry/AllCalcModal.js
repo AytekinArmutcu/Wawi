@@ -3,7 +3,7 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Calculator, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { useToast } from '../../../hooks/use-toast';
-import { priceCalcOptions, buildCalcPayload, WEBHOOK_URL, loadCalcMappings, applyExtraBeutelRule } from './calcUtils';
+import { priceCalcOptions, buildCalcPayload, PRICE_CALC_ENDPOINT, loadCalcMappings, applyExtraBeutelRule } from './calcUtils';
 
 const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) => {
   const { toast } = useToast();
@@ -56,9 +56,10 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) 
       if (!hasAnyVariants) {
         // Original behavior: send all positions in one batch
         const payloads = forms.map(form => buildCalcPayload(form, form, extraBeutelThresholds));
-        const response = await fetch(WEBHOOK_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ positions: payloads }) });
-        if (!response.ok) throw new Error(`Webhook returned status ${response.status}`);
-        const result = parseWebhookResponse(await response.json());
+        // Ueber das Backend statt direkt zu Make.com (AUDIT.md #2). axios wirft
+        // bei !2xx von selbst, die explizite ok-Pruefung entfaellt damit.
+        const response = await apiClient.post(PRICE_CALC_ENDPOINT, { positions: payloads });
+        const result = parseWebhookResponse(response.data);
         setResults({ mode: 'simple', result, payloads });
 
         // Auto-save all
@@ -99,9 +100,8 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) 
                 quotation: parseFloat(overrides.quotation) || 0,
               };
               try {
-                const resp = await fetch(WEBHOOK_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ positions: [payload] }) });
-                if (!resp.ok) throw new Error(`Status ${resp.status}`);
-                variantResults.push({ variant: v, result: parseSingleResponse(await resp.json()) });
+                const resp = await apiClient.post(PRICE_CALC_ENDPOINT, { positions: [payload] });
+                variantResults.push({ variant: v, result: parseSingleResponse(resp.data) });
               } catch (err) {
                 variantResults.push({ variant: v, result: { error: err.message } });
               }
@@ -118,9 +118,8 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) 
             // Single position calculation
             const payload = buildCalcPayload(form, form, extraBeutelThresholds);
             try {
-              const resp = await fetch(WEBHOOK_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ positions: [payload] }) });
-              if (!resp.ok) throw new Error(`Status ${resp.status}`);
-              const parsed = parseSingleResponse(await resp.json());
+              const resp = await apiClient.post(PRICE_CALC_ENDPOINT, { positions: [payload] });
+              const parsed = parseSingleResponse(resp.data);
               positionResults.push({ form, itemIndex, hasVariants: false, result: parsed });
 
               const calcData = { ...form, result: parsed };

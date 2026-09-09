@@ -2,7 +2,9 @@
 Main Router - Combines all route modules
 This file serves as the entry point for all API routes.
 """
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from .helpers import commission_resolver, module_guard
 
 # Import sub-routers
 from .auth import router as auth_router
@@ -25,23 +27,59 @@ from .product_templates import router as product_templates_router
 # Create main router
 api_router = APIRouter(prefix="/api")
 
+
+def _guard(module: str, resolver=None):
+    """Rechtepruefung fuer einen ganzen Router (AUDIT.md #3)."""
+    return [Depends(module_guard(module, resolver))]
+
+
 # Include sub-routers
+#
+# Jeder Fachrouter bekommt den Waechter seines Moduls: er leitet aus der
+# HTTP-Methode die Handlung ab (GET->view, POST->create/edit, PUT/PATCH->edit,
+# DELETE->delete) und prueft das passende `can_*`-Flag. Bis 2026-09-09 hat
+# **kein einziger** Endpunkt diese Flags gelesen - die Rechteverwaltung war
+# reine Anzeige (AUDIT.md #3).
+#
+# Am Router statt an 306 Endpunkten, weil eine **neue Route damit automatisch
+# geschuetzt** ist. Wo es strenger sein muss, steht zusaetzlich eine
+# Admin-Pruefung im Endpunkt.
+
+# Auth bleibt ohne Waechter: /auth/login muss oeffentlich sein, und
+# /auth/register sowie die Nutzerverwaltung pruefen selbst auf Admin.
 api_router.include_router(auth_router, tags=["Auth & Users"])
+
+# Das Dashboard fasst Kennzahlen aus allen Modulen zusammen; ein einzelnes
+# Modulrecht passt darauf nicht. Es bleibt bei "angemeldet sein" - die
+# Endpunkte haengen einzeln an `get_current_user`.
 api_router.include_router(dashboard_router, tags=["Dashboard"])
-api_router.include_router(customers_router, tags=["Customers"])
-api_router.include_router(customer_files_router, tags=["Customer Files"])
-api_router.include_router(suppliers_router, tags=["Suppliers"])
-api_router.include_router(articles_router, tags=["Articles & Stock"])
-api_router.include_router(samples_router, tags=["Muster"])
-api_router.include_router(stock_articles_router, tags=["Lagerware"])
-api_router.include_router(invoices_router, tags=["Invoices & Accounting"])
-api_router.include_router(datev_router, tags=["DATEV-Export"])
-api_router.include_router(sales_router, tags=["Sales"])
-api_router.include_router(purchase_router, tags=["Purchase"])
-api_router.include_router(logistics_router, tags=["Logistics"])
-api_router.include_router(settings_router, tags=["Settings"])
-api_router.include_router(warehouse_router, tags=["Warehouse"])
-api_router.include_router(product_templates_router, tags=["Product Templates"])
+
+# Stammdaten
+api_router.include_router(customers_router, dependencies=_guard("master_data"), tags=["Customers"])
+api_router.include_router(customer_files_router, dependencies=_guard("master_data"), tags=["Customer Files"])
+api_router.include_router(suppliers_router, dependencies=_guard("master_data"), tags=["Suppliers"])
+api_router.include_router(articles_router, dependencies=_guard("master_data"), tags=["Articles & Stock"])
+api_router.include_router(samples_router, dependencies=_guard("master_data"), tags=["Muster"])
+
+# Lager. `stock` kennt nur view und edit, alles Schreibende faellt auf edit.
+api_router.include_router(stock_articles_router, dependencies=_guard("stock"), tags=["Lagerware"])
+api_router.include_router(warehouse_router, dependencies=_guard("stock"), tags=["Warehouse"])
+
+# Buchhaltung. `invoices.py` fuehrt zusaetzlich die Provisionen - der Resolver
+# schickt `/commission…` auf das Modul `commissions`.
+api_router.include_router(
+    invoices_router, dependencies=_guard("accounting", commission_resolver),
+    tags=["Invoices & Accounting"],
+)
+api_router.include_router(datev_router, dependencies=_guard("accounting"), tags=["DATEV-Export"])
+
+api_router.include_router(sales_router, dependencies=_guard("sales"), tags=["Sales"])
+api_router.include_router(purchase_router, dependencies=_guard("purchase"), tags=["Purchase"])
+api_router.include_router(logistics_router, dependencies=_guard("logistics"), tags=["Logistics"])
+
+# Einstellungen. `settings` kennt nur view und edit.
+api_router.include_router(settings_router, dependencies=_guard("settings"), tags=["Settings"])
+api_router.include_router(product_templates_router, dependencies=_guard("settings"), tags=["Product Templates"])
 
 # Database reference
 db = None

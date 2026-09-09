@@ -1,7 +1,12 @@
 """Running Sheet PDF Template"""
 
 
+from services.pdf_security import esc, esc_deep, esc_multiline
+
 def render(*, company_info, sheet, articles_html, sheet_date, sheet_number):
+    # Der Laufzettel setzt seine Werte an rund zwanzig Stellen direkt ein
+    # (AUDIT.md #5). `articles_html` kommt fertig und bleibt unberuehrt.
+    sheet = esc_deep(sheet)
     primary_color = "#86154B"
     return f"""
         <!DOCTYPE html>

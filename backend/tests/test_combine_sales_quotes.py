@@ -204,9 +204,10 @@ def test_freigegebenes_angebot_wird_abgelehnt(scenario, headers):
     a = _create_quote(scenario, headers)
     b = _create_quote(scenario, headers)
 
-    r = requests.put(f"{BASE_URL}/api/sales-quotes/{a['quote_id']}",
-                     json={"status": "approved", "approved": True},
-                     headers=headers, timeout=TIMEOUT)
+    # Freigabe ueber den eigenen Endpunkt - per PUT laesst sich der Status
+    # seit AUDIT.md #4 nicht mehr direkt auf "approved" setzen.
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{a['quote_id']}/approve",
+                      headers=headers, timeout=TIMEOUT)
     assert r.status_code == 200, r.text
 
     r = _combine([a["quote_id"], b["quote_id"]], headers)

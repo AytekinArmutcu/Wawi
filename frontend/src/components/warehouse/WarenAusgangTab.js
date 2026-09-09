@@ -112,8 +112,8 @@ const DocumentsSection = ({ item, apiClient, toast }) => {
 
   // Im neuen Tab anzeigen — als Server-URL statt Blob (`openPdfInNewTab`):
   // Chrome blockiert `blob:`-URLs im Iframe.
-  const viewDeliveryNote = () => {
-    if (!openPdfInNewTab(`/delivery-notes/${item.delivery_note_id}/pdf`)) {
+  const viewDeliveryNote = async () => {
+    if (!(await openPdfInNewTab(`/delivery-notes/${item.delivery_note_id}/pdf`))) {
       toast({ title: "Fehler", description: "Lieferschein konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };

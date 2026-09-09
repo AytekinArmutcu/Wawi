@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 import weasyprint
+
+from services.pdf_security import restricted_url_fetcher
 from lxml import etree
 
 from utils.pricing import PRICE_BASIS_QUANTITY, document_lines
@@ -336,7 +338,7 @@ class EInvoiceGenerator:
             cliche_multipliers=cliche_multipliers, type_code=type_code,
         )
 
-        document = weasyprint.HTML(string=html_content).render()
+        document = weasyprint.HTML(string=html_content, url_fetcher=restricted_url_fetcher).render()
         document.metadata.title = (
             f"Rechnung {invoice.get('invoice_number') or invoice.get('credit_note_number') or ''}".strip()
         )

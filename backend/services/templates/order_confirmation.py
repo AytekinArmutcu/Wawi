@@ -1,4 +1,5 @@
 """Order Confirmation PDF Template - matches Sales Quote design"""
+from services.pdf_security import esc, esc_multiline
 
 LANG = {
     "de": {
@@ -84,7 +85,7 @@ def render(*, confirmation, customer_name, customer_address, items_html,
         <html>
         <head>
             <meta charset="UTF-8">
-            <title>{t['title']} {confirmation.get('confirmation_number', '')}</title>
+            <title>{t['title']} {esc(confirmation.get('confirmation_number', ''))}</title>
             <style>
                 @page {{ size: A4; margin: 18mm 20mm 22mm 20mm; }}
                 body {{ font-family: 'Segoe UI', Arial, sans-serif; font-size: 10px; line-height: 1.5; color: #374151; margin: 0; padding: 0; }}
@@ -115,7 +116,7 @@ def render(*, confirmation, customer_name, customer_address, items_html,
                     </td>
                     <td style="width: 45%; vertical-align: top; padding-top: 8px;">
                         <table style="margin-left: auto; font-size: 9px; border-collapse: collapse;">
-                            <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['conf_nr']}:</td><td style="font-weight: 600; padding: 3px 0;">{confirmation.get('confirmation_number', '')}</td></tr>
+                            <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['conf_nr']}:</td><td style="font-weight: 600; padding: 3px 0;">{esc(confirmation.get('confirmation_number', ''))}</td></tr>
                             <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['date']}:</td><td style="font-weight: 600; padding: 3px 0;">{confirmation_date.strftime('%d.%m.%Y')}</td></tr>
                             {quote_ref_html}
                             {f'<tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t["tel"]}:</td><td style="padding: 3px 0;">{company_phone}</td></tr>' if company_phone else ''}
@@ -151,7 +152,7 @@ def render(*, confirmation, customer_name, customer_address, items_html,
                 </tr>
             </table>
 
-            {f'<div style="margin-top: 25px; padding: 12px; background: #f9fafb; border-left: 3px solid {primary}; font-size: 9px; line-height: 1.6;"><strong>{t["notes"]}:</strong><br>{confirmation.get("notes", "")}</div>' if confirmation.get('notes') else ''}
+            {f'<div style="margin-top: 25px; padding: 12px; background: #f9fafb; border-left: 3px solid {primary}; font-size: 9px; line-height: 1.6;"><strong>{t["notes"]}:</strong><br>{esc_multiline(confirmation.get("notes", ""))}</div>' if confirmation.get('notes') else ''}
 
             <!-- Footer -->
             <div style="position: fixed; bottom: 0; left: 0; right: 0; font-size: 6.5px; color: #6b7280; border-top: 1px solid #d1d5db; padding: 6px 20mm 0 20mm; line-height: 1.6;">

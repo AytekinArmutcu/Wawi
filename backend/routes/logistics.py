@@ -12,6 +12,10 @@ import uuid
 import os
 import weasyprint
 
+from services.pdf_security import esc, esc_multiline, restricted_url_fetcher
+from utils.uploads import pruefe_upload
+from .helpers import maskiere_webhook
+
 from models import (
     User,
     TransportProvider, TransportProviderCreate,
@@ -92,13 +96,13 @@ async def calculate_transport_webhook(data: dict, current_user: User = Depends(g
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(webhook_url, json=data)
     except httpx.TimeoutException as exc:
-        logger.warning("Transport-Webhook Timeout (%s): %s", webhook_url, exc)
+        logger.warning("Transport-Webhook Timeout (%s): %s", maskiere_webhook(webhook_url), exc)
         raise HTTPException(
             status_code=502,
             detail="Der Transportrechner-Dienst (Make.com) hat nicht innerhalb von 30 s geantwortet.",
         )
     except httpx.HTTPError as exc:
-        logger.warning("Transport-Webhook nicht erreichbar (%s): %s", webhook_url, exc)
+        logger.warning("Transport-Webhook nicht erreichbar (%s): %s", maskiere_webhook(webhook_url), exc)
         raise HTTPException(
             status_code=502,
             detail=f"Transportrechner-Dienst nicht erreichbar ({type(exc).__name__}).",
@@ -170,18 +174,18 @@ async def export_packing_list_pdf(current_user: User = Depends(get_current_user)
 
     rows = ""
     for item in items:
-        kw = item.get("delivery_week_customer") or item.get("delivery_week_ab") or "-"
+        kw = esc(item.get("delivery_week_customer") or item.get("delivery_week_ab") or "-")
         status_map = {"offen": ("#d97706", "Offen"), "in_verpackung": ("#2563eb", "In Kommissionierung"), "fertig": ("#16a34a", "Fertig"), "versendet": ("#6b7280", "Versendet")}
         status_color, status_label = status_map.get(item.get("status", "offen"), ("#d97706", "Offen"))
         rows += f"""<tr>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{item.get('customer_number', '-')}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{item.get('customer_name', '-')}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{item.get('article_name', '-')}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{item.get('order_number', '-')}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{esc(item.get('customer_number', '-'))}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{esc(item.get('customer_name', '-'))}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{esc(item.get('article_name', '-'))}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{esc(item.get('order_number', '-'))}</td>
             <td style="padding:6px;border-bottom:1px solid #e5e7eb;text-align:center;">KW {kw}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;text-align:right;">{item.get('quantity_production', 0)}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;text-align:right;">{item.get('quantity_packed', 0)}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{(item.get('pack_type') or '-').capitalize()}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;text-align:right;">{esc(item.get('quantity_production', 0))}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;text-align:right;">{esc(item.get('quantity_packed', 0))}</td>
+            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{esc((item.get('pack_type') or '-').capitalize())}</td>
             <td style="padding:6px;border-bottom:1px solid #e5e7eb;color:{status_color};font-weight:bold;">{status_label}</td>
         </tr>"""
 
@@ -197,7 +201,7 @@ async def export_packing_list_pdf(current_user: User = Depends(get_current_user)
     </tr></thead><tbody>{rows}</tbody></table>
     </body></html>"""
 
-    pdf = weasyprint.HTML(string=html).write_pdf()
+    pdf = weasyprint.HTML(string=html, url_fetcher=restricted_url_fetcher).write_pdf()
     return Response(
         content=pdf,
         media_type="application/pdf",
@@ -790,9 +794,10 @@ async def upload_freight_document(
 
     # Save file
     file_id = str(uuid.uuid4())
-    ext = os.path.splitext(file.filename)[1] if file.filename else ".pdf"
-    file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
     content = await file.read()
+    # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8).
+    ext, _content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
+    file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
     with open(file_path, "wb") as f:
         f.write(content)
 
@@ -836,9 +841,10 @@ async def upload_customer_delivery_note(
 
     # Save new file
     file_id = str(uuid.uuid4())
-    ext = os.path.splitext(file.filename)[1] if file.filename else ".pdf"
-    file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
     content = await file.read()
+    # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8).
+    ext, _content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
+    file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
     with open(file_path, "wb") as f:
         f.write(content)
 
@@ -1054,12 +1060,12 @@ async def get_delivery_note_pdf(note_id: str, current_user: User = Depends(get_c
     for item in dn.items:
         items_html += f"""
         <tr>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{item.position_number}</td>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{item.article_name or '-'}</td>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{item.variant_number or '-'}</td>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;">{item.quantity}</td>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{item.unit}</td>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{item.notes or ''}</td>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{esc(item.position_number)}</td>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{esc(item.article_name) or '-'}</td>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{esc(item.variant_number) or '-'}</td>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;">{esc(item.quantity)}</td>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{esc(item.unit)}</td>
+            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{esc_multiline(item.notes) or ''}</td>
         </tr>"""
 
     date_str = dn.delivery_date.strftime("%d.%m.%Y") if dn.delivery_date else datetime.now().strftime("%d.%m.%Y")
@@ -1075,8 +1081,8 @@ async def get_delivery_note_pdf(note_id: str, current_user: User = Depends(get_c
     th {{ text-align: left; padding: 8px; background: #f3f4f6; border-bottom: 2px solid #d1d5db; font-size: 11px; }}
     .notes {{ margin-top: 30px; padding: 10px; background: #f9fafb; border-radius: 4px; }}
     </style></head><body>
-    <h1>Lieferschein {dn.delivery_note_number}{anon_badge}</h1>
-    <p style="color:#6b7280;">Datum: {date_str} | {dn.confirmation_number or dn.order_number or ''}</p>
+    <h1>Lieferschein {esc(dn.delivery_note_number)}{anon_badge}</h1>
+    <p style="color:#6b7280;">Datum: {date_str} | {esc(dn.confirmation_number or dn.order_number or '')}</p>
     <div class="header">
         <div class="addr-block">
             <div class="addr-label">Absender</div>
@@ -1087,10 +1093,10 @@ async def get_delivery_note_pdf(note_id: str, current_user: User = Depends(get_c
         </div>
         <div class="addr-block">
             <div class="addr-label">Empfänger</div>
-            <strong>{dn.recipient_name or ''}</strong><br>
-            {dn.recipient_address or ''}<br>
-            {dn.recipient_zip or ''} {dn.recipient_city or ''}<br>
-            {dn.recipient_country or ''}
+            <strong>{esc(dn.recipient_name) or ''}</strong><br>
+            {esc(dn.recipient_address) or ''}<br>
+            {esc(dn.recipient_zip) or ''} {esc(dn.recipient_city) or ''}<br>
+            {esc(dn.recipient_country) or ''}
         </div>
     </div>
     <table>
@@ -1102,7 +1108,7 @@ async def get_delivery_note_pdf(note_id: str, current_user: User = Depends(get_c
     {"<div class='notes'><strong>Notizen:</strong> " + dn.notes + "</div>" if dn.notes else ""}
     </body></html>"""
 
-    pdf = weasyprint.HTML(string=html).write_pdf()
+    pdf = weasyprint.HTML(string=html, url_fetcher=restricted_url_fetcher).write_pdf()
 
     # Mark as printed
     await db.delivery_notes.update_one({"id": note_id}, {"$set": {"status": "gedruckt", "updated_at": datetime.now(timezone.utc)}})

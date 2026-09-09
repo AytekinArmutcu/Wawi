@@ -956,9 +956,90 @@ Buchhaltung → **DATEV-Export**: Zeitraum wählen, Vorschau prüfen, herunterla
 
 JWT im `localStorage`, Bearer-Header via axios-Interceptor. Für Downloads akzeptiert
 `get_current_user` den Token zusätzlich als `?token=`-Query-Parameter (siehe 7.).
-Rollen: `admin` | `employee`; feingranulare `can_view_*`-Permissions
-(`models/user.py::UserPermissions`), im Frontend über `ProtectedRoute` in `App.js`.
+Rollen: `admin` | `employee`; feingranulare `can_*`-Permissions
+(`models/user.py::UserPermissions`, 28 Flags), im Frontend über `ProtectedRoute`
+in `App.js`.
+
+**Die Rechte werden seit 2026-09-09 serverseitig geprüft** — vorher las sie
+*kein einziger* Endpunkt (AUDIT.md #3). Der Schutz hängt **am Router**, nicht an
+den 310 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`):
+
+| Methode | Handlung | Flag |
+|---|---|---|
+| GET/HEAD | view | `can_view_<modul>` |
+| POST auf eine Sammlung (`/sales-quotes`) | create | `can_create_<modul>` |
+| POST auf eine Ressource (`/sales-quotes/{id}/approve`) | edit | `can_edit_<modul>` |
+| PUT/PATCH | edit | `can_edit_<modul>` |
+| DELETE | delete | `can_delete_<modul>` |
+
+- **Am Router, damit eine neue Route automatisch geschützt ist.** Wer einen
+  Endpunkt ergänzt, muss an nichts denken; `test_permissions.py` prüft das nach.
+- **`stock` und `settings` kennen nur view und edit** — alles Schreibende fällt
+  dort auf `can_edit_*` zusammen (`MODULE_ACTIONS`).
+- **`invoices.py` führt zwei Module**: `commission_resolver` schickt alles unter
+  `/commission…` auf `commissions`, der Rest ist `accounting`.
+- **Ohne Wächter bleiben** `auth` (Login muss öffentlich sein, Registrierung und
+  Nutzerverwaltung prüfen selbst auf Admin) und `dashboard` (modulübergreifende
+  Kennzahlen, nur „angemeldet").
+- Fehlt das Rechteobjekt ganz, gilt dieselbe Regel wie im Frontend: lesen ja,
+  schreiben nein.
+
+> **Die Integrationstests brauchen `admin@test.de` mit `admin123`** — 73 Dateien
+> unter `backend/tests/` verdrahten das Passwort fest, statt
+> `TEST_ADMIN_PASSWORD` zu lesen. Auf einer **frischen** Datenbank lässt sich so
+> ein Konto seit der 12-Zeichen-Regel nicht mehr über die API anlegen; entweder
+> den Hash direkt setzen oder die Tests auf die Umgebungsvariable umstellen.
+> Ein bestehender Zugang bleibt unberührt — Anmeldungen werden nicht auf Länge
+> geprüft.
+
+> **Bei der Umstellung Pflicht:**
+> `python -m backend.scripts.migrate_user_permissions --apply`. Die alte
+> Registrierung vergab nur `can_view_*`; ohne den Lauf wären alle Mitarbeiter
+> schlagartig Nur-Lese-Nutzer. Das Skript stellt den bisherigen *tatsächlichen*
+> Zugriff her — wer ein Modul sehen darf, darf darin auch arbeiten. Einschränken
+> danach in Einstellungen → Mitarbeiter.
+
+Passwörter: `POST /auth/change-password` (selbst, mit aktuellem Passwort) und
+`POST /users/{id}/set-password` (Admin). Beide gab es vorher nicht — die
+Profilseite zeigte nur einen Erfolgs-Toast, ohne etwas zu senden.
 `JWT_SECRET` hat **keinen** Fallback — fehlt es, startet der Dienst nicht (Absicht).
+
+**Registrierung ist Admins vorbehalten** (seit 2026-09-09): `POST /auth/register`
+verlangt einen Admin-Token, Passwörter mindestens `MIN_PASSWORD_LENGTH` = 12
+Zeichen. Den ersten Admin legt `backend/scripts/create_admin.py` an — über die
+API ginge es nicht, dafür bräuchte man schon einen.
+
+**Der Login ist gebremst** (`routes/helpers/rate_limit.py`): **10 Fehlversuche
+je Konto**, **50 je Herkunfts-IP**, Fenster 15 Minuten; darüber 429 mit
+`Retry-After`. Alle drei Werte sind über `LOGIN_MAX_FAILURES_ACCOUNT`,
+`LOGIN_MAX_FAILURES_IP` und `LOGIN_FAILURE_WINDOW_SECONDS` einstellbar. Nur
+Fehlversuche zählen, eine erfolgreiche Anmeldung räumt beide Zähler ab.
+
+> **Die IP-Grenze muss deutlich höher liegen als die Kontogrenze.** Hinter einer
+> Adresse sitzt in der Regel ein ganzes Büro (NAT). Mit gleichen Werten sperrten
+> zehn Vertipper quer durch die Belegschaft *alle* Mitarbeiter aus — auch die
+> mit richtigem Passwort, denn geräumt wird der Zähler erst bei einer
+> erfolgreichen Anmeldung, und genau die lässt die Sperre nicht mehr durch.
+> Im Integrationslauf am 2026-09-09 sind so 305 Anfragen in ein 429 gelaufen.
+> Die Kontogrenze ist die eigentliche Verteidigung, die IP-Grenze nur der
+> Auffangschutz gegen einen Angreifer, der viele Konten durchprobiert.
+
+Zwei Dinge hängen daran:
+
+- **Die Zähler leben im Prozess.** Deshalb `--workers 1` im `Dockerfile` — mit
+  mehreren Workern hätte jeder seinen eigenen und das Limit vervielfachte sich.
+  Für mehrere Prozesse bräuchte es einen gemeinsamen Speicher (Redis).
+- **Hinter Caddy steht in `request.client` der Proxy.** Ohne Korrektur zählten
+  alle Nutzer in einen Topf und ein einziger Angreifer sperrte das ganze Haus
+  aus. Dagegen läuft uvicorn mit `--proxy-headers --forwarded-allow-ips=*`;
+  das ist nur richtig, solange das Backend keinen veröffentlichten Port hat
+  und ausschließlich über Caddy erreichbar ist.
+
+Beim Login wird zusätzlich `is_active` geprüft — ein deaktivierter Zugang kommt
+nicht mehr hinein. **Bereits ausgegebene Tokens bleiben gültig**, bis
+`get_current_user` das ebenfalls prüft (AUDIT.md #3, offen). Bei unbekannter
+E-Mail läuft bcrypt gegen einen Dummy-Hash weiter, sonst verriete die
+Antwortzeit (≈191 ms gegen ≈0 ms), welche Adressen es gibt.
 
 ### 5.9 Druckdaten am E-Mail-Versand
 
@@ -1086,7 +1167,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte
   Emergent-Sandbox (`/app/backend/…`). Lokal entspricht das dem Repo-Root.
-- **CORS steht auf `*`** (`server.py`) — für echte Produktion einschränken.
+- **CORS kommt aus `CORS_ORIGINS`** (`server.py`, seit 2026-09-09). Vorher stand
+  dort `allow_origins=["*"]` fest im Code und die Variable wurde ignoriert.
+  Ohne gesetzte Variable gilt `http://localhost:3000`; im Server-Stack teilen
+  sich Frontend und API einen Origin, dort entsteht gar kein Preflight.
+  Erlaubt sind nur die benutzten Methoden und die Header `Authorization` und
+  `Content-Type`.
 - `ProductSettingsPage.js.bak`, `README-Docker.md.backup` und die leere Datei `=`
   sind Altlasten ohne Funktion.
 
@@ -1097,7 +1183,8 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
 ### Lokal mit Docker
 
 ```bash
-docker-compose up -d --build          # mongodb + backend:8001 + frontend:3000 + nginx
+cp .env.example .env                  # MONGO_PASSWORD + JWT_SECRET setzen (Pflicht)
+docker-compose up -d --build          # mongodb + backend:8001 + frontend:3000
 docker-compose logs -f backend
 curl http://localhost:8001/health
 # API-Doku: http://localhost:8001/docs
@@ -1106,8 +1193,18 @@ curl http://localhost:8001/health
 Das Backend läuft im Dev-Compose mit **`--reload`** (`command:` in `docker-compose.yml`),
 Änderungen unter `./backend` sind nach ~3–4 s aktiv. Ein anonymes Volume überdeckt
 `/app/.venv` — ohne das würde der Watcher über 18.000 venv-Dateien laufen und
-zweistellige Sekunden brauchen. `docker-compose.prod.yml` bleibt beim CMD aus dem
+zweistellige Sekunden brauchen. Der Server-Stack bleibt beim CMD aus dem
 Dockerfile, dort gibt es **kein** Reload.
+
+> **Ohne `.env` startet nichts** (seit 2026-09-09, AUDIT.md #21): `MONGO_PASSWORD`
+> und `JWT_SECRET` sind Pflichtvariablen (`${VAR:?...}`). Vorher standen beide
+> fest in `docker-compose.yml` — ein bekanntes JWT-Secret heißt, dass sich jeder
+> mit Zugang zur API einen Token für einen beliebigen Nutzer ausstellen kann.
+> Alle Ports hängen jetzt an `127.0.0.1`; Mongo und Backend lauschten vorher auf
+> allen Schnittstellen. **Bestehendes Volume:** das Mongo-Passwort steckt seit
+> dem ersten Start in `mongodb_data` und ändert sich durch die Variable nicht —
+> dort das bisherige eintragen oder das Volume neu aufsetzen (siehe
+> `.env.example`).
 
 > Läuft der Container doch mal mit altem Code, meldet sich das gern als
 > **„405 Method Not Allowed"**: Der POST auf eine noch unbekannte Route fällt auf
@@ -1130,9 +1227,10 @@ Schritt 8 der Anleitung.
 > `-f` kann deshalb die Container des Server-Stacks mitreißen; Dev-Container
 > stattdessen gezielt über `docker rm -f business_central_*` entfernen.
 
-> `docker-compose.prod.yml` ist **nicht verwendbar** — es verweist auf
-> `Dockerfile.prod` (backend/frontend), `nginx/nginx.prod.conf` und `./backup/`,
-> die es alle nicht gibt. Der frühere `nginx`-Service in `docker-compose.yml`
+> `docker-compose.prod.yml` ist am 2026-09-09 **gelöscht** worden — sie verwies
+> auf `Dockerfile.prod` (backend/frontend), `nginx/nginx.prod.conf` und
+> `./backup/`, die es alle nie gab; die Datei war nicht startbar. Für den Server
+> gilt allein `docker-compose.server.yml`. Der frühere `nginx`-Service in `docker-compose.yml`
 > ist am 2026-08-20 entfernt worden: die von ihm eingebundene
 > `./nginx/nginx.conf` existierte nie (nur `nginx.conf.docker-compose-only`),
 > Docker legte die fehlende Quelle als Verzeichnis an und brach mit „not a
@@ -1157,7 +1255,8 @@ cd frontend && yarn install && yarn start   # craco start, Port 3000
 | `DB_NAME` | backend | Default `business_central` |
 | `JWT_SECRET` | backend | Pflicht, kein Fallback |
 | `RESEND_API_KEY`, `SENDER_EMAIL` | backend | E-Mail-Versand |
-| `MAKE_TRANSPORT_WEBHOOK_URL` | backend | optional; Make.com-Webhook der Transportkalkulation, sonst hartcodierter Default |
+| `MAKE_TRANSPORT_WEBHOOK_URL` | backend | Make.com-Webhook der Transportkalkulation. **Kein Default mehr** — ohne ihn meldet der Endpunkt 503 |
+| `MAKE_PRICECALC_WEBHOOK_URL` | backend | Make.com-Webhook der Preiskalkulation. Lief bis 2026-09-09 direkt aus dem Browser, jetzt über `POST /price-calculations/webhook` |
 | `REACT_APP_BACKEND_URL` | frontend | leer ⇒ relatives `/api` |
 | `TEST_ADMIN_EMAIL`, `TEST_ADMIN_PASSWORD` | tests | Test-Login |
 

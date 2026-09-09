@@ -10,6 +10,7 @@ import tempfile
 import weasyprint
 from typing import Optional
 
+from services.pdf_security import esc, esc_multiline, restricted_url_fetcher
 from utils.format import money_de
 from utils.pricing import compute_position_total, invoice_line_amounts
 
@@ -99,26 +100,36 @@ class PDFService:
     def set_company_info(self, company_settings: dict):
         """Update company info from database settings"""
         if company_settings:
+            # Einmal an der Quelle escapen (AUDIT.md #5). Diese Werte wandern in
+            # Kopf, Fuss und Zahlungsblock **jedes** Belegs und werden dort in
+            # rund zwei Dutzend f-Strings eingesetzt - hier ist die einzige
+            # Stelle, an der man sie vollstaendig erwischt.
+            g = lambda *keys: esc(next((company_settings.get(k) for k in keys
+                                        if company_settings.get(k)), ''))
             self.company_info = {
-                "name": f"{company_settings.get('company_name', 'Business Central')} {company_settings.get('legal_form', '')}".strip(),
-                "company_name": company_settings.get('company_name', 'Business Central'),
-                "street": company_settings.get('street', ''),
-                "address": company_settings.get('street', ''),
-                "postal_code": company_settings.get('postal_code', ''),
-                "city": company_settings.get('city', ''),
-                "phone": company_settings.get('phone', ''),
-                "fax": company_settings.get('fax', ''),
-                "email": company_settings.get('email', ''),
-                "tax_number": company_settings.get('vat_id', '') or company_settings.get('tax_number', ''),
-                "website": company_settings.get('website', ''),
-                "managing_director": company_settings.get('managing_director', ''),
-                "commercial_register": company_settings.get('commercial_register', ''),
-                "commercial_register_number": company_settings.get('commercial_register_number', ''),
-                "bank_name": company_settings.get('bank_name', ''),
-                "iban": company_settings.get('iban', ''),
-                "bic": company_settings.get('bic', ''),
-                "logo_data": company_settings.get('logo_data', ''),
-                "logo_url": company_settings.get('logo_url', '')
+                "name": esc(f"{company_settings.get('company_name', 'Business Central')} "
+                            f"{company_settings.get('legal_form', '')}".strip()),
+                "company_name": g('company_name') or esc('Business Central'),
+                "street": g('street'),
+                "address": g('street'),
+                "postal_code": g('postal_code'),
+                "city": g('city'),
+                "phone": g('phone'),
+                "fax": g('fax'),
+                "email": g('email'),
+                "tax_number": g('vat_id', 'tax_number'),
+                "website": g('website'),
+                "managing_director": g('managing_director'),
+                "commercial_register": g('commercial_register'),
+                "commercial_register_number": g('commercial_register_number'),
+                "bank_name": g('bank_name'),
+                "iban": g('iban'),
+                "bic": g('bic'),
+                # Base64-Daten bzw. URL: das Escaping veraendert sie nicht
+                # (der Zeichenvorrat enthaelt nichts Escapebares), schuetzt
+                # aber davor, mit `"` aus dem src-Attribut auszubrechen.
+                "logo_data": esc(company_settings.get('logo_data', '')),
+                "logo_url": esc(company_settings.get('logo_url', '')),
             }
 
     def set_translation_data(self, product_settings: dict = None, articles: list = None):
@@ -203,9 +214,14 @@ class PDFService:
         if not customer_data:
             return "Unbekannter Kunde", ""
 
-        company = customer_data.get("company") or customer_data.get("company_name")
-        first_name = customer_data.get("first_name", "")
-        last_name = customer_data.get("last_name", "")
+        # Alle Werte escapen (AUDIT.md #5): der Firmenname landet ungefiltert
+        # im Beleg-HTML. Ein Kunde namens
+        # `Musterfirma<a rel="attachment" href="file:///proc/self/environ">.</a>`
+        # haette sonst die Server-Umgebung ins PDF gehaengt. Die `<br>` unten
+        # setzt diese Funktion selbst - sie bleiben Markup.
+        company = esc(customer_data.get("company") or customer_data.get("company_name"))
+        first_name = esc(customer_data.get("first_name", ""))
+        last_name = esc(customer_data.get("last_name", ""))
 
         if company:
             name = company
@@ -217,10 +233,10 @@ class PDFService:
             name = f"{first_name} {last_name}".strip()
 
         billing = customer_data.get("billing_address") or {}
-        street = billing.get("street") or customer_data.get("street") or customer_data.get("address") or ""
-        postal_code = billing.get("postal_code") or customer_data.get("postal_code") or ""
-        city = billing.get("city") or customer_data.get("city") or ""
-        country = billing.get("country") or customer_data.get("country") or ""
+        street = esc(billing.get("street") or customer_data.get("street") or customer_data.get("address") or "")
+        postal_code = esc(billing.get("postal_code") or customer_data.get("postal_code") or "")
+        city = esc(billing.get("city") or customer_data.get("city") or "")
+        country = esc(billing.get("country") or customer_data.get("country") or "")
 
         address = ""
         if street:
@@ -264,7 +280,7 @@ class PDFService:
                     value = f"{float(value or 0):.0f}%"
                 elif col == "quantity":
                     value = self._format_number(int(value or 0))
-                html += f"<td style='text-align: {align};'>{value}</td>"
+                html += f"<td style='text-align: {align};'>{esc(value)}</td>"
             html += "</tr>"
 
         html += "</tbody></table>"
@@ -315,7 +331,8 @@ class PDFService:
     def _decorate(decorations: dict, key: str, value: str) -> str:
         """Append decoration text for a property if it exists"""
         d = decorations.get(key)
-        return f"{value} {d}" if d else value
+        # `value` ist beim Aufruf bereits escaped, der Schmuecktext noch nicht.
+        return f"{value} {esc(d)}" if d else value
 
     @staticmethod
     def _tr_prop(translations: dict, prop_key: str, value):
@@ -429,7 +446,7 @@ class PDFService:
         for field, label in EXTRA_DIM_FIELDS:
             val = item.get(field)
             if val:
-                extra_dims.append(f"{label}: {val} mm")
+                extra_dims.append(f"{label}: {esc(val)} mm")
         return extra_dims
 
     def _build_item_specs(
@@ -449,7 +466,7 @@ class PDFService:
         width = item.get('width')
         length_val = item.get('length')
         if width or length_val:
-            specs.append(f"{width or '-'} x {length_val or '-'} mm")
+            specs.append(f"{esc(width) or '-'} x {esc(length_val) or '-'} mm")
 
         # Extra dimensions
         extra_dims = self._build_extra_dims(item)
@@ -459,38 +476,38 @@ class PDFService:
         # 2. Weight per 1000
         weight = item.get('weight_per_1000')
         if weight:
-            specs.append(f"{weight} kg/1000")
+            specs.append(f"{esc(weight)} kg/1000")
 
         # 3. Material + thickness
         material_raw = (item.get('material') or '').lower()
         if material_raw:
-            material_display = (
+            material_display = esc(
                 self._tr_prop(translations, 'material_types', material_raw)
                 or material_raw.upper()
             )
             mat_str = material_display
             thickness = item.get('material_thickness')
             if thickness:
-                mat_str += f" {thickness} µ"
+                mat_str += f" {esc(thickness)} µ"
             # Material-Optik anhängen
             mat_look = item.get('material_look')
             if mat_look:
-                ml_display = self._tr_prop(translations, 'material_look_options', mat_look) or mat_look
+                ml_display = esc(self._tr_prop(translations, 'material_look_options', mat_look) or mat_look)
                 mat_str += f", {ml_display}"
             specs.append(self._decorate(decorations, 'material', mat_str))
         elif item.get('material_look'):
             ml = item.get('material_look')
-            ml_display = self._tr_prop(translations, 'material_look_options', ml) or ml
+            ml_display = esc(self._tr_prop(translations, 'material_look_options', ml) or ml)
             specs.append(ml_display)
 
         # 3b. Compound materials
         for cm in (item.get('compound_materials') or []):
             cm_mat = (cm.get('material') or '').lower()
-            cm_display = (
+            cm_display = esc(
                 self._tr_prop(translations, 'material_types', cm_mat)
                 or cm_mat.upper()
             )
-            cm_thick = cm.get('thickness')
+            cm_thick = esc(cm.get('thickness'))
             if cm_mat and cm_thick:
                 specs.append(f"+ {cm_display} {cm_thick} µ")
 
@@ -505,7 +522,7 @@ class PDFService:
             # dort nachschlagen – sonst stand im PDF der rohe Slug, während die
             # E-Mail (email_service._tr_setting) längst das Label zeigte.
             # `sides_map` bleibt als Fallback für Altdaten mit den Enum-Werten.
-            ps_display = (
+            ps_display = esc(
                 translations.get('print_sides_options', {}).get(print_sides)
                 or sides_map.get(print_sides, print_sides)
             )
@@ -518,11 +535,11 @@ class PDFService:
             # angehängtes „Farben" ergäbe sonst „fz2 Farben". Nur Altdaten mit
             # reiner Zahl behalten das Suffix („4 Farben").
             cc_label = translations.get('color_count_options', {}).get(color_count)
-            print_parts.append(cc_label if cc_label else f"{color_count} {colors_label}")
+            print_parts.append(esc(cc_label) if cc_label else f"{esc(color_count)} {colors_label}")
         # Druckmotiv anhängen
         print_motif = item.get('print_motif')
         if print_motif:
-            pm_display = self._tr_prop(translations, 'print_motif_options', print_motif) or print_motif
+            pm_display = esc(self._tr_prop(translations, 'print_motif_options', print_motif) or print_motif)
             motif_label = {"de": "Motiv", "en": "Motif", "tr": "Motif"}.get(language, "Motiv")
             print_parts.append(f"{motif_label}: {pm_display}")
         if print_parts:
@@ -578,7 +595,11 @@ class PDFService:
         primary: str, variant_number: str = None,
     ) -> str:
         """Render a standard item position row"""
+        # `specs` ist bereits escaped (Rohwerte in `_build_item_specs`,
+        # Template-Werte im `template_renderer`) - hier nicht erneut escapen.
         specs_html = "<br>".join(specs) if specs else ""
+        article_name = esc(article_name)
+        variant_number = esc(variant_number) if variant_number else variant_number
         specs_div = (
             f'<div style="font-size:9px; color:#6b7280; margin-top:4px;">{specs_html}</div>'
             if specs_html else ''
@@ -681,15 +702,15 @@ class PDFService:
                 tax_lines.append({'net': cliche_val, 'tax_rate': pos.get('tax_rate')})
 
             pos_counter += 1
-            article_name = pos.get('article_name', '')
-            article_number = pos.get('article_number', '')
+            article_name = esc(pos.get('article_name', ''))
+            article_number = esc(pos.get('article_number', ''))
             qty_formatted = self._format_number(int(qty)) if qty == int(qty) else f"{qty:,.0f}".replace(',', '.')
 
             # Build specs: prefer stored description, fallback to computed specs
             desc = pos.get('description', '')
             if desc:
                 # Use pre-generated description text (from AB-like format)
-                desc_lines = desc.replace('\n', '<br>')
+                desc_lines = esc_multiline(desc)
                 specs_html = f'<div style="font-size: 8px; color: #666; margin-top: 3px;">{desc_lines}</div>'
             else:
                 # Fallback: compute specs from individual fields (legacy invoices)
@@ -795,7 +816,7 @@ class PDFService:
                 item, getattr(self, '_cliche_multipliers', None)
             )
             tax_lines.append({'net': net, 'tax_rate': item.get('tax_rate')})
-            name = item.get('article_name') or item.get('description', '')
+            name = esc(item.get('article_name') or item.get('description', ''))
             items_html += f"""
                 <tr>
                     <td>{name}</td>
@@ -1308,7 +1329,9 @@ class PDFService:
         if not supplier_data:
             return "Unbekannter Lieferant", "", ""
 
-        supplier_name = (
+        # Escapen wie beim Kunden (AUDIT.md #5); die `<br>` unten setzt diese
+        # Funktion selbst und bleiben Markup.
+        supplier_name = esc(
             supplier_data.get('name', '')
             or supplier_data.get('company_name', '')
             or "Unbekannter Lieferant"
@@ -1316,12 +1339,12 @@ class PDFService:
         addr = supplier_data.get('supplier_address') or {}
         addr_parts = []
         if addr.get('street'):
-            addr_parts.append(addr['street'])
-        plz_city = f"{addr.get('postal_code', '')} {addr.get('city', '')}".strip()
+            addr_parts.append(esc(addr['street']))
+        plz_city = esc(f"{addr.get('postal_code', '')} {addr.get('city', '')}".strip())
         if plz_city:
             addr_parts.append(plz_city)
         if addr.get('country'):
-            addr_parts.append(addr['country'])
+            addr_parts.append(esc(addr['country']))
         supplier_address = "<br>".join(addr_parts)
         supplier_contact = (
             supplier_data.get('email_orders')
@@ -1443,9 +1466,9 @@ class PDFService:
             price = float(article.get('price', 0) or 0)
             articles_html += f"""
                 <tr>
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{article.get('article_name', '')}</td>
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{article.get('info', '')}</td>
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{article.get('material', '')}</td>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(article.get('article_name', ''))}</td>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(article.get('info', ''))}</td>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(article.get('material', ''))}</td>
                     <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{qty_formatted}</td>
                     <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{price:.2f} €</td>
                 </tr>
@@ -1456,15 +1479,15 @@ class PDFService:
                 qty_formatted = self._format_number(int(item.get('quantity', 0) or 0))
                 articles_html += f"""
                     <tr>
-                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{item.get('article_name', '')}</td>
-                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{item.get('variant_number', '')}</td>
-                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{item.get('material', '')}</td>
+                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(item.get('article_name', ''))}</td>
+                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(item.get('variant_number', ''))}</td>
+                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(item.get('material', ''))}</td>
                         <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{qty_formatted}</td>
                         <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">-</td>
                     </tr>
                 """
 
-        sheet_number = sheet.get('sheet_number') or sheet.get('quote_number') or ''
+        sheet_number = esc(sheet.get('sheet_number') or sheet.get('quote_number') or '')
         return rs_tpl.render(
             company_info=self.company_info, sheet=sheet,
             articles_html=articles_html, sheet_date=sheet_date,
@@ -1487,12 +1510,12 @@ class PDFService:
             total_weight = float(item.get('quantity', 0)) * float(item.get('weight_per_unit', 0))
             items_html += f"""
                 <tr>
-                    <td>{item.get('article_name', '')}</td>
-                    <td>{item.get('article_number', '')}</td>
-                    <td style="text-align: center;">{item.get('quantity', 0)}</td>
+                    <td>{esc(item.get('article_name', ''))}</td>
+                    <td>{esc(item.get('article_number', ''))}</td>
+                    <td style="text-align: center;">{esc(item.get('quantity', 0))}</td>
                     <td style="text-align: right;">{float(item.get('weight_per_unit', 0)):.2f}</td>
                     <td style="text-align: right;">{total_weight:.2f}</td>
-                    <td>{item.get('special_handling', '') or '-'}</td>
+                    <td>{esc(item.get('special_handling', '')) or '-'}</td>
                 </tr>
             """
 
@@ -1508,12 +1531,12 @@ class PDFService:
         """Generate PDF from HTML content"""
         Path(output_dir).mkdir(parents=True, exist_ok=True)
         pdf_path = Path(output_dir) / filename
-        weasyprint.HTML(string=html_content).write_pdf(str(pdf_path))
+        weasyprint.HTML(string=html_content, url_fetcher=restricted_url_fetcher).write_pdf(str(pdf_path))
         return str(pdf_path)
 
     def generate_pdf_bytes(self, html_content: str) -> bytes:
         """Generate PDF and return as bytes"""
-        return weasyprint.HTML(string=html_content).write_pdf()
+        return weasyprint.HTML(string=html_content, url_fetcher=restricted_url_fetcher).write_pdf()
 
 
 # Singleton instance

@@ -105,13 +105,13 @@ export function useFreightData(toast) {
 
   // Im neuen Tab anzeigen — als Server-URL statt Blob (`openPdfInNewTab`):
   // Chrome blockiert `blob:`-URLs im Iframe.
-  const downloadDeliveryNotePdf = (noteId, freight) => {
+  const downloadDeliveryNotePdf = async (noteId, freight) => {
     let path = `/delivery-notes/${noteId}/pdf`;
     if (freight?.has_customer_delivery_note) {
       const custDoc = (freight.documents || []).find((d) => d.doc_type === 'customer_delivery_note');
       if (custDoc) path = `/registered-freight/${freight.id}/documents/${custDoc.id}/download`;
     }
-    if (!openPdfInNewTab(path)) {
+    if (!(await openPdfInNewTab(path))) {
       toast({ title: 'Fehler', description: 'PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen', variant: 'destructive' });
     }
   };

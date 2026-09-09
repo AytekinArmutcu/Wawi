@@ -8,6 +8,7 @@ import uuid
 
 from models import User
 from models.invoice import Invoice, InvoiceItem
+from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers import (
     get_db, get_current_user, generate_invoice_number,
     find_confirmation_for_order,
@@ -684,12 +685,35 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     """
     from services.email_service import email_service
 
-    to_email = data.get("to_email")
-    if not to_email:
-        raise HTTPException(status_code=400, detail="Keine E-Mail-Adresse angegeben")
+    # Belegbezug ist Pflicht (AUDIT.md #7). Vorher war er optional, und mit
+    # frei wählbarem Empfänger, Betreff und **rohem HTML-Rumpf** war der
+    # Endpunkt ein allgemeiner Mailversand über das Resend-Konto der Firma -
+    # inklusive Firmenabsender. Jetzt kann er nur noch das, wofür er da ist:
+    # eine Abweichung zu einer existierenden Bestellposition melden.
+    order_id = data.get("order_id")
+    item_index = data.get("item_index")
+    if not order_id or item_index is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Abweichungs-Mail braucht einen Bezug auf die Bestellposition",
+        )
+    if not isinstance(order_id, str) or not isinstance(item_index, int):
+        raise HTTPException(status_code=422, detail="Ungültiger Belegbezug")
 
-    subject = data.get("subject", "Produktionsabweichung")
-    body = data.get("body", "")
+    db = get_db()
+    order = await db.purchase_orders.find_one({"id": order_id})
+    if not order:
+        raise HTTPException(status_code=404, detail="Bestellung nicht gefunden")
+    items = order.get("items") or []
+    if item_index < 0 or item_index >= len(items):
+        raise HTTPException(status_code=404, detail="Position nicht gefunden")
+
+    to_email = clean_recipient(data.get("to_email"), "to_email")
+    subject = clean_subject(data.get("subject"), "Produktionsabweichung")
+    # Der Rumpf wird escaped: er kam aus einem Textfeld und landete unverändert
+    # im HTML. Damit ließen sich fremde Links und fremdes Layout in eine Mail
+    # setzen, die mit dem Briefkopf der Firma rausgeht.
+    body = clean_text_block(data.get("body"))
 
     html = f"""<!DOCTYPE html><html><head><meta charset="UTF-8"></head>
     <body style="font-family:Arial,sans-serif;font-size:14px;color:#333;">{body}</body></html>"""
@@ -701,18 +725,13 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     )
 
     if result.get("success"):
-        # Mark item as email sent
-        order_id = data.get("order_id")
-        item_index = data.get("item_index")
-        if order_id is not None and item_index is not None:
-            db = get_db()
-            await db.purchase_orders.update_one(
-                {"id": order_id},
-                {"$set": {
-                    f"items.{item_index}.deviation_email_sent": True,
-                    f"items.{item_index}.deviation_email_sent_at": datetime.now(timezone.utc).isoformat()
-                }}
-            )
+        await db.purchase_orders.update_one(
+            {"id": order_id},
+            {"$set": {
+                f"items.{item_index}.deviation_email_sent": True,
+                f"items.{item_index}.deviation_email_sent_at": datetime.now(timezone.utc).isoformat()
+            }}
+        )
         return {"success": True, "message": f"E-Mail an {to_email} gesendet"}
     else:
         raise HTTPException(status_code=500, detail=result.get("error", "E-Mail konnte nicht gesendet werden"))

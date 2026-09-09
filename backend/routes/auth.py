@@ -1,13 +1,20 @@
 """
 Auth & User Routes für das ERP-System
 """
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from typing import List
 
 from models import User, UserCreate, UserLogin, UserUpdate, UserRole, UserPermissions
+from datetime import datetime, timezone
+
+from pydantic import BaseModel
+
 from .helpers import (
     get_db, get_current_user, create_access_token, 
-    hash_password, verify_password
+    hash_password, verify_password,
+    client_ip, login_account_limiter, login_ip_limiter,
+    require_admin,
+    create_download_token, DOWNLOAD_TOKEN_SECONDS,
 )
 
 router = APIRouter()
@@ -17,9 +24,35 @@ router = APIRouter()
 # AUTH ROUTES
 # ============================================================================
 
+#: Mindestlaenge fuer neue Passwoerter. Es gibt keinen Login-Bremsklotz
+#: (kein Rate-Limit, keine Sperre nach Fehlversuchen), deshalb ist die Laenge
+#: die einzige Huerde gegen Durchprobieren.
+MIN_PASSWORD_LENGTH = 12
+
+
 @router.post("/auth/register", response_model=User)
-async def register(user_data: UserCreate):
-    """Register a new user"""
+async def register(user_data: UserCreate, current_user: User = Depends(get_current_user)):
+    """Einen neuen Nutzer anlegen - **nur Admins**.
+
+    Bis 2026-09-09 war dieser Endpunkt unauthentifiziert und uebernahm `role`
+    aus dem Request. Ein einziger POST mit `{"role": "admin"}` genuegte damit
+    fuer Vollzugriff auf Kundendaten, Rechnungen, den E-Mail-Versand im
+    Firmennamen und den Datenbank-Reset. Die Rolle darf weiterhin mitgegeben
+    werden - sie kommt jetzt aber von einem Admin, der ohnehin jede Rolle
+    vergeben duerfte.
+
+    Den allerersten Admin legt `backend/scripts/create_admin.py` an. Ueber die
+    API geht das nicht, denn dafuer braeuchte man bereits einen.
+    """
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    if len(user_data.password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
+        )
+
     db = get_db()
     
     # Check if user exists
@@ -59,17 +92,152 @@ async def register(user_data: UserCreate):
     return user
 
 
+#: Wird geprueft, wenn es die E-Mail-Adresse gar nicht gibt. Ohne das lief
+#: bcrypt nur bei existierenden Konten (~250 ms) und fehlte sonst (~1 ms) - die
+#: Antwortzeit verriet damit, welche Adressen im Haus sind, obwohl die
+#: Fehlermeldung fuer beide Faelle dieselbe ist.
+_DUMMY_PASSWORD_HASH = hash_password("nur-zum-angleichen-der-antwortzeit")
+
+
+def _too_many_attempts(retry_after: float) -> HTTPException:
+    seconds = max(1, int(retry_after + 0.5))
+    return HTTPException(
+        status_code=429,
+        detail=f"Zu viele Anmeldeversuche. Bitte in {seconds} Sekunden erneut versuchen.",
+        headers={"Retry-After": str(seconds)},
+    )
+
+
 @router.post("/auth/login")
-async def login(user_data: UserLogin):
-    """Login and receive JWT token"""
+async def login(request: Request, user_data: UserLogin):
+    """Anmelden und ein JWT erhalten.
+
+    Gebremst wird in zwei Dimensionen (AUDIT.md #23): je Herkunfts-IP und je
+    E-Mail-Adresse. Gezaehlt werden nur **Fehlversuche**; eine erfolgreiche
+    Anmeldung raeumt beide Zaehler ab, damit der normale Betrieb nie in die
+    Sperre laeuft.
+    """
+    ip = client_ip(request)
+    account = (user_data.email or "").strip().lower()
+
+    for limiter, key in ((login_ip_limiter, ip), (login_account_limiter, account)):
+        wait = limiter.retry_after(key)
+        if wait is not None:
+            raise _too_many_attempts(wait)
+
     db = get_db()
-    
     user = await db.users.find_one({"email": user_data.email})
-    if not user or not verify_password(user_data.password, user["password_hash"]):
+
+    # Immer pruefen, auch ohne Treffer - siehe _DUMMY_PASSWORD_HASH.
+    password_ok = verify_password(
+        user_data.password, user["password_hash"] if user else _DUMMY_PASSWORD_HASH
+    )
+
+    # Ein deaktivierter Zugang kommt nicht mehr hinein. Bereits ausgegebene
+    # Tokens bleiben bis zu ihrem Ablauf gueltig - `get_current_user` prueft
+    # `is_active` noch nicht (AUDIT.md #3).
+    if not user or not password_ok or user.get("is_active") is False:
+        login_ip_limiter.record_failure(ip)
+        login_account_limiter.record_failure(account)
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    
+
+    login_ip_limiter.reset(ip)
+    login_account_limiter.reset(account)
+
     access_token = create_access_token(data={"sub": user["id"]})
     return {"access_token": access_token, "token_type": "bearer", "user": User(**user)}
+
+
+class DownloadTokenRequest(BaseModel):
+    path: str
+
+
+@router.post("/auth/download-token")
+async def issue_download_token(data: DownloadTokenRequest,
+                               current_user: User = Depends(get_current_user)):
+    """Kurzlebiges Token fuer **einen** Download-Pfad (AUDIT.md #9).
+
+    Beleg-PDFs oeffnet das Frontend per `window.open`; einen
+    `Authorization`-Header kann es dabei nicht setzen. Frueher hing deshalb das
+    Anmelde-Token als `?token=` an der URL - 24 Stunden gueltig, mit vollem
+    Zugriff, und damit im Access-Log, in der Browser-History und in der
+    Adresszeile des Tabs. Dieses Token gilt zwei Minuten und nur fuer den
+    angefragten Pfad.
+    """
+    pfad = (data.path or "").strip()
+    # Nur eigene API-Pfade: mit einer absoluten URL liesse sich ein Token fuer
+    # etwas ausstellen, das gar nicht zu dieser Anwendung gehoert.
+    if not pfad.startswith("/api/") or "//" in pfad[1:] or ".." in pfad:
+        raise HTTPException(status_code=400, detail="Ungueltiger Download-Pfad")
+    return {
+        "token": create_download_token(current_user.id, pfad),
+        "expires_in": DOWNLOAD_TOKEN_SECONDS,
+    }
+
+
+# ============================================================================
+# PASSWORT
+# ============================================================================
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class PasswordReset(BaseModel):
+    new_password: str
+
+
+@router.post("/auth/change-password")
+async def change_password(data: PasswordChange, current_user: User = Depends(get_current_user)):
+    """Das eigene Passwort aendern.
+
+    Bis 2026-09-09 gab es diesen Weg gar nicht: `UserUpdate` kennt kein
+    Passwortfeld, und die Profilseite zeigte nur eine Erfolgsmeldung, ohne
+    etwas zu senden. Ein kompromittiertes Passwort liess sich damit nur durch
+    Loeschen des Zugangs entschaerfen.
+    """
+    db = get_db()
+    user = await db.users.find_one({"id": current_user.id})
+    if not user or not verify_password(data.current_password, user["password_hash"]):
+        raise HTTPException(status_code=400, detail="Aktuelles Passwort ist falsch")
+    if len(data.new_password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
+        )
+    await db.users.update_one(
+        {"id": current_user.id},
+        {"$set": {"password_hash": hash_password(data.new_password),
+                  "password_changed_at": datetime.now(timezone.utc)}},
+    )
+    return {"message": "Passwort geaendert"}
+
+
+@router.post("/users/{user_id}/set-password")
+async def set_user_password(user_id: str, data: PasswordReset,
+                            current_user: User = Depends(require_admin)):
+    """Passwort eines Mitarbeiters neu setzen - nur Admins.
+
+    Notwendig, weil es kein Selbstzuruecksetzen per E-Mail gibt: wer sein
+    Passwort vergisst, kaeme sonst nur durch Loeschen und Neuanlage des
+    Zugangs wieder hinein - und verloere damit die Zuordnung aller Belege,
+    die auf seine ID zeigen.
+    """
+    db = get_db()
+    if not await db.users.find_one({"id": user_id}):
+        raise HTTPException(status_code=404, detail="User not found")
+    if len(data.new_password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
+        )
+    await db.users.update_one(
+        {"id": user_id},
+        {"$set": {"password_hash": hash_password(data.new_password),
+                  "password_changed_at": datetime.now(timezone.utc)}},
+    )
+    return {"message": "Passwort gesetzt"}
 
 
 # ============================================================================

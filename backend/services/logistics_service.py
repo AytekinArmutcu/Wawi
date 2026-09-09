@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import uuid as _uuid
 
 from fastapi import HTTPException
+from pymongo import ReturnDocument
 
 from models import (
     DeliveryNote, DeliveryNoteItem, RegisteredFreight,
@@ -462,19 +463,46 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
         "created_by": user_label,
         "created_at": now,
     })
-    await db.packing_items.insert_one(new_item)
-
-    # Original reduzieren. `quantity_packed` sinkt mit, sonst kann es die
-    # Gesamtmenge übersteigen (Anzeige "9900/9800").
-    remaining = available - quantity
-    await db.packing_items.update_one(
-        {"id": original["id"]},
-        {"$set": {
-            "quantity_production": remaining,
-            "quantity_packed": max(0, int(original.get("quantity_packed") or 0) - quantity),
-            "updated_at": now,
-        }},
+    # ── Reihenfolge und Atomarität (AUDIT.md #6) ──────────────────────
+    # Erst die Menge am Original **atomar** reservieren, dann die neue Position
+    # anlegen. Vorher lief es andersherum und mit einem absoluten `$set`: zwei
+    # gleichzeitige Splits lasen denselben Stand, legten beide ihre Position an
+    # und schrieben beide ihr Ergebnis - die Menge war damit doppelt im Umlauf.
+    # Der Filter auf `quantity_production` lässt genau einen der beiden durch.
+    reserviert = await db.packing_items.update_one(
+        {"id": original["id"], "quantity_production": {"$gte": quantity}},
+        {"$inc": {"quantity_production": -quantity, "quantity_packed": -quantity},
+         "$set": {"updated_at": now}},
     )
+    if reserviert.matched_count == 0:
+        raise HTTPException(
+            status_code=409,
+            detail="Die Position wurde zwischenzeitlich verändert. Bitte neu laden.",
+        )
+    # `quantity_packed` darf nicht negativ werden (Anzeige "9900/9800").
+    await db.packing_items.update_one(
+        {"id": original["id"], "quantity_packed": {"$lt": 0}},
+        {"$set": {"quantity_packed": 0}},
+    )
+
+    try:
+        await db.packing_items.insert_one(new_item)
+    except Exception:
+        # Die Reservierung zurücknehmen - sonst wäre die Menge verschwunden,
+        # ohne dass es die neue Position gibt.
+        await db.packing_items.update_one(
+            {"id": original["id"]},
+            {"$inc": {"quantity_production": quantity, "quantity_packed": quantity}},
+        )
+        raise
+
+    # Was am Original übrig bleibt. Bewusst aus dem **geschriebenen** Stand
+    # gelesen und nicht aus `available - quantity` gerechnet: zwischen dem
+    # Lesen und der Reservierung kann sich die Position verändert haben.
+    nachher = await db.packing_items.find_one(
+        {"id": original["id"]}, {"_id": 0, "quantity_production": 1}
+    )
+    remaining = int((nachher or {}).get("quantity_production") or 0)
     await append_warehouse_note(db, original["id"], original.get("warehouse_notes"), audit, now)
 
     if target == "lager":
@@ -807,6 +835,68 @@ def fifo_order(items: list) -> list:
     return sorted(items, key=lambda item: _iso_timestamp(item.get("created_at")) or "")
 
 
+#: Wie oft ein Los erneut versucht wird, wenn jemand gleichzeitig entnimmt.
+#: Drei genügen: bei jedem Versuch hat mindestens ein Beteiligter Erfolg, und
+#: mehr als eine Handvoll gleichzeitiger Auslagerungen gibt es hier nicht.
+_LOT_RETRIES = 3
+
+
+async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
+                            user_label: str, now: datetime) -> int:
+    """Bis zu ``wanted`` Stück **atomar** aus einem Los nehmen.
+
+    Gibt zurück, wie viel tatsächlich entnommen wurde (0, wenn das Los
+    inzwischen leer oder verplant ist).
+
+    Bis 2026-09-09 wurde die Menge gelesen, in Python verrechnet und **absolut**
+    zurückgeschrieben (AUDIT.md #6). Zwei gleichzeitige Auslagerungen lasen
+    damit denselben Stand und schrieben beide ihr Ergebnis: bei einem Los über
+    10.000 Stück und zwei Entnahmen à 8.000 gingen **16.000 raus**, während der
+    Bestand 2.000 anzeigte. Jetzt entscheidet die Datenbank: der Filter
+    ``quantity_production >= take`` und das ``$inc`` sind eine einzige
+    Operation, die entweder ganz oder gar nicht greift.
+
+    Transaktionen wären der andere Weg, brauchen aber ein Replica-Set - die
+    Anwendung läuft gegen ein einzelnes MongoDB (docker-compose.server.yml).
+    """
+    for _ in range(_LOT_RETRIES):
+        lot = await db.packing_items.find_one({"id": lot_id}, {"_id": 0, "quantity_production": 1})
+        verfuegbar = int((lot or {}).get("quantity_production") or 0)
+        if verfuegbar <= 0:
+            return 0
+        take = min(verfuegbar, wanted)
+
+        aktualisiert = await db.packing_items.find_one_and_update(
+            {
+                "id": lot_id,
+                "status": "offen",
+                "planned_customer_id": {"$in": [None, ""]},
+                # Der Kern: das Los muss die Menge **jetzt noch** haben.
+                "quantity_production": {"$gte": take},
+            },
+            {
+                "$inc": {"quantity_production": -take, "quantity_packed": -take},
+                "$set": {"updated_at": now},
+                "$push": {"stock_movements": stock_movement("out", -take, grund, user_label, now)},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if aktualisiert is None:
+            continue  # jemand war schneller - mit dem neuen Stand erneut versuchen
+
+        # Nachlauf: `quantity_packed` darf nicht negativ werden, und ein leeres
+        # Los fällt auf `versendet`, damit es aus dem Bestand verschwindet.
+        nach = {}
+        if int(aktualisiert.get("quantity_packed") or 0) < 0:
+            nach["quantity_packed"] = 0
+        if int(aktualisiert.get("quantity_production") or 0) <= 0:
+            nach.update({"status": "versendet", "quantity_production": 0, "quantity_packed": 0})
+        if nach:
+            await db.packing_items.update_one({"id": lot_id}, {"$set": nach})
+        return take
+    return 0
+
+
 async def perform_lager_pick(
     db,
     *,
@@ -873,45 +963,23 @@ async def perform_lager_pick(
     remaining = quantity
     consumed_ids: list[str] = []
     template_source = None
+    grund = (
+        (f"Reserviert für „{target_name}\" · Versand KW {scheduled_dt.isocalendar()[1]}"
+         if scheduled_dt else f"Auslagerung an „{target_name}\"")
+        + (f" · Spediteur: {transport_provider}" if transport_provider else "")
+    )
     for src in sources:
         if remaining <= 0:
             break
         if template_source is None:
             template_source = src
-        avail = int(src.get("quantity_production") or 0)
-        if avail <= 0:
+        genommen = await _consume_from_lot(
+            db, src["id"], remaining, grund, user_label, now,
+        )
+        if genommen <= 0:
             continue
-        take = min(avail, remaining)
-        new_avail = avail - take
-        upd = {"updated_at": now}
-        if new_avail == 0:
-            # Fully consumed → mark as versendet so it disappears from stock.
-            upd["status"] = "versendet"
-            upd["quantity_production"] = 0
-            upd["quantity_packed"] = 0
-        else:
-            upd["quantity_production"] = new_avail
-            # `quantity_packed` muss mitsinken, sonst kann es die Gesamtmenge
-            # übersteigen (Anzeige "9900/9800") – dieselbe Falle wie bei der
-            # Musterbuchung aus der Packliste.
-            upd["quantity_packed"] = max(0, int(src.get("quantity_packed") or 0) - take)
-        # Die Entnahme hinterließ an der Lagerposition bis 2026-08-18 **keine
-        # Spur**: die Menge sank stillschweigend, und im Lagerbestand-Tab war
-        # nicht zu sehen, dass etwas rausgegangen ist. Der Abgang steht deshalb
-        # jetzt als Bewegung an der Quelle — auch dann, wenn die Position
-        # dadurch leer wird und auf `versendet` fällt.
-        abgang = stock_movement(
-            "out", -take,
-            (f"Reserviert für „{target_name}\" · Versand KW {scheduled_dt.isocalendar()[1]}"
-             if scheduled_dt else f"Auslagerung an „{target_name}\"")
-            + (f" · Spediteur: {transport_provider}" if transport_provider else ""),
-            user_label, now,
-        )
-        await db.packing_items.update_one(
-            {"id": src["id"]}, {"$set": upd, "$push": {"stock_movements": abgang}}
-        )
         consumed_ids.append(src["id"])
-        remaining -= take
+        remaining -= genommen
 
     consumed_qty = quantity - remaining
     if consumed_qty <= 0:

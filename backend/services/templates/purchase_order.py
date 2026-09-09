@@ -34,9 +34,12 @@ LANG = {
 }
 
 
+from services.pdf_security import esc, esc_deep, esc_multiline
+
 def render(*, company_info, order, supplier_name, supplier_address, supplier_contact,
            items_html, net_total, tax_total, gross_total, order_date,
            delivery_date, shipping_date, payment_terms, delivery_method, language="de", primary="#86154B"):
+    order = esc_deep(order)
     t = LANG.get(language, LANG["de"])
     ci = company_info
 

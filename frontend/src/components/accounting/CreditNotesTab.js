@@ -57,8 +57,8 @@ const CreditNotesTab = ({ apiClient, toast, customers }) => {
 
   // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
   // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
-  const handleDownloadPdf = (creditNoteId) => {
-    if (!openPdfInNewTab(`/credit-notes/${creditNoteId}/pdf`)) {
+  const handleDownloadPdf = async (creditNoteId) => {
+    if (!(await openPdfInNewTab(`/credit-notes/${creditNoteId}/pdf`))) {
       toast?.({ title: 'Fehler', description: 'PDF konnte nicht geöffnet werden — bitte Popup-Blocker prüfen', variant: 'destructive' });
     }
   };

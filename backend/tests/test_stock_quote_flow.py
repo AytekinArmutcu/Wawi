@@ -181,9 +181,15 @@ def _get_quote(headers, quote_id):
 
 
 def _approve(headers, quote_id):
-    r = requests.put(f"{BASE_URL}/api/sales-quotes/{quote_id}",
-                     json={"status": "approved", "approved": True},
-                     headers=headers, timeout=TIMEOUT)
+    """Freigabe ueber den dafuer vorgesehenen Endpunkt.
+
+    Bis 2026-09-09 stand hier ein `PUT` mit `{"status": "approved",
+    "approved": True}` - also genau die Abkuerzung, die AUDIT.md #4
+    geschlossen hat. Ein freies `$set` auf dem Beleg konnte die Freigabe
+    setzen, ohne dass `recalculate_quote_totals` gelaufen waere.
+    """
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/approve",
+                      headers=headers, timeout=TIMEOUT)
     assert r.status_code == 200, r.text
 
 
@@ -483,16 +489,23 @@ def test_auslagern_nach_freigabe_ueber_das_ganze_dokument(headers, scenario):
 
     Der schlanke `_approve`-Weg (nur Status-Feld) trifft das nicht: dort fehlt
     der Schlüssel ganz und `setdefault` funktionierte.
+
+    Seit AUDIT.md #4 laufen die beiden Schritte getrennt: das Zurückschreiben
+    des ganzen Dokuments erzeugt weiterhin `stock_picks: None` — genau die
+    Vorbedingung dieses Tests —, die Freigabe selbst geht über ihren eigenen
+    Endpunkt, weil ein `PUT` den Status nicht mehr auf `approved` setzen darf.
     """
     quote_id = _create_quote(headers, scenario, [_stock_position(scenario)])
 
-    # Freigabe wie im UI: ganzes Dokument laden und zurückschreiben
+    # Schritt 1: ganzes Dokument laden und zurückschreiben (wie das UI).
+    # Das ist der Auslöser: `stock_picks` steht danach als None im Beleg.
     full = _get_quote(headers, quote_id)
-    full["status"] = "approved"
-    full["approved"] = True
     r = requests.put(f"{BASE_URL}/api/sales-quotes/{quote_id}", json=full,
                      headers=headers, timeout=TIMEOUT)
     assert r.status_code == 200, r.text
+
+    # Schritt 2: Freigabe über den dafür vorgesehenen Weg.
+    _approve(headers, quote_id)
 
     r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/convert-to-confirmation",
                       headers=headers, timeout=TIMEOUT)

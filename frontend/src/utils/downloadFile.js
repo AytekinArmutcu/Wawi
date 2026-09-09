@@ -1,51 +1,78 @@
+import apiClient from './apiClient';
+
 /**
- * downloadViaServerUrl – Sandbox-kompatibler Datei-Download.
+ * Downloads und Beleg-PDFs — Sandbox-kompatibel und ohne Anmelde-Token in der URL.
  *
- * Hintergrund: Emergent's Preview-Iframe blockiert Blob-basierte Downloads
- * (`<a href="blob:..." download>` sowie `window.open("blob:...")` scheitern mit
- * `ERR_BLOCKED_BY_CLIENT`). Ein echter HTTP-Request mit
- * `Content-Disposition: attachment` funktioniert aber immer, weil der Browser
- * die Top-Level-Navigation als regulären Download behandelt.
+ * Hintergrund: Emergents Preview-Iframe blockiert Blob-Downloads
+ * (`<a href="blob:..." download>` und `window.open("blob:...")` scheitern mit
+ * `ERR_BLOCKED_BY_CLIENT`). Ein echter HTTP-Request funktioniert immer, weil
+ * der Browser die Top-Level-Navigation als regulären Download behandelt.
  *
- * Um den Auth-Header zu umgehen (Browser kann bei `window.open` keinen
- * Authorization-Header setzen), akzeptiert der Backend den JWT-Token auch
- * als `?token=` Query-Parameter (`get_current_user` Helper).
+ * Bei `window.open` lässt sich kein `Authorization`-Header setzen. Bis
+ * 2026-09-09 hing deshalb das **Anmelde-Token** als `?token=` an der URL —
+ * 24 Stunden gültig, mit vollem Zugriff, und damit im Access-Log des Servers,
+ * in der Browser-History und in der Adresszeile des geöffneten Tabs
+ * (AUDIT.md #9).
  *
- * @param {string} path  API-Pfad relativ zu `REACT_APP_BACKEND_URL/api` bzw. `/api`,
- *                       z.B. `/invoices/123/pdf`
- * @returns {boolean}   `true` wenn der Download ausgelöst wurde.
+ * Jetzt wird unmittelbar vor dem Öffnen ein **Download-Token** geholt: zwei
+ * Minuten gültig und an genau diesen Pfad gebunden. Wer es aus einem Log
+ * fischt, hat nichts davon.
  */
+
 /**
- * API-Pfad → vollständige URL mit `?token=`.
+ * API-Pfad → vollständige URL mit kurzlebigem Download-Token.
  *
  * Leeres `REACT_APP_BACKEND_URL` bedeutet "relatives /api" (siehe `App.js`),
- * nicht "kein Backend" — ohne diesen Fallback schlüge jeder Download im
- * Standard-Deployment fehl. Gibt `null` zurück, wenn kein Token da ist.
+ * nicht "kein Backend". Gibt `null` zurück, wenn kein Token zu bekommen ist.
  */
-export const serverUrl = (path) => {
+export const serverUrl = async (path) => {
   const base = process.env.REACT_APP_BACKEND_URL;
   const apiBase = base ? `${base}/api` : '/api';
-  const token = localStorage.getItem('token');
-  if (!token) return null;
-  // Query-String robust kombinieren
-  const sep = path.includes('?') ? '&' : '?';
-  return `${apiBase}${path.startsWith('/') ? '' : '/'}${path}${sep}token=${encodeURIComponent(token)}`;
+  const voll = `${apiBase}${path.startsWith('/') ? '' : '/'}${path}`;
+
+  // Gebunden wird an den Pfad **ohne** Query — sonst müsste jede
+  // Filterkombination ein eigenes Token bekommen.
+  let pfad;
+  try {
+    pfad = new URL(voll, window.location.origin).pathname;
+  } catch {
+    return null;
+  }
+
+  try {
+    const res = await apiClient.post('/auth/download-token', { path: pfad });
+    const token = res?.data?.token;
+    if (!token) return null;
+    const sep = voll.includes('?') ? '&' : '?';
+    return `${voll}${sep}token=${encodeURIComponent(token)}`;
+  } catch {
+    return null;
+  }
 };
 
 /**
- * Neuen Tab öffnen und melden, ob es geklappt hat.
+ * Fenster **sofort** öffnen, Ziel später setzen.
+ *
+ * Die Reihenfolge ist nicht kosmetisch: `window.open` muss synchron aus der
+ * Klick-Geste heraus laufen, sonst greift der Popup-Blocker. Das Token wird
+ * erst danach geholt und das leere Fenster dann umgeleitet.
  *
  * **Ohne `noopener` in den Features**: `window.open(url, '_blank', 'noopener')`
  * gibt laut Spezifikation *immer* `null` zurück — auch bei Erfolg. Wer das als
  * „Popup-Blocker" liest, meldet bei jedem geöffneten PDF einen Fehler. Die
- * Trennung zum eigenen Fenster wird stattdessen nachträglich über `win.opener`
- * gekappt; bei fremder Herkunft (`REACT_APP_BACKEND_URL` auf anderem Host)
- * wirft das, was nichts ausmacht — der Tab ist trotzdem offen.
+ * Trennung zum eigenen Fenster wird stattdessen über `win.opener` gekappt.
  */
-const openTab = (url) => {
-  const win = window.open(url, '_blank');
+const oeffneUndNavigiere = async (path) => {
+  const win = window.open('', '_blank');
   if (!win) return false;
   try { win.opener = null; } catch { /* fremde Herkunft – nicht setzbar */ }
+
+  const url = await serverUrl(path);
+  if (!url) {
+    try { win.close(); } catch { /* egal */ }
+    return false;
+  }
+  win.location.replace(url);
   return true;
 };
 
@@ -55,40 +82,33 @@ const openTab = (url) => {
  * Der Regelfall ist Ansehen, nicht Ablegen: wer das PDF behalten will, lädt es
  * aus dem PDF-Viewer des Browsers herunter. Deshalb schicken die Beleg-Endpunkte
  * `Content-Disposition: inline` — käme dort `attachment`, landete die Datei
- * trotz neuem Tab wieder im Download-Ordner und der Tab bliebe leer.
- *
- * Bewusst **kein** Blob: Chrome blockiert `blob:`-URLs im Iframe, und ein Blob
- * hätte auch keine sprechende URL (siehe `downloadViaServerUrl`).
+ * trotz neuem Tab im Download-Ordner und der Tab bliebe leer.
  *
  * @param {string} path  API-Pfad, z.B. `/sales-quotes/123/pdf`
- * @returns {boolean}   `false`, wenn kein Token da ist oder der Popup-Blocker
- *                      zugeschlagen hat — dann sollte der Aufrufer eine
- *                      Meldung zeigen.
+ * @returns {Promise<boolean>}  `false`, wenn kein Token zu bekommen war oder
+ *                              der Popup-Blocker zugeschlagen hat.
  */
-export const openPdfInNewTab = (path) => {
-  const url = serverUrl(path);
-  if (!url) return false;
-  return openTab(url);
-};
+export const openPdfInNewTab = (path) => oeffneUndNavigiere(path);
 
-export const downloadViaServerUrl = (path) => {
-  const url = serverUrl(path);
-  if (!url) return false;
+/**
+ * downloadViaServerUrl – echte Datei herunterladen (`Content-Disposition: attachment`).
+ *
+ * Bewusst **kein** Blob: Chrome blockiert `blob:`-URLs im Iframe.
+ *
+ * @returns {Promise<boolean>}
+ */
+export const downloadViaServerUrl = async (path) => {
+  if (await oeffneUndNavigiere(path)) return true;
 
-  // `window.open` auf eine echte HTTP-URL funktioniert auch im sandboxed iframe,
-  // weil es sich um Top-Level-Navigation handelt (nicht `blob:` / `data:`).
-  // Der Server-Header `Content-Disposition: attachment` weist den Browser an,
-  // die Antwort als Datei zu speichern statt sie inline darzustellen.
-  // Fallback: Wenn der Popup-Blocker greift, zumindest eine hidden-iframe
-  // Navigation triggern — löst den Download ohne neues Fenster aus.
-  if (!openTab(url)) {
-    const iframe = document.createElement('iframe');
-    iframe.style.display = 'none';
-    iframe.src = url;
-    document.body.appendChild(iframe);
-    // Iframe nach 30s wieder entfernen.
-    setTimeout(() => iframe.remove(), 30000);
-  }
+  // Fallback: Greift der Popup-Blocker, löst eine versteckte Iframe-Navigation
+  // den Download ohne neues Fenster aus.
+  const url = await serverUrl(path);
+  if (!url) return false;
+  const iframe = document.createElement('iframe');
+  iframe.style.display = 'none';
+  iframe.src = url;
+  document.body.appendChild(iframe);
+  setTimeout(() => iframe.remove(), 30000);
   return true;
 };
 
