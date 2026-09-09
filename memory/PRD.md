@@ -4651,3 +4651,46 @@ es dort nicht). Der Kern-Test spielt den Fall wirklich durch: alten Stand
 laden, den Kollegen etwas ändern lassen, dann mit dem alten Stand den Ordner
 klicken — die Änderung des Kollegen bleibt stehen. `npx craco build` meldet
 „Compiled successfully".
+
+---
+
+### Fehler werden nicht mehr verschluckt (Audit-Befund #33) – 2026-09-09
+
+Drei Stellen meldeten Erfolg, obwohl etwas schiefgegangen war.
+
+**1. Auto-Rechnung bei „abgeholt".** Jede Ausnahme nur `logging.error`, die
+Antwort trotzdem `success: true` **ohne** `invoice_id`. Die Fracht stand auf
+abgeholt, eine Rechnung gab es nicht, und niemand erfuhr davon.
+
+> **Der Statuswechsel bleibt bestehen** — die Ware *ist* abgeholt, das lässt
+> sich nicht zurückdrehen, nur weil die Rechnung nicht entstand. Der Fehler
+> geht jetzt als `invoice_error` mit in die Antwort und vollständig ins Log.
+
+**2. Listen überspringen kaputte Dokumente** per `print` + `continue`. Eine
+Rechnung mit einem Legacy-Wert verschwand stumm aus der Liste — während der
+DATEV-Export sie roh liest und weiter exportiert. Jetzt `logger.warning` mit
+der ID statt `print`.
+
+> **Der Vorschlag aus dem Befund geht hier nicht.** Einen Platzhalter
+> (`{"id": …, "_invalid": true}`) mitzuliefern, scheitert an den
+> `response_model`-Angaben der drei Endpunkte: ein unvollständiges Objekt
+> ließe die **ganze** Liste mit 500 scheitern — schlimmer als der stille
+> Ausfall eines Eintrags. Der Eintrag fehlt also weiterhin in der Liste, aber
+> er steht im Log, mit ID und Grund.
+
+**3. `reset-database`** ignorierte Fehler von `delete_many` mit `pass`. Jetzt
+sammelt der Reset sie in `not_cleared`, meldet `success: false`, wenn etwas
+stehen blieb — **und setzt die Belegzähler nur zurück, wenn wirklich alle
+Belegsammlungen geleert wurden** (#47). Ohne diese Kopplung hätte ein
+teilweise gescheiterter Reset verbliebenen und neuen Belegen dieselben Nummern
+gegeben.
+
+**Betroffene Dateien:** `backend/routes/warehouse.py`,
+`backend/routes/invoices.py`, `backend/routes/customers.py`,
+`backend/routes/suppliers.py`, `backend/routes/settings.py`,
+`backend/tests/test_verschluckte_fehler.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_verschluckte_fehler.py` → **10 passed**,
+darunter ein Sucher, der jedes verbliebene `print(` in `routes/` meldet. Die
+Suiten `settings_guard`, `reset_und_header`, `invoice_status_guards` und
+`letzter_admin` laufen unverändert: 82 passed.

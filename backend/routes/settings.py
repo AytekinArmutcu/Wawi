@@ -21,7 +21,11 @@ import re
 from utils.uploads import MAX_UPLOAD_BYTES
 from .helpers import get_db, get_current_user, filter_update, require_admin, suchmuster
 
+import logging
+
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -794,13 +798,18 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
     # business_rules, note_templates, email_attachments
     
     deleted = {}
+    nicht_geleert = {}
     for collection_name in collections_to_clear:
         try:
             result = await db[collection_name].delete_many({})
             if result.deleted_count > 0:
                 deleted[collection_name] = result.deleted_count
-        except Exception:
-            pass
+        except Exception as exc:
+            # Vorher: `pass`. Der Reset meldete Erfolg, obwohl eine Sammlung
+            # stehen blieb (AUDIT.md #33) - und darauf haengt seit #47 die
+            # Entscheidung, ob die Belegzaehler zurueckgesetzt werden duerfen.
+            logger.warning("Sammlung %s liess sich nicht leeren: %s", collection_name, exc)
+            nicht_geleert[collection_name] = str(exc)[:200]
     
     # Belegzaehler zuruecksetzen (AUDIT.md #47).
     #
@@ -814,7 +823,8 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
     # Erstbefuellung (`_max_suffix`) richtet den Zaehler ohnehin am hoechsten
     # vorhandenen Beleg aus.
     zaehler_zurueckgesetzt = False
-    if all(collection_name in collections_to_clear for collection_name in _BELEGSAMMLUNGEN):
+    if (all(collection_name in collections_to_clear for collection_name in _BELEGSAMMLUNGEN)
+            and not any(name in nicht_geleert for name in _BELEGSAMMLUNGEN)):
         await db.number_counters.delete_many({})
         zaehler_zurueckgesetzt = True
     
@@ -831,9 +841,10 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
                   "einziger Datensatz angelegt werden."
             )
         return {
-            "success": True,
+            "success": not nicht_geleert,
             "message": message,
-            "details": deleted
+            "details": deleted,
+            "not_cleared": nicht_geleert,
         }
     
     # Seed data

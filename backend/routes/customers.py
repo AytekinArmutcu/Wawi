@@ -29,7 +29,11 @@ from .helpers import (
     prepare_customer_for_mongo,
 )
 
+import logging
+
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 
 async def _protect_warehouse_flag(db, payload: dict, customer_id: str | None) -> None:
@@ -138,7 +142,15 @@ async def get_customers(current_user: User = Depends(get_current_user)):
         try:
             result.append(Customer(**parse_customer_from_mongo(customer)))
         except Exception as e:
-            print(f"Error parsing customer {customer.get('id', 'unknown')}: {e}")
+            # Ein Dokument mit Legacy-Wert verschwand hier **stumm** aus der Liste
+            # (AUDIT.md #33) - waehrend z. B. der DATEV-Export es roh liest und
+            # weiter exportiert. Jetzt steht es wenigstens im Log.
+            #
+            # Einen Platzhalter mitzuliefern, wie der Befund vorschlaegt, geht
+            # hier **nicht**: der Endpunkt haengt an einem `response_model`, und
+            # ein unvollstaendiges Objekt liesse die *ganze* Liste mit 500
+            # scheitern - schlimmer als der stille Ausfall eines Eintrags.
+            logger.warning("customer %s laesst sich nicht lesen: %s", customer.get("id"), e)
             continue
     return result
 

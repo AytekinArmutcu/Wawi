@@ -27,7 +27,11 @@ from .helpers import (
 )
 from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
 
+import logging
+
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -258,7 +262,15 @@ async def get_invoices(current_user: User = Depends(get_current_user)):
                 einvoice_errors=errors,
             ))
         except Exception as e:
-            print(f"Error parsing invoice {inv_data.get('id')}: {e}")
+            # Ein Dokument mit Legacy-Wert verschwand hier **stumm** aus der Liste
+            # (AUDIT.md #33) - waehrend z. B. der DATEV-Export es roh liest und
+            # weiter exportiert. Jetzt steht es wenigstens im Log.
+            #
+            # Einen Platzhalter mitzuliefern, wie der Befund vorschlaegt, geht
+            # hier **nicht**: der Endpunkt haengt an einem `response_model`, und
+            # ein unvollstaendiges Objekt liesse die *ganze* Liste mit 500
+            # scheitern - schlimmer als der stille Ausfall eines Eintrags.
+            logger.warning("invoice %s laesst sich nicht lesen: %s", inv_data.get("id"), e)
             continue
 
     return result
