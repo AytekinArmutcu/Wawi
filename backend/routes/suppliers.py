@@ -6,7 +6,7 @@ from typing import List
 from datetime import datetime, timezone
 
 from models import User, UserRole, Supplier, SupplierCreate
-from .helpers import get_db, get_current_user, generate_supplier_number
+from .helpers import auskunft, get_db, get_current_user, generate_supplier_number
 
 import logging
 
@@ -138,6 +138,39 @@ async def delete_supplier(supplier_id: str, current_user: User = Depends(get_cur
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Supplier not found")
     return {"message": "Supplier deleted successfully"}
+
+
+@router.get("/suppliers/{supplier_id}/export")
+async def export_supplier(supplier_id: str, current_user: User = Depends(get_current_user)):
+    """Auskunft nach Art. 15 DSGVO zu einem Lieferanten (AUDIT.md #39).
+
+    Ein Lieferant ist im Zweifel selbst eine natuerliche Person, und seine
+    `contacts[]` sind es immer. Der Befund nennt nur Kunde und Mitarbeiter -
+    eine Auskunftsfunktion, die zwei von vier Personengruppen auslaesst, ist
+    aber keine. Nur Administratoren, wie bei den Kunden.
+    """
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    db = get_db()
+    lieferant = await db.suppliers.find_one({"id": supplier_id}, {"_id": 0})
+    if not lieferant:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+
+    merkmale = [supplier_id]
+    daten, unvollstaendig = await auskunft.sammle(db, auskunft.LIEFERANT, merkmale)
+
+    nummer = lieferant.get("supplier_number") or supplier_id
+    inhalt = auskunft.auskunft(
+        art="lieferant",
+        betroffener={
+            "id": supplier_id,
+            "lieferantennummer": lieferant.get("supplier_number"),
+            "bezeichnung": lieferant.get("company") or lieferant.get("name") or "",
+        },
+        daten=daten, unvollstaendig=unvollstaendig, gesucht_nach=merkmale,
+    )
+    return auskunft.als_download(inhalt, auskunft.dateiname("lieferant", nummer))
 
 
 @router.post("/suppliers/bulk-delete")

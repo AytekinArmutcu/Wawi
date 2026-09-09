@@ -25,6 +25,7 @@ from .helpers import (
     load_cliche_multipliers, inline_pdf,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     invoice_gross, invoice_totals,
+    auskunft,
 )
 from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
 
@@ -887,6 +888,34 @@ async def update_commission_partner(partner_id: str, partner_data: CommissionPar
     
     partner = await db.commission_partners.find_one({"id": partner_id}, {"_id": 0})
     return CommissionPartner(**partner)
+
+
+@router.get("/commission-partners/{partner_id}/export")
+async def export_commission_partner(partner_id: str, current_user: User = Depends(get_current_user)):
+    """Auskunft nach Art. 15 DSGVO zu einem Handelsvertreter (AUDIT.md #39).
+
+    Ein Provisionspartner ist mit Name, Anschrift, USt-ID, E-Mail und Telefon
+    erfasst - eine natuerliche Person mit denselben Rechten wie ein Kunde.
+    Nur Administratoren.
+    """
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    db = get_db()
+    partner = await db.commission_partners.find_one({"id": partner_id}, {"_id": 0})
+    if not partner:
+        raise HTTPException(status_code=404, detail="Commission partner not found")
+
+    merkmale = [partner_id]
+    daten, unvollstaendig = await auskunft.sammle(db, auskunft.PARTNER, merkmale)
+
+    inhalt = auskunft.auskunft(
+        art="handelsvertreter",
+        betroffener={"id": partner_id,
+                     "bezeichnung": partner.get("name") or partner.get("company") or ""},
+        daten=daten, unvollstaendig=unvollstaendig, gesucht_nach=merkmale,
+    )
+    return auskunft.als_download(inhalt, auskunft.dateiname("handelsvertreter", partner_id))
 
 
 @router.delete("/commission-partners/{partner_id}")

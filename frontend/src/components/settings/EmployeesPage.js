@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Edit, Trash2, Users, Save, X, Check } from 'lucide-react';
+import { Plus, Edit, Trash2, Users, Save, X, Check, FileDown } from 'lucide-react';
+import { downloadViaServerUrl } from '../../utils/downloadFile';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { useToast } from '../../hooks/use-toast';
@@ -320,6 +321,16 @@ const EmployeesPage = ({ apiClient }) => {
                       className="text-[#86154B] hover:text-blue-900 mr-3"
                     >
                       <Edit className="h-4 w-4" />
+                    </button>
+                    {/* Auskunft nach Art. 15 DSGVO (AUDIT.md #39) - alles,
+                        was die Anwendung zu dieser Person fuehrt. Diese Seite
+                        ist ohnehin nur fuer Administratoren. */}
+                    <button
+                      onClick={() => downloadViaServerUrl(`/users/${employee.id}/export`)}
+                      className="text-gray-600 hover:text-gray-900 mr-3"
+                      title="Auskunft (DSGVO) als JSON-Datei"
+                    >
+                      <FileDown className="h-4 w-4" />
                     </button>
                     <button
                       onClick={() => handleDelete(employee.id)}

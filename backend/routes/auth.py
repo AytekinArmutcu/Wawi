@@ -15,6 +15,7 @@ from .helpers import (
     client_ip, login_account_limiter, login_ip_limiter,
     require_admin,
     create_download_token, DOWNLOAD_TOKEN_SECONDS,
+    auskunft,
 )
 
 router = APIRouter()
@@ -324,6 +325,45 @@ async def get_user(user_id: str, current_user: User = Depends(get_current_user))
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return User(**user)
+
+
+@router.get("/users/{user_id}/export")
+async def export_user(user_id: str, current_user: User = Depends(get_current_user)):
+    """Auskunft nach Art. 15 DSGVO zu einem Mitarbeiter (AUDIT.md #39).
+
+    **Administrator oder die Person selbst.** Anders als bei Kunde und
+    Lieferant ist die Selbstauskunft hier der Regelfall: Art. 15 ist das Recht
+    *dieser* Person, und sie hat einen Zugang. Dieselbe Regel gilt schon fuer
+    `GET /users/{id}`.
+
+    Gesucht wird ueber ID **und** E-Mail-Adresse. Ein Teil der Anwendung legt
+    an `created_by`/`updated_by`/`uploaded_by` die Adresse statt der ID ab
+    (Befund #35); solange das so ist, faende eine Suche nur nach der ID die
+    Haelfte nicht.
+    """
+    if current_user.role != UserRole.ADMIN and current_user.id != user_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    db = get_db()
+    nutzer = await db.users.find_one({"id": user_id}, {"_id": 0})
+    if not nutzer:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    merkmale = [user_id, nutzer.get("email")]
+    daten, unvollstaendig = await auskunft.sammle(db, auskunft.MITARBEITER, merkmale)
+
+    inhalt = auskunft.auskunft(
+        art="mitarbeiter",
+        betroffener={
+            "id": user_id,
+            "email": nutzer.get("email"),
+            "bezeichnung": " ".join(filter(None, [
+                nutzer.get("first_name"), nutzer.get("last_name")])).strip(),
+        },
+        daten=daten, unvollstaendig=unvollstaendig, gesucht_nach=merkmale,
+    )
+    return auskunft.als_download(
+        inhalt, auskunft.dateiname("mitarbeiter", nutzer.get("email") or user_id))
 
 
 @router.put("/users/{user_id}", response_model=User)

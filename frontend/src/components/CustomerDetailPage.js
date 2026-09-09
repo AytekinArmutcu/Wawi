@@ -11,6 +11,7 @@ import CustomerSettingsSection from './customer-detail/CustomerSettingsSection';
 import CustomerDocumentsTab from './customer-detail/CustomerDocumentsTab';
 import CustomerProductsTab from './customer-detail/CustomerProductsTab';
 import CustomerSalesTab from './customer-detail/CustomerSalesTab';
+import AuskunftButton from './shared/AuskunftButton';
 
 const TABS = [
   { id: 'details', name: 'Kundendetails', icon: Edit },
@@ -79,6 +80,9 @@ const CustomerDetailPage = ({ apiClient }) => {
               <Button onClick={() => cd.setEditing(true)} variant="outline">
                 <Edit className="h-4 w-4 mr-2" />Bearbeiten
               </Button>
+              {!cd.isNewCustomer && (
+                <AuskunftButton pfad={`/customers/${customerId}/export`} />
+              )}
               <Button onClick={cd.deleteCustomer} variant="destructive">
                 <Trash2 className="h-4 w-4 mr-2" />Löschen
               </Button>

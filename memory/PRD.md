@@ -4965,3 +4965,121 @@ und die beiden PDF-Tests scheitern an der lokalen WeasyPrint-Installation:
 > Belegtext gelesen — mit steuerfreiem und mit inländischem Kunden, dazu ein
 > englisches Angebot (dort steht das neutrale „VAT", nicht der deutsche
 > Befreiungsgrund) und die Gegenprobe auf der Bestellung.
+
+---
+
+### Auskunft nach Art. 15 DSGVO (Audit-Befund #39) – 2026-09-09
+
+**Problem.** Es gab keinen Weg, alle Daten einer Person auszugeben. Vorhanden
+waren nur Teilansichten je Kunde (Umsatz, Produkte, Belegzeitachse) und die
+DATEV-Debitorenliste. Ein Auskunftsbegehren war damit Handarbeit über rund
+25 Sammlungen — und wer dabei eine vergisst, hat die Auskunft nicht erteilt,
+sondern nur so ausgesehen.
+
+**Fix.** `routes/helpers/auskunft.py` führt die Fundstellen einer Person
+**als Daten**, nicht als Code an vier Stellen:
+
+```python
+Fundstelle("packing_items",
+           ("customer_id", "origin_customer_id", "planned_customer_id"),
+           "Kommissionierung und Lagerbestand")
+```
+
+Vier Endpunkte hängen daran, alle mit `Content-Disposition: attachment`:
+
+| Endpunkt | Wer darf |
+|---|---|
+| `GET /customers/{id}/export` | Admin |
+| `GET /suppliers/{id}/export` | Admin |
+| `GET /commission-partners/{id}/export` | Admin |
+| `GET /users/{id}/export` | Admin **oder die Person selbst** |
+
+> **Der Befund nennt nur Kunde und Mitarbeiter.** Das System führt aber vier
+> Personengruppen: Lieferanten sind im Zweifel selbst natürliche Personen und
+> ihre `contacts[]` sind es immer, und ein Provisionspartner steht mit Name,
+> Anschrift, USt-ID, E-Mail und Telefon im Stamm. Eine Auskunftsfunktion, die
+> zwei von vier auslässt, ist keine.
+
+> **Nur Administratoren, obwohl der Modul-Wächter (§5.8) einen GET schon bei
+> `can_view_master_data` durchließe.** Ein vollständiges Dossier auf einen
+> Klick ist etwas anderes als die Kundenmaske: es bündelt, was sonst über ein
+> Dutzend Ansichten verteilt ist. Die Selbstauskunft eines Mitarbeiters ist
+> die Ausnahme — Art. 15 ist *sein* Recht.
+
+**Drei Dinge, die eine Auskunft kaputtmachen, und was dagegen steht:**
+
+1. **Eine vergessene Sammlung.** `test_auskunft.py` geht alle `db.<name>.`
+   im Code durch und verlangt, dass jede entweder in einer
+   Fundstellen-Tabelle oder in `OHNE_PERSONENBEZUG` steht. Der Test hat
+   dabei sofort zwei gefunden: `packing_lists` (wird nur noch gelesen, steht
+   jetzt in der Kundentabelle — Altbestand ist auch Bestand) und `settings`
+   (nur lesend für den Briefkopf, keine fremde Person).
+2. **Ein Blob mittendrin.** `customer_files.file_data` ließe sich per
+   Projektion ausschließen — Base64 kann aber auch tief in
+   `items[].attachments[].file_data` eines Altbelegs liegen, den
+   `adopt_inline_attachments` noch nicht umgeschrieben hat. Deshalb räumt
+   `ohne_blobs` rekursiv auf jeder Tiefe auf, Passwort-Hashes inklusive.
+3. **Die Auskunft geht raus — und nimmt mit, was anderen gehört.** Zum
+   Auftrag eines Kunden gehört eine Einkaufsanfrage, und die trägt
+   Lieferant und Einkaufspreis. Wer die Datei ungeprüft weiterreicht, legte
+   offen, bei wem er kauft und was er verdient. `INTERN_IM_KUNDENEXPORT`
+   nimmt das heraus, `INTERN_IM_LIEFERANTENEXPORT` spiegelbildlich den
+   Endkunden und die Verkaufspreise. Das Feld bleibt mit einem Hinweis
+   stehen, statt spurlos zu verschwinden — Art. 15 Abs. 4 nimmt die Rechte
+   anderer ausdrücklich aus, und das darf man sehen.
+
+> **Die Mitarbeiterauskunft gibt nur Belegköpfe** (`NUR_BELEGKOPF`). Die
+> Angabe über die Person ist „hat Beleg X am Tag Y angelegt", nicht der
+> Inhalt des Belegs. Sonst händigte die Selbstauskunft eines Mitarbeiters die
+> halbe Geschäftsdatenbank aus, samt Kundennamen und Preisen.
+
+**Was die Auskunft über die Daten hinaus enthält.** Art. 15 verlangt auch
+Zwecke, Empfänger und Speicherdauer. Der Abschnitt `hinweise` nennt Resend
+(Belegversand), Make.com (Transport- und Preiskalkulation) und die
+Steuerberatung (DATEV) mit dem, was jeweils übermittelt wird, dazu die
+Aufbewahrung der Belege — **gekennzeichnet als Beschreibung dessen, was die
+Anwendung tut**. Die rechtliche Einordnung nimmt der Betreiber vor; eine
+Anwendung kann sie nicht treffen, und so zu tun wäre schlimmer als die Lücke
+zu benennen.
+
+**Was die Auskunft nicht finden kann** — und selbst ausweist
+(`hinweise.nicht_erfasst`): einen Namen in einem Freitextfeld (Notizen,
+Bemerkungen, Belegtexte); danach lässt sich nicht zuverlässig suchen. Ebenso
+den Inhalt hinterlegter Dateien (die Auskunft benennt sie mit Name, Größe und
+Datum) und die Versandprotokolle des E-Mail-Dienstleisters. Läuft eine
+Fundstelle auf `MAX_TREFFER`, steht das als `unvollstaendig` in der Datei —
+eine gekappte Auskunft, die sich für vollständig ausgibt, wäre schlimmer als
+gar keine.
+
+**Berührungspunkt mit #35.** Ein Teil der Anwendung legt an
+`created_by`/`updated_by`/`uploaded_by` die **E-Mail-Adresse** statt der ID ab
+(`purchase.py`, Eingangsrechnung, Musterlager). Die Mitarbeiterauskunft sucht
+deshalb über beides; eine Suche nur nach der ID fände die Hälfte nicht. Wird
+#35 umgesetzt, kann die E-Mail aus `gesucht_nach` verschwinden.
+
+**Oberfläche.** `shared/AuskunftButton.jsx` an einer Stelle, eingebunden auf
+der Kunden- und Lieferantendetailseite, in der Mitarbeiterliste
+(Einstellungen → Mitarbeiter) und als „Meine Daten herunterladen" auf der
+Profilseite. Der Download läuft über `downloadViaServerUrl` und damit über
+ein an den Pfad gebundenes Kurzzeit-Token (§7, AUDIT.md #9) — das trägt die
+Nutzer-ID, die Rechteprüfung im Endpunkt gilt also weiter. Ein Test weist das
+nach: ein Mitarbeiter mit `can_view_master_data` bekommt über den
+Download-Weg denselben 403 wie über die API.
+
+**Betroffene Dateien:** `backend/routes/helpers/auskunft.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/customers.py`,
+`backend/routes/suppliers.py`, `backend/routes/auth.py`,
+`backend/routes/invoices.py`,
+`frontend/src/components/shared/AuskunftButton.jsx` (neu),
+`frontend/src/components/CustomerDetailPage.js`,
+`frontend/src/components/SupplierDetailPage.js`,
+`frontend/src/components/settings/EmployeesPage.js`,
+`frontend/src/components/settings/ProfilePage.js`,
+`backend/tests/test_auskunft.py` (neu), `AUDIT.md`, `CLAUDE.md`.
+
+**Verifikation.** `pytest tests/test_auskunft.py` → **24 passed**, nichts
+übersprungen (auch der Rechte-Test läuft mit einem echten eingeschränkten
+Konto). Gegen den Stand **ohne** #39 antworten alle vier Endpunkte mit 404.
+Der Sucher fand beim ersten Lauf zwei nicht zugeordnete Sammlungen. `npx
+craco build` meldet „Compiled successfully", `eslint.undefcheck` läuft ohne
+Fehler.

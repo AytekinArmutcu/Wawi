@@ -5,6 +5,7 @@ import { Input } from './ui/input';
 import { useToast } from '../hooks/use-toast';
 import { ArrowLeft, Edit, Save, X, Plus, Trash2, Building2, Mail, Phone } from 'lucide-react';
 import { CONTACT_FUNCTIONS, contactName, contactFunctionLabel } from './shared/contactLabels';
+import AuskunftButton from './shared/AuskunftButton';
 
 import { useConfirm } from '../hooks/useConfirm';
 const SupplierDetailPage = ({ apiClient }) => {
@@ -265,6 +266,9 @@ const SupplierDetailPage = ({ apiClient }) => {
             </>
           ) : (
             <>
+              {!isNewSupplier && (
+                <AuskunftButton pfad={`/suppliers/${supplierId}/export`} />
+              )}
               <Button variant="outline" onClick={deleteSupplier}>
                 <Trash2 className="h-4 w-4 mr-2" />
                 Löschen
