@@ -15,7 +15,7 @@ from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers import (
     get_db, get_current_user, generate_invoice_number,
     find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
-    load_cliche_multipliers,
+    load_cliche_multipliers, mit_namen,
 )
 from utils.tax import document_totals
 
@@ -1205,8 +1205,10 @@ async def get_outgoing_items(
     # Sort by status order
     status_order = {s: i for i, s in enumerate(OUTGOING_STATUS_FLOW)}
     items.sort(key=lambda x: status_order.get(x.get("outgoing_status", "packed"), 99))
-    
-    return items
+
+    # `changed_by` im Statusverlauf ist seit AUDIT.md #35 die Nutzer-ID; den
+    # Namen legt `mit_namen` als `changed_by_name` daneben.
+    return await mit_namen(db, items)
 
 
 @router.put("/warehouse/outgoing/update-status")
@@ -1246,7 +1248,9 @@ async def update_outgoing_status(
         "from_label": OUTGOING_STATUS_LABELS.get(current_status, current_status),
         "to_status": new_status,
         "to_label": OUTGOING_STATUS_LABELS.get(new_status, new_status),
-        "changed_by": current_user.email,
+        # Die ID; den Namen legt der Lese-Endpunkt als `changed_by_name`
+        # daneben (AUDIT.md #35).
+        "changed_by": current_user.id,
         "changed_at": now,
     })
     
@@ -1505,7 +1509,7 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         "invoice_date": now_str,
         "due_date": due.isoformat(),
         "notes": f"Automatisch erstellt bei Warenausgang (Fracht: {freight.get('freight_number', '-')})",
-        "created_by": current_user.email,
+        "created_by": current_user.id,
         "created_at": now_str,
         "updated_at": now_str,
     }

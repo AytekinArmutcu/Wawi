@@ -18,6 +18,7 @@ import {
   Calculator,
   Factory
 } from 'lucide-react';
+import { initialen, nutzerName } from '../utils/sessionUser';
 
 const Sidebar = ({ user, onLogout }) => {
   const location = useLocation();
@@ -206,10 +207,12 @@ const Sidebar = ({ user, onLogout }) => {
         {!collapsed && (
           <div className="flex items-center mb-2">
             <div className="h-7 w-7 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
-              <span className="text-xs font-medium text-white">{user?.email?.charAt(0).toUpperCase()}</span>
+              <span className="text-xs font-medium text-white">{initialen(user)}</span>
             </div>
             <div className="ml-2 min-w-0">
-              <p className="text-sm font-medium text-gray-700 truncate">{user?.email}</p>
+              {/* Der Name statt der E-Mail-Adresse: die liegt seit AUDIT.md #35
+                  nicht mehr im Browser. */}
+              <p className="text-sm font-medium text-gray-700 truncate">{nutzerName(user) || user?.role}</p>
               <p className="text-xs text-gray-500 capitalize">{user?.role}</p>
             </div>
           </div>

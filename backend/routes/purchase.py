@@ -26,7 +26,7 @@ from .helpers import (
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
-    steuer_kunde, steuersatz,
+    steuer_kunde, steuersatz, mit_namen,
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 
@@ -608,7 +608,9 @@ async def get_purchase_order(order_id: str, current_user: User = Depends(get_cur
     order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
     if not order:
         raise HTTPException(status_code=404, detail="Purchase order not found")
-    return order
+    # Die Namen zu `created_by`/`updated_by` und zu jedem Audit-Log-Eintrag
+    # (AUDIT.md #35 - gespeichert ist nur die ID).
+    return await mit_namen(db, order)
 
 
 @router.put("/purchase-orders/{order_id}")
@@ -679,7 +681,7 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
         new_entries = build_item_audit_entries(
             existing.get("items") or [],
             update_data["items"],
-            user_email=current_user.email,
+            user_id=current_user.id,
             context="purchase_order_update",
         )
         if new_entries:
@@ -704,7 +706,7 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
         # Audit-log: order-level supplier change
         supplier_audit = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "user_email": current_user.email,
+            "user_id": current_user.id,
             "action": "supplier_change_order",
             "old_supplier_id": existing.get("supplier_id"),
             "old_supplier_name": existing.get("supplier_name"),
@@ -1555,7 +1557,7 @@ async def update_delivered_quantity(entry_id: str, item_index: int, data: dict, 
             "delivered_date": datetime.now(timezone.utc).date().isoformat(),
             "notes": None,
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "created_by": current_user.email,
+            "created_by": current_user.id,
         }]
     else:
         items[real_index]["deliveries"] = []
@@ -1606,7 +1608,7 @@ async def add_delivery(entry_id: str, item_index: int, data: dict, current_user:
         "delivered_date": str(delivered_date)[:10],
         "notes": data.get("notes"),
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "created_by": current_user.email,
+        "created_by": current_user.id,
     }
     deliveries = items[real_index].get("deliveries") or []
     deliveries.append(entry)
@@ -1640,7 +1642,7 @@ async def update_delivery(entry_id: str, item_index: int, delivery_id: str, data
             if "notes" in data:
                 d["notes"] = data["notes"]
             d["updated_at"] = datetime.now(timezone.utc).isoformat()
-            d["updated_by"] = current_user.email
+            d["updated_by"] = current_user.id
             break
     else:
         raise HTTPException(status_code=404, detail="Teillieferung nicht gefunden")

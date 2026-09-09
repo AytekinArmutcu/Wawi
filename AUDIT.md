@@ -97,6 +97,7 @@ Quick Win (Aufwand S) umsetzbar.
 | #20 Kappung | **erledigt** — `?q=`, `?skip=`, `?limit=` und die Header `X-Total-Count`/`X-Truncated`; die Oberfläche meldet eine gekürzte Liste |
 | #17 Beträge | **erledigt** — Rechnung, Angebot und AB rechnen über `document_totals` bzw. `recalculate_totals(customer=…)`; die Bestellung bleibt bewusst beim Regelsatz (Lieferantenseite) |
 | #39 Auskunft | **erledigt** — `GET /{kunden,lieferanten,users,commission-partners}/{id}/export` liefert die Art.-15-Auskunft als JSON; ein Sucher hält die Fundstellen-Tabelle gegen alle Sammlungen |
+| #35 Datenminimierung | **erledigt** — am Beleg steht die Nutzer-ID, im Freitext der Name; `User.full_name` gibt es jetzt wirklich; `localStorage.user` trägt nur noch `id`/`role`/Name/`permissions`. Migration: `migrate_nutzer_ids` |
 | #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
 | #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
 | #2 Secrets | **teilweise** — Resend-Key rotiert (Betreiber), Webhook-URLs aus dem Code und aus dem Bundle; Historie noch nicht bereinigt |

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Bell } from 'lucide-react';
 import GlobalSearch from './GlobalSearch';
+import { initialen, nutzerName } from '../utils/sessionUser';
 
 const Header = ({ user }) => {
   const currentTime = new Date().toLocaleDateString('de-DE', {
@@ -30,8 +31,8 @@ const Header = ({ user }) => {
 
           {/* User avatar */}
           <div className="h-8 w-8 bg-primary rounded-full flex items-center justify-center">
-            <span className="text-sm font-medium text-white">
-              {user?.email?.charAt(0).toUpperCase()}
+            <span className="text-sm font-medium text-white" title={nutzerName(user)}>
+              {initialen(user)}
             </span>
           </div>
         </div>

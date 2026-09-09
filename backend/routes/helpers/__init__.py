@@ -182,6 +182,10 @@ from .betraege import (invoice_gross, invoice_totals,  # noqa: F401
 
 from . import auskunft  # noqa: F401
 
+from .nutzer import (  # noqa: F401
+    NUTZER_FELDER, anzeigename, label as nutzer_label, mit_namen, namen_zu_ids,
+)
+
 from .folders import (  # noqa: F401
     assert_ordner_verwaltbar,
     assert_ordner_zuweisbar,

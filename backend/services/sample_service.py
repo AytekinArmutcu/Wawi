@@ -158,7 +158,6 @@ async def book_sample_in(
         supplier_name=supplier_name,
         note=note,
         created_by=getattr(current_user, "id", None),
-        created_by_email=getattr(current_user, "email", None),
         created_at=now,
     )
     await db.sample_movements.insert_one(movement.dict())

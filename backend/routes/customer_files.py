@@ -85,7 +85,7 @@ async def upload_customer_file(
         file_type=payload.file_type,
         file_size=len(raw),
         uploaded_by=current_user.id,
-        uploaded_by_name=getattr(current_user, "full_name", None) or current_user.email,
+        uploaded_by_name=current_user.full_name,
     )
     return CustomerFileMeta(**to_file_meta(file_doc))
 
@@ -128,7 +128,7 @@ async def copy_customer_file(
         file_type=source.get("file_type"),
         file_size=source.get("file_size"),
         uploaded_by=current_user.id,
-        uploaded_by_name=getattr(current_user, "full_name", None) or current_user.email,
+        uploaded_by_name=current_user.full_name,
     )
     return CustomerFileMeta(**to_file_meta(copied))
 

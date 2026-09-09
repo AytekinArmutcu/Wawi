@@ -33,7 +33,7 @@ from .helpers import (
     inline_pdf, confirmations_for_quote,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
-    steuer_kunde, steuer_kunden,
+    steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
@@ -1302,8 +1302,9 @@ async def get_order_confirmation(confirmation_id: str, current_user: User = Depe
         if customer_id:
             customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
             backfill_customer_data(confirmation, customer)
-    
-    return confirmation
+
+    # Namen zu `created_by` und zu jedem Audit-Log-Eintrag (AUDIT.md #35).
+    return await mit_namen(db, confirmation)
 
 
 @router.put("/order-confirmations/{confirmation_id}")
@@ -1332,7 +1333,7 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
         new_entries = build_item_audit_entries(
             existing.get("items") or [],
             confirmation_data["items"] or [],
-            user_email=current_user.email,
+            user_id=current_user.id,
             context="order_confirmation_update",
         )
         if new_entries:
@@ -1491,7 +1492,7 @@ async def pick_confirmation_stock(
     items = confirmation.get("items") or []
     by_id = {i.get("id"): i for i in items}
     transport_provider = (data.get("transport_provider") or "").strip() or None
-    user_label = current_user.email or current_user.id
+    user_label = nutzer_label(current_user)
     now = datetime.now(timezone.utc)
 
     results = []

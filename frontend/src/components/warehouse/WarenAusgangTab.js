@@ -82,7 +82,7 @@ const HistoryModal = ({ item, onClose }) => {
                       {h.from_label} <span className="text-gray-400 mx-1">&rarr;</span> {h.to_label}
                     </p>
                     <p className="text-xs text-gray-400 mt-0.5">
-                      {formatDate(h.changed_at)}{h.changed_by ? ` · ${h.changed_by}` : ''}
+                      {formatDate(h.changed_at)}{(h.changed_by_name || h.changed_by) ? ` · ${h.changed_by_name || h.changed_by}` : ''}
                     </p>
                   </div>
                 </div>

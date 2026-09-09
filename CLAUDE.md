@@ -1147,7 +1147,36 @@ mitschicken: Einkaufsanfrage, Angebot, Auftragsbestätigung, Bestellung. Die
 > echte Mails. `tests/test_print_file_selection.py` prüft deshalb nur den
 > Auswahl-Endpunkt und die Filterfunktion.
 
-### 5.10 Auskunft nach Art. 15 DSGVO
+### 5.10 Nutzerbezug an Belegen
+
+**Gespeichert wird die Nutzer-ID, nie die E-Mail-Adresse** (seit 2026-09-09,
+AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
+
+| | |
+|---|---|
+| am Beleg (`created_by`, `updated_by`, `uploaded_by`, `audit_log[].user_id` …) | `current_user.id` |
+| in der Anzeige | der Name, aufgelöst beim Lesen über `mit_namen(db, dokumente)` |
+| in einem **Freitext** („abgespalten durch …") | `nutzer_label(current_user)`, also der Name |
+
+- `mit_namen` ist **additiv**: es legt `created_by_name` neben `created_by`
+  und fasst das Originalfeld nicht an — mehrere Übersichten filtern und
+  sortieren darüber (§5.1a). Ein Zugriff für alle Belege, nicht einer je Beleg.
+- Eingebettete Verläufe stehen in `nutzer.VERLAEUFE` mit ihrem Zielfeld:
+  aus `audit_log[].user_id` wird `user_name`, aus
+  `outgoing_status_history[].changed_by` wird `changed_by_name`.
+- **Altbestand bleibt lesbar**: `anzeigename` gibt einen Wert, den es nicht als
+  ID gibt, unverändert zurück. Aufräumen mit
+  `python -m backend.scripts.migrate_nutzer_ids` (idempotent); unbekannte
+  Adressen bleiben bewusst stehen.
+- `User.full_name` gibt Vor- und Nachnamen und fällt nur ganz ohne Namen auf
+  die Adresse zurück. **Nicht** wieder `getattr(user, "full_name", None)`
+  schreiben — vor 2026-09-09 gab es die Property nicht, das `getattr` lieferte
+  immer `None` und der `or`-Zweig speicherte die Adresse.
+- Im Browser liegt nur `id`, `role`, `first_name`, `last_name`, `permissions`
+  (`frontend/src/utils/sessionUser.js`). Wer die E-Mail-Adresse braucht, holt
+  sie über `GET /users/{id}` — so macht es die Profilseite.
+
+### 5.11 Auskunft nach Art. 15 DSGVO
 
 `GET /{customers,suppliers,commission-partners,users}/{id}/export` liefert
 alles, was die Anwendung zu einer Person führt, als JSON-Datei. Die
@@ -1202,7 +1231,7 @@ umbenennen/löschen (sonst 403).
 > `PARTNER`, `MITARBEITER`) oder, wenn sie keinen Personenbezug hat, in
 > `OHNE_PERSONENBEZUG` in `tests/test_auskunft.py`. Der Test dort geht alle
 > `db.<name>.` im Code durch und schlägt sonst fehl. Ohne das wäre die
-> DSGVO-Auskunft (§5.10) genau so lange vollständig, bis jemand die nächste
+> DSGVO-Auskunft (§5.11) genau so lange vollständig, bis jemand die nächste
 > Sammlung anlegt.
 
 Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
