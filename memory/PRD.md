@@ -4452,3 +4452,51 @@ Zahlungsinformation mit einer solchen Position.
 Rechnungs- und Verkaufs-Suiten (`invoice_status_guards`, `skonto_teilzahlung`,
 `quote_status_guards`) laufen unverändert: 45 passed — sie waren es auch, die
 den zu strengen 400 aufgedeckt haben.
+
+---
+
+### Fehlermeldungen und das Vertreterfeld (Audit-Befunde #46, #48) – 2026-09-09
+
+**#46 — Fehlermeldungen.** Der Befund nannte zwei Stellen: `str(e)` von Resend
+bis zum Client, und die **Webhook-URL** samt ganzer Make.com-Antwortbodies im
+Log. Beides ist mit #2 (Maskierung, URL aus dem Code) und #16 (Fehlertext auf
+300 Zeichen gekürzt, vollständig nur ins Log) bereits erledigt.
+
+Beim Nachprüfen fand der neue Test noch eine dritte Stelle: bei einem
+inaktiven Make.com-Szenario reichte `logistics.py` den **ungekürzten**
+Antwortbody als `{"raw_response": response.text}` an den Client durch. Im
+Normalfall steht dort „Accepted", im Fehlerfall aber auch mal eine ganze
+Fehlerseite des Anbieters. Jetzt auf 200 Zeichen gekürzt.
+
+> **Was bleiben darf**, sind Meldungen über die *Eingabe des Aufrufers*:
+> „Ungültiges Datumsformat: …", „Angebot unvollständig: …", „Formel 2 lässt
+> sich nicht auswerten: …". Die beschreiben, was der Client geschickt hat,
+> nicht wie der Server innen aussieht — und ohne sie sucht der Anwender im
+> Dunkeln. Der Test führt sie als Ausnahmeliste, damit die Unterscheidung
+> sichtbar bleibt.
+
+**#48 — `sales_representative`: geprüft, bewusst nicht entfernt.** Der Befund
+sagt, das Feld werde „im Backend nur beim Reset genullt, sonst nirgends
+verwendet". Für das Backend stimmt das — für die Anwendung nicht: die
+Kundenmaske hat ein Eingabefeld dafür
+(`customer-detail/CustomerSettingsSection.js`), zeigt den Wert an und speichert
+ihn. Es ist also kein totes Feld, sondern ein gepflegtes Stammdatum.
+
+Es zu löschen hieße, eingegebene Kundendaten zu verwerfen — für eine
+Aufräumarbeit ein zu hoher Preis. Die saubere Alternative aus dem Befund (auf
+`user_id` des Vertreters umstellen) ist eine Modell- und Datenmigration samt
+Oberfläche, also **kein S**.
+
+Was stattdessen zählt: das Feld steht bereits im Dateninventar (AUDIT.md C.1)
+und hängt am Kundendatensatz — es wird mit dem Kunden gelöscht und gehört
+damit ins Löschkonzept (#18), nicht in eine stille Feldentfernung. **Die
+Entscheidung, es abzuschaffen oder auf einen Nutzerbezug umzustellen, gehört
+dem Betreiber.**
+
+**Betroffene Dateien:** `backend/routes/logistics.py`,
+`backend/tests/test_fehlermeldungen.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_fehlermeldungen.py` → **5 passed**. Der
+Sucher über `routes/` und `services/` meldet jede Stelle, die einen
+Ausnahmetext an den Client gibt, jede unmaskierte Webhook-URL im Log und jeden
+ungekürzten Antwortbody — er hat die dritte Stelle selbst gefunden.

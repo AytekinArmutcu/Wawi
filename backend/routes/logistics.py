@@ -122,8 +122,11 @@ async def calculate_transport_webhook(data: dict, current_user: User = Depends(g
         return response.json()
     except ValueError:
         # Bei inaktivem Make.com-Szenario kommt HTTP 200 mit dem Text "Accepted"
+        # Der Body geht an den Client - gekuerzt (AUDIT.md #46). Bei einem
+        # inaktiven Make.com-Szenario steht dort "Accepted", bei einem Fehler
+        # aber auch mal eine ganze Fehlerseite des Anbieters.
         logger.warning("Transport-Webhook lieferte kein JSON: %s", response.text[:200])
-        return {"raw_response": response.text}
+        return {"raw_response": response.text[:200]}
 
 
 # ============================================================================
