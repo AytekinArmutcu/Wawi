@@ -3753,3 +3753,70 @@ Testläufe bezahlte und stornierte Rechnungen hinterlassen. Die neue Suite
 räumt deshalb über die Datenbank auf, und zwar ausschließlich Dokumente mit
 ihrer eigenen Laufmarke im Feld `notes`. Für alte Suiten bleibt der
 Datenbank-Reset in den Einstellungen der Weg.
+
+---
+
+### Wareneingang schreibt positionsweise (Audit-Befund #14) – 2026-09-09
+
+**Problem.** Beide Endpunkte des Wareneingangs lasen die Bestellung, änderten
+*eine* Position in der gelesenen Kopie und schrieben mit
+`{"$set": {"items": items_list}}` das **ganze Array** zurück. Daraus folgten
+drei Fehler:
+
+1. **Verlorene Erfassung.** Zwei Mitarbeiter erfassen gleichzeitig die
+   Ist-Mengen zweier Positionen derselben Bestellung — der zweite Schreibvorgang
+   überschreibt die Menge des ersten, ohne Meldung. Im Test mit sechs
+   gleichzeitigen Erfassungen gingen **drei von sechs** verloren.
+2. **Doppelversand an die Logistik.** `send-to-logistics` prüfte
+   `sent_to_logistics` nicht. War schon eine Logistik-Position da, setzte der
+   zweite Klick deren `quantity_production` **absolut** auf die Ist-Menge. Aus
+   10.000 Stk., von denen 4.000 ins Lager abgespalten waren, wurden wieder
+   10.000 — zusammen mit dem Lagerbestand also 14.000 im Umlauf. Das
+   widerspricht direkt §5.5a.
+3. **Kennzeichen vor dem Anlegen.** `sent_to_logistics` wurde gesetzt, *bevor*
+   das Packing-Item existierte. Brach der Insert ab, galt die Position als
+   erledigt, ohne dass die Ware irgendwo auftauchte.
+
+**Fix.**
+
+```python
+# statt items_list[i]["received_quantity"] = qty + ganzes Array zurückschreiben
+{"$set": {f"items.{idx}.received_quantity": received_qty}}
+```
+
+- `receive_items` schreibt nur noch das eine Feld und bildet `total_received`
+  aus dem Rückgabewert von `find_one_and_update` — also aus einem Stand, den es
+  wirklich gab.
+- `send_to_logistics` lehnt eine bereits versendete Position ab (Meldung im
+  `results`-Eintrag, wie die übrigen Fälle) und setzt das Kennzeichen **nach**
+  dem Insert, wieder nur dieses eine Feld.
+- Der Zweig „Logistik-Position existiert bereits" **überschreibt die Menge
+  nicht mehr**, sondern meldet sie. Er ist nur noch für Altbestand ohne
+  Kennzeichen erreichbar.
+
+**Der Index ist ein Feldpfad.** `items.{idx}.received_quantity` entsteht aus
+dem Rumpf der Anfrage. `_positionsindex` besteht deshalb auf einem echten
+`int` im gültigen Bereich (`bool` ist in Python ein `int` — explizit
+ausgeschlossen), `_menge` auf einer nicht-negativen Zahl. Vorher lief
+`item_index < 0` bei einem String in einen `TypeError` und der Endpunkt
+antwortete mit 500.
+
+**Betroffene Dateien:** `backend/routes/warehouse.py`,
+`backend/tests/test_warehouse_positional_writes.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_warehouse_positional_writes.py` →
+**20 passed**. Gegen den Stand **ohne** #14 scheitern 13 davon, mit sprechenden
+Zahlen:
+
+| Fall | ohne #14 |
+|---|---|
+| 6 gleichzeitige Erfassungen | `{0: 10111, 1: None, 2: None, 3: 10444, 4: None, 5: 10666}` |
+| erneut „an die Logistik" nach Abspaltung von 4.000 | `quantity_production` zurück auf 10.000 statt 6.000 |
+| `item_index: "0"` | 500 statt einer Meldung |
+
+Die Lager- und Muster-Suiten (`samples`, `sample_from_packing_item`,
+`warehouse_incoming*`, `warehouse_palette_grouping`, `anonym_toggle`,
+`packlist_laufzettel`, `split_off`, `lager_pick`) liefern auf beiden Ständen
+**identisch 121 passed / 8 failed**; die acht sind vorbestehend und
+datenabhängig (sie suchen Bestellungen und Lieferanten, die es auf einer
+frischen Datenbank nicht gibt).

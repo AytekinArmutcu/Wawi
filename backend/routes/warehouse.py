@@ -6,6 +6,8 @@ from typing import List, Optional
 from datetime import datetime, timezone
 import uuid
 
+from pymongo import ReturnDocument
+
 from models import User
 from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
@@ -15,6 +17,39 @@ from .helpers import (
 )
 
 router = APIRouter()
+
+
+# ============================================================================
+# POSITIONSWEISES SCHREIBEN (AUDIT.md #14)
+# ============================================================================
+#
+# Wareneingang und "an die Logistik geben" lasen die Bestellung, aenderten
+# *eine* Position in der gelesenen Kopie und schrieben mit
+# ``{"$set": {"items": items_list}}`` das **ganze Array** zurueck. Erfassen
+# zwei Mitarbeiter gleichzeitig die Ist-Mengen zweier Positionen derselben
+# Bestellung, gewinnt der letzte Schreibvorgang und die Menge des ersten ist
+# weg - ohne Fehlermeldung.
+#
+# Geschrieben wird deshalb nur noch das eine Feld ueber seinen Positionspfad
+# (``items.3.received_quantity``). Weil dieser Pfad aus dem Rumpf der Anfrage
+# stammt, muss der Index vorher wirklich ein ``int`` sein - sonst liesse sich
+# ein beliebiges Feld beschreiben.
+
+
+def _positionsindex(wert, anzahl: int):
+    """Der Index als echter ``int`` im gueltigen Bereich, sonst ``None``."""
+    if isinstance(wert, bool) or not isinstance(wert, int):
+        return None
+    if wert < 0 or wert >= anzahl:
+        return None
+    return wert
+
+
+def _menge(wert):
+    """Eine nicht-negative Zahl, sonst ``None``."""
+    if isinstance(wert, bool) or not isinstance(wert, (int, float)):
+        return None
+    return wert if wert >= 0 else None
 
 
 # Automatisch gesetzter Notiztext des "Rest in KW eintragen"-Buttons im
@@ -351,31 +386,48 @@ async def receive_items(data: dict = Body(...), current_user: User = Depends(get
             continue
         
         items = order.get("items", [])
-        if item_index < 0 or item_index >= len(items):
+        idx = _positionsindex(item_index, len(items))
+        if idx is None:
             results.append({"order_id": order_id, "error": "Invalid item index"})
             continue
+        received_qty = _menge(received_qty)
+        if received_qty is None:
+            results.append({"order_id": order_id, "item_index": idx,
+                            "error": "Ungueltige Menge"})
+            continue
         
-        # Save as received_quantity (Ist-Menge in Wareneingang)
-        items[item_index]["received_quantity"] = received_qty
-        
-        # Recalculate total_received
-        total_received = sum(it.get("received_quantity", 0) or 0 for it in items)
-        
-        await db.purchase_orders.update_one(
+        # Nur dieses eine Feld schreiben, nicht das ganze `items`-Array
+        # (AUDIT.md #14) - sonst loescht die zweite gleichzeitige Erfassung die
+        # Menge der ersten.
+        aktuell = await db.purchase_orders.find_one_and_update(
             {"id": order_id},
             {"$set": {
-                "items": items,
-                "total_received": total_received,
-                "updated_at": datetime.now(timezone.utc).isoformat()
-            }}
+                f"items.{idx}.received_quantity": received_qty,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not aktuell:
+            results.append({"order_id": order_id, "error": "Order not found"})
+            continue
+        
+        # `total_received` ist eine reine Summe ueber die Positionen. Sie wird
+        # aus dem frisch zurueckgegebenen Dokument neu gebildet, damit sie zu
+        # einem Stand passt, den es wirklich gab.
+        positionen = aktuell.get("items", [])
+        await db.purchase_orders.update_one(
+            {"id": order_id},
+            {"$set": {"total_received": sum(
+                it.get("received_quantity", 0) or 0 for it in positionen)}},
         )
         
         # Tolerance check: Soll = delivered_quantity (from Produktionsplan), Ist = received_quantity
-        expected = items[item_index].get("delivered_quantity", 0) or items[item_index].get("quantity", 0)
+        position = positionen[idx]
+        expected = position.get("delivered_quantity", 0) or position.get("quantity", 0)
         tolerance = check_tolerance(expected, received_qty)
         results.append({
             "order_id": order_id,
-            "item_index": item_index,
+            "item_index": idx,
             "delivered_quantity": received_qty,
             "tolerance": tolerance
         })
@@ -402,11 +454,22 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
             continue
 
         items_list = order.get("items", [])
-        if item_index < 0 or item_index >= len(items_list):
+        idx = _positionsindex(item_index, len(items_list))
+        if idx is None:
             results.append({"order_id": order_id, "error": "Invalid item index"})
             continue
 
-        item = items_list[item_index]
+        item = items_list[idx]
+        # Zweimal senden legte bisher entweder ein zweites Packing-Item an oder
+        # setzte die Menge des vorhandenen wieder auf die volle Ist-Menge -
+        # eine bereits abgespaltene Teilmenge war damit doppelt im Umlauf
+        # (AUDIT.md #14, CLAUDE.md 5.5a). Die Oberflaeche blendet den Knopf
+        # danach aus; hier faellt der Fall zwischen zwei Nutzern.
+        if item.get("sent_to_logistics"):
+            results.append({"order_id": order_id, "item_index": idx,
+                            "error": "Position wurde bereits an die Logistik gegeben"})
+            continue
+
         received_qty = item.get("received_quantity") or 0
         if received_qty <= 0:
             results.append({"order_id": order_id, "error": "No received quantity"})
@@ -419,17 +482,10 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
             results.append({"order_id": order_id, "error": "Gesamte Menge als Muster gebucht"})
             continue
 
-        # Mark as sent on the order item
-        items_list[item_index]["sent_to_logistics"] = True
-        await db.purchase_orders.update_one(
-            {"id": order_id},
-            {"$set": {"items": items_list, "updated_at": datetime.now(timezone.utc).isoformat()}}
-        )
-
         # Create packing item if not already existing
         existing_packing = await db.packing_items.find_one({
             "purchase_order_id": order_id,
-            "position_number": item.get("position_number", item_index + 1)
+            "position_number": item.get("position_number", idx + 1)
         })
 
         if not existing_packing:
@@ -475,7 +531,7 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
                 "article_name": item.get("article_name"),
                 "variant_id": item.get("variant_id"),
                 "variant_number": item.get("variant_number"),
-                "position_number": item.get("position_number", item_index + 1),
+                "position_number": item.get("position_number", idx + 1),
                 "width": item.get("width"),
                 "length": item.get("length"),
                 "height": item.get("height"),
@@ -509,12 +565,26 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
             }
             await db.packing_items.insert_one(packing_item)
         else:
-            await db.packing_items.update_one(
-                {"purchase_order_id": order_id, "position_number": item.get("position_number", item_index + 1)},
-                {"$set": {"quantity_production": net_qty, "updated_at": datetime.now(timezone.utc).isoformat()}}
-            )
+            # Altbestand ohne `sent_to_logistics`: die vorhandene Position
+            # bleibt **unangetastet**. Sie kann laengst geteilt, eingelagert
+            # oder verpackt sein; `quantity_production` absolut auf die
+            # Ist-Menge zu setzen machte aus 6.000 Rest wieder 10.000.
+            results.append({
+                "order_id": order_id, "item_index": idx,
+                "error": (f"Zur Position existiert bereits eine Logistik-Position "
+                          f"ueber {existing_packing.get('quantity_production')} Stk."),
+            })
+            continue
 
-        results.append({"order_id": order_id, "item_index": item_index, "sent": True})
+        # Das Kennzeichen **nach** dem Anlegen setzen, und nur dieses eine Feld:
+        # bricht der Insert ab, gilt die Position weiterhin als offen.
+        await db.purchase_orders.update_one(
+            {"id": order_id},
+            {"$set": {f"items.{idx}.sent_to_logistics": True,
+                      "updated_at": datetime.now(timezone.utc).isoformat()}},
+        )
+
+        results.append({"order_id": order_id, "item_index": idx, "sent": True})
 
     # Auto-group packing items by order: items from the same order share a freight_group_id
     processed_orders = set()

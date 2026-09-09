@@ -524,6 +524,15 @@ bleibt der Endpunkt allgemein (Tests hängen daran).
 > Packing-Item existiert. Fehlt es, legt der Wareneingang die **volle Menge
 > erneut** an — obwohl sie längst abgespalten wurde. Die leere Position ist der
 > Beleg „erledigt", deshalb wird sie nur ausgeblendet.
+>
+> Seit 2026-09-09 hängt der zweite Riegel an der **Bestellposition**
+> (AUDIT.md #14): `send_to_logistics` lehnt eine Position mit
+> `sent_to_logistics` ab, statt eine zweite Logistik-Position anzulegen oder
+> die Menge der vorhandenen absolut auf die Ist-Menge zu setzen. Das Kennzeichen
+> wird **nach** dem Insert gesetzt und wie jede Positionsänderung im
+> Wareneingang über seinen Feldpfad (`items.{i}.…`) geschrieben — nie mehr das
+> ganze `items`-Array, sonst löscht die zweite gleichzeitige Erfassung die
+> Menge der ersten.
 
 Weil Lagerware damit nicht mehr über die Pickliste erreichbar ist, gibt es im
 Lagerbestand-Tab je Einzelposition **Menge korrigieren**
@@ -914,6 +923,37 @@ eingebetteter `factur-x.xml`. Der E-Mail-Versand hängt dasselbe PDF an. XRechnu
   Rechnungsliste liefert `einvoice_ready` + `einvoice_errors` je Rechnung
   (ein Batch-Query, keine N+1) und zeigt ein Warn-Badge.
 - Gutschriften laufen über denselben Weg (`TypeCode` 381), Storno über 384.
+
+### 5.6a Eine gebuchte Rechnung ist unveränderlich
+
+Seit 2026-09-09 (AUDIT.md #13) hat die Rechnung eine Richtung. Drei Wächter in
+`routes/invoices.py`, aufgerufen an den Endpunkten:
+
+| Weg | nach `paid`/`storniert` oder DATEV-Export |
+|---|---|
+| `PUT /invoices/{id}`, `DELETE` | **409** (`assert_aenderbar`) |
+| `PUT /invoices/{id}/status` | nur noch *in* einen Endstand hinein, nie heraus |
+| Storno, Gutschrift | **erlaubt**, aber nie beide zur selben Rechnung |
+
+> **Der DATEV-Export sperrt den Inhalt, nicht den Zahlungsweg.** Eine
+> exportierte Rechnung wird später bezahlt, und Storno bzw. Gutschrift sind
+> gerade die richtigen Wege, einen gebuchten Beleg zu korrigieren. Ein
+> pauschales „exportiert ⇒ nichts geht mehr" hätte genau die zwei Wege
+> blockiert, die eine falsche Rechnung heilen.
+
+- `FINALE_STATUS = ("paid", "storniert")` — `cancelled` steht bewusst nicht
+  drin: der Status ist über die Oberfläche gar nicht erreichbar, und ein
+  Endstand, aus dem man nicht mehr herauskommt, wäre dort eine Falle.
+- **Gelöscht wird nur ohne Folgebelege** (`folgebelege_der_rechnung`:
+  Gutschrift, Storno, Schlussrechnung, Mahnung). Das Storno-Dokument selbst
+  bleibt löschbar — es ist der Kindbeleg, sein Original steht ohnehin auf
+  `storniert`.
+- `mark-vorkasse` setzt `paid` **nur, wenn die Vorauszahlung den Beleg deckt**,
+  und lehnt eine zweite Vorkasse sowie eine Rechnung mit bereits erfassten
+  Zahlungen ab. `create-final-invoice` gibt es je Vorkasse genau einmal.
+- **Folge für Tests:** Belege in einem Endzustand lassen sich nicht mehr über
+  die API aufräumen. `test_invoice_status_guards.py` räumt deshalb direkt über
+  die Datenbank auf, gefiltert über eine eigene Laufmarke in `notes`.
 
 ### 5.7 DATEV-Export
 
