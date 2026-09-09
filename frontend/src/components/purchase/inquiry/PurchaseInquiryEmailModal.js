@@ -292,7 +292,13 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
         toast({ title: "Erfolg", description: `E-Mail an ${successCount} Empfänger gesendet${attachmentText}${failCount > 0 ? ` (${failCount} fehlgeschlagen)` : ''}` });
         setRecipientEmails([]); setCustomEmail('');
       }
-      if (failCount > 0 && successCount === 0) { toast({ title: "Fehler", description: "E-Mails konnten nicht gesendet werden", variant: "destructive" }); }
+      if (failCount > 0 && successCount === 0) {
+        // Der Grund steht seit AUDIT.md #16 im Fehlerobjekt (502/503 statt
+        // eines stillen 200) und gehoert dem Nutzer gesagt — "Key fehlt" und
+        // "Adresse abgelehnt" verlangen ganz verschiedene Reaktionen.
+        const grund = results.find(r => r.status === 'rejected')?.reason?.response?.data?.detail;
+        toast({ title: "Fehler", description: grund || "E-Mails konnten nicht gesendet werden", variant: "destructive" });
+      }
       setSelectedAttachments([]);
     } catch (error) {
       toast({ title: "Fehler", description: error.response?.data?.detail || "E-Mail konnte nicht gesendet werden", variant: "destructive" });

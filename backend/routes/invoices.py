@@ -23,7 +23,7 @@ from .helpers import (
     generate_storno_number,
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers, inline_pdf,
-    filter_update, INVOICE_GESPERRT,
+    filter_update, INVOICE_GESPERRT, assert_mail_versendet,
 )
 from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
 
@@ -2284,11 +2284,14 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
         attachments=attachments
     )
 
-    if result.get("success"):
-        await db.invoices.update_one(
-            {"id": invoice_id},
-            {"$set": {"status": "sent", "updated_at": datetime.now(timezone.utc)}}
-        )
+    # Der teuerste Fall des Befunds: die Rechnung galt als versendet, obwohl
+    # sie nie ankam - Zahlungs- und Mahnfristen liefen von einem Datum, an dem
+    # nichts passiert ist (AUDIT.md #16).
+    assert_mail_versendet(result, "Die Rechnung")
+    await db.invoices.update_one(
+        {"id": invoice_id},
+        {"$set": {"status": "sent", "updated_at": datetime.now(timezone.utc)}}
+    )
 
     return result
 

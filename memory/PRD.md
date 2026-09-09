@@ -3820,3 +3820,142 @@ Die Lager- und Muster-Suiten (`samples`, `sample_from_packing_item`,
 **identisch 121 passed / 8 failed**; die acht sind vorbestehend und
 datenabhängig (sie suchen Bestellungen und Lieferanten, die es auf einer
 frischen Datenbank nicht gibt).
+
+---
+
+### Sammelbelege reservieren ihre Quellen (Audit-Befund #15) – 2026-09-09
+
+**Problem.** `POST /sales-quotes/combine` und `POST /purchase-orders/combine`
+liefen in dieser Reihenfolge: Quellen lesen und prüfen → Sammelbeleg
+**einfügen** → Quellen per `update_many` auf `merged` setzen. Der Filter des
+Updates trug weder den Status noch `merged_into` — beides stand nur in der
+vorgelagerten Prüfung.
+
+Zwischen Prüfung und Markierung liegt ein Fenster. Zwei Nutzer, die
+überlappende Belege kombinieren, erzeugen dieselben Positionen in **zwei**
+Sammelbelegen; beide verbrauchen eine Beleg- und Projektnummer, und die
+gemeinsame Quelle zeigt am Ende nur auf einen davon. Fachlich: dieselbe Ware
+zweimal angeboten bzw. zweimal bestellt. Scheiterte der letzte Schritt, stand
+der Sammelbeleg schon in der Datenbank, während die Quellen weiter im Ablauf
+waren.
+
+**Fix.** Die Reihenfolge ist umgedreht — **erst reservieren, dann einfügen** —
+und die Bedingung steht im Filter. Gemeinsame Logik in
+`routes/helpers/merging.py`, weil beide Endpunkte sie brauchen und eine zweite
+Spiegelung im Repo genau das ist, wovor CLAUDE.md §7 warnt.
+
+```python
+reserviert = await reserviere_quellen(
+    db.sales_quotes, quotes, quote_number,
+    {"status": {"$in": list(COMBINABLE_QUOTE_STATUS)}}, "quote_number", "Angebot")
+try:
+    await db.sales_quotes.insert_one(combined)
+except Exception:
+    await gib_quellen_frei(db.sales_quotes, reserviert, quote_number)
+    raise
+```
+
+**Zwei Details, die leicht falsch werden:**
+
+- **Der Rollback stellt den *ursprünglichen* Status wieder her**, nicht `draft`.
+  Der Vorschlag im Audit setzte pauschal auf `draft` — ein versendetes Angebot
+  wäre danach wieder ein Entwurf. `find_one_and_update` mit
+  `ReturnDocument.BEFORE` liefert den Zustand vorher, daher kommt der Wert.
+- **Freigegeben wird nur, was derselbe Aufruf reserviert hat**: der Filter des
+  Rollbacks enthält `merged_into: <eigene Nummer>`.
+
+Es gibt keine Transaktion (MongoDB ohne Replica Set, §2), deshalb Beleg für
+Beleg mit Rücknahme bei Teilerfolg. Im Einkauf steht die Statusliste jetzt als
+`NICHT_KOMBINIERBARE_BESTELLSTATUS` an einer Stelle und wird von Meldung und
+Filter gemeinsam benutzt.
+
+**Betroffene Dateien:** `backend/routes/helpers/merging.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/sales.py`,
+`backend/routes/purchase.py`, `backend/tests/test_combine_reservation.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_combine_reservation.py` → **7 passed**,
+fünf Läufe hintereinander stabil. Gegen den Stand **ohne** #15 scheitern die
+beiden Gleichzeitigkeits-Tests in zwei von drei Läufen mit
+
+```
+genau ein Sammelangebot erwartet, Codes: [200, 200]
+```
+
+— also zwei Sammelbelege über dieselbe Quelle. Dass es nicht in *jedem* Lauf
+auftritt, gehört zur Natur des Fehlers: serialisieren die beiden Aufrufe
+zufällig, fängt ihn die alte Vorprüfung ab. Die Kombinier-Suiten
+(`combine_orders_hardening`, `combine_purchase_orders`, `combine_sales_quotes`,
+`prospect_conversion_combined_order`, `refactoring_iter119`, `permissions`)
+liefern auf beiden Ständen **identisch 71 passed / 6 failed** (vorbestehend,
+datenabhängig).
+
+---
+
+### Ein gescheiterter Mailversand ist ein Fehler (Audit-Befund #16) – 2026-09-09
+
+**Problem.** `email_service.send_email` fängt jede Resend-Exception ab und gibt
+`{"success": False, "error": ...}` zurück. Alle sechs Versand-Routen reichten
+das unverändert mit **HTTP 200** weiter, und kein Aufrufer im Frontend prüfte
+`res.data.success`. Fehlte der Key oder griff ein Rate-Limit, sah der Anwender
+„Versendet", das Fenster schloss sich — und nichts war raus.
+
+Bei der Rechnung ist das mehr als ein Anzeigefehler: der Kunde hat sie nie
+bekommen, während Zahlungs- und Mahnfristen von einem Versand laufen, den es
+nie gab.
+
+**Fix.** Ein Wächter in `routes/helpers/mail_result.py`, aufgerufen **vor**
+jeder Statusänderung am Beleg — ein Beleg gilt nur dann als versendet, wenn er
+es auch ist. Die Statuswahl trennt zwei Ursachen, weil sie verschiedene Leute
+betreffen:
+
+| Status | Ursache | wer handelt |
+|---|---|---|
+| **503** | `RESEND_API_KEY` fehlt, der Dienst ist nicht eingerichtet | der Betreiber; ein zweiter Versuch hilft nicht |
+| **502** | Versand unterwegs gescheitert (Rate-Limit, abgelehnte Adresse, Ausfall) | der Anwender; später kann es klappen |
+
+Unterschieden wird über ein neues, maschinenlesbares Feld `reason` im Ergebnis
+des Mailservice — nicht über den Text der Meldung. Der Servicetext geht
+zusätzlich vollständig ins Log und **gekürzt auf 300 Zeichen** an den Aufrufer,
+weil er in einer Fehlermeldung der Oberfläche landet.
+
+Mitgenommen: die Abweichungs-Mail im Wareneingang meldete einen Ausfall bei
+Resend als eigenen Fehler (500) und schrieb ihren Positionspfad aus einem
+ungeprüften `item_index` — beides jetzt wie im Rest des Wareneingangs (§#14).
+
+**Frontend.** Alle vier Aufrufer hatten bereits einen `catch` mit
+Fehler-Toast — der Fix im Backend reicht also, damit die Meldung ankommt.
+Ergänzt wurde nur die Einkaufsanfrage: schlagen dort *alle* Empfänger fehl,
+nannte sie bisher keinen Grund, obwohl „Key fehlt" und „Adresse abgelehnt"
+ganz verschiedene Reaktionen verlangen.
+
+**Betroffene Dateien:** `backend/routes/helpers/mail_result.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/services/email_service.py`,
+`backend/routes/sales.py`, `backend/routes/purchase.py`,
+`backend/routes/invoices.py`, `backend/routes/warehouse.py`,
+`frontend/src/components/purchase/inquiry/PurchaseInquiryEmailModal.js`,
+`backend/tests/test_mail_versand_fehler.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_mail_versand_fehler.py` → **12 passed**.
+
+Der Aufbau des Tests ist der Punkt, an dem hier am meisten schiefgehen kann:
+**mit gültigem Key verschickt Resend echte Post** (§5.9). Geprüft wird deshalb
+ohne Netz — die Wächterfunktion direkt, und **statisch**, dass jede Route, die
+`send_email` aufruft, das Ergebnis auch prüft. Genau das war der Befund: die
+Prüfung fehlte flächendeckend. Derselbe Sucher über beide Stände:
+
+```
+ALTER STAND (main): 6 Versandstellen ohne Ergebnisprüfung
+    invoices.py:2280  purchase.py:2016  purchase.py:2705
+    sales.py:1981     sales.py:2691     warehouse.py:791
+NEUER STAND: 0
+```
+
+Die Endpunkte wirklich anzusprechen, verlangt einen Stand **ohne** Key — dort
+steigt `send_email` in der ersten Zeile aus. Weil ein Test das dem Server nicht
+ansehen kann, läuft dieser Teil nur mit ausdrücklicher Zusage
+(`MAIL_TESTSTAND_OHNE_KEY=1`). Genommen wird dafür die **Abweichungs-Mail**:
+sie ist die einzige Versand-Route ohne PDF-Anhang und damit die einzige, die
+auf einem Rechner ohne passendes Pango überhaupt bis zum Mailversand kommt.
+Die fünf Beleg-Versender sind end-to-end **nicht** geprüft — dieselbe Grenze
+wie beim PDF-Rendering.

@@ -13,7 +13,7 @@ from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers import (
     get_db, get_current_user, generate_invoice_number,
-    find_confirmation_for_order,
+    find_confirmation_for_order, assert_mail_versendet,
 )
 
 router = APIRouter()
@@ -767,15 +767,17 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
             status_code=400,
             detail="Abweichungs-Mail braucht einen Bezug auf die Bestellposition",
         )
-    if not isinstance(order_id, str) or not isinstance(item_index, int):
+    if not isinstance(order_id, str):
         raise HTTPException(status_code=422, detail="Ungültiger Belegbezug")
 
     db = get_db()
     order = await db.purchase_orders.find_one({"id": order_id})
     if not order:
         raise HTTPException(status_code=404, detail="Bestellung nicht gefunden")
-    items = order.get("items") or []
-    if item_index < 0 or item_index >= len(items):
+    # Derselbe Prüfer wie im Wareneingang: aus dem Index wird unten ein Feldpfad
+    # (`items.{i}.deviation_email_sent`), er muss ein echter `int` sein.
+    idx = _positionsindex(item_index, len(order.get("items") or []))
+    if idx is None:
         raise HTTPException(status_code=404, detail="Position nicht gefunden")
 
     to_email = clean_recipient(data.get("to_email"), "to_email")
@@ -794,17 +796,17 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
         html_content=html
     )
 
-    if result.get("success"):
-        await db.purchase_orders.update_one(
-            {"id": order_id},
-            {"$set": {
-                f"items.{item_index}.deviation_email_sent": True,
-                f"items.{item_index}.deviation_email_sent_at": datetime.now(timezone.utc).isoformat()
-            }}
-        )
-        return {"success": True, "message": f"E-Mail an {to_email} gesendet"}
-    else:
-        raise HTTPException(status_code=500, detail=result.get("error", "E-Mail konnte nicht gesendet werden"))
+    # Derselbe Weg wie in den fünf Beleg-Versendern (AUDIT.md #16); vorher stand
+    # hier ein 500, was einen Ausfall bei Resend als eigenen Fehler auswies.
+    assert_mail_versendet(result, "Die Abweichungs-Mail")
+    await db.purchase_orders.update_one(
+        {"id": order_id},
+        {"$set": {
+            f"items.{idx}.deviation_email_sent": True,
+            f"items.{idx}.deviation_email_sent_at": datetime.now(timezone.utc).isoformat()
+        }}
+    )
+    return {"success": True, "message": f"E-Mail an {to_email} gesendet"}
 
 
 @router.post("/warehouse/incoming/reorder")

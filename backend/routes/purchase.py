@@ -24,12 +24,19 @@ from .helpers import (
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
+    reserviere_quellen, gib_quellen_frei, assert_mail_versendet,
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
+
+#: Aus diesen Staenden geht eine Bestellung nicht mehr in einen Sammelbeleg -
+#: sie ist beim Lieferanten, unterwegs oder selbst schon zusammengefuehrt.
+#: Die Liste steht an *einer* Stelle und wird sowohl fuer die Meldung als auch
+#: fuer den Filter des Reservierungs-Updates benutzt (AUDIT.md #15).
+NICHT_KOMBINIERBARE_BESTELLSTATUS = ("ordered", "delivered", "completed", "merged")
 
 
 # Felder, die eine Einkaufsanfrage in die verknüpfte Verkaufsanfrage zurückspiegelt.
@@ -1051,7 +1058,8 @@ async def combine_purchase_orders(data: dict, current_user: User = Depends(get_c
         raise HTTPException(status_code=400, detail="Alle Bestellungen müssen denselben Lieferanten haben")
     
     # Validate: all must be in combinable status (not ordered/delivered/completed/merged)
-    non_combinable = [o["order_number"] for o in orders if o.get("status") in ("ordered", "delivered", "completed", "merged")]
+    non_combinable = [o["order_number"] for o in orders
+                      if o.get("status") in NICHT_KOMBINIERBARE_BESTELLSTATUS]
     if non_combinable:
         raise HTTPException(status_code=400, detail=f"Folgende Bestellungen können nicht kombiniert werden (bereits versendet/abgeschlossen): {', '.join(non_combinable)}")
     
@@ -1120,19 +1128,24 @@ async def combine_purchase_orders(data: dict, current_user: User = Depends(get_c
         "updated_at": None
     }
     
-    await db.purchase_orders.insert_one(new_order)
-    
-    # Mark old orders as merged
-    for order in orders:
-        await db.purchase_orders.update_one(
-            {"id": order["id"]},
-            {"$set": {
-                "status": "merged",
-                "merged_into": new_order_number,
-                "updated_at": datetime.now(timezone.utc).isoformat()
-            }}
-        )
-    
+    # **Erst reservieren, dann einfuegen** (AUDIT.md #15). Vorher lief es
+    # andersherum, und der Status stand nur in einer vorgelagerten Pruefung,
+    # nicht im Filter: zwei gleichzeitige Aufrufe ueber ueberlappende
+    # Bestellungen erzeugten zwei Sammelbestellungen ueber dieselben Positionen.
+    reserviert = await reserviere_quellen(
+        db.purchase_orders, orders, new_order_number,
+        {"status": {"$nin": list(NICHT_KOMBINIERBARE_BESTELLSTATUS)}},
+        "order_number", "Bestellung",
+    )
+
+    try:
+        await db.purchase_orders.insert_one(new_order)
+    except Exception:
+        # Sonst waeren die Quellen aus dem Ablauf, ohne dass es eine
+        # Sammelbestellung gibt, auf die sie zeigen.
+        await gib_quellen_frei(db.purchase_orders, reserviert, new_order_number)
+        raise
+
     return {**new_order, "_id": None}
 
 
@@ -2020,11 +2033,11 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
         attachments=attachments if attachments else None
     )
     
-    if result.get("success"):
-        await db.purchase_inquiries.update_one(
-            {"id": inquiry_id},
-            {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
-        )
+    assert_mail_versendet(result, "Die Einkaufsanfrage")
+    await db.purchase_inquiries.update_one(
+        {"id": inquiry_id},
+        {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
+    )
     
     return result
 
@@ -2709,10 +2722,10 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
         attachments=attachments
     )
     
-    if result.get("success"):
-        await db.purchase_orders.update_one(
-            {"id": order_id},
-            {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
-        )
+    assert_mail_versendet(result, "Die Bestellung")
+    await db.purchase_orders.update_one(
+        {"id": order_id},
+        {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
+    )
     
     return result
