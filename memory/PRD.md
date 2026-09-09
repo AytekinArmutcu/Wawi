@@ -3567,3 +3567,55 @@ A/B-Lauf über die gesamte Suite: null Tests, die nur im neuen Stand scheitern.
 > mit `git filter-repo` ist trotzdem sinnvoll — sie erfordert aber einen
 > Force-Push und ein Neu-Klonen aller Arbeitskopien und ist deshalb **nicht**
 > ohne ausdrückliche Freigabe ausgeführt worden.
+
+---
+
+### Konfiguration nur noch für Admins, mit Prüfung (Audit-Befund #11) – 2026-09-09
+
+**Problem.** `PUT /settings/business-rules` nahm ein rohes `dict` und schrieb
+es per `$set` in die Datenbank — für **jeden** angemeldeten Mitarbeiter. Daran
+hängen Nummernkreise, DATEV-Konten samt Berater- und Mandantennummer,
+Materialdichten, die Gewichtsformel und die Klischee-Rundung.
+
+Die **E-Mail-Anlagen** (z. B. die AGB, die mit jedem Angebot und jeder Rechnung
+an Kunden gehen) prüften nur die Dateiendung. `AGB.pdf` mit beliebigem Inhalt
+und beliebiger Größe ging damit durch.
+
+**Fix.**
+
+- `PUT /settings/business-rules` verlangt `require_admin`.
+- **Blockliste** `BUSINESS_RULE_BLOCKS`: unbekannte Top-Level-Schlüssel werden
+  mit 422 abgewiesen, der Rest gefiltert. Die Liste ist gegen das **echte**
+  Dokument abgeglichen (elf Blöcke plus `datev`), ein Test hält das fest —
+  eine zu enge Liste bräche sonst das Speichern der Einstellungsseite.
+- **Nummernkreis-Präfix** wird gegen `^[A-Z][A-Z0-9]{0,5}$` geprüft. Das ist
+  nicht nur Kosmetik: das Präfix wandert in den Dateinamen des erzeugten PDFs
+  (`pdf_service.generate_pdf`), mit `../` ließe sich außerhalb des Zielordners
+  schreiben (AUDIT.md #28, damit ebenfalls geschlossen).
+- **E-Mail-Anlagen**: `_pruefe_pdf_anlage` prüft Endung, Base64, Größe **und
+  die Magic Bytes** (`%PDF`). Der letzte Punkt ist der eigentliche: eine Datei
+  namens `AGB.pdf` mit ganz anderem Inhalt hätte sonst unter diesem Namen an
+  jeden Kunden gehen können.
+
+> **Oberfläche und Backend gehen jetzt zusammen.** `/settings/business-rules`
+> und `/settings/database` sind in `App.js` und in der Seitenleiste
+> `adminOnly`. Vorher sah ein Mitarbeiter mit `can_view_settings` beide Seiten
+> und bekam beim Speichern ein 403 — beim Datenbank-Reset war das schon vorher
+> so (im Bericht als eigener Nebenbefund vermerkt).
+
+**Betroffene Dateien:** `backend/routes/settings.py`,
+`backend/tests/test_settings_guard.py` (neu), `frontend/src/App.js`,
+`frontend/src/components/Sidebar.js`, `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_settings_guard.py` → **31 passed**.
+Geprüft sind die Präfix-Regel (inklusive `../../etc` und `..`), die
+Vollständigkeit der Blockliste gegen die im Betrieb vorhandenen Blöcke, die
+Anlagen-Prüfung (echtes PDF durch, HTML mit PDF-Namen abgewiesen, zu groß,
+kaputte Base64) und dass der Endpunkt tatsächlich `require_admin` trägt. Zwei
+Tests lesen `App.js` und `Sidebar.js` und stellen sicher, dass die Oberfläche
+dazu passt. Frontend `npx craco build` → „Compiled successfully".
+
+A/B-Lauf gegen den gemergten Stand ohne #11: **180/969/31 gegen 181/968/31**.
+Der eine Unterschied ist `test_split_off.py::test_los_ohne_herkunft_…`, der
+bekannte datenabhängige Test — er besteht isoliert auf **beiden** Ständen, und
+#11 fasst nur `settings.py` und zwei Frontend-Dateien an, nichts am Lager.

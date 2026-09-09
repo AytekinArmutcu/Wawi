@@ -14,7 +14,12 @@ from models import (
     ProductionPlanEntry, ProductionPlanEntryUpdate,
     Article, Customer, Supplier
 )
-from .helpers import get_db, get_current_user, filter_update
+import base64
+import binascii
+import re
+
+from utils.uploads import MAX_UPLOAD_BYTES
+from .helpers import get_db, get_current_user, filter_update, require_admin
 
 router = APIRouter()
 
@@ -164,12 +169,40 @@ async def get_email_attachment(attachment_id: str, current_user: User = Depends(
     return EmailAttachment(**attachment)
 
 
+def _pruefe_pdf_anlage(attachment) -> None:
+    """Endung, Groesse und **Inhalt** einer E-Mail-Anlage pruefen.
+
+    Der Magic-Byte-Test ist der eigentliche Punkt: eine Datei namens `AGB.pdf`
+    mit ganz anderem Inhalt haette sonst unter diesem Namen an jeden Kunden
+    gehen koennen.
+    """
+    if not (attachment.filename or "").lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files are allowed")
+
+    daten = attachment.file_data
+    if not daten:
+        return
+    try:
+        roh = base64.b64decode(daten, validate=True)
+    except (binascii.Error, ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="Anlage: ungueltige Base64-Daten")
+    if len(roh) > MAX_UPLOAD_BYTES:
+        grenze = MAX_UPLOAD_BYTES // (1024 * 1024)
+        raise HTTPException(status_code=413, detail=f"Anlage ist groesser als {grenze} MB")
+    if not roh.startswith(b"%PDF"):
+        raise HTTPException(status_code=422, detail="Anlage ist keine PDF-Datei")
+
+
 @router.post("/email-attachments", response_model=EmailAttachment)
 async def create_email_attachment(attachment: EmailAttachmentCreate, current_user: User = Depends(get_current_user)):
-    """Create a new email attachment (PDF only)"""
-    if not attachment.filename.lower().endswith('.pdf'):
-        raise HTTPException(status_code=400, detail="Only PDF files are allowed")
-    
+    """Neue E-Mail-Anlage anlegen - nur PDF.
+
+    Diese Dateien gehen mit **jedem** Angebot und jeder Rechnung an Kunden
+    (z. B. die AGB). Bis 2026-09-09 wurde nur die Dateiendung geprueft; der
+    Inhalt konnte beliebig sein und beliebig gross (AUDIT.md #11).
+    """
+    _pruefe_pdf_anlage(attachment)
+
     db = get_db()
     attachment_doc = EmailAttachment(
         name=attachment.name,
@@ -192,8 +225,8 @@ async def update_email_attachment(attachment_id: str, attachment: EmailAttachmen
     if not existing:
         raise HTTPException(status_code=404, detail="Attachment not found")
     
-    if attachment.file_data and not attachment.filename.lower().endswith('.pdf'):
-        raise HTTPException(status_code=400, detail="Only PDF files are allowed")
+    if attachment.file_data:
+        _pruefe_pdf_anlage(attachment)
     
     update_data = {
         "name": attachment.name,
@@ -511,23 +544,69 @@ async def get_business_rules(current_user: User = Depends(get_current_user)):
     return rules
 
 
+#: Die Bloecke, aus denen die Geschaeftsregeln bestehen. Alles andere faellt
+#: raus (AUDIT.md #11) - vorher landete jeder mitgeschickte Schluessel per
+#: rohem `$set` im Dokument.
+BUSINESS_RULE_BLOCKS = {
+    "cliche_cost_rounding", "die_cut_mapping", "druck_mapping",
+    "extra_beutel_rules", "folientyp_mapping", "material_mapping",
+    "number_sequences", "parcel_shipping", "print_cost_defaults",
+    "unit_settings", "weight_calculation", "datev",
+}
+
+#: Belegnummern-Praefix: Grossbuchstaben und Ziffern, hoechstens sechs.
+#: Bewusst eng, denn das Praefix wandert in den Dateinamen des erzeugten PDFs
+#: (`pdf_service.generate_pdf`) - mit `../` liesse sich sonst ausserhalb des
+#: Zielordners schreiben (AUDIT.md #28).
+_PREFIX = re.compile(r"^[A-Z][A-Z0-9]{0,5}$")
+
+
+def _pruefe_nummernkreise(sequenzen) -> None:
+    if sequenzen is None:
+        return
+    if not isinstance(sequenzen, dict):
+        raise HTTPException(status_code=422, detail="number_sequences muss ein Objekt sein")
+    for beleg, eintrag in sequenzen.items():
+        if not isinstance(eintrag, dict):
+            raise HTTPException(status_code=422, detail=f"number_sequences.{beleg} muss ein Objekt sein")
+        praefix = eintrag.get("prefix")
+        if praefix is None:
+            continue
+        if not isinstance(praefix, str) or not _PREFIX.match(praefix):
+            raise HTTPException(
+                status_code=422,
+                detail=(f"Ungueltiges Praefix '{praefix}' fuer {beleg}: erlaubt sind "
+                        "ein bis sechs Grossbuchstaben oder Ziffern."),
+            )
+
+
 @router.put("/settings/business-rules")
-async def update_business_rules(rules: dict, current_user: User = Depends(get_current_user)):
-    """Update business rules settings"""
+async def update_business_rules(rules: dict, current_user: User = Depends(require_admin)):
+    """Geschaeftsregeln aendern - **nur Admins** (AUDIT.md #11).
+
+    Hier haengen Nummernkreise, DATEV-Konten samt Berater- und
+    Mandantennummer, Materialdichten und die Gewichtsformel. Bis 2026-09-09
+    durfte das jeder angemeldete Mitarbeiter aendern, und der Rumpf ging als
+    rohes `dict` per `$set` in die Datenbank.
+    """
     from .helpers import invalidate_number_sequence_cache
     db = get_db()
-    
-    # Check if rules exist
-    existing = await db.business_rules.find_one()
-    
-    if existing:
-        await db.business_rules.update_one(
-            {"_id": existing["_id"]},
-            {"$set": rules}
+
+    unbekannt = set(rules) - BUSINESS_RULE_BLOCKS - {"_id"}
+    if unbekannt:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unbekannte Bloecke in den Geschaeftsregeln: {sorted(unbekannt)}",
         )
+    _pruefe_nummernkreise(rules.get("number_sequences"))
+    rules = {k: v for k, v in rules.items() if k in BUSINESS_RULE_BLOCKS}
+
+    existing = await db.business_rules.find_one()
+    if existing:
+        await db.business_rules.update_one({"_id": existing["_id"]}, {"$set": rules})
     else:
         await db.business_rules.insert_one(rules)
-    
+
     invalidate_number_sequence_cache()
     return {"success": True, "message": "Business rules updated"}
 
