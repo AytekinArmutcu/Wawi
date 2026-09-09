@@ -4322,3 +4322,32 @@ Test hätte also einen richtigen Wert angemahnt. Er prüft jetzt die Eigenschaft
 selbst statt einen Grenzwert. Die bestehenden Suiten `skonto_payment` und
 `dunning_mahnwesen` liefern auf beiden Ständen identisch 30 passed / 2 failed
 (vorbestehend).
+
+---
+
+### Der Zähler-Index ist eine Startbedingung (Audit-Befund #40) – 2026-09-09
+
+**Problem.** Belegnummern kommen aus persistenten Zählern (§5.3). Der
+Unique-Index auf `number_counters.key` trägt dabei die Nebenläufigkeit: legen
+zwei Anfragen denselben Zähler gleichzeitig erstmalig an, scheitert eine und
+zieht stattdessen regulär hoch. **Ohne ihn bekommen beide dieselbe Nummer.**
+Sein Anlegen wurde bei einem Fehler nur geloggt.
+
+**Fix.** Der Start bricht ab. Ein laufender Dienst ohne diesen Schutz ist
+schlechter als ein Dienst, der gar nicht erst startet: so fällt der Fehler beim
+Deploy auf statt Wochen später beim Steuerberater — und zwei Belege mit
+derselben Nummer sind in einer Buchhaltung nicht mehr zu reparieren. Die
+Meldung nennt die wahrscheinliche Ursache (Dubletten in der Sammlung) und was
+zu tun ist.
+
+Der Index auf `stock_articles` bleibt bewusst weich: dort geht es um zwei
+Festpreise für denselben Bestand — ärgerlich, aber heilbar, und der Endpunkt
+prüft es ohnehin selbst.
+
+**Betroffene Dateien:** `backend/server.py`,
+`backend/tests/test_startindizes.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_startindizes.py` → **4 passed**; ein Test
+hält die beiden Indizes gegeneinander, damit die Unterscheidung nicht
+verlorengeht. Der Teststand startet unverändert hoch (der Index existiert
+dort).
