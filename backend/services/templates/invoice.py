@@ -1,5 +1,6 @@
 """Invoice PDF Template - Professional German invoice matching ENOL design"""
 
+from services.pdf_security import esc, esc_multiline
 from utils.format import money_de
 
 
@@ -11,15 +12,15 @@ def render(*, invoice, customer_name, customer_address,
            tax_rows_html="", tax_notes=()):
 
     is_storno = invoice.get('is_storno', False)
-    storno_of_number = invoice.get('storno_of_invoice_number', '')
+    storno_of_number = esc(invoice.get('storno_of_invoice_number', ''))
     doc_title = "STORNORECHNUNG" if is_storno else "RECHNUNG"
     doc_label = "Stornorechnung" if is_storno else "Rechnung"
 
     sender_line = f"{company_name} | {company_street} | {company_plz_city}"
-    invoice_number = invoice.get('invoice_number', '')
-    delivery_note = invoice.get('delivery_note_number', '')
-    ordered_by = invoice.get('ordered_by', '')
-    ordered_date = invoice.get('ordered_date', '')
+    invoice_number = esc(invoice.get('invoice_number', ''))
+    delivery_note = esc(invoice.get('delivery_note_number', ''))
+    ordered_by = esc(invoice.get('ordered_by', ''))
+    ordered_date = esc(invoice.get('ordered_date', ''))
     if ordered_date and hasattr(ordered_date, 'strftime'):
         ordered_date = ordered_date.strftime('%d.%m.%Y')
     elif ordered_date and isinstance(ordered_date, str) and 'T' in ordered_date:
@@ -28,19 +29,19 @@ def render(*, invoice, customer_name, customer_address,
             ordered_date = datetime.fromisoformat(ordered_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
         except Exception:
             pass
-    reference = invoice.get('internal_reference', '')
+    reference = esc(invoice.get('internal_reference', ''))
     customer_number = invoice.get('customer_id', '')[:8] if invoice.get('customer_id') else ''
-    customer_vat = invoice.get('customer_vat_id', '')
-    delivery_terms = invoice.get('delivery_terms', '')
-    payment_text = invoice.get('payment_method_text', '')
-    foil_weight = invoice.get('foil_weight', '')
-    notes = invoice.get('notes', '')
+    customer_vat = esc(invoice.get('customer_vat_id', ''))
+    delivery_terms = esc(invoice.get('delivery_terms', ''))
+    payment_text = esc(invoice.get('payment_method_text', ''))
+    foil_weight = esc(invoice.get('foil_weight', ''))
+    notes = esc_multiline(invoice.get('notes', ''))
 
     # Delivery address
-    da_name = invoice.get('delivery_address_name', '')
-    da_street = invoice.get('delivery_address_street', '')
-    da_city = invoice.get('delivery_address_city', '')
-    da_country = invoice.get('delivery_address_country', '')
+    da_name = esc(invoice.get('delivery_address_name', ''))
+    da_street = esc(invoice.get('delivery_address_street', ''))
+    da_city = esc(invoice.get('delivery_address_city', ''))
+    da_country = esc(invoice.get('delivery_address_country', ''))
     delivery_addr_html = ""
     if da_name or da_street:
         da_parts = [p for p in [da_name, da_street, da_city, da_country] if p]
@@ -68,7 +69,7 @@ def render(*, invoice, customer_name, customer_address,
 
     tax_notes_html = ""
     if tax_notes:
-        notes_html = "<br>".join(str(n) for n in tax_notes if n)
+        notes_html = "<br>".join(esc(n) for n in tax_notes if n)
         if notes_html:
             tax_notes_html = (
                 '<div style="font-size: 8.5px; color: #444; margin-bottom: 10px;">'

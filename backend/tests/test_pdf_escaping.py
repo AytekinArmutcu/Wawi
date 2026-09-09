@@ -1,0 +1,260 @@
+"""
+Nutzertexte in Belegen werden escaped, und PDFs holen keine Ressourcen
+(AUDIT.md #5).
+
+Die Belege entstehen aus f-Strings. Ohne Escaping schliesst ein ``<`` im
+Firmennamen oder Artikeltext das umgebende Element, und alles Weitere ist
+Markup. Zusammen mit dem fehlenden ``url_fetcher`` liess sich damit
+
+    Musterfirma<a rel="attachment" href="file:///proc/self/environ">.</a>
+
+als Firmenname hinterlegen - jedes Angebot an diesen Kunden haette die
+Umgebungsvariablen des Servers als Anhang mitgeliefert.
+
+Geprueft wird das **erzeugte HTML**, nicht das gerenderte PDF: das Escaping
+sitzt in der HTML-Erzeugung, und so braucht der Test weder WeasyPrint noch
+funktionierende Schriftbibliotheken.
+"""
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("JWT_SECRET", "test-secret")
+os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
+
+from services.pdf_security import (  # noqa: E402
+    BlockedResourceError,
+    esc,
+    esc_multiline,
+    restricted_url_fetcher,
+)
+
+#: Auffaellig und eindeutig - taucht das roh im HTML auf, ist die Stelle offen.
+PAYLOAD = '<b>PWNED</b>'
+ESCAPED = '&lt;b&gt;PWNED&lt;/b&gt;'
+
+
+# ---------------------------------------------------------------------------
+# Ressourcen-Filter
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("url", [
+    "file:///etc/passwd",
+    "file:///C:/Windows/win.ini",
+    "http://127.0.0.1:8001/health",
+    "https://angreifer.example/x.png",
+    "ftp://irgendwo/x",
+    "//netzwerkpfad/x",
+])
+def test_externe_ressourcen_werden_blockiert(url):
+    with pytest.raises(BlockedResourceError):
+        restricted_url_fetcher(url)
+
+
+def test_eingebettete_daten_bleiben_erlaubt():
+    """Das Firmenlogo liegt als data:-URI in den Einstellungen."""
+    ergebnis = restricted_url_fetcher(
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    assert ergebnis  # WeasyPrint bekommt ein Dict mit den Bilddaten
+
+
+def test_alle_weasyprint_aufrufe_nutzen_den_filter():
+    """Ein vergessener Aufruf waere das Loch, um das es hier geht."""
+    wurzel = Path(__file__).resolve().parents[1]
+    treffer = []
+    for datei in wurzel.rglob("*.py"):
+        if "tests" in datei.parts or ".venv" in datei.parts:
+            continue
+        for nr, zeile in enumerate(datei.read_text(encoding="utf-8").splitlines(), 1):
+            if "weasyprint.HTML(" in zeile and "url_fetcher" not in zeile:
+                treffer.append(f"{datei.relative_to(wurzel)}:{nr}")
+    assert not treffer, "WeasyPrint ohne url_fetcher: " + ", ".join(treffer)
+
+
+# ---------------------------------------------------------------------------
+# Escape-Helfer
+# ---------------------------------------------------------------------------
+
+def test_esc_grundfaelle():
+    assert esc('<b>x</b>') == '&lt;b&gt;x&lt;/b&gt;'
+    assert esc(None) == ''
+    assert esc(0) == '0'
+    assert esc('a & b') == 'a &amp; b'
+
+
+def test_esc_escaped_auch_anfuehrungszeichen():
+    """Werte landen auch in Attributen (src, alt) - ohne das braeche man aus."""
+    assert '"' not in esc('x" onerror="alert(1)')
+
+
+def test_esc_multiline_behaelt_umbrueche():
+    assert esc_multiline("Zeile1\nZeile2") == "Zeile1<br>Zeile2"
+    assert esc_multiline("<b>x</b>\ny") == "&lt;b&gt;x&lt;/b&gt;<br>y"
+
+
+# ---------------------------------------------------------------------------
+# Erzeugtes Beleg-HTML
+# ---------------------------------------------------------------------------
+
+def _kunde():
+    return {
+        "company": f"Musterfirma{PAYLOAD}",
+        "first_name": f"Vor{PAYLOAD}",
+        "last_name": f"Nach{PAYLOAD}",
+        "billing_address": {
+            "street": f"Strasse{PAYLOAD}",
+            "postal_code": f"12345{PAYLOAD}",
+            "city": f"Stadt{PAYLOAD}",
+            "country": f"Land{PAYLOAD}",
+        },
+    }
+
+
+def _position(nr=1):
+    return {
+        "position_number": nr,
+        "article_name": f"Beutel{PAYLOAD}",
+        "article_number": f"ART{PAYLOAD}",
+        "variant_number": f"VAR{PAYLOAD}",
+        "description": f"Beschreibung{PAYLOAD}",
+        "quantity": 1000,
+        "price_per_1000": 100.0,
+        "unit_price": 0.1,
+        "total_price": 100.0,
+        "tax_rate": 19,
+        "material": f"Material{PAYLOAD}",
+        "material_look": f"Look{PAYLOAD}",
+        "print_motif": f"Motiv{PAYLOAD}",
+        "print_sides": f"Seiten{PAYLOAD}",
+        "color_count": f"Farben{PAYLOAD}",
+        "notes": f"Notiz{PAYLOAD}",
+    }
+
+
+def _service():
+    from services.pdf_service import PDFService
+    s = PDFService()
+    s.set_company_info({
+        "company_name": f"EigeneFirma{PAYLOAD}",
+        "street": f"EigeneStrasse{PAYLOAD}",
+        "city": f"EigeneStadt{PAYLOAD}",
+        "postal_code": "11111",
+        "phone": f"Tel{PAYLOAD}",
+        "email": f"mail{PAYLOAD}@x.de",
+        "managing_director": f"Chef{PAYLOAD}",
+        "iban": f"DE00{PAYLOAD}",
+    })
+    return s
+
+
+def _pruefe(html: str, wo: str):
+    """Kein rohes Markup aus Nutzerdaten, und die escapte Form ist da."""
+    assert PAYLOAD not in html, f"{wo}: ungeescapter Nutzertext im HTML"
+    assert ESCAPED in html, f"{wo}: Nutzertext taucht gar nicht auf - Test trifft nicht"
+
+
+def test_rechnung():
+    rechnung = {
+        "invoice_number": f"AR-2026-00001{PAYLOAD}",
+        "invoice_date": "2026-01-01",
+        "due_date": "2026-01-31",
+        "items": [_position()],
+        "notes": f"Bemerkung{PAYLOAD}",
+        "delivery_terms": f"Lieferbedingung{PAYLOAD}",
+        "ordered_by": f"Besteller{PAYLOAD}",
+        "customer_vat_id": f"DE{PAYLOAD}",
+        "delivery_note_number": f"LS{PAYLOAD}",
+    }
+    _pruefe(_service().generate_invoice_html(rechnung, _kunde()), "Rechnung")
+
+
+def test_angebot():
+    angebot = {
+        "quote_number": f"ANG-2026-00001{PAYLOAD}",
+        "items": [_position()],
+        "notes": f"Bemerkung{PAYLOAD}",
+        "subtotal": 100.0, "tax_amount": 19.0, "total_amount": 119.0,
+    }
+    _pruefe(_service().generate_sales_quote_html(angebot, _kunde()), "Angebot")
+
+
+def test_auftragsbestaetigung():
+    ab = {
+        "confirmation_number": f"AB-2026-00001{PAYLOAD}",
+        "items": [_position()],
+        "notes": f"Bemerkung{PAYLOAD}",
+        "subtotal": 100.0, "tax_amount": 19.0, "total_amount": 119.0,
+    }
+    _pruefe(_service().generate_order_confirmation_html(ab, _kunde()), "Auftragsbestaetigung")
+
+
+def test_gutschrift():
+    gs = {
+        "credit_note_number": f"GS-2026-00001{PAYLOAD}",
+        "items": [_position()],
+        "notes": f"Bemerkung{PAYLOAD}",
+        "reason": f"Grund{PAYLOAD}",
+    }
+    _pruefe(_service().generate_credit_note_html(gs, _kunde()), "Gutschrift")
+
+
+def _lieferant():
+    return {
+        "name": f"Lieferant{PAYLOAD}",
+        "street": f"LStrasse{PAYLOAD}",
+        "postal_code": "54321",
+        "city": f"LStadt{PAYLOAD}",
+        "country": f"LLand{PAYLOAD}",
+        "contacts": [{"first_name": f"LVor{PAYLOAD}", "last_name": f"LNach{PAYLOAD}",
+                      "email": f"l{PAYLOAD}@x.de", "is_primary": True}],
+    }
+
+
+def test_bestellung():
+    bestellung = {
+        "order_number": f"BEST-2026-00001{PAYLOAD}",
+        "items": [_position()],
+        "notes": f"Bemerkung{PAYLOAD}",
+        "subtotal": 100.0, "tax_amount": 19.0, "total_amount": 119.0,
+    }
+    _pruefe(_service().generate_purchase_order_html(bestellung, _lieferant()), "Bestellung")
+
+
+def test_mahnung():
+    mahnung = {
+        "dunning_number": f"MH-2026-00001{PAYLOAD}",
+        "dunning_level": 1,
+        "notes": f"Mahntext{PAYLOAD}",
+        "fee": 5.0,
+    }
+    rechnung = {
+        "invoice_number": f"AR-2026-00001{PAYLOAD}",
+        "items": [_position()],
+        "invoice_date": "2026-01-01",
+        "due_date": "2026-01-31",
+    }
+    _pruefe(_service().generate_dunning_html(mahnung, rechnung, _kunde()), "Mahnung")
+
+
+def test_laufzettel():
+    zettel = {
+        "sheet_number": f"LZ{PAYLOAD}",
+        "customer_name": f"Kunde{PAYLOAD}",
+        "items": [_position()],
+        "notes": f"Notiz{PAYLOAD}",
+    }
+    _pruefe(_service().generate_running_sheet_html(zettel), "Laufzettel")
+
+
+def test_packliste():
+    liste = {
+        "packing_list_number": f"PL{PAYLOAD}",
+        "customer_name": f"Kunde{PAYLOAD}",
+        "items": [_position()],
+        "notes": f"Notiz{PAYLOAD}",
+    }
+    _pruefe(_service().generate_packing_list_html(liste), "Packliste")

@@ -1,0 +1,91 @@
+"""
+Absicherung der PDF-Erzeugung (AUDIT.md #5).
+
+Zwei Dinge, die zusammengehoeren:
+
+**1. WeasyPrint darf keine Ressourcen mehr holen.** Aufgerufen wurde bisher
+``weasyprint.HTML(string=...)`` ohne ``url_fetcher``. Der Standard-Fetcher
+oeffnet ``file://`` und ``http(s)://``, und ``<a rel="attachment" href="...">``
+haengt die Zieldatei sogar als Anhang ins PDF. Ein Kunde mit dem Firmennamen
+
+    Musterfirma<a rel="attachment" href="file:///proc/self/environ">.</a>
+
+haette damit in **jedem** Angebot an diesen Kunden die Umgebungsvariablen des
+Servers mitgeliefert - also ``MONGO_URL`` samt Passwort, ``JWT_SECRET`` und
+``RESEND_API_KEY``. ``<img src="http://mongodb:27017/">`` erreicht das interne
+Docker-Netz, und mehrere Bilder mit dem 10-Sekunden-Timeout blockieren den
+einzigen uvicorn-Prozess.
+
+Erlaubt bleiben nur ``data:``-URIs. Das genuegt: das Firmenlogo liegt bereits
+als Base64 in den Einstellungen, andere externe Ressourcen benutzt kein Beleg.
+
+**2. Nutzertexte werden escaped.** Die Belege entstehen aus f-Strings; ohne
+Escaping schliesst ein ``<`` im Firmennamen oder Artikeltext das umgebende
+Element und alles Weitere ist Markup. Selbst ohne Fetcher bleibt damit
+``<style>body{display:none}</style>`` - eine leere Rechnung - moeglich.
+"""
+from __future__ import annotations
+
+import html as _html
+import logging
+
+from weasyprint import default_url_fetcher
+
+logger = logging.getLogger(__name__)
+
+
+class BlockedResourceError(Exception):
+    """Eine im PDF angeforderte Ressource wurde abgelehnt."""
+
+
+def restricted_url_fetcher(url: str, *args, **kwargs):
+    """Nur eingebettete Daten zulassen.
+
+    Bewusst kein Durchreichen von ``file://`` oder ``http(s)://``: die Belege
+    brauchen es nicht, und beides ist ein Weg nach draussen bzw. auf die
+    Festplatte des Servers.
+    """
+    if url.startswith("data:"):
+        return default_url_fetcher(url, *args, **kwargs)
+    logger.warning("PDF: externe Ressource blockiert: %s", url[:120])
+    raise BlockedResourceError(f"Externe Ressource im PDF blockiert: {url[:80]}")
+
+
+def esc(value) -> str:
+    """Nutzertext fuer die Einbettung in HTML.
+
+    ``None`` wird zu "", damit im Beleg nicht "None" steht. Anfuehrungszeichen
+    werden mitescaped, weil Werte auch in Attributen landen (``src``, ``alt``).
+    """
+    if value is None:
+        return ""
+    return _html.escape(str(value), quote=True)
+
+
+def esc_multiline(value) -> str:
+    """Wie :func:`esc`, aber Zeilenumbrueche bleiben als ``<br>`` sichtbar.
+
+    Fuer Freitextfelder (Bemerkungen, Lieferbedingungen), die im Formular
+    mehrzeilig erfasst werden.
+    """
+    return esc(value).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+
+
+def esc_deep(value):
+    """Kopie einer Struktur, in der **alle Zeichenketten** escaped sind.
+
+    Fuer Vorlagen, die ihre Werte an zwei Dutzend Stellen direkt aus dem
+    Belegdokument ziehen (Laufzettel, Pickliste). Dort einzeln zu escapen
+    waere fehleranfaellig; hier wird der Beleg einmal am Eingang entschaerft.
+
+    Zahlen bleiben Zahlen - die Vorlagen rechnen mit ihnen (`float(...)`).
+    Fertig aufgebautes HTML wird den Vorlagen getrennt uebergeben
+    (``items_html``, ``articles_html``) und laeuft hier bewusst nicht durch.
+    """
+    if isinstance(value, str):
+        return esc(value)
+    if isinstance(value, dict):
+        return {k: esc_deep(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(esc_deep(v) for v in value)
+    return value

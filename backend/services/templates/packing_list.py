@@ -1,7 +1,11 @@
 """Packing List PDF Template"""
 
 
+from services.pdf_security import esc, esc_deep, esc_multiline
+
 def render(*, packing_list, items_html, packed_at):
+    # `items_html` kommt fertig aufgebaut und bleibt unberuehrt.
+    packing_list = esc_deep(packing_list)
     return f"""
         <!DOCTYPE html>
         <html>

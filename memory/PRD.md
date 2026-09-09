@@ -3144,3 +3144,93 @@ lief: identischer `TypeError`.
 > Der Lauf gegen zwei getrennt gewachsene Datenbanken vergleicht streng
 > genommen nicht nur Code. Deshalb ist jeder Unterschied einzeln nachgefasst
 > worden, statt sich auf die Summen zu verlassen.
+
+---
+
+### PDFs holen keine Ressourcen mehr, Nutzertexte werden escaped (Audit-Befund #5) – 2026-09-09
+
+**Problem.** Zwei Lücken, die zusammen wirkten.
+
+*Erstens* lief WeasyPrint an **allen fünf** Aufrufstellen ohne `url_fetcher`.
+Der Standard-Fetcher öffnet `file://` und `http(s)://`, und
+`<a rel="attachment" href="…">` hängt die Zieldatei sogar als Anhang ins PDF.
+
+*Zweitens* entstehen die Belege aus f-Strings, in die Kundendaten, Artikeltexte
+und Firmeneinstellungen **ungeescapt** eingesetzt wurden. Ein `_escape`-Helfer
+war zwar vorhanden — benutzt hat ihn niemand (zwei Treffer im ganzen
+`pdf_service.py`, beide die Definition selbst).
+
+Zusammen genügte ein Kunde mit dem Firmennamen
+
+```
+Musterfirma<a rel="attachment" href="file:///proc/self/environ">.</a>
+```
+
+und **jedes** Angebot an diesen Kunden lieferte die Umgebungsvariablen des
+Servers als Anhang mit: `MONGO_URL` samt Passwort, `JWT_SECRET`,
+`RESEND_API_KEY`. `<img src="http://mongodb:27017/">` erreichte das interne
+Docker-Netz, `<style>body{display:none}</style>` ergab eine leere Rechnung.
+
+**Fix.** Neues `services/pdf_security.py` mit `restricted_url_fetcher` (nur
+`data:`-URIs, alles andere wird abgelehnt und geloggt) und den Helfern `esc`,
+`esc_multiline`, `esc_deep`. Der Filter hängt an allen fünf Stellen:
+`pdf_service` (zweimal), `routes/logistics.py` (Pickliste, Lieferschein) und
+`einvoice_generator`.
+
+> **Der Filter allein trägt schon.** Selbst wenn beim Escaping eine Stelle
+> übersehen würde, kommt kein `file://` und kein `http://` mehr durch. Das
+> Escaping schließt den Rest: Markup-Injektion ins Layout.
+
+Escaped wird an der **Quelle**, nicht an jeder der rund 200 Einsetzstellen:
+
+| Stelle | was |
+|---|---|
+| `_format_customer`, `_format_supplier` | Firma, Namen, Adresse (die `<br>` setzt die Funktion selbst) |
+| `set_company_info` | alle Firmeneinstellungen einmalig — sie stehen in Kopf, Fuß und Zahlungsblock jedes Belegs |
+| `_build_item_specs`, `_decorate` | Material, Optik, Druck, Motiv, Maße, Schmücktexte |
+| `_render_position_row`, Positionsschleifen | Produktname, Artikelnummer, Beschreibung |
+| Vorlagen Rechnung, Angebot, AB, Gutschrift | Belegnummern, Bemerkungen, Lieferadresse, Grund |
+| Vorlagen Laufzettel, Pickliste, Bestellung, Mahnung | Beleg einmal per `esc_deep` am Eingang |
+
+> **`esc_deep` nur dort, wo es passt.** Laufzettel und Pickliste setzen ihre
+> Werte an je zwei Dutzend Stellen direkt ein; sie einzeln zu escapen wäre
+> fehleranfällig. Das fertige `items_html`/`articles_html` bekommen die
+> Vorlagen getrennt und läuft bewusst **nicht** durch `esc_deep` — sonst wäre
+> die Tabelle als Text sichtbar. Zahlen bleiben Zahlen, weil die Vorlagen mit
+> ihnen rechnen.
+
+> **Nicht doppelt escapen.** Die Spezifikationsliste mischt Rohwerte mit dem
+> bereits escapten HTML aus `template_renderer` (§5.1). Deshalb sind die
+> Rohwerte einzeln escaped und die Liste als Ganzes nicht — sonst stünde bei
+> jedem Template-Feld `&amp;lt;` im Beleg.
+
+**Betroffene Dateien:** `backend/services/pdf_security.py` (neu),
+`backend/services/pdf_service.py`, `backend/services/templates/` (invoice,
+sales_quote, order_confirmation, credit_note, purchase_order, dunning,
+running_sheet, packing_list), `backend/routes/logistics.py`,
+`backend/einvoice_generator.py`, `backend/tests/test_pdf_escaping.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_pdf_escaping.py` → **19 passed**. Der Test
+setzt in **jedes** nutzerbefüllbare Feld die Nutzlast `<b>PWNED</b>` und prüft
+je Belegart, dass sie im erzeugten HTML nicht roh vorkommt — und dass die
+escapte Form da ist, damit der Test nicht ins Leere greift. Abgedeckt sind
+Rechnung, Angebot, Auftragsbestätigung, Gutschrift, Bestellung, Mahnung,
+Laufzettel und Pickliste. Der Ressourcen-Filter ist einzeln geprüft (`file://`,
+`http://`, `https://`, `ftp://`, Netzwerkpfad werden abgelehnt, `data:` kommt
+durch), und ein Test durchsucht den Quellbaum nach `weasyprint.HTML(` **ohne**
+`url_fetcher` — ein vergessener Aufruf wäre genau das Loch.
+
+A/B-Lauf gegen zwei laufende Stände: **179/761/31 gegen 178/762/31** — und
+**null** Tests, die nur im neuen Stand scheitern.
+
+> **Nicht verifizierbar: das gerenderte PDF.** Auf diesem Rechner bricht
+> WeasyPrint beim Textsatz ab (`pango_context_set_round_glyph_positions` fehlt
+> in der alten GTK-Runtime unter `C:\Program Files\Gtk-Runtime`, die trotz
+> `WEASYPRINT_DLL_DIRECTORIES` gewinnt). Das trifft **beide** Stände
+> gleichermaßen: je zehn 500er auf den PDF-Endpunkten, identisch. Geprüft ist
+> deshalb das erzeugte **HTML**, in dem das Escaping sitzt. Auf dem
+> Linux-Server ist ein Beleg-PDF nach dem Deploy einmal von Hand zu öffnen.
+
+**Unberührt:** Die ZUGFeRD-Anlage. Sie wird als `weasyprint.Attachment(string=…)`
+direkt aus Bytes gebaut und läuft nicht über den Ressourcen-Weg.
