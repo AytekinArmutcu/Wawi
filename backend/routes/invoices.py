@@ -1257,11 +1257,15 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
         created_by=current_user.id,
     )
     
-    await db.invoices.insert_one(storno_invoice.dict())
-    
-    # Original-Rechnung auf 'storniert' setzen und Storno-Referenz verlinken
-    await db.invoices.update_one(
-        {"id": invoice_id},
+    # **Erst das Original markieren, dann einfuegen** (AUDIT.md #32). Vorher
+    # lief es andersherum und ohne Bedingung: scheiterte das Update, stand der
+    # Storno in der Datenbank, waehrend die Rechnung offen blieb - und der
+    # zweite Klick erzeugte einen zweiten Storno mit eigener SR-Nummer.
+    #
+    # Der Filter traegt den erwarteten Ausgangszustand: wer als Zweiter kommt,
+    # aendert nichts mehr und bekommt einen 409 statt eines Duplikats.
+    markiert = await db.invoices.update_one(
+        {"id": invoice_id, "status": {"$ne": "storniert"}, "storno_invoice_id": None},
         {"$set": {
             "status": "storniert",
             "storno_invoice_id": storno_invoice.id,
@@ -1269,6 +1273,23 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
             "updated_at": datetime.now(timezone.utc).isoformat()
         }}
     )
+    if markiert.modified_count != 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Die Rechnung wurde inzwischen storniert. Bitte die Liste neu laden.",
+        )
+
+    try:
+        await db.invoices.insert_one(storno_invoice.dict())
+    except Exception:
+        # Sonst waere die Rechnung storniert, ohne dass es den Storno gibt.
+        await db.invoices.update_one(
+            {"id": invoice_id, "storno_invoice_id": storno_invoice.id},
+            {"$set": {"status": original.get("status"),
+                      "storno_invoice_id": None, "storno_invoice_number": None,
+                      "updated_at": original.get("updated_at")}},
+        )
+        raise
     
     return InvoiceResponse(
         **storno_invoice.dict(),
@@ -1697,11 +1718,11 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
         }]
         final_invoice.paid_amount = vorkasse_amount
     
-    await db.invoices.insert_one(final_invoice.dict())
-    
-    # Vorkasse-Rechnung mit Schlussrechnung verlinken
-    await db.invoices.update_one(
-        {"id": invoice_id},
+    # Erst die Vorkasse verknuepfen, dann einfuegen (AUDIT.md #32) - mit dem
+    # erwarteten Ausgangszustand im Filter. `vorkasse_invoice_id: None` ist
+    # zugleich die Sperre gegen die zweite Schlussrechnung (AUDIT.md #13).
+    verknuepft = await db.invoices.update_one(
+        {"id": invoice_id, "vorkasse_invoice_id": None},
         {"$set": {
             "vorkasse_invoice_id": final_invoice.id,
             "vorkasse_invoice_number": final_invoice.invoice_number,
@@ -1709,6 +1730,25 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }}
     )
+    if verknuepft.modified_count != 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Zur Vorkasse wurde inzwischen eine Schlussrechnung angelegt.",
+        )
+
+    try:
+        await db.invoices.insert_one(final_invoice.dict())
+    except Exception:
+        await db.invoices.update_one(
+            {"id": invoice_id, "vorkasse_invoice_id": final_invoice.id},
+            {"$set": {
+                "vorkasse_invoice_id": vorkasse_invoice.get("vorkasse_invoice_id"),
+                "vorkasse_invoice_number": vorkasse_invoice.get("vorkasse_invoice_number"),
+                "is_final_invoice": vorkasse_invoice.get("is_final_invoice", False),
+                "updated_at": vorkasse_invoice.get("updated_at"),
+            }},
+        )
+        raise
     
     return {
         "message": "Schlussrechnung erstellt",

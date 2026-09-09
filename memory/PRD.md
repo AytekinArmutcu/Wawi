@@ -4694,3 +4694,51 @@ gegeben.
 darunter ein Sucher, der jedes verbliebene `print(` in `routes/` meldet. Die
 Suiten `settings_guard`, `reset_und_header`, `invoice_status_guards` und
 `letzter_admin` laufen unverändert: 82 passed.
+
+---
+
+### Erst markieren, dann anlegen (Audit-Befund #32) – 2026-09-09
+
+**Problem.** Beide Rechnungswege fügten den **neuen** Beleg zuerst ein und
+änderten danach das Original — ohne Bedingung und ohne Kompensation. Scheitert
+das Update, steht der Storno in der Datenbank, während die Rechnung offen
+bleibt; der zweite Klick erzeugt einen **zweiten Storno mit eigener
+SR-Nummer**. Dasselbe über `vorkasse_invoice_id` bei der Schlussrechnung.
+
+**Fix.** Reihenfolge umgedreht, und die Bedingung steht im Filter:
+
+```python
+markiert = await db.invoices.update_one(
+    {"id": invoice_id, "status": {"$ne": "storniert"}, "storno_invoice_id": None},
+    {"$set": {"status": "storniert", "storno_invoice_id": storno_invoice.id, ...}})
+if markiert.modified_count != 1:
+    raise HTTPException(409, "Die Rechnung wurde inzwischen storniert.")
+```
+
+Wer als Zweiter kommt, ändert nichts mehr und bekommt einen 409 statt eines
+Duplikats. Scheitert danach das Einfügen, wird die Markierung mit dem
+**ursprünglichen** Status zurückgenommen — dieselbe Regel wie bei #15.
+
+**Die beiden Fälle in `purchase.py` bleiben bewusst, wie sie sind.** Dort wird
+die AB **nach** dem Statuswechsel angelegt; bricht sie ab, steht die Bestellung
+auf `ordered` ohne AB — **und ein zweiter Klick heilt das**: der AB-Block läuft
+erneut und findet über `existing_conf`, `adopt_orphan_confirmation` und
+`order_positions_already_confirmed` (§5.5e) heraus, ob es sie schon gibt. Eine
+zweite AB entsteht nicht.
+
+> Die Reihenfolge dort umzudrehen brächte das spiegelbildliche Risiko (eine AB
+> ohne bestellte Bestellung) ohne Gewinn — und ginge quer durch einen Endpunkt,
+> der in derselben Schreiboperation auch Lieferantenwechsel und Lieferdetails
+> erledigt. Ein Test hält fest, woran diese Entscheidung hängt: fallen die drei
+> Wächter weg, trägt die Reihenfolge nicht mehr.
+
+**Betroffene Dateien:** `backend/routes/invoices.py`,
+`backend/tests/test_belegkette_reihenfolge.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_belegkette_reihenfolge.py` → **6 passed**.
+Gegen den Stand **ohne** #32 scheitern die beiden Gleichzeitigkeits-Tests mit
+`Codes: [200, 200]` — zwei Stornos zu derselben Rechnung, zwei
+Schlussrechnungen zu derselben Vorkasse, jeweils mit verbrauchter Belegnummer.
+Die Suiten `storno_invoice`, `vorkasse_schlussrechnung`, `final_invoice_modal`
+und `invoice_status_guards` laufen unverändert: 61 passed, dazu der bekannte
+PDF-Fehler (Pango).
