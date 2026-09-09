@@ -66,6 +66,8 @@ Quick Win (Aufwand S) umsetzbar.
 | #7 Offenes Mail-Relay | **teilweise** — Freitext escaped, Anhänge begrenzt, Abweichungs-Mail an Beleg gebunden; Empfänger bleibt frei (siehe PRD) |
 | #8 Datei-Upload / Stored XSS | **erledigt** — Endung, Größe und Typ geprüft, Typ aus der Endung, Vorschau nur für PDF |
 | #9 JWT im Query-String | **erledigt** — kurzlebige, pfadgebundene Download-Token; Access-Log aus |
+| #11 Konfiguration ungeschützt | **erledigt** — Geschäftsregeln admin-only und typgeprüft, Mail-Anlagen inhaltlich geprüft |
+| #12 Status-Automat Verkauf | **erledigt** — keine erneute Freigabe nach dem Bestellen, keine zweite Bestellung, kein Löschen mit Folgebelegen |
 | #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
 | #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
 | #2 Secrets | **teilweise** — Resend-Key rotiert (Betreiber), Webhook-URLs aus dem Code und aus dem Bundle; Historie noch nicht bereinigt |

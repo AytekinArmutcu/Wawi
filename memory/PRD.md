@@ -3567,3 +3567,112 @@ A/B-Lauf über die gesamte Suite: null Tests, die nur im neuen Stand scheitern.
 > mit `git filter-repo` ist trotzdem sinnvoll — sie erfordert aber einen
 > Force-Push und ein Neu-Klonen aller Arbeitskopien und ist deshalb **nicht**
 > ohne ausdrückliche Freigabe ausgeführt worden.
+
+---
+
+### Konfiguration nur noch für Admins, mit Prüfung (Audit-Befund #11) – 2026-09-09
+
+**Problem.** `PUT /settings/business-rules` nahm ein rohes `dict` und schrieb
+es per `$set` in die Datenbank — für **jeden** angemeldeten Mitarbeiter. Daran
+hängen Nummernkreise, DATEV-Konten samt Berater- und Mandantennummer,
+Materialdichten, die Gewichtsformel und die Klischee-Rundung.
+
+Die **E-Mail-Anlagen** (z. B. die AGB, die mit jedem Angebot und jeder Rechnung
+an Kunden gehen) prüften nur die Dateiendung. `AGB.pdf` mit beliebigem Inhalt
+und beliebiger Größe ging damit durch.
+
+**Fix.**
+
+- `PUT /settings/business-rules` verlangt `require_admin`.
+- **Blockliste** `BUSINESS_RULE_BLOCKS`: unbekannte Top-Level-Schlüssel werden
+  mit 422 abgewiesen, der Rest gefiltert. Die Liste ist gegen das **echte**
+  Dokument abgeglichen (elf Blöcke plus `datev`), ein Test hält das fest —
+  eine zu enge Liste bräche sonst das Speichern der Einstellungsseite.
+- **Nummernkreis-Präfix** wird gegen `^[A-Z][A-Z0-9]{0,5}$` geprüft. Das ist
+  nicht nur Kosmetik: das Präfix wandert in den Dateinamen des erzeugten PDFs
+  (`pdf_service.generate_pdf`), mit `../` ließe sich außerhalb des Zielordners
+  schreiben (AUDIT.md #28, damit ebenfalls geschlossen).
+- **E-Mail-Anlagen**: `_pruefe_pdf_anlage` prüft Endung, Base64, Größe **und
+  die Magic Bytes** (`%PDF`). Der letzte Punkt ist der eigentliche: eine Datei
+  namens `AGB.pdf` mit ganz anderem Inhalt hätte sonst unter diesem Namen an
+  jeden Kunden gehen können.
+
+> **Oberfläche und Backend gehen jetzt zusammen.** `/settings/business-rules`
+> und `/settings/database` sind in `App.js` und in der Seitenleiste
+> `adminOnly`. Vorher sah ein Mitarbeiter mit `can_view_settings` beide Seiten
+> und bekam beim Speichern ein 403 — beim Datenbank-Reset war das schon vorher
+> so (im Bericht als eigener Nebenbefund vermerkt).
+
+**Betroffene Dateien:** `backend/routes/settings.py`,
+`backend/tests/test_settings_guard.py` (neu), `frontend/src/App.js`,
+`frontend/src/components/Sidebar.js`, `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_settings_guard.py` → **31 passed**.
+Geprüft sind die Präfix-Regel (inklusive `../../etc` und `..`), die
+Vollständigkeit der Blockliste gegen die im Betrieb vorhandenen Blöcke, die
+Anlagen-Prüfung (echtes PDF durch, HTML mit PDF-Namen abgewiesen, zu groß,
+kaputte Base64) und dass der Endpunkt tatsächlich `require_admin` trägt. Zwei
+Tests lesen `App.js` und `Sidebar.js` und stellen sicher, dass die Oberfläche
+dazu passt. Frontend `npx craco build` → „Compiled successfully".
+
+A/B-Lauf gegen den gemergten Stand ohne #11: **180/969/31 gegen 181/968/31**.
+Der eine Unterschied ist `test_split_off.py::test_los_ohne_herkunft_…`, der
+bekannte datenabhängige Test — er besteht isoliert auf **beiden** Ständen, und
+#11 fasst nur `settings.py` und zwei Frontend-Dateien an, nichts am Lager.
+
+---
+
+### Statuswächter im Verkauf (Audit-Befund #12) – 2026-09-09
+
+**Problem.** Drei Lücken im Ablauf Angebot → Bestellung:
+
+1. **`approve` prüfte den Status nicht.** Ein bereits bestelltes Angebot
+   (`ordered`) fiel durch einen zweiten Klick auf „Freigeben" zurück auf
+   `approved` — und damit war `convert-to-purchase-order` wieder erreichbar.
+2. **`convert-to-purchase-order` prüfte nicht auf vorhandene Bestellungen.**
+   Der Status `ordered` ist dort ausdrücklich erlaubt (gedacht als
+   Wiederholung nach einem Abbruch), aber ein zweiter Klick erzeugte einen
+   kompletten zweiten Bestellsatz mit neuer BEST-Nummer über dieselben
+   Positionen. Im Wareneingang entstanden dazu doppelte Packing-Items.
+3. **`DELETE` prüfte gar nichts.** Ein Angebot mit Bestellung oder AB ließ
+   sich löschen; die Folgebelege ziehen ihren Inhalt aber aus dem Angebot
+   (`resolve_confirmation_items`, `find_confirmation_for_order`,
+   Druckdaten-Kette §5.9) und liefen danach ins Leere.
+
+**Fix.**
+
+| Endpunkt | neu |
+|---|---|
+| `approve` | 409 aus `ordered`, `converted`, `cancelled` heraus |
+| `convert-to-purchase-order` | 409, wenn es schon nicht-stornierte Bestellungen zum Angebot gibt, mit Nennung der Nummern |
+| `DELETE` | 409 bei Status `ordered`/`converted` **oder** vorhandenen Folgebelegen, mit Nennung der Belege |
+
+> **Ein erneutes Freigeben eines bereits freigegebenen Angebots bleibt
+> erlaubt.** Die Freigabe-Maske darf eine geänderte Auswahl nachtragen; das
+> ist ein normaler Arbeitsschritt. Gesperrt wird nur der Rückweg aus einem
+> Status, in dem schon bestellt wurde.
+
+> **Ein freigegebenes Angebot ohne Folgebeleg bleibt löschbar.** Daran hängt
+> nichts, das ins Leere laufen könnte — die Sperre greift an der tatsächlichen
+> Abhängigkeit, nicht am Status allein.
+
+**Betroffene Dateien:** `backend/routes/sales.py`,
+`backend/tests/test_quote_status_guards.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_quote_status_guards.py` → **8 passed**
+gegen die laufende API. Die Gegenprobe gegen den Stand **ohne** #12 zeigt die
+Lücke live:
+
+| Test | ohne #12 |
+|---|---|
+| erneute Freigabe nach dem Bestellen | `{"message":"Quote approved successfully"}` |
+| zweite Bestellung | legt real `BEST-2026-00048` an |
+| Löschen trotz Bestellung | `{"message":"Sales quote deleted successfully"}` |
+
+Mit #12 antworten alle drei mit 409.
+
+A/B-Lauf über die gesamte Suite (#11 und #12 gemeinsam gegen den gemergten
+Stand): drei Unterschiede, alle **datenabhängig** und keine Regression —
+`test_split_off.py::test_los_ohne_herkunft_…` (bekannt) und zwei aus
+`test_variant_name_fix.py`, die auf **beiden** Ständen scheitern, wenn man sie
+einzeln laufen lässt. #12 fasst ausschließlich `routes/sales.py` an.

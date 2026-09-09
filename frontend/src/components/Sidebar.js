@@ -99,7 +99,9 @@ const Sidebar = ({ user, onLogout }) => {
         { name: 'Unternehmen', href: '/settings/company' },
         { name: 'Produkt', href: '/settings/product' },
         { name: 'E-Mail-Anlagen', href: '/settings/email-attachments' },
-        { name: 'Geschäftsregeln', href: '/settings/business-rules' },
+        // Admin-only wie im Backend (AUDIT.md #11): daran haengen Nummernkreise,
+        // DATEV-Konten und die Gewichtsformel.
+        { name: 'Geschäftsregeln', href: '/settings/business-rules', adminOnly: true },
         { name: 'Mitarbeiter', href: '/settings/employees', adminOnly: true },
         { name: 'Datenbank', href: '/settings/database', adminOnly: true }
       ]

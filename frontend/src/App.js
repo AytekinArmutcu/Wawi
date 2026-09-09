@@ -401,16 +401,24 @@ function App() {
                   </ProtectedRoute>
                 </AppLayout>
               } />
+              {/* Admin-only, passend zum Backend (AUDIT.md #11): Geschaeftsregeln und
+                  Datenbank-Reset sind dort Admins vorbehalten. Ohne diese Zeile
+                  saehe ein Mitarbeiter mit `can_view_settings` die Seite und
+                  bekaeme beim Speichern ein 403. */}
               <Route path="/settings/business-rules" element={
                 <AppLayout user={user} onLogout={handleLogout}>
-                  <ProtectedRoute requiredModule="settings" user={user} hasPermission={hasPermission} canViewModule={canViewModule}>
+                  <ProtectedRoute adminOnly={true} user={user} hasPermission={hasPermission} canViewModule={canViewModule}>
                     <BusinessRulesPage apiClient={apiClient} />
                   </ProtectedRoute>
                 </AppLayout>
               } />
+              {/* Admin-only, passend zum Backend (AUDIT.md #11): Geschaeftsregeln und
+                  Datenbank-Reset sind dort Admins vorbehalten. Ohne diese Zeile
+                  saehe ein Mitarbeiter mit `can_view_settings` die Seite und
+                  bekaeme beim Speichern ein 403. */}
               <Route path="/settings/database" element={
                 <AppLayout user={user} onLogout={handleLogout}>
-                  <ProtectedRoute requiredModule="settings" user={user} hasPermission={hasPermission} canViewModule={canViewModule}>
+                  <ProtectedRoute adminOnly={true} user={user} hasPermission={hasPermission} canViewModule={canViewModule}>
                     <DatabaseSettingsPage apiClient={apiClient} />
                   </ProtectedRoute>
                 </AppLayout>
