@@ -131,7 +131,11 @@ app.add_middleware(
     # sie niemand - die PDFs gehen ueber einen neuen Tab, nicht ueber XHR -,
     # aber wer den ZUGFeRD-Status kuenftig per fetch auswerten will, saehe
     # ohne diese Zeile stillschweigend nichts.
-    expose_headers=["Content-Disposition", "X-EInvoice-Status", "X-EInvoice-Errors"],
+    # `X-Truncated`/`X-Total-Count` sagen der Oberflaeche, dass eine Liste
+    # gekappt wurde (AUDIT.md #20) - ohne diese Zeile saehe sie im
+    # Entwicklungs-Setup (anderer Origin) nichts davon.
+    expose_headers=["Content-Disposition", "X-EInvoice-Status", "X-EInvoice-Errors",
+                    "X-Total-Count", "X-Truncated"],
 )
 
 @app.on_event("startup")

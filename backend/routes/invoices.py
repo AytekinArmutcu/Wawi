@@ -24,6 +24,7 @@ from .helpers import (
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers, inline_pdf,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
+    invoice_gross, invoice_totals,
 )
 from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
 
@@ -493,7 +494,8 @@ async def get_customer_credit_balance(customer_id: str, current_user: User = Dep
     credit_notes_list = []
     for cn in open_credits:
         cn_obj = CreditNote(**cn)
-        amount = cn_obj.gross_total
+        # Auch hier aus derselben Quelle wie der Beleg selbst (AUDIT.md #17).
+        amount = await invoice_gross(db, cn)
         total_credit += amount
         credit_notes_list.append({
             "id": cn_obj.id,
@@ -577,8 +579,9 @@ async def get_dunning_summary(current_user: User = Depends(get_current_user)):
     total_overdue_count = len(overdue)
     total_overdue_amount = 0.0
     for inv in overdue:
-        inv_obj = Invoice(**inv)
-        total_overdue_amount += inv_obj.gross_total
+        # Eine Wahrheit fuer alle Betraege (AUDIT.md #17): mit Klischee und
+        # mit dem Steuerfall des Kunden - so wie es auf dem Beleg steht.
+        total_overdue_amount += await invoice_gross(db, inv)
 
     # Mahnungen nach Stufe
     all_dunnings = await db.dunning_processes.find({}, {"_id": 0}).to_list(5000)
@@ -635,8 +638,7 @@ async def get_overdue_invoices_enhanced(current_user: User = Depends(get_current
             continue
 
         days_overdue = (today - due_date).days
-        inv_obj = Invoice(**invoice)
-        gross_total = inv_obj.gross_total
+        gross_total = await invoice_gross(db, invoice)
         paid_amount = invoice.get("paid_amount") or 0
         remaining = round(gross_total - paid_amount, 2)
         if remaining <= 0:
@@ -742,9 +744,8 @@ async def create_dunning_process_v2(dunning_data: DunningProcessCreate, current_
     if dunning_data.dunning_fee and dunning_data.dunning_fee > 0:
         dunning_fee = dunning_data.dunning_fee
 
-    # Bruttobetrag
-    inv_obj = Invoice(**invoice)
-    gross_total = inv_obj.gross_total
+    # Bruttobetrag - aus derselben Quelle wie PDF, XML und DATEV (AUDIT.md #17)
+    gross_total = await invoice_gross(db, invoice)
     paid_amount = invoice.get("paid_amount") or 0
     remaining = round(gross_total - paid_amount, 2)
 
@@ -924,8 +925,12 @@ async def create_commission(commission_data: CommissionCreate, current_user: Use
     
     # Calculate commission
     commission_rate = commission_data.commission_rate or partner.get("commission_rate_new") or partner.get("commission_rate", 3)
+    # Die Provision haengt am Rechnungsbetrag - und zwar an dem, der auf dem
+    # Beleg steht (AUDIT.md #17). Ohne Klischee und ohne Steuerfall waere sie
+    # bei jeder steuerfreien Rechnung und bei jedem Klischee daneben.
+    rechnungsbetrag = await invoice_gross(db, invoice)
     commission_amount = calculate_commission(
-        invoice_obj.gross_total,
+        rechnungsbetrag,
         commission_rate,
         partner.get("commission_type", "percentage")
     )
@@ -944,7 +949,7 @@ async def create_commission(commission_data: CommissionCreate, current_user: Use
         customer_id=invoice_obj.customer_id,
         commission_amount=commission_amount,
         commission_rate=commission_rate,
-        invoice_amount=invoice_obj.gross_total,
+        invoice_amount=rechnungsbetrag,
         period_start=period_start,
         period_end=period_end
     )
@@ -1316,8 +1321,7 @@ async def get_payment_info(invoice_id: str, current_user: User = Depends(get_cur
     if not invoice:
         raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
     
-    inv_obj = Invoice(**invoice)
-    gross_total = inv_obj.gross_total
+    gross_total = await invoice_gross(db, invoice)
     now = datetime.now(timezone.utc)
     
     # Skonto-Berechnung
@@ -1348,11 +1352,8 @@ async def get_payment_info(invoice_id: str, current_user: User = Depends(get_cur
     ).to_list(100)
     for cn in settled_cns:
         cn_items = cn.get("items", [])
-        cn_gross = sum(
-            ((it.get("total_price") or (((it.get("quantity") or 0) / 1000) * (it.get("price_per_1000") or 0)))
-                     * (1 + ((it.get("tax_rate") if it.get("tax_rate") is not None else 19) / 100)))
-            for it in cn_items
-        )
+        # Gutschriftsbetrag aus derselben Quelle wie der Beleg (AUDIT.md #17).
+        cn_gross = await invoice_gross(db, cn)
         settled_credits.append({
             "id": cn["id"],
             "credit_note_number": cn.get("credit_note_number"),
@@ -1374,11 +1375,8 @@ async def get_payment_info(invoice_id: str, current_user: User = Depends(get_cur
         ).to_list(100)
         for cn in cns:
             cn_items = cn.get("items", [])
-            cn_gross = sum(
-                ((it.get("total_price") or (((it.get("quantity") or 0) / 1000) * (it.get("price_per_1000") or 0)))
-                     * (1 + ((it.get("tax_rate") if it.get("tax_rate") is not None else 19) / 100)))
-                for it in cn_items
-            )
+            # Gutschriftsbetrag aus derselben Quelle wie der Beleg (AUDIT.md #17).
+            cn_gross = await invoice_gross(db, cn)
             open_credits.append({
                 "id": cn["id"],
                 "credit_note_number": cn.get("credit_note_number"),
@@ -1452,8 +1450,7 @@ async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user:
     #
     # Wer 2 % Skonto zieht, ueberweist 98 % der Forderung: die Zahlung tilgt
     # `betrag / (1 - satz)`, und die Differenz ist der gewaehrte Skonto.
-    inv_obj = Invoice(**invoice)
-    gross = inv_obj.gross_total
+    gross = await invoice_gross(db, invoice)
     skonto_pct = invoice.get("skonto_percentage") or 0
 
     bereits_getilgt = sum(
@@ -1470,11 +1467,8 @@ async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user:
             cn = await db.credit_notes.find_one({"id": cn_id, "settlement_status": "offen"}, {"_id": 0})
             if cn:
                 cn_items = cn.get("items", [])
-                cn_gross = sum(
-                    ((it.get("total_price") or (((it.get("quantity") or 0) / 1000) * (it.get("price_per_1000") or 0)))
-                     * (1 + ((it.get("tax_rate") if it.get("tax_rate") is not None else 19) / 100)))
-                    for it in cn_items
-                )
+                # Gutschriftsbetrag aus derselben Quelle wie der Beleg (AUDIT.md #17).
+                cn_gross = await invoice_gross(db, cn)
                 credit_total += cn_gross
     
     skonto_amount = 0.0
@@ -1583,9 +1577,7 @@ async def mark_invoice_as_vorkasse(invoice_id: str, data: dict = Body(...), curr
     # `paid` nur, wenn die Vorauszahlung den Beleg auch deckt. Vorher stand
     # **jede** Rechnung danach auf bezahlt, auch bei einer Anzahlung von 100 EUR
     # auf 595 EUR - im Mahnwesen tauchte sie damit nie wieder auf.
-    # (Der Gesamtbetrag kommt wie in `payment-info` aus dem Modell; die
-    # Abweichung zu `document_totals` ist AUDIT.md #17 und offen.)
-    gedeckt = vorkasse_amount + 0.01 >= Invoice(**invoice).gross_total
+    gedeckt = vorkasse_amount + 0.01 >= await invoice_gross(db, invoice)
     
     update = {
         "is_vorkasse": True,
@@ -1649,13 +1641,12 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
     else:
         items = [InvoiceItem(**it) for it in vorkasse_invoice.get("items", [])]
     
-    # Warenwert berechnen
-    final_gross = sum(
-        ((it.total_price or (((it.quantity or 0) / 1000) * (it.price_per_1000 or 0)))
-         * (1 + (it.tax_rate if it.tax_rate is not None else 19) / 100))
-        for it in items
-    )
-    final_gross = round(final_gross, 2)
+    # Warenwert - aus derselben Quelle wie der Beleg selbst (AUDIT.md #17).
+    # Vorher stand hier eine eigene Formel mit festem 19-Prozent-Rueckfall und
+    # ohne Klischee; die Schlussrechnung wich damit von ihrem eigenen PDF ab.
+    _n, _s, final_gross, _g = await invoice_totals(
+        db, {"customer_id": vorkasse_invoice.get("customer_id"),
+             "items": [it.dict() for it in items]})
     
     difference = round(final_gross - vorkasse_amount, 2)
     

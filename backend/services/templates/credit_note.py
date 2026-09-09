@@ -55,7 +55,7 @@ def render(*, base_styles, company_footer, company_header,
             <div class="totals">
                 <table>
                     <tr><td>Nettobetrag:</td><td style="text-align: right;"><strong>{net_total:.2f} \u20ac</strong></td></tr>
-                    <tr><td>MwSt. (19%):</td><td style="text-align: right;"><strong>{tax_total:.2f} \u20ac</strong></td></tr>
+                    <tr><td>MwSt.:</td><td style="text-align: right;"><strong>{tax_total:.2f} \u20ac</strong></td></tr>
                     <tr class="total-row" style="background-color: #f0fdf4;"><td>Korrekturbetrag:</td><td style="text-align: right;"><strong>{gross_total:.2f} \u20ac</strong></td></tr>
                 </table>
             </div>

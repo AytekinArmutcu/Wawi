@@ -14,8 +14,10 @@ from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers import (
     get_db, get_current_user, generate_invoice_number,
-    find_confirmation_for_order, assert_mail_versendet,
+    find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
+    load_cliche_multipliers,
 )
+from utils.tax import document_totals
 
 router = APIRouter()
 
@@ -379,7 +381,9 @@ async def receive_items(data: dict = Body(...), current_user: User = Depends(get
     
     results = []
     for entry in data.get("items", []):
-        order_id = entry["order_id"]
+        # Aus dem Anfragerumpf - ein Mongo-Operator darf hier nicht landen
+        # (AUDIT.md #26).
+        order_id = as_id(entry.get("order_id"), "order_id")
         item_index = entry["item_index"]
         received_qty = entry["delivered_quantity"]
         
@@ -448,7 +452,9 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
     results = []
 
     for entry in data.get("items", []):
-        order_id = entry["order_id"]
+        # Aus dem Anfragerumpf - ein Mongo-Operator darf hier nicht landen
+        # (AUDIT.md #26).
+        order_id = as_id(entry.get("order_id"), "order_id")
         item_index = entry["item_index"]
 
         order = await db.purchase_orders.find_one({"id": order_id})
@@ -704,7 +710,9 @@ async def preview_deviation_email(data: dict = Body(...), current_user: User = D
 
     # Translate article name if non-German language and article_id is provided
     if language != "de" and data.get("article_id"):
-        article = await db.articles.find_one({"id": data["article_id"]}, {"_id": 0, "translations": 1})
+        article = await db.articles.find_one(
+            {"id": as_id(data.get("article_id"), "article_id")},
+            {"_id": 0, "translations": 1})
         if article and article.get("translations", {}).get(language, {}).get("name"):
             article_name = article["translations"][language]["name"]
     
@@ -770,8 +778,7 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
             status_code=400,
             detail="Abweichungs-Mail braucht einen Bezug auf die Bestellposition",
         )
-    if not isinstance(order_id, str):
-        raise HTTPException(status_code=422, detail="Ungültiger Belegbezug")
+    order_id = as_id(order_id, "order_id")
 
     db = get_db()
     order = await db.purchase_orders.find_one({"id": order_id})
@@ -826,7 +833,7 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
     """
     db = get_db()
     
-    order = await db.purchase_orders.find_one({"id": data["order_id"]})
+    order = await db.purchase_orders.find_one({"id": as_id(data.get("order_id"), "order_id")})
     if not order:
         raise HTTPException(status_code=404, detail="Bestellung nicht gefunden")
     
@@ -891,7 +898,7 @@ async def shift_item_week(data: dict = Body(...), current_user: User = Depends(g
     """
     db = get_db()
     
-    order = await db.purchase_orders.find_one({"id": data["order_id"]})
+    order = await db.purchase_orders.find_one({"id": as_id(data.get("order_id"), "order_id")})
     if not order:
         raise HTTPException(status_code=404, detail="Bestellung nicht gefunden")
     
@@ -1458,9 +1465,11 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         return None, None
     
     # Calculate totals
-    subtotal = sum(float(i.get("total_price") or 0) for i in invoice_items)
-    tax_amount = round(subtotal * 0.19, 2)
-    total = round(subtotal + tax_amount, 2)
+    # Steuerfall aus dem Kunden, nicht pauschal 19 % (AUDIT.md #17) - sonst
+    # traegt die automatisch erzeugte Rechnung andere Summen als ihr eigenes
+    # PDF, das ueber `document_totals` rechnet.
+    subtotal, tax_amount, total, _gruppen = document_totals(
+        invoice_items, customer, await load_cliche_multipliers(db))
     
     # Payment terms from customer
     payment_terms_map = {

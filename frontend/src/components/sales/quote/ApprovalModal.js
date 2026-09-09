@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Button } from '../../ui/button';
 import { CheckCircle } from 'lucide-react';
+import { taxFactorFromDocument } from '../../../utils/taxRate';
 
 const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolveProperty, onDataRefresh }) => {
   const [approvalSelections, setApprovalSelections] = useState([]);
@@ -178,7 +179,10 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
         return pp * qty / 1000;
       };
       const subtotal = updatedItems.reduce((sum, it) => sum + calcItemTotal(it), 0);
-      const tax_amount = subtotal * 0.19;
+      // Steuersatz aus dem Angebot, nicht pauschal 19 % (AUDIT.md #17). Der
+      // Server rechnet in `approve` ohnehin nach - die beiden muessen
+      // uebereinstimmen, sonst blitzt kurz ein falscher Betrag auf.
+      const tax_amount = subtotal * taxFactorFromDocument(quote);
       const total_amount = subtotal + tax_amount;
 
       await apiClient.put(`/sales-quotes/${quoteId}`, { items: updatedItems, subtotal, tax_amount, total_amount });

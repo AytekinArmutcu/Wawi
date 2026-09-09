@@ -7,7 +7,8 @@ LANG = {
         "tel": "Tel", "fax": "Fax", "email": "E-Mail",
         "pos": "Pos", "article": "Artikel / Beschreibung", "quantity": "Menge",
         "unit_price": "Preis/1.000", "total": "Gesamt",
-        "net": "Nettobetrag", "vat": "MwSt. (19%)", "gross": "Gesamtbetrag",
+        "net": "Nettobetrag", "vat": "MwSt. ({satz}%)", "vat_exempt": "MwSt.",
+        "gross": "Gesamtbetrag",
         "notes": "Bemerkungen", "director": "Geschäftsführer",
     },
     "en": {
@@ -15,7 +16,8 @@ LANG = {
         "tel": "Phone", "fax": "Fax", "email": "Email",
         "pos": "Pos", "article": "Article / Description", "quantity": "Qty",
         "unit_price": "Price/1,000", "total": "Total",
-        "net": "Net amount", "vat": "VAT (19%)", "gross": "Total amount",
+        "net": "Net amount", "vat": "VAT ({satz}%)", "vat_exempt": "VAT",
+        "gross": "Total amount",
         "notes": "Notes", "director": "Managing Director",
     },
     "tr": {
@@ -23,7 +25,8 @@ LANG = {
         "tel": "Tel", "fax": "Faks", "email": "E-posta",
         "pos": "Pos", "article": "Ürün / Açıklama", "quantity": "Miktar",
         "unit_price": "Fiyat/1.000", "total": "Toplam",
-        "net": "Net tutar", "vat": "KDV (%19)", "gross": "Genel toplam",
+        "net": "Net tutar", "vat": "KDV (%{satz})", "vat_exempt": "KDV",
+        "gross": "Genel toplam",
         "notes": "Notlar", "director": "Genel Müdür",
     },
 }
@@ -33,8 +36,22 @@ def render(*, quote, customer_name, customer_address, items_html,
            net_total, tax_total, gross_total, quote_date, valid_until,
            primary, company_name, company_street, company_plz_city,
            company_phone, company_fax, company_email, logo_html, company_info,
-           language="de", transport_table_html=""):
+           language="de", transport_table_html="",
+           tax_rate=19.0, tax_exempt=False, tax_exemption_reason=None):
     t = LANG.get(language, LANG["de"])
+
+    # Steuerzeile aus dem tatsaechlichen Steuerfall (AUDIT.md #17). Vorher stand
+    # hier fest „MwSt. (19%)" — ein steuerfreier EU-Kunde las auf dem Beleg
+    # 19 % und bekam danach eine Rechnung ohne Steuer.
+    if tax_exempt:
+        # Der Befreiungsgrund kommt aus `utils.tax` und ist deutsch — auf einem
+        # englischen oder tuerkischen Beleg bleibt es beim neutralen Wort.
+        vat_label = t.get("vat_exempt", "MwSt.")
+        if tax_exemption_reason and language == "de":
+            vat_label = tax_exemption_reason
+    else:
+        vat_label = t["vat"].format(satz=f"{float(tax_rate):g}")
+
 
     # Build legal footer
     ci = company_info
@@ -139,7 +156,7 @@ def render(*, quote, customer_name, customer_address, items_html,
                 </div>
                 <table style="font-size: 10px;">
                     <tr><td style="padding: 5px 20px; color: #6b7280;">{t['net']}:</td><td style="padding: 5px 0; text-align: right;">{net_total:.2f} €</td></tr>
-                    <tr><td style="padding: 5px 20px; color: #6b7280;">{t['vat']}:</td><td style="padding: 5px 0; text-align: right;">{tax_total:.2f} €</td></tr>
+                    <tr><td style="padding: 5px 20px; color: #6b7280;">{vat_label}:</td><td style="padding: 5px 0; text-align: right;">{tax_total:.2f} €</td></tr>
                     <tr style="border-top: 2px solid {primary};">
                         <td style="padding: 10px 20px; font-weight: 700; font-size: 12px;">{t['gross']}:</td>
                         <td style="padding: 10px 0; text-align: right; font-weight: 700; font-size: 12px; color: {primary};">{gross_total:.2f} €</td>

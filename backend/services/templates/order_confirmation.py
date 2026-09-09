@@ -8,7 +8,8 @@ LANG = {
         "tel": "Tel", "fax": "Fax", "email": "E-Mail",
         "pos": "Pos", "article": "Artikel / Beschreibung", "quantity": "Menge",
         "unit_price": "Stückpreis", "total": "Gesamt",
-        "net": "Nettobetrag", "vat": "MwSt. (19%)", "gross": "Gesamtbetrag",
+        "net": "Nettobetrag", "vat": "MwSt. ({satz}%)", "vat_exempt": "MwSt.",
+        "gross": "Gesamtbetrag",
         "transport": "Transportkosten", "notes": "Bemerkungen", "director": "Geschäftsführer",
     },
 }
@@ -18,8 +19,17 @@ def render(*, confirmation, customer_name, customer_address, items_html,
            net_total, tax_total, gross_total, confirmation_date,
            primary, company_name, company_street, company_plz_city,
            company_phone, company_fax, company_email, logo_html, company_info,
-           free_threshold=900):
+           free_threshold=900,
+           tax_rate=19.0, tax_exempt=False, tax_exemption_reason=None):
     t = LANG["de"]
+
+    # Steuerzeile aus dem tatsaechlichen Steuerfall (AUDIT.md #17) - die AB ist
+    # die Zusage an den Kunden und muss denselben Endbetrag nennen wie die
+    # Rechnung danach. Die AB gibt es nur auf Deutsch.
+    if tax_exempt:
+        vat_label = tax_exemption_reason or t.get("vat_exempt", "MwSt.")
+    else:
+        vat_label = t["vat"].format(satz=f"{float(tax_rate):g}")
 
     ci = company_info
     footer_parts = [f"<strong>{ci.get('name', company_name)}</strong>"]
@@ -144,7 +154,7 @@ def render(*, confirmation, customer_name, customer_address, items_html,
             <!-- Totals -->
             <table style="margin-left: auto; font-size: 10px;">
                 <tr><td style="padding: 5px 20px; color: #6b7280;">{t['net']}:</td><td style="padding: 5px 0; text-align: right;">{net_total:.2f} €</td></tr>
-                <tr><td style="padding: 5px 20px; color: #6b7280;">{t['vat']}:</td><td style="padding: 5px 0; text-align: right;">{tax_total:.2f} €</td></tr>
+                <tr><td style="padding: 5px 20px; color: #6b7280;">{vat_label}:</td><td style="padding: 5px 0; text-align: right;">{tax_total:.2f} €</td></tr>
                 {transport_html}
                 <tr style="border-top: 2px solid {primary};">
                     <td style="padding: 10px 20px; font-weight: 700; font-size: 12px;">{t['gross']}:</td>

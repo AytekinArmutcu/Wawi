@@ -4742,3 +4742,226 @@ Schlussrechnungen zu derselben Vorkasse, jeweils mit verbrauchter Belegnummer.
 Die Suiten `storno_invoice`, `vorkasse_schlussrechnung`, `final_invoice_modal`
 und `invoice_status_guards` laufen unverändert: 61 passed, dazu der bekannte
 PDF-Fehler (Pango).
+
+---
+
+### IDs aus einem dict-Rumpf sind Text, kein Suchausdruck (Audit-Befund #26) – 2026-09-09
+
+**Problem.** Über 30 Endpunkte nehmen ihren Rumpf als rohes `dict`. Eine ID
+daraus ging ungeprüft in die Query:
+
+```python
+order = await db.purchase_orders.find_one({"id": data["order_id"]})
+```
+
+MongoDB nimmt dort nicht nur eine Zeichenkette, sondern auch einen
+**Operator**. Live vorgeführt auf dem Stand ohne den Fix — eine Anfrage ganz
+**ohne ID**:
+
+```
+PUT /api/warehouse/incoming/shift-item
+{"order_id": {"$gt": ""}, "item_index": 0, "new_week": 42, "new_year": 2026}
+→ {"success": true, "message": "Verschoben von KW None/None nach KW 42/2026"}
+```
+
+Verschoben wurde `BEST-2026-00001` — die erste beliebige Bestellung. Mit dem
+Fix antwortet dieselbe Anfrage `422 order_id: erwartet wird eine ID als
+Zeichenkette`, und die Lieferwoche bleibt stehen.
+
+Der unmittelbare Schaden ist überschaubar (Beleg-IDs sind ohnehin lesbar). Die
+**Wirkung** ist es nicht: an diesen Stellen hängen Ist-Mengen, Lieferwochen
+und Nachbestellungen. Und ein späterer Filter nach Zuständigkeit wäre so
+umgehbar — der Operator sucht sich sein Dokument, bevor die Bedingung greift.
+
+**Fix.** `routes/helpers/ids.py` mit `as_id()` und `optional_id()`, angewandt
+an den sechs Stellen in `warehouse.py`, die eine ID aus dem Rumpf in eine
+Query geben (Ist-Menge, an die Logistik, Abweichungs-Vorschau,
+Abweichungs-Mail, Nachbestellung, KW verschieben).
+
+> **Bewusst keine UUID-Prüfung**, anders als im Befund vorgeschlagen. Nicht
+> alle IDs im System sind UUIDs — Artikel- und Positions-IDs aus Altbestand
+> und Tests sehen anders aus, und der Produktionsplan setzt seine Eintrags-IDs
+> aus mehreren Teilen zusammen (`{po_id}::{supplier_id}::{kw}`). Eine
+> Formatprüfung wiese gültige Aufrufe ab, ohne mehr zu schützen: **den Angriff
+> schließt allein die Forderung „es muss eine Zeichenkette sein".**
+
+**Betroffene Dateien:** `backend/routes/helpers/ids.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/warehouse.py`,
+`backend/tests/test_id_aus_dem_rumpf.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_id_aus_dem_rumpf.py` → **19 passed**,
+gegen den Stand **ohne** #26 scheitern alle vier Endpunkt-Tests. Ein Sucher
+geht alle Routen durch und meldet jede Stelle, an der ein Wert aus einem
+`dict`-Rumpf in eine Query geht — er betrachtet dabei nur **Endpunkte**, nicht
+Hilfsfunktionen, die ein bereits geladenes Dokument als `dict` bekommen. Die
+Lager- und Muster-Suiten laufen unverändert (40 passed).
+
+---
+
+### Eine gekappte Liste ist nicht mehr still (Audit-Befund #20) – 2026-09-09
+
+**Problem.** `GET /customers` hatte fest `limit(500)` mit
+`sort created_at desc`, `GET /articles` ein `limit(500)` **ganz ohne
+Sortierung**. Ab dem 501. Datensatz fehlten die ältesten Kunden bzw. beliebige
+Produkte in **jedem** Auswahlfeld — für einen Altkunden ließ sich damit kein
+Beleg mehr anlegen, und niemand sah, warum. Ein Verpackungshändler mit einigen
+Jahren Historie erreicht das.
+
+**Fix.** Drei Teile:
+
+1. **`?q=` sucht serverseitig** (über `suchmuster` aus #27, also escaped) —
+   man muss den Stamm nicht mehr komplett laden, um einen alten Kunden zu
+   finden. `?skip=`/`?limit=` kommen an den Rest, `limit` ist auf 10.000
+   gedeckelt, damit ein `?limit=999999` nicht die ganze Sammlung zieht.
+   Die Vorgabe steht bei 2.000 statt 500.
+2. **`X-Total-Count` und `X-Truncated`** sagen, dass etwas fehlt — und stehen
+   in `expose_headers`, sonst sähe das Frontend sie im Entwicklungs-Setup
+   (anderer Origin) gar nicht.
+3. **`GET /customers/lookup`** liefert nur, was ein Auswahlfeld braucht: ID,
+   Nummer, Name. Der volle Kundensatz trägt Adressen, Ansprechpartner und
+   Notizen — für ein Dropdown ist das Ballast.
+
+> **Der Hinweis hängt an einer Stelle**, nicht an 21. Der
+> Response-Interceptor des `apiClient` erkennt `X-Truncated` bei *jeder*
+> Antwort und feuert ein Ereignis; `App.js` macht daraus einen Toast
+> („Von 1.200 Einträgen unter /customers sind 2.000 geladen…"). Einmal je
+> Sitzung und Pfad — derselbe Hinweis bei jedem Seitenwechsel wäre nur noch
+> Rauschen.
+
+**Was offen bleibt.** Die 21 Aufrufstellen im Frontend laden weiterhin die
+volle Liste und filtern im Browser. Bis 2.000 Datensätzen ist das richtig und
+schnell; darüber sagt die Anwendung jetzt Bescheid, statt zu schweigen. Die
+Dropdowns auf `/customers/lookup` mit serverseitiger Suche umzustellen ist der
+nächste Schritt — er gehört zur Pagination der Übersichten (#41) und ist dort
+besser aufgehoben als hier.
+
+**Betroffene Dateien:** `backend/routes/customers.py`,
+`backend/routes/articles.py`, `backend/server.py`,
+`frontend/src/utils/apiClient.js`, `frontend/src/App.js`,
+`backend/tests/test_listen_kappung.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_listen_kappung.py` → **13 passed**, gegen
+den Stand **ohne** #20 scheitern 9 davon. `npx craco build` meldet „Compiled
+successfully". Die Suiten `ordner_zuordnung`, `letzter_admin`, `suchmuster`
+und `id_aus_dem_rumpf` laufen unverändert: 76 passed.
+
+---
+
+### Ein Betrag je Beleg (Audit-Befund #17) – 2026-09-09
+
+**Problem.** Für dieselbe Rechnung gab es im System zwei Zahlen.
+
+`Invoice.gross_total` summierte schlicht `item.gross_amount` — ohne
+Klischeekosten, ohne den Steuerfall des Kunden, mit dem Positions-Steuersatz.
+PDF, ZUGFeRD-XML, Rechnungsliste und DATEV rechnen dagegen seit 2026-08-12
+über `utils/tax.document_totals` (§5.6). Nachgemessen am steuerfreien
+EU-Kunden mit 1.000 € netto und 200 € Klischee:
+
+| | Betrag |
+|---|---|
+| PDF / XML / DATEV / Rechnungsliste | **1.200,00 €** |
+| `payment-info.gross_total` | **1.190,00 €** |
+
+Der Kunde bekommt eine Rechnung über 1.200 €, das System erwartet 1.190. Die
+volle Überweisung ließ **−10,00 €** stehen — eine Rechnung, die nie zugeht.
+Daran hingen die Skontobasis, das Mahnwesen (mahnte 1.190 an), die
+Provisionsberechnung, die Deckungsprüfung der Vorkasse und die Verrechnung von
+Gutschriften.
+
+Dieselbe Lücke lief eine Stufe früher: `utils/pricing.recalculate_totals`
+rechnete fest 19 %, und die Sprachtabellen von Angebots- und AB-PDF schrieben
+„MwSt. (19%)" in den Text. Ein steuerfreier Kunde bekam also ein Angebot mit
+ausgewiesener Mehrwertsteuer, sagte zu — und die Rechnung nannte einen anderen
+Endbetrag. Im Frontend rechneten zehn Stellen ebenfalls `subtotal * 0.19`.
+
+**Fix.** Ein Helfer statt einer Property:
+
+```python
+async def invoice_totals(db, invoice) -> tuple:   # (netto, steuer, brutto, gruppen)
+    kunde = await db.customers.find_one({"id": invoice.get("customer_id")}, …)
+    return document_totals(invoice.get("items") or [], kunde,
+                           await load_cliche_multipliers(db))
+```
+
+> **Warum keine Property.** Der Vorschlag im Befund war, `Invoice.gross_total`
+> auf `document_totals` umzustellen. Das kann nicht stimmen: der Steuerfall
+> hängt am **Kunden** (`is_vat_free` plus Land der Rechnungsanschrift), und ein
+> Pydantic-Modell kennt ihn nicht. Eine Property, die die Datenbank befragen
+> müsste, ist keine Property. Der Helfer lädt Kunde und Klischee-Faktoren und
+> reicht beides an `document_totals` weiter — an die Funktion also, die PDF,
+> XML und DATEV ohnehin benutzen.
+
+Zehn Stellen in `invoices.py` ziehen ihren Betrag jetzt dort: Mahnwesen
+(Summe der Überfälligen und die Mahnung selbst), `payment-info`,
+`confirm-payment` als Skontobasis, `mark-vorkasse`, die Provision, die
+Schlussrechnung und die Gutschrift an vier Stellen.
+
+Dieselbe Umstellung traf die **automatische Rechnung aus dem Warenausgang**
+(`warehouse.py`): sie legte ihren `subtotal` als reine Summe der
+Positionswerte ab — ohne Klischee und mit festen 19 % — während ihr eigenes
+PDF über `document_totals` rechnete.
+
+Für Angebot und AB bekam `recalculate_totals` einen Parameter `customer`; ist
+er gesetzt, kommt der Satz aus `resolve_tax_case` statt aus dem Regelsatz.
+Die Kunden lädt `helpers/betraege.steuer_kunde` bzw. — für den Listen-Endpunkt
+— `steuer_kunden` in **einem** Zugriff für alle Angebote, dieselbe Überlegung
+wie bei `load_cliche_multipliers` (§5.4). Die PDF-Vorlagen bauen ihre
+Steuerzeile aus dem `TaxCase`; bei Befreiung steht dort der Grund statt eines
+Prozentsatzes, auf englischen und türkischen Belegen das neutrale „VAT"/„KDV"
+(der Befreiungsgrund aus `utils/tax` ist deutsch).
+
+> **Die Bestellung bleibt bewusst bei 19 %** — `purchase_order.py` und der
+> Bestell-PDF. Sie geht an einen **Lieferanten**; `is_vat_free` steht am
+> Kunden und sagt über den Einkauf nichts aus. Ein ausländischer Lieferant
+> wäre ein Reverse-Charge-Fall, den das System nirgends erfasst — den hier zu
+> erfinden wäre keine Korrektur, sondern eine neue Behauptung. Ein Test hält
+> die Entscheidung fest, damit sie nicht als Versehen gelesen wird.
+
+Im Frontend ist `utils/taxRate.js` die einzige Stelle: `taxFactorForCustomer`
+für das Neuanlage-Formular (dort gibt es noch keinen gespeicherten Beleg) und
+`taxFactorFromDocument`, das den Satz aus `subtotal`/`tax_amount` des
+**geladenen** Belegs abliest, statt die Regel ein zweites Mal nachzubauen. Die
+Regel ist binär, deshalb genügt „steht dort überhaupt eine Steuer".
+
+**Betroffene Dateien:** `backend/routes/helpers/betraege.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/invoices.py`,
+`backend/routes/sales.py`, `backend/routes/purchase.py`,
+`backend/routes/warehouse.py`, `backend/utils/pricing.py`,
+`backend/services/pdf_service.py`, `backend/services/templates/sales_quote.py`,
+`backend/services/templates/order_confirmation.py`,
+`backend/services/templates/credit_note.py`,
+`frontend/src/utils/taxRate.js` (neu),
+`frontend/src/components/sales/quote/quoteTotals.js`,
+`frontend/src/components/sales/quote/QuoteItemCard.js`,
+`frontend/src/components/sales/quote/AddPositionModal.js`,
+`frontend/src/components/sales/quote/ApprovalModal.js`,
+`frontend/src/components/sales/quote/form/useQuoteForm.js`,
+`frontend/src/components/sales/quote/form/QuoteFormView.js`,
+`frontend/src/components/sales/quote/form/QuotePositionForm.js`,
+`frontend/src/components/sales/SalesQuoteDetailPage.js`,
+`frontend/src/components/sales/OrderConfirmationDetailPage.js`,
+`backend/tests/test_betrag_eine_quelle.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_betrag_eine_quelle.py` → **22 passed**.
+Gegen den Stand **ohne** #17 scheitern **16** davon, und zwar mit den Zahlen
+aus dem Befund: „Liste 1.428,00 gegen Zahlungsinformation 1.190,00"
+(Klischee), „Liste 1.000,00 gegen 1.190,00" (steuerfrei), „nach der vollen
+Zahlung stehen noch −10,00 offen", „gemahnt werden 1.190,00, auf dem Beleg
+stehen 1.200,00", „190,00 EUR Steuer auf einem steuerfreien Angebot" und
+dasselbe für Angebotsliste und AB. `npx craco build` meldet „Compiled
+successfully", der `eslint.undefcheck` läuft ohne Fehler.
+
+A/B über die ganze Suite (zwei Stände, zwei Wegwerf-Datenbanken): 189 gegen
+186 fehlschlagende Test-IDs. Die drei Unterschiede sind keine Regressionen —
+`test_split_off::test_los_ohne_herkunft…` läuft einzeln grün (Reihenfolge),
+und die beiden PDF-Tests scheitern an der lokalen WeasyPrint-Installation:
+`pango_context_set_round_glyph_positions` fehlt in der geladenen
+`libpango-1.0-0.dll`. Nachgeprüft: **jedes** Angebots-PDF fällt damit auf
+**beiden** Ständen mit demselben Fehler aus, auch auf dem unveränderten.
+
+> **Das Rendern des PDF ist lokal nicht prüfbar.** Deshalb prüfen fünf Tests
+> die Stufe davor: `generate_sales_quote_html`, `generate_order_confirmation_html`
+> und `generate_purchase_order_html` werden direkt aufgerufen und der erzeugte
+> Belegtext gelesen — mit steuerfreiem und mit inländischem Kunden, dazu ein
+> englisches Angebot (dort steht das neutrale „VAT", nicht der deutsche
+> Befreiungsgrund) und die Gegenprobe auf der Bestellung.

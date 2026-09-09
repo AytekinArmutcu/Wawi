@@ -106,7 +106,7 @@ def calculate_item_total(item: dict, quote_status: str = None) -> float:
 
 
 def recalculate_totals(items: list, tax_rate: float = 0.19, quote_status: str = None,
-                       cliche_multipliers: dict = None) -> tuple:
+                       cliche_multipliers: dict = None, customer: dict = None) -> tuple:
     """Recalculate subtotal, tax and total for a list of items.
     Returns (subtotal, tax_amount, total_amount).
 
@@ -115,14 +115,30 @@ def recalculate_totals(items: list, tax_rate: float = 0.19, quote_status: str = 
         tax_rate: Tax rate (default 19%)
         quote_status: Quote status for variant selection logic (approved/ordered uses selected variant)
         cliche_multipliers: {color_count: faktor} für die Klischeekosten
+        customer: Kunde des Belegs — entscheidet über den Steuerfall
 
     Klischeekosten sind Teil des Nettobetrags – sie stecken bewusst NICHT in
     ``calculate_item_total``, weil das PDF sie als eigene Positionszeile rendert
     und sie sonst doppelt zählen würde.
+
+    **Der Kunde entscheidet über die Steuer** (AUDIT.md #17). Ohne ihn galten
+    hier pauschal 19 %: ein steuerfreier EU-Kunde bekam ein Angebot mit
+    ausgewiesener Mehrwertsteuer und danach eine Rechnung ohne — zwei
+    verschiedene Endbeträge zum selben Auftrag. Ist ``customer`` übergeben,
+    kommt der Satz aus :func:`utils.tax.resolve_tax_case`, also aus derselben
+    Regel wie Rechnung, ZUGFeRD-XML und DATEV.
+
+    ``customer=None`` bleibt der Regelsatz. Das ist die richtige Antwort für
+    Belege **ohne** Kundenbezug — die Bestellung geht an einen Lieferanten, dort
+    sagt ``is_vat_free`` des Kunden nichts aus.
     """
     goods = sum(calculate_item_total(item, quote_status) for item in items)
     subtotal = round(goods + sum_cliche(items, cliche_multipliers), 2)
-    tax_amount = round(subtotal * tax_rate, 2)
+    satz = tax_rate
+    if customer is not None:
+        from .tax import resolve_tax_case
+        satz = resolve_tax_case(round(tax_rate * 100, 2), customer).rate / 100
+    tax_amount = round(subtotal * satz, 2)
     total_amount = round(subtotal + tax_amount, 2)
     return subtotal, tax_amount, total_amount
 

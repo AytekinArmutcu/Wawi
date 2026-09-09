@@ -1196,13 +1196,22 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (composite Keys / `crypto.randomUUID()`-`_uid`).
 - **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,
   Gewichtsformel, Preis-Kalk-Listen, der Klischee-Faktor
-  (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`) und die
+  (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`), der Steuersatz
+  (`utils/tax.resolve_tax_case` ↔ `frontend/src/utils/taxRate.js`) und die
   DATEV-Kontenvorbelegung (`routes/helpers/datev.py` ↔ `settings/BusinessRulesPage.js`)
   existieren doppelt. Änderungen immer beidseitig.
 - **Beträge nie neu ausrechnen**: Rechnungssummen kommen aus
-  `utils/tax.document_totals` (inkl. Klischee, mit Steuerfall). Die Rechnungsliste
-  im Frontend zeigt `gross_total` vom Server; die Formel in `InvoiceFormModal`
-  dient nur noch dem Eingabeformular und kennt weder Klischee noch Steuerbefreiung.
+  `utils/tax.document_totals` (inkl. Klischee, mit Steuerfall) — im Backend über
+  `routes/helpers/betraege.invoice_totals`/`invoice_gross`, die den Kunden
+  nachladen. Angebot und AB rechnen über
+  `utils/pricing.recalculate_totals(..., customer=…)`; **ohne** `customer` gilt
+  dort der Regelsatz von 19 %, was nur für Belege ohne Kundenbezug richtig ist
+  (die Bestellung geht an einen Lieferanten). Die Rechnungsliste im Frontend
+  zeigt `gross_total` vom Server; die Formel in `InvoiceFormModal` dient nur
+  noch dem Eingabeformular und kennt weder Klischee noch Steuerbefreiung.
+  `Invoice.gross_total` (Pydantic-Property) ist **keine** gültige Betragsquelle:
+  eine Property kann den Kunden nicht laden und damit den Steuerfall nicht
+  kennen (AUDIT.md #17).
 - **`db or get_db()` geht nicht**: Motor-`Database`-Objekte werfen bei
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte
