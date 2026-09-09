@@ -4351,3 +4351,26 @@ prüft es ohnehin selbst.
 hält die beiden Indizes gegeneinander, damit die Unterscheidung nicht
 verlorengeht. Der Teststand startet unverändert hoch (der Index existiert
 dort).
+
+---
+
+### Der Hintergrund-Worker wird festgehalten (Audit-Befund #44) – 2026-09-09
+
+**Problem.** `asyncio.create_task(...)` ohne gehaltene Referenz. asyncio hält
+auf laufende Tasks nur eine **schwache** Referenz; ein Task ohne eigene
+Referenz kann laut CPython-Doku jederzeit vom Garbage Collector eingesammelt
+werden.
+
+Was daran hängt: der Worker schaltet Packing-Items mit fälligem
+`scheduled_send_at` von `offen` auf `in_verpackung` und übergibt geplante
+Auslagerungen an den Kunden (§5.5a). Stirbt er still, bleibt beides liegen —
+und niemand sieht, warum die Ware nicht in der Pickliste auftaucht.
+
+**Fix.** `app.state.scheduler_task = asyncio.create_task(...)`.
+
+**Betroffene Dateien:** `backend/server.py`,
+`backend/tests/test_worker_referenz.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_worker_referenz.py` → **2 passed**. Der
+zweite Test sucht die **Gattung**: jeder `create_task` im Backend muss seine
+Referenz halten — ein künftiger freischwebender Task fällt damit auf.

@@ -179,9 +179,15 @@ async def startup_event():
             "bereits Dubletten in der Sammlung - erst bereinigen, dann neu starten."
         ) from exc
 
-    # Start background worker for scheduled packing-item sends
+    # Start background worker for scheduled packing-item sends.
+    #
+    # **Die Referenz wird festgehalten** (AUDIT.md #44): asyncio haelt nur eine
+    # schwache Referenz auf laufende Tasks, ein Task ohne eigene Referenz kann
+    # laut CPython-Doku jederzeit vom Garbage Collector eingesammelt werden.
+    # Der Worker stuerbe dann **still** - geplante Auslagerungen blieben auf
+    # `offen` stehen, und niemand saehe warum (CLAUDE.md 5.5a).
     import asyncio
-    asyncio.create_task(_scheduled_packing_sends_worker())
+    app.state.scheduler_task = asyncio.create_task(_scheduled_packing_sends_worker())
 
 
 async def _scheduled_packing_sends_worker():
