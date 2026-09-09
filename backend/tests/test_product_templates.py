@@ -40,7 +40,7 @@ def employee_session(admin_session):
     """Create (or reuse) a non-admin user and return an authenticated session."""
     # Try registering a fresh employee every run (unique email)
     email = f"TEST_emp_{uuid.uuid4().hex[:8]}@test.de"
-    password = "emp12345"
+    password = "employee-test-pw-2026"  # >= MIN_PASSWORD_LENGTH (12), sonst 422
     r = admin_session.post(
         f"{BASE_URL}/api/auth/register",
         json={

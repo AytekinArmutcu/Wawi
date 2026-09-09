@@ -1,13 +1,19 @@
 import React, { useState } from 'react';
 import { AlertCircle, Lock, Mail, Building2 } from 'lucide-react';
 
+/**
+ * Anmeldung.
+ *
+ * Hier stand bis 2026-09-09 zusätzlich eine **Selbstregistrierung** mit einem
+ * Auswahlfeld „Rolle: Mitarbeiter / Administrator". Das Backend übernahm die
+ * Rolle ungeprüft (`POST /auth/register` ohne Auth) — auf einem Server unter
+ * öffentlicher Domain genügte damit ein einziger Aufruf für Vollzugriff.
+ *
+ * Zugänge legt jetzt ein Admin unter Einstellungen → Mitarbeiter an; den
+ * allerersten erzeugt `backend/scripts/create_admin.py` auf dem Server.
+ */
 const LoginForm = ({ onLogin, apiClient }) => {
-  const [isLogin, setIsLogin] = useState(true);
-  const [formData, setFormData] = useState({
-    email: '',
-    password: '',
-    role: 'employee'
-  });
+  const [formData, setFormData] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -17,19 +23,8 @@ const LoginForm = ({ onLogin, apiClient }) => {
     setError('');
 
     try {
-      const endpoint = isLogin ? '/auth/login' : '/auth/register';
-      const response = await apiClient.post(endpoint, formData);
-      
-      if (isLogin) {
-        onLogin(response.data.access_token, response.data.user);
-      } else {
-        // After registration, automatically log in
-        const loginResponse = await apiClient.post('/auth/login', {
-          email: formData.email,
-          password: formData.password
-        });
-        onLogin(loginResponse.data.access_token, loginResponse.data.user);
-      }
+      const response = await apiClient.post('/auth/login', formData);
+      onLogin(response.data.access_token, response.data.user);
     } catch (err) {
       setError(err.response?.data?.detail || 'Ein Fehler ist aufgetreten');
     } finally {
@@ -56,33 +51,12 @@ const LoginForm = ({ onLogin, apiClient }) => {
             Warenwirtschaftssystem für deutsche Unternehmen
           </p>
         </div>
-        
+
         <div className="card">
           <div className="card-body">
-            <div className="flex justify-center space-x-1 mb-6">
-              <button
-                type="button"
-                onClick={() => setIsLogin(true)}
-                className={`px-4 py-2 text-sm font-medium rounded-md ${
-                  isLogin
-                    ? 'bg-primary text-white'
-                    : 'text-gray-500 hover:text-gray-700 bg-gray-100'
-                }`}
-              >
-                Anmelden
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsLogin(false)}
-                className={`px-4 py-2 text-sm font-medium rounded-md ${
-                  !isLogin
-                    ? 'bg-primary text-white'
-                    : 'text-gray-500 hover:text-gray-700 bg-gray-100'
-                }`}
-              >
-                Registrieren
-              </button>
-            </div>
+            <h3 className="text-lg font-semibold text-gray-900 mb-6 text-center">
+              Anmelden
+            </h3>
 
             {error && (
               <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md flex items-center text-red-700">
@@ -102,6 +76,7 @@ const LoginForm = ({ onLogin, apiClient }) => {
                   name="email"
                   type="email"
                   required
+                  autoComplete="username"
                   className="form-input"
                   placeholder="ihre@email.de"
                   value={formData.email}
@@ -119,6 +94,7 @@ const LoginForm = ({ onLogin, apiClient }) => {
                   name="password"
                   type="password"
                   required
+                  autoComplete="current-password"
                   className="form-input"
                   placeholder="••••••••"
                   value={formData.password}
@@ -126,33 +102,20 @@ const LoginForm = ({ onLogin, apiClient }) => {
                 />
               </div>
 
-              {!isLogin && (
-                <div className="form-group">
-                  <label htmlFor="role" className="form-label">
-                    Rolle
-                  </label>
-                  <select
-                    id="role"
-                    name="role"
-                    className="form-input"
-                    value={formData.role}
-                    onChange={handleChange}
-                  >
-                    <option value="employee">Mitarbeiter</option>
-                    <option value="admin">Administrator</option>
-                  </select>
-                </div>
-              )}
-
               <button
                 type="submit"
                 className="btn btn-primary btn-lg w-full"
                 disabled={loading}
               >
                 {loading && <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>}
-                {isLogin ? 'Anmelden' : 'Registrieren'}
+                Anmelden
               </button>
             </form>
+
+            <p className="mt-6 text-center text-sm text-gray-500">
+              Sie haben noch keinen Zugang? Ihr Administrator legt ihn unter
+              {' '}Einstellungen → Mitarbeiter an.
+            </p>
           </div>
         </div>
 

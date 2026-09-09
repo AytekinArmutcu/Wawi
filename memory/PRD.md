@@ -2573,3 +2573,58 @@ Infrastruktur-/Dokumentationsänderung — Anwendungscode unberührt.
 > `nginx/nginx.conf.docker-compose-only` bleibt liegen. Sie wird von
 > `docker-compose.prod.yml` (ebenfalls unbrauchbar, §8) und `README-Docker.md`
 > noch erwähnt; ohne den Service ist sie inert.
+
+---
+
+### Registrierung nur noch durch Admins (Audit-Befund #1) – 2026-09-09
+
+**Problem.** `POST /api/auth/register` war **unauthentifiziert** und übernahm
+`role` aus dem Request (`models/user.py::UserCreate.role`). Das Login-Formular
+bot dafür sogar ein Auswahlfeld „Rolle: Mitarbeiter / Administrator". Ein
+einziger Aufruf genügte damit für Vollzugriff:
+
+```
+curl -X POST https://<domain>/api/auth/register \
+  -d '{"email":"x@y.de","password":"a","role":"admin"}'
+```
+
+Auf dem Demo-Server unter öffentlicher Domain heißt das: Kundendaten,
+Rechnungen, E-Mail-Versand im Firmennamen und `POST /settings/reset-database`
+standen jedem offen, der die Adresse kannte. Zusätzlich gab es keinerlei
+Passwortregel — `password: str`, leer erlaubt.
+
+**Fix.**
+
+- `register` verlangt jetzt `Depends(get_current_user)` **und** die Rolle
+  `admin` (403 sonst). Die Rolle darf weiter im Request stehen — sie kommt
+  aber von einem Admin, der ohnehin jede Rolle vergeben dürfte.
+- Neue Konstante `MIN_PASSWORD_LENGTH = 12` in `routes/auth.py`, geprüft mit
+  422. Die Länge ist derzeit die einzige Hürde gegen Durchprobieren: es gibt
+  weder Rate-Limit noch Sperre nach Fehlversuchen (Audit #23) und keinen Weg,
+  ein Passwort selbst zu ändern (Audit #3).
+- **Henne-Ei gelöst** durch `backend/scripts/create_admin.py`: legt genau dann
+  einen Admin an, wenn es noch keinen gibt. Existiert einer, bricht es ab und
+  ändert nichts — insbesondere setzt es **kein Passwort zurück**, sonst wäre
+  es eine Hintertür. Passwort kommt aus `ADMIN_PASSWORD` oder per `getpass`,
+  **nie** als Kommandozeilenargument (das stünde in der Prozessliste).
+- Das Login-Formular kennt nur noch „Anmelden". Der Umschalter, das
+  Rollen-Dropdown und der Selbstregistrierungs-Zweig sind raus; stattdessen
+  ein Hinweis, dass der Administrator Zugänge anlegt.
+
+**Unverändert:** `EmployeesPage.js` legt Mitarbeiter weiter über denselben
+Endpunkt an — die Seite ist admin-only und schickt den Token mit.
+
+**Betroffene Dateien:** `backend/routes/auth.py`,
+`backend/scripts/create_admin.py` (neu), `backend/tests/test_register_admin_only.py`
+(neu), `frontend/src/components/LoginForm.js`,
+`backend/tests/test_folder_visibility_iter124.py` (registriert jetzt mit
+Admin-Token), `backend/tests/test_product_templates.py` (längeres Testpasswort).
+
+**Verifikation.** Frontend `npx craco build` → „Compiled successfully";
+`eslint --config eslint.undefcheck.mjs` sauber. Backend: Route-Objekt der App
+geprüft, `/api/auth/register` trägt `get_current_user`. `create_admin.py`
+importiert und `--help` läuft; Rechteobjekt setzt alle 28 Flags.
+**Die Integrationstests konnten nicht laufen** — der MongoDB-Dienst ist auf
+diesem Rechner deaktiviert und Docker ist nicht installiert.
+`backend/tests/test_register_admin_only.py` deckt 401 / 403 / 422 / 200 ab und
+ist gegen ein laufendes Backend nachzuholen.

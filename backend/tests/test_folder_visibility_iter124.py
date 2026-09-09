@@ -48,10 +48,14 @@ def admin_token():
 def user_token(admin_token):
     """Create (or re-use) a secondary user and log in."""
     email = f"folder_tester_{uuid.uuid4().hex[:6]}@test.de"
-    password = "test1234"
+    # Mindestens MIN_PASSWORD_LENGTH (12) Zeichen, sonst lehnt `register` mit 422 ab.
+    password = "folder-tester-pw-2026"
+    # `register` ist Admin-only (AUDIT.md #1) - ohne Token gaebe es hier 401.
     r = requests.post(
         f"{BASE_URL}/api/auth/register",
-        json={"email": email, "password": password, "name": "Folder Tester", "role": "employee"},
+        headers=_headers(admin_token),
+        json={"email": email, "password": password, "first_name": "Folder", "last_name": "Tester",
+              "role": "employee"},
         timeout=15,
     )
     assert r.status_code in (200, 201), f"register failed: {r.status_code} {r.text}"

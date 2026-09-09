@@ -17,9 +17,35 @@ router = APIRouter()
 # AUTH ROUTES
 # ============================================================================
 
+#: Mindestlaenge fuer neue Passwoerter. Es gibt keinen Login-Bremsklotz
+#: (kein Rate-Limit, keine Sperre nach Fehlversuchen), deshalb ist die Laenge
+#: die einzige Huerde gegen Durchprobieren.
+MIN_PASSWORD_LENGTH = 12
+
+
 @router.post("/auth/register", response_model=User)
-async def register(user_data: UserCreate):
-    """Register a new user"""
+async def register(user_data: UserCreate, current_user: User = Depends(get_current_user)):
+    """Einen neuen Nutzer anlegen - **nur Admins**.
+
+    Bis 2026-09-09 war dieser Endpunkt unauthentifiziert und uebernahm `role`
+    aus dem Request. Ein einziger POST mit `{"role": "admin"}` genuegte damit
+    fuer Vollzugriff auf Kundendaten, Rechnungen, den E-Mail-Versand im
+    Firmennamen und den Datenbank-Reset. Die Rolle darf weiterhin mitgegeben
+    werden - sie kommt jetzt aber von einem Admin, der ohnehin jede Rolle
+    vergeben duerfte.
+
+    Den allerersten Admin legt `backend/scripts/create_admin.py` an. Ueber die
+    API geht das nicht, denn dafuer braeuchte man bereits einen.
+    """
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    if len(user_data.password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
+        )
+
     db = get_db()
     
     # Check if user exists
