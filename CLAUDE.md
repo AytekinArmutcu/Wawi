@@ -1147,7 +1147,39 @@ mitschicken: Einkaufsanfrage, Angebot, Auftragsbestätigung, Bestellung. Die
 > echte Mails. `tests/test_print_file_selection.py` prüft deshalb nur den
 > Auswahl-Endpunkt und die Filterfunktion.
 
-### 5.10 Nutzerbezug an Belegen
+### 5.10 Belegübersichten: Seitengrenze und Filter
+
+Jede Übersicht läuft über `routes/helpers/listen.py` (seit 2026-09-09,
+AUDIT.md #41) — vorher stand dort `to_list(1000)` ohne Hinweis, und ab dem
+1.001. Beleg fehlten die ältesten wortlos.
+
+```python
+filter_ = uebersicht_filter(
+    such_filter(q, ("invoice_number", "customer_name")),
+    jahr_filter(jahr, "invoice_number"),
+)
+invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
+                            skip=skip, limit=limit)
+```
+
+- `?skip=`/`?limit=` (gedeckelt auf `MAX_LISTE`), `?q=` und `?jahr=`;
+  `X-Total-Count` steht **immer** in der Antwort, `X-Truncated` nur bei einer
+  echten Kappung. Beide sind in `expose_headers` (§7).
+- **Der Jahresfilter läuft über die Belegnummer**, nicht über `created_at`:
+  das Feld liegt je nach Erzeuger als Zeichenkette oder als Date vor (§5.5a),
+  ein Datumsvergleich wäre unzuverlässig. `jahr` geht durch `int()`.
+- **Teilfilter immer über `uebersicht_filter` verbinden.** `such_filter`
+  bringt ein `$or` mit; ein flaches `dict`-Update verlöre ein zweites.
+- **Was gezählt oder summiert wird, darf nie gekappt werden** — dafür gibt es
+  `alle_dokumente(db, sammlung, filter, zweck=…)`. Es liest vollständig und
+  bricht oberhalb von `MAX_VOLLSTAENDIG` mit einem Fehler ab, statt eine zu
+  kleine Zahl zu liefern. Das gilt für Kundenguthaben, Mahnwesen,
+  Provisionsabrechnung, Produktionsplan, Wareneingang, Warenausgang und die
+  gedruckte Pickliste.
+- Frontend: `shared/JahrFilter.jsx` schickt das Jahr an den **Server**. Ein
+  Filter über die geladene Liste hülfe genau dort nicht, wo er gebraucht wird.
+
+### 5.11 Nutzerbezug an Belegen
 
 **Gespeichert wird die Nutzer-ID, nie die E-Mail-Adresse** (seit 2026-09-09,
 AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
@@ -1176,7 +1208,7 @@ AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
   (`frontend/src/utils/sessionUser.js`). Wer die E-Mail-Adresse braucht, holt
   sie über `GET /users/{id}` — so macht es die Profilseite.
 
-### 5.11 Auskunft nach Art. 15 DSGVO
+### 5.12 Auskunft nach Art. 15 DSGVO
 
 `GET /{customers,suppliers,commission-partners,users}/{id}/export` liefert
 alles, was die Anwendung zu einer Person führt, als JSON-Datei. Die
@@ -1231,7 +1263,7 @@ umbenennen/löschen (sonst 403).
 > `PARTNER`, `MITARBEITER`) oder, wenn sie keinen Personenbezug hat, in
 > `OHNE_PERSONENBEZUG` in `tests/test_auskunft.py`. Der Test dort geht alle
 > `db.<name>.` im Code durch und schlägt sonst fehl. Ohne das wäre die
-> DSGVO-Auskunft (§5.11) genau so lange vollständig, bis jemand die nächste
+> DSGVO-Auskunft (§5.12) genau so lange vollständig, bis jemand die nächste
 > Sammlung anlegt.
 
 Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.

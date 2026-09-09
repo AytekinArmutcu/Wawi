@@ -15,7 +15,7 @@ from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers import (
     get_db, get_current_user, generate_invoice_number,
     find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
-    load_cliche_multipliers, mit_namen,
+    load_cliche_multipliers, mit_namen, alle_dokumente,
 )
 from utils.tax import document_totals
 
@@ -236,8 +236,11 @@ async def get_incoming_items(
     if supplier_id:
         query["supplier_id"] = supplier_id
     
-    orders = await db.purchase_orders.find(query, {"_id": 0}).to_list(5000)
-    
+    # **Vollstaendig** (AUDIT.md #41): eine fehlende Bestellung heisst, dass
+    # angelieferte Ware nicht eingebucht werden kann - ohne Hinweis.
+    orders = await alle_dokumente(db, "purchase_orders", query,
+                                  zweck="Der Wareneingang")
+
     items = []
     for order in orders:
         o_week = order.get("delivery_week")
@@ -1184,8 +1187,12 @@ async def get_outgoing_items(
     if not show_picked_up:
         query["outgoing_status"] = {"$ne": "picked_up"}
     
-    items = await db.registered_freight.find(query, {"_id": 0}).sort("created_at", -1).to_list(5000)
-    
+    # **Vollstaendig** (AUDIT.md #41): eine fehlende Sendung wird nicht
+    # abgeholt. Die Menge ist ueber `sent_to_warehouse` und den Status
+    # begrenzt und schrumpft mit der Abarbeitung.
+    items = await alle_dokumente(db, "registered_freight", query,
+                                 zweck="Der Warenausgang")
+
     # Enrich with delivery note number
     for item in items:
         if item.get("delivery_note_id"):

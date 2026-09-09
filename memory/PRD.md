@@ -5190,3 +5190,94 @@ Im Browser gegen das gebaute Bundle geprüft: Anmeldung, Dashboard, Sidebar
 `localStorage.user` enthält genau `id`, `role`, `first_name`, `last_name`,
 `permissions` — keine Adresse, kein `created_at`. Keine Konsolenfehler.
 `npx craco build` meldet „Compiled successfully".
+
+---
+
+### Gekappte Übersichten (Audit-Befund #41) – 2026-09-09
+
+**Problem.** Dreizehn Belegübersichten lasen mit `to_list(1000)` bzw.
+`to_list(5000)` — ohne Seitenzahl, ohne Hinweis. Bei rund 1.000 Belegen im
+Jahr verschwinden damit die **ältesten** wortlos: die Rechnungen von 2025 sind
+irgendwann nicht mehr da, und die Suche in der Tabelle findet sie nicht, weil
+sie gar nicht geladen sind.
+
+Dahinter steckten aber zwei verschiedene Fehler, und sie brauchen zwei
+verschiedene Antworten:
+
+| | Beispiel | Antwort |
+|---|---|---|
+| **Übersicht** — man blättert darin | Rechnungen, Angebote, ABs | Seitenzahl + Hinweis + Filter |
+| **Summe / Arbeitsliste** — es gibt keine zweite Seite | Kundenguthaben, Mahnwesen, Produktionsplan | **vollständig lesen** |
+
+**Fix, Teil 1: die Übersichten.** `routes/helpers/listen.py` verallgemeinert,
+was #20 für Kunden und Produkte eingeführt hat: `?skip=`/`?limit=` (gedeckelt),
+`X-Total-Count` und `X-Truncated`, dazu `?q=` und `?jahr=`. Der
+Response-Interceptor des Frontends macht aus `X-Truncated` schon seit #20
+einen Hinweis — der greift jetzt für alle dreizehn.
+
+> **Der Jahresfilter läuft über die Belegnummer, nicht über ein Datum.**
+> `created_at` liegt je nach Erzeuger als ISO-Zeichenkette oder als BSON-Date
+> vor (§5.5a) — MongoDB vergleicht erst nach BSON-Typ, ein `$gte`/`$lt` darauf
+> liefert also stillschweigend das Falsche. Die Nummer trägt das Jahr ohnehin
+> in der Mitte (`ANG-2026-00001`, §5.3) und ist immer eine Zeichenkette. `jahr`
+> geht durch `int()`, sonst wäre der Parameter ein Regex-Fragment in einer
+> Query (dieselbe Falle wie #26/#27).
+
+> **`uebersicht_filter` verbindet mit `$and`, nicht per `dict`-Update.**
+> `such_filter` bringt ein `$or` mit, und ein aufrufereigener Filter kann ein
+> zweites mitbringen — ein flaches Update verlöre eines davon stillschweigend.
+
+**Fix, Teil 2: was nicht gekappt werden darf.** `alle_dokumente` liest
+vollständig und bricht oberhalb von `MAX_VOLLSTAENDIG` mit einem Fehler ab,
+statt eine zu kleine Zahl auszuliefern. Betroffen waren:
+
+* **Kundenguthaben** — summierte die ersten 1.000 offenen Gutschriften; ab der
+  1.001. war das Guthaben des Kunden schlicht zu niedrig.
+* **Mahn-Zusammenfassung** und die **Liste der überfälligen Rechnungen** — wer
+  dort gekappt wird, wird nie gemahnt.
+* **Provisionsabrechnung** — sie wird ausgezahlt.
+* **Produktionsplan**, **Wareneingang**, **Warenausgang** — Arbeitslisten. Was
+  dort fehlt, wird nicht produziert, nicht eingebucht, nicht abgeholt. Diese
+  drei hat erst der Sucher im Test gefunden; im Befund stehen sie nicht.
+* **Gedruckte Pickliste** — der fehlende Rest schickt jemanden mit halber Ware
+  los.
+* **Belegzeitachse** des Kunden — sie zählt am Ende („12 Belege").
+
+**Oberfläche.** `shared/JahrFilter.jsx` an einer Stelle, eingebunden in
+Rechnungen, Angebote, Auftragsbestätigungen und Bestellungen. Der Filter geht
+an den **Server** — ein Jahresfilter, der nur die geladene Liste durchsucht,
+hilft genau dort nicht, wo er gebraucht wird. Die Jahresliste ist bewusst
+nicht aus den geladenen Belegen abgeleitet: genau die fehlenden Jahre stünden
+dann nicht zur Wahl.
+
+**Was offen bleibt.** Die Seiten laden weiterhin eine Seite (2.000 Belege) und
+filtern den Rest im Browser; sie blättern nicht. Bis 2.000 Belegen je Art ist
+das richtig und schnell, darüber sagt die Anwendung Bescheid und der
+Jahresfilter führt zum Ziel. Echtes Blättern mit serverseitiger Sortierung
+wäre der nächste Schritt — er gehört zur UI-Arbeit, nicht zu diesem Befund.
+Neun der dreizehn Übersichten haben noch keinen Jahresfilter in der
+Oberfläche; ihre Parameter gibt es, die Knöpfe fehlen. Betroffen sind
+Arbeitslisten (Pickliste, Fracht, Lieferschein), die sich mit der Abarbeitung
+leeren, und Listen ohne eigenen Nummernkreis.
+
+**Betroffene Dateien:** `backend/routes/helpers/listen.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/sales.py`,
+`backend/routes/purchase.py`, `backend/routes/invoices.py`,
+`backend/routes/logistics.py`, `backend/routes/warehouse.py`,
+`backend/routes/customers.py`, `backend/routes/articles.py`,
+`frontend/src/components/shared/JahrFilter.jsx` (neu),
+`frontend/src/components/accounting/OutgoingInvoicesTab.js`,
+`frontend/src/components/sales/SalesQuotesPage.js`,
+`frontend/src/components/sales/OrderConfirmationsPage.js`,
+`frontend/src/components/purchase/PurchaseOrdersPage.js`,
+`backend/tests/test_uebersichten_kappung.py` (neu), `AUDIT.md`, `CLAUDE.md`.
+
+**Verifikation.** `pytest tests/test_uebersichten_kappung.py` → **68 passed**,
+nichts übersprungen (eine Fixture legt in den drei Sammlungen, die in einer
+Testdatenbank leer bleiben, je zwei Datensätze an — sonst wären genau diese
+Endpunkte ungetestet). Gegen den Stand **ohne** #41 lässt sich das direkt
+gegenüberstellen: dort liefert `?limit=1` bei den Rechnungen **112** Einträge
+und keine einzige Kopfzeile, hier **1** Eintrag mit `X-Total-Count` und
+`X-Truncated`. Ein Sucher hält fest, dass keine Belegsammlung mehr an einer
+festen Zahl hängt — er hat die drei Arbeitslisten gefunden, die im Befund
+fehlen. `npx craco build` meldet „Compiled successfully".

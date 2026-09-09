@@ -2,7 +2,7 @@
 Purchase Routes für das ERP-System
 Enthält: Purchase Inquiries, Purchase Orders, Purchase Folders, Order Folders, Production Plan
 """
-from fastapi import APIRouter, HTTPException, Depends, Body
+from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from typing import List, Dict, Any
 from datetime import datetime, timezone
 import logging
@@ -27,6 +27,8 @@ from .helpers import (
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
     steuer_kunde, steuersatz, mit_namen,
+    STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
+    uebersicht_filter,
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 
@@ -453,10 +455,17 @@ async def create_purchase_inquiry(inquiry_data: PurchaseInquiryCreate, current_u
 
 
 @router.get("/purchase-inquiries", response_model=List[PurchaseInquiry])
-async def get_purchase_inquiries(current_user: User = Depends(get_current_user)):
-    """Get all purchase inquiries"""
+async def get_purchase_inquiries(antwort: Response, q: str = "", jahr: int = 0,
+                                 skip: int = 0, limit: int = STANDARD_LISTE,
+                                 current_user: User = Depends(get_current_user)):
+    """Einkaufsanfragen - Kappung siehe `helpers/listen` (AUDIT.md #41)."""
     db = get_db()
-    inquiries = await db.purchase_inquiries.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    filter_ = uebersicht_filter(
+        such_filter(q, ("inquiry_number", "customer_name", "project_number")),
+        jahr_filter(jahr, "inquiry_number"),
+    )
+    inquiries = await uebersicht(db, "purchase_inquiries", filter_, antwort=antwort,
+                                 skip=skip, limit=limit)
     return [PurchaseInquiry(**inquiry) for inquiry in inquiries]
 
 
@@ -553,10 +562,22 @@ async def delete_purchase_inquiry(inquiry_id: str, current_user: User = Depends(
 # ============================================================================
 
 @router.get("/purchase-orders")
-async def get_purchase_orders(current_user: User = Depends(get_current_user)):
-    """Get all purchase orders"""
+async def get_purchase_orders(antwort: Response, q: str = "", jahr: int = 0,
+                              skip: int = 0, limit: int = STANDARD_LISTE,
+                              current_user: User = Depends(get_current_user)):
+    """Bestellungen - Kappung siehe `helpers/listen` (AUDIT.md #41).
+
+    Gesucht wird auch ueber den **Lieferanten**: die Bestellung ist der
+    einzige Beleg, den man ueber ihn sucht.
+    """
     db = get_db()
-    orders = await db.purchase_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    filter_ = uebersicht_filter(
+        such_filter(q, ("order_number", "supplier_name", "customer_name",
+                        "project_number")),
+        jahr_filter(jahr, "order_number"),
+    )
+    orders = await uebersicht(db, "purchase_orders", filter_, antwort=antwort,
+                              skip=skip, limit=limit)
 
     # Einmal je Request laden statt pro Beleg
     cliche_multipliers = await load_cliche_multipliers(db)
@@ -1234,8 +1255,13 @@ async def get_production_plan(
     
     final_query = {"$and": filters} if len(filters) > 1 else filters[0]
     
-    orders = await db.purchase_orders.find(final_query, {"_id": 0}).sort("created_at", -1).to_list(1000)
-    
+    # **Vollstaendig** (AUDIT.md #41): der Produktionsplan ist eine
+    # Arbeitsliste. Was hier fehlt, wird nicht produziert - und niemand sieht
+    # es. Die Menge ist ueber den Status begrenzt und schrumpft mit der
+    # Abarbeitung; sie waechst nicht wie ein Archiv.
+    orders = await alle_dokumente(db, "purchase_orders", final_query,
+                                  zweck="Der Produktionsplan")
+
     entries = []
     for order in orders:
         # Get customer number

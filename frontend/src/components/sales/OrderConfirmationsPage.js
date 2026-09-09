@@ -7,6 +7,7 @@ import { Search, FileText, Download, FolderPlus, X } from 'lucide-react';
 import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import { openPdfInNewTab } from '../../utils/downloadFile';
+import JahrFilter from '../shared/JahrFilter';
 
 const OrderConfirmationsPage = ({ apiClient }) => {
   const navigate = useNavigate();
@@ -29,14 +30,19 @@ const OrderConfirmationsPage = ({ apiClient }) => {
   const [folderColor, setFolderColor] = useState('#3B82F6');
   const [folderIsPublic, setFolderIsPublic] = useState(false);
 
+  // Der Jahresfilter geht an den **Server** (AUDIT.md #41): ohne ihn kommen
+  // nur die 2.000 neuesten Belege an, und die Suche in dieser Tabelle findet
+  // einen aelteren nie - er ist gar nicht geladen.
+  const [jahr, setJahr] = useState(0);
+
   useEffect(() => {
     loadConfirmations();
-  }, []);
+  }, [jahr]);
 
   const loadConfirmations = async () => {
     try {
       const [confirmationsRes, foldersRes, usersRes] = await Promise.all([
-        apiClient.get('/order-confirmations'),
+        apiClient.get('/order-confirmations', { params: jahr ? { jahr } : {} }),
         apiClient.get('/confirmation-folders'),
         apiClient.get('/users').catch(() => ({ data: [] }))
       ]);
@@ -271,6 +277,8 @@ const OrderConfirmationsPage = ({ apiClient }) => {
           onChange={setCreatorFilters}
           testId="confirmation-creator-filter"
         />
+        {/* Geht an den Server, nicht an die geladene Liste (AUDIT.md #41). */}
+        <JahrFilter jahr={jahr} onChange={setJahr} />
       </div>
 
       {/* Confirmations Table */}

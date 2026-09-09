@@ -2,7 +2,7 @@
 Sales Routes für das ERP-System
 Enthält: Sales Inquiries, Sales Quotes, Sales Folders, Quote Folders, Running Sheets, Order Confirmations
 """
-from fastapi import APIRouter, HTTPException, Depends, Body
+from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from typing import List
 from datetime import datetime, timezone
 import uuid
@@ -34,6 +34,7 @@ from .helpers import (
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
+    STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
@@ -339,10 +340,22 @@ async def create_sales_inquiry(inquiry_data: SalesInquiryCreate, current_user: U
 
 
 @router.get("/sales-inquiries", response_model=List[SalesInquiry])
-async def get_sales_inquiries(current_user: User = Depends(get_current_user)):
-    """Get all sales inquiries"""
+async def get_sales_inquiries(antwort: Response, q: str = "", jahr: int = 0,
+                              skip: int = 0, limit: int = STANDARD_LISTE,
+                              current_user: User = Depends(get_current_user)):
+    """Verkaufsanfragen.
+
+    Vorher `to_list(1000)` ohne Hinweis (AUDIT.md #41): ab der 1.001. Anfrage
+    fehlten die aeltesten wortlos. `?q=` sucht ueber Nummer und Kunde,
+    `?jahr=` schraenkt auf ein Jahr ein, `X-Truncated` sagt, dass etwas fehlt.
+    """
     db = get_db()
-    inquiries = await db.sales_inquiries.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    filter_ = uebersicht_filter(
+        such_filter(q, ("inquiry_number", "customer_name", "project_number")),
+        jahr_filter(jahr, "inquiry_number"),
+    )
+    inquiries = await uebersicht(db, "sales_inquiries", filter_, antwort=antwort,
+                                 skip=skip, limit=limit)
     return [SalesInquiry(**inquiry) for inquiry in inquiries]
 
 
@@ -909,10 +922,17 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
 
 
 @router.get("/sales-quotes")
-async def get_sales_quotes(current_user: User = Depends(get_current_user)):
-    """Get all sales quotes"""
+async def get_sales_quotes(antwort: Response, q: str = "", jahr: int = 0,
+                           skip: int = 0, limit: int = STANDARD_LISTE,
+                           current_user: User = Depends(get_current_user)):
+    """Angebote - siehe `get_sales_inquiries` zur Kappung (AUDIT.md #41)."""
     db = get_db()
-    quotes = await db.sales_quotes.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    filter_ = uebersicht_filter(
+        such_filter(q, ("quote_number", "customer_name", "project_number")),
+        jahr_filter(jahr, "quote_number"),
+    )
+    quotes = await uebersicht(db, "sales_quotes", filter_, antwort=antwort,
+                              skip=skip, limit=limit)
     
     # Get all quote IDs that have running sheets
     running_sheet_quote_ids = set()
@@ -1269,10 +1289,17 @@ async def get_running_sheet_by_quote(quote_id: str, current_user: User = Depends
 # ============================================================================
 
 @router.get("/order-confirmations")
-async def get_order_confirmations(current_user: User = Depends(get_current_user)):
-    """Get all order confirmations"""
+async def get_order_confirmations(antwort: Response, q: str = "", jahr: int = 0,
+                                  skip: int = 0, limit: int = STANDARD_LISTE,
+                                  current_user: User = Depends(get_current_user)):
+    """Auftragsbestaetigungen - siehe `get_sales_inquiries` (AUDIT.md #41)."""
     db = get_db()
-    confirmations = await db.order_confirmations.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    filter_ = uebersicht_filter(
+        such_filter(q, ("confirmation_number", "customer_name", "project_number")),
+        jahr_filter(jahr, "confirmation_number"),
+    )
+    confirmations = await uebersicht(db, "order_confirmations", filter_,
+                                     antwort=antwort, skip=skip, limit=limit)
     
     # Handle legacy data that may be missing required fields
     result = []

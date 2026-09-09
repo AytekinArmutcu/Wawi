@@ -6,6 +6,7 @@ import { useToast } from '../../hooks/use-toast';
 import { useConfirm } from '../../hooks/useConfirm';
 import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
+import JahrFilter from '../shared/JahrFilter';
 const PurchaseOrdersPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -34,14 +35,19 @@ const PurchaseOrdersPage = ({ apiClient }) => {
   const [selectedOrders, setSelectedOrders] = useState(new Set());
   const [combining, setCombining] = useState(false);
 
+  // Der Jahresfilter geht an den **Server** (AUDIT.md #41): ohne ihn kommen
+  // nur die 2.000 neuesten Belege an, und die Suche in dieser Tabelle findet
+  // einen aelteren nie - er ist gar nicht geladen.
+  const [jahr, setJahr] = useState(0);
+
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [jahr]);
 
   const fetchData = async () => {
     try {
       const [ordersRes, foldersRes, usersRes] = await Promise.all([
-        apiClient.get('/purchase-orders'),
+        apiClient.get('/purchase-orders', { params: jahr ? { jahr } : {} }),
         apiClient.get('/order-folders'),
         apiClient.get('/users').catch(() => ({ data: [] }))
       ]);
@@ -323,6 +329,8 @@ const PurchaseOrdersPage = ({ apiClient }) => {
           onChange={setCreatorFilters}
           testId="purchase-order-creator-filter"
         />
+        {/* Geht an den Server, nicht an die geladene Liste (AUDIT.md #41). */}
+        <JahrFilter jahr={jahr} onChange={setJahr} />
       </div>
 
       {/* Combine Mode Info */}

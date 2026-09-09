@@ -2,7 +2,7 @@
 Invoice Routes für das ERP-System
 Enthält: Invoices, Credit Notes, Dunning, Commissions
 """
-from fastapi import APIRouter, HTTPException, Depends, Body
+from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from typing import List
 from datetime import datetime, timezone, timedelta
 from urllib.parse import quote
@@ -26,6 +26,8 @@ from .helpers import (
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     invoice_gross, invoice_totals,
     auskunft, mit_namen,
+    STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
+    uebersicht_filter,
 )
 from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
 
@@ -224,13 +226,25 @@ async def create_invoice(invoice_data: InvoiceCreate, current_user: User = Depen
 
 
 @router.get("/invoices", response_model=List[InvoiceResponse])
-async def get_invoices(current_user: User = Depends(get_current_user)):
-    """Get all invoices"""
+async def get_invoices(antwort: Response, q: str = "", jahr: int = 0,
+                       skip: int = 0, limit: int = STANDARD_LISTE,
+                       current_user: User = Depends(get_current_user)):
+    """Rechnungen - Kappung siehe `helpers/listen` (AUDIT.md #41).
+
+    Von allen Uebersichten trifft es diese zuerst: Rechnungen sind die
+    zahlreichsten Belege, und ausgerechnet hier braucht man den alten
+    Jahrgang - fuer die Buchhaltung und im Streitfall.
+    """
     from einvoice_generator import create_einvoice_generator
     from utils.tax import document_totals
 
     db = get_db()
-    invoices = await db.invoices.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    filter_ = uebersicht_filter(
+        such_filter(q, ("invoice_number", "customer_name", "project_number")),
+        jahr_filter(jahr, "invoice_number"),
+    )
+    invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
+                                skip=skip, limit=limit)
 
     # E-Rechnungs-Prüfung gleich mitliefern: sonst merkt niemand, dass eine
     # Rechnung nur als einfaches PDF rausginge. Kunden in einem Rutsch laden,
@@ -422,10 +436,17 @@ async def create_credit_note(credit_note_data: CreditNoteCreate, current_user: U
 
 
 @router.get("/credit-notes", response_model=List[CreditNote])
-async def get_credit_notes(current_user: User = Depends(get_current_user)):
-    """Get all credit notes"""
+async def get_credit_notes(antwort: Response, q: str = "", jahr: int = 0,
+                           skip: int = 0, limit: int = STANDARD_LISTE,
+                           current_user: User = Depends(get_current_user)):
+    """Gutschriften - Kappung siehe `helpers/listen` (AUDIT.md #41)."""
     db = get_db()
-    credit_notes = await db.credit_notes.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    filter_ = uebersicht_filter(
+        such_filter(q, ("credit_note_number", "customer_name", "invoice_number")),
+        jahr_filter(jahr, "credit_note_number"),
+    )
+    credit_notes = await uebersicht(db, "credit_notes", filter_, antwort=antwort,
+                                    skip=skip, limit=limit)
     return [CreditNote(**cn) for cn in credit_notes]
 
 
@@ -486,10 +507,13 @@ async def get_customer_credit_balance(customer_id: str, current_user: User = Dep
     """Kunden-Guthaben berechnen: Summe aller offenen Gutschriften für diesen Kunden."""
     db = get_db()
     
-    open_credits = await db.credit_notes.find(
+    # **Vollstaendig**, nicht `to_list(1000)` (AUDIT.md #41): ab der 1.001.
+    # offenen Gutschrift war das Guthaben schlicht zu niedrig - ohne jeden
+    # Hinweis. Eine gekappte Summe ist schlimmer als eine gekappte Liste.
+    open_credits = await alle_dokumente(
+        db, "credit_notes",
         {"customer_id": customer_id, "settlement_status": "offen"},
-        {"_id": 0}
-    ).to_list(1000)
+        zweck="Das Kundenguthaben")
     
     total_credit = 0.0
     credit_notes_list = []
@@ -572,10 +596,13 @@ async def get_dunning_summary(current_user: User = Depends(get_current_user)):
     db = get_db()
     today = datetime.now(timezone.utc)
 
-    overdue = await db.invoices.find(
-        {"status": {"$in": ["sent", "overdue"]}, "due_date": {"$lt": today}, "is_storno": {"$ne": True}},
-        {"_id": 0}
-    ).to_list(5000)
+    # Zaehlung und Summe muessen vollstaendig sein (AUDIT.md #41) - eine
+    # Kennzahl, die nur die ersten 5.000 Belege kennt, ist keine Kennzahl.
+    overdue = await alle_dokumente(
+        db, "invoices",
+        {"status": {"$in": ["sent", "overdue"]}, "due_date": {"$lt": today},
+         "is_storno": {"$ne": True}},
+        zweck="Die Mahn-Zusammenfassung")
 
     total_overdue_count = len(overdue)
     total_overdue_amount = 0.0
@@ -585,7 +612,8 @@ async def get_dunning_summary(current_user: User = Depends(get_current_user)):
         total_overdue_amount += await invoice_gross(db, inv)
 
     # Mahnungen nach Stufe
-    all_dunnings = await db.dunning_processes.find({}, {"_id": 0}).to_list(5000)
+    all_dunnings = await alle_dokumente(db, "dunning_processes", {},
+                                        zweck="Die Mahn-Zusammenfassung")
     level_counts = {}
     for d in all_dunnings:
         lvl = d.get("dunning_level", "unknown")
@@ -605,25 +633,31 @@ async def get_overdue_invoices_enhanced(current_user: User = Depends(get_current
     db = get_db()
     today = datetime.now(timezone.utc)
 
-    overdue_invoices = await db.invoices.find({
-        "status": {"$in": ["sent", "overdue"]},
-        "due_date": {"$lt": today},
-        "is_storno": {"$ne": True},
-    }, {"_id": 0}).to_list(5000)
+    # Die Arbeitsliste des Mahnwesens: wer hier gekappt wird, wird nie
+    # gemahnt (AUDIT.md #41).
+    overdue_invoices = await alle_dokumente(
+        db, "invoices",
+        {"status": {"$in": ["sent", "overdue"]}, "due_date": {"$lt": today},
+         "is_storno": {"$ne": True}},
+        zweck="Die Liste der ueberfaelligen Rechnungen")
 
     # Batch: Alle Kunden und Mahnungen laden
     customer_ids = list(set(inv.get("customer_id") for inv in overdue_invoices if inv.get("customer_id")))
     invoice_ids = [inv["id"] for inv in overdue_invoices]
 
+    # Die beiden Nachladungen haengen an der Groesse der Grundmenge, nicht an
+    # einer festen Zahl (AUDIT.md #41): sonst faellt genau der Kunde weg,
+    # dessen Rechnung ueberfaellig ist.
     customers_map = {}
     if customer_ids:
-        customers = await db.customers.find({"id": {"$in": customer_ids}}, {"_id": 0}).to_list(5000)
+        customers = await db.customers.find(
+            {"id": {"$in": customer_ids}}, {"_id": 0}).to_list(len(customer_ids))
         for c in customers:
             customers_map[c["id"]] = c
 
-    all_dunnings = await db.dunning_processes.find(
-        {"invoice_id": {"$in": invoice_ids}}, {"_id": 0}
-    ).to_list(5000)
+    all_dunnings = await alle_dokumente(
+        db, "dunning_processes", {"invoice_id": {"$in": invoice_ids}},
+        zweck="Die Liste der ueberfaelligen Rechnungen") if invoice_ids else []
     dunnings_by_invoice = {}
     for d in all_dunnings:
         dunnings_by_invoice.setdefault(d["invoice_id"], []).append(d)
@@ -792,10 +826,17 @@ async def create_dunning_process_v2(dunning_data: DunningProcessCreate, current_
 
 
 @router.get("/dunning-processes")
-async def get_all_dunning_processes(current_user: User = Depends(get_current_user)):
-    """Alle Mahnungen auflisten."""
+async def get_all_dunning_processes(antwort: Response, q: str = "", jahr: int = 0,
+                                    skip: int = 0, limit: int = STANDARD_LISTE,
+                                    current_user: User = Depends(get_current_user)):
+    """Mahnungen - Kappung siehe `helpers/listen` (AUDIT.md #41)."""
     db = get_db()
-    processes = await db.dunning_processes.find({}, {"_id": 0}).sort("created_at", -1).to_list(5000)
+    filter_ = uebersicht_filter(
+        such_filter(q, ("dunning_number", "customer_name", "invoice_number")),
+        jahr_filter(jahr, "dunning_number"),
+    )
+    processes = await uebersicht(db, "dunning_processes", filter_, antwort=antwort,
+                                 skip=skip, limit=limit)
     return [DunningProcess(**p) for p in processes]
 
 
@@ -988,18 +1029,30 @@ async def create_commission(commission_data: CommissionCreate, current_user: Use
 
 
 @router.get("/commissions", response_model=List[Commission])
-async def get_commissions(current_user: User = Depends(get_current_user)):
-    """Get all commissions"""
+async def get_commissions(antwort: Response, skip: int = 0,
+                          limit: int = STANDARD_LISTE,
+                          current_user: User = Depends(get_current_user)):
+    """Provisionen - Kappung siehe `helpers/listen` (AUDIT.md #41).
+
+    Kein `?q=`: eine Provision traegt keine eigene Nummer, nur Verweise auf
+    Partner und Rechnung. Gesucht wird ueber `/commissions/by-partner/{id}`.
+    """
     db = get_db()
-    commissions = await db.commissions.find({}, {"_id": 0}).sort("commission_date", -1).to_list(1000)
+    commissions = await uebersicht(db, "commissions", {}, antwort=antwort,
+                                   skip=skip, limit=limit,
+                                   sortierung="commission_date")
     return [Commission(**c) for c in commissions]
 
 
 @router.get("/commissions/by-partner/{partner_id}", response_model=List[Commission])
-async def get_commissions_by_partner(partner_id: str, current_user: User = Depends(get_current_user)):
-    """Get commissions for a specific partner"""
+async def get_commissions_by_partner(partner_id: str, antwort: Response,
+                                     skip: int = 0, limit: int = STANDARD_LISTE,
+                                     current_user: User = Depends(get_current_user)):
+    """Provisionen eines Partners - Kappung siehe `helpers/listen` (#41)."""
     db = get_db()
-    commissions = await db.commissions.find({"partner_id": partner_id}, {"_id": 0}).sort("commission_date", -1).to_list(1000)
+    commissions = await uebersicht(db, "commissions", {"partner_id": partner_id},
+                                   antwort=antwort, skip=skip, limit=limit,
+                                   sortierung="commission_date")
     return [Commission(**c) for c in commissions]
 
 
@@ -1022,11 +1075,13 @@ async def get_commission_report(partner_id: str, period_start: str = None, perio
         period_start_date = datetime.fromisoformat(period_start)
         period_end_date = datetime.fromisoformat(period_end)
     
-    commissions = await db.commissions.find({
+    # Eine Abrechnung wird ausgezahlt - sie muss vollstaendig sein
+    # (AUDIT.md #41).
+    commissions = await alle_dokumente(db, "commissions", {
         "partner_id": partner_id,
-        "commission_date": {"$gte": period_start_date, "$lte": period_end_date}
-    }, {"_id": 0}).to_list(1000)
-    
+        "commission_date": {"$gte": period_start_date, "$lte": period_end_date},
+    }, zweck="Die Provisionsabrechnung")
+
     total_commission = sum(c.get("commission_amount", 0) for c in commissions)
     total_sales = sum(c.get("invoice_amount", 0) for c in commissions)
     
@@ -2585,10 +2640,18 @@ async def create_incoming_invoice(
 
 
 @router.get("/incoming-invoices")
-async def get_incoming_invoices(current_user: User = Depends(get_current_user)):
-    """List all incoming invoices."""
+async def get_incoming_invoices(antwort: Response, q: str = "",
+                                skip: int = 0, limit: int = STANDARD_LISTE,
+                                current_user: User = Depends(get_current_user)):
+    """Eingangsrechnungen - Kappung siehe `helpers/listen` (AUDIT.md #41).
+
+    **Kein `?jahr=`**: die Nummer ist die des *Lieferanten* und folgt keinem
+    eigenen Nummernkreis - ein `-2026-` steht dort nicht zuverlaessig.
+    """
     db = get_db()
-    items = await db.incoming_invoices.find({}, {"_id": 0}).sort("created_at", -1).to_list(5000)
+    items = await uebersicht(db, "incoming_invoices", uebersicht_filter(
+        such_filter(q, ("invoice_number", "supplier_name")),
+    ), antwort=antwort, skip=skip, limit=limit)
     # `uploaded_by` ist seit AUDIT.md #35 die Nutzer-ID; den Namen legt
     # `mit_namen` als `uploaded_by_name` daneben - ein Zugriff fuer alle
     # Zeilen, nicht einer je Rechnung.
