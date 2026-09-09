@@ -937,10 +937,57 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     return quote
 
 
+#: Aus diesen Status heraus wird nicht mehr freigegeben. Eine erneute Freigabe
+#: setzte den Status zurueck auf `approved` - und damit waere
+#: `convert-to-purchase-order` wieder erreichbar, obwohl schon bestellt ist
+#: (AUDIT.md #12).
+NICHT_MEHR_FREIGEBBAR = ("ordered", "converted", "cancelled")
+
+#: Aus diesen Status heraus wird nicht mehr geloescht.
+NICHT_MEHR_LOESCHBAR = ("ordered", "converted")
+
+
+async def _folgebelege(db, quote_id: str) -> list[str]:
+    """Belege, die auf dieses Angebot zeigen - kurz benannt fuer die Meldung."""
+    treffer = []
+    for beleg in await db.purchase_orders.find(
+        {"sales_quote_id": quote_id, "status": {"$ne": "cancelled"}},
+        {"_id": 0, "order_number": 1},
+    ).to_list(50):
+        treffer.append(f"Bestellung {beleg.get('order_number') or '?'}")
+    for beleg in await confirmations_for_quote(
+        db, quote_id, {"_id": 0, "confirmation_number": 1}
+    ):
+        treffer.append(f"AB {beleg.get('confirmation_number') or '?'}")
+    return treffer
+
+
 @router.delete("/sales-quotes/{quote_id}")
 async def delete_sales_quote(quote_id: str, current_user: User = Depends(get_current_user)):
-    """Delete a sales quote"""
+    """Angebot loeschen - nur solange nichts daran haengt (AUDIT.md #12).
+
+    Vorher pruefte der Endpunkt gar nichts. Ein geloeschtes Angebot mit
+    Bestellung oder AB liess `resolve_confirmation_items`,
+    `find_confirmation_for_order` und die Druckdaten-Kette (CLAUDE.md 5.9) ins
+    Leere laufen - die Folgebelege ziehen ihren Inhalt aus dem Angebot.
+    """
     db = get_db()
+    quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0, "status": 1})
+    if not quote:
+        raise HTTPException(status_code=404, detail="Sales quote not found")
+
+    if quote.get("status") in NICHT_MEHR_LOESCHBAR:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Angebot im Status '{quote['status']}' kann nicht geloescht werden.",
+        )
+    haengt_dran = await _folgebelege(db, quote_id)
+    if haengt_dran:
+        raise HTTPException(
+            status_code=409,
+            detail="Am Angebot haengen Folgebelege: " + ", ".join(haengt_dran),
+        )
+
     result = await db.sales_quotes.delete_one({"id": quote_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Sales quote not found")
@@ -966,6 +1013,19 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
             status_code=400,
             detail=(f"Dieses Angebot wurde in {quote['merged_into']} zusammengeführt. "
                     "Freigegeben wird das Sammelangebot."),
+        )
+
+    # Aus `ordered` heraus nicht noch einmal freigeben (AUDIT.md #12): der
+    # Status fiele zurueck auf `approved`, und `convert-to-purchase-order`
+    # waere wieder erreichbar - eine zweite Bestellung mit neuer BEST-Nummer
+    # ueber dieselben Positionen. Ein erneutes Freigeben eines bereits
+    # freigegebenen Angebots bleibt erlaubt: die Freigabe-Maske darf eine
+    # geaenderte Auswahl nachtragen.
+    if quote.get("status") in NICHT_MEHR_FREIGEBBAR:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Angebot im Status '{quote['status']}' kann nicht erneut "
+                    "freigegeben werden."),
         )
 
     # Recalculate totals based on approved items
@@ -1950,6 +2010,22 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
     # Check: Angebot muss freigegeben oder bereits bestellt sein
     if quote.get("status") not in ("approved", "ordered"):
         raise HTTPException(status_code=400, detail="Angebot muss zuerst freigegeben werden, bevor eine Bestellung erstellt werden kann")
+
+    # Nicht zweimal bestellen (AUDIT.md #12). Der Status `ordered` ist hier
+    # ausdruecklich erlaubt - gedacht als Wiederholung nach einem Abbruch.
+    # Ohne diese Pruefung erzeugte ein zweiter Klick aber einen kompletten
+    # zweiten Bestellsatz mit neuer BEST-Nummer ueber dieselben Positionen,
+    # und der Wareneingang legte dazu doppelte Packing-Items an.
+    schon_bestellt = await db.purchase_orders.find(
+        {"sales_quote_id": quote_id, "status": {"$ne": "cancelled"}},
+        {"_id": 0, "order_number": 1},
+    ).to_list(50)
+    if schon_bestellt:
+        nummern = ", ".join(b.get("order_number") or "?" for b in schon_bestellt)
+        raise HTTPException(
+            status_code=409,
+            detail=f"Zu diesem Angebot gibt es bereits Bestellungen: {nummern}",
+        )
     
     # Get items from quote - only approved items
     source_items = quote.get("items", []) or quote.get("positions", [])

@@ -3619,3 +3619,60 @@ A/B-Lauf gegen den gemergten Stand ohne #11: **180/969/31 gegen 181/968/31**.
 Der eine Unterschied ist `test_split_off.py::test_los_ohne_herkunft_…`, der
 bekannte datenabhängige Test — er besteht isoliert auf **beiden** Ständen, und
 #11 fasst nur `settings.py` und zwei Frontend-Dateien an, nichts am Lager.
+
+---
+
+### Statuswächter im Verkauf (Audit-Befund #12) – 2026-09-09
+
+**Problem.** Drei Lücken im Ablauf Angebot → Bestellung:
+
+1. **`approve` prüfte den Status nicht.** Ein bereits bestelltes Angebot
+   (`ordered`) fiel durch einen zweiten Klick auf „Freigeben" zurück auf
+   `approved` — und damit war `convert-to-purchase-order` wieder erreichbar.
+2. **`convert-to-purchase-order` prüfte nicht auf vorhandene Bestellungen.**
+   Der Status `ordered` ist dort ausdrücklich erlaubt (gedacht als
+   Wiederholung nach einem Abbruch), aber ein zweiter Klick erzeugte einen
+   kompletten zweiten Bestellsatz mit neuer BEST-Nummer über dieselben
+   Positionen. Im Wareneingang entstanden dazu doppelte Packing-Items.
+3. **`DELETE` prüfte gar nichts.** Ein Angebot mit Bestellung oder AB ließ
+   sich löschen; die Folgebelege ziehen ihren Inhalt aber aus dem Angebot
+   (`resolve_confirmation_items`, `find_confirmation_for_order`,
+   Druckdaten-Kette §5.9) und liefen danach ins Leere.
+
+**Fix.**
+
+| Endpunkt | neu |
+|---|---|
+| `approve` | 409 aus `ordered`, `converted`, `cancelled` heraus |
+| `convert-to-purchase-order` | 409, wenn es schon nicht-stornierte Bestellungen zum Angebot gibt, mit Nennung der Nummern |
+| `DELETE` | 409 bei Status `ordered`/`converted` **oder** vorhandenen Folgebelegen, mit Nennung der Belege |
+
+> **Ein erneutes Freigeben eines bereits freigegebenen Angebots bleibt
+> erlaubt.** Die Freigabe-Maske darf eine geänderte Auswahl nachtragen; das
+> ist ein normaler Arbeitsschritt. Gesperrt wird nur der Rückweg aus einem
+> Status, in dem schon bestellt wurde.
+
+> **Ein freigegebenes Angebot ohne Folgebeleg bleibt löschbar.** Daran hängt
+> nichts, das ins Leere laufen könnte — die Sperre greift an der tatsächlichen
+> Abhängigkeit, nicht am Status allein.
+
+**Betroffene Dateien:** `backend/routes/sales.py`,
+`backend/tests/test_quote_status_guards.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_quote_status_guards.py` → **8 passed**
+gegen die laufende API. Die Gegenprobe gegen den Stand **ohne** #12 zeigt die
+Lücke live:
+
+| Test | ohne #12 |
+|---|---|
+| erneute Freigabe nach dem Bestellen | `{"message":"Quote approved successfully"}` |
+| zweite Bestellung | legt real `BEST-2026-00048` an |
+| Löschen trotz Bestellung | `{"message":"Sales quote deleted successfully"}` |
+
+Mit #12 antworten alle drei mit 409.
+
+A/B-Lauf über die gesamte Suite (#11 und #12 gemeinsam gegen den gemergten
+Stand): drei Unterschiede, alle **datenabhängig** und keine Regression —
+`test_split_off.py::test_los_ohne_herkunft_…` (bekannt) und zwei aus
+`test_variant_name_fix.py`, die auf **beiden** Ständen scheitern, wenn man sie
+einzeln laufen lässt. #12 fasst ausschließlich `routes/sales.py` an.
