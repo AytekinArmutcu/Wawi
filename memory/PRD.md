@@ -3999,3 +3999,49 @@ unter `can_view_*` zu laufen.
 Gegenprobe der Flag-Erkennung: `/api/datev/buchungsstapel` liefert
 `{'can_edit_accounting'}`, `/api/datev/preview` und `/api/datev/debitoren`
 liefern nichts — der Sucher unterscheidet also wirklich.
+
+---
+
+### Der letzte Admin laesst sich nicht entfernen (Audit-Befund #22) – 2026-09-09
+
+**Problem.** `delete_user` schützte nur das eigene Konto, `update_user` gar
+nichts. Ein Admin konnte sich selbst auf `employee` setzen, sich deaktivieren
+oder den einzigen anderen Admin löschen.
+
+Was danach passiert, ist der eigentliche Punkt: **es gibt keinen Weg zurück
+über die Oberfläche.** `create_admin.py` legt nur an, solange *kein* Admin
+existiert, und `POST /auth/register` verlangt seit #1 selbst einen
+Admin-Token. Übrig bliebe der Direktzugriff auf die Datenbank — auf dem Server
+also Shell-Zugang zum Mongo-Container.
+
+**Fix.** `assert_nicht_letzter_admin(db, user_id, was)` in `routes/auth.py`,
+aufgerufen beim Herabstufen, beim Deaktivieren und beim Löschen.
+
+> **Gezählt werden nur *aktive* Admins.** Ein deaktivierter Zugang kommt seit
+> #23 nicht mehr durch den Login und ist damit kein Rückweg — ihn mitzuzählen
+> hieße, sich auf eine Tür zu verlassen, die zugemauert ist.
+
+**Wo der Wächter im Alltag nicht anschlägt.** Beim Löschen ist er über die API
+nicht erreichbar: wer löschen darf, ist selbst Admin, und das eigene Konto ist
+ohnehin gesperrt — es gibt also immer einen zweiten aktiven Admin. Erreichbar
+wird er erst, wenn ein bereits deaktivierter Admin mit einem noch gültigen
+Token löscht (Tokens überleben das Deaktivieren, §5.8, offener Teil von #3).
+Er steht trotzdem dort, und der Test prüft ihn direkt statt über den Endpunkt.
+
+**Zweiter Teil: das eigene Profil.** Die Profilseite schickte Vor- und
+Nachnamen per `PUT /users/{id}` — Admin-only, für jeden Mitarbeiter also ein
+403 bei jedem Speichern. Dafür gibt es jetzt `PATCH /users/me` mit einer
+Feldliste aus genau zwei Einträgen. Rolle, Rechte, `is_active` und die E-Mail
+bleiben bewusst außen vor: das sind Entscheidungen der Verwaltung, nicht des
+Nutzers. Ein Test schickt sie trotzdem mit und prüft, dass sie nicht ankommen.
+
+**Betroffene Dateien:** `backend/routes/auth.py`,
+`frontend/src/components/settings/ProfilePage.js`,
+`backend/tests/test_letzter_admin.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_letzter_admin.py` → **12 passed**, drei
+Läufe hintereinander stabil und ohne Rückstände (das Testkonto steht danach
+wieder auf `admin`). Gegen den Stand **ohne** #22 scheitern 5 davon, 2 weitere
+laufen in einen Folgefehler — dort gelingt die Selbst-Herabstufung, und der
+Test verliert seinen eigenen Zugang. Genau das ist der Befund.
+`npx craco build` meldet „Compiled successfully".
