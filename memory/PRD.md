@@ -2628,3 +2628,62 @@ importiert und `--help` läuft; Rechteobjekt setzt alle 28 Flags.
 diesem Rechner deaktiviert und Docker ist nicht installiert.
 `backend/tests/test_register_admin_only.py` deckt 401 / 403 / 422 / 200 ab und
 ist gegen ein laufendes Backend nachzuholen.
+
+---
+
+### PostHog und Google Fonts raus (Audit-Befund #19) – 2026-09-09
+
+**Problem.** Zwei Drittanbieter wurden **vor der Anmeldung und ohne
+Einwilligung** kontaktiert, beide mit Sitz in den USA:
+
+- **PostHog** (`frontend/public/index.html`): 66 Zeilen Loader-Snippet aus der
+  Emergent-Vorlage, Projektschlüssel im Klartext. Lud bei jedem Seitenaufruf
+  ein Script von `us-assets.i.posthog.com`, vergab eine Besucher-ID und meldete
+  per Autocapture `$pageview` mit `$current_url` (also Pfade wie
+  `/customers/<uuid>`), Klick-Elementtexte (in Tabellen stehen dort Kunden- und
+  Ansprechpartnernamen), IP und User-Agent an `us.i.posthog.com`. Es gab kein
+  Consent-Banner. Der Betreiber hat den Code nie bewusst eingerichtet.
+- **Google Fonts** (`frontend/src/App.css`): `@import` von
+  `fonts.googleapis.com` übertrug die IP-Adresse jedes Nutzers an Google
+  (LG München I, 3 O 17493/20).
+
+Nebenbei stand damit die eigene Datenschutzerklärung falsch da: Abschnitt 6
+nennt ausschließlich „technisch notwendige Cookies", während PostHog eine
+Tracking-ID setzte.
+
+**Fix.**
+
+- PostHog-Block ersatzlos entfernt. Keine Importe im Anwendungscode, kein
+  npm-Paket — die Löschung betrifft nur diese eine Datei.
+- Inter wird jetzt **lokal ausgeliefert**: die Variable Font (ein File deckt
+  300–700 ab) in den beiden Subsets, die diese Anwendung braucht —
+  `latin` (48 KB) und `latin-ext` (85 KB). Das zweite ist nicht optional: die
+  Belegsprachen umfassen Türkisch (`models/enums.py::BusinessLanguage`), und
+  `ş ğ ı İ` liegen dort. Cyrillic, Greek und Vietnamese sind bewusst nicht
+  dabei. Lizenz (SIL OFL 1.1) liegt daneben.
+
+> **Warum keine npm-Abhängigkeit (`@fontsource/inter`)?** Auf diesem Rechner
+> ist nur npm installiert, kein yarn. Ein `npm install` hätte die
+> `package-lock.json` aktualisiert, nicht die `yarn.lock` — und der
+> Frontend-Dockerfile baut mit `yarn --frozen-lockfile`. Der Build wäre damit
+> gebrochen. Zwei .woff2-Dateien im Repo brauchen keinen Paketmanager und
+> keine Lockfile-Pflege.
+
+**Betroffene Dateien:** `frontend/public/index.html` (66 Zeilen entfernt),
+`frontend/src/App.css` (`@import` → zwei `@font-face`),
+`frontend/src/fonts/inter-latin.woff2`, `frontend/src/fonts/inter-latin-ext.woff2`,
+`frontend/src/fonts/LICENSE` (alle neu).
+
+**Verifikation.** `npx craco build` → „Compiled successfully". Im
+ausgelieferten Build (`index.html`, `static/css/*.css`, `static/js/*.js`)
+**kein einziger** Treffer mehr auf `posthog`, `fonts.googleapis` oder
+`fonts.gstatic`; einziger Treffer ist der erklärende Kommentar in der
+`.css.map`. Die Schriften werden als `/static/media/inter-*.woff2` vom eigenen
+Server ausgeliefert. Zeichenabdeckung mit fontTools geprüft: `äöüÄÖÜß€`
+und `şŞğĞıİçÇ` vollständig.
+
+**Offen (nicht Teil dieses Commits).** Die Datenschutzerklärung nennt weiterhin
+keine Auftragsverarbeiter. Resend (E-Mail, USA) und Make.com (Transport- und
+Preiskalkulation, EU) sind weiter im Einsatz und gehören dort benannt — das
+sind Angaben, die der Betreiber selbst treffen muss (AV-Verträge,
+Speicherorte). Siehe AUDIT.md §C.6.
