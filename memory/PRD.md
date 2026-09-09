@@ -3676,3 +3676,147 @@ Stand): drei Unterschiede, alle **datenabhängig** und keine Regression —
 `test_split_off.py::test_los_ohne_herkunft_…` (bekannt) und zwei aus
 `test_variant_name_fix.py`, die auf **beiden** Ständen scheitern, wenn man sie
 einzeln laufen lässt. #12 fasst ausschließlich `routes/sales.py` an.
+
+---
+
+### Statuswächter bei den Rechnungen (Audit-Befund #13) – 2026-09-09
+
+**Problem.** Eine Rechnung ist ein Buchungsbeleg — im Code war sie ein
+beliebig überschreibbares Dokument. Fünf Lücken auf einmal:
+
+1. **Ändern und Löschen in jedem Zustand.** Auch `paid`, `storniert` und nach
+   `datev_exported_at`. Der Doppelbuchungsschutz des DATEV-Exports (§5.7) hängt
+   genau an diesem Feld und sieht eine spätere Änderung nicht — Stapel und
+   System laufen auseinander, ohne dass es jemandem auffällt.
+2. **`PUT /status` ohne Richtung.** `paid → draft`, danach neue Beträge: der
+   Zahlungseingang war spurlos weg.
+3. **Storno und Gutschrift wussten nichts voneinander.** Beides zur selben
+   Rechnung heißt, der Kunde bekommt zweimal Geld zurück.
+4. **Vorkasse überschrieb `paid_amount`** und setzte *jede* Rechnung auf
+   `paid` — auch bei einer Anzahlung von 100 EUR auf 595 EUR. Die Rechnung
+   verschwand damit aus dem Mahnwesen.
+5. **Schlussrechnungen beliebig oft.** `vorkasse_invoice_id` wurde jedes Mal
+   überschrieben; alle waren beim Kunden fällig, nur die letzte noch auffindbar.
+
+**Fix.** Drei kleine Wächter in `routes/invoices.py`, an den Endpunkten
+aufgerufen statt in jeder Route neu geschrieben:
+
+```python
+FINALE_STATUS = ("paid", "storniert")
+
+assert_aenderbar(invoice, aktion)     # DATEV-Export oder Endzustand -> 409
+assert_status_wechsel(invoice, neu)   # aus einem Endzustand kein Rückweg
+folgebelege_der_rechnung(db, invoice) # Gutschrift/Storno/Schlussrechnung/Mahnung
+```
+
+**Wo der Wächter bewusst *nicht* greift**, ist die eigentliche Denkarbeit:
+
+| Weg | erlaubt nach `paid` / DATEV-Export? | warum |
+|---|---|---|
+| `PUT /invoices/{id}` | nein | Beträge sind gebucht |
+| `DELETE` | nein | dito, zusätzlich Folgebelege |
+| `PUT /status` | nur *in* den Endzustand hinein | eine exportierte Rechnung wird später bezahlt |
+| Storno | **ja** | der Storno ist der *richtige* Weg, einen gebuchten Beleg zu korrigieren |
+| Gutschrift | **ja**, aber nicht zusätzlich zum Storno | sonst zweimal erstattet |
+
+Der DATEV-Export sperrt also den **Inhalt**, nicht den Zahlungsweg. Ein
+pauschales „exportiert ⇒ nichts geht mehr" hätte genau die zwei Wege
+blockiert, die eine falsche Rechnung heilen.
+
+Dazu am Rande: `mark-vorkasse` prüft den Betrag jetzt (Zahl, nicht negativ),
+lehnt eine zweite Vorkasse und eine Rechnung mit bereits erfassten Zahlungen
+ab und setzt `paid` **nur, wenn die Vorauszahlung den Beleg deckt**. Der
+Gesamtbetrag kommt wie in `payment-info` aus dem Modell; die Abweichung zu
+`document_totals` ist Befund #17 und bleibt offen.
+
+**Betroffene Dateien:** `backend/routes/invoices.py`,
+`backend/tests/test_invoice_status_guards.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_invoice_status_guards.py` → **29 passed**.
+Gegen den Stand **ohne** #13 scheitern 13 davon — die Lücken sind also real
+und nicht bloß theoretisch. Die bestehenden Rechnungs-Suiten
+(`vorkasse_schlussrechnung`, `final_invoice_modal`, `storno_invoice`,
+`dunning_mahnwesen`, `skonto_payment`, `payment_method`, `invoice_refactor`)
+liefern auf beiden Ständen **identisch 71 passed / 5 failed**; die fünf sind
+vorbestehend (vier davon PDF-Rendering, lokal ohne passendes Pango).
+
+**Oberfläche.** Ein Wächter, dessen Meldung niemand sieht, ist halb umgesetzt.
+`OutgoingInvoicesTab` sperrt deshalb bei `paid` das Status-Auswahlfeld und
+blendet „Bearbeiten" aus (bei `storniert` war beides schon vorher weg), und die
+Fehlerzweige zeigen den Servertext als Toast statt ihn nur in die Konsole zu
+schreiben. Drei davon riefen `window.alert` auf — in der Sandbox blockiert
+(§7), die Meldung wäre also gar nicht angekommen.
+
+**Folge fürs Aufräumen.** Belege in einem Endzustand lassen sich nicht mehr
+über die API löschen — das ist der Kern des Fixes, aber es heißt auch, dass
+Testläufe bezahlte und stornierte Rechnungen hinterlassen. Die neue Suite
+räumt deshalb über die Datenbank auf, und zwar ausschließlich Dokumente mit
+ihrer eigenen Laufmarke im Feld `notes`. Für alte Suiten bleibt der
+Datenbank-Reset in den Einstellungen der Weg.
+
+---
+
+### Wareneingang schreibt positionsweise (Audit-Befund #14) – 2026-09-09
+
+**Problem.** Beide Endpunkte des Wareneingangs lasen die Bestellung, änderten
+*eine* Position in der gelesenen Kopie und schrieben mit
+`{"$set": {"items": items_list}}` das **ganze Array** zurück. Daraus folgten
+drei Fehler:
+
+1. **Verlorene Erfassung.** Zwei Mitarbeiter erfassen gleichzeitig die
+   Ist-Mengen zweier Positionen derselben Bestellung — der zweite Schreibvorgang
+   überschreibt die Menge des ersten, ohne Meldung. Im Test mit sechs
+   gleichzeitigen Erfassungen gingen **drei von sechs** verloren.
+2. **Doppelversand an die Logistik.** `send-to-logistics` prüfte
+   `sent_to_logistics` nicht. War schon eine Logistik-Position da, setzte der
+   zweite Klick deren `quantity_production` **absolut** auf die Ist-Menge. Aus
+   10.000 Stk., von denen 4.000 ins Lager abgespalten waren, wurden wieder
+   10.000 — zusammen mit dem Lagerbestand also 14.000 im Umlauf. Das
+   widerspricht direkt §5.5a.
+3. **Kennzeichen vor dem Anlegen.** `sent_to_logistics` wurde gesetzt, *bevor*
+   das Packing-Item existierte. Brach der Insert ab, galt die Position als
+   erledigt, ohne dass die Ware irgendwo auftauchte.
+
+**Fix.**
+
+```python
+# statt items_list[i]["received_quantity"] = qty + ganzes Array zurückschreiben
+{"$set": {f"items.{idx}.received_quantity": received_qty}}
+```
+
+- `receive_items` schreibt nur noch das eine Feld und bildet `total_received`
+  aus dem Rückgabewert von `find_one_and_update` — also aus einem Stand, den es
+  wirklich gab.
+- `send_to_logistics` lehnt eine bereits versendete Position ab (Meldung im
+  `results`-Eintrag, wie die übrigen Fälle) und setzt das Kennzeichen **nach**
+  dem Insert, wieder nur dieses eine Feld.
+- Der Zweig „Logistik-Position existiert bereits" **überschreibt die Menge
+  nicht mehr**, sondern meldet sie. Er ist nur noch für Altbestand ohne
+  Kennzeichen erreichbar.
+
+**Der Index ist ein Feldpfad.** `items.{idx}.received_quantity` entsteht aus
+dem Rumpf der Anfrage. `_positionsindex` besteht deshalb auf einem echten
+`int` im gültigen Bereich (`bool` ist in Python ein `int` — explizit
+ausgeschlossen), `_menge` auf einer nicht-negativen Zahl. Vorher lief
+`item_index < 0` bei einem String in einen `TypeError` und der Endpunkt
+antwortete mit 500.
+
+**Betroffene Dateien:** `backend/routes/warehouse.py`,
+`backend/tests/test_warehouse_positional_writes.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_warehouse_positional_writes.py` →
+**20 passed**. Gegen den Stand **ohne** #14 scheitern 13 davon, mit sprechenden
+Zahlen:
+
+| Fall | ohne #14 |
+|---|---|
+| 6 gleichzeitige Erfassungen | `{0: 10111, 1: None, 2: None, 3: 10444, 4: None, 5: 10666}` |
+| erneut „an die Logistik" nach Abspaltung von 4.000 | `quantity_production` zurück auf 10.000 statt 6.000 |
+| `item_index: "0"` | 500 statt einer Meldung |
+
+Die Lager- und Muster-Suiten (`samples`, `sample_from_packing_item`,
+`warehouse_incoming*`, `warehouse_palette_grouping`, `anonym_toggle`,
+`packlist_laufzettel`, `split_off`, `lager_pick`) liefern auf beiden Ständen
+**identisch 121 passed / 8 failed**; die acht sind vorbestehend und
+datenabhängig (sie suchen Bestellungen und Lieferanten, die es auf einer
+frischen Datenbank nicht gibt).
