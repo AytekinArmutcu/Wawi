@@ -2983,3 +2983,85 @@ Gesamtsammlung 1168 Tests ohne Importfehler.
 auf diesem Rechner läuft weder MongoDB noch Docker. Nach dem Deploy gehört ein
 Durchgang mit einem *eingeschränkten* Testkonto dazu; die Zuordnung
 Modul → Router ist die Stelle, an der ein Fehler auffiele.
+
+---
+
+### Integrationslauf gegen Docker: IP-Sperre entschärft (Nachtrag zu #23) – 2026-09-09
+
+Sobald MongoDB und Docker verfügbar waren, sind die Fixes #1, #3, #19, #21, #23
+und #24 gegen eine **laufende** API nachgeprüft worden — auf Port 8010 aus dem
+Worktree, gegen eine eigene Datenbank `wawi_audit_test`, damit der vorhandene
+Bestand unberührt bleibt. Als Vergleichsbasis lief der **alte** Stand aus dem
+Haupt-Checkout auf Port 8011 gegen `wawi_audit_base`.
+
+**Dabei ist ein echter Defekt aufgefallen**, den die Unit-Tests nicht zeigen
+konnten: Im ersten Volllauf liefen **305 Anfragen in ein 429**, und 738 Tests
+brachen ab. Ursache war nicht die Kontogrenze, sondern die **IP-Grenze**:
+
+- Beide Zähler standen auf 10 Fehlversuchen je 15 Minuten.
+- Alle Testmodule sprechen von `127.0.0.1` — also aus **einem** IP-Eimer.
+- Nach zehn Fehlversuchen war dieser Eimer voll, und ab da wurde **jede**
+  Anmeldung abgewiesen, auch die mit richtigem Passwort. Geräumt wird der
+  Zähler nämlich erst bei einer *erfolgreichen* Anmeldung — und genau die ließ
+  die Sperre nicht mehr durch. Die Sperre hielt sich damit selbst am Leben.
+
+Das ist kein Testartefakt: Hinter einer öffentlichen IP sitzt in aller Regel
+ein ganzes Büro (NAT). Zehn Vertipper quer durch die Belegschaft hätten alle
+Mitarbeiter für 15 Minuten ausgesperrt — ein selbst gebauter Denial of Service.
+
+**Korrektur.** Die Grenzen sind getrennt und einstellbar:
+
+| Zähler | Vorgabe | Umgebungsvariable |
+|---|---|---|
+| je Konto | 10 / 15 min | `LOGIN_MAX_FAILURES_ACCOUNT` |
+| je IP | **50** / 15 min | `LOGIN_MAX_FAILURES_IP` |
+| Fenster | 900 s | `LOGIN_FAILURE_WINDOW_SECONDS` |
+
+Die Kontogrenze bleibt die eigentliche Verteidigung; die IP-Grenze ist nur noch
+der Auffangschutz gegen einen Angreifer, der viele Konten durchprobiert.
+
+**Zweiter Fund: die Testzugangsdaten.** Der erste Vergleich war wertlos, weil
+**73 Dateien** unter `backend/tests/` das Passwort `admin123` fest verdrahten,
+statt `TEST_ADMIN_PASSWORD` zu lesen. Auf einer frischen Datenbank scheiterten
+damit die ersten zehn Anmeldungen, was wiederum die Kontosperre auslöste. Auf
+einer frischen Datenbank lässt sich ein solches Konto seit der 12-Zeichen-Regel
+(#1) auch nicht mehr über die API anlegen — der Hash muss direkt gesetzt oder
+die Tests müssen umgestellt werden. Ein **bestehender** Zugang bleibt unberührt,
+Anmeldungen werden nicht auf Länge geprüft.
+
+**Ergebnis des Vergleichs** (beide gegen leere Datenbanken, identische Auswahl):
+
+| | alter Stand | neuer Stand |
+|---|---|---|
+| bestanden | 784 | 762 |
+| fehlgeschlagen | 179 | 178 |
+| Fehler | 32 | 31 |
+| übersprungen | 116 | 139 |
+
+Der Fehlerstand ist auf einer leeren Datenbank hoch, weil diese Suiten
+vorhandene Daten und teils feste IDs voraussetzen — das gilt für **beide**
+Stände gleichermaßen. Entscheidend ist der Unterschied: **genau zwei** Tests
+scheitern nur im neuen Stand, und beide aus Datenmangel, nicht wegen der
+Rechteprüfung (`test_get_credit_notes_list` meldet „No test credit notes found"
+bei Status **200**; der zweite besteht einzeln). Vier Tests laufen im neuen
+Stand sogar wieder durch. Im Serverlog: 3.140 × 200, **kein einziges 429**, und
+die 14 Ablehnungen mit 403 stammen sämtlich aus den Ordner-Besitztests, die
+genau das erwarten.
+
+**Zusätzlich end-to-end nachgewiesen** (26 Prüfungen gegen die laufende API):
+Registrierung ohne Token 401 und als Mitarbeiter 403; ein Mitarbeiter mit nur
+`can_view_sales` liest Angebote, darf sie aber weder anlegen noch löschen und
+sieht Buchhaltung, Stammdaten und Geschäftsregeln nicht; Deaktivieren entwertet
+den bestehenden Token sofort; Passwortwechsel und Admin-Reset funktionieren
+samt Ablehnung des falschen alten und des zu kurzen neuen Passworts; die
+Login-Sperre greift beim 11. Fehlversuch mit `Retry-After`; CORS liefert
+fremden Herkünften keinen `Allow-Origin`. `create_admin.py` ist zweimal
+gelaufen — Anlage und „nichts zu tun".
+
+> Die Kontosperre gilt **IP-übergreifend**, das ist Absicht: sonst genügte ein
+> Wechsel der Adresse, um weiterzuraten. Der Preis ist, dass ein bekannter
+> Kontoname 15 Minuten blockierbar bleibt.
+
+**Betroffene Dateien:** `backend/routes/helpers/rate_limit.py`,
+`backend/routes/helpers/__init__.py`, `backend/tests/test_login_rate_limit.py`,
+`CLAUDE.md` (§5.8).

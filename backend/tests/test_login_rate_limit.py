@@ -16,7 +16,8 @@ os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 
 from routes.helpers.rate_limit import (  # noqa: E402
-    LOGIN_MAX_FAILURES,
+    LOGIN_MAX_FAILURES_ACCOUNT,
+    LOGIN_MAX_FAILURES_IP,
     LOGIN_WINDOW_SECONDS,
     SlidingWindowLimiter,
     client_ip,
@@ -110,8 +111,20 @@ def test_speicher_waechst_nicht_unbegrenzt(clock):
 
 
 def test_grenzwerte_sind_gesetzt():
-    assert LOGIN_MAX_FAILURES == 10
+    assert LOGIN_MAX_FAILURES_ACCOUNT == 10
     assert LOGIN_WINDOW_SECONDS == 15 * 60
+
+
+def test_ip_grenze_ist_grosszuegiger_als_kontogrenze():
+    """Hinter einer IP sitzt ein ganzes Buero (NAT).
+
+    Mit gleichen Werten sperrten zehn Vertipper quer durch die Belegschaft
+    **alle** Mitarbeiter aus - auch die mit richtigem Passwort, denn geraeumt
+    wird der Zaehler erst bei einer erfolgreichen Anmeldung, und die laesst die
+    Sperre nicht mehr durch. Im Integrationslauf liefen so 305 Anfragen in
+    ein 429.
+    """
+    assert LOGIN_MAX_FAILURES_IP > LOGIN_MAX_FAILURES_ACCOUNT
 
 
 def test_max_events_muss_sinnvoll_sein():
@@ -169,7 +182,7 @@ def app_client():
 
 def test_endpunkt_sperrt_nach_zu_vielen_versuchen_je_ip(app_client):
     client, ip_limiter, _ = app_client
-    for _ in range(LOGIN_MAX_FAILURES):
+    for _ in range(LOGIN_MAX_FAILURES_IP):
         ip_limiter.record_failure("testclient")
 
     r = client.post("/api/auth/login", json={"email": "chef@firma.de", "password": "x"})
@@ -182,7 +195,7 @@ def test_endpunkt_sperrt_nach_zu_vielen_versuchen_je_ip(app_client):
 def test_endpunkt_sperrt_nach_zu_vielen_versuchen_je_konto(app_client):
     """Verteiltes Raten auf ein Konto laeuft an den IP-Zaehlern vorbei."""
     client, _, account_limiter = app_client
-    for _ in range(LOGIN_MAX_FAILURES):
+    for _ in range(LOGIN_MAX_FAILURES_ACCOUNT):
         account_limiter.record_failure("chef@firma.de")
 
     r = client.post("/api/auth/login", json={"email": "Chef@Firma.DE", "password": "x"})

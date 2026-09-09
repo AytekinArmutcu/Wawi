@@ -984,6 +984,14 @@ den 310 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`):
 - Fehlt das Rechteobjekt ganz, gilt dieselbe Regel wie im Frontend: lesen ja,
   schreiben nein.
 
+> **Die Integrationstests brauchen `admin@test.de` mit `admin123`** — 73 Dateien
+> unter `backend/tests/` verdrahten das Passwort fest, statt
+> `TEST_ADMIN_PASSWORD` zu lesen. Auf einer **frischen** Datenbank lässt sich so
+> ein Konto seit der 12-Zeichen-Regel nicht mehr über die API anlegen; entweder
+> den Hash direkt setzen oder die Tests auf die Umgebungsvariable umstellen.
+> Ein bestehender Zugang bleibt unberührt — Anmeldungen werden nicht auf Länge
+> geprüft.
+
 > **Bei der Umstellung Pflicht:**
 > `python -m backend.scripts.migrate_user_permissions --apply`. Die alte
 > Registrierung vergab nur `can_view_*`; ohne den Lauf wären alle Mitarbeiter
@@ -1001,10 +1009,22 @@ verlangt einen Admin-Token, Passwörter mindestens `MIN_PASSWORD_LENGTH` = 12
 Zeichen. Den ersten Admin legt `backend/scripts/create_admin.py` an — über die
 API ginge es nicht, dafür bräuchte man schon einen.
 
-**Der Login ist gebremst** (`routes/helpers/rate_limit.py`): 10 Fehlversuche je
-15 Minuten, gezählt **je Herkunfts-IP und je E-Mail-Adresse**; darüber 429 mit
-`Retry-After`. Nur Fehlversuche zählen, eine erfolgreiche Anmeldung räumt beide
-Zähler ab. Zwei Dinge hängen daran:
+**Der Login ist gebremst** (`routes/helpers/rate_limit.py`): **10 Fehlversuche
+je Konto**, **50 je Herkunfts-IP**, Fenster 15 Minuten; darüber 429 mit
+`Retry-After`. Alle drei Werte sind über `LOGIN_MAX_FAILURES_ACCOUNT`,
+`LOGIN_MAX_FAILURES_IP` und `LOGIN_FAILURE_WINDOW_SECONDS` einstellbar. Nur
+Fehlversuche zählen, eine erfolgreiche Anmeldung räumt beide Zähler ab.
+
+> **Die IP-Grenze muss deutlich höher liegen als die Kontogrenze.** Hinter einer
+> Adresse sitzt in der Regel ein ganzes Büro (NAT). Mit gleichen Werten sperrten
+> zehn Vertipper quer durch die Belegschaft *alle* Mitarbeiter aus — auch die
+> mit richtigem Passwort, denn geräumt wird der Zähler erst bei einer
+> erfolgreichen Anmeldung, und genau die lässt die Sperre nicht mehr durch.
+> Im Integrationslauf am 2026-09-09 sind so 305 Anfragen in ein 429 gelaufen.
+> Die Kontogrenze ist die eigentliche Verteidigung, die IP-Grenze nur der
+> Auffangschutz gegen einen Angreifer, der viele Konten durchprobiert.
+
+Zwei Dinge hängen daran:
 
 - **Die Zähler leben im Prozess.** Deshalb `--workers 1` im `Dockerfile` — mit
   mehreren Workern hätte jeder seinen eigenen und das Limit vervielfachte sich.

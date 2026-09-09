@@ -35,6 +35,8 @@ from .permissions import (  # noqa: F401
 
 from .rate_limit import (  # noqa: F401
     LOGIN_MAX_FAILURES,
+    LOGIN_MAX_FAILURES_ACCOUNT,
+    LOGIN_MAX_FAILURES_IP,
     LOGIN_WINDOW_SECONDS,
     SlidingWindowLimiter,
     client_ip,

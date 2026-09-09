@@ -18,6 +18,7 @@ vervielfacht sich das Limit mit der Anzahl der Worker.
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections import deque
@@ -116,23 +117,45 @@ class SlidingWindowLimiter:
             self._events.clear()
 
 
-#: Wie viele Fehlversuche in welchem Zeitraum. Bewusst nicht zu streng: es gibt
-#: **keinen** Weg, ein Passwort selbst zuruecksetzen zu lassen (AUDIT.md #3) -
-#: wer sich aussperrt, kaeme ohne Datenbankzugriff nicht wieder hinein. Zehn
-#: Versuche decken Vertipper reichlich ab und bremsen Durchprobieren auf unter
-#: 1.000 Versuche pro Tag und Adresse.
-LOGIN_MAX_FAILURES = 10
-LOGIN_WINDOW_SECONDS = 15 * 60
+def _aus_umgebung(name: str, vorgabe: int) -> int:
+    """Grenzwert aus der Umgebung, sonst die Vorgabe."""
+    roh = os.environ.get(name)
+    if not roh:
+        return vorgabe
+    try:
+        wert = int(roh)
+    except ValueError:
+        return vorgabe
+    return wert if wert > 0 else vorgabe
 
-#: Zwei Sichten auf denselben Vorgang:
-#:   * je Herkunfts-IP  - bremst einen Angreifer, der viele Konten durchgeht
-#:   * je E-Mail-Adresse - bremst verteiltes Raten auf **ein** Konto, bei dem
-#:     die IP-Zaehler nie anschlagen wuerden
-#: Der Preis der zweiten Sperre: wer eine Adresse kennt, kann sie fuer 15
-#: Minuten blockieren. Das ist hinnehmbar - es trifft ein Konto, nicht den
-#: Dienst, und heilt von selbst.
-login_ip_limiter = SlidingWindowLimiter(LOGIN_MAX_FAILURES, LOGIN_WINDOW_SECONDS)
-login_account_limiter = SlidingWindowLimiter(LOGIN_MAX_FAILURES, LOGIN_WINDOW_SECONDS)
+
+#: **Je Konto** ist die eigentliche Verteidigung: zehn Fehlversuche in 15
+#: Minuten. Nicht strenger, weil es keinen Weg gibt, ein Passwort selbst
+#: zuruecksetzen zu lassen - wer sich aussperrt, wartet die Sperre ab oder
+#: braucht einen Admin (`POST /users/{id}/set-password`).
+LOGIN_MAX_FAILURES_ACCOUNT = _aus_umgebung("LOGIN_MAX_FAILURES_ACCOUNT", 10)
+
+#: **Je IP** deutlich grosszuegiger, und das ist kein Nachlassen, sondern eine
+#: Korrektur: hinter einer Adresse sitzt in aller Regel ein ganzes Buero (NAT).
+#: Mit demselben Wert wie beim Konto sperrten zehn Vertipper quer durch die
+#: Belegschaft **alle** Mitarbeiter aus - auch die, die ihr Passwort richtig
+#: eingeben, denn der Zaehler wird erst bei einer erfolgreichen Anmeldung
+#: geraeumt, und genau die laesst die Sperre nicht mehr durch. Aufgefallen im
+#: Integrationslauf: 305 Anfragen liefen in ein 429, nachdem einige Tests
+#: absichtlich falsche Passwoerter geschickt hatten.
+#:
+#: Die IP-Grenze ist damit nur noch der Auffangschutz gegen einen Angreifer,
+#: der viele Konten durchprobiert - gegen das Raten an *einem* Konto greift
+#: vorher die Kontogrenze.
+LOGIN_MAX_FAILURES_IP = _aus_umgebung("LOGIN_MAX_FAILURES_IP", 50)
+
+LOGIN_WINDOW_SECONDS = _aus_umgebung("LOGIN_FAILURE_WINDOW_SECONDS", 15 * 60)
+
+#: Alter Name, damit bestehende Importe nicht brechen.
+LOGIN_MAX_FAILURES = LOGIN_MAX_FAILURES_ACCOUNT
+
+login_ip_limiter = SlidingWindowLimiter(LOGIN_MAX_FAILURES_IP, LOGIN_WINDOW_SECONDS)
+login_account_limiter = SlidingWindowLimiter(LOGIN_MAX_FAILURES_ACCOUNT, LOGIN_WINDOW_SECONDS)
 
 
 def client_ip(request) -> str:
