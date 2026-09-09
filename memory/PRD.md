@@ -4374,3 +4374,41 @@ und niemand sieht, warum die Ware nicht in der Pickliste auftaucht.
 **Verifikation.** `pytest tests/test_worker_referenz.py` → **2 passed**. Der
 zweite Test sucht die **Gattung**: jeder `create_task` im Backend muss seine
 Referenz halten — ein künftiger freischwebender Task fällt damit auf.
+
+---
+
+### Content-Disposition und die falsche Reset-Sammlung (Audit-Befunde #45, #47) – 2026-09-09
+
+Zwei kleine Stellen, beide täuschend: die eine baut einen Header von Hand, die
+andere leert eine Sammlung, die es nicht gibt.
+
+**#45 — Content-Disposition von Hand gebaut.** Der Header der Kundendateien
+wird als Zeichenkette zusammengesetzt. Der Upload nimmt beliebige Dateinamen an
+und prüft nur die Endung; ein `re"port.pdf` schloss den `filename="…"`-Wert
+vorzeitig, und der Rest des Namens landete als eigenes Header-Feld — der
+Browser bekam einen kaputten Header und speicherte unter irgendetwas.
+`logistics.py` und `invoices.py` machen es über `FileResponse` richtig.
+
+Der ASCII-Teil wird jetzt von `"`, `\`, `;`, CR und LF befreit. Der echte Name
+mit Umlauten steht weiterhin in `filename*=UTF-8''…` (RFC 5987) — der
+ASCII-Teil ist nur der Rückfall für alte Clients.
+
+**#47 — Reset leerte die falsche Sammlung.** `db.counters` gibt es nicht; die
+Nummernvergabe benutzt `number_counters` (§5.3). Nach einem Datenbank-Reset lief
+die Zählung also weiter, während der Kommentar „start fresh" das Gegenteil
+behauptete.
+
+> **Zurückgesetzt wird nur, wenn die Belege wirklich weg sind.** Sonst bekämen
+> verbliebene und neue Belege dieselben Nummern — schlimmer als eine
+> weiterlaufende Zählung. `_BELEGSAMMLUNGEN` listet die zehn Sammlungen mit
+> laufender Nummer; ein Test hält sie gegen `collections_to_clear`, damit die
+> Bedingung nicht stillschweigend nie greift. Die Antwort sagt jetzt auch,
+> was passiert ist („Belegnummern beginnen wieder bei 1" bzw. „laufen weiter").
+
+**Betroffene Dateien:** `backend/routes/customer_files.py`,
+`backend/routes/settings.py`, `backend/tests/test_reset_und_header.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_reset_und_header.py` → **10 passed**. Die
+Suiten `settings_guard` und `print_file_selection` laufen unverändert
+(39 passed).

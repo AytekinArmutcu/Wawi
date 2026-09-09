@@ -82,6 +82,8 @@ Quick Win (Aufwand S) umsetzbar.
 | #31 Skonto | **erledigt** — Skonto gehört zur einzelnen Zahlung (`betrag / (1 - satz)`), gedeckelt auf die offene Forderung |
 | #40 Index-Fehler | **erledigt** — der Zähler-Index ist Startbedingung, der Lagerware-Index darf weiter weich scheitern |
 | #44 Worker-Referenz | **erledigt** — `app.state.scheduler_task` hält den Task fest |
+| #45 Content-Disposition | **erledigt** — der ASCII-Teil des Dateinamens wird bereinigt, `filename*=UTF-8''` bleibt |
+| #47 Reset-Sammlung | **erledigt** — `number_counters` statt der nicht existierenden `counters`, und nur wenn alle Belege wirklich weg sind |
 | #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
 | #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
 | #2 Secrets | **teilweise** — Resend-Key rotiert (Betreiber), Webhook-URLs aus dem Code und aus dem Bundle; Historie noch nicht bereinigt |

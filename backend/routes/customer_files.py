@@ -13,6 +13,7 @@ Die Dateisystem-basierten Uploads (Frachtdokumente, Eingangsrechnungen) sind
 eine getrennte Welt und bleiben davon unberührt.
 """
 from typing import Optional
+import re
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
@@ -34,6 +35,11 @@ from .helpers import (
 )
 
 router = APIRouter()
+
+#: Zeichen, die im `filename="…"`-Teil eines Content-Disposition-Headers nichts
+#: zu suchen haben - Anfuehrungszeichen beenden den Wert, Backslash und
+#: Zeilenumbrueche zerlegen den Header (AUDIT.md #45).
+_HEADER_UNZULAESSIG = re.compile("[" + re.escape(chr(34) + chr(92) + chr(13) + chr(10) + ";") + "]")
 
 
 async def _get_file_or_404(db, file_id: str, *, with_data: bool = False) -> dict:
@@ -150,7 +156,14 @@ async def download_customer_file(file_id: str, current_user: User = Depends(get_
 
     filename = doc.get("filename") or "download"
     # RFC 5987: die Namen sind benutzergeneriert und enthalten regelmäßig Umlaute.
-    ascii_name = filename.encode("ascii", "ignore").decode() or "download"
+    #
+    # Der **ASCII-Teil muss zusätzlich von Anführungszeichen befreit werden**
+    # (AUDIT.md #45): der Upload nimmt beliebige Namen an und prüft nur die
+    # Endung. Ein `re"port.pdf` schloss den `filename="…"`-Wert vorzeitig, und
+    # der Rest des Namens landete als eigenes Header-Feld - der Browser bekam
+    # einen kaputten Header und speicherte unter irgendetwas.
+    ascii_name = filename.encode("ascii", "ignore").decode()
+    ascii_name = _HEADER_UNZULAESSIG.sub("_", ascii_name) or "download"
     disposition = (
         f'attachment; filename="{ascii_name}"; '
         f"filename*=UTF-8''{quote(filename)}"

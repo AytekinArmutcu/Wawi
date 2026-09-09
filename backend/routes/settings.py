@@ -548,6 +548,17 @@ async def get_business_rules(current_user: User = Depends(get_current_user)):
 #: Die Bloecke, aus denen die Geschaeftsregeln bestehen. Alles andere faellt
 #: raus (AUDIT.md #11) - vorher landete jeder mitgeschickte Schluessel per
 #: rohem `$set` im Dokument.
+#: Sammlungen, in denen Belege mit einer laufenden Nummer stehen. Nur wenn
+#: **alle** davon geleert werden, duerfen auch die Zaehler zurueck - sonst
+#: bekaemen verbliebene und neue Belege dieselben Nummern (AUDIT.md #47).
+_BELEGSAMMLUNGEN = (
+    "sales_inquiries", "sales_quotes", "order_confirmations",
+    "purchase_inquiries", "purchase_orders",
+    "invoices", "credit_notes", "incoming_invoices",
+    "dunning_processes", "delivery_notes",
+)
+
+
 BUSINESS_RULE_BLOCKS = {
     "cliche_cost_rounding", "die_cut_mapping", "druck_mapping",
     "extra_beutel_rules", "folientyp_mapping", "material_mapping",
@@ -791,11 +802,26 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
         except Exception:
             pass
     
-    # Reset counters (so new numbers start fresh)
-    await db.counters.delete_many({})
+    # Belegzaehler zuruecksetzen (AUDIT.md #47).
+    #
+    # Hier stand `db.counters` - eine Sammlung, die es gar nicht gibt. Die
+    # Nummernvergabe benutzt `number_counters` (CLAUDE.md 5.3), und die blieb
+    # stehen: nach einem Reset lief die Zaehlung dort weiter, wo sie aufgehoert
+    # hatte, waehrend der Kommentar "start fresh" das Gegenteil behauptete.
+    #
+    # Zurueckgesetzt wird nur, wenn die Belege wirklich weg sind - sonst
+    # bekaemen die verbliebenen und die neuen Belege dieselben Nummern. Die
+    # Erstbefuellung (`_max_suffix`) richtet den Zaehler ohnehin am hoechsten
+    # vorhandenen Beleg aus.
+    zaehler_zurueckgesetzt = False
+    if all(collection_name in collections_to_clear for collection_name in _BELEGSAMMLUNGEN):
+        await db.number_counters.delete_many({})
+        zaehler_zurueckgesetzt = True
     
     if not seed_data:
         message = f"{sum(deleted.values())} Datensätze gelöscht (ohne Beispieldaten)"
+        message += (", Belegnummern beginnen wieder bei 1"
+                    if zaehler_zurueckgesetzt else ", Belegnummern laufen weiter")
         if broken_indexes:
             # Ohne Beispieldaten blockiert der kaputte Index den Reset nicht, für die
             # weitere Arbeit ist er trotzdem ein Problem – also zumindest melden.
