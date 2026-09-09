@@ -8,6 +8,7 @@ explicitly and never depend on FastAPI globals.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import re
 import uuid as _uuid
 
 from fastapi import HTTPException
@@ -678,7 +679,8 @@ async def generate_delivery_note_number(db) -> str:
     prefix = cfg["prefix"]
     search_prefix = f"{prefix}-{year}-"
     last = await db.delivery_notes.find(
-        {"delivery_note_number": {"$regex": f"^{search_prefix}"}},
+        # Das Praefix kommt aus den Geschaeftsregeln - escapen (AUDIT.md #27).
+        {"delivery_note_number": {"$regex": f"^{re.escape(search_prefix)}"}},
         {"_id": 0, "delivery_note_number": 1}
     ).sort("delivery_note_number", -1).limit(1).to_list(1)
     if last:

@@ -217,7 +217,11 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     catch { toast({ title: 'Fehler', description: 'Ordner konnte nicht gelöscht werden', variant: 'destructive' }); }
   };
   const assignToFolder = async (inquiryId, folderId) => {
-    try { await apiClient.put(`/purchase-inquiries/${inquiryId}`, { folder_id: folderId }); fetchData(); } catch {}
+    try { await apiClient.put(`/purchase-inquiries/${inquiryId}`, { folder_id: folderId }); fetchData(); }
+    catch (e) {
+      console.error('Ordner-Zuweisung fehlgeschlagen:', e);
+      toast({ title: "Fehler", description: e.response?.data?.detail || "Ordner konnte nicht zugewiesen werden", variant: "destructive" });
+    }
   };
 
   // Position helpers

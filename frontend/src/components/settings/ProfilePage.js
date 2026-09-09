@@ -21,7 +21,10 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
     e.preventDefault();
     setLoading(true);
     try {
-      await apiClient.put(`/users/${user.id}`, {
+      // `PUT /users/{id}` ist Admin-only — für einen Mitarbeiter endete das
+      // Speichern hier immer in einem 403 (AUDIT.md #22). Der eigene Name
+      // läuft über `PATCH /users/me`, Rolle und Rechte bleiben dort außen vor.
+      await apiClient.patch('/users/me', {
         first_name: profileForm.first_name,
         last_name: profileForm.last_name
       });

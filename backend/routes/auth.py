@@ -1,7 +1,7 @@
 """
 Auth & User Routes für das ERP-System
 """
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from typing import List
 
 from models import User, UserCreate, UserLogin, UserUpdate, UserRole, UserPermissions
@@ -244,6 +244,62 @@ async def set_user_password(user_id: str, data: PasswordReset,
 # USER MANAGEMENT ROUTES
 # ============================================================================
 
+# ============================================================================
+# DER LETZTE ADMIN (AUDIT.md #22)
+# ============================================================================
+#
+# `delete_user` schuetzte nur das eigene Konto, `update_user` gar nichts. Ein
+# Admin konnte sich selbst auf `employee` setzen, deaktivieren oder den
+# einzigen anderen Admin loeschen. Danach kommt niemand mehr an die
+# Nutzerverwaltung, an die Geschaeftsregeln oder an die Registrierung - und
+# **es gibt keinen Weg zurueck ueber die Oberflaeche**: `create_admin.py` legt
+# nur an, solange *kein* Admin existiert, und `POST /auth/register` verlangt
+# selbst einen Admin-Token. Uebrig bliebe der Direktzugriff auf die Datenbank.
+
+
+async def assert_nicht_letzter_admin(db, user_id: str, was: str) -> None:
+    """Verbietet den Schritt, wenn danach kein aktiver Admin mehr uebrig ist.
+
+    Gezaehlt werden **aktive** Admins ausser dem betroffenen: ein
+    deaktivierter Zugang kommt seit AUDIT.md #23 nicht mehr hinein und ist
+    damit kein Rueckweg.
+    """
+    ziel = await db.users.find_one({"id": user_id}, {"_id": 0, "role": 1})
+    if not ziel or ziel.get("role") != UserRole.ADMIN:
+        return
+    weitere = await db.users.count_documents({
+        "role": UserRole.ADMIN,
+        "id": {"$ne": user_id},
+        "is_active": {"$ne": False},
+    })
+    if weitere == 0:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"{was} nicht moeglich: Das ist der letzte aktive Admin. "
+                    f"Ohne ihn kaeme niemand mehr an die Nutzerverwaltung."),
+        )
+
+
+@router.patch("/users/me", response_model=User)
+async def update_own_profile(data: dict = Body(...), current_user: User = Depends(get_current_user)):
+    """Den eigenen Namen aendern - ohne Admin-Recht.
+
+    Die Profilseite schickte dafuer `PUT /users/{id}`; fuer einen Mitarbeiter
+    endete jedes Speichern in einem 403 (AUDIT.md #22). Rolle, Rechte,
+    `is_active` und die E-Mail bleiben hier bewusst aussen vor: das sind
+    Entscheidungen der Verwaltung, nicht des Nutzers.
+    """
+    db = get_db()
+    erlaubt = {"first_name", "last_name"}
+    update = {k: v for k, v in data.items() if k in erlaubt and isinstance(v, str)}
+    if not update:
+        raise HTTPException(status_code=400, detail="Nichts zu aendern")
+
+    await db.users.update_one({"id": current_user.id}, {"$set": update})
+    user = await db.users.find_one({"id": current_user.id})
+    return User(**user)
+
+
 @router.get("/users", response_model=List[User])
 async def get_users(current_user: User = Depends(get_current_user)):
     """Get all users (admin only)"""
@@ -291,10 +347,14 @@ async def update_user(user_id: str, user_update: UserUpdate, current_user: User 
     if user_update.last_name is not None:
         update_data["last_name"] = user_update.last_name
     if user_update.role is not None:
+        if user_update.role != UserRole.ADMIN:
+            await assert_nicht_letzter_admin(db, user_id, "Rolle herabstufen")
         update_data["role"] = user_update.role
     if user_update.permissions is not None:
         update_data["permissions"] = user_update.permissions.dict()
     if user_update.is_active is not None:
+        if user_update.is_active is False:
+            await assert_nicht_letzter_admin(db, user_id, "Deaktivieren")
         update_data["is_active"] = user_update.is_active
     
     if update_data:
@@ -317,6 +377,8 @@ async def delete_user(user_id: str, current_user: User = Depends(get_current_use
     
     if user_id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot delete your own account")
+    
+    await assert_nicht_letzter_admin(db, user_id, "Loeschen")
     
     result = await db.users.delete_one({"id": user_id})
     if result.deleted_count == 0:

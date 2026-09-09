@@ -52,13 +52,19 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
   }, [articleId]);
 
   const loadSuppliers = async () => {
-    try { const r = await apiClient.get('/suppliers'); setSuppliers(r.data); } catch {}
+    // Ein stummes Scheitern hinterlaesst ein leeres Auswahlfeld ohne Grund
+    // (AUDIT.md #38). Kein Toast je Liste - das waeren drei auf einmal -,
+    // aber im Log muss es stehen.
+    try { const r = await apiClient.get('/suppliers'); setSuppliers(r.data); }
+    catch (e) { console.error('Lieferanten konnten nicht geladen werden:', e); }
   };
   const loadProductSettings = async () => {
-    try { const r = await apiClient.get('/product-settings'); setProductSettings(r.data); } catch {}
+    try { const r = await apiClient.get('/product-settings'); setProductSettings(r.data); }
+    catch (e) { console.error('Produkteinstellungen konnten nicht geladen werden:', e); }
   };
   const loadBusinessRules = async () => {
-    try { const r = await apiClient.get('/settings/business-rules'); setBusinessRules(r.data); } catch {}
+    try { const r = await apiClient.get('/settings/business-rules'); setBusinessRules(r.data); }
+    catch (e) { console.error('Geschaeftsregeln konnten nicht geladen werden:', e); }
   };
 
   // Zuordnung aus den Geschäftsregeln übernehmen – nur außerhalb des

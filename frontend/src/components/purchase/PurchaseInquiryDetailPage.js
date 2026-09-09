@@ -103,7 +103,7 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         }
         setProcessingOptions(procRes.data || {});
         setPackagingOptions(packRes.data || {});
-      } catch {}
+      } catch (e) { console.error('Produkt- und Verarbeitungsoptionen nicht geladen:', e); }
     } catch (error) {
       toast({ title: "Fehler", description: "Daten konnten nicht geladen werden", variant: "destructive" });
     } finally {

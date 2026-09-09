@@ -136,7 +136,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
             setQuote(updated);
             setEditForm(updated);
           }
-        } catch {}
+        } catch (e) { console.error('Varianten-Nachtrag nicht geladen:', e); }
       }
     } catch (error) {
       console.error('Error loading data:', error);

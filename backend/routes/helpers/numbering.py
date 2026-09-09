@@ -13,6 +13,7 @@ from pymongo.errors import DuplicateKeyError
 
 from models import InvoiceType
 from ._state import get_db
+from .suche import praefix_muster
 
 
 # ----------------------------------------------------------------------------
@@ -104,7 +105,11 @@ def _suffix_pattern(prefix: str, include_year: bool) -> str:
     (Bestell-Split je Lieferant) matchen dadurch **nicht** — der Teil nach dem
     Präfix enthält dort einen weiteren Bindestrich.
     """
-    return f"^{prefix}-{datetime.now().year}-\\d+$" if include_year else f"^{prefix}-\\d+$"
+    # Das Praefix kommt aus den Geschaeftsregeln - escapen (AUDIT.md #27):
+    # ein Praefix wie ".*" faende sonst *jeden* Beleg und setzte den Zaehler
+    # bei der Erstbefuellung auf dessen hoechste Nummer.
+    sicher = praefix_muster(prefix)
+    return f"^{sicher}-{datetime.now().year}-\\d+$" if include_year else f"^{sicher}-\\d+$"
 
 
 async def _max_suffix(collection: str, field: str, prefix: str,

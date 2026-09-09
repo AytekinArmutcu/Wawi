@@ -31,7 +31,8 @@ from .helpers import (
     filter_update, assert_status_transition,
     QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
-    reserviere_quellen, gib_quellen_frei, assert_mail_versendet,
+    reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
+    assert_ordner_verwaltbar, assert_ordner_zuweisbar,
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
@@ -293,9 +294,11 @@ async def create_sales_inquiry(inquiry_data: SalesInquiryCreate, current_user: U
     inquiry_number = await generate_inquiry_number()
     project_number = await generate_project_number()
     
-    # Get folder name if folder_id is provided
+    # Ordner sind privat (AUDIT.md #30): nur ein Ordner, den dieser Nutzer
+    # auch sieht. Ein fremder ergibt 404 - fuer ihn gibt es ihn nicht.
     folder_name = None
     if inquiry_data.folder_id:
+        await assert_ordner_zuweisbar(db, "sales_folders", inquiry_data.folder_id, current_user)
         folder = await db.sales_folders.find_one({"id": inquiry_data.folder_id})
         if folder:
             folder_name = folder.get('name')
@@ -366,6 +369,40 @@ async def get_sales_inquiry(inquiry_id: str, current_user: User = Depends(get_cu
     return SalesInquiry(**inquiry)
 
 
+@router.patch("/sales-inquiries/{inquiry_id}/folder")
+async def set_sales_inquiry_folder(inquiry_id: str, data: dict = Body(...),
+                                   current_user: User = Depends(get_current_user)):
+    """Nur den Ordner einer Verkaufsanfrage setzen (AUDIT.md #38).
+
+    Die Oberflaeche schickte dafuer das komplette, lokal zwischengespeicherte
+    Anfrage-Objekt als PUT zurueck. Hatte ein Kollege die Anfrage inzwischen
+    geaendert, ueberschrieb der **Ordner-Klick seine Positionen** mit dem alten
+    Stand - lautlos, denn der Aufruf hatte einen leeren `catch`.
+
+    Hier geht nur das eine Feld raus. Der Ordner wird wie ueberall auf
+    Sichtbarkeit geprueft (AUDIT.md #30).
+    """
+    db = get_db()
+    inquiry = await db.sales_inquiries.find_one({"id": inquiry_id}, {"_id": 0, "id": 1})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Verkaufsanfrage nicht gefunden")
+
+    folder_id = data.get("folder_id")
+    await assert_ordner_zuweisbar(db, "sales_folders", folder_id, current_user)
+
+    folder_name = None
+    if folder_id:
+        folder = await db.sales_folders.find_one({"id": folder_id}, {"_id": 0, "name": 1})
+        folder_name = (folder or {}).get("name")
+
+    await db.sales_inquiries.update_one(
+        {"id": inquiry_id},
+        {"$set": {"folder_id": folder_id, "folder_name": folder_name,
+                  "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    return {"id": inquiry_id, "folder_id": folder_id, "folder_name": folder_name}
+
+
 @router.put("/sales-inquiries/{inquiry_id}", response_model=SalesInquiry)
 async def update_sales_inquiry(inquiry_id: str, inquiry_data: SalesInquiryCreate, current_user: User = Depends(get_current_user)):
     """Update a sales inquiry"""
@@ -382,9 +419,11 @@ async def update_sales_inquiry(inquiry_id: str, inquiry_data: SalesInquiryCreate
     
     customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}"
     
-    # Get folder name if folder_id is provided
+    # Ordner sind privat (AUDIT.md #30): nur ein Ordner, den dieser Nutzer
+    # auch sieht. Ein fremder ergibt 404 - fuer ihn gibt es ihn nicht.
     folder_name = None
     if inquiry_data.folder_id:
+        await assert_ordner_zuweisbar(db, "sales_folders", inquiry_data.folder_id, current_user)
         folder = await db.sales_folders.find_one({"id": inquiry_data.folder_id})
         if folder:
             folder_name = folder.get('name')
@@ -455,8 +494,7 @@ async def update_sales_folder(folder_id: str, data: SalesFolderUpdate, current_u
     folder = await db.sales_folders.find_one({"id": folder_id})
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    if folder.get("created_by") != current_user.id:
-        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner ändern")
+    assert_ordner_verwaltbar(folder, current_user)
     updates = {k: v for k, v in data.dict().items() if v is not None}
     if updates:
         await db.sales_folders.update_one({"id": folder_id}, {"$set": updates})
@@ -471,8 +509,7 @@ async def delete_sales_folder(folder_id: str, current_user: User = Depends(get_c
     folder = await db.sales_folders.find_one({"id": folder_id})
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    if folder.get("created_by") != current_user.id:
-        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner löschen")
+    assert_ordner_verwaltbar(folder, current_user)
 
     # Clear folder reference on inquiries
     await db.sales_inquiries.update_many(
@@ -511,8 +548,7 @@ async def update_quote_folder(folder_id: str, data: QuoteFolderUpdate, current_u
     folder = await db.quote_folders.find_one({"id": folder_id})
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    if folder.get("created_by") != current_user.id:
-        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner ändern")
+    assert_ordner_verwaltbar(folder, current_user)
     updates = {k: v for k, v in data.dict().items() if v is not None}
     if updates:
         await db.quote_folders.update_one({"id": folder_id}, {"$set": updates})
@@ -527,8 +563,7 @@ async def delete_quote_folder(folder_id: str, current_user: User = Depends(get_c
     folder = await db.quote_folders.find_one({"id": folder_id})
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    if folder.get("created_by") != current_user.id:
-        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner löschen")
+    assert_ordner_verwaltbar(folder, current_user)
 
     await db.sales_quotes.update_many(
         {"folder_id": folder_id},
@@ -566,8 +601,7 @@ async def update_confirmation_folder(folder_id: str, data: ConfirmationFolderUpd
     folder = await db.confirmation_folders.find_one({"id": folder_id})
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    if folder.get("created_by") != current_user.id:
-        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner ändern")
+    assert_ordner_verwaltbar(folder, current_user)
     updates = {k: v for k, v in data.dict().items() if v is not None}
     if updates:
         await db.confirmation_folders.update_one({"id": folder_id}, {"$set": updates})
@@ -582,8 +616,7 @@ async def delete_confirmation_folder(folder_id: str, current_user: User = Depend
     folder = await db.confirmation_folders.find_one({"id": folder_id})
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    if folder.get("created_by") != current_user.id:
-        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner löschen")
+    assert_ordner_verwaltbar(folder, current_user)
 
     await db.order_confirmations.update_many(
         {"folder_id": folder_id},
@@ -617,8 +650,12 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
 
     customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}"
 
-    quote_number = await generate_quote_number()
-    project_number = await generate_project_number()
+    # **Die Nummern kommen erst nach der Validierung** (AUDIT.md #42). Ein
+    # unvollstaendiges Item endet in einem 422 - vorher waren dann schon eine
+    # Angebots- und eine Projektnummer verbraucht. Lueckenlos ist der
+    # Nummernkreis ohnehin nicht (CLAUDE.md 5.3: Loeschen reisst bewusst eine
+    # Luecke), aber eine vermeidbare Luecke ist keine gute Luecke.
+    PLATZHALTER = "wird-vergeben"
 
     # Herkunft bei einer Kopie: nur als Hinweis am Beleg. Die Kopie bekommt eine
     # eigene Angebots- und Projektnummer und startet unfreigegeben.
@@ -637,8 +674,8 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
 
     quote = {
         "id": str(uuid.uuid4()),
-        "quote_number": quote_number,
-        "project_number": project_number,
+        "quote_number": PLATZHALTER,
+        "project_number": PLATZHALTER,
         "copied_from_quote_id": quote_data.copied_from_quote_id,
         "copied_from_quote_number": copied_from_number,
         "folder_id": quote_data.folder_id,
@@ -675,6 +712,12 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
         SalesQuote(**quote)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Angebot unvollständig: {exc}") from exc
+
+    # Jetzt erst die Nummern ziehen - ab hier kann nichts mehr fachlich scheitern.
+    quote_number = await generate_quote_number()
+    project_number = await generate_project_number()
+    quote["quote_number"] = quote_number
+    quote["project_number"] = project_number
 
     await db.sales_quotes.insert_one(quote)
 
@@ -936,6 +979,11 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
     quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
     assert_status_transition(quote_data, existing, QUOTE_GESCHUETZTE_STATUS, "Angebot")
+    # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
+    # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
+    # Uebersicht und taucht beim Besitzer unerwartet auf.
+    if "folder_id" in quote_data:
+        await assert_ordner_zuweisbar(db, "quote_folders", quote_data["folder_id"], current_user)
 
     quote_data["updated_at"] = datetime.now(timezone.utc)
     await adopt_inline_attachments(
@@ -1256,6 +1304,12 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
     # `audit_log` und `folder_name` setzt der Endpunkt selbst und stehen
     # deshalb auf der Sperrliste.
     confirmation_data = filter_update(confirmation_data, OrderConfirmation, CONFIRMATION_GESPERRT)
+    # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
+    # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
+    # Uebersicht und taucht beim Besitzer unerwartet auf.
+    if "folder_id" in confirmation_data:
+        await assert_ordner_zuweisbar(
+            db, "confirmation_folders", confirmation_data["folder_id"], current_user)
 
     # Audit-Log: Änderungen an Positionen protokollieren
     if "items" in confirmation_data and confirmation_data["items"] is not None:
@@ -2416,7 +2470,9 @@ async def search_by_project_number(q: str, current_user: User = Depends(get_curr
     if not term:
         return {"results": []}
     
-    regex = {"$regex": term, "$options": "i"}
+    # Der Suchbegriff geht ueber fuenf Felder in drei Sammlungen - er ist Text,
+    # kein Regex (AUDIT.md #27).
+    regex = suchmuster(term)
     results = []
     
     # Search sales inquiries
@@ -2780,7 +2836,7 @@ async def create_decorated_article(data: DecoratedArticleCreate, current_user: U
     name_duplicate = await db.decorated_articles.find_one({
         "customer_id": data.customer_id,
         "version": data.version,
-        "decoration_name": {"$regex": f"^{__import__('re').escape(data.decoration_name.strip())}$", "$options": "i"}
+        "decoration_name": suchmuster(data.decoration_name, "decoration_name", verankert=True)
     }, {"_id": 0})
     if name_duplicate:
         raise HTTPException(

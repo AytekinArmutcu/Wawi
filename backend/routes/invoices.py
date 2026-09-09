@@ -27,7 +27,11 @@ from .helpers import (
 )
 from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
 
+import logging
+
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -102,6 +106,21 @@ def assert_status_wechsel(invoice: dict, neu: str) -> None:
     )
 
 
+def _kunde_des_belegs(beleg: dict) -> str:
+    """Die Kundennummer eines Belegs, ohne zu stolpern (AUDIT.md #43).
+
+    `beleg["customer_id"]` warf einen `KeyError` und damit einen **500**,
+    sobald das Feld fehlte - beim Storno und bei der Schlussrechnung.
+
+    Ein **leerer** Kunde bleibt bewusst erlaubt und wird durchgereicht: das
+    Modell laesst ihn zu, es gibt ihn im Bestand, und ein 400 an dieser Stelle
+    haette einen bisher funktionierenden Ablauf abgeschnitten. Der Befund war
+    der Absturz, nicht die fehlende Pflichtangabe - die gehoert zum
+    Loeschkonzept (#18) und nicht hierher.
+    """
+    return beleg.get("customer_id") or ""
+
+
 async def folgebelege_der_rechnung(db, invoice: dict) -> list:
     """Belege, die auf diese Rechnung zeigen und ohne sie ins Leere liefen.
 
@@ -138,7 +157,9 @@ async def create_invoice(invoice_data: InvoiceCreate, current_user: User = Depen
     """Create a new invoice"""
     db = get_db()
     
-    invoice_number = await generate_invoice_number(invoice_data.invoice_type)
+    # **Die Nummer kommt erst, wenn die Positionen stehen** (AUDIT.md #42):
+    # `InvoiceItem(**item_dict)` unten wirft bei einer unvollstaendigen
+    # Position ein 422, und dann waere eine Rechnungsnummer verbraucht.
     invoice_date = datetime.now(timezone.utc)
     due_date = invoice_data.due_date or calculate_due_date(invoice_data.payment_terms, invoice_date)
     
@@ -152,6 +173,8 @@ async def create_invoice(invoice_data: InvoiceCreate, current_user: User = Depen
         item = InvoiceItem(**item_dict)
         items.append(item)
     
+    invoice_number = await generate_invoice_number(invoice_data.invoice_type)
+
     # Skonto-Konfiguration basierend auf Zahlungsbedingungen
     skonto_cfg = get_skonto_config(invoice_data.payment_terms)
     skonto_days = skonto_cfg["skonto_days"]
@@ -239,7 +262,15 @@ async def get_invoices(current_user: User = Depends(get_current_user)):
                 einvoice_errors=errors,
             ))
         except Exception as e:
-            print(f"Error parsing invoice {inv_data.get('id')}: {e}")
+            # Ein Dokument mit Legacy-Wert verschwand hier **stumm** aus der Liste
+            # (AUDIT.md #33) - waehrend z. B. der DATEV-Export es roh liest und
+            # weiter exportiert. Jetzt steht es wenigstens im Log.
+            #
+            # Einen Platzhalter mitzuliefern, wie der Befund vorschlaegt, geht
+            # hier **nicht**: der Endpunkt haengt an einem `response_model`, und
+            # ein unvollstaendiges Objekt liesse die *ganze* Liste mit 500
+            # scheitern - schlimmer als der stille Ausfall eines Eintrags.
+            logger.warning("invoice %s laesst sich nicht lesen: %s", inv_data.get("id"), e)
             continue
 
     return result
@@ -375,7 +406,7 @@ async def create_credit_note(credit_note_data: CreditNoteCreate, current_user: U
         original_invoice_id=credit_note_data.original_invoice_id,
         original_invoice_number=original_invoice.get("invoice_number"),
         reason=credit_note_data.reason,
-        customer_id=original_invoice["customer_id"],
+        customer_id=_kunde_des_belegs(original_invoice),
         items=items,
         reason_description=credit_note_data.reason_description,
         notes=credit_note_data.notes,
@@ -1226,11 +1257,15 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
         created_by=current_user.id,
     )
     
-    await db.invoices.insert_one(storno_invoice.dict())
-    
-    # Original-Rechnung auf 'storniert' setzen und Storno-Referenz verlinken
-    await db.invoices.update_one(
-        {"id": invoice_id},
+    # **Erst das Original markieren, dann einfuegen** (AUDIT.md #32). Vorher
+    # lief es andersherum und ohne Bedingung: scheiterte das Update, stand der
+    # Storno in der Datenbank, waehrend die Rechnung offen blieb - und der
+    # zweite Klick erzeugte einen zweiten Storno mit eigener SR-Nummer.
+    #
+    # Der Filter traegt den erwarteten Ausgangszustand: wer als Zweiter kommt,
+    # aendert nichts mehr und bekommt einen 409 statt eines Duplikats.
+    markiert = await db.invoices.update_one(
+        {"id": invoice_id, "status": {"$ne": "storniert"}, "storno_invoice_id": None},
         {"$set": {
             "status": "storniert",
             "storno_invoice_id": storno_invoice.id,
@@ -1238,6 +1273,23 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
             "updated_at": datetime.now(timezone.utc).isoformat()
         }}
     )
+    if markiert.modified_count != 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Die Rechnung wurde inzwischen storniert. Bitte die Liste neu laden.",
+        )
+
+    try:
+        await db.invoices.insert_one(storno_invoice.dict())
+    except Exception:
+        # Sonst waere die Rechnung storniert, ohne dass es den Storno gibt.
+        await db.invoices.update_one(
+            {"id": invoice_id, "storno_invoice_id": storno_invoice.id},
+            {"$set": {"status": original.get("status"),
+                      "storno_invoice_id": None, "storno_invoice_number": None,
+                      "updated_at": original.get("updated_at")}},
+        )
+        raise
     
     return InvoiceResponse(
         **storno_invoice.dict(),
@@ -1297,7 +1349,8 @@ async def get_payment_info(invoice_id: str, current_user: User = Depends(get_cur
     for cn in settled_cns:
         cn_items = cn.get("items", [])
         cn_gross = sum(
-            ((it.get("total_price") or ((it.get("quantity", 0) / 1000) * it.get("price_per_1000", 0))) * (1 + (it.get("tax_rate", 19) / 100)))
+            ((it.get("total_price") or (((it.get("quantity") or 0) / 1000) * (it.get("price_per_1000") or 0)))
+                     * (1 + ((it.get("tax_rate") if it.get("tax_rate") is not None else 19) / 100)))
             for it in cn_items
         )
         settled_credits.append({
@@ -1322,7 +1375,8 @@ async def get_payment_info(invoice_id: str, current_user: User = Depends(get_cur
         for cn in cns:
             cn_items = cn.get("items", [])
             cn_gross = sum(
-                ((it.get("total_price") or ((it.get("quantity", 0) / 1000) * it.get("price_per_1000", 0))) * (1 + (it.get("tax_rate", 19) / 100)))
+                ((it.get("total_price") or (((it.get("quantity") or 0) / 1000) * (it.get("price_per_1000") or 0)))
+                     * (1 + ((it.get("tax_rate") if it.get("tax_rate") is not None else 19) / 100)))
                 for it in cn_items
             )
             open_credits.append({
@@ -1390,12 +1444,25 @@ async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user:
     is_full_payment = data.get("is_full_payment", True)
     payment_method = data.get("payment_method", "")
     
-    # Skonto-Betrag berechnen
+    # Skonto gehoert zu **dieser** Zahlung, nicht zur ganzen Rechnung
+    # (AUDIT.md #31). Vorher stand hier `gross * pct`, also der Skonto auf den
+    # vollen Rechnungsbetrag - und das je Zahlung. Zwei Teilzahlungen mit
+    # Skonto zaehlten ihn damit doppelt in `paid_amount`, und die Rechnung galt
+    # als ueberzahlt, obwohl Geld fehlte.
+    #
+    # Wer 2 % Skonto zieht, ueberweist 98 % der Forderung: die Zahlung tilgt
+    # `betrag / (1 - satz)`, und die Differenz ist der gewaehrte Skonto.
     inv_obj = Invoice(**invoice)
     gross = inv_obj.gross_total
     skonto_pct = invoice.get("skonto_percentage") or 0
-    skonto_amount = round(gross * (skonto_pct / 100), 2) if skonto_applied else 0
-    
+
+    bereits_getilgt = sum(
+        (p.get("amount") or 0) + (p.get("credit_amount") or 0)
+        + ((p.get("skonto_amount") or 0) if p.get("skonto_applied") else 0)
+        for p in (invoice.get("payments") or [])
+    )
+    offen = max(0.0, gross - bereits_getilgt)
+
     # Gutschrift-Beträge berechnen
     credit_total = 0.0
     if credit_note_ids:
@@ -1404,10 +1471,19 @@ async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user:
             if cn:
                 cn_items = cn.get("items", [])
                 cn_gross = sum(
-                    ((it.get("total_price") or ((it.get("quantity", 0) / 1000) * it.get("price_per_1000", 0))) * (1 + (it.get("tax_rate", 19) / 100)))
+                    ((it.get("total_price") or (((it.get("quantity") or 0) / 1000) * (it.get("price_per_1000") or 0)))
+                     * (1 + ((it.get("tax_rate") if it.get("tax_rate") is not None else 19) / 100)))
                     for it in cn_items
                 )
                 credit_total += cn_gross
+    
+    skonto_amount = 0.0
+    if skonto_applied and 0 < skonto_pct < 100:
+        satz = skonto_pct / 100
+        skonto_amount = round((amount / (1 - satz)) - amount, 2)
+        # Nie mehr, als noch offen ist: sonst waere die Rechnung durch Rundung
+        # ueberzahlt.
+        skonto_amount = max(0.0, min(skonto_amount, round(offen - amount - credit_total, 2)))
     
     # Neue Zahlung zur Zahlungsliste hinzufügen
     payment_entry = {
@@ -1575,7 +1651,8 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
     
     # Warenwert berechnen
     final_gross = sum(
-        ((it.total_price or ((it.quantity / 1000) * it.price_per_1000)) * (1 + (it.tax_rate or 19) / 100))
+        ((it.total_price or (((it.quantity or 0) / 1000) * (it.price_per_1000 or 0)))
+         * (1 + (it.tax_rate if it.tax_rate is not None else 19) / 100))
         for it in items
     )
     final_gross = round(final_gross, 2)
@@ -1605,7 +1682,7 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
     final_invoice = Invoice(
         invoice_number=invoice_number,
         invoice_type=vorkasse_invoice.get("invoice_type", "outgoing"),
-        customer_id=vorkasse_invoice["customer_id"],
+        customer_id=_kunde_des_belegs(vorkasse_invoice),
         due_date=due_date,
         payment_terms=pt_enum,
         items=items,
@@ -1641,11 +1718,11 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
         }]
         final_invoice.paid_amount = vorkasse_amount
     
-    await db.invoices.insert_one(final_invoice.dict())
-    
-    # Vorkasse-Rechnung mit Schlussrechnung verlinken
-    await db.invoices.update_one(
-        {"id": invoice_id},
+    # Erst die Vorkasse verknuepfen, dann einfuegen (AUDIT.md #32) - mit dem
+    # erwarteten Ausgangszustand im Filter. `vorkasse_invoice_id: None` ist
+    # zugleich die Sperre gegen die zweite Schlussrechnung (AUDIT.md #13).
+    verknuepft = await db.invoices.update_one(
+        {"id": invoice_id, "vorkasse_invoice_id": None},
         {"$set": {
             "vorkasse_invoice_id": final_invoice.id,
             "vorkasse_invoice_number": final_invoice.invoice_number,
@@ -1653,6 +1730,25 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }}
     )
+    if verknuepft.modified_count != 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Zur Vorkasse wurde inzwischen eine Schlussrechnung angelegt.",
+        )
+
+    try:
+        await db.invoices.insert_one(final_invoice.dict())
+    except Exception:
+        await db.invoices.update_one(
+            {"id": invoice_id, "vorkasse_invoice_id": final_invoice.id},
+            {"$set": {
+                "vorkasse_invoice_id": vorkasse_invoice.get("vorkasse_invoice_id"),
+                "vorkasse_invoice_number": vorkasse_invoice.get("vorkasse_invoice_number"),
+                "is_final_invoice": vorkasse_invoice.get("is_final_invoice", False),
+                "updated_at": vorkasse_invoice.get("updated_at"),
+            }},
+        )
+        raise
     
     return {
         "message": "Schlussrechnung erstellt",

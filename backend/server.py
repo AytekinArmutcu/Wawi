@@ -160,14 +160,34 @@ async def startup_event():
     # Der Unique-Index trägt die Nebenläufigkeit: legen zwei Anfragen denselben
     # Zähler gleichzeitig erstmalig an, scheitert eine und zieht stattdessen
     # regulär hoch — ohne ihn bekämen beide dieselbe Nummer.
+    # **Hier bricht der Start ab, wenn der Index nicht steht** (AUDIT.md #40).
+    # Ohne ihn erzeugen zwei gleichzeitige Erstzugriffe zwei Zaehlerdokumente
+    # und damit zwei Belege mit derselben Nummer - in einer Buchhaltung nicht
+    # mehr zu reparieren (CLAUDE.md 5.3). Ein laufender Dienst ohne diesen
+    # Schutz ist schlechter als ein Dienst, der gar nicht erst startet: der
+    # Fehler faellt beim Deploy auf statt Wochen spaeter beim Steuerberater.
+    #
+    # Scheitert er, liegen Dubletten in `number_counters`; die muessen von Hand
+    # weg, bevor der Dienst wieder hochkommt.
     try:
         await db.number_counters.create_index("key", unique=True, name="number_counter_key")
     except Exception as exc:
-        logger.warning(f"Index number_counter_key nicht angelegt: {exc}")
+        logger.error(f"Index number_counter_key nicht angelegt: {exc}")
+        raise RuntimeError(
+            "Der Unique-Index auf number_counters.key laesst sich nicht anlegen. "
+            "Ohne ihn koennen doppelte Belegnummern entstehen. Vermutlich gibt es "
+            "bereits Dubletten in der Sammlung - erst bereinigen, dann neu starten."
+        ) from exc
 
-    # Start background worker for scheduled packing-item sends
+    # Start background worker for scheduled packing-item sends.
+    #
+    # **Die Referenz wird festgehalten** (AUDIT.md #44): asyncio haelt nur eine
+    # schwache Referenz auf laufende Tasks, ein Task ohne eigene Referenz kann
+    # laut CPython-Doku jederzeit vom Garbage Collector eingesammelt werden.
+    # Der Worker stuerbe dann **still** - geplante Auslagerungen blieben auf
+    # `offen` stehen, und niemand saehe warum (CLAUDE.md 5.5a).
     import asyncio
-    asyncio.create_task(_scheduled_packing_sends_worker())
+    app.state.scheduler_task = asyncio.create_task(_scheduled_packing_sends_worker())
 
 
 async def _scheduled_packing_sends_worker():

@@ -71,7 +71,10 @@ services:
       #   /app/backend/uploads/freight_docs  -> routes/logistics.py
       - incoming_invoices:/app/uploads
       - freight_docs:/app/backend/uploads
-      - pdf_temp:/tmp/einvoices
+      # `pdf_temp:/tmp/einvoices` ist am 2026-09-09 entfallen (AUDIT.md #34):
+      # dorthin schrieb nur eine Funktion ohne Aufrufer, und erzeugte
+      # Rechnungs-PDFs haben in einem **persistenten** Volume nichts zu
+      # suchen. Altbestand aufraeumen: `docker volume rm wawi_pdf_temp`.
     depends_on:
       mongodb:
         condition: service_healthy
@@ -147,7 +150,6 @@ volumes:
   mongodb_data:
   incoming_invoices:
   freight_docs:
-  pdf_temp:
   caddy_data:
   caddy_config:
 

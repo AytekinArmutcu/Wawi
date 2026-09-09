@@ -14,7 +14,6 @@ wir das von Factur-X geforderte Extension-Schema an.
 """
 from __future__ import annotations
 
-import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -357,28 +356,6 @@ class EInvoiceGenerator:
         return document.write_pdf(
             pdf_variant="pdf/a-3b", attachments=[attachment], finisher=_dedupe_af_array,
         )
-
-    def build_zugferd_pdf(
-        self,
-        invoice: dict,
-        html_content: str,
-        company: dict | None = None,
-        customer: dict | None = None,
-        cliche_multipliers: dict | None = None,
-        type_code: str | None = None,
-    ) -> str:
-        """Wie ``build_zugferd_pdf_bytes``, legt die Datei aber ab und gibt den Pfad zurück."""
-        out_dir = Path(tempfile.gettempdir()) / "einvoices"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        number = str(
-            invoice.get("invoice_number") or invoice.get("credit_note_number") or "rechnung"
-        ).replace("/", "_")
-        target = out_dir / f"ZUGFeRD_{number}.pdf"
-        target.write_bytes(self.build_zugferd_pdf_bytes(
-            invoice, html_content, company=company, customer=customer,
-            cliche_multipliers=cliche_multipliers, type_code=type_code,
-        ))
-        return str(target)
 
     # ------------------------------------------------------------- Validate
 

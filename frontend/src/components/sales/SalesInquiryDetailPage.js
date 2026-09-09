@@ -61,7 +61,7 @@ const SalesInquiryDetailPage = ({ apiClient }) => {
         const purchaseRes = await apiClient.get('/purchase-inquiries');
         const linked = purchaseRes.data.find(pi => pi.sales_inquiry_id === inquiryId);
         setLinkedPurchaseInquiry(linked || null);
-      } catch {}
+      } catch (e) { console.error('verknuepfte Einkaufsanfrage nicht geladen:', e); }
     } catch (error) {
       toast({ title: "Fehler", description: "Anfrage konnte nicht geladen werden", variant: "destructive" });
       navigate('/sales/inquiries');

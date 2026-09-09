@@ -5,26 +5,6 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="theme-color" content="#000000" />
         <meta name="description" content="Business Central - Warenwirtschaftssystem" />
-        <style>
-            /* Hide Emergent Badge - Strong Override */
-            #emergent-badge,
-            a[href*="emergent.sh"],
-            [href*="emergent-badge"],
-            a[href*="emergent"]:not([href*="localhost"]) {
-                display: none !important;
-                visibility: hidden !important;
-                opacity: 0 !important;
-                position: absolute !important;
-                left: -9999px !important;
-                top: -9999px !important;
-                width: 0 !important;
-                height: 0 !important;
-            }
-            /* Hide any dynamically added badges */
-            [style*="emergent"] {
-                display: none !important;
-            }
-        </style>
         <!--
       manifest.json provides metadata used when your web app is installed on a
       user's mobile device or desktop. See https://developers.google.com/web/fundamentals/web-app-manifest/
@@ -44,33 +24,6 @@
         <noscript>You need to enable JavaScript to run this app.</noscript>
         <div id="root"></div>
         
-        <script>
-            // Remove emergent badge
-            function removeEmergentBidge() {
-                const badgeSelectors = [
-                    '#emergent-badge',
-                    'a[href*="emergent.sh"]',
-                    'a[href*="emergent-badge"]',
-                    'a[href*="emergent"]:not([href*="localhost"])'
-                ];
-                
-                badgeSelectors.forEach(selector => {
-                    const elements = document.querySelectorAll(selector);
-                    elements.forEach(el => {
-                        el.remove();
-                    });
-                });
-            }
-            
-            // Run immediately
-            removeEmergentBidge();
-            
-            // Run after DOM is loaded
-            document.addEventListener('DOMContentLoaded', removeEmergentBidge);
-            
-            // Run periodically to catch dynamically added badges
-            setInterval(removeEmergentBidge, 1000);
-        </script>
         <!--
       This HTML file is a template.
       If you open it directly in the browser, you will see an empty page.

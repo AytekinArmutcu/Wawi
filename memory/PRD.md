@@ -3959,3 +3959,786 @@ sie ist die einzige Versand-Route ohne PDF-Anhang und damit die einzige, die
 auf einem Rechner ohne passendes Pango überhaupt bis zum Mailversand kommt.
 Die fünf Beleg-Versender sind end-to-end **nicht** geprüft — dieselbe Grenze
 wie beim PDF-Rendering.
+
+---
+
+### Destruktive Endpunkte haengen an einem Recht (Audit-Befund #10) – 2026-09-09
+
+**Problem.** Der Befund listete 14 Endpunkte, die nur „angemeldet" verlangten:
+Löschen von Angebot, AB, Lagerbestand, Lieferschein und Eingangsrechnung samt
+Datei, Stornieren, Gutschreiben, DATEV-Export.
+
+**Der größte Teil war mit #3 bereits erledigt.** Der Wachdienst hängt am Router
+und leitet die Methode auf ein Recht ab (`DELETE → can_delete_*`, `POST` auf
+eine Ressource → `can_edit_*`). Deshalb steht hier auch kein wiederholter
+Code, sondern ein **Test**, der für jeden Endpunkt der Befundtabelle prüft,
+dass die Ableitung das erwartete Recht ergibt — und dass `DELETE` nie auf
+`view` fällt.
+
+**Übrig blieb genau eine Lücke, die keine Ableitung findet: ein GET, das
+schreibt.** `GET /datev/buchungsstapel` setzt `datev_exported_at` und
+entscheidet damit, welche Belege je wieder in einem Stapel landen (§5.7). Unter
+`can_view_accounting` hätte das jeder Lesende gekonnt — ein Klick auf
+„Herunterladen" nimmt Belege dauerhaft aus dem nächsten Export.
+
+```python
+current_user: User = Depends(require_permission("can_edit_accounting")),
+```
+
+**Der Test sucht die Gattung, nicht den Einzelfall.** Er geht alle GET-Routen
+durch und meldet jede, deren Handler schreibende Mongo-Aufrufe enthält. Sechs
+sind eingeordnet und begründet (PDF-Kennzeichen, idempotente Vorbelegung von
+Einstellungen, Nachziehen von Altbestand), der siebte ist der DATEV-Stapel mit
+eigenem Recht. Eine neue schreibende GET-Route fällt damit auf, statt still
+unter `can_view_*` zu laufen.
+
+**Betroffene Dateien:** `backend/routes/datev.py`,
+`backend/tests/test_destruktive_endpunkte.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_destruktive_endpunkte.py` → **18 passed**.
+Gegenprobe der Flag-Erkennung: `/api/datev/buchungsstapel` liefert
+`{'can_edit_accounting'}`, `/api/datev/preview` und `/api/datev/debitoren`
+liefern nichts — der Sucher unterscheidet also wirklich.
+
+---
+
+### Der letzte Admin laesst sich nicht entfernen (Audit-Befund #22) – 2026-09-09
+
+**Problem.** `delete_user` schützte nur das eigene Konto, `update_user` gar
+nichts. Ein Admin konnte sich selbst auf `employee` setzen, sich deaktivieren
+oder den einzigen anderen Admin löschen.
+
+Was danach passiert, ist der eigentliche Punkt: **es gibt keinen Weg zurück
+über die Oberfläche.** `create_admin.py` legt nur an, solange *kein* Admin
+existiert, und `POST /auth/register` verlangt seit #1 selbst einen
+Admin-Token. Übrig bliebe der Direktzugriff auf die Datenbank — auf dem Server
+also Shell-Zugang zum Mongo-Container.
+
+**Fix.** `assert_nicht_letzter_admin(db, user_id, was)` in `routes/auth.py`,
+aufgerufen beim Herabstufen, beim Deaktivieren und beim Löschen.
+
+> **Gezählt werden nur *aktive* Admins.** Ein deaktivierter Zugang kommt seit
+> #23 nicht mehr durch den Login und ist damit kein Rückweg — ihn mitzuzählen
+> hieße, sich auf eine Tür zu verlassen, die zugemauert ist.
+
+**Wo der Wächter im Alltag nicht anschlägt.** Beim Löschen ist er über die API
+nicht erreichbar: wer löschen darf, ist selbst Admin, und das eigene Konto ist
+ohnehin gesperrt — es gibt also immer einen zweiten aktiven Admin. Erreichbar
+wird er erst, wenn ein bereits deaktivierter Admin mit einem noch gültigen
+Token löscht (Tokens überleben das Deaktivieren, §5.8, offener Teil von #3).
+Er steht trotzdem dort, und der Test prüft ihn direkt statt über den Endpunkt.
+
+**Zweiter Teil: das eigene Profil.** Die Profilseite schickte Vor- und
+Nachnamen per `PUT /users/{id}` — Admin-only, für jeden Mitarbeiter also ein
+403 bei jedem Speichern. Dafür gibt es jetzt `PATCH /users/me` mit einer
+Feldliste aus genau zwei Einträgen. Rolle, Rechte, `is_active` und die E-Mail
+bleiben bewusst außen vor: das sind Entscheidungen der Verwaltung, nicht des
+Nutzers. Ein Test schickt sie trotzdem mit und prüft, dass sie nicht ankommen.
+
+**Betroffene Dateien:** `backend/routes/auth.py`,
+`frontend/src/components/settings/ProfilePage.js`,
+`backend/tests/test_letzter_admin.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_letzter_admin.py` → **12 passed**, drei
+Läufe hintereinander stabil und ohne Rückstände (das Testkonto steht danach
+wieder auf `admin`). Gegen den Stand **ohne** #22 scheitern 5 davon, 2 weitere
+laufen in einen Folgefehler — dort gelingt die Selbst-Herabstufung, und der
+Test verliert seinen eigenen Zugang. Genau das ist der Befund.
+`npx craco build` meldet „Compiled successfully".
+
+---
+
+### Security-Header am Reverse Proxy (Audit-Befund #25) – 2026-09-09
+
+**Problem.** Gesetzt waren `X-Content-Type-Options`, `X-Frame-Options` und
+`Referrer-Policy`. Es fehlten **HSTS**, eine **CSP** und die
+`Permissions-Policy`; außerdem verriet Caddy sich selbst im `Server`-Header.
+
+Eine CSP war vorher schlicht nicht möglich: `index.html` trug ein
+Inline-Skript — den Emergent-Badge-Remover, der zudem per `setInterval` jede
+Sekunde weiterlief — und die Schriften kamen von Google. Beides ist weg (die
+Schriften mit #19, der Remover samt dem dazugehörigen CSS-Block hier), und
+damit trägt `script-src 'self'`.
+
+**Fix.** In `deploy/Caddyfile`:
+
+```
+Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+-Server
+Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self' blob:; form-action 'self'; base-uri 'self'; frame-ancestors 'self'; object-src 'none'"
+
+@ueber_tls expression {http.request.scheme} == "https"
+header @ueber_tls Strict-Transport-Security "max-age=31536000; includeSubDomains"
+```
+
+**HSTS hängt an einem Matcher.** Bei `SITE_ADDRESS=:80` läuft der Stack als
+reines HTTP; ein HSTS-Header ist dort entweder wirkungslos oder — hinter einem
+fremden TLS-Terminator auf derselben Domain — schädlich für Nachbar-Hosts.
+
+> **Beinahe eine Falle eingebaut.** Der erste Entwurf machte die CSP über
+> `{$CONTENT_SECURITY_POLICY:vorgabe}` aus `server.env` überschreibbar. `caddy
+> adapt` zeigt: bei einer leer **gesetzten** Variablen fällt Caddy *nicht* auf
+> die Vorgabe zurück, sondern erzeugt `"Content-Security-Policy": [""]` — und
+> ein leerer CSP-Header schaltet die Politik ab. Das leere Feld in
+> `server.env.example` hätte sie also still ausgehebelt. Die Politik steht
+> deshalb fest im Caddyfile; gelockert wird dort gezielt und mit
+> `restart caddy`.
+
+**Betroffene Dateien:** `deploy/Caddyfile`,
+`frontend/public/index.html`, `backend/tests/test_security_header.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** Drei Ebenen, weil eine falsche CSP die App beim Kunden
+lahmlegt:
+
+1. `caddy validate` im echten `caddy:2-alpine`-Image, für
+   `SITE_ADDRESS=:80` **und** für eine Domain: *Valid configuration*. Der erste
+   Versuch mit `expression {http.request.tls}` fiel hier durch (CEL verlangt
+   `bool`) — ohne diesen Lauf wäre ein nicht startfähiger Proxy ins Repo
+   gegangen.
+2. **Die CSP gegen das echte Bundle**: ein kleiner Server liefert den fertigen
+   Build mit exakt den Headern aus dem Caddyfile aus und reicht `/api` an einen
+   Teststand durch. Angemeldet, Dashboard, Verkauf, Buchhaltung, Einstellungen
+   und Logistik durchgeklickt — **alle 15 API-Aufrufe, das Bundle, das CSS und
+   die lokale Inter-Schrift kommen mit 200 durch, keine einzige Verletzung aus
+   der Anwendung.** Ein absichtlich eingeschleustes Inline-Skript wird
+   dagegen blockiert (`script-src-elem <- inline`) — die Politik ist also
+   scharf und tut genau das, wofür sie da ist.
+3. `pytest tests/test_security_header.py` → **16 passed**, darunter der
+   Wächter „kein Inline-Skript in `index.html`": kommt je wieder eines hinein,
+   fällt es hier auf und nicht erst beim Kunden im Browser.
+
+---
+
+### Suchbegriffe sind Text, kein Regex (Audit-Befund #27) – 2026-09-09
+
+**Problem.** Drei Suchendpunkte reichten `q` unverändert in ein
+`{"$regex": q}`: `purchase-orders/search/by-number`, `project/search` (fünf
+Felder über drei Sammlungen) und `production-plan/search` (fünf Felder je
+Bestellung). Damit war jeder Suchbegriff Programmcode.
+
+Zwei Folgen — die unauffällige ist die häufigere:
+
+- **Falsche Treffer im Alltag.** Wer `2.5` sucht, meint `2.5`; im Regex steht
+  der Punkt für *irgendein* Zeichen und findet auch `215`.
+- **Langsame Scans.** `(a+)+$` lässt die Auswertung katastrophal
+  zurückfallen. Der Server hat **einen** uvicorn-Worker (§5.8) — eine solche
+  Anfrage blockiert alle anderen Nutzer mit.
+- Ein syntaktisch kaputter Begriff wie `[` war schlicht ein **500**.
+
+Dazu das Nummernkreis-Präfix: es kommt aus den Geschäftsregeln und landete roh
+in `_max_suffix`. Ein Präfix wie `.*` fände dort *jeden* Beleg und setzte den
+Zähler bei der Erstbefüllung auf dessen höchste Nummer.
+
+**Fix.** `routes/helpers/suche.py` mit `suchmuster()` und `praefix_muster()`;
+sechs Fundstellen umgestellt, dazu ein Längenlimit von 100 Zeichen — auch ein
+*escapter* Regex über fünf Felder kostet, wenn er 50 kB lang ist.
+
+**Zwei Fehler beim Umbau, beide erst beim Ausführen sichtbar:** in
+`logistics_service.py` war `re` nicht importiert (NameError beim ersten
+erzeugten Lieferschein), in `settings.py` fehlte der Import von `suchmuster`
+(500 bei jeder Produktionsplan-Suche). Beides fällt statisch nicht auf.
+Deshalb gehören zum Test jetzt **beide** Ebenen: ein Prüfer, dass jede Datei,
+die `re.` benutzt, es auch importiert — und Aufrufe der drei Suchendpunkte
+gegen die laufende API.
+
+**Betroffene Dateien:** `backend/routes/helpers/suche.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/helpers/numbering.py`,
+`backend/routes/purchase.py`, `backend/routes/sales.py`,
+`backend/routes/settings.py`, `backend/services/logistics_service.py`,
+`backend/tests/test_suchmuster.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_suchmuster.py` → **38 passed**. Gegen den
+Stand **ohne** #27 scheitern 5 davon; der sprechendste Vergleich:
+
+| `GET /api/project/search?q=[` | |
+|---|---|
+| alter Stand | **HTTP 500** |
+| neuer Stand | HTTP 200 |
+
+Ein Sucher über `routes/` und `services/` prüft zusätzlich, dass **kein**
+`$regex` mehr einen ungeprüften Wert bekommt — genau er hat beim Umbau die
+übersehene Stelle in `logistics_service.py` gefunden.
+
+---
+
+### Dateinamen aus Belegnummern (Audit-Befund #28) – 2026-09-09
+
+**Problem.** Der Dateiname eines erzeugten PDFs entsteht aus der Belegnummer
+(`quote_{quote_number}.pdf`) und die aus dem Nummernkreis-Präfix der
+Geschäftsregeln. Bis 2026-09-09 durfte das **jeder angemeldete Mitarbeiter**
+setzen (#11), und ein Präfix wie `../../app/routes/x` schrieb das PDF damit
+außerhalb des Zielordners — unter `/app` gehört alles `appuser`, der Prozess
+darf dort also schreiben. Codeausführung folgt daraus nicht (uvicorn lädt ohne
+Reload keine neuen Dateien), wohl aber das Überschreiben fremder Dateien.
+
+**Fix.** Die Prüfung beim Speichern kam mit #11. Hier steht die **zweite**
+Sperre in `services/pdf_security.py`, für Altbestand und für jeden künftigen
+Aufrufer mit einem Namen aus anderer Quelle:
+
+```python
+def sicherer_ausgabepfad(output_dir, filename) -> Path:
+    ordner = Path(output_dir).resolve()
+    ziel = (ordner / sicherer_dateiname(filename)).resolve()
+    if ziel.parent != ordner:
+        raise ValueError(...)
+```
+
+Zwei Stufen mit Absicht: der Name wird bereinigt (alles außer `A-Za-z0-9._-`
+wird `_`, führende Punkte fallen weg — `..` wäre sonst der Weg nach oben, und
+ein führender Punkt macht die Datei unter Linux unsichtbar), und **danach**
+wird das Ergebnis aufgelöst und gegen den Zielordner gehalten. Die erste Stufe
+allein lässt sich überlisten, die zweite allein ist schwer zu lesen.
+
+**Betroffene Dateien:** `backend/services/pdf_security.py`,
+`backend/services/pdf_service.py`, `backend/tests/test_pdf_dateiname.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_pdf_dateiname.py` → **17 passed**,
+darunter genau das Beispiel aus dem Befund. Ein Test prüft zusätzlich, dass
+`generate_pdf` den Helfer auch wirklich benutzt und nicht mehr
+`Path(output_dir) / filename` — eine Sperre, an der man vorbeigeht, ist keine.
+
+---
+
+### Der Formel-Evaluator hat Grenzen (Audit-Befund #29) – 2026-09-09
+
+**Problem.** Die Gewichtsformel steht in den Geschäftsregeln und ist damit
+Eingabe. Die AST-Whitelist war schon richtig — keine Namen, keine Aufrufe,
+keine Attribute —, aber sie kannte keine Grenze für die **Größe** des
+Ergebnisses:
+
+- `breite**9**9**9` beschäftigt den Prozess praktisch endlos. Der Server hat
+  **einen** uvicorn-Worker (§5.8) — eine einzige Gewichtsberechnung legt damit
+  alle Nutzer still.
+- `10.0**400` wirft `OverflowError`. Der war nicht gefangen und kam als **500
+  aus jeder Gewichtsberechnung**, nicht nur aus der einen.
+
+**Fix.** `MAX_EXPONENT = 16` (Quadrat und Kubik bleiben, alles darüber ist kein
+Rechenweg mehr), `MAX_FORMEL_LAENGE = 200`, und der `except`-Zweig fängt jetzt
+auch `OverflowError`, `RecursionError`, `MemoryError` und `TypeError`.
+
+**Dazu die Prüfung beim Speichern.** Die Formel wird bei *jeder* Angebots- und
+Anfrageposition ausgewertet; einmal beim Speichern probezurechnen ist der
+billigste Ort, sie zu prüfen. Dafür ist `_parse_formula` in zwei Teile
+zerlegt:
+
+| Funktion | Verhalten | wo |
+|---|---|---|
+| `formel_ausdruck` | setzt die Werte ein | gemeinsam |
+| `pruefe_formel` | **wirft** bei einem Fehler | beim Speichern |
+| `_parse_formula` | schluckt und liefert `None` | bei jeder Position |
+
+Das Schlucken ist im Alltag richtig — eine kaputte Formel soll die
+Angebotsanlage nicht abbrechen, sondern nur kein Gewicht liefern. Beim
+Speichern ist es genau falsch herum: dort will man den Fehler sehen. Ohne die
+Trennung hätte die Prüfung nichts gemerkt (erster Anlauf: `_pruefe_gewichtsformeln`
+rief `_parse_formula` und ließ jede kaputte Formel durch).
+
+**Betroffene Dateien:** `backend/utils/weight.py`, `backend/routes/settings.py`,
+`backend/tests/test_gewichtsformel_grenzen.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_gewichtsformel_grenzen.py` → **19 passed**.
+Der Potenzturm bricht jetzt in unter 0,5 s ab statt zu hängen; `10.0**400`
+liefert `None` statt eines 500. Die bestehenden Gewichts- und
+Einstellungs-Suiten (`article_weight_assignment`, `freight_weight_calculation`,
+`freight_weight_fix`, `settings_guard`) laufen unverändert: 53 passed.
+
+---
+
+### Ordner sind privat, auch beim Zuordnen (Audit-Befund #30) – 2026-09-09
+
+**Problem.** Ordner gehören ihrem Ersteller, sofern nicht `is_public`. Listen,
+Umbenennen und Löschen hielten sich daran. Die **Zuordnung** eines Belegs tat
+es nicht: `folder_id` lief als gewöhnliches Feld durch den PUT und wurde
+ungeprüft geschrieben. Wer eine fremde Ordner-ID kennt oder rät, legt seinen
+Beleg damit in einen Ordner, den er selbst nicht sieht — der Beleg verschwindet
+für ihn aus der Übersicht und taucht beim Besitzer unerwartet auf.
+
+Dazu die andere Richtung: **Admins konnten fremde Ordner nicht verwalten.**
+Verlässt ein Mitarbeiter die Firma, blieben seine privaten Ordner samt den
+Belegen darin liegen, und niemand kam mehr heran.
+
+**Fix.** `routes/helpers/folders.py` mit `assert_ordner_zuweisbar` (an sechs
+Zuordnungsstellen: Verkaufsanfrage zweimal, Angebot, AB, Einkaufsanfrage,
+Bestellung) und `assert_ordner_verwaltbar`, das die zehn wiederholten
+Besitzerprüfungen ersetzt und den Admin-Fall ergänzt.
+
+> **404, nicht 403.** Für diesen Nutzer gibt es den Ordner nicht; ein 403 würde
+> bestätigen, dass die ID existiert. `folder_id: None` — „aus dem Ordner
+> nehmen" — bleibt immer erlaubt.
+
+**Betroffene Dateien:** `backend/routes/helpers/folders.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/sales.py`,
+`backend/routes/purchase.py`, `backend/tests/test_ordner_zuordnung.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_ordner_zuordnung.py` → **7 passed** (der
+Test braucht zwei Nutzer und legt sich dafür einen Kollegen an). Gegen den
+Stand **ohne** #30 scheitern 3 davon: der fremde Privatordner wird
+angenommen, eine erfundene ID auch, und der Admin kommt an den Ordner des
+Kollegen nicht heran. Die Verkaufs-Suiten (`quote_status_guards`,
+`combine_reservation`, `update_whitelist`) laufen unverändert: 61 passed.
+
+---
+
+### Skonto gehört zur Zahlung, nicht zur Rechnung (Audit-Befund #31) – 2026-09-09
+
+**Problem.** `confirm-payment` berechnete den Skonto als `brutto * satz` — also
+auf den **vollen** Rechnungsbetrag — und das **je Zahlung**. Danach summierte
+
+```python
+total_paid = sum(amount + credit_amount) + sum(skonto_amount wenn angewandt)
+```
+
+alles auf. Zwei Teilzahlungen mit Skonto zählten den Skonto damit doppelt: die
+Rechnung galt als getilgt oder überzahlt, obwohl Geld fehlte — und im
+Mahnwesen taucht sie danach nie wieder auf.
+
+**Fix.** Die Sicht der einzelnen Zahlung: wer 2 % Skonto zieht, überweist 98 %
+der Forderung. Die Zahlung tilgt also `betrag / (1 - satz)`, und die Differenz
+ist der gewährte Skonto — gedeckelt auf das, was noch offen ist, damit
+Rundungen die Rechnung nicht überzahlen.
+
+Für eine **volle** Zahlung ändert sich dadurch nichts: dort ist
+`betrag = brutto × (1 − satz)`, und `betrag / (1 − satz)` ergibt wieder genau
+`brutto`. Nur Teilzahlungen rechnen anders — und richtig.
+
+**Betroffene Dateien:** `backend/routes/invoices.py`,
+`backend/tests/test_skonto_teilzahlung.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_skonto_teilzahlung.py` → **5 passed**,
+gegen den Stand **ohne** #31 scheitern 3 davon. Der Vergleich in Zahlen, zwei
+Teilzahlungen von 300 € auf eine Rechnung über 1.190 € brutto mit 2 % Skonto:
+
+| | getilgt |
+|---|---|
+| alter Stand | **647,60 €** (600 € Bargeld + **zweimal** 23,80 € Rechnungsskonto) |
+| neuer Stand | 612,24 € (600 € + der Skonto, der zu 600 € gehört) |
+
+Ein einzelner Test hatte anfangs eine falsche Annahme: zwei Zahlungen über je
+49 % des Bruttobetrags tilgen mit 2 % Skonto die Rechnung **wirklich** — der
+Test hätte also einen richtigen Wert angemahnt. Er prüft jetzt die Eigenschaft
+selbst statt einen Grenzwert. Die bestehenden Suiten `skonto_payment` und
+`dunning_mahnwesen` liefern auf beiden Ständen identisch 30 passed / 2 failed
+(vorbestehend).
+
+---
+
+### Der Zähler-Index ist eine Startbedingung (Audit-Befund #40) – 2026-09-09
+
+**Problem.** Belegnummern kommen aus persistenten Zählern (§5.3). Der
+Unique-Index auf `number_counters.key` trägt dabei die Nebenläufigkeit: legen
+zwei Anfragen denselben Zähler gleichzeitig erstmalig an, scheitert eine und
+zieht stattdessen regulär hoch. **Ohne ihn bekommen beide dieselbe Nummer.**
+Sein Anlegen wurde bei einem Fehler nur geloggt.
+
+**Fix.** Der Start bricht ab. Ein laufender Dienst ohne diesen Schutz ist
+schlechter als ein Dienst, der gar nicht erst startet: so fällt der Fehler beim
+Deploy auf statt Wochen später beim Steuerberater — und zwei Belege mit
+derselben Nummer sind in einer Buchhaltung nicht mehr zu reparieren. Die
+Meldung nennt die wahrscheinliche Ursache (Dubletten in der Sammlung) und was
+zu tun ist.
+
+Der Index auf `stock_articles` bleibt bewusst weich: dort geht es um zwei
+Festpreise für denselben Bestand — ärgerlich, aber heilbar, und der Endpunkt
+prüft es ohnehin selbst.
+
+**Betroffene Dateien:** `backend/server.py`,
+`backend/tests/test_startindizes.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_startindizes.py` → **4 passed**; ein Test
+hält die beiden Indizes gegeneinander, damit die Unterscheidung nicht
+verlorengeht. Der Teststand startet unverändert hoch (der Index existiert
+dort).
+
+---
+
+### Der Hintergrund-Worker wird festgehalten (Audit-Befund #44) – 2026-09-09
+
+**Problem.** `asyncio.create_task(...)` ohne gehaltene Referenz. asyncio hält
+auf laufende Tasks nur eine **schwache** Referenz; ein Task ohne eigene
+Referenz kann laut CPython-Doku jederzeit vom Garbage Collector eingesammelt
+werden.
+
+Was daran hängt: der Worker schaltet Packing-Items mit fälligem
+`scheduled_send_at` von `offen` auf `in_verpackung` und übergibt geplante
+Auslagerungen an den Kunden (§5.5a). Stirbt er still, bleibt beides liegen —
+und niemand sieht, warum die Ware nicht in der Pickliste auftaucht.
+
+**Fix.** `app.state.scheduler_task = asyncio.create_task(...)`.
+
+**Betroffene Dateien:** `backend/server.py`,
+`backend/tests/test_worker_referenz.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_worker_referenz.py` → **2 passed**. Der
+zweite Test sucht die **Gattung**: jeder `create_task` im Backend muss seine
+Referenz halten — ein künftiger freischwebender Task fällt damit auf.
+
+---
+
+### Content-Disposition und die falsche Reset-Sammlung (Audit-Befunde #45, #47) – 2026-09-09
+
+Zwei kleine Stellen, beide täuschend: die eine baut einen Header von Hand, die
+andere leert eine Sammlung, die es nicht gibt.
+
+**#45 — Content-Disposition von Hand gebaut.** Der Header der Kundendateien
+wird als Zeichenkette zusammengesetzt. Der Upload nimmt beliebige Dateinamen an
+und prüft nur die Endung; ein `re"port.pdf` schloss den `filename="…"`-Wert
+vorzeitig, und der Rest des Namens landete als eigenes Header-Feld — der
+Browser bekam einen kaputten Header und speicherte unter irgendetwas.
+`logistics.py` und `invoices.py` machen es über `FileResponse` richtig.
+
+Der ASCII-Teil wird jetzt von `"`, `\`, `;`, CR und LF befreit. Der echte Name
+mit Umlauten steht weiterhin in `filename*=UTF-8''…` (RFC 5987) — der
+ASCII-Teil ist nur der Rückfall für alte Clients.
+
+**#47 — Reset leerte die falsche Sammlung.** `db.counters` gibt es nicht; die
+Nummernvergabe benutzt `number_counters` (§5.3). Nach einem Datenbank-Reset lief
+die Zählung also weiter, während der Kommentar „start fresh" das Gegenteil
+behauptete.
+
+> **Zurückgesetzt wird nur, wenn die Belege wirklich weg sind.** Sonst bekämen
+> verbliebene und neue Belege dieselben Nummern — schlimmer als eine
+> weiterlaufende Zählung. `_BELEGSAMMLUNGEN` listet die zehn Sammlungen mit
+> laufender Nummer; ein Test hält sie gegen `collections_to_clear`, damit die
+> Bedingung nicht stillschweigend nie greift. Die Antwort sagt jetzt auch,
+> was passiert ist („Belegnummern beginnen wieder bei 1" bzw. „laufen weiter").
+
+**Betroffene Dateien:** `backend/routes/customer_files.py`,
+`backend/routes/settings.py`, `backend/tests/test_reset_und_header.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_reset_und_header.py` → **10 passed**. Die
+Suiten `settings_guard` und `print_file_selection` laufen unverändert
+(39 passed).
+
+---
+
+### Nummer erst nach der Prüfung, keine 500er auf leeren Feldern (Audit-Befunde #42, #43) – 2026-09-09
+
+**#42.** Angebots-, Projekt- und Rechnungsnummer wurden **vor** der
+Validierung gezogen. Ein unvollständiges Item endet in einem 422 — und dann
+war die Nummer schon verbraucht. Lückenlos ist der Nummernkreis ohnehin nicht
+(Löschen reißt bewusst eine Lücke, §5.3), aber eine vermeidbare Lücke ist keine
+gute Lücke. Die Nummern kommen jetzt, wenn nichts mehr fachlich scheitern kann.
+
+> **Über die API ist der 422 heute gar nicht mehr auslösbar**: was
+> `SalesQuote(**quote)` bzw. `InvoiceItem(**item_dict)` abweisen würde, fängt
+> schon das Request-Modell ab. Die Vorabvalidierung steht trotzdem dort (sie
+> fängt, was `build_quote_item` aus einer gültigen Eingabe macht), und die
+> Reihenfolge ist die Zusicherung für den Fall, dass die Modelle wieder
+> auseinanderlaufen. Deshalb prüfen die Tests hier die **Reihenfolge im
+> Quelltext** und zusätzlich, dass die Nummernvergabe im Normalfall
+> fortlaufend bleibt — ein Integrationstest, der den 422 provoziert, wäre eine
+> Behauptung ohne Deckung.
+
+**#43.** `original_invoice["customer_id"]` wirft einen `KeyError`, und
+`it.get("quantity", 0) / 1000` einen `TypeError`, sobald das Feld `null` ist —
+und `quantity` wie `price_per_1000` sind im Modell `Optional`. Beides kam als
+**500** heraus: aus dem Storno, aus der Schlussrechnung und aus jeder
+Zahlungsinformation mit einer solchen Position.
+
+> **Ein leerer Kunde bleibt bewusst erlaubt.** Der erste Entwurf warf dafür
+> einen 400 — und schnitt damit drei bestehende Abläufe ab (Storno,
+> Gutschrift und Schlussrechnung auf Rechnungen mit `customer_id: ""`, wie sie
+> im Bestand vorkommen). Der Befund war der **Absturz**, nicht die fehlende
+> Pflichtangabe; die gehört zum Löschkonzept (#18).
+
+**Betroffene Dateien:** `backend/routes/sales.py`, `backend/routes/invoices.py`,
+`backend/tests/test_nummer_und_null.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_nummer_und_null.py` → **4 passed**. Die
+Rechnungs- und Verkaufs-Suiten (`invoice_status_guards`, `skonto_teilzahlung`,
+`quote_status_guards`) laufen unverändert: 45 passed — sie waren es auch, die
+den zu strengen 400 aufgedeckt haben.
+
+---
+
+### Fehlermeldungen und das Vertreterfeld (Audit-Befunde #46, #48) – 2026-09-09
+
+**#46 — Fehlermeldungen.** Der Befund nannte zwei Stellen: `str(e)` von Resend
+bis zum Client, und die **Webhook-URL** samt ganzer Make.com-Antwortbodies im
+Log. Beides ist mit #2 (Maskierung, URL aus dem Code) und #16 (Fehlertext auf
+300 Zeichen gekürzt, vollständig nur ins Log) bereits erledigt.
+
+Beim Nachprüfen fand der neue Test noch eine dritte Stelle: bei einem
+inaktiven Make.com-Szenario reichte `logistics.py` den **ungekürzten**
+Antwortbody als `{"raw_response": response.text}` an den Client durch. Im
+Normalfall steht dort „Accepted", im Fehlerfall aber auch mal eine ganze
+Fehlerseite des Anbieters. Jetzt auf 200 Zeichen gekürzt.
+
+> **Was bleiben darf**, sind Meldungen über die *Eingabe des Aufrufers*:
+> „Ungültiges Datumsformat: …", „Angebot unvollständig: …", „Formel 2 lässt
+> sich nicht auswerten: …". Die beschreiben, was der Client geschickt hat,
+> nicht wie der Server innen aussieht — und ohne sie sucht der Anwender im
+> Dunkeln. Der Test führt sie als Ausnahmeliste, damit die Unterscheidung
+> sichtbar bleibt.
+
+**#48 — `sales_representative`: geprüft, bewusst nicht entfernt.** Der Befund
+sagt, das Feld werde „im Backend nur beim Reset genullt, sonst nirgends
+verwendet". Für das Backend stimmt das — für die Anwendung nicht: die
+Kundenmaske hat ein Eingabefeld dafür
+(`customer-detail/CustomerSettingsSection.js`), zeigt den Wert an und speichert
+ihn. Es ist also kein totes Feld, sondern ein gepflegtes Stammdatum.
+
+Es zu löschen hieße, eingegebene Kundendaten zu verwerfen — für eine
+Aufräumarbeit ein zu hoher Preis. Die saubere Alternative aus dem Befund (auf
+`user_id` des Vertreters umstellen) ist eine Modell- und Datenmigration samt
+Oberfläche, also **kein S**.
+
+Was stattdessen zählt: das Feld steht bereits im Dateninventar (AUDIT.md C.1)
+und hängt am Kundendatensatz — es wird mit dem Kunden gelöscht und gehört
+damit ins Löschkonzept (#18), nicht in eine stille Feldentfernung. **Die
+Entscheidung, es abzuschaffen oder auf einen Nutzerbezug umzustellen, gehört
+dem Betreiber.**
+
+**Betroffene Dateien:** `backend/routes/logistics.py`,
+`backend/tests/test_fehlermeldungen.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_fehlermeldungen.py` → **5 passed**. Der
+Sucher über `routes/` und `services/` meldet jede Stelle, die einen
+Ausnahmetext an den Client gibt, jede unmaskierte Webhook-URL im Log und jeden
+ungekürzten Antwortbody — er hat die dritte Stelle selbst gefunden.
+
+---
+
+### Erzeugte PDFs bleiben nicht liegen (Audit-Befund #34) – 2026-09-09
+
+**Problem.** Jede Beleg-PDF-Erzeugung schreibt nach `/tmp/…` und lieferte die
+Datei über `inline_pdf` aus — **ohne sie danach zu entfernen**. Ein
+Rechnungs-PDF trägt Namen und Anschrift des Kunden; die Dateien sammelten sich
+unbegrenzt an, tauchten in keiner Löschkaskade auf und standen in keinem
+Backup-Konzept.
+
+Dazu die zweite Hälfte: `/tmp/einvoices` lag im **persistenten** Volume
+`pdf_temp` — dort überlebten Rechnungs-PDFs jeden Neustart.
+
+**Fix.**
+
+1. `inline_pdf` hängt einen `BackgroundTask` an, der die Datei nach dem
+   Ausliefern entfernt. Ein fehlender Pfad und ein `OSError` werden geschluckt
+   — das Aufräumen darf nie die Antwort kippen. Alle sechs Aufrufer (Angebot,
+   AB, Bestellung, Laufzettel ×2, Mahnung) profitieren auf einen Schlag.
+2. **`build_zugferd_pdf` ist ersatzlos entfallen.** Sie war die einzige Stelle,
+   die nach `/tmp/einvoices` schrieb — und hatte **keinen einzigen Aufrufer**:
+   der Download baut das PDF längst im Speicher (`build_zugferd_pdf_bytes`).
+3. Das Volume `pdf_temp` ist aus `docker-compose.server.yml` raus. Der
+   Altbestand bleibt beim Betreiber liegen, bis er ihn entfernt; der Befehl
+   dafür steht als Kommentar an der Stelle: `docker volume rm wawi_pdf_temp`.
+
+**Betroffene Dateien:** `backend/routes/helpers/responses.py`,
+`backend/einvoice_generator.py`, `docker-compose.server.yml`,
+`backend/tests/test_pdf_aufraeumen.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_pdf_aufraeumen.py` → **8 passed**. Der
+entscheidende Test liefert eine echte Antwort über einen `TestClient` aus und
+prüft danach beides: der Inhalt kam heil an **und** die Datei ist weg. Die
+Beleg-Routen selbst lassen sich hier nicht durchspielen — sie erzeugen das PDF
+mit WeasyPrint, und dem fehlt auf diesem Rechner das passende Pango.
+
+Genau das erklärt auch die zwei zusätzlichen Fehler im A/B-Vergleich der
+PDF-Suiten (9 gegen 7): `test_quote_pdf_generation` und
+`test_ab_pdf_generation_no_errors` **überspringen sich auf der leeren
+Basis-Datenbank** („No sales quotes found") und laufen auf der Testdatenbank
+in genau diesen Pango-Fehler. Datenabhängig, keine Regression.
+
+**Operator-Schritt beim nächsten Deploy:** `docker volume rm wawi_pdf_temp`
+(nach dem Neustart des Stacks, das Volume ist dann nicht mehr eingebunden).
+
+---
+
+### Ein abgelaufener Token meldet ab (Audit-Befund #36) – 2026-09-09
+
+**Problem.** Zwei axios-Instanzen mit demselben Request-Interceptor — eine in
+`utils/apiClient.js`, eine in `App.js` — und **keine** von beiden hatte einen
+Response-Interceptor. Nach 24 Stunden lief der Token ab, und der Nutzer blieb
+in einer Shell, die aussah, als wäre er angemeldet: Dropdowns leer, Speichern
+ohne sichtbaren Fehler (#38), keine Erklärung.
+
+Nebenbei liefen die beiden Instanzen mit **verschiedenen Regeln** für die
+Basisadresse: `App.js` nahm `REACT_APP_BACKEND_URL` immer, `apiClient.js` nur
+im Entwicklungsmodus. Im heutigen Betrieb fällt das nicht auf (die Variable ist
+leer), bei einem bewusst auf eine andere Adresse gebauten Frontend schon.
+
+**Fix.** Eine Instanz, und ein Response-Interceptor darin:
+
+```js
+if (fehler.response?.status === 401) {
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+  window.location.replace('/login?sitzung=abgelaufen');
+}
+```
+
+- **Nur 401.** Fehlende Rechte sind seit #3 ein `403` und dürfen niemanden
+  hinauswerfen.
+- **`/login`, nicht `/`.** Unter `/` steht die Marketing-Seite; der Hinweis
+  wäre dort versteckt.
+- **`replace`, nicht `assign`.** Sonst führt der Zurück-Knopf wieder in die
+  tote Shell.
+- Der Fehler wird trotzdem weitergereicht, damit die aufrufende Stelle ihren
+  `catch` sieht.
+- Die Anmeldeseite erklärt den Rauswurf („Ihre Sitzung ist abgelaufen") —
+  sonst stünde der Nutzer wortlos wieder vor dem Formular und hielte es für
+  einen Fehler.
+
+**Betroffene Dateien:** `frontend/src/utils/apiClient.js`,
+`frontend/src/App.js`, `frontend/src/components/LoginForm.js`,
+`backend/tests/test_frontend_auth.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `npx craco build` meldet „Compiled successfully";
+`pytest tests/test_frontend_auth.py` → **8 passed**.
+
+**Im Browser durchgespielt** (der Build hinter einem Server, der `/api` an
+einen Teststand durchreicht): mit einem untauglichen Token im `localStorage`
+`/dashboard` aufgerufen →
+
+| | |
+|---|---|
+| URL danach | `/login?sitzung=abgelaufen` |
+| `localStorage.token` | `null` |
+| `localStorage.user` | `null` |
+| Anmeldeseite | zeigt „Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an." |
+
+Eine anschließende normale Anmeldung führt unverändert ins Dashboard.
+
+---
+
+### Der Ordner-Klick schickt nur den Ordner (Audit-Befund #38) – 2026-09-09
+
+**Problem.** `assignToFolder` schickte das komplette, lokal
+zwischengespeicherte Anfrage-Objekt als PUT zurück:
+
+```js
+await apiClient.put(`/sales-inquiries/${id}`, { ...inquiry, folder_id })
+```
+
+Hatte ein Kollege die Anfrage inzwischen geändert, überschrieb der
+**Ordner-Klick seine Positionen** mit dem alten Stand — lautlos, denn der
+Aufruf endete auf `catch {}`. Die Einkaufsanfrage machte es schon richtig
+(nur `{folder_id}`); dort fehlte nur die Fehlermeldung.
+
+**Fix.** `PATCH /sales-inquiries/{id}/folder` — ein Feld, ein Zweck. Der
+Ordner wird dabei wie überall auf Sichtbarkeit geprüft (#30), und `folder_name`
+setzt der Server, nicht der Client.
+
+**Die stummen `catch`-Blöcke.** Neun Stellen, in zwei Klassen behandelt:
+
+| Fall | Behandlung |
+|---|---|
+| Nutzeraktion (Ordner zuweisen) | Toast mit dem Servertext |
+| Ladefunktion (Lieferanten, Produkteinstellungen, Geschäftsregeln) | `console.error` — ein Toast je Liste wären drei auf einmal |
+| optionale Nachladung **innerhalb** eines äußeren `try` | `console.error` — die Seite funktioniert weiter, aber der Grund gehört ins Log |
+
+Ein stumm gescheiterter Ladevorgang hinterlässt ein leeres Auswahlfeld ohne
+Erklärung — zusammen mit dem abgelaufenen Token (#36) war das genau die
+Situation, in der die Anwendung „einfach nichts tut".
+
+**Betroffene Dateien:** `backend/routes/sales.py`,
+`frontend/src/components/sales/salesinquiry/useSalesInquiries.js`,
+`frontend/src/components/purchase/purchase-inquiries/usePurchaseInquiries.js`,
+`frontend/src/components/article-detail/useArticleDetail.js`,
+`frontend/src/components/purchase/PurchaseInquiryDetailPage.js`,
+`frontend/src/components/sales/quote/RunningSheetModal.js`,
+`frontend/src/components/sales/SalesInquiryDetailPage.js`,
+`frontend/src/components/sales/SalesQuoteDetailPage.js`,
+`backend/tests/test_ordner_zuweisung_teilupdate.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_ordner_zuweisung_teilupdate.py` →
+**6 passed**, gegen den Stand **ohne** #38 scheitern 3 davon (den Endpunkt gibt
+es dort nicht). Der Kern-Test spielt den Fall wirklich durch: alten Stand
+laden, den Kollegen etwas ändern lassen, dann mit dem alten Stand den Ordner
+klicken — die Änderung des Kollegen bleibt stehen. `npx craco build` meldet
+„Compiled successfully".
+
+---
+
+### Fehler werden nicht mehr verschluckt (Audit-Befund #33) – 2026-09-09
+
+Drei Stellen meldeten Erfolg, obwohl etwas schiefgegangen war.
+
+**1. Auto-Rechnung bei „abgeholt".** Jede Ausnahme nur `logging.error`, die
+Antwort trotzdem `success: true` **ohne** `invoice_id`. Die Fracht stand auf
+abgeholt, eine Rechnung gab es nicht, und niemand erfuhr davon.
+
+> **Der Statuswechsel bleibt bestehen** — die Ware *ist* abgeholt, das lässt
+> sich nicht zurückdrehen, nur weil die Rechnung nicht entstand. Der Fehler
+> geht jetzt als `invoice_error` mit in die Antwort und vollständig ins Log.
+
+**2. Listen überspringen kaputte Dokumente** per `print` + `continue`. Eine
+Rechnung mit einem Legacy-Wert verschwand stumm aus der Liste — während der
+DATEV-Export sie roh liest und weiter exportiert. Jetzt `logger.warning` mit
+der ID statt `print`.
+
+> **Der Vorschlag aus dem Befund geht hier nicht.** Einen Platzhalter
+> (`{"id": …, "_invalid": true}`) mitzuliefern, scheitert an den
+> `response_model`-Angaben der drei Endpunkte: ein unvollständiges Objekt
+> ließe die **ganze** Liste mit 500 scheitern — schlimmer als der stille
+> Ausfall eines Eintrags. Der Eintrag fehlt also weiterhin in der Liste, aber
+> er steht im Log, mit ID und Grund.
+
+**3. `reset-database`** ignorierte Fehler von `delete_many` mit `pass`. Jetzt
+sammelt der Reset sie in `not_cleared`, meldet `success: false`, wenn etwas
+stehen blieb — **und setzt die Belegzähler nur zurück, wenn wirklich alle
+Belegsammlungen geleert wurden** (#47). Ohne diese Kopplung hätte ein
+teilweise gescheiterter Reset verbliebenen und neuen Belegen dieselben Nummern
+gegeben.
+
+**Betroffene Dateien:** `backend/routes/warehouse.py`,
+`backend/routes/invoices.py`, `backend/routes/customers.py`,
+`backend/routes/suppliers.py`, `backend/routes/settings.py`,
+`backend/tests/test_verschluckte_fehler.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_verschluckte_fehler.py` → **10 passed**,
+darunter ein Sucher, der jedes verbliebene `print(` in `routes/` meldet. Die
+Suiten `settings_guard`, `reset_und_header`, `invoice_status_guards` und
+`letzter_admin` laufen unverändert: 82 passed.
+
+---
+
+### Erst markieren, dann anlegen (Audit-Befund #32) – 2026-09-09
+
+**Problem.** Beide Rechnungswege fügten den **neuen** Beleg zuerst ein und
+änderten danach das Original — ohne Bedingung und ohne Kompensation. Scheitert
+das Update, steht der Storno in der Datenbank, während die Rechnung offen
+bleibt; der zweite Klick erzeugt einen **zweiten Storno mit eigener
+SR-Nummer**. Dasselbe über `vorkasse_invoice_id` bei der Schlussrechnung.
+
+**Fix.** Reihenfolge umgedreht, und die Bedingung steht im Filter:
+
+```python
+markiert = await db.invoices.update_one(
+    {"id": invoice_id, "status": {"$ne": "storniert"}, "storno_invoice_id": None},
+    {"$set": {"status": "storniert", "storno_invoice_id": storno_invoice.id, ...}})
+if markiert.modified_count != 1:
+    raise HTTPException(409, "Die Rechnung wurde inzwischen storniert.")
+```
+
+Wer als Zweiter kommt, ändert nichts mehr und bekommt einen 409 statt eines
+Duplikats. Scheitert danach das Einfügen, wird die Markierung mit dem
+**ursprünglichen** Status zurückgenommen — dieselbe Regel wie bei #15.
+
+**Die beiden Fälle in `purchase.py` bleiben bewusst, wie sie sind.** Dort wird
+die AB **nach** dem Statuswechsel angelegt; bricht sie ab, steht die Bestellung
+auf `ordered` ohne AB — **und ein zweiter Klick heilt das**: der AB-Block läuft
+erneut und findet über `existing_conf`, `adopt_orphan_confirmation` und
+`order_positions_already_confirmed` (§5.5e) heraus, ob es sie schon gibt. Eine
+zweite AB entsteht nicht.
+
+> Die Reihenfolge dort umzudrehen brächte das spiegelbildliche Risiko (eine AB
+> ohne bestellte Bestellung) ohne Gewinn — und ginge quer durch einen Endpunkt,
+> der in derselben Schreiboperation auch Lieferantenwechsel und Lieferdetails
+> erledigt. Ein Test hält fest, woran diese Entscheidung hängt: fallen die drei
+> Wächter weg, trägt die Reihenfolge nicht mehr.
+
+**Betroffene Dateien:** `backend/routes/invoices.py`,
+`backend/tests/test_belegkette_reihenfolge.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_belegkette_reihenfolge.py` → **6 passed**.
+Gegen den Stand **ohne** #32 scheitern die beiden Gleichzeitigkeits-Tests mit
+`Codes: [200, 200]` — zwei Stornos zu derselben Rechnung, zwei
+Schlussrechnungen zu derselben Vorkasse, jeweils mit verbrauchter Belegnummer.
+Die Suiten `storno_invoice`, `vorkasse_schlussrechnung`, `final_invoice_modal`
+und `invoice_status_guards` laufen unverändert: 61 passed, dazu der bekannte
+PDF-Fehler (Pango).

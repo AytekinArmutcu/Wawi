@@ -162,7 +162,17 @@ export default function useSalesInquiries({ apiClient, toast }) {
   };
 
   const assignToFolder = async (inquiryId, folderId) => {
-    try { const inquiry = inquiries.find(i => i.id === inquiryId); await apiClient.put(`/sales-inquiries/${inquiryId}`, { ...inquiry, folder_id: folderId }); fetchData(); } catch {}
+    // Nur das eine Feld (AUDIT.md #38). Vorher ging das komplette, lokal
+    // zwischengespeicherte Objekt als PUT zurueck: hatte ein Kollege die
+    // Anfrage inzwischen geaendert, ueberschrieb der Ordner-Klick seine
+    // Positionen mit dem alten Stand - und der leere `catch` verschwieg es.
+    try {
+      await apiClient.patch(`/sales-inquiries/${inquiryId}/folder`, { folder_id: folderId });
+      fetchData();
+    } catch (e) {
+      console.error('Ordner-Zuweisung fehlgeschlagen:', e);
+      toast({ title: "Fehler", description: e.response?.data?.detail || "Ordner konnte nicht zugewiesen werden", variant: "destructive" });
+    }
   };
 
   // ─── Position Operations ──────────────────────────────────────

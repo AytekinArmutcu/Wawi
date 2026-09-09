@@ -19,9 +19,13 @@ import binascii
 import re
 
 from utils.uploads import MAX_UPLOAD_BYTES
-from .helpers import get_db, get_current_user, filter_update, require_admin
+from .helpers import get_db, get_current_user, filter_update, require_admin, suchmuster
+
+import logging
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -298,7 +302,8 @@ async def search_production_plan(q: str, current_user: User = Depends(get_curren
         return []
     
     db = get_db()
-    search_regex = {"$regex": q, "$options": "i"}
+    # Fuenf Felder je Bestellung - der Suchbegriff ist Text (AUDIT.md #27).
+    search_regex = suchmuster(q)
     
     # Search in purchase_orders (the real data source for production plan)
     query = {
@@ -547,6 +552,17 @@ async def get_business_rules(current_user: User = Depends(get_current_user)):
 #: Die Bloecke, aus denen die Geschaeftsregeln bestehen. Alles andere faellt
 #: raus (AUDIT.md #11) - vorher landete jeder mitgeschickte Schluessel per
 #: rohem `$set` im Dokument.
+#: Sammlungen, in denen Belege mit einer laufenden Nummer stehen. Nur wenn
+#: **alle** davon geleert werden, duerfen auch die Zaehler zurueck - sonst
+#: bekaemen verbliebene und neue Belege dieselben Nummern (AUDIT.md #47).
+_BELEGSAMMLUNGEN = (
+    "sales_inquiries", "sales_quotes", "order_confirmations",
+    "purchase_inquiries", "purchase_orders",
+    "invoices", "credit_notes", "incoming_invoices",
+    "dunning_processes", "delivery_notes",
+)
+
+
 BUSINESS_RULE_BLOCKS = {
     "cliche_cost_rounding", "die_cut_mapping", "druck_mapping",
     "extra_beutel_rules", "folientyp_mapping", "material_mapping",
@@ -580,6 +596,49 @@ def _pruefe_nummernkreise(sequenzen) -> None:
             )
 
 
+def _pruefe_gewichtsformeln(block) -> None:
+    """Die Gewichtsformel ist Eingabe, kein Code (AUDIT.md #29).
+
+    Sie wird spaeter bei **jeder** Angebots- und Anfrageposition ausgewertet.
+    Eine kaputte Formel faellt dort nur als „kein Gewicht" auf; eine
+    boesartige (`breite**9**9**9`) beschaeftigt den einzigen uvicorn-Worker.
+    Deshalb wird sie hier einmal mit Dummy-Werten probegerechnet - was hier
+    durchkommt, kann dort nichts mehr anrichten.
+    """
+    if block is None:
+        return
+    if not isinstance(block, dict):
+        raise HTTPException(status_code=422, detail="weight_calculation muss ein Objekt sein")
+
+    from utils.weight import MAX_FORMEL_LAENGE, pruefe_formel
+
+    #: Werte, mit denen sich jede uebliche Flaechenformel rechnen laesst.
+    probe = {"width": 100.0, "length": 200.0, "bottom_fold": 40.0,
+             "bottom_width": 40.0, "side_pocket": 20.0, "header_size": 30.0,
+             "folds": 2.0, "flap": 10.0, "material_thickness": 80.0}
+
+    for nr, eintrag in enumerate(block.get("formulas") or [], 1):
+        if not isinstance(eintrag, dict):
+            raise HTTPException(status_code=422,
+                                detail=f"weight_calculation.formulas[{nr}] muss ein Objekt sein")
+        formel = eintrag.get("formula")
+        if formel is None or formel == "":
+            continue
+        if not isinstance(formel, str):
+            raise HTTPException(status_code=422,
+                                detail=f"Formel {nr}: muss Text sein")
+        if len(formel) > MAX_FORMEL_LAENGE:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Formel {nr}: hoechstens {MAX_FORMEL_LAENGE} Zeichen")
+        try:
+            pruefe_formel(formel, probe)
+        except Exception as fehler:      # pragma: no cover - _parse_formula faengt selbst
+            raise HTTPException(
+                status_code=422,
+                detail=f"Formel {nr} laesst sich nicht auswerten: {fehler}") from fehler
+
+
 @router.put("/settings/business-rules")
 async def update_business_rules(rules: dict, current_user: User = Depends(require_admin)):
     """Geschaeftsregeln aendern - **nur Admins** (AUDIT.md #11).
@@ -599,6 +658,7 @@ async def update_business_rules(rules: dict, current_user: User = Depends(requir
             detail=f"Unbekannte Bloecke in den Geschaeftsregeln: {sorted(unbekannt)}",
         )
     _pruefe_nummernkreise(rules.get("number_sequences"))
+    _pruefe_gewichtsformeln(rules.get("weight_calculation"))
     rules = {k: v for k, v in rules.items() if k in BUSINESS_RULE_BLOCKS}
 
     existing = await db.business_rules.find_one()
@@ -738,19 +798,40 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
     # business_rules, note_templates, email_attachments
     
     deleted = {}
+    nicht_geleert = {}
     for collection_name in collections_to_clear:
         try:
             result = await db[collection_name].delete_many({})
             if result.deleted_count > 0:
                 deleted[collection_name] = result.deleted_count
-        except Exception:
-            pass
+        except Exception as exc:
+            # Vorher: `pass`. Der Reset meldete Erfolg, obwohl eine Sammlung
+            # stehen blieb (AUDIT.md #33) - und darauf haengt seit #47 die
+            # Entscheidung, ob die Belegzaehler zurueckgesetzt werden duerfen.
+            logger.warning("Sammlung %s liess sich nicht leeren: %s", collection_name, exc)
+            nicht_geleert[collection_name] = str(exc)[:200]
     
-    # Reset counters (so new numbers start fresh)
-    await db.counters.delete_many({})
+    # Belegzaehler zuruecksetzen (AUDIT.md #47).
+    #
+    # Hier stand `db.counters` - eine Sammlung, die es gar nicht gibt. Die
+    # Nummernvergabe benutzt `number_counters` (CLAUDE.md 5.3), und die blieb
+    # stehen: nach einem Reset lief die Zaehlung dort weiter, wo sie aufgehoert
+    # hatte, waehrend der Kommentar "start fresh" das Gegenteil behauptete.
+    #
+    # Zurueckgesetzt wird nur, wenn die Belege wirklich weg sind - sonst
+    # bekaemen die verbliebenen und die neuen Belege dieselben Nummern. Die
+    # Erstbefuellung (`_max_suffix`) richtet den Zaehler ohnehin am hoechsten
+    # vorhandenen Beleg aus.
+    zaehler_zurueckgesetzt = False
+    if (all(collection_name in collections_to_clear for collection_name in _BELEGSAMMLUNGEN)
+            and not any(name in nicht_geleert for name in _BELEGSAMMLUNGEN)):
+        await db.number_counters.delete_many({})
+        zaehler_zurueckgesetzt = True
     
     if not seed_data:
         message = f"{sum(deleted.values())} Datensätze gelöscht (ohne Beispieldaten)"
+        message += (", Belegnummern beginnen wieder bei 1"
+                    if zaehler_zurueckgesetzt else ", Belegnummern laufen weiter")
         if broken_indexes:
             # Ohne Beispieldaten blockiert der kaputte Index den Reset nicht, für die
             # weitere Arbeit ist er trotzdem ein Problem – also zumindest melden.
@@ -760,9 +841,10 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
                   "einziger Datensatz angelegt werden."
             )
         return {
-            "success": True,
+            "success": not nicht_geleert,
             "message": message,
-            "details": deleted
+            "details": deleted,
+            "not_cleared": nicht_geleert,
         }
     
     # Seed data

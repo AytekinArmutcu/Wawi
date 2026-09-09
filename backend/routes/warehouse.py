@@ -6,6 +6,7 @@ from typing import List, Optional
 from datetime import datetime, timezone
 import uuid
 
+import logging
 from pymongo import ReturnDocument
 
 from models import User
@@ -17,6 +18,8 @@ from .helpers import (
 )
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -1252,6 +1255,7 @@ async def update_outgoing_status(
     # Auto-create outgoing invoice when status changes to "picked_up"
     invoice_id = None
     invoice_number = None
+    invoice_error = None
     if new_status == "picked_up":
         try:
             invoice_id, invoice_number = await _auto_create_outgoing_invoice(db, freight, current_user)
@@ -1261,9 +1265,13 @@ async def update_outgoing_status(
                     {"$set": {"invoice_id": invoice_id, "invoice_number": invoice_number}}
                 )
         except Exception as e:
-            # Log but don't fail the status update
-            import logging
-            logging.error(f"Auto-invoice creation failed for freight {freight_id}: {e}")
+            # Der Statuswechsel selbst bleibt bestehen - die Ware **ist** abgeholt,
+            # das laesst sich nicht zurueckdrehen, nur weil die Rechnung nicht
+            # entstand. Aber es muss **sichtbar** sein (AUDIT.md #33): vorher
+            # meldete die Antwort `success: true` ohne Rechnungsnummer, und
+            # niemand erfuhr, dass zu dieser Fracht keine Rechnung existiert.
+            logger.exception("Auto-Rechnung zu Fracht %s fehlgeschlagen", freight_id)
+            invoice_error = str(e)[:300]
     
     result = {
         "success": True,
@@ -1273,6 +1281,8 @@ async def update_outgoing_status(
     if invoice_id:
         result["invoice_id"] = invoice_id
         result["invoice_number"] = invoice_number
+    if invoice_error:
+        result["invoice_error"] = invoice_error
     return result
 
 
