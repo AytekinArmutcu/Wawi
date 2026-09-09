@@ -15,7 +15,10 @@
       "Bash(awk 'NR>=650 && NR<=900' backend/routes/settings.py)",
       "Bash(docker volume *)",
       "Bash(git branch *)",
-      "Bash(git push *)"
+      "Bash(git push *)",
+      "Bash(./backend/.venv/Scripts/python.exe -c ' *)",
+      "Bash(./backend/.venv/Scripts/python.exe -m pip uninstall -y pyyaml -q)",
+      "Bash(grep -v \"^$\")"
     ]
   }
 }
