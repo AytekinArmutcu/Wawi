@@ -25,6 +25,7 @@ from .helpers import (
     filter_attachments_by_file_ids, resolve_selected_print_files,
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
+    assert_ordner_verwaltbar, assert_ordner_zuweisbar,
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 
@@ -333,8 +334,7 @@ async def update_purchase_folder(folder_id: str, data: PurchaseFolderUpdate, cur
     folder = await db.purchase_folders.find_one({"id": folder_id})
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    if folder.get("created_by") != current_user.id:
-        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner ändern")
+    assert_ordner_verwaltbar(folder, current_user)
     updates = {k: v for k, v in data.dict().items() if v is not None}
     if updates:
         await db.purchase_folders.update_one({"id": folder_id}, {"$set": updates})
@@ -349,8 +349,7 @@ async def delete_purchase_folder(folder_id: str, current_user: User = Depends(ge
     folder = await db.purchase_folders.find_one({"id": folder_id})
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    if folder.get("created_by") != current_user.id:
-        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner löschen")
+    assert_ordner_verwaltbar(folder, current_user)
     await db.purchase_inquiries.update_many(
         {"folder_id": folder_id},
         {"$set": {"folder_id": None, "folder_name": None}}
@@ -387,8 +386,7 @@ async def update_order_folder(folder_id: str, data: OrderFolderUpdate, current_u
     folder = await db.order_folders.find_one({"id": folder_id})
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    if folder.get("created_by") != current_user.id:
-        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner ändern")
+    assert_ordner_verwaltbar(folder, current_user)
     updates = {k: v for k, v in data.dict().items() if v is not None}
     if updates:
         await db.order_folders.update_one({"id": folder_id}, {"$set": updates})
@@ -403,8 +401,7 @@ async def delete_order_folder(folder_id: str, current_user: User = Depends(get_c
     folder = await db.order_folders.find_one({"id": folder_id})
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    if folder.get("created_by") != current_user.id:
-        raise HTTPException(status_code=403, detail="Nur der Ersteller kann diesen Ordner löschen")
+    assert_ordner_verwaltbar(folder, current_user)
     await db.purchase_orders.update_many(
         {"folder_id": folder_id},
         {"$set": {"folder_id": None, "folder_name": None}}
@@ -484,6 +481,11 @@ async def update_purchase_inquiry(inquiry_id: str, inquiry_data: dict, current_u
     # Remove fields that should not be updated directly
     update_data = {k: v for k, v in inquiry_data.items() if k not in ['id', 'inquiry_number', 'created_at', 'created_by']}
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
+    # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
+    # Uebersicht und taucht beim Besitzer unerwartet auf.
+    if "folder_id" in update_data:
+        await assert_ordner_zuweisbar(db, "purchase_folders", update_data["folder_id"], current_user)
 
     # `items` wird als Ganzes ersetzt: weggelassene Spezifikationsfelder aus dem
     # Bestand übernehmen, statt sie stillschweigend zu löschen.
@@ -623,6 +625,11 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
     if order_update.notes is not None:
         update_data["notes"] = order_update.notes
     if order_update.folder_id is not None:
+        # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
+        # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
+        # Uebersicht und taucht beim Besitzer unerwartet auf.
+        await assert_ordner_zuweisbar(
+            db, "order_folders", order_update.folder_id, current_user)
         update_data["folder_id"] = order_update.folder_id
 
     # -------- Lieferantenwechsel (Bestell-Ebene + Positions-Ebene) --------

@@ -4243,3 +4243,39 @@ Der Potenzturm bricht jetzt in unter 0,5 s ab statt zu hängen; `10.0**400`
 liefert `None` statt eines 500. Die bestehenden Gewichts- und
 Einstellungs-Suiten (`article_weight_assignment`, `freight_weight_calculation`,
 `freight_weight_fix`, `settings_guard`) laufen unverändert: 53 passed.
+
+---
+
+### Ordner sind privat, auch beim Zuordnen (Audit-Befund #30) – 2026-09-09
+
+**Problem.** Ordner gehören ihrem Ersteller, sofern nicht `is_public`. Listen,
+Umbenennen und Löschen hielten sich daran. Die **Zuordnung** eines Belegs tat
+es nicht: `folder_id` lief als gewöhnliches Feld durch den PUT und wurde
+ungeprüft geschrieben. Wer eine fremde Ordner-ID kennt oder rät, legt seinen
+Beleg damit in einen Ordner, den er selbst nicht sieht — der Beleg verschwindet
+für ihn aus der Übersicht und taucht beim Besitzer unerwartet auf.
+
+Dazu die andere Richtung: **Admins konnten fremde Ordner nicht verwalten.**
+Verlässt ein Mitarbeiter die Firma, blieben seine privaten Ordner samt den
+Belegen darin liegen, und niemand kam mehr heran.
+
+**Fix.** `routes/helpers/folders.py` mit `assert_ordner_zuweisbar` (an sechs
+Zuordnungsstellen: Verkaufsanfrage zweimal, Angebot, AB, Einkaufsanfrage,
+Bestellung) und `assert_ordner_verwaltbar`, das die zehn wiederholten
+Besitzerprüfungen ersetzt und den Admin-Fall ergänzt.
+
+> **404, nicht 403.** Für diesen Nutzer gibt es den Ordner nicht; ein 403 würde
+> bestätigen, dass die ID existiert. `folder_id: None` — „aus dem Ordner
+> nehmen" — bleibt immer erlaubt.
+
+**Betroffene Dateien:** `backend/routes/helpers/folders.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/sales.py`,
+`backend/routes/purchase.py`, `backend/tests/test_ordner_zuordnung.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_ordner_zuordnung.py` → **7 passed** (der
+Test braucht zwei Nutzer und legt sich dafür einen Kollegen an). Gegen den
+Stand **ohne** #30 scheitern 3 davon: der fremde Privatordner wird
+angenommen, eine erfundene ID auch, und der Admin kommt an den Ordner des
+Kollegen nicht heran. Die Verkaufs-Suiten (`quote_status_guards`,
+`combine_reservation`, `update_whitelist`) laufen unverändert: 61 passed.
