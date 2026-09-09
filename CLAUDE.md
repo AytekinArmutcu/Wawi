@@ -1147,6 +1147,35 @@ mitschicken: Einkaufsanfrage, Angebot, Auftragsbestätigung, Bestellung. Die
 > echte Mails. `tests/test_print_file_selection.py` prüft deshalb nur den
 > Auswahl-Endpunkt und die Filterfunktion.
 
+### 5.10 Auskunft nach Art. 15 DSGVO
+
+`GET /{customers,suppliers,commission-partners,users}/{id}/export` liefert
+alles, was die Anwendung zu einer Person führt, als JSON-Datei. Die
+Fundstellen stehen **einmal als Daten** in `routes/helpers/auskunft.py`
+(`KUNDE`, `LIEFERANT`, `PARTNER`, `MITARBEITER`), nicht als Code an vier
+Stellen; `tests/test_auskunft.py` hält sie gegen alle Sammlungen, die der
+Code anspricht.
+
+- **Admin-only**, Ausnahme ist die Selbstauskunft eines Mitarbeiters
+  (`/users/{id}/export` für die eigene ID) — Art. 15 ist sein Recht. Der
+  Modul-Wächter (§5.8) ließe einen GET schon bei `can_view_master_data`
+  durch; ein vollständiges Dossier auf einen Klick ist etwas anderes als die
+  Kundenmaske, deshalb prüft der Endpunkt zusätzlich selbst.
+- **Die Auskunft ist zum Herausgeben da.** Was einem anderen gehört, bleibt
+  draußen: `INTERN_IM_KUNDENEXPORT` nimmt Einkaufspreis und Lieferant heraus
+  (sonst legte die Datei Marge und Bezugsquelle offen),
+  `INTERN_IM_LIEFERANTENEXPORT` spiegelbildlich den Endkunden und die
+  Verkaufspreise. Die Mitarbeiterauskunft gibt nur Belegköpfe
+  (`NUR_BELEGKOPF`) — „hat Beleg X am Tag Y angelegt" ist die Angabe über die
+  Person, nicht der Inhalt des Belegs.
+- **`ohne_blobs` räumt rekursiv auf**, nicht per Projektion: Base64 steckt
+  auch in `items[].attachments[].file_data` von Altbelegen (§5.9).
+- Die Mitarbeitersuche läuft über ID **und** E-Mail-Adresse, solange
+  `created_by` & Co. mal das eine und mal das andere tragen (AUDIT.md #35).
+- Frontend: `shared/AuskunftButton.jsx`, eingebunden auf der Kunden- und
+  Lieferantendetailseite, in Einstellungen → Mitarbeiter und als „Meine Daten
+  herunterladen" auf der Profilseite.
+
 ---
 
 ## 6. MongoDB-Collections
@@ -1167,6 +1196,14 @@ Ordner: `sales_folders`, `quote_folders`, `confirmation_folders`, `purchase_fold
 
 Ordner sind **user-privat**, sofern nicht `is_public: true`; nur der Ersteller darf
 umbenennen/löschen (sonst 403).
+
+> **Wer eine Sammlung ergänzt, trägt sie in `routes/helpers/auskunft.py` ein** —
+> entweder in eine der vier Fundstellen-Tabellen (`KUNDE`, `LIEFERANT`,
+> `PARTNER`, `MITARBEITER`) oder, wenn sie keinen Personenbezug hat, in
+> `OHNE_PERSONENBEZUG` in `tests/test_auskunft.py`. Der Test dort geht alle
+> `db.<name>.` im Code durch und schlägt sonst fehl. Ohne das wäre die
+> DSGVO-Auskunft (§5.10) genau so lange vollständig, bis jemand die nächste
+> Sammlung anlegt.
 
 Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
 

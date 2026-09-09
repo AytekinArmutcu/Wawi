@@ -21,6 +21,7 @@ from services.customer_analytics import (
     compute_sales_stats,
 )
 from .helpers import (
+    auskunft,
     generate_customer_number,
     generate_interessent_number,
     get_current_user,
@@ -262,6 +263,49 @@ async def delete_customer(customer_id: str, current_user: User = Depends(get_cur
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Customer not found")
     return {"message": "Customer deleted successfully"}
+
+
+@router.get("/customers/{customer_id}/export")
+async def export_customer(customer_id: str, current_user: User = Depends(get_current_user)):
+    """Auskunft nach Art. 15 DSGVO zu einem Kunden (AUDIT.md #39).
+
+    Liefert alles, was die Anwendung zu dieser Person fuehrt - Stammsatz,
+    Kontakthistorie, Dateiliste und die komplette Belegkette - als
+    JSON-Datei, dazu die Angaben nach Art. 15 (Empfaenger, Speicherdauer)
+    und eine ehrliche Liste dessen, was diese Auskunft **nicht** finden kann.
+
+    **Nur Administratoren.** Der Modul-Waechter liesse einen GET schon bei
+    `can_view_master_data` durch - das haben die meisten Mitarbeiter. Ein
+    vollstaendiges Dossier auf einen Klick ist aber etwas anderes als die
+    Kundenmaske: es buendelt, was sonst ueber ein Dutzend Ansichten verteilt
+    ist. Die Auskunft zu erteilen ist ausserdem eine Handlung des Betreibers,
+    nicht Alltagsarbeit.
+    """
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    db = get_db()
+    kunde = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+    if not kunde:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    # Gesucht wird ueber ID **und** Kundennummer: der Laufzettel kennt nur die
+    # Nummer (`running_sheets` fuehrt keine `customer_id`).
+    merkmale = [customer_id, kunde.get("customer_number")]
+    daten, unvollstaendig = await auskunft.sammle(db, auskunft.KUNDE, merkmale)
+
+    inhalt = auskunft.auskunft(
+        art="kunde",
+        betroffener={
+            "id": customer_id,
+            "kundennummer": kunde.get("customer_number"),
+            "bezeichnung": kunde.get("company") or " ".join(
+                filter(None, [kunde.get("first_name"), kunde.get("last_name")])).strip(),
+        },
+        daten=daten, unvollstaendig=unvollstaendig, gesucht_nach=merkmale,
+    )
+    return auskunft.als_download(
+        inhalt, auskunft.dateiname("kunde", kunde.get("customer_number") or customer_id))
 
 
 @router.post("/customers/bulk-delete")

@@ -3,6 +3,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { useToast } from '../../hooks/use-toast';
 import { User, Mail, Lock, Save } from 'lucide-react';
+import AuskunftButton from '../shared/AuskunftButton';
 
 const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
   const { toast } = useToast();
@@ -170,6 +171,29 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
           </form>
         </div>
       </div>
+
+      {/* Selbstauskunft nach Art. 15 DSGVO (AUDIT.md #39). `nurAdmin={false}`:
+          das ist das Recht dieser Person auf ihre eigenen Daten, dafuer
+          braucht sie keine Administratorrolle. */}
+      {user?.id && (
+        <div className="card">
+          <div className="card-body space-y-3">
+            <h2 className="text-lg font-semibold">Meine Daten</h2>
+            <p className="text-sm text-gray-600">
+              Alles, was diese Anwendung zu Ihnen gespeichert hat, als
+              JSON-Datei — Zugang, Rechte und die Belege, die Sie angelegt oder
+              bearbeitet haben. Enthalten sind auch die Angaben nach Art. 15
+              DSGVO (Empfänger, Speicherdauer) und eine Liste dessen, was die
+              Auskunft nicht erfassen kann.
+            </p>
+            <AuskunftButton
+              pfad={`/users/${user.id}/export`}
+              nurAdmin={false}
+              beschriftung="Meine Daten herunterladen"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

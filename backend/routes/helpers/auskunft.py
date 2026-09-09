@@ -1,0 +1,472 @@
+"""
+Auskunft nach Art. 15 DSGVO (AUDIT.md #39).
+
+Bis hierher gab es keinen Weg, alle Daten einer Person auszugeben. Vorhanden
+waren nur Teilansichten je Kunde (Umsatz, Produkte, Belegzeitachse) und die
+DATEV-Debitorenliste. Ein Auskunftsbegehren war damit **Mongo-Handarbeit ueber
+rund 25 Sammlungen** - und wer dabei eine vergisst, hat die Auskunft nicht
+erteilt, sondern nur so ausgesehen.
+
+**Warum eine Tabelle und keine Sammlung von Endpunkten.** Die Fundstellen einer
+Person stehen hier einmal als Daten (:class:`Fundstelle`), nicht als Code an
+vier Stellen. Wer eine Sammlung ergaenzt, traegt sie hier ein; der Test
+``test_auskunft.py`` haelt dagegen, dass keine Sammlung mit einem
+Personenbezug fehlt. Ohne das waere die Auskunft genau so lange vollstaendig,
+bis jemand die naechste Sammlung anlegt.
+
+**Was bewusst nicht mitgeht.**
+
+* ``customer_files.file_data`` - der Base64-Inhalt der Druckdaten. Die Auskunft
+  benennt jede Datei mit Name, Groesse und Datum; die Inhalte selbst gibt es
+  ueber ``GET /customer-files/{id}/download``. Sie hier einzubetten machte aus
+  einer JSON-Antwort einen Speicherabzug von hunderten Megabyte.
+* Passwort-Hashes. Sie sind zwar personenbezogen, aber ihre Herausgabe schafft
+  nur ein Risiko und keine Auskunft (Art. 15 Abs. 4).
+
+**Was diese Auskunft nicht finden kann** - und deshalb selbst ausweist
+(``nicht_erfasst``): einen Namen, den jemand in ein Freitextfeld geschrieben
+hat (Notizen, Bemerkungen, E-Mail-Texte). Danach laesst sich nicht zuverlaessig
+suchen, ohne halb Deutschland zu treffen. Die Auskunft sagt das, statt
+Vollstaendigkeit zu behaupten.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
+
+#: Felder, die aus **jedem** ausgegebenen Dokument verschwinden - auf jeder
+#: Schachtelungstiefe. Eine Projektion allein genuegt nicht: Base64-Inhalte
+#: stecken nicht nur oben in ``customer_files.file_data``, sondern koennen auch
+#: tief in ``items[].attachments[].file_data`` eines Altbelegs liegen
+#: (``helpers/attachments.adopt_inline_attachments`` schreibt sie erst beim
+#: naechsten Speichern in die zentrale Ablage um). Eine Auskunft von hundert
+#: Megabyte ist keine.
+IMMER_OHNE = ("file_data", "password_hash", "password")
+
+#: Obergrenze je Fundstelle. Hoch genug, dass sie im Alltag nicht greift; wird
+#: sie doch erreicht, steht das in der Auskunft (``unvollstaendig``) - eine
+#: stillschweigend gekappte Auskunft waere schlimmer als gar keine.
+MAX_TREFFER = 5000
+
+
+@dataclass(frozen=True)
+class Fundstelle:
+    """Eine Stelle, an der Daten einer Person liegen koennen."""
+
+    #: Mongo-Sammlung
+    sammlung: str
+    #: Felder, die auf die Person zeigen. Mehrere ergeben ein ``$or``.
+    felder: tuple
+    #: Was das fachlich ist - steht so in der Auskunft.
+    bezeichnung: str
+    #: Felder, die **nie** mitgehen (Base64-Inhalte, Hashes).
+    ohne: tuple = ()
+    #: Nur diese Felder ausgeben. Leer = alles ausser ``_id`` und ``ohne``.
+    nur: tuple = ()
+    #: Felder, die aus dieser Fundstelle auf **jeder** Tiefe verschwinden, weil
+    #: sie nichts ueber die betroffene Person aussagen (Einkaufspreise,
+    #: Lieferantennamen). Siehe :data:`INTERN_IM_KUNDENEXPORT`.
+    intern: tuple = ()
+    #: Sortierfeld fuer eine nachvollziehbare Reihenfolge.
+    sortierung: str = "created_at"
+
+
+# ---------------------------------------------------------------------------
+# Kunde und Interessent
+# ---------------------------------------------------------------------------
+#
+# Die Reihenfolge ist die des Geschaeftsvorgangs: Stammsatz, was am Kunden
+# selbst haengt, dann die Belegkette von der Anfrage bis zur Mahnung. Wer die
+# Auskunft liest, soll sie lesen koennen.
+
+#: Einkaufsseitige Angaben, die in einer **Kunden**auskunft nichts zu suchen
+#: haben. Zum Auftrag eines Kunden gehoert eine Einkaufsanfrage und eine
+#: Bestellung - die tragen aber den Lieferanten und den Einkaufspreis, und
+#: damit die Marge.
+#:
+#: Das ist keine Kosmetik: die Auskunft ist dazu da, **herausgegeben** zu
+#: werden. Wer sie ungeprueft weiterreicht, legte sonst offen, bei wem er
+#: kauft und was er verdient. Ueber die betroffene Person sagt beides nichts
+#: aus; Art. 15 Abs. 4 nimmt die Rechte anderer ausdruecklich aus.
+INTERN_IM_KUNDENEXPORT = (
+    "purchase_price_per_1000", "purchase_price", "calculated_price",
+    "rpt_purchase_prices", "supplier_id", "supplier_name",
+    "supplier_delivery_time_min", "supplier_delivery_time_max",
+    "internal_notes",
+)
+
+KUNDE: tuple = (
+    Fundstelle("customers", ("id",), "Stammsatz"),
+    Fundstelle("customer_history", ("customer_id",), "Kontakthistorie",
+               sortierung="timestamp"),
+    Fundstelle("customer_files", ("customer_id",), "Hinterlegte Dateien",
+               ohne=("file_data",)),
+
+    Fundstelle("sales_inquiries", ("customer_id",), "Verkaufsanfragen"),
+    Fundstelle("order_confirmations", ("customer_id",), "Auftragsbestaetigungen",
+               intern=INTERN_IM_KUNDENEXPORT),
+    Fundstelle("purchase_inquiries", ("customer_id",), "Einkaufsanfragen zum Auftrag",
+               intern=INTERN_IM_KUNDENEXPORT),
+    Fundstelle("purchase_orders", ("customer_id",), "Bestellungen zum Auftrag",
+               intern=INTERN_IM_KUNDENEXPORT),
+    # Auch das Angebot traegt je Position den EK und den Lieferanten
+    # (`build_quote_item` spiegelt beides auf die Position, CLAUDE.md 5.1b).
+    Fundstelle("sales_quotes", ("customer_id",), "Angebote",
+               intern=INTERN_IM_KUNDENEXPORT),
+
+    # Der Laufzettel kennt keine `customer_id`, nur die Kundennummer.
+    Fundstelle("running_sheets", ("customer_number",), "Laufzettel"),
+
+    # Ein Lagerlos traegt bis zu drei Kundenbezuege: den aktuellen, die
+    # Herkunft (CLAUDE.md 5.5a) und den fuer eine geplante Auslagerung.
+    Fundstelle("packing_items",
+               ("customer_id", "origin_customer_id", "planned_customer_id"),
+               "Kommissionierung und Lagerbestand"),
+    Fundstelle("registered_freight", ("customer_id",), "Angemeldete Fracht"),
+    Fundstelle("delivery_notes", ("customer_id",), "Lieferscheine"),
+    # `packing_lists` wird nur noch gelesen (Belegzeitachse des Kunden,
+    # `customers.py::get_customer_documents`); geschrieben hat sie zuletzt eine
+    # aeltere Fassung. Sie steht hier, weil eine Auskunft nicht davon abhaengen
+    # darf, ob eine Sammlung noch befuellt wird - Altbestand ist auch Bestand.
+    Fundstelle("packing_lists", ("customer_id",), "Picklisten (Altbestand)"),
+
+    Fundstelle("invoices", ("customer_id",), "Rechnungen"),
+    Fundstelle("credit_notes", ("customer_id",), "Gutschriften"),
+    Fundstelle("dunning_processes", ("customer_id",), "Mahnungen"),
+    Fundstelle("commissions", ("customer_id",), "Provisionen zu diesem Kunden"),
+)
+
+
+# ---------------------------------------------------------------------------
+# Lieferant
+# ---------------------------------------------------------------------------
+
+#: Was in einer **Lieferanten**auskunft nichts zu suchen hat: der Endkunde
+#: (eine andere Person - dieselbe Ueberlegung wie umgekehrt) und die
+#: Verkaufspreise, aus denen sich die Marge des Betreibers ergibt.
+INTERN_IM_LIEFERANTENEXPORT = (
+    "customer_id", "customer_name", "customer_number",
+    "sales_price_per_1000", "price_per_1000", "internal_notes",
+)
+
+LIEFERANT: tuple = (
+    Fundstelle("suppliers", ("id",), "Stammsatz"),
+    Fundstelle("purchase_inquiries", ("supplier_id",), "Einkaufsanfragen",
+               intern=INTERN_IM_LIEFERANTENEXPORT),
+    Fundstelle("purchase_orders", ("supplier_id",), "Bestellungen",
+               intern=INTERN_IM_LIEFERANTENEXPORT),
+    Fundstelle("incoming_invoices", ("supplier_id",), "Eingangsrechnungen",
+               ohne=("file_data",)),
+    Fundstelle("invoices", ("supplier_id",), "Eingangsrechnungen (Buchhaltung)"),
+    Fundstelle("articles", ("supplier_id",), "Produkte mit diesem Lieferanten"),
+)
+
+
+# ---------------------------------------------------------------------------
+# Handelsvertreter
+# ---------------------------------------------------------------------------
+
+PARTNER: tuple = (
+    Fundstelle("commission_partners", ("id",), "Stammsatz"),
+    Fundstelle("commissions", ("partner_id",), "Abgerechnete Provisionen"),
+)
+
+
+# ---------------------------------------------------------------------------
+# Mitarbeiter
+# ---------------------------------------------------------------------------
+#
+# Hier ist die Suche zweigleisig: manche Stellen legen die **ID** ab, andere
+# die **E-Mail-Adresse** (`purchase.py` bei `created_by`/`updated_by`, die
+# Eingangsrechnung bei `uploaded_by`, das Musterlager bei
+# `requested_by_email`). Genau das ist Befund #35 - solange es so ist, muss die
+# Auskunft beides suchen, sonst faende sie die Haelfte nicht.
+
+#: Fuer die Mitarbeiterauskunft wird der Beleg **nicht** ausgegeben, nur sein
+#: Kopf. Die Angabe ueber die Person ist „diese Person hat Beleg X am Tag Y
+#: angelegt" - nicht der Inhalt des Belegs. Wer den ganzen Beleg mitgaebe,
+#: haendigte mit der Selbstauskunft eines Mitarbeiters die halbe
+#: Geschaeftsdatenbank aus, samt Kundennamen und Preisen.
+NUR_BELEGKOPF = (
+    "id", "created_at", "updated_at", "status",
+    "created_by", "updated_by", "approved_by", "approved_at",
+    "uploaded_by", "picked_by", "created_by_email",
+    # die fachliche Nummer, je nach Beleg anders benannt
+    "inquiry_number", "quote_number", "confirmation_number", "order_number",
+    "invoice_number", "credit_note_number", "dunning_number",
+    "delivery_note_number", "project_number", "filename", "name",
+)
+
+MITARBEITER: tuple = (
+    Fundstelle("users", ("id",), "Zugang", ohne=("password_hash", "password")),
+
+    Fundstelle("sales_inquiries", ("created_by",), "Von dieser Person angelegt: Verkaufsanfragen",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("sales_quotes", ("created_by", "approved_by"),
+               "Von dieser Person angelegt oder freigegeben: Angebote",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("order_confirmations", ("created_by", "audit_log.user_email"),
+               "Von dieser Person angelegt oder geaendert: Auftragsbestaetigungen",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("purchase_inquiries", ("created_by",), "Von dieser Person angelegt: Einkaufsanfragen",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("purchase_orders", ("created_by", "updated_by", "audit_log.user_email"),
+               "Von dieser Person angelegt oder geaendert: Bestellungen",
+               nur=NUR_BELEGKOPF),
+
+    Fundstelle("packing_items", ("created_by", "picked_by"),
+               "Von dieser Person bearbeitet: Kommissionierung",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("delivery_notes", ("created_by",), "Von dieser Person angelegt: Lieferscheine",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("registered_freight", ("created_by",), "Von dieser Person angelegt: Fracht",
+               nur=NUR_BELEGKOPF),
+
+    Fundstelle("invoices", ("created_by",), "Von dieser Person angelegt: Rechnungen",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("incoming_invoices", ("uploaded_by",),
+               "Von dieser Person hochgeladen: Eingangsrechnungen",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("credit_notes", ("created_by",), "Von dieser Person angelegt: Gutschriften",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("dunning_processes", ("created_by",), "Von dieser Person angelegt: Mahnungen",
+               nur=NUR_BELEGKOPF),
+
+    Fundstelle("customer_files", ("uploaded_by",),
+               "Von dieser Person hochgeladen: Dateien", nur=NUR_BELEGKOPF),
+    # Auch hier nur der Kopf: was in der Kontakthistorie steht, ist eine
+    # Angabe ueber den **Kunden**, nicht ueber den Mitarbeiter, der sie
+    # erfasst hat.
+    Fundstelle("customer_history", ("created_by",),
+               "Von dieser Person erfasst: Kontakthistorie",
+               nur=NUR_BELEGKOPF, sortierung="timestamp"),
+    Fundstelle("sample_articles", ("created_by",), "Von dieser Person gebucht: Muster",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("sample_movements", ("created_by", "created_by_email"),
+               "Von dieser Person gebucht: Musterbewegungen",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("product_templates", ("created_by",), "Von dieser Person angelegt: Produkt-Templates",
+               nur=NUR_BELEGKOPF),
+)
+
+
+# ---------------------------------------------------------------------------
+# Sammeln
+# ---------------------------------------------------------------------------
+
+def ohne_blobs(wert: Any, verbotene: tuple = IMMER_OHNE) -> Any:
+    """Entfernt die Felder aus :data:`IMMER_OHNE` auf jeder Tiefe.
+
+    Ein tatsaechlich vorhandener Inhalt wird nicht stillschweigend geloescht,
+    sondern durch einen Hinweis ersetzt - wer die Auskunft liest, soll sehen,
+    dass dort etwas stand und wo es zu bekommen ist.
+    """
+    if isinstance(wert, dict):
+        sauber = {}
+        for schluessel, inhalt in wert.items():
+            if schluessel in verbotene:
+                if inhalt not in (None, ""):
+                    sauber[schluessel] = (
+                        "<Inhalt nicht Teil der Auskunft, "
+                        "siehe hinweise.nicht_erfasst>")
+                continue
+            sauber[schluessel] = ohne_blobs(inhalt, verbotene)
+        return sauber
+    if isinstance(wert, list):
+        return [ohne_blobs(v, verbotene) for v in wert]
+    return wert
+
+
+def _projektion(fundstelle: Fundstelle) -> dict:
+    if fundstelle.nur:
+        p = {"_id": 0}
+        p.update({f: 1 for f in fundstelle.nur})
+        return p
+    p = {"_id": 0}
+    p.update({f: 0 for f in fundstelle.ohne})
+    return p
+
+
+def _filter(fundstelle: Fundstelle, werte: list) -> dict:
+    """``{feld: {"$in": werte}}`` je Feld, mehrere Felder als ``$or``.
+
+    ``$in`` statt Gleichheit, weil eine Person mehrere Merkmale haben kann -
+    ein Mitarbeiter seine ID **und** seine E-Mail-Adresse (siehe oben).
+    """
+    bedingungen = [{f: {"$in": werte}} for f in fundstelle.felder]
+    return bedingungen[0] if len(bedingungen) == 1 else {"$or": bedingungen}
+
+
+async def sammle(db, fundstellen: tuple, werte: list) -> tuple:
+    """Alle Treffer zu einer Person: ``(daten, unvollstaendig)``.
+
+    ``werte`` sind die Merkmale, unter denen die Person abgelegt sein kann -
+    bei einem Kunden seine ID und seine Kundennummer, bei einem Mitarbeiter
+    seine ID und seine E-Mail-Adresse.
+
+    ``unvollstaendig`` nennt die Fundstellen, die auf ``MAX_TREFFER`` gelaufen
+    sind. Eine gekappte Auskunft, die sich fuer vollstaendig ausgibt, waere
+    schlimmer als gar keine.
+    """
+    werte = [w for w in werte if w]
+    if not werte:
+        return {}, []
+
+    daten: dict = {}
+    unvollstaendig: list = []
+    for fundstelle in fundstellen:
+        treffer = await (
+            db[fundstelle.sammlung]
+            .find(_filter(fundstelle, werte), _projektion(fundstelle))
+            .sort(fundstelle.sortierung, 1)
+            .limit(MAX_TREFFER)
+            .to_list(MAX_TREFFER)
+        )
+        if not treffer:
+            continue
+        eintrag = daten.setdefault(fundstelle.sammlung, {
+            "bezeichnung": fundstelle.bezeichnung,
+            "gefunden_ueber": [],
+            "anzahl": 0,
+            "eintraege": [],
+        })
+        # Dieselbe Sammlung kann in mehreren Fundstellen stehen (ein Beleg ist
+        # „angelegt von" *und* „geaendert von"). Die Treffer werden vereinigt,
+        # nicht doppelt gezaehlt.
+        vorhandene = {e.get("id") for e in eintrag["eintraege"] if e.get("id")}
+        for t in treffer:
+            if t.get("id") and t["id"] in vorhandene:
+                continue
+            vorhandene.add(t.get("id"))
+            eintrag["eintraege"].append(
+                ohne_blobs(t, IMMER_OHNE + fundstelle.intern))
+        eintrag["gefunden_ueber"] = sorted(
+            set(eintrag["gefunden_ueber"]) | set(fundstelle.felder))
+        eintrag["anzahl"] = len(eintrag["eintraege"])
+        if len(treffer) >= MAX_TREFFER:
+            unvollstaendig.append(f"{fundstelle.sammlung} ({fundstelle.bezeichnung})")
+
+    return daten, unvollstaendig
+
+
+# ---------------------------------------------------------------------------
+# Die Angaben, die zur Auskunft gehoeren
+# ---------------------------------------------------------------------------
+#
+# Art. 15 verlangt mehr als die Daten selbst: Zwecke, Kategorien, Empfaenger,
+# Speicherdauer und die Rechte der Person. Was davon aus der Anwendung
+# ablesbar ist, steht hier - und ist als solches gekennzeichnet. Die
+# rechtliche Bewertung bleibt beim Betreiber; eine Anwendung kann sie nicht
+# treffen, und so zu tun waere schlimmer als die Luecke zu benennen.
+
+EMPFAENGER = [
+    {
+        "dienst": "Resend",
+        "zweck": "Versand der Belege per E-Mail (Angebot, Auftragsbestaetigung, "
+                 "Bestellung, Rechnung, Mahnung)",
+        "uebermittelt": "Empfaengeradresse, Betreff, Belegtext und die angehaengten PDF-Dateien",
+        "aktiv_wenn": "RESEND_API_KEY gesetzt",
+    },
+    {
+        "dienst": "Make.com",
+        "zweck": "Transport- und Preiskalkulation",
+        "uebermittelt": "Lieferanschrift, Mengen und Produktangaben der Anfrage",
+        "aktiv_wenn": "MAKE_TRANSPORT_WEBHOOK_URL bzw. MAKE_PRICECALC_WEBHOOK_URL gesetzt",
+    },
+    {
+        "dienst": "Steuerberatung (DATEV)",
+        "zweck": "Uebergabe des Buchungsstapels",
+        "uebermittelt": "Name, Rechnungsanschrift, Debitorenkonto und die Rechnungsbetraege",
+        "aktiv_wenn": "bei jedem DATEV-Export",
+    },
+]
+
+SPEICHERDAUER = (
+    "Belege (Angebot, Auftragsbestaetigung, Rechnung, Gutschrift, Lieferschein) "
+    "werden aufbewahrt, solange die handels- und steuerrechtliche "
+    "Aufbewahrungspflicht laeuft - deshalb bleiben sie auch dann stehen, wenn "
+    "der Stammsatz geloescht wird. Die konkrete Frist und ihre Rechtsgrundlage "
+    "gehoeren in die Datenschutzerklaerung des Betreibers; diese Anwendung "
+    "loescht Belege von sich aus nicht."
+)
+
+NICHT_ERFASST = [
+    "Freitexte, in denen ein Name genannt sein kann (Notizen, Bemerkungen, "
+    "Belegtexte) - danach laesst sich nicht zuverlaessig suchen.",
+    "Der Inhalt hinterlegter Dateien. Die Auskunft nennt jede Datei mit Name, "
+    "Groesse und Datum; die Datei selbst gibt es ueber ihren Download.",
+    "Versandprotokolle des E-Mail-Dienstleisters - die liegen bei ihm, nicht "
+    "in dieser Anwendung.",
+    "In einer Kundenauskunft: Einkaufspreise und Lieferantennamen an den "
+    "Belegen. Sie sagen nichts ueber die betroffene Person aus und gehoeren "
+    "zum Geschaeftsgeheimnis (Art. 15 Abs. 4 DSGVO).",
+]
+
+
+def _jsonfaehig(wert: Any) -> Any:
+    """``datetime``/``date`` nach ISO, alles andere unveraendert.
+
+    Mongo liefert je nach Erzeuger ein BSON-Date oder eine ISO-Zeichenkette
+    (CLAUDE.md 5.5a). ``json.dumps`` kann mit dem ersten nichts anfangen.
+    """
+    if isinstance(wert, (datetime, date)):
+        return wert.isoformat()
+    if isinstance(wert, dict):
+        return {k: _jsonfaehig(v) for k, v in wert.items()}
+    if isinstance(wert, list):
+        return [_jsonfaehig(v) for v in wert]
+    return wert
+
+
+def auskunft(*, betroffener: dict, art: str, daten: dict,
+             unvollstaendig: list, gesucht_nach: list) -> dict:
+    """Die fertige Auskunft - Daten plus die Angaben nach Art. 15."""
+    return _jsonfaehig({
+        "auskunft_nach": "Art. 15 DSGVO",
+        "erstellt_am": datetime.now().astimezone().isoformat(),
+        "betroffene_person": {"art": art, **betroffener},
+        "gesucht_nach": gesucht_nach,
+        "daten": daten,
+        "hinweise": {
+            "empfaenger": EMPFAENGER,
+            "speicherdauer": SPEICHERDAUER,
+            "nicht_erfasst": NICHT_ERFASST,
+            "unvollstaendig": unvollstaendig or None,
+            "herkunft": (
+                "Maschinell erzeugt aus dieser Anwendung. Die Angaben zu "
+                "Empfaengern und Speicherdauer beschreiben, was die Anwendung "
+                "tut; die rechtliche Einordnung nimmt der Betreiber vor."
+            ),
+        },
+    })
+
+
+def als_download(inhalt: dict, dateiname: str):
+    """Die Auskunft als JSON-Datei zum Herunterladen.
+
+    ``attachment``, nicht ``inline``: das ist ein echter Dateidownload wie der
+    DATEV-Stapel, keine Beleganzeige (CLAUDE.md 7). Der Dateiname wird auf
+    ASCII reduziert, damit der Header keine Umlaute traegt - dieselbe
+    Konvention wie in ``responses.inline_pdf``.
+    """
+    import json
+
+    from fastapi import Response
+
+    ascii_name = dateiname.encode("ascii", "replace").decode("ascii")
+    return Response(
+        content=json.dumps(inhalt, ensure_ascii=False, indent=2),
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{ascii_name}"'},
+    )
+
+
+def dateiname(art: str, kennung: str) -> str:
+    """``Auskunft_kunde_K-2026-00042_20260909.json`` - ohne Sonderzeichen.
+
+    Die Kennung ist die fachliche Nummer bzw. die E-Mail-Adresse. Beides kann
+    Zeichen enthalten, die in einem Dateinamen nichts zu suchen haben.
+    """
+    sauber = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(kennung))[:60]
+    return f"Auskunft_{art}_{sauber}_{datetime.now():%Y%m%d}.json"
