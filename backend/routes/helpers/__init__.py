@@ -175,6 +175,8 @@ from .mail_result import assert_mail_versendet  # noqa: F401
 
 from .suche import MAX_SUCHLAENGE, praefix_muster, suchmuster  # noqa: F401
 
+from .ids import MAX_ID_LAENGE, as_id, optional_id  # noqa: F401
+
 from .folders import (  # noqa: F401
     assert_ordner_verwaltbar,
     assert_ordner_zuweisbar,

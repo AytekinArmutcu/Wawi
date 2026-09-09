@@ -4742,3 +4742,56 @@ Schlussrechnungen zu derselben Vorkasse, jeweils mit verbrauchter Belegnummer.
 Die Suiten `storno_invoice`, `vorkasse_schlussrechnung`, `final_invoice_modal`
 und `invoice_status_guards` laufen unverändert: 61 passed, dazu der bekannte
 PDF-Fehler (Pango).
+
+---
+
+### IDs aus einem dict-Rumpf sind Text, kein Suchausdruck (Audit-Befund #26) – 2026-09-09
+
+**Problem.** Über 30 Endpunkte nehmen ihren Rumpf als rohes `dict`. Eine ID
+daraus ging ungeprüft in die Query:
+
+```python
+order = await db.purchase_orders.find_one({"id": data["order_id"]})
+```
+
+MongoDB nimmt dort nicht nur eine Zeichenkette, sondern auch einen
+**Operator**. Live vorgeführt auf dem Stand ohne den Fix — eine Anfrage ganz
+**ohne ID**:
+
+```
+PUT /api/warehouse/incoming/shift-item
+{"order_id": {"$gt": ""}, "item_index": 0, "new_week": 42, "new_year": 2026}
+→ {"success": true, "message": "Verschoben von KW None/None nach KW 42/2026"}
+```
+
+Verschoben wurde `BEST-2026-00001` — die erste beliebige Bestellung. Mit dem
+Fix antwortet dieselbe Anfrage `422 order_id: erwartet wird eine ID als
+Zeichenkette`, und die Lieferwoche bleibt stehen.
+
+Der unmittelbare Schaden ist überschaubar (Beleg-IDs sind ohnehin lesbar). Die
+**Wirkung** ist es nicht: an diesen Stellen hängen Ist-Mengen, Lieferwochen
+und Nachbestellungen. Und ein späterer Filter nach Zuständigkeit wäre so
+umgehbar — der Operator sucht sich sein Dokument, bevor die Bedingung greift.
+
+**Fix.** `routes/helpers/ids.py` mit `as_id()` und `optional_id()`, angewandt
+an den sechs Stellen in `warehouse.py`, die eine ID aus dem Rumpf in eine
+Query geben (Ist-Menge, an die Logistik, Abweichungs-Vorschau,
+Abweichungs-Mail, Nachbestellung, KW verschieben).
+
+> **Bewusst keine UUID-Prüfung**, anders als im Befund vorgeschlagen. Nicht
+> alle IDs im System sind UUIDs — Artikel- und Positions-IDs aus Altbestand
+> und Tests sehen anders aus, und der Produktionsplan setzt seine Eintrags-IDs
+> aus mehreren Teilen zusammen (`{po_id}::{supplier_id}::{kw}`). Eine
+> Formatprüfung wiese gültige Aufrufe ab, ohne mehr zu schützen: **den Angriff
+> schließt allein die Forderung „es muss eine Zeichenkette sein".**
+
+**Betroffene Dateien:** `backend/routes/helpers/ids.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/warehouse.py`,
+`backend/tests/test_id_aus_dem_rumpf.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_id_aus_dem_rumpf.py` → **19 passed**,
+gegen den Stand **ohne** #26 scheitern alle vier Endpunkt-Tests. Ein Sucher
+geht alle Routen durch und meldet jede Stelle, an der ein Wert aus einem
+`dict`-Rumpf in eine Query geht — er betrachtet dabei nur **Endpunkte**, nicht
+Hilfsfunktionen, die ein bereits geladenes Dokument als `dict` bekommen. Die
+Lager- und Muster-Suiten laufen unverändert (40 passed).
