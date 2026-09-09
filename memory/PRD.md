@@ -3065,3 +3065,82 @@ gelaufen — Anlage und „nichts zu tun".
 **Betroffene Dateien:** `backend/routes/helpers/rate_limit.py`,
 `backend/routes/helpers/__init__.py`, `backend/tests/test_login_rate_limit.py`,
 `CLAUDE.md` (§5.8).
+
+---
+
+### Feldfilter für die PUT-Endpunkte (Audit-Befund #4) – 2026-09-09
+
+**Problem.** Mehrere Endpunkte nahmen den Rumpf als rohes `dict` und schrieben
+ihn unverändert per `$set`:
+
+```python
+async def update_invoice(invoice_id: str, invoice_data: dict, ...):
+    await db.invoices.update_one({"id": invoice_id}, {"$set": invoice_data})
+```
+
+Damit war **jedes** Feld beschreibbar. Ein Mitarbeiter konnte `invoice_number`
+fälschen, `status: "paid"` am Zahlungsweg vorbei setzen, mit
+`datev_exported_at` einen Beleg aus dem Buchungsstapel verstecken (oder ihn
+doppelt exportieren lassen), per `id` eine Rechnung unauffindbar machen oder
+ein Angebot mit `approved: true` ohne Freigabe in die Bestellung schicken —
+`convert-to-purchase-order` lässt genau `approved` und `ordered` durch.
+
+Betroffen: `PUT /invoices/{id}`, `PUT /sales-quotes/{id}`,
+`PUT /order-confirmations/{id}`, `PUT /product-settings`,
+`POST /articles/{id}/add-variant`.
+
+**Fix.** Neues `routes/helpers/updates.py`. Die erlaubten Felder entstehen als
+**Modellfelder minus Sperrliste** — so ist ein neu ergänztes Feld automatisch
+bearbeitbar, und der sicherheitsrelevante Teil steht kurz und explizit da.
+`datev_exported_at` gibt es im Modell gar nicht und fällt damit ohne eigene
+Regel heraus.
+
+> **Gefiltert, nicht abgelehnt.** Die Oberfläche schickt an mehreren Stellen das
+> *ganze* Objekt zurück (`{...quote, items, ...totals}` in `AddPositionModal`,
+> `ApprovalModal`, den Detailseiten). Ein 422 auf unbekannte Felder hätte das
+> Bearbeiten sofort gebrochen. Für die Sicherheit macht es keinen Unterschied:
+> was nicht auf der Liste steht, erreicht das `$set` nicht.
+
+Dazu ein Statuswächter für Angebote: der Wechsel **in** `approved`, `ordered`
+oder `merged` ist per PUT gesperrt (409). Bewusst nur der *Wechsel* — die
+Detailseite schickt den unveränderten aktuellen Status mit, ein freigegebenes
+Angebot muss weiter bearbeitbar bleiben.
+
+**Vier Tests benutzten genau diese Lücke als Abkürzung.** Sie setzten die
+Freigabe per `PUT {"status": "approved", "approved": True}`, statt
+`POST /sales-quotes/{id}/approve` aufzurufen — womit `recalculate_quote_totals`
+nie lief. Sie sind auf den vorgesehenen Endpunkt umgestellt. Bei
+`test_auslagern_nach_freigabe_ueber_das_ganze_dokument` sind die zwei Schritte
+getrennt worden: das Zurückschreiben des ganzen Dokuments erzeugt weiterhin
+`stock_picks: None` — die Vorbedingung dieses Regressionstests —, die Freigabe
+läuft danach über ihren Endpunkt.
+
+**Betroffene Dateien:** `backend/routes/helpers/updates.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/invoices.py`,
+`backend/routes/sales.py`, `backend/routes/settings.py`,
+`backend/routes/articles.py`, `backend/tests/test_update_whitelist.py` (neu),
+`backend/tests/test_stock_quote_flow.py`,
+`backend/tests/test_combine_sales_quotes.py`,
+`backend/tests/test_purchase_order_mark_ordered.py`, `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_update_whitelist.py` → **46 passed**
+(ohne Datenbank). Zusätzlich der A/B-Lauf gegen zwei laufende Stände auf
+frischen Datenbanken:
+
+| | alter Stand | neuer Stand |
+|---|---|---|
+| bestanden | 761 | 771 |
+| fehlgeschlagen | 179 | 180 |
+| Fehler | 31 | 20 |
+
+Der erste Durchgang zeigte **18** zusätzliche Fehlschläge — sämtlich die oben
+beschriebene Test-Abkürzung. Nach deren Umstellung bleiben **zwei**
+Unterschiede, und beide sind nachweislich **keine** Regression:
+`test_delivery_address.py` scheitert an `'Schmidt' in c.get('company', '')`,
+sobald ein Kunde `company: None` hat — ein Testfehler, der von den Daten
+abhängt. Nachgewiesen, indem der **alte** Stand gegen **dieselbe** Datenbank
+lief: identischer `TypeError`.
+
+> Der Lauf gegen zwei getrennt gewachsene Datenbanken vergleicht streng
+> genommen nicht nur Code. Deshalb ist jeder Unterschied einzeln nachgefasst
+> worden, statt sich auf die Summen zu verlassen.

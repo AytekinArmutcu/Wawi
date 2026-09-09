@@ -21,6 +21,7 @@ from .helpers import (
     generate_storno_number,
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers, inline_pdf,
+    filter_update, INVOICE_GESPERRT,
 )
 from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
 
@@ -176,13 +177,21 @@ async def get_invoice(invoice_id: str, current_user: User = Depends(get_current_
 
 @router.put("/invoices/{invoice_id}")
 async def update_invoice(invoice_id: str, invoice_data: dict, current_user: User = Depends(get_current_user)):
-    """Update an invoice"""
+    """Rechnung aendern.
+
+    Nur die Felder aus `Invoice` abzueglich `INVOICE_GESPERRT` (AUDIT.md #4).
+    Vorher landete der Rumpf unveraendert im `$set`: damit liessen sich
+    `invoice_number`, `status: "paid"`, `paid_amount` oder `datev_exported_at`
+    frei setzen - also die Nummer faelschen, am Zahlungsweg vorbei auf bezahlt
+    stellen oder den Beleg aus dem DATEV-Stapel verstecken.
+    """
     db = get_db()
     
     existing = await db.invoices.find_one({"id": invoice_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Invoice not found")
     
+    invoice_data = filter_update(invoice_data, Invoice, INVOICE_GESPERRT)
     invoice_data["updated_at"] = datetime.now(timezone.utc)
     await db.invoices.update_one({"id": invoice_id}, {"$set": invoice_data})
     

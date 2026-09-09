@@ -6,13 +6,14 @@ from typing import List
 from datetime import datetime, timezone
 import uuid
 
-from models import User, UserRole, Article, ArticleCreate
+from models import User, UserRole, Article, ArticleCreate, ArticleVariant
 from .helpers import (
     get_db, get_current_user,
     generate_variant_property_hash, find_duplicate_variant,
     generate_variant_article_number,
     read_weight_assignment, set_weight_assignment,
     rename_product_assignments, remove_product_assignments,
+    filter_update,
 )
 router = APIRouter()
 
@@ -296,6 +297,10 @@ async def add_variant_to_article(article_id: str, variant_data: dict, current_us
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
     
+    # Nur bekannte Variantenfelder (AUDIT.md #4). Vorher landete jedes
+    # mitgeschickte Feld im Artikel-Dokument.
+    variant_data = filter_update(variant_data, ArticleVariant, ())
+
     existing_variants = article.get("variants", [])
     
     # Check for duplicate

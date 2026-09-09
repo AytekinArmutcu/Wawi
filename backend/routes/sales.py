@@ -27,6 +27,8 @@ from .helpers import (
     generate_variant_property_hash, find_duplicate_variant,
     generate_variant_article_number, load_cliche_multipliers,
     adopt_inline_attachments, resolve_selected_print_files,
+    filter_update, assert_status_transition,
+    QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
@@ -917,7 +919,12 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     existing = await db.sales_quotes.find_one({"id": quote_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Sales quote not found")
-    
+
+    # Nur bearbeitbare Felder (AUDIT.md #4). Vorher war jedes Feld
+    # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
+    quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
+    assert_status_transition(quote_data, existing, QUOTE_GESCHUETZTE_STATUS, "Angebot")
+
     quote_data["updated_at"] = datetime.now(timezone.utc)
     await adopt_inline_attachments(
         db, quote_data.get("items"),
@@ -1172,7 +1179,12 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
     existing = await db.order_confirmations.find_one({"id": confirmation_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Order confirmation not found")
-    
+
+    # Erst filtern (AUDIT.md #4), dann die serverseitigen Felder ergaenzen -
+    # `audit_log` und `folder_name` setzt der Endpunkt selbst und stehen
+    # deshalb auf der Sperrliste.
+    confirmation_data = filter_update(confirmation_data, OrderConfirmation, CONFIRMATION_GESPERRT)
+
     # Audit-Log: Änderungen an Positionen protokollieren
     if "items" in confirmation_data and confirmation_data["items"] is not None:
         from .helpers import build_item_audit_entries

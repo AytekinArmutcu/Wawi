@@ -177,8 +177,9 @@ def test_nach_der_freigabe_greift_bestellt_doch(scenario, headers):
                  json={"status": "draft", "approved": False}, headers=headers, timeout=TIMEOUT)
     assert _set_ordered(res["order_id"], headers).status_code == 400
 
-    requests.put(f"{BASE_URL}/api/sales-quotes/{quote_id}",
-                 json={"status": "approved", "approved": True}, headers=headers, timeout=TIMEOUT)
+    # Freigabe nur noch ueber den eigenen Endpunkt (AUDIT.md #4).
+    requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/approve",
+                  headers=headers, timeout=TIMEOUT)
     r = _set_ordered(res["order_id"], headers)
     assert r.status_code == 200, r.text
     assert _order(res["order_id"], headers)["status"] == "ordered"
