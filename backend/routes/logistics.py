@@ -13,6 +13,7 @@ import os
 import weasyprint
 
 from services.pdf_security import esc, esc_multiline, restricted_url_fetcher
+from utils.uploads import pruefe_upload
 
 from models import (
     User,
@@ -792,9 +793,10 @@ async def upload_freight_document(
 
     # Save file
     file_id = str(uuid.uuid4())
-    ext = os.path.splitext(file.filename)[1] if file.filename else ".pdf"
-    file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
     content = await file.read()
+    # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8).
+    ext, _content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
+    file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
     with open(file_path, "wb") as f:
         f.write(content)
 
@@ -838,9 +840,10 @@ async def upload_customer_delivery_note(
 
     # Save new file
     file_id = str(uuid.uuid4())
-    ext = os.path.splitext(file.filename)[1] if file.filename else ".pdf"
-    file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
     content = await file.read()
+    # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8).
+    ext, _content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
+    file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
     with open(file_path, "wb") as f:
         f.write(content)
 

@@ -16,6 +16,7 @@ from models import (
     Commission, CommissionCreate
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
+from utils.uploads import pruefe_upload
 from .helpers import (
     get_db, get_current_user,
     generate_invoice_number, generate_credit_note_number, generate_dunning_number,
@@ -2228,11 +2229,15 @@ async def create_incoming_invoice(
     db = get_db()
 
     invoice_id = str(uuid.uuid4())
-    ext = os.path.splitext(file.filename)[1]
+    content = await file.read()
+    # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8). Vorher landete
+    # jede Datei unter jeder Endung auf der Platte, und `file.content_type`
+    # aus dem Request wurde als Typ gespeichert - das Frontend machte daraus
+    # einen Blob im eigenen Origin.
+    ext, content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
     safe_name = f"{invoice_id}{ext}"
     file_path = os.path.join(INCOMING_INVOICE_DIR, safe_name)
 
-    content = await file.read()
     with open(file_path, "wb") as f:
         f.write(content)
 
@@ -2251,7 +2256,8 @@ async def create_incoming_invoice(
         "id": invoice_id,
         "filename": file.filename,
         "file_path": file_path,
-        "file_type": file.content_type or "application/octet-stream",
+        # Aus der Endung abgeleitet, nicht aus dem Request (AUDIT.md #8).
+        "file_type": content_type,
         "purchase_order_ids": order_ids,
         "purchase_order_refs": order_refs,
         "positions": [],

@@ -204,9 +204,19 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
   };
 
   const viewInvoice = async (inv) => {
+    // Nur PDFs werden angezeigt, alles andere wird heruntergeladen (AUDIT.md #8).
+    //
+    // `blob:`-URLs laufen im Origin der Anwendung. Vorher wurde der Blob mit
+    // dem beim Upload **vom Client** gelieferten Typ gebaut: eine hochgeladene
+    // `rechnung.html` mit `text/html` fuehrte damit ihr Skript hier aus und
+    // kam an das Token im localStorage. Der Typ ist jetzt serverseitig aus der
+    // Endung abgeleitet; die feste Angabe hier ist die zweite Sperre.
+    if (inv.file_type !== 'application/pdf') {
+      return downloadInvoice(inv);
+    }
     try {
       const res = await apiClient.get(`/incoming-invoices/${inv.id}/download`, { responseType: 'blob' });
-      const blob = new Blob([res.data], { type: inv.file_type || 'application/pdf' });
+      const blob = new Blob([res.data], { type: 'application/pdf' });
       window.open(window.URL.createObjectURL(blob), '_blank');
     } catch { toast({ title: "Fehler", variant: "destructive" }); }
   };
