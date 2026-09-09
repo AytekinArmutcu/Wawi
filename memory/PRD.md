@@ -4159,3 +4159,42 @@ Stand **ohne** #27 scheitern 5 davon; der sprechendste Vergleich:
 Ein Sucher über `routes/` und `services/` prüft zusätzlich, dass **kein**
 `$regex` mehr einen ungeprüften Wert bekommt — genau er hat beim Umbau die
 übersehene Stelle in `logistics_service.py` gefunden.
+
+---
+
+### Dateinamen aus Belegnummern (Audit-Befund #28) – 2026-09-09
+
+**Problem.** Der Dateiname eines erzeugten PDFs entsteht aus der Belegnummer
+(`quote_{quote_number}.pdf`) und die aus dem Nummernkreis-Präfix der
+Geschäftsregeln. Bis 2026-09-09 durfte das **jeder angemeldete Mitarbeiter**
+setzen (#11), und ein Präfix wie `../../app/routes/x` schrieb das PDF damit
+außerhalb des Zielordners — unter `/app` gehört alles `appuser`, der Prozess
+darf dort also schreiben. Codeausführung folgt daraus nicht (uvicorn lädt ohne
+Reload keine neuen Dateien), wohl aber das Überschreiben fremder Dateien.
+
+**Fix.** Die Prüfung beim Speichern kam mit #11. Hier steht die **zweite**
+Sperre in `services/pdf_security.py`, für Altbestand und für jeden künftigen
+Aufrufer mit einem Namen aus anderer Quelle:
+
+```python
+def sicherer_ausgabepfad(output_dir, filename) -> Path:
+    ordner = Path(output_dir).resolve()
+    ziel = (ordner / sicherer_dateiname(filename)).resolve()
+    if ziel.parent != ordner:
+        raise ValueError(...)
+```
+
+Zwei Stufen mit Absicht: der Name wird bereinigt (alles außer `A-Za-z0-9._-`
+wird `_`, führende Punkte fallen weg — `..` wäre sonst der Weg nach oben, und
+ein führender Punkt macht die Datei unter Linux unsichtbar), und **danach**
+wird das Ergebnis aufgelöst und gegen den Zielordner gehalten. Die erste Stufe
+allein lässt sich überlisten, die zweite allein ist schwer zu lesen.
+
+**Betroffene Dateien:** `backend/services/pdf_security.py`,
+`backend/services/pdf_service.py`, `backend/tests/test_pdf_dateiname.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_pdf_dateiname.py` → **17 passed**,
+darunter genau das Beispiel aus dem Befund. Ein Test prüft zusätzlich, dass
+`generate_pdf` den Helfer auch wirklich benutzt und nicht mehr
+`Path(output_dir) / filename` — eine Sperre, an der man vorbeigeht, ist keine.

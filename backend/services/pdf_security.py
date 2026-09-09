@@ -89,3 +89,49 @@ def esc_deep(value):
     if isinstance(value, (list, tuple)):
         return type(value)(esc_deep(v) for v in value)
     return value
+
+
+# ============================================================================
+# DATEINAMEN AUS BELEGNUMMERN (AUDIT.md #28)
+# ============================================================================
+#
+# Der Dateiname eines erzeugten PDFs entsteht aus der Belegnummer
+# (``quote_{quote_number}.pdf``) und die aus dem Nummernkreis-Praefix der
+# Geschaeftsregeln. Bis 2026-09-09 konnte das **jeder angemeldete Mitarbeiter**
+# setzen (das ist AUDIT.md #11), und ein Praefix wie ``../../app/routes/x``
+# schrieb das PDF damit ausserhalb des Zielordners - unter ``/app`` gehoert
+# alles ``appuser``, der Prozess darf dort also schreiben.
+#
+# Codeausfuehrung folgt daraus nicht (uvicorn laedt ohne Reload keine neuen
+# Dateien), wohl aber das Ueberschreiben fremder Dateien.
+
+import re as _re
+from pathlib import Path as _Path
+
+#: Alles, was kein Dateiname sein soll - inklusive Pfadtrennern.
+_UNERWUENSCHT = _re.compile(r"[^A-Za-z0-9._-]")
+
+
+def sicherer_dateiname(name: str) -> str:
+    """Aus einem beliebigen Namen einen reinen Dateinamen machen.
+
+    Fuehrende Punkte fallen weg: ``..`` waere sonst der Weg nach oben, und
+    eine Datei, die mit einem Punkt beginnt, ist unter Linux versteckt.
+    """
+    sauber = _UNERWUENSCHT.sub("_", name or "")
+    sauber = sauber.lstrip(".")
+    return sauber or "dokument.pdf"
+
+
+def sicherer_ausgabepfad(output_dir: str, filename: str) -> _Path:
+    """Zielpfad im Ausgabeordner - garantiert **in** diesem Ordner.
+
+    Zwei Sperren, weil die erste allein sich leicht ueberlisten laesst und die
+    zweite allein schwer zu lesen ist: erst wird der Name bereinigt, dann wird
+    das Ergebnis aufgeloest und mit dem Zielordner verglichen.
+    """
+    ordner = _Path(output_dir).resolve()
+    ziel = (ordner / sicherer_dateiname(filename)).resolve()
+    if ziel.parent != ordner:
+        raise ValueError(f"Ungueltiger Dateiname: {filename!r}")
+    return ziel
