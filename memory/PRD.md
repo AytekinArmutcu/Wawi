@@ -4045,3 +4045,65 @@ wieder auf `admin`). Gegen den Stand **ohne** #22 scheitern 5 davon, 2 weitere
 laufen in einen Folgefehler — dort gelingt die Selbst-Herabstufung, und der
 Test verliert seinen eigenen Zugang. Genau das ist der Befund.
 `npx craco build` meldet „Compiled successfully".
+
+---
+
+### Security-Header am Reverse Proxy (Audit-Befund #25) – 2026-09-09
+
+**Problem.** Gesetzt waren `X-Content-Type-Options`, `X-Frame-Options` und
+`Referrer-Policy`. Es fehlten **HSTS**, eine **CSP** und die
+`Permissions-Policy`; außerdem verriet Caddy sich selbst im `Server`-Header.
+
+Eine CSP war vorher schlicht nicht möglich: `index.html` trug ein
+Inline-Skript — den Emergent-Badge-Remover, der zudem per `setInterval` jede
+Sekunde weiterlief — und die Schriften kamen von Google. Beides ist weg (die
+Schriften mit #19, der Remover samt dem dazugehörigen CSS-Block hier), und
+damit trägt `script-src 'self'`.
+
+**Fix.** In `deploy/Caddyfile`:
+
+```
+Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+-Server
+Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self' blob:; form-action 'self'; base-uri 'self'; frame-ancestors 'self'; object-src 'none'"
+
+@ueber_tls expression {http.request.scheme} == "https"
+header @ueber_tls Strict-Transport-Security "max-age=31536000; includeSubDomains"
+```
+
+**HSTS hängt an einem Matcher.** Bei `SITE_ADDRESS=:80` läuft der Stack als
+reines HTTP; ein HSTS-Header ist dort entweder wirkungslos oder — hinter einem
+fremden TLS-Terminator auf derselben Domain — schädlich für Nachbar-Hosts.
+
+> **Beinahe eine Falle eingebaut.** Der erste Entwurf machte die CSP über
+> `{$CONTENT_SECURITY_POLICY:vorgabe}` aus `server.env` überschreibbar. `caddy
+> adapt` zeigt: bei einer leer **gesetzten** Variablen fällt Caddy *nicht* auf
+> die Vorgabe zurück, sondern erzeugt `"Content-Security-Policy": [""]` — und
+> ein leerer CSP-Header schaltet die Politik ab. Das leere Feld in
+> `server.env.example` hätte sie also still ausgehebelt. Die Politik steht
+> deshalb fest im Caddyfile; gelockert wird dort gezielt und mit
+> `restart caddy`.
+
+**Betroffene Dateien:** `deploy/Caddyfile`,
+`frontend/public/index.html`, `backend/tests/test_security_header.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** Drei Ebenen, weil eine falsche CSP die App beim Kunden
+lahmlegt:
+
+1. `caddy validate` im echten `caddy:2-alpine`-Image, für
+   `SITE_ADDRESS=:80` **und** für eine Domain: *Valid configuration*. Der erste
+   Versuch mit `expression {http.request.tls}` fiel hier durch (CEL verlangt
+   `bool`) — ohne diesen Lauf wäre ein nicht startfähiger Proxy ins Repo
+   gegangen.
+2. **Die CSP gegen das echte Bundle**: ein kleiner Server liefert den fertigen
+   Build mit exakt den Headern aus dem Caddyfile aus und reicht `/api` an einen
+   Teststand durch. Angemeldet, Dashboard, Verkauf, Buchhaltung, Einstellungen
+   und Logistik durchgeklickt — **alle 15 API-Aufrufe, das Bundle, das CSS und
+   die lokale Inter-Schrift kommen mit 200 durch, keine einzige Verletzung aus
+   der Anwendung.** Ein absichtlich eingeschleustes Inline-Skript wird
+   dagegen blockiert (`script-src-elem <- inline`) — die Politik ist also
+   scharf und tut genau das, wofür sie da ist.
+3. `pytest tests/test_security_header.py` → **16 passed**, darunter der
+   Wächter „kein Inline-Skript in `index.html`": kommt je wieder eines hinein,
+   fällt es hier auf und nicht erst beim Kunden im Browser.

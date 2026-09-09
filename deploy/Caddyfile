@@ -18,7 +18,45 @@
 		X-Content-Type-Options nosniff
 		X-Frame-Options SAMEORIGIN
 		Referrer-Policy strict-origin-when-cross-origin
+
+		# Nichts davon braucht die Anwendung.
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+
+		# Verraet sonst Caddy samt Version.
+		-Server
+
+		# Inhaltsregeln. Wird doch einmal etwas blockiert, steht es in der
+		# Browser-Konsole; dann hier **gezielt** die eine Direktive lockern und
+		# `docker compose -f docker-compose.server.yml restart caddy`.
+		#
+		# Bewusst **keine** Env-Variable: `{$VAR:vorgabe}` faellt bei einer leer
+		# *gesetzten* Variablen nicht auf die Vorgabe zurueck, sondern erzeugt
+		# einen leeren Header - und ein leerer CSP-Header schaltet die Politik ab.
+		# Ein leeres Feld in server.env haette sie also still ausgehebelt (mit
+		# `caddy adapt` nachgewiesen).
+		#
+		#   script-src 'self'    Der CRA-Build erzeugt keine Inline-Skripte;
+		#                        der Emergent-Badge-Remover in index.html ist
+		#                        am 2026-09-09 entfernt worden (AUDIT.md #25).
+		#   style-src  unsafe-inline  Tailwind und Radix setzen Styles zur
+		#                        Laufzeit am Element.
+		#   img-src    data:     Firmenlogo und Unterschrift liegen als
+		#                        Data-URI in den Einstellungen.
+		#              blob:     Vorschauen aus heruntergeladenen Dateien.
+		#   font-src   'self'    Inter liegt seit #19 lokal.
+		#   connect-src 'self'   Die API teilt sich den Origin; der frueher
+		#                        direkte Make.com-Aufruf laeuft seit #2 ueber
+		#                        das Backend.
+		#   frame-src  'self' blob:  E-Mail-Vorschau (sandbox="" + srcdoc).
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self' blob:; form-action 'self'; base-uri 'self'; frame-ancestors 'self'; object-src 'none'"
 	}
+
+	# HSTS **nur ueber TLS**. Bei SITE_ADDRESS=:80 laeuft der Stack als reines
+	# HTTP; ein HSTS-Header dort ist entweder wirkungslos (Browser ignorieren
+	# ihn auf unsicheren Verbindungen) oder - hinter einem fremden
+	# TLS-Terminator auf derselben Domain - schaedlich fuer Nachbar-Hosts.
+	@ueber_tls expression {http.request.scheme} == "https"
+	header @ueber_tls Strict-Transport-Security "max-age=31536000; includeSubDomains"
 
 	# Alles unter /api geht direkt ans Backend. Das Frontend-Image bringt zwar
 	# einen eigenen /api-Proxy mit, der zeigt aber auf 127.0.0.1:8001 innerhalb
