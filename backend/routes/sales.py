@@ -31,6 +31,7 @@ from .helpers import (
     filter_update, assert_status_transition,
     QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
+    reserviere_quellen, gib_quellen_frei,
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
@@ -826,13 +827,23 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Sammelangebot unvollständig: {exc}") from exc
 
-    await db.sales_quotes.insert_one(combined)
-
-    now = datetime.now(timezone.utc).isoformat()
-    await db.sales_quotes.update_many(
-        {"id": {"$in": [q["id"] for q in quotes]}},
-        {"$set": {"status": "merged", "merged_into": quote_number, "updated_at": now}},
+    # **Erst reservieren, dann einfuegen** (AUDIT.md #15). Vorher lief es
+    # andersherum, und der Status stand nur in einer vorgelagerten Pruefung,
+    # nicht im Filter: zwei gleichzeitige Aufrufe ueber ueberlappende Angebote
+    # erzeugten zwei Sammelbelege ueber dieselben Positionen.
+    reserviert = await reserviere_quellen(
+        db.sales_quotes, quotes, quote_number,
+        {"status": {"$in": list(COMBINABLE_QUOTE_STATUS)}},
+        "quote_number", "Angebot",
     )
+
+    try:
+        await db.sales_quotes.insert_one(combined)
+    except Exception:
+        # Sonst waeren die Quellen aus dem Ablauf, ohne dass es einen
+        # Sammelbeleg gibt, auf den sie zeigen.
+        await gib_quellen_frei(db.sales_quotes, reserviert, quote_number)
+        raise
 
     return {
         "message": "Sammelangebot erstellt",

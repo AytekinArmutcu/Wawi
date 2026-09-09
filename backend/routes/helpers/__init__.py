@@ -171,6 +171,11 @@ from .confirmations import (  # noqa: F401
     order_positions_already_confirmed,
 )
 
+from .merging import (  # noqa: F401
+    reserviere_quellen,
+    gib_quellen_frei,
+)
+
 from .audit import (  # noqa: F401
     AUDIT_CORE_FIELDS,
     build_item_audit_entries,

@@ -3820,3 +3820,72 @@ Die Lager- und Muster-Suiten (`samples`, `sample_from_packing_item`,
 **identisch 121 passed / 8 failed**; die acht sind vorbestehend und
 datenabhängig (sie suchen Bestellungen und Lieferanten, die es auf einer
 frischen Datenbank nicht gibt).
+
+---
+
+### Sammelbelege reservieren ihre Quellen (Audit-Befund #15) – 2026-09-09
+
+**Problem.** `POST /sales-quotes/combine` und `POST /purchase-orders/combine`
+liefen in dieser Reihenfolge: Quellen lesen und prüfen → Sammelbeleg
+**einfügen** → Quellen per `update_many` auf `merged` setzen. Der Filter des
+Updates trug weder den Status noch `merged_into` — beides stand nur in der
+vorgelagerten Prüfung.
+
+Zwischen Prüfung und Markierung liegt ein Fenster. Zwei Nutzer, die
+überlappende Belege kombinieren, erzeugen dieselben Positionen in **zwei**
+Sammelbelegen; beide verbrauchen eine Beleg- und Projektnummer, und die
+gemeinsame Quelle zeigt am Ende nur auf einen davon. Fachlich: dieselbe Ware
+zweimal angeboten bzw. zweimal bestellt. Scheiterte der letzte Schritt, stand
+der Sammelbeleg schon in der Datenbank, während die Quellen weiter im Ablauf
+waren.
+
+**Fix.** Die Reihenfolge ist umgedreht — **erst reservieren, dann einfügen** —
+und die Bedingung steht im Filter. Gemeinsame Logik in
+`routes/helpers/merging.py`, weil beide Endpunkte sie brauchen und eine zweite
+Spiegelung im Repo genau das ist, wovor CLAUDE.md §7 warnt.
+
+```python
+reserviert = await reserviere_quellen(
+    db.sales_quotes, quotes, quote_number,
+    {"status": {"$in": list(COMBINABLE_QUOTE_STATUS)}}, "quote_number", "Angebot")
+try:
+    await db.sales_quotes.insert_one(combined)
+except Exception:
+    await gib_quellen_frei(db.sales_quotes, reserviert, quote_number)
+    raise
+```
+
+**Zwei Details, die leicht falsch werden:**
+
+- **Der Rollback stellt den *ursprünglichen* Status wieder her**, nicht `draft`.
+  Der Vorschlag im Audit setzte pauschal auf `draft` — ein versendetes Angebot
+  wäre danach wieder ein Entwurf. `find_one_and_update` mit
+  `ReturnDocument.BEFORE` liefert den Zustand vorher, daher kommt der Wert.
+- **Freigegeben wird nur, was derselbe Aufruf reserviert hat**: der Filter des
+  Rollbacks enthält `merged_into: <eigene Nummer>`.
+
+Es gibt keine Transaktion (MongoDB ohne Replica Set, §2), deshalb Beleg für
+Beleg mit Rücknahme bei Teilerfolg. Im Einkauf steht die Statusliste jetzt als
+`NICHT_KOMBINIERBARE_BESTELLSTATUS` an einer Stelle und wird von Meldung und
+Filter gemeinsam benutzt.
+
+**Betroffene Dateien:** `backend/routes/helpers/merging.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/sales.py`,
+`backend/routes/purchase.py`, `backend/tests/test_combine_reservation.py` (neu),
+`AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_combine_reservation.py` → **7 passed**,
+fünf Läufe hintereinander stabil. Gegen den Stand **ohne** #15 scheitern die
+beiden Gleichzeitigkeits-Tests in zwei von drei Läufen mit
+
+```
+genau ein Sammelangebot erwartet, Codes: [200, 200]
+```
+
+— also zwei Sammelbelege über dieselbe Quelle. Dass es nicht in *jedem* Lauf
+auftritt, gehört zur Natur des Fehlers: serialisieren die beiden Aufrufe
+zufällig, fängt ihn die alte Vorprüfung ab. Die Kombinier-Suiten
+(`combine_orders_hardening`, `combine_purchase_orders`, `combine_sales_quotes`,
+`prospect_conversion_combined_order`, `refactoring_iter119`, `permissions`)
+liefern auf beiden Ständen **identisch 71 passed / 6 failed** (vorbestehend,
+datenabhängig).
