@@ -173,6 +173,8 @@ from .confirmations import (  # noqa: F401
 
 from .mail_result import assert_mail_versendet  # noqa: F401
 
+from .suche import MAX_SUCHLAENGE, praefix_muster, suchmuster  # noqa: F401
+
 from .merging import (  # noqa: F401
     reserviere_quellen,
     gib_quellen_frei,

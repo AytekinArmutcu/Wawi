@@ -24,7 +24,7 @@ from .helpers import (
     load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
-    reserviere_quellen, gib_quellen_frei, assert_mail_versendet,
+    reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 
@@ -583,7 +583,8 @@ async def search_purchase_orders_by_number(q: str, current_user: User = Depends(
     db = get_db()
     
     orders = await db.purchase_orders.find(
-        {"order_number": {"$regex": q, "$options": "i"}},
+        # Der Suchbegriff ist Text, kein Regex (AUDIT.md #27).
+        {"order_number": suchmuster(q)},
         {"_id": 0}
     ).sort("created_at", -1).limit(20).to_list(20)
     

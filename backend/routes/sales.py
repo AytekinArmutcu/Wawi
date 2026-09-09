@@ -31,7 +31,7 @@ from .helpers import (
     filter_update, assert_status_transition,
     QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
-    reserviere_quellen, gib_quellen_frei, assert_mail_versendet,
+    reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
 )
 from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
@@ -2416,7 +2416,9 @@ async def search_by_project_number(q: str, current_user: User = Depends(get_curr
     if not term:
         return {"results": []}
     
-    regex = {"$regex": term, "$options": "i"}
+    # Der Suchbegriff geht ueber fuenf Felder in drei Sammlungen - er ist Text,
+    # kein Regex (AUDIT.md #27).
+    regex = suchmuster(term)
     results = []
     
     # Search sales inquiries
@@ -2780,7 +2782,7 @@ async def create_decorated_article(data: DecoratedArticleCreate, current_user: U
     name_duplicate = await db.decorated_articles.find_one({
         "customer_id": data.customer_id,
         "version": data.version,
-        "decoration_name": {"$regex": f"^{__import__('re').escape(data.decoration_name.strip())}$", "$options": "i"}
+        "decoration_name": suchmuster(data.decoration_name, "decoration_name", verankert=True)
     }, {"_id": 0})
     if name_duplicate:
         raise HTTPException(

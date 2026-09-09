@@ -4107,3 +4107,55 @@ lahmlegt:
 3. `pytest tests/test_security_header.py` → **16 passed**, darunter der
    Wächter „kein Inline-Skript in `index.html`": kommt je wieder eines hinein,
    fällt es hier auf und nicht erst beim Kunden im Browser.
+
+---
+
+### Suchbegriffe sind Text, kein Regex (Audit-Befund #27) – 2026-09-09
+
+**Problem.** Drei Suchendpunkte reichten `q` unverändert in ein
+`{"$regex": q}`: `purchase-orders/search/by-number`, `project/search` (fünf
+Felder über drei Sammlungen) und `production-plan/search` (fünf Felder je
+Bestellung). Damit war jeder Suchbegriff Programmcode.
+
+Zwei Folgen — die unauffällige ist die häufigere:
+
+- **Falsche Treffer im Alltag.** Wer `2.5` sucht, meint `2.5`; im Regex steht
+  der Punkt für *irgendein* Zeichen und findet auch `215`.
+- **Langsame Scans.** `(a+)+$` lässt die Auswertung katastrophal
+  zurückfallen. Der Server hat **einen** uvicorn-Worker (§5.8) — eine solche
+  Anfrage blockiert alle anderen Nutzer mit.
+- Ein syntaktisch kaputter Begriff wie `[` war schlicht ein **500**.
+
+Dazu das Nummernkreis-Präfix: es kommt aus den Geschäftsregeln und landete roh
+in `_max_suffix`. Ein Präfix wie `.*` fände dort *jeden* Beleg und setzte den
+Zähler bei der Erstbefüllung auf dessen höchste Nummer.
+
+**Fix.** `routes/helpers/suche.py` mit `suchmuster()` und `praefix_muster()`;
+sechs Fundstellen umgestellt, dazu ein Längenlimit von 100 Zeichen — auch ein
+*escapter* Regex über fünf Felder kostet, wenn er 50 kB lang ist.
+
+**Zwei Fehler beim Umbau, beide erst beim Ausführen sichtbar:** in
+`logistics_service.py` war `re` nicht importiert (NameError beim ersten
+erzeugten Lieferschein), in `settings.py` fehlte der Import von `suchmuster`
+(500 bei jeder Produktionsplan-Suche). Beides fällt statisch nicht auf.
+Deshalb gehören zum Test jetzt **beide** Ebenen: ein Prüfer, dass jede Datei,
+die `re.` benutzt, es auch importiert — und Aufrufe der drei Suchendpunkte
+gegen die laufende API.
+
+**Betroffene Dateien:** `backend/routes/helpers/suche.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/helpers/numbering.py`,
+`backend/routes/purchase.py`, `backend/routes/sales.py`,
+`backend/routes/settings.py`, `backend/services/logistics_service.py`,
+`backend/tests/test_suchmuster.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_suchmuster.py` → **38 passed**. Gegen den
+Stand **ohne** #27 scheitern 5 davon; der sprechendste Vergleich:
+
+| `GET /api/project/search?q=[` | |
+|---|---|
+| alter Stand | **HTTP 500** |
+| neuer Stand | HTTP 200 |
+
+Ein Sucher über `routes/` und `services/` prüft zusätzlich, dass **kein**
+`$regex` mehr einen ungeprüften Wert bekommt — genau er hat beim Umbau die
+übersehene Stelle in `logistics_service.py` gefunden.

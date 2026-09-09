@@ -19,7 +19,7 @@ import binascii
 import re
 
 from utils.uploads import MAX_UPLOAD_BYTES
-from .helpers import get_db, get_current_user, filter_update, require_admin
+from .helpers import get_db, get_current_user, filter_update, require_admin, suchmuster
 
 router = APIRouter()
 
@@ -298,7 +298,8 @@ async def search_production_plan(q: str, current_user: User = Depends(get_curren
         return []
     
     db = get_db()
-    search_regex = {"$regex": q, "$options": "i"}
+    # Fuenf Felder je Bestellung - der Suchbegriff ist Text (AUDIT.md #27).
+    search_regex = suchmuster(q)
     
     # Search in purchase_orders (the real data source for production plan)
     query = {
