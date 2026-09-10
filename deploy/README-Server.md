@@ -547,6 +547,16 @@ cd ~/wawi
 ./deploy/backup.sh --probelauf
 ```
 
+> **Der echte Lauf braucht `sudo`**, der Probelauf nicht. Die Passphrase darf
+> nur root lesen, `BACKUP_DIR` liegt unter `/var/backups`, und der
+> Docker-Socket gehört root — der nächtliche Dienst läuft aus denselben
+> Gründen mit `User=root`. Der Probelauf schreibt nichts und kommt deshalb
+> ohne aus.
+>
+> ```bash
+> sudo ./deploy/backup.sh
+> ```
+
 **Nächtlich einplanen.** Die Unit-Dateien tragen einen Vorgabepfad; `systemd`
 kennt kein `~`, und ein absoluter Pfad im Repo stimmt immer nur für genau einen
 Server. Deshalb wird beim Installieren der echte eingesetzt, statt die Dateien
@@ -598,8 +608,11 @@ Probelauf spielt die Datenbank unter einem anderen Namen ein und rührt weder
 den laufenden Bestand noch die Uploads an:
 
 ```bash
-./deploy/restore.sh --datei /var/backups/wawi/wawi-2026-09-09-0320.tar.gz.gpg --probe
+sudo ./deploy/restore.sh --datei /var/backups/wawi/wawi-2026-09-09-0320.tar.gz.gpg --probe
 ```
+
+> Beim Zurückspielen braucht **jeder** der drei Gänge `sudo` — schon
+> `--anschauen` muss die Sicherung entschlüsseln.
 
 Am Ende steht, wie viele Sammlungen und Rechnungen angekommen sind. Nachsehen
 und aufräumen:

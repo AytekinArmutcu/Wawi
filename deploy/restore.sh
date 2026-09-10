@@ -67,8 +67,18 @@ PROBE_DB="$(einstellung RESTORE_PROBE_DB)"; PROBE_DB="${PROBE_DB:-${MONGO_DB}_pr
 VOLUMES="$(einstellung BACKUP_VOLUMES | tr ',' ' ')"
 VOLUMES="${VOLUMES:-wawi_incoming_invoices wawi_freight_docs}"
 
+# **Auch das Zurueckspielen gehoert root** - und zwar in *allen* drei Gaengen:
+# schon `--anschauen` muss die Sicherung entschluesseln, und die Passphrase
+# darf nur root lesen. Anders als bei `backup.sh --probelauf` gibt es hier
+# keinen Modus, der ohne auskommt.
+if [ "$(id -u)" -ne 0 ]; then
+    abbruch "bitte als root laufen lassen:  sudo $0 --datei $DATEI --$MODUS"
+fi
+
 [ -f "$BACKUP_PASSPHRASE_FILE" ] || abbruch \
     "Passphrase-Datei $BACKUP_PASSPHRASE_FILE fehlt - ohne sie gibt es kein Zurueck"
+[ -r "$BACKUP_PASSPHRASE_FILE" ] || abbruch \
+    "$BACKUP_PASSPHRASE_FILE ist nicht lesbar - als root laufen lassen"
 
 ARBEIT="$(mktemp -d)"
 trap 'rm -rf "$ARBEIT"' EXIT
