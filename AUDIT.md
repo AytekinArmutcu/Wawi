@@ -182,7 +182,7 @@ Formular für neue Mitarbeiter gibt es bereits in `EmployeesPage.js`.
 
 **Problem:** `backend/.env` wurde in 12 Commits eingecheckt und ist in der Historie
 abrufbar. Inhalt: `JWT_SECRET="business-central-secret-key-2024-production-change-this"`,
-`RESEND_API_KEY="re_cMCZ…"`, `SENDER_EMAIL`. Laut Betreiber ist der Resend-Key noch in
+`RESEND_API_KEY="re_…"`, `SENDER_EMAIL`. Laut Betreiber ist der Resend-Key noch in
 Benutzung. Zusätzlich stehen zwei Make.com-Webhook-URLs fest im Code, eine davon im
 Frontend-Bundle (für jeden Browser lesbar), und der Dev-Compose enthält ein festes
 Mongo-Passwort und JWT-Secret.
@@ -209,7 +209,7 @@ git push --force --all && git push --force --tags
 ```diff
 --- a/backend/routes/helpers/logistics.py
 +++ b/backend/routes/helpers/logistics.py
--DEFAULT_TRANSPORT_WEBHOOK_URL = "https://hook.eu2.make.com/kqfc3qe21lzblh545h8rvr5wq2s9ev4b"
+-DEFAULT_TRANSPORT_WEBHOOK_URL = "https://hook.eu2.make.com/<webhook-token>"
 -
  def get_transport_webhook_url() -> str:
 -    return os.environ.get("MAKE_TRANSPORT_WEBHOOK_URL") or DEFAULT_TRANSPORT_WEBHOOK_URL
