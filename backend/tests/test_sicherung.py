@@ -368,3 +368,105 @@ def test_jede_einstellung_steht_in_der_vorlage(schluessel):
     wird nicht gesetzt."""
     beispiel = (DEPLOY / "server.env.example").read_text(encoding="utf-8")
     assert f"{schluessel}=" in beispiel
+
+
+# ---------------------------------------------------------------------------
+# Die Verweise in die Anleitung
+# ---------------------------------------------------------------------------
+#
+# Die Skripte und die Unit verweisen auf ein Kapitel der Anleitung - `backup.sh`
+# sogar in der Fehlermeldung, die beim allerersten Einrichten erscheint
+# ("Passphrase-Datei fehlt (siehe README-Server.md 10a)"). Genau dort stand bis
+# 2026-09-10 eine 9, und Abschnitt 9 sind die "Nuetzlichen Befehle". Wer der
+# Meldung folgte, landete im falschen Kapitel.
+#
+# Ein Verweis auf eine Kapitelnummer verrutscht, sobald jemand ein Kapitel
+# einschiebt. Deshalb haelt ein Test dagegen, statt sich darauf zu verlassen,
+# dass es auffaellt.
+
+_VERWEIS = re.compile(r"(?:Abschnitt|README-Server\.md,?)\s+(\d+)([a-z]?)")
+
+
+def _kapitel() -> dict:
+    """``{"10": "Sicherung und Wiederherstellung", ...}`` aus der Anleitung."""
+    anleitung = (DEPLOY / "README-Server.md").read_text(encoding="utf-8")
+    gefunden = {}
+    for treffer in re.finditer(r"^#{2,3} (\d+)([a-z]?)\.\s+(.+)$", anleitung, re.M):
+        gefunden[treffer.group(1) + treffer.group(2)] = treffer.group(3).strip()
+    return gefunden
+
+
+def _verweise():
+    for datei in sorted(DEPLOY.iterdir()):
+        if not datei.is_file() or datei.name == "README-Server.md":
+            continue
+        text = datei.read_text(encoding="utf-8", errors="replace")
+        for treffer in _VERWEIS.finditer(text):
+            yield datei.name, treffer.group(1) + treffer.group(2)
+
+
+def test_jeder_verweis_zeigt_auf_ein_kapitel_das_es_gibt():
+    kapitel = _kapitel()
+    offen = [f"{datei}: Abschnitt {nummer}"
+             for datei, nummer in _verweise() if nummer not in kapitel]
+    assert not offen, ("Verweis auf ein Kapitel, das es in README-Server.md "
+                       "nicht gibt:\n  " + "\n  ".join(offen))
+
+
+def test_die_sicherung_verweist_auf_das_sicherungskapitel():
+    """Ein existierendes Kapitel genuegt nicht - es muss das richtige sein.
+
+    Die alte 9 gab es ja; sie hiess nur "Nuetzliche Befehle". Geprueft wird das
+    **Oberkapitel**: ein Verweis auf 10a ist richtig, solange 10 die Sicherung
+    ist.
+    """
+    kapitel = _kapitel()
+    falsch = []
+    for datei, nummer in _verweise():
+        oben = re.match(r"\d+", nummer).group(0)
+        titel = kapitel.get(oben, "")
+        if "Sicherung" not in titel:
+            falsch.append(f"{datei}: Abschnitt {nummer} liegt unter '{titel}'")
+    assert not falsch, "\n  ".join(falsch)
+
+
+def test_der_sucher_findet_ueberhaupt_etwas():
+    """Absicherung gegen einen Sucher, der aus Versehen nichts mehr prueft."""
+    assert "10" in _kapitel(), "Kapitel 10 nicht gefunden"
+    assert len(list(_verweise())) >= 3, list(_verweise())
+
+
+def test_die_unit_wird_nicht_blind_kopiert():
+    """`systemd` kennt kein `~`, und ein absoluter Pfad im Repo stimmt immer
+    nur fuer genau einen Server.
+
+    Ein `cp deploy/wawi-backup.service /etc/systemd/system/` installiert
+    deshalb eine Unit, die auf ein Verzeichnis zeigt, das es hier nicht gibt -
+    und der Fehler faellt erst nachts um 03:20 im Journal auf. Die Anleitung
+    setzt den echten Pfad ein.
+    """
+    anleitung = (DEPLOY / "README-Server.md").read_text(encoding="utf-8")
+    abschnitt = anleitung[anleitung.index("### 10a."):anleitung.index("### 10b.")]
+    assert "sed" in abschnitt and "$PWD" in abschnitt, \
+        "die Anleitung setzt den Pfad der Unit nicht ein"
+    assert "cp deploy/wawi-backup" not in abschnitt, \
+        "die Unit wird wieder blind kopiert"
+
+
+def test_ein_leeres_ziel_ausserhalb_ist_dokumentiert():
+    """`BACKUP_REMOTE` darf zunaechst leer bleiben - dann muss aber dastehen,
+    was damit fehlt und wie es nachkommt."""
+    anleitung = (DEPLOY / "README-Server.md").read_text(encoding="utf-8")
+    abschnitt = anleitung[anleitung.index("### 10a."):anleitung.index("### 10b.")]
+    assert "leer bleiben" in abschnitt
+    assert "Nachtragen" in abschnitt
+
+
+def test_die_migration_der_nutzer_ids_steht_in_der_anleitung():
+    """Sie ist die einzige offene Migration - fehlt sie in der Tabelle, laeuft
+    sie nie (AUDIT.md #35)."""
+    anleitung = (DEPLOY / "README-Server.md").read_text(encoding="utf-8")
+    abschnitt = anleitung[anleitung.index("### 8b."):anleitung.index("### 8c.")]
+    assert "migrate_nutzer_ids" in abschnitt
+    # Der Modulpfad im Container ist ein anderer als lokal.
+    assert "scripts." in abschnitt and "backend.scripts." in abschnitt

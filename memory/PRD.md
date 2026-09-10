@@ -5511,3 +5511,71 @@ A/B-Lauf über die gesamte Suite gegen den Stand unmittelbar davor (#37):
 **Offen beim Betreiber:** für `sent_emails` ist **keine Löschfrist** festgelegt.
 Das Protokoll enthält Empfängeradressen und wächst mit jedem Versand; eine
 Aufbewahrungsdauer ist eine Entscheidung, keine Programmierfrage.
+
+---
+
+### Die Server-Anleitung führte in die Irre (Nacharbeit zu #37 und #35) – 2026-09-10
+
+**Problem.** Beim Vorbereiten der Einrichtung auf dem Server sind vier Fehler in
+der eigenen Anleitung aufgefallen — jeder von ihnen schlägt genau in dem Moment
+zu, in dem jemand ihr folgt.
+
+- **Die Querverweise zeigten aufs falsche Kapitel.** `backup.sh` (Kopf und
+  Fehlermeldung), `wawi-backup.service` und `server.env.example` nannten
+  „README-Server.md, Abschnitt 9". Abschnitt 9 sind die **Nützlichen Befehle**;
+  die Sicherung steht in 10. Der schlimmste Fall war die Fehlermeldung
+  `Passphrase-Datei … fehlt (siehe README-Server.md 9)` — sie erscheint beim
+  allerersten Einrichten und schickte den Betreiber ins falsche Kapitel. Beim
+  Schreiben von #37 war das Kapitel zunächst 9 und wurde erst beim Einfügen
+  umnummeriert; die Verweise blieben zurück.
+- **Die systemd-Unit wäre so gar nicht gestartet.** `WorkingDirectory` und
+  `ExecStart` standen fest auf `/home/aytekin/wawi`, und die Anleitung sagte
+  „bei anderem Pfad anpassen". Ein absoluter Pfad im Repo stimmt aber immer nur
+  für genau einen Server, `systemd` kennt kein `~`, und der Fehler fällt erst
+  nachts um 03:20 im Journal auf — dort, wo niemand hinsieht.
+- **`migrate_nutzer_ids` fehlte in der Migrationstabelle** (Abschnitt 8b) —
+  ausgerechnet die einzige, die noch offen ist (#35). Was dort nicht steht,
+  läuft nie.
+- **`BACKUP_REMOTE` stand als Pflichtschritt da.** Es bleibt vorerst leer; was
+  das bedeutet und wie es später nachkommt, stand nirgends.
+
+**Fix.**
+
+| | |
+|---|---|
+| Verweise | „Abschnitt 9" → „Abschnitt 10a" in `backup.sh` (2×), `wawi-backup.service`, `server.env.example` |
+| Unit-Pfad | die Datei behält einen **Vorgabepfad**, die Installation setzt den echten ein: `sed "s\|/home/aytekin/wawi\|$PWD\|g" … \| sudo tee /etc/systemd/system/…`, dazu eine Gegenprobe mit `systemctl cat` |
+| Migration | Zeile in der Tabelle 8b, samt dem Hinweis, dass **nicht auflösbare Adressen stehen bleiben** und am Ende aufgelistet werden |
+| `BACKUP_REMOTE` | Abschnitt 10a sagt jetzt, dass es leer bleiben darf, was dann fehlt (genau die Eigenschaft, für die ein Backup da ist) und dass das Nachtragen **eine Zeile** ist, ohne die Units neu zu installieren |
+
+Den Pfad `wawi` gegen `Wawi` zu tauschen wäre die naheliegende, aber falsche
+Reparatur gewesen: beim nächsten Server stimmte er wieder nicht. Die Anleitung
+bleibt deshalb bei ihrer eigenen Konvention `~/wawi` (dorthin klont Schritt 3)
+und sagt zusätzlich, dass die Befehle vom **aktuellen Verzeichnis** ausgehen.
+
+**Betroffene Dateien:** `deploy/backup.sh`, `deploy/wawi-backup.service`,
+`deploy/server.env.example`, `deploy/README-Server.md` (8b und 10a),
+`backend/tests/test_sicherung.py`, `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_sicherung.py` → **42 passed** (vorher 36).
+Sechs neue Tests, die alle diese Klasse von Fehler künftig festhalten:
+
+- jeder Verweis der Form `Abschnitt <N>` aus `deploy/` muss auf eine
+  **existierende** Überschrift in `README-Server.md` zeigen,
+- und auf das **richtige** Kapitel: geprüft wird das Oberkapitel, ein Verweis
+  auf 10a gilt, solange 10 die Sicherung ist. Ein existierendes Kapitel allein
+  genügt nicht — die alte 9 gab es ja, sie hieß nur anders.
+- Abschnitt 10a darf die Units nicht mit einem nackten `cp` installieren,
+- ein leeres `BACKUP_REMOTE` muss dort erklärt sein,
+- `migrate_nutzer_ids` muss in 8b stehen, samt beider Modulpfade.
+
+Gegengeprüft, indem ein Verweis versuchsweise auf „Abschnitt 9" zurückgedreht
+wurde: der Test schlägt an und nennt den Grund —
+`backup.sh: Abschnitt 9 liegt unter 'Nützliche Befehle'`.
+
+Dazu `bash -n` auf beide Skripte und `grep -rn "Abschnitt 9" deploy/` → leer.
+
+**Auf dem Server läuft es der Betreiber selbst.** Von diesem Rechner gibt es
+keinen Zugang (kein privater Schlüssel, leere `~/.ssh/config`). Reihenfolge:
+**erst sichern, dann migrieren** — die Migration fasst die Produktionsdatenbank
+an, und ohne Sicherung davor gibt es kein Zurück.

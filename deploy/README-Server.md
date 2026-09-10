@@ -322,6 +322,11 @@ Die derzeit relevanten:
 | `migrate_stock_articles` | Lagerware-Stammsätze aus vorhandenem Bestand, **inaktiv und ohne Preis** | mittel — Preis und Mindestbestand danach im UI nachtragen |
 | `migrate_sample_source_orders` | Bestellnummern an vorhandenen Musterartikeln | niedrig — nur für den Filter „nach Bestellung" |
 | `migrate_datev_accounts` | Debitoren-/Kreditorenkonten vorab vergeben | optional — der Export vergibt sie sonst beim ersten Lauf |
+| `migrate_nutzer_ids` | E-Mail-Adressen an Belegen durch die Nutzer-ID ersetzen | mittel — der Altbestand bleibt auch ohne sie lesbar, aber die Adresse liegt bis dahin verstreut über ein Dutzend Sammlungen |
+
+> `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
+> ausdrücklich stehen und listet sie am Ende auf. Sie zu löschen wäre Sache des
+> Betreibers — sie sind der einzige Hinweis darauf, wer gehandelt hat.
 
 Auf einem **frisch aufgesetzten** Server mit leerer Datenbank gibt es nichts zu
 migrieren. Nach einem `mongorestore` aus Schritt 7 ebenfalls nicht, sofern die
@@ -409,32 +414,50 @@ sudo cat /etc/wawi/backup.passphrase
 
 **Einstellungen ergänzen** in `deploy/server.env` (Vorlage in
 `server.env.example`): `BACKUP_DIR`, `BACKUP_KEEP_DAYS`,
-`BACKUP_PASSPHRASE_FILE`, `BACKUP_VOLUMES` und — wichtig — `BACKUP_REMOTE`.
+`BACKUP_PASSPHRASE_FILE`, `BACKUP_VOLUMES` und `BACKUP_REMOTE`.
 
-> **Ohne `BACKUP_REMOTE` liegt die Sicherung neben dem Original** und übersteht
-> genau die Ausfälle, die das Original auch überstanden hätte. Ein
-> Hetzner-Storage-Box-Ziel sieht so aus:
+**`BACKUP_REMOTE` darf zunächst leer bleiben** — dann läuft alles außer der
+Kopie außer Haus: sichern, verschlüsseln, gegenlesen, rotieren. Was fehlt, ist
+allerdings genau die Eigenschaft, für die ein Backup da ist: **den Ausfall
+dieser Maschine zu überleben.** Eine Sicherung neben dem Original übersteht die
+Ausfälle, die das Original auch überstanden hätte. `backup.sh` sagt das bei
+jedem Lauf.
+
+> **Nachtragen ist eine Zeile**, nichts muss neu installiert werden — der
+> nächste Lauf nimmt sie. Ein Hetzner-Storage-Box-Ziel sieht so aus:
 > `BACKUP_REMOTE=u123456@u123456.your-storagebox.de:wawi`. Vorher einmal
 > `ssh-copy-id` machen, damit der Lauf ohne Passwort durchkommt.
 
-**Probelauf**, er schreibt nichts:
+**Probelauf**, er schreibt nichts. Liegt der Klon woanders als in Schritt 3 —
+Groß- und Kleinschreibung zählt unter Linux —, dort hinein wechseln; die
+Befehle ab hier gehen vom **aktuellen Verzeichnis** aus und kommen deshalb mit
+jedem Pfad zurecht:
 
 ```bash
 cd ~/wawi
 ./deploy/backup.sh --probelauf
 ```
 
-**Nächtlich einplanen:**
+**Nächtlich einplanen.** Die Unit-Dateien tragen einen Vorgabepfad; `systemd`
+kennt kein `~`, und ein absoluter Pfad im Repo stimmt immer nur für genau einen
+Server. Deshalb wird beim Installieren der echte eingesetzt, statt die Dateien
+zu kopieren und hinterher zu korrigieren:
 
 ```bash
-sudo cp deploy/wawi-backup.service deploy/wawi-backup.timer /etc/systemd/system/
+cd ~/wawi
+for unit in wawi-backup.service wawi-backup.timer; do
+  sed "s|/home/aytekin/wawi|$PWD|g" "deploy/$unit" | sudo tee "/etc/systemd/system/$unit" >/dev/null
+done
 sudo systemctl daemon-reload
 sudo systemctl enable --now wawi-backup.timer
 systemctl list-timers wawi-backup.timer
 ```
 
-Die Unit geht von `/home/aytekin/wawi` aus; bei anderem Pfad `WorkingDirectory`
-und `ExecStart` anpassen.
+Gegenprobe, dass der Pfad stimmt:
+
+```bash
+systemctl cat wawi-backup.service | grep -E 'WorkingDirectory|ExecStart'
+```
 
 ### 10b. Was ein Lauf tut
 
