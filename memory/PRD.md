@@ -6029,8 +6029,11 @@ liegen noch im lokalen Objektspeicher, aber auf demselben Rechner steht
 ohnehin die echte `backend/.env`; ein aggressives Aufräumen nähme dem Nutzer
 Wiederherstellungsmöglichkeiten für seine eigene Arbeit und gewänne nichts.
 
-**Offen beim Betreiber — und das ist der einzige noch lebende Rest:** beide
-**Make.com-Webhooks sind nicht neu erzeugt**. Die URLs sind Zugangsdaten: wer
+**Nachtrag 2026-09-10:** beide **Make.com-Webhooks sind neu erzeugt** und in
+`server.env` eingetragen; der Server ist am selben Tag ohnehin neu aufgebaut
+worden und trägt damit auch ein frisches JWT-Secret. Von diesem Befund ist
+nichts mehr scharf. Zum Verständnis, warum das der wichtigere Teil war als die
+Historie: beide **Make.com-Webhooks waren nicht neu erzeugt**. Die URLs sind Zugangsdaten: wer
 sie kennt, löst die Szenarien aus und verbraucht das Kontingent. Eine davon
 stand bis zum 2026-09-09 im **Frontend-Bundle** und war damit für jeden
 Browser lesbar. Sie neu zu erzeugen ist wichtiger als jede
