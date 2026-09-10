@@ -1147,7 +1147,111 @@ mitschicken: Einkaufsanfrage, Angebot, Auftragsbestätigung, Bestellung. Die
 > echte Mails. `tests/test_print_file_selection.py` prüft deshalb nur den
 > Auswahl-Endpunkt und die Filterfunktion.
 
-### 5.10 Nutzerbezug an Belegen
+### 5.9a Wer bekommt Post, und was davon bleibt
+
+Zwei Regeln in `routes/helpers/versand.py`, seit 2026-09-10 (AUDIT.md #7).
+Vorher war der Empfänger ein freies Textfeld, und ein versendeter Beleg
+hinterließ **im System keine Spur** — die einzige Kopie lag bei Resend.
+
+```python
+herkunft = await pruefe_empfaenger(db, recipient_email, current_user,
+                                   kunden_ids=(quote.get("customer_id"),))
+...
+assert_mail_versendet(result, "Das Angebot")
+await protokolliere(db, belegart="sales_quote", beleg_id=quote_id, ...)
+```
+
+**Der Empfänger muss zum Beleg gehören.** `herkunft_von` stuft ein:
+
+| Herkunft | Bedeutung |
+|---|---|
+| `stamm` | genau diese Adresse steht beim Kunden/Lieferanten des Belegs (Stammfeld **oder** Ansprechpartner) |
+| `domain` | dieselbe Domain wie eine Stammadresse |
+| `intern` | ein Mitarbeiter oder die Firma selbst |
+| `frei` | keins davon — für einen Mitarbeiter ein **403** |
+
+- **Die Domain ist Absicht, keine Nachlässigkeit.** „Schicken Sie das auch an
+  meinen Kollegen in der Disposition" ist Alltag; eine harte Positivliste
+  machte daraus einen Stammdaten-Vorgang, und der Beleg ginge stattdessen über
+  Outlook raus — wo gar nichts mehr nachvollziehbar ist.
+- **Freemail öffnet die Nachbarschaft nicht** (`FREEMAIL`). Ein Kunde mit einer
+  `@gmail.com`-Adresse ist normal; zählte seine Domain, wäre jede
+  Privatadresse der Welt wieder erlaubt. Exakt gilt sie weiter. `qq.com` und
+  `163.com` stehen mit drin — die Lieferanten sitzen in Ostasien.
+- **Die Einkaufsanfrage kennt alle Lieferanten** (`alle_lieferanten=True`): ihr
+  Versand-Dialog bietet sie bewusst alle an (§5.9), eine Nachproduktion geht
+  regelmäßig an ein zweites Haus. **Beim Angebot gilt das nicht** — dort bleibt
+  es beim Kunden des Belegs, sonst wäre die Regel wertlos.
+- **Administratoren dürfen darüber hinaus.** Den Fall gibt es (Steuerberater,
+  Spediteur, Handelsvertreter); der einzige andere Ausweg wäre, dafür
+  Ansprechpartner zu erfinden — und damit die Stammdaten zu verderben, auf
+  denen die Regel steht. Der Versand steht dann als `frei` im Protokoll.
+- **Die Abweichungs-Mail geht nur an den Kunden** (§5.5) — der Lieferant steht
+  nicht in ihrer Positivliste.
+- **Nicht ins Frontend spiegeln.** Die Regel läuft ausschließlich serverseitig;
+  eine Vorprüfung im Browser wäre die nächste Spiegelung (§7), die
+  auseinanderläuft. Die Absage sagt stattdessen, wie es doch geht.
+
+**Jeder gelungene Versand steht in `sent_emails`** — Empfänger, Herkunft,
+Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
+
+- **Geschrieben wird erst nach `assert_mail_versendet`**: ein Eintrag heißt
+  „ist rausgegangen", nicht „wurde versucht" (§AUDIT #16).
+- **Eine eigene Sammlung, kein Feld am Beleg.** Ein Protokoll im Beleg
+  verschwindet mit ihm und lässt sich nicht quer abfragen — „welche Belege
+  gingen an eine fremde Domain?" ist die Frage des Ernstfalls.
+- **Die Einkaufsseite schreibt keinen `customer_id`.** Sonst stünde die
+  Lieferantenadresse in der Kundenauskunft — genau die Bezugsquelle, die
+  `INTERN_IM_KUNDENEXPORT` sonst herausnimmt (§5.12). Die Mitarbeiterauskunft
+  gibt den Eintrag ohne `recipient`: **wer** die Mail bekam, ist die Angabe
+  über eine andere Person.
+- Gelesen wird je Beleg über `GET /<beleg>/{id}/mails`. Die Endpunkte liegen
+  **in ihrem Fachrouter**, damit der Modul-Wächter (§5.8) greift; ein
+  Sammel-Endpunkt bräuchte ein Modul, das es nicht gibt.
+- Frontend: `shared/Versandprotokoll.jsx`, auf der Detailseite von Angebot, AB,
+  Bestellung und Einkaufsanfrage. Die Rechnung hat keine Detailseite — dort
+  steht es im Versand-Dialog.
+- **Für `sent_emails` gibt es keine Löschfrist.** Das ist eine Entscheidung des
+  Betreibers, keine Programmierfrage; sie steht offen in AUDIT.md Abschnitt C.
+
+> Ein `pytest` darf `send-email` weiterhin **nicht** aufrufen (§5.9). Dass jeder
+> Versender geprüft wird und protokolliert, hält `tests/test_versandprotokoll.py`
+> deshalb mit einem **Sucher** über alle Funktionen unter `routes/` fest, die
+> `send_email` rufen — Reihenfolge eingeschlossen.
+
+### 5.10 Belegübersichten: Seitengrenze und Filter
+
+Jede Übersicht läuft über `routes/helpers/listen.py` (seit 2026-09-09,
+AUDIT.md #41) — vorher stand dort `to_list(1000)` ohne Hinweis, und ab dem
+1.001. Beleg fehlten die ältesten wortlos.
+
+```python
+filter_ = uebersicht_filter(
+    such_filter(q, ("invoice_number", "customer_name")),
+    jahr_filter(jahr, "invoice_number"),
+)
+invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
+                            skip=skip, limit=limit)
+```
+
+- `?skip=`/`?limit=` (gedeckelt auf `MAX_LISTE`), `?q=` und `?jahr=`;
+  `X-Total-Count` steht **immer** in der Antwort, `X-Truncated` nur bei einer
+  echten Kappung. Beide sind in `expose_headers` (§7).
+- **Der Jahresfilter läuft über die Belegnummer**, nicht über `created_at`:
+  das Feld liegt je nach Erzeuger als Zeichenkette oder als Date vor (§5.5a),
+  ein Datumsvergleich wäre unzuverlässig. `jahr` geht durch `int()`.
+- **Teilfilter immer über `uebersicht_filter` verbinden.** `such_filter`
+  bringt ein `$or` mit; ein flaches `dict`-Update verlöre ein zweites.
+- **Was gezählt oder summiert wird, darf nie gekappt werden** — dafür gibt es
+  `alle_dokumente(db, sammlung, filter, zweck=…)`. Es liest vollständig und
+  bricht oberhalb von `MAX_VOLLSTAENDIG` mit einem Fehler ab, statt eine zu
+  kleine Zahl zu liefern. Das gilt für Kundenguthaben, Mahnwesen,
+  Provisionsabrechnung, Produktionsplan, Wareneingang, Warenausgang und die
+  gedruckte Pickliste.
+- Frontend: `shared/JahrFilter.jsx` schickt das Jahr an den **Server**. Ein
+  Filter über die geladene Liste hülfe genau dort nicht, wo er gebraucht wird.
+
+### 5.11 Nutzerbezug an Belegen
 
 **Gespeichert wird die Nutzer-ID, nie die E-Mail-Adresse** (seit 2026-09-09,
 AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
@@ -1176,7 +1280,7 @@ AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
   (`frontend/src/utils/sessionUser.js`). Wer die E-Mail-Adresse braucht, holt
   sie über `GET /users/{id}` — so macht es die Profilseite.
 
-### 5.11 Auskunft nach Art. 15 DSGVO
+### 5.12 Auskunft nach Art. 15 DSGVO
 
 `GET /{customers,suppliers,commission-partners,users}/{id}/export` liefert
 alles, was die Anwendung zu einer Person führt, als JSON-Datei. Die
@@ -1217,7 +1321,8 @@ Code anspricht.
 `purchase_inquiries` · `purchase_orders` · `production_plan` · `running_sheets` ·
 `decorated_articles` · `packing_items` · `registered_freight` · `delivery_notes` ·
 `invoices` · `incoming_invoices` · `credit_notes` · `dunning_processes` ·
-`commissions` · `commission_partners` · `product_templates` ·
+`commissions` · `commission_partners` · `sent_emails` (Versandprotokoll, §5.9a) ·
+`product_templates` ·
 `product_template_versions` · `field_library` · `product_settings` ·
 `company_settings` · `business_rules` · `note_templates` · `email_attachments` ·
 `inquiry_translations` · `transport_providers` · `customer_history` ·
@@ -1231,7 +1336,7 @@ umbenennen/löschen (sonst 403).
 > `PARTNER`, `MITARBEITER`) oder, wenn sie keinen Personenbezug hat, in
 > `OHNE_PERSONENBEZUG` in `tests/test_auskunft.py`. Der Test dort geht alle
 > `db.<name>.` im Code durch und schlägt sonst fehl. Ohne das wäre die
-> DSGVO-Auskunft (§5.11) genau so lange vollständig, bis jemand die nächste
+> DSGVO-Auskunft (§5.12) genau so lange vollständig, bis jemand die nächste
 > Sammlung anlegt.
 
 Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
@@ -1341,6 +1446,16 @@ Schritt 8 der Anleitung.
 > und teilen sich damit das Mongo-Volume. Ein `docker compose down` **ohne**
 > `-f` kann deshalb die Container des Server-Stacks mitreißen; Dev-Container
 > stattdessen gezielt über `docker rm -f business_central_*` entfernen.
+
+> **Sicherung** (seit 2026-09-09, AUDIT.md #37): `deploy/backup.sh` sichert
+> Datenbank **und** beide Upload-Volumes verschlüsselt, liest das Ergebnis
+> gegen, kopiert es nach `BACKUP_REMOTE` und rotiert; `deploy/restore.sh` ist
+> die andere Hälfte und lässt sich mit `--probe` gefahrlos üben.
+> `deploy/wawi-backup.timer` plant es nächtlich ein. Der Handbetrieb aus der
+> alten Anleitung sicherte die Uploads **nicht** mit — nicht wiederbeleben.
+> Beide Skripte lesen `server.env` als `KEY=VALUE` und führen sie **nicht**
+> aus: dort stehen Zugangsdaten, und ein Wert mit Leerzeichen liefe sonst als
+> Befehl.
 
 > `docker-compose.prod.yml` ist am 2026-09-09 **gelöscht** worden — sie verwies
 > auf `Dockerfile.prod` (backend/frontend), `nginx/nginx.prod.conf` und

@@ -4,7 +4,7 @@ Logistics Routes - Packliste, Angemeldete Fracht, Lieferschein, Transport
 Business logic lives in `services/logistics_service.py`. This module keeps
 only thin HTTP wrappers plus tightly-coupled route-level helpers.
 """
-from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Body
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Body, Response
 from typing import List, Optional
 from datetime import datetime, timezone
 import logging
@@ -27,6 +27,8 @@ from models import (
 from .helpers import (
     get_db, get_current_user, get_transport_webhook_url,
     find_confirmation_for_order, nutzer_label,
+    STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
+    uebersicht_filter,
 )
 from services.logistics_service import (
     ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
@@ -135,8 +137,11 @@ async def calculate_transport_webhook(data: dict, current_user: User = Depends(g
 
 @router.get("/packing-items")
 async def get_packing_items(
+    antwort: Response,
     status: Optional[str] = None,
     for_packlist: bool = False,
+    skip: int = 0,
+    limit: int = STANDARD_LISTE,
     current_user: User = Depends(get_current_user),
 ):
     """Packing-Items auflisten.
@@ -152,8 +157,8 @@ async def get_packing_items(
       `send_to_logistics` erkennt an ihm, dass die Bestellposition bereits an
       die Logistik ging, und würde sie sonst erneut in voller Menge anlegen.
 
-    Gefiltert wird in der Query, damit das `to_list(1000)`-Limit für die
-    tatsächlich sichtbaren Positionen gilt.
+    Gefiltert wird in der Query, damit die Seitengrenze für die tatsächlich
+    sichtbaren Positionen gilt.
     """
     db = get_db()
     query = {}
@@ -163,7 +168,10 @@ async def get_packing_items(
         query["quantity_production"] = {"$gt": 0}
         warehouse = await _ensure_warehouse_customer(db)
         query["customer_id"] = {"$ne": warehouse["id"]}
-    items = await db.packing_items.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    # Kappung nicht mehr stillschweigend (AUDIT.md #41): `X-Truncated` sagt,
+    # dass die Pickliste laenger ist als das, was hier ankommt.
+    items = await uebersicht(db, "packing_items", query, antwort=antwort,
+                             skip=skip, limit=limit)
     items = await _enrich_packing_items_with_shipping_info(items, db)
     return items
 
@@ -171,9 +179,13 @@ async def get_packing_items(
 @router.get("/packing-items/pdf/export")
 async def export_packing_list_pdf(current_user: User = Depends(get_current_user)):
     """Export packing list as PDF"""
-    from fastapi.responses import Response
     db = get_db()
-    items = await db.packing_items.find({"status": {"$in": ["offen", "in_verpackung", "fertig"]}}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    # **Vollstaendig** (AUDIT.md #41): eine gedruckte Pickliste, der die
+    # letzten Positionen fehlen, schickt jemanden mit halber Ware los.
+    items = await alle_dokumente(
+        db, "packing_items",
+        {"status": {"$in": ["offen", "in_verpackung", "fertig"]}},
+        zweck="Die Pickliste")
 
     rows = ""
     for item in items:
@@ -705,12 +717,16 @@ async def _process_scheduled_sends_internal():
 # ============================================================================
 
 @router.get("/registered-freight", response_model=List[RegisteredFreight])
-async def get_registered_freight(status: Optional[str] = None, current_user: User = Depends(get_current_user)):
+async def get_registered_freight(antwort: Response, status: Optional[str] = None,
+                                 skip: int = 0, limit: int = STANDARD_LISTE,
+                                 current_user: User = Depends(get_current_user)):
+    """Angemeldete Fracht - Kappung siehe `helpers/listen` (AUDIT.md #41)."""
     db = get_db()
     query = {}
     if status:
         query["status"] = status
-    items = await db.registered_freight.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    items = await uebersicht(db, "registered_freight", query, antwort=antwort,
+                             skip=skip, limit=limit)
     return [RegisteredFreight(**i) for i in items]
 
 
@@ -944,12 +960,19 @@ async def generate_delivery_note_number():
 
 
 @router.get("/delivery-notes", response_model=List[DeliveryNote])
-async def get_delivery_notes(status: Optional[str] = None, current_user: User = Depends(get_current_user)):
+async def get_delivery_notes(antwort: Response, status: Optional[str] = None,
+                             q: str = "", jahr: int = 0,
+                             skip: int = 0, limit: int = STANDARD_LISTE,
+                             current_user: User = Depends(get_current_user)):
+    """Lieferscheine - Kappung siehe `helpers/listen` (AUDIT.md #41)."""
     db = get_db()
-    query = {}
-    if status:
-        query["status"] = status
-    notes = await db.delivery_notes.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    query = uebersicht_filter(
+        {"status": status} if status else {},
+        such_filter(q, ("delivery_note_number", "customer_name")),
+        jahr_filter(jahr, "delivery_note_number"),
+    )
+    notes = await uebersicht(db, "delivery_notes", query, antwort=antwort,
+                             skip=skip, limit=limit)
     return [DeliveryNote(**n) for n in notes]
 
 
@@ -1042,7 +1065,6 @@ async def delete_delivery_note(note_id: str, current_user: User = Depends(get_cu
 @router.get("/delivery-notes/{note_id}/pdf")
 async def get_delivery_note_pdf(note_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for delivery note"""
-    from fastapi.responses import Response
     db = get_db()
     note = await db.delivery_notes.find_one({"id": note_id}, {"_id": 0})
     if not note:

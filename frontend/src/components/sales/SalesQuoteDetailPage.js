@@ -14,6 +14,7 @@ import EmailModal from './quote/EmailModal';
 import DecorateArticleModal from './quote/DecorateArticleModal';
 import NoteTemplateManager from './quote/NoteTemplateManager';
 import AddPositionModal from './quote/AddPositionModal';
+import Versandprotokoll from '../shared/Versandprotokoll';
 import QuoteItemCard from './quote/QuoteItemCard';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import { sumCliche } from '../../utils/clicheCosts';
@@ -609,6 +610,14 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
           )}
         </div>
       </div>
+
+      {/* Wohin ist der Beleg gegangen (AUDIT.md #7) */}
+      <Versandprotokoll
+        apiClient={apiClient}
+        pfad="/sales-quotes"
+        id={quote.id}
+        reloadKey={quote.updated_at}
+      />
 
       {/* Interne Notizen */}
       <div className="card mt-4 border-l-4 border-l-amber-400">

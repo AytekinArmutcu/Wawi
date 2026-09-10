@@ -183,6 +183,20 @@ async def startup_event():
             "bereits Dubletten in der Sammlung - erst bereinigen, dann neu starten."
         ) from exc
 
+    # Versandprotokoll (AUDIT.md #7): gelesen wird es immer je Beleg, gesucht
+    # wird darin nach Kunde, Lieferant und Absender. Kein Unique-Index - ein
+    # Beleg darf mehrfach an dieselbe Adresse gehen, das ist keine Dublette,
+    # sondern ein zweiter Versand und genau das, was das Protokoll zeigen soll.
+    try:
+        await db.sent_emails.create_index(
+            [("document_type", 1), ("document_id", 1), ("sent_at", -1)],
+            name="sent_email_beleg")
+        await db.sent_emails.create_index("customer_id", name="sent_email_customer")
+        await db.sent_emails.create_index("supplier_id", name="sent_email_supplier")
+        await db.sent_emails.create_index("sent_by", name="sent_email_user")
+    except Exception as exc:  # ein fehlender Index bremst, er verfaelscht nichts
+        logger.warning(f"Indizes auf sent_emails nicht angelegt: {exc}")
+
     # Start background worker for scheduled packing-item sends.
     #
     # **Die Referenz wird festgehalten** (AUDIT.md #44): asyncio haelt nur eine

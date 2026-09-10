@@ -21,6 +21,7 @@ from services.customer_analytics import (
     compute_sales_stats,
 )
 from .helpers import (
+    MAX_LISTE, STANDARD_LISTE, alle_dokumente, uebersicht,
     auskunft,
     generate_customer_number,
     generate_interessent_number,
@@ -35,13 +36,8 @@ import logging
 
 router = APIRouter()
 
-#: Standardgroesse einer Liste. Hoch genug, dass ein Verpackungshaendler mit
-#: Jahren Historie sie im Alltag nicht erreicht - und wenn doch, sagt es der
-#: Header `X-Truncated` (AUDIT.md #20).
-STANDARD_LISTE = 2000
-
-#: Harte Obergrenze, damit ein `?limit=999999` nicht die ganze Sammlung zieht.
-MAX_LISTE = 10000
+# `STANDARD_LISTE` und `MAX_LISTE` kommen seit AUDIT.md #41 aus
+# `helpers/listen` - dort stehen sie fuer alle Uebersichten an einer Stelle.
 
 logger = logging.getLogger(__name__)
 
@@ -368,9 +364,14 @@ async def create_customer_history(customer_id: str, history_data: CustomerHistor
 
 
 @router.get("/customers/{customer_id}/history", response_model=List[CustomerHistory])
-async def get_customer_history(customer_id: str, current_user: User = Depends(get_current_user)):
-    """Get history for a customer"""
-    history = await get_db().customer_history.find({"customer_id": customer_id}).sort("timestamp", -1).to_list(1000)
+async def get_customer_history(customer_id: str, antwort: Response,
+                               skip: int = 0, limit: int = STANDARD_LISTE,
+                               current_user: User = Depends(get_current_user)):
+    """Kontakthistorie eines Kunden."""
+    # Kappung nicht mehr stillschweigend (AUDIT.md #41).
+    history = await uebersicht(get_db(), "customer_history",
+                               {"customer_id": customer_id}, antwort=antwort,
+                               skip=skip, limit=limit, sortierung="timestamp")
     return [CustomerHistory(**item) for item in history]
 
 
@@ -434,8 +435,14 @@ async def get_customer_documents(customer_id: str, current_user: User = Depends(
         {"customer_id": customer_id},
         {"_id": 0, "id": 1, "invoice_number": 1, "created_at": 1, "status": 1, "gross_total": 1},
     ).sort("created_at", -1).limit(100).to_list(100)
-    credit_notes = await db.credit_notes.find({"customer_id": customer_id}).sort("created_at", -1).to_list(1000)
-    packing_lists = await db.packing_lists.find({"customer_id": customer_id}).sort("created_at", -1).to_list(1000)
+    # Die Zeitachse zaehlt am Ende („12 Belege") - dafuer muss sie
+    # vollstaendig sein (AUDIT.md #41).
+    credit_notes = await alle_dokumente(db, "credit_notes",
+                                        {"customer_id": customer_id},
+                                        zweck="Die Belegzeitachse")
+    packing_lists = await alle_dokumente(db, "packing_lists",
+                                         {"customer_id": customer_id},
+                                         zweck="Die Belegzeitachse")
 
     documents = build_documents_timeline(invoices, credit_notes, packing_lists)
 

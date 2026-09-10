@@ -15,6 +15,7 @@ import EmailModal from './purchase-order-detail/EmailModal';
 import TemplateManagerModal from './purchase-order-detail/TemplateManagerModal';
 import DecorateArticleModal from './purchase-order-detail/DecorateArticleModal';
 import AuditLogCard from '../shared/AuditLogCard';
+import Versandprotokoll from '../shared/Versandprotokoll';
 import { loadTemplateSchema } from '../shared/templateSchema';
 import { usePrintFiles } from '../shared/usePrintFiles';
 import { buildDecoratableFields } from '../shared/decorationFields';
@@ -613,6 +614,14 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
             setShowTemplateDropdown={setShowTemplateDropdown}
             insertTemplate={insertTemplate}
             onShowTemplateManager={() => setShowTemplateManager(true)}
+          />
+
+          {/* Wohin ist der Beleg gegangen (AUDIT.md #7) */}
+          <Versandprotokoll
+            apiClient={apiClient}
+            pfad="/purchase-orders"
+            id={order.id}
+            reloadKey={order.updated_at}
           />
 
           {/* Änderungs-Historie */}

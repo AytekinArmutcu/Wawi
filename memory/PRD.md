@@ -5190,3 +5190,324 @@ Im Browser gegen das gebaute Bundle geprüft: Anmeldung, Dashboard, Sidebar
 `localStorage.user` enthält genau `id`, `role`, `first_name`, `last_name`,
 `permissions` — keine Adresse, kein `created_at`. Keine Konsolenfehler.
 `npx craco build` meldet „Compiled successfully".
+
+---
+
+### Gekappte Übersichten (Audit-Befund #41) – 2026-09-09
+
+**Problem.** Dreizehn Belegübersichten lasen mit `to_list(1000)` bzw.
+`to_list(5000)` — ohne Seitenzahl, ohne Hinweis. Bei rund 1.000 Belegen im
+Jahr verschwinden damit die **ältesten** wortlos: die Rechnungen von 2025 sind
+irgendwann nicht mehr da, und die Suche in der Tabelle findet sie nicht, weil
+sie gar nicht geladen sind.
+
+Dahinter steckten aber zwei verschiedene Fehler, und sie brauchen zwei
+verschiedene Antworten:
+
+| | Beispiel | Antwort |
+|---|---|---|
+| **Übersicht** — man blättert darin | Rechnungen, Angebote, ABs | Seitenzahl + Hinweis + Filter |
+| **Summe / Arbeitsliste** — es gibt keine zweite Seite | Kundenguthaben, Mahnwesen, Produktionsplan | **vollständig lesen** |
+
+**Fix, Teil 1: die Übersichten.** `routes/helpers/listen.py` verallgemeinert,
+was #20 für Kunden und Produkte eingeführt hat: `?skip=`/`?limit=` (gedeckelt),
+`X-Total-Count` und `X-Truncated`, dazu `?q=` und `?jahr=`. Der
+Response-Interceptor des Frontends macht aus `X-Truncated` schon seit #20
+einen Hinweis — der greift jetzt für alle dreizehn.
+
+> **Der Jahresfilter läuft über die Belegnummer, nicht über ein Datum.**
+> `created_at` liegt je nach Erzeuger als ISO-Zeichenkette oder als BSON-Date
+> vor (§5.5a) — MongoDB vergleicht erst nach BSON-Typ, ein `$gte`/`$lt` darauf
+> liefert also stillschweigend das Falsche. Die Nummer trägt das Jahr ohnehin
+> in der Mitte (`ANG-2026-00001`, §5.3) und ist immer eine Zeichenkette. `jahr`
+> geht durch `int()`, sonst wäre der Parameter ein Regex-Fragment in einer
+> Query (dieselbe Falle wie #26/#27).
+
+> **`uebersicht_filter` verbindet mit `$and`, nicht per `dict`-Update.**
+> `such_filter` bringt ein `$or` mit, und ein aufrufereigener Filter kann ein
+> zweites mitbringen — ein flaches Update verlöre eines davon stillschweigend.
+
+**Fix, Teil 2: was nicht gekappt werden darf.** `alle_dokumente` liest
+vollständig und bricht oberhalb von `MAX_VOLLSTAENDIG` mit einem Fehler ab,
+statt eine zu kleine Zahl auszuliefern. Betroffen waren:
+
+* **Kundenguthaben** — summierte die ersten 1.000 offenen Gutschriften; ab der
+  1.001. war das Guthaben des Kunden schlicht zu niedrig.
+* **Mahn-Zusammenfassung** und die **Liste der überfälligen Rechnungen** — wer
+  dort gekappt wird, wird nie gemahnt.
+* **Provisionsabrechnung** — sie wird ausgezahlt.
+* **Produktionsplan**, **Wareneingang**, **Warenausgang** — Arbeitslisten. Was
+  dort fehlt, wird nicht produziert, nicht eingebucht, nicht abgeholt. Diese
+  drei hat erst der Sucher im Test gefunden; im Befund stehen sie nicht.
+* **Gedruckte Pickliste** — der fehlende Rest schickt jemanden mit halber Ware
+  los.
+* **Belegzeitachse** des Kunden — sie zählt am Ende („12 Belege").
+
+**Oberfläche.** `shared/JahrFilter.jsx` an einer Stelle, eingebunden in
+Rechnungen, Angebote, Auftragsbestätigungen und Bestellungen. Der Filter geht
+an den **Server** — ein Jahresfilter, der nur die geladene Liste durchsucht,
+hilft genau dort nicht, wo er gebraucht wird. Die Jahresliste ist bewusst
+nicht aus den geladenen Belegen abgeleitet: genau die fehlenden Jahre stünden
+dann nicht zur Wahl.
+
+**Was offen bleibt.** Die Seiten laden weiterhin eine Seite (2.000 Belege) und
+filtern den Rest im Browser; sie blättern nicht. Bis 2.000 Belegen je Art ist
+das richtig und schnell, darüber sagt die Anwendung Bescheid und der
+Jahresfilter führt zum Ziel. Echtes Blättern mit serverseitiger Sortierung
+wäre der nächste Schritt — er gehört zur UI-Arbeit, nicht zu diesem Befund.
+Neun der dreizehn Übersichten haben noch keinen Jahresfilter in der
+Oberfläche; ihre Parameter gibt es, die Knöpfe fehlen. Betroffen sind
+Arbeitslisten (Pickliste, Fracht, Lieferschein), die sich mit der Abarbeitung
+leeren, und Listen ohne eigenen Nummernkreis.
+
+**Betroffene Dateien:** `backend/routes/helpers/listen.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/sales.py`,
+`backend/routes/purchase.py`, `backend/routes/invoices.py`,
+`backend/routes/logistics.py`, `backend/routes/warehouse.py`,
+`backend/routes/customers.py`, `backend/routes/articles.py`,
+`frontend/src/components/shared/JahrFilter.jsx` (neu),
+`frontend/src/components/accounting/OutgoingInvoicesTab.js`,
+`frontend/src/components/sales/SalesQuotesPage.js`,
+`frontend/src/components/sales/OrderConfirmationsPage.js`,
+`frontend/src/components/purchase/PurchaseOrdersPage.js`,
+`backend/tests/test_uebersichten_kappung.py` (neu), `AUDIT.md`, `CLAUDE.md`.
+
+**Verifikation.** `pytest tests/test_uebersichten_kappung.py` → **68 passed**,
+nichts übersprungen (eine Fixture legt in den drei Sammlungen, die in einer
+Testdatenbank leer bleiben, je zwei Datensätze an — sonst wären genau diese
+Endpunkte ungetestet). Gegen den Stand **ohne** #41 lässt sich das direkt
+gegenüberstellen: dort liefert `?limit=1` bei den Rechnungen **112** Einträge
+und keine einzige Kopfzeile, hier **1** Eintrag mit `X-Total-Count` und
+`X-Truncated`. Ein Sucher hält fest, dass keine Belegsammlung mehr an einer
+festen Zahl hängt — er hat die drei Arbeitslisten gefunden, die im Befund
+fehlen. `npx craco build` meldet „Compiled successfully".
+
+---
+
+### Sicherung von Datenbank und Uploads (Audit-Befund #37) – 2026-09-09
+
+**Problem.** „Backup" war ein von Hand getipptes `mongodump --gzip` ins
+Home-Verzeichnis: unverschlüsselt, ohne Rotation, ohne Kopie außerhalb des
+Servers — und **ohne die Uploads**. Die Eingangsrechnungen und die
+Frachtdokumente liegen in eigenen Volumes (`incoming_invoices`,
+`freight_docs`); ein Dump der Datenbank allein hätte nach einem Ausfall Belege
+wiederhergestellt, deren Dateien fehlen. Die Anleitung markierte das selbst
+als offen.
+
+**Fix.** `deploy/backup.sh` macht daraus einen Vorgang: Datenbank, beide
+Volumes, Manifest, GnuPG/AES-256, **Gegenlesen**, Off-Site-Kopie, Rotation.
+Dazu `deploy/restore.sh`, `deploy/wawi-backup.service` und `.timer`.
+
+> **Schritt 5 ist kein Beiwerk.** Jede frisch geschriebene Sicherung wird
+> sofort wieder entschlüsselt und ihr Inhalt geprüft. Ohne das fällt eine
+> kaputte Passphrase, ein volles Dateisystem oder ein abgebrochenes `gpg` erst
+> am Tag des Ausfalls auf.
+
+> **Aufgeräumt wird zuletzt.** Andersherum räumte ein Lauf die alten
+> Sicherungen weg und scheiterte danach an der neuen — und man hätte gar keine
+> mehr.
+
+> **Die Passphrase steht nicht in `server.env`.** Dort steht auch das
+> Datenbankpasswort; wer beides hat, hat Sicherung und Schlüssel in einem
+> Griff. Sie liegt in `/etc/wawi/backup.passphrase` mit Modus 600, und das
+> Skript weigert sich zu laufen, wenn die Rechte weiter sind.
+
+**Wiederherstellung mit drei Gängen.** Ohne einen davon tut `restore.sh`
+nichts — ein Wiederherstellen aus Versehen wäre schlimmer als gar keines:
+
+| | |
+|---|---|
+| `--anschauen` | zeigt nur das Manifest |
+| `--probe` | spielt die Datenbank als `business_central_probe` ein, fasst Uploads und Echtbestand nicht an |
+| `--ernstfall` | Datenbank **und** Uploads, nach Eingabe von `JA, WIEDERHERSTELLEN`, mit angehaltenem Backend |
+
+**Zwei Dinge hat erst die Generalprobe gefunden:**
+
+1. **Das Bind-Mount für das Zwischenergebnis.** Die erste Fassung schrieb die
+   Volume-Archive über `-v "$ARBEIT":/ziel` — ein Pfad, den der Docker-Daemon
+   sehen muss. Auf dem Server trifft das zu, aber es machte den Ablauf
+   unprüfbar, sobald man ihn woanders nachstellt. Jetzt kommt das Archiv über
+   **stdout** herein bzw. über **stdin** zurück; ein Mount weniger ist ohnehin
+   richtig.
+2. **`server.env` wurde ausgeführt statt gelesen.** `set -a; . "$UMGEBUNG"`
+   machte aus einer Env-Datei Shell-Code: `BACKUP_VOLUMES=a b` ließ `b` als
+   Befehl laufen. In dieser Datei stehen Zugangsdaten — sie gehört gelesen.
+   Beide Skripte parsen jetzt `KEY=VALUE`, und die Volume-Liste ist
+   kommagetrennt wie `CORS_ORIGINS`.
+
+**`.gitattributes`** (neu): der Entwicklungsrechner steht auf
+`core.autocrlf=true`. Ohne die Regel bekäme `backup.sh` CRLF und der Server
+antwortete mit `/usr/bin/env: 'bash\r': No such file or directory` — nachts um
+03:20 im Journal, wo niemand hinsieht.
+
+**Was beim Betreiber offen bleibt** — und was keine Software erledigen kann:
+
+- `BACKUP_REMOTE` auf ein echtes Ziel setzen (z. B. Hetzner Storage Box). Ohne
+  das liegt die Sicherung neben dem Original und übersteht genau die Ausfälle,
+  die das Original auch überstanden hätte. Das Skript warnt bei jedem Lauf.
+- Die Passphrase an einem zweiten Ort verwahren. Ohne sie ist jede Sicherung
+  wertloses Rauschen, auch für den Betreiber.
+- Den Probelauf einmal im Quartal wirklich machen, an einem ruhigen Vormittag.
+
+**Betroffene Dateien:** `deploy/backup.sh` (neu), `deploy/restore.sh` (neu),
+`deploy/wawi-backup.service` (neu), `deploy/wawi-backup.timer` (neu),
+`deploy/server.env.example`, `deploy/README-Server.md` (neuer Abschnitt 10),
+`.gitattributes` (neu), `backend/tests/test_sicherung.py` (neu), `AUDIT.md`.
+
+**Verifikation.** `pytest tests/test_sicherung.py` → **36 passed**. Die Tests
+prüfen, was sich am Skript festmachen lässt: Syntax (`bash -n`),
+Ausführbar-Bit **im Git-Index** (NTFS kennt keines), LF-Zeilenenden,
+Abdeckung beider Volumes, Verschlüsselung, Gegenlesen, Reihenfolge von
+Kopie und Rotation, und dass die Wiederherstellung ohne Schalter nichts tut.
+
+Der **vollständige Durchlauf** ist einmal von Hand gelaufen — in einem
+Linux-Container mit Zugriff auf den Docker-Daemon, gegen die Wegwerf-Datenbank
+`wawi_audit_test` und zwei Wegwerf-Volumes:
+
+| Schritt | Ergebnis |
+|---|---|
+| Sicherung | 284 KB, kein Klartext in der Datei |
+| Gegenlesen | Manifest, Datenbank und beide Volumes gefunden |
+| falsche Passphrase | Zugriff verweigert |
+| ohne Schalter | `restore.sh` tut nichts |
+| Probe-Wiederherstellung | 36 Sammlungen, 2.224 Dokumente |
+| Zahlenvergleich | 625 Rechnungen im Original, **625** in der Probe |
+| Volume-Inhalt | Datei kam wortgleich zurück |
+
+Danach Probe-Datenbank und Wegwerf-Volumes wieder entfernt; `business_central`
+war zu keinem Zeitpunkt beteiligt.
+
+---
+
+### Empfänger und Versandprotokoll (Audit-Befund #7, zweite Hälfte) – 2026-09-10
+
+**Problem.** Der *Inhalt* einer Mail war seit dem 2026-09-09 gebändigt — der
+**Empfänger** nicht. Er kam als freier Text aus dem Request. Damit ging ein
+echtes Angebot mit Preisen, Adressen und Ansprechpartnern an jede Adresse der
+Welt, abgeschickt mit Absender und Briefkopf der Firma. Und es blieb nichts
+davon übrig: versendete Mails standen **nirgends** im System, die einzige
+Kopie lag bei Resend. Die Frage „wo ist dieses Angebot hingegangen?" war nicht
+zu beantworten.
+
+Nach dem Escaping des Freitextes ist das kein Phishing-Problem mehr — die Mail
+kann keine fremden Links und kein fremdes Layout tragen. Es ist ein
+**Vertraulichkeitsproblem**: ein vollständiger Beleg an einen Empfänger, der
+ihn nichts angeht.
+
+**Entscheidung.** Zwei Wege standen zur Wahl und wurden beide genommen:
+
+- **C — die Adresse muss zum Beleg gehören.** Erlaubt sind die hinterlegten
+  Adressen des Kunden bzw. Lieferanten *dieses* Belegs (Stammfelder **und**
+  Ansprechpartner), weitere Adressen auf **derselben Domain**, Mitarbeiter und
+  die Firma selbst.
+- **D — jeder gelungene Versand steht am Beleg** (`sent_emails`).
+
+**Warum die Domain und keine harte Positivliste.** „Schicken Sie das bitte auch
+an meinen Kollegen in der Disposition" ist der Alltag. Eine harte Liste machte
+daraus einen Anruf beim Vertrieb und einen neuen Stammdatensatz. Sicherheit,
+die den Arbeitstag anhält, wird nach zwei Wochen umgangen — dann geht der Beleg
+über das private Mailprogramm raus, und dort sieht ihn niemand mehr.
+
+**Fix.** Neu `routes/helpers/versand.py`:
+
+| Helfer | Aufgabe |
+|---|---|
+| `erlaubte_adressen` | Adressen und Domains eines Belegs, plus Mitarbeiter/Firma |
+| `herkunft_von` | Einstufung ohne Datenbank: `stamm` / `domain` / `intern` / `frei` |
+| `pruefe_empfaenger` | 403 für einen Mitarbeiter bei `frei`; Admins dürfen darüber hinaus |
+| `protokolliere` | ein Eintrag in `sent_emails` — **nach** `assert_mail_versendet` |
+| `protokoll` | das Protokoll eines Belegs, neueste Mail zuerst |
+
+Angewandt auf alle sechs Versender: Angebot, Auftragsbestätigung, Rechnung,
+Einkaufsanfrage, Bestellung und die Abweichungs-Mail des Wareneingangs.
+
+**Vier Entscheidungen, die man leicht übersieht:**
+
+- **Freemail-Domains öffnen die Nachbarschaft nicht.** Ein Kunde mit einer
+  `@gmail.com`-Adresse ist im Handel normal. Zählte seine Domain, wäre jede
+  Privatadresse der Welt wieder erlaubt — die Regel hätte sich selbst
+  aufgehoben. Als **exakte** Stammadresse bleibt sie gültig. Die Liste enthält
+  auch `qq.com` und `163.com`: die Lieferanten dieses Hauses sitzen in
+  Ostasien.
+- **Die Einkaufsanfrage kennt alle Lieferanten** (`alle_lieferanten=True`). Ihr
+  Versand-Dialog bietet sie bewusst alle an, nicht nur die der Anfrage
+  (CLAUDE.md §5.9) — eine Nachproduktion geht regelmäßig an ein zweites Haus.
+  Das hier einzuschränken hieße, eine dokumentierte Arbeitsweise zu brechen.
+  Ausgeschlossen bleibt trotzdem alles, was gar kein Geschäftspartner ist. Beim
+  **Angebot** gilt das nicht: dort bleibt es beim Kunden des Belegs.
+- **Administratoren dürfen darüber hinaus.** Nicht aus Bequemlichkeit — den
+  Fall gibt es (Steuerberater, Spediteur, Handelsvertreter des Kunden), und der
+  einzige andere Ausweg wäre, für jeden Einzelfall einen Ansprechpartner in die
+  Stammdaten zu erfinden. Damit verdürbe man genau die Daten, auf denen die
+  Regel steht. Der Versand steht dann als `frei` im Protokoll und ist
+  auffindbar.
+- **Die Abweichungs-Mail geht nur an den Kunden.** Der Dialog belegt das Feld
+  mit `customer_email` vor (CLAUDE.md §5.5); der Lieferant steht deshalb nicht
+  in der Positivliste. Was er von einer Unterlieferung erfährt, entscheidet der
+  Einkauf über die Bestellung.
+
+**Warum eine eigene Sammlung und kein Feld am Beleg.** Ein Protokoll im Beleg
+verschwindet mit ihm und lässt sich nicht quer abfragen — „welche Belege gingen
+im letzten Quartal an eine fremde Domain?" ist die Frage, die man im Ernstfall
+stellt. `sent_emails` steht deshalb auch in der Auskunft (§5.12): in der
+Kunden- und Lieferantenauskunft über `customer_id`/`supplier_id`, in der
+Mitarbeiterauskunft über `sent_by` — dort aber **ohne** `recipient`. „Hat Beleg
+X am Tag Y verschickt" ist die Angabe über den Mitarbeiter; **wer** ihn bekommen
+hat, gehört in dessen eigene Auskunft (Art. 15 Abs. 4).
+
+Aus demselben Grund tragen die Einträge der **Einkaufsseite** keinen
+`customer_id`: sonst stünde die Lieferantenadresse in der Kundenauskunft —
+genau die Bezugsquelle, die `INTERN_IM_KUNDENEXPORT` sonst herausnimmt.
+
+**Frontend.** `shared/Versandprotokoll.jsx` — eine aufklappbare Karte, die erst
+erscheint, wenn etwas verschickt wurde. Eingebunden auf der Detailseite von
+Angebot, Auftragsbestätigung, Bestellung und Einkaufsanfrage; die Rechnung hat
+keine Detailseite, dort steht sie im Versand-Dialog, und das ist ohnehin die
+Stelle, an der die Frage aufkommt: ist die schon raus? Markiert wird nur, was
+vom Normalfall abweicht — „gleiche Domain", „intern", „fremde Adresse".
+
+**Bewusst nicht gespiegelt:** die Regel läuft nur serverseitig. Eine
+Vorprüfung im Browser wäre eine sechste Spiegelung (CLAUDE.md §7) und liefe
+irgendwann auseinander; stattdessen sagt die Absage im Klartext, wie es doch
+geht — Ansprechpartner hinterlegen oder von einem Administrator senden lassen.
+
+**Betroffene Dateien:** `backend/routes/helpers/versand.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/helpers/nutzer.py`
+(`sent_by` in `NUTZER_FELDER`), `backend/routes/helpers/auskunft.py`,
+`backend/routes/sales.py`, `backend/routes/purchase.py`,
+`backend/routes/invoices.py`, `backend/routes/warehouse.py`,
+`backend/server.py` (Indizes), `frontend/src/components/shared/Versandprotokoll.jsx`
+(neu), `SalesQuoteDetailPage.js`, `OrderConfirmationDetailPage.js`,
+`PurchaseOrderDetailPage.js`, `PurchaseInquiryDetailPage.js`,
+`accounting/modals/EmailModal.js`, `accounting/OutgoingInvoicesTab.js`,
+`backend/tests/test_versandprotokoll.py` (neu), `AUDIT.md`, `CLAUDE.md`.
+
+**Verifikation.** `pytest tests/test_versandprotokoll.py` → **41 passed**.
+**Kein `send-email` wird dabei aufgerufen** — Resend verschickt mit gültigem Key
+echte Post an echte Kundenadressen (CLAUDE.md §5.9). Geprüft sind stattdessen:
+
+- die Regel selbst als Unit-Test, samt Freemail-Fall und dem Leck, um den es
+  geht (Angebot von Kunde A an Kunde B);
+- ein **Sucher** über alle Funktionen unter `routes/`, die `send_email` rufen:
+  jede muss `pruefe_empfaenger` **vor** dem Versand und `protokolliere`
+  **nach** `assert_mail_versendet` aufrufen. Der Sucher findet die sechs
+  vorhandenen Versender und schlägt fehl, sobald einer davon die Prüfung
+  verliert — gegengeprüft, indem sie in `invoices.py` versuchsweise entfernt
+  wurde;
+- ein Test, dass die Lese-Endpunkte in einem Router mit Modul-Wächter liegen —
+  wanderte ein `/mails` nach `auth.py` oder `dashboard.py`, sähe jeder
+  Angemeldete jedes Versandprotokoll;
+- die Lese-Endpunkte gegen die laufende API, mit direkt eingesetzten
+  Protokollzeilen (`sent_emails` ist eine neue Sammlung; gelöscht wird
+  ausschließlich über die eigenen IDs).
+
+`npx craco build` → **Compiled successfully**; `eslint.undefcheck.mjs` → 0 Fehler.
+
+A/B-Lauf über die gesamte Suite gegen den Stand unmittelbar davor (#37):
+**179 failed / 1580 passed / 95 skipped / 9 errors**, Fehler-ID-Mengen mit
+**188 zu 188 deckungsgleich** — null Unterschiede in beide Richtungen. Die
+41 zusätzlichen `passed` sind die neuen Tests.
+
+**Offen beim Betreiber:** für `sent_emails` ist **keine Löschfrist** festgelegt.
+Das Protokoll enthält Empfängeradressen und wächst mit jedem Versand; eine
+Aufbewahrungsdauer ist eine Entscheidung, keine Programmierfrage.

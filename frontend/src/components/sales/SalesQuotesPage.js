@@ -8,6 +8,7 @@ import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSor
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { useToast } from '../../hooks/use-toast';
+import JahrFilter from '../shared/JahrFilter';
 const SalesQuotesPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -49,9 +50,15 @@ const SalesQuotesPage = ({ apiClient }) => {
   // Ersteller-Filter (Mehrfachauswahl), Vorbelegung = nur eigene Angebote
   const [creatorFilters, setCreatorFilters] = useState(getDefaultCreatorFilters);
 
+  // Der Jahresfilter geht an den **Server** (AUDIT.md #41): ohne ihn kommen
+  // nur die 2.000 neuesten Belege an, und die Suche in dieser Tabelle findet
+  // einen aelteren nie - er ist gar nicht geladen.
+  const [jahr, setJahr] = useState(0);
+
   useEffect(() => {
     fetchData();
-  }, []);
+    // Absichtlich nur `jahr`: `fetchData` haengt am gesamten Seiten-State.
+  }, [jahr]);
 
   useEffect(() => {
     if (duplicateFrom || stockArticleId) setShowForm(true);
@@ -60,7 +67,7 @@ const SalesQuotesPage = ({ apiClient }) => {
   const fetchData = async () => {
     try {
       const [quotesRes, foldersRes, usersRes] = await Promise.all([
-        apiClient.get('/sales-quotes'),
+        apiClient.get('/sales-quotes', { params: jahr ? { jahr } : {} }),
         apiClient.get('/quote-folders'),
         apiClient.get('/users').catch(() => ({ data: [] }))
       ]);
@@ -545,6 +552,8 @@ const SalesQuotesPage = ({ apiClient }) => {
           onChange={setCreatorFilters}
           testId="quote-creator-filter"
         />
+        {/* Geht an den Server, nicht an die geladene Liste (AUDIT.md #41). */}
+        <JahrFilter jahr={jahr} onChange={setJahr} />
       </div>
 
       <div className="card">

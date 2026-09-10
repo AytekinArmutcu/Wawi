@@ -8,6 +8,7 @@ import uuid
 
 from models import User, UserRole, Article, ArticleCreate, ArticleVariant
 from .helpers import (
+    MAX_LISTE, STANDARD_LISTE,
     get_db, get_current_user,
     generate_variant_property_hash, find_duplicate_variant,
     generate_variant_article_number,
@@ -18,13 +19,8 @@ from .helpers import (
 )
 router = APIRouter()
 
-#: Standardgroesse einer Liste. Hoch genug, dass ein Verpackungshaendler mit
-#: Jahren Historie sie im Alltag nicht erreicht - und wenn doch, sagt es der
-#: Header `X-Truncated` (AUDIT.md #20).
-STANDARD_LISTE = 2000
-
-#: Harte Obergrenze, damit ein `?limit=999999` nicht die ganze Sammlung zieht.
-MAX_LISTE = 10000
+# `STANDARD_LISTE` und `MAX_LISTE` kommen seit AUDIT.md #41 aus
+# `helpers/listen` - dort stehen sie fuer alle Uebersichten an einer Stelle.
 
 
 # ============================================================================

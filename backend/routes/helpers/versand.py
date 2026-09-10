@@ -1,0 +1,250 @@
+"""
+Wer bekommt Post, und wovon bleibt eine Spur (AUDIT.md #7).
+
+Der Inhalt einer Mail ist seit `utils/mail_guard.py` gebaendigt: Freitext wird
+escaped, Anhaenge sind auf Typ und Groesse geprueft, die Abweichungs-Mail
+haengt zwingend an einer Bestellposition. Offen blieb der **Empfaenger** - er
+war ein freies Textfeld. Damit ging ein echtes Angebot mit Preisen, Adressen
+und Ansprechpartnern an jede Adresse der Welt, abgeschickt mit dem Briefkopf
+der Firma, und **es blieb nichts davon uebrig**: versendete Mails standen
+nirgends im System, die einzige Kopie lag bei Resend.
+
+Zwei Haelften, die zusammengehoeren:
+
+**C - der Empfaenger muss etwas mit dem Beleg zu tun haben.** Erlaubt ist eine
+Adresse, die im System steht (Kunde oder Lieferant *dieses* Belegs, ein
+Mitarbeiter, die Firma selbst) - oder eine Adresse auf **derselben Domain**.
+Die Domain ist der Punkt: "schicken Sie das bitte auch an meinen Kollegen in
+der Disposition" ist der Alltag, und eine harte Positivliste haette daraus
+einen Anruf beim Vertrieb und einen neuen Stammdatensatz gemacht. Sicherheit,
+die den Arbeitstag anhaelt, wird nach zwei Wochen umgangen - dann geht der
+Beleg eben ueber Outlook raus, und dort sieht ihn niemand mehr.
+
+**D - jeder Versand steht am Beleg.** `sent_emails` haelt fest, wer wann
+welchen Beleg an welche Adresse geschickt hat. Das schraenkt nichts ein und
+wirkt erst hinterher - aber es ist das Einzige, was die Frage "wo ist dieses
+Angebot hingegangen?" ueberhaupt beantworten kann.
+
+**Warum eine eigene Sammlung und kein Feld am Beleg.** Ein Protokoll, das im
+Beleg liegt, verschwindet mit ihm und laesst sich nicht quer abfragen -
+"welche Belege gingen im letzten Quartal an eine fremde Domain?" ist genau die
+Frage, die man im Ernstfall stellt. Die Sammlung steht deshalb auch in der
+Auskunft (`helpers/auskunft.py`, CLAUDE.md 5.12): ein Versandprotokoll ist
+eine Angabe ueber den Empfaenger.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import HTTPException
+
+from models import User, UserRole
+
+from .listen import alle_dokumente
+from .nutzer import mit_namen
+
+#: E-Mail-Felder der Stammsaetze. Die Ansprechpartner (`contacts[].email`)
+#: kommen in beiden Faellen dazu.
+KUNDEN_MAILFELDER = ("email_order_confirmation", "email_invoices")
+LIEFERANTEN_MAILFELDER = ("email_inquiries", "email_orders", "email_print_data")
+
+#: Domains, die **nicht** fuer die Domain-Regel zaehlen.
+#:
+#: Ein Kunde mit einer `@gmail.com`-Adresse ist im Handel voellig normal - aber
+#: wer daraus ableitete "alles auf dieser Domain gehoert zusammen", haette
+#: gerade die Regel aufgehoben, um die es geht: jede Privatadresse der Welt
+#: waere wieder erlaubt. Als **exakte** Stammadresse bleiben sie natuerlich
+#: gueltig, nur eben nicht als Tor fuer ihre Nachbarn.
+FREEMAIL = frozenset({
+    "gmail.com", "googlemail.com", "hotmail.com", "hotmail.de", "hotmail.co.uk",
+    "outlook.com", "outlook.de", "live.com", "live.de", "msn.com",
+    "windowslive.com",
+    "web.de", "gmx.de", "gmx.net", "gmx.at", "gmx.ch", "gmx.com",
+    "t-online.de", "freenet.de", "arcor.de", "online.de", "mail.de",
+    "yahoo.com", "yahoo.de", "ymail.com", "aol.com",
+    "icloud.com", "me.com", "mac.com",
+    "posteo.de", "protonmail.com", "proton.me", "tutanota.com", "mailbox.org",
+    "yandex.com", "yandex.ru", "mail.ru",
+    # Ostasien und Tuerkei - dort sitzen die Lieferanten dieses Hauses.
+    "qq.com", "163.com", "126.com", "sina.com", "foxmail.com",
+    "naver.com", "hanmail.net", "daum.net",
+})
+
+#: Woher der Empfaenger stammt. Steht so im Protokoll.
+STAMM = "stamm"      # genau diese Adresse ist hinterlegt
+DOMAIN = "domain"    # dieselbe Domain wie eine hinterlegte Adresse
+INTERN = "intern"    # ein Mitarbeiter oder die Firma selbst
+FREI = "frei"        # keins davon - nur Administratoren, und dann protokolliert
+
+#: Belegarten des Protokolls -> (Sammlung, Nummernfeld, Bezeichnung).
+BELEGARTEN = {
+    "sales_quote": ("sales_quotes", "quote_number", "Angebot"),
+    "order_confirmation": ("order_confirmations", "confirmation_number",
+                           "Auftragsbestaetigung"),
+    "purchase_inquiry": ("purchase_inquiries", "inquiry_number", "Einkaufsanfrage"),
+    "purchase_order": ("purchase_orders", "order_number", "Bestellung"),
+    "invoice": ("invoices", "invoice_number", "Rechnung"),
+}
+
+
+def domain_von(adresse: str) -> str:
+    """Der Teil hinter dem ``@``, klein geschrieben."""
+    return (adresse or "").strip().lower().rpartition("@")[2]
+
+
+def _sammle(quelle: dict, felder) -> set:
+    """Alle Adressen eines Stammsatzes: feste Felder plus Ansprechpartner."""
+    adressen = set()
+    for feld in felder:
+        wert = quelle.get(feld)
+        if wert:
+            adressen.add(str(wert).strip().lower())
+    for kontakt in quelle.get("contacts") or []:
+        if isinstance(kontakt, dict) and kontakt.get("email"):
+            adressen.add(str(kontakt["email"]).strip().lower())
+    return adressen
+
+
+async def erlaubte_adressen(db, *, kunden_ids=(), lieferanten_ids=(),
+                            alle_lieferanten: bool = False) -> tuple:
+    """``(adressen, domains, interne)`` fuer einen Beleg.
+
+    ``adressen`` und ``domains`` gehoeren zum Beleg, ``interne`` sind die
+    Mitarbeiter und die Firma selbst - die stehen jedem Beleg offen, denn eine
+    Mail an sich selbst zur Kontrolle ist Alltag und verlaesst das Haus nicht.
+    """
+    kunden_ids = [k for k in kunden_ids if k]
+    lieferanten_ids = [l for l in lieferanten_ids if l]
+
+    adressen: set = set()
+
+    if kunden_ids:
+        projektion = {"_id": 0, "contacts": 1}
+        projektion.update({f: 1 for f in KUNDEN_MAILFELDER})
+        for kunde in await db.customers.find(
+                {"id": {"$in": kunden_ids}}, projektion).to_list(len(kunden_ids)):
+            adressen |= _sammle(kunde, KUNDEN_MAILFELDER)
+
+    projektion = {"_id": 0, "contacts": 1}
+    projektion.update({f: 1 for f in LIEFERANTEN_MAILFELDER})
+    if alle_lieferanten:
+        # Nur die Einkaufsanfrage: ihr Versand-Dialog bietet **alle**
+        # Lieferanten an, nicht nur die der Anfrage - "mal geht eine
+        # Nachproduktion an einen zweiten Lieferanten" (CLAUDE.md 5.9). Das
+        # ist gewolltes Verhalten; es hier einzuschraenken hiesse, eine
+        # dokumentierte Arbeitsweise zu brechen. Ein Angebot an einen
+        # **Kunden** waere etwas anderes - dort bleibt es beim Beleg.
+        for lieferant in await db.suppliers.find({}, projektion).to_list(None):
+            adressen |= _sammle(lieferant, LIEFERANTEN_MAILFELDER)
+    elif lieferanten_ids:
+        for lieferant in await db.suppliers.find(
+                {"id": {"$in": lieferanten_ids}}, projektion).to_list(len(lieferanten_ids)):
+            adressen |= _sammle(lieferant, LIEFERANTEN_MAILFELDER)
+
+    domains = {d for d in (domain_von(a) for a in adressen) if d and d not in FREEMAIL}
+
+    interne: set = set()
+    for nutzer in await db.users.find({}, {"_id": 0, "email": 1}).to_list(None):
+        if nutzer.get("email"):
+            interne.add(str(nutzer["email"]).strip().lower())
+    firma = await db.company_settings.find_one({}, {"_id": 0, "email": 1})
+    if firma and firma.get("email"):
+        interne.add(str(firma["email"]).strip().lower())
+    # Die eigene Domain zaehlt mit: eine neue Kollegin, die noch keinen Zugang
+    # hat, ist trotzdem kein fremder Empfaenger.
+    domains |= {d for d in (domain_von(a) for a in interne) if d and d not in FREEMAIL}
+
+    return adressen, domains, interne
+
+
+def herkunft_von(adresse: str, adressen: set, domains: set, interne: set) -> str:
+    """Wie die Adresse zum Beleg steht - ohne Datenbankzugriff, damit testbar."""
+    klein = (adresse or "").strip().lower()
+    if klein in adressen:
+        return STAMM
+    if klein in interne:
+        return INTERN
+    if domain_von(klein) in domains:
+        return DOMAIN
+    return FREI
+
+
+async def pruefe_empfaenger(db, adresse: str, current_user: User, *,
+                            kunden_ids=(), lieferanten_ids=(),
+                            alle_lieferanten: bool = False) -> str:
+    """Darf dieser Beleg an diese Adresse? Gibt die Herkunft zurueck.
+
+    Fuer einen Mitarbeiter ist ``frei`` das Ende: 403. **Administratoren duerfen
+    darueber hinaus** - nicht aus Bequemlichkeit, sondern weil es den Fall
+    wirklich gibt (der Steuerberater, der Spediteur, der Handelsvertreter des
+    Kunden) und weil der einzige andere Ausweg waere, fuer jeden Einzelfall
+    einen Ansprechpartner in die Stammdaten zu erfinden - womit man genau die
+    Daten verdirbt, auf denen die Regel steht. Der Versand steht dann als
+    ``frei`` im Protokoll und ist damit auffindbar.
+    """
+    adressen, domains, interne = await erlaubte_adressen(
+        db, kunden_ids=kunden_ids, lieferanten_ids=lieferanten_ids,
+        alle_lieferanten=alle_lieferanten)
+    herkunft = herkunft_von(adresse, adressen, domains, interne)
+    if herkunft == FREI and current_user is not None and current_user.role != UserRole.ADMIN:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"{adresse} gehoert nicht zu diesem Beleg. Erlaubt sind die "
+                "hinterlegten Adressen des Kunden oder Lieferanten, weitere "
+                "Adressen derselben Domain und Kollegen. Fuer eine fremde "
+                "Adresse: als Ansprechpartner im Stammsatz hinterlegen oder "
+                "von einem Administrator senden lassen."
+            ),
+        )
+    return herkunft
+
+
+async def protokolliere(db, *, belegart: str, beleg_id: str, belegnummer: str,
+                        empfaenger: str, herkunft: str, betreff: str,
+                        anhaenge, nutzer_id: str,
+                        kunde_id: str = None, lieferant_id: str = None) -> dict:
+    """Einen **gelungenen** Versand festhalten.
+
+    Aufgerufen wird das erst nach ``assert_mail_versendet`` - ein Eintrag im
+    Protokoll bedeutet "ist rausgegangen", nicht "wurde versucht". Ein
+    abgelehnter Empfaenger kommt gar nicht bis hierher; er scheitert vor dem
+    ersten Datenbankzugriff.
+
+    Gespeichert wird die **Nutzer-ID**, nicht die Adresse (CLAUDE.md 5.11), und
+    von den Anhaengen nur der **Name** - der Inhalt liegt ohnehin am Beleg, und
+    ein Protokoll mit eingebettetem Base64 waere nach einem Jahr groesser als
+    die Belege selbst.
+    """
+    eintrag = {
+        "id": str(uuid.uuid4()),
+        "document_type": belegart,
+        "document_id": beleg_id,
+        "document_number": belegnummer or "",
+        "recipient": (empfaenger or "").strip(),
+        "herkunft": herkunft,
+        "subject": betreff or "",
+        "attachments": [str(a.get("filename") or "") for a in (anhaenge or [])
+                        if isinstance(a, dict)],
+        "sent_by": nutzer_id,
+        "sent_at": datetime.now(timezone.utc),
+        "customer_id": kunde_id,
+        "supplier_id": lieferant_id,
+    }
+    await db.sent_emails.insert_one(dict(eintrag))
+    return eintrag
+
+
+async def protokoll(db, belegart: str, beleg_id: str) -> list:
+    """Das Protokoll eines Belegs, neueste Mail zuerst.
+
+    Vollstaendig (``alle_dokumente``, CLAUDE.md 5.10): eine gekappte Liste
+    beantwortete die Frage "ging der Beleg auch woandershin?" falsch, und zwar
+    ausgerechnet dann, wenn viel verschickt wurde.
+    """
+    eintraege = await alle_dokumente(
+        db, "sent_emails", {"document_type": belegart, "document_id": beleg_id},
+        projektion={"_id": 0}, zweck="Versandprotokoll eines Belegs")
+    eintraege.sort(key=lambda e: str(e.get("sent_at") or ""), reverse=True)
+    return await mit_namen(db, eintraege)

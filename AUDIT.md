@@ -63,7 +63,7 @@ Quick Win (Aufwand S) umsetzbar.
 | #1 Offene Registrierung | **erledigt** — Admin-Gate, Rollen-Dropdown raus, `create_admin.py` |
 | #5 WeasyPrint / Escaping | **erledigt** — Ressourcen-Filter an allen 5 Aufrufen, Nutzertexte escaped |
 | #6 Lagerentnahme (Race) | **erledigt** — atomares `$inc` mit Mengenfilter, Split reserviert vor dem Anlegen |
-| #7 Offenes Mail-Relay | **teilweise** — Freitext escaped, Anhänge begrenzt, Abweichungs-Mail an Beleg gebunden; Empfänger bleibt frei (siehe PRD) |
+| #7 Offenes Mail-Relay | **erledigt** — Freitext escaped, Anhänge begrenzt, Abweichungs-Mail an Beleg gebunden, Empfänger an Kunde/Lieferant des Belegs oder dessen Domain gebunden, jeder Versand steht im Protokoll |
 | #8 Datei-Upload / Stored XSS | **erledigt** — Endung, Größe und Typ geprüft, Typ aus der Endung, Vorschau nur für PDF |
 | #9 JWT im Query-String | **erledigt** — kurzlebige, pfadgebundene Download-Token; Access-Log aus |
 | #11 Konfiguration ungeschützt | **erledigt** — Geschäftsregeln admin-only und typgeprüft, Mail-Anlagen inhaltlich geprüft |
@@ -98,6 +98,8 @@ Quick Win (Aufwand S) umsetzbar.
 | #17 Beträge | **erledigt** — Rechnung, Angebot und AB rechnen über `document_totals` bzw. `recalculate_totals(customer=…)`; die Bestellung bleibt bewusst beim Regelsatz (Lieferantenseite) |
 | #39 Auskunft | **erledigt** — `GET /{kunden,lieferanten,users,commission-partners}/{id}/export` liefert die Art.-15-Auskunft als JSON; ein Sucher hält die Fundstellen-Tabelle gegen alle Sammlungen |
 | #35 Datenminimierung | **erledigt** — am Beleg steht die Nutzer-ID, im Freitext der Name; `User.full_name` gibt es jetzt wirklich; `localStorage.user` trägt nur noch `id`/`role`/Name/`permissions`. Migration: `migrate_nutzer_ids` |
+| #41 Gekappte Übersichten | **erledigt** — 13 Übersichten mit `?skip=`/`?limit=`/`?q=`/`?jahr=` und den Kopfzeilen; Summen und Arbeitslisten (Guthaben, Mahnwesen, Produktionsplan, Wareneingang, Pickliste) lesen vollständig |
+| #37 Backups | **erledigt, soweit Code** — `deploy/backup.sh` (DB **und** beide Upload-Volumes, verschlüsselt, gegengelesen, rotierend, Off-Site) + `restore.sh` mit Probe-Modus + systemd-Timer; **offen beim Betreiber**: `BACKUP_REMOTE` setzen, Passphrase auslagern, Probe einmal wirklich laufen lassen |
 | #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
 | #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
 | #2 Secrets | **teilweise** — Resend-Key rotiert (Betreiber), Webhook-URLs aus dem Code und aus dem Bundle; Historie noch nicht bereinigt |
@@ -578,6 +580,25 @@ Anhang-Endungen und Größe wie in `utils/attachments.ALLOWED_EXTENSIONS`.
 +        raise HTTPException(status_code=400, detail="Empfänger gehört nicht zum Beleg")
 +    body = html.escape(data.body).replace("\n", "<br>")
 ```
+
+**Umgesetzt** — Inhalt am 2026-09-09, Empfänger und Protokoll am 2026-09-10:
+
+* **Freitext, Anhänge, Belegbezug** (`utils/mail_guard.py`): escaped, Endung und
+  Größe wie bei den Kundendateien, Abweichungs-Mail nur noch zu einer echten
+  Bestellposition.
+* **Empfänger** (`routes/helpers/versand.py`): erlaubt sind die hinterlegten
+  Adressen des Kunden bzw. Lieferanten **dieses** Belegs, weitere Adressen auf
+  derselben Domain, Mitarbeiter und die Firma selbst. Freemail-Domains zählen
+  exakt, aber öffnen nicht die Nachbarschaft. Ein Administrator darf darüber
+  hinaus — der Versand steht dann als `frei` im Protokoll.
+* **Protokoll** (`sent_emails`): wer wann welchen Beleg an welche Adresse
+  geschickt hat, sichtbar am Beleg. Vorher gab es dazu **keine** Angabe im
+  System.
+
+Statt der vorgeschlagenen harten Positivliste die Domain-Regel: der Fall
+„schicken Sie das auch an meinen Kollegen" ist Alltag, und eine Sperre, die
+ihn erzwingt, wird über das private Mailprogramm umgangen — wo gar nichts mehr
+nachvollziehbar ist.
 
 **Aufwand:** M
 
@@ -1656,7 +1677,7 @@ Reset genullt, sonst nirgends verwendet.
 | Firma: `managing_director`, `phone`, `email`, `iban`, `bic`, `tax_number` | `company_settings` | Briefkopf | unbegrenzt (bewusst) |
 | Übersetzte Anfragen mit Notizen | `inquiry_translations` | Fremdsprache | unbegrenzt |
 | Access-Log: URL mit `?token=` (JWT mit User-UUID), Kunden-UUIDs in Pfaden, IP | Docker-json-file `wawi_backend` | — | 5 × 10 MB Rotation |
-| Versendete Mails | **nicht** im System; Kopie bei Resend (Empfänger, Body, Anhänge) | — | laut Resend-Retention |
+| Versendete Mails: Empfänger, Betreff, Anhangsnamen, Absender-ID | `sent_emails` (seit #7); der **Inhalt** weiter nur bei Resend | Nachvollziehbarkeit des Versands | unbegrenzt — **noch keine Löschfrist festgelegt** |
 
 ### C.2 Datenminimierung
 
@@ -1887,7 +1908,7 @@ Diese Punkte konnte ich aus dem Code nicht sicher belegen:
 15. **#49–#56** Abhängigkeiten heben, insbesondere fastapi/starlette/python-multipart (Multipart-DoS ohne Login).
 16. **#4** + **#26** Pydantic-Modelle für alle `dict`-Bodies (schließt Mass Assignment und Operator-Injection gemeinsam).
 17. **#11** Geschäftsregeln typisiert und Admin-only.
-18. **#7** Mail-Empfänger an Belege binden.
+18. **#7** Mail-Empfänger an Belege binden. ✔ 2026-09-10
 19. **#9** Download-Tokens statt Vollzugriffs-JWT in der URL.
 20. **#13**, **#17**, **#31**, **#32**, **#33** Rechnungs-Statusautomat und Beträge.
 21. **#20**, **#41** Pagination.

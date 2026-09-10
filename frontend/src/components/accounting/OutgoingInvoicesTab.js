@@ -13,6 +13,7 @@ import { DeliveryNoteSelectionModal, OrderConfirmationSelectionModal } from './m
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
 import { useTableSort, SortableTh } from '../shared/useTableSort';
+import JahrFilter from '../shared/JahrFilter';
 // Der Server liefert `gross_total` inklusive Klischeekosten und mit dem
 // tatsächlichen Steuerfall (steuerfreie Ausfuhr/EU). Die Clientformel in
 // InvoiceFormModal kennt beides nicht und dient nur noch dem Formular.
@@ -80,12 +81,17 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   const [showFinalInvoiceModal, setShowFinalInvoiceModal] = useState(false);
   const [finalInvoiceSource, setFinalInvoiceSource] = useState(null);
 
+  // Der Jahresfilter geht an den **Server** (AUDIT.md #41). Ohne ihn kämen
+  // nur die 2.000 neuesten Rechnungen an, und die Suche in dieser Tabelle
+  // fände einen älteren Beleg nie — er ist gar nicht geladen.
+  const [jahr, setJahr] = useState(0);
+
   const fetchInvoices = useCallback(async () => {
     try {
-      const res = await apiClient.get('/invoices');
+      const res = await apiClient.get('/invoices', { params: jahr ? { jahr } : {} });
       setInvoices((res.data || []).filter(i => i.invoice_type === 'outgoing'));
     } catch (e) { console.error('Fehler beim Laden der Rechnungen:', e); }
-  }, [apiClient]);
+  }, [apiClient, jahr]);
 
   useEffect(() => {
     fetchInvoices();
@@ -389,7 +395,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   return (
     <>
       {/* Action Buttons */}
-      <div className="flex justify-end space-x-2 mb-4">
+      <div className="flex justify-between items-center mb-4">
+        <JahrFilter jahr={jahr} onChange={setJahr} />
+        <div className="flex space-x-2">
         <button onClick={() => setShowFromOrderConfirmation(true)} className="btn btn-secondary" data-testid="create-from-order-confirmation-btn">
           <ClipboardList className="h-4 w-4" /> Aus Auftragsbestätigung
         </button>
@@ -399,6 +407,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         <button onClick={() => { setFormData({ ...EMPTY_FORM }); setShowModal(true); }} className="btn btn-primary" data-testid="new-invoice-btn">
           <Plus className="h-4 w-4" /> Neue Rechnung
         </button>
+        </div>
       </div>
 
       {/* Invoices Table */}
@@ -585,6 +594,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
       )}
       {showEmailModal && emailInvoice && (
         <EmailModal emailInvoice={emailInvoice} emailForm={emailForm} setEmailForm={setEmailForm}
+          apiClient={apiClient}
           onSubmit={handleSendEmail} onClose={() => setShowEmailModal(false)} />
       )}
       {showPaymentModal && paymentInvoice && (

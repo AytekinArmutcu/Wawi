@@ -1,0 +1,17 @@
+# Loest deploy/wawi-backup.service aus (AUDIT.md #37).
+
+[Unit]
+Description=Wawi: naechtliche Sicherung
+
+[Timer]
+# 03:20 statt 03:00: zur vollen Stunde starten alle Cronjobs der Welt.
+OnCalendar=*-*-* 03:20:00
+# Zufaellige Verzoegerung, damit mehrere Server nicht gleichzeitig auf dasselbe
+# Sicherungsziel schreiben.
+RandomizedDelaySec=15m
+# **Wichtig**: war die Maschine zur geplanten Zeit aus, wird der Lauf
+# nachgeholt. Ohne das faellt jede Nacht aus, in der der Server stand.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

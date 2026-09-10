@@ -12,6 +12,7 @@ import PriceCalculationModal from './inquiry/PriceCalculationModal';
 import AllCalcModal from './inquiry/AllCalcModal';
 import { loadCalcMappings, buildItemCalcDefaults } from './inquiry/calcUtils';
 import { generateVariants } from './inquiry/VariantsTable';
+import Versandprotokoll from '../shared/Versandprotokoll';
 
 import { useConfirm } from '../../hooks/useConfirm';
 const PurchaseInquiryDetailPage = ({ apiClient }) => {
@@ -424,6 +425,14 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
           productSettings={productSettings}
         />
       ))}
+
+      {/* Wohin ist der Beleg gegangen (AUDIT.md #7) */}
+      <Versandprotokoll
+        apiClient={apiClient}
+        pfad="/purchase-inquiries"
+        id={purchaseInquiry.id}
+        reloadKey={purchaseInquiry.updated_at}
+      />
 
       {/* Notizen */}
       <div className="card">
