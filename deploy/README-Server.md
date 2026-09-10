@@ -300,6 +300,20 @@ docker compose -f docker-compose.server.yml --env-file deploy/server.env ps
 
 Die alte Version läuft während des Builds weiter; getauscht wird erst am Ende.
 
+> **Ab und zu `--pull` dazu** (AUDIT.md #59): keines der Basis-Images ist auf
+> einen Digest gepinnt, `node:22-alpine`, `nginx:alpine` und `caddy:2-alpine`
+> sind bewegliche Tags. Ohne `--pull` baut Docker gegen den lokalen Cache
+> weiter — der kann Monate alt sein, samt der Sicherheitslücken, die
+> zwischenzeitlich geschlossen wurden:
+>
+> ```bash
+> docker compose -f docker-compose.server.yml --env-file deploy/server.env build --pull
+> docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d
+> ```
+>
+> Nicht bei jedem Update nötig — aber einmal im Quartal, zusammen mit der
+> Wiederherstellungsprobe (Abschnitt 10c).
+
 ### 8b. Migrationen
 
 Datenmodell-Änderungen kommen mit Skripten in `backend/scripts/`. Sie sind
