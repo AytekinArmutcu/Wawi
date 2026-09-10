@@ -68,7 +68,13 @@ services:
     environment:
       - MONGO_URL=mongodb://admin:${MONGO_PASSWORD}@mongodb:27017/business_central?authSource=admin
       - DB_NAME=business_central
-      - CORS_ORIGINS=http://localhost:3000,http://localhost:80
+      # **Beide Schreibweisen.** Die Ports haengen seit AUDIT.md #21 an
+      # `127.0.0.1`, und wer die Anwendung ueber `http://127.0.0.1:3000`
+      # aufruft, schickt genau diesen Origin mit - `localhost` und
+      # `127.0.0.1` sind fuer den Browser zwei verschiedene Herkuenfte.
+      # Stand hier nur `localhost`, scheiterte der Preflight mit 400 und
+      # die Anmeldung meldete bloss „Ein Fehler ist aufgetreten".
+      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:80
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET fehlt - mit `openssl rand -hex 32` erzeugen}
       # Make.com-Webhooks: ohne sie melden Transport- und Preiskalkulation 503.
       - MAKE_TRANSPORT_WEBHOOK_URL=${MAKE_TRANSPORT_WEBHOOK_URL:-}

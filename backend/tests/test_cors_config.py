@@ -75,3 +75,35 @@ def test_eigene_header_bleiben_lesbar():
     exposed = _cors_options()["expose_headers"]
     assert "X-EInvoice-Status" in exposed
     assert "Content-Disposition" in exposed
+
+
+def test_beide_schreibweisen_der_schleife_sind_erlaubt():
+    """`localhost` und `127.0.0.1` sind fuer den Browser zwei Herkuenfte.
+
+    Der Dev-Stack veroeffentlicht seine Ports seit AUDIT.md #21 auf
+    `127.0.0.1`. Wer die Anwendung dort aufruft, schickt genau diesen Origin
+    mit - stand in der Liste nur `localhost`, scheiterte der Preflight mit 400
+    und die Anmeldung meldete bloss „Ein Fehler ist aufgetreten". Am
+    2026-09-10 im Browser genau so passiert.
+    """
+    from server import DEFAULT_CORS_ORIGINS
+
+    assert "http://localhost:3000" in DEFAULT_CORS_ORIGINS
+    assert "http://127.0.0.1:3000" in DEFAULT_CORS_ORIGINS
+
+
+def test_der_dev_stack_erlaubt_seinen_eigenen_port():
+    """Gegenprobe am Compose-File: was dort veroeffentlicht wird, muss auch
+    als Herkunft durchkommen."""
+    import re
+    from pathlib import Path
+
+    wurzel = Path(__file__).resolve().parents[2]
+    compose = (wurzel / "docker-compose.yml").read_text(encoding="utf-8")
+    zeile = next(z for z in compose.splitlines() if "CORS_ORIGINS=" in z)
+    erlaubt = zeile.split("=", 1)[1]
+    # Der veroeffentlichte Port des Frontends
+    port = re.search(r'"(?:127\.0\.0\.1:)?(\d+):3000"', compose)
+    assert port, "Portmapping des Frontends nicht gefunden"
+    for schreibweise in ("localhost", "127.0.0.1"):
+        assert f"http://{schreibweise}:{port.group(1)}" in erlaubt, schreibweise
