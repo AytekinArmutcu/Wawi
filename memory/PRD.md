@@ -5962,3 +5962,77 @@ Version, ein dritter verlangt, dass der FCV-Ablauf in der Anleitung steht.
 reproduzierbar, frieren aber auch Sicherheitsupdates ein — für einen Server,
 der selten angefasst wird, ist das der schlechtere Tausch. Stattdessen
 `build --pull` als Quartalsempfehlung (Abschnitt 8a).
+
+---
+
+### Secrets aus Historie und Arbeitsbaum (Audit-Befund #2) – 2026-09-10
+
+**Der Befund war kleiner, als er aussah — und an einer anderen Stelle.**
+
+Der Auditbericht empfahl `git filter-repo` über das ganze Repository plus
+`git push --force --all` — ein Eingriff, der jeden Commit-Hash umschreibt und
+jeden Klon zwingt, neu zu holen. Nachgesehen, bevor irgendetwas angefasst
+wurde:
+
+| Ref | `backend/.env` |
+|---|---|
+| `main` (Server, alle Arbeit) | **nirgends** |
+| alle Feature-Branches | nirgends |
+| `origin/main-emergent` | 12 Commits |
+
+`main-emergent` ist die alte Emergent-Historie: 3.305 Commits, **kein
+gemeinsamer Vorfahr** mit `main`, von nichts anderem erreichbar. Damit war der
+ganze schwere Eingriff unnötig — ein `git push origin --delete main-emergent`
+genügte. Kein Rewrite, keine kaputten Klone, der Server merkt nichts.
+
+**Wichtiger war, was im aktuellen Stand lag.** Vor der Historie der Blick auf
+HEAD:
+
+- **`AUDIT.md`** nannte die Transport-Webhook-URL **vollständig, viermal**,
+  plus den Anfang des Resend-Keys. Der Befund lautet „URL fest im Code", nicht
+  „diese URL" — der Wert trägt nichts bei und macht das Dokument selbst zur
+  Fundstelle.
+- **`test_webhook_secrets.py`** und **`test_fehlermeldungen.py`** prüften die
+  Maskierung an einer Webhook-URL mit einem **echten** 32er-Schlüssel. Die
+  Maskierung braucht irgendeine URL dieser Form, aber eben keine echte.
+
+Alle drei geschwärzt. Eine Historienbereinigung, die das stehen lässt, wäre
+Theater gewesen.
+
+**Ein stehender Fehlschlag, den niemand gelesen hat.**
+`test_keine_webhook_url_im_quelltext` schlug **in jedem Lauf dieser Sitzung**
+fehl — der Sucher hatte recht, eine Webhook-URL lag im Quelltext. Er ging in
+den rund 180 datenabhängigen Fehlern unter, und die A/B-Methode vergleicht nur
+die *Menge* der Fehler; stehende Fehlschläge sieht sie sich nicht an.
+
+> **Die Lehre für die Methode:** ein Diff der Fehler-IDs findet Regressionen
+> zuverlässig, aber er sagt nichts über die Fehler, die schon vorher da waren.
+> Wer nur den Diff liest, übersieht genau die Sucher, die von Anfang an recht
+> hatten.
+
+Der Sucher unterscheidet jetzt echten Schlüssel und Platzhalter (eine Reihe
+`x`) und ist grün; gegengeprüft, dass er bei einem echt aussehenden Token
+wieder anschlägt und Datei und Zeile nennt.
+
+**Betroffene Dateien:** `AUDIT.md`, `backend/tests/test_webhook_secrets.py`,
+`backend/tests/test_fehlermeldungen.py`. Dazu die Löschung von
+`origin/main-emergent` (Spitze war `36754ca0`).
+
+**Verifikation.** Nach der Löschung trägt **kein einziges Ref** mehr eine
+`.env` — geprüft über alle lokalen und entfernten Branches. `.gitignore`
+schließt `*.env` und `.env.*` aus; unter Versionskontrolle stehen nur noch
+`.env.example` und `deploy/server.env.example`. 60 Tests in den drei
+betroffenen Suiten grün.
+
+**Bewusst nicht gemacht:** ein lokales `git gc --prune=now`. Die alten Objekte
+liegen noch im lokalen Objektspeicher, aber auf demselben Rechner steht
+ohnehin die echte `backend/.env`; ein aggressives Aufräumen nähme dem Nutzer
+Wiederherstellungsmöglichkeiten für seine eigene Arbeit und gewänne nichts.
+
+**Offen beim Betreiber — und das ist der einzige noch lebende Rest:** beide
+**Make.com-Webhooks sind nicht neu erzeugt**. Die URLs sind Zugangsdaten: wer
+sie kennt, löst die Szenarien aus und verbraucht das Kontingent. Eine davon
+stand bis zum 2026-09-09 im **Frontend-Bundle** und war damit für jeden
+Browser lesbar. Sie neu zu erzeugen ist wichtiger als jede
+Historienbereinigung — die Historie war ein privates Repository, das Bundle
+war öffentlich.
