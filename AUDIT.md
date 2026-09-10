@@ -110,7 +110,7 @@ Quick Win (Aufwand S) umsetzbar.
 | #24 CORS | **erledigt** — `CORS_ORIGINS` wird gelesen, Methoden und Header eingeschränkt |
 | #58 Frontend-Toolchain | **teilweise** — `eslint` auf 9.39.5 (räumt `@eslint/plugin-kit` 0.2.8 → 0.4.1, die einzigen zwei **direkten** Findings). Die übrigen 36 hängen unter `react-scripts 5.0.1` und gehen nur mit dem Wechsel auf Vite weg — **bewusst vertagt**, das ist ein Eingriff in jede Build-Konfiguration. Nichts davon liegt im Browser-Bundle |
 | #59 Basis-Images | **erledigt** — Build-Stage auf `node:22-alpine`, Datenbank auf `mongo:8.0` (mit Treiber-Sprung auf `motor 3.7.1`/`pymongo 4.18.0`, ohne den 8.0 nicht gestützt wäre) und dem FCV-Ablauf in README 8d; `--pull` als Quartalsempfehlung. **Bewusst offen**: Digest-Pins — sie frören auch Sicherheitsupdates ein, `--pull` ist hier das bessere Mittel |
-| alle übrigen | offen |
+| — | **Kein Befund ist mehr unerfasst.** Alle 48 nummerierten Befunde stehen oben; was nicht als „erledigt“ gekennzeichnet ist, trägt seinen Grund in der eigenen Zeile |
 
 Die Fundstellen unten beschreiben weiterhin den **Ausgangszustand**; was daraus
 geworden ist, steht je Fix in `memory/PRD.md`.
