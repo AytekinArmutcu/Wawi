@@ -32,6 +32,7 @@ from .helpers import (
     QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
+    protokoll, protokolliere, pruefe_empfaenger,
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
@@ -2028,10 +2029,11 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
 
-    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
-    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
-    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    # Empfaenger pruefen (AUDIT.md #7): Adressformat, und danach die Frage,
+    # ob die Adresse ueberhaupt zu diesem Beleg gehoert.
     recipient_email = clean_recipient(email_data.get("recipient_email"))
+    herkunft = await pruefe_empfaenger(
+        db, recipient_email, current_user, kunden_ids=(quote.get("customer_id"),))
 
     language = email_data.get("language", "de")
     subject = clean_subject(email_data.get("subject"), f"Angebot {quote['quote_number']}")
@@ -2098,6 +2100,12 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     # Erst pruefen, dann den Status setzen (AUDIT.md #16): sonst meldet die
     # Oberflaeche "Versendet", waehrend nichts beim Kunden angekommen ist.
     assert_mail_versendet(result, "Das Angebot")
+    # Erst jetzt ins Protokoll: ein Eintrag heisst "ist rausgegangen".
+    await protokolliere(
+        db, belegart="sales_quote", beleg_id=quote_id,
+        belegnummer=quote.get("quote_number"), empfaenger=recipient_email,
+        herkunft=herkunft, betreff=subject, anhaenge=attachments,
+        nutzer_id=current_user.id, kunde_id=quote.get("customer_id"))
     await db.sales_quotes.update_one(
         {"id": quote_id},
         {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
@@ -2105,6 +2113,17 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     
     return result
 
+
+@router.get("/sales-quotes/{quote_id}/mails")
+async def get_sales_quote_mails(quote_id: str, current_user: User = Depends(get_current_user)):
+    """Versandprotokoll: an wen ist dieser Beleg gegangen (AUDIT.md #7).
+
+    Liegt bewusst in **diesem** Router: der Modul-Waechter (CLAUDE.md 5.8)
+    haengt am Router, damit sieht das Protokoll nur, wer den Beleg selbst
+    sehen darf. Ein eigener Sammel-Endpunkt haette dafuer ein eigenes Modul
+    gebraucht, das es nicht gibt.
+    """
+    return await protokoll(get_db(), "sales_quote", quote_id)
 
 @router.post("/sales-quotes/{quote_id}/convert-to-purchase-order")
 async def convert_quote_to_purchase_order(quote_id: str, current_user: User = Depends(get_current_user)):
@@ -2745,10 +2764,12 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     if not confirmation:
         raise HTTPException(status_code=404, detail="Order confirmation not found")
 
-    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
-    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
-    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    # Empfaenger pruefen (AUDIT.md #7): Adressformat, und danach die Frage,
+    # ob die Adresse ueberhaupt zu diesem Beleg gehoert.
     recipient_email = clean_recipient(email_data.get("recipient_email"))
+    herkunft = await pruefe_empfaenger(
+        db, recipient_email, current_user,
+        kunden_ids=(confirmation.get("customer_id"),))
 
     language = email_data.get("language", "de")
     subject = clean_subject(email_data.get("subject"), f"Auftragsbestätigung {confirmation['confirmation_number']}")
@@ -2810,6 +2831,12 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     )
     
     assert_mail_versendet(result, "Die Auftragsbestaetigung")
+    await protokolliere(
+        db, belegart="order_confirmation", beleg_id=confirmation_id,
+        belegnummer=confirmation.get("confirmation_number"),
+        empfaenger=recipient_email, herkunft=herkunft, betreff=subject,
+        anhaenge=attachments, nutzer_id=current_user.id,
+        kunde_id=confirmation.get("customer_id"))
     await db.order_confirmations.update_one(
         {"id": confirmation_id},
         {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
@@ -2817,6 +2844,17 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     
     return result
 
+
+@router.get("/order-confirmations/{confirmation_id}/mails")
+async def get_order_confirmation_mails(confirmation_id: str, current_user: User = Depends(get_current_user)):
+    """Versandprotokoll: an wen ist dieser Beleg gegangen (AUDIT.md #7).
+
+    Liegt bewusst in **diesem** Router: der Modul-Waechter (CLAUDE.md 5.8)
+    haengt am Router, damit sieht das Protokoll nur, wer den Beleg selbst
+    sehen darf. Ein eigener Sammel-Endpunkt haette dafuer ein eigenes Modul
+    gebraucht, das es nicht gibt.
+    """
+    return await protokoll(get_db(), "order_confirmation", confirmation_id)
 
 # ============================================================================
 # DECORATED ARTICLES (Geschmückte Artikel)

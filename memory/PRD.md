@@ -5376,3 +5376,138 @@ Linux-Container mit Zugriff auf den Docker-Daemon, gegen die Wegwerf-Datenbank
 
 Danach Probe-Datenbank und Wegwerf-Volumes wieder entfernt; `business_central`
 war zu keinem Zeitpunkt beteiligt.
+
+---
+
+### Empfänger und Versandprotokoll (Audit-Befund #7, zweite Hälfte) – 2026-09-10
+
+**Problem.** Der *Inhalt* einer Mail war seit dem 2026-09-09 gebändigt — der
+**Empfänger** nicht. Er kam als freier Text aus dem Request. Damit ging ein
+echtes Angebot mit Preisen, Adressen und Ansprechpartnern an jede Adresse der
+Welt, abgeschickt mit Absender und Briefkopf der Firma. Und es blieb nichts
+davon übrig: versendete Mails standen **nirgends** im System, die einzige
+Kopie lag bei Resend. Die Frage „wo ist dieses Angebot hingegangen?" war nicht
+zu beantworten.
+
+Nach dem Escaping des Freitextes ist das kein Phishing-Problem mehr — die Mail
+kann keine fremden Links und kein fremdes Layout tragen. Es ist ein
+**Vertraulichkeitsproblem**: ein vollständiger Beleg an einen Empfänger, der
+ihn nichts angeht.
+
+**Entscheidung.** Zwei Wege standen zur Wahl und wurden beide genommen:
+
+- **C — die Adresse muss zum Beleg gehören.** Erlaubt sind die hinterlegten
+  Adressen des Kunden bzw. Lieferanten *dieses* Belegs (Stammfelder **und**
+  Ansprechpartner), weitere Adressen auf **derselben Domain**, Mitarbeiter und
+  die Firma selbst.
+- **D — jeder gelungene Versand steht am Beleg** (`sent_emails`).
+
+**Warum die Domain und keine harte Positivliste.** „Schicken Sie das bitte auch
+an meinen Kollegen in der Disposition" ist der Alltag. Eine harte Liste machte
+daraus einen Anruf beim Vertrieb und einen neuen Stammdatensatz. Sicherheit,
+die den Arbeitstag anhält, wird nach zwei Wochen umgangen — dann geht der Beleg
+über das private Mailprogramm raus, und dort sieht ihn niemand mehr.
+
+**Fix.** Neu `routes/helpers/versand.py`:
+
+| Helfer | Aufgabe |
+|---|---|
+| `erlaubte_adressen` | Adressen und Domains eines Belegs, plus Mitarbeiter/Firma |
+| `herkunft_von` | Einstufung ohne Datenbank: `stamm` / `domain` / `intern` / `frei` |
+| `pruefe_empfaenger` | 403 für einen Mitarbeiter bei `frei`; Admins dürfen darüber hinaus |
+| `protokolliere` | ein Eintrag in `sent_emails` — **nach** `assert_mail_versendet` |
+| `protokoll` | das Protokoll eines Belegs, neueste Mail zuerst |
+
+Angewandt auf alle sechs Versender: Angebot, Auftragsbestätigung, Rechnung,
+Einkaufsanfrage, Bestellung und die Abweichungs-Mail des Wareneingangs.
+
+**Vier Entscheidungen, die man leicht übersieht:**
+
+- **Freemail-Domains öffnen die Nachbarschaft nicht.** Ein Kunde mit einer
+  `@gmail.com`-Adresse ist im Handel normal. Zählte seine Domain, wäre jede
+  Privatadresse der Welt wieder erlaubt — die Regel hätte sich selbst
+  aufgehoben. Als **exakte** Stammadresse bleibt sie gültig. Die Liste enthält
+  auch `qq.com` und `163.com`: die Lieferanten dieses Hauses sitzen in
+  Ostasien.
+- **Die Einkaufsanfrage kennt alle Lieferanten** (`alle_lieferanten=True`). Ihr
+  Versand-Dialog bietet sie bewusst alle an, nicht nur die der Anfrage
+  (CLAUDE.md §5.9) — eine Nachproduktion geht regelmäßig an ein zweites Haus.
+  Das hier einzuschränken hieße, eine dokumentierte Arbeitsweise zu brechen.
+  Ausgeschlossen bleibt trotzdem alles, was gar kein Geschäftspartner ist. Beim
+  **Angebot** gilt das nicht: dort bleibt es beim Kunden des Belegs.
+- **Administratoren dürfen darüber hinaus.** Nicht aus Bequemlichkeit — den
+  Fall gibt es (Steuerberater, Spediteur, Handelsvertreter des Kunden), und der
+  einzige andere Ausweg wäre, für jeden Einzelfall einen Ansprechpartner in die
+  Stammdaten zu erfinden. Damit verdürbe man genau die Daten, auf denen die
+  Regel steht. Der Versand steht dann als `frei` im Protokoll und ist
+  auffindbar.
+- **Die Abweichungs-Mail geht nur an den Kunden.** Der Dialog belegt das Feld
+  mit `customer_email` vor (CLAUDE.md §5.5); der Lieferant steht deshalb nicht
+  in der Positivliste. Was er von einer Unterlieferung erfährt, entscheidet der
+  Einkauf über die Bestellung.
+
+**Warum eine eigene Sammlung und kein Feld am Beleg.** Ein Protokoll im Beleg
+verschwindet mit ihm und lässt sich nicht quer abfragen — „welche Belege gingen
+im letzten Quartal an eine fremde Domain?" ist die Frage, die man im Ernstfall
+stellt. `sent_emails` steht deshalb auch in der Auskunft (§5.12): in der
+Kunden- und Lieferantenauskunft über `customer_id`/`supplier_id`, in der
+Mitarbeiterauskunft über `sent_by` — dort aber **ohne** `recipient`. „Hat Beleg
+X am Tag Y verschickt" ist die Angabe über den Mitarbeiter; **wer** ihn bekommen
+hat, gehört in dessen eigene Auskunft (Art. 15 Abs. 4).
+
+Aus demselben Grund tragen die Einträge der **Einkaufsseite** keinen
+`customer_id`: sonst stünde die Lieferantenadresse in der Kundenauskunft —
+genau die Bezugsquelle, die `INTERN_IM_KUNDENEXPORT` sonst herausnimmt.
+
+**Frontend.** `shared/Versandprotokoll.jsx` — eine aufklappbare Karte, die erst
+erscheint, wenn etwas verschickt wurde. Eingebunden auf der Detailseite von
+Angebot, Auftragsbestätigung, Bestellung und Einkaufsanfrage; die Rechnung hat
+keine Detailseite, dort steht sie im Versand-Dialog, und das ist ohnehin die
+Stelle, an der die Frage aufkommt: ist die schon raus? Markiert wird nur, was
+vom Normalfall abweicht — „gleiche Domain", „intern", „fremde Adresse".
+
+**Bewusst nicht gespiegelt:** die Regel läuft nur serverseitig. Eine
+Vorprüfung im Browser wäre eine sechste Spiegelung (CLAUDE.md §7) und liefe
+irgendwann auseinander; stattdessen sagt die Absage im Klartext, wie es doch
+geht — Ansprechpartner hinterlegen oder von einem Administrator senden lassen.
+
+**Betroffene Dateien:** `backend/routes/helpers/versand.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/helpers/nutzer.py`
+(`sent_by` in `NUTZER_FELDER`), `backend/routes/helpers/auskunft.py`,
+`backend/routes/sales.py`, `backend/routes/purchase.py`,
+`backend/routes/invoices.py`, `backend/routes/warehouse.py`,
+`backend/server.py` (Indizes), `frontend/src/components/shared/Versandprotokoll.jsx`
+(neu), `SalesQuoteDetailPage.js`, `OrderConfirmationDetailPage.js`,
+`PurchaseOrderDetailPage.js`, `PurchaseInquiryDetailPage.js`,
+`accounting/modals/EmailModal.js`, `accounting/OutgoingInvoicesTab.js`,
+`backend/tests/test_versandprotokoll.py` (neu), `AUDIT.md`, `CLAUDE.md`.
+
+**Verifikation.** `pytest tests/test_versandprotokoll.py` → **41 passed**.
+**Kein `send-email` wird dabei aufgerufen** — Resend verschickt mit gültigem Key
+echte Post an echte Kundenadressen (CLAUDE.md §5.9). Geprüft sind stattdessen:
+
+- die Regel selbst als Unit-Test, samt Freemail-Fall und dem Leck, um den es
+  geht (Angebot von Kunde A an Kunde B);
+- ein **Sucher** über alle Funktionen unter `routes/`, die `send_email` rufen:
+  jede muss `pruefe_empfaenger` **vor** dem Versand und `protokolliere`
+  **nach** `assert_mail_versendet` aufrufen. Der Sucher findet die sechs
+  vorhandenen Versender und schlägt fehl, sobald einer davon die Prüfung
+  verliert — gegengeprüft, indem sie in `invoices.py` versuchsweise entfernt
+  wurde;
+- ein Test, dass die Lese-Endpunkte in einem Router mit Modul-Wächter liegen —
+  wanderte ein `/mails` nach `auth.py` oder `dashboard.py`, sähe jeder
+  Angemeldete jedes Versandprotokoll;
+- die Lese-Endpunkte gegen die laufende API, mit direkt eingesetzten
+  Protokollzeilen (`sent_emails` ist eine neue Sammlung; gelöscht wird
+  ausschließlich über die eigenen IDs).
+
+`npx craco build` → **Compiled successfully**; `eslint.undefcheck.mjs` → 0 Fehler.
+
+A/B-Lauf über die gesamte Suite gegen den Stand unmittelbar davor (#37):
+**179 failed / 1580 passed / 95 skipped / 9 errors**, Fehler-ID-Mengen mit
+**188 zu 188 deckungsgleich** — null Unterschiede in beide Richtungen. Die
+41 zusätzlichen `passed` sind die neuen Tests.
+
+**Offen beim Betreiber:** für `sent_emails` ist **keine Löschfrist** festgelegt.
+Das Protokoll enthält Empfängeradressen und wächst mit jedem Versand; eine
+Aufbewahrungsdauer ist eine Entscheidung, keine Programmierfrage.

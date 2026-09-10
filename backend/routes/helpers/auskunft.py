@@ -135,6 +135,12 @@ KUNDE: tuple = (
     Fundstelle("credit_notes", ("customer_id",), "Gutschriften"),
     Fundstelle("dunning_processes", ("customer_id",), "Mahnungen"),
     Fundstelle("commissions", ("customer_id",), "Provisionen zu diesem Kunden"),
+
+    # Wer wann welchen Beleg an welche Adresse geschickt hat (AUDIT.md #7).
+    # Eine Angabe ueber den Empfaenger - und die einzige Stelle, an der noch
+    # steht, dass ueberhaupt Post an ihn ging.
+    Fundstelle("sent_emails", ("customer_id",), "Versendete E-Mails",
+               sortierung="sent_at"),
 )
 
 
@@ -160,6 +166,8 @@ LIEFERANT: tuple = (
                ohne=("file_data",)),
     Fundstelle("invoices", ("supplier_id",), "Eingangsrechnungen (Buchhaltung)"),
     Fundstelle("articles", ("supplier_id",), "Produkte mit diesem Lieferanten"),
+    Fundstelle("sent_emails", ("supplier_id",), "Versendete E-Mails",
+               sortierung="sent_at"),
 )
 
 
@@ -248,6 +256,14 @@ MITARBEITER: tuple = (
                nur=NUR_BELEGKOPF),
     Fundstelle("product_templates", ("created_by",), "Von dieser Person angelegt: Produkt-Templates",
                nur=NUR_BELEGKOPF),
+
+    # Derselbe Gedanke wie bei NUR_BELEGKOPF, eine Stufe schaerfer: die Angabe
+    # ueber den Mitarbeiter ist „hat Beleg X am Tag Y verschickt". **Wer** ihn
+    # bekommen hat, ist die Angabe ueber eine andere Person und gehoert in
+    # deren Auskunft, nicht in diese - `recipient` bleibt deshalb draussen.
+    Fundstelle("sent_emails", ("sent_by",), "Von dieser Person versendet: E-Mails",
+               nur=("id", "sent_at", "sent_by", "document_type", "document_number"),
+               sortierung="sent_at"),
 )
 
 

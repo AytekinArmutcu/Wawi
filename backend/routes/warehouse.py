@@ -16,6 +16,7 @@ from .helpers import (
     get_db, get_current_user, generate_invoice_number,
     find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
     load_cliche_multipliers, mit_namen, alle_dokumente,
+    protokolliere, pruefe_empfaenger,
 )
 from utils.tax import document_totals
 
@@ -794,6 +795,13 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
         raise HTTPException(status_code=404, detail="Position nicht gefunden")
 
     to_email = clean_recipient(data.get("to_email"), "to_email")
+    # Die Abweichungs-Mail geht an den **Kunden** des Auftrags - der Dialog
+    # belegt das Feld mit `customer_email` vor (CLAUDE.md 5.5). Der Lieferant
+    # steht deshalb bewusst nicht in der Positivliste: was er von einer
+    # Unterlieferung erfaehrt, entscheidet der Einkauf ueber die Bestellung,
+    # nicht der Wareneingang ueber diesen Endpunkt.
+    herkunft = await pruefe_empfaenger(
+        db, to_email, current_user, kunden_ids=(order.get("customer_id"),))
     subject = clean_subject(data.get("subject"), "Produktionsabweichung")
     # Der Rumpf wird escaped: er kam aus einem Textfeld und landete unverändert
     # im HTML. Damit ließen sich fremde Links und fremdes Layout in eine Mail
@@ -812,6 +820,13 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     # Derselbe Weg wie in den fünf Beleg-Versendern (AUDIT.md #16); vorher stand
     # hier ein 500, was einen Ausfall bei Resend als eigenen Fehler auswies.
     assert_mail_versendet(result, "Die Abweichungs-Mail")
+    # Steht im Versandprotokoll der **Bestellung**: dort sucht sie, wer
+    # nachvollziehen will, was zu diesem Auftrag hinausgegangen ist.
+    await protokolliere(
+        db, belegart="purchase_order", beleg_id=order_id,
+        belegnummer=order.get("order_number"), empfaenger=to_email,
+        herkunft=herkunft, betreff=subject, anhaenge=None,
+        nutzer_id=current_user.id, kunde_id=order.get("customer_id"))
     await db.purchase_orders.update_one(
         {"id": order_id},
         {"$set": {

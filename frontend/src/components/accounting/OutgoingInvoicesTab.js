@@ -594,6 +594,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
       )}
       {showEmailModal && emailInvoice && (
         <EmailModal emailInvoice={emailInvoice} emailForm={emailForm} setEmailForm={setEmailForm}
+          apiClient={apiClient}
           onSubmit={handleSendEmail} onClose={() => setShowEmailModal(false)} />
       )}
       {showPaymentModal && paymentInvoice && (

@@ -13,6 +13,7 @@ import QuoteItemCard from './quote/QuoteItemCard';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import AuditLogCard from '../shared/AuditLogCard';
+import Versandprotokoll from '../shared/Versandprotokoll';
 import StockPickModal from './confirmation/StockPickModal';
 
 import { useConfirm } from '../../hooks/useConfirm';
@@ -463,6 +464,14 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
           hidePriceCategories
         />
       ))}
+
+      {/* Wohin ist der Beleg gegangen (AUDIT.md #7) */}
+      <Versandprotokoll
+        apiClient={apiClient}
+        pfad="/order-confirmations"
+        id={confirmation.id}
+        reloadKey={confirmation.updated_at}
+      />
 
       {/* Änderungs-Historie */}
       <AuditLogCard

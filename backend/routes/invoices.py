@@ -26,6 +26,7 @@ from .helpers import (
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     invoice_gross, invoice_totals,
     auskunft, mit_namen,
+    protokoll, protokolliere, pruefe_empfaenger,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
 )
@@ -2385,8 +2386,11 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     if not invoice:
         raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
 
-    # Adressformat pruefen (AUDIT.md #7).
+    # Empfaenger pruefen (AUDIT.md #7): Adressformat, und danach die Frage,
+    # ob die Adresse ueberhaupt zu diesem Beleg gehoert.
     recipient_email = clean_recipient(email_data.get("recipient_email"))
+    herkunft = await pruefe_empfaenger(
+        db, recipient_email, current_user, kunden_ids=(invoice.get("customer_id"),))
 
     subject = clean_subject(email_data.get("subject"), f"Rechnung {invoice['invoice_number']}")
     message = email_data.get("message", "")
@@ -2459,12 +2463,29 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     # sie nie ankam - Zahlungs- und Mahnfristen liefen von einem Datum, an dem
     # nichts passiert ist (AUDIT.md #16).
     assert_mail_versendet(result, "Die Rechnung")
+    await protokolliere(
+        db, belegart="invoice", beleg_id=invoice_id,
+        belegnummer=invoice.get("invoice_number"), empfaenger=recipient_email,
+        herkunft=herkunft, betreff=subject, anhaenge=attachments,
+        nutzer_id=current_user.id, kunde_id=invoice.get("customer_id"))
     await db.invoices.update_one(
         {"id": invoice_id},
         {"$set": {"status": "sent", "updated_at": datetime.now(timezone.utc)}}
     )
 
     return result
+
+
+@router.get("/invoices/{invoice_id}/mails")
+async def get_invoice_mails(invoice_id: str, current_user: User = Depends(get_current_user)):
+    """Versandprotokoll: an wen ist dieser Beleg gegangen (AUDIT.md #7).
+
+    Liegt bewusst in **diesem** Router: der Modul-Waechter (CLAUDE.md 5.8)
+    haengt am Router, damit sieht das Protokoll nur, wer den Beleg selbst
+    sehen darf. Ein eigener Sammel-Endpunkt haette dafuer ein eigenes Modul
+    gebraucht, das es nicht gibt.
+    """
+    return await protokoll(get_db(), "invoice", invoice_id)
 
 
 # ============================================================================

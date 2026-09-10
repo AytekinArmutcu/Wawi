@@ -186,6 +186,12 @@ from .nutzer import (  # noqa: F401
     NUTZER_FELDER, anzeigename, label as nutzer_label, mit_namen, namen_zu_ids,
 )
 
+from .versand import (  # noqa: F401
+    BELEGARTEN, DOMAIN, FREEMAIL, FREI, INTERN, STAMM,
+    domain_von, erlaubte_adressen, herkunft_von, protokoll, protokolliere,
+    pruefe_empfaenger,
+)
+
 from .listen import (  # noqa: F401
     MAX_LISTE, MAX_VOLLSTAENDIG, STANDARD_LISTE, alle_dokumente, grenzen,
     jahr_filter, such_filter, uebersicht, uebersicht_filter,

@@ -1,7 +1,8 @@
 import React from 'react';
 import { Send, FileText } from 'lucide-react';
+import Versandprotokoll from '../../shared/Versandprotokoll';
 
-const EmailModal = ({ emailInvoice, emailForm, setEmailForm, onSubmit, onClose }) => {
+const EmailModal = ({ emailInvoice, emailForm, setEmailForm, onSubmit, onClose, apiClient }) => {
   return (
     <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" style={{ maxWidth: '550px' }} onClick={(e) => e.stopPropagation()}>
@@ -29,6 +30,16 @@ const EmailModal = ({ emailInvoice, emailForm, setEmailForm, onSubmit, onClose }
               </div>
               <p className="text-xs text-gray-400">Das PDF wird automatisch angehängt.</p>
             </div>
+
+            {/* Die Rechnung hat keine Detailseite — das Versandprotokoll
+                (AUDIT.md #7) steht deshalb hier, und das ist ohnehin die
+                Stelle, an der die Frage aufkommt: ist die schon raus? */}
+            <Versandprotokoll
+              apiClient={apiClient}
+              pfad="/invoices"
+              id={emailInvoice.id}
+              reloadKey={emailInvoice.updated_at}
+            />
           </div>
           <div className="modal-footer">
             <button type="button" onClick={onClose} className="btn btn-secondary">Abbrechen</button>

@@ -33,6 +33,8 @@ from __future__ import annotations
 NUTZER_FELDER = (
     "created_by", "updated_by", "approved_by", "uploaded_by", "picked_by",
     "user_id", "requested_by",
+    # Wer eine Mail verschickt hat (`helpers/versand.py`, AUDIT.md #7).
+    "sent_by",
 )
 
 

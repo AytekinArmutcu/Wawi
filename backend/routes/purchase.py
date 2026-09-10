@@ -25,6 +25,7 @@ from .helpers import (
     filter_attachments_by_file_ids, resolve_selected_print_files,
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
+    protokoll, protokolliere, pruefe_empfaenger,
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
     steuer_kunde, steuersatz, mit_namen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
@@ -1904,10 +1905,14 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     if not inquiry:
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
     
-    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
-    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
-    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    # Empfaenger pruefen (AUDIT.md #7). `alle_lieferanten`, weil der
+    # Versand-Dialog der Einkaufsanfrage bewusst **alle** Lieferanten anbietet
+    # und nicht nur die der Anfrage (CLAUDE.md 5.9) - eine Nachproduktion geht
+    # regelmaessig an ein zweites Haus. Ausgeschlossen bleibt damit trotzdem
+    # alles, was gar kein Geschaeftspartner ist.
     recipient_email = clean_recipient(email_data.get("recipient_email"))
+    herkunft = await pruefe_empfaenger(
+        db, recipient_email, current_user, alle_lieferanten=True)
     
     language = email_data.get("language", "de")
     include_attachments = email_data.get("include_attachments", False)
@@ -2067,14 +2072,25 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     if geprueft:
         attachments.append(geprueft)
     
+    betreff = f"Anfrage {inquiry.get('inquiry_number', '')}"
     result = await email_service.send_email(
         to=recipient_email,
-        subject=f"Anfrage {inquiry.get('inquiry_number', '')}",
+        subject=betreff,
         html_content=html_content,
         attachments=attachments if attachments else None
     )
     
     assert_mail_versendet(result, "Die Einkaufsanfrage")
+    # Am Beleg steht der **Lieferant**, nicht der Kunde des Auftrags: die Mail
+    # ging an ein Lieferantenhaus, und in einer Kundenauskunft (CLAUDE.md 5.12)
+    # haette die Adresse genau die Bezugsquelle offengelegt, die
+    # `INTERN_IM_KUNDENEXPORT` sonst herausnimmt.
+    await protokolliere(
+        db, belegart="purchase_inquiry", beleg_id=inquiry_id,
+        belegnummer=inquiry.get("inquiry_number"), empfaenger=recipient_email,
+        herkunft=herkunft, betreff=betreff, anhaenge=attachments,
+        nutzer_id=current_user.id,
+        lieferant_id=email_data.get("filter_supplier_id"))
     await db.purchase_inquiries.update_one(
         {"id": inquiry_id},
         {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
@@ -2082,6 +2098,17 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     
     return result
 
+
+@router.get("/purchase-inquiries/{inquiry_id}/mails")
+async def get_purchase_inquiry_mails(inquiry_id: str, current_user: User = Depends(get_current_user)):
+    """Versandprotokoll: an wen ist dieser Beleg gegangen (AUDIT.md #7).
+
+    Liegt bewusst in **diesem** Router: der Modul-Waechter (CLAUDE.md 5.8)
+    haengt am Router, damit sieht das Protokoll nur, wer den Beleg selbst
+    sehen darf. Ein eigener Sammel-Endpunkt haette dafuer ein eigenes Modul
+    gebraucht, das es nicht gibt.
+    """
+    return await protokoll(get_db(), "purchase_inquiry", inquiry_id)
 
 @router.put("/purchase-inquiries/{inquiry_id}/items/{item_index}/price-calculation")
 async def save_price_calculation(inquiry_id: str, item_index: int, calc_data: dict, current_user: User = Depends(get_current_user)):
@@ -2705,10 +2732,12 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     if not order:
         raise HTTPException(status_code=404, detail="Purchase order not found")
 
-    # Adressformat pruefen (AUDIT.md #7). Eine Beschraenkung auf hinterlegte
-    # Adressen waere der naechste Schritt - beide Mail-Dialoge haben aber ein
-    # freies Adressfeld, und CLAUDE.md 5.9 beschreibt genau diesen Fall.
+    # Empfaenger pruefen (AUDIT.md #7): Adressformat, und danach die Frage,
+    # ob die Adresse ueberhaupt zu diesem Beleg gehoert.
     recipient_email = clean_recipient(email_data.get("recipient_email"))
+    herkunft = await pruefe_empfaenger(
+        db, recipient_email, current_user,
+        lieferanten_ids=(order.get("supplier_id"),))
 
     language = email_data.get("language", "de")
     subject = clean_subject(email_data.get("subject"), f"Bestellung {order['order_number']}")
@@ -2767,9 +2796,26 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     )
     
     assert_mail_versendet(result, "Die Bestellung")
+    await protokolliere(
+        db, belegart="purchase_order", beleg_id=order_id,
+        belegnummer=order.get("order_number"), empfaenger=recipient_email,
+        herkunft=herkunft, betreff=subject, anhaenge=attachments,
+        nutzer_id=current_user.id, lieferant_id=order.get("supplier_id"))
     await db.purchase_orders.update_one(
         {"id": order_id},
         {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
     )
     
     return result
+
+
+@router.get("/purchase-orders/{order_id}/mails")
+async def get_purchase_order_mails(order_id: str, current_user: User = Depends(get_current_user)):
+    """Versandprotokoll: an wen ist dieser Beleg gegangen (AUDIT.md #7).
+
+    Liegt bewusst in **diesem** Router: der Modul-Waechter (CLAUDE.md 5.8)
+    haengt am Router, damit sieht das Protokoll nur, wer den Beleg selbst
+    sehen darf. Ein eigener Sammel-Endpunkt haette dafuer ein eigenes Modul
+    gebraucht, das es nicht gibt.
+    """
+    return await protokoll(get_db(), "purchase_order", order_id)
