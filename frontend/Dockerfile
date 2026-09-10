@@ -1,6 +1,11 @@
 # Multi-stage build für React Frontend
-# Node 20 ist Pflicht: react-router-dom 7 verlangt engines.node >= 20.
-FROM node:20-alpine as build
+#
+# **Node 22** (AUDIT.md #59): Node 20 ist seit 2026-04-30 End-of-Life und
+# bekommt keine Sicherheitsupdates mehr. Es ist zwar nur die Build-Stage — das
+# Laufzeit-Image ist nginx —, aber ein EOL-Node baut irgendwann etwas nicht
+# mehr, und dann steht man unter Zeitdruck vor demselben Wechsel.
+# Untergrenze bleibt 20: `react-router-dom` 7 verlangt engines.node >= 20.
+FROM node:22-alpine as build
 
 # Set working directory
 WORKDIR /app

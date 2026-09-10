@@ -108,6 +108,8 @@ Quick Win (Aufwand S) umsetzbar.
 | #4 Mass Assignment | **erledigt** — Feldfilter auf Rechnung, Angebot, AB, Produkteinstellungen, Variante |
 | #23 Brute Force | **erledigt** — Login gebremst, Zeitorakel geschlossen, `is_active` beim Login |
 | #24 CORS | **erledigt** — `CORS_ORIGINS` wird gelesen, Methoden und Header eingeschränkt |
+| #58 Frontend-Toolchain | **teilweise** — `eslint` auf 9.39.5 (räumt `@eslint/plugin-kit` 0.2.8 → 0.4.1, die einzigen zwei **direkten** Findings). Die übrigen 36 hängen unter `react-scripts 5.0.1` und gehen nur mit dem Wechsel auf Vite weg — **bewusst vertagt**, das ist ein Eingriff in jede Build-Konfiguration. Nichts davon liegt im Browser-Bundle |
+| #59 Basis-Images | **teilweise** — Build-Stage auf `node:22-alpine` (Node 20 ist seit 2026-04-30 EOL); `--pull` als Quartalsempfehlung in der Anleitung. **Offen**: `mongo:7.0` läuft im August 2026 aus dem Support, Digest-Pins gibt es weiterhin nicht |
 | alle übrigen | offen |
 
 Die Fundstellen unten beschreiben weiterhin den **Ausgangszustand**; was daraus

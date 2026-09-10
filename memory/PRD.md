@@ -5801,3 +5801,69 @@ angezeigt hatte.
 ihn keine automatische Suche — dieselbe Grenze, die die Auskunft unter
 `nicht_erfasst` benennt (§5.12). Das ist keine Lücke der Umsetzung, sondern
 eine des Verfahrens, und sie gehört benannt statt überspielt.
+
+---
+
+### ESLint gehoben und Build-Stage auf Node 22 (Audit-Befunde #58 teilweise, #59) – 2026-09-10
+
+**Problem.** `npm audit` meldet im Frontend 38 Advisories, 17 davon „high" —
+was alarmierend aussieht und keines ist: **das Laufzeit-Bundle ist sauber**
+(axios, DOMPurify, React, React Router, lodash, sonner — null Treffer auf
+osv.dev). Alle 38 hängen an Werkzeugen, die nur beim Bauen laufen, und fast
+alle unter `react-scripts 5.0.1` — Create React App, seit Jahren
+unmaintained. npm schlägt als „Fix" `react-scripts@0.0.0` vor, also keinen.
+
+Getrennt davon: die Build-Stage des Frontend-Images stand auf
+`node:20-alpine`. **Node 20 ist seit 2026-04-30 End-of-Life.**
+
+**Fix.**
+
+| | |
+|---|---|
+| `eslint` + `@eslint/js` | 9.23.0 → **9.39.5**; zieht `@eslint/plugin-kit` 0.2.8 → 0.4.1 mit, das einzige direkte Finding |
+| `frontend/Dockerfile` | `node:20-alpine` → **`node:22-alpine`** in der Build-Stage; Untergrenze bleibt 20, weil `react-router-dom` 7 das verlangt |
+| `deploy/README-Server.md` | `build --pull` als Quartalsempfehlung — keines der Basis-Images ist auf einen Digest gepinnt, ohne `--pull` baut Docker gegen einen womöglich monatealten Cache |
+
+**Der Rest von #58 bleibt bewusst liegen.** Die Migration CRA → Vite ist der
+einzige Weg, die restlichen 36 Advisories loszuwerden, und sie fasst jede
+Build-Konfiguration an: CRACO, Tailwind, Jest, die `data-testid`-Verträge, die
+Umgebungsvariablen. Der Gewinn ist ein sauberer `npm audit` und ein
+schnellerer Build; das Risiko ist, dass danach etwas anders gebaut wird als
+vorher — und das merkt man nicht am Compiler, sondern im Betrieb. Das gehört
+in eine eigene Sitzung mit vollem A/B-Vergleich des gebauten Bundles.
+
+**Zwei Stolpersteine beim Umsetzen.**
+
+- **`node_modules` im Worktree ist ein Symlink** auf den Haupt-Checkout. Ein
+  `npm install` hier hätte die Abhängigkeiten des Hauptstands verändert.
+  Geändert wurden deshalb nur die Manifeste: `npm install --package-lock-only`
+  und, für `yarn.lock`, ein isolierter Lauf in einem Wegwerf-Verzeichnis mit
+  nur `package.json` + `yarn.lock`.
+- **`npm install` scheitert in diesem Projekt ohnehin** an einem
+  Peer-Konflikt, der mit ESLint nichts zu tun hat: `react-day-picker 8.10.1`
+  will `date-fns ^2 || ^3`, im Projekt steht 4.4.0. Deshalb
+  `--legacy-peer-deps`. Für das Deployment zählt ohnehin `yarn.lock` — der
+  Dockerfile baut mit `yarn install --frozen-lockfile`.
+
+**Betroffene Dateien:** `frontend/package.json`, `frontend/yarn.lock`,
+`frontend/package-lock.json`, `frontend/Dockerfile`,
+`deploy/README-Server.md`, `AUDIT.md`.
+
+**Verifikation.** `yarn install --frozen-lockfile` läuft durch — genau der
+Schritt, den der Docker-Build ausführt und der bei einem Auseinanderlaufen von
+`package.json` und `yarn.lock` abbräche. `eslint@9.39.5` gegen den
+Undef-Check: **0 Fehler**, dieselben drei vorbestehenden Warnungen wie mit
+9.23.0. `npx craco build` → **Compiled successfully**, lokal auf Node 22.13.1
+— damit ist der Versionssprung der Build-Stage praktisch schon belegt.
+Der Diff der Lockfiles bleibt auf den ESLint-Teilbaum beschränkt (91 Zeilen in
+`package-lock.json`, ein Dutzend Blöcke in `yarn.lock`).
+
+> **Der Docker-Build selbst ist hier nicht gelaufen** — auf diesem Rechner ist
+> kein Docker installiert. Nachgewiesen sind der Lockfile-Schritt und der
+> Node-22-Build; das Image baut sich beim nächsten `up -d --build` auf dem
+> Server.
+
+**Offen bleibt aus #59:** `mongo:7.0` läuft im August 2026 aus dem Support.
+Das ist das Datenbank-Image auf dem Server; der Sprung auf 8.0 will geplant
+und geprobt werden — seit `restore.sh --probe` existiert, ist das erste Mal
+gefahrlos möglich.
