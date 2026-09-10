@@ -2,10 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus, Search, Building2, ChevronRight, Trash2 } from 'lucide-react';
 
+import { useToast } from '../hooks/use-toast';
 import { useConfirm } from '../hooks/useConfirm';
 const SuppliersPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
+  const { toast } = useToast();
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -33,19 +35,20 @@ const SuppliersPage = ({ apiClient }) => {
 
   const handleBulkDelete = async () => {
     if (selectedSuppliers.length === 0) {
-      alert('Bitte wählen Sie mindestens einen Lieferanten aus');
+      toast({ title: 'Keine Auswahl', description: 'Bitte wählen Sie mindestens einen Lieferanten aus' });
       return;
     }
-    
-    if ((await confirm(`${selectedSuppliers.length} Lieferant(en) wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.`))) {
+
+    if ((await confirm(`${selectedSuppliers.length} Lieferant(en) wirklich löschen? Wo Belege dranhängen, bleibt der Datensatz gesperrt bestehen.`))) {
       try {
-        await apiClient.post('/suppliers/bulk-delete', selectedSuppliers);
+        const res = await apiClient.post('/suppliers/bulk-delete', selectedSuppliers);
         setSelectedSuppliers([]);
         fetchSuppliers();
-        alert(`${selectedSuppliers.length} Lieferant(en) erfolgreich gelöscht`);
+        toast({ title: 'Erledigt', description: res.data?.message });
       } catch (error) {
-        console.error('Fehler beim Löschen:', error);
-        alert('Fehler beim Löschen: ' + (error.response?.data?.detail || 'Nur Admins können Lieferanten löschen'));
+        toast({ title: 'Fehler beim Löschen',
+                description: error.response?.data?.detail || 'Nur Admins können Lieferanten löschen',
+                variant: 'destructive' });
       }
     }
   };

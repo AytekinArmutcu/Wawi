@@ -166,11 +166,15 @@ export default function useCustomerDetail({ customerId, apiClient, toast }) {
   };
 
   const deleteCustomer = async () => {
-    if (!(await confirm('Sind Sie sicher, dass Sie diesen Kunden löschen möchten?'))) return;
+    if (!(await confirm('Diesen Kunden löschen? Hängen Belege daran, bleibt der Datensatz '
+                        + 'gesperrt und ohne persönliche Angaben bestehen — die Belege müssen '
+                        + 'aufbewahrt werden.'))) return;
     setLoading(true);
     try {
-      await apiClient.delete(`/customers/${customerId}`);
-      toast({ title: 'Erfolg', description: 'Kunde erfolgreich gelöscht' });
+      // Ob gelöscht oder gesperrt, entscheidet der Server (AUDIT.md #18).
+      const res = await apiClient.delete(`/customers/${customerId}`);
+      toast({ title: res.data?.art === 'geloescht' ? 'Kunde gelöscht' : 'Kunde gesperrt',
+              description: res.data?.meldung });
       navigate('/customers');
     } catch {
       toast({ title: 'Fehler', description: 'Kunde konnte nicht gelöscht werden', variant: 'destructive' });

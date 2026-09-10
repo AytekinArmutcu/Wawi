@@ -78,6 +78,11 @@ class User(BaseModel):
     last_name: Optional[str] = None
     permissions: Optional[UserPermissions] = None
     is_active: bool = True
+    #: Gesetzt, wenn der Satz pseudonymisiert wurde (AUDIT.md #18). Er muss
+    #: **im Modell stehen**: die Endpunkte haengen an einem `response_model`
+    #: und stripten das Feld sonst wieder weg - dieselbe Falle wie bei
+    #: `merged_into` (CLAUDE.md 5.1c).
+    geloescht_am: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     @property

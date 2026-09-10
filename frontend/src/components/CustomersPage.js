@@ -2,10 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus, Trash2, Users, Search, Mail, Phone, Building, History, MessageSquare, Calendar, User, ExternalLink } from 'lucide-react';
 
+import { useToast } from '../hooks/use-toast';
 import { useConfirm } from '../hooks/useConfirm';
 const CustomersPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
+  const { toast } = useToast();
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
@@ -69,33 +71,39 @@ const CustomersPage = ({ apiClient }) => {
   };
 
   const handleDelete = async (id) => {
-    if ((await confirm('Kunde wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.'))) {
+    /* Was tatsächlich passiert, entscheidet der Server (AUDIT.md #18): ohne
+       Beleg wird der Kunde gelöscht, sonst gesperrt und von persönlichen
+       Angaben befreit. Deshalb steht hier seine Meldung, nicht unsere. */
+    if ((await confirm('Kunde wirklich löschen? Hängen Belege daran, bleibt der Datensatz gesperrt und ohne persönliche Angaben bestehen — die Belege müssen aufbewahrt werden.'))) {
       try {
-        await apiClient.delete(`/customers/${id}`);
+        const res = await apiClient.delete(`/customers/${id}`);
         fetchCustomers();
-        alert('Kunde erfolgreich gelöscht');
+        toast({ title: res.data?.art === 'geloescht' ? 'Kunde gelöscht' : 'Kunde gesperrt',
+                description: res.data?.meldung });
       } catch (error) {
-        console.error('Fehler beim Löschen:', error);
-        alert('Fehler beim Löschen: ' + (error.response?.data?.detail || 'Nur Admins können Kunden löschen'));
+        toast({ title: 'Fehler beim Löschen',
+                description: error.response?.data?.detail || 'Nur Admins können Kunden löschen',
+                variant: 'destructive' });
       }
     }
   };
 
   const handleBulkDelete = async () => {
     if (selectedCustomers.length === 0) {
-      alert('Bitte wählen Sie mindestens einen Kunden aus');
+      toast({ title: 'Keine Auswahl', description: 'Bitte wählen Sie mindestens einen Kunden aus' });
       return;
     }
-    
-    if ((await confirm(`${selectedCustomers.length} Kunde(n) wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.`))) {
+
+    if ((await confirm(`${selectedCustomers.length} Kunde(n) wirklich löschen? Wo Belege dranhängen, bleibt der Datensatz gesperrt bestehen.`))) {
       try {
-        await apiClient.post('/customers/bulk-delete', selectedCustomers);
+        const res = await apiClient.post('/customers/bulk-delete', selectedCustomers);
         setSelectedCustomers([]);
         fetchCustomers();
-        alert(`${selectedCustomers.length} Kunde(n) erfolgreich gelöscht`);
+        toast({ title: 'Erledigt', description: res.data?.message });
       } catch (error) {
-        console.error('Fehler beim Löschen:', error);
-        alert('Fehler beim Löschen: ' + (error.response?.data?.detail || 'Nur Admins können Kunden löschen'));
+        toast({ title: 'Fehler beim Löschen',
+                description: error.response?.data?.detail || 'Nur Admins können Kunden löschen',
+                variant: 'destructive' });
       }
     }
   };

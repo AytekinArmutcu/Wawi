@@ -16,6 +16,7 @@ from .helpers import (
     require_admin,
     create_download_token, DOWNLOAD_TOKEN_SECONDS,
     auskunft,
+    loeschen,
 )
 
 router = APIRouter()
@@ -377,7 +378,9 @@ async def update_user(user_id: str, user_update: UserUpdate, current_user: User 
     existing_user = await db.users.find_one({"id": user_id})
     if not existing_user:
         raise HTTPException(status_code=404, detail="User not found")
-    
+
+    loeschen.assert_nicht_pseudonymisiert(existing_user, "Dieser Zugang")
+
     # Prepare update data
     update_data = {}
     if user_update.email is not None:
@@ -420,7 +423,12 @@ async def delete_user(user_id: str, current_user: User = Depends(get_current_use
     
     await assert_nicht_letzter_admin(db, user_id, "Loeschen")
     
-    result = await db.users.delete_one({"id": user_id})
-    if result.deleted_count == 0:
+    nutzer = await db.users.find_one({"id": user_id}, {"_id": 0})
+    if not nutzer:
         raise HTTPException(status_code=404, detail="User not found")
-    return {"message": "User deleted successfully"}
+
+    # Ein Mitarbeiter wird **nie** geloescht, immer pseudonymisiert
+    # (AUDIT.md #18): sein Datensatz ist die Aufloesungstabelle fuer
+    # `created_by` & Co. (CLAUDE.md 5.11). Ohne ihn zeigte jeder Beleg wieder
+    # eine nackte UUID, und die Angabe „wer war das" waere ersatzlos weg.
+    return await loeschen.loesche_mitarbeiter(db, nutzer)

@@ -23,6 +23,7 @@ from services.customer_analytics import (
 from .helpers import (
     MAX_LISTE, STANDARD_LISTE, alle_dokumente, uebersicht,
     auskunft,
+    loeschen,
     generate_customer_number,
     generate_interessent_number,
     get_current_user,
@@ -162,7 +163,7 @@ async def lookup_customers(q: str = "", limit: int = 500,
 
 @router.get("/customers", response_model=List[Customer])
 async def get_customers(antwort: Response, q: str = "", skip: int = 0,
-                        limit: int = STANDARD_LISTE,
+                        limit: int = STANDARD_LISTE, geloescht: bool = False,
                         current_user: User = Depends(get_current_user)):
     """Kundenliste.
 
@@ -180,6 +181,18 @@ async def get_customers(antwort: Response, q: str = "", skip: int = 0,
         muster = suchmuster(q)
         filter_ = {"$or": [{"company": muster}, {"customer_number": muster},
                            {"first_name": muster}, {"last_name": muster}]}
+
+    # Pseudonymisierte Kunden stehen nicht mehr zur Wahl (AUDIT.md #18): der
+    # Satz ist gesperrt, ein neuer Beleg darf nicht auf ihn laufen. Ueber
+    # `?geloescht=true` sind sie weiter auffindbar - die Auskunft und die
+    # Belegkette brauchen sie.
+    # `{"geloescht_am": None}`, **nicht** `$exists: False`: das Feld steht im
+    # Modell und wird beim Anlegen als `None` mitgeschrieben - `$exists` waere
+    # dann fuer *jeden* Kunden falsch. Die Abfrage auf `None` trifft beides,
+    # fehlendes Feld und ausdrueckliches `null`.
+    if not geloescht:
+        filter_ = ({"$and": [filter_, {"geloescht_am": None}]}
+                   if filter_ else {"geloescht_am": None})
 
     gesamt = await db.customers.count_documents(filter_)
     antwort.headers["X-Total-Count"] = str(gesamt)
@@ -227,6 +240,7 @@ async def update_customer(customer_id: str, customer_data: CustomerCreate, curre
     if not existing_customer:
         raise HTTPException(status_code=404, detail="Customer not found")
 
+    loeschen.assert_nicht_pseudonymisiert(existing_customer, "Dieser Kunde")
     update_data = prepare_customer_for_mongo(customer_data.dict())
     update_data["updated_at"] = datetime.now(timezone.utc)
     await _protect_warehouse_flag(db, update_data, customer_id)
@@ -255,10 +269,20 @@ async def delete_customer(customer_id: str, current_user: User = Depends(get_cur
             detail="Das eigene Lager kann nicht gelöscht werden – daran hängt der Lagerbestand.",
         )
 
-    result = await db.customers.delete_one({"id": customer_id})
-    if result.deleted_count == 0:
+    kunde = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+    if not kunde:
         raise HTTPException(status_code=404, detail="Customer not found")
-    return {"message": "Customer deleted successfully"}
+
+    # Loeschen heisst pseudonymisieren, sobald ein Beleg daran haengt
+    # (AUDIT.md #18). Vorher verschwand der Stammsatz und die Belege behielten
+    # Name, Anschrift und Ansprechpartner - die Rechtslage auf den Kopf
+    # gestellt.
+    return await loeschen.loesche_geschaeftspartner(
+        db, sammlung="customers", satz=kunde,
+        fundstellen=auskunft.KUNDE,
+        werte=[customer_id, kunde.get("customer_number")],
+        pseudonym=loeschen.kunde_pseudonym,
+    )
 
 
 @router.get("/customers/{customer_id}/export")
@@ -311,10 +335,30 @@ async def bulk_delete_customers(customer_ids: List[str], current_user: User = De
         raise HTTPException(status_code=403, detail="Admin access required")
 
     # Das Lager bleibt auch beim Massenlöschen stehen (siehe delete_customer).
-    result = await get_db().customers.delete_many(
-        {"id": {"$in": customer_ids}, "is_internal_warehouse": {"$ne": True}}
-    )
-    return {"message": f"{result.deleted_count} customers deleted successfully", "deleted_count": result.deleted_count}
+    # **Jeder Kunde einzeln über denselben Weg** (AUDIT.md #18): ein
+    # `delete_many` hätte die Belege mit allen Klarnamen stehen lassen, und
+    # genau das war der Befund.
+    db = get_db()
+    ergebnisse = {"geloescht": [], "pseudonymisiert": []}
+    for customer_id in customer_ids:
+        kunde = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+        if not kunde or kunde.get("is_internal_warehouse"):
+            continue
+        ergebnis = await loeschen.loesche_geschaeftspartner(
+            db, sammlung="customers", satz=kunde,
+            fundstellen=auskunft.KUNDE,
+            werte=[customer_id, kunde.get("customer_number")],
+            pseudonym=loeschen.kunde_pseudonym,
+        )
+        ergebnisse[ergebnis["art"]].append(customer_id)
+
+    weg, pseudo = len(ergebnisse["geloescht"]), len(ergebnisse["pseudonymisiert"])
+    return {
+        "message": (f"{weg} vollstaendig geloescht, {pseudo} pseudonymisiert "
+                    f"(daran haengen Belege)"),
+        "deleted_count": weg + pseudo,
+        **ergebnisse,
+    }
 
 
 @router.post("/customers/{customer_id}/delivery-addresses")

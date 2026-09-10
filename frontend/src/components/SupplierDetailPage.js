@@ -139,16 +139,19 @@ const SupplierDetailPage = ({ apiClient }) => {
   };
 
   const deleteSupplier = async () => {
-    if (!(await confirm('Möchten Sie diesen Lieferanten wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.'))) {
+    if (!(await confirm('Diesen Lieferanten löschen? Hängen Bestellungen oder '
+                        + 'Eingangsrechnungen daran, bleibt der Datensatz gesperrt und ohne '
+                        + 'persönliche Angaben bestehen — die Belege müssen aufbewahrt werden.'))) {
       return;
     }
 
     setLoading(true);
     try {
-      await apiClient.delete(`/suppliers/${supplierId}`);
+      // Ob gelöscht oder gesperrt, entscheidet der Server (AUDIT.md #18).
+      const res = await apiClient.delete(`/suppliers/${supplierId}`);
       toast({
-        title: "Erfolg",
-        description: "Lieferant erfolgreich gelöscht",
+        title: res.data?.art === 'geloescht' ? 'Lieferant gelöscht' : 'Lieferant gesperrt',
+        description: res.data?.meldung,
       });
       navigate('/suppliers');
     } catch (error) {

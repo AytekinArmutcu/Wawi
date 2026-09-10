@@ -1,0 +1,291 @@
+"""
+Loeschen heisst pseudonymisieren, nicht verschwinden (AUDIT.md #18).
+
+Bis 2026-09-10 war jede Loeschung ein ``delete_one`` auf genau eine Sammlung.
+Das Ergebnis war **die Rechtslage auf den Kopf gestellt**:
+
+* Der Stammsatz - der geloescht werden *darf* - verschwand.
+* Die Belege - die zehn Jahre aufbewahrt werden *muessen* (Paragraf 257 HGB,
+  Paragraf 147 AO) - behielten Name, Anschrift und Ansprechpartner.
+
+Ein Loeschbegehren nach Art. 17 war damit technisch nicht erfuellbar, und
+zurueck blieb ein Kunde, den man nicht mehr aufrufen, aber auf jedem Beleg
+lesen konnte.
+
+**Die Regel ab jetzt:**
+
+1. **Haengt nichts an der Person, wird sie geloescht.** Ohne Beleg gibt es
+   nichts aufzubewahren; Art. 17 laesst sich dann vollstaendig erfuellen. Was
+   an ihr haengt, sagt dieselbe Tabelle, aus der auch die Auskunft kommt
+   (:mod:`auskunft`) - die beiden duerfen nicht auseinanderlaufen, sonst gibt
+   die Auskunft Daten heraus, die das Loeschen nicht findet.
+2. **Sonst wird pseudonymisiert.** Der Stammsatz bleibt gesperrt stehen, ohne
+   die Angaben zur *Person*. Am Beleg verschwindet der Ansprechpartner und
+   die interne Notiz.
+3. **Der Rechnungsempfaenger bleibt.** Name und Anschrift des Belegempfaengers
+   sind Pflichtangabe (Paragraf 14 UStG); ohne sie waere die Rechnung keine
+   mehr. Art. 17 Abs. 3 Buchst. b nimmt genau diesen Fall aus.
+
+**Warum der Name mal geht und mal bleibt.** Ein Beleg fuehrt
+``customer_name = company or "Vorname Nachname"`` (`sales.py`). Bei einer
+Firma ist der Personenname daneben nur Kontaktangabe - er geht. Bei einem
+Einzelkunden **ist** der Personenname der Rechnungsempfaenger - er bleibt.
+Ihn dort zu loeschen hiesse, die Rechnung ihrer Pflichtangabe zu berauben.
+"""
+from __future__ import annotations
+
+import secrets
+from datetime import datetime, timezone
+
+from . import auskunft
+from .auth import hash_password
+
+#: Sammlungen, die mit der Person **ganz** verschwinden: sie tragen keine
+#: Belegfunktion, nur Angaben ueber sie.
+GANZ_WEG = ("customer_history", "customer_files")
+
+#: Felder, die an einem **Beleg** verschwinden. Bewusst kurz:
+#:
+#: * ``contact_person`` / ``contacts`` - der Mensch beim Kunden. Keine
+#:   Pflichtangabe, die Rechnung geht an die Firma.
+#: * ``internal_notes`` - interner Freitext ueber den Kunden, steht auf keinem
+#:   Beleg und ist die Stelle, an der eine persoenliche Bemerkung landet.
+#:
+#: **Nicht** dabei ist ``notes``: das ist der Text, der auf dem Beleg gedruckt
+#: wird und damit Teil des Belegs. Ihn zu leeren aenderte ein Dokument, das
+#: unveraendert bleiben muss (CLAUDE.md 5.6a).
+BELEG_GEHT = ("contact_person", "contact_person_id", "contacts", "internal_notes")
+
+
+def _jetzt() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def assert_nicht_pseudonymisiert(satz: dict, was: str) -> None:
+    """Ein pseudonymisierter Satz ist gesperrt - auch fuers Bearbeiten.
+
+    Ohne diesen Riegel liesse sich ein geloeschter Kunde ueber ein simples
+    „Speichern" wiederbeleben: die Formularmodelle tragen `is_active: True`
+    als Vorgabe, und ein Update schriebe es zurueck. Was geloescht ist, bleibt
+    es (AUDIT.md #18).
+    """
+    from fastapi import HTTPException
+
+    if satz.get("geloescht_am"):
+        raise HTTPException(
+            status_code=409,
+            detail=(f"{was} wurde geloescht und ist gesperrt. Der Datensatz "
+                    f"bleibt nur bestehen, solange die Aufbewahrungsfrist der "
+                    f"Belege laeuft; aendern laesst er sich nicht mehr."),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Was am Stammsatz bleibt
+# ---------------------------------------------------------------------------
+
+def kunde_pseudonym(kunde: dict) -> dict:
+    """Die Felder, die am Kundenstammsatz ueberschrieben werden.
+
+    Was **bleibt**: ``customer_number`` (die Belege verweisen darauf),
+    ``company`` und ``billing_address`` (Pflichtangabe auf der Rechnung),
+    ``datev_debitor_account`` (der Steuerberater fuehrt die offenen Posten je
+    Konto - eine wechselnde Nummer waere wertlos, CLAUDE.md 5.7) sowie
+    ``vat_id`` und ``is_vat_free``, weil beide den Steuerfall alter Belege
+    erklaeren.
+    """
+    neu = {
+        "contacts": [],
+        "delivery_addresses": [],
+        "email_order_confirmation": None,
+        "email_invoices": None,
+        "notes": None,
+        "internal_notes": None,
+        "delivery_times": None,
+        "is_active": False,
+        "geloescht_am": _jetzt(),
+    }
+    # Der Rechnungsempfaenger bleibt. Steht er in `company`, ist der
+    # Personenname daneben nur Kontaktangabe und geht.
+    if (kunde.get("company") or "").strip():
+        neu["first_name"] = ""
+        neu["last_name"] = "(geloescht)"
+    return neu
+
+
+def lieferant_pseudonym(lieferant: dict) -> dict:
+    """Spiegelbildlich zum Kunden.
+
+    ``name`` bleibt immer: er ist der Rechnungsaussteller auf jeder
+    Eingangsrechnung und damit dort Pflichtangabe.
+    """
+    return {
+        "contacts": [],
+        "email_inquiries": None,
+        "email_orders": None,
+        "email_print_data": None,
+        "notes": None,
+        "internal_notes": None,
+        "is_active": False,
+        "geloescht_am": _jetzt(),
+    }
+
+
+def mitarbeiter_pseudonym(user: dict) -> dict:
+    """Der Zugang wird unbrauchbar, der Name zum Platzhalter.
+
+    Der Datensatz **bleibt** - er ist die Aufloesungstabelle fuer
+    ``created_by`` & Co. (CLAUDE.md 5.11). Loescht man ihn, zeigt jeder Beleg
+    wieder eine nackte UUID, und die Angabe „wer war das" ist ersatzlos weg.
+    Mit dem Platzhalter steht dort „Geloeschter Nutzer" - das ist die
+    Auskunft, die noch zulaessig und noch nuetzlich ist.
+
+    ``password_hash`` wird nicht geleert, sondern durch einen Hash ueber ein
+    Zufallsgeheimnis ersetzt: ``None`` liesse den Passwortvergleich beim
+    naechsten Anmeldeversuch mit einem 500 auflaufen statt mit einem 401.
+
+    **Die Ersatzadresse muss durch den Validator kommen.** ``User.email`` ist
+    ein ``EmailStr``, und `GET /users` baut jede Zeile durch das Modell. Ein
+    ``@geloescht.invalid`` lehnt `email-validator` als reservierte Domain ab -
+    damit lief die **ganze Mitarbeiterliste** in einen 500, nicht nur die eine
+    Zeile. ``example.com`` ist fuer genau diesen Zweck reserviert (RFC 2606),
+    nimmt keine Post an und besteht die Pruefung.
+    """
+    return {
+        "email": f"geloescht-{user['id']}@example.com",
+        "first_name": "Geloeschter",
+        "last_name": "Nutzer",
+        "phone": None,
+        "is_active": False,
+        "password_hash": hash_password(secrets.token_urlsafe(32)),
+        "geloescht_am": _jetzt(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Was an der Person haengt
+# ---------------------------------------------------------------------------
+
+async def referenzen(db, fundstellen: tuple, werte: list, *,
+                     ohne: tuple = ()) -> dict:
+    """``{sammlung: anzahl}`` - woran die Person haengt.
+
+    Gefragt wird mit **derselben** Tabelle wie die Auskunft (:mod:`auskunft`).
+    Eine zweite Liste waere die naechste, die auseinanderlaeuft: dann gaebe die
+    Auskunft Daten heraus, die das Loeschen nicht findet.
+    """
+    werte = [w for w in werte if w]
+    if not werte:
+        return {}
+    gefunden: dict = {}
+    for fundstelle in fundstellen:
+        if fundstelle.sammlung in ohne:
+            continue
+        anzahl = await db[fundstelle.sammlung].count_documents(
+            auskunft._filter(fundstelle, werte))
+        if anzahl:
+            gefunden[fundstelle.sammlung] = gefunden.get(fundstelle.sammlung, 0) + anzahl
+    return gefunden
+
+
+async def belege_bereinigen(db, fundstellen: tuple, werte: list, *,
+                            ohne: tuple = ()) -> dict:
+    """:data:`BELEG_GEHT` aus allen Belegen der Person entfernen.
+
+    ``$unset`` statt ``$set: None``: ein Feld, das es nicht mehr gibt, ist
+    eindeutiger als eines, das leer dasteht - und die Modelle setzen ihre
+    Vorgabe beim naechsten Lesen ohnehin selbst.
+    """
+    werte = [w for w in werte if w]
+    if not werte:
+        return {}
+    bereinigt: dict = {}
+    for fundstelle in fundstellen:
+        if fundstelle.sammlung in ohne:
+            continue
+        ergebnis = await db[fundstelle.sammlung].update_many(
+            auskunft._filter(fundstelle, werte),
+            {"$unset": {feld: "" for feld in BELEG_GEHT}},
+        )
+        if ergebnis.modified_count:
+            bereinigt[fundstelle.sammlung] = (
+                bereinigt.get(fundstelle.sammlung, 0) + ergebnis.modified_count)
+    return bereinigt
+
+
+async def ganz_weg(db, fundstellen: tuple, werte: list) -> dict:
+    """Die Sammlungen aus :data:`GANZ_WEG` leeren.
+
+    Kontakthistorie und hinterlegte Dateien sind Angaben **ueber** die Person
+    ohne Belegfunktion - sie fallen vollstaendig weg, samt Base64-Inhalt
+    (CLAUDE.md 5.9).
+    """
+    werte = [w for w in werte if w]
+    entfernt: dict = {}
+    for fundstelle in fundstellen:
+        if fundstelle.sammlung not in GANZ_WEG:
+            continue
+        ergebnis = await db[fundstelle.sammlung].delete_many(
+            auskunft._filter(fundstelle, werte))
+        if ergebnis.deleted_count:
+            entfernt[fundstelle.sammlung] = ergebnis.deleted_count
+    return entfernt
+
+
+# ---------------------------------------------------------------------------
+# Die drei Wege
+# ---------------------------------------------------------------------------
+
+async def loesche_geschaeftspartner(db, *, sammlung: str, satz: dict,
+                                    fundstellen: tuple, werte: list,
+                                    pseudonym) -> dict:
+    """Loeschen oder pseudonymisieren - je nachdem, was an der Person haengt.
+
+    Gemeinsamer Weg fuer Kunde und Lieferant; sie unterscheiden sich nur in
+    ihrer Fundstellen-Tabelle und in den Feldern, die stehen bleiben.
+    """
+    kennung = satz["id"]
+    haengt_dran = await referenzen(db, fundstellen, werte, ohne=(sammlung,) + GANZ_WEG)
+
+    # Was ohne Belegfunktion an ihr haengt, geht in jedem Fall.
+    entfernt = await ganz_weg(db, fundstellen, werte)
+
+    if not haengt_dran:
+        await db[sammlung].delete_one({"id": kennung})
+        return {
+            "art": "geloescht",
+            "meldung": "Es hing kein Beleg daran - der Datensatz ist vollstaendig geloescht.",
+            "entfernt": entfernt,
+        }
+
+    bereinigt = await belege_bereinigen(
+        db, fundstellen, werte, ohne=(sammlung,) + GANZ_WEG)
+    await db[sammlung].update_one({"id": kennung}, {"$set": pseudonym(satz)})
+    return {
+        "art": "pseudonymisiert",
+        "meldung": (
+            "Der Datensatz ist gesperrt und von persoenlichen Angaben befreit. "
+            "Name und Anschrift des Belegempfaengers bleiben stehen, solange die "
+            "Aufbewahrungsfrist der Belege laeuft."
+        ),
+        "belege": haengt_dran,
+        "bereinigt": bereinigt,
+        "entfernt": entfernt,
+    }
+
+
+async def loesche_mitarbeiter(db, user: dict) -> dict:
+    """Ein Mitarbeiter wird **nie** geloescht, immer pseudonymisiert.
+
+    Anders als beim Kunden: sein Datensatz ist die Aufloesungstabelle fuer
+    ``created_by`` & Co. Ohne ihn zeigt jeder Beleg eine nackte UUID.
+    """
+    await db.users.update_one({"id": user["id"]}, {"$set": mitarbeiter_pseudonym(user)})
+    return {
+        "art": "pseudonymisiert",
+        "meldung": (
+            "Der Zugang ist gesperrt und der Name durch einen Platzhalter "
+            "ersetzt. An den Belegen steht weiterhin, wer sie angelegt hat - "
+            "jetzt als „Geloeschter Nutzer“."
+        ),
+    }
