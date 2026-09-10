@@ -98,7 +98,10 @@ def _parse_cors_origins(raw: str) -> list[str]:
 #: Entwicklungsmodus (`yarn start`). Im Server-Stack teilen sich Frontend und
 #: API denselben Origin (Caddy reicht /api durch), dort entsteht gar kein
 #: CORS-Preflight - der Wert stoert also nicht.
-DEFAULT_CORS_ORIGINS = ["http://localhost:3000"]
+#: Beide Schreibweisen: fuer den Browser sind `localhost` und `127.0.0.1`
+#: zwei verschiedene Herkuenfte, und der Dev-Stack veroeffentlicht seine
+#: Ports seit AUDIT.md #21 auf `127.0.0.1`.
+DEFAULT_CORS_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
 # Bis 2026-09-09 stand hier `allow_origins=["*"]` fest im Code. Die Variable
 # `CORS_ORIGINS`, die docker-compose.yml sorgfaeltig setzt, wurde nie gelesen -
