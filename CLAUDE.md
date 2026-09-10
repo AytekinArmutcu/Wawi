@@ -1075,9 +1075,10 @@ Zwei Dinge hängen daran:
   das ist nur richtig, solange das Backend keinen veröffentlichten Port hat
   und ausschließlich über Caddy erreichbar ist.
 
-Beim Login wird zusätzlich `is_active` geprüft — ein deaktivierter Zugang kommt
-nicht mehr hinein. **Bereits ausgegebene Tokens bleiben gültig**, bis
-`get_current_user` das ebenfalls prüft (AUDIT.md #3, offen). Bei unbekannter
+`is_active` wird an **beiden** Stellen geprüft: beim Login und in
+`get_current_user`. Nur am Login zu prüfen genügte nicht — ein deaktivierter
+Mitarbeiter arbeitete sonst bis zum Ablauf seines Tokens weiter, und
+„Mitarbeiter deaktivieren" wäre eine Schaltfläche ohne Wirkung. Bei unbekannter
 E-Mail läuft bcrypt gegen einen Dummy-Hash weiter, sonst verriete die
 Antwortzeit (≈191 ms gegen ≈0 ms), welche Adressen es gibt.
 
