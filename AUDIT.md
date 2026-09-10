@@ -103,7 +103,7 @@ Quick Win (Aufwand S) umsetzbar.
 | #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
 | #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
 | #18 Löschkonzept | **erledigt** — Löschen heißt pseudonymisieren: hängt kein Beleg daran, verschwindet der Satz ganz; sonst bleibt er gesperrt stehen, ohne Ansprechpartner, Adressen und Notizen. Firmenname und Rechnungsanschrift bleiben (Pflichtangabe, Art. 17 Abs. 3 b). Am Beleg gehen `contact_person`, `contacts` und `internal_notes`; Kontakthistorie und Druckdaten ganz. Der Mitarbeiter wird **nie** gelöscht — sein Satz löst `created_by` auf. Dazu die Reset-Sperre für gebuchte Belege |
-| #2 Secrets | **teilweise** — Resend-Key rotiert (Betreiber), Webhook-URLs aus dem Code und aus dem Bundle; Historie noch nicht bereinigt |
+| #2 Secrets | **erledigt, soweit hier möglich** — Resend-Key rotiert, Webhook-URLs aus Code und Bundle, Werte auch aus `AUDIT.md` und zwei Testdateien geschwärzt. Die Historie steckte **nur** in `main-emergent` (unabhängige Alt-Historie, kein gemeinsamer Vorfahr mit `main`); der Branch ist am 2026-09-10 gelöscht, `main` war nie betroffen. **Offen beim Betreiber**: beide Make.com-Webhooks sind laut Betreiber noch **nicht** neu erzeugt — die URLs sind gültige Zugangsdaten und der einzige noch lebende Rest dieses Befunds |
 | #3 Berechtigungen serverseitig | **erledigt** — Router-Wächter, `is_active`, Passwortwechsel, Migration |
 | #4 Mass Assignment | **erledigt** — Feldfilter auf Rechnung, Angebot, AB, Produkteinstellungen, Variante |
 | #23 Brute Force | **erledigt** — Login gebremst, Zeitorakel geschlossen, `is_active` beim Login |
@@ -1922,7 +1922,7 @@ Diese Punkte konnte ich aus dem Code nicht sicher belegen:
 23. **#3 (Breite)** alle 306 Routen mit Berechtigungen versehen.
 24. **#6** Transaktionen (Replica-Set) oder atomare Updates in allen Bestandspfaden.
 25. **#18** + **#39** Lösch-/Anonymisierungs- und Auskunftskonzept. ✔ 2026-09-10
-26. **#2 (Historie)** `git filter-repo` + Force-Push, nachdem alle Klone bekannt sind.
+26. **#2 (Historie)** ✔ 2026-09-10 — und deutlich kleiner als hier angenommen: die `.env` lag allein in `main-emergent`. Kein `filter-repo`, kein Force-Push, keine Klone betroffen; der Branch ist gelöscht.
 27. **#58** CRA → Vite (optional, räumt die Build-Toolchain auf).
 
 Nach Freigabe eines Befunds („fix #7") setze ich ihn als eigenen Commit um, mit Test,
