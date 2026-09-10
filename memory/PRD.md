@@ -5855,8 +5855,26 @@ Schritt, den der Docker-Build ausführt und der bei einem Auseinanderlaufen von
 Undef-Check: **0 Fehler**, dieselben drei vorbestehenden Warnungen wie mit
 9.23.0. `npx craco build` → **Compiled successfully**, lokal auf Node 22.13.1
 — damit ist der Versionssprung der Build-Stage praktisch schon belegt.
-Der Diff der Lockfiles bleibt auf den ESLint-Teilbaum beschränkt (91 Zeilen in
-`package-lock.json`, ein Dutzend Blöcke in `yarn.lock`).
+Der Diff der Lockfiles bleibt auf den ESLint-Teilbaum beschränkt: 91 Zeilen in
+`package-lock.json`, und in `yarn.lock` **kein einziger** Versionswechsel
+außerhalb davon.
+
+> **Das war beim ersten Anlauf nicht so, und der Merge-Stat hat es verraten:**
+> 3.539 geänderte Zeilen in `yarn.lock` für ein Dutzend erwartete Blöcke.
+> Nachgezählt hatte der isolierte `yarn install` drei bauzeitliche Pakete
+> **rückwärts** gesetzt — `axe-core` 4.13.0 → 4.12.1, `memfs` 3.6.0 → 3.5.3,
+> `workbox-webpack-plugin` 6.6.1 → 6.6.0. Ursache war vermutlich der
+> Yarn-Cache: der Lauf meldete zwischendrin „trouble with your network
+> connection". Die drei Einträge sind blockweise auf ihre alten Stände
+> zurückgesetzt; `yarn install --frozen-lockfile` läuft danach durch und lässt
+> die Datei unverändert, also ist sie in sich stimmig.
+>
+> Der Rest der 3.539 Zeilen ist **Sortierungsrauschen** — Yarn schreibt die
+> Spezifikatoren einer Zeile in anderer Reihenfolge (`"@nodelib/fs.stat@2.0.5",
+> "@nodelib/fs.stat@^2.0.2"` statt umgekehrt). Kosmetik in einer generierten
+> Datei, aber sie verdeckt genau die Art von Änderung, die man sehen will —
+> deshalb ist hier nach Paket und Version verglichen worden, nicht nach
+> Zeilen.
 
 > **Der Docker-Build selbst ist hier nicht gelaufen** — auf diesem Rechner ist
 > kein Docker installiert. Nachgewiesen sind der Lockfile-Schritt und der
