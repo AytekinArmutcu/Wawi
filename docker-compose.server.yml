@@ -19,7 +19,15 @@ name: wawi
 
 services:
   mongodb:
-    image: mongo:7.0
+    # MongoDB 8.0 (AUDIT.md #59). 7.0 laeuft im August 2026 aus dem Support.
+    #
+    # **Der Bildwechsel allein migriert nichts.** 8.0 startet auf einem
+    # 7.0-Datenverzeichnis und laesst die `featureCompatibilityVersion` auf
+    # 7.0 stehen - in diesem Zustand kommt man durch Zuruecksetzen des Tags
+    # noch zurueck. Erst `setFeatureCompatibilityVersion: "8.0"` schliesst die
+    # Tuer: danach **startet 7.0 nicht mehr** ("Wrong mongod version").
+    # Ablauf und Rueckweg: deploy/README-Server.md, Abschnitt 8d.
+    image: mongo:8.0
     container_name: wawi_mongodb
     restart: unless-stopped
     environment:

@@ -18,7 +18,12 @@ version: '3.8'
 services:
   # MongoDB Database
   mongodb:
-    image: mongo:7.0
+    # Im Gleichschritt mit `docker-compose.server.yml` (AUDIT.md #59):
+    # auf dem Server heissen beide Stacks `wawi` und teilen sich das
+    # Datenvolume. **Auch hier gilt der einmalige Weg**: startet 8.0 auf
+    # dem vorhandenen Verzeichnis und wird spaeter die FCV gehoben,
+    # kommt 7.0 nicht mehr hoch (deploy/README-Server.md, Abschnitt 8d).
+    image: mongo:8.0
     container_name: business_central_mongodb
     restart: unless-stopped
     ports:

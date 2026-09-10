@@ -5885,3 +5885,80 @@ außerhalb davon.
 Das ist das Datenbank-Image auf dem Server; der Sprung auf 8.0 will geplant
 und geprobt werden — seit `restore.sh --probe` existiert, ist das erste Mal
 gefahrlos möglich.
+
+---
+
+### MongoDB 8.0 und der passende Treiber (Audit-Befund #59) – 2026-09-10
+
+**Problem.** MongoDB 7.0 läuft im **August 2026** aus dem Support. Das ist das
+Datenbank-Image auf dem Server, also kein Randthema.
+
+**Der Treiber war der eigentliche Blocker.** Die Anwendung fuhr `motor 3.3.1`
+mit `pymongo 4.5.0` — und **pymongo 4.5 stützt MongoDB 8.0 nicht**; dafür
+verlangt der Hersteller 4.9 oder neuer. Das Image zu heben und den Treiber
+stehen zu lassen hätte eine Kombination ergeben, die niemand stützt und die
+nicht beim Start auffällt, sondern irgendwann an einer Abfrage.
+
+**Fix.**
+
+| | |
+|---|---|
+| `motor` | 3.3.1 → **3.7.1** (verlangt seinerseits `pymongo>=4.9,<5`) |
+| `pymongo` | 4.5.0 → **4.18.0** |
+| `docker-compose.server.yml`, `docker-compose.yml` | `mongo:7.0` → **`mongo:8.0`**, im Gleichschritt |
+| `deploy/README-Server.md` | neuer Abschnitt **8d** mit dem FCV-Ablauf |
+
+**Was am Bildwechsel nicht offensichtlich ist.** Er migriert nichts. 8.0
+startet auf dem vorhandenen 7.0-Datenverzeichnis und lässt die
+`featureCompatibilityVersion` auf 7.0 stehen. In diesem Zustand läuft alles,
+und der Rückweg ist eine Zeile im Compose. Erst
+`setFeatureCompatibilityVersion: "8.0", confirm: true` schließt die Tür —
+danach startet 7.0 **nicht mehr**, und der einzige Rückweg ist die Sicherung.
+MongoDB verlangt das `confirm` mit genau dieser Begründung.
+
+**Verifikation — durchgespielt, nicht nachgeschlagen.** Docker Desktop läuft
+auf diesem Rechner doch (die CLI war nur nicht im Git-Bash-PATH; die
+Notiz „kein Docker" war veraltet). Damit ließ sich der ganze Weg proben, in
+eigenen Wegwerf-Containern, ohne den lokalen Dev-Stack anzufassen:
+
+| Schritt | Ergebnis |
+|---|---|
+| 7.0-Container mit echten Testdaten | 37 Sammlungen, 1.039 Rechnungen |
+| Binärtausch auf 8.0, gleiches Volume | `8.0.30`, **FCV bleibt 7.0**, Daten vollzählig |
+| Rückweg auf 7.0 *vor* dem FCV-Wechsel | läuft, 1.039 Rechnungen unverändert |
+| `setFeatureCompatibilityVersion` ohne `confirm` | abgelehnt, mit der Warnung im Klartext |
+| mit `confirm: true` | `{ok: 1}`, FCV 8.0 |
+| Rückweg auf 7.0 *nach* dem Wechsel | **`Exited (62)`**, „Wrong mongod version" |
+
+Dazu die **vollständige Testsuite gegen MongoDB 8.0** (eigener Container,
+eigener Stand auf Port 8012): `179 failed / 1636 passed / 9 errors` —
+**dieselben 188 Fehler-IDs wie gegen 7.0 mit demselben Treiber, null
+Unterschiede in beide Richtungen**. Der Treibersprung allein war vorher
+ebenso geprüft worden, ebenfalls ohne Unterschied.
+
+**Ein Test hält Image und Treiber künftig aneinander**
+(`tests/test_sicherung.py`): eine Kompatibilitätstabelle
+`TREIBER_MINDESTENS`, geprüft gegen beide Compose-Dateien und
+`requirements.txt`. Gegengeprüft, indem `pymongo` versuchsweise auf 4.5.0
+zurückgesetzt wurde — der Test nennt den Grund: „MongoDB 8.0 braucht
+mindestens pymongo 4.9". Ein zweiter hält beide Compose-Dateien auf derselben
+Version, ein dritter verlangt, dass der FCV-Ablauf in der Anleitung steht.
+
+**Betroffene Dateien:** `backend/requirements.txt`,
+`docker-compose.server.yml`, `docker-compose.yml`,
+`deploy/README-Server.md` (Abschnitt 8d), `backend/tests/test_sicherung.py`,
+`AUDIT.md`, `CLAUDE.md`.
+
+**Zwei Dinge für den Betreiber:**
+
+1. **Erst sichern, dann umstellen.** Ab dem FCV-Wechsel ist die Sicherung der
+   einzige Rückweg — und die ist auf dem Server noch nicht eingerichtet.
+2. **Der lokale Dev-Stack zieht mit.** `docker-compose.yml` steht ebenfalls
+   auf 8.0; das nächste `docker-compose up -d` hebt auch die lokale
+   Container-Datenbank. Dieselbe Regel gilt dort: solange die FCV auf 7.0
+   steht, ist der Rückweg offen.
+
+**Bewusst nicht gemacht:** Digest-Pins für die Images. Sie machen Builds
+reproduzierbar, frieren aber auch Sicherheitsupdates ein — für einen Server,
+der selten angefasst wird, ist das der schlechtere Tausch. Stattdessen
+`build --pull` als Quartalsempfehlung (Abschnitt 8a).
