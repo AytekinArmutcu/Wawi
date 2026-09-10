@@ -181,6 +181,7 @@ from .betraege import (invoice_gross, invoice_totals,  # noqa: F401
                        steuer_kunde, steuer_kunden, steuersatz)
 
 from . import auskunft  # noqa: F401
+from . import loeschen  # noqa: F401
 
 from .nutzer import (  # noqa: F401
     NUTZER_FELDER, anzeigename, label as nutzer_label, mit_namen, namen_zu_ids,

@@ -113,14 +113,18 @@ const EmployeesPage = ({ apiClient }) => {
   };
 
   const handleDelete = async (userId) => {
-    if (!(await confirm('Mitarbeiter wirklich löschen?'))) return;
-    
+    /* Ein Mitarbeiter wird nie gelöscht, immer pseudonymisiert (AUDIT.md #18):
+       sein Datensatz löst `created_by` an jedem Beleg auf. */
+    if (!(await confirm('Zugang sperren und den Namen durch einen Platzhalter ersetzen? '
+                        + 'An den Belegen steht danach „Gelöschter Nutzer“ statt des Namens. '
+                        + 'Der Datensatz selbst bleibt bestehen, sonst zeigten die Belege ins Leere.'))) return;
+
     try {
-      await apiClient.delete(`/users/${userId}`);
+      const res = await apiClient.delete(`/users/${userId}`);
       fetchEmployees();
       toast({
-        title: "Erfolg",
-        description: "Mitarbeiter erfolgreich gelöscht"
+        title: "Zugang gesperrt",
+        description: res.data?.meldung
       });
     } catch (error) {
       console.error('Error deleting employee:', error);

@@ -1280,6 +1280,46 @@ AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
   (`frontend/src/utils/sessionUser.js`). Wer die E-Mail-Adresse braucht, holt
   sie über `GET /users/{id}` — so macht es die Profilseite.
 
+### 5.12a Löschen heißt pseudonymisieren
+
+Die Gegenrichtung zu §5.12, seit 2026-09-10 (AUDIT.md #18). Vorher war jede
+Löschung ein `delete_one` auf eine Sammlung — der Stammsatz verschwand, die
+Belege behielten Name, Anschrift und Ansprechpartner. Genau verkehrt herum.
+
+Die Regeln stehen in `routes/helpers/loeschen.py`:
+
+| | |
+|---|---|
+| kein Beleg hängt daran | der Satz wird **wirklich gelöscht** |
+| ein Beleg hängt daran | er bleibt **gesperrt** stehen (`is_active: false`, `geloescht_am`) |
+| Mitarbeiter | **immer** pseudonymisiert, nie gelöscht |
+
+- **Gesucht wird mit derselben Tabelle wie die Auskunft** —
+  `auskunft.KUNDE` / `LIEFERANT` samt ihrem `_filter`. Eine zweite
+  Fundstellen-Liste wäre die nächste, die veraltet, und dann gäbe die Auskunft
+  Daten heraus, die das Löschen nicht findet.
+- **Der Rechnungsempfänger bleibt**: Firmenname und Rechnungsanschrift sind
+  Pflichtangabe (§ 14 UStG), Art. 17 Abs. 3 Buchst. b nimmt den Fall aus.
+  Der **Personenname** geht nur, wenn eine `company` daneben steht — sonst
+  *ist* er der Rechnungsempfänger (`customer_name = company or "Vor Nach"`).
+- **Am Beleg** gehen `contact_person`, `contacts`, `internal_notes`. **Nicht**
+  `notes`: der wird gedruckt und ist Teil des Belegs (§5.6a).
+- **Der Mitarbeitersatz bleibt**, weil er `created_by` auflöst (§5.11). Seine
+  Ersatzadresse muss durch `EmailStr` kommen — `@geloescht.invalid` lehnt
+  `email-validator` ab und riss die **ganze** Mitarbeiterliste in einen 500;
+  deshalb `@example.com` (RFC 2606).
+- **Ein gesperrter Satz ist nicht mehr änderbar** (409,
+  `assert_nicht_pseudonymisiert`). Ohne den Riegel bliebe „Speichern" ein
+  Wiederbelebungsknopf: die Formularmodelle tragen `is_active: True`.
+- Die Listen filtern gesperrte Sätze heraus; `?geloescht=true` zeigt sie.
+  Gefiltert wird auf **`{"geloescht_am": None}`**, nicht `$exists: False` —
+  das Feld steht im Modell und wird beim Anlegen als `None` mitgeschrieben.
+
+> `geloescht_am` **muss im Modell stehen**, sonst strippt das `response_model`
+> es weg — dieselbe Falle wie bei `merged_into` (§5.1c).
+
+---
+
 ### 5.12 Auskunft nach Art. 15 DSGVO
 
 `GET /{customers,suppliers,commission-partners,users}/{id}/export` liefert

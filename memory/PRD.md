@@ -5679,3 +5679,125 @@ eine `customer_id` zeigen, die es nicht mehr gibt. Art. 17 verlangt Löschung,
 § 147 AO verlangt zehn Jahre Aufbewahrung des Belegs; auflösen lässt sich das
 nur durch Pseudonymisieren — Firmenname und Rechnungsanschrift bleiben am
 Beleg, alles Übrige geht.
+
+---
+
+### Löschen heißt pseudonymisieren (Audit-Befund #18, Kern) – 2026-09-10
+
+**Problem.** Jede Löschung war ein `delete_one` auf genau eine Sammlung. Das
+Ergebnis war **die Rechtslage auf den Kopf gestellt**:
+
+- Der Stammsatz — der gelöscht werden *darf* — verschwand.
+- Die Belege — die zehn Jahre aufbewahrt werden *müssen* (§ 257 HGB, § 147 AO)
+  — behielten `customer_name`, Anschrift und Ansprechpartner.
+
+Zurück blieb ein Kunde, den man nicht mehr aufrufen, aber auf jedem Beleg
+lesen konnte. Ein Löschbegehren nach Art. 17 war technisch nicht erfüllbar.
+Dasselbe beim Lieferanten und beim Mitarbeiter — dessen Datensatz zu löschen
+war sogar aktiv schädlich: seit #35 löst er `created_by` an jedem Beleg auf,
+ohne ihn zeigte die Historie wieder nackte UUIDs.
+
+**Die Regel jetzt** (`routes/helpers/loeschen.py`):
+
+| | |
+|---|---|
+| kein Beleg hängt daran | der Satz wird **wirklich gelöscht** — Art. 17 vollständig erfüllt |
+| ein Beleg hängt daran | der Satz bleibt **gesperrt** stehen, ohne Angaben zur Person |
+| Mitarbeiter | **immer** pseudonymisiert, nie gelöscht |
+
+**Was bleibt und was geht.**
+
+- **Am Stammsatz bleiben** Kundennummer, Firmenname, Rechnungsanschrift,
+  Debitorenkonto, USt-IdNr. und `is_vat_free`. Die ersten drei sind
+  Pflichtangabe auf der Rechnung (§ 14 UStG) — Art. 17 Abs. 3 Buchst. b nimmt
+  genau diesen Fall aus. Das Debitorenkonto, weil der Steuerberater die
+  offenen Posten je Konto führt (§5.7). Der Steuersatz, weil er alte Belege
+  erklärt.
+- **Am Stammsatz gehen** Ansprechpartner, Lieferanschriften, alle
+  E-Mail-Adressen, Notizen und Lieferzeiten. Dazu `is_active: false` und
+  `geloescht_am`.
+- **Am Beleg gehen** `contact_person`, `contacts` und `internal_notes` —
+  nicht aber `notes`: der wird auf dem Beleg **gedruckt** und ist damit Teil
+  des Belegs, den zu ändern verboten ist (§5.6a).
+- **Ganz weg** sind Kontakthistorie und Kundendateien: Angaben *über* die
+  Person ohne Belegfunktion, samt Base64-Inhalt.
+
+**Der Personenname geht mal und bleibt mal.** Ein Beleg führt
+`customer_name = company or "Vorname Nachname"`. Bei einer Firma ist der
+Personenname daneben nur Kontaktangabe — er wird zu `(gelöscht)`. Bei einem
+Einzelkunden **ist** er der Rechnungsempfänger und bleibt; ihn zu löschen
+hieße, die Rechnung ihrer Pflichtangabe zu berauben.
+
+**Gesucht wird mit derselben Tabelle wie die Auskunft.** `loeschen.py` läuft
+`auskunft.KUNDE` bzw. `auskunft.LIEFERANT` ab und benutzt deren `_filter`.
+Eine zweite Fundstellen-Liste wäre die nächste, die veraltet — und dann gäbe
+die Auskunft Daten heraus, die das Löschen nicht findet. Der Betreiber hätte
+dann schriftlich, dass er etwas hat, das er nicht löschen kann.
+
+**Zwei Riegel, die dazugehören.**
+
+- **Ein gesperrter Satz lässt sich nicht mehr ändern** (409). Ohne das ließe
+  sich ein gelöschter Kunde über ein simples „Speichern" wiederbeleben: die
+  Formularmodelle tragen `is_active: True` als Vorgabe.
+- **Pseudonymisierte Sätze stehen nicht mehr zur Wahl.** Die Listen filtern
+  sie heraus; über `?geloescht=true` bleiben sie auffindbar — die Auskunft und
+  die Belegkette brauchen sie.
+
+**Zwei Fehler, die erst der Gesamtlauf gezeigt hat.**
+
+1. **`@geloescht.invalid` kommt nicht durch den Validator.** `User.email` ist
+   ein `EmailStr`, `GET /users` baut jede Zeile durch das Modell, und
+   `email-validator` lehnt `.invalid` als reservierte Domain ab. Damit lief
+   die **ganze Mitarbeiterliste** in einen 500, nicht nur die eine Zeile.
+   Jetzt `@example.com` — für genau diesen Zweck reserviert (RFC 2606) und
+   nimmt keine Post an. Ein Unit-Test baut das Pseudonym jetzt durch `User`.
+2. **`$exists: False` traf keinen einzigen Kunden.** `geloescht_am` steht im
+   Modell und wird beim Anlegen als `None` mitgeschrieben — das Feld
+   *existiert* also immer. Die Kundenliste kam dadurch leer zurück. Richtig
+   ist `{"geloescht_am": None}`: das trifft fehlendes Feld **und**
+   ausdrückliches `null`.
+
+**Betroffene Dateien:** `backend/routes/helpers/loeschen.py` (neu),
+`backend/routes/helpers/__init__.py`, `backend/routes/customers.py`,
+`backend/routes/suppliers.py`, `backend/routes/auth.py`,
+`backend/models/{customer,supplier,user}.py` (`geloescht_am` — ohne das
+strippt das `response_model` es weg, dieselbe Falle wie bei `merged_into`,
+§5.1c), `frontend/src/components/{CustomersPage,SuppliersPage,SupplierDetailPage}.js`,
+`frontend/src/components/customer-detail/useCustomerDetail.js`,
+`frontend/src/components/settings/EmployeesPage.js`,
+`backend/tests/test_loeschkonzept.py` (neu), `AUDIT.md`, `CLAUDE.md`.
+
+Im Zuge dessen sind in den beiden Löschpfaden sechs `window.alert`-Aufrufe
+durch Toasts ersetzt worden — §7 verbietet sie, und über einen `alert` ließe
+sich die neue Server-Meldung ohnehin nicht sinnvoll ausgeben. **Im übrigen
+Frontend stehen noch 22 weitere**; die sind nicht Teil dieser Änderung.
+
+**Verifikation.** `pytest tests/test_loeschkonzept.py` → **36 passed**: die
+Regel als Unit-Test (was bleibt, was geht, beide Namensfälle), ein Sucher, der
+`db.customers/suppliers/users.delete_one|many` außerhalb von `loeschen.py`
+verbietet, und der Ablauf gegen die laufende API.
+
+Die Integrationstests weisen das Entscheidende nach:
+
+| | |
+|---|---|
+| Kunde ohne Beleg | wirklich gelöscht, danach 404 |
+| Kunde mit Beleg | Stammsatz bleibt, Firmenname und Anschrift stehen, Kontakte leer |
+| der Beleg selbst | bleibt, `customer_name` unverändert |
+| `internal_notes` und `contact_person` am Beleg | weg |
+| `notes` am Beleg | bleibt |
+| Kontakthistorie | 1 Eintrag vorher, 0 nachher |
+| Mitarbeiter | Satz bleibt, heißt „Geloeschter Nutzer", Anmeldung schlägt fehl |
+| Wiederbeleben per `PUT` | 409 |
+| Auskunft danach | geht weiter |
+
+`npx craco build` → **Compiled successfully**; `eslint.undefcheck.mjs` → 0
+Fehler. A/B-Lauf über die gesamte Suite: **189 zu 189 Fehler-IDs, null
+Unterschiede in beide Richtungen** — nachdem die beiden oben genannten Fehler
+behoben waren, die derselbe Lauf zuvor mit sechs zusätzlichen Fehlschlägen
+angezeigt hatte.
+
+**Was #18 offen lässt:** Freitexte. Steht ein Name in einer Belegnotiz, findet
+ihn keine automatische Suche — dieselbe Grenze, die die Auskunft unter
+`nicht_erfasst` benennt (§5.12). Das ist keine Lücke der Umsetzung, sondern
+eine des Verfahrens, und sie gehört benannt statt überspielt.

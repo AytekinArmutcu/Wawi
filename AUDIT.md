@@ -102,7 +102,7 @@ Quick Win (Aufwand S) umsetzbar.
 | #37 Backups | **erledigt, soweit Code** — `deploy/backup.sh` (DB **und** beide Upload-Volumes, verschlüsselt, gegengelesen, rotierend, Off-Site) + `restore.sh` mit Probe-Modus + systemd-Timer; **offen beim Betreiber**: Passphrase auslagern, Probe einmal wirklich laufen lassen. `BACKUP_REMOTE` bleibt am 2026-09-10 **bewusst leer** — kein vergessener Punkt, sondern eine vertagte Entscheidung; bis dahin überlebt die Sicherung den Ausfall dieser Maschine nicht |
 | #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
 | #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
-| #18 Löschkonzept | **teilweise** — die Auskunft (#39) und die Nutzer-IDs (#35) stehen; `reset-database` schont jetzt gebuchte Belege und löscht Druckdaten, Lagerware-Stammdaten und Versandprotokoll mit. **Offen bleibt der Kern**: Kunde und Mitarbeiter werden weiter hart gelöscht statt pseudonymisiert, Belege behalten ihren Personenbezug |
+| #18 Löschkonzept | **erledigt** — Löschen heißt pseudonymisieren: hängt kein Beleg daran, verschwindet der Satz ganz; sonst bleibt er gesperrt stehen, ohne Ansprechpartner, Adressen und Notizen. Firmenname und Rechnungsanschrift bleiben (Pflichtangabe, Art. 17 Abs. 3 b). Am Beleg gehen `contact_person`, `contacts` und `internal_notes`; Kontakthistorie und Druckdaten ganz. Der Mitarbeiter wird **nie** gelöscht — sein Satz löst `created_by` auf. Dazu die Reset-Sperre für gebuchte Belege |
 | #2 Secrets | **teilweise** — Resend-Key rotiert (Betreiber), Webhook-URLs aus dem Code und aus dem Bundle; Historie noch nicht bereinigt |
 | #3 Berechtigungen serverseitig | **erledigt** — Router-Wächter, `is_active`, Passwortwechsel, Migration |
 | #4 Mass Assignment | **erledigt** — Feldfilter auf Rechnung, Angebot, AB, Produkteinstellungen, Variante |
@@ -1919,7 +1919,7 @@ Diese Punkte konnte ich aus dem Code nicht sicher belegen:
 
 23. **#3 (Breite)** alle 306 Routen mit Berechtigungen versehen.
 24. **#6** Transaktionen (Replica-Set) oder atomare Updates in allen Bestandspfaden.
-25. **#18** + **#39** Lösch-/Anonymisierungs- und Auskunftskonzept.
+25. **#18** + **#39** Lösch-/Anonymisierungs- und Auskunftskonzept. ✔ 2026-09-10
 26. **#2 (Historie)** `git filter-repo` + Force-Push, nachdem alle Klone bekannt sind.
 27. **#58** CRA → Vite (optional, räumt die Build-Toolchain auf).
 

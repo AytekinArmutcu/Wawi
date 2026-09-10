@@ -6,7 +6,8 @@ from typing import List
 from datetime import datetime, timezone
 
 from models import User, UserRole, Supplier, SupplierCreate
-from .helpers import auskunft, get_db, get_current_user, generate_supplier_number
+from .helpers import (auskunft, loeschen, get_db, get_current_user,
+                      generate_supplier_number)
 
 import logging
 
@@ -66,11 +67,15 @@ async def create_supplier(supplier_data: SupplierCreate, current_user: User = De
 
 
 @router.get("/suppliers", response_model=List[Supplier])
-async def get_suppliers(current_user: User = Depends(get_current_user)):
+async def get_suppliers(geloescht: bool = False,
+                        current_user: User = Depends(get_current_user)):
     """Get all suppliers"""
     db = get_db()
-    
-    suppliers = await db.suppliers.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+
+    # Pseudonymisierte Lieferanten stehen nicht mehr zur Wahl (AUDIT.md #18).
+    # `None` statt `$exists: False` - siehe `customers.py::get_customers`.
+    filter_ = {} if geloescht else {"geloescht_am": None}
+    suppliers = await db.suppliers.find(filter_, {"_id": 0}).sort("created_at", -1).to_list(1000)
     result = []
     for supplier in suppliers:
         try:
@@ -112,6 +117,7 @@ async def update_supplier(supplier_id: str, supplier_data: SupplierCreate, curre
     if not existing_supplier:
         raise HTTPException(status_code=404, detail="Supplier not found")
     
+    loeschen.assert_nicht_pseudonymisiert(existing_supplier, "Dieser Lieferant")
     update_data = supplier_data.dict()
     update_data = prepare_supplier_for_mongo(update_data)
     update_data["updated_at"] = datetime.now(timezone.utc)
@@ -134,10 +140,20 @@ async def delete_supplier(supplier_id: str, current_user: User = Depends(get_cur
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    result = await db.suppliers.delete_one({"id": supplier_id})
-    if result.deleted_count == 0:
+    lieferant = await db.suppliers.find_one({"id": supplier_id}, {"_id": 0})
+    if not lieferant:
         raise HTTPException(status_code=404, detail="Supplier not found")
-    return {"message": "Supplier deleted successfully"}
+
+    # Wie beim Kunden (AUDIT.md #18): haengt eine Bestellung oder eine
+    # Eingangsrechnung daran, bleibt der Satz gesperrt stehen. Sein `name` ist
+    # auf jeder Eingangsrechnung der Rechnungsaussteller und dort
+    # Pflichtangabe.
+    return await loeschen.loesche_geschaeftspartner(
+        db, sammlung="suppliers", satz=lieferant,
+        fundstellen=auskunft.LIEFERANT,
+        werte=[supplier_id],
+        pseudonym=loeschen.lieferant_pseudonym,
+    )
 
 
 @router.get("/suppliers/{supplier_id}/export")
@@ -181,5 +197,24 @@ async def bulk_delete_suppliers(supplier_ids: List[str], current_user: User = De
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    result = await db.suppliers.delete_many({"id": {"$in": supplier_ids}})
-    return {"message": f"{result.deleted_count} suppliers deleted successfully", "deleted_count": result.deleted_count}
+    # Jeder einzeln ueber denselben Weg (AUDIT.md #18).
+    ergebnisse = {"geloescht": [], "pseudonymisiert": []}
+    for supplier_id in supplier_ids:
+        lieferant = await db.suppliers.find_one({"id": supplier_id}, {"_id": 0})
+        if not lieferant:
+            continue
+        ergebnis = await loeschen.loesche_geschaeftspartner(
+            db, sammlung="suppliers", satz=lieferant,
+            fundstellen=auskunft.LIEFERANT,
+            werte=[supplier_id],
+            pseudonym=loeschen.lieferant_pseudonym,
+        )
+        ergebnisse[ergebnis["art"]].append(supplier_id)
+
+    weg, pseudo = len(ergebnisse["geloescht"]), len(ergebnisse["pseudonymisiert"])
+    return {
+        "message": (f"{weg} vollstaendig geloescht, {pseudo} pseudonymisiert "
+                    f"(daran haengen Belege)"),
+        "deleted_count": weg + pseudo,
+        **ergebnisse,
+    }
