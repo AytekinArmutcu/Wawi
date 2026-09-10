@@ -537,3 +537,24 @@ def test_der_weg_auf_8_0_steht_in_der_anleitung():
     for stichwort in ("featureCompatibilityVersion", "confirm: true",
                       "Sicherung", "Wrong mongod version"):
         assert stichwort in abschnitt, stichwort
+
+
+def test_der_erste_admin_geht_nicht_ueber_die_api():
+    """Seit AUDIT.md #1 verlangt `POST /auth/register` einen Admin-Token.
+
+    Auf einer frischen Datenbank gibt es keinen - die Anleitung sagte trotzdem
+    bis 2026-09-10, man solle sich per `curl` registrieren. Wer ihr folgte,
+    kam beim allerersten Schritt nicht hinein.
+    """
+    anleitung = (DEPLOY / "README-Server.md").read_text(encoding="utf-8")
+    abschnitt = anleitung[anleitung.index("## 6."):anleitung.index("## 7.")]
+    assert "create_admin" in abschnitt, "der einzige Weg hinein fehlt"
+    assert "auth/register" not in abschnitt or "geht es nicht" in abschnitt, \
+        "die Anleitung schickt wieder in die Registrierung"
+
+
+def test_die_frische_installation_braucht_keinen_fcv_schritt():
+    """Dort legt `mongo:8.0` das Verzeichnis selbst an und steht auf FCV 8.0."""
+    anleitung = (DEPLOY / "README-Server.md").read_text(encoding="utf-8")
+    abschnitt = anleitung[anleitung.index("### 8d."):anleitung.index("## 9.")]
+    assert "frisch aufgesetzten" in abschnitt
