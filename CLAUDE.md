@@ -1331,6 +1331,25 @@ Ordner: `sales_folders`, `quote_folders`, `confirmation_folders`, `purchase_fold
 Ordner sind **user-privat**, sofern nicht `is_public: true`; nur der Ersteller darf
 umbenennen/löschen (sonst 403).
 
+> **Wer eine Sammlung ergänzt, trägt sie an zwei Stellen ein.** Erstens in
+> `routes/helpers/auskunft.py` (Personenbezug, siehe unten), zweitens in
+> `routes/settings.py::reset_database` — entweder in `collections_to_clear`
+> oder, wenn sie einen Reset überleben soll, in `BLEIBT_STEHEN` in
+> `tests/test_reset_und_header.py`. Beide Listen hält je ein Sucher-Test
+> gegen alle `db.<name>.` im Code. Ohne den zweiten blieb bis 2026-09-10
+> `customer_files`, `stock_articles` und `sent_emails` nach einem Reset stehen
+> und zeigte auf Datensätze, die es nicht mehr gab.
+
+> **Der Reset schont gebuchte Belege** (AUDIT.md #18): liegen Rechnungen,
+> Gutschriften oder Eingangsrechnungen in der Datenbank, die nicht mehr
+> Entwurf oder bereits an DATEV übergeben sind, antwortet
+> `POST /settings/reset-database` mit **409** und verlangt
+> `{"confirm": "RESET-INCLUDING-INVOICES"}`. Geprüft wird **vor** dem ersten
+> Löschen. Woran ein Beleg als gebucht gilt, steht je Sammlung in
+> `_gebucht_filter` — bei der **Gutschrift** über `settlement_status`, nicht
+> über `status`: der bleibt in der Praxis auf `draft` stehen (40 von 40 im
+> echten Bestand).
+
 > **Wer eine Sammlung ergänzt, trägt sie in `routes/helpers/auskunft.py` ein** —
 > entweder in eine der vier Fundstellen-Tabellen (`KUNDE`, `LIEFERANT`,
 > `PARTNER`, `MITARBEITER`) oder, wenn sie keinen Personenbezug hat, in

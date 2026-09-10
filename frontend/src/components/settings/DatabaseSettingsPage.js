@@ -14,6 +14,35 @@ const DatabaseSettingsPage = ({ apiClient }) => {
   const [resetting, setResetting] = useState(false);
   const [result, setResult] = useState(null);
   const [seedData, setSeedData] = useState(true);
+  /* Der Server lehnt mit 409 ab, solange gebuchte Belege in der Datenbank
+     stehen (AUDIT.md #18). Seine Meldung landet hier und schaltet den zweiten
+     Schritt frei — die Aufzählung gehört vor Augen, nicht in einen Toast,
+     der nach fünf Sekunden weg ist. */
+  const [sperre, setSperre] = useState(null);
+  const [sperrText, setSperrText] = useState('');
+
+  const STARK = 'RESET-INCLUDING-INVOICES';
+
+  const senden = async (bestaetigung) => {
+    setResetting(true);
+    try {
+      const res = await apiClient.post('/settings/reset-database', { confirm: bestaetigung, seed_data: seedData });
+      setResult(res.data);
+      setConfirmText('');
+      setSperre(null);
+      setSperrText('');
+      toast({ title: "Datenbank zurückgesetzt", description: res.data.message });
+    } catch (error) {
+      const detail = error.response?.data?.detail;
+      if (error.response?.status === 409 && typeof detail === 'string' && detail.includes(STARK)) {
+        setSperre(detail);
+        return;
+      }
+      toast({ title: "Fehler", description: detail || "Reset fehlgeschlagen", variant: "destructive" });
+    } finally {
+      setResetting(false);
+    }
+  };
 
   const handleReset = async () => {
     if (confirmText !== 'RESET') {
@@ -24,18 +53,13 @@ const DatabaseSettingsPage = ({ apiClient }) => {
       ? 'Alle Geschäftsdaten werden gelöscht und durch Beispieldaten ersetzt!'
       : 'Alle Geschäftsdaten werden unwiderruflich gelöscht! Die Datenbank wird komplett leer sein.';
     if (!(await confirm(msg))) return;
+    await senden('RESET');
+  };
 
-    setResetting(true);
-    try {
-      const res = await apiClient.post('/settings/reset-database', { confirm: 'RESET', seed_data: seedData });
-      setResult(res.data);
-      setConfirmText('');
-      toast({ title: "Datenbank zurückgesetzt", description: res.data.message });
-    } catch (error) {
-      toast({ title: "Fehler", description: error.response?.data?.detail || "Reset fehlgeschlagen", variant: "destructive" });
-    } finally {
-      setResetting(false);
-    }
+  const handleTrotzdem = async () => {
+    if (sperrText !== STARK) return;
+    if (!(await confirm('Auch die gebuchten Belege werden gelöscht — einschließlich der bereits an DATEV übergebenen. Das lässt sich nur aus einer Sicherung zurückholen.'))) return;
+    await senden(STARK);
   };
 
   return (
@@ -65,6 +89,7 @@ const DatabaseSettingsPage = ({ apiClient }) => {
               <li>Verkaufsanfragen, Angebote, Einkaufsanfragen, Bestellungen</li>
               <li>Laufzettel, Rechnungen, Gutschriften</li>
               <li>Geschmückte Produkte, Sendungen, Picklisten</li>
+              <li>Druckdaten der Kunden, Lagerware-Stammdaten, Versandprotokoll</li>
             </ul>
             <p className="text-sm text-red-800 font-medium mt-3">Folgende Daten bleiben erhalten:</p>
             <ul className="text-sm text-green-700 space-y-1 ml-4 list-disc">
@@ -117,6 +142,43 @@ const DatabaseSettingsPage = ({ apiClient }) => {
               </Button>
             </div>
           </div>
+
+          {sperre && (
+            <div className="p-4 bg-amber-50 border-2 border-amber-400 rounded-lg space-y-3" data-testid="reset-sperre">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-semibold text-amber-900 mb-1">Es wurde nichts gelöscht.</p>
+                  <p className="text-sm text-amber-800">{sperre}</p>
+                </div>
+              </div>
+              <p className="text-sm text-amber-800">
+                Diese Belege sind aufbewahrungspflichtig. Wenn sie trotzdem weg sollen,
+                geben Sie <strong>{STARK}</strong> ein — und ziehen Sie vorher eine Sicherung.
+              </p>
+              <div className="flex gap-3">
+                <Input
+                  value={sperrText}
+                  onChange={(e) => setSperrText(e.target.value)}
+                  placeholder={STARK}
+                  className="max-w-md"
+                  data-testid="reset-sperre-input"
+                />
+                <Button
+                  onClick={handleTrotzdem}
+                  disabled={resetting || sperrText !== STARK}
+                  className="bg-red-700 hover:bg-red-800 text-white"
+                  data-testid="reset-sperre-btn"
+                >
+                  <Trash2 className="h-4 w-4 mr-2" />
+                  Auch die Belege löschen
+                </Button>
+                <Button variant="ghost" onClick={() => { setSperre(null); setSperrText(''); }}>
+                  Abbrechen
+                </Button>
+              </div>
+            </div>
+          )}
 
           {result && (
             <div className="p-4 bg-green-50 border border-green-200 rounded-lg">

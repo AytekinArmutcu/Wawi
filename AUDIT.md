@@ -102,6 +102,7 @@ Quick Win (Aufwand S) umsetzbar.
 | #37 Backups | **erledigt, soweit Code** — `deploy/backup.sh` (DB **und** beide Upload-Volumes, verschlüsselt, gegengelesen, rotierend, Off-Site) + `restore.sh` mit Probe-Modus + systemd-Timer; **offen beim Betreiber**: Passphrase auslagern, Probe einmal wirklich laufen lassen. `BACKUP_REMOTE` bleibt am 2026-09-10 **bewusst leer** — kein vergessener Punkt, sondern eine vertagte Entscheidung; bis dahin überlebt die Sicherung den Ausfall dieser Maschine nicht |
 | #19 PostHog / Google Fonts | **erledigt** — entfernt, Inter lokal |
 | #21 Dev-Compose | **erledigt** — Ports auf `127.0.0.1`, Secrets als Pflichtvariablen, `prod.yml` gelöscht |
+| #18 Löschkonzept | **teilweise** — die Auskunft (#39) und die Nutzer-IDs (#35) stehen; `reset-database` schont jetzt gebuchte Belege und löscht Druckdaten, Lagerware-Stammdaten und Versandprotokoll mit. **Offen bleibt der Kern**: Kunde und Mitarbeiter werden weiter hart gelöscht statt pseudonymisiert, Belege behalten ihren Personenbezug |
 | #2 Secrets | **teilweise** — Resend-Key rotiert (Betreiber), Webhook-URLs aus dem Code und aus dem Bundle; Historie noch nicht bereinigt |
 | #3 Berechtigungen serverseitig | **erledigt** — Router-Wächter, `is_active`, Passwortwechsel, Migration |
 | #4 Mass Assignment | **erledigt** — Feldfilter auf Rechnung, Angebot, AB, Produkteinstellungen, Variante |
