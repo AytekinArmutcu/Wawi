@@ -35,9 +35,16 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 # Copy built application from build stage
 COPY --from=build /app/build /usr/share/nginx/html
 
-# Add healthcheck
+# Health-Check: **`127.0.0.1`, nicht `localhost`.**
+#
+# nginx bindet laut `nginx.conf` nur IPv4 (`listen 3000;`), `localhost` loest
+# im Container aber zuerst nach `::1` auf. Der Check lief damit in
+# "Connection refused" und der Container stand auf `unhealthy`, waehrend er
+# von aussen tadellos antwortete. Aufgefallen beim ersten Neubau des
+# Dev-Stacks am 2026-09-10 - ein `depends_on: service_healthy` haette hier
+# ewig gewartet.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget -q --spider http://localhost:3000/health || exit 1
+    CMD wget -q --spider http://127.0.0.1:3000/health || exit 1
 
 # Expose port 3000 (Emergent Standard)
 EXPOSE 3000
