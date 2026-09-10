@@ -558,3 +558,53 @@ def test_die_frische_installation_braucht_keinen_fcv_schritt():
     anleitung = (DEPLOY / "README-Server.md").read_text(encoding="utf-8")
     abschnitt = anleitung[anleitung.index("### 8d."):anleitung.index("## 9.")]
     assert "frisch aufgesetzten" in abschnitt
+
+
+# ---------------------------------------------------------------------------
+# Wer die Skripte laufen lassen darf
+# ---------------------------------------------------------------------------
+#
+# Die Passphrase darf nur root lesen, `BACKUP_DIR` liegt unter `/var/backups`,
+# und der Docker-Socket gehoert root. Ohne Pruefung starb der erste echte Lauf
+# mit einem nackten "mkdir: cannot create directory ... Permission denied" -
+# der Grund stand nirgends (2026-09-10, beim ersten Einrichten auf dem Server).
+
+def test_der_echte_lauf_verlangt_root():
+    quelle = _quelle(BACKUP)
+    assert 'id -u' in quelle, "es wird nicht geprueft, wer laeuft"
+    assert "sudo" in quelle, "die Meldung sagt nicht, wie es geht"
+
+
+def test_der_probelauf_kommt_ohne_root_aus():
+    """Er schreibt nichts. Wer nur sehen will, was passieren wuerde, soll
+    dafuer nicht root sein muessen - und genau so hat der Betreiber ihn beim
+    Einrichten benutzt."""
+    quelle = _quelle(BACKUP)
+    assert quelle.index('PROBELAUF" = 1') < quelle.index("id -u"), \
+        "die Root-Pruefung steht vor dem Probelauf und sperrt ihn aus"
+
+
+def test_geprueft_wird_bevor_geschrieben_wird():
+    quelle = _quelle(BACKUP)
+    assert quelle.index("id -u") < quelle.index('mkdir -p "$BACKUP_DIR"')
+
+
+def test_das_zurueckspielen_verlangt_root_in_jedem_gang():
+    """Schon `--anschauen` muss entschluesseln - einen Modus ohne Passphrase
+    gibt es hier nicht."""
+    quelle = _quelle(RESTORE)
+    assert 'id -u' in quelle
+    assert quelle.index("id -u") < quelle.index("gpg --batch")
+
+
+@pytest.mark.parametrize("skript", ["backup.sh", "restore.sh"])
+def test_eine_unlesbare_passphrase_wird_benannt(skript):
+    """`-f` genuegt nicht: `/etc/wawi` ist durchsuchbar, die Datei selbst aber
+    nur fuer root lesbar. Ohne diese Pruefung liefe es bis ins `gpg`."""
+    assert '-r "$BACKUP_PASSPHRASE_FILE"' in _quelle(DEPLOY / skript)
+
+
+def test_die_anleitung_nennt_sudo_beim_echten_lauf():
+    anleitung = (DEPLOY / "README-Server.md").read_text(encoding="utf-8")
+    abschnitt = anleitung[anleitung.index("### 10a."):anleitung.index("### 10b.")]
+    assert "sudo ./deploy/backup.sh" in abschnitt

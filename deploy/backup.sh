@@ -98,6 +98,22 @@ if [ "$PROBELAUF" = 1 ]; then
     exit 0
 fi
 
+# **Ab hier gehoert der Lauf root.** Die Passphrase darf nur root lesen,
+# `BACKUP_DIR` liegt unter `/var/backups`, und der Docker-Socket gehoert root.
+# Der systemd-Dienst laeuft deshalb mit `User=root`; von Hand braucht es
+# `sudo`. Der **Probelauf** oben kommt bewusst ohne aus: er schreibt nichts,
+# und wer nur sehen will, was passieren wuerde, soll dafuer nicht root sein
+# muessen.
+#
+# Ohne diese Pruefung starb der Lauf mit einem nackten "mkdir: cannot create
+# directory ... Permission denied" - der Grund stand nirgends. Am 2026-09-10
+# beim ersten Einrichten genau so passiert.
+if [ "$(id -u)" -ne 0 ]; then
+    abbruch "bitte als root laufen lassen:  sudo $0"
+fi
+[ -r "$BACKUP_PASSPHRASE_FILE" ] || abbruch \
+    "$BACKUP_PASSPHRASE_FILE ist nicht lesbar - als root laufen lassen: sudo $0"
+
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 
