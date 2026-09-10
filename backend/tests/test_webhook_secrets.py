@@ -35,6 +35,14 @@ WURZEL = Path(__file__).resolve().parents[2]
 #: Eine Make.com-Webhook-URL erkennt man am Host plus dem langen Schluessel.
 MAKE_URL = re.compile(r"hook\.[a-z0-9]+\.make\.com/[A-Za-z0-9]{10,}")
 
+#: Der eine Token, der im Quelltext stehen darf: eine Reihe `x`. Die
+#: Maskierung braucht zum Pruefen irgendeine URL dieser Form - aber eben keine
+#: echte. Bis 2026-09-10 stand in `test_fehlermeldungen.py` ein **echter**
+#: Schluessel, und dieser Test schlug deswegen bei jedem Lauf fehl. Er ging im
+#: Rauschen der datenabhaengigen Fehler unter - der Alarm war richtig, nur hat
+#: ihn niemand gelesen.
+PLATZHALTER = re.compile(r"hook\.[a-z0-9]+\.make\.com/x{10,}$")
+
 
 # ---------------------------------------------------------------------------
 # Keine URL mehr im Quelltext
@@ -57,7 +65,8 @@ def test_keine_webhook_url_im_quelltext():
         if datei.name == Path(__file__).name:
             continue
         for nr, zeile in enumerate(datei.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
-            if MAKE_URL.search(zeile):
+            fund = MAKE_URL.search(zeile)
+            if fund and not PLATZHALTER.match(fund.group(0)):
                 treffer.append(f"{datei.relative_to(WURZEL)}:{nr}")
     assert not treffer, "Webhook-URL im Quelltext: " + ", ".join(treffer)
 
@@ -112,8 +121,8 @@ def test_leere_variable_zaehlt_als_fehlend(monkeypatch):
 
 def test_maskierung_zeigt_den_schluessel_nicht():
     """Die URL ist selbst das Geheimnis - sie darf nicht ins Log."""
-    maskiert = maskiere_webhook("https://hook.eu2.make.com/nbj9r42ehx3fdsm5vbf3c8cv06ze6kye")
-    assert "nbj9r42ehx3fdsm5vbf3c8cv06ze6kye" not in maskiert
+    maskiert = maskiere_webhook("https://hook.eu2.make.com/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
+    assert "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" not in maskiert
     assert "hook.eu2.make.com" in maskiert
 
 

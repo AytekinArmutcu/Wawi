@@ -90,5 +90,5 @@ def test_mailfehler_geht_gekuerzt_raus_und_vollstaendig_ins_log():
 def test_maskierung_zeigt_den_schluessel_nicht():
     from routes.helpers.logistics import maskiere_webhook
 
-    maskiert = maskiere_webhook("https://hook.eu2.make.com/nbj9r42ehx3fdsm5vbf3c8cv06ze6kye")
-    assert "nbj9r42ehx3fdsm5vbf3c8cv06ze6kye" not in maskiert
+    maskiert = maskiere_webhook("https://hook.eu2.make.com/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
+    assert "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" not in maskiert
