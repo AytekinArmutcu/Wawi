@@ -5579,3 +5579,103 @@ Dazu `bash -n` auf beide Skripte und `grep -rn "Abschnitt 9" deploy/` → leer.
 keinen Zugang (kein privater Schlüssel, leere `~/.ssh/config`). Reihenfolge:
 **erst sichern, dann migrieren** — die Migration fasst die Produktionsdatenbank
 an, und ohne Sicherung davor gibt es kein Zurück.
+
+---
+
+### Der Reset schont gebuchte Belege und räumt vollständig auf (Audit-Befund #18, Teil) – 2026-09-10
+
+**Problem.** `POST /settings/reset-database` ist der Aufräumknopf für einen
+Demo- oder Entwicklungsstand. Auf einem System mit echter Buchhaltung tat er
+zwei Dinge, die er nicht tun sollte:
+
+- **Er löschte gebuchte Belege kommentarlos.** Ein `{"confirm": "RESET"}`
+  nahm auch Rechnungen mit, die beim Kunden liegen, bezahlt sind oder bereits
+  im DATEV-Stapel des Steuerberaters stehen. Für die Buchhaltung sind das
+  aufbewahrungspflichtige Unterlagen (GoBD, § 147 AO), und seit #13 ist
+  „gebucht heißt unveränderlich" im Rest des Systems durchgesetzt — nur hier
+  nicht.
+- **Er räumte nicht vollständig auf.** Drei Sammlungen blieben stehen und
+  zeigten danach auf Datensätze, die es nicht mehr gab: `customer_files`
+  (Druckdaten gelöschter Kunden), `stock_articles` (Lagerware-Stammsätze zu
+  gelöschten Produkten) und `sent_emails` (das Versandprotokoll samt
+  Kundenadressen, eine eigene Lücke aus #7 vom selben Tag). Auffallen konnte
+  das nicht — der Reset meldet Erfolg.
+
+**Fix.**
+
+| | |
+|---|---|
+| Zwei Bestätigungen | `RESET` wie bisher; liegen gebuchte Belege in der Datenbank, verlangt der Endpunkt `RESET-INCLUDING-INVOICES` und antwortet sonst mit **409** |
+| Geprüft **vor** dem ersten Löschen | dieselbe Überlegung wie beim Index-Check darüber: bricht er ab, ist nichts weg |
+| Die Absage nennt die Zahlen | „12 Ausgangsrechnungen, 2 Gutschriften" — und das Wort, mit dem es doch geht |
+| Vollständig geleert | `customer_files`, `stock_articles`, `sent_emails` kommen in `collections_to_clear` |
+
+Was als „gebucht" gilt, steht je Sammlung in `_gebucht_filter`:
+
+- **Rechnung:** an DATEV übergeben, oder nicht mehr `draft`.
+- **Eingangsrechnung:** immer. Sie ist ein Dokument, das von außen hereinkam,
+  samt hochgeladener Datei — einen Entwurf davon gibt es nicht.
+- **Gutschrift:** siehe unten.
+
+**Zwei Dinge, die erst der Blick in echte Daten gezeigt hat.**
+
+**Der Status einer Gutschrift bleibt auf `draft`.** Nachgesehen am 2026-09-10:
+234 von 234 im Testbestand, **40 von 40 im echten**. Gelebt wird sie über
+`settlement_status` (`offen` / `verrechnet` / `ausgezahlt`). Meine erste
+Fassung prüfte nur `status` und hätte damit **jede bereits ausgezahlte
+Gutschrift zum Löschen freigegeben** — im echten Bestand 16 Stück. Der Filter
+prüft jetzt zusätzlich die Verrechnung.
+
+Zum Vergleich, mit der berichtigten Fassung gezählt (nur gelesen):
+
+| | Testbestand | echte Datenbank |
+|---|---|---|
+| geschützte Ausgangsrechnungen | 428 | 1 |
+| geschützte Gutschriften | 51 | **16** |
+
+**`$nin` trifft auch fehlende Felder.** `{"status": {"$nin": ["draft"]}}` matcht
+Dokumente, in denen `status` gar nicht vorkommt. Ohne `None` in der Liste wäre
+jeder Beleg ohne Status „gebucht" und der Reset auf einer frischen Datenbank
+nie wieder ausführbar. Deshalb `ENTWURF = ("draft", "", None)`.
+
+**Frontend.** `DatabaseSettingsPage` fängt den 409 ab und schaltet einen
+zweiten Schritt frei: die Aufzählung des Servers steht im Klartext auf der
+Seite — nicht in einem Toast, der nach fünf Sekunden weg ist — darunter ein
+Feld für das lange Wort und eine zweite Rückfrage. Die Liste „Diese Aktion
+löscht" nennt jetzt auch Druckdaten, Lagerware-Stammdaten und
+Versandprotokoll.
+
+**Betroffene Dateien:** `backend/routes/settings.py`,
+`frontend/src/components/settings/DatabaseSettingsPage.js`,
+`backend/tests/test_reset_und_header.py`, `AUDIT.md`, `CLAUDE.md`.
+
+**Verifikation.** `pytest tests/test_reset_und_header.py` → **24 passed**
+(vorher 8). **Kein Test löst einen Reset aus** — geprüft wird ausschließlich
+die Absage, also der Weg, auf dem nichts gelöscht wird; den Pfad mit dem
+starken Wort ruft hier niemand auf.
+
+Dazu ein **Sucher**: jede Sammlung, die der Code anspricht, muss entweder in
+`collections_to_clear` stehen oder in `BLEIBT_STEHEN` (Zugänge, Einstellungen,
+Vorlagen, Zähler). Genau der Fehler, der gerade aufgefallen ist — gegengeprüft,
+indem `sent_emails` versuchsweise wieder aus der Liste genommen wurde: der Test
+schlägt an und sagt, warum („sie überlebt einen Reset und zeigt danach ins
+Leere").
+
+Die Zählabfrage selbst ist **lesend gegen echte Bestände** geprüft worden —
+ein falsch geformtes `$nin` hätte still 0 gezählt und die Bremse wäre nie
+ausgelöst worden. Genau dabei ist der Gutschrift-Fehler aufgefallen.
+
+`npx craco build` → **Compiled successfully**; `eslint.undefcheck.mjs` → 0
+Fehler. A/B-Lauf über die gesamte Suite: **180 failed / 1599 passed / 9
+errors**; der einzige Unterschied zum Stand davor ist
+`test_split_off::test_los_ohne_herkunft_macht_die_zeile_uneindeutig`, der auf
+dem Basisstand `main` mit eigener Datenbank **genauso fehlschlägt** — der
+bekannte reihenfolgeabhängige Fall, kein Regress.
+
+**Was von #18 offen bleibt** — und das ist der Kern des Befunds: Kunde und
+Mitarbeiter werden weiter **hart gelöscht** statt pseudonymisiert. Ein
+gelöschter Kunde hinterlässt Angebote, Rechnungen und Lieferscheine, die auf
+eine `customer_id` zeigen, die es nicht mehr gibt. Art. 17 verlangt Löschung,
+§ 147 AO verlangt zehn Jahre Aufbewahrung des Belegs; auflösen lässt sich das
+nur durch Pseudonymisieren — Firmenname und Rechnungsanschrift bleiben am
+Beleg, alles Übrige geht.

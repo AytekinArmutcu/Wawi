@@ -563,6 +563,66 @@ _BELEGSAMMLUNGEN = (
 )
 
 
+#: Die zwei Bestaetigungen des Resets (AUDIT.md #18).
+#:
+#: `RESET` reicht fuer eine Datenbank ohne gebuchte Belege - der Normalfall auf
+#: einem Demo- oder Entwicklungsstand. Liegen dagegen Rechnungen, Gutschriften
+#: oder Eingangsrechnungen darin, verlangt der Endpunkt das laengere Wort.
+BESTAETIGUNG = "RESET"
+BESTAETIGUNG_MIT_BELEGEN = "RESET-INCLUDING-INVOICES"
+
+#: Sammlungen mit Buchungsbelegen, mit dem Namen fuer die Meldung. Genau diese
+#: drei markiert der DATEV-Export als exportiert (`routes/datev.py`).
+GEBUCHTE_BELEGE = (
+    ("invoices", "Ausgangsrechnungen"),
+    ("credit_notes", "Gutschriften"),
+    ("incoming_invoices", "Eingangsrechnungen"),
+)
+
+#: Der einzige Stand, in dem ein Beleg das Haus nie verlassen hat.
+#:
+#: ``None`` gehoert in die Liste: `$nin` trifft sonst auch Dokumente, in denen
+#: das Feld gar nicht vorkommt - dann waere jeder Beleg ohne Status "gebucht".
+ENTWURF = ("draft", "", None)
+
+#: Dasselbe fuer die Verrechnung einer Gutschrift.
+UNVERRECHNET = ("offen", "", None)
+
+
+def _gebucht_filter(sammlung: str) -> dict:
+    """Woran ein Beleg als gebucht gilt - je Sammlung verschieden.
+
+    Die **Eingangsrechnung** kennt gar keinen Status: sie ist ein Dokument, das
+    von aussen hereinkam, samt hochgeladener Datei. Einen Entwurf davon gibt es
+    nicht, deshalb zaehlt dort jede.
+
+    Die **Gutschrift** hat zwar ein `status`-Feld, aber es bleibt in der Praxis
+    auf `draft` stehen - nachgesehen am 2026-09-10: 234 von 234 im Testbestand,
+    40 von 40 im echten. Gelebt wird sie ueber `settlement_status`
+    (offen / verrechnet / ausgezahlt). Wer nur den Status prueft, gibt jede
+    bereits ausgezahlte Gutschrift zum Loeschen frei.
+    """
+    if sammlung == "incoming_invoices":
+        return {}
+    bedingungen = [
+        {"datev_exported_at": {"$nin": [None, ""]}},
+        {"status": {"$nin": list(ENTWURF)}},
+    ]
+    if sammlung == "credit_notes":
+        bedingungen.append({"settlement_status": {"$nin": list(UNVERRECHNET)}})
+    return {"$or": bedingungen}
+
+
+async def gebuchte_belege(db) -> dict:
+    """``{"Ausgangsrechnungen": 12, ...}`` - leer, wenn nichts gebucht ist."""
+    gefunden = {}
+    for sammlung, bezeichnung in GEBUCHTE_BELEGE:
+        anzahl = await db[sammlung].count_documents(_gebucht_filter(sammlung))
+        if anzahl:
+            gefunden[bezeichnung] = anzahl
+    return gefunden
+
+
 BUSINESS_RULE_BLOCKS = {
     "cliche_cost_rounding", "die_cut_mapping", "druck_mapping",
     "extra_beutel_rules", "folientyp_mapping", "material_mapping",
@@ -756,12 +816,36 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    if confirmation.get("confirm") != "RESET":
+    bestaetigung = confirmation.get("confirm")
+    if bestaetigung not in (BESTAETIGUNG, BESTAETIGUNG_MIT_BELEGEN):
         raise HTTPException(status_code=400, detail="Confirmation required: send {\"confirm\": \"RESET\"}")
     
     seed_data = confirmation.get("seed_data", True)
 
     db = get_db()
+
+    # Gebuchte Belege schuetzen (AUDIT.md #18). **Vor** allem anderen, damit
+    # nichts geloescht ist, wenn hier abgebrochen wird.
+    #
+    # Der Reset ist als Aufraeumknopf fuer einen Demo- oder Entwicklungsstand
+    # gedacht. Auf einem System mit echter Buchhaltung loeschte er bisher
+    # kommentarlos auch Rechnungen, die beim Kunden liegen, bezahlt sind oder
+    # bereits im DATEV-Stapel des Steuerberaters stehen - Belege mit
+    # Aufbewahrungspflicht (GoBD, Paragraf 147 AO). Ein Wort mehr zu tippen ist
+    # dafuer eine sehr billige Bremse.
+    gebucht = await gebuchte_belege(db)
+    if gebucht and bestaetigung != BESTAETIGUNG_MIT_BELEGEN:
+        aufzaehlung = ", ".join(f"{anzahl} {name}" for name, anzahl in gebucht.items())
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Zuruecksetzen abgebrochen - es wurde nichts geloescht. In der "
+                f"Datenbank stehen gebuchte Belege: {aufzaehlung}. Sie sind "
+                f"aufbewahrungspflichtig und teilweise an DATEV uebergeben. Wer "
+                f"sie trotzdem loeschen will, sendet "
+                f'{{"confirm": "{BESTAETIGUNG_MIT_BELEGEN}"}}.'
+            ),
+        )
 
     # Vorab-Prüfung: Der Reset löscht zuerst und sät danach. Scheitert das Säen an
     # einem kaputten Index, steht die Datenbank halb geleert da und der Benutzer sieht
@@ -792,6 +876,14 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
         "packing_items", "registered_freight", "delivery_notes",
         "customer_history", "inquiry_translations",
         "sample_articles", "sample_movements",
+        # Bis 2026-09-10 blieben diese drei stehen und zeigten danach auf
+        # Datensaetze, die es nicht mehr gab (AUDIT.md #18):
+        #   `customer_files` - Druckdaten geloeschter Kunden, Base64 im
+        #     Dokument, also mit der Sammlung wirklich weg;
+        #   `stock_articles` - Lagerware-Stammsaetze zu geloeschten Produkten;
+        #   `sent_emails`    - das Versandprotokoll samt Kundenadressen zu
+        #     Belegen, die es nicht mehr gibt (AUDIT.md #7).
+        "customer_files", "stock_articles", "sent_emails",
     ]
     
     # Collections to KEEP: users, company_settings, product_settings, 
