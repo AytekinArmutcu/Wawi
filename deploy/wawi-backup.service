@@ -1,8 +1,15 @@
 # Naechtliche Sicherung von Datenbank und Uploads (AUDIT.md #37).
 #
-# Einrichtung: deploy/README-Server.md, Abschnitt 9.
+# Einrichtung: deploy/README-Server.md, Abschnitt 10a.
 #
-#   sudo cp deploy/wawi-backup.{service,timer} /etc/systemd/system/
+# **Nicht einfach kopieren.** Die Pfade unten sind eine Vorgabe, und ein
+# absoluter Pfad im Repo stimmt immer nur fuer genau einen Server - `systemd`
+# kennt kein `~`. Beim Installieren wird der echte eingesetzt:
+#
+#   cd ~/wawi   # bzw. dorthin, wo der Klon wirklich liegt
+#   for unit in wawi-backup.service wawi-backup.timer; do
+#     sed "s|/home/aytekin/wawi|$PWD|g" "deploy/$unit" | sudo tee "/etc/systemd/system/$unit" >/dev/null
+#   done
 #   sudo systemctl daemon-reload
 #   sudo systemctl enable --now wawi-backup.timer
 #
@@ -19,7 +26,8 @@ After=docker.service
 
 [Service]
 Type=oneshot
-# Der Pfad des Klons auf dem Server. Bei abweichendem Ort hier anpassen.
+# Vorgabepfad des Klons. Die Installation oben ersetzt ihn durch den echten -
+# von Hand anpassen muss man hier nichts.
 WorkingDirectory=/home/aytekin/wawi
 ExecStart=/home/aytekin/wawi/deploy/backup.sh
 # root, weil die Passphrase unter /etc/wawi liegt und der Docker-Socket

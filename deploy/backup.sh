@@ -26,7 +26,7 @@
 #   ./deploy/backup.sh              # normaler Lauf
 #   ./deploy/backup.sh --probelauf  # zeigt, was passieren wuerde
 #
-# Einrichtung und der Weg zurueck: deploy/README-Server.md, Abschnitt 9.
+# Einrichtung und der Weg zurueck: deploy/README-Server.md, Abschnitt 10.
 
 set -euo pipefail
 
@@ -73,7 +73,7 @@ VOLUMES="${VOLUMES:-wawi_incoming_invoices wawi_freight_docs}"
 # lesen darf - und ohne die es kein Zurueck gibt: **Kopie an einem zweiten
 # Ort aufbewahren**, sonst ist jede Sicherung wertloses Rauschen.
 [ -f "$BACKUP_PASSPHRASE_FILE" ] || abbruch \
-    "Passphrase-Datei $BACKUP_PASSPHRASE_FILE fehlt (siehe README-Server.md 9)"
+    "Passphrase-Datei $BACKUP_PASSPHRASE_FILE fehlt (siehe README-Server.md 10a)"
 RECHTE="$(stat -c '%a' "$BACKUP_PASSPHRASE_FILE")"
 case "$RECHTE" in
     600|400) ;;
