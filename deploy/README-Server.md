@@ -192,13 +192,31 @@ Dann im Browser `https://wawi.deine-domain.de` aufrufen.
 
 ## 6. Ersten Admin anlegen
 
-Die Datenbank ist leer, also gibt es noch keinen Login:
+Die Datenbank ist leer, also gibt es noch keinen Login — und **über die API
+geht es nicht**: `POST /api/auth/register` ist seit AUDIT.md #1 Admins
+vorbehalten. Vorher konnte sich jeder selbst registrieren und dabei
+`role: "admin"` mitgeben; unter öffentlicher Domain war das der kürzeste Weg
+zu Vollzugriff.
+
+Das ist ein Henne-Ei-Problem, und dafür gibt es genau einen Weg hinein — ein
+Skript, das **neben** der Anwendung läuft, nicht über HTTP:
 
 ```bash
-curl -X POST https://wawi.deine-domain.de/api/auth/register \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"admin@deinefirma.de","password":"EinSicheresPasswort123!","first_name":"Aytekin","last_name":"Armutcu","role":"admin"}'
+cd ~/wawi
+docker compose -f docker-compose.server.yml --env-file deploy/server.env \
+  exec backend python -m scripts.create_admin --email admin@deinefirma.de
 ```
+
+Das Passwort wird abgefragt und landet nicht in der Shell-History.
+**Mindestens 12 Zeichen** (`MIN_PASSWORD_LENGTH`). Gibt es bereits einen
+Admin, bricht das Skript ab und ändert nichts — es setzt insbesondere kein
+Passwort zurück, sonst wäre es eine Hintertür.
+
+> Der Modulpfad ist `scripts.…`, nicht `backend.scripts.…` wie lokal: im Image
+> *ist* `/app` der Backend-Ordner.
+
+Alle weiteren Mitarbeiter legt danach ein Admin in der Oberfläche an:
+**Einstellungen → Mitarbeiter**.
 
 Danach einloggen und unter **Einstellungen → Unternehmen** die Firmendaten
 eintragen — ohne die sehen alle PDFs leer aus, was in einer Präsentation
@@ -381,6 +399,11 @@ source ~/.bashrc
 ```
 
 ### 8d. MongoDB von 7.0 auf 8.0
+
+> **Auf einem frisch aufgesetzten Server ist dieser Abschnitt gegenstandslos.**
+> Dort legt `mongo:8.0` das Datenverzeichnis selbst an und steht von Anfang an
+> auf FCV 8.0 — nichts zu heben, nichts umzustellen. Was hier folgt, betrifft
+> nur einen Server, der schon mit 7.0 lief.
 
 MongoDB 7.0 läuft im **August 2026** aus dem Support. Das Image steht seit
 2026-09-10 auf `mongo:8.0` — beim nächsten `up -d --build` startet also die
