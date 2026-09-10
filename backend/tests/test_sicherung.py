@@ -608,3 +608,32 @@ def test_die_anleitung_nennt_sudo_beim_echten_lauf():
     anleitung = (DEPLOY / "README-Server.md").read_text(encoding="utf-8")
     abschnitt = anleitung[anleitung.index("### 10a."):anleitung.index("### 10b.")]
     assert "sudo ./deploy/backup.sh" in abschnitt
+
+
+def test_ein_geschluckter_schalter_wird_erkannt():
+    """`--datei --probe` ist kein Dateiname.
+
+    Bleibt `$(ls …)` leer - etwa weil der Glob als normaler Benutzer nicht in
+    das root-eigene `/var/backups/wawi` kam -, schluckte `--datei` still das
+    nachfolgende `--probe` und meldete "--probe gibt es nicht". Der Grund lag
+    zwei Schritte davor (2026-09-10 auf dem Server genau so passiert).
+    """
+    quelle = _quelle(RESTORE)
+    stelle = quelle.index("--datei)")
+    assert "--*" in quelle[stelle:stelle + 400], "ein Schalter als Wert faellt nicht auf"
+
+
+def test_die_anleitung_baut_den_dateinamen_nicht_aus_einem_glob():
+    """Ein `$(ls …)` im Aufruf laeuft in genau diese Falle.
+
+    Geprueft werden nur die **Befehlsbloecke**: der Fliesstext daneben nennt
+    den Fehlgriff absichtlich beim Namen, damit klar ist, warum es den
+    Zwischenschritt gibt.
+    """
+    anleitung = (DEPLOY / "README-Server.md").read_text(encoding="utf-8")
+    abschnitt = anleitung[anleitung.index("### 10c."):anleitung.index("### 10d.")]
+    assert "sudo ls -t" in abschnitt, "es fehlt der Weg, die Sicherungen zu finden"
+    bloecke = re.findall("```bash" + chr(10) + "(.*?)```", abschnitt, re.S)
+    assert bloecke, "keine Befehlsbloecke gefunden"
+    for block in bloecke:
+        assert "$(ls" not in block, "der Glob steht wieder im Aufruf: " + block.strip()[:80]

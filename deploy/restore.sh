@@ -34,7 +34,16 @@ abbruch() { meldung "FEHLER: $*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --datei) DATEI="${2:-}"; shift 2 ;;
+        # Ein Wert, der selbst wie ein Schalter aussieht, ist keiner: bleibt
+        # `$(ls …)` leer - etwa weil der Glob als normaler Benutzer nicht auf
+        # das root-Verzeichnis kam -, schluckte `--datei` sonst still das
+        # nachfolgende `--probe` und meldete "--probe gibt es nicht"
+        # (2026-09-10). Der Grund lag zwei Schritte davor.
+        --datei)
+            case "${2:-}" in
+                --*|"") abbruch "--datei braucht einen Dateinamen, bekommen: '${2:-<nichts>}'. Der Dateiname ist vermutlich leer geblieben - /var/backups/wawi gehoert root, ein Glob als normaler Benutzer trifft dort nichts." ;;
+            esac
+            DATEI="$2"; shift 2 ;;
         --probe|--ernstfall|--anschauen) MODUS="${1#--}"; shift ;;
         *) abbruch "unbekannter Schalter: $1" ;;
     esac

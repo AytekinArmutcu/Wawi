@@ -607,9 +607,24 @@ ls -lh /var/backups/wawi/
 Probelauf spielt die Datenbank unter einem anderen Namen ein und rührt weder
 den laufenden Bestand noch die Uploads an:
 
+Erst nachsehen, welche Sicherungen da sind — **als root**, denn
+`/var/backups/wawi` hat Rechte 700:
+
+```bash
+sudo ls -t /var/backups/wawi/
+```
+
+Dann den Dateinamen einsetzen:
+
 ```bash
 sudo ./deploy/restore.sh --datei /var/backups/wawi/wawi-2026-09-09-0320.tar.gz.gpg --probe
 ```
+
+> **Kein `$(ls …)` im Aufruf.** Der Glob würde von *deiner* Shell aufgelöst,
+> bevor `sudo` überhaupt anläuft — und dein Benutzer kommt nicht in das
+> Verzeichnis. Übrig bliebe ein leerer Dateiname, `--datei` schluckte das
+> nachfolgende `--probe` als Wert, und die Meldung lautete „--probe gibt es
+> nicht". Das Skript fängt diesen Fall inzwischen ab und sagt, woran es liegt.
 
 > Beim Zurückspielen braucht **jeder** der drei Gänge `sudo` — schon
 > `--anschauen` muss die Sicherung entschlüsseln.
