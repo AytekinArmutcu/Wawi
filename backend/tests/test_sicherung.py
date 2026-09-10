@@ -470,3 +470,70 @@ def test_die_migration_der_nutzer_ids_steht_in_der_anleitung():
     assert "migrate_nutzer_ids" in abschnitt
     # Der Modulpfad im Container ist ein anderer als lokal.
     assert "scripts." in abschnitt and "backend.scripts." in abschnitt
+
+
+# ---------------------------------------------------------------------------
+# Datenbank und Treiber muessen zueinander passen
+# ---------------------------------------------------------------------------
+#
+# `pymongo` 4.5 unterstuetzt MongoDB 8.0 nicht. Wer das Image hebt und den
+# Treiber vergisst, faehrt eine Kombination, die der Hersteller nicht stuetzt -
+# und merkt es nicht am Start, sondern irgendwann an einer Abfrage.
+
+#: Mindest-`pymongo` je MongoDB-Hauptversion (Kompatibilitaetsmatrix des
+#: Herstellers). Wer eine neuere Serverversion eintraegt, traegt sie hier ein.
+TREIBER_MINDESTENS = {
+    (7, 0): (4, 3),
+    (8, 0): (4, 9),
+    (8, 1): (4, 12),
+}
+
+
+def _mongo_version(pfad: Path) -> tuple:
+    text = pfad.read_text(encoding="utf-8")
+    treffer = re.search(r"^\s*image:\s*mongo:(\d+)\.(\d+)", text, re.M)
+    assert treffer, f"kein mongo-Image in {pfad.name}"
+    return int(treffer.group(1)), int(treffer.group(2))
+
+
+def _pymongo_version() -> tuple:
+    text = (WURZEL / "backend" / "requirements.txt").read_text(encoding="utf-8")
+    treffer = re.search(r"^pymongo==(\d+)\.(\d+)", text, re.M)
+    assert treffer, "pymongo steht nicht in requirements.txt"
+    return int(treffer.group(1)), int(treffer.group(2))
+
+
+@pytest.mark.parametrize("datei", ["docker-compose.server.yml", "docker-compose.yml"])
+def test_der_treiber_passt_zur_datenbank(datei):
+    server = _mongo_version(WURZEL / datei)
+    assert server in TREIBER_MINDESTENS, (
+        f"MongoDB {server[0]}.{server[1]} steht nicht in TREIBER_MINDESTENS - "
+        "erst die Kompatibilitaetsmatrix nachsehen, dann eintragen")
+    assert _pymongo_version() >= TREIBER_MINDESTENS[server], (
+        f"MongoDB {server[0]}.{server[1]} braucht mindestens pymongo "
+        f"{'.'.join(map(str, TREIBER_MINDESTENS[server]))}")
+
+
+def test_beide_compose_dateien_fahren_dieselbe_datenbank():
+    """Auf dem Server heisst der Klon `~/wawi`, damit tragen **beide**
+    Compose-Dateien den Projektnamen `wawi` und teilen sich das Volume
+    (CLAUDE.md 8).
+
+    Liefe die eine auf 7.0 und die andere auf 8.0, hobe der 8.0-Start
+    irgendwann die FCV an und die 7.0-Seite kaeme nicht mehr hoch - ein
+    `Exited (62)`, das niemand mit dem Compose-File in Verbindung braechte.
+    Lokal haengt es am Ordnernamen und trifft nicht zwingend zu; im Gleichschritt
+    zu bleiben raeumt die ganze Fallklasse weg.
+    """
+    assert (_mongo_version(WURZEL / "docker-compose.server.yml")
+            == _mongo_version(WURZEL / "docker-compose.yml"))
+
+
+def test_der_weg_auf_8_0_steht_in_der_anleitung():
+    """Der Bildwechsel allein migriert nichts - und ab der FCV gibt es kein
+    Zurueck. Wer das nicht weiss, merkt es zum falschen Zeitpunkt."""
+    anleitung = (DEPLOY / "README-Server.md").read_text(encoding="utf-8")
+    abschnitt = anleitung[anleitung.index("### 8d."):anleitung.index("## 9.")]
+    for stichwort in ("featureCompatibilityVersion", "confirm: true",
+                      "Sicherung", "Wrong mongod version"):
+        assert stichwort in abschnitt, stichwort

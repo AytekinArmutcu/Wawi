@@ -32,7 +32,7 @@ Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
 |--------------|-------------|
 | Frontend     | React 19, React Router 7, CRA + **CRACO**, Tailwind CSS 3, **shadcn/ui** (Radix), lucide-react, axios, sonner (Toasts), DOMPurify |
 | Backend      | **FastAPI** 0.110 (Python 3.11), Pydantic v2, uvicorn |
-| Datenbank    | **MongoDB 7** via `motor` (async) — kein ODM, rohe Collections |
+| Datenbank    | **MongoDB 8** via `motor` 3.7 / `pymongo` 4.18 (async) — kein ODM, rohe Collections |
 | Auth         | JWT (PyJWT) + bcrypt/passlib |
 | PDF          | **WeasyPrint** (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML), reportlab/qrcode; PyPDF2 nur noch in Tests |
 | E-Mail       | **Resend** API |
@@ -1505,6 +1505,20 @@ Schritt 8 der Anleitung.
 > und teilen sich damit das Mongo-Volume. Ein `docker compose down` **ohne**
 > `-f` kann deshalb die Container des Server-Stacks mitreißen; Dev-Container
 > stattdessen gezielt über `docker rm -f business_central_*` entfernen.
+
+> **MongoDB 8.0** seit 2026-09-10 (AUDIT.md #59). Der Bildwechsel allein
+> migriert nichts: 8.0 startet auf einem 7.0-Datenverzeichnis und laesst die
+> `featureCompatibilityVersion` auf 7.0 — bis dahin kommt man durch
+> Zuruecksetzen des Tags zurueck. Erst
+> `setFeatureCompatibilityVersion: "8.0", confirm: true` schliesst die Tuer:
+> **danach startet 7.0 nicht mehr** (`Exited (62)`, „Wrong mongod version"),
+> und der einzige Rueckweg ist `restore.sh --ernstfall`. Ablauf in
+> `deploy/README-Server.md`, Abschnitt 8d.
+>
+> **Treiber und Server gehoeren zusammen**: `pymongo` 4.5 stuetzt 8.0 nicht,
+> deshalb `motor 3.7.1` / `pymongo 4.18.0`. Ein Rollback des Codes hinter
+> diesen Stand faehrt einen Treiber, der nicht zum Server passt;
+> `tests/test_sicherung.py` haelt Image und Treiberversion aneinander.
 
 > **Sicherung** (seit 2026-09-09, AUDIT.md #37): `deploy/backup.sh` sichert
 > Datenbank **und** beide Upload-Volumes verschlüsselt, liest das Ergebnis

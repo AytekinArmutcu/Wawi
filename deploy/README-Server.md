@@ -380,6 +380,78 @@ source ~/.bashrc
 # danach:  wawi ps  /  wawi logs -f backend  /  wawi up -d --build
 ```
 
+### 8d. MongoDB von 7.0 auf 8.0
+
+MongoDB 7.0 läuft im **August 2026** aus dem Support. Das Image steht seit
+2026-09-10 auf `mongo:8.0` — beim nächsten `up -d --build` startet also die
+neue Version. Das ist gewollt, aber es gehört gewusst, was dabei passiert und
+was nicht.
+
+> **Vorher eine Sicherung ziehen und gegenlesen** (Abschnitt 10). Nicht als
+> Formsache: ab einem bestimmten Punkt in diesem Ablauf ist die Sicherung der
+> **einzige** Rückweg.
+
+**Der Bildwechsel allein migriert nichts.** 8.0 startet auf dem vorhandenen
+7.0-Datenverzeichnis und lässt die `featureCompatibilityVersion` (FCV) auf
+7.0 stehen. In diesem Zustand läuft die Anwendung normal, und man kommt durch
+Zurücksetzen des Tags noch zurück. Erst der letzte Schritt schließt die Tür.
+
+**1 — Stand vorher festhalten:**
+
+```bash
+docker exec wawi_mongodb mongosh --quiet -u admin --authenticationDatabase admin \
+  --eval 'print(db.version() + " | FCV " + db.adminCommand({getParameter:1,featureCompatibilityVersion:1}).featureCompatibilityVersion.version)'
+```
+
+Es muss `7.0.x | FCV 7.0` dastehen. Steht dort eine ältere FCV, **erst die**
+auf 7.0 heben, bevor 8.0 überhaupt startet.
+
+**2 — Umstellen** (holt das neue Image und tauscht den Container):
+
+```bash
+cd ~/wawi && git pull --ff-only origin main
+docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
+```
+
+**3 — Nachsehen.** Version neu, FCV noch alt, Daten vollzählig:
+
+```bash
+docker exec wawi_mongodb mongosh --quiet -u admin --authenticationDatabase admin \
+  --eval 'print(db.version() + " | FCV " + db.adminCommand({getParameter:1,featureCompatibilityVersion:1}).featureCompatibilityVersion.version + " | Rechnungen " + db.getSiblingDB("business_central").invoices.countDocuments({}))'
+```
+
+**4 — Ein paar Tage normal arbeiten.** Anmelden, ein Angebot anlegen, eine
+Rechnung als PDF öffnen, eine Datei hochladen. Solange die FCV auf 7.0 steht,
+ist der Rückweg eine Zeile: im Compose `mongo:7.0` eintragen und
+`up -d` — nachgewiesen am 2026-09-10, die Daten kommen unverändert zurück.
+
+**5 — Erst dann die FCV heben.** MongoDB verlangt hier ausdrücklich eine
+Bestätigung, und zwar mit dieser Begründung: *„Once you have upgraded to 8.0,
+you will not be able to downgrade FCV and binary version without support
+assistance."*
+
+```bash
+docker exec wawi_mongodb mongosh --quiet -u admin --authenticationDatabase admin \
+  --eval 'db.adminCommand({setFeatureCompatibilityVersion: "8.0", confirm: true})'
+```
+
+> **Ab hier startet 7.0 nicht mehr.** Der Versuch endet mit `Exited (62)` und
+> „Wrong mongod version" im Log — geprüft, nicht zitiert. Der einzige Weg
+> zurück ist dann `restore.sh --ernstfall` auf einen 7.0-Stand.
+
+**Was daran geprüft ist.** Der ganze Ablauf ist am 2026-09-10 einmal
+durchgespielt worden: ein 7.0-Container mit echten Testdaten (37 Sammlungen,
+1.039 Rechnungen), Binärtausch auf 8.0 bei erhaltener FCV, Rückweg auf 7.0
+und wieder vor, FCV-Wechsel, und der gescheiterte Rückweg danach. Dazu die
+**vollständige Testsuite gegen MongoDB 8.0**: dieselben Fehler-IDs wie gegen
+7.0, null Unterschiede in beide Richtungen.
+
+**Der Treiber musste mit.** `pymongo` 4.5 unterstützt MongoDB 8.0 nicht; die
+Anwendung läuft deshalb seit demselben Tag auf `motor 3.7.1` / `pymongo
+4.18.0`. Wer eine ältere Version des Codes ausrollt, bekommt einen Treiber,
+der nicht zum Server passt — beim Rollback (Abschnitt 8c) also darauf achten,
+nicht hinter diesen Stand zurückzugehen, solange die Datenbank auf 8.0 steht.
+
 ---
 
 ## 9. Nützliche Befehle
