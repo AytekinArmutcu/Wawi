@@ -33,12 +33,12 @@ Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
 | Frontend     | React 19, React Router 7, CRA + **CRACO**, Tailwind CSS 3, **shadcn/ui** (Radix), lucide-react, axios, sonner (Toasts), DOMPurify |
 | Backend      | **FastAPI** 0.110 (Python 3.11), Pydantic v2, uvicorn |
 | Datenbank    | **MongoDB 8** via `motor` 3.7 / `pymongo` 4.18 (async) — kein ODM, rohe Collections |
-| Auth         | JWT (PyJWT) + bcrypt/passlib |
-| PDF          | **WeasyPrint** (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML), reportlab/qrcode; PyPDF2 nur noch in Tests |
+| Auth         | JWT (PyJWT) + bcrypt — `passlib` und `python-jose` stehen ungenutzt in `requirements.txt` |
+| PDF          | **WeasyPrint** 66 (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML). `reportlab`/`qrcode` sind ungenutzt, `PyPDF2` nur in `tests/test_zugferd.py` — alle drei stehen trotzdem in der Produktions-`requirements.txt` |
 | E-Mail       | **Resend** API |
-| E-Rechnung   | **ZUGFeRD 2.0 BASIC** (Factur-X 1.0) via `lxml` — XRechnung entfernt (reiner B2B-Betrieb) |
-| Deployment   | Docker Compose (mongodb, backend:8001, frontend:3000, nginx:80/443) |
-| Sonstiges    | Make.com-Webhooks für Transportkalkulation |
+| E-Rechnung   | **ZUGFeRD 2.0 BASIC** (Factur-X 1.0) via `lxml` — XRechnung entfernt (reiner B2B-Betrieb; `EInvoiceFormat.XRECHNUNG` in `models/enums.py` ist ein toter Rest) |
+| Deployment   | Lokal `docker-compose.yml` (mongodb, backend:8001, frontend:3000, alles auf `127.0.0.1`); Server `docker-compose.server.yml` mit **Caddy** als einzigem Einstieg (80/443). Kein nginx-Proxy mehr (§8) |
+| Sonstiges    | Make.com-Webhooks für Transport- **und** Preiskalkulation, beide nur über das Backend |
 
 Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 
@@ -49,39 +49,70 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 ```
 /
 ├── backend/
-│   ├── server.py                 # FastAPI-App, Mongo-Setup, Background-Worker
+│   ├── server.py                 # FastAPI-App, Mongo-Setup, CORS, Start-Indizes, Background-Worker
 │   ├── einvoice_generator.py     # ZUGFeRD: CII-XML + PDF/A-3-Hülle
+│   ├── init_transport_providers.py  # einmaliger Seed der Transportdienstleister (Standalone-Skript)
 │   ├── requirements.txt
-│   ├── models/                   # Pydantic-Modelle (article, customer, sales,
-│   │                             #   purchase, invoice, logistics, settings,
-│   │                             #   product_template, user, common, enums)
-│   ├── routes/                   # 12 Domain-Router (siehe unten)
-│   │   └── helpers/              # Paket: auth, business, numbering, entities,
-│   │                             #   variants, logistics, inquiries, templates, audit
-│   ├── services/                 # pdf_service, email_service, template_renderer,
-│   │                             #   logistics_service, customer_analytics
-│   │   └── templates/            # HTML-Templates je Belegart
-│   ├── utils/                    # weight.py (Gewichtsformel), pricing.py, address.py
+│   ├── models/                   # Pydantic-Modelle (article, customer, sales, purchase,
+│   │                             #   invoice, logistics, sample, stock_article, settings,
+│   │                             #   product_template, supplier, user, common, enums)
+│   ├── routes/                   # 16 Domain-Router (siehe unten) + main_router.py
+│   │   └── helpers/              # Paket (31 Module): _state, auth, permissions, numbering,
+│   │                             #   listen, versand, mail_result, loeschen, auskunft, nutzer,
+│   │                             #   rate_limit, betraege, responses, attachments, datev,
+│   │                             #   pricing, variants, logistics, inquiries, templates,
+│   │                             #   confirmations, folders, merging, suche, updates, ids, …
+│   ├── services/                 # pdf_service, pdf_security, email_service, template_renderer,
+│   │                             #   logistics_service, sample_service, datev_service,
+│   │                             #   customer_analytics
+│   │   └── templates/            # HTML-Templates je Belegart (je ein render())
+│   ├── utils/                    # weight, pricing, tax, address, attachments, uploads,
+│   │                             #   mail_guard, format
 │   ├── constants/price_calc.py   # Feste Kalkulations-Wertelisten
-│   ├── scripts/                  # Einmalige DB-Migrationen
-│   └── tests/                    # ~90 pytest-Dateien (Integrationstests gegen laufende API)
+│   ├── scripts/                  # create_admin.py, idempotente migrate_*.py, repair_*.py
+│   └── tests/                    # ~160 pytest-Dateien, überwiegend Integrationstests gegen
+│                                 #   laufende API; kein conftest.py, keine pytest.ini
 ├── frontend/src/
-│   ├── App.js                    # Routing + apiClient (axios) + Permission-Gates
-│   ├── components/               # Seiten + Feature-Ordner (sales, purchase,
-│   │                             #   logistics, warehouse, accounting, settings,
-│   │                             #   shared, ui = shadcn)
+│   ├── App.js                    # Routing + Permission-Gates (ProtectedRoute)
+│   ├── components/               # Seiten + Feature-Ordner (sales, purchase, logistics,
+│   │                             #   warehouse, accounting, settings, samples, shared,
+│   │                             #   ui = shadcn)
 │   ├── hooks/                    # useConfirm (Sandbox-sicherer Confirm-Dialog), use-toast
-│   └── utils/                    # apiClient, itemFingerprint, downloadFile, propertyResolver
-├── memory/PRD.md                 # ⭐ Chronologisches Änderungs-/Feature-Log (683 Zeilen)
-├── test_result.md                # Testprotokoll (Agenten-Kommunikationsformat, YAML)
-├── test_reports/                 # iteration_*.json — Testlauf-Ergebnisse
-├── docker-compose.yml / .prod.yml
-└── uploads/, backend/uploads/    # Datei-Uploads (Eingangsrechnungen, Frachtdokumente)
+│   └── utils/                    # apiClient (die einzige axios-Instanz), itemFingerprint,
+│                                 #   downloadFile, propertyResolver, clicheCosts, taxRate,
+│                                 #   sessionUser, isoWeek
+├── memory/                       # ⭐ Änderungs- und Feature-Log
+│   ├── PRD.md                    #   Inhaltsverzeichnis, eine Zeile je Eintrag
+│   └── prd/                      #   die Einträge, monatsweise (2026-02 … 2026-09)
+│                                 #   plus vorgeschichte.md mit dem Altbestand
+├── AUDIT.md                      # Security-/Code-Review vom 2026-09-09 mit Umsetzungsstand
+├── AGENTS.md                     # nur ein Verweis hierher (für Codex & Co.)
+├── deploy/                       # Caddyfile, README-Server.md, backup.sh, restore.sh, Timer
+├── mongodb/init/                 # Init-Skript für den Erststart (in beiden Compose-Dateien gemountet)
+├── docker-compose.yml            # lokale Entwicklung
+├── docker-compose.server.yml     # Server-Stack mit Caddy (§8)
+└── uploads/, backend/uploads/    # Datei-Uploads, gitignored, entstehen zur Laufzeit
 ```
 
-> **`memory/PRD.md` ist die wichtigste Kontextquelle.** Dort steht jedes Feature/Bugfix
-> mit Datum, Root-Cause und betroffenen Dateien. Vor größeren Änderungen dort nachschlagen
-> und nach Abschluss einen Eintrag ergänzen (bestehendes Format beibehalten).
+> **Emergent-Altlasten im Root, nicht mehr lebendig:** die acht Testskripte
+> `backend_test.py`, `backend_test_v2.py`, `customer_update_test.py`,
+> `german_business_test.py`, `phase3_test.py`, `shipment_status_test.py`,
+> `test_enhanced_suppliers.py`, `test_product_settings_integration.py` (alle
+> mit hart codierter `preview.emergentagent.com`-URL), dazu `startup.sh`,
+> `.emergent/`, `.screenshots/`, `.gitconfig`, `nginx/`,
+> `DEPLOYMENT-CHECKLIST.md` (beschreibt die Sandbox-Plattform), `test_result.md`
+> und `test_reports/`. Auch `tests/` im Root ist ein **zweiter**, von
+> `backend/tests/` getrennter pytest-Ordner aus dieser Zeit. Nichts davon
+> pflegen oder als Vorlage nehmen.
+
+> **Das Änderungs-Log ist die wichtigste Kontextquelle.** Dort steht jedes
+> Feature und jeder Bugfix mit Datum, Ursache und betroffenen Dateien.
+> `memory/PRD.md` ist seit 2026-09-16 nur noch das **Inhaltsverzeichnis** — es
+> listet alle 225 Einträge mit Titel und Datum und verweist auf die Monatsdatei.
+> **Nie eine Monatsdatei am Stück lesen**: den Titel im Index suchen, dann in
+> `memory/prd/JJJJ-MM.md` danach greppen und nur diesen Abschnitt lesen. August
+> und September sind mit 260 bzw. 190 KB weit jenseits dessen, was sich nebenbei
+> laden lässt.
 
 ---
 
@@ -89,25 +120,31 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 
 ### Router (`backend/routes/`, alle unter Prefix `/api`)
 
-| Modul | Inhalt |
-|-------|--------|
-| `auth.py` | Login/Register, User-CRUD |
-| `dashboard.py` | Kennzahlen |
-| `customers.py` | Kunden, Interessenten, Historie, Analytics (Sales/Products/Documents) |
-| `suppliers.py` | Lieferanten |
-| `articles.py` | Artikel + Varianten + Lagerbestand/Bewegungen |
-| `samples.py` | **Musterlager** — Buchung aus dem Wareneingang, Bestand je Artikel/Variante, Bewegungshistorie |
-| `stock_articles.py` | **Lagerware** — Stammsätze mit Festpreis und Mindestbestand, Zugangsbuchung (§5.5c) |
-| `sales.py` (2163 Z.) | Verkaufsanfragen, Angebote (inkl. Direktanlage, §5.1b), Auftragsbestätigungen, Laufzettel, Ordner, Konvertierungen, PDFs/E-Mails |
-| `purchase.py` (2187 Z.) | Einkaufsanfragen, Bestellungen, **Produktionsplan + Lieferungen** |
-| `warehouse.py` (1337 Z.) | Wareneingang, Kommissionierung, Warenausgang, Toleranzprüfung, Abweichungs-Mails |
-| `logistics.py` | Pickliste, Frachtgruppen, angemeldete Fracht, Lieferscheine, Lager-Pick |
-| `invoices.py` (2529 Z.) | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen, Provisionen, E-Rechnung |
-| `settings.py` | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln, Nummernkreise |
-| `product_templates.py` | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
-| `datev.py` | **DATEV-Export**: Buchungsstapel (Vorschau/Download), Debitorenliste |
+| Modul | Wächter (§5.8) | Inhalt |
+|-------|----------------|--------|
+| `auth.py` | keiner | Login/Register, User-CRUD, Passwortwechsel, Download-Token |
+| `dashboard.py` | keiner (nur angemeldet) | Kennzahlen |
+| `customers.py` | `master_data` | Kunden, Interessenten, Historie, Analytics (Sales/Products/Documents), DSGVO-Auskunft |
+| `customer_files.py` | `master_data` | Kundendateien/Druckdaten, Auswahlliste `GET /print-files/…` (§5.9) |
+| `suppliers.py` | `master_data` | Lieferanten |
+| `articles.py` | `master_data` | Artikel + Varianten + Lagerbestand/Bewegungen |
+| `samples.py` | `master_data` | **Musterlager** — Buchung aus dem Wareneingang, Bestand je Artikel/Variante, Bewegungshistorie |
+| `stock_articles.py` | `stock` | **Lagerware** — Stammsätze mit Festpreis und Mindestbestand, Zugangsbuchung (§5.5c) |
+| `warehouse.py` | `stock` | Wareneingang, Kommissionierung, Warenausgang, Toleranzprüfung, Abweichungs-Mails |
+| `sales.py` | `sales` | Verkaufsanfragen, Angebote (inkl. Direktanlage, §5.1b), Auftragsbestätigungen, Laufzettel, Ordner, Konvertierungen, PDFs/E-Mails |
+| `purchase.py` | `purchase` | Einkaufsanfragen, Bestellungen, **Produktionsplan + Lieferungen**, `POST /price-calculations/webhook` |
+| `logistics.py` | `logistics` | Pickliste, Frachtgruppen, angemeldete Fracht, Lieferscheine, Lager-Pick, Transportdienstleister + Transport-Webhook |
+| `invoices.py` | `accounting`, `/commission…` → `commissions` | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen, Provisionen, E-Rechnung |
+| `datev.py` | `accounting` | **DATEV-Export**: Buchungsstapel (Vorschau/Download), Debitorenliste |
+| `settings.py` | `settings` | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln, Nummernkreise, DB-Reset |
+| `product_templates.py` | `settings` | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
 
-Registrierung: `routes/main_router.py` → `api_router` → `server.py`.
+Die drei größten Router (`sales`, `invoices`, `purchase`) liegen bei je knapp
+3000 Zeilen, `warehouse` bei gut 1500 — die Fachlogik ist nur teilweise nach
+`services/` ausgelagert. Zusammen rund 320 Endpunkte.
+
+Registrierung: `routes/main_router.py` → `api_router` → `server.py`. Kein
+Sub-Router trägt einen eigenen Prefix, der vollständige Pfad steht am Dekorator.
 DB-Injection über `set_database(db)` → `routes/helpers/_state.py` (`get_db()`).
 
 ### Services
@@ -118,8 +155,14 @@ DB-Injection über `set_database(db)` → `routes/helpers/_state.py` (`get_db()`
   Template-Werten (Alternativen, select/multiselect, toggle, date, Bedingungen,
   `allow_multiple`). PDF- und E-Mail-Service delegieren hierhin — **nie duplizieren**.
 - **`logistics_service.py`** — Packing-Item-Enrichment, Split, geplanter Versand,
-  Lieferschein-Nummern, FIFO-Lager-Pick.
+  Lieferschein-Nummern, FIFO-Lager-Pick, Lager-Kunde, Warnstufen der Lagerware.
+- **`sample_service.py`** — einzige Zubuchung ins Musterlager (§5.5b).
+- **`datev_service.py`** — EXTF-Buchungsstapel und Debitorenliste, ohne DB (§5.7).
+- **`pdf_security.py`** — WeasyPrint-`url_fetcher` nur für `data:` und die
+  Escape-Helfer für Nutzertexte im PDF-HTML (AUDIT.md #5).
 - **`customer_analytics.py`** — Umsatz-/Produkt-/Dokument-Aggregationen.
+- **`templates/`** — je Belegart ein Modul mit `render()`, das das HTML für
+  `pdf_service` liefert.
 
 ### Background-Worker
 
@@ -145,7 +188,8 @@ dynamisches Formular-Template** (1:1-Bindung, Unique-Constraint).
   gespeichert. Werden bei der **Angebotsfreigabe** (`ApprovalModal`) auf einen Einzelwert
   aufgelöst und propagieren dann in AB/Bestellung/Produktionsplan/Rechnung.
 - **Bedingte Felder** (`condition: {field_key, values[]}`): Feld nur sichtbar, wenn
-  Elternfeld passenden Wert hat. Logik ist in Frontend (`DynamicFormRenderer.evaluateCondition`)
+  Elternfeld passenden Wert hat. Logik ist in Frontend (`shared/templateValueFormat.evaluateCondition`,
+  von `DynamicFormRenderer` und `decorationFields` importiert)
   und Backend (`template_renderer.is_field_visible`) **gespiegelt** — beide Seiten
   immer synchron halten.
 - **`allow_multiple`**: mehrere Instanzen eines Feldes mit eigenen Kind-Feldern.
@@ -667,7 +711,7 @@ Liste `source_order_numbers` mit — ein Muster kann über mehrere Wareneingäng
 zusammenwachsen, `book_sample_in` pflegt sie per `$addToSet`. Bestand alter
 Muster nachziehen: `python -m backend.scripts.migrate_sample_source_orders`
 (idempotent). Im Frontend ist das der einzige `multi`-Eintrag in `SELECTS`
-(`SampleFilterBar.jsx`), bei dem „enthält" statt Gleichheit gilt.
+(`components/samples/SampleFilterBar.jsx`), bei dem „enthält" statt Gleichheit gilt.
 
 **Fallstrick:** Ein Packing-Item trägt **nicht** die volle Spezifikation (kein
 Material, kein Druck, keine `template_values`) — `generate_variant_property_hash`
@@ -994,15 +1038,21 @@ Buchhaltung → **DATEV-Export**: Zeitraum wählen, Vorschau prüfen, herunterla
 
 ### 5.8 Auth & Berechtigungen
 
-JWT im `localStorage`, Bearer-Header via axios-Interceptor. Für Downloads akzeptiert
-`get_current_user` den Token zusätzlich als `?token=`-Query-Parameter (siehe 7.).
+JWT im `localStorage`, Bearer-Header via axios-Interceptor (`utils/apiClient.js`,
+die **einzige** axios-Instanz; ein 401 meldet ab und führt auf `/login`).
+Für PDFs und Downloads, die per `window.open` laufen und keinen Header setzen
+können, gibt es seit 2026-09-09 (AUDIT.md #9) ein **Download-Token**:
+`POST /auth/download-token` mit dem Zielpfad liefert ein Token, das zwei Minuten
+gilt und genau an diesen Pfad gebunden ist; `get_current_user` nimmt es als
+`?token=` an. Das Anmelde-Token selbst gehört **nie** in eine URL (siehe 7.).
 Rollen: `admin` | `employee`; feingranulare `can_*`-Permissions
 (`models/user.py::UserPermissions`, 28 Flags), im Frontend über `ProtectedRoute`
-in `App.js`.
+in `App.js`. Dort fehlt der Wächter nur an `/purchase/production-plan`; das
+Backend prüft trotzdem.
 
 **Die Rechte werden seit 2026-09-09 serverseitig geprüft** — vorher las sie
 *kein einziger* Endpunkt (AUDIT.md #3). Der Schutz hängt **am Router**, nicht an
-den 310 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`):
+den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`):
 
 | Methode | Handlung | Flag |
 |---|---|---|
@@ -1024,7 +1074,7 @@ den 310 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`):
 - Fehlt das Rechteobjekt ganz, gilt dieselbe Regel wie im Frontend: lesen ja,
   schreiben nein.
 
-> **Die Integrationstests brauchen `admin@test.de` mit `admin123`** — 73 Dateien
+> **Die Integrationstests brauchen `admin@test.de` mit `admin123`** — rund 75 Dateien
 > unter `backend/tests/` verdrahten das Passwort fest, statt
 > `TEST_ADMIN_PASSWORD` zu lesen. Auf einer **frischen** Datenbank lässt sich so
 > ein Konto seit der 12-Zeichen-Regel nicht mehr über die API anlegen; entweder
@@ -1158,9 +1208,12 @@ hinterließ **im System keine Spur** — die einzige Kopie lag bei Resend.
 herkunft = await pruefe_empfaenger(db, recipient_email, current_user,
                                    kunden_ids=(quote.get("customer_id"),))
 ...
-assert_mail_versendet(result, "Das Angebot")
+assert_mail_versendet(result, "Das Angebot")   # aus helpers/mail_result.py
 await protokolliere(db, belegart="sales_quote", beleg_id=quote_id, ...)
 ```
+
+`pruefe_empfaenger` und `protokolliere` liegen in `routes/helpers/versand.py`,
+`assert_mail_versendet` in `routes/helpers/mail_result.py` (AUDIT.md #16).
 
 **Der Empfänger muss zum Beleg gehören.** `herkunft_von` stuft ein:
 
@@ -1408,7 +1461,10 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
 - **Kein `window.confirm` / `window.alert`** — die App lief in einer Sandbox-Iframe-Umgebung,
   wo native Dialoge blockieren. Stattdessen `hooks/useConfirm.jsx` verwenden.
 - **Keine Blob-Downloads** — Chrome blockiert `blob:`-URLs im Iframe. Downloads laufen über
-  `utils/downloadFile.js::downloadViaServerUrl(path)` (Top-Level-Navigation + `?token=`).
+  `utils/downloadFile.js::downloadViaServerUrl(path)`: Fenster synchron aus der
+  Klick-Geste öffnen, dann per `POST /auth/download-token` ein kurzlebiges,
+  pfadgebundenes Token holen und das Fenster dorthin umleiten (§5.8). Das
+  Anmelde-Token hängt seit 2026-09-09 **nicht** mehr an der URL (AUDIT.md #9).
 - **Beleg-PDFs werden angezeigt, nicht heruntergeladen** (seit 2026-08-19):
   `utils/downloadFile.js::openPdfInNewTab(path)` öffnet die Server-URL in einem
   neuen Tab. **`window.open` dabei ohne `noopener`**: mit dem Feature gibt der
@@ -1453,8 +1509,20 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   sich Frontend und API einen Origin, dort entsteht gar kein Preflight.
   Erlaubt sind nur die benutzten Methoden und die Header `Authorization` und
   `Content-Type`.
-- `ProductSettingsPage.js.bak`, `README-Docker.md.backup` und die leere Datei `=`
-  sind Altlasten ohne Funktion.
+- **Doppelte shadcn-Dateien:** `components/ui/button.js` **und** `button.jsx`,
+  ebenso `input.js`/`input.jsx`. Alle Imports kommen ohne Endung, und CRA löst
+  `.js` vor `.jsx` auf — es gewinnen die handgeschriebenen `.js`-Varianten, die
+  `.jsx`-Originale sind toter Code. Deshalb wirken `asChild` und `size="icon"`
+  nirgends. Wer eine der beiden anfasst, sollte die andere entfernen.
+- `sales/salesinquiry/TranslationModal.js` ist **leer** (0 Byte, versioniert),
+  wird aber in `SalesInquiryDetailPage` importiert und gerendert. Es stürzt nur
+  deshalb nichts ab, weil kein Kind den Öffnen-Callback verdrahtet.
+- Native `alert()` steht noch an rund 20 Stellen (Artikel, Rechnungen,
+  Angebote, Anfragen); der Ersatz durch `hooks/use-toast` ist im Gegensatz zum
+  Confirm-Dialog nie durchgezogen worden. Neues Feedback immer über den Toast.
+- Die früher hier genannten Dateien `ProductSettingsPage.js.bak`,
+  `README-Docker.md.backup` und `=` gibt es nicht und gab es in der Historie
+  nie; das `=` war eine Müllzeile in `.gitignore`.
 
 ---
 
@@ -1561,10 +1629,14 @@ cd frontend && yarn install && yarn start   # craco start, Port 3000
 | `RESEND_API_KEY`, `SENDER_EMAIL` | backend | E-Mail-Versand |
 | `MAKE_TRANSPORT_WEBHOOK_URL` | backend | Make.com-Webhook der Transportkalkulation. **Kein Default mehr** — ohne ihn meldet der Endpunkt 503 |
 | `MAKE_PRICECALC_WEBHOOK_URL` | backend | Make.com-Webhook der Preiskalkulation. Lief bis 2026-09-09 direkt aus dem Browser, jetzt über `POST /price-calculations/webhook` |
-| `REACT_APP_BACKEND_URL` | frontend | leer ⇒ relatives `/api` |
+| `CORS_ORIGINS` | backend | kommagetrennt; leer ⇒ `localhost:3000` + `127.0.0.1:3000` (§7) |
+| `LOGIN_MAX_FAILURES_ACCOUNT`, `LOGIN_MAX_FAILURES_IP`, `LOGIN_FAILURE_WINDOW_SECONDS` | backend | Login-Bremse, Defaults 10 / 50 / 900 (§5.8) |
+| `REACT_APP_BACKEND_URL` | frontend (Build-Arg) | leer ⇒ relatives `/api`; nur in `utils/apiClient.js` und `utils/downloadFile.js` gelesen |
 | `TEST_ADMIN_EMAIL`, `TEST_ADMIN_PASSWORD` | tests | Test-Login |
 
-`.env`-Dateien sind gitignored und liegen dem Repo nicht bei.
+`.env`-Dateien sind gitignored und liegen dem Repo nicht bei. `.env.example`
+dokumentiert nur `MONGO_PASSWORD`, `JWT_SECRET` und die beiden Webhooks,
+`deploy/server.env.example` zusätzlich Resend, CORS und die Sicherung.
 
 ### Tests
 
@@ -1578,7 +1650,17 @@ cd frontend && npx eslint --config eslint.undefcheck.mjs "src/**/*.js" "src/**/*
 ```
 
 Die Tests in `backend/tests/` sind überwiegend **Integrationstests**, die per `requests`
-gegen die laufende API sprechen — kein reines Unit-Setup, kein `conftest.py`.
+gegen die laufende API sprechen — kein reines Unit-Setup, kein `conftest.py`,
+keine `pytest.ini`. Etwa 35 der ~160 Dateien sind reine Unit- oder
+Quelltextprüfungen (Sucher wie `test_permissions`, `test_auskunft`,
+`test_versandprotokoll`). **Frontend-Tests gibt es keine**; `yarn test` findet
+nichts, ein Testing-Library-Setup ist nicht eingerichtet. Es gibt keine CI —
+Build und Tests laufen nur lokal.
+
+Frontend-Werkzeuge: kein `eslintConfig` und kein Lint-Script in `package.json`,
+die einzige ESLint-Konfiguration ist `eslint.undefcheck.mjs` (nur `no-undef`);
+kein Prettier. Es liegen **zwei Lockfiles** im Frontend, gebaut wird nur mit
+`yarn.lock` (`Dockerfile`), `package-lock.json` ist ohne Funktion.
 
 > **Unit-Tests, die Backend-Module importieren, brauchen `JWT_SECRET` im
 > Environment** (`test_attachment_helpers`, `test_confirmation_linking` …). Der
@@ -1586,22 +1668,28 @@ gegen die laufende API sprechen — kein reines Unit-Setup, kein `conftest.py`.
 > `helpers/auth.py` besteht beim Import auf der Variablen — bewusst ohne Fallback
 > (§5.8). Fehlt sie, bricht schon das Einsammeln der Tests ab. Der Wert ist im
 > Testprozess beliebig.
-Ergebnisse werden historisch in `test_reports/iteration_*.json` und `test_result.md` abgelegt.
+
+`test_reports/` und `test_result.md` sind ein **Archiv** aus der Emergent-Zeit
+(letzter Eintrag August 2026) und werden nicht mehr fortgeschrieben.
 
 ---
 
 ## 9. Arbeitsweise in diesem Repo
 
-1. **Vor Änderungen**: relevanten Abschnitt in `memory/PRD.md` lesen — oft ist ein
+1. **Vor Änderungen**: passenden Eintrag im Änderungs-Log lesen — oft ist ein
    Problem dort schon analysiert oder eine Designentscheidung dokumentiert.
+   Titel im Inhaltsverzeichnis `memory/PRD.md` suchen, dann in der genannten
+   Monatsdatei unter `memory/prd/` danach greppen (§3).
 2. **Refactoring-Konvention**: Große Dateien werden in einen Unterordner mit
    `useXyz.js`-Hook + Sub-Komponenten zerlegt, die Seite bleibt als dünne Shell
    (Beispiele: `company-settings/`, `commissions/`, `logistics/freight/`,
    `purchase/production/`). Bei neuen großen Komponenten dieses Muster fortsetzen.
 3. **`data-testid`-Attribute** sind Teil des Vertrags mit den E2E-Tests — beim
    Umbau von Komponenten unverändert übernehmen.
-4. **Nach Abschluss**: Eintrag in `memory/PRD.md` ergänzen (Titel mit Status/Datum,
-   Problem, Fix, betroffene Dateien, Verifikation).
+4. **Nach Abschluss**: Eintrag **unten** an die Datei des laufenden Monats
+   anhängen (`memory/prd/JJJJ-MM.md`, notfalls neu anlegen) und eine Zeile im
+   Inhaltsverzeichnis `memory/PRD.md` ergänzen. Format beibehalten: Überschrift
+   mit Titel und Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 5. Migrationen für Datenmodell-Änderungen in `backend/scripts/` ablegen und
    **idempotent** schreiben.
 
@@ -1612,11 +1700,18 @@ Ergebnisse werden historisch in `test_reports/iteration_*.json` und `test_result
 - **P2** PDF-Vorschau vor dem Senden (Modal mit gerendertem PDF) — die
   **E-Mail**-Vorschau gibt es seit 2026-08-10 für Angebot, AB und Bestellung
   (`POST /<beleg>/email-preview`, Frontend `shared/EmailPreviewPanel.jsx`)
-- **P2** Export/Import (CSV, XML, EDIFACT) — **DATEV erledigt** (2026-08-12, §5.7)
+- **P2** Export/Import (CSV, XML, EDIFACT) — DATEV ist erledigt (§5.7), der Rest offen
 - **P2** Component Library / Style Guide
-- **P3** DB-Query-Optimierung: Pagination für Kunden-Historie, Gutschriften, Picklisten
-- Konsolidierung der sehr ähnlichen Folder-CRUD-Blöcke in `sales.py` / `purchase.py`
-  (als Factory-Helper markiert, nicht blockierend)
+- **P3** Pagination für Kunden-Historie, Gutschriften, Picklisten — die
+  Belegübersichten haben sie seit 2026-09-09 (§5.10)
+- Konsolidierung der fünf fast identischen Ordner-CRUD-Blöcke (20 Endpunkte) in
+  `sales.py` / `purchase.py`; die Rechte-Helfer liegen schon in `helpers/folders.py`
+- Frontend-Toolchain: React 19 läuft auf dem abgekündigten `react-scripts` 5;
+  Wechsel auf Vite bewusst vertagt (AUDIT.md #58)
+- `requirements.txt` von rund 20 ungenutzten Paketen befreien (pandas, numpy,
+  boto3, zeep, reportlab, passlib, python-jose, PyPDF2, black, mypy, flake8 …)
+- `@app.on_event` in `server.py` durch `lifespan` ersetzen (deprecated seit FastAPI 0.93)
+- Emergent-Altlasten im Root entfernen (§3)
 
 ---
 
