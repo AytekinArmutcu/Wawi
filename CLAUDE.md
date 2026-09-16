@@ -33,8 +33,8 @@ Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
 | Frontend     | React 19, React Router 7, CRA + **CRACO**, Tailwind CSS 3, **shadcn/ui** (Radix), lucide-react, axios, sonner (Toasts), DOMPurify |
 | Backend      | **FastAPI** 0.110 (Python 3.11), Pydantic v2, uvicorn |
 | Datenbank    | **MongoDB 8** via `motor` 3.7 / `pymongo` 4.18 (async) — kein ODM, rohe Collections |
-| Auth         | JWT (PyJWT) + bcrypt — `passlib` und `python-jose` stehen ungenutzt in `requirements.txt` |
-| PDF          | **WeasyPrint** 66 (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML). `reportlab`/`qrcode` sind ungenutzt, `PyPDF2` nur in `tests/test_zugferd.py` — alle drei stehen trotzdem in der Produktions-`requirements.txt` |
+| Auth         | JWT (PyJWT, **HS256**) + bcrypt — deshalb braucht es kein `cryptography` |
+| PDF          | **WeasyPrint** 66 (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML) |
 | E-Mail       | **Resend** API |
 | E-Rechnung   | **ZUGFeRD 2.0 BASIC** (Factur-X 1.0) via `lxml` — XRechnung entfernt (reiner B2B-Betrieb; `EInvoiceFormat.XRECHNUNG` in `models/enums.py` ist ein toter Rest) |
 | Deployment   | Lokal `docker-compose.yml` (mongodb, backend:8001, frontend:3000, alles auf `127.0.0.1`); Server `docker-compose.server.yml` mit **Caddy** als einzigem Einstieg (80/443). Kein nginx-Proxy mehr (§8) |
@@ -94,16 +94,17 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 └── uploads/, backend/uploads/    # Datei-Uploads, gitignored, entstehen zur Laufzeit
 ```
 
-> **Emergent-Altlasten im Root, nicht mehr lebendig:** die acht Testskripte
-> `backend_test.py`, `backend_test_v2.py`, `customer_update_test.py`,
-> `german_business_test.py`, `phase3_test.py`, `shipment_status_test.py`,
-> `test_enhanced_suppliers.py`, `test_product_settings_integration.py` (alle
-> mit hart codierter `preview.emergentagent.com`-URL), dazu `startup.sh`,
-> `.emergent/`, `.screenshots/`, `.gitconfig`, `nginx/`,
-> `DEPLOYMENT-CHECKLIST.md` (beschreibt die Sandbox-Plattform), `test_result.md`
-> und `test_reports/`. Auch `tests/` im Root ist ein **zweiter**, von
-> `backend/tests/` getrennter pytest-Ordner aus dieser Zeit. Nichts davon
-> pflegen oder als Vorlage nehmen.
+> **Die Emergent-Altlasten sind am 2026-09-16 entfernt worden** (241 Dateien):
+> acht Testskripte im Wurzelverzeichnis mit hart codierter
+> `preview.emergentagent.com`-Adresse, dazu `startup.sh`, `.emergent/`,
+> `.screenshots/`, `.gitconfig`, `nginx/`, `DEPLOYMENT-CHECKLIST.md`,
+> `test_result.md` und die 211 Dateien in `test_reports/`. Nicht wiederbeleben
+> — sie zeigten alle auf eine Sandbox, die es nicht mehr gibt.
+>
+> **`tests/` im Wurzelverzeichnis bleibt**, ist aber ein **zweiter**, von
+> `backend/tests/` getrennter pytest-Ordner aus derselben Zeit (fünf Dateien,
+> Integrationstests über `REACT_APP_BACKEND_URL`). Er wird nicht gepflegt und
+> taugt nicht als Vorlage; neue Tests gehören nach `backend/tests/`.
 
 > **Das Änderungs-Log ist die wichtigste Kontextquelle.** Dort steht jedes
 > Feature und jeder Bugfix mit Datum, Ursache und betroffenen Dateien.
@@ -1509,20 +1510,26 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   sich Frontend und API einen Origin, dort entsteht gar kein Preflight.
   Erlaubt sind nur die benutzten Methoden und die Header `Authorization` und
   `Content-Type`.
-- **Doppelte shadcn-Dateien:** `components/ui/button.js` **und** `button.jsx`,
-  ebenso `input.js`/`input.jsx`. Alle Imports kommen ohne Endung, und CRA löst
-  `.js` vor `.jsx` auf — es gewinnen die handgeschriebenen `.js`-Varianten, die
-  `.jsx`-Originale sind toter Code. Deshalb wirken `asChild` und `size="icon"`
-  nirgends. Wer eine der beiden anfasst, sollte die andere entfernen.
-- `sales/salesinquiry/TranslationModal.js` ist **leer** (0 Byte, versioniert),
-  wird aber in `SalesInquiryDetailPage` importiert und gerendert. Es stürzt nur
-  deshalb nichts ab, weil kein Kind den Öffnen-Callback verdrahtet.
-- Native `alert()` steht noch an rund 20 Stellen (Artikel, Rechnungen,
-  Angebote, Anfragen); der Ersatz durch `hooks/use-toast` ist im Gegensatz zum
-  Confirm-Dialog nie durchgezogen worden. Neues Feedback immer über den Toast.
-- Die früher hier genannten Dateien `ProductSettingsPage.js.bak`,
-  `README-Docker.md.backup` und `=` gibt es nicht und gab es in der Historie
-  nie; das `=` war eine Müllzeile in `.gitignore`.
+- **`Button` und `Input` sind Eigenbau, nicht das shadcn-Original.**
+  `components/ui/button.js` trägt die Markenfarbe `#86154B` fest im Code und
+  kennt **kein `asChild`** und **keine Größe `icon`**; dasselbe gilt sinngemäß
+  für `input.js`. Bis 2026-09-16 lagen daneben die Originale als `button.jsx`
+  und `input.jsx` — toter Code, weil CRA bei einem Import ohne Endung `.js`
+  zuerst auflöst. Sie sind entfernt. Wer `asChild` braucht, baut es in die
+  `.js`-Datei ein, statt die `.jsx` wiederzubeleben. (`asChild` an einem
+  Radix-Trigger wie `DropdownMenuTrigger` ist etwas anderes und funktioniert.)
+- **Kein natives `alert()`** — Rückmeldungen laufen über `hooks/use-toast`,
+  genau wie Rückfragen über `useConfirm`. Die letzten rund 20 Aufrufe sind am
+  2026-09-16 ersetzt worden, und `alert` steht seitdem **nicht** mehr in der
+  Globals-Liste von `eslint.undefcheck.mjs`: ein neuer Aufruf fällt dort als
+  `no-undef` auf.
+- **Übersetzungen einer Verkaufsanfrage sind halbfertig.** Das Backend hat vier
+  Endpunkte unter `/sales-inquiries/{id}/translations` und die Sammlung
+  `inquiry_translations`, aber **niemand liest die Daten** — weder PDF noch
+  E-Mail. Im Frontend gab es nur eine leere `TranslationModal.js`, die
+  importiert und gerendert wurde, ohne je öffnen zu können; sie ist samt der
+  Ladeanfrage am 2026-09-16 entfernt. Die Endpunkte stehen noch: wer die
+  Funktion baut, fängt dort an.
 
 ---
 
@@ -1669,8 +1676,22 @@ kein Prettier. Es liegen **zwei Lockfiles** im Frontend, gebaut wird nur mit
 > (§5.8). Fehlt sie, bricht schon das Einsammeln der Tests ab. Der Wert ist im
 > Testprozess beliebig.
 
-`test_reports/` und `test_result.md` sind ein **Archiv** aus der Emergent-Zeit
-(letzter Eintrag August 2026) und werden nicht mehr fortgeschrieben.
+**Abhängigkeiten sind in zwei Dateien getrennt** (seit 2026-09-16):
+`backend/requirements.txt` trägt allein die **Laufzeit** — die aufgelöste Kette
+von 15 direkt benutzten Paketen, 43 Einträge, alle fest gepinnt. Werkzeuge für
+Entwicklung und Tests (`pytest`, `PyPDF2`, `black`, `flake8`, `mypy`, `isort`)
+stehen in `backend/requirements-dev.txt` und gehören **nicht** ins Image; das
+`Dockerfile` installiert nur die erste Datei.
+
+```bash
+cd backend && pip install -r requirements.txt -r requirements-dev.txt
+```
+
+> Eine neue Abhängigkeit kommt **mit ihren transitiven Paketen** in die
+> Laufzeitdatei. Sie ist kein `pip freeze` mehr: aus einem solchen stammten
+> die 38 Pakete, die am 2026-09-16 entfallen sind (pandas, numpy, boto3, zeep,
+> reportlab, qrcode, passlib, python-jose, cryptography …) — keines davon wurde
+> importiert.
 
 ---
 
@@ -1708,10 +1729,9 @@ kein Prettier. Es liegen **zwei Lockfiles** im Frontend, gebaut wird nur mit
   `sales.py` / `purchase.py`; die Rechte-Helfer liegen schon in `helpers/folders.py`
 - Frontend-Toolchain: React 19 läuft auf dem abgekündigten `react-scripts` 5;
   Wechsel auf Vite bewusst vertagt (AUDIT.md #58)
-- `requirements.txt` von rund 20 ungenutzten Paketen befreien (pandas, numpy,
-  boto3, zeep, reportlab, passlib, python-jose, PyPDF2, black, mypy, flake8 …)
 - `@app.on_event` in `server.py` durch `lifespan` ersetzen (deprecated seit FastAPI 0.93)
-- Emergent-Altlasten im Root entfernen (§3)
+- Kein Frontend-Test-Setup und keine CI (§8)
+- `tests/` im Wurzelverzeichnis in `backend/tests/` überführen oder verwerfen (§3)
 
 ---
 

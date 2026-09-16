@@ -3,9 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, Trash2, Package, Search, ExternalLink } from 'lucide-react';
 
 import { useConfirm } from '../hooks/useConfirm';
+import { useToast } from '../hooks/use-toast';
+
 const ArticlesPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
+  const { toast } = useToast();
   const [articles, setArticles] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -43,29 +46,35 @@ const ArticlesPage = ({ apiClient }) => {
       try {
         await apiClient.delete(`/articles/${id}`);
         fetchArticles();
-        alert('Artikel erfolgreich gelöscht');
+        toast({ title: 'Gelöscht', description: 'Produkt erfolgreich gelöscht' });
       } catch (error) {
         console.error('Fehler beim Löschen:', error);
-        alert('Fehler beim Löschen: ' + (error.response?.data?.detail || 'Nur Admins können Artikel löschen'));
+        toast({ title: 'Fehler beim Löschen',
+                description: error.response?.data?.detail || 'Nur Admins können Produkte löschen',
+                variant: 'destructive' });
       }
     }
   };
 
   const handleBulkDelete = async () => {
     if (selectedArticles.length === 0) {
-      alert('Bitte wählen Sie mindestens einen Artikel aus');
+      toast({ title: 'Nichts ausgewählt', description: 'Bitte mindestens ein Produkt auswählen',
+              variant: 'destructive' });
       return;
     }
     
     if ((await confirm(`${selectedArticles.length} Artikel wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.`))) {
       try {
         await apiClient.post('/articles/bulk-delete', selectedArticles);
+        const anzahl = selectedArticles.length;
         setSelectedArticles([]);
         fetchArticles();
-        alert(`${selectedArticles.length} Artikel erfolgreich gelöscht`);
+        toast({ title: 'Gelöscht', description: `${anzahl} Produkte erfolgreich gelöscht` });
       } catch (error) {
         console.error('Fehler beim Löschen:', error);
-        alert('Fehler beim Löschen: ' + (error.response?.data?.detail || 'Nur Admins können Artikel löschen'));
+        toast({ title: 'Fehler beim Löschen',
+                description: error.response?.data?.detail || 'Nur Admins können Produkte löschen',
+                variant: 'destructive' });
       }
     }
   };

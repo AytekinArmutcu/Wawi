@@ -6,7 +6,7 @@ import pytest
 import requests
 import os
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://logistik-lagerware.preview.emergentagent.com')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'http://localhost:8001')
 
 # Test data
 TEST_PURCHASE_INQUIRY_ID = "b9ad20c1-9b4b-4768-b394-c2f2f34cb7f5"

@@ -60,21 +60,6 @@ chainlit.md
 
 # Build caches
 .cache/
-frontend/node_modules/.cache/default-development/12.pack
-frontend/node_modules/.cache/default-development/42.pack
-frontend/node_modules/.cache/default-development/2.pack
-frontend/node_modules/.cache/default-development/37.pack
-frontend/node_modules/.cache/default-development/13.pack
-frontend/node_modules/.cache/default-development/10.pack
-frontend/node_modules/.cache/default-development/1.pack
-frontend/node_modules/.cache/default-development/3.pack
-frontend/node_modules/.cache/default-development/5.pack
-frontend/node_modules/.cache/default-development/7.pack
-frontend/node_modules/.cache/default-development/9.pack
-frontend/node_modules/.cache/default-development/4.pack
-frontend/node_modules/.cache/default-development/8.pack
-frontend/node_modules/.cache/default-development/0.pack
-frontend/node_modules/.cache/default-development/6.pack
 
 # Environment files
 *.env
@@ -82,13 +67,6 @@ frontend/node_modules/.cache/default-development/6.pack
 
 # Test credentials
 memory/test_credentials.md
-frontend/node_modules/.cache/default-development/14.pack
-frontend/node_modules/.cache/default-development/15.pack
-frontend/node_modules/.cache/default-development/16.pack
-frontend/node_modules/.cache/default-development/18.pack
-frontend/node_modules/.cache/default-development/20.pack
-frontend/node_modules/.cache/default-development/11.pack
--e 
 # Environment and credential files
 .env
 .env.*
@@ -103,12 +81,8 @@ credentials.json
 uploads/
 backend/uploads/
 
-# Altlasten ohne Funktion
-=
 *.bak
 *.backup
-frontend/node_modules/.cache/default-development/17.pack
-frontend/node_modules/.cache/default-development/1.pack_
 
 # Die Vorlagen gehoeren ins Repo; nur die daraus erzeugten Dateien mit den
 # echten Secrets bleiben draussen (deploy/server.env, .env).

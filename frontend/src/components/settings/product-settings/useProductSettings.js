@@ -59,7 +59,10 @@ export default function useProductSettings({ apiClient, toast }) {
 
   const addItem = async (key) => {
     const newItem = newItems[key];
-    if (!newItem?.label) { alert('Bitte Bezeichnung eingeben'); return; }
+    if (!newItem?.label) {
+      toast({ title: 'Bezeichnung fehlt', description: 'Bitte eine Bezeichnung eingeben', variant: 'destructive' });
+      return;
+    }
     const value = generateValueFromLabel(newItem.label);
     const updated = [...getItems(key), {
       value, label: newItem.label,

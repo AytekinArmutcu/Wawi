@@ -63,7 +63,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
 
   const createFolder = async () => {
     if (!folderName.trim()) {
-      alert('Bitte geben Sie einen Ordner-Namen ein');
+      toast({ title: 'Name fehlt', description: 'Bitte einen Ordner-Namen eingeben', variant: 'destructive' });
       return;
     }
     try {

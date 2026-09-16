@@ -11,7 +11,7 @@ from datetime import datetime
 
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 if not BASE_URL:
-    BASE_URL = "https://logistik-lagerware.preview.emergentagent.com"
+    BASE_URL = "http://localhost:8001"
 
 # Test quote ID provided for testing
 TEST_QUOTE_ID = "ef29318e-794e-4bc3-817c-5a3be98543cb"

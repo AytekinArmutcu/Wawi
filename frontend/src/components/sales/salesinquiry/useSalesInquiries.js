@@ -147,7 +147,10 @@ export default function useSalesInquiries({ apiClient, toast }) {
   // ─── Folder Operations ────────────────────────────────────────
 
   const createFolder = async () => {
-    if (!folderName.trim()) { alert('Bitte geben Sie einen Ordner-Namen ein'); return; }
+    if (!folderName.trim()) {
+      toast({ title: "Name fehlt", description: "Bitte einen Ordner-Namen eingeben", variant: "destructive" });
+      return;
+    }
     try {
       await apiClient.post('/sales-folders', { name: folderName, color: folderColor, is_public: folderIsPublic });
       toast({ title: "Erfolg", description: "Ordner erfolgreich erstellt" });
@@ -445,9 +448,15 @@ export default function useSalesInquiries({ apiClient, toast }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedCustomer) { alert('Bitte wählen Sie einen Kunden aus'); return; }
+    if (!selectedCustomer) {
+      toast({ title: "Kunde fehlt", description: "Bitte einen Kunden auswählen", variant: "destructive" });
+      return;
+    }
     const validPositions = positions.filter(pos => pos.article_id);
-    if (validPositions.length === 0) { alert('Bitte wählen Sie mindestens ein Produkt aus'); return; }
+    if (validPositions.length === 0) {
+      toast({ title: "Keine Position", description: "Bitte mindestens ein Produkt auswählen", variant: "destructive" });
+      return;
+    }
     try {
       const inquiryData = {
         customer_id: selectedCustomer,
@@ -536,7 +545,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
         else if (Array.isArray(d)) errorMessage = d.map(e => e.msg || e).join(', ');
         else errorMessage = JSON.stringify(d);
       } else if (error.message) errorMessage = error.message;
-      alert('FEHLER: ' + errorMessage);
+      toast({ title: "Fehler", description: errorMessage, variant: "destructive" });
       toast({ title: "Fehler", description: errorMessage, variant: "destructive" });
     }
   };

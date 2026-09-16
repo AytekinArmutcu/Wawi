@@ -204,7 +204,10 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
 
   // Folder CRUD
   const createFolder = async () => {
-    if (!folderName.trim()) { alert('Bitte geben Sie einen Ordner-Namen ein'); return; }
+    if (!folderName.trim()) {
+      toast({ title: 'Name fehlt', description: 'Bitte einen Ordner-Namen eingeben', variant: 'destructive' });
+      return;
+    }
     try {
       await apiClient.post('/purchase-folders', { name: folderName, color: folderColor, is_public: folderIsPublic });
       toast({ title: 'Erfolg', description: 'Ordner erfolgreich erstellt' });
