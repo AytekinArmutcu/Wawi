@@ -48,14 +48,11 @@ def _as_datetime(value) -> datetime | None:
 
 
 def _customer_label(customer: dict | None, fallback: str = "") -> str:
-    if not customer:
-        return fallback or "Unbekannter Kunde"
-    return (
-        customer.get("company")
-        or " ".join(filter(None, [customer.get("first_name"), customer.get("last_name")])).strip()
-        or fallback
-        or "Unbekannter Kunde"
-    )
+    """Wie `utils.format.kunden_anzeige`, nur nie leer — im Buchungsstapel muss
+    an der Stelle etwas stehen."""
+    from utils.format import kunden_anzeige
+
+    return kunden_anzeige(customer, fallback) or "Unbekannter Kunde"
 
 
 def _eu_vat_reference(customer: dict | None, case) -> str:

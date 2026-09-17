@@ -61,6 +61,28 @@ const positionAusVorgang = (quelle) => {
   return ziel;
 };
 
+/**
+ * Woran eine Rechnung im Vorgang haengt.
+ *
+ * Ohne diese Felder ist sie ein Beleg ohne Vorgeschichte: der Laufzettel wird
+ * ueber `sales_quote_id` gefunden (CLAUDE.md §5.13) und erscheint sonst nicht,
+ * und die Suche der Uebersicht greift auf `customer_name` zu. Der Server nahm
+ * sie bis 2026-09-18 im Schema an und warf sie weg; das Formular schickte sie
+ * ohnehin nie mit.
+ */
+const VORGANGSBEZUG = [
+  'order_confirmation_id', 'order_confirmation_number',
+  'sales_quote_id', 'quote_number', 'order_number',
+  'customer_name', 'freight_id',
+];
+
+const LEERER_VORGANGSBEZUG = Object.fromEntries(VORGANGSBEZUG.map((f) => [f, '']));
+
+/** Den Vorgangsbezug aus einer Quelle uebernehmen (Vorbelegung oder Beleg). */
+const vorgangsbezug = (quelle) => Object.fromEntries(
+  VORGANGSBEZUG.map((f) => [f, quelle?.[f] || '']),
+);
+
 const EMPTY_FORM = {
   invoice_type: 'outgoing',
   customer_id: '', supplier_id: '',
@@ -72,6 +94,10 @@ const EMPTY_FORM = {
   delivery_address_name: '', delivery_address_street: '',
   delivery_address_city: '', delivery_address_country: '',
   foil_weight: '',
+  // Der Vorgangsbezug. Er steht hier, damit er auch beim Bearbeiten erhalten
+  // bleibt — ein Feld, das nur die Vorbelegung setzt, geht beim ersten
+  // Speichern wieder verloren.
+  ...LEERER_VORGANGSBEZUG,
 };
 
 const statusOptions = [
@@ -207,6 +233,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
       delivery_address_name: invoice.delivery_address_name || '', delivery_address_street: invoice.delivery_address_street || '',
       delivery_address_city: invoice.delivery_address_city || '', delivery_address_country: invoice.delivery_address_country || '',
       foil_weight: invoice.foil_weight || '',
+      // Sonst verlöre jedes Speichern den Vorgangsbezug wieder — dieselbe
+      // Falle wie bei den Klischeekosten.
+      ...vorgangsbezug(invoice),
     });
     setEditingInvoice(invoice); setShowModal(true);
   };
@@ -279,6 +308,10 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         delivery_address_name: d.delivery_address_name || '', delivery_address_street: d.delivery_address_street || '',
         delivery_address_city: d.delivery_address_city || '', delivery_address_country: d.delivery_address_country || '',
         internal_reference: d.internal_reference || '',
+        // Zahlungsziel aus dem Kundenstamm statt der Vorgabe net_30 — daraus
+        // rechnen sich Faelligkeit **und** Skontofrist.
+        payment_terms: d.payment_terms || EMPTY_FORM.payment_terms,
+        ...vorgangsbezug(d),
         items: (d.items || []).map(positionAusVorgang),
       });
       meldeFehlendePreise(d.positions_without_price);
@@ -299,6 +332,8 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         delivery_address_name: d.delivery_address_name || '', delivery_address_street: d.delivery_address_street || '',
         delivery_address_city: d.delivery_address_city || '', delivery_address_country: d.delivery_address_country || '',
         internal_reference: d.internal_reference || '', foil_weight: d.foil_weight || '',
+        payment_terms: d.payment_terms || EMPTY_FORM.payment_terms,
+        ...vorgangsbezug(d),
         items: (d.items || []).map(positionAusVorgang),
       });
       meldeFehlendePreise(d.positions_without_price);

@@ -1517,7 +1517,8 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         'net_30': 30, 'net_60': 60, 'net_14': 14, 'net_7': 7,
         'immediate': 0, 'prepaid': 0, 'cod': 0
     }
-    payment_days = payment_terms_map.get(customer.get("payment_terms", ""), 30) if customer else 30
+    zahlungsziel = (customer or {}).get("payment_terms") or "net_30"
+    payment_days = payment_terms_map.get(zahlungsziel, 30)
     
     invoice_number = await generate_invoice_number(InvoiceType.OUTGOING)
     invoice_id = str(uuid.uuid4())
@@ -1542,6 +1543,11 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         "delivery_note_id": freight.get("delivery_note_id"),
         "items": invoice_items,
         "status": "draft",
+        # Beides: `payment_terms_days` ist die gerechnete Frist, `payment_terms`
+        # der Wert, den `Invoice` fuehrt. Stand nur der erste im Dokument, gab
+        # das Modell beim Lesen die Vorgabe `net_30` zurueck - und die Rechnung
+        # behauptete ein anderes Zahlungsziel, als ihr Faelligkeitsdatum zeigt.
+        "payment_terms": zahlungsziel,
         "payment_terms_days": payment_days,
         "invoice_date": now_str,
         "due_date": due.isoformat(),
