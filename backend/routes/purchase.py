@@ -25,7 +25,8 @@ from .helpers import (
     filter_attachments_by_file_ids, resolve_selected_print_files,
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
-    protokoll, protokolliere, pruefe_empfaenger,
+    protokoll, protokolliere, protokolliere_viele, pruefe_empfaenger,
+    empfaenger_liste, pruefe_empfaenger_liste,
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
     steuer_kunde, steuersatz, mit_namen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
@@ -1910,9 +1911,15 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     # und nicht nur die der Anfrage (CLAUDE.md 5.9) - eine Nachproduktion geht
     # regelmaessig an ein zweites Haus. Ausgeschlossen bleibt damit trotzdem
     # alles, was gar kein Geschaeftspartner ist.
-    recipient_email = clean_recipient(email_data.get("recipient_email"))
-    herkunft = await pruefe_empfaenger(
-        db, recipient_email, current_user, alle_lieferanten=True)
+    #
+    # Mehrere Adressen in einem Aufruf gehen in **eine** Mail und sehen
+    # einander. Genau deshalb buendelt die Oberflaeche nur Adressen **desselben
+    # Lieferanten** (CLAUDE.md 5.9b): eine Anfrage geht regelmaessig an
+    # mehrere Haeuser, und keines davon darf sehen, dass dieselbe Anfrage beim
+    # Wettbewerber liegt. Hier kommt deshalb je Lieferant ein eigener Aufruf an.
+    recipient_emails = empfaenger_liste(email_data)
+    herkuenfte = await pruefe_empfaenger_liste(
+        db, recipient_emails, current_user, alle_lieferanten=True)
     
     language = email_data.get("language", "de")
     include_attachments = email_data.get("include_attachments", False)
@@ -2074,21 +2081,22 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     
     betreff = f"Anfrage {inquiry.get('inquiry_number', '')}"
     result = await email_service.send_email(
-        to=recipient_email,
+        to=recipient_emails,
         subject=betreff,
         html_content=html_content,
         attachments=attachments if attachments else None
     )
-    
+
     assert_mail_versendet(result, "Die Einkaufsanfrage")
     # Am Beleg steht der **Lieferant**, nicht der Kunde des Auftrags: die Mail
     # ging an ein Lieferantenhaus, und in einer Kundenauskunft (CLAUDE.md 5.12)
     # haette die Adresse genau die Bezugsquelle offengelegt, die
     # `INTERN_IM_KUNDENEXPORT` sonst herausnimmt.
-    await protokolliere(
-        db, belegart="purchase_inquiry", beleg_id=inquiry_id,
-        belegnummer=inquiry.get("inquiry_number"), empfaenger=recipient_email,
-        herkunft=herkunft, betreff=betreff, anhaenge=attachments,
+    await protokolliere_viele(
+        db, herkuenfte=herkuenfte, belegart="purchase_inquiry",
+        beleg_id=inquiry_id,
+        belegnummer=inquiry.get("inquiry_number"),
+        betreff=betreff, anhaenge=attachments,
         nutzer_id=current_user.id,
         lieferant_id=email_data.get("filter_supplier_id"))
     await db.purchase_inquiries.update_one(
@@ -2734,9 +2742,9 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
 
     # Empfaenger pruefen (AUDIT.md #7): Adressformat, und danach die Frage,
     # ob die Adresse ueberhaupt zu diesem Beleg gehoert.
-    recipient_email = clean_recipient(email_data.get("recipient_email"))
-    herkunft = await pruefe_empfaenger(
-        db, recipient_email, current_user,
+    recipient_emails = empfaenger_liste(email_data)
+    herkuenfte = await pruefe_empfaenger_liste(
+        db, recipient_emails, current_user,
         lieferanten_ids=(order.get("supplier_id"),))
 
     language = email_data.get("language", "de")
@@ -2789,17 +2797,17 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
         attachments.append(geprueft)
     
     result = await email_service.send_email(
-        to=recipient_email,
+        to=recipient_emails,
         subject=subject,
         html_content=html_content,
         attachments=attachments
     )
-    
+
     assert_mail_versendet(result, "Die Bestellung")
-    await protokolliere(
-        db, belegart="purchase_order", beleg_id=order_id,
-        belegnummer=order.get("order_number"), empfaenger=recipient_email,
-        herkunft=herkunft, betreff=subject, anhaenge=attachments,
+    await protokolliere_viele(
+        db, herkuenfte=herkuenfte, belegart="purchase_order", beleg_id=order_id,
+        belegnummer=order.get("order_number"),
+        betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, lieferant_id=order.get("supplier_id"))
     await db.purchase_orders.update_one(
         {"id": order_id},

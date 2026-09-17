@@ -67,18 +67,19 @@ class EmailService:
     
     async def send_email(
         self,
-        to: str,
+        to,                      # str | List[str]
         subject: str,
         html_content: str,
         attachments: List[dict] = None,
-        cc: str = None,
-        bcc: str = None
+        cc=None,                 # str | List[str]
+        bcc=None                 # str | List[str]
     ) -> dict:
         """
         Send email via Resend API
         
         Args:
-            to: Recipient email
+            to: Empfaengeradresse oder **Liste** von Adressen. Mehrere landen
+                gemeinsam im To-Feld und sehen einander.
             subject: Email subject
             html_content: HTML body content
             attachments: List of attachments [{"filename": "...", "content": bytes}]
@@ -96,18 +97,28 @@ class EmailService:
             return {"success": False, "reason": "not_configured",
                     "error": "RESEND_API_KEY not configured"}
         
+        # `to` darf eine einzelne Adresse oder eine Liste sein. Mehrere
+        # Adressen landen **gemeinsam im To-Feld**: sie gehoeren zum selben
+        # Haus und sollen einander sehen (CLAUDE.md 5.9b). Verschiedene Firmen
+        # buendelt der Aufrufer nicht - das entscheidet er, nicht dieser Dienst.
+        empfaenger = [to] if isinstance(to, str) else [a for a in (to or []) if a]
+        if not empfaenger:
+            return {"success": False, "reason": "send_failed",
+                    "error": "Kein Empfaenger angegeben"}
+        anzeige = ", ".join(empfaenger)
+
         try:
             params = {
                 "from": self._format_sender(),
-                "to": [to],
+                "to": empfaenger,
                 "subject": subject,
                 "html": html_content
             }
-            
+
             if cc:
-                params["cc"] = [cc]
+                params["cc"] = [cc] if isinstance(cc, str) else list(cc)
             if bcc:
-                params["bcc"] = [bcc]
+                params["bcc"] = [bcc] if isinstance(bcc, str) else list(bcc)
             
             if attachments:
                 params["attachments"] = attachments
@@ -116,14 +127,15 @@ class EmailService:
             
             return {
                 "success": True,
-                "message": f"E-Mail an {to} gesendet",
+                "message": f"E-Mail an {anzeige} gesendet",
+                "recipients": empfaenger,
                 "email_id": result.get('id')
             }
-        
+
         except Exception as e:
             # Vollstaendig ins Log, gekuerzt an den Aufrufer - die Antwort
             # landet als Fehlermeldung in der Oberflaeche.
-            logger.exception("E-Mail an %s fehlgeschlagen", to)
+            logger.exception("E-Mail an %s fehlgeschlagen", anzeige)
             return {"success": False, "reason": "send_failed", "error": str(e)[:300]}
     
     # =========================================================================

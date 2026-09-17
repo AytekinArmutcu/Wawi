@@ -286,15 +286,42 @@ def _versender():
                 yield f"{datei.name}::{name}", code
 
 
+#: Pruefung und Protokoll gibt es in **zwei** Formen: fuer einen Empfaenger und
+#: seit 2026-09-17 fuer mehrere Adressen derselben Firma in einer Mail
+#: (CLAUDE.md 5.9b). Der Sucher prueft die **Absicht**, nicht den Namen - sonst
+#: haette die Umstellung auf Empfaengerlisten ihn stillschweigend entschaerft,
+#: und genau das soll er ja verhindern.
+PRUEFER = ("pruefe_empfaenger(", "pruefe_empfaenger_liste(")
+PROTOKOLL = ("protokolliere(", "protokolliere_viele(")
+
+
+def _stelle(code: str, formen) -> int | None:
+    """Frueheste Fundstelle einer der Formen, sonst ``None``."""
+    treffer = [code.index(f) for f in formen if f in code]
+    return min(treffer) if treffer else None
+
+
 def test_jeder_versender_prueft_den_empfaenger():
     """Ohne diesen Sucher waere der naechste Versender wieder offen."""
-    offen = [name for name, code in _versender() if "pruefe_empfaenger(" not in code]
+    offen = [name for name, code in _versender() if _stelle(code, PRUEFER) is None]
     assert not offen, "Versand ohne Empfaengerpruefung:\n  " + "\n  ".join(offen)
 
 
 def test_jeder_versender_schreibt_ins_protokoll():
-    offen = [name for name, code in _versender() if "protokolliere(" not in code]
+    offen = [name for name, code in _versender() if _stelle(code, PROTOKOLL) is None]
     assert not offen, "Versand ohne Protokolleintrag:\n  " + "\n  ".join(offen)
+
+
+def test_jede_adresse_der_liste_wird_geprueft():
+    """Die Listenform darf nicht nur die erste Adresse pruefen.
+
+    Sonst waere die Regel aus C ueber eine zweite Adresse im selben Aufruf
+    umgangen: eine erlaubte Adresse vorn, die fremde dahinter.
+    """
+    quelle = (BACKEND / "routes" / "helpers" / "versand.py").read_text(encoding="utf-8")
+    rumpf = quelle.split("async def pruefe_empfaenger_liste")[1].split("\nasync def ")[0]
+    assert "for adresse in adressen:" in rumpf, "prueft nicht jede Adresse"
+    assert "raise HTTPException" in rumpf, "lehnt eine fremde Adresse nicht ab"
 
 
 def test_geprueft_wird_bevor_die_mail_gebaut_wird():
@@ -310,7 +337,7 @@ def test_geprueft_wird_bevor_die_mail_gebaut_wird():
     """
     falsch = []
     for name, code in _versender():
-        if code.index("pruefe_empfaenger(") > code.index("email_service.send_email("):
+        if _stelle(code, PRUEFER) > code.index("email_service.send_email("):
             falsch.append(name)
     assert not falsch, "Empfaenger erst nach dem Versand geprueft: " + ", ".join(falsch)
 
@@ -327,7 +354,7 @@ def test_protokolliert_wird_erst_nach_der_erfolgspruefung():
         if "assert_mail_versendet(" not in code:
             falsch.append(f"{name}: keine Erfolgspruefung")
             continue
-        if code.index("protokolliere(") < code.index("assert_mail_versendet("):
+        if _stelle(code, PROTOKOLL) < code.index("assert_mail_versendet("):
             falsch.append(f"{name}: protokolliert vor der Pruefung")
     assert not falsch, "\n  ".join(falsch)
 
@@ -395,7 +422,11 @@ def test_die_einkaufsseite_haengt_das_protokoll_nicht_an_den_kunden():
     gehoert nicht in eine Datei, die zum Herausgeben gedacht ist.
     """
     quelle = (BACKEND / "routes" / "purchase.py").read_text(encoding="utf-8")
-    for block in quelle.split("await protokolliere(")[1:]:
+    bloecke = []
+    for form in PROTOKOLL:
+        bloecke += [b for b in quelle.split("await " + form)[1:]]
+    assert bloecke, "kein Protokollaufruf in purchase.py gefunden"
+    for block in bloecke:
         aufruf = block.split(")")[0]
         assert "kunde_id=" not in aufruf, aufruf.strip()[:120]
 

@@ -32,7 +32,8 @@ from .helpers import (
     QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
-    protokoll, protokolliere, pruefe_empfaenger,
+    protokoll, protokolliere, protokolliere_viele, pruefe_empfaenger,
+    empfaenger_liste, pruefe_empfaenger_liste,
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
@@ -2031,9 +2032,12 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
 
     # Empfaenger pruefen (AUDIT.md #7): Adressformat, und danach die Frage,
     # ob die Adresse ueberhaupt zu diesem Beleg gehoert.
-    recipient_email = clean_recipient(email_data.get("recipient_email"))
-    herkunft = await pruefe_empfaenger(
-        db, recipient_email, current_user, kunden_ids=(quote.get("customer_id"),))
+    # Mehrere Adressen desselben Kunden gehen in **eine** Mail und sehen
+    # einander (CLAUDE.md 5.9b). Gruppiert wird in der Oberflaeche; hier kommt
+    # an, was zusammen rausgehen soll.
+    recipient_emails = empfaenger_liste(email_data)
+    herkuenfte = await pruefe_empfaenger_liste(
+        db, recipient_emails, current_user, kunden_ids=(quote.get("customer_id"),))
 
     language = email_data.get("language", "de")
     subject = clean_subject(email_data.get("subject"), f"Angebot {quote['quote_number']}")
@@ -2091,20 +2095,20 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         attachments.append(geprueft)
     
     result = await email_service.send_email(
-        to=recipient_email,
+        to=recipient_emails,
         subject=subject,
         html_content=html_content,
         attachments=attachments
     )
-    
+
     # Erst pruefen, dann den Status setzen (AUDIT.md #16): sonst meldet die
     # Oberflaeche "Versendet", waehrend nichts beim Kunden angekommen ist.
     assert_mail_versendet(result, "Das Angebot")
     # Erst jetzt ins Protokoll: ein Eintrag heisst "ist rausgegangen".
-    await protokolliere(
-        db, belegart="sales_quote", beleg_id=quote_id,
-        belegnummer=quote.get("quote_number"), empfaenger=recipient_email,
-        herkunft=herkunft, betreff=subject, anhaenge=attachments,
+    await protokolliere_viele(
+        db, herkuenfte=herkuenfte, belegart="sales_quote", beleg_id=quote_id,
+        belegnummer=quote.get("quote_number"),
+        betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, kunde_id=quote.get("customer_id"))
     await db.sales_quotes.update_one(
         {"id": quote_id},
@@ -2766,9 +2770,9 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
 
     # Empfaenger pruefen (AUDIT.md #7): Adressformat, und danach die Frage,
     # ob die Adresse ueberhaupt zu diesem Beleg gehoert.
-    recipient_email = clean_recipient(email_data.get("recipient_email"))
-    herkunft = await pruefe_empfaenger(
-        db, recipient_email, current_user,
+    recipient_emails = empfaenger_liste(email_data)
+    herkuenfte = await pruefe_empfaenger_liste(
+        db, recipient_emails, current_user,
         kunden_ids=(confirmation.get("customer_id"),))
 
     language = email_data.get("language", "de")
@@ -2824,17 +2828,18 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
         attachments.append(geprueft)
     
     result = await email_service.send_email(
-        to=recipient_email,
+        to=recipient_emails,
         subject=subject,
         html_content=html_content,
         attachments=attachments
     )
-    
+
     assert_mail_versendet(result, "Die Auftragsbestaetigung")
-    await protokolliere(
-        db, belegart="order_confirmation", beleg_id=confirmation_id,
+    await protokolliere_viele(
+        db, herkuenfte=herkuenfte,
+        belegart="order_confirmation", beleg_id=confirmation_id,
         belegnummer=confirmation.get("confirmation_number"),
-        empfaenger=recipient_email, herkunft=herkunft, betreff=subject,
+        betreff=subject,
         anhaenge=attachments, nutzer_id=current_user.id,
         kunde_id=confirmation.get("customer_id"))
     await db.order_confirmations.update_one(

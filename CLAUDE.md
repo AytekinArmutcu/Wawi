@@ -1287,6 +1287,59 @@ Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
 > deshalb mit einem **Sucher** über alle Funktionen unter `routes/` fest, die
 > `send_email` rufen — Reihenfolge eingeschlossen.
 
+### 5.9b Mehrere Empfänger in einer Mail
+
+Seit 2026-09-17 gehen mehrere Adressen **desselben Hauses** in einer einzigen
+Mail raus und stehen dort gemeinsam im `To`. Vorher schickte die Oberfläche je
+Adresse einen eigenen Aufruf und damit eine eigene Mail — der Einkauf und die
+Druckdatenabteilung desselben Lieferanten wussten nichts voneinander, und eine
+Antwort ging nur an einen von beiden.
+
+> **Gebündelt wird je Firma, niemals darüber hinaus.** Der Versand-Dialog der
+> Einkaufsanfrage bietet bewusst **alle** Lieferanten an (§5.9). Eine
+> gemeinsame Mail zeigte Lieferant A, dass dieselbe Anfrage beim Wettbewerber
+> liegt. Das ist der eigentliche Grund, warum die Gruppierung existiert — nicht
+> die Zahl der Mails.
+
+| Beleg | Bündelung |
+|---|---|
+| Angebot, Auftragsbestätigung | eine Mail — der Beleg gehört zu **einem** Kunden |
+| Bestellung | eine Mail — sie geht an **einen** Lieferanten |
+| Einkaufsanfrage | **je Lieferant eine**, über `groupRecipientsBySupplier` |
+| frei eingetippte Adresse | je eine eigene — die Firma ist unbekannt, und Raten wäre genau der Fehler |
+
+- **Die Endpunkte nehmen `recipient_emails` als Liste.** `recipient_email`
+  (Einzahl) bleibt als Rückfallweg gültig; ältere Aufrufer und ein Teil der
+  Tests schicken nur den. Beides löst `helpers/versand.empfaenger_liste` auf,
+  das zugleich entdupliziert — dieselbe Adresse zweimal im `To` ist für den
+  Empfänger ein Fehler, keine Betonung.
+- **`pruefe_empfaenger_liste` prüft jede Adresse**, nicht nur die erste. Sonst
+  schützte eine erlaubte Adresse vorn eine fremde dahinter, und die Regel aus
+  §5.9a wäre über einen einzigen Aufruf umgangen. Die erlaubten Adressen lädt
+  es **einmal** und nicht je Empfänger — bei der Einkaufsanfrage
+  (`alle_lieferanten`) liefe sonst der ganze Lieferantenstamm mehrfach durch
+  die Datenbank.
+- **Die Druckdaten einer gemeinsamen Mail sind die Vereinigungsmenge.** Die
+  Auswahl liegt im Dialog weiter je Adresse (`{ email: [file_id] }`); wer eine
+  Datei für eines der Postfächer angehakt hat, will sie beim Lieferanten haben.
+  Eine gemeinsame Mail kann nur *eine* Auswahl tragen.
+- **Ein Protokolleintrag je Empfänger, nicht je Mail** (`protokolliere_viele`).
+  Die Frage des Ernstfalls lautet „welcher Beleg ging an welche Adresse", und
+  die ist nur zu beantworten, wenn jede Adresse einzeln auffindbar bleibt. Dass
+  mehrere Einträge **eine** Mail waren, hält `dispatch_id` fest; `co_recipients`
+  nennt die übrigen Adressen derselben Mail. Die Herkunft steht je Adresse
+  einzeln — eine kann im Stammsatz stehen, die zweite nur auf derselben Domain.
+- `services/email_service.send_email` nimmt `to` als Adresse **oder** Liste;
+  Resend erwartet ohnehin ein Array.
+
+> `tests/test_versandprotokoll.py` prüft die **Absicht**, nicht den
+> Funktionsnamen: der Sucher akzeptiert `pruefe_empfaenger(` und
+> `pruefe_empfaenger_liste(`, ebenso beide Protokollformen. Ohne das hätte die
+> Umstellung auf Listen ihn stillschweigend entschärft — und genau das soll er
+> verhindern.
+
+---
+
 ### 5.10 Belegübersichten: Seitengrenze und Filter
 
 Jede Übersicht läuft über `routes/helpers/listen.py` (seit 2026-09-09,
