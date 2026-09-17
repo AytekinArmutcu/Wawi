@@ -4,6 +4,7 @@ import { Plus, Trash2, FileText } from 'lucide-react';
 const EMPTY_ITEM = {
   article_id: '', article_name: '', article_number: '', description: '',
   quantity: 0, price_per_1000: 0, total_price: 0, tax_rate: 19.0,
+  cliche_costs: 0,
 };
 
 const paymentTermsOptions = [
@@ -42,6 +43,11 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
       const qty = parseFloat(newItems[index].quantity) || 0;
       const p1000 = parseFloat(newItems[index].price_per_1000) || 0;
       newItems[index].total_price = parseFloat(((qty / 1000) * p1000).toFixed(2));
+    }
+    // Der Hinweis des Servers gilt nur, solange der Preis fehlt.
+    if (field === 'price_per_1000' || field === 'total_price') {
+      newItems[index].price_missing = !(parseFloat(newItems[index].price_per_1000) || 0)
+        && !(parseFloat(newItems[index].total_price) || 0);
     }
     setFormData({ ...formData, items: newItems });
   };
@@ -119,7 +125,25 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
                   return (
                     <div key={index} className="border border-gray-200 rounded-md p-3" style={{ borderLeft: '3px solid #86154B' }}>
                       <div className="flex justify-between items-center mb-2">
-                        <span className="text-xs font-semibold" style={{ color: '#86154B' }}>Pos. {index + 1}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold" style={{ color: '#86154B' }}>Pos. {index + 1}</span>
+                          {/* Der Vorgang gab zu dieser Position keinen Preis her.
+                              Sichtbar, weil eine gebuchte Rechnung nicht mehr
+                              änderbar ist (CLAUDE.md §5.6a). */}
+                          {item.price_missing && (
+                            <span className="text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-700" data-testid={`item-price-missing-${index}`}>
+                              Preis fehlt
+                            </span>
+                          )}
+                          {/* Klischeekosten sind Teil des Nettobetrags und stehen
+                              auf dem Beleg als eigene Zeile. Hier nur zur Ansicht:
+                              der Faktor der Farbanzahl kommt vom Server. */}
+                          {!!item.cliche_costs && (
+                            <span className="text-xs text-gray-500">
+                              zzgl. Klischee {parseFloat(item.cliche_costs).toFixed(2)} EUR pro Farbe
+                            </span>
+                          )}
+                        </div>
                         {formData.items.length > 1 && <button type="button" onClick={() => removeItem(index)} className="text-red-500 hover:text-red-700"><Trash2 className="h-3 w-3" /></button>}
                       </div>
                       <div className="grid grid-cols-3 gap-2 mb-2">

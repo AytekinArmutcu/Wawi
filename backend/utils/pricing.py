@@ -105,6 +105,187 @@ def calculate_item_total(item: dict, quote_status: str = None) -> float:
     return float(item.get("total_price") or 0)
 
 
+# ---------------------------------------------------------------------------
+# Der Preis, mit dem eine Rechnung aus dem Vorgang entsteht
+# ---------------------------------------------------------------------------
+# Drei Stellen bauen eine Rechnung aus einem Vorgangsbeleg: die Vorbelegung aus
+# der Auftragsbestaetigung, die aus dem Lieferschein und die automatische
+# Rechnung beim Warenausgang. Alle drei rechneten bis 2026-09-18 selbst
+# ``Menge / 1000 * price_per_1000`` — und verloren dabei den Betrag:
+#
+# * **Der hinterlegte Gesamtbetrag wurde weggeworfen.** Steht der Preis nur als
+#   ``total_price`` an der Position (Sammelbestellung, Lagerware, Festpreis),
+#   ist ``price_per_1000`` null und die Rechnungszeile wurde **0 EUR** — waehrend
+#   die Auftragsbestaetigung den richtigen Betrag zeigte, weil
+#   :func:`calculate_item_total` auf ``total_price`` zurueckfaellt.
+# * **Die freigegebene Staffel wurde nicht gesehen.** Der wirkliche VK steht in
+#   der Variante zur freigegebenen Menge (``selected_vk_per_1000``). Das flache
+#   ``price_per_1000`` ist die **Basis**variante — die Freigabe schreibt den
+#   gewaehlten Preis nie dorthin zurueck (`ApprovalModal` setzt nur
+#   ``selected_quantity``). Wer eine andere Staffel freigibt als die Basis,
+#   bekam die Rechnung zum falschen Preis je 1.000.
+#
+# Deshalb gibt es hier **eine** Aufloesung, und die drei Stellen benutzen sie.
+# ``utils/tax.document_totals`` rechnet danach ohnehin auf denselben
+# Positionsfeldern — PDF, ZUGFeRD-XML und DATEV stimmen damit automatisch.
+
+
+def selected_variant(item: dict) -> dict | None:
+    """Die Variante, die verkauft wurde — oder ``None`` ohne Varianten.
+
+    Gesucht wird ueber ``selected_quantity`` (die Freigabe). Tragen mehrere
+    Varianten dieselbe Menge, gewinnt die, deren Spezifikation zur Position
+    passt — dieselbe Auswahl wie in ``sales.py::convert-to-purchase-order``,
+    damit Bestellung und Rechnung nicht verschiedene Varianten meinen.
+
+    Ohne Freigabe gilt die Basisvariante. Das ist derselbe Wert, den
+    ``build_quote_item`` ins flache ``price_per_1000`` spiegelt — hier hilft er
+    nur dort, wo die Spiegelung leer geblieben ist.
+    """
+    variants = [v for v in (item.get("variants") or []) if isinstance(v, dict)]
+    if not variants:
+        return None
+
+    selected = item.get("selected_quantity")
+    if selected in (None, ""):
+        return next((v for v in variants if v.get("is_base")), variants[0])
+    try:
+        selected = int(selected)
+    except (TypeError, ValueError):
+        return next((v for v in variants if v.get("is_base")), variants[0])
+
+    passend = [v for v in variants if v.get("quantity") == selected]
+    if not passend:
+        return None
+    if len(passend) == 1:
+        return passend[0]
+
+    def punkte(variant: dict) -> int:
+        treffer = 0
+        for feld in ("material", "print_sides", "color_count"):
+            wert = item.get(feld)
+            if wert and variant.get(feld) == wert:
+                treffer += 1
+        return treffer
+
+    return max(passend, key=punkte)
+
+
+def approved_price_per_1000(source: dict) -> float:
+    """Der VK je 1.000 Stueck einer Position — in der Reihenfolge der Wahrheit.
+
+    1. die **freigegebene Variante** (``selected_vk_per_1000``),
+    2. ``sales_price_per_1000`` — das Feld sagt ausdruecklich „Verkaufspreis",
+    3. das flache ``price_per_1000`` der Position,
+    4. zurueckgerechnet aus dem hinterlegten ``total_price``.
+
+    **Der Verkaufspreis steht vor dem flachen Feld**, und zwar aus einem
+    konkreten Grund: ``convert_purchase_inquiry_to_quote`` schreibt im
+    EA-Pfad den **Einkaufspreis** nach ``price_per_1000`` und legt den VK
+    daneben in ``sales_price_per_1000`` (CLAUDE.md §5.1b nennt das
+    ausdruecklich „kein Vorbild"). Wer diese Reihenfolge dreht, stellt dem
+    Kunden den Einkaufspreis in Rechnung — also die eigene Marge mit.
+
+    ``unit_price`` ist dagegen bewusst **keine** Quelle: das ist der Preis je
+    **Stueck** und war als Rueckfall ein Faktor 1.000 — eine Rechnung ueber ein
+    Tausendstel des Betrags faellt niemandem vor dem Versand auf.
+
+    ``0.0`` heisst „zu dieser Position gibt es keinen Preis". Das ist eine
+    Aussage, kein Betrag — die Aufrufer melden sie (siehe
+    :func:`positions_without_price`), statt stillschweigend 0 EUR zu berechnen.
+    """
+    variante = selected_variant(source)
+    if variante:
+        try:
+            vk = float(variante.get("selected_vk_per_1000") or 0)
+        except (TypeError, ValueError):
+            vk = 0.0
+        if vk:
+            return vk
+
+    for feld in ("sales_price_per_1000", "price_per_1000"):
+        try:
+            flach = float(source.get(feld) or 0)
+        except (TypeError, ValueError):
+            flach = 0.0
+        if flach:
+            return flach
+
+    basis = effective_quantity(source)
+    try:
+        gespeichert = float(source.get("total_price") or 0)
+    except (TypeError, ValueError):
+        gespeichert = 0.0
+    if basis and gespeichert:
+        return round(gespeichert / basis * PRICE_BASIS_QUANTITY, 4)
+    return 0.0
+
+
+def invoice_position_price(source: dict, quantity=None) -> tuple:
+    """``(preis_je_1000, nettobetrag)`` einer Rechnungsposition.
+
+    ``source`` ist die Position des Vorgangsbelegs (Angebot,
+    Auftragsbestaetigung). ``quantity`` ist die Menge, die **berechnet** wird —
+    aus dem Lieferschein bzw. der Kommissionierung die tatsaechlich versandte.
+    Ohne Angabe gilt die freigegebene Menge der Position
+    (:func:`effective_quantity`).
+
+    Preis **und** Betrag kommen zusammen zurueck, damit keine Aufrufstelle den
+    einen aus dem anderen neu rechnet — genau daraus entstanden die drei
+    verschiedenen Formeln.
+
+    Die Reihenfolge ist dieselbe wie in :func:`calculate_item_total`: **erst
+    rechnen, dann der hinterlegte Betrag**. Umgekehrt herum truege die Rechnung
+    einen veralteten ``total_price`` weiter, den eine spaetere Mengen- oder
+    Preisaenderung an der Position laengst ueberholt hat — und waere damit eine
+    andere als die Auftragsbestaetigung, die genauso rechnet.
+    """
+    basis = effective_quantity(source)
+    if quantity is None:
+        menge = float(basis)
+    else:
+        try:
+            menge = float(quantity or 0)
+        except (TypeError, ValueError):
+            menge = 0.0
+
+    preis = approved_price_per_1000(source)
+    try:
+        gespeichert = float(source.get("total_price") or 0)
+    except (TypeError, ValueError):
+        gespeichert = 0.0
+
+    if menge and preis:
+        return preis, round(menge / PRICE_BASIS_QUANTITY * preis, 2)
+    # Ohne Preis bleibt der hinterlegte Betrag — aber nur fuer die Menge, zu der
+    # er erfasst wurde. Auf eine Teillieferung laesst er sich nicht uebertragen.
+    if gespeichert and menge and basis and menge == float(basis):
+        return preis, round(gespeichert, 2)
+    return preis, 0.0
+
+
+def positions_without_price(items: list) -> list:
+    """Die Positionen ohne auffindbaren Preis, als Klartext fuer die Meldung.
+
+    Eine Rechnung entsteht trotzdem — wer kommissioniert hat, soll nicht vor
+    einem Abbruch stehen, und der Preis laesst sich im Formular nachtragen.
+    Aber sie darf nicht **unbemerkt** ueber 0 EUR lauten: das faellt sonst erst
+    beim Kunden auf, und eine gebuchte Rechnung ist nicht mehr aenderbar
+    (CLAUDE.md 5.6a).
+    """
+    fehlend = []
+    for nummer, item in enumerate(items or [], start=1):
+        if not isinstance(item, dict):
+            continue
+        if float(item.get("total_price") or 0):
+            continue
+        if approved_price_per_1000(item):
+            continue
+        name = item.get("article_name") or item.get("description") or "Position"
+        fehlend.append(f"Pos. {item.get('position_number') or nummer} – {name}")
+    return fehlend
+
+
 def recalculate_totals(items: list, tax_rate: float = 0.19, quote_status: str = None,
                        cliche_multipliers: dict = None, customer: dict = None) -> tuple:
     """Recalculate subtotal, tax and total for a list of items.

@@ -179,6 +179,20 @@ const WarenAusgangTab = ({ apiClient }) => {
       if (res.data.invoice_number) {
         toast({ title: 'Rechnung erstellt', description: `${res.data.invoice_number} automatisch angelegt` });
       }
+      // Die Ware ist abgeholt — das lässt sich nicht zurückdrehen, auch wenn
+      // die Rechnung nicht entstand oder ohne Preis blieb. Beides muss
+      // trotzdem **hier** auffallen und nicht erst beim Kunden (AUDIT.md #33).
+      if (res.data.invoice_error) {
+        toast({ title: 'Keine Rechnung angelegt', description: res.data.invoice_error,
+                variant: 'destructive' });
+      }
+      if (res.data.invoice_positions_without_price?.length) {
+        toast({
+          title: 'Rechnung ohne Preis',
+          description: `${res.data.invoice_positions_without_price.join(', ')} — Preis in der Buchhaltung nachtragen.`,
+          variant: 'destructive',
+        });
+      }
       toast({ title: 'Status aktualisiert', description: `→ ${res.data.label}` });
       loadItems();
     } catch {

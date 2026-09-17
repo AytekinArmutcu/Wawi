@@ -31,7 +31,9 @@ from .helpers import (
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
 )
-from utils.pricing import calculate_item_cliche, resolve_cliche_multiplier
+from utils.pricing import (calculate_item_cliche, effective_quantity,
+                          invoice_position_price, positions_without_price,
+                          resolve_cliche_multiplier)
 
 import logging
 
@@ -2093,12 +2095,12 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
                     # Don't break - keep looking for variant match
 
         qty = pi.get("quantity_packed") or pi.get("quantity") or 0
-        p1000 = 0
-        total = 0
-        if ab_item:
-            p1000 = ab_item.get("price_per_1000") or ab_item.get("unit_price") or 0
-            if p1000 and qty:
-                total = round((qty / 1000) * p1000, 2)
+        # Berechnet wird die **versandte** Menge, der Preis kommt aus der AB.
+        # `invoice_position_price` rechnet ihn notfalls aus dem hinterlegten
+        # Gesamtbetrag zurueck und kennt die freigegebene Staffel — hier stand
+        # vorher `price_per_1000 or unit_price`, und beides fiel bei einer
+        # Position ohne Preis je 1.000 lautlos auf 0 EUR.
+        p1000, total = invoice_position_price(ab_item, qty) if ab_item else (0, 0)
 
         src = ab_item or pi
         item = {
@@ -2138,9 +2140,8 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     # If no packing items, fallback to AB items
     if not invoice_items and ab and ab.get("items"):
         for abi in ab["items"]:
-            qty = abi.get("quantity", 0)
-            p1000 = abi.get("price_per_1000") or abi.get("unit_price") or 0
-            total = round((qty / 1000) * p1000, 2) if p1000 and qty else 0
+            p1000, total = invoice_position_price(abi)
+            qty = effective_quantity(abi)
             item = {
                 "article_id": abi.get("article_id", ""),
                 "article_name": abi.get("article_name", ""),
@@ -2216,7 +2217,17 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
         item["description"] = await build_article_description(item, db)
         item["article_number"] = await resolve_article_number(item, db)
 
+    # Positionen ohne Preis kenntlich machen. Die Vorbelegung bricht bewusst
+    # nicht ab — wer geliefert hat, soll nicht vor einer Fehlermeldung stehen,
+    # und der Preis laesst sich im Formular nachtragen. Sie darf nur nicht
+    # **unbemerkt** ueber 0 EUR lauten: gebucht ist eine Rechnung nicht mehr
+    # aenderbar (CLAUDE.md 5.6a).
+    ohne_preis = positions_without_price(invoice_items)
+    for item in invoice_items:
+        item["price_missing"] = not (item.get("total_price") or item.get("price_per_1000"))
+
     return {
+        "positions_without_price": ohne_preis,
         "customer_id": customer_id or "",
         "delivery_note_number": dn.get("delivery_note_number", ""),
         "order_confirmation_id": ab_id or "",
@@ -2255,9 +2266,8 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
     # Build invoice items from AB items
     invoice_items = []
     for abi in (ab.get("items") or []):
-        qty = abi.get("quantity", 0)
-        p1000 = abi.get("price_per_1000") or abi.get("unit_price") or 0
-        total = round((qty / 1000) * p1000, 2) if p1000 and qty else 0
+        p1000, total = invoice_position_price(abi)
+        qty = effective_quantity(abi)
         item = {
             "article_id": abi.get("article_id", ""),
             "article_name": abi.get("article_name", ""),
@@ -2350,7 +2360,17 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
         item["description"] = await build_article_description(item, db)
         item["article_number"] = await resolve_article_number(item, db)
 
+    # Positionen ohne Preis kenntlich machen. Die Vorbelegung bricht bewusst
+    # nicht ab — wer geliefert hat, soll nicht vor einer Fehlermeldung stehen,
+    # und der Preis laesst sich im Formular nachtragen. Sie darf nur nicht
+    # **unbemerkt** ueber 0 EUR lauten: gebucht ist eine Rechnung nicht mehr
+    # aenderbar (CLAUDE.md 5.6a).
+    ohne_preis = positions_without_price(invoice_items)
+    for item in invoice_items:
+        item["price_missing"] = not (item.get("total_price") or item.get("price_per_1000"))
+
     return {
+        "positions_without_price": ohne_preis,
         "customer_id": customer_id or "",
         "order_confirmation_id": confirmation_id,
         "confirmation_number": ab.get("confirmation_number", ""),
