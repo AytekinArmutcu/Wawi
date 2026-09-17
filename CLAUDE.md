@@ -1000,6 +1000,61 @@ Seit 2026-09-09 (AUDIT.md #13) hat die Rechnung eine Richtung. Drei Wächter in
   die API aufräumen. `test_invoice_status_guards.py` räumt deshalb direkt über
   die Datenbank auf, gefiltert über eine eigene Laufmarke in `notes`.
 
+### 5.6b Woher der Rechnungsbetrag kommt
+
+Drei Stellen bauen eine Rechnung aus einem Vorgangsbeleg. Sie holen den Preis
+**alle über dieselbe Funktion** — `utils/pricing.invoice_position_price(position,
+menge)` (seit 2026-09-18):
+
+| Weg | Stelle | Menge |
+|---|---|---|
+| Buchhaltung → „Aus Auftragsbestätigung" | `invoices.py::prefill_invoice_from_order_confirmation` | freigegebene (`effective_quantity`) |
+| Buchhaltung → „Aus Lieferschein" | `invoices.py::prefill_invoice_from_delivery_note` | **versandte** (`quantity_packed`) |
+| automatisch beim Warenausgang | `warehouse.py::_auto_create_outgoing_invoice` | **versandte** |
+
+```
+freigegebene Variante (selected_quantity → selected_vk_per_1000)
+  → sales_price_per_1000
+  → price_per_1000
+  → aus total_price zurückgerechnet
+```
+
+- **Erst rechnen, dann der hinterlegte Betrag** — dieselbe Reihenfolge wie in
+  `calculate_item_total`. Andersherum trüge die Rechnung ein veraltetes
+  `total_price` weiter, das eine spätere Mengen- oder Preisänderung längst
+  überholt hat. Im Bestand betrifft das die **Mehrheit** der Belege, nicht den
+  Sonderfall.
+- **Das flache `price_per_1000` ist die Basisvariante**, nicht der verkaufte
+  Preis. Die Freigabe legt nur `selected_quantity` fest (`ApprovalModal`) und
+  schreibt den gewählten Preis nirgends zurück — absichtlich, sonst wäre der
+  abgeleitete Wert eine Kopie, die veraltet. Wer den Preis liest, muss deshalb
+  über die Variante gehen.
+- **`sales_price_per_1000` steht vor `price_per_1000`.** Der EA-Pfad
+  (`convert_purchase_inquiry_to_quote`) schreibt den **Einkaufspreis** ins
+  flache Feld und legt den VK daneben (§5.1b). Ohne diese Reihenfolge stünde
+  der Einkaufspreis auf der Kundenrechnung.
+- **`unit_price` ist keine Preisquelle.** Das ist der Preis je **Stück**; als
+  Rückfall hinter `price_per_1000` war er ein Faktor 1.000, und eine Rechnung
+  über ein Tausendstel fällt vor dem Versand niemandem auf.
+- **Preis und Betrag kommen zusammen zurück**, damit keine Aufrufstelle den
+  einen aus dem anderen neu rechnet. Genau daraus entstanden die drei
+  auseinandergelaufenen Formeln.
+- **Die Klischeekosten müssen ins Formular durchgereicht werden**
+  (`OutgoingInvoicesTab.POSITIONSFELDER`, mit `color_count` für den Faktor).
+  Sie sind Teil des Nettobetrags (§5.4) und stehen auf dem PDF als eigene
+  Zeile; fehlen sie an der Rechnungsposition, ist die Rechnung still um genau
+  diesen Betrag niedriger als die Auftragsbestätigung. Dieselbe Feldliste gilt
+  fürs Bearbeiten und für die Gutschrift.
+- **Eine Position ohne Preis wird gemeldet, nicht verschwiegen.** Die
+  Vorbelegung bricht nicht ab — der Preis lässt sich im Formular nachtragen.
+  Der Server liefert `positions_without_price` und je Position `price_missing`;
+  gebucht ist eine Rechnung nicht mehr änderbar (§5.6a), es muss also vorher
+  auffallen.
+
+> `tests/test_rechnungsbetrag.py` hält das mit einem **Sucher** über die drei
+> Funktionen fest: jede muss `invoice_position_price` rufen und darf keine
+> eigene `÷ 1000 ×`-Formel enthalten.
+
 ### 5.7 DATEV-Export
 
 Buchhaltung → **DATEV-Export**: Zeitraum wählen, Vorschau prüfen, herunterladen.

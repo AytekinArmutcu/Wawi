@@ -25,6 +25,40 @@ const grossOf = (invoice) =>
 const EMPTY_ITEM = {
   article_id: '', article_name: '', article_number: '', description: '',
   quantity: 0, price_per_1000: 0, total_price: 0, tax_rate: 19.0,
+  cliche_costs: 0,
+};
+
+/**
+ * Was eine Rechnungsposition aus dem Vorgang mitbringt.
+ *
+ * Als **eine** Liste, weil hier bis 2026-09-18 drei handgeschriebene
+ * Feldlisten nebeneinander standen und alle drei `cliche_costs` vergaßen. Die
+ * Klischeekosten sind Teil des Nettobetrags (CLAUDE.md §5.4) und stehen auf dem
+ * PDF als eigene Zeile — die Rechnung war damit still um genau diesen Betrag
+ * niedriger als die Auftragsbestätigung, aus der sie entstand. `color_count`
+ * muss mit: ohne die Farbanzahl lässt sich der Klischee-Faktor nicht auflösen.
+ */
+const POSITIONSFELDER = [
+  'article_id', 'article_name', 'article_number', 'description',
+  'quantity', 'price_per_1000', 'total_price', 'tax_rate',
+  'cliche_costs', 'color_count',
+  'width', 'length', 'weight_per_1000', 'material', 'material_thickness',
+  'material_look', 'compound_materials', 'print_sides', 'print_motif',
+  'bottom_width', 'bottom_fold', 'header_size', 'side_pocket', 'folds', 'flap',
+  'template_id', 'template_version', 'template_values',
+];
+
+/** Eine Position aus dem Vorgang in das Rechnungsformular übernehmen. */
+const positionAusVorgang = (quelle) => {
+  const ziel = { ...EMPTY_ITEM };
+  POSITIONSFELDER.forEach((feld) => {
+    const wert = quelle?.[feld];
+    if (wert !== undefined && wert !== null && wert !== '') ziel[feld] = wert;
+  });
+  // Der Server sagt, zu welcher Position er keinen Preis gefunden hat. Das
+  // Feld geht beim Speichern mit und wird serverseitig ignoriert.
+  ziel.price_missing = !!quelle?.price_missing;
+  return ziel;
 };
 
 const EMPTY_FORM = {
@@ -144,6 +178,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         article_id: item.article_id || '', article_name: item.article_name || '', article_number: item.article_number || '',
         description: item.description || '', quantity: item.quantity || 0, price_per_1000: item.price_per_1000 || 0,
         total_price: item.total_price || 0, tax_rate: item.tax_rate || 19.0,
+        // Ohne diese beiden verlor jedes Speichern einer bearbeiteten Rechnung
+        // die Klischeekosten — derselbe Verlust wie bei der Vorbelegung.
+        cliche_costs: item.cliche_costs || 0,
         width: item.width || '', length: item.length || '', weight_per_1000: item.weight_per_1000 || '',
         material: item.material || '', material_thickness: item.material_thickness || '',
         print_sides: item.print_sides || '', color_count: item.color_count || '',
@@ -186,6 +223,23 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   };
 
   // ---- Delivery Note / OC Prefill ----
+  /**
+   * Positionen, zu denen der Vorgang keinen Preis hergab.
+   *
+   * Die Vorbelegung bricht bewusst nicht ab — der Preis lässt sich hier
+   * nachtragen. Sie darf nur nicht unbemerkt über 0 € lauten: gebucht ist eine
+   * Rechnung nicht mehr änderbar (CLAUDE.md §5.6a), und beim Kunden fällt es
+   * erst auf, wenn sie draußen ist.
+   */
+  const meldeFehlendePreise = (positionen) => {
+    if (!positionen?.length) return;
+    toast({
+      title: 'Ohne Preis übernommen',
+      description: `${positionen.join(', ')} — Preis bitte vor dem Buchen eintragen.`,
+      variant: 'destructive',
+    });
+  };
+
   const handleCreateFromDeliveryNote = async (noteId) => {
     try {
       const res = await apiClient.get(`/invoices/prefill-from-delivery-note/${noteId}`);
@@ -199,12 +253,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         delivery_address_name: d.delivery_address_name || '', delivery_address_street: d.delivery_address_street || '',
         delivery_address_city: d.delivery_address_city || '', delivery_address_country: d.delivery_address_country || '',
         internal_reference: d.internal_reference || '',
-        items: (d.items || []).map(it => ({
-          ...EMPTY_ITEM, article_id: it.article_id || '', article_name: it.article_name || '',
-          article_number: it.article_number || '', description: it.description || '',
-          quantity: it.quantity || 0, price_per_1000: it.price_per_1000 || 0, total_price: it.total_price || 0,
-        })),
+        items: (d.items || []).map(positionAusVorgang),
       });
+      meldeFehlendePreise(d.positions_without_price);
       setShowFromDeliveryNote(false); setShowModal(true);
     } catch (e) { console.error('Fehler beim Laden der Lieferschein-Daten:', e); }
   };
@@ -222,12 +273,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         delivery_address_name: d.delivery_address_name || '', delivery_address_street: d.delivery_address_street || '',
         delivery_address_city: d.delivery_address_city || '', delivery_address_country: d.delivery_address_country || '',
         internal_reference: d.internal_reference || '', foil_weight: d.foil_weight || '',
-        items: (d.items || []).map(it => ({
-          ...EMPTY_ITEM, article_id: it.article_id || '', article_name: it.article_name || '',
-          article_number: it.article_number || '', description: it.description || '',
-          quantity: it.quantity || 0, price_per_1000: it.price_per_1000 || 0, total_price: it.total_price || 0,
-        })),
+        items: (d.items || []).map(positionAusVorgang),
       });
+      meldeFehlendePreise(d.positions_without_price);
       setShowFromOrderConfirmation(false); setShowModal(true);
     } catch (e) { console.error('Fehler beim Laden der AB-Daten:', e); }
   };
@@ -272,6 +320,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         article_name: item.article_name || '', description: item.description || '',
         quantity: item.quantity, price_per_1000: item.price_per_1000 || 0,
         total_price: item.total_price || 0, tax_rate: item.tax_rate,
+        // Ohne Klischee und Farbanzahl schriebe die Gutschrift weniger gut, als
+        // die Rechnung gefordert hat — die Differenz bliebe als Restforderung.
+        cliche_costs: item.cliche_costs || 0, color_count: item.color_count ?? null,
       })),
       reason_description: '', notes: '', settlement_type: 'verrechnung',
     });

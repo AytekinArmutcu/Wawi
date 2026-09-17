@@ -20,6 +20,8 @@ from .helpers import (
     protokolliere, pruefe_empfaenger,
 )
 from utils.tax import document_totals
+from utils.pricing import (effective_quantity, invoice_position_price,
+                          positions_without_price)
 
 router = APIRouter()
 
@@ -1294,9 +1296,11 @@ async def update_outgoing_status(
     invoice_id = None
     invoice_number = None
     invoice_error = None
+    invoice_ohne_preis = []
     if new_status == "picked_up":
         try:
-            invoice_id, invoice_number = await _auto_create_outgoing_invoice(db, freight, current_user)
+            (invoice_id, invoice_number, invoice_ohne_preis) = (
+                await _auto_create_outgoing_invoice(db, freight, current_user))
             if invoice_id:
                 await db.registered_freight.update_one(
                     {"id": freight_id},
@@ -1321,6 +1325,8 @@ async def update_outgoing_status(
         result["invoice_number"] = invoice_number
     if invoice_error:
         result["invoice_error"] = invoice_error
+    if invoice_ohne_preis:
+        result["invoice_positions_without_price"] = invoice_ohne_preis
     return result
 
 
@@ -1419,16 +1425,20 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
             
             article_name = pi.get("article_name") or oc_item.get("article_name") or article.get("name", "Artikel")
             article_number = oc_item.get("variant_number") or article.get("article_number") or oc_item.get("article_number")
-            quantity = pi.get("quantity_packed", pi.get("quantity", 0))
-            
-            # VK-Preis für Ausgangsrechnungen (sales_price_per_1000 > price_per_1000)
-            price_per_1000 = float(
-                oc_item.get("sales_price_per_1000")
-                or oc_item.get("price_per_1000")
-                or 0
-            )
+            # `or` statt Dictionary-Rückfall: `quantity_packed` ist im Modell
+            # mit 0 vorbelegt, der Schlüssel also immer da — der Rückfall auf
+            # `quantity` lief nie, und eine Position ohne eingetragene
+            # Kommissioniermenge wurde mit Menge 0 berechnet. `invoices.py`
+            # macht es an derselben Stelle seit jeher richtig.
+            quantity = pi.get("quantity_packed") or pi.get("quantity") or 0
+
+            # Berechnet wird die versandte Menge zum Preis der AB
+            # (utils/pricing.invoice_position_price, CLAUDE.md §5.4). Hier stand
+            # vorher eine eigene Formel über das flache `price_per_1000` — sie
+            # übersah die freigegebene Staffel und warf einen nur als
+            # Gesamtbetrag erfassten Preis weg.
+            price_per_1000, total_price = invoice_position_price(oc_item, quantity)
             unit_price = price_per_1000 / 1000 if price_per_1000 else 0
-            total_price = round(quantity / 1000 * price_per_1000, 2) if quantity and price_per_1000 else 0
             
             # Build item with full spec data
             inv_item = {
@@ -1462,14 +1472,9 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
             
             article_name = oc_item.get("article_name") or article.get("name", "Artikel")
             article_number = oc_item.get("variant_number") or article.get("article_number") or oc_item.get("article_number")
-            quantity = oc_item.get("selected_quantity", oc_item.get("quantity", 0))
-            price_per_1000 = float(
-                oc_item.get("sales_price_per_1000")
-                or oc_item.get("price_per_1000")
-                or 0
-            )
+            quantity = effective_quantity(oc_item)
+            price_per_1000, total_price = invoice_position_price(oc_item, quantity)
             unit_price = price_per_1000 / 1000 if price_per_1000 else 0
-            total_price = round(quantity / 1000 * price_per_1000, 2) if quantity and price_per_1000 else 0
             
             inv_item = {
                 "article_id": article_id,
@@ -1493,7 +1498,12 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
             invoice_items.append(inv_item)
     
     if not invoice_items:
-        return None, None
+        return None, None, []
+
+    # Positionen ohne Preis melden. Die Rechnung entsteht trotzdem — die Ware
+    # **ist** abgeholt, und ein Abbruch liesse den Warenausgang ohne Beleg
+    # zurueck. Sie darf nur nicht unbemerkt ueber 0 EUR lauten.
+    ohne_preis = positions_without_price(invoice_items)
     
     # Calculate totals
     # Steuerfall aus dem Kunden, nicht pauschal 19 % (AUDIT.md #17) - sonst
@@ -1542,5 +1552,5 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     }
     
     await db.invoices.insert_one(invoice_doc)
-    
-    return invoice_id, invoice_number
+
+    return invoice_id, invoice_number, ohne_preis
