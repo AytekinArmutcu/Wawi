@@ -34,6 +34,7 @@ from .helpers import (
 from utils.pricing import (calculate_item_cliche, effective_quantity,
                           invoice_position_price, positions_without_price,
                           resolve_cliche_multiplier)
+from utils.format import kunden_anzeige
 
 import logging
 
@@ -213,6 +214,19 @@ async def create_invoice(invoice_data: InvoiceCreate, current_user: User = Depen
         delivery_address_country=invoice_data.delivery_address_country,
         foil_weight=invoice_data.foil_weight,
         order_confirmation_id=invoice_data.order_confirmation_id,
+        # **Der Vorgangsbezug muss mit.** `InvoiceCreate` nahm diese Felder
+        # schon immer an, `create_invoice` reichte sie aber nicht an `Invoice`
+        # weiter - sie wurden entgegengenommen und weggeworfen. Die Folge:
+        # eine ueber das Formular angelegte Rechnung kannte weder Angebot noch
+        # AB noch Bestellung. Der Laufzettel wird ueber `sales_quote_id`
+        # gefunden (CLAUDE.md 5.13) und erschien deshalb nie, und die Suche der
+        # Uebersicht greift auf `customer_name` zu, das leer blieb.
+        order_confirmation_number=invoice_data.order_confirmation_number,
+        sales_quote_id=invoice_data.sales_quote_id,
+        quote_number=invoice_data.quote_number,
+        order_number=invoice_data.order_number,
+        customer_name=invoice_data.customer_name,
+        freight_id=invoice_data.freight_id,
         skonto_days=skonto_days,
         skonto_percentage=skonto_percentage,
         skonto_deadline=skonto_deadline,
@@ -2240,6 +2254,8 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     for item in invoice_items:
         item["price_missing"] = not (item.get("total_price") or item.get("price_per_1000"))
 
+    kunden_name = kunden_anzeige(customer)
+
     return {
         "positions_without_price": ohne_preis,
         "customer_id": customer_id or "",
@@ -2256,6 +2272,19 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
         "delivery_address_country": da_country,
         "items": invoice_items,
         "internal_reference": (ab or {}).get("project_number") or (ab or {}).get("reference", ""),
+        # Der Vorgangsbezug. Ohne ihn ist die Rechnung ein Beleg ohne
+        # Vorgeschichte: der Laufzettel wird ueber `sales_quote_id` gefunden
+        # (CLAUDE.md 5.13) und erscheint sonst nicht, und die Suche der
+        # Uebersicht greift auf `customer_name` zu.
+        "order_confirmation_number": (ab or {}).get("confirmation_number", ""),
+        "sales_quote_id": (ab or {}).get("sales_quote_id") or (ab or {}).get("quote_id") or "",
+        "quote_number": (ab or {}).get("quote_number", ""),
+        "order_number": (ab or {}).get("order_number", ""),
+        "customer_name": kunden_name,
+        # Das Zahlungsziel entscheidet ueber Faelligkeit **und** Skontofrist.
+        # Ohne es galt im Formular immer `net_30` - bei einem Kunden mit 14
+        # oder 60 Tagen stand das falsche Datum auf der Rechnung.
+        "payment_terms": (customer or {}).get("payment_terms") or "net_30",
     }
 
 
@@ -2383,6 +2412,8 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
     for item in invoice_items:
         item["price_missing"] = not (item.get("total_price") or item.get("price_per_1000"))
 
+    kunden_name = kunden_anzeige(customer) or ab.get("customer_name", "")
+
     return {
         "positions_without_price": ohne_preis,
         "customer_id": customer_id or "",
@@ -2403,6 +2434,19 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
         "internal_reference": ab.get("project_number") or ab.get("confirmation_number", ""),
         "transport_costs": ab.get("transport_costs"),
         "transport_provider": ab.get("transport_provider"),
+        # Der Vorgangsbezug. Ohne ihn ist die Rechnung ein Beleg ohne
+        # Vorgeschichte: der Laufzettel wird ueber `sales_quote_id` gefunden
+        # (CLAUDE.md 5.13) und erscheint sonst nicht, und die Suche der
+        # Uebersicht greift auf `customer_name` zu.
+        "order_confirmation_number": ab.get("confirmation_number", ""),
+        "sales_quote_id": ab.get("sales_quote_id") or ab.get("quote_id") or "",
+        "quote_number": ab.get("quote_number", ""),
+        "order_number": ab.get("order_number", ""),
+        "customer_name": kunden_name,
+        # Das Zahlungsziel entscheidet ueber Faelligkeit **und** Skontofrist.
+        # Ohne es galt im Formular immer `net_30` - bei einem Kunden mit 14
+        # oder 60 Tagen stand das falsche Datum auf der Rechnung.
+        "payment_terms": (customer or {}).get("payment_terms") or "net_30",
     }
 
 

@@ -1055,6 +1055,33 @@ freigegebene Variante (selected_quantity → selected_vk_per_1000)
 > Funktionen fest: jede muss `invoice_position_price` rufen und darf keine
 > eigene `÷ 1000 ×`-Formel enthalten.
 
+**Der Vorgangsbezug muss mit** (seit 2026-09-18). `order_confirmation_id`,
+`order_confirmation_number`, `sales_quote_id`, `quote_number`, `order_number`,
+`customer_name` und `freight_id` gehören an die Rechnung — im Formular als
+**eine** Liste (`OutgoingInvoicesTab.VORGANGSBEZUG`), die Vorbelegung **und**
+Bearbeiten durchläuft. Ein Feld, das nur die Vorbelegung setzt, ist beim ersten
+Speichern wieder weg.
+
+- **Ohne `sales_quote_id` gibt es keinen Laufzettel** (§5.13) — er wird
+  ausschließlich darüber gefunden. Das war bis 2026-09-18 auf jeder über das
+  Formular angelegten Rechnung der Fall.
+- **`customer_name` ist kein Zierfeld:** die Übersicht sucht darüber
+  (`such_filter`). PDF und DATEV laden den Kunden über die ID und brauchen es
+  nicht — die Suche schon.
+- **`InvoiceCreate` nahm diese Felder an und `create_invoice` speicherte sie
+  nicht.** Ein Schema, das etwas entgegennimmt und still verwirft, ist
+  schlimmer als eines, das es ablehnt. `tests/test_rechnung_vorgangsbezug.py`
+  hält jedes angenommene Feld gegen den Konstruktoraufruf.
+- **`payment_terms` kommt aus dem Kundenstamm**, nicht aus der Vorgabe des
+  Formulars. Daraus rechnen sich Fälligkeit **und** Skontofrist; vorher galt
+  immer `net_30`. Die automatische Rechnung schreibt `payment_terms` **und**
+  `payment_terms_days` — stünde nur der zweite im Dokument, gäbe das Modell
+  beim Lesen wieder `net_30` zurück.
+
+> **Der Klartextname eines Kunden steht in `utils/format.kunden_anzeige`.**
+> Ein Kunde hat kein Feld `name` (§5.1a). `routes/datev._customer_label` ruft
+> denselben Helfer, nur nie leer — im Buchungsstapel muss dort etwas stehen.
+
 > **`color_count` ist ein Optionswert, keine Zahl** — in allen Modellen
 > `Optional[str]`. Die Farbanzahl kommt aus Einstellungen → Produkt und darf
 > ein Kürzel sein („fz", „fz2"); `resolve_cliche_multiplier` schlägt über
