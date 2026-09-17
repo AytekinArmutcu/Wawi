@@ -227,6 +227,8 @@ async def create_invoice(invoice_data: InvoiceCreate, current_user: User = Depen
         order_number=invoice_data.order_number,
         customer_name=invoice_data.customer_name,
         freight_id=invoice_data.freight_id,
+        transport_costs=invoice_data.transport_costs,
+        transport_provider=invoice_data.transport_provider,
         skonto_days=skonto_days,
         skonto_percentage=skonto_percentage,
         skonto_deadline=skonto_deadline,
@@ -287,6 +289,7 @@ async def get_invoices(antwort: Response, q: str = "", jahr: int = 0,
             # tatsächlichen Steuerfall (die Model-Properties kennen beides nicht).
             net_total, tax_total, gross_total, _ = document_totals(
                 inv_data.get("items") or [], customer, cliche_multipliers,
+                transport_costs=inv_data.get("transport_costs"),
             )
             result.append(InvoiceResponse(
                 **invoice.dict(),
@@ -342,6 +345,7 @@ async def get_invoice(invoice_id: str, current_user: User = Depends(get_current_
     errors = create_einvoice_generator().validate(inv_data, company=company, customer=customer)
     net_total, tax_total, gross_total, _ = document_totals(
         inv_data.get("items") or [], customer, await load_cliche_multipliers(db),
+        transport_costs=inv_data.get("transport_costs"),
     )
 
     invoice = Invoice(**inv_data)
@@ -460,6 +464,10 @@ async def create_credit_note(credit_note_data: CreditNoteCreate, current_user: U
         notes=credit_note_data.notes,
         settlement_type=credit_note_data.settlement_type or "verrechnung",
         settlement_status="offen",
+        # Die Fracht wird mit gutgeschrieben - sonst bliebe sie als
+        # Restforderung stehen (CLAUDE.md 5.6b).
+        transport_costs=credit_note_data.transport_costs,
+        transport_provider=credit_note_data.transport_provider,
         created_by=current_user.id
     )
     
@@ -2281,6 +2289,8 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
         "quote_number": (ab or {}).get("quote_number", ""),
         "order_number": (ab or {}).get("order_number", ""),
         "customer_name": kunden_name,
+        "transport_costs": (ab or {}).get("transport_costs"),
+        "transport_provider": (ab or {}).get("transport_provider"),
         # Das Zahlungsziel entscheidet ueber Faelligkeit **und** Skontofrist.
         # Ohne es galt im Formular immer `net_30` - bei einem Kunden mit 14
         # oder 60 Tagen stand das falsche Datum auf der Rechnung.

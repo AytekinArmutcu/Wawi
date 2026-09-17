@@ -178,7 +178,9 @@ def _bookings_for_document(*, doc, doc_type, number, date, due, partner, partner
         warnings.append(f"{number}: kein Belegdatum")
         return []
 
-    _, _, _, groups = document_totals(doc.get("items") or [], partner, multipliers)
+    # Die Fracht wird mitgebucht - sie ist Teil des Umsatzes (CLAUDE.md 5.6b).
+    _, _, _, groups = document_totals(doc.get("items") or [], partner, multipliers,
+                                      transport_costs=doc.get("transport_costs"))
     for hint in tax_hints(doc.get("items") or [], partner):
         warnings.append(f"{number}: {hint}")
 

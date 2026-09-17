@@ -14,7 +14,8 @@ from services.pdf_security import (
     esc, esc_multiline, restricted_url_fetcher, sicherer_ausgabepfad,
 )
 from utils.format import money_de
-from utils.pricing import compute_position_total, invoice_line_amounts
+from utils.pricing import (compute_position_total, invoice_line_amounts,
+                          transport_lines)
 
 
 # =========================================================================
@@ -760,6 +761,27 @@ class PDFService:
                 </tr>
                 """
 
+        # Die Fracht als eigene Zeile, aufgeteilt wie in der ZUGFeRD-XML
+        # (`pricing.transport_lines`). Beide müssen auf den Cent dieselben
+        # Zahlen zeigen: die XML ist das führende Dokument, das PDF das, was der
+        # Kunde liest (CLAUDE.md §5.6).
+        for fracht in transport_lines(invoice.get('transport_costs'), tax_lines):
+            tax_lines.append({'net': fracht['net'], 'tax_rate': fracht['tax_rate']})
+            pos_counter += 1
+            items_html += f"""
+                <tr>
+                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{pos_counter}</td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">1</td>
+                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;"></td>
+                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">
+                        <div style="font-weight: 600;">{esc(fracht['name'])}</div>
+                        {f'<div style="color: #666; font-size: 8px;">{esc(invoice.get("transport_provider"))}</div>' if invoice.get('transport_provider') else ''}
+                    </td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{money_de(fracht['net'])}</td>
+                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0; font-weight: 600;">{money_de(fracht['net'])}</td>
+                </tr>
+                """
+
         from utils.tax import build_tax_groups, totals_from_groups
 
         tax_groups = build_tax_groups(tax_lines, customer_data)
@@ -838,6 +860,19 @@ class PDFService:
                     <td style="text-align: right;">{cliche:.2f} €</td>
                     <td style="text-align: right;">{float(item.get('tax_rate', 19) or 0):.0f}%</td>
                     <td style="text-align: right; font-weight: bold;">{cliche:.2f} €</td>
+                </tr>
+            """
+
+        # Die Fracht wird mit gutgeschrieben, aufgeteilt wie auf der Rechnung.
+        for fracht in transport_lines(credit_note.get('transport_costs'), tax_lines):
+            tax_lines.append({'net': fracht['net'], 'tax_rate': fracht['tax_rate']})
+            items_html += f"""
+                <tr>
+                    <td>{esc(fracht['name'])}</td>
+                    <td style="text-align: center;">1</td>
+                    <td style="text-align: right;">{fracht['net']:.2f} €</td>
+                    <td style="text-align: right;">{float(fracht['tax_rate'] or 0):.0f}%</td>
+                    <td style="text-align: right; font-weight: bold;">{fracht['net']:.2f} €</td>
                 </tr>
             """
 

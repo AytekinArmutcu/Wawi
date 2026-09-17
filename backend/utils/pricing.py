@@ -338,13 +338,18 @@ def compute_position_total(qty: float, price_per_1000: float, stored_total: floa
 PRICE_BASIS_QUANTITY = 1000
 
 
-def document_lines(items: list, multipliers: dict = None) -> list:
+def document_lines(items: list, multipliers: dict = None,
+                   transport_costs=0) -> list:
     """Belegzeilen einer Rechnung/Gutschrift: je Position der Warenwert, danach
-    — falls vorhanden — die Klischeezeile.
+    — falls vorhanden — die Klischeezeile, und zum Schluss die Fracht.
 
     Genau die Zeilen, die das PDF druckt. Genutzt von der ZUGFeRD-XML, der
     Summenbildung der Rechnungsliste und dem DATEV-Export, damit alle drei
     dieselben Beträge sehen.
+
+    ``transport_costs`` ist ein **Belegfeld**, keine Position — deshalb steht es
+    im Parameter und nicht in ``items``. Seit 2026-09-18 wird es berechnet; die
+    Zeile entsteht in :func:`transport_lines`.
     """
     lines = []
     for item in items or []:
@@ -373,7 +378,80 @@ def document_lines(items: list, multipliers: dict = None) -> list:
                 "tax_rate": item.get("tax_rate"),
                 "is_cliche": True,
             })
+    lines += transport_lines(transport_costs, lines)
     return lines
+
+
+#: Der Regelsteuersatz. Nur fuer den Fall, dass es gar keine Warenzeile gibt,
+#: an der sich die Fracht orientieren koennte.
+REGELSATZ = 19.0
+
+TRANSPORT_LABEL = "Frachtkosten"
+
+
+def transport_lines(transport_costs, warenzeilen: list) -> list:
+    """Die Frachtkosten als Belegzeile(n).
+
+    Fracht ist umsatzsteuerlich eine **Nebenleistung**: sie teilt das Schicksal
+    der Hauptleistung. Tragen die Positionen eines Belegs verschiedene
+    Steuersaetze, wird der Betrag deshalb im **Verhaeltnis der Nettobetraege**
+    aufgeteilt — eine Zeile je Satz. Ein einziger Satz ergibt eine Zeile, und
+    das ist der Normalfall.
+
+    Die Aufteilung geht cent-genau auf: der Rundungsrest landet bei der
+    groessten Gruppe. Sonst wichen Belegsumme und Zeilensumme um einen Cent
+    voneinander ab — und die ZUGFeRD-XML waere nicht mehr rechenbar.
+
+    Gibt es ueberhaupt keine Warenzeile, gilt der Regelsatz; ob der Kunde
+    steuerfrei ist, entscheidet ohnehin erst
+    :func:`utils.tax.build_tax_groups` ueber ``resolve_tax_case``.
+    """
+    try:
+        betrag = round(float(transport_costs or 0), 2)
+    except (TypeError, ValueError):
+        return []
+    if betrag <= 0:
+        return []
+
+    je_satz: dict = {}
+    for zeile in warenzeilen or []:
+        satz = zeile.get("tax_rate")
+        satz = REGELSATZ if satz is None else float(satz)
+        je_satz[satz] = round(je_satz.get(satz, 0.0) + float(zeile.get("net") or 0), 2)
+
+    positiv = {s: n for s, n in je_satz.items() if n > 0}
+    if not positiv:
+        return [_transport_line(betrag, REGELSATZ)]
+    if len(positiv) == 1:
+        satz = next(iter(positiv))
+        return [_transport_line(betrag, satz)]
+
+    gesamt = round(sum(positiv.values()), 2)
+    anteile = {}
+    for satz, netto in positiv.items():
+        anteile[satz] = round(betrag * netto / gesamt, 2)
+    # Rundungsrest auf die groesste Gruppe, damit die Summe exakt stimmt.
+    rest = round(betrag - sum(anteile.values()), 2)
+    if rest:
+        groesste = max(positiv, key=lambda s: positiv[s])
+        anteile[groesste] = round(anteile[groesste] + rest, 2)
+
+    return [_transport_line(anteil, satz)
+            for satz, anteil in sorted(anteile.items()) if anteil]
+
+
+def _transport_line(betrag: float, satz: float) -> dict:
+    return {
+        "name": TRANSPORT_LABEL,
+        "description": None,
+        "quantity": 1.0,
+        "price": betrag,
+        "price_basis": 1,
+        "net": betrag,
+        "tax_rate": satz,
+        "is_cliche": False,
+        "is_transport": True,
+    }
 
 
 def invoice_line_amounts(item: dict, multipliers: dict = None) -> tuple:

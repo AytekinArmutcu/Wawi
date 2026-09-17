@@ -1504,13 +1504,21 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     # **ist** abgeholt, und ein Abbruch liesse den Warenausgang ohne Beleg
     # zurueck. Sie darf nur nicht unbemerkt ueber 0 EUR lauten.
     ohne_preis = positions_without_price(invoice_items)
+
+    # **Die Fracht kommt aus der Auftragsbestaetigung, nicht aus dem
+    # Frachtsatz.** Am Frachtsatz steht, was der Spediteur kostet; berechnet
+    # wird dem Kunden, was mit ihm vereinbart wurde (CLAUDE.md 5.6b). Die
+    # beiden auseinanderzuhalten ist der Unterschied zwischen Marge und
+    # Selbstkostenpreis.
+    fracht_kosten = (oc or {}).get("transport_costs")
     
     # Calculate totals
     # Steuerfall aus dem Kunden, nicht pauschal 19 % (AUDIT.md #17) - sonst
     # traegt die automatisch erzeugte Rechnung andere Summen als ihr eigenes
     # PDF, das ueber `document_totals` rechnet.
     subtotal, tax_amount, total, _gruppen = document_totals(
-        invoice_items, customer, await load_cliche_multipliers(db))
+        invoice_items, customer, await load_cliche_multipliers(db),
+        transport_costs=fracht_kosten)
     
     # Payment terms from customer
     payment_terms_map = {
@@ -1549,6 +1557,8 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         # behauptete ein anderes Zahlungsziel, als ihr Faelligkeitsdatum zeigt.
         "payment_terms": zahlungsziel,
         "payment_terms_days": payment_days,
+        "transport_costs": fracht_kosten,
+        "transport_provider": (oc or {}).get("transport_provider"),
         "invoice_date": now_str,
         "due_date": due.isoformat(),
         "notes": f"Automatisch erstellt bei Warenausgang (Fracht: {freight.get('freight_number', '-')})",

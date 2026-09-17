@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 56 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 57 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Die Frachtkosten werden berechnet – 2026-09-18
 - Die Rechnung behält den Bezug zum Vorgang – 2026-09-18
 - Die Rechnung aus dem Warenausgang war da — nur nicht zu sehen – 2026-09-18
 - Der Rechnungsbetrag kam nicht aus dem Vorgang – 2026-09-18

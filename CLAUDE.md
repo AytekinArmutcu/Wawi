@@ -1082,6 +1082,42 @@ Speichern wieder weg.
 > Ein Kunde hat kein Feld `name` (§5.1a). `routes/datev._customer_label` ruft
 > denselben Helfer, nur nie leer — im Buchungsstapel muss dort etwas stehen.
 
+**Die Frachtkosten werden berechnet** (seit 2026-09-18). `transport_costs` ist
+ein **Belegfeld**, keine Position — es gehört zur Lieferung, nicht zu einer
+einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
+`document_totals` und nicht in `items`.
+
+- **Fracht ist eine Nebenleistung** und teilt umsatzsteuerlich das Schicksal der
+  Hauptleistung. Tragen die Positionen verschiedene Sätze, teilt
+  `pricing.transport_lines` den Betrag im **Verhältnis der Nettobeträge** auf —
+  eine Zeile je Satz. Der Rundungsrest landet bei der größten Gruppe, damit die
+  Zeilensumme den Belegbetrag cent-genau trifft; sonst wäre die ZUGFeRD-XML
+  nicht mehr rechenbar.
+- **Als Belegzeile, nicht als Kopfbetrag.** Über `document_lines` läuft sie
+  automatisch in Summen, Rechnungsliste, ZUGFeRD-XML und DATEV. Das PDF baut
+  seine Zeilen selbst und ruft denselben Helfer — beide müssen auf den Cent
+  dieselben Zahlen zeigen (§5.6).
+- **Sie kommt aus der Auftragsbestätigung, nicht aus dem Frachtsatz.** Am
+  Frachtsatz steht, was der Spediteur kostet; berechnet wird, was mit dem Kunden
+  vereinbart wurde.
+- **Die Gutschrift führt sie ebenfalls** (`CreditNote`, `CreditNoteCreate`) —
+  sonst schriebe eine Vollgutschrift weniger gut, als die Rechnung gefordert
+  hat, und die Differenz bliebe als Restforderung.
+
+> **Angebot und Auftragsbestätigung rechnen die Fracht weiter nicht mit.**
+> `recalculate_totals` kennt nur Waren und Klischee. Das AB-PDF zeigt die Fracht
+> trotzdem als Zeile **zwischen** Steuer und Gesamtbetrag, ohne sie zu addieren
+> — der gedruckte Beleg geht dort sichtbar nicht auf. Die Rechnung ist damit
+> höher als die AB. Das anzugleichen ändert, was der Kunde freigibt, und ist
+> eine kaufmännische Entscheidung; im Bestand hat bisher kein einziger Beleg
+> Transportkosten.
+
+> **Der Steuersatz der Rechnungsposition ist hartcodiert 19,0** — an sechs
+> Stellen in `invoices.py` und `warehouse.py`. Das Angebot führt `tax_rate` nur
+> auf **Belegebene** (`QuoteItem` hat kein solches Feld); ein Beleg mit 7 % käme
+> auf der Rechnung trotzdem mit 19 % an. Die Frachtaufteilung ist auf gemischte
+> Sätze vorbereitet, der Fall entsteht heute nur nicht.
+
 > **`color_count` ist ein Optionswert, keine Zahl** — in allen Modellen
 > `Optional[str]`. Die Farbanzahl kommt aus Einstellungen → Produkt und darf
 > ein Kürzel sein („fz", „fz2"); `resolve_cliche_multiplier` schlägt über
