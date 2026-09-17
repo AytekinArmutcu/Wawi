@@ -91,7 +91,7 @@ const LaufzettelKarte = ({ apiClient, pfad, id }) => {
           <Feld label="Sonstiges" value={sheet.labels} />
           <Feld label="Versand" value={sheet.shipping_conditions} />
           <Feld label="Lieferbedingungen" value={sheet.delivery_terms} />
-          <Feld label="Lieferzeit" value={sheet.delivery_time} />
+          <Feld label="Anlieferzeiten" value={sheet.delivery_time} />
           <Feld label="KW-Wunsch" value={sheet.calendar_week_request} />
           <Feld label="Zahlungsziel" value={sheet.payment_terms} />
           <Feld

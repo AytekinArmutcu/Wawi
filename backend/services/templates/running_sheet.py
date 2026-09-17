@@ -78,7 +78,7 @@ def render(*, company_info, sheet, articles_html, sheet_date, sheet_number):
                         <div class="field-row"><span class="field-label">Etiketten:</span><span class="field-value">{sheet.get('labels', '')}</span></div>
                         <div class="field-row"><span class="field-label">Versand:</span><span class="field-value">{sheet.get('shipping_conditions', '')}</span></div>
                         <div class="field-row"><span class="field-label">Lieferbed.:</span><span class="field-value">{sheet.get('delivery_terms', '')}</span></div>
-                        <div class="field-row"><span class="field-label">Lieferzeit:</span><span class="field-value">{sheet.get('delivery_time', '')}</span></div>
+                        <div class="field-row"><span class="field-label">Anlieferzeiten:</span><span class="field-value">{sheet.get('delivery_time', '')}</span></div>
                         <div class="field-row"><span class="field-label">KW-Wunsch:</span><span class="field-value">{sheet.get('calendar_week_request', '')}</span></div>
                         <div class="field-row"><span class="field-label">Muster:</span><span class="field-value">{sheet.get('sample_enol', '')}</span></div>
                     </div>

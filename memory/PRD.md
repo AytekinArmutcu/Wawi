@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Laufzettel zieht mehr aus dem Kundenstamm – 2026-09-17
 - Der Laufzettel begleitet den Vorgang – 2026-09-17
 - Versandprotokoll zeigt eine Zeile je Mail – 2026-09-17
 - Mehrere Empfänger in einer Mail, gruppiert je Firma – 2026-09-17
