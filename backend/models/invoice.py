@@ -163,6 +163,12 @@ class InvoiceResponse(BaseModel):
     order_number: Optional[str] = None
     customer_name: Optional[str] = None
     freight_id: Optional[str] = None
+    # Fracht. Ein **Belegfeld**, keine Position: sie gehoert zur Lieferung, nicht
+    # zu einer einzelnen Ware. Umsatzsteuerlich ist sie eine Nebenleistung und
+    # teilt das Schicksal der Hauptleistung — bei gemischten Steuersaetzen teilt
+    # `pricing.transport_lines` den Betrag im Verhaeltnis der Nettobetraege auf.
+    transport_costs: Optional[float] = None
+    transport_provider: Optional[str] = None
 
     pdf_generated: bool = False
     zugferd_generated: bool = False
@@ -245,6 +251,12 @@ class Invoice(BaseModel):
     order_number: Optional[str] = None
     customer_name: Optional[str] = None
     freight_id: Optional[str] = None
+    # Fracht. Ein **Belegfeld**, keine Position: sie gehoert zur Lieferung, nicht
+    # zu einer einzelnen Ware. Umsatzsteuerlich ist sie eine Nebenleistung und
+    # teilt das Schicksal der Hauptleistung — bei gemischten Steuersaetzen teilt
+    # `pricing.transport_lines` den Betrag im Verhaeltnis der Nettobetraege auf.
+    transport_costs: Optional[float] = None
+    transport_provider: Optional[str] = None
 
     pdf_generated: bool = False
     zugferd_generated: bool = False
@@ -322,6 +334,12 @@ class InvoiceCreate(BaseModel):
     order_number: Optional[str] = None
     customer_name: Optional[str] = None
     freight_id: Optional[str] = None
+    # Fracht. Ein **Belegfeld**, keine Position: sie gehoert zur Lieferung, nicht
+    # zu einer einzelnen Ware. Umsatzsteuerlich ist sie eine Nebenleistung und
+    # teilt das Schicksal der Hauptleistung — bei gemischten Steuersaetzen teilt
+    # `pricing.transport_lines` den Betrag im Verhaeltnis der Nettobetraege auf.
+    transport_costs: Optional[float] = None
+    transport_provider: Optional[str] = None
 
 
 class CreditNote(BaseModel):
@@ -337,6 +355,8 @@ class CreditNote(BaseModel):
     credit_date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     items: List[InvoiceItem] = []
+    transport_costs: Optional[float] = None
+    transport_provider: Optional[str] = None
 
     reason_description: Optional[str] = None
     notes: Optional[str] = None
@@ -374,6 +394,11 @@ class CreditNoteCreate(BaseModel):
     reason_description: Optional[str] = None
     notes: Optional[str] = None
     settlement_type: Optional[str] = None   # verrechnung / auszahlung
+    # Die Fracht wird mit gutgeschrieben - sonst schriebe eine Vollgutschrift
+    # weniger gut, als die Rechnung gefordert hat (CLAUDE.md 5.6b).
+    transport_costs: Optional[float] = None
+    transport_provider: Optional[str] = None
+
 
 
 class DunningProcess(BaseModel):

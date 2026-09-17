@@ -94,6 +94,9 @@ const EMPTY_FORM = {
   delivery_address_name: '', delivery_address_street: '',
   delivery_address_city: '', delivery_address_country: '',
   foil_weight: '',
+  // Die Fracht wird berechnet (CLAUDE.md §5.6b) — sie ist ein Belegfeld, keine
+  // Position, und läuft über `transport_lines` in Summe, PDF und ZUGFeRD-XML.
+  transport_costs: '', transport_provider: '',
   // Der Vorgangsbezug. Er steht hier, damit er auch beim Bearbeiten erhalten
   // bleibt — ein Feld, das nur die Vorbelegung setzt, geht beim ersten
   // Speichern wieder verloren.
@@ -202,8 +205,16 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      if (editingInvoice) await apiClient.put(`/invoices/${editingInvoice.id}`, formData);
-      else await apiClient.post('/invoices', formData);
+      // Ein leeres Zahlenfeld ist `''` — der Server erwartet dort eine Zahl
+      // oder nichts, und `''` liesse die Anlage mit 422 scheitern.
+      const nutzlast = {
+        ...formData,
+        transport_costs: formData.transport_costs === '' || formData.transport_costs === null
+          ? null : Number(formData.transport_costs),
+        transport_provider: formData.transport_provider || null,
+      };
+      if (editingInvoice) await apiClient.put(`/invoices/${editingInvoice.id}`, nutzlast);
+      else await apiClient.post('/invoices', nutzlast);
       fetchInvoices(); resetForm();
     } catch (e) { zeigeFehler(e, 'Fehler beim Speichern'); }
   };
@@ -233,6 +244,8 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
       delivery_address_name: invoice.delivery_address_name || '', delivery_address_street: invoice.delivery_address_street || '',
       delivery_address_city: invoice.delivery_address_city || '', delivery_address_country: invoice.delivery_address_country || '',
       foil_weight: invoice.foil_weight || '',
+      transport_costs: invoice.transport_costs ?? '',
+      transport_provider: invoice.transport_provider || '',
       // Sonst verlöre jedes Speichern den Vorgangsbezug wieder — dieselbe
       // Falle wie bei den Klischeekosten.
       ...vorgangsbezug(invoice),
@@ -311,6 +324,8 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         // Zahlungsziel aus dem Kundenstamm statt der Vorgabe net_30 — daraus
         // rechnen sich Faelligkeit **und** Skontofrist.
         payment_terms: d.payment_terms || EMPTY_FORM.payment_terms,
+        transport_costs: d.transport_costs ?? '',
+        transport_provider: d.transport_provider || '',
         ...vorgangsbezug(d),
         items: (d.items || []).map(positionAusVorgang),
       });
@@ -333,6 +348,8 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         delivery_address_city: d.delivery_address_city || '', delivery_address_country: d.delivery_address_country || '',
         internal_reference: d.internal_reference || '', foil_weight: d.foil_weight || '',
         payment_terms: d.payment_terms || EMPTY_FORM.payment_terms,
+        transport_costs: d.transport_costs ?? '',
+        transport_provider: d.transport_provider || '',
         ...vorgangsbezug(d),
         items: (d.items || []).map(positionAusVorgang),
       });
@@ -377,6 +394,10 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
     setSelectedInvoiceForCredit(invoice);
     setCreditNoteData({
       original_invoice_id: invoice.id, reason: 'cancellation',
+      // Ohne die Fracht schriebe eine Vollgutschrift weniger gut, als die
+      // Rechnung gefordert hat — die Differenz bliebe als Restforderung.
+      transport_costs: invoice.transport_costs ?? null,
+      transport_provider: invoice.transport_provider || null,
       items: invoice.items.map(item => ({
         article_name: item.article_name || '', description: item.description || '',
         quantity: item.quantity, price_per_1000: item.price_per_1000 || 0,

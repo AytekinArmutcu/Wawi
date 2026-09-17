@@ -47,6 +47,7 @@ async def invoice_totals(db, invoice: dict) -> tuple:
 
     return document_totals(
         invoice.get("items") or [], kunde, await load_cliche_multipliers(db),
+        transport_costs=invoice.get("transport_costs"),
     )
 
 

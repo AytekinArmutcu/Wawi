@@ -175,16 +175,20 @@ def totals_from_groups(groups: list) -> tuple:
 
 
 def document_totals(items: list, customer: dict | None, multipliers: dict = None,
-                    seller_country: str = "DE") -> tuple:
+                    seller_country: str = "DE", transport_costs=0) -> tuple:
     """Summen eines Belegs: ``(netto, steuer, brutto, gruppen)``.
 
-    **Inklusive Klischeekosten** — sie sind Teil des Nettoumsatzes und stehen im
-    PDF als eigene Position. Wer sie hier ausließe, zeigte in der Liste einen
-    anderen Betrag als auf dem Papier und buchte einen anderen nach DATEV.
+    **Inklusive Klischeekosten und Fracht** — beide sind Teil des Nettoumsatzes
+    und stehen im PDF als eigene Zeile. Wer sie hier ausließe, zeigte in der
+    Liste einen anderen Betrag als auf dem Papier und buchte einen anderen nach
+    DATEV.
+
+    ``transport_costs`` ist ein Belegfeld und kommt deshalb als Parameter. Die
+    Aufteilung auf die Steuersätze macht ``pricing.transport_lines``.
     """
     from .pricing import document_lines
 
-    lines = document_lines(items, multipliers)
+    lines = document_lines(items, multipliers, transport_costs)
     groups = build_tax_groups(
         [{"net": ln["net"], "tax_rate": ln["tax_rate"]} for ln in lines],
         customer, seller_country,

@@ -169,6 +169,30 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
                   );
                 })}
               </div>
+              {/* Fracht: ein Belegfeld, keine Position. Sie wird berechnet und
+                  erscheint auf PDF und ZUGFeRD-XML als eigene Zeile
+                  (CLAUDE.md §5.6b). Bei gemischten Steuersätzen teilt der Server
+                  sie im Verhältnis der Nettobeträge auf. */}
+              <div className="mt-3 grid grid-cols-3 gap-2 items-end">
+                <div>
+                  <label className="text-xs text-gray-500">Frachtkosten (netto)</label>
+                  <input
+                    type="number" step="0.01" className="form-input text-sm"
+                    value={formData.transport_costs ?? ''}
+                    onChange={(e) => setFormData({ ...formData, transport_costs: e.target.value })}
+                    data-testid="invoice-transport-costs"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="text-xs text-gray-500">Spediteur</label>
+                  <input
+                    type="text" className="form-input text-sm"
+                    value={formData.transport_provider || ''}
+                    onChange={(e) => setFormData({ ...formData, transport_provider: e.target.value })}
+                  />
+                </div>
+              </div>
+
               <div className="mt-4 p-4 bg-gray-50 rounded-md">
                 {(() => { const t = calculateInvoiceTotal(formData.items); return (
                   <div className="text-right">

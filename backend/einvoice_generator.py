@@ -139,9 +139,12 @@ class EInvoiceGenerator:
         customer = customer or invoice.get("customer_data") or {}
 
         items = invoice.get("items") or []
-        lines = document_lines(items, cliche_multipliers)
+        # Die Fracht ist eine eigene Zeile in der XML, genau wie im PDF - sonst
+        # wiche das fuehrende Dokument vom sichtbaren ab (CLAUDE.md 5.6).
+        fracht = invoice.get("transport_costs")
+        lines = document_lines(items, cliche_multipliers, fracht)
         net_total, tax_total, gross_total, groups = document_totals(
-            items, customer, cliche_multipliers
+            items, customer, cliche_multipliers, transport_costs=fracht
         )
 
         if type_code is None:
