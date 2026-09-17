@@ -17,7 +17,7 @@ import AddPositionModal from './quote/AddPositionModal';
 import Versandprotokoll from '../shared/Versandprotokoll';
 import QuoteItemCard from './quote/QuoteItemCard';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
-import { sumCliche } from '../../utils/clicheCosts';
+import { recalcTotals as recalcQuoteTotals, frachtbetrag } from './quote/quoteTotals';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 
 import { useConfirm } from '../../hooks/useConfirm';
@@ -28,42 +28,18 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  // Helper: calculate item total considering variants
-  // Vor Freigabe: nur Basis-Variante (erste), nach Freigabe: nur ausgewählte Variante
-  const calcItemTotal = (item, quoteStatus) => {
-    const vars = item.variants || [];
-    if (vars.length > 0) {
-      const isApproved = quoteStatus === 'approved' || quoteStatus === 'ordered';
-      let targetVariant;
-      if (isApproved) {
-        // Nach Freigabe: ausgewählte Variante (selected_quantity)
-        const selectedQty = item.selected_quantity;
-        targetVariant = selectedQty
-          ? vars.find(v => v.quantity === selectedQty) || vars[0]
-          : vars[0];
-      } else {
-        // Vor Freigabe: Basis-Variante (erste)
-        targetVariant = vars[0];
-      }
-      const vk = parseFloat(targetVariant.selected_vk_per_1000) || 0;
-      const qty = parseFloat(targetVariant.quantity) || 0;
-      return vk * qty / 1000;
-    }
-    return parseFloat(item.total_price) || 0;
-  };
-
-  // Klischeekosten zählen zum Netto (Spiegel von utils/pricing.recalculate_totals).
-  // productSettings wird weiter unten deklariert – hier greift der Closure erst
-  // beim Aufruf, also nach dem Rendern.
-  const recalcTotals = (items, quoteStatus) => {
-    const goods = items.reduce((sum, it) => sum + calcItemTotal(it, quoteStatus), 0);
-    const subtotal = goods + sumCliche(items, productSettings?.color_count_options);
-    // Steuersatz aus dem geladenen Beleg statt pauschal 19 % (AUDIT.md #17):
-    // ein steuerfreier Kunde sah hier Mehrwertsteuer, die weder auf dem
-    // Angebots-PDF noch auf der Rechnung dazu auftaucht.
-    const tax_amount = subtotal * taxFactorFromDocument(quote);
-    return { subtotal, tax_amount, total_amount: subtotal + tax_amount };
-  };
+  // Summen über `quote/quoteTotals` — dieselbe Stelle wie `QuoteItemCard` und
+  // das Neuanlage-Formular. Hier stand bis 2026-09-18 eine zweite, wortgleiche
+  // Fassung; die Fracht hätte man dann an beiden nachziehen müssen.
+  //
+  // `productSettings` und `quote` werden weiter unten deklariert – der Closure
+  // greift erst beim Aufruf, also nach dem Rendern.
+  const recalcTotals = (items, quoteStatus) => recalcQuoteTotals(
+    items, quoteStatus,
+    productSettings?.color_count_options,
+    taxFactorFromDocument(quote),
+    frachtbetrag(quote, freiHausSchwelle),
+  );
 
   const [quote, setQuote] = useState(null);
   const [articles, setArticles] = useState([]);
@@ -72,6 +48,10 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState({ items: [] });
   const [productSettings, setProductSettings] = useState(null);
+  // Die Frei-Haus-Freigrenze steht in den Geschäftsregeln, nicht in den
+  // Produkteinstellungen. Ohne sie rechnete die Vorschau mit der Vorgabe und
+  // wiche vom Server ab, sobald jemand die Grenze anpasst.
+  const [freiHausSchwelle, setFreiHausSchwelle] = useState(undefined);
 
   // Modal visibility states
   const [showTransportModal, setShowTransportModal] = useState(false);
@@ -111,11 +91,14 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [quoteRes, articlesRes, psRes] = await Promise.all([
+      const [quoteRes, articlesRes, psRes, brRes] = await Promise.all([
         apiClient.get(`/sales-quotes/${quoteId}`),
         apiClient.get('/articles'),
-        apiClient.get('/product-settings').catch(() => ({ data: null }))
+        apiClient.get('/product-settings').catch(() => ({ data: null })),
+        apiClient.get('/settings/business-rules').catch(() => ({ data: null })),
       ]);
+      const schwelle = brRes.data?.parcel_shipping?.free_shipping_threshold;
+      if (schwelle !== undefined && schwelle !== null) setFreiHausSchwelle(schwelle);
       const suppRes = await apiClient.get('/suppliers').catch(() => ({ data: [] }));
       setSuppliers(suppRes.data || []);
       setQuote(quoteRes.data);
@@ -542,6 +525,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       {displayData.items?.map((item, index) => (
         <QuoteItemCard
           key={item.id || index}
+          freiHausSchwelle={freiHausSchwelle}
           item={item}
           index={index}
           editing={editing}
@@ -636,7 +620,8 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
 
       {/* Modals */}
       <NoteTemplateManager show={showTemplateManager} onClose={() => setShowTemplateManager(false)} apiClient={apiClient} toast={toast} onTemplatesChanged={loadNoteTemplates} />
-      <ApprovalModal show={showApprovalModal} onClose={() => setShowApprovalModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} onDataRefresh={loadData} />
+      <ApprovalModal show={showApprovalModal} onClose={() => setShowApprovalModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} onDataRefresh={loadData}
+        productSettings={productSettings} freiHausSchwelle={freiHausSchwelle} />
       <RunningSheetModal show={showRunningSheetModal} onClose={() => setShowRunningSheetModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} onDataRefresh={loadData} />
       <EmailModal show={showEmailModal} onClose={() => setShowEmailModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} onDataRefresh={loadData} />
       <TransportCalculatorModal show={showTransportModal} onClose={() => setShowTransportModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} editing={editing} editForm={editForm} onDataRefresh={loadData} />

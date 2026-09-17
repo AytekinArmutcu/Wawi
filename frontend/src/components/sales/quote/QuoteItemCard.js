@@ -9,10 +9,10 @@ import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
 import AttachmentUploader from '../../shared/AttachmentUploader';
 // Summenlogik liegt in quoteTotals.js, damit das Neuanlage-Formular dieselbe nutzt.
-import { calcItemTotalFromVariants, recalcTotals } from './quoteTotals';
+import { calcItemTotalFromVariants, frachtbetrag, recalcTotals } from './quoteTotals';
 import { taxFactorFromDocument } from '../../../utils/taxRate';
 
-const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories }) => {
+const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories, freiHausSchwelle }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
   const colorCountOptions = productSettings?.color_count_options || [];
@@ -86,14 +86,16 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
     if (editing) {
       const items = [...editForm.items];
       items[index] = { ...items[index], price_per_1000: pricePer1000, unit_price: unitPrice, total_price: totalPrice };
-      const totals = recalcTotals(items, quote?.status, colorCountOptions, taxFactorFromDocument(quote));
+      const totals = recalcTotals(items, quote?.status, colorCountOptions, taxFactorFromDocument(quote),
+                             frachtbetrag(quote, freiHausSchwelle));
       setEditForm({ ...editForm, items, ...totals });
       toast({ title: "Preis übernommen", description: `${label}: ${pricePer1000.toFixed(2)} €/1000` });
     } else {
       try {
         const updatedItems = [...quote.items];
         updatedItems[index] = { ...updatedItems[index], price_per_1000: pricePer1000, unit_price: unitPrice, total_price: totalPrice };
-        const totals = recalcTotals(updatedItems, quote?.status, colorCountOptions, taxFactorFromDocument(quote));
+        const totals = recalcTotals(updatedItems, quote?.status, colorCountOptions, taxFactorFromDocument(quote),
+                                     frachtbetrag(quote, freiHausSchwelle));
         await apiClient.put(endpoint, { ...quote, items: updatedItems, ...totals });
         toast({ title: "Preis übernommen", description: `${label}: ${pricePer1000.toFixed(2)} €/1000` });
         onLoadData();
@@ -511,6 +513,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
 
             {item.variants && item.variants.length > 0 && (
               <QuoteVariantsSection
+                freiHausSchwelle={freiHausSchwelle}
                 variants={editForm.items?.[index]?.variants || item.variants}
                 index={index}
                 quote={quote}
@@ -558,6 +561,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
             {/* Artikel */}
             {item.variants && item.variants.length > 0 && (
               <QuoteVariantsSection
+                freiHausSchwelle={freiHausSchwelle}
                 variants={item.variants}
                 index={index}
                 quote={quote}
@@ -603,7 +607,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
  * nie erreicht wird und alle Änderungen über `setEditForm` in den Formular-State
  * laufen.
  */
-export const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint, colorCountOptions, selectedQuantity = null, taxFactor = null }) => {
+export const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint, colorCountOptions, selectedQuantity = null, taxFactor = null, freiHausSchwelle }) => {
   const [expandedVariant, setExpandedVariant] = useState(null);
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
 
@@ -615,7 +619,10 @@ export const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClien
   // Beleg — dort reicht der Aufrufer den Satz des ausgewaehlten Kunden herein
   // (AUDIT.md #17).
   const satz = taxFactor != null ? taxFactor : taxFactorFromDocument(quote);
-  const recalc = (items) => recalcTotals(items, quote?.status, colorCountOptions, satz);
+  // Die Fracht ist ein **Belegfeld**: eine Positionsaenderung darf sie nicht
+  // aus der Summe kippen (CLAUDE.md §5.6b).
+  const recalc = (items) => recalcTotals(items, quote?.status, colorCountOptions, satz,
+                                         frachtbetrag(quote, freiHausSchwelle));
 
   const selectVariantVk = async (vi, priceStr, label) => {
     const vkPer1000 = parsePrice(priceStr);

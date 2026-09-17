@@ -657,6 +657,31 @@ class PDFService:
                 </tr>
                 """
 
+    @staticmethod
+    def _render_transport_row(pos_counter: int, betrag: float, anbieter: str,
+                              primary: str) -> str:
+        """Die Frachtzeile in der Artikeltabelle von Angebot und AB.
+
+        Dieselbe Darstellung wie die Klischeezeile: die Fracht ist Teil des
+        Nettobetrags und gehoert deshalb in die Tabelle, nicht neben die Summe.
+        """
+        anbieter_div = (
+            f'<div style="font-size:9px; color:#6b7280;">{esc(anbieter)}</div>'
+            if anbieter else ''
+        )
+        return f"""
+                <tr>
+                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600; color: {primary};">{pos_counter}</td>
+                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
+                        <div style="font-weight: 600; color: #1f2937;">Frachtkosten</div>
+                        {anbieter_div}
+                    </td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">1</td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{betrag:.2f} €</td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{betrag:.2f} €</td>
+                </tr>
+                """
+
     def _build_staffed_qty_html(self, staffed_prices: list) -> str:
         """Build stacked quantity HTML for tiered pricing"""
         html = ""
@@ -1003,6 +1028,23 @@ class PDFService:
         # Add cliche total to net_total
         if cliche_total > 0:
             net_total += cliche_total
+
+        # Die Fracht als Position, und damit im Nettobetrag (CLAUDE.md §5.6b).
+        # Die Auswahltabelle darunter (`_build_transport_table_html`) zeigt
+        # weiterhin, **wie** der Betrag zustande kam — sie ist die Herleitung,
+        # diese Zeile die Forderung.
+        from utils.pricing import frachtbetrag
+        angebots_fracht = frachtbetrag(
+            quote,
+            ((business_rules or {}).get("parcel_shipping") or {}).get(
+                "free_shipping_threshold", 900),
+        )
+        if angebots_fracht > 0:
+            pos_counter += 1
+            items_html += self._render_transport_row(
+                pos_counter, angebots_fracht, quote.get('transport_provider'), primary)
+            net_total += angebots_fracht
+
         # Steuerfall aus dem Kunden statt pauschal 19 % (AUDIT.md #17): sonst
         # weist das Angebot Mehrwertsteuer aus, die auf der Rechnung zu
         # demselben Auftrag nicht mehr auftaucht.
@@ -1489,15 +1531,27 @@ class PDFService:
 
         if cliche_total > 0:
             net_total += cliche_total
+
+        # Extract free shipping threshold from business rules
+        parcel_shipping = (business_rules or {}).get("parcel_shipping", {})
+        free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
+
+        # Die Fracht als Position, und damit im Nettobetrag (CLAUDE.md §5.6b).
+        # `frachtbetrag` beruecksichtigt die Frei-Haus-Freigrenze: dort bleibt
+        # `transport_costs` gesetzt, berechnet wird aber nichts.
+        from utils.pricing import frachtbetrag
+        fracht = frachtbetrag(confirmation, free_threshold)
+        if fracht > 0:
+            pos_counter += 1
+            items_html += self._render_transport_row(
+                pos_counter, fracht, confirmation.get('transport_provider'), primary)
+            net_total += fracht
+
         # Wie beim Angebot: der Kunde entscheidet den Steuerfall (AUDIT.md #17).
         from utils.tax import resolve_tax_case
         fall = resolve_tax_case(19.0, customer_data)
         tax_total = round(net_total * fall.rate / 100, 2)
         gross_total = net_total + tax_total
-
-        # Extract free shipping threshold from business rules
-        parcel_shipping = (business_rules or {}).get("parcel_shipping", {})
-        free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
 
         return oc_tpl.render(
             confirmation=confirmation, customer_name=customer_name,

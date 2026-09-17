@@ -105,7 +105,8 @@ from .variants import (  # noqa: F401
     find_duplicate_variant,
 )
 
-from .pricing import load_cliche_multipliers  # noqa: F401
+from .pricing import (belegfracht, load_cliche_multipliers,  # noqa: F401
+                     load_frei_haus_schwelle)
 from .datev import ensure_accounts, load_datev_config  # noqa: F401
 
 from .weight_rules import (  # noqa: F401
