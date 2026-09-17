@@ -30,7 +30,7 @@ const ShippingInfoBadge = ({ items }) => {
           {info.delivery_address && <div><span className="text-gray-500">Lieferadresse:</span> <span className="font-medium">{info.delivery_address}</span></div>}
           {info.delivery_country && <div><span className="text-gray-500">Land:</span> <span className="font-medium">{info.delivery_country}</span></div>}
           {info.delivery_terms && <div><span className="text-gray-500">Lieferbed.:</span> <span className="font-medium">{info.delivery_terms}</span></div>}
-          {info.delivery_time && <div><span className="text-gray-500">Lieferzeit:</span> <span className="font-medium">{info.delivery_time}</span></div>}
+          {info.delivery_time && <div><span className="text-gray-500">Anlieferzeiten:</span> <span className="font-medium">{info.delivery_time}</span></div>}
           {info.calendar_week_request && <div><span className="text-gray-500">KW-Wunsch:</span> <span className="font-medium">KW {info.calendar_week_request}</span></div>}
           {info.shipping_conditions && <div><span className="text-gray-500">Versand:</span> <span className="font-medium">{info.shipping_conditions}</span></div>}
           {info.labels && <div><span className="text-gray-500">Etiketten:</span> <span className="font-medium">{info.labels}</span></div>}
