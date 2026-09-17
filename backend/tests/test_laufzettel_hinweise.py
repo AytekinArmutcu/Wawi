@@ -22,7 +22,8 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
 from utils.laufzettel import (  # noqa: E402
-    HINWEISE, REIHENFOLGE, hinweis, lieferanten_hinweise, sprache_des_lieferanten,
+    HINWEISE, NEUTRALE_ETIKETTEN, REIHENFOLGE, etiketten_text, hinweis,
+    lieferanten_hinweise, sprache_des_lieferanten,
 )
 from routes.helpers.laufzettel import angebots_id  # noqa: E402
 
@@ -144,3 +145,41 @@ def test_die_migration_ueberschreibt_kein_gesetztes_kennzeichen():
               "migrate_running_sheet_neutral_labels.py").read_text(encoding="utf-8")
     assert 'if "neutral_labels" in sheet:' in quelle
     assert "continue" in quelle
+
+
+# ---------------------------------------------------------------------------
+# Die Etiketten-Angabe fuer Verbraucher ohne eigenes Kennzeichen
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("neutral,freitext,erwartet", [
+    (True,  "Frei Haus", "neutrale Etiketten, Frei Haus"),
+    (True,  None,        "neutrale Etiketten"),
+    (True,  "",          "neutrale Etiketten"),
+    (True,  "   ",       "neutrale Etiketten"),
+    (False, "Frei Haus", "Frei Haus"),
+    (False, None,        None),
+    (False, "",          None),
+])
+def test_etiketten_text(neutral, freitext, erwartet):
+    assert etiketten_text(neutral, freitext) == erwartet
+
+
+def test_der_wareneingang_verliert_die_neutralen_etiketten_nicht():
+    """Regression vom 2026-09-17.
+
+    Der Wareneingang reicht `shipping_info.labels` als **Zeichenkette** weiter.
+    Als das Kennzeichen eingefuehrt wurde, verschwand die Angabe aus dem
+    Freitext — und damit lautlos aus dem Fracht-Badge, obwohl sie am Laufzettel
+    angehakt war. Beide Zweige muessen deshalb ueber `etiketten_text` gehen.
+    """
+    quelle = (BACKEND / "routes" / "warehouse.py").read_text(encoding="utf-8")
+    assert quelle.count("etiketten_text(") >= 2,         "nicht beide Zweige (Laufzettel und Kundenstamm) fuehren zusammen"
+    assert '"neutral_labels": 1' in quelle,         "das Kennzeichen wird gar nicht erst aus der Datenbank gelesen"
+    # Kein zweiter, handgeschriebener Literal-Zweig mehr
+    assert 'label_parts.append("neutrale Etiketten")' not in quelle
+
+
+def test_die_formulierung_steht_an_einer_stelle():
+    """`NEUTRALE_ETIKETTEN` ist die Quelle - nicht ein Literal je Verbraucher."""
+    assert NEUTRALE_ETIKETTEN == "neutrale Etiketten"
+    assert HINWEISE["neutral_labels"]["de"].startswith("Etiketten neutral")

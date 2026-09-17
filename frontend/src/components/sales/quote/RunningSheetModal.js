@@ -3,6 +3,41 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Loader2 } from 'lucide-react';
 
+/**
+ * Die Anschrift, an die geliefert wird.
+ *
+ * **Die Lieferadresse des Kunden hat Vorrang** vor der Rechnungsanschrift: wer
+ * eine eigene gepflegt hat, will genau dorthin beliefert werden. Vorher stand
+ * im Laufzettel immer die Rechnungsanschrift — bei jedem Kunden, dessen Ware
+ * woandershin geht, also die falsche.
+ *
+ * Genommen wird die erste; dieselbe Regel benutzt schon die Rechnung
+ * (`routes/invoices.py`). Ohne eigene Lieferadresse bleibt es bei der
+ * Rechnungsanschrift.
+ */
+const ersteLieferadresse = (kunde) => (kunde?.delivery_addresses || [])[0] || null;
+
+const lieferanschrift = (kunde) => {
+  const a = ersteLieferadresse(kunde) || kunde?.billing_address;
+  if (!a) return '';
+  return `${a.street || ''}, ${a.postal_code || ''} ${a.city || ''}`.trim();
+};
+
+const lieferland = (kunde) =>
+  (ersteLieferadresse(kunde) || kunde?.billing_address)?.country || 'Deutschland';
+
+/**
+ * Versandhinweis aus dem Kundenstamm.
+ *
+ * Heute nur die Hebebühne („Mit Hebebühne" im Kundenformular). Das Lager muss
+ * das wissen, **bevor** der LKW vor Ort steht.
+ *
+ * Nur eine **Vorbelegung** des Freitextfelds: wer dort schon etwas stehen hat,
+ * behält es. Im Fracht-Badge steht die Hebebühne zusätzlich als eigene Zeile,
+ * die direkt aus dem Kunden kommt — dort erscheint sie also zweimal.
+ */
+const versandhinweis = (kunde) => (kunde?.has_loading_dock ? 'Mit Hebebühne' : '');
+
 const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolveProperty, onDataRefresh }) => {
   const [runningSheetForm, setRunningSheetForm] = useState({
     customer_name: '', country: 'Deutschland', contact_person: '',
@@ -158,10 +193,8 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
             price: getApprovedPrice(item)
           }));
 
-      const custAddr = customerData?.billing_address
-        ? `${customerData.billing_address.street}, ${customerData.billing_address.postal_code} ${customerData.billing_address.city}`
-        : '';
-      const custCountry = customerData?.billing_address?.country || 'Deutschland';
+      const custAddr = lieferanschrift(customerData);
+      const custCountry = lieferland(customerData);
       const custContact = customerData?.contacts?.[0] ? `${customerData.contacts[0].first_name} ${customerData.contacts[0].last_name}` : '';
       // 'neutrale Etiketten' gehört jetzt ins Kennzeichen, nicht mehr in den
       // Freitext — sonst stünde dieselbe Aussage zweimal im Laufzettel und
@@ -187,11 +220,15 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
         // Kennzeichen (`false`) darf der Kunde nicht wieder anhaken.
         neutral_labels: sheet.neutral_labels ?? !!customerData?.neutral_labels,
         labels: sheet.labels || custLabels,
-        shipping_conditions: sheet.shipping_conditions || '',
+        // Hebebühne aus dem Kundenstamm — das Lager muss wissen, ob der
+        // Kunde eine hat, bevor der LKW dort steht.
+        shipping_conditions: sheet.shipping_conditions || versandhinweis(customerData),
         sample_enol: sheet.sample_enol || '',
         delivery_terms: sheet.delivery_terms || custPalletLabel,
         price: sheet.price || quote.total_amount || '',
-        delivery_time: sheet.delivery_time || '',
+        // Anlieferzeiten des Kunden ("Mo-Fr 8:00-16:00") — das Lager
+        // braucht sie beim Verschicken (CLAUDE.md §5.13).
+        delivery_time: sheet.delivery_time || customerData?.delivery_times || '',
         calendar_week_request: sheet.calendar_week_request || '',
         order_confirmation_email: sheet.order_confirmation_email || customerData?.email_order_confirmation || '',
         invoice_email: sheet.invoice_email || customerData?.email_invoices || '',
@@ -232,16 +269,15 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
           price: getApprovedPrice(item)
         })),
         print_approval: '',
-        delivery_address: customerData.billing_address ?
-          `${customerData.billing_address.street}, ${customerData.billing_address.postal_code} ${customerData.billing_address.city}` : '',
-        delivery_country: customerData.billing_address?.country || 'Deutschland',
+        delivery_address: lieferanschrift(customerData),
+        delivery_country: lieferland(customerData),
         neutral_labels: !!customerData.neutral_labels,
         labels: labelParts.join(', '),
-        shipping_conditions: '',
+        shipping_conditions: versandhinweis(customerData),
         sample_enol: '',
         delivery_terms: palletLabel,
         price: quote.total_amount,
-        delivery_time: '',
+        delivery_time: customerData.delivery_times || '',
         calendar_week_request: '',
         order_confirmation_email: customerData.email_order_confirmation || '',
         invoice_email: customerData.email_invoices || '',
@@ -376,7 +412,7 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
                   <Input className="h-9 text-sm flex-1" value={runningSheetForm.delivery_terms} onChange={(e) => setRunningSheetForm({...runningSheetForm, delivery_terms: e.target.value})} placeholder="z.B. Europalette, Frei Haus" data-testid="running-sheet-delivery-terms" />
                 </div>
                 <div className="flex items-center gap-3">
-                  <label className="w-28 text-sm text-gray-600 font-medium">Lieferzeit:</label>
+                  <label className="w-28 text-sm text-gray-600 font-medium">Anlieferzeiten:</label>
                   <Input className="h-9 text-sm flex-1" value={runningSheetForm.delivery_time} onChange={(e) => setRunningSheetForm({...runningSheetForm, delivery_time: e.target.value})} />
                 </div>
                 <div className="flex items-center gap-3">

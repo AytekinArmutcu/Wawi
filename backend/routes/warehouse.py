@@ -10,6 +10,7 @@ import logging
 from pymongo import ReturnDocument
 
 from models import User
+from utils.laufzettel import etiketten_text
 from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers import (
@@ -988,7 +989,8 @@ async def get_packing_items(current_user: User = Depends(get_current_user)):
         sheets = await db.running_sheets.find(
             {"quote_id": {"$in": quote_ids}},
             {"_id": 0, "quote_id": 1, "delivery_address": 1, "delivery_country": 1,
-             "labels": 1, "shipping_conditions": 1, "delivery_terms": 1,
+             "labels": 1, "neutral_labels": 1, "shipping_conditions": 1,
+             "delivery_terms": 1,
              "delivery_time": 1, "calendar_week_request": 1, "sample_enol": 1,
              "max_pallet_height": 1}
         ).to_list(len(quote_ids))
@@ -1007,7 +1009,11 @@ async def get_packing_items(current_user: User = Depends(get_current_user)):
             item["shipping_info"] = {
                 "delivery_address": sheet.get("delivery_address"),
                 "delivery_country": sheet.get("delivery_country"),
-                "labels": sheet.get("labels"),
+                # Kennzeichen **und** Freitext. Seit das Kennzeichen die
+                # neutralen Etiketten traegt (CLAUDE.md 5.13), stuende hier
+                # sonst nur noch der Rest - die Angabe waere auf dem Weg ins
+                # Lager verschwunden.
+                "labels": etiketten_text(sheet.get("neutral_labels"), sheet.get("labels")),
                 "shipping_conditions": sheet.get("shipping_conditions"),
                 "delivery_terms": sheet.get("delivery_terms"),
                 "delivery_time": sheet.get("delivery_time"),
@@ -1021,8 +1027,6 @@ async def get_packing_items(current_user: User = Depends(get_current_user)):
             ba = cust.get("billing_address") or {}
             addr = f"{ba.get('street', '')}, {ba.get('postal_code', '')} {ba.get('city', '')}".strip(", ")
             label_parts = []
-            if cust.get("neutral_labels"):
-                label_parts.append("neutrale Etiketten")
             if cust.get("frei_haus"):
                 label_parts.append("Frei Haus")
             pallet_map = {"euro_pallet": "Europalette", "disposable_pallet": "Einwegpalette"}
@@ -1030,7 +1034,8 @@ async def get_packing_items(current_user: User = Depends(get_current_user)):
             item["shipping_info"] = {
                 "delivery_address": addr if addr else None,
                 "delivery_country": ba.get("country"),
-                "labels": ", ".join(label_parts) if label_parts else None,
+                "labels": etiketten_text(cust.get("neutral_labels"),
+                                        ", ".join(label_parts)),
                 "delivery_terms": delivery_terms or None,
                 "max_pallet_height": max_ph,
                 "has_loading_dock": cust.get("has_loading_dock", False),

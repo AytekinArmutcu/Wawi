@@ -1556,6 +1556,41 @@ der Mail.
   `order`-dict: ein Feld im Beleg lüde dazu ein, sie versehentlich
   mitzuschreiben, und damit wäre die Ableitung wieder eine Kopie.
 
+**Was der Laufzettel aus dem Kundenstamm zieht** (Vorbelegung, nur in leere
+Felder — gefüllte bleiben stehen):
+
+| Laufzettel | Quelle |
+|---|---|
+| Lieferadresse und Land | **erste `delivery_addresses`**, sonst `billing_address` |
+| Anlieferzeiten | `delivery_times` („Mo-Fr 8:00-16:00") |
+| Versand | `has_loading_dock` → „Mit Hebebühne" |
+| Etiketten (Kennzeichen) | `neutral_labels` |
+| Sonstiges | `frei_haus` → „Frei Haus" |
+| Lieferbedingungen | `pallet_type` |
+| Max. Palettenhöhe | `max_pallet_height` |
+| Zahlungsziel, AB- und RG-Mail, Kundennummer, Land, Ansprechpartner | gleichnamige Felder |
+
+- **Die Lieferadresse hat Vorrang vor der Rechnungsanschrift.** Bis 2026-09-17
+  stand immer die Rechnungsanschrift im Laufzettel — bei jedem Kunden, dessen
+  Ware woandershin geht, also die falsche. Genommen wird die **erste**
+  Lieferadresse; dieselbe Regel benutzt `routes/invoices.py` seit jeher.
+- **„Anlieferzeiten", nicht „Lieferzeit".** Das Feld heißt technisch
+  `delivery_time`, meint aber das Zeitfenster des Kunden und **nicht** die
+  Produktionsdauer. Die steckt an der Angebotsposition
+  (`supplier_delivery_time_min/max`, in Wochen) und hat mit dem Laufzettel
+  nichts zu tun. Die Anzeigetexte sind an allen fünf Stellen umbenannt, der
+  Feldname bleibt (§11).
+- **Die Hebebühne steht zweimal.** Als Text im Versandfeld des Laufzettels
+  *und* als eigene Zeile im Fracht-Badge, die direkt aus dem Kunden kommt.
+  Die Zeile ist die verlässliche; der Text ist eine Momentaufnahme.
+
+> **Der Wareneingang bekommt die Etiketten als *Text*.** `shipping_info.labels`
+> ist eine Zeichenkette, kein Kennzeichen. Seit `neutral_labels` eigenständig
+> ist, muss `utils/laufzettel.etiketten_text(kennzeichen, freitext)` beides
+> zusammenführen — sonst verschwindet die Angabe lautlos aus dem Fracht-Badge,
+> obwohl sie am Laufzettel angehakt ist. Genau das ist am 2026-09-17 kurzzeitig
+> passiert; beide Zweige in `warehouse.py` gehen jetzt über den Helfer.
+
 > Was das **nicht** kann: den Hinweis für einen einzelnen Lieferanten anders
 > formulieren. Führt ein Angebot zu zwei Bestellungen bei zwei Lieferanten,
 > bekommen beide denselben Satz in ihrer Sprache. Wer dort etwas anderes

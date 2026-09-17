@@ -51,7 +51,7 @@ const ViewRunningSheetModal = ({ sheet, onClose }) => {
                 <ReadOnlyField label="Lieferadresse" value={sheet.delivery_address} />
                 <ReadOnlyField label="Land" value={sheet.delivery_country} />
                 <ReadOnlyField label="Lieferbed." value={sheet.delivery_terms} />
-                <ReadOnlyField label="Lieferzeit" value={sheet.delivery_time} />
+                <ReadOnlyField label="Anlieferzeiten" value={sheet.delivery_time} />
                 <ReadOnlyField label="KW-Wunsch" value={sheet.calendar_week_request} />
                 <ReadOnlyField label="Etiketten" value={sheet.neutral_labels ? 'neutral' : null} />
                 <ReadOnlyField label="Sonstiges" value={sheet.labels} />

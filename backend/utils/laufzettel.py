@@ -71,6 +71,32 @@ def lieferanten_hinweise(laufzettel: dict | None,
     return texte
 
 
+#: Wie „neutrale Etiketten" im Klartext heisst. An **einer** Stelle, weil der
+#: Satz sowohl aus dem Laufzettel-Kennzeichen als auch aus dem Kundenstamm
+#: entstehen kann (Wareneingang, Fracht-Badge) und beide gleich lauten muessen.
+NEUTRALE_ETIKETTEN = "neutrale Etiketten"
+
+
+def etiketten_text(neutral: bool, freitext: str | None = None) -> str | None:
+    """Etiketten-Angabe als **ein** Text, fuer Anzeigen ohne eigenes Kennzeichen.
+
+    Das Kennzeichen kommt zuerst, danach der Freitext des Laufzettels
+    („Frei Haus" und Aehnliches). ``None``, wenn beides leer ist.
+
+    Gebraucht wird das dort, wo ein Verbraucher nur ein Textfeld hat — der
+    Wareneingang reicht `shipping_info.labels` als Zeichenkette weiter. Ohne
+    diese Zusammenfuehrung waere die Angabe seit der Umstellung auf das
+    Kennzeichen (2026-09-17) dort **verschwunden**: der Text enthaelt sie nicht
+    mehr, und das Kennzeichen kannte der Wareneingang nicht.
+    """
+    teile = []
+    if neutral:
+        teile.append(NEUTRALE_ETIKETTEN)
+    if (freitext or "").strip():
+        teile.append(freitext.strip())
+    return ", ".join(teile) if teile else None
+
+
 def sprache_des_lieferanten(lieferant: dict | None) -> str:
     """`supplier.language`, auf eine bekannte Sprache normalisiert."""
     wert = ((lieferant or {}).get("language") or "").strip().lower()
