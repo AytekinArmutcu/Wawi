@@ -1055,6 +1055,21 @@ freigegebene Variante (selected_quantity → selected_vk_per_1000)
 > Funktionen fest: jede muss `invoice_position_price` rufen und darf keine
 > eigene `÷ 1000 ×`-Formel enthalten.
 
+> **`color_count` ist ein Optionswert, keine Zahl** — in allen Modellen
+> `Optional[str]`. Die Farbanzahl kommt aus Einstellungen → Produkt und darf
+> ein Kürzel sein („fz", „fz2"); `resolve_cliche_multiplier` schlägt über
+> `str(color_count)` nach. `models/invoice.py` führte sie bis 2026-09-18 als
+> `int`, und weil die Rechnungsliste an einem `response_model` hängt, fiel
+> jeder Beleg mit einem Kürzel **stumm** aus der Antwort — angelegt, aber
+> unsichtbar. `tests/test_farbanzahl_typ.py` geht alle Modelle durch.
+>
+> **Was die Liste nicht lesen kann, meldet sie.** `X-Unreadable-Count` und
+> `X-Unreadable` stehen im Kopf der Antwort (und in `expose_headers`), die
+> Oberfläche sagt es weiter. Ein Platzhalter in der Liste geht nicht — das
+> `response_model` ließe die *ganze* Liste mit 500 scheitern —, aber ein
+> lautloser Ausfall ist keine Lösung: gesucht wird sonst nichts, weil niemand
+> den fehlenden Beleg vermisst (AUDIT.md #33).
+
 ### 5.7 DATEV-Export
 
 Buchhaltung → **DATEV-Export**: Zeitraum wählen, Vorschau prüfen, herunterladen.

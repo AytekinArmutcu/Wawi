@@ -138,7 +138,10 @@ app.add_middleware(
     # gekappt wurde (AUDIT.md #20) - ohne diese Zeile saehe sie im
     # Entwicklungs-Setup (anderer Origin) nichts davon.
     expose_headers=["Content-Disposition", "X-EInvoice-Status", "X-EInvoice-Errors",
-                    "X-Total-Count", "X-Truncated"],
+                    "X-Total-Count", "X-Truncated",
+                    # Belege, die sich nicht lesen lassen und deshalb aus der
+                    # Liste fallen - ohne den Header bliebe das unsichtbar.
+                    "X-Unreadable-Count", "X-Unreadable"],
 )
 
 @app.on_event("startup")

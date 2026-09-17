@@ -124,8 +124,21 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
     try {
       const res = await apiClient.get('/invoices', { params: jahr ? { jahr } : {} });
       setInvoices((res.data || []).filter(i => i.invoice_type === 'outgoing'));
+      // Belege, die der Server nicht lesen konnte, fehlen in dieser Liste —
+      // sie sind aber **da**. Genau so verschwanden am 2026-09-18 zwei
+      // automatisch erzeugte Rechnungen, und es sah aus, als wäre beim
+      // Warenausgang gar keine entstanden. Eine Lücke, die niemand sieht, ist
+      // schlimmer als eine, die gemeldet wird.
+      const unlesbar = res.headers?.['x-unreadable-count'];
+      if (unlesbar && Number(unlesbar) > 0) {
+        toast({
+          title: `${unlesbar} Rechnung(en) nicht darstellbar`,
+          description: `${res.headers['x-unreadable'] || ''} — angelegt, aber nicht lesbar. Bitte melden.`,
+          variant: 'destructive',
+        });
+      }
     } catch (e) { console.error('Fehler beim Laden der Rechnungen:', e); }
-  }, [apiClient, jahr]);
+  }, [apiClient, jahr, toast]);
 
   useEffect(() => {
     fetchInvoices();

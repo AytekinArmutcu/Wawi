@@ -263,6 +263,7 @@ async def get_invoices(antwort: Response, q: str = "", jahr: int = 0,
     cliche_multipliers = await load_cliche_multipliers(db)
 
     result = []
+    unlesbar = []
     for inv_data in invoices:
         try:
             invoice = Invoice(**inv_data)
@@ -284,14 +285,27 @@ async def get_invoices(antwort: Response, q: str = "", jahr: int = 0,
         except Exception as e:
             # Ein Dokument mit Legacy-Wert verschwand hier **stumm** aus der Liste
             # (AUDIT.md #33) - waehrend z. B. der DATEV-Export es roh liest und
-            # weiter exportiert. Jetzt steht es wenigstens im Log.
+            # weiter exportiert.
             #
             # Einen Platzhalter mitzuliefern, wie der Befund vorschlaegt, geht
             # hier **nicht**: der Endpunkt haengt an einem `response_model`, und
             # ein unvollstaendiges Objekt liesse die *ganze* Liste mit 500
             # scheitern - schlimmer als der stille Ausfall eines Eintrags.
+            #
+            # Das Log allein genuegte aber nicht: am 2026-09-18 fehlten zwei
+            # automatisch erzeugte Rechnungen in der Uebersicht, und der Befund
+            # lautete „aus dem Warenausgang wird keine Rechnung erstellt" - sie
+            # war angelegt, nur nicht zu sehen. Die **Zahl** der verschluckten
+            # Belege steht deshalb im Kopf der Antwort; die Oberflaeche sagt es
+            # weiter. Niemand liest Serverlogs, um eine fehlende Rechnung zu
+            # suchen, die er gar nicht vermisst.
             logger.warning("invoice %s laesst sich nicht lesen: %s", inv_data.get("id"), e)
+            unlesbar.append(inv_data.get("invoice_number") or inv_data.get("id"))
             continue
+
+    if unlesbar:
+        antwort.headers["X-Unreadable-Count"] = str(len(unlesbar))
+        antwort.headers["X-Unreadable"] = ", ".join(str(n) for n in unlesbar[:10])
 
     return result
 

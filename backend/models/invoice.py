@@ -42,7 +42,15 @@ class InvoiceItem(BaseModel):
 
     # Print
     print_sides: Optional[str] = None
-    color_count: Optional[int] = None
+    # **Kein `int`.** `color_count` ist der Wert einer Farbanzahl-Option aus
+    # Einstellungen -> Produkt, und die darf ein Kuerzel sein ("fz", "fz2") —
+    # genau darauf loest `resolve_cliche_multiplier` den Klischee-Faktor auf.
+    # Alle uebrigen Modelle fuehren das Feld als `str`; hier stand ein `int`,
+    # und damit scheiterte `Invoice(**dokument)` an jedem Beleg mit einem
+    # solchen Kuerzel. Die Rechnungsliste haengt an einem `response_model` und
+    # liess den Eintrag **stumm** verschwinden (AUDIT.md #33): die Rechnung war
+    # angelegt, im System aber nicht mehr zu sehen.
+    color_count: Optional[str] = None
     print_motif: Optional[str] = None  # Druckmotiv
 
     # Produkt-Template (dynamic properties)
@@ -98,7 +106,7 @@ class InvoiceItemCreate(BaseModel):
     material_look: Optional[str] = None
     compound_materials: Optional[list] = None
     print_sides: Optional[str] = None
-    color_count: Optional[int] = None
+    color_count: Optional[str] = None   # Optionswert, kein Zahlenwert (s. InvoiceItem)
     print_motif: Optional[str] = None
     bottom_width: Optional[float] = None
     bottom_fold: Optional[float] = None
