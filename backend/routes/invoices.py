@@ -153,6 +153,16 @@ async def folgebelege_der_rechnung(db, invoice: dict) -> list:
         {"invoice_id": rid}, {"_id": 0, "dunning_number": 1}).to_list(50)
     treffer += [m.get("dunning_number") or "Mahnung" for m in mahnungen]
 
+    # Die Provision haengt am Umsatz **dieser** Rechnung (`Commission.invoice_id`
+    # ist Pflichtfeld). Ohne sie behauptet die Provisionsabrechnung eine
+    # Beteiligung an einem Verkauf, den es im System nicht mehr gibt - die
+    # Abrechnung zeigt dort seit jeher schlicht „Unknown" statt einer
+    # Belegnummer. Sie stand bis 2026-09-18 nicht in dieser Liste; das war eine
+    # Luecke, kein Vorsatz.
+    provisionen = await db.commissions.find(
+        {"invoice_id": rid}, {"_id": 0, "id": 1, "commission_amount": 1}).to_list(50)
+    treffer += [f"Provision ueber {p.get('commission_amount')} EUR" for p in provisionen]
+
     return treffer
 
 
@@ -387,8 +397,46 @@ async def delete_invoice(invoice_id: str, current_user: User = Depends(get_curre
                     + ", ".join(folgebelege) + ")."),
         )
     
+    # **Erst die Verweise, dann der Beleg.** Es gibt keine Mongo-Transaktion
+    # (CLAUDE.md §5.5c), einer der beiden Schritte kann also allein scheitern.
+    # Bleibt danach ein Verweis auf eine geloeschte Rechnung stehen, behauptet
+    # die Karte im Warenausgang eine Rechnung, die es nicht gibt - genau der
+    # Fall vom 2026-09-18. Bleibt umgekehrt die Rechnung stehen, waehrend der
+    # Verweis weg ist, sieht man sie weiterhin in der Liste und kann es
+    # wiederholen. Von beiden Halbzustaenden ist der zweite der harmlose.
+    #
+    # Geschrieben wird gezielt ueber die **ID** der Rechnung, nicht ueber ihre
+    # Nummer: die Nummer bleibt als Luecke im Nummernkreis stehen (§5.3) und
+    # koennte theoretisch an einem Altbeleg haengen.
+    geloeste_frachten = await db.registered_freight.update_many(
+        {"invoice_id": invoice_id},
+        {"$set": {"invoice_id": None, "invoice_number": None}},
+    )
+
+    # Ein Storno ist selbst loeschbar (Status `sent`), und sein Original traegt
+    # `storno_invoice_id` + `storno_invoice_number`. Blieb der Verweis stehen,
+    # zeigte eine stornierte Rechnung dauerhaft auf ein Dokument, das es nicht
+    # mehr gibt - und liess sich nicht heilen, weil sie in einem Endstand steht
+    # und `assert_aenderbar` jede Aenderung ablehnt (§5.6a).
+    #
+    # **Der Status bleibt `storniert`.** Geloescht wurde das Storno-*Dokument*,
+    # nicht die Stornierung: der Vorgang hat stattgefunden. Ein zweites Storno
+    # entsteht dadurch nicht - `create_storno` filtert auf
+    # `status != "storniert"`, nicht allein auf den leeren Verweis.
+    geheiltes_original = 0
+    if invoice.get("storno_of_invoice_id"):
+        geheilt = await db.invoices.update_one(
+            {"id": invoice["storno_of_invoice_id"], "storno_invoice_id": invoice_id},
+            {"$set": {"storno_invoice_id": None, "storno_invoice_number": None}},
+        )
+        geheiltes_original = geheilt.modified_count
+
     await db.invoices.delete_one({"id": invoice_id})
-    return {"message": "Invoice deleted successfully"}
+    return {
+        "message": "Invoice deleted successfully",
+        "frachten_ohne_rechnung": geloeste_frachten.modified_count,
+        "original_verweis_geloest": geheiltes_original,
+    }
 
 
 # ============================================================================

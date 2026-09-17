@@ -213,8 +213,21 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
 
   const handleDelete = async (id) => {
     if ((await confirm('Rechnung wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.'))) {
-      try { await apiClient.delete(`/invoices/${id}`); fetchInvoices(); }
-      catch (e) { zeigeFehler(e, 'Fehler beim Löschen'); }
+      try {
+        const res = await apiClient.delete(`/invoices/${id}`);
+        // Der Server räumt die Verweise auf die gelöschte Rechnung mit ab.
+        // Das gehört gesagt: eine Fracht, die eben noch eine Rechnungsnummer
+        // trug, trägt hinterher keine mehr — wer das im Warenausgang sieht,
+        // soll wissen, warum.
+        const frachten = res.data?.frachten_ohne_rechnung || 0;
+        if (frachten > 0) {
+          toast({
+            title: 'Rechnung gelöscht',
+            description: `${frachten} Fracht${frachten > 1 ? 'en zeigen' : ' zeigt'} jetzt auf keine Rechnung mehr.`,
+          });
+        }
+        fetchInvoices();
+      } catch (e) { zeigeFehler(e, 'Fehler beim Löschen'); }
     }
   };
 
