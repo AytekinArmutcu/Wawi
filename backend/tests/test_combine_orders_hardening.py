@@ -57,7 +57,7 @@ async def cleanup(ids):
 def main():
     tok = requests.post(
         f"{BASE}/auth/login",
-        json={"email": "admin@test.de", "password": "admin123"},
+        json={"email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"), "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")},
     ).json()["access_token"]
 
     supplier_a = "sup-a-" + uuid.uuid4().hex[:6]

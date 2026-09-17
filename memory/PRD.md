@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Testzugang kommt aus der Umgebung – 2026-09-17
 - Aufräumen: tote Dateien, native Dialoge, Abhängigkeiten – 2026-09-16
 - PRD nach Monaten aufgeteilt – 2026-09-16
 - CLAUDE.md gegen den Code-Stand abgeglichen – 2026-09-16

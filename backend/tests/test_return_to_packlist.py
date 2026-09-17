@@ -13,7 +13,7 @@ BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 def headers():
     r = requests.post(
         f"{BASE_URL}/api/auth/login",
-        json={"email": "admin@test.de", "password": "admin123"},
+        json={"email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"), "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")},
         timeout=15,
     )
     assert r.status_code == 200, r.text

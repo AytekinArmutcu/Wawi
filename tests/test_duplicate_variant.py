@@ -28,8 +28,8 @@ class TestDuplicateVariantDetection:
     def auth_token(self):
         """Get authentication token"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert response.status_code == 200, f"Login failed: {response.text}"
         data = response.json()
@@ -83,8 +83,8 @@ class TestDuplicateVariantDetection:
     def test_login_functionality(self):
         """Test that login API still works correctly"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         
         assert response.status_code == 200, f"Login failed with status {response.status_code}"
@@ -98,7 +98,7 @@ class TestDuplicateVariantDetection:
         
         # Verify user data
         user = data["user"]
-        assert user["email"] == "admin@test.de", "User email mismatch"
+        assert user["email"] == os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"), "User email mismatch"
         print("✓ Login functionality works correctly")
     
     def test_articles_api_works(self, auth_headers):
@@ -422,8 +422,8 @@ class TestArticleVariantIntegration:
     def auth_headers(self):
         """Get headers with auth token"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert response.status_code == 200
         token = response.json()["access_token"]

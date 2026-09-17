@@ -11,7 +11,7 @@ BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 @pytest.fixture(scope="module")
 def headers():
     r = requests.post(f"{BASE_URL}/api/auth/login",
-                      json={"email": "admin@test.de", "password": "admin123"}, timeout=15)
+                      json={"email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"), "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")}, timeout=15)
     return {"Authorization": f"Bearer {r.json()['access_token']}", "Content-Type": "application/json"}
 
 

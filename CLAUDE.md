@@ -1075,13 +1075,26 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
 - Fehlt das Rechteobjekt ganz, gilt dieselbe Regel wie im Frontend: lesen ja,
   schreiben nein.
 
-> **Die Integrationstests brauchen `admin@test.de` mit `admin123`** — rund 75 Dateien
-> unter `backend/tests/` verdrahten das Passwort fest, statt
-> `TEST_ADMIN_PASSWORD` zu lesen. Auf einer **frischen** Datenbank lässt sich so
-> ein Konto seit der 12-Zeichen-Regel nicht mehr über die API anlegen; entweder
-> den Hash direkt setzen oder die Tests auf die Umgebungsvariable umstellen.
-> Ein bestehender Zugang bleibt unberührt — Anmeldungen werden nicht auf Länge
-> geprüft.
+> **Der Testzugang steht in der Umgebung, nicht im Quelltext** (seit
+> 2026-09-17). Alle 127 Dateien unter `backend/tests/` und `tests/` lesen ihn
+> über `os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")` bzw.
+> `os.environ.get("TEST_ADMIN_PASSWORD", "admin123")`. Weicht das Passwort der
+> Datenbank von der Vorgabe ab, genügt **eine** Variable:
+>
+> ```bash
+> export TEST_ADMIN_PASSWORD='…'
+> ```
+>
+> Vorher verdrahteten 80 Dateien `admin123` fest; ein geändertes Passwort ließ
+> sie ausnahmslos an der Login-Zusicherung scheitern, und zwei Konventionen
+> standen nebeneinander. **Neue Tests nie wieder mit blankem Literal** — die
+> Vorgabe im `os.environ.get` genügt.
+>
+> Auf einer **frischen** Datenbank lässt sich ein Konto mit der alten Vorgabe
+> seit der 12-Zeichen-Regel nicht mehr über die API anlegen; dann entweder den
+> Hash direkt setzen oder `backend/scripts/create_admin.py` mit einem längeren
+> Passwort benutzen und dieses in `TEST_ADMIN_PASSWORD` legen. Ein bestehender
+> Zugang bleibt unberührt — Anmeldungen werden nicht auf Länge geprüft.
 
 > **Bei der Umstellung Pflicht:**
 > `python -m backend.scripts.migrate_user_permissions --apply`. Die alte

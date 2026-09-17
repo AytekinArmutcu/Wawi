@@ -24,8 +24,8 @@ SUPPLIER_ID = "f4c7e4f0-7a32-49c4-b31f-b0c78f245a15"  # Known test supplier
 def auth_token():
     """Get authentication token - login returns 'access_token' not 'token'"""
     response = requests.post(f"{BASE_URL}/api/auth/login", json={
-        "email": "admin@test.de",
-        "password": "admin123"
+        "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+        "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
     })
     assert response.status_code == 200, f"Login failed: {response.text}"
     data = response.json()

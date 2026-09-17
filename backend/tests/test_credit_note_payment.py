@@ -27,8 +27,8 @@ class TestCreditNotePayment:
         
         # Login
         response = self.session.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert response.status_code == 200, f"Login failed: {response.text}"
         token = response.json().get("access_token")
@@ -251,8 +251,8 @@ class TestCreditNotePaymentReset:
         self.session.headers.update({"Content-Type": "application/json"})
         
         response = self.session.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert response.status_code == 200
         token = response.json().get("access_token")

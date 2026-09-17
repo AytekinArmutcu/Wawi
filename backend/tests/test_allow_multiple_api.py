@@ -12,7 +12,7 @@ import requests
 import pytest
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "http://localhost:8001").rstrip("/")
-ADMIN = {"email": "admin@test.de", "password": "admin123"}
+ADMIN = {"email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"), "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")}
 
 
 @pytest.fixture(scope="module")

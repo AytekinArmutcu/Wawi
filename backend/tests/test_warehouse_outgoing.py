@@ -27,8 +27,8 @@ class TestOutgoingAuth:
     def auth_headers(self):
         """Login and get JWT token"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert response.status_code == 200, f"Login failed: {response.text}"
         data = response.json()
@@ -51,8 +51,8 @@ class TestGetOutgoingItems:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -160,8 +160,8 @@ class TestUpdateOutgoingStatus:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -407,8 +407,8 @@ class TestOutgoingStatusLabels:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -444,8 +444,8 @@ class TestOutgoingItemsFilter:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}

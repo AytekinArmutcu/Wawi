@@ -15,8 +15,8 @@ PURCHASE_INQUIRY_ID_WITH_VARIANTS = "71387205-517e-4735-b82c-365163c44fa0"  # EA
 def auth_token():
     """Get authentication token"""
     response = requests.post(f"{BASE_URL}/api/auth/login", json={
-        "email": "admin@test.de",
-        "password": "admin123"
+        "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+        "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
     })
     assert response.status_code == 200, f"Login failed: {response.text}"
     return response.json().get("access_token")

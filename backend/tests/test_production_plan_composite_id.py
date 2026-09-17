@@ -16,7 +16,7 @@ BASE_URL = os.environ.get("REACT_APP_BACKEND_URL").rstrip("/")
 
 @pytest.fixture(scope="module")
 def token():
-    r = requests.post(f"{BASE_URL}/api/auth/login", json={"email": "admin@test.de", "password": "admin123"})
+    r = requests.post(f"{BASE_URL}/api/auth/login", json={"email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"), "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")})
     assert r.status_code == 200, r.text
     return r.json()["access_token"] if "access_token" in r.json() else r.json().get("token")
 

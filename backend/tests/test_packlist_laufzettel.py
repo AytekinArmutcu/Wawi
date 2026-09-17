@@ -24,8 +24,8 @@ class TestPacklistAutoCreation:
     def auth_token(self):
         """Login and get access token"""
         resp = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert resp.status_code == 200, f"Login failed: {resp.text}"
         data = resp.json()
@@ -119,8 +119,8 @@ class TestRunningSheetPDF:
     def auth_token(self):
         """Login and get access token"""
         resp = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert resp.status_code == 200, f"Login failed: {resp.text}"
         data = resp.json()
@@ -165,8 +165,8 @@ class TestWarehouseReceiveAutoCreate:
     @pytest.fixture(scope='class')
     def auth_token(self):
         resp = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert resp.status_code == 200
         data = resp.json()
@@ -222,8 +222,8 @@ class TestPackingItemsWithLaufzettelFields:
     @pytest.fixture(scope='class')
     def auth_token(self):
         resp = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert resp.status_code == 200
         data = resp.json()

@@ -10,8 +10,8 @@ import os
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 
 # Test credentials
-TEST_EMAIL = "admin@test.de"
-TEST_PASSWORD = "admin123"
+TEST_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")
+TEST_PASSWORD = os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
 
 
 class TestAuthEndpoints:

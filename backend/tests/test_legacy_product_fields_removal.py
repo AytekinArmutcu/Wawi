@@ -14,8 +14,8 @@ import pytest
 import requests
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "http://localhost:8001").rstrip("/")
-ADMIN_EMAIL = "admin@test.de"
-ADMIN_PASS = "admin123"
+ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")
+ADMIN_PASS = os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
 
 LEGACY_ARTICLE_FLAGS = {
     "has_die_cut", "has_adhesive_strip", "has_bundling", "has_zip_closure",
