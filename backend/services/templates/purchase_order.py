@@ -38,9 +38,20 @@ from services.pdf_security import esc, esc_deep, esc_multiline
 
 def render(*, company_info, order, supplier_name, supplier_address, supplier_contact,
            items_html, net_total, tax_total, gross_total, order_date,
-           delivery_date, shipping_date, payment_terms, delivery_method, language="de", primary="#86154B"):
+           delivery_date, shipping_date, payment_terms, delivery_method, language="de",
+           laufzettel_hinweise=(), primary="#86154B"):
     order = esc_deep(order)
     t = LANG.get(language, LANG["de"])
+
+    # Hinweise aus dem Laufzettel (CLAUDE.md 5.13). Sie stehen **vor** den
+    # Bemerkungen der Bestellung, im selben Kasten: fuer den Lieferanten ist
+    # beides dasselbe — was er beim Fertigen beachten muss. Abgeleitet und
+    # nicht gespeichert, deshalb kommen sie als Parameter und nicht aus `order`.
+    hinweis_zeilen = [esc(h) for h in (laufzettel_hinweise or []) if h]
+    notiz_text = "<br>".join(hinweis_zeilen)
+    eigene_notiz = order.get("notes", "")
+    if eigene_notiz:
+        notiz_text = f"{notiz_text}<br>{eigene_notiz}" if notiz_text else eigene_notiz
     ci = company_info
 
     company_name = ci.get('company_name') or ci.get('name', '')
@@ -145,7 +156,7 @@ def render(*, company_info, order, supplier_name, supplier_address, supplier_con
                 </tr>
             </table>
 
-            {f'<div style="margin-top: 25px; padding: 12px; background: #f9fafb; border-left: 3px solid {primary}; font-size: 9px; line-height: 1.6;"><strong>{t["notes"]}:</strong><br>{order.get("notes", "")}</div>' if order.get('notes') else ''}
+            {f'<div style="margin-top: 25px; padding: 12px; background: #f9fafb; border-left: 3px solid {primary}; font-size: 9px; line-height: 1.6;"><strong>{t["notes"]}:</strong><br>{notiz_text}</div>' if notiz_text else ''}
 
             <!-- Footer -->
             <div style="position: fixed; bottom: 0; left: 0; right: 0; font-size: 6.5px; color: #6b7280; border-top: 1px solid #d1d5db; padding: 6px 20mm 0 20mm; line-height: 1.6;">

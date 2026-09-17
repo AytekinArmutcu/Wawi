@@ -17,8 +17,8 @@ class TestIndividualPropertySelection:
         """Setup test fixtures"""
         # Login to get token
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert response.status_code == 200, f"Login failed: {response.text}"
         self.token = response.json()["access_token"]
@@ -156,8 +156,8 @@ class TestConversionWithIndividualSelections:
     def setup(self):
         """Setup test fixtures"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert response.status_code == 200
         self.token = response.json()["access_token"]

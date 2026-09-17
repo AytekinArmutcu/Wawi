@@ -23,6 +23,7 @@ from .helpers import (
     generate_storno_number,
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers, inline_pdf,
+    laufzettel_zu_beleg,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     invoice_gross, invoice_totals,
     auskunft, mit_namen,
@@ -2486,6 +2487,24 @@ async def get_invoice_mails(invoice_id: str, current_user: User = Depends(get_cu
     gebraucht, das es nicht gibt.
     """
     return await protokoll(get_db(), "invoice", invoice_id)
+
+@router.get("/invoices/{invoice_id}/running-sheet")
+async def get_invoice_running_sheet(invoice_id: str, current_user: User = Depends(get_current_user)):
+    """Der Laufzettel des zugehoerigen Angebots, oder ``null``.
+
+    Liegt bewusst in **diesem** Router: der Modul-Waechter (CLAUDE.md 5.8)
+    haengt am Router. Der Endpunkt unter `/running-sheets/` gehoert zu `sales`;
+    wer nur Buchhaltung darf, saehe dort ein 403 statt des Laufzettels.
+
+    ``null`` ist ein gueltiges Ergebnis — ein Beleg darf ohne Laufzettel
+    entstehen, und der Laufzettel darf danach noch kommen (CLAUDE.md 5.13).
+    """
+    db = get_db()
+    beleg = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
+    if not beleg:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    return await laufzettel_zu_beleg(db, beleg)
+
 
 
 # ============================================================================

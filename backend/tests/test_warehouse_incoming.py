@@ -27,8 +27,8 @@ class TestAuthentication:
     def auth_token(self):
         """Login and get JWT token"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert response.status_code == 200, f"Login failed: {response.text}"
         data = response.json()
@@ -46,8 +46,8 @@ class TestAuthentication:
     def test_login_success(self):
         """Test that login works with correct credentials"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert response.status_code == 200
         data = response.json()
@@ -61,8 +61,8 @@ class TestWarehouseSuppliers:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -99,8 +99,8 @@ class TestWarehouseWeeks:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -148,8 +148,8 @@ class TestWarehouseItems:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -198,8 +198,8 @@ class TestToleranceCheck:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -316,8 +316,8 @@ class TestReorderEndpoint:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -385,8 +385,8 @@ class TestShiftItemEndpoint:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -463,8 +463,8 @@ class TestDeviationEmailEndpoint:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -494,8 +494,8 @@ class TestReceiveEndpoint:
     def auth_headers(self):
         """Get auth headers"""
         response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}

@@ -16,6 +16,7 @@ import TemplateManagerModal from './purchase-order-detail/TemplateManagerModal';
 import DecorateArticleModal from './purchase-order-detail/DecorateArticleModal';
 import AuditLogCard from '../shared/AuditLogCard';
 import Versandprotokoll from '../shared/Versandprotokoll';
+import LaufzettelKarte from '../shared/LaufzettelKarte';
 import { loadTemplateSchema } from '../shared/templateSchema';
 import { usePrintFiles } from '../shared/usePrintFiles';
 import { buildDecoratableFields } from '../shared/decorationFields';
@@ -399,24 +400,24 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
     }
     setSendingEmail(true);
     try {
-      await Promise.all(
-        recipientEmails.map(email =>
-          apiClient.post(`/purchase-orders/${orderId}/send-email`, {
-            recipient_email: email,
-            subject: emailForm.subject,
-            message: emailForm.message,
-            language: emailLanguage,
-            attachment_ids: selectedAttachments,
-            selected_file_ids: printFiles.selectedIds,
-            custom_attachment: customFileAttachment
-          })
-        )
-      );
+      // **Eine** Mail an alle Empfänger, die sich damit gegenseitig sehen.
+      // Gefahrlos, weil eine Bestellung an genau **einen** Lieferanten geht;
+      // die Einkaufsanfrage gruppiert dagegen je Lieferant (CLAUDE.md §5.9b).
+      await apiClient.post(`/purchase-orders/${orderId}/send-email`, {
+        recipient_emails: recipientEmails,
+        subject: emailForm.subject,
+        message: emailForm.message,
+        language: emailLanguage,
+        attachment_ids: selectedAttachments,
+        selected_file_ids: printFiles.selectedIds,
+        custom_attachment: customFileAttachment
+      });
       const extras = [];
       if (printFiles.selectedIds.length > 0) extras.push(`${printFiles.selectedIds.length} Druckdatei(en)`);
       if (selectedAttachments.length > 0) extras.push(`${selectedAttachments.length} zusätzliche Anlage(n)`);
       const attachmentText = extras.length > 0 ? ` mit ${extras.join(' und ')}` : '';
-      toast({ title: "E-Mail(s) gesendet", description: `Bestellung wurde an ${recipientEmails.length} Empfänger gesendet${attachmentText}` });
+      toast({ title: "E-Mail gesendet",
+              description: `Bestellung ging in einer E-Mail an ${recipientEmails.length} Empfänger${attachmentText}` });
       setShowEmailModal(false);
       loadOrderData();
     } catch (error) {
@@ -615,6 +616,9 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
             insertTemplate={insertTemplate}
             onShowTemplateManager={() => setShowTemplateManager(true)}
           />
+
+          {/* Was beim Angebot vereinbart wurde (CLAUDE.md §5.13) */}
+          <LaufzettelKarte apiClient={apiClient} pfad="/purchase-orders" id={order.id} />
 
           {/* Wohin ist der Beleg gegangen (AUDIT.md #7) */}
           <Versandprotokoll

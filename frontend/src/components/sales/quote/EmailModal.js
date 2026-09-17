@@ -162,24 +162,29 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
     }
     setSendingEmail(true);
     try {
-      await Promise.all(
-        emailForm.recipient_emails.map(email =>
-          apiClient.post(sendEndpoint, {
-            recipient_email: email,
-            subject: emailForm.subject,
-            message: emailForm.message,
-            language: emailLanguage,
-            attachment_ids: selectedAttachments,
-            selected_file_ids: printFiles.selectedIds,
-            custom_attachment: customFileAttachment
-          })
-        )
-      );
+      // **Eine** Mail an alle Empfänger, die sich damit gegenseitig sehen.
+      // Vorher ging je Adresse eine eigene Mail raus, und zwei Postfächer
+      // desselben Kunden wussten nichts voneinander.
+      //
+      // Hier ist das gefahrlos: Angebot und Auftragsbestätigung gehören zu
+      // genau **einem** Kunden. Bei der Einkaufsanfrage ist das anders, die
+      // gruppiert deshalb je Lieferant (CLAUDE.md §5.9b).
+      await apiClient.post(sendEndpoint, {
+        recipient_emails: emailForm.recipient_emails,
+        subject: emailForm.subject,
+        message: emailForm.message,
+        language: emailLanguage,
+        attachment_ids: selectedAttachments,
+        selected_file_ids: printFiles.selectedIds,
+        custom_attachment: customFileAttachment
+      });
       const extras = [];
       if (printFiles.selectedIds.length > 0) extras.push(`${printFiles.selectedIds.length} Druckdatei(en)`);
       if (selectedAttachments.length > 0) extras.push(`${selectedAttachments.length} zusätzliche Anlage(n)`);
       const attachmentText = extras.length > 0 ? ` mit ${extras.join(' und ')}` : '';
-      toast({ title: "E-Mail(s) gesendet", description: `${docLabel} wurde an ${emailForm.recipient_emails.length} Empfänger gesendet${attachmentText}` });
+      const anzahl = emailForm.recipient_emails.length;
+      toast({ title: "E-Mail gesendet",
+              description: `${docLabel} ging in einer E-Mail an ${anzahl} Empfänger${attachmentText}` });
       onClose();
       onDataRefresh();
     } catch (error) {

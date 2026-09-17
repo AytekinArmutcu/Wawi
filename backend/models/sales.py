@@ -558,6 +558,14 @@ class RunningSheet(BaseModel):
     
     delivery_address: Optional[str] = None
     delivery_country: str = "Deutschland"
+    #: Neutrale Etiketten als **Kennzeichen**, nicht als Text.
+    #:
+    #: `labels` daneben bleibt Freitext fuer alles, was sich nicht in ein
+    #: Kennzeichen fassen laesst. Nur ein Kennzeichen laesst sich uebersetzen:
+    #: aus freiem Text liesse sich die Aussage nur zurueckraten, und beim
+    #: ersten Tippfehler stuende auf einer Bestellung nach Ostasien keine
+    #: Etikettenanweisung mehr (CLAUDE.md 5.13).
+    neutral_labels: bool = False
     labels: Optional[str] = None
     shipping_conditions: Optional[str] = None
     sample_enol: Optional[str] = None
@@ -565,7 +573,7 @@ class RunningSheet(BaseModel):
     price: Optional[float] = None
     delivery_time: Optional[str] = None
     calendar_week_request: Optional[int] = None
-    
+
     order_confirmation_email: Optional[str] = None
     invoice_email: Optional[str] = None
     
@@ -589,6 +597,7 @@ class RunningSheetCreate(BaseModel):
     print_approval: Optional[str] = None
     delivery_address: Optional[str] = None
     delivery_country: str = "Deutschland"
+    neutral_labels: bool = False
     labels: Optional[str] = None
     shipping_conditions: Optional[str] = None
     sample_enol: Optional[str] = None

@@ -22,8 +22,8 @@ class TestMultiVariantCalculation:
         
         # Login
         login_response = self.session.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert login_response.status_code == 200, f"Login failed: {login_response.text}"
         token = login_response.json().get("access_token")
@@ -235,8 +235,8 @@ class TestPriceCalculationEndpoint:
         
         # Login
         login_response = self.session.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert login_response.status_code == 200
         token = login_response.json().get("access_token")
@@ -292,8 +292,8 @@ class TestCleanup:
         self.session.headers.update({"Content-Type": "application/json"})
         
         login_response = self.session.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         if login_response.status_code == 200:
             token = login_response.json().get("access_token")

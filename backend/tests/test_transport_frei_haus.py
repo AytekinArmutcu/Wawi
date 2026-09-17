@@ -15,8 +15,8 @@ BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 def auth_token():
     """Get authentication token"""
     response = requests.post(f"{BASE_URL}/api/auth/login", json={
-        "email": "admin@test.de",
-        "password": "admin123"
+        "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+        "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
     })
     if response.status_code == 200:
         return response.json().get("access_token")

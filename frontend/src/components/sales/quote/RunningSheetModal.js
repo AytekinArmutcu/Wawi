@@ -8,7 +8,7 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
     customer_name: '', country: 'Deutschland', contact_person: '',
     customer_number: '', customer_reference: '', articles: [],
     print_approval: '', delivery_address: '', delivery_country: 'Deutschland',
-    labels: '', shipping_conditions: '', sample_enol: '',
+    neutral_labels: false, labels: '', shipping_conditions: '', sample_enol: '',
     delivery_terms: '', price: '', delivery_time: '',
     calendar_week_request: '', order_confirmation_email: '',
     invoice_email: '', payment_terms: '', max_pallet_height: '', miscellaneous: ''
@@ -163,8 +163,10 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
         : '';
       const custCountry = customerData?.billing_address?.country || 'Deutschland';
       const custContact = customerData?.contacts?.[0] ? `${customerData.contacts[0].first_name} ${customerData.contacts[0].last_name}` : '';
+      // 'neutrale Etiketten' gehört jetzt ins Kennzeichen, nicht mehr in den
+      // Freitext — sonst stünde dieselbe Aussage zweimal im Laufzettel und
+      // zweimal auf dem Ausdruck (CLAUDE.md §5.13).
       const custLabelParts = [];
-      if (customerData?.neutral_labels) custLabelParts.push('neutrale Etiketten');
       if (customerData?.frei_haus) custLabelParts.push('Frei Haus');
       const custLabels = custLabelParts.join(', ');
 
@@ -181,6 +183,9 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
         print_approval: sheet.print_approval || '',
         delivery_address: sheet.delivery_address || custAddr,
         delivery_country: sheet.delivery_country || custCountry,
+        // `??` und nicht `||`: ein am Laufzettel bewusst **abgewähltes**
+        // Kennzeichen (`false`) darf der Kunde nicht wieder anhaken.
+        neutral_labels: sheet.neutral_labels ?? !!customerData?.neutral_labels,
         labels: sheet.labels || custLabels,
         shipping_conditions: sheet.shipping_conditions || '',
         sample_enol: sheet.sample_enol || '',
@@ -208,7 +213,6 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
       const customer = await apiClient.get(`/customers/${quote.customer_id}`);
       const customerData = customer.data;
       const labelParts = [];
-      if (customerData.neutral_labels) labelParts.push('neutrale Etiketten');
       if (customerData.frei_haus) labelParts.push('Frei Haus');
 
       const palletTypeMap = { euro_pallet: 'Europalette', disposable_pallet: 'Einwegpalette' };
@@ -231,6 +235,7 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
         delivery_address: customerData.billing_address ?
           `${customerData.billing_address.street}, ${customerData.billing_address.postal_code} ${customerData.billing_address.city}` : '',
         delivery_country: customerData.billing_address?.country || 'Deutschland',
+        neutral_labels: !!customerData.neutral_labels,
         labels: labelParts.join(', '),
         shipping_conditions: '',
         sample_enol: '',
@@ -338,9 +343,29 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
                   <label className="w-28 text-sm text-gray-600 font-medium">Land:</label>
                   <Input className="h-9 text-sm flex-1" value={runningSheetForm.delivery_country} onChange={(e) => setRunningSheetForm({...runningSheetForm, delivery_country: e.target.value})} />
                 </div>
+                {/* Neutrale Etiketten als **Kennzeichen**, nicht als Text:
+                    nur so lässt sich daraus ein Hinweis in der Sprache des
+                    Lieferanten erzeugen (CLAUDE.md §5.13). Das Textfeld
+                    darunter bleibt für alles, was kein Kennzeichen ist. */}
                 <div className="flex items-center gap-3">
                   <label className="w-28 text-sm text-gray-600 font-medium">Etiketten:</label>
-                  <Input className="h-9 text-sm flex-1" value={runningSheetForm.labels} onChange={(e) => setRunningSheetForm({...runningSheetForm, labels: e.target.value})} placeholder="z.B. neutrale Etiketten, Frei Haus" data-testid="running-sheet-labels" />
+                  <label className="flex items-center gap-2 text-sm text-gray-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4"
+                      checked={!!runningSheetForm.neutral_labels}
+                      onChange={(e) => setRunningSheetForm({ ...runningSheetForm, neutral_labels: e.target.checked })}
+                      data-testid="running-sheet-neutral-labels"
+                    />
+                    neutrale Etiketten
+                  </label>
+                  <span className="text-xs text-gray-500">
+                    steht damit auf der Bestellung in der Sprache des Lieferanten
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <label className="w-28 text-sm text-gray-600 font-medium">Sonstiges:</label>
+                  <Input className="h-9 text-sm flex-1" value={runningSheetForm.labels} onChange={(e) => setRunningSheetForm({...runningSheetForm, labels: e.target.value})} placeholder="z.B. Frei Haus" data-testid="running-sheet-labels" />
                 </div>
                 <div className="flex items-center gap-3">
                   <label className="w-28 text-sm text-gray-600 font-medium">Versand:</label>

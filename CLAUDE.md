@@ -1075,13 +1075,26 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
 - Fehlt das Rechteobjekt ganz, gilt dieselbe Regel wie im Frontend: lesen ja,
   schreiben nein.
 
-> **Die Integrationstests brauchen `admin@test.de` mit `admin123`** — rund 75 Dateien
-> unter `backend/tests/` verdrahten das Passwort fest, statt
-> `TEST_ADMIN_PASSWORD` zu lesen. Auf einer **frischen** Datenbank lässt sich so
-> ein Konto seit der 12-Zeichen-Regel nicht mehr über die API anlegen; entweder
-> den Hash direkt setzen oder die Tests auf die Umgebungsvariable umstellen.
-> Ein bestehender Zugang bleibt unberührt — Anmeldungen werden nicht auf Länge
-> geprüft.
+> **Der Testzugang steht in der Umgebung, nicht im Quelltext** (seit
+> 2026-09-17). Alle 127 Dateien unter `backend/tests/` und `tests/` lesen ihn
+> über `os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")` bzw.
+> `os.environ.get("TEST_ADMIN_PASSWORD", "admin123")`. Weicht das Passwort der
+> Datenbank von der Vorgabe ab, genügt **eine** Variable:
+>
+> ```bash
+> export TEST_ADMIN_PASSWORD='…'
+> ```
+>
+> Vorher verdrahteten 80 Dateien `admin123` fest; ein geändertes Passwort ließ
+> sie ausnahmslos an der Login-Zusicherung scheitern, und zwei Konventionen
+> standen nebeneinander. **Neue Tests nie wieder mit blankem Literal** — die
+> Vorgabe im `os.environ.get` genügt.
+>
+> Auf einer **frischen** Datenbank lässt sich ein Konto mit der alten Vorgabe
+> seit der 12-Zeichen-Regel nicht mehr über die API anlegen; dann entweder den
+> Hash direkt setzen oder `backend/scripts/create_admin.py` mit einem längeren
+> Passwort benutzen und dieses in `TEST_ADMIN_PASSWORD` legen. Ein bestehender
+> Zugang bleibt unberührt — Anmeldungen werden nicht auf Länge geprüft.
 
 > **Bei der Umstellung Pflicht:**
 > `python -m backend.scripts.migrate_user_permissions --apply`. Die alte
@@ -1274,6 +1287,70 @@ Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
 > deshalb mit einem **Sucher** über alle Funktionen unter `routes/` fest, die
 > `send_email` rufen — Reihenfolge eingeschlossen.
 
+### 5.9b Mehrere Empfänger in einer Mail
+
+Seit 2026-09-17 gehen mehrere Adressen **desselben Hauses** in einer einzigen
+Mail raus und stehen dort gemeinsam im `To`. Vorher schickte die Oberfläche je
+Adresse einen eigenen Aufruf und damit eine eigene Mail — der Einkauf und die
+Druckdatenabteilung desselben Lieferanten wussten nichts voneinander, und eine
+Antwort ging nur an einen von beiden.
+
+> **Gebündelt wird je Firma, niemals darüber hinaus.** Der Versand-Dialog der
+> Einkaufsanfrage bietet bewusst **alle** Lieferanten an (§5.9). Eine
+> gemeinsame Mail zeigte Lieferant A, dass dieselbe Anfrage beim Wettbewerber
+> liegt. Das ist der eigentliche Grund, warum die Gruppierung existiert — nicht
+> die Zahl der Mails.
+
+| Beleg | Bündelung |
+|---|---|
+| Angebot, Auftragsbestätigung | eine Mail — der Beleg gehört zu **einem** Kunden |
+| Bestellung | eine Mail — sie geht an **einen** Lieferanten |
+| Einkaufsanfrage | **je Lieferant eine**, über `groupRecipientsBySupplier` |
+| frei eingetippte Adresse | je eine eigene — die Firma ist unbekannt, und Raten wäre genau der Fehler |
+
+- **Die Endpunkte nehmen `recipient_emails` als Liste.** `recipient_email`
+  (Einzahl) bleibt als Rückfallweg gültig; ältere Aufrufer und ein Teil der
+  Tests schicken nur den. Beides löst `helpers/versand.empfaenger_liste` auf,
+  das zugleich entdupliziert — dieselbe Adresse zweimal im `To` ist für den
+  Empfänger ein Fehler, keine Betonung.
+- **`pruefe_empfaenger_liste` prüft jede Adresse**, nicht nur die erste. Sonst
+  schützte eine erlaubte Adresse vorn eine fremde dahinter, und die Regel aus
+  §5.9a wäre über einen einzigen Aufruf umgangen. Die erlaubten Adressen lädt
+  es **einmal** und nicht je Empfänger — bei der Einkaufsanfrage
+  (`alle_lieferanten`) liefe sonst der ganze Lieferantenstamm mehrfach durch
+  die Datenbank.
+- **Die Druckdaten einer gemeinsamen Mail sind die Vereinigungsmenge.** Die
+  Auswahl liegt im Dialog weiter je Adresse (`{ email: [file_id] }`); wer eine
+  Datei für eines der Postfächer angehakt hat, will sie beim Lieferanten haben.
+  Eine gemeinsame Mail kann nur *eine* Auswahl tragen.
+- **Ein Protokolleintrag je Empfänger, nicht je Mail** (`protokolliere_viele`).
+  Die Frage des Ernstfalls lautet „welcher Beleg ging an welche Adresse", und
+  die ist nur zu beantworten, wenn jede Adresse einzeln auffindbar bleibt. Dass
+  mehrere Einträge **eine** Mail waren, hält `dispatch_id` fest; `co_recipients`
+  nennt die übrigen Adressen derselben Mail. Die Herkunft steht je Adresse
+  einzeln — eine kann im Stammsatz stehen, die zweite nur auf derselben Domain.
+- **Die Anzeige bündelt wieder** (`shared/Versandprotokoll.jsx`,
+  `gruppiereNachVersand`): eine Zeile je Mail, die Empfänger darin
+  untereinander, jeder mit seiner eigenen Herkunft. Die Überschrift zählt
+  Mails und nennt die Empfängerzahl nur, wenn sie abweicht; die Warnung über
+  fremde Adressen zählt dagegen **Empfänger** — eine fremde Adresse bleibt
+  eine, auch neben zwei erlaubten in derselben Mail. Alle sechs Einbindungen
+  hängen an dieser einen Komponente.
+
+  > **Altbestand hat keine `dispatch_id`.** Alle davon unter `undefined`
+  > zusammenzufassen machte aus der gesamten bisherigen Historie eine einzige
+  > Mail — jeder solche Eintrag bekommt deshalb seinen eigenen Schlüssel.
+- `services/email_service.send_email` nimmt `to` als Adresse **oder** Liste;
+  Resend erwartet ohnehin ein Array.
+
+> `tests/test_versandprotokoll.py` prüft die **Absicht**, nicht den
+> Funktionsnamen: der Sucher akzeptiert `pruefe_empfaenger(` und
+> `pruefe_empfaenger_liste(`, ebenso beide Protokollformen. Ohne das hätte die
+> Umstellung auf Listen ihn stillschweigend entschärft — und genau das soll er
+> verhindern.
+
+---
+
 ### 5.10 Belegübersichten: Seitengrenze und Filter
 
 Jede Übersicht läuft über `routes/helpers/listen.py` (seit 2026-09-09,
@@ -1403,6 +1480,86 @@ Code anspricht.
 - Frontend: `shared/AuskunftButton.jsx`, eingebunden auf der Kunden- und
   Lieferantendetailseite, in Einstellungen → Mitarbeiter und als „Meine Daten
   herunterladen" auf der Profilseite.
+
+---
+
+### 5.13 Der Laufzettel begleitet den Vorgang
+
+Der Laufzettel (`running_sheets`) ist das interne Blatt zum **Angebot**: dort
+steht, was mit dem Kunden vereinbart wurde, sobald er freigegeben hat. Seit
+2026-09-17 ist er auf den Folgebelegen sichtbar, und ein Teil davon geht
+automatisch an den Lieferanten.
+
+> **Abgeleitet, nicht kopiert — es gibt keinen Auslöser.** Kein Beleg speichert
+> etwas aus dem Laufzettel. Jeder liest ihn, wenn er angezeigt oder gedruckt
+> wird. Damit gibt es keinen Zeitpunkt, an dem etwas einfriert, und keine
+> Reihenfolge, die einzuhalten wäre: der Laufzettel darf **vor oder nach** der
+> Bestellung entstehen, und eine spätere Änderung wirkt sofort überall. Der
+> Laufzettel muss dafür weder gedruckt noch versendet werden — er ist ein
+> internes Blatt, und daran hängt bewusst nichts.
+
+**Gefunden wird er über das Angebot.** Jeder Folgebeleg trägt die Angebots-ID:
+die Bestellung als `sales_quote_id` (Pflichtfeld), AB und Rechnung optional.
+`helpers/laufzettel.laufzettel_zu_beleg(db, beleg)` löst das auf; `None` ist
+ein gültiges Ergebnis und kein Fehler.
+
+| Stelle | was sie zeigt |
+|---|---|
+| `GET /purchase-orders/{id}/running-sheet` | den Laufzettel, im Modul `purchase` |
+| `GET /order-confirmations/{id}/running-sheet` | dito, Modul `sales` |
+| `GET /invoices/{id}/running-sheet` | dito, Modul `accounting` |
+| `shared/LaufzettelKarte.jsx` | die aufklappbare Karte auf allen dreien |
+
+> **Je Fachrouter ein eigener Endpunkt**, nicht der vorhandene unter
+> `/running-sheets/`. Der hängt am Modul `sales`; wer nur Einkauf darf, sähe auf
+> der Bestellseite sonst ein 403 statt des Laufzettels. Dieselbe Überlegung wie
+> beim Versandprotokoll (§5.9a). Die Karte hat aus demselben Grund **keinen
+> PDF-Knopf** — der Laufzettel-Druck liegt in `sales`.
+
+**Neutrale Etiketten sind ein Kennzeichen, kein Text.** `neutral_labels` am
+Laufzettel trägt die Aussage, das Freitextfeld `labels` bleibt für alles
+daneben (im Formular „Sonstiges").
+
+- **Warum kein Freitext.** Übersetzen lässt sich nur eine Aussage, die als
+  Ja/Nein vorliegt. Aus „neutrale Etiketten, Frei Haus" ließe sie sich nur
+  zurückraten, und bei der ersten abweichenden Formulierung stünde auf einer
+  Bestellung nach Ostasien **keine** Etikettenanweisung mehr — bemerkt hätte es
+  niemand bis zur Anlieferung.
+- **Die Vorbelegung kommt aus `customer.neutral_labels`**, aber nur als
+  Vorschlag. Im Formular gilt `sheet.neutral_labels ?? customer.neutral_labels`
+  — **`??`, nicht `||`**: ein am Laufzettel bewusst *abgewähltes* Kennzeichen
+  darf der Kunde nicht wieder anhaken. Genau so entstünde sonst still eine
+  falsche Anweisung.
+- **Der Prefill schreibt „neutrale Etiketten" nicht mehr in den Freitext.**
+  Sonst stünde dieselbe Aussage zweimal im Laufzettel und zweimal im Ausdruck.
+- **Altbestand:** `python -m backend.scripts.migrate_running_sheet_neutral_labels
+  --apply` (idempotent) setzt das Kennzeichen aus dem alten Text. Ohne den Lauf
+  zeigte ein Laufzettel, dessen Text die Etiketten nennt, ein leeres Kästchen —
+  ein sichtbarer Widerspruch, und auf der Bestellung fehlte der Hinweis.
+  Abgeleitet wird aus dem **Text**, nicht aus dem Kunden: der Text ist, was
+  damals entschieden wurde, und `running_sheets` führt gar keine `customer_id`.
+
+**Die Formulierungen stehen einmal** in `utils/laufzettel.py` (`HINWEISE`), je
+Kennzeichen als ganzer Satz in DE/EN/TR. PDF und E-Mail der Bestellung ziehen
+beide von dort — liefen sie auseinander, stünde im Anhang etwas anderes als in
+der Mail.
+
+- **Die Sprache kommt aus dem Lieferantenstamm** (`supplier.language`), nicht
+  aus der Sprachwahl des Versand-Dialogs: der Hinweis gehört zum Beleg und soll
+  auch im PDF richtig stehen, das niemand per Mail verschickt.
+- **Nur der Hinweis wird übersetzt, nicht das Dokument.** Das Bestell-PDF bleibt
+  deutsch wie bisher (`generate_purchase_order_html` bekommt kein `language`).
+  Das ganze Dokument umzustellen wäre eine eigene Entscheidung.
+- Die Sätze stehen **im selben Kasten wie die Bemerkungen** der Bestellung und
+  vor ihnen — für den Lieferanten ist beides dasselbe: was er beachten muss.
+- Übergeben werden sie als **Parameter** (`laufzettel_hinweise`), nicht über das
+  `order`-dict: ein Feld im Beleg lüde dazu ein, sie versehentlich
+  mitzuschreiben, und damit wäre die Ableitung wieder eine Kopie.
+
+> Was das **nicht** kann: den Hinweis für einen einzelnen Lieferanten anders
+> formulieren. Führt ein Angebot zu zwei Bestellungen bei zwei Lieferanten,
+> bekommen beide denselben Satz in ihrer Sprache. Wer dort etwas anderes
+> braucht, schreibt es in die Notizen der Bestellung.
 
 ---
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Send, FileText } from 'lucide-react';
 import Versandprotokoll from '../../shared/Versandprotokoll';
+import LaufzettelKarte from '../../shared/LaufzettelKarte';
 
 const EmailModal = ({ emailInvoice, emailForm, setEmailForm, onSubmit, onClose, apiClient }) => {
   return (
@@ -30,6 +31,9 @@ const EmailModal = ({ emailInvoice, emailForm, setEmailForm, onSubmit, onClose, 
               </div>
               <p className="text-xs text-gray-400">Das PDF wird automatisch angehängt.</p>
             </div>
+
+            {/* Was beim Angebot vereinbart wurde (CLAUDE.md §5.13) */}
+            <LaufzettelKarte apiClient={apiClient} pfad="/invoices" id={emailInvoice.id} />
 
             {/* Die Rechnung hat keine Detailseite — das Versandprotokoll
                 (AUDIT.md #7) steht deshalb hier, und das ist ohnehin die

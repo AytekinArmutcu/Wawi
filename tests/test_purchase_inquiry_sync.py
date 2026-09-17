@@ -11,7 +11,7 @@ BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'http://localhost:8001')
 # Test data
 TEST_PURCHASE_INQUIRY_ID = "b9ad20c1-9b4b-4768-b394-c2f2f34cb7f5"
 TEST_SALES_INQUIRY_ID = "60c2e458-ae75-4b55-8566-c24d8ba5aeba"
-TEST_CREDENTIALS = {"email": "admin@test.de", "password": "admin123"}
+TEST_CREDENTIALS = {"email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"), "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")}
 
 
 @pytest.fixture(scope="module")

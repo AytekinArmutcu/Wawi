@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 
 from models import User, UserRole
+from utils.mail_guard import clean_recipient
 
 from .listen import alle_dokumente
 from .nutzer import mit_namen
@@ -76,6 +77,16 @@ STAMM = "stamm"      # genau diese Adresse ist hinterlegt
 DOMAIN = "domain"    # dieselbe Domain wie eine hinterlegte Adresse
 INTERN = "intern"    # ein Mitarbeiter oder die Firma selbst
 FREI = "frei"        # keins davon - nur Administratoren, und dann protokolliert
+
+#: Die Absage an einen Mitarbeiter. Steht an *einer* Stelle, weil sie sowohl
+#: bei einem einzelnen Empfaenger als auch bei einer Empfaengerliste faellt und
+#: zwei Formulierungen fuer dieselbe Regel nur verwirren.
+_ABSAGE = (
+    "{adresse} gehoert nicht zu diesem Beleg. Erlaubt sind die hinterlegten "
+    "Adressen des Kunden oder Lieferanten, weitere Adressen derselben Domain "
+    "und Kollegen. Fuer eine fremde Adresse: als Ansprechpartner im Stammsatz "
+    "hinterlegen oder von einem Administrator senden lassen."
+)
 
 #: Belegarten des Protokolls -> (Sammlung, Nummernfeld, Bezeichnung).
 BELEGARTEN = {
@@ -188,23 +199,77 @@ async def pruefe_empfaenger(db, adresse: str, current_user: User, *,
         alle_lieferanten=alle_lieferanten)
     herkunft = herkunft_von(adresse, adressen, domains, interne)
     if herkunft == FREI and current_user is not None and current_user.role != UserRole.ADMIN:
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                f"{adresse} gehoert nicht zu diesem Beleg. Erlaubt sind die "
-                "hinterlegten Adressen des Kunden oder Lieferanten, weitere "
-                "Adressen derselben Domain und Kollegen. Fuer eine fremde "
-                "Adresse: als Ansprechpartner im Stammsatz hinterlegen oder "
-                "von einem Administrator senden lassen."
-            ),
-        )
+        raise HTTPException(status_code=403, detail=_ABSAGE.format(adresse=adresse))
     return herkunft
+
+
+def empfaenger_liste(email_data: dict) -> list:
+    """Die Empfaenger eines Versands aus dem Rumpf, in Reihenfolge, ohne Dubletten.
+
+    Seit 2026-09-17 nimmt jeder Versand-Endpunkt **mehrere** Adressen entgegen
+    (``recipient_emails``). Vorher schickte die Oberflaeche je Adresse einen
+    eigenen Aufruf und damit je Adresse eine eigene Mail - zwei Postfaecher
+    desselben Lieferanten sahen einander nicht, obwohl sie zum selben Haus
+    gehoeren.
+
+    ``recipient_email`` (Einzahl) bleibt als Rueckfallweg gueltig: aeltere
+    Aufrufer und ein Teil der Tests schicken nur den.
+
+    Entduplizierung ueber die kleingeschriebene Adresse - zweimal dieselbe
+    Adresse im ``To`` ist fuer den Empfaenger ein Fehler, nicht eine Betonung.
+    """
+    roh = email_data.get("recipient_emails")
+    if roh is None:
+        roh = [email_data.get("recipient_email")]
+    elif not isinstance(roh, list):
+        raise HTTPException(status_code=422,
+                            detail="recipient_emails muss eine Liste sein")
+
+    adressen, gesehen = [], set()
+    for wert in roh:
+        adresse = clean_recipient(wert)
+        if adresse.lower() not in gesehen:
+            gesehen.add(adresse.lower())
+            adressen.append(adresse)
+    if not adressen:
+        raise HTTPException(status_code=400, detail="recipient_email fehlt")
+    return adressen
+
+
+async def pruefe_empfaenger_liste(db, adressen, current_user: User, *,
+                                  kunden_ids=(), lieferanten_ids=(),
+                                  alle_lieferanten: bool = False) -> dict:
+    """``{adresse: herkunft}`` fuer mehrere Empfaenger derselben Mail.
+
+    **Jede** Adresse wird geprueft, nicht nur die erste - sonst haette eine
+    zweite Adresse im selben Aufruf die Regel aus C schlicht umgangen. Die
+    erste abgelehnte beendet den Aufruf mit 403, wie bei einem einzelnen
+    Empfaenger auch.
+
+    Die erlaubten Adressen werden **einmal** geladen und wiederverwendet;
+    ``pruefe_empfaenger`` je Adresse zu rufen laese bei der Einkaufsanfrage
+    (``alle_lieferanten``) den gesamten Lieferantenstamm mehrfach durch die
+    Datenbank laufen.
+    """
+    stamm, domains, interne = await erlaubte_adressen(
+        db, kunden_ids=kunden_ids, lieferanten_ids=lieferanten_ids,
+        alle_lieferanten=alle_lieferanten)
+
+    herkuenfte = {}
+    for adresse in adressen:
+        herkunft = herkunft_von(adresse, stamm, domains, interne)
+        if herkunft == FREI and current_user is not None \
+                and current_user.role != UserRole.ADMIN:
+            raise HTTPException(status_code=403, detail=_ABSAGE.format(adresse=adresse))
+        herkuenfte[adresse] = herkunft
+    return herkuenfte
 
 
 async def protokolliere(db, *, belegart: str, beleg_id: str, belegnummer: str,
                         empfaenger: str, herkunft: str, betreff: str,
                         anhaenge, nutzer_id: str,
-                        kunde_id: str = None, lieferant_id: str = None) -> dict:
+                        kunde_id: str = None, lieferant_id: str = None,
+                        versand_id: str = None, mitempfaenger=()) -> dict:
     """Einen **gelungenen** Versand festhalten.
 
     Aufgerufen wird das erst nach ``assert_mail_versendet`` - ein Eintrag im
@@ -216,13 +281,22 @@ async def protokolliere(db, *, belegart: str, beleg_id: str, belegnummer: str,
     von den Anhaengen nur der **Name** - der Inhalt liegt ohnehin am Beleg, und
     ein Protokoll mit eingebettetem Base64 waere nach einem Jahr groesser als
     die Belege selbst.
+
+    **Ein Eintrag je Empfaenger, auch wenn eine Mail an mehrere ging.** Die
+    Frage des Ernstfalls lautet "welcher Beleg ging an welche Adresse" - sie
+    laesst sich nur beantworten, wenn jede Adresse einzeln auffindbar bleibt.
+    Dass mehrere Eintraege **eine** Mail waren, haelt ``dispatch_id`` fest;
+    ``co_recipients`` nennt die uebrigen Adressen derselben Mail, damit die
+    Anzeige das ohne zweite Abfrage zeigen kann.
     """
     eintrag = {
         "id": str(uuid.uuid4()),
+        "dispatch_id": versand_id or str(uuid.uuid4()),
         "document_type": belegart,
         "document_id": beleg_id,
         "document_number": belegnummer or "",
         "recipient": (empfaenger or "").strip(),
+        "co_recipients": [str(a).strip() for a in (mitempfaenger or []) if a],
         "herkunft": herkunft,
         "subject": betreff or "",
         "attachments": [str(a.get("filename") or "") for a in (anhaenge or [])
@@ -234,6 +308,23 @@ async def protokolliere(db, *, belegart: str, beleg_id: str, belegnummer: str,
     }
     await db.sent_emails.insert_one(dict(eintrag))
     return eintrag
+
+
+async def protokolliere_viele(db, *, herkuenfte: dict, **kw) -> list:
+    """Einen Versand an mehrere Empfaenger festhalten.
+
+    Ein Eintrag je Adresse mit ihrer eigenen Herkunft - die kann sich
+    unterscheiden, eine Adresse steht im Stammsatz, die zweite nur auf
+    derselben Domain. Alle teilen sich ``dispatch_id``.
+    """
+    versand_id = str(uuid.uuid4())
+    alle = list(herkuenfte)
+    return [
+        await protokolliere(
+            db, empfaenger=adresse, herkunft=herkunft, versand_id=versand_id,
+            mitempfaenger=[a for a in alle if a != adresse], **kw)
+        for adresse, herkunft in herkuenfte.items()
+    ]
 
 
 async def protokoll(db, belegart: str, beleg_id: str) -> list:

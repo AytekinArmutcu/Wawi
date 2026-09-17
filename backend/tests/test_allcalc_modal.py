@@ -24,7 +24,7 @@ class TestAuth:
         """Login and get access_token"""
         response = requests.post(
             f"{BASE_URL}/api/auth/login",
-            json={"email": "admin@test.de", "password": "admin123"}
+            json={"email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"), "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")}
         )
         assert response.status_code == 200, f"Login failed: {response.text}"
         data = response.json()

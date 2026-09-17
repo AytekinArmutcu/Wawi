@@ -32,6 +32,44 @@ const supplierEmailOptions = (supplier) => {
   return options;
 };
 
+/**
+ * Empfänger zu Mails bündeln — **je Lieferant eine**.
+ *
+ * Seit 2026-09-17 gehen mehrere Postfächer desselben Hauses in einer einzigen
+ * Mail raus und sehen einander. Vorher bekam jede Adresse ihre eigene, und der
+ * Einkauf und die Druckdatenabteilung desselben Lieferanten wussten nichts
+ * voneinander.
+ *
+ * **Über Lieferanten hinweg wird niemals gebündelt.** Dieser Dialog bietet
+ * bewusst alle Lieferanten an (CLAUDE.md §5.9) — eine gemeinsame Mail zeigte
+ * Lieferant A, dass dieselbe Anfrage beim Wettbewerber liegt. Das ist der
+ * eigentliche Grund für diese Funktion.
+ *
+ * Frei eingetippte Adressen haben keine Zuordnung und bekommen je eine eigene
+ * Mail: zu welchem Haus sie gehören, ist nicht bekannt, und Raten wäre hier
+ * genau der Fehler, den die Funktion verhindern soll.
+ *
+ * @returns {{supplierId: string|null, emails: string[]}[]} Reihenfolge der
+ *   ersten Nennung, damit die Anzeige nicht springt.
+ */
+export const groupRecipientsBySupplier = (emails, supplierMap = {}) => {
+  const gruppen = [];
+  const index = new Map();
+  for (const email of emails) {
+    const supplierId = supplierMap[email] || null;
+    if (supplierId === null) {
+      gruppen.push({ supplierId: null, emails: [email] });
+      continue;
+    }
+    if (!index.has(supplierId)) {
+      index.set(supplierId, gruppen.length);
+      gruppen.push({ supplierId, emails: [] });
+    }
+    gruppen[index.get(supplierId)].emails.push(email);
+  }
+  return gruppen;
+};
+
 const emailTemplates = {
   de: { intro: 'Sehr geehrte Damen und Herren,\nanbei erhalten Sie unsere Anfrage', closing: 'Bitte senden Sie uns Ihr Angebot.\n\nMit freundlichen Grüßen' },
   en: { intro: 'Dear Sir or Madam,\nplease find our inquiry', closing: 'Please send us your quote.\n\nBest regards' },
@@ -268,28 +306,38 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
     try {
       const customText = `${emailIntro}\n\nPosition 1\n\n${emailClosing}`;
       const { selected_item_ids, rpt_selections } = getSelectionPayload(itemSelections);
+      const gruppen = groupRecipientsBySupplier(recipientEmails, emailSupplierMap);
       const results = await Promise.allSettled(
-        recipientEmails.map(email => {
-          const supplierId = emailSupplierMap[email] || null;
+        gruppen.map(({ supplierId, emails }) => {
+          // Vereinigungsmenge der Druckdaten: in einer gemeinsamen Mail kann
+          // es nur **eine** Auswahl geben. Wer eine Datei für eines der
+          // Postfächer angehakt hat, will sie beim Lieferanten haben.
+          const dateien = [...new Set(emails.flatMap(e => filesByRecipient[e] || []))];
           return apiClient.post(`/purchase-inquiries/${inquiryId}/send-email`, {
-            recipient_email: email, language: emailLanguage, custom_text: customText,
-            // Druckdaten je Empfänger — ersetzt den früheren Alles-oder-nichts-
-            // Schalter `include_attachments`.
-            selected_file_ids: filesByRecipient[email] || [],
+            recipient_emails: emails, language: emailLanguage, custom_text: customText,
+            selected_file_ids: dateien,
             attachment_ids: selectedAttachments,
             filter_supplier_id: supplierId, custom_attachment: customFileAttachment,
             selected_item_ids, rpt_selections
           });
         })
       );
-      const successCount = results.filter(r => r.status === 'fulfilled').length;
-      const failCount = results.filter(r => r.status === 'rejected').length;
+      const successCount = results
+        .map((r, i) => (r.status === 'fulfilled' ? gruppen[i].emails.length : 0))
+        .reduce((a, b) => a + b, 0);
+      const failCount = results
+        .map((r, i) => (r.status === 'rejected' ? gruppen[i].emails.length : 0))
+        .reduce((a, b) => a + b, 0);
       const extras = [];
       if (totalSelectedFiles > 0) extras.push(`${totalSelectedFiles} Druckdatei(en)`);
       if (selectedAttachments.length > 0) extras.push(`${selectedAttachments.length} zusätzliche Anlage(n)`);
       const attachmentText = extras.length > 0 ? ` mit ${extras.join(' und ')}` : '';
       if (successCount > 0) {
-        toast({ title: "Erfolg", description: `E-Mail an ${successCount} Empfänger gesendet${attachmentText}${failCount > 0 ? ` (${failCount} fehlgeschlagen)` : ''}` });
+        // Zahl der **Mails** mitnennen: sie kann kleiner sein als die der
+        // Empfänger, und genau das ist der Sinn der Gruppierung.
+        const mails = results.filter(r => r.status === 'fulfilled').length;
+        const mailText = mails === 1 ? 'in einer E-Mail' : `in ${mails} E-Mails`;
+        toast({ title: "Erfolg", description: `An ${successCount} Empfänger ${mailText} gesendet${attachmentText}${failCount > 0 ? ` (${failCount} fehlgeschlagen)` : ''}` });
         setRecipientEmails([]); setCustomEmail('');
       }
       if (failCount > 0 && successCount === 0) {

@@ -18,8 +18,8 @@ class TestFreightWeightFix:
     def setup(self):
         """Login and get auth token"""
         login_response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@test.de",
-            "password": "admin123"
+            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert login_response.status_code == 200, f"Login failed: {login_response.text}"
         data = login_response.json()

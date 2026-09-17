@@ -17,6 +17,7 @@ from models import (
     ProductionPlanEntry, ProductionPlanEntryUpdate
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
+from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers import (
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
     get_price_calc_webhook_url, maskiere_webhook,
@@ -25,7 +26,9 @@ from .helpers import (
     filter_attachments_by_file_ids, resolve_selected_print_files,
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
-    protokoll, protokolliere, pruefe_empfaenger,
+    protokoll, protokolliere, protokolliere_viele, pruefe_empfaenger,
+    laufzettel_zu_beleg,
+    empfaenger_liste, pruefe_empfaenger_liste,
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
     steuer_kunde, steuersatz, mit_namen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
@@ -1910,9 +1913,15 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     # und nicht nur die der Anfrage (CLAUDE.md 5.9) - eine Nachproduktion geht
     # regelmaessig an ein zweites Haus. Ausgeschlossen bleibt damit trotzdem
     # alles, was gar kein Geschaeftspartner ist.
-    recipient_email = clean_recipient(email_data.get("recipient_email"))
-    herkunft = await pruefe_empfaenger(
-        db, recipient_email, current_user, alle_lieferanten=True)
+    #
+    # Mehrere Adressen in einem Aufruf gehen in **eine** Mail und sehen
+    # einander. Genau deshalb buendelt die Oberflaeche nur Adressen **desselben
+    # Lieferanten** (CLAUDE.md 5.9b): eine Anfrage geht regelmaessig an
+    # mehrere Haeuser, und keines davon darf sehen, dass dieselbe Anfrage beim
+    # Wettbewerber liegt. Hier kommt deshalb je Lieferant ein eigener Aufruf an.
+    recipient_emails = empfaenger_liste(email_data)
+    herkuenfte = await pruefe_empfaenger_liste(
+        db, recipient_emails, current_user, alle_lieferanten=True)
     
     language = email_data.get("language", "de")
     include_attachments = email_data.get("include_attachments", False)
@@ -2074,21 +2083,22 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     
     betreff = f"Anfrage {inquiry.get('inquiry_number', '')}"
     result = await email_service.send_email(
-        to=recipient_email,
+        to=recipient_emails,
         subject=betreff,
         html_content=html_content,
         attachments=attachments if attachments else None
     )
-    
+
     assert_mail_versendet(result, "Die Einkaufsanfrage")
     # Am Beleg steht der **Lieferant**, nicht der Kunde des Auftrags: die Mail
     # ging an ein Lieferantenhaus, und in einer Kundenauskunft (CLAUDE.md 5.12)
     # haette die Adresse genau die Bezugsquelle offengelegt, die
     # `INTERN_IM_KUNDENEXPORT` sonst herausnimmt.
-    await protokolliere(
-        db, belegart="purchase_inquiry", beleg_id=inquiry_id,
-        belegnummer=inquiry.get("inquiry_number"), empfaenger=recipient_email,
-        herkunft=herkunft, betreff=betreff, anhaenge=attachments,
+    await protokolliere_viele(
+        db, herkuenfte=herkuenfte, belegart="purchase_inquiry",
+        beleg_id=inquiry_id,
+        belegnummer=inquiry.get("inquiry_number"),
+        betreff=betreff, anhaenge=attachments,
         nutzer_id=current_user.id,
         lieferant_id=email_data.get("filter_supplier_id"))
     await db.purchase_inquiries.update_one(
@@ -2666,7 +2676,20 @@ async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get
     pdf_service.set_templates_data(templates_map)
     pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
     
-    html_content = pdf_service.generate_purchase_order_html(order, supplier_data)
+    # Hinweise aus dem Laufzettel, **bei jedem Abruf frisch gelesen**
+    # (CLAUDE.md 5.13). Nichts davon steht an der Bestellung, es gibt also
+    # keinen Zeitpunkt, zu dem etwas einfriert, und keine Reihenfolge, die
+    # einzuhalten waere: der Laufzettel darf auch danach noch entstehen.
+    #
+    # Die Sprache kommt aus dem **Lieferantenstamm** und gilt nur fuer diese
+    # Saetze — das uebrige PDF bleibt deutsch, wie bisher. Wer das ganze
+    # Dokument uebersetzen will, uebergibt `language` an
+    # `generate_purchase_order_html`; das waere eine eigene Entscheidung.
+    hinweise = lieferanten_hinweise(
+        await laufzettel_zu_beleg(db, order),
+        sprache_des_lieferanten(supplier_data))
+    html_content = pdf_service.generate_purchase_order_html(
+        order, supplier_data, laufzettel_hinweise=hinweise)
     pdf_path = pdf_service.generate_pdf(html_content, f"order_{order['order_number']}.pdf", "/tmp/orders")
     
     # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
@@ -2696,8 +2719,17 @@ async def render_purchase_order_email(db, order: dict, language: str, message: s
     templates_map = await load_templates_for_items(order.get("items") or [])
     email_service.set_templates_data(templates_map)
 
+    # Wie beim PDF: abgeleitet, nicht gespeichert (CLAUDE.md 5.13). Die
+    # Sprache der **Hinweise** kommt aus dem Lieferantenstamm, nicht aus der
+    # Sprachwahl des Versand-Dialogs — sie gehoeren zum Beleg und sollen auch
+    # dann richtig stehen, wenn jemand die Mail auf Deutsch verschickt.
+    hinweise = lieferanten_hinweise(
+        await laufzettel_zu_beleg(db, order),
+        sprache_des_lieferanten(supplier_data))
+
     html = email_service.generate_purchase_order_email_html(
         order, supplier_data, language=language, custom_message=message,
+        laufzettel_hinweise=hinweise,
     )
     return html, templates_map, supplier_data
 
@@ -2734,9 +2766,9 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
 
     # Empfaenger pruefen (AUDIT.md #7): Adressformat, und danach die Frage,
     # ob die Adresse ueberhaupt zu diesem Beleg gehoert.
-    recipient_email = clean_recipient(email_data.get("recipient_email"))
-    herkunft = await pruefe_empfaenger(
-        db, recipient_email, current_user,
+    recipient_emails = empfaenger_liste(email_data)
+    herkuenfte = await pruefe_empfaenger_liste(
+        db, recipient_emails, current_user,
         lieferanten_ids=(order.get("supplier_id"),))
 
     language = email_data.get("language", "de")
@@ -2789,17 +2821,17 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
         attachments.append(geprueft)
     
     result = await email_service.send_email(
-        to=recipient_email,
+        to=recipient_emails,
         subject=subject,
         html_content=html_content,
         attachments=attachments
     )
-    
+
     assert_mail_versendet(result, "Die Bestellung")
-    await protokolliere(
-        db, belegart="purchase_order", beleg_id=order_id,
-        belegnummer=order.get("order_number"), empfaenger=recipient_email,
-        herkunft=herkunft, betreff=subject, anhaenge=attachments,
+    await protokolliere_viele(
+        db, herkuenfte=herkuenfte, belegart="purchase_order", beleg_id=order_id,
+        belegnummer=order.get("order_number"),
+        betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, lieferant_id=order.get("supplier_id"))
     await db.purchase_orders.update_one(
         {"id": order_id},
@@ -2819,3 +2851,21 @@ async def get_purchase_order_mails(order_id: str, current_user: User = Depends(g
     gebraucht, das es nicht gibt.
     """
     return await protokoll(get_db(), "purchase_order", order_id)
+
+@router.get("/purchase-orders/{order_id}/running-sheet")
+async def get_purchase_order_running_sheet(order_id: str, current_user: User = Depends(get_current_user)):
+    """Der Laufzettel des zugehoerigen Angebots, oder ``null``.
+
+    Liegt bewusst in **diesem** Router: der Modul-Waechter (CLAUDE.md 5.8)
+    haengt am Router. Der Endpunkt unter `/running-sheets/` gehoert zu `sales`;
+    wer nur Einkauf darf, saehe dort ein 403 statt des Laufzettels.
+
+    ``null`` ist ein gueltiges Ergebnis — ein Beleg darf ohne Laufzettel
+    entstehen, und der Laufzettel darf danach noch kommen (CLAUDE.md 5.13).
+    """
+    db = get_db()
+    beleg = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
+    if not beleg:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    return await laufzettel_zu_beleg(db, beleg)
+

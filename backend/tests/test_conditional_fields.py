@@ -36,7 +36,7 @@ API = f"{BASE}/api"
 # ---------------------------------------------------------------------------
 @pytest.fixture(scope="module")
 def token():
-    r = requests.post(f"{API}/auth/login", json={"email": "admin@test.de", "password": "admin123"})
+    r = requests.post(f"{API}/auth/login", json={"email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"), "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")})
     assert r.status_code == 200, f"Login failed: {r.status_code} {r.text}"
     return r.json()["access_token"]
 

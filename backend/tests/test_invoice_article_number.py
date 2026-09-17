@@ -19,8 +19,8 @@ class TestInvoiceArticleNumber:
     def setup(self):
         """Login and get auth token"""
         login_resp = requests.post(f'{BASE_URL}/api/auth/login', json={
-            'email': 'admin@test.de',
-            'password': 'admin123'
+            'email': os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            'password': os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert login_resp.status_code == 200, f"Login failed: {login_resp.text}"
         self.token = login_resp.json().get('access_token')
@@ -169,8 +169,8 @@ class TestInvoicePDFGeneration:
     def setup(self):
         """Login and get auth token"""
         login_resp = requests.post(f'{BASE_URL}/api/auth/login', json={
-            'email': 'admin@test.de',
-            'password': 'admin123'
+            'email': os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            'password': os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert login_resp.status_code == 200
         self.token = login_resp.json().get('access_token')
@@ -273,8 +273,8 @@ class TestResolveArticleNumberLogic:
     def setup(self):
         """Login and get auth token"""
         login_resp = requests.post(f'{BASE_URL}/api/auth/login', json={
-            'email': 'admin@test.de',
-            'password': 'admin123'
+            'email': os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+            'password': os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
         })
         assert login_resp.status_code == 200
         self.token = login_resp.json().get('access_token')

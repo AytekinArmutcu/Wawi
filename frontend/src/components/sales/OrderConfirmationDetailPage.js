@@ -14,6 +14,7 @@ import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import AuditLogCard from '../shared/AuditLogCard';
 import Versandprotokoll from '../shared/Versandprotokoll';
+import LaufzettelKarte from '../shared/LaufzettelKarte';
 import StockPickModal from './confirmation/StockPickModal';
 
 import { useConfirm } from '../../hooks/useConfirm';
@@ -464,6 +465,9 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
           hidePriceCategories
         />
       ))}
+
+      {/* Was beim Angebot vereinbart wurde (CLAUDE.md §5.13) */}
+      <LaufzettelKarte apiClient={apiClient} pfad="/order-confirmations" id={confirmation.id} />
 
       {/* Wohin ist der Beleg gegangen (AUDIT.md #7) */}
       <Versandprotokoll

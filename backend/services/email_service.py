@@ -67,18 +67,19 @@ class EmailService:
     
     async def send_email(
         self,
-        to: str,
+        to,                      # str | List[str]
         subject: str,
         html_content: str,
         attachments: List[dict] = None,
-        cc: str = None,
-        bcc: str = None
+        cc=None,                 # str | List[str]
+        bcc=None                 # str | List[str]
     ) -> dict:
         """
         Send email via Resend API
         
         Args:
-            to: Recipient email
+            to: Empfaengeradresse oder **Liste** von Adressen. Mehrere landen
+                gemeinsam im To-Feld und sehen einander.
             subject: Email subject
             html_content: HTML body content
             attachments: List of attachments [{"filename": "...", "content": bytes}]
@@ -96,18 +97,28 @@ class EmailService:
             return {"success": False, "reason": "not_configured",
                     "error": "RESEND_API_KEY not configured"}
         
+        # `to` darf eine einzelne Adresse oder eine Liste sein. Mehrere
+        # Adressen landen **gemeinsam im To-Feld**: sie gehoeren zum selben
+        # Haus und sollen einander sehen (CLAUDE.md 5.9b). Verschiedene Firmen
+        # buendelt der Aufrufer nicht - das entscheidet er, nicht dieser Dienst.
+        empfaenger = [to] if isinstance(to, str) else [a for a in (to or []) if a]
+        if not empfaenger:
+            return {"success": False, "reason": "send_failed",
+                    "error": "Kein Empfaenger angegeben"}
+        anzeige = ", ".join(empfaenger)
+
         try:
             params = {
                 "from": self._format_sender(),
-                "to": [to],
+                "to": empfaenger,
                 "subject": subject,
                 "html": html_content
             }
-            
+
             if cc:
-                params["cc"] = [cc]
+                params["cc"] = [cc] if isinstance(cc, str) else list(cc)
             if bcc:
-                params["bcc"] = [bcc]
+                params["bcc"] = [bcc] if isinstance(bcc, str) else list(bcc)
             
             if attachments:
                 params["attachments"] = attachments
@@ -116,14 +127,15 @@ class EmailService:
             
             return {
                 "success": True,
-                "message": f"E-Mail an {to} gesendet",
+                "message": f"E-Mail an {anzeige} gesendet",
+                "recipients": empfaenger,
                 "email_id": result.get('id')
             }
-        
+
         except Exception as e:
             # Vollstaendig ins Log, gekuerzt an den Aufrufer - die Antwort
             # landet als Fehlermeldung in der Oberflaeche.
-            logger.exception("E-Mail an %s fehlgeschlagen", to)
+            logger.exception("E-Mail an %s fehlgeschlagen", anzeige)
             return {"success": False, "reason": "send_failed", "error": str(e)[:300]}
     
     # =========================================================================
@@ -424,8 +436,13 @@ class EmailService:
     # PURCHASE ORDER EMAIL
     # =========================================================================
     
-    def generate_purchase_order_email_html(self, order: dict, supplier_data: dict = None, language: str = "de", custom_message: str = "") -> str:
-        """Generate HTML email content for purchase order with language support"""
+    def generate_purchase_order_email_html(self, order: dict, supplier_data: dict = None, language: str = "de", custom_message: str = "", laufzettel_hinweise=()) -> str:
+        """Generate HTML email content for purchase order with language support.
+
+        ``laufzettel_hinweise``: die aus dem Laufzettel abgeleiteten Saetze fuer
+        den Lieferanten (CLAUDE.md 5.13). Sie stehen im selben Block wie die
+        Bemerkungen der Bestellung — fuer den Lieferanten ist beides dasselbe.
+        """
         LANG = {
             "de": {"greeting": "Sehr geehrte Damen und Herren", "intro": "hiermit bestellen wir folgende Artikel:", "order_number": "Bestellnummer", "order_date": "Bestelldatum", "delivery_method": "Lieferart", "delivery_date": "Liefertermin", "shipping_date": "Versanddatum", "payment_terms": "Zahlungsfrist", "quantity": "Menge", "pieces": "Stück", "total": "Gesamt", "net_total": "Nettobetrag", "notes": "Anmerkungen", "closing": "Bitte bestätigen Sie den Eingang dieser Bestellung.", "regards": "Mit freundlichen Grüßen", "auto_msg": "Dies ist eine automatisch generierte Nachricht."},
             "en": {"greeting": "Dear Sir or Madam", "intro": "We hereby order the following items:", "order_number": "Order No.", "order_date": "Order Date", "delivery_method": "Delivery Method", "delivery_date": "Delivery Date", "shipping_date": "Shipping Date", "payment_terms": "Payment Terms", "quantity": "Quantity", "pieces": "pcs", "total": "Total", "net_total": "Net total", "notes": "Notes", "closing": "Please confirm receipt of this order.", "regards": "Best regards", "auto_msg": "This is an automatically generated message."},
@@ -472,7 +489,18 @@ class EmailService:
         payment_terms = order.get('payment_terms', '') or '30 Tage netto'
         delivery_date_display = delivery_date or 'Nach Vereinbarung'
         shipping_date_display = shipping_date or '-'
-        
+
+        # Hinweise aus dem Laufzettel vor den Bemerkungen der Bestellung, im
+        # selben Block (CLAUDE.md 5.13). Escaped, obwohl die Saetze aus einer
+        # festen Tabelle kommen — sonst waere hier die eine ungeschuetzte
+        # Stelle, sobald dort einmal etwas Freies landet.
+        import html as _html_mod
+        hinweis_zeilen = [_html_mod.escape(str(h)) for h in (laufzettel_hinweise or []) if h]
+        notiz_text = "<br>".join(hinweis_zeilen)
+        eigene_notiz = order.get("notes", "")
+        if eigene_notiz:
+            notiz_text = f"{notiz_text}<br>{eigene_notiz}" if notiz_text else eigene_notiz
+
         # Build items list – uses dynamic Product-Template values only
         items_text = ""
         for item in items:
@@ -541,7 +569,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
 <strong>{t['net_total']}: {net_total:.2f} €</strong>
 </div>
 
-{f'<p><strong>{t["notes"]}:</strong><br>{order.get("notes", "")}</p>' if order.get('notes') else ''}
+{f'<p><strong>{t["notes"]}:</strong><br>{notiz_text}</p>' if notiz_text else ''}
 
 <p>{t['closing']}</p>
 

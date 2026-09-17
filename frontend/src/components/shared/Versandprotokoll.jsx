@@ -24,6 +24,33 @@ const HERKUNFT = {
   frei: { text: 'fremde Adresse', klasse: 'bg-amber-100 text-amber-800' },
 };
 
+/**
+ * Einträge zu Mails bündeln.
+ *
+ * Seit 2026-09-17 geht **eine** Mail an mehrere Adressen desselben Hauses
+ * (CLAUDE.md §5.9b). Das Protokoll führt trotzdem einen Eintrag je Empfänger —
+ * nur so bleibt „welcher Beleg ging an welche Adresse" beantwortbar. Für die
+ * Anzeige gehören sie wieder zusammen, sonst sähe eine Mail an zwei Postfächer
+ * aus wie zwei Mails.
+ *
+ * **Altbestand hat keine `dispatch_id`.** Alle davon unter `undefined`
+ * zusammenzufassen machte aus der gesamten bisherigen Historie eine einzige
+ * Mail — deshalb bekommt jeder solche Eintrag seinen eigenen Schlüssel.
+ */
+export const gruppiereNachVersand = (eintraege) => {
+  const gruppen = [];
+  const index = new Map();
+  (eintraege || []).forEach((e, i) => {
+    const schluessel = e.dispatch_id || `einzeln:${e.id || i}`;
+    if (!index.has(schluessel)) {
+      index.set(schluessel, gruppen.length);
+      gruppen.push({ schluessel, eintraege: [] });
+    }
+    gruppen[index.get(schluessel)].eintraege.push(e);
+  });
+  return gruppen;
+};
+
 const zeitpunkt = (wert) => {
   if (!wert) return '—';
   try {
@@ -61,6 +88,10 @@ const Versandprotokoll = ({ apiClient, pfad, id, reloadKey }) => {
   // leere Karte auf jeder Detailseite wäre nur Rauschen.
   if (!geladen || eintraege.length === 0) return null;
 
+  // Gezählt wird beides: **Mails** in der Überschrift, **Empfänger** in der
+  // Warnung. Eine fremde Adresse bleibt eine fremde Adresse, auch wenn sie in
+  // einer Mail mit zwei erlaubten steckt.
+  const gruppen = gruppiereNachVersand(eintraege);
   const fremde = eintraege.filter((e) => e.herkunft === 'frei').length;
 
   return (
@@ -75,7 +106,8 @@ const Versandprotokoll = ({ apiClient, pfad, id, reloadKey }) => {
           <Send className="h-4 w-4 text-gray-500" />
           <span className="font-semibold text-sm">Versandprotokoll</span>
           <span className="text-xs text-gray-400">
-            {eintraege.length} {eintraege.length === 1 ? 'E-Mail' : 'E-Mails'}
+            {gruppen.length} {gruppen.length === 1 ? 'E-Mail' : 'E-Mails'}
+            {eintraege.length !== gruppen.length && ` an ${eintraege.length} Empfänger`}
           </span>
           {fremde > 0 && (
             <span className="flex items-center gap-1 text-xs text-amber-700">
@@ -99,30 +131,51 @@ const Versandprotokoll = ({ apiClient, pfad, id, reloadKey }) => {
               </tr>
             </thead>
             <tbody>
-              {eintraege.map((e, i) => {
-                const marke = HERKUNFT[e.herkunft];
+              {/* Eine Zeile je **Mail**. Ging sie an mehrere Adressen, stehen
+                  die untereinander in derselben Zeile — jede mit ihrer eigenen
+                  Herkunft, die sich unterscheiden kann. */}
+              {gruppen.map(({ schluessel, eintraege: mail }, i) => {
+                const erster = mail[0];
                 return (
-                  <tr key={e.id || i} className="border-t hover:bg-gray-50"
+                  <tr key={schluessel} className="border-t hover:bg-gray-50"
                       data-testid={`versandprotokoll-eintrag-${i}`}>
-                    <td className="px-3 py-2 whitespace-nowrap text-gray-700">
-                      {zeitpunkt(e.sent_at)}
+                    <td className="px-3 py-2 whitespace-nowrap text-gray-700 align-top">
+                      {zeitpunkt(erster.sent_at)}
                     </td>
                     {/* `sent_by_name` löst der Server aus der Nutzer-ID auf
                         (CLAUDE.md 5.11). */}
-                    <td className="px-3 py-2 text-gray-700">{e.sent_by_name || '—'}</td>
-                    <td className="px-3 py-2 text-gray-900">
-                      <span className="font-medium">{e.recipient}</span>
-                      {marke && (
-                        <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] ${marke.klasse}`}>
-                          {marke.text}
-                        </span>
-                      )}
+                    <td className="px-3 py-2 text-gray-700 align-top">
+                      {erster.sent_by_name || '—'}
                     </td>
-                    <td className="px-3 py-2 text-gray-700">{e.subject || '—'}</td>
-                    <td className="px-3 py-2 text-gray-500">
-                      {(e.attachments || []).length === 0
+                    <td className="px-3 py-2 text-gray-900 align-top">
+                      {mail.length > 1 && (
+                        <div className="text-[10px] text-gray-500 mb-1">
+                          gemeinsam in einer E-Mail an {mail.length} Empfänger
+                        </div>
+                      )}
+                      <div className="space-y-0.5">
+                        {mail.map((e, j) => {
+                          const marke = HERKUNFT[e.herkunft];
+                          return (
+                            <div key={e.id || j}>
+                              <span className="font-medium">{e.recipient}</span>
+                              {marke && (
+                                <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] ${marke.klasse}`}>
+                                  {marke.text}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-gray-700 align-top">
+                      {erster.subject || '—'}
+                    </td>
+                    <td className="px-3 py-2 text-gray-500 align-top">
+                      {(erster.attachments || []).length === 0
                         ? '—'
-                        : (e.attachments || []).join(', ')}
+                        : (erster.attachments || []).join(', ')}
                     </td>
                   </tr>
                 );
