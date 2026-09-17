@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Versandprotokoll zeigt eine Zeile je Mail – 2026-09-17
 - Mehrere Empfänger in einer Mail, gruppiert je Firma – 2026-09-17
 - Testzugang kommt aus der Umgebung – 2026-09-17
 - Aufräumen: tote Dateien, native Dialoge, Abhängigkeiten – 2026-09-16

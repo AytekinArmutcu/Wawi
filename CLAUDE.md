@@ -1329,6 +1329,17 @@ Antwort ging nur an einen von beiden.
   mehrere Einträge **eine** Mail waren, hält `dispatch_id` fest; `co_recipients`
   nennt die übrigen Adressen derselben Mail. Die Herkunft steht je Adresse
   einzeln — eine kann im Stammsatz stehen, die zweite nur auf derselben Domain.
+- **Die Anzeige bündelt wieder** (`shared/Versandprotokoll.jsx`,
+  `gruppiereNachVersand`): eine Zeile je Mail, die Empfänger darin
+  untereinander, jeder mit seiner eigenen Herkunft. Die Überschrift zählt
+  Mails und nennt die Empfängerzahl nur, wenn sie abweicht; die Warnung über
+  fremde Adressen zählt dagegen **Empfänger** — eine fremde Adresse bleibt
+  eine, auch neben zwei erlaubten in derselben Mail. Alle sechs Einbindungen
+  hängen an dieser einen Komponente.
+
+  > **Altbestand hat keine `dispatch_id`.** Alle davon unter `undefined`
+  > zusammenzufassen machte aus der gesamten bisherigen Historie eine einzige
+  > Mail — jeder solche Eintrag bekommt deshalb seinen eigenen Schlüssel.
 - `services/email_service.send_email` nimmt `to` als Adresse **oder** Liste;
   Resend erwartet ohnehin ein Array.
 
