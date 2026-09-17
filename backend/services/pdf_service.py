@@ -1248,8 +1248,15 @@ class PDFService:
 
     def generate_purchase_order_html(
         self, order: dict, supplier_data: dict = None, language: str = "de",
+        laufzettel_hinweise=(),
     ) -> str:
-        """Generate HTML for purchase order PDF - matching sales quote style"""
+        """Generate HTML for purchase order PDF - matching sales quote style.
+
+        ``laufzettel_hinweise`` sind die aus dem Laufzettel **abgeleiteten**
+        Saetze fuer den Lieferanten (CLAUDE.md 5.13). Sie kommen als Parameter
+        und nicht aus ``order``: an der Bestellung sind sie nicht gespeichert,
+        und ein Feld im Beleg lud dazu ein, sie versehentlich mitzuschreiben.
+        """
         from .templates import purchase_order as purchase_order_tpl
 
         supplier_name, supplier_address, supplier_contact = self._format_supplier(supplier_data)
@@ -1334,7 +1341,8 @@ class PDFService:
             gross_total=gross_total, order_date=order_date,
             delivery_date=delivery_date, shipping_date=shipping_date,
             payment_terms=payment_terms, delivery_method=delivery_method,
-            language=language, primary=primary,
+            language=language, laufzettel_hinweise=laufzettel_hinweise,
+            primary=primary,
         )
 
     @staticmethod

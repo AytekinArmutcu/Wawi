@@ -1483,6 +1483,86 @@ Code anspricht.
 
 ---
 
+### 5.13 Der Laufzettel begleitet den Vorgang
+
+Der Laufzettel (`running_sheets`) ist das interne Blatt zum **Angebot**: dort
+steht, was mit dem Kunden vereinbart wurde, sobald er freigegeben hat. Seit
+2026-09-17 ist er auf den Folgebelegen sichtbar, und ein Teil davon geht
+automatisch an den Lieferanten.
+
+> **Abgeleitet, nicht kopiert — es gibt keinen Auslöser.** Kein Beleg speichert
+> etwas aus dem Laufzettel. Jeder liest ihn, wenn er angezeigt oder gedruckt
+> wird. Damit gibt es keinen Zeitpunkt, an dem etwas einfriert, und keine
+> Reihenfolge, die einzuhalten wäre: der Laufzettel darf **vor oder nach** der
+> Bestellung entstehen, und eine spätere Änderung wirkt sofort überall. Der
+> Laufzettel muss dafür weder gedruckt noch versendet werden — er ist ein
+> internes Blatt, und daran hängt bewusst nichts.
+
+**Gefunden wird er über das Angebot.** Jeder Folgebeleg trägt die Angebots-ID:
+die Bestellung als `sales_quote_id` (Pflichtfeld), AB und Rechnung optional.
+`helpers/laufzettel.laufzettel_zu_beleg(db, beleg)` löst das auf; `None` ist
+ein gültiges Ergebnis und kein Fehler.
+
+| Stelle | was sie zeigt |
+|---|---|
+| `GET /purchase-orders/{id}/running-sheet` | den Laufzettel, im Modul `purchase` |
+| `GET /order-confirmations/{id}/running-sheet` | dito, Modul `sales` |
+| `GET /invoices/{id}/running-sheet` | dito, Modul `accounting` |
+| `shared/LaufzettelKarte.jsx` | die aufklappbare Karte auf allen dreien |
+
+> **Je Fachrouter ein eigener Endpunkt**, nicht der vorhandene unter
+> `/running-sheets/`. Der hängt am Modul `sales`; wer nur Einkauf darf, sähe auf
+> der Bestellseite sonst ein 403 statt des Laufzettels. Dieselbe Überlegung wie
+> beim Versandprotokoll (§5.9a). Die Karte hat aus demselben Grund **keinen
+> PDF-Knopf** — der Laufzettel-Druck liegt in `sales`.
+
+**Neutrale Etiketten sind ein Kennzeichen, kein Text.** `neutral_labels` am
+Laufzettel trägt die Aussage, das Freitextfeld `labels` bleibt für alles
+daneben (im Formular „Sonstiges").
+
+- **Warum kein Freitext.** Übersetzen lässt sich nur eine Aussage, die als
+  Ja/Nein vorliegt. Aus „neutrale Etiketten, Frei Haus" ließe sie sich nur
+  zurückraten, und bei der ersten abweichenden Formulierung stünde auf einer
+  Bestellung nach Ostasien **keine** Etikettenanweisung mehr — bemerkt hätte es
+  niemand bis zur Anlieferung.
+- **Die Vorbelegung kommt aus `customer.neutral_labels`**, aber nur als
+  Vorschlag. Im Formular gilt `sheet.neutral_labels ?? customer.neutral_labels`
+  — **`??`, nicht `||`**: ein am Laufzettel bewusst *abgewähltes* Kennzeichen
+  darf der Kunde nicht wieder anhaken. Genau so entstünde sonst still eine
+  falsche Anweisung.
+- **Der Prefill schreibt „neutrale Etiketten" nicht mehr in den Freitext.**
+  Sonst stünde dieselbe Aussage zweimal im Laufzettel und zweimal im Ausdruck.
+- **Altbestand:** `python -m backend.scripts.migrate_running_sheet_neutral_labels
+  --apply` (idempotent) setzt das Kennzeichen aus dem alten Text. Ohne den Lauf
+  zeigte ein Laufzettel, dessen Text die Etiketten nennt, ein leeres Kästchen —
+  ein sichtbarer Widerspruch, und auf der Bestellung fehlte der Hinweis.
+  Abgeleitet wird aus dem **Text**, nicht aus dem Kunden: der Text ist, was
+  damals entschieden wurde, und `running_sheets` führt gar keine `customer_id`.
+
+**Die Formulierungen stehen einmal** in `utils/laufzettel.py` (`HINWEISE`), je
+Kennzeichen als ganzer Satz in DE/EN/TR. PDF und E-Mail der Bestellung ziehen
+beide von dort — liefen sie auseinander, stünde im Anhang etwas anderes als in
+der Mail.
+
+- **Die Sprache kommt aus dem Lieferantenstamm** (`supplier.language`), nicht
+  aus der Sprachwahl des Versand-Dialogs: der Hinweis gehört zum Beleg und soll
+  auch im PDF richtig stehen, das niemand per Mail verschickt.
+- **Nur der Hinweis wird übersetzt, nicht das Dokument.** Das Bestell-PDF bleibt
+  deutsch wie bisher (`generate_purchase_order_html` bekommt kein `language`).
+  Das ganze Dokument umzustellen wäre eine eigene Entscheidung.
+- Die Sätze stehen **im selben Kasten wie die Bemerkungen** der Bestellung und
+  vor ihnen — für den Lieferanten ist beides dasselbe: was er beachten muss.
+- Übergeben werden sie als **Parameter** (`laufzettel_hinweise`), nicht über das
+  `order`-dict: ein Feld im Beleg lüde dazu ein, sie versehentlich
+  mitzuschreiben, und damit wäre die Ableitung wieder eine Kopie.
+
+> Was das **nicht** kann: den Hinweis für einen einzelnen Lieferanten anders
+> formulieren. Führt ein Angebot zu zwei Bestellungen bei zwei Lieferanten,
+> bekommen beide denselben Satz in ihrer Sprache. Wer dort etwas anderes
+> braucht, schreibt es in die Notizen der Bestellung.
+
+---
+
 ## 6. MongoDB-Collections
 
 `users` · `customers` (inkl. Interessenten) · `suppliers` · `articles` ·

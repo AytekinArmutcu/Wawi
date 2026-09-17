@@ -16,6 +16,7 @@ import TemplateManagerModal from './purchase-order-detail/TemplateManagerModal';
 import DecorateArticleModal from './purchase-order-detail/DecorateArticleModal';
 import AuditLogCard from '../shared/AuditLogCard';
 import Versandprotokoll from '../shared/Versandprotokoll';
+import LaufzettelKarte from '../shared/LaufzettelKarte';
 import { loadTemplateSchema } from '../shared/templateSchema';
 import { usePrintFiles } from '../shared/usePrintFiles';
 import { buildDecoratableFields } from '../shared/decorationFields';
@@ -615,6 +616,9 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
             insertTemplate={insertTemplate}
             onShowTemplateManager={() => setShowTemplateManager(true)}
           />
+
+          {/* Was beim Angebot vereinbart wurde (CLAUDE.md §5.13) */}
+          <LaufzettelKarte apiClient={apiClient} pfad="/purchase-orders" id={order.id} />
 
           {/* Wohin ist der Beleg gegangen (AUDIT.md #7) */}
           <Versandprotokoll

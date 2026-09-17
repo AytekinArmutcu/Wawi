@@ -33,6 +33,7 @@ from .helpers import (
     inline_pdf, confirmations_for_quote,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
     protokoll, protokolliere, protokolliere_viele, pruefe_empfaenger,
+    laufzettel_zu_beleg,
     empfaenger_liste, pruefe_empfaenger_liste,
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
@@ -2860,6 +2861,24 @@ async def get_order_confirmation_mails(confirmation_id: str, current_user: User 
     gebraucht, das es nicht gibt.
     """
     return await protokoll(get_db(), "order_confirmation", confirmation_id)
+
+@router.get("/order-confirmations/{confirmation_id}/running-sheet")
+async def get_order_confirmation_running_sheet(confirmation_id: str, current_user: User = Depends(get_current_user)):
+    """Der Laufzettel des zugehoerigen Angebots, oder ``null``.
+
+    Liegt bewusst in **diesem** Router: der Modul-Waechter (CLAUDE.md 5.8)
+    haengt am Router. Der Endpunkt unter `/running-sheets/` gehoert zu `sales`;
+    wer nur Verkauf darf, saehe dort ein 403 statt des Laufzettels.
+
+    ``null`` ist ein gueltiges Ergebnis — ein Beleg darf ohne Laufzettel
+    entstehen, und der Laufzettel darf danach noch kommen (CLAUDE.md 5.13).
+    """
+    db = get_db()
+    beleg = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
+    if not beleg:
+        raise HTTPException(status_code=404, detail="Order confirmation not found")
+    return await laufzettel_zu_beleg(db, beleg)
+
 
 # ============================================================================
 # DECORATED ARTICLES (Geschmückte Artikel)
