@@ -990,9 +990,26 @@ Seit 2026-09-09 (AUDIT.md #13) hat die Rechnung eine Richtung. Drei Wächter in
   drin: der Status ist über die Oberfläche gar nicht erreichbar, und ein
   Endstand, aus dem man nicht mehr herauskommt, wäre dort eine Falle.
 - **Gelöscht wird nur ohne Folgebelege** (`folgebelege_der_rechnung`:
-  Gutschrift, Storno, Schlussrechnung, Mahnung). Das Storno-Dokument selbst
+  Gutschrift, Storno, Schlussrechnung, Mahnung und seit 2026-09-18 die
+  **Provision** — `Commission.invoice_id` ist Pflichtfeld, die Abrechnung zeigt
+  für eine fehlende Rechnung „Unknown"). Das Storno-Dokument selbst
   bleibt löschbar — es ist der Kindbeleg, sein Original steht ohnehin auf
   `storniert`.
+- **Das Löschen räumt die Verweise auf die Rechnung ab** (seit 2026-09-18),
+  und zwar **vor** dem Löschen: ohne Mongo-Transaktion kann ein Schritt allein
+  scheitern, und von den beiden Halbzuständen ist „Verweis weg, Rechnung noch
+  da" der harmlose. Geräumt wird über die **ID**, nie über die Nummer (§5.3).
+
+  | Verweis | Behandlung |
+  |---|---|
+  | `registered_freight.invoice_id/-number` | geleert — die Fracht ist ohne Rechnung gültig |
+  | `storno_invoice_id/-number` am Original | geleert, **Status bleibt `storniert`** |
+
+  Beim Storno ist das kein Schönheitsfehler: das Original steht in einem
+  Endstand, `assert_aenderbar` lehnt dort jede Änderung ab — ein Verweis auf
+  ein gelöschtes Dokument wäre nie wieder zu heilen. Der Status bleibt, weil
+  gelöscht das *Dokument* wurde und nicht die Stornierung; nebenbei verhindert
+  das ein zweites Storno (`create_storno` filtert auf den Status).
 - `mark-vorkasse` setzt `paid` **nur, wenn die Vorauszahlung den Beleg deckt**,
   und lehnt eine zweite Vorkasse sowie eine Rechnung mit bereits erfassten
   Zahlungen ab. `create-final-invoice` gibt es je Vorkasse genau einmal.
