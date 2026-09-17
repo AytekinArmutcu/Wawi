@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 # Load frontend .env for REACT_APP_BACKEND_URL
 load_dotenv('/app/frontend/.env')
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://logistik-lagerware.preview.emergentagent.com').rstrip('/')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'http://localhost:8001').rstrip('/')
 
 class TestCreditNotePayment:
     """Test credit note integration with payment confirmation"""

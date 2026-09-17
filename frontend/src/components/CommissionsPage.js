@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Users, Search, Calculator, TrendingUp } from 'lucide-react';
 import { useConfirm } from '../hooks/useConfirm';
+import { useToast } from '../hooks/use-toast';
 import { useCommissions } from './commissions/useCommissions';
 import { PartnersTable } from './commissions/PartnersTable';
 import { CommissionsListTab } from './commissions/CommissionsListTab';
@@ -13,6 +14,7 @@ const monthStartISO = () => todayISO().replace(/-\d{2}$/, '-01');
 
 const CommissionsPage = ({ apiClient }) => {
   const confirm = useConfirm();
+  const { toast } = useToast();
   const state = useCommissions(apiClient, confirm);
   const {
     commissionPartners, commissions, invoices, loading,
@@ -61,8 +63,10 @@ const CommissionsPage = ({ apiClient }) => {
       resetCommissionForm();
     } catch (err) {
       console.error('Fehler beim Erstellen der Provision:', err);
-      // eslint-disable-next-line no-alert
-      window.alert('Fehler beim Erstellen der Provision. Möglicherweise existiert bereits eine Provision für diese Rechnung.');
+      toast({ title: 'Provision nicht angelegt',
+              description: err.response?.data?.detail
+                || 'Möglicherweise existiert bereits eine Provision für diese Rechnung.',
+              variant: 'destructive' });
     }
   };
 

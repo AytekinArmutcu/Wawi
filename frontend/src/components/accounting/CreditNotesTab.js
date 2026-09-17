@@ -92,7 +92,7 @@ const CreditNotesTab = ({ apiClient, toast, customers }) => {
       fetchCreditNotes();
     } catch (e) {
       const msg = e.response?.data?.detail || 'Fehler beim Verrechnen';
-      alert(msg);
+      toast?.({ title: 'Nicht möglich', description: msg, variant: 'destructive' });
     }
   };
 

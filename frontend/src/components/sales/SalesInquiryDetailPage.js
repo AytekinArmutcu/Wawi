@@ -7,7 +7,6 @@ import ProjectModal from '../ProjectModal';
 import SalesInquiryHeader from './salesinquiry/SalesInquiryHeader';
 import SalesInquiryStatusCard from './salesinquiry/SalesInquiryStatusCard';
 import SalesInquiryItemCard from './salesinquiry/SalesInquiryItemCard';
-import TranslationModal from './salesinquiry/TranslationModal';
 import QuotePreCheckModal from './salesinquiry/QuotePreCheckModal';
 
 import { useConfirm } from '../../hooks/useConfirm';
@@ -19,7 +18,6 @@ const SalesInquiryDetailPage = ({ apiClient }) => {
 
   const [inquiry, setInquiry] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [translations, setTranslations] = useState([]);
   const [productSettings, setProductSettings] = useState(null);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
   const [suppliers, setSuppliers] = useState([]);
@@ -28,7 +26,6 @@ const SalesInquiryDetailPage = ({ apiClient }) => {
   // UI state
   const [showForwardMenu, setShowForwardMenu] = useState(false);
   const [showProjectModal, setShowProjectModal] = useState(false);
-  const [showTranslationModal, setShowTranslationModal] = useState(false);
   const [showQuotePreModal, setShowQuotePreModal] = useState(false);
   const [quotePreItems, setQuotePreItems] = useState([]);
   const forwardMenuRef = useRef(null);
@@ -45,14 +42,12 @@ const SalesInquiryDetailPage = ({ apiClient }) => {
   const loadInquiry = async () => {
     setLoading(true);
     try {
-      const [inquiryRes, translationsRes, settingsRes, suppliersRes] = await Promise.all([
+      const [inquiryRes, settingsRes, suppliersRes] = await Promise.all([
         apiClient.get(`/sales-inquiries/${inquiryId}`),
-        apiClient.get(`/sales-inquiries/${inquiryId}/translations`),
         apiClient.get('/product-settings'),
         apiClient.get('/suppliers')
       ]);
       setInquiry(inquiryRes.data);
-      setTranslations(translationsRes.data);
       setProductSettings(settingsRes.data);
       setResolveProperty(() => createPropertyResolver(settingsRes.data));
       setSuppliers(suppliersRes.data);
@@ -170,7 +165,6 @@ const SalesInquiryDetailPage = ({ apiClient }) => {
         onDelete={deleteInquiry}
         onConvertToPurchase={convertToPurchase}
         onConvertToQuote={convertToQuote}
-        onOpenTranslation={() => setShowTranslationModal(true)}
         onOpenProjectModal={() => setShowProjectModal(true)}
       />
 
@@ -192,18 +186,6 @@ const SalesInquiryDetailPage = ({ apiClient }) => {
           <div className="card-header"><h3 className="card-title">Notizen</h3></div>
           <div className="card-body"><p className="text-gray-900 whitespace-pre-wrap">{inquiry.notes}</p></div>
         </div>
-      )}
-
-      {showTranslationModal && (
-        <TranslationModal
-          apiClient={apiClient}
-          inquiryId={inquiryId}
-          inquiry={inquiry}
-          productSettings={productSettings}
-          translations={translations}
-          onClose={() => setShowTranslationModal(false)}
-          onSaved={loadInquiry}
-        />
       )}
 
       {showQuotePreModal && (

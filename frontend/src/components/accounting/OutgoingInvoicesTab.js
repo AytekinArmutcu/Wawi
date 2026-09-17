@@ -291,9 +291,11 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
     if (!(await confirm(`Rechnung ${invoice.invoice_number} wirklich stornieren?\n\nEs wird eine Stornorechnung erstellt und die Originalrechnung auf "Storniert" gesetzt.`))) return;
     try {
       const res = await apiClient.post(`/invoices/${invoice.id}/storno`);
-      alert(`Stornorechnung ${res.data.invoice_number} wurde erstellt.`); fetchInvoices();
+      toast({ title: 'Storniert',
+              description: `Stornorechnung ${res.data.invoice_number} wurde erstellt.` });
+      fetchInvoices();
     } catch (e) {
-      alert(e.response?.data?.detail || 'Fehler beim Stornieren');
+      zeigeFehler(e, 'Fehler beim Stornieren');
     }
   };
 
@@ -387,7 +389,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
       const r = res.data;
       const diffText = r.difference > 0 ? `Nachzahlung: ${r.difference.toFixed(2)} EUR`
         : r.difference < 0 ? `Gutschrift: ${Math.abs(r.difference).toFixed(2)} EUR` : 'Ausgeglichen';
-      alert(`Schlussrechnung ${r.invoice_number} erstellt.\n\nVorkasse: ${r.vorkasse_amount.toFixed(2)} EUR\nWarenwert: ${r.final_amount.toFixed(2)} EUR\n${diffText}`);
+      toast({ title: `Schlussrechnung ${r.invoice_number} erstellt`,
+              description: `Vorkasse ${r.vorkasse_amount.toFixed(2)} EUR, `
+                         + `Warenwert ${r.final_amount.toFixed(2)} EUR. ${diffText}` });
       setShowFinalInvoiceModal(false); setFinalInvoiceSource(null); fetchInvoices();
     } catch (e) { zeigeFehler(e, 'Fehler beim Erstellen der Schlussrechnung'); }
   };

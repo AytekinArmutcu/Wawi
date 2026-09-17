@@ -83,7 +83,7 @@ const SalesQuotesPage = ({ apiClient }) => {
 
   const createFolder = async () => {
     if (!folderName.trim()) {
-      alert('Bitte geben Sie einen Ordner-Namen ein');
+      toast({ title: 'Name fehlt', description: 'Bitte einen Ordner-Namen eingeben', variant: 'destructive' });
       return;
     }
     try {
@@ -132,7 +132,8 @@ const SalesQuotesPage = ({ apiClient }) => {
       setShowRunningSheetModal(true);
     } catch (error) {
       console.error('Error loading running sheet:', error);
-      alert('Kein Laufzettel vorhanden');
+      toast({ title: 'Kein Laufzettel vorhanden',
+              description: 'Zu diesem Angebot gibt es keinen Laufzettel.', variant: 'destructive' });
     }
   };
 
