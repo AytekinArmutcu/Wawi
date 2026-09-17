@@ -16,7 +16,7 @@ from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers import (
     get_db, get_current_user, generate_invoice_number,
     find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
-    load_cliche_multipliers, mit_namen, alle_dokumente,
+    belegfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
     protokolliere, pruefe_empfaenger,
 )
 from utils.tax import document_totals
@@ -1510,7 +1510,7 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     # wird dem Kunden, was mit ihm vereinbart wurde (CLAUDE.md 5.6b). Die
     # beiden auseinanderzuhalten ist der Unterschied zwischen Marge und
     # Selbstkostenpreis.
-    fracht_kosten = (oc or {}).get("transport_costs")
+    fracht_kosten = await belegfracht(db, oc)
     
     # Calculate totals
     # Steuerfall aus dem Kunden, nicht pauschal 19 % (AUDIT.md #17) - sonst

@@ -287,7 +287,8 @@ def positions_without_price(items: list) -> list:
 
 
 def recalculate_totals(items: list, tax_rate: float = 0.19, quote_status: str = None,
-                       cliche_multipliers: dict = None, customer: dict = None) -> tuple:
+                       cliche_multipliers: dict = None, customer: dict = None,
+                       transport_costs=0) -> tuple:
     """Recalculate subtotal, tax and total for a list of items.
     Returns (subtotal, tax_amount, total_amount).
 
@@ -302,6 +303,11 @@ def recalculate_totals(items: list, tax_rate: float = 0.19, quote_status: str = 
     ``calculate_item_total``, weil das PDF sie als eigene Positionszeile rendert
     und sie sonst doppelt zählen würde.
 
+    **Die Fracht ebenso** (seit 2026-09-18). Sie kommt als Parameter, weil sie
+    ein Belegfeld ist und keine Position. Zu übergeben ist der **berechenbare**
+    Betrag aus :func:`frachtbetrag` — nicht ``transport_costs`` roh: bei einer
+    Frei-Haus-Lieferung steht dort weiter der Preis des Spediteurs.
+
     **Der Kunde entscheidet über die Steuer** (AUDIT.md #17). Ohne ihn galten
     hier pauschal 19 %: ein steuerfreier EU-Kunde bekam ein Angebot mit
     ausgewiesener Mehrwertsteuer und danach eine Rechnung ohne — zwei
@@ -314,7 +320,11 @@ def recalculate_totals(items: list, tax_rate: float = 0.19, quote_status: str = 
     sagt ``is_vat_free`` des Kunden nichts aus.
     """
     goods = sum(calculate_item_total(item, quote_status) for item in items)
-    subtotal = round(goods + sum_cliche(items, cliche_multipliers), 2)
+    try:
+        fracht = round(float(transport_costs or 0), 2)
+    except (TypeError, ValueError):
+        fracht = 0.0
+    subtotal = round(goods + sum_cliche(items, cliche_multipliers) + max(fracht, 0.0), 2)
     satz = tax_rate
     if customer is not None:
         from .tax import resolve_tax_case
@@ -387,6 +397,62 @@ def document_lines(items: list, multipliers: dict = None,
 REGELSATZ = 19.0
 
 TRANSPORT_LABEL = "Frachtkosten"
+
+
+#: Vorgabe der Freigrenze, wenn die Geschaeftsregeln keine fuehren.
+#: Spiegelt `business_rules.parcel_shipping.free_shipping_threshold`.
+FREI_HAUS_SCHWELLE = 900
+
+
+def ist_frei_haus(beleg: dict | None, schwelle=FREI_HAUS_SCHWELLE) -> bool:
+    """Wird die Fracht dem Kunden **erlassen**?
+
+    Erreicht der Warenwert der gewaehlten Transportkombination die Freigrenze
+    aus den Geschaeftsregeln, liefert das Haus frei. Das Feld
+    ``transport_costs`` bleibt dabei **gesetzt** — es ist der Betrag, den der
+    Spediteur nimmt, nicht der, den der Kunde zahlt. Wer die beiden
+    verwechselt, stellt eine zugesagte Gratislieferung in Rechnung.
+
+    Die Regel stand bis 2026-09-18 nur im AB-Template und wirkte damit
+    ausschliesslich auf die Anzeige eines einzigen Dokuments. Sie steht jetzt
+    hier, weil Angebot, Auftragsbestaetigung und Rechnung dieselbe Antwort
+    geben muessen.
+
+    **Das Kundenkennzeichen `frei_haus` zaehlt hier bewusst nicht.** Es ist ein
+    Hinweis fuers Lager (Laufzettel, Fracht-Badge) und war noch nie eine
+    Preisregel; es dazu zu machen waere eine kaufmaennische Entscheidung.
+    """
+    daten = (beleg or {}).get("transport_calculation_data") or {}
+    kombinationen = daten.get("combinations") or []
+    auswahl = daten.get("combo_selections") or {}
+    if not kombinationen or not auswahl:
+        return False
+    try:
+        grenze = float(schwelle)
+    except (TypeError, ValueError):
+        grenze = FREI_HAUS_SCHWELLE
+    for kombination in kombinationen:
+        bezeichnung = kombination.get("label") or kombination.get("titel") or ""
+        if bezeichnung in auswahl:
+            try:
+                wert = float(kombination.get("wert_eur") or 0)
+            except (TypeError, ValueError):
+                wert = 0.0
+            return wert >= grenze
+    return False
+
+
+def frachtbetrag(beleg: dict | None, schwelle=FREI_HAUS_SCHWELLE) -> float:
+    """Was dem Kunden an Fracht **berechnet** wird: ``0.0`` bei Frei Haus.
+
+    Die eine Stelle, die Angebot, Auftragsbestaetigung und Rechnung fragen.
+    """
+    if ist_frei_haus(beleg, schwelle):
+        return 0.0
+    try:
+        return round(float((beleg or {}).get("transport_costs") or 0), 2)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def transport_lines(transport_costs, warenzeilen: list) -> list:

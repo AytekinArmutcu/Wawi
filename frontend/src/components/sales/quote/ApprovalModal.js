@@ -2,8 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { Button } from '../../ui/button';
 import { CheckCircle } from 'lucide-react';
 import { taxFactorFromDocument } from '../../../utils/taxRate';
+import { frachtbetrag, recalcTotals } from './quoteTotals';
 
-const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolveProperty, onDataRefresh }) => {
+const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolveProperty,
+                        onDataRefresh, productSettings, freiHausSchwelle }) => {
   const [approvalSelections, setApprovalSelections] = useState([]);
   const [templateSchemas, setTemplateSchemas] = useState({});
   // Map: { [itemIndex]: { [fieldKey]: chosenValue } }
@@ -163,27 +165,17 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
         };
       });
 
-      // Recalculate totals for approved items
-      const calcItemTotal = (it) => {
-        if (!it.approved) return 0;
-        const vars = it.variants || [];
-        if (vars.length > 0) {
-          return vars.reduce((sum, v) => {
-            const vk = parseFloat(v.selected_vk_per_1000) || 0;
-            const qty = parseFloat(v.quantity) || 0;
-            return sum + (vk * qty / 1000);
-          }, 0);
-        }
-        const pp = parseFloat(it.price_per_1000) || 0;
-        const qty = parseFloat(it.selected_quantity || it.quantity) || 0;
-        return pp * qty / 1000;
-      };
-      const subtotal = updatedItems.reduce((sum, it) => sum + calcItemTotal(it), 0);
-      // Steuersatz aus dem Angebot, nicht pauschal 19 % (AUDIT.md #17). Der
-      // Server rechnet in `approve` ohnehin nach - die beiden muessen
-      // uebereinstimmen, sonst blitzt kurz ein falscher Betrag auf.
-      const tax_amount = subtotal * taxFactorFromDocument(quote);
-      const total_amount = subtotal + tax_amount;
+      // Summen über `quoteTotals` — dieselbe Stelle wie Detailseite und
+      // Formular. Hier stand eine eigene Fassung, die **alle** Varianten
+      // aufsummierte statt der freigegebenen; der Server rechnet in `approve`
+      // nach, und genau das sollte nicht auseinanderlaufen. Die Fracht gehört
+      // seit 2026-09-18 in die Summe (CLAUDE.md §5.6b).
+      const { subtotal, tax_amount, total_amount } = recalcTotals(
+        updatedItems, 'approved',
+        productSettings?.color_count_options,
+        taxFactorFromDocument(quote),
+        frachtbetrag(quote, freiHausSchwelle),
+      );
 
       await apiClient.put(`/sales-quotes/${quoteId}`, { items: updatedItems, subtotal, tax_amount, total_amount });
       await apiClient.post(`/sales-quotes/${quoteId}/approve`);

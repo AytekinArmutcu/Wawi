@@ -27,6 +27,7 @@ from .helpers import (
     generate_project_number,
     generate_variant_property_hash, find_duplicate_variant,
     generate_variant_article_number, load_cliche_multipliers,
+    belegfracht, load_frei_haus_schwelle,
     adopt_inline_attachments, resolve_selected_print_files,
     filter_update, assert_status_transition,
     QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
@@ -39,14 +40,15 @@ from .helpers import (
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
 )
-from utils.pricing import calculate_item_total, recalculate_totals, sum_cliche, effective_quantity
+from utils.pricing import (calculate_item_total, effective_quantity, frachtbetrag,
+                          recalculate_totals, sum_cliche)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 
 router = APIRouter()
 
 
 def recalculate_quote_totals(items, quote_status=None, cliche_multipliers=None,
-                             customer=None):
+                             customer=None, transport_costs=0):
     """Alias kept for backwards compatibility within this module.
 
     ``cliche_multipliers`` einmal je Request über ``load_cliche_multipliers``
@@ -57,10 +59,14 @@ def recalculate_quote_totals(items, quote_status=None, cliche_multipliers=None,
     **Ohne ``customer`` gilt der Regelsatz von 19 %** (AUDIT.md #17). Ein
     steuerfreier EU-Kunde bekam damit ein Angebot mit ausgewiesener
     Mehrwertsteuer und danach eine Rechnung ohne.
+
+    **Die Fracht gehoert in die Summe** (seit 2026-09-18). Zu uebergeben ist der
+    berechenbare Betrag aus ``helpers.belegfracht`` — bei einer
+    Frei-Haus-Lieferung ist das 0, obwohl ``transport_costs`` gesetzt bleibt.
     """
     return recalculate_totals(items, quote_status=quote_status,
                               cliche_multipliers=cliche_multipliers,
-                              customer=customer)
+                              customer=customer, transport_costs=transport_costs)
 
 
 async def _auto_link_articles(db, inquiry_dict: dict) -> dict:
@@ -726,7 +732,8 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
     backfill_customer_data(quote, customer)
 
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
-        quote_items, "draft", await load_cliche_multipliers(db), customer=customer)
+        quote_items, "draft", await load_cliche_multipliers(db), customer=customer,
+        transport_costs=await belegfracht(db, quote))
     quote["subtotal"] = subtotal
     quote["tax_amount"] = tax_amount
     quote["total_amount"] = total_amount
@@ -882,7 +889,8 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     backfill_customer_data(combined, customer)
 
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
-        combined_items, "draft", await load_cliche_multipliers(db), customer=customer)
+        combined_items, "draft", await load_cliche_multipliers(db), customer=customer,
+        transport_costs=await belegfracht(db, combined))
     combined["subtotal"] = subtotal
     combined["tax_amount"] = tax_amount
     combined["total_amount"] = total_amount
@@ -948,12 +956,14 @@ async def get_sales_quotes(antwort: Response, q: str = "", jahr: int = 0,
     cliche_multipliers = await load_cliche_multipliers(db)
     # Ein Kundenzugriff je Angebot waere N+1 — deshalb alle auf einmal.
     kunden = await steuer_kunden(db, [q.get("customer_id") for q in quotes])
+    frei_haus_schwelle = await load_frei_haus_schwelle(db)
     for q in quotes:
         items = q.get("items", [])
         quote_status = q.get("status")
         subtotal, tax_amount, total_amount = recalculate_quote_totals(
             items, quote_status, cliche_multipliers,
-            customer=kunden.get(q.get("customer_id")))
+            customer=kunden.get(q.get("customer_id")),
+            transport_costs=frachtbetrag(q, frei_haus_schwelle))
         q["subtotal"] = subtotal
         q["tax_amount"] = tax_amount
         q["total_amount"] = total_amount
@@ -981,7 +991,8 @@ async def get_sales_quote(quote_id: str, current_user: User = Depends(get_curren
     quote_status = quote.get("status")
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
         items, quote_status, await load_cliche_multipliers(db),
-        customer=await steuer_kunde(db, quote.get("customer_id")))
+        customer=await steuer_kunde(db, quote.get("customer_id")),
+        transport_costs=await belegfracht(db, quote))
     quote["subtotal"] = subtotal
     quote["tax_amount"] = tax_amount
     quote["total_amount"] = total_amount
@@ -1129,8 +1140,9 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
     # When approving, the status will become "approved"
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
         items, "approved", await load_cliche_multipliers(db),
-        customer=await steuer_kunde(db, quote.get("customer_id")))
-    
+        customer=await steuer_kunde(db, quote.get("customer_id")),
+        transport_costs=await belegfracht(db, quote))
+
     await db.sales_quotes.update_one(
         {"id": quote_id},
         {"$set": {
@@ -1717,8 +1729,9 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
     customer = await db.customers.find_one({"id": quote.get("customer_id")}, {"_id": 0}) if quote.get("customer_id") else None
 
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
-        items, quote_status, await load_cliche_multipliers(db), customer=customer)
-    
+        items, quote_status, await load_cliche_multipliers(db), customer=customer,
+        transport_costs=await belegfracht(db, quote))
+
     # Use shared backfill on a temp copy to resolve delivery_address, payment_terms, delivery_terms
     resolved = {
         "delivery_address": quote.get("delivery_address"),
@@ -1802,7 +1815,8 @@ async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends
     # New quote is draft status
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
         quote_items, "draft", await load_cliche_multipliers(db),
-        customer=await steuer_kunde(db, inquiry.get("customer_id")))
+        customer=await steuer_kunde(db, inquiry.get("customer_id")),
+        transport_costs=0)
     
     quote = {
         "id": str(uuid_module.uuid4()),

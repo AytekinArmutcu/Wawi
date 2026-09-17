@@ -22,7 +22,8 @@ from .helpers import (
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
     get_price_calc_webhook_url, maskiere_webhook,
     generate_purchase_inquiry_number,
-    load_cliche_multipliers, adopt_inline_attachments, resolve_attachment_contents,
+    load_cliche_multipliers, belegfracht, adopt_inline_attachments,
+    resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
@@ -797,6 +798,16 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
             
             # Preise aus dem Angebot holen — die Bestellung führt EK-Preise.
             items, from_quote = await resolve_confirmation_items(db, existing)
+            # **Die Frei-Haus-Regel braucht die Transportkalkulation** und die
+            # steht am Angebot, nicht an der Bestellung. Ohne sie berechnete
+            # diese AB Fracht, die dem Kunden erlassen wurde (§5.6b).
+            ab_angebots_id = existing.get("sales_quote_id") or existing.get("quote_id")
+            ab_angebot = await db.sales_quotes.find_one(
+                {"id": ab_angebots_id},
+                {"_id": 0, "transport_costs": 1, "transport_provider": 1,
+                 "transport_calculation_data": 1},
+            ) if ab_angebots_id else None
+            ab_fracht_quelle = ab_angebot or existing
             cliche_multipliers = await load_cliche_multipliers(db)
             # Die AB geht an den Kunden — der Steuerfall haengt an ihm
             # (AUDIT.md #17), nicht am Regelsatz.
@@ -806,7 +817,8 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                 # zählt die über `selected_quantity` gewählte Variante.
                 subtotal, tax_amount, total_amount = recalculate_totals(
                     items, quote_status="approved", cliche_multipliers=cliche_multipliers,
-                    customer=ab_kunde)
+                    customer=ab_kunde,
+                    transport_costs=await belegfracht(db, ab_fracht_quelle))
             else:
                 subtotal = round(sum(float(it.get("total_price", 0) or 0) for it in items)
                                  + sum_cliche(items, cliche_multipliers), 2)
@@ -827,8 +839,11 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                 "subtotal": subtotal,
                 "tax_amount": tax_amount,
                 "total_amount": total_amount,
-                "transport_costs": existing.get("transport_costs"),
-                "transport_provider": existing.get("transport_provider"),
+                "transport_costs": ab_fracht_quelle.get("transport_costs"),
+                "transport_provider": ab_fracht_quelle.get("transport_provider"),
+                # Ohne die Kalkulationsdaten liesse sich am Folgebeleg nicht
+                # mehr entscheiden, ob Frei Haus gilt.
+                "transport_calculation_data": ab_fracht_quelle.get("transport_calculation_data"),
                 "notes": existing.get("notes"),
                 "internal_notes": existing.get("internal_notes"),
                 "status": "confirmed",
@@ -2477,7 +2492,7 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     ea_kunden_id = (inquiry.get("customer_id")
                     or (sales_inquiry.get("customer_id") if sales_inquiry else None))
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
-        quote_items, customer=await steuer_kunde(db, ea_kunden_id))
+        quote_items, customer=await steuer_kunde(db, ea_kunden_id), transport_costs=0)
     
     quote = {
         "id": str(uuid_module.uuid4()),

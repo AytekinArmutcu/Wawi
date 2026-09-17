@@ -1121,13 +1121,29 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
   sonst schriebe eine Vollgutschrift weniger gut, als die Rechnung gefordert
   hat, und die Differenz bliebe als Restforderung.
 
-> **Angebot und Auftragsbestätigung rechnen die Fracht weiter nicht mit.**
-> `recalculate_totals` kennt nur Waren und Klischee. Das AB-PDF zeigt die Fracht
-> trotzdem als Zeile **zwischen** Steuer und Gesamtbetrag, ohne sie zu addieren
-> — der gedruckte Beleg geht dort sichtbar nicht auf. Die Rechnung ist damit
-> höher als die AB. Das anzugleichen ändert, was der Kunde freigibt, und ist
-> eine kaufmännische Entscheidung; im Bestand hat bisher kein einziger Beleg
-> Transportkosten.
+- **Angebot und Auftragsbestätigung rechnen sie mit** (seit 2026-09-18).
+  `recalculate_totals` nimmt sie als Parameter, alle zehn Aufrufer in
+  `sales.py`/`purchase.py` reichen sie durch. Auf beiden PDFs steht sie als
+  **Position in der Artikeltabelle**, nicht neben der Summe; vorher stand sie
+  auf dem AB-PDF zwischen Steuer und Gesamtbetrag, ohne addiert zu werden — der
+  gedruckte Beleg ging sichtbar nicht auf. Die Auswahltabelle des Angebots
+  bleibt daneben: sie ist die Herleitung, die Zeile die Forderung.
+- **Die AB rechnet beim Lesen nicht nach**, anders als das Angebot: ihr
+  gespeicherter Betrag ist der angezeigte. Wer auf der Detailseite Positionen
+  ändert, muss die Fracht deshalb mitführen — `OrderConfirmationDetailPage`
+  bündelt seine drei Rechenstellen dafür in einer Funktion.
+
+> **Frei Haus: `transport_costs` ist nicht der berechenbare Betrag.** Erreicht
+> der Warenwert der gewählten Transportkombination die Freigrenze
+> (`business_rules.parcel_shipping.free_shipping_threshold`, Vorgabe 900 €),
+> liefert das Haus frei — das Feld bleibt trotzdem gesetzt, denn es ist, was der
+> Spediteur nimmt. Gefragt wird **immer** `utils/pricing.frachtbetrag` bzw.
+> `helpers.belegfracht` (lädt die Grenze dazu). Die Regel stand bis 2026-09-18
+> als einzige Fassung im AB-Template und wirkte damit nur auf die Anzeige eines
+> einzigen Dokuments.
+>
+> **Das Kundenkennzeichen `frei_haus` zählt hier nicht.** Es ist ein Hinweis
+> fürs Lager (Laufzettel, Fracht-Badge) und war noch nie eine Preisregel.
 
 > **Der Steuersatz der Rechnungsposition ist hartcodiert 19,0** — an sechs
 > Stellen in `invoices.py` und `warehouse.py`. Das Angebot führt `tax_rate` nur

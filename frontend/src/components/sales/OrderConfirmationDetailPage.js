@@ -11,6 +11,26 @@ import NoteTemplateManager from './quote/NoteTemplateManager';
 import DecorateArticleModal from './quote/DecorateArticleModal';
 import QuoteItemCard from './quote/QuoteItemCard';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
+import { frachtbetrag } from './quote/quoteTotals';
+
+/**
+ * Summen einer Auftragsbestätigung: Waren + Fracht.
+ *
+ * Steht hier einmal, weil die Seite an drei Stellen neu rechnet — beim Laden,
+ * beim Ändern einer Position und beim Entfernen. Die Fracht ist seit
+ * 2026-09-18 Teil des Nettobetrags (CLAUDE.md §5.6b); ohne diese Bündelung
+ * hätte eine der drei sie verloren, und der **gespeicherte** Betrag wäre
+ * falsch: anders als das Angebot rechnet die AB beim Lesen nicht nach.
+ *
+ * `frachtbetrag` beachtet die Frei-Haus-Freigrenze — dort bleibt
+ * `transport_costs` gesetzt, berechnet wird aber nichts.
+ */
+const summenDerAb = (items, beleg, freiHausSchwelle) => {
+  const waren = (items || []).reduce((s, it) => s + (parseFloat(it.total_price) || 0), 0);
+  const subtotal = Math.round((waren + frachtbetrag(beleg, freiHausSchwelle)) * 100) / 100;
+  const tax_amount = Math.round(subtotal * taxFactorFromDocument(beleg) * 100) / 100;
+  return { subtotal, tax_amount, total_amount: Math.round((subtotal + tax_amount) * 100) / 100 };
+};
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import AuditLogCard from '../shared/AuditLogCard';
 import Versandprotokoll from '../shared/Versandprotokoll';
@@ -31,6 +51,8 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
   const [productSettings, setProductSettings] = useState(null);
+  // Die Freigrenze steht in den Geschäftsregeln, nicht in den Produkteinstellungen.
+  const [freiHausSchwelle, setFreiHausSchwelle] = useState(undefined);
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState({ items: [] });
   const [suppliers, setSuppliers] = useState([]);
@@ -70,19 +92,19 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [confRes, articlesRes, psRes] = await Promise.all([
+      const [confRes, articlesRes, psRes, brRes] = await Promise.all([
         apiClient.get(`/order-confirmations/${confirmationId}`),
         apiClient.get('/articles'),
-        apiClient.get('/product-settings').catch(() => ({ data: null }))
+        apiClient.get('/product-settings').catch(() => ({ data: null })),
+        apiClient.get('/settings/business-rules').catch(() => ({ data: null })),
       ]);
       const suppRes = await apiClient.get('/suppliers').catch(() => ({ data: [] }));
       setSuppliers(suppRes.data || []);
+      const schwelle = brRes.data?.parcel_shipping?.free_shipping_threshold;
+      if (schwelle !== undefined && schwelle !== null) setFreiHausSchwelle(schwelle);
       const data = confRes.data;
       if (!data.subtotal) {
-        const items = data.items || [];
-        data.subtotal = items.reduce((s, it) => s + (parseFloat(it.total_price) || 0), 0);
-        data.tax_amount = Math.round(data.subtotal * taxFactorFromDocument(data) * 100) / 100;
-        data.total_amount = Math.round((data.subtotal + data.tax_amount) * 100) / 100;
+        Object.assign(data, summenDerAb(data.items || [], data, schwelle));
       }
       setConfirmation(data);
       setEditForm(data);
@@ -216,10 +238,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       items[index].total_price = qty * price;
       if (field === 'unit_price') items[index].price_per_1000 = value * 1000;
     }
-    const subtotal = items.reduce((sum, item) => sum + (item.total_price || 0), 0);
-    // Steuersatz aus der AB, nicht pauschal 19 % (AUDIT.md #17).
-    const tax_amount = subtotal * taxFactorFromDocument(confirmation);
-    setEditForm({ ...editForm, items, subtotal, tax_amount, total_amount: subtotal + tax_amount });
+    setEditForm({ ...editForm, items, ...summenDerAb(items, confirmation, freiHausSchwelle) });
   };
 
   const removePosition = async (index) => {
@@ -228,9 +247,8 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
     const currentItems = editing ? [...editForm.items] : [...confirmation.items];
     currentItems.splice(index, 1);
     currentItems.forEach((it, i) => { it.position_number = i + 1; });
-    const subtotal = currentItems.reduce((sum, it) => sum + (parseFloat(it.total_price) || 0), 0);
-    const tax_amount = subtotal * taxFactorFromDocument(confirmation);
-    const total_amount = subtotal + tax_amount;
+    const { subtotal, tax_amount, total_amount } =
+      summenDerAb(currentItems, confirmation, freiHausSchwelle);
     if (editing) {
       setEditForm({ ...editForm, items: currentItems, subtotal, tax_amount, total_amount });
       toast({ title: "Entfernt", description: `Position ${item.article_name} entfernt. Bitte speichern.` });
@@ -444,6 +462,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       {displayData.items?.map((item, index) => (
         <QuoteItemCard
           key={item.id || index}
+          freiHausSchwelle={freiHausSchwelle}
           item={item}
           index={index}
           editing={editing}

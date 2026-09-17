@@ -65,26 +65,23 @@ def render(*, confirmation, customer_name, customer_address, items_html,
         bank_parts.append(f"BIC: {ci['bic']}")
     row3 = " | ".join(bank_parts) if bank_parts else ""
 
+    # **Die Fracht steckt seit 2026-09-18 im Nettobetrag** und steht als Position
+    # in der Artikeltabelle - genau wie auf der Rechnung. Vorher stand sie hier
+    # als Zeile **zwischen** Steuer und Gesamtbetrag, ohne addiert zu werden:
+    # der gedruckte Beleg ging sichtbar nicht auf.
+    #
+    # Was bleibt, ist der Hinweis bei einer Frei-Haus-Lieferung. Ob eine
+    # vorliegt, entscheidet `utils.pricing.ist_frei_haus` - hier stand die Regel
+    # bis dahin als einzige Fassung im Projekt.
+    from utils.pricing import ist_frei_haus
+
     transport_html = ""
-    transport_costs = confirmation.get('transport_costs')
-    if transport_costs:
-        # Check if this is a Frei-Haus situation based on selected combo value
-        is_free_haus = False
-        tcd = confirmation.get('transport_calculation_data') or {}
-        combinations = tcd.get('combinations', [])
-        combo_selections = tcd.get('combo_selections', {})
-        if combinations and combo_selections:
-            for combo in combinations:
-                label = combo.get('label', '') or combo.get('titel', '')
-                if label in combo_selections:
-                    value = float(combo.get('wert_eur', 0) or 0)
-                    if value >= free_threshold:
-                        is_free_haus = True
-                    break
-        if is_free_haus:
-            transport_html = f'<tr><td style="padding: 5px 20px; color: #6b7280;">{t["transport"]}:</td><td style="padding: 5px 0; text-align: right; color: #16a34a; font-weight: 600;">0,00 € (Frei Haus)</td></tr>'
-        else:
-            transport_html = f'<tr><td style="padding: 5px 20px; color: #6b7280;">{t["transport"]}:</td><td style="padding: 5px 0; text-align: right;">{float(transport_costs):.2f} €</td></tr>'
+    if confirmation.get('transport_costs') and ist_frei_haus(confirmation, free_threshold):
+        transport_html = (
+            f'<tr><td style="padding: 5px 20px; color: #6b7280;">{t["transport"]}:</td>'
+            f'<td style="padding: 5px 0; text-align: right; color: #16a34a; '
+            f'font-weight: 600;">0,00 € (Frei Haus)</td></tr>'
+        )
 
     quote_ref_html = ""
     if confirmation.get('quote_number'):

@@ -27,7 +27,8 @@ sys.path.insert(0, str(BACKEND))
 from einvoice_generator import create_einvoice_generator  # noqa: E402
 from models.invoice import CreditNote, CreditNoteCreate, Invoice, InvoiceCreate  # noqa: E402
 from services.pdf_service import PDFService  # noqa: E402
-from utils.pricing import TRANSPORT_LABEL, document_lines, transport_lines  # noqa: E402
+from utils.pricing import (TRANSPORT_LABEL, document_lines, frachtbetrag,  # noqa: E402
+                          ist_frei_haus, recalculate_totals, transport_lines)
 from utils.tax import document_totals  # noqa: E402
 
 
@@ -203,6 +204,80 @@ def test_jede_summenstelle_reicht_die_fracht_durch():
 
 def test_die_fracht_kommt_aus_der_auftragsbestaetigung():
     """**Nicht** aus dem Frachtsatz. Dort steht, was der Spediteur kostet;
-    berechnet wird, was mit dem Kunden vereinbart wurde."""
+    berechnet wird, was mit dem Kunden vereinbart wurde — und auch das nur,
+    wenn die Freigrenze nicht greift (`belegfracht`)."""
     quelle = (BACKEND / "routes" / "warehouse.py").read_text(encoding="utf-8")
-    assert 'fracht_kosten = (oc or {}).get("transport_costs")' in quelle
+    assert "fracht_kosten = await belegfracht(db, oc)" in quelle
+
+
+# ---------------------------------------------------------------------------
+# Frei Haus
+# ---------------------------------------------------------------------------
+
+def kalkulation(wert):
+    return {"combinations": [{"label": "K1", "wert_eur": wert}],
+            "combo_selections": {"K1": {}}}
+
+
+@pytest.mark.parametrize("wert,frei", [(1200, True), (900, True), (899.99, False), (0, False)])
+def test_die_freigrenze_entscheidet(wert, frei):
+    """Erreicht der Warenwert die Grenze, liefert das Haus frei."""
+    beleg = {"transport_costs": 80.0, "transport_calculation_data": kalkulation(wert)}
+    assert ist_frei_haus(beleg, 900) is frei
+    assert frachtbetrag(beleg, 900) == (0.0 if frei else 80.0)
+
+
+def test_ohne_kalkulation_wird_berechnet():
+    """Wer von Hand einen Betrag einträgt, meint ihn auch."""
+    assert frachtbetrag({"transport_costs": 80.0}, 900) == 80.0
+
+
+@pytest.mark.parametrize("beleg", [None, {}, {"transport_costs": None},
+                                   {"transport_costs": "abc"}])
+def test_kein_betrag_gibt_null(beleg):
+    assert frachtbetrag(beleg, 900) == 0.0
+
+
+def test_das_kundenkennzeichen_zaehlt_nicht():
+    """`customer.frei_haus` ist ein Hinweis fuers Lager und war noch nie eine
+    Preisregel. Es hier einzurechnen waere eine kaufmaennische Entscheidung —
+    am 2026-09-18 ausdruecklich gegen sie entschieden."""
+    beleg = {"transport_costs": 80.0, "frei_haus": True}
+    assert frachtbetrag(beleg, 900) == 80.0
+
+
+def test_die_regel_steht_nur_noch_an_einer_stelle():
+    """Sie stand als einzige Fassung im AB-Template und wirkte damit nur auf die
+    Anzeige eines einzigen Dokuments. Wer sie dort wieder ausschreibt, laesst
+    Angebot und Rechnung eine andere Antwort geben."""
+    template = (BACKEND / "services" / "templates" /
+                "order_confirmation.py").read_text(encoding="utf-8")
+    assert "ist_frei_haus" in template
+    assert "wert_eur" not in template, "die Regel ist wieder ins Template gewandert"
+
+
+def test_die_fracht_steckt_in_der_angebotssumme():
+    """Angebot und Auftragsbestaetigung rechnen sie seit 2026-09-18 mit.
+
+    Vorher stand sie auf dem AB-PDF als Zeile **zwischen** Steuer und
+    Gesamtbetrag, ohne addiert zu werden — der gedruckte Beleg ging sichtbar
+    nicht auf.
+    """
+    positionen = [{"total_price": 1000.0}]
+    ohne = recalculate_totals(positionen, customer=None)
+    mit = recalculate_totals(positionen, customer=None, transport_costs=100.0)
+    assert ohne[0] == 1000.0 and mit[0] == 1100.0
+    assert mit[2] == round(1100.0 * 1.19, 2)
+
+
+def test_jede_angebotssumme_reicht_die_fracht_durch():
+    """Der Sucher ueber die zehn Rechenstellen in Verkauf und Einkauf."""
+    for datei in ("routes/sales.py", "routes/purchase.py"):
+        quelle = (BACKEND / datei).read_text(encoding="utf-8")
+        for name in ("recalculate_quote_totals", "recalculate_totals"):
+            for treffer in re.finditer(rf"(?<!def ){name}\(", quelle):
+                argumente = _argumente(quelle, treffer.end())
+                if "items" not in argumente and "quote_items" not in argumente:
+                    continue   # die Weiterreichung im Alias selbst
+                assert "transport_costs" in argumente, (
+                    f"{datei}: ein {name}-Aufruf reicht die Fracht nicht durch")
