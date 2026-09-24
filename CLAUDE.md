@@ -722,6 +722,25 @@ Zugänge laufen ausschließlich über `services/sample_service.py::book_sample_i
    `incoming_sample_quantity` aus der Bestellposition an (ein Batch-Query je
    Bestellung, keine Auflösung pro Position).
 
+**Gebucht wird genau einmal** (seit 2026-09-24, AUDIT.md #86):
+
+- **Bestätigen belastet zuerst die Position, dann wird gebucht.** Ein bedingtes
+  Update hält den gelesenen Auftrag fest (`sample_request.quantity` und
+  `requested_at`) und verlangt genug Menge; `quantity_packed` sinkt per
+  Pipeline-Update mit, nie unter 0. Ein zweiter Klick bekommt 409. Scheitert
+  die Buchung, gehen Menge und Auftrag zurück. Vorher lief es andersherum und
+  schrieb die Menge absolut: vier Klicks, vier Buchungen.
+- **`book_sample_in` zählt per `$inc`** und legt ein neues Muster nur einmal
+  an — Unique-Index `sample_article_key` auf `(article_id, property_hash)`
+  (`server.py`, bei Dubletten nur eine Warnung wie bei `stock_article_key`).
+  Die zweite gleichzeitige Erstbuchung fängt den `DuplicateKeyError` und bucht
+  auf das eben entstandene Muster.
+- **Wareneingang** (`from-incoming`): die Mustermenge an der Bestellposition
+  wird zuerst bedingt hochgezählt, dann gebucht. Die Bedingung läuft über
+  `$expr` und `$arrayElemAt`, **nicht** über `items.<i>.feld: null` — so ein
+  Filter prüft auch ein Feld `"0"` in jedem Element, das immer fehlt, und
+  `null` passt dann auch auf eine längst gesetzte Menge.
+
 **Löschen ist zweistufig** (`DELETE /samples/{id}`): Mit Bestand bucht der Aufruf
 nur den Rest aus (Bewegung `out`, Notiz „Als aufgebraucht markiert") — das Muster
 gilt danach als *aufgebraucht*, was im Musterlager nichts anderes ist als

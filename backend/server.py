@@ -166,6 +166,18 @@ async def startup_event():
     except Exception as exc:  # bestehende Dubletten sollen den Start nicht verhindern
         logger.warning(f"Index stock_article_key nicht angelegt: {exc}")
 
+    # Ein Muster je Artikel und Spezifikation (AUDIT.md #86). Zwei
+    # gleichzeitige Erstbuchungen legten sonst zwei Musterartikel an;
+    # `book_sample_in` faengt den Konflikt ab und bucht auf den ersten.
+    # Wie bei `stock_article_key`: bestehende Dubletten verhindern den Start
+    # nicht, dann bleibt es beim alten Verhalten, bis sie zusammengelegt sind.
+    try:
+        await db.sample_articles.create_index(
+            [("article_id", 1), ("property_hash", 1)], unique=True, name="sample_article_key"
+        )
+    except Exception as exc:
+        logger.warning(f"Index sample_article_key nicht angelegt: {exc}")
+
     # Belegnummern kommen aus persistenten Zählern (`routes/helpers/numbering.py`).
     # Der Unique-Index trägt die Nebenläufigkeit: legen zwei Anfragen denselben
     # Zähler gleichzeitig erstmalig an, scheitert eine und zieht stattdessen

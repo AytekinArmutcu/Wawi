@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 78 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 79 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Muster werden genau einmal gebucht (Audit-Befund #86) – 2026-09-24
 - Gutschrift verrechnen tilgt die Rechnung, nur beim eigenen Kunden (Audit-Befund #89) – 2026-09-24
 - Bestandskorrektur nur auf den gesehenen Stand (Audit-Befund #69) – 2026-09-24
 - Zahlungen nur auf zahlbare Rechnungen und nur einmal (Audit-Befund #68) – 2026-09-24
