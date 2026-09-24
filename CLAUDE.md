@@ -704,6 +704,12 @@ Beide Durchgänge laufen in dieser Reihenfolge in `_process_scheduled_sends_inte
 - Der FIFO in `perform_lager_pick` **überspringt** Positionen mit
   `planned_customer_id` — sonst zehrte eine neue Auslagerung eine bereits
   zugesagte Menge auf.
+- **Scheitert die Auslagerung nach der Entnahme, kommt der Bestand zurück**
+  (seit 2026-09-25, AUDIT.md #128). `_consume_from_lot` liefert je Los einen
+  Rückbauschein; bricht die Schleife oder das Anlegen der Zielposition ab,
+  bucht `_auslagerung_gescheitert` relativ per `$inc` zurück, entfernt die
+  Abgangsbewegung über ihre `id` und holt ein geleertes Los von `versendet`
+  auf `offen`. Vorher waren die Stücke weder im Lager noch beim Kunden.
 - `get_internal_warehouse_stock` liefert reservierte Positionen getrennt in
   `planned`; sie zählen **nicht** in die Artikel-Summen (`items`), sonst wäre
   nicht erkennbar, dass die Menge schon verplant ist. Summe in `totals.geplant`.

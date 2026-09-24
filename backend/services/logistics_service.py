@@ -8,6 +8,7 @@ explicitly and never depend on FastAPI globals.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import logging
 import uuid as _uuid
 
 from fastapi import HTTPException
@@ -16,6 +17,8 @@ from pymongo import ReturnDocument
 from models import (
     DeliveryNote, DeliveryNoteItem, RegisteredFreight,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -840,11 +843,12 @@ _LOT_RETRIES = 3
 
 
 async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
-                            user_label: str, now: datetime) -> int:
+                            user_label: str, now: datetime) -> dict | None:
     """Bis zu ``wanted`` Stück **atomar** aus einem Los nehmen.
 
-    Gibt zurück, wie viel tatsächlich entnommen wurde (0, wenn das Los
-    inzwischen leer oder verplant ist).
+    Gibt ``None`` zurück, wenn nichts entnommen wurde (das Los ist inzwischen
+    leer oder verplant), sonst den Rückbauschein für :func:`_return_to_lot`:
+    Menge, tatsächlich abgezogene Verpackt-Menge und die ID der Bewegung.
 
     Bis 2026-09-09 wurde die Menge gelesen, in Python verrechnet und **absolut**
     zurückgeschrieben (AUDIT.md #6). Zwei gleichzeitige Auslagerungen lasen
@@ -864,6 +868,10 @@ async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
             return 0
         take = min(verfuegbar, wanted)
 
+        bewegung = stock_movement("out", -take, grund, user_label, now)
+        # Nur für den Rückbau (AUDIT.md #128): damit lässt sich genau diese
+        # Bewegung wieder entfernen, falls die Auslagerung danach scheitert.
+        bewegung["id"] = str(_uuid.uuid4())
         aktualisiert = await db.packing_items.find_one_and_update(
             {
                 "id": lot_id,
@@ -875,7 +883,7 @@ async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
             {
                 "$inc": {"quantity_production": -take, "quantity_packed": -take},
                 "$set": {"updated_at": now},
-                "$push": {"stock_movements": stock_movement("out", -take, grund, user_label, now)},
+                "$push": {"stock_movements": bewegung},
             },
             return_document=ReturnDocument.AFTER,
         )
@@ -884,15 +892,75 @@ async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
 
         # Nachlauf: `quantity_packed` darf nicht negativ werden, und ein leeres
         # Los fällt auf `versendet`, damit es aus dem Bestand verschwindet.
+        gepackt_nach = int(aktualisiert.get("quantity_packed") or 0)
+        gepackt_vorher = gepackt_nach + take
         nach = {}
-        if int(aktualisiert.get("quantity_packed") or 0) < 0:
+        if gepackt_nach < 0:
             nach["quantity_packed"] = 0
-        if int(aktualisiert.get("quantity_production") or 0) <= 0:
+            gepackt_nach = 0
+        leer = int(aktualisiert.get("quantity_production") or 0) <= 0
+        if leer:
             nach.update({"status": "versendet", "quantity_production": 0, "quantity_packed": 0})
+            gepackt_nach = 0
         if nach:
             await db.packing_items.update_one({"id": lot_id}, {"$set": nach})
-        return take
-    return 0
+        return {
+            "lot_id": lot_id,
+            "quantity": take,
+            "packed": gepackt_vorher - gepackt_nach,
+            "movement_id": bewegung["id"],
+            "emptied": leer,
+        }
+    return None
+
+
+async def _return_to_lot(db, schein: dict, now: datetime) -> None:
+    """Macht eine Entnahme aus :func:`_consume_from_lot` rückgängig.
+
+    Relativ über ``$inc``, nie absolut: in der Zwischenzeit darf jemand
+    anderes aus demselben Los genommen haben, und dessen Entnahme bleibt
+    stehen. Die Bewegung wird entfernt, nicht gegengebucht - die Auslagerung
+    hat nie stattgefunden. Ein durch die Entnahme geleertes Los kommt von
+    `versendet` zurück nach `offen`; nur diese Entnahme kann es geleert
+    haben, denn ein `versendet`es Los fasst niemand mehr an.
+    """
+    aenderung = {
+        "$inc": {"quantity_production": schein["quantity"],
+                 "quantity_packed": schein["packed"]},
+        "$set": {"updated_at": now},
+        "$pull": {"stock_movements": {"id": schein["movement_id"]}},
+    }
+    if schein.get("emptied"):
+        aenderung["$set"]["status"] = "offen"
+    await db.packing_items.update_one({"id": schein["lot_id"]}, aenderung)
+
+
+async def _auslagerung_gescheitert(db, scheine: list, now: datetime):
+    """Entnahmen zurückbuchen und mit 500 abbrechen (AUDIT.md #128).
+
+    Aus einem ``except`` heraus aufgerufen: ``logger.exception`` schreibt die
+    eigentliche Ursache ins Log, der Aufrufer bekommt eine klare Meldung.
+    """
+    logger.exception("Lager-Pick gescheitert, buche %s Los(e) zurück", len(scheine))
+    offen = []
+    for schein in scheine:
+        try:
+            await _return_to_lot(db, schein, now)
+        except Exception:  # pragma: no cover - nur bei Datenbankausfall
+            logger.exception("Rückbuchung ins Los %s gescheitert (%s Stk.)",
+                             schein["lot_id"], schein["quantity"])
+            offen.append(schein)
+    if offen:  # pragma: no cover - nur bei Datenbankausfall
+        raise HTTPException(
+            status_code=500,
+            detail=("Auslagerung gescheitert, und die Rückbuchung ins Lager ist für "
+                    + ", ".join(f"{s['quantity']} Stk. aus Los {s['lot_id']}" for s in offen)
+                    + " nicht gelungen - bitte den Bestand prüfen."),
+        )
+    raise HTTPException(
+        status_code=500,
+        detail="Auslagerung gescheitert - der Bestand ist unverändert, bitte erneut versuchen.",
+    )
 
 
 async def perform_lager_pick(
@@ -960,24 +1028,29 @@ async def perform_lager_pick(
 
     remaining = quantity
     consumed_ids: list[str] = []
+    scheine: list[dict] = []
     template_source = None
     grund = (
         (f"Reserviert für „{target_name}\" · Versand KW {scheduled_dt.isocalendar()[1]}"
          if scheduled_dt else f"Auslagerung an „{target_name}\"")
         + (f" · Spediteur: {transport_provider}" if transport_provider else "")
     )
-    for src in sources:
-        if remaining <= 0:
-            break
-        if template_source is None:
-            template_source = src
-        genommen = await _consume_from_lot(
-            db, src["id"], remaining, grund, user_label, now,
-        )
-        if genommen <= 0:
-            continue
-        consumed_ids.append(src["id"])
-        remaining -= genommen
+    try:
+        for src in sources:
+            if remaining <= 0:
+                break
+            if template_source is None:
+                template_source = src
+            schein = await _consume_from_lot(
+                db, src["id"], remaining, grund, user_label, now,
+            )
+            if not schein:
+                continue
+            scheine.append(schein)
+            consumed_ids.append(src["id"])
+            remaining -= schein["quantity"]
+    except Exception:
+        await _auslagerung_gescheitert(db, scheine, now)
 
     consumed_qty = quantity - remaining
     if consumed_qty <= 0:
@@ -1040,7 +1113,14 @@ async def perform_lager_pick(
     if transport_provider:
         pick_item["transport_provider"] = transport_provider
 
-    await db.packing_items.insert_one(pick_item)
+    # Ab hier ist der Bestand aus den Losen heraus. Scheitert das Anlegen der
+    # Zielposition, kommt die Menge zurück (AUDIT.md #128) - sonst wäre sie
+    # weder im Lager noch beim Kunden, und eine Transaktion, die das von selbst
+    # erledigte, gibt es ohne Replica-Set nicht.
+    try:
+        await db.packing_items.insert_one(pick_item)
+    except Exception:
+        await _auslagerung_gescheitert(db, scheine, now)
 
     if scheduled_dt:
         handover = scheduled_dt - timedelta(days=PLANNED_HANDOVER_LEAD_DAYS)
