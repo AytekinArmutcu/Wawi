@@ -2029,11 +2029,11 @@ async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_cu
     business_rules = await db.business_rules.find_one({}, {"_id": 0})
     
     html_content = pdf_service.generate_sales_quote_html(quote, customer_data, business_rules=business_rules)
-    pdf_path = pdf_service.generate_pdf(html_content, f"quote_{quote['quote_number']}.pdf", "/tmp/quotes")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
     
     # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
     # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
-    return inline_pdf(pdf_path, f"Angebot_{quote['quote_number']}.pdf")
+    return inline_pdf(pdf, f"Angebot_{quote['quote_number']}.pdf")
 
 
 async def render_quote_email(db, doc: dict, language: str, message: str):
@@ -2728,9 +2728,9 @@ async def get_running_sheet_pdf(sheet_id: str, current_user: User = Depends(get_
     sheet_number = sheet.get('sheet_number') or sheet.get('quote_number') or sheet.get('id', 'unknown')
     
     html_content = pdf_service.generate_running_sheet_html(sheet)
-    pdf_path = pdf_service.generate_pdf(html_content, f"running_sheet_{sheet_number}.pdf", "/tmp/running_sheets")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
     
-    return inline_pdf(pdf_path, f"Laufzettel_{sheet_number}.pdf")
+    return inline_pdf(pdf, f"Laufzettel_{sheet_number}.pdf")
 
 
 @router.get("/running-sheets/by-quote/{quote_id}/pdf")
@@ -2751,9 +2751,9 @@ async def get_running_sheet_by_quote_pdf(quote_id: str, current_user: User = Dep
     sheet_number = sheet.get('sheet_number') or sheet.get('quote_number') or sheet.get('id', 'unknown')
     
     html_content = pdf_service.generate_running_sheet_html(sheet)
-    pdf_path = pdf_service.generate_pdf(html_content, f"running_sheet_{sheet_number}.pdf", "/tmp/running_sheets")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
     
-    return inline_pdf(pdf_path, f"Laufzettel_{sheet_number}.pdf")
+    return inline_pdf(pdf, f"Laufzettel_{sheet_number}.pdf")
 
 
 # ============================================================================
@@ -2804,9 +2804,9 @@ async def get_order_confirmation_pdf(confirmation_id: str, current_user: User = 
     
     business_rules = await db.business_rules.find_one({}, {"_id": 0}) or {}
     html_content = pdf_service.generate_order_confirmation_html(confirmation, customer_data, business_rules=business_rules)
-    pdf_path = pdf_service.generate_pdf(html_content, f"confirmation_{confirmation['confirmation_number']}.pdf", "/tmp/confirmations")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
     
-    return inline_pdf(pdf_path, f"Auftragsbestaetigung_{confirmation['confirmation_number']}.pdf")
+    return inline_pdf(pdf, f"Auftragsbestaetigung_{confirmation['confirmation_number']}.pdf")
 
 
 @router.post("/order-confirmations/{confirmation_id}/email-preview")

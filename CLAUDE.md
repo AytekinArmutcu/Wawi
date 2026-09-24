@@ -2132,8 +2132,14 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   „Popup-Blocker" gelesen meldete das bei jedem geöffneten PDF einen Fehler.
   Die Trennung zum eigenen Fenster kappt `openTab` danach über `win.opener`. Serverseitig gehört dazu `Content-Disposition: inline` — mit
   `attachment` landete die Datei trotz neuem Tab im Download-Ordner und der Tab
-  bliebe leer. Dafür gibt es `routes/helpers/responses.inline_pdf(path, filename)`
+  bliebe leer. Dafür gibt es `routes/helpers/responses.inline_pdf(inhalt, filename)`
   statt `FileResponse(filename=…)`, das immer `attachment` setzt.
+  **Beleg-PDFs entstehen nur im Speicher** (`pdf_service.generate_pdf_bytes`,
+  seit 2026-09-25, AUDIT.md #103). Vorher lagen sie unter
+  `/tmp/<art>/<belegnummer>.pdf`: zwei gleichzeitige Abrufe desselben Belegs
+  schrieben dieselbe Datei, und bei einem Verbindungsabbruch blieb das PDF
+  liegen. `generate_pdf` gibt es nicht mehr; `tests/test_pdf_aufraeumen.py`
+  sucht nach jeder Datei-Variante.
   Betroffen sind Angebot, AB, Bestellung, Laufzettel, Rechnung, Gutschrift,
   Mahnung, Lieferschein und die Pickliste. **Echte Dateidownloads bleiben
   `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien, Frachtdokumente und

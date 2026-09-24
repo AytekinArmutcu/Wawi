@@ -1001,12 +1001,12 @@ async def get_dunning_pdf(dunning_id: str, current_user: User = Depends(get_curr
 
     html_content = pdf_service.generate_dunning_html(dunning, invoice, customer_data)
     dunning_nr = dunning.get("dunning_number", dunning_id[:8])
-    pdf_path = pdf_service.generate_pdf(html_content, f"mahnung_{dunning_nr}.pdf", "/tmp/dunning")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
 
     level_label = DUNNING_LEVEL_LABELS.get(dunning.get("dunning_level"), "Mahnung")
     # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
     # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
-    return inline_pdf(pdf_path, f"{level_label}_{dunning_nr}.pdf")
+    return inline_pdf(pdf, f"{level_label}_{dunning_nr}.pdf")
 
 
 @router.get("/dunning-processes/{dunning_id}")

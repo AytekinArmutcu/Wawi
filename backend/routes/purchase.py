@@ -2766,11 +2766,11 @@ async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get
         sprache_des_lieferanten(supplier_data))
     html_content = pdf_service.generate_purchase_order_html(
         order, supplier_data, laufzettel_hinweise=hinweise)
-    pdf_path = pdf_service.generate_pdf(html_content, f"order_{order['order_number']}.pdf", "/tmp/orders")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
     
     # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
     # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
-    return inline_pdf(pdf_path, f"Bestellung_{order['order_number']}.pdf")
+    return inline_pdf(pdf, f"Bestellung_{order['order_number']}.pdf")
 
 
 async def render_purchase_order_email(db, order: dict, language: str, message: str):

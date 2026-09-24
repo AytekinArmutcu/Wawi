@@ -4,14 +4,12 @@ Supports: Invoices, Credit Notes, Sales Quotes, Purchase Orders, Order Confirmat
           Packing Lists, Running Sheets
 """
 import re
-from pathlib import Path
 from datetime import datetime, timedelta
-import tempfile
 import weasyprint
 from typing import Optional
 
 from services.pdf_security import (
-    esc, esc_multiline, restricted_url_fetcher, sicherer_ausgabepfad,
+    esc, esc_multiline, restricted_url_fetcher,
 )
 from utils.format import money_de
 from utils.pricing import (compute_position_total, invoice_line_amounts,
@@ -1656,22 +1654,13 @@ class PDFService:
     # PDF GENERATION
     # =====================================================================
 
-    def generate_pdf(self, html_content: str, filename: str, output_dir: str = "/tmp/pdfs") -> str:
-        """PDF aus HTML erzeugen und ablegen.
-
-        `filename` entsteht aus der Belegnummer und die aus dem
-        Nummernkreis-Praefix der Geschaeftsregeln (AUDIT.md #28). Seit #11 ist
-        das Praefix beim Speichern auf `^[A-Z][A-Z0-9]{0,5}$` geprueft - hier
-        steht die zweite Sperre, fuer Altbestand und fuer jeden kuenftigen
-        Aufrufer, der einen Namen aus anderer Quelle hereinreicht.
-        """
-        Path(output_dir).mkdir(parents=True, exist_ok=True)
-        pdf_path = sicherer_ausgabepfad(output_dir, filename)
-        weasyprint.HTML(string=html_content, url_fetcher=restricted_url_fetcher).write_pdf(str(pdf_path))
-        return str(pdf_path)
-
     def generate_pdf_bytes(self, html_content: str) -> bytes:
-        """Generate PDF and return as bytes"""
+        """PDF aus HTML, im Speicher.
+
+        Es gibt bewusst keine Variante mehr, die in eine Datei schreibt
+        (AUDIT.md #103): Beleg-PDFs gingen nach `/tmp/<art>/<belegnummer>.pdf`,
+        und zwei gleichzeitige Abrufe desselben Belegs überschrieben sich.
+        """
         return weasyprint.HTML(string=html_content, url_fetcher=restricted_url_fetcher).write_pdf()
 
 
