@@ -22,6 +22,7 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
+    lesbare, validiere_gegen,
     assert_keine_negativen_betraege,
     ab_anlage_sperre,
     as_ids, optional_id,
@@ -370,7 +371,8 @@ async def get_sales_inquiries(antwort: Response, q: str = "", jahr: int = 0,
     )
     inquiries = await uebersicht(db, "sales_inquiries", filter_, antwort=antwort,
                                  skip=skip, limit=limit)
-    return [SalesInquiry(**inquiry) for inquiry in inquiries]
+    # Ein unlesbarer Beleg riss vorher die ganze Uebersicht mit (AUDIT.md #76).
+    return lesbare(inquiries, SalesInquiry, antwort=antwort, nummernfeld="inquiry_number")
 
 
 @router.get("/sales-inquiries/{inquiry_id}", response_model=SalesInquiry)
@@ -1033,6 +1035,9 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     # Nur bearbeitbare Felder (AUDIT.md #4). Vorher war jedes Feld
     # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
     quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
+    # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): sonst faellt der
+    # Beleg erst auf der Detailseite mit 500 (`response_model=SalesQuote`).
+    validiere_gegen(SalesQuote, existing, quote_data)
     # Geld und Mengen nie negativ (AUDIT.md #77).
     assert_keine_negativen_betraege(quote_data)
     assert_status_transition(quote_data, existing, QUOTE_GESCHUETZTE_STATUS, "Angebot")

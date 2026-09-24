@@ -1839,6 +1839,18 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
   bleiben Text — über sie sortiert niemand in MongoDB. Nebenwirkung, die
   schon für alle Modell-Belege galt: Mongo liefert das Datum ohne Zeitzone
   zurück, die Antwort trägt dann kein `+00:00`.
+- **Ein kaputter Beleg reißt keine Übersicht mehr mit** (seit 2026-09-25,
+  AUDIT.md #76). Die Listen von Verkaufs- und Einkaufsanfragen bauen ihre
+  Modelle über `helpers.lesbare(…)`: ein unlesbares Dokument fällt heraus und
+  steht in `X-Unreadable-Count`/`X-Unreadable` (wie die Rechnungsliste, §5.6b);
+  die Oberfläche meldet es über `utils/unreadableNotice.meldeUnlesbare`.
+  Gegen das Entstehen prüft `helpers.validiere_gegen(model, bestand, daten)` in
+  `PUT` von Einkaufsanfrage, Angebot und Rechnung die **Werte** gegen das
+  Lesemodell — 422 sofort statt 500 später. Gemeldet werden nur Fehler an
+  Feldern, die der Aufruf ändert; ein Altbeleg bleibt so speicherbar. Die
+  Einkaufsanfrage filtert seitdem wie alle anderen über `filter_update`
+  (`INQUIRY_GESPERRT`) — vorher gingen alle Schlüssel außer vieren durch, auch
+  Punkt-Pfade. Die AB hängt an keinem `response_model` und bleibt ohne.
 - **Teilfilter immer über `uebersicht_filter` verbinden.** `such_filter`
   bringt ein `$or` mit; ein flaches `dict`-Update verlöre ein zweites.
 - **Was gezählt oder summiert wird, darf nie gekappt werden** — dafür gibt es

@@ -30,11 +30,14 @@ ist keine Zahl, sondern eine Falle. Solche Stellen laufen über
 """
 from __future__ import annotations
 
+import logging
 import re
 
 from fastapi import HTTPException, Response
 
 from .suche import suchmuster
+
+logger = logging.getLogger(__name__)
 
 #: Standardgroesse einer Uebersicht. Hoch genug, dass ein Verpackungshaendler
 #: sie im Alltag nicht erreicht - und wenn doch, sagt es ``X-Truncated``.
@@ -148,3 +151,26 @@ async def alle_dokumente(db, sammlung: str, filter_: dict, *,
                     f"berechnen."),
         )
     return treffer
+
+
+def lesbare(dokumente, model, *, antwort: Response, nummernfeld: str) -> list:
+    """Die Dokumente als Modelle - ein unlesbares faellt heraus und wird
+    gemeldet, statt die ganze Liste mit 500 zu reissen (AUDIT.md #76).
+
+    Dasselbe Verfahren wie bei den Rechnungen (AUDIT.md #33): ein Platzhalter
+    ginge nicht, weil das `response_model` auch ihn pruefte; die Zahl und die
+    Nummern der verschluckten Belege stehen deshalb im Kopf der Antwort, und
+    die Oberflaeche sagt es weiter.
+    """
+    ergebnis, unlesbar = [], []
+    for dokument in dokumente:
+        try:
+            ergebnis.append(model(**dokument))
+        except Exception as fehler:
+            logger.warning("%s %s laesst sich nicht lesen: %s", model.__name__,
+                           dokument.get("id"), fehler)
+            unlesbar.append(dokument.get(nummernfeld) or dokument.get("id"))
+    if unlesbar:
+        antwort.headers["X-Unreadable-Count"] = str(len(unlesbar))
+        antwort.headers["X-Unreadable"] = ", ".join(str(n) for n in unlesbar[:10])
+    return ergebnis

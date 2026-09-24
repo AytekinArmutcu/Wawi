@@ -22,6 +22,7 @@ from utils.mail_guard import clean_attachment, clean_recipient, clean_subject, c
 from utils.uploads import pruefe_upload
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
+    validiere_gegen,
     assert_keine_negativen_betraege,
     as_ids, optional_id,
     belegfracht,
@@ -400,6 +401,9 @@ async def update_invoice(invoice_id: str, invoice_data: dict, current_user: User
     if not existing.get("is_storno"):
         assert_keine_negativen_betraege(invoice_data)
     invoice_data = filter_update(invoice_data, Invoice, INVOICE_GESPERRT)
+    # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): Liste und
+    # Detailseite bauen `Invoice(**…)`, ein Text als Menge fiele erst dort.
+    validiere_gegen(Invoice, existing, invoice_data)
     invoice_data["updated_at"] = datetime.now(timezone.utc)
     await db.invoices.update_one({"id": invoice_id}, {"$set": invoice_data})
     

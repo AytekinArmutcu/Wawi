@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 
 import { useConfirm } from '../../../hooks/useConfirm';
+import { meldeUnlesbare } from '../../../utils/unreadableNotice';
 import { getDefaultCreatorFilters, matchesCreatorFilter } from '../../shared/CreatorFilter';
 /**
  * Anzeigename eines Kunden.
@@ -104,6 +105,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
       ]);
       setInquiries(inquiriesRes.data); setCustomers(customersRes.data);
+      meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
       setArticles(articlesRes.data); setSuppliers(suppliersRes.data);
       setFolders(foldersRes.data); setProductSettings(settingsRes.data);
       setUsers(usersRes.data);

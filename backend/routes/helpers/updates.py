@@ -30,6 +30,7 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 #: Diese Felder setzt in jedem Beleg der Server, nie der Client.
 GEMEINSAM_GESPERRT = frozenset({
@@ -85,10 +86,41 @@ INVOICE_GESPERRT = GEMEINSAM_GESPERRT | {
 QUOTE_GESCHUETZTE_STATUS = frozenset({"approved", "ordered", "merged"})
 
 
+#: Die Einkaufsanfrage (AUDIT.md #76): Nummern und die Verknuepfung zur
+#: Verkaufsanfrage entstehen bei der Anlage bzw. Umwandlung.
+INQUIRY_GESPERRT = GEMEINSAM_GESPERRT | {
+    "inquiry_number", "project_number",
+    "sales_inquiry_id", "sales_inquiry_number", "folder_name",
+}
+
+
 def filter_update(payload: Mapping[str, Any], model, gesperrt: Iterable[str]) -> dict:
     """Nur bekannte, nicht gesperrte Modellfelder uebernehmen."""
     erlaubt = set(model.model_fields) - set(gesperrt)
     return {k: v for k, v in payload.items() if k in erlaubt}
+
+
+def validiere_gegen(model, bestand: Mapping[str, Any], daten: Mapping[str, Any]) -> None:
+    """422 **vor** dem Schreiben, wenn die geaenderten Felder den Beleg
+    unlesbar machten (AUDIT.md #76).
+
+    Die `dict`-Endpunkte prueften Schluessel, aber keine Werte. Was
+    geschrieben war, musste spaeter durch ein `response_model` - und fiel dort
+    mit 500: eine Menge als Text, eine Kundennummer als Objekt. Bei den
+    Anfragen riss ein einziger solcher Beleg die ganze Uebersicht mit.
+
+    Gemeldet werden nur Fehler an Feldern, die **dieser** Aufruf aendert. Ein
+    Altbeleg, der schon vorher nicht ganz zum Modell passt, bleibt damit
+    speicherbar, solange man die kaputte Stelle nicht anfasst - sonst liesse
+    sich an ihm gar nichts mehr aendern, auch nicht die Reparatur.
+    """
+    try:
+        model(**{**dict(bestand), **dict(daten)})
+    except ValidationError as fehler:
+        eigene = [f for f in fehler.errors() if f.get("loc") and f["loc"][0] in daten]
+        if eigene:
+            raise HTTPException(status_code=422, detail=[
+                {"loc": list(f["loc"]), "msg": f["msg"]} for f in eigene[:5]])
 
 
 def assert_status_transition(payload: Mapping[str, Any], vorhanden: Mapping[str, Any],

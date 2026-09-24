@@ -5,6 +5,7 @@ import { findDuplicatePosition } from '../../../utils/itemFingerprint';
 import { getDefaultCreatorFilters } from '../../shared/CreatorFilter';
 
 import { useConfirm } from '../../../hooks/useConfirm';
+import { meldeUnlesbare } from '../../../utils/unreadableNotice';
 export default function useSalesInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -95,6 +96,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
       ]);
       setInquiries(inquiriesRes.data); setCustomers(customersRes.data);
+      meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
       setArticles(articlesRes.data); setSuppliers(suppliersRes.data);
       setFolders(foldersRes.data); setProductSettings(settingsRes.data);
       setUsers(usersRes.data);

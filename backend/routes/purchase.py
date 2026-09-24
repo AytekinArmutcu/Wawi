@@ -23,6 +23,7 @@ from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
+    filter_update, lesbare, validiere_gegen, INQUIRY_GESPERRT,
     assert_keine_negativen_betraege,
     ab_anlage_sperre, quote_id_of,
     as_ids, optional_id,
@@ -479,7 +480,8 @@ async def get_purchase_inquiries(antwort: Response, q: str = "", jahr: int = 0,
     )
     inquiries = await uebersicht(db, "purchase_inquiries", filter_, antwort=antwort,
                                  skip=skip, limit=limit)
-    return [PurchaseInquiry(**inquiry) for inquiry in inquiries]
+    # Ein unlesbarer Beleg riss vorher die ganze Uebersicht mit (AUDIT.md #76).
+    return lesbare(inquiries, PurchaseInquiry, antwort=antwort, nummernfeld="inquiry_number")
 
 
 @router.get("/purchase-inquiries/{inquiry_id}", response_model=PurchaseInquiry)
@@ -502,7 +504,12 @@ async def update_purchase_inquiry(inquiry_id: str, inquiry_data: dict, current_u
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
     
     # Remove fields that should not be updated directly
-    update_data = {k: v for k, v in inquiry_data.items() if k not in ['id', 'inquiry_number', 'created_at', 'created_by']}
+    # Nur bekannte Felder, und nur solche, die den Beleg lesbar lassen
+    # (AUDIT.md #76). Vorher gingen alle Schluessel ausser vieren durch,
+    # auch Punkt-Pfade wie `items.0.quantity` und beliebige Typen - ein
+    # einziger solcher Beleg legte die ganze Uebersicht lahm.
+    update_data = filter_update(inquiry_data, PurchaseInquiry, INQUIRY_GESPERRT)
+    validiere_gegen(PurchaseInquiry, existing, update_data)
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
     # Geld und Mengen nie negativ (AUDIT.md #77).
     assert_keine_negativen_betraege(update_data)
