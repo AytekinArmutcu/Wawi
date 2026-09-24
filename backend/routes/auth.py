@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
+from .helpers.nutzer import assert_email_frei
 from .helpers import (
     get_db, get_current_user, create_access_token, 
     hash_password, verify_password,
@@ -60,11 +62,10 @@ async def register(user_data: UserCreate, current_user: User = Depends(get_curre
 
     db = get_db()
     
-    # Check if user exists
-    existing_user = await db.users.find_one({"email": user_data.email})
-    if existing_user:
-        raise HTTPException(status_code=400, detail="Email already registered")
-    
+    # Ohne Gross-/Kleinschreibung (AUDIT.md #101); Status und Text wie bisher.
+    await assert_email_frei(db, user_data.email, status_code=400,
+                            detail="Email already registered")
+
     # Hash password and create user
     hashed_password = hash_password(user_data.password)
     
@@ -92,8 +93,13 @@ async def register(user_data: UserCreate, current_user: User = Depends(get_curre
     )
     user_dict = user.dict()
     user_dict["password_hash"] = hashed_password
-    
-    await db.users.insert_one(user_dict)
+
+    try:
+        await db.users.insert_one(user_dict)
+    except DuplicateKeyError:
+        # Zwei gleichzeitige Anlagen: die Pruefung oben sah beide Male nichts,
+        # der Index `user_email` laesst nur eine durch.
+        raise HTTPException(status_code=400, detail="Email already registered")
     return user
 
 
@@ -427,6 +433,10 @@ async def update_user(user_id: str, user_update: UserUpdate, current_user: User 
     # Prepare update data
     update_data = {}
     if user_update.email is not None:
+        # Vorher ungeprueft (AUDIT.md #101): ein Admin konnte einem Zugang die
+        # Adresse eines anderen geben, und der Login nahm danach das erstbeste
+        # Konto - je nach Reihenfolge in der Datenbank.
+        await assert_email_frei(db, user_update.email, ausser_id=user_id)
         update_data["email"] = user_update.email
     if user_update.first_name is not None:
         update_data["first_name"] = user_update.first_name
@@ -444,11 +454,16 @@ async def update_user(user_id: str, user_update: UserUpdate, current_user: User 
         update_data["is_active"] = user_update.is_active
     
     if update_data:
-        await db.users.update_one(
-            {"id": user_id},
-            {"$set": update_data}
-        )
-    
+        try:
+            await db.users.update_one(
+                {"id": user_id},
+                {"$set": update_data}
+            )
+        except DuplicateKeyError:
+            raise HTTPException(
+                status_code=409,
+                detail="Diese E-Mail-Adresse gehoert bereits zu einem anderen Zugang")
+
     user = await db.users.find_one({"id": user_id})
     return User(**user)
 

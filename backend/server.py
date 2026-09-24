@@ -79,6 +79,7 @@ app = FastAPI(title="Business Central API", version="2.1.0")
 
 # Import routes and set database
 from routes import api_router, set_database
+from routes.helpers.nutzer import EMAIL_KOLLATION
 set_database(db)
 
 # Include API router
@@ -183,6 +184,17 @@ async def startup_event():
         )
     except Exception as exc:
         logger.warning(f"Index sample_article_key nicht angelegt: {exc}")
+
+    # Je E-Mail-Adresse genau ein Zugang, ohne Gross-/Kleinschreibung
+    # (AUDIT.md #101). Die Pruefung in `helpers.nutzer.assert_email_frei`
+    # sieht zwei gleichzeitige Anlagen nicht - der Index schon. Bestehende
+    # Dubletten verhindern den Start nicht; dann bleibt es bei der Pruefung.
+    try:
+        await db.users.create_index(
+            "email", unique=True, name="user_email", collation=EMAIL_KOLLATION,
+        )
+    except Exception as exc:
+        logger.warning(f"Index user_email nicht angelegt: {exc}")
 
     # Je Bestellung genau eine Auftragsbestaetigung (AUDIT.md #87) - als Netz
     # hinter der Anlage-Sperre am Angebot (`helpers.ab_anlage_sperre`), fuer

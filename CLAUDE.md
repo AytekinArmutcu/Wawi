@@ -1475,6 +1475,16 @@ verlangt einen Admin-Token, Passwörter mindestens `MIN_PASSWORD_LENGTH` = 12
 Zeichen. Den ersten Admin legt `backend/scripts/create_admin.py` an — über die
 API ginge es nicht, dafür bräuchte man schon einen.
 
+**Je E-Mail-Adresse ein Zugang, ohne Groß-/Kleinschreibung** (seit
+2026-09-25, AUDIT.md #101): `helpers.nutzer.assert_email_frei` in Registrierung
+(400 wie bisher) und `PUT /users/{id}` (409, der Zugang selbst zählt nicht),
+dahinter der Unique-Index `user_email` mit `EMAIL_KOLLATION` (Stärke 2) aus
+`server.py`. Vorher gab `PUT` einem Zugang ungeprüft die Adresse eines
+anderen, und der Login nahm das erstbeste Konto — der andere kam mit seinem
+Passwort nicht mehr hinein. Bestehende Dubletten verhindern den Start nicht
+(nur eine Warnung im Log), dann gilt allein die Prüfung. Der Login selbst
+vergleicht weiter exakt.
+
 **Der Login ist gebremst** (`routes/helpers/rate_limit.py`), Fenster 15 Minuten,
 darüber 429 mit `Retry-After`:
 

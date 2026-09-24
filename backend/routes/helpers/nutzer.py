@@ -28,6 +28,31 @@ zeigt also weiter die Adresse, statt zu einem Strich zu werden.
 """
 from __future__ import annotations
 
+from fastapi import HTTPException
+
+#: E-Mail-Adressen ohne Gross-/Kleinschreibung vergleichen (AUDIT.md #101) -
+#: fuer die Pruefung unten und fuer den Unique-Index `user_email` in
+#: `server.py`. `Chef@firma.de` und `chef@firma.de` sind fuer jeden Menschen
+#: dieselbe Adresse; als zwei Zugaenge meldeten sie sich uneindeutig an.
+EMAIL_KOLLATION = {"locale": "en", "strength": 2}
+
+
+async def assert_email_frei(db, email: str, *, ausser_id: str = None,
+                            status_code: int = 409,
+                            detail: str = "Diese E-Mail-Adresse gehoert bereits zu einem anderen Zugang") -> None:
+    """Abbrechen, wenn ein **anderer** Zugang die Adresse schon traegt.
+
+    Vorher prueften Registrierung und `create_admin` exakt, `PUT /users/{id}`
+    gar nicht, und es gab keinen Index: zwei Konten mit derselben Adresse
+    liessen sich anlegen, und der Login nahm das erstbeste.
+    """
+    filter_ = {"email": email}
+    if ausser_id:
+        filter_["id"] = {"$ne": ausser_id}
+    if await db.users.find_one(filter_, {"_id": 0, "id": 1}, collation=EMAIL_KOLLATION):
+        raise HTTPException(status_code=status_code, detail=detail)
+
+
 #: Felder, die einen Nutzer bezeichnen - einmal an einer Stelle, damit
 #: Migration, Auskunft und Anreicherung dieselbe Liste benutzen.
 NUTZER_FELDER = (

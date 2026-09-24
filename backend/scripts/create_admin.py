@@ -100,7 +100,9 @@ async def main() -> None:
             print("Weitere Mitarbeiter legt ein Admin unter Einstellungen -> Mitarbeiter an.")
             return
 
-        if await db.users.find_one({"email": args.email}):
+        # Ohne Gross-/Kleinschreibung, wie der Index `user_email` (AUDIT.md #101).
+        if await db.users.find_one({"email": args.email},
+                                   collation={"locale": "en", "strength": 2}):
             # Ein Mitarbeiter mit dieser Adresse existiert, ist aber kein Admin.
             # Hochstufen waere eine Rechteausweitung am Vier-Augen-Prinzip vorbei.
             print(f"FEHLER: '{args.email}' existiert bereits als Nicht-Admin. "
