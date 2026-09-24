@@ -600,6 +600,17 @@ und **Löschen** — sonst wäre eine Fehlbuchung dort nicht mehr zu heilen. Bei
 hängen im Aufklappbereich an der **Zugangszeile** der Bewegungsliste (siehe
 unten): die ist 1:1 die eingelagerte Position.
 
+> **Die Korrektur schreibt nur auf den Stand, den der Dialog gezeigt hat**
+> (seit 2026-09-24, AUDIT.md #69). Gerade weil die Menge absolut ist: stand
+> im Dialog 10.000, wurden dazwischen 8.000 ausgelagert und dann 9.500
+> eingegeben, behauptete der Bestand vorher 9.500 bei 1.500 im Regal. Das
+> Frontend schickt deshalb `quantity_before` mit; weicht der Bestand davon ab,
+> kommt 409 mit der aktuellen Menge. Geschrieben wird zusätzlich nur, solange
+> Menge, Status und Lager-Kunde so stehen wie gelesen. Eine **reservierte**
+> Position (`planned_customer_id`) ist nicht korrigierbar (400) — erst die
+> Planung aufheben. Ohne `quantity_before` gilt der alte Vertrag, nur die
+> Lücke innerhalb des Aufrufs ist geschlossen.
+
 **Bewegungen** (`movements` je Zeile, seit 2026-08-18): Zugang, Abgang und
 Korrektur mit Vorzeichen, neueste zuerst. Im Aufklappbereich stehen sie — wie
 die Historie — in einem **standardmäßig zugeklappten** Abschnitt

@@ -1188,7 +1188,14 @@ async def book_stock_in(
     }
 
 
-async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_label, now=None):
+def _bestand_veraendert(jetzt: int) -> str:
+    return (f"Der Bestand der Position hat sich inzwischen geändert (jetzt "
+            f"{jetzt:,} Stk.)".replace(",", ".")
+            + " - bitte neu laden und die Korrektur mit der aktuellen Menge wiederholen.")
+
+
+async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_label, now=None,
+                                 expected_before=None):
     """Korrigiert die Menge einer **Lagerware**-Position (Inventur/Fehlbuchung).
 
     Nötig, weil Lagerware seit der Packlisten-Bereinigung nur noch im
@@ -1198,6 +1205,14 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
     Bewusst eine **absolute** Menge (wie die Muster-Korrektur), keine Differenz:
     bei einer Inventur zählt man den Ist-Bestand, nicht die Abweichung. Die
     Menge wandert nicht zur Ursprungsposition zurück — die ist längst weiter.
+
+    Gerade weil die Menge absolut ist, schreibt die Korrektur nur auf den
+    Stand, von dem der Nutzer ausging (AUDIT.md #69). ``expected_before`` ist
+    die Menge, die der Dialog angezeigt hat; weicht der Bestand davon ab, ist
+    inzwischen ausgelagert oder zugebucht worden, und die eingegebene Zahl
+    beruht auf einer überholten Annahme. Vorher schrieb sie trotzdem: 10.000
+    im Dialog, 9.500 eingegeben, dazwischen 8.000 ausgelagert - der Bestand
+    behauptete 9.500, im Regal lagen 1.500.
     """
     quantity = int(quantity or 0)
     if quantity <= 0:
@@ -1221,9 +1236,19 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
             status_code=400,
             detail="Nur eingelagerte Positionen (Status offen) können korrigiert werden.",
         )
+    if item.get("planned_customer_id"):
+        # Eine geplante Auslagerung ist zugesagte Ware (CLAUDE.md 5.5a): erst
+        # die Planung aufheben, dann liegt die Menge frei und ist korrigierbar.
+        raise HTTPException(
+            status_code=400,
+            detail="Die Position ist für eine geplante Auslagerung reserviert. "
+                   "Erst die Planung aufheben, dann korrigieren.",
+        )
 
     now = now or datetime.now(timezone.utc)
     before = int(item.get("quantity_production") or 0)
+    if expected_before is not None and int(expected_before) != before:
+        raise HTTPException(status_code=409, detail=_bestand_veraendert(before))
 
     audit = (
         f"[{now.strftime('%d.%m.%Y %H:%M UTC')}] Bestand korrigiert: "
@@ -1232,8 +1257,14 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
     if note:
         audit += f" · Notiz: {note}"
 
-    await db.packing_items.update_one(
-        {"id": item["id"]},
+    # Geschrieben wird nur, solange Menge, Status und Kunde so stehen wie
+    # gelesen - sonst hat zwischen Lesen und Schreiben eine Entnahme (`$inc`
+    # in `perform_lager_pick`) oder eine Reservierung stattgefunden, und das
+    # absolute `$set` wischte sie weg.
+    geschrieben = await db.packing_items.update_one(
+        {"id": item["id"], "quantity_production": item.get("quantity_production"),
+         "status": "offen", "customer_id": warehouse["id"],
+         "planned_customer_id": {"$in": [None, ""]}},
         {
             "$set": {
                 "quantity_production": quantity,
@@ -1252,6 +1283,11 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
             )},
         },
     )
+    if geschrieben.matched_count == 0:
+        aktuell = await db.packing_items.find_one(
+            {"id": item["id"]}, {"_id": 0, "quantity_production": 1})
+        raise HTTPException(status_code=409, detail=_bestand_veraendert(
+            int((aktuell or {}).get("quantity_production") or 0)))
     await append_warehouse_note(db, item["id"], item.get("warehouse_notes"), audit, now)
 
     return {

@@ -1246,14 +1246,30 @@ async def lager_pick(data: dict, current_user: User = Depends(get_current_user))
     )
 
 
+def _ganzzahl_oder_none(wert, feld: str):
+    """Optionale ganze Zahl aus dem Rumpf; ``None``, wenn sie fehlt."""
+    if wert is None or wert == "":
+        return None
+    if isinstance(wert, bool):
+        raise HTTPException(status_code=422, detail=f"{feld} muss eine ganze Zahl sein")
+    try:
+        return int(wert)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail=f"{feld} muss eine ganze Zahl sein")
+
+
 @router.post("/packing-items/lager-correct")
 async def lager_correct(data: dict, current_user: User = Depends(get_current_user)):
     """Korrigiert die Menge einer Lagerware-Position (Inventur / Fehlbuchung).
 
-    Body: { "packing_item_id": str, "quantity": int, "note": str (optional) }
+    Body: { "packing_item_id": str, "quantity": int, "note": str (optional),
+            "quantity_before": int (optional) }
 
-    `quantity` ist die **neue absolute** Menge. Zum vollständigen Ausbuchen die
-    Position stattdessen löschen (`DELETE /packing-items/{id}`).
+    `quantity` ist die **neue absolute** Menge. `quantity_before` ist die
+    Menge, die der Dialog angezeigt hat; weicht der Bestand davon ab, kommt
+    409 statt einer Korrektur auf eine überholte Zahl (AUDIT.md #69). Zum
+    vollständigen Ausbuchen die Position stattdessen löschen
+    (`DELETE /packing-items/{id}`).
     """
     return await correct_stock_quantity(
         get_db(),
@@ -1261,6 +1277,7 @@ async def lager_correct(data: dict, current_user: User = Depends(get_current_use
         quantity=data.get("quantity"),
         note=(data.get("note") or "").strip() or None,
         user_label=nutzer_label(current_user),
+        expected_before=_ganzzahl_oder_none(data.get("quantity_before"), "quantity_before"),
     )
 
 
