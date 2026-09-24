@@ -24,6 +24,8 @@ from .auth import (  # noqa: F401
     token_version,
     verify_password,
     hash_password,
+    verify_password_async,
+    hash_password_async,
     get_current_user,
 )
 

@@ -1534,6 +1534,13 @@ Mitarbeiter arbeitete sonst bis zum Ablauf seines Tokens weiter, und
 E-Mail läuft bcrypt gegen einen Dummy-Hash weiter, sonst verriete die
 Antwortzeit (≈191 ms gegen ≈0 ms), welche Adressen es gibt.
 
+**bcrypt läuft im Threadpool** (seit 2026-09-25, AUDIT.md #99):
+`helpers.verify_password_async`/`hash_password_async`. Direkt im async-Endpunkt
+aufgerufen, hielt jede Anmeldung die Ereignisschleife des einzigen Prozesses an
+— zehn gleichzeitige Anmeldungen ließen `/health` 1,5 s warten.
+`tests/test_bcrypt_im_threadpool.py` sucht in jeder `async def` unter `routes/`
+nach einem direkten Aufruf.
+
 **Ein Passwortwechsel beendet alle Sitzungen** (seit 2026-09-24, AUDIT.md #80).
 Jedes Token trägt `tv`, die `token_version` des Nutzers bei der Ausstellung;
 `change-password` und `set-password` zählen sie hoch (`auth._passwort_setzen`),

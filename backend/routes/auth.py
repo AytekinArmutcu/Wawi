@@ -14,7 +14,7 @@ from pymongo.errors import DuplicateKeyError
 from .helpers.nutzer import assert_email_frei
 from .helpers import (
     get_db, get_current_user, create_access_token, 
-    hash_password, verify_password,
+    hash_password, hash_password_async, verify_password_async,
     client_ip, login_account_limiter, login_ip_limiter, password_change_limiter,
     konto_herkunft, login_account_global_limiter, login_sperren_aufheben,
     require_admin,
@@ -67,7 +67,7 @@ async def register(user_data: UserCreate, current_user: User = Depends(get_curre
                             detail="Email already registered")
 
     # Hash password and create user
-    hashed_password = hash_password(user_data.password)
+    hashed_password = await hash_password_async(user_data.password)
     
     # Set default permissions if not provided
     permissions = user_data.permissions
@@ -144,7 +144,7 @@ async def login(request: Request, user_data: UserLogin):
     user = await db.users.find_one({"email": user_data.email})
 
     # Immer pruefen, auch ohne Treffer - siehe _DUMMY_PASSWORD_HASH.
-    password_ok = verify_password(
+    password_ok = await verify_password_async(
         user_data.password, user["password_hash"] if user else _DUMMY_PASSWORD_HASH
     )
 
@@ -204,9 +204,10 @@ async def _passwort_setzen(db, user_id: str, neues_passwort: str) -> dict:
     lehnt jedes Token mit einer anderen Version ab. Gibt den Nutzer im neuen
     Stand zurueck, damit der Aufrufer ein passendes Token ausstellen kann.
     """
+    neuer_hash = await hash_password_async(neues_passwort)
     return await db.users.find_one_and_update(
         {"id": user_id},
-        {"$set": {"password_hash": hash_password(neues_passwort),
+        {"$set": {"password_hash": neuer_hash,
                   "password_changed_at": datetime.now(timezone.utc)},
          "$inc": {TOKEN_VERSION: 1}},
         projection={"_id": 0, TOKEN_VERSION: 1},
@@ -241,7 +242,7 @@ async def change_password(data: PasswordChange, current_user: User = Depends(get
     if wait is not None:
         raise _too_many_attempts(wait, "Passwortwechsel-Versuche")
     user = await db.users.find_one({"id": current_user.id})
-    if not user or not verify_password(data.current_password, user["password_hash"]):
+    if not user or not await verify_password_async(data.current_password, user["password_hash"]):
         password_change_limiter.record_failure(schluessel)
         raise HTTPException(status_code=400, detail="Aktuelles Passwort ist falsch")
     password_change_limiter.reset(schluessel)
