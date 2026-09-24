@@ -1305,6 +1305,12 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
   auf dem AB-PDF zwischen Steuer und Gesamtbetrag, ohne addiert zu werden — der
   gedruckte Beleg ging sichtbar nicht auf. Die Auswahltabelle des Angebots
   bleibt daneben: sie ist die Herleitung, die Zeile die Forderung.
+  **Ihre Daten sind ungeprüft** — `transport_calculation_data` ist ein freies
+  dict und über `PUT /sales-quotes/{id}` beschreibbar. `_build_transport_table_html`
+  escaped deshalb jeden Text und liest Beträge über `zahl()` (seit 2026-09-25,
+  AUDIT.md #74). Vorher ließ ein `<style>` im Kombinationsnamen die ganze
+  Positionstabelle aus dem PDF verschwinden, und ein Text als Warenwert war ein
+  500.
 - **Die AB rechnet beim Lesen nicht nach**, anders als das Angebot: ihr
   gespeicherter Betrag ist der angezeigte. Wer auf der Detailseite Positionen
   ändert, muss die Fracht deshalb mitführen — `OrderConfirmationDetailPage`

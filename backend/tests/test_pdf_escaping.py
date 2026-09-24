@@ -182,6 +182,49 @@ def test_angebot():
     _pruefe(_service().generate_sales_quote_html(angebot, _kunde()), "Angebot")
 
 
+def _transportdaten():
+    """`transport_calculation_data` ist ein freies dict am Angebot, ueber
+    `PUT /sales-quotes/{id}` ungeprueft beschreibbar (AUDIT.md #74)."""
+    kombi = f"Kombi{PAYLOAD}"
+    return {
+        "country": "de",
+        "combinations": [
+            {"label": kombi, "wert_eur": 100},
+            {"label": f"Ohne Auswahl{PAYLOAD}", "wert_eur": 200},
+            {"label": f"Frei{PAYLOAD}", "wert_eur": 5000},
+        ],
+        "combo_selections": {kombi: {
+            "finalPrice": 55, "basePrice": 40, "baseName": f"Spedition{PAYLOAD}",
+            "palette": 12, "express": 8, "ndSlot": f"bis 10 Uhr{PAYLOAD}"}},
+        "results": [],
+    }
+
+
+def test_angebot_transporttabelle():
+    angebot = {
+        "quote_number": "ANG-2026-00001",
+        "items": [_position()],
+        "subtotal": 100.0, "tax_amount": 19.0, "total_amount": 119.0,
+        "transport_calculation_data": _transportdaten(),
+    }
+    html = _service()._build_transport_table_html(angebot, {})
+    _pruefe(html, "Transporttabelle")
+    # `baseName` und `ndSlot` landen heute gar nicht im PDF (die Aufschluesselung
+    # wird gebaut, aber nicht ausgegeben) - escaped sind sie trotzdem.
+    for teil in ("Kombi", "Ohne Auswahl", "Frei"):
+        assert f"{teil}{ESCAPED}" in html, teil
+    _pruefe(_service().generate_sales_quote_html(angebot, _kunde()), "Angebot mit Transport")
+
+
+def test_transporttabelle_ueberlebt_text_an_zahlenstellen():
+    """Vorher ein 500 beim PDF: `"abc" >= 900` bzw. `format("abc", ",.2f")`."""
+    daten = _transportdaten()
+    daten["combinations"][0]["wert_eur"] = "viel"
+    daten["combo_selections"][f"Kombi{PAYLOAD}"].update(finalPrice="55", palette="x", express=None)
+    html = _service()._build_transport_table_html({"transport_calculation_data": daten}, {})
+    assert "55,00 €" in html
+
+
 def test_auftragsbestaetigung():
     ab = {
         "confirmation_number": f"AB-2026-00001{PAYLOAD}",

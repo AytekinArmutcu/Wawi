@@ -1216,37 +1216,50 @@ class PDFService:
         def fmt_eur(v):
             return f"{v:,.2f} €".replace(',', 'X').replace('.', ',').replace('X', '.')
 
+        # `transport_calculation_data` ist am Angebot ein freies dict und über
+        # `PUT /sales-quotes/{id}` ungeprüft beschreibbar (AUDIT.md #74). Texte
+        # gehen deshalb durch `esc`, Beträge durch `zahl` - ein Text an einer
+        # Zahlenstelle machte sonst aus dem PDF einen 500.
+        def zahl(v):
+            try:
+                return float(v or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
         # Build rows - only include combinations selected for quote
         selected_indices = set(tcd.get("selected_for_quote", range(len(combinations))))
         rows_html = ""
         for ci, combo in enumerate(combinations):
-            if ci not in selected_indices:
+            if ci not in selected_indices or not isinstance(combo, dict):
                 continue
+            # Roh für die Zuordnung (Auswahl, Ergebnisliste), escaped für die Anzeige.
             label = combo.get("label", "")
-            value = combo.get("wert_eur", 0)
-            is_free = value >= free_threshold
-            sel = combo_selections.get(label, {})
+            value = zahl(combo.get("wert_eur", 0))
+            is_free = value >= zahl(free_threshold)
+            sel = combo_selections.get(label, {}) if isinstance(label, str) else {}
+            if not isinstance(sel, dict):
+                sel = {}
 
             # Determine transport cost display
             if is_free:
                 cost_display = '<span style="color: #16a34a; font-weight: 600;">0,00 € (Frei Haus)</span>'
-            elif sel and sel.get("finalPrice", 0) > 0:
-                fp = sel["finalPrice"]
-                base_name = sel.get("baseName", "")
-                express = sel.get("express", 0)
-                nd_slot = sel.get("ndSlot", "")
+            elif sel and zahl(sel.get("finalPrice", 0)) > 0:
+                fp = zahl(sel["finalPrice"])
+                base_name = esc(sel.get("baseName", ""))
+                express = zahl(sel.get("express", 0))
+                nd_slot = esc(sel.get("ndSlot", ""))
 
                 cost_display = f'<span style="font-weight: 700;">{fmt_eur(fp)}</span>'
 
                 parts = []
-                palette = sel.get("palette", 0)
+                palette = zahl(sel.get("palette", 0))
                 if palette > 0:
                     if base_name:
                         parts.append(f'{base_name} → Europalette: {fmt_eur(palette)}')
                     else:
                         parts.append(f'Europalette: {fmt_eur(palette)}')
                 elif base_name:
-                    parts.append(f'{base_name}: {fmt_eur(sel.get("basePrice", 0))}')
+                    parts.append(f'{base_name}: {fmt_eur(zahl(sel.get("basePrice", 0)))}')
                 if express > 0:
                     slot_label = f' ({nd_slot})' if nd_slot else ''
                     parts.append(f'+Day Express{slot_label}: {fmt_eur(express)}')
@@ -1265,7 +1278,7 @@ class PDFService:
 
             rows_html += f"""
                 <tr style="{bg}">
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; {bold}">{label}</td>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; {bold}">{esc(label)}</td>
                     <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right; font-family: monospace;">{value_str}</td>
                     <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{cost_display}</td>
                 </tr>"""
