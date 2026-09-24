@@ -213,6 +213,21 @@ async def generate_packing_list_number() -> str:
     return f"PKL-{datetime.now().year}-{counter:06d}"
 
 
+async def generate_delivery_note_number() -> str:
+    """Lieferscheinnummer aus dem persistenten Zaehler (AUDIT.md #66).
+
+    Der Lieferschein war die **letzte** Belegart, die ihre Nummer noch als
+    "hoechste vorhandene + 1" aus dem Bestand zog
+    (`services/logistics_service.generate_delivery_note_number`). Genau das
+    Muster, das dieser Modul-Kopf ausschliesst: zwei gleichzeitige
+    Frachtanmeldungen bekamen dieselbe Nummer, und nach dem Loeschen des
+    juengsten Lieferscheins wurde seine Nummer erneut vergeben. Die
+    Erstbefuellung richtet den Zaehler am hoechsten vorhandenen Lieferschein
+    des Jahres aus - ein bestehendes System faengt also nicht wieder bei 1 an.
+    """
+    return await _next_for("delivery_note", "delivery_notes", "delivery_note_number")
+
+
 async def generate_receipt_number() -> str:
     return await _next_for("goods_receipt", "goods_receipts", "receipt_number")
 

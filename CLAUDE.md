@@ -426,6 +426,10 @@ denselben Zähler anlegen.
   verwendete Nummer erneut, und beides erzeugt bei gleichzeitigen Anfragen
   Duplikate (nachgewiesen: 10 parallele Anlagen). Zwei Belege mit derselben
   Nummer sind in einer Buchhaltung nicht reparierbar.
+  **Der Lieferschein** war die letzte Ausnahme und zog bis 2026-09-24 noch
+  „höchste + 1" (AUDIT.md #66); seitdem `numbering.generate_delivery_note_number`.
+  `tests/test_nummern_aus_dem_zaehler.py` sucht im Quelltext nach beiden
+  Mustern und schlägt an, sobald eines zurückkommt.
 - **Löschen hinterlässt bewusst eine Lücke.** Das ist die gewollte Seite des
   Kompromisses — eine erklärbare Lücke ist harmlos, eine doppelte Belegnummer
   nicht.

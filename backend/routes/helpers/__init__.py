@@ -75,6 +75,7 @@ from .numbering import (  # noqa: F401
     generate_shipment_number,
     generate_packing_list_number,
     generate_receipt_number,
+    generate_delivery_note_number,
     generate_customer_number,
     generate_interessent_number,
     generate_supplier_number,

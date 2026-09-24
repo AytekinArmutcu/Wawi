@@ -8,7 +8,6 @@ explicitly and never depend on FastAPI globals.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-import re
 import uuid as _uuid
 
 from fastapi import HTTPException
@@ -672,21 +671,18 @@ async def process_scheduled_sends(db):
 # ---------------------------------------------------------------------------
 
 async def generate_delivery_note_number(db) -> str:
-    from routes.helpers import _get_number_config, _format_number
+    """Naechste Lieferscheinnummer - aus dem persistenten Zaehler.
 
-    year = datetime.now().year
-    cfg = await _get_number_config("delivery_note")
-    prefix = cfg["prefix"]
-    search_prefix = f"{prefix}-{year}-"
-    last = await db.delivery_notes.find(
-        # Das Praefix kommt aus den Geschaeftsregeln - escapen (AUDIT.md #27).
-        {"delivery_note_number": {"$regex": f"^{re.escape(search_prefix)}"}},
-        {"_id": 0, "delivery_note_number": 1}
-    ).sort("delivery_note_number", -1).limit(1).to_list(1)
-    if last:
-        last_num = int(last[0]["delivery_note_number"].split("-")[-1])
-        return _format_number(prefix, cfg["include_year"], cfg["digits"], last_num + 1)
-    return _format_number(prefix, cfg["include_year"], cfg["digits"], 1)
+    Bis 2026-09-24 stand hier "hoechste vorhandene Nummer + 1" (AUDIT.md #66):
+    doppelte Nummern bei gleichzeitiger Anlage und eine wiederverwendete Nummer
+    nach dem Loeschen. Jetzt derselbe Weg wie bei allen anderen Belegarten
+    (`routes/helpers/numbering.py`, CLAUDE.md 5.3). ``db`` bleibt als Parameter
+    stehen, damit die Aufrufer unveraendert bleiben; der Zaehler liest die
+    Datenbank ueber ``get_db()`` wie jeder andere Generator.
+    """
+    from routes.helpers.numbering import generate_delivery_note_number as naechste
+
+    return await naechste()
 
 
 async def auto_create_delivery_note(
