@@ -23,6 +23,13 @@ COPY . .
 ARG REACT_APP_BACKEND_URL=
 ENV REACT_APP_BACKEND_URL=$REACT_APP_BACKEND_URL
 
+# **Keine Source Maps ins Image** (AUDIT.md #70). Create React App erzeugt sie
+# per Vorgabe (react-scripts 5: `GENERATE_SOURCEMAP !== 'false'`), und nginx
+# lieferte sie aus: ohne Anmeldung liess sich der komplette Frontend-Quelltext
+# samt Kommentaren herunterladen - und die beschreiben Rechtelogik, API-Pfade
+# und fruehere Schwachstellen. Zweite Sperre in nginx.conf.
+ENV GENERATE_SOURCEMAP=false
+
 # Build the application
 RUN yarn build
 
