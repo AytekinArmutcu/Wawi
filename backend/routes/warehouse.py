@@ -1509,7 +1509,10 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     
     customer_id = freight.get("customer_id")
     if not customer_id:
-        return None, None
+        # Drei Werte wie jeder andere Ausgang (AUDIT.md #139). Hier standen
+        # zwei, seit `ohne_preis` dazukam - der Aufrufer scheiterte mit
+        # "not enough values to unpack" und meldete das als Rechnungsfehler.
+        return None, None, []
     
     # Fetch customer for payment terms and name
     customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})

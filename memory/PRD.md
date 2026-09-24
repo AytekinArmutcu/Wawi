@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 81 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 82 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Auto-Rechnung zu einer Fracht ohne Kunde (Audit-Befund #139) – 2026-09-24
 - Passwortwechsel beendet alle Sitzungen (Audit-Befund #80) – 2026-09-24
 - Abweichungs-Mail baut der Server, kein Quelltext mehr beim Kunden (Audit-Befund #73) – 2026-09-24
 - Muster werden genau einmal gebucht (Audit-Befund #86) – 2026-09-24
