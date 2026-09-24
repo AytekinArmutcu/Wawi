@@ -1534,6 +1534,23 @@ Mitarbeiter arbeitete sonst bis zum Ablauf seines Tokens weiter, und
 E-Mail läuft bcrypt gegen einen Dummy-Hash weiter, sonst verriete die
 Antwortzeit (≈191 ms gegen ≈0 ms), welche Adressen es gibt.
 
+**Anmeldungen stehen im Log** (seit 2026-09-25, AUDIT.md #79), Logger
+`wawi.anmeldung`, also `docker compose … logs backend`:
+
+| Ereignis | Zeile |
+|---|---|
+| Erfolg | `Anmeldung erfolgreich nutzer=<id>` — ohne IP |
+| Fehlversuch | `Anmeldung fehlgeschlagen grund=unbekannt\|passwort\|deaktiviert ip=… konto=<id oder h:fingerabdruck>` |
+| Sperre | `Anmeldung gesperrt sperre=herkunft\|konto+herkunft\|konto ip=… konto=h:…` |
+| Passwort | `Passwort geaendert nutzer=…`, `Passwort gesetzt nutzer=… durch=…`, Wechsel abgelehnt/gesperrt |
+
+**Nie eine E-Mail-Adresse:** eine unbekannte erscheint nur als Fingerabdruck
+(`h:` + 12 Zeichen SHA-256) — im Adressfeld landet gelegentlich das Passwort.
+Die Aufbewahrungsfrist ist Betreibersache (AUDIT.md Abschnitt C). Ein
+Caddy-Zugriffslog gibt es bewusst noch nicht: es müsste die Download-Tokens
+aus dem Query-String filtern, und die Filtersyntax wäre vor dem Einsatz zu
+validieren. `tests/test_anmeldeprotokoll.py` prüft Zeilen und Datensparsamkeit.
+
 **bcrypt läuft im Threadpool** (seit 2026-09-25, AUDIT.md #99):
 `helpers.verify_password_async`/`hash_password_async`. Direkt im async-Endpunkt
 aufgerufen, hielt jede Anmeldung die Ereignisschleife des einzigen Prozesses an

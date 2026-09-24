@@ -3,6 +3,8 @@ Auth & User Routes für das ERP-System
 """
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from typing import List
+import hashlib
+import logging
 
 from models import User, UserCreate, UserLogin, UserUpdate, UserRole, UserPermissions
 from datetime import datetime, timezone
@@ -110,6 +112,25 @@ async def register(user_data: UserCreate, current_user: User = Depends(get_curre
 _DUMMY_PASSWORD_HASH = hash_password("nur-zum-angleichen-der-antwortzeit")
 
 
+#: Das Anmeldeprotokoll (AUDIT.md #79). Vorher schrieb der Login **keine**
+#: Zeile - weder Erfolg noch Fehlversuch noch Sperre -, und nach einem Vorfall
+#: liess sich nicht sagen, wer sich wann angemeldet oder wer Passwoerter
+#: durchprobiert hatte. Die Zeilen stehen im Container-Log (`docker compose
+#: logs backend`); wie lange sie dort bleiben, ist eine Betreiberentscheidung
+#: (AUDIT.md Abschnitt C).
+#:
+#: **Datensparsam:** bei Erfolg nur die Nutzer-ID, die IP allein beim
+#: Fehlversuch und bei der Sperre. Eine unbekannte Adresse erscheint nie im
+#: Klartext, nur als Fingerabdruck - im Adressfeld landet gelegentlich das
+#: Passwort, und so lassen sich wiederholte Versuche auf dieselbe Adresse
+#: trotzdem zusammenfuehren.
+anmeldelog = logging.getLogger("wawi.anmeldung")
+
+
+def _fingerabdruck(adresse: str) -> str:
+    return "h:" + hashlib.sha256((adresse or "").encode("utf-8")).hexdigest()[:12]
+
+
 def _too_many_attempts(retry_after: float, was: str = "Anmeldeversuche") -> HTTPException:
     seconds = max(1, int(retry_after + 0.5))
     return HTTPException(
@@ -135,9 +156,11 @@ async def login(request: Request, user_data: UserLogin):
                (login_account_limiter, konto_herkunft(account, ip)),
                (login_account_global_limiter, account))
 
-    for limiter, key in zaehler:
+    for (limiter, key), art in zip(zaehler, ("herkunft", "konto+herkunft", "konto")):
         wait = limiter.retry_after(key)
         if wait is not None:
+            anmeldelog.warning("Anmeldung gesperrt sperre=%s ip=%s konto=%s",
+                               art, ip, _fingerabdruck(account))
             raise _too_many_attempts(wait)
 
     db = get_db()
@@ -154,10 +177,15 @@ async def login(request: Request, user_data: UserLogin):
     if not user or not password_ok or user.get("is_active") is False:
         for limiter, key in zaehler:
             limiter.record_failure(key)
+        grund = ("unbekannt" if not user else
+                 "passwort" if not password_ok else "deaktiviert")
+        anmeldelog.warning("Anmeldung fehlgeschlagen grund=%s ip=%s konto=%s", grund, ip,
+                           user["id"] if user else _fingerabdruck(account))
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     for limiter, key in zaehler:
         limiter.reset(key)
+    anmeldelog.info("Anmeldung erfolgreich nutzer=%s", user["id"])
 
     access_token = create_access_token(data={"sub": user["id"]}, version=token_version(user))
     return {"access_token": access_token, "token_type": "bearer", "user": User(**user)}
@@ -240,10 +268,12 @@ async def change_password(data: PasswordChange, current_user: User = Depends(get
     schluessel = current_user.id
     wait = password_change_limiter.retry_after(schluessel)
     if wait is not None:
+        anmeldelog.warning("Passwortwechsel gesperrt nutzer=%s", current_user.id)
         raise _too_many_attempts(wait, "Passwortwechsel-Versuche")
     user = await db.users.find_one({"id": current_user.id})
     if not user or not await verify_password_async(data.current_password, user["password_hash"]):
         password_change_limiter.record_failure(schluessel)
+        anmeldelog.warning("Passwortwechsel abgelehnt grund=passwort nutzer=%s", current_user.id)
         raise HTTPException(status_code=400, detail="Aktuelles Passwort ist falsch")
     password_change_limiter.reset(schluessel)
     if len(data.new_password) < MIN_PASSWORD_LENGTH:
@@ -252,6 +282,7 @@ async def change_password(data: PasswordChange, current_user: User = Depends(get
             detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
         )
     nachher = await _passwort_setzen(db, current_user.id, data.new_password)
+    anmeldelog.info("Passwort geaendert nutzer=%s", current_user.id)
     # Alle anderen Sitzungen sind damit beendet (AUDIT.md #80) - diese nicht:
     # sie bekommt ein neues Token, sonst floege genau der raus, der gerade
     # sein Passwort geaendert hat.
@@ -280,6 +311,7 @@ async def set_user_password(user_id: str, data: PasswordReset,
             detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
         )
     nachher = await _passwort_setzen(db, user_id, data.new_password)
+    anmeldelog.info("Passwort gesetzt nutzer=%s durch=%s", user_id, current_user.id)
     # Der Reset ist der Ausweg aus einer Sperre (AUDIT.md #82): vorher blieb
     # sie stehen, weil nur eine erfolgreiche Anmeldung sie raeumte.
     login_sperren_aufheben((ziel.get("email") or "").strip().lower())
