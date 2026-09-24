@@ -69,11 +69,17 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
       // Bis 2026-09-09 stand hier nur der Erfolgs-Toast: das Formular hat nie
       // etwas gesendet, es gab gar keinen Endpunkt dafuer. Wer sein Passwort
       // fuer geaendert hielt, benutzte weiter das alte.
-      await apiClient.post('/auth/change-password', {
+      const res = await apiClient.post('/auth/change-password', {
         current_password: passwordForm.current_password,
         new_password: passwordForm.new_password
       });
-      toast({ title: "Erfolg", description: "Passwort erfolgreich geändert" });
+      // Der Wechsel beendet alle bisherigen Sitzungen (AUDIT.md #80), auch
+      // diese. Der Server schickt dafür ein neues Token mit - ohne es flöge
+      // man beim nächsten Klick auf die Anmeldeseite.
+      if (res.data?.access_token) {
+        localStorage.setItem('token', res.data.access_token);
+      }
+      toast({ title: "Erfolg", description: "Passwort erfolgreich geändert. Andere angemeldete Geräte sind abgemeldet." });
       setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
     } catch (error) {
       toast({ title: "Fehler", description: error.response?.data?.detail || "Passwort konnte nicht geändert werden", variant: "destructive" });

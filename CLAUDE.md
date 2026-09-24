@@ -1466,6 +1466,25 @@ Mitarbeiter arbeitete sonst bis zum Ablauf seines Tokens weiter, und
 E-Mail läuft bcrypt gegen einen Dummy-Hash weiter, sonst verriete die
 Antwortzeit (≈191 ms gegen ≈0 ms), welche Adressen es gibt.
 
+**Ein Passwortwechsel beendet alle Sitzungen** (seit 2026-09-24, AUDIT.md #80).
+Jedes Token trägt `tv`, die `token_version` des Nutzers bei der Ausstellung;
+`change-password` und `set-password` zählen sie hoch (`auth._passwort_setzen`),
+`get_current_user` lehnt jede andere Version mit 401 ab — Anmelde- **und**
+Download-Token. Vorher blieb ein abgegriffenes Token nach einem Admin-Reset
+bis zu 24 Stunden gültig.
+
+- **Versionsnummer, kein Zeitvergleich.** Der Vorschlag aus dem Audit
+  verglich `iat` mit `password_changed_at`; `iat` hat nur Sekunden, und eine
+  Anmeldung in derselben Sekunde nach dem Wechsel wäre abgelehnt worden.
+- **Kein Massen-Logout beim Deploy:** fehlt `tv` im Token und `token_version`
+  am Nutzer, gilt beides als 0.
+- **Wer sein eigenes Passwort ändert, bleibt angemeldet:** `change-password`
+  liefert ein neues `access_token`, die Profilseite legt es in `localStorage`.
+  Dasselbe bei `set-password` auf den eigenen Zugang. Alle anderen Geräte
+  sind abgemeldet.
+- `token_version` steht in keinem Modell und lässt sich über
+  `PUT /users/{id}` nicht setzen (`UserUpdate` kennt es nicht).
+
 ### 5.9 Druckdaten am E-Mail-Versand
 
 Die Positionsanhänge (`item.attachments[]`, Referenzen auf `customer_files`)

@@ -20,6 +20,8 @@ from .auth import (  # noqa: F401
     JWT_EXPIRATION_HOURS,
     security,
     create_access_token,
+    TOKEN_VERSION,
+    token_version,
     verify_password,
     hash_password,
     get_current_user,

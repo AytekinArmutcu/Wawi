@@ -33,14 +33,28 @@ DOWNLOAD_SCOPE = "download"
 security = HTTPBearer(auto_error=False)
 
 
-def create_access_token(data: dict) -> str:
+#: Feld am Nutzer und Kennzeichen im Token: die Fassung der Zugangsdaten, mit
+#: der ein Token ausgestellt wurde (AUDIT.md #80). Ein Passwortwechsel zaehlt
+#: sie hoch, und jedes aeltere Token ist damit sofort ungueltig.
+TOKEN_VERSION = "token_version"
+TOKEN_VERSION_CLAIM = "tv"
+
+
+def token_version(user: dict) -> int:
+    """Fehlt das Feld, gilt 0 - so bleiben die Tokens von vor der Einfuehrung
+    gueltig, bis das Passwort zum ersten Mal wechselt."""
+    return int((user or {}).get(TOKEN_VERSION) or 0)
+
+
+def create_access_token(data: dict, version: int = 0) -> str:
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRATION_HOURS)
-    to_encode.update({"exp": expire})
+    jetzt = datetime.now(timezone.utc)
+    to_encode.update({"iat": jetzt, "exp": jetzt + timedelta(hours=JWT_EXPIRATION_HOURS),
+                      TOKEN_VERSION_CLAIM: version})
     return jwt.encode(to_encode, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
-def create_download_token(user_id: str, path: str) -> str:
+def create_download_token(user_id: str, path: str, version: int = 0) -> str:
     """Kurzlebiges Token fuer **genau einen** Download-Pfad (AUDIT.md #9).
 
     Beleg-PDFs werden ueber `window.open` geoeffnet, und dabei laesst sich kein
@@ -54,7 +68,8 @@ def create_download_token(user_id: str, path: str) -> str:
     """
     ablauf = datetime.now(timezone.utc) + timedelta(seconds=DOWNLOAD_TOKEN_SECONDS)
     return jwt.encode(
-        {"sub": user_id, "scope": DOWNLOAD_SCOPE, "path": path, "exp": ablauf},
+        {"sub": user_id, "scope": DOWNLOAD_SCOPE, "path": path, "exp": ablauf,
+         TOKEN_VERSION_CLAIM: version},
         JWT_SECRET, algorithm=JWT_ALGORITHM,
     )
 
@@ -124,4 +139,12 @@ async def get_current_user(
     # Betroffene arbeitete bis zum Ablauf seines Tokens weiter (AUDIT.md #3).
     if user.get("is_active") is False:
         raise HTTPException(status_code=401, detail="Account deactivated")
+    # Nach einem Passwortwechsel ist jedes aeltere Token ungueltig (AUDIT.md #80).
+    # Vorher blieb ein abgegriffenes Token bis zu 24 Stunden nutzbar - auch nach
+    # einem Admin-Reset, also genau dann, wenn jemand einen Missbrauch beenden
+    # will. Bewusst eine Versionsnummer und kein Zeitvergleich mit `iat`: `iat`
+    # hat nur Sekunden, ein Login in derselben Sekunde nach dem Wechsel waere
+    # sonst abgelehnt worden.
+    if int(payload.get(TOKEN_VERSION_CLAIM) or 0) != token_version(user):
+        raise HTTPException(status_code=401, detail="Sitzung beendet: das Passwort wurde geaendert")
     return User(**user)

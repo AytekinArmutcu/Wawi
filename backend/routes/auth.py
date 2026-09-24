@@ -8,6 +8,7 @@ from models import User, UserCreate, UserLogin, UserUpdate, UserRole, UserPermis
 from datetime import datetime, timezone
 
 from pydantic import BaseModel
+from pymongo import ReturnDocument
 
 from .helpers import (
     get_db, get_current_user, create_access_token, 
@@ -15,6 +16,7 @@ from .helpers import (
     client_ip, login_account_limiter, login_ip_limiter,
     require_admin,
     create_download_token, DOWNLOAD_TOKEN_SECONDS,
+    TOKEN_VERSION, token_version,
     auskunft,
     loeschen,
 )
@@ -136,8 +138,8 @@ async def login(request: Request, user_data: UserLogin):
     )
 
     # Ein deaktivierter Zugang kommt nicht mehr hinein. Bereits ausgegebene
-    # Tokens bleiben bis zu ihrem Ablauf gueltig - `get_current_user` prueft
-    # `is_active` noch nicht (AUDIT.md #3).
+    # Tokens sperrt `get_current_user` ueber `is_active` (AUDIT.md #3), nach
+    # einem Passwortwechsel ueber `token_version` (AUDIT.md #80).
     if not user or not password_ok or user.get("is_active") is False:
         login_ip_limiter.record_failure(ip)
         login_account_limiter.record_failure(account)
@@ -146,7 +148,7 @@ async def login(request: Request, user_data: UserLogin):
     login_ip_limiter.reset(ip)
     login_account_limiter.reset(account)
 
-    access_token = create_access_token(data={"sub": user["id"]})
+    access_token = create_access_token(data={"sub": user["id"]}, version=token_version(user))
     return {"access_token": access_token, "token_type": "bearer", "user": User(**user)}
 
 
@@ -172,7 +174,10 @@ async def issue_download_token(data: DownloadTokenRequest,
     if not pfad.startswith("/api/") or "//" in pfad[1:] or ".." in pfad:
         raise HTTPException(status_code=400, detail="Ungueltiger Download-Pfad")
     return {
-        "token": create_download_token(current_user.id, pfad),
+        "token": create_download_token(
+            current_user.id, pfad,
+            version=token_version(await get_db().users.find_one(
+                {"id": current_user.id}, {"_id": 0, TOKEN_VERSION: 1}))),
         "expires_in": DOWNLOAD_TOKEN_SECONDS,
     }
 
@@ -180,6 +185,23 @@ async def issue_download_token(data: DownloadTokenRequest,
 # ============================================================================
 # PASSWORT
 # ============================================================================
+
+async def _passwort_setzen(db, user_id: str, neues_passwort: str) -> dict:
+    """Passwort setzen und alle bis dahin ausgestellten Tokens entwerten.
+
+    `token_version` wird hochgezaehlt (AUDIT.md #80); `get_current_user`
+    lehnt jedes Token mit einer anderen Version ab. Gibt den Nutzer im neuen
+    Stand zurueck, damit der Aufrufer ein passendes Token ausstellen kann.
+    """
+    return await db.users.find_one_and_update(
+        {"id": user_id},
+        {"$set": {"password_hash": hash_password(neues_passwort),
+                  "password_changed_at": datetime.now(timezone.utc)},
+         "$inc": {TOKEN_VERSION: 1}},
+        projection={"_id": 0, TOKEN_VERSION: 1},
+        return_document=ReturnDocument.AFTER,
+    )
+
 
 class PasswordChange(BaseModel):
     current_password: str
@@ -208,12 +230,13 @@ async def change_password(data: PasswordChange, current_user: User = Depends(get
             status_code=422,
             detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
         )
-    await db.users.update_one(
-        {"id": current_user.id},
-        {"$set": {"password_hash": hash_password(data.new_password),
-                  "password_changed_at": datetime.now(timezone.utc)}},
-    )
-    return {"message": "Passwort geaendert"}
+    nachher = await _passwort_setzen(db, current_user.id, data.new_password)
+    # Alle anderen Sitzungen sind damit beendet (AUDIT.md #80) - diese nicht:
+    # sie bekommt ein neues Token, sonst floege genau der raus, der gerade
+    # sein Passwort geaendert hat.
+    return {"message": "Passwort geaendert",
+            "access_token": create_access_token(
+                data={"sub": current_user.id}, version=token_version(nachher))}
 
 
 @router.post("/users/{user_id}/set-password")
@@ -234,12 +257,13 @@ async def set_user_password(user_id: str, data: PasswordReset,
             status_code=422,
             detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
         )
-    await db.users.update_one(
-        {"id": user_id},
-        {"$set": {"password_hash": hash_password(data.new_password),
-                  "password_changed_at": datetime.now(timezone.utc)}},
-    )
-    return {"message": "Passwort gesetzt"}
+    nachher = await _passwort_setzen(db, user_id, data.new_password)
+    antwort = {"message": "Passwort gesetzt"}
+    if user_id == current_user.id:
+        # Ein Admin, der sein eigenes Passwort hier setzt, bleibt angemeldet.
+        antwort["access_token"] = create_access_token(
+            data={"sub": user_id}, version=token_version(nachher))
+    return antwort
 
 
 # ============================================================================
