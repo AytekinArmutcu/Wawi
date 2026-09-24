@@ -1076,6 +1076,18 @@ menge)` (seit 2026-09-18):
 > Antwort meldet eine bestehende Rechnung als `invoice_existing`, nie als
 > `invoice_number` — sonst zeigte die Oberfläche „Rechnung erstellt".
 
+> **Dieselbe Ware steht nur in einer Fracht** (seit 2026-09-24, AUDIT.md #64).
+> `POST /registered-freight` reserviert jede Position einzeln und bedingt
+> (`status != versendet`); bei einem Konflikt — auch einem gleichzeitigen
+> zweiten Aufruf — kommt 409 mit dem Namen der Position, und schon reservierte
+> Positionen gehen zurück. Vorher setzte ein `update_many` ohne Filter alles
+> auf `versendet`: eine zweite Fracht über dieselbe Ware bekam einen zweiten
+> Lieferschein. Scheitert nach der Reservierung Lieferschein oder Fracht,
+> werden Status und Lieferschein-Verweis der Positionen zurückgesetzt und ein
+> schon angelegter Lieferschein entfernt. **Nur `versendet` ist gesperrt** —
+> die Oberfläche bietet ohnehin nur `fertig` an; das auch serverseitig zur
+> Pflicht zu machen, wäre eine eigene Entscheidung.
+
 ```
 freigegebene Variante (selected_quantity → selected_vk_per_1000)
   → sales_price_per_1000

@@ -266,8 +266,17 @@ const FreightTab = ({ toast }) => {
       loadFreight();
       loadPendingItems();
       closeModal();
-    } catch {
-      toast({ title: 'Fehler', variant: 'destructive' });
+    } catch (err) {
+      // Der Server lehnt eine Fracht über bereits versendete Ware mit 409 ab
+      // und sagt, welche Position es ist (AUDIT.md #64). Ohne die Begründung
+      // stand hier nur „Fehler", und niemand wüsste, was zu tun ist.
+      const detail = err?.response?.data?.detail;
+      toast({
+        title: 'Fracht nicht angelegt',
+        description: typeof detail === 'string' ? detail : 'Die Fracht konnte nicht gespeichert werden.',
+        variant: 'destructive',
+      });
+      loadPendingItems();
     }
   };
 

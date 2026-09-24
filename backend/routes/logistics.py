@@ -11,6 +11,7 @@ import logging
 import uuid
 import os
 import weasyprint
+from pymongo import ReturnDocument
 
 from services.pdf_security import esc, esc_multiline, restricted_url_fetcher
 from utils.uploads import pruefe_upload
@@ -739,26 +740,86 @@ async def get_registered_freight_by_id(freight_id: str, current_user: User = Dep
     return RegisteredFreight(**item)
 
 
+#: Was eine Fracht an der Verpackungsposition aendert - und beim Rueckbau
+#: wiederhergestellt wird.
+_FRACHT_FELDER = ("status", "delivery_note_id", "delivery_note_requested")
+
+
+async def _positionen_fuer_fracht_reservieren(db, ids) -> dict:
+    """Die Positionen einer neuen Fracht auf `versendet` setzen - **nur**, wenn
+    sie es noch nicht sind (AUDIT.md #64).
+
+    Vorher setzte ein `update_many` ohne Statusfilter die Positionen, egal ob
+    sie schon mit einer anderen Fracht unterwegs waren. Dieselbe Ware liess
+    sich in eine zweite Fracht packen und bekam einen zweiten Lieferschein.
+
+    Je Position einzeln und bedingt: bei einem Konflikt - auch mit einem
+    gleichzeitigen Aufruf, etwa einem Doppelklick - werden die schon
+    reservierten zurueckgegeben, und keine Fracht entsteht. Gibt je Position
+    den Stand vorher zurueck, damit ein spaeterer Fehler zurueckbauen kann.
+    """
+    vorher = {}
+    jetzt = datetime.now(timezone.utc)
+    for pid in dict.fromkeys(ids):          # doppelte IDs nur einmal
+        alt = await db.packing_items.find_one_and_update(
+            {"id": pid, "status": {"$ne": "versendet"}},
+            {"$set": {"status": "versendet", "updated_at": jetzt}},
+            projection={"_id": 0, **{f: 1 for f in _FRACHT_FELDER}},
+            return_document=ReturnDocument.BEFORE,
+        )
+        if alt is None:
+            await _positionen_zuruecksetzen(db, vorher)
+            gefunden = await db.packing_items.find_one(
+                {"id": pid}, {"_id": 0, "article_name": 1, "delivery_note_id": 1})
+            if not gefunden:
+                raise HTTPException(status_code=409, detail=(
+                    "Eine Position der Fracht gibt es nicht mehr - bitte die "
+                    "Kommissionierung neu laden."))
+            raise HTTPException(status_code=409, detail=(
+                f"„{gefunden.get('article_name') or 'Position'}“ ist bereits "
+                f"versendet und steht in einer anderen Fracht. Dieselbe Ware "
+                f"wird nicht zweimal angemeldet."))
+        vorher[pid] = {f: alt.get(f) for f in _FRACHT_FELDER}
+    return vorher
+
+
+async def _positionen_zuruecksetzen(db, vorher: dict) -> None:
+    """Rueckbau: Status und Lieferschein-Verweis wie vor der Reservierung."""
+    for pid, felder in vorher.items():
+        await db.packing_items.update_one(
+            {"id": pid, "status": "versendet"},
+            {"$set": {**felder, "updated_at": datetime.now(timezone.utc)}},
+        )
+
+
 @router.post("/registered-freight", response_model=RegisteredFreight)
 async def create_registered_freight(data: RegisteredFreightCreate, current_user: User = Depends(get_current_user)):
     db = get_db()
     freight = RegisteredFreight(**data.dict(), created_by=current_user.id)
 
-    # Update packing items status
-    if data.packing_item_ids:
-        await db.packing_items.update_many(
-            {"id": {"$in": data.packing_item_ids}},
-            {"$set": {"status": "versendet", "updated_at": datetime.now(timezone.utc)}}
-        )
+    # Erst die Positionen bedingt reservieren (AUDIT.md #64). Scheitert danach
+    # Lieferschein oder Fracht, geht alles zurueck - vorher standen die
+    # Positionen dann auf `versendet`, ohne dass es eine Fracht gab, und waren
+    # aus der Pickliste verschwunden.
+    vorher = await _positionen_fuer_fracht_reservieren(db, data.packing_item_ids or [])
+    delivery_note_id = None
+    try:
+        # --- Auto-create delivery note from freight + packing items ---
+        skip_auto = getattr(data, 'skip_auto_delivery_note', False)
+        if not skip_auto:
+            delivery_note_id = await _auto_create_delivery_note(db, freight, data.packing_item_ids, current_user, data)
+            if delivery_note_id:
+                freight.delivery_note_id = delivery_note_id
 
-    # --- Auto-create delivery note from freight + packing items ---
-    skip_auto = getattr(data, 'skip_auto_delivery_note', False)
-    if not skip_auto:
-        delivery_note_id = await _auto_create_delivery_note(db, freight, data.packing_item_ids, current_user, data)
+        await db.registered_freight.insert_one(freight.dict())
+    except Exception:
+        logger.exception("Frachtanmeldung gescheitert - Positionen werden zurueckgesetzt")
+        await _positionen_zuruecksetzen(db, vorher)
         if delivery_note_id:
-            freight.delivery_note_id = delivery_note_id
-
-    await db.registered_freight.insert_one(freight.dict())
+            # Ein Lieferschein ohne Fracht behauptete einen Versand, den es
+            # nicht gibt. Die Nummer bleibt als Luecke stehen (CLAUDE.md 5.3).
+            await db.delivery_notes.delete_one({"id": delivery_note_id})
+        raise
 
     # Auto-send to warehouse
     await db.registered_freight.update_one(
