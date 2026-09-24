@@ -2101,6 +2101,17 @@ Dockerfile, dort gibt es **kein** Reload.
 > dort das bisherige eintragen oder das Volume neu aufsetzen (siehe
 > `.env.example`).
 
+> **Der Dev-Stack verschickt keine echte Post** (seit 2026-09-24, AUDIT.md #71).
+> `docker-compose.yml` setzt `RESEND_API_KEY` und `SENDER_EMAIL` leer, wie der
+> Server-Stack. Vorher fehlten beide Zeilen, und weil `./backend` gemountet
+> ist und `server.py` `backend/.env` mit `override=False` lädt, kam der
+> Resend-Schlüssel aus der lokalen Datei — ein Klick auf „Senden" ging an die
+> echte Kundenadresse. Wer lokal wirklich versenden will, trägt den Schlüssel
+> bewusst in die `.env` im Repo-Root. Der Container übernimmt die Änderung erst
+> nach `docker-compose up -d` (neu erstellen, nicht nur `restart`).
+> **Der native Start ohne Docker** liest `backend/.env` weiterhin direkt — dort
+> gilt die alte Vorsicht (§5.9).
+
 > Läuft der Container doch mal mit altem Code, meldet sich das gern als
 > **„405 Method Not Allowed"**: Der POST auf eine noch unbekannte Route fällt auf
 > ein Platzhalter-Muster wie `/samples/{sample_id}` durch, das es zwar gibt, aber

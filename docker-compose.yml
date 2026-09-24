@@ -79,6 +79,14 @@ services:
       # Make.com-Webhooks: ohne sie melden Transport- und Preiskalkulation 503.
       - MAKE_TRANSPORT_WEBHOOK_URL=${MAKE_TRANSPORT_WEBHOOK_URL:-}
       - MAKE_PRICECALC_WEBHOOK_URL=${MAKE_PRICECALC_WEBHOOK_URL:-}
+      # Der Dev-Stack verschickt keine echte Post (AUDIT.md #71). Ohne diese
+      # beiden Zeilen kam der Resend-Schluessel aus der gemounteten
+      # backend/.env: server.py laedt sie mit override=False, und alles, was
+      # Compose nicht setzt, fuellt sie auf. Leer gesetzt steht die Variable
+      # im Container und load_dotenv laesst sie stehen. Wer lokal wirklich
+      # versenden will, traegt RESEND_API_KEY bewusst in die .env im Repo-Root.
+      - RESEND_API_KEY=${RESEND_API_KEY:-}
+      - SENDER_EMAIL=${SENDER_EMAIL:-}
       - PYTHONPATH=/app
     volumes:
       - ./backend:/app

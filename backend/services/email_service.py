@@ -21,7 +21,10 @@ class EmailService:
     
     def __init__(self):
         self.api_key = os.environ.get('RESEND_API_KEY')
-        self.sender_email = os.environ.get('SENDER_EMAIL', 'onboarding@resend.dev')
+        # `or` statt Vorgabewert: beide Compose-Dateien setzen die Variable
+        # leer, wenn sie fehlt (AUDIT.md #71) - `get(..., vorgabe)` lieferte
+        # dann "" als Absender.
+        self.sender_email = os.environ.get('SENDER_EMAIL') or 'onboarding@resend.dev'
         self.company_name = "Business Central"
         # Template-Map (pre-loaded by caller via set_templates_data)
         # Schema: {"<tpl_id>:<version>": {...}, "<tpl_id>:latest": {...}}
