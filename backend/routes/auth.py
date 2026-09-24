@@ -14,6 +14,7 @@ from .helpers import (
     get_db, get_current_user, create_access_token, 
     hash_password, verify_password,
     client_ip, login_account_limiter, login_ip_limiter, password_change_limiter,
+    konto_herkunft, login_account_global_limiter, login_sperren_aufheben,
     require_admin,
     create_download_token, DOWNLOAD_TOKEN_SECONDS,
     TOKEN_VERSION, token_version,
@@ -116,15 +117,19 @@ def _too_many_attempts(retry_after: float, was: str = "Anmeldeversuche") -> HTTP
 async def login(request: Request, user_data: UserLogin):
     """Anmelden und ein JWT erhalten.
 
-    Gebremst wird in zwei Dimensionen (AUDIT.md #23): je Herkunfts-IP und je
-    E-Mail-Adresse. Gezaehlt werden nur **Fehlversuche**; eine erfolgreiche
-    Anmeldung raeumt beide Zaehler ab, damit der normale Betrieb nie in die
-    Sperre laeuft.
+    Gebremst wird in drei Dimensionen (AUDIT.md #23, #82): je Herkunfts-IP,
+    je Konto **und** Herkunft (die eigentliche Sperre) und je Konto allein mit
+    deutlich hoeherer Grenze (verteiltes Raten). Gezaehlt werden nur
+    **Fehlversuche**; eine erfolgreiche Anmeldung raeumt die Zaehler ab, damit
+    der normale Betrieb nie in die Sperre laeuft.
     """
     ip = client_ip(request)
     account = (user_data.email or "").strip().lower()
+    zaehler = ((login_ip_limiter, ip),
+               (login_account_limiter, konto_herkunft(account, ip)),
+               (login_account_global_limiter, account))
 
-    for limiter, key in ((login_ip_limiter, ip), (login_account_limiter, account)):
+    for limiter, key in zaehler:
         wait = limiter.retry_after(key)
         if wait is not None:
             raise _too_many_attempts(wait)
@@ -141,12 +146,12 @@ async def login(request: Request, user_data: UserLogin):
     # Tokens sperrt `get_current_user` ueber `is_active` (AUDIT.md #3), nach
     # einem Passwortwechsel ueber `token_version` (AUDIT.md #80).
     if not user or not password_ok or user.get("is_active") is False:
-        login_ip_limiter.record_failure(ip)
-        login_account_limiter.record_failure(account)
+        for limiter, key in zaehler:
+            limiter.record_failure(key)
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    login_ip_limiter.reset(ip)
-    login_account_limiter.reset(account)
+    for limiter, key in zaehler:
+        limiter.reset(key)
 
     access_token = create_access_token(data={"sub": user["id"]}, version=token_version(user))
     return {"access_token": access_token, "token_type": "bearer", "user": User(**user)}
@@ -259,7 +264,8 @@ async def set_user_password(user_id: str, data: PasswordReset,
     die auf seine ID zeigen.
     """
     db = get_db()
-    if not await db.users.find_one({"id": user_id}):
+    ziel = await db.users.find_one({"id": user_id}, {"_id": 0, "email": 1})
+    if not ziel:
         raise HTTPException(status_code=404, detail="User not found")
     if len(data.new_password) < MIN_PASSWORD_LENGTH:
         raise HTTPException(
@@ -267,6 +273,10 @@ async def set_user_password(user_id: str, data: PasswordReset,
             detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
         )
     nachher = await _passwort_setzen(db, user_id, data.new_password)
+    # Der Reset ist der Ausweg aus einer Sperre (AUDIT.md #82): vorher blieb
+    # sie stehen, weil nur eine erfolgreiche Anmeldung sie raeumte.
+    login_sperren_aufheben((ziel.get("email") or "").strip().lower())
+    password_change_limiter.reset(user_id)
     antwort = {"message": "Passwort gesetzt"}
     if user_id == current_user.id:
         # Ein Admin, der sein eigenes Passwort hier setzt, bleibt angemeldet.

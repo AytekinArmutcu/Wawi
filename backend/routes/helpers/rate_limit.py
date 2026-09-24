@@ -111,6 +111,13 @@ class SlidingWindowLimiter:
         with self._lock:
             self._events.pop(key, None)
 
+    def reset_prefix(self, prefix: str) -> None:
+        """Alle Schluessel mit diesem Anfang vergessen - etwa jedes Paar aus
+        einem Konto und beliebiger Herkunft (``"chef@firma.de|"``)."""
+        with self._lock:
+            for key in [k for k in self._events if k.startswith(prefix)]:
+                del self._events[key]
+
     def clear(self) -> None:
         """Alles vergessen - nur fuer Tests."""
         with self._lock:
@@ -129,11 +136,25 @@ def _aus_umgebung(name: str, vorgabe: int) -> int:
     return wert if wert > 0 else vorgabe
 
 
-#: **Je Konto** ist die eigentliche Verteidigung: zehn Fehlversuche in 15
-#: Minuten. Nicht strenger, weil es keinen Weg gibt, ein Passwort selbst
-#: zuruecksetzen zu lassen - wer sich aussperrt, wartet die Sperre ab oder
-#: braucht einen Admin (`POST /users/{id}/set-password`).
+#: **Je Konto und Herkunft** ist die eigentliche Verteidigung: zehn
+#: Fehlversuche in 15 Minuten. Nicht strenger, weil es keinen Weg gibt, ein
+#: Passwort selbst zuruecksetzen zu lassen - wer sich aussperrt, wartet die
+#: Sperre ab oder braucht einen Admin (`POST /users/{id}/set-password`, der
+#: die Sperre seit AUDIT.md #82 auch raeumt).
+#:
+#: **Das Paar, nicht das Konto allein** (AUDIT.md #82). Bis 2026-09-24 hing
+#: die Sperre nur an der E-Mail-Adresse: zehn falsche Passwoerter von
+#: irgendwoher sperrten das Konto fuer alle. Wer die Adresse des Admins kannte
+#: - sie steht in jeder Mail -, hielt ihn mit einem Skript dauerhaft draussen,
+#: auf dem oeffentlichen Server ohne jedes Zugangsdatum. Jetzt sperrt das
+#: Raten nur die Herkunft, von der geraten wird.
 LOGIN_MAX_FAILURES_ACCOUNT = _aus_umgebung("LOGIN_MAX_FAILURES_ACCOUNT", 10)
+
+#: **Je Konto allein**, deutlich hoeher: faengt nur noch verteiltes Raten von
+#: vielen Adressen, an dem die beiden anderen Zaehler vorbeilaufen. Wer das
+#: Konto hierueber aussperren will, braucht mindestens zehn Herkuenfte - und
+#: der Admin-Reset raeumt die Sperre.
+LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL = _aus_umgebung("LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL", 100)
 
 #: **Je IP** deutlich grosszuegiger, und das ist kein Nachlassen, sondern eine
 #: Korrektur: hinter einer Adresse sitzt in aller Regel ein ganzes Buero (NAT).
@@ -156,6 +177,23 @@ LOGIN_MAX_FAILURES = LOGIN_MAX_FAILURES_ACCOUNT
 
 login_ip_limiter = SlidingWindowLimiter(LOGIN_MAX_FAILURES_IP, LOGIN_WINDOW_SECONDS)
 login_account_limiter = SlidingWindowLimiter(LOGIN_MAX_FAILURES_ACCOUNT, LOGIN_WINDOW_SECONDS)
+login_account_global_limiter = SlidingWindowLimiter(
+    LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL, LOGIN_WINDOW_SECONDS)
+
+
+def konto_herkunft(account: str, ip: str) -> str:
+    """Schluessel des Konto-Zaehlers: Konto **und** Herkunft (AUDIT.md #82)."""
+    return f"{account}|{ip}"
+
+
+def login_sperren_aufheben(account: str) -> None:
+    """Alle Anmeldesperren eines Kontos raeumen - fuer den Admin-Reset.
+
+    Vorher half `set-password` gegen eine Sperre nicht: geraeumt wurde nur
+    bei einer erfolgreichen Anmeldung, und genau die liess die Sperre nicht zu.
+    """
+    login_account_limiter.reset_prefix(konto_herkunft(account, ""))
+    login_account_global_limiter.reset(account)
 
 #: **Passwortwechsel** (AUDIT.md #81), je Nutzer-ID. `change-password` prueft
 #: das aktuelle Passwort und war der zweite Weg, es zu raten - ungebremst. Wer

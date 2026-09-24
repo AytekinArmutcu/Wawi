@@ -1433,11 +1433,27 @@ verlangt einen Admin-Token, Passwörter mindestens `MIN_PASSWORD_LENGTH` = 12
 Zeichen. Den ersten Admin legt `backend/scripts/create_admin.py` an — über die
 API ginge es nicht, dafür bräuchte man schon einen.
 
-**Der Login ist gebremst** (`routes/helpers/rate_limit.py`): **10 Fehlversuche
-je Konto**, **50 je Herkunfts-IP**, Fenster 15 Minuten; darüber 429 mit
-`Retry-After`. Alle drei Werte sind über `LOGIN_MAX_FAILURES_ACCOUNT`,
-`LOGIN_MAX_FAILURES_IP` und `LOGIN_FAILURE_WINDOW_SECONDS` einstellbar. Nur
-Fehlversuche zählen, eine erfolgreiche Anmeldung räumt beide Zähler ab.
+**Der Login ist gebremst** (`routes/helpers/rate_limit.py`), Fenster 15 Minuten,
+darüber 429 mit `Retry-After`:
+
+| Zähler | Schlüssel | Grenze | Variable |
+|---|---|---|---|
+| Konto **und** Herkunft (die eigentliche Sperre) | `konto_herkunft(email, ip)` | 10 | `LOGIN_MAX_FAILURES_ACCOUNT` |
+| Herkunft allein | IP | 50 | `LOGIN_MAX_FAILURES_IP` |
+| Konto allein (verteiltes Raten) | E-Mail | 100 | `LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL` |
+
+Nur Fehlversuche zählen, eine erfolgreiche Anmeldung räumt die Zähler ab,
+**der Admin-Reset** (`set-password`) die des Kontos ebenfalls
+(`login_sperren_aufheben`).
+
+> **Die Kontosperre hängt am Paar aus Konto und Herkunft** (seit 2026-09-24,
+> AUDIT.md #82). Vorher hing sie allein an der E-Mail-Adresse: zehn falsche
+> Passwörter von irgendwoher sperrten das Konto für alle, und nur eine
+> erfolgreiche Anmeldung räumte die Sperre — genau die ließ sie nicht zu.
+> Wer die Adresse des Admins kannte, hielt ihn mit einem Skript draußen,
+> ohne jedes Zugangsdatum. Die Grenze je Konto allein liegt bewusst **weit**
+> darüber (mindestens das Fünffache, `test_login_rate_limit` hält das fest) —
+> sonst wäre sie wieder dasselbe Werkzeug.
 
 > **Die IP-Grenze muss deutlich höher liegen als die Kontogrenze.** Hinter einer
 > Adresse sitzt in der Regel ein ganzes Büro (NAT). Mit gleichen Werten sperrten
@@ -2196,7 +2212,7 @@ cd frontend && yarn install && yarn start   # craco start, Port 3000
 | `MAKE_TRANSPORT_WEBHOOK_URL` | backend | Make.com-Webhook der Transportkalkulation. **Kein Default mehr** — ohne ihn meldet der Endpunkt 503 |
 | `MAKE_PRICECALC_WEBHOOK_URL` | backend | Make.com-Webhook der Preiskalkulation. Lief bis 2026-09-09 direkt aus dem Browser, jetzt über `POST /price-calculations/webhook` |
 | `CORS_ORIGINS` | backend | kommagetrennt; leer ⇒ `localhost:3000` + `127.0.0.1:3000` (§7) |
-| `LOGIN_MAX_FAILURES_ACCOUNT`, `LOGIN_MAX_FAILURES_IP`, `LOGIN_FAILURE_WINDOW_SECONDS` | backend | Login-Bremse, Defaults 10 / 50 / 900 (§5.8) |
+| `LOGIN_MAX_FAILURES_ACCOUNT`, `LOGIN_MAX_FAILURES_IP`, `LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL`, `LOGIN_FAILURE_WINDOW_SECONDS` | backend | Login-Bremse, Defaults 10 (Konto+IP) / 50 (IP) / 100 (Konto) / 900 (§5.8) |
 | `REACT_APP_BACKEND_URL` | frontend (Build-Arg) | leer ⇒ relatives `/api`; nur in `utils/apiClient.js` und `utils/downloadFile.js` gelesen |
 | `TEST_ADMIN_EMAIL`, `TEST_ADMIN_PASSWORD` | tests | Test-Login |
 

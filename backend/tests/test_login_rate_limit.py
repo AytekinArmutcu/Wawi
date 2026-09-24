@@ -17,6 +17,7 @@ os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 
 from routes.helpers.rate_limit import (  # noqa: E402
     LOGIN_MAX_FAILURES_ACCOUNT,
+    LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL,
     LOGIN_MAX_FAILURES_IP,
     LOGIN_WINDOW_SECONDS,
     SlidingWindowLimiter,
@@ -169,19 +170,25 @@ def test_ip_ohne_alles():
 def app_client():
     from starlette.testclient import TestClient
 
-    from routes.helpers.rate_limit import login_account_limiter, login_ip_limiter
+    from routes.helpers.rate_limit import (
+        login_account_global_limiter, login_account_limiter, login_ip_limiter)
     from server import app
 
-    login_ip_limiter.clear()
-    login_account_limiter.clear()
+    alle = (login_ip_limiter, login_account_limiter, login_account_global_limiter)
+    for lim in alle:
+        lim.clear()
     # Ohne with-Block: kein Startup-Event, also keine DB-Verbindung noetig.
-    yield TestClient(app), login_ip_limiter, login_account_limiter
-    login_ip_limiter.clear()
-    login_account_limiter.clear()
+    # Ohne Datenbank endet eine Anfrage, die an allen Sperren vorbeikommt, in
+    # einem Fehler - `raise_server_exceptions=False` macht daraus eine 500,
+    # die sich von einem 429 unterscheiden laesst.
+    yield (TestClient(app, raise_server_exceptions=False), login_ip_limiter,
+           login_account_limiter, login_account_global_limiter)
+    for lim in alle:
+        lim.clear()
 
 
 def test_endpunkt_sperrt_nach_zu_vielen_versuchen_je_ip(app_client):
-    client, ip_limiter, _ = app_client
+    client, ip_limiter, _, _ = app_client
     for _ in range(LOGIN_MAX_FAILURES_IP):
         ip_limiter.record_failure("testclient")
 
@@ -192,12 +199,51 @@ def test_endpunkt_sperrt_nach_zu_vielen_versuchen_je_ip(app_client):
     assert int(r.headers["retry-after"]) > 0
 
 
-def test_endpunkt_sperrt_nach_zu_vielen_versuchen_je_konto(app_client):
-    """Verteiltes Raten auf ein Konto laeuft an den IP-Zaehlern vorbei."""
-    client, _, account_limiter = app_client
+def test_endpunkt_sperrt_das_konto_fuer_die_ratende_herkunft(app_client):
+    """Die eigentliche Sperre: zehn Fehlversuche von **dieser** Herkunft."""
+    client, _, account_limiter, _ = app_client
     for _ in range(LOGIN_MAX_FAILURES_ACCOUNT):
-        account_limiter.record_failure("chef@firma.de")
+        account_limiter.record_failure("chef@firma.de|testclient")
 
     r = client.post("/api/auth/login", json={"email": "Chef@Firma.DE", "password": "x"})
 
     assert r.status_code == 429, "Gross-/Kleinschreibung darf die Sperre nicht umgehen"
+
+
+def test_raten_von_anderswo_sperrt_den_nutzer_nicht_aus(app_client):
+    """AUDIT.md #82: zehn falsche Passwoerter von einer fremden Adresse
+    sperrten das Konto fuer alle - ein Aussperr-Werkzeug ohne Zugangsdaten."""
+    client, _, account_limiter, _ = app_client
+    for _ in range(LOGIN_MAX_FAILURES_ACCOUNT):
+        account_limiter.record_failure("chef@firma.de|203.0.113.66")
+
+    r = client.post("/api/auth/login", json={"email": "chef@firma.de", "password": "x"})
+
+    assert r.status_code != 429, r.text
+
+
+def test_endpunkt_sperrt_verteiltes_raten_je_konto(app_client):
+    """Verteiltes Raten laeuft an IP- und Paar-Zaehlern vorbei - dafuer gibt es
+    die hohe Grenze je Konto allein."""
+    client, _, _, global_limiter = app_client
+    for _ in range(LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL):
+        global_limiter.record_failure("chef@firma.de")
+
+    r = client.post("/api/auth/login", json={"email": "Chef@Firma.DE", "password": "x"})
+
+    assert r.status_code == 429
+
+
+def test_die_kontogrenze_ist_deutlich_hoeher_als_die_paargrenze():
+    """Sonst waere sie wieder das Aussperr-Werkzeug aus AUDIT.md #82."""
+    assert LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL >= 5 * LOGIN_MAX_FAILURES_ACCOUNT
+
+
+def test_reset_prefix_trifft_nur_das_konto(clock):
+    lim = SlidingWindowLimiter(max_events=1, window_seconds=60, clock=clock)
+    for key in ("chef@firma.de|1.1.1.1", "chef@firma.de|2.2.2.2", "chefin@firma.de|1.1.1.1"):
+        lim.record_failure(key)
+    lim.reset_prefix("chef@firma.de|")
+    assert lim.retry_after("chef@firma.de|1.1.1.1") is None
+    assert lim.retry_after("chef@firma.de|2.2.2.2") is None
+    assert lim.retry_after("chefin@firma.de|1.1.1.1") is not None
