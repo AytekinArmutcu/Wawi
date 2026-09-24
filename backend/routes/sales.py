@@ -844,9 +844,6 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     if not customer:
         raise HTTPException(status_code=404, detail="Kunde nicht gefunden")
 
-    quote_number = await generate_quote_number()
-    project_number = await generate_project_number()
-
     combined_items = []
     notiz_teile = []
     position = 1
@@ -876,8 +873,9 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     erste = quotes[0]
     combined = {
         "id": str(uuid.uuid4()),
-        "quote_number": quote_number,
-        "project_number": project_number,
+        # Die Nummern kommen erst nach der Vorabpruefung (AUDIT.md #122).
+        "quote_number": "",
+        "project_number": "",
         "customer_id": customer_id,
         "customer_name": erste.get("customer_name"),
         "folder_id": erste.get("folder_id"),
@@ -911,6 +909,14 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         SalesQuote(**combined)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Sammelangebot unvollständig: {exc}") from exc
+
+    # Nummern erst nach allen Pruefungen ziehen (AUDIT.md #122) - sonst
+    # verbrauchte jeder abgelehnte Versuch eine Angebots- und eine
+    # Projektnummer, und die Luecke liesse sich nicht erklaeren.
+    quote_number = await generate_quote_number()
+    project_number = await generate_project_number()
+    combined["quote_number"] = quote_number
+    combined["project_number"] = project_number
 
     # **Erst reservieren, dann einfuegen** (AUDIT.md #15). Vorher lief es
     # andersherum, und der Status stand nur in einer vorgelagerten Pruefung,
@@ -2215,9 +2221,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
-    
-    order_number = await generate_purchase_order_number()
-    
+
     # Check: Angebot muss freigegeben oder bereits bestellt sein
     if quote.get("status") not in ("approved", "ordered"):
         raise HTTPException(status_code=400, detail="Angebot muss zuerst freigegeben werden, bevor eine Bestellung erstellt werden kann")
@@ -2467,6 +2471,13 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         delivery_year = datetime.now(timezone.utc).year
     
     # Group items by supplier_id
+    # Die Nummer erst **nach** allen Pruefungen ziehen (AUDIT.md #122). Vorher
+    # stand sie ganz oben: jeder abgelehnte Versuch - nicht freigegeben,
+    # schon bestellt, nichts zu bestellen - verbrauchte eine BEST-Nummer, und
+    # die Luecke im Nummernkreis liess sich anders als nach einer Loeschung
+    # nicht erklaeren (CLAUDE.md 5.3).
+    order_number = await generate_purchase_order_number()
+
     from collections import defaultdict
     supplier_groups = defaultdict(list)
     for item in processed_items:

@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 104 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 105 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Abgelehnte Versuche verbrauchen keine Belegnummer mehr (Audit-Befund #122) – 2026-09-25
 - Anmeldeprotokoll (Audit-Befund #79) – 2026-09-25
 - bcrypt im Threadpool, Anmeldungen halten den Server nicht mehr an (Audit-Befund #99) – 2026-09-25
 - Uploads begrenzt gelesen und am Inhalt erkannt, Rumpfgrößen je Pfad (Audit-Befunde #91, #92) – 2026-09-25

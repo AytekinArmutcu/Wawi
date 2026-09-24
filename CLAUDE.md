@@ -433,6 +433,13 @@ denselben Zähler anlegen.
 - **Löschen hinterlässt bewusst eine Lücke.** Das ist die gewollte Seite des
   Kompromisses — eine erklärbare Lücke ist harmlos, eine doppelte Belegnummer
   nicht.
+- **Die Nummer wird erst nach allen Prüfungen gezogen** (seit 2026-09-25,
+  AUDIT.md #122). Angebot → Bestellung, Einkaufsanfrage → Bestellung und das
+  Sammelangebot zogen sie vorher ganz oben; jeder abgelehnte Klick verbrauchte
+  eine Nummer, und diese Lücke ist *nicht* erklärbar.
+  `tests/test_nummer_nach_pruefung.py` meldet jedes `generate_*_number()` vor
+  einer 400/404/422-Absage; 409 bleibt erlaubt (verlorene Wettläufe bei
+  Storno und Schlussrechnung).
 - **Erstbefüllung:** Existiert der Zähler noch nicht, richtet ihn `_max_suffix`
   am höchsten vorhandenen Beleg aus (`seed`-Funktion je Generator). Ein
   bestehendes System fängt nach dem Update also **nicht** wieder bei 1 an. Die

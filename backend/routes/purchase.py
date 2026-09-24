@@ -2319,7 +2319,6 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
         ))
 
     now = datetime.now(timezone.utc)
-    base_number = await generate_order_number()
 
     processed = []
     for idx, raw in enumerate(source_items):
@@ -2344,6 +2343,9 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
         })
         processed.append(item)
 
+    # Die Nummer erst nach allen Pruefungen (AUDIT.md #122): eine Position
+    # ohne Menge verbrauchte vorher eine BEST-Nummer.
+    base_number = await generate_order_number()
     cliche_multipliers = await load_cliche_multipliers(db)
     from collections import defaultdict
     groups = defaultdict(list)
