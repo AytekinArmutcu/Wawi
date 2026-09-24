@@ -156,7 +156,14 @@ async def erlaubte_adressen(db, *, kunden_ids=(), lieferanten_ids=(),
     domains = {d for d in (domain_von(a) for a in adressen) if d and d not in FREEMAIL}
 
     interne: set = set()
-    for nutzer in await db.users.find({}, {"_id": 0, "email": 1}).to_list(None):
+    # Nur wer noch dazugehoert (AUDIT.md #93). Vorher zaehlte **jeder** Nutzer:
+    # ein ausgeschiedener Mitarbeiter blieb gueltiger Empfaenger fuer jeden
+    # Beleg, im Protokoll unauffaellig als `intern` - und trug seine Adresse
+    # eine eigene Domain, oeffnete sie ueber die Domainregel gleich alle
+    # Adressen dort. `geloescht_am: None` trifft auch Saetze ohne das Feld.
+    for nutzer in await db.users.find(
+            {"is_active": {"$ne": False}, "geloescht_am": None},
+            {"_id": 0, "email": 1}).to_list(None):
         if nutzer.get("email"):
             interne.add(str(nutzer["email"]).strip().lower())
     firma = await db.company_settings.find_one({}, {"_id": 0, "email": 1})

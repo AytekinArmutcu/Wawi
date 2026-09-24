@@ -1622,7 +1622,7 @@ await protokolliere(db, belegart="sales_quote", beleg_id=quote_id, ...)
 |---|---|
 | `stamm` | genau diese Adresse steht beim Kunden/Lieferanten des Belegs (Stammfeld **oder** Ansprechpartner) |
 | `domain` | dieselbe Domain wie eine Stammadresse |
-| `intern` | ein Mitarbeiter oder die Firma selbst |
+| `intern` | ein **aktiver** Mitarbeiter oder die Firma selbst — deaktivierte und pseudonymisierte zählen seit 2026-09-24 nicht mehr (AUDIT.md #93), sonst blieb ein Ausgeschiedener samt seiner Domain Empfänger jedes Belegs |
 | `frei` | keins davon — für einen Mitarbeiter ein **403** |
 
 - **Die Domain ist Absicht, keine Nachlässigkeit.** „Schicken Sie das auch an
