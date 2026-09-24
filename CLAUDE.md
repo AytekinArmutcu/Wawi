@@ -1508,6 +1508,15 @@ await protokolliere(db, belegart="sales_quote", beleg_id=quote_id, ...)
   eine Vorprüfung im Browser wäre die nächste Spiegelung (§7), die
   auseinanderläuft. Die Absage sagt stattdessen, wie es doch geht.
 
+> **Der Freitext einer Mail ist Text, kein Markup.** Er läuft durch
+> `utils/mail_guard.clean_text_block` — bei Angebot, AB, Bestellung und
+> Einkaufsanfrage in `services/email_service.py`, bei der Rechnung in
+> `routes/invoices.rechnungs_mail_html` (seit 2026-09-24, AUDIT.md #65; vorher
+> stand er dort roh im HTML, samt Kundennamen). Wer eine Mail außerhalb von
+> `email_service` baut, escaped jeden eingesetzten Wert.
+> `tests/test_rechnungs_mail_escaped.py` sucht in jedem Versender unter
+> `routes/` nach einem Request-Wert, der unverändert in einem f-String steht.
+
 **Jeder gelungene Versand steht in `sent_emails`** — Empfänger, Herkunft,
 Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
 

@@ -4,6 +4,7 @@ Enthält: Invoices, Credit Notes, Dunning, Commissions
 """
 from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from typing import List
+import html
 from datetime import datetime, timezone, timedelta
 from urllib.parse import quote
 
@@ -15,7 +16,7 @@ from models import (
     CommissionPartner, CommissionPartnerCreate,
     Commission, CommissionCreate
 )
-from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
+from utils.mail_guard import clean_attachment, clean_recipient, clean_subject, clean_text_block
 from utils.uploads import pruefe_upload
 from .helpers import (
     belegfracht,
@@ -2515,6 +2516,35 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
 # INVOICE EMAIL SEND
 # ============================================================================
 
+def rechnungs_mail_html(firma: str, kunde: str, nachricht, rechnungsnummer: str) -> str:
+    """Der Text der Rechnungs-Mail, jeder eingesetzte Wert escaped (AUDIT.md #65).
+
+    Die anderen Belege bauen ihre Mail in `services/email_service.py` und
+    fuehren den Freitext dort durch `clean_text_block`. Die Rechnung baute sie
+    hier selbst und setzte Freitext und Kundennamen roh ein: ein Mitarbeiter
+    konnte beliebige Links und Bilder in eine Mail setzen, die mit Firmen-
+    absender und einer echten Rechnung samt ZUGFeRD-XML im Anhang rausging.
+    Firmenname und Rechnungsnummer stammen aus den Einstellungen und werden
+    aus demselben Grund escaped - im HTML ist jeder Wert Text, keiner Markup.
+    """
+    firma = html.escape(firma or "")
+    kunde = html.escape(kunde or "")
+    text = clean_text_block(nachricht)
+    return f"""
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+        <div style="padding: 20px; background: #f8f9fa; border-bottom: 3px solid #86154B;">
+            <h2 style="color: #86154B; margin: 0;">{firma}</h2>
+        </div>
+        <div style="padding: 20px;">
+            <p>Sehr geehrte Damen und Herren{f', {kunde}' if kunde else ''},</p>
+            {f'<p>{text}</p>' if text else '<p>anbei erhalten Sie unsere Rechnung.</p>'}
+            <p>Rechnung: <strong>{html.escape(rechnungsnummer or "")}</strong></p>
+            <p>Mit freundlichen Grüßen<br>{firma}</p>
+        </div>
+    </div>
+    """
+
+
 @router.post("/invoices/{invoice_id}/send-email")
 async def send_invoice_email(invoice_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
     """Send invoice via email with PDF attachment"""
@@ -2533,7 +2563,6 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
         db, recipient_email, current_user, kunden_ids=(invoice.get("customer_id"),))
 
     subject = clean_subject(email_data.get("subject"), f"Rechnung {invoice['invoice_number']}")
-    message = email_data.get("message", "")
 
     customer_data = None
     if invoice.get("customer_id"):
@@ -2549,19 +2578,8 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     if customer_data:
         customer_name = customer_data.get("company_name") or customer_data.get("company") or f"{customer_data.get('first_name', '')} {customer_data.get('last_name', '')}".strip()
 
-    email_html = f"""
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <div style="padding: 20px; background: #f8f9fa; border-bottom: 3px solid #86154B;">
-            <h2 style="color: #86154B; margin: 0;">{company_name}</h2>
-        </div>
-        <div style="padding: 20px;">
-            <p>Sehr geehrte Damen und Herren{f', {customer_name}' if customer_name else ''},</p>
-            {f'<p>{message}</p>' if message else '<p>anbei erhalten Sie unsere Rechnung.</p>'}
-            <p>Rechnung: <strong>{invoice['invoice_number']}</strong></p>
-            <p>Mit freundlichen Grüßen<br>{company_name}</p>
-        </div>
-    </div>
-    """
+    email_html = rechnungs_mail_html(
+        company_name, customer_name, email_data.get("message"), invoice["invoice_number"])
 
     # Anhang ist immer die E-Rechnung: strict=True lässt den Versand mit 422
     # scheitern, statt dem Kunden ein PDF ohne factur-x.xml zu schicken.
