@@ -31,7 +31,7 @@ Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
 | Schicht      | Technologie |
 |--------------|-------------|
 | Frontend     | React 19, React Router 7, CRA + **CRACO**, Tailwind CSS 3, **shadcn/ui** (Radix), lucide-react, axios, sonner (Toasts), DOMPurify |
-| Backend      | **FastAPI** 0.110 (Python 3.11), Pydantic v2, uvicorn |
+| Backend      | **FastAPI** 0.141 / Starlette 1.7 (Python 3.11), Pydantic v2, uvicorn |
 | Datenbank    | **MongoDB 8** via `motor` 3.7 / `pymongo` 4.18 (async) — kein ODM, rohe Collections |
 | Auth         | JWT (PyJWT, **HS256**) + bcrypt — deshalb braucht es kein `cryptography` |
 | PDF          | **WeasyPrint** 66 (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML) |
@@ -1264,6 +1264,19 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
 
 - **Am Router, damit eine neue Route automatisch geschützt ist.** Wer einen
   Endpunkt ergänzt, muss an nichts denken; `test_permissions.py` prüft das nach.
+- **Seit FastAPI 0.141 bleiben eingebundene Router verschachtelt**
+  (2026-09-24, AUDIT.md #96). `app.routes` enthält dann nur noch sechs
+  Einträge statt aller 332 Endpunkte. Wer Routen durchsucht, nimmt
+  `tests/_routen.api_routen(app)` — es löst über
+  `fastapi.routing.iter_route_contexts` flach auf, und `dependant` enthält
+  dort weiterhin den Modul-Wächter. Vorher liefen zwei Sucher über
+  `app.routes` und waren mit den neuen Versionen **still grün**, weil sie
+  null Routen prüften; `api_routen` bricht deshalb unterhalb von 300 Routen ab.
+  Zur Laufzeit setzt FastAPI `scope["route"]` weiter auf die eigentliche
+  `APIRoute`, die Ableitung anlegen/bearbeiten in `_template_path` ist davon
+  unberührt.
+- **`@app.on_event` ist veraltet**, funktioniert aber (`server.py`, Start-
+  und Shutdown-Hook). Der Umzug auf `lifespan` steht noch aus.
 - **`stock` und `settings` kennen nur view und edit** — alles Schreibende fällt
   dort auf `can_edit_*` zusammen (`MODULE_ACTIONS`).
 - **`invoices.py` führt zwei Module**: `commission_resolver` schickt alles unter

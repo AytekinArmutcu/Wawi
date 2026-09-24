@@ -154,10 +154,11 @@ def test_ohne_daten_nur_endungspruefung():
 
 def test_geschaeftsregeln_verlangen_admin():
     from server import app
+    from _routen import abhaengigkeiten, api_routen
 
-    for route in app.routes:
+    for route in api_routen(app):
         if getattr(route, "path", "") == "/api/settings/business-rules" and "PUT" in route.methods:
-            namen = {d.call.__name__ for d in route.dependant.dependencies}
+            namen = abhaengigkeiten(route)
             assert "require_admin" in namen, f"kein Admin-Gate, nur: {namen}"
             return
     pytest.fail("PUT /api/settings/business-rules nicht gefunden")

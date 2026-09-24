@@ -59,6 +59,12 @@ def _app():
     return app
 
 
+def _routen():
+    """Flach aufgeloest - siehe `_routen.py` (AUDIT.md #96)."""
+    from _routen import api_routen
+    return api_routen(_app())
+
+
 # ---------------------------------------------------------------------------
 # Die Ableitung deckt die Tabelle des Befunds ab
 # ---------------------------------------------------------------------------
@@ -107,7 +113,7 @@ def test_loeschen_verlangt_nie_nur_lesen():
 
 def _schreibende_gets():
     treffer = []
-    for route in _app().routes:
+    for route in _routen():
         methoden = getattr(route, "methods", set()) or set()
         if not ({"GET", "HEAD"} & methoden):
             continue
@@ -142,7 +148,7 @@ def test_datev_stapel_ist_wirklich_schreibend():
 
 def test_datev_stapel_verlangt_schreibrecht():
     """Der Kern: er markiert Belege als exportiert."""
-    for route in _app().routes:
+    for route in _routen():
         if getattr(route, "path", "") == DATEV_STAPEL:
             flaggen = _abhaengige_flags(route)
             assert "can_edit_accounting" in flaggen, (

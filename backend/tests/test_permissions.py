@@ -201,13 +201,14 @@ OEFFENTLICH = {("POST", "/api/auth/login")}
 
 def test_jede_api_route_ist_geschuetzt():
     from server import app as echte_app
+    from _routen import abhaengigkeiten, api_routen
 
     offen = []
-    for route in echte_app.routes:
-        pfad = getattr(route, "path", "")
+    for route in api_routen(echte_app):
+        pfad = getattr(route, "path", "") or ""
         if not pfad.startswith("/api"):
             continue
-        namen = {d.call.__name__ for d in route.dependant.dependencies}
+        namen = abhaengigkeiten(route)
         for methode in route.methods:
             if (methode, pfad) in OEFFENTLICH:
                 continue
@@ -223,11 +224,13 @@ def test_fachrouter_tragen_den_waechter():
 
     stichproben = ["/api/customers", "/api/sales-quotes", "/api/purchase-orders",
                    "/api/invoices", "/api/packing-items", "/api/settings/business-rules"]
+    from _routen import abhaengigkeiten, api_routen
+
     gefunden = {}
-    for route in echte_app.routes:
+    for route in api_routen(echte_app):
         pfad = getattr(route, "path", "")
         if pfad in stichproben:
-            gefunden[pfad] = {d.call.__name__ for d in route.dependant.dependencies}
+            gefunden[pfad] = abhaengigkeiten(route)
 
     for pfad in stichproben:
         assert pfad in gefunden, pfad + " nicht gefunden"
