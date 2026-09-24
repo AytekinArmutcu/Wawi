@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 73 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 74 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Lagerware aus der AB geht nur einmal aus dem Lager (Audit-Befund #62) – 2026-09-24
 - Dieselbe Ware nur in einer Fracht (Audit-Befund #64) – 2026-09-24
 - Rechnungen aus versandter Ware bepreisen je Position (Audit-Befund #67) – 2026-09-24
 - FastAPI, Starlette und python-multipart gehoben (Audit-Befund #96, erreichbarer Teil) – 2026-09-24

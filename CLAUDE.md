@@ -866,6 +866,16 @@ aus der URL genommen, sonst käme der Dialog bei jedem Reload wieder.
   ein zweiter Aufruf zieht nur den Rest. Es gibt **keine Mongo-Transaktion**,
   deshalb wird ausschließlich die tatsächlich entnommene `consumed_qty`
   fortgeschrieben — nie die angeforderte.
+- **`picked_quantity` und `stock_picks` schreibt nur `pick-stock`** (seit
+  2026-09-24, AUDIT.md #62). `PUT /order-confirmations/{id}` übernimmt sie je
+  Positions-ID aus dem Bestand (`helpers.bewahre_entnahmen`); vorher ließ sich
+  `picked_quantity` auf 0 setzen, und dieselbe Ware ging ein zweites Mal aus
+  dem Lager — auch unabsichtlich, wenn die Detailseite einen Stand von vor dem
+  Auslagern speicherte. Eine **ausgelagerte Position lässt sich nicht mehr
+  entfernen** (409): neu angelegt gälte sie mit neuer ID als nicht entnommen.
+  Und das Positions-Array wird nur geschrieben, solange die Entnahmen noch so
+  stehen wie gelesen (`helpers.entnahme_bedingung`) — sonst 409 statt eine
+  gleichzeitige Auslagerung zu überschreiben.
 - **Die Produktspezifikation einer Lagerware ist im Angebot nur lesbar**
   (`InquiryPositionForm`, Prop `specsLocked`; `QuoteItemCard` fällt bei
   `is_stock_item` auch im Bearbeiten-Modus in die Anzeige-Darstellung). Die Ware

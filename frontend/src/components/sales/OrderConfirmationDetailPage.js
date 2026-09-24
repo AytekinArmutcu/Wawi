@@ -137,7 +137,10 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       setEditing(false);
       loadData();
     } catch (error) {
-      toast({ title: "Fehler", description: "Speichern fehlgeschlagen", variant: "destructive" });
+      // Der Server lehnt z. B. ab, wenn waehrend des Bearbeitens ausgelagert
+      // wurde, und sagt, was zu tun ist (AUDIT.md #62).
+      const detail = error?.response?.data?.detail;
+      toast({ title: "Fehler", description: typeof detail === "string" ? detail : "Speichern fehlgeschlagen", variant: "destructive" });
     }
   };
 
@@ -258,7 +261,10 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
         toast({ title: "Entfernt", description: `Position ${item.article_name} entfernt.` });
         loadData();
       } catch (error) {
-        toast({ title: "Fehler", description: "Position konnte nicht entfernt werden.", variant: "destructive" });
+        // Eine bereits ausgelagerte Position laesst sich nicht entfernen; der
+        // Server nennt Position und Menge (AUDIT.md #62).
+        const detail = error?.response?.data?.detail;
+        toast({ title: "Fehler", description: typeof detail === "string" ? detail : "Position konnte nicht entfernt werden.", variant: "destructive" });
       }
     }
   };

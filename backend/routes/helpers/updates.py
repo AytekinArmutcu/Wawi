@@ -188,3 +188,75 @@ def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], m
                     daten[feld] = wert
         ergebnis.append(daten)
     return ergebnis
+
+
+#: Felder, die an einer AB-Position ausschliesslich `pick-stock` schreibt -
+#: per `$inc`/`$push` (AUDIT.md #6). Aus ihnen rechnet die naechste
+#: Auslagerung die noch offene Menge.
+AB_ENTNAHME_FELDER = ("picked_quantity", "stock_picks")
+
+
+def bewahre_entnahmen(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]]) -> list:
+    """AB-Positionen aus dem Rumpf, die Entnahmefelder aus dem Bestand.
+
+    **Warum (AUDIT.md #62).** `PUT /order-confirmations/{id}` schrieb die
+    Positionen als rohe Liste ins `$set`. `picked_quantity` und `stock_picks`
+    waren damit frei setzbar - und `pick-stock` rechnet die offene Menge genau
+    daraus. Wer `picked_quantity` auf 0 setzte, bekam dieselbe Lagerware ein
+    zweites Mal. Das passierte auch ohne Absicht: die Detailseite schickt beim
+    Entfernen einer Position das ganze Objekt zurueck, mit dem Stand von vor
+    einer inzwischen gelaufenen Auslagerung.
+
+    * Bekannte Position (gleiche `id`): die Entnahmefelder kommen aus dem
+      Bestand, was der Rumpf dazu sagt, zaehlt nicht.
+    * Neue Position, oder eine `id` zum zweiten Mal im Rumpf: ohne
+      Entnahmefelder - sie ist noch nicht ausgelagert.
+    * **Eine bereits ausgelagerte Position darf nicht verschwinden.** Sonst
+      liesse sie sich loeschen und neu anlegen; mit neuer `id` gaelte sie als
+      nicht entnommen, und die Ware ginge ein zweites Mal aus dem Lager.
+
+    Zugeordnet wird nur ueber die `id`. `pick-stock` findet seine Position
+    ebenfalls nur darueber - eine Position ohne `id` kann nie ausgelagert
+    worden sein.
+    """
+    alt_nach_id = {a["id"]: a for a in (alt or []) if isinstance(a, Mapping) and a.get("id")}
+    gesehen: set = set()
+    ergebnis = []
+    for item in neu or []:
+        if not isinstance(item, Mapping):
+            raise HTTPException(status_code=422, detail="items: jede Position muss ein Objekt sein")
+        daten = dict(item)
+        pid = daten.get("id")
+        vorher = alt_nach_id.get(pid) if pid not in gesehen else None
+        for feld in AB_ENTNAHME_FELDER:
+            if vorher is not None and feld in vorher:
+                daten[feld] = vorher[feld]
+            else:
+                daten.pop(feld, None)
+        if vorher is not None:
+            gesehen.add(pid)
+        ergebnis.append(daten)
+
+    for pid, vorher in alt_nach_id.items():
+        menge = int(vorher.get("picked_quantity") or 0)
+        if pid not in gesehen and menge > 0:
+            stueck = f"{menge:,}".replace(",", ".")
+            raise HTTPException(status_code=409, detail=(
+                f"„{vorher.get('article_name') or 'Position'}“ ist bereits aus dem Lager "
+                f"ausgelagert ({stueck} Stk.) und laesst sich nicht mehr entfernen. "
+                f"Eine Korrektur geht ueber den Lagerbestand."))
+    return ergebnis
+
+
+def entnahme_bedingung(alt: Iterable[Mapping[str, Any]]) -> list:
+    """Filterteile, die den gelesenen Entnahmestand jeder Position festhalten.
+
+    Das `$set` auf `items` ersetzt das ganze Array. Laeuft zwischen Lesen und
+    Schreiben eine Auslagerung (`$inc` auf `picked_quantity`), ginge sie
+    verloren. Mit diesen Bedingungen im Filter trifft das Schreiben dann
+    nichts, und der Aufrufer meldet 409 statt die Entnahme zu ueberschreiben.
+    """
+    return [
+        {"items": {"$elemMatch": {"id": a["id"], "picked_quantity": a.get("picked_quantity")}}}
+        for a in (alt or []) if isinstance(a, Mapping) and a.get("id")
+    ]

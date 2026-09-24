@@ -39,6 +39,7 @@ from .helpers import (
     assert_ordner_verwaltbar, assert_ordner_zuweisbar,
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
+    bewahre_entnahmen, entnahme_bedingung,
 )
 from utils.pricing import (calculate_item_total, effective_quantity, frachtbetrag,
                           recalculate_totals, sum_cliche)
@@ -1362,6 +1363,14 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
     # `audit_log` und `folder_name` setzt der Endpunkt selbst und stehen
     # deshalb auf der Sperrliste.
     confirmation_data = filter_update(confirmation_data, OrderConfirmation, CONFIRMATION_GESPERRT)
+    # Die Entnahmefelder gehoeren `pick-stock` (AUDIT.md #62): aus ihnen
+    # rechnet die naechste Auslagerung die offene Menge. Und eine bereits
+    # ausgelagerte Position darf nicht verschwinden - neu angelegt gaelte sie
+    # als nicht entnommen.
+    items_geaendert = "items" in confirmation_data and confirmation_data["items"] is not None
+    if items_geaendert:
+        confirmation_data["items"] = bewahre_entnahmen(
+            confirmation_data["items"], existing.get("items") or [])
     # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
     # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
     # Uebersicht und taucht beim Besitzer unerwartet auf.
@@ -1396,7 +1405,20 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
         db, confirmation_data.get("items"),
         confirmation_data.get("customer_id") or existing.get("customer_id"), current_user,
     )
-    await db.order_confirmations.update_one({"id": confirmation_id}, {"$set": confirmation_data})
+    # Wird das Positions-Array ersetzt, nur solange die Entnahmen noch so
+    # stehen wie gelesen. Sonst ginge eine zwischenzeitliche Auslagerung
+    # (`$inc` in `pick-stock`) verloren, und dieselbe Ware liesse sich ein
+    # zweites Mal entnehmen.
+    filter_ = {"id": confirmation_id}
+    if items_geaendert:
+        bedingung = entnahme_bedingung(existing.get("items") or [])
+        if bedingung:
+            filter_["$and"] = bedingung
+    geschrieben = await db.order_confirmations.update_one(filter_, {"$set": confirmation_data})
+    if geschrieben.matched_count == 0:
+        raise HTTPException(status_code=409, detail=(
+            "Waehrend des Bearbeitens wurde Ware aus dem Lager ausgelagert. "
+            "Bitte die Auftragsbestaetigung neu laden und die Aenderung wiederholen."))
     
     confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
     return confirmation
