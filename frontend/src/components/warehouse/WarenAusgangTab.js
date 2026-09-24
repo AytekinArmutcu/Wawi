@@ -179,6 +179,17 @@ const WarenAusgangTab = ({ apiClient }) => {
       if (res.data.invoice_number) {
         toast({ title: 'Rechnung erstellt', description: `${res.data.invoice_number} automatisch angelegt` });
       }
+      // Je Fracht entsteht höchstens eine Rechnung (AUDIT.md #63) — auch nach
+      // „Zurück" und erneutem „Abgeholt". Gesagt wird es trotzdem, damit
+      // niemand eine fehlende zweite Rechnung für einen Fehler hält.
+      if (res.data.invoice_existing) {
+        toast({ title: 'Rechnung besteht bereits',
+                description: `${res.data.invoice_existing} — es wurde keine zweite angelegt.` });
+      }
+      if (res.data.invoice_in_progress) {
+        toast({ title: 'Rechnung wird gerade angelegt',
+                description: 'Ein zweiter Klick legt keine weitere an.' });
+      }
       // Die Ware ist abgeholt — das lässt sich nicht zurückdrehen, auch wenn
       // die Rechnung nicht entstand oder ohne Preis blieb. Beides muss
       // trotzdem **hier** auffallen und nicht erst beim Kunden (AUDIT.md #33).

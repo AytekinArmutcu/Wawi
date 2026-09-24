@@ -3,7 +3,7 @@ Warehouse Routes - Wareneingang, Verpackung, Warenausgang
 """
 from fastapi import APIRouter, HTTPException, Depends, Body
 from typing import List, Optional
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import uuid
 
 import logging
@@ -1292,20 +1292,23 @@ async def update_outgoing_status(
         }}
     )
     
-    # Auto-create outgoing invoice when status changes to "picked_up"
+    # Auto-create outgoing invoice when status changes to "picked_up".
+    # **Genau eine je Fracht** (AUDIT.md #63) - der Zurueck-Knopf im
+    # Warenausgang und ein Doppelklick fuehren sonst beide erneut hierher.
     invoice_id = None
     invoice_number = None
     invoice_error = None
     invoice_ohne_preis = []
+    invoice_vorhanden = None
+    invoice_in_arbeit = False
     if new_status == "picked_up":
         try:
-            (invoice_id, invoice_number, invoice_ohne_preis) = (
-                await _auto_create_outgoing_invoice(db, freight, current_user))
-            if invoice_id:
-                await db.registered_freight.update_one(
-                    {"id": freight_id},
-                    {"$set": {"invoice_id": invoice_id, "invoice_number": invoice_number}}
-                )
+            auto = await _rechnung_zur_fracht(db, freight, current_user)
+            invoice_id = auto["invoice_id"]
+            invoice_number = auto["invoice_number"]
+            invoice_ohne_preis = auto["ohne_preis"]
+            invoice_vorhanden = auto["vorhanden"]
+            invoice_in_arbeit = auto["in_arbeit"]
         except Exception as e:
             # Der Statuswechsel selbst bleibt bestehen - die Ware **ist** abgeholt,
             # das laesst sich nicht zurueckdrehen, nur weil die Rechnung nicht
@@ -1323,11 +1326,106 @@ async def update_outgoing_status(
     if invoice_id:
         result["invoice_id"] = invoice_id
         result["invoice_number"] = invoice_number
+    # `invoice_number` steht nur, wenn **jetzt** eine Rechnung entstand - die
+    # Oberflaeche meldet daraufhin "Rechnung erstellt". Eine bereits
+    # vorhandene steht getrennt, sonst behauptete die Meldung eine neue.
+    if invoice_vorhanden:
+        result["invoice_existing"] = invoice_vorhanden
+    if invoice_in_arbeit:
+        result["invoice_in_progress"] = True
     if invoice_error:
         result["invoice_error"] = invoice_error
     if invoice_ohne_preis:
         result["invoice_positions_without_price"] = invoice_ohne_preis
     return result
+
+
+#: So lange haelt eine angefangene Auto-Rechnung die Fracht fest. Bricht der
+#: Prozess mitten in der Anlage ab, gibt die Sperre die Fracht danach von
+#: selbst wieder frei - sonst entstuende zu ihr nie mehr eine Rechnung.
+AUTO_RECHNUNG_SPERRE = timedelta(minutes=5)
+
+
+async def _rechnung_zur_fracht(db, freight, current_user) -> dict:
+    """Die Ausgangsrechnung zu einer abgeholten Fracht - **hoechstens eine**.
+
+    Bis 2026-09-24 legte jeder Wechsel auf ``picked_up`` eine neue Rechnung an
+    (AUDIT.md #63). Der Weg dorthin ist alltaeglich: der Warenausgang hat einen
+    Zurueck-Knopf, und "Abgeholt" -> "Bereit" -> "Abgeholt" ergab zwei
+    Rechnungen mit eigener Nummer ueber dieselbe Ware, beide im Mahnwesen und
+    im DATEV-Export. Ein Doppelklick genuegte ebenso: die Oberflaeche sperrt
+    den Knopf erst nach dem Absenden.
+
+    **Die Rueckwaertsschritte bleiben erlaubt.** Sie sind eine gewollte
+    Funktion der Oberflaeche; falsch war nur, dass jeder Vorwaertsschritt
+    erneut rechnete.
+
+    Drei Sperren, in dieser Reihenfolge:
+
+    1. Traegt die Fracht schon eine Rechnung, bleibt es dabei.
+    2. Die Fracht wird **bedingt** reserviert (``invoice_pending_since``). Von
+       zwei gleichzeitigen Aufrufen kommt nur einer durch; der andere meldet
+       die Rechnung als in Arbeit.
+    3. Gibt es eine Rechnung mit dieser ``freight_id``, aber ohne Verweis an
+       der Fracht - der Prozess brach zwischen Anlegen und Verknuepfen ab -,
+       wird sie verknuepft statt verdoppelt.
+
+    Das Loeschen einer Rechnung leert den Verweis an der Fracht
+    (``invoices.delete_invoice``). Danach entsteht beim naechsten "Abgeholt"
+    wieder eine - das ist der Weg, eine falsche Auto-Rechnung zu ersetzen.
+
+    Gibt ``invoice_id``/``invoice_number``/``ohne_preis`` nur fuer eine **neu**
+    angelegte Rechnung zurueck, ``vorhanden`` fuer eine bestehende und
+    ``in_arbeit``, wenn ein paralleler Aufruf sie gerade anlegt.
+    """
+    fid = freight["id"]
+    ergebnis = {"invoice_id": None, "invoice_number": None, "ohne_preis": [],
+                "vorhanden": None, "in_arbeit": False}
+
+    if freight.get("invoice_id"):
+        ergebnis["vorhanden"] = freight.get("invoice_number") or freight["invoice_id"]
+        return ergebnis
+
+    jetzt = datetime.now(timezone.utc)
+    reserviert = await db.registered_freight.update_one(
+        {"id": fid,
+         "invoice_id": {"$in": [None, ""]},
+         "$or": [{"invoice_pending_since": None},
+                 {"invoice_pending_since": {"$lt": jetzt - AUTO_RECHNUNG_SPERRE}}]},
+        {"$set": {"invoice_pending_since": jetzt}},
+    )
+    if reserviert.modified_count == 0:
+        aktuell = await db.registered_freight.find_one(
+            {"id": fid}, {"_id": 0, "invoice_id": 1, "invoice_number": 1})
+        if aktuell and aktuell.get("invoice_id"):
+            ergebnis["vorhanden"] = aktuell.get("invoice_number") or aktuell["invoice_id"]
+        else:
+            ergebnis["in_arbeit"] = True
+        return ergebnis
+
+    try:
+        verwaist = await db.invoices.find_one(
+            {"freight_id": fid, "invoice_type": "outgoing", "is_storno": {"$ne": True}},
+            {"_id": 0, "id": 1, "invoice_number": 1})
+        if verwaist:
+            invoice_id, invoice_number = verwaist["id"], verwaist.get("invoice_number")
+            ergebnis["vorhanden"] = invoice_number or invoice_id
+        else:
+            invoice_id, invoice_number, ohne_preis = (
+                await _auto_create_outgoing_invoice(db, freight, current_user))
+            ergebnis.update(invoice_id=invoice_id, invoice_number=invoice_number,
+                            ohne_preis=ohne_preis)
+        setzen = {"invoice_pending_since": None}
+        if invoice_id:
+            setzen.update(invoice_id=invoice_id, invoice_number=invoice_number)
+        await db.registered_freight.update_one({"id": fid}, {"$set": setzen})
+    except Exception:
+        # Die Reservierung zuruecknehmen, sonst sperrte ein einzelner Fehler
+        # die Fracht fuer die naechsten Minuten.
+        await db.registered_freight.update_one(
+            {"id": fid}, {"$set": {"invoice_pending_since": None}})
+        raise
+    return ergebnis
 
 
 async def _auto_create_outgoing_invoice(db, freight, current_user):

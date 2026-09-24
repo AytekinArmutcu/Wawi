@@ -1039,6 +1039,19 @@ menge)` (seit 2026-09-18):
 | Buchhaltung → „Aus Lieferschein" | `invoices.py::prefill_invoice_from_delivery_note` | **versandte** (`quantity_packed`) |
 | automatisch beim Warenausgang | `warehouse.py::_auto_create_outgoing_invoice` | **versandte** |
 
+> **Je Fracht entsteht automatisch höchstens eine Rechnung** (seit 2026-09-24,
+> AUDIT.md #63). Der Warenausgang hat einen Zurück-Knopf, auch von „Abgeholt"
+> zurück auf „Bereit" — das ist gewollt und bleibt erlaubt. Vorher legte aber
+> jeder erneute Wechsel auf `picked_up` eine weitere Rechnung an, und vier
+> gleichzeitige Klicks ergaben vier. `warehouse.py::_rechnung_zur_fracht`
+> reserviert die Fracht deshalb bedingt über `invoice_pending_since` (Sperre
+> läuft nach fünf Minuten ab), prüft `invoice_id` an der Fracht und sucht eine
+> verwaiste Rechnung mit derselben `freight_id`. **Wer eine falsche
+> Auto-Rechnung ersetzen will, löscht sie:** `delete_invoice` leert den
+> Verweis an der Fracht, beim nächsten „Abgeholt" entsteht eine neue. Die
+> Antwort meldet eine bestehende Rechnung als `invoice_existing`, nie als
+> `invoice_number` — sonst zeigte die Oberfläche „Rechnung erstellt".
+
 ```
 freigegebene Variante (selected_quantity → selected_vk_per_1000)
   → sales_price_per_1000
