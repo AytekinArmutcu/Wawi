@@ -1667,6 +1667,16 @@ await protokolliere(db, belegart="sales_quote", beleg_id=quote_id, ...)
 > `email_service` baut, escaped jeden eingesetzten Wert.
 > `tests/test_rechnungs_mail_escaped.py` sucht in jedem Versender unter
 > `routes/` nach einem Request-Wert, der unverändert in einem f-String steht.
+>
+> **Gespeicherte Werte ebenso** (seit 2026-09-25, AUDIT.md #72). In
+> `email_service` läuft jeder Wert aus der Datenbank durch `_e()` —
+> Produktname, Artikelnummer, Konditionen, Optionslabels aus den
+> Produkteinstellungen (`_tr_setting`), Schmückungen (`_decorate`),
+> RPT-Angaben, Anhangsnamen, der eigene Firmenname —, Notizen durch
+> `clean_text_block`. Template-Werte escaped `template_renderer` selbst; dort
+> nicht doppelt. **Der Absender im From-Kopf bleibt roh**: er ist kein HTML.
+> `tests/test_mail_stammdaten_escaped.py` füllt jedes Textfeld mit Markup und
+> verlangt es in keiner Vorlage roh.
 
 **Jeder gelungene Versand steht in `sent_emails`** — Empfänger, Herkunft,
 Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
@@ -2089,7 +2099,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Mahnung, Lieferschein und die Pickliste. **Echte Dateidownloads bleiben
   `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien, Frachtdokumente und
   Kundendateien — die will niemand im Browser ansehen.
-- **`dangerouslySetInnerHTML` immer mit `DOMPurify.sanitize(...)`.**
+- **`dangerouslySetInnerHTML` immer mit `DOMPurify.sanitize(...)`.** Für
+  Mail-HTML inline im App-DOM gilt die strengere
+  `utils/mailPreview.sanitizeMailPreview` (seit 2026-09-25, AUDIT.md #72):
+  ohne `<style>`, Formulare, SVG und ohne Positionierung im `style` — sonst
+  kann ein Element den Dialog überlagern. In einem `<iframe sandbox>`
+  (`shared/EmailPreviewPanel`) genügt die Standardeinstellung.
 - **Keine Index-as-Key** in React-Listen — es wurde bereits systematisch bereinigt
   (composite Keys / `crypto.randomUUID()`-`_uid`).
 - **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,

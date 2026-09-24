@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import DOMPurify from 'dompurify';
+import { sanitizeMailPreview } from '../../../utils/mailPreview';
 import { Mail } from 'lucide-react';
 import { Input } from '../../ui/input';
 import { Button } from '../../ui/button';
@@ -185,7 +185,7 @@ const DeviationEmailModal = ({ item, apiClient, onClose, onSuccess }) => {
                     </div>
                   </div>
                 ) : (
-                  <div className="p-4 text-sm bg-white min-h-[280px]" data-testid="deviation-email-preview" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewHtml) }} />
+                  <div className="p-4 text-sm bg-white min-h-[280px]" data-testid="deviation-email-preview" dangerouslySetInnerHTML={{ __html: sanitizeMailPreview(previewHtml) }} />
                 )}
               </div>
             </div>
