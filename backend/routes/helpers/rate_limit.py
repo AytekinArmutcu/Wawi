@@ -157,6 +157,18 @@ LOGIN_MAX_FAILURES = LOGIN_MAX_FAILURES_ACCOUNT
 login_ip_limiter = SlidingWindowLimiter(LOGIN_MAX_FAILURES_IP, LOGIN_WINDOW_SECONDS)
 login_account_limiter = SlidingWindowLimiter(LOGIN_MAX_FAILURES_ACCOUNT, LOGIN_WINDOW_SECONDS)
 
+#: **Passwortwechsel** (AUDIT.md #81), je Nutzer-ID. `change-password` prueft
+#: das aktuelle Passwort und war der zweite Weg, es zu raten - ungebremst. Wer
+#: ein Sitzungstoken hatte, riet es durch, setzte ein eigenes und machte aus
+#: einem 24-Stunden-Zugriff einen dauerhaften.
+#:
+#: **Ein eigener Zaehler, nicht der des Logins.** Sonst sperrte jemand mit
+#: einem gestohlenen Token den echten Nutzer aus der Anmeldung aus - genau das
+#: Aussperr-Werkzeug aus AUDIT.md #82. So bleibt nur der Passwortwechsel
+#: gesperrt; anmelden kann sich der Nutzer weiter. Grenze und Fenster wie beim
+#: Konto.
+password_change_limiter = SlidingWindowLimiter(LOGIN_MAX_FAILURES_ACCOUNT, LOGIN_WINDOW_SECONDS)
+
 
 def client_ip(request) -> str:
     """Herkunfts-IP der Anfrage.

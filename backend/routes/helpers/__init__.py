@@ -59,6 +59,7 @@ from .rate_limit import (  # noqa: F401
     client_ip,
     login_account_limiter,
     login_ip_limiter,
+    password_change_limiter,
 )
 
 from .business import (  # noqa: F401

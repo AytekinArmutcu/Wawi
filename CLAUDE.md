@@ -1485,6 +1485,14 @@ bis zu 24 Stunden gültig.
 - `token_version` steht in keinem Modell und lässt sich über
   `PUT /users/{id}` nicht setzen (`UserUpdate` kennt es nicht).
 
+**„Passwort ändern" ist gebremst wie der Login** (seit 2026-09-24, AUDIT.md
+#81): `rate_limit.password_change_limiter`, je Nutzer-ID, Grenze und Fenster
+des Kontos (10 in 15 Minuten), darüber 429 mit `Retry-After`. Geprüft wird
+**vor** bcrypt; ein Erfolg räumt den Zähler. Vorher ließ sich das aktuelle
+Passwort mit einem Sitzungstoken ungebremst raten und danach ein eigenes
+setzen. **Bewusst ein eigener Zähler, nicht der des Logins** — sonst sperrte
+wer mit einem gestohlenen Token rät, den echten Nutzer aus der Anmeldung aus.
+
 ### 5.9 Druckdaten am E-Mail-Versand
 
 Die Positionsanhänge (`item.attachments[]`, Referenzen auf `customer_files`)

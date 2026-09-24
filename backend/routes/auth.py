@@ -13,7 +13,7 @@ from pymongo import ReturnDocument
 from .helpers import (
     get_db, get_current_user, create_access_token, 
     hash_password, verify_password,
-    client_ip, login_account_limiter, login_ip_limiter,
+    client_ip, login_account_limiter, login_ip_limiter, password_change_limiter,
     require_admin,
     create_download_token, DOWNLOAD_TOKEN_SECONDS,
     TOKEN_VERSION, token_version,
@@ -103,11 +103,11 @@ async def register(user_data: UserCreate, current_user: User = Depends(get_curre
 _DUMMY_PASSWORD_HASH = hash_password("nur-zum-angleichen-der-antwortzeit")
 
 
-def _too_many_attempts(retry_after: float) -> HTTPException:
+def _too_many_attempts(retry_after: float, was: str = "Anmeldeversuche") -> HTTPException:
     seconds = max(1, int(retry_after + 0.5))
     return HTTPException(
         status_code=429,
-        detail=f"Zu viele Anmeldeversuche. Bitte in {seconds} Sekunden erneut versuchen.",
+        detail=f"Zu viele {was}. Bitte in {seconds} Sekunden erneut versuchen.",
         headers={"Retry-After": str(seconds)},
     )
 
@@ -222,9 +222,18 @@ async def change_password(data: PasswordChange, current_user: User = Depends(get
     Loeschen des Zugangs entschaerfen.
     """
     db = get_db()
+    # Gebremst wie der Login (AUDIT.md #81), mit eigenem Zaehler je Nutzer -
+    # siehe `rate_limit.password_change_limiter`. Geprueft wird **vor** bcrypt,
+    # sonst kostete jeder gesperrte Versuch trotzdem die volle Rechenzeit.
+    schluessel = current_user.id
+    wait = password_change_limiter.retry_after(schluessel)
+    if wait is not None:
+        raise _too_many_attempts(wait, "Passwortwechsel-Versuche")
     user = await db.users.find_one({"id": current_user.id})
     if not user or not verify_password(data.current_password, user["password_hash"]):
+        password_change_limiter.record_failure(schluessel)
         raise HTTPException(status_code=400, detail="Aktuelles Passwort ist falsch")
+    password_change_limiter.reset(schluessel)
     if len(data.new_password) < MIN_PASSWORD_LENGTH:
         raise HTTPException(
             status_code=422,
