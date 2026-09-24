@@ -58,9 +58,22 @@ def test_rechnung_systemfelder_fallen_raus():
     assert sauber == {"notes": "Bitte bis Freitag zahlen", "invoice_date": "2026-03-01"}
 
 
+def test_rechnung_vorkasse_nur_ueber_den_eigenen_weg():
+    """AUDIT.md #60: `create-final-invoice` liest `vorkasse_amount` als bereits
+    gezahlten Betrag. Ueber PUT gesetzt, entstand eine Schlussrechnung mit
+    einer Zahlung, die nie eingegangen war. Beide Felder setzt allein
+    `mark-vorkasse`."""
+    boese = {"is_vorkasse": True, "vorkasse_amount": 5000, "notes": "ok"}
+    assert filter_update(boese, Invoice, INVOICE_GESPERRT) == {"notes": "ok"}
+    # Voraussetzung des Befunds: beide stehen im Modell und kaemen ohne
+    # Sperrliste durch.
+    assert {"is_vorkasse", "vorkasse_amount"} <= set(Invoice.model_fields)
+
+
 @pytest.mark.parametrize("feld", [
     "id", "invoice_number", "status", "paid_amount", "payments",
     "is_storno", "storno_invoice_id", "created_by", "created_at",
+    "is_vorkasse", "vorkasse_amount",
 ])
 def test_rechnung_einzelne_sperrfelder(feld):
     assert filter_update({feld: "x"}, Invoice, INVOICE_GESPERRT) == {}

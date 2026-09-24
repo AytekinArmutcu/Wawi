@@ -1023,6 +1023,12 @@ Seit 2026-09-09 (AUDIT.md #13) hat die Rechnung eine Richtung. Drei Wächter in
 - `mark-vorkasse` setzt `paid` **nur, wenn die Vorauszahlung den Beleg deckt**,
   und lehnt eine zweite Vorkasse sowie eine Rechnung mit bereits erfassten
   Zahlungen ab. `create-final-invoice` gibt es je Vorkasse genau einmal.
+- **`is_vorkasse` und `vorkasse_amount` setzt ausschließlich `mark-vorkasse`**
+  (seit 2026-09-24, AUDIT.md #60). Beide stehen in `INVOICE_GESPERRT`.
+  `create-final-invoice` liest `vorkasse_amount` als **bereits gezahlten**
+  Betrag — über `PUT /invoices/{id}` gesetzt, entstand vorher eine
+  Schlussrechnung mit einer Zahlung, die nie eingegangen war. Beide Felder,
+  weil eine Rechnung mit Teil-Vorkasse bearbeitbar bleibt.
 - **Folge für Tests:** Belege in einem Endzustand lassen sich nicht mehr über
   die API aufräumen. `test_invoice_status_guards.py` räumt deshalb direkt über
   die Datenbank auf, gefiltert über eine eigene Laufmarke in `notes`.

@@ -63,6 +63,14 @@ INVOICE_GESPERRT = GEMEINSAM_GESPERRT | {
     "storno_invoice_id", "storno_invoice_number", "is_storno",
     "paid_date", "paid_amount", "skonto_applied", "skonto_amount",
     "payments", "applied_credit_note_ids",
+    # Vorkasse setzt allein `POST /invoices/{id}/mark-vorkasse`, das Betrag,
+    # Deckung und Vorzustand prueft. `create-final-invoice` liest
+    # `vorkasse_amount` als bereits gezahlten Betrag - ueber PUT gesetzt,
+    # entstand eine Schlussrechnung mit einer Zahlung, die nie einging
+    # (AUDIT.md #60). Beide Felder: `is_vorkasse` allein genuegte nicht, eine
+    # Rechnung mit echter Teil-Vorkasse bleibt bearbeitbar, und ihr Betrag
+    # liesse sich sonst nachtraeglich aufblaehen.
+    "is_vorkasse", "vorkasse_amount",
     "vorkasse_invoice_id", "vorkasse_invoice_number",
     "is_final_invoice", "final_amount", "vorkasse_difference",
     "order_confirmation_id", "order_confirmation_number",
