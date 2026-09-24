@@ -486,6 +486,19 @@ denselben Zähler anlegen.
 ≥ 20.000 Stk → −10 % / +10 %. Bei Abweichung: Kunden-Mail, Nachproduktion,
 KW-Verschiebung — die Aktionen liegen im **Produktionsplan**, der Wareneingang zeigt nur Status.
 
+**Die Kunden-Mail baut der Server** (seit 2026-09-24, AUDIT.md #73). Der
+Dialog (`warehouse/deviation/DeviationEmailModal`) schickt nur Textteile —
+`intro_text`, `table_rows`, `closing_text`, `sign_off`, `company_name` —, das
+HTML entsteht in `warehouse.abweichungs_mail_html`: jeder Teil escaped,
+Umbrüche als `<br>`, `**fett**` als `<strong>` (eingesetzt **nach** dem
+Escapen). Die Vorschau holt das HTML über `POST
+/warehouse/incoming/deviation-email-render` aus derselben Funktion. Vorher
+baute der Dialog das HTML selbst, der Server escaped es seit #7 vollständig,
+und beim Kunden kam `&lt;p&gt;Sehr geehrte…` an — während die Vorschau im
+Dialog das gerenderte HTML zeigte. **Kein HTML im Client bauen**;
+`tests/test_abweichungsmail_rumpf.py` sucht danach. `body` als reiner Text
+nimmt der Versand-Endpunkt für ältere Aufrufer weiter an.
+
 ### 5.5a Lagerbestand (eigenes Lager)
 
 > Die **Lagerware-Stammsätze** (Festpreis, Mindestbestand, Warnungen, Verkauf

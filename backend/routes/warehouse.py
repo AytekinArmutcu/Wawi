@@ -4,6 +4,8 @@ Warehouse Routes - Wareneingang, Verpackung, Warenausgang
 from fastapi import APIRouter, HTTPException, Depends, Body
 from typing import List, Optional
 from datetime import datetime, timedelta, timezone
+import html as _html
+import re
 import uuid
 
 import logging
@@ -761,6 +763,71 @@ async def preview_deviation_email(data: dict = Body(...), current_user: User = D
     }
 
 
+#: Wie viele Tabellenzeilen die Abweichungs-Mail hoechstens traegt - die
+#: Vorschau liefert fuenf, der Dialog laesst sie nur bearbeiten.
+MAX_ABWEICHUNG_ZEILEN = 20
+
+_FETT = re.compile(r"\*\*(.+?)\*\*")
+
+
+def _absatz(text) -> str:
+    """Freitext als HTML: escaped, Umbrueche als <br>, `**fett**` als <strong>.
+
+    Das Fettmarkup wird **nach** dem Escapen eingesetzt und ist das einzige
+    Tag, das so entstehen kann - der Text selbst bleibt Text.
+    """
+    return _FETT.sub(r"<strong>\1</strong>", clean_text_block(text))
+
+
+def abweichungs_mail_html(intro, rows, closing, sign_off, company) -> str:
+    """Der Rumpf der Abweichungs-Mail, gebaut aus den Textteilen des Dialogs.
+
+    Bis 2026-09-24 baute die Oberflaeche das HTML selbst und schickte es als
+    `body`; der Server escaped es seit AUDIT.md #7 vollstaendig. Beim Kunden
+    kam damit sichtbarer Quelltext an (`&lt;p&gt;Sehr geehrte...`), waehrend
+    die Vorschau im Dialog das gerenderte HTML zeigte (AUDIT.md #73). Jetzt
+    kommen nur noch Texte, und das HTML entsteht an genau einer Stelle - hier.
+    Die Vorschau holt es ueber `deviation-email-render` von derselben
+    Funktion, damit sie nicht wieder etwas anderes zeigt als die Mail.
+    """
+    if rows is not None and not isinstance(rows, list):
+        raise HTTPException(status_code=422, detail="table_rows muss eine Liste sein")
+    zeilen = []
+    for row in (rows or [])[:MAX_ABWEICHUNG_ZEILEN]:
+        if not isinstance(row, dict):
+            raise HTTPException(status_code=422, detail="table_rows: jede Zeile braucht label und value")
+        label = _html.escape(str(row.get("label") or ""))
+        wert = _html.escape(str(row.get("value") or ""))
+        zeilen.append(
+            '<tr><td style="padding:4px 12px;border:1px solid #ddd;">'
+            f"<strong>{label}</strong></td>"
+            f'<td style="padding:4px 12px;border:1px solid #ddd;">{wert}</td></tr>'
+        )
+    teile = [f"<p>{_absatz(intro)}</p>"]
+    if zeilen:
+        teile.append('<table style="border-collapse:collapse;margin:16px 0;">'
+                     + "".join(zeilen) + "</table>")
+    for text in (closing, sign_off, company):
+        if text:
+            teile.append(f"<p>{_absatz(text)}</p>")
+    return "".join(teile)
+
+
+def _abweichung_aus_rumpf(data: dict) -> str:
+    """Rumpf aus den Textteilen; ohne sie der alte Freitext (`body`), escaped."""
+    if any(k in data for k in ("intro_text", "table_rows", "closing_text")):
+        return abweichungs_mail_html(
+            data.get("intro_text"), data.get("table_rows"), data.get("closing_text"),
+            data.get("sign_off"), data.get("company_name"))
+    return clean_text_block(data.get("body"))
+
+
+@router.post("/warehouse/incoming/deviation-email-render")
+async def render_deviation_email(data: dict = Body(...), current_user: User = Depends(get_current_user)):
+    """Die Vorschau der Abweichungs-Mail - dasselbe HTML, das verschickt wird."""
+    return {"html": _abweichung_aus_rumpf(data)}
+
+
 @router.post("/warehouse/incoming/send-deviation-email")
 async def send_deviation_email(data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Send the deviation email. Accepts pre-edited subject and body.
@@ -768,10 +835,14 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     Body: {
         "to_email": str,
         "subject": str,
-        "body": str  (HTML body content),
-        "order_id": str (optional),
-        "item_index": int (optional)
+        "intro_text": str, "table_rows": [{label, value}], "closing_text": str,
+        "sign_off": str, "company_name": str,
+        "order_id": str,
+        "item_index": int
     }
+
+    Der Rumpf entsteht aus den Textteilen (`abweichungs_mail_html`,
+    AUDIT.md #73). `body` als reiner Text bleibt fuer aeltere Aufrufer.
     """
     from services.email_service import email_service
 
@@ -808,10 +879,11 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     herkunft = await pruefe_empfaenger(
         db, to_email, current_user, kunden_ids=(order.get("customer_id"),))
     subject = clean_subject(data.get("subject"), "Produktionsabweichung")
-    # Der Rumpf wird escaped: er kam aus einem Textfeld und landete unverändert
-    # im HTML. Damit ließen sich fremde Links und fremdes Layout in eine Mail
-    # setzen, die mit dem Briefkopf der Firma rausgeht.
-    body = clean_text_block(data.get("body"))
+    # Jeder Textteil wird escaped (AUDIT.md #7): vorher landete der Rumpf
+    # unverändert im HTML, und es ließen sich fremde Links und fremdes Layout
+    # in eine Mail setzen, die mit dem Briefkopf der Firma rausgeht. Das HTML
+    # baut der Server selbst (AUDIT.md #73).
+    body = _abweichung_aus_rumpf(data)
 
     html = f"""<!DOCTYPE html><html><head><meta charset="UTF-8"></head>
     <body style="font-family:Arial,sans-serif;font-size:14px;color:#333;">{body}</body></html>"""

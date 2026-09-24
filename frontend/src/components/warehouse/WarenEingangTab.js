@@ -167,17 +167,6 @@ const WarenEingangTab = ({ apiClient }) => {
   const [loading, setLoading] = useState(false);
   const [editedQuantities, setEditedQuantities] = useState({});
   const [saving, setSaving] = useState(false);
-  const [showEmailModal, setShowEmailModal] = useState(null);
-  const [emailTo, setEmailTo] = useState('');
-  const [emailSubject, setEmailSubject] = useState('');
-  const [emailIntro, setEmailIntro] = useState('');
-  const [emailTableRows, setEmailTableRows] = useState([]);
-  const [emailClosing, setEmailClosing] = useState('');
-  const [emailSignOff, setEmailSignOff] = useState('');
-  const [emailCompany, setEmailCompany] = useState('');
-  const [emailLang, setEmailLang] = useState('de');
-  const [emailLoading, setEmailLoading] = useState(false);
-  const [emailTab, setEmailTab] = useState('edit');
   const [showReorderModal, setShowReorderModal] = useState(null);
   const [reorderQty, setReorderQty] = useState('');
   const [reorderWeek, setReorderWeek] = useState('');
@@ -290,89 +279,10 @@ const WarenEingangTab = ({ apiClient }) => {
     } finally { setSaving(false); }
   };
 
-  const emailItemRef = React.useRef(null);
-
-  const loadEmailPreview = async (item, lang) => {
-    const key = `${item.order_id}_${item.item_index}`;
-    const delivered = parseInt(editedQuantities[key]) || item.delivered_quantity;
-    const tolerance = item.tolerance || getToleranceForEdited(item);
-    setEmailLoading(true);
-    try {
-      const res = await apiClient.post('/warehouse/incoming/deviation-email-preview', {
-        customer_name: item.customer_name,
-        order_number: item.order_number,
-        article_name: item.article_name,
-        article_id: item.article_id,
-        dimensions: item.dimensions,
-        expected_quantity: item.expected_quantity,
-        delivered_quantity: delivered,
-        deviation_type: tolerance?.status || 'over',
-        language: lang
-      });
-      setEmailSubject(res.data.subject);
-      setEmailIntro(res.data.intro_text);
-      setEmailTableRows(res.data.table_rows);
-      setEmailClosing(res.data.closing_text);
-      setEmailSignOff(res.data.sign_off);
-      setEmailCompany(res.data.company_name);
-    } catch {
-      toast({ title: "Fehler beim Laden", variant: "destructive" });
-    } finally { setEmailLoading(false); }
-  };
-
-  const openEmailModal = async (item) => {
-    emailItemRef.current = item;
-    setEmailTo(item.customer_email || '');
-    setEmailTab('edit');
-    setEmailLang('de');
-    setShowEmailModal(item);
-    await loadEmailPreview(item, 'de');
-  };
-
-  const onEmailLangChange = (lang) => {
-    setEmailLang(lang);
-    if (emailItemRef.current) loadEmailPreview(emailItemRef.current, lang);
-  };
-
-  const buildEmailHtml = () => {
-    const introHtml = emailIntro.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '</p><p>');
-    let tableHtml = '<table style="border-collapse:collapse;margin:16px 0;">';
-    for (const row of emailTableRows) {
-      tableHtml += `<tr><td style="padding:4px 12px;border:1px solid #ddd;"><strong>${row.label}</strong></td><td style="padding:4px 12px;border:1px solid #ddd;">${row.value}</td></tr>`;
-    }
-    tableHtml += '</table>';
-    return `<p>${introHtml}</p>${tableHtml}<p>${emailClosing}</p><p>${emailSignOff}</p>${emailCompany ? `<p>${emailCompany}</p>` : ''}`;
-  };
-
-  const sendDeviationEmail = async () => {
-    const item = emailItemRef.current;
-    try {
-      await apiClient.post('/warehouse/incoming/send-deviation-email', {
-        to_email: emailTo,
-        subject: emailSubject,
-        body: buildEmailHtml(),
-        order_id: item?.order_id,
-        item_index: item?.item_index
-      });
-      toast({ title: "E-Mail gesendet", description: `An ${emailTo}` });
-      if (item) {
-        setItems(prev => prev.map(i =>
-          i.order_id === item.order_id && i.item_index === item.item_index
-            ? { ...i, deviation_email_sent: true }
-            : i
-        ));
-      }
-      closeEmailModal();
-    } catch (err) {
-      toast({ title: "Fehler", description: err.response?.data?.detail || "E-Mail konnte nicht gesendet werden", variant: "destructive" });
-    }
-  };
-
-  const closeEmailModal = () => {
-    setShowEmailModal(null);
-    setEmailTo(''); setEmailSubject(''); setEmailIntro(''); setEmailTableRows([]);
-    setEmailClosing(''); setEmailSignOff(''); setEmailCompany(''); emailItemRef.current = null;
-  };
+  // Die Abweichungs-Mail wird im Produktionsplan verschickt
+  // (`deviation/DeviationEmailModal`, CLAUDE.md 5.5). Hier stand bis
+  // 2026-09-24 eine zweite, nie angezeigte Kopie des Dialogs, die ihr HTML
+  // selbst baute - genau der Fehler aus AUDIT.md #73. Nicht wiederbeleben.
 
   const createReorder = async (item) => {
     try {
