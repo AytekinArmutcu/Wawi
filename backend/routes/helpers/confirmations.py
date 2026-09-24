@@ -12,6 +12,13 @@ zuerst die Bestellung und fällt dann auf das Angebot zurück — dort aber
 einer *anderen* Bestellung desselben Angebots gehört, ist nicht die gesuchte:
 bei mehreren Lieferanten entsteht je Bestellung eine eigene.
 """
+import asyncio
+import time
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+
+from fastapi import HTTPException
 from pymongo import ReturnDocument
 
 # Felder, über die eine AB einem Angebot zugeordnet ist. `quote_id` ist die
@@ -264,3 +271,64 @@ def ab_zur_verpackung(packing_item: dict, abs_: dict, standard_ab: dict = None):
     if eigene and eigene in abs_:
         return abs_[eigene]
     return standard_ab
+
+
+#: So lange haelt eine angefangene AB-Anlage das Angebot fest. Bricht der
+#: Prozess mittendrin ab, gibt die Sperre das Angebot danach von selbst frei.
+AB_ANLAGE_SPERRE = timedelta(seconds=30)
+
+#: So lange wartet ein zweiter Aufruf auf die Sperre, bevor er mit 409 aufgibt.
+AB_ANLAGE_WARTEN = 5.0
+
+
+@asynccontextmanager
+async def ab_anlage_sperre(db, quote_id):
+    """Pruefen und Anlegen einer AB je Angebot **nacheinander** (AUDIT.md #87).
+
+    Beide Wege zur AB - "Angebot -> Auftragsbestaetigung" (`sales.py`) und
+    "Bestellung -> bestellt" (`purchase.py`) - pruefen erst, ob es schon eine
+    gibt, und legen dann an. Dazwischen liegen mehrere `await`: zwei
+    gleichzeitige Klicks legten beide an. Ein Unique-Index auf
+    `purchase_order_id` faengt nur den Fall zweier "Bestellt"; der Kreuzweg
+    (eine herrenlose AB aus dem Angebot, eine gebundene aus der Bestellung,
+    beide mit denselben Positionen) faellt durch jedes Index-Raster.
+
+    Die Sperre haengt am Angebot (`ab_anlage_sperre`), wird bedingt gesetzt und
+    nur mit dem eigenen Token wieder geloest. Ein zweiter Aufruf wartet bis zu
+    `AB_ANLAGE_WARTEN` Sekunden und prueft danach selbst - er sieht dann die AB
+    des ersten. Ohne Angebot (oder ohne Angebotsdokument) gibt es nichts zu
+    sperren; dort traegt allein der Unique-Index.
+    """
+    if not quote_id:
+        yield
+        return
+    token = str(uuid.uuid4())
+    frist = time.monotonic() + AB_ANLAGE_WARTEN
+    while True:
+        jetzt = datetime.now(timezone.utc)
+        gesetzt = await db.sales_quotes.update_one(
+            {"id": quote_id,
+             "$or": [{"ab_anlage_sperre": None},
+                     {"ab_anlage_sperre.seit": {"$lt": jetzt - AB_ANLAGE_SPERRE}}]},
+            {"$set": {"ab_anlage_sperre": {"token": token, "seit": jetzt}}},
+        )
+        if gesetzt.matched_count:
+            break
+        if not await db.sales_quotes.find_one({"id": quote_id}, {"_id": 1}):
+            yield
+            return
+        if time.monotonic() > frist:
+            raise HTTPException(
+                status_code=409,
+                detail=("Zu diesem Angebot wird gerade eine Auftragsbestätigung angelegt. "
+                        "Bitte in einem Moment erneut versuchen."),
+            )
+        await asyncio.sleep(0.1)
+    try:
+        yield
+    finally:
+        await db.sales_quotes.update_one(
+            {"id": quote_id, "ab_anlage_sperre.token": token},
+            {"$set": {"ab_anlage_sperre": None}},
+        )
+

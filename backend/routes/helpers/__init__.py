@@ -179,6 +179,7 @@ from .confirmations import (  # noqa: F401
     quote_position_numbers,
     find_confirmation_for_order,
     adopt_orphan_confirmation,
+    ab_anlage_sperre,
     confirmations_for_quote,
     order_positions_already_confirmed,
     angebotsposition,

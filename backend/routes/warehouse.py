@@ -454,6 +454,23 @@ async def receive_items(data: dict = Body(...), current_user: User = Depends(get
     return {"results": results}
 
 
+def _positionsfeld(index: int, feld: str, vorgabe):
+    """`items[index].feld` als Aggregationsausdruck, fehlend = `vorgabe`."""
+    return {"$ifNull": [
+        {"$getField": {"field": feld, "input": {"$arrayElemAt": ["$items", index]}}},
+        vorgabe,
+    ]}
+
+
+async def _logistik_zuruecknehmen(db, order_id: str, idx: int, vorher) -> None:
+    """Die Reservierung aus `send_to_logistics` aufheben - nur dieses Feld."""
+    if vorher is None:
+        aenderung = {"$unset": {f"items.{idx}.sent_to_logistics": ""}}
+    else:
+        aenderung = {"$set": {f"items.{idx}.sent_to_logistics": vorher}}
+    await db.purchase_orders.update_one({"id": order_id}, aenderung)
+
+
 @router.post("/warehouse/incoming/send-to-logistics")
 async def send_to_logistics(data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Manually send received items to logistics (creates packing items).
@@ -501,6 +518,30 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
         net_qty = max(0, received_qty - sample_qty)
         if net_qty <= 0:
             results.append({"order_id": order_id, "error": "Gesamte Menge als Muster gebucht"})
+            continue
+
+        # **Erst reservieren, dann anlegen** (AUDIT.md #87). Vorher lag
+        # zwischen der Pruefung von `sent_to_logistics` oben und dem Setzen
+        # des Kennzeichens der komplette Insert: zwei gleichzeitige Klicks
+        # legten zwei Positionen ueber dieselbe Ist-Menge an. Die Bedingung
+        # haelt auch Ist- und Mustermenge fest, damit die Position zur
+        # gelesenen Menge passt. Ueber `$expr`, nicht `items.<i>.feld` - siehe
+        # `samples._positionsfeld`.
+        vorher_gesendet = item.get("sent_to_logistics")
+        reserviert = await db.purchase_orders.update_one(
+            {"id": order_id,
+             "$expr": {"$and": [
+                 {"$ne": [_positionsfeld(idx, "sent_to_logistics", False), True]},
+                 {"$eq": [_positionsfeld(idx, "received_quantity", 0), received_qty]},
+                 {"$eq": [_positionsfeld(idx, "sample_quantity", 0), sample_qty]},
+             ]}},
+            {"$set": {f"items.{idx}.sent_to_logistics": True,
+                      "updated_at": datetime.now(timezone.utc).isoformat()}},
+        )
+        if reserviert.matched_count == 0:
+            results.append({"order_id": order_id, "item_index": idx,
+                            "error": ("Position wurde gerade an die Logistik gegeben oder "
+                                      "ihre Menge geaendert - bitte neu laden")})
             continue
 
         # Create packing item if not already existing
@@ -584,26 +625,25 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
                 "created_at": datetime.now(timezone.utc),
                 "updated_at": None
             }
-            await db.packing_items.insert_one(packing_item)
+            try:
+                await db.packing_items.insert_one(packing_item)
+            except Exception:
+                await _logistik_zuruecknehmen(db, order_id, idx, vorher_gesendet)
+                raise
         else:
             # Altbestand ohne `sent_to_logistics`: die vorhandene Position
             # bleibt **unangetastet**. Sie kann laengst geteilt, eingelagert
             # oder verpackt sein; `quantity_production` absolut auf die
             # Ist-Menge zu setzen machte aus 6.000 Rest wieder 10.000.
+            # Das eben gesetzte Kennzeichen geht zurueck - wie bisher bleibt
+            # ein solcher Altfall unmarkiert.
+            await _logistik_zuruecknehmen(db, order_id, idx, vorher_gesendet)
             results.append({
                 "order_id": order_id, "item_index": idx,
                 "error": (f"Zur Position existiert bereits eine Logistik-Position "
                           f"ueber {existing_packing.get('quantity_production')} Stk."),
             })
             continue
-
-        # Das Kennzeichen **nach** dem Anlegen setzen, und nur dieses eine Feld:
-        # bricht der Insert ab, gilt die Position weiterhin als offen.
-        await db.purchase_orders.update_one(
-            {"id": order_id},
-            {"$set": {f"items.{idx}.sent_to_logistics": True,
-                      "updated_at": datetime.now(timezone.utc).isoformat()}},
-        )
 
         results.append({"order_id": order_id, "item_index": idx, "sent": True})
 

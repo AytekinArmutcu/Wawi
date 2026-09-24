@@ -2,11 +2,14 @@
 Purchase Routes für das ERP-System
 Enthält: Purchase Inquiries, Purchase Orders, Purchase Folders, Order Folders, Production Plan
 """
+from contextlib import nullcontext
 from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from typing import List, Dict, Any
 from datetime import datetime, timezone
 import logging
 import uuid
+
+from pymongo.errors import DuplicateKeyError
 
 from models import (
     User, UserRole,
@@ -19,6 +22,7 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers import (
+    ab_anlage_sperre, quote_id_of,
     as_ids, optional_id,
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
     get_price_calc_webhook_url, maskiere_webhook,
@@ -780,107 +784,119 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
         item_customer_id=lambda it: it.get("source_customer_id"),
     )
 
-    await db.purchase_orders.update_one({"id": order_id}, {"$set": update_data})
+    # Pruefen und Anlegen der AB je Angebot nacheinander (AUDIT.md #87) -
+    # und die Sperre **vor** dem Statuswechsel: ein 409 laesst sonst eine
+    # Bestellung auf "bestellt" ohne AB zurueck (CLAUDE.md 5.5d).
+    ab_sperre = (ab_anlage_sperre(db, quote_id_of(existing))
+                 if order_update.status == "ordered" else nullcontext())
+    async with ab_sperre:
+        await db.purchase_orders.update_one({"id": order_id}, {"$set": update_data})
     
-    # Auto-create order confirmation when status changes to "ordered"
-    # (Die Freigabe des Angebots ist oben schon geprüft.)
-    if order_update.status == "ordered":
-        existing_conf = await db.order_confirmations.find_one({"purchase_order_id": order_id})
-        if not existing_conf:
-            # Hat jemand die AB vorher direkt aus dem Angebot erzeugt, trägt sie
-            # keinen Bestellbezug. Sie wird übernommen statt eine zweite mit
-            # denselben Positionen und eigener Nummer anzulegen.
-            existing_conf = await adopt_orphan_confirmation(db, existing)
-        # Bei mehreren Lieferanten hat die erste Bestellung die herrenlose AB
-        # bereits übernommen — die zweite fände keine mehr und bestätigte
-        # Positionen ein zweites Mal. Deshalb zusätzlich prüfen, ob sie
-        # anderswo längst bestätigt sind.
-        bereits_bestaetigt = (
-            existing_conf is not None
-            or await order_positions_already_confirmed(db, existing)
-        )
-        if not bereits_bestaetigt:
-            from .helpers import generate_confirmation_number
-            import uuid as uuid_module
-            conf_number = await generate_confirmation_number()
+        # Auto-create order confirmation when status changes to "ordered"
+        # (Die Freigabe des Angebots ist oben schon geprüft.)
+        if order_update.status == "ordered":
+            existing_conf = await db.order_confirmations.find_one({"purchase_order_id": order_id})
+            if not existing_conf:
+                # Hat jemand die AB vorher direkt aus dem Angebot erzeugt, trägt sie
+                # keinen Bestellbezug. Sie wird übernommen statt eine zweite mit
+                # denselben Positionen und eigener Nummer anzulegen.
+                existing_conf = await adopt_orphan_confirmation(db, existing)
+            # Bei mehreren Lieferanten hat die erste Bestellung die herrenlose AB
+            # bereits übernommen — die zweite fände keine mehr und bestätigte
+            # Positionen ein zweites Mal. Deshalb zusätzlich prüfen, ob sie
+            # anderswo längst bestätigt sind.
+            bereits_bestaetigt = (
+                existing_conf is not None
+                or await order_positions_already_confirmed(db, existing)
+            )
+            if not bereits_bestaetigt:
+                from .helpers import generate_confirmation_number
+                import uuid as uuid_module
+                conf_number = await generate_confirmation_number()
             
-            # Preise aus dem Angebot holen — die Bestellung führt EK-Preise.
-            items, from_quote = await resolve_confirmation_items(db, existing)
-            # **Die Frei-Haus-Regel braucht die Transportkalkulation** und die
-            # steht am Angebot, nicht an der Bestellung. Ohne sie berechnete
-            # diese AB Fracht, die dem Kunden erlassen wurde (§5.6b).
-            ab_angebots_id = existing.get("sales_quote_id") or existing.get("quote_id")
-            ab_angebot = await db.sales_quotes.find_one(
-                {"id": ab_angebots_id},
-                {"_id": 0, "transport_costs": 1, "transport_provider": 1,
-                 "transport_calculation_data": 1},
-            ) if ab_angebots_id else None
-            ab_fracht_quelle = ab_angebot or existing
-            cliche_multipliers = await load_cliche_multipliers(db)
-            # Die AB geht an den Kunden — der Steuerfall haengt an ihm
-            # (AUDIT.md #17), nicht am Regelsatz.
-            ab_kunde = await steuer_kunde(db, existing.get("customer_id"))
-            if from_quote:
-                # Gleiche Logik wie `convert-to-confirmation`: nach der Freigabe
-                # zählt die über `selected_quantity` gewählte Variante.
-                subtotal, tax_amount, total_amount = recalculate_totals(
-                    items, quote_status="approved", cliche_multipliers=cliche_multipliers,
-                    customer=ab_kunde,
-                    transport_costs=await belegfracht(db, ab_fracht_quelle))
-            else:
-                subtotal = round(sum(float(it.get("total_price", 0) or 0) for it in items)
-                                 + sum_cliche(items, cliche_multipliers), 2)
-                tax_amount = round(subtotal * steuersatz(ab_kunde), 2)
-                total_amount = round(subtotal + tax_amount, 2)
+                # Preise aus dem Angebot holen — die Bestellung führt EK-Preise.
+                items, from_quote = await resolve_confirmation_items(db, existing)
+                # **Die Frei-Haus-Regel braucht die Transportkalkulation** und die
+                # steht am Angebot, nicht an der Bestellung. Ohne sie berechnete
+                # diese AB Fracht, die dem Kunden erlassen wurde (§5.6b).
+                ab_angebots_id = existing.get("sales_quote_id") or existing.get("quote_id")
+                ab_angebot = await db.sales_quotes.find_one(
+                    {"id": ab_angebots_id},
+                    {"_id": 0, "transport_costs": 1, "transport_provider": 1,
+                     "transport_calculation_data": 1},
+                ) if ab_angebots_id else None
+                ab_fracht_quelle = ab_angebot or existing
+                cliche_multipliers = await load_cliche_multipliers(db)
+                # Die AB geht an den Kunden — der Steuerfall haengt an ihm
+                # (AUDIT.md #17), nicht am Regelsatz.
+                ab_kunde = await steuer_kunde(db, existing.get("customer_id"))
+                if from_quote:
+                    # Gleiche Logik wie `convert-to-confirmation`: nach der Freigabe
+                    # zählt die über `selected_quantity` gewählte Variante.
+                    subtotal, tax_amount, total_amount = recalculate_totals(
+                        items, quote_status="approved", cliche_multipliers=cliche_multipliers,
+                        customer=ab_kunde,
+                        transport_costs=await belegfracht(db, ab_fracht_quelle))
+                else:
+                    subtotal = round(sum(float(it.get("total_price", 0) or 0) for it in items)
+                                     + sum_cliche(items, cliche_multipliers), 2)
+                    tax_amount = round(subtotal * steuersatz(ab_kunde), 2)
+                    total_amount = round(subtotal + tax_amount, 2)
             
-            confirmation = {
-                "id": str(uuid_module.uuid4()),
-                "confirmation_number": conf_number,
-                "purchase_order_id": order_id,
-                "order_number": existing.get("order_number"),
-                "project_number": existing.get("project_number"),
-                "sales_quote_id": existing.get("sales_quote_id") or existing.get("quote_id"),
-                "quote_number": existing.get("quote_number"),
-                "customer_id": existing.get("customer_id"),
-                "customer_name": existing.get("customer_name"),
-                "items": items,
-                "subtotal": subtotal,
-                "tax_amount": tax_amount,
-                "total_amount": total_amount,
-                "transport_costs": ab_fracht_quelle.get("transport_costs"),
-                "transport_provider": ab_fracht_quelle.get("transport_provider"),
-                # Ohne die Kalkulationsdaten liesse sich am Folgebeleg nicht
-                # mehr entscheiden, ob Frei Haus gilt.
-                "transport_calculation_data": ab_fracht_quelle.get("transport_calculation_data"),
-                "notes": existing.get("notes"),
-                "internal_notes": existing.get("internal_notes"),
-                "status": "confirmed",
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                "created_by": current_user.id
-            }
-            await db.order_confirmations.insert_one(confirmation)
+                confirmation = {
+                    "id": str(uuid_module.uuid4()),
+                    "confirmation_number": conf_number,
+                    "purchase_order_id": order_id,
+                    "order_number": existing.get("order_number"),
+                    "project_number": existing.get("project_number"),
+                    "sales_quote_id": existing.get("sales_quote_id") or existing.get("quote_id"),
+                    "quote_number": existing.get("quote_number"),
+                    "customer_id": existing.get("customer_id"),
+                    "customer_name": existing.get("customer_name"),
+                    "items": items,
+                    "subtotal": subtotal,
+                    "tax_amount": tax_amount,
+                    "total_amount": total_amount,
+                    "transport_costs": ab_fracht_quelle.get("transport_costs"),
+                    "transport_provider": ab_fracht_quelle.get("transport_provider"),
+                    # Ohne die Kalkulationsdaten liesse sich am Folgebeleg nicht
+                    # mehr entscheiden, ob Frei Haus gilt.
+                    "transport_calculation_data": ab_fracht_quelle.get("transport_calculation_data"),
+                    "notes": existing.get("notes"),
+                    "internal_notes": existing.get("internal_notes"),
+                    "status": "confirmed",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "created_by": current_user.id
+                }
+                try:
+                    await db.order_confirmations.insert_one(confirmation)
+                except DuplicateKeyError:
+                    # Unique-Index `confirmation_purchase_order` (server.py):
+                    # ein paralleler Aufruf ohne Angebot war schneller. Seine
+                    # AB gilt; die gezogene Nummer bleibt als Luecke (5.3).
+                    pass
         
-        # Auto-upgrade: Interessent → Kunde bei Auftragsbestätigung
-        from .helpers import generate_customer_number
+            # Auto-upgrade: Interessent → Kunde bei Auftragsbestätigung
+            from .helpers import generate_customer_number
         
-        # Collect all unique customer IDs (main + from items' source_customer_id for Sammelbestellungen)
-        customer_ids_to_check = set()
-        main_cid = existing.get("customer_id")
-        if main_cid:
-            customer_ids_to_check.add(main_cid)
-        for item in existing.get("items", []):
-            src_cid = item.get("source_customer_id")
-            if src_cid:
-                customer_ids_to_check.add(src_cid)
+            # Collect all unique customer IDs (main + from items' source_customer_id for Sammelbestellungen)
+            customer_ids_to_check = set()
+            main_cid = existing.get("customer_id")
+            if main_cid:
+                customer_ids_to_check.add(main_cid)
+            for item in existing.get("items", []):
+                src_cid = item.get("source_customer_id")
+                if src_cid:
+                    customer_ids_to_check.add(src_cid)
         
-        for cid in customer_ids_to_check:
-            customer = await db.customers.find_one({"id": cid}, {"_id": 0})
-            if customer and customer.get("customer_type") == "interessent":
-                new_number = await generate_customer_number()
-                await db.customers.update_one(
-                    {"id": cid},
-                    {"$set": {"customer_type": "kunde", "customer_number": new_number, "updated_at": datetime.now(timezone.utc).isoformat()}}
-                )
+            for cid in customer_ids_to_check:
+                customer = await db.customers.find_one({"id": cid}, {"_id": 0})
+                if customer and customer.get("customer_type") == "interessent":
+                    new_number = await generate_customer_number()
+                    await db.customers.update_one(
+                        {"id": cid},
+                        {"$set": {"customer_type": "kunde", "customer_number": new_number, "updated_at": datetime.now(timezone.utc).isoformat()}}
+                    )
     
     order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
     return order

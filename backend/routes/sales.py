@@ -21,6 +21,7 @@ from models import (
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers import (
+    ab_anlage_sperre,
     as_ids, optional_id,
     get_db, get_current_user,
     generate_inquiry_number, generate_quote_number,
@@ -1729,71 +1730,74 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
     # Die Gegenrichtung (Bestellung auf „bestellt") legt deshalb auch keine
     # zweite an, sondern übernimmt eine herrenlose AB dieses Angebots
     # (`helpers.adopt_orphan_confirmation`).
-    vorhandene = await confirmations_for_quote(db, quote_id)
-    if vorhandene:
-        nummern = ", ".join(c.get("confirmation_number") or "?" for c in vorhandene)
-        raise HTTPException(
-            status_code=400,
-            detail=(f"Zu diesem Angebot gibt es bereits die Auftragsbestätigung {nummern}. "
-                    "Eine zweite würde dieselben Positionen ein weiteres Mal bestätigen."),
-        )
+    # Pruefen und Anlegen je Angebot nacheinander (AUDIT.md #87): zwei
+    # gleichzeitige Klicks bestanden sonst beide die Pruefung.
+    async with ab_anlage_sperre(db, quote_id):
+        vorhandene = await confirmations_for_quote(db, quote_id)
+        if vorhandene:
+            nummern = ", ".join(c.get("confirmation_number") or "?" for c in vorhandene)
+            raise HTTPException(
+                status_code=400,
+                detail=(f"Zu diesem Angebot gibt es bereits die Auftragsbestätigung {nummern}. "
+                        "Eine zweite würde dieselben Positionen ein weiteres Mal bestätigen."),
+            )
 
-    confirmation_number = await generate_confirmation_number()
+        confirmation_number = await generate_confirmation_number()
 
-    # Recalculate totals
-    # Die Auftragsbestätigung bestätigt dem Kunden die **freigegebene** Menge —
-    # `quantity` trägt aber noch die angebotene Basismenge, die Freigabe steht in
-    # `selected_quantity`. Ohne diese Übernahme bestätigte die AB eine andere
-    # Menge als freigegeben (und der Auslager-Dialog rechnete mit der falschen).
-    items = [{**i, "quantity": effective_quantity(i)} for i in quote.get("items", [])]
-    quote_status = quote.get("status")
+        # Recalculate totals
+        # Die Auftragsbestätigung bestätigt dem Kunden die **freigegebene** Menge —
+        # `quantity` trägt aber noch die angebotene Basismenge, die Freigabe steht in
+        # `selected_quantity`. Ohne diese Übernahme bestätigte die AB eine andere
+        # Menge als freigegeben (und der Auslager-Dialog rechnete mit der falschen).
+        items = [{**i, "quantity": effective_quantity(i)} for i in quote.get("items", [])]
+        quote_status = quote.get("status")
 
-    # Fetch customer data for address and terms
-    customer = await db.customers.find_one({"id": quote.get("customer_id")}, {"_id": 0}) if quote.get("customer_id") else None
+        # Fetch customer data for address and terms
+        customer = await db.customers.find_one({"id": quote.get("customer_id")}, {"_id": 0}) if quote.get("customer_id") else None
 
-    subtotal, tax_amount, total_amount = recalculate_quote_totals(
-        items, quote_status, await load_cliche_multipliers(db), customer=customer,
-        transport_costs=await belegfracht(db, quote))
+        subtotal, tax_amount, total_amount = recalculate_quote_totals(
+            items, quote_status, await load_cliche_multipliers(db), customer=customer,
+            transport_costs=await belegfracht(db, quote))
 
-    # Use shared backfill on a temp copy to resolve delivery_address, payment_terms, delivery_terms
-    resolved = {
-        "delivery_address": quote.get("delivery_address"),
-        "payment_terms": quote.get("payment_terms"),
-        "delivery_terms": quote.get("delivery_terms"),
-    }
-    backfill_customer_data(resolved, customer)
-    delivery_address = resolved["delivery_address"]
-    payment_terms = resolved.get("payment_terms")
-    delivery_terms = resolved.get("delivery_terms")
+        # Use shared backfill on a temp copy to resolve delivery_address, payment_terms, delivery_terms
+        resolved = {
+            "delivery_address": quote.get("delivery_address"),
+            "payment_terms": quote.get("payment_terms"),
+            "delivery_terms": quote.get("delivery_terms"),
+        }
+        backfill_customer_data(resolved, customer)
+        delivery_address = resolved["delivery_address"]
+        payment_terms = resolved.get("payment_terms")
+        delivery_terms = resolved.get("delivery_terms")
     
-    confirmation = {
-        "id": str(uuid_module.uuid4()),
-        "confirmation_number": confirmation_number,
-        "project_number": quote.get("project_number"),
-        "sales_quote_id": quote_id,
-        "quote_number": quote.get("quote_number"),
-        "purchase_order_id": None,
-        "order_number": None,
-        "customer_id": quote.get("customer_id"),
-        "customer_name": quote.get("customer_name"),
-        "items": items,
-        "subtotal": subtotal,
-        "tax_amount": tax_amount,
-        "total_amount": total_amount,
-        "delivery_address": delivery_address,
-        "payment_terms": payment_terms,
-        "delivery_terms": delivery_terms,
-        "transport_costs": quote.get("transport_costs"),
-        "transport_provider": quote.get("transport_provider"),
-        "transport_calculation_data": quote.get("transport_calculation_data"),
-        "notes": quote.get("notes"),
-        "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
-        "status": "draft",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "created_by": current_user.id
-    }
+        confirmation = {
+            "id": str(uuid_module.uuid4()),
+            "confirmation_number": confirmation_number,
+            "project_number": quote.get("project_number"),
+            "sales_quote_id": quote_id,
+            "quote_number": quote.get("quote_number"),
+            "purchase_order_id": None,
+            "order_number": None,
+            "customer_id": quote.get("customer_id"),
+            "customer_name": quote.get("customer_name"),
+            "items": items,
+            "subtotal": subtotal,
+            "tax_amount": tax_amount,
+            "total_amount": total_amount,
+            "delivery_address": delivery_address,
+            "payment_terms": payment_terms,
+            "delivery_terms": delivery_terms,
+            "transport_costs": quote.get("transport_costs"),
+            "transport_provider": quote.get("transport_provider"),
+            "transport_calculation_data": quote.get("transport_calculation_data"),
+            "notes": quote.get("notes"),
+            "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
+            "status": "draft",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_by": current_user.id
+        }
     
-    await db.order_confirmations.insert_one(confirmation)
+        await db.order_confirmations.insert_one(confirmation)
     
     # Auto-upgrade: Interessent → Kunde bei Auftragsbestätigung
     customer_id = quote.get("customer_id")

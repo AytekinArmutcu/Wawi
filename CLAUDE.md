@@ -591,10 +591,14 @@ bleibt der Endpunkt allgemein (Tests hängen daran).
 > (AUDIT.md #14): `send_to_logistics` lehnt eine Position mit
 > `sent_to_logistics` ab, statt eine zweite Logistik-Position anzulegen oder
 > die Menge der vorhandenen absolut auf die Ist-Menge zu setzen. Das Kennzeichen
-> wird **nach** dem Insert gesetzt und wie jede Positionsänderung im
-> Wareneingang über seinen Feldpfad (`items.{i}.…`) geschrieben — nie mehr das
-> ganze `items`-Array, sonst löscht die zweite gleichzeitige Erfassung die
-> Menge der ersten.
+> wird seit 2026-09-24 **vor** dem Insert bedingt gesetzt (AUDIT.md #87) —
+> nur solange es noch nicht steht und Ist- und Mustermenge wie gelesen sind;
+> scheitert der Insert, geht es zurück. Vorher stand zwischen Prüfung und
+> Setzen der komplette Insert, und vier gleichzeitige Klicks legten vier
+> Positionen an. Geschrieben wird es wie jede Positionsänderung im
+> Wareneingang über seinen Feldpfad (`items.{i}.…`) — nie mehr das ganze
+> `items`-Array, sonst löscht die zweite gleichzeitige Erfassung die Menge
+> der ersten.
 >
 > **Die Felder des Wareneingangs stehen in keinem Modell** (`received_quantity`,
 > `sent_to_logistics`, `sample_quantity`, `delivered_quantity`,
@@ -999,6 +1003,14 @@ Drei Stellen schreiben nach `order_confirmations`:
   Angebots die Angebotspositionen dieser Bestellung schon abdeckt. Im Normalfall
   — je Bestellung eine eigene AB — greift das nicht, weil die ABs disjunkte
   Positionen tragen.
+- **Gleichzeitig hält der Schutz auch** (seit 2026-09-24, AUDIT.md #87).
+  Beide Wege prüfen und legen unter `helpers.ab_anlage_sperre(db, quote_id)`
+  an: eine kurze Sperre am Angebot (`ab_anlage_sperre` mit Token, 30 s
+  Verfall), auf die ein zweiter Aufruf bis zu 5 s wartet, bevor er mit 409
+  aufgibt. „Bestellt" nimmt sie **vor** dem Statuswechsel. Dazu ein partieller
+  Unique-Index `confirmation_purchase_order` (je Bestellung eine AB, herrenlose
+  ausgenommen) als Netz, vor allem für Bestellungen ohne Angebot. Vorher
+  ergaben vier gleichzeitige „Bestellt" vier ABs mit eigener Nummer.
 
 ### 5.6 Umsatzsteuer, Rechnungs-PDF und E-Rechnung
 

@@ -178,6 +178,19 @@ async def startup_event():
     except Exception as exc:
         logger.warning(f"Index sample_article_key nicht angelegt: {exc}")
 
+    # Je Bestellung genau eine Auftragsbestaetigung (AUDIT.md #87) - als Netz
+    # hinter der Anlage-Sperre am Angebot (`helpers.ab_anlage_sperre`), fuer
+    # Bestellungen ohne Angebot die einzige Sicherung. Partiell: herrenlose
+    # ABs aus "Angebot -> AB" tragen keine `purchase_order_id` und duerfen
+    # nebeneinander stehen. Bestehende Dubletten verhindern den Start nicht.
+    try:
+        await db.order_confirmations.create_index(
+            "purchase_order_id", unique=True, name="confirmation_purchase_order",
+            partialFilterExpression={"purchase_order_id": {"$type": "string"}},
+        )
+    except Exception as exc:
+        logger.warning(f"Index confirmation_purchase_order nicht angelegt: {exc}")
+
     # Belegnummern kommen aus persistenten Zählern (`routes/helpers/numbering.py`).
     # Der Unique-Index trägt die Nebenläufigkeit: legen zwei Anfragen denselben
     # Zähler gleichzeitig erstmalig an, scheitert eine und zieht stattdessen
