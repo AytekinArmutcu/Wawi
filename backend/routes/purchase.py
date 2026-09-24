@@ -21,6 +21,7 @@ from models import (
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
+from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
     assert_keine_negativen_betraege,
     ab_anlage_sperre, quote_id_of,
@@ -1962,7 +1963,7 @@ async def get_purchase_inquiry_email_preview_with_custom_text(inquiry_id: str, p
 
 
 @router.post("/purchase-inquiries/{inquiry_id}/send-email")
-async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send purchase inquiry via email with RPT info filtered by supplier"""
     from services import email_service
     import base64
@@ -1990,6 +1991,10 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     herkuenfte = await pruefe_empfaenger_liste(
         db, recipient_emails, current_user, alle_lieferanten=True, nur_ein_haus=True,
         fuer_lieferant=optional_id(email_data.get("filter_supplier_id"), "filter_supplier_id"))
+
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94).
+    await schutz.pruefen(db, current_user, belegart="purchase_inquiry", beleg_id=inquiry_id,
+                         empfaenger=recipient_emails, beleg="Die Einkaufsanfrage")
     
     language = email_data.get("language", "de")
     include_attachments = email_data.get("include_attachments", False)
@@ -2826,7 +2831,7 @@ async def preview_purchase_order_email(order_id: str, preview_data: dict = Body(
 
 
 @router.post("/purchase-orders/{order_id}/send-email")
-async def send_purchase_order_email(order_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+async def send_purchase_order_email(order_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send purchase order via email"""
     from services import email_service, pdf_service
 
@@ -2841,6 +2846,10 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     herkuenfte = await pruefe_empfaenger_liste(
         db, recipient_emails, current_user,
         lieferanten_ids=(order.get("supplier_id"),))
+
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94).
+    await schutz.pruefen(db, current_user, belegart="purchase_order", beleg_id=order_id,
+                         empfaenger=recipient_emails, beleg="Die Bestellung")
 
     language = email_data.get("language", "de")
     subject = clean_subject(email_data.get("subject"), f"Bestellung {order['order_number']}")

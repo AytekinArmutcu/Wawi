@@ -1703,6 +1703,17 @@ Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
 - Frontend: `shared/Versandprotokoll.jsx`, auf der Detailseite von Angebot, AB,
   Bestellung und Einkaufsanfrage. Die Rechnung hat keine Detailseite — dort
   steht es im Versand-Dialog.
+- **Bremse und Wiederholungsschutz** (seit 2026-09-25, AUDIT.md #94):
+  jeder der sechs Versender hängt an `Depends(versandschutz)`
+  (`helpers/versandschutz.py`) und ruft `schutz.pruefen(…)` **nach** der
+  Empfängerprüfung und **vor** dem Rendern. Ohne `RESEND_API_KEY` kommt das
+  503 jetzt, bevor ein PDF samt ZUGFeRD entsteht; je Nutzer höchstens
+  `MAIL_MAX_PER_USER` (30) Vorgänge in `MAIL_WINDOW_SECONDS` (600), sonst 429
+  mit `Retry-After`; derselbe Beleg an dieselbe Adresse, während der erste
+  Aufruf noch läuft (Doppelklick) oder innerhalb von 60 s nach einem
+  Protokolleintrag, ist ein 409. Die Abweichungs-Mail sperrt je **Position**
+  und ohne Protokollabgleich. Zähler im Prozess wie beim Login (`--workers 1`).
+  `tests/test_versandschutz.py` hält die Reihenfolge in allen sechs fest.
 - **Für `sent_emails` gibt es keine Löschfrist.** Das ist eine Entscheidung des
   Betreibers, keine Programmierfrage; sie steht offen in AUDIT.md Abschnitt C.
 
@@ -2298,6 +2309,7 @@ cd frontend && yarn install && yarn start   # craco start, Port 3000
 | `MAKE_PRICECALC_WEBHOOK_URL` | backend | Make.com-Webhook der Preiskalkulation. Lief bis 2026-09-09 direkt aus dem Browser, jetzt über `POST /price-calculations/webhook` |
 | `CORS_ORIGINS` | backend | kommagetrennt; leer ⇒ `localhost:3000` + `127.0.0.1:3000` (§7) |
 | `LOGIN_MAX_FAILURES_ACCOUNT`, `LOGIN_MAX_FAILURES_IP`, `LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL`, `LOGIN_FAILURE_WINDOW_SECONDS` | backend | Login-Bremse, Defaults 10 (Konto+IP) / 50 (IP) / 100 (Konto) / 900 (§5.8) |
+| `MAIL_MAX_PER_USER`, `MAIL_WINDOW_SECONDS` | backend | Versandbremse je Nutzer, Defaults 30 / 600 (§5.9a) |
 | `REACT_APP_BACKEND_URL` | frontend (Build-Arg) | leer ⇒ relatives `/api`; nur in `utils/apiClient.js` und `utils/downloadFile.js` gelesen |
 | `TEST_ADMIN_EMAIL`, `TEST_ADMIN_PASSWORD` | tests | Test-Login |
 

@@ -20,6 +20,7 @@ from models import (
     DecoratedArticle, DecoratedArticleCreate
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
+from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
     assert_keine_negativen_betraege,
     ab_anlage_sperre,
@@ -2087,7 +2088,7 @@ async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(def
 
 
 @router.post("/sales-quotes/{quote_id}/send-email")
-async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send sales quote via email"""
     from services import email_service, pdf_service
 
@@ -2104,6 +2105,10 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     recipient_emails = empfaenger_liste(email_data)
     herkuenfte = await pruefe_empfaenger_liste(
         db, recipient_emails, current_user, kunden_ids=(quote.get("customer_id"),))
+
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94).
+    await schutz.pruefen(db, current_user, belegart="sales_quote", beleg_id=quote_id,
+                         empfaenger=recipient_emails, beleg="Das Angebot")
 
     language = email_data.get("language", "de")
     subject = clean_subject(email_data.get("subject"), f"Angebot {quote['quote_number']}")
@@ -2825,7 +2830,7 @@ async def preview_order_confirmation_email(confirmation_id: str, preview_data: d
 
 
 @router.post("/order-confirmations/{confirmation_id}/send-email")
-async def send_order_confirmation_email(confirmation_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+async def send_order_confirmation_email(confirmation_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send order confirmation via email"""
     from services import email_service, pdf_service
 
@@ -2840,6 +2845,10 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     herkuenfte = await pruefe_empfaenger_liste(
         db, recipient_emails, current_user,
         kunden_ids=(confirmation.get("customer_id"),))
+
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94).
+    await schutz.pruefen(db, current_user, belegart="order_confirmation", beleg_id=confirmation_id,
+                         empfaenger=recipient_emails, beleg="Die Auftragsbestaetigung")
 
     language = email_data.get("language", "de")
     subject = clean_subject(email_data.get("subject"), f"Auftragsbestätigung {confirmation['confirmation_number']}")

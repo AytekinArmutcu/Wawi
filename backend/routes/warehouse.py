@@ -15,6 +15,7 @@ from models import User
 from utils.laufzettel import etiketten_text
 from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
+from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
     as_ids,
     get_db, get_current_user, generate_invoice_number,
@@ -886,7 +887,7 @@ async def render_deviation_email(data: dict = Body(...), current_user: User = De
 
 
 @router.post("/warehouse/incoming/send-deviation-email")
-async def send_deviation_email(data: dict = Body(...), current_user: User = Depends(get_current_user)):
+async def send_deviation_email(data: dict = Body(...), current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send the deviation email. Accepts pre-edited subject and body.
     
     Body: {
@@ -935,6 +936,15 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     # nicht der Wareneingang ueber diesen Endpunkt.
     herkunft = await pruefe_empfaenger(
         db, to_email, current_user, kunden_ids=(order.get("customer_id"),))
+
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94). Der
+    # Schluessel traegt die Position: zwei Abweichungen derselben Bestellung
+    # gehen legitim kurz nacheinander an denselben Kunden - deshalb auch kein
+    # Abgleich mit dem Protokoll, das die Position nicht kennt.
+    await schutz.pruefen(db, current_user, belegart="deviation",
+                         beleg_id="#".join((order_id, str(idx))),
+                         empfaenger=to_email, beleg="Die Abweichungs-Mail",
+                         protokoll_belegart="")
     subject = clean_subject(data.get("subject"), "Produktionsabweichung")
     # Jeder Textteil wird escaped (AUDIT.md #7): vorher landete der Rumpf
     # unverändert im HTML, und es ließen sich fremde Links und fremdes Layout

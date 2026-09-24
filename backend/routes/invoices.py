@@ -20,6 +20,7 @@ from models import (
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject, clean_text_block
 from utils.uploads import pruefe_upload
+from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
     assert_keine_negativen_betraege,
     as_ids, optional_id,
@@ -2733,7 +2734,7 @@ def rechnungs_mail_html(firma: str, kunde: str, nachricht, rechnungsnummer: str)
 
 
 @router.post("/invoices/{invoice_id}/send-email")
-async def send_invoice_email(invoice_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+async def send_invoice_email(invoice_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send invoice via email with PDF attachment"""
     import base64
     from services import email_service, pdf_service
@@ -2748,6 +2749,10 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     recipient_email = clean_recipient(email_data.get("recipient_email"))
     herkunft = await pruefe_empfaenger(
         db, recipient_email, current_user, kunden_ids=(invoice.get("customer_id"),))
+
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94).
+    await schutz.pruefen(db, current_user, belegart="invoice", beleg_id=invoice_id,
+                         empfaenger=recipient_email, beleg="Die Rechnung")
 
     subject = clean_subject(email_data.get("subject"), f"Rechnung {invoice['invoice_number']}")
 

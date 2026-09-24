@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 96 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 97 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Versandbremse und Schutz vor Doppelversand (Audit-Befund #94) – 2026-09-25
 - Transporttabelle im Angebots-PDF escaped (Audit-Befund #74) – 2026-09-25
 - Gespeicherte Stammdaten escaped im Mail-HTML (Audit-Befund #72) – 2026-09-25
 - Gescheiterte Auslagerung bucht den Bestand zurück (Audit-Befund #128) – 2026-09-25
