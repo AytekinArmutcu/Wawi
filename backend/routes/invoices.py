@@ -8,6 +8,8 @@ import html
 from datetime import datetime, timezone, timedelta
 from urllib.parse import quote
 
+from pymongo import ReturnDocument
+
 from models import (
     User, UserRole,
     Invoice, InvoiceCreate, InvoiceResponse, InvoiceItem, InvoiceStatus,
@@ -590,7 +592,13 @@ async def settle_credit_note(credit_note_id: str, data: dict = Body(...), curren
     else:
         update["settlement_status"] = "ausgezahlt"
     
-    await db.credit_notes.update_one({"id": credit_note_id}, {"$set": update})
+    # Nur, solange sie noch offen ist (AUDIT.md #68): sonst ueberschriebe
+    # dieser Aufruf eine Verrechnung, die `confirm-payment` gerade auf eine
+    # Rechnung angerechnet hat - der Betrag zaehlte dann doppelt.
+    geschrieben = await db.credit_notes.update_one(
+        {"id": credit_note_id, "settlement_status": "offen"}, {"$set": update})
+    if geschrieben.matched_count == 0:
+        raise HTTPException(status_code=400, detail="Gutschrift ist bereits verrechnet/ausgezahlt")
     return {"message": f"Gutschrift als {settlement_type} markiert", "settlement_status": update["settlement_status"]}
 
 
@@ -1591,121 +1599,224 @@ async def get_payment_info(invoice_id: str, current_user: User = Depends(get_cur
     }
 
 
+#: Auf diese Rechnungen geht keine Zahlung mehr (AUDIT.md #68). `storniert`
+#: ist ein Endstand, aus dem `assert_status_wechsel` keinen Weg heraus laesst -
+#: `confirm-payment` setzte ihn trotzdem auf `paid`. `cancelled` ist ueber die
+#: Oberflaeche nicht erreichbar, eine Zahlung darauf aber genauso sinnlos.
+KEINE_ZAHLUNG = ("storniert", "cancelled")
+
+#: Wie oft `confirm-payment` bei einer gleichzeitigen Zahlung neu liest, bevor
+#: es mit 409 aufgibt.
+ZAHLUNG_VERSUCHE = 5
+
+_GUTSCHRIFT_VERRECHNUNG = ("settlement_status", "settlement_type", "settled_invoice_id",
+                           "settled_invoice_number", "settled_date")
+
+
+def _getilgt(payments) -> float:
+    """Was die erfassten Zahlungen von der Forderung tilgen: Betrag,
+    verrechnete Gutschrift und gewaehrter Skonto."""
+    return sum(
+        (p.get("amount") or 0) + (p.get("credit_amount") or 0)
+        + ((p.get("skonto_amount") or 0) if p.get("skonto_applied") else 0)
+        for p in (payments or [])
+    )
+
+
+def _assert_zahlbar(invoice: dict) -> None:
+    """Die Oberflaeche bietet die Zahlung bei beidem schon nicht an
+    (`OutgoingInvoicesTab`); der Server sagt es jetzt auch."""
+    if invoice.get("is_storno"):
+        raise HTTPException(status_code=409,
+                            detail="Ein Storno-Beleg nimmt keine Zahlung an.")
+    status = invoice.get("status")
+    if status in KEINE_ZAHLUNG:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Die Rechnung ist {_status_text(status)} und nimmt keine Zahlung mehr an.",
+        )
+
+
+async def _gutschriften_reservieren(db, ids, invoice: dict) -> list:
+    """Gutschriften **zuerst** verrechnen, dann anrechnen (AUDIT.md #68).
+
+    Vorher wurde der Betrag aus der gelesenen Gutschrift angerechnet und die
+    Verrechnung danach ohne Blick aufs Ergebnis geschrieben. War sie
+    inzwischen anderweitig verrechnet oder ausgezahlt, zaehlte sie doppelt.
+    Dieselbe ID zweimal im Aufruf zaehlte ebenfalls doppelt.
+
+    Gibt die Gutschriften im Stand **vor** der Verrechnung zurueck - daraus
+    stellt `_gutschriften_freigeben` ihn wieder her.
+    """
+    jetzt = datetime.now(timezone.utc).isoformat()
+    reserviert = []
+    for cn_id in dict.fromkeys(ids or []):
+        vorher = await db.credit_notes.find_one_and_update(
+            {"id": cn_id, "settlement_status": "offen"},
+            {"$set": {
+                "settlement_status": "verrechnet",
+                "settlement_type": "verrechnung",
+                "settled_invoice_id": invoice["id"],
+                "settled_invoice_number": invoice.get("invoice_number"),
+                "settled_date": jetzt,
+                "updated_at": jetzt,
+            }},
+            projection={"_id": 0},
+            return_document=ReturnDocument.BEFORE,
+        )
+        if vorher is None:
+            await _gutschriften_freigeben(db, reserviert, invoice["id"])
+            gutschrift = await db.credit_notes.find_one(
+                {"id": cn_id}, {"_id": 0, "credit_note_number": 1})
+            if gutschrift is None:
+                raise HTTPException(status_code=404, detail=f"Gutschrift {cn_id} nicht gefunden")
+            raise HTTPException(
+                status_code=409,
+                detail=(f"Gutschrift {gutschrift.get('credit_note_number') or cn_id} ist nicht mehr "
+                        f"offen - sie wurde inzwischen verrechnet oder ausgezahlt. "
+                        f"Bitte den Dialog neu oeffnen."),
+            )
+        reserviert.append(vorher)
+    return reserviert
+
+
+async def _gutschriften_freigeben(db, reserviert: list, invoice_id: str) -> None:
+    """Die Verrechnung zuruecknehmen, wenn die Zahlung nicht zustande kommt."""
+    for vorher in reserviert:
+        await db.credit_notes.update_one(
+            {"id": vorher["id"], "settlement_status": "verrechnet",
+             "settled_invoice_id": invoice_id},
+            {"$set": {feld: vorher.get(feld) for feld in _GUTSCHRIFT_VERRECHNUNG}},
+        )
+
+
 @router.post("/invoices/{invoice_id}/confirm-payment")
 async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Zahlung bestätigen (Voll- oder Teilzahlung).
-    
+
     Body: {
         "amount": float,           # Gezahlter Betrag
         "skonto_applied": bool,    # Skonto abgezogen?
         "date": "2026-04-05",      # Zahlungsdatum (optional, default: heute)
         "notes": "...",            # Freitext
         "credit_note_ids": ["..."] # Verrechnung mit Gutschriften (optional)
-        "is_full_payment": bool    # true = Rechnung komplett bezahlt setzen
+        "is_full_payment": bool    # true = Rechnung komplett bezahlt setzen (default: false)
     }
     """
     db = get_db()
-    
-    invoice = await db.invoices.find_one({"id": invoice_id})
+
+    invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
     if not invoice:
         raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
-    
+    _assert_zahlbar(invoice)
+
     amount = data.get("amount", 0)
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+        raise HTTPException(status_code=422, detail="amount muss eine Zahl sein")
+    if amount < 0:
+        raise HTTPException(status_code=422, detail="amount darf nicht negativ sein")
     skonto_applied = data.get("skonto_applied", False)
     payment_date = data.get("date") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     notes = data.get("notes", "")
-    credit_note_ids = data.get("credit_note_ids", [])
-    is_full_payment = data.get("is_full_payment", True)
+    # Voll bezahlt nur auf ausdruecklichen Wunsch (AUDIT.md #68). Der Default
+    # `True` machte jede Zahlung ohne das Feld zur Vollzahlung; die Oberflaeche
+    # schickt es immer mit.
+    is_full_payment = bool(data.get("is_full_payment", False))
     payment_method = data.get("payment_method", "")
-    
-    # Skonto gehoert zu **dieser** Zahlung, nicht zur ganzen Rechnung
-    # (AUDIT.md #31). Vorher stand hier `gross * pct`, also der Skonto auf den
-    # vollen Rechnungsbetrag - und das je Zahlung. Zwei Teilzahlungen mit
-    # Skonto zaehlten ihn damit doppelt in `paid_amount`, und die Rechnung galt
-    # als ueberzahlt, obwohl Geld fehlte.
-    #
-    # Wer 2 % Skonto zieht, ueberweist 98 % der Forderung: die Zahlung tilgt
-    # `betrag / (1 - satz)`, und die Differenz ist der gewaehrte Skonto.
-    gross = await invoice_gross(db, invoice)
+
+    # Gutschriften zuerst verbindlich verrechnen, dann den Betrag anrechnen.
+    gutschriften = await _gutschriften_reservieren(db, data.get("credit_note_ids"), invoice)
+    credit_note_ids = [cn["id"] for cn in gutschriften]
+    credit_total = 0.0
+    for cn in gutschriften:
+        # Gutschriftsbetrag aus derselben Quelle wie der Beleg (AUDIT.md #17).
+        credit_total += await invoice_gross(db, cn)
+
     skonto_pct = invoice.get("skonto_percentage") or 0
 
-    bereits_getilgt = sum(
-        (p.get("amount") or 0) + (p.get("credit_amount") or 0)
-        + ((p.get("skonto_amount") or 0) if p.get("skonto_applied") else 0)
-        for p in (invoice.get("payments") or [])
-    )
-    offen = max(0.0, gross - bereits_getilgt)
+    # Die Zahlungsliste wird nur geschrieben, solange sie so lang ist wie
+    # gelesen (AUDIT.md #68). Vorher: lesen, in Python anhaengen, absolut
+    # zurueckschreiben - von zwei gleichzeitigen Teilzahlungen verschwand eine,
+    # und `paid_amount` stimmte nicht mehr. Bei einem Konflikt wird neu gelesen
+    # und neu gerechnet; Skonto-Deckel und offener Betrag haengen am Bestand.
+    for _ in range(ZAHLUNG_VERSUCHE):
+        if invoice is None:
+            await _gutschriften_freigeben(db, gutschriften, invoice_id)
+            raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
+        try:
+            _assert_zahlbar(invoice)
+        except HTTPException:
+            await _gutschriften_freigeben(db, gutschriften, invoice_id)
+            raise
 
-    # Gutschrift-Beträge berechnen
-    credit_total = 0.0
-    if credit_note_ids:
-        for cn_id in credit_note_ids:
-            cn = await db.credit_notes.find_one({"id": cn_id, "settlement_status": "offen"}, {"_id": 0})
-            if cn:
-                cn_items = cn.get("items", [])
-                # Gutschriftsbetrag aus derselben Quelle wie der Beleg (AUDIT.md #17).
-                cn_gross = await invoice_gross(db, cn)
-                credit_total += cn_gross
-    
-    skonto_amount = 0.0
-    if skonto_applied and 0 < skonto_pct < 100:
-        satz = skonto_pct / 100
-        skonto_amount = round((amount / (1 - satz)) - amount, 2)
-        # Nie mehr, als noch offen ist: sonst waere die Rechnung durch Rundung
-        # ueberzahlt.
-        skonto_amount = max(0.0, min(skonto_amount, round(offen - amount - credit_total, 2)))
-    
-    # Neue Zahlung zur Zahlungsliste hinzufügen
-    payment_entry = {
-        "date": payment_date,
-        "amount": amount,
-        "credit_amount": round(credit_total, 2),
-        "skonto_applied": skonto_applied,
-        "skonto_amount": skonto_amount,
-        "payment_method": payment_method,
-        "notes": notes,
-        "credit_note_ids": credit_note_ids,
-        "created_by": current_user.id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    
-    payments = invoice.get("payments", [])
-    payments.append(payment_entry)
-    total_paid = sum(p.get("amount", 0) + p.get("credit_amount", 0) for p in payments)
-    total_paid += sum(p.get("skonto_amount", 0) for p in payments if p.get("skonto_applied"))
-    
-    update = {
-        "payments": payments,
-        "paid_amount": total_paid,
-        "paid_date": payment_date,
-        "skonto_applied": skonto_applied,
-        "skonto_amount": skonto_amount,
-        "payment_notes": notes,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    
-    if credit_note_ids:
-        existing_ids = invoice.get("applied_credit_note_ids", [])
-        update["applied_credit_note_ids"] = list(set(existing_ids + credit_note_ids))
-        # Gutschriften als verrechnet markieren
-        for cn_id in credit_note_ids:
-            await db.credit_notes.update_one(
-                {"id": cn_id, "settlement_status": "offen"},
-                {"$set": {
-                    "settlement_status": "verrechnet",
-                    "settlement_type": "verrechnung",
-                    "settled_invoice_id": invoice_id,
-                    "settled_invoice_number": invoice.get("invoice_number"),
-                    "settled_date": datetime.now(timezone.utc).isoformat(),
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                }}
-            )
-    
-    if is_full_payment:
-        update["status"] = "paid"
-    
-    await db.invoices.update_one({"id": invoice_id}, {"$set": update})
-    
+        # Skonto gehoert zu **dieser** Zahlung, nicht zur ganzen Rechnung
+        # (AUDIT.md #31). Vorher stand hier `gross * pct`, also der Skonto auf den
+        # vollen Rechnungsbetrag - und das je Zahlung. Zwei Teilzahlungen mit
+        # Skonto zaehlten ihn damit doppelt in `paid_amount`, und die Rechnung galt
+        # als ueberzahlt, obwohl Geld fehlte.
+        #
+        # Wer 2 % Skonto zieht, ueberweist 98 % der Forderung: die Zahlung tilgt
+        # `betrag / (1 - satz)`, und die Differenz ist der gewaehrte Skonto.
+        payments = list(invoice.get("payments") or [])
+        gross = await invoice_gross(db, invoice)
+        bereits_getilgt = _getilgt(payments)
+        offen = max(0.0, gross - bereits_getilgt)
+
+        skonto_amount = 0.0
+        if skonto_applied and 0 < skonto_pct < 100:
+            satz = skonto_pct / 100
+            skonto_amount = round((amount / (1 - satz)) - amount, 2)
+            # Nie mehr, als noch offen ist: sonst waere die Rechnung durch Rundung
+            # ueberzahlt.
+            skonto_amount = max(0.0, min(skonto_amount, round(offen - amount - credit_total, 2)))
+
+        payment_entry = {
+            "date": payment_date,
+            "amount": amount,
+            "credit_amount": round(credit_total, 2),
+            "skonto_applied": skonto_applied,
+            "skonto_amount": skonto_amount,
+            "payment_method": payment_method,
+            "notes": notes,
+            "credit_note_ids": credit_note_ids,
+            "created_by": current_user.id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        payments.append(payment_entry)
+        total_paid = _getilgt(payments)
+
+        update = {
+            "payments": payments,
+            "paid_amount": total_paid,
+            "paid_date": payment_date,
+            "skonto_applied": skonto_applied,
+            "skonto_amount": skonto_amount,
+            "payment_notes": notes,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if is_full_payment:
+            update["status"] = "paid"
+        if credit_note_ids:
+            bisher = invoice.get("applied_credit_note_ids") or []
+            update["applied_credit_note_ids"] = list(dict.fromkeys(bisher + credit_note_ids))
+
+        geschrieben = await db.invoices.update_one(
+            {"id": invoice_id,
+             "status": {"$nin": list(KEINE_ZAHLUNG)},
+             "$expr": {"$eq": [{"$size": {"$ifNull": ["$payments", []]}},
+                               len(payments) - 1]}},
+            {"$set": update},
+        )
+        if geschrieben.matched_count:
+            break
+        invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
+    else:
+        await _gutschriften_freigeben(db, gutschriften, invoice_id)
+        raise HTTPException(
+            status_code=409,
+            detail="Zur Rechnung wurden gerade weitere Zahlungen erfasst. Bitte erneut versuchen.",
+        )
+
     return {
         "message": "Zahlung bestätigt",
         "total_paid": total_paid,

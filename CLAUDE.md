@@ -1043,6 +1043,21 @@ Seit 2026-09-09 (AUDIT.md #13) hat die Rechnung eine Richtung. Drei Wächter in
   Betrag — über `PUT /invoices/{id}` gesetzt, entstand vorher eine
   Schlussrechnung mit einer Zahlung, die nie eingegangen war. Beide Felder,
   weil eine Rechnung mit Teil-Vorkasse bearbeitbar bleibt.
+- **Zahlungen** (`confirm-payment`, seit 2026-09-24, AUDIT.md #68):
+  - Eine `storniert`e Rechnung und ein Storno-Beleg (`is_storno`) nehmen keine
+    mehr an (409). Vorher stand die stornierte Rechnung danach auf `paid`.
+  - **`is_full_payment` ist im Zweifel `False`.** Die Oberfläche schickt es
+    immer mit; wer die API ohne das Feld ruft, erfasst eine Teilzahlung.
+  - Die Zahlungsliste wird nur geschrieben, solange sie so lang ist wie
+    gelesen. Sonst liest der Endpunkt neu und rechnet neu (bis zu fünfmal).
+    Vorher blieb von vier gleichzeitigen Teilzahlungen eine übrig.
+  - **Gutschriften erst verrechnen, dann anrechnen.** Jede wird bedingt von
+    `offen` auf `verrechnet` gesetzt; greift das bei einer nicht, kommt 409,
+    und die schon verrechneten gehen auf ihren alten Stand zurück. Dasselbe
+    gilt, wenn die Zahlung danach scheitert. `PUT /credit-notes/{id}/settle`
+    schreibt ebenfalls nur noch auf eine offene Gutschrift.
+  - **Nicht geprüft** wird, ob die Gutschrift zum Kunden der Rechnung gehört —
+    die Oberfläche bietet nur dessen offene an.
 - **Folge für Tests:** Belege in einem Endzustand lassen sich nicht mehr über
   die API aufräumen. `test_invoice_status_guards.py` räumt deshalb direkt über
   die Datenbank auf, gefiltert über eine eigene Laufmarke in `notes`.
