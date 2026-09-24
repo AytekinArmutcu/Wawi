@@ -236,9 +236,50 @@ def empfaenger_liste(email_data: dict) -> list:
     return adressen
 
 
+async def lieferanten_je_adresse(db) -> tuple:
+    """``({adresse: {lieferant_id}}, {domain: {lieferant_id}})`` ueber den
+    ganzen Lieferantenstamm - fuer `nur_ein_haus` (AUDIT.md #140)."""
+    projektion = {"_id": 0, "id": 1, "contacts": 1}
+    projektion.update({f: 1 for f in LIEFERANTEN_MAILFELDER})
+    je_adresse: dict = {}
+    je_domain: dict = {}
+    for lieferant in await db.suppliers.find({}, projektion).to_list(None):
+        for adresse in _sammle(lieferant, LIEFERANTEN_MAILFELDER):
+            je_adresse.setdefault(adresse, set()).add(lieferant.get("id"))
+            domain = domain_von(adresse)
+            if domain and domain not in FREEMAIL:
+                je_domain.setdefault(domain, set()).add(lieferant.get("id"))
+    return je_adresse, je_domain
+
+
+def haeuser_der_mail(herkuenfte: dict, je_adresse: dict, je_domain: dict,
+                     eigene_domains=frozenset()) -> list:
+    """Je externer Adresse die Lieferanten, zu denen sie gehoeren kann.
+
+    Stammadresse -> die Lieferanten, bei denen sie steht; Domain -> die
+    Lieferanten dieser Domain; frei (nur Admins) -> niemand. Interne Adressen
+    fehlen, ebenso die auf der **eigenen** Domain (die Kollegin ohne Zugang):
+    eine Kopie ans eigene Haus verraet keinem Lieferanten etwas.
+    """
+    haeuser = []
+    for adresse, herkunft in herkuenfte.items():
+        klein = adresse.strip().lower()
+        if herkunft == INTERN or domain_von(klein) in eigene_domains:
+            continue
+        if herkunft == STAMM:
+            haeuser.append(set(je_adresse.get(klein, set())))
+        elif herkunft == DOMAIN:
+            haeuser.append(set(je_domain.get(domain_von(klein), set())))
+        else:
+            haeuser.append(set())
+    return haeuser
+
+
 async def pruefe_empfaenger_liste(db, adressen, current_user: User, *,
                                   kunden_ids=(), lieferanten_ids=(),
-                                  alle_lieferanten: bool = False) -> dict:
+                                  alle_lieferanten: bool = False,
+                                  nur_ein_haus: bool = False,
+                                  fuer_lieferant: str = None) -> dict:
     """``{adresse: herkunft}`` fuer mehrere Empfaenger derselben Mail.
 
     **Jede** Adresse wird geprueft, nicht nur die erste - sonst haette eine
@@ -262,6 +303,29 @@ async def pruefe_empfaenger_liste(db, adressen, current_user: User, *,
                 and current_user.role != UserRole.ADMIN:
             raise HTTPException(status_code=403, detail=_ABSAGE.format(adresse=adresse))
         herkuenfte[adresse] = herkunft
+
+    if nur_ein_haus:
+        # **Eine Mail, ein Lieferant** (AUDIT.md #140). Mehrere Adressen gehen
+        # in **eine** Mail und sehen einander im `To`. Bei der Einkaufsanfrage
+        # ist jede Lieferantenadresse zulaessig (`alle_lieferanten`) - dass eine
+        # Mail nur an ein Haus geht, stellte bisher allein die Oberflaeche
+        # sicher. Ein Aufruf mit zwei Lieferanten zeigte beiden, dass dieselbe
+        # Anfrage beim Wettbewerber liegt, und gab ihnen ihre Adressen.
+        je_adresse, je_domain = await lieferanten_je_adresse(db)
+        eigene = {d for d in (domain_von(a) for a in interne) if d and d not in FREEMAIL}
+        haeuser = haeuser_der_mail(herkuenfte, je_adresse, je_domain, eigene)
+        if len(haeuser) > 1 and not set.intersection(*haeuser):
+            raise HTTPException(status_code=422, detail=(
+                "Eine Anfrage geht je Lieferant als eigene Mail - die Empfaenger "
+                "gehoeren zu verschiedenen Lieferanten oder lassen sich keinem "
+                "zuordnen. Bitte je Lieferant einzeln versenden."))
+        # Der Inhalt ist auf **einen** Lieferanten zugeschnitten
+        # (`filter_supplier_id`): Positionen, Druckdaten, Hinweise. Eine
+        # Adresse eines anderen Hauses bekaeme sonst dessen Anfrage.
+        if fuer_lieferant and any(fuer_lieferant not in h for h in haeuser):
+            raise HTTPException(status_code=422, detail=(
+                "Die Mail ist auf einen Lieferanten zugeschnitten, mindestens ein "
+                "Empfaenger gehoert aber nicht zu ihm."))
     return herkuenfte
 
 

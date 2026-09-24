@@ -1696,6 +1696,16 @@ Antwort ging nur an einen von beiden.
 > gemeinsame Mail zeigte Lieferant A, dass dieselbe Anfrage beim Wettbewerber
 > liegt. Das ist der eigentliche Grund, warum die Gruppierung existiert — nicht
 > die Zahl der Mails.
+>
+> **Der Server prüft das auch** (seit 2026-09-24, AUDIT.md #140) — vorher
+> stand es allein in der Oberfläche. Der Versand der Einkaufsanfrage ruft
+> `pruefe_empfaenger_liste(…, nur_ein_haus=True, fuer_lieferant=filter_supplier_id)`:
+> alle externen Adressen eines Aufrufs müssen einem gemeinsamen Lieferanten
+> zugeordnet sein (Stammadresse oder dessen Domain), sonst 422; steht
+> `filter_supplier_id`, muss es genau dieser sein — der Inhalt ist auf ihn
+> zugeschnitten. Interne Adressen und die eigene Domain zählen nicht mit;
+> eine freie Adresse (nur Admins) lässt sich keinem Haus zuordnen und geht
+> nur allein.
 
 | Beleg | Bündelung |
 |---|---|

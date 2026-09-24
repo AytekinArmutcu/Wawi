@@ -1977,8 +1977,12 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     # mehrere Haeuser, und keines davon darf sehen, dass dieselbe Anfrage beim
     # Wettbewerber liegt. Hier kommt deshalb je Lieferant ein eigener Aufruf an.
     recipient_emails = empfaenger_liste(email_data)
+    # Und der Server prueft es jetzt auch (AUDIT.md #140): alle externen
+    # Adressen eines Aufrufs muessen zu einem Lieferanten gehoeren - zu dem,
+    # fuer den der Inhalt zugeschnitten ist, wenn `filter_supplier_id` steht.
     herkuenfte = await pruefe_empfaenger_liste(
-        db, recipient_emails, current_user, alle_lieferanten=True)
+        db, recipient_emails, current_user, alle_lieferanten=True, nur_ein_haus=True,
+        fuer_lieferant=optional_id(email_data.get("filter_supplier_id"), "filter_supplier_id"))
     
     language = email_data.get("language", "de")
     include_attachments = email_data.get("include_attachments", False)
