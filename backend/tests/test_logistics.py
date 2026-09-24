@@ -78,17 +78,18 @@ class TestPackingItems(TestAuth):
         item_id = create_resp.json()["id"]
         
         # Update
+        # Ohne `status`: den gibt es nicht ("verpackt"), und der Status einer
+        # Lagerposition wechselt seit AUDIT.md #78 nur ueber ihre Aktionen - siehe
+        # test_status_wechsel_nur_ueber_aktionen.py.
         update_payload = {
             "quantity_packed": 25,
             "pack_type": "palette",
-            "status": "verpackt"
         }
         update_resp = requests.put(f"{BASE_URL}/api/packing-items/{item_id}", json=update_payload, headers=headers)
         assert update_resp.status_code == 200
         updated = update_resp.json()
         assert updated["quantity_packed"] == 25
         assert updated["pack_type"] == "palette"
-        assert updated["status"] == "verpackt"
         print(f"PUT /api/packing-items/{item_id}: Updated successfully")
         
         # Verify with GET

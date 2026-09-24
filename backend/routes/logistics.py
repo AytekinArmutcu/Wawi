@@ -291,6 +291,27 @@ async def create_packing_item(data: PackingItemCreate, current_user: User = Depe
 @router.put("/packing-items/{item_id}", response_model=PackingItem)
 async def update_packing_item(item_id: str, data: PackingItemUpdate, current_user: User = Depends(get_current_user)):
     db = get_db()
+    # **Lagerware** wechselt den Status nur ueber ihre Aktionen (AUDIT.md #78):
+    # Auslagern, Korrektur, Planung aufheben. Per `PUT` verschwand sie mit
+    # `"versendet"` ohne Bewegung aus dem Bestand (`STOCK_STATUSES` zaehlt
+    # `versendet` nicht), und `"offen"` holte laengst versendete Ware zurueck.
+    # Dasselbe gilt fuer eine fuer eine geplante Auslagerung reservierte
+    # Position. Die Pickliste schickt den Status beim Speichern unveraendert
+    # mit - das bleibt erlaubt. Kundenpositionen bleiben, wie sie waren.
+    if data.status is not None:
+        vorher = await db.packing_items.find_one(
+            {"id": item_id}, {"_id": 0, "status": 1, "customer_id": 1, "planned_customer_id": 1})
+        if vorher is None:
+            raise HTTPException(status_code=404, detail="Packing item not found")
+        if data.status != vorher.get("status"):
+            lager = await _ensure_warehouse_customer(db)
+            if vorher.get("planned_customer_id") or (
+                    lager and vorher.get("customer_id") == lager["id"]):
+                raise HTTPException(
+                    status_code=409,
+                    detail=("Lagerware wechselt den Status nur ueber Auslagern, Korrektur oder "
+                            "Planung aufheben - nicht ueber das Bearbeiten."),
+                )
     update_data = {k: v for k, v in data.dict().items() if v is not None}
     update_data["updated_at"] = datetime.now(timezone.utc)
     result = await db.packing_items.update_one({"id": item_id}, {"$set": update_data})

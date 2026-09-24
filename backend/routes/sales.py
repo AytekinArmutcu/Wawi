@@ -1352,6 +1352,12 @@ async def get_order_confirmation(confirmation_id: str, current_user: User = Depe
     return await mit_namen(db, confirmation)
 
 
+#: Status einer Auftragsbestaetigung (AUDIT.md #78): die Auswahl der
+#: Detailseite, `confirmed` aus "Bestellt", `draft` aus "Angebot -> AB" und
+#: `pending` aus der Schnellanlage einer Bestellung.
+AB_STATUS = ("draft", "pending", "confirmed", "sent", "cancelled")
+
+
 @router.put("/order-confirmations/{confirmation_id}")
 async def update_order_confirmation(confirmation_id: str, confirmation_data: dict, current_user: User = Depends(get_current_user)):
     """Update an order confirmation"""
@@ -1365,6 +1371,17 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
     # `audit_log` und `folder_name` setzt der Endpunkt selbst und stehen
     # deshalb auf der Sperrliste.
     confirmation_data = filter_update(confirmation_data, OrderConfirmation, CONFIRMATION_GESPERRT)
+    # Nur die Status, die es gibt (AUDIT.md #78) - vorher nahm das Feld jeden
+    # Text, und eine AB mit unbekanntem Status fiel aus jedem Filter.
+    # Geprueft wird nur ein **Wechsel** - ein Altbeleg mit exotischem Status
+    # laesst sich weiter speichern, ohne ihn anzufassen.
+    if ("status" in confirmation_data
+            and confirmation_data["status"] != existing.get("status")
+            and confirmation_data["status"] not in AB_STATUS):
+        raise HTTPException(
+            status_code=422,
+            detail=f"status: erlaubt sind {', '.join(AB_STATUS)}",
+        )
     # Die Entnahmefelder gehoeren `pick-stock` (AUDIT.md #62): aus ihnen
     # rechnet die naechste Auslagerung die offene Menge. Und eine bereits
     # ausgelagerte Position darf nicht verschwinden - neu angelegt gaelte sie

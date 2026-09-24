@@ -2,7 +2,7 @@
 Purchase Models für das ERP-System (Einkaufsanfragen, Bestellungen)
 """
 from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime, timezone
 import uuid
 
@@ -219,9 +219,16 @@ class PurchaseOrder(BaseModel):
     audit_log: List[Dict[str, Any]] = []
 
 
+#: Status einer Bestellung (AUDIT.md #78). `merged` entsteht nur beim
+#: Zusammenfuehren, `cancelled` setzt kein Endpunkt - beide sperrt
+#: `PUT /purchase-orders/{id}` in beide Richtungen.
+PurchaseOrderStatus = Literal["draft", "pending", "ordered", "delivered", "completed",
+                              "merged", "cancelled"]
+
+
 class PurchaseOrderUpdate(BaseModel):
     """Update DTO für Einkaufsbestellung"""
-    status: Optional[str] = None
+    status: Optional[PurchaseOrderStatus] = None
     notes: Optional[str] = None
     internal_notes: Optional[str] = None
     items: Optional[List[QuoteItem]] = None

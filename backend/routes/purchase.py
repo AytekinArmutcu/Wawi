@@ -645,6 +645,10 @@ async def get_purchase_order(order_id: str, current_user: User = Depends(get_cur
     return await mit_namen(db, order)
 
 
+#: Status, die `PUT /purchase-orders/{id}` weder setzt noch verlaesst (AUDIT.md #78).
+STATUS_NICHT_PER_PUT = ("merged", "cancelled")
+
+
 @router.put("/purchase-orders/{order_id}")
 async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate, current_user: User = Depends(get_current_user)):
     """Update a purchase order"""
@@ -653,6 +657,20 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
     existing = await db.purchase_orders.find_one({"id": order_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Purchase order not found")
+    # `merged` und `cancelled` sind keine Status, die man per Formular setzt
+    # oder verlaesst (AUDIT.md #78): `merged` entsteht nur beim
+    # Zusammenfuehren (mit `merged_into`), `cancelled` setzt kein Endpunkt.
+    # Vorher hob "cancelled" die Doppelbestell-Sperre auf, und "merged" ohne
+    # `merged_into` liess die Bestellung aus allen Filtern fallen; umgekehrt
+    # holte ein beliebiger Status eine zusammengefuehrte Bestellung zurueck.
+    if order_update.status is not None and order_update.status != existing.get("status"):
+        if order_update.status in STATUS_NICHT_PER_PUT or existing.get("status") in STATUS_NICHT_PER_PUT:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"Status '{existing.get('status')}' -> '{order_update.status}' ist hier nicht "
+                        "moeglich: zusammengefuehrte oder stornierte Bestellungen wechseln den "
+                        "Status nicht ueber das Formular."),
+            )
     
     update_data = {}
     if order_update.status is not None:

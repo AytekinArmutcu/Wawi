@@ -610,6 +610,18 @@ bleibt der Endpunkt allgemein (Tests hängen daran).
 > einer Position — die Ist-Menge (AUDIT.md #61). Wer einen weiteren Endpunkt
 > baut, der ein ganzes Positions-Array ersetzt, nimmt denselben Helfer.
 
+> **Lagerware wechselt ihren Status nicht über `PUT /packing-items/{id}`**
+> (seit 2026-09-24, AUDIT.md #78) — nur über Auslagern, Korrektur und Planung
+> aufheben (409 sonst; ebenso für eine für eine geplante Auslagerung
+> reservierte Position). Vorher verschwand sie mit `"versendet"` ohne Bewegung
+> aus dem Bestand, und `"offen"` holte versendete Ware zurück. Unverändert
+> mitgeschickt (so speichert die Pickliste) bleibt erlaubt, Kundenpositionen
+> ebenso. Die Status aller vier Update-Modelle sind `Literal`
+> (`PackingItemStatus`, `FreightStatus`, `DeliveryNoteStatus` in
+> `models/logistics.py`, `PurchaseOrderStatus` in `models/purchase.py`);
+> `merged`/`cancelled` setzt und verlässt eine Bestellung nicht per `PUT`,
+> und die AB prüft einen **Wechsel** gegen `sales.AB_STATUS`.
+
 Weil Lagerware damit nicht mehr über die Pickliste erreichbar ist, gibt es im
 Lagerbestand-Tab je Einzelposition **Menge korrigieren**
 (`POST /packing-items/lager-correct`, absolute Menge wie bei der Muster-Korrektur)
