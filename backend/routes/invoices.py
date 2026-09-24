@@ -583,15 +583,32 @@ async def settle_credit_note(credit_note_id: str, data: dict = Body(...), curren
         invoice_id = data.get("invoice_id")
         if not invoice_id:
             raise HTTPException(status_code=400, detail="invoice_id erforderlich für Verrechnung")
-        invoice = await db.invoices.find_one({"id": invoice_id})
+        invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
         if not invoice:
             raise HTTPException(status_code=404, detail="Verrechnungsrechnung nicht gefunden")
-        update["settlement_status"] = "verrechnet"
-        update["settled_invoice_id"] = invoice_id
-        update["settled_invoice_number"] = invoice.get("invoice_number")
-    else:
-        update["settlement_status"] = "ausgezahlt"
-    
+        # Die Verrechnung tilgt die Rechnung (AUDIT.md #89). Vorher stand sie
+        # nur an der Gutschrift: die Rechnung behielt ihren vollen offenen
+        # Betrag und wurde gemahnt. Jetzt derselbe Weg wie `confirm-payment`
+        # mit `credit_note_ids` - Kundenvergleich, bedingte Verrechnung,
+        # Zahlungseintrag mit dem Gutschriftbetrag, Rueckbau bei Fehlschlag.
+        _assert_zahlbar(invoice)
+        gutschriften = await _gutschriften_reservieren(db, [credit_note_id], invoice)
+        ergebnis = await _zahlung_buchen(
+            db, invoice, amount=0, skonto_applied=False,
+            payment_date=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            notes=f"Gutschrift {cn.get('credit_note_number') or credit_note_id} verrechnet",
+            gutschriften=gutschriften, is_full_payment=None, payment_method="",
+            nutzer_id=current_user.id, kopffelder=False,
+        )
+        return {
+            "message": f"Gutschrift mit Rechnung {invoice.get('invoice_number')} verrechnet",
+            "settlement_status": "verrechnet",
+            "credit_amount": ergebnis["credit_amount"],
+            "invoice_total_paid": ergebnis["total_paid"],
+            "invoice_status": ergebnis["status"],
+        }
+    update["settlement_status"] = "ausgezahlt"
+
     # Nur, solange sie noch offen ist (AUDIT.md #68): sonst ueberschriebe
     # dieser Aufruf eine Verrechnung, die `confirm-payment` gerade auf eine
     # Rechnung angerechnet hat - der Betrag zaehlte dann doppelt.
@@ -1568,7 +1585,12 @@ async def get_payment_info(invoice_id: str, current_user: User = Depends(get_cur
             })
             total_credit += cn_gross
     
-    remaining = gross_total - total_paid
+    # Offen ist, was nicht getilgt ist - Zahlung, verrechnete Gutschrift und
+    # gewaehrter Skonto, dieselbe Rechnung wie `paid_amount` (AUDIT.md #89).
+    # Vorher zaehlte hier nur der Barbetrag: nach einer Verrechnung stand der
+    # Gutschriftbetrag im Dialog abgezogen darueber, der Restbetrag darunter
+    # aber unveraendert - und genau der wird als Zahlbetrag vorgeschlagen.
+    remaining = gross_total - _getilgt(payments)
     expected_with_skonto = remaining - skonto_amount if within_skonto else remaining
     
     return {
@@ -1637,6 +1659,11 @@ def _assert_zahlbar(invoice: dict) -> None:
         )
 
 
+def _gleicher_kunde(gutschrift: dict, invoice: dict) -> bool:
+    """`None` und `""` sind dieselbe Aussage: kein Kunde."""
+    return (gutschrift.get("customer_id") or "") == (invoice.get("customer_id") or "")
+
+
 async def _gutschriften_reservieren(db, ids, invoice: dict) -> list:
     """Gutschriften **zuerst** verrechnen, dann anrechnen (AUDIT.md #68).
 
@@ -1651,8 +1678,24 @@ async def _gutschriften_reservieren(db, ids, invoice: dict) -> list:
     jetzt = datetime.now(timezone.utc).isoformat()
     reserviert = []
     for cn_id in dict.fromkeys(ids or []):
+        # Nur ein Guthaben **dieses** Kunden tilgt seine Rechnung (AUDIT.md #89).
+        # Vorher konnte ein Guthaben von Kunde B eine Rechnung von Kunde A
+        # begleichen; danach stimmten Kundenguthaben und DATEV-Debitor nicht.
+        gutschrift = await db.credit_notes.find_one(
+            {"id": cn_id}, {"_id": 0, "credit_note_number": 1, "customer_id": 1})
+        if gutschrift is None:
+            await _gutschriften_freigeben(db, reserviert, invoice["id"])
+            raise HTTPException(status_code=404, detail=f"Gutschrift {cn_id} nicht gefunden")
+        if not _gleicher_kunde(gutschrift, invoice):
+            await _gutschriften_freigeben(db, reserviert, invoice["id"])
+            raise HTTPException(
+                status_code=409,
+                detail=(f"Gutschrift {gutschrift.get('credit_note_number') or cn_id} gehoert zu "
+                        f"einem anderen Kunden als Rechnung {invoice.get('invoice_number')}."),
+            )
         vorher = await db.credit_notes.find_one_and_update(
-            {"id": cn_id, "settlement_status": "offen"},
+            {"id": cn_id, "settlement_status": "offen",
+             "customer_id": gutschrift.get("customer_id")},
             {"$set": {
                 "settlement_status": "verrechnet",
                 "settlement_type": "verrechnung",
@@ -1666,10 +1709,6 @@ async def _gutschriften_reservieren(db, ids, invoice: dict) -> list:
         )
         if vorher is None:
             await _gutschriften_freigeben(db, reserviert, invoice["id"])
-            gutschrift = await db.credit_notes.find_one(
-                {"id": cn_id}, {"_id": 0, "credit_note_number": 1})
-            if gutschrift is None:
-                raise HTTPException(status_code=404, detail=f"Gutschrift {cn_id} nicht gefunden")
             raise HTTPException(
                 status_code=409,
                 detail=(f"Gutschrift {gutschrift.get('credit_note_number') or cn_id} ist nicht mehr "
@@ -1690,42 +1729,23 @@ async def _gutschriften_freigeben(db, reserviert: list, invoice_id: str) -> None
         )
 
 
-@router.post("/invoices/{invoice_id}/confirm-payment")
-async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user: User = Depends(get_current_user)):
-    """Zahlung bestätigen (Voll- oder Teilzahlung).
+async def _zahlung_buchen(db, invoice: dict, *, amount, skonto_applied, payment_date, notes,
+                         gutschriften: list, is_full_payment, payment_method, nutzer_id,
+                         kopffelder: bool = True) -> dict:
+    """Eine Zahlung an die Rechnung schreiben - der einzige Weg dorthin.
 
-    Body: {
-        "amount": float,           # Gezahlter Betrag
-        "skonto_applied": bool,    # Skonto abgezogen?
-        "date": "2026-04-05",      # Zahlungsdatum (optional, default: heute)
-        "notes": "...",            # Freitext
-        "credit_note_ids": ["..."] # Verrechnung mit Gutschriften (optional)
-        "is_full_payment": bool    # true = Rechnung komplett bezahlt setzen (default: false)
-    }
+    `confirm-payment` und die Verrechnung einer Gutschrift (`settle`) gehen
+    beide hier durch (AUDIT.md #89). Vorher setzte die Verrechnung nur die
+    Gutschrift auf `verrechnet`; die Rechnung bekam weder Zahlung noch
+    `paid_amount`, blieb offen und wurde gemahnt.
+
+    `gutschriften` sind bereits reserviert (`_gutschriften_reservieren`);
+    scheitert die Buchung, gehen sie zurueck. ``is_full_payment=None`` heisst
+    "bezahlt, wenn gedeckt". ``kopffelder=False`` laesst Skonto und
+    Zahlungsnotiz am Rechnungskopf stehen - eine Verrechnung ist keine
+    Zahlung des Kunden und soll dessen letzte Angaben nicht ueberschreiben.
     """
-    db = get_db()
-
-    invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
-    _assert_zahlbar(invoice)
-
-    amount = data.get("amount", 0)
-    if isinstance(amount, bool) or not isinstance(amount, (int, float)):
-        raise HTTPException(status_code=422, detail="amount muss eine Zahl sein")
-    if amount < 0:
-        raise HTTPException(status_code=422, detail="amount darf nicht negativ sein")
-    skonto_applied = data.get("skonto_applied", False)
-    payment_date = data.get("date") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    notes = data.get("notes", "")
-    # Voll bezahlt nur auf ausdruecklichen Wunsch (AUDIT.md #68). Der Default
-    # `True` machte jede Zahlung ohne das Feld zur Vollzahlung; die Oberflaeche
-    # schickt es immer mit.
-    is_full_payment = bool(data.get("is_full_payment", False))
-    payment_method = data.get("payment_method", "")
-
-    # Gutschriften zuerst verbindlich verrechnen, dann den Betrag anrechnen.
-    gutschriften = await _gutschriften_reservieren(db, data.get("credit_note_ids"), invoice)
+    invoice_id = invoice["id"]
     credit_note_ids = [cn["id"] for cn in gutschriften]
     credit_total = 0.0
     for cn in gutschriften:
@@ -1779,7 +1799,7 @@ async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user:
             "payment_method": payment_method,
             "notes": notes,
             "credit_note_ids": credit_note_ids,
-            "created_by": current_user.id,
+            "created_by": nutzer_id,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
         payments.append(payment_entry)
@@ -1794,7 +1814,10 @@ async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user:
             "payment_notes": notes,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
-        if is_full_payment:
+        if not kopffelder:
+            for feld in ("skonto_applied", "skonto_amount", "payment_notes"):
+                update.pop(feld)
+        if is_full_payment or (is_full_payment is None and total_paid + 0.01 >= gross):
             update["status"] = "paid"
         if credit_note_ids:
             bisher = invoice.get("applied_credit_note_ids") or []
@@ -1819,10 +1842,55 @@ async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user:
 
     return {
         "message": "Zahlung bestätigt",
+        "credit_amount": round(credit_total, 2),
         "total_paid": total_paid,
         "skonto_amount": skonto_amount,
         "status": update.get("status", invoice.get("status")),
     }
+
+
+@router.post("/invoices/{invoice_id}/confirm-payment")
+async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user: User = Depends(get_current_user)):
+    """Zahlung bestätigen (Voll- oder Teilzahlung).
+
+    Body: {
+        "amount": float,           # Gezahlter Betrag
+        "skonto_applied": bool,    # Skonto abgezogen?
+        "date": "2026-04-05",      # Zahlungsdatum (optional, default: heute)
+        "notes": "...",            # Freitext
+        "credit_note_ids": ["..."] # Verrechnung mit Gutschriften (optional)
+        "is_full_payment": bool    # true = Rechnung komplett bezahlt setzen (default: false)
+    }
+    """
+    db = get_db()
+
+    invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
+    _assert_zahlbar(invoice)
+
+    amount = data.get("amount", 0)
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+        raise HTTPException(status_code=422, detail="amount muss eine Zahl sein")
+    if amount < 0:
+        raise HTTPException(status_code=422, detail="amount darf nicht negativ sein")
+    skonto_applied = data.get("skonto_applied", False)
+    payment_date = data.get("date") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    notes = data.get("notes", "")
+    # Voll bezahlt nur auf ausdruecklichen Wunsch (AUDIT.md #68). Der Default
+    # `True` machte jede Zahlung ohne das Feld zur Vollzahlung; die Oberflaeche
+    # schickt es immer mit.
+    is_full_payment = bool(data.get("is_full_payment", False))
+    payment_method = data.get("payment_method", "")
+
+    # Gutschriften zuerst verbindlich verrechnen, dann den Betrag anrechnen.
+    gutschriften = await _gutschriften_reservieren(db, data.get("credit_note_ids"), invoice)
+    return await _zahlung_buchen(
+        db, invoice, amount=amount, skonto_applied=skonto_applied,
+        payment_date=payment_date, notes=notes, gutschriften=gutschriften,
+        is_full_payment=is_full_payment, payment_method=payment_method,
+        nutzer_id=current_user.id,
+    )
 
 
 

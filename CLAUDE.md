@@ -1067,8 +1067,22 @@ Seit 2026-09-09 (AUDIT.md #13) hat die Rechnung eine Richtung. Drei Wächter in
     und die schon verrechneten gehen auf ihren alten Stand zurück. Dasselbe
     gilt, wenn die Zahlung danach scheitert. `PUT /credit-notes/{id}/settle`
     schreibt ebenfalls nur noch auf eine offene Gutschrift.
-  - **Nicht geprüft** wird, ob die Gutschrift zum Kunden der Rechnung gehört —
-    die Oberfläche bietet nur dessen offene an.
+  - **Nur ein Guthaben desselben Kunden** tilgt die Rechnung (seit
+    2026-09-24, AUDIT.md #89) — `None` und `""` gelten als derselbe
+    „kein Kunde". Sonst 409.
+- **„Gutschrift verrechnen" ist eine Zahlung.** `PUT /credit-notes/{id}/settle`
+  mit `verrechnung` läuft seit 2026-09-24 (AUDIT.md #89) über denselben Weg wie
+  `confirm-payment` (`_gutschriften_reservieren` + `_zahlung_buchen`): Eintrag in
+  `payments` mit `amount: 0` und dem Gutschriftbetrag in `credit_amount`,
+  `paid_amount` neu gerechnet, `paid`, sobald gedeckt. Vorher stand die
+  Verrechnung nur an der Gutschrift — die Rechnung blieb offen und wurde
+  gemahnt. Skonto und Zahlungsnotiz am Rechnungskopf bleiben dabei stehen.
+  **Altbestand** aus der Zeit davor hat keinen Zahlungseintrag; er taucht im
+  Dialog unter „Verrechnete Gutschriften" auf, tilgt aber nicht.
+- **Der Restbetrag in `payment-info`** rechnet wie `paid_amount`: Zahlung +
+  verrechnete Gutschrift + gewährter Skonto (`_getilgt`). Vorher zählte nur der
+  Barbetrag, und der Dialog schlug nach einer Verrechnung den vollen Betrag
+  als Zahlung vor.
 - **Folge für Tests:** Belege in einem Endzustand lassen sich nicht mehr über
   die API aufräumen. `test_invoice_status_guards.py` räumt deshalb direkt über
   die Datenbank auf, gefiltert über eine eigene Laufmarke in `notes`.
