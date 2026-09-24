@@ -118,6 +118,12 @@ elif "*" in _cors_origins:
 else:
     logger.info(f"CORS erlaubt: {_cors_origins}")
 
+# `NaN`/`Infinity` sind kein JSON (AUDIT.md #77) - abgelehnt vor jedem
+# Endpunkt. **Vor** CORS eingetragen: Starlette legt spaeter hinzugefuegte
+# Middleware aussen herum, so traegt auch dieses 422 die CORS-Header.
+from utils.strenges_json import StrengesJson  # noqa: E402
+app.add_middleware(StrengesJson)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,

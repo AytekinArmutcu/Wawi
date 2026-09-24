@@ -66,6 +66,22 @@ def _menge(wert):
     return wert if wert >= 0 else None
 
 
+def _kalenderwoche(wert, jahr_wert, pflicht: bool = True):
+    """``(woche, jahr)`` als echte Zahlen im gueltigen Bereich (AUDIT.md #77).
+
+    Vorher gingen beide in beliebigem Typ in die Bestellung; ein Text in der
+    Lieferwoche riss den Produktionsplan als Ganzes in einen Fehler. Ohne
+    ``pflicht`` duerfen beide fehlen (``None, None``).
+    """
+    if not pflicht and wert is None and jahr_wert is None:
+        return None, None
+    ganz = lambda v: isinstance(v, int) and not isinstance(v, bool)  # noqa: E731
+    if not (ganz(wert) and 1 <= wert <= 53 and ganz(jahr_wert) and 2000 <= jahr_wert <= 2100):
+        raise HTTPException(status_code=422,
+                            detail="Kalenderwoche 1-53 und Jahr 2000-2100 als ganze Zahlen angeben")
+    return wert, jahr_wert
+
+
 # Automatisch gesetzter Notiztext des "Rest in KW eintragen"-Buttons im
 # Produktionsplan (frontend/src/components/purchase/production/DeliveriesSection.js).
 # Er beschreibt die Herkunft der Lieferung und ist keine Anweisung ans Lager –
@@ -974,12 +990,18 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
         raise HTTPException(status_code=404, detail="Bestellung nicht gefunden")
     
     items = order.get("items", [])
-    item_index = data["item_index"]
-    if item_index < 0 or item_index >= len(items):
+    item_index = _positionsindex(data.get("item_index"), len(items))
+    if item_index is None:
         raise HTTPException(status_code=400, detail="Ungültiger Positionsindex")
     
     original_item = items[item_index]
-    reorder_qty = data["reorder_quantity"]
+    # Eine Menge, keine beliebige Eingabe (AUDIT.md #77): vorher gingen auch
+    # negative Werte, NaN und Text in die Nachbestellung.
+    reorder_qty = _menge(data.get("reorder_quantity"))
+    if not reorder_qty:
+        raise HTTPException(status_code=422, detail="reorder_quantity muss eine positive Zahl sein")
+    ziel_woche, ziel_jahr = _kalenderwoche(
+        data.get("target_week"), data.get("target_year"), pflicht=False)
     
     # Generate sub-order number: BEST-XXXX-1, BEST-XXXX-2, etc.
     original_order_number = order.get("order_number")
@@ -1007,8 +1029,8 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
         "total_amount": reorder_item["total_price"],
         "notes": f"Nachproduktion zu {order['order_number']} - Fehlmenge {reorder_qty} Stk",
         "status": "draft",
-        "delivery_week": data.get("target_week"),
-        "delivery_year": data.get("target_year"),
+        "delivery_week": ziel_woche,
+        "delivery_year": ziel_jahr,
         # user.id (nicht .email) – konsistent zu allen anderen purchase_orders-
         # Erzeugern, sonst greifen Ersteller-Filter und Vertreter-Anzeige nicht.
         "created_by": current_user.id,
@@ -1041,8 +1063,7 @@ async def shift_item_week(data: dict = Body(...), current_user: User = Depends(g
     
     old_week = order.get("delivery_week")
     old_year = order.get("delivery_year")
-    new_week = data["new_week"]
-    new_year = data["new_year"]
+    new_week, new_year = _kalenderwoche(data.get("new_week"), data.get("new_year"))
     reason = data.get("reason", "")
     
     note = f"Verschoben von KW {old_week}/{old_year} nach KW {new_week}/{new_year}"

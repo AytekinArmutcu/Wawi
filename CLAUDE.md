@@ -2106,6 +2106,16 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   jeden Rumpfwert durch Zuweisungen und Schleifen bis in den Filter; ein
   Selbsttest hält fest, dass er die Umwege sieht. Umschalter aus dem Rumpf
   (`is_urgent` …) gehen durch `bool()`.
+- **Zahlen im Rumpf** (seit 2026-09-24, AUDIT.md #77): `NaN`/`Infinity` lehnt
+  `utils/strenges_json.StrengesJson` (ASGI-Middleware, vor CORS eingehängt)
+  für **jeden** JSON-Rumpf mit 422 ab — RFC 8259 kennt sie nicht, Pythons
+  Parser schon. Negative Beträge und Mengen verbieten die **Eingabemodelle**
+  (`Betrag`, `Steuersatz` in `models/invoice.py`) und für `dict`-Endpunkte
+  `helpers.assert_keine_negativen_betraege` (Schlüssel in `zahlen.NICHT_NEGATIV`,
+  Prozentsätze 0–100). **Nicht** an den Lesemodellen: ein Altbeleg mit
+  negativem Wert risse sonst die Übersicht mit, und Storno-Positionen sind
+  negativ (`PUT /invoices` nimmt Storno-Belege aus). Wer einen neuen
+  Schreib-Endpunkt mit Beträgen baut, ruft den Helfer.
 - **`db or get_db()` geht nicht**: Motor-`Database`-Objekte werfen bei
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte

@@ -22,6 +22,7 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers import (
+    assert_keine_negativen_betraege,
     ab_anlage_sperre, quote_id_of,
     as_ids, optional_id,
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
@@ -502,6 +503,8 @@ async def update_purchase_inquiry(inquiry_id: str, inquiry_data: dict, current_u
     # Remove fields that should not be updated directly
     update_data = {k: v for k, v in inquiry_data.items() if k not in ['id', 'inquiry_number', 'created_at', 'created_by']}
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(update_data)
     # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
     # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
     # Uebersicht und taucht beim Besitzer unerwartet auf.
@@ -653,6 +656,8 @@ STATUS_NICHT_PER_PUT = ("merged", "cancelled")
 async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate, current_user: User = Depends(get_current_user)):
     """Update a purchase order"""
     db = get_db()
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(order_update.model_dump(exclude_none=True))
     
     existing = await db.purchase_orders.find_one({"id": order_id})
     if not existing:
@@ -953,6 +958,8 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
         Material-/Druckfeldern, optional template_id/template_version/template_values.
     """
     db = get_db()
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(payload)
     customer_id = optional_id(payload.get("customer_id"), "customer_id")
     supplier_id = optional_id(payload.get("supplier_id"), "supplier_id")
     items_in = payload.get("items") or []
@@ -2235,6 +2242,8 @@ async def save_price_calculation(inquiry_id: str, item_index: int, calc_data: di
 async def save_item_variants(inquiry_id: str, item_index: int, variants: list = Body(...), current_user: User = Depends(get_current_user)):
     """Save variants (with optional price_calculation) for a specific item in a purchase inquiry"""
     db = get_db()
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(variants)
 
     inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
     if not inquiry:

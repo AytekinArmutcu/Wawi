@@ -21,6 +21,7 @@ from models import (
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers import (
+    assert_keine_negativen_betraege,
     ab_anlage_sperre,
     as_ids, optional_id,
     get_db, get_current_user,
@@ -675,6 +676,8 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
     Schritte greift auf eine Anfrage zurück.
     """
     db = get_db()
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(quote_data.model_dump())
 
     customer = await db.customers.find_one({"id": quote_data.customer_id}, {"_id": 0})
     if not customer:
@@ -1029,6 +1032,8 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     # Nur bearbeitbare Felder (AUDIT.md #4). Vorher war jedes Feld
     # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
     quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(quote_data)
     assert_status_transition(quote_data, existing, QUOTE_GESCHUETZTE_STATUS, "Angebot")
     # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
     # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
@@ -1371,6 +1376,8 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
     # `audit_log` und `folder_name` setzt der Endpunkt selbst und stehen
     # deshalb auf der Sperrliste.
     confirmation_data = filter_update(confirmation_data, OrderConfirmation, CONFIRMATION_GESPERRT)
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(confirmation_data)
     # Nur die Status, die es gibt (AUDIT.md #78) - vorher nahm das Feld jeden
     # Text, und eine AB mit unbekanntem Status fiel aus jedem Filter.
     # Geprueft wird nur ein **Wechsel** - ein Altbeleg mit exotischem Status

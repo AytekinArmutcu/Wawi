@@ -21,6 +21,7 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject, clean_text_block
 from utils.uploads import pruefe_upload
 from .helpers import (
+    assert_keine_negativen_betraege,
     as_ids, optional_id,
     belegfracht,
     get_db, get_current_user,
@@ -393,6 +394,10 @@ async def update_invoice(invoice_id: str, invoice_data: dict, current_user: User
         raise HTTPException(status_code=404, detail="Invoice not found")
     assert_aenderbar(existing, "Aendern")
     
+    # Geld und Mengen nie negativ (AUDIT.md #77) - ausser am Storno-Beleg,
+    # dessen Positionen sind es.
+    if not existing.get("is_storno"):
+        assert_keine_negativen_betraege(invoice_data)
     invoice_data = filter_update(invoice_data, Invoice, INVOICE_GESPERRT)
     invoice_data["updated_at"] = datetime.now(timezone.utc)
     await db.invoices.update_one({"id": invoice_id}, {"$set": invoice_data})

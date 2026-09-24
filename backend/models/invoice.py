@@ -2,7 +2,7 @@
 Invoice, CreditNote & Dunning Models für das ERP-System
 """
 from pydantic import BaseModel, Field, EmailStr
-from typing import List, Optional, Dict, Any
+from typing import Annotated, List, Optional, Dict, Any
 from datetime import datetime, timezone
 import uuid
 
@@ -89,15 +89,23 @@ class InvoiceItem(BaseModel):
         return self.net_amount + self.tax_amount
 
 
+#: Geld und Mengen in **Eingabemodellen** (AUDIT.md #77): nie negativ.
+#: Nicht an den Lesemodellen - ein Altbeleg mit negativem Wert risse sonst
+#: die Uebersicht mit, und die Storno-Positionen sind negativ.
+#: `NaN`/`Infinity` lehnt schon `utils/strenges_json.py` ab.
+Betrag = Annotated[float, Field(ge=0)]
+Steuersatz = Annotated[float, Field(ge=0, le=100)]
+
+
 class InvoiceItemCreate(BaseModel):
     article_id: Optional[str] = None
     article_name: str = ""
     article_number: Optional[str] = None
     description: Optional[str] = None
-    quantity: float = 0
-    price_per_1000: float = 0
-    total_price: Optional[float] = None
-    tax_rate: float = 19.0
+    quantity: Betrag = 0
+    price_per_1000: Betrag = 0
+    total_price: Optional[Betrag] = None
+    tax_rate: Steuersatz = 19.0
     width: Optional[float] = None
     length: Optional[float] = None
     weight_per_1000: Optional[float] = None
@@ -114,7 +122,7 @@ class InvoiceItemCreate(BaseModel):
     side_pocket: Optional[float] = None
     folds: Optional[float] = None
     flap: Optional[float] = None
-    cliche_costs: Optional[float] = None
+    cliche_costs: Optional[Betrag] = None
     decorations: Optional[dict] = None
     # Produkt-Template (dynamic properties)
     template_id: Optional[str] = None
@@ -338,7 +346,7 @@ class InvoiceCreate(BaseModel):
     # zu einer einzelnen Ware. Umsatzsteuerlich ist sie eine Nebenleistung und
     # teilt das Schicksal der Hauptleistung — bei gemischten Steuersaetzen teilt
     # `pricing.transport_lines` den Betrag im Verhaeltnis der Nettobetraege auf.
-    transport_costs: Optional[float] = None
+    transport_costs: Optional[Betrag] = None
     transport_provider: Optional[str] = None
 
 
@@ -396,7 +404,7 @@ class CreditNoteCreate(BaseModel):
     settlement_type: Optional[str] = None   # verrechnung / auszahlung
     # Die Fracht wird mit gutgeschrieben - sonst schriebe eine Vollgutschrift
     # weniger gut, als die Rechnung gefordert hat (CLAUDE.md 5.6b).
-    transport_costs: Optional[float] = None
+    transport_costs: Optional[Betrag] = None
     transport_provider: Optional[str] = None
 
 
@@ -423,7 +431,7 @@ class DunningProcess(BaseModel):
 class DunningProcessCreate(BaseModel):
     invoice_id: str
     dunning_level: DunningLevel
-    dunning_fee: float = 0.0
+    dunning_fee: Betrag = 0.0
     notes: Optional[str] = None
 
 
