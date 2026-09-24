@@ -21,6 +21,7 @@ from models import (
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers import (
+    as_ids, optional_id,
     get_db, get_current_user,
     generate_inquiry_number, generate_quote_number,
     prepare_inquiry_for_mongo, ensure_item_ids, generate_customer_number,
@@ -419,7 +420,7 @@ async def set_sales_inquiry_folder(inquiry_id: str, data: dict = Body(...),
     if not inquiry:
         raise HTTPException(status_code=404, detail="Verkaufsanfrage nicht gefunden")
 
-    folder_id = data.get("folder_id")
+    folder_id = optional_id(data.get("folder_id"), "folder_id")
     await assert_ordner_zuweisbar(db, "sales_folders", folder_id, current_user)
 
     folder_name = None
@@ -793,7 +794,7 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     die Anfragen — der Sammelbeleg stammt aus mehreren.
     """
     db = get_db()
-    quote_ids = data.get("quote_ids") or []
+    quote_ids = as_ids(data.get("quote_ids"), "quote_ids")
 
     if len(quote_ids) < 2:
         raise HTTPException(status_code=400, detail="Mindestens 2 Angebote zum Kombinieren erforderlich")
@@ -2115,7 +2116,7 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         db, "sales_quote", quote_id, email_data.get("selected_file_ids")))
 
     # Add saved attachments
-    attachment_ids = email_data.get("attachment_ids", [])
+    attachment_ids = as_ids(email_data.get("attachment_ids"), "attachment_ids")
     for att_id in attachment_ids:
         att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
         if att and att.get("file_data"):
@@ -2849,7 +2850,7 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     attachments.extend(await resolve_selected_print_files(
         db, "order_confirmation", confirmation_id, email_data.get("selected_file_ids")))
 
-    attachment_ids = email_data.get("attachment_ids", [])
+    attachment_ids = as_ids(email_data.get("attachment_ids"), "attachment_ids")
     for att_id in attachment_ids:
         att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
         if att and att.get("file_data"):

@@ -16,6 +16,7 @@ from utils.laufzettel import etiketten_text
 from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers import (
+    as_ids,
     get_db, get_current_user, generate_invoice_number,
     find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
     belegfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
@@ -609,7 +610,7 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
     # Auto-group packing items by order: items from the same order share a freight_group_id
     processed_orders = set()
     for entry in data.get("items", []):
-        oid = entry["order_id"]
+        oid = as_id(entry["order_id"], "order_id")
         if oid in processed_orders:
             continue
         processed_orders.add(oid)
@@ -993,7 +994,8 @@ async def shift_item_week(data: dict = Body(...), current_user: User = Depends(g
     """
     db = get_db()
     
-    order = await db.purchase_orders.find_one({"id": as_id(data.get("order_id"), "order_id")})
+    order_id = as_id(data.get("order_id"), "order_id")
+    order = await db.purchase_orders.find_one({"id": order_id})
     if not order:
         raise HTTPException(status_code=404, detail="Bestellung nicht gefunden")
     
@@ -1014,7 +1016,7 @@ async def shift_item_week(data: dict = Body(...), current_user: User = Depends(g
         updated_notes = f"[{datetime.now(timezone.utc).strftime('%d.%m.%Y')}] {note}"
     
     await db.purchase_orders.update_one(
-        {"id": data["order_id"]},
+        {"id": order_id},
         {"$set": {
             "delivery_week": new_week,
             "delivery_year": new_year,
@@ -1146,7 +1148,7 @@ async def update_packed_quantities(data: dict = Body(...), current_user: User = 
     
     results = []
     for entry in data.get("items", []):
-        item_id = entry.get("packing_item_id")
+        item_id = optional_id(entry.get("packing_item_id"), "packing_item_id")
         if not item_id:
             continue
         
@@ -1186,7 +1188,7 @@ async def mark_packing_done(data: dict = Body(...), current_user: User = Depends
     """
     db = get_db()
     
-    item_ids = data.get("packing_item_ids", [])
+    item_ids = as_ids(data.get("packing_item_ids"), "packing_item_ids")
     if not item_ids:
         raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
     
@@ -1213,7 +1215,7 @@ async def group_pallet(data: dict = Body(...), current_user: User = Depends(get_
     Condition: All items must be from the same customer.
     """
     db = get_db()
-    item_ids = data.get("item_ids", [])
+    item_ids = as_ids(data.get("item_ids"), "item_ids")
     if len(item_ids) < 2:
         raise HTTPException(status_code=400, detail="Mindestens 2 Positionen auswählen")
     
@@ -1242,7 +1244,7 @@ async def group_pallet(data: dict = Body(...), current_user: User = Depends(get_
 async def ungroup_pallet(data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Remove pallet_group_id from all items in a pallet group."""
     db = get_db()
-    group_id = data.get("pallet_group_id")
+    group_id = optional_id(data.get("pallet_group_id"), "pallet_group_id")
     if not group_id:
         raise HTTPException(status_code=400, detail="pallet_group_id required")
     result = await db.packing_items.update_many(
@@ -1326,7 +1328,9 @@ async def update_outgoing_status(
     """
     db = get_db()
     
-    freight_id = data.get("freight_id")
+    # Ein Operator ist 422 (AUDIT.md #75), eine fehlende ID bleibt wie
+    # bisher "Fracht nicht gefunden".
+    freight_id = optional_id(data.get("freight_id"), "freight_id")
     new_status = data.get("new_status")
     
     if new_status not in OUTGOING_STATUS_FLOW:
@@ -1335,7 +1339,8 @@ async def update_outgoing_status(
             detail=f"Ungültiger Status. Erlaubt: {', '.join(OUTGOING_STATUS_FLOW)}",
         )
     
-    freight = await db.registered_freight.find_one({"id": freight_id}, {"_id": 0})
+    freight = (await db.registered_freight.find_one({"id": freight_id}, {"_id": 0})
+               if freight_id else None)
     if not freight:
         raise HTTPException(status_code=404, detail="Fracht nicht gefunden")
     

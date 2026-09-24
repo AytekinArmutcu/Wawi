@@ -26,6 +26,7 @@ from models import (
     DeliveryNote, DeliveryNoteCreate, DeliveryNoteUpdate, DeliveryNoteItem
 )
 from .helpers import (
+    as_ids, optional_id,
     get_db, get_current_user, get_transport_webhook_url,
     find_confirmation_for_order, nutzer_label,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
@@ -388,7 +389,7 @@ async def group_freight(item_ids: List[str], current_user: User = Depends(get_cu
 async def ungroup_freight(data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Remove freight_group_id from all items in a group."""
     db = get_db()
-    group_id = data.get("freight_group_id")
+    group_id = optional_id(data.get("freight_group_id"), "freight_group_id")
     if not group_id:
         raise HTTPException(status_code=400, detail="freight_group_id required")
     result = await db.packing_items.update_many(
@@ -418,8 +419,8 @@ async def toggle_packing_item_urgent(item_id: str, current_user: User = Depends(
 async def toggle_packing_group_urgent(data: dict, current_user: User = Depends(get_current_user)):
     """Toggle urgent flag for all items in a freight group."""
     db = get_db()
-    group_id = data.get("freight_group_id")
-    is_urgent = data.get("is_urgent", True)
+    group_id = optional_id(data.get("freight_group_id"), "freight_group_id")
+    is_urgent = bool(data.get("is_urgent", True))
     if not group_id:
         raise HTTPException(status_code=400, detail="freight_group_id required")
     
@@ -449,8 +450,8 @@ async def toggle_packing_item_anonymous(item_id: str, current_user: User = Depen
 async def toggle_packing_group_anonymous(data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Toggle anonymous flag for all items in a freight group."""
     db = get_db()
-    group_id = data.get("freight_group_id")
-    is_anonymous = data.get("is_anonymous", True)
+    group_id = optional_id(data.get("freight_group_id"), "freight_group_id")
+    is_anonymous = bool(data.get("is_anonymous", True))
     if not group_id:
         raise HTTPException(status_code=400, detail="freight_group_id required")
     result = await db.packing_items.update_many(
@@ -480,7 +481,7 @@ async def send_to_warehouse(data: dict, current_user: User = Depends(get_current
     Also sends all items in the same freight group if any grouped item is included.
     """
     db = get_db()
-    item_ids = data.get("packing_item_ids", [])
+    item_ids = as_ids(data.get("packing_item_ids"), "packing_item_ids")
     if not item_ids:
         raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
 
@@ -565,7 +566,7 @@ async def schedule_send_to_warehouse(data: dict, current_user: User = Depends(ge
     Bei gruppierten Items werden alle Items der Fracht-Gruppe gemeinsam geplant.
     """
     db = get_db()
-    item_ids = data.get("packing_item_ids") or []
+    item_ids = as_ids(data.get("packing_item_ids"), "packing_item_ids")
     scheduled_at = data.get("scheduled_at")
     if not item_ids:
         raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
@@ -615,7 +616,7 @@ async def schedule_send_to_warehouse(data: dict, current_user: User = Depends(ge
 async def cancel_schedule(data: dict, current_user: User = Depends(get_current_user)):
     """Hebt die geplante Sendung an die Verpackung wieder auf."""
     db = get_db()
-    item_ids = data.get("packing_item_ids") or []
+    item_ids = as_ids(data.get("packing_item_ids"), "packing_item_ids")
     if not item_ids:
         raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
 
@@ -650,7 +651,7 @@ async def return_to_packlist(data: dict, current_user: User = Depends(get_curren
     An jedes betroffene Item wird eine Audit-Notiz in `warehouse_notes` angehängt.
     """
     db = get_db()
-    item_ids = data.get("packing_item_ids") or []
+    item_ids = as_ids(data.get("packing_item_ids"), "packing_item_ids")
     if not item_ids:
         raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
 

@@ -21,6 +21,7 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject, clean_text_block
 from utils.uploads import pruefe_upload
 from .helpers import (
+    as_ids, optional_id,
     belegfracht,
     get_db, get_current_user,
     generate_invoice_number, generate_credit_note_number, generate_dunning_number,
@@ -580,7 +581,7 @@ async def settle_credit_note(credit_note_id: str, data: dict = Body(...), curren
     }
     
     if settlement_type == "verrechnung":
-        invoice_id = data.get("invoice_id")
+        invoice_id = optional_id(data.get("invoice_id"), "invoice_id")
         if not invoice_id:
             raise HTTPException(status_code=400, detail="invoice_id erforderlich für Verrechnung")
         invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
@@ -2774,7 +2775,7 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     }]
 
     # Add saved attachments
-    for att_id in email_data.get("attachment_ids", []):
+    for att_id in as_ids(email_data.get("attachment_ids"), "attachment_ids"):
         att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
         if att and att.get("file_data"):
             attachments.append({
@@ -3053,7 +3054,7 @@ async def update_incoming_invoice(
     if "is_paid" in data:
         update["is_paid"] = bool(data["is_paid"])
     if "purchase_order_ids" in data:
-        order_ids = data["purchase_order_ids"] or []
+        order_ids = as_ids(data["purchase_order_ids"], "purchase_order_ids")
         update["purchase_order_ids"] = order_ids
         # Refresh order refs
         if order_ids:

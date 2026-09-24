@@ -19,6 +19,7 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers import (
+    as_ids, optional_id,
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
     get_price_calc_webhook_url, maskiere_webhook,
     generate_purchase_inquiry_number,
@@ -918,8 +919,8 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
         Material-/Druckfeldern, optional template_id/template_version/template_values.
     """
     db = get_db()
-    customer_id = payload.get("customer_id")
-    supplier_id = payload.get("supplier_id")
+    customer_id = optional_id(payload.get("customer_id"), "customer_id")
+    supplier_id = optional_id(payload.get("supplier_id"), "supplier_id")
     items_in = payload.get("items") or []
     status_target = payload.get("status_target") or "draft"
     create_sales_quote = bool(payload.get("create_sales_quote"))
@@ -1095,7 +1096,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
 async def combine_purchase_orders(data: dict, current_user: User = Depends(get_current_user)):
     """Combine multiple purchase orders into one. Orders must share the same supplier and be in draft/pending status."""
     db = get_db()
-    order_ids = data.get("order_ids", [])
+    order_ids = as_ids(data.get("order_ids"), "order_ids")
     
     if len(order_ids) < 2:
         raise HTTPException(status_code=400, detail="Mindestens 2 Bestellungen zum Kombinieren erforderlich")
@@ -2085,7 +2086,8 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
 
 
     # 2. Global email attachments - ALWAYS process if selected (independent of include_attachments checkbox)
-    selected_attachment_ids = email_data.get("attachment_ids") or email_data.get("selected_attachments", [])
+    selected_attachment_ids = as_ids(
+        email_data.get("attachment_ids") or email_data.get("selected_attachments"), "attachment_ids")
     if selected_attachment_ids:
         for att_id in selected_attachment_ids:
             email_att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
@@ -2830,7 +2832,7 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
         db, "purchase_order", order_id, email_data.get("selected_file_ids")))
 
     # Saved attachments
-    attachment_ids = email_data.get("attachment_ids", [])
+    attachment_ids = as_ids(email_data.get("attachment_ids"), "attachment_ids")
     for att_id in attachment_ids:
         att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
         if att and att.get("file_data"):

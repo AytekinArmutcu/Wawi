@@ -2064,6 +2064,14 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   `Invoice.gross_total` (Pydantic-Property) ist **keine** gültige Betragsquelle:
   eine Property kann den Kunden nicht laden und damit den Steuerfall nicht
   kennen (AUDIT.md #17).
+- **IDs aus einem `dict`-Rumpf gehen nie roh in eine Query** (AUDIT.md #26,
+  #75). MongoDB nimmt dort auch einen Operator: `{"$ne": null}` trifft den
+  erstbesten Beleg, in einem `update_many` **alle**. Dafür gibt es in
+  `routes/helpers/ids.py` `as_id` (Pflicht), `optional_id` (darf fehlen) und
+  `as_ids` (Liste für ein `$in`). `tests/test_id_aus_dem_rumpf.py` verfolgt
+  jeden Rumpfwert durch Zuweisungen und Schleifen bis in den Filter; ein
+  Selbsttest hält fest, dass er die Umwege sieht. Umschalter aus dem Rumpf
+  (`is_urgent` …) gehen durch `bool()`.
 - **`db or get_db()` geht nicht**: Motor-`Database`-Objekte werfen bei
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte
