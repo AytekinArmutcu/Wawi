@@ -14,7 +14,7 @@ import weasyprint
 from pymongo import ReturnDocument
 
 from services.pdf_security import esc, esc_multiline, restricted_url_fetcher
-from utils.uploads import pruefe_upload
+from utils.uploads import lese_begrenzt, pruefe_upload
 from .helpers import maskiere_webhook
 
 from models import (
@@ -896,7 +896,8 @@ async def upload_freight_document(
 
     # Save file
     file_id = str(uuid.uuid4())
-    content = await file.read()
+    # Blockweise und mit Abbruch (AUDIT.md #91) - nicht erst alles lesen.
+    content = await lese_begrenzt(file, file.filename or "Datei")
     # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8).
     ext, _content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
     file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
@@ -931,6 +932,12 @@ async def upload_customer_delivery_note(
     if not freight:
         raise HTTPException(status_code=404, detail="Freight not found")
 
+    # Erst die neue Datei lesen und pruefen (AUDIT.md #91), dann den alten
+    # Lieferschein entfernen. Vorher lief es andersherum: ein abgelehnter
+    # Upload hinterliess die Fracht ganz ohne Kunden-Lieferschein.
+    content = await lese_begrenzt(file, file.filename or "Datei")
+    ext, _content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
+
     # Remove any existing customer_delivery_note docs
     existing_docs = freight.get("documents", [])
     for d in existing_docs:
@@ -943,9 +950,6 @@ async def upload_customer_delivery_note(
 
     # Save new file
     file_id = str(uuid.uuid4())
-    content = await file.read()
-    # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8).
-    ext, _content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
     file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
     with open(file_path, "wb") as f:
         f.write(content)

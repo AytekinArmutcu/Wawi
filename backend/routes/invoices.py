@@ -19,7 +19,7 @@ from models import (
     Commission, CommissionCreate
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject, clean_text_block
-from utils.uploads import pruefe_upload
+from utils.uploads import lese_begrenzt, pruefe_upload
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
     validiere_gegen,
@@ -2982,7 +2982,8 @@ async def create_incoming_invoice(
     db = get_db()
 
     invoice_id = str(uuid.uuid4())
-    content = await file.read()
+    # Blockweise und mit Abbruch (AUDIT.md #91) - nicht erst alles lesen.
+    content = await lese_begrenzt(file, file.filename or "Datei")
     # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8). Vorher landete
     # jede Datei unter jeder Endung auf der Platte, und `file.content_type`
     # aus dem Request wurde als Typ gespeichert - das Frontend machte daraus

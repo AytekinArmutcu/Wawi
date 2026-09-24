@@ -2200,6 +2200,15 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   negativem Wert risse sonst die Übersicht mit, und Storno-Positionen sind
   negativ (`PUT /invoices` nimmt Storno-Belege aus). Wer einen neuen
   Schreib-Endpunkt mit Beträgen baut, ruft den Helfer.
+- **Uploads und Rumpfgrößen** (seit 2026-09-25, AUDIT.md #91, #92): Multipart-
+  Uploads liest `utils/uploads.lese_begrenzt(file)` blockweise und bricht bei
+  25 MB mit 413 ab — **nie** `await file.read()`, das lud bis zu den 100 MB von
+  Caddy in den einzigen Arbeitsprozess. `pruefe_upload` prüft neben Endung und
+  Größe den **Inhalt** (`SIGNATUREN`: `%PDF-`, PNG, JPEG, ZIP …); eine HTML-Datei
+  namens `x.pdf` ist ein 422. Caddy begrenzt je Pfadgruppe: Multipart 30 MB,
+  Dateien als Base64 im JSON 20 MB, alles andere 4 MB. **Wer einen Endpunkt
+  ergänzt, der Dateien annimmt, trägt ihn im `deploy/Caddyfile` ein**;
+  `tests/test_upload_begrenzt.py` prüft die Multipart-Endpunkte dagegen.
 - **`db or get_db()` geht nicht**: Motor-`Database`-Objekte werfen bei
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte

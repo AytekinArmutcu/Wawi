@@ -8,10 +8,33 @@
 {$SITE_ADDRESS} {
 	encode zstd gzip
 
-	# Frachtdokumente und Eingangsrechnungen werden hochgeladen; der Default
-	# von 10 MB ist dafuer zu knapp.
-	request_body {
-		max_size 100MB
+	# Obergrenzen je Pfad (AUDIT.md #92). Vorher galten 100 MB fuer **jeden**
+	# Pfad, auch fuer den Login - und jede Anfrage bis dahin landete im
+	# einzigen Arbeitsprozess. Drei Gruppen, die sich nicht ueberschneiden
+	# duerfen (zwei zutreffende Grenzen wirkten beide, die kleinere gewinnt):
+	#
+	#   Datei-Uploads (Multipart)   30 MB - das Backend nimmt 25 MB
+	#                               (`utils/uploads.MAX_UPLOAD_BYTES`)
+	#   Dateien als Base64 im JSON  20 MB - Kundendateien (10 MB), E-Mail-
+	#                               Anlagen, Firmenlogo, einmaliger Anhang
+	#                               beim Mailversand; Base64 macht ein Drittel
+	#                               mehr daraus
+	#   alles andere                 4 MB - Belege, Stammdaten, Login
+	#
+	# Wer einen Endpunkt ergaenzt, der Dateien annimmt, traegt ihn hier ein -
+	# sonst endet er bei 4 MB mit 413. `tests/test_upload_begrenzt.py` prueft
+	# die Multipart-Endpunkte gegen die erste Gruppe.
+	@uploads path /api/incoming-invoices */upload-document */upload-delivery-note
+	request_body @uploads {
+		max_size 30MB
+	}
+	@dateien_im_json path /api/customer-files /api/customer-files/* /api/email-attachments /api/email-attachments/* /api/company-settings */send-email
+	request_body @dateien_im_json {
+		max_size 20MB
+	}
+	@uebrige not path /api/incoming-invoices */upload-document */upload-delivery-note /api/customer-files /api/customer-files/* /api/email-attachments /api/email-attachments/* /api/company-settings */send-email
+	request_body @uebrige {
+		max_size 4MB
 	}
 
 	header {

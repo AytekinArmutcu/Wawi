@@ -92,6 +92,71 @@ def check_size(inhalt: bytes, name: str = "Datei") -> None:
         raise HTTPException(status_code=413, detail=f"{name} ist groesser als {grenze} MB")
 
 
+#: Blockgroesse beim Lesen eines Uploads (AUDIT.md #91).
+LESEBLOCK = 1024 * 1024
+
+
+async def lese_begrenzt(file, name: str = "Datei") -> bytes:
+    """Den Upload blockweise lesen und **beim Ueberschreiten abbrechen**
+    (AUDIT.md #91).
+
+    Vorher las ``await file.read()`` die ganze Datei in den Speicher, und erst
+    danach griff die 25-MB-Grenze. Caddy laesst 100 MB durch; der einzige
+    Arbeitsprozess hielt damit je gleichzeitigem Upload bis zu 100 MB, und
+    ein angemeldeter Nutzer legte den Dienst mit ein paar parallelen
+    Aufrufen lahm.
+    """
+    teile, gesamt = [], 0
+    while True:
+        block = await file.read(LESEBLOCK)
+        if not block:
+            break
+        gesamt += len(block)
+        if gesamt > MAX_UPLOAD_BYTES:
+            grenze = MAX_UPLOAD_BYTES // (1024 * 1024)
+            raise HTTPException(status_code=413, detail=f"{name} ist groesser als {grenze} MB")
+        teile.append(block)
+    return b"".join(teile)
+
+
+def _xml(inhalt: bytes) -> bool:
+    return inhalt.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<")
+
+
+#: Woran der Inhalt einer Endung zu erkennen ist (AUDIT.md #91). Geprueft
+#: wurde vorher nur die Endung: jede Datei namens `x.pdf` wurde als PDF
+#: gespeichert und spaeter als PDF geoeffnet. Endungen ohne Eintrag (Text,
+#: CSV, Grafikformate der Druckvorstufe) bleiben ungeprueft - sie gehen ohnehin
+#: als `application/octet-stream` hinaus.
+SIGNATUREN = {
+    ".pdf": lambda d: b"%PDF-" in d[:1024],
+    ".png": lambda d: d.startswith(b"\x89PNG\r\n\x1a\n"),
+    ".jpg": lambda d: d.startswith(b"\xff\xd8\xff"),
+    ".jpeg": lambda d: d.startswith(b"\xff\xd8\xff"),
+    ".gif": lambda d: d.startswith((b"GIF87a", b"GIF89a")),
+    ".webp": lambda d: d[:4] == b"RIFF" and d[8:12] == b"WEBP",
+    ".tif": lambda d: d.startswith((b"II*\x00", b"MM\x00*")),
+    ".tiff": lambda d: d.startswith((b"II*\x00", b"MM\x00*")),
+    ".bmp": lambda d: d.startswith(b"BM"),
+    ".xml": _xml,
+    ".zip": lambda d: d.startswith((b"PK\x03\x04", b"PK\x05\x06")),
+    ".docx": lambda d: d.startswith(b"PK\x03\x04"),
+    ".xlsx": lambda d: d.startswith(b"PK\x03\x04"),
+    ".doc": lambda d: d.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+    ".xls": lambda d: d.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+}
+
+
+def check_content(endung: str, inhalt: bytes) -> None:
+    """422, wenn der Inhalt nicht zur Endung passt."""
+    pruefer = SIGNATUREN.get(endung.lower())
+    if pruefer and not pruefer(inhalt):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Der Inhalt ist keine {endung.lstrip('.').upper()}-Datei",
+        )
+
+
 def pruefe_upload(filename: str | None, inhalt: bytes,
                   vorgabe_endung: str = "") -> Tuple[str, str]:
     """Endung und Inhaltstyp einer hochgeladenen Datei.
@@ -100,4 +165,5 @@ def pruefe_upload(filename: str | None, inhalt: bytes,
     """
     endung = safe_extension(filename, vorgabe_endung)
     check_size(inhalt, Path(str(filename or "Datei")).name or "Datei")
+    check_content(endung, inhalt)
     return endung, content_type_for(endung)
