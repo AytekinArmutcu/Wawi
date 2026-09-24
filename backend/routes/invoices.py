@@ -803,7 +803,9 @@ async def get_overdue_invoices_enhanced(current_user: User = Depends(get_current
             continue
 
         customer = customers_map.get(invoice.get("customer_id"), {})
-        customer_name = customer.get("company_name") or f"{customer.get('first_name', '')} {customer.get('last_name', '')}".strip() or "Unbekannt"
+        # `company`, nicht `company_name` (AUDIT.md #130) - Firmenkunden
+        # standen hier namenlos, weil Kunden das Feld gar nicht haben.
+        customer_name = kunden_anzeige(customer, "Unbekannt")
 
         inv_dunnings = dunnings_by_invoice.get(invoice["id"], [])
         inv_dunnings.sort(key=lambda d: str(d.get("created_at", "")))
@@ -915,9 +917,10 @@ async def create_dunning_process_v2(dunning_data: DunningProcessCreate, current_
 
     # Kundenname
     customer = await db.customers.find_one({"id": invoice.get("customer_id")}, {"_id": 0})
-    customer_name = "Unbekannt"
-    if customer:
-        customer_name = customer.get("company_name") or f"{customer.get('first_name', '')} {customer.get('last_name', '')}".strip()
+    # Ueber `kunden_anzeige` (AUDIT.md #130): die Mahnung trug bei jedem
+    # Firmenkunden einen leeren Namen - Kunden haben `company`, nicht
+    # `company_name`.
+    customer_name = kunden_anzeige(customer, "Unbekannt")
 
     dunning_number = await generate_dunning_number()
 
@@ -1213,9 +1216,8 @@ async def get_commission_report(partner_id: str, period_start: str = None, perio
         invoice = await db.invoices.find_one({"id": commission.get("invoice_id")}, {"_id": 0})
         customer = await db.customers.find_one({"id": commission.get("customer_id")}, {"_id": 0})
         
-        customer_name = "Unknown"
-        if customer:
-            customer_name = customer.get("company_name") or f"{customer.get('first_name', '')} {customer.get('last_name', '')}"
+        # Ueber `kunden_anzeige` (AUDIT.md #130), wie ueberall.
+        customer_name = kunden_anzeige(customer, "Unknown")
         
         detailed_commissions.append({
             **commission,
@@ -2761,7 +2763,7 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     company_name = (company_settings or {}).get("company_name", "Business Central")
     customer_name = ""
     if customer_data:
-        customer_name = customer_data.get("company_name") or customer_data.get("company") or f"{customer_data.get('first_name', '')} {customer_data.get('last_name', '')}".strip()
+        customer_name = kunden_anzeige(customer_data)
 
     email_html = rechnungs_mail_html(
         company_name, customer_name, email_data.get("message"), invoice["invoice_number"])

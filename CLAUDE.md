@@ -1263,6 +1263,12 @@ Speichern wieder weg.
 > **Der Klartextname eines Kunden steht in `utils/format.kunden_anzeige`.**
 > Ein Kunde hat kein Feld `name` (§5.1a). `routes/datev._customer_label` ruft
 > denselben Helfer, nur nie leer — im Buchungsstapel muss dort etwas stehen.
+> Und auch kein `company_name` — das hat nur die eigene Firma
+> (`company_settings`). Überfälligenliste, Mahnung und Provisionsabrechnung
+> lasen es bis 2026-09-24 trotzdem (AUDIT.md #130) und zeigten beim
+> Firmenkunden die Ansprechperson statt der Firma; die Mahnung ging so an eine
+> Privatperson. `tests/test_firmenkunde_mit_namen.py` sucht in allen Routen
+> nach `customer….get("company_name")`.
 
 **Die Frachtkosten werden berechnet** (seit 2026-09-18). `transport_costs` ist
 ein **Belegfeld**, keine Position — es gehört zur Lieferung, nicht zu einer
