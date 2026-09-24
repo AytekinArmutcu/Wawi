@@ -5,7 +5,7 @@ All generator functions resolve the prefix / digits / year-flag from
 ``business_rules.number_sequences`` (with sensible defaults) so that admins
 can change numbering schemes via the UI without redeploying.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import secrets
 
 from pymongo import ReturnDocument
@@ -54,6 +54,26 @@ async def _get_number_config(key: str) -> dict:
     return {**defaults, **stored}
 
 
+def belegjahr(jetzt: datetime = None) -> int:
+    """Das Jahr in der Belegnummer - das **deutsche** Kalenderjahr (AUDIT.md #126).
+
+    Vorher `datetime.now().year`, also die Zeit des Containers - und die steht
+    auf UTC. In der ersten Stunde des neuen Jahres bekam ein Beleg deutscher
+    Zeit damit noch die Vorjahresnummer (`ANG-2026-…` am 1. Januar 2027 um
+    00:30), und der Jahreszaehler lief im alten Jahr weiter.
+
+    Ohne Zeitzonendatenbank: zum Jahreswechsel gilt in Deutschland immer
+    Winterzeit (UTC+1), und die Sommerzeit verschiebt das Jahr nie. Das
+    Kalenderjahr deutscher Zeit ist deshalb genau das Jahr von UTC plus einer
+    Stunde - `zoneinfo` braeuchte unter Windows und im schlanken Image das
+    Zusatzpaket `tzdata`.
+    """
+    jetzt = jetzt or datetime.now(timezone.utc)
+    if jetzt.tzinfo is None:
+        jetzt = jetzt.replace(tzinfo=timezone.utc)
+    return (jetzt.astimezone(timezone.utc) + timedelta(hours=1)).year
+
+
 def invalidate_number_sequence_cache():
     global _cached_sequences
     _cached_sequences = None
@@ -62,7 +82,7 @@ def invalidate_number_sequence_cache():
 def _format_number(prefix: str, include_year: bool, digits: int, counter: int) -> str:
     """Format a number based on config: PREFIX-YYYY-NNNNN or PREFIX-NNNNN"""
     if include_year:
-        return f"{prefix}-{datetime.now().year}-{str(counter).zfill(digits)}"
+        return f"{prefix}-{belegjahr()}-{str(counter).zfill(digits)}"
     return f"{prefix}-{str(counter).zfill(digits)}"
 
 
@@ -94,7 +114,7 @@ def _counter_key(key: str, include_year: bool) -> str:
     Bewusst **ohne** das Präfix: wird es in den Geschäftsregeln geändert, läuft
     die Reihe weiter, statt bei 1 neu zu beginnen und alte Nummern zu spiegeln.
     """
-    return f"{key}:{datetime.now().year}" if include_year else key
+    return f"{key}:{belegjahr()}" if include_year else key
 
 
 def _suffix_pattern(prefix: str, include_year: bool) -> str:
@@ -109,7 +129,7 @@ def _suffix_pattern(prefix: str, include_year: bool) -> str:
     # ein Praefix wie ".*" faende sonst *jeden* Beleg und setzte den Zaehler
     # bei der Erstbefuellung auf dessen hoechste Nummer.
     sicher = praefix_muster(prefix)
-    return f"^{sicher}-{datetime.now().year}-\\d+$" if include_year else f"^{sicher}-\\d+$"
+    return f"^{sicher}-{belegjahr()}-\\d+$" if include_year else f"^{sicher}-\\d+$"
 
 
 async def _max_suffix(collection: str, field: str, prefix: str,
@@ -202,7 +222,7 @@ async def generate_shipment_number() -> str:
         return await _max_suffix("shipments", "shipment_number", "SHP", True)
 
     counter = await _next_counter("shipment", True, seed)
-    return f"SHP-{datetime.now().year}-{counter:06d}"
+    return f"SHP-{belegjahr()}-{counter:06d}"
 
 
 async def generate_packing_list_number() -> str:
@@ -210,7 +230,7 @@ async def generate_packing_list_number() -> str:
         return await _max_suffix("packing_lists", "packing_list_number", "PKL", True)
 
     counter = await _next_counter("packing_list", True, seed)
-    return f"PKL-{datetime.now().year}-{counter:06d}"
+    return f"PKL-{belegjahr()}-{counter:06d}"
 
 
 async def generate_delivery_note_number() -> str:

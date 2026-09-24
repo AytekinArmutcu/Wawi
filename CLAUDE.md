@@ -415,6 +415,14 @@ Falsy-Werte (`None`/`""`/`False`/`0`) gelten als „abwesend".
 Format: `PREFIX-JJJJ-NNNNN`. Cache wird bei Regeländerung invalidiert
 (`invalidate_number_sequence_cache()`).
 
+**`JJJJ` ist das deutsche Kalenderjahr** (`numbering.belegjahr`, seit
+2026-09-25, AUDIT.md #126), nicht das des Containers — der läuft auf UTC, und
+in der ersten Stunde des neuen Jahres bekamen Belege noch die Vorjahresnummer.
+Berechnet als Jahr von UTC + 1 Stunde: zum Jahreswechsel gilt immer
+Winterzeit, und die Sommerzeit verschiebt nie ein Jahr — so ohne `tzdata`.
+Nie wieder `datetime.now().year` in der Nummernvergabe;
+`tests/test_belegjahr.py` sucht danach.
+
 **Die Nummer kommt aus einem persistenten Zähler**, seit 2026-08-17: Collection
 `number_counters`, ein Dokument je Belegart und Jahr (`sales_quote:2026`),
 hochgezählt per atomarem `$inc` in `_next_counter`. Unique-Index auf `key`
