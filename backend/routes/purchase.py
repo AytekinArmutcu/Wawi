@@ -11,7 +11,7 @@ import uuid
 from models import (
     User, UserRole,
     PurchaseInquiry, PurchaseInquiryCreate,
-    PurchaseOrder, PurchaseOrderUpdate,
+    PurchaseOrder, PurchaseOrderUpdate, QuoteItem,
     PurchaseFolder, PurchaseFolderCreate, PurchaseFolderUpdate,
     OrderFolder, OrderFolderCreate, OrderFolderUpdate,
     ProductionPlanEntry, ProductionPlanEntryUpdate
@@ -27,6 +27,7 @@ from .helpers import (
     filter_attachments_by_file_ids, resolve_selected_print_files,
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
+    bewahre_serverfelder,
     protokoll, protokolliere, protokolliere_viele, pruefe_empfaenger,
     laufzettel_zu_beleg,
     empfaenger_liste, pruefe_empfaenger_liste,
@@ -698,7 +699,13 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                 )
 
     if order_update.items is not None:
-        update_data["items"] = [item.dict() if hasattr(item, 'dict') else item for item in order_update.items]
+        # Nicht einfach `item.dict()`: `QuoteItem` kennt die Felder des
+        # Wareneingangs nicht, und das ganze Array zu ersetzen loeschte sie
+        # bei jedem Speichern - Ist-Menge, Mustermenge, Logistik-Kennzeichen,
+        # dazu `quote_position_number`, an der die AB-Aufloesung haengt
+        # (AUDIT.md #61).
+        update_data["items"] = bewahre_serverfelder(
+            order_update.items, existing.get("items") or [], QuoteItem)
         # Recalculate total_amount from items
         _po_items = update_data["items"]
         update_data["total_amount"] = sum(float(it.get("total_price", 0) or 0) for it in _po_items) + sum_cliche(_po_items, await load_cliche_multipliers(db))

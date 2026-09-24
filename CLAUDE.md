@@ -578,6 +578,16 @@ bleibt der Endpunkt allgemein (Tests hängen daran).
 > Wareneingang über seinen Feldpfad (`items.{i}.…`) geschrieben — nie mehr das
 > ganze `items`-Array, sonst löscht die zweite gleichzeitige Erfassung die
 > Menge der ersten.
+>
+> **Die Felder des Wareneingangs stehen in keinem Modell** (`received_quantity`,
+> `sent_to_logistics`, `sample_quantity`, `delivered_quantity`,
+> `quote_position_number` …). `PUT /purchase-orders/{id}` parst die Positionen
+> aber als `QuoteItem`, und Pydantic verwirft Unbekanntes. Deshalb läuft das
+> Array dort durch `helpers.bewahre_serverfelder`: was das Modell nicht kennt,
+> kommt aus dem Bestand, zugeordnet über die ID, ohne ID über die eindeutige
+> Positionsnummer. Bis 2026-09-24 löschte jedes Speichern — etwa beim Schmücken
+> einer Position — die Ist-Menge (AUDIT.md #61). Wer einen weiteren Endpunkt
+> baut, der ein ganzes Positions-Array ersetzt, nimmt denselben Helfer.
 
 Weil Lagerware damit nicht mehr über die Pickliste erreichbar ist, gibt es im
 Lagerbestand-Tab je Einzelposition **Menge korrigieren**

@@ -101,3 +101,82 @@ def assert_status_transition(payload: Mapping[str, Any], vorhanden: Mapping[str,
             detail=(f"Status '{neu}' laesst sich nicht direkt setzen - "
                     f"dafuer gibt es den eigenen Weg am {beleg}."),
         )
+
+
+def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], model) -> list:
+    """Positionen aus dem Rumpf, ergaenzt um die Felder, die das Modell nicht kennt.
+
+    **Warum (AUDIT.md #61).** ``PurchaseOrderUpdate.items`` ist als
+    ``List[QuoteItem]`` typisiert. Der Wareneingang, der Produktionsplan und
+    das Musterlager schreiben aber Felder an die Bestellposition, die
+    ``QuoteItem`` gar nicht kennt: ``received_quantity``, ``sent_to_logistics``,
+    ``sample_quantity``, ``delivered_quantity``, ``quote_position_number``,
+    ``sales_price_per_1000`` und weitere. Pydantic verwirft Unbekanntes, und der
+    Endpunkt schrieb danach das **ganze** Array zurueck. Jedes Speichern der
+    Bestellung - die Oberflaeche schickt beim Schmuecken einer Position
+    ``{...order, items}`` - loeschte damit still die Ist-Menge, die Mustermenge
+    und das Logistik-Kennzeichen.
+
+    **Die Regel:** Was das Modell nicht kennt, kann der Client nicht setzen -
+    Pydantic hat es schon verworfen. Also bleibt es, wie es war. Bewusst ohne
+    feste Feldliste: jeder neue Schreiber an der Position (etwa ein weiterer
+    Wareneingangs-Schritt) ist damit automatisch geschuetzt, statt erst in eine
+    Liste eingetragen werden zu muessen, die sonst veraltet.
+
+    **Zuordnung.** Hat der Client eine ID mitgeschickt, zaehlt nur die: eine
+    unbekannte ID ist eine neue Position und erbt nichts. Ohne ID - die
+    Schnellanlage legt Positionen ohne ID an, und ``QuoteItem`` wuerfelt dann
+    beim Parsen eine neue - wird ueber die **Positionsnummer** zugeordnet.
+    Das ist derselbe Schluessel, ueber den der Wareneingang seine Positionen
+    selbst findet (``purchase_order_id`` + ``position_number``, CLAUDE.md 5.5a).
+    Zwei Sperren dabei: die Nummer muss im Bestand eindeutig sein, und eine
+    Position, deren ID ein anderer Eintrag des Rumpfs ausdruecklich
+    beansprucht, wird nicht ein zweites Mal vergeben.
+
+    Felder, die das Modell **kennt**, bleiben unberuehrt: dort gilt, was der
+    Client schickt.
+    """
+    bekannt = set(model.model_fields)
+    alt_liste = [a for a in (alt or []) if isinstance(a, Mapping)]
+    nach_id = {a["id"]: a for a in alt_liste if a.get("id")}
+
+    eintraege = []
+    for item in neu or []:
+        if hasattr(item, "model_dump"):
+            daten = item.model_dump()
+            id_geschickt = "id" in item.model_fields_set
+        else:
+            # Dieselbe Regel wie beim Modell: Unbekanntes aus dem Rumpf zaehlt
+            # nicht, es kommt ausschliesslich aus dem Bestand.
+            daten = {k: v for k, v in dict(item).items() if k in bekannt}
+            id_geschickt = bool(daten.get("id"))
+        eintraege.append((daten, id_geschickt))
+
+    beansprucht = {d.get("id") for d, geschickt in eintraege if geschickt}
+    frei = [a for a in alt_liste if not (a.get("id") and a["id"] in beansprucht)]
+    nummern = [a.get("position_number") for a in frei]
+    nach_nummer = {
+        a.get("position_number"): a for a in frei
+        if a.get("position_number") is not None
+        and nummern.count(a.get("position_number")) == 1
+    }
+
+    ergebnis = []
+    for daten, id_geschickt in eintraege:
+        if id_geschickt:
+            vorher = nach_id.get(daten.get("id"))
+        else:
+            # `pop`: jede alte Position genau einmal - zwei neue Eintraege mit
+            # derselben Nummer teilen sich nicht eine Ist-Menge.
+            vorher = nach_nummer.pop(daten.get("position_number"), None)
+            if vorher is not None and vorher.get("id"):
+                # Die Position behaelt ihre Identitaet, statt bei jedem
+                # Speichern eine neue zufaellige ID zu bekommen.
+                daten["id"] = vorher["id"]
+
+        if vorher is not None:
+            for feld, wert in vorher.items():
+                if feld not in bekannt and feld != "_id":
+                    daten[feld] = wert
+        ergebnis.append(daten)
+    return ergebnis
