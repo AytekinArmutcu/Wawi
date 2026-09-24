@@ -3014,7 +3014,7 @@ async def create_incoming_invoice(
         "is_paid": False,
         # Die ID, nicht die Adresse (AUDIT.md #35).
         "uploaded_by": current_user.id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "updated_at": None,
         **_clean_booking_fields({
             "invoice_date": invoice_date, "due_date": due_date,

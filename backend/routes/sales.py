@@ -725,7 +725,7 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
         "valid_until": quote_data.valid_until,
         "status": "draft",
         "approved": False,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id,
     }
 
@@ -890,7 +890,7 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         "delivery_address": erste.get("delivery_address"),
         "payment_terms": erste.get("payment_terms"),
         "delivery_terms": erste.get("delivery_terms"),
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id,
     }
     backfill_customer_data(combined, customer)
@@ -1818,7 +1818,7 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
             "notes": quote.get("notes"),
             "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
             "status": "draft",
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(timezone.utc),
             "created_by": current_user.id
         }
     
@@ -1883,7 +1883,7 @@ async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends
         "total_amount": total_amount,
         "notes": inquiry.get("notes"),
         "status": "draft",
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id
     }
     
@@ -1972,7 +1972,7 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
         "items": purchase_items,
         "notes": inquiry.get("notes"),
         "status": "pending",
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id
     }
     
@@ -2491,7 +2491,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             "status": "draft",
             "delivery_week": delivery_week,
             "delivery_year": delivery_year,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(timezone.utc),
             "created_by": current_user.id
         }
         await db.purchase_orders.insert_one(order)
@@ -2526,7 +2526,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                 "status": "draft",
                 "delivery_week": delivery_week,
                 "delivery_year": delivery_year,
-                "created_at": datetime.now(timezone.utc).isoformat(),
+                "created_at": datetime.now(timezone.utc),
                 "created_by": current_user.id
             }
             await db.purchase_orders.insert_one(order)

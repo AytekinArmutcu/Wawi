@@ -351,6 +351,7 @@ Die derzeit relevanten:
 | Skript | Wofür | Dringlichkeit |
 |---|---|---|
 | `migrate_packing_item_dates` | `created_at` der Verpackungs-Positionen als echtes Datum | **hoch** — ohne sie entnimmt der Lager-FIFO in der falschen Reihenfolge |
+| `migrate_beleg_dates` | `created_at` der Belege (Angebote, ABs, Bestellungen, Rechnungen …) als echtes Datum | mittel — ohne sie stehen Belege aus der Schnellanlage in den Übersichten dauerhaft oben |
 | `migrate_stock_articles` | Lagerware-Stammsätze aus vorhandenem Bestand, **inaktiv und ohne Preis** | mittel — Preis und Mindestbestand danach im UI nachtragen |
 | `migrate_sample_source_orders` | Bestellnummern an vorhandenen Musterartikeln | niedrig — nur für den Filter „nach Bestellung" |
 | `migrate_datev_accounts` | Debitoren-/Kreditorenkonten vorab vergeben | optional — der Export vergibt sie sonst beim ersten Lauf |

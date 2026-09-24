@@ -1044,7 +1044,7 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
         # user.id (nicht .email) – konsistent zu allen anderen purchase_orders-
         # Erzeugern, sonst greifen Ersteller-Filter und Vertreter-Anzeige nicht.
         "created_by": current_user.id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
     }
     
     await db.purchase_orders.insert_one(new_order)
@@ -1814,7 +1814,7 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         "due_date": due.isoformat(),
         "notes": f"Automatisch erstellt bei Warenausgang (Fracht: {freight.get('freight_number', '-')})",
         "created_by": current_user.id,
-        "created_at": now_str,
+        "created_at": datetime.now(timezone.utc),
         "updated_at": now_str,
     }
     

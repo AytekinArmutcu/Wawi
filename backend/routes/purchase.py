@@ -889,7 +889,7 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                     "notes": existing.get("notes"),
                     "internal_notes": existing.get("internal_notes"),
                     "status": "confirmed",
-                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "created_at": datetime.now(timezone.utc),
                     "created_by": current_user.id
                 }
                 try:
@@ -1229,7 +1229,7 @@ async def combine_purchase_orders(data: dict, current_user: User = Depends(get_c
         "delivery_week": None,
         "delivery_year": None,
         "created_by": current_user.id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "updated_at": None
     }
     
@@ -2569,7 +2569,7 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
         "total_amount": total_amount,
         "notes": inquiry.get("notes"),
         "status": "draft",
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id
     }
     

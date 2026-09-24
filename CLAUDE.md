@@ -1827,6 +1827,18 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
 - **Der Jahresfilter läuft über die Belegnummer**, nicht über `created_at`:
   das Feld liegt je nach Erzeuger als Zeichenkette oder als Date vor (§5.5a),
   ein Datumsvergleich wäre unzuverlässig. `jahr` geht durch `int()`.
+- **`created_at` am Beleg ist ein datetime** (seit 2026-09-25, AUDIT.md #88).
+  Dreizehn Erzeuger schrieben es als ISO-Text (Angebot direkt, Sammelangebot,
+  Angebot aus Anfrage, Angebot → Bestellung/AB, Nachbestellung,
+  Sammelbestellung, Auto-Rechnung, Eingangsrechnung …), der Rest als Datum.
+  MongoDB sortiert erst nach Typ, ein Datum steht über jedem Text: ein Beleg
+  aus der Schnellanlage stand dauerhaft über allen neueren. Altbestand:
+  `python -m backend.scripts.migrate_beleg_dates` (idempotent, `--dry-run`).
+  `tests/test_beleg_datum.py` sucht an jeder `insert_one` der Belegsammlungen
+  nach einem Text-Datum. Verschachtelte Einträge (Zahlungen, Teillieferungen)
+  bleiben Text — über sie sortiert niemand in MongoDB. Nebenwirkung, die
+  schon für alle Modell-Belege galt: Mongo liefert das Datum ohne Zeitzone
+  zurück, die Antwort trägt dann kein `+00:00`.
 - **Teilfilter immer über `uebersicht_filter` verbinden.** `such_filter`
   bringt ein `$or` mit; ein flaches `dict`-Update verlöre ein zweites.
 - **Was gezählt oder summiert wird, darf nie gekappt werden** — dafür gibt es
