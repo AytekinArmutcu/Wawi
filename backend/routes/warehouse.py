@@ -18,6 +18,8 @@ from .helpers import (
     find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
     belegfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
     protokolliere, pruefe_empfaenger,
+    quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
+    lade_bestellpositionen, lade_abs_zur_verpackung, ab_zur_verpackung,
 )
 from utils.tax import document_totals
 from utils.pricing import (effective_quantity, invoice_position_price,
@@ -1468,35 +1470,43 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         if quote_id:
             quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     
-    # Build article lookup: article_id -> article record (for article_number)
-    article_ids = set()
-    if oc and oc.get("items"):
-        for it in oc["items"]:
-            aid = it.get("article_id")
-            if aid:
-                article_ids.add(aid)
-    
+    # Positionen der Fracht, und je Position **ihre** AB-Position (AUDIT.md #67).
+    # Bis 2026-09-24 lief die Zuordnung ueber `article_id` - das Produkt, nicht
+    # der Artikel. Zwei Positionen desselben Produkts bekamen den Preis und die
+    # Masse der zuletzt eingetragenen. Die Regeln stehen in
+    # `helpers/confirmations.ab_position_zur_verpackung`.
+    packing_ids = freight.get("packing_item_ids", [])
+    packing_items = []
+    if packing_ids:
+        packing_items = await db.packing_items.find(
+            {"id": {"$in": packing_ids}}, {"_id": 0}
+        ).to_list(100)
+    abs_ = await lade_abs_zur_verpackung(db, packing_items, oc)
+    bestellpositionen = await lade_bestellpositionen(db, packing_items)
+
+    # Angebote je AB, fuer die Beschreibung (Masse, Material, Druck).
+    angebote = {quote_id: quote} if quote_id and quote else {}
+
+    async def angebotsposition_zur_ab(ab, ab_item) -> dict:
+        """Die Angebotsposition, aus der diese AB-Position stammt - ueber die
+        Angebots-Positionsnummer, nicht ueber das Produkt."""
+        qid = quote_id_of(ab or {})
+        if not qid or not ab_item:
+            return {}
+        if qid not in angebote:
+            angebote[qid] = await db.sales_quotes.find_one({"id": qid}, {"_id": 0})
+        nummer = angebotsposition(ab_item)
+        return next((q for q in (angebote[qid] or {}).get("items") or []
+                     if q.get("position_number") == nummer), {})
+
+    article_ids = {pi.get("article_id") for pi in packing_items if pi.get("article_id")}
+    for ab in abs_.values():
+        article_ids |= {it.get("article_id") for it in ab.get("items") or [] if it.get("article_id")}
     articles_map = {}
     if article_ids:
-        arts = await db.articles.find({"id": {"$in": list(article_ids)}}, {"_id": 0}).to_list(100)
+        arts = await db.articles.find({"id": {"$in": list(article_ids)}}, {"_id": 0}).to_list(200)
         articles_map = {a["id"]: a for a in arts}
-    
-    # Build OC item lookup by article_id for fast matching
-    oc_items_map = {}
-    if oc and oc.get("items"):
-        for it in oc["items"]:
-            aid = it.get("article_id")
-            if aid:
-                oc_items_map[aid] = it
-    
-    # Build quote item lookup by article_id for rich descriptions
-    quote_items_map = {}
-    if quote and quote.get("items"):
-        for it in quote["items"]:
-            aid = it.get("article_id")
-            if aid:
-                quote_items_map[aid] = it
-    
+
     # Spec fields to copy from OC/quote items
     SPEC_FIELDS = [
         'width', 'length', 'weight_per_1000', 'material', 'material_thickness',
@@ -1505,36 +1515,28 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         'bottom_width', 'bottom_fold', 'header_size',
         'side_pocket', 'folds', 'flap', 'cliche_costs', 'decorations',
     ]
-    
+
     # Build invoice items from packing items or order confirmation
     invoice_items = []
-    packing_ids = freight.get("packing_item_ids", [])
-    
-    if packing_ids:
-        packing_items = await db.packing_items.find(
-            {"id": {"$in": packing_ids}}, {"_id": 0}
-        ).to_list(100)
-        
+
+    if packing_items:
         for pi in packing_items:
             article_id = pi.get("article_id")
-            oc_item = oc_items_map.get(article_id, {})
-            quote_item = quote_items_map.get(article_id, {})
+            ab = ab_zur_verpackung(pi, abs_, oc)
+            oc_item = ab_position_zur_verpackung(pi, ab, bestellpositionen) or {}
+            quote_item = await angebotsposition_zur_ab(ab, oc_item)
             article = articles_map.get(article_id, {})
             
             article_name = pi.get("article_name") or oc_item.get("article_name") or article.get("name", "Artikel")
             article_number = oc_item.get("variant_number") or article.get("article_number") or oc_item.get("article_number")
-            # `or` statt Dictionary-Rückfall: `quantity_packed` ist im Modell
-            # mit 0 vorbelegt, der Schlüssel also immer da — der Rückfall auf
-            # `quantity` lief nie, und eine Position ohne eingetragene
-            # Kommissioniermenge wurde mit Menge 0 berechnet. `invoices.py`
-            # macht es an derselben Stelle seit jeher richtig.
-            quantity = pi.get("quantity_packed") or pi.get("quantity") or 0
+            # Kommissionierte Menge, sonst die Menge der Position - nie ein
+            # Feld `quantity`, das es an der Verpackungsposition nicht gibt.
+            quantity = versandte_menge(pi)
 
             # Berechnet wird die versandte Menge zum Preis der AB
-            # (utils/pricing.invoice_position_price, CLAUDE.md §5.4). Hier stand
-            # vorher eine eigene Formel über das flache `price_per_1000` — sie
-            # übersah die freigegebene Staffel und warf einen nur als
-            # Gesamtbetrag erfassten Preis weg.
+            # (utils/pricing.invoice_position_price, CLAUDE.md §5.4). Ohne
+            # eindeutige AB-Position bleibt der Preis leer und
+            # `positions_without_price` meldet die Zeile - geraten wird nicht.
             price_per_1000, total_price = invoice_position_price(oc_item, quantity)
             unit_price = price_per_1000 / 1000 if price_per_1000 else 0
             
@@ -1565,7 +1567,7 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         # Fallback: use all items from order confirmation
         for oc_item in oc["items"]:
             article_id = oc_item.get("article_id")
-            quote_item = quote_items_map.get(article_id, {})
+            quote_item = await angebotsposition_zur_ab(oc, oc_item)
             article = articles_map.get(article_id, {})
             
             article_name = oc_item.get("article_name") or article.get("name", "Artikel")

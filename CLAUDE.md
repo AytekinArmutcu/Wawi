@@ -1049,6 +1049,20 @@ menge)` (seit 2026-09-18):
 | Buchhaltung → „Aus Lieferschein" | `invoices.py::prefill_invoice_from_delivery_note` | **versandte** (`quantity_packed`) |
 | automatisch beim Warenausgang | `warehouse.py::_auto_create_outgoing_invoice` | **versandte** |
 
+> **Welche AB-Position gilt, entscheidet die Angebots-Positionsnummer** (seit
+> 2026-09-24, AUDIT.md #67), nicht die `article_id`. Die ist das **Produkt**:
+> zwei Positionen desselben Produkts in verschiedenen Größen bekamen vorher
+> Preis und Maße der zuletzt eingetragenen. Beide Wege aus versandter Ware
+> („Aus Lieferschein" und die Auto-Rechnung) nehmen
+> `helpers/confirmations.ab_position_zur_verpackung`: aus dem Wareneingang
+> über `purchase_order_id` + Bestell-Positionsnummer zur Angebotsnummer, aus
+> einer Lagerentnahme über die AB-Positionsnummer; Artikel- und Produkt-ID
+> nur als Rückfall und **nur eindeutig** — sonst bleibt die Zeile ohne Preis
+> und `positions_without_price` meldet sie. Die Menge kommt aus
+> `versandte_menge` (`quantity_packed`, sonst `quantity_production`); eine
+> Verpackungsposition hat kein Feld `quantity`, und Lagerware aus
+> `pick-stock` stand darüber mit Menge 0 auf der Rechnung.
+>
 > **Je Fracht entsteht automatisch höchstens eine Rechnung** (seit 2026-09-24,
 > AUDIT.md #63). Der Warenausgang hat einen Zurück-Knopf, auch von „Abgeholt"
 > zurück auf „Bereit" — das ist gewollt und bleibt erlaubt. Vorher legte aber

@@ -31,6 +31,8 @@ from .helpers import (
     protokoll, protokolliere, pruefe_empfaenger,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
+    versandte_menge, ab_position_zur_verpackung, lade_bestellpositionen,
+    lade_abs_zur_verpackung, ab_zur_verpackung,
 )
 from utils.pricing import (calculate_item_cliche, effective_quantity,
                           invoice_position_price, positions_without_price,
@@ -2164,22 +2166,18 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
 
     # Build invoice items from packing items (quantity from pack list)
     invoice_items = []
+    # Je Position ihre AB-Position - dieselbe Zuordnung wie die Auto-Rechnung
+    # im Warenausgang (`helpers/confirmations.ab_position_zur_verpackung`,
+    # AUDIT.md #67). Vorher: zuerst `variant_id`, sonst die **letzte**
+    # Position mit derselben `article_id` - zwei Positionen desselben Produkts
+    # bekamen damit denselben Preis.
+    abs_ = await lade_abs_zur_verpackung(db, packing_items, ab)
+    bestellpositionen = await lade_bestellpositionen(db, packing_items)
     for pi in packing_items:
-        # Try to match with AB position for pricing + details
-        ab_item = None
-        if ab and ab.get("items"):
-            art_id = pi.get("article_id")
-            var_id = pi.get("variant_id")
-            for abi in ab["items"]:
-                # Match by variant_id first (most specific), then article_id
-                if var_id and abi.get("variant_id") == var_id:
-                    ab_item = abi
-                    break
-                if abi.get("article_id") == art_id:
-                    ab_item = abi
-                    # Don't break - keep looking for variant match
+        ab_item = ab_position_zur_verpackung(
+            pi, ab_zur_verpackung(pi, abs_, ab), bestellpositionen)
 
-        qty = pi.get("quantity_packed") or pi.get("quantity") or 0
+        qty = versandte_menge(pi)
         # Berechnet wird die **versandte** Menge, der Preis kommt aus der AB.
         # `invoice_position_price` rechnet ihn notfalls aus dem hinterlegten
         # Gesamtbetrag zurueck und kennt die freigegebene Staffel — hier stand
