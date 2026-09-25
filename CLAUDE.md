@@ -1513,6 +1513,15 @@ verlangt einen Admin-Token, Passwörter mindestens `MIN_PASSWORD_LENGTH` = 12
 Zeichen. Den ersten Admin legt `backend/scripts/create_admin.py` an — über die
 API ginge es nicht, dafür bräuchte man schon einen.
 
+**Höchstens 72 Byte** (seit 2026-09-25, AUDIT.md #102): bcrypt liest nur die
+ersten 72 Byte und kürzte den Rest still. Ein Passwort mit 84 Zeichen galt so
+schon mit den ersten 72 als richtig. Ein neues Passwort prüft
+`routes/auth.passwort_fehler` in Registrierung, `change-password`,
+`set-password` und `create_admin.py`. Umlaute zählen doppelt. Die Anmeldung
+prüft die Grenze nicht: `verify_password` kürzt ausdrücklich auf 72 Byte, so
+wie bcrypt 4 bestehende lange Passwörter gehasht hat. bcrypt 5 würde sonst
+beim Login einen Fehler werfen.
+
 **Je E-Mail-Adresse ein Zugang, ohne Groß-/Kleinschreibung** (seit
 2026-09-25, AUDIT.md #101): `helpers.nutzer.assert_email_frei` in Registrierung
 (400 wie bisher) und `PUT /users/{id}` (409, der Zugang selbst zählt nicht),

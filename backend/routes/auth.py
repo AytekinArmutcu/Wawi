@@ -2,7 +2,7 @@
 Auth & User Routes für das ERP-System
 """
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
-from typing import List
+from typing import List, Optional
 import hashlib
 import logging
 
@@ -38,6 +38,29 @@ router = APIRouter()
 #: die einzige Huerde gegen Durchprobieren.
 MIN_PASSWORD_LENGTH = 12
 
+#: bcrypt verarbeitet nur die ersten 72 **Byte** und kuerzte den Rest bisher
+#: still (AUDIT.md #102): ein Passwort aus 80 Zeichen galt schon mit den ersten
+#: 72 als richtig. Umlaute zaehlen in UTF-8 doppelt. bcrypt 5 wirft hier einen
+#: Fehler statt zu kuerzen - auch deshalb die Grenze vorher.
+MAX_PASSWORD_BYTES = 72
+
+
+def passwort_fehler(passwort: str) -> Optional[str]:
+    """Warum ein **neues** Passwort nicht taugt, oder `None`. Die Anmeldung
+    prueft das bewusst nicht - bestehende Passwoerter bleiben gueltig."""
+    if len(passwort) < MIN_PASSWORD_LENGTH:
+        return f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben"
+    if len(passwort.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        return (f"Passwort darf hoechstens {MAX_PASSWORD_BYTES} Byte lang sein "
+                "(Umlaute und Sonderzeichen zaehlen doppelt)")
+    return None
+
+
+def pruefe_neues_passwort(passwort: str) -> None:
+    fehler = passwort_fehler(passwort)
+    if fehler:
+        raise HTTPException(status_code=422, detail=fehler)
+
 
 @router.post("/auth/register", response_model=User)
 async def register(user_data: UserCreate, current_user: User = Depends(get_current_user)):
@@ -56,11 +79,7 @@ async def register(user_data: UserCreate, current_user: User = Depends(get_curre
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
 
-    if len(user_data.password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
-        )
+    pruefe_neues_passwort(user_data.password)
 
     db = get_db()
     
@@ -280,11 +299,7 @@ async def change_password(data: PasswordChange, current_user: User = Depends(get
         anmeldelog.warning("Passwortwechsel abgelehnt grund=passwort nutzer=%s", current_user.id)
         raise HTTPException(status_code=400, detail="Aktuelles Passwort ist falsch")
     password_change_limiter.reset(schluessel)
-    if len(data.new_password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
-        )
+    pruefe_neues_passwort(data.new_password)
     nachher = await _passwort_setzen(db, current_user.id, data.new_password)
     anmeldelog.info("Passwort geaendert nutzer=%s", current_user.id)
     # Alle anderen Sitzungen sind damit beendet (AUDIT.md #80) - diese nicht:
@@ -309,11 +324,7 @@ async def set_user_password(user_id: str, data: PasswordReset,
     ziel = await db.users.find_one({"id": user_id}, {"_id": 0, "email": 1})
     if not ziel:
         raise HTTPException(status_code=404, detail="User not found")
-    if len(data.new_password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
-        )
+    pruefe_neues_passwort(data.new_password)
     nachher = await _passwort_setzen(db, user_id, data.new_password)
     anmeldelog.info("Passwort gesetzt nutzer=%s durch=%s", user_id, current_user.id)
     # Der Reset ist der Ausweg aus einer Sperre (AUDIT.md #82): vorher blieb

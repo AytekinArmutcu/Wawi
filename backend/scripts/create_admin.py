@@ -48,7 +48,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 from models import UserPermissions, UserRole  # noqa: E402
-from routes.auth import MIN_PASSWORD_LENGTH  # noqa: E402  (eine Regel, eine Stelle)
+from routes.auth import passwort_fehler  # noqa: E402  (eine Regel, eine Stelle)
 from routes.helpers.auth import hash_password  # noqa: E402
 
 MONGO_URL = os.environ["MONGO_URL"]
@@ -110,8 +110,9 @@ async def main() -> None:
             sys.exit(1)
 
         password = _read_password()
-        if len(password) < MIN_PASSWORD_LENGTH:
-            print(f"FEHLER: Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben.", file=sys.stderr)
+        fehler = passwort_fehler(password)
+        if fehler:
+            print(f"FEHLER: {fehler}.", file=sys.stderr)
             sys.exit(2)
 
         # Ein Admin bekommt alle Rechte. Die Flags werden serverseitig zwar noch

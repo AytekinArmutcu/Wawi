@@ -80,7 +80,10 @@ def create_download_token(user_id: str, path: str, version: int = 0) -> str:
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
+    # Ausdruecklich auf 72 Byte - so hat bcrypt 4 bestehende lange Passwoerter
+    # gehasht und geprueft, und bcrypt 5 wirft darueber (AUDIT.md #102). Neue
+    # Passwoerter duerfen gar nicht laenger sein (`routes/auth.passwort_fehler`).
+    return bcrypt.checkpw(plain_password.encode('utf-8')[:72], hashed_password.encode('utf-8'))
 
 
 def hash_password(password: str) -> str:
