@@ -1564,6 +1564,10 @@ Passwörter: `POST /auth/change-password` (selbst, mit aktuellem Passwort) und
 `POST /users/{id}/set-password` (Admin). Beide gab es vorher nicht — die
 Profilseite zeigte nur einen Erfolgs-Toast, ohne etwas zu senden.
 `JWT_SECRET` hat **keinen** Fallback — fehlt es, startet der Dienst nicht (Absicht).
+Er sollte mindestens 32 Byte lang sein (`openssl rand -hex 32`): PyJWT warnt seit
+2.10 bei kürzeren HMAC-Schlüsseln. Die Warnungen im Testlauf kommen von den
+absichtlich kurzen Test-Schlüsseln. Seit 2026-09-25 gilt PyJWT 2.15, das Tokens mit
+unbekanntem `crit`-Eintrag ablehnt (AUDIT.md #53, CVE-2026-32597).
 
 **Registrierung ist Admins vorbehalten** (seit 2026-09-09): `POST /auth/register`
 verlangt einen Admin-Token, Passwörter mindestens `MIN_PASSWORD_LENGTH` = 12
