@@ -20,6 +20,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 
 from models import CustomerFileCreate, CustomerFileMeta, User
 from utils.uploads import content_type_for_name
+from .helpers.nutzer import mit_namen
 from .helpers import (
     MAX_CUSTOMER_FILE_BYTES,
     PRINT_FILE_SOURCES,
@@ -49,6 +50,13 @@ async def _get_file_or_404(db, file_id: str, *, with_data: bool = False) -> dict
     if not doc:
         raise HTTPException(status_code=404, detail="Datei nicht gefunden")
     return doc
+
+
+async def _meta(db, doc: dict) -> CustomerFileMeta:
+    """Metadaten samt Namen des Hochladenden - aufgeloest aus der ID, nicht
+    gespeichert (CLAUDE.md 5.11)."""
+    await mit_namen(db, doc, felder=("uploaded_by",))
+    return CustomerFileMeta(**to_file_meta(doc))
 
 
 @router.post("/customer-files", response_model=CustomerFileMeta)
@@ -86,9 +94,8 @@ async def upload_customer_file(
         file_type=payload.file_type,
         file_size=len(raw),
         uploaded_by=current_user.id,
-        uploaded_by_name=current_user.full_name,
     )
-    return CustomerFileMeta(**to_file_meta(file_doc))
+    return await _meta(db, file_doc)
 
 
 @router.post("/customer-files/{file_id}/copy", response_model=CustomerFileMeta)
@@ -118,7 +125,7 @@ async def copy_customer_file(
         raise HTTPException(status_code=404, detail="Kunde nicht gefunden")
 
     if source["customer_id"] == target_customer_id:
-        return CustomerFileMeta(**to_file_meta(source))
+        return await _meta(db, source)
 
     copied, _ = await store_customer_file(
         db,
@@ -129,16 +136,15 @@ async def copy_customer_file(
         file_type=source.get("file_type"),
         file_size=source.get("file_size"),
         uploaded_by=current_user.id,
-        uploaded_by_name=current_user.full_name,
     )
-    return CustomerFileMeta(**to_file_meta(copied))
+    return await _meta(db, copied)
 
 
 @router.get("/customer-files/{file_id}", response_model=CustomerFileMeta)
 async def get_customer_file(file_id: str, current_user: User = Depends(get_current_user)):
     """Metadaten einer Datei (ohne die Base64-Daten)."""
     doc = await _get_file_or_404(get_db(), file_id)
-    return CustomerFileMeta(**to_file_meta(doc))
+    return await _meta(get_db(), doc)
 
 
 @router.get("/customer-files/{file_id}/download")
@@ -220,6 +226,7 @@ async def list_customer_files(
     file_docs = await db.customer_files.find(
         {"customer_id": customer_id}, {"_id": 0, "file_data": 0}
     ).sort("uploaded_at", -1).to_list(2000)
+    await mit_namen(db, file_docs, felder=("uploaded_by",))
 
     usages_by_file = await build_file_usages(db, customer_id)
 

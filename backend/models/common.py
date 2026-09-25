@@ -152,7 +152,9 @@ class CustomerFile(BaseModel):
     content_hash: Optional[str] = None  # sha256(file_data) — Dedupe + Migrations-Idempotenz
     uploaded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     uploaded_by: Optional[str] = None
-    uploaded_by_name: Optional[str] = None  # denormalisiert, spart den Join im Drucksachen-Tab
+    # Nur noch Altbestand (bis 2026-09-25); neu gespeichert wird allein die ID,
+    # den Namen legt `mit_namen` beim Lesen daneben.
+    uploaded_by_name: Optional[str] = None
 
 
 class CustomerFileCreate(BaseModel):

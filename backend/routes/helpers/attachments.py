@@ -77,7 +77,6 @@ async def store_customer_file(
     file_type: Optional[str] = None,
     file_size: Optional[int] = None,
     uploaded_by: Optional[str] = None,
-    uploaded_by_name: Optional[str] = None,
     uploaded_at: Optional[datetime] = None,
 ) -> tuple[dict, bool]:
     """Datei in `customer_files` ablegen.
@@ -109,8 +108,10 @@ async def store_customer_file(
         'file_data': file_data,
         'content_hash': digest,
         'uploaded_at': uploaded_at or datetime.now(timezone.utc),
+        # Nur die Nutzer-ID (CLAUDE.md 5.11). Bis 2026-09-25 stand hier
+        # zusaetzlich der Klarname; den legt jetzt `mit_namen` beim Lesen
+        # daneben, und nach dem Loeschen eines Mitarbeiters bleibt nichts stehen.
         'uploaded_by': uploaded_by,
-        'uploaded_by_name': uploaded_by_name,
     }
     await db.customer_files.insert_one(dict(doc))
     return doc, True
@@ -180,9 +181,6 @@ async def adopt_inline_attachments(
 
     adopted = 0
     uploaded_by = getattr(user, 'id', None) if user is not None else None
-    uploaded_by_name = None
-    if user is not None:
-        uploaded_by_name = getattr(user, 'full_name', None) or getattr(user, 'email', None)
 
     for item in items:
         if not isinstance(item, dict):
@@ -220,7 +218,6 @@ async def adopt_inline_attachments(
                     file_type=attachment.get('file_type'),
                     file_size=attachment.get('file_size'),
                     uploaded_by=attachment.get('uploaded_by') or uploaded_by,
-                    uploaded_by_name=uploaded_by_name,
                     uploaded_at=attachment.get('uploaded_at'),
                 )
             except ValueError:

@@ -2082,6 +2082,12 @@ AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
   es an jedem Aufruf aus den Routen. Die Bewegungsliste bekommt den Namen als
   `user_name` beim Lesen. Altbestand: `python -m backend.scripts.migrate_nutzer_namen`
   (`--dry-run`, idempotent, nur eindeutige Namen).
+- **Auch an Kundendateien** (seit 2026-09-25): `store_customer_file` schrieb
+  als letzte Stelle neben `uploaded_by` den Klarnamen `uploaded_by_name`.
+  Jetzt legt ihn `mit_namen` in allen vier Lesewegen daneben (Upload, Kopie,
+  Einzelabruf, Liste). Altbestand: `python -m backend.scripts.migrate_kundendatei_namen`
+  (`--dry-run`, idempotent; ohne ID nur eindeutige Namen).
+  `tests/test_kundendatei_ohne_klarnamen.py` sucht nach jedem Schreiben des Feldes.
 - `mit_namen` ist **additiv**: es legt `created_by_name` neben `created_by`
   und fasst das Originalfeld nicht an — mehrere Übersichten filtern und
   sortieren darüber (§5.1a). Ein Zugriff für alle Belege, nicht einer je Beleg.
