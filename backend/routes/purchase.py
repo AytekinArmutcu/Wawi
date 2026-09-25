@@ -40,7 +40,7 @@ from .helpers import (
     protokoll, protokolliere, protokolliere_viele, pruefe_empfaenger,
     laufzettel_zu_beleg,
     empfaenger_liste, pruefe_empfaenger_liste,
-    assert_ordner_verwaltbar, assert_ordner_zuweisbar,
+    assert_ordner_zuweisbar, Ordnerart, ordner_routen,
     steuer_kunde, steuersatz, mit_namen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
@@ -274,13 +274,8 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
     return resolved_items, any_resolved
 
 
-def _visible_folder_query(current_user: User) -> dict:
-    """Folders are private per creator unless is_public=True."""
-    return {"$or": [{"is_public": True}, {"created_by": current_user.id}]}
-
-
 # ============================================================================
-# PURCHASE FOLDER ROUTES
+# PREISKALKULATION
 # ============================================================================
 
 @router.post("/price-calculations/webhook")
@@ -328,104 +323,21 @@ async def calculate_price_webhook(data: dict = Body(...), current_user: User = D
         raise HTTPException(status_code=502, detail="Der Kalkulationsdienst lieferte kein JSON.")
 
 
-@router.post("/purchase-folders", response_model=PurchaseFolder)
-async def create_purchase_folder(folder_data: PurchaseFolderCreate, current_user: User = Depends(get_current_user)):
-    """Create a new purchase folder"""
-    db = get_db()
-    folder = PurchaseFolder(**folder_data.dict(), created_by=current_user.id)
-    await db.purchase_folders.insert_one(folder.dict())
-    return folder
-
-
-@router.get("/purchase-folders", response_model=List[PurchaseFolder])
-async def get_purchase_folders(current_user: User = Depends(get_current_user)):
-    """Get purchase folders visible to the current user (own + public)."""
-    db = get_db()
-    folders = await db.purchase_folders.find(_visible_folder_query(current_user), {"_id": 0}).to_list(1000)
-    return [PurchaseFolder(**folder) for folder in folders]
-
-
-@router.put("/purchase-folders/{folder_id}", response_model=PurchaseFolder)
-async def update_purchase_folder(folder_id: str, data: PurchaseFolderUpdate, current_user: User = Depends(get_current_user)):
-    """Rename or toggle visibility of a purchase folder (owner only)."""
-    db = get_db()
-    folder = await db.purchase_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    updates = {k: v for k, v in data.dict().items() if v is not None}
-    if updates:
-        await db.purchase_folders.update_one({"id": folder_id}, {"$set": updates})
-    updated = await db.purchase_folders.find_one({"id": folder_id}, {"_id": 0})
-    return PurchaseFolder(**updated)
-
-
-@router.delete("/purchase-folders/{folder_id}")
-async def delete_purchase_folder(folder_id: str, current_user: User = Depends(get_current_user)):
-    """Delete a purchase folder (owner only)."""
-    db = get_db()
-    folder = await db.purchase_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    await db.purchase_inquiries.update_many(
-        {"folder_id": folder_id},
-        {"$set": {"folder_id": None, "folder_name": None}}
-    )
-    await db.purchase_folders.delete_one({"id": folder_id})
-    return {"message": "Folder deleted successfully"}
-
-
 # ============================================================================
-# ORDER FOLDER ROUTES
+# ORDNER (Einkaufsanfragen, Bestellungen)
 # ============================================================================
+#
+# Aus `helpers.ordner_routen`, wie im Verkauf (Modul-Waechter `purchase`).
 
-@router.post("/order-folders", response_model=OrderFolder)
-async def create_order_folder(folder_data: OrderFolderCreate, current_user: User = Depends(get_current_user)):
-    """Create a new order folder"""
-    db = get_db()
-    folder = OrderFolder(**folder_data.dict(), created_by=current_user.id)
-    await db.order_folders.insert_one(folder.dict())
-    return folder
-
-
-@router.get("/order-folders", response_model=List[OrderFolder])
-async def get_order_folders(current_user: User = Depends(get_current_user)):
-    """Get order folders visible to the current user (own + public)."""
-    db = get_db()
-    folders = await db.order_folders.find(_visible_folder_query(current_user), {"_id": 0}).sort("created_at", -1).to_list(1000)
-    return [OrderFolder(**folder) for folder in folders]
-
-
-@router.put("/order-folders/{folder_id}", response_model=OrderFolder)
-async def update_order_folder(folder_id: str, data: OrderFolderUpdate, current_user: User = Depends(get_current_user)):
-    """Rename or toggle visibility of an order folder (owner only)."""
-    db = get_db()
-    folder = await db.order_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    updates = {k: v for k, v in data.dict().items() if v is not None}
-    if updates:
-        await db.order_folders.update_one({"id": folder_id}, {"$set": updates})
-    updated = await db.order_folders.find_one({"id": folder_id}, {"_id": 0})
-    return OrderFolder(**updated)
-
-
-@router.delete("/order-folders/{folder_id}")
-async def delete_order_folder(folder_id: str, current_user: User = Depends(get_current_user)):
-    """Delete an order folder (owner only)."""
-    db = get_db()
-    folder = await db.order_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    await db.purchase_orders.update_many(
-        {"folder_id": folder_id},
-        {"$set": {"folder_id": None, "folder_name": None}}
-    )
-    await db.order_folders.delete_one({"id": folder_id})
-    return {"message": "Folder deleted successfully"}
+ordner_routen(router, Ordnerart(
+    pfad="purchase-folders", einzahl="purchase_folder", sammlung="purchase_folders",
+    belege="purchase_inquiries",
+    modell=PurchaseFolder, anlegen=PurchaseFolderCreate, aendern=PurchaseFolderUpdate))
+# Die Bestellordner standen schon immer neueste zuerst, die anderen nicht.
+ordner_routen(router, Ordnerart(
+    pfad="order-folders", einzahl="order_folder", sammlung="order_folders",
+    belege="purchase_orders", neueste_zuerst=True,
+    modell=OrderFolder, anlegen=OrderFolderCreate, aendern=OrderFolderUpdate))
 
 
 # ============================================================================

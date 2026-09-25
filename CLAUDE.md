@@ -2406,8 +2406,22 @@ Felder — gefüllte bleiben stehen):
 `transport_providers` · `customer_history` ·
 Ordner: `sales_folders`, `quote_folders`, `confirmation_folders`, `purchase_folders`, `order_folders`
 
-Ordner sind **user-privat**, sofern nicht `is_public: true`; nur der Ersteller darf
-umbenennen/löschen (sonst 403).
+Ordner sind **user-privat**, sofern nicht `is_public: true`. Umbenennen und
+Löschen darf der Ersteller oder ein Admin (sonst 403, AUDIT.md #30).
+
+**Die Ordnerverwaltung gibt es einmal** (seit 2026-09-25):
+- `helpers/folders.ordner_routen(router, Ordnerart(...))` hängt Anlegen,
+  Auflisten, Ändern und Löschen je Art an den Fachrouter, fünfmal aufgerufen
+  in `sales.py` und `purchase.py`.
+- Die Modelle erben von `OrdnerBasis`/`OrdnerAnlegen`/`OrdnerAendern`
+  (`models/common.py`). Die Klassennamen je Art bleiben als Schemas der
+  API-Doku.
+- Die zwei Eigenheiten sind Parameter:
+  - `neueste_zuerst` (nur die Bestellordner),
+  - `name_am_beleg=False` (Angebote führen kein `folder_name`).
+- **Neue Ordnerart = ein weiterer Aufruf**, nie wieder vier Endpunkte von
+  Hand. `tests/test_ordner_verwaltung.py` prüft Verhalten und Wächter für
+  alle fünf und sucht nach handgeschriebenen Ordnerrouten.
 
 > **Wer eine Sammlung ergänzt, trägt sie an zwei Stellen ein.** Erstens in
 > `routes/helpers/auskunft.py` (Personenbezug, siehe unten), zweitens in
@@ -2869,8 +2883,6 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
 - **P2** Component Library / Style Guide
 - **P3** Pagination für Kunden-Historie, Gutschriften, Picklisten — die
   Belegübersichten haben sie seit 2026-09-09 (§5.10)
-- Konsolidierung der fünf fast identischen Ordner-CRUD-Blöcke (20 Endpunkte) in
-  `sales.py` / `purchase.py`; die Rechte-Helfer liegen schon in `helpers/folders.py`
 - Frontend-Toolchain: React 19 läuft auf dem abgekündigten `react-scripts` 5;
   Wechsel auf Vite bewusst vertagt (AUDIT.md #58)
 - Kein Frontend-Test-Setup und keine CI (§8)

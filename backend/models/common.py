@@ -181,6 +181,41 @@ class CustomerFileMeta(BaseModel):
 
 
 # ============================================================================
+# ORDNER
+# ============================================================================
+
+# Die fuenf Ordnerarten (Verkaufsanfragen, Angebote, Auftragsbestaetigungen,
+# Einkaufsanfragen, Bestellungen) haben dieselben Felder. Die Klassen je Art
+# bleiben als Namen stehen - sie sind die Schemas der API-Doku -, erben aber
+# von hier. Verwaltet werden sie in `routes/helpers/folders.ordner_routen`.
+# Bewusst ohne Docstring: Pydantic uebernaehme ihn sonst als Beschreibung in
+# die Schemas der Unterklassen.
+
+class OrdnerBasis(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: bool = False
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class OrdnerAnlegen(BaseModel):
+    name: str
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: bool = False
+
+
+class OrdnerAendern(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: Optional[bool] = None
+
+
+# ============================================================================
 # ITEM VARIANT MODEL
 # ============================================================================
 

@@ -41,7 +41,7 @@ from .helpers import (
     protokoll, protokolliere, protokolliere_viele, pruefe_empfaenger,
     laufzettel_zu_beleg,
     empfaenger_liste, pruefe_empfaenger_liste,
-    assert_ordner_verwaltbar, assert_ordner_zuweisbar,
+    assert_ordner_zuweisbar, Ordnerart, ordner_routen,
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
     bewahre_entnahmen, entnahme_bedingung,
@@ -501,169 +501,26 @@ async def delete_sales_inquiry(inquiry_id: str, current_user: User = Depends(get
 
 
 # ============================================================================
-# SALES FOLDER ROUTES
+# ORDNER (Verkaufsanfragen, Angebote, Auftragsbestaetigungen)
 # ============================================================================
+#
+# Die vier Endpunkte je Ordnerart kommen aus `helpers.ordner_routen`; bis
+# 2026-09-25 standen sie hier dreimal wortgleich. Sie haengen an diesem Router,
+# damit der Modul-Waechter `sales` sie schuetzt.
 
-def _visible_folder_query(current_user: User) -> dict:
-    """Folders are private per creator unless is_public=True."""
-    return {"$or": [{"is_public": True}, {"created_by": current_user.id}]}
-
-
-@router.post("/sales-folders", response_model=SalesFolder)
-async def create_sales_folder(folder_data: SalesFolderCreate, current_user: User = Depends(get_current_user)):
-    """Create a new sales folder"""
-    db = get_db()
-    folder = SalesFolder(**folder_data.dict(), created_by=current_user.id)
-    await db.sales_folders.insert_one(folder.dict())
-    return folder
-
-
-@router.get("/sales-folders", response_model=List[SalesFolder])
-async def get_sales_folders(current_user: User = Depends(get_current_user)):
-    """Get sales folders visible to the current user (own + public)."""
-    db = get_db()
-    folders = await db.sales_folders.find(_visible_folder_query(current_user), {"_id": 0}).to_list(1000)
-    return [SalesFolder(**folder) for folder in folders]
-
-
-@router.put("/sales-folders/{folder_id}", response_model=SalesFolder)
-async def update_sales_folder(folder_id: str, data: SalesFolderUpdate, current_user: User = Depends(get_current_user)):
-    """Rename or toggle visibility of a sales folder (owner only)."""
-    db = get_db()
-    folder = await db.sales_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    updates = {k: v for k, v in data.dict().items() if v is not None}
-    if updates:
-        await db.sales_folders.update_one({"id": folder_id}, {"$set": updates})
-    updated = await db.sales_folders.find_one({"id": folder_id}, {"_id": 0})
-    return SalesFolder(**updated)
-
-
-@router.delete("/sales-folders/{folder_id}")
-async def delete_sales_folder(folder_id: str, current_user: User = Depends(get_current_user)):
-    """Delete a sales folder (owner only)."""
-    db = get_db()
-    folder = await db.sales_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-
-    # Clear folder reference on inquiries
-    await db.sales_inquiries.update_many(
-        {"folder_id": folder_id},
-        {"$set": {"folder_id": None, "folder_name": None}}
-    )
-    await db.sales_folders.delete_one({"id": folder_id})
-    return {"message": "Folder deleted successfully"}
-
-
-# ============================================================================
-# QUOTE FOLDER ROUTES
-# ============================================================================
-
-@router.post("/quote-folders", response_model=QuoteFolder)
-async def create_quote_folder(folder_data: QuoteFolderCreate, current_user: User = Depends(get_current_user)):
-    """Create a new quote folder"""
-    db = get_db()
-    folder = QuoteFolder(**folder_data.dict(), created_by=current_user.id)
-    await db.quote_folders.insert_one(folder.dict())
-    return folder
-
-
-@router.get("/quote-folders", response_model=List[QuoteFolder])
-async def get_quote_folders(current_user: User = Depends(get_current_user)):
-    """Get quote folders visible to the current user (own + public)."""
-    db = get_db()
-    folders = await db.quote_folders.find(_visible_folder_query(current_user), {"_id": 0}).to_list(1000)
-    return [QuoteFolder(**folder) for folder in folders]
-
-
-@router.put("/quote-folders/{folder_id}", response_model=QuoteFolder)
-async def update_quote_folder(folder_id: str, data: QuoteFolderUpdate, current_user: User = Depends(get_current_user)):
-    """Rename or toggle visibility of a quote folder (owner only)."""
-    db = get_db()
-    folder = await db.quote_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    updates = {k: v for k, v in data.dict().items() if v is not None}
-    if updates:
-        await db.quote_folders.update_one({"id": folder_id}, {"$set": updates})
-    updated = await db.quote_folders.find_one({"id": folder_id}, {"_id": 0})
-    return QuoteFolder(**updated)
-
-
-@router.delete("/quote-folders/{folder_id}")
-async def delete_quote_folder(folder_id: str, current_user: User = Depends(get_current_user)):
-    """Delete a quote folder (owner only)."""
-    db = get_db()
-    folder = await db.quote_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-
-    await db.sales_quotes.update_many(
-        {"folder_id": folder_id},
-        {"$set": {"folder_id": None}}
-    )
-    await db.quote_folders.delete_one({"id": folder_id})
-    return {"message": "Folder deleted successfully"}
-
-
-# ============================================================================
-# CONFIRMATION FOLDER ROUTES (Auftragsbestätigungen)
-# ============================================================================
-
-@router.post("/confirmation-folders", response_model=ConfirmationFolder)
-async def create_confirmation_folder(folder_data: ConfirmationFolderCreate, current_user: User = Depends(get_current_user)):
-    """Create a new order-confirmation folder."""
-    db = get_db()
-    folder = ConfirmationFolder(**folder_data.dict(), created_by=current_user.id)
-    await db.confirmation_folders.insert_one(folder.dict())
-    return folder
-
-
-@router.get("/confirmation-folders", response_model=List[ConfirmationFolder])
-async def get_confirmation_folders(current_user: User = Depends(get_current_user)):
-    """Get order-confirmation folders visible to the current user (own + public)."""
-    db = get_db()
-    folders = await db.confirmation_folders.find(_visible_folder_query(current_user), {"_id": 0}).to_list(1000)
-    return [ConfirmationFolder(**folder) for folder in folders]
-
-
-@router.put("/confirmation-folders/{folder_id}", response_model=ConfirmationFolder)
-async def update_confirmation_folder(folder_id: str, data: ConfirmationFolderUpdate, current_user: User = Depends(get_current_user)):
-    """Rename or toggle visibility of a confirmation folder (owner only)."""
-    db = get_db()
-    folder = await db.confirmation_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    updates = {k: v for k, v in data.dict().items() if v is not None}
-    if updates:
-        await db.confirmation_folders.update_one({"id": folder_id}, {"$set": updates})
-    updated = await db.confirmation_folders.find_one({"id": folder_id}, {"_id": 0})
-    return ConfirmationFolder(**updated)
-
-
-@router.delete("/confirmation-folders/{folder_id}")
-async def delete_confirmation_folder(folder_id: str, current_user: User = Depends(get_current_user)):
-    """Delete a confirmation folder (owner only)."""
-    db = get_db()
-    folder = await db.confirmation_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-
-    await db.order_confirmations.update_many(
-        {"folder_id": folder_id},
-        {"$set": {"folder_id": None, "folder_name": None}}
-    )
-    await db.confirmation_folders.delete_one({"id": folder_id})
-    return {"message": "Folder deleted successfully"}
-
+ordner_routen(router, Ordnerart(
+    pfad="sales-folders", einzahl="sales_folder", sammlung="sales_folders",
+    belege="sales_inquiries",
+    modell=SalesFolder, anlegen=SalesFolderCreate, aendern=SalesFolderUpdate))
+ordner_routen(router, Ordnerart(
+    pfad="quote-folders", einzahl="quote_folder", sammlung="quote_folders",
+    belege="sales_quotes", name_am_beleg=False,
+    modell=QuoteFolder, anlegen=QuoteFolderCreate, aendern=QuoteFolderUpdate))
+ordner_routen(router, Ordnerart(
+    pfad="confirmation-folders", einzahl="confirmation_folder",
+    sammlung="confirmation_folders", belege="order_confirmations",
+    modell=ConfirmationFolder, anlegen=ConfirmationFolderCreate,
+    aendern=ConfirmationFolderUpdate))
 
 
 # ============================================================================
