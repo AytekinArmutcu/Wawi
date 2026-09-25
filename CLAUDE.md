@@ -418,7 +418,8 @@ Vorher wichen beide ab:
 - Das Frontend kannte `compound_materials` nicht.
 - Leer und 0 waren im Browser verschieden, im Server gleich.
 - Der Browser rundete 0,125 nicht auf 0,12.
-- `"400,5"` las der Browser als 400, der Server als 0.
+- `"400,5"` las der Browser als 400, der Server als 0. Heute lesen beide
+  400,5, siehe unten.
 
 Beim Bestellimport in die Verkaufsanfrage verschluckte das Positionen mit
 anderem Verbund. Von 1378 Fallpaaren entschieden beide Seiten 76-mal
@@ -431,6 +432,12 @@ verschieden.
   deshalb Pythons Verhalten nach: `float()` (kein Komma als Dezimalzeichen),
   `round(x, 2)` mit Gleichstand zur geraden Ziffer, `repr()` einer Kommazahl
   und die Sortierung nach Codepunkten.
+- **Deutsches Dezimalkomma** (seit 2026-09-25, beidseitig): `"400,5"` und
+  `"1.234,5"` gelten als Zahl (`variants._als_zahl`, im Browser
+  `DEUTSCHE_ZAHL`). Vorher las der Server sie als 0, also wie „keine Angabe“.
+  Nur solche Werte bekommen einen anderen Hash. Varianten und Muster speichern
+  Maße als Zahl, dort kann kein Komma-Text stehen. Die Seed-Daten des
+  DB-Resets sind nicht betroffen.
 - `tests/test_fingerprint_gespiegelt.py` prüft:
   - die Hashes gegen Referenzwerte aus dem Code vor dem Umbau,
   - denselben Text in beiden Implementierungen für die festen Fälle und
@@ -440,9 +447,18 @@ verschieden.
 - **Bekannte Grenze:** JSON unterscheidet `2` und `2.0` nicht. Eine Kommazahl
   in einem *Textfeld* (`color_count` …) schreibt Python als „2.0“, der
   Browser sieht 2. Zahlenfelder und Template-Werte betrifft das nicht.
-- **Nicht angeglichen ist die Entscheidungsregel** `findDuplicatePosition`
-  gegen `helpers/inquiries._is_same_item`, nur der Fingerprint darin. Die
-  Regeln unterscheiden sich weiter, etwa bei „beide ohne Variante“.
+- **Auch die Entscheidung ist gespiegelt:** `findDuplicatePosition` folgt
+  genau `helpers/inquiries._is_same_item`, der Regel, nach der der Server
+  beim Speichern zusammenlegt. Bis 2026-09-25 hatte der Browser eine eigene,
+  großzügigere Regel: „beide ohne Variante“ oder zwei leere
+  Variantennummern galten als Dublette, auch bei anderen Maßen. Eine fehlende
+  Artikel-ID wurde trotzdem verglichen, und „Weitere Maße“ (`group_id`) kannte
+  er nicht. Der Bestellimport verschluckte dadurch Positionen, die der Server
+  behalten hätte.
+  - `test_fingerprint_gespiegelt.py` vergleicht die Entscheidung an festen
+    Fällen und 1500 Zufallsimporten mit dem Server.
+  - Der Import übernimmt seitdem auch `compound_materials`, `material_look`
+    und `print_motif` in die neue Position; vorher gingen sie verloren.
 
 ### 5.3 Nummernkreise
 

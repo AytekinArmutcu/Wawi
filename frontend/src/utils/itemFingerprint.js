@@ -73,19 +73,25 @@ const pyStr = (v) => {
 };
 
 // Pythons float()-Syntax: Vorzeichen, Ziffern mit einzelnen „_“, Punkt,
-// Exponent; dazu inf/infinity/nan. Ein Komma ist dort **kein** Dezimalzeichen.
+// Exponent; dazu inf/infinity/nan. Das Komma behandelt DEUTSCHE_ZAHL davor.
 const ZIFFERN = String.raw`\d(?:_?\d)*`;
 const PY_FLOAT = new RegExp(
   String.raw`^[+-]?(?:(?:${ZIFFERN}(?:\.(?:${ZIFFERN})?)?|\.${ZIFFERN})(?:[eE][+-]?${ZIFFERN})?|inf|infinity|nan)$`,
   'i',
 );
 
-/** Pythons `float(v)`; `null`, wenn Python einen Fehler würfe. */
+// Deutsches Dezimalkomma, wahlweise mit Tausenderpunkten („400,5", „1.234,5").
+// Spiegel von `variants._DEUTSCHE_ZAHL`.
+const DEUTSCHE_ZAHL = /^[+-]?(?:[0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+),[0-9]+$/;
+
+/** `variants._als_zahl`: Pythons `float(v)` plus deutsches Dezimalkomma;
+ * `null`, wenn Python einen Fehler würfe. */
 const pyFloat = (v) => {
   if (typeof v === 'number') return v;
   if (typeof v === 'boolean') return v ? 1 : 0;
   if (typeof v !== 'string') return null;
   const s = v.trim();
+  if (DEUTSCHE_ZAHL.test(s)) return Number(s.replace(/\./g, '').replace(',', '.'));
   if (!PY_FLOAT.test(s)) return null;
   const t = s.replace(/_/g, '').toLowerCase();
   if (t.endsWith('nan')) return NaN;
@@ -204,45 +210,38 @@ export const generateItemFingerprint = (item) => {
 };
 
 /**
- * Finds the index of an existing position that matches the given item.
- * Uses three strategies, all scoped to same article_id:
- * 1. Property fingerprint (exact match on all product specifications)
- * 2. variant_id match (same variant regardless of minor property differences)
- * 3. article_id + variant_number match (same article & variant combination)
- * Items with different article_ids are NEVER considered duplicates.
+ * Gilt `item` als dieselbe Position wie `existing`? Spiegel von
+ * `backend/routes/helpers/inquiries._is_same_item` — die Regel, nach der der
+ * Server die Positionen einer Anfrage beim Speichern zusammenlegt.
+ *
+ * - Eine Position aus „Weitere Maße“ (`group_id`) ist nie eine Dublette.
+ * - Nur derselbe Artikel; eine fehlende Artikel-ID ist `""` (so speichert der
+ *   Server sie) und passt nur zu einer ebenso fehlenden.
+ * - Dann genügt dieselbe Variante, dieselbe **gesetzte** Variantennummer oder
+ *   derselbe Fingerprint.
+ */
+const isSameItem = (item, itemFingerprint, existing) => {
+  if (existing.group_id) return false;
+  if ((item.article_id || '') !== (existing.article_id || '')) return false;
+  if (item.variant_id && item.variant_id === existing.variant_id) return true;
+  const variantNumber = normalizeString(item.variant_number);
+  if (variantNumber && variantNumber === normalizeString(existing.variant_number)) return true;
+  return itemFingerprint === generateItemFingerprint(existing);
+};
+
+/**
+ * Index der Position, mit der `newItem` zusammengelegt würde, sonst -1.
+ *
+ * Genau die Entscheidung des Servers (`deduplicate_inquiry_items`), nur
+ * vorweggenommen: der Bestellimport legt eine Dublette gar nicht erst an,
+ * sondern hängt ihre RPT-Info an die vorhandene. Bis 2026-09-25 galt hier eine
+ * eigene, großzügigere Regel — zwei Positionen desselben Produkts ohne
+ * Variante waren immer Dubletten, auch bei anderen Maßen, ebenso zwei leere
+ * Variantennummern. Die zweite Position verschwand dann beim Import, obwohl
+ * der Server sie behalten hätte.
  */
 export const findDuplicatePosition = (positions, newItem) => {
-  const newFingerprint = generateItemFingerprint(newItem);
-  const newArticleId = newItem.article_id;
-
-  for (let i = 0; i < positions.length; i++) {
-    const pos = positions[i];
-
-    // Different articles are never duplicates
-    if (newArticleId && pos.article_id && newArticleId !== pos.article_id) {
-      continue;
-    }
-
-    // Check 1: property fingerprint (only when same article or either has no article)
-    const existingFingerprint = generateItemFingerprint(pos);
-    if (newFingerprint === existingFingerprint) {
-      return i;
-    }
-
-    // Check 2: same variant_id
-    if (newItem.variant_id && pos.variant_id && newItem.variant_id === pos.variant_id) {
-      return i;
-    }
-
-    // Check 3: same article_id + variant_number
-    if (newArticleId && pos.article_id && newArticleId === pos.article_id) {
-      const sameVariantName = normalizeString(pos.variant_number) === normalizeString(newItem.variant_number);
-      const bothNoVariant = !pos.variant_id && !newItem.variant_id;
-      if (sameVariantName || bothNoVariant) {
-        return i;
-      }
-    }
-  }
-
-  return -1;
+  if (newItem.group_id) return -1;
+  const fingerprint = generateItemFingerprint(newItem);
+  return positions.findIndex((pos) => isSameItem(newItem, fingerprint, pos));
 };

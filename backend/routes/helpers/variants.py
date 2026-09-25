@@ -8,7 +8,27 @@ the same result on both sides. Since AUDIT.md #123 the frontend builds the
 reference because its hash is stored.
 """
 import hashlib
+import re
 from typing import Optional
+
+
+#: Eine Zahl mit deutschem Dezimalkomma, wahlweise mit Tausenderpunkten:
+#: "400,5", "1.234,5". Gespiegelt in `itemFingerprint.js` (DEUTSCHE_ZAHL).
+_DEUTSCHE_ZAHL = re.compile(r"[+-]?(?:[0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+),[0-9]+")
+
+
+def _als_zahl(value) -> float:
+    """`float()`, das auch das deutsche Dezimalkomma liest (seit 2026-09-25).
+
+    Vorher scheiterte `float("400,5")`, und die Breite zaehlte als 0 - also wie
+    **keine** Angabe. „1.234" ohne Komma bleibt, was Python daraus macht (1,234):
+    ohne Komma ist der Punkt nicht als Tausendertrenner zu erkennen.
+    """
+    if isinstance(value, str):
+        text = value.strip()
+        if _DEUTSCHE_ZAHL.fullmatch(text):
+            return float(text.replace(".", "").replace(",", "."))
+    return float(value)
 
 
 def normalize_numeric(value) -> float:
@@ -16,7 +36,7 @@ def normalize_numeric(value) -> float:
     if value is None or value == '' or value == 'null':
         return 0.0
     try:
-        return round(float(value), 2)
+        return round(_als_zahl(value), 2)
     except (ValueError, TypeError):
         return 0.0
 

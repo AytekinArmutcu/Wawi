@@ -403,6 +403,10 @@ export default function useSalesInquiries({ apiClient, toast }) {
           supplier_id: poItem.supplier_id || '', supplier_name: poItem.supplier_name || '',
           material: poItem.material || '', material_thickness: poItem.material_thickness || '',
           material_alternatives: poItem.material_alternatives || [],
+          // Gehören zur Spezifikation und zum Fingerprint (§5.2) - fehlten sie,
+          // verlor die Position beim Import ihren Verbund, ihre Optik und ihr Motiv.
+          compound_materials: (poItem.compound_materials || []).map((cm) => ({ ...cm })),
+          material_look: poItem.material_look || '', print_motif: poItem.print_motif || '',
           print_sides: poItem.print_sides || 'none', color_count: poItem.color_count || '0',
           width: poItem.width || '', length: poItem.length || '', weight_per_1000: poItem.weight_per_1000 || '',
           bottom_width: poItem.bottom_width || '', bottom_fold: poItem.bottom_fold || '',
