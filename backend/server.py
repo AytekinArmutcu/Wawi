@@ -2,6 +2,8 @@
 Business Central ERP - Main Server v2.1
 Refactored structure with separate models and routes
 """
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -82,8 +84,29 @@ logger.info(f"MongoDB connection established for database: {db_name}")
 # Compose-Zeile trennte das vollstaendige Schema aller Endpunkte von der
 # Oeffentlichkeit. Der Dev-Stack setzt die Variable (`docker-compose.yml`).
 _API_DOKU = os.environ.get("API_DOCS", "").strip().lower() in ("1", "true", "ja", "yes")
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    """Start und Ende der Anwendung.
+
+    Bis 2026-09-25 hingen beide an `@app.on_event`, das seit FastAPI 0.93
+    veraltet ist und bei jedem Start eine Warnung schrieb. Ein kuenftiges
+    Update entfernt es; dann liefen weder die Start-Indizes noch der Worker,
+    und nichts meldete es. Die Reihenfolge bleibt: erst `startup_event`, am
+    Ende `shutdown_event` - der Worker wird vor dem Mongo-Client beendet
+    (AUDIT.md #125), auch wenn der Start mittendrin scheitert.
+    """
+    try:
+        await startup_event()
+        yield
+    finally:
+        await shutdown_event()
+
+
 app = FastAPI(
     title="Business Central API", version="2.1.0",
+    lifespan=lifespan,
     docs_url="/docs" if _API_DOKU else None,
     redoc_url="/redoc" if _API_DOKU else None,
     openapi_url="/openapi.json" if _API_DOKU else None,
@@ -169,7 +192,6 @@ app.add_middleware(
                     "X-Unreadable-Count", "X-Unreadable"],
 )
 
-@app.on_event("startup")
 async def startup_event():
     logger.info("=== Business Central API v2.1 STARTED ===")
     logger.info(f"Database: {db_name}")
@@ -291,7 +313,6 @@ async def _scheduled_packing_sends_worker():
         await asyncio.sleep(60)
 
 
-@app.on_event("shutdown")
 async def shutdown_event():
     logger.info("Shutting down Business Central API...")
     # Erst den Worker beenden, dann die Verbindung schliessen (AUDIT.md #125).

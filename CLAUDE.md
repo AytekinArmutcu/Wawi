@@ -1537,8 +1537,11 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   Zur Laufzeit setzt FastAPI `scope["route"]` weiter auf die eigentliche
   `APIRoute`, die Ableitung anlegen/bearbeiten in `_template_path` ist davon
   unberührt.
-- **`@app.on_event` ist veraltet**, funktioniert aber (`server.py`, Start-
-  und Shutdown-Hook). Der Umzug auf `lifespan` steht noch aus.
+- **Start und Ende laufen über `lifespan`** (seit 2026-09-25). `server.lifespan`
+  ruft `startup_event` und am Ende `shutdown_event` — auch wenn der Start
+  scheitert. `@app.on_event` war seit FastAPI 0.93 veraltet und warnte bei
+  jedem Start. `tests/test_lifespan.py` startet die echte App gegen eine
+  Wegwerf-Datenbank.
 - **`stock` und `settings` kennen nur view und edit** — alles Schreibende fällt
   dort auf `can_edit_*` zusammen (`MODULE_ACTIONS`).
 - **`invoices.py` führt zwei Module**: `commission_resolver` schickt alles unter
@@ -2795,7 +2798,6 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
   `sales.py` / `purchase.py`; die Rechte-Helfer liegen schon in `helpers/folders.py`
 - Frontend-Toolchain: React 19 läuft auf dem abgekündigten `react-scripts` 5;
   Wechsel auf Vite bewusst vertagt (AUDIT.md #58)
-- `@app.on_event` in `server.py` durch `lifespan` ersetzen (deprecated seit FastAPI 0.93)
 - Kein Frontend-Test-Setup und keine CI (§8)
 - `tests/` im Wurzelverzeichnis in `backend/tests/` überführen oder verwerfen (§3)
 
