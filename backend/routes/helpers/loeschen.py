@@ -56,6 +56,52 @@ GANZ_WEG = ("customer_history", "customer_files")
 #: unveraendert bleiben muss (CLAUDE.md 5.6a).
 BELEG_GEHT = ("contact_person", "contact_person_id", "contacts", "internal_notes")
 
+#: Je Sammlung zusaetzlich - Felder, die es nur dort gibt (AUDIT.md #83). Der
+#: Laufzettel fuehrt die AB- und die Rechnungsadresse des Kunden; am Stammsatz
+#: gehen beide (`email_order_confirmation`, `email_invoices`), am Laufzettel
+#: blieben sie stehen.
+BELEG_GEHT_JE_SAMMLUNG = {
+    "running_sheets": ("order_confirmation_email", "invoice_email"),
+}
+
+#: Adressen, die auf ihre **Domain** gekuerzt werden statt zu verschwinden
+#: (AUDIT.md #83). Im Versandprotokoll blieb die Klartextadresse des
+#: Ansprechpartners stehen, obwohl sie am Stammsatz gerade geloescht wurde.
+#: Ganz weg soll sie aber nicht: die Frage des Ernstfalls, „ging ein Beleg an
+#: eine fremde Domain?", bleibt so beantwortbar (CLAUDE.md 5.9a).
+AUF_DOMAIN = {
+    "sent_emails": {"recipient": "text", "co_recipients": "liste"},
+}
+
+#: So steht eine gekuerzte Adresse da: `…@firma.de`.
+GEKUERZT = "…@"
+
+
+def _domain_ausdruck(wert) -> dict:
+    """Aggregations-Ausdruck: `name@firma.de` -> `…@firma.de`, sonst unveraendert.
+    Ein zweiter Lauf aendert nichts mehr."""
+    return {"$cond": [
+        {"$and": [{"$eq": [{"$type": wert}, "string"]},
+                  {"$gte": [{"$indexOfCP": [wert, "@"]}, 0]}]},
+        {"$concat": [GEKUERZT, {"$arrayElemAt": [{"$split": [wert, "@"]}, -1]}]},
+        wert,
+    ]}
+
+
+def _auf_domain_kuerzen(felder: dict) -> list:
+    """Update-Pipeline fuer :data:`AUF_DOMAIN` einer Sammlung."""
+    setzen = {}
+    for feld, art in felder.items():
+        if art == "liste":
+            setzen[feld] = {"$cond": [
+                {"$isArray": "$" + feld},
+                {"$map": {"input": "$" + feld, "as": "a", "in": _domain_ausdruck("$$a")}},
+                "$" + feld,
+            ]}
+        else:
+            setzen[feld] = _domain_ausdruck("$" + feld)
+    return [{"$set": setzen}]
+
 
 def _jetzt() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -190,7 +236,9 @@ async def referenzen(db, fundstellen: tuple, werte: list, *,
 
 async def belege_bereinigen(db, fundstellen: tuple, werte: list, *,
                             ohne: tuple = ()) -> dict:
-    """:data:`BELEG_GEHT` aus allen Belegen der Person entfernen.
+    """:data:`BELEG_GEHT` (und je Sammlung :data:`BELEG_GEHT_JE_SAMMLUNG`) aus
+    allen Belegen der Person entfernen, Adressen aus :data:`AUF_DOMAIN` auf ihre
+    Domain kuerzen.
 
     ``$unset`` statt ``$set: None``: ein Feld, das es nicht mehr gibt, ist
     eindeutiger als eines, das leer dasteht - und die Modelle setzen ihre
@@ -203,13 +251,18 @@ async def belege_bereinigen(db, fundstellen: tuple, werte: list, *,
     for fundstelle in fundstellen:
         if fundstelle.sammlung in ohne:
             continue
+        filter_ = auskunft._filter(fundstelle, werte)
+        felder = BELEG_GEHT + BELEG_GEHT_JE_SAMMLUNG.get(fundstelle.sammlung, ())
         ergebnis = await db[fundstelle.sammlung].update_many(
-            auskunft._filter(fundstelle, werte),
-            {"$unset": {feld: "" for feld in BELEG_GEHT}},
-        )
-        if ergebnis.modified_count:
+            filter_, {"$unset": {feld: "" for feld in felder}})
+        geaendert = ergebnis.modified_count
+        if fundstelle.sammlung in AUF_DOMAIN:
+            gekuerzt = await db[fundstelle.sammlung].update_many(
+                filter_, _auf_domain_kuerzen(AUF_DOMAIN[fundstelle.sammlung]))
+            geaendert = max(geaendert, gekuerzt.modified_count)
+        if geaendert:
             bereinigt[fundstelle.sammlung] = (
-                bereinigt.get(fundstelle.sammlung, 0) + ergebnis.modified_count)
+                bereinigt.get(fundstelle.sammlung, 0) + geaendert)
     return bereinigt
 
 

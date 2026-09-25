@@ -1994,6 +1994,14 @@ Die Regeln stehen in `routes/helpers/loeschen.py`:
   *ist* er der Rechnungsempfänger (`customer_name = company or "Vor Nach"`).
 - **Am Beleg** gehen `contact_person`, `contacts`, `internal_notes`. **Nicht**
   `notes`: der wird gedruckt und ist Teil des Belegs (§5.6a).
+- **Adressen in Protokoll und Laufzettel** (seit 2026-09-25, AUDIT.md #83):
+  - Im Versandprotokoll wird `recipient` samt `co_recipients` auf die Domain
+    gekürzt (`…@firma.de`, `loeschen.AUF_DOMAIN`). Die Frage „ging ein Beleg an
+    eine fremde Domain?“ bleibt so beantwortbar.
+  - Am Laufzettel gehen `order_confirmation_email` und `invoice_email`
+    (`BELEG_GEHT_JE_SAMMLUNG`).
+  - Vorher blieben beide Adressen im Klartext stehen, obwohl sie am Stammsatz
+    gelöscht waren.
 - **Der Mitarbeitersatz bleibt**, weil er `created_by` auflöst (§5.11). Seine
   Ersatzadresse muss durch `EmailStr` kommen — `@geloescht.invalid` lehnt
   `email-validator` ab und riss die **ganze** Mitarbeiterliste in einen 500;
