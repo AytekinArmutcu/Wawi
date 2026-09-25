@@ -134,7 +134,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 | `stock_articles.py` | `stock` | **Lagerware** — Stammsätze mit Festpreis und Mindestbestand, Zugangsbuchung (§5.5c) |
 | `warehouse.py` | `stock` | Wareneingang, Kommissionierung, Warenausgang, Toleranzprüfung, Abweichungs-Mails |
 | `sales.py` | `sales` | Verkaufsanfragen, Angebote (inkl. Direktanlage, §5.1b), Auftragsbestätigungen, Laufzettel, Ordner, Konvertierungen, PDFs/E-Mails |
-| `purchase.py` | `purchase` | Einkaufsanfragen, Bestellungen, **Produktionsplan + Lieferungen**, `POST /price-calculations/webhook` |
+| `purchase.py` | `purchase` | Einkaufsanfragen, Bestellungen, **Produktionsplan + Lieferungen** (samt Suche, alle Routen nur hier, seit 2026-09-25), `POST /price-calculations/webhook` |
 | `logistics.py` | `logistics` | Pickliste, Frachtgruppen, angemeldete Fracht, Lieferscheine, Lager-Pick, Transportdienstleister + Transport-Webhook |
 | `invoices.py` | `accounting`, `/commission…` → `commissions` | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen, Provisionen, E-Rechnung |
 | `datev.py` | `accounting` | **DATEV-Export**: Buchungsstapel (Vorschau/Download), Debitorenliste |
@@ -1538,6 +1538,14 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   Zur Laufzeit setzt FastAPI `scope["route"]` weiter auf die eigentliche
   `APIRoute`, die Ableitung anlegen/bearbeiten in `_template_path` ist davon
   unberührt.
+- **Jede Route gibt es genau einmal** (seit 2026-09-25). Zwei Router mit
+  demselben Pfad und derselben Methode sind kein Fehler für FastAPI. Es
+  gewinnt der zuerst eingebundene, der zweite ist stiller toter Code, und
+  zwar unter einem **anderen** Wächter. So hing die Produktionsplan-Suche
+  allein in `settings.py` am Recht „Einstellungen“, drei Kopien daneben waren
+  nie erreichbar.
+  `tests/test_produktionsplan_routen.py` vergleicht alle Routen nach Methode
+  und Muster; Platzhalternamen zählen dabei nicht.
 - **Start und Ende laufen über `lifespan`** (seit 2026-09-25). `server.lifespan`
   ruft `startup_event` und am Ende `shutdown_event` — auch wenn der Start
   scheitert. `@app.on_event` war seit FastAPI 0.93 veraltet und warnte bei

@@ -5,7 +5,7 @@ Enthält: Purchase Inquiries, Purchase Orders, Purchase Folders, Order Folders, 
 from contextlib import nullcontext
 from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from typing import List, Dict, Any
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import logging
 import uuid
 
@@ -1400,6 +1400,88 @@ async def get_production_plan(
     # Zeilen in eine andere KW als die des PO-delivery_week verschieben).
     if week is not None and year is not None:
         entries = [e for e in entries if e.delivery_week == week and e.delivery_year == year]
+    return entries
+
+
+@router.get("/production-plan/search")
+async def search_production_plan(q: str, current_user: User = Depends(get_current_user)):
+    """Suche im Produktionsplan ueber alle Wochen (aus `purchase_orders`).
+
+    Stand bis 2026-09-25 in `settings.py` und hing damit am Waechter
+    `settings`: wer den Produktionsplan sehen durfte, aber nicht die
+    Einstellungen, bekam in der Suche 403. Hier gilt `purchase` wie fuer den
+    Plan selbst.
+    """
+    if not q or len(q) < 2:
+        return []
+    
+    db = get_db()
+    # Fuenf Felder je Bestellung - der Suchbegriff ist Text (AUDIT.md #27).
+    search_regex = suchmuster(q)
+    
+    # Search in purchase_orders (the real data source for production plan)
+    query = {
+        "$and": [
+            {"status": {"$in": ["ordered", "delivered", "completed"]}},
+            {"$or": [
+                {"order_number": search_regex},
+                {"customer_name": search_regex},
+                {"notes": search_regex},
+                {"items.material": search_regex},
+                {"items.article_name": search_regex}
+            ]}
+        ]
+    }
+    
+    orders = await db.purchase_orders.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    
+    entries = []
+    for order in orders:
+        customer = await db.customers.find_one({"id": order.get("customer_id")})
+        customer_number = customer.get("customer_number") if customer else None
+        total_quantity = sum(item.get("quantity", 0) for item in order.get("items", []))
+        total_delivered = sum(item.get("delivered_quantity", 0) or 0 for item in order.get("items", []))
+        first_item = order.get("items", [{}])[0] if order.get("items") else {}
+        
+        anonymous = order.get("anonymous_labels")
+        if anonymous is None and customer:
+            anonymous = customer.get("neutral_labels", False)
+        
+        has_rpt = order.get("is_repeat_order") or False
+        
+        calc_week = order.get("delivery_week")
+        calc_year = order.get("delivery_year")
+        shipping_date_str = order.get("shipping_date")
+        if shipping_date_str:
+            try:
+                sd = date.fromisoformat(str(shipping_date_str)[:10])
+                calc_year, calc_week, _ = sd.isocalendar()
+            except (ValueError, TypeError):
+                pass
+        
+        entry = ProductionPlanEntry(
+            id=order.get("id"),
+            purchase_order_id=order.get("id"),
+            order_number=order.get("order_number"),
+            customer_number=customer_number,
+            customer_name=order.get("customer_name") or "Unbekannt",
+            supplier_name=order.get("supplier_name"),
+            supplier_id=order.get("supplier_id"),
+            is_printed=first_item.get("print_sides") not in [None, "none", ""],
+            anonymous_labels=anonymous or False,
+            is_repeat_order=has_rpt,
+            format=f"{int(float(first_item.get('width', 0) or 0))} x {int(float(first_item.get('length', 0) or 0))} mm",
+            material=first_item.get("material"),
+            specifications=None,
+            quantity=total_quantity,
+            total_delivered=total_delivered,
+            delivery_week=calc_week,
+            delivery_year=calc_year,
+            notes=order.get("notes"),
+            created_at=order.get("created_at")
+        )
+        entries.append(entry)
+    
     return entries
 
 
