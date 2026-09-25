@@ -1,0 +1,173 @@
+# CI der Wawi (seit 2026-09-25).
+#
+# Laeuft bei jedem Pull Request und bei jedem Push auf main. Drei Jobs:
+#
+#   backend        - die komplette Suite unter backend/tests gegen ein frisch
+#                    gestartetes Backend und eine leere MongoDB. Die bekannten
+#                    Altlasten waehlt backend/tests/conftest.py ab
+#                    (bekannt_rot.txt), sonst laeuft alles.
+#   frontend       - no-undef-Lint, Vitest, Produktionsbuild, keine Source Maps.
+#   abhaengigkeiten - yarn audit und pip-audit. Nur zur Information: eine neu
+#                    veroeffentlichte Meldung soll einen fremden PR nicht rot
+#                    machen, aber sichtbar sein.
+#
+# Es wird **nichts verschickt**: RESEND_API_KEY ist leer, und kein Test ruft
+# send-email auf (CLAUDE.md 5.9). Zugangsdaten hier sind Wegwerfwerte fuer die
+# Datenbank dieses einen Laufs, keine Geheimnisse.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend-Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      mongodb:
+        image: mongo:8.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1})'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      MONGO_URL: mongodb://127.0.0.1:27017
+      DB_NAME: wawi_ci
+      JWT_SECRET: nur-fuer-die-ci-kein-geheimnis-0123456789abcdef
+      RESEND_API_KEY: ""
+      SENDER_EMAIL: ""
+      REACT_APP_BACKEND_URL: http://127.0.0.1:8001
+      BACKEND_URL: http://127.0.0.1:8001
+      TEST_ADMIN_EMAIL: ci-admin@example.com
+      TEST_ADMIN_PASSWORD: CI-Wegwerf-Passwort-2026
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      # Die Spiegeltests Python <-> JavaScript laden Frontend-Dateien in Node.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # Dieselben Laufzeitbibliotheken wie im Backend-Image (WeasyPrint).
+      - name: Systembibliotheken fuer WeasyPrint
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpango-1.0-0 libpangoft2-1.0-0 libfontconfig1 libcairo2 \
+            libgdk-pixbuf-2.0-0 shared-mime-info
+
+      - name: Python-Pakete
+        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+
+      # Die Container-Tests (Caddy, Mongo-Nutzer, Sicherung) ueberspringen sich
+      # ohne ihr Image; hier sollen sie laufen. mongo:8.0 liegt durch den
+      # Service schon vor.
+      - name: Images fuer die Container-Tests
+        run: docker pull caddy:2-alpine
+
+      - name: Backend starten
+        working-directory: backend
+        run: |
+          nohup python -m uvicorn server:app --host 127.0.0.1 --port 8001 > ../uvicorn.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8001/health && exit 0
+            sleep 1
+          done
+          echo "Backend startet nicht"; cat ../uvicorn.log; exit 1
+
+      - name: Test-Admin anlegen
+        working-directory: backend
+        env:
+          ADMIN_PASSWORD: ${{ env.TEST_ADMIN_PASSWORD }}
+        run: python -m scripts.create_admin --email "$TEST_ADMIN_EMAIL"
+
+      - name: Tests
+        working-directory: backend
+        run: python -m pytest -q -p no:cacheprovider tests/ -rfE
+
+      - name: Backend-Log bei Fehlern
+        if: failure()
+        run: tail -n 200 uvicorn.log
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # yarn 1 in der Version aus package.json (packageManager).
+      - name: yarn aktivieren
+        run: corepack enable
+
+      - name: Pakete
+        run: yarn install --frozen-lockfile
+
+      - name: Lint (no-undef)
+        run: ./node_modules/.bin/eslint --config eslint.undefcheck.mjs "src/**/*.js" "src/**/*.jsx"
+
+      - name: Vitest
+        run: yarn test
+
+      - name: Build
+        run: yarn build
+
+      - name: Keine Source Maps im Build (AUDIT.md #70)
+        run: test -z "$(find build -name '*.map')"
+
+  abhaengigkeiten:
+    name: Abhaengigkeiten (nur Information)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: yarn audit
+        working-directory: frontend
+        run: |
+          corepack enable
+          yarn audit --level moderate
+
+      - name: pip-audit
+        run: |
+          pip install pip-audit
+          pip-audit -r backend/requirements.txt
