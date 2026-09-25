@@ -3725,6 +3725,7 @@ beim Ausrollen, Befehle in `deploy/README-Server.md`:
    - `migrate_beleg_dates` (#88),
    - `migrate_nutzer_namen` (#141),
    - `migrate_vertreter_ids` (#85/#48),
+   - `migrate_kundendatei_namen` (#90),
    - `cleanup_freight_docs --apply` (#84).
 5. **Prüfen:**
    - HTTPS und Caddy-Log ohne Token (`docker compose … logs caddy`, #79),
@@ -3836,3 +3837,7 @@ beim Ausrollen, Befehle in `deploy/README-Server.md`:
 | #104 Ungenutzte Pakete im Laufzeit-Image | **erledigt** 2026-09-16 in `253be521` — `requirements.txt` von 96 auf 43 Einträge (nur Laufzeit, fest gepinnt), Test- und Lintwerkzeuge in `requirements-dev.txt`, das `Dockerfile` installiert nur die erste; bei der Nachprüfung am 2026-09-24 bestätigt, Vermerk hier nachgetragen |
 | #133 Make.com-Adresse in `test_reports/` | **erledigt** 2026-09-16 in `253be521` — `test_reports/` nicht mehr versioniert, im aktuellen Stand keine Webhook-Adresse; in der Historie bleibt sie, ist aber seit dem 2026-09-10 tot. Vermerk nachgetragen |
 | #136 Volumes unverschlüsselt | **offen (Betreiber)** — Verschlüsselung im Ruhezustand ist Sache des Wirtssystems bzw. Hosters (LUKS, verschlüsselte Volumes). Die Sicherungen sind verschlüsselt (#37). Im Code nichts zu tun |
+| #90 Rest: Klarname an Kundendateien | **erledigt** 2026-09-25 in `07cec353` — `store_customer_file` speichert nur `uploaded_by`, Name beim Lesen über `mit_namen` (Upload, Kopie, Abruf, Liste); `migrate_kundendatei_namen` für den Altbestand; alt 4/4 rot, A/B ohne Abweichung. Offen (Betreiber): Migration laufen lassen |
+| Partner-Auskunft ohne betreute Kunden | **erledigt** 2026-09-25 in `e47653c2` — `auskunft.PARTNER` + `customers` (nur Nummer/Firma), neues `Fundstelle.verweis` hält sie aus Sperre und Bereinigung beim Löschen heraus; alt 4/4 rot, A/B ohne Abweichung |
+| #90 Rest: Mitarbeitername im Freitext | **erledigt** 2026-09-25 in `c07af1d6` — `loeschen.namen_im_freitext` ersetzt „durch <Name/Adresse>“ in `packing_items.warehouse_notes` (Wortgrenze, bedingtes Schreiben) beim Pseudonymisieren; Sucher hält alle Schreibstellen gegen `FREITEXT_MIT_NAMEN`; alt 3/3 rot, A/B ohne Abweichung. Grenze: frühere Namen |
+| Dashboard-Ladefehler nur in der Konsole | **erledigt** 2026-09-25 in `05749abb` — Toast über `ladefehler`, Hinweis mit „Erneut laden“, eigener Satz ohne Kennzahlen; Sucher, alt 3/4 rot, Build grün |
