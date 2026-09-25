@@ -194,7 +194,12 @@ dynamisches Formular-Template** (1:1-Bindung, Unique-Constraint).
   Elternfeld passenden Wert hat. Logik ist in Frontend (`shared/templateValueFormat.evaluateCondition`,
   von `DynamicFormRenderer` und `decorationFields` importiert)
   und Backend (`template_renderer.is_field_visible`) **gespiegelt** — beide Seiten
-  immer synchron halten.
+  immer synchron halten. Verglichen wird auf beiden Seiten als Text in derselben
+  Schreibweise (`conditionText` ↔ `bedingungs_text`, seit 2026-09-25, AUDIT.md
+  #124). Vorher zeigte die Maske bei einem Wert `2.0` oder einem als Zahl
+  gespeicherten Auslöser ein Feld, das im PDF fehlte.
+  `tests/test_bedingung_gespiegelt.py` ruft beide Seiten mit denselben Fällen
+  auf, die JS-Seite über Node (`tests/_node.js_aufrufen`).
 - **`allow_multiple`**: mehrere Instanzen eines Feldes mit eigenen Kind-Feldern.
   Storage: `template_values[key] = [{ [key]: <wert>, children: {…} }, …]`
 - Werte laufen als `template_values` durch die gesamte Belegkette und werden in
