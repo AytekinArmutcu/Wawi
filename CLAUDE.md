@@ -2829,10 +2829,25 @@ Die Tests in `backend/tests/` sind überwiegend **Integrationstests**, die per `
 gegen die laufende API sprechen — kein reines Unit-Setup, kein `conftest.py`,
 keine `pytest.ini`. Etwa 35 der ~160 Dateien sind reine Unit- oder
 Quelltextprüfungen (Sucher wie `test_permissions`, `test_auskunft`,
-`test_versandprotokoll`). **Frontend-Tests gibt es keine**; es gibt kein
-`yarn test` und kein Testing-Library-Setup. Mit Vite wäre Vitest der
-naheliegende Weg. Es gibt keine CI —
-Build und Tests laufen nur lokal.
+`test_versandprotokoll`).
+
+**Frontend-Tests laufen mit Vitest** (seit 2026-09-25): `cd frontend && yarn test`
+(einmal) bzw. `yarn test:watch`.
+- Die Tests liegen als `*.test.js` neben dem Code, die Konfiguration steht
+  unter `test` in `vite.config.mjs`.
+- Als DOM dient **happy-dom**, nicht jsdom. jsdom zieht undici nach, das
+  Node ≥ 22.19 verlangt, und das Build-Image war älter. Dazu kommen Testing
+  Library und die jest-dom-Matcher aus `src/test/setup.js`.
+- Die ersten Tests decken ab:
+  - `apiClient` (Token, 401/403, 422-Text, Kappung),
+  - `quoteTotals`, `kundenAuswahl`, `useTableSort`,
+  - `Dashboard` (Kacheln nach Rechten, Ladefehler).
+- Eine Gegenprobe mit vier absichtlich eingebauten Fehlern hat jeden davon
+  gefunden.
+- Die Spiegeltests Python ↔ JavaScript bleiben in `backend/tests/`, weil sie
+  gegen das Backend vergleichen.
+- **Wer eine Frontend-Datei mit Logik ändert, schreibt oder erweitert den
+  Test daneben.**
 
 Frontend-Werkzeuge: kein `eslintConfig` und kein Lint-Script in `package.json`,
 die einzige ESLint-Konfiguration ist `eslint.undefcheck.mjs` (nur `no-undef`);

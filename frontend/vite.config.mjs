@@ -83,6 +83,16 @@ export default defineConfig({
   },
   server: { port: 3000, strictPort: true },
   preview: { port: 3000, strictPort: true },
+  // Vitest (seit 2026-09-25): Tests liegen neben dem Code als `*.test.js`.
+  // happy-dom statt jsdom - jsdom zieht undici nach, das Node >= 22.19
+  // verlangt; das Build-Image und die lokalen Container waren aelter.
+  test: {
+    environment: 'happy-dom',
+    include: ['src/**/*.test.{js,jsx}'],
+    setupFiles: ['./src/test/setup.js'],
+    css: false,
+    restoreMocks: true,
+  },
   build: {
     outDir: 'build',
     assetsDir: 'static',
