@@ -34,6 +34,7 @@ Ihn dort zu loeschen hiesse, die Rechnung ihrer Pflichtangabe zu berauben.
 """
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import datetime, timezone
 
@@ -462,6 +463,59 @@ async def adressen_durch_kennung(db, fundstellen: tuple, user: dict) -> dict:
     return geaendert
 
 
+#: Freitexte, in die der Code den Namen des Handelnden schreibt
+#: (`nutzer.label`, CLAUDE.md 5.11) - heute ausschliesslich die Lagernotiz der
+#: Positionen, immer in der Form „… durch <Name>". Wer einen weiteren Freitext
+#: mit Namen einfuehrt, traegt ihn hier ein;
+#: `tests/test_mitarbeiter_freitext.py` sucht nach solchen Stellen.
+FREITEXT_MIT_NAMEN = (("packing_items", "warehouse_notes"),)
+
+#: Was an die Stelle des Namens tritt - dasselbe wie der pseudonymisierte Satz.
+NAME_IM_FREITEXT = "Geloeschter Nutzer"
+
+
+def _namensformen(user: dict) -> list:
+    """Wie `nutzer.label` ihn geschrieben haben kann: Vor- und Nachname, ohne
+    Namen die Adresse. Laengste zuerst, damit keine kuerzere Form eine
+    laengere anschneidet."""
+    name = f"{user.get('first_name') or ''} {user.get('last_name') or ''}".strip()
+    formen = {f for f in (name, user.get("email")) if f}
+    return sorted(formen, key=len, reverse=True)
+
+
+async def namen_im_freitext(db, user: dict) -> dict:
+    """„durch <Name>" in den Freitexten durch den Platzhalter ersetzen.
+
+    Nur mit **Wortgrenze** dahinter: „durch Max Muster" darf „durch Max
+    Mustermann" nicht treffen. Geschrieben wird je Dokument und nur, solange
+    der Text noch so dasteht wie gelesen - eine gleichzeitig angehaengte Zeile
+    geht nicht verloren, der naechste Lauf faengt sie.
+
+    **Grenze:** Ein Name, unter dem der Mitarbeiter frueher hiess, wird nicht
+    gefunden - gesucht wird nach dem heutigen.
+    """
+    formen = _namensformen(user)
+    if not formen:
+        return {}
+    alternativen = "|".join(re.escape(f) for f in formen)
+    muster = re.compile(rf"durch (?:{alternativen})(?=$|[\s·–,.;)])", re.M)
+    geaendert: dict = {}
+    for sammlung, feld in FREITEXT_MIT_NAMEN:
+        async for dok in db[sammlung].find(
+                {feld: {"$regex": f"durch (?:{alternativen})"}}, {"_id": 0, "id": 1, feld: 1}):
+            alt = dok.get(feld)
+            if not isinstance(alt, str):
+                continue
+            neu = muster.sub(f"durch {NAME_IM_FREITEXT}", alt)
+            if neu == alt:
+                continue
+            ergebnis = await db[sammlung].update_one(
+                {"id": dok["id"], feld: alt}, {"$set": {feld: neu}})
+            if ergebnis.modified_count:
+                geaendert[sammlung] = geaendert.get(sammlung, 0) + 1
+    return geaendert
+
+
 async def loesche_mitarbeiter(db, user: dict) -> dict:
     """Ein Mitarbeiter wird **nie** geloescht, immer pseudonymisiert.
 
@@ -472,6 +526,10 @@ async def loesche_mitarbeiter(db, user: dict) -> dict:
     (AUDIT.md #90) - ueber dieselbe Tabelle wie die Auskunft.
     """
     bereinigt = await adressen_durch_kennung(db, auskunft.MITARBEITER, user)
+    # Und aus den Freitexten („abgespalten durch …"), vor dem Pseudonym: danach
+    # kennt der Satz den Namen nicht mehr.
+    for sammlung, anzahl in (await namen_im_freitext(db, user)).items():
+        bereinigt[sammlung] = bereinigt.get(sammlung, 0) + anzahl
     await db.users.update_one({"id": user["id"]}, {"$set": mitarbeiter_pseudonym(user)})
     return {
         "bereinigt": bereinigt,

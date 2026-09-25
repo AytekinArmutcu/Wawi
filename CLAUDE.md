@@ -2182,8 +2182,20 @@ sie mit `?geloescht=true`, damit alte Provisionen ihren Namen behalten.
   Kennung (`NAME_NEBEN_KENNUNG`: `customer_files.uploaded_by_name`, alte
   `decorated_articles.created_by_name`) gehen. Die Auskunft sucht dafür jetzt
   auch `audit_log.user_id` und `outgoing_status_history.changed_by`; beide
-  schreibt der Code seit #35 und fehlten dort. **Nicht erfasst:** Namen im
-  Freitext („abgespalten durch …“).
+  schreibt der Code seit #35 und fehlten dort.
+- **Auch der Name im Freitext geht** (seit 2026-09-25). Lager und Logistik
+  schreiben „… durch <Name>“ in `packing_items.warehouse_notes`: Abspalten,
+  Auslagern, Zugang, Korrektur, Muster, Planung aufheben, zurück in die
+  Pickliste.
+  - `loeschen.namen_im_freitext` ersetzt das durch „durch Geloeschter
+    Nutzer“, mit Wortgrenze, damit „Max Muster“ nicht „Max Mustermann“
+    trifft.
+  - Ersetzt werden Name und Adresse (`nutzer.label` fällt ohne Namen auf sie
+    zurück).
+  - Ein Name, unter dem er früher hieß, wird nicht gefunden.
+  - Die Felder stehen in `FREITEXT_MIT_NAMEN`; `tests/test_mitarbeiter_freitext.py`
+    sucht jede Funktion mit „durch {…}“ und verlangt, dass sie in eines davon
+    schreibt.
 - **Der Mitarbeitersatz bleibt**, weil er `created_by` auflöst (§5.11). Seine
   Ersatzadresse muss durch `EmailStr` kommen — `@geloescht.invalid` lehnt
   `email-validator` ab und riss die **ganze** Mitarbeiterliste in einen 500;
