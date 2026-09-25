@@ -2091,7 +2091,16 @@ Code anspricht.
   draußen: `INTERN_IM_KUNDENEXPORT` nimmt Einkaufspreis und Lieferant heraus
   (sonst legte die Datei Marge und Bezugsquelle offen),
   `INTERN_IM_LIEFERANTENEXPORT` spiegelbildlich den Endkunden und die
-  Verkaufspreise. Die Mitarbeiterauskunft gibt nur Belegköpfe
+  Verkaufspreise.
+  - Seit 2026-09-25 geht aus Kunden- **und** Lieferantenauskunft auch nichts
+    mehr über eigene Mitarbeiter hinaus: `MITARBEITERANGABEN` =
+    `user_email` (Alt-Einträge der Änderungshistorie), `sales_representative`
+    (AUDIT.md #116).
+  - Aus der Kundenauskunft geht außerdem nichts mehr über die Provision:
+    Satz, Betrag und Handelsvertreter (`INTERN_PROVISION_IM_KUNDENEXPORT`,
+    AUDIT.md #115).
+  - `_ohne_mitarbeiter` hängt die Mitarbeiterfelder an jede Fundstelle beider
+    Tabellen, auch an künftige. Die Mitarbeiterauskunft gibt nur Belegköpfe
   (`NUR_BELEGKOPF`) — „hat Beleg X am Tag Y angelegt" ist die Angabe über die
   Person, nicht der Inhalt des Belegs.
 - **`ohne_blobs` räumt rekursiv auf**, nicht per Projektion: Base64 steckt

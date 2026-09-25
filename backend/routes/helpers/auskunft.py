@@ -31,7 +31,7 @@ Vollstaendigkeit zu behaupten.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
 
@@ -96,6 +96,23 @@ INTERN_IM_KUNDENEXPORT = (
     "internal_notes",
 )
 
+#: Angaben ueber **eigene Mitarbeiter**, die in Kunden- und Lieferantenbelegen
+#: stehen (AUDIT.md #116): `user_email` in Alt-Eintraegen der Aenderungshistorie,
+#: `sales_representative` als Freitext „zustaendiger Vertrieb" am Kunden. Die
+#: Auskunft geht an den Kunden bzw. Lieferanten hinaus - das sind Daten anderer
+#: Personen (Art. 15 Abs. 4). Sie verschwinden auf jeder Tiefe und aus jeder
+#: Fundstelle der beiden Tabellen (siehe `_ohne_mitarbeiter` unten).
+MITARBEITERANGABEN = ("user_email", "sales_representative")
+
+#: Was an einer Provision nicht in die **Kunden**auskunft gehoert (AUDIT.md
+#: #115): Satz und Betrag sind eine Angabe ueber den Handelsvertreter und
+#: zugleich eine Kalkulationsgroesse - dieselbe Ueberlegung wie beim
+#: Einkaufspreis. Uebrig bleibt, dass zu der Rechnung eine Provision berechnet
+#: wurde; die Rechnung selbst steht ohnehin in der Auskunft.
+INTERN_PROVISION_IM_KUNDENEXPORT = (
+    "commission_rate", "commission_amount", "partner_id", "partner_name",
+)
+
 KUNDE: tuple = (
     Fundstelle("customers", ("id",), "Stammsatz"),
     Fundstelle("customer_history", ("customer_id",), "Kontakthistorie",
@@ -134,7 +151,8 @@ KUNDE: tuple = (
     Fundstelle("invoices", ("customer_id",), "Rechnungen"),
     Fundstelle("credit_notes", ("customer_id",), "Gutschriften"),
     Fundstelle("dunning_processes", ("customer_id",), "Mahnungen"),
-    Fundstelle("commissions", ("customer_id",), "Provisionen zu diesem Kunden"),
+    Fundstelle("commissions", ("customer_id",), "Provisionen zu diesem Kunden",
+               intern=INTERN_PROVISION_IM_KUNDENEXPORT),
 
     # Wer wann welchen Beleg an welche Adresse geschickt hat (AUDIT.md #7).
     # Eine Angabe ueber den Empfaenger - und die einzige Stelle, an der noch
@@ -169,6 +187,15 @@ LIEFERANT: tuple = (
     Fundstelle("sent_emails", ("supplier_id",), "Versendete E-Mails",
                sortierung="sent_at"),
 )
+
+
+def _ohne_mitarbeiter(tabelle: tuple) -> tuple:
+    """Jede Fundstelle zusaetzlich ohne :data:`MITARBEITERANGABEN`."""
+    return tuple(replace(f, intern=f.intern + MITARBEITERANGABEN) for f in tabelle)
+
+
+KUNDE = _ohne_mitarbeiter(KUNDE)
+LIEFERANT = _ohne_mitarbeiter(LIEFERANT)
 
 
 # ---------------------------------------------------------------------------
