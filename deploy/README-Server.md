@@ -356,6 +356,7 @@ Die derzeit relevanten:
 | `migrate_sample_source_orders` | Bestellnummern an vorhandenen Musterartikeln | niedrig — nur für den Filter „nach Bestellung" |
 | `migrate_datev_accounts` | Debitoren-/Kreditorenkonten vorab vergeben | optional — der Export vergibt sie sonst beim ersten Lauf |
 | `migrate_nutzer_ids` | E-Mail-Adressen an Belegen durch die Nutzer-ID ersetzen | mittel — der Altbestand bleibt auch ohne sie lesbar, aber die Adresse liegt bis dahin verstreut über ein Dutzend Sammlungen |
+| `cleanup_freight_docs` | Frachtdokumente ohne Fracht aus dem Upload-Volume entfernen (AUDIT.md #84). **Ohne `--apply` wird nur aufgelistet**, vorher sichern | mittel — Papiere gelöschter Frachten liegen sonst mit Namen und Unterschriften weiter im Volume und in jeder Sicherung |
 
 > `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
 > ausdrücklich stehen und listet sie am Ende auf. Sie zu löschen wäre Sache des

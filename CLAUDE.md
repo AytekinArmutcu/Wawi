@@ -2294,6 +2294,14 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Dateien als Base64 im JSON 20 MB, alles andere 4 MB. **Wer einen Endpunkt
   ergänzt, der Dateien annimmt, trägt ihn im `deploy/Caddyfile` ein**;
   `tests/test_upload_begrenzt.py` prüft die Multipart-Endpunkte dagegen.
+- **Gespeicherte Dateien nur über die Ablage** (seit 2026-09-25, AUDIT.md
+  #84, #110). Ausgeliefert und gelöscht wird über `file_path` aus der
+  Datenbank, deshalb immer durch `utils/uploads.pfad_im_verzeichnis` bzw.
+  `datei_entfernen` (Ablagen `FREIGHT_DOC_DIR`, `INCOMING_INVOICE_DIR`). Nie
+  direkt `os.remove` und nie ein `FileResponse` auf den rohen Pfad;
+  `tests/test_frachtdokumente_aufraeumen.py` sucht danach. Eine gelöschte
+  Fracht nimmt ihre Dokumente mit. Altbestand räumt
+  `python -m scripts.cleanup_freight_docs --apply` ab.
 - **`db or get_db()` geht nicht**: Motor-`Database`-Objekte werfen bei
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte

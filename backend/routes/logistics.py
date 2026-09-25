@@ -14,7 +14,9 @@ import weasyprint
 from pymongo import ReturnDocument
 
 from services.pdf_security import esc, esc_multiline, restricted_url_fetcher
-from utils.uploads import lese_begrenzt, pruefe_upload
+from utils.uploads import (
+    FREIGHT_DOC_DIR, datei_entfernen, lese_begrenzt, pfad_im_verzeichnis, pruefe_upload,
+)
 from .helpers import maskiere_webhook
 
 from models import (
@@ -51,7 +53,7 @@ router = APIRouter()
 
 logger = logging.getLogger(__name__)
 
-UPLOAD_DIR = "/app/backend/uploads/freight_docs"
+UPLOAD_DIR = FREIGHT_DOC_DIR
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 
@@ -875,9 +877,18 @@ async def update_registered_freight(freight_id: str, data: RegisteredFreightUpda
 @router.delete("/registered-freight/{freight_id}")
 async def delete_registered_freight(freight_id: str, current_user: User = Depends(get_current_user)):
     db = get_db()
-    result = await db.registered_freight.delete_one({"id": freight_id})
-    if result.deleted_count == 0:
+    # Mit der Fracht gehen ihre Dokumente (AUDIT.md #84). Vorher verschwand nur
+    # der Datensatz samt Dateiliste; Palettenscheine und Lieferscheine mit
+    # Namen und Unterschriften blieben ohne Verweis im Upload-Volume liegen -
+    # nicht mehr auffindbar, nicht loeschbar, nicht in der Auskunft, aber in
+    # jeder Sicherung. Erst der Datensatz, dann die Dateien: scheitert eine
+    # Datei, bleibt sie liegen (Aufraeumskript), aber nie ein Verweis ins Leere.
+    freight = await db.registered_freight.find_one_and_delete(
+        {"id": freight_id}, projection={"_id": 0, "documents": 1})
+    if freight is None:
         raise HTTPException(status_code=404, detail="Freight not found")
+    for d in freight.get("documents") or []:
+        datei_entfernen(d.get("file_path"), UPLOAD_DIR)
     return {"message": "Deleted"}
 
 
@@ -941,8 +952,8 @@ async def upload_customer_delivery_note(
     # Remove any existing customer_delivery_note docs
     existing_docs = freight.get("documents", [])
     for d in existing_docs:
-        if d.get("doc_type") == "customer_delivery_note" and os.path.exists(d.get("file_path", "")):
-            os.remove(d["file_path"])
+        if d.get("doc_type") == "customer_delivery_note":
+            datei_entfernen(d.get("file_path"), UPLOAD_DIR)
     await db.registered_freight.update_one(
         {"id": freight_id},
         {"$pull": {"documents": {"doc_type": "customer_delivery_note"}}}
@@ -981,8 +992,8 @@ async def delete_freight_document(freight_id: str, doc_id: str, current_user: Us
 
     docs = freight.get("documents", [])
     doc_to_delete = next((d for d in docs if d["id"] == doc_id), None)
-    if doc_to_delete and os.path.exists(doc_to_delete.get("file_path", "")):
-        os.remove(doc_to_delete["file_path"])
+    if doc_to_delete:
+        datei_entfernen(doc_to_delete.get("file_path"), UPLOAD_DIR)
 
     await db.registered_freight.update_one(
         {"id": freight_id},
@@ -1000,10 +1011,12 @@ async def download_freight_document(freight_id: str, doc_id: str, current_user: 
     if not freight:
         raise HTTPException(status_code=404, detail="Freight not found")
     doc = next((d for d in freight.get("documents", []) if d["id"] == doc_id), None)
-    if not doc or not os.path.exists(doc.get("file_path", "")):
+    # Nur aus der Ablage (AUDIT.md #110) - der Pfad kommt aus der Datenbank.
+    pfad = pfad_im_verzeichnis((doc or {}).get("file_path"), UPLOAD_DIR)
+    if not pfad or not os.path.isfile(pfad):
         raise HTTPException(status_code=404, detail="Document not found")
     return FileResponse(
-        path=doc["file_path"],
+        path=pfad,
         filename=doc["filename"],
         media_type="application/octet-stream"
     )

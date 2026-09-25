@@ -19,7 +19,9 @@ from models import (
     Commission, CommissionCreate
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject, clean_text_block
-from utils.uploads import lese_begrenzt, pruefe_upload
+from utils.uploads import (
+    INCOMING_INVOICE_DIR, datei_entfernen, lese_begrenzt, pfad_im_verzeichnis, pruefe_upload,
+)
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
     validiere_gegen,
@@ -2906,7 +2908,6 @@ import os
 from fastapi import UploadFile, File, Form, Body
 from fastapi.responses import FileResponse
 
-INCOMING_INVOICE_DIR = "/app/uploads/incoming_invoices"
 os.makedirs(INCOMING_INVOICE_DIR, exist_ok=True)
 
 #: Kopffelder der Eingangsrechnung, die für die Kreditorenbuchung im
@@ -3122,9 +3123,7 @@ async def delete_incoming_invoice(invoice_id: str, current_user: User = Depends(
         raise HTTPException(status_code=404, detail="Eingangsrechnung nicht gefunden")
 
     # Remove file
-    file_path = invoice.get("file_path")
-    if file_path and os.path.exists(file_path):
-        os.remove(file_path)
+    datei_entfernen(invoice.get("file_path"), INCOMING_INVOICE_DIR)
 
     await db.incoming_invoices.delete_one({"id": invoice_id})
     return {"success": True}
@@ -3138,8 +3137,9 @@ async def download_incoming_invoice(invoice_id: str, current_user: User = Depend
     if not invoice:
         raise HTTPException(status_code=404, detail="Eingangsrechnung nicht gefunden")
 
-    file_path = invoice.get("file_path")
-    if not file_path or not os.path.exists(file_path):
+    # Nur aus der Ablage (AUDIT.md #110) - der Pfad kommt aus der Datenbank.
+    file_path = pfad_im_verzeichnis(invoice.get("file_path"), INCOMING_INVOICE_DIR)
+    if not file_path or not os.path.isfile(file_path):
         raise HTTPException(status_code=404, detail="Datei nicht gefunden")
 
     return FileResponse(

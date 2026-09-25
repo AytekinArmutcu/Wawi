@@ -25,6 +25,8 @@ laedt es dann herunter, statt es darzustellen.
 """
 from __future__ import annotations
 
+import logging
+import os
 from pathlib import Path
 from typing import Tuple
 
@@ -167,3 +169,51 @@ def pruefe_upload(filename: str | None, inhalt: bytes,
     check_size(inhalt, Path(str(filename or "Datei")).name or "Datei")
     check_content(endung, inhalt)
     return endung, content_type_for(endung)
+
+
+# ---------------------------------------------------------------------------
+# Gespeicherte Dateien wiederfinden (AUDIT.md #84, #110)
+# ---------------------------------------------------------------------------
+
+#: Ablage der Frachtdokumente und Kunden-Lieferscheine (`routes/logistics.py`).
+FREIGHT_DOC_DIR = "/app/backend/uploads/freight_docs"
+#: Ablage der Eingangsrechnungen (`routes/invoices.py`).
+INCOMING_INVOICE_DIR = "/app/uploads/incoming_invoices"
+
+_log = logging.getLogger(__name__)
+
+
+def pfad_im_verzeichnis(pfad, basis: str) -> str | None:
+    """Den gespeicherten Dateipfad nur liefern, wenn er **im** Ablageordner liegt.
+
+    Ausgeliefert und geloescht wird ueber `file_path` aus der Datenbank. Heute
+    setzt ihn nur der Upload selbst; sobald aber ein Import oder ein
+    Schreibweg dazukommt, waere ein `/etc/passwd` darin ein Leseweg auf
+    beliebige Dateien - und ein Loeschweg (AUDIT.md #110). Aufgeloest wird ueber
+    `realpath`, damit weder `..` noch ein symbolischer Link hinausfuehrt.
+    """
+    if not pfad or not isinstance(pfad, str):
+        return None
+    basis_echt = os.path.realpath(basis)
+    echt = os.path.realpath(pfad)
+    try:
+        if os.path.commonpath([basis_echt, echt]) != basis_echt or echt == basis_echt:
+            return None
+    except ValueError:  # anderes Laufwerk (Windows)
+        return None
+    return echt
+
+
+def datei_entfernen(pfad, basis: str) -> bool:
+    """Datei loeschen, sofern sie im Ablageordner liegt. Ein Fehler wird
+    geloggt und nicht weitergereicht: der Datensatz ist dann schon weg, und
+    eine liegengebliebene Datei raeumt `scripts/cleanup_freight_docs` ab."""
+    echt = pfad_im_verzeichnis(pfad, basis)
+    if not echt or not os.path.isfile(echt):
+        return False
+    try:
+        os.remove(echt)
+        return True
+    except OSError as exc:
+        _log.warning("Datei nicht entfernt (%s): %s", os.path.basename(echt), exc)
+        return False
