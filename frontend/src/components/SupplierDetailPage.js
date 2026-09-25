@@ -87,8 +87,6 @@ const SupplierDetailPage = ({ apiClient }) => {
         notes: editForm.notes || null
       };
 
-      console.log('Saving supplier with data:', updateData);
-
       let response;
       if (isNewSupplier) {
         // Create new supplier

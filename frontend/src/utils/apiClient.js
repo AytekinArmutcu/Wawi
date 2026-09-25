@@ -22,6 +22,22 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
+// Nach der Antwort den Token aus dem Config-Objekt nehmen (AUDIT.md #114).
+// Rund 80 Stellen schreiben Fehler per `console.error(err)` in die Konsole -
+// und ein axios-Fehler traegt in `config.headers` den vollstaendigen
+// Bearer-Token. Gebraucht wird er dort nicht mehr: der Request-Interceptor
+// oben setzt ihn fuer jede Anfrage neu.
+export const schwaerzeToken = (config) => {
+  const headers = config?.headers;
+  if (!headers) return;
+  const hat = typeof headers.has === 'function'
+    ? headers.has('Authorization')
+    : Object.prototype.hasOwnProperty.call(headers, 'Authorization');
+  if (!hat) return;
+  if (typeof headers.set === 'function') headers.set('Authorization', 'Bearer [entfernt]');
+  else headers.Authorization = 'Bearer [entfernt]';
+};
+
 // Abgelaufener oder ungueltiger Token: **abmelden statt weiterlaufen lassen**
 // (AUDIT.md #36). Ohne das blieb der Nutzer nach 24 Stunden in einer Shell,
 // die aussah, als waere er angemeldet: Dropdowns leer, Speichern ohne
@@ -56,9 +72,11 @@ function meldeKappung(antwort) {
 apiClient.interceptors.response.use(
   (antwort) => {
     meldeKappung(antwort);
+    schwaerzeToken(antwort.config);
     return antwort;
   },
   (fehler) => {
+    schwaerzeToken(fehler.config);
     if (fehler.response?.status === 401) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');

@@ -1487,6 +1487,9 @@ Buchhaltung → **DATEV-Export**: Zeitraum wählen, Vorschau prüfen, herunterla
 
 JWT im `localStorage`, Bearer-Header via axios-Interceptor (`utils/apiClient.js`,
 die **einzige** axios-Instanz; ein 401 meldet ab und führt auf `/login`).
+Nach jeder Antwort schwärzt `apiClient.schwaerzeToken` den Token im
+Config-Objekt (seit 2026-09-25, AUDIT.md #114). Sonst stand er in jedem
+`console.error(err)` im Klartext.
 Für PDFs und Downloads, die per `window.open` laufen und keinen Header setzen
 können, gibt es seit 2026-09-09 (AUDIT.md #9) ein **Download-Token**:
 `POST /auth/download-token` mit dem Zielpfad liefert ein Token, das zwei Minuten
