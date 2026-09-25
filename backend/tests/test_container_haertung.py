@@ -69,7 +69,8 @@ def _compose(datei: str) -> dict:
     docker = shutil.which("docker")
     if not docker:
         pytest.skip("docker fehlt")
-    env = {**os.environ, "MONGO_PASSWORD": "x", "JWT_SECRET": "x", "SITE_ADDRESS": ":80"}
+    env = {**os.environ, "MONGO_PASSWORD": "x", "MONGO_APP_PASSWORD": "y",
+           "JWT_SECRET": "x", "SITE_ADDRESS": ":80"}
     lauf = subprocess.run(
         [docker, "compose", "-p", "wawi-pruef", "-f", str(WURZEL / datei),
          "config", "--format", "json"],

@@ -2639,6 +2639,16 @@ Schritt 8 der Anleitung.
 > **Nie wieder `--password` in einem Skript**; `tests/test_sicherung_passwort.py`
 > sucht danach und prüft den Weg gegen einen Wegwerf-Container `mongo:8.0`.
 >
+> **Die Anwendung ist nicht Mongo-Administrator** (seit 2026-09-25, AUDIT.md
+> #119). Im Server-Stack meldet sich das Backend als `wawi_app` an, mit
+> `readWrite` auf `DB_NAME` und sonst nichts (`MONGO_APP_PASSWORD` in
+> `server.env`, Pflicht). Angelegt oder umgestellt wird er mit
+> `deploy/mongo-app-nutzer.sh` — idempotent, Passwort nur über die Umgebung
+> (`MONGO_JS_UMGEBUNG` in `mongo-zugang.sh`). `backup.sh`/`restore.sh`
+> bleiben beim Administrator. Der Dev-Stack verbindet sich weiter als admin.
+> `tests/test_mongo_app_nutzer.py` startet das echte Backend als `wawi_app`
+> gegen einen Wegwerf-Container.
+>
 > **Die Probe räumt hinter sich auf** (seit 2026-09-25, AUDIT.md #135).
 > `restore.sh --probe` entfernt `<DB_NAME>_probe` am Ende per Falle, auch wenn
 > das Einspielen scheitert; `--behalten` lässt sie zum Nachsehen stehen.

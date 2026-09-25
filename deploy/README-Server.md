@@ -126,15 +126,21 @@ Auszufüllen:
 ```ini
 SITE_ADDRESS=wawi.deine-domain.de      # oder  :80  ohne Domain
 MONGO_PASSWORD=<openssl rand -base64 24>
+MONGO_APP_PASSWORD=<openssl rand -hex 32>
 JWT_SECRET=<openssl rand -hex 32>
 ```
 
-Die beiden Werte erzeugst du in einem zweiten Terminal:
+Die Werte erzeugst du in einem zweiten Terminal:
 
 ```bash
-openssl rand -base64 24     # -> MONGO_PASSWORD
+openssl rand -base64 24     # -> MONGO_PASSWORD      (Administrator: Sicherung, Wiederherstellung)
+openssl rand -hex 32        # -> MONGO_APP_PASSWORD  (Anwendung, nur ihre Datenbank)
 openssl rand -hex 32        # -> JWT_SECRET
 ```
+
+Die Anwendung meldet sich **nicht** als Administrator an, sondern als
+`wawi_app` mit Lese- und Schreibrecht auf die eine Datenbank (AUDIT.md #119).
+Den Nutzer legt Schritt 5 an.
 
 `RESEND_API_KEY` **leer lassen**. Resend verschickt echt: mit gesetztem Key
 geht ein versehentlicher Klick auf „Angebot senden" an die echte
@@ -164,8 +170,15 @@ chmod 600 deploy/server.env
 
 ```bash
 cd ~/wawi
+# 1. Erst die Datenbank, dann ihren Nutzer fuer die Anwendung, dann alles.
+docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d mongodb
+./deploy/mongo-app-nutzer.sh
 docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
 ```
+
+`mongo-app-nutzer.sh` meldet „wawi_app angelegt". Ein zweiter Lauf ist
+harmlos („aktualisiert") - so wird auch ein geändertes `MONGO_APP_PASSWORD`
+übernommen, danach das Backend neu starten.
 
 Der erste Durchlauf dauert **10–20 Minuten** (React-Build und die
 WeasyPrint-Systempakete). Danach:
@@ -325,6 +338,18 @@ docker compose -f docker-compose.server.yml --env-file deploy/server.env ps
 ```
 
 Die alte Version läuft während des Builds weiter; getauscht wird erst am Ende.
+
+> **Einmalig beim Update über den 2026-09-25 hinweg** (AUDIT.md #119): Das
+> Backend meldet sich seitdem als `wawi_app` statt als Administrator an. Vor
+> dem `up -d --build` oben deshalb:
+>
+> ```bash
+> echo "MONGO_APP_PASSWORD=$(openssl rand -hex 32)" >> deploy/server.env
+> ./deploy/mongo-app-nutzer.sh
+> ```
+>
+> Ohne `MONGO_APP_PASSWORD` bricht `docker compose` mit einer Meldung ab, die
+> genau das sagt - das Backend startet also nie versehentlich ohne Nutzer.
 
 > **Ab und zu `--pull` dazu** (AUDIT.md #59): keines der Basis-Images ist auf
 > einen Digest gepinnt, `node:22-alpine`, `nginx:alpine` und `caddy:2-alpine`

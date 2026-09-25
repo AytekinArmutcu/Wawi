@@ -52,9 +52,15 @@ mongo_werkzeug() {
 #   Fuehrt JavaScript in `mongosh` aus; die Verbindung steht als `zugang`
 #   bereit (eine Datenbank, wie `db`). Ausgegeben wird der Wert des letzten
 #   Ausdrucks.
+#
+#   `MONGO_JS_UMGEBUNG` nennt weitere Variablen, die das Skript ueber
+#   `process.env` lesen soll (z. B. ein zweites Passwort, AUDIT.md #119) -
+#   durchgereicht per `-e NAME`, also wieder nur ueber die Umgebung.
 mongo_js() {
+    local weitere=() name
+    for name in ${MONGO_JS_UMGEBUNG:-}; do weitere+=(-e "$name"); done
     WAWI_MONGO_PW="$MONGO_PASSWORD" \
-        docker exec -i -e WAWI_MONGO_PW "$MONGO_CONTAINER" mongosh --quiet --nodb --eval "
+        docker exec -i -e WAWI_MONGO_PW "${weitere[@]}" "$MONGO_CONTAINER" mongosh --quiet --nodb --eval "
             const zugang = connect('mongodb://admin:' + encodeURIComponent(process.env.WAWI_MONGO_PW)
                                    + '@127.0.0.1:27017/admin?authSource=admin');
             $1"

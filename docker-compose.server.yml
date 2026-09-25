@@ -80,7 +80,10 @@ services:
     container_name: wawi_backend
     restart: unless-stopped
     environment:
-      MONGO_URL: mongodb://admin:${MONGO_PASSWORD}@mongodb:27017/business_central?authSource=admin
+      # Nicht mehr als Administrator (AUDIT.md #119): `wawi_app` darf nur die
+      # eine Datenbank lesen und schreiben. Anlegen mit
+      # `deploy/mongo-app-nutzer.sh`, bevor das Backend startet.
+      MONGO_URL: mongodb://wawi_app:${MONGO_APP_PASSWORD:?MONGO_APP_PASSWORD fehlt - openssl rand -hex 32, danach deploy/mongo-app-nutzer.sh}@mongodb:27017/${DB_NAME:-business_central}?authSource=admin
       DB_NAME: ${DB_NAME:-business_central}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET fehlt - mit `openssl rand -hex 32` erzeugen}
       # Leer lassen heisst: der Versand meldet sauber "RESEND_API_KEY not
