@@ -1402,6 +1402,19 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
 # Antwort heißen exakt wie die Item-Status, damit die Zählweise eindeutig bleibt.
 STOCK_STATUSES = ("offen", "in_verpackung", "fertig")
 
+
+def leer_als_null(feld: str) -> dict:
+    """Aggregations-Ausdruck: fehlendes Feld, `null` und `""` werden zu `null`.
+
+    Für einen `$group`-Schlüssel sind das **drei verschiedene Gruppen** — ein
+    fehlendes Feld fällt aus dem Schlüsseldokument ganz heraus. Genau das
+    passierte im Lagerbestand: `split_off` übernimmt nur gesetzte Felder, die
+    abgespaltene Position hat also gar kein `variant_id`, während eine über
+    `POST /packing-items` angelegte `null` trägt. Dieselbe Ware stand in zwei
+    Zeilen, und welche vorn stand, war Zufall.
+    """
+    return {"$cond": [{"$eq": [{"$ifNull": ["$" + feld, ""]}, ""]}, None, "$" + feld]}
+
 # Obergrenze der mitgelieferten Historien-Einträge je Artikel/Variante.
 STOCK_HISTORY_LIMIT = 50
 
@@ -1646,12 +1659,15 @@ async def get_internal_warehouse_stock(db) -> dict:
         {"$sort": {"created_at": 1}},
         {
             "$group": {
+                # Eine Zeile je `(article_id, variant_id)` — derselbe Schlüssel
+                # wie Stammsatz, Bewegungen und `perform_lager_pick`. Name und
+                # Artikelnummer sind Anzeige und gehören nicht in den Schlüssel.
                 "_id": {
-                    "article_id": "$article_id",
-                    "article_name": "$article_name",
-                    "variant_id": "$variant_id",
-                    "variant_number": "$variant_number",
+                    "article_id": leer_als_null("article_id"),
+                    "variant_id": leer_als_null("variant_id"),
                 },
+                "article_name": {"$max": "$article_name"},
+                "variant_number": {"$max": "$variant_number"},
                 **{s: _sum_for(s) for s in STOCK_STATUSES},
                 "item_count": {"$sum": 1},
                 "reference_id": {"$first": "$id"},
@@ -1674,7 +1690,6 @@ async def get_internal_warehouse_stock(db) -> dict:
                 }},
             }
         },
-        {"$sort": {"_id.article_name": 1}},
     ]
     rows = await db.packing_items.aggregate(pipeline).to_list(2000)
 
@@ -1774,9 +1789,9 @@ async def get_internal_warehouse_stock(db) -> dict:
 
         row = {
             "article_id": key.get("article_id"),
-            "article_name": key.get("article_name") or "—",
+            "article_name": r.get("article_name") or "—",
             "variant_id": key.get("variant_id"),
-            "variant_number": key.get("variant_number"),
+            "variant_number": r.get("variant_number"),
             "item_count": int(r.get("item_count", 0)),
             "reference": {
                 "width": ref.get("width"),
@@ -1848,7 +1863,10 @@ async def get_internal_warehouse_stock(db) -> dict:
             "stock_level": stock_level(0, master),
         })
 
-    items.sort(key=lambda r: (r.get("article_name") or "", r.get("variant_number") or ""))
+    # Nach Anzeige sortiert, bei Gleichstand über den Schlüssel — sonst stünden
+    # zwei gleichnamige Waren bei jedem Aufruf in anderer Reihenfolge.
+    items.sort(key=lambda r: (r.get("article_name") or "", r.get("variant_number") or "",
+                              r.get("article_id") or "", r.get("variant_id") or ""))
 
     totals["geplant"] = planned_total
     # Nur gepflegte Lagerware zählt als kritisch — ein Restposten ohne

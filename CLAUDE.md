@@ -549,6 +549,17 @@ Logistik-Tab (`logistics/StockTab.js`) als auch die Dashboard-Kachel
 (`routes/dashboard.py::warehouse_stock_quantity`) hängen daran — Zählweise nie
 clientseitig nachbauen.
 
+**Eine Bestandszeile je `(article_id, variant_id)`**, dieselbe Zuordnung wie
+Stammsatz, Bewegungen und `perform_lager_pick`. Name und Artikelnummer sind
+Anzeige, nicht Schlüssel. Im `$group` laufen beide Felder durch
+`logistics_service.leer_als_null` (seit 2026-09-25): Für MongoDB sind
+fehlendes Feld, `null` und `""` drei Gruppen. `split_off` übernimmt nur
+gesetzte Felder, die ins Lager geschickte Position hat also gar kein
+`variant_id`. Vorher stand dieselbe Ware in zwei Zeilen, jede Zeile mit einem
+Teil des Bestands und einer scheinbar eindeutigen Herkunft. Welche Zeile oben
+stand, war Zufall. Wer eine weitere Gruppierung über Lagerpositionen baut,
+nimmt denselben Helfer.
+
 **Teilmengen aus der Pickliste** laufen über je eine eigene Aktion an der
 Position (Status `offen`, keine Frachtgruppe). Jede fragt Menge + Notiz ab, das
 **Original bleibt bestehen und behält den Rest**:
