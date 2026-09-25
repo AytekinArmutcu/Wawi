@@ -247,12 +247,20 @@ scp .\wawi.archive benutzer@dein-server:~/wawi.archive
 Auf dem Server einspielen:
 
 ```bash
-docker cp ~/wawi.archive wawi_mongodb:/tmp/wawi.archive
-docker exec wawi_mongodb mongorestore \
-  --username admin --password "$(grep '^MONGO_PASSWORD=' ~/wawi/deploy/server.env | cut -d= -f2-)" \
-  --authenticationDatabase admin --archive=/tmp/wawi.archive --gzip --drop
+(
+  cd ~/wawi
+  MONGO_CONTAINER=wawi_mongodb
+  MONGO_PASSWORD="$(grep '^MONGO_PASSWORD=' deploy/server.env | cut -d= -f2-)"
+  . deploy/mongo-zugang.sh
+  mongo_werkzeug mongorestore --archive --gzip --drop
+) < ~/wawi.archive
 docker compose -f ~/wawi/docker-compose.server.yml --env-file ~/wawi/deploy/server.env restart backend
 ```
+
+> **Kein `docker cp` mehr** (seit 2026-09-25, AUDIT.md #106): Der Mongo-Container
+> ist schreibgeschützt, und `docker cp` lehnt dann mit „container rootfs is
+> marked read-only" ab. Das Archiv fließt deshalb über stdin hinein, und das
+> Passwort geht über `deploy/mongo-zugang.sh` statt als `--password` (#107).
 
 `--drop` überschreibt die Server-Datenbank vollständig. Auf dem frisch
 aufgesetzten Server ist das gewollt; **nach** dem Kundentermin nicht mehr
@@ -376,13 +384,25 @@ docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d -
 
 Nur wenn auch die Daten zurück müssen — **löscht alles seit dem Backup**:
 
+Mit einer verschlüsselten Sicherung aus `backup.sh` geht das über
+`sudo ./deploy/restore.sh --datei <sicherung> --ernstfall` (Abschnitt 10d).
+Ein unverschlüsseltes Archiv von Hand:
+
 ```bash
-docker cp ~/backup-vor-update-*.archive wawi_mongodb:/tmp/restore.archive
-docker exec wawi_mongodb mongorestore --username admin \
-  --password "$(grep '^MONGO_PASSWORD=' ~/wawi/deploy/server.env | cut -d= -f2-)" \
-  --authenticationDatabase admin --archive=/tmp/restore.archive --gzip --drop
+(
+  cd ~/wawi
+  MONGO_CONTAINER=wawi_mongodb
+  MONGO_PASSWORD="$(grep '^MONGO_PASSWORD=' deploy/server.env | cut -d= -f2-)"
+  . deploy/mongo-zugang.sh
+  mongo_werkzeug mongorestore --archive --gzip --drop
+) < ~/backup-vor-update.archive
 docker compose -f docker-compose.server.yml --env-file deploy/server.env restart backend
 ```
+
+> **Kein `docker cp` mehr** (seit 2026-09-25, AUDIT.md #106): Der Mongo-Container
+> ist schreibgeschützt, und `docker cp` lehnt dann mit „container rootfs is
+> marked read-only" ab. Das Archiv fließt deshalb über stdin hinein, und das
+> Passwort geht über `deploy/mongo-zugang.sh` statt als `--password` (#107).
 
 ---
 

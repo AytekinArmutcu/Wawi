@@ -105,7 +105,8 @@ services:
     networks:
       - business_central_network
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      # Ohne curl: das Image traegt seit AUDIT.md #106 keins mehr.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3

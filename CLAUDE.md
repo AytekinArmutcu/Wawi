@@ -2646,6 +2646,19 @@ Schritt 8 der Anleitung.
 > `tests/test_restore_probe_raeumt_auf.py` fährt das echte Skript gegen einen
 > Wegwerf-Container (mit einer `id`-Attrappe für die root-Prüfung).
 
+> **Die Container sind gehärtet** (seit 2026-09-25, AUDIT.md #106). Das
+> Backend-Image baut zweistufig: `build-essential` nur in der Baustufe `bau`,
+> die venv liegt unter `/opt/venv`, im laufenden Image gibt es weder Compiler
+> noch `curl` (Healthcheck über Python, auch im Dev-Stack), 441 statt 906 MB.
+> Im Server-Stack tragen alle Dienste `no-new-privileges` und `cap_drop: ALL`
+> mit nur den nötigen Capabilities zurück (Mongo: CHOWN/SETUID/SETGID/
+> DAC_OVERRIDE, nginx: CHOWN/SETUID/SETGID, Caddy: NET_BIND_SERVICE); außer
+> Caddy sind alle `read_only` mit `tmpfs` für `/tmp` (nginx dazu Cache und
+> PID). **Folge:** `docker cp` in einen dieser Container geht nicht mehr —
+> Archive über stdin einspielen (README-Server 7 und 8c).
+> `tests/test_container_haertung.py` liest die Compose-Dateien über
+> `docker compose config` und hält Dienste und Capabilities fest.
+
 > `docker-compose.prod.yml` ist am 2026-09-09 **gelöscht** worden — sie verwies
 > auf `Dockerfile.prod` (backend/frontend), `nginx/nginx.prod.conf` und
 > `./backup/`, die es alle nie gab; die Datei war nicht startbar. Für den Server

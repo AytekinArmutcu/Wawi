@@ -11,6 +11,11 @@
 #     nginx.prod.conf und ein ./backup-Verzeichnis, die es nie gab.)
 #   * Uploads, PDF-Temp und die Datenbank liegen in benannten Volumes und
 #     ueberleben damit jeden Rebuild.
+#   * Jeder Dienst ist gehaertet (AUDIT.md #106): `no-new-privileges`, alle
+#     Linux-Capabilities weg und nur die noetigen zurueck, und - ausser Caddy -
+#     ein schreibgeschuetztes Dateisystem mit `tmpfs` fuer /tmp. Geschrieben
+#     wird nur in die benannten Volumes. Ein Angreifer mit Codeausfuehrung im
+#     Backend kann damit weder Programme ablegen noch Rechte erlangen.
 #
 # Start:
 #   docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
@@ -37,6 +42,23 @@ services:
     volumes:
       - mongodb_data:/data/db
       - ./mongodb/init:/docker-entrypoint-initdb.d:ro
+    # Der Entrypoint laeuft als root, richtet /data/db ein und wechselt dann
+    # per gosu auf den Nutzer mongodb - dafuer CHOWN, SETUID/SETGID und
+    # DAC_OVERRIDE. /data/configdb ist im Image ein VOLUME und bleibt
+    # beschreibbar; /tmp braucht mongod fuer seinen Socket, backup.sh fuer
+    # die Zugangsdatei (deploy/mongo-zugang.sh).
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
     networks:
       - wawi
     healthcheck:
@@ -83,13 +105,23 @@ services:
       # dorthin schrieb nur eine Funktion ohne Aufrufer, und erzeugte
       # Rechnungs-PDFs haben in einem **persistenten** Volume nichts zu
       # suchen. Altbestand aufraeumen: `docker volume rm wawi_pdf_temp`.
+    # Laeuft als appuser ohne jede Capability. Beschreibbar sind nur die beiden
+    # Upload-Volumes und /tmp (fontconfig-Cache ueber XDG_CACHE_HOME).
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     depends_on:
       mongodb:
         condition: service_healthy
     networks:
       - wawi
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      # Ohne curl: das Image traegt seit AUDIT.md #106 keins mehr.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -111,6 +143,22 @@ services:
         REACT_APP_BACKEND_URL: ""
     container_name: wawi_frontend
     restart: unless-stopped
+    # nginx startet als root und gibt die Worker an den Nutzer nginx ab
+    # (SETUID/SETGID, CHOWN fuer die Cache-Verzeichnisse). Beschreibbar sind nur
+    # die tmpfs-Verzeichnisse fuer Cache, PID-Datei und /tmp.
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
     depends_on:
       - backend
     networks:
@@ -143,6 +191,16 @@ services:
       # Neustart neue und laeuft in das Rate-Limit von Let's Encrypt.
       - caddy_data:/data
       - caddy_config:/config
+    # Nur das Recht, 80/443 zu binden. Bewusst **ohne** read_only: das Image
+    # lag beim Einbau (2026-09-25) lokal nicht vor, und ein ungetestetes
+    # schreibgeschuetztes Caddy haette die ganze Anwendung vom Netz nehmen
+    # koennen. Siehe README-Server.md 8.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
     depends_on:
       - backend
       - frontend
