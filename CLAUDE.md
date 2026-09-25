@@ -2389,6 +2389,17 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   dem Dekodieren (seit 2026-09-25, AUDIT.md #112). Ein MongoDB-Dokument fasst
   16 MB. Mit den 25 MB der Uploads endeten 12 bis 25 MB große Anlagen in
   einem 500. `file_size` rechnet der Server selbst.
+- **Das Firmenlogo prüft der Server** (seit 2026-09-25, AUDIT.md #111).
+  `models/settings.pruefe_logo_data`:
+  - nur `data:image/…;base64`,
+  - höchstens 2 MB,
+  - die ersten Bytes müssen zum Typ passen (PNG, JPEG, GIF, WebP, BMP, TIFF,
+    AVIF, SVG).
+
+  `pruefe_logo_url` nimmt nur `http(s)` ohne Anführungszeichen. Beide Werte
+  stehen unescaped im `src="…"` des PDF-Kopfs, und das Bild liest Pillow bei
+  jedem Beleg. Vorher gab es das 2-MB-Limit nur im Browser. Pillow ist seit
+  demselben Tag 12.3 (AUDIT.md #52).
 - **Der Typ einer Kundendatei kommt aus der Endung** (seit 2026-09-25,
   AUDIT.md #109). `helpers/attachments.store_customer_file` setzt `file_type`
   über `utils/uploads.content_type_for_name`, der Parameter `file_type` wird

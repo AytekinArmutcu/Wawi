@@ -64,9 +64,14 @@ export function useCompanySettings(apiClient) {
       setFormData({ ...INITIAL_FORM, ...(res.data || {}) });
       toast({ title: 'Erfolg', description: 'Unternehmenseinstellungen erfolgreich gespeichert' });
     } catch (err) {
+      // Die Logo-Prüfung (AUDIT.md #111) antwortet mit 422 und einer Liste;
+      // als Objekt kann der Toast sie nicht darstellen.
+      const detail = err.response?.data?.detail;
       toast({
         title: 'Fehler',
-        description: err.response?.data?.detail || 'Einstellungen konnten nicht gespeichert werden',
+        description: Array.isArray(detail)
+          ? detail.map((d) => (d.msg || String(d)).replace(/^Value error, /, '')).join(', ')
+          : detail || 'Einstellungen konnten nicht gespeichert werden',
         variant: 'destructive',
       });
     } finally {
