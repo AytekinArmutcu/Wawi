@@ -212,6 +212,10 @@ async def issue_download_token(data: DownloadTokenRequest,
     # etwas ausstellen, das gar nicht zu dieser Anwendung gehoert.
     if not pfad.startswith("/api/") or "//" in pfad[1:] or ".." in pfad:
         raise HTTPException(status_code=400, detail="Ungueltiger Download-Pfad")
+    # Unter /api/auth/ gibt es nichts herunterzuladen - wohl aber den Aussteller
+    # selbst (AUDIT.md #97).
+    if pfad.startswith("/api/auth/"):
+        raise HTTPException(status_code=400, detail="Fuer diesen Pfad gibt es kein Download-Token")
     return {
         "token": create_download_token(
             current_user.id, pfad,

@@ -66,7 +66,7 @@ def test_anmelde_token_traegt_keinen_scope():
 # Die Auswertung
 # ---------------------------------------------------------------------------
 
-def _aufloesen(token: str, pfad: str, als_query: bool):
+def _aufloesen(token: str, pfad: str, als_query: bool, methode: str = "GET"):
     """`get_current_user` mit einem gefaelschten Request aufrufen."""
     import asyncio
 
@@ -78,7 +78,7 @@ def _aufloesen(token: str, pfad: str, als_query: bool):
         def __init__(self, p): self.path = p
 
     class FakeRequest:
-        def __init__(self, p): self.url = FakeURL(p)
+        def __init__(self, p): self.url, self.method = FakeURL(p), methode
 
     creds = None if als_query else HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
     return asyncio.run(get_current_user(
@@ -101,6 +101,20 @@ def test_download_token_fuer_fremden_pfad_wird_abgelehnt():
         _aufloesen(token, "/api/invoices/fremde/pdf", als_query=True)
     assert exc.value.status_code == 401
     assert "Pfad" in exc.value.detail
+
+
+def test_download_token_traegt_die_methode():
+    assert _inhalt(create_download_token("u1", PFAD))["method"] == "GET"
+
+
+def test_download_token_gilt_nicht_zum_schreiben():
+    """AUDIT.md #97: ein Token fuer den Aussteller selbst stellte per POST das
+    naechste aus - eine Kette ohne Ablauf."""
+    pfad = "/api/auth/download-token"
+    with pytest.raises(HTTPException) as exc:
+        _aufloesen(create_download_token("u1", pfad), pfad, als_query=True, methode="POST")
+    assert exc.value.status_code == 401
+    assert "Abrufen" in exc.value.detail
 
 
 def test_download_token_als_header_wird_abgelehnt():
@@ -151,6 +165,7 @@ def test_endpunkt_gibt_ein_token_aus():
     "/api/../../etc/passwd",
     "/etc/passwd",
     "",
+    "/api/auth/download-token",           # der Aussteller selbst (AUDIT.md #97)
 ])
 def test_endpunkt_lehnt_fremde_pfade_ab(pfad):
     antwort = _client().post("/api/auth/download-token", json={"path": pfad})

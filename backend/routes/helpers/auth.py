@@ -66,11 +66,15 @@ def create_download_token(user_id: str, path: str, version: int = 0) -> str:
 
     Dieses Token hier gilt zwei Minuten und nur fuer den Pfad, fuer den es
     ausgestellt wurde. Wer es aus einem Log fischt, hat nichts davon.
+
+    Es gilt ausserdem nur zum **Lesen** (`method: GET`, AUDIT.md #97): mit einem
+    Token fuer `/api/auth/download-token` liess sich per POST das naechste
+    ausstellen - eine Kette ohne Ablauf.
     """
     ablauf = datetime.now(timezone.utc) + timedelta(seconds=DOWNLOAD_TOKEN_SECONDS)
     return jwt.encode(
-        {"sub": user_id, "scope": DOWNLOAD_SCOPE, "path": path, "exp": ablauf,
-         TOKEN_VERSION_CLAIM: version},
+        {"sub": user_id, "scope": DOWNLOAD_SCOPE, "path": path, "method": "GET",
+         "exp": ablauf, TOKEN_VERSION_CLAIM: version},
         JWT_SECRET, algorithm=JWT_ALGORITHM,
     )
 
@@ -140,6 +144,13 @@ async def get_current_user(
             raise HTTPException(
                 status_code=401,
                 detail="Download-Token gilt nicht fuer diesen Pfad",
+            )
+        # Nur lesend (AUDIT.md #97). Ein Token von vor der Einfuehrung traegt
+        # kein `method` - es laeuft ohnehin nach zwei Minuten ab.
+        if request.method not in ("GET", "HEAD") or payload.get("method", "GET") != "GET":
+            raise HTTPException(
+                status_code=401,
+                detail="Download-Token gilt nur zum Abrufen",
             )
     elif scope == DOWNLOAD_SCOPE:
         # Ein Download-Token oeffnet nicht die ganze API.

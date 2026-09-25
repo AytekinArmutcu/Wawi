@@ -1428,6 +1428,10 @@ können, gibt es seit 2026-09-09 (AUDIT.md #9) ein **Download-Token**:
 `POST /auth/download-token` mit dem Zielpfad liefert ein Token, das zwei Minuten
 gilt und genau an diesen Pfad gebunden ist; `get_current_user` nimmt es als
 `?token=` an. Das Anmelde-Token selbst gehört **nie** in eine URL (siehe 7.).
+Seit 2026-09-25 (AUDIT.md #97) gilt es nur für **GET/HEAD** (`method` im
+Token), und für Pfade unter `/api/auth/` wird keines ausgestellt. Vorher stellte
+ein Token für `/api/auth/download-token` per POST das nächste aus, eine Kette
+ohne Ablauf.
 Rollen: `admin` | `employee`; feingranulare `can_*`-Permissions
 (`models/user.py::UserPermissions`, 28 Flags), im Frontend über `ProtectedRoute`
 in `App.js`. Dort fehlt der Wächter nur an `/purchase/production-plan`; das
