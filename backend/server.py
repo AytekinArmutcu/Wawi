@@ -276,4 +276,18 @@ async def _scheduled_packing_sends_worker():
 @app.on_event("shutdown")
 async def shutdown_event():
     logger.info("Shutting down Business Central API...")
+    # Erst den Worker beenden, dann die Verbindung schliessen (AUDIT.md #125).
+    # Vorher lief er beim Herunterfahren weiter: mitten in einem Durchgang
+    # schrieb er auf einen geschlossenen Client, und bei jedem Reload des
+    # Dev-Servers blieb ein Task als "destroyed but pending" liegen.
+    import asyncio
+    task = getattr(app.state, "scheduler_task", None)
+    if task is not None and not task.done():
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:  # beim Herunterfahren nur noch melden
+            logger.warning(f"[scheduled-send-worker] beim Beenden: {exc}")
     client.close()

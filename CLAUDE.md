@@ -169,6 +169,8 @@ DB-Injection über `set_database(db)` → `routes/helpers/_state.py` (`get_db()`
 
 `server.py::_scheduled_packing_sends_worker` — läuft alle 60 s und schaltet
 Packing-Items mit fälligem `scheduled_send_at` von `offen` auf `in_verpackung`.
+Beim Herunterfahren bricht `shutdown_event` ihn ab und wartet auf ihn, **bevor**
+der Mongo-Client zugeht (seit 2026-09-25, AUDIT.md #125).
 
 ---
 
