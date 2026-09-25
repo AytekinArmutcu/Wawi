@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 110 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 111 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Sammellöschung läuft unter dem Recht „Löschen“ (Audit-Befund #100) – 2026-09-25
 - Login-Bremse glaubt X-Forwarded-For nicht mehr blind (Audit-Befund #98) – 2026-09-25
 - Download-Token gilt nur noch zum Abrufen (Audit-Befund #97) – 2026-09-25
 - Lagerbestand zeigte dieselbe Ware in zwei Zeilen – 2026-09-25

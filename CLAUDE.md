@@ -1446,6 +1446,7 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
 | GET/HEAD | view | `can_view_<modul>` |
 | POST auf eine Sammlung (`/sales-quotes`) | create | `can_create_<modul>` |
 | POST auf eine Ressource (`/sales-quotes/{id}/approve`) | edit | `can_edit_<modul>` |
+| POST mit letztem Abschnitt `delete`/`…-delete` (`/customers/bulk-delete`) | delete | `can_delete_<modul>` (seit 2026-09-25, AUDIT.md #100) |
 | PUT/PATCH | edit | `can_edit_<modul>` |
 | DELETE | delete | `can_delete_<modul>` |
 

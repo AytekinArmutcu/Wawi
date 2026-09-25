@@ -56,9 +56,25 @@ ALTBESTAND = User(id="l1", email="l@test.de", role=UserRole.EMPLOYEE, permission
     ("PUT", "/api/invoices/{invoice_id}", "edit"),
     ("PATCH", "/api/invoices/{invoice_id}", "edit"),
     ("DELETE", "/api/sales-quotes/{quote_id}", "delete"),
+    ("POST", "/api/customers/bulk-delete", "delete"),        # AUDIT.md #100
+    ("POST", "/api/sales-quotes/{id}/delete", "delete"),
 ])
 def test_action_for(method, path, erwartet):
     assert action_for(method, path) == erwartet
+
+
+def test_jede_sammelloeschung_laeuft_unter_loeschen():
+    """AUDIT.md #100: `bulk-delete` kam als POST auf eine Sammlung und lief
+    damit unter `can_create_*`. Heute pruefen alle drei zusaetzlich auf Admin -
+    die naechste ohne diese Pruefung liefe sonst unter dem falschen Recht."""
+    from server import app
+    from _routen import api_routen
+
+    funde = [r.path for r in api_routen(app)
+             if "POST" in r.methods and "delete" in r.path.rstrip("/").rsplit("/", 1)[-1]]
+    assert len(funde) >= 3, f"Sucher findet die Sammelloeschungen nicht mehr: {funde}"
+    falsch = [pfad for pfad in funde if action_for("POST", pfad) != "delete"]
+    assert not falsch, f"Loeschen laeuft unter einem anderen Recht: {falsch}"
 
 
 def test_post_auf_ressource_ist_kein_anlegen():
