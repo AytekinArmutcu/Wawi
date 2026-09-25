@@ -414,3 +414,68 @@ async def protokoll(db, belegart: str, beleg_id: str) -> list:
         projektion={"_id": 0}, zweck="Versandprotokoll eines Belegs")
     eintraege.sort(key=lambda e: str(e.get("sent_at") or ""), reverse=True)
     return await mit_namen(db, eintraege)
+
+
+# ---------------------------------------------------------------------------
+# Aufbewahrungsfrist des Versandprotokolls (AUDIT.md #120)
+# ---------------------------------------------------------------------------
+
+#: Umgebungsvariable mit der Frist in Tagen. Leer heisst: kein Ablauf.
+FRIST_VARIABLE = "SENT_EMAILS_AUFBEWAHRUNG_TAGE"
+#: Name des ablaufenden Index auf ``sent_at``.
+FRIST_INDEX = "sent_email_frist"
+
+
+def aufbewahrung_tage(wert) -> int | None:
+    """Die Frist aus der Umgebung lesen: ``None`` fuer "keine", sonst Tage.
+
+    **Die Zahl legt der Betreiber fest, nicht der Code** - fuer versandte
+    Handelsbriefe sind sechs Jahre ueblich (Paragraf 257 HGB), das ist aber
+    eine Frage an den Steuerberater. Deshalb gibt es keine Vorgabe.
+
+    Ein unlesbarer Wert ("6 Jahre", "0", "-1") ist ein ``ValueError`` und
+    haelt den Start an. Still zu ignorieren hiesse, die Adressen laenger
+    aufzuheben, als der Betreiber festgelegt hat - und niemand merkte es.
+    """
+    text = str(wert or "").strip()
+    if not text:
+        return None
+    if not text.isdigit() or int(text) < 1:
+        raise ValueError(
+            f"{FRIST_VARIABLE} muss eine ganze Zahl von Tagen sein (mindestens 1) "
+            f"oder leer bleiben, nicht {text!r}.")
+    return int(text)
+
+
+async def versandprotokoll_frist(db, tage: int | None) -> str:
+    """Den ablaufenden Index auf ``sent_emails.sent_at`` an die Frist anpassen.
+
+    MongoDB loescht dann jeden Eintrag, dessen ``sent_at`` aelter als die
+    Frist ist; der Hintergrundlauf dafuer kommt etwa jede Minute. ``sent_at``
+    ist ein Datum (``protokolliere``) - auf einem Text wirkte der Index nicht.
+
+    * keine Frist, kein Index      -> nichts (``"keine"``)
+    * keine Frist, Index vorhanden -> Index entfernen: wer die Variable leert,
+      will nicht, dass weiter geloescht wird (``"entfernt"``)
+    * Frist ohne Index             -> anlegen (``"angelegt"``)
+    * andere Frist                 -> neu anlegen (``"geaendert"``)
+
+    Geaendert wird ueber Entfernen und Neuanlegen, **nicht** ueber
+    ``collMod``: das Backend meldet sich im Server-Stack als ``wawi_app`` an
+    (AUDIT.md #119), und ``readWrite`` darf Indizes anlegen und entfernen,
+    aber kein ``collMod``.
+    """
+    vorhanden = (await db.sent_emails.index_information()).get(FRIST_INDEX)
+    if tage is None:
+        if vorhanden is None:
+            return "keine"
+        await db.sent_emails.drop_index(FRIST_INDEX)
+        return "entfernt"
+    sekunden = tage * 86400
+    if vorhanden is not None:
+        if vorhanden.get("expireAfterSeconds") == sekunden:
+            return "unveraendert"
+        await db.sent_emails.drop_index(FRIST_INDEX)
+    await db.sent_emails.create_index("sent_at", name=FRIST_INDEX,
+                                      expireAfterSeconds=sekunden)
+    return "angelegt" if vorhanden is None else "geaendert"

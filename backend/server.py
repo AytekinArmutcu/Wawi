@@ -286,6 +286,22 @@ async def startup_event():
     except Exception as exc:  # ein fehlender Index bremst, er verfaelscht nichts
         logger.warning(f"Indizes auf sent_emails nicht angelegt: {exc}")
 
+    # Aufbewahrungsfrist des Versandprotokolls (AUDIT.md #120). Die Zahl legt
+    # der Betreiber in SENT_EMAILS_AUFBEWAHRUNG_TAGE fest; leer heisst, es
+    # bleibt alles stehen. Ein unlesbarer Wert haelt den Start an - still
+    # ignoriert blieben die Adressen laenger als festgelegt.
+    from routes.helpers.versand import (FRIST_VARIABLE, aufbewahrung_tage,
+                                        versandprotokoll_frist)
+    try:
+        frist = aufbewahrung_tage(os.environ.get(FRIST_VARIABLE))
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+    try:
+        ergebnis = await versandprotokoll_frist(db, frist)
+        logger.info(f"Versandprotokoll: Frist {frist or 'keine'} Tage ({ergebnis})")
+    except Exception as exc:
+        logger.error(f"Frist des Versandprotokolls nicht gesetzt: {exc}")
+
     # Start background worker for scheduled packing-item sends.
     #
     # **Die Referenz wird festgehalten** (AUDIT.md #44): asyncio haelt nur eine

@@ -1900,8 +1900,16 @@ Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
   Transport-Webhook loggt nur Status und Länge seiner Antwort, nie die Antwort
   selbst. `tests/test_log_ohne_adressen.py` sucht nach Log-Aufrufen mit
   `<antwort>.text`.
-- **Für `sent_emails` gibt es keine Löschfrist.** Das ist eine Entscheidung des
-  Betreibers, keine Programmierfrage; sie steht offen in AUDIT.md Abschnitt C.
+- **Die Löschfrist legt der Betreiber fest** (seit 2026-09-25, AUDIT.md #120):
+  `SENT_EMAILS_AUFBEWAHRUNG_TAGE` in `server.env`, in Tagen. Beim Start setzt
+  `versand.versandprotokoll_frist` daraus den ablaufenden Index
+  `sent_email_frist` auf `sent_at`; MongoDB löscht ältere Einträge dann etwa
+  minütlich selbst. **Leer heißt unbegrenzt**, wie vorher; wer die Variable
+  leert, entfernt den Index wieder. Ein unlesbarer Wert („6 Jahre", 0) hält
+  den Start an. Geändert wird über Entfernen und Neuanlegen, nicht über
+  `collMod` — das darf `wawi_app` (§8) nicht. Welche Zahl gilt, ist eine
+  Frage an den Steuerberater (sechs Jahre nach § 257 HGB sind üblich);
+  `tests/test_versandprotokoll_frist.py` wartet auf das echte Löschen.
 
 > Ein `pytest` darf `send-email` weiterhin **nicht** aufrufen (§5.9). Dass jeder
 > Versender geprüft wird und protokolliert, hält `tests/test_versandprotokoll.py`
@@ -2712,6 +2720,7 @@ cd frontend && yarn install && yarn start   # craco start, Port 3000
 | `CORS_ORIGINS` | backend | kommagetrennt; leer ⇒ `localhost:3000` + `127.0.0.1:3000` (§7) |
 | `LOGIN_MAX_FAILURES_ACCOUNT`, `LOGIN_MAX_FAILURES_IP`, `LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL`, `LOGIN_FAILURE_WINDOW_SECONDS` | backend | Login-Bremse, Defaults 10 (Konto+IP) / 50 (IP) / 100 (Konto) / 900 (§5.8) |
 | `MAIL_MAX_PER_USER`, `MAIL_WINDOW_SECONDS` | backend | Versandbremse je Nutzer, Defaults 30 / 600 (§5.9a) |
+| `SENT_EMAILS_AUFBEWAHRUNG_TAGE` | backend | Aufbewahrung des Versandprotokolls in Tagen; leer = unbegrenzt (§5.9a) |
 | `API_DOCS` | backend | `1` schaltet `/docs`, `/redoc`, `/openapi.json` ein; ohne sind sie aus (AUDIT.md #105). Der Dev-Stack setzt es, der Server-Stack nicht, ein nativer Start braucht es selbst |
 | `TRUST_FORWARDED_FOR` | backend | nur für einen Proxy vor einem uvicorn **ohne** `--proxy-headers`; sonst leer lassen (§5.8) |
 | `REACT_APP_BACKEND_URL` | frontend (Build-Arg) | leer ⇒ relatives `/api`; nur in `utils/apiClient.js` und `utils/downloadFile.js` gelesen |

@@ -147,6 +147,12 @@ geht ein versehentlicher Klick auf „Angebot senden" an die echte
 Kundenadresse aus dem Datensatz. Ohne Key meldet die App sauber
 „RESEND_API_KEY not configured" und schickt nichts.
 
+`SENT_EMAILS_AUFBEWAHRUNG_TAGE` legt fest, wie lange das Versandprotokoll
+(Empfängeradressen) aufgehoben wird (AUDIT.md #120). Leer heißt unbegrenzt.
+Die Zahl ist deine Entscheidung, am besten mit dem Steuerberater abgestimmt;
+für Handelsbriefe sind sechs Jahre üblich (`2192`). Eine kürzere Frist löscht
+beim nächsten Start alles Ältere, zurück geht das nur über eine Sicherung.
+
 Datei absichern:
 
 ```bash

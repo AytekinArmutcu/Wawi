@@ -211,6 +211,41 @@ def test_ein_neues_passwort_ersetzt_das_alte(eingerichtet):
         assert _skript(eingerichtet["env"]).returncode == 0
 
 
+def test_die_frist_des_versandprotokolls_geht_als_wawi_app(eingerichtet):
+    """AUDIT.md #120: anlegen, aendern, entfernen - mit readWrite allein.
+
+    Deshalb aendert ``versandprotokoll_frist`` ueber Entfernen und Neuanlegen:
+    ``collMod`` darf ``wawi_app`` nicht, das haelt der Test ebenfalls fest.
+    """
+    import asyncio
+
+    from motor.motor_asyncio import AsyncIOMotorClient
+    from pymongo.errors import OperationFailure
+
+    os.environ.setdefault("JWT_SECRET", "t" * 40)
+    sys.path.insert(0, str(BACKEND))
+    from routes.helpers.versand import FRIST_INDEX, versandprotokoll_frist
+
+    async def lauf():
+        client = AsyncIOMotorClient(
+            f"mongodb://wawi_app:{APP_PW}@127.0.0.1:{eingerichtet['port']}/business_central"
+            "?authSource=admin", serverSelectionTimeoutMS=3000)
+        db = client["business_central"]
+        try:
+            assert await versandprotokoll_frist(db, 2192) == "angelegt"
+            with pytest.raises(OperationFailure):
+                await db.command("collMod", "sent_emails",
+                                 index={"name": FRIST_INDEX, "expireAfterSeconds": 60})
+            assert await versandprotokoll_frist(db, 30) == "geaendert"
+            info = (await db.sent_emails.index_information())[FRIST_INDEX]
+            assert info["expireAfterSeconds"] == 30 * 86400
+            assert await versandprotokoll_frist(db, None) == "entfernt"
+        finally:
+            client.close()
+
+    asyncio.run(lauf())
+
+
 def _freier_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -224,7 +259,8 @@ def test_das_echte_backend_laeuft_als_wawi_app(eingerichtet):
     port = _freier_port()
     url = f"mongodb://wawi_app:{APP_PW}@127.0.0.1:{eingerichtet['port']}/business_central?authSource=admin"
     env = {**os.environ, "MONGO_URL": url, "DB_NAME": "business_central",
-           "JWT_SECRET": "t" * 40, "RESEND_API_KEY": "", "PYTHONPATH": str(BACKEND)}
+           "JWT_SECRET": "t" * 40, "RESEND_API_KEY": "", "PYTHONPATH": str(BACKEND),
+           "SENT_EMAILS_AUFBEWAHRUNG_TAGE": "2192"}
     log = eingerichtet["ordner"] / "backend.log"
     with open(log, "w", encoding="utf-8") as ausgabe:
         server = subprocess.Popen(
@@ -263,3 +299,6 @@ def test_das_echte_backend_laeuft_als_wawi_app(eingerichtet):
         protokoll[-2000:]
     indizes = eingerichtet["admin"].business_central.users.index_information()
     assert len(indizes) > 1, "der Start hat keine Indizes angelegt"
+    frist = eingerichtet["admin"].business_central.sent_emails.index_information()
+    assert frist["sent_email_frist"]["expireAfterSeconds"] == 2192 * 86400, \
+        "der Start hat die Frist des Versandprotokolls nicht gesetzt (#120)"
