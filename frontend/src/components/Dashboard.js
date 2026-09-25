@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Package, Users, AlertTriangle, TrendingUp, UserCheck, FileText, Calculator, CheckCircle, Warehouse } from 'lucide-react';
+import { Package, Users, AlertTriangle, TrendingUp, UserCheck, FileText, Calculator, CheckCircle, Warehouse, RefreshCw } from 'lucide-react';
+import { useToast } from '../hooks/use-toast';
+import { ladefehler } from '../utils/ladefehler';
 
 const Dashboard = ({ apiClient }) => {
   const navigate = useNavigate();
@@ -8,17 +10,25 @@ const Dashboard = ({ apiClient }) => {
      ist nicht 0, sondern nicht sichtbar – die Kachel entfällt. */
   const [stats, setStats] = useState({});
   const [loading, setLoading] = useState(true);
+  /* Scheitert das Laden, sagt das Dashboard es - vorher stand nur eine Zeile
+     in der Browser-Konsole, und die Seite zeigte gar keine Kacheln, genau wie
+     bei einem Nutzer ohne Leserechte. */
+  const [ladeFehler, setLadeFehler] = useState(false);
+  const { toast } = useToast();
 
   useEffect(() => {
     fetchDashboardStats();
   }, []);
 
   const fetchDashboardStats = async () => {
+    setLoading(true);
     try {
       const response = await apiClient.get('/dashboard');
       setStats(response.data);
+      setLadeFehler(false);
     } catch (error) {
-      console.error('Fehler beim Laden der Dashboard-Statistiken:', error);
+      setLadeFehler(true);
+      ladefehler(toast, 'Die Kennzahlen')(error);
     } finally {
       setLoading(false);
     }
@@ -132,6 +142,26 @@ const Dashboard = ({ apiClient }) => {
         <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
         <p className="text-gray-600">Überblick über Ihr Warenwirtschaftssystem</p>
       </div>
+
+      {ladeFehler && (
+        <div className="card border border-red-200 bg-red-50" data-testid="dashboard-ladefehler">
+          <div className="card-body flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 text-red-800">
+              <AlertTriangle className="h-5 w-5 flex-shrink-0" />
+              <span>Die Kennzahlen konnten nicht geladen werden.</span>
+            </div>
+            <button className="btn btn-secondary" onClick={fetchDashboardStats}>
+              <RefreshCw className="h-4 w-4" />
+              Erneut laden
+            </button>
+          </div>
+        </div>
+      )}
+      {!ladeFehler && statCards.length === 0 && (
+        <p className="text-sm text-gray-500" data-testid="dashboard-ohne-kennzahlen">
+          Für Ihre Berechtigungen gibt es hier keine Kennzahlen.
+        </p>
+      )}
 
       {/* Stats Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-4">

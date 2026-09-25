@@ -1568,7 +1568,10 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   AUDIT.md #131): `dashboard.KENNZAHLEN` ordnet jedem Feld ein Leserecht zu
   (Stammdaten, Buchhaltung, Provisionen, Logistik). Ohne das Recht wird die Zahl
   nicht ausgerechnet und fehlt in der Antwort (`response_model_exclude_none`),
-  `Dashboard.js` zeigt nur gelieferte Kacheln. Vorher sah ein Mitarbeiter ohne
+  `Dashboard.js` zeigt nur gelieferte Kacheln. Scheitert das Laden, meldet es das per Toast und
+  mit einem Hinweis samt „Erneut laden“; ohne jede Kennzahl sagt es das
+  eigens. Vorher sahen beide Fälle gleich aus: eine leere Seite
+  (`tests/test_dashboard_ladefehler.py`). Vorher sah ein Mitarbeiter ohne
   jedes Recht Rechnungszahlen, Überfällige und die Provisionssumme.
 - Fehlt das Rechteobjekt ganz, gilt dieselbe Regel wie im Frontend: lesen ja,
   schreiben nein.
