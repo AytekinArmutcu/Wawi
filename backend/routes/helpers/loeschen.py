@@ -78,6 +78,22 @@ AUF_DOMAIN = {
 #: So steht eine gekuerzte Adresse da: `…@firma.de`.
 GEKUERZT = "…@"
 
+#: Klartextnamen eines Mitarbeiters neben seiner Kennung (AUDIT.md #90):
+#: ``{sammlung: (kennungsfeld, namensfeld)}``. Die Anzeige loest den Namen
+#: sonst ueber die ID auf (CLAUDE.md 5.11); hier stand er als Kopie und blieb
+#: nach der Pseudonymisierung stehen. Hochgeladene Dateien fuehren ihn
+#: denormalisiert, alte Schmueckungen noch aus der Zeit vor #117.
+NAME_NEBEN_KENNUNG = {
+    "customer_files": ("uploaded_by", "uploaded_by_name"),
+    "decorated_articles": ("created_by", "created_by_name"),
+}
+
+#: Adressfelder, die beim Umstellen ihren Namen wechseln - im Verlauf heisst
+#: die Kennung `user_id`, wie der Code sie seit AUDIT.md #35 schreibt. Ein
+#: anderes Feld auf `_email` faellt ersatzlos weg: dort steht die ID daneben
+#: (`sample_movements.created_by_email`).
+ADRESSE_WIRD = {"user_email": "user_id"}
+
 
 def _domain_ausdruck(wert) -> dict:
     """Aggregations-Ausdruck: `name@firma.de` -> `…@firma.de`, sonst unveraendert.
@@ -346,14 +362,74 @@ async def loesche_geschaeftspartner(db, *, sammlung: str, satz: dict,
     }
 
 
+def _adress_update(feld: str, kennung: str, adressen: list):
+    """``(update, array_filters)``: die Adresse in ``feld`` durch die Kennung
+    ersetzen. Ein Punkt-Pfad ist ein eingebetteter Verlauf (Array)."""
+    *pfad, blatt = feld.split(".")
+    ziel = ADRESSE_WIRD.get(blatt, None if blatt.endswith("_email") else blatt)
+    if not pfad:
+        if ziel is None:
+            return {"$unset": {blatt: ""}}, None
+        return {"$set": {ziel: kennung}, **({"$unset": {blatt: ""}} if ziel != blatt else {})}, None
+    stelle = ".".join(pfad) + ".$[e]."
+    update: dict = {}
+    if ziel is not None:
+        update["$set"] = {stelle + ziel: kennung}
+    if ziel != blatt:
+        update["$unset"] = {stelle + blatt: ""}
+    return update, [{"e." + blatt: {"$in": adressen}}]
+
+
+async def adressen_durch_kennung(db, fundstellen: tuple, user: dict) -> dict:
+    """Altbelege tragen statt der ID die **Adresse** des Mitarbeiters
+    (AUDIT.md #35, #90). Die Auskunft sucht beides; das Loeschen muss beides
+    finden, sonst gibt sie danach eine Adresse heraus, die es nicht mehr gibt.
+
+    Jede Adresse wird durch die ID ersetzt - „wer war das" bleibt, aufgeloest
+    wird sie ueber den pseudonymisierten Satz zu „Geloeschter Nutzer".
+    Daneben stehende Klarnamen (:data:`NAME_NEBEN_KENNUNG`) gehen.
+    """
+    kennung = user["id"]
+    adressen = sorted({a for a in (user.get("email"), (user.get("email") or "").lower()) if a})
+    geaendert: dict = {}
+
+    def zaehlen(sammlung, anzahl):
+        if anzahl:
+            geaendert[sammlung] = geaendert.get(sammlung, 0) + anzahl
+
+    for fundstelle in fundstellen:
+        if fundstelle.sammlung == "users":
+            continue
+        for feld in fundstelle.felder:
+            if not adressen:
+                break
+            update, filter_liste = _adress_update(feld, kennung, adressen)
+            ergebnis = await db[fundstelle.sammlung].update_many(
+                {feld: {"$in": adressen}}, update, array_filters=filter_liste)
+            zaehlen(fundstelle.sammlung, ergebnis.modified_count)
+        if fundstelle.sammlung in NAME_NEBEN_KENNUNG:
+            kennungsfeld, namensfeld = NAME_NEBEN_KENNUNG[fundstelle.sammlung]
+            ergebnis = await db[fundstelle.sammlung].update_many(
+                {kennungsfeld: {"$in": [kennung, *adressen]},
+                 namensfeld: {"$exists": True}},
+                {"$unset": {namensfeld: ""}})
+            zaehlen(fundstelle.sammlung, ergebnis.modified_count)
+    return geaendert
+
+
 async def loesche_mitarbeiter(db, user: dict) -> dict:
     """Ein Mitarbeiter wird **nie** geloescht, immer pseudonymisiert.
 
     Anders als beim Kunden: sein Datensatz ist die Aufloesungstabelle fuer
     ``created_by`` & Co. Ohne ihn zeigt jeder Beleg eine nackte UUID.
+
+    Vorher werden seine Adresse und sein Klarname aus den Altbelegen genommen
+    (AUDIT.md #90) - ueber dieselbe Tabelle wie die Auskunft.
     """
+    bereinigt = await adressen_durch_kennung(db, auskunft.MITARBEITER, user)
     await db.users.update_one({"id": user["id"]}, {"$set": mitarbeiter_pseudonym(user)})
     return {
+        "bereinigt": bereinigt,
         "art": "pseudonymisiert",
         "meldung": (
             "Der Zugang ist gesperrt und der Name durch einen Platzhalter "

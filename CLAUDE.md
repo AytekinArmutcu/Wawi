@@ -2102,6 +2102,16 @@ steht der Vertreter als Name, nicht als ID, und bleibt nach dem Löschen stehen.
     (`BELEG_GEHT_JE_SAMMLUNG`).
   - Vorher blieben beide Adressen im Klartext stehen, obwohl sie am Stammsatz
     gelöscht waren.
+- **Altbelege des Mitarbeiters werden mitgezogen** (seit 2026-09-25, AUDIT.md
+  #90). `loeschen.adressen_durch_kennung` läuft über `auskunft.MITARBEITER`
+  und ersetzt seine Adresse überall durch die ID (`audit_log[].user_email`
+  wird zu `user_id`, `created_by_email` fällt weg). Die Klarnamen neben der
+  Kennung (`NAME_NEBEN_KENNUNG`: `customer_files.uploaded_by_name`, alte
+  `decorated_articles.created_by_name`) gehen. Die Auskunft sucht dafür jetzt
+  auch `audit_log.user_id` und `outgoing_status_history.changed_by`; beide
+  schreibt der Code seit #35 und fehlten dort. **Nicht erfasst:** Lagerpositionen
+  und Bestandsbewegungen, die `nutzer_label` (den Namen) als `created_by` bzw.
+  `user` tragen, und Namen im Freitext („abgespalten durch …“).
 - **Der Mitarbeitersatz bleibt**, weil er `created_by` auflöst (§5.11). Seine
   Ersatzadresse muss durch `EmailStr` kommen — `@geloescht.invalid` lehnt
   `email-validator` ab und riss die **ganze** Mitarbeiterliste in einen 500;

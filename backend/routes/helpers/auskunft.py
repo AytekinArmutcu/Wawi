@@ -252,12 +252,16 @@ MITARBEITER: tuple = (
     Fundstelle("sales_quotes", ("created_by", "approved_by"),
                "Von dieser Person angelegt oder freigegeben: Angebote",
                nur=NUR_BELEGKOPF),
-    Fundstelle("order_confirmations", ("created_by", "audit_log.user_email"),
+    # `audit_log.user_id` schreibt der Code seit AUDIT.md #35, `user_email`
+    # steht nur noch in Altbelegen (#90). Beide gehoeren gesucht.
+    Fundstelle("order_confirmations", ("created_by", "audit_log.user_email",
+                                       "audit_log.user_id"),
                "Von dieser Person angelegt oder geaendert: Auftragsbestaetigungen",
                nur=NUR_BELEGKOPF),
     Fundstelle("purchase_inquiries", ("created_by",), "Von dieser Person angelegt: Einkaufsanfragen",
                nur=NUR_BELEGKOPF),
-    Fundstelle("purchase_orders", ("created_by", "updated_by", "audit_log.user_email"),
+    Fundstelle("purchase_orders", ("created_by", "updated_by", "audit_log.user_email",
+                                   "audit_log.user_id"),
                "Von dieser Person angelegt oder geaendert: Bestellungen",
                nur=NUR_BELEGKOPF),
 
@@ -266,7 +270,8 @@ MITARBEITER: tuple = (
                nur=NUR_BELEGKOPF),
     Fundstelle("delivery_notes", ("created_by",), "Von dieser Person angelegt: Lieferscheine",
                nur=NUR_BELEGKOPF),
-    Fundstelle("registered_freight", ("created_by",), "Von dieser Person angelegt: Fracht",
+    Fundstelle("registered_freight", ("created_by", "outgoing_status_history.changed_by"),
+               "Von dieser Person angelegt oder im Warenausgang bewegt: Fracht",
                nur=NUR_BELEGKOPF),
 
     Fundstelle("invoices", ("created_by",), "Von dieser Person angelegt: Rechnungen",
