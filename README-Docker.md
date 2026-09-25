@@ -222,10 +222,6 @@ docker-compose exec mongodb mongodump \
 docker-compose exec mongodb mongorestore \
   --uri="mongodb://admin:$MONGO_PASSWORD@localhost:27017/business_central?authSource=admin" \
   /data/backup/business_central
-
-# Alle User Admin-Rechte geben
-docker-compose exec mongodb mongosh -u admin -p "$MONGO_PASSWORD" \
-  --eval "use business_central; db.users.updateMany({}, {\$set: {role: 'admin'}})"
 ```
 
 ## Fehlerbehebung
@@ -258,14 +254,22 @@ docker-compose up -d --force-recreate backend
 ```
 
 ### 4. Löschen funktioniert nicht:
-```bash
-# Admin-Rechte erforderlich!
-# User zu Admin machen:
-docker-compose exec mongodb mongosh -u admin -p "$MONGO_PASSWORD" \
-  --eval "use business_central; db.users.updateOne({email: 'user@example.com'}, {\$set: {role: 'admin'}})"
 
-# Dann neu einloggen im Frontend
+Löschen braucht das Recht „Löschen“ im jeweiligen Modul, Sammellöschungen und
+Mitarbeiter zusätzlich die Rolle Admin (CLAUDE.md §5.8). Rechte vergibt ein
+Admin unter **Einstellungen → Mitarbeiter**; danach neu anmelden.
+
+Gibt es noch gar keinen Admin, legt ihn das Skript an (es tut nichts, sobald
+einer existiert):
+
+```bash
+docker-compose exec backend python -m scripts.create_admin --email admin@firma.de
 ```
+
+> **Nie Rollen direkt in der Datenbank setzen.** Früher stand hier ein
+> `updateMany`, der *allen* Nutzern Adminrechte gab – ein Einzeiler, der das
+> gesamte Rechtekonzept aushebelt und nirgends eine Spur hinterlässt
+> (AUDIT.md #134).
 
 ### 5. MongoDB Authentifizierung schlägt fehl:
 ```bash
