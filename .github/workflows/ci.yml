@@ -7,9 +7,11 @@
 #                    Altlasten waehlt backend/tests/conftest.py ab
 #                    (bekannt_rot.txt), sonst laeuft alles.
 #   frontend       - no-undef-Lint, Vitest, Produktionsbuild, keine Source Maps.
-#   abhaengigkeiten - yarn audit und pip-audit. Nur zur Information: eine neu
-#                    veroeffentlichte Meldung soll einen fremden PR nicht rot
-#                    machen, aber sichtbar sein.
+#   abhaengigkeiten - yarn audit und pip-audit. Nur zur Information: der Job
+#                    bleibt gruen, Meldungen erscheinen als Warnung und in der
+#                    Zusammenfassung des Laufs. Eine neu veroeffentlichte
+#                    Meldung soll einen fremden PR nicht rot machen - ein
+#                    Dauerrot lernt man zu ignorieren.
 #
 # Es wird **nichts verschickt**: RESEND_API_KEY ist leer, und kein Test ruft
 # send-email auf (CLAUDE.md 5.9). Zugangsdaten hier sind Wegwerfwerte fuer die
@@ -89,6 +91,15 @@ jobs:
       - name: Images fuer die Container-Tests
         run: docker pull caddy:2-alpine
 
+      # Die Ablagen der Uploads stehen fest im Code und sind Pfade im
+      # Container (`utils/uploads.py`: /app/uploads, /app/backend/uploads).
+      # `routes/invoices.py` legt sie beim Import an - auf dem Runner darf der
+      # Nutzer /app nicht anlegen.
+      - name: Ablageordner wie im Container
+        run: |
+          sudo mkdir -p /app/uploads/incoming_invoices /app/backend/uploads/freight_docs
+          sudo chown -R "$USER" /app
+
       - name: Backend starten
         working-directory: backend
         run: |
@@ -150,7 +161,6 @@ jobs:
     name: Abhaengigkeiten (nur Information)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
@@ -166,9 +176,15 @@ jobs:
         working-directory: frontend
         run: |
           corepack enable
-          yarn audit --level moderate
+          if ! yarn audit --level moderate > ../yarn-audit.txt 2>&1; then
+            echo "::warning title=yarn audit::Meldungen zu Frontend-Paketen - siehe Zusammenfassung des Laufs"
+          fi
+          { echo "### yarn audit (Frontend)"; echo '```'; tail -n 40 ../yarn-audit.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: pip-audit
         run: |
           pip install pip-audit
-          pip-audit -r backend/requirements.txt
+          if ! pip-audit -r backend/requirements.txt > pip-audit.txt 2>&1; then
+            echo "::warning title=pip-audit::Meldungen zu Backend-Paketen - siehe Zusammenfassung des Laufs"
+          fi
+          { echo "### pip-audit (Backend)"; echo '```'; cat pip-audit.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
