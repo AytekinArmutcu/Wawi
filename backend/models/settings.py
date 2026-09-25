@@ -251,19 +251,22 @@ class EmailAttachmentUpdate(BaseModel):
 # ============================================================================
 
 class DashboardStats(BaseModel):
-    total_customers: int = 0
-    total_suppliers: int = 0
-    total_articles: int = 0
-    total_invoices: int = 0
-    pending_invoices: int = 0
-    overdue_invoices: int = 0
-    total_credit_notes: int = 0
-    total_commissions: float = 0.0
+    # Alle Felder optional: jede Kennzahl kommt nur mit ihrem Leserecht
+    # (`routes/dashboard.KENNZAHLEN`, AUDIT.md #131); ohne fehlt sie in der
+    # Antwort, statt als 0 eine falsche Aussage zu machen.
+    total_customers: Optional[int] = None
+    total_suppliers: Optional[int] = None
+    total_articles: Optional[int] = None
+    total_invoices: Optional[int] = None
+    pending_invoices: Optional[int] = None
+    overdue_invoices: Optional[int] = None
+    total_credit_notes: Optional[int] = None
+    total_commissions: Optional[float] = None
     # Eingelagerte Stückzahl (Lagerware im Status `offen`) – siehe routes/dashboard.py
-    warehouse_stock_quantity: int = 0
+    warehouse_stock_quantity: Optional[int] = None
     # Lagerwaren, die leer oder unter ihrem Mindestbestand sind
     # (`logistics_service.stock_level`) – siehe routes/dashboard.py
-    critical_stock_articles: int = 0
+    critical_stock_articles: Optional[int] = None
     # Jedes Feld hier fuellt `routes/dashboard.py`. `revenue_this_month`,
     # `outstanding_payments`, `recent_invoices` und `top_customers` standen im
     # Modell, wurden nie befuellt und nirgends gelesen (AUDIT.md #132) - die

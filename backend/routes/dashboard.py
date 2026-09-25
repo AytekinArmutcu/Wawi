@@ -1,75 +1,124 @@
 """
 Dashboard Route für das ERP-System
+
+Das Dashboard hängt an keinem Modul-Wächter (§5.8) - es fasst Kennzahlen aus
+mehreren Modulen zusammen. **Jede Kennzahl prüft deshalb selbst ihr
+Leserecht** (seit 2026-09-25, AUDIT.md #131): wer die Buchhaltung nicht sehen
+darf, bekommt weder die Zahl der Rechnungen noch die überfälligen, und die
+Provisionssumme nur mit dem Recht auf Provisionen. Vorher sah ein Mitarbeiter
+ohne jedes Leserecht alle zehn Werte. Fehlt das Recht, wird die Zahl gar nicht
+erst ausgerechnet und fehlt in der Antwort (`response_model_exclude_none`);
+die Oberfläche zeigt nur Kacheln, deren Wert ankommt.
 """
 from fastapi import APIRouter, Depends
 from datetime import datetime, timezone
 
 from models import User, DashboardStats
 from .helpers import get_db, get_current_user
+from .helpers.permissions import user_has_permission
 
 router = APIRouter()
 
+#: Kennzahl -> Leserecht, das sie voraussetzt. Jedes Feld von
+#: `DashboardStats` steht hier (`tests/test_dashboard_ohne_tote_felder.py`).
+KENNZAHLEN = {
+    "total_articles": "can_view_master_data",
+    "total_suppliers": "can_view_master_data",
+    "total_customers": "can_view_master_data",
+    "total_invoices": "can_view_accounting",
+    "pending_invoices": "can_view_accounting",
+    "overdue_invoices": "can_view_accounting",
+    "total_credit_notes": "can_view_accounting",
+    "total_commissions": "can_view_commissions",
+    # Die Kacheln fuehren in Logistik -> Lagerbestand.
+    "warehouse_stock_quantity": "can_view_logistics",
+    "critical_stock_articles": "can_view_logistics",
+}
 
-@router.get("/dashboard", response_model=DashboardStats)
-async def get_dashboard_stats(current_user: User = Depends(get_current_user)):
-    """Get dashboard statistics"""
-    db = get_db()
-    
-    total_articles = await db.articles.count_documents({})
-    total_suppliers = await db.suppliers.count_documents({})
-    total_customers = await db.customers.count_documents({})
-    total_invoices = await db.invoices.count_documents({})
-    pending_invoices = await db.invoices.count_documents({"status": {"$in": ["draft", "sent"]}})
-    
-    # Count overdue invoices
-    today = datetime.now(timezone.utc)
-    overdue_invoices = await db.invoices.count_documents({
+
+async def _anzahl_artikel(db):
+    return await db.articles.count_documents({})
+
+
+async def _anzahl_lieferanten(db):
+    return await db.suppliers.count_documents({})
+
+
+async def _anzahl_kunden(db):
+    return await db.customers.count_documents({})
+
+
+async def _anzahl_rechnungen(db):
+    return await db.invoices.count_documents({})
+
+
+async def _offene_rechnungen(db):
+    return await db.invoices.count_documents({"status": {"$in": ["draft", "sent"]}})
+
+
+async def _ueberfaellige_rechnungen(db):
+    return await db.invoices.count_documents({
         "status": {"$in": ["sent"]},
-        "due_date": {"$lt": today}
+        "due_date": {"$lt": datetime.now(timezone.utc)},
     })
-    
-    # Count credit notes
-    total_credit_notes = await db.credit_notes.count_documents({})
-    
-    # Calculate total commissions (this period)
+
+
+async def _anzahl_gutschriften(db):
+    return await db.credit_notes.count_documents({})
+
+
+async def _provisionen_des_monats(db):
     start_of_month = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    commission_pipeline = [
+    commission_result = await db.commissions.aggregate([
         {"$match": {"commission_date": {"$gte": start_of_month}}},
-        {"$group": {"_id": None, "total": {"$sum": "$commission_amount"}}}
-    ]
-    commission_result = await db.commissions.aggregate(commission_pipeline).to_list(1)
-    total_commissions = commission_result[0]["total"] if commission_result else 0.0
-    
+        {"$group": {"_id": None, "total": {"$sum": "$commission_amount"}}},
+    ]).to_list(1)
+    return commission_result[0]["total"] if commission_result else 0.0
+
+
+async def _eingelagerte_menge(db):
     # Eingelagerte Menge: Lagerware des systemweiten Lager-Kunden im Status
     # `offen`. Gleiche Zählweise wie Logistik → Lagerbestand.
-    warehouse_stock_quantity = 0
-    from services.logistics_service import (
-        ensure_warehouse_customer, get_internal_warehouse_stock,
-    )
+    from services.logistics_service import ensure_warehouse_customer
     warehouse = await ensure_warehouse_customer(db)
-    if warehouse:
-        stock_result = await db.packing_items.aggregate([
-            {"$match": {"customer_id": warehouse["id"], "status": "offen"}},
-            {"$group": {"_id": None, "total": {"$sum": "$quantity_production"}}},
-        ]).to_list(1)
-        if stock_result:
-            warehouse_stock_quantity = int(stock_result[0].get("total") or 0)
+    if not warehouse:
+        return 0
+    stock_result = await db.packing_items.aggregate([
+        {"$match": {"customer_id": warehouse["id"], "status": "offen"}},
+        {"$group": {"_id": None, "total": {"$sum": "$quantity_production"}}},
+    ]).to_list(1)
+    return int(stock_result[0].get("total") or 0) if stock_result else 0
 
+
+async def _kritische_lagerware(db):
     # Leere/knappe Lagerware. Bewusst über dieselbe Aggregation wie der
     # Lagerbestand-Tab statt über eine eigene Query — sonst gäbe es zwei
     # Auffassungen davon, wann eine Ware kritisch ist.
+    from services.logistics_service import get_internal_warehouse_stock
     stock_overview = await get_internal_warehouse_stock(db)
-    critical_stock_articles = int(stock_overview["totals"].get("kritisch") or 0)
+    return int(stock_overview["totals"].get("kritisch") or 0)
 
-    return DashboardStats(
-        total_articles=total_articles,
-        total_suppliers=total_suppliers,
-        total_customers=total_customers,
-        total_invoices=total_invoices,
-        pending_invoices=pending_invoices,
-        overdue_invoices=overdue_invoices,
-        total_credit_notes=total_credit_notes,
-        total_commissions=total_commissions,
-        warehouse_stock_quantity=warehouse_stock_quantity,
-        critical_stock_articles=critical_stock_articles
-    )
+
+BERECHNUNG = {
+    "total_articles": _anzahl_artikel,
+    "total_suppliers": _anzahl_lieferanten,
+    "total_customers": _anzahl_kunden,
+    "total_invoices": _anzahl_rechnungen,
+    "pending_invoices": _offene_rechnungen,
+    "overdue_invoices": _ueberfaellige_rechnungen,
+    "total_credit_notes": _anzahl_gutschriften,
+    "total_commissions": _provisionen_des_monats,
+    "warehouse_stock_quantity": _eingelagerte_menge,
+    "critical_stock_articles": _kritische_lagerware,
+}
+
+
+@router.get("/dashboard", response_model=DashboardStats, response_model_exclude_none=True)
+async def get_dashboard_stats(current_user: User = Depends(get_current_user)):
+    """Kennzahlen, jede nur mit ihrem Leserecht (AUDIT.md #131)."""
+    db = get_db()
+    werte = {}
+    for feld, recht in KENNZAHLEN.items():
+        if user_has_permission(current_user, recht):
+            werte[feld] = await BERECHNUNG[feld](db)
+    return DashboardStats(**werte)
