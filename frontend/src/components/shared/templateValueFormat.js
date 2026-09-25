@@ -24,21 +24,33 @@ export const getAlternatives = (val) => {
   return [];
 };
 
+/**
+ * Ein Wert als Text für den Bedingungsvergleich. Spiegel von
+ * `template_renderer.bedingungs_text` — beide müssen gleich schreiben
+ * (AUDIT.md #124); `tests/test_bedingung_gespiegelt.py` vergleicht sie.
+ */
+export const conditionText = (v) => {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  return String(v);
+};
+
 /** Bedingte Sichtbarkeit eines Feldes. Spiegel von `is_field_visible`. */
 export const evaluateCondition = (field, values) => {
   const cond = field && field.condition;
   if (!cond || !cond.field_key) return true;
-  const triggers = (cond.values || []).map((v) => String(v));
+  const triggers = (cond.values || []).map(conditionText);
   if (triggers.length === 0) return true;
   const parentVal = getPrimary((values || {})[cond.field_key]);
   if (parentVal === null || parentVal === undefined || parentVal === '') return false;
   if (Array.isArray(parentVal)) {
-    return parentVal.some((v) => triggers.includes(String(v)));
+    return parentVal.some((v) => triggers.includes(conditionText(v)));
   }
   if (typeof parentVal === 'boolean') {
-    return triggers.includes(String(parentVal));
+    // Wie das Backend ohne Groß-/Kleinschreibung: ein Auslöser „True" gilt.
+    return triggers.map((t) => t.toLowerCase()).includes(conditionText(parentVal));
   }
-  return triggers.includes(String(parentVal));
+  return triggers.includes(conditionText(parentVal));
 };
 
 /**

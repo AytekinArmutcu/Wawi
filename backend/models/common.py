@@ -1,8 +1,8 @@
 """
 Gemeinsame Models für das ERP-System
 """
-from pydantic import BaseModel, Field, EmailStr
-from typing import List, Optional, Dict, Any
+from pydantic import BaseModel, Field, EmailStr, StringConstraints
+from typing import Annotated, List, Optional, Dict, Any
 from datetime import datetime, timezone
 import uuid
 
@@ -36,6 +36,27 @@ class AddressCreate(BaseModel):
     country: str = "Deutschland"
     additional_info: Optional[str] = None
     is_default: bool = False
+
+
+#: Pflichtfeld einer Anschrift: nicht leer, auch nicht nur aus Leerzeichen.
+PflichtText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class DeliveryAddressCreate(BaseModel):
+    """Eingabe fuer `POST /customers/{id}/delivery-addresses` (AUDIT.md #127).
+
+    Vorher nahm der Endpunkt ein freies Objekt; ein `null` in der Strasse
+    landete so im Kundensatz, und `Address.street: str` liess danach die
+    Detailseite des Kunden mit 500 scheitern. `address_type`, `id` und
+    `is_default` setzt der Server.
+    """
+    name: Optional[str] = None
+    company: Optional[str] = None
+    street: PflichtText
+    city: PflichtText
+    postal_code: PflichtText
+    country: PflichtText = "Deutschland"
+    additional_info: Optional[str] = None
 
 
 # ============================================================================
@@ -131,7 +152,9 @@ class CustomerFile(BaseModel):
     content_hash: Optional[str] = None  # sha256(file_data) — Dedupe + Migrations-Idempotenz
     uploaded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     uploaded_by: Optional[str] = None
-    uploaded_by_name: Optional[str] = None  # denormalisiert, spart den Join im Drucksachen-Tab
+    # Nur noch Altbestand (bis 2026-09-25); neu gespeichert wird allein die ID,
+    # den Namen legt `mit_namen` beim Lesen daneben.
+    uploaded_by_name: Optional[str] = None
 
 
 class CustomerFileCreate(BaseModel):
@@ -155,6 +178,41 @@ class CustomerFileMeta(BaseModel):
     uploaded_at: datetime
     uploaded_by: Optional[str] = None
     uploaded_by_name: Optional[str] = None
+
+
+# ============================================================================
+# ORDNER
+# ============================================================================
+
+# Die fuenf Ordnerarten (Verkaufsanfragen, Angebote, Auftragsbestaetigungen,
+# Einkaufsanfragen, Bestellungen) haben dieselben Felder. Die Klassen je Art
+# bleiben als Namen stehen - sie sind die Schemas der API-Doku -, erben aber
+# von hier. Verwaltet werden sie in `routes/helpers/folders.ordner_routen`.
+# Bewusst ohne Docstring: Pydantic uebernaehme ihn sonst als Beschreibung in
+# die Schemas der Unterklassen.
+
+class OrdnerBasis(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: bool = False
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class OrdnerAnlegen(BaseModel):
+    name: str
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: bool = False
+
+
+class OrdnerAendern(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    color: Optional[str] = None
+    is_public: Optional[bool] = None
 
 
 # ============================================================================

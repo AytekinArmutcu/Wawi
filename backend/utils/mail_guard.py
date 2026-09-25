@@ -47,6 +47,21 @@ from utils.attachments import ALLOWED_EXTENSIONS, MAX_CUSTOMER_FILE_BYTES
 _EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[A-Za-z]{2,}$")
 
 
+#: Eine Adresse irgendwo in einem Text (Fehlermeldung, Traceback).
+_ADRESSE_IM_TEXT = re.compile(r"[^\s<>()\[\]\"'`,;:]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)")
+
+
+def nur_domain(text) -> str:
+    """Jede E-Mail-Adresse in `text` auf ihre Domain kuerzen: `…@firma.de`.
+
+    Fuers **Log** (AUDIT.md #113). Bei einem gescheiterten Versand stand die
+    volle Empfaengeradresse im Container-Log - dazu noch einmal in der
+    Fehlermeldung von Resend. Wer die Adresse braucht, findet den Versuch im
+    Beleg; das Log soll sagen, *dass* und *wohin ungefaehr* es schiefging.
+    """
+    return _ADRESSE_IM_TEXT.sub(lambda m: "…@" + m.group(1), str(text))
+
+
 def clean_recipient(value, feld: str = "recipient_email") -> str:
     """Empfaengeradresse pruefen und normalisiert zurueckgeben."""
     adresse = (value or "").strip()

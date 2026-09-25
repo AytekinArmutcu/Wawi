@@ -10,6 +10,7 @@ Pure module – no DB access. Caller must pre-load the templates_map via
 """
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Optional, List, Tuple
 
@@ -114,11 +115,34 @@ def is_field_visible(field: Optional[dict], template_values: dict) -> bool:
 
     if parent_val is None or parent_val == "":
         return False
+    # Beide Seiten als Text in derselben Schreibweise (AUDIT.md #124) - auch die
+    # Ausloeser: in Altbestand und Versionen stehen sie mitunter als Zahl.
+    texte = [bedingungs_text(t) for t in triggers]
     if isinstance(parent_val, list):
-        return any(str(v) in triggers for v in parent_val)
+        return any(bedingungs_text(v) in texte for v in parent_val)
     if isinstance(parent_val, bool):
-        return str(parent_val).lower() in [str(t).lower() for t in triggers]
-    return str(parent_val) in triggers
+        return bedingungs_text(parent_val) in [t.lower() for t in texte]
+    return bedingungs_text(parent_val) in texte
+
+
+def bedingungs_text(wert) -> str:
+    """Ein Wert als Text, **genau** wie `String()` im Browser ihn schreibt.
+
+    Spiegel von `conditionText` in
+    `frontend/src/components/shared/templateValueFormat.js`. Vorher verglich
+    das Backend `str(wert)` gegen die rohen Ausloeser, das Frontend
+    `String(wert)` gegen die Ausloeser als Text (AUDIT.md #124). Die Maske
+    zeigte dann ein Feld, das im PDF fehlte: `str(2.0)` ist `"2.0"`,
+    `String(2.0)` ist `"2"`; ein als Zahl gespeicherter Ausloeser traf nur im
+    Browser; `True` als Ausloeser nur im Backend.
+    """
+    if wert is None:
+        return ""
+    if isinstance(wert, bool):
+        return "true" if wert else "false"
+    if isinstance(wert, float) and math.isfinite(wert) and wert.is_integer():
+        return str(int(wert))
+    return str(wert)
 
 
 def format_template_value(field: Optional[dict], value, language: str, show_alternatives: bool = True) -> str:

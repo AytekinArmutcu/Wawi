@@ -6,7 +6,7 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 import uuid
 
-from .common import Attachment, ItemVariant
+from .common import Attachment, ItemVariant, OrdnerAendern, OrdnerAnlegen, OrdnerBasis
 
 
 # ============================================================================
@@ -164,102 +164,44 @@ class SalesInquiryCreate(BaseModel):
     status: str = "draft"
 
 
-class InquiryTranslation(BaseModel):
-    """Übersetzung einer Verkaufsanfrage"""
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    inquiry_id: str
-    language: str
-    
-    notes: Optional[str] = None
-    items: List[Dict[str, Any]] = []
-    
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: Optional[datetime] = None
-
-
-class InquiryTranslationCreate(BaseModel):
-    language: str
-    notes: Optional[str] = None
-    items: List[Dict[str, Any]] = []
-
-
 # ============================================================================
 # FOLDER MODELS
 # ============================================================================
 
-class SalesFolder(BaseModel):
+class SalesFolder(OrdnerBasis):
     """Ordner für Verkaufsanfragen"""
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: bool = False
-    created_by: str
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
-class SalesFolderCreate(BaseModel):
-    name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: bool = False
+class SalesFolderCreate(OrdnerAnlegen):
+    pass
 
 
-class SalesFolderUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: Optional[bool] = None
+class SalesFolderUpdate(OrdnerAendern):
+    pass
 
 
-class QuoteFolder(BaseModel):
+class QuoteFolder(OrdnerBasis):
     """Ordner für Verkaufsangebote"""
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: bool = False
-    created_by: str
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
-class QuoteFolderCreate(BaseModel):
-    name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: bool = False
+class QuoteFolderCreate(OrdnerAnlegen):
+    pass
 
 
-class QuoteFolderUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: Optional[bool] = None
+class QuoteFolderUpdate(OrdnerAendern):
+    pass
 
 
-class ConfirmationFolder(BaseModel):
+class ConfirmationFolder(OrdnerBasis):
     """Ordner für Auftragsbestätigungen"""
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: bool = False
-    created_by: str
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
-class ConfirmationFolderCreate(BaseModel):
-    name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: bool = False
+class ConfirmationFolderCreate(OrdnerAnlegen):
+    pass
 
 
-class ConfirmationFolderUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: Optional[bool] = None
+class ConfirmationFolderUpdate(OrdnerAendern):
+    pass
 
 
 # ============================================================================

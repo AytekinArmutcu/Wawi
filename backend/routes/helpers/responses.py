@@ -9,37 +9,25 @@ Download-Ordner, während der Tab leer blieb.
 Der Dateiname bleibt im Header: er ist der Vorschlag, wenn jemand das PDF aus
 dem Viewer heraus speichert.
 
+**Aus dem Speicher, nicht aus einer Datei** (seit 2026-09-25, AUDIT.md #103).
+Vorher schrieb jeder Abruf nach `/tmp/<art>/<belegnummer>.pdf` und lieferte
+diese Datei aus. Zwei gleichzeitige Abrufe desselben Belegs schrieben dieselbe
+Datei: der erste Leser bekam Bruchstücke ("Too little data for declared
+Content-Length"), und das Aufräumen des einen löschte dem anderen die Datei
+unter den Füßen weg. Brach der Client ab, lief das Aufräumen nicht, und das
+PDF mit Namen und Anschrift des Kunden blieb liegen (AUDIT.md #34). Ohne Datei
+gibt es beides nicht.
+
 Gilt bewusst nur für Belege. Echte Dateidownloads (DATEV-Stapel,
 Eingangsrechnungs-Dateien, Frachtdokumente, Kundendateien) bleiben `attachment`.
 """
-import logging
-import os
 from urllib.parse import quote
 
-from fastapi.responses import FileResponse
-from starlette.background import BackgroundTask
-
-logger = logging.getLogger(__name__)
+from fastapi.responses import Response
 
 
-def _wegraeumen(path: str) -> None:
-    """Die abgelegte Datei nach dem Ausliefern entfernen (AUDIT.md #34).
-
-    Jede PDF-Erzeugung schrieb nach `/tmp/...` und liess die Datei dort liegen.
-    Ein Rechnungs-PDF traegt Namen und Anschrift des Kunden; die Dateien
-    sammelten sich unbegrenzt an, tauchten in keiner Loeschkaskade auf und
-    standen in keinem Backup-Konzept.
-    """
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
-    except OSError as exc:      # pragma: no cover - Aufraeumen darf nie stoeren
-        logger.warning("PDF %s liess sich nicht entfernen: %s", path, exc)
-
-
-def inline_pdf(path: str, filename: str) -> FileResponse:
-    """PDF-Datei als `inline`-Antwort — zum Anzeigen im Browser-Tab.
+def inline_pdf(inhalt: bytes, filename: str) -> Response:
+    """PDF-Inhalt als `inline`-Antwort — zum Anzeigen im Browser-Tab.
 
     `filename` darf Umlaute enthalten; Header tragen nur ASCII, deshalb
     zusätzlich `filename*` nach RFC 5987 (gleiche Konvention wie in
@@ -50,11 +38,8 @@ def inline_pdf(path: str, filename: str) -> FileResponse:
         f'inline; filename="{ascii_name}"; '
         f"filename*=UTF-8''{quote(filename)}"
     )
-    return FileResponse(
-        path=path,
+    return Response(
+        content=inhalt,
         media_type="application/pdf",
         headers={"Content-Disposition": disposition},
-        # Nach dem Ausliefern loeschen: die Datei ist eine Momentaufnahme, sie
-        # wird bei jedem Aufruf neu erzeugt (AUDIT.md #34).
-        background=BackgroundTask(_wegraeumen, path),
     )

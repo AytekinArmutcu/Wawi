@@ -30,6 +30,7 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 #: Diese Felder setzt in jedem Beleg der Server, nie der Client.
 GEMEINSAM_GESPERRT = frozenset({
@@ -63,6 +64,14 @@ INVOICE_GESPERRT = GEMEINSAM_GESPERRT | {
     "storno_invoice_id", "storno_invoice_number", "is_storno",
     "paid_date", "paid_amount", "skonto_applied", "skonto_amount",
     "payments", "applied_credit_note_ids",
+    # Vorkasse setzt allein `POST /invoices/{id}/mark-vorkasse`, das Betrag,
+    # Deckung und Vorzustand prueft. `create-final-invoice` liest
+    # `vorkasse_amount` als bereits gezahlten Betrag - ueber PUT gesetzt,
+    # entstand eine Schlussrechnung mit einer Zahlung, die nie einging
+    # (AUDIT.md #60). Beide Felder: `is_vorkasse` allein genuegte nicht, eine
+    # Rechnung mit echter Teil-Vorkasse bleibt bearbeitbar, und ihr Betrag
+    # liesse sich sonst nachtraeglich aufblaehen.
+    "is_vorkasse", "vorkasse_amount",
     "vorkasse_invoice_id", "vorkasse_invoice_number",
     "is_final_invoice", "final_amount", "vorkasse_difference",
     "order_confirmation_id", "order_confirmation_number",
@@ -77,10 +86,41 @@ INVOICE_GESPERRT = GEMEINSAM_GESPERRT | {
 QUOTE_GESCHUETZTE_STATUS = frozenset({"approved", "ordered", "merged"})
 
 
+#: Die Einkaufsanfrage (AUDIT.md #76): Nummern und die Verknuepfung zur
+#: Verkaufsanfrage entstehen bei der Anlage bzw. Umwandlung.
+INQUIRY_GESPERRT = GEMEINSAM_GESPERRT | {
+    "inquiry_number", "project_number",
+    "sales_inquiry_id", "sales_inquiry_number", "folder_name",
+}
+
+
 def filter_update(payload: Mapping[str, Any], model, gesperrt: Iterable[str]) -> dict:
     """Nur bekannte, nicht gesperrte Modellfelder uebernehmen."""
     erlaubt = set(model.model_fields) - set(gesperrt)
     return {k: v for k, v in payload.items() if k in erlaubt}
+
+
+def validiere_gegen(model, bestand: Mapping[str, Any], daten: Mapping[str, Any]) -> None:
+    """422 **vor** dem Schreiben, wenn die geaenderten Felder den Beleg
+    unlesbar machten (AUDIT.md #76).
+
+    Die `dict`-Endpunkte prueften Schluessel, aber keine Werte. Was
+    geschrieben war, musste spaeter durch ein `response_model` - und fiel dort
+    mit 500: eine Menge als Text, eine Kundennummer als Objekt. Bei den
+    Anfragen riss ein einziger solcher Beleg die ganze Uebersicht mit.
+
+    Gemeldet werden nur Fehler an Feldern, die **dieser** Aufruf aendert. Ein
+    Altbeleg, der schon vorher nicht ganz zum Modell passt, bleibt damit
+    speicherbar, solange man die kaputte Stelle nicht anfasst - sonst liesse
+    sich an ihm gar nichts mehr aendern, auch nicht die Reparatur.
+    """
+    try:
+        model(**{**dict(bestand), **dict(daten)})
+    except ValidationError as fehler:
+        eigene = [f for f in fehler.errors() if f.get("loc") and f["loc"][0] in daten]
+        if eigene:
+            raise HTTPException(status_code=422, detail=[
+                {"loc": list(f["loc"]), "msg": f["msg"]} for f in eigene[:5]])
 
 
 def assert_status_transition(payload: Mapping[str, Any], vorhanden: Mapping[str, Any],
@@ -101,3 +141,154 @@ def assert_status_transition(payload: Mapping[str, Any], vorhanden: Mapping[str,
             detail=(f"Status '{neu}' laesst sich nicht direkt setzen - "
                     f"dafuer gibt es den eigenen Weg am {beleg}."),
         )
+
+
+def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], model) -> list:
+    """Positionen aus dem Rumpf, ergaenzt um die Felder, die das Modell nicht kennt.
+
+    **Warum (AUDIT.md #61).** ``PurchaseOrderUpdate.items`` ist als
+    ``List[QuoteItem]`` typisiert. Der Wareneingang, der Produktionsplan und
+    das Musterlager schreiben aber Felder an die Bestellposition, die
+    ``QuoteItem`` gar nicht kennt: ``received_quantity``, ``sent_to_logistics``,
+    ``sample_quantity``, ``delivered_quantity``, ``quote_position_number``,
+    ``sales_price_per_1000`` und weitere. Pydantic verwirft Unbekanntes, und der
+    Endpunkt schrieb danach das **ganze** Array zurueck. Jedes Speichern der
+    Bestellung - die Oberflaeche schickt beim Schmuecken einer Position
+    ``{...order, items}`` - loeschte damit still die Ist-Menge, die Mustermenge
+    und das Logistik-Kennzeichen.
+
+    **Die Regel:** Was das Modell nicht kennt, kann der Client nicht setzen -
+    Pydantic hat es schon verworfen. Also bleibt es, wie es war. Bewusst ohne
+    feste Feldliste: jeder neue Schreiber an der Position (etwa ein weiterer
+    Wareneingangs-Schritt) ist damit automatisch geschuetzt, statt erst in eine
+    Liste eingetragen werden zu muessen, die sonst veraltet.
+
+    **Zuordnung.** Hat der Client eine ID mitgeschickt, zaehlt nur die: eine
+    unbekannte ID ist eine neue Position und erbt nichts. Ohne ID - die
+    Schnellanlage legt Positionen ohne ID an, und ``QuoteItem`` wuerfelt dann
+    beim Parsen eine neue - wird ueber die **Positionsnummer** zugeordnet.
+    Das ist derselbe Schluessel, ueber den der Wareneingang seine Positionen
+    selbst findet (``purchase_order_id`` + ``position_number``, CLAUDE.md 5.5a).
+    Zwei Sperren dabei: die Nummer muss im Bestand eindeutig sein, und eine
+    Position, deren ID ein anderer Eintrag des Rumpfs ausdruecklich
+    beansprucht, wird nicht ein zweites Mal vergeben.
+
+    Felder, die das Modell **kennt**, bleiben unberuehrt: dort gilt, was der
+    Client schickt.
+    """
+    bekannt = set(model.model_fields)
+    alt_liste = [a for a in (alt or []) if isinstance(a, Mapping)]
+    nach_id = {a["id"]: a for a in alt_liste if a.get("id")}
+
+    eintraege = []
+    for item in neu or []:
+        if hasattr(item, "model_dump"):
+            daten = item.model_dump()
+            id_geschickt = "id" in item.model_fields_set
+        else:
+            # Dieselbe Regel wie beim Modell: Unbekanntes aus dem Rumpf zaehlt
+            # nicht, es kommt ausschliesslich aus dem Bestand.
+            daten = {k: v for k, v in dict(item).items() if k in bekannt}
+            id_geschickt = bool(daten.get("id"))
+        eintraege.append((daten, id_geschickt))
+
+    beansprucht = {d.get("id") for d, geschickt in eintraege if geschickt}
+    frei = [a for a in alt_liste if not (a.get("id") and a["id"] in beansprucht)]
+    nummern = [a.get("position_number") for a in frei]
+    nach_nummer = {
+        a.get("position_number"): a for a in frei
+        if a.get("position_number") is not None
+        and nummern.count(a.get("position_number")) == 1
+    }
+
+    ergebnis = []
+    for daten, id_geschickt in eintraege:
+        if id_geschickt:
+            vorher = nach_id.get(daten.get("id"))
+        else:
+            # `pop`: jede alte Position genau einmal - zwei neue Eintraege mit
+            # derselben Nummer teilen sich nicht eine Ist-Menge.
+            vorher = nach_nummer.pop(daten.get("position_number"), None)
+            if vorher is not None and vorher.get("id"):
+                # Die Position behaelt ihre Identitaet, statt bei jedem
+                # Speichern eine neue zufaellige ID zu bekommen.
+                daten["id"] = vorher["id"]
+
+        if vorher is not None:
+            for feld, wert in vorher.items():
+                if feld not in bekannt and feld != "_id":
+                    daten[feld] = wert
+        ergebnis.append(daten)
+    return ergebnis
+
+
+#: Felder, die an einer AB-Position ausschliesslich `pick-stock` schreibt -
+#: per `$inc`/`$push` (AUDIT.md #6). Aus ihnen rechnet die naechste
+#: Auslagerung die noch offene Menge.
+AB_ENTNAHME_FELDER = ("picked_quantity", "stock_picks")
+
+
+def bewahre_entnahmen(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]]) -> list:
+    """AB-Positionen aus dem Rumpf, die Entnahmefelder aus dem Bestand.
+
+    **Warum (AUDIT.md #62).** `PUT /order-confirmations/{id}` schrieb die
+    Positionen als rohe Liste ins `$set`. `picked_quantity` und `stock_picks`
+    waren damit frei setzbar - und `pick-stock` rechnet die offene Menge genau
+    daraus. Wer `picked_quantity` auf 0 setzte, bekam dieselbe Lagerware ein
+    zweites Mal. Das passierte auch ohne Absicht: die Detailseite schickt beim
+    Entfernen einer Position das ganze Objekt zurueck, mit dem Stand von vor
+    einer inzwischen gelaufenen Auslagerung.
+
+    * Bekannte Position (gleiche `id`): die Entnahmefelder kommen aus dem
+      Bestand, was der Rumpf dazu sagt, zaehlt nicht.
+    * Neue Position, oder eine `id` zum zweiten Mal im Rumpf: ohne
+      Entnahmefelder - sie ist noch nicht ausgelagert.
+    * **Eine bereits ausgelagerte Position darf nicht verschwinden.** Sonst
+      liesse sie sich loeschen und neu anlegen; mit neuer `id` gaelte sie als
+      nicht entnommen, und die Ware ginge ein zweites Mal aus dem Lager.
+
+    Zugeordnet wird nur ueber die `id`. `pick-stock` findet seine Position
+    ebenfalls nur darueber - eine Position ohne `id` kann nie ausgelagert
+    worden sein.
+    """
+    alt_nach_id = {a["id"]: a for a in (alt or []) if isinstance(a, Mapping) and a.get("id")}
+    gesehen: set = set()
+    ergebnis = []
+    for item in neu or []:
+        if not isinstance(item, Mapping):
+            raise HTTPException(status_code=422, detail="items: jede Position muss ein Objekt sein")
+        daten = dict(item)
+        pid = daten.get("id")
+        vorher = alt_nach_id.get(pid) if pid not in gesehen else None
+        for feld in AB_ENTNAHME_FELDER:
+            if vorher is not None and feld in vorher:
+                daten[feld] = vorher[feld]
+            else:
+                daten.pop(feld, None)
+        if vorher is not None:
+            gesehen.add(pid)
+        ergebnis.append(daten)
+
+    for pid, vorher in alt_nach_id.items():
+        menge = int(vorher.get("picked_quantity") or 0)
+        if pid not in gesehen and menge > 0:
+            stueck = f"{menge:,}".replace(",", ".")
+            raise HTTPException(status_code=409, detail=(
+                f"„{vorher.get('article_name') or 'Position'}“ ist bereits aus dem Lager "
+                f"ausgelagert ({stueck} Stk.) und laesst sich nicht mehr entfernen. "
+                f"Eine Korrektur geht ueber den Lagerbestand."))
+    return ergebnis
+
+
+def entnahme_bedingung(alt: Iterable[Mapping[str, Any]]) -> list:
+    """Filterteile, die den gelesenen Entnahmestand jeder Position festhalten.
+
+    Das `$set` auf `items` ersetzt das ganze Array. Laeuft zwischen Lesen und
+    Schreiben eine Auslagerung (`$inc` auf `picked_quantity`), ginge sie
+    verloren. Mit diesen Bedingungen im Filter trifft das Schreiben dann
+    nichts, und der Aufrufer meldet 409 statt die Entnahme zu ueberschreiben.
+    """
+    return [
+        {"items": {"$elemMatch": {"id": a["id"], "picked_quantity": a.get("picked_quantity")}}}
+        for a in (alt or []) if isinstance(a, Mapping) and a.get("id")
+    ]

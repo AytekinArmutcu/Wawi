@@ -2,6 +2,8 @@
 Business Central ERP - Main Server v2.1
 Refactored structure with separate models and routes
 """
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -75,10 +77,44 @@ client, db, db_name = setup_mongodb()
 logger.info(f"MongoDB connection established for database: {db_name}")
 
 # Create FastAPI app
-app = FastAPI(title="Business Central API", version="2.1.0")
+#
+# Die API-Doku (`/docs`, `/redoc`, `/openapi.json`) ist nur mit `API_DOCS=1`
+# erreichbar (AUDIT.md #105). Bisher war sie immer an und auf dem Server nur
+# verborgen, weil Caddy ausschliesslich `/api/*` weiterleitet - eine einzige
+# Compose-Zeile trennte das vollstaendige Schema aller Endpunkte von der
+# Oeffentlichkeit. Der Dev-Stack setzt die Variable (`docker-compose.yml`).
+_API_DOKU = os.environ.get("API_DOCS", "").strip().lower() in ("1", "true", "ja", "yes")
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    """Start und Ende der Anwendung.
+
+    Bis 2026-09-25 hingen beide an `@app.on_event`, das seit FastAPI 0.93
+    veraltet ist und bei jedem Start eine Warnung schrieb. Ein kuenftiges
+    Update entfernt es; dann liefen weder die Start-Indizes noch der Worker,
+    und nichts meldete es. Die Reihenfolge bleibt: erst `startup_event`, am
+    Ende `shutdown_event` - der Worker wird vor dem Mongo-Client beendet
+    (AUDIT.md #125), auch wenn der Start mittendrin scheitert.
+    """
+    try:
+        await startup_event()
+        yield
+    finally:
+        await shutdown_event()
+
+
+app = FastAPI(
+    title="Business Central API", version="2.1.0",
+    lifespan=lifespan,
+    docs_url="/docs" if _API_DOKU else None,
+    redoc_url="/redoc" if _API_DOKU else None,
+    openapi_url="/openapi.json" if _API_DOKU else None,
+)
 
 # Import routes and set database
 from routes import api_router, set_database
+from routes.helpers.nutzer import EMAIL_KOLLATION
 set_database(db)
 
 # Include API router
@@ -118,6 +154,18 @@ elif "*" in _cors_origins:
 else:
     logger.info(f"CORS erlaubt: {_cors_origins}")
 
+# `NaN`/`Infinity` sind kein JSON (AUDIT.md #77) - abgelehnt vor jedem
+# Endpunkt. **Vor** CORS eingetragen: Starlette legt spaeter hinzugefuegte
+# Middleware aussen herum, so traegt auch dieses 422 die CORS-Header.
+from utils.strenges_json import StrengesJson  # noqa: E402
+app.add_middleware(StrengesJson)
+
+# Sicherheits-Header als zweite Lage hinter Caddy (AUDIT.md #108) - im
+# Dev-Stack und ohne Caddy fehlten sie ganz. Aussen um StrengesJson, damit
+# auch dessen 422 sie traegt; CORS liegt noch weiter aussen.
+from utils.sicherheits_header import SicherheitsHeader  # noqa: E402
+app.add_middleware(SicherheitsHeader)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -144,7 +192,6 @@ app.add_middleware(
                     "X-Unreadable-Count", "X-Unreadable"],
 )
 
-@app.on_event("startup")
 async def startup_event():
     logger.info("=== Business Central API v2.1 STARTED ===")
     logger.info(f"Database: {db_name}")
@@ -165,6 +212,42 @@ async def startup_event():
         )
     except Exception as exc:  # bestehende Dubletten sollen den Start nicht verhindern
         logger.warning(f"Index stock_article_key nicht angelegt: {exc}")
+
+    # Ein Muster je Artikel und Spezifikation (AUDIT.md #86). Zwei
+    # gleichzeitige Erstbuchungen legten sonst zwei Musterartikel an;
+    # `book_sample_in` faengt den Konflikt ab und bucht auf den ersten.
+    # Wie bei `stock_article_key`: bestehende Dubletten verhindern den Start
+    # nicht, dann bleibt es beim alten Verhalten, bis sie zusammengelegt sind.
+    try:
+        await db.sample_articles.create_index(
+            [("article_id", 1), ("property_hash", 1)], unique=True, name="sample_article_key"
+        )
+    except Exception as exc:
+        logger.warning(f"Index sample_article_key nicht angelegt: {exc}")
+
+    # Je E-Mail-Adresse genau ein Zugang, ohne Gross-/Kleinschreibung
+    # (AUDIT.md #101). Die Pruefung in `helpers.nutzer.assert_email_frei`
+    # sieht zwei gleichzeitige Anlagen nicht - der Index schon. Bestehende
+    # Dubletten verhindern den Start nicht; dann bleibt es bei der Pruefung.
+    try:
+        await db.users.create_index(
+            "email", unique=True, name="user_email", collation=EMAIL_KOLLATION,
+        )
+    except Exception as exc:
+        logger.warning(f"Index user_email nicht angelegt: {exc}")
+
+    # Je Bestellung genau eine Auftragsbestaetigung (AUDIT.md #87) - als Netz
+    # hinter der Anlage-Sperre am Angebot (`helpers.ab_anlage_sperre`), fuer
+    # Bestellungen ohne Angebot die einzige Sicherung. Partiell: herrenlose
+    # ABs aus "Angebot -> AB" tragen keine `purchase_order_id` und duerfen
+    # nebeneinander stehen. Bestehende Dubletten verhindern den Start nicht.
+    try:
+        await db.order_confirmations.create_index(
+            "purchase_order_id", unique=True, name="confirmation_purchase_order",
+            partialFilterExpression={"purchase_order_id": {"$type": "string"}},
+        )
+    except Exception as exc:
+        logger.warning(f"Index confirmation_purchase_order nicht angelegt: {exc}")
 
     # Belegnummern kommen aus persistenten Zählern (`routes/helpers/numbering.py`).
     # Der Unique-Index trägt die Nebenläufigkeit: legen zwei Anfragen denselben
@@ -203,6 +286,22 @@ async def startup_event():
     except Exception as exc:  # ein fehlender Index bremst, er verfaelscht nichts
         logger.warning(f"Indizes auf sent_emails nicht angelegt: {exc}")
 
+    # Aufbewahrungsfrist des Versandprotokolls (AUDIT.md #120). Die Zahl legt
+    # der Betreiber in SENT_EMAILS_AUFBEWAHRUNG_TAGE fest; leer heisst, es
+    # bleibt alles stehen. Ein unlesbarer Wert haelt den Start an - still
+    # ignoriert blieben die Adressen laenger als festgelegt.
+    from routes.helpers.versand import (FRIST_VARIABLE, aufbewahrung_tage,
+                                        versandprotokoll_frist)
+    try:
+        frist = aufbewahrung_tage(os.environ.get(FRIST_VARIABLE))
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+    try:
+        ergebnis = await versandprotokoll_frist(db, frist)
+        logger.info(f"Versandprotokoll: Frist {frist or 'keine'} Tage ({ergebnis})")
+    except Exception as exc:
+        logger.error(f"Frist des Versandprotokolls nicht gesetzt: {exc}")
+
     # Start background worker for scheduled packing-item sends.
     #
     # **Die Referenz wird festgehalten** (AUDIT.md #44): asyncio haelt nur eine
@@ -230,7 +329,20 @@ async def _scheduled_packing_sends_worker():
         await asyncio.sleep(60)
 
 
-@app.on_event("shutdown")
 async def shutdown_event():
     logger.info("Shutting down Business Central API...")
+    # Erst den Worker beenden, dann die Verbindung schliessen (AUDIT.md #125).
+    # Vorher lief er beim Herunterfahren weiter: mitten in einem Durchgang
+    # schrieb er auf einen geschlossenen Client, und bei jedem Reload des
+    # Dev-Servers blieb ein Task als "destroyed but pending" liegen.
+    import asyncio
+    task = getattr(app.state, "scheduler_task", None)
+    if task is not None and not task.done():
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:  # beim Herunterfahren nur noch melden
+            logger.warning(f"[scheduled-send-worker] beim Beenden: {exc}")
     client.close()

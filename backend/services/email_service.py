@@ -2,10 +2,11 @@
 Email Service - Centralized email sending via Resend
 Supports: Sales Inquiries, Sales Quotes, Purchase Orders, Invoices
 """
-from utils.mail_guard import clean_text_block
+from utils.mail_guard import clean_text_block, nur_domain
 import logging
 import os
 import asyncio
+import html as _html
 import resend
 from typing import Optional, List
 from datetime import datetime
@@ -16,12 +17,29 @@ from utils.attachments import attachment_label, filter_attachments_by_file_ids
 logger = logging.getLogger(__name__)
 
 
+def _e(wert) -> str:
+    """Ein gespeicherter Wert, sicher fuer das Mail-HTML (AUDIT.md #72).
+
+    Fix #7 hat den Freitext des Versanddialogs escaped; die Werte aus der
+    Datenbank - Produktname, Artikelnummer, Konditionen, Optionslabels,
+    Schmueckungen, Firmenname - liefen weiter roh in die f-Strings. Wer
+    Stammdaten pflegen darf, konnte so Markup in jede Mail setzen, die ein
+    Kollege spaeter verschickt, und in die Vorschau im Dialog.
+    """
+    if wert is None:
+        return ""
+    return _html.escape(str(wert))
+
+
 class EmailService:
     """Centralized email sending service using Resend"""
     
     def __init__(self):
         self.api_key = os.environ.get('RESEND_API_KEY')
-        self.sender_email = os.environ.get('SENDER_EMAIL', 'onboarding@resend.dev')
+        # `or` statt Vorgabewert: beide Compose-Dateien setzen die Variable
+        # leer, wenn sie fehlt (AUDIT.md #71) - `get(..., vorgabe)` lieferte
+        # dann "" als Absender.
+        self.sender_email = os.environ.get('SENDER_EMAIL') or 'onboarding@resend.dev'
         self.company_name = "Business Central"
         # Template-Map (pre-loaded by caller via set_templates_data)
         # Schema: {"<tpl_id>:<version>": {...}, "<tpl_id>:latest": {...}}
@@ -51,7 +69,7 @@ class EmailService:
         if not value:
             return value
         extra = (src.get("decorations") or {}).get(key)
-        return f"{value} {extra}" if extra else value
+        return f"{value} {_e(extra)}" if extra else value
     
     def _format_number(self, value: int) -> str:
         """Format number with German thousands separator"""
@@ -133,9 +151,13 @@ class EmailService:
             }
 
         except Exception as e:
-            # Vollstaendig ins Log, gekuerzt an den Aufrufer - die Antwort
-            # landet als Fehlermeldung in der Oberflaeche.
-            logger.exception("E-Mail an %s fehlgeschlagen", anzeige)
+            # Ins Log nur die Domains (AUDIT.md #113): Adressen - auch die in
+            # der Fehlermeldung des Dienstes - sind personenbezogen, und das
+            # Container-Log hat keine Loeschfrist. Kein Traceback: er traegt
+            # dieselbe Meldung noch einmal. Der Aufrufer bekommt die Meldung
+            # ungekuerzt; sie landet als Fehlertext in der Oberflaeche.
+            logger.error("E-Mail an %s fehlgeschlagen: %s: %s",
+                         nur_domain(anzeige), type(e).__name__, nur_domain(e)[:500])
             return {"success": False, "reason": "send_failed", "error": str(e)[:300]}
     
     # =========================================================================
@@ -195,17 +217,17 @@ class EmailService:
                 article_name = art_trans.get('name', article_name)
                 variant_number = art_trans.get('variant_number', variant_number)
             
-            dimensions = f"{pos.get('width', '-')} x {pos.get('length', '-')} x {pos.get('height', '-')} mm"
-            print_info = f"{pos.get('print_sides', '-')}, {pos.get('color_count', '-')} Farben"
+            dimensions = f"{_e(pos.get('width', '-'))} x {_e(pos.get('length', '-'))} x {_e(pos.get('height', '-'))} mm"
+            print_info = f"{_e(pos.get('print_sides', '-'))}, {_e(pos.get('color_count', '-'))} Farben"
             qty_formatted = self._format_number(int(pos.get('quantity', 0)))
             
             items_html += f"""
                 <tr>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{pos.get('position_number', '')}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{article_name}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{variant_number}</td>
+                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(pos.get('position_number', ''))}</td>
+                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(article_name)}</td>
+                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(variant_number)}</td>
                     <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">{qty_formatted}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{pos.get('material', '-')}</td>
+                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(pos.get('material', '-'))}</td>
                     <td style="padding: 8px; border: 1px solid #ddd;">{dimensions}</td>
                     <td style="padding: 8px; border: 1px solid #ddd;">{print_info}</td>
                 </tr>
@@ -236,10 +258,10 @@ class EmailService:
                 </tbody>
             </table>
             
-            {f'<p><strong>{t["notes"]}:</strong> {inquiry.get("notes", "")}</p>' if inquiry.get('notes') else ''}
+            {f'<p><strong>{t["notes"]}:</strong> {clean_text_block(inquiry.get("notes", ""))}</p>' if inquiry.get('notes') else ''}
             
             <p>{t['closing']},<br>
-            <strong>{self.company_name}</strong></p>
+            <strong>{_e(self.company_name)}</strong></p>
         </body>
         </html>
         """
@@ -331,7 +353,7 @@ class EmailService:
         elif isinstance(quote_date, str) and quote_date:
             try:
                 quote_date = datetime.fromisoformat(quote_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except:
+            except (ValueError, TypeError):
                 pass
         
         valid_until = quote.get('valid_until', '')
@@ -340,7 +362,7 @@ class EmailService:
         elif isinstance(valid_until, str) and valid_until:
             try:
                 valid_until = datetime.fromisoformat(valid_until.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except:
+            except (ValueError, TypeError):
                 pass
         
         # Defaults
@@ -360,9 +382,9 @@ class EmailService:
             length = item.get('length', '')
             height = item.get('height', '')
             if width or length:
-                dim_str = f"{width} x {length}"
+                dim_str = f"{_e(width)} x {_e(length)}"
                 if height:
-                    dim_str += f" + {height}"
+                    dim_str += f" + {_e(height)}"
                 dim_str += " mm"
                 specs_lines.append(dim_str)
 
@@ -378,17 +400,17 @@ class EmailService:
             
             items_text += f"""
 <div style="margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid #ccc;">
-<strong>Pos. {item.get('position_number', '')}: {item.get('article_name', '')}</strong> ({item.get('variant_number', '')})<br>
+<strong>Pos. {_e(item.get('position_number', ''))}: {_e(item.get('article_name', ''))}</strong> ({_e(item.get('variant_number', ''))})<br>
 {t['quantity']}: {qty_formatted} {t['pieces']} | {t['price_per_1000']}: {price_per_1000:.2f} € | <strong>{t['total']}: {float(item.get('total_price') or 0):.2f} €</strong>
 {specs_html}
 </div>"""
         
         # Build quote details section
-        details_html = f"""<strong>{t['quote_number']}:</strong> {quote.get('quote_number', '')}<br>
-<strong>{t['quote_date']}:</strong> {quote_date or '-'}<br>
-<strong>{t['valid_until']}:</strong> {valid_until_display}<br>
-<strong>{t['delivery_terms']}:</strong> {delivery_terms}<br>
-<strong>{t['payment_terms']}:</strong> {payment_terms}"""
+        details_html = f"""<strong>{t['quote_number']}:</strong> {_e(quote.get('quote_number', ''))}<br>
+<strong>{t['quote_date']}:</strong> {_e(quote_date or '-')}<br>
+<strong>{t['valid_until']}:</strong> {_e(valid_until_display)}<br>
+<strong>{t['delivery_terms']}:</strong> {_e(delivery_terms)}<br>
+<strong>{t['payment_terms']}:</strong> {_e(payment_terms)}"""
         
         # Custom message block
         custom_msg_html = ""
@@ -420,12 +442,12 @@ class EmailService:
 <span style="font-size: 9pt; color: #666;">{t['vat_note']}</span>
 </div>
 
-{f'<p><strong>{t["notes"]}:</strong><br>{quote.get("notes", "")}</p>' if quote.get('notes') else ''}
+{f'<p><strong>{t["notes"]}:</strong><br>{clean_text_block(quote.get("notes", ""))}</p>' if quote.get('notes') else ''}
 
 <p>{t['closing']}</p>
 
 <p>{t['regards']}<br>
-<strong>{self.company_name}</strong></p>
+<strong>{_e(self.company_name)}</strong></p>
 
 <hr style="border: none; border-top: 1px solid #ccc; margin: 20px 0;">
 <p style="font-size: 9pt; color: #888;">{t['auto_msg']}</p>
@@ -463,7 +485,7 @@ class EmailService:
         elif isinstance(order_date, str) and order_date:
             try:
                 order_date = datetime.fromisoformat(order_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except:
+            except (ValueError, TypeError):
                 pass
         
         delivery_date = order.get('delivery_date', '')
@@ -472,7 +494,7 @@ class EmailService:
         elif isinstance(delivery_date, str) and delivery_date:
             try:
                 delivery_date = datetime.fromisoformat(delivery_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except:
+            except (ValueError, TypeError):
                 pass
         
         shipping_date = order.get('shipping_date', '')
@@ -481,7 +503,7 @@ class EmailService:
         elif isinstance(shipping_date, str) and shipping_date:
             try:
                 shipping_date = datetime.fromisoformat(shipping_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except:
+            except (ValueError, TypeError):
                 pass
         
         # Defaults for empty fields
@@ -497,7 +519,7 @@ class EmailService:
         import html as _html_mod
         hinweis_zeilen = [_html_mod.escape(str(h)) for h in (laufzettel_hinweise or []) if h]
         notiz_text = "<br>".join(hinweis_zeilen)
-        eigene_notiz = order.get("notes", "")
+        eigene_notiz = clean_text_block(order.get("notes", ""))
         if eigene_notiz:
             notiz_text = f"{notiz_text}<br>{eigene_notiz}" if notiz_text else eigene_notiz
 
@@ -513,9 +535,9 @@ class EmailService:
             length = item.get('length', '')
             height = item.get('height', '')
             if width or length:
-                dim_str = f"{width} x {length}"
+                dim_str = f"{_e(width)} x {_e(length)}"
                 if height:
-                    dim_str += f" + {height}"
+                    dim_str += f" + {_e(height)}"
                 dim_str += " mm"
                 specs_lines.append(dim_str)
 
@@ -528,18 +550,18 @@ class EmailService:
             
             items_text += f"""
 <div style="margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid #ccc;">
-<strong>Pos. {item.get('position_number', '')}: {item.get('article_name', '')}</strong> ({item.get('variant_number', '')})<br>
+<strong>Pos. {_e(item.get('position_number', ''))}: {_e(item.get('article_name', ''))}</strong> ({_e(item.get('variant_number', ''))})<br>
 Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_1000') or 0):.2f} € | <strong>Gesamt: {float(item.get('total_price') or 0):.2f} €</strong>
 {specs_html}
 </div>"""
         
         # Build order details section
-        details_html = f"""<strong>{t['order_number']}:</strong> {order.get('order_number', '')}<br>
-<strong>{t['order_date']}:</strong> {order_date or '-'}<br>
-<strong>{t['delivery_method']}:</strong> {delivery_method}<br>
-<strong>{t['delivery_date']}:</strong> {delivery_date_display}<br>
-<strong>{t['shipping_date']}:</strong> {shipping_date_display}<br>
-<strong>{t['payment_terms']}:</strong> {payment_terms}"""
+        details_html = f"""<strong>{t['order_number']}:</strong> {_e(order.get('order_number', ''))}<br>
+<strong>{t['order_date']}:</strong> {_e(order_date or '-')}<br>
+<strong>{t['delivery_method']}:</strong> {_e(delivery_method)}<br>
+<strong>{t['delivery_date']}:</strong> {_e(delivery_date_display)}<br>
+<strong>{t['shipping_date']}:</strong> {_e(shipping_date_display)}<br>
+<strong>{t['payment_terms']}:</strong> {_e(payment_terms)}"""
         
         custom_msg_html = ""
         if custom_message and custom_message.strip():
@@ -574,7 +596,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
 <p>{t['closing']}</p>
 
 <p>{t['regards']}<br>
-<strong>{self.company_name}</strong></p>
+<strong>{_e(self.company_name)}</strong></p>
 
 <hr style="border: none; border-top: 1px solid #ccc; margin: 20px 0;">
 <p style="font-size: 9pt; color: #888;">{t['auto_msg']}</p>
@@ -610,14 +632,14 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                 elif isinstance(rpt_date, str):
                     try:
                         parts.append(datetime.fromisoformat(rpt_date.replace('Z', '+00:00')).strftime('%d.%m.%Y'))
-                    except:
+                    except (ValueError, TypeError):
                         parts.append(rpt_date)
             if rpt.get('quantity'): parts.append(self._format_number(int(rpt['quantity'])))
             if rpt.get('price_per_1000') or rpt.get('sales_price_per_1000'):
                 price = rpt.get('price_per_1000') or rpt.get('sales_price_per_1000')
                 parts.append(f"{float(price):.2f} €/1000")
             if parts:
-                lines.append(" – ".join(parts))
+                lines.append(" – ".join(_e(p) for p in parts))
         return "<br>".join(lines)
     def _format_staffed_prices(self, pos: dict, language: str = "de") -> str:
         """Format staffed prices as quantities only"""
@@ -659,15 +681,15 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
         translated label using product_settings[prop_key][i].translations[lang]
         with fallback to .label or the raw value."""
         if not value or not product_settings:
-            return value or ""
+            return _e(value) if value else ""
         options = product_settings.get(prop_key) or []
         for opt in options:
             if str(opt.get("value")) == str(value):
                 trs = opt.get("translations") or {}
                 if language != "de" and trs.get(language):
-                    return trs[language]
-                return opt.get("label") or str(value)
-        return str(value)
+                    return _e(trs[language])
+                return _e(opt.get("label") or value)
+        return _e(value)
 
     def _fmt_dim(self, v) -> str:
         """Format dimension: int values without '.0' suffix."""
@@ -677,7 +699,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
             f = float(v)
             return str(int(f)) if f.is_integer() else f"{f:g}"
         except (ValueError, TypeError):
-            return str(v)
+            return _e(v)
 
     def _format_extra_dims(self, item: dict, language: str = "de") -> str:
         """Build `BF 30 + BU 50 + H 20` (translated codes)."""
@@ -705,7 +727,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
         parts = []
         mat = src.get("material")
         if mat:
-            mat_label = self._tr_setting(mat, "material_types", language, product_settings) or str(mat).upper()
+            mat_label = self._tr_setting(mat, "material_types", language, product_settings) or _e(str(mat).upper())
             thick = src.get("material_thickness")
             if thick not in (None, "", 0):
                 mat_label = f"{mat_label} {self._fmt_dim(thick)} µ"
@@ -726,7 +748,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
             ))
         cc = src.get("color_count")
         if cc and str(cc) not in ("", "0"):
-            cc_label = self._tr_setting(cc, "color_count_options", language, product_settings) or str(cc)
+            cc_label = self._tr_setting(cc, "color_count_options", language, product_settings) or _e(cc)
             # Avoid duplicating the 'Farben/colors/renk' word if already in the option label
             farben_word = self._tr_word('farben', language)
             already_has = any(w.lower() in str(cc_label).lower() for w in ('farb', 'color', 'renk'))
@@ -796,7 +818,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
 {html_text}
 <br><br>
 <p style="color: #666; font-size: 12px;">Mit freundlichen Grüßen,<br>
-<strong>{self.company_name}</strong></p>
+<strong>{_e(self.company_name)}</strong></p>
 </body>
 </html>"""
         
@@ -904,9 +926,9 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                     if first_art_trans.get('name'):
                         first_article = first_art_trans['name']
                 first_variant = first_pos.get('variant_number', '')
-                product_line = f"<strong>{first_article}</strong>"
+                product_line = f"<strong>{_e(first_article)}</strong>"
                 if first_variant:
-                    product_line += f" ({first_variant})"
+                    product_line += f" ({_e(first_variant)})"
                 
                 # Compute dynamic template-specs for each position, then split
                 # into common specs (shown once on top) vs. differing per-pos.
@@ -938,7 +960,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                     # Dimensions
                     g_dims = self._format_dimensions_full(g_pos, language)
                     if not g_dims:
-                        g_dims = f"{g_pos.get('width','-')} x {g_pos.get('length','-')} mm"
+                        g_dims = f"{_e(g_pos.get('width','-'))} x {_e(g_pos.get('length','-'))} mm"
 
                     diff_parts = [val for lbl, val in per_pos_diff[di].items()]
                     
@@ -959,14 +981,14 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                     position_html += dim_line
                 
                 item_notes = first_pos.get('notes', '') or first_pos.get('description', '')
-                notes_line = f"<em>{item_notes}</em>" if item_notes else ""
+                notes_line = f"<em>{clean_text_block(item_notes)}</em>" if item_notes else ""
                 attachments = filter_attachments_by_file_ids(
                     first_pos.get('attachments', []), visible_file_ids)
                 attachments_line = ""
                 if attachments:
                     att_names = [attachment_label(att) for att in attachments if attachment_label(att)]
                     if att_names:
-                        attachments_line = f"<em>{t['attachments']}: {', '.join(att_names)}</em>"
+                        attachments_line = f"<em>{t['attachments']}: {', '.join(_e(n) for n in att_names)}</em>"
                 
                 position_html += f"""
                 </div>
@@ -1017,7 +1039,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                         elif isinstance(rpt_date_raw, str):
                             try:
                                 rpt_parts.append(datetime.fromisoformat(rpt_date_raw.replace('Z', '+00:00')).strftime('%d.%m.%Y'))
-                            except:
+                            except (ValueError, TypeError):
                                 rpt_parts.append(rpt_date_raw)
                     if rpt_qty:
                         rpt_parts.append(self._format_number(int(rpt_qty)))
@@ -1025,7 +1047,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                         rpt_parts.append(f"{float(rpt_price):.2f} €/1000")
                     
                     if rpt_parts:
-                        rpt_lines.append(" – ".join(rpt_parts))
+                        rpt_lines.append(" – ".join(_e(p) for p in rpt_parts))
                 
                 if rpt_lines:
                     rpt_line = "<br>".join(rpt_lines)
@@ -1040,7 +1062,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                     elif isinstance(rpt_date_raw, str):
                         try:
                             rpt_date = datetime.fromisoformat(rpt_date_raw.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-                        except:
+                        except (ValueError, TypeError):
                             rpt_date = rpt_date_raw
                 rpt_qty = pos.get('quantity', '') or pos.get('rpt_quantity', '')
                 rpt_price = pos.get('sales_price_per_1000', '') or pos.get('rpt_price_per_1000', '')
@@ -1055,7 +1077,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                         rpt_parts.append(self._format_number(int(rpt_qty)))
                     if rpt_price:
                         rpt_parts.append(f"{float(rpt_price):.2f} €/1000")
-                    rpt_line = " – ".join(rpt_parts)
+                    rpt_line = " – ".join(_e(p) for p in rpt_parts)
             
             # Product name (bold) with variant in parentheses
             article_name = pos.get('article_name', '')
@@ -1064,9 +1086,9 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                 if art_trans.get('name'):
                     article_name = art_trans['name']
             variant_number = pos.get('variant_number', '')
-            product_line = f"<strong>{article_name}</strong>"
+            product_line = f"<strong>{_e(article_name)}</strong>"
             if variant_number:
-                product_line += f" ({variant_number})"
+                product_line += f" ({_e(variant_number)})"
             
             # Dimensions + extra dims
             dimensions_line = self._format_dimensions_full(pos, language)
@@ -1078,7 +1100,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
 
             # Notes (italic)
             item_notes = pos.get('notes', '') or pos.get('description', '')
-            notes_line = f"<em>{item_notes}</em>" if item_notes else ""
+            notes_line = f"<em>{clean_text_block(item_notes)}</em>" if item_notes else ""
             
             # Attachments (italic) — nur die tatsächlich mitgesendeten Dateien,
             # sonst nennt die Mail eine Datei, die der Absender abgewählt hat.
@@ -1088,7 +1110,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
             if attachments:
                 att_names = [attachment_label(att) for att in attachments if attachment_label(att)]
                 if att_names:
-                    attachments_line = f"<em>{t['attachments']}: {', '.join(att_names)}</em>"
+                    attachments_line = f"<em>{t['attachments']}: {', '.join(_e(n) for n in att_names)}</em>"
             
             pos_number = pos.get('position_number', idx + 1)
 
@@ -1098,7 +1120,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
             
             position_html = f"""
             <div style="margin-bottom: 15px; padding: 8px; border-left: 3px solid #f59e0b;">
-                <div style="color: #666; margin-bottom: 3px;">Position {pos_number}</div>
+                <div style="color: #666; margin-bottom: 3px;">Position {_e(pos_number)}</div>
                 {f'<div style="color: #888; font-size: 0.9em;">{rpt_line}</div>' if rpt_line else ''}
                 <div style="margin: 3px 0;">{product_line}</div>
                 {f'<div>{dimensions_line}</div>' if dimensions_line else ''}
@@ -1116,7 +1138,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
         general_notes = inquiry.get('notes', '')
         notes_section = ""
         if general_notes:
-            notes_section = f'<div style="margin: 10px 0; padding: 8px; background: #f9f9f9; border-radius: 5px;"><em>{general_notes}</em></div>'
+            notes_section = f'<div style="margin: 10px 0; padding: 8px; background: #f9f9f9; border-radius: 5px;"><em>{clean_text_block(general_notes)}</em></div>'
         
         # Helper function to convert **text** to <strong>text</strong>
         def convert_bold_markers(text):
@@ -1132,7 +1154,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
             intro_section = f'<div style="margin-bottom: 10px;">{intro_html}</div>'
         else:
             intro_section = f'''<p style="margin-bottom: 5px;">{t['greeting']}</p>
-<p style="margin-bottom: 10px;">{t['intro']} <strong>{inquiry_number}</strong>:</p>'''
+<p style="margin-bottom: 10px;">{t['intro']} <strong>{_e(inquiry_number)}</strong>:</p>'''
         
         # Build closing section - use custom or default
         if custom_closing:
@@ -1144,7 +1166,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
         else:
             closing_section = f'''<p style="margin-top: 10px;">{t['request']}</p>
 <p>{t['closing']},<br>
-<strong>{self.company_name}</strong></p>'''
+<strong>{_e(self.company_name)}</strong></p>'''
         
         return f"""<!DOCTYPE html>
 <html>
@@ -1204,9 +1226,9 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                     if first_art_trans.get('name'):
                         first_article = first_art_trans['name']
                 first_variant = first_pos.get('variant_number', '')
-                product_line = f"<strong>{first_article}</strong>"
+                product_line = f"<strong>{_e(first_article)}</strong>"
                 if first_variant:
-                    product_line += f" ({first_variant})"
+                    product_line += f" ({_e(first_variant)})"
                 
                 # Compute dynamic template-specs for each position in the group,
                 # then split into common specs (shown once) vs. differing per-position.
@@ -1225,7 +1247,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                 for di, (g_idx, g_pos) in enumerate(group_items):
                     g_dims = self._format_dimensions_full(g_pos, language)
                     if not g_dims:
-                        g_dims = f"{g_pos.get('width','-')} x {g_pos.get('length','-')} mm"
+                        g_dims = f"{_e(g_pos.get('width','-'))} x {_e(g_pos.get('length','-'))} mm"
                     diff_parts = [val for _lbl, val in per_pos_diff[di].items()]
                     g_stf = self._format_staffed_prices(g_pos, language)
                     g_rpt = self._build_rpt_line(g_pos, rpt_selections, item_id=g_pos.get('id', str(g_idx)), filter_supplier_id=filter_supplier_id)
@@ -1278,11 +1300,11 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                     rd = rpt.get('date', '')
                     if rd:
                         try: rpt_parts.append(datetime.fromisoformat(str(rd).replace('Z','+00:00')).strftime('%d.%m.%Y'))
-                        except: rpt_parts.append(str(rd))
+                        except (ValueError, TypeError): rpt_parts.append(str(rd))
                     if rpt.get('quantity'): rpt_parts.append(self._format_number(int(rpt['quantity'])))
                     rp = rpt.get('price_per_1000') or rpt.get('sales_price_per_1000')
                     if rp: rpt_parts.append(f"{float(rp):.2f} €/1000")
-                    if rpt_parts: rpt_lines.append(" – ".join(rpt_parts))
+                    if rpt_parts: rpt_lines.append(" – ".join(_e(p) for p in rpt_parts))
                 if rpt_lines: rpt_line = "<br>".join(rpt_lines)
             article_name = pos.get('article_name', '')
             if article_translations and language != "de":
@@ -1290,12 +1312,12 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                 if art_trans.get('name'):
                     article_name = art_trans['name']
             variant_number = pos.get('variant_number', '')
-            product_line = f"<strong>{article_name}</strong>"
-            if variant_number: product_line += f" ({variant_number})"
+            product_line = f"<strong>{_e(article_name)}</strong>"
+            if variant_number: product_line += f" ({_e(variant_number)})"
             w, l = pos.get('width',''), pos.get('length','')
             dims = self._format_dimensions_full(pos, language)
             if not dims and (w or l):
-                dims = f"{w or '-'} x {l or '-'} mm"
+                dims = f"{_e(w or '-')} x {_e(l or '-')} mm"
             material_line = self._format_material_line(pos, language, product_settings or {})
             print_line = self._format_print_line(pos, language, product_settings or {})
             template_compact = self._format_template_values_compact(pos, language)

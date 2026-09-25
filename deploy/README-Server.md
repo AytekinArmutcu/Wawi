@@ -126,20 +126,32 @@ Auszufüllen:
 ```ini
 SITE_ADDRESS=wawi.deine-domain.de      # oder  :80  ohne Domain
 MONGO_PASSWORD=<openssl rand -base64 24>
+MONGO_APP_PASSWORD=<openssl rand -hex 32>
 JWT_SECRET=<openssl rand -hex 32>
 ```
 
-Die beiden Werte erzeugst du in einem zweiten Terminal:
+Die Werte erzeugst du in einem zweiten Terminal:
 
 ```bash
-openssl rand -base64 24     # -> MONGO_PASSWORD
+openssl rand -base64 24     # -> MONGO_PASSWORD      (Administrator: Sicherung, Wiederherstellung)
+openssl rand -hex 32        # -> MONGO_APP_PASSWORD  (Anwendung, nur ihre Datenbank)
 openssl rand -hex 32        # -> JWT_SECRET
 ```
+
+Die Anwendung meldet sich **nicht** als Administrator an, sondern als
+`wawi_app` mit Lese- und Schreibrecht auf die eine Datenbank (AUDIT.md #119).
+Den Nutzer legt Schritt 5 an.
 
 `RESEND_API_KEY` **leer lassen**. Resend verschickt echt: mit gesetztem Key
 geht ein versehentlicher Klick auf „Angebot senden" an die echte
 Kundenadresse aus dem Datensatz. Ohne Key meldet die App sauber
 „RESEND_API_KEY not configured" und schickt nichts.
+
+`SENT_EMAILS_AUFBEWAHRUNG_TAGE` legt fest, wie lange das Versandprotokoll
+(Empfängeradressen) aufgehoben wird (AUDIT.md #120). Leer heißt unbegrenzt.
+Die Zahl ist deine Entscheidung, am besten mit dem Steuerberater abgestimmt;
+für Handelsbriefe sind sechs Jahre üblich (`2192`). Eine kürzere Frist löscht
+beim nächsten Start alles Ältere, zurück geht das nur über eine Sicherung.
 
 Datei absichern:
 
@@ -164,8 +176,15 @@ chmod 600 deploy/server.env
 
 ```bash
 cd ~/wawi
+# 1. Erst die Datenbank, dann ihren Nutzer fuer die Anwendung, dann alles.
+docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d mongodb
+./deploy/mongo-app-nutzer.sh
 docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
 ```
+
+`mongo-app-nutzer.sh` meldet „wawi_app angelegt". Ein zweiter Lauf ist
+harmlos („aktualisiert") - so wird auch ein geändertes `MONGO_APP_PASSWORD`
+übernommen, danach das Backend neu starten.
 
 Der erste Durchlauf dauert **10–20 Minuten** (React-Build und die
 WeasyPrint-Systempakete). Danach:
@@ -237,22 +256,36 @@ fremde Augen gehören.
 Lokal exportieren (Windows, PowerShell, lokale Wawi-Container laufen):
 
 ```powershell
-docker exec business_central_mongodb mongodump `
-  --username admin --password business_central_2024 --authenticationDatabase admin `
+# fragt nach dem Passwort (MONGO_PASSWORD aus der lokalen .env)
+docker exec -it business_central_mongodb mongodump `
+  --username admin --authenticationDatabase admin `
   --db business_central --archive=/tmp/wawi.archive --gzip
 docker cp business_central_mongodb:/tmp/wawi.archive .\wawi.archive
+docker exec business_central_mongodb rm /tmp/wawi.archive
 scp .\wawi.archive benutzer@dein-server:~/wawi.archive
 ```
+
+> Das Passwort steht **nicht** auf der Kommandozeile (AUDIT.md #107) -
+> `mongodump` fragt es ab. Bis 2026-09-25 stand hier das alte Dev-Passwort im
+> Klartext als `--password`.
 
 Auf dem Server einspielen:
 
 ```bash
-docker cp ~/wawi.archive wawi_mongodb:/tmp/wawi.archive
-docker exec wawi_mongodb mongorestore \
-  --username admin --password "$(grep '^MONGO_PASSWORD=' ~/wawi/deploy/server.env | cut -d= -f2-)" \
-  --authenticationDatabase admin --archive=/tmp/wawi.archive --gzip --drop
+(
+  cd ~/wawi
+  MONGO_CONTAINER=wawi_mongodb
+  MONGO_PASSWORD="$(grep '^MONGO_PASSWORD=' deploy/server.env | cut -d= -f2-)"
+  . deploy/mongo-zugang.sh
+  mongo_werkzeug mongorestore --archive --gzip --drop
+) < ~/wawi.archive
 docker compose -f ~/wawi/docker-compose.server.yml --env-file ~/wawi/deploy/server.env restart backend
 ```
+
+> **Kein `docker cp` mehr** (seit 2026-09-25, AUDIT.md #106): Der Mongo-Container
+> ist schreibgeschützt, und `docker cp` lehnt dann mit „container rootfs is
+> marked read-only" ab. Das Archiv fließt deshalb über stdin hinein, und das
+> Passwort geht über `deploy/mongo-zugang.sh` statt als `--password` (#107).
 
 `--drop` überschreibt die Server-Datenbank vollständig. Auf dem frisch
 aufgesetzten Server ist das gewollt; **nach** dem Kundentermin nicht mehr
@@ -318,6 +351,18 @@ docker compose -f docker-compose.server.yml --env-file deploy/server.env ps
 
 Die alte Version läuft während des Builds weiter; getauscht wird erst am Ende.
 
+> **Einmalig beim Update über den 2026-09-25 hinweg** (AUDIT.md #119): Das
+> Backend meldet sich seitdem als `wawi_app` statt als Administrator an. Vor
+> dem `up -d --build` oben deshalb:
+>
+> ```bash
+> echo "MONGO_APP_PASSWORD=$(openssl rand -hex 32)" >> deploy/server.env
+> ./deploy/mongo-app-nutzer.sh
+> ```
+>
+> Ohne `MONGO_APP_PASSWORD` bricht `docker compose` mit einer Meldung ab, die
+> genau das sagt - das Backend startet also nie versehentlich ohne Nutzer.
+
 > **Ab und zu `--pull` dazu** (AUDIT.md #59): keines der Basis-Images ist auf
 > einen Digest gepinnt, `node:22-alpine`, `nginx:alpine` und `caddy:2-alpine`
 > sind bewegliche Tags. Ohne `--pull` baut Docker gegen den lokalen Cache
@@ -351,10 +396,15 @@ Die derzeit relevanten:
 | Skript | Wofür | Dringlichkeit |
 |---|---|---|
 | `migrate_packing_item_dates` | `created_at` der Verpackungs-Positionen als echtes Datum | **hoch** — ohne sie entnimmt der Lager-FIFO in der falschen Reihenfolge |
+| `migrate_beleg_dates` | `created_at` der Belege (Angebote, ABs, Bestellungen, Rechnungen …) als echtes Datum | mittel — ohne sie stehen Belege aus der Schnellanlage in den Übersichten dauerhaft oben |
 | `migrate_stock_articles` | Lagerware-Stammsätze aus vorhandenem Bestand, **inaktiv und ohne Preis** | mittel — Preis und Mindestbestand danach im UI nachtragen |
 | `migrate_sample_source_orders` | Bestellnummern an vorhandenen Musterartikeln | niedrig — nur für den Filter „nach Bestellung" |
 | `migrate_datev_accounts` | Debitoren-/Kreditorenkonten vorab vergeben | optional — der Export vergibt sie sonst beim ersten Lauf |
+| `migrate_nutzer_namen` | Namen von Mitarbeitern an Lagerpositionen, Bewegungen und Auslagerungen durch die Nutzer-ID ersetzen (AUDIT.md #141). Nur eindeutige Namen | mittel — sonst finden Auskunft und Löschen eines Mitarbeiters diese Stellen nicht |
+| `migrate_kundendatei_namen` | Klarnamen an Kundendateien entfernen, nur die Nutzer-ID bleibt | niedrig — die Anzeige ist dieselbe, aber der Name liegt sonst in jeder Datei und Sicherung |
+| `migrate_vertreter_ids` | Handelsvertreter am Kunden als ID statt als Name (AUDIT.md #85). Nicht eindeutige Namen bleiben stehen und werden aufgelistet | niedrig — ohne sie zeigt die Kundenmaske den alten Namen weiter an, eine Umbenennung zieht dort aber nicht nach |
 | `migrate_nutzer_ids` | E-Mail-Adressen an Belegen durch die Nutzer-ID ersetzen | mittel — der Altbestand bleibt auch ohne sie lesbar, aber die Adresse liegt bis dahin verstreut über ein Dutzend Sammlungen |
+| `cleanup_freight_docs` | Frachtdokumente ohne Fracht aus dem Upload-Volume entfernen (AUDIT.md #84). **Ohne `--apply` wird nur aufgelistet**, vorher sichern | mittel — Papiere gelöschter Frachten liegen sonst mit Namen und Unterschriften weiter im Volume und in jeder Sicherung |
 
 > `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
 > ausdrücklich stehen und listet sie am Ende auf. Sie zu löschen wäre Sache des
@@ -374,13 +424,25 @@ docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d -
 
 Nur wenn auch die Daten zurück müssen — **löscht alles seit dem Backup**:
 
+Mit einer verschlüsselten Sicherung aus `backup.sh` geht das über
+`sudo ./deploy/restore.sh --datei <sicherung> --ernstfall` (Abschnitt 10d).
+Ein unverschlüsseltes Archiv von Hand:
+
 ```bash
-docker cp ~/backup-vor-update-*.archive wawi_mongodb:/tmp/restore.archive
-docker exec wawi_mongodb mongorestore --username admin \
-  --password "$(grep '^MONGO_PASSWORD=' ~/wawi/deploy/server.env | cut -d= -f2-)" \
-  --authenticationDatabase admin --archive=/tmp/restore.archive --gzip --drop
+(
+  cd ~/wawi
+  MONGO_CONTAINER=wawi_mongodb
+  MONGO_PASSWORD="$(grep '^MONGO_PASSWORD=' deploy/server.env | cut -d= -f2-)"
+  . deploy/mongo-zugang.sh
+  mongo_werkzeug mongorestore --archive --gzip --drop
+) < ~/backup-vor-update.archive
 docker compose -f docker-compose.server.yml --env-file deploy/server.env restart backend
 ```
+
+> **Kein `docker cp` mehr** (seit 2026-09-25, AUDIT.md #106): Der Mongo-Container
+> ist schreibgeschützt, und `docker cp` lehnt dann mit „container rootfs is
+> marked read-only" ab. Das Archiv fließt deshalb über stdin hinein, und das
+> Passwort geht über `deploy/mongo-zugang.sh` statt als `--password` (#107).
 
 ---
 
@@ -481,7 +543,9 @@ nicht hinter diesen Stand zurückzugehen, solange die Datenbank auf 8.0 steht.
 
 ```bash
 wawi logs -f backend          # Backend-Log mitlesen
-wawi logs -f caddy            # Zertifikatsprobleme stehen hier
+wawi logs -f caddy            # Zertifikatsprobleme und das Zugriffslog
+# Zugriffe auf einen Pfad (JSON je Zeile; Tokens stehen dort als ENTFERNT):
+wawi logs caddy | grep '"uri":"/api/auth/login'
 wawi restart backend
 wawi down                     # alles stoppen (Daten bleiben)
 wawi down -v                  # ACHTUNG: löscht auch Datenbank und Uploads
@@ -629,14 +693,24 @@ sudo ./deploy/restore.sh --datei /var/backups/wawi/wawi-2026-09-09-0320.tar.gz.g
 > Beim Zurückspielen braucht **jeder** der drei Gänge `sudo` — schon
 > `--anschauen` muss die Sicherung entschlüsseln.
 
-Am Ende steht, wie viele Sammlungen und Rechnungen angekommen sind. Nachsehen
-und aufräumen:
+Am Ende steht, wie viele Sammlungen und Rechnungen angekommen sind. Danach
+entfernt das Skript die Probe-Datenbank wieder selbst, auch wenn das
+Einspielen mittendrin scheitert (seit 2026-09-25, AUDIT.md #135). Vorher blieb
+nach jeder Übung eine vollständige Kopie aller Echtdaten liegen.
+
+Wer in der Probe selbst nachsehen will, hängt `--behalten` an und räumt danach
+von Hand auf:
 
 ```bash
+sudo ./deploy/restore.sh --datei <sicherung> --probe --behalten
 docker exec -it wawi_mongodb mongosh -u admin --authenticationDatabase admin
 # > db.getSiblingDB('business_central_probe').invoices.countDocuments({})
 # > db.getSiblingDB('business_central_probe').dropDatabase()
 ```
+
+> **Probe von früher noch da?** Eine Übung vor dem 2026-09-25 hat ihre Kopie
+> stehen lassen. Einmal nachsehen, ob `business_central_probe` existiert, und
+> sie mit dem `dropDatabase()` oben entfernen.
 
 > **Einmal im Quartal reicht** — aber einmal muss sein, und zwar an einem
 > ruhigen Vormittag, nicht am Tag des Ausfalls. Wer es tut, notiert Datum und

@@ -5,6 +5,8 @@ import { findDuplicatePosition } from '../../../utils/itemFingerprint';
 import { getDefaultCreatorFilters } from '../../shared/CreatorFilter';
 
 import { useConfirm } from '../../../hooks/useConfirm';
+import { meldeUnlesbare } from '../../../utils/unreadableNotice';
+import { waehlbareKunden } from '../../../utils/kundenAuswahl';
 export default function useSalesInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -95,6 +97,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
       ]);
       setInquiries(inquiriesRes.data); setCustomers(customersRes.data);
+      meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
       setArticles(articlesRes.data); setSuppliers(suppliersRes.data);
       setFolders(foldersRes.data); setProductSettings(settingsRes.data);
       setUsers(usersRes.data);
@@ -401,6 +404,10 @@ export default function useSalesInquiries({ apiClient, toast }) {
           supplier_id: poItem.supplier_id || '', supplier_name: poItem.supplier_name || '',
           material: poItem.material || '', material_thickness: poItem.material_thickness || '',
           material_alternatives: poItem.material_alternatives || [],
+          // Gehören zur Spezifikation und zum Fingerprint (§5.2) - fehlten sie,
+          // verlor die Position beim Import ihren Verbund, ihre Optik und ihr Motiv.
+          compound_materials: (poItem.compound_materials || []).map((cm) => ({ ...cm })),
+          material_look: poItem.material_look || '', print_motif: poItem.print_motif || '',
           print_sides: poItem.print_sides || 'none', color_count: poItem.color_count || '0',
           width: poItem.width || '', length: poItem.length || '', weight_per_1000: poItem.weight_per_1000 || '',
           bottom_width: poItem.bottom_width || '', bottom_fold: poItem.bottom_fold || '',
@@ -560,9 +567,10 @@ export default function useSalesInquiries({ apiClient, toast }) {
   // ─── Customer Search ──────────────────────────────────────────
 
   const getFilteredCustomers = () => {
-    if (!customerSearchTerm) return customers;
+    const auswahl = waehlbareKunden(customers, selectedCustomer);
+    if (!customerSearchTerm) return auswahl;
     const term = customerSearchTerm.toLowerCase();
-    return customers.filter(c => c.company?.toLowerCase().includes(term) || c.first_name?.toLowerCase().includes(term) || c.last_name?.toLowerCase().includes(term) || c.customer_number?.toLowerCase().includes(term) || c.email?.toLowerCase().includes(term));
+    return auswahl.filter(c => c.company?.toLowerCase().includes(term) || c.first_name?.toLowerCase().includes(term) || c.last_name?.toLowerCase().includes(term) || c.customer_number?.toLowerCase().includes(term) || c.email?.toLowerCase().includes(term));
   };
 
   const selectCustomer = (customer) => {

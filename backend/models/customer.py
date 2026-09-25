@@ -37,8 +37,15 @@ class Customer(BaseModel):
     vat_id: Optional[str] = None
     language: BusinessLanguage = BusinessLanguage.GERMAN
     
-    # Vertreter
+    # Vertreter: die **ID** des Handelsvertreters (`commission_partners.id`)
+    # oder "ICH". Bis 2026-09-25 stand hier sein Name - nach einer Umbenennung
+    # oder Loeschung blieb der alte stehen. Altbestand, der sich keinem
+    # Partner zuordnen liess, traegt weiter den Namen
+    # (`scripts/migrate_vertreter_ids.py`).
     sales_representative: Optional[str] = None
+    # Nur Anzeige, beim Lesen daneben gelegt (`customers.mit_vertreternamen`),
+    # nie gespeichert - wie `created_by_name` (CLAUDE.md 5.11).
+    sales_representative_name: Optional[str] = None
     
     # Lieferpräferenzen
     delivery_times: Optional[str] = None

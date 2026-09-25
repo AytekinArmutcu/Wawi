@@ -59,7 +59,21 @@ def test_eingebettete_daten_bleiben_erlaubt():
     ergebnis = restricted_url_fetcher(
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
     )
-    assert ergebnis  # WeasyPrint bekommt ein Dict mit den Bilddaten
+    assert ergebnis  # WeasyPrint bekommt eine Antwort mit den Bilddaten
+    try:
+        assert ergebnis.read().startswith(b"\x89PNG")
+    finally:
+        ergebnis.close()
+
+
+def test_kein_veralteter_fetcher():
+    """`default_url_fetcher` ist seit WeasyPrint 68 veraltet und folgte
+    Weiterleitungen (AUDIT.md #51) - der Filter nutzt `URLFetcher` ohne."""
+    from services import pdf_security
+
+    quelle = Path(pdf_security.__file__).read_text(encoding="utf-8")
+    assert "import default_url_fetcher" not in quelle and "default_url_fetcher(" not in quelle
+    assert pdf_security._NUR_DATA._allowed_protocols == {"data"}
 
 
 def test_alle_weasyprint_aufrufe_nutzen_den_filter():
@@ -180,6 +194,49 @@ def test_angebot():
         "subtotal": 100.0, "tax_amount": 19.0, "total_amount": 119.0,
     }
     _pruefe(_service().generate_sales_quote_html(angebot, _kunde()), "Angebot")
+
+
+def _transportdaten():
+    """`transport_calculation_data` ist ein freies dict am Angebot, ueber
+    `PUT /sales-quotes/{id}` ungeprueft beschreibbar (AUDIT.md #74)."""
+    kombi = f"Kombi{PAYLOAD}"
+    return {
+        "country": "de",
+        "combinations": [
+            {"label": kombi, "wert_eur": 100},
+            {"label": f"Ohne Auswahl{PAYLOAD}", "wert_eur": 200},
+            {"label": f"Frei{PAYLOAD}", "wert_eur": 5000},
+        ],
+        "combo_selections": {kombi: {
+            "finalPrice": 55, "basePrice": 40, "baseName": f"Spedition{PAYLOAD}",
+            "palette": 12, "express": 8, "ndSlot": f"bis 10 Uhr{PAYLOAD}"}},
+        "results": [],
+    }
+
+
+def test_angebot_transporttabelle():
+    angebot = {
+        "quote_number": "ANG-2026-00001",
+        "items": [_position()],
+        "subtotal": 100.0, "tax_amount": 19.0, "total_amount": 119.0,
+        "transport_calculation_data": _transportdaten(),
+    }
+    html = _service()._build_transport_table_html(angebot, {})
+    _pruefe(html, "Transporttabelle")
+    # `baseName` und `ndSlot` landen heute gar nicht im PDF (die Aufschluesselung
+    # wird gebaut, aber nicht ausgegeben) - escaped sind sie trotzdem.
+    for teil in ("Kombi", "Ohne Auswahl", "Frei"):
+        assert f"{teil}{ESCAPED}" in html, teil
+    _pruefe(_service().generate_sales_quote_html(angebot, _kunde()), "Angebot mit Transport")
+
+
+def test_transporttabelle_ueberlebt_text_an_zahlenstellen():
+    """Vorher ein 500 beim PDF: `"abc" >= 900` bzw. `format("abc", ",.2f")`."""
+    daten = _transportdaten()
+    daten["combinations"][0]["wert_eur"] = "viel"
+    daten["combo_selections"][f"Kombi{PAYLOAD}"].update(finalPrice="55", palette="x", express=None)
+    html = _service()._build_transport_table_html({"transport_calculation_data": daten}, {})
+    assert "55,00 €" in html
 
 
 def test_auftragsbestaetigung():

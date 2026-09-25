@@ -2,7 +2,7 @@
 Logistics Models - Packliste, Angemeldete Fracht, Lieferschein
 """
 from pydantic import BaseModel, Field, field_validator
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime, timezone
 import uuid
 
@@ -212,6 +212,14 @@ class PackingItemCreate(BaseModel):
     notes: Optional[str] = None
 
 
+#: Die Status, die es gibt (AUDIT.md #78). An den Update-Modellen als
+#: `Literal`: vorher nahm `PUT` jeden Text, auch `"verpackt"` - eine Position
+#: mit unbekanntem Status faellt aus jeder Zaehlung und jedem Filter.
+PackingItemStatus = Literal["offen", "in_verpackung", "fertig", "versendet"]
+FreightStatus = Literal["angemeldet", "abgeholt", "zugestellt"]
+DeliveryNoteStatus = Literal["entwurf", "erstellt", "gedruckt"]
+
+
 class PackingItemUpdate(BaseModel):
     quantity_packed: Optional[int] = None
     pack_type: Optional[str] = None
@@ -221,7 +229,8 @@ class PackingItemUpdate(BaseModel):
     palette_type: Optional[str] = None
     freight_group_id: Optional[str] = None
     pallet_group_id: Optional[str] = None
-    status: Optional[str] = None
+    # Lagerware wechselt ihn ueber `PUT` nicht (routes/logistics.py).
+    status: Optional[PackingItemStatus] = None
     is_urgent: Optional[bool] = None
     is_anonymous: Optional[bool] = None
     notes: Optional[str] = None
@@ -350,7 +359,7 @@ class RegisteredFreightUpdate(BaseModel):
     freight_number: Optional[str] = None
     price: Optional[float] = None
     transport_costs: Optional[float] = None
-    status: Optional[str] = None
+    status: Optional[FreightStatus] = None
 
 
 # ============================================================================
@@ -470,4 +479,4 @@ class DeliveryNoteUpdate(BaseModel):
     items: Optional[List[DeliveryNoteItem]] = None
     delivery_date: Optional[datetime] = None
     notes: Optional[str] = None
-    status: Optional[str] = None
+    status: Optional[DeliveryNoteStatus] = None

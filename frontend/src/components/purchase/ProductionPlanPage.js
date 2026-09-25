@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useToast } from '../../hooks/use-toast';
+import { ladefehler } from '../../utils/ladefehler';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import ProductionPlanHeader from './production/ProductionPlanHeader';
 import ProductionPlanTable from './production/ProductionPlanTable';
@@ -59,13 +60,13 @@ const ProductionPlanPage = ({ apiClient }) => {
 
     apiClient.get('/product-settings').then(res => {
       if (res.data) setResolveProperty(() => createPropertyResolver(res.data));
-    }).catch(() => {});
+    }).catch(ladefehler(toast, 'Produkteinstellungen'));
 
     apiClient.get('/suppliers').then(res => {
       const data = res.data;
       setSuppliers(Array.isArray(data) ? data : data?.suppliers || []);
-    }).catch(() => {});
-  }, []);
+    }).catch(ladefehler(toast, 'Lieferanten'));
+  }, [toast]);
 
   // `quiet: true` lädt ohne Spinner nach – sonst ersetzt der Ladezustand die
   // gesamte Tabelle und eine aufgeklappte Zeile flackert bei jeder Änderung.

@@ -147,9 +147,13 @@ const useStockData = ({ toast, initialCriticalOnly = false }) => {
 
   // Korrektur einzelner Lager-Positionen: seit Lagerware nicht mehr in der
   // Packliste steht, ist das hier der einzige Weg, eine Fehlbuchung zu heilen.
+  // `quantity_before` ist die Menge, die der Dialog angezeigt hat: hat sich
+  // der Bestand inzwischen bewegt, lehnt der Server ab, statt die eingegebene
+  // Zahl auf einen überholten Stand zu schreiben (AUDIT.md #69).
   const correct = async (position, { quantity, note }) => {
     const res = await apiClient.post('/packing-items/lager-correct', {
       packing_item_id: position.id, quantity, note,
+      quantity_before: position.quantity_production,
     });
     toast({ title: 'Korrigiert', description: res.data.message });
     await load();

@@ -11,9 +11,12 @@ import logging
 import uuid
 import os
 import weasyprint
+from pymongo import ReturnDocument
 
 from services.pdf_security import esc, esc_multiline, restricted_url_fetcher
-from utils.uploads import pruefe_upload
+from utils.uploads import (
+    FREIGHT_DOC_DIR, datei_entfernen, lese_begrenzt, pfad_im_verzeichnis, pruefe_upload,
+)
 from .helpers import maskiere_webhook
 
 from models import (
@@ -25,8 +28,10 @@ from models import (
     DeliveryNote, DeliveryNoteCreate, DeliveryNoteUpdate, DeliveryNoteItem
 )
 from .helpers import (
+    loeschen,
+    as_ids, optional_id,
     get_db, get_current_user, get_transport_webhook_url,
-    find_confirmation_for_order, nutzer_label,
+    find_confirmation_for_order, nutzer_label, mit_namen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
 )
@@ -49,7 +54,7 @@ router = APIRouter()
 
 logger = logging.getLogger(__name__)
 
-UPLOAD_DIR = "/app/backend/uploads/freight_docs"
+UPLOAD_DIR = FREIGHT_DOC_DIR
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 
@@ -111,9 +116,11 @@ async def calculate_transport_webhook(data: dict, current_user: User = Depends(g
         )
 
     if response.status_code != 200:
+        # Nicht die Antwort selbst (AUDIT.md #113): sie kann Anschriften und
+        # Namen aus der Anfrage zurueckspielen, und das Log hat keine Frist.
         logger.warning(
-            "Transport-Webhook antwortete mit HTTP %s: %s",
-            response.status_code, response.text[:500],
+            "Transport-Webhook antwortete mit HTTP %s (%s Zeichen)",
+            response.status_code, len(response.text or ""),
         )
         raise HTTPException(
             status_code=502,
@@ -127,7 +134,7 @@ async def calculate_transport_webhook(data: dict, current_user: User = Depends(g
         # Der Body geht an den Client - gekuerzt (AUDIT.md #46). Bei einem
         # inaktiven Make.com-Szenario steht dort "Accepted", bei einem Fehler
         # aber auch mal eine ganze Fehlerseite des Anbieters.
-        logger.warning("Transport-Webhook lieferte kein JSON: %s", response.text[:200])
+        logger.warning("Transport-Webhook lieferte kein JSON (%s Zeichen)", len(response.text or ""))
         return {"raw_response": response.text[:200]}
 
 
@@ -289,6 +296,27 @@ async def create_packing_item(data: PackingItemCreate, current_user: User = Depe
 @router.put("/packing-items/{item_id}", response_model=PackingItem)
 async def update_packing_item(item_id: str, data: PackingItemUpdate, current_user: User = Depends(get_current_user)):
     db = get_db()
+    # **Lagerware** wechselt den Status nur ueber ihre Aktionen (AUDIT.md #78):
+    # Auslagern, Korrektur, Planung aufheben. Per `PUT` verschwand sie mit
+    # `"versendet"` ohne Bewegung aus dem Bestand (`STOCK_STATUSES` zaehlt
+    # `versendet` nicht), und `"offen"` holte laengst versendete Ware zurueck.
+    # Dasselbe gilt fuer eine fuer eine geplante Auslagerung reservierte
+    # Position. Die Pickliste schickt den Status beim Speichern unveraendert
+    # mit - das bleibt erlaubt. Kundenpositionen bleiben, wie sie waren.
+    if data.status is not None:
+        vorher = await db.packing_items.find_one(
+            {"id": item_id}, {"_id": 0, "status": 1, "customer_id": 1, "planned_customer_id": 1})
+        if vorher is None:
+            raise HTTPException(status_code=404, detail="Packing item not found")
+        if data.status != vorher.get("status"):
+            lager = await _ensure_warehouse_customer(db)
+            if vorher.get("planned_customer_id") or (
+                    lager and vorher.get("customer_id") == lager["id"]):
+                raise HTTPException(
+                    status_code=409,
+                    detail=("Lagerware wechselt den Status nur ueber Auslagern, Korrektur oder "
+                            "Planung aufheben - nicht ueber das Bearbeiten."),
+                )
     update_data = {k: v for k, v in data.dict().items() if v is not None}
     update_data["updated_at"] = datetime.now(timezone.utc)
     result = await db.packing_items.update_one({"id": item_id}, {"$set": update_data})
@@ -387,7 +415,7 @@ async def group_freight(item_ids: List[str], current_user: User = Depends(get_cu
 async def ungroup_freight(data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Remove freight_group_id from all items in a group."""
     db = get_db()
-    group_id = data.get("freight_group_id")
+    group_id = optional_id(data.get("freight_group_id"), "freight_group_id")
     if not group_id:
         raise HTTPException(status_code=400, detail="freight_group_id required")
     result = await db.packing_items.update_many(
@@ -417,8 +445,8 @@ async def toggle_packing_item_urgent(item_id: str, current_user: User = Depends(
 async def toggle_packing_group_urgent(data: dict, current_user: User = Depends(get_current_user)):
     """Toggle urgent flag for all items in a freight group."""
     db = get_db()
-    group_id = data.get("freight_group_id")
-    is_urgent = data.get("is_urgent", True)
+    group_id = optional_id(data.get("freight_group_id"), "freight_group_id")
+    is_urgent = bool(data.get("is_urgent", True))
     if not group_id:
         raise HTTPException(status_code=400, detail="freight_group_id required")
     
@@ -448,8 +476,8 @@ async def toggle_packing_item_anonymous(item_id: str, current_user: User = Depen
 async def toggle_packing_group_anonymous(data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Toggle anonymous flag for all items in a freight group."""
     db = get_db()
-    group_id = data.get("freight_group_id")
-    is_anonymous = data.get("is_anonymous", True)
+    group_id = optional_id(data.get("freight_group_id"), "freight_group_id")
+    is_anonymous = bool(data.get("is_anonymous", True))
     if not group_id:
         raise HTTPException(status_code=400, detail="freight_group_id required")
     result = await db.packing_items.update_many(
@@ -479,7 +507,7 @@ async def send_to_warehouse(data: dict, current_user: User = Depends(get_current
     Also sends all items in the same freight group if any grouped item is included.
     """
     db = get_db()
-    item_ids = data.get("packing_item_ids", [])
+    item_ids = as_ids(data.get("packing_item_ids"), "packing_item_ids")
     if not item_ids:
         raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
 
@@ -553,6 +581,7 @@ async def split_off_packing_item(data: dict, current_user: User = Depends(get_cu
         target=(data.get("target") or "").strip(),
         note=(data.get("note") or "").strip() or None,
         user_label=nutzer_label(current_user),
+        user_id=current_user.id,
     )
 
 
@@ -564,7 +593,7 @@ async def schedule_send_to_warehouse(data: dict, current_user: User = Depends(ge
     Bei gruppierten Items werden alle Items der Fracht-Gruppe gemeinsam geplant.
     """
     db = get_db()
-    item_ids = data.get("packing_item_ids") or []
+    item_ids = as_ids(data.get("packing_item_ids"), "packing_item_ids")
     scheduled_at = data.get("scheduled_at")
     if not item_ids:
         raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
@@ -614,7 +643,7 @@ async def schedule_send_to_warehouse(data: dict, current_user: User = Depends(ge
 async def cancel_schedule(data: dict, current_user: User = Depends(get_current_user)):
     """Hebt die geplante Sendung an die Verpackung wieder auf."""
     db = get_db()
-    item_ids = data.get("packing_item_ids") or []
+    item_ids = as_ids(data.get("packing_item_ids"), "packing_item_ids")
     if not item_ids:
         raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
 
@@ -649,7 +678,7 @@ async def return_to_packlist(data: dict, current_user: User = Depends(get_curren
     An jedes betroffene Item wird eine Audit-Notiz in `warehouse_notes` angehängt.
     """
     db = get_db()
-    item_ids = data.get("packing_item_ids") or []
+    item_ids = as_ids(data.get("packing_item_ids"), "packing_item_ids")
     if not item_ids:
         raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
 
@@ -739,26 +768,86 @@ async def get_registered_freight_by_id(freight_id: str, current_user: User = Dep
     return RegisteredFreight(**item)
 
 
+#: Was eine Fracht an der Verpackungsposition aendert - und beim Rueckbau
+#: wiederhergestellt wird.
+_FRACHT_FELDER = ("status", "delivery_note_id", "delivery_note_requested")
+
+
+async def _positionen_fuer_fracht_reservieren(db, ids) -> dict:
+    """Die Positionen einer neuen Fracht auf `versendet` setzen - **nur**, wenn
+    sie es noch nicht sind (AUDIT.md #64).
+
+    Vorher setzte ein `update_many` ohne Statusfilter die Positionen, egal ob
+    sie schon mit einer anderen Fracht unterwegs waren. Dieselbe Ware liess
+    sich in eine zweite Fracht packen und bekam einen zweiten Lieferschein.
+
+    Je Position einzeln und bedingt: bei einem Konflikt - auch mit einem
+    gleichzeitigen Aufruf, etwa einem Doppelklick - werden die schon
+    reservierten zurueckgegeben, und keine Fracht entsteht. Gibt je Position
+    den Stand vorher zurueck, damit ein spaeterer Fehler zurueckbauen kann.
+    """
+    vorher = {}
+    jetzt = datetime.now(timezone.utc)
+    for pid in dict.fromkeys(ids):          # doppelte IDs nur einmal
+        alt = await db.packing_items.find_one_and_update(
+            {"id": pid, "status": {"$ne": "versendet"}},
+            {"$set": {"status": "versendet", "updated_at": jetzt}},
+            projection={"_id": 0, **{f: 1 for f in _FRACHT_FELDER}},
+            return_document=ReturnDocument.BEFORE,
+        )
+        if alt is None:
+            await _positionen_zuruecksetzen(db, vorher)
+            gefunden = await db.packing_items.find_one(
+                {"id": pid}, {"_id": 0, "article_name": 1, "delivery_note_id": 1})
+            if not gefunden:
+                raise HTTPException(status_code=409, detail=(
+                    "Eine Position der Fracht gibt es nicht mehr - bitte die "
+                    "Kommissionierung neu laden."))
+            raise HTTPException(status_code=409, detail=(
+                f"„{gefunden.get('article_name') or 'Position'}“ ist bereits "
+                f"versendet und steht in einer anderen Fracht. Dieselbe Ware "
+                f"wird nicht zweimal angemeldet."))
+        vorher[pid] = {f: alt.get(f) for f in _FRACHT_FELDER}
+    return vorher
+
+
+async def _positionen_zuruecksetzen(db, vorher: dict) -> None:
+    """Rueckbau: Status und Lieferschein-Verweis wie vor der Reservierung."""
+    for pid, felder in vorher.items():
+        await db.packing_items.update_one(
+            {"id": pid, "status": "versendet"},
+            {"$set": {**felder, "updated_at": datetime.now(timezone.utc)}},
+        )
+
+
 @router.post("/registered-freight", response_model=RegisteredFreight)
 async def create_registered_freight(data: RegisteredFreightCreate, current_user: User = Depends(get_current_user)):
     db = get_db()
     freight = RegisteredFreight(**data.dict(), created_by=current_user.id)
 
-    # Update packing items status
-    if data.packing_item_ids:
-        await db.packing_items.update_many(
-            {"id": {"$in": data.packing_item_ids}},
-            {"$set": {"status": "versendet", "updated_at": datetime.now(timezone.utc)}}
-        )
+    # Erst die Positionen bedingt reservieren (AUDIT.md #64). Scheitert danach
+    # Lieferschein oder Fracht, geht alles zurueck - vorher standen die
+    # Positionen dann auf `versendet`, ohne dass es eine Fracht gab, und waren
+    # aus der Pickliste verschwunden.
+    vorher = await _positionen_fuer_fracht_reservieren(db, data.packing_item_ids or [])
+    delivery_note_id = None
+    try:
+        # --- Auto-create delivery note from freight + packing items ---
+        skip_auto = getattr(data, 'skip_auto_delivery_note', False)
+        if not skip_auto:
+            delivery_note_id = await _auto_create_delivery_note(db, freight, data.packing_item_ids, current_user, data)
+            if delivery_note_id:
+                freight.delivery_note_id = delivery_note_id
 
-    # --- Auto-create delivery note from freight + packing items ---
-    skip_auto = getattr(data, 'skip_auto_delivery_note', False)
-    if not skip_auto:
-        delivery_note_id = await _auto_create_delivery_note(db, freight, data.packing_item_ids, current_user, data)
+        await db.registered_freight.insert_one(freight.dict())
+    except Exception:
+        logger.exception("Frachtanmeldung gescheitert - Positionen werden zurueckgesetzt")
+        await _positionen_zuruecksetzen(db, vorher)
         if delivery_note_id:
-            freight.delivery_note_id = delivery_note_id
-
-    await db.registered_freight.insert_one(freight.dict())
+            # Ein Lieferschein ohne Fracht behauptete einen Versand, den es
+            # nicht gibt. Die Nummer bleibt als Luecke stehen (CLAUDE.md 5.3).
+            await db.delivery_notes.delete_one({"id": delivery_note_id})
+        raise
 
     # Auto-send to warehouse
     await db.registered_freight.update_one(
@@ -792,9 +881,18 @@ async def update_registered_freight(freight_id: str, data: RegisteredFreightUpda
 @router.delete("/registered-freight/{freight_id}")
 async def delete_registered_freight(freight_id: str, current_user: User = Depends(get_current_user)):
     db = get_db()
-    result = await db.registered_freight.delete_one({"id": freight_id})
-    if result.deleted_count == 0:
+    # Mit der Fracht gehen ihre Dokumente (AUDIT.md #84). Vorher verschwand nur
+    # der Datensatz samt Dateiliste; Palettenscheine und Lieferscheine mit
+    # Namen und Unterschriften blieben ohne Verweis im Upload-Volume liegen -
+    # nicht mehr auffindbar, nicht loeschbar, nicht in der Auskunft, aber in
+    # jeder Sicherung. Erst der Datensatz, dann die Dateien: scheitert eine
+    # Datei, bleibt sie liegen (Aufraeumskript), aber nie ein Verweis ins Leere.
+    freight = await db.registered_freight.find_one_and_delete(
+        {"id": freight_id}, projection={"_id": 0, "documents": 1})
+    if freight is None:
         raise HTTPException(status_code=404, detail="Freight not found")
+    for d in freight.get("documents") or []:
+        datei_entfernen(d.get("file_path"), UPLOAD_DIR)
     return {"message": "Deleted"}
 
 
@@ -813,7 +911,8 @@ async def upload_freight_document(
 
     # Save file
     file_id = str(uuid.uuid4())
-    content = await file.read()
+    # Blockweise und mit Abbruch (AUDIT.md #91) - nicht erst alles lesen.
+    content = await lese_begrenzt(file, file.filename or "Datei")
     # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8).
     ext, _content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
     file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
@@ -848,11 +947,17 @@ async def upload_customer_delivery_note(
     if not freight:
         raise HTTPException(status_code=404, detail="Freight not found")
 
+    # Erst die neue Datei lesen und pruefen (AUDIT.md #91), dann den alten
+    # Lieferschein entfernen. Vorher lief es andersherum: ein abgelehnter
+    # Upload hinterliess die Fracht ganz ohne Kunden-Lieferschein.
+    content = await lese_begrenzt(file, file.filename or "Datei")
+    ext, _content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
+
     # Remove any existing customer_delivery_note docs
     existing_docs = freight.get("documents", [])
     for d in existing_docs:
-        if d.get("doc_type") == "customer_delivery_note" and os.path.exists(d.get("file_path", "")):
-            os.remove(d["file_path"])
+        if d.get("doc_type") == "customer_delivery_note":
+            datei_entfernen(d.get("file_path"), UPLOAD_DIR)
     await db.registered_freight.update_one(
         {"id": freight_id},
         {"$pull": {"documents": {"doc_type": "customer_delivery_note"}}}
@@ -860,9 +965,6 @@ async def upload_customer_delivery_note(
 
     # Save new file
     file_id = str(uuid.uuid4())
-    content = await file.read()
-    # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8).
-    ext, _content_type = pruefe_upload(file.filename, content, vorgabe_endung=".pdf")
     file_path = os.path.join(UPLOAD_DIR, f"{file_id}{ext}")
     with open(file_path, "wb") as f:
         f.write(content)
@@ -894,8 +996,8 @@ async def delete_freight_document(freight_id: str, doc_id: str, current_user: Us
 
     docs = freight.get("documents", [])
     doc_to_delete = next((d for d in docs if d["id"] == doc_id), None)
-    if doc_to_delete and os.path.exists(doc_to_delete.get("file_path", "")):
-        os.remove(doc_to_delete["file_path"])
+    if doc_to_delete:
+        datei_entfernen(doc_to_delete.get("file_path"), UPLOAD_DIR)
 
     await db.registered_freight.update_one(
         {"id": freight_id},
@@ -913,10 +1015,12 @@ async def download_freight_document(freight_id: str, doc_id: str, current_user: 
     if not freight:
         raise HTTPException(status_code=404, detail="Freight not found")
     doc = next((d for d in freight.get("documents", []) if d["id"] == doc_id), None)
-    if not doc or not os.path.exists(doc.get("file_path", "")):
+    # Nur aus der Ablage (AUDIT.md #110) - der Pfad kommt aus der Datenbank.
+    pfad = pfad_im_verzeichnis((doc or {}).get("file_path"), UPLOAD_DIR)
+    if not pfad or not os.path.isfile(pfad):
         raise HTTPException(status_code=404, detail="Document not found")
     return FileResponse(
-        path=doc["file_path"],
+        path=pfad,
         filename=doc["filename"],
         media_type="application/octet-stream"
     )
@@ -1173,6 +1277,10 @@ async def lager_pick(data: dict, current_user: User = Depends(get_current_user))
         - shortfall (int): Falls weniger Bestand verfügbar als angefordert, dann > 0
         - scheduled_at (str | null): der gesetzte Termin
     """
+    # Auslagern an einen gesperrten Kunden ist eine neue Lieferung an ihn
+    # (AUDIT.md #95). Die Entnahme aus einer AB (`pick-stock`) fuehrt einen
+    # bestehenden Vorgang weiter und bleibt erlaubt.
+    await loeschen.assert_kunde_aktiv(get_db(), data.get("customer_id"))
     return await perform_lager_pick(
         get_db(),
         article_id=data.get("article_id"),
@@ -1181,18 +1289,35 @@ async def lager_pick(data: dict, current_user: User = Depends(get_current_user))
         customer_id=data.get("customer_id"),
         transport_provider=(data.get("transport_provider") or "").strip() or None,
         user_label=nutzer_label(current_user),
+        user_id=current_user.id,
         scheduled_at=data.get("scheduled_at") or None,
     )
+
+
+def _ganzzahl_oder_none(wert, feld: str):
+    """Optionale ganze Zahl aus dem Rumpf; ``None``, wenn sie fehlt."""
+    if wert is None or wert == "":
+        return None
+    if isinstance(wert, bool):
+        raise HTTPException(status_code=422, detail=f"{feld} muss eine ganze Zahl sein")
+    try:
+        return int(wert)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail=f"{feld} muss eine ganze Zahl sein")
 
 
 @router.post("/packing-items/lager-correct")
 async def lager_correct(data: dict, current_user: User = Depends(get_current_user)):
     """Korrigiert die Menge einer Lagerware-Position (Inventur / Fehlbuchung).
 
-    Body: { "packing_item_id": str, "quantity": int, "note": str (optional) }
+    Body: { "packing_item_id": str, "quantity": int, "note": str (optional),
+            "quantity_before": int (optional) }
 
-    `quantity` ist die **neue absolute** Menge. Zum vollständigen Ausbuchen die
-    Position stattdessen löschen (`DELETE /packing-items/{id}`).
+    `quantity` ist die **neue absolute** Menge. `quantity_before` ist die
+    Menge, die der Dialog angezeigt hat; weicht der Bestand davon ab, kommt
+    409 statt einer Korrektur auf eine überholte Zahl (AUDIT.md #69). Zum
+    vollständigen Ausbuchen die Position stattdessen löschen
+    (`DELETE /packing-items/{id}`).
     """
     return await correct_stock_quantity(
         get_db(),
@@ -1200,6 +1325,8 @@ async def lager_correct(data: dict, current_user: User = Depends(get_current_use
         quantity=data.get("quantity"),
         note=(data.get("note") or "").strip() or None,
         user_label=nutzer_label(current_user),
+        user_id=current_user.id,
+        expected_before=_ganzzahl_oder_none(data.get("quantity_before"), "quantity_before"),
     )
 
 
@@ -1226,5 +1353,14 @@ async def get_internal_warehouse_stock(current_user: User = Depends(get_current_
     Lager-Kunde ist). Liefert pro Artikel/Variante die Mengen je Status
     (`offen` = eingelagert, `in_verpackung`, `fertig`), Produkt-Eckdaten und
     die Bewegungs-Historie. `versendet` ist Historie und kein Bestand.
+
+    Die Bewegungen tragen die Nutzer-ID (AUDIT.md #141); den Namen legt
+    `mit_namen` als `user_name` daneben - ein Zugriff fuer alle Zeilen.
     """
-    return await _get_internal_warehouse_stock(get_db())
+    db = get_db()
+    bestand = await _get_internal_warehouse_stock(db)
+    bewegungen = [bewegung
+                  for zeile in (bestand.get("items") or []) + (bestand.get("planned") or [])
+                  for bewegung in (zeile.get("movements") or [])]
+    await mit_namen(db, bewegungen, felder=("user",), verlaeufe=())
+    return bestand

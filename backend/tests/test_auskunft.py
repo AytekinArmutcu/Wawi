@@ -134,10 +134,10 @@ def _alle_fundstellen():
 #: Wer eine neue anlegt, traegt sie entweder hier oder in einer
 #: Fundstellen-Tabelle ein. Genau das ist der Zweck des Suchers.
 OHNE_PERSONENBEZUG = {
-    "articles", "business_rules", "company_settings", "decorated_articles",
-    "email_attachments", "field_library", "inquiry_translations",
+    "articles", "business_rules", "company_settings",
+    "email_attachments", "field_library",
     "note_templates", "number_counters", "product_settings",
-    "product_template_versions", "production_plan", "stock_articles",
+    "product_template_versions", "stock_articles",
     "transport_providers",
     # `settings` wird nur gelesen (`{"type": "company"}` fuer den Briefkopf)
     # und nirgends geschrieben - die Firmendaten des Betreibers, keine Angaben

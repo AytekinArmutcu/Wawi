@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 66 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 163 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,104 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Frontend baut mit Vite statt Create React App (Audit-Befund #58) – 2026-09-25
+- Zweiter Testordner `tests/` im Wurzelverzeichnis aufgelöst – 2026-09-25
+- Produktionsplan-Routen nur noch im Einkauf, Suche für Einkäufer freigegeben – 2026-09-25
+- Die fünf Ordnerverwaltungen zusammengelegt (Backlog) – 2026-09-25
+- Dashboard meldet einen Ladefehler – 2026-09-25
+- Mitarbeiter löschen erfasst den Namen im Freitext – 2026-09-25
+- Auskunft über Handelsvertreter nennt die betreuten Kunden – 2026-09-25
+- Kundendateien speichern nur noch die Nutzer-ID (Rest aus Audit-Befund #90) – 2026-09-25
+- AUDIT.md nachgeführt und versioniert – 2026-09-25
+- Halbfertige Übersetzung der Verkaufsanfrage entfernt (Backlog) – 2026-09-25
+- Handelsvertreter am Kunden als ID statt als Name (Rest aus Audit-Befund #85) – 2026-09-25
+- Impressum und Datenschutzerklärung nennen den Betreiber (Audit-Befund #121) – 2026-09-25
+- Versandprotokoll bekommt eine einstellbare Löschfrist (Audit-Befund #120) – 2026-09-25
+- Caddy-Zugriffslog ohne Token, Caddy schreibgeschützt (Audit-Befunde #79 und #106, Rest) – 2026-09-25
+- Start und Ende über `lifespan` statt `@app.on_event` – 2026-09-25
+- Anleitungen empfehlen kein Passwort mehr auf der Kommandozeile (Audit-Befund #107, Nachtrag) – 2026-09-25
+- Backend meldet sich nicht mehr als Mongo-Administrator an (Audit-Befund #119) – 2026-09-25
+- Container gehärtet, Backend-Image ohne Compiler und curl (Audit-Befund #106) – 2026-09-25
+- Längen- und Tiefengrenze für jeden JSON-Rumpf (Audit-Befund #92, Rest) – 2026-09-25
+- „Kunde inaktiv“ sperrt Neuanlage und Mailversand (Audit-Befund #95) – 2026-09-25
+- Dashboard zeigt Kennzahlen nur mit Leserecht (Audit-Befund #131) – 2026-09-25
+- Lagerpositionen trugen den Namen statt der Nutzer-ID (Audit-Befund #141) – 2026-09-25
+- Tote Felder aus der Dashboard-Antwort entfernt (Audit-Befund #132) – 2026-09-25
+- Wiederherstellungsprobe räumt ihre Kopie ab (Audit-Befund #135) – 2026-09-25
+- Datenbankpasswort nicht mehr in der Prozessliste (Audit-Befund #107) – 2026-09-25
+- Mitarbeiter-Löschung erfasst Altbelege (Audit-Befund #90) – 2026-09-25
+- Handelsvertreter werden nicht mehr hart gelöscht (Audit-Befund #85) – 2026-09-25
+- Validierungsfehler kommen als lesbarer Text im Toast an – 2026-09-25
+- Alte Fehlermeldungs-Tests an die Log-Regel von #113 angepasst (Audit-Befund #113, Nachtrag) – 2026-09-25
+- Keine Adminrechte per Datenbank-Einzeiler mehr in der Doku (Audit-Befund #134) – 2026-09-25
+- Ladefehler von Auswahllisten werden gemeldet (Audit-Befund #138) – 2026-09-25
+- Kein Token und keine Stammdaten mehr in der Browser-Konsole (Audit-Befund #114) – 2026-09-25
+- API-Doku nur mit API_DOCS=1 (Audit-Befund #105) – 2026-09-25
+- Sicherheits-Header auch ohne Caddy (Audit-Befund #108) – 2026-09-25
+- Kein Passwort für einen gelöschten Zugang (Audit-Befund #118) – 2026-09-25
+- WeasyPrint 66 → 68.1, Ressourcen nur noch über URLFetcher (Audit-Befund #51) – 2026-09-25
+- lxml 6.1.3, urllib3 2.8.0, requests 2.34.2 (Audit-Befunde #55, #56) – 2026-09-25
+- Firmenlogo serverseitig geprüft, Pillow 12.3 (Audit-Befunde #111, #52) – 2026-09-25
+- PyJWT 2.10.1 → 2.15.0 (Audit-Befund #53) – 2026-09-25
+- Typ einer Kundendatei aus der Endung, nicht vom Browser (Audit-Befund #109) – 2026-09-25
+- Keine stillen Fehler beim Laden der Templates (Audit-Befund #137) – 2026-09-25
+- Keine Empfängeradressen und Webhook-Antworten im Log (Audit-Befund #113) – 2026-09-25
+- Schmückungen und Alt-Produktionsplan in Auskunft und Löschen (Audit-Befund #117) – 2026-09-25
+- Auskunft ohne Daten Dritter: Mitarbeiter und Provision (Audit-Befunde #115, #116) – 2026-09-25
+- Duplikaterkennung: Regel wie im Server, Import vollständig, Dezimalkomma (Audit-Befund #123, Nachtrag) – 2026-09-25
+- Duplikaterkennung: Browser und Server rechnen Zeichen für Zeichen gleich (Audit-Befund #123) – 2026-09-25
+- E-Mail-Anlagen: klare Absage statt Serverfehler (Audit-Befund #112) – 2026-09-25
+- Bedingte Felder: Maske und PDF entscheiden gleich (Audit-Befund #124) – 2026-09-25
+- Empfängeradressen überleben die Löschung nicht mehr (Audit-Befund #83) – 2026-09-25
+- Frachtdokumente gehen mit der Fracht, Dateien nur aus der Ablage (Audit-Befunde #84, #110) – 2026-09-25
+- Neue Lieferadresse läuft durch das Adressmodell (Audit-Befund #127) – 2026-09-25
+- Hintergrund-Worker endet vor der Datenbankverbindung (Audit-Befund #125) – 2026-09-25
+- Neue Passwörter höchstens 72 Byte (Audit-Befund #102) – 2026-09-25
+- Sammellöschung läuft unter dem Recht „Löschen“ (Audit-Befund #100) – 2026-09-25
+- Login-Bremse glaubt X-Forwarded-For nicht mehr blind (Audit-Befund #98) – 2026-09-25
+- Download-Token gilt nur noch zum Abrufen (Audit-Befund #97) – 2026-09-25
+- Lagerbestand zeigte dieselbe Ware in zwei Zeilen – 2026-09-25
+- Übergabe geplanter Auslagerungen respektiert eine aufgehobene Planung (Audit-Befund #129) – 2026-09-25
+- Belegnummern tragen das deutsche Kalenderjahr (Audit-Befund #126) – 2026-09-25
+- Abgelehnte Versuche verbrauchen keine Belegnummer mehr (Audit-Befund #122) – 2026-09-25
+- Anmeldeprotokoll (Audit-Befund #79) – 2026-09-25
+- bcrypt im Threadpool, Anmeldungen halten den Server nicht mehr an (Audit-Befund #99) – 2026-09-25
+- Uploads begrenzt gelesen und am Inhalt erkannt, Rumpfgrößen je Pfad (Audit-Befunde #91, #92) – 2026-09-25
+- Werte vor dem Schreiben geprüft, Anfragen-Übersichten fallen nicht mehr aus (Audit-Befund #76) – 2026-09-25
+- Beleg-PDFs nur noch im Speicher (Audit-Befund #103) – 2026-09-25
+- Belege führen `created_at` als Datum, Übersichten sortieren richtig (Audit-Befund #88) – 2026-09-25
+- Je E-Mail-Adresse genau ein Zugang (Audit-Befund #101) – 2026-09-25
+- Versandbremse und Schutz vor Doppelversand (Audit-Befund #94) – 2026-09-25
+- Transporttabelle im Angebots-PDF escaped (Audit-Befund #74) – 2026-09-25
+- Gespeicherte Stammdaten escaped im Mail-HTML (Audit-Befund #72) – 2026-09-25
+- Gescheiterte Auslagerung bucht den Bestand zurück (Audit-Befund #128) – 2026-09-25
+- Firmenkunden in Mahnwesen und Provision mit Firmennamen (Audit-Befund #130) – 2026-09-24
+- NaN, Infinity und negative Beträge abgewiesen (Audit-Befund #77) – 2026-09-24
+- Ausgeschiedene Mitarbeiter keine internen Empfänger mehr (Audit-Befund #93) – 2026-09-24
+- Einkaufsanfrage-Mail nur an einen Lieferanten, serverseitig (Audit-Befund #140) – 2026-09-24
+- Status als feste Werte, Lagerware nicht per PUT verschiebbar (Audit-Befund #78) – 2026-09-24
+- Keine zweite AB und keine zweite Logistikposition bei gleichzeitigen Klicks (Audit-Befund #87) – 2026-09-24
+- Mongo-Operatoren über Umwege abgefangen, Sucher verfolgt den Datenfluss (Audit-Befund #75) – 2026-09-24
+- Keine Source Maps im Frontend-Image (Audit-Befund #70) – 2026-09-24
+- Kontosperre je Herkunft, kein Aussperr-Werkzeug mehr (Audit-Befund #82) – 2026-09-24
+- Passwortwechsel gebremst wie der Login (Audit-Befund #81) – 2026-09-24
+- Dev-Stack verschickt keine echte Post (Audit-Befund #71) – 2026-09-24
+- Auto-Rechnung zu einer Fracht ohne Kunde (Audit-Befund #139) – 2026-09-24
+- Passwortwechsel beendet alle Sitzungen (Audit-Befund #80) – 2026-09-24
+- Abweichungs-Mail baut der Server, kein Quelltext mehr beim Kunden (Audit-Befund #73) – 2026-09-24
+- Muster werden genau einmal gebucht (Audit-Befund #86) – 2026-09-24
+- Gutschrift verrechnen tilgt die Rechnung, nur beim eigenen Kunden (Audit-Befund #89) – 2026-09-24
+- Bestandskorrektur nur auf den gesehenen Stand (Audit-Befund #69) – 2026-09-24
+- Zahlungen nur auf zahlbare Rechnungen und nur einmal (Audit-Befund #68) – 2026-09-24
+- Rechnungs-Mail escaped Freitext und Kundennamen (Audit-Befund #65) – 2026-09-24
+- Lagerware aus der AB geht nur einmal aus dem Lager (Audit-Befund #62) – 2026-09-24
+- Dieselbe Ware nur in einer Fracht (Audit-Befund #64) – 2026-09-24
+- Rechnungen aus versandter Ware bepreisen je Position (Audit-Befund #67) – 2026-09-24
+- FastAPI, Starlette und python-multipart gehoben (Audit-Befund #96, erreichbarer Teil) – 2026-09-24
+- Lieferscheinnummer aus dem Zähler (Audit-Befund #66) – 2026-09-24
+- Vorkasse nur noch über den eigenen Weg (Audit-Befund #60) – 2026-09-24
+- Je Fracht höchstens eine Ausgangsrechnung (Audit-Befund #63) – 2026-09-24
+- Bestellung speichern löscht den Wareneingang nicht mehr (Audit-Befund #61) – 2026-09-24
 - Angebot und Auftragsbestätigung rechnen die Fracht mit – 2026-09-18
 - Die Frachtkosten werden berechnet – 2026-09-18
 - Die Rechnung behält den Bezug zum Vorgang – 2026-09-18

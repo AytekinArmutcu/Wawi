@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import DOMPurify from 'dompurify';
+import { sanitizeMailPreview } from '../../../utils/mailPreview';
 import { Mail } from 'lucide-react';
 import { Input } from '../../ui/input';
 import { Button } from '../../ui/button';
@@ -68,14 +68,30 @@ const DeviationEmailModal = ({ item, apiClient, onClose, onSuccess }) => {
 
   const onLangChange = (l) => { setLang(l); loadPreview(l); };
 
-  const buildHtml = () => {
-    const introHtml = intro.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '</p><p>');
-    let table = '<table style="border-collapse:collapse;margin:16px 0;">';
-    for (const r of rows) {
-      table += `<tr><td style="padding:4px 12px;border:1px solid #ddd;"><strong>${r.label}</strong></td><td style="padding:4px 12px;border:1px solid #ddd;">${r.value}</td></tr>`;
+  // Nur Textteile - das HTML baut der Server (AUDIT.md #73). Vorher baute
+  // dieser Dialog es selbst; der Server escaped den Rumpf aber vollständig,
+  // und beim Kunden kam sichtbarer Quelltext an, während die Vorschau hier
+  // das gerenderte HTML zeigte.
+  const parts = () => ({
+    intro_text: intro,
+    table_rows: rows,
+    closing_text: closing,
+    sign_off: signOff,
+    company_name: company,
+  });
+
+  // Die Vorschau kommt vom selben Server-Code wie die Mail, damit sie nie
+  // wieder etwas anderes zeigt als das, was verschickt wird.
+  const [previewHtml, setPreviewHtml] = useState('');
+  const showPreview = async () => {
+    setTab('preview');
+    setPreviewHtml('');
+    try {
+      const res = await apiClient.post('/warehouse/incoming/deviation-email-render', parts());
+      setPreviewHtml(res.data.html);
+    } catch (err) {
+      toast({ title: 'Vorschau fehlgeschlagen', description: err?.response?.data?.detail, variant: 'destructive' });
     }
-    table += '</table>';
-    return `<p>${introHtml}</p>${table}<p>${closing}</p><p>${signOff}</p>${company ? `<p>${company}</p>` : ''}`;
   };
 
   const send = async () => {
@@ -84,7 +100,7 @@ const DeviationEmailModal = ({ item, apiClient, onClose, onSuccess }) => {
       await apiClient.post('/warehouse/incoming/send-deviation-email', {
         to_email: to,
         subject,
-        body: buildHtml(),
+        ...parts(),
         order_id: it?.order_id,
         item_index: it?.item_index,
       });
@@ -132,7 +148,7 @@ const DeviationEmailModal = ({ item, apiClient, onClose, onSuccess }) => {
               <div className="border rounded-lg overflow-hidden">
                 <div className="flex border-b bg-gray-50">
                   <button className={`px-4 py-2 text-xs font-medium ${tab === 'edit' ? 'bg-white border-b-2 border-gray-900 text-gray-900' : 'text-gray-500'}`} onClick={() => setTab('edit')}>Bearbeiten</button>
-                  <button className={`px-4 py-2 text-xs font-medium ${tab === 'preview' ? 'bg-white border-b-2 border-gray-900 text-gray-900' : 'text-gray-500'}`} onClick={() => setTab('preview')}>Vorschau</button>
+                  <button className={`px-4 py-2 text-xs font-medium ${tab === 'preview' ? 'bg-white border-b-2 border-gray-900 text-gray-900' : 'text-gray-500'}`} onClick={showPreview}>Vorschau</button>
                 </div>
                 {tab === 'edit' ? (
                   <div className="p-4 space-y-4">
@@ -169,7 +185,7 @@ const DeviationEmailModal = ({ item, apiClient, onClose, onSuccess }) => {
                     </div>
                   </div>
                 ) : (
-                  <div className="p-4 text-sm bg-white min-h-[280px]" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(buildHtml()) }} />
+                  <div className="p-4 text-sm bg-white min-h-[280px]" data-testid="deviation-email-preview" dangerouslySetInnerHTML={{ __html: sanitizeMailPreview(previewHtml) }} />
                 )}
               </div>
             </div>

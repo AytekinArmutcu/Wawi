@@ -14,13 +14,18 @@ from models import (
     SalesFolder, SalesFolderCreate, SalesFolderUpdate,
     QuoteFolder, QuoteFolderCreate, QuoteFolderUpdate,
     ConfirmationFolder, ConfirmationFolderCreate, ConfirmationFolderUpdate,
-    InquiryTranslation, InquiryTranslationCreate,
     RunningSheet, RunningSheetCreate,
     OrderConfirmation,
     DecoratedArticle, DecoratedArticleCreate
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
+from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
+    loeschen,
+    lesbare, validiere_gegen,
+    assert_keine_negativen_betraege,
+    ab_anlage_sperre,
+    as_ids, optional_id,
     get_db, get_current_user,
     generate_inquiry_number, generate_quote_number,
     prepare_inquiry_for_mongo, ensure_item_ids, generate_customer_number,
@@ -36,9 +41,10 @@ from .helpers import (
     protokoll, protokolliere, protokolliere_viele, pruefe_empfaenger,
     laufzettel_zu_beleg,
     empfaenger_liste, pruefe_empfaenger_liste,
-    assert_ordner_verwaltbar, assert_ordner_zuweisbar,
+    assert_ordner_zuweisbar, Ordnerart, ordner_routen,
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
+    bewahre_entnahmen, entnahme_bedingung,
 )
 from utils.pricing import (calculate_item_total, effective_quantity, frachtbetrag,
                           recalculate_totals, sum_cliche)
@@ -306,6 +312,7 @@ async def create_sales_inquiry(inquiry_data: SalesInquiryCreate, current_user: U
     customer = await db.customers.find_one({"id": inquiry_data.customer_id})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    await loeschen.assert_kunde_aktiv(db, kunde=customer)
     
     customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}"
     
@@ -365,7 +372,8 @@ async def get_sales_inquiries(antwort: Response, q: str = "", jahr: int = 0,
     )
     inquiries = await uebersicht(db, "sales_inquiries", filter_, antwort=antwort,
                                  skip=skip, limit=limit)
-    return [SalesInquiry(**inquiry) for inquiry in inquiries]
+    # Ein unlesbarer Beleg riss vorher die ganze Uebersicht mit (AUDIT.md #76).
+    return lesbare(inquiries, SalesInquiry, antwort=antwort, nummernfeld="inquiry_number")
 
 
 @router.get("/sales-inquiries/{inquiry_id}", response_model=SalesInquiry)
@@ -418,7 +426,7 @@ async def set_sales_inquiry_folder(inquiry_id: str, data: dict = Body(...),
     if not inquiry:
         raise HTTPException(status_code=404, detail="Verkaufsanfrage nicht gefunden")
 
-    folder_id = data.get("folder_id")
+    folder_id = optional_id(data.get("folder_id"), "folder_id")
     await assert_ordner_zuweisbar(db, "sales_folders", folder_id, current_user)
 
     folder_name = None
@@ -493,169 +501,26 @@ async def delete_sales_inquiry(inquiry_id: str, current_user: User = Depends(get
 
 
 # ============================================================================
-# SALES FOLDER ROUTES
+# ORDNER (Verkaufsanfragen, Angebote, Auftragsbestaetigungen)
 # ============================================================================
+#
+# Die vier Endpunkte je Ordnerart kommen aus `helpers.ordner_routen`; bis
+# 2026-09-25 standen sie hier dreimal wortgleich. Sie haengen an diesem Router,
+# damit der Modul-Waechter `sales` sie schuetzt.
 
-def _visible_folder_query(current_user: User) -> dict:
-    """Folders are private per creator unless is_public=True."""
-    return {"$or": [{"is_public": True}, {"created_by": current_user.id}]}
-
-
-@router.post("/sales-folders", response_model=SalesFolder)
-async def create_sales_folder(folder_data: SalesFolderCreate, current_user: User = Depends(get_current_user)):
-    """Create a new sales folder"""
-    db = get_db()
-    folder = SalesFolder(**folder_data.dict(), created_by=current_user.id)
-    await db.sales_folders.insert_one(folder.dict())
-    return folder
-
-
-@router.get("/sales-folders", response_model=List[SalesFolder])
-async def get_sales_folders(current_user: User = Depends(get_current_user)):
-    """Get sales folders visible to the current user (own + public)."""
-    db = get_db()
-    folders = await db.sales_folders.find(_visible_folder_query(current_user), {"_id": 0}).to_list(1000)
-    return [SalesFolder(**folder) for folder in folders]
-
-
-@router.put("/sales-folders/{folder_id}", response_model=SalesFolder)
-async def update_sales_folder(folder_id: str, data: SalesFolderUpdate, current_user: User = Depends(get_current_user)):
-    """Rename or toggle visibility of a sales folder (owner only)."""
-    db = get_db()
-    folder = await db.sales_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    updates = {k: v for k, v in data.dict().items() if v is not None}
-    if updates:
-        await db.sales_folders.update_one({"id": folder_id}, {"$set": updates})
-    updated = await db.sales_folders.find_one({"id": folder_id}, {"_id": 0})
-    return SalesFolder(**updated)
-
-
-@router.delete("/sales-folders/{folder_id}")
-async def delete_sales_folder(folder_id: str, current_user: User = Depends(get_current_user)):
-    """Delete a sales folder (owner only)."""
-    db = get_db()
-    folder = await db.sales_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-
-    # Clear folder reference on inquiries
-    await db.sales_inquiries.update_many(
-        {"folder_id": folder_id},
-        {"$set": {"folder_id": None, "folder_name": None}}
-    )
-    await db.sales_folders.delete_one({"id": folder_id})
-    return {"message": "Folder deleted successfully"}
-
-
-# ============================================================================
-# QUOTE FOLDER ROUTES
-# ============================================================================
-
-@router.post("/quote-folders", response_model=QuoteFolder)
-async def create_quote_folder(folder_data: QuoteFolderCreate, current_user: User = Depends(get_current_user)):
-    """Create a new quote folder"""
-    db = get_db()
-    folder = QuoteFolder(**folder_data.dict(), created_by=current_user.id)
-    await db.quote_folders.insert_one(folder.dict())
-    return folder
-
-
-@router.get("/quote-folders", response_model=List[QuoteFolder])
-async def get_quote_folders(current_user: User = Depends(get_current_user)):
-    """Get quote folders visible to the current user (own + public)."""
-    db = get_db()
-    folders = await db.quote_folders.find(_visible_folder_query(current_user), {"_id": 0}).to_list(1000)
-    return [QuoteFolder(**folder) for folder in folders]
-
-
-@router.put("/quote-folders/{folder_id}", response_model=QuoteFolder)
-async def update_quote_folder(folder_id: str, data: QuoteFolderUpdate, current_user: User = Depends(get_current_user)):
-    """Rename or toggle visibility of a quote folder (owner only)."""
-    db = get_db()
-    folder = await db.quote_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    updates = {k: v for k, v in data.dict().items() if v is not None}
-    if updates:
-        await db.quote_folders.update_one({"id": folder_id}, {"$set": updates})
-    updated = await db.quote_folders.find_one({"id": folder_id}, {"_id": 0})
-    return QuoteFolder(**updated)
-
-
-@router.delete("/quote-folders/{folder_id}")
-async def delete_quote_folder(folder_id: str, current_user: User = Depends(get_current_user)):
-    """Delete a quote folder (owner only)."""
-    db = get_db()
-    folder = await db.quote_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-
-    await db.sales_quotes.update_many(
-        {"folder_id": folder_id},
-        {"$set": {"folder_id": None}}
-    )
-    await db.quote_folders.delete_one({"id": folder_id})
-    return {"message": "Folder deleted successfully"}
-
-
-# ============================================================================
-# CONFIRMATION FOLDER ROUTES (Auftragsbestätigungen)
-# ============================================================================
-
-@router.post("/confirmation-folders", response_model=ConfirmationFolder)
-async def create_confirmation_folder(folder_data: ConfirmationFolderCreate, current_user: User = Depends(get_current_user)):
-    """Create a new order-confirmation folder."""
-    db = get_db()
-    folder = ConfirmationFolder(**folder_data.dict(), created_by=current_user.id)
-    await db.confirmation_folders.insert_one(folder.dict())
-    return folder
-
-
-@router.get("/confirmation-folders", response_model=List[ConfirmationFolder])
-async def get_confirmation_folders(current_user: User = Depends(get_current_user)):
-    """Get order-confirmation folders visible to the current user (own + public)."""
-    db = get_db()
-    folders = await db.confirmation_folders.find(_visible_folder_query(current_user), {"_id": 0}).to_list(1000)
-    return [ConfirmationFolder(**folder) for folder in folders]
-
-
-@router.put("/confirmation-folders/{folder_id}", response_model=ConfirmationFolder)
-async def update_confirmation_folder(folder_id: str, data: ConfirmationFolderUpdate, current_user: User = Depends(get_current_user)):
-    """Rename or toggle visibility of a confirmation folder (owner only)."""
-    db = get_db()
-    folder = await db.confirmation_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    updates = {k: v for k, v in data.dict().items() if v is not None}
-    if updates:
-        await db.confirmation_folders.update_one({"id": folder_id}, {"$set": updates})
-    updated = await db.confirmation_folders.find_one({"id": folder_id}, {"_id": 0})
-    return ConfirmationFolder(**updated)
-
-
-@router.delete("/confirmation-folders/{folder_id}")
-async def delete_confirmation_folder(folder_id: str, current_user: User = Depends(get_current_user)):
-    """Delete a confirmation folder (owner only)."""
-    db = get_db()
-    folder = await db.confirmation_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-
-    await db.order_confirmations.update_many(
-        {"folder_id": folder_id},
-        {"$set": {"folder_id": None, "folder_name": None}}
-    )
-    await db.confirmation_folders.delete_one({"id": folder_id})
-    return {"message": "Folder deleted successfully"}
-
+ordner_routen(router, Ordnerart(
+    pfad="sales-folders", einzahl="sales_folder", sammlung="sales_folders",
+    belege="sales_inquiries",
+    modell=SalesFolder, anlegen=SalesFolderCreate, aendern=SalesFolderUpdate))
+ordner_routen(router, Ordnerart(
+    pfad="quote-folders", einzahl="quote_folder", sammlung="quote_folders",
+    belege="sales_quotes", name_am_beleg=False,
+    modell=QuoteFolder, anlegen=QuoteFolderCreate, aendern=QuoteFolderUpdate))
+ordner_routen(router, Ordnerart(
+    pfad="confirmation-folders", einzahl="confirmation_folder",
+    sammlung="confirmation_folders", belege="order_confirmations",
+    modell=ConfirmationFolder, anlegen=ConfirmationFolderCreate,
+    aendern=ConfirmationFolderUpdate))
 
 
 # ============================================================================
@@ -672,10 +537,13 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
     Schritte greift auf eine Anfrage zurück.
     """
     db = get_db()
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(quote_data.model_dump())
 
     customer = await db.customers.find_one({"id": quote_data.customer_id}, {"_id": 0})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    await loeschen.assert_kunde_aktiv(db, kunde=customer)
     if not quote_data.items:
         raise HTTPException(status_code=400, detail="Ein Angebot braucht mindestens eine Position")
 
@@ -718,7 +586,7 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
         "valid_until": quote_data.valid_until,
         "status": "draft",
         "approved": False,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id,
     }
 
@@ -792,7 +660,7 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     die Anfragen — der Sammelbeleg stammt aus mehreren.
     """
     db = get_db()
-    quote_ids = data.get("quote_ids") or []
+    quote_ids = as_ids(data.get("quote_ids"), "quote_ids")
 
     if len(quote_ids) < 2:
         raise HTTPException(status_code=400, detail="Mindestens 2 Angebote zum Kombinieren erforderlich")
@@ -834,9 +702,7 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
     if not customer:
         raise HTTPException(status_code=404, detail="Kunde nicht gefunden")
-
-    quote_number = await generate_quote_number()
-    project_number = await generate_project_number()
+    await loeschen.assert_kunde_aktiv(db, kunde=customer)
 
     combined_items = []
     notiz_teile = []
@@ -867,8 +733,9 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     erste = quotes[0]
     combined = {
         "id": str(uuid.uuid4()),
-        "quote_number": quote_number,
-        "project_number": project_number,
+        # Die Nummern kommen erst nach der Vorabpruefung (AUDIT.md #122).
+        "quote_number": "",
+        "project_number": "",
         "customer_id": customer_id,
         "customer_name": erste.get("customer_name"),
         "folder_id": erste.get("folder_id"),
@@ -883,7 +750,7 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         "delivery_address": erste.get("delivery_address"),
         "payment_terms": erste.get("payment_terms"),
         "delivery_terms": erste.get("delivery_terms"),
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id,
     }
     backfill_customer_data(combined, customer)
@@ -902,6 +769,14 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         SalesQuote(**combined)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Sammelangebot unvollständig: {exc}") from exc
+
+    # Nummern erst nach allen Pruefungen ziehen (AUDIT.md #122) - sonst
+    # verbrauchte jeder abgelehnte Versuch eine Angebots- und eine
+    # Projektnummer, und die Luecke liesse sich nicht erklaeren.
+    quote_number = await generate_quote_number()
+    project_number = await generate_project_number()
+    combined["quote_number"] = quote_number
+    combined["project_number"] = project_number
 
     # **Erst reservieren, dann einfuegen** (AUDIT.md #15). Vorher lief es
     # andersherum, und der Status stand nur in einer vorgelagerten Pruefung,
@@ -1026,6 +901,11 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     # Nur bearbeitbare Felder (AUDIT.md #4). Vorher war jedes Feld
     # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
     quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
+    # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): sonst faellt der
+    # Beleg erst auf der Detailseite mit 500 (`response_model=SalesQuote`).
+    validiere_gegen(SalesQuote, existing, quote_data)
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(quote_data)
     assert_status_transition(quote_data, existing, QUOTE_GESCHUETZTE_STATUS, "Angebot")
     # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
     # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
@@ -1160,87 +1040,6 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
 
 
 # ============================================================================
-# TRANSLATION ROUTES
-# ============================================================================
-
-@router.post("/sales-inquiries/{inquiry_id}/translations", response_model=InquiryTranslation)
-async def create_inquiry_translation(inquiry_id: str, translation_data: InquiryTranslationCreate, current_user: User = Depends(get_current_user)):
-    """Create or update a translation for an inquiry"""
-    db = get_db()
-    
-    inquiry = await db.sales_inquiries.find_one({"id": inquiry_id})
-    if not inquiry:
-        raise HTTPException(status_code=404, detail="Sales inquiry not found")
-    
-    # Check if translation already exists
-    existing = await db.inquiry_translations.find_one({
-        "inquiry_id": inquiry_id,
-        "language": translation_data.language
-    })
-    
-    if existing:
-        # Update existing translation
-        await db.inquiry_translations.update_one(
-            {"id": existing["id"]},
-            {"$set": {
-                "notes": translation_data.notes,
-                "items": translation_data.items,
-                "updated_at": datetime.now(timezone.utc)
-            }}
-        )
-        updated = await db.inquiry_translations.find_one({"id": existing["id"]})
-        return InquiryTranslation(**updated)
-    else:
-        # Create new translation
-        translation = InquiryTranslation(
-            inquiry_id=inquiry_id,
-            **translation_data.dict()
-        )
-        await db.inquiry_translations.insert_one(translation.dict())
-        return translation
-
-
-@router.get("/sales-inquiries/{inquiry_id}/translations")
-async def get_inquiry_translations(inquiry_id: str, current_user: User = Depends(get_current_user)):
-    """Get all translations for an inquiry"""
-    db = get_db()
-    translations = await db.inquiry_translations.find({"inquiry_id": inquiry_id}, {"_id": 0}).to_list(100)
-    return translations
-
-
-@router.get("/sales-inquiries/{inquiry_id}/translations/{language}", response_model=InquiryTranslation)
-async def get_inquiry_translation(inquiry_id: str, language: str, current_user: User = Depends(get_current_user)):
-    """Get a specific translation for an inquiry"""
-    db = get_db()
-    
-    translation = await db.inquiry_translations.find_one({
-        "inquiry_id": inquiry_id,
-        "language": language
-    })
-    
-    if not translation:
-        raise HTTPException(status_code=404, detail="Translation not found")
-    
-    return InquiryTranslation(**translation)
-
-
-@router.delete("/sales-inquiries/{inquiry_id}/translations/{language}")
-async def delete_inquiry_translation(inquiry_id: str, language: str, current_user: User = Depends(get_current_user)):
-    """Delete a translation"""
-    db = get_db()
-    
-    result = await db.inquiry_translations.delete_one({
-        "inquiry_id": inquiry_id,
-        "language": language
-    })
-    
-    if result.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Translation not found")
-    
-    return {"message": "Translation deleted successfully"}
-
-
-# ============================================================================
 # RUNNING SHEET ROUTES
 # ============================================================================
 
@@ -1349,6 +1148,12 @@ async def get_order_confirmation(confirmation_id: str, current_user: User = Depe
     return await mit_namen(db, confirmation)
 
 
+#: Status einer Auftragsbestaetigung (AUDIT.md #78): die Auswahl der
+#: Detailseite, `confirmed` aus "Bestellt", `draft` aus "Angebot -> AB" und
+#: `pending` aus der Schnellanlage einer Bestellung.
+AB_STATUS = ("draft", "pending", "confirmed", "sent", "cancelled")
+
+
 @router.put("/order-confirmations/{confirmation_id}")
 async def update_order_confirmation(confirmation_id: str, confirmation_data: dict, current_user: User = Depends(get_current_user)):
     """Update an order confirmation"""
@@ -1362,6 +1167,27 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
     # `audit_log` und `folder_name` setzt der Endpunkt selbst und stehen
     # deshalb auf der Sperrliste.
     confirmation_data = filter_update(confirmation_data, OrderConfirmation, CONFIRMATION_GESPERRT)
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(confirmation_data)
+    # Nur die Status, die es gibt (AUDIT.md #78) - vorher nahm das Feld jeden
+    # Text, und eine AB mit unbekanntem Status fiel aus jedem Filter.
+    # Geprueft wird nur ein **Wechsel** - ein Altbeleg mit exotischem Status
+    # laesst sich weiter speichern, ohne ihn anzufassen.
+    if ("status" in confirmation_data
+            and confirmation_data["status"] != existing.get("status")
+            and confirmation_data["status"] not in AB_STATUS):
+        raise HTTPException(
+            status_code=422,
+            detail=f"status: erlaubt sind {', '.join(AB_STATUS)}",
+        )
+    # Die Entnahmefelder gehoeren `pick-stock` (AUDIT.md #62): aus ihnen
+    # rechnet die naechste Auslagerung die offene Menge. Und eine bereits
+    # ausgelagerte Position darf nicht verschwinden - neu angelegt gaelte sie
+    # als nicht entnommen.
+    items_geaendert = "items" in confirmation_data and confirmation_data["items"] is not None
+    if items_geaendert:
+        confirmation_data["items"] = bewahre_entnahmen(
+            confirmation_data["items"], existing.get("items") or [])
     # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
     # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
     # Uebersicht und taucht beim Besitzer unerwartet auf.
@@ -1396,7 +1222,20 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
         db, confirmation_data.get("items"),
         confirmation_data.get("customer_id") or existing.get("customer_id"), current_user,
     )
-    await db.order_confirmations.update_one({"id": confirmation_id}, {"$set": confirmation_data})
+    # Wird das Positions-Array ersetzt, nur solange die Entnahmen noch so
+    # stehen wie gelesen. Sonst ginge eine zwischenzeitliche Auslagerung
+    # (`$inc` in `pick-stock`) verloren, und dieselbe Ware liesse sich ein
+    # zweites Mal entnehmen.
+    filter_ = {"id": confirmation_id}
+    if items_geaendert:
+        bedingung = entnahme_bedingung(existing.get("items") or [])
+        if bedingung:
+            filter_["$and"] = bedingung
+    geschrieben = await db.order_confirmations.update_one(filter_, {"$set": confirmation_data})
+    if geschrieben.matched_count == 0:
+        raise HTTPException(status_code=409, detail=(
+            "Waehrend des Bearbeitens wurde Ware aus dem Lager ausgelagert. "
+            "Bitte die Auftragsbestaetigung neu laden und die Aenderung wiederholen."))
     
     confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
     return confirmation
@@ -1584,6 +1423,7 @@ async def pick_confirmation_stock(
                 customer_id=customer_id,
                 transport_provider=transport_provider,
                 user_label=user_label,
+                user_id=current_user.id,
             )
         except HTTPException as exc:
             # Teilerfolge sind erlaubt – eine Position ohne Bestand darf die
@@ -1620,7 +1460,8 @@ async def pick_confirmation_stock(
             "quantity": consumed,
             "packing_item_id": outcome.get("new_item_id"),
             "picked_at": now.isoformat(),
-            "picked_by": user_label,
+            # Die ID, wie ueberall am Beleg (AUDIT.md #141).
+            "picked_by": current_user.id,
         }
         item["picked_quantity"] = int(item.get("picked_quantity") or 0) + consumed
         item["stock_picks"] = (item.get("stock_picks") or []) + [pick_eintrag]
@@ -1706,71 +1547,74 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
     # Die Gegenrichtung (Bestellung auf „bestellt") legt deshalb auch keine
     # zweite an, sondern übernimmt eine herrenlose AB dieses Angebots
     # (`helpers.adopt_orphan_confirmation`).
-    vorhandene = await confirmations_for_quote(db, quote_id)
-    if vorhandene:
-        nummern = ", ".join(c.get("confirmation_number") or "?" for c in vorhandene)
-        raise HTTPException(
-            status_code=400,
-            detail=(f"Zu diesem Angebot gibt es bereits die Auftragsbestätigung {nummern}. "
-                    "Eine zweite würde dieselben Positionen ein weiteres Mal bestätigen."),
-        )
+    # Pruefen und Anlegen je Angebot nacheinander (AUDIT.md #87): zwei
+    # gleichzeitige Klicks bestanden sonst beide die Pruefung.
+    async with ab_anlage_sperre(db, quote_id):
+        vorhandene = await confirmations_for_quote(db, quote_id)
+        if vorhandene:
+            nummern = ", ".join(c.get("confirmation_number") or "?" for c in vorhandene)
+            raise HTTPException(
+                status_code=400,
+                detail=(f"Zu diesem Angebot gibt es bereits die Auftragsbestätigung {nummern}. "
+                        "Eine zweite würde dieselben Positionen ein weiteres Mal bestätigen."),
+            )
 
-    confirmation_number = await generate_confirmation_number()
+        confirmation_number = await generate_confirmation_number()
 
-    # Recalculate totals
-    # Die Auftragsbestätigung bestätigt dem Kunden die **freigegebene** Menge —
-    # `quantity` trägt aber noch die angebotene Basismenge, die Freigabe steht in
-    # `selected_quantity`. Ohne diese Übernahme bestätigte die AB eine andere
-    # Menge als freigegeben (und der Auslager-Dialog rechnete mit der falschen).
-    items = [{**i, "quantity": effective_quantity(i)} for i in quote.get("items", [])]
-    quote_status = quote.get("status")
+        # Recalculate totals
+        # Die Auftragsbestätigung bestätigt dem Kunden die **freigegebene** Menge —
+        # `quantity` trägt aber noch die angebotene Basismenge, die Freigabe steht in
+        # `selected_quantity`. Ohne diese Übernahme bestätigte die AB eine andere
+        # Menge als freigegeben (und der Auslager-Dialog rechnete mit der falschen).
+        items = [{**i, "quantity": effective_quantity(i)} for i in quote.get("items", [])]
+        quote_status = quote.get("status")
 
-    # Fetch customer data for address and terms
-    customer = await db.customers.find_one({"id": quote.get("customer_id")}, {"_id": 0}) if quote.get("customer_id") else None
+        # Fetch customer data for address and terms
+        customer = await db.customers.find_one({"id": quote.get("customer_id")}, {"_id": 0}) if quote.get("customer_id") else None
 
-    subtotal, tax_amount, total_amount = recalculate_quote_totals(
-        items, quote_status, await load_cliche_multipliers(db), customer=customer,
-        transport_costs=await belegfracht(db, quote))
+        subtotal, tax_amount, total_amount = recalculate_quote_totals(
+            items, quote_status, await load_cliche_multipliers(db), customer=customer,
+            transport_costs=await belegfracht(db, quote))
 
-    # Use shared backfill on a temp copy to resolve delivery_address, payment_terms, delivery_terms
-    resolved = {
-        "delivery_address": quote.get("delivery_address"),
-        "payment_terms": quote.get("payment_terms"),
-        "delivery_terms": quote.get("delivery_terms"),
-    }
-    backfill_customer_data(resolved, customer)
-    delivery_address = resolved["delivery_address"]
-    payment_terms = resolved.get("payment_terms")
-    delivery_terms = resolved.get("delivery_terms")
+        # Use shared backfill on a temp copy to resolve delivery_address, payment_terms, delivery_terms
+        resolved = {
+            "delivery_address": quote.get("delivery_address"),
+            "payment_terms": quote.get("payment_terms"),
+            "delivery_terms": quote.get("delivery_terms"),
+        }
+        backfill_customer_data(resolved, customer)
+        delivery_address = resolved["delivery_address"]
+        payment_terms = resolved.get("payment_terms")
+        delivery_terms = resolved.get("delivery_terms")
     
-    confirmation = {
-        "id": str(uuid_module.uuid4()),
-        "confirmation_number": confirmation_number,
-        "project_number": quote.get("project_number"),
-        "sales_quote_id": quote_id,
-        "quote_number": quote.get("quote_number"),
-        "purchase_order_id": None,
-        "order_number": None,
-        "customer_id": quote.get("customer_id"),
-        "customer_name": quote.get("customer_name"),
-        "items": items,
-        "subtotal": subtotal,
-        "tax_amount": tax_amount,
-        "total_amount": total_amount,
-        "delivery_address": delivery_address,
-        "payment_terms": payment_terms,
-        "delivery_terms": delivery_terms,
-        "transport_costs": quote.get("transport_costs"),
-        "transport_provider": quote.get("transport_provider"),
-        "transport_calculation_data": quote.get("transport_calculation_data"),
-        "notes": quote.get("notes"),
-        "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
-        "status": "draft",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "created_by": current_user.id
-    }
+        confirmation = {
+            "id": str(uuid_module.uuid4()),
+            "confirmation_number": confirmation_number,
+            "project_number": quote.get("project_number"),
+            "sales_quote_id": quote_id,
+            "quote_number": quote.get("quote_number"),
+            "purchase_order_id": None,
+            "order_number": None,
+            "customer_id": quote.get("customer_id"),
+            "customer_name": quote.get("customer_name"),
+            "items": items,
+            "subtotal": subtotal,
+            "tax_amount": tax_amount,
+            "total_amount": total_amount,
+            "delivery_address": delivery_address,
+            "payment_terms": payment_terms,
+            "delivery_terms": delivery_terms,
+            "transport_costs": quote.get("transport_costs"),
+            "transport_provider": quote.get("transport_provider"),
+            "transport_calculation_data": quote.get("transport_calculation_data"),
+            "notes": quote.get("notes"),
+            "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
+            "status": "draft",
+            "created_at": datetime.now(timezone.utc),
+            "created_by": current_user.id
+        }
     
-    await db.order_confirmations.insert_one(confirmation)
+        await db.order_confirmations.insert_one(confirmation)
     
     # Auto-upgrade: Interessent → Kunde bei Auftragsbestätigung
     customer_id = quote.get("customer_id")
@@ -1831,7 +1675,7 @@ async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends
         "total_amount": total_amount,
         "notes": inquiry.get("notes"),
         "status": "draft",
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id
     }
     
@@ -1920,7 +1764,7 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
         "items": purchase_items,
         "notes": inquiry.get("notes"),
         "status": "pending",
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id
     }
     
@@ -1977,11 +1821,11 @@ async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_cu
     business_rules = await db.business_rules.find_one({}, {"_id": 0})
     
     html_content = pdf_service.generate_sales_quote_html(quote, customer_data, business_rules=business_rules)
-    pdf_path = pdf_service.generate_pdf(html_content, f"quote_{quote['quote_number']}.pdf", "/tmp/quotes")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
     
     # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
     # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
-    return inline_pdf(pdf_path, f"Angebot_{quote['quote_number']}.pdf")
+    return inline_pdf(pdf, f"Angebot_{quote['quote_number']}.pdf")
 
 
 async def render_quote_email(db, doc: dict, language: str, message: str):
@@ -2036,7 +1880,7 @@ async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(def
 
 
 @router.post("/sales-quotes/{quote_id}/send-email")
-async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send sales quote via email"""
     from services import email_service, pdf_service
 
@@ -2053,6 +1897,10 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     recipient_emails = empfaenger_liste(email_data)
     herkuenfte = await pruefe_empfaenger_liste(
         db, recipient_emails, current_user, kunden_ids=(quote.get("customer_id"),))
+
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94).
+    await schutz.pruefen(db, current_user, belegart="sales_quote", beleg_id=quote_id,
+                         empfaenger=recipient_emails, beleg="Das Angebot")
 
     language = email_data.get("language", "de")
     subject = clean_subject(email_data.get("subject"), f"Angebot {quote['quote_number']}")
@@ -2093,7 +1941,7 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         db, "sales_quote", quote_id, email_data.get("selected_file_ids")))
 
     # Add saved attachments
-    attachment_ids = email_data.get("attachment_ids", [])
+    attachment_ids = as_ids(email_data.get("attachment_ids"), "attachment_ids")
     for att_id in attachment_ids:
         att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
         if att and att.get("file_data"):
@@ -2154,9 +2002,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
-    
-    order_number = await generate_purchase_order_number()
-    
+
     # Check: Angebot muss freigegeben oder bereits bestellt sein
     if quote.get("status") not in ("approved", "ordered"):
         raise HTTPException(status_code=400, detail="Angebot muss zuerst freigegeben werden, bevor eine Bestellung erstellt werden kann")
@@ -2406,6 +2252,13 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         delivery_year = datetime.now(timezone.utc).year
     
     # Group items by supplier_id
+    # Die Nummer erst **nach** allen Pruefungen ziehen (AUDIT.md #122). Vorher
+    # stand sie ganz oben: jeder abgelehnte Versuch - nicht freigegeben,
+    # schon bestellt, nichts zu bestellen - verbrauchte eine BEST-Nummer, und
+    # die Luecke im Nummernkreis liess sich anders als nach einer Loeschung
+    # nicht erklaeren (CLAUDE.md 5.3).
+    order_number = await generate_purchase_order_number()
+
     from collections import defaultdict
     supplier_groups = defaultdict(list)
     for item in processed_items:
@@ -2435,7 +2288,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             "status": "draft",
             "delivery_week": delivery_week,
             "delivery_year": delivery_year,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(timezone.utc),
             "created_by": current_user.id
         }
         await db.purchase_orders.insert_one(order)
@@ -2470,7 +2323,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                 "status": "draft",
                 "delivery_week": delivery_week,
                 "delivery_year": delivery_year,
-                "created_at": datetime.now(timezone.utc).isoformat(),
+                "created_at": datetime.now(timezone.utc),
                 "created_by": current_user.id
             }
             await db.purchase_orders.insert_one(order)
@@ -2672,9 +2525,9 @@ async def get_running_sheet_pdf(sheet_id: str, current_user: User = Depends(get_
     sheet_number = sheet.get('sheet_number') or sheet.get('quote_number') or sheet.get('id', 'unknown')
     
     html_content = pdf_service.generate_running_sheet_html(sheet)
-    pdf_path = pdf_service.generate_pdf(html_content, f"running_sheet_{sheet_number}.pdf", "/tmp/running_sheets")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
     
-    return inline_pdf(pdf_path, f"Laufzettel_{sheet_number}.pdf")
+    return inline_pdf(pdf, f"Laufzettel_{sheet_number}.pdf")
 
 
 @router.get("/running-sheets/by-quote/{quote_id}/pdf")
@@ -2695,9 +2548,9 @@ async def get_running_sheet_by_quote_pdf(quote_id: str, current_user: User = Dep
     sheet_number = sheet.get('sheet_number') or sheet.get('quote_number') or sheet.get('id', 'unknown')
     
     html_content = pdf_service.generate_running_sheet_html(sheet)
-    pdf_path = pdf_service.generate_pdf(html_content, f"running_sheet_{sheet_number}.pdf", "/tmp/running_sheets")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
     
-    return inline_pdf(pdf_path, f"Laufzettel_{sheet_number}.pdf")
+    return inline_pdf(pdf, f"Laufzettel_{sheet_number}.pdf")
 
 
 # ============================================================================
@@ -2748,9 +2601,9 @@ async def get_order_confirmation_pdf(confirmation_id: str, current_user: User = 
     
     business_rules = await db.business_rules.find_one({}, {"_id": 0}) or {}
     html_content = pdf_service.generate_order_confirmation_html(confirmation, customer_data, business_rules=business_rules)
-    pdf_path = pdf_service.generate_pdf(html_content, f"confirmation_{confirmation['confirmation_number']}.pdf", "/tmp/confirmations")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
     
-    return inline_pdf(pdf_path, f"Auftragsbestaetigung_{confirmation['confirmation_number']}.pdf")
+    return inline_pdf(pdf, f"Auftragsbestaetigung_{confirmation['confirmation_number']}.pdf")
 
 
 @router.post("/order-confirmations/{confirmation_id}/email-preview")
@@ -2774,7 +2627,7 @@ async def preview_order_confirmation_email(confirmation_id: str, preview_data: d
 
 
 @router.post("/order-confirmations/{confirmation_id}/send-email")
-async def send_order_confirmation_email(confirmation_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+async def send_order_confirmation_email(confirmation_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send order confirmation via email"""
     from services import email_service, pdf_service
 
@@ -2789,6 +2642,10 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     herkuenfte = await pruefe_empfaenger_liste(
         db, recipient_emails, current_user,
         kunden_ids=(confirmation.get("customer_id"),))
+
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94).
+    await schutz.pruefen(db, current_user, belegart="order_confirmation", beleg_id=confirmation_id,
+                         empfaenger=recipient_emails, beleg="Die Auftragsbestaetigung")
 
     language = email_data.get("language", "de")
     subject = clean_subject(email_data.get("subject"), f"Auftragsbestätigung {confirmation['confirmation_number']}")
@@ -2827,7 +2684,7 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     attachments.extend(await resolve_selected_print_files(
         db, "order_confirmation", confirmation_id, email_data.get("selected_file_ids")))
 
-    attachment_ids = email_data.get("attachment_ids", [])
+    attachment_ids = as_ids(email_data.get("attachment_ids"), "attachment_ids")
     for att_id in attachment_ids:
         att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
         if att and att.get("file_data"):
@@ -2986,8 +2843,12 @@ async def create_decorated_article(data: DecoratedArticleCreate, current_user: U
     
     decorated_number, seq = await generate_decorated_number(data.variant_id)
     data_dict = data.dict()
-    data_dict["created_by"] = data.created_by or current_user.id
-    data_dict["created_by_name"] = data.created_by_name or f"{current_user.first_name} {current_user.last_name}".strip()
+    # Nur die ID, nie der Klarname (CLAUDE.md 5.11, AUDIT.md #117): ein
+    # gespeicherter Name ueberlebte die Pseudonymisierung des Mitarbeiters.
+    # Angezeigt wird der Name nirgends; wer ihn braucht, loest ihn mit
+    # `helpers.nutzer.mit_namen` beim Lesen auf.
+    data_dict["created_by"] = current_user.id
+    data_dict["created_by_name"] = None
     article = DecoratedArticle(
         **data_dict,
         decorated_number=decorated_number,
@@ -3005,7 +2866,8 @@ async def update_decorated_article(article_id: str, data: DecoratedArticleCreate
     existing = await db.decorated_articles.find_one({"id": article_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Decorated article not found")
-    update_data = data.dict()
+    # Wer sie angelegt hat, aendert ein Bearbeiten nicht.
+    update_data = data.dict(exclude={"created_by", "created_by_name"})
     update_data["updated_at"] = datetime.now(timezone.utc)
     await db.decorated_articles.update_one({"id": article_id}, {"$set": update_data})
     updated = await db.decorated_articles.find_one({"id": article_id}, {"_id": 0})

@@ -12,6 +12,7 @@ import DecorateArticleModal from './quote/DecorateArticleModal';
 import QuoteItemCard from './quote/QuoteItemCard';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 import { frachtbetrag } from './quote/quoteTotals';
+import { validierungstext } from '../../utils/apiClient';
 
 /**
  * Summen einer Auftragsbestätigung: Waren + Fracht.
@@ -137,7 +138,10 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       setEditing(false);
       loadData();
     } catch (error) {
-      toast({ title: "Fehler", description: "Speichern fehlgeschlagen", variant: "destructive" });
+      // Der Server lehnt z. B. ab, wenn waehrend des Bearbeitens ausgelagert
+      // wurde, und sagt, was zu tun ist (AUDIT.md #62).
+      const detail = error?.response?.data?.detail;
+      toast({ title: "Fehler", description: typeof detail === "string" ? detail : "Speichern fehlgeschlagen", variant: "destructive" });
     }
   };
 
@@ -214,13 +218,13 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       // grundverschieden und brauchen verschiedene Reaktionen: eine fachliche
       // Ablehnung (detail), ein Serverfehler (Status) oder gar keine Antwort
       // (Backend nicht erreichbar / neu gestartet).
-      const detail = error.response?.data?.detail;
-      const message = typeof detail === 'string' ? detail
-        : Array.isArray(detail)
-          ? detail.map((d) => `${(d.loc || []).slice(-1)[0]}: ${d.msg}`).join(', ')
-          : error.response
-            ? `Server antwortete mit ${error.response.status} ${error.response.statusText || ''}`.trim()
-            : `Keine Antwort vom Server – ${error.message}`;
+      // Eine Validierungsliste mit Feldnamen aus `detail_liste` (`apiClient`).
+      const { detail, detail_liste: liste } = error.response?.data || {};
+      const message = liste ? validierungstext(liste, { mitFeld: true })
+        : typeof detail === 'string' ? detail
+        : error.response
+          ? `Server antwortete mit ${error.response.status} ${error.response.statusText || ''}`.trim()
+          : `Keine Antwort vom Server – ${error.message}`;
       toast({ title: 'Auslagern fehlgeschlagen', description: message, variant: 'destructive', duration: 10000 });
       // Für die Fehlersuche im Browser
       console.error('pick-stock fehlgeschlagen', error.response?.status, error.response?.data || error.message);
@@ -258,7 +262,10 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
         toast({ title: "Entfernt", description: `Position ${item.article_name} entfernt.` });
         loadData();
       } catch (error) {
-        toast({ title: "Fehler", description: "Position konnte nicht entfernt werden.", variant: "destructive" });
+        // Eine bereits ausgelagerte Position laesst sich nicht entfernen; der
+        // Server nennt Position und Menge (AUDIT.md #62).
+        const detail = error?.response?.data?.detail;
+        toast({ title: "Fehler", description: typeof detail === "string" ? detail : "Position konnte nicht entfernt werden.", variant: "destructive" });
       }
     }
   };

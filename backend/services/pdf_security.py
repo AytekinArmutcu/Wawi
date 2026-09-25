@@ -29,13 +29,21 @@ from __future__ import annotations
 import html as _html
 import logging
 
-from weasyprint import default_url_fetcher
+from weasyprint.urls import URLFetcher
 
 logger = logging.getLogger(__name__)
 
 
 class BlockedResourceError(Exception):
     """Eine im PDF angeforderte Ressource wurde abgelehnt."""
+
+
+#: Laedt nur `data:`-Adressen und folgt keiner Weiterleitung (AUDIT.md #51).
+#: Seit WeasyPrint 68 die vorgesehene Schnittstelle; `default_url_fetcher`
+#: ist dort veraltet, faellt mit 69 weg und war der Weg der SSRF ueber
+#: Weiterleitungen (CVE-2025-68616). Der Filter davor bleibt: eine zweite,
+#: unabhaengige Sperre gegen alles ausser eingebetteten Daten.
+_NUR_DATA = URLFetcher(allowed_protocols={"data"}, allow_redirects=False)
 
 
 def restricted_url_fetcher(url: str, *args, **kwargs):
@@ -46,7 +54,7 @@ def restricted_url_fetcher(url: str, *args, **kwargs):
     Festplatte des Servers.
     """
     if url.startswith("data:"):
-        return default_url_fetcher(url, *args, **kwargs)
+        return _NUR_DATA.fetch(url)
     logger.warning("PDF: externe Ressource blockiert: %s", url[:120])
     raise BlockedResourceError(f"Externe Ressource im PDF blockiert: {url[:80]}")
 

@@ -244,7 +244,8 @@ def test_das_loeschen_kennt_keine_eigene_sammlungsliste():
 
 def test_die_kontakthistorie_und_die_dateien_gehen_ganz():
     """Angaben **ueber** die Person ohne Belegfunktion - samt Base64-Inhalt."""
-    assert set(loeschen.GANZ_WEG) == {"customer_history", "customer_files"}
+    # Seit AUDIT.md #117 auch die kundenspezifischen Schmueckungen.
+    assert set(loeschen.GANZ_WEG) == {"customer_history", "customer_files", "decorated_articles"}
     erfasst = {f.sammlung for f in auskunft.KUNDE}
     for sammlung in loeschen.GANZ_WEG:
         assert sammlung in erfasst, f"{sammlung} steht nicht in auskunft.KUNDE"
@@ -252,7 +253,8 @@ def test_die_kontakthistorie_und_die_dateien_gehen_ganz():
 
 def test_kein_endpunkt_loescht_einen_partner_noch_hart():
     """Der Sucher ueber die Routen: ein `delete_one`/`delete_many` auf
-    `customers`, `suppliers` oder `users` waere der alte Zustand."""
+    `customers`, `suppliers`, `users` oder (seit #85) `commission_partners`
+    waere der alte Zustand."""
     import re
 
     backend = Path(__file__).resolve().parents[1]
@@ -261,7 +263,7 @@ def test_kein_endpunkt_loescht_einen_partner_noch_hart():
         for nr, zeile in enumerate(datei.read_text(encoding="utf-8").splitlines(), 1):
             if zeile.lstrip().startswith("#"):
                 continue
-            if re.search(r"db\.(customers|suppliers|users)\.delete_(one|many)", zeile):
+            if re.search(r"db\.(customers|suppliers|users|commission_partners)\.delete_(one|many)", zeile):
                 offen.append(f"{datei.name}:{nr}: {zeile.strip()[:80]}")
     # `loeschen.py` selbst darf es - dort steht der gepruefte Weg.
     assert not offen, "harte Loeschung eines Geschaeftspartners:\n  " + "\n  ".join(offen)

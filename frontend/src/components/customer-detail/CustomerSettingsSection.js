@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { useToast } from '../../hooks/use-toast';
+import { ladefehler } from '../../utils/ladefehler';
 import { Input } from '../ui/input';
 
 const PAYMENT_TERMS = [
@@ -51,12 +53,23 @@ const CheckboxField = ({ editing, checked, onChange, label, customer, field }) =
 
 const CustomerSettingsSection = ({ editing, editForm, setEditForm, customer, apiClient }) => {
   const [partners, setPartners] = useState([]);
+  const { toast } = useToast();
 
   useEffect(() => {
     if (apiClient) {
-      apiClient.get('/commission-partners').then(res => setPartners(res.data || [])).catch(() => {});
+      apiClient.get('/commission-partners').then(res => setPartners(res.data || []))
+        .catch(ladefehler(toast, 'Handelsvertreter'));
     }
-  }, [apiClient]);
+  }, [apiClient, toast]);
+
+  // Gespeichert wird die ID des Handelsvertreters, angezeigt sein Name
+  // (AUDIT.md #85, #48). Steht am Kunden etwas, das nicht in der Liste ist -
+  // ein geloeschter Vertreter oder ein nicht zugeordneter Altname -, bleibt es
+  // als eigener Eintrag waehlbar, statt beim Speichern still zu verschwinden.
+  const vertreter = editForm.sales_representative || '';
+  const vertreterFremd = vertreter && vertreter !== 'ICH' && !partners.some(p => p.id === vertreter);
+  const vertreterName = (vertreter === customer?.sales_representative && customer?.sales_representative_name)
+    || vertreter;
 
   return (
   <div className="mt-8">
@@ -126,18 +139,19 @@ const CustomerSettingsSection = ({ editing, editForm, setEditForm, customer, api
           {editing ? (
             <select
               className="w-full h-10 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#86154B] focus:border-transparent"
-              value={editForm.sales_representative || ''}
+              value={vertreter}
               onChange={(e) => setEditForm({ ...editForm, sales_representative: e.target.value })}
               data-testid="sales-representative-select"
             >
               <option value="">-- Bitte wählen --</option>
               <option value="ICH">ICH</option>
               {partners.map(p => (
-                <option key={p.id} value={p.name}>{p.name}</option>
+                <option key={p.id} value={p.id}>{p.name}</option>
               ))}
+              {vertreterFremd && <option value={vertreter}>{vertreterName}</option>}
             </select>
           ) : (
-            <p className="text-gray-900">{customer.sales_representative || '-'}</p>
+            <p className="text-gray-900">{customer.sales_representative_name || customer.sales_representative || '-'}</p>
           )}
         </div>
 

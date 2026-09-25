@@ -92,7 +92,7 @@ export const CommissionsListTab = ({
                 const partner = commissionPartners.find((p) => p.id === commission.partner_id);
                 return (
                   <tr key={commission.id}>
-                    <td>{partner ? partner.name : 'Unbekannt'}</td>
+                    <td>{partner ? partner.name : 'Unbekannt'}{partner?.geloescht_am && <span className="text-xs text-gray-500"> (gelöscht)</span>}</td>
                     <td className="font-mono text-sm">{getInvoiceNumber(commission.invoice_id)}</td>
                     <td>{getCustomerName(commission.customer_id)}</td>
                     <td className="font-semibold">{(commission.invoice_amount || 0).toFixed(2)} &euro;</td>

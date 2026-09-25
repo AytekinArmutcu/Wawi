@@ -3,6 +3,30 @@
 Stand: 2026-09-09 · Branch `claude/web-app-security-audit-122682` · Commit-Basis `85602b1a`
 Reviewer: Claude (Senior-Review + Security-Audit), **kein Code geändert**.
 
+> **Es gibt einen zweiten Durchgang.** Am 2026-09-16 wurde geprüft, ob die 48
+> Fixes dieses Dokuments halten, und erneut gesucht. Ergebnis: die Fixes halten
+> (Nachweistabelle dort), dazu **79 neue Befunde ab #60**. Sie stehen am Ende
+> dieser Datei unter „Zweiter Durchgang — 2026-09-16"; die schwersten betreffen
+> Vorkasse-Felder ohne Sperre, Datenverlust beim Speichern einer Bestellung und
+> doppelte Ausgangsrechnungen.
+>
+> **Nachprüfung am 2026-09-24** gegen `fb3b003b`: von den 79 sind 76 weiterhin
+> offen, zwei behoben, einer teilweise. Dazu zwei neue Befunde **#139** und
+> **#140** aus den seither hinzugekommenen Commits.
+>
+> **Stand der Umsetzung am 2026-09-25** (Branch
+> `claude/security-audit-web-app-2c5c93`, noch nicht gepusht):
+>
+> - Von den 82 Befunden des zweiten Durchgangs (#60 – #141, #141 neu beim
+>   Umsetzen) sind **81 im Code erledigt**, jeder mit eigenem Commit und Test.
+>   Belegt ist das zeilenweise in „Stand der Umsetzung (zweiter Durchgang)“ am
+>   Ende dieser Datei.
+> - Offen ist allein **#136** (Verschlüsselung der Volumes auf dem Server),
+>   eine Entscheidung des Betreibers.
+> - Aus dem ersten Durchgang bleibt **#58** (Wechsel auf Vite) bewusst vertagt.
+> - Was vor und nach dem Ausrollen **auf dem Server** zu tun ist, steht
+>   gesammelt unter „Offen beim Betreiber“ direkt vor dieser Tabelle.
+
 ## Kontext (aus den Antworten des Betreibers)
 
 - Nutzer sind ausschließlich Mitarbeiter der Kundenfirma (Rollen `admin`/`employee`).
@@ -87,7 +111,7 @@ Quick Win (Aufwand S) umsetzbar.
 | #42 Nummer vor Validierung | **erledigt** — Angebots-, Projekt- und Rechnungsnummer kommen erst, wenn nichts mehr fachlich scheitern kann |
 | #43 Null-Handling | **erledigt** — kein `KeyError`/`TypeError` mehr auf leeren Feldern; ein leerer Kunde bleibt bewusst erlaubt |
 | #46 Fehlermeldungen | **erledigt** — mit #2 und #16 abgedeckt; zusätzlich der Make.com-Antwortbody gekürzt, ein Test hält es fest |
-| #48 `sales_representative` | **geprüft, bewusst nicht entfernt** — das Feld wird in der Kundenmaske gepflegt und angezeigt; Löschen wäre Datenverlust (Begründung in `memory/PRD.md`) |
+| #48 `sales_representative` | **geprüft, bewusst nicht entfernt** — das Feld wird in der Kundenmaske gepflegt und angezeigt; Löschen wäre Datenverlust (Begründung in `memory/PRD.md`). Seit 2026-09-25 (`a8dca830`) trägt es die ID des Handelsvertreters statt seines Namens, siehe zweiter Durchgang |
 | #34 PDF-Reste | **erledigt** — `inline_pdf` löscht die Datei nach dem Ausliefern, die tote Datei-Variante der E-Rechnung und das persistente `pdf_temp`-Volume sind raus |
 | #36 Frontend-Auth | **erledigt** — eine axios-Instanz statt zwei, 401 meldet ab und erklärt es auf der Anmeldeseite |
 | #38 Lost Update (Ordner) | **erledigt** — `PATCH /sales-inquiries/{id}/folder` schickt nur den Ordner, kein stummer `catch` mehr im Frontend |
@@ -1927,3 +1951,1897 @@ Diese Punkte konnte ich aus dem Code nicht sicher belegen:
 
 Nach Freigabe eines Befunds („fix #7") setze ich ihn als eigenen Commit um, mit Test,
 wo sinnvoll, und beschreibe, was sich am Verhalten ändert und was manuell zu prüfen ist.
+
+---
+---
+
+# Zweiter Durchgang — 2026-09-16
+
+Stand: 2026-09-16 · Branch `claude/security-audit-web-app-2c5c93` · Commit-Basis `14b693ff`
+Reviewer: Claude (Senior-Review + Security-Audit), **kein Code geändert**.
+
+## Auftrag und Abgrenzung
+
+Dieser Durchgang prüft zweierlei: ob die 48 Fixes aus dem ersten Durchgang halten,
+was die Statustabelle oben behauptet, und was seither oder damals unentdeckt blieb.
+Die Nummerierung läuft bei **#60** weiter; die Befunde #1–#59 bleiben unverändert
+stehen.
+
+**Betriebskontext** (Angabe des Betreibers, 2026-09-16): Der Linux-Server läuft
+weiterhin als **Demo unter öffentlicher Domain mit Mock-Daten**. Nutzer sind
+Mitarbeiter der Kundenfirma, Konten legt allein der Administrator an. Resend-Key
+und Make.com-Webhooks sind auf dem Server gesetzt.
+
+## Methodik
+
+Statische Analyse durch sieben parallele Prüfläufe (Auth/Rechte, Eingabevalidierung,
+Uploads/PDF/SSRF, E-Mail, Frontend, Deployment, Datenschutz, Korrektheit), jeder
+Befund von mir an der Fundstelle gegengelesen. Dazu **dynamische Stichproben** gegen
+den lokalen Docker-Stack (`business_central_backend`, Mock-Datenbank): ein eigens
+angelegtes Mitarbeiterkonto mit genau einem Recht, Sonden gegen 15 Endpunkte,
+danach wieder gelöscht. Abhängigkeiten gegen die OSV-Datenbank geprüft
+(96 Backend-Pins, Frontend-Lockfile). Kein Exploit, kein `send-email`-Aufruf
+(Resend verschickt echt), keine Änderung am Server.
+
+Schwere-Skala und Aufwandsangaben wie im ersten Durchgang.
+
+---
+
+## Was aus dem ersten Durchgang hält
+
+Gegengeprüft, mit Fundstelle. Diese Punkte sind **bestätigt in Ordnung**:
+
+| Fix | Nachweis |
+|---|---|
+| #1 Registrierung | `routes/auth.py:36-50` Admin-Gate; Mindestlänge 12 an **allen drei** Passwortwegen (`:52`, `:206`, `:232`); erster Admin nur über `scripts/create_admin.py` mit `getpass` |
+| #3 Rechte | Router-Wächter greift; **empirisch belegt**: Mitarbeiter mit nur `can_view_sales` bekommt 403 auf Kunden, Rechnungen, Lieferanten, Pickliste, Produkt-Templates, Nutzerliste, Datenbank-Reset, alle drei Sammellöschungen, Schreiben im eigenen Modul und fremde Auskunft. `_template_path` liest `scope["route"]`, das Starlette **vor** der Dependency-Auflösung setzt — der Fallback ist zur Laufzeit unerreichbar |
+| #3 `is_active` | An beiden Stellen geprüft (`helpers/auth.py:125`, `auth.py:141`); pseudonymisierte Konten kommen nicht mehr hinein |
+| #5 WeasyPrint | Alle fünf `HTML(`-Aufrufe im Produktivcode tragen `url_fetcher=restricted_url_fetcher`; nur `data:` passiert (`services/pdf_security.py:41-49`) |
+| #6 Lagerentnahme | `_consume_from_lot` mit `$gte`-Filter und `$inc` in einer Operation, drei Wiederholungen (`logistics_service.py:846-899`) |
+| #8 Uploads | Dateiname ist server-erzeugte UUID, Client-Name landet nie im Pfad; kein `StaticFiles`-Mount; Vorschau nur PDF |
+| #9 Download-Token | 120 s, pfadgebunden, Anmelde-Token als Query wird abgelehnt und umgekehrt |
+| #15 Sammelbelege | Bedingte Reservierung je Quelle mit Rücknahme (`helpers/merging.py:39-88`) |
+| #22 Letzter Admin | Herabstufen, Deaktivieren, Löschen und Selbstlöschung geprüft; `PATCH /users/me` lässt nur Vor- und Nachname durch |
+| #23 Brute Force | Sliding Window je Konto und IP auf `time.monotonic`, Dummy-Hash gegen das Zeitorakel |
+| #25 Header | Der Caddy-Block wirkt auch auf `/api`-Antworten: er enthält mit `-Server` eine Löschung, dadurch werden alle Operationen des Blocks beim Schreiben der Antwort ausgeführt |
+| #26/#27 | `as_id()` an den sechs gemeldeten Stellen; jedes `$regex` im Laufzeitcode escaped und längenbegrenzt |
+| #32 | Storno und Schlussrechnung markieren erst bedingt, fügen dann ein, nehmen bei Fehler zurück |
+| #37 Backup | `set -euo pipefail`, `server.env` wird **gelesen statt gesourct**, Passphrase über Datei statt Argument, `gpg --symmetric --cipher-algo AES256`, Gegenlesen, `chmod 600`, kein `StrictHostKeyChecking=no` |
+| #40/#5.3 Nummernkreis | `_next_counter` atomar, Unique-Index ist Startbedingung — **mit einer Ausnahme, siehe #66** |
+| #44 Worker | Referenz liegt in `app.state` |
+| #19 Tracking | Kein PostHog, kein Google Fonts, kein CDN; das gebaute Frontend kontaktiert zur Laufzeit ausschließlich den eigenen Origin |
+| #21 Ports | Dev-Stack auf `127.0.0.1`, Server-Stack ohne Mongo- und Backend-Port |
+| #24 CORS | Aus `CORS_ORIGINS`, `allow_credentials=False`, Methoden und Header eingeschränkt |
+| #58 Frontend-Laufzeit | `axios 1.19.0`, `dompurify 3.4.13`, `react-router 7.18.2` — **keine** offenen Treffer in OSV. Die 36 npm-Findings hängen alle in der Build-Kette von `react-scripts` |
+| Passworthash | `User` kennt `password_hash` nicht; kein Endpunkt gibt ihn heraus (Pydantic-Default `extra='ignore'`) |
+| JWT | `algorithms=[HS256]` erzwungen, `sub` wird von PyJWT 2.10 als String validiert |
+| Empfängerregel (#7) | Domainvergleich ist exakte Mengenzugehörigkeit, **kein** `endswith`; Freemail öffnet keine Nachbarschaft; alle sechs Versender prüfen vor dem Versand und protokollieren nach dem Erfolg |
+| Druckdaten-Auswahl | `selected_file_ids` wird gegen die Belegkette geschnitten — eine fremde Datei-ID fällt weg, IDOR ausgeschlossen |
+
+---
+
+## Befunde des zweiten Durchgangs
+
+Sortiert nach Schwere. Jeder Befund trägt seine Kategorie: **K** = Korrektheit,
+**S** = Sicherheit, **D** = Datenschutz.
+
+### #60 | hoch | S — Mass Assignment: fingierte Vorauszahlung | `backend/routes/helpers/updates.py:59-70`, `backend/routes/invoices.py:1720`
+
+**Problem:** `INVOICE_GESPERRT` sperrt `vorkasse_invoice_id`, `is_final_invoice`,
+`final_amount` und `vorkasse_difference` — **nicht** `is_vorkasse` und
+`vorkasse_amount`. Beide sind Modellfelder (`models/invoice.py:190-191`) und damit
+über `PUT /invoices/{id}` frei setzbar. `create-final-invoice` liest daraus die
+bereits geleistete Zahlung:
+
+```python
+vorkasse_amount = vorkasse_invoice.get("vorkasse_amount") or vorkasse_invoice.get("paid_amount") or 0
+```
+
+Der eigentliche Weg `mark-vorkasse` validiert den Betrag sorgfältig (Typ, kein
+`bool`, nicht negativ, Deckung des Belegs, `assert_aenderbar`) — der PUT-Weg
+umgeht jede dieser Prüfungen.
+
+**Risiko:** Ein Mitarbeiter mit `can_edit_accounting` setzt auf einer
+Entwurfsrechnung `{"is_vorkasse": true, "vorkasse_amount": 5000}` und erzeugt
+danach die Schlussrechnung. Die trägt eine Zahlung über 5.000 EUR, die nie
+eingegangen ist, fällt aus dem Mahnwesen und geht so in den DATEV-Export.
+Umgekehrt hebt `is_vorkasse: false` die Sperre „bereits als Vorkasse vermerkt" auf.
+
+**Fix:**
+
+```diff
+ INVOICE_GESPERRT = GEMEINSAM_GESPERRT | {
+     "paid_date", "paid_amount", "skonto_applied", "skonto_amount",
+     "payments", "applied_credit_note_ids",
+-    "vorkasse_invoice_id", "vorkasse_invoice_number",
++    "is_vorkasse", "vorkasse_amount",
++    "vorkasse_invoice_id", "vorkasse_invoice_number",
+     "is_final_invoice", "final_amount", "vorkasse_difference",
+```
+
+Dazu ein Fall in `tests/test_invoice_status_guards.py`.
+
+**Aufwand:** S
+
+---
+
+### #61 | hoch | K — Datenverlust im Normalbetrieb: Bestell-PUT streift die Lagerfelder ab | `backend/models/purchase.py:227`, `backend/routes/purchase.py:696`
+
+**Problem:** `PurchaseOrderUpdate.items` ist als `Optional[List[QuoteItem]]`
+typisiert. `QuoteItem` kennt `received_quantity`, `sent_to_logistics`,
+`sample_quantity`, `delivered_quantity`, `ready_for_incoming` und
+`quote_position_number` nicht — diese Felder stehen in **keinem** Modell, sie
+entstehen nur dynamisch im Wareneingang. Pydantic v2 verwirft Unbekanntes
+(Default `extra='ignore'`), und der Endpunkt ersetzt danach das ganze Array:
+
+```python
+update_data["items"] = [item.dict() if hasattr(item, 'dict') else item for item in order_update.items]
+```
+
+Der Lese-Endpunkt hat kein `response_model`, liefert die Felder also aus; die
+Oberfläche schickt sie beim Speichern zurück, und das Casting löscht sie.
+Auslöser ist kein Angriff, sondern ein normaler Klick:
+`PurchaseOrderDetailPage.js:478` und `:501` senden beim Schmücken einer Position
+`{ ...order, items: updatedItems }`.
+
+**Risiko:** Ist-Menge, Mustermenge und das Logistik-Kennzeichen einer bereits
+erfassten Bestellposition verschwinden stillschweigend. Der Riegel aus #14 ist
+damit weg (die Position gilt wieder als nicht gesendet; der zweite Riegel über
+das vorhandene Packing-Item hält noch), zurückbehaltene Muster gehen beim
+nächsten Versand mit, und ohne `quote_position_number` zieht
+`resolve_confirmation_items` die falsche Angebotsposition.
+
+**Fix:** Serverseitige Positionsfelder nie vom Client übernehmen.
+
+```diff
++PO_ITEM_BESTAND = ("received_quantity", "sent_to_logistics", "sample_quantity",
++                   "delivered_quantity", "ready_for_incoming", "deviation_email_sent",
++                   "deliveries", "quote_position_number")
++
+     if order_update.items is not None:
+-        update_data["items"] = [item.dict() if hasattr(item, 'dict') else item for item in order_update.items]
++        alt = {i.get("id"): i for i in (existing.get("items") or [])}
++        neu = []
++        for item in order_update.items:
++            d = item.dict() if hasattr(item, "dict") else dict(item)
++            vorher = alt.get(d.get("id"), {})
++            d.update({k: vorher[k] for k in PO_ITEM_BESTAND if k in vorher})
++            neu.append(d)
++        update_data["items"] = neu
+```
+
+Test: Position mit Ist-Menge erfassen, danach die Bestellung per PUT speichern,
+Ist-Menge muss stehen bleiben.
+
+**Aufwand:** S
+
+---
+
+### #62 | hoch | K+S — Doppelte Lagerentnahme über die Auftragsbestätigung | `backend/routes/sales.py:1350-1385`, `:1525`
+
+**Problem:** `filter_update` ist eine Whitelist auf **oberster Ebene**. `items`
+steht darauf und geht als rohe Liste ins `$set`, ohne Prüfung der einzelnen
+Positionsfelder. An der Auftragsbestätigung sind damit `picked_quantity` und
+`stock_picks` frei setzbar — genau die Felder, aus denen `pick-stock` die noch
+offene Menge rechnet (`open_qty = quantity - picked_quantity`).
+
+**Risiko:** Zweierlei. Erstens absichtlich: `picked_quantity` auf 0 setzen, dann
+entnimmt `pick-stock` dieselbe Lagerware ein zweites Mal — eine echte
+Bestandsbewegung per FIFO, die sich nur über „Menge korrigieren" heilen lässt.
+Zweitens unabsichtlich: Die Detailseite schickt beim Ändern einer Position das
+ganze Objekt zurück (`OrderConfirmationDetailPage.js:238`); läuft parallel eine
+Auslagerung, überschreibt das absolute `$set` den per `$inc` fortgeschriebenen
+Stand und hebelt Fix #6 aus.
+
+**Fix:** Positionen zusammenführen statt ersetzen, serverseitige Felder aus dem
+Bestand übernehmen.
+
+```diff
++CONFIRMATION_ITEM_GESPERRT = frozenset({"picked_quantity", "stock_picks"})
++
++def merge_items(neu: list, alt: list, gesperrt) -> list:
++    """Positionen per `id` zusammenfuehren; gesperrte Felder kommen aus dem Bestand."""
++    alt_by_id = {i.get("id"): i for i in (alt or []) if isinstance(i, dict)}
++    out = []
++    for it in neu or []:
++        if not isinstance(it, dict):
++            raise HTTPException(422, "items: Position muss ein Objekt sein")
++        vorher = alt_by_id.get(it.get("id"), {})
++        out.append({**it, **{k: vorher[k] for k in gesperrt if k in vorher}})
++    return out
+```
+
+```diff
+     confirmation_data = filter_update(confirmation_data, OrderConfirmation, CONFIRMATION_GESPERRT)
++    if "items" in confirmation_data:
++        confirmation_data["items"] = merge_items(
++            confirmation_data["items"], existing.get("items"), CONFIRMATION_ITEM_GESPERRT)
+```
+
+**Aufwand:** M
+
+---
+
+### #63 | hoch | K — Zweite Ausgangsrechnung über denselben Warenausgang | `backend/routes/warehouse.py:1248-1300`
+
+**Problem:** `PUT /warehouse/outgoing/update-status` prüft nur, ob der neue Wert
+in `OUTGOING_STATUS_FLOW` steht — **nicht die Richtung** und **nicht**, ob die
+Fracht schon eine Rechnung trägt. Der Statuswechsel wird unbedingt geschrieben,
+und bei `picked_up` läuft `_auto_create_outgoing_invoice` jedes Mal erneut;
+`freight.invoice_id` wird nur gesetzt, nie gelesen.
+
+**Risiko:** `picked_up` → zurück auf `ready` → `picked_up` ergibt zwei
+Ausgangsrechnungen mit eigener AR-Nummer über dieselbe Ware, beide im Mahnwesen
+und beide im DATEV-Export. Dasselbe bei einem Doppelklick: die Oberfläche
+sperrt den Knopf erst nach dem Absenden.
+
+**Fix:** Rechnung nur einmal, und nur beim Vorwärtsschritt.
+
+```diff
++    if OUTGOING_STATUS_FLOW.index(new_status) <= OUTGOING_STATUS_FLOW.index(current_status):
++        raise HTTPException(status_code=409,
++                            detail=f"Von '{current_status}' geht es nicht zurueck auf '{new_status}'")
+...
+-    if new_status == "picked_up":
++    if new_status == "picked_up" and not freight.get("invoice_id"):
+```
+
+Sauberer noch: die Fracht vor der Rechnungsanlage bedingt markieren
+(`update_one({"id": …, "invoice_id": {"$in": [None, ""]}}, …)`) und nur bei
+`modified_count == 1` erzeugen.
+
+**Aufwand:** S
+
+---
+
+### #64 | hoch | K — Frachtanmeldung ohne Statusfilter: doppelter Versand, doppelter Lieferschein | `backend/routes/logistics.py:742-775`
+
+**Problem:** Zwei Fehler in derselben Funktion.
+
+```python
+await db.packing_items.update_many({"id": {"$in": data.packing_item_ids}},
+                                   {"$set": {"status": "versendet", ...}})
+delivery_note_id = await _auto_create_delivery_note(...)
+await db.registered_freight.insert_one(freight.dict())
+```
+
+Erstens fehlt `"status": {"$ne": "versendet"}` im Filter — dieselben Positionen
+lassen sich in eine zweite Fracht packen. Zweitens stehen die Positionen **vor**
+dem Einfügen der Fracht auf `versendet`: scheitert der Insert, sind sie aus der
+Pickliste verschwunden, ohne dass es eine Fracht gibt.
+
+**Risiko:** Zweiter Lieferschein über dieselbe Ware, zusammen mit #63 auch eine
+zweite Rechnung. Im Fehlerfall Ware, die im System als versendet gilt, aber
+nirgends angemeldet ist.
+
+**Fix:**
+
+```diff
+     if data.packing_item_ids:
+-        await db.packing_items.update_many(
+-            {"id": {"$in": data.packing_item_ids}},
++        res = await db.packing_items.update_many(
++            {"id": {"$in": data.packing_item_ids}, "status": {"$ne": "versendet"}},
+             {"$set": {"status": "versendet", ...}})
++        if res.matched_count != len(set(data.packing_item_ids)):
++            raise HTTPException(status_code=409,
++                                detail="Mindestens eine Position ist bereits versendet")
+```
+
+und die Fracht zuerst einfügen, danach die Positionen umstellen.
+
+**Aufwand:** S
+
+---
+
+### #65 | hoch | S — Rechnungs-E-Mail: Freitext und Kundenname roh im HTML | `backend/routes/invoices.py:2397, 2408-2419`
+
+**Problem:** Angebot, Auftragsbestätigung, Bestellung und Einkaufsanfrage führen
+den Freitext des Versanddialogs durch `clean_text_block`. Die Rechnung nicht:
+
+```python
+message = email_data.get("message", "")
+...
+<p>Sehr geehrte Damen und Herren{f', {customer_name}' if customer_name else ''},</p>
+{f'<p>{message}</p>' if message else '<p>anbei erhalten Sie unsere Rechnung.</p>'}
+```
+
+Der Docstring von `utils/mail_guard.py` behauptet, der Freitext werde bei allen
+Versendern escaped. Für diesen einen stimmt das nicht.
+
+**Risiko:** Ein Mitarbeiter mit `can_edit_accounting` verschickt beliebiges
+Markup — Links, Bilder, Layout — mit Firmenabsender, Firmenbriefkopf und einer
+**echten Rechnung samt ZUGFeRD-XML im Anhang**. Das ist die glaubwürdigste
+Phishing-Mail, die dieses System erzeugen kann. Die Empfängerregel aus #7
+begrenzt das auf Kundenadressen und deren Domain, hebt es aber nicht auf.
+
+**Fix:**
+
+```diff
++from utils.mail_guard import clean_text_block
+-    message = email_data.get("message", "")
++    message = clean_text_block(email_data.get("message"))
+...
+-        customer_name = customer_data.get("company_name") or customer_data.get("company") or ...
++        customer_name = html.escape(customer_data.get("company_name")
++                                    or customer_data.get("company") or ...)
+```
+
+Dazu ein Sucher-Test analog `tests/test_versandprotokoll.py`, der jeden
+Versender auf `clean_text_block` prüft.
+
+**Aufwand:** S
+
+---
+
+### #66 | hoch | K — Lieferscheinnummer aus „höchste + 1" | `backend/services/logistics_service.py:674-690`
+
+**Problem:** Genau das Muster, das CLAUDE.md §5.3 verbietet und das #40 für alle
+anderen Belegarten abgeschafft hat — nur der Lieferschein zieht seine Nummer
+weiterhin aus dem Bestand:
+
+```python
+last = await db.delivery_notes.find({"delivery_note_number": {"$regex": ...}}) \
+    .sort("delivery_note_number", -1).limit(1).to_list(1)
+...
+return _format_number(prefix, ..., last_num + 1)
+```
+
+**Risiko:** Zwei gleichzeitige Frachtanmeldungen bekommen dieselbe
+Lieferscheinnummer. Nach dem Löschen eines Lieferscheins wird seine Nummer erneut
+vergeben. Beides ist in einer Buchhaltung nicht reparierbar, und beides ist der
+Grund, warum es `number_counters` überhaupt gibt.
+
+**Fix:** Auf den persistenten Zähler umstellen; `_max_suffix` belegt ihn beim
+ersten Lauf korrekt vor.
+
+```diff
+ async def generate_delivery_note_number(db) -> str:
+-    from routes.helpers import _get_number_config, _format_number
+-    year = datetime.now().year
+-    ...
+-    return _format_number(prefix, cfg["include_year"], cfg["digits"], last_num + 1)
++    from routes.helpers.numbering import generate_delivery_note_number as _nummer
++    return await _nummer(db)
+```
+
+In `numbering.py` einen Generator nach dem Muster der übrigen Belegarten
+ergänzen, mit `seed` über `_max_suffix("delivery_notes", "delivery_note_number")`.
+
+**Aufwand:** S
+
+---
+
+### #67 | hoch | K — Auto-Rechnung bepreist nach Produkt statt nach Position | `backend/routes/warehouse.py:1373-1378, 1404-1420`
+
+**Problem:** Die automatische Ausgangsrechnung baut ihre Zuordnung über
+`article_id`:
+
+```python
+oc_items_map[aid] = it          # Schluessel: article_id
+...
+oc_item = oc_items_map.get(article_id, {})
+price_per_1000 = float(oc_item.get("sales_price_per_1000") or oc_item.get("price_per_1000") or 0)
+```
+
+Im Vokabular dieses Systems ist `article` das **Produkt**, der Artikel ist die
+Variante (CLAUDE.md §11). Zwei Positionen desselben Produkts in verschiedenen
+Größen oder Ausführungen fallen damit auf denselben Schlüssel, und das
+Dictionary behält die zuletzt eingetragene.
+
+**Risiko:** Die Rechnung bepreist die zweite Position mit dem Preis der ersten.
+Das fällt niemandem auf, weil die Rechnung automatisch entsteht und die Zahl
+plausibel aussieht. Nebenbefund in derselben Zeile:
+`pi.get("quantity_packed", pi.get("quantity", 0))` — ein Packing-Item führt kein
+Feld `quantity`, der Ersatzwert ist immer 0.
+
+**Fix:** Über die Positionsnummer zuordnen, die am Packing-Item steht.
+
+```diff
+-            aid = it.get("article_id")
+-            if aid:
+-                oc_items_map[aid] = it
++            schluessel = it.get("position_number") or it.get("variant_id") or it.get("article_id")
++            if schluessel is not None:
++                oc_items_map[schluessel] = it
+...
+-            oc_item = oc_items_map.get(article_id, {})
++            oc_item = (oc_items_map.get(pi.get("position_number"))
++                       or oc_items_map.get(pi.get("variant_id"))
++                       or oc_items_map.get(article_id) or {})
+-            quantity = pi.get("quantity_packed", pi.get("quantity", 0))
++            quantity = pi.get("quantity_packed") or pi.get("quantity_production") or 0
+```
+
+**Aufwand:** S
+
+---
+
+### #68 | hoch | K — Zahlung auf stornierte Rechnung, Zahlungsliste als Read-Modify-Write | `backend/routes/invoices.py:1504-1620`
+
+**Problem:** Drei Dinge in einem Endpunkt.
+
+1. `confirm_payment` prüft den Status nicht. Eine Zahlung lässt sich auf einer
+   `storniert`en Rechnung erfassen, und mit `is_full_payment` (Default **`True`**)
+   wechselt sie danach auf `paid` — aus einem Endzustand heraus, den
+   `assert_status_wechsel` am Status-Endpunkt gerade verbietet.
+2. Die Zahlungsliste wird gelesen, in Python ergänzt und absolut zurückgeschrieben.
+   Zwei gleichzeitige Teilzahlungen: eine verschwindet, `paid_amount` stimmt nicht.
+3. Der Gutschriftbetrag wird **vor** dem bedingten `update_one` auf die Gutschrift
+   angerechnet. Ist sie inzwischen anderweitig verrechnet, zählt der Betrag doppelt.
+
+**Risiko:** Stille Falschstände in der Liste offener Posten, im Mahnwesen und im
+DATEV-Export — genau die Zahlen, die der Steuerberater übernimmt.
+
+**Fix:**
+
+```diff
++    if invoice.get("status") == "storniert":
++        raise HTTPException(status_code=409, detail="Stornierte Rechnung nimmt keine Zahlung mehr an")
++    is_full_payment = bool(data.get("is_full_payment", False))
+...
+-    payments = invoice.get("payments", [])
+-    payments.append(payment_entry)
+-    await db.invoices.update_one({"id": invoice_id}, {"$set": {"payments": payments, "paid_amount": total_paid, ...}})
++    await db.invoices.update_one(
++        {"id": invoice_id, "status": {"$ne": "storniert"}},
++        {"$push": {"payments": payment_entry},
++         "$inc": {"paid_amount": amount + credit_total + skonto_amount},
++         "$set": {...}})
+```
+
+Gutschriften erst bedingt verrechnen, dann den Betrag anrechnen.
+
+**Aufwand:** M
+
+---
+
+### #69 | hoch | K — Bestandskorrektur schreibt absolut ohne Bedingung | `backend/services/logistics_service.py:1237-1255`
+
+**Problem:** `correct_stock_quantity` liest die Menge, rechnet die Differenz in
+Python und schreibt absolut:
+
+```python
+before = int(item.get("quantity_production") or 0)
+await db.packing_items.update_one({"id": item["id"]},
+    {"$set": {"quantity_production": quantity, ...},
+     "$push": {"stock_movements": stock_movement("correction", quantity - before, ...)}})
+```
+
+Damit ist die Korrektur die einzige Lagerbuchung, die Fix #6 nicht folgt.
+Zusätzlich lassen sich reservierte Positionen (`planned_customer_id`) über
+diesen Weg „korrigieren".
+
+**Risiko:** Los mit 10.000 Stück, Inventurdialog offen, Eingabe 9.500. Parallel
+entnimmt jemand 8.000 per FIFO (`$inc` auf 2.000, Bewegung −8.000). Die Korrektur
+schreibt 9.500. Der Bestand behauptet 9.500, im Regal liegen 1.500, und die
+zurückgerechnete Zugangsbewegung zeigt 18.000. Eine Inventur, die den Bestand
+verfälscht, statt ihn zu berichtigen.
+
+**Fix:**
+
+```diff
+-    await db.packing_items.update_one({"id": item["id"]}, {...})
++    res = await db.packing_items.update_one(
++        {"id": item["id"], "quantity_production": before,
++         "planned_customer_id": {"$in": [None, ""]}},
++        {...})
++    if res.matched_count == 0:
++        raise HTTPException(status_code=409,
++                            detail="Position wurde zwischenzeitlich veraendert - bitte neu laden")
+```
+
+**Aufwand:** S
+
+---
+### #70 | mittel | S — Der gesamte Frontend-Quelltext liegt öffentlich | `frontend/Dockerfile:22-27`, `frontend/nginx.conf:33-35`
+
+**Problem:** `GENERATE_SOURCEMAP` wird nirgends gesetzt (Repo-weit null Treffer),
+und der Default von Create React App erzeugt Source Maps. Der Build im
+Hauptcheckout enthält `main.*.js.map` mit 3,7 MB und `vendors.*.js.map` mit
+3,0 MB, beide per `sourceMappingURL` referenziert. Das Image kopiert `build/`
+vollständig, nginx liefert alles aus.
+
+**Risiko:** Auf dem öffentlichen Demo-Server kann **ohne Anmeldung** der
+komplette Quelltext des Frontends heruntergeladen werden, samt Kommentaren. Die
+Kommentare dieses Projekts sind ungewöhnlich ausführlich und beschreiben unter
+anderem frühere Schwachstellen, die Rechtelogik und jeden API-Pfad. Das ist kein
+Exploit, aber es nimmt einem Angreifer die gesamte Aufklärungsarbeit ab.
+
+**Fix:**
+
+```diff
+ ARG REACT_APP_BACKEND_URL=
+ ENV REACT_APP_BACKEND_URL=$REACT_APP_BACKEND_URL
++# Keine Source Maps ins Image: sie legen den kompletten Quelltext offen.
++ENV GENERATE_SOURCEMAP=false
+ RUN yarn build
+```
+
+Zweite Sperre in `frontend/nginx.conf`: `location ~* \.map$ { return 404; }`.
+Danach auf dem Server einmal `--build` fahren und
+`curl -I https://<domain>/static/js/main.*.js.map` gegenprüfen.
+
+**Aufwand:** S
+
+---
+
+### #71 | mittel | S — Der Entwicklungs-Stack verschickt echte E-Mails | `docker-compose.yml:68-82`, `backend/server.py:19`
+
+**Problem:** `docker-compose.server.yml:67` setzt `RESEND_API_KEY` bewusst leer,
+damit auf dem Demo-Server nichts hinausgeht. `docker-compose.yml` setzt die
+Variable **gar nicht**, mountet aber `./backend` komplett in den Container, und
+`server.py` lädt `backend/.env` mit `override=False`. Jeder Wert, den Compose
+nicht setzt, kommt damit aus der lokalen Datei.
+
+Im Hauptcheckout existiert `backend/.env` und enthält einen Resend-Schlüssel,
+dessen Präfix `re_cMCZm` mit dem Schlüssel übereinstimmt, den Befund #2 als
+kompromittiert führt und der laut Protokoll rotiert wurde. Entweder wurde er
+nicht rotiert, oder die lokale Datei trägt den toten alten Wert.
+
+**Risiko:** Ein Klick auf „Angebot senden" im lokalen Docker geht an die echte
+Adresse im Datensatz. Genau das, was `server.env.example` für den Server
+ausdrücklich verhindert. Falls der Schlüssel noch gültig ist, ist zusätzlich ein
+als kompromittiert dokumentiertes Zugangsdatum weiter in Benutzung.
+
+**Fix:**
+
+```diff
+       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET fehlt - mit `openssl rand -hex 32` erzeugen}
++      # Der Dev-Stack versendet nie echt: leer gesetzt schlaegt die lokale
++      # backend/.env nicht mehr durch (load_dotenv laeuft mit override=False).
++      - RESEND_API_KEY=${RESEND_API_KEY:-}
++      - SENDER_EMAIL=${SENDER_EMAIL:-}
+```
+
+Unabhängig davon im Resend-Dashboard prüfen, ob der Schlüssel mit diesem Präfix
+noch existiert, und ihn gegebenenfalls widerrufen.
+
+**Aufwand:** S
+
+---
+
+### #72 | mittel | S — Gespeicherte Stammdaten stehen unescaped im Mail-HTML | `backend/services/email_service.py` (rund 40 Stellen), `frontend/src/components/purchase/inquiry/PurchaseInquiryEmailModal.js:535`
+
+**Problem:** Fix #7 hat den **Freitext des Versanddialogs** escaped. Die Werte,
+die aus der Datenbank kommen, laufen weiterhin roh in die f-Strings der
+Mail-Vorlagen: `article_name` und `variant_number` (`:369`, `:503`, `:879`,
+`:1039`, `:1265`), `delivery_terms` und `payment_terms` (`:378`, `:511`),
+`quote.notes` und `order.notes` (`:411`, `:544`), Positionsnotizen (`:933`),
+Optionslabels und Schmückungen (`:54`, `:641`) sowie `self.company_name` an
+sechs Stellen. Nur die Template-Werte sind abgesichert
+(`template_renderer._escape`).
+
+Dieselben Bausteine gehen als Vorschau ins Frontend und werden dort **inline im
+App-DOM** gerendert (`dangerouslySetInnerHTML` mit DOMPurify in der
+Standardkonfiguration). DOMPurify entfernt Skripte und Ereignis-Attribute, lässt
+aber `style`, `<style>`, `<form>` und Links stehen.
+
+**Risiko:** Ein Mitarbeiter mit Stammdatenrecht hinterlegt in einem Produktnamen
+Markup. Beim nächsten Versand durch einen beliebigen Kollegen geht es mit
+Firmenabsender hinaus; in der Vorschau kann ein positioniertes `<div>` das Modal
+überlagern und eine Anmeldemaske vortäuschen. Das ist derselbe Vektor, den #7
+für den Freitext geschlossen hat, nur über die gespeicherten Daten.
+
+**Fix:** An den Rändern escapen statt an 40 Einzelstellen. `set_company_name`,
+`_tr_setting`, `_decorate` und die Positionsaufbereitung je einmal durch
+`html.escape` führen, `notes`-Felder durch `clean_text_block`. Im Frontend die
+Vorschau strenger säubern:
+
+```diff
+-DOMPurify.sanitize(emailPreview)
++DOMPurify.sanitize(emailPreview, {
++  FORBID_TAGS: ['style', 'form', 'input', 'button', 'svg', 'math'],
++  FORBID_ATTR: ['style'],
++})
+```
+
+Regressionstest: Angebot mit `notes="<img src=x>"` → das erzeugte HTML enthält
+`&lt;img`.
+
+**Aufwand:** M
+
+---
+
+### #73 | mittel | K — Die Abweichungs-Mail kommt seit Fix #7 als Tag-Salat beim Kunden an | `frontend/src/components/warehouse/deviation/DeviationEmailModal.js:70-88`, `backend/routes/warehouse.py:809`
+
+**Problem:** Die Oberfläche baut den Mailrumpf als HTML zusammen und schickt ihn
+als `body`:
+
+```js
+return `<p>${introHtml}</p>${table}<p>${closing}</p>...`;
+```
+
+Das Backend escaped ihn seit Fix #7 vollständig:
+
+```python
+body = clean_text_block(data.get("body"))
+```
+
+`clean_text_block` ist `html.escape` plus Umbruchersetzung. Sicherheitsseitig ist
+das richtig — nur passt es nicht zu dem, was der Client schickt.
+
+**Risiko:** Jede Toleranzabweichung aus dem Wareneingang erreicht den Kunden als
+sichtbarer Quelltext (`&lt;p&gt;Sehr geehrte…&lt;table style=…`). Das
+Kennzeichen `deviation_email_sent` wird trotzdem gesetzt, der Vorgang gilt intern
+als erledigt. Die Vorschau im Dialog zeigt gerendertes HTML und verschleiert den
+Fehler. Die Tests schicken nur `"body": "Testtext"` und treffen den Fall nicht.
+
+**Fix:** Der Server rendert die Mail selbst — die Bausteine dafür hat er in
+`preview_deviation_email` bereits. Der Client schickt nur noch Textteile:
+
+```diff
+-        body: buildHtml(),
++        intro_text: intro, closing_text: closing, sign_off: signOff,
+```
+
+```diff
+-    body = clean_text_block(data.get("body"))
++    teile = await _deviation_parts(db, order, idx, data.get("language", "de"))
++    rows = "".join(f"<tr><td><strong>{esc(r['label'])}</strong></td>"
++                   f"<td>{esc(r['value'])}</td></tr>" for r in teile["table_rows"])
++    body = (f"<p>{clean_text_block(data.get('intro_text') or teile['intro_text'])}</p>"
++            f"<table>{rows}</table>"
++            f"<p>{clean_text_block(data.get('closing_text') or teile['closing_text'])}</p>")
+```
+
+Test: der erzeugte Rumpf enthält `<table>` und **kein** `&lt;`.
+
+**Aufwand:** M
+
+---
+
+### #74 | mittel | S — Transportbezeichner unescaped im Angebots-PDF | `backend/services/pdf_service.py:1148, 1158, 1168, 1172, 1191`
+
+**Problem:** `combinations[].label` und `combo_selections[].baseName` gehen ohne
+`esc()` in das PDF-HTML. Die Werte stammen aus `quote.transport_calculation_data`,
+und dieses Feld ist ein Modellfeld vom Typ `Optional[dict]`, das **nicht** in
+`QUOTE_GESPERRT` steht — über `PUT /sales-quotes/{id}` also frei beschreibbar,
+Inhalt völlig ungeprüft. Die Auftragsbestätigung erbt das Feld.
+
+**Risiko:** Ein Mitarbeiter mit `can_edit_sales` setzt Markup in den Beleg, der
+an den Kunden geht. Der Ressourcen-Filter aus #5 verhindert Datei- und
+Netzzugriff, nicht aber die Inhaltsfälschung: ein `<style>`-Block blendet
+Summenzeilen aus, und in der Oberfläche sieht der Beleg unverändert aus.
+
+**Fix:**
+
+```diff
+-            label = combo.get("label", "")
++            label = esc(combo.get("label", ""))
+...
+-                base_name = sel.get("baseName", "")
++                base_name = esc(sel.get("baseName", ""))
+```
+
+Alternativ am Funktionsanfang `tcd = esc_deep(quote.get("transport_calculation_data"))`.
+Dazu die Prüfregel in `tests/test_pdf_escaping.py` um diese beiden Platzhalter
+erweitern.
+
+**Aufwand:** S
+
+---
+
+### #75 | mittel | S — Mongo-Operatoren an zehn Stellen, die der Sucher aus #26 nicht sieht | siehe Tabelle
+
+**Problem:** `as_id()` sitzt an den sechs Stellen aus #26. Der zugehörige Test
+erkennt aber nur Zeilen der Form `find_one({"id": data.get(…`. Sobald der Wert
+vorher in eine Variable wandert, ist er blind — und dort geht er unverändert in
+die Query:
+
+| Endpunkt | Fundstelle | Wirkung mit `{"$ne": null}` |
+|---|---|---|
+| `POST /packing-items/ungroup-freight` | `logistics.py:390-395` | **alle** Frachtgruppen aufgelöst |
+| `POST /packing-items/toggle-urgent-group` | `logistics.py:420-427` | alle Positionen dringend |
+| `POST /packing-items/toggle-anonymous-group` | `logistics.py:451-457` | alle Positionen anonym |
+| `POST /warehouse/packing/ungroup-pallet` | `warehouse.py:1164-1169` | alle Paletten aufgelöst |
+| `PUT /warehouse/packing/update` | `warehouse.py:1068-1088` | fremde Position bekommt die Packmenge |
+| `PUT /warehouse/outgoing/update-status` | `warehouse.py:1248-1260` | fremde Fracht wechselt Status, bei `picked_up` samt Rechnung |
+| `PUT /credit-notes/{id}/settle` | `invoices.py:490-493` | Gutschrift gegen eine beliebige Rechnung verrechnet |
+| `POST /purchase-orders/quick-create` | `purchase.py:896-913` | Bestellung auf den erstbesten Kunden oder Lieferanten |
+| `PATCH /sales-inquiries/{id}/folder` | `sales.py:413-426` | das Objekt wird als `folder_id` gespeichert (siehe #76) |
+| `POST /*/combine` | `purchase.py:1080`, `sales.py:792` | trifft zweimal denselben Beleg; die Reservierung fängt es mit 409 ab |
+
+**Risiko:** Wie in #26 beschrieben — „irgendein Beleg" statt „dieser Beleg", nun
+aber an Stellen mit Massenwirkung (`update_many` über alle Gruppen) und mit
+Buchungsfolge.
+
+**Fix:** `as_id`/`optional_id` an allen zehn Stellen, `bool()` um die
+Umschalt-Werte, und den Sucher um Variablenzuweisungen erweitern:
+
+```diff
+-    group_id = data.get("freight_group_id")
++    group_id = as_id(data.get("freight_group_id"), "freight_group_id")
+-    is_urgent = data.get("is_urgent", True)
++    is_urgent = bool(data.get("is_urgent", True))
+```
+
+```diff
++    # Zweiter Durchlauf: Namen, die per `x = data.get(...)` belegt wurden, sind
++    # ebenfalls Rumpfwerte; ein `{"feld": x}` in einer Query ohne as_id ist ein Fund.
++    zuweisung = re.compile(r'^\s*([a-z_]+)\s*=\s*(?:%s)(?:\[|\.get\()' % "|".join(dict_args))
+```
+
+**Aufwand:** S für die Stellen, M für den Sucher
+
+---
+
+### #76 | mittel | K — Feldliste ohne Typprüfung: ein Beleg legt die ganze Übersicht lahm | `backend/routes/purchase.py:494`, `backend/routes/sales.py:413, 1015, 1350`, `backend/routes/invoices.py:344`
+
+**Problem:** Die `dict`-Endpunkte prüfen Schlüssel, aber keine Werte. Was
+geschrieben wird, muss später durch ein `response_model` — und dort fällt der
+Beleg mit 500. `PUT /purchase-inquiries/{id}` filtert sogar nur vier Schlüssel
+und lässt alles andere durch, einschließlich Punkt-Schlüsseln wie
+`"items.0.quantity"`.
+
+**Risiko:** Entscheidend ist, wo der Fehler landet. Die Listen bauen ihre Modelle
+je Dokument ohne Auffangnetz (`sales.py:361`, `purchase.py:471`). Ein einziger
+Beleg mit `folder_id: {"$ne": null}` oder einer Menge als Text legt damit die
+**gesamte** Anfragen-Übersicht lahm, nicht nur diesen Beleg. Angebot und Rechnung
+fallen immerhin nur auf ihrer Detailseite aus.
+
+**Fix:** Vor dem Schreiben einmal gegen das Zielmodell validieren — 422 sofort
+statt 500 später — und IDs durch `optional_id` führen.
+
+```diff
++def validiere_gegen(model, existing: dict, daten: dict) -> None:
++    """422 statt 500 auf der Detailseite: das Ergebnis muss dem Modell genuegen."""
++    try:
++        model(**{**existing, **daten})
++    except ValidationError as e:
++        raise HTTPException(status_code=422, detail=[{"loc": x["loc"], "msg": x["msg"]}
++                                                     for x in e.errors()[:5]])
+```
+
+```diff
+-    update_data = {k: v for k, v in inquiry_data.items() if k not in ['id', 'inquiry_number', 'created_at', 'created_by']}
++    update_data = filter_update(inquiry_data, PurchaseInquiry,
++                                GEMEINSAM_GESPERRT | {"inquiry_number", "project_number"})
++    validiere_gegen(PurchaseInquiry, existing, update_data)
+```
+
+Zusätzlich die beiden Listen wie `customers.py:210-219` je Dokument absichern.
+
+**Aufwand:** M
+
+---
+
+### #77 | mittel | K — `NaN`, `Infinity` und negative Beträge kommen durch | `backend/models/` (kein einziges `ge=`), `backend/routes/invoices.py:1520`, `backend/routes/warehouse.py:864, 925`
+
+**Problem:** In `backend/models/` steht **kein einziges** `ge=`, `gt=` oder
+`max_length`. Python akzeptiert die JSON-Literale `NaN` und `Infinity`, und
+Pydantic lässt sie bei `float` standardmäßig durch. Nachgestellt:
+`InvoiceItemCreate(**json.loads('{"quantity": NaN, "price_per_1000": Infinity, "tax_rate": -19}'))`
+ergibt genau diese Werte; `QuoteItem(quantity=-5, unit_price=-1.0)` wird
+akzeptiert.
+
+Dazu einzelne Endpunkte ohne Prüfung: `confirm_payment` nimmt `amount` roh
+entgegen, `create_reorder` die Nachbestellmenge, `shift_item_week` Woche und
+Jahr in beliebigem Typ.
+
+**Risiko:** `document_totals` rechnet mit `nan` weiter; der Wert landet im PDF,
+in der ZUGFeRD-XML und im DATEV-Stapel. Eine Rechnung mit `nan` lässt sich auch
+per Storno nicht sauber neutralisieren. Ein Text in der Lieferwoche reißt den
+Produktionsplan als Ganzes in einen Fehler.
+
+**Fix:** Eine Basisklasse und Feldgrenzen, wo es um Geld und Mengen geht.
+
+```diff
++class StrictNumbers(BaseModel):
++    model_config = ConfigDict(allow_inf_nan=False)
+```
+
+```diff
+-class InvoiceItemCreate(BaseModel):
+-    quantity: float = 0
+-    price_per_1000: float = 0
+-    tax_rate: float = 19.0
++class InvoiceItemCreate(StrictNumbers):
++    quantity: float = Field(0, ge=0)
++    price_per_1000: float = Field(0, ge=0)
++    tax_rate: float = Field(19.0, ge=0, le=100)
+```
+
+Für die `dict`-Endpunkte die vorhandenen Helfer `_menge`/`_positionsindex` aus
+`warehouse.py:45-57` wiederverwenden.
+
+**Aufwand:** M
+
+---
+
+### #78 | mittel | K — Statusfelder als freier Text: Lagerbestand per PUT verschiebbar | `backend/models/logistics.py:186`, `backend/models/purchase.py:231`
+
+**Problem:** `PackingItemUpdate.status`, `PurchaseOrderUpdate.status`,
+`RegisteredFreightUpdate.status` und `DeliveryNoteUpdate.status` sind
+`Optional[str]`. Die Auftragsbestätigung hat im Gegensatz zum Angebot gar keine
+Übergangsprüfung.
+
+**Risiko:** `PUT /packing-items/{id} {"status": "versendet"}` auf eine
+Lagerposition: die Menge ist aus dem Bestand verschwunden, denn `STOCK_STATUSES`
+zählt `versendet` nicht, und es entsteht **keine** Bewegung — die Zugangsrückrechnung
+stimmt danach nicht mehr. Umgekehrt holt `"offen"` eine längst versendete Menge
+als Bestand zurück. An der Bestellung hebt `"cancelled"` die Doppelbestell-Sperre
+auf, `"merged"` ohne `merged_into` lässt sie aus allen Filtern fallen.
+
+**Fix:** `Literal` an den Update-Modellen, und am Packing-Item den Statuswechsel
+für Lagerware sperren.
+
+```diff
+-    status: Optional[str] = None
++    status: Optional[Literal["offen", "in_verpackung", "fertig", "versendet"]] = None
+```
+
+```diff
++    if data.status is not None:
++        item = await db.packing_items.find_one({"id": item_id}, {"_id": 0, "customer_id": 1})
++        lager = await ensure_warehouse_customer(db)
++        if item and item.get("customer_id") == lager["id"]:
++            raise HTTPException(status_code=409,
++                                detail="Lagerware wechselt den Status nur ueber Auslagerung oder Korrektur")
+```
+
+**Aufwand:** S bis M
+
+---
+
+### #79 | mittel | S — Es gibt kein Anmeldeprotokoll | `backend/routes/auth.py:113-148`, `deploy/Caddyfile`, `backend/Dockerfile:83`
+
+**Problem:** Der Zugriffs-Log von uvicorn ist mit gutem Grund aus (Fix #9), Caddy
+hat keinen `log`-Block, und der Anmelde-Endpunkt schreibt **keine einzige**
+Logzeile — weder bei Erfolg noch bei Fehlversuch noch beim Greifen der Sperre.
+Die Zähler der Ratenbegrenzung leben nur im Prozess und sind nach einem Neustart
+weg.
+
+**Risiko:** Nach einem Vorfall lässt sich nicht beantworten, wer sich wann von wo
+angemeldet hat und ob jemand Passwörter durchprobiert hat. Das fachliche
+Protokoll (`sent_emails`, `audit_log`) deckt Belegvorgänge ab, nicht die
+Anmeldung. Für die Bewertung einer Meldepflicht nach Art. 33 DSGVO fehlt damit
+die Grundlage.
+
+**Fix:** Datensparsam protokollieren — Nutzer-ID statt Adresse, Herkunfts-IP nur
+beim Fehlversuch.
+
+```diff
++logger = logging.getLogger(__name__)
+...
+     if not user or not password_ok or user.get("is_active") is False:
+         login_ip_limiter.record_failure(ip)
+         login_account_limiter.record_failure(account)
++        logger.warning("Anmeldung fehlgeschlagen ip=%s konto=%s",
++                       ip, user["id"] if user else "unbekannt")
+         raise HTTPException(status_code=401, detail="Invalid credentials")
++    logger.info("Anmeldung erfolgreich user=%s", user["id"])
+```
+
+Dazu ein Caddy-Zugriffslog, das `Authorization` und den Query-String verwirft.
+Die Aufbewahrungsfrist gehört zu den offenen Betreiberentscheidungen in
+Abschnitt C.
+
+**Aufwand:** S
+
+---
+
+### #80 | mittel | S — Ein Token überlebt den Passwortwechsel | `backend/routes/helpers/auth.py:36-40, 94-127`, `backend/routes/auth.py:211-215`
+
+**Problem:** Das Anmelde-Token trägt nur `sub` und `exp`, kein `iat` und keine
+Kennung. `change-password` und `set-password` schreiben zwar
+`password_changed_at`, aber `get_current_user` liest das Feld nie. Es gibt keinen
+Refresh, keine Rotation und keinen serverseitigen Abmeldeweg.
+
+**Risiko:** Ein abgegriffenes Token bleibt nach dem Passwortwechsel bis zu
+24 Stunden gültig — auch nach einem Admin-Reset, also genau in dem Moment, in dem
+jemand einen Missbrauch beenden will. Der einzige Notausgang ist „Mitarbeiter
+deaktivieren", und der sperrt den Betroffenen gleich mit aus.
+
+**Fix:**
+
+```diff
+ def create_access_token(data: dict) -> str:
+     to_encode = data.copy()
+-    expire = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRATION_HOURS)
+-    to_encode.update({"exp": expire})
++    jetzt = datetime.now(timezone.utc)
++    to_encode.update({"iat": jetzt, "exp": jetzt + timedelta(hours=JWT_EXPIRATION_HOURS)})
+```
+
+```diff
+     if user.get("is_active") is False:
+         raise HTTPException(status_code=401, detail="Account deactivated")
++    geaendert = user.get("password_changed_at")
++    iat = payload.get("iat")
++    if geaendert and iat is not None and iat < geaendert.timestamp():
++        raise HTTPException(status_code=401, detail="Token durch Passwortwechsel ungueltig")
+```
+
+**Aufwand:** S
+
+---
+
+### #81 | mittel | S — Der zweite Passwortkanal ist ungebremst | `backend/routes/auth.py:193-216`
+
+**Problem:** `change-password` prüft das aktuelle Passwort, aber ohne jede
+Ratenbegrenzung — der Konto-Limiter wird dort weder abgefragt noch gefüttert.
+
+**Risiko:** Wer ein Sitzungstoken hat, rät das aktuelle Passwort ohne Bremse
+durch und setzt sich danach ein eigenes. Aus einem 24-Stunden-Zugriff wird ein
+dauerhafter, und der Anmeldeschutz aus #23 ist umgangen. Die einzige Grenze sind
+die Rechenkosten von bcrypt.
+
+**Fix:** Denselben Limiter mit der Nutzer-ID als Schlüssel verwenden.
+
+```diff
++    key = f"pw:{current_user.id}"
++    wait = login_account_limiter.retry_after(key)
++    if wait is not None:
++        raise _too_many_attempts(wait)
+     user = await db.users.find_one({"id": current_user.id})
+     if not user or not verify_password(data.current_password, user["password_hash"]):
++        login_account_limiter.record_failure(key)
+         raise HTTPException(status_code=400, detail="Aktuelles Passwort ist falsch")
++    login_account_limiter.reset(key)
+```
+
+**Aufwand:** S
+
+---
+
+### #82 | mittel | S — Die Kontosperre lässt sich als Aussperr-Werkzeug benutzen | `backend/routes/auth.py:123-128, 141-147`
+
+**Problem:** Der Konto-Limiter ist allein über die E-Mail-Adresse geschlüsselt.
+Zehn falsche Passwörter von **irgendeiner** Adresse sperren das Konto für
+15 Minuten, und geräumt wird der Zähler nur durch eine erfolgreiche Anmeldung —
+genau die lässt die Sperre nicht mehr zu. Auch `set-password` durch einen Admin
+setzt ihn nicht zurück.
+
+**Risiko:** Wer die Adresse des Administrators kennt, und die steht in jeder
+Mail und im Impressum, hält ihn mit einem kurzen Skript dauerhaft draußen. Auf
+dem öffentlich erreichbaren Demo-Server geht das ohne jedes Zugangsdatum. Der
+Betroffene sieht nur „Zu viele Anmeldeversuche", und der Admin-Reset hilft nicht.
+
+**Fix:** Die harte Sperre auf das Paar aus Konto und Herkunft legen, das reine
+Kontolimit deutlich höher setzen, damit es nur noch verteiltes Raten fängt, und
+beim Zurücksetzen des Passworts räumen.
+
+```diff
+-    for limiter, key in ((login_ip_limiter, ip), (login_account_limiter, account)):
++    for limiter, key in ((login_ip_limiter, ip),
++                         (login_account_limiter, f"{account}|{ip}"),
++                         (login_account_global_limiter, account)):
+```
+
+**Aufwand:** S bis M
+
+---
+
+### #83 | mittel | D — Die Empfängeradresse überlebt die Löschung des Kunden | `backend/routes/helpers/loeschen.py:57`, `backend/routes/helpers/versand.py:225`
+
+**Problem:** `belege_bereinigen` entfernt `contact_person`, `contact_person_id`,
+`contacts` und `internal_notes`. Das Versandprotokoll ist zwar Fundstelle in der
+Auskunftstabelle, führt aber keines dieser Felder — die Klartextadresse des
+Ansprechpartners in `sent_emails.recipient` bleibt also stehen, obwohl sie am
+Stammsatz gerade gelöscht wurde. Dasselbe gilt für `order_confirmation_email` und
+`invoice_email` am Laufzettel.
+
+**Risiko:** Ein Löschbegehren wird für die Kontaktdaten nur zur Hälfte erfüllt,
+und die Adresse bleibt über die Versandhistorie des Belegs sichtbar. Die eigene
+Regel aus §5.12a sagt ausdrücklich, dass Auskunft und Löschung nicht
+auseinanderlaufen dürfen.
+
+**Fix:** Sammlungsspezifische Felder ergänzen und die Adresse auf ihre Domain
+reduzieren, damit die Frage „ging ein Beleg an eine fremde Domain?" beantwortbar
+bleibt.
+
+```diff
++BELEG_GEHT_JE_SAMMLUNG = {"sent_emails": ("recipient",),
++                          "running_sheets": ("order_confirmation_email", "invoice_email")}
+...
+-            {"$unset": {feld: "" for feld in BELEG_GEHT}},
++            {"$unset": {feld: "" for feld in
++                        BELEG_GEHT + BELEG_GEHT_JE_SAMMLUNG.get(fundstelle.sammlung, ())}},
+```
+
+**Aufwand:** S
+
+---
+
+### #84 | mittel | D — Frachtdokumente bleiben als verwaiste Dateien liegen | `backend/routes/logistics.py:792-798`
+
+**Problem:** `DELETE /registered-freight/{id}` ist ein nacktes `delete_one`. Das
+Löschen eines **einzelnen** Dokuments direkt darunter (`:897`) macht es richtig
+und entfernt die Datei mit `os.remove` — beim Löschen der ganzen Fracht
+verschwindet nur der Datensatz samt Dateiliste.
+
+**Risiko:** Frachtpapiere mit Namen und Unterschriften bleiben ohne jeden
+Verweis im Upload-Volume liegen. Sie sind über die Anwendung nicht mehr
+auffindbar, damit auch nicht mehr löschbar und nicht von der Auskunft erfasst,
+wandern aber in jede Sicherung.
+
+**Fix:**
+
+```diff
+-    result = await db.registered_freight.delete_one({"id": freight_id})
+-    if result.deleted_count == 0:
++    freight = await db.registered_freight.find_one({"id": freight_id}, {"_id": 0, "documents": 1})
++    if not freight:
+         raise HTTPException(status_code=404, detail="Freight not found")
++    for d in freight.get("documents") or []:
++        pfad = d.get("file_path") or ""
++        if pfad.startswith(UPLOAD_DIR) and os.path.exists(pfad):
++            os.remove(pfad)
++    await db.registered_freight.delete_one({"id": freight_id})
+```
+
+Für den Altbestand ein idempotentes Aufräumskript in `backend/scripts/`.
+
+**Aufwand:** S
+
+---
+
+### #85 | mittel | D — Handelsvertreter werden als einzige hart gelöscht | `backend/routes/invoices.py:963-975`
+
+**Problem:** `DELETE /commission-partners/{id}` ist die letzte Löschung im
+System, die noch `delete_one` ohne `loeschen.loesche_geschaeftspartner` ist —
+obwohl die Auskunftstabelle `PARTNER` existiert und für Kunden, Lieferanten und
+Mitarbeiter längst der Weg über das Löschkonzept führt. Es gibt weder eine
+Referenzprüfung noch `geloescht_am` im Modell noch eine Sperre beim
+Bearbeiten.
+
+**Risiko:** `commissions.partner_id` zeigt danach ins Leere; die
+Provisionsabrechnung als Buchungsbeleg verliert ihren Empfänger. Wer das weiß,
+löscht den Satz nie — dann gibt es für diese Personengruppe **gar keine**
+Löschung.
+
+**Fix:** Denselben Weg gehen wie bei Lieferanten; Name und Anschrift bleiben als
+Abrechnungsempfänger stehen, die Kontaktdaten fallen weg.
+
+```diff
+-    result = await db.commission_partners.delete_one({"id": partner_id})
+-    if result.deleted_count == 0:
+-        raise HTTPException(status_code=404, detail="Commission partner not found")
+-    return {"message": "Commission partner deleted successfully"}
++    return await loeschen.loesche_geschaeftspartner(
++        db, sammlung="commission_partners", satz=partner,
++        fundstellen=auskunft.PARTNER, werte=[partner_id],
++        pseudonym=loeschen.partner_pseudonym)
+```
+
+plus `geloescht_am` im Modell und `assert_nicht_pseudonymisiert` im PUT.
+
+**Aufwand:** S bis M
+
+---
+### #86 | mittel | K — Musterbestätigung: zweimal buchbar, absolutes Schreiben | `backend/routes/samples.py:270-310`, `backend/services/sample_service.py:82-95`
+
+**Problem:** `confirm_packing_sample_request` bucht erst ins Musterlager und
+setzt **danach** `quantity_production = available - quantity` absolut sowie
+`sample_request` auf `None`. `book_sample_in` selbst schreibt die neue Menge
+ebenfalls absolut (`$set` statt `$inc`), und es gibt keinen Unique-Index auf
+`(article_id, property_hash)`.
+
+**Risiko:** Zwei gleichzeitige Bestätigungen — zwei Lagermitarbeiter oder ein
+Doppelklick — buchen dasselbe Muster zweimal ein. Läuft parallel ein Split
+(`$inc`), überschreibt das absolute `$set` dessen Ergebnis: aus 10.000 minus
+4.000 Split minus 100 Muster werden 9.900 statt 5.900, und 13.900 Stück sind im
+Umlauf. Bei zwei Erstbuchungen entstehen zwei Musterartikel zum selben Artikel.
+
+**Fix:** Erst atomar reservieren, dann buchen; im Musterlager `$inc` statt `$set`.
+
+```diff
++    res = await db.packing_items.find_one_and_update(
++        {"id": item["id"], "sample_request": {"$ne": None},
++         "quantity_production": {"$gte": quantity}},
++        {"$inc": {"quantity_production": -quantity, "quantity_packed": -quantity},
++         "$set": {"sample_request": None, "updated_at": now}})
++    if res is None:
++        raise HTTPException(status_code=409, detail="Auftrag bereits erledigt oder Menge reicht nicht")
+```
+
+```diff
+-    update = {"$set": {"quantity": new_quantity, "updated_at": now}}
++    update = {"$inc": {"quantity": quantity}, "$set": {"updated_at": now}}
+```
+
+plus `create_index([("article_id", 1), ("property_hash", 1)], unique=True)` in
+`server.py`.
+
+**Aufwand:** M
+
+---
+
+### #87 | mittel | K — Gleichzeitigkeit erzeugt zweite Auftragsbestätigung und zweite Logistikposition | `backend/routes/sales.py:1695-1757`, `backend/routes/purchase.py:758-829`, `backend/routes/warehouse.py:475-585`
+
+**Problem:** Der Doppelschutz aus §5.5e und Fix #14 prüft mit `find_one` und
+schreibt danach. Zwischen Prüfung und Schreiben liegt ein `await`, und es gibt
+keinen Unique-Index, der den zweiten Schreiber abfangen würde — in `server.py`
+werden nur Indizes für `stock_articles`, `number_counters` und `sent_emails`
+angelegt. Bei `send_to_logistics` liegt zwischen der Prüfung von
+`sent_to_logistics` und dem Setzen des Kennzeichens sogar der komplette Insert.
+
+**Risiko:** Zwei Nutzer klicken gleichzeitig „Bestellt" oder „an Logistik geben":
+zwei Auftragsbestätigungen mit eigener Nummer zum selben Angebot, oder zwei
+Verpackungspositionen über dieselbe Ist-Menge. Beides ist genau das, was #12 und
+#14 verhindern sollten — sie decken nur den Fall nacheinander ab.
+
+**Fix:** Bedingt reservieren statt prüfen, und einen Unique-Index als Netz.
+
+```diff
++await db.order_confirmations.create_index(
++    "purchase_order_id", unique=True,
++    partialFilterExpression={"purchase_order_id": {"$type": "string"}})
+```
+
+```diff
+-    if item.get("sent_to_logistics"): continue
++    res = await db.purchase_orders.update_one(
++        {"id": order_id, f"items.{idx}.sent_to_logistics": {"$ne": True}},
++        {"$set": {f"items.{idx}.sent_to_logistics": True}})
++    if res.modified_count == 0:
++        results.append({"position": idx, "error": "bereits an die Logistik gegeben"}); continue
++    try:
++        await db.packing_items.insert_one(packing_item)
++    except Exception:
++        await db.purchase_orders.update_one(
++            {"id": order_id}, {"$unset": {f"items.{idx}.sent_to_logistics": ""}})
++        raise
+```
+
+**Aufwand:** S bis M · Einstufung **zu prüfen**: das Zeitfenster ist im Code
+sichtbar, ein Eintritt wurde nicht nachgestellt.
+
+---
+
+### #88 | mittel | K — `created_at` mal Text, mal Datum: Übersichten sortieren falsch | `backend/routes/purchase.py:1014, 1035, 1061, 2285` gegen `backend/routes/sales.py:713, 877, 1754, 1818`
+
+**Problem:** Dieselbe Krankheit, die §5.5a für die Lagerpositionen beschreibt,
+steckt noch in den Belegen: einige Erzeuger schreiben ein `datetime`, andere
+`isoformat()`. MongoDB sortiert erst nach Typ, dann nach Wert, und Datum steht
+vor Text.
+
+**Risiko:** `uebersicht()` sortiert absteigend nach `created_at`. Alle Belege mit
+echtem Datum — Schnellanlagen und Bestellungen aus der Einkaufsanfrage — stehen
+dauerhaft oben, unabhängig vom Alter. Mit Seitengrenzen verschiebt sich zusätzlich
+die Aufteilung, sodass Belege beim Blättern doppelt oder gar nicht erscheinen.
+
+**Fix:** Überall `datetime` schreiben, wie es die Lagerseite seit 2026-08-19 tut,
+und für den Bestand ein idempotentes Skript analog
+`migrate_packing_item_dates` für `sales_quotes`, `purchase_orders`,
+`order_confirmations` und `invoices`.
+
+**Aufwand:** M
+
+---
+
+### #89 | mittel | K — „Gutschrift verrechnen" lässt die Rechnung unberührt | `backend/routes/invoices.py:464-503`
+
+**Problem:** `settle_credit_note` mit `settlement_type=verrechnung` setzt
+`settled_invoice_id` an der Gutschrift, schreibt aber weder eine Zahlung noch
+`paid_amount` an die Rechnung — anders als `confirm_payment` mit
+`credit_note_ids`, das genau dafür den Weg hat. Zusätzlich fehlt
+`settlement_status: "offen"` im Filter des Updates, und die Zuordnung prüft
+nicht, ob Gutschrift und Rechnung denselben Kunden haben.
+
+**Risiko:** Die Rechnung bleibt offen und wird gemahnt, obwohl die Gutschrift als
+verrechnet gilt. Und ein Guthaben von Kunde B kann eine Rechnung von Kunde A
+tilgen; danach stimmen Kundenguthaben und DATEV-Debitor nicht mehr.
+
+**Fix:** Die Verrechnung über denselben Pfad wie `confirm_payment` führen
+(`$push payments` mit dem Gutschriftbetrag) und beide Stellen um den
+Kundenvergleich ergänzen:
+
+```diff
+-    await db.credit_notes.update_one({"id": cn_id}, {"$set": {...}})
++    res = await db.credit_notes.update_one(
++        {"id": cn_id, "settlement_status": "offen",
++         "customer_id": invoice.get("customer_id")},
++        {"$set": {...}})
++    if res.modified_count == 0:
++        raise HTTPException(status_code=409,
++                            detail="Gutschrift gehoert zu einem anderen Kunden oder ist bereits verrechnet")
+```
+
+**Aufwand:** M
+
+---
+
+### #90 | mittel | D — Die Pseudonymisierung eines Mitarbeiters erfasst Altbelege nicht | `backend/routes/helpers/loeschen.py:277-291`, `backend/routes/helpers/auskunft.py:188-192, 217, 222, 254`
+
+**Problem:** Die Auskunft weiß, dass Altbelege die E-Mail-Adresse statt der ID
+tragen, und sucht ausdrücklich nach `audit_log.user_email`, `created_by_email`
+und Adressen in `created_by`. Das Löschen tut das nicht: `loesche_mitarbeiter`
+pseudonymisiert allein den Satz in `users`.
+
+**Risiko:** Solange `migrate_nutzer_ids` nicht gelaufen ist, steht die Adresse
+eines ausgeschiedenen Mitarbeiters weiterhin in Belegen, Verläufen und
+Musterbewegungen. Auskunft und Löschung laufen damit genau so auseinander, wie es
+das Modul-Dokument verhindern will.
+
+**Fix:** Entweder beim Löschen mitziehen oder die Migration erzwingen.
+
+```diff
++    adresse = (user.get("email") or "").lower()
++    for f in auskunft.MITARBEITER:
++        if f.sammlung == "users":
++            continue
++        for feld in f.felder:
++            await db[f.sammlung].update_many({feld: adresse}, {"$set": {feld: user["id"]}})
+     await db.users.update_one({"id": user["id"]}, {"$set": mitarbeiter_pseudonym(user)})
+```
+
+Alternativ im Endpunkt mit 409 abbrechen, solange noch Adressen gefunden werden,
+und auf die Migration verweisen.
+
+**Aufwand:** M
+
+---
+
+### #91 | mittel | S — Uploads landen vollständig im Speicher, bevor die Größe geprüft wird | `backend/routes/invoices.py:2613-2618`, `backend/routes/logistics.py:816-818, 863-865`
+
+**Problem:** `content = await file.read()` liest die ganze Datei, erst danach
+prüft `pruefe_upload` die Größe gegen 25 MB. Im Server-Stack deckelt Caddy bei
+100 MB, im Dev-Stack gibt es gar keine Grenze. Geprüft wird außerdem nur die
+Endung: anders als bei den E-Mail-Anlagen, wo `%PDF` verlangt wird, fehlt jede
+Inhaltsprüfung.
+
+**Risiko:** Der einzige Arbeitsprozess hält pro gleichzeitigem Upload bis zu
+100 MB im Speicher — ein angemeldeter Nutzer legt den Dienst damit lahm. Und eine
+beliebige Datei mit der Endung `.pdf` wird als PDF gespeichert und später als PDF
+geöffnet. Die Starlette-Version dieses Projekts hat zusätzlich mehrere bekannte
+Lücken im Multipart-Parser (siehe #96).
+
+**Fix:** In Blöcken lesen und dabei abbrechen, plus Signaturprüfung je Endung.
+
+```diff
++async def lese_begrenzt(file: UploadFile) -> bytes:
++    teile, gesamt = [], 0
++    while chunk := await file.read(1024 * 1024):
++        gesamt += len(chunk)
++        if gesamt > MAX_UPLOAD_BYTES:
++            raise HTTPException(status_code=413, detail="Datei zu gross")
++        teile.append(chunk)
++    return b"".join(teile)
+```
+
+**Aufwand:** S
+
+---
+
+### #92 | mittel | S — Keine Längengrenzen, und 100 MB gelten für jeden Pfad | `backend/models/` (kein `max_length`), `deploy/Caddyfile:13-15`
+
+**Problem:** Kein einziges Feld hat eine Längenbegrenzung, und das
+Körpergrößen-Limit von Caddy gilt für alle Pfade, also auch für den Anmelde-
+Endpunkt. Oberhalb von 16 MB lehnt MongoDB ab, darunter wird alles gespeichert:
+eine 12 MB große Notiz, eine 12 MB große Preiskalkulation, beliebig tiefe
+Template-Werte.
+
+**Risiko:** Weniger Datenverlust als Verfügbarkeit. Die Übersichten lesen ohne
+Feldauswahl, ziehen die Blobs also mit; das PDF rendert die Notiz mit WeasyPrint
+im einzigen Arbeitsprozess. Ein einzelner Beleg blockiert damit alle Nutzer für
+Minuten. Unangemeldete Anfragen mit 100 MB Rumpf an den Login sind zusätzlich
+Ressourcenverschwendung ohne Gegenwert.
+
+**Fix:**
+
+```diff
+-	request_body {
+-		max_size 100MB
+-	}
++	@uploads path /api/incoming-invoices /api/registered-freight/*/upload-document /api/registered-freight/*/upload-delivery-note
++	request_body @uploads { max_size 100MB }
++	request_body { max_size 4MB }
+```
+
+und an den Freitextfeldern `Field(None, max_length=20000)`. Vorher prüfen, ob
+Positionsanhänge als Base64 über JSON laufen; dann gehört deren Pfad ebenfalls in
+den Upload-Matcher.
+
+**Aufwand:** S für Caddy, M für die Modelle
+
+---
+
+### #93 | mittel | S+D — Ausgeschiedene Mitarbeiter zählen weiter als interne Empfänger | `backend/routes/helpers/versand.py:148-156`
+
+**Problem:** Die Liste der internen Adressen liest **alle** Nutzer, ohne Filter
+auf `is_active` oder `geloescht_am`.
+
+**Risiko:** Ein entlassener Mitarbeiter bleibt gültiger Empfänger für jeden
+Beleg. Trägt seine hinterlegte Adresse eine eigene Domain, öffnet sie über die
+Domainregel zusätzlich alle Adressen dieser Domain für alle Kollegen. Im
+Protokoll erscheinen solche Versände als `intern` und damit unauffällig.
+
+**Fix:**
+
+```diff
+-    for nutzer in await db.users.find({}, {"_id": 0, "email": 1}).to_list(None):
++    for nutzer in await db.users.find(
++            {"is_active": {"$ne": False}, "geloescht_am": None},
++            {"_id": 0, "email": 1}).to_list(None):
+```
+
+**Aufwand:** S
+
+---
+
+### #94 | mittel | S — Der Versand kennt weder Bremse noch Wiederholungsschutz | alle sechs Versender, z. B. `backend/routes/sales.py:2032`, `backend/routes/invoices.py:2392`
+
+**Problem:** Es gibt keine Ratenbegrenzung auf den Versand-Endpunkten, keine
+Prüfung auf einen bereits erfolgten Versand und keine Zusammenfassung über
+Beleg, Empfänger und Zeitfenster. Jeder Aufruf rendert zusätzlich ein PDF, bei
+Rechnungen samt ZUGFeRD-XML, **bevor** überhaupt geprüft wird, ob ein Schlüssel
+konfiguriert ist.
+
+**Risiko:** Ein Mitarbeiter kann dieselbe Rechnung hundertfach an den Kunden
+schicken. Das Kontingent bei Resend ist erschöpfbar, wodurch echte Versände mit
+502 scheitern, und das PDF-Rendering ohne Mailkosten ist ein billiger Weg, den
+einzigen Arbeitsprozess zu beschäftigen.
+
+**Fix:** Den vorhandenen `SlidingWindowLimiter` wiederverwenden, etwa 20 Mails je
+Nutzer und 10 Minuten, und vor dem Rendern auf den Schlüssel prüfen. Optional
+eine Rückfrage, wenn zu demselben Beleg und Empfänger in der letzten Minute
+bereits ein Protokolleintrag steht.
+
+**Aufwand:** S bis M
+
+---
+
+### #95 | mittel | D — „Kunde inaktiv" hat keinerlei Wirkung | `backend/models/customer.py:66`, `backend/routes/customers.py:197-206`
+
+**Problem:** Das Feld `is_active` lässt sich am Kunden setzen, wird aber nirgends
+gelesen: weder in `sales.py` noch in `purchase.py` noch in `invoices.py` noch in
+der Empfängerprüfung. Die Liste filtert allein auf `geloescht_am`.
+
+**Risiko:** Für Art. 18 und Art. 21 DSGVO — Einschränkung der Verarbeitung und
+Widerspruch — gibt es damit keinen technischen Weg außer der unumkehrbaren
+Pseudonymisierung. Ein Kunde, der gesperrt werden soll, steht weiter in jeder
+Auswahlliste, und Belege sowie Mails gehen weiter an ihn.
+
+**Fix:** Die Kundenliste standardmäßig auf `{"is_active": {"$ne": False}}`
+filtern, gesperrte Kunden in der Empfängerprüfung ablehnen und in der Oberfläche
+kennzeichnen.
+
+**Aufwand:** M
+
+---
+
+### #96 | mittel | S — Abhängigkeiten mit bekannten Lücken, geprüft gegen OSV | `backend/requirements.txt`
+
+**Problem:** 21 der 96 festgeschriebenen Pakete haben Treffer. Nach Relevanz für
+diese Anwendung:
+
+| Paket | Version | Kern | Erreichbar? |
+|---|---|---|---|
+| `starlette` | 0.37.2 | CVE-2024-47874 Multipart-DoS, dazu sechs weitere bis 1.3.1 | **ja** — drei Upload-Endpunkte, unauthentifizierter Teil über den Parser |
+| `python-multipart` | 0.0.20 | sieben Lücken bis 0.0.31, unter anderem unbegrenzte Teil-Header und Parameter-Schmuggel | **ja**, derselbe Pfad |
+| `weasyprint` | 66.0 | CVE-2025-68616 und CVE-2026-55073 sind SSRF | **nein** — der Ressourcen-Filter aus #5 lässt nur `data:` durch |
+| `lxml` | 6.0.1 | CVE-2026-41066 XXE in `iterparse` | **nein** — es wird ausschließlich selbst erzeugtes XML geparst |
+| `cryptography` | 45.0.7 | sieben Treffer, überwiegend Zertifikatspfade und PKCS#7 | mittelbar über TLS-Bibliotheken |
+| `PyJWT` | 2.10.1 | sechs Treffer, alle im Umfeld von `PyJWKClient` und `crit` | **nein** — feste HS256-Liste, kein JWKS |
+| `pillow` | 11.3.0 | 18 Treffer, Speicherfehler beim Bildlesen | mittelbar über WeasyPrint beim Rendern des hinterlegten Logos |
+| `urllib3`, `requests` | 2.5.0 / 2.32.5 | Dekompressionsbomben, Header über Origins hinweg | nur gegen einen bösartigen Resend-Endpunkt |
+| `ecdsa`, `python-jose`, `zeep`, `boto3`, `pandas`, `numpy` | — | diverse | **gar nicht** — keines wird importiert (siehe #104) |
+
+Das Frontend ist zur Laufzeit sauber: `axios 1.19.0`, `dompurify 3.4.13`,
+`react-router 7.18.2` haben keine offenen Treffer. Die 36 Meldungen von
+`npm audit` betreffen ausschließlich die Build-Kette von `react-scripts` und
+landen nicht im Browser.
+
+**Fix:** Zuerst die beiden erreichbaren heben, das ist ein Versionssprung ohne
+Codeänderung an der Anwendung:
+
+```diff
+-fastapi==0.110.1
+-starlette==0.37.2
+-python-multipart==0.0.20
++fastapi==0.115.6
++starlette==0.41.3
++python-multipart==0.0.31
+```
+
+Danach einmal `python -m pytest tests/` gegen den laufenden Dienst. Die übrigen
+im nächsten Wartungsfenster, zusammen mit dem Ausmisten aus #104.
+
+**Aufwand:** M
+
+---
+
+## Kleinbefunde
+
+Alle mit Fundstelle, keiner mit eigener Wirkung, die über Härtung oder Hygiene
+hinausgeht. Aufwand durchgehend S, sofern nicht anders vermerkt.
+
+| # | Kat. | Fundstelle | Befund und Fix |
+|---|---|---|---|
+| #97 | S | `backend/routes/auth.py:169-177`, `helpers/auth.py:109` | Das Download-Token ist an den Pfad gebunden, aber nicht an die Methode, und `/api/auth/download-token` ist als Pfad zugelassen — daraus ließe sich eine endlos verlängerte Kette bauen. Für jemanden, der schon ein Anmelde-Token hat, ist der Gewinn null. `method: "GET"` mit ins Token, `/api/auth/` ausschließen. |
+| #98 | S | `backend/routes/helpers/rate_limit.py:174-180` | `client_ip` liest `X-Forwarded-For` **vor** `request.client`, obwohl uvicorn den Wert hinter Caddy bereits korrekt setzt. Wer das Backend direkt erreicht, verschafft sich je Anfrage einen neuen Zähler. Header-Zweig hinter eine Umgebungsvariable legen. |
+| #99 | S | `backend/routes/auth.py:134`, `:204` | bcrypt läuft synchron im Ereignisschleifen-Thread; jeder Anmeldeversuch blockiert den einzigen Arbeitsprozess für rund 250 ms. `await run_in_threadpool(verify_password, …)`. |
+| #100 | S | `backend/routes/helpers/permissions.py:69-75` | Die Ableitung „POST auf eine Sammlung ist Anlegen" stuft `bulk-delete` als `can_create_*` ein. Heute unschädlich, weil alle drei Sammellöschungen zusätzlich auf Administrator prüfen — die nächste ohne diese Prüfung liefe aber unter dem falschen Recht. Endet der letzte Pfadabschnitt auf `delete`, die Handlung als Löschen einstufen. |
+| #101 | K | `backend/routes/auth.py:386` | `update_user` prüft die E-Mail-Adresse nicht auf Eindeutigkeit, und es gibt keinen Index auf `users.email`. Zwei Konten mit derselben Adresse melden sich uneindeutig an. Prüfung ergänzen, `create_index("email", unique=True)`. |
+| #102 | S | `backend/routes/helpers/auth.py:66` | bcrypt kürzt still bei 72 Byte; geprüft wird nur die Mindestlänge. Ein langes Passwort wirkt kürzer, als der Nutzer glaubt. Obergrenze prüfen und melden. |
+| #103 | K | `backend/services/pdf_service.py:1558`, `backend/routes/sales.py:1964` | Das PDF wird unter einem vorhersehbaren Namen in `/tmp` geschrieben. Zwei gleichzeitige Abrufe desselben Belegs überschreiben sich, der erste Leser bekommt Bruchstücke, danach schlägt der zweite fehl. Bricht der Client ab, bleibt die Datei liegen. Über Bytes ausliefern wie bei der Rechnung, dann entfällt beides. |
+| #104 | S | `backend/requirements.txt` | Über 40 Pakete werden nie importiert: `boto3`, `zeep`, `python-jose`, `pandas`, `numpy`, `schedule`, `typer`, `oauthlib`, `passlib`, `reportlab`, `qrcode`, `xmltodict`, dazu `pytest`, `black`, `flake8`, `mypy` im Laufzeit-Image. Jedes ist Angriffsfläche ohne Gegenwert und muss trotzdem gepflegt werden. Auf Laufzeit und Entwicklung aufteilen. Aufwand M. |
+| #105 | S | `backend/server.py:78` | `/docs`, `/redoc` und `/openapi.json` sind aktiv; erreichbar sind sie derzeit nur, weil Caddy ausschließlich `/api/*` weiterleitet. Eine einzige Compose-Zeile trennt das Schema von der Öffentlichkeit. Hinter eine Umgebungsvariable legen. |
+| #106 | S | `docker-compose.server.yml:54-155` | Keine Härtungsschalter: `no-new-privileges`, `cap_drop`, `read_only` fehlen; das Backend-Image trägt `build-essential` und `curl` mit sich. Ergänzen, Compiler in eine Build-Stufe verschieben. Aufwand M. |
+| #107 | S | `deploy/backup.sh:127`, `deploy/restore.sh:120-165` | Das Datenbankpasswort steht als Argument in der Prozessliste von Host und Container, während die Passphrase vorbildlich über eine Datei übergeben wird. Über eine Konfigurationsdatei per `stdin` reichen. |
+| #108 | S | `backend/server.py:121-140`, `frontend/nginx.conf` | Alle Sicherheits-Header setzt allein Caddy. Der Dev-Stack und jeder spätere Betrieb ohne Caddy laufen ohne `nosniff`, ohne Inhaltsregeln, ohne Framing-Schutz. Eine kleine Middleware im Backend und `add_header` in der nginx-Konfiguration als zweite Lage. |
+| #109 | S | `backend/models/common.py:142`, `backend/routes/customer_files.py:176` | Der Inhaltstyp einer Kundendatei kommt ungeprüft vom Client und geht als `Content-Type` wieder hinaus. Durch `attachment` und `nosniff` heute abgefangen. Typ serverseitig aus der Endung ableiten. |
+| #110 | S | `backend/routes/invoices.py:2769`, `backend/routes/logistics.py:916` | Die Auslieferung nimmt den Pfad aus der Datenbank, ohne ihn gegen das Basisverzeichnis zu prüfen. Derzeit kann ihn kein Endpunkt setzen; sobald ein Import dazukommt, ist es ein Leseweg auf beliebige Dateien. `realpath` prüfen oder nur den Dateinamen speichern. |
+| #111 | S | `backend/models/settings.py:106`, `backend/routes/settings.py:54-75` | `logo_data` hat serverseitig weder Größen- noch Formatprüfung; das 2-MB-Limit existiert nur im Browser. Validator ergänzen. |
+| #112 | K | `backend/routes/settings.py:193` | Die Größenprüfung für E-Mail-Anlagen erlaubt 25 MB, das Dokumentlimit von MongoDB liegt bei 16 MB — zwischen 12 und 25 MB endet der Upload in einem Fehler statt in einer klaren Absage. Auf 10 MB begrenzen und vor dem Dekodieren prüfen. |
+| #113 | D | `backend/services/email_service.py:126`, `backend/routes/logistics.py:114` | Bei jedem gescheiterten Versand steht die Empfängeradresse im Container-Log, dazu die rohe Antwort fremder Webhooks. Die Domain genügt; das Protokoll kennt den Empfänger ohnehin. |
+| #114 | D | `frontend/src/components/SupplierDetailPage.js:90` | `console.log` gibt beim Speichern den vollständigen Lieferanten samt Ansprechpartnern aus. Zeile entfernen; die übrigen 81 Aufrufe protokollieren Fehlerobjekte, die den Bearer-Token enthalten können — zentral auf Status, Pfad und Meldung kürzen. |
+| #115 | D | `backend/routes/helpers/auskunft.py:137` | Die Kundenauskunft enthält Provisionssatz und -betrag des Handelsvertreters. Das ist die Angabe über eine andere Person und zudem eine Kalkulationsgröße. Wie Einkaufspreis und Lieferant als intern kennzeichnen. |
+| #116 | D | `backend/routes/helpers/auskunft.py:45` | `IMMER_OHNE` kennt `user_email` nicht — Altbelege geben damit Mitarbeiteradressen in der Kundenauskunft heraus. Feld ergänzen, `sales_representative` als intern kennzeichnen. |
+| #117 | D | `backend/tests/test_auskunft.py:137`, `backend/routes/sales.py:2952` | `production_plan` führt Kundenname und -nummer im Altbestand, gilt aber als ohne Personenbezug; `decorated_articles` speichert den Klarnamen des Mitarbeiters. Beides in die Fundstellentabellen aufnehmen. |
+| #118 | D | `backend/routes/auth.py:219-242` | `set-password` prüft `geloescht_am` nicht; ein Administrator kann einem pseudonymisierten Konto ein Passwort setzen. Wirkungslos, weil `is_active` false bleibt, aber inkonsistent zum Riegel. |
+| #119 | D | `docker-compose.server.yml:34-61` | Die Anwendung greift als Mongo-Administrator auf die Datenbank zu. Ein Nutzer mit `readWrite` auf die eine Datenbank genügt; das Sicherungsskript darf weiter den Administrator nutzen. Aufwand M wegen Volume-Migration. |
+| #120 | D | `backend/server.py:193-200` | `sent_emails` hat keine Frist und keinen ablaufenden Index, enthält aber Klartextadressen. Die Frist ist eine Betreiberentscheidung und steht bereits in Abschnitt C; technisch wäre es ein `expireAfterSeconds`-Index. |
+| #121 | D | `frontend/src/components/DatenschutzPage.js:40-46`, `ImpressumPage.js:40-50` | Beide Seiten nennen den Entwickler als Verantwortlichen, sprechen von Cookies, die es nicht gibt, beschreiben eine offene Registrierung und nennen weder Resend noch Make.com als Empfänger. Beim Einsatz beim Kunden ist dieser verantwortlich. Texte aus den Firmendaten speisen, Empfängerliste aus der vorhandenen Tabelle rendern. Aufwand S bis M. |
+| #122 | K | `backend/routes/sales.py:2139` | `convert-to-purchase-order` zieht die Bestellnummer, **bevor** Freigabe und Doppelbestellung geprüft werden. Jeder abgelehnte Versuch verbraucht eine Nummer — eine Lücke, die anders als beim Löschen nicht erklärbar ist. Nummer nach den Prüfungen ziehen, wie es die Rechnung seit #42 tut. |
+| #123 | K | `backend/routes/helpers/variants.py:112` gegen `frontend/src/utils/itemFingerprint.js:67` | Die Spiegelung ist nicht mehr deckungsgleich: das Frontend kennt `compound_materials` nicht, und Zahlen werden unterschiedlich normalisiert (Backend rundet auf zwei Stellen, das Frontend wandelt in Text). Zwei Positionen mit verschiedenem Verbund gelten im Browser als Dublette, im Server nicht. |
+| #124 | K | `backend/services/template_renderer.py:117` gegen `frontend/src/components/shared/templateValueFormat.js:31` | Die Bedingungsauswertung vergleicht im Frontend als Text, im Backend gegen die rohen Werte. Bei numerischen Auslösern zeigt die Maske ein Feld, das im PDF fehlt. `str()` auf beiden Seiten. |
+| #125 | K | `backend/server.py:229-233` | Der Hintergrundprozess wird beim Herunterfahren nicht abgebrochen. `app.state.scheduler_task.cancel()` ergänzen. |
+| #126 | K | `backend/routes/helpers/numbering.py:65`, `backend/services/logistics_service.py:677` | Das Jahr für die Belegnummer kommt aus der Containerzeit, die auf UTC steht. In der ersten Stunde des neuen Jahres bekommt ein Beleg deutscher Zeit noch die Vorjahresnummer. Zeitzone an einer Stelle festlegen. |
+| #127 | K | `backend/routes/customers.py:365` | `add_delivery_address` nimmt ein freies Objekt; ein `null` in der Straße macht den Kundensatz für die Detailseite unlesbar. Auf das vorhandene Adressmodell umstellen. |
+| #128 | K | `backend/services/logistics_service.py:1035` | Scheitert nach der FIFO-Entnahme das Anlegen der Zielposition, ist die Menge aus den Losen heraus und nirgends angekommen. Entnahme bei Fehler zurückbuchen. |
+| #129 | K | `backend/services/logistics_service.py:557-580` | Die Übergabe geplanter Auslagerungen liest und schreibt ohne Bedingung; eine zwischenzeitlich aufgehobene Planung wird trotzdem übergeben. Ein Fehler an einer Position bricht zudem den ganzen Durchlauf ab. Bedingung in den Filter, Fehler je Position fangen. |
+| #130 | K | `backend/routes/invoices.py:684, 798, 1096` | Mahnung, Überfälligenliste und Provisionsliste lesen `company_name`; Kunden haben `company`. Firmenkunden erscheinen dort namenlos. |
+| #131 | K | `backend/routes/dashboard.py:13` | Das Dashboard hängt bewusst nur an „angemeldet". Ein Mitarbeiter ohne jedes Leserecht sieht dort Anzahl der Kunden und Rechnungen, überfällige Rechnungen und die Provisionssumme des Monats — empirisch bestätigt. Namen oder Belege sind nicht dabei. Entweder Kennzahlen je Modulrecht ausblenden oder die Ausnahme bewusst dokumentieren. |
+| #132 | K | `backend/models/settings.py:193-196` | `revenue_this_month`, `outstanding_payments`, `recent_invoices` und `top_customers` stehen im Modell, werden nie befüllt und nirgends gelesen. Entfernen. |
+| #133 | S | `test_reports/iteration_12.json:35, 95` | Eine vollständige Make.com-Adresse steht weiterhin im aktuellen Stand und in fünf Commits auf `origin/main`, obwohl #2 die Schwärzung als erledigt führt. Die Webhooks sind seit dem 2026-09-10 neu erzeugt, die Adresse ist also tot. `test_reports/` aus der Versionierung nehmen. |
+| #134 | S | `DEPLOYMENT-CHECKLIST.md`, `README-Docker.md:226` | Die Checkliste stammt aus der Emergent-Zeit und beschreibt die offene Registrierung als Weg zum ersten Administrator. `README-Docker.md` empfiehlt als Fehlersuche, allen Nutzern per `updateMany` Administratorrechte zu geben — ein Einzeiler, der das gesamte Rechtekonzept aushebelt. Beides streichen. |
+| #135 | K | `deploy/restore.sh:116-141` | Nach jeder Übung bleibt eine vollständige Kopie der Datenbank als `business_central_probe` liegen, bis jemand sie von Hand entfernt. Am Ende automatisch verwerfen. |
+| #136 | S | `docker-compose.server.yml:157-162` | Datenbank- und Upload-Volumes liegen unverschlüsselt auf der Platte des Hosters, während die Sicherungen verschlüsselt sind. Verschlüsselung des Wirtssystems, Betreiberentscheidung. |
+| #137 | K | `backend/routes/helpers/templates.py:49`, `backend/services/email_service.py:322-467` | Stille `except`-Blöcke: ein Datenbankfehler beim Laden der Template-Schnappschüsse lässt PDFs ohne Feldbeschriftungen entstehen, ohne dass es irgendwo auffällt. Mindestens protokollieren. |
+| #138 | K | `frontend/src/components/ProductionPlanPage.js:62`, `WarenEingangTab.js:195`, `useSamples.js:38` | Leere `catch`-Zweige beim Laden von Auswahllisten: das Feld bleibt leer, ohne Hinweis. Fehler melden. |
+
+---
+## C) Datenschutz — Bestandsaufnahme
+
+Keine Rechtsberatung. Beschrieben ist, was der Code tut.
+
+### Welche personenbezogenen Daten liegen wo
+
+| Datenfeld | Sammlung / Ort | Wofür | Löschung, wie sie der Code umsetzt |
+|---|---|---|---|
+| Adresse, Vor- und Nachname, Rolle, Rechte, Passworthash | `users` | Zugang, Zuordnung „wer war das" | **nie gelöscht, immer pseudonymisiert**: Adresse wird zum Platzhalter, Name zu „Geloeschter Nutzer", Hash zufällig, Konto gesperrt. Keine Frist |
+| Nutzer-ID an Belegen (`created_by`, `updated_by`, `approved_by`, `uploaded_by`, `sent_by`) | fast alle Belegsammlungen | Nachvollziehbarkeit | bleibt dauerhaft; Auflösung über `users`. **Altbestand mit Adresse statt ID wird beim Löschen nicht erfasst** (#90) |
+| Firma, Name, Rechnungs- und Lieferanschriften, Ansprechpartner, Steuernummer, Notizen | `customers` | Stammdaten, Belegempfänger | ohne Beleg vollständig gelöscht; mit Beleg gesperrt, Kontaktdaten und Notizen entfernt. Firmenname und Rechnungsanschrift bleiben (§ 14 UStG). Keine Frist |
+| Name, Anschrift, drei Postfächer, Ansprechpartner, Notizen | `suppliers` | Stammdaten, Rechnungsaussteller | ebenso; Name und Anschrift bleiben |
+| Name, Anschrift, Steuernummer, Adresse, Telefon, Provisionssätze | `commission_partners` | Handelsvertreter-Abrechnung | **hart gelöscht, ohne Referenzprüfung** (#85) |
+| Kundenname, Ansprechpartner, Notizen, Empfängeradressen | alle Belegsammlungen der Kette | Belege | Ansprechpartner und interne Notizen werden entfernt; `notes` bleibt bewusst, es ist gedruckter Belegtext |
+| Kundenname, Ansprechpartner, zwei Postfächer | `running_sheets` | Laufzettel | Ansprechpartner wird entfernt, **die beiden Postfächer nicht** (#83) |
+| Empfängeradresse, Betreff, Anhangsnamen, Absender-ID | `sent_emails` | Versandprotokoll | **keine Frist, kein ablaufender Index**; Adresse überlebt die Kundenlöschung (#83, #120) |
+| Betreff, Beschreibung, Nutzer-ID, Zeitpunkt | `customer_history` | Kontakthistorie | einzeln löschbar, mit dem Kunden vollständig |
+| Dateiname, Inhalt als Base64, Hochladender | `customer_files` | Druckdaten | mit dem Kunden vollständig gelöscht |
+| Eingangsrechnungen als Datei, oft mit Bankverbindung | `/app/uploads/incoming_invoices` | Buchhaltung | Datei wird mit dem Datensatz entfernt |
+| Frachtpapiere als Datei, teils mit Namen und Unterschrift | `/app/backend/uploads/freight_docs` | Fracht | Einzeldokument ja, **beim Löschen der ganzen Fracht bleiben sie liegen** (#84) |
+| Geschäftsführung, Telefon, Adresse, Bankverbindung | `company_settings` | Briefkopf | Daten des Betreibers, nicht Dritter |
+| Adresse und Herkunfts-IP bei Fehlversuchen | Arbeitsspeicher der Anmeldebremse | Schutz vor Durchprobieren | nur im Prozess, nach Neustart weg; **keine Persistenz** |
+| Empfängeradresse bei gescheitertem Versand | Container-Log | Fehlersuche | Rotation nach Größe, keine Zeitgrenze (#113) |
+| Token und schlanker Nutzerdatensatz | `localStorage` im Browser | Sitzung | bei Abmeldung und bei 401 entfernt |
+
+### Wohin Daten das Haus verlassen
+
+| Empfänger | Region | Was geht hinaus | Zweck laut Code |
+|---|---|---|---|
+| **Resend** | USA, EU-Region nur über das Dashboard wählbar und im Code nicht nachweisbar | Empfängeradresse, Betreff, Mailtext mit Kunden- und Belegdaten, Anhänge: Beleg-PDF mit Rechnungsanschrift, ZUGFeRD-XML, Druckdaten | Belegversand |
+| **Make.com, Transport** | nicht im Code belegt | automatisch nur die **zweistellige** Postleitzahl und Gewichte; manuell zusätzlich volle Postleitzahl und Warenwert. Keine Namen, keine Anschriften | Frachtkalkulation |
+| **Make.com, Preise** | dito | Produktspezifikationen, keine Personendaten | Preiskalkulation |
+| **Let's Encrypt** | USA | Domainname und Server-Adresse | TLS-Zertifikat |
+| **Sicherungsziel** | Wahl des Betreibers, derzeit **nicht gesetzt** | vollständige Datenbank und beide Upload-Volumes, mit AES-256 verschlüsselt | Wiederherstellbarkeit |
+| **DATEV-Datei** | Übergabe an den Steuerberater von Hand | Debitorenkonto, Rechnungsanschrift, Beträge | gesetzliche Pflicht |
+
+Das gebaute Frontend kontaktiert zur Laufzeit **ausschließlich den eigenen
+Origin**. Kein Tracking, keine externen Schriften, kein Content-Delivery-Netz,
+keine Cookies — die Anwendung setzt nirgends `Set-Cookie` oder
+`document.cookie`. Der einzige externe Verweis ist ein Link auf die
+EU-Streitschlichtungsplattform im Impressum, und der wird erst bei einem Klick
+abgerufen. Ein Einwilligungsbanner ist damit nicht erforderlich; der
+`localStorage` trägt nur die Sitzung und ist technisch erforderlich.
+
+### Betroffenenrechte, technisch
+
+| Recht | Umsetzung | Bewertung |
+|---|---|---|
+| Auskunft | `GET /{kunden,lieferanten,partner,users}/{id}/export` | vorhanden, mit den Einschränkungen #115 bis #117 |
+| Berichtigung | die jeweiligen Bearbeitungswege | vorhanden |
+| Löschung | Pseudonymisierung mit dokumentierter Begründung aus dem Handelsrecht | im Kern vorhanden, Lücken #83, #84, #85, #90 |
+| Datenübertragbarkeit | derselbe Export als JSON | vorhanden, maschinenlesbar |
+| Einschränkung und Widerspruch | — | **fehlt**: `is_active` am Kunden hat keine Wirkung (#95) |
+
+---
+
+## Zu prüfen — Annahmen
+
+Was ich nicht am Code belegen konnte und deshalb nicht als Befund führe:
+
+1. **Ist der Resend-Schlüssel aus `backend/.env` noch gültig?** Der Präfix
+   stimmt mit dem als kompromittiert dokumentierten überein. Ich habe ihn nicht
+   gegen Resend getestet, weil das ein Request an einen Drittanbieter mit deinen
+   Zugangsdaten gewesen wäre. Nachsehen im Dashboard unter API Keys.
+2. **Läuft auf dem Demo-Server der Zugriffsschutz von Caddy?** Der Block für
+   `basic_auth` steht nur als Kommentar in der Konfiguration. Ob die Domain
+   offen erreichbar ist, kann ich von hier nicht feststellen.
+3. **Existiert auf dem Server noch ein Konto `admin@test.de`?** 73 Testdateien
+   verdrahten dazu das Passwort `admin123`, und die Anmeldung prüft keine
+   Mindestlänge. Einmal `db.users.find({email: "admin@test.de"})` prüfen.
+4. **Gleichzeitigkeitsfenster in #87** sind im Code sichtbar, aber nicht
+   nachgestellt. Für einen Beleg bräuchte es zwei parallele Anfragen gegen eine
+   Wegwerf-Datenbank.
+5. **Die Rundung** in `TaxGroup.add` rundet je Zeile; bei vielen Positionen mit
+   dreistelligen Nachkommapreisen könnte der Positionsbetrag im XML um einen Cent
+   vom PDF abweichen. Nicht beobachtet, nur aus dem Code abgeleitet.
+6. **Reverse-Charge:** Das Bestell-PDF rechnet fest mit 19 %. Das ist
+   dokumentierte Absicht für den Lieferantenbeleg. Ob es bei Lieferanten außerhalb
+   der EU kaufmännisch richtig ist, entscheidest du mit deinem Steuerberater.
+
+---
+
+## Was ich nicht ausreichend prüfen konnte
+
+- **Den laufenden Server.** Von diesem Rechner gibt es keinen Zugang. Alle
+  Aussagen über den Demo-Server stammen aus den Konfigurationsdateien im Repo,
+  nicht aus dem tatsächlichen Zustand dort. Ob die Container mit dem aktuellen
+  Stand laufen, ob `deploy/server.env` die beschriebenen Werte trägt und ob die
+  nächtliche Sicherung wirklich durchläuft, kann nur jemand mit Zugang sagen.
+- **Das Zusammenspiel unter Last.** Alle Race-Befunde beruhen auf Codeanalyse.
+  Ein Lasttest mit gleichzeitigen Anfragen gegen eine Wegwerf-Datenbank würde
+  #87, #69 und #86 entweder bestätigen oder entkräften.
+- **Die Testsuite.** Ich habe sie nicht ausgeführt. Sie braucht ein laufendes
+  Backend mit einem Konto `admin@test.de` und `admin123`, das auf einer frischen
+  Datenbank seit der Zwölf-Zeichen-Regel nicht mehr über die Schnittstelle
+  anzulegen ist. Ob die 205 Tests aus dem ersten Durchgang noch grün sind, ist
+  damit offen.
+- **Die PDF-Ausgabe.** Escaping und Ressourcenfilter habe ich am Code geprüft,
+  aber kein PDF erzeugt und keine ZUGFeRD-XML gegen einen Validator gehalten.
+- **Das Frontend im Browser.** Keine Klickstrecke, keine Prüfung der
+  tatsächlichen Header-Auslieferung durch Caddy, kein Test der
+  Inhaltssicherheitsregeln gegen den echten Build.
+- **Die Endpunkte einzeln.** Ich habe 15 Sonden mit einem eingeschränkten Konto
+  gefahren, nicht alle 310 Routen. Der Rechte-Wächter hängt am Router, was die
+  Stichprobe aussagekräftig macht, aber eine vollständige Matrix ist es nicht.
+
+---
+
+## Reihenfolge zum Abarbeiten
+
+**Zuerst, weil es Geld und Bestand betrifft und jeweils klein ist:**
+
+1. **#60** Vorkassefelder in die Sperrliste. Eine Zeile.
+2. **#61** Bestell-PUT bewahrt die Lagerfelder. Verhindert Datenverlust beim
+   normalen Klicken.
+3. **#65** Freitext der Rechnungs-Mail escapen. Eine Zeile plus Test.
+4. **#63** und **#64** Rechnung und Lieferschein nur einmal je Warenausgang.
+5. **#66** Lieferscheinnummer auf den persistenten Zähler.
+6. **#67** Auto-Rechnung nach Position statt nach Produkt bepreisen.
+7. **#69** Bestandskorrektur mit Bedingung schreiben.
+
+**Danach die Härtung, ebenfalls klein:**
+
+8. **#70** Source Maps aus dem Image, **#71** Dev-Stack verschickt nichts mehr.
+9. **#96** Starlette und python-multipart heben, dann die Tests laufen lassen.
+10. **#80**, **#81**, **#82** Token-Lebenszyklus, Bremse am Passwortwechsel,
+    Kontosperre entschärfen.
+11. **#79** Anmeldeprotokoll, **#93** inaktive Empfänger, **#91** Uploads in
+    Blöcken lesen.
+12. **#83**, **#84**, **#85** die drei Lücken im Löschkonzept.
+
+**Mittlere Umbauten:**
+
+13. **#62** und **#76** Positionen zusammenführen und gegen das Modell
+    validieren — dieselbe Stelle, gemeinsam billiger.
+14. **#72** und **#73** Mail-HTML an den Rändern escapen und die
+    Abweichungs-Mail serverseitig rendern.
+15. **#68**, **#86**, **#89** die verbliebenen Buchungspfade atomar machen.
+16. **#75** Operatorenprüfung an den zehn Stellen und der Sucher dazu.
+17. **#77**, **#78**, **#92** Wertebereiche, Statuslisten, Längengrenzen.
+18. **#88** Zeitstempel vereinheitlichen, mit Migration.
+
+**Größer, und eher eine Entscheidung als eine Aufgabe:**
+
+19. **#90** Mitarbeiterdaten in Altbelegen, zusammen mit der ausstehenden
+    Migration.
+20. **#95** Kunden sperren können, ohne sie zu pseudonymisieren.
+21. **#104** und **#106** Abhängigkeiten ausmisten, Container härten.
+22. **#119** eigener Datenbanknutzer statt Administrator.
+23. **#121** Impressum und Datenschutzerklärung auf den Betreiber umstellen,
+    bevor echte Daten einziehen.
+
+**Offen beim Betreiber, unverändert aus dem ersten Durchgang:** das
+Sicherungsziel außer Haus, die Frist für das Versandprotokoll (#120), und neu
+die Frage der Verschlüsselung im Ruhezustand (#136).
+
+Nach Freigabe eines Befunds („fix #63") setze ich ihn als eigenen Commit um, mit
+Test, wo sinnvoll, und sage dir, was sich am Verhalten ändert und was du manuell
+prüfen musst.
+
+---
+
+## Nachprüfung am 2026-09-24 gegen `fb3b003b`
+
+Geprüft gegen den Stand von `origin/main` nach 26 weiteren Commits (zuletzt
+PR #11 „Angebot und Auftragsbestaetigung rechnen die Fracht mit"). Jeder Befund
+wurde an seiner Fundstelle erneut gelesen; Zeilennummern können sich
+verschoben haben.
+
+### Stand der Befunde
+
+| Bereich | Ergebnis |
+|---|---|
+| #60 – #69 (hoch) | **alle zehn offen**. #67 teilweise verbessert: der Preis kommt jetzt staffelgenau über `utils/pricing.invoice_position_price`, die Zuordnung läuft aber weiterhin über `article_id`, und der Mengen-Rückfall liest weiterhin das nicht existierende Feld `quantity` statt `quantity_production` |
+| #70 – #96 (mittel) | **alle 27 offen**. Zwei haben sich verschärft, siehe unten |
+| #97 – #138 (klein) | **39 offen, 2 behoben, 1 teilweise** |
+
+**Behoben:**
+
+- **#104** — `requirements.txt` von 96 auf 43 Pakete verkleinert; alle als
+  ungenutzt gemeldeten sind raus, Test- und Lintwerkzeuge stehen jetzt in
+  `requirements-dev.txt`.
+- **#133** — `test_reports/` ist nicht mehr versioniert; im aktuellen Stand
+  steht keine Webhook-Adresse mehr. In der Historie bleibt sie, ist aber seit
+  dem 2026-09-10 tot.
+- **#134 teilweise** — `DEPLOYMENT-CHECKLIST.md` ist gelöscht.
+  `README-Docker.md:228` empfiehlt aber weiterhin, per `updateMany` allen
+  Nutzern Administratorrechte zu geben.
+
+**Verschärft:**
+
+- **#83** — Das Versandprotokoll speichert seit dem Umbau auf mehrere Empfänger
+  je Mail zusätzlich `co_recipients`. Damit überleben nach einer Kundenlöschung
+  nicht mehr eine, sondern alle Adressen einer Mail. Der Fix muss beide Felder
+  erfassen.
+- **#77** — Die neuen Belegfelder `transport_costs` an Angebot, AB und Rechnung
+  sind nackte `float`-Felder und über die normale Bearbeitung setzbar.
+  `NaN` oder ein negativer Betrag gehen durch `frachtbetrag` in den
+  Rechnungsbetrag, ins PDF und in die ZUGFeRD-XML. Ein negativer Frachtbetrag
+  wirkt wie ein nicht ausgewiesener Rabatt. `Field(None, ge=0)` genügt.
+
+**Abhängigkeiten (#96) neu abgefragt:** 14 der 43 Pakete haben Treffer in OSV,
+vorher 21 von 96. Weggefallen sind `cryptography`, `ecdsa`, `python-jose`,
+`zeep`, `pyasn1` und die Testwerkzeuge. **Die beiden erreichbaren bleiben
+unverändert:** `starlette 0.37.2` und `python-multipart 0.0.20`. Neu dazu
+kommen zwei Hinweise zu `anyio 4.10.0` vom 2026-09-18 (Prozesspool und
+`TLSStream`); beides nutzt die Anwendung nicht direkt, also niedrig.
+
+---
+
+### #139 | niedrig | K — Auto-Rechnung ohne Kunde endet in einem Entpackungsfehler | `backend/routes/warehouse.py:1302-1303, 1340`
+
+**Problem:** Seit `0c28041b` („Rechnungsbetrag kommt aus dem Vorgang") entpackt
+der Warenausgang **drei** Rückgabewerte:
+
+```python
+(invoice_id, invoice_number, invoice_ohne_preis) = (
+    await _auto_create_outgoing_invoice(db, freight, current_user))
+```
+
+Zwei der drei Ausgänge der Funktion liefern auch drei Werte, der Frühausstieg
+für eine Fracht ohne Kunden aber nur zwei:
+
+```python
+customer_id = freight.get("customer_id")
+if not customer_id:
+    return None, None
+```
+
+**Risiko:** Eine Fracht ohne `customer_id` auf „abgeholt" wirft
+`ValueError: not enough values to unpack (expected 3, got 2)`. Der Fehler wird
+aufgefangen, protokolliert und als `invoice_error` an die Oberfläche gegeben.
+Vorher entstand in diesem Fall stillschweigend keine Rechnung, jetzt steht eine
+unverständliche Meldung im Warenausgang. Kein Datenverlust, aber ein
+Regressionsfehler, den der neue Test `test_rechnungsbetrag.py` nicht abdeckt.
+
+**Fix:**
+
+```diff
+     customer_id = freight.get("customer_id")
+     if not customer_id:
+-        return None, None
++        return None, None, []
+```
+
+**Aufwand:** S
+
+---
+
+### #140 | mittel | S+D — Eine Einkaufsanfrage kann Wettbewerber in dieselbe Mail setzen | `backend/routes/purchase.py:1930-1940, 2100`, `backend/routes/helpers/versand.py:239-261`
+
+**Problem:** Seit 2026-09-17 nimmt jeder Versand eine Liste
+`recipient_emails` entgegen und schickt sie als **eine** Mail; alle Empfänger
+sehen einander im `To`. Die Prüfung ist dabei gründlich — jede Adresse einzeln,
+die erste abgelehnte beendet den Aufruf. Bei der Einkaufsanfrage läuft sie aber
+mit `alle_lieferanten=True`, und dann ist **jede** Lieferantenadresse zulässig.
+Dass eine Mail nur an ein Haus geht, stellt allein die Oberfläche sicher. Der
+Code sagt das selbst:
+
+```python
+# Mehrere Adressen in einem Aufruf gehen in **eine** Mail und sehen
+# einander. Genau deshalb buendelt die Oberflaeche nur Adressen **desselben
+# Lieferanten** (CLAUDE.md 5.9b) ... Hier kommt deshalb je Lieferant ein
+# eigener Aufruf an.
+```
+
+**Risiko:** Ein Aufruf mit den Adressen zweier Lieferanten — durch einen
+Fehler im Dialog oder direkt gegen die Schnittstelle — zeigt beiden, dass
+dieselbe Anfrage beim Wettbewerber liegt, und gibt ihnen gegenseitig die
+Adressen heraus. Der Inhalt der Mail ist zudem über `filter_supplier_id` auf
+**einen** Lieferanten zugeschnitten; der zweite bekäme die Positionen, Druckdaten
+und Hinweise des ersten. Genau das, was CLAUDE.md §5.9b ausdrücklich
+ausschließt.
+
+**Fix:** Die Adressen serverseitig ihrem Lieferanten zuordnen und mehr als
+einen ablehnen. Interne Adressen bleiben erlaubt.
+
+```diff
+ async def pruefe_empfaenger_liste(db, adressen, current_user: User, *,
+                                   kunden_ids=(), lieferanten_ids=(),
+-                                  alle_lieferanten: bool = False) -> dict:
++                                  alle_lieferanten: bool = False,
++                                  nur_ein_haus: bool = False) -> dict:
+     ...
++    if nur_ein_haus:
++        haeuser = {lieferant_von.get(a.lower()) for a in adressen
++                   if herkuenfte[a] != INTERN}
++        haeuser.discard(None)
++        if len(haeuser) > 1:
++            raise HTTPException(status_code=422, detail=(
++                "Eine Anfrage geht je Lieferant als eigene Mail - "
++                "Adressen verschiedener Lieferanten nicht mischen."))
+```
+
+`erlaubte_adressen` liefert dazu eine Zuordnung Adresse → Lieferant, die es
+beim Aufbau der Stammliste ohnehin schon durchläuft. Nebenbei gehört an dieselbe
+Stelle eine Obergrenze für die Länge der Liste (siehe #94).
+
+**Aufwand:** S
+
+---
+
+### Offene Frage zum Betrieb
+
+Eine Notiz vom 2026-09-18 nennt den Server `wawi.enol-app.com` als
+Prod-Server. Am 2026-09-16 hieß es noch „Demo mit Mock-Daten". Stehen dort
+inzwischen echte Kunden- und Rechnungsdaten, steigen mehrere Einstufungen:
+**#70** (Quelltext öffentlich), **#82** (Aussperren ohne Zugangsdaten),
+**#79** (kein Anmeldeprotokoll) und **#136** (unverschlüsselte Volumes)
+gehören dann eine Stufe höher, und **#121** (Impressum und Datenschutzerklärung
+nennen den Entwickler als Verantwortlichen) wird eine Pflichtfrage.
+
+---
+
+### Offen beim Betreiber (Stand 2026-09-25)
+
+Der Code ist fertig, auf dem Server fehlt noch alles davon. Reihenfolge
+beim Ausrollen, Befehle in `deploy/README-Server.md`:
+
+1. **Vorher sichern:** `deploy/backup.sh`, danach `restore.sh --probe`
+   (Abschnitt 10c). Eine alte `business_central_probe` einmal von Hand
+   entfernen (#135).
+2. **Branch pushen und nach `main` bringen**, dann auf dem Server
+   aktualisieren (Abschnitt 8a).
+3. **Vor dem Neubau:** `MONGO_APP_PASSWORD` in `server.env` setzen und
+   `deploy/mongo-app-nutzer.sh` laufen lassen (#119). Ohne das startet das
+   Backend nicht.
+4. **Nach dem Neubau Migrationen**, jeweils erst `--dry-run` (Abschnitt 8b):
+   - `migrate_beleg_dates` (#88),
+   - `migrate_nutzer_namen` (#141),
+   - `migrate_vertreter_ids` (#85/#48),
+   - `migrate_kundendatei_namen` (#90),
+   - `cleanup_freight_docs --apply` (#84).
+5. **Prüfen:**
+   - HTTPS und Caddy-Log ohne Token (`docker compose … logs caddy`, #79),
+   - `.map`-Dateien liefern 404 (#70),
+   - eine Rechnung als E-Rechnung durch einen Validator schicken (#51),
+   - im Bestand nach Texten über 20.000 Zeichen suchen, bevor #92 greift.
+6. **Festlegen:**
+   - Löschfrist des Versandprotokolls (`SENT_EMAILS_AUFBEWAHRUNG_TAGE`, #120),
+   - Aufbewahrung der Container-Logs (Anmelde- und Zugriffslog, #79),
+   - Verschlüsselung der Volumes (#136).
+7. **Firmendaten** unter Einstellungen → Unternehmen vollständig pflegen:
+   Impressum und Datenschutzerklärung lesen sie (#121). Den Wortlaut rechtlich
+   prüfen lassen, den Hoster in der Erklärung benennen.
+8. **Resend-Schlüssel** aus der alten `backend/.env` im Resend-Dashboard
+   widerrufen (#2, #71).
+
+### Stand der Umsetzung (zweiter Durchgang)
+
+| Befund | Status |
+|---|---|
+| #61 Bestell-PUT streift die Lagerfelder ab | **erledigt** 2026-09-24 in `a6aa0980` — `helpers.bewahre_serverfelder`, 13 Unit- und 3 Integrationstests, A/B-verifiziert |
+| #63 Zweite Ausgangsrechnung über denselben Warenausgang | **erledigt** 2026-09-24 in `bbb94ccd` — `_rechnung_zur_fracht`, Rückwärtsschritte bleiben erlaubt; 3 Integrationstests, A/B-verifiziert (ohne Fix 2 bzw. 4 Rechnungen) |
+| #60 Vorkasse über PUT setzbar | **erledigt** 2026-09-24 in `6f58769d` — beide Felder in `INVOICE_GESPERRT`; Unit- und 3 Integrationstests, A/B-verifiziert (ohne Fix Schlussrechnung mit 5.000 € erfundener Zahlung) |
+| #66 Lieferscheinnummer aus „höchste + 1" | **erledigt** 2026-09-24 in `96236b47` — Generator in `numbering.py`, Sucher-Test gegen max+1/count+1; A/B-verifiziert (ohne Fix LS-2026-00001 mehrfach) |
+| #96 Abhängigkeiten (erreichbarer Teil) | **erledigt** 2026-09-24 in `07c1c1dd` — fastapi 0.141.1, starlette 1.7.0, python-multipart 0.0.32; Sucher-Tests auf `tests/_routen.py` umgestellt; volle Suite A/B. **Offen:** die zwölf nicht oder nur mittelbar erreichbaren Pakete (Pillow, PyJWT, urllib3, WeasyPrint u. a.) |
+| #67 Auto-Rechnung bepreist nach Produkt | **erledigt** 2026-09-24 in `ba24e940` — Zuordnung über die Angebots-Positionsnummer, auch „Aus Lieferschein"; Menge aus `quantity_production` statt 0; 12 Unit- und 3 Integrationstests, A/B-verifiziert (ohne Fix 6.000 statt 4.500 €, Lagerware mit Menge 0) |
+| #64 Frachtanmeldung ohne Statusfilter | **erledigt** 2026-09-24 in `66e33d67` — bedingte Reservierung je Position mit Rückbau, 409 mit Begründung, Oberfläche zeigt sie an; 3 Integrationstests, A/B-verifiziert (ohne Fix vier Frachten bei vier Klicks) |
+| #62 Doppelte Lagerentnahme über die AB | **erledigt** 2026-09-24 in `ac04e8a2` — Entnahmefelder aus dem Bestand, ausgelagerte Position nicht entfernbar, Schreiben nur bei unverändertem Entnahmestand; 9 Unit- und 3 Integrationstests, A/B-verifiziert (ohne Fix Bestand 2.000 statt 6.000) |
+| #65 Rechnungs-Mail: Freitext und Kundenname roh im HTML | **erledigt** 2026-09-24 in `a39f2fac` — `invoices.rechnungs_mail_html` escaped Freitext (`clean_text_block`), Kunden- und Firmennamen und Rechnungsnummer; 6 Unit-Tests und ein Sucher über alle Versender, der auf dem alten Stand genau hier anschlägt. Die gespeicherten Stammdaten in `email_service.py` bleiben Befund #72 |
+| #68 Zahlung auf stornierte Rechnung, Zahlungsliste als Read-Modify-Write | **erledigt** 2026-09-24 in `f29e4c27` — Statussperre (auch Storno-Beleg), `is_full_payment` im Zweifel `False`, Gutschriften erst bedingt verrechnen mit Rückbau, Zahlungsliste nur bei unveränderter Länge (Neuversuch), `settle` bedingt; 10 Integrationstests, A/B-verifiziert (ohne Fix: von vier gleichzeitigen Teilzahlungen eine übrig, Gutschrift doppelt, stornierte Rechnung auf `paid`). Kundenbezug der Gutschrift seit #89 geprüft |
+| #69 Bestandskorrektur schreibt absolut ohne Bedingung | **erledigt** 2026-09-24 in `1a75b5a1` — `quantity_before` aus dem Dialog (409 bei Abweichung), bedingtes Update auf Menge/Status/Lager-Kunde, reservierte Position gesperrt; 5 Integrationstests, A/B-verifiziert (ohne Fix Bestand 9.500 statt 2.000, vier gleichzeitige Korrekturen alle angenommen) |
+| #89 „Gutschrift verrechnen" lässt die Rechnung unberührt | **erledigt** 2026-09-24 in `4bafbad7` — Verrechnung als Zahlung über `_zahlung_buchen` (gemeinsam mit `confirm-payment`), Kundenvergleich an beiden Stellen, Statussperre, Restbetrag in `payment-info` wie `paid_amount`; 7 Integrationstests, A/B-verifiziert (ohne Fix `paid_amount` leer, fremde Gutschrift angenommen). Schließt auch den offenen Punkt aus #68. **Offen:** Altbestand ohne Zahlungseintrag (nur bei echten Daten relevant) |
+| #86 Musterbestätigung: zweimal buchbar, absolutes Schreiben | **erledigt** 2026-09-24 in `8df98581` — Position zuerst bedingt belasten mit Rückbau, `$inc` im Musterlager, Unique-Index `sample_article_key`, dazu derselbe Fehler im Wareneingang (`from-incoming`); 3 Integrationstests, A/B-verifiziert (ohne Fix vier Buchungen bei vier Klicks, 8.000 Muster aus 5.000 geliefert) |
+| #73 Abweichungs-Mail als Tag-Salat | **erledigt** 2026-09-24 in `79ca80ef` — Server baut die Mail aus Textteilen (`abweichungs_mail_html`), Vorschau über `deviation-email-render` aus derselben Funktion, tote Dialog-Kopie im Wareneingang entfernt; 11 Tests (Unit, Sucher, API), Regression A/B ohne Abweichung. Nicht im Browser und nicht mit echtem Versand geprüft |
+| #80 Token überlebt den Passwortwechsel | **erledigt** 2026-09-24 in `ea6ff69a` — `token_version` am Nutzer, `tv` im Token (auch Download), hochgezählt bei `change-password`/`set-password`; Versionsnummer statt `iat`-Vergleich (Sekundenauflösung), eigene Sitzung bekommt neues Token; 4 Unit- und 4 Integrationstests, A/B-verifiziert (ohne Fix altes Token 200 statt 401) |
+| #139 Auto-Rechnung ohne Kunde: Entpackungsfehler | **erledigt** 2026-09-24 in `afc51dee` — `return None, None, []`, Sucher über alle Ausgänge der Funktion; ohne Fix beide Tests rot |
+| #71 Dev-Stack verschickt echte E-Mails | **erledigt** 2026-09-24 in `8cbb689f` — `RESEND_API_KEY`/`SENDER_EMAIL` im Dev-Compose leer gesetzt, `.env.example` ergänzt, Absender-Rückfall per `or`; 7 Unit-Tests. **Offen (Betreiber):** Schlüssel in `backend/.env` im Resend-Dashboard prüfen/widerrufen; laufenden Dev-Container mit `docker-compose up -d` neu erstellen |
+| #81 Zweiter Passwortkanal ungebremst | **erledigt** 2026-09-24 in `4cfa856f` — eigener `password_change_limiter` je Nutzer-ID (nicht der Login-Zähler, sonst Aussperr-Werkzeug), vor bcrypt geprüft; 5 Integrationstests, A/B-verifiziert (ohne Fix kein 429, richtiges Passwort nach 10 falschen sofort angenommen) |
+| #82 Kontosperre als Aussperr-Werkzeug | **erledigt** 2026-09-24 in `bb80bf53` — Sperre je Konto+Herkunft (10), Konto allein nur noch gegen verteiltes Raten (100), Admin-Reset räumt; 4 Integrations- und 5 neue Unit-Tests, A/B-verifiziert (ohne Fix von fremder IP ausgesperrt, Reset wirkungslos). **Bleibt:** 100 verteilte Fehlversuche sperren das Konto 15 Min. |
+| #70 Frontend-Quelltext öffentlich (Source Maps) | **erledigt** 2026-09-24 in `44e7587d` — `GENERATE_SOURCEMAP=false` im Dockerfile, `.map` → 404 in nginx; echter Build ohne `.map`. **Offen (Betreiber):** Frontend auf dem Server neu bauen und `curl -I …/static/js/main.*.js.map` prüfen |
+| #75 Mongo-Operatoren an Stellen, die der Sucher nicht sah | **erledigt** 2026-09-24 in `d1210700` — `as_id`/`optional_id`/neu `as_ids` an 29 Stellen (die zehn aus dem Audit plus Anhang-IDs der Mail-Versender und alle `$in`-Listen), Sucher als Datenflussanalyse mit Selbsttest; 12 API-Tests, A/B-verifiziert (ohne Fix alle zwölf durchgelassen) |
+| #87 Zweite AB / zweite Logistikposition bei Gleichzeitigkeit | **erledigt** 2026-09-24 in `189fdf0c` — `ab_anlage_sperre` am Angebot für beide AB-Wege (auch der Kreuzweg), partieller Unique-Index je Bestellung, `send_to_logistics` reserviert vor dem Insert; 4 Integrationstests, A/B-verifiziert — der Eintritt ist jetzt nachgestellt (ohne Fix vier ABs bei viermal „Bestellt“) |
+| #78 Statusfelder als freier Text | **erledigt** 2026-09-24 in `952cf05e` — `Literal` an vier Update-Modellen, Lagerware und reservierte Positionen per PUT gesperrt, merged/cancelled an der Bestellung gesperrt, AB-Statuswechsel gegen Liste; 10 Integrationstests, A/B-verifiziert. **Offen:** Übergangsregeln der AB (etwa aus `cancelled` zurück) |
+| #140 Einkaufsanfrage kann Wettbewerber in eine Mail setzen | **erledigt** 2026-09-24 in `540d6a50` — `nur_ein_haus`/`fuer_lieferant` in `pruefe_empfaenger_liste`, Adressen serverseitig ihrem Lieferanten zugeordnet; 10 Unit-Tests, am alten Code nachgestellt (zwei Lieferanten angenommen). Obergrenze der Liste bleibt bei #94 |
+| #93 Ausgeschiedene Mitarbeiter als interne Empfänger | **erledigt** 2026-09-24 in `cd2c262e` — Filter auf aktive, nicht gelöschte Nutzer; 4 Unit-Tests, gegen echtes MongoDB nachgeprüft |
+| #77 NaN, Infinity und negative Beträge | **erledigt** 2026-09-24 in `a36ab649` — Middleware `StrengesJson` gegen NaN/Infinity in jedem JSON-Rumpf, Untergrenzen an den Eingabemodellen der Rechnung, `assert_keine_negativen_betraege` für die dict-Endpunkte, KW/Menge im Wareneingang; 18 Unit- und 14 API-Tests, komplette Suite A/B identisch. Nachgestellt: NaN-Rechnung gespeichert, Betrag leer, PDF 500 |
+| #130 Firmenkunden namenlos in Mahnwesen/Provision | **erledigt** 2026-09-24 in `82b4f743` — drei Stellen und Rechnungsversand über `kunden_anzeige`, Sucher; nachgestellt: Mahnung nannte die Ansprechperson statt der Firma |
+| #128 Auslagern ohne Rückbau | **erledigt** 2026-09-25 in `61d31e16` — Rückbauschein je Los, relative Rückbuchung, Bewegung per ID entfernt; 4 Tests direkt gegen den Dienst, 9 Lager-Suiten A/B identisch. Nachgestellt: 4.000 Stk. weder im Lager noch beim Kunden |
+| #72 Stammdaten roh im Mail-HTML | **erledigt** 2026-09-25 in `6b96577a` — `_e()` an jeder DB-Stelle in `email_service`, Notizen über `clean_text_block`; `sanitizeMailPreview` für die zwei Inline-Vorschauen. 15 Tests (ohne Fix 14 rot), jsdom-Prüfung, Build grün, 16 Mail-Suiten A/B identisch |
+| #74 Transportbezeichner roh im Angebots-PDF | **erledigt** 2026-09-25 in `d500bb5e` — `esc` für Label/`baseName`/`ndSlot`, `zahl()` für Beträge. Nachgestellt: `<style>` im Label ließ die Positionstabelle aus dem PDF verschwinden, Text als Warenwert → 500 |
+| #94 Versand ohne Bremse und Wiederholungsschutz | **erledigt** 2026-09-25 in `64454391` — `Versandschutz` in allen sechs Versendern vor dem Rendern: 503 ohne Schlüssel, 30 je Nutzer/10 min (429), 409 bei laufendem oder < 60 s altem Versand an dieselbe Adresse; 16 Unit-/Sucher-Tests, 17 Suiten A/B identisch, kein `send-email` aufgerufen |
+| #101 E-Mail-Adresse nicht eindeutig | **erledigt** 2026-09-25 in `6853c42f` — `assert_email_frei` ohne Groß-/Kleinschreibung in Registrierung und `PUT /users`, Unique-Index `user_email` mit Kollation; 6 Integrationstests (ohne Fix 4 rot). Nachgestellt: Bert bekam Annas Adresse und kam danach nicht mehr hinein |
+| #88 `created_at` mal Text, mal Datum | **erledigt** 2026-09-25 in `62146662` — 13 Erzeuger schreiben datetime, `migrate_beleg_dates` für den Altbestand (10 Sammlungen, idempotent); Sucher, Migrationstest, Integrationstest, komplette Suite A/B. Nachgestellt: Übersicht zeigte `alt, neu 2, neu 1`. **Offen für den Betreiber:** Migration auf dem Server laufen lassen |
+| #103 PDFs unter festem Namen in `/tmp` | **erledigt** 2026-09-25 in `81462a25` — Beleg-PDFs nur im Speicher (`generate_pdf_bytes` + `inline_pdf(inhalt, …)`), `generate_pdf` entfernt; Sucher, Unit- und Gleichzeitigkeitstest. Die Kollision ließ sich unter Windows nicht erzwingen |
+| #76 Ein Beleg legt die Übersicht lahm | **erledigt** 2026-09-25 in `795b692d` — `validiere_gegen` (nur geänderte Felder) in PUT von Einkaufsanfrage, Angebot, Rechnung; Einkaufsanfrage über `filter_update`; `lesbare` + `X-Unreadable` in beiden Anfragen-Listen, Hinweis im Frontend. Nachgestellt: Menge „viel“ → Liste 500 |
+| #91 Uploads ungebremst im Speicher | **erledigt** 2026-09-25 in `791d518f` — `lese_begrenzt` (1-MB-Blöcke, Abbruch), Signaturprüfung je Endung, Kunden-Lieferschein erst prüfen, dann ersetzen. Nachgestellt: HTML als `.pdf` angenommen; abgelehnter Upload löschte den alten Lieferschein |
+| #92 Rumpfgrößen | **teilweise** 2026-09-25 in `791d518f` — Caddy je Pfadgruppe 30/20/4 MB; **nicht lokal mit Caddy validiert**. Längengrenzen an den Modellen nicht umgesetzt |
+| #99 bcrypt blockiert den Prozess | **erledigt** 2026-09-25 in `c0127ec0` — `*_async` über `run_in_threadpool`; gemessen `/health` bei 10 Anmeldungen 1,5 s → 0,0 s |
+| #79 Kein Anmeldeprotokoll | **teilweise** 2026-09-25 in `51c37e68` — Logger `wawi.anmeldung` (Erfolg, Fehlversuch, Sperre, Passwort), datensparsam. **Offen:** Caddy-Zugriffslog mit Filter, Aufbewahrungsfrist (Abschnitt C) |
+| #122 Nummer vor den Prüfungen | **erledigt** 2026-09-25 in `5e0e3579` — auch in Einkaufsanfrage → Bestellung und Sammelangebot; Sucher über alle Routen |
+| #126 Belegjahr aus UTC | **erledigt** 2026-09-25 in `9561ed25` — `numbering.belegjahr()` (UTC + 1 h) |
+| #129 Übergabe ohne Bedingung | **erledigt** 2026-09-25 in `348248dd` — Filter auf die gelesene Planung, Fehler je Position abgefangen |
+| #97 Download-Token-Kette | **erledigt** 2026-09-25 in `f4bf0b72` — Token nur für GET/HEAD, kein Token für `/api/auth/` |
+| #98 X-Forwarded-For vor request.client | **erledigt** 2026-09-25 in `33fa5470` — Header nur mit `TRUST_FORWARDED_FOR` |
+| #100 bulk-delete unter can_create | **erledigt** 2026-09-25 in `e5b4ca4c` — POST auf `…/delete`/`…-delete` gilt als Löschen |
+| #102 bcrypt kürzt bei 72 Byte | **erledigt** 2026-09-25 in `c01fed69` — `passwort_fehler`: 12 Zeichen bis 72 Byte; Login kürzt ausdrücklich |
+| #125 Worker beim Herunterfahren | **erledigt** 2026-09-25 in `9a3365d6` — Worker abbrechen und abwarten, dann Client schließen |
+| #127 Lieferadresse ohne Modell | **erledigt** 2026-09-25 in `a075a6e7` — `DeliveryAddressCreate` + `Address`, Pflichtfelder nicht leer |
+| #84 + #110 Frachtdokumente, Pfad aus der DB | **erledigt** 2026-09-25 in `1181627e` — Dateien gehen mit der Fracht, `pfad_im_verzeichnis`/`datei_entfernen`, `cleanup_freight_docs` für den Altbestand |
+| #83 Empfängeradresse nach Löschung | **erledigt** 2026-09-25 in `098d90c4` — Protokoll auf `…@domain` gekürzt, Laufzettel-Adressen entfernt |
+| #124 Bedingung Frontend ↔ Backend | **erledigt** 2026-09-25 in `07eeed84` — `conditionText` ↔ `bedingungs_text`, Spiegeltest über Node |
+| #112 E-Mail-Anlagen über 16 MB | **erledigt** 2026-09-25 in `ce09e72b` — `MAX_ANLAGE_BYTES` 10 MB vor dem Dekodieren, Größe aus den Daten |
+| #123 Fingerprint Frontend ↔ Backend | **erledigt** 2026-09-25 in `3e65dad3` — Browser baut denselben Text wie `variant_property_string`, Hashes unverändert; Entscheidungsregel offen |
+| #123 Nachtrag | **erledigt** 2026-09-25 in `e4d5cecc` — Entscheidungsregel wie `_is_same_item`, Import übernimmt Verbund/Optik/Motiv, deutsches Dezimalkomma |
+| #115 + #116 Auskunft mit Daten Dritter | **erledigt** 2026-09-25 in `ef9f079d` — `MITARBEITERANGABEN` aus Kunden-/Lieferantenauskunft, Provision ohne Satz/Betrag/Vertreter |
+| #117 Schmückungen, Alt-Produktionsplan | **erledigt** 2026-09-25 in `bf5721e0` — in Auskunft (Kunde, Mitarbeiter), Schmückungen gehen beim Löschen ganz, kein Klarname mehr gespeichert |
+| #113 Adressen und Webhook-Antworten im Log | **erledigt** 2026-09-25 in `fd9e003f` — `nur_domain` im Versandlog, Webhook nur Status und Länge |
+| #137 Stille except-Blöcke | **erledigt** 2026-09-25 in `80d6ab37` — Template-Ladefehler im Log, nackte `except:` gezielt, Sucher |
+| #109 Kundendatei-Typ vom Client | **erledigt** 2026-09-25 in `b11f966d` — Typ aus der Endung beim Speichern und beim Download, `nosniff` |
+| #53 PyJWT 2.10.1 | **erledigt** 2026-09-25 in `7c474a96` — PyJWT 2.15.0, `crit` wird geprüft |
+| #111 + #52 Logo ungeprüft, Pillow 11.3 | **erledigt** 2026-09-25 in `6e45c61d` — `pruefe_logo_data`/`pruefe_logo_url`, Pillow 12.3.0 |
+| #55 + #56 lxml, urllib3, requests | **erledigt** 2026-09-25 in `1301133a` — lxml 6.1.3, urllib3 2.8.0, requests 2.34.2 |
+| #51 WeasyPrint 66 | **erledigt** 2026-09-25 in `4f7bd273` — WeasyPrint 68.1, XMP-Wrapper versionsfest, Fetcher über `URLFetcher` ohne Weiterleitungen |
+| #118 set-password auf gelöschtes Konto | **erledigt** 2026-09-25 in `185bb3bc` — `assert_nicht_pseudonymisiert` auch in `set-password` |
+| #108 Sicherheits-Header nur in Caddy | **erledigt** 2026-09-25 in `2e6becd3` — Middleware im Backend, `add_header` in nginx, Gleichlauf per Test |
+| #105 API-Doku öffentlich | **erledigt** 2026-09-25 in `90032ee4` — nur mit `API_DOCS=1`, im Dev-Stack gesetzt |
+| #114 Token und Stammdaten in der Konsole | **erledigt** 2026-09-25 in `54e6374d` — `schwaerzeToken` im apiClient, `console.log` des Lieferanten entfernt |
+| #138 Leere catch-Zweige im Frontend | **erledigt** 2026-09-25 in `1b71cb9a` — `ladefehler(toast, …)` an sieben Stellen, Sucher |
+| #134 README: Adminrechte per updateMany | **erledigt** 2026-09-25 in `e21ef066` — Einzeiler gestrichen, Weg über die Oberfläche bzw. `create_admin`, Sucher |
+| #113 Nachtrag Tests | **erledigt** 2026-09-25 in `f534d0c6` — `test_fehlermeldungen` folgt der Log-Regel von #113 |
+| #85 Handelsvertreter hart gelöscht | **erledigt** 2026-09-25 in `30cac5b9` — `loesche_geschaeftspartner` mit `auskunft.PARTNER`, `partner_pseudonym` (Kontaktdaten weg, Name/Anschrift bleiben), 409 bei PUT und neuer Provision, Liste mit `?geloescht=true`; Sucher + 3 API-Abläufe, alt 8/10 rot. Offen: Freitext `customers.sales_representative` |
+| #90 Mitarbeiter-Pseudonymisierung ohne Altbelege | **erledigt** 2026-09-25 in `10e604bf` — `adressen_durch_kennung` über `auskunft.MITARBEITER` (Adresse → ID, `user_email` → `user_id`, Klarnamen neben der Kennung weg), Auskunft sucht auch `audit_log.user_id`/`outgoing_status_history.changed_by`; Wegwerf-DB-Tests, alt 6/8 rot, 3 Mutationen. Offen: Namen als `created_by`/`user` an Lagerpositionen und -bewegungen, Freitexte |
+| #107 DB-Passwort in der Prozessliste | **erledigt** 2026-09-25 in `859a3de0` — `deploy/mongo-zugang.sh`: `mongo_werkzeug` (`--config` aus 0600-Datei im Container), `mongo_js` (`process.env`), Passwort auf dem Wirt nur in der Umgebung; Sucher, docker-Attrappe, echter Lauf gegen Wegwerf-`mongo:8.0` inkl. Prozessliste mit Gegenprobe. Offen: Handbefehle in den READMEs; auf dem Server einmal sichern + Probe |
+| #135 Probe-DB bleibt nach der Übung liegen | **erledigt** 2026-09-25 in `c7fc9b6c` — Falle `probe_verwerfen` in `restore.sh` (auch bei Abbruch), `--behalten`, Abbruch bei `RESTORE_PROBE_DB == DB_NAME`; Test fährt das echte Skript gegen Wegwerf-`mongo:8.0`, alt 4/4 rot. Offen (Betreiber): alte `business_central_probe` einmal entfernen |
+| #132 Tote Felder in DashboardStats | **erledigt** 2026-09-25 in `53e6458d` — vier Felder entfernt, AST-Test hält Modell und `routes/dashboard.py` aneinander; alt rot, `GET /dashboard` 14 → 10 Felder |
+| #141 (neu, mittel, D) Lagerpositionen mit Klarnamen statt Nutzer-ID | **erledigt** 2026-09-25 in `dc75025b` — Befund: `packing_items.created_by`, `stock_movements[].user`, `stock_picks[].picked_by` trugen `nutzer_label`; Auskunft/Löschen fanden sie nicht. Fix: `user_id` in den Diensten, `user_name` beim Lesen, Fundstellen in `auskunft.MITARBEITER`, `migrate_nutzer_namen` (nur eindeutige Namen); alt 6/7 rot. Offen: Migration auf dem Server |
+| #131 Dashboard ohne Rechteprüfung | **erledigt** 2026-09-25 in `86427b32` — `dashboard.KENNZAHLEN` (Kennzahl → Leserecht), Berechnung nur mit Recht, fehlende Felder fehlen in der Antwort, `Dashboard.js` zeigt nur gelieferte Kacheln; API-Test mit Mitarbeiter ohne Recht / nur Buchhaltung / Admin, alt 7 rot |
+| #95 „Kunde inaktiv" ohne Wirkung | **erledigt** 2026-09-25 in `339251a9` — `loeschen.assert_kunde_aktiv` (409) an sieben Neuanlagen vor der Nummer und in `versand.erlaubte_adressen`; bestehende Vorgänge laufen weiter; Auswahlfelder über `utils/kundenAuswahl`, Liste bleibt vollständig; Sucher, Wegwerf-DB, API, alt 17 rot |
+| #92 Rest: Längengrenzen | **erledigt** 2026-09-25 in `10bb35ca` — zentral in `utils/strenges_json.rumpf_fehler`: Text > 20.000 Zeichen und Tiefe > 32 → 422 mit Feldpfad, Base64-Dateifelder ausgenommen; erfasst auch dict-Endpunkte. Alt: 5-MB-Notiz bis zum Endpunkt, neu 422. Offen: Echtdaten einmal auf Texte > 20.000 prüfen. Caddy-Grenzen seit `791d518f` |
+| #106 Container ohne Härtung | **erledigt** 2026-09-25 in `3ec917f2` — Backend-Image zweistufig (kein Compiler/curl, 906 → 441 MB, Healthcheck über Python), alle Dienste `no-new-privileges` + `cap_drop: ALL` mit minimalem `cap_add`, Mongo/Backend/Frontend `read_only` + tmpfs; lokal gehärtet gestartet (healthy, PDF, DB-Schreiben), Anleitung ohne `docker cp`. Offen: Caddy lokal ungetestet, ohne `read_only`; auf dem Server prüfen |
+| #119 Anwendung als Mongo-Administrator | **erledigt** 2026-09-25 in `9116401e` — `wawi_app` mit `readWrite` auf `DB_NAME` über `deploy/mongo-app-nutzer.sh` (idempotent, Passwort nur über Umgebung), Compose verlangt `MONGO_APP_PASSWORD`; echtes Backend als `wawi_app` gegen Wegwerf-Mongo gestartet, fremde DB/createUser abgelehnt. Offen (Betreiber): einmalig Variable setzen und Skript laufen lassen |
+| #107 Nachtrag: Anleitungen | **erledigt** 2026-09-25 in `b1c54b69` — README-Docker und README-Server 7 ohne Passwort-Argument (`mongosh` fragt, Sicherung über `mongo-zugang.sh`), falsches Backup-Skript durch Verweis ersetzt; Sucher über alle Markdown-Codeblöcke, gegen alte Doku 6 Treffer |
+| Backlog: `@app.on_event` → `lifespan` | **erledigt** 2026-09-25 in `5df5d7ea` — `server.lifespan` ruft `startup_event`/`shutdown_event`; echter Lauf gegen Wegwerf-DB (Start, Worker, sauberes Ende, keine Warnung), alt 4 rot |
+| #79 Rest: Caddy-Zugriffslog / #106 Rest: Caddy read_only | **erledigt** 2026-09-25 in `ab985b6e` — Zugriffslog nach stdout mit Filter (`token` → ENTFERNT, Authorization/Cookie weg), Caddy `read_only` + tmpfs; mit echtem `caddy:2-alpine` v2.11.4 validiert und gehärtet gestartet, Log ohne Geheimnisse; gegen alte Konfiguration 3 rot. Offen (Betreiber): Aufbewahrungsfrist |
+| #120 Versandprotokoll ohne Frist | **erledigt** 2026-09-25 in `260d9f30` — Mechanismus: `SENT_EMAILS_AUFBEWAHRUNG_TAGE` → ablaufender Index `sent_email_frist` auf `sent_at` (anlegen/ändern/entfernen beim Start, als `wawi_app` ohne `collMod`), leer = unbegrenzt wie bisher, Unsinn hält den Start an; echtes Löschen im Test nachgewiesen, alt kein Index. Offen (Betreiber): Frist festlegen und in `server.env` eintragen |
+| #121 Impressum/Datenschutz mit Entwicklerdaten | **erledigt** 2026-09-25 in `7a8e02c4` — `GET /api/public/imprint` (ohne Login, Positivliste `OEFFENTLICHE_FELDER`) liefert Betreiber aus den Firmendaten, eingerichtete Empfänger aus `auskunft.EMPFAENGER` (+ `sitz`, `EMPFAENGER_SCHALTER`) und die Protokollfrist; Seiten und Startseiten-Kontakt lesen es, Erklärung beschreibt das tatsächliche Verhalten (keine Cookies, keine Registrierung); Test gegen Wegwerf-DB (keine IBAN/Steuernummer in der Antwort), alt 14 Altstellen. Offen (Betreiber): Firmendaten vollständig pflegen, Wortlaut rechtlich prüfen, Hoster benennen |
+| #85 Rest / #48: Vertreter am Kunden als Name | **erledigt** 2026-09-25 in `a8dca830` — `customers.sales_representative` trägt die Partner-ID (oder „ICH“), Name beim Lesen als `sales_representative_name`; Prüfung beim Speichern (Freitext 422, gesperrter Partner 409, unveränderter Altwert erlaubt); Partner-Löschen leert die Kunden; Maske speichert `p.id`; `migrate_vertreter_ids` (nur eindeutige Namen); alt 9/9 rot, A/B elf Suiten ohne Abweichung. Offen (Betreiber): Migration mit `--dry-run`, dann echt |
+| Backlog: halbfertige Übersetzungen der Verkaufsanfrage | **erledigt** 2026-09-25 in `6495b317` — vier Endpunkte `/sales-inquiries/{id}/translations` und die Modelle entfernt (niemand las die Daten; Freitext ohne Auskunft, verwaist beim Löschen); Reset leert `inquiry_translations` weiter; Sucher + API-Probe, alt 4 rot, A/B ohne Abweichung |
+| #104 Ungenutzte Pakete im Laufzeit-Image | **erledigt** 2026-09-16 in `253be521` — `requirements.txt` von 96 auf 43 Einträge (nur Laufzeit, fest gepinnt), Test- und Lintwerkzeuge in `requirements-dev.txt`, das `Dockerfile` installiert nur die erste; bei der Nachprüfung am 2026-09-24 bestätigt, Vermerk hier nachgetragen |
+| #133 Make.com-Adresse in `test_reports/` | **erledigt** 2026-09-16 in `253be521` — `test_reports/` nicht mehr versioniert, im aktuellen Stand keine Webhook-Adresse; in der Historie bleibt sie, ist aber seit dem 2026-09-10 tot. Vermerk nachgetragen |
+| #136 Volumes unverschlüsselt | **offen (Betreiber)** — Verschlüsselung im Ruhezustand ist Sache des Wirtssystems bzw. Hosters (LUKS, verschlüsselte Volumes). Die Sicherungen sind verschlüsselt (#37). Im Code nichts zu tun |
+| #90 Rest: Klarname an Kundendateien | **erledigt** 2026-09-25 in `07cec353` — `store_customer_file` speichert nur `uploaded_by`, Name beim Lesen über `mit_namen` (Upload, Kopie, Abruf, Liste); `migrate_kundendatei_namen` für den Altbestand; alt 4/4 rot, A/B ohne Abweichung. Offen (Betreiber): Migration laufen lassen |
+| Partner-Auskunft ohne betreute Kunden | **erledigt** 2026-09-25 in `e47653c2` — `auskunft.PARTNER` + `customers` (nur Nummer/Firma), neues `Fundstelle.verweis` hält sie aus Sperre und Bereinigung beim Löschen heraus; alt 4/4 rot, A/B ohne Abweichung |
+| #90 Rest: Mitarbeitername im Freitext | **erledigt** 2026-09-25 in `c07af1d6` — `loeschen.namen_im_freitext` ersetzt „durch <Name/Adresse>“ in `packing_items.warehouse_notes` (Wortgrenze, bedingtes Schreiben) beim Pseudonymisieren; Sucher hält alle Schreibstellen gegen `FREITEXT_MIT_NAMEN`; alt 3/3 rot, A/B ohne Abweichung. Grenze: frühere Namen |
+| Dashboard-Ladefehler nur in der Konsole | **erledigt** 2026-09-25 in `05749abb` — Toast über `ladefehler`, Hinweis mit „Erneut laden“, eigener Satz ohne Kennzahlen; Sucher, alt 3/4 rot, Build grün |
+| Backlog: fünf gleiche Ordnerverwaltungen | **erledigt** 2026-09-25 in `815c8c84` — `helpers/folders.ordner_routen` + `Ordnerart` hängt die 20 Endpunkte an die Fachrouter, Modelle erben von `OrdnerBasis`; API-Vertrag (OpenAPI + Wächter) vorher/nachher identisch, 22 Verhaltenstests auf alt und neu grün, A/B 29 Suiten ohne Abweichung |
+| Nebenbefund: doppelte Produktionsplan-Routen | **erledigt** 2026-09-25 in `00f94232` — drei verdeckte und zwei ungenutzte Routen aus `settings.py` entfernt, Suche nach `purchase.py` (vorher 403 für Einkäufer ohne Einstellungsrechte); Sucher gegen doppelte/verdeckte Routen in der ganzen App; alt 4/5 rot, A/B ohne Abweichung |
+| Backlog: zweiter Testordner `tests/` | **erledigt** 2026-09-25 in `11ae0d90` — Ordner gelöscht (22 von 91 Tests rot gegen entfernte Endpunkte/Felder, feste Sandbox-IDs); Duplikaterkennung am Artikel-Endpunkt als `backend/tests/test_variante_doppelt_api.py` überführt (9 Tests, alt und neu grün, Gegenprobe mit ausgeschalteter Erkennung 2 rot) |
+| #58 Frontend-Toolchain (Rest) | **erledigt** 2026-09-25 in `0d50c3a8` — Vite 8.3.1 statt `react-scripts`/CRACO, Vertrag gehalten (`REACT_APP_BACKEND_URL`, `build/`, keine Source Maps, JSX in `.js` über Plugin `jsxInJs`); `yarn audit` 56 → 0, Lockfile 10.884 → 3.512 Zeilen, CSS mit denselben 689 Klassen, Container-Probe und Browsertest der öffentlichen Seiten ohne Befund. Offen: angemeldete Seiten nach dem Laden durchklicken |

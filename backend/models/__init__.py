@@ -15,7 +15,7 @@ from .enums import (
 
 # Common Models
 from .common import (
-    Address, AddressCreate, ContactPerson, ContactPersonCreate,
+    Address, AddressCreate, DeliveryAddressCreate, ContactPerson, ContactPersonCreate,
     DeliveryPreferences, DeliveryPreferencesCreate, Attachment,
     CustomerFile, CustomerFileCreate, CustomerFileMeta
 )
@@ -74,7 +74,6 @@ from .logistics import (
 from .sales import (
     MaterialAlternative,
     RptInfo, StaffedPrice, InquiryItem, SalesInquiry, SalesInquiryCreate,
-    InquiryTranslation, InquiryTranslationCreate,
     SalesFolder, SalesFolderCreate, SalesFolderUpdate,
     QuoteFolder, QuoteFolderCreate, QuoteFolderUpdate,
     ConfirmationFolder, ConfirmationFolderCreate, ConfirmationFolderUpdate,
@@ -109,7 +108,7 @@ __all__ = [
     'SampleMovementType',
 
     # Common
-    'Address', 'AddressCreate', 'ContactPerson', 'ContactPersonCreate',
+    'Address', 'AddressCreate', 'DeliveryAddressCreate', 'ContactPerson', 'ContactPersonCreate',
     'DeliveryPreferences', 'DeliveryPreferencesCreate', 'Attachment',
     'CustomerFile', 'CustomerFileCreate', 'CustomerFileMeta',
     
@@ -150,7 +149,6 @@ __all__ = [
     # Sales
     'MaterialAlternative',
     'RptInfo', 'StaffedPrice', 'InquiryItem', 'SalesInquiry', 'SalesInquiryCreate',
-    'InquiryTranslation', 'InquiryTranslationCreate',
     'SalesFolder', 'SalesFolderCreate', 'SalesFolderUpdate',
     'QuoteFolder', 'QuoteFolderCreate', 'QuoteFolderUpdate',
     'ConfirmationFolder', 'ConfirmationFolderCreate', 'ConfirmationFolderUpdate',

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback, useMemo } from 'react';
-import DOMPurify from 'dompurify';
+import { sanitizeMailPreview } from '../../../utils/mailPreview';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Mail, Plus, X, ChevronDown, ChevronRight } from 'lucide-react';
@@ -580,7 +580,7 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
             </div>
             <div className="border rounded-lg bg-gray-50 overflow-hidden">
               <div className="px-3 py-1.5 bg-gray-100 border-b text-xs text-gray-500 font-medium">Positionen (automatisch generiert – {selectedCount} ausgewählt)</div>
-              <div className="p-3 text-sm max-h-[200px] overflow-y-auto" style={{ lineHeight: '1.5' }} dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(emailPreview) }} data-testid="email-positions-preview" />
+              <div className="p-3 text-sm max-h-[200px] overflow-y-auto" style={{ lineHeight: '1.5' }} dangerouslySetInnerHTML={{ __html: sanitizeMailPreview(emailPreview) }} data-testid="email-positions-preview" />
             </div>
             <div>
               <div className="flex items-center justify-between mb-1">

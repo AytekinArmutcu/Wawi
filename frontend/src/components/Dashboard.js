@@ -1,33 +1,34 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Package, Users, AlertTriangle, TrendingUp, UserCheck, FileText, Calculator, CheckCircle, Warehouse } from 'lucide-react';
+import { Package, Users, AlertTriangle, TrendingUp, UserCheck, FileText, Calculator, CheckCircle, Warehouse, RefreshCw } from 'lucide-react';
+import { useToast } from '../hooks/use-toast';
+import { ladefehler } from '../utils/ladefehler';
 
 const Dashboard = ({ apiClient }) => {
   const navigate = useNavigate();
-  const [stats, setStats] = useState({
-    total_articles: 0,
-    total_suppliers: 0,
-    total_customers: 0,
-    total_invoices: 0,
-    pending_invoices: 0,
-    overdue_invoices: 0,
-    total_credit_notes: 0,
-    total_commissions: 0,
-    warehouse_stock_quantity: 0,
-    critical_stock_articles: 0
-  });
+  /* Jede Kennzahl kommt nur mit ihrem Leserecht (AUDIT.md #131); was fehlt,
+     ist nicht 0, sondern nicht sichtbar – die Kachel entfällt. */
+  const [stats, setStats] = useState({});
   const [loading, setLoading] = useState(true);
+  /* Scheitert das Laden, sagt das Dashboard es - vorher stand nur eine Zeile
+     in der Browser-Konsole, und die Seite zeigte gar keine Kacheln, genau wie
+     bei einem Nutzer ohne Leserechte. */
+  const [ladeFehler, setLadeFehler] = useState(false);
+  const { toast } = useToast();
 
   useEffect(() => {
     fetchDashboardStats();
   }, []);
 
   const fetchDashboardStats = async () => {
+    setLoading(true);
     try {
       const response = await apiClient.get('/dashboard');
       setStats(response.data);
+      setLadeFehler(false);
     } catch (error) {
-      console.error('Fehler beim Laden der Dashboard-Statistiken:', error);
+      setLadeFehler(true);
+      ladefehler(toast, 'Die Kennzahlen')(error);
     } finally {
       setLoading(false);
     }
@@ -36,6 +37,7 @@ const Dashboard = ({ apiClient }) => {
   const statCards = [
     {
       title: 'Produkte gesamt',
+      feld: 'total_articles',
       value: stats.total_articles,
       icon: Package,
       color: 'text-[#86154B]',
@@ -43,6 +45,7 @@ const Dashboard = ({ apiClient }) => {
     },
     {
       title: 'Lieferanten',
+      feld: 'total_suppliers',
       value: stats.total_suppliers,
       icon: Users,
       color: 'text-green-600',
@@ -50,6 +53,7 @@ const Dashboard = ({ apiClient }) => {
     },
     {
       title: 'Kunden',
+      feld: 'total_customers',
       value: stats.total_customers,
       icon: UserCheck,
       color: 'text-purple-600',
@@ -57,6 +61,7 @@ const Dashboard = ({ apiClient }) => {
     },
     {
       title: 'Rechnungen',
+      feld: 'total_invoices',
       value: stats.total_invoices,
       icon: FileText,
       color: 'text-indigo-600',
@@ -64,6 +69,7 @@ const Dashboard = ({ apiClient }) => {
     },
     {
       title: 'Offene Rechnungen',
+      feld: 'pending_invoices',
       value: stats.pending_invoices,
       icon: Calculator,
       color: 'text-orange-600',
@@ -71,6 +77,7 @@ const Dashboard = ({ apiClient }) => {
     },
     {
       title: 'Überfällige Rechnungen', 
+      feld: 'overdue_invoices',
       value: stats.overdue_invoices,
       icon: AlertTriangle,
       color: 'text-red-600',
@@ -78,6 +85,7 @@ const Dashboard = ({ apiClient }) => {
     },
     {
       title: 'Gutschriften',
+      feld: 'total_credit_notes',
       value: stats.total_credit_notes,
       icon: CheckCircle,
       color: 'text-teal-600',
@@ -85,7 +93,8 @@ const Dashboard = ({ apiClient }) => {
     },
     {
       title: 'Provisionen (Monat)',
-      value: `€${stats.total_commissions.toFixed(0)}`,
+      feld: 'total_commissions',
+      value: `€${(stats.total_commissions || 0).toFixed(0)}`,
       icon: TrendingUp,
       color: 'text-green-600',
       bgColor: 'bg-green-50'
@@ -94,6 +103,7 @@ const Dashboard = ({ apiClient }) => {
       // Eingelagerte Lagerware (Status „offen" beim Lager-Kunden) – gleiche
       // Zählweise wie Logistik → Lagerbestand.
       title: 'Lagerbestand',
+      feld: 'warehouse_stock_quantity',
       value: `${(stats.warehouse_stock_quantity || 0).toLocaleString('de-DE')} Stk.`,
       icon: Warehouse,
       color: 'text-orange-600',
@@ -105,13 +115,18 @@ const Dashboard = ({ apiClient }) => {
       // Die Einstufung kommt vom Server (`logistics_service.stock_level`) –
       // hier wird nur angezeigt, nie nachgerechnet.
       title: 'Lagerware kritisch',
+      feld: 'critical_stock_articles',
       value: stats.critical_stock_articles || 0,
       icon: AlertTriangle,
       color: stats.critical_stock_articles ? 'text-red-600' : 'text-gray-400',
       bgColor: stats.critical_stock_articles ? 'bg-red-50' : 'bg-gray-50',
       onClick: () => navigate('/logistik?tab=lagerbestand&critical=1')
     }
-  ];
+  ]
+    // Der Index bleibt der ursprüngliche: `dashboard-card-<n>` ist Vertrag
+    // mit den E2E-Tests und darf durch ausgeblendete Kacheln nicht verrutschen.
+    .map((stat, index) => ({ ...stat, index }))
+    .filter((stat) => stats[stat.feld] !== undefined);
 
   if (loading) {
     return (
@@ -128,16 +143,36 @@ const Dashboard = ({ apiClient }) => {
         <p className="text-gray-600">Überblick über Ihr Warenwirtschaftssystem</p>
       </div>
 
+      {ladeFehler && (
+        <div className="card border border-red-200 bg-red-50" data-testid="dashboard-ladefehler">
+          <div className="card-body flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 text-red-800">
+              <AlertTriangle className="h-5 w-5 flex-shrink-0" />
+              <span>Die Kennzahlen konnten nicht geladen werden.</span>
+            </div>
+            <button className="btn btn-secondary" onClick={fetchDashboardStats}>
+              <RefreshCw className="h-4 w-4" />
+              Erneut laden
+            </button>
+          </div>
+        </div>
+      )}
+      {!ladeFehler && statCards.length === 0 && (
+        <p className="text-sm text-gray-500" data-testid="dashboard-ohne-kennzahlen">
+          Für Ihre Berechtigungen gibt es hier keine Kennzahlen.
+        </p>
+      )}
+
       {/* Stats Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-        {statCards.map((stat, index) => {
+        {statCards.map((stat) => {
           const Icon = stat.icon;
           return (
             <div
-              key={index}
+              key={stat.feld}
               className={`card ${stat.onClick ? 'cursor-pointer hover:shadow-md transition-shadow' : ''}`}
               onClick={stat.onClick}
-              data-testid={stat.onClick ? `dashboard-card-${index}` : undefined}
+              data-testid={stat.onClick ? `dashboard-card-${stat.index}` : undefined}
             >
               <div className="card-body">
                 <div className="flex items-center">

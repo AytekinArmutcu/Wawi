@@ -1,70 +1,68 @@
 """
-Erzeugte PDFs bleiben nicht liegen (AUDIT.md #34).
+Erzeugte PDFs bleiben nicht liegen (AUDIT.md #34) - und entstehen gar nicht
+erst als Datei (AUDIT.md #103).
 
-Jede Beleg-PDF-Erzeugung schreibt nach ``/tmp/...`` und lieferte die Datei
-ueber ``inline_pdf`` aus - **ohne sie danach zu entfernen**. Ein Rechnungs-PDF
-traegt Namen und Anschrift des Kunden; die Dateien sammelten sich unbegrenzt
-an, tauchten in keiner Loeschkaskade auf und standen in keinem
-Backup-Konzept.
+Jede Beleg-PDF-Erzeugung schrieb nach ``/tmp/...`` und lieferte die Datei
+ueber ``inline_pdf`` aus - zuerst **ohne sie danach zu entfernen** (#34), dann
+mit Aufraeumen nach dem Ausliefern. Geblieben waren zwei Luecken: der Name kam
+allein aus der Belegnummer, und zwei gleichzeitige Abrufe desselben Belegs
+schrieben dieselbe Datei (#103; der erste Leser bekam Bruchstuecke, das
+Aufraeumen des einen loeschte dem anderen die Datei). Und brach der Client ab,
+lief das Aufraeumen nicht. Seit #103 liefert ``inline_pdf`` die Bytes aus dem
+Speicher; es gibt keine Datei mehr, die liegen bleiben koennte.
 
-Dazu die zweite Haelfte: ``/tmp/einvoices`` lag im **persistenten** Volume
-`pdf_temp` - dort ueberlebten Rechnungs-PDFs jeden Neustart. Geschrieben hat
-dorthin nur ``build_zugferd_pdf``, eine Funktion **ohne einen einzigen
-Aufrufer**; der Download baut das PDF laengst im Speicher
-(``build_zugferd_pdf_bytes``).
+Dazu die zweite Haelfte aus #34: ``/tmp/einvoices`` lag im **persistenten**
+Volume `pdf_temp` - dort ueberlebten Rechnungs-PDFs jeden Neustart.
 
 Reiner Unit-Test.
 """
+import ast
 import os
 import sys
+import threading
 from pathlib import Path
-
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 
-WURZEL = Path(__file__).resolve().parents[2]
+BACKEND = Path(__file__).resolve().parents[1]
+WURZEL = BACKEND.parent
 
 
-def test_inline_pdf_haengt_das_aufraeumen_an(tmp_path):
+def test_der_dateiname_bleibt_im_header():
+    """Der Vorschlag beim Speichern aus dem Viewer."""
     from routes.helpers.responses import inline_pdf
 
-    datei = tmp_path / "Angebot_ANG-2026-00001.pdf"
-    datei.write_bytes(b"%PDF-1.4 test")
-
-    antwort = inline_pdf(str(datei), "Angebot_ANG-2026-00001.pdf")
-    assert antwort.background is not None, "kein Aufraeumen angehaengt"
-
-
-def test_aufraeumen_entfernt_die_datei(tmp_path):
-    from routes.helpers.responses import _wegraeumen
-
-    datei = tmp_path / "beleg.pdf"
-    datei.write_bytes(b"%PDF-1.4")
-    _wegraeumen(str(datei))
-    assert not datei.exists()
-
-
-def test_aufraeumen_stolpert_nicht_ueber_fehlende_dateien(tmp_path):
-    """Es darf nie die Antwort kippen."""
-    from routes.helpers.responses import _wegraeumen
-
-    _wegraeumen(str(tmp_path / "gibt-es-nicht.pdf"))
-    _wegraeumen(str(tmp_path))          # ein Ordner - OSError, wird geschluckt
-
-
-def test_der_dateiname_bleibt_im_header(tmp_path):
-    """Das Aufraeumen darf den Vorschlag beim Speichern nicht kosten."""
-    from routes.helpers.responses import inline_pdf
-
-    datei = tmp_path / "x.pdf"
-    datei.write_bytes(b"%PDF-1.4")
-    antwort = inline_pdf(str(datei), "Rechnung_AR-2026-00001.pdf")
+    antwort = inline_pdf(b"%PDF-1.4", "Rechnung_AR-2026-00001.pdf")
     disposition = antwort.headers["content-disposition"]
     assert disposition.startswith("inline;")
     assert "Rechnung_AR-2026-00001.pdf" in disposition
+
+
+def test_umlaute_im_dateinamen():
+    from routes.helpers.responses import inline_pdf
+
+    antwort = inline_pdf(b"%PDF-1.4", "Auftragsbestätigung_AB-1.pdf")
+    assert "filename*=UTF-8''Auftragsbest%C3%A4tigung_AB-1.pdf" in antwort.headers["content-disposition"]
+
+
+def test_keine_route_schreibt_ein_beleg_pdf_in_eine_datei():
+    """Sucher (AUDIT.md #103): weder `generate_pdf(` mit Ausgabeordner noch
+    `write_pdf(<pfad>)` unter `routes/` und `services/`."""
+    funde = []
+    for ordner in ("routes", "services"):
+        for datei in sorted((BACKEND / ordner).rglob("*.py")):
+            baum = ast.parse(datei.read_text(encoding="utf-8"))
+            for knoten in ast.walk(baum):
+                if not (isinstance(knoten, ast.Call) and isinstance(knoten.func, ast.Attribute)):
+                    continue
+                if knoten.func.attr == "generate_pdf":
+                    funde.append(f"{datei.name}:{knoten.lineno} generate_pdf(")
+                if knoten.func.attr == "write_pdf" and (knoten.args or any(
+                        k.arg == "target" for k in knoten.keywords)):
+                    funde.append(f"{datei.name}:{knoten.lineno} write_pdf(<ziel>)")
+    assert not funde, "Beleg-PDF als Datei:\n  " + "\n  ".join(funde)
 
 
 def test_keine_datei_variante_der_erechnung_mehr():
@@ -90,31 +88,32 @@ def test_hinweis_zum_altbestand_steht_drin():
     assert "docker volume rm wawi_pdf_temp" in compose
 
 
-def test_die_datei_ist_nach_dem_ausliefern_wirklich_weg(tmp_path):
-    """Der eigentliche Nachweis - mit einer echten Antwort, ohne WeasyPrint.
-
-    Die Beleg-Routen selbst lassen sich hier nicht durchspielen: sie erzeugen
-    das PDF mit WeasyPrint, und das braucht ein passendes Pango, das auf einem
-    Entwicklungsrechner unter Windows fehlt. Der Mechanismus ist derselbe.
-    """
+def test_gleichzeitige_abrufe_bekommen_je_ihr_ganzes_pdf():
+    """Der eigentliche Nachweis mit echten Antworten, ohne WeasyPrint: acht
+    gleichzeitige Abrufe desselben Belegs, jeder mit eigenem Inhalt."""
     from fastapi import FastAPI
     from starlette.testclient import TestClient
 
     from routes.helpers.responses import inline_pdf
 
-    datei = tmp_path / "Angebot_ANG-2026-00001.pdf"
-    datei.write_bytes(b"%PDF-1.4 Inhalt")
-
     app = FastAPI()
 
-    @app.get("/pdf")
-    def hole_pdf():
-        return inline_pdf(str(datei), "Angebot_ANG-2026-00001.pdf")
+    @app.get("/pdf/{nr}")
+    def hole_pdf(nr: int):
+        inhalt = b"%PDF-1.4 " + str(nr).encode() * 200_000
+        return inline_pdf(inhalt, "Angebot_ANG-2026-00001.pdf")
 
+    ergebnisse = {}
     with TestClient(app) as client:
-        antwort = client.get("/pdf")
+        def abruf(nr):
+            ergebnisse[nr] = client.get(f"/pdf/{nr}")
+        faeden = [threading.Thread(target=abruf, args=(nr,)) for nr in range(8)]
+        for f in faeden:
+            f.start()
+        for f in faeden:
+            f.join()
 
-    assert antwort.status_code == 200
-    assert antwort.content == b"%PDF-1.4 Inhalt", "der Inhalt kam nicht heil an"
-    assert antwort.headers["content-type"] == "application/pdf"
-    assert not datei.exists(), "die Datei liegt nach dem Ausliefern immer noch da"
+    for nr, antwort in ergebnisse.items():
+        assert antwort.status_code == 200
+        assert antwort.headers["content-type"] == "application/pdf"
+        assert antwort.content == b"%PDF-1.4 " + str(nr).encode() * 200_000

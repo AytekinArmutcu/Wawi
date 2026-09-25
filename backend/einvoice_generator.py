@@ -7,7 +7,7 @@ die seine Buchhaltung einliest — beide müssen auf den Cent übereinstimmen.
 XRechnung (das B2G-Format) wurde am 2026-08-12 entfernt: der Betrieb stellt
 ausschließlich B2B-Rechnungen.
 
-Umgesetzt ohne Zusatzbibliothek: WeasyPrint 66 kann PDF/A-3b samt
+Umgesetzt ohne Zusatzbibliothek: WeasyPrint (seit 66) kann PDF/A-3b samt
 ``/AFRelationship`` und ``/AF``-Katalogeintrag selbst, und der XMP-Generator
 ist über ``DocumentMetadata.generate_rdf_metadata`` austauschbar — dort hängen
 wir das von Factur-X geforderte Extension-Schema an.
@@ -491,15 +491,19 @@ def _wrap_rdf_generator(default_generator):
     """WeasyPrints XMP-Generator um die Factur-X-Angaben erweitern.
 
     ``DocumentMetadata`` nimmt den Generator als austauschbares Attribut
-    entgegen (``weasyprint/document.py``); er wird mit
-    ``(metadata, variant, version, conformance)`` aufgerufen und liefert die
-    Bytes des ``rdf:RDF``-Elements. Ohne ``fx:``-Block und das dazugehörige
-    Extension-Schema erkennen strenge Empfänger die Datei nicht als
-    E-Rechnung — und PDF/A verlangt für fremde Namensräume ohnehin die
-    Schema-Deklaration.
+    entgegen; er liefert die Bytes des ``rdf:RDF``-Elements. Ohne ``fx:``-Block
+    und das dazugehörige Extension-Schema erkennen strenge Empfänger die Datei
+    nicht als E-Rechnung — und PDF/A verlangt für fremde Namensräume ohnehin
+    die Schema-Deklaration.
+
+    **Die Argumente gehen unverändert durch** (AUDIT.md #51). WeasyPrint 66
+    rief den Generator mit ``(metadata, variant, version, conformance)``, ab 68
+    ist er eine Methode und bekommt ``(variant, version, conformance)``. Die
+    Neuerung ``DocumentMetadata.xmp_metadata`` taugt hier nicht: sie haengt ein
+    zweites ``rdf:RDF`` an, und XMP erlaubt nur eines.
     """
-    def generate(metadata, variant, version, conformance):
-        base = etree.fromstring(default_generator(metadata, variant, version, conformance))
+    def generate(*args):
+        base = etree.fromstring(default_generator(*args))
         fragment = etree.fromstring(_FACTURX_RDF_FRAGMENT.encode("utf-8"))
         for child in fragment:
             base.append(child)

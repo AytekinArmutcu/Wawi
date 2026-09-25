@@ -1,4 +1,4 @@
-# Multi-stage build für React Frontend
+# Multi-stage build für das React-Frontend (Vite, seit 2026-09-25, AUDIT.md #58)
 #
 # **Node 22** (AUDIT.md #59): Node 20 ist seit 2026-04-30 End-of-Life und
 # bekommt keine Sicherheitsupdates mehr. Es ist zwar nur die Build-Stage — das
@@ -19,9 +19,17 @@ RUN yarn install --frozen-lockfile
 # Copy source code
 COPY . .
 
-# Build argument für Backend URL (empty = relative URLs for same-domain deployment)
+# Build argument für Backend URL (empty = relative URLs for same-domain deployment).
+# `vite.config.mjs` setzt es beim Bauen als `process.env.REACT_APP_BACKEND_URL`
+# ein - derselbe Name wie zu Zeiten von Create React App.
 ARG REACT_APP_BACKEND_URL=
 ENV REACT_APP_BACKEND_URL=$REACT_APP_BACKEND_URL
+
+# **Keine Source Maps ins Image** (AUDIT.md #70). Sie legten den kompletten
+# Frontend-Quelltext samt Kommentaren offen. Seit dem Wechsel auf Vite
+# schaltet `build.sourcemap: false` in `vite.config.mjs` sie ab; die Variable
+# `GENERATE_SOURCEMAP` von Create React App wirkt nicht mehr. Zweite Sperre in
+# nginx.conf.
 
 # Build the application
 RUN yarn build
@@ -31,6 +39,10 @@ FROM nginx:alpine
 
 # Copy custom nginx configuration
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+# connect-src der Inhaltsregeln auf das Backend einstellen (AUDIT.md #108):
+# im Dev-Stack http://localhost:8001, auf dem Server leer (gleicher Origin).
+ARG REACT_APP_BACKEND_URL=
+RUN sed -i "s#__API_ORIGIN__#${REACT_APP_BACKEND_URL}#" /etc/nginx/conf.d/default.conf
 
 # Copy built application from build stage
 COPY --from=build /app/build /usr/share/nginx/html

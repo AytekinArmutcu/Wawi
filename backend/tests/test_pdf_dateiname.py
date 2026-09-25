@@ -83,12 +83,9 @@ def test_praefix_aus_dem_befund(tmp_path):
     assert "routes" not in str(ziel.parent)
 
 
-def test_generate_pdf_benutzt_den_helfer():
-    """Sonst waere die Sperre da, aber nicht im Weg."""
-    import inspect
-
+def test_es_gibt_keinen_pdf_ausgabepfad_mehr():
+    """Seit AUDIT.md #103 entstehen Beleg-PDFs nur im Speicher. Kommt eine
+    Datei-Variante zurueck, muss sie wieder durch `sicherer_ausgabepfad`."""
     from services.pdf_service import PDFService
 
-    quelle = inspect.getsource(PDFService.generate_pdf)
-    assert "sicherer_ausgabepfad(" in quelle
-    assert "Path(output_dir) / filename" not in quelle
+    assert not hasattr(PDFService, "generate_pdf")

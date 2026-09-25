@@ -48,6 +48,12 @@ DB_NAME = os.environ["DB_NAME"]
 STOCK_STATUSES = ("offen", "in_verpackung", "fertig")
 
 
+def leer_als_null(feld):
+    """Fehlend, `null` und `""` als ein Gruppenschlüssel — wie
+    `logistics_service.leer_als_null` im Lagerbestand."""
+    return {"$cond": [{"$eq": [{"$ifNull": ["$" + feld, ""]}, ""]}, None, "$" + feld]}
+
+
 async def ensure_index(db, dry_run: bool) -> None:
     """Ein Stammsatz je Ware. Partial, weil `variant_id` None sein darf und ein
     normaler Unique-Index dann nur einen einzigen None-Satz zuließe."""
@@ -88,7 +94,10 @@ async def main() -> None:
             "status": {"$in": list(STOCK_STATUSES)},
         }},
         {"$group": {
-            "_id": {"article_id": "$article_id", "variant_id": "$variant_id"},
+            # Ohne die Angleichung ergäbe dieselbe Ware zwei Gruppen, und der
+            # zweite Stammsatz scheiterte am Unique-Index.
+            "_id": {"article_id": leer_als_null("article_id"),
+                    "variant_id": leer_als_null("variant_id")},
             "article_name": {"$first": "$article_name"},
             "variant_number": {"$first": "$variant_number"},
             "quantity": {"$sum": "$quantity_production"},

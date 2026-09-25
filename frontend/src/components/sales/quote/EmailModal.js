@@ -6,6 +6,7 @@ import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
 import PrintDataSelector from '../../shared/PrintDataSelector';
 import SearchField from '../../shared/SearchField';
 import { usePrintFiles } from '../../shared/usePrintFiles';
+import { waehlbareKunden } from '../../../utils/kundenAuswahl';
 
 /** Anzeigename eines Kunden — Firma vor Personenname. */
 const customerName = (c) =>
@@ -52,8 +53,9 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
   // Alltag oft danach gegriffen wird.
   const filteredCustomers = useMemo(() => {
     const needle = customerSearch.trim().toLowerCase();
-    if (!needle) return emailCustomers;
-    return emailCustomers.filter(c =>
+    const auswahl = waehlbareKunden(emailCustomers);
+    if (!needle) return auswahl;
+    return auswahl.filter(c =>
       customerName(c).toLowerCase().includes(needle)
       || (c.customer_number || '').toLowerCase().includes(needle)
       || customerEmail(c).toLowerCase().includes(needle));

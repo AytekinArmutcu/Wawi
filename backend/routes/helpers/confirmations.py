@@ -12,6 +12,13 @@ zuerst die Bestellung und fällt dann auf das Angebot zurück — dort aber
 einer *anderen* Bestellung desselben Angebots gehört, ist nicht die gesuchte:
 bei mehreren Lieferanten entsteht je Bestellung eine eigene.
 """
+import asyncio
+import time
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+
+from fastapi import HTTPException
 from pymongo import ReturnDocument
 
 # Felder, über die eine AB einem Angebot zugeordnet ist. `quote_id` ist die
@@ -134,3 +141,194 @@ async def order_positions_already_confirmed(db, order: dict) -> bool:
         bestaetigt |= quote_position_numbers(other.get("items"))
 
     return eigene <= bestaetigt
+
+
+# ============================================================================
+# VERSANDTE WARE -> AB-POSITION (AUDIT.md #67)
+# ============================================================================
+#
+# Wer aus versandter Ware eine Rechnung baut, muss je Verpackungsposition die
+# AB-Position finden, deren Preis gilt. Bis 2026-09-24 geschah das ueber die
+# `article_id` - im Vokabular dieses Systems das **Produkt**, nicht der
+# Artikel (CLAUDE.md §11). Zwei Positionen desselben Produkts in verschiedenen
+# Groessen fielen auf denselben Schluessel, und das Woerterbuch behielt die
+# zuletzt eingetragene: die Rechnung bepreiste Position 1 mit dem Preis von
+# Position 2 und beschrieb sie mit deren Massen.
+#
+# Der Schluessel, den das System selbst zwischen den Belegen benutzt, ist die
+# **Angebots-Positionsnummer** (`quote_position_numbers` oben). Eine
+# Verpackungsposition kennt sie nicht direkt, fuehrt aber einen von zwei
+# eindeutigen Bezuegen:
+#
+# * aus dem Wareneingang: `purchase_order_id` + `position_number` der
+#   Bestellung - daraus die Bestellposition, daraus die Angebotsnummer;
+# * aus einer Lagerentnahme (`pick-stock`): `order_confirmation_id` +
+#   `position_number` **der AB**, ohne Bestellbezug.
+#
+# Nur wenn beides nicht traegt, gilt Artikel- bzw. Produkt-ID - und nur, wenn
+# sie **eindeutig** ist. Bei Mehrdeutigkeit wird nicht geraten: die Zeile
+# bleibt ohne Preis, und `positions_without_price` meldet sie, statt einen
+# falschen Preis still zu uebernehmen.
+
+
+def angebotsposition(item: dict):
+    """Angebots-Positionsnummer einer Beleg-Position (Altbestand: `position_number`)."""
+    return (item or {}).get("quote_position_number") or (item or {}).get("position_number")
+
+
+def versandte_menge(packing_item: dict) -> int:
+    """Menge einer Verpackungsposition fuer die Rechnung.
+
+    `quantity_packed` ist die kommissionierte Menge. Fehlt sie, gilt
+    `quantity_production` - eine Verpackungsposition fuehrt **kein** Feld
+    `quantity`. Der fruehere Rueckfall darauf ergab immer 0; getroffen hat das
+    vor allem Lagerware, die `perform_lager_pick` nur mit `quantity_production`
+    anlegt: sie stand mit Menge 0 und 0 EUR auf der Rechnung.
+    """
+    pi = packing_item or {}
+    return int(pi.get("quantity_packed") or pi.get("quantity_production") or 0)
+
+
+def _eindeutig(kandidaten: list):
+    return kandidaten[0] if len(kandidaten) == 1 else None
+
+
+def ab_position_zur_verpackung(packing_item: dict, ab: dict, bestellpositionen: dict):
+    """Die AB-Position, deren Preis fuer diese Verpackungsposition gilt, oder None.
+
+    `bestellpositionen` ist ``{order_id: {position_number: bestellposition}}``
+    (siehe `lade_bestellpositionen`).
+    """
+    pi = packing_item or {}
+    items = [i for i in (ab or {}).get("items") or [] if isinstance(i, dict)]
+    if not items:
+        return None
+
+    order_id = pi.get("purchase_order_id")
+    if order_id:
+        bestellposition = (bestellpositionen.get(order_id) or {}).get(pi.get("position_number"))
+        if bestellposition:
+            nummer = angebotsposition(bestellposition)
+            treffer = _eindeutig([i for i in items if angebotsposition(i) == nummer])
+            if treffer is not None:
+                return treffer
+    elif pi.get("order_confirmation_id") == ab.get("id") and pi.get("position_number") is not None:
+        treffer = _eindeutig([i for i in items if i.get("position_number") == pi.get("position_number")])
+        if treffer is not None:
+            return treffer
+
+    # Rueckfall - nur bei Eindeutigkeit. Eine mehrdeutige Variante faellt
+    # **nicht** auf das Produkt durch: das waere noch ungenauer.
+    for feld in ("variant_id", "article_id"):
+        wert = pi.get(feld)
+        if not wert:
+            continue
+        kandidaten = [i for i in items if i.get(feld) == wert]
+        if kandidaten:
+            return _eindeutig(kandidaten)
+    return None
+
+
+async def lade_bestellpositionen(db, packing_items) -> dict:
+    """``{order_id: {position_number: bestellposition}}`` fuer alle Bestellungen
+    der Verpackungspositionen - ein Zugriff fuer alle, nicht einer je Position."""
+    ids = sorted({pi.get("purchase_order_id") for pi in packing_items or []
+                  if isinstance(pi, dict) and pi.get("purchase_order_id")})
+    if not ids:
+        return {}
+    ergebnis = {}
+    async for order in db.purchase_orders.find(
+            {"id": {"$in": ids}},
+            {"_id": 0, "id": 1, "items.position_number": 1, "items.quote_position_number": 1}):
+        ergebnis[order["id"]] = {
+            i.get("position_number"): i for i in order.get("items") or [] if isinstance(i, dict)
+        }
+    return ergebnis
+
+
+async def lade_abs_zur_verpackung(db, packing_items, standard_ab: dict = None) -> dict:
+    """``{ab_id: ab}`` fuer alle ABs, auf die die Positionen zeigen.
+
+    Eine Fracht kann Ware aus mehreren Auftragsbestaetigungen tragen. Jede
+    Position wird gegen **ihre** AB bepreist; die Standard-AB (die der Fracht
+    oder des Lieferscheins) gilt nur fuer Positionen ohne eigenen Bezug.
+    """
+    abs_ = {}
+    if standard_ab and standard_ab.get("id"):
+        abs_[standard_ab["id"]] = standard_ab
+    fehlend = sorted({pi.get("order_confirmation_id") for pi in packing_items or []
+                      if isinstance(pi, dict) and pi.get("order_confirmation_id")
+                      and pi.get("order_confirmation_id") not in abs_})
+    if fehlend:
+        async for ab in db.order_confirmations.find({"id": {"$in": fehlend}}, {"_id": 0}):
+            abs_[ab["id"]] = ab
+    return abs_
+
+
+def ab_zur_verpackung(packing_item: dict, abs_: dict, standard_ab: dict = None):
+    """Die AB dieser Position: ihre eigene, sonst die Standard-AB."""
+    eigene = (packing_item or {}).get("order_confirmation_id")
+    if eigene and eigene in abs_:
+        return abs_[eigene]
+    return standard_ab
+
+
+#: So lange haelt eine angefangene AB-Anlage das Angebot fest. Bricht der
+#: Prozess mittendrin ab, gibt die Sperre das Angebot danach von selbst frei.
+AB_ANLAGE_SPERRE = timedelta(seconds=30)
+
+#: So lange wartet ein zweiter Aufruf auf die Sperre, bevor er mit 409 aufgibt.
+AB_ANLAGE_WARTEN = 5.0
+
+
+@asynccontextmanager
+async def ab_anlage_sperre(db, quote_id):
+    """Pruefen und Anlegen einer AB je Angebot **nacheinander** (AUDIT.md #87).
+
+    Beide Wege zur AB - "Angebot -> Auftragsbestaetigung" (`sales.py`) und
+    "Bestellung -> bestellt" (`purchase.py`) - pruefen erst, ob es schon eine
+    gibt, und legen dann an. Dazwischen liegen mehrere `await`: zwei
+    gleichzeitige Klicks legten beide an. Ein Unique-Index auf
+    `purchase_order_id` faengt nur den Fall zweier "Bestellt"; der Kreuzweg
+    (eine herrenlose AB aus dem Angebot, eine gebundene aus der Bestellung,
+    beide mit denselben Positionen) faellt durch jedes Index-Raster.
+
+    Die Sperre haengt am Angebot (`ab_anlage_sperre`), wird bedingt gesetzt und
+    nur mit dem eigenen Token wieder geloest. Ein zweiter Aufruf wartet bis zu
+    `AB_ANLAGE_WARTEN` Sekunden und prueft danach selbst - er sieht dann die AB
+    des ersten. Ohne Angebot (oder ohne Angebotsdokument) gibt es nichts zu
+    sperren; dort traegt allein der Unique-Index.
+    """
+    if not quote_id:
+        yield
+        return
+    token = str(uuid.uuid4())
+    frist = time.monotonic() + AB_ANLAGE_WARTEN
+    while True:
+        jetzt = datetime.now(timezone.utc)
+        gesetzt = await db.sales_quotes.update_one(
+            {"id": quote_id,
+             "$or": [{"ab_anlage_sperre": None},
+                     {"ab_anlage_sperre.seit": {"$lt": jetzt - AB_ANLAGE_SPERRE}}]},
+            {"$set": {"ab_anlage_sperre": {"token": token, "seit": jetzt}}},
+        )
+        if gesetzt.matched_count:
+            break
+        if not await db.sales_quotes.find_one({"id": quote_id}, {"_id": 1}):
+            yield
+            return
+        if time.monotonic() > frist:
+            raise HTTPException(
+                status_code=409,
+                detail=("Zu diesem Angebot wird gerade eine Auftragsbestätigung angelegt. "
+                        "Bitte in einem Moment erneut versuchen."),
+            )
+        await asyncio.sleep(0.1)
+    try:
+        yield
+    finally:
+        await db.sales_quotes.update_one(
+            {"id": quote_id, "ab_anlage_sperre.token": token},
+            {"$set": {"ab_anlage_sperre": None}},
+        )
+

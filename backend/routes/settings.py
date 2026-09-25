@@ -1,9 +1,9 @@
 """
-Settings Routes - Company Settings, Note Templates, Email Attachments, Product Settings, Production Plan
+Settings Routes - Company Settings, Note Templates, Email Attachments, Product Settings
 """
 from fastapi import APIRouter, HTTPException, Depends
 from typing import List, Optional
-from datetime import datetime, timezone, date
+from datetime import datetime, timezone
 
 from models import (
     User, UserRole,
@@ -11,14 +11,12 @@ from models import (
     NoteTemplate, NoteTemplateCreate, NoteTemplateUpdate,
     EmailAttachment, EmailAttachmentCreate,
     ProductSettings,
-    ProductionPlanEntry, ProductionPlanEntryUpdate,
     Article, Customer, Supplier
 )
 import base64
 import binascii
 import re
 
-from utils.uploads import MAX_UPLOAD_BYTES
 from .helpers import get_db, get_current_user, filter_update, require_admin, suchmuster
 
 import logging
@@ -173,28 +171,49 @@ async def get_email_attachment(attachment_id: str, current_user: User = Depends(
     return EmailAttachment(**attachment)
 
 
-def _pruefe_pdf_anlage(attachment) -> None:
+#: Hoechstgroesse einer E-Mail-Anlage (AUDIT.md #112). Sie liegt als Base64
+#: **im Dokument** (`email_attachments.file_data`), und ein MongoDB-Dokument
+#: fasst 16 MB. Vorher galten die 25 MB der Datei-Uploads: zwischen rund 12
+#: und 25 MB endete das Speichern in einem 500 statt in einer Absage. 10 MB
+#: sind als Base64 gut 13 MB - dieselbe Grenze nennt das Formular.
+MAX_ANLAGE_BYTES = 10 * 1024 * 1024
+
+
+def _zu_gross():
+    return HTTPException(status_code=413, detail=(
+        f"Anlage ist groesser als {MAX_ANLAGE_BYTES // (1024 * 1024)} MB"))
+
+
+def _pruefe_pdf_anlage(attachment) -> Optional[int]:
     """Endung, Groesse und **Inhalt** einer E-Mail-Anlage pruefen.
 
     Der Magic-Byte-Test ist der eigentliche Punkt: eine Datei namens `AGB.pdf`
     mit ganz anderem Inhalt haette sonst unter diesem Namen an jeden Kunden
     gehen koennen.
+
+    Liefert die echte Groesse in Byte (ohne Daten `None`) - `file_size` aus
+    dem Request ist nur eine Behauptung des Browsers.
     """
     if not (attachment.filename or "").lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are allowed")
 
     daten = attachment.file_data
     if not daten:
-        return
+        return None
+    # Erst die Laenge des Base64-Textes, dann dekodieren: 4 Zeichen je 3 Byte.
+    # Sonst wuerde eine viel zu grosse Anlage erst komplett in den Speicher
+    # dekodiert, um danach abgelehnt zu werden.
+    if len(daten) > (MAX_ANLAGE_BYTES + 2) // 3 * 4 + 4:
+        raise _zu_gross()
     try:
         roh = base64.b64decode(daten, validate=True)
     except (binascii.Error, ValueError, TypeError):
         raise HTTPException(status_code=422, detail="Anlage: ungueltige Base64-Daten")
-    if len(roh) > MAX_UPLOAD_BYTES:
-        grenze = MAX_UPLOAD_BYTES // (1024 * 1024)
-        raise HTTPException(status_code=413, detail=f"Anlage ist groesser als {grenze} MB")
+    if len(roh) > MAX_ANLAGE_BYTES:
+        raise _zu_gross()
     if not roh.startswith(b"%PDF"):
         raise HTTPException(status_code=422, detail="Anlage ist keine PDF-Datei")
+    return len(roh)
 
 
 @router.post("/email-attachments", response_model=EmailAttachment)
@@ -205,13 +224,13 @@ async def create_email_attachment(attachment: EmailAttachmentCreate, current_use
     (z. B. die AGB). Bis 2026-09-09 wurde nur die Dateiendung geprueft; der
     Inhalt konnte beliebig sein und beliebig gross (AUDIT.md #11).
     """
-    _pruefe_pdf_anlage(attachment)
+    groesse = _pruefe_pdf_anlage(attachment)
 
     db = get_db()
     attachment_doc = EmailAttachment(
         name=attachment.name,
         filename=attachment.filename,
-        file_size=attachment.file_size,
+        file_size=attachment.file_size if groesse is None else groesse,
         file_data=attachment.file_data,
         description=attachment.description,
         created_by=current_user.id
@@ -229,13 +248,12 @@ async def update_email_attachment(attachment_id: str, attachment: EmailAttachmen
     if not existing:
         raise HTTPException(status_code=404, detail="Attachment not found")
     
-    if attachment.file_data:
-        _pruefe_pdf_anlage(attachment)
+    groesse = _pruefe_pdf_anlage(attachment) if attachment.file_data else None
     
     update_data = {
         "name": attachment.name,
         "filename": attachment.filename,
-        "file_size": attachment.file_size,
+        "file_size": attachment.file_size if groesse is None else groesse,
         "file_data": attachment.file_data,
         "description": attachment.description,
         "updated_at": datetime.now(timezone.utc)
@@ -254,221 +272,6 @@ async def delete_email_attachment(attachment_id: str, current_user: User = Depen
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Attachment not found")
     return {"message": "Attachment deleted"}
-
-
-# ============================================================================
-# PRODUCTION PLAN ROUTES
-# ============================================================================
-
-@router.get("/production-plan")
-async def get_production_plan(
-    week: Optional[int] = None,
-    year: Optional[int] = None,
-    current_user: User = Depends(get_current_user)
-):
-    """Get production plan entries, optionally filtered by week/year"""
-    db = get_db()
-    query = {}
-    
-    if week is not None and year is not None:
-        query["$or"] = [
-            {"delivery_week": week, "delivery_year": year},
-            {"delivery_week": None}
-        ]
-    elif week is not None or year is not None:
-        current_week = date.today().isocalendar()[1]
-        current_year = date.today().year
-        
-        if week is not None:
-            target_week = week
-            target_year = year or current_year
-        else:
-            target_week = week or current_week
-            target_year = year
-        
-        query["$or"] = [
-            {"delivery_week": target_week, "delivery_year": target_year},
-            {"delivery_week": None}
-        ]
-    
-    entries = await db.production_plan.find(query).sort("delivery_week", 1).to_list(1000)
-    return [ProductionPlanEntry(**entry) for entry in entries]
-
-
-@router.get("/production-plan/search")
-async def search_production_plan(q: str, current_user: User = Depends(get_current_user)):
-    """Search production plan entries across all weeks - queries purchase_orders collection"""
-    if not q or len(q) < 2:
-        return []
-    
-    db = get_db()
-    # Fuenf Felder je Bestellung - der Suchbegriff ist Text (AUDIT.md #27).
-    search_regex = suchmuster(q)
-    
-    # Search in purchase_orders (the real data source for production plan)
-    query = {
-        "$and": [
-            {"status": {"$in": ["ordered", "delivered", "completed"]}},
-            {"$or": [
-                {"order_number": search_regex},
-                {"customer_name": search_regex},
-                {"notes": search_regex},
-                {"items.material": search_regex},
-                {"items.article_name": search_regex}
-            ]}
-        ]
-    }
-    
-    orders = await db.purchase_orders.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
-    
-    entries = []
-    for order in orders:
-        customer = await db.customers.find_one({"id": order.get("customer_id")})
-        customer_number = customer.get("customer_number") if customer else None
-        total_quantity = sum(item.get("quantity", 0) for item in order.get("items", []))
-        total_delivered = sum(item.get("delivered_quantity", 0) or 0 for item in order.get("items", []))
-        first_item = order.get("items", [{}])[0] if order.get("items") else {}
-        
-        anonymous = order.get("anonymous_labels")
-        if anonymous is None and customer:
-            anonymous = customer.get("neutral_labels", False)
-        
-        has_rpt = order.get("is_repeat_order") or False
-        
-        calc_week = order.get("delivery_week")
-        calc_year = order.get("delivery_year")
-        shipping_date_str = order.get("shipping_date")
-        if shipping_date_str:
-            try:
-                sd = date.fromisoformat(str(shipping_date_str)[:10])
-                calc_year, calc_week, _ = sd.isocalendar()
-            except (ValueError, TypeError):
-                pass
-        
-        entry = ProductionPlanEntry(
-            id=order.get("id"),
-            purchase_order_id=order.get("id"),
-            order_number=order.get("order_number"),
-            customer_number=customer_number,
-            customer_name=order.get("customer_name") or "Unbekannt",
-            supplier_name=order.get("supplier_name"),
-            supplier_id=order.get("supplier_id"),
-            is_printed=first_item.get("print_sides") not in [None, "none", ""],
-            anonymous_labels=anonymous or False,
-            is_repeat_order=has_rpt,
-            format=f"{int(float(first_item.get('width', 0) or 0))} x {int(float(first_item.get('length', 0) or 0))} mm",
-            material=first_item.get("material"),
-            specifications=None,
-            quantity=total_quantity,
-            total_delivered=total_delivered,
-            delivery_week=calc_week,
-            delivery_year=calc_year,
-            notes=order.get("notes"),
-            created_at=order.get("created_at")
-        )
-        entries.append(entry)
-    
-    return entries
-
-
-@router.get("/production-plan/{entry_id}", response_model=ProductionPlanEntry)
-async def get_production_plan_entry(entry_id: str, current_user: User = Depends(get_current_user)):
-    db = get_db()
-    entry = await db.production_plan.find_one({"id": entry_id})
-    if not entry:
-        raise HTTPException(status_code=404, detail="Production plan entry not found")
-    return ProductionPlanEntry(**entry)
-
-
-@router.get("/production-plan/{entry_id}/order-items")
-async def get_production_plan_order_items(entry_id: str, current_user: User = Depends(get_current_user)):
-    """Get the purchase order items for a production plan entry"""
-    db = get_db()
-    entry = await db.production_plan.find_one({"id": entry_id})
-    if not entry:
-        raise HTTPException(status_code=404, detail="Production plan entry not found")
-    
-    purchase_order_id = entry.get("purchase_order_id")
-    if not purchase_order_id:
-        return {"items": [], "order": None}
-    
-    order = await db.purchase_orders.find_one({"id": purchase_order_id}, {"_id": 0})
-    if not order:
-        return {"items": [], "order": None}
-    
-    items = []
-    for item in order.get("items", []):
-        items.append({
-            "id": item.get("id"),
-            "position_number": item.get("position_number"),
-            "article_name": item.get("article_name"),
-            "variant_number": item.get("variant_number"),
-            "quantity": item.get("quantity"),
-            "material": item.get("material"),
-            "material_thickness": item.get("material_thickness"),
-            "width": item.get("width"),
-            "length": item.get("length"),
-            "bottom_width": item.get("bottom_width"),
-            "bottom_fold": item.get("bottom_fold"),
-            "header_size": item.get("header_size"),
-            "side_pocket": item.get("side_pocket"),
-            "folds": item.get("folds"),
-            "flap": item.get("flap"),
-            "compound_materials": item.get("compound_materials", []),
-            "print_sides": item.get("print_sides"),
-            "color_count": item.get("color_count"),
-            "supplier_name": item.get("supplier_name"),
-            "purchase_price_per_1000": item.get("purchase_price_per_1000"),
-            "total_price": item.get("total_price"),
-            "notes": item.get("notes")
-        })
-    
-    return {
-        "items": items,
-        "order": {
-            "id": order.get("id"),
-            "order_number": order.get("order_number"),
-            "status": order.get("status"),
-            "created_at": order.get("created_at")
-        }
-    }
-
-
-@router.put("/production-plan/{entry_id}", response_model=ProductionPlanEntry)
-async def update_production_plan_entry(entry_id: str, entry_update: ProductionPlanEntryUpdate, current_user: User = Depends(get_current_user)):
-    """Update production plan entry"""
-    db = get_db()
-    existing = await db.production_plan.find_one({"id": entry_id})
-    if not existing:
-        raise HTTPException(status_code=404, detail="Production plan entry not found")
-    
-    update_data = {}
-    if entry_update.is_repeat_order is not None:
-        update_data["is_repeat_order"] = entry_update.is_repeat_order
-    if entry_update.anonymous_labels is not None:
-        update_data["anonymous_labels"] = entry_update.anonymous_labels
-    if entry_update.delivery_week is not None:
-        update_data["delivery_week"] = entry_update.delivery_week
-    if entry_update.delivery_year is not None:
-        update_data["delivery_year"] = entry_update.delivery_year
-    if entry_update.notes is not None:
-        update_data["notes"] = entry_update.notes
-    
-    update_data["updated_at"] = datetime.now(timezone.utc)
-    
-    await db.production_plan.update_one({"id": entry_id}, {"$set": update_data})
-    entry = await db.production_plan.find_one({"id": entry_id})
-    return ProductionPlanEntry(**entry)
-
-
-@router.delete("/production-plan/{entry_id}")
-async def delete_production_plan_entry(entry_id: str, current_user: User = Depends(get_current_user)):
-    """Delete production plan entry"""
-    db = get_db()
-    result = await db.production_plan.delete_one({"id": entry_id})
-    if result.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Production plan entry not found")
-    return {"message": "Production plan entry deleted successfully"}
 
 
 # ============================================================================
@@ -874,6 +677,9 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
         "order_confirmations", "production_plan",
         "quote_folders", "order_folders", "purchase_folders", "confirmation_folders",
         "packing_items", "registered_freight", "delivery_notes",
+        # `inquiry_translations`: seit 2026-09-25 ohne Endpunkt (die
+        # halbfertige Uebersetzung der Verkaufsanfrage ist entfernt). Ein
+        # Reset raeumt den Altbestand trotzdem ab.
         "customer_history", "inquiry_translations",
         "sample_articles", "sample_movements",
         # Bis 2026-09-10 blieben diese drei stehen und zeigten danach auf

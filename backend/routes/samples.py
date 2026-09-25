@@ -30,6 +30,8 @@ from fastapi import APIRouter, HTTPException, Depends
 from typing import List
 from datetime import datetime, timezone
 
+from pymongo import ReturnDocument
+
 from models import (
     User, UserRole,
     SampleArticle, SampleArticleUpdate, SampleMovement, SampleMovementCreate,
@@ -45,6 +47,14 @@ router = APIRouter()
 # ============================================================================
 # HELPERS
 # ============================================================================
+
+def _positionsfeld(index: int, feld: str, vorgabe):
+    """`items[index].feld` als Aggregationsausdruck, fehlend = `vorgabe`."""
+    return {"$ifNull": [
+        {"$getField": {"field": feld, "input": {"$arrayElemAt": ["$items", index]}}},
+        vorgabe,
+    ]}
+
 
 async def _load_sample(sample_id: str) -> dict:
     db = get_db()
@@ -103,32 +113,59 @@ async def create_sample_from_incoming(
         )
 
     now = datetime.now(timezone.utc)
+    feld = f"items.{data.item_index}"
 
-    result = await book_sample_in(
-        db,
-        spec=item,
-        quantity=data.quantity,
-        current_user=current_user,
-        location=data.location,
-        note=data.note,
-        customer_id=order.get("customer_id"),
-        customer_name=order.get("customer_name"),
-        supplier_id=item.get("supplier_id") or order.get("supplier_id"),
-        supplier_name=item.get("supplier_name") or order.get("supplier_name"),
-        source_order_id=order.get("id"),
-        source_order_number=order.get("order_number"),
-        source_item_index=data.item_index,
-        now=now,
-    )
-
-    # Mustermenge auf der Bestellposition mitführen (Abzug beim Logistik-Versand)
-    await db.purchase_orders.update_one(
-        {"id": data.order_id},
+    # Erst die Mustermenge an der Bestellposition festhalten, dann buchen
+    # (AUDIT.md #86). Die Bedingung haelt den gelesenen Stand fest - zwei
+    # gleichzeitige Buchungen bestanden sonst beide die Pruefung "noch
+    # verfuegbar" und zogen zusammen mehr ab, als geliefert war.
+    #
+    # Die Bedingung laeuft ueber `$expr` und nicht ueber `items.<i>.feld`:
+    # ein Filter `items.0.sample_quantity: null` prueft nicht nur das Element
+    # an Index 0, sondern auch ein Feld namens "0" in *jedem* Element - das
+    # fehlt immer, und `null` passte damit auch dann, wenn an Position 0
+    # laengst eine Menge stand.
+    geschrieben = await db.purchase_orders.update_one(
+        {"id": data.order_id,
+         "$expr": {"$and": [
+             {"$eq": [_positionsfeld(data.item_index, "sample_quantity", 0),
+                      item.get("sample_quantity") or 0]},
+             {"$eq": [_positionsfeld(data.item_index, "received_quantity", 0),
+                      item.get("received_quantity") or 0]},
+             {"$ne": [_positionsfeld(data.item_index, "sent_to_logistics", False), True]},
+         ]}},
         {
-            "$inc": {f"items.{data.item_index}.sample_quantity": data.quantity},
+            "$inc": {f"{feld}.sample_quantity": data.quantity},
             "$set": {"updated_at": now.isoformat()},
         }
     )
+    if geschrieben.matched_count == 0:
+        raise HTTPException(
+            status_code=409,
+            detail="Die Position wurde inzwischen geändert (Muster, Ist-Menge oder Logistik). Bitte neu laden.",
+        )
+
+    try:
+        result = await book_sample_in(
+            db,
+            spec=item,
+            quantity=data.quantity,
+            current_user=current_user,
+            location=data.location,
+            note=data.note,
+            customer_id=order.get("customer_id"),
+            customer_name=order.get("customer_name"),
+            supplier_id=item.get("supplier_id") or order.get("supplier_id"),
+            supplier_name=item.get("supplier_name") or order.get("supplier_name"),
+            source_order_id=order.get("id"),
+            source_order_number=order.get("order_number"),
+            source_item_index=data.item_index,
+            now=now,
+        )
+    except Exception:
+        await db.purchase_orders.update_one(
+            {"id": data.order_id}, {"$inc": {f"{feld}.sample_quantity": -data.quantity}})
+        raise
 
     return {
         "sample_id": result["sample_id"],
@@ -281,38 +318,75 @@ async def confirm_packing_sample_request(
     now = datetime.now(timezone.utc)
     user_label = nutzer_label(current_user)
 
-    result = await book_sample_in(
-        db,
-        spec=order_item,
-        quantity=quantity,
-        current_user=current_user,
-        location=request.get("location"),
-        note=request.get("note"),
-        customer_id=order.get("customer_id"),
-        customer_name=order.get("customer_name"),
-        supplier_id=order_item.get("supplier_id") or order.get("supplier_id"),
-        supplier_name=order_item.get("supplier_name") or order.get("supplier_name"),
-        source_order_id=order.get("id"),
-        source_order_number=order.get("order_number"),
-        source_item_index=item_index,
-        now=now,
-    )
-
+    # **Erst die Position belasten, dann buchen** (AUDIT.md #86). Vorher lief
+    # es andersherum, und die Position wurde danach absolut geschrieben
+    # (`quantity_production = gelesen - Muster`). Zwei Bestaetigungen zugleich
+    # - zwei Lagermitarbeiter, ein Doppelklick - buchten das Muster zweimal;
+    # ein paralleler Split (`$inc`) wurde vom absoluten `$set` weggewischt.
+    #
+    # Die Bedingung haelt den Auftrag fest, der gelesen wurde: ist er
+    # inzwischen bestaetigt, verworfen oder durch einen neuen ersetzt, greift
+    # sie nicht. `quantity_packed` sinkt mit, aber nie unter 0 - deshalb ein
+    # Pipeline-Update statt `$inc`.
     # `quantity_packed` MUSS mitsinken: die Ware verlässt die Position physisch.
     # Ohne das stand in der Packliste z. B. "9900/9800" (verpackt > Gesamtmenge),
     # und `send-to-warehouse` hätte die Position wegen `packed > production`
     # weder als vollständig noch als teilverpackt erkannt.
-    remaining = available - quantity
-    packed_after = max(0, int(item.get("quantity_packed") or 0) - quantity)
-    await db.packing_items.update_one(
-        {"id": item["id"]},
-        {"$set": {
-            "quantity_production": remaining,
-            "quantity_packed": packed_after,
+    vorher = await db.packing_items.find_one_and_update(
+        {"id": item["id"],
+         "sample_request.quantity": request.get("quantity"),
+         "sample_request.requested_at": request.get("requested_at"),
+         "quantity_production": {"$gte": quantity}},
+        [{"$set": {
+            "quantity_production": {"$subtract": ["$quantity_production", quantity]},
+            "quantity_packed": {"$max": [0, {"$subtract": [
+                {"$ifNull": ["$quantity_packed", 0]}, quantity]}]},
             "sample_request": None,
             "updated_at": now,
-        }},
+        }}],
+        projection={"_id": 0, "quantity_production": 1, "quantity_packed": 1},
+        return_document=ReturnDocument.BEFORE,
     )
+    if vorher is None:
+        raise HTTPException(
+            status_code=409,
+            detail=("Der Musterauftrag wurde inzwischen bestätigt, verworfen oder geändert, "
+                    "oder die Menge der Position hat sich bewegt. Bitte neu laden."),
+        )
+    remaining = int(vorher.get("quantity_production") or 0) - quantity
+    packed_vorher = int(vorher.get("quantity_packed") or 0)
+    packed_abzug = packed_vorher - max(0, packed_vorher - quantity)
+
+    try:
+        result = await book_sample_in(
+            db,
+            spec=order_item,
+            quantity=quantity,
+            current_user=current_user,
+            location=request.get("location"),
+            note=request.get("note"),
+            customer_id=order.get("customer_id"),
+            customer_name=order.get("customer_name"),
+            supplier_id=order_item.get("supplier_id") or order.get("supplier_id"),
+            supplier_name=order_item.get("supplier_name") or order.get("supplier_name"),
+            source_order_id=order.get("id"),
+            source_order_number=order.get("order_number"),
+            source_item_index=item_index,
+            now=now,
+        )
+    except Exception:
+        # Ohne Mongo-Transaktion: die Belastung zuruecknehmen, sonst fehlte
+        # die Menge in der Position, ohne im Musterlager zu stehen.
+        await db.packing_items.update_one(
+            {"id": item["id"]},
+            {"$inc": {"quantity_production": quantity, "quantity_packed": packed_abzug}},
+        )
+        await db.packing_items.update_one(
+            {"id": item["id"], "sample_request": None},
+            {"$set": {"sample_request": request}},
+        )
+        raise
+
     await append_warehouse_note(
         db,
         item["id"],

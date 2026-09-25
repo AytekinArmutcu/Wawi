@@ -4,6 +4,7 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import InquiryPositionCard from './InquiryPositionCard';
 import { customerLabel } from './usePurchaseInquiries';
+import { waehlbareKunden } from '../../../utils/kundenAuswahl';
 
 const InquiryForm = ({
   editingInquiryId, reorderStockArticle, customers, folders,
@@ -56,7 +57,7 @@ const InquiryForm = ({
               <option value="">Kunde auswählen...</option>
               {/* `customerLabel`, weil ein Kunde kein Feld `name` hat — das
                   Dropdown zeigte sonst für jeden Eintrag leeren Text. */}
-              {customers.map(c => (
+              {waehlbareKunden(customers, selectedCustomer).map(c => (
                 <option key={c.id} value={c.id}>
                   {customerLabel(c)}{c.is_internal_warehouse ? ' (Eigenes Lager)' : ''}
                 </option>

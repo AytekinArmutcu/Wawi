@@ -16,6 +16,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
+
 from models import SampleArticle, SampleMovement, SampleMovementType
 
 
@@ -79,25 +82,11 @@ async def book_sample_in(
     now = now or datetime.now(timezone.utc)
     property_hash = generate_variant_property_hash(spec)
 
-    existing = await db.sample_articles.find_one(
-        {"article_id": spec.get("article_id"), "property_hash": property_hash},
-        {"_id": 0},
-    )
+    schluessel = {"article_id": spec.get("article_id"), "property_hash": property_hash}
+    existing = await db.sample_articles.find_one(schluessel, {"_id": 0})
+    created = False
 
-    if existing:
-        sample_id = existing["id"]
-        new_quantity = (existing.get("quantity") or 0) + quantity
-        update_fields = {"quantity": new_quantity, "updated_at": now}
-        # Lagerplatz nur setzen, wenn noch keiner hinterlegt ist
-        if location and not existing.get("location"):
-            update_fields["location"] = location
-        update = {"$set": update_fields}
-        # Bestellnummer für den Filter mitführen — ein Muster wächst über
-        # mehrere Wareneingänge zusammen, daher $addToSet statt Überschreiben.
-        if source_order_number and source_order_number not in (existing.get("source_order_numbers") or []):
-            update["$addToSet"] = {"source_order_numbers": source_order_number}
-        await db.sample_articles.update_one({"id": sample_id}, update)
-    else:
+    if existing is None:
         template_name = None
         if spec.get("template_id"):
             template = await db.product_templates.find_one(
@@ -142,9 +131,39 @@ async def book_sample_in(
             created_at=now,
             updated_at=now,
         )
-        await db.sample_articles.insert_one(sample.dict())
-        sample_id = sample.id
-        new_quantity = sample.quantity
+        try:
+            await db.sample_articles.insert_one(sample.dict())
+            sample_id = sample.id
+            new_quantity = sample.quantity
+            created = True
+        except DuplicateKeyError:
+            # Zwei Erstbuchungen zugleich: der Unique-Index auf
+            # (article_id, property_hash) laesst nur eine durch (AUDIT.md #86).
+            # Die andere bucht auf das eben entstandene Muster.
+            existing = await db.sample_articles.find_one(schluessel, {"_id": 0})
+
+    if not created:
+        if existing.get("quantity") is None:
+            await db.sample_articles.update_one(
+                {"id": existing["id"], "quantity": None}, {"$set": {"quantity": 0}})
+        # `$inc` statt `$set` der gelesenen Menge plus Zugang (AUDIT.md #86):
+        # zwei gleichzeitige Buchungen ueberschrieben sich sonst, und eine
+        # Menge ging verloren.
+        update = {"$inc": {"quantity": quantity}, "$set": {"updated_at": now}}
+        # Lagerplatz nur setzen, wenn noch keiner hinterlegt ist
+        if location and not existing.get("location"):
+            update["$set"]["location"] = location
+        # Bestellnummer für den Filter mitführen — ein Muster wächst über
+        # mehrere Wareneingänge zusammen, daher $addToSet statt Überschreiben.
+        if source_order_number:
+            update["$addToSet"] = {"source_order_numbers": source_order_number}
+        nachher = await db.sample_articles.find_one_and_update(
+            {"id": existing["id"]}, update,
+            projection={"_id": 0, "quantity": 1},
+            return_document=ReturnDocument.AFTER,
+        )
+        sample_id = existing["id"]
+        new_quantity = nachher["quantity"]
 
     movement = SampleMovement(
         sample_id=sample_id,
@@ -165,5 +184,5 @@ async def book_sample_in(
     return {
         "sample_id": sample_id,
         "quantity": new_quantity,
-        "created": existing is None,
+        "created": created,
     }

@@ -64,6 +64,8 @@ export function useCompanySettings(apiClient) {
       setFormData({ ...INITIAL_FORM, ...(res.data || {}) });
       toast({ title: 'Erfolg', description: 'Unternehmenseinstellungen erfolgreich gespeichert' });
     } catch (err) {
+      // Die Logo-Prüfung (AUDIT.md #111) antwortet mit 422 und einer Liste;
+      // `apiClient` macht daraus bereits lesbaren Text.
       toast({
         title: 'Fehler',
         description: err.response?.data?.detail || 'Einstellungen konnten nicht gespeichert werden',

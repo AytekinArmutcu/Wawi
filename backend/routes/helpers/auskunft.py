@@ -31,7 +31,7 @@ Vollstaendigkeit zu behaupten.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
 
@@ -70,6 +70,11 @@ class Fundstelle:
     intern: tuple = ()
     #: Sortierfeld fuer eine nachvollziehbare Reihenfolge.
     sortierung: str = "created_at"
+    #: **Nur ein Verweis, kein Beleg**: die Fundstelle gehoert in die
+    #: Auskunft, haelt die Person aber nicht fest und wird beim Loeschen nicht
+    #: bereinigt (`loeschen.referenzen`, `belege_bereinigen` ueberspringen sie).
+    #: Den Verweis raeumt der Loesch-Endpunkt selbst ab.
+    verweis: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -96,6 +101,26 @@ INTERN_IM_KUNDENEXPORT = (
     "internal_notes",
 )
 
+#: Angaben ueber **eigene Mitarbeiter**, die in Kunden- und Lieferantenbelegen
+#: stehen (AUDIT.md #116): `user_email` in Alt-Eintraegen der Aenderungshistorie,
+#: `sales_representative` als Freitext „zustaendiger Vertrieb" am Kunden. Die
+#: Auskunft geht an den Kunden bzw. Lieferanten hinaus - das sind Daten anderer
+#: Personen (Art. 15 Abs. 4). Sie verschwinden auf jeder Tiefe und aus jeder
+#: Fundstelle der beiden Tabellen (siehe `_ohne_mitarbeiter` unten).
+#: `created_by_name` steht nur noch in Alt-Eintraegen der Schmueckungen
+#: (`decorated_articles`, AUDIT.md #117) - der Klarname des Anlegenden.
+MITARBEITERANGABEN = ("user_email", "sales_representative", "sales_representative_name",
+                      "created_by_name")
+
+#: Was an einer Provision nicht in die **Kunden**auskunft gehoert (AUDIT.md
+#: #115): Satz und Betrag sind eine Angabe ueber den Handelsvertreter und
+#: zugleich eine Kalkulationsgroesse - dieselbe Ueberlegung wie beim
+#: Einkaufspreis. Uebrig bleibt, dass zu der Rechnung eine Provision berechnet
+#: wurde; die Rechnung selbst steht ohnehin in der Auskunft.
+INTERN_PROVISION_IM_KUNDENEXPORT = (
+    "commission_rate", "commission_amount", "partner_id", "partner_name",
+)
+
 KUNDE: tuple = (
     Fundstelle("customers", ("id",), "Stammsatz"),
     Fundstelle("customer_history", ("customer_id",), "Kontakthistorie",
@@ -117,6 +142,15 @@ KUNDE: tuple = (
 
     # Der Laufzettel kennt keine `customer_id`, nur die Kundennummer.
     Fundstelle("running_sheets", ("customer_number",), "Laufzettel"),
+    # Kundenspezifische Zusatztexte je Artikel (AUDIT.md #117). Ohne
+    # Belegfunktion - sie gehen beim Loeschen ganz (`loeschen.GANZ_WEG`); die
+    # Belege tragen ihre Schmueckung selbst (`item.decorations`).
+    Fundstelle("decorated_articles", ("customer_id",), "Kundenspezifische Schmueckungen"),
+    # Altbestand: der Produktionsplan wird heute aus den Bestellungen
+    # berechnet, die alte Sammlung aber noch gelesen - mit Kundenname und
+    # -nummer je Eintrag (AUDIT.md #117).
+    Fundstelle("production_plan", ("customer_id", "customer_number"),
+               "Produktionsplan (Altbestand)", sortierung="delivery_week"),
 
     # Ein Lagerlos traegt bis zu drei Kundenbezuege: den aktuellen, die
     # Herkunft (CLAUDE.md 5.5a) und den fuer eine geplante Auslagerung.
@@ -134,7 +168,8 @@ KUNDE: tuple = (
     Fundstelle("invoices", ("customer_id",), "Rechnungen"),
     Fundstelle("credit_notes", ("customer_id",), "Gutschriften"),
     Fundstelle("dunning_processes", ("customer_id",), "Mahnungen"),
-    Fundstelle("commissions", ("customer_id",), "Provisionen zu diesem Kunden"),
+    Fundstelle("commissions", ("customer_id",), "Provisionen zu diesem Kunden",
+               intern=INTERN_PROVISION_IM_KUNDENEXPORT),
 
     # Wer wann welchen Beleg an welche Adresse geschickt hat (AUDIT.md #7).
     # Eine Angabe ueber den Empfaenger - und die einzige Stelle, an der noch
@@ -171,6 +206,15 @@ LIEFERANT: tuple = (
 )
 
 
+def _ohne_mitarbeiter(tabelle: tuple) -> tuple:
+    """Jede Fundstelle zusaetzlich ohne :data:`MITARBEITERANGABEN`."""
+    return tuple(replace(f, intern=f.intern + MITARBEITERANGABEN) for f in tabelle)
+
+
+KUNDE = _ohne_mitarbeiter(KUNDE)
+LIEFERANT = _ohne_mitarbeiter(LIEFERANT)
+
+
 # ---------------------------------------------------------------------------
 # Handelsvertreter
 # ---------------------------------------------------------------------------
@@ -178,6 +222,15 @@ LIEFERANT: tuple = (
 PARTNER: tuple = (
     Fundstelle("commission_partners", ("id",), "Stammsatz"),
     Fundstelle("commissions", ("partner_id",), "Abgerechnete Provisionen"),
+    # Welche Kunden er betreut (`customers.sales_representative`, seit
+    # 2026-09-25 die Partner-ID). Das ist eine Angabe ueber ihn; vom Kunden
+    # geht nur Nummer und Firma mit - Name und Anschrift eines Privatkunden
+    # sind Daten eines Dritten (Art. 15 Abs. 4). Ein Verweis, kein Beleg: der
+    # Partner wird davon nicht gesperrt, `DELETE /commission-partners` leert
+    # das Feld beim Kunden selbst.
+    Fundstelle("customers", ("sales_representative",), "Betreute Kunden",
+               nur=("customer_number", "company"), sortierung="customer_number",
+               verweis=True),
 )
 
 
@@ -214,21 +267,28 @@ MITARBEITER: tuple = (
     Fundstelle("sales_quotes", ("created_by", "approved_by"),
                "Von dieser Person angelegt oder freigegeben: Angebote",
                nur=NUR_BELEGKOPF),
-    Fundstelle("order_confirmations", ("created_by", "audit_log.user_email"),
+    # `audit_log.user_id` schreibt der Code seit AUDIT.md #35, `user_email`
+    # steht nur noch in Altbelegen (#90). Beide gehoeren gesucht.
+    # `items.stock_picks.picked_by`: wer ausgelagert hat, seit AUDIT.md #141
+    # als ID (vorher der Klarname, den niemand fand).
+    Fundstelle("order_confirmations", ("created_by", "audit_log.user_email",
+                                       "audit_log.user_id", "items.stock_picks.picked_by"),
                "Von dieser Person angelegt oder geaendert: Auftragsbestaetigungen",
                nur=NUR_BELEGKOPF),
     Fundstelle("purchase_inquiries", ("created_by",), "Von dieser Person angelegt: Einkaufsanfragen",
                nur=NUR_BELEGKOPF),
-    Fundstelle("purchase_orders", ("created_by", "updated_by", "audit_log.user_email"),
+    Fundstelle("purchase_orders", ("created_by", "updated_by", "audit_log.user_email",
+                                   "audit_log.user_id"),
                "Von dieser Person angelegt oder geaendert: Bestellungen",
                nur=NUR_BELEGKOPF),
 
-    Fundstelle("packing_items", ("created_by", "picked_by"),
+    Fundstelle("packing_items", ("created_by", "picked_by", "stock_movements.user"),
                "Von dieser Person bearbeitet: Kommissionierung",
                nur=NUR_BELEGKOPF),
     Fundstelle("delivery_notes", ("created_by",), "Von dieser Person angelegt: Lieferscheine",
                nur=NUR_BELEGKOPF),
-    Fundstelle("registered_freight", ("created_by",), "Von dieser Person angelegt: Fracht",
+    Fundstelle("registered_freight", ("created_by", "outgoing_status_history.changed_by"),
+               "Von dieser Person angelegt oder im Warenausgang bewegt: Fracht",
                nur=NUR_BELEGKOPF),
 
     Fundstelle("invoices", ("created_by",), "Von dieser Person angelegt: Rechnungen",
@@ -255,6 +315,8 @@ MITARBEITER: tuple = (
                "Von dieser Person gebucht: Musterbewegungen",
                nur=NUR_BELEGKOPF),
     Fundstelle("product_templates", ("created_by",), "Von dieser Person angelegt: Produkt-Templates",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("decorated_articles", ("created_by",), "Von dieser Person angelegt: Schmueckungen",
                nur=NUR_BELEGKOPF),
 
     # Derselbe Gedanke wie bei NUR_BELEGKOPF, eine Stufe schaerfer: die Angabe
@@ -376,27 +438,43 @@ async def sammle(db, fundstellen: tuple, werte: list) -> tuple:
 # rechtliche Bewertung bleibt beim Betreiber; eine Anwendung kann sie nicht
 # treffen, und so zu tun waere schlimmer als die Luecke zu benennen.
 
+#: Auch die Datenschutzerklaerung liest diese Liste (``routes/oeffentlich.py``,
+#: AUDIT.md #121) - die Texte sind deshalb fuer Aussenstehende geschrieben,
+#: mit echten Umlauten.
 EMPFAENGER = [
     {
         "dienst": "Resend",
-        "zweck": "Versand der Belege per E-Mail (Angebot, Auftragsbestaetigung, "
+        "sitz": "USA",
+        "zweck": "Versand der Belege per E-Mail (Angebot, Auftragsbestätigung, "
                  "Bestellung, Rechnung, Mahnung)",
-        "uebermittelt": "Empfaengeradresse, Betreff, Belegtext und die angehaengten PDF-Dateien",
+        "uebermittelt": "Empfängeradresse, Betreff, Belegtext und die angehängten PDF-Dateien",
         "aktiv_wenn": "RESEND_API_KEY gesetzt",
     },
     {
         "dienst": "Make.com",
+        "sitz": "EU (Tschechien)",
         "zweck": "Transport- und Preiskalkulation",
         "uebermittelt": "Lieferanschrift, Mengen und Produktangaben der Anfrage",
         "aktiv_wenn": "MAKE_TRANSPORT_WEBHOOK_URL bzw. MAKE_PRICECALC_WEBHOOK_URL gesetzt",
     },
     {
         "dienst": "Steuerberatung (DATEV)",
-        "zweck": "Uebergabe des Buchungsstapels",
-        "uebermittelt": "Name, Rechnungsanschrift, Debitorenkonto und die Rechnungsbetraege",
+        "sitz": "Deutschland",
+        "zweck": "Übergabe des Buchungsstapels",
+        "uebermittelt": "Name, Rechnungsanschrift, Debitorenkonto und die Rechnungsbeträge",
         "aktiv_wenn": "bei jedem DATEV-Export",
     },
 ]
+
+#: Woran die Anwendung erkennt, ob ein Empfaenger eingerichtet ist: die
+#: Umgebungsvariablen aus ``aktiv_wenn``, maschinenlesbar. Ein Dienst ohne
+#: Variable gilt immer. Die Datenschutzerklaerung nennt nur eingerichtete
+#: Dienste; ``test_oeffentliche_angaben.py`` haelt beide Listen aneinander.
+EMPFAENGER_SCHALTER = {
+    "Resend": ("RESEND_API_KEY",),
+    "Make.com": ("MAKE_TRANSPORT_WEBHOOK_URL", "MAKE_PRICECALC_WEBHOOK_URL"),
+    "Steuerberatung (DATEV)": (),
+}
 
 SPEICHERDAUER = (
     "Belege (Angebot, Auftragsbestaetigung, Rechnung, Gutschrift, Lieferschein) "

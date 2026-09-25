@@ -1,5 +1,6 @@
 import React from 'react';
 import { Plus, Trash2, FileText } from 'lucide-react';
+import { waehlbareKunden } from '../../../utils/kundenAuswahl';
 
 const EMPTY_ITEM = {
   article_id: '', article_name: '', article_number: '', description: '',
@@ -72,7 +73,7 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
                     setFormData(newData);
                   }}>
                   <option value="">Auswählen...</option>
-                  {customers.map(c => <option key={c.id} value={c.id}>{c.company_name || `${c.first_name} ${c.last_name}`}</option>)}
+                  {waehlbareKunden(customers, formData.customer_id).map(c => <option key={c.id} value={c.id}>{c.company_name || `${c.first_name} ${c.last_name}`}</option>)}
                 </select>
               </div>
               <div className="form-group">

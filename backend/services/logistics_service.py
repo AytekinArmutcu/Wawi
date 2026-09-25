@@ -8,7 +8,7 @@ explicitly and never depend on FastAPI globals.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-import re
+import logging
 import uuid as _uuid
 
 from fastapi import HTTPException
@@ -17,6 +17,8 @@ from pymongo import ReturnDocument
 from models import (
     DeliveryNote, DeliveryNoteItem, RegisteredFreight,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -309,7 +311,7 @@ async def append_warehouse_note(db, item_id, existing_notes, line, now):
     )
 
 
-def stock_movement(kind: str, quantity: int, text: str, user_label: str, now) -> dict:
+def stock_movement(kind: str, quantity: int, text: str, user_id: str | None, now) -> dict:
     """Eine **Veränderung** an einer bereits eingelagerten Position.
 
     Bewusst nur Abgänge (`out`) und Korrekturen (`correction`): der Zugang wird
@@ -320,12 +322,17 @@ def stock_movement(kind: str, quantity: int, text: str, user_label: str, now) ->
     Stelle daran denken muss.
 
     `quantity` ist vorzeichenbehaftet (Abgang negativ).
+
+    `user` ist die **Nutzer-ID** (AUDIT.md #141), wie ueberall am Beleg
+    (CLAUDE.md 5.11); den Namen legt `get_internal_warehouse_stock` beim Lesen
+    als `user_name` daneben. Bis 2026-09-25 stand hier der Klarname - weder
+    Auskunft noch Loeschen fanden ihn.
     """
     return {
         "type": kind,
         "quantity": int(quantity),
         "text": text,
-        "user": user_label,
+        "user": user_id,
         "created_at": now,
     }
 
@@ -351,7 +358,8 @@ SPLIT_OFF_TARGETS = {
 }
 
 
-async def split_off_quantity(db, *, packing_item_id, quantity, target, note, user_label, now=None):
+async def split_off_quantity(db, *, packing_item_id, quantity, target, note, user_label,
+                             user_id=None, now=None):
     """Spaltet `quantity` von einer Packlisten-Position ab.
 
     Das **Original bleibt bestehen** und behält den Rest — abgespalten wird die
@@ -461,7 +469,7 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
         "status": cfg["status"],
         "is_anonymous": original.get("is_anonymous", False),
         "warehouse_notes": audit,
-        "created_by": user_label,
+        "created_by": user_id,
         "created_at": now,
     })
     # ── Reihenfolge und Atomarität (AUDIT.md #6) ──────────────────────
@@ -553,6 +561,7 @@ async def handover_planned_lager_picks(db):
         return {"handed_over": 0}
 
     ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
+    uebergeben = 0
     for item in due:
         note = (
             f"[{ts_label}] Geplante Auslagerung an die Pickliste übergeben "
@@ -562,24 +571,38 @@ async def handover_planned_lager_picks(db):
         )
         note += f", Kunde „{item.get('planned_customer_name') or '-'}\")"
         base = (item.get("warehouse_notes") or "").rstrip()
-        await db.packing_items.update_one(
-            {"id": item["id"]},
-            {
-                "$set": {
-                    "customer_id": item.get("planned_customer_id"),
-                    "customer_number": item.get("planned_customer_number"),
-                    "customer_name": item.get("planned_customer_name"),
-                    "warehouse_notes": f"{base}\n{note}" if base else note,
-                    "updated_at": now,
+        try:
+            ergebnis = await db.packing_items.update_one(
+                # Nur, solange die Planung noch so steht wie gelesen (AUDIT.md
+                # #129). Vorher filterte das Update allein auf die ID: wurde
+                # die Planung zwischen Lesen und Schreiben aufgehoben, schrieb
+                # die Übergabe den alten Zielkunden trotzdem auf die Position -
+                # die Ware ging an den Kunden statt zurück in den Bestand.
+                {"id": item["id"], "status": "offen",
+                 "planned_customer_id": item.get("planned_customer_id"),
+                 "scheduled_send_at": item.get("scheduled_send_at")},
+                {
+                    "$set": {
+                        "customer_id": item.get("planned_customer_id"),
+                        "customer_number": item.get("planned_customer_number"),
+                        "customer_name": item.get("planned_customer_name"),
+                        "warehouse_notes": f"{base}\n{note}" if base else note,
+                        "updated_at": now,
+                    },
+                    "$unset": {
+                        "planned_customer_id": "",
+                        "planned_customer_number": "",
+                        "planned_customer_name": "",
+                    },
                 },
-                "$unset": {
-                    "planned_customer_id": "",
-                    "planned_customer_number": "",
-                    "planned_customer_name": "",
-                },
-            },
-        )
-    return {"handed_over": len(due)}
+            )
+        except Exception:
+            # Eine Position darf den Durchlauf nicht abbrechen - vorher blieben
+            # alle danach stehen, bei jedem Lauf des Workers wieder.
+            logger.exception("Übergabe der geplanten Auslagerung %s gescheitert", item.get("id"))
+            continue
+        uebergeben += ergebnis.modified_count
+    return {"handed_over": uebergeben}
 
 
 async def cancel_lager_plan(db, *, packing_item_id, user_label, now=None):
@@ -672,21 +695,18 @@ async def process_scheduled_sends(db):
 # ---------------------------------------------------------------------------
 
 async def generate_delivery_note_number(db) -> str:
-    from routes.helpers import _get_number_config, _format_number
+    """Naechste Lieferscheinnummer - aus dem persistenten Zaehler.
 
-    year = datetime.now().year
-    cfg = await _get_number_config("delivery_note")
-    prefix = cfg["prefix"]
-    search_prefix = f"{prefix}-{year}-"
-    last = await db.delivery_notes.find(
-        # Das Praefix kommt aus den Geschaeftsregeln - escapen (AUDIT.md #27).
-        {"delivery_note_number": {"$regex": f"^{re.escape(search_prefix)}"}},
-        {"_id": 0, "delivery_note_number": 1}
-    ).sort("delivery_note_number", -1).limit(1).to_list(1)
-    if last:
-        last_num = int(last[0]["delivery_note_number"].split("-")[-1])
-        return _format_number(prefix, cfg["include_year"], cfg["digits"], last_num + 1)
-    return _format_number(prefix, cfg["include_year"], cfg["digits"], 1)
+    Bis 2026-09-24 stand hier "hoechste vorhandene Nummer + 1" (AUDIT.md #66):
+    doppelte Nummern bei gleichzeitiger Anlage und eine wiederverwendete Nummer
+    nach dem Loeschen. Jetzt derselbe Weg wie bei allen anderen Belegarten
+    (`routes/helpers/numbering.py`, CLAUDE.md 5.3). ``db`` bleibt als Parameter
+    stehen, damit die Aufrufer unveraendert bleiben; der Zaehler liest die
+    Datenbank ueber ``get_db()`` wie jeder andere Generator.
+    """
+    from routes.helpers.numbering import generate_delivery_note_number as naechste
+
+    return await naechste()
 
 
 async def auto_create_delivery_note(
@@ -844,11 +864,12 @@ _LOT_RETRIES = 3
 
 
 async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
-                            user_label: str, now: datetime) -> int:
+                            user_id: str | None, now: datetime) -> dict | None:
     """Bis zu ``wanted`` Stück **atomar** aus einem Los nehmen.
 
-    Gibt zurück, wie viel tatsächlich entnommen wurde (0, wenn das Los
-    inzwischen leer oder verplant ist).
+    Gibt ``None`` zurück, wenn nichts entnommen wurde (das Los ist inzwischen
+    leer oder verplant), sonst den Rückbauschein für :func:`_return_to_lot`:
+    Menge, tatsächlich abgezogene Verpackt-Menge und die ID der Bewegung.
 
     Bis 2026-09-09 wurde die Menge gelesen, in Python verrechnet und **absolut**
     zurückgeschrieben (AUDIT.md #6). Zwei gleichzeitige Auslagerungen lasen
@@ -868,6 +889,10 @@ async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
             return 0
         take = min(verfuegbar, wanted)
 
+        bewegung = stock_movement("out", -take, grund, user_id, now)
+        # Nur für den Rückbau (AUDIT.md #128): damit lässt sich genau diese
+        # Bewegung wieder entfernen, falls die Auslagerung danach scheitert.
+        bewegung["id"] = str(_uuid.uuid4())
         aktualisiert = await db.packing_items.find_one_and_update(
             {
                 "id": lot_id,
@@ -879,7 +904,7 @@ async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
             {
                 "$inc": {"quantity_production": -take, "quantity_packed": -take},
                 "$set": {"updated_at": now},
-                "$push": {"stock_movements": stock_movement("out", -take, grund, user_label, now)},
+                "$push": {"stock_movements": bewegung},
             },
             return_document=ReturnDocument.AFTER,
         )
@@ -888,15 +913,75 @@ async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
 
         # Nachlauf: `quantity_packed` darf nicht negativ werden, und ein leeres
         # Los fällt auf `versendet`, damit es aus dem Bestand verschwindet.
+        gepackt_nach = int(aktualisiert.get("quantity_packed") or 0)
+        gepackt_vorher = gepackt_nach + take
         nach = {}
-        if int(aktualisiert.get("quantity_packed") or 0) < 0:
+        if gepackt_nach < 0:
             nach["quantity_packed"] = 0
-        if int(aktualisiert.get("quantity_production") or 0) <= 0:
+            gepackt_nach = 0
+        leer = int(aktualisiert.get("quantity_production") or 0) <= 0
+        if leer:
             nach.update({"status": "versendet", "quantity_production": 0, "quantity_packed": 0})
+            gepackt_nach = 0
         if nach:
             await db.packing_items.update_one({"id": lot_id}, {"$set": nach})
-        return take
-    return 0
+        return {
+            "lot_id": lot_id,
+            "quantity": take,
+            "packed": gepackt_vorher - gepackt_nach,
+            "movement_id": bewegung["id"],
+            "emptied": leer,
+        }
+    return None
+
+
+async def _return_to_lot(db, schein: dict, now: datetime) -> None:
+    """Macht eine Entnahme aus :func:`_consume_from_lot` rückgängig.
+
+    Relativ über ``$inc``, nie absolut: in der Zwischenzeit darf jemand
+    anderes aus demselben Los genommen haben, und dessen Entnahme bleibt
+    stehen. Die Bewegung wird entfernt, nicht gegengebucht - die Auslagerung
+    hat nie stattgefunden. Ein durch die Entnahme geleertes Los kommt von
+    `versendet` zurück nach `offen`; nur diese Entnahme kann es geleert
+    haben, denn ein `versendet`es Los fasst niemand mehr an.
+    """
+    aenderung = {
+        "$inc": {"quantity_production": schein["quantity"],
+                 "quantity_packed": schein["packed"]},
+        "$set": {"updated_at": now},
+        "$pull": {"stock_movements": {"id": schein["movement_id"]}},
+    }
+    if schein.get("emptied"):
+        aenderung["$set"]["status"] = "offen"
+    await db.packing_items.update_one({"id": schein["lot_id"]}, aenderung)
+
+
+async def _auslagerung_gescheitert(db, scheine: list, now: datetime):
+    """Entnahmen zurückbuchen und mit 500 abbrechen (AUDIT.md #128).
+
+    Aus einem ``except`` heraus aufgerufen: ``logger.exception`` schreibt die
+    eigentliche Ursache ins Log, der Aufrufer bekommt eine klare Meldung.
+    """
+    logger.exception("Lager-Pick gescheitert, buche %s Los(e) zurück", len(scheine))
+    offen = []
+    for schein in scheine:
+        try:
+            await _return_to_lot(db, schein, now)
+        except Exception:  # pragma: no cover - nur bei Datenbankausfall
+            logger.exception("Rückbuchung ins Los %s gescheitert (%s Stk.)",
+                             schein["lot_id"], schein["quantity"])
+            offen.append(schein)
+    if offen:  # pragma: no cover - nur bei Datenbankausfall
+        raise HTTPException(
+            status_code=500,
+            detail=("Auslagerung gescheitert, und die Rückbuchung ins Lager ist für "
+                    + ", ".join(f"{s['quantity']} Stk. aus Los {s['lot_id']}" for s in offen)
+                    + " nicht gelungen - bitte den Bestand prüfen."),
+        )
+    raise HTTPException(
+        status_code=500,
+        detail="Auslagerung gescheitert - der Bestand ist unverändert, bitte erneut versuchen.",
+    )
 
 
 async def perform_lager_pick(
@@ -909,6 +994,7 @@ async def perform_lager_pick(
     transport_provider: str | None,
     user_label: str,
     scheduled_at=None,
+    user_id: str | None = None,
 ) -> dict:
     """Entnimmt eine Stückzahl per FIFO aus dem Lager-Bestand und erstellt
     ein neues Verpackungs-Item für den Zielkunden.
@@ -964,24 +1050,29 @@ async def perform_lager_pick(
 
     remaining = quantity
     consumed_ids: list[str] = []
+    scheine: list[dict] = []
     template_source = None
     grund = (
         (f"Reserviert für „{target_name}\" · Versand KW {scheduled_dt.isocalendar()[1]}"
          if scheduled_dt else f"Auslagerung an „{target_name}\"")
         + (f" · Spediteur: {transport_provider}" if transport_provider else "")
     )
-    for src in sources:
-        if remaining <= 0:
-            break
-        if template_source is None:
-            template_source = src
-        genommen = await _consume_from_lot(
-            db, src["id"], remaining, grund, user_label, now,
-        )
-        if genommen <= 0:
-            continue
-        consumed_ids.append(src["id"])
-        remaining -= genommen
+    try:
+        for src in sources:
+            if remaining <= 0:
+                break
+            if template_source is None:
+                template_source = src
+            schein = await _consume_from_lot(
+                db, src["id"], remaining, grund, user_id, now,
+            )
+            if not schein:
+                continue
+            scheine.append(schein)
+            consumed_ids.append(src["id"])
+            remaining -= schein["quantity"]
+    except Exception:
+        await _auslagerung_gescheitert(db, scheine, now)
 
     consumed_qty = quantity - remaining
     if consumed_qty <= 0:
@@ -1032,7 +1123,7 @@ async def perform_lager_pick(
         "quantity_packed": 0,
         "status": "offen" if scheduled_dt else "in_verpackung",
         "is_anonymous": False,
-        "created_by": user_label,
+        "created_by": user_id,
         "created_at": now,
         "warehouse_notes": (
             f"[{ts_label}] Lager-Pick: {consumed_qty} Stk. aus Lagerbestand an "
@@ -1044,7 +1135,14 @@ async def perform_lager_pick(
     if transport_provider:
         pick_item["transport_provider"] = transport_provider
 
-    await db.packing_items.insert_one(pick_item)
+    # Ab hier ist der Bestand aus den Losen heraus. Scheitert das Anlegen der
+    # Zielposition, kommt die Menge zurück (AUDIT.md #128) - sonst wäre sie
+    # weder im Lager noch beim Kunden, und eine Transaktion, die das von selbst
+    # erledigte, gibt es ohne Replica-Set nicht.
+    try:
+        await db.packing_items.insert_one(pick_item)
+    except Exception:
+        await _auslagerung_gescheitert(db, scheine, now)
 
     if scheduled_dt:
         handover = scheduled_dt - timedelta(days=PLANNED_HANDOVER_LEAD_DAYS)
@@ -1111,6 +1209,7 @@ async def book_stock_in(
     quantity: int,
     note: str | None,
     user_label: str,
+    user_id: str | None = None,
     article_name: str | None = None,
     variant_number: str | None = None,
     now=None,
@@ -1166,7 +1265,7 @@ async def book_stock_in(
         "quantity_packed": 0,
         "status": "offen",
         "is_anonymous": False,
-        "created_by": user_label,
+        "created_by": user_id,
         "created_at": now,
     }
     if variant:
@@ -1192,7 +1291,14 @@ async def book_stock_in(
     }
 
 
-async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_label, now=None):
+def _bestand_veraendert(jetzt: int) -> str:
+    return (f"Der Bestand der Position hat sich inzwischen geändert (jetzt "
+            f"{jetzt:,} Stk.)".replace(",", ".")
+            + " - bitte neu laden und die Korrektur mit der aktuellen Menge wiederholen.")
+
+
+async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_label, now=None,
+                                 expected_before=None, user_id=None):
     """Korrigiert die Menge einer **Lagerware**-Position (Inventur/Fehlbuchung).
 
     Nötig, weil Lagerware seit der Packlisten-Bereinigung nur noch im
@@ -1202,6 +1308,14 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
     Bewusst eine **absolute** Menge (wie die Muster-Korrektur), keine Differenz:
     bei einer Inventur zählt man den Ist-Bestand, nicht die Abweichung. Die
     Menge wandert nicht zur Ursprungsposition zurück — die ist längst weiter.
+
+    Gerade weil die Menge absolut ist, schreibt die Korrektur nur auf den
+    Stand, von dem der Nutzer ausging (AUDIT.md #69). ``expected_before`` ist
+    die Menge, die der Dialog angezeigt hat; weicht der Bestand davon ab, ist
+    inzwischen ausgelagert oder zugebucht worden, und die eingegebene Zahl
+    beruht auf einer überholten Annahme. Vorher schrieb sie trotzdem: 10.000
+    im Dialog, 9.500 eingegeben, dazwischen 8.000 ausgelagert - der Bestand
+    behauptete 9.500, im Regal lagen 1.500.
     """
     quantity = int(quantity or 0)
     if quantity <= 0:
@@ -1225,9 +1339,19 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
             status_code=400,
             detail="Nur eingelagerte Positionen (Status offen) können korrigiert werden.",
         )
+    if item.get("planned_customer_id"):
+        # Eine geplante Auslagerung ist zugesagte Ware (CLAUDE.md 5.5a): erst
+        # die Planung aufheben, dann liegt die Menge frei und ist korrigierbar.
+        raise HTTPException(
+            status_code=400,
+            detail="Die Position ist für eine geplante Auslagerung reserviert. "
+                   "Erst die Planung aufheben, dann korrigieren.",
+        )
 
     now = now or datetime.now(timezone.utc)
     before = int(item.get("quantity_production") or 0)
+    if expected_before is not None and int(expected_before) != before:
+        raise HTTPException(status_code=409, detail=_bestand_veraendert(before))
 
     audit = (
         f"[{now.strftime('%d.%m.%Y %H:%M UTC')}] Bestand korrigiert: "
@@ -1236,8 +1360,14 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
     if note:
         audit += f" · Notiz: {note}"
 
-    await db.packing_items.update_one(
-        {"id": item["id"]},
+    # Geschrieben wird nur, solange Menge, Status und Kunde so stehen wie
+    # gelesen - sonst hat zwischen Lesen und Schreiben eine Entnahme (`$inc`
+    # in `perform_lager_pick`) oder eine Reservierung stattgefunden, und das
+    # absolute `$set` wischte sie weg.
+    geschrieben = await db.packing_items.update_one(
+        {"id": item["id"], "quantity_production": item.get("quantity_production"),
+         "status": "offen", "customer_id": warehouse["id"],
+         "planned_customer_id": {"$in": [None, ""]}},
         {
             "$set": {
                 "quantity_production": quantity,
@@ -1252,10 +1382,15 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
                 "correction", quantity - before,
                 f"Bestand korrigiert: {before} → {quantity} Stk."
                 + (f" · {note}" if note else ""),
-                user_label, now,
+                user_id, now,
             )},
         },
     )
+    if geschrieben.matched_count == 0:
+        aktuell = await db.packing_items.find_one(
+            {"id": item["id"]}, {"_id": 0, "quantity_production": 1})
+        raise HTTPException(status_code=409, detail=_bestand_veraendert(
+            int((aktuell or {}).get("quantity_production") or 0)))
     await append_warehouse_note(db, item["id"], item.get("warehouse_notes"), audit, now)
 
     return {
@@ -1274,6 +1409,19 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
 # bewusst NICHT mit – ausgelagerte Ware ist kein Bestand mehr. Die Schlüssel der
 # Antwort heißen exakt wie die Item-Status, damit die Zählweise eindeutig bleibt.
 STOCK_STATUSES = ("offen", "in_verpackung", "fertig")
+
+
+def leer_als_null(feld: str) -> dict:
+    """Aggregations-Ausdruck: fehlendes Feld, `null` und `""` werden zu `null`.
+
+    Für einen `$group`-Schlüssel sind das **drei verschiedene Gruppen** — ein
+    fehlendes Feld fällt aus dem Schlüsseldokument ganz heraus. Genau das
+    passierte im Lagerbestand: `split_off` übernimmt nur gesetzte Felder, die
+    abgespaltene Position hat also gar kein `variant_id`, während eine über
+    `POST /packing-items` angelegte `null` trägt. Dieselbe Ware stand in zwei
+    Zeilen, und welche vorn stand, war Zufall.
+    """
+    return {"$cond": [{"$eq": [{"$ifNull": ["$" + feld, ""]}, ""]}, None, "$" + feld]}
 
 # Obergrenze der mitgelieferten Historien-Einträge je Artikel/Variante.
 STOCK_HISTORY_LIMIT = 50
@@ -1519,12 +1667,15 @@ async def get_internal_warehouse_stock(db) -> dict:
         {"$sort": {"created_at": 1}},
         {
             "$group": {
+                # Eine Zeile je `(article_id, variant_id)` — derselbe Schlüssel
+                # wie Stammsatz, Bewegungen und `perform_lager_pick`. Name und
+                # Artikelnummer sind Anzeige und gehören nicht in den Schlüssel.
                 "_id": {
-                    "article_id": "$article_id",
-                    "article_name": "$article_name",
-                    "variant_id": "$variant_id",
-                    "variant_number": "$variant_number",
+                    "article_id": leer_als_null("article_id"),
+                    "variant_id": leer_als_null("variant_id"),
                 },
+                "article_name": {"$max": "$article_name"},
+                "variant_number": {"$max": "$variant_number"},
                 **{s: _sum_for(s) for s in STOCK_STATUSES},
                 "item_count": {"$sum": 1},
                 "reference_id": {"$first": "$id"},
@@ -1547,7 +1698,6 @@ async def get_internal_warehouse_stock(db) -> dict:
                 }},
             }
         },
-        {"$sort": {"_id.article_name": 1}},
     ]
     rows = await db.packing_items.aggregate(pipeline).to_list(2000)
 
@@ -1647,9 +1797,9 @@ async def get_internal_warehouse_stock(db) -> dict:
 
         row = {
             "article_id": key.get("article_id"),
-            "article_name": key.get("article_name") or "—",
+            "article_name": r.get("article_name") or "—",
             "variant_id": key.get("variant_id"),
-            "variant_number": key.get("variant_number"),
+            "variant_number": r.get("variant_number"),
             "item_count": int(r.get("item_count", 0)),
             "reference": {
                 "width": ref.get("width"),
@@ -1721,7 +1871,10 @@ async def get_internal_warehouse_stock(db) -> dict:
             "stock_level": stock_level(0, master),
         })
 
-    items.sort(key=lambda r: (r.get("article_name") or "", r.get("variant_number") or ""))
+    # Nach Anzeige sortiert, bei Gleichstand über den Schlüssel — sonst stünden
+    # zwei gleichnamige Waren bei jedem Aufruf in anderer Reihenfolge.
+    items.sort(key=lambda r: (r.get("article_name") or "", r.get("variant_number") or "",
+                              r.get("article_id") or "", r.get("variant_id") or ""))
 
     totals["geplant"] = planned_total
     # Nur gepflegte Lagerware zählt als kritisch — ein Restposten ohne

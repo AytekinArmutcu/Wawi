@@ -4,8 +4,11 @@ Enthält: Invoices, Credit Notes, Dunning, Commissions
 """
 from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from typing import List
+import html
 from datetime import datetime, timezone, timedelta
 from urllib.parse import quote
+
+from pymongo import ReturnDocument
 
 from models import (
     User, UserRole,
@@ -15,9 +18,15 @@ from models import (
     CommissionPartner, CommissionPartnerCreate,
     Commission, CommissionCreate
 )
-from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
-from utils.uploads import pruefe_upload
+from utils.mail_guard import clean_attachment, clean_recipient, clean_subject, clean_text_block
+from utils.uploads import (
+    INCOMING_INVOICE_DIR, datei_entfernen, lese_begrenzt, pfad_im_verzeichnis, pruefe_upload,
+)
+from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
+    validiere_gegen,
+    assert_keine_negativen_betraege,
+    as_ids, optional_id,
     belegfracht,
     get_db, get_current_user,
     generate_invoice_number, generate_credit_note_number, generate_dunning_number,
@@ -27,10 +36,12 @@ from .helpers import (
     laufzettel_zu_beleg,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     invoice_gross, invoice_totals,
-    auskunft, mit_namen,
+    auskunft, loeschen, mit_namen,
     protokoll, protokolliere, pruefe_empfaenger,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
+    versandte_menge, ab_position_zur_verpackung, lade_bestellpositionen,
+    lade_abs_zur_verpackung, ab_zur_verpackung,
 )
 from utils.pricing import (calculate_item_cliche, effective_quantity,
                           invoice_position_price, positions_without_price,
@@ -193,6 +204,9 @@ async def create_invoice(invoice_data: InvoiceCreate, current_user: User = Depen
         item = InvoiceItem(**item_dict)
         items.append(item)
     
+    # Ein gesperrter Kunde bekommt keine neue Rechnung (AUDIT.md #95) - vor der
+    # Nummer, sonst bliebe eine Luecke (#122).
+    await loeschen.assert_kunde_aktiv(db, invoice_data.customer_id)
     invoice_number = await generate_invoice_number(invoice_data.invoice_type)
 
     # Skonto-Konfiguration basierend auf Zahlungsbedingungen
@@ -387,7 +401,14 @@ async def update_invoice(invoice_id: str, invoice_data: dict, current_user: User
         raise HTTPException(status_code=404, detail="Invoice not found")
     assert_aenderbar(existing, "Aendern")
     
+    # Geld und Mengen nie negativ (AUDIT.md #77) - ausser am Storno-Beleg,
+    # dessen Positionen sind es.
+    if not existing.get("is_storno"):
+        assert_keine_negativen_betraege(invoice_data)
     invoice_data = filter_update(invoice_data, Invoice, INVOICE_GESPERRT)
+    # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): Liste und
+    # Detailseite bauen `Invoice(**…)`, ein Text als Menge fiele erst dort.
+    validiere_gegen(Invoice, existing, invoice_data)
     invoice_data["updated_at"] = datetime.now(timezone.utc)
     await db.invoices.update_one({"id": invoice_id}, {"$set": invoice_data})
     
@@ -575,19 +596,42 @@ async def settle_credit_note(credit_note_id: str, data: dict = Body(...), curren
     }
     
     if settlement_type == "verrechnung":
-        invoice_id = data.get("invoice_id")
+        invoice_id = optional_id(data.get("invoice_id"), "invoice_id")
         if not invoice_id:
             raise HTTPException(status_code=400, detail="invoice_id erforderlich für Verrechnung")
-        invoice = await db.invoices.find_one({"id": invoice_id})
+        invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
         if not invoice:
             raise HTTPException(status_code=404, detail="Verrechnungsrechnung nicht gefunden")
-        update["settlement_status"] = "verrechnet"
-        update["settled_invoice_id"] = invoice_id
-        update["settled_invoice_number"] = invoice.get("invoice_number")
-    else:
-        update["settlement_status"] = "ausgezahlt"
-    
-    await db.credit_notes.update_one({"id": credit_note_id}, {"$set": update})
+        # Die Verrechnung tilgt die Rechnung (AUDIT.md #89). Vorher stand sie
+        # nur an der Gutschrift: die Rechnung behielt ihren vollen offenen
+        # Betrag und wurde gemahnt. Jetzt derselbe Weg wie `confirm-payment`
+        # mit `credit_note_ids` - Kundenvergleich, bedingte Verrechnung,
+        # Zahlungseintrag mit dem Gutschriftbetrag, Rueckbau bei Fehlschlag.
+        _assert_zahlbar(invoice)
+        gutschriften = await _gutschriften_reservieren(db, [credit_note_id], invoice)
+        ergebnis = await _zahlung_buchen(
+            db, invoice, amount=0, skonto_applied=False,
+            payment_date=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            notes=f"Gutschrift {cn.get('credit_note_number') or credit_note_id} verrechnet",
+            gutschriften=gutschriften, is_full_payment=None, payment_method="",
+            nutzer_id=current_user.id, kopffelder=False,
+        )
+        return {
+            "message": f"Gutschrift mit Rechnung {invoice.get('invoice_number')} verrechnet",
+            "settlement_status": "verrechnet",
+            "credit_amount": ergebnis["credit_amount"],
+            "invoice_total_paid": ergebnis["total_paid"],
+            "invoice_status": ergebnis["status"],
+        }
+    update["settlement_status"] = "ausgezahlt"
+
+    # Nur, solange sie noch offen ist (AUDIT.md #68): sonst ueberschriebe
+    # dieser Aufruf eine Verrechnung, die `confirm-payment` gerade auf eine
+    # Rechnung angerechnet hat - der Betrag zaehlte dann doppelt.
+    geschrieben = await db.credit_notes.update_one(
+        {"id": credit_note_id, "settlement_status": "offen"}, {"$set": update})
+    if geschrieben.matched_count == 0:
+        raise HTTPException(status_code=400, detail="Gutschrift ist bereits verrechnet/ausgezahlt")
     return {"message": f"Gutschrift als {settlement_type} markiert", "settlement_status": update["settlement_status"]}
 
 
@@ -769,7 +813,9 @@ async def get_overdue_invoices_enhanced(current_user: User = Depends(get_current
             continue
 
         customer = customers_map.get(invoice.get("customer_id"), {})
-        customer_name = customer.get("company_name") or f"{customer.get('first_name', '')} {customer.get('last_name', '')}".strip() or "Unbekannt"
+        # `company`, nicht `company_name` (AUDIT.md #130) - Firmenkunden
+        # standen hier namenlos, weil Kunden das Feld gar nicht haben.
+        customer_name = kunden_anzeige(customer, "Unbekannt")
 
         inv_dunnings = dunnings_by_invoice.get(invoice["id"], [])
         inv_dunnings.sort(key=lambda d: str(d.get("created_at", "")))
@@ -881,9 +927,10 @@ async def create_dunning_process_v2(dunning_data: DunningProcessCreate, current_
 
     # Kundenname
     customer = await db.customers.find_one({"id": invoice.get("customer_id")}, {"_id": 0})
-    customer_name = "Unbekannt"
-    if customer:
-        customer_name = customer.get("company_name") or f"{customer.get('first_name', '')} {customer.get('last_name', '')}".strip()
+    # Ueber `kunden_anzeige` (AUDIT.md #130): die Mahnung trug bei jedem
+    # Firmenkunden einen leeren Namen - Kunden haben `company`, nicht
+    # `company_name`.
+    customer_name = kunden_anzeige(customer, "Unbekannt")
 
     dunning_number = await generate_dunning_number()
 
@@ -963,12 +1010,12 @@ async def get_dunning_pdf(dunning_id: str, current_user: User = Depends(get_curr
 
     html_content = pdf_service.generate_dunning_html(dunning, invoice, customer_data)
     dunning_nr = dunning.get("dunning_number", dunning_id[:8])
-    pdf_path = pdf_service.generate_pdf(html_content, f"mahnung_{dunning_nr}.pdf", "/tmp/dunning")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
 
     level_label = DUNNING_LEVEL_LABELS.get(dunning.get("dunning_level"), "Mahnung")
     # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
     # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
-    return inline_pdf(pdf_path, f"{level_label}_{dunning_nr}.pdf")
+    return inline_pdf(pdf, f"{level_label}_{dunning_nr}.pdf")
 
 
 @router.get("/dunning-processes/{dunning_id}")
@@ -995,10 +1042,17 @@ async def create_commission_partner(partner_data: CommissionPartnerCreate, curre
 
 
 @router.get("/commission-partners", response_model=List[CommissionPartner])
-async def get_commission_partners(current_user: User = Depends(get_current_user)):
-    """Get all commission partners"""
+async def get_commission_partners(geloescht: bool = False,
+                                  current_user: User = Depends(get_current_user)):
+    """Get all commission partners
+
+    Pseudonymisierte Partner stehen nicht mehr zur Wahl (AUDIT.md #85);
+    `?geloescht=true` liefert sie mit - die Provisionsliste braucht ihren
+    Namen fuer die alten Abrechnungen.
+    """
     db = get_db()
-    partners = await db.commission_partners.find({}, {"_id": 0}).to_list(1000)
+    filter_ = {} if geloescht else {"geloescht_am": None}
+    partners = await db.commission_partners.find(filter_, {"_id": 0}).to_list(1000)
     return [CommissionPartner(**p) for p in partners]
 
 
@@ -1010,6 +1064,7 @@ async def update_commission_partner(partner_id: str, partner_data: CommissionPar
     existing = await db.commission_partners.find_one({"id": partner_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Commission partner not found")
+    loeschen.assert_nicht_pseudonymisiert(existing, "Dieser Handelsvertreter")
     
     await db.commission_partners.update_one(
         {"id": partner_id},
@@ -1056,10 +1111,29 @@ async def delete_commission_partner(partner_id: str, current_user: User = Depend
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    result = await db.commission_partners.delete_one({"id": partner_id})
-    if result.deleted_count == 0:
+    partner = await db.commission_partners.find_one({"id": partner_id}, {"_id": 0})
+    if not partner:
         raise HTTPException(status_code=404, detail="Commission partner not found")
-    return {"message": "Commission partner deleted successfully"}
+
+    # Zuerst aus den Kunden nehmen, die er betreut: ein geloeschter Vertreter
+    # betreut niemanden mehr, und nach einer harten Loeschung zeigte die ID
+    # ins Leere. Vorher, nicht danach - ohne Transaktion ist "Verweis weg,
+    # Partner noch da" der harmlose Halbzustand (CLAUDE.md 5.6a).
+    betreut = await db.customers.update_many(
+        {"sales_representative": partner_id}, {"$set": {"sales_representative": None}})
+
+    # Wie bei Kunde und Lieferant (AUDIT.md #85): haengt eine Provision daran,
+    # bleibt der Satz gesperrt stehen. Name und Anschrift sind der Empfaenger
+    # der Provisionsabrechnung; ohne sie zeigte `commissions.partner_id` ins
+    # Leere.
+    ergebnis = await loeschen.loesche_geschaeftspartner(
+        db, sammlung="commission_partners", satz=partner,
+        fundstellen=auskunft.PARTNER,
+        werte=[partner_id],
+        pseudonym=loeschen.partner_pseudonym,
+    )
+    ergebnis["kunden_ohne_vertreter"] = betreut.modified_count
+    return ergebnis
 
 
 # ============================================================================
@@ -1075,6 +1149,7 @@ async def create_commission(commission_data: CommissionCreate, current_user: Use
     partner = await db.commission_partners.find_one({"id": commission_data.partner_id})
     if not partner:
         raise HTTPException(status_code=404, detail="Commission partner not found")
+    loeschen.assert_nicht_pseudonymisiert(partner, "Dieser Handelsvertreter")
     
     invoice = await db.invoices.find_one({"id": commission_data.invoice_id})
     if not invoice:
@@ -1179,9 +1254,8 @@ async def get_commission_report(partner_id: str, period_start: str = None, perio
         invoice = await db.invoices.find_one({"id": commission.get("invoice_id")}, {"_id": 0})
         customer = await db.customers.find_one({"id": commission.get("customer_id")}, {"_id": 0})
         
-        customer_name = "Unknown"
-        if customer:
-            customer_name = customer.get("company_name") or f"{customer.get('first_name', '')} {customer.get('last_name', '')}"
+        # Ueber `kunden_anzeige` (AUDIT.md #130), wie ueberall.
+        customer_name = kunden_anzeige(customer, "Unknown")
         
         detailed_commissions.append({
             **commission,
@@ -1557,7 +1631,12 @@ async def get_payment_info(invoice_id: str, current_user: User = Depends(get_cur
             })
             total_credit += cn_gross
     
-    remaining = gross_total - total_paid
+    # Offen ist, was nicht getilgt ist - Zahlung, verrechnete Gutschrift und
+    # gewaehrter Skonto, dieselbe Rechnung wie `paid_amount` (AUDIT.md #89).
+    # Vorher zaehlte hier nur der Barbetrag: nach einer Verrechnung stand der
+    # Gutschriftbetrag im Dialog abgezogen darueber, der Restbetrag darunter
+    # aber unveraendert - und genau der wird als Zahlbetrag vorgeschlagen.
+    remaining = gross_total - _getilgt(payments)
     expected_with_skonto = remaining - skonto_amount if within_skonto else remaining
     
     return {
@@ -1588,127 +1667,276 @@ async def get_payment_info(invoice_id: str, current_user: User = Depends(get_cur
     }
 
 
+#: Auf diese Rechnungen geht keine Zahlung mehr (AUDIT.md #68). `storniert`
+#: ist ein Endstand, aus dem `assert_status_wechsel` keinen Weg heraus laesst -
+#: `confirm-payment` setzte ihn trotzdem auf `paid`. `cancelled` ist ueber die
+#: Oberflaeche nicht erreichbar, eine Zahlung darauf aber genauso sinnlos.
+KEINE_ZAHLUNG = ("storniert", "cancelled")
+
+#: Wie oft `confirm-payment` bei einer gleichzeitigen Zahlung neu liest, bevor
+#: es mit 409 aufgibt.
+ZAHLUNG_VERSUCHE = 5
+
+_GUTSCHRIFT_VERRECHNUNG = ("settlement_status", "settlement_type", "settled_invoice_id",
+                           "settled_invoice_number", "settled_date")
+
+
+def _getilgt(payments) -> float:
+    """Was die erfassten Zahlungen von der Forderung tilgen: Betrag,
+    verrechnete Gutschrift und gewaehrter Skonto."""
+    return sum(
+        (p.get("amount") or 0) + (p.get("credit_amount") or 0)
+        + ((p.get("skonto_amount") or 0) if p.get("skonto_applied") else 0)
+        for p in (payments or [])
+    )
+
+
+def _assert_zahlbar(invoice: dict) -> None:
+    """Die Oberflaeche bietet die Zahlung bei beidem schon nicht an
+    (`OutgoingInvoicesTab`); der Server sagt es jetzt auch."""
+    if invoice.get("is_storno"):
+        raise HTTPException(status_code=409,
+                            detail="Ein Storno-Beleg nimmt keine Zahlung an.")
+    status = invoice.get("status")
+    if status in KEINE_ZAHLUNG:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Die Rechnung ist {_status_text(status)} und nimmt keine Zahlung mehr an.",
+        )
+
+
+def _gleicher_kunde(gutschrift: dict, invoice: dict) -> bool:
+    """`None` und `""` sind dieselbe Aussage: kein Kunde."""
+    return (gutschrift.get("customer_id") or "") == (invoice.get("customer_id") or "")
+
+
+async def _gutschriften_reservieren(db, ids, invoice: dict) -> list:
+    """Gutschriften **zuerst** verrechnen, dann anrechnen (AUDIT.md #68).
+
+    Vorher wurde der Betrag aus der gelesenen Gutschrift angerechnet und die
+    Verrechnung danach ohne Blick aufs Ergebnis geschrieben. War sie
+    inzwischen anderweitig verrechnet oder ausgezahlt, zaehlte sie doppelt.
+    Dieselbe ID zweimal im Aufruf zaehlte ebenfalls doppelt.
+
+    Gibt die Gutschriften im Stand **vor** der Verrechnung zurueck - daraus
+    stellt `_gutschriften_freigeben` ihn wieder her.
+    """
+    jetzt = datetime.now(timezone.utc).isoformat()
+    reserviert = []
+    for cn_id in dict.fromkeys(ids or []):
+        # Nur ein Guthaben **dieses** Kunden tilgt seine Rechnung (AUDIT.md #89).
+        # Vorher konnte ein Guthaben von Kunde B eine Rechnung von Kunde A
+        # begleichen; danach stimmten Kundenguthaben und DATEV-Debitor nicht.
+        gutschrift = await db.credit_notes.find_one(
+            {"id": cn_id}, {"_id": 0, "credit_note_number": 1, "customer_id": 1})
+        if gutschrift is None:
+            await _gutschriften_freigeben(db, reserviert, invoice["id"])
+            raise HTTPException(status_code=404, detail=f"Gutschrift {cn_id} nicht gefunden")
+        if not _gleicher_kunde(gutschrift, invoice):
+            await _gutschriften_freigeben(db, reserviert, invoice["id"])
+            raise HTTPException(
+                status_code=409,
+                detail=(f"Gutschrift {gutschrift.get('credit_note_number') or cn_id} gehoert zu "
+                        f"einem anderen Kunden als Rechnung {invoice.get('invoice_number')}."),
+            )
+        vorher = await db.credit_notes.find_one_and_update(
+            {"id": cn_id, "settlement_status": "offen",
+             "customer_id": gutschrift.get("customer_id")},
+            {"$set": {
+                "settlement_status": "verrechnet",
+                "settlement_type": "verrechnung",
+                "settled_invoice_id": invoice["id"],
+                "settled_invoice_number": invoice.get("invoice_number"),
+                "settled_date": jetzt,
+                "updated_at": jetzt,
+            }},
+            projection={"_id": 0},
+            return_document=ReturnDocument.BEFORE,
+        )
+        if vorher is None:
+            await _gutschriften_freigeben(db, reserviert, invoice["id"])
+            raise HTTPException(
+                status_code=409,
+                detail=(f"Gutschrift {gutschrift.get('credit_note_number') or cn_id} ist nicht mehr "
+                        f"offen - sie wurde inzwischen verrechnet oder ausgezahlt. "
+                        f"Bitte den Dialog neu oeffnen."),
+            )
+        reserviert.append(vorher)
+    return reserviert
+
+
+async def _gutschriften_freigeben(db, reserviert: list, invoice_id: str) -> None:
+    """Die Verrechnung zuruecknehmen, wenn die Zahlung nicht zustande kommt."""
+    for vorher in reserviert:
+        await db.credit_notes.update_one(
+            {"id": vorher["id"], "settlement_status": "verrechnet",
+             "settled_invoice_id": invoice_id},
+            {"$set": {feld: vorher.get(feld) for feld in _GUTSCHRIFT_VERRECHNUNG}},
+        )
+
+
+async def _zahlung_buchen(db, invoice: dict, *, amount, skonto_applied, payment_date, notes,
+                         gutschriften: list, is_full_payment, payment_method, nutzer_id,
+                         kopffelder: bool = True) -> dict:
+    """Eine Zahlung an die Rechnung schreiben - der einzige Weg dorthin.
+
+    `confirm-payment` und die Verrechnung einer Gutschrift (`settle`) gehen
+    beide hier durch (AUDIT.md #89). Vorher setzte die Verrechnung nur die
+    Gutschrift auf `verrechnet`; die Rechnung bekam weder Zahlung noch
+    `paid_amount`, blieb offen und wurde gemahnt.
+
+    `gutschriften` sind bereits reserviert (`_gutschriften_reservieren`);
+    scheitert die Buchung, gehen sie zurueck. ``is_full_payment=None`` heisst
+    "bezahlt, wenn gedeckt". ``kopffelder=False`` laesst Skonto und
+    Zahlungsnotiz am Rechnungskopf stehen - eine Verrechnung ist keine
+    Zahlung des Kunden und soll dessen letzte Angaben nicht ueberschreiben.
+    """
+    invoice_id = invoice["id"]
+    credit_note_ids = [cn["id"] for cn in gutschriften]
+    credit_total = 0.0
+    for cn in gutschriften:
+        # Gutschriftsbetrag aus derselben Quelle wie der Beleg (AUDIT.md #17).
+        credit_total += await invoice_gross(db, cn)
+
+    skonto_pct = invoice.get("skonto_percentage") or 0
+
+    # Die Zahlungsliste wird nur geschrieben, solange sie so lang ist wie
+    # gelesen (AUDIT.md #68). Vorher: lesen, in Python anhaengen, absolut
+    # zurueckschreiben - von zwei gleichzeitigen Teilzahlungen verschwand eine,
+    # und `paid_amount` stimmte nicht mehr. Bei einem Konflikt wird neu gelesen
+    # und neu gerechnet; Skonto-Deckel und offener Betrag haengen am Bestand.
+    for _ in range(ZAHLUNG_VERSUCHE):
+        if invoice is None:
+            await _gutschriften_freigeben(db, gutschriften, invoice_id)
+            raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
+        try:
+            _assert_zahlbar(invoice)
+        except HTTPException:
+            await _gutschriften_freigeben(db, gutschriften, invoice_id)
+            raise
+
+        # Skonto gehoert zu **dieser** Zahlung, nicht zur ganzen Rechnung
+        # (AUDIT.md #31). Vorher stand hier `gross * pct`, also der Skonto auf den
+        # vollen Rechnungsbetrag - und das je Zahlung. Zwei Teilzahlungen mit
+        # Skonto zaehlten ihn damit doppelt in `paid_amount`, und die Rechnung galt
+        # als ueberzahlt, obwohl Geld fehlte.
+        #
+        # Wer 2 % Skonto zieht, ueberweist 98 % der Forderung: die Zahlung tilgt
+        # `betrag / (1 - satz)`, und die Differenz ist der gewaehrte Skonto.
+        payments = list(invoice.get("payments") or [])
+        gross = await invoice_gross(db, invoice)
+        bereits_getilgt = _getilgt(payments)
+        offen = max(0.0, gross - bereits_getilgt)
+
+        skonto_amount = 0.0
+        if skonto_applied and 0 < skonto_pct < 100:
+            satz = skonto_pct / 100
+            skonto_amount = round((amount / (1 - satz)) - amount, 2)
+            # Nie mehr, als noch offen ist: sonst waere die Rechnung durch Rundung
+            # ueberzahlt.
+            skonto_amount = max(0.0, min(skonto_amount, round(offen - amount - credit_total, 2)))
+
+        payment_entry = {
+            "date": payment_date,
+            "amount": amount,
+            "credit_amount": round(credit_total, 2),
+            "skonto_applied": skonto_applied,
+            "skonto_amount": skonto_amount,
+            "payment_method": payment_method,
+            "notes": notes,
+            "credit_note_ids": credit_note_ids,
+            "created_by": nutzer_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        payments.append(payment_entry)
+        total_paid = _getilgt(payments)
+
+        update = {
+            "payments": payments,
+            "paid_amount": total_paid,
+            "paid_date": payment_date,
+            "skonto_applied": skonto_applied,
+            "skonto_amount": skonto_amount,
+            "payment_notes": notes,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if not kopffelder:
+            for feld in ("skonto_applied", "skonto_amount", "payment_notes"):
+                update.pop(feld)
+        if is_full_payment or (is_full_payment is None and total_paid + 0.01 >= gross):
+            update["status"] = "paid"
+        if credit_note_ids:
+            bisher = invoice.get("applied_credit_note_ids") or []
+            update["applied_credit_note_ids"] = list(dict.fromkeys(bisher + credit_note_ids))
+
+        geschrieben = await db.invoices.update_one(
+            {"id": invoice_id,
+             "status": {"$nin": list(KEINE_ZAHLUNG)},
+             "$expr": {"$eq": [{"$size": {"$ifNull": ["$payments", []]}},
+                               len(payments) - 1]}},
+            {"$set": update},
+        )
+        if geschrieben.matched_count:
+            break
+        invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
+    else:
+        await _gutschriften_freigeben(db, gutschriften, invoice_id)
+        raise HTTPException(
+            status_code=409,
+            detail="Zur Rechnung wurden gerade weitere Zahlungen erfasst. Bitte erneut versuchen.",
+        )
+
+    return {
+        "message": "Zahlung bestätigt",
+        "credit_amount": round(credit_total, 2),
+        "total_paid": total_paid,
+        "skonto_amount": skonto_amount,
+        "status": update.get("status", invoice.get("status")),
+    }
+
+
 @router.post("/invoices/{invoice_id}/confirm-payment")
 async def confirm_payment(invoice_id: str, data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Zahlung bestätigen (Voll- oder Teilzahlung).
-    
+
     Body: {
         "amount": float,           # Gezahlter Betrag
         "skonto_applied": bool,    # Skonto abgezogen?
         "date": "2026-04-05",      # Zahlungsdatum (optional, default: heute)
         "notes": "...",            # Freitext
         "credit_note_ids": ["..."] # Verrechnung mit Gutschriften (optional)
-        "is_full_payment": bool    # true = Rechnung komplett bezahlt setzen
+        "is_full_payment": bool    # true = Rechnung komplett bezahlt setzen (default: false)
     }
     """
     db = get_db()
-    
-    invoice = await db.invoices.find_one({"id": invoice_id})
+
+    invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
     if not invoice:
         raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
-    
+    _assert_zahlbar(invoice)
+
     amount = data.get("amount", 0)
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+        raise HTTPException(status_code=422, detail="amount muss eine Zahl sein")
+    if amount < 0:
+        raise HTTPException(status_code=422, detail="amount darf nicht negativ sein")
     skonto_applied = data.get("skonto_applied", False)
     payment_date = data.get("date") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     notes = data.get("notes", "")
-    credit_note_ids = data.get("credit_note_ids", [])
-    is_full_payment = data.get("is_full_payment", True)
+    # Voll bezahlt nur auf ausdruecklichen Wunsch (AUDIT.md #68). Der Default
+    # `True` machte jede Zahlung ohne das Feld zur Vollzahlung; die Oberflaeche
+    # schickt es immer mit.
+    is_full_payment = bool(data.get("is_full_payment", False))
     payment_method = data.get("payment_method", "")
-    
-    # Skonto gehoert zu **dieser** Zahlung, nicht zur ganzen Rechnung
-    # (AUDIT.md #31). Vorher stand hier `gross * pct`, also der Skonto auf den
-    # vollen Rechnungsbetrag - und das je Zahlung. Zwei Teilzahlungen mit
-    # Skonto zaehlten ihn damit doppelt in `paid_amount`, und die Rechnung galt
-    # als ueberzahlt, obwohl Geld fehlte.
-    #
-    # Wer 2 % Skonto zieht, ueberweist 98 % der Forderung: die Zahlung tilgt
-    # `betrag / (1 - satz)`, und die Differenz ist der gewaehrte Skonto.
-    gross = await invoice_gross(db, invoice)
-    skonto_pct = invoice.get("skonto_percentage") or 0
 
-    bereits_getilgt = sum(
-        (p.get("amount") or 0) + (p.get("credit_amount") or 0)
-        + ((p.get("skonto_amount") or 0) if p.get("skonto_applied") else 0)
-        for p in (invoice.get("payments") or [])
+    # Gutschriften zuerst verbindlich verrechnen, dann den Betrag anrechnen.
+    gutschriften = await _gutschriften_reservieren(db, data.get("credit_note_ids"), invoice)
+    return await _zahlung_buchen(
+        db, invoice, amount=amount, skonto_applied=skonto_applied,
+        payment_date=payment_date, notes=notes, gutschriften=gutschriften,
+        is_full_payment=is_full_payment, payment_method=payment_method,
+        nutzer_id=current_user.id,
     )
-    offen = max(0.0, gross - bereits_getilgt)
-
-    # Gutschrift-Beträge berechnen
-    credit_total = 0.0
-    if credit_note_ids:
-        for cn_id in credit_note_ids:
-            cn = await db.credit_notes.find_one({"id": cn_id, "settlement_status": "offen"}, {"_id": 0})
-            if cn:
-                cn_items = cn.get("items", [])
-                # Gutschriftsbetrag aus derselben Quelle wie der Beleg (AUDIT.md #17).
-                cn_gross = await invoice_gross(db, cn)
-                credit_total += cn_gross
-    
-    skonto_amount = 0.0
-    if skonto_applied and 0 < skonto_pct < 100:
-        satz = skonto_pct / 100
-        skonto_amount = round((amount / (1 - satz)) - amount, 2)
-        # Nie mehr, als noch offen ist: sonst waere die Rechnung durch Rundung
-        # ueberzahlt.
-        skonto_amount = max(0.0, min(skonto_amount, round(offen - amount - credit_total, 2)))
-    
-    # Neue Zahlung zur Zahlungsliste hinzufügen
-    payment_entry = {
-        "date": payment_date,
-        "amount": amount,
-        "credit_amount": round(credit_total, 2),
-        "skonto_applied": skonto_applied,
-        "skonto_amount": skonto_amount,
-        "payment_method": payment_method,
-        "notes": notes,
-        "credit_note_ids": credit_note_ids,
-        "created_by": current_user.id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    
-    payments = invoice.get("payments", [])
-    payments.append(payment_entry)
-    total_paid = sum(p.get("amount", 0) + p.get("credit_amount", 0) for p in payments)
-    total_paid += sum(p.get("skonto_amount", 0) for p in payments if p.get("skonto_applied"))
-    
-    update = {
-        "payments": payments,
-        "paid_amount": total_paid,
-        "paid_date": payment_date,
-        "skonto_applied": skonto_applied,
-        "skonto_amount": skonto_amount,
-        "payment_notes": notes,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    
-    if credit_note_ids:
-        existing_ids = invoice.get("applied_credit_note_ids", [])
-        update["applied_credit_note_ids"] = list(set(existing_ids + credit_note_ids))
-        # Gutschriften als verrechnet markieren
-        for cn_id in credit_note_ids:
-            await db.credit_notes.update_one(
-                {"id": cn_id, "settlement_status": "offen"},
-                {"$set": {
-                    "settlement_status": "verrechnet",
-                    "settlement_type": "verrechnung",
-                    "settled_invoice_id": invoice_id,
-                    "settled_invoice_number": invoice.get("invoice_number"),
-                    "settled_date": datetime.now(timezone.utc).isoformat(),
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                }}
-            )
-    
-    if is_full_payment:
-        update["status"] = "paid"
-    
-    await db.invoices.update_one({"id": invoice_id}, {"$set": update})
-    
-    return {
-        "message": "Zahlung bestätigt",
-        "total_paid": total_paid,
-        "skonto_amount": skonto_amount,
-        "status": update.get("status", invoice.get("status")),
-    }
 
 
 
@@ -2164,22 +2392,18 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
 
     # Build invoice items from packing items (quantity from pack list)
     invoice_items = []
+    # Je Position ihre AB-Position - dieselbe Zuordnung wie die Auto-Rechnung
+    # im Warenausgang (`helpers/confirmations.ab_position_zur_verpackung`,
+    # AUDIT.md #67). Vorher: zuerst `variant_id`, sonst die **letzte**
+    # Position mit derselben `article_id` - zwei Positionen desselben Produkts
+    # bekamen damit denselben Preis.
+    abs_ = await lade_abs_zur_verpackung(db, packing_items, ab)
+    bestellpositionen = await lade_bestellpositionen(db, packing_items)
     for pi in packing_items:
-        # Try to match with AB position for pricing + details
-        ab_item = None
-        if ab and ab.get("items"):
-            art_id = pi.get("article_id")
-            var_id = pi.get("variant_id")
-            for abi in ab["items"]:
-                # Match by variant_id first (most specific), then article_id
-                if var_id and abi.get("variant_id") == var_id:
-                    ab_item = abi
-                    break
-                if abi.get("article_id") == art_id:
-                    ab_item = abi
-                    # Don't break - keep looking for variant match
+        ab_item = ab_position_zur_verpackung(
+            pi, ab_zur_verpackung(pi, abs_, ab), bestellpositionen)
 
-        qty = pi.get("quantity_packed") or pi.get("quantity") or 0
+        qty = versandte_menge(pi)
         # Berechnet wird die **versandte** Menge, der Preis kommt aus der AB.
         # `invoice_position_price` rechnet ihn notfalls aus dem hinterlegten
         # Gesamtbetrag zurueck und kennt die freigegebene Staffel — hier stand
@@ -2517,8 +2741,37 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
 # INVOICE EMAIL SEND
 # ============================================================================
 
+def rechnungs_mail_html(firma: str, kunde: str, nachricht, rechnungsnummer: str) -> str:
+    """Der Text der Rechnungs-Mail, jeder eingesetzte Wert escaped (AUDIT.md #65).
+
+    Die anderen Belege bauen ihre Mail in `services/email_service.py` und
+    fuehren den Freitext dort durch `clean_text_block`. Die Rechnung baute sie
+    hier selbst und setzte Freitext und Kundennamen roh ein: ein Mitarbeiter
+    konnte beliebige Links und Bilder in eine Mail setzen, die mit Firmen-
+    absender und einer echten Rechnung samt ZUGFeRD-XML im Anhang rausging.
+    Firmenname und Rechnungsnummer stammen aus den Einstellungen und werden
+    aus demselben Grund escaped - im HTML ist jeder Wert Text, keiner Markup.
+    """
+    firma = html.escape(firma or "")
+    kunde = html.escape(kunde or "")
+    text = clean_text_block(nachricht)
+    return f"""
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+        <div style="padding: 20px; background: #f8f9fa; border-bottom: 3px solid #86154B;">
+            <h2 style="color: #86154B; margin: 0;">{firma}</h2>
+        </div>
+        <div style="padding: 20px;">
+            <p>Sehr geehrte Damen und Herren{f', {kunde}' if kunde else ''},</p>
+            {f'<p>{text}</p>' if text else '<p>anbei erhalten Sie unsere Rechnung.</p>'}
+            <p>Rechnung: <strong>{html.escape(rechnungsnummer or "")}</strong></p>
+            <p>Mit freundlichen Grüßen<br>{firma}</p>
+        </div>
+    </div>
+    """
+
+
 @router.post("/invoices/{invoice_id}/send-email")
-async def send_invoice_email(invoice_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+async def send_invoice_email(invoice_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send invoice via email with PDF attachment"""
     import base64
     from services import email_service, pdf_service
@@ -2534,8 +2787,11 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     herkunft = await pruefe_empfaenger(
         db, recipient_email, current_user, kunden_ids=(invoice.get("customer_id"),))
 
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94).
+    await schutz.pruefen(db, current_user, belegart="invoice", beleg_id=invoice_id,
+                         empfaenger=recipient_email, beleg="Die Rechnung")
+
     subject = clean_subject(email_data.get("subject"), f"Rechnung {invoice['invoice_number']}")
-    message = email_data.get("message", "")
 
     customer_data = None
     if invoice.get("customer_id"):
@@ -2549,21 +2805,10 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     company_name = (company_settings or {}).get("company_name", "Business Central")
     customer_name = ""
     if customer_data:
-        customer_name = customer_data.get("company_name") or customer_data.get("company") or f"{customer_data.get('first_name', '')} {customer_data.get('last_name', '')}".strip()
+        customer_name = kunden_anzeige(customer_data)
 
-    email_html = f"""
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <div style="padding: 20px; background: #f8f9fa; border-bottom: 3px solid #86154B;">
-            <h2 style="color: #86154B; margin: 0;">{company_name}</h2>
-        </div>
-        <div style="padding: 20px;">
-            <p>Sehr geehrte Damen und Herren{f', {customer_name}' if customer_name else ''},</p>
-            {f'<p>{message}</p>' if message else '<p>anbei erhalten Sie unsere Rechnung.</p>'}
-            <p>Rechnung: <strong>{invoice['invoice_number']}</strong></p>
-            <p>Mit freundlichen Grüßen<br>{company_name}</p>
-        </div>
-    </div>
-    """
+    email_html = rechnungs_mail_html(
+        company_name, customer_name, email_data.get("message"), invoice["invoice_number"])
 
     # Anhang ist immer die E-Rechnung: strict=True lässt den Versand mit 422
     # scheitern, statt dem Kunden ein PDF ohne factur-x.xml zu schicken.
@@ -2579,7 +2824,7 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     }]
 
     # Add saved attachments
-    for att_id in email_data.get("attachment_ids", []):
+    for att_id in as_ids(email_data.get("attachment_ids"), "attachment_ids"):
         att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
         if att and att.get("file_data"):
             attachments.append({
@@ -2694,7 +2939,6 @@ import os
 from fastapi import UploadFile, File, Form, Body
 from fastapi.responses import FileResponse
 
-INCOMING_INVOICE_DIR = "/app/uploads/incoming_invoices"
 os.makedirs(INCOMING_INVOICE_DIR, exist_ok=True)
 
 #: Kopffelder der Eingangsrechnung, die für die Kreditorenbuchung im
@@ -2770,7 +3014,8 @@ async def create_incoming_invoice(
     db = get_db()
 
     invoice_id = str(uuid.uuid4())
-    content = await file.read()
+    # Blockweise und mit Abbruch (AUDIT.md #91) - nicht erst alles lesen.
+    content = await lese_begrenzt(file, file.filename or "Datei")
     # Endung, Groesse und Inhaltstyp pruefen (AUDIT.md #8). Vorher landete
     # jede Datei unter jeder Endung auf der Platte, und `file.content_type`
     # aus dem Request wurde als Typ gespeichert - das Frontend machte daraus
@@ -2806,7 +3051,7 @@ async def create_incoming_invoice(
         "is_paid": False,
         # Die ID, nicht die Adresse (AUDIT.md #35).
         "uploaded_by": current_user.id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "updated_at": None,
         **_clean_booking_fields({
             "invoice_date": invoice_date, "due_date": due_date,
@@ -2858,7 +3103,7 @@ async def update_incoming_invoice(
     if "is_paid" in data:
         update["is_paid"] = bool(data["is_paid"])
     if "purchase_order_ids" in data:
-        order_ids = data["purchase_order_ids"] or []
+        order_ids = as_ids(data["purchase_order_ids"], "purchase_order_ids")
         update["purchase_order_ids"] = order_ids
         # Refresh order refs
         if order_ids:
@@ -2909,9 +3154,7 @@ async def delete_incoming_invoice(invoice_id: str, current_user: User = Depends(
         raise HTTPException(status_code=404, detail="Eingangsrechnung nicht gefunden")
 
     # Remove file
-    file_path = invoice.get("file_path")
-    if file_path and os.path.exists(file_path):
-        os.remove(file_path)
+    datei_entfernen(invoice.get("file_path"), INCOMING_INVOICE_DIR)
 
     await db.incoming_invoices.delete_one({"id": invoice_id})
     return {"success": True}
@@ -2925,8 +3168,9 @@ async def download_incoming_invoice(invoice_id: str, current_user: User = Depend
     if not invoice:
         raise HTTPException(status_code=404, detail="Eingangsrechnung nicht gefunden")
 
-    file_path = invoice.get("file_path")
-    if not file_path or not os.path.exists(file_path):
+    # Nur aus der Ablage (AUDIT.md #110) - der Pfad kommt aus der Datenbank.
+    file_path = pfad_im_verzeichnis(invoice.get("file_path"), INCOMING_INVOICE_DIR)
+    if not file_path or not os.path.isfile(file_path):
         raise HTTPException(status_code=404, detail="Datei nicht gefunden")
 
     return FileResponse(

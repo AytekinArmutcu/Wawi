@@ -2,11 +2,11 @@
 Purchase Models für das ERP-System (Einkaufsanfragen, Bestellungen)
 """
 from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime, timezone
 import uuid
 
-from .common import Attachment, ItemVariant
+from .common import Attachment, ItemVariant, OrdnerAendern, OrdnerAnlegen, OrdnerBasis
 from .sales import MaterialAlternative, PrintAlternative, StaffedPrice, QuoteItem
 
 
@@ -14,54 +14,28 @@ from .sales import MaterialAlternative, PrintAlternative, StaffedPrice, QuoteIte
 # PURCHASE FOLDER MODELS
 # ============================================================================
 
-class PurchaseFolder(BaseModel):
+class PurchaseFolder(OrdnerBasis):
     """Ordner für Einkaufsanfragen"""
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: bool = False
-    created_by: str
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
-class PurchaseFolderCreate(BaseModel):
-    name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: bool = False
+class PurchaseFolderCreate(OrdnerAnlegen):
+    pass
 
 
-class PurchaseFolderUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: Optional[bool] = None
+class PurchaseFolderUpdate(OrdnerAendern):
+    pass
 
 
-class OrderFolder(BaseModel):
+class OrderFolder(OrdnerBasis):
     """Ordner für Einkaufsbestellungen"""
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: bool = False
-    created_by: str
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
-class OrderFolderCreate(BaseModel):
-    name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: bool = False
+class OrderFolderCreate(OrdnerAnlegen):
+    pass
 
 
-class OrderFolderUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    color: Optional[str] = None
-    is_public: Optional[bool] = None
+class OrderFolderUpdate(OrdnerAendern):
+    pass
 
 
 # ============================================================================
@@ -219,9 +193,16 @@ class PurchaseOrder(BaseModel):
     audit_log: List[Dict[str, Any]] = []
 
 
+#: Status einer Bestellung (AUDIT.md #78). `merged` entsteht nur beim
+#: Zusammenfuehren, `cancelled` setzt kein Endpunkt - beide sperrt
+#: `PUT /purchase-orders/{id}` in beide Richtungen.
+PurchaseOrderStatus = Literal["draft", "pending", "ordered", "delivered", "completed",
+                              "merged", "cancelled"]
+
+
 class PurchaseOrderUpdate(BaseModel):
     """Update DTO für Einkaufsbestellung"""
-    status: Optional[str] = None
+    status: Optional[PurchaseOrderStatus] = None
     notes: Optional[str] = None
     internal_notes: Optional[str] = None
     items: Optional[List[QuoteItem]] = None

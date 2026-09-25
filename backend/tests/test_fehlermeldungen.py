@@ -66,23 +66,38 @@ def test_webhook_url_wird_im_log_maskiert():
 
 
 def test_antwort_bodies_werden_gekuerzt_geloggt():
-    """Ein ganzer Make.com-Body im Log ist weder lesbar noch harmlos."""
+    """Ein ganzer Make.com-Body im Log ist weder lesbar noch harmlos.
+
+    Seit AUDIT.md #113 kommt die Antwort gar nicht mehr ins Log, nur ihre
+    Laenge - `len(response.text …)` ist deshalb erlaubt. An den Client geht sie
+    weiter nur gekuerzt (`[:`). Der Sucher ueber die Log-Aufrufe selbst steht in
+    `test_log_ohne_adressen.py`.
+    """
     from routes import logistics
 
     quelle = inspect.getsource(logistics)
     for zeile in quelle.splitlines():
-        if "response.text" in zeile and "logger." not in zeile and "[:" not in zeile:
+        rest = zeile.replace('len(response.text or "")', "")
+        if "response.text" in rest and "logger." not in rest and "[:" not in rest:
             pytest.fail(f"ungekuerzter Body: {zeile.strip()}")
 
 
-def test_mailfehler_geht_gekuerzt_raus_und_vollstaendig_ins_log():
-    """Aus #16: `str(e)` von Resend landete ungekuerzt beim Client."""
+def test_mailfehler_geht_gekuerzt_raus_und_ohne_adressen_ins_log():
+    """Aus #16: `str(e)` von Resend landete ungekuerzt beim Client.
+
+    Frueher hiess die Regel „vollstaendig ins Log". Seit AUDIT.md #113 gehen
+    dorthin nur die Domains, der Fehlertyp und die ebenso gekuerzte Meldung -
+    Adressen sind personenbezogen, und das Log hat keine Frist. Das Verhalten
+    prueft `test_log_ohne_adressen.py` mit einem echten Fehlschlag.
+    """
     # `from services import email_service` liefert die **Instanz**, nicht das
     # Modul - der Name ist im Paket doppelt vergeben.
     from services.email_service import EmailService
 
     quelle = inspect.getsource(EmailService.send_email)
-    assert "logger.exception" in quelle, "der volle Text fehlt im Log"
+    logzeilen = [z for z in quelle.splitlines() if "logger." in z or "nur_domain(" in z]
+    assert any("nur_domain(" in z for z in logzeilen), "Fehler ohne Domain-Kuerzung im Log"
+    assert "logger.exception" not in quelle, "der Traceback traegt die Adresse ein zweites Mal"
     fehlerzeile = next(z for z in quelle.splitlines() if '"error": str(e)' in z)
     assert "[:300]" in fehlerzeile, f"nicht gekuerzt: {fehlerzeile.strip()}"
 

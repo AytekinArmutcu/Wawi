@@ -2,19 +2,26 @@
 Auth & User Routes für das ERP-System
 """
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
-from typing import List
+from typing import List, Optional
+import hashlib
+import logging
 
 from models import User, UserCreate, UserLogin, UserUpdate, UserRole, UserPermissions
 from datetime import datetime, timezone
 
 from pydantic import BaseModel
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
+from .helpers.nutzer import assert_email_frei
 from .helpers import (
     get_db, get_current_user, create_access_token, 
-    hash_password, verify_password,
-    client_ip, login_account_limiter, login_ip_limiter,
+    hash_password, hash_password_async, verify_password_async,
+    client_ip, login_account_limiter, login_ip_limiter, password_change_limiter,
+    konto_herkunft, login_account_global_limiter, login_sperren_aufheben,
     require_admin,
     create_download_token, DOWNLOAD_TOKEN_SECONDS,
+    TOKEN_VERSION, token_version,
     auskunft,
     loeschen,
 )
@@ -30,6 +37,29 @@ router = APIRouter()
 #: (kein Rate-Limit, keine Sperre nach Fehlversuchen), deshalb ist die Laenge
 #: die einzige Huerde gegen Durchprobieren.
 MIN_PASSWORD_LENGTH = 12
+
+#: bcrypt verarbeitet nur die ersten 72 **Byte** und kuerzte den Rest bisher
+#: still (AUDIT.md #102): ein Passwort aus 80 Zeichen galt schon mit den ersten
+#: 72 als richtig. Umlaute zaehlen in UTF-8 doppelt. bcrypt 5 wirft hier einen
+#: Fehler statt zu kuerzen - auch deshalb die Grenze vorher.
+MAX_PASSWORD_BYTES = 72
+
+
+def passwort_fehler(passwort: str) -> Optional[str]:
+    """Warum ein **neues** Passwort nicht taugt, oder `None`. Die Anmeldung
+    prueft das bewusst nicht - bestehende Passwoerter bleiben gueltig."""
+    if len(passwort) < MIN_PASSWORD_LENGTH:
+        return f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben"
+    if len(passwort.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        return (f"Passwort darf hoechstens {MAX_PASSWORD_BYTES} Byte lang sein "
+                "(Umlaute und Sonderzeichen zaehlen doppelt)")
+    return None
+
+
+def pruefe_neues_passwort(passwort: str) -> None:
+    fehler = passwort_fehler(passwort)
+    if fehler:
+        raise HTTPException(status_code=422, detail=fehler)
 
 
 @router.post("/auth/register", response_model=User)
@@ -49,21 +79,16 @@ async def register(user_data: UserCreate, current_user: User = Depends(get_curre
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
 
-    if len(user_data.password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
-        )
+    pruefe_neues_passwort(user_data.password)
 
     db = get_db()
     
-    # Check if user exists
-    existing_user = await db.users.find_one({"email": user_data.email})
-    if existing_user:
-        raise HTTPException(status_code=400, detail="Email already registered")
-    
+    # Ohne Gross-/Kleinschreibung (AUDIT.md #101); Status und Text wie bisher.
+    await assert_email_frei(db, user_data.email, status_code=400,
+                            detail="Email already registered")
+
     # Hash password and create user
-    hashed_password = hash_password(user_data.password)
+    hashed_password = await hash_password_async(user_data.password)
     
     # Set default permissions if not provided
     permissions = user_data.permissions
@@ -89,8 +114,13 @@ async def register(user_data: UserCreate, current_user: User = Depends(get_curre
     )
     user_dict = user.dict()
     user_dict["password_hash"] = hashed_password
-    
-    await db.users.insert_one(user_dict)
+
+    try:
+        await db.users.insert_one(user_dict)
+    except DuplicateKeyError:
+        # Zwei gleichzeitige Anlagen: die Pruefung oben sah beide Male nichts,
+        # der Index `user_email` laesst nur eine durch.
+        raise HTTPException(status_code=400, detail="Email already registered")
     return user
 
 
@@ -101,11 +131,30 @@ async def register(user_data: UserCreate, current_user: User = Depends(get_curre
 _DUMMY_PASSWORD_HASH = hash_password("nur-zum-angleichen-der-antwortzeit")
 
 
-def _too_many_attempts(retry_after: float) -> HTTPException:
+#: Das Anmeldeprotokoll (AUDIT.md #79). Vorher schrieb der Login **keine**
+#: Zeile - weder Erfolg noch Fehlversuch noch Sperre -, und nach einem Vorfall
+#: liess sich nicht sagen, wer sich wann angemeldet oder wer Passwoerter
+#: durchprobiert hatte. Die Zeilen stehen im Container-Log (`docker compose
+#: logs backend`); wie lange sie dort bleiben, ist eine Betreiberentscheidung
+#: (AUDIT.md Abschnitt C).
+#:
+#: **Datensparsam:** bei Erfolg nur die Nutzer-ID, die IP allein beim
+#: Fehlversuch und bei der Sperre. Eine unbekannte Adresse erscheint nie im
+#: Klartext, nur als Fingerabdruck - im Adressfeld landet gelegentlich das
+#: Passwort, und so lassen sich wiederholte Versuche auf dieselbe Adresse
+#: trotzdem zusammenfuehren.
+anmeldelog = logging.getLogger("wawi.anmeldung")
+
+
+def _fingerabdruck(adresse: str) -> str:
+    return "h:" + hashlib.sha256((adresse or "").encode("utf-8")).hexdigest()[:12]
+
+
+def _too_many_attempts(retry_after: float, was: str = "Anmeldeversuche") -> HTTPException:
     seconds = max(1, int(retry_after + 0.5))
     return HTTPException(
         status_code=429,
-        detail=f"Zu viele Anmeldeversuche. Bitte in {seconds} Sekunden erneut versuchen.",
+        detail=f"Zu viele {was}. Bitte in {seconds} Sekunden erneut versuchen.",
         headers={"Retry-After": str(seconds)},
     )
 
@@ -114,39 +163,50 @@ def _too_many_attempts(retry_after: float) -> HTTPException:
 async def login(request: Request, user_data: UserLogin):
     """Anmelden und ein JWT erhalten.
 
-    Gebremst wird in zwei Dimensionen (AUDIT.md #23): je Herkunfts-IP und je
-    E-Mail-Adresse. Gezaehlt werden nur **Fehlversuche**; eine erfolgreiche
-    Anmeldung raeumt beide Zaehler ab, damit der normale Betrieb nie in die
-    Sperre laeuft.
+    Gebremst wird in drei Dimensionen (AUDIT.md #23, #82): je Herkunfts-IP,
+    je Konto **und** Herkunft (die eigentliche Sperre) und je Konto allein mit
+    deutlich hoeherer Grenze (verteiltes Raten). Gezaehlt werden nur
+    **Fehlversuche**; eine erfolgreiche Anmeldung raeumt die Zaehler ab, damit
+    der normale Betrieb nie in die Sperre laeuft.
     """
     ip = client_ip(request)
     account = (user_data.email or "").strip().lower()
+    zaehler = ((login_ip_limiter, ip),
+               (login_account_limiter, konto_herkunft(account, ip)),
+               (login_account_global_limiter, account))
 
-    for limiter, key in ((login_ip_limiter, ip), (login_account_limiter, account)):
+    for (limiter, key), art in zip(zaehler, ("herkunft", "konto+herkunft", "konto")):
         wait = limiter.retry_after(key)
         if wait is not None:
+            anmeldelog.warning("Anmeldung gesperrt sperre=%s ip=%s konto=%s",
+                               art, ip, _fingerabdruck(account))
             raise _too_many_attempts(wait)
 
     db = get_db()
     user = await db.users.find_one({"email": user_data.email})
 
     # Immer pruefen, auch ohne Treffer - siehe _DUMMY_PASSWORD_HASH.
-    password_ok = verify_password(
+    password_ok = await verify_password_async(
         user_data.password, user["password_hash"] if user else _DUMMY_PASSWORD_HASH
     )
 
     # Ein deaktivierter Zugang kommt nicht mehr hinein. Bereits ausgegebene
-    # Tokens bleiben bis zu ihrem Ablauf gueltig - `get_current_user` prueft
-    # `is_active` noch nicht (AUDIT.md #3).
+    # Tokens sperrt `get_current_user` ueber `is_active` (AUDIT.md #3), nach
+    # einem Passwortwechsel ueber `token_version` (AUDIT.md #80).
     if not user or not password_ok or user.get("is_active") is False:
-        login_ip_limiter.record_failure(ip)
-        login_account_limiter.record_failure(account)
+        for limiter, key in zaehler:
+            limiter.record_failure(key)
+        grund = ("unbekannt" if not user else
+                 "passwort" if not password_ok else "deaktiviert")
+        anmeldelog.warning("Anmeldung fehlgeschlagen grund=%s ip=%s konto=%s", grund, ip,
+                           user["id"] if user else _fingerabdruck(account))
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    login_ip_limiter.reset(ip)
-    login_account_limiter.reset(account)
+    for limiter, key in zaehler:
+        limiter.reset(key)
+    anmeldelog.info("Anmeldung erfolgreich nutzer=%s", user["id"])
 
-    access_token = create_access_token(data={"sub": user["id"]})
+    access_token = create_access_token(data={"sub": user["id"]}, version=token_version(user))
     return {"access_token": access_token, "token_type": "bearer", "user": User(**user)}
 
 
@@ -171,8 +231,15 @@ async def issue_download_token(data: DownloadTokenRequest,
     # etwas ausstellen, das gar nicht zu dieser Anwendung gehoert.
     if not pfad.startswith("/api/") or "//" in pfad[1:] or ".." in pfad:
         raise HTTPException(status_code=400, detail="Ungueltiger Download-Pfad")
+    # Unter /api/auth/ gibt es nichts herunterzuladen - wohl aber den Aussteller
+    # selbst (AUDIT.md #97).
+    if pfad.startswith("/api/auth/"):
+        raise HTTPException(status_code=400, detail="Fuer diesen Pfad gibt es kein Download-Token")
     return {
-        "token": create_download_token(current_user.id, pfad),
+        "token": create_download_token(
+            current_user.id, pfad,
+            version=token_version(await get_db().users.find_one(
+                {"id": current_user.id}, {"_id": 0, TOKEN_VERSION: 1}))),
         "expires_in": DOWNLOAD_TOKEN_SECONDS,
     }
 
@@ -180,6 +247,24 @@ async def issue_download_token(data: DownloadTokenRequest,
 # ============================================================================
 # PASSWORT
 # ============================================================================
+
+async def _passwort_setzen(db, user_id: str, neues_passwort: str) -> dict:
+    """Passwort setzen und alle bis dahin ausgestellten Tokens entwerten.
+
+    `token_version` wird hochgezaehlt (AUDIT.md #80); `get_current_user`
+    lehnt jedes Token mit einer anderen Version ab. Gibt den Nutzer im neuen
+    Stand zurueck, damit der Aufrufer ein passendes Token ausstellen kann.
+    """
+    neuer_hash = await hash_password_async(neues_passwort)
+    return await db.users.find_one_and_update(
+        {"id": user_id},
+        {"$set": {"password_hash": neuer_hash,
+                  "password_changed_at": datetime.now(timezone.utc)},
+         "$inc": {TOKEN_VERSION: 1}},
+        projection={"_id": 0, TOKEN_VERSION: 1},
+        return_document=ReturnDocument.AFTER,
+    )
+
 
 class PasswordChange(BaseModel):
     current_password: str
@@ -200,20 +285,29 @@ async def change_password(data: PasswordChange, current_user: User = Depends(get
     Loeschen des Zugangs entschaerfen.
     """
     db = get_db()
+    # Gebremst wie der Login (AUDIT.md #81), mit eigenem Zaehler je Nutzer -
+    # siehe `rate_limit.password_change_limiter`. Geprueft wird **vor** bcrypt,
+    # sonst kostete jeder gesperrte Versuch trotzdem die volle Rechenzeit.
+    schluessel = current_user.id
+    wait = password_change_limiter.retry_after(schluessel)
+    if wait is not None:
+        anmeldelog.warning("Passwortwechsel gesperrt nutzer=%s", current_user.id)
+        raise _too_many_attempts(wait, "Passwortwechsel-Versuche")
     user = await db.users.find_one({"id": current_user.id})
-    if not user or not verify_password(data.current_password, user["password_hash"]):
+    if not user or not await verify_password_async(data.current_password, user["password_hash"]):
+        password_change_limiter.record_failure(schluessel)
+        anmeldelog.warning("Passwortwechsel abgelehnt grund=passwort nutzer=%s", current_user.id)
         raise HTTPException(status_code=400, detail="Aktuelles Passwort ist falsch")
-    if len(data.new_password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
-        )
-    await db.users.update_one(
-        {"id": current_user.id},
-        {"$set": {"password_hash": hash_password(data.new_password),
-                  "password_changed_at": datetime.now(timezone.utc)}},
-    )
-    return {"message": "Passwort geaendert"}
+    password_change_limiter.reset(schluessel)
+    pruefe_neues_passwort(data.new_password)
+    nachher = await _passwort_setzen(db, current_user.id, data.new_password)
+    anmeldelog.info("Passwort geaendert nutzer=%s", current_user.id)
+    # Alle anderen Sitzungen sind damit beendet (AUDIT.md #80) - diese nicht:
+    # sie bekommt ein neues Token, sonst floege genau der raus, der gerade
+    # sein Passwort geaendert hat.
+    return {"message": "Passwort geaendert",
+            "access_token": create_access_token(
+                data={"sub": current_user.id}, version=token_version(nachher))}
 
 
 @router.post("/users/{user_id}/set-password")
@@ -227,19 +321,26 @@ async def set_user_password(user_id: str, data: PasswordReset,
     die auf seine ID zeigen.
     """
     db = get_db()
-    if not await db.users.find_one({"id": user_id}):
+    ziel = await db.users.find_one({"id": user_id}, {"_id": 0, "email": 1, "geloescht_am": 1})
+    if not ziel:
         raise HTTPException(status_code=404, detail="User not found")
-    if len(data.new_password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen haben",
-        )
-    await db.users.update_one(
-        {"id": user_id},
-        {"$set": {"password_hash": hash_password(data.new_password),
-                  "password_changed_at": datetime.now(timezone.utc)}},
-    )
-    return {"message": "Passwort gesetzt"}
+    # Ein geloeschter Zugang bleibt gesperrt - auch fuers Passwort (AUDIT.md
+    # #118). Wirkungslos war es vorher schon, weil `is_active` false bleibt;
+    # aber ein Riegel, den ein Weg umgeht, ist keiner (wie `PUT /users/{id}`).
+    loeschen.assert_nicht_pseudonymisiert(ziel, "Dieser Zugang")
+    pruefe_neues_passwort(data.new_password)
+    nachher = await _passwort_setzen(db, user_id, data.new_password)
+    anmeldelog.info("Passwort gesetzt nutzer=%s durch=%s", user_id, current_user.id)
+    # Der Reset ist der Ausweg aus einer Sperre (AUDIT.md #82): vorher blieb
+    # sie stehen, weil nur eine erfolgreiche Anmeldung sie raeumte.
+    login_sperren_aufheben((ziel.get("email") or "").strip().lower())
+    password_change_limiter.reset(user_id)
+    antwort = {"message": "Passwort gesetzt"}
+    if user_id == current_user.id:
+        # Ein Admin, der sein eigenes Passwort hier setzt, bleibt angemeldet.
+        antwort["access_token"] = create_access_token(
+            data={"sub": user_id}, version=token_version(nachher))
+    return antwort
 
 
 # ============================================================================
@@ -384,6 +485,10 @@ async def update_user(user_id: str, user_update: UserUpdate, current_user: User 
     # Prepare update data
     update_data = {}
     if user_update.email is not None:
+        # Vorher ungeprueft (AUDIT.md #101): ein Admin konnte einem Zugang die
+        # Adresse eines anderen geben, und der Login nahm danach das erstbeste
+        # Konto - je nach Reihenfolge in der Datenbank.
+        await assert_email_frei(db, user_update.email, ausser_id=user_id)
         update_data["email"] = user_update.email
     if user_update.first_name is not None:
         update_data["first_name"] = user_update.first_name
@@ -401,11 +506,16 @@ async def update_user(user_id: str, user_update: UserUpdate, current_user: User 
         update_data["is_active"] = user_update.is_active
     
     if update_data:
-        await db.users.update_one(
-            {"id": user_id},
-            {"$set": update_data}
-        )
-    
+        try:
+            await db.users.update_one(
+                {"id": user_id},
+                {"$set": update_data}
+            )
+        except DuplicateKeyError:
+            raise HTTPException(
+                status_code=409,
+                detail="Diese E-Mail-Adresse gehoert bereits zu einem anderen Zugang")
+
     user = await db.users.find_one({"id": user_id})
     return User(**user)
 

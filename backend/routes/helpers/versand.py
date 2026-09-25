@@ -44,6 +44,7 @@ from utils.mail_guard import clean_recipient
 
 from .listen import alle_dokumente
 from .nutzer import mit_namen
+from .loeschen import assert_kunde_aktiv
 
 #: E-Mail-Felder der Stammsaetze. Die Ansprechpartner (`contacts[].email`)
 #: kommen in beiden Faellen dazu.
@@ -131,10 +132,13 @@ async def erlaubte_adressen(db, *, kunden_ids=(), lieferanten_ids=(),
     adressen: set = set()
 
     if kunden_ids:
-        projektion = {"_id": 0, "contacts": 1}
+        projektion = {"_id": 0, "contacts": 1, "is_active": 1}
         projektion.update({f: 1 for f in KUNDEN_MAILFELDER})
         for kunde in await db.customers.find(
                 {"id": {"$in": kunden_ids}}, projektion).to_list(len(kunden_ids)):
+            # Ein gesperrter Kunde bekommt keine Post (AUDIT.md #95) - alle
+            # Kundenmails (Angebot, AB, Rechnung, Abweichung) laufen hier durch.
+            await assert_kunde_aktiv(db, kunde=kunde)
             adressen |= _sammle(kunde, KUNDEN_MAILFELDER)
 
     projektion = {"_id": 0, "contacts": 1}
@@ -156,7 +160,14 @@ async def erlaubte_adressen(db, *, kunden_ids=(), lieferanten_ids=(),
     domains = {d for d in (domain_von(a) for a in adressen) if d and d not in FREEMAIL}
 
     interne: set = set()
-    for nutzer in await db.users.find({}, {"_id": 0, "email": 1}).to_list(None):
+    # Nur wer noch dazugehoert (AUDIT.md #93). Vorher zaehlte **jeder** Nutzer:
+    # ein ausgeschiedener Mitarbeiter blieb gueltiger Empfaenger fuer jeden
+    # Beleg, im Protokoll unauffaellig als `intern` - und trug seine Adresse
+    # eine eigene Domain, oeffnete sie ueber die Domainregel gleich alle
+    # Adressen dort. `geloescht_am: None` trifft auch Saetze ohne das Feld.
+    for nutzer in await db.users.find(
+            {"is_active": {"$ne": False}, "geloescht_am": None},
+            {"_id": 0, "email": 1}).to_list(None):
         if nutzer.get("email"):
             interne.add(str(nutzer["email"]).strip().lower())
     firma = await db.company_settings.find_one({}, {"_id": 0, "email": 1})
@@ -236,9 +247,50 @@ def empfaenger_liste(email_data: dict) -> list:
     return adressen
 
 
+async def lieferanten_je_adresse(db) -> tuple:
+    """``({adresse: {lieferant_id}}, {domain: {lieferant_id}})`` ueber den
+    ganzen Lieferantenstamm - fuer `nur_ein_haus` (AUDIT.md #140)."""
+    projektion = {"_id": 0, "id": 1, "contacts": 1}
+    projektion.update({f: 1 for f in LIEFERANTEN_MAILFELDER})
+    je_adresse: dict = {}
+    je_domain: dict = {}
+    for lieferant in await db.suppliers.find({}, projektion).to_list(None):
+        for adresse in _sammle(lieferant, LIEFERANTEN_MAILFELDER):
+            je_adresse.setdefault(adresse, set()).add(lieferant.get("id"))
+            domain = domain_von(adresse)
+            if domain and domain not in FREEMAIL:
+                je_domain.setdefault(domain, set()).add(lieferant.get("id"))
+    return je_adresse, je_domain
+
+
+def haeuser_der_mail(herkuenfte: dict, je_adresse: dict, je_domain: dict,
+                     eigene_domains=frozenset()) -> list:
+    """Je externer Adresse die Lieferanten, zu denen sie gehoeren kann.
+
+    Stammadresse -> die Lieferanten, bei denen sie steht; Domain -> die
+    Lieferanten dieser Domain; frei (nur Admins) -> niemand. Interne Adressen
+    fehlen, ebenso die auf der **eigenen** Domain (die Kollegin ohne Zugang):
+    eine Kopie ans eigene Haus verraet keinem Lieferanten etwas.
+    """
+    haeuser = []
+    for adresse, herkunft in herkuenfte.items():
+        klein = adresse.strip().lower()
+        if herkunft == INTERN or domain_von(klein) in eigene_domains:
+            continue
+        if herkunft == STAMM:
+            haeuser.append(set(je_adresse.get(klein, set())))
+        elif herkunft == DOMAIN:
+            haeuser.append(set(je_domain.get(domain_von(klein), set())))
+        else:
+            haeuser.append(set())
+    return haeuser
+
+
 async def pruefe_empfaenger_liste(db, adressen, current_user: User, *,
                                   kunden_ids=(), lieferanten_ids=(),
-                                  alle_lieferanten: bool = False) -> dict:
+                                  alle_lieferanten: bool = False,
+                                  nur_ein_haus: bool = False,
+                                  fuer_lieferant: str = None) -> dict:
     """``{adresse: herkunft}`` fuer mehrere Empfaenger derselben Mail.
 
     **Jede** Adresse wird geprueft, nicht nur die erste - sonst haette eine
@@ -262,6 +314,29 @@ async def pruefe_empfaenger_liste(db, adressen, current_user: User, *,
                 and current_user.role != UserRole.ADMIN:
             raise HTTPException(status_code=403, detail=_ABSAGE.format(adresse=adresse))
         herkuenfte[adresse] = herkunft
+
+    if nur_ein_haus:
+        # **Eine Mail, ein Lieferant** (AUDIT.md #140). Mehrere Adressen gehen
+        # in **eine** Mail und sehen einander im `To`. Bei der Einkaufsanfrage
+        # ist jede Lieferantenadresse zulaessig (`alle_lieferanten`) - dass eine
+        # Mail nur an ein Haus geht, stellte bisher allein die Oberflaeche
+        # sicher. Ein Aufruf mit zwei Lieferanten zeigte beiden, dass dieselbe
+        # Anfrage beim Wettbewerber liegt, und gab ihnen ihre Adressen.
+        je_adresse, je_domain = await lieferanten_je_adresse(db)
+        eigene = {d for d in (domain_von(a) for a in interne) if d and d not in FREEMAIL}
+        haeuser = haeuser_der_mail(herkuenfte, je_adresse, je_domain, eigene)
+        if len(haeuser) > 1 and not set.intersection(*haeuser):
+            raise HTTPException(status_code=422, detail=(
+                "Eine Anfrage geht je Lieferant als eigene Mail - die Empfaenger "
+                "gehoeren zu verschiedenen Lieferanten oder lassen sich keinem "
+                "zuordnen. Bitte je Lieferant einzeln versenden."))
+        # Der Inhalt ist auf **einen** Lieferanten zugeschnitten
+        # (`filter_supplier_id`): Positionen, Druckdaten, Hinweise. Eine
+        # Adresse eines anderen Hauses bekaeme sonst dessen Anfrage.
+        if fuer_lieferant and any(fuer_lieferant not in h for h in haeuser):
+            raise HTTPException(status_code=422, detail=(
+                "Die Mail ist auf einen Lieferanten zugeschnitten, mindestens ein "
+                "Empfaenger gehoert aber nicht zu ihm."))
     return herkuenfte
 
 
@@ -339,3 +414,68 @@ async def protokoll(db, belegart: str, beleg_id: str) -> list:
         projektion={"_id": 0}, zweck="Versandprotokoll eines Belegs")
     eintraege.sort(key=lambda e: str(e.get("sent_at") or ""), reverse=True)
     return await mit_namen(db, eintraege)
+
+
+# ---------------------------------------------------------------------------
+# Aufbewahrungsfrist des Versandprotokolls (AUDIT.md #120)
+# ---------------------------------------------------------------------------
+
+#: Umgebungsvariable mit der Frist in Tagen. Leer heisst: kein Ablauf.
+FRIST_VARIABLE = "SENT_EMAILS_AUFBEWAHRUNG_TAGE"
+#: Name des ablaufenden Index auf ``sent_at``.
+FRIST_INDEX = "sent_email_frist"
+
+
+def aufbewahrung_tage(wert) -> int | None:
+    """Die Frist aus der Umgebung lesen: ``None`` fuer "keine", sonst Tage.
+
+    **Die Zahl legt der Betreiber fest, nicht der Code** - fuer versandte
+    Handelsbriefe sind sechs Jahre ueblich (Paragraf 257 HGB), das ist aber
+    eine Frage an den Steuerberater. Deshalb gibt es keine Vorgabe.
+
+    Ein unlesbarer Wert ("6 Jahre", "0", "-1") ist ein ``ValueError`` und
+    haelt den Start an. Still zu ignorieren hiesse, die Adressen laenger
+    aufzuheben, als der Betreiber festgelegt hat - und niemand merkte es.
+    """
+    text = str(wert or "").strip()
+    if not text:
+        return None
+    if not text.isdigit() or int(text) < 1:
+        raise ValueError(
+            f"{FRIST_VARIABLE} muss eine ganze Zahl von Tagen sein (mindestens 1) "
+            f"oder leer bleiben, nicht {text!r}.")
+    return int(text)
+
+
+async def versandprotokoll_frist(db, tage: int | None) -> str:
+    """Den ablaufenden Index auf ``sent_emails.sent_at`` an die Frist anpassen.
+
+    MongoDB loescht dann jeden Eintrag, dessen ``sent_at`` aelter als die
+    Frist ist; der Hintergrundlauf dafuer kommt etwa jede Minute. ``sent_at``
+    ist ein Datum (``protokolliere``) - auf einem Text wirkte der Index nicht.
+
+    * keine Frist, kein Index      -> nichts (``"keine"``)
+    * keine Frist, Index vorhanden -> Index entfernen: wer die Variable leert,
+      will nicht, dass weiter geloescht wird (``"entfernt"``)
+    * Frist ohne Index             -> anlegen (``"angelegt"``)
+    * andere Frist                 -> neu anlegen (``"geaendert"``)
+
+    Geaendert wird ueber Entfernen und Neuanlegen, **nicht** ueber
+    ``collMod``: das Backend meldet sich im Server-Stack als ``wawi_app`` an
+    (AUDIT.md #119), und ``readWrite`` darf Indizes anlegen und entfernen,
+    aber kein ``collMod``.
+    """
+    vorhanden = (await db.sent_emails.index_information()).get(FRIST_INDEX)
+    if tage is None:
+        if vorhanden is None:
+            return "keine"
+        await db.sent_emails.drop_index(FRIST_INDEX)
+        return "entfernt"
+    sekunden = tage * 86400
+    if vorhanden is not None:
+        if vorhanden.get("expireAfterSeconds") == sekunden:
+            return "unveraendert"
+        await db.sent_emails.drop_index(FRIST_INDEX)
+    await db.sent_emails.create_index("sent_at", name=FRIST_INDEX,
+                                      expireAfterSeconds=sekunden)
+    return "angelegt" if vorhanden is None else "geaendert"

@@ -67,6 +67,12 @@ def action_for(method: str, path: str) -> str:
     if method in ("PUT", "PATCH"):
         return "edit"
     if method == "POST":
+        # Eine Sammelloeschung (`/customers/bulk-delete`) loescht, auch wenn sie
+        # als POST auf die Sammlung kommt - sonst liefe sie unter „Anlegen"
+        # (AUDIT.md #100).
+        letztes = path.rstrip("/").rsplit("/", 1)[-1]
+        if letztes == "delete" or letztes.endswith("-delete"):
+            return "delete"
         # Steht hinter dem letzten {parameter} noch ein Segment, ist es eine
         # Aktion auf einem bestehenden Datensatz - also Bearbeiten.
         match = _LAST_PATH_PARAM.search(path)

@@ -61,3 +61,27 @@ def optional_id(wert, feld: str = "id"):
     if wert is None or wert == "":
         return None
     return as_id(wert, feld)
+
+
+#: Hoechstzahl IDs in einer Liste aus dem Rumpf. Die Aufrufer laden danach
+#: mit `to_list(1000)` - mehr waere ohnehin abgeschnitten.
+MAX_IDS = 1000
+
+
+def as_ids(werte, feld: str = "ids") -> list:
+    """Eine Liste von IDs aus einem Anfragerumpf (AUDIT.md #75).
+
+    ``None`` ist eine leere Liste. Alles andere muss eine Liste sein, deren
+    Elemente :func:`as_id` bestehen. In einem ``$in`` wertet MongoDB die
+    Elemente zwar woertlich aus - ein Operator in der Liste trifft nichts -,
+    aber ein **Objekt statt der Liste** endete bisher in einem 500, und eine
+    Liste mit Unsinn lief ungeprueft bis in die Datenbank.
+    """
+    if werte is None:
+        return []
+    if not isinstance(werte, list):
+        raise HTTPException(status_code=422, detail=f"{feld}: erwartet wird eine Liste von IDs")
+    if len(werte) > MAX_IDS:
+        raise HTTPException(status_code=422, detail=f"{feld}: hoechstens {MAX_IDS} IDs")
+    return [as_id(w, feld) for w in werte]
+

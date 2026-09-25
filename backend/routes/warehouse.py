@@ -3,7 +3,9 @@ Warehouse Routes - Wareneingang, Verpackung, Warenausgang
 """
 from fastapi import APIRouter, HTTPException, Depends, Body
 from typing import List, Optional
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import html as _html
+import re
 import uuid
 
 import logging
@@ -13,11 +15,15 @@ from models import User
 from utils.laufzettel import etiketten_text
 from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
+from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
+    as_ids,
     get_db, get_current_user, generate_invoice_number,
     find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
     belegfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
     protokolliere, pruefe_empfaenger,
+    quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
+    lade_bestellpositionen, lade_abs_zur_verpackung, ab_zur_verpackung,
 )
 from utils.tax import document_totals
 from utils.pricing import (effective_quantity, invoice_position_price,
@@ -59,6 +65,22 @@ def _menge(wert):
     if isinstance(wert, bool) or not isinstance(wert, (int, float)):
         return None
     return wert if wert >= 0 else None
+
+
+def _kalenderwoche(wert, jahr_wert, pflicht: bool = True):
+    """``(woche, jahr)`` als echte Zahlen im gueltigen Bereich (AUDIT.md #77).
+
+    Vorher gingen beide in beliebigem Typ in die Bestellung; ein Text in der
+    Lieferwoche riss den Produktionsplan als Ganzes in einen Fehler. Ohne
+    ``pflicht`` duerfen beide fehlen (``None, None``).
+    """
+    if not pflicht and wert is None and jahr_wert is None:
+        return None, None
+    ganz = lambda v: isinstance(v, int) and not isinstance(v, bool)  # noqa: E731
+    if not (ganz(wert) and 1 <= wert <= 53 and ganz(jahr_wert) and 2000 <= jahr_wert <= 2100):
+        raise HTTPException(status_code=422,
+                            detail="Kalenderwoche 1-53 und Jahr 2000-2100 als ganze Zahlen angeben")
+    return wert, jahr_wert
 
 
 # Automatisch gesetzter Notiztext des "Rest in KW eintragen"-Buttons im
@@ -449,6 +471,23 @@ async def receive_items(data: dict = Body(...), current_user: User = Depends(get
     return {"results": results}
 
 
+def _positionsfeld(index: int, feld: str, vorgabe):
+    """`items[index].feld` als Aggregationsausdruck, fehlend = `vorgabe`."""
+    return {"$ifNull": [
+        {"$getField": {"field": feld, "input": {"$arrayElemAt": ["$items", index]}}},
+        vorgabe,
+    ]}
+
+
+async def _logistik_zuruecknehmen(db, order_id: str, idx: int, vorher) -> None:
+    """Die Reservierung aus `send_to_logistics` aufheben - nur dieses Feld."""
+    if vorher is None:
+        aenderung = {"$unset": {f"items.{idx}.sent_to_logistics": ""}}
+    else:
+        aenderung = {"$set": {f"items.{idx}.sent_to_logistics": vorher}}
+    await db.purchase_orders.update_one({"id": order_id}, aenderung)
+
+
 @router.post("/warehouse/incoming/send-to-logistics")
 async def send_to_logistics(data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Manually send received items to logistics (creates packing items).
@@ -496,6 +535,30 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
         net_qty = max(0, received_qty - sample_qty)
         if net_qty <= 0:
             results.append({"order_id": order_id, "error": "Gesamte Menge als Muster gebucht"})
+            continue
+
+        # **Erst reservieren, dann anlegen** (AUDIT.md #87). Vorher lag
+        # zwischen der Pruefung von `sent_to_logistics` oben und dem Setzen
+        # des Kennzeichens der komplette Insert: zwei gleichzeitige Klicks
+        # legten zwei Positionen ueber dieselbe Ist-Menge an. Die Bedingung
+        # haelt auch Ist- und Mustermenge fest, damit die Position zur
+        # gelesenen Menge passt. Ueber `$expr`, nicht `items.<i>.feld` - siehe
+        # `samples._positionsfeld`.
+        vorher_gesendet = item.get("sent_to_logistics")
+        reserviert = await db.purchase_orders.update_one(
+            {"id": order_id,
+             "$expr": {"$and": [
+                 {"$ne": [_positionsfeld(idx, "sent_to_logistics", False), True]},
+                 {"$eq": [_positionsfeld(idx, "received_quantity", 0), received_qty]},
+                 {"$eq": [_positionsfeld(idx, "sample_quantity", 0), sample_qty]},
+             ]}},
+            {"$set": {f"items.{idx}.sent_to_logistics": True,
+                      "updated_at": datetime.now(timezone.utc).isoformat()}},
+        )
+        if reserviert.matched_count == 0:
+            results.append({"order_id": order_id, "item_index": idx,
+                            "error": ("Position wurde gerade an die Logistik gegeben oder "
+                                      "ihre Menge geaendert - bitte neu laden")})
             continue
 
         # Create packing item if not already existing
@@ -579,12 +642,19 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
                 "created_at": datetime.now(timezone.utc),
                 "updated_at": None
             }
-            await db.packing_items.insert_one(packing_item)
+            try:
+                await db.packing_items.insert_one(packing_item)
+            except Exception:
+                await _logistik_zuruecknehmen(db, order_id, idx, vorher_gesendet)
+                raise
         else:
             # Altbestand ohne `sent_to_logistics`: die vorhandene Position
             # bleibt **unangetastet**. Sie kann laengst geteilt, eingelagert
             # oder verpackt sein; `quantity_production` absolut auf die
             # Ist-Menge zu setzen machte aus 6.000 Rest wieder 10.000.
+            # Das eben gesetzte Kennzeichen geht zurueck - wie bisher bleibt
+            # ein solcher Altfall unmarkiert.
+            await _logistik_zuruecknehmen(db, order_id, idx, vorher_gesendet)
             results.append({
                 "order_id": order_id, "item_index": idx,
                 "error": (f"Zur Position existiert bereits eine Logistik-Position "
@@ -592,20 +662,12 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
             })
             continue
 
-        # Das Kennzeichen **nach** dem Anlegen setzen, und nur dieses eine Feld:
-        # bricht der Insert ab, gilt die Position weiterhin als offen.
-        await db.purchase_orders.update_one(
-            {"id": order_id},
-            {"$set": {f"items.{idx}.sent_to_logistics": True,
-                      "updated_at": datetime.now(timezone.utc).isoformat()}},
-        )
-
         results.append({"order_id": order_id, "item_index": idx, "sent": True})
 
     # Auto-group packing items by order: items from the same order share a freight_group_id
     processed_orders = set()
     for entry in data.get("items", []):
-        oid = entry["order_id"]
+        oid = as_id(entry["order_id"], "order_id")
         if oid in processed_orders:
             continue
         processed_orders.add(oid)
@@ -759,17 +821,86 @@ async def preview_deviation_email(data: dict = Body(...), current_user: User = D
     }
 
 
+#: Wie viele Tabellenzeilen die Abweichungs-Mail hoechstens traegt - die
+#: Vorschau liefert fuenf, der Dialog laesst sie nur bearbeiten.
+MAX_ABWEICHUNG_ZEILEN = 20
+
+_FETT = re.compile(r"\*\*(.+?)\*\*")
+
+
+def _absatz(text) -> str:
+    """Freitext als HTML: escaped, Umbrueche als <br>, `**fett**` als <strong>.
+
+    Das Fettmarkup wird **nach** dem Escapen eingesetzt und ist das einzige
+    Tag, das so entstehen kann - der Text selbst bleibt Text.
+    """
+    return _FETT.sub(r"<strong>\1</strong>", clean_text_block(text))
+
+
+def abweichungs_mail_html(intro, rows, closing, sign_off, company) -> str:
+    """Der Rumpf der Abweichungs-Mail, gebaut aus den Textteilen des Dialogs.
+
+    Bis 2026-09-24 baute die Oberflaeche das HTML selbst und schickte es als
+    `body`; der Server escaped es seit AUDIT.md #7 vollstaendig. Beim Kunden
+    kam damit sichtbarer Quelltext an (`&lt;p&gt;Sehr geehrte...`), waehrend
+    die Vorschau im Dialog das gerenderte HTML zeigte (AUDIT.md #73). Jetzt
+    kommen nur noch Texte, und das HTML entsteht an genau einer Stelle - hier.
+    Die Vorschau holt es ueber `deviation-email-render` von derselben
+    Funktion, damit sie nicht wieder etwas anderes zeigt als die Mail.
+    """
+    if rows is not None and not isinstance(rows, list):
+        raise HTTPException(status_code=422, detail="table_rows muss eine Liste sein")
+    zeilen = []
+    for row in (rows or [])[:MAX_ABWEICHUNG_ZEILEN]:
+        if not isinstance(row, dict):
+            raise HTTPException(status_code=422, detail="table_rows: jede Zeile braucht label und value")
+        label = _html.escape(str(row.get("label") or ""))
+        wert = _html.escape(str(row.get("value") or ""))
+        zeilen.append(
+            '<tr><td style="padding:4px 12px;border:1px solid #ddd;">'
+            f"<strong>{label}</strong></td>"
+            f'<td style="padding:4px 12px;border:1px solid #ddd;">{wert}</td></tr>'
+        )
+    teile = [f"<p>{_absatz(intro)}</p>"]
+    if zeilen:
+        teile.append('<table style="border-collapse:collapse;margin:16px 0;">'
+                     + "".join(zeilen) + "</table>")
+    for text in (closing, sign_off, company):
+        if text:
+            teile.append(f"<p>{_absatz(text)}</p>")
+    return "".join(teile)
+
+
+def _abweichung_aus_rumpf(data: dict) -> str:
+    """Rumpf aus den Textteilen; ohne sie der alte Freitext (`body`), escaped."""
+    if any(k in data for k in ("intro_text", "table_rows", "closing_text")):
+        return abweichungs_mail_html(
+            data.get("intro_text"), data.get("table_rows"), data.get("closing_text"),
+            data.get("sign_off"), data.get("company_name"))
+    return clean_text_block(data.get("body"))
+
+
+@router.post("/warehouse/incoming/deviation-email-render")
+async def render_deviation_email(data: dict = Body(...), current_user: User = Depends(get_current_user)):
+    """Die Vorschau der Abweichungs-Mail - dasselbe HTML, das verschickt wird."""
+    return {"html": _abweichung_aus_rumpf(data)}
+
+
 @router.post("/warehouse/incoming/send-deviation-email")
-async def send_deviation_email(data: dict = Body(...), current_user: User = Depends(get_current_user)):
+async def send_deviation_email(data: dict = Body(...), current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send the deviation email. Accepts pre-edited subject and body.
     
     Body: {
         "to_email": str,
         "subject": str,
-        "body": str  (HTML body content),
-        "order_id": str (optional),
-        "item_index": int (optional)
+        "intro_text": str, "table_rows": [{label, value}], "closing_text": str,
+        "sign_off": str, "company_name": str,
+        "order_id": str,
+        "item_index": int
     }
+
+    Der Rumpf entsteht aus den Textteilen (`abweichungs_mail_html`,
+    AUDIT.md #73). `body` als reiner Text bleibt fuer aeltere Aufrufer.
     """
     from services.email_service import email_service
 
@@ -805,11 +936,21 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     # nicht der Wareneingang ueber diesen Endpunkt.
     herkunft = await pruefe_empfaenger(
         db, to_email, current_user, kunden_ids=(order.get("customer_id"),))
+
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94). Der
+    # Schluessel traegt die Position: zwei Abweichungen derselben Bestellung
+    # gehen legitim kurz nacheinander an denselben Kunden - deshalb auch kein
+    # Abgleich mit dem Protokoll, das die Position nicht kennt.
+    await schutz.pruefen(db, current_user, belegart="deviation",
+                         beleg_id="#".join((order_id, str(idx))),
+                         empfaenger=to_email, beleg="Die Abweichungs-Mail",
+                         protokoll_belegart="")
     subject = clean_subject(data.get("subject"), "Produktionsabweichung")
-    # Der Rumpf wird escaped: er kam aus einem Textfeld und landete unverändert
-    # im HTML. Damit ließen sich fremde Links und fremdes Layout in eine Mail
-    # setzen, die mit dem Briefkopf der Firma rausgeht.
-    body = clean_text_block(data.get("body"))
+    # Jeder Textteil wird escaped (AUDIT.md #7): vorher landete der Rumpf
+    # unverändert im HTML, und es ließen sich fremde Links und fremdes Layout
+    # in eine Mail setzen, die mit dem Briefkopf der Firma rausgeht. Das HTML
+    # baut der Server selbst (AUDIT.md #73).
+    body = _abweichung_aus_rumpf(data)
 
     html = f"""<!DOCTYPE html><html><head><meta charset="UTF-8"></head>
     <body style="font-family:Arial,sans-serif;font-size:14px;color:#333;">{body}</body></html>"""
@@ -859,12 +1000,18 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
         raise HTTPException(status_code=404, detail="Bestellung nicht gefunden")
     
     items = order.get("items", [])
-    item_index = data["item_index"]
-    if item_index < 0 or item_index >= len(items):
+    item_index = _positionsindex(data.get("item_index"), len(items))
+    if item_index is None:
         raise HTTPException(status_code=400, detail="Ungültiger Positionsindex")
     
     original_item = items[item_index]
-    reorder_qty = data["reorder_quantity"]
+    # Eine Menge, keine beliebige Eingabe (AUDIT.md #77): vorher gingen auch
+    # negative Werte, NaN und Text in die Nachbestellung.
+    reorder_qty = _menge(data.get("reorder_quantity"))
+    if not reorder_qty:
+        raise HTTPException(status_code=422, detail="reorder_quantity muss eine positive Zahl sein")
+    ziel_woche, ziel_jahr = _kalenderwoche(
+        data.get("target_week"), data.get("target_year"), pflicht=False)
     
     # Generate sub-order number: BEST-XXXX-1, BEST-XXXX-2, etc.
     original_order_number = order.get("order_number")
@@ -892,12 +1039,12 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
         "total_amount": reorder_item["total_price"],
         "notes": f"Nachproduktion zu {order['order_number']} - Fehlmenge {reorder_qty} Stk",
         "status": "draft",
-        "delivery_week": data.get("target_week"),
-        "delivery_year": data.get("target_year"),
+        "delivery_week": ziel_woche,
+        "delivery_year": ziel_jahr,
         # user.id (nicht .email) – konsistent zu allen anderen purchase_orders-
         # Erzeugern, sonst greifen Ersteller-Filter und Vertreter-Anzeige nicht.
         "created_by": current_user.id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
     }
     
     await db.purchase_orders.insert_one(new_order)
@@ -919,14 +1066,14 @@ async def shift_item_week(data: dict = Body(...), current_user: User = Depends(g
     """
     db = get_db()
     
-    order = await db.purchase_orders.find_one({"id": as_id(data.get("order_id"), "order_id")})
+    order_id = as_id(data.get("order_id"), "order_id")
+    order = await db.purchase_orders.find_one({"id": order_id})
     if not order:
         raise HTTPException(status_code=404, detail="Bestellung nicht gefunden")
     
     old_week = order.get("delivery_week")
     old_year = order.get("delivery_year")
-    new_week = data["new_week"]
-    new_year = data["new_year"]
+    new_week, new_year = _kalenderwoche(data.get("new_week"), data.get("new_year"))
     reason = data.get("reason", "")
     
     note = f"Verschoben von KW {old_week}/{old_year} nach KW {new_week}/{new_year}"
@@ -940,7 +1087,7 @@ async def shift_item_week(data: dict = Body(...), current_user: User = Depends(g
         updated_notes = f"[{datetime.now(timezone.utc).strftime('%d.%m.%Y')}] {note}"
     
     await db.purchase_orders.update_one(
-        {"id": data["order_id"]},
+        {"id": order_id},
         {"$set": {
             "delivery_week": new_week,
             "delivery_year": new_year,
@@ -1072,7 +1219,7 @@ async def update_packed_quantities(data: dict = Body(...), current_user: User = 
     
     results = []
     for entry in data.get("items", []):
-        item_id = entry.get("packing_item_id")
+        item_id = optional_id(entry.get("packing_item_id"), "packing_item_id")
         if not item_id:
             continue
         
@@ -1112,7 +1259,7 @@ async def mark_packing_done(data: dict = Body(...), current_user: User = Depends
     """
     db = get_db()
     
-    item_ids = data.get("packing_item_ids", [])
+    item_ids = as_ids(data.get("packing_item_ids"), "packing_item_ids")
     if not item_ids:
         raise HTTPException(status_code=400, detail="Keine Positionen angegeben")
     
@@ -1139,7 +1286,7 @@ async def group_pallet(data: dict = Body(...), current_user: User = Depends(get_
     Condition: All items must be from the same customer.
     """
     db = get_db()
-    item_ids = data.get("item_ids", [])
+    item_ids = as_ids(data.get("item_ids"), "item_ids")
     if len(item_ids) < 2:
         raise HTTPException(status_code=400, detail="Mindestens 2 Positionen auswählen")
     
@@ -1168,7 +1315,7 @@ async def group_pallet(data: dict = Body(...), current_user: User = Depends(get_
 async def ungroup_pallet(data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Remove pallet_group_id from all items in a pallet group."""
     db = get_db()
-    group_id = data.get("pallet_group_id")
+    group_id = optional_id(data.get("pallet_group_id"), "pallet_group_id")
     if not group_id:
         raise HTTPException(status_code=400, detail="pallet_group_id required")
     result = await db.packing_items.update_many(
@@ -1252,7 +1399,9 @@ async def update_outgoing_status(
     """
     db = get_db()
     
-    freight_id = data.get("freight_id")
+    # Ein Operator ist 422 (AUDIT.md #75), eine fehlende ID bleibt wie
+    # bisher "Fracht nicht gefunden".
+    freight_id = optional_id(data.get("freight_id"), "freight_id")
     new_status = data.get("new_status")
     
     if new_status not in OUTGOING_STATUS_FLOW:
@@ -1261,7 +1410,8 @@ async def update_outgoing_status(
             detail=f"Ungültiger Status. Erlaubt: {', '.join(OUTGOING_STATUS_FLOW)}",
         )
     
-    freight = await db.registered_freight.find_one({"id": freight_id}, {"_id": 0})
+    freight = (await db.registered_freight.find_one({"id": freight_id}, {"_id": 0})
+               if freight_id else None)
     if not freight:
         raise HTTPException(status_code=404, detail="Fracht nicht gefunden")
     
@@ -1292,20 +1442,23 @@ async def update_outgoing_status(
         }}
     )
     
-    # Auto-create outgoing invoice when status changes to "picked_up"
+    # Auto-create outgoing invoice when status changes to "picked_up".
+    # **Genau eine je Fracht** (AUDIT.md #63) - der Zurueck-Knopf im
+    # Warenausgang und ein Doppelklick fuehren sonst beide erneut hierher.
     invoice_id = None
     invoice_number = None
     invoice_error = None
     invoice_ohne_preis = []
+    invoice_vorhanden = None
+    invoice_in_arbeit = False
     if new_status == "picked_up":
         try:
-            (invoice_id, invoice_number, invoice_ohne_preis) = (
-                await _auto_create_outgoing_invoice(db, freight, current_user))
-            if invoice_id:
-                await db.registered_freight.update_one(
-                    {"id": freight_id},
-                    {"$set": {"invoice_id": invoice_id, "invoice_number": invoice_number}}
-                )
+            auto = await _rechnung_zur_fracht(db, freight, current_user)
+            invoice_id = auto["invoice_id"]
+            invoice_number = auto["invoice_number"]
+            invoice_ohne_preis = auto["ohne_preis"]
+            invoice_vorhanden = auto["vorhanden"]
+            invoice_in_arbeit = auto["in_arbeit"]
         except Exception as e:
             # Der Statuswechsel selbst bleibt bestehen - die Ware **ist** abgeholt,
             # das laesst sich nicht zurueckdrehen, nur weil die Rechnung nicht
@@ -1323,11 +1476,106 @@ async def update_outgoing_status(
     if invoice_id:
         result["invoice_id"] = invoice_id
         result["invoice_number"] = invoice_number
+    # `invoice_number` steht nur, wenn **jetzt** eine Rechnung entstand - die
+    # Oberflaeche meldet daraufhin "Rechnung erstellt". Eine bereits
+    # vorhandene steht getrennt, sonst behauptete die Meldung eine neue.
+    if invoice_vorhanden:
+        result["invoice_existing"] = invoice_vorhanden
+    if invoice_in_arbeit:
+        result["invoice_in_progress"] = True
     if invoice_error:
         result["invoice_error"] = invoice_error
     if invoice_ohne_preis:
         result["invoice_positions_without_price"] = invoice_ohne_preis
     return result
+
+
+#: So lange haelt eine angefangene Auto-Rechnung die Fracht fest. Bricht der
+#: Prozess mitten in der Anlage ab, gibt die Sperre die Fracht danach von
+#: selbst wieder frei - sonst entstuende zu ihr nie mehr eine Rechnung.
+AUTO_RECHNUNG_SPERRE = timedelta(minutes=5)
+
+
+async def _rechnung_zur_fracht(db, freight, current_user) -> dict:
+    """Die Ausgangsrechnung zu einer abgeholten Fracht - **hoechstens eine**.
+
+    Bis 2026-09-24 legte jeder Wechsel auf ``picked_up`` eine neue Rechnung an
+    (AUDIT.md #63). Der Weg dorthin ist alltaeglich: der Warenausgang hat einen
+    Zurueck-Knopf, und "Abgeholt" -> "Bereit" -> "Abgeholt" ergab zwei
+    Rechnungen mit eigener Nummer ueber dieselbe Ware, beide im Mahnwesen und
+    im DATEV-Export. Ein Doppelklick genuegte ebenso: die Oberflaeche sperrt
+    den Knopf erst nach dem Absenden.
+
+    **Die Rueckwaertsschritte bleiben erlaubt.** Sie sind eine gewollte
+    Funktion der Oberflaeche; falsch war nur, dass jeder Vorwaertsschritt
+    erneut rechnete.
+
+    Drei Sperren, in dieser Reihenfolge:
+
+    1. Traegt die Fracht schon eine Rechnung, bleibt es dabei.
+    2. Die Fracht wird **bedingt** reserviert (``invoice_pending_since``). Von
+       zwei gleichzeitigen Aufrufen kommt nur einer durch; der andere meldet
+       die Rechnung als in Arbeit.
+    3. Gibt es eine Rechnung mit dieser ``freight_id``, aber ohne Verweis an
+       der Fracht - der Prozess brach zwischen Anlegen und Verknuepfen ab -,
+       wird sie verknuepft statt verdoppelt.
+
+    Das Loeschen einer Rechnung leert den Verweis an der Fracht
+    (``invoices.delete_invoice``). Danach entsteht beim naechsten "Abgeholt"
+    wieder eine - das ist der Weg, eine falsche Auto-Rechnung zu ersetzen.
+
+    Gibt ``invoice_id``/``invoice_number``/``ohne_preis`` nur fuer eine **neu**
+    angelegte Rechnung zurueck, ``vorhanden`` fuer eine bestehende und
+    ``in_arbeit``, wenn ein paralleler Aufruf sie gerade anlegt.
+    """
+    fid = freight["id"]
+    ergebnis = {"invoice_id": None, "invoice_number": None, "ohne_preis": [],
+                "vorhanden": None, "in_arbeit": False}
+
+    if freight.get("invoice_id"):
+        ergebnis["vorhanden"] = freight.get("invoice_number") or freight["invoice_id"]
+        return ergebnis
+
+    jetzt = datetime.now(timezone.utc)
+    reserviert = await db.registered_freight.update_one(
+        {"id": fid,
+         "invoice_id": {"$in": [None, ""]},
+         "$or": [{"invoice_pending_since": None},
+                 {"invoice_pending_since": {"$lt": jetzt - AUTO_RECHNUNG_SPERRE}}]},
+        {"$set": {"invoice_pending_since": jetzt}},
+    )
+    if reserviert.modified_count == 0:
+        aktuell = await db.registered_freight.find_one(
+            {"id": fid}, {"_id": 0, "invoice_id": 1, "invoice_number": 1})
+        if aktuell and aktuell.get("invoice_id"):
+            ergebnis["vorhanden"] = aktuell.get("invoice_number") or aktuell["invoice_id"]
+        else:
+            ergebnis["in_arbeit"] = True
+        return ergebnis
+
+    try:
+        verwaist = await db.invoices.find_one(
+            {"freight_id": fid, "invoice_type": "outgoing", "is_storno": {"$ne": True}},
+            {"_id": 0, "id": 1, "invoice_number": 1})
+        if verwaist:
+            invoice_id, invoice_number = verwaist["id"], verwaist.get("invoice_number")
+            ergebnis["vorhanden"] = invoice_number or invoice_id
+        else:
+            invoice_id, invoice_number, ohne_preis = (
+                await _auto_create_outgoing_invoice(db, freight, current_user))
+            ergebnis.update(invoice_id=invoice_id, invoice_number=invoice_number,
+                            ohne_preis=ohne_preis)
+        setzen = {"invoice_pending_since": None}
+        if invoice_id:
+            setzen.update(invoice_id=invoice_id, invoice_number=invoice_number)
+        await db.registered_freight.update_one({"id": fid}, {"$set": setzen})
+    except Exception:
+        # Die Reservierung zuruecknehmen, sonst sperrte ein einzelner Fehler
+        # die Fracht fuer die naechsten Minuten.
+        await db.registered_freight.update_one(
+            {"id": fid}, {"$set": {"invoice_pending_since": None}})
+        raise
+    return ergebnis
 
 
 async def _auto_create_outgoing_invoice(db, freight, current_user):
@@ -1337,7 +1585,10 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     
     customer_id = freight.get("customer_id")
     if not customer_id:
-        return None, None
+        # Drei Werte wie jeder andere Ausgang (AUDIT.md #139). Hier standen
+        # zwei, seit `ohne_preis` dazukam - der Aufrufer scheiterte mit
+        # "not enough values to unpack" und meldete das als Rechnungsfehler.
+        return None, None, []
     
     # Fetch customer for payment terms and name
     customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
@@ -1370,35 +1621,43 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         if quote_id:
             quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     
-    # Build article lookup: article_id -> article record (for article_number)
-    article_ids = set()
-    if oc and oc.get("items"):
-        for it in oc["items"]:
-            aid = it.get("article_id")
-            if aid:
-                article_ids.add(aid)
-    
+    # Positionen der Fracht, und je Position **ihre** AB-Position (AUDIT.md #67).
+    # Bis 2026-09-24 lief die Zuordnung ueber `article_id` - das Produkt, nicht
+    # der Artikel. Zwei Positionen desselben Produkts bekamen den Preis und die
+    # Masse der zuletzt eingetragenen. Die Regeln stehen in
+    # `helpers/confirmations.ab_position_zur_verpackung`.
+    packing_ids = freight.get("packing_item_ids", [])
+    packing_items = []
+    if packing_ids:
+        packing_items = await db.packing_items.find(
+            {"id": {"$in": packing_ids}}, {"_id": 0}
+        ).to_list(100)
+    abs_ = await lade_abs_zur_verpackung(db, packing_items, oc)
+    bestellpositionen = await lade_bestellpositionen(db, packing_items)
+
+    # Angebote je AB, fuer die Beschreibung (Masse, Material, Druck).
+    angebote = {quote_id: quote} if quote_id and quote else {}
+
+    async def angebotsposition_zur_ab(ab, ab_item) -> dict:
+        """Die Angebotsposition, aus der diese AB-Position stammt - ueber die
+        Angebots-Positionsnummer, nicht ueber das Produkt."""
+        qid = quote_id_of(ab or {})
+        if not qid or not ab_item:
+            return {}
+        if qid not in angebote:
+            angebote[qid] = await db.sales_quotes.find_one({"id": qid}, {"_id": 0})
+        nummer = angebotsposition(ab_item)
+        return next((q for q in (angebote[qid] or {}).get("items") or []
+                     if q.get("position_number") == nummer), {})
+
+    article_ids = {pi.get("article_id") for pi in packing_items if pi.get("article_id")}
+    for ab in abs_.values():
+        article_ids |= {it.get("article_id") for it in ab.get("items") or [] if it.get("article_id")}
     articles_map = {}
     if article_ids:
-        arts = await db.articles.find({"id": {"$in": list(article_ids)}}, {"_id": 0}).to_list(100)
+        arts = await db.articles.find({"id": {"$in": list(article_ids)}}, {"_id": 0}).to_list(200)
         articles_map = {a["id"]: a for a in arts}
-    
-    # Build OC item lookup by article_id for fast matching
-    oc_items_map = {}
-    if oc and oc.get("items"):
-        for it in oc["items"]:
-            aid = it.get("article_id")
-            if aid:
-                oc_items_map[aid] = it
-    
-    # Build quote item lookup by article_id for rich descriptions
-    quote_items_map = {}
-    if quote and quote.get("items"):
-        for it in quote["items"]:
-            aid = it.get("article_id")
-            if aid:
-                quote_items_map[aid] = it
-    
+
     # Spec fields to copy from OC/quote items
     SPEC_FIELDS = [
         'width', 'length', 'weight_per_1000', 'material', 'material_thickness',
@@ -1407,36 +1666,28 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         'bottom_width', 'bottom_fold', 'header_size',
         'side_pocket', 'folds', 'flap', 'cliche_costs', 'decorations',
     ]
-    
+
     # Build invoice items from packing items or order confirmation
     invoice_items = []
-    packing_ids = freight.get("packing_item_ids", [])
-    
-    if packing_ids:
-        packing_items = await db.packing_items.find(
-            {"id": {"$in": packing_ids}}, {"_id": 0}
-        ).to_list(100)
-        
+
+    if packing_items:
         for pi in packing_items:
             article_id = pi.get("article_id")
-            oc_item = oc_items_map.get(article_id, {})
-            quote_item = quote_items_map.get(article_id, {})
+            ab = ab_zur_verpackung(pi, abs_, oc)
+            oc_item = ab_position_zur_verpackung(pi, ab, bestellpositionen) or {}
+            quote_item = await angebotsposition_zur_ab(ab, oc_item)
             article = articles_map.get(article_id, {})
             
             article_name = pi.get("article_name") or oc_item.get("article_name") or article.get("name", "Artikel")
             article_number = oc_item.get("variant_number") or article.get("article_number") or oc_item.get("article_number")
-            # `or` statt Dictionary-Rückfall: `quantity_packed` ist im Modell
-            # mit 0 vorbelegt, der Schlüssel also immer da — der Rückfall auf
-            # `quantity` lief nie, und eine Position ohne eingetragene
-            # Kommissioniermenge wurde mit Menge 0 berechnet. `invoices.py`
-            # macht es an derselben Stelle seit jeher richtig.
-            quantity = pi.get("quantity_packed") or pi.get("quantity") or 0
+            # Kommissionierte Menge, sonst die Menge der Position - nie ein
+            # Feld `quantity`, das es an der Verpackungsposition nicht gibt.
+            quantity = versandte_menge(pi)
 
             # Berechnet wird die versandte Menge zum Preis der AB
-            # (utils/pricing.invoice_position_price, CLAUDE.md §5.4). Hier stand
-            # vorher eine eigene Formel über das flache `price_per_1000` — sie
-            # übersah die freigegebene Staffel und warf einen nur als
-            # Gesamtbetrag erfassten Preis weg.
+            # (utils/pricing.invoice_position_price, CLAUDE.md §5.4). Ohne
+            # eindeutige AB-Position bleibt der Preis leer und
+            # `positions_without_price` meldet die Zeile - geraten wird nicht.
             price_per_1000, total_price = invoice_position_price(oc_item, quantity)
             unit_price = price_per_1000 / 1000 if price_per_1000 else 0
             
@@ -1467,7 +1718,7 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         # Fallback: use all items from order confirmation
         for oc_item in oc["items"]:
             article_id = oc_item.get("article_id")
-            quote_item = quote_items_map.get(article_id, {})
+            quote_item = await angebotsposition_zur_ab(oc, oc_item)
             article = articles_map.get(article_id, {})
             
             article_name = oc_item.get("article_name") or article.get("name", "Artikel")
@@ -1563,7 +1814,7 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         "due_date": due.isoformat(),
         "notes": f"Automatisch erstellt bei Warenausgang (Fracht: {freight.get('freight_number', '-')})",
         "created_by": current_user.id,
-        "created_at": now_str,
+        "created_at": datetime.now(timezone.utc),
         "updated_at": now_str,
     }
     

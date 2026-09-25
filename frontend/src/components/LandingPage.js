@@ -12,9 +12,12 @@ import {
   CheckCircle,
   ArrowRight
 } from 'lucide-react';
+import useBetreiber, { firmierung } from './legal/useBetreiber';
 
 const LandingPage = () => {
   const navigate = useNavigate();
+  // Kontakt ist der Betreiber, nicht der Entwickler (AUDIT.md #121).
+  const { betreiber } = useBetreiber();
 
   const features = [
     {
@@ -274,14 +277,16 @@ const LandingPage = () => {
                 </li>
               </ul>
             </div>
-            <div>
-              <h4 className="text-white font-semibold mb-4">Kontakt</h4>
-              <ul className="space-y-2 text-sm">
-                <li>Aytekin Armutcu</li>
-                <li>info@aytekin-armutcu.de</li>
-                <li>+49 (0) 1590 6482427</li>
-              </ul>
-            </div>
+            {betreiber && (
+              <div>
+                <h4 className="text-white font-semibold mb-4">Kontakt</h4>
+                <ul className="space-y-2 text-sm" data-testid="landing-kontakt">
+                  <li>{firmierung(betreiber)}</li>
+                  {betreiber.email && <li>{betreiber.email}</li>}
+                  {betreiber.phone && <li>{betreiber.phone}</li>}
+                </ul>
+              </div>
+            )}
           </div>
           <div className="border-t border-gray-800 pt-8 text-sm text-center">
             <p>© {new Date().getFullYear()} Business Central. Alle Rechte vorbehalten.</p>

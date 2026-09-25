@@ -86,7 +86,15 @@ const CreditNotesTab = ({ apiClient, toast, customers }) => {
       if (settleType === 'verrechnung' && settleInvoiceId) {
         body.invoice_id = settleInvoiceId;
       }
-      await apiClient.put(`/credit-notes/${selectedCreditNote.id}/settle`, body);
+      const res = await apiClient.put(`/credit-notes/${selectedCreditNote.id}/settle`, body);
+      // Die Verrechnung bucht seit AUDIT.md #89 auch an der Rechnung - die
+      // Rueckmeldung sagt, mit welcher und ob sie damit bezahlt ist.
+      if (res.data?.invoice_status) {
+        toast?.({
+          title: 'Verrechnet',
+          description: `${res.data.message}${res.data.invoice_status === 'paid' ? ' – Rechnung ist damit bezahlt.' : '.'}`,
+        });
+      }
       setShowSettleModal(false);
       setSelectedCreditNote(null);
       fetchCreditNotes();

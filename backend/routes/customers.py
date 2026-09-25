@@ -9,11 +9,11 @@ from datetime import datetime, timezone
 from typing import List
 import uuid
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 from models import (
-    Customer, CustomerCreate, CustomerHistory, CustomerHistoryCreate,
-    User, UserRole,
+    Address, Customer, CustomerCreate, CustomerHistory, CustomerHistoryCreate,
+    DeliveryAddressCreate, User, UserRole,
 )
 from services.customer_analytics import (
     aggregate_products_from_invoices,
@@ -77,6 +77,52 @@ async def get_internal_warehouse_customer(current_user: User = Depends(get_curre
     return Customer(**parse_customer_from_mongo(doc))
 
 
+#: Der Eintrag „ICH" in der Vertreterauswahl: der Kunde wird selbst betreut.
+VERTRETER_ICH = "ICH"
+
+
+async def mit_vertreternamen(db, kunden: list) -> list:
+    """Den Namen des Handelsvertreters als ``sales_representative_name``
+    neben die ID legen - ein Zugriff fuer alle Kunden, nicht einer je Kunde.
+
+    Seit 2026-09-25 steht am Kunden die **ID** (AUDIT.md #85, #48). Ein Wert,
+    der keine Partner-ID ist ("ICH", ein nicht zugeordneter Altname), kommt
+    unveraendert zurueck - so bleibt Altbestand lesbar, wie bei
+    ``nutzer.anzeigename``.
+    """
+    ids = {k.get("sales_representative") for k in kunden} - {None, "", VERTRETER_ICH}
+    namen = {}
+    if ids:
+        async for partner in db.commission_partners.find(
+                {"id": {"$in": sorted(ids)}}, {"_id": 0, "id": 1, "name": 1}):
+            namen[partner["id"]] = partner.get("name") or ""
+    for kunde in kunden:
+        wert = kunde.get("sales_representative")
+        kunde["sales_representative_name"] = namen.get(wert, wert) if wert else None
+    return kunden
+
+
+async def _vertreter_pruefen(db, wert, bisher=None) -> None:
+    """Nur "ICH", nichts oder ein bestehender, nicht gesperrter Partner.
+
+    Ein unveraenderter Wert geht immer durch - sonst liesse sich ein Kunde mit
+    einem nicht zugeordneten Altnamen nicht mehr speichern.
+    """
+    if wert in (None, "", VERTRETER_ICH) or wert == bisher:
+        return
+    partner = await db.commission_partners.find_one(
+        {"id": wert}, {"_id": 0, "id": 1, "geloescht_am": 1})
+    if not partner:
+        raise HTTPException(
+            status_code=422,
+            detail="Unbekannter Handelsvertreter - bitte aus der Liste waehlen.")
+    if partner.get("geloescht_am"):
+        raise HTTPException(
+            status_code=409,
+            detail="Dieser Handelsvertreter ist geloescht und kann keinem Kunden "
+                   "mehr zugeordnet werden.")
+
+
 @router.post("/customers", response_model=Customer)
 async def create_customer(customer_data: CustomerCreate, current_user: User = Depends(get_current_user)):
     """Create a new customer"""
@@ -87,9 +133,10 @@ async def create_customer(customer_data: CustomerCreate, current_user: User = De
 
     customer_dict = prepare_customer_for_mongo(customer_data.dict())
     await _protect_warehouse_flag(db, customer_dict, None)
+    await _vertreter_pruefen(db, customer_dict.get("sales_representative"))
     customer = Customer(**customer_dict)
-    await db.customers.insert_one(customer.dict())
-    return customer
+    await db.customers.insert_one(customer.dict(exclude={"sales_representative_name"}))
+    return Customer(**(await mit_vertreternamen(db, [customer.dict()]))[0])
 
 
 @router.post("/customers/quick-create")
@@ -202,6 +249,7 @@ async def get_customers(antwort: Response, q: str = "", skip: int = 0,
     customers = await (db.customers.find(filter_, {"_id": 0})
                        .sort("created_at", -1).skip(max(0, skip)).limit(limit)
                        .to_list(limit))
+    await mit_vertreternamen(db, customers)
     result = []
     for customer in customers:
         try:
@@ -228,6 +276,7 @@ async def get_customer(customer_id: str, current_user: User = Depends(get_curren
     customer = await db.customers.find_one({"id": customer_id})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    await mit_vertreternamen(db, [customer])
     return Customer(**parse_customer_from_mongo(customer))
 
 
@@ -244,6 +293,8 @@ async def update_customer(customer_id: str, customer_data: CustomerCreate, curre
     update_data = prepare_customer_for_mongo(customer_data.dict())
     update_data["updated_at"] = datetime.now(timezone.utc)
     await _protect_warehouse_flag(db, update_data, customer_id)
+    await _vertreter_pruefen(db, update_data.get("sales_representative"),
+                             existing_customer.get("sales_representative"))
 
     if not update_data.get("customer_number"):
         update_data["customer_number"] = existing_customer.get("customer_number")
@@ -251,6 +302,7 @@ async def update_customer(customer_id: str, customer_data: CustomerCreate, curre
     await db.customers.update_one({"id": customer_id}, {"$set": update_data})
 
     customer = await db.customers.find_one({"id": customer_id})
+    await mit_vertreternamen(db, [customer])
     return Customer(**parse_customer_from_mongo(customer))
 
 
@@ -362,25 +414,23 @@ async def bulk_delete_customers(customer_ids: List[str], current_user: User = De
 
 
 @router.post("/customers/{customer_id}/delivery-addresses")
-async def add_delivery_address(customer_id: str, address: dict = Body(...), current_user: User = Depends(get_current_user)):
-    """Add a delivery address to a customer and return the new address with ID."""
+async def add_delivery_address(customer_id: str, address: DeliveryAddressCreate,
+                               current_user: User = Depends(get_current_user)):
+    """Lieferadresse anlegen und mit ID zurueckgeben.
+
+    Die Eingabe laeuft durch `DeliveryAddressCreate`, der gespeicherte Eintrag
+    durch `Address` - dasselbe Modell, mit dem der Kunde gelesen wird
+    (AUDIT.md #127). Vorher kam ein freies Objekt direkt in den Kundensatz.
+    """
     db = get_db()
     customer = await db.customers.find_one({"id": customer_id})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    # Wie beim Bearbeiten: ein gesperrter Satz nimmt nichts mehr an (§5.12a).
+    loeschen.assert_nicht_pseudonymisiert(customer, "Dieser Kunde")
 
-    new_address = {
-        "id": str(uuid.uuid4()),
-        "address_type": "delivery",
-        "name": address.get("name", ""),
-        "company": address.get("company", ""),
-        "street": address.get("street", ""),
-        "postal_code": address.get("postal_code", ""),
-        "city": address.get("city", ""),
-        "country": address.get("country", "Deutschland"),
-        "additional_info": address.get("additional_info", ""),
-        "is_default": False,
-    }
+    new_address = Address(address_type="delivery", is_default=False,
+                          **address.model_dump()).model_dump()
 
     await db.customers.update_one(
         {"id": customer_id},

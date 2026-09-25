@@ -30,7 +30,7 @@ export const CommissionModal = ({ show, onClose, onSubmit, commissionData, setCo
                 required
               >
                 <option value="">Partner auswählen</option>
-                {commissionPartners.filter((p) => p.is_active).map((partner) => (
+                {commissionPartners.filter((p) => p.is_active && !p.geloescht_am).map((partner) => (
                   <option key={partner.id} value={partner.id}>
                     {partner.name} (Neu: {partner.commission_rate_new ?? partner.commission_rate ?? 3}% / Bestand: {partner.commission_rate_existing ?? 1}%)
                   </option>

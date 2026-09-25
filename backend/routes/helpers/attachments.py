@@ -30,6 +30,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Iterable, Optional
 
+from utils.uploads import content_type_for_name
 from utils.attachments import (  # noqa: F401  (Re-Export für Aufrufer)
     ALLOWED_EXTENSIONS,
     DOCUMENT_SOURCES,
@@ -76,7 +77,6 @@ async def store_customer_file(
     file_type: Optional[str] = None,
     file_size: Optional[int] = None,
     uploaded_by: Optional[str] = None,
-    uploaded_by_name: Optional[str] = None,
     uploaded_at: Optional[datetime] = None,
 ) -> tuple[dict, bool]:
     """Datei in `customer_files` ablegen.
@@ -100,13 +100,18 @@ async def store_customer_file(
         'customer_id': customer_id,
         'display_name': (display_name or '').strip() or default_display_name(filename),
         'filename': filename,
-        'file_type': file_type,
+        # Aus der Endung, nie aus dem Request (AUDIT.md #109): der Typ geht
+        # beim Download als `Content-Type` wieder hinaus. `file_type` bleibt
+        # als Parameter fuer die Aufrufer stehen, wird aber nicht mehr benutzt.
+        'file_type': content_type_for_name(filename),
         'file_size': file_size if file_size is not None else len(decode_file_data(file_data)),
         'file_data': file_data,
         'content_hash': digest,
         'uploaded_at': uploaded_at or datetime.now(timezone.utc),
+        # Nur die Nutzer-ID (CLAUDE.md 5.11). Bis 2026-09-25 stand hier
+        # zusaetzlich der Klarname; den legt jetzt `mit_namen` beim Lesen
+        # daneben, und nach dem Loeschen eines Mitarbeiters bleibt nichts stehen.
         'uploaded_by': uploaded_by,
-        'uploaded_by_name': uploaded_by_name,
     }
     await db.customer_files.insert_one(dict(doc))
     return doc, True
@@ -176,9 +181,6 @@ async def adopt_inline_attachments(
 
     adopted = 0
     uploaded_by = getattr(user, 'id', None) if user is not None else None
-    uploaded_by_name = None
-    if user is not None:
-        uploaded_by_name = getattr(user, 'full_name', None) or getattr(user, 'email', None)
 
     for item in items:
         if not isinstance(item, dict):
@@ -216,7 +218,6 @@ async def adopt_inline_attachments(
                     file_type=attachment.get('file_type'),
                     file_size=attachment.get('file_size'),
                     uploaded_by=attachment.get('uploaded_by') or uploaded_by,
-                    uploaded_by_name=uploaded_by_name,
                     uploaded_at=attachment.get('uploaded_at'),
                 )
             except ValueError:

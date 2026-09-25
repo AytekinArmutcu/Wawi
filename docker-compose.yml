@@ -79,6 +79,17 @@ services:
       # Make.com-Webhooks: ohne sie melden Transport- und Preiskalkulation 503.
       - MAKE_TRANSPORT_WEBHOOK_URL=${MAKE_TRANSPORT_WEBHOOK_URL:-}
       - MAKE_PRICECALC_WEBHOOK_URL=${MAKE_PRICECALC_WEBHOOK_URL:-}
+      # Der Dev-Stack verschickt keine echte Post (AUDIT.md #71). Ohne diese
+      # beiden Zeilen kam der Resend-Schluessel aus der gemounteten
+      # backend/.env: server.py laedt sie mit override=False, und alles, was
+      # Compose nicht setzt, fuellt sie auf. Leer gesetzt steht die Variable
+      # im Container und load_dotenv laesst sie stehen. Wer lokal wirklich
+      # versenden will, traegt RESEND_API_KEY bewusst in die .env im Repo-Root.
+      - RESEND_API_KEY=${RESEND_API_KEY:-}
+      # API-Doku unter http://localhost:8001/docs (AUDIT.md #105). Der Server-Stack
+      # setzt die Variable nicht - dort ist die Doku aus.
+      - API_DOCS=1
+      - SENDER_EMAIL=${SENDER_EMAIL:-}
       - PYTHONPATH=/app
     volumes:
       - ./backend:/app
@@ -94,7 +105,8 @@ services:
     networks:
       - business_central_network
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      # Ohne curl: das Image traegt seit AUDIT.md #106 keins mehr.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3

@@ -2,23 +2,32 @@
 Purchase Routes für das ERP-System
 Enthält: Purchase Inquiries, Purchase Orders, Purchase Folders, Order Folders, Production Plan
 """
+from contextlib import nullcontext
 from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from typing import List, Dict, Any
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import logging
 import uuid
+
+from pymongo.errors import DuplicateKeyError
 
 from models import (
     User, UserRole,
     PurchaseInquiry, PurchaseInquiryCreate,
-    PurchaseOrder, PurchaseOrderUpdate,
+    PurchaseOrder, PurchaseOrderUpdate, QuoteItem,
     PurchaseFolder, PurchaseFolderCreate, PurchaseFolderUpdate,
     OrderFolder, OrderFolderCreate, OrderFolderUpdate,
     ProductionPlanEntry, ProductionPlanEntryUpdate
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
+from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
+    loeschen,
+    filter_update, lesbare, validiere_gegen, INQUIRY_GESPERRT,
+    assert_keine_negativen_betraege,
+    ab_anlage_sperre, quote_id_of,
+    as_ids, optional_id,
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
     get_price_calc_webhook_url, maskiere_webhook,
     generate_purchase_inquiry_number,
@@ -27,10 +36,11 @@ from .helpers import (
     filter_attachments_by_file_ids, resolve_selected_print_files,
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
+    bewahre_serverfelder,
     protokoll, protokolliere, protokolliere_viele, pruefe_empfaenger,
     laufzettel_zu_beleg,
     empfaenger_liste, pruefe_empfaenger_liste,
-    assert_ordner_verwaltbar, assert_ordner_zuweisbar,
+    assert_ordner_zuweisbar, Ordnerart, ordner_routen,
     steuer_kunde, steuersatz, mit_namen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
@@ -264,13 +274,8 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
     return resolved_items, any_resolved
 
 
-def _visible_folder_query(current_user: User) -> dict:
-    """Folders are private per creator unless is_public=True."""
-    return {"$or": [{"is_public": True}, {"created_by": current_user.id}]}
-
-
 # ============================================================================
-# PURCHASE FOLDER ROUTES
+# PREISKALKULATION
 # ============================================================================
 
 @router.post("/price-calculations/webhook")
@@ -318,104 +323,21 @@ async def calculate_price_webhook(data: dict = Body(...), current_user: User = D
         raise HTTPException(status_code=502, detail="Der Kalkulationsdienst lieferte kein JSON.")
 
 
-@router.post("/purchase-folders", response_model=PurchaseFolder)
-async def create_purchase_folder(folder_data: PurchaseFolderCreate, current_user: User = Depends(get_current_user)):
-    """Create a new purchase folder"""
-    db = get_db()
-    folder = PurchaseFolder(**folder_data.dict(), created_by=current_user.id)
-    await db.purchase_folders.insert_one(folder.dict())
-    return folder
-
-
-@router.get("/purchase-folders", response_model=List[PurchaseFolder])
-async def get_purchase_folders(current_user: User = Depends(get_current_user)):
-    """Get purchase folders visible to the current user (own + public)."""
-    db = get_db()
-    folders = await db.purchase_folders.find(_visible_folder_query(current_user), {"_id": 0}).to_list(1000)
-    return [PurchaseFolder(**folder) for folder in folders]
-
-
-@router.put("/purchase-folders/{folder_id}", response_model=PurchaseFolder)
-async def update_purchase_folder(folder_id: str, data: PurchaseFolderUpdate, current_user: User = Depends(get_current_user)):
-    """Rename or toggle visibility of a purchase folder (owner only)."""
-    db = get_db()
-    folder = await db.purchase_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    updates = {k: v for k, v in data.dict().items() if v is not None}
-    if updates:
-        await db.purchase_folders.update_one({"id": folder_id}, {"$set": updates})
-    updated = await db.purchase_folders.find_one({"id": folder_id}, {"_id": 0})
-    return PurchaseFolder(**updated)
-
-
-@router.delete("/purchase-folders/{folder_id}")
-async def delete_purchase_folder(folder_id: str, current_user: User = Depends(get_current_user)):
-    """Delete a purchase folder (owner only)."""
-    db = get_db()
-    folder = await db.purchase_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    await db.purchase_inquiries.update_many(
-        {"folder_id": folder_id},
-        {"$set": {"folder_id": None, "folder_name": None}}
-    )
-    await db.purchase_folders.delete_one({"id": folder_id})
-    return {"message": "Folder deleted successfully"}
-
-
 # ============================================================================
-# ORDER FOLDER ROUTES
+# ORDNER (Einkaufsanfragen, Bestellungen)
 # ============================================================================
+#
+# Aus `helpers.ordner_routen`, wie im Verkauf (Modul-Waechter `purchase`).
 
-@router.post("/order-folders", response_model=OrderFolder)
-async def create_order_folder(folder_data: OrderFolderCreate, current_user: User = Depends(get_current_user)):
-    """Create a new order folder"""
-    db = get_db()
-    folder = OrderFolder(**folder_data.dict(), created_by=current_user.id)
-    await db.order_folders.insert_one(folder.dict())
-    return folder
-
-
-@router.get("/order-folders", response_model=List[OrderFolder])
-async def get_order_folders(current_user: User = Depends(get_current_user)):
-    """Get order folders visible to the current user (own + public)."""
-    db = get_db()
-    folders = await db.order_folders.find(_visible_folder_query(current_user), {"_id": 0}).sort("created_at", -1).to_list(1000)
-    return [OrderFolder(**folder) for folder in folders]
-
-
-@router.put("/order-folders/{folder_id}", response_model=OrderFolder)
-async def update_order_folder(folder_id: str, data: OrderFolderUpdate, current_user: User = Depends(get_current_user)):
-    """Rename or toggle visibility of an order folder (owner only)."""
-    db = get_db()
-    folder = await db.order_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    updates = {k: v for k, v in data.dict().items() if v is not None}
-    if updates:
-        await db.order_folders.update_one({"id": folder_id}, {"$set": updates})
-    updated = await db.order_folders.find_one({"id": folder_id}, {"_id": 0})
-    return OrderFolder(**updated)
-
-
-@router.delete("/order-folders/{folder_id}")
-async def delete_order_folder(folder_id: str, current_user: User = Depends(get_current_user)):
-    """Delete an order folder (owner only)."""
-    db = get_db()
-    folder = await db.order_folders.find_one({"id": folder_id})
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    assert_ordner_verwaltbar(folder, current_user)
-    await db.purchase_orders.update_many(
-        {"folder_id": folder_id},
-        {"$set": {"folder_id": None, "folder_name": None}}
-    )
-    await db.order_folders.delete_one({"id": folder_id})
-    return {"message": "Folder deleted successfully"}
+ordner_routen(router, Ordnerart(
+    pfad="purchase-folders", einzahl="purchase_folder", sammlung="purchase_folders",
+    belege="purchase_inquiries",
+    modell=PurchaseFolder, anlegen=PurchaseFolderCreate, aendern=PurchaseFolderUpdate))
+# Die Bestellordner standen schon immer neueste zuerst, die anderen nicht.
+ordner_routen(router, Ordnerart(
+    pfad="order-folders", einzahl="order_folder", sammlung="order_folders",
+    belege="purchase_orders", neueste_zuerst=True,
+    modell=OrderFolder, anlegen=OrderFolderCreate, aendern=OrderFolderUpdate))
 
 
 # ============================================================================
@@ -432,6 +354,9 @@ async def create_purchase_inquiry(inquiry_data: PurchaseInquiryCreate, current_u
     # als einziger eine eigene `EINK-…`-Nummer an `numbering.py` vorbei — der
     # Konvertierungsweg (`sales.py::convert_inquiry_to_purchase`) nutzt den
     # Helper seit jeher, weshalb dieselbe Belegart zwei Nummernformate trug.
+    # Ein gesperrter Kunde bekommt keine neue Anfrage (AUDIT.md #95) - vor der
+    # Nummer, sonst bliebe eine Luecke (#122).
+    await loeschen.assert_kunde_aktiv(db, inquiry_data.customer_id)
     number = await generate_purchase_inquiry_number()
 
     # Get customer name
@@ -471,7 +396,8 @@ async def get_purchase_inquiries(antwort: Response, q: str = "", jahr: int = 0,
     )
     inquiries = await uebersicht(db, "purchase_inquiries", filter_, antwort=antwort,
                                  skip=skip, limit=limit)
-    return [PurchaseInquiry(**inquiry) for inquiry in inquiries]
+    # Ein unlesbarer Beleg riss vorher die ganze Uebersicht mit (AUDIT.md #76).
+    return lesbare(inquiries, PurchaseInquiry, antwort=antwort, nummernfeld="inquiry_number")
 
 
 @router.get("/purchase-inquiries/{inquiry_id}", response_model=PurchaseInquiry)
@@ -494,8 +420,15 @@ async def update_purchase_inquiry(inquiry_id: str, inquiry_data: dict, current_u
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
     
     # Remove fields that should not be updated directly
-    update_data = {k: v for k, v in inquiry_data.items() if k not in ['id', 'inquiry_number', 'created_at', 'created_by']}
+    # Nur bekannte Felder, und nur solche, die den Beleg lesbar lassen
+    # (AUDIT.md #76). Vorher gingen alle Schluessel ausser vieren durch,
+    # auch Punkt-Pfade wie `items.0.quantity` und beliebige Typen - ein
+    # einziger solcher Beleg legte die ganze Uebersicht lahm.
+    update_data = filter_update(inquiry_data, PurchaseInquiry, INQUIRY_GESPERRT)
+    validiere_gegen(PurchaseInquiry, existing, update_data)
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(update_data)
     # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
     # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
     # Uebersicht und taucht beim Besitzer unerwartet auf.
@@ -639,14 +572,34 @@ async def get_purchase_order(order_id: str, current_user: User = Depends(get_cur
     return await mit_namen(db, order)
 
 
+#: Status, die `PUT /purchase-orders/{id}` weder setzt noch verlaesst (AUDIT.md #78).
+STATUS_NICHT_PER_PUT = ("merged", "cancelled")
+
+
 @router.put("/purchase-orders/{order_id}")
 async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate, current_user: User = Depends(get_current_user)):
     """Update a purchase order"""
     db = get_db()
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(order_update.model_dump(exclude_none=True))
     
     existing = await db.purchase_orders.find_one({"id": order_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Purchase order not found")
+    # `merged` und `cancelled` sind keine Status, die man per Formular setzt
+    # oder verlaesst (AUDIT.md #78): `merged` entsteht nur beim
+    # Zusammenfuehren (mit `merged_into`), `cancelled` setzt kein Endpunkt.
+    # Vorher hob "cancelled" die Doppelbestell-Sperre auf, und "merged" ohne
+    # `merged_into` liess die Bestellung aus allen Filtern fallen; umgekehrt
+    # holte ein beliebiger Status eine zusammengefuehrte Bestellung zurueck.
+    if order_update.status is not None and order_update.status != existing.get("status"):
+        if order_update.status in STATUS_NICHT_PER_PUT or existing.get("status") in STATUS_NICHT_PER_PUT:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"Status '{existing.get('status')}' -> '{order_update.status}' ist hier nicht "
+                        "moeglich: zusammengefuehrte oder stornierte Bestellungen wechseln den "
+                        "Status nicht ueber das Formular."),
+            )
     
     update_data = {}
     if order_update.status is not None:
@@ -698,7 +651,13 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                 )
 
     if order_update.items is not None:
-        update_data["items"] = [item.dict() if hasattr(item, 'dict') else item for item in order_update.items]
+        # Nicht einfach `item.dict()`: `QuoteItem` kennt die Felder des
+        # Wareneingangs nicht, und das ganze Array zu ersetzen loeschte sie
+        # bei jedem Speichern - Ist-Menge, Mustermenge, Logistik-Kennzeichen,
+        # dazu `quote_position_number`, an der die AB-Aufloesung haengt
+        # (AUDIT.md #61).
+        update_data["items"] = bewahre_serverfelder(
+            order_update.items, existing.get("items") or [], QuoteItem)
         # Recalculate total_amount from items
         _po_items = update_data["items"]
         update_data["total_amount"] = sum(float(it.get("total_price", 0) or 0) for it in _po_items) + sum_cliche(_po_items, await load_cliche_multipliers(db))
@@ -772,107 +731,119 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
         item_customer_id=lambda it: it.get("source_customer_id"),
     )
 
-    await db.purchase_orders.update_one({"id": order_id}, {"$set": update_data})
+    # Pruefen und Anlegen der AB je Angebot nacheinander (AUDIT.md #87) -
+    # und die Sperre **vor** dem Statuswechsel: ein 409 laesst sonst eine
+    # Bestellung auf "bestellt" ohne AB zurueck (CLAUDE.md 5.5d).
+    ab_sperre = (ab_anlage_sperre(db, quote_id_of(existing))
+                 if order_update.status == "ordered" else nullcontext())
+    async with ab_sperre:
+        await db.purchase_orders.update_one({"id": order_id}, {"$set": update_data})
     
-    # Auto-create order confirmation when status changes to "ordered"
-    # (Die Freigabe des Angebots ist oben schon geprüft.)
-    if order_update.status == "ordered":
-        existing_conf = await db.order_confirmations.find_one({"purchase_order_id": order_id})
-        if not existing_conf:
-            # Hat jemand die AB vorher direkt aus dem Angebot erzeugt, trägt sie
-            # keinen Bestellbezug. Sie wird übernommen statt eine zweite mit
-            # denselben Positionen und eigener Nummer anzulegen.
-            existing_conf = await adopt_orphan_confirmation(db, existing)
-        # Bei mehreren Lieferanten hat die erste Bestellung die herrenlose AB
-        # bereits übernommen — die zweite fände keine mehr und bestätigte
-        # Positionen ein zweites Mal. Deshalb zusätzlich prüfen, ob sie
-        # anderswo längst bestätigt sind.
-        bereits_bestaetigt = (
-            existing_conf is not None
-            or await order_positions_already_confirmed(db, existing)
-        )
-        if not bereits_bestaetigt:
-            from .helpers import generate_confirmation_number
-            import uuid as uuid_module
-            conf_number = await generate_confirmation_number()
+        # Auto-create order confirmation when status changes to "ordered"
+        # (Die Freigabe des Angebots ist oben schon geprüft.)
+        if order_update.status == "ordered":
+            existing_conf = await db.order_confirmations.find_one({"purchase_order_id": order_id})
+            if not existing_conf:
+                # Hat jemand die AB vorher direkt aus dem Angebot erzeugt, trägt sie
+                # keinen Bestellbezug. Sie wird übernommen statt eine zweite mit
+                # denselben Positionen und eigener Nummer anzulegen.
+                existing_conf = await adopt_orphan_confirmation(db, existing)
+            # Bei mehreren Lieferanten hat die erste Bestellung die herrenlose AB
+            # bereits übernommen — die zweite fände keine mehr und bestätigte
+            # Positionen ein zweites Mal. Deshalb zusätzlich prüfen, ob sie
+            # anderswo längst bestätigt sind.
+            bereits_bestaetigt = (
+                existing_conf is not None
+                or await order_positions_already_confirmed(db, existing)
+            )
+            if not bereits_bestaetigt:
+                from .helpers import generate_confirmation_number
+                import uuid as uuid_module
+                conf_number = await generate_confirmation_number()
             
-            # Preise aus dem Angebot holen — die Bestellung führt EK-Preise.
-            items, from_quote = await resolve_confirmation_items(db, existing)
-            # **Die Frei-Haus-Regel braucht die Transportkalkulation** und die
-            # steht am Angebot, nicht an der Bestellung. Ohne sie berechnete
-            # diese AB Fracht, die dem Kunden erlassen wurde (§5.6b).
-            ab_angebots_id = existing.get("sales_quote_id") or existing.get("quote_id")
-            ab_angebot = await db.sales_quotes.find_one(
-                {"id": ab_angebots_id},
-                {"_id": 0, "transport_costs": 1, "transport_provider": 1,
-                 "transport_calculation_data": 1},
-            ) if ab_angebots_id else None
-            ab_fracht_quelle = ab_angebot or existing
-            cliche_multipliers = await load_cliche_multipliers(db)
-            # Die AB geht an den Kunden — der Steuerfall haengt an ihm
-            # (AUDIT.md #17), nicht am Regelsatz.
-            ab_kunde = await steuer_kunde(db, existing.get("customer_id"))
-            if from_quote:
-                # Gleiche Logik wie `convert-to-confirmation`: nach der Freigabe
-                # zählt die über `selected_quantity` gewählte Variante.
-                subtotal, tax_amount, total_amount = recalculate_totals(
-                    items, quote_status="approved", cliche_multipliers=cliche_multipliers,
-                    customer=ab_kunde,
-                    transport_costs=await belegfracht(db, ab_fracht_quelle))
-            else:
-                subtotal = round(sum(float(it.get("total_price", 0) or 0) for it in items)
-                                 + sum_cliche(items, cliche_multipliers), 2)
-                tax_amount = round(subtotal * steuersatz(ab_kunde), 2)
-                total_amount = round(subtotal + tax_amount, 2)
+                # Preise aus dem Angebot holen — die Bestellung führt EK-Preise.
+                items, from_quote = await resolve_confirmation_items(db, existing)
+                # **Die Frei-Haus-Regel braucht die Transportkalkulation** und die
+                # steht am Angebot, nicht an der Bestellung. Ohne sie berechnete
+                # diese AB Fracht, die dem Kunden erlassen wurde (§5.6b).
+                ab_angebots_id = existing.get("sales_quote_id") or existing.get("quote_id")
+                ab_angebot = await db.sales_quotes.find_one(
+                    {"id": ab_angebots_id},
+                    {"_id": 0, "transport_costs": 1, "transport_provider": 1,
+                     "transport_calculation_data": 1},
+                ) if ab_angebots_id else None
+                ab_fracht_quelle = ab_angebot or existing
+                cliche_multipliers = await load_cliche_multipliers(db)
+                # Die AB geht an den Kunden — der Steuerfall haengt an ihm
+                # (AUDIT.md #17), nicht am Regelsatz.
+                ab_kunde = await steuer_kunde(db, existing.get("customer_id"))
+                if from_quote:
+                    # Gleiche Logik wie `convert-to-confirmation`: nach der Freigabe
+                    # zählt die über `selected_quantity` gewählte Variante.
+                    subtotal, tax_amount, total_amount = recalculate_totals(
+                        items, quote_status="approved", cliche_multipliers=cliche_multipliers,
+                        customer=ab_kunde,
+                        transport_costs=await belegfracht(db, ab_fracht_quelle))
+                else:
+                    subtotal = round(sum(float(it.get("total_price", 0) or 0) for it in items)
+                                     + sum_cliche(items, cliche_multipliers), 2)
+                    tax_amount = round(subtotal * steuersatz(ab_kunde), 2)
+                    total_amount = round(subtotal + tax_amount, 2)
             
-            confirmation = {
-                "id": str(uuid_module.uuid4()),
-                "confirmation_number": conf_number,
-                "purchase_order_id": order_id,
-                "order_number": existing.get("order_number"),
-                "project_number": existing.get("project_number"),
-                "sales_quote_id": existing.get("sales_quote_id") or existing.get("quote_id"),
-                "quote_number": existing.get("quote_number"),
-                "customer_id": existing.get("customer_id"),
-                "customer_name": existing.get("customer_name"),
-                "items": items,
-                "subtotal": subtotal,
-                "tax_amount": tax_amount,
-                "total_amount": total_amount,
-                "transport_costs": ab_fracht_quelle.get("transport_costs"),
-                "transport_provider": ab_fracht_quelle.get("transport_provider"),
-                # Ohne die Kalkulationsdaten liesse sich am Folgebeleg nicht
-                # mehr entscheiden, ob Frei Haus gilt.
-                "transport_calculation_data": ab_fracht_quelle.get("transport_calculation_data"),
-                "notes": existing.get("notes"),
-                "internal_notes": existing.get("internal_notes"),
-                "status": "confirmed",
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                "created_by": current_user.id
-            }
-            await db.order_confirmations.insert_one(confirmation)
+                confirmation = {
+                    "id": str(uuid_module.uuid4()),
+                    "confirmation_number": conf_number,
+                    "purchase_order_id": order_id,
+                    "order_number": existing.get("order_number"),
+                    "project_number": existing.get("project_number"),
+                    "sales_quote_id": existing.get("sales_quote_id") or existing.get("quote_id"),
+                    "quote_number": existing.get("quote_number"),
+                    "customer_id": existing.get("customer_id"),
+                    "customer_name": existing.get("customer_name"),
+                    "items": items,
+                    "subtotal": subtotal,
+                    "tax_amount": tax_amount,
+                    "total_amount": total_amount,
+                    "transport_costs": ab_fracht_quelle.get("transport_costs"),
+                    "transport_provider": ab_fracht_quelle.get("transport_provider"),
+                    # Ohne die Kalkulationsdaten liesse sich am Folgebeleg nicht
+                    # mehr entscheiden, ob Frei Haus gilt.
+                    "transport_calculation_data": ab_fracht_quelle.get("transport_calculation_data"),
+                    "notes": existing.get("notes"),
+                    "internal_notes": existing.get("internal_notes"),
+                    "status": "confirmed",
+                    "created_at": datetime.now(timezone.utc),
+                    "created_by": current_user.id
+                }
+                try:
+                    await db.order_confirmations.insert_one(confirmation)
+                except DuplicateKeyError:
+                    # Unique-Index `confirmation_purchase_order` (server.py):
+                    # ein paralleler Aufruf ohne Angebot war schneller. Seine
+                    # AB gilt; die gezogene Nummer bleibt als Luecke (5.3).
+                    pass
         
-        # Auto-upgrade: Interessent → Kunde bei Auftragsbestätigung
-        from .helpers import generate_customer_number
+            # Auto-upgrade: Interessent → Kunde bei Auftragsbestätigung
+            from .helpers import generate_customer_number
         
-        # Collect all unique customer IDs (main + from items' source_customer_id for Sammelbestellungen)
-        customer_ids_to_check = set()
-        main_cid = existing.get("customer_id")
-        if main_cid:
-            customer_ids_to_check.add(main_cid)
-        for item in existing.get("items", []):
-            src_cid = item.get("source_customer_id")
-            if src_cid:
-                customer_ids_to_check.add(src_cid)
+            # Collect all unique customer IDs (main + from items' source_customer_id for Sammelbestellungen)
+            customer_ids_to_check = set()
+            main_cid = existing.get("customer_id")
+            if main_cid:
+                customer_ids_to_check.add(main_cid)
+            for item in existing.get("items", []):
+                src_cid = item.get("source_customer_id")
+                if src_cid:
+                    customer_ids_to_check.add(src_cid)
         
-        for cid in customer_ids_to_check:
-            customer = await db.customers.find_one({"id": cid}, {"_id": 0})
-            if customer and customer.get("customer_type") == "interessent":
-                new_number = await generate_customer_number()
-                await db.customers.update_one(
-                    {"id": cid},
-                    {"$set": {"customer_type": "kunde", "customer_number": new_number, "updated_at": datetime.now(timezone.utc).isoformat()}}
-                )
+            for cid in customer_ids_to_check:
+                customer = await db.customers.find_one({"id": cid}, {"_id": 0})
+                if customer and customer.get("customer_type") == "interessent":
+                    new_number = await generate_customer_number()
+                    await db.customers.update_one(
+                        {"id": cid},
+                        {"$set": {"customer_type": "kunde", "customer_number": new_number, "updated_at": datetime.now(timezone.utc).isoformat()}}
+                    )
     
     order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
     return order
@@ -911,8 +882,10 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
         Material-/Druckfeldern, optional template_id/template_version/template_values.
     """
     db = get_db()
-    customer_id = payload.get("customer_id")
-    supplier_id = payload.get("supplier_id")
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(payload)
+    customer_id = optional_id(payload.get("customer_id"), "customer_id")
+    supplier_id = optional_id(payload.get("supplier_id"), "supplier_id")
     items_in = payload.get("items") or []
     status_target = payload.get("status_target") or "draft"
     create_sales_quote = bool(payload.get("create_sales_quote"))
@@ -928,6 +901,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
 
     # Load customer + supplier
     customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+    await loeschen.assert_kunde_aktiv(db, kunde=customer)
     if not customer:
         raise HTTPException(status_code=404, detail="Kunde nicht gefunden")
     supplier = await db.suppliers.find_one({"id": supplier_id}, {"_id": 0})
@@ -1088,7 +1062,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
 async def combine_purchase_orders(data: dict, current_user: User = Depends(get_current_user)):
     """Combine multiple purchase orders into one. Orders must share the same supplier and be in draft/pending status."""
     db = get_db()
-    order_ids = data.get("order_ids", [])
+    order_ids = as_ids(data.get("order_ids"), "order_ids")
     
     if len(order_ids) < 2:
         raise HTTPException(status_code=400, detail="Mindestens 2 Bestellungen zum Kombinieren erforderlich")
@@ -1179,7 +1153,7 @@ async def combine_purchase_orders(data: dict, current_user: User = Depends(get_c
         "delivery_week": None,
         "delivery_year": None,
         "created_by": current_user.id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "updated_at": None
     }
     
@@ -1426,6 +1400,88 @@ async def get_production_plan(
     # Zeilen in eine andere KW als die des PO-delivery_week verschieben).
     if week is not None and year is not None:
         entries = [e for e in entries if e.delivery_week == week and e.delivery_year == year]
+    return entries
+
+
+@router.get("/production-plan/search")
+async def search_production_plan(q: str, current_user: User = Depends(get_current_user)):
+    """Suche im Produktionsplan ueber alle Wochen (aus `purchase_orders`).
+
+    Stand bis 2026-09-25 in `settings.py` und hing damit am Waechter
+    `settings`: wer den Produktionsplan sehen durfte, aber nicht die
+    Einstellungen, bekam in der Suche 403. Hier gilt `purchase` wie fuer den
+    Plan selbst.
+    """
+    if not q or len(q) < 2:
+        return []
+    
+    db = get_db()
+    # Fuenf Felder je Bestellung - der Suchbegriff ist Text (AUDIT.md #27).
+    search_regex = suchmuster(q)
+    
+    # Search in purchase_orders (the real data source for production plan)
+    query = {
+        "$and": [
+            {"status": {"$in": ["ordered", "delivered", "completed"]}},
+            {"$or": [
+                {"order_number": search_regex},
+                {"customer_name": search_regex},
+                {"notes": search_regex},
+                {"items.material": search_regex},
+                {"items.article_name": search_regex}
+            ]}
+        ]
+    }
+    
+    orders = await db.purchase_orders.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    
+    entries = []
+    for order in orders:
+        customer = await db.customers.find_one({"id": order.get("customer_id")})
+        customer_number = customer.get("customer_number") if customer else None
+        total_quantity = sum(item.get("quantity", 0) for item in order.get("items", []))
+        total_delivered = sum(item.get("delivered_quantity", 0) or 0 for item in order.get("items", []))
+        first_item = order.get("items", [{}])[0] if order.get("items") else {}
+        
+        anonymous = order.get("anonymous_labels")
+        if anonymous is None and customer:
+            anonymous = customer.get("neutral_labels", False)
+        
+        has_rpt = order.get("is_repeat_order") or False
+        
+        calc_week = order.get("delivery_week")
+        calc_year = order.get("delivery_year")
+        shipping_date_str = order.get("shipping_date")
+        if shipping_date_str:
+            try:
+                sd = date.fromisoformat(str(shipping_date_str)[:10])
+                calc_year, calc_week, _ = sd.isocalendar()
+            except (ValueError, TypeError):
+                pass
+        
+        entry = ProductionPlanEntry(
+            id=order.get("id"),
+            purchase_order_id=order.get("id"),
+            order_number=order.get("order_number"),
+            customer_number=customer_number,
+            customer_name=order.get("customer_name") or "Unbekannt",
+            supplier_name=order.get("supplier_name"),
+            supplier_id=order.get("supplier_id"),
+            is_printed=first_item.get("print_sides") not in [None, "none", ""],
+            anonymous_labels=anonymous or False,
+            is_repeat_order=has_rpt,
+            format=f"{int(float(first_item.get('width', 0) or 0))} x {int(float(first_item.get('length', 0) or 0))} mm",
+            material=first_item.get("material"),
+            specifications=None,
+            quantity=total_quantity,
+            total_delivered=total_delivered,
+            delivery_week=calc_week,
+            delivery_year=calc_year,
+            notes=order.get("notes"),
+            created_at=order.get("created_at")
+        )
+        entries.append(entry)
+    
     return entries
 
 
@@ -1913,7 +1969,7 @@ async def get_purchase_inquiry_email_preview_with_custom_text(inquiry_id: str, p
 
 
 @router.post("/purchase-inquiries/{inquiry_id}/send-email")
-async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send purchase inquiry via email with RPT info filtered by supplier"""
     from services import email_service
     import base64
@@ -1935,8 +1991,16 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     # mehrere Haeuser, und keines davon darf sehen, dass dieselbe Anfrage beim
     # Wettbewerber liegt. Hier kommt deshalb je Lieferant ein eigener Aufruf an.
     recipient_emails = empfaenger_liste(email_data)
+    # Und der Server prueft es jetzt auch (AUDIT.md #140): alle externen
+    # Adressen eines Aufrufs muessen zu einem Lieferanten gehoeren - zu dem,
+    # fuer den der Inhalt zugeschnitten ist, wenn `filter_supplier_id` steht.
     herkuenfte = await pruefe_empfaenger_liste(
-        db, recipient_emails, current_user, alle_lieferanten=True)
+        db, recipient_emails, current_user, alle_lieferanten=True, nur_ein_haus=True,
+        fuer_lieferant=optional_id(email_data.get("filter_supplier_id"), "filter_supplier_id"))
+
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94).
+    await schutz.pruefen(db, current_user, belegart="purchase_inquiry", beleg_id=inquiry_id,
+                         empfaenger=recipient_emails, beleg="Die Einkaufsanfrage")
     
     language = email_data.get("language", "de")
     include_attachments = email_data.get("include_attachments", False)
@@ -2078,7 +2142,8 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
 
 
     # 2. Global email attachments - ALWAYS process if selected (independent of include_attachments checkbox)
-    selected_attachment_ids = email_data.get("attachment_ids") or email_data.get("selected_attachments", [])
+    selected_attachment_ids = as_ids(
+        email_data.get("attachment_ids") or email_data.get("selected_attachments"), "attachment_ids")
     if selected_attachment_ids:
         for att_id in selected_attachment_ids:
             email_att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
@@ -2188,6 +2253,8 @@ async def save_price_calculation(inquiry_id: str, item_index: int, calc_data: di
 async def save_item_variants(inquiry_id: str, item_index: int, variants: list = Body(...), current_user: User = Depends(get_current_user)):
     """Save variants (with optional price_calculation) for a specific item in a purchase inquiry"""
     db = get_db()
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(variants)
 
     inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
     if not inquiry:
@@ -2251,7 +2318,6 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
         ))
 
     now = datetime.now(timezone.utc)
-    base_number = await generate_order_number()
 
     processed = []
     for idx, raw in enumerate(source_items):
@@ -2276,6 +2342,9 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
         })
         processed.append(item)
 
+    # Die Nummer erst nach allen Pruefungen (AUDIT.md #122): eine Position
+    # ohne Menge verbrauchte vorher eine BEST-Nummer.
+    base_number = await generate_order_number()
     cliche_multipliers = await load_cliche_multipliers(db)
     from collections import defaultdict
     groups = defaultdict(list)
@@ -2508,7 +2577,7 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
         "total_amount": total_amount,
         "notes": inquiry.get("notes"),
         "status": "draft",
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id
     }
     
@@ -2705,11 +2774,11 @@ async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get
         sprache_des_lieferanten(supplier_data))
     html_content = pdf_service.generate_purchase_order_html(
         order, supplier_data, laufzettel_hinweise=hinweise)
-    pdf_path = pdf_service.generate_pdf(html_content, f"order_{order['order_number']}.pdf", "/tmp/orders")
+    pdf = pdf_service.generate_pdf_bytes(html_content)
     
     # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
     # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
-    return inline_pdf(pdf_path, f"Bestellung_{order['order_number']}.pdf")
+    return inline_pdf(pdf, f"Bestellung_{order['order_number']}.pdf")
 
 
 async def render_purchase_order_email(db, order: dict, language: str, message: str):
@@ -2770,7 +2839,7 @@ async def preview_purchase_order_email(order_id: str, preview_data: dict = Body(
 
 
 @router.post("/purchase-orders/{order_id}/send-email")
-async def send_purchase_order_email(order_id: str, email_data: dict, current_user: User = Depends(get_current_user)):
+async def send_purchase_order_email(order_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send purchase order via email"""
     from services import email_service, pdf_service
 
@@ -2785,6 +2854,10 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     herkuenfte = await pruefe_empfaenger_liste(
         db, recipient_emails, current_user,
         lieferanten_ids=(order.get("supplier_id"),))
+
+    # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94).
+    await schutz.pruefen(db, current_user, belegart="purchase_order", beleg_id=order_id,
+                         empfaenger=recipient_emails, beleg="Die Bestellung")
 
     language = email_data.get("language", "de")
     subject = clean_subject(email_data.get("subject"), f"Bestellung {order['order_number']}")
@@ -2823,7 +2896,7 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
         db, "purchase_order", order_id, email_data.get("selected_file_ids")))
 
     # Saved attachments
-    attachment_ids = email_data.get("attachment_ids", [])
+    attachment_ids = as_ids(email_data.get("attachment_ids"), "attachment_ids")
     for att_id in attachment_ids:
         att = await db.email_attachments.find_one({"id": att_id}, {"_id": 0})
         if att and att.get("file_data"):

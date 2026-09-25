@@ -1,7 +1,11 @@
 """
 Settings Models für das ERP-System
 """
-from pydantic import BaseModel, Field, EmailStr
+import base64
+import binascii
+import re
+
+from pydantic import BaseModel, Field, EmailStr, field_validator
 from typing import List, Optional, Dict
 from datetime import datetime, timezone
 import uuid
@@ -83,6 +87,65 @@ class CompanySettings(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+#: Hoechstgroesse des Firmenlogos - dieselbe wie im Formular
+#: (`company-settings/useCompanySettings.MAX_LOGO_SIZE`), bisher nur dort.
+MAX_LOGO_BYTES = 2 * 1024 * 1024
+
+#: Bildtyp -> Pruefung der ersten Bytes. Das Formular nimmt `image/*`; im
+#: Bestand liegen auch AVIF-Logos. Der Inhalt muss zum Typ passen - das Logo
+#: wird bei **jedem** PDF von Pillow bzw. WeasyPrint gelesen (AUDIT.md #52).
+_LOGO_SIGNATUREN = {
+    "png": lambda b: b.startswith(b"\x89PNG\r\n\x1a\n"),
+    "jpeg": lambda b: b.startswith(b"\xff\xd8\xff"),
+    "jpg": lambda b: b.startswith(b"\xff\xd8\xff"),
+    "gif": lambda b: b[:6] in (b"GIF87a", b"GIF89a"),
+    "webp": lambda b: b[:4] == b"RIFF" and b[8:12] == b"WEBP",
+    "bmp": lambda b: b.startswith(b"BM"),
+    "tiff": lambda b: b[:4] in (b"II*\x00", b"MM\x00*"),
+    "avif": lambda b: b[4:8] == b"ftyp" and b[8:12] in (b"avif", b"avis"),
+    "svg+xml": lambda b: b"<svg" in b[:4096].lower(),
+}
+_LOGO_DATA_URL = re.compile(r"data:image/([a-z+]+);base64,([A-Za-z0-9+/=\s]*)", re.S)
+_LOGO_URL = re.compile(r"https?://[^\s\"'<>`]+")
+
+
+def pruefe_logo_data(wert: Optional[str]) -> Optional[str]:
+    """Das Firmenlogo als Data-URL pruefen (AUDIT.md #111).
+
+    Vorher nahm der Server jeden Text: kein Groessen-, kein Formatlimit, das
+    2-MB-Limit gab es nur im Browser. Der Wert steht unescaped im `src="…"`
+    des PDF-Kopfs (`pdf_service`), und das Bild liest Pillow bei jedem Beleg.
+    """
+    if not wert:
+        return wert
+    treffer = _LOGO_DATA_URL.fullmatch(wert.strip())
+    if not treffer or treffer.group(1) not in _LOGO_SIGNATUREN:
+        raise ValueError("Logo muss ein Bild als data:image/…;base64 sein")
+    daten = re.sub(r"\s", "", treffer.group(2))
+    if len(daten) > (MAX_LOGO_BYTES + 2) // 3 * 4 + 4:
+        raise ValueError("Logo ist groesser als 2 MB")
+    try:
+        roh = base64.b64decode(daten, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("Logo: ungueltige Base64-Daten")
+    if len(roh) > MAX_LOGO_BYTES:
+        raise ValueError("Logo ist groesser als 2 MB")
+    if not _LOGO_SIGNATUREN[treffer.group(1)](roh):
+        raise ValueError(f"Logo ist kein {treffer.group(1).upper()}-Bild")
+    return f"data:image/{treffer.group(1)};base64,{daten}"
+
+
+def pruefe_logo_url(wert: Optional[str]) -> Optional[str]:
+    """Nur eine http(s)-Adresse ohne Anfuehrungszeichen - der Wert steht
+    ebenso unescaped im `src="…"` des PDF-Kopfs. Geladen wird sie dort ohnehin
+    nicht (`pdf_security.restricted_url_fetcher` laesst nur `data:` zu)."""
+    if not wert or not wert.strip():
+        return wert
+    if not _LOGO_URL.fullmatch(wert.strip()):
+        raise ValueError("Logo-Adresse muss mit http:// oder https:// beginnen")
+    return wert.strip()
+
+
 class CompanySettingsCreate(BaseModel):
     company_name: str
     legal_form: Optional[str] = None
@@ -105,6 +168,17 @@ class CompanySettingsCreate(BaseModel):
     commercial_register_number: Optional[str] = None
     logo_url: Optional[str] = None
     logo_data: Optional[str] = None  # Base64 encoded logo image
+
+
+    @field_validator("logo_data")
+    @classmethod
+    def _logo_data_pruefen(cls, v):
+        return pruefe_logo_data(v)
+
+    @field_validator("logo_url")
+    @classmethod
+    def _logo_url_pruefen(cls, v):
+        return pruefe_logo_url(v)
 
 
 # ============================================================================
@@ -177,20 +251,23 @@ class EmailAttachmentUpdate(BaseModel):
 # ============================================================================
 
 class DashboardStats(BaseModel):
-    total_customers: int = 0
-    total_suppliers: int = 0
-    total_articles: int = 0
-    total_invoices: int = 0
-    pending_invoices: int = 0
-    overdue_invoices: int = 0
-    total_credit_notes: int = 0
-    total_commissions: float = 0.0
+    # Alle Felder optional: jede Kennzahl kommt nur mit ihrem Leserecht
+    # (`routes/dashboard.KENNZAHLEN`, AUDIT.md #131); ohne fehlt sie in der
+    # Antwort, statt als 0 eine falsche Aussage zu machen.
+    total_customers: Optional[int] = None
+    total_suppliers: Optional[int] = None
+    total_articles: Optional[int] = None
+    total_invoices: Optional[int] = None
+    pending_invoices: Optional[int] = None
+    overdue_invoices: Optional[int] = None
+    total_credit_notes: Optional[int] = None
+    total_commissions: Optional[float] = None
     # Eingelagerte Stückzahl (Lagerware im Status `offen`) – siehe routes/dashboard.py
-    warehouse_stock_quantity: int = 0
+    warehouse_stock_quantity: Optional[int] = None
     # Lagerwaren, die leer oder unter ihrem Mindestbestand sind
     # (`logistics_service.stock_level`) – siehe routes/dashboard.py
-    critical_stock_articles: int = 0
-    revenue_this_month: float = 0.0
-    outstanding_payments: float = 0.0
-    recent_invoices: List[dict] = []
-    top_customers: List[dict] = []
+    critical_stock_articles: Optional[int] = None
+    # Jedes Feld hier fuellt `routes/dashboard.py`. `revenue_this_month`,
+    # `outstanding_payments`, `recent_invoices` und `top_customers` standen im
+    # Modell, wurden nie befuellt und nirgends gelesen (AUDIT.md #132) - die
+    # Antwort behauptete damit dauerhaft 0 EUR offene Posten.
