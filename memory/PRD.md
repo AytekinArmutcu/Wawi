@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 144 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 145 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Längen- und Tiefengrenze für jeden JSON-Rumpf (Audit-Befund #92, Rest) – 2026-09-25
 - „Kunde inaktiv“ sperrt Neuanlage und Mailversand (Audit-Befund #95) – 2026-09-25
 - Dashboard zeigt Kennzahlen nur mit Leserecht (Audit-Befund #131) – 2026-09-25
 - Lagerpositionen trugen den Namen statt der Nutzer-ID (Audit-Befund #141) – 2026-09-25

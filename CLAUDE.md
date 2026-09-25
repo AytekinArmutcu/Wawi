@@ -2444,6 +2444,15 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   negativem Wert risse sonst die Übersicht mit, und Storno-Positionen sind
   negativ (`PUT /invoices` nimmt Storno-Belege aus). Wer einen neuen
   Schreib-Endpunkt mit Beträgen baut, ruft den Helfer.
+- **Länge und Tiefe im Rumpf** (seit 2026-09-25, AUDIT.md #92): Dieselbe
+  Middleware lehnt jeden Text über `MAX_TEXT` (20.000 Zeichen) und jede
+  Verschachtelung über `MAX_TIEFE` (32) mit 422 ab und nennt den Feldpfad
+  (`items.0.notes`). Ausgenommen sind Base64-Dateien unter `DATEI_FELDER`
+  (`file_data`, `data`, `logo_data`, `content`), die ihre eigenen Grenzen
+  haben. **Absichtlich zentral, nicht als `max_length` an den Modellen**: viele
+  Schreib-Endpunkte nehmen ein freies `dict`. Wer ein Feld mit einer weiteren
+  Datei im JSON einführt, trägt den Schlüssel dort ein;
+  `tests/test_rumpf_grenzen.py` hält die Liste fest.
 - **Uploads und Rumpfgrößen** (seit 2026-09-25, AUDIT.md #91, #92): Multipart-
   Uploads liest `utils/uploads.lese_begrenzt(file)` blockweise und bricht bei
   25 MB mit 413 ab — **nie** `await file.read()`, das lud bis zu den 100 MB von
