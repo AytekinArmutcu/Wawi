@@ -9,11 +9,11 @@ from datetime import datetime, timezone
 from typing import List
 import uuid
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 from models import (
-    Customer, CustomerCreate, CustomerHistory, CustomerHistoryCreate,
-    User, UserRole,
+    Address, Customer, CustomerCreate, CustomerHistory, CustomerHistoryCreate,
+    DeliveryAddressCreate, User, UserRole,
 )
 from services.customer_analytics import (
     aggregate_products_from_invoices,
@@ -362,25 +362,23 @@ async def bulk_delete_customers(customer_ids: List[str], current_user: User = De
 
 
 @router.post("/customers/{customer_id}/delivery-addresses")
-async def add_delivery_address(customer_id: str, address: dict = Body(...), current_user: User = Depends(get_current_user)):
-    """Add a delivery address to a customer and return the new address with ID."""
+async def add_delivery_address(customer_id: str, address: DeliveryAddressCreate,
+                               current_user: User = Depends(get_current_user)):
+    """Lieferadresse anlegen und mit ID zurueckgeben.
+
+    Die Eingabe laeuft durch `DeliveryAddressCreate`, der gespeicherte Eintrag
+    durch `Address` - dasselbe Modell, mit dem der Kunde gelesen wird
+    (AUDIT.md #127). Vorher kam ein freies Objekt direkt in den Kundensatz.
+    """
     db = get_db()
     customer = await db.customers.find_one({"id": customer_id})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    # Wie beim Bearbeiten: ein gesperrter Satz nimmt nichts mehr an (§5.12a).
+    loeschen.assert_nicht_pseudonymisiert(customer, "Dieser Kunde")
 
-    new_address = {
-        "id": str(uuid.uuid4()),
-        "address_type": "delivery",
-        "name": address.get("name", ""),
-        "company": address.get("company", ""),
-        "street": address.get("street", ""),
-        "postal_code": address.get("postal_code", ""),
-        "city": address.get("city", ""),
-        "country": address.get("country", "Deutschland"),
-        "additional_info": address.get("additional_info", ""),
-        "is_default": False,
-    }
+    new_address = Address(address_type="delivery", is_default=False,
+                          **address.model_dump()).model_dump()
 
     await db.customers.update_one(
         {"id": customer_id},

@@ -2269,6 +2269,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   jeden Rumpfwert durch Zuweisungen und Schleifen bis in den Filter; ein
   Selbsttest hält fest, dass er die Umwege sieht. Umschalter aus dem Rumpf
   (`is_urgent` …) gehen durch `bool()`.
+- **Was in einen Satz mit `response_model` geschrieben wird, läuft durch ein
+  Modell.** `POST /customers/{id}/delivery-addresses` nahm bis 2026-09-25 ein
+  freies `dict` (AUDIT.md #127). Ein `null` in der Straße landete im
+  Kundensatz, und die Detailseite des Kunden blieb danach dauerhaft bei 500.
+  Heute prüft `DeliveryAddressCreate` die Eingabe, gespeichert wird über
+  `Address`.
 - **Zahlen im Rumpf** (seit 2026-09-24, AUDIT.md #77): `NaN`/`Infinity` lehnt
   `utils/strenges_json.StrengesJson` (ASGI-Middleware, vor CORS eingehängt)
   für **jeden** JSON-Rumpf mit 422 ab — RFC 8259 kennt sie nicht, Pythons

@@ -15,7 +15,7 @@ from .enums import (
 
 # Common Models
 from .common import (
-    Address, AddressCreate, ContactPerson, ContactPersonCreate,
+    Address, AddressCreate, DeliveryAddressCreate, ContactPerson, ContactPersonCreate,
     DeliveryPreferences, DeliveryPreferencesCreate, Attachment,
     CustomerFile, CustomerFileCreate, CustomerFileMeta
 )
@@ -109,7 +109,7 @@ __all__ = [
     'SampleMovementType',
 
     # Common
-    'Address', 'AddressCreate', 'ContactPerson', 'ContactPersonCreate',
+    'Address', 'AddressCreate', 'DeliveryAddressCreate', 'ContactPerson', 'ContactPersonCreate',
     'DeliveryPreferences', 'DeliveryPreferencesCreate', 'Attachment',
     'CustomerFile', 'CustomerFileCreate', 'CustomerFileMeta',
     
