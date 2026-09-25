@@ -2087,7 +2087,8 @@ Die Regeln stehen in `routes/helpers/loeschen.py`:
   `email-validator` ab und riss die **ganze** Mitarbeiterliste in einen 500;
   deshalb `@example.com` (RFC 2606).
 - **Ein gesperrter Satz ist nicht mehr änderbar** (409,
-  `assert_nicht_pseudonymisiert`). Ohne den Riegel bliebe „Speichern" ein
+  `assert_nicht_pseudonymisiert`), auch nicht über `set-password` (seit
+  2026-09-25, AUDIT.md #118). Ohne den Riegel bliebe „Speichern" ein
   Wiederbelebungsknopf: die Formularmodelle tragen `is_active: True`.
 - Die Listen filtern gesperrte Sätze heraus; `?geloescht=true` zeigt sie.
   Gefiltert wird auf **`{"geloescht_am": None}`**, nicht `$exists: False` —

@@ -321,9 +321,13 @@ async def set_user_password(user_id: str, data: PasswordReset,
     die auf seine ID zeigen.
     """
     db = get_db()
-    ziel = await db.users.find_one({"id": user_id}, {"_id": 0, "email": 1})
+    ziel = await db.users.find_one({"id": user_id}, {"_id": 0, "email": 1, "geloescht_am": 1})
     if not ziel:
         raise HTTPException(status_code=404, detail="User not found")
+    # Ein geloeschter Zugang bleibt gesperrt - auch fuers Passwort (AUDIT.md
+    # #118). Wirkungslos war es vorher schon, weil `is_active` false bleibt;
+    # aber ein Riegel, den ein Weg umgeht, ist keiner (wie `PUT /users/{id}`).
+    loeschen.assert_nicht_pseudonymisiert(ziel, "Dieser Zugang")
     pruefe_neues_passwort(data.new_password)
     nachher = await _passwort_setzen(db, user_id, data.new_password)
     anmeldelog.info("Passwort gesetzt nutzer=%s durch=%s", user_id, current_user.id)
