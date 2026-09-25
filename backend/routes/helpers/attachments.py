@@ -30,6 +30,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Iterable, Optional
 
+from utils.uploads import content_type_for_name
 from utils.attachments import (  # noqa: F401  (Re-Export für Aufrufer)
     ALLOWED_EXTENSIONS,
     DOCUMENT_SOURCES,
@@ -100,7 +101,10 @@ async def store_customer_file(
         'customer_id': customer_id,
         'display_name': (display_name or '').strip() or default_display_name(filename),
         'filename': filename,
-        'file_type': file_type,
+        # Aus der Endung, nie aus dem Request (AUDIT.md #109): der Typ geht
+        # beim Download als `Content-Type` wieder hinaus. `file_type` bleibt
+        # als Parameter fuer die Aufrufer stehen, wird aber nicht mehr benutzt.
+        'file_type': content_type_for_name(filename),
         'file_size': file_size if file_size is not None else len(decode_file_data(file_data)),
         'file_data': file_data,
         'content_hash': digest,

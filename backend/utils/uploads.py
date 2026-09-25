@@ -88,6 +88,17 @@ def content_type_for(endung: str) -> str:
     return UPLOAD_MIME.get(endung.lower(), FALLBACK_MIME)
 
 
+def content_type_for_name(filename) -> str:
+    """Inhaltstyp aus dem **Dateinamen** - ohne Pruefung der Endung.
+
+    Fuer bereits gespeicherte Dateien (AUDIT.md #109): deren Endung wurde beim
+    Hochladen geprueft, und was nicht in :data:`UPLOAD_MIME` steht (`.svg`,
+    `.ai`, `.zip` ...), geht als `application/octet-stream` hinaus.
+    """
+    name = Path(str(filename or "").replace("\\", "/")).name
+    return content_type_for(Path(name).suffix)
+
+
 def check_size(inhalt: bytes, name: str = "Datei") -> None:
     if len(inhalt) > MAX_UPLOAD_BYTES:
         grenze = MAX_UPLOAD_BYTES // (1024 * 1024)

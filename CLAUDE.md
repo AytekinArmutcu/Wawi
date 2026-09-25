@@ -2385,6 +2385,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   dem Dekodieren (seit 2026-09-25, AUDIT.md #112). Ein MongoDB-Dokument fasst
   16 MB. Mit den 25 MB der Uploads endeten 12 bis 25 MB große Anlagen in
   einem 500. `file_size` rechnet der Server selbst.
+- **Der Typ einer Kundendatei kommt aus der Endung** (seit 2026-09-25,
+  AUDIT.md #109). `helpers/attachments.store_customer_file` setzt `file_type`
+  über `utils/uploads.content_type_for_name`, der Parameter `file_type` wird
+  ignoriert. Der Download leitet den Typ ebenfalls aus der Endung ab, das deckt
+  Altbestand ab, und sendet `nosniff`. Was nicht in `UPLOAD_MIME` steht (`.svg`,
+  `.ai`, `.zip` …), geht als `application/octet-stream` hinaus.
 - **Gespeicherte Dateien nur über die Ablage** (seit 2026-09-25, AUDIT.md
   #84, #110). Ausgeliefert und gelöscht wird über `file_path` aus der
   Datenbank, deshalb immer durch `utils/uploads.pfad_im_verzeichnis` bzw.

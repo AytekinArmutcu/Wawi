@@ -19,6 +19,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 
 from models import CustomerFileCreate, CustomerFileMeta, User
+from utils.uploads import content_type_for_name
 from .helpers import (
     MAX_CUSTOMER_FILE_BYTES,
     PRINT_FILE_SOURCES,
@@ -168,10 +169,13 @@ async def download_customer_file(file_id: str, current_user: User = Depends(get_
         f'attachment; filename="{ascii_name}"; '
         f"filename*=UTF-8''{quote(filename)}"
     )
+    # Der Typ kommt aus der Endung, nicht aus dem gespeicherten `file_type`
+    # (AUDIT.md #109) - der stammte bei Altbestand vom Browser. `nosniff`
+    # zusaetzlich, damit auch ohne Caddy nichts als HTML gedeutet wird.
     return Response(
         content=raw,
-        media_type=doc.get("file_type") or "application/octet-stream",
-        headers={"Content-Disposition": disposition},
+        media_type=content_type_for_name(filename),
+        headers={"Content-Disposition": disposition, "X-Content-Type-Options": "nosniff"},
     )
 
 
