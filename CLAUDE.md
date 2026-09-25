@@ -30,7 +30,7 @@ Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
 
 | Schicht      | Technologie |
 |--------------|-------------|
-| Frontend     | React 19, React Router 7, CRA + **CRACO**, Tailwind CSS 3, **shadcn/ui** (Radix), lucide-react, axios, sonner (Toasts), DOMPurify |
+| Frontend     | React 19, React Router 7, **Vite 8** (seit 2026-09-25, vorher CRA + CRACO), Tailwind CSS 3, **shadcn/ui** (Radix), lucide-react, axios, sonner (Toasts), DOMPurify |
 | Backend      | **FastAPI** 0.141 / Starlette 1.7 (Python 3.11), Pydantic v2, uvicorn |
 | Datenbank    | **MongoDB 8** via `motor` 3.7 / `pymongo` 4.18 (async) — kein ODM, rohe Collections |
 | Auth         | JWT (PyJWT, **HS256**) + bcrypt — deshalb braucht es kein `cryptography` |
@@ -2620,8 +2620,8 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   `components/ui/button.js` trägt die Markenfarbe `#86154B` fest im Code und
   kennt **kein `asChild`** und **keine Größe `icon`**; dasselbe gilt sinngemäß
   für `input.js`. Bis 2026-09-16 lagen daneben die Originale als `button.jsx`
-  und `input.jsx` — toter Code, weil CRA bei einem Import ohne Endung `.js`
-  zuerst auflöst. Sie sind entfernt. Wer `asChild` braucht, baut es in die
+  und `input.jsx` — toter Code, weil der Build bei einem Import ohne Endung `.js`
+  zuerst auflöst (CRA damals, Vite heute genauso). Sie sind entfernt. Wer `asChild` braucht, baut es in die
   `.js`-Datei ein, statt die `.jsx` wiederzubeleben. (`asChild` an einem
   Radix-Trigger wie `DropdownMenuTrigger` ist etwas anderes und funktioniert.)
 - **Kein leerer `catch` im Frontend** (seit 2026-09-25, AUDIT.md #138). Wer eine
@@ -2788,7 +2788,7 @@ cd backend && pip install -r requirements.txt
 uvicorn server:app --host 0.0.0.0 --port 8001 --reload
 
 # Frontend
-cd frontend && yarn install && yarn start   # craco start, Port 3000
+cd frontend && yarn install && yarn start   # Vite-Dev-Server, Port 3000
 ```
 
 ### Erforderliche Umgebungsvariablen
@@ -2819,7 +2819,7 @@ dokumentiert nur `MONGO_PASSWORD`, `JWT_SECRET` und die beiden Webhooks,
 ```bash
 cd backend && python -m pytest tests/ -v          # benötigt laufendes Backend + DB
 python -m pytest tests/test_template_fingerprint.py -v
-cd frontend && npx craco build                    # muss "Compiled successfully" melden
+cd frontend && yarn build                         # muss "✓ built in …" melden, Ausgabe nach build/
 
 # Undefinierte Bezeichner (z. B. vergessene Props) — der Build fängt die NICHT:
 cd frontend && npx eslint --config eslint.undefcheck.mjs "src/**/*.js" "src/**/*.jsx"
@@ -2829,14 +2829,30 @@ Die Tests in `backend/tests/` sind überwiegend **Integrationstests**, die per `
 gegen die laufende API sprechen — kein reines Unit-Setup, kein `conftest.py`,
 keine `pytest.ini`. Etwa 35 der ~160 Dateien sind reine Unit- oder
 Quelltextprüfungen (Sucher wie `test_permissions`, `test_auskunft`,
-`test_versandprotokoll`). **Frontend-Tests gibt es keine**; `yarn test` findet
-nichts, ein Testing-Library-Setup ist nicht eingerichtet. Es gibt keine CI —
+`test_versandprotokoll`). **Frontend-Tests gibt es keine**; es gibt kein
+`yarn test` und kein Testing-Library-Setup. Mit Vite wäre Vitest der
+naheliegende Weg. Es gibt keine CI —
 Build und Tests laufen nur lokal.
 
 Frontend-Werkzeuge: kein `eslintConfig` und kein Lint-Script in `package.json`,
 die einzige ESLint-Konfiguration ist `eslint.undefcheck.mjs` (nur `no-undef`);
-kein Prettier. Es liegen **zwei Lockfiles** im Frontend, gebaut wird nur mit
-`yarn.lock` (`Dockerfile`), `package-lock.json` ist ohne Funktion.
+kein Prettier. Einziges Lockfile ist `yarn.lock`; das tote `package-lock.json`
+ist mit dem Wechsel auf Vite entfallen.
+
+> **Das Frontend baut mit Vite 8** (seit 2026-09-25, AUDIT.md #58). Vorher
+> Create React App (`react-scripts` 5, abgekündigt), an dem 36 der 38
+> npm-Meldungen hingen. Was man wissen muss, steht in `frontend/vite.config.mjs`:
+> - **JSX in `.js`-Dateien** (182 Stück) wandelt das eigene Plugin `jsxInJs`
+>   vorab um. Vite 8 selbst entscheidet die Sprache nach der Endung, eine
+>   `lang`-Einstellung wirkt nicht. Neue Komponenten dürfen `.jsx` heißen.
+> - **`REACT_APP_BACKEND_URL` heißt weiter so** und wird per `define` als
+>   `process.env.REACT_APP_BACKEND_URL` eingesetzt. **Nicht auf
+>   `import.meta.env` umstellen**: die Node-Tests laden `apiClient.js` direkt.
+> - Ausgabe nach `build/`, Assets unter `static/`, **keine Source Maps**
+>   (`build.sourcemap: false`; `GENERATE_SOURCEMAP` wirkt nicht mehr).
+> - `index.html` liegt in `frontend/`, nicht mehr in `public/`.
+>
+> `tests/test_frontend_vite.py` hält diese Punkte fest.
 
 > **Unit-Tests, die Backend-Module importieren, brauchen `JWT_SECRET` im
 > Environment** (`test_attachment_helpers`, `test_confirmation_linking` …). Der
@@ -2894,8 +2910,6 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
 - **P2** Component Library / Style Guide
 - **P3** Pagination für Kunden-Historie, Gutschriften, Picklisten — die
   Belegübersichten haben sie seit 2026-09-09 (§5.10)
-- Frontend-Toolchain: React 19 läuft auf dem abgekündigten `react-scripts` 5;
-  Wechsel auf Vite bewusst vertagt (AUDIT.md #58)
 - Kein Frontend-Test-Setup und keine CI (§8)
 
 ---

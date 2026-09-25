@@ -1,4 +1,4 @@
-# Multi-stage build für React Frontend
+# Multi-stage build für das React-Frontend (Vite, seit 2026-09-25, AUDIT.md #58)
 #
 # **Node 22** (AUDIT.md #59): Node 20 ist seit 2026-04-30 End-of-Life und
 # bekommt keine Sicherheitsupdates mehr. Es ist zwar nur die Build-Stage — das
@@ -19,16 +19,17 @@ RUN yarn install --frozen-lockfile
 # Copy source code
 COPY . .
 
-# Build argument für Backend URL (empty = relative URLs for same-domain deployment)
+# Build argument für Backend URL (empty = relative URLs for same-domain deployment).
+# `vite.config.mjs` setzt es beim Bauen als `process.env.REACT_APP_BACKEND_URL`
+# ein - derselbe Name wie zu Zeiten von Create React App.
 ARG REACT_APP_BACKEND_URL=
 ENV REACT_APP_BACKEND_URL=$REACT_APP_BACKEND_URL
 
-# **Keine Source Maps ins Image** (AUDIT.md #70). Create React App erzeugt sie
-# per Vorgabe (react-scripts 5: `GENERATE_SOURCEMAP !== 'false'`), und nginx
-# lieferte sie aus: ohne Anmeldung liess sich der komplette Frontend-Quelltext
-# samt Kommentaren herunterladen - und die beschreiben Rechtelogik, API-Pfade
-# und fruehere Schwachstellen. Zweite Sperre in nginx.conf.
-ENV GENERATE_SOURCEMAP=false
+# **Keine Source Maps ins Image** (AUDIT.md #70). Sie legten den kompletten
+# Frontend-Quelltext samt Kommentaren offen. Seit dem Wechsel auf Vite
+# schaltet `build.sourcemap: false` in `vite.config.mjs` sie ab; die Variable
+# `GENERATE_SOURCEMAP` von Create React App wirkt nicht mehr. Zweite Sperre in
+# nginx.conf.
 
 # Build the application
 RUN yarn build

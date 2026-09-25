@@ -22,7 +22,8 @@ import pytest
 
 WURZEL = Path(__file__).resolve().parents[2]
 CADDYFILE = WURZEL / "deploy" / "Caddyfile"
-INDEX_HTML = WURZEL / "frontend" / "public" / "index.html"
+# Seit Vite (AUDIT.md #58) im Frontend-Wurzelverzeichnis, nicht mehr in `public/`.
+INDEX_HTML = WURZEL / "frontend" / "index.html"
 
 
 @pytest.fixture(scope="module")

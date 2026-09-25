@@ -1,7 +1,7 @@
 """
 Das Frontend-Image liefert keine Source Maps aus (AUDIT.md #70).
 
-Create React App erzeugt per Vorgabe Source Maps, und nginx lieferte sie aus:
+Create React App erzeugte per Vorgabe Source Maps, und nginx lieferte sie aus:
 ohne Anmeldung liess sich der komplette Frontend-Quelltext samt Kommentaren
 herunterladen. Zwei Sperren - der Build erzeugt keine, und nginx gibt keine
 heraus, falls doch eine durchrutscht.
@@ -15,10 +15,13 @@ FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 
 
 def test_der_build_erzeugt_keine_source_maps():
-    zeilen = [z.strip() for z in (FRONTEND / "Dockerfile").read_text(encoding="utf-8").splitlines()]
-    assert "ENV GENERATE_SOURCEMAP=false" in zeilen
-    # vor dem Build, sonst wirkt es nicht
-    assert zeilen.index("ENV GENERATE_SOURCEMAP=false") < zeilen.index("RUN yarn build")
+    """Seit Vite (AUDIT.md #58) in der Build-Konfiguration, nicht mehr als
+    `GENERATE_SOURCEMAP` im Dockerfile - diese Variable liest Vite nicht."""
+    konfig = (FRONTEND / "vite.config.mjs").read_text(encoding="utf-8")
+    assert re.search(r"^\s*sourcemap:\s*false,", konfig, re.M), "build.sourcemap: false fehlt"
+    assert "sourcemap: true" not in konfig and "sourcemap: 'hidden'" not in konfig
+    dockerfile = (FRONTEND / "Dockerfile").read_text(encoding="utf-8")
+    assert "RUN yarn build" in dockerfile
 
 
 def test_nginx_gibt_keine_map_datei_heraus():
@@ -29,10 +32,8 @@ def test_nginx_gibt_keine_map_datei_heraus():
     assert block.start() < conf.index("location / {")
 
 
-def test_keine_env_datei_schaltet_sie_wieder_ein():
-    """CRA liest `frontend/.env*` - dort darf niemand die Maps zurueckholen.
-    (Die Umgebung des Dockerfiles haette Vorrang, aber ein lokaler Build fuer
-    einen anderen Weg aufs Netz nicht.)"""
-    for datei in FRONTEND.glob(".env*"):
-        text = datei.read_text(encoding="utf-8", errors="ignore")
-        assert "GENERATE_SOURCEMAP=true" not in text.replace(" ", ""), datei.name
+def test_keine_zweite_build_konfiguration():
+    """Nur `vite.config.mjs` baut. Eine zweite Konfiguration (etwa ein
+    zurueckgeholtes `craco.config.js`) koennte die Maps wieder einschalten."""
+    for name in ("craco.config.js", "vite.config.js", "vite.config.ts", "webpack.config.js"):
+        assert not (FRONTEND / name).exists(), name
