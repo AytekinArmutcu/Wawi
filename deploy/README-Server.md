@@ -631,14 +631,24 @@ sudo ./deploy/restore.sh --datei /var/backups/wawi/wawi-2026-09-09-0320.tar.gz.g
 > Beim Zurückspielen braucht **jeder** der drei Gänge `sudo` — schon
 > `--anschauen` muss die Sicherung entschlüsseln.
 
-Am Ende steht, wie viele Sammlungen und Rechnungen angekommen sind. Nachsehen
-und aufräumen:
+Am Ende steht, wie viele Sammlungen und Rechnungen angekommen sind. Danach
+entfernt das Skript die Probe-Datenbank wieder selbst, auch wenn das
+Einspielen mittendrin scheitert (seit 2026-09-25, AUDIT.md #135). Vorher blieb
+nach jeder Übung eine vollständige Kopie aller Echtdaten liegen.
+
+Wer in der Probe selbst nachsehen will, hängt `--behalten` an und räumt danach
+von Hand auf:
 
 ```bash
+sudo ./deploy/restore.sh --datei <sicherung> --probe --behalten
 docker exec -it wawi_mongodb mongosh -u admin --authenticationDatabase admin
 # > db.getSiblingDB('business_central_probe').invoices.countDocuments({})
 # > db.getSiblingDB('business_central_probe').dropDatabase()
 ```
+
+> **Probe von früher noch da?** Eine Übung vor dem 2026-09-25 hat ihre Kopie
+> stehen lassen. Einmal nachsehen, ob `business_central_probe` existiert, und
+> sie mit dem `dropDatabase()` oben entfernen.
 
 > **Einmal im Quartal reicht** — aber einmal muss sein, und zwar an einem
 > ruhigen Vormittag, nicht am Tag des Ausfalls. Wer es tut, notiert Datum und

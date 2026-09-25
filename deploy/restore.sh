@@ -6,10 +6,12 @@
 # Skript ist die andere Haelfte von `backup.sh` - und es ist so gebaut, dass
 # man es **ueben** kann, ohne etwas zu riskieren:
 #
-#   ./deploy/restore.sh --datei <sicherung> --probe
+#   ./deploy/restore.sh --datei <sicherung> --probe [--behalten]
 #       Spielt die Datenbank unter einem anderen Namen ein
 #       (`business_central_probe`) und ruehrt weder die echte Datenbank noch
 #       die Uploads an. Das ist der Lauf fuer den ruhigen Dienstagvormittag.
+#       Am Ende wird die Probe-Datenbank wieder entfernt (AUDIT.md #135);
+#       `--behalten` laesst sie zum Nachsehen stehen.
 #
 #   ./deploy/restore.sh --datei <sicherung> --ernstfall
 #       Spielt Datenbank **und** Uploads ueber den laufenden Bestand.
@@ -28,6 +30,7 @@ UMGEBUNG="${BACKUP_ENV_FILE:-$WURZEL/deploy/server.env}"
 
 DATEI=""
 MODUS=""
+BEHALTEN=0
 
 meldung() { printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 abbruch() { meldung "FEHLER: $*" >&2; exit 1; }
@@ -45,6 +48,7 @@ while [ $# -gt 0 ]; do
             esac
             DATEI="$2"; shift 2 ;;
         --probe|--ernstfall|--anschauen) MODUS="${1#--}"; shift ;;
+        --behalten) BEHALTEN=1; shift ;;
         *) abbruch "unbekannter Schalter: $1" ;;
     esac
 done
@@ -76,6 +80,12 @@ MONGO_CONTAINER="$(einstellung MONGO_CONTAINER)"; MONGO_CONTAINER="${MONGO_CONTA
 . "$WURZEL/deploy/mongo-zugang.sh"
 MONGO_DB="$(einstellung DB_NAME)"; MONGO_DB="${MONGO_DB:-business_central}"
 PROBE_DB="$(einstellung RESTORE_PROBE_DB)"; PROBE_DB="${PROBE_DB:-${MONGO_DB}_probe}"
+# Die Probe spielt mit `--drop` ein und raeumt danach ab - zeigte
+# RESTORE_PROBE_DB auf die echte Datenbank, waere beides der Ernstfall ohne
+# Rueckfrage.
+[ "$PROBE_DB" != "$MONGO_DB" ] || abbruch \
+    "RESTORE_PROBE_DB ist die echte Datenbank '$MONGO_DB' - bitte einen anderen Namen"
+[ "$BEHALTEN" = 0 ] || [ "$MODUS" = "probe" ] || abbruch "--behalten gibt es nur mit --probe"
 VOLUMES="$(einstellung BACKUP_VOLUMES | tr ',' ' ')"
 VOLUMES="${VOLUMES:-wawi_incoming_invoices wawi_freight_docs}"
 
@@ -120,6 +130,20 @@ if [ "$MODUS" = "probe" ]; then
     meldung "Probe: Datenbank wird als '$PROBE_DB' eingespielt."
     meldung "Die echte Datenbank '$MONGO_DB' und die Uploads bleiben unberuehrt."
 
+    # Die Probe hinterlaesst nichts (AUDIT.md #135). Vorher blieb nach jeder
+    # Uebung eine vollstaendige Kopie aller Echtdaten liegen, bis jemand sie
+    # von Hand entfernte - eine zweite Datenbank, die niemand im Blick hat.
+    # Die Falle greift auch, wenn das Einspielen mittendrin scheitert.
+    probe_verwerfen() {
+        [ "$BEHALTEN" = 1 ] && return 0
+        if [ "$(mongo_js "zugang.getSiblingDB('$PROBE_DB').dropDatabase().ok" 2>/dev/null)" = 1 ]; then
+            meldung "Probe-Datenbank '$PROBE_DB' wieder entfernt."
+        else
+            meldung "WARNUNG: '$PROBE_DB' liess sich nicht entfernen - bitte von Hand (README-Server.md 10c)." >&2
+        fi
+    }
+    trap 'probe_verwerfen; rm -rf "$ARBEIT"' EXIT
+
     mongo_werkzeug mongorestore \
         --archive --gzip --drop \
         --nsFrom "$MONGO_DB.*" --nsTo "$PROBE_DB.*" \
@@ -131,8 +155,10 @@ if [ "$MODUS" = "probe" ]; then
 
     echo
     meldung "Probe gelungen: $ANZAHL Sammlungen, davon $BELEGE Rechnungen."
-    meldung "Nachsehen:  docker exec -it $MONGO_CONTAINER mongosh -u admin --authenticationDatabase admin"
-    meldung "Aufraeumen: db.getSiblingDB('$PROBE_DB').dropDatabase()"
+    if [ "$BEHALTEN" = 1 ]; then
+        meldung "Behalten. Nachsehen:  docker exec -it $MONGO_CONTAINER mongosh -u admin --authenticationDatabase admin"
+        meldung "Danach unbedingt aufraeumen: db.getSiblingDB('$PROBE_DB').dropDatabase()"
+    fi
     exit 0
 fi
 

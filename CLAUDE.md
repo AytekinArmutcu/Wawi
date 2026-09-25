@@ -2598,6 +2598,13 @@ Schritt 8 der Anleitung.
 > `docker exec`, jede Nacht für jeden Benutzer mit `ps` lesbar.
 > **Nie wieder `--password` in einem Skript**; `tests/test_sicherung_passwort.py`
 > sucht danach und prüft den Weg gegen einen Wegwerf-Container `mongo:8.0`.
+>
+> **Die Probe räumt hinter sich auf** (seit 2026-09-25, AUDIT.md #135).
+> `restore.sh --probe` entfernt `<DB_NAME>_probe` am Ende per Falle, auch wenn
+> das Einspielen scheitert; `--behalten` lässt sie zum Nachsehen stehen.
+> Zeigt `RESTORE_PROBE_DB` auf die echte Datenbank, bricht das Skript ab.
+> `tests/test_restore_probe_raeumt_auf.py` fährt das echte Skript gegen einen
+> Wegwerf-Container (mit einer `id`-Attrappe für die root-Prüfung).
 
 > `docker-compose.prod.yml` ist am 2026-09-09 **gelöscht** worden — sie verwies
 > auf `Dockerfile.prod` (backend/frontend), `nginx/nginx.prod.conf` und
