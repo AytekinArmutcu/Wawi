@@ -534,7 +534,9 @@ nicht hinter diesen Stand zurückzugehen, solange die Datenbank auf 8.0 steht.
 
 ```bash
 wawi logs -f backend          # Backend-Log mitlesen
-wawi logs -f caddy            # Zertifikatsprobleme stehen hier
+wawi logs -f caddy            # Zertifikatsprobleme und das Zugriffslog
+# Zugriffe auf einen Pfad (JSON je Zeile; Tokens stehen dort als ENTFERNT):
+wawi logs caddy | grep '"uri":"/api/auth/login'
 wawi restart backend
 wawi down                     # alles stoppen (Daten bleiben)
 wawi down -v                  # ACHTUNG: löscht auch Datenbank und Uploads

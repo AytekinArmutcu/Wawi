@@ -1685,10 +1685,17 @@ Antwortzeit (≈191 ms gegen ≈0 ms), welche Adressen es gibt.
 
 **Nie eine E-Mail-Adresse:** eine unbekannte erscheint nur als Fingerabdruck
 (`h:` + 12 Zeichen SHA-256) — im Adressfeld landet gelegentlich das Passwort.
-Die Aufbewahrungsfrist ist Betreibersache (AUDIT.md Abschnitt C). Ein
-Caddy-Zugriffslog gibt es bewusst noch nicht: es müsste die Download-Tokens
-aus dem Query-String filtern, und die Filtersyntax wäre vor dem Einsatz zu
-validieren. `tests/test_anmeldeprotokoll.py` prüft Zeilen und Datensparsamkeit.
+Die Aufbewahrungsfrist ist Betreibersache (AUDIT.md Abschnitt C).
+`tests/test_anmeldeprotokoll.py` prüft Zeilen und Datensparsamkeit.
+
+**Caddy schreibt ein Zugriffslog** (seit 2026-09-25, AUDIT.md #79) nach stdout,
+also `docker compose … logs caddy`. Ein Filter ersetzt `?token=` durch
+`ENTFERNT` und wirft Authorization- und Cookie-Kopf raus; die IP bleibt. Die
+Menge begrenzt `logging` in der Compose-Datei (10 MB × 3). Geprüft mit dem
+echten `caddy:2-alpine` (v2.11.4) in `tests/test_caddy.py`: `caddy validate`,
+dann eine Anfrage mit Token, Kopf und Cookie gegen einen gehärteten Caddy —
+im Log steht die Anfrage, kein Geheimnis. **Wer die Caddyfile ändert, lässt
+den Test mit vorhandenem Image laufen**; ohne Image überspringt er.
 
 **bcrypt läuft im Threadpool** (seit 2026-09-25, AUDIT.md #99):
 `helpers.verify_password_async`/`hash_password_async`. Direkt im async-Endpunkt
@@ -2665,9 +2672,9 @@ Schritt 8 der Anleitung.
 > noch `curl` (Healthcheck über Python, auch im Dev-Stack), 441 statt 906 MB.
 > Im Server-Stack tragen alle Dienste `no-new-privileges` und `cap_drop: ALL`
 > mit nur den nötigen Capabilities zurück (Mongo: CHOWN/SETUID/SETGID/
-> DAC_OVERRIDE, nginx: CHOWN/SETUID/SETGID, Caddy: NET_BIND_SERVICE); außer
-> Caddy sind alle `read_only` mit `tmpfs` für `/tmp` (nginx dazu Cache und
-> PID). **Folge:** `docker cp` in einen dieser Container geht nicht mehr —
+> DAC_OVERRIDE, nginx: CHOWN/SETUID/SETGID, Caddy: NET_BIND_SERVICE); alle
+> sind `read_only` mit `tmpfs` für `/tmp` (nginx dazu Cache und PID; Caddy
+> seit dem Test mit dem echten Image, `tests/test_caddy.py`). **Folge:** `docker cp` in einen dieser Container geht nicht mehr —
 > Archive über stdin einspielen (README-Server 7 und 8c).
 > `tests/test_container_haertung.py` liest die Compose-Dateien über
 > `docker compose config` und hält Dienste und Capabilities fest.

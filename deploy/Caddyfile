@@ -8,6 +8,32 @@
 {$SITE_ADDRESS} {
 	encode zstd gzip
 
+	# Zugriffslog (AUDIT.md #79). Ohne es liess sich ein Vorfall nicht
+	# nachverfolgen - die Anwendung selbst protokolliert nur Anmeldungen, und
+	# uvicorn laeuft bewusst mit --no-access-log.
+	#
+	# **Kein Token im Log.** PDFs und Downloads tragen ein kurzlebiges Token im
+	# Query-String (`?token=…`, CLAUDE.md 5.8); der Filter ersetzt es, bevor
+	# die Zeile geschrieben wird. Authorization- und Cookie-Kopf fliegen
+	# ausdruecklich raus (Caddy schwaerzt sie zwar schon selbst, das haengt
+	# aber an der globalen Option `log_credentials`).
+	#
+	# Geschrieben wird nach stdout, also ins Docker-Log von `caddy`. Dort
+	# begrenzt `logging` in docker-compose.server.yml die Menge (10 MB x 3) -
+	# das ist zugleich die Aufbewahrung, bis der Betreiber eine Frist festlegt
+	# (AUDIT.md Abschnitt C). Die IP-Adresse bleibt: ohne sie liesse sich ein
+	# Angriff nicht zuordnen.
+	log {
+		output stdout
+		format filter {
+			request>uri query {
+				replace token ENTFERNT
+			}
+			request>headers>Authorization delete
+			request>headers>Cookie delete
+		}
+	}
+
 	# Obergrenzen je Pfad (AUDIT.md #92). Vorher galten 100 MB fuer **jeden**
 	# Pfad, auch fuer den Login - und jede Anfrage bis dahin landete im
 	# einzigen Arbeitsprozess. Drei Gruppen, die sich nicht ueberschneiden

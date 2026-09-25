@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 149 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 150 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Caddy-Zugriffslog ohne Token, Caddy schreibgeschützt (Audit-Befunde #79 und #106, Rest) – 2026-09-25
 - Start und Ende über `lifespan` statt `@app.on_event` – 2026-09-25
 - Anleitungen empfehlen kein Passwort mehr auf der Kommandozeile (Audit-Befund #107, Nachtrag) – 2026-09-25
 - Backend meldet sich nicht mehr als Mongo-Administrator an (Audit-Befund #119) – 2026-09-25

@@ -12,8 +12,8 @@
 #   * Uploads, PDF-Temp und die Datenbank liegen in benannten Volumes und
 #     ueberleben damit jeden Rebuild.
 #   * Jeder Dienst ist gehaertet (AUDIT.md #106): `no-new-privileges`, alle
-#     Linux-Capabilities weg und nur die noetigen zurueck, und - ausser Caddy -
-#     ein schreibgeschuetztes Dateisystem mit `tmpfs` fuer /tmp. Geschrieben
+#     Linux-Capabilities weg und nur die noetigen zurueck, und ein
+#     schreibgeschuetztes Dateisystem mit `tmpfs` fuer /tmp. Geschrieben
 #     wird nur in die benannten Volumes. Ein Angreifer mit Codeausfuehrung im
 #     Backend kann damit weder Programme ablegen noch Rechte erlangen.
 #
@@ -194,10 +194,13 @@ services:
       # Neustart neue und laeuft in das Rate-Limit von Let's Encrypt.
       - caddy_data:/data
       - caddy_config:/config
-    # Nur das Recht, 80/443 zu binden. Bewusst **ohne** read_only: das Image
-    # lag beim Einbau (2026-09-25) lokal nicht vor, und ein ungetestetes
-    # schreibgeschuetztes Caddy haette die ganze Anwendung vom Netz nehmen
-    # koennen. Siehe README-Server.md 8.
+    # Nur das Recht, 80/443 zu binden. Schreibgeschuetzt wie die uebrigen
+    # Dienste (AUDIT.md #106): Caddy schreibt nur in /data (Zertifikate) und
+    # /config (Autosave), beides Volumes, und nach /tmp. Lokal mit
+    # caddy:2-alpine v2.11.4 gehaertet gestartet und getestet.
+    read_only: true
+    tmpfs:
+      - /tmp
     security_opt:
       - no-new-privileges:true
     cap_drop:

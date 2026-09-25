@@ -12,8 +12,8 @@ Geprueft wird:
   `curl`,
 * die **Compose-Dateien**, so wie Docker sie liest (`docker compose config`):
   jeder Dienst mit `no-new-privileges` und `cap_drop: ALL`, nur die benannten
-  Capabilities zurueck, schreibgeschuetzt mit `tmpfs` fuer /tmp (Caddy bewusst
-  ausgenommen), und kein Healthcheck, der noch `curl` braucht.
+  Capabilities zurueck, schreibgeschuetzt mit `tmpfs` fuer /tmp (seit dem Caddy-Test auch
+  Caddy), und kein Healthcheck, der noch `curl` braucht.
 
 Der Lauf der gehaerteten Container selbst (PDF-Erzeugung, Schreiben in die
 Datenbank, Healthcheck) steht im Aenderungs-Log; er braucht einen Image-Bau
@@ -38,8 +38,9 @@ ERLAUBT = {
     "frontend": {"CHOWN", "SETUID", "SETGID"},  # nginx-Master gibt Worker ab
     "caddy": {"NET_BIND_SERVICE"},  # Ports 80/443
 }
-#: Ohne schreibgeschuetztes Dateisystem - mit Begruendung im Compose-Kommentar.
-OHNE_READ_ONLY = {"caddy"}
+#: Ohne schreibgeschuetztes Dateisystem. Leer, seit Caddy mit dem echten Image
+#: getestet ist (test_caddy.py).
+OHNE_READ_ONLY: set = set()
 
 
 def _stufen() -> list:
