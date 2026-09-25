@@ -70,6 +70,11 @@ class Fundstelle:
     intern: tuple = ()
     #: Sortierfeld fuer eine nachvollziehbare Reihenfolge.
     sortierung: str = "created_at"
+    #: **Nur ein Verweis, kein Beleg**: die Fundstelle gehoert in die
+    #: Auskunft, haelt die Person aber nicht fest und wird beim Loeschen nicht
+    #: bereinigt (`loeschen.referenzen`, `belege_bereinigen` ueberspringen sie).
+    #: Den Verweis raeumt der Loesch-Endpunkt selbst ab.
+    verweis: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -217,6 +222,15 @@ LIEFERANT = _ohne_mitarbeiter(LIEFERANT)
 PARTNER: tuple = (
     Fundstelle("commission_partners", ("id",), "Stammsatz"),
     Fundstelle("commissions", ("partner_id",), "Abgerechnete Provisionen"),
+    # Welche Kunden er betreut (`customers.sales_representative`, seit
+    # 2026-09-25 die Partner-ID). Das ist eine Angabe ueber ihn; vom Kunden
+    # geht nur Nummer und Firma mit - Name und Anschrift eines Privatkunden
+    # sind Daten eines Dritten (Art. 15 Abs. 4). Ein Verweis, kein Beleg: der
+    # Partner wird davon nicht gesperrt, `DELETE /commission-partners` leert
+    # das Feld beim Kunden selbst.
+    Fundstelle("customers", ("sales_representative",), "Betreute Kunden",
+               nur=("customer_number", "company"), sortierung="customer_number",
+               verweis=True),
 )
 
 

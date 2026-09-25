@@ -2142,6 +2142,12 @@ sie mit `?geloescht=true`, damit alte Provisionen ihren Namen behalten.
   idempotent, nur eindeutige Namen). Was sich nicht zuordnen lässt, bleibt als
   Text stehen und wird so angezeigt.
 - Die Kundenauskunft nennt weder ID noch Namen (`MITARBEITERANGABEN`).
+- **Die Auskunft über den Partner nennt seine betreuten Kunden**: Fundstelle
+  `customers` in `auskunft.PARTNER`, nur Kundennummer und Firma (Name und
+  Anschrift eines Privatkunden sind Daten Dritter). Sie trägt
+  `Fundstelle.verweis`: `loeschen.referenzen` und `belege_bereinigen`
+  überspringen sie. Ein betreuter Kunde sperrt den Partner also nicht und
+  verliert beim Löschen keine Ansprechpartner.
 
 - **Gesucht wird mit derselben Tabelle wie die Auskunft** —
   `auskunft.KUNDE` / `LIEFERANT` samt ihrem `_filter`. Eine zweite

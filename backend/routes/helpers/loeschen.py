@@ -295,7 +295,7 @@ async def referenzen(db, fundstellen: tuple, werte: list, *,
         return {}
     gefunden: dict = {}
     for fundstelle in fundstellen:
-        if fundstelle.sammlung in ohne:
+        if fundstelle.sammlung in ohne or fundstelle.verweis:
             continue
         anzahl = await db[fundstelle.sammlung].count_documents(
             auskunft._filter(fundstelle, werte))
@@ -319,7 +319,9 @@ async def belege_bereinigen(db, fundstellen: tuple, werte: list, *,
         return {}
     bereinigt: dict = {}
     for fundstelle in fundstellen:
-        if fundstelle.sammlung in ohne:
+        # Ein Verweis (`Fundstelle.verweis`) ist kein Beleg - ein betreuter
+        # Kunde verloere hier sonst Ansprechpartner und Notizen.
+        if fundstelle.sammlung in ohne or fundstelle.verweis:
             continue
         filter_ = auskunft._filter(fundstelle, werte)
         felder = BELEG_GEHT + BELEG_GEHT_JE_SAMMLUNG.get(fundstelle.sammlung, ())

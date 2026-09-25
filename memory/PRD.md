@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 156 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 157 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Auskunft über Handelsvertreter nennt die betreuten Kunden – 2026-09-25
 - Kundendateien speichern nur noch die Nutzer-ID (Rest aus Audit-Befund #90) – 2026-09-25
 - AUDIT.md nachgeführt und versioniert – 2026-09-25
 - Halbfertige Übersetzung der Verkaufsanfrage entfernt (Backlog) – 2026-09-25
