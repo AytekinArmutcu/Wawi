@@ -3,7 +3,9 @@ Variant fingerprinting & duplicate detection.
 
 The hash produced here MUST stay in sync with the frontend implementation in
 ``frontend/src/utils/itemFingerprint.js`` so that duplicate detection produces
-the same result on both sides.
+the same result on both sides. Since AUDIT.md #123 the frontend builds the
+**identical** property string (`variant_property_string`); the backend is the
+reference because its hash is stored.
 """
 import hashlib
 from typing import Optional
@@ -96,9 +98,17 @@ _HASH_NUMERIC_FIELDS = (
 _HASH_STRING_FIELDS = ('material', 'material_look', 'print_sides', 'color_count', 'print_motif')
 
 
-def generate_variant_property_hash(variant: dict) -> str:
-    """Generate a unique hash from variant properties for duplicate detection.
-    All values are normalized to ensure consistent comparison regardless of data source."""
+def variant_property_string(variant: dict) -> str:
+    """Die normalisierte Spezifikation als Text - die Grundlage des Hashes.
+
+    **Genau diesen Text** erzeugt `generateItemFingerprint` in
+    `frontend/src/utils/itemFingerprint.js` (AUDIT.md #123);
+    `tests/test_fingerprint_gespiegelt.py` vergleicht beide Seiten Zeichen fuer
+    Zeichen. Hier ist die Vorlage: der Hash daraus steht dauerhaft in der
+    Datenbank (`articles.variants[].property_hash`, `sample_articles` mit
+    Unique-Index). Wer hier etwas aendert, aendert jeden gespeicherten Hash -
+    das Frontend folgt dem Backend, nie umgekehrt.
+    """
     properties = {f: normalize_string(variant.get(f)) for f in _HASH_STRING_FIELDS}
     properties.update({f: normalize_numeric(variant.get(f)) for f in _HASH_NUMERIC_FIELDS})
 
@@ -122,8 +132,13 @@ def generate_variant_property_hash(variant: dict) -> str:
     # sollen als Duplikat erkannt werden.
     properties['template_values'] = normalize_template_values(variant.get('template_values'))
 
-    property_string = '|'.join(f"{k}:{v}" for k, v in sorted(properties.items()))
-    return hashlib.sha256(property_string.encode()).hexdigest()[:16]
+    return '|'.join(f"{k}:{v}" for k, v in sorted(properties.items()))
+
+
+def generate_variant_property_hash(variant: dict) -> str:
+    """Generate a unique hash from variant properties for duplicate detection.
+    All values are normalized to ensure consistent comparison regardless of data source."""
+    return hashlib.sha256(variant_property_string(variant).encode()).hexdigest()[:16]
 
 
 def find_duplicate_variant(variants: list, new_variant: dict) -> Optional[dict]:

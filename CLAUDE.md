@@ -407,8 +407,42 @@ hingen die Positionsanhänge (Druckdaten, §5.9) zudem an fremden Kundenablagen.
 
 `routes/helpers/variants.py::generate_variant_property_hash` (Backend) und
 `frontend/src/utils/itemFingerprint.js` (Frontend) müssen **bit-identisch** normalisieren.
-Gehasht werden Kern-Spezifikation + `template_values` (nicht `template_id`/`template_version`).
-Falsy-Werte (`None`/`""`/`False`/`0`) gelten als „abwesend".
+Gehasht werden Kern-Spezifikation, `compound_materials` und `template_values`
+(nicht `template_id`/`template_version`). Falsy-Werte (`None`/`""`/`False`/`0`)
+gelten als „abwesend".
+
+**Seit 2026-09-25 (AUDIT.md #123) ist das wörtlich so.**
+`generateItemFingerprint` liefert Zeichen für Zeichen denselben Text wie
+`variants.variant_property_string`, aus dem das Backend seinen Hash bildet.
+Vorher wichen beide ab:
+- Das Frontend kannte `compound_materials` nicht.
+- Leer und 0 waren im Browser verschieden, im Server gleich.
+- Der Browser rundete 0,125 nicht auf 0,12.
+- `"400,5"` las der Browser als 400, der Server als 0.
+
+Beim Bestellimport in die Verkaufsanfrage verschluckte das Positionen mit
+anderem Verbund. Von 1378 Fallpaaren entschieden beide Seiten 76-mal
+verschieden.
+
+- **Das Backend ist die Vorlage, nie umgekehrt.** Sein Hash steht dauerhaft in
+  der Datenbank (`articles.variants[].property_hash`, `sample_articles` mit
+  Unique-Index `sample_article_key`). Eine geänderte Normalisierung dort ließe
+  das Musterlager bestehende Muster nicht mehr finden. Das Frontend bildet
+  deshalb Pythons Verhalten nach: `float()` (kein Komma als Dezimalzeichen),
+  `round(x, 2)` mit Gleichstand zur geraden Ziffer, `repr()` einer Kommazahl
+  und die Sortierung nach Codepunkten.
+- `tests/test_fingerprint_gespiegelt.py` prüft:
+  - die Hashes gegen Referenzwerte aus dem Code vor dem Umbau,
+  - denselben Text in beiden Implementierungen für die festen Fälle und
+    3000 Zufallspositionen, die JS-Seite über Node aus der echten Datei.
+  Per Mutationsprobe ist nachgewiesen, dass er Rundung, Sortierung, Verbund,
+  Komma und Leerwerte bemerkt.
+- **Bekannte Grenze:** JSON unterscheidet `2` und `2.0` nicht. Eine Kommazahl
+  in einem *Textfeld* (`color_count` …) schreibt Python als „2.0“, der
+  Browser sieht 2. Zahlenfelder und Template-Werte betrifft das nicht.
+- **Nicht angeglichen ist die Entscheidungsregel** `findDuplicatePosition`
+  gegen `helpers/inquiries._is_same_item`, nur der Fingerprint darin. Die
+  Regeln unterscheiden sich weiter, etwa bei „beide ohne Variante“.
 
 ### 5.3 Nummernkreise
 
