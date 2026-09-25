@@ -132,7 +132,13 @@ def test_logo_landet_im_pdf(typ, format_):
 
     roh = SVG if format_ is None else _bild(format_)
     html = f'<html><body><img src="{_data_url(typ, roh)}" style="width:40px"/>Text</body></html>'
-    pdf = HTML(string=html, url_fetcher=restricted_url_fetcher).write_pdf()
+    try:
+        pdf = HTML(string=html, url_fetcher=restricted_url_fetcher).write_pdf()
+    except (OSError, AttributeError) as exc:  # pragma: no cover
+        # Wie in test_zugferd: ohne passende Pango-Bibliothek kann WeasyPrint
+        # unter Windows nicht rendern (AttributeError aus cffi). Im Container
+        # laeuft dieser Test.
+        pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
     assert pdf.startswith(b"%PDF")
     if format_ is not None:
         assert b"/Image" in pdf, f"{typ}: kein Bild im PDF"

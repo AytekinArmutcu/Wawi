@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 130 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 131 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Sicherheits-Header auch ohne Caddy (Audit-Befund #108) – 2026-09-25
 - Kein Passwort für einen gelöschten Zugang (Audit-Befund #118) – 2026-09-25
 - WeasyPrint 66 → 68.1, Ressourcen nur noch über URLFetcher (Audit-Befund #51) – 2026-09-25
 - lxml 6.1.3, urllib3 2.8.0, requests 2.34.2 (Audit-Befunde #55, #56) – 2026-09-25

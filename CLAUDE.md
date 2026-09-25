@@ -2433,6 +2433,14 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte
   Emergent-Sandbox (`/app/backend/…`). Lokal entspricht das dem Repo-Root.
+- **Sicherheits-Header gibt es auch ohne Caddy** (seit 2026-09-25, AUDIT.md #108).
+  `utils/sicherheits_header.SicherheitsHeader` (Backend) und `frontend/nginx.conf`
+  setzen dieselben Werte wie der `header`-Block im Caddyfile. Einzige Abweichung:
+  nginx erlaubt in `connect-src` zusätzlich die Backend-Adresse, im Dev-Stack
+  `http://localhost:8001`, eingesetzt beim Bauen aus `REACT_APP_BACKEND_URL`
+  (Platzhalter `__API_ORIGIN__`). Hinter Caddy ersetzt Caddy die Werte.
+  **Wer die Inhaltsregeln ändert, ändert alle drei**;
+  `tests/test_sicherheits_header.py` hält sie gegeneinander.
 - **CORS kommt aus `CORS_ORIGINS`** (`server.py`, seit 2026-09-09). Vorher stand
   dort `allow_origins=["*"]` fest im Code und die Variable wurde ignoriert.
   Ohne gesetzte Variable gilt `http://localhost:3000`; im Server-Stack teilen

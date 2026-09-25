@@ -125,6 +125,12 @@ else:
 from utils.strenges_json import StrengesJson  # noqa: E402
 app.add_middleware(StrengesJson)
 
+# Sicherheits-Header als zweite Lage hinter Caddy (AUDIT.md #108) - im
+# Dev-Stack und ohne Caddy fehlten sie ganz. Aussen um StrengesJson, damit
+# auch dessen 422 sie traegt; CORS liegt noch weiter aussen.
+from utils.sicherheits_header import SicherheitsHeader  # noqa: E402
+app.add_middleware(SicherheitsHeader)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,

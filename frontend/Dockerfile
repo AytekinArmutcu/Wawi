@@ -38,6 +38,10 @@ FROM nginx:alpine
 
 # Copy custom nginx configuration
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+# connect-src der Inhaltsregeln auf das Backend einstellen (AUDIT.md #108):
+# im Dev-Stack http://localhost:8001, auf dem Server leer (gleicher Origin).
+ARG REACT_APP_BACKEND_URL=
+RUN sed -i "s#__API_ORIGIN__#${REACT_APP_BACKEND_URL}#" /etc/nginx/conf.d/default.conf
 
 # Copy built application from build stage
 COPY --from=build /app/build /usr/share/nginx/html
