@@ -264,7 +264,7 @@ class DashboardStats(BaseModel):
     # Lagerwaren, die leer oder unter ihrem Mindestbestand sind
     # (`logistics_service.stock_level`) – siehe routes/dashboard.py
     critical_stock_articles: int = 0
-    revenue_this_month: float = 0.0
-    outstanding_payments: float = 0.0
-    recent_invoices: List[dict] = []
-    top_customers: List[dict] = []
+    # Jedes Feld hier fuellt `routes/dashboard.py`. `revenue_this_month`,
+    # `outstanding_payments`, `recent_invoices` und `top_customers` standen im
+    # Modell, wurden nie befuellt und nirgends gelesen (AUDIT.md #132) - die
+    # Antwort behauptete damit dauerhaft 0 EUR offene Posten.
