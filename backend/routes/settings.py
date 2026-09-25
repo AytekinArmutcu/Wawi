@@ -893,6 +893,9 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
         "order_confirmations", "production_plan",
         "quote_folders", "order_folders", "purchase_folders", "confirmation_folders",
         "packing_items", "registered_freight", "delivery_notes",
+        # `inquiry_translations`: seit 2026-09-25 ohne Endpunkt (die
+        # halbfertige Uebersetzung der Verkaufsanfrage ist entfernt). Ein
+        # Reset raeumt den Altbestand trotzdem ab.
         "customer_history", "inquiry_translations",
         "sample_articles", "sample_movements",
         # Bis 2026-09-10 blieben diese drei stehen und zeigten danach auf

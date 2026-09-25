@@ -135,7 +135,7 @@ def _alle_fundstellen():
 #: Fundstellen-Tabelle ein. Genau das ist der Zweck des Suchers.
 OHNE_PERSONENBEZUG = {
     "articles", "business_rules", "company_settings",
-    "email_attachments", "field_library", "inquiry_translations",
+    "email_attachments", "field_library",
     "note_templates", "number_counters", "product_settings",
     "product_template_versions", "stock_articles",
     "transport_providers",

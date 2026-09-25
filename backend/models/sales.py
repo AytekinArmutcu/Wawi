@@ -164,25 +164,6 @@ class SalesInquiryCreate(BaseModel):
     status: str = "draft"
 
 
-class InquiryTranslation(BaseModel):
-    """Übersetzung einer Verkaufsanfrage"""
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    inquiry_id: str
-    language: str
-    
-    notes: Optional[str] = None
-    items: List[Dict[str, Any]] = []
-    
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: Optional[datetime] = None
-
-
-class InquiryTranslationCreate(BaseModel):
-    language: str
-    notes: Optional[str] = None
-    items: List[Dict[str, Any]] = []
-
-
 # ============================================================================
 # FOLDER MODELS
 # ============================================================================

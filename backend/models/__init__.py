@@ -74,7 +74,6 @@ from .logistics import (
 from .sales import (
     MaterialAlternative,
     RptInfo, StaffedPrice, InquiryItem, SalesInquiry, SalesInquiryCreate,
-    InquiryTranslation, InquiryTranslationCreate,
     SalesFolder, SalesFolderCreate, SalesFolderUpdate,
     QuoteFolder, QuoteFolderCreate, QuoteFolderUpdate,
     ConfirmationFolder, ConfirmationFolderCreate, ConfirmationFolderUpdate,
@@ -150,7 +149,6 @@ __all__ = [
     # Sales
     'MaterialAlternative',
     'RptInfo', 'StaffedPrice', 'InquiryItem', 'SalesInquiry', 'SalesInquiryCreate',
-    'InquiryTranslation', 'InquiryTranslationCreate',
     'SalesFolder', 'SalesFolderCreate', 'SalesFolderUpdate',
     'QuoteFolder', 'QuoteFolderCreate', 'QuoteFolderUpdate',
     'ConfirmationFolder', 'ConfirmationFolderCreate', 'ConfirmationFolderUpdate',

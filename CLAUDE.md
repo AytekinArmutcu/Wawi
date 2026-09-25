@@ -2376,7 +2376,7 @@ Felder — gefüllte bleiben stehen):
 `product_templates` ·
 `product_template_versions` · `field_library` · `product_settings` ·
 `company_settings` · `business_rules` · `note_templates` · `email_attachments` ·
-`inquiry_translations` · `transport_providers` · `customer_history` ·
+`transport_providers` · `customer_history` ·
 Ordner: `sales_folders`, `quote_folders`, `confirmation_folders`, `purchase_folders`, `order_folders`
 
 Ordner sind **user-privat**, sofern nicht `is_public: true`; nur der Ersteller darf
@@ -2582,13 +2582,16 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   2026-09-16 ersetzt worden, und `alert` steht seitdem **nicht** mehr in der
   Globals-Liste von `eslint.undefcheck.mjs`: ein neuer Aufruf fällt dort als
   `no-undef` auf.
-- **Übersetzungen einer Verkaufsanfrage sind halbfertig.** Das Backend hat vier
-  Endpunkte unter `/sales-inquiries/{id}/translations` und die Sammlung
-  `inquiry_translations`, aber **niemand liest die Daten** — weder PDF noch
-  E-Mail. Im Frontend gab es nur eine leere `TranslationModal.js`, die
-  importiert und gerendert wurde, ohne je öffnen zu können; sie ist samt der
-  Ladeanfrage am 2026-09-16 entfernt. Die Endpunkte stehen noch: wer die
-  Funktion baut, fängt dort an.
+- **Übersetzungen einer Verkaufsanfrage gibt es nicht** (entfernt
+  2026-09-25). Das Backend hatte vier Endpunkte unter
+  `/sales-inquiries/{id}/translations` und die Sammlung `inquiry_translations`,
+  aber **niemand las die Daten**, weder PDF noch E-Mail. Die leere
+  `TranslationModal.js` im Frontend ging schon am 2026-09-16. Endpunkte und
+  Modelle sind weg; der DB-Reset leert die Sammlung weiter, falls dort
+  Altbestand liegt. **Wer die Funktion baut, fängt neu an**, mit einem Leser
+  in PDF oder Mail, einem Eintrag in `auskunft.py` (`notes` ist Freitext) und
+  dem Mitlöschen mit der Anfrage. `tests/test_uebersetzungen_entfernt.py`
+  schlägt an, sobald die alten Endpunkte zurückkommen.
 
 ---
 

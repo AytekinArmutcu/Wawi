@@ -14,7 +14,6 @@ from models import (
     SalesFolder, SalesFolderCreate, SalesFolderUpdate,
     QuoteFolder, QuoteFolderCreate, QuoteFolderUpdate,
     ConfirmationFolder, ConfirmationFolderCreate, ConfirmationFolderUpdate,
-    InquiryTranslation, InquiryTranslationCreate,
     RunningSheet, RunningSheetCreate,
     OrderConfirmation,
     DecoratedArticle, DecoratedArticleCreate
@@ -1181,87 +1180,6 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
     )
     
     return {"message": "Quote approved successfully"}
-
-
-# ============================================================================
-# TRANSLATION ROUTES
-# ============================================================================
-
-@router.post("/sales-inquiries/{inquiry_id}/translations", response_model=InquiryTranslation)
-async def create_inquiry_translation(inquiry_id: str, translation_data: InquiryTranslationCreate, current_user: User = Depends(get_current_user)):
-    """Create or update a translation for an inquiry"""
-    db = get_db()
-    
-    inquiry = await db.sales_inquiries.find_one({"id": inquiry_id})
-    if not inquiry:
-        raise HTTPException(status_code=404, detail="Sales inquiry not found")
-    
-    # Check if translation already exists
-    existing = await db.inquiry_translations.find_one({
-        "inquiry_id": inquiry_id,
-        "language": translation_data.language
-    })
-    
-    if existing:
-        # Update existing translation
-        await db.inquiry_translations.update_one(
-            {"id": existing["id"]},
-            {"$set": {
-                "notes": translation_data.notes,
-                "items": translation_data.items,
-                "updated_at": datetime.now(timezone.utc)
-            }}
-        )
-        updated = await db.inquiry_translations.find_one({"id": existing["id"]})
-        return InquiryTranslation(**updated)
-    else:
-        # Create new translation
-        translation = InquiryTranslation(
-            inquiry_id=inquiry_id,
-            **translation_data.dict()
-        )
-        await db.inquiry_translations.insert_one(translation.dict())
-        return translation
-
-
-@router.get("/sales-inquiries/{inquiry_id}/translations")
-async def get_inquiry_translations(inquiry_id: str, current_user: User = Depends(get_current_user)):
-    """Get all translations for an inquiry"""
-    db = get_db()
-    translations = await db.inquiry_translations.find({"inquiry_id": inquiry_id}, {"_id": 0}).to_list(100)
-    return translations
-
-
-@router.get("/sales-inquiries/{inquiry_id}/translations/{language}", response_model=InquiryTranslation)
-async def get_inquiry_translation(inquiry_id: str, language: str, current_user: User = Depends(get_current_user)):
-    """Get a specific translation for an inquiry"""
-    db = get_db()
-    
-    translation = await db.inquiry_translations.find_one({
-        "inquiry_id": inquiry_id,
-        "language": language
-    })
-    
-    if not translation:
-        raise HTTPException(status_code=404, detail="Translation not found")
-    
-    return InquiryTranslation(**translation)
-
-
-@router.delete("/sales-inquiries/{inquiry_id}/translations/{language}")
-async def delete_inquiry_translation(inquiry_id: str, language: str, current_user: User = Depends(get_current_user)):
-    """Delete a translation"""
-    db = get_db()
-    
-    result = await db.inquiry_translations.delete_one({
-        "inquiry_id": inquiry_id,
-        "language": language
-    })
-    
-    if result.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Translation not found")
-    
-    return {"message": "Translation deleted successfully"}
 
 
 # ============================================================================
