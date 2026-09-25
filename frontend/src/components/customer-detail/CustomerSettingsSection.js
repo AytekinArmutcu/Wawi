@@ -62,6 +62,15 @@ const CustomerSettingsSection = ({ editing, editForm, setEditForm, customer, api
     }
   }, [apiClient, toast]);
 
+  // Gespeichert wird die ID des Handelsvertreters, angezeigt sein Name
+  // (AUDIT.md #85, #48). Steht am Kunden etwas, das nicht in der Liste ist -
+  // ein geloeschter Vertreter oder ein nicht zugeordneter Altname -, bleibt es
+  // als eigener Eintrag waehlbar, statt beim Speichern still zu verschwinden.
+  const vertreter = editForm.sales_representative || '';
+  const vertreterFremd = vertreter && vertreter !== 'ICH' && !partners.some(p => p.id === vertreter);
+  const vertreterName = (vertreter === customer?.sales_representative && customer?.sales_representative_name)
+    || vertreter;
+
   return (
   <div className="mt-8">
     <h3 className="text-lg font-medium mb-4">Erweiterte Informationen</h3>
@@ -130,18 +139,19 @@ const CustomerSettingsSection = ({ editing, editForm, setEditForm, customer, api
           {editing ? (
             <select
               className="w-full h-10 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#86154B] focus:border-transparent"
-              value={editForm.sales_representative || ''}
+              value={vertreter}
               onChange={(e) => setEditForm({ ...editForm, sales_representative: e.target.value })}
               data-testid="sales-representative-select"
             >
               <option value="">-- Bitte wählen --</option>
               <option value="ICH">ICH</option>
               {partners.map(p => (
-                <option key={p.id} value={p.name}>{p.name}</option>
+                <option key={p.id} value={p.id}>{p.name}</option>
               ))}
+              {vertreterFremd && <option value={vertreter}>{vertreterName}</option>}
             </select>
           ) : (
-            <p className="text-gray-900">{customer.sales_representative || '-'}</p>
+            <p className="text-gray-900">{customer.sales_representative_name || customer.sales_representative || '-'}</p>
           )}
         </div>
 

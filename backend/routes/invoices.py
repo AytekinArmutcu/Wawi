@@ -1115,16 +1115,25 @@ async def delete_commission_partner(partner_id: str, current_user: User = Depend
     if not partner:
         raise HTTPException(status_code=404, detail="Commission partner not found")
 
+    # Zuerst aus den Kunden nehmen, die er betreut: ein geloeschter Vertreter
+    # betreut niemanden mehr, und nach einer harten Loeschung zeigte die ID
+    # ins Leere. Vorher, nicht danach - ohne Transaktion ist "Verweis weg,
+    # Partner noch da" der harmlose Halbzustand (CLAUDE.md 5.6a).
+    betreut = await db.customers.update_many(
+        {"sales_representative": partner_id}, {"$set": {"sales_representative": None}})
+
     # Wie bei Kunde und Lieferant (AUDIT.md #85): haengt eine Provision daran,
     # bleibt der Satz gesperrt stehen. Name und Anschrift sind der Empfaenger
     # der Provisionsabrechnung; ohne sie zeigte `commissions.partner_id` ins
     # Leere.
-    return await loeschen.loesche_geschaeftspartner(
+    ergebnis = await loeschen.loesche_geschaeftspartner(
         db, sammlung="commission_partners", satz=partner,
         fundstellen=auskunft.PARTNER,
         werte=[partner_id],
         pseudonym=loeschen.partner_pseudonym,
     )
+    ergebnis["kunden_ohne_vertreter"] = betreut.modified_count
+    return ergebnis
 
 
 # ============================================================================

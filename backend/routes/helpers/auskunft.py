@@ -104,7 +104,8 @@ INTERN_IM_KUNDENEXPORT = (
 #: Fundstelle der beiden Tabellen (siehe `_ohne_mitarbeiter` unten).
 #: `created_by_name` steht nur noch in Alt-Eintraegen der Schmueckungen
 #: (`decorated_articles`, AUDIT.md #117) - der Klarname des Anlegenden.
-MITARBEITERANGABEN = ("user_email", "sales_representative", "created_by_name")
+MITARBEITERANGABEN = ("user_email", "sales_representative", "sales_representative_name",
+                      "created_by_name")
 
 #: Was an einer Provision nicht in die **Kunden**auskunft gehoert (AUDIT.md
 #: #115): Satz und Betrag sind eine Angabe ueber den Handelsvertreter und

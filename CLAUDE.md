@@ -2121,8 +2121,21 @@ Mit Provision bleiben Name, Firma, Anschrift und USt-ID als Empfänger der
 Abrechnung stehen, E-Mail und Telefon gehen (`loeschen.partner_pseudonym`).
 `GET /commission-partners` blendet gesperrte aus; die Provisionsseite lädt
 sie mit `?geloescht=true`, damit alte Provisionen ihren Namen behalten.
-**Nicht erfasst** ist der Freitext `customers.sales_representative`: dort
-steht der Vertreter als Name, nicht als ID, und bleibt nach dem Löschen stehen.
+**Am Kunden steht der Vertreter als ID** (seit 2026-09-25):
+- `customers.sales_representative` trägt die Partner-ID oder „ICH“. Den Namen
+  legt `customers.mit_vertreternamen` beim Lesen als
+  `sales_representative_name` daneben; gespeichert wird er nie.
+- Vorher stand dort der Name. Eine Umbenennung zog nicht nach, und nach dem
+  Löschen blieb er stehen.
+- Anlegen und Ändern nehmen nur „ICH“, nichts, eine bestehende Partner-ID oder
+  den unveränderten bisherigen Wert (422 sonst). Ein gesperrter Partner gibt
+  409.
+- Das Löschen eines Partners leert den Eintrag bei allen Kunden, **bevor** der
+  Satz geht (`kunden_ohne_vertreter` in der Antwort).
+- Altbestand: `python -m backend.scripts.migrate_vertreter_ids` (`--dry-run`,
+  idempotent, nur eindeutige Namen). Was sich nicht zuordnen lässt, bleibt als
+  Text stehen und wird so angezeigt.
+- Die Kundenauskunft nennt weder ID noch Namen (`MITARBEITERANGABEN`).
 
 - **Gesucht wird mit derselben Tabelle wie die Auskunft** —
   `auskunft.KUNDE` / `LIEFERANT` samt ihrem `_filter`. Eine zweite
