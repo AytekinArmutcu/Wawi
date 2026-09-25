@@ -2458,6 +2458,11 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   zuerst auflöst. Sie sind entfernt. Wer `asChild` braucht, baut es in die
   `.js`-Datei ein, statt die `.jsx` wiederzubeleben. (`asChild` an einem
   Radix-Trigger wie `DropdownMenuTrigger` ist etwas anderes und funktioniert.)
+- **Kein leerer `catch` im Frontend** (seit 2026-09-25, AUDIT.md #138). Wer eine
+  Liste lädt, meldet den Fehler mit `.catch(ladefehler(toast, 'Lieferanten'))`
+  (`utils/ladefehler.js`). Ein bewusster Rückfall schreibt seinen Grund als
+  Kommentar in den Block (`catch { /* optional */ }`).
+  `tests/test_ladefehler.py` sucht nach `.catch(() => {})` und leerem `catch {}`.
 - **Kein natives `alert()`** — Rückmeldungen laufen über `hooks/use-toast`,
   genau wie Rückfragen über `useConfirm`. Die letzten rund 20 Aufrufe sind am
   2026-09-16 ersetzt worden, und `alert` steht seitdem **nicht** mehr in der

@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { useToast } from '../../hooks/use-toast';
+import { ladefehler } from '../../utils/ladefehler';
 import { Input } from '../ui/input';
 
 const PAYMENT_TERMS = [
@@ -51,12 +53,14 @@ const CheckboxField = ({ editing, checked, onChange, label, customer, field }) =
 
 const CustomerSettingsSection = ({ editing, editForm, setEditForm, customer, apiClient }) => {
   const [partners, setPartners] = useState([]);
+  const { toast } = useToast();
 
   useEffect(() => {
     if (apiClient) {
-      apiClient.get('/commission-partners').then(res => setPartners(res.data || [])).catch(() => {});
+      apiClient.get('/commission-partners').then(res => setPartners(res.data || []))
+        .catch(ladefehler(toast, 'Handelsvertreter'));
     }
-  }, [apiClient]);
+  }, [apiClient, toast]);
 
   return (
   <div className="mt-8">

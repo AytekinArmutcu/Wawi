@@ -4,6 +4,7 @@ import { Package, ArrowDownToLine, PackageCheck, Truck, AlertTriangle, Check, X,
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { useToast } from '../../hooks/use-toast';
+import { ladefehler } from '../../utils/ladefehler';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import AttachmentList from '../shared/AttachmentList';
 import { useTableSort, SortableTh } from '../shared/useTableSort';
@@ -181,13 +182,14 @@ const WarenEingangTab = ({ apiClient }) => {
   useEffect(() => {
     apiClient.get('/product-settings').then(res => {
       if (res.data) setResolveProperty(() => createPropertyResolver(res.data));
-    }).catch(() => {});
-  }, [apiClient]);
+    }).catch(ladefehler(toast, 'Produkteinstellungen'));
+  }, [apiClient, toast]);
 
   // Load suppliers
   useEffect(() => {
-    apiClient.get('/warehouse/incoming/suppliers').then(res => setSuppliers(res.data)).catch(() => {});
-  }, [apiClient]);
+    apiClient.get('/warehouse/incoming/suppliers').then(res => setSuppliers(res.data))
+      .catch(ladefehler(toast, 'Lieferanten'));
+  }, [apiClient, toast]);
 
   // Load weeks when supplier changes
   useEffect(() => {

@@ -1,6 +1,8 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../ui/dialog';
 import { useEffect, useState } from 'react';
 import apiClient from '../../../utils/apiClient';
+import { useToast } from '../../../hooks/use-toast';
+import { ladefehler } from '../../../utils/ladefehler';
 
 const PAYMENT_METHOD_LABELS = {
   bank_transfer: 'Überweisung',
@@ -14,15 +16,17 @@ const PAYMENT_METHOD_LABELS = {
 const PaymentHistoryModal = ({ invoice, open, onClose }) => {
   const [paymentInfo, setPaymentInfo] = useState(null);
   const [loading, setLoading] = useState(false);
+  const { toast } = useToast();
 
   useEffect(() => {
     if (!open || !invoice) return;
     setLoading(true);
+    // Ohne Meldung sah ein Ladefehler aus wie „keine Zahlungen" (AUDIT.md #138).
     apiClient.get(`/invoices/${invoice.id}/payment-info`)
       .then(res => setPaymentInfo(res.data))
-      .catch(() => {})
+      .catch(ladefehler(toast, 'Zahlungen'))
       .finally(() => setLoading(false));
-  }, [open, invoice]);
+  }, [open, invoice, toast]);
 
   if (!open || !invoice) return null;
 

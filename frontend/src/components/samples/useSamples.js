@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useToast } from '../../hooks/use-toast';
+import { ladefehler } from '../../utils/ladefehler';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 
 /**
@@ -35,8 +36,8 @@ export function useSamples(apiClient) {
   useEffect(() => {
     apiClient.get('/product-settings')
       .then((res) => { if (res.data) setResolveProperty(() => createPropertyResolver(res.data)); })
-      .catch(() => {});
-  }, [apiClient]);
+      .catch(ladefehler(toast, 'Produkteinstellungen'));
+  }, [apiClient, toast]);
 
   useEffect(() => {
     apiClient.get('/customers')
