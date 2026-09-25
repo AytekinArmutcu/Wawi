@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 161 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 162 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Zweiter Testordner `tests/` im Wurzelverzeichnis aufgelöst – 2026-09-25
 - Produktionsplan-Routen nur noch im Einkauf, Suche für Einkäufer freigegeben – 2026-09-25
 - Die fünf Ordnerverwaltungen zusammengelegt (Backlog) – 2026-09-25
 - Dashboard meldet einen Ladefehler – 2026-09-25

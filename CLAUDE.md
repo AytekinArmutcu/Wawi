@@ -101,10 +101,13 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 > `test_result.md` und die 211 Dateien in `test_reports/`. Nicht wiederbeleben
 > — sie zeigten alle auf eine Sandbox, die es nicht mehr gibt.
 >
-> **`tests/` im Wurzelverzeichnis bleibt**, ist aber ein **zweiter**, von
-> `backend/tests/` getrennter pytest-Ordner aus derselben Zeit (fünf Dateien,
-> Integrationstests über `REACT_APP_BACKEND_URL`). Er wird nicht gepflegt und
-> taugt nicht als Vorlage; neue Tests gehören nach `backend/tests/`.
+> **Den zweiten Testordner `tests/` im Wurzelverzeichnis gibt es seit
+> 2026-09-25 nicht mehr.** Von seinen fünf Dateien aus derselben Zeit waren
+> 22 von 91 Tests rot, gegen Endpunkte und Felder, die es nicht mehr gibt.
+> Die Duplikaterkennung am Artikel-Endpunkt ist nach
+> `backend/tests/test_variante_doppelt_api.py` überführt, der Rest war
+> abgedeckt oder wertlos (feste Sandbox-IDs, reine „antwortet 200“-Aufrufe).
+> **Tests gehören ausschließlich nach `backend/tests/`.**
 
 > **Das Änderungs-Log ist die wichtigste Kontextquelle.** Dort steht jedes
 > Feature und jeder Bugfix mit Datum, Ursache und betroffenen Dateien.
@@ -1585,7 +1588,7 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   schreiben nein.
 
 > **Der Testzugang steht in der Umgebung, nicht im Quelltext** (seit
-> 2026-09-17). Alle 127 Dateien unter `backend/tests/` und `tests/` lesen ihn
+> 2026-09-17). Alle Dateien unter `backend/tests/` lesen ihn
 > über `os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")` bzw.
 > `os.environ.get("TEST_ADMIN_PASSWORD", "admin123")`. Weicht das Passwort der
 > Datenbank von der Vorgabe ab, genügt **eine** Variable:
@@ -2894,7 +2897,6 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
 - Frontend-Toolchain: React 19 läuft auf dem abgekündigten `react-scripts` 5;
   Wechsel auf Vite bewusst vertagt (AUDIT.md #58)
 - Kein Frontend-Test-Setup und keine CI (§8)
-- `tests/` im Wurzelverzeichnis in `backend/tests/` überführen oder verwerfen (§3)
 
 ---
 
