@@ -34,7 +34,7 @@ Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
 | Backend      | **FastAPI** 0.141 / Starlette 1.7 (Python 3.11), Pydantic v2, uvicorn |
 | Datenbank    | **MongoDB 8** via `motor` 3.7 / `pymongo` 4.18 (async) — kein ODM, rohe Collections |
 | Auth         | JWT (PyJWT, **HS256**) + bcrypt — deshalb braucht es kein `cryptography` |
-| PDF          | **WeasyPrint** 66 (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML) |
+| PDF          | **WeasyPrint** 68 (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML) |
 | E-Mail       | **Resend** API |
 | E-Rechnung   | **ZUGFeRD 2.0 BASIC** (Factur-X 1.0) via `lxml` — XRechnung entfernt (reiner B2B-Betrieb; `EInvoiceFormat.XRECHNUNG` in `models/enums.py` ist ein toter Rest) |
 | Deployment   | Lokal `docker-compose.yml` (mongodb, backend:8001, frontend:3000, alles auf `127.0.0.1`); Server `docker-compose.server.yml` mit **Caddy** als einzigem Einstieg (80/443). Kein nginx-Proxy mehr (§8) |
@@ -1127,13 +1127,20 @@ und ist zugleich die E-Rechnung — **ZUGFeRD 2.0 BASIC**, also PDF/A-3b mit
 eingebetteter `factur-x.xml`. Der E-Mail-Versand hängt dasselbe PDF an. XRechnung
 (B2G) gibt es seit 2026-08-12 nicht mehr.
 
-- **PDF/A-3 ohne Zusatzbibliothek:** WeasyPrint 66 kann `pdf_variant='pdf/a-3b'`
+- **PDF/A-3 ohne Zusatzbibliothek:** WeasyPrint (seit 66) kann `pdf_variant='pdf/a-3b'`
   und setzt über `Attachment(relationship='Data')` sowohl `/AFRelationship` als
   auch den `/AF`-Eintrag im Katalog. Das von Factur-X geforderte
   XMP-Extension-Schema hängt `einvoice_generator._wrap_rdf_generator` an — der
   XMP-Generator ist in `DocumentMetadata.generate_rdf_metadata` austauschbar.
   Ein `finisher` entdoppelt danach das `/AF`-Array (WeasyPrint trägt jeden Anhang
   zweimal ein).
+- **WeasyPrint 68** (seit 2026-09-25, AUDIT.md #51). Der XMP-Generator ist dort eine
+  Methode, `_wrap_rdf_generator` reicht deshalb die Argumente unverändert durch.
+  `restricted_url_fetcher` nutzt `URLFetcher(allowed_protocols={"data"},
+  allow_redirects=False)`. `default_url_fetcher` ist veraltet, fällt mit 69 weg und war
+  der Weg der SSRF über Weiterleitungen. Beim nächsten Versionssprung zuerst
+  `tests/test_zugferd.py` laufen lassen, am besten mit
+  `-W error::DeprecationWarning:weasyprint`.
 - **Beträge kommen aus einer Stelle:** `utils/pricing.document_lines` erzeugt die
   Belegzeilen (Position + ggf. Klischeezeile), `utils/tax.document_totals` die
   Summen je Steuersatz. PDF, XML, Rechnungsliste und DATEV benutzen genau das —

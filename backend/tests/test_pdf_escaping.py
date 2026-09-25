@@ -59,7 +59,21 @@ def test_eingebettete_daten_bleiben_erlaubt():
     ergebnis = restricted_url_fetcher(
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
     )
-    assert ergebnis  # WeasyPrint bekommt ein Dict mit den Bilddaten
+    assert ergebnis  # WeasyPrint bekommt eine Antwort mit den Bilddaten
+    try:
+        assert ergebnis.read().startswith(b"\x89PNG")
+    finally:
+        ergebnis.close()
+
+
+def test_kein_veralteter_fetcher():
+    """`default_url_fetcher` ist seit WeasyPrint 68 veraltet und folgte
+    Weiterleitungen (AUDIT.md #51) - der Filter nutzt `URLFetcher` ohne."""
+    from services import pdf_security
+
+    quelle = Path(pdf_security.__file__).read_text(encoding="utf-8")
+    assert "import default_url_fetcher" not in quelle and "default_url_fetcher(" not in quelle
+    assert pdf_security._NUR_DATA._allowed_protocols == {"data"}
 
 
 def test_alle_weasyprint_aufrufe_nutzen_den_filter():
