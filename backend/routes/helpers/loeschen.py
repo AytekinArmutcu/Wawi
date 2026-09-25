@@ -499,10 +499,12 @@ async def namen_im_freitext(db, user: dict) -> dict:
         return {}
     alternativen = "|".join(re.escape(f) for f in formen)
     muster = re.compile(rf"durch (?:{alternativen})(?=$|[\s·–,.;)])", re.M)
+    # Vorfilter fuer MongoDB. Jede Form einzeln escaped: ein Name ist Text,
+    # kein Muster (AUDIT.md #27, `test_suchmuster.py` prueft das je Zeile).
+    vorfilter = {"$regex": "durch (?:" + "|".join(re.escape(f) for f in formen) + ")"}
     geaendert: dict = {}
     for sammlung, feld in FREITEXT_MIT_NAMEN:
-        async for dok in db[sammlung].find(
-                {feld: {"$regex": f"durch (?:{alternativen})"}}, {"_id": 0, "id": 1, feld: 1}):
+        async for dok in db[sammlung].find({feld: vorfilter}, {"_id": 0, "id": 1, feld: 1}):
             alt = dok.get(feld)
             if not isinstance(alt, str):
                 continue
