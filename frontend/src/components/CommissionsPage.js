@@ -101,7 +101,21 @@ const CommissionsPage = ({ apiClient }) => {
     }
   };
 
-  const filteredPartners = commissionPartners.filter((p) =>
+  const handleDeletePartner = async (id) => {
+    try {
+      const ergebnis = await deletePartner(id);
+      if (!ergebnis) return;
+      toast({ title: ergebnis.art === 'geloescht' ? 'Partner gelöscht' : 'Partner gesperrt',
+              description: ergebnis.meldung });
+    } catch (err) {
+      toast({ title: 'Fehler beim Löschen',
+              description: err.response?.data?.detail || 'Nur Admins können Partner löschen',
+              variant: 'destructive' });
+    }
+  };
+
+  // Gesperrte Partner stehen nur noch hinter ihren alten Provisionen.
+  const filteredPartners = commissionPartners.filter((p) => !p.geloescht_am).filter((p) =>
     p.name.toLowerCase().includes(searchTerm.toLowerCase())
     || (p.company && p.company.toLowerCase().includes(searchTerm.toLowerCase()))
     || (p.email && p.email.toLowerCase().includes(searchTerm.toLowerCase()))
@@ -173,7 +187,7 @@ const CommissionsPage = ({ apiClient }) => {
         <PartnersTable
           partners={filteredPartners}
           onEdit={handleEditPartner}
-          onDelete={deletePartner}
+          onDelete={handleDeletePartner}
           onReport={handleGenerateReport}
         />
       ) : (

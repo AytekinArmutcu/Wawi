@@ -179,6 +179,22 @@ def lieferant_pseudonym(lieferant: dict) -> dict:
     }
 
 
+def partner_pseudonym(partner: dict) -> dict:
+    """Der Handelsvertreter (AUDIT.md #85).
+
+    ``name``, ``company`` und die Anschrift **bleiben**: er ist der Empfaenger
+    jeder Provisionsabrechnung, und die ist ein Buchungsbeleg. ``vat_id``
+    bleibt wie beim Kunden, sie erklaert den Steuerfall der Abrechnung.
+    Es gehen die Kontaktdaten.
+    """
+    return {
+        "email": None,
+        "phone": None,
+        "is_active": False,
+        "geloescht_am": _jetzt(),
+    }
+
+
 def mitarbeiter_pseudonym(user: dict) -> dict:
     """Der Zugang wird unbrauchbar, der Name zum Platzhalter.
 
@@ -296,8 +312,9 @@ async def loesche_geschaeftspartner(db, *, sammlung: str, satz: dict,
                                     pseudonym) -> dict:
     """Loeschen oder pseudonymisieren - je nachdem, was an der Person haengt.
 
-    Gemeinsamer Weg fuer Kunde und Lieferant; sie unterscheiden sich nur in
-    ihrer Fundstellen-Tabelle und in den Feldern, die stehen bleiben.
+    Gemeinsamer Weg fuer Kunde, Lieferant und Handelsvertreter; sie
+    unterscheiden sich nur in ihrer Fundstellen-Tabelle und in den Feldern,
+    die stehen bleiben.
     """
     kennung = satz["id"]
     haengt_dran = await referenzen(db, fundstellen, werte, ohne=(sammlung,) + GANZ_WEG)

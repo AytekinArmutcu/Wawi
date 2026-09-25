@@ -2066,6 +2066,16 @@ Die Regeln stehen in `routes/helpers/loeschen.py`:
 | ein Beleg hängt daran | er bleibt **gesperrt** stehen (`is_active: false`, `geloescht_am`) |
 | Mitarbeiter | **immer** pseudonymisiert, nie gelöscht |
 
+**Handelsvertreter gehen denselben Weg wie Kunde und Lieferant** (seit
+2026-09-25, AUDIT.md #85). Vorher war `DELETE /commission-partners/{id}` ein
+blankes `delete_one`, und `commissions.partner_id` zeigte danach ins Leere.
+Mit Provision bleiben Name, Firma, Anschrift und USt-ID als Empfänger der
+Abrechnung stehen, E-Mail und Telefon gehen (`loeschen.partner_pseudonym`).
+`GET /commission-partners` blendet gesperrte aus; die Provisionsseite lädt
+sie mit `?geloescht=true`, damit alte Provisionen ihren Namen behalten.
+**Nicht erfasst** ist der Freitext `customers.sales_representative`: dort
+steht der Vertreter als Name, nicht als ID, und bleibt nach dem Löschen stehen.
+
 - **Gesucht wird mit derselben Tabelle wie die Auskunft** —
   `auskunft.KUNDE` / `LIEFERANT` samt ihrem `_filter`. Eine zweite
   Fundstellen-Liste wäre die nächste, die veraltet, und dann gäbe die Auskunft

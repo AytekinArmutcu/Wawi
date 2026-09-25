@@ -36,7 +36,7 @@ from .helpers import (
     laufzettel_zu_beleg,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     invoice_gross, invoice_totals,
-    auskunft, mit_namen,
+    auskunft, loeschen, mit_namen,
     protokoll, protokolliere, pruefe_empfaenger,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
@@ -1039,10 +1039,17 @@ async def create_commission_partner(partner_data: CommissionPartnerCreate, curre
 
 
 @router.get("/commission-partners", response_model=List[CommissionPartner])
-async def get_commission_partners(current_user: User = Depends(get_current_user)):
-    """Get all commission partners"""
+async def get_commission_partners(geloescht: bool = False,
+                                  current_user: User = Depends(get_current_user)):
+    """Get all commission partners
+
+    Pseudonymisierte Partner stehen nicht mehr zur Wahl (AUDIT.md #85);
+    `?geloescht=true` liefert sie mit - die Provisionsliste braucht ihren
+    Namen fuer die alten Abrechnungen.
+    """
     db = get_db()
-    partners = await db.commission_partners.find({}, {"_id": 0}).to_list(1000)
+    filter_ = {} if geloescht else {"geloescht_am": None}
+    partners = await db.commission_partners.find(filter_, {"_id": 0}).to_list(1000)
     return [CommissionPartner(**p) for p in partners]
 
 
@@ -1054,6 +1061,7 @@ async def update_commission_partner(partner_id: str, partner_data: CommissionPar
     existing = await db.commission_partners.find_one({"id": partner_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Commission partner not found")
+    loeschen.assert_nicht_pseudonymisiert(existing, "Dieser Handelsvertreter")
     
     await db.commission_partners.update_one(
         {"id": partner_id},
@@ -1100,10 +1108,20 @@ async def delete_commission_partner(partner_id: str, current_user: User = Depend
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    result = await db.commission_partners.delete_one({"id": partner_id})
-    if result.deleted_count == 0:
+    partner = await db.commission_partners.find_one({"id": partner_id}, {"_id": 0})
+    if not partner:
         raise HTTPException(status_code=404, detail="Commission partner not found")
-    return {"message": "Commission partner deleted successfully"}
+
+    # Wie bei Kunde und Lieferant (AUDIT.md #85): haengt eine Provision daran,
+    # bleibt der Satz gesperrt stehen. Name und Anschrift sind der Empfaenger
+    # der Provisionsabrechnung; ohne sie zeigte `commissions.partner_id` ins
+    # Leere.
+    return await loeschen.loesche_geschaeftspartner(
+        db, sammlung="commission_partners", satz=partner,
+        fundstellen=auskunft.PARTNER,
+        werte=[partner_id],
+        pseudonym=loeschen.partner_pseudonym,
+    )
 
 
 # ============================================================================
@@ -1119,6 +1137,7 @@ async def create_commission(commission_data: CommissionCreate, current_user: Use
     partner = await db.commission_partners.find_one({"id": commission_data.partner_id})
     if not partner:
         raise HTTPException(status_code=404, detail="Commission partner not found")
+    loeschen.assert_nicht_pseudonymisiert(partner, "Dieser Handelsvertreter")
     
     invoice = await db.invoices.find_one({"id": commission_data.invoice_id})
     if not invoice:

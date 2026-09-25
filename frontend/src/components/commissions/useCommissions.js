@@ -20,7 +20,9 @@ export function useCommissions(apiClient, confirm) {
   const fetchData = useCallback(async () => {
     try {
       const [partnersRes, commissionsRes, invoicesRes, customersRes] = await Promise.all([
-        apiClient.get('/commission-partners'),
+        // Auch gesperrte Partner (AUDIT.md #85): ihre alten Provisionen
+        // brauchen den Namen. Zur Wahl stehen sie nicht mehr.
+        apiClient.get('/commission-partners', { params: { geloescht: true } }),
         apiClient.get('/commissions'),
         apiClient.get('/invoices'),
         apiClient.get('/customers'),
@@ -46,10 +48,13 @@ export function useCommissions(apiClient, confirm) {
     await fetchData();
   };
 
+  /* Was tatsächlich passiert, entscheidet der Server (AUDIT.md #85): ohne
+     Provision wird gelöscht, sonst gesperrt. Zurück kommt seine Antwort. */
   const deletePartner = async (id) => {
-    if (!(await confirm('Partner wirklich löschen?'))) return;
-    await apiClient.delete(`/commission-partners/${id}`);
+    if (!(await confirm('Partner wirklich löschen? Hängen Provisionen daran, bleibt der Datensatz gesperrt mit Name und Anschrift bestehen — die Abrechnungen müssen aufbewahrt werden.'))) return null;
+    const res = await apiClient.delete(`/commission-partners/${id}`);
     await fetchData();
+    return res.data;
   };
 
   const createCommission = async (data) => {

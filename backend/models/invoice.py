@@ -451,6 +451,9 @@ class CommissionPartner(BaseModel):
     commission_rate_existing: float = 1.0
     is_active: bool = True
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    # Gesetzt, wenn der Satz pseudonymisiert ist (AUDIT.md #85). Muss im
+    # Modell stehen, sonst strippt das `response_model` es weg.
+    geloescht_am: Optional[str] = None
 
 
 class CommissionPartnerCreate(BaseModel):
