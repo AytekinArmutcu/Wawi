@@ -2034,6 +2034,15 @@ AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
 | in der Anzeige | der Name, aufgelöst beim Lesen über `mit_namen(db, dokumente)` |
 | in einem **Freitext** („abgespalten durch …") | `nutzer_label(current_user)`, also der Name |
 
+- **Auch im Lager** (seit 2026-09-25, AUDIT.md #141): `packing_items.created_by`,
+  `stock_movements[].user` und `order_confirmations.items[].stock_picks[].picked_by`
+  tragen die ID. Bis dahin schrieben Abspalten, Auslagern, Zugangsbuchung und
+  Korrektur dort `nutzer_label`, also den Namen, und Auskunft wie Löschen fanden
+  ihn nie. Die Dienste in `logistics_service` nehmen dafür `user_id` neben
+  `user_label` (Freitext); `tests/test_nutzer_id_an_lagerpositionen.py` verlangt
+  es an jedem Aufruf aus den Routen. Die Bewegungsliste bekommt den Namen als
+  `user_name` beim Lesen. Altbestand: `python -m backend.scripts.migrate_nutzer_namen`
+  (`--dry-run`, idempotent, nur eindeutige Namen).
 - `mit_namen` ist **additiv**: es legt `created_by_name` neben `created_by`
   und fasst das Originalfeld nicht an — mehrere Übersichten filtern und
   sortieren darüber (§5.1a). Ein Zugriff für alle Belege, nicht einer je Beleg.
@@ -2109,9 +2118,8 @@ steht der Vertreter als Name, nicht als ID, und bleibt nach dem Löschen stehen.
   Kennung (`NAME_NEBEN_KENNUNG`: `customer_files.uploaded_by_name`, alte
   `decorated_articles.created_by_name`) gehen. Die Auskunft sucht dafür jetzt
   auch `audit_log.user_id` und `outgoing_status_history.changed_by`; beide
-  schreibt der Code seit #35 und fehlten dort. **Nicht erfasst:** Lagerpositionen
-  und Bestandsbewegungen, die `nutzer_label` (den Namen) als `created_by` bzw.
-  `user` tragen, und Namen im Freitext („abgespalten durch …“).
+  schreibt der Code seit #35 und fehlten dort. **Nicht erfasst:** Namen im
+  Freitext („abgespalten durch …“).
 - **Der Mitarbeitersatz bleibt**, weil er `created_by` auflöst (§5.11). Seine
   Ersatzadresse muss durch `EmailStr` kommen — `@geloescht.invalid` lehnt
   `email-validator` ab und riss die **ganze** Mitarbeiterliste in einen 500;

@@ -1644,6 +1644,7 @@ async def pick_confirmation_stock(
                 customer_id=customer_id,
                 transport_provider=transport_provider,
                 user_label=user_label,
+                user_id=current_user.id,
             )
         except HTTPException as exc:
             # Teilerfolge sind erlaubt – eine Position ohne Bestand darf die
@@ -1680,7 +1681,8 @@ async def pick_confirmation_stock(
             "quantity": consumed,
             "packing_item_id": outcome.get("new_item_id"),
             "picked_at": now.isoformat(),
-            "picked_by": user_label,
+            # Die ID, wie ueberall am Beleg (AUDIT.md #141).
+            "picked_by": current_user.id,
         }
         item["picked_quantity"] = int(item.get("picked_quantity") or 0) + consumed
         item["stock_picks"] = (item.get("stock_picks") or []) + [pick_eintrag]

@@ -181,8 +181,9 @@ def test_namensfelder_nur_fuer_sammlungen_der_auskunft():
 def test_punkt_pfade_sind_verlaeufe():
     """`_adress_update` behandelt einen Punkt-Pfad als Array. Ein
     verschachteltes Objekt dort ergaebe einen Fehler beim Loeschen."""
-    erlaubt = {"audit_log", "outgoing_status_history"}
+    erlaubt = {"audit_log", "outgoing_status_history", "stock_movements",
+               "items.stock_picks"}
     for fundstelle in auskunft.MITARBEITER:
         for feld in fundstelle.felder:
             if "." in feld:
-                assert feld.split(".")[0] in erlaubt, f"{fundstelle.sammlung}.{feld}"
+                assert feld.rsplit(".", 1)[0] in erlaubt, f"{fundstelle.sammlung}.{feld}"

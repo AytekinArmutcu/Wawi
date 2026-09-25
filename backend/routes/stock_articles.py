@@ -148,6 +148,7 @@ async def create_stock_article(
             quantity=int(data.initial_quantity),
             note=data.initial_note or "Anfangsbestand",
             user_label=nutzer_label(current_user),
+            user_id=current_user.id,
             article_name=doc.article_name,
             variant_number=doc.variant_number,
         )
@@ -236,6 +237,7 @@ async def book_stock_article_in(
         quantity=data.quantity,
         note=(data.note or "").strip() or None,
         user_label=nutzer_label(current_user),
+        user_id=current_user.id,
         article_name=doc.get("article_name"),
         variant_number=doc.get("variant_number"),
     )

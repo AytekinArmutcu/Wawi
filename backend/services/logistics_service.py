@@ -311,7 +311,7 @@ async def append_warehouse_note(db, item_id, existing_notes, line, now):
     )
 
 
-def stock_movement(kind: str, quantity: int, text: str, user_label: str, now) -> dict:
+def stock_movement(kind: str, quantity: int, text: str, user_id: str | None, now) -> dict:
     """Eine **Veränderung** an einer bereits eingelagerten Position.
 
     Bewusst nur Abgänge (`out`) und Korrekturen (`correction`): der Zugang wird
@@ -322,12 +322,17 @@ def stock_movement(kind: str, quantity: int, text: str, user_label: str, now) ->
     Stelle daran denken muss.
 
     `quantity` ist vorzeichenbehaftet (Abgang negativ).
+
+    `user` ist die **Nutzer-ID** (AUDIT.md #141), wie ueberall am Beleg
+    (CLAUDE.md 5.11); den Namen legt `get_internal_warehouse_stock` beim Lesen
+    als `user_name` daneben. Bis 2026-09-25 stand hier der Klarname - weder
+    Auskunft noch Loeschen fanden ihn.
     """
     return {
         "type": kind,
         "quantity": int(quantity),
         "text": text,
-        "user": user_label,
+        "user": user_id,
         "created_at": now,
     }
 
@@ -353,7 +358,8 @@ SPLIT_OFF_TARGETS = {
 }
 
 
-async def split_off_quantity(db, *, packing_item_id, quantity, target, note, user_label, now=None):
+async def split_off_quantity(db, *, packing_item_id, quantity, target, note, user_label,
+                             user_id=None, now=None):
     """Spaltet `quantity` von einer Packlisten-Position ab.
 
     Das **Original bleibt bestehen** und behält den Rest — abgespalten wird die
@@ -463,7 +469,7 @@ async def split_off_quantity(db, *, packing_item_id, quantity, target, note, use
         "status": cfg["status"],
         "is_anonymous": original.get("is_anonymous", False),
         "warehouse_notes": audit,
-        "created_by": user_label,
+        "created_by": user_id,
         "created_at": now,
     })
     # ── Reihenfolge und Atomarität (AUDIT.md #6) ──────────────────────
@@ -858,7 +864,7 @@ _LOT_RETRIES = 3
 
 
 async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
-                            user_label: str, now: datetime) -> dict | None:
+                            user_id: str | None, now: datetime) -> dict | None:
     """Bis zu ``wanted`` Stück **atomar** aus einem Los nehmen.
 
     Gibt ``None`` zurück, wenn nichts entnommen wurde (das Los ist inzwischen
@@ -883,7 +889,7 @@ async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
             return 0
         take = min(verfuegbar, wanted)
 
-        bewegung = stock_movement("out", -take, grund, user_label, now)
+        bewegung = stock_movement("out", -take, grund, user_id, now)
         # Nur für den Rückbau (AUDIT.md #128): damit lässt sich genau diese
         # Bewegung wieder entfernen, falls die Auslagerung danach scheitert.
         bewegung["id"] = str(_uuid.uuid4())
@@ -988,6 +994,7 @@ async def perform_lager_pick(
     transport_provider: str | None,
     user_label: str,
     scheduled_at=None,
+    user_id: str | None = None,
 ) -> dict:
     """Entnimmt eine Stückzahl per FIFO aus dem Lager-Bestand und erstellt
     ein neues Verpackungs-Item für den Zielkunden.
@@ -1057,7 +1064,7 @@ async def perform_lager_pick(
             if template_source is None:
                 template_source = src
             schein = await _consume_from_lot(
-                db, src["id"], remaining, grund, user_label, now,
+                db, src["id"], remaining, grund, user_id, now,
             )
             if not schein:
                 continue
@@ -1116,7 +1123,7 @@ async def perform_lager_pick(
         "quantity_packed": 0,
         "status": "offen" if scheduled_dt else "in_verpackung",
         "is_anonymous": False,
-        "created_by": user_label,
+        "created_by": user_id,
         "created_at": now,
         "warehouse_notes": (
             f"[{ts_label}] Lager-Pick: {consumed_qty} Stk. aus Lagerbestand an "
@@ -1202,6 +1209,7 @@ async def book_stock_in(
     quantity: int,
     note: str | None,
     user_label: str,
+    user_id: str | None = None,
     article_name: str | None = None,
     variant_number: str | None = None,
     now=None,
@@ -1257,7 +1265,7 @@ async def book_stock_in(
         "quantity_packed": 0,
         "status": "offen",
         "is_anonymous": False,
-        "created_by": user_label,
+        "created_by": user_id,
         "created_at": now,
     }
     if variant:
@@ -1290,7 +1298,7 @@ def _bestand_veraendert(jetzt: int) -> str:
 
 
 async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_label, now=None,
-                                 expected_before=None):
+                                 expected_before=None, user_id=None):
     """Korrigiert die Menge einer **Lagerware**-Position (Inventur/Fehlbuchung).
 
     Nötig, weil Lagerware seit der Packlisten-Bereinigung nur noch im
@@ -1374,7 +1382,7 @@ async def correct_stock_quantity(db, *, packing_item_id, quantity, note, user_la
                 "correction", quantity - before,
                 f"Bestand korrigiert: {before} → {quantity} Stk."
                 + (f" · {note}" if note else ""),
-                user_label, now,
+                user_id, now,
             )},
         },
     )

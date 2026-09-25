@@ -364,20 +364,27 @@ async def loesche_geschaeftspartner(db, *, sammlung: str, satz: dict,
 
 def _adress_update(feld: str, kennung: str, adressen: list):
     """``(update, array_filters)``: die Adresse in ``feld`` durch die Kennung
-    ersetzen. Ein Punkt-Pfad ist ein eingebetteter Verlauf (Array)."""
+    ersetzen. Jeder Abschnitt vor dem Blatt ist ein Array: ``a.b`` ist ein
+    Verlauf (``a.$[e].b``), ``a.b.c`` ein Verlauf in Positionen
+    (``a.$[e0].b.$[e].c``, AUDIT.md #141: ``items.stock_picks.picked_by``).
+    Jede Ebene bekommt einen eigenen Filter: ``$[]`` traefe auch Positionen
+    ohne den inneren Verlauf, und daran scheitert das ganze Update."""
     *pfad, blatt = feld.split(".")
     ziel = ADRESSE_WIRD.get(blatt, None if blatt.endswith("_email") else blatt)
     if not pfad:
         if ziel is None:
             return {"$unset": {blatt: ""}}, None
         return {"$set": {ziel: kennung}, **({"$unset": {blatt: ""}} if ziel != blatt else {})}, None
-    stelle = ".".join(pfad) + ".$[e]."
+    namen = [f"e{i}" for i in range(len(pfad) - 1)] + ["e"]
+    stelle = "".join(f"{abschnitt}.$[{name}]." for abschnitt, name in zip(pfad, namen))
     update: dict = {}
     if ziel is not None:
         update["$set"] = {stelle + ziel: kennung}
     if ziel != blatt:
         update["$unset"] = {stelle + blatt: ""}
-    return update, [{"e." + blatt: {"$in": adressen}}]
+    filter_liste = [{f"{name}." + ".".join([*pfad[i + 1:], blatt]): {"$in": adressen}}
+                    for i, name in enumerate(namen)]
+    return update, filter_liste
 
 
 async def adressen_durch_kennung(db, fundstellen: tuple, user: dict) -> dict:

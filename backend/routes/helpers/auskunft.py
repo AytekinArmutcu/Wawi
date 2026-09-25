@@ -254,8 +254,10 @@ MITARBEITER: tuple = (
                nur=NUR_BELEGKOPF),
     # `audit_log.user_id` schreibt der Code seit AUDIT.md #35, `user_email`
     # steht nur noch in Altbelegen (#90). Beide gehoeren gesucht.
+    # `items.stock_picks.picked_by`: wer ausgelagert hat, seit AUDIT.md #141
+    # als ID (vorher der Klarname, den niemand fand).
     Fundstelle("order_confirmations", ("created_by", "audit_log.user_email",
-                                       "audit_log.user_id"),
+                                       "audit_log.user_id", "items.stock_picks.picked_by"),
                "Von dieser Person angelegt oder geaendert: Auftragsbestaetigungen",
                nur=NUR_BELEGKOPF),
     Fundstelle("purchase_inquiries", ("created_by",), "Von dieser Person angelegt: Einkaufsanfragen",
@@ -265,7 +267,7 @@ MITARBEITER: tuple = (
                "Von dieser Person angelegt oder geaendert: Bestellungen",
                nur=NUR_BELEGKOPF),
 
-    Fundstelle("packing_items", ("created_by", "picked_by"),
+    Fundstelle("packing_items", ("created_by", "picked_by", "stock_movements.user"),
                "Von dieser Person bearbeitet: Kommissionierung",
                nur=NUR_BELEGKOPF),
     Fundstelle("delivery_notes", ("created_by",), "Von dieser Person angelegt: Lieferscheine",

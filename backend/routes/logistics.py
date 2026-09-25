@@ -30,7 +30,7 @@ from models import (
 from .helpers import (
     as_ids, optional_id,
     get_db, get_current_user, get_transport_webhook_url,
-    find_confirmation_for_order, nutzer_label,
+    find_confirmation_for_order, nutzer_label, mit_namen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
 )
@@ -580,6 +580,7 @@ async def split_off_packing_item(data: dict, current_user: User = Depends(get_cu
         target=(data.get("target") or "").strip(),
         note=(data.get("note") or "").strip() or None,
         user_label=nutzer_label(current_user),
+        user_id=current_user.id,
     )
 
 
@@ -1283,6 +1284,7 @@ async def lager_pick(data: dict, current_user: User = Depends(get_current_user))
         customer_id=data.get("customer_id"),
         transport_provider=(data.get("transport_provider") or "").strip() or None,
         user_label=nutzer_label(current_user),
+        user_id=current_user.id,
         scheduled_at=data.get("scheduled_at") or None,
     )
 
@@ -1318,6 +1320,7 @@ async def lager_correct(data: dict, current_user: User = Depends(get_current_use
         quantity=data.get("quantity"),
         note=(data.get("note") or "").strip() or None,
         user_label=nutzer_label(current_user),
+        user_id=current_user.id,
         expected_before=_ganzzahl_oder_none(data.get("quantity_before"), "quantity_before"),
     )
 
@@ -1345,5 +1348,14 @@ async def get_internal_warehouse_stock(current_user: User = Depends(get_current_
     Lager-Kunde ist). Liefert pro Artikel/Variante die Mengen je Status
     (`offen` = eingelagert, `in_verpackung`, `fertig`), Produkt-Eckdaten und
     die Bewegungs-Historie. `versendet` ist Historie und kein Bestand.
+
+    Die Bewegungen tragen die Nutzer-ID (AUDIT.md #141); den Namen legt
+    `mit_namen` als `user_name` daneben - ein Zugriff fuer alle Zeilen.
     """
-    return await _get_internal_warehouse_stock(get_db())
+    db = get_db()
+    bestand = await _get_internal_warehouse_stock(db)
+    bewegungen = [bewegung
+                  for zeile in (bestand.get("items") or []) + (bestand.get("planned") or [])
+                  for bewegung in (zeile.get("movements") or [])]
+    await mit_namen(db, bewegungen, felder=("user",), verlaeufe=())
+    return bestand
