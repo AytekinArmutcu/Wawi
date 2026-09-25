@@ -555,6 +555,7 @@ async def handover_planned_lager_picks(db):
         return {"handed_over": 0}
 
     ts_label = now.strftime("%d.%m.%Y %H:%M UTC")
+    uebergeben = 0
     for item in due:
         note = (
             f"[{ts_label}] Geplante Auslagerung an die Pickliste übergeben "
@@ -564,24 +565,38 @@ async def handover_planned_lager_picks(db):
         )
         note += f", Kunde „{item.get('planned_customer_name') or '-'}\")"
         base = (item.get("warehouse_notes") or "").rstrip()
-        await db.packing_items.update_one(
-            {"id": item["id"]},
-            {
-                "$set": {
-                    "customer_id": item.get("planned_customer_id"),
-                    "customer_number": item.get("planned_customer_number"),
-                    "customer_name": item.get("planned_customer_name"),
-                    "warehouse_notes": f"{base}\n{note}" if base else note,
-                    "updated_at": now,
+        try:
+            ergebnis = await db.packing_items.update_one(
+                # Nur, solange die Planung noch so steht wie gelesen (AUDIT.md
+                # #129). Vorher filterte das Update allein auf die ID: wurde
+                # die Planung zwischen Lesen und Schreiben aufgehoben, schrieb
+                # die Übergabe den alten Zielkunden trotzdem auf die Position -
+                # die Ware ging an den Kunden statt zurück in den Bestand.
+                {"id": item["id"], "status": "offen",
+                 "planned_customer_id": item.get("planned_customer_id"),
+                 "scheduled_send_at": item.get("scheduled_send_at")},
+                {
+                    "$set": {
+                        "customer_id": item.get("planned_customer_id"),
+                        "customer_number": item.get("planned_customer_number"),
+                        "customer_name": item.get("planned_customer_name"),
+                        "warehouse_notes": f"{base}\n{note}" if base else note,
+                        "updated_at": now,
+                    },
+                    "$unset": {
+                        "planned_customer_id": "",
+                        "planned_customer_number": "",
+                        "planned_customer_name": "",
+                    },
                 },
-                "$unset": {
-                    "planned_customer_id": "",
-                    "planned_customer_number": "",
-                    "planned_customer_name": "",
-                },
-            },
-        )
-    return {"handed_over": len(due)}
+            )
+        except Exception:
+            # Eine Position darf den Durchlauf nicht abbrechen - vorher blieben
+            # alle danach stehen, bei jedem Lauf des Workers wieder.
+            logger.exception("Übergabe der geplanten Auslagerung %s gescheitert", item.get("id"))
+            continue
+        uebergeben += ergebnis.modified_count
+    return {"handed_over": uebergeben}
 
 
 async def cancel_lager_plan(db, *, packing_item_id, user_label, now=None):

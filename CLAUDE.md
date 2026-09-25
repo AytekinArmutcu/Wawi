@@ -701,6 +701,13 @@ Eine geplante Auslagerung durchläuft damit **zwei Schwellen auf demselben
 
 Beide Durchgänge laufen in dieser Reihenfolge in `_process_scheduled_sends_internal`.
 
+**Die Übergabe schreibt nur, solange die Planung steht wie gelesen** (seit
+2026-09-25, AUDIT.md #129): Filter auf `planned_customer_id`,
+`scheduled_send_at` und `offen`. Vorher reichte die ID — eine zwischen Lesen und
+Schreiben aufgehobene Planung ging trotzdem an den Kunden, statt im Bestand zu
+bleiben. Ein Fehler an einer Position wird geloggt und übersprungen, statt den
+Durchlauf abzubrechen; `handed_over` zählt nur tatsächlich übergebene.
+
 **Folgen, die man leicht übersieht:**
 - **Der FIFO sortiert in Python** (`logistics_service.fifo_order`), nicht über
   `.sort("created_at", 1)`. `created_at` lag je nach Erzeuger als ISO-String
