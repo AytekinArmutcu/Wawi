@@ -2479,7 +2479,7 @@ cp .env.example .env                  # MONGO_PASSWORD + JWT_SECRET setzen (Pfli
 docker-compose up -d --build          # mongodb + backend:8001 + frontend:3000
 docker-compose logs -f backend
 curl http://localhost:8001/health
-# API-Doku: http://localhost:8001/docs
+# API-Doku: http://localhost:8001/docs (nur mit API_DOCS=1, der Dev-Stack setzt es)
 ```
 
 Das Backend läuft im Dev-Compose mit **`--reload`** (`command:` in `docker-compose.yml`),
@@ -2587,6 +2587,7 @@ cd frontend && yarn install && yarn start   # craco start, Port 3000
 | `CORS_ORIGINS` | backend | kommagetrennt; leer ⇒ `localhost:3000` + `127.0.0.1:3000` (§7) |
 | `LOGIN_MAX_FAILURES_ACCOUNT`, `LOGIN_MAX_FAILURES_IP`, `LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL`, `LOGIN_FAILURE_WINDOW_SECONDS` | backend | Login-Bremse, Defaults 10 (Konto+IP) / 50 (IP) / 100 (Konto) / 900 (§5.8) |
 | `MAIL_MAX_PER_USER`, `MAIL_WINDOW_SECONDS` | backend | Versandbremse je Nutzer, Defaults 30 / 600 (§5.9a) |
+| `API_DOCS` | backend | `1` schaltet `/docs`, `/redoc`, `/openapi.json` ein; ohne sind sie aus (AUDIT.md #105). Der Dev-Stack setzt es, der Server-Stack nicht, ein nativer Start braucht es selbst |
 | `TRUST_FORWARDED_FOR` | backend | nur für einen Proxy vor einem uvicorn **ohne** `--proxy-headers`; sonst leer lassen (§5.8) |
 | `REACT_APP_BACKEND_URL` | frontend (Build-Arg) | leer ⇒ relatives `/api`; nur in `utils/apiClient.js` und `utils/downloadFile.js` gelesen |
 | `TEST_ADMIN_EMAIL`, `TEST_ADMIN_PASSWORD` | tests | Test-Login |

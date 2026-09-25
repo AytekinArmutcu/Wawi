@@ -86,6 +86,9 @@ services:
       # im Container und load_dotenv laesst sie stehen. Wer lokal wirklich
       # versenden will, traegt RESEND_API_KEY bewusst in die .env im Repo-Root.
       - RESEND_API_KEY=${RESEND_API_KEY:-}
+      # API-Doku unter http://localhost:8001/docs (AUDIT.md #105). Der Server-Stack
+      # setzt die Variable nicht - dort ist die Doku aus.
+      - API_DOCS=1
       - SENDER_EMAIL=${SENDER_EMAIL:-}
       - PYTHONPATH=/app
     volumes:

@@ -75,7 +75,19 @@ client, db, db_name = setup_mongodb()
 logger.info(f"MongoDB connection established for database: {db_name}")
 
 # Create FastAPI app
-app = FastAPI(title="Business Central API", version="2.1.0")
+#
+# Die API-Doku (`/docs`, `/redoc`, `/openapi.json`) ist nur mit `API_DOCS=1`
+# erreichbar (AUDIT.md #105). Bisher war sie immer an und auf dem Server nur
+# verborgen, weil Caddy ausschliesslich `/api/*` weiterleitet - eine einzige
+# Compose-Zeile trennte das vollstaendige Schema aller Endpunkte von der
+# Oeffentlichkeit. Der Dev-Stack setzt die Variable (`docker-compose.yml`).
+_API_DOKU = os.environ.get("API_DOCS", "").strip().lower() in ("1", "true", "ja", "yes")
+app = FastAPI(
+    title="Business Central API", version="2.1.0",
+    docs_url="/docs" if _API_DOKU else None,
+    redoc_url="/redoc" if _API_DOKU else None,
+    openapi_url="/openapi.json" if _API_DOKU else None,
+)
 
 # Import routes and set database
 from routes import api_router, set_database
