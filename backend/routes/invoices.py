@@ -204,6 +204,9 @@ async def create_invoice(invoice_data: InvoiceCreate, current_user: User = Depen
         item = InvoiceItem(**item_dict)
         items.append(item)
     
+    # Ein gesperrter Kunde bekommt keine neue Rechnung (AUDIT.md #95) - vor der
+    # Nummer, sonst bliebe eine Luecke (#122).
+    await loeschen.assert_kunde_aktiv(db, invoice_data.customer_id)
     invoice_number = await generate_invoice_number(invoice_data.invoice_type)
 
     # Skonto-Konfiguration basierend auf Zahlungsbedingungen

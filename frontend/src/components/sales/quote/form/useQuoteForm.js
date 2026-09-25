@@ -5,6 +5,7 @@ import { generateVariants } from '../../../purchase/inquiry/VariantsTable';
 import { createPropertyResolver } from '../../../../utils/propertyResolver';
 import { recalcTotals, calcItemTotalFromVariants } from '../quoteTotals';
 import { taxFactorForCustomer, taxLabelForCustomer } from '../../../../utils/taxRate';
+import { waehlbareKunden } from '../../../../utils/kundenAuswahl';
 
 /**
  * Angebot direkt anlegen — ohne vorherige Verkaufs- oder Einkaufsanfrage.
@@ -479,9 +480,10 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   // ─── Kundensuche ──────────────────────────────────────────────
 
   const getFilteredCustomers = () => {
-    if (!customerSearchTerm) return customers;
+    const auswahl = waehlbareKunden(customers, selectedCustomer);
+    if (!customerSearchTerm) return auswahl;
     const term = customerSearchTerm.toLowerCase();
-    return customers.filter((c) =>
+    return auswahl.filter((c) =>
       c.company?.toLowerCase().includes(term) || c.first_name?.toLowerCase().includes(term)
       || c.last_name?.toLowerCase().includes(term) || c.customer_number?.toLowerCase().includes(term)
       || c.email?.toLowerCase().includes(term));

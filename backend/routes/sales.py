@@ -22,6 +22,7 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
+    loeschen,
     lesbare, validiere_gegen,
     assert_keine_negativen_betraege,
     ab_anlage_sperre,
@@ -312,6 +313,7 @@ async def create_sales_inquiry(inquiry_data: SalesInquiryCreate, current_user: U
     customer = await db.customers.find_one({"id": inquiry_data.customer_id})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    await loeschen.assert_kunde_aktiv(db, kunde=customer)
     
     customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}"
     
@@ -685,6 +687,7 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
     customer = await db.customers.find_one({"id": quote_data.customer_id}, {"_id": 0})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    await loeschen.assert_kunde_aktiv(db, kunde=customer)
     if not quote_data.items:
         raise HTTPException(status_code=400, detail="Ein Angebot braucht mindestens eine Position")
 
@@ -843,6 +846,7 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
     if not customer:
         raise HTTPException(status_code=404, detail="Kunde nicht gefunden")
+    await loeschen.assert_kunde_aktiv(db, kunde=customer)
 
     combined_items = []
     notiz_teile = []

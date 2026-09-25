@@ -144,6 +144,42 @@ def assert_nicht_pseudonymisiert(satz: dict, was: str) -> None:
         )
 
 
+#: Die Absage, wenn ein gesperrter Kunde einen neuen Beleg oder Post bekommen
+#: soll (AUDIT.md #95). Sie sagt, wie es doch geht.
+KUNDE_GESPERRT = (
+    "Der Kunde ist inaktiv und damit gesperrt: keine neuen Belege und keine "
+    "E-Mails. Bestehende Belege bleiben lesbar und bearbeitbar. Aufheben laesst "
+    "sich die Sperre in den Kundenstammdaten (Status wieder auf aktiv)."
+)
+
+
+async def assert_kunde_aktiv(db, customer_id=None, *, kunde: dict = None) -> None:
+    """Ein **inaktiver** Kunde bekommt keine neuen Belege und keine Post (409).
+
+    `is_active` liess sich am Kunden setzen, wurde aber nirgends gelesen
+    (AUDIT.md #95). Fuer Art. 18 und Art. 21 DSGVO - Einschraenkung und
+    Widerspruch - gab es damit keinen Weg ausser der unumkehrbaren
+    Pseudonymisierung. Die Sperre ist umkehrbar: wer den Kunden wieder auf
+    aktiv setzt, hebt sie auf.
+
+    Gesperrt wird die **Neuanlage** mit frei gewaehltem Kunden und der
+    Mailversand, nicht das Weiterfuehren eines bestehenden Vorgangs
+    (Anfrage -> Angebot -> AB). Ein pseudonymisierter Kunde ist ebenfalls
+    inaktiv und faellt damit mit hinein.
+
+    ``kunde`` ist der bereits geladene Satz; ohne ihn wird ueber die ID
+    nachgeladen. Ohne ID gibt es nichts zu pruefen.
+    """
+    from fastapi import HTTPException
+
+    if kunde is None:
+        if not customer_id:
+            return
+        kunde = await db.customers.find_one({"id": customer_id}, {"_id": 0, "is_active": 1})
+    if kunde and kunde.get("is_active") is False:
+        raise HTTPException(status_code=409, detail=KUNDE_GESPERRT)
+
+
 # ---------------------------------------------------------------------------
 # Was am Stammsatz bleibt
 # ---------------------------------------------------------------------------

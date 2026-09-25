@@ -2140,6 +2140,24 @@ steht der Vertreter als Name, nicht als ID, und bleibt nach dem Löschen stehen.
 > `geloescht_am` **muss im Modell stehen**, sonst strippt das `response_model`
 > es weg — dieselbe Falle wie bei `merged_into` (§5.1c).
 
+**„Kunde inaktiv" ist die umkehrbare Sperre** (seit 2026-09-25, AUDIT.md #95).
+Vorher las niemand `is_active`, und für Art. 18/21 DSGVO blieb nur die
+Pseudonymisierung. `loeschen.assert_kunde_aktiv` antwortet mit 409:
+
+| gesperrt | Stelle |
+|---|---|
+| Neuanlage mit frei gewähltem Kunden | Verkaufs-/Einkaufsanfrage, Angebot direkt und als Sammelangebot, Schnellbestellung, Rechnung, Auslagern an einen Kunden — immer **vor** der Belegnummer (§5.3) |
+| Mail an den Kunden | `versand.erlaubte_adressen` (Angebot, AB, Rechnung, Abweichung) |
+
+- **Bestehende Vorgänge laufen weiter**: Anfrage → Angebot → AB, `pick-stock`.
+  Gesperrt ist, was eine *neue* Beziehung zum Kunden aufmacht.
+- **`GET /customers` bleibt vollständig** — Buchhaltung, Provisionen und
+  Anfragen lösen darüber die Namen alter Belege auf. Die Auswahlfelder filtern
+  über `utils/kundenAuswahl.waehlbareKunden`, ein schon gewählter bleibt
+  sichtbar. Die Kundenliste zeigt das Kennzeichen „Inaktiv".
+- Aufheben: Kunde wieder auf aktiv. `tests/test_kunde_inaktiv_gesperrt.py`
+  prüft jede Neuanlage per Sucher (samt Reihenfolge vor der Nummer).
+
 ---
 
 ### 5.12 Auskunft nach Art. 15 DSGVO

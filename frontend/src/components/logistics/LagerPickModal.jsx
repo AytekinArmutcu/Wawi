@@ -5,6 +5,7 @@ import { Input } from '../ui/input';
 import { Loader2, Truck, Search } from 'lucide-react';
 import apiClient from '../../utils/apiClient';
 import { getCurrentIsoWeek, mondayOfIsoWeek } from '../../utils/isoWeek';
+import { waehlbareKunden } from '../../utils/kundenAuswahl';
 
 const PAKET_CARRIERS = ['DPD', 'UPS'];
 const PALETTE_CARRIERS = ['Raben', 'Hellmann', 'PM Logistics', 'Paul Weidlich'];
@@ -78,15 +79,16 @@ const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = fals
     })();
   }, [open]);
 
+  const auswahl = waehlbareKunden(customers, customerId);
   const filteredCustomers = customerSearch.trim()
-    ? customers.filter((c) => {
+    ? auswahl.filter((c) => {
         const q = customerSearch.toLowerCase();
         return (c.company || '').toLowerCase().includes(q)
           || (c.last_name || '').toLowerCase().includes(q)
           || (c.first_name || '').toLowerCase().includes(q)
           || (c.customer_number || '').toLowerCase().includes(q);
       })
-    : customers;
+    : auswahl;
 
   const selectedCustomer = customers.find((c) => c.id === customerId);
   const carriers = packType === 'paket' ? PAKET_CARRIERS : PALETTE_CARRIERS;

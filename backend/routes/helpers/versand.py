@@ -44,6 +44,7 @@ from utils.mail_guard import clean_recipient
 
 from .listen import alle_dokumente
 from .nutzer import mit_namen
+from .loeschen import assert_kunde_aktiv
 
 #: E-Mail-Felder der Stammsaetze. Die Ansprechpartner (`contacts[].email`)
 #: kommen in beiden Faellen dazu.
@@ -131,10 +132,13 @@ async def erlaubte_adressen(db, *, kunden_ids=(), lieferanten_ids=(),
     adressen: set = set()
 
     if kunden_ids:
-        projektion = {"_id": 0, "contacts": 1}
+        projektion = {"_id": 0, "contacts": 1, "is_active": 1}
         projektion.update({f: 1 for f in KUNDEN_MAILFELDER})
         for kunde in await db.customers.find(
                 {"id": {"$in": kunden_ids}}, projektion).to_list(len(kunden_ids)):
+            # Ein gesperrter Kunde bekommt keine Post (AUDIT.md #95) - alle
+            # Kundenmails (Angebot, AB, Rechnung, Abweichung) laufen hier durch.
+            await assert_kunde_aktiv(db, kunde=kunde)
             adressen |= _sammle(kunde, KUNDEN_MAILFELDER)
 
     projektion = {"_id": 0, "contacts": 1}

@@ -6,6 +6,7 @@ import { getDefaultCreatorFilters } from '../../shared/CreatorFilter';
 
 import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
+import { waehlbareKunden } from '../../../utils/kundenAuswahl';
 export default function useSalesInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -566,9 +567,10 @@ export default function useSalesInquiries({ apiClient, toast }) {
   // ─── Customer Search ──────────────────────────────────────────
 
   const getFilteredCustomers = () => {
-    if (!customerSearchTerm) return customers;
+    const auswahl = waehlbareKunden(customers, selectedCustomer);
+    if (!customerSearchTerm) return auswahl;
     const term = customerSearchTerm.toLowerCase();
-    return customers.filter(c => c.company?.toLowerCase().includes(term) || c.first_name?.toLowerCase().includes(term) || c.last_name?.toLowerCase().includes(term) || c.customer_number?.toLowerCase().includes(term) || c.email?.toLowerCase().includes(term));
+    return auswahl.filter(c => c.company?.toLowerCase().includes(term) || c.first_name?.toLowerCase().includes(term) || c.last_name?.toLowerCase().includes(term) || c.customer_number?.toLowerCase().includes(term) || c.email?.toLowerCase().includes(term));
   };
 
   const selectCustomer = (customer) => {

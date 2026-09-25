@@ -28,6 +28,7 @@ from models import (
     DeliveryNote, DeliveryNoteCreate, DeliveryNoteUpdate, DeliveryNoteItem
 )
 from .helpers import (
+    loeschen,
     as_ids, optional_id,
     get_db, get_current_user, get_transport_webhook_url,
     find_confirmation_for_order, nutzer_label, mit_namen,
@@ -1276,6 +1277,10 @@ async def lager_pick(data: dict, current_user: User = Depends(get_current_user))
         - shortfall (int): Falls weniger Bestand verfügbar als angefordert, dann > 0
         - scheduled_at (str | null): der gesetzte Termin
     """
+    # Auslagern an einen gesperrten Kunden ist eine neue Lieferung an ihn
+    # (AUDIT.md #95). Die Entnahme aus einer AB (`pick-stock`) fuehrt einen
+    # bestehenden Vorgang weiter und bleibt erlaubt.
+    await loeschen.assert_kunde_aktiv(get_db(), data.get("customer_id"))
     return await perform_lager_pick(
         get_db(),
         article_id=data.get("article_id"),

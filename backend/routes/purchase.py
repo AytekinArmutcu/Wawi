@@ -23,6 +23,7 @@ from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
+    loeschen,
     filter_update, lesbare, validiere_gegen, INQUIRY_GESPERRT,
     assert_keine_negativen_betraege,
     ab_anlage_sperre, quote_id_of,
@@ -441,6 +442,9 @@ async def create_purchase_inquiry(inquiry_data: PurchaseInquiryCreate, current_u
     # als einziger eine eigene `EINK-…`-Nummer an `numbering.py` vorbei — der
     # Konvertierungsweg (`sales.py::convert_inquiry_to_purchase`) nutzt den
     # Helper seit jeher, weshalb dieselbe Belegart zwei Nummernformate trug.
+    # Ein gesperrter Kunde bekommt keine neue Anfrage (AUDIT.md #95) - vor der
+    # Nummer, sonst bliebe eine Luecke (#122).
+    await loeschen.assert_kunde_aktiv(db, inquiry_data.customer_id)
     number = await generate_purchase_inquiry_number()
 
     # Get customer name
@@ -985,6 +989,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
 
     # Load customer + supplier
     customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+    await loeschen.assert_kunde_aktiv(db, kunde=customer)
     if not customer:
         raise HTTPException(status_code=404, detail="Kunde nicht gefunden")
     supplier = await db.suppliers.find_one({"id": supplier_id}, {"_id": 0})
