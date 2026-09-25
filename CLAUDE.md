@@ -2588,6 +2588,16 @@ Schritt 8 der Anleitung.
 > Beide Skripte lesen `server.env` als `KEY=VALUE` und führen sie **nicht**
 > aus: dort stehen Zugangsdaten, und ein Wert mit Leerzeichen liefe sonst als
 > Befehl.
+>
+> **Das Datenbankpasswort steht in keiner Prozessliste** (seit 2026-09-25,
+> AUDIT.md #107). Beide Skripte binden `deploy/mongo-zugang.sh` ein:
+> `mongo_werkzeug` gibt es `mongodump`/`mongorestore` über `--config` (eine
+> 0600-Datei im Container, danach gelöscht), `mongo_js` baut die
+> `mongosh`-Verbindung aus `process.env`. Auf dem Wirt steht es nur in der
+> Umgebung des `docker`-Aufrufs. Vorher lief es als `--password` durch
+> `docker exec`, jede Nacht für jeden Benutzer mit `ps` lesbar.
+> **Nie wieder `--password` in einem Skript**; `tests/test_sicherung_passwort.py`
+> sucht danach und prüft den Weg gegen einen Wegwerf-Container `mongo:8.0`.
 
 > `docker-compose.prod.yml` ist am 2026-09-09 **gelöscht** worden — sie verwies
 > auf `Dockerfile.prod` (backend/frontend), `nginx/nginx.prod.conf` und

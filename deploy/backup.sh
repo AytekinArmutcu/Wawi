@@ -61,6 +61,9 @@ BACKUP_PASSPHRASE_FILE="$(einstellung BACKUP_PASSPHRASE_FILE)"
 BACKUP_PASSPHRASE_FILE="${BACKUP_PASSPHRASE_FILE:-/etc/wawi/backup.passphrase}"
 BACKUP_REMOTE="$(einstellung BACKUP_REMOTE)"
 MONGO_CONTAINER="$(einstellung MONGO_CONTAINER)"; MONGO_CONTAINER="${MONGO_CONTAINER:-wawi_mongodb}"
+# Datenbankzugang ohne Passwort in der Prozessliste (AUDIT.md #107).
+# shellcheck source=deploy/mongo-zugang.sh
+. "$WURZEL/deploy/mongo-zugang.sh"
 MONGO_DB="$(einstellung DB_NAME)"; MONGO_DB="${MONGO_DB:-business_central}"
 # Kommagetrennt wie `CORS_ORIGINS` - eine Env-Datei kennt keine Listen, und ein
 # Leerzeichen im Wert bricht jeden Leser, der sie doch ausfuehrt.
@@ -124,9 +127,8 @@ trap 'rm -rf "$ARBEIT"' EXIT
 # 1. Datenbank
 # ---------------------------------------------------------------------------
 meldung "Datenbank $MONGO_DB sichern ..."
-docker exec -i "$MONGO_CONTAINER" mongodump \
-    --username admin --password "$MONGO_PASSWORD" \
-    --authenticationDatabase admin --db "$MONGO_DB" \
+# Das Passwort geht nicht als Argument mit (AUDIT.md #107, `mongo-zugang.sh`).
+mongo_werkzeug mongodump --db "$MONGO_DB" \
     --archive --gzip --quiet > "$ARBEIT/mongodb.archive.gz"
 [ -s "$ARBEIT/mongodb.archive.gz" ] || abbruch "mongodump hat nichts geliefert"
 

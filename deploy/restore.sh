@@ -71,6 +71,9 @@ MONGO_PASSWORD="$(einstellung MONGO_PASSWORD)"
 BACKUP_PASSPHRASE_FILE="$(einstellung BACKUP_PASSPHRASE_FILE)"
 BACKUP_PASSPHRASE_FILE="${BACKUP_PASSPHRASE_FILE:-/etc/wawi/backup.passphrase}"
 MONGO_CONTAINER="$(einstellung MONGO_CONTAINER)"; MONGO_CONTAINER="${MONGO_CONTAINER:-wawi_mongodb}"
+# Datenbankzugang ohne Passwort in der Prozessliste (AUDIT.md #107).
+# shellcheck source=deploy/mongo-zugang.sh
+. "$WURZEL/deploy/mongo-zugang.sh"
 MONGO_DB="$(einstellung DB_NAME)"; MONGO_DB="${MONGO_DB:-business_central}"
 PROBE_DB="$(einstellung RESTORE_PROBE_DB)"; PROBE_DB="${PROBE_DB:-${MONGO_DB}_probe}"
 VOLUMES="$(einstellung BACKUP_VOLUMES | tr ',' ' ')"
@@ -117,22 +120,14 @@ if [ "$MODUS" = "probe" ]; then
     meldung "Probe: Datenbank wird als '$PROBE_DB' eingespielt."
     meldung "Die echte Datenbank '$MONGO_DB' und die Uploads bleiben unberuehrt."
 
-    docker exec -i "$MONGO_CONTAINER" mongorestore \
-        --username admin --password "$MONGO_PASSWORD" \
-        --authenticationDatabase admin \
+    mongo_werkzeug mongorestore \
         --archive --gzip --drop \
         --nsFrom "$MONGO_DB.*" --nsTo "$PROBE_DB.*" \
         < "$ARBEIT/mongodb.archive.gz" \
         || abbruch "mongorestore ist gescheitert"
 
-    ANZAHL="$(docker exec -i "$MONGO_CONTAINER" mongosh --quiet \
-        --username admin --password "$MONGO_PASSWORD" \
-        --authenticationDatabase admin \
-        --eval "db.getSiblingDB('$PROBE_DB').getCollectionNames().length")"
-    BELEGE="$(docker exec -i "$MONGO_CONTAINER" mongosh --quiet \
-        --username admin --password "$MONGO_PASSWORD" \
-        --authenticationDatabase admin \
-        --eval "db.getSiblingDB('$PROBE_DB').invoices.countDocuments({})")"
+    ANZAHL="$(mongo_js "zugang.getSiblingDB('$PROBE_DB').getCollectionNames().length")"
+    BELEGE="$(mongo_js "zugang.getSiblingDB('$PROBE_DB').invoices.countDocuments({})")"
 
     echo
     meldung "Probe gelungen: $ANZAHL Sammlungen, davon $BELEGE Rechnungen."
@@ -161,9 +156,7 @@ docker compose -f "$WURZEL/docker-compose.server.yml" --env-file "$UMGEBUNG" \
     stop backend >/dev/null 2>&1 || meldung "(Backend lief nicht)"
 
 meldung "Datenbank einspielen ..."
-docker exec -i "$MONGO_CONTAINER" mongorestore \
-    --username admin --password "$MONGO_PASSWORD" \
-    --authenticationDatabase admin \
+mongo_werkzeug mongorestore \
     --archive --gzip --drop \
     < "$ARBEIT/mongodb.archive.gz" \
     || abbruch "mongorestore ist gescheitert - Backend bleibt aus"
