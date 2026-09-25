@@ -211,8 +211,10 @@ def test_admin_kommt_ueberall_durch(mini_app):
 # Abdeckung der echten App
 # ---------------------------------------------------------------------------
 
-#: Der einzige Endpunkt, der ohne Anmeldung erreichbar sein muss.
-OEFFENTLICH = {("POST", "/api/auth/login")}
+#: Die Endpunkte, die ohne Anmeldung erreichbar sein muessen: der Login und
+#: die Angaben fuer Impressum und Datenschutzerklaerung (AUDIT.md #121, was sie
+#: herausgeben, prueft `test_oeffentliche_angaben.py`).
+OEFFENTLICH = {("POST", "/api/auth/login"), ("GET", "/api/public/imprint")}
 
 
 def test_jede_api_route_ist_geschuetzt():

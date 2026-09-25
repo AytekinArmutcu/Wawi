@@ -125,6 +125,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 |-------|----------------|--------|
 | `auth.py` | keiner | Login/Register, User-CRUD, Passwortwechsel, Download-Token |
 | `dashboard.py` | keiner (nur angemeldet) | Kennzahlen |
+| `oeffentlich.py` | keiner, **ohne Anmeldung** | `GET /public/imprint`: Betreiber, Empfänger und Protokollfrist für Impressum und Datenschutzerklärung (§5.8) |
 | `customers.py` | `master_data` | Kunden, Interessenten, Historie, Analytics (Sales/Products/Documents), DSGVO-Auskunft |
 | `customer_files.py` | `master_data` | Kundendateien/Druckdaten, Auswahlliste `GET /print-files/…` (§5.9) |
 | `suppliers.py` | `master_data` | Lieferanten |
@@ -1547,8 +1548,23 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
 - **`invoices.py` führt zwei Module**: `commission_resolver` schickt alles unter
   `/commission…` auf `commissions`, der Rest ist `accounting`.
 - **Ohne Wächter bleiben** `auth` (Login muss öffentlich sein, Registrierung und
-  Nutzerverwaltung prüfen selbst auf Admin) und `dashboard` (modulübergreifende
-  Kennzahlen). **Das Dashboard prüft je Kennzahl selbst** (seit 2026-09-25,
+  Nutzerverwaltung prüfen selbst auf Admin), `oeffentlich` und `dashboard`
+  (modulübergreifende Kennzahlen).
+- **Impressum und Datenschutzerklärung kommen vom Server** (seit 2026-09-25,
+  AUDIT.md #121). `GET /api/public/imprint` antwortet ohne Anmeldung, als
+  einziger Endpunkt neben dem Login. Er liefert:
+  - den Betreiber aus den Firmendaten, **nur** die Felder aus
+    `oeffentlich.OEFFENTLICHE_FELDER` (keine Bankverbindung, keine
+    Steuernummer, kein Logo),
+  - die eingerichteten Empfänger aus `auskunft.EMPFAENGER` (erkannt über
+    `EMPFAENGER_SCHALTER`),
+  - die Frist des Versandprotokolls (#120).
+
+  Das Frontend liest das über `components/legal/useBetreiber`; auch die
+  Kontaktspalte der Startseite. Vorher stand in allen drei der Entwickler.
+  **Wer ein Feld öffentlich machen will, trägt es in die Positivliste ein**;
+  `tests/test_oeffentliche_angaben.py` hält Frontend und Liste aneinander.
+  Den Wortlaut der Erklärung prüft der Betreiber. **Das Dashboard prüft je Kennzahl selbst** (seit 2026-09-25,
   AUDIT.md #131): `dashboard.KENNZAHLEN` ordnet jedem Feld ein Leserecht zu
   (Stammdaten, Buchhaltung, Provisionen, Logistik). Ohne das Recht wird die Zahl
   nicht ausgerechnet und fehlt in der Antwort (`response_model_exclude_none`),

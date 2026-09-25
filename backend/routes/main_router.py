@@ -23,6 +23,7 @@ from .logistics import router as logistics_router
 from .settings import router as settings_router
 from .warehouse import router as warehouse_router
 from .product_templates import router as product_templates_router
+from .oeffentlich import router as oeffentlich_router
 
 # Create main router
 api_router = APIRouter(prefix="/api")
@@ -53,6 +54,11 @@ api_router.include_router(auth_router, tags=["Auth & Users"])
 # Modulrecht passt darauf nicht. Es bleibt bei "angemeldet sein" - die
 # Endpunkte haengen einzeln an `get_current_user`.
 api_router.include_router(dashboard_router, tags=["Dashboard"])
+
+# Impressum und Datenschutzerklaerung muessen vor dem Login lesbar sein
+# (AUDIT.md #121). Der Router gibt nur die Angaben nach Paragraf 5 DDG und die
+# eingerichteten Empfaenger heraus - `oeffentlich.OEFFENTLICHE_FELDER`.
+api_router.include_router(oeffentlich_router, tags=["Oeffentlich"])
 
 # Stammdaten
 api_router.include_router(customers_router, dependencies=_guard("master_data"), tags=["Customers"])

@@ -423,27 +423,43 @@ async def sammle(db, fundstellen: tuple, werte: list) -> tuple:
 # rechtliche Bewertung bleibt beim Betreiber; eine Anwendung kann sie nicht
 # treffen, und so zu tun waere schlimmer als die Luecke zu benennen.
 
+#: Auch die Datenschutzerklaerung liest diese Liste (``routes/oeffentlich.py``,
+#: AUDIT.md #121) - die Texte sind deshalb fuer Aussenstehende geschrieben,
+#: mit echten Umlauten.
 EMPFAENGER = [
     {
         "dienst": "Resend",
-        "zweck": "Versand der Belege per E-Mail (Angebot, Auftragsbestaetigung, "
+        "sitz": "USA",
+        "zweck": "Versand der Belege per E-Mail (Angebot, Auftragsbestätigung, "
                  "Bestellung, Rechnung, Mahnung)",
-        "uebermittelt": "Empfaengeradresse, Betreff, Belegtext und die angehaengten PDF-Dateien",
+        "uebermittelt": "Empfängeradresse, Betreff, Belegtext und die angehängten PDF-Dateien",
         "aktiv_wenn": "RESEND_API_KEY gesetzt",
     },
     {
         "dienst": "Make.com",
+        "sitz": "EU (Tschechien)",
         "zweck": "Transport- und Preiskalkulation",
         "uebermittelt": "Lieferanschrift, Mengen und Produktangaben der Anfrage",
         "aktiv_wenn": "MAKE_TRANSPORT_WEBHOOK_URL bzw. MAKE_PRICECALC_WEBHOOK_URL gesetzt",
     },
     {
         "dienst": "Steuerberatung (DATEV)",
-        "zweck": "Uebergabe des Buchungsstapels",
-        "uebermittelt": "Name, Rechnungsanschrift, Debitorenkonto und die Rechnungsbetraege",
+        "sitz": "Deutschland",
+        "zweck": "Übergabe des Buchungsstapels",
+        "uebermittelt": "Name, Rechnungsanschrift, Debitorenkonto und die Rechnungsbeträge",
         "aktiv_wenn": "bei jedem DATEV-Export",
     },
 ]
+
+#: Woran die Anwendung erkennt, ob ein Empfaenger eingerichtet ist: die
+#: Umgebungsvariablen aus ``aktiv_wenn``, maschinenlesbar. Ein Dienst ohne
+#: Variable gilt immer. Die Datenschutzerklaerung nennt nur eingerichtete
+#: Dienste; ``test_oeffentliche_angaben.py`` haelt beide Listen aneinander.
+EMPFAENGER_SCHALTER = {
+    "Resend": ("RESEND_API_KEY",),
+    "Make.com": ("MAKE_TRANSPORT_WEBHOOK_URL", "MAKE_PRICECALC_WEBHOOK_URL"),
+    "Steuerberatung (DATEV)": (),
+}
 
 SPEICHERDAUER = (
     "Belege (Angebot, Auftragsbestaetigung, Rechnung, Gutschrift, Lieferschein) "
