@@ -18,7 +18,6 @@ import base64
 import binascii
 import re
 
-from utils.uploads import MAX_UPLOAD_BYTES
 from .helpers import get_db, get_current_user, filter_update, require_admin, suchmuster
 
 import logging
@@ -173,28 +172,49 @@ async def get_email_attachment(attachment_id: str, current_user: User = Depends(
     return EmailAttachment(**attachment)
 
 
-def _pruefe_pdf_anlage(attachment) -> None:
+#: Hoechstgroesse einer E-Mail-Anlage (AUDIT.md #112). Sie liegt als Base64
+#: **im Dokument** (`email_attachments.file_data`), und ein MongoDB-Dokument
+#: fasst 16 MB. Vorher galten die 25 MB der Datei-Uploads: zwischen rund 12
+#: und 25 MB endete das Speichern in einem 500 statt in einer Absage. 10 MB
+#: sind als Base64 gut 13 MB - dieselbe Grenze nennt das Formular.
+MAX_ANLAGE_BYTES = 10 * 1024 * 1024
+
+
+def _zu_gross():
+    return HTTPException(status_code=413, detail=(
+        f"Anlage ist groesser als {MAX_ANLAGE_BYTES // (1024 * 1024)} MB"))
+
+
+def _pruefe_pdf_anlage(attachment) -> Optional[int]:
     """Endung, Groesse und **Inhalt** einer E-Mail-Anlage pruefen.
 
     Der Magic-Byte-Test ist der eigentliche Punkt: eine Datei namens `AGB.pdf`
     mit ganz anderem Inhalt haette sonst unter diesem Namen an jeden Kunden
     gehen koennen.
+
+    Liefert die echte Groesse in Byte (ohne Daten `None`) - `file_size` aus
+    dem Request ist nur eine Behauptung des Browsers.
     """
     if not (attachment.filename or "").lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are allowed")
 
     daten = attachment.file_data
     if not daten:
-        return
+        return None
+    # Erst die Laenge des Base64-Textes, dann dekodieren: 4 Zeichen je 3 Byte.
+    # Sonst wuerde eine viel zu grosse Anlage erst komplett in den Speicher
+    # dekodiert, um danach abgelehnt zu werden.
+    if len(daten) > (MAX_ANLAGE_BYTES + 2) // 3 * 4 + 4:
+        raise _zu_gross()
     try:
         roh = base64.b64decode(daten, validate=True)
     except (binascii.Error, ValueError, TypeError):
         raise HTTPException(status_code=422, detail="Anlage: ungueltige Base64-Daten")
-    if len(roh) > MAX_UPLOAD_BYTES:
-        grenze = MAX_UPLOAD_BYTES // (1024 * 1024)
-        raise HTTPException(status_code=413, detail=f"Anlage ist groesser als {grenze} MB")
+    if len(roh) > MAX_ANLAGE_BYTES:
+        raise _zu_gross()
     if not roh.startswith(b"%PDF"):
         raise HTTPException(status_code=422, detail="Anlage ist keine PDF-Datei")
+    return len(roh)
 
 
 @router.post("/email-attachments", response_model=EmailAttachment)
@@ -205,13 +225,13 @@ async def create_email_attachment(attachment: EmailAttachmentCreate, current_use
     (z. B. die AGB). Bis 2026-09-09 wurde nur die Dateiendung geprueft; der
     Inhalt konnte beliebig sein und beliebig gross (AUDIT.md #11).
     """
-    _pruefe_pdf_anlage(attachment)
+    groesse = _pruefe_pdf_anlage(attachment)
 
     db = get_db()
     attachment_doc = EmailAttachment(
         name=attachment.name,
         filename=attachment.filename,
-        file_size=attachment.file_size,
+        file_size=attachment.file_size if groesse is None else groesse,
         file_data=attachment.file_data,
         description=attachment.description,
         created_by=current_user.id
@@ -229,13 +249,12 @@ async def update_email_attachment(attachment_id: str, attachment: EmailAttachmen
     if not existing:
         raise HTTPException(status_code=404, detail="Attachment not found")
     
-    if attachment.file_data:
-        _pruefe_pdf_anlage(attachment)
+    groesse = _pruefe_pdf_anlage(attachment) if attachment.file_data else None
     
     update_data = {
         "name": attachment.name,
         "filename": attachment.filename,
-        "file_size": attachment.file_size,
+        "file_size": attachment.file_size if groesse is None else groesse,
         "file_data": attachment.file_data,
         "description": attachment.description,
         "updated_at": datetime.now(timezone.utc)

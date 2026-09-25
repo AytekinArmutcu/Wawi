@@ -137,10 +137,42 @@ def test_kaputte_base64_daten():
 
 
 def test_zu_grosse_anlage():
-    from utils.uploads import MAX_UPLOAD_BYTES
+    from routes.settings import MAX_ANLAGE_BYTES
     with pytest.raises(HTTPException) as exc:
-        _pruefe_pdf_anlage(Anlage("AGB.pdf", _pdf(MAX_UPLOAD_BYTES + 1)))
+        _pruefe_pdf_anlage(Anlage("AGB.pdf", _pdf(MAX_ANLAGE_BYTES + 1)))
     assert exc.value.status_code == 413
+
+
+def test_grenze_passt_ins_mongo_dokument():
+    """AUDIT.md #112: die Anlage liegt als Base64 im Dokument, und das fasst
+    16 MB. Mit 25 MB endeten 12-25 MB grosse Anlagen in einem 500."""
+    from routes.settings import MAX_ANLAGE_BYTES
+    base64_laenge = (MAX_ANLAGE_BYTES + 2) // 3 * 4
+    assert base64_laenge + 64 * 1024 < 16 * 1024 * 1024
+
+
+def test_zwoelf_mb_werden_abgelehnt():
+    """Der Fall aus dem Befund - vorher ein 500 beim Speichern."""
+    with pytest.raises(HTTPException) as exc:
+        _pruefe_pdf_anlage(Anlage("AGB.pdf", _pdf(12 * 1024 * 1024)))
+    assert exc.value.status_code == 413
+
+
+def test_groesse_vor_dem_dekodieren(monkeypatch):
+    """Zu grosse Daten werden abgelehnt, bevor sie dekodiert im Speicher liegen."""
+    import routes.settings as settings
+
+    def nicht_dekodieren(*a, **kw):
+        raise AssertionError("zu grosse Anlage wurde dekodiert")
+    monkeypatch.setattr(settings.base64, "b64decode", nicht_dekodieren)
+    with pytest.raises(HTTPException) as exc:
+        _pruefe_pdf_anlage(Anlage("AGB.pdf", "A" * (settings.MAX_ANLAGE_BYTES * 2)))
+    assert exc.value.status_code == 413
+
+
+def test_groesse_kommt_aus_den_daten():
+    """`file_size` aus dem Request ist nur eine Behauptung des Browsers."""
+    assert _pruefe_pdf_anlage(Anlage("AGB.pdf", _pdf(100))) == len(b"%PDF-1.4") + 100
 
 
 def test_ohne_daten_nur_endungspruefung():

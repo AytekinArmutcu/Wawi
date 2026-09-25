@@ -2307,6 +2307,11 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Dateien als Base64 im JSON 20 MB, alles andere 4 MB. **Wer einen Endpunkt
   ergänzt, der Dateien annimmt, trägt ihn im `deploy/Caddyfile` ein**;
   `tests/test_upload_begrenzt.py` prüft die Multipart-Endpunkte dagegen.
+  **Dateien als Base64 im Dokument** wie die E-Mail-Anlagen haben eine
+  eigene, kleinere Grenze: `settings.MAX_ANLAGE_BYTES` = 10 MB, geprüft vor
+  dem Dekodieren (seit 2026-09-25, AUDIT.md #112). Ein MongoDB-Dokument fasst
+  16 MB. Mit den 25 MB der Uploads endeten 12 bis 25 MB große Anlagen in
+  einem 500. `file_size` rechnet der Server selbst.
 - **Gespeicherte Dateien nur über die Ablage** (seit 2026-09-25, AUDIT.md
   #84, #110). Ausgeliefert und gelöscht wird über `file_path` aus der
   Datenbank, deshalb immer durch `utils/uploads.pfad_im_verzeichnis` bzw.
