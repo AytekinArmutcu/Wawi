@@ -12,6 +12,7 @@ import DecorateArticleModal from './quote/DecorateArticleModal';
 import QuoteItemCard from './quote/QuoteItemCard';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 import { frachtbetrag } from './quote/quoteTotals';
+import { validierungstext } from '../../utils/apiClient';
 
 /**
  * Summen einer Auftragsbestätigung: Waren + Fracht.
@@ -217,13 +218,13 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       // grundverschieden und brauchen verschiedene Reaktionen: eine fachliche
       // Ablehnung (detail), ein Serverfehler (Status) oder gar keine Antwort
       // (Backend nicht erreichbar / neu gestartet).
-      const detail = error.response?.data?.detail;
-      const message = typeof detail === 'string' ? detail
-        : Array.isArray(detail)
-          ? detail.map((d) => `${(d.loc || []).slice(-1)[0]}: ${d.msg}`).join(', ')
-          : error.response
-            ? `Server antwortete mit ${error.response.status} ${error.response.statusText || ''}`.trim()
-            : `Keine Antwort vom Server – ${error.message}`;
+      // Eine Validierungsliste mit Feldnamen aus `detail_liste` (`apiClient`).
+      const { detail, detail_liste: liste } = error.response?.data || {};
+      const message = liste ? validierungstext(liste, { mitFeld: true })
+        : typeof detail === 'string' ? detail
+        : error.response
+          ? `Server antwortete mit ${error.response.status} ${error.response.statusText || ''}`.trim()
+          : `Keine Antwort vom Server – ${error.message}`;
       toast({ title: 'Auslagern fehlgeschlagen', description: message, variant: 'destructive', duration: 10000 });
       // Für die Fehlersuche im Browser
       console.error('pick-stock fehlgeschlagen', error.response?.status, error.response?.data || error.message);

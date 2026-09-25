@@ -656,8 +656,8 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       navigate(`/sales/quotes/${response.data.id}`);
     } catch (error) {
       const detail = error.response?.data?.detail;
+      // Eine Validierungsliste hat `apiClient` schon in Text umgewandelt.
       const message = typeof detail === 'string' ? detail
-        : Array.isArray(detail) ? detail.map((d) => d.msg || d).join(', ')
         : (error.message || 'Angebot konnte nicht erstellt werden');
       toast({ title: 'Fehler', description: message, variant: 'destructive' });
     } finally {

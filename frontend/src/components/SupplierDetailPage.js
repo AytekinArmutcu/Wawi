@@ -111,14 +111,12 @@ const SupplierDetailPage = ({ apiClient }) => {
     } catch (error) {
       console.error('Error saving supplier:', error);
       
-      // Handle error message - could be string, array, or object
+      // Text oder Objekt - eine Validierungsliste macht `apiClient` schon zu Text.
       let errorMessage = 'Lieferant konnte nicht gespeichert werden';
       if (error.response?.data?.detail) {
         const detail = error.response.data.detail;
         if (typeof detail === 'string') {
           errorMessage = detail;
-        } else if (Array.isArray(detail)) {
-          errorMessage = detail.map(err => err.msg || JSON.stringify(err)).join(', ');
         } else if (typeof detail === 'object') {
           errorMessage = detail.msg || JSON.stringify(detail);
         }

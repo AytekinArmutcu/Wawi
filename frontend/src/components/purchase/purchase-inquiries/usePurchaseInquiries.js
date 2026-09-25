@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 
 import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
+import { validierungstext } from '../../../utils/apiClient';
 import { getDefaultCreatorFilters, matchesCreatorFilter } from '../../shared/CreatorFilter';
 /**
  * Anzeigename eines Kunden.
@@ -347,9 +348,10 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     } catch (error) {
       // Die Server-Meldung durchreichen statt sie zu verschlucken: der
       // Validierungsfehler oben blieb genau deshalb so lange unentdeckt.
-      const detail = error.response?.data?.detail;
-      const message = typeof detail === 'string' ? detail
-        : Array.isArray(detail) ? detail.map((d) => `${(d.loc || []).slice(-1)[0]}: ${d.msg}`).join(', ')
+      // Mit Feldnamen: "Input should be a valid string" allein sagt nicht, wo.
+      const { detail, detail_liste: liste } = error.response?.data || {};
+      const message = liste ? validierungstext(liste, { mitFeld: true })
+        : typeof detail === 'string' ? detail
         : 'Anfrage konnte nicht gespeichert werden';
       toast({ title: 'Fehler', description: message, variant: 'destructive', duration: 8000 });
     }

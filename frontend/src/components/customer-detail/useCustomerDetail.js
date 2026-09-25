@@ -153,8 +153,8 @@ export default function useCustomerDetail({ customerId, apiClient, toast }) {
       let errorMessage = 'Speichern fehlgeschlagen';
       if (error.response?.data?.detail) {
         const detail = error.response.data.detail;
+        // Eine Validierungsliste kommt von `apiClient` schon als Text.
         if (typeof detail === 'string') errorMessage = detail;
-        else if (Array.isArray(detail)) errorMessage = detail.map(err => err.msg || JSON.stringify(err)).join(', ');
         else if (typeof detail === 'object') errorMessage = detail.msg || JSON.stringify(detail);
       } else if (error.message) {
         errorMessage = error.message;

@@ -13,17 +13,14 @@ Node und schickt ihn gegen einen kleinen HTTP-Server. Braucht Node und die
 `node_modules` des Frontends (im Hauptcheckout); fehlt beides, wird er
 uebersprungen.
 """
-import json
-import os
-import shutil
-import subprocess
-import tempfile
+import sys
 from pathlib import Path
 
-import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _node import api_client_laufen  # noqa: E402
 
 WURZEL = Path(__file__).resolve().parents[2]
-QUELLE = WURZEL / "frontend" / "src" / "utils" / "apiClient.js"
 TOKEN = "eyJhbGciOiJIUzI1NiJ9.geheimer-inhalt.signatur"
 
 _LAUF = r"""
@@ -54,42 +51,8 @@ console.log(JSON.stringify(aus));
 """
 
 
-def _node_modules():
-    for kandidat in [WURZEL / "frontend" / "node_modules", *(
-            p / "frontend" / "node_modules" for p in WURZEL.parents)]:
-        if (kandidat / "axios" / "package.json").exists():
-            return kandidat
-    return None
-
-
 def test_token_verschwindet_aus_antwort_und_fehler():
-    node, module = shutil.which("node"), _node_modules()
-    if not node or not module:
-        pytest.skip("Node.js oder frontend/node_modules fehlt")
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        (tmp / "apiClient.mjs").write_text(QUELLE.read_text(encoding="utf-8"), encoding="utf-8")
-        (tmp / "lauf.mjs").write_text(_LAUF, encoding="utf-8")
-        (tmp / "package.json").write_text('{"type": "module"}', encoding="utf-8")
-        verweis = tmp / "node_modules"
-        try:
-            os.symlink(module, verweis, target_is_directory=True)
-        except OSError:
-            if os.name != "nt":
-                raise
-            subprocess.run(["cmd", "/c", "mklink", "/J", str(verweis), str(module)],
-                           check=True, capture_output=True)
-        try:
-            lauf = subprocess.run([node, str(tmp / "lauf.mjs"), TOKEN], cwd=tmp,
-                                  capture_output=True, text=True, timeout=60)
-        finally:
-            # Nur den Verweis loesen, nie die node_modules dahinter anfassen.
-            if os.name == "nt" and verweis.exists():
-                os.rmdir(verweis)
-            elif verweis.is_symlink():
-                verweis.unlink()
-    assert lauf.returncode == 0, lauf.stderr[-2000:]
-    aus = json.loads(lauf.stdout.strip().splitlines()[-1])
+    aus = api_client_laufen(_LAUF, TOKEN)
 
     assert aus["server_sah_token"] == f"Bearer {TOKEN}", "der Token muss weiter gesendet werden"
     assert aus["fehler_status"] == 500

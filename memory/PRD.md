@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Validierungsfehler kommen als lesbarer Text im Toast an – 2026-09-25
 - Alte Fehlermeldungs-Tests an die Log-Regel von #113 angepasst (Audit-Befund #113, Nachtrag) – 2026-09-25
 - Keine Adminrechte per Datenbank-Einzeiler mehr in der Doku (Audit-Befund #134) – 2026-09-25
 - Ladefehler von Auswahllisten werden gemeldet (Audit-Befund #138) – 2026-09-25

@@ -1490,6 +1490,13 @@ die **einzige** axios-Instanz; ein 401 meldet ab und führt auf `/login`).
 Nach jeder Antwort schwärzt `apiClient.schwaerzeToken` den Token im
 Config-Objekt (seit 2026-09-25, AUDIT.md #114). Sonst stand er in jedem
 `console.error(err)` im Klartext.
+Eine **Validierungsliste** (422 mit `detail` als `[{loc, msg, …}]`) macht
+der Fehlerzweig zu Text: je Eintrag `msg` ohne „Value error, ", mit Komma
+getrennt (seit 2026-09-25). Die Originalliste steht daneben in
+`data.detail_liste`; wer den Feldnamen zeigen will, ruft
+`validierungstext(liste, { mitFeld: true })`. `detail` als Objekt (E-Rechnung:
+`{message, errors}`) bleibt unberührt. **Keine eigene Umwandlung mehr an der
+Aufrufstelle** — `tests/test_validierungsliste_als_text.py` sucht danach.
 Für PDFs und Downloads, die per `window.open` laufen und keinen Header setzen
 können, gibt es seit 2026-09-09 (AUDIT.md #9) ein **Download-Token**:
 `POST /auth/download-token` mit dem Zielpfad liefert ein Token, das zwei Minuten
