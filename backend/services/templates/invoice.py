@@ -27,8 +27,8 @@ def render(*, invoice, customer_name, customer_address,
         try:
             from datetime import datetime
             ordered_date = datetime.fromisoformat(ordered_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-        except Exception:
-            pass
+        except ValueError:
+            pass  # kein ISO-Datum: der Text bleibt, wie er ist
     reference = esc(invoice.get('internal_reference', ''))
     customer_number = invoice.get('customer_id', '')[:8] if invoice.get('customer_id') else ''
     customer_vat = esc(invoice.get('customer_vat_id', ''))

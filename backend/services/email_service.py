@@ -353,7 +353,7 @@ class EmailService:
         elif isinstance(quote_date, str) and quote_date:
             try:
                 quote_date = datetime.fromisoformat(quote_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except:
+            except (ValueError, TypeError):
                 pass
         
         valid_until = quote.get('valid_until', '')
@@ -362,7 +362,7 @@ class EmailService:
         elif isinstance(valid_until, str) and valid_until:
             try:
                 valid_until = datetime.fromisoformat(valid_until.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except:
+            except (ValueError, TypeError):
                 pass
         
         # Defaults
@@ -485,7 +485,7 @@ class EmailService:
         elif isinstance(order_date, str) and order_date:
             try:
                 order_date = datetime.fromisoformat(order_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except:
+            except (ValueError, TypeError):
                 pass
         
         delivery_date = order.get('delivery_date', '')
@@ -494,7 +494,7 @@ class EmailService:
         elif isinstance(delivery_date, str) and delivery_date:
             try:
                 delivery_date = datetime.fromisoformat(delivery_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except:
+            except (ValueError, TypeError):
                 pass
         
         shipping_date = order.get('shipping_date', '')
@@ -503,7 +503,7 @@ class EmailService:
         elif isinstance(shipping_date, str) and shipping_date:
             try:
                 shipping_date = datetime.fromisoformat(shipping_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except:
+            except (ValueError, TypeError):
                 pass
         
         # Defaults for empty fields
@@ -632,7 +632,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                 elif isinstance(rpt_date, str):
                     try:
                         parts.append(datetime.fromisoformat(rpt_date.replace('Z', '+00:00')).strftime('%d.%m.%Y'))
-                    except:
+                    except (ValueError, TypeError):
                         parts.append(rpt_date)
             if rpt.get('quantity'): parts.append(self._format_number(int(rpt['quantity'])))
             if rpt.get('price_per_1000') or rpt.get('sales_price_per_1000'):
@@ -1039,7 +1039,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                         elif isinstance(rpt_date_raw, str):
                             try:
                                 rpt_parts.append(datetime.fromisoformat(rpt_date_raw.replace('Z', '+00:00')).strftime('%d.%m.%Y'))
-                            except:
+                            except (ValueError, TypeError):
                                 rpt_parts.append(rpt_date_raw)
                     if rpt_qty:
                         rpt_parts.append(self._format_number(int(rpt_qty)))
@@ -1062,7 +1062,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                     elif isinstance(rpt_date_raw, str):
                         try:
                             rpt_date = datetime.fromisoformat(rpt_date_raw.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-                        except:
+                        except (ValueError, TypeError):
                             rpt_date = rpt_date_raw
                 rpt_qty = pos.get('quantity', '') or pos.get('rpt_quantity', '')
                 rpt_price = pos.get('sales_price_per_1000', '') or pos.get('rpt_price_per_1000', '')
@@ -1300,7 +1300,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                     rd = rpt.get('date', '')
                     if rd:
                         try: rpt_parts.append(datetime.fromisoformat(str(rd).replace('Z','+00:00')).strftime('%d.%m.%Y'))
-                        except: rpt_parts.append(str(rd))
+                        except (ValueError, TypeError): rpt_parts.append(str(rd))
                     if rpt.get('quantity'): rpt_parts.append(self._format_number(int(rpt['quantity'])))
                     rp = rpt.get('price_per_1000') or rpt.get('sales_price_per_1000')
                     if rp: rpt_parts.append(f"{float(rp):.2f} €/1000")

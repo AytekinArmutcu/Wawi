@@ -2393,6 +2393,13 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   `tests/test_frachtdokumente_aufraeumen.py` sucht danach. Eine gelöschte
   Fracht nimmt ihre Dokumente mit. Altbestand räumt
   `python -m scripts.cleanup_freight_docs --apply` ab.
+- **Kein stiller Fehler** (seit 2026-09-25, AUDIT.md #137). Unter `routes/`,
+  `services/` und `utils/` gibt es kein nacktes `except:` und kein
+  `except Exception: pass`. Wer einen Fehler bewusst übergeht, fängt ihn genau
+  (`except ValueError`) oder protokolliert ihn.
+  `helpers/templates.load_templates_for_items` schluckte vorher jeden
+  Ladefehler; PDF und Mail entstanden dann ohne Feldbeschriftungen, ohne jede
+  Spur. `tests/test_keine_stillen_fehler.py` sucht danach.
 - **`db or get_db()` geht nicht**: Motor-`Database`-Objekte werfen bei
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte

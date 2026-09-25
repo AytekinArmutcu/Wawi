@@ -25,7 +25,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 | [2026-03.md](prd/2026-03.md) | 12 | März 2026 |
 | [2026-04.md](prd/2026-04.md) | 73 | April 2026 |
 | [2026-08.md](prd/2026-08.md) | 68 | August 2026 |
-| [2026-09.md](prd/2026-09.md) | 123 | September 2026 |
+| [2026-09.md](prd/2026-09.md) | 124 | September 2026 |
 | [vorgeschichte.md](prd/vorgeschichte.md) | — | Rahmenkapitel, Altbestand |
 
 > Die Reihenfolge folgt jetzt dem Datum. In der alten Fassung standen
@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- Keine stillen Fehler beim Laden der Templates (Audit-Befund #137) – 2026-09-25
 - Keine Empfängeradressen und Webhook-Antworten im Log (Audit-Befund #113) – 2026-09-25
 - Schmückungen und Alt-Produktionsplan in Auskunft und Löschen (Audit-Befund #117) – 2026-09-25
 - Auskunft ohne Daten Dritter: Mitarbeiter und Provision (Audit-Befunde #115, #116) – 2026-09-25

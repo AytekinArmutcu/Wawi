@@ -1,7 +1,11 @@
 """
 Product-Template loader used during PDF rendering.
 """
+import logging
+
 from ._state import get_db
+
+logger = logging.getLogger(__name__)
 
 
 async def load_templates_for_items(items: list) -> dict:
@@ -14,7 +18,8 @@ async def load_templates_for_items(items: list) -> dict:
           "<tpl_id>:latest":    {schema},   # fallback (current template)
         }
 
-    Safe against missing/deleted templates – returns empty map on errors.
+    Safe against missing/deleted templates – returns empty map on errors,
+    logged as a warning (AUDIT.md #137).
     """
     db = get_db()
     if db is None or not items:
@@ -47,7 +52,11 @@ async def load_templates_for_items(items: list) -> dict:
                 key = f"{s.get('template_id')}:{s.get('version')}"
                 result[key] = s
         except Exception:
-            pass
+            # Weiter ohne Schnappschuesse - aber nicht mehr lautlos (AUDIT.md
+            # #137). PDF und Mail entstehen dann ohne Feldbeschriftungen, und
+            # niemand saehe, warum.
+            logger.warning("Template-Schnappschuesse nicht geladen - Belege ohne "
+                           "Feldbeschriftung moeglich", exc_info=True)
 
     # Current templates (latest fallback)
     if wanted_latest:
@@ -58,6 +67,7 @@ async def load_templates_for_items(items: list) -> dict:
             for t in tpls:
                 result[f"{t.get('id')}:latest"] = t
         except Exception:
-            pass
+            logger.warning("Produkt-Templates nicht geladen - Belege ohne "
+                           "Feldbeschriftung moeglich", exc_info=True)
 
     return result
