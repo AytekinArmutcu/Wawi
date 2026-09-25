@@ -263,3 +263,46 @@ def test_die_prozessliste_zeigt_das_passwort_nicht(viel_zu_sichern):
     liste = _prozessliste_waehrend(name, umgebung,
                                    "mongo_werkzeug mongodump --db gross --archive")
     assert PASSWORT not in liste
+
+
+# ---------------------------------------------------------------------------
+# Auch die Anleitungen (Nachtrag 2026-09-25): was dort steht, wird kopiert
+# ---------------------------------------------------------------------------
+
+#: Passwort als Argument in einem Befehl einer Anleitung: `--password …`,
+#: `-p "$MONGO…"`, `-u admin -p geheim` oder in einer URI `…:$VAR@`.
+_IN_DER_DOKU = re.compile(
+    r"--password|-p\s+[\"']?\$\{?MONGO|-u\s+\S+\s+-p\s+\S|mongodb://[^\s'\"]*:\$\{?\w+\}?@")
+
+#: Diese Dateien beschreiben Befunde und alte Staende, sie empfehlen nichts.
+_NUR_BESCHREIBUNG = {"AUDIT.md", "CLAUDE.md", "AGENTS.md"}
+
+
+def _codezeilen_der_anleitungen():
+    for datei in sorted(WURZEL.rglob("*.md")):
+        teile = datei.relative_to(WURZEL).parts
+        if (datei.name in _NUR_BESCHREIBUNG or teile[0] in ("memory", "node_modules")
+                or "node_modules" in teile or ".claude" in teile):
+            continue
+        im_block = False
+        for nr, zeile in enumerate(datei.read_text(encoding="utf-8").splitlines(), 1):
+            if zeile.lstrip().startswith("```"):
+                im_block = not im_block
+                continue
+            if im_block and not zeile.lstrip().startswith("#"):
+                yield datei.relative_to(WURZEL), nr, zeile
+
+
+def test_sucher_der_doku_findet_die_alten_befehle():
+    for alt in ('docker-compose exec mongodb mongosh -u admin -p "$MONGO_PASSWORD"',
+                '  --uri="mongodb://admin:$MONGO_PASSWORD@localhost:27017/x?authSource=admin"',
+                "  --username admin --password business_central_2024 `"):
+        assert _IN_DER_DOKU.search(alt), alt
+    assert not _IN_DER_DOKU.search("mkdir -p $BACKUP_DIR")
+    assert not _IN_DER_DOKU.search("docker-compose exec mongodb mongosh -u admin --authenticationDatabase admin")
+
+
+def test_keine_anleitung_empfiehlt_ein_passwort_als_argument():
+    treffer = [f"{d}:{nr}: {z.strip()[:90]}" for d, nr, z in _codezeilen_der_anleitungen()
+               if _IN_DER_DOKU.search(z)]
+    assert not treffer, "Passwort als Argument in einer Anleitung:\n  " + "\n  ".join(treffer)

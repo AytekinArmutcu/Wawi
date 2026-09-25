@@ -250,12 +250,18 @@ fremde Augen gehören.
 Lokal exportieren (Windows, PowerShell, lokale Wawi-Container laufen):
 
 ```powershell
-docker exec business_central_mongodb mongodump `
-  --username admin --password business_central_2024 --authenticationDatabase admin `
+# fragt nach dem Passwort (MONGO_PASSWORD aus der lokalen .env)
+docker exec -it business_central_mongodb mongodump `
+  --username admin --authenticationDatabase admin `
   --db business_central --archive=/tmp/wawi.archive --gzip
 docker cp business_central_mongodb:/tmp/wawi.archive .\wawi.archive
+docker exec business_central_mongodb rm /tmp/wawi.archive
 scp .\wawi.archive benutzer@dein-server:~/wawi.archive
 ```
+
+> Das Passwort steht **nicht** auf der Kommandozeile (AUDIT.md #107) -
+> `mongodump` fragt es ab. Bis 2026-09-25 stand hier das alte Dev-Passwort im
+> Klartext als `--password`.
 
 Auf dem Server einspielen:
 

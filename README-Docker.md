@@ -170,8 +170,11 @@ business_central/
 ## Nützliche Docker-Befehle
 
 ### Container-Management:
-> Die folgenden Befehle lesen `$MONGO_PASSWORD` aus der `.env`. In einer
-> neuen Shell zuerst `set -a; . ./.env; set +a` ausfuehren.
+> Die Datenbank-Befehle unten geben das Passwort **nie** als Argument mit
+> (`-p`, `--password`, `--uri=…:passwort@…`): Solange ein Befehl laeuft, zeigt
+> `ps` seine Argumente jedem Nutzer der Maschine (AUDIT.md #107). `mongosh`
+> fragt es interaktiv ab, Sicherung und Wiederherstellung laufen ueber
+> `deploy/mongo-zugang.sh`.
 
 ```bash
 # Status aller Services
@@ -188,7 +191,7 @@ docker-compose restart frontend
 
 # In Container-Shell
 docker-compose exec backend /bin/bash
-docker-compose exec mongodb mongosh -u admin -p "$MONGO_PASSWORD"
+docker-compose exec mongodb mongosh -u admin --authenticationDatabase admin   # fragt nach dem Passwort
 
 # Resources prüfen
 docker stats
@@ -210,18 +213,24 @@ docker-compose up -d --build
 
 ### Datenbank-Operationen:
 ```bash
-# MongoDB Shell öffnen
-docker-compose exec mongodb mongosh -u admin -p "$MONGO_PASSWORD"
+# MongoDB Shell öffnen (fragt nach dem Passwort aus der .env)
+docker-compose exec mongodb mongosh -u admin --authenticationDatabase admin
 
-# Backup erstellen
-docker-compose exec mongodb mongodump \
-  --uri="mongodb://admin:$MONGO_PASSWORD@localhost:27017/business_central?authSource=admin" \
-  --out=/data/backup
+# Das Passwort nie als Argument: `ps` zeigt es sonst jedem Nutzer der
+# Maschine (AUDIT.md #107). Der Helfer reicht es ueber die Umgebung weiter.
+# Die .env wird gelesen, nicht ausgefuehrt (wie in deploy/backup.sh).
+zugang() {
+  MONGO_PASSWORD="$(sed -n 's/^MONGO_PASSWORD=//p' .env | tail -n 1)"
+  MONGO_CONTAINER=business_central_mongodb
+  . deploy/mongo-zugang.sh
+}
 
-# Backup wiederherstellen
-docker-compose exec mongodb mongorestore \
-  --uri="mongodb://admin:$MONGO_PASSWORD@localhost:27017/business_central?authSource=admin" \
-  /data/backup/business_central
+# Backup erstellen - landet auf dem Rechner, nicht im Container
+( zugang; mongo_werkzeug mongodump --db business_central --archive --gzip ) \
+  > wawi-$(date +%F).archive.gz
+
+# Backup wiederherstellen - ueberschreibt die lokale Datenbank
+( zugang; mongo_werkzeug mongorestore --archive --gzip --drop ) < wawi-2026-09-25.archive.gz
 ```
 
 ## Fehlerbehebung
@@ -329,20 +338,13 @@ docker system df
 2. **Wöchentlich:** Full-System-Backup inkl. Volumes
 3. **Vor Updates:** Komplettes Backup
 
-### Automatisches Backup-Script:
-```bash
-#!/bin/bash
-BACKUP_DIR="/backups/$(date +%Y%m%d_%H%M%S)"
-mkdir -p $BACKUP_DIR
-
-# MongoDB Backup
-docker-compose exec -T mongodb mongodump \
-  --uri="mongodb://admin:$MONGO_PASSWORD@localhost:27017/business_central?authSource=admin" \
-  --out=$BACKUP_DIR/mongodb
-
-# Retention (30 Tage behalten)
-find /backups -mtime +30 -type d -exec rm -rf {} +
-```
+### Automatisches Backup:
+Auf dem Server gibt es dafür `deploy/backup.sh` samt Timer (verschlüsselt,
+mit Uploads, gegengelesen, rotierend) - Anleitung in
+`deploy/README-Server.md`, Abschnitt 10. Das Skript, das hier bis 2026-09-25
+stand, gab das Passwort als Argument mit (AUDIT.md #107) und schrieb die
+Sicherung in den Container statt auf den Rechner: `$BACKUP_DIR` war ein Pfad
+des Wirts, `mongodump --out` lief aber im Container.
 
 ## Updates und Wartung
 
