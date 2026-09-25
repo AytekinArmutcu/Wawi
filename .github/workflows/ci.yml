@@ -19,7 +19,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    # VORLAEUFIG: der zweite Eintrag nur fuer die Probelaeufe vor dem ersten PR.
+    branches: [main, claude/ci-und-vitest]
   workflow_dispatch:
 
 permissions:
