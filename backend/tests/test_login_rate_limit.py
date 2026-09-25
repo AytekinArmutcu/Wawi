@@ -147,9 +147,18 @@ def test_ip_aus_der_verbindung():
     assert client_ip(FakeRequest(host="203.0.113.7")) == "203.0.113.7"
 
 
-def test_ip_aus_forwarded_header_hat_vorrang():
-    """Hinter Caddy steht in request.client der Proxy - sonst haetten alle
-    Nutzer denselben Zaehler und ein Angreifer sperrte das ganze Haus aus."""
+def test_forwarded_header_zaehlt_nicht_ohne_freigabe(monkeypatch):
+    """AUDIT.md #98: wer das Backend direkt erreicht, verschaffte sich mit
+    einem erfundenen Header je Anfrage einen frischen Zaehler. Hinter Caddy
+    setzt uvicorn `request.client` selbst (`--proxy-headers`)."""
+    monkeypatch.delenv("TRUST_FORWARDED_FOR", raising=False)
+    req = FakeRequest(host="172.18.0.5", forwarded="203.0.113.7, 172.18.0.5")
+    assert client_ip(req) == "172.18.0.5"
+
+
+def test_forwarded_header_mit_freigabe(monkeypatch):
+    """Fuer einen Proxy vor einem uvicorn ohne `--proxy-headers`."""
+    monkeypatch.setenv("TRUST_FORWARDED_FOR", "1")
     req = FakeRequest(host="172.18.0.5", forwarded="203.0.113.7, 172.18.0.5")
     assert client_ip(req) == "203.0.113.7"
 

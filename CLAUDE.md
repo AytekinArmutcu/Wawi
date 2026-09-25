@@ -1562,7 +1562,13 @@ Zwei Dinge hängen daran:
   alle Nutzer in einen Topf und ein einziger Angreifer sperrte das ganze Haus
   aus. Dagegen läuft uvicorn mit `--proxy-headers --forwarded-allow-ips=*`;
   das ist nur richtig, solange das Backend keinen veröffentlichten Port hat
-  und ausschließlich über Caddy erreichbar ist.
+  und ausschließlich über Caddy erreichbar ist. `rate_limit.client_ip` liest
+  deshalb nur `request.client`. Den Header selbst wertet es seit 2026-09-25
+  nur mit `TRUST_FORWARDED_FOR=1` aus (AUDIT.md #98). Vorher las es ihn immer
+  und zuerst: Wer das Backend direkt erreichte, bekam mit jeder erfundenen
+  Adresse einen frischen Zähler. Integrationstests gegen einen lokal
+  gestarteten uvicorn funktionieren weiter, weil uvicorn `127.0.0.1`
+  standardmäßig als Proxy vertraut.
 
 `is_active` wird an **beiden** Stellen geprüft: beim Login und in
 `get_current_user`. Nur am Login zu prüfen genügte nicht — ein deaktivierter
@@ -2420,6 +2426,7 @@ cd frontend && yarn install && yarn start   # craco start, Port 3000
 | `CORS_ORIGINS` | backend | kommagetrennt; leer ⇒ `localhost:3000` + `127.0.0.1:3000` (§7) |
 | `LOGIN_MAX_FAILURES_ACCOUNT`, `LOGIN_MAX_FAILURES_IP`, `LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL`, `LOGIN_FAILURE_WINDOW_SECONDS` | backend | Login-Bremse, Defaults 10 (Konto+IP) / 50 (IP) / 100 (Konto) / 900 (§5.8) |
 | `MAIL_MAX_PER_USER`, `MAIL_WINDOW_SECONDS` | backend | Versandbremse je Nutzer, Defaults 30 / 600 (§5.9a) |
+| `TRUST_FORWARDED_FOR` | backend | nur für einen Proxy vor einem uvicorn **ohne** `--proxy-headers`; sonst leer lassen (§5.8) |
 | `REACT_APP_BACKEND_URL` | frontend (Build-Arg) | leer ⇒ relatives `/api`; nur in `utils/apiClient.js` und `utils/downloadFile.js` gelesen |
 | `TEST_ADMIN_EMAIL`, `TEST_ADMIN_PASSWORD` | tests | Test-Login |
 

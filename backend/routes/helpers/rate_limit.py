@@ -208,6 +208,10 @@ def login_sperren_aufheben(account: str) -> None:
 password_change_limiter = SlidingWindowLimiter(LOGIN_MAX_FAILURES_ACCOUNT, LOGIN_WINDOW_SECONDS)
 
 
+def _vertraue_forwarded() -> bool:
+    return (os.environ.get("TRUST_FORWARDED_FOR") or "").strip().lower() in ("1", "true", "ja", "yes")
+
+
 def client_ip(request) -> str:
     """Herkunfts-IP der Anfrage.
 
@@ -215,16 +219,20 @@ def client_ip(request) -> str:
     Korrektur teilten sich alle Nutzer einen Zaehler und ein einziger
     Angreifer sperrte damit das ganze Haus aus. uvicorn setzt ``request.client``
     aus ``X-Forwarded-For``, sobald es mit ``--proxy-headers`` und passendem
-    ``--forwarded-allow-ips`` laeuft (siehe backend/Dockerfile).
+    ``--forwarded-allow-ips`` laeuft (siehe backend/Dockerfile). Das ist der
+    vorgesehene Weg, auf dem der Header zaehlt.
 
-    Fallback auf den Header, falls jemand den Dienst ohne diese Schalter
-    startet; dann zaehlt der **linkeste** Eintrag, den der aeusserste Proxy
-    angehaengt hat.
+    Den Header selbst liest diese Funktion nur, wenn ``TRUST_FORWARDED_FOR``
+    gesetzt ist - fuer einen Betrieb hinter einem Proxy **ohne** diese
+    Schalter. Vorher las sie ihn immer und vor ``request.client`` (AUDIT.md
+    #98): wer das Backend direkt erreichte, schickte je Anfrage eine neue
+    Adresse mit und bekam je Anfrage einen frischen Zaehler.
     """
-    forwarded = request.headers.get("x-forwarded-for") if request is not None else None
-    if forwarded:
-        first = forwarded.split(",")[0].strip()
-        if first:
-            return first
+    if _vertraue_forwarded() and request is not None:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            first = forwarded.split(",")[0].strip()
+            if first:
+                return first
     client = getattr(request, "client", None)
     return getattr(client, "host", None) or "unbekannt"
