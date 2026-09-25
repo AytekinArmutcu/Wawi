@@ -2,7 +2,7 @@
 Email Service - Centralized email sending via Resend
 Supports: Sales Inquiries, Sales Quotes, Purchase Orders, Invoices
 """
-from utils.mail_guard import clean_text_block
+from utils.mail_guard import clean_text_block, nur_domain
 import logging
 import os
 import asyncio
@@ -151,9 +151,13 @@ class EmailService:
             }
 
         except Exception as e:
-            # Vollstaendig ins Log, gekuerzt an den Aufrufer - die Antwort
-            # landet als Fehlermeldung in der Oberflaeche.
-            logger.exception("E-Mail an %s fehlgeschlagen", anzeige)
+            # Ins Log nur die Domains (AUDIT.md #113): Adressen - auch die in
+            # der Fehlermeldung des Dienstes - sind personenbezogen, und das
+            # Container-Log hat keine Loeschfrist. Kein Traceback: er traegt
+            # dieselbe Meldung noch einmal. Der Aufrufer bekommt die Meldung
+            # ungekuerzt; sie landet als Fehlertext in der Oberflaeche.
+            logger.error("E-Mail an %s fehlgeschlagen: %s: %s",
+                         nur_domain(anzeige), type(e).__name__, nur_domain(e)[:500])
             return {"success": False, "reason": "send_failed", "error": str(e)[:300]}
     
     # =========================================================================

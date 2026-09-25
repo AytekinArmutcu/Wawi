@@ -115,9 +115,11 @@ async def calculate_transport_webhook(data: dict, current_user: User = Depends(g
         )
 
     if response.status_code != 200:
+        # Nicht die Antwort selbst (AUDIT.md #113): sie kann Anschriften und
+        # Namen aus der Anfrage zurueckspielen, und das Log hat keine Frist.
         logger.warning(
-            "Transport-Webhook antwortete mit HTTP %s: %s",
-            response.status_code, response.text[:500],
+            "Transport-Webhook antwortete mit HTTP %s (%s Zeichen)",
+            response.status_code, len(response.text or ""),
         )
         raise HTTPException(
             status_code=502,
@@ -131,7 +133,7 @@ async def calculate_transport_webhook(data: dict, current_user: User = Depends(g
         # Der Body geht an den Client - gekuerzt (AUDIT.md #46). Bei einem
         # inaktiven Make.com-Szenario steht dort "Accepted", bei einem Fehler
         # aber auch mal eine ganze Fehlerseite des Anbieters.
-        logger.warning("Transport-Webhook lieferte kein JSON: %s", response.text[:200])
+        logger.warning("Transport-Webhook lieferte kein JSON (%s Zeichen)", len(response.text or ""))
         return {"raw_response": response.text[:200]}
 
 

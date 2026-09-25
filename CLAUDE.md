@@ -1858,6 +1858,12 @@ Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
   Protokolleintrag, ist ein 409. Die Abweichungs-Mail sperrt je **Position**
   und ohne Protokollabgleich. Zähler im Prozess wie beim Login (`--workers 1`).
   `tests/test_versandschutz.py` hält die Reihenfolge in allen sechs fest.
+- **Ins Container-Log gehen keine Adressen** (seit 2026-09-25, AUDIT.md
+  #113). Ein gescheiterter Versand loggt `utils/mail_guard.nur_domain`
+  (`…@firma.de`) und die ebenso gekürzte Fehlermeldung, ohne Traceback. Der
+  Transport-Webhook loggt nur Status und Länge seiner Antwort, nie die Antwort
+  selbst. `tests/test_log_ohne_adressen.py` sucht nach Log-Aufrufen mit
+  `<antwort>.text`.
 - **Für `sent_emails` gibt es keine Löschfrist.** Das ist eine Entscheidung des
   Betreibers, keine Programmierfrage; sie steht offen in AUDIT.md Abschnitt C.
 
