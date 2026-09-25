@@ -244,7 +244,8 @@ def test_das_loeschen_kennt_keine_eigene_sammlungsliste():
 
 def test_die_kontakthistorie_und_die_dateien_gehen_ganz():
     """Angaben **ueber** die Person ohne Belegfunktion - samt Base64-Inhalt."""
-    assert set(loeschen.GANZ_WEG) == {"customer_history", "customer_files"}
+    # Seit AUDIT.md #117 auch die kundenspezifischen Schmueckungen.
+    assert set(loeschen.GANZ_WEG) == {"customer_history", "customer_files", "decorated_articles"}
     erfasst = {f.sammlung for f in auskunft.KUNDE}
     for sammlung in loeschen.GANZ_WEG:
         assert sammlung in erfasst, f"{sammlung} steht nicht in auskunft.KUNDE"

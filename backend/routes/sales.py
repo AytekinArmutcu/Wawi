@@ -3062,8 +3062,12 @@ async def create_decorated_article(data: DecoratedArticleCreate, current_user: U
     
     decorated_number, seq = await generate_decorated_number(data.variant_id)
     data_dict = data.dict()
-    data_dict["created_by"] = data.created_by or current_user.id
-    data_dict["created_by_name"] = data.created_by_name or f"{current_user.first_name} {current_user.last_name}".strip()
+    # Nur die ID, nie der Klarname (CLAUDE.md 5.11, AUDIT.md #117): ein
+    # gespeicherter Name ueberlebte die Pseudonymisierung des Mitarbeiters.
+    # Angezeigt wird der Name nirgends; wer ihn braucht, loest ihn mit
+    # `helpers.nutzer.mit_namen` beim Lesen auf.
+    data_dict["created_by"] = current_user.id
+    data_dict["created_by_name"] = None
     article = DecoratedArticle(
         **data_dict,
         decorated_number=decorated_number,
@@ -3081,7 +3085,8 @@ async def update_decorated_article(article_id: str, data: DecoratedArticleCreate
     existing = await db.decorated_articles.find_one({"id": article_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Decorated article not found")
-    update_data = data.dict()
+    # Wer sie angelegt hat, aendert ein Bearbeiten nicht.
+    update_data = data.dict(exclude={"created_by", "created_by_name"})
     update_data["updated_at"] = datetime.now(timezone.utc)
     await db.decorated_articles.update_one({"id": article_id}, {"$set": update_data})
     updated = await db.decorated_articles.find_one({"id": article_id}, {"_id": 0})

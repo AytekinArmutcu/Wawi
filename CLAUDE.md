@@ -2049,6 +2049,14 @@ Die Regeln stehen in `routes/helpers/loeschen.py`:
   *ist* er der Rechnungsempfänger (`customer_name = company or "Vor Nach"`).
 - **Am Beleg** gehen `contact_person`, `contacts`, `internal_notes`. **Nicht**
   `notes`: der wird gedruckt und ist Teil des Belegs (§5.6a).
+- **Schmückungen gehen mit dem Kunden** (`GANZ_WEG`, seit 2026-09-25,
+  AUDIT.md #117). `decorated_articles` sind seine Vorlagen für Zusatztexte;
+  jeder Beleg trägt seine Schmückung selbst in `item.decorations`. Der alte
+  `production_plan` zählt dagegen als Beleg, er hält den Kunden
+  pseudonymisiert. Beide stehen seitdem in `auskunft.KUNDE`, die Schmückungen
+  auch in `MITARBEITER`. Eine Schmückung speichert nur noch die ID des
+  Anlegenden, nie den Klarnamen, und den Anleger kann der Browser weder beim
+  Anlegen noch beim Bearbeiten setzen.
 - **Adressen in Protokoll und Laufzettel** (seit 2026-09-25, AUDIT.md #83):
   - Im Versandprotokoll wird `recipient` samt `co_recipients` auf die Domain
     gekürzt (`…@firma.de`, `loeschen.AUF_DOMAIN`). Die Frage „ging ein Beleg an

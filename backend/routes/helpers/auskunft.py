@@ -102,7 +102,9 @@ INTERN_IM_KUNDENEXPORT = (
 #: Auskunft geht an den Kunden bzw. Lieferanten hinaus - das sind Daten anderer
 #: Personen (Art. 15 Abs. 4). Sie verschwinden auf jeder Tiefe und aus jeder
 #: Fundstelle der beiden Tabellen (siehe `_ohne_mitarbeiter` unten).
-MITARBEITERANGABEN = ("user_email", "sales_representative")
+#: `created_by_name` steht nur noch in Alt-Eintraegen der Schmueckungen
+#: (`decorated_articles`, AUDIT.md #117) - der Klarname des Anlegenden.
+MITARBEITERANGABEN = ("user_email", "sales_representative", "created_by_name")
 
 #: Was an einer Provision nicht in die **Kunden**auskunft gehoert (AUDIT.md
 #: #115): Satz und Betrag sind eine Angabe ueber den Handelsvertreter und
@@ -134,6 +136,15 @@ KUNDE: tuple = (
 
     # Der Laufzettel kennt keine `customer_id`, nur die Kundennummer.
     Fundstelle("running_sheets", ("customer_number",), "Laufzettel"),
+    # Kundenspezifische Zusatztexte je Artikel (AUDIT.md #117). Ohne
+    # Belegfunktion - sie gehen beim Loeschen ganz (`loeschen.GANZ_WEG`); die
+    # Belege tragen ihre Schmueckung selbst (`item.decorations`).
+    Fundstelle("decorated_articles", ("customer_id",), "Kundenspezifische Schmueckungen"),
+    # Altbestand: der Produktionsplan wird heute aus den Bestellungen
+    # berechnet, die alte Sammlung aber noch gelesen - mit Kundenname und
+    # -nummer je Eintrag (AUDIT.md #117).
+    Fundstelle("production_plan", ("customer_id", "customer_number"),
+               "Produktionsplan (Altbestand)", sortierung="delivery_week"),
 
     # Ein Lagerlos traegt bis zu drei Kundenbezuege: den aktuellen, die
     # Herkunft (CLAUDE.md 5.5a) und den fuer eine geplante Auslagerung.
@@ -282,6 +293,8 @@ MITARBEITER: tuple = (
                "Von dieser Person gebucht: Musterbewegungen",
                nur=NUR_BELEGKOPF),
     Fundstelle("product_templates", ("created_by",), "Von dieser Person angelegt: Produkt-Templates",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("decorated_articles", ("created_by",), "Von dieser Person angelegt: Schmueckungen",
                nur=NUR_BELEGKOPF),
 
     # Derselbe Gedanke wie bei NUR_BELEGKOPF, eine Stufe schaerfer: die Angabe
