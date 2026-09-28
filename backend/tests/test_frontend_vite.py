@@ -37,6 +37,9 @@ def test_keine_spur_von_create_react_app():
     assert "vite" in alle and "@vitejs/plugin-react" in alle
     assert paket["scripts"]["build"] == "vite build"
     assert paket["scripts"]["start"] == "vite"
+    assert paket["scripts"]["test"] == "vitest run", "yarn test startet Vitest (die CI ruft es auf)"
+    assert "vitest" in alle and "happy-dom" in alle
+    assert "jsdom" not in alle, "jsdom zieht undici nach, das Node >= 22.19 verlangt"
     for datei in ("craco.config.js", "package-lock.json", "public/index.html"):
         assert not (FRONTEND / datei).exists(), datei
     assert "react-scripts" not in _text("yarn.lock"), "yarn.lock fuehrt noch die CRA-Kette"

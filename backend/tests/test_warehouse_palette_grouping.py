@@ -14,8 +14,13 @@ import uuid
 from datetime import datetime, timezone
 
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
-MONGO_URL = 'mongodb://localhost:27017'
-DB_NAME = 'purchase-sales-sync-business_central'
+# Dieselbe Datenbank wie das laufende Backend. Bis 2026-09-25 standen hier
+# `mongodb://localhost:27017` und ein Datenbankname aus der Emergent-Sandbox
+# fest im Code: lokal ist das die Dev-Mongo (nur ihr Passwort verhinderte das
+# Schreiben), und die angelegte Bestellung lag in einer Datenbank, die das
+# Backend nie liest - der Test konnte gar nicht gruen werden.
+MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
+DB_NAME = os.environ.get("DB_NAME", "business_central")
 
 
 class TestPaletteAutoGrouping:

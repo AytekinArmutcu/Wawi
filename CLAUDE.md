@@ -71,7 +71,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 │   ├── constants/price_calc.py   # Feste Kalkulations-Wertelisten
 │   ├── scripts/                  # create_admin.py, idempotente migrate_*.py, repair_*.py
 │   └── tests/                    # ~160 pytest-Dateien, überwiegend Integrationstests gegen
-│                                 #   laufende API; kein conftest.py, keine pytest.ini
+│                                 #   laufende API; conftest.py nur fuer die CI-Abwahl
 ├── frontend/src/
 │   ├── App.js                    # Routing + Permission-Gates (ProtectedRoute)
 │   ├── components/               # Seiten + Feature-Ordner (sales, purchase, logistics,
@@ -2826,13 +2826,51 @@ cd frontend && npx eslint --config eslint.undefcheck.mjs "src/**/*.js" "src/**/*
 ```
 
 Die Tests in `backend/tests/` sind überwiegend **Integrationstests**, die per `requests`
-gegen die laufende API sprechen — kein reines Unit-Setup, kein `conftest.py`,
-keine `pytest.ini`. Etwa 35 der ~160 Dateien sind reine Unit- oder
+gegen die laufende API sprechen — kein reines Unit-Setup, keine `pytest.ini`.
+Das `conftest.py` tut genau eines: in der CI die bekannten Altlasten abwählen
+(siehe unten). Etwa 35 der ~160 Dateien sind reine Unit- oder
 Quelltextprüfungen (Sucher wie `test_permissions`, `test_auskunft`,
-`test_versandprotokoll`). **Frontend-Tests gibt es keine**; es gibt kein
-`yarn test` und kein Testing-Library-Setup. Mit Vite wäre Vitest der
-naheliegende Weg. Es gibt keine CI —
-Build und Tests laufen nur lokal.
+`test_versandprotokoll`).
+
+**Frontend-Tests laufen mit Vitest** (seit 2026-09-25): `cd frontend && yarn test`
+(einmal) bzw. `yarn test:watch`.
+- Die Tests liegen als `*.test.js` neben dem Code, die Konfiguration steht
+  unter `test` in `vite.config.mjs`.
+- Als DOM dient **happy-dom**, nicht jsdom. jsdom zieht undici nach, das
+  Node ≥ 22.19 verlangt, und das Build-Image war älter. Dazu kommen Testing
+  Library und die jest-dom-Matcher aus `src/test/setup.js`.
+- Die ersten Tests decken ab:
+  - `apiClient` (Token, 401/403, 422-Text, Kappung),
+  - `quoteTotals`, `kundenAuswahl`, `useTableSort`,
+  - `Dashboard` (Kacheln nach Rechten, Ladefehler).
+- Eine Gegenprobe mit vier absichtlich eingebauten Fehlern hat jeden davon
+  gefunden.
+- Die Spiegeltests Python ↔ JavaScript bleiben in `backend/tests/`, weil sie
+  gegen das Backend vergleichen.
+- **Wer eine Frontend-Datei mit Logik ändert, schreibt oder erweitert den
+  Test daneben.**
+
+**CI mit GitHub Actions** (seit 2026-09-25): `.github/workflows/ci.yml`, bei
+jedem Pull Request und jedem Push auf `main`.
+
+| Job | was |
+|---|---|
+| `backend` | die **komplette** `backend/tests`-Suite gegen ein frisch gestartetes Backend, eine leere MongoDB 8.0 (Service) und einen per `create_admin.py` angelegten Zugang. Dazu die Container-Tests mit echtem `caddy:2-alpine` und `mongo:8.0` und die Spiegeltests über Node |
+| `frontend` | `no-undef`-Lint, Vitest, Produktionsbuild, Prüfung auf Source Maps |
+| `abhaengigkeiten` | `yarn audit` und `pip-audit`, **nur zur Information** (`continue-on-error`): eine neu veröffentlichte Meldung soll einen fremden PR nicht rot machen |
+
+- **`RESEND_API_KEY` ist leer**, verschickt wird nichts (§5.9). Zugangsdaten
+  im Workflow sind Wegwerfwerte für die Datenbank eines Laufs.
+- **Bekannte Altlasten:** `backend/tests/bekannt_rot.txt` listet 205 Tests,
+  die unter CI-Bedingungen rot sind. Fast alle stammen aus der Emergent-Zeit
+  und erwarten Daten, die eine leere Datenbank nicht hat. Die CI wählt sie ab
+  (`conftest.py`, nur wenn `CI` gesetzt ist), lokal laufen sie weiter.
+  **Die Liste soll schrumpfen, nie wachsen:** `test_bekannt_rot.py` hält die
+  Obergrenze fest und prüft, dass jeder Eintrag noch auf einen Test zeigt.
+  Ein neuer roter Test wird repariert, nicht eingetragen.
+- Eine CI-nahe Umgebung lokal: leere Datenbank, Backend starten,
+  `python -m scripts.create_admin`, dann `CI=1` setzen und `pytest tests/`
+  mit `REACT_APP_BACKEND_URL` und `TEST_ADMIN_*` laufen lassen.
 
 Frontend-Werkzeuge: kein `eslintConfig` und kein Lint-Script in `package.json`,
 die einzige ESLint-Konfiguration ist `eslint.undefcheck.mjs` (nur `no-undef`);
@@ -2910,7 +2948,10 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
 - **P2** Component Library / Style Guide
 - **P3** Pagination für Kunden-Historie, Gutschriften, Picklisten — die
   Belegübersichten haben sie seit 2026-09-09 (§5.10)
-- Kein Frontend-Test-Setup und keine CI (§8)
+- Die 205 Altlasten in `backend/tests/bekannt_rot.txt` aufräumen: je Datei
+  mit eigenen Testdaten reparieren oder verwerfen, wenn abgedeckt (§8)
+- Playwright-E2E für wenige Kernabläufe (Anmelden, Angebot anlegen und
+  freigeben, PDF), wenn die Altlasten abgebaut sind
 
 ---
 

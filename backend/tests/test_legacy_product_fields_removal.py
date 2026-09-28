@@ -188,7 +188,12 @@ class TestArticlesLegacyCleanup:
         assert a["has_printing"] is False
         assert a["has_bottom_width"] is False
         assert a["has_bottom_fold"] is False
-        assert a["has_header"] is True  # untouched
+        # Unveraendert mitgeschickt heisst: so gespeichert wie gesendet. Frueher
+        # stand hier fest `True` - das stimmte nur, wenn der Artikel aus dem
+        # vorigen Test stammte; wird der in der CI abgewaehlt (bekannt_rot.txt),
+        # rueckt ein Artikel mit den Vorgaben (False) nach.
+        for flag in ("has_header", "has_side_pocket", "has_folds", "has_flap"):
+            assert a[flag] is update[flag], flag
         assert not LEGACY_ARTICLE_FLAGS.intersection(a.keys())
 
     def test_add_variant_endpoint(self, client, created_article_ids):
