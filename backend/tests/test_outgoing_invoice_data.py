@@ -1,194 +1,99 @@
 """
-Test outgoing invoice data fix - AR-2026-00001 should have correct article_name, 
-customer_name, order_confirmation_number, quote_number, description, and spec fields.
+Automatische Rechnung beim Warenausgang: was an ihr stehen muss.
+
+Beim Wechsel der Fracht auf "Abgeholt" entsteht die Ausgangsrechnung
+(`warehouse._auto_create_outgoing_invoice`). Sie traegt Kunde, AB- und
+Angebotsnummer, die Fracht und je Position Produktname, Beschreibung mit
+Spezifikation und die Kernfelder; der Betrag kommt aus der AB.
+
+Bis 2026-09-28 las die Datei AR-2026-00001 der Emergent-Sandbox ("Mueller
+Verpackungen GmbH", AB-2026-00001, ANG-2026-00001). Jetzt entsteht dieselbe
+Rechnung im Test: Lieferkette, dann Warenausgang bis "Abgeholt". Dass dabei
+nur eine Rechnung entsteht, prueft test_warenausgang_eine_rechnung.py.
 """
+import re
+
 import pytest
-import requests
-import os
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
-
-@pytest.fixture(scope="module")
-def auth_token():
-    """Get authentication token"""
-    response = requests.post(f"{BASE_URL}/api/auth/login", json={
-        "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
-        "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
-    })
-    assert response.status_code == 200, f"Login failed: {response.text}"
-    return response.json().get("access_token")
+from _testdaten import BASE_URL, TIMEOUT, Testdaten, sitzung
 
 
 @pytest.fixture(scope="module")
-def api_client(auth_token):
-    """Authenticated requests session"""
-    session = requests.Session()
-    session.headers.update({
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {auth_token}"
-    })
-    return session
+def rechnung():
+    d = Testdaten(sitzung(), "TEST_Auto_Rechnung")
+    lieferant = d.lieferant()
+    lief = {"supplier_id": lieferant["id"], "supplier_name": lieferant["name"]}
+    k = d.lieferkette(positionen=[
+        d.position(d.artikel(name="TEST_Headerbeutel"), position_number=1, quantity=20000,
+                   price_per_1000=56.55, purchase_price_per_1000=30.0, material="hdpe",
+                   material_thickness=78, width=89, length=67, **lief),
+        d.position(d.artikel(name="TEST_Flachbeutel"), position_number=2, quantity=10000,
+                   price_per_1000=78.75, purchase_price_per_1000=40.0, material="ldpe",
+                   material_thickness=50, width=200, length=300, **lief),
+    ])
+    fracht_id = k["fracht"]["id"]
+    for status in ("packed", "labeled", "ready", "picked_up"):
+        r = d.s.put(f"{BASE_URL}/api/warehouse/outgoing/update-status", timeout=TIMEOUT,
+                    json={"freight_id": fracht_id, "new_status": status})
+        assert r.status_code == 200, f"{status}: {r.text}"
+    r = d.s.get(f"{BASE_URL}/api/invoices", params={"q": k["kunde"]["company"]}, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    treffer = [i for i in r.json() if i.get("freight_id") == fracht_id]
+    assert len(treffer) == 1, treffer
+    d.merken(f"/api/invoices/{treffer[0]['id']}")
+    yield treffer[0], k
+    d.aufraeumen()
+
+
+def _positionen(rechnung) -> list:
+    return sorted(rechnung[0]["items"], key=lambda i: i.get("article_name") or "")
 
 
 class TestOutgoingInvoiceDataFix:
-    """Test that outgoing invoice AR-2026-00001 has correct data after fix"""
-    
-    def test_get_outgoing_invoices_returns_data(self, api_client):
-        """GET /api/invoices returns outgoing invoices with new fields"""
-        response = api_client.get(f"{BASE_URL}/api/invoices")
-        assert response.status_code == 200
-        
-        invoices = response.json()
-        outgoing = [i for i in invoices if i.get('invoice_type') == 'outgoing']
-        assert len(outgoing) >= 1, "Should have at least one outgoing invoice"
-        print(f"Found {len(outgoing)} outgoing invoices")
-    
-    def test_invoice_ar_2026_00001_exists(self, api_client):
-        """Invoice AR-2026-00001 should exist"""
-        response = api_client.get(f"{BASE_URL}/api/invoices")
-        assert response.status_code == 200
-        
-        invoices = response.json()
-        invoice = next((i for i in invoices if i.get('invoice_number') == 'AR-2026-00001'), None)
-        assert invoice is not None, "Invoice AR-2026-00001 should exist"
-    
-    def test_invoice_has_customer_name(self, api_client):
-        """Invoice AR-2026-00001 should have customer_name populated"""
-        response = api_client.get(f"{BASE_URL}/api/invoices")
-        invoices = response.json()
-        invoice = next((i for i in invoices if i.get('invoice_number') == 'AR-2026-00001'), None)
-        
-        assert invoice is not None
-        assert invoice.get('customer_name') == 'Müller Verpackungen GmbH', \
-            f"Expected 'Müller Verpackungen GmbH', got '{invoice.get('customer_name')}'"
-        print(f"customer_name: {invoice.get('customer_name')}")
-    
-    def test_invoice_has_order_confirmation_number(self, api_client):
-        """Invoice AR-2026-00001 should have order_confirmation_number"""
-        response = api_client.get(f"{BASE_URL}/api/invoices")
-        invoices = response.json()
-        invoice = next((i for i in invoices if i.get('invoice_number') == 'AR-2026-00001'), None)
-        
-        assert invoice is not None
-        assert invoice.get('order_confirmation_number') == 'AB-2026-00001', \
-            f"Expected 'AB-2026-00001', got '{invoice.get('order_confirmation_number')}'"
-        print(f"order_confirmation_number: {invoice.get('order_confirmation_number')}")
-    
-    def test_invoice_has_quote_number(self, api_client):
-        """Invoice AR-2026-00001 should have quote_number"""
-        response = api_client.get(f"{BASE_URL}/api/invoices")
-        invoices = response.json()
-        invoice = next((i for i in invoices if i.get('invoice_number') == 'AR-2026-00001'), None)
-        
-        assert invoice is not None
-        assert invoice.get('quote_number') == 'ANG-2026-00001', \
-            f"Expected 'ANG-2026-00001', got '{invoice.get('quote_number')}'"
-        print(f"quote_number: {invoice.get('quote_number')}")
-    
-    def test_invoice_items_have_article_names(self, api_client):
-        """Invoice items should have article_name populated"""
-        response = api_client.get(f"{BASE_URL}/api/invoices")
-        invoices = response.json()
-        invoice = next((i for i in invoices if i.get('invoice_number') == 'AR-2026-00001'), None)
-        
-        assert invoice is not None
-        items = invoice.get('items', [])
-        assert len(items) == 2, f"Expected 2 items, got {len(items)}"
-        
-        # Check first item - Headerbeutel
-        assert items[0].get('article_name') == 'Headerbeutel', \
-            f"Expected 'Headerbeutel', got '{items[0].get('article_name')}'"
-        
-        # Check second item - Flachbeutel
-        assert items[1].get('article_name') == 'Flachbeutel', \
-            f"Expected 'Flachbeutel', got '{items[1].get('article_name')}'"
-        
-        print(f"Item 0 article_name: {items[0].get('article_name')}")
-        print(f"Item 1 article_name: {items[1].get('article_name')}")
-    
-    def test_invoice_items_have_descriptions_with_specs(self, api_client):
-        """Invoice items should have description with specs (dimensions, material, print)"""
-        response = api_client.get(f"{BASE_URL}/api/invoices")
-        invoices = response.json()
-        invoice = next((i for i in invoices if i.get('invoice_number') == 'AR-2026-00001'), None)
-        
-        assert invoice is not None
-        items = invoice.get('items', [])
-        
-        # Check first item description contains specs
-        desc0 = items[0].get('description', '')
-        assert '89 x 67 mm' in desc0, f"Description should contain dimensions: {desc0}"
-        assert 'HDPE' in desc0, f"Description should contain material: {desc0}"
-        assert '78' in desc0, f"Description should contain thickness: {desc0}"
-        print(f"Item 0 description: {desc0}")
-        
-        # Check second item description
-        desc1 = items[1].get('description', '')
-        assert '200 x 300 mm' in desc1, f"Description should contain dimensions: {desc1}"
-        assert 'LDPE' in desc1, f"Description should contain material: {desc1}"
-        assert '50' in desc1, f"Description should contain thickness: {desc1}"
-        print(f"Item 1 description: {desc1}")
-    
-    def test_invoice_items_have_material_fields(self, api_client):
-        """Invoice items should have material, width, length fields"""
-        response = api_client.get(f"{BASE_URL}/api/invoices")
-        invoices = response.json()
-        invoice = next((i for i in invoices if i.get('invoice_number') == 'AR-2026-00001'), None)
-        
-        assert invoice is not None
-        items = invoice.get('items', [])
-        
-        # Check first item
-        assert items[0].get('material') == 'hdpe', f"Expected 'hdpe', got '{items[0].get('material')}'"
-        assert items[0].get('width') == 89.0, f"Expected 89.0, got {items[0].get('width')}"
-        assert items[0].get('length') == 67.0, f"Expected 67.0, got {items[0].get('length')}"
-        assert items[0].get('material_thickness') == 78.0, f"Expected 78.0, got {items[0].get('material_thickness')}"
-        
-        # Check second item
-        assert items[1].get('material') == 'ldpe', f"Expected 'ldpe', got '{items[1].get('material')}'"
-        assert items[1].get('width') == 200.0, f"Expected 200.0, got {items[1].get('width')}"
-        assert items[1].get('length') == 300.0, f"Expected 300.0, got {items[1].get('length')}"
-        
-        print(f"Item 0: material={items[0].get('material')}, width={items[0].get('width')}, length={items[0].get('length')}")
-        print(f"Item 1: material={items[1].get('material')}, width={items[1].get('width')}, length={items[1].get('length')}")
-    
-    def test_invoice_gross_total_calculation(self, api_client):
-        """Invoice gross_total should be approximately 2283.10"""
-        response = api_client.get(f"{BASE_URL}/api/invoices")
-        invoices = response.json()
-        invoice = next((i for i in invoices if i.get('invoice_number') == 'AR-2026-00001'), None)
-        
-        assert invoice is not None
-        gross_total = invoice.get('gross_total', 0)
-        
-        # Expected: (1131.07 + 787.5) * 1.19 = 2283.10
-        assert 2280 < gross_total < 2290, f"Expected ~2283.10, got {gross_total}"
-        print(f"gross_total: {gross_total}")
-    
-    def test_invoice_has_freight_id(self, api_client):
-        """Invoice AR-2026-00001 should have freight_id"""
-        response = api_client.get(f"{BASE_URL}/api/invoices")
-        invoices = response.json()
-        invoice = next((i for i in invoices if i.get('invoice_number') == 'AR-2026-00001'), None)
-        
-        assert invoice is not None
-        assert invoice.get('freight_id') is not None, "freight_id should be populated"
-        print(f"freight_id: {invoice.get('freight_id')}")
-    
-    def test_article_number_is_none_as_expected(self, api_client):
-        """article_number is None because articles don't have article numbers assigned (expected)"""
-        response = api_client.get(f"{BASE_URL}/api/invoices")
-        invoices = response.json()
-        invoice = next((i for i in invoices if i.get('invoice_number') == 'AR-2026-00001'), None)
-        
-        assert invoice is not None
-        items = invoice.get('items', [])
-        
-        # Per agent note: article_number is still None because articles don't have article numbers
-        # This is expected behavior, not a bug
-        for idx, item in enumerate(items):
-            print(f"Item {idx} article_number: {item.get('article_number')} (None is expected)")
 
+    def test_invoice_is_outgoing_with_number(self, rechnung):
+        inv, _ = rechnung
+        assert inv["invoice_type"] == "outgoing"
+        assert inv["invoice_number"].startswith("AR-")
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+    def test_invoice_has_customer_name(self, rechnung):
+        inv, k = rechnung
+        assert inv["customer_name"] == k["kunde"]["company"]
+
+    def test_invoice_has_order_confirmation_number(self, rechnung):
+        inv, k = rechnung
+        assert inv["order_confirmation_number"] == k["ab"]["confirmation_number"]
+
+    def test_invoice_has_quote_number(self, rechnung):
+        inv, k = rechnung
+        assert inv["quote_number"] == k["angebot"]["quote_number"]
+
+    def test_invoice_items_have_article_names(self, rechnung):
+        assert [i["article_name"] for i in _positionen(rechnung)] == ["TEST_Flachbeutel",
+                                                                     "TEST_Headerbeutel"]
+
+    def test_invoice_items_have_descriptions_with_specs(self, rechnung):
+        """Masse, Material und Staerke im Text. Das Zahlenformat bleibt offen:
+        `build_article_description` setzt die Werte roh ein, aus dem Modell
+        kommen sie als Kommazahl ("89.0 x 67.0 mm") - offene Beobachtung,
+        Aenderungs-Log 2026-09-28. Ohne Produkteinstellungen (leere Datenbank)
+        steht das Material als Rohwert ("hdpe") statt als Label."""
+        flach, header = _positionen(rechnung)
+        assert re.search(r"89(\.0)? x 67(\.0)? mm", header["description"]), header["description"]
+        assert "HDPE" in header["description"].upper() and "78" in header["description"]
+        assert re.search(r"200(\.0)? x 300(\.0)? mm", flach["description"]), flach["description"]
+        assert "LDPE" in flach["description"].upper() and "50" in flach["description"]
+
+    def test_invoice_items_have_material_fields(self, rechnung):
+        flach, header = _positionen(rechnung)
+        assert (header["material"], header["width"], header["length"], header["material_thickness"]) \
+            == ("hdpe", 89.0, 67.0, 78.0)
+        assert (flach["material"], flach["width"], flach["length"]) == ("ldpe", 200.0, 300.0)
+
+    def test_invoice_gross_total_calculation(self, rechnung):
+        """(20.000 x 56,55 + 10.000 x 78,75) / 1.000 x 1,19."""
+        assert rechnung[0]["gross_total"] == pytest.approx((1131.0 + 787.5) * 1.19, abs=0.02)
+
+    def test_invoice_has_freight_id(self, rechnung):
+        inv, k = rechnung
+        assert inv["freight_id"] == k["fracht"]["id"]

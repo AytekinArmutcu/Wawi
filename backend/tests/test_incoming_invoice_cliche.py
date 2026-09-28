@@ -37,27 +37,31 @@ def headers():
 
 
 @pytest.fixture(scope="module")
-def order(headers):
+def stammdaten():
+    """Eigener Kunde und Lieferant (_testdaten). Frueher nahm der Test die
+    ersten vorhandenen, aus Sorge um den Nummernkreis - die ist seit dem
+    Zaehler (CLAUDE.md §5.3) erledigt; auf einer leeren Datenbank war er rot."""
+    from _testdaten import Testdaten, sitzung
+    d = Testdaten(sitzung(), "TEST_ER_Klischee")
+    yield d.kunde(), d.lieferant()
+    d.aufraeumen()
+
+
+@pytest.fixture(scope="module")
+def order(headers, stammdaten):
     """Bestellung mit zwei Positionen — eine mit Klischee, eine ohne.
 
-    Kunde und Lieferant werden bewusst **wiederverwendet** statt angelegt: ihre
-    Nummernkreise zählen Dokumente (``count + 1``), ein wieder gelöschter
-    Testdatensatz risse eine Lücke und der nächste echte Anlagevorgang liefe in
-    einen Duplicate-Key. Bestellnummern zählen dagegen ``max + 1`` — die
-    Bestellung darf deshalb am Ende weg.
+    Die Bestellung darf am Ende weg.
 
     ``color_count`` bleibt leer, damit der Klischee-Faktor 1 ist und der Test
     nicht an den Produkteinstellungen des Systems hängt.
     """
-    customers = requests.get(f"{BASE_URL}/api/customers", headers=headers, timeout=15).json()
-    suppliers = requests.get(f"{BASE_URL}/api/suppliers", headers=headers, timeout=15).json()
-    assert customers, "Test braucht mindestens einen Kunden"
-    assert suppliers, "Test braucht mindestens einen Lieferanten"
+    kunde, lieferant = stammdaten
 
     tag = uuid.uuid4().hex[:6]
     payload = {
-        "customer_id": customers[0]["id"],
-        "supplier_id": suppliers[0]["id"],
+        "customer_id": kunde["id"],
+        "supplier_id": lieferant["id"],
         "items": [
             {
                 # article_id ohne Artikel-Stammsatz: `_auto_link_articles` überspringt

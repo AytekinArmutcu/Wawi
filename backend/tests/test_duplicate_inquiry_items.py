@@ -228,7 +228,13 @@ class TestDuplicateInquiryItems:
     
     def test_same_article_different_variant_not_deduplicated(self):
         """
-        Test: Same article but different variant_name should NOT be deduplicated
+        Test: Same article, different variant should NOT be deduplicated.
+
+        Bis 2026-09-28 unterschieden sich die Positionen nur im variant_name.
+        Der zaehlt fuer die Serverregel nicht (helpers/inquiries._is_same_item:
+        Produkt plus Varianten-ID, Variantennummer oder Eigenschafts-
+        Fingerabdruck, bitgenau im Frontend gespiegelt, CLAUDE.md §5.2). Eine
+        andere Variante unterscheidet sich in ihren Eigenschaften - hier den Massen.
         """
         self.created_inquiries = []
         
@@ -244,7 +250,8 @@ class TestDuplicateInquiryItems:
                     "article_name": "Multi-Variant Article",
                     "variant_name": "Variante Klein",
                     "quantity": 10000,
-                    "material": "HDPE"
+                    "material": "HDPE",
+                    "width": 100, "length": 200
                 },
                 {
                     "position_number": 2,
@@ -252,7 +259,8 @@ class TestDuplicateInquiryItems:
                     "article_name": "Multi-Variant Article",
                     "variant_name": "Variante Gross",
                     "quantity": 20000,
-                    "material": "HDPE"
+                    "material": "HDPE",
+                    "width": 200, "length": 300
                 }
             ]
         }
@@ -266,9 +274,9 @@ class TestDuplicateInquiryItems:
         items = created.get("items", [])
         assert len(items) == 2, f"Expected 2 items (different variants), got {len(items)}"
         
-        variant_names = [item.get("variant_name") for item in items]
-        assert "Variante Klein" in variant_names
-        assert "Variante Gross" in variant_names
+        # variant_name leitet der Server aus der Variante ab - ohne variant_id
+        # bleibt er leer. Unterschieden werden die Positionen an den Massen.
+        assert sorted(float(item.get("width")) for item in items) == [100.0, 200.0]
         
         print(f"SUCCESS: Same article with different variants kept as separate items")
     
@@ -329,9 +337,14 @@ class TestDuplicateInquiryItems:
     def test_property_fingerprint_deduplication(self):
         """
         Test: Items with identical property fingerprints (all specs match) should be deduplicated
-        even without matching variant_id or article_id
+        even without matching variant_id.
+
+        Bis 2026-09-28 ohne article_id - das ist heute ein Pflichtfeld (422),
+        und verschiedene Produkte gelten nie als Dublette. material_finish ist
+        mit dem Legacy-Cleanup entfallen.
         """
         self.created_inquiries = []
+        test_article_id = f"TEST_ART_{uuid.uuid4().hex[:8]}"
         
         inquiry_data = {
             "customer_id": self.customer_id,
@@ -339,11 +352,11 @@ class TestDuplicateInquiryItems:
             "items": [
                 {
                     "position_number": 1,
+                    "article_id": test_article_id,
                     "article_name": "Headerbeutel",
                     "quantity": 10000,
                     "material": "HDPE",
                     "material_thickness": 50,
-                    "material_finish": "matt",
                     "width": 100,
                     "length": 200,
                     "print_sides": "einseitig",
@@ -352,11 +365,11 @@ class TestDuplicateInquiryItems:
                 },
                 {
                     "position_number": 2,
+                    "article_id": test_article_id,
                     "article_name": "Headerbeutel",
                     "quantity": 10000,
                     "material": "HDPE",
                     "material_thickness": 50,
-                    "material_finish": "matt",
                     "width": 100,
                     "length": 200,
                     "print_sides": "einseitig",

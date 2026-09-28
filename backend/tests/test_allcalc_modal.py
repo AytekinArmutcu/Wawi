@@ -9,11 +9,27 @@ import requests
 import os
 import json
 
+from _testdaten import Testdaten, sitzung
+
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 
-# Test inquiry with variants
-TEST_INQUIRY_ID = "a4eceb5d-69fd-4e45-bd57-19f18bbf5022"  # EA-2026-00011
-ALT_INQUIRY_ID = "83a6b1bc-d58b-4ccb-94cb-bbc37ef5611c"  # EA-2026-00013
+# Eine eigene Einkaufsanfrage mit zwei Positionen. Bis 2026-09-28 standen hier
+# die IDs von EA-2026-00011/-00013 der Emergent-Sandbox; die Tests greifen
+# weiter ueber den Namen zu, die Fixture setzt ihn fuer die Laufzeit des Moduls.
+TEST_INQUIRY_ID = None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _eigene_anfrage():
+    global TEST_INQUIRY_ID
+    d = Testdaten(sitzung(), "TEST_AllCalc")
+    ea = d.einkaufsanfrage(positionen=[
+        d.position(d.artikel(name="TEST_Flachbeutel"), position_number=1),
+        d.position(d.artikel(name="TEST_Headerbeutel"), position_number=2),
+    ])
+    TEST_INQUIRY_ID = ea["id"]
+    yield
+    d.aufraeumen()
 
 
 class TestAuth:
@@ -359,25 +375,5 @@ class TestInquiryNotFound(TestAuth):
         print("Correctly returned 404 for non-existent inquiry")
 
 
-class TestAltInquiry(TestAuth):
-    """Test with alternative inquiry EA-2026-00013"""
-    
-    def test_get_alt_inquiry(self, auth_headers):
-        """Verify alternative inquiry exists and has items with variants"""
-        response = requests.get(
-            f"{BASE_URL}/api/purchase-inquiries/{ALT_INQUIRY_ID}",
-            headers=auth_headers
-        )
-        
-        if response.status_code == 404:
-            pytest.skip("Alternative inquiry EA-2026-00013 not found")
-        
-        assert response.status_code == 200
-        data = response.json()
-        
-        print(f"Alt Inquiry: {data.get('inquiry_number')}")
-        items = data.get("items", [])
-        print(f"Items: {len(items)}")
-        for i, item in enumerate(items):
-            variants = item.get("variants", [])
-            print(f"  Item {i}: {len(variants)} variants")
+# TestAltInquiry entfernt (2026-09-28): sie pruefte nur, ob EA-2026-00013 der
+# Sandbox existiert.

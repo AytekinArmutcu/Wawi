@@ -254,7 +254,13 @@ def kunde_mit_spuren(session):
 
     # Ein Angebot mit Einkaufspreis und Lieferant an der Position - genau das,
     # was in einer Kundenauskunft nichts zu suchen hat.
-    artikel = session.get(f"{BASE_URL}/api/articles", timeout=TIMEOUT).json()
+    # Ein eigener Artikel: frueher nahm der Test den erstbesten vorhandenen.
+    # Auf einer leeren Datenbank (CI) gab es keinen, das Angebot entstand nicht,
+    # und der Test darunter scheiterte mit "keins der internen Felder kam vor".
+    r = session.post(f"{BASE_URL}/api/articles", timeout=TIMEOUT,
+                     json={"name": f"{MARKE} Produkt"})
+    assert r.status_code == 200, r.text
+    artikel = [r.json()["article"]]
     if artikel:
         session.post(f"{BASE_URL}/api/sales-quotes", timeout=TIMEOUT, json={
             "customer_id": kunde["id"], "notes": f"{MARKE} - Angebot",

@@ -46,8 +46,9 @@ def test_acht_gleichzeitige_abrufe_liefern_je_ein_ganzes_pdf(session):
         "company": f"{MARKE} GmbH", "first_name": "T", "last_name": "103"}).json()
     # Gross genug, dass die Antwort in mehreren Bloecken gestreamt wird - erst
     # dann ueberlappen Lesen des einen und Schreiben des naechsten Abrufs.
+    # Die Notiz bleibt unter der Rumpfgrenze von 20.000 Zeichen (AUDIT.md #92).
     quote = session.post(f"{BASE_URL}/api/sales-quotes", timeout=TIMEOUT, json={
-        "customer_id": kunde["id"], "notes": "Langtext " * 3000, "items": [{
+        "customer_id": kunde["id"], "notes": "Langtext " * 2000, "items": [{
             "position_number": i, "article_id": f"art-{MARKE}",
             "article_name": f"Beutel {i} " + "x" * 200,
             "quantity": 1000 + i, "price_per_1000": 50, "staffed_prices": [{"quantity": 1000 + i}]}

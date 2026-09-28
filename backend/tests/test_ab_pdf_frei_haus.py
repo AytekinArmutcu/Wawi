@@ -9,6 +9,9 @@ Features tested:
 5. AB PDF generation: business_rules.parcel_shipping.free_shipping_threshold is correctly loaded and used
 6. Backend: GET /api/order-confirmations/{id}/pdf returns valid PDF without errors
 """
+import asyncio
+from pathlib import Path
+
 import pytest
 import requests
 import os
@@ -32,20 +35,6 @@ class TestABPDFFreiHaus:
         assert login_response.status_code == 200, f"Login failed: {login_response.text}"
         token = login_response.json().get("access_token")
         self.session.headers.update({"Authorization": f"Bearer {token}"})
-    
-    def test_business_rules_free_threshold_loaded(self):
-        """Test that business_rules.parcel_shipping.free_shipping_threshold is correctly loaded"""
-        response = self.session.get(f"{BASE_URL}/api/settings/business-rules")
-        assert response.status_code == 200, f"Failed to get business rules: {response.text}"
-        
-        data = response.json()
-        parcel_shipping = data.get("parcel_shipping", {})
-        free_threshold = parcel_shipping.get("free_shipping_threshold")
-        
-        # Should have a free_shipping_threshold (default 900 if not set)
-        assert free_threshold is not None, "free_shipping_threshold should be set"
-        assert isinstance(free_threshold, (int, float)), "free_shipping_threshold should be a number"
-        print(f"✓ free_shipping_threshold loaded: {free_threshold}")
     
     def test_get_order_confirmations_list(self):
         """Test GET /api/order-confirmations returns list"""
@@ -227,13 +216,47 @@ class TestABPDFFreiHaus:
         print(f"✓ AB detail endpoint working for {data.get('confirmation_number')}")
 
 
+# Die Logik stand frueher im Modal selbst, seit dem Zerlegen im Hook. Der
+# Pfad zeigte auf die Emergent-Sandbox (/app/frontend/...).
+HOOK = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "components"
+        / "sales" / "quote" / "useTransportCalculator.js")
+
+
+class _FakeRegeln:
+    def __init__(self, dok):
+        self.dok = dok
+
+    async def find_one(self, *args, **kwargs):
+        return self.dok
+
+
+class _FakeDb:
+    def __init__(self, dok):
+        self.business_rules = _FakeRegeln(dok)
+
+
+@pytest.mark.parametrize("regeln,erwartet", [
+    (None, 900.0),                                                       # leere Datenbank
+    ({"cliche_cost_rounding": {}}, 900.0),                               # Block nie gespeichert
+    ({"parcel_shipping": {"free_shipping_threshold": 1200}}, 1200.0),    # gepflegt
+    ({"parcel_shipping": {"free_shipping_threshold": "viel"}}, 900.0),   # unlesbar
+])
+def test_freigrenze_mit_vorgabe(regeln, erwartet):
+    """Frueher: "GET /business-rules enthaelt free_shipping_threshold" - auf
+    einer leeren Datenbank steht dort nichts, der Block entsteht erst beim
+    Speichern. Entscheidend ist, was die Belege rechnen: ohne gepflegten Wert
+    gilt FREI_HAUS_SCHWELLE (900 EUR)."""
+    from routes.helpers.pricing import load_frei_haus_schwelle
+    assert asyncio.run(load_frei_haus_schwelle(_FakeDb(regeln))) == erwartet
+
+
 class TestTransportCalculatorRadioBehavior:
     """Test TransportCalculatorModal radio behavior code review"""
     
     def test_code_review_radio_behavior(self):
         """Code review: Verify updateComboAddon implements radio behavior for both modes"""
         # Read the TransportCalculatorModal.js file
-        modal_path = "/app/frontend/src/components/sales/quote/TransportCalculatorModal.js"
+        modal_path = HOOK
         
         with open(modal_path, 'r') as f:
             content = f.read()
@@ -250,7 +273,7 @@ class TestTransportCalculatorRadioBehavior:
     
     def test_code_review_saved_data_loading(self):
         """Code review: Verify saved data loading only keeps last selection"""
-        modal_path = "/app/frontend/src/components/sales/quote/TransportCalculatorModal.js"
+        modal_path = HOOK
         
         with open(modal_path, 'r') as f:
             content = f.read()
@@ -259,7 +282,7 @@ class TestTransportCalculatorRadioBehavior:
         assert "lastKi" in content, "lastKi variable not found - needed for keeping only last selection"
         
         # Check for the pattern that only sets the last selection
-        assert "setTransportSelectedAddons({ [lastKi]:" in content or "setTransportSelectedAddons({[lastKi]:" in content, \
+        assert "{ [lastKi]:" in content or "{[lastKi]:" in content, \
             "Pattern for setting only last selection not found"
         
         print("✓ Saved data loading only keeps the LAST selection (radio behavior)")

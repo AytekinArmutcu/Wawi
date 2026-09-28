@@ -9,12 +9,19 @@ import requests
 import os
 from datetime import datetime
 
+from _testdaten import Testdaten, sitzung
+
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 if not BASE_URL:
     BASE_URL = "http://localhost:8001"
 
-# Test quote ID provided for testing
-TEST_QUOTE_ID = "ef29318e-794e-4bc3-817c-5a3be98543cb"
+@pytest.fixture(scope="module")
+def quote_id():
+    """Ein eigenes Angebot. Frueher die feste ID eines Angebots aus der
+    Emergent-Sandbox - auf einer leeren Datenbank 404."""
+    d = Testdaten(sitzung(), "TEST_Transportdaten")
+    yield d.angebot()["id"]
+    d.aufraeumen()
 
 
 class TestTransportCalculationData:
@@ -38,15 +45,15 @@ class TestTransportCalculationData:
             "Content-Type": "application/json"
         }
     
-    def test_01_quote_exists(self, headers):
+    def test_01_quote_exists(self, headers, quote_id):
         """Test that the test quote exists"""
-        response = requests.get(f"{BASE_URL}/api/sales-quotes/{TEST_QUOTE_ID}", headers=headers)
+        response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}", headers=headers)
         assert response.status_code == 200, f"Quote not found: {response.text}"
         quote = response.json()
-        assert quote["id"] == TEST_QUOTE_ID
+        assert quote["id"] == quote_id
         print(f"Quote found: {quote['quote_number']}")
     
-    def test_02_save_transport_calculation_data(self, headers):
+    def test_02_save_transport_calculation_data(self, headers, quote_id):
         """Test saving transport_calculation_data to quote"""
         test_data = {
             "plz": "12",
@@ -79,7 +86,7 @@ class TestTransportCalculationData:
         }
         
         response = requests.put(
-            f"{BASE_URL}/api/sales-quotes/{TEST_QUOTE_ID}",
+            f"{BASE_URL}/api/sales-quotes/{quote_id}",
             headers=headers,
             json={"transport_calculation_data": test_data}
         )
@@ -87,7 +94,7 @@ class TestTransportCalculationData:
         print("Successfully saved transport_calculation_data")
         
         # Verify the data was saved
-        get_response = requests.get(f"{BASE_URL}/api/sales-quotes/{TEST_QUOTE_ID}", headers=headers)
+        get_response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}", headers=headers)
         assert get_response.status_code == 200
         quote = get_response.json()
         
@@ -101,9 +108,9 @@ class TestTransportCalculationData:
         
         print(f"Verified saved data - PLZ: {saved_data['plz']}, Combinations: {len(saved_data['combinations'])}, Results: {len(saved_data['results'])}")
     
-    def test_03_retrieve_transport_calculation_data(self, headers):
+    def test_03_retrieve_transport_calculation_data(self, headers, quote_id):
         """Test that saved transport_calculation_data can be retrieved"""
-        response = requests.get(f"{BASE_URL}/api/sales-quotes/{TEST_QUOTE_ID}", headers=headers)
+        response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}", headers=headers)
         assert response.status_code == 200
         quote = response.json()
         
@@ -118,10 +125,10 @@ class TestTransportCalculationData:
         
         print(f"Retrieved transport_calculation_data successfully - PLZ: {data['plz']}")
     
-    def test_04_clear_transport_calculation_data(self, headers):
+    def test_04_clear_transport_calculation_data(self, headers, quote_id):
         """Test clearing transport_calculation_data by setting to null"""
         response = requests.put(
-            f"{BASE_URL}/api/sales-quotes/{TEST_QUOTE_ID}",
+            f"{BASE_URL}/api/sales-quotes/{quote_id}",
             headers=headers,
             json={"transport_calculation_data": None}
         )
@@ -129,14 +136,14 @@ class TestTransportCalculationData:
         print("Successfully cleared transport_calculation_data")
         
         # Verify the data was cleared
-        get_response = requests.get(f"{BASE_URL}/api/sales-quotes/{TEST_QUOTE_ID}", headers=headers)
+        get_response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}", headers=headers)
         assert get_response.status_code == 200
         quote = get_response.json()
         
         assert quote["transport_calculation_data"] is None, f"transport_calculation_data not cleared, got: {quote.get('transport_calculation_data')}"
         print("Verified transport_calculation_data is null")
     
-    def test_05_save_again_after_clear(self, headers):
+    def test_05_save_again_after_clear(self, headers, quote_id):
         """Test that transport_calculation_data can be saved again after clearing"""
         test_data = {
             "plz": "80",
@@ -159,29 +166,19 @@ class TestTransportCalculationData:
         }
         
         response = requests.put(
-            f"{BASE_URL}/api/sales-quotes/{TEST_QUOTE_ID}",
+            f"{BASE_URL}/api/sales-quotes/{quote_id}",
             headers=headers,
             json={"transport_calculation_data": test_data}
         )
         assert response.status_code == 200, f"Failed to save transport_calculation_data after clear: {response.text}"
         
         # Verify
-        get_response = requests.get(f"{BASE_URL}/api/sales-quotes/{TEST_QUOTE_ID}", headers=headers)
+        get_response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}", headers=headers)
         quote = get_response.json()
         
         assert quote["transport_calculation_data"] is not None
         assert quote["transport_calculation_data"]["plz"] == "80"
         print("Successfully saved transport_calculation_data after clearing")
-    
-    def test_06_cleanup_clear_data(self, headers):
-        """Cleanup: Clear the test data"""
-        response = requests.put(
-            f"{BASE_URL}/api/sales-quotes/{TEST_QUOTE_ID}",
-            headers=headers,
-            json={"transport_calculation_data": None}
-        )
-        assert response.status_code == 200
-        print("Cleanup: Cleared transport_calculation_data")
 
 
 if __name__ == "__main__":

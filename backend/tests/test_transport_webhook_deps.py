@@ -65,21 +65,13 @@ def helpers():
     return module
 
 
-def test_webhook_url_falls_back_to_default(helpers, monkeypatch):
-    monkeypatch.delenv("MAKE_TRANSPORT_WEBHOOK_URL", raising=False)
-    assert helpers.get_transport_webhook_url() == helpers.DEFAULT_TRANSPORT_WEBHOOK_URL
-    assert helpers.DEFAULT_TRANSPORT_WEBHOOK_URL.startswith("https://")
-
+# Eine Vorgabe-URL gibt es seit 2026-09-09 nicht mehr (AUDIT.md #9): ohne
+# Variable - auch mit leerer - meldet der Endpunkt 503. Das prueft
+# test_webhook_secrets.py; hier bleibt nur, dass die Variable gelesen wird.
 
 def test_webhook_url_honours_env_override(helpers, monkeypatch):
     monkeypatch.setenv("MAKE_TRANSPORT_WEBHOOK_URL", "https://example.invalid/hook")
     assert helpers.get_transport_webhook_url() == "https://example.invalid/hook"
-
-
-def test_webhook_url_ignores_empty_env(helpers, monkeypatch):
-    """Leere Variable darf nicht zu einer leeren URL führen."""
-    monkeypatch.setenv("MAKE_TRANSPORT_WEBHOOK_URL", "")
-    assert helpers.get_transport_webhook_url() == helpers.DEFAULT_TRANSPORT_WEBHOOK_URL
 
 
 # ---------------------------------------------------------------------------

@@ -172,11 +172,12 @@ class TestPDFService:
     def test_pdf_service_frei_haus_logic(self):
         """Verify PDF service shows '0,00 € (Frei Haus)' for combos above threshold"""
         # This is a code verification test - we check the pdf_service.py logic
-        import sys
-        sys.path.insert(0, '/app/backend')
+        from pathlib import Path
+        # Frueher der Sandbox-Pfad /app/backend/...
         
         # Read the pdf_service.py file and verify the is_free logic
-        with open('/app/backend/services/pdf_service.py', 'r') as f:
+        pdf_service = Path(__file__).resolve().parents[1] / "services" / "pdf_service.py"
+        with open(pdf_service, 'r', encoding='utf-8') as f:
             content = f.read()
         
         # Check for the Frei-Haus display logic

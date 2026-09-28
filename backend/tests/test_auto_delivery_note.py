@@ -267,67 +267,9 @@ class TestDeliveryNotePDF:
         print(f"✓ PDF generated successfully, size: {len(content)} bytes")
 
 
-class TestExistingDeliveryNoteData:
-    """Tests to verify existing auto-created delivery note data"""
-    
-    def test_existing_freight_has_delivery_note_id(self, auth_headers):
-        """Verify existing freight cb248fc1-... has delivery_note_id"""
-        freight_id = "cb248fc1-66b8-4cfc-b897-9c698d30c2ee"
-        
-        response = requests.get(f"{BASE_URL}/api/registered-freight/{freight_id}", headers=auth_headers)
-        
-        if response.status_code == 404:
-            pytest.skip("Test freight not found in database")
-        
-        assert response.status_code == 200
-        freight = response.json()
-        
-        assert freight.get("delivery_note_id") == "fb23864f-dc80-4817-82f5-75d6bf25b125", \
-            f"Expected delivery_note_id fb23864f-..., got: {freight.get('delivery_note_id')}"
-        
-        print(f"✓ Existing freight has correct delivery_note_id")
-    
-    def test_existing_auto_note_ls_2026_00004(self, auth_headers):
-        """Verify existing auto-created delivery note LS-2026-00004"""
-        note_id = "fb23864f-dc80-4817-82f5-75d6bf25b125"
-        
-        response = requests.get(f"{BASE_URL}/api/delivery-notes/{note_id}", headers=auth_headers)
-        
-        if response.status_code == 404:
-            pytest.skip("Test delivery note not found in database")
-        
-        assert response.status_code == 200
-        note = response.json()
-        
-        # Verify all expected fields
-        assert note["delivery_note_number"] == "LS-2026-00004"
-        assert note["customer_name"] == "Test Kunde GmbH"
-        assert note["recipient_name"] == "Test Kunde GmbH"
-        assert note["recipient_address"] == "Hauptstr. 1"
-        assert note["recipient_city"] == "Berlin"
-        assert note["recipient_zip"] == "10115"
-        assert note["status"] == "erstellt"
-        assert "Automatisch erstellt aus Fracht" in note.get("notes", "")
-        assert len(note["items"]) >= 1
-        assert note["items"][0]["article_name"] == "Headerbeutel 250x300"
-        assert note["items"][0]["quantity"] == 5000
-        
-        print(f"✓ Existing auto-created delivery note verified: {note['delivery_note_number']}")
-    
-    def test_freight_without_delivery_note_id(self, auth_headers):
-        """Verify some freights exist without delivery_note_id (older data)"""
-        response = requests.get(f"{BASE_URL}/api/registered-freight", headers=auth_headers)
-        assert response.status_code == 200
-        
-        freights = response.json()
-        freights_without_note = [f for f in freights if not f.get("delivery_note_id")]
-        
-        # Should have at least 1 freight without delivery_note_id (older data)
-        assert len(freights_without_note) >= 1, \
-            "Expected at least 1 freight without delivery_note_id (older data before feature)"
-        
-        print(f"✓ Found {len(freights_without_note)} freight(s) without delivery_note_id (older data)")
-
+# TestExistingDeliveryNoteData: entfernt 2026-09-28 - prueft nur Daten der Emergent-
+# Sandbox (feste Fracht- und LS-IDs, Frachten von vor dem Feature). Das automatische
+# Anlegen pruefen die Klassen oben.
 
 class TestDeliveryNotesListAPI:
     """Tests for delivery notes list API"""

@@ -7,17 +7,12 @@ Auch prüfen: Purchase Inquiry → Sales Quote.
 """
 import os
 import asyncio
+import pytest
 import requests
 
-API = os.environ.get("REACT_APP_BACKEND_URL")
-if not API:
-    # Fallback: load from frontend/.env
-    with open("/app/frontend/.env") as f:
-        for line in f:
-            if line.startswith("REACT_APP_BACKEND_URL="):
-                API = line.split("=", 1)[1].strip()
-                break
-API = (API or "").rstrip("/")
+from _testdaten import Testdaten, sitzung
+
+API = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 BASE = f"{API}/api"
 
 
@@ -35,23 +30,20 @@ def hdr(tok):
     return {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
 
 
-def get_test_ids(tok):
-    r = requests.get(f"{BASE}/customers", headers=hdr(tok))
-    assert r.ok
-    data = r.json()
-    items = data if isinstance(data, list) else data.get("items", data.get("customers", []))
-    cust_id = items[0]["id"]
-    r = requests.get(f"{BASE}/articles", headers=hdr(tok))
-    assert r.ok
-    data = r.json()
-    arts = data if isinstance(data, list) else data.get("items", data.get("articles", []))
-    art_id = arts[0]["id"]
-    return cust_id, art_id
+@pytest.fixture(scope="module")
+def daten():
+    """Eigener Kunde und eigenes Produkt. Frueher nahm der Test den
+    erstbesten vorhandenen Kunden und das erstbeste Produkt - auf einer leeren
+    Datenbank gab es keins (IndexError), und der erste Kunde ist dort der
+    Lager-Kunde."""
+    d = Testdaten(sitzung(), "TEST_Konvertierung")
+    yield d
+    d.aufraeumen()
 
 
-def test_conversion_carries_material_look_and_print_motif():
+def test_conversion_carries_material_look_and_print_motif(daten):
     tok = login()
-    cust_id, art_id = get_test_ids(tok)
+    cust_id, art_id = daten.kunde()["id"], daten.artikel()["id"]
 
     # 1) Create Sales Inquiry with material_look + print_motif
     inquiry_payload = {
@@ -114,14 +106,15 @@ def test_conversion_carries_material_look_and_print_motif():
                     print("✓ Sales Inquiry → Purchase Inquiry: Felder übernommen")
 
     # 4) Approve quote and convert to purchase order
-    # Approve
+    # Freigeben: Positionen markieren, dann der eigene Endpunkt. Den Status
+    # direkt per PUT auf "approved" zu setzen, lehnt der Server seit AUDIT.md #4
+    # ab (409) - so haette sich die Freigabe samt Summen umgehen lassen.
     qpatch = dict(quote)
-    qpatch["status"] = "approved"
-    qpatch["approved"] = True
-    # Items need approved=True
     for it in qpatch["items"]:
         it["approved"] = True
     r = requests.put(f"{BASE}/sales-quotes/{quote_id}", json=qpatch, headers=hdr(tok))
+    assert r.ok, f"items: {r.text}"
+    r = requests.post(f"{BASE}/sales-quotes/{quote_id}/approve", headers=hdr(tok))
     assert r.ok, f"approve: {r.text}"
 
     r = requests.post(

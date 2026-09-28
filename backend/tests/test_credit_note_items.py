@@ -33,19 +33,26 @@ def api_client(auth_token):
 
 @pytest.fixture(scope="module")
 def test_invoice(api_client):
-    """Get an existing outgoing invoice with items for testing"""
-    response = api_client.get(f"{BASE_URL}/api/invoices")
-    assert response.status_code == 200
-    invoices = response.json()
-    
-    # Find an outgoing invoice with items that's not cancelled/storniert
-    for inv in invoices:
-        if (inv.get('invoice_type') == 'outgoing' and 
-            inv.get('status') not in ['storniert', 'cancelled'] and
-            len(inv.get('items', [])) > 0):
-            return inv
-    
-    pytest.skip("No suitable outgoing invoice found for testing")
+    """Eine eigene Ausgangsrechnung mit zwei Positionen.
+
+    Frueher nahm das Fixture die erstbeste vorhandene Rechnung und uebersprang
+    sonst - auf einer leeren Datenbank (CI) liefen damit sieben der acht Tests
+    gar nicht, nur der Listentest fiel auf (bis 2026-09-28)."""
+    from _testdaten import Testdaten, sitzung
+    d = Testdaten(sitzung(), "TEST_GS_Positionen")
+    kunde = d.kunde()
+    r = api_client.post(f"{BASE_URL}/api/invoices", json={
+        "invoice_type": "outgoing", "customer_id": kunde["id"], "payment_terms": "net_30",
+        "items": [
+            {"article_name": "TEST_Beutel A", "quantity": 10000, "price_per_1000": 50.0,
+             "total_price": 500.0, "tax_rate": 19.0},
+            {"article_name": "TEST_Beutel B", "quantity": 5000, "price_per_1000": 80.0,
+             "total_price": 400.0, "tax_rate": 19.0},
+        ]})
+    assert r.status_code in (200, 201), r.text
+    d.merken(f"/api/invoices/{r.json()['id']}")
+    yield r.json()
+    d.aufraeumen()
 
 
 class TestCreditNoteItemsBackend:

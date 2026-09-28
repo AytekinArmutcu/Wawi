@@ -271,8 +271,12 @@ class TestConfirmPayment:
         invoice = invoice_response.json()
         assert invoice.get("status") == "paid"
         assert invoice.get("skonto_applied") == True
-        assert invoice.get("paid_amount") == payment_data["amount"]
-    
+        # paid_amount ist das Getilgte: Zahlung + gewaehrter Skonto (CLAUDE.md
+        # §5.6a, AUDIT.md #68). Frueher stand hier nur der Barbetrag - dann
+        # schlug der Dialog nach der Zahlung den Skonto noch als Rest vor.
+        assert invoice.get("paid_amount") == pytest.approx(
+            payment_data["amount"] + result["skonto_amount"], abs=0.01)
+
     def test_full_payment_without_skonto(self, api_client, test_customer):
         """Full payment without skonto should also set status to paid"""
         # Create fresh invoice

@@ -8,8 +8,9 @@ import requests
 import os
 import uuid
 
+from _testdaten import Testdaten, sitzung
+
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
-PURCHASE_INQUIRY_ID_WITH_VARIANTS = "71387205-517e-4735-b82c-365163c44fa0"  # EA-2026-00002
 
 @pytest.fixture(scope="module")
 def auth_token():
@@ -30,112 +31,53 @@ def auth_headers(auth_token):
     }
 
 
+@pytest.fixture(scope="module")
+def daten():
+    d = Testdaten(sitzung(), "TEST_Variantenpruefung")
+    yield d
+    d.aufraeumen()
+
+
+@pytest.fixture(scope="module")
+def anfrage_mit_varianten(daten):
+    """Eigene Einkaufsanfrage mit zwei Varianten, denen EK, Lieferant und
+    Lieferzeit fehlen. Bis 2026-09-28 stand hier EA-2026-00002 der Sandbox."""
+    ea = daten.einkaufsanfrage(positionen=[daten.position(daten.artikel(), variants=[
+        {"label": "10.000", "quantity": 10000, "is_base": True},
+        {"label": "20.000", "quantity": 20000},
+    ])])
+    return ea["id"]
+
+
 class TestVariantValidation:
-    """Tests for variant-level validation during conversion to quote"""
+    """Varianten vorhanden: geprueft wird je Variante, nicht die Position."""
 
-    def test_get_purchase_inquiry_with_variants(self, auth_headers):
-        """Verify EA-2026-00002 exists and has variants"""
-        response = requests.get(
-            f"{BASE_URL}/api/purchase-inquiries/{PURCHASE_INQUIRY_ID_WITH_VARIANTS}",
-            headers=auth_headers
-        )
-        assert response.status_code == 200, f"Failed to get inquiry: {response.text}"
-        
-        inquiry = response.json()
-        assert inquiry.get("inquiry_number") == "EA-2026-00002", "Wrong inquiry"
-        
-        # Check items have variants
-        items = inquiry.get("items", [])
-        assert len(items) > 0, "No items in inquiry"
-        
-        first_item = items[0]
-        variants = first_item.get("variants", [])
-        print(f"Item has {len(variants)} variants")
-        
-        return inquiry
+    def test_get_purchase_inquiry_with_variants(self, daten, anfrage_mit_varianten):
+        ea = daten.lesen(f"/api/purchase-inquiries/{anfrage_mit_varianten}")
+        assert ea["inquiry_number"].startswith("EA-")
+        assert len(ea["items"][0]["variants"]) == 2
 
-    def test_variant_structure(self, auth_headers):
-        """Verify variants have required fields: purchase_price_per_1000, supplier_id, delivery_time"""
-        response = requests.get(
-            f"{BASE_URL}/api/purchase-inquiries/{PURCHASE_INQUIRY_ID_WITH_VARIANTS}",
-            headers=auth_headers
-        )
-        assert response.status_code == 200
-        
-        inquiry = response.json()
-        items = inquiry.get("items", [])
-        first_item = items[0]
-        variants = first_item.get("variants", [])
-        
-        assert len(variants) > 0, "No variants found"
-        
-        for vi, v in enumerate(variants):
-            print(f"Variant {vi}: label={v.get('label')}, EK={v.get('purchase_price_per_1000')}, supplier={v.get('supplier_id')}, delivery={v.get('delivery_time_min')}-{v.get('delivery_time_max')}")
-            # At least one variant should have data if EA was properly set up
-        
-        return variants
+    def test_variant_structure(self, daten, anfrage_mit_varianten):
+        for v in daten.lesen(f"/api/purchase-inquiries/{anfrage_mit_varianten}")["items"][0]["variants"]:
+            for feld in ("purchase_price_per_1000", "supplier_id", "delivery_time_min",
+                         "delivery_time_max"):
+                assert feld in v, feld
 
-    def test_conversion_succeeds_with_complete_variants(self, auth_headers):
-        """Test that conversion succeeds when all variants have EK, Lieferant, Lieferzeit"""
-        # First, ensure all variants are complete
-        response = requests.get(
-            f"{BASE_URL}/api/purchase-inquiries/{PURCHASE_INQUIRY_ID_WITH_VARIANTS}",
-            headers=auth_headers
-        )
-        assert response.status_code == 200
-        
-        inquiry = response.json()
-        items = inquiry.get("items", [])
-        
-        # Ensure all variants have required fields
-        updated_items = []
-        for item in items:
-            item_copy = dict(item)
-            variants = item_copy.get("variants", [])
-            if variants:
-                updated_variants = []
-                for vi, v in enumerate(variants):
-                    v_copy = dict(v)
-                    # Ensure each variant has required fields
-                    if not v_copy.get("purchase_price_per_1000"):
-                        v_copy["purchase_price_per_1000"] = 50.0 + (vi * 5)
-                    if not v_copy.get("supplier_id"):
-                        v_copy["supplier_id"] = "test-supplier-id"
-                        v_copy["supplier_name"] = "Test Supplier"
-                    if not v_copy.get("delivery_time_min") and not v_copy.get("delivery_time_max"):
-                        v_copy["delivery_time_min"] = 2
-                        v_copy["delivery_time_max"] = 4
-                    updated_variants.append(v_copy)
-                item_copy["variants"] = updated_variants
-            updated_items.append(item_copy)
-        
-        # Update the inquiry with complete variant data
-        update_response = requests.put(
-            f"{BASE_URL}/api/purchase-inquiries/{PURCHASE_INQUIRY_ID_WITH_VARIANTS}",
-            headers=auth_headers,
-            json={"items": updated_items}
-        )
-        assert update_response.status_code == 200, f"Failed to update inquiry: {update_response.text}"
-        
-        # Now attempt conversion - should succeed
-        convert_response = requests.post(
-            f"{BASE_URL}/api/purchase-inquiries/{PURCHASE_INQUIRY_ID_WITH_VARIANTS}/convert-to-quote",
-            headers=auth_headers
-        )
-        
-        # Either success (200) or already converted (400 with different message)
-        print(f"Conversion response: {convert_response.status_code} - {convert_response.text}")
-        
-        # If status is 200, it succeeded
-        # If status is 400, check the error message
-        if convert_response.status_code == 400:
-            error = convert_response.json()
-            error_detail = error.get("detail", "")
-            # If error is about missing fields, test fails
-            # If error is something else (like already converted), that's okay
-            assert "Pflichtfelder fehlen" not in error_detail, f"Conversion failed due to missing fields: {error_detail}"
-        else:
-            assert convert_response.status_code == 200, f"Unexpected status: {convert_response.status_code}"
+    def test_conversion_succeeds_with_complete_variants(self, daten, anfrage_mit_varianten):
+        lieferant = daten.lieferant()
+        ea = daten.lesen(f"/api/purchase-inquiries/{anfrage_mit_varianten}")
+        for vi, v in enumerate(ea["items"][0]["variants"]):
+            v.update(purchase_price_per_1000=50.0 + vi * 5, supplier_id=lieferant["id"],
+                     supplier_name=lieferant["name"], delivery_time_min=2, delivery_time_max=4)
+        r = requests.put(f"{BASE_URL}/api/purchase-inquiries/{anfrage_mit_varianten}",
+                         headers=daten.s.headers, json={"items": ea["items"]})
+        assert r.status_code == 200, r.text
+        r = requests.post(f"{BASE_URL}/api/purchase-inquiries/{anfrage_mit_varianten}/convert-to-quote",
+                          headers=daten.s.headers)
+        # Vorher liess der Test auch ein 400 durch, solange es nicht um
+        # Pflichtfelder ging. Mit vollstaendigen Varianten muss es klappen.
+        assert r.status_code == 200, r.text
+        daten.merken(f"/api/sales-quotes/{r.json()['quote_id']}")
 
 
 class TestConversionValidationErrors:
