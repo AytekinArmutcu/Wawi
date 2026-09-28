@@ -2529,6 +2529,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (`utils/tax.resolve_tax_case` ↔ `frontend/src/utils/taxRate.js`) und die
   DATEV-Kontenvorbelegung (`routes/helpers/datev.py` ↔ `settings/BusinessRulesPage.js`)
   existieren doppelt. Änderungen immer beidseitig.
+- **Maße, Stärken und Gewichte im Beleg über `utils/format.masszahl`**
+  (seit 2026-09-28): „89“ statt „89.0“, „12,5“ statt „12.5“. Das Modell führt
+  Maße als Kommazahl; roh eingesetzt stand „89.0 x 67.0 mm / HDPE 78.0 µ“ auf
+  Rechnung, Angebot, AB und Bestellung. Die Mails behalten
+  `email_service._fmt_dim` (auch EN/TR, dort wäre das Komma falsch).
+  `tests/test_masszahlen.py`.
 - **Beträge nie neu ausrechnen**: Rechnungssummen kommen aus
   `utils/tax.document_totals` (inkl. Klischee, mit Steuerfall) — im Backend über
   `routes/helpers/betraege.invoice_totals`/`invoice_gross`, die den Kunden

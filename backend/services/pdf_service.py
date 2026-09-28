@@ -11,7 +11,7 @@ from typing import Optional
 from services.pdf_security import (
     esc, esc_multiline, restricted_url_fetcher,
 )
-from utils.format import money_de
+from utils.format import masszahl, money_de
 from utils.pricing import (compute_position_total, invoice_line_amounts,
                           transport_lines)
 
@@ -447,7 +447,7 @@ class PDFService:
         for field, label in EXTRA_DIM_FIELDS:
             val = item.get(field)
             if val:
-                extra_dims.append(f"{label}: {esc(val)} mm")
+                extra_dims.append(f"{label}: {esc(masszahl(val))} mm")
         return extra_dims
 
     def _build_item_specs(
@@ -467,7 +467,8 @@ class PDFService:
         width = item.get('width')
         length_val = item.get('length')
         if width or length_val:
-            specs.append(f"{esc(width) or '-'} x {esc(length_val) or '-'} mm")
+            # masszahl: das Modell fuehrt Masse als Kommazahl ("89.0").
+            specs.append(f"{esc(masszahl(width)) or '-'} x {esc(masszahl(length_val)) or '-'} mm")
 
         # Extra dimensions
         extra_dims = self._build_extra_dims(item)
@@ -477,7 +478,7 @@ class PDFService:
         # 2. Weight per 1000
         weight = item.get('weight_per_1000')
         if weight:
-            specs.append(f"{esc(weight)} kg/1000")
+            specs.append(f"{esc(masszahl(weight))} kg/1000")
 
         # 3. Material + thickness
         material_raw = (item.get('material') or '').lower()
@@ -489,7 +490,7 @@ class PDFService:
             mat_str = material_display
             thickness = item.get('material_thickness')
             if thickness:
-                mat_str += f" {esc(thickness)} µ"
+                mat_str += f" {esc(masszahl(thickness))} µ"
             # Material-Optik anhängen
             mat_look = item.get('material_look')
             if mat_look:
@@ -508,7 +509,7 @@ class PDFService:
                 self._tr_prop(translations, 'material_types', cm_mat)
                 or cm_mat.upper()
             )
-            cm_thick = esc(cm.get('thickness'))
+            cm_thick = esc(masszahl(cm.get('thickness')))
             if cm_mat and cm_thick:
                 specs.append(f"+ {cm_display} {cm_thick} µ")
 

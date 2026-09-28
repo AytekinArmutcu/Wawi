@@ -17,6 +17,25 @@ def number_de(value, decimals: int = 2) -> str:
     return formatted.replace(",", "\x00").replace(".", ",").replace("\x00", ".")
 
 
+def masszahl(value) -> str:
+    """Mass, Staerke oder Gewicht fuer einen deutschen Beleg.
+
+    ``89.0`` → ``89``, ``12.5`` → ``12,5``, hoechstens drei Nachkommastellen.
+    Das Datenmodell fuehrt Masse als Kommazahl; roh eingesetzt stand
+    "89.0 x 67.0 mm" auf Rechnung und Angebot (bis 2026-09-28). Text, der
+    keine Zahl ist, bleibt wie er ist; ``None`` und ``""`` werden leer.
+    """
+    if value is None or value == "":
+        return ""
+    try:
+        zahl = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if zahl.is_integer():
+        return str(int(zahl))
+    return f"{zahl:.3f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
 def money_de(value, currency: str = "EUR") -> str:
     """1234.5 → ``1.234,50 EUR``"""
     return f"{number_de(value)} {currency}".strip()

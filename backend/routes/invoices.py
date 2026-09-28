@@ -46,7 +46,7 @@ from .helpers import (
 from utils.pricing import (calculate_item_cliche, effective_quantity,
                           invoice_position_price, positions_without_price,
                           resolve_cliche_multiplier)
-from utils.format import kunden_anzeige
+from utils.format import kunden_anzeige, masszahl
 
 import logging
 
@@ -2217,21 +2217,23 @@ async def build_article_description(item: dict, db=None) -> str:
     # 1. Dimensions
     w, ln = item.get('width'), item.get('length')
     if w or ln:
-        lines.append(f"{w or '-'} x {ln or '-'} mm")
+        # masszahl: das Modell fuehrt Masse als Kommazahl - roh stand hier
+        # "89.0 x 67.0 mm" auf der Rechnung (bis 2026-09-28).
+        lines.append(f"{masszahl(w) or '-'} x {masszahl(ln) or '-'} mm")
 
     # Extra dimensions
     extras = []
     for field, lbl in EXTRA_DIM_FIELDS:
         v = item.get(field)
         if v:
-            extras.append(f"{lbl}: {v} mm")
+            extras.append(f"{lbl}: {masszahl(v)} mm")
     if extras:
         lines.append(" | ".join(extras))
 
     # 2. Weight
     weight = item.get('weight_per_1000')
     if weight:
-        lines.append(f"{weight} kg/1.000")
+        lines.append(f"{masszahl(weight)} kg/1.000")
 
     # 3. Material + thickness
     mat = item.get('material')
@@ -2240,7 +2242,7 @@ async def build_article_description(item: dict, db=None) -> str:
         thickness = item.get('material_thickness')
         mat_str = mat_display
         if thickness:
-            mat_str += f" {thickness} µ"
+            mat_str += f" {masszahl(thickness)} µ"
         # Material-Optik anhängen, falls vorhanden
         mat_look = item.get('material_look')
         if mat_look:
@@ -2258,7 +2260,7 @@ async def build_article_description(item: dict, db=None) -> str:
         cm_display = label('material_types', cm_mat) or cm_mat.upper()
         cm_thick = cm.get('thickness')
         if cm_mat and cm_thick:
-            lines.append(f"+ {cm_display} {cm_thick} µ")
+            lines.append(f"+ {cm_display} {masszahl(cm_thick)} µ")
 
     # 4. Print
     print_parts = []
