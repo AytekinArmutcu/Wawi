@@ -71,7 +71,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 │   ├── constants/price_calc.py   # Feste Kalkulations-Wertelisten
 │   ├── scripts/                  # create_admin.py, idempotente migrate_*.py, repair_*.py
 │   └── tests/                    # ~160 pytest-Dateien, überwiegend Integrationstests gegen
-│                                 #   laufende API; conftest.py nur fuer die CI-Abwahl
+│                                 #   laufende API; Testdaten ueber tests/_testdaten.py
 ├── frontend/src/
 │   ├── App.js                    # Routing + Permission-Gates (ProtectedRoute)
 │   ├── components/               # Seiten + Feature-Ordner (sales, purchase, logistics,
@@ -2840,8 +2840,7 @@ cd frontend && npx eslint --config eslint.undefcheck.mjs "src/**/*.js" "src/**/*
 
 Die Tests in `backend/tests/` sind überwiegend **Integrationstests**, die per `requests`
 gegen die laufende API sprechen — kein reines Unit-Setup, keine `pytest.ini`.
-Das `conftest.py` tut genau eines: in der CI die bekannten Altlasten abwählen
-(siehe unten). Etwa 35 der ~160 Dateien sind reine Unit- oder
+Etwa 35 der ~160 Dateien sind reine Unit- oder
 Quelltextprüfungen (Sucher wie `test_permissions`, `test_auskunft`,
 `test_versandprotokoll`).
 
@@ -2874,16 +2873,32 @@ jedem Pull Request und jedem Push auf `main`.
 
 - **`RESEND_API_KEY` ist leer**, verschickt wird nichts (§5.9). Zugangsdaten
   im Workflow sind Wegwerfwerte für die Datenbank eines Laufs.
-- **Bekannte Altlasten:** `backend/tests/bekannt_rot.txt` listet 205 Tests,
-  die unter CI-Bedingungen rot sind. Fast alle stammen aus der Emergent-Zeit
-  und erwarten Daten, die eine leere Datenbank nicht hat. Die CI wählt sie ab
-  (`conftest.py`, nur wenn `CI` gesetzt ist), lokal laufen sie weiter.
-  **Die Liste soll schrumpfen, nie wachsen:** `test_bekannt_rot.py` hält die
-  Obergrenze fest und prüft, dass jeder Eintrag noch auf einen Test zeigt.
-  Ein neuer roter Test wird repariert, nicht eingetragen.
+- **Jeder Test bringt seine Daten selbst mit** (seit 2026-09-28). Die CI
+  läuft gegen eine leere Datenbank; wer vorhandene Kunden, feste IDs oder
+  „mindestens einen Lieferanten“ voraussetzt, ist dort rot. Dafür gibt es
+  `backend/tests/_testdaten.py`:
+  - `Testdaten(sitzung(), "TEST_Marke")` mit `kunde()`, `interessent()`,
+    `lieferant()`, `artikel()`, `position()`, `angebot()`,
+    `verkaufsanfrage()`, `einkaufsanfrage()`, `varianten()`, `freigeben()`,
+    `bestellen()`,
+  - `lieferkette()` für die ganze Kette bis zum Lieferschein (AB,
+    Wareneingang, Fracht), optional mit Laufzettel,
+  - `merken(pfad)` und `aufraeumen()`: abgeräumt wird in umgekehrter
+    Reihenfolge über die API. Was die API absichtlich nicht löscht (ein
+    bestelltes Angebot, eine bezahlte Rechnung), bleibt mit der Marke stehen.
+
+  Bis 2026-09-28 wählte die CI 205 solcher Altlasten aus der Emergent-Zeit
+  über eine Liste ab. Sie sind umgebaut oder, wo abgedeckt, entfernt; die
+  Liste gibt es nicht mehr. **Ein roter Test wird repariert, nicht
+  abgewählt.**
+- **Kein Test ruft `send-email` mit Empfänger auf** (§5.9):
+  `tests/test_tests_versenden_nicht.py` sucht per AST danach. Ohne
+  Empfänger antwortet der Endpunkt mit 400, bevor er etwas rendert - so
+  lässt sich prüfen, dass es ihn gibt.
 - Eine CI-nahe Umgebung lokal: leere Datenbank, Backend starten,
-  `python -m scripts.create_admin`, dann `CI=1` setzen und `pytest tests/`
-  mit `REACT_APP_BACKEND_URL` und `TEST_ADMIN_*` laufen lassen.
+  `python -m scripts.create_admin`, dann `pytest tests/` mit
+  `REACT_APP_BACKEND_URL`, `MONGO_URL`/`DB_NAME` (für die wenigen Tests mit
+  Datenbankzugriff) und `TEST_ADMIN_*` laufen lassen.
 
 Frontend-Werkzeuge: kein `eslintConfig` und kein Lint-Script in `package.json`,
 die einzige ESLint-Konfiguration ist `eslint.undefcheck.mjs` (nur `no-undef`);
@@ -2980,10 +2995,12 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
 - **P2** Component Library / Style Guide
 - **P3** Pagination für Kunden-Historie, Gutschriften, Picklisten — die
   Belegübersichten haben sie seit 2026-09-09 (§5.10)
-- Die 205 Altlasten in `backend/tests/bekannt_rot.txt` aufräumen: je Datei
-  mit eigenen Testdaten reparieren oder verwerfen, wenn abgedeckt (§8)
+- Übersprungene Tests in der CI durchsehen (zuletzt 124): ein Teil
+  überspringt, weil ein Fixture auf vorhandene Daten wartet - so liefen in
+  `test_credit_note_items` sieben von acht Tests nie. Mit `_testdaten`
+  umbauen wie die Altlasten (§8)
 - Playwright-E2E für wenige Kernabläufe (Anmelden, Angebot anlegen und
-  freigeben, PDF), wenn die Altlasten abgebaut sind
+  freigeben, PDF)
 
 ---
 

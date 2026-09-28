@@ -3,9 +3,10 @@
 # Laeuft bei jedem Pull Request und bei jedem Push auf main. Drei Jobs:
 #
 #   backend        - die komplette Suite unter backend/tests gegen ein frisch
-#                    gestartetes Backend und eine leere MongoDB. Die bekannten
-#                    Altlasten waehlt backend/tests/conftest.py ab
-#                    (bekannt_rot.txt), sonst laeuft alles.
+#                    gestartetes Backend und eine leere MongoDB. Abgewaehlt
+#                    wird nichts: die Altlasten aus der Emergent-Zeit sind
+#                    seit 2026-09-28 abgebaut, jeder Test bringt seine Daten
+#                    selbst mit (backend/tests/_testdaten.py).
 #   frontend       - no-undef-Lint, Vitest, Produktionsbuild, keine Source Maps.
 #   abhaengigkeiten - yarn audit und pip-audit. Nur zur Information: der Job
 #                    bleibt gruen, Meldungen erscheinen als Warnung und in der

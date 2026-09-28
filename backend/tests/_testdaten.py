@@ -2,8 +2,8 @@
 
 Die alten Suiten aus der Emergent-Zeit setzten Daten voraus: feste IDs der
 Sandbox, "mindestens einen Lieferanten", `ANG-2026-00007`. Auf einer leeren
-Datenbank (CI) waren sie deshalb rot (`bekannt_rot.txt`). Wer so einen Test
-umbaut, legt seine Daten hierueber an:
+Datenbank (CI) waren sie deshalb rot; bis 2026-09-28 standen 205 davon in einer
+Abwahlliste. Neue Tests legen ihre Daten hierueber an:
 
     @pytest.fixture(scope="module")
     def daten():

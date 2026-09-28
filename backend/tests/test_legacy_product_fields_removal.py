@@ -201,8 +201,8 @@ class TestArticlesLegacyCleanup:
         assert a["has_bottom_fold"] is False
         # Unveraendert mitgeschickt heisst: so gespeichert wie gesendet. Frueher
         # stand hier fest `True` - das stimmte nur, wenn der Artikel aus dem
-        # vorigen Test stammte; wird der in der CI abgewaehlt (bekannt_rot.txt),
-        # rueckt ein Artikel mit den Vorgaben (False) nach.
+        # vorigen Test stammte; wurde der abgewaehlt (bis 2026-09-28 stand er in
+        # der Abwahlliste der CI), rueckte ein Artikel mit den Vorgaben nach.
         for flag in ("has_header", "has_side_pocket", "has_folds", "has_flap"):
             assert a[flag] is update[flag], flag
         assert not LEGACY_ARTICLE_FLAGS.intersection(a.keys())
