@@ -2324,8 +2324,14 @@ ein gültiges Ergebnis und kein Fehler.
 > später angelegter Laufzettel fehlte ihr, und mit ihm Lieferbedingung,
 > Zahlungstext und „Bestellt von“ auf der Rechnung. Die kopierte ID ist nur
 > noch Rückfall für Altbestand ohne Angebotsbezug.
-> `tests/test_rechnung_laufzettel_spaet.py`. Die **automatische Rechnung** beim
-> Warenausgang übernimmt diese drei Felder gar nicht (offen).
+> `tests/test_rechnung_laufzettel_spaet.py`.
+>
+> **Welche Angaben eine Rechnung aus dem Laufzettel bekommt, steht einmal**:
+> `helpers/laufzettel.rechnungsangaben(laufzettel, kunde)` – Lieferbedingung,
+> Zahlungstext, „Bestellt von“ (`contact_person`), **Laufzettel vor
+> Kundenstamm**. Beide Vorbelegungen und die **automatische Rechnung beim
+> Warenausgang** nutzen ihn (seit 2026-09-28; die automatische setzte die
+> Felder vorher gar nicht, und die AB-Vorbelegung nahm den Kundenstamm zuerst).
 
 | Stelle | was sie zeigt |
 |---|---|

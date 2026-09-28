@@ -43,6 +43,43 @@ def test_spaeter_laufzettel_kommt_an(kette, art):
     assert data["ordered_by"] == LAUFZETTEL["contact_person"]
 
 
+def test_automatische_rechnung_traegt_die_angaben(kette):
+    """Die Rechnung beim Warenausgang ("Abgeholt") setzte die drei Felder bis
+    2026-09-28 gar nicht - auch mit Laufzettel nicht."""
+    d, fracht_id = kette["d"], kette["fracht"]["id"]
+    for status in ("packed", "labeled", "ready", "picked_up"):
+        r = d.s.put(f"{BASE_URL}/api/warehouse/outgoing/update-status", timeout=TIMEOUT,
+                    json={"freight_id": fracht_id, "new_status": status})
+        assert r.status_code == 200, f"{status}: {r.text}"
+    r = d.s.get(f"{BASE_URL}/api/invoices", params={"q": kette["kunde"]["company"]}, timeout=TIMEOUT)
+    rechnung = next(i for i in r.json() if i.get("freight_id") == fracht_id)
+    d.merken(f"/api/invoices/{rechnung['id']}")
+    assert rechnung["delivery_terms"] == LAUFZETTEL["delivery_terms"]
+    assert rechnung["payment_method_text"] == LAUFZETTEL["payment_terms"]
+    assert rechnung["ordered_by"] == LAUFZETTEL["contact_person"]
+
+
+@pytest.mark.parametrize("laufzettel,kunde,erwartet", [
+    ({"delivery_terms": "LZ", "payment_terms": "LZ-Zahlung", "contact_person": "LZ-Person"},
+     {"delivery_terms": "K", "payment_terms_text": "K-Zahlung"},
+     {"delivery_terms": "LZ", "payment_method_text": "LZ-Zahlung", "ordered_by": "LZ-Person"}),
+    (None, {"delivery_terms": "K", "payment_terms_text": "K-Zahlung"},
+     {"delivery_terms": "K", "payment_method_text": "K-Zahlung", "ordered_by": ""}),
+    (None, None, {"delivery_terms": "", "payment_method_text": "", "ordered_by": ""}),
+])
+def test_laufzettel_vor_kundenstamm(laufzettel, kunde, erwartet):
+    """Die Regel steht einmal (helpers/laufzettel.rechnungsangaben). Vorher nahm
+    die AB-Vorbelegung zuerst den Kundenstamm, die aus dem Lieferschein zuerst
+    den Laufzettel."""
+    import os
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    os.environ.setdefault("JWT_SECRET", "nur-fuer-den-test-0123456789abcdef0123456789")
+    from routes.helpers.laufzettel import rechnungsangaben
+    assert rechnungsangaben(laufzettel, kunde) == erwartet
+
+
 def test_die_verpackung_kennt_den_laufzettel_nicht(kette):
     """Die Voraussetzung des Falls: an der Verpackung steht keine ID -
     gefunden wird der Laufzettel trotzdem, ueber das Angebot."""

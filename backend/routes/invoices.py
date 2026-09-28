@@ -33,7 +33,7 @@ from .helpers import (
     generate_storno_number,
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers, inline_pdf,
-    laufzettel_zu_beleg,
+    laufzettel_zu_beleg, rechnungsangaben,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     invoice_gross, invoice_totals,
     auskunft, loeschen, mit_namen,
@@ -2512,21 +2512,11 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     da_country = dn.get("recipient_country", "")
 
     # Payment terms from running sheet or customer
-    payment_text = ""
-    delivery_terms = ""
-    ordered_by = ""
-    if running_sheet:
-        payment_text = running_sheet.get("payment_terms") or running_sheet.get("payment_method_text", "")
-        delivery_terms = running_sheet.get("delivery_terms", "")
-        ordered_by = running_sheet.get("ordered_by") or running_sheet.get("contact_person", "")
-
-    customer_vat = ""
-    if customer:
-        customer_vat = customer.get("vat_id") or customer.get("tax_number", "")
-        if not delivery_terms:
-            delivery_terms = customer.get("delivery_terms", "")
-        if not payment_text:
-            payment_text = customer.get("payment_terms_text", "")
+    angaben = rechnungsangaben(running_sheet, customer)
+    payment_text = angaben["payment_method_text"]
+    delivery_terms = angaben["delivery_terms"]
+    ordered_by = angaben["ordered_by"]
+    customer_vat = (customer or {}).get("vat_id") or (customer or {}).get("tax_number", "")
 
     # Generate article descriptions and resolve article numbers for all items
     for item in invoice_items:
@@ -2659,28 +2649,17 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
             da_city = f'{billing.get("zip", "")} {billing.get("city", "")}'.strip()
             da_country = billing.get("country", "")
 
-    # Payment info from customer
-    payment_text = ""
-    delivery_terms = ""
-    ordered_by = ""
-    customer_vat = ""
-    if customer:
-        customer_vat = customer.get("vat_id") or customer.get("tax_number", "")
-        delivery_terms = customer.get("delivery_terms", "")
-        payment_text = customer.get("payment_terms_text", "")
+    customer_vat = (customer or {}).get("vat_id") or (customer or {}).get("tax_number", "")
 
     # Load running sheet for additional info
     running_sheet = None
     quote_id = ab.get("sales_quote_id")
     if quote_id:
         running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
-    if running_sheet:
-        if not payment_text:
-            payment_text = running_sheet.get("payment_terms") or running_sheet.get("payment_method_text", "")
-        if not delivery_terms:
-            delivery_terms = running_sheet.get("delivery_terms", "")
-        if not ordered_by:
-            ordered_by = running_sheet.get("ordered_by") or running_sheet.get("contact_person", "")
+    angaben = rechnungsangaben(running_sheet, customer)
+    payment_text = angaben["payment_method_text"]
+    delivery_terms = angaben["delivery_terms"]
+    ordered_by = angaben["ordered_by"]
 
     # Foil weight from items
     total_weight = 0
