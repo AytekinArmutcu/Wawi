@@ -50,3 +50,23 @@ def test_weasyprint_findet_harfbuzz_subset():
     except OSError as exc:  # pragma: no cover
         pytest.skip(f"WeasyPrint-Bibliotheken fehlen: {exc}")
     assert ffi.harfbuzz_subset is not None
+
+
+def test_eigenes_stylesheet_von_weasyprint_ohne_warnung(caplog):
+    """WeasyPrint 70 bringt `::note-call` & Co. mit (CSS Notes). cssselect2
+    0.8.0 kennt sie nicht, und jeder Start und jedes PDF schrieb drei
+    Warnungen "Invalid or unsupported selector" ins Log - obwohl WeasyPrint
+    selbst nur cssselect2 >=0.8 verlangt. Ab 0.9 ist Ruhe."""
+    try:
+        from weasyprint import HTML
+    except OSError as exc:  # pragma: no cover
+        pytest.skip(f"WeasyPrint-Bibliotheken fehlen: {exc}")
+    from services.pdf_security import restricted_url_fetcher
+
+    with caplog.at_level("WARNING", logger="weasyprint"):
+        try:
+            HTML(string="<p>Text</p>", url_fetcher=restricted_url_fetcher).write_pdf()
+        except (OSError, AttributeError) as exc:  # pragma: no cover
+            pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
+    selektoren = [r.getMessage() for r in caplog.records if "selector" in r.getMessage()]
+    assert not selektoren
