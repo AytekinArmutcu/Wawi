@@ -23,6 +23,9 @@ MINDESTENS = {
     # Quadratische Laufzeit bei langen Domainnamen, erreichbar ueber EmailStr
     # (test_domainpruefung_schnell.py).
     "idna": ("3.15", "PYSEC-2026-215"),
+    # TLS-Pruefung bei Umlautdomains (httpx -> Make.com-Webhooks) und nie
+    # geleerter stderr der Prozess-Pool-Worker (nutzen wir nicht).
+    "anyio": ("4.14.2", "CVE-2026-63374, CVE-2026-64847"),
 }
 
 
