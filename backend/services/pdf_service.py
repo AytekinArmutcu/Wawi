@@ -49,6 +49,24 @@ EXTRA_DIM_FIELDS = [
     ('flap', 'Klappe'),
 ]
 
+#: Frachtzeile und Transporttabelle des Angebots je Belegsprache. Bis
+#: 2026-09-28 stand beides auch im englischen und tuerkischen PDF deutsch.
+FRACHT_TEXTE = {
+    "de": {"fracht": "Frachtkosten", "kombination": "Kombination", "warenwert": "Warenwert",
+           "transport": "Transportkosten", "frei": "Frei Haus", "palette": "Europalette",
+           "ab": "ab"},
+    "en": {"fracht": "Freight costs", "kombination": "Combination", "warenwert": "Goods value",
+           "transport": "Transport costs", "frei": "free delivery", "palette": "Euro pallet",
+           "ab": "from"},
+    "tr": {"fracht": "Nakliye bedeli", "kombination": "Kombinasyon", "warenwert": "Mal bedeli",
+           "transport": "Nakliye maliyeti", "frei": "ücretsiz teslimat", "palette": "Euro palet",
+           "ab": "min."},
+}
+
+
+def fracht_texte(sprache: str) -> dict:
+    return FRACHT_TEXTE.get(sprache) or FRACHT_TEXTE["de"]
+
 
 class PDFService:
     """Centralized PDF generation service"""
@@ -672,7 +690,7 @@ class PDFService:
                 <tr>
                     <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600; color: {primary};">{pos_counter}</td>
                     <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
-                        <div style="font-weight: 600; color: #1f2937;">Frachtkosten</div>
+                        <div style="font-weight: 600; color: #1f2937;">{fracht_texte(sprache)['fracht']}</div>
                         {anbieter_div}
                     </td>
                     <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">1</td>
@@ -1055,7 +1073,7 @@ class PDFService:
         gross_total = net_total + tax_total
 
         transport_table_html = self._build_transport_table_html(
-            quote, business_rules, primary, customer_data,
+            quote, business_rules, primary, customer_data, language=language,
         )
 
         return sales_quote_tpl.render(
@@ -1167,8 +1185,10 @@ class PDFService:
     def _build_transport_table_html(
         self, quote: dict, business_rules: dict = None,
         primary: str = PRIMARY_COLOR, customer_data: dict = None,
+        language: str = "de",
     ) -> str:
         """Build transport calculation table for the PDF"""
+        t = fracht_texte(language)
         tcd = quote.get("transport_calculation_data")
         if not tcd:
             return ""
@@ -1214,7 +1234,8 @@ class PDFService:
 
         combo_selections = tcd.get("combo_selections", {})
 
-        fmt_eur = betrag
+        def fmt_eur(wert):
+            return betrag(wert, language)
 
         # `transport_calculation_data` ist am Angebot ein freies dict und über
         # `PUT /sales-quotes/{id}` ungeprüft beschreibbar (AUDIT.md #74). Texte
@@ -1242,7 +1263,7 @@ class PDFService:
 
             # Determine transport cost display
             if is_free:
-                cost_display = '<span style="color: #16a34a; font-weight: 600;">0,00 € (Frei Haus)</span>'
+                cost_display = f'<span style="color: #16a34a; font-weight: 600;">{fmt_eur(0)} ({t["frei"]})</span>'
             elif sel and zahl(sel.get("finalPrice", 0)) > 0:
                 fp = zahl(sel["finalPrice"])
                 base_name = esc(sel.get("baseName", ""))
@@ -1255,9 +1276,9 @@ class PDFService:
                 palette = zahl(sel.get("palette", 0))
                 if palette > 0:
                     if base_name:
-                        parts.append(f'{base_name} → Europalette: {fmt_eur(palette)}')
+                        parts.append(f'{base_name} → {t["palette"]}: {fmt_eur(palette)}')
                     else:
-                        parts.append(f'Europalette: {fmt_eur(palette)}')
+                        parts.append(f'{t["palette"]}: {fmt_eur(palette)}')
                 elif base_name:
                     parts.append(f'{base_name}: {fmt_eur(zahl(sel.get("basePrice", 0)))}')
                 if express > 0:
@@ -1268,11 +1289,11 @@ class PDFService:
                     results, label, target_keys, min_threshold,
                 )
                 if cheapest is not None:
-                    cost_display = f'<span style="color: #374151;">ab {fmt_eur(cheapest)}</span>'
+                    cost_display = f'<span style="color: #374151;">{t["ab"]} {fmt_eur(cheapest)}</span>'
                 else:
                     cost_display = '<span style="color: #9ca3af;">–</span>'
 
-            value_str = betrag(value)
+            value_str = fmt_eur(value)
             bg = "background: #f0fdf4;" if is_free else ""
             bold = "font-weight: 600;" if combo.get("isAll") else ""
 
@@ -1287,9 +1308,9 @@ class PDFService:
                 <table style="width: 100%; border-collapse: collapse; font-size: 8px;">
                     <thead>
                         <tr style="background: #f3f4f6;">
-                            <th style="padding: 4px 6px; text-align: left; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">Kombination</th>
-                            <th style="padding: 4px 6px; text-align: right; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">Warenwert</th>
-                            <th style="padding: 4px 6px; text-align: right; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">Transportkosten</th>
+                            <th style="padding: 4px 6px; text-align: left; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">{t['kombination']}</th>
+                            <th style="padding: 4px 6px; text-align: right; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">{t['warenwert']}</th>
+                            <th style="padding: 4px 6px; text-align: right; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">{t['transport']}</th>
                         </tr>
                     </thead>
                     <tbody>{rows_html}</tbody>
