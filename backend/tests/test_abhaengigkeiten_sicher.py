@@ -1,0 +1,53 @@
+"""Keine Laufzeit-Abhaengigkeit unter einer Version mit bekannter Luecke.
+
+Die CI meldet `pip-audit` nur als Warnung (Job "Abhaengigkeiten"), damit eine
+neue Meldung nicht jeden Pull Request rot faerbt. Was einmal behoben ist, soll
+aber nicht still zurueckkommen - etwa ueber ein `pip freeze` aus einer alten
+Umgebung (CLAUDE.md §8). Deshalb steht hier je Paket die Mindestversion, ab
+der die am 2026-09-25 gemeldete Luecke geschlossen ist.
+"""
+from pathlib import Path
+
+import pytest
+
+REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements.txt"
+
+#: Paket -> (Mindestversion, Meldung). Nur nach oben aendern.
+MINDESTENS = {
+    # varLib schreibt beliebige Dateien; WeasyPrint nutzt nur das Subsetting.
+    "fonttools": ("4.60.2", "CVE-2025-66034"),
+}
+
+
+def _version(text: str) -> tuple:
+    teile = []
+    for teil in text.split("."):
+        ziffern = "".join(z for z in teil if z.isdigit())
+        teile.append(int(ziffern or 0))
+    return tuple(teile)
+
+
+def _gepinnt() -> dict:
+    pins = {}
+    for zeile in REQUIREMENTS.read_text(encoding="utf-8").splitlines():
+        zeile = zeile.split("#", 1)[0].strip()
+        if "==" in zeile:
+            name, version = zeile.split("==", 1)
+            pins[name.strip().lower().replace("_", "-")] = version.strip()
+    return pins
+
+
+def test_versionsvergleich():
+    assert _version("70.0") > _version("68.1")
+    assert _version("4.14.2") > _version("4.10.0")
+    assert _version("0.2.3.post1") >= _version("0.2.3")
+
+
+@pytest.mark.parametrize("paket", sorted(MINDESTENS))
+def test_keine_bekannte_luecke(paket):
+    mindestens, meldung = MINDESTENS[paket]
+    pins = _gepinnt()
+    assert paket in pins, f"{paket} fehlt in requirements.txt"
+    assert _version(pins[paket]) >= _version(mindestens), (
+        f"{paket} {pins[paket]} liegt unter {mindestens} ({meldung})"
+    )
