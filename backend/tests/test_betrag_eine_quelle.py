@@ -456,15 +456,15 @@ def test_angebots_html_steuerfrei_nennt_den_grund():
         {"quote_number": "ANG-TEST", "items": [BELEG_POSITION]}, STEUERFREI)
     assert "MwSt. (19%)" not in html, "der feste Satz steht noch im Belegtext"
     assert "innergemeinschaftliche Lieferung" in html
-    assert "1000.00 €" in html
+    assert "1.000,00 €" in html   # deutsche Schreibweise (test_belegbetraege.py)
 
 
 def test_angebots_html_im_regelfall_unveraendert():
     html = _pdf_service().generate_sales_quote_html(
         {"quote_number": "ANG-TEST", "items": [BELEG_POSITION]}, INLAND)
     assert "MwSt. (19%)" in html
-    assert "190.00 €" in html
-    assert "1190.00 €" in html
+    assert "190,00 €" in html
+    assert "1.190,00 €" in html
 
 
 def test_englisches_angebot_bleibt_englisch():
@@ -476,6 +476,7 @@ def test_englisches_angebot_bleibt_englisch():
     assert "VAT (19%)" not in html
     assert "innergemeinschaftliche" not in html
     assert ">VAT:" in html or "VAT:" in html
+    assert "1,000.00 €" in html   # englische Schreibweise (test_belegbetraege.py)
 
 
 def test_ab_html_folgt_demselben_fall():

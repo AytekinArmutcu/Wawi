@@ -17,6 +17,22 @@ def number_de(value, decimals: int = 2) -> str:
     return formatted.replace(",", "\x00").replace(".", ",").replace("\x00", ".")
 
 
+def betrag(value, sprache: str = "de") -> str:
+    """Ein Eurobetrag im Beleg, in der Schreibweise der Belegsprache.
+
+    Deutsch und Tuerkisch ``1.234,50 €``, Englisch ``1,234.50 €``. Angebot, AB,
+    Bestellung, Gutschrift und Laufzettel schrieben bis 2026-09-28
+    ``{wert:.2f} €`` - "1234.50 €" auf einem deutschen Beleg, ohne
+    Tausenderpunkt; nur die Rechnung formatierte deutsch (``money_de``).
+    """
+    if sprache == "en":
+        try:
+            return f"{float(value or 0):,.2f} €"
+        except (TypeError, ValueError):
+            return "0.00 €"
+    return f"{number_de(value)} €"
+
+
 def masszahl(value) -> str:
     """Mass, Staerke oder Gewicht fuer einen deutschen Beleg.
 

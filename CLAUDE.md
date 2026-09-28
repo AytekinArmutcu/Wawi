@@ -2535,6 +2535,13 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Rechnung, Angebot, AB und Bestellung. Die Mails behalten
   `email_service._fmt_dim` (auch EN/TR, dort wäre das Komma falsch).
   `tests/test_masszahlen.py`.
+- **Beträge im Beleg über `utils/format.betrag(wert, sprache)`** (seit
+  2026-09-28): Deutsch und Türkisch „1.234,50 €“, Englisch „1,234.50 €“ – die
+  PDFs zum Mailversand entstehen in der Mailsprache. Vorher schrieben Angebot,
+  AB, Bestellung, Gutschrift und Laufzettel `{wert:.2f} €` („1234.50 €“),
+  nur die Rechnung war deutsch (`money_de`). Klischee- und Frachtzeile nehmen
+  dafür `sprache`. `tests/test_belegbetraege.py` sucht nach jedem neuen
+  `:.2f} €` in den Belegvorlagen.
 - **Beträge nie neu ausrechnen**: Rechnungssummen kommen aus
   `utils/tax.document_totals` (inkl. Klischee, mit Steuerfall) — im Backend über
   `routes/helpers/betraege.invoice_totals`/`invoice_gross`, die den Kunden

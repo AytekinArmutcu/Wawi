@@ -11,7 +11,7 @@ from typing import Optional
 from services.pdf_security import (
     esc, esc_multiline, restricted_url_fetcher,
 )
-from utils.format import masszahl, money_de
+from utils.format import betrag, masszahl, money_de
 from utils.pricing import (compute_position_total, invoice_line_amounts,
                           transport_lines)
 
@@ -276,7 +276,7 @@ class PDFService:
                 _, _, align = header_map.get(col, (col, "auto", "left"))
                 value = item.get(col, "")
                 if col in ["unit_price", "price_per_1000", "net_amount", "total"]:
-                    value = f"{float(value or 0):.2f} €"
+                    value = betrag(value)
                 elif col == "tax_rate":
                     value = f"{float(value or 0):.0f}%"
                 elif col == "quantity":
@@ -634,7 +634,7 @@ class PDFService:
     @staticmethod
     def _render_cliche_row(
         pos_counter: int, cliche_label: str, article_name: str,
-        cliche_val: float, primary: str, factor: int = 1,
+        cliche_val: float, primary: str, factor: int = 1, sprache: str = "de",
     ) -> str:
         """Render a cliche cost position row.
 
@@ -651,14 +651,14 @@ class PDFService:
                         <div style="font-weight: 600; color: #1f2937;">{cliche_label} {article_name}</div>
                     </td>
                     <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{qty}</td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{unit_val:.2f} €</td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{cliche_val:.2f} €</td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{betrag(unit_val, sprache)}</td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{betrag(cliche_val, sprache)}</td>
                 </tr>
                 """
 
     @staticmethod
-    def _render_transport_row(pos_counter: int, betrag: float, anbieter: str,
-                              primary: str) -> str:
+    def _render_transport_row(pos_counter: int, fracht: float, anbieter: str,
+                              primary: str, sprache: str = "de") -> str:
         """Die Frachtzeile in der Artikeltabelle von Angebot und AB.
 
         Dieselbe Darstellung wie die Klischeezeile: die Fracht ist Teil des
@@ -676,8 +676,8 @@ class PDFService:
                         {anbieter_div}
                     </td>
                     <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">1</td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{betrag:.2f} €</td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{betrag:.2f} €</td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{betrag(fracht, sprache)}</td>
+                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{betrag(fracht, sprache)}</td>
                 </tr>
                 """
 
@@ -869,9 +869,9 @@ class PDFService:
                 <tr>
                     <td>{name}</td>
                     <td style="text-align: center;">{self._format_number(int(float(item.get('quantity', 0) or 0)))}</td>
-                    <td style="text-align: right;">{float(item.get('price_per_1000', 0) or 0):.2f} €</td>
+                    <td style="text-align: right;">{betrag(item.get('price_per_1000'))}</td>
                     <td style="text-align: right;">{float(item.get('tax_rate', 19) or 0):.0f}%</td>
-                    <td style="text-align: right; font-weight: bold;">{net:.2f} €</td>
+                    <td style="text-align: right; font-weight: bold;">{betrag(net)}</td>
                 </tr>
             """
             if cliche > 0:
@@ -881,9 +881,9 @@ class PDFService:
                 <tr>
                     <td>Klischeekosten pro Farbe zu {name}{suffix}</td>
                     <td style="text-align: center;">1</td>
-                    <td style="text-align: right;">{cliche:.2f} €</td>
+                    <td style="text-align: right;">{betrag(cliche)}</td>
                     <td style="text-align: right;">{float(item.get('tax_rate', 19) or 0):.0f}%</td>
-                    <td style="text-align: right; font-weight: bold;">{cliche:.2f} €</td>
+                    <td style="text-align: right; font-weight: bold;">{betrag(cliche)}</td>
                 </tr>
             """
 
@@ -894,9 +894,9 @@ class PDFService:
                 <tr>
                     <td>{esc(fracht['name'])}</td>
                     <td style="text-align: center;">1</td>
-                    <td style="text-align: right;">{fracht['net']:.2f} €</td>
+                    <td style="text-align: right;">{betrag(fracht['net'])}</td>
                     <td style="text-align: right;">{float(fracht['tax_rate'] or 0):.0f}%</td>
-                    <td style="text-align: right; font-weight: bold;">{fracht['net']:.2f} €</td>
+                    <td style="text-align: right; font-weight: bold;">{betrag(fracht['net'])}</td>
                 </tr>
             """
 
@@ -1006,7 +1006,7 @@ class PDFService:
 
             items_html += self._render_position_row(
                 pos_counter, article_name, specs, qty_cell,
-                f"{price_per_1000:.2f} €", f"{total_price:.2f} €", primary,
+                betrag(price_per_1000, language), betrag(total_price, language), primary,
                 pos.get('variant_number'),
             )
 
@@ -1022,6 +1022,7 @@ class PDFService:
                 pos_counter += 1
                 items_html += self._render_cliche_row(
                     pos_counter, cliche_label, article_name, cliche_val, primary, cliche_factor,
+                    sprache=language,
                 )
 
         # Add cliche total to net_total
@@ -1041,7 +1042,8 @@ class PDFService:
         if angebots_fracht > 0:
             pos_counter += 1
             items_html += self._render_transport_row(
-                pos_counter, angebots_fracht, quote.get('transport_provider'), primary)
+                pos_counter, angebots_fracht, quote.get('transport_provider'), primary,
+                sprache=language)
             net_total += angebots_fracht
 
         # Steuerfall aus dem Kunden statt pauschal 19 % (AUDIT.md #17): sonst
@@ -1212,8 +1214,7 @@ class PDFService:
 
         combo_selections = tcd.get("combo_selections", {})
 
-        def fmt_eur(v):
-            return f"{v:,.2f} €".replace(',', 'X').replace('.', ',').replace('X', '.')
+        fmt_eur = betrag
 
         # `transport_calculation_data` ist am Angebot ein freies dict und über
         # `PUT /sales-quotes/{id}` ungeprüft beschreibbar (AUDIT.md #74). Texte
@@ -1271,7 +1272,7 @@ class PDFService:
                 else:
                     cost_display = '<span style="color: #9ca3af;">–</span>'
 
-            value_str = f"{value:,.2f} €".replace(',', 'X').replace('.', ',').replace('X', '.')
+            value_str = betrag(value)
             bg = "background: #f0fdf4;" if is_free else ""
             bold = "font-weight: 600;" if combo.get("isAll") else ""
 
@@ -1402,7 +1403,7 @@ class PDFService:
 
             items_html += self._render_position_row(
                 pos_counter, article_name, specs, qty_formatted,
-                f"{purchase_price:.2f} €", f"{total_price:.2f} €", primary,
+                betrag(purchase_price, language), betrag(total_price, language), primary,
                 item.get('variant_number'),
             )
 
@@ -1410,6 +1411,7 @@ class PDFService:
                 pos_counter += 1
                 items_html += self._render_cliche_row(
                     pos_counter, cliche_label, article_name, cliche_val, primary, cliche_factor,
+                    sprache=language,
                 )
 
         if cliche_total > 0:
@@ -1528,7 +1530,7 @@ class PDFService:
 
             items_html += self._render_position_row(
                 pos_counter, article_name, specs, qty_cell,
-                f"{unit_price:.2f} €", f"{total_price:.2f} €", primary,
+                betrag(unit_price, language), betrag(total_price, language), primary,
                 pos.get('variant_number'),
             )
 
@@ -1538,7 +1540,7 @@ class PDFService:
                 # zeigte trotzdem "Klischeekosten zu".
                 items_html += self._render_cliche_row(
                     pos_counter, self._get_cliche_label(language), article_name,
-                    cliche_val, primary, cliche_factor,
+                    cliche_val, primary, cliche_factor, sprache=language,
                 )
 
         if cliche_total > 0:
@@ -1556,7 +1558,8 @@ class PDFService:
         if fracht > 0:
             pos_counter += 1
             items_html += self._render_transport_row(
-                pos_counter, fracht, confirmation.get('transport_provider'), primary)
+                pos_counter, fracht, confirmation.get('transport_provider'), primary,
+                sprache=language)
             net_total += fracht
 
         # Wie beim Angebot: der Kunde entscheidet den Steuerfall (AUDIT.md #17).
@@ -1576,7 +1579,7 @@ class PDFService:
             company_plz_city=cd['company_plz_city'], company_phone=cd['company_phone'],
             company_fax=cd['company_fax'], company_email=cd['company_email'],
             logo_html=cd['logo_html'], company_info=self.company_info,
-            free_threshold=free_threshold,
+            free_threshold=free_threshold, language=language,
         )
 
     # =====================================================================
@@ -1598,7 +1601,7 @@ class PDFService:
                     <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(article.get('info', ''))}</td>
                     <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(article.get('material', ''))}</td>
                     <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{qty_formatted}</td>
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{price:.2f} €</td>
+                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{betrag(price)}</td>
                 </tr>
             """
 
