@@ -70,34 +70,10 @@ class TestEmailModal:
         else:
             print("TEST SKIP: No suppliers available for filter test")
     
-    def test_send_email_with_custom_text(self):
-        """Test sending email with custom text"""
-        custom_text = "Dies ist ein Test-E-Mail-Text.\n\nMit freundlichen Grüßen,\nTest User"
-        
-        response = requests.post(
-            f"{BASE_URL}/api/purchase-inquiries/{self.inquiry_id}/send-email",
-            headers=self.headers,
-            json={
-                "recipient_email": "test@example.com",
-                "language": "de",
-                "custom_text": custom_text,
-                "include_attachments": False
-            }
-        )
-        
-        # Email might fail if RESEND_API_KEY is not configured, but we check the endpoint works
-        if response.status_code == 200:
-            data = response.json()
-            assert data.get("success") == True
-            print("TEST PASS: Email sent successfully with custom text")
-        else:
-            # Check if it's an API key issue
-            error_detail = response.json().get("detail", "")
-            if "API" in error_detail or "key" in error_detail.lower():
-                print(f"TEST SKIP: Email sending requires RESEND_API_KEY: {error_detail}")
-            else:
-                print(f"TEST INFO: Email send response: {response.status_code} - {response.text}")
-    
+    # test_send_email_with_custom_text entfernt (2026-09-28): er schickte als
+    # Admin an test@example.com und haette mit gesetztem RESEND_API_KEY echt
+    # versendet. Den eigenen Text zeigt die Vorschau (email-preview).
+
     def test_send_email_validation(self):
         """Test email validation - no recipient"""
         response = requests.post(

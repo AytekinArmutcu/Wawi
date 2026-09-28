@@ -137,18 +137,13 @@ class TestOrderConfirmationAPIs:
         test_conf = confirmations[0]
         conf_id = test_conf.get("id")
         
-        # Test with invalid email to verify endpoint exists without actually sending
-        email_data = {
-            "recipient_email": "test@example.com",
-            "subject": "Test AB Email",
-            "message": "Test message",
-            "language": "de"
-        }
-        
+        # Ohne Empfaenger: der Endpunkt lehnt mit 400 ab, bevor irgendetwas
+        # gerendert oder verschickt wird. Bis 2026-09-28 ging hier eine Mail an
+        # test@example.com fuer die erstbeste AB der Datenbank raus - mit
+        # gesetztem RESEND_API_KEY wirklich (test_tests_versenden_nicht.py).
         response = requests.post(f"{BASE_URL}/api/order-confirmations/{conf_id}/send-email",
-                                json=email_data, headers=self.headers)
-        # Should not be 404 - endpoint exists
-        assert response.status_code != 404, f"Send email endpoint should exist: {response.status_code}"
+                                json={"language": "de"}, headers=self.headers)
+        assert response.status_code == 400, f"Send email endpoint should exist: {response.status_code}"
         print(f"Send email endpoint exists, returned status: {response.status_code}")
 
 

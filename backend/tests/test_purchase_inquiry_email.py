@@ -248,8 +248,9 @@ class TestSendEmailWithSelections:
         # Note: This won't actually send email without valid recipient, but tests parameter acceptance
         response = api_client.post(
             f"{BASE_URL}/api/purchase-inquiries/{INQUIRY_WITH_RPT}/send-email",
+            # Ohne Empfaenger (400 vor jedem Versand). Bis 2026-09-28 stand hier
+            # test@example.com - mit gesetztem RESEND_API_KEY ging das raus.
             json={
-                "recipient_email": "test@example.com",
                 "language": "de",
                 "selected_item_ids": [INQUIRY_WITH_RPT_ITEMS[0]],
                 "rpt_selections": {
