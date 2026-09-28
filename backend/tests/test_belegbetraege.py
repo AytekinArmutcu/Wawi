@@ -50,11 +50,32 @@ def test_klischeezeile_deutsch():
 
 
 def test_kein_punktformat_in_den_belegvorlagen():
-    """Sucher: `:.2f} €` (auch mit Tausender-Komma) und die alte Handumrechnung
-    `.replace('.', ',')` stehen in keiner Belegvorlage mehr."""
+    """Sucher: `:.2f} €` (auch mit Tausender-Komma, als `\u20ac` oder `EUR`)
+    und die alte Handumrechnung `.replace('.', ',')` stehen in keiner
+    Belegvorlage mehr. Die erste Fassung suchte nur das Zeichen € und
+    uebersah so Varianten-VK im Angebot, Gutschrift-Summen und Mahnung."""
     funde = []
     for datei in VORLAGEN:
         for nr, zeile in enumerate(datei.read_text(encoding="utf-8").splitlines(), 1):
-            if re.search(r":,?\.\d+f\}\s*€", zeile) or ".replace('.', ',')" in zeile:
+            if re.search(r":,?\.\d+f\}\s*(€|.u20ac|EUR)", zeile) or ".replace('.', ',')" in zeile:
                 funde.append(f"{datei.name}:{nr}")
     assert not funde, "Betrag nicht ueber utils.format.betrag: " + ", ".join(funde)
+
+
+def test_varianten_vk_im_angebot():
+    """Die Variantentabelle des Angebots-PDFs zeigte "VK/1.000" als "85.00 €"."""
+    from services.pdf_service import PDFService
+    variante = {"quantity": 10000, "selected_vk_per_1000": 1234.5}
+    de = PDFService()._render_variants_table([variante], {}, "de", {}, "#000")
+    en = PDFService()._render_variants_table([variante], {}, "en", {}, "#000")
+    assert "1.234,50 €" in de and "1234.50" not in de
+    assert "1,234.50 €" in en
+
+
+def test_gutschrift_und_mahnung_deutsch():
+    """Gutschrift-Summen standen als "1234.50 €", die Mahnung als
+    "1,234.50 EUR" - englische Schreibweise auf einem deutschen Brief."""
+    from services.templates import credit_note, dunning
+    for modul in (credit_note, dunning):
+        quelle = Path(modul.__file__).read_text(encoding="utf-8")
+        assert "betrag(" in quelle, modul.__name__

@@ -1090,7 +1090,7 @@ class PDFService:
 
             v_qty = self._format_number(int(v.get('quantity', 0) or 0))
             v_vk = (
-                f"{v['selected_vk_per_1000']:.2f} \u20ac"
+                betrag(v['selected_vk_per_1000'], language)
                 if v.get('selected_vk_per_1000') else "\u2013"
             )
 
