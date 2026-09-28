@@ -74,6 +74,16 @@ class Testdaten:
         daten.update(felder)
         return self._anlegen("/api/customers", daten)
 
+    def interessent(self) -> dict:
+        """Ein Interessent (INT-Nummer) - ueber den Weg der Oberflaeche,
+        `POST /customers/quick-create`."""
+        r = self.s.post(f"{BASE_URL}/api/customers/quick-create", timeout=TIMEOUT,
+                        json={"company": f"{self.marke} Interessent {uuid.uuid4().hex[:6]}"})
+        assert r.status_code in (200, 201), r.text
+        obj = r.json()
+        self.merken(f"/api/customers/{obj['id']}")
+        return obj
+
     def lieferant(self, **felder) -> dict:
         zusatz = uuid.uuid4().hex[:6]
         daten = {

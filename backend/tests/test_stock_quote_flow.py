@@ -201,7 +201,17 @@ def _stock_row(headers, article_id):
 
 # ---------------------------------------------------------------- Angebot
 
-def test_nachbestellung_erzeugt_eine_speicherbare_bestellung(headers, scenario):
+@pytest.fixture(scope="module")
+def lieferant():
+    """Ein eigener Lieferant. Frueher nahm der Test den erstbesten vorhandenen;
+    auf einer leeren Datenbank gab es keinen (IndexError)."""
+    from _testdaten import Testdaten, sitzung
+    d = Testdaten(sitzung(), "TEST_Nachbestellung")
+    yield d.lieferant()
+    d.aufraeumen()
+
+
+def test_nachbestellung_erzeugt_eine_speicherbare_bestellung(headers, scenario, lieferant):
     """„Nachbestellen" legt über `quick-create` direkt eine Bestellung an — und
     die muss sich anschließend auch **bearbeiten** lassen.
 
@@ -212,7 +222,7 @@ def test_nachbestellung_erzeugt_eine_speicherbare_bestellung(headers, scenario):
     """
     warehouse = requests.get(f"{BASE_URL}/api/customers/internal-warehouse",
                              headers=headers, timeout=TIMEOUT).json()
-    supplier = requests.get(f"{BASE_URL}/api/suppliers", headers=headers, timeout=TIMEOUT).json()[0]
+    supplier = lieferant
     article = scenario["article"]
 
     r = requests.post(f"{BASE_URL}/api/purchase-orders/quick-create", headers=headers, timeout=TIMEOUT,

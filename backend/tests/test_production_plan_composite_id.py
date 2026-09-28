@@ -11,7 +11,32 @@ import pytest
 import requests
 from datetime import date
 
-BASE_URL = os.environ.get("REACT_APP_BACKEND_URL").rstrip("/")
+from _testdaten import TIMEOUT, Testdaten, sitzung
+
+BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
+
+# Die Bestellung der ersten Tests. Bis 2026-09-28 war das BEST-2026-00001 der
+# Emergent-Sandbox; jetzt legt die Fixture eine eigene an (Flachbeutel, 10.000
+# Stueck, bestellt, ohne Liefer-KW - daher Restzeile in der aktuellen Woche).
+ZIEL_NUMMER = None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _eigene_bestellung():
+    global ZIEL_NUMMER
+    d = Testdaten(sitzung(), "TEST_Plan_EntryId")
+    lieferant = d.lieferant()
+    angebot = d.angebot(positionen=[d.position(
+        d.artikel(name="TEST_Flachbeutel"), quantity=10000, purchase_price_per_1000=30.0,
+        supplier_id=lieferant["id"], supplier_name=lieferant["name"])])
+    d.freigeben(angebot["id"])
+    best = d.bestellen(angebot["id"])
+    r = d.s.put(f"{BASE_URL}/api/purchase-orders/{best['id']}", json={"status": "ordered"},
+                timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    ZIEL_NUMMER = best["order_number"]
+    yield
+    d.aufraeumen()
 
 
 @pytest.fixture(scope="module")
@@ -40,8 +65,8 @@ def test_production_plan_entry_id_is_three_segments(client, current_kw):
     r = client.get(f"{BASE_URL}/api/production-plan?week={w}&year={y}")
     assert r.status_code == 200, r.text
     entries = r.json()
-    target = [e for e in entries if e.get("order_number") == "BEST-2026-00001"]
-    assert target, f"BEST-2026-00001 nicht in KW {w}/{y}. Got orders: {[e.get('order_number') for e in entries]}"
+    target = [e for e in entries if e.get("order_number") == ZIEL_NUMMER]
+    assert target, f"{ZIEL_NUMMER} nicht in KW {w}/{y}. Got orders: {[e.get('order_number') for e in entries]}"
     entry = target[0]
     entry_id = entry["id"]
     parts = entry_id.split("::")
