@@ -20,6 +20,9 @@ MINDESTENS = {
     # die CSS-Einschleusung ueber presentational_hints. Die Wawi nutzt keins
     # von beidem, der Filter in pdf_security bleibt trotzdem die zweite Sperre.
     "weasyprint": ("70.0", "CVE-2026-55073, CVE-2026-49452"),
+    # Quadratische Laufzeit bei langen Domainnamen, erreichbar ueber EmailStr
+    # (test_domainpruefung_schnell.py).
+    "idna": ("3.15", "PYSEC-2026-215"),
 }
 
 
