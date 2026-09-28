@@ -38,25 +38,33 @@ class BlockedResourceError(Exception):
     """Eine im PDF angeforderte Ressource wurde abgelehnt."""
 
 
-#: Laedt nur `data:`-Adressen und folgt keiner Weiterleitung (AUDIT.md #51).
-#: Seit WeasyPrint 68 die vorgesehene Schnittstelle; `default_url_fetcher`
-#: ist dort veraltet, faellt mit 69 weg und war der Weg der SSRF ueber
-#: Weiterleitungen (CVE-2025-68616). Der Filter davor bleibt: eine zweite,
-#: unabhaengige Sperre gegen alles ausser eingebetteten Daten.
-_NUR_DATA = URLFetcher(allowed_protocols={"data"}, allow_redirects=False)
-
-
-def restricted_url_fetcher(url: str, *args, **kwargs):
+class NurDatenAbrufer(URLFetcher):
     """Nur eingebettete Daten zulassen.
 
     Bewusst kein Durchreichen von ``file://`` oder ``http(s)://``: die Belege
     brauchen es nicht, und beides ist ein Weg nach draussen bzw. auf die
     Festplatte des Servers.
+
+    Laedt nur `data:`-Adressen und folgt keiner Weiterleitung (AUDIT.md #51);
+    `default_url_fetcher` war der Weg der SSRF ueber Weiterleitungen
+    (CVE-2025-68616). Die Pruefung hier ist die zweite, unabhaengige Sperre
+    neben `allowed_protocols`.
+
+    **Eine Unterklasse, keine Funktion** (seit 2026-09-28): WeasyPrint 70 liest
+    nach jeder Ablehnung `url_fetcher._fail_on_errors`. Die fruehere Funktion
+    hatte das Attribut nicht, und jedes Beleg-PDF mit einem Firmenlogo als
+    Web-Adresse endete in einem 500. `fail_on_errors` bleibt aus: ein
+    blockiertes Bild fehlt im PDF, der Beleg entsteht trotzdem.
     """
-    if url.startswith("data:"):
-        return _NUR_DATA.fetch(url)
-    logger.warning("PDF: externe Ressource blockiert: %s", url[:120])
-    raise BlockedResourceError(f"Externe Ressource im PDF blockiert: {url[:80]}")
+
+    def fetch(self, url, headers=None):
+        if not url.startswith("data:"):
+            logger.warning("PDF: externe Ressource blockiert: %s", url[:120])
+            raise BlockedResourceError(f"Externe Ressource im PDF blockiert: {url[:80]}")
+        return super().fetch(url, headers)
+
+
+restricted_url_fetcher = NurDatenAbrufer(allowed_protocols={"data"}, allow_redirects=False)
 
 
 def esc(value) -> str:

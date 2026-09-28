@@ -1162,6 +1162,14 @@ eingebetteter `factur-x.xml`. Der E-Mail-Versand hängt dasselbe PDF an. XRechnu
     Log.
 
   `tests/test_weasyprint_bibliotheken.py` hält beides fest.
+- **Der URL-Abrufer ist eine `URLFetcher`-Unterklasse**
+  (`pdf_security.NurDatenAbrufer`, seit 2026-09-28), keine Funktion.
+  WeasyPrint 70 liest nach jeder Ablehnung `url_fetcher._fail_on_errors`;
+  mit der alten Funktion endete jedes Beleg-PDF mit einem Logo als
+  Web-Adresse (`logo_url`) in einem 500. Aufgefallen erst auf dem Server:
+  die lokale venv hatte noch 68.1, und kein Test renderte ein blockiertes
+  Bild. `fail_on_errors` bleibt aus — ein blockiertes Bild fehlt im PDF,
+  der Beleg entsteht. `tests/test_pdf_escaping.py` rendert genau diesen Fall.
 - **Beim nächsten Versionssprung** zuerst `tests/test_zugferd.py` laufen lassen,
   im gebauten Image (unter Windows rendert WeasyPrint mit der alten GTK-Runtime
   nicht). Veraltungswarnungen als Fehler mit

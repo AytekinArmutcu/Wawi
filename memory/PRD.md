@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)
 
+- PDF-Absturz bei Logo als Web-Adresse (WeasyPrint 70) – 2026-09-28
 - Fünf Beobachtungen aus den vier Befunden behoben – 2026-09-28
 - Vier Befunde aus dem Testumbau behoben – 2026-09-28
 - Die 205 Altlasten der Testsuite abgebaut – 2026-09-28
