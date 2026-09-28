@@ -32,6 +32,9 @@ MINDESTENS = {
     # Befehlseinschleusung ueber click.edit() (nutzen wir nicht); click ist
     # die Kommandozeile von uvicorn (test_uvicorn_startbefehl.py).
     "click": ("8.3.3", "PYSEC-2026-2132"),
+    # set_key/unset_key folgten Symlinks (nutzen wir nicht); load_dotenv mit
+    # override=False unveraendert (test_dev_stack_versendet_nicht.py).
+    "python-dotenv": ("1.2.2", "PYSEC-2026-2270"),
 }
 
 
