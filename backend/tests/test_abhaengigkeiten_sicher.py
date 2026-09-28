@@ -29,6 +29,9 @@ MINDESTENS = {
     # Ohne output_buffer_limit entpackt urllib3 Brotli-Antworten unbegrenzt
     # (test_brotli_bombe.py).
     "brotli": ("1.2.0", "PYSEC-2026-1906, PYSEC-2026-2401"),
+    # Befehlseinschleusung ueber click.edit() (nutzen wir nicht); click ist
+    # die Kommandozeile von uvicorn (test_uvicorn_startbefehl.py).
+    "click": ("8.3.3", "PYSEC-2026-2132"),
 }
 
 
