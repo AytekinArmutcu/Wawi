@@ -218,7 +218,7 @@ from .versand import (  # noqa: F401
 )
 
 from .laufzettel import (  # noqa: F401
-    angebots_id, laufzettel_zu_angebot, laufzettel_zu_beleg,
+    angebots_id, laufzettel_zu_angebot, laufzettel_zu_beleg, rechnungsangaben,
 )
 
 from .listen import (  # noqa: F401

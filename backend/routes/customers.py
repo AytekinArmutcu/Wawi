@@ -129,7 +129,14 @@ async def create_customer(customer_data: CustomerCreate, current_user: User = De
     db = get_db()
 
     if not customer_data.customer_number:
-        customer_data.customer_number = await generate_customer_number()
+        # Interessenten haben ihren eigenen Kreis (INT-, CLAUDE.md §5.3) - wie
+        # bei `quick-create`. Bis 2026-09-28 bekam ein Interessent hier eine
+        # K-Nummer, fiel damit aus dem DATEV-Export (dort ausgenommen) und
+        # bekam bei der Umwandlung eine zweite.
+        if customer_data.customer_type == "interessent":
+            customer_data.customer_number = await generate_interessent_number()
+        else:
+            customer_data.customer_number = await generate_customer_number()
 
     customer_dict = prepare_customer_for_mongo(customer_data.dict())
     await _protect_warehouse_flag(db, customer_dict, None)

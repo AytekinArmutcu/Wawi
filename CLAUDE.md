@@ -2318,6 +2318,21 @@ die Bestellung als `sales_quote_id` (Pflichtfeld), AB und Rechnung optional.
 `helpers/laufzettel.laufzettel_zu_beleg(db, beleg)` löst das auf; `None` ist
 ein gültiges Ergebnis und kein Fehler.
 
+> **Auch die Rechnungs-Vorbelegung aus dem Lieferschein leitet ihn so ab**
+> (seit 2026-09-28). Vorher las sie nur die `running_sheet_id`, die beim
+> Schritt „an die Logistik geben“ an die Verpackungsposition kopiert wird. Ein
+> später angelegter Laufzettel fehlte ihr, und mit ihm Lieferbedingung,
+> Zahlungstext und „Bestellt von“ auf der Rechnung. Die kopierte ID ist nur
+> noch Rückfall für Altbestand ohne Angebotsbezug.
+> `tests/test_rechnung_laufzettel_spaet.py`.
+>
+> **Welche Angaben eine Rechnung aus dem Laufzettel bekommt, steht einmal**:
+> `helpers/laufzettel.rechnungsangaben(laufzettel, kunde)` – Lieferbedingung,
+> Zahlungstext, „Bestellt von“ (`contact_person`), **Laufzettel vor
+> Kundenstamm**. Beide Vorbelegungen und die **automatische Rechnung beim
+> Warenausgang** nutzen ihn (seit 2026-09-28; die automatische setzte die
+> Felder vorher gar nicht, und die AB-Vorbelegung nahm den Kundenstamm zuerst).
+
 | Stelle | was sie zeigt |
 |---|---|
 | `GET /purchase-orders/{id}/running-sheet` | den Laufzettel, im Modul `purchase` |
@@ -2520,6 +2535,19 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (`utils/tax.resolve_tax_case` ↔ `frontend/src/utils/taxRate.js`) und die
   DATEV-Kontenvorbelegung (`routes/helpers/datev.py` ↔ `settings/BusinessRulesPage.js`)
   existieren doppelt. Änderungen immer beidseitig.
+- **Maße, Stärken und Gewichte im Beleg über `utils/format.masszahl`**
+  (seit 2026-09-28): „89“ statt „89.0“, „12,5“ statt „12.5“. Das Modell führt
+  Maße als Kommazahl; roh eingesetzt stand „89.0 x 67.0 mm / HDPE 78.0 µ“ auf
+  Rechnung, Angebot, AB und Bestellung. Die Mails behalten
+  `email_service._fmt_dim` (auch EN/TR, dort wäre das Komma falsch).
+  `tests/test_masszahlen.py`.
+- **Beträge im Beleg über `utils/format.betrag(wert, sprache)`** (seit
+  2026-09-28): Deutsch und Türkisch „1.234,50 €“, Englisch „1,234.50 €“ – die
+  PDFs zum Mailversand entstehen in der Mailsprache. Vorher schrieben Angebot,
+  AB, Bestellung, Gutschrift und Laufzettel `{wert:.2f} €` („1234.50 €“),
+  nur die Rechnung war deutsch (`money_de`). Klischee- und Frachtzeile nehmen
+  dafür `sprache`. `tests/test_belegbetraege.py` sucht nach jedem neuen
+  `:.2f} €` in den Belegvorlagen.
 - **Beträge nie neu ausrechnen**: Rechnungssummen kommen aus
   `utils/tax.document_totals` (inkl. Klischee, mit Steuerfall) — im Backend über
   `routes/helpers/betraege.invoice_totals`/`invoice_gross`, die den Kunden

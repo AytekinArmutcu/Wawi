@@ -56,10 +56,11 @@ def test_pdf_quote_with_accepted_transport_costs(daten):
     assert float(quote["transport_costs"]) == 150.49
     assert quote["transport_provider"] == "PM Logistics DE"
     text = _pdf_text(daten, quote["id"])
-    # Als eigene Position in der Artikeltabelle (CLAUDE.md §5.6b). Das
-    # Angebots-PDF druckt Betraege derzeit mit Punkt ("150.49 EUR").
+    # Als eigene Position in der Artikeltabelle (CLAUDE.md §5.6b), in
+    # deutscher Schreibweise (utils.format.betrag, seit 2026-09-28).
     assert "Frachtkosten" in text, "Frachtzeile fehlt im PDF"
-    assert "150.49" in text or "150,49" in text, "angenommene Fracht fehlt im PDF"
+    assert "150,49 €" in text, "angenommene Fracht fehlt im PDF"
+    assert "150.49" not in text
 
 
 def test_pdf_quote_with_transport_data_no_accepted_costs(daten):

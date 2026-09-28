@@ -1,5 +1,6 @@
 """Credit Note PDF Template - Rechnungskorrektur"""
 from services.pdf_security import esc, esc_multiline
+from utils.format import betrag
 
 
 def render(*, base_styles, company_footer, company_header,
@@ -54,9 +55,9 @@ def render(*, base_styles, company_footer, company_header,
             
             <div class="totals">
                 <table>
-                    <tr><td>Nettobetrag:</td><td style="text-align: right;"><strong>{net_total:.2f} \u20ac</strong></td></tr>
-                    <tr><td>MwSt.:</td><td style="text-align: right;"><strong>{tax_total:.2f} \u20ac</strong></td></tr>
-                    <tr class="total-row" style="background-color: #f0fdf4;"><td>Korrekturbetrag:</td><td style="text-align: right;"><strong>{gross_total:.2f} \u20ac</strong></td></tr>
+                    <tr><td>Nettobetrag:</td><td style="text-align: right;"><strong>{betrag(net_total)}</strong></td></tr>
+                    <tr><td>MwSt.:</td><td style="text-align: right;"><strong>{betrag(tax_total)}</strong></td></tr>
+                    <tr class="total-row" style="background-color: #f0fdf4;"><td>Korrekturbetrag:</td><td style="text-align: right;"><strong>{betrag(gross_total)}</strong></td></tr>
                 </table>
             </div>
             

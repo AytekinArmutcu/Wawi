@@ -42,3 +42,22 @@ async def laufzettel_zu_beleg(db, beleg: dict | None) -> dict | None:
     Laufzettel darf danach noch kommen.
     """
     return await laufzettel_zu_angebot(db, angebots_id(beleg))
+
+
+def rechnungsangaben(laufzettel: dict | None, kunde: dict | None) -> dict:
+    """Lieferbedingung, Zahlungstext und "Bestellt von" fuer eine Rechnung.
+
+    **Laufzettel vor Kundenstamm**: der Laufzettel haelt fest, was mit dem
+    Kunden fuer diesen Auftrag vereinbart wurde (CLAUDE.md 5.13). Bis
+    2026-09-28 stand die Regel dreimal da - in der Vorbelegung aus der AB
+    (dort Kundenstamm zuerst), aus dem Lieferschein (Laufzettel zuerst), und
+    die automatische Rechnung beim Warenausgang setzte die Felder gar nicht.
+    "Bestellt von" ist am Laufzettel `contact_person`.
+    """
+    lz, k = laufzettel or {}, kunde or {}
+    return {
+        "delivery_terms": lz.get("delivery_terms") or k.get("delivery_terms") or "",
+        "payment_method_text": (lz.get("payment_terms") or lz.get("payment_method_text")
+                                or k.get("payment_terms_text") or ""),
+        "ordered_by": lz.get("ordered_by") or lz.get("contact_person") or "",
+    }

@@ -33,7 +33,7 @@ from .helpers import (
     generate_storno_number,
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers, inline_pdf,
-    laufzettel_zu_beleg,
+    laufzettel_zu_beleg, rechnungsangaben,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     invoice_gross, invoice_totals,
     auskunft, loeschen, mit_namen,
@@ -46,7 +46,7 @@ from .helpers import (
 from utils.pricing import (calculate_item_cliche, effective_quantity,
                           invoice_position_price, positions_without_price,
                           resolve_cliche_multiplier)
-from utils.format import kunden_anzeige
+from utils.format import kunden_anzeige, masszahl
 
 import logging
 
@@ -2217,21 +2217,23 @@ async def build_article_description(item: dict, db=None) -> str:
     # 1. Dimensions
     w, ln = item.get('width'), item.get('length')
     if w or ln:
-        lines.append(f"{w or '-'} x {ln or '-'} mm")
+        # masszahl: das Modell fuehrt Masse als Kommazahl - roh stand hier
+        # "89.0 x 67.0 mm" auf der Rechnung (bis 2026-09-28).
+        lines.append(f"{masszahl(w) or '-'} x {masszahl(ln) or '-'} mm")
 
     # Extra dimensions
     extras = []
     for field, lbl in EXTRA_DIM_FIELDS:
         v = item.get(field)
         if v:
-            extras.append(f"{lbl}: {v} mm")
+            extras.append(f"{lbl}: {masszahl(v)} mm")
     if extras:
         lines.append(" | ".join(extras))
 
     # 2. Weight
     weight = item.get('weight_per_1000')
     if weight:
-        lines.append(f"{weight} kg/1.000")
+        lines.append(f"{masszahl(weight)} kg/1.000")
 
     # 3. Material + thickness
     mat = item.get('material')
@@ -2240,7 +2242,7 @@ async def build_article_description(item: dict, db=None) -> str:
         thickness = item.get('material_thickness')
         mat_str = mat_display
         if thickness:
-            mat_str += f" {thickness} µ"
+            mat_str += f" {masszahl(thickness)} µ"
         # Material-Optik anhängen, falls vorhanden
         mat_look = item.get('material_look')
         if mat_look:
@@ -2258,7 +2260,7 @@ async def build_article_description(item: dict, db=None) -> str:
         cm_display = label('material_types', cm_mat) or cm_mat.upper()
         cm_thick = cm.get('thickness')
         if cm_mat and cm_thick:
-            lines.append(f"+ {cm_display} {cm_thick} µ")
+            lines.append(f"+ {cm_display} {masszahl(cm_thick)} µ")
 
     # 4. Print
     print_parts = []
@@ -2380,15 +2382,20 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     if customer_id:
         customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
 
-    # Load running sheet
-    running_sheet = None
-    if rs_id:
-        running_sheet = await db.running_sheets.find_one({"id": rs_id}, {"_id": 0})
-
     # Load AB
     ab = None
     if ab_id:
         ab = await db.order_confirmations.find_one({"id": ab_id}, {"_id": 0})
+
+    # Der Laufzettel wird ueber das Angebot abgeleitet (CLAUDE.md 5.13), wie in
+    # der Vorbelegung aus der AB. Die beim Schritt "an die Logistik geben"
+    # kopierte `running_sheet_id` ist nur noch Rueckfall fuer Altbestand ohne
+    # Angebotsbezug: ein spaeter angelegter Laufzettel fehlte ihr, und mit ihm
+    # Lieferbedingung, Zahlungstext und "Bestellt von" auf der Rechnung.
+    running_sheet = (await laufzettel_zu_beleg(db, ab)
+                     or await laufzettel_zu_beleg(db, packing_items[0] if packing_items else None))
+    if running_sheet is None and rs_id:
+        running_sheet = await db.running_sheets.find_one({"id": rs_id}, {"_id": 0})
 
     # Build invoice items from packing items (quantity from pack list)
     invoice_items = []
@@ -2505,21 +2512,11 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     da_country = dn.get("recipient_country", "")
 
     # Payment terms from running sheet or customer
-    payment_text = ""
-    delivery_terms = ""
-    ordered_by = ""
-    if running_sheet:
-        payment_text = running_sheet.get("payment_terms") or running_sheet.get("payment_method_text", "")
-        delivery_terms = running_sheet.get("delivery_terms", "")
-        ordered_by = running_sheet.get("ordered_by") or running_sheet.get("contact_person", "")
-
-    customer_vat = ""
-    if customer:
-        customer_vat = customer.get("vat_id") or customer.get("tax_number", "")
-        if not delivery_terms:
-            delivery_terms = customer.get("delivery_terms", "")
-        if not payment_text:
-            payment_text = customer.get("payment_terms_text", "")
+    angaben = rechnungsangaben(running_sheet, customer)
+    payment_text = angaben["payment_method_text"]
+    delivery_terms = angaben["delivery_terms"]
+    ordered_by = angaben["ordered_by"]
+    customer_vat = (customer or {}).get("vat_id") or (customer or {}).get("tax_number", "")
 
     # Generate article descriptions and resolve article numbers for all items
     for item in invoice_items:
@@ -2652,28 +2649,17 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
             da_city = f'{billing.get("zip", "")} {billing.get("city", "")}'.strip()
             da_country = billing.get("country", "")
 
-    # Payment info from customer
-    payment_text = ""
-    delivery_terms = ""
-    ordered_by = ""
-    customer_vat = ""
-    if customer:
-        customer_vat = customer.get("vat_id") or customer.get("tax_number", "")
-        delivery_terms = customer.get("delivery_terms", "")
-        payment_text = customer.get("payment_terms_text", "")
+    customer_vat = (customer or {}).get("vat_id") or (customer or {}).get("tax_number", "")
 
     # Load running sheet for additional info
     running_sheet = None
     quote_id = ab.get("sales_quote_id")
     if quote_id:
         running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
-    if running_sheet:
-        if not payment_text:
-            payment_text = running_sheet.get("payment_terms") or running_sheet.get("payment_method_text", "")
-        if not delivery_terms:
-            delivery_terms = running_sheet.get("delivery_terms", "")
-        if not ordered_by:
-            ordered_by = running_sheet.get("ordered_by") or running_sheet.get("contact_person", "")
+    angaben = rechnungsangaben(running_sheet, customer)
+    payment_text = angaben["payment_method_text"]
+    delivery_terms = angaben["delivery_terms"]
+    ordered_by = angaben["ordered_by"]
 
     # Foil weight from items
     total_weight = 0

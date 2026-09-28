@@ -11,8 +11,6 @@ Verpackungen GmbH", AB-2026-00001, ANG-2026-00001). Jetzt entsteht dieselbe
 Rechnung im Test: Lieferkette, dann Warenausgang bis "Abgeholt". Dass dabei
 nur eine Rechnung entsteht, prueft test_warenausgang_eine_rechnung.py.
 """
-import re
-
 import pytest
 
 from _testdaten import BASE_URL, TIMEOUT, Testdaten, sitzung
@@ -73,16 +71,14 @@ class TestOutgoingInvoiceDataFix:
                                                                      "TEST_Headerbeutel"]
 
     def test_invoice_items_have_descriptions_with_specs(self, rechnung):
-        """Masse, Material und Staerke im Text. Das Zahlenformat bleibt offen:
-        `build_article_description` setzt die Werte roh ein, aus dem Modell
-        kommen sie als Kommazahl ("89.0 x 67.0 mm") - offene Beobachtung,
-        Aenderungs-Log 2026-09-28. Ohne Produkteinstellungen (leere Datenbank)
-        steht das Material als Rohwert ("hdpe") statt als Label."""
+        """Masse, Material und Staerke im Text - ohne ".0" (utils.format.masszahl,
+        seit 2026-09-28; vorher stand "89.0 x 67.0 mm" auf der Rechnung). Ohne
+        Produkteinstellungen (leere Datenbank) steht das Material als Rohwert."""
         flach, header = _positionen(rechnung)
-        assert re.search(r"89(\.0)? x 67(\.0)? mm", header["description"]), header["description"]
-        assert "HDPE" in header["description"].upper() and "78" in header["description"]
-        assert re.search(r"200(\.0)? x 300(\.0)? mm", flach["description"]), flach["description"]
-        assert "LDPE" in flach["description"].upper() and "50" in flach["description"]
+        assert "89 x 67 mm" in header["description"], header["description"]
+        assert "hdpe 78 µ" in header["description"].lower()
+        assert "200 x 300 mm" in flach["description"], flach["description"]
+        assert "ldpe 50 µ" in flach["description"].lower()
 
     def test_invoice_items_have_material_fields(self, rechnung):
         flach, header = _positionen(rechnung)

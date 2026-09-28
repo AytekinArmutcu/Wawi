@@ -18,6 +18,7 @@ LEVEL_INTROS = {
 
 
 from services.pdf_security import esc, esc_deep, esc_multiline
+from utils.format import betrag
 
 def render(*, dunning, invoice, customer_name, customer_address,
            primary, company_name, company_street, company_plz_city,
@@ -96,19 +97,19 @@ def render(*, dunning, invoice, customer_name, customer_address,
     costs_rows = f"""
         <tr>
             <td style="padding: 8px 12px; border-bottom: 1px solid #e5e5e5;">Offener Rechnungsbetrag (brutto)</td>
-            <td style="padding: 8px 12px; text-align: right; border-bottom: 1px solid #e5e5e5; font-weight: 600;">{due_amount:,.2f} EUR</td>
+            <td style="padding: 8px 12px; text-align: right; border-bottom: 1px solid #e5e5e5; font-weight: 600;">{betrag(due_amount)}</td>
         </tr>"""
     if dunning_fee > 0:
         costs_rows += f"""
         <tr>
             <td style="padding: 8px 12px; border-bottom: 1px solid #e5e5e5;">Mahngebühr</td>
-            <td style="padding: 8px 12px; text-align: right; border-bottom: 1px solid #e5e5e5;">{dunning_fee:,.2f} EUR</td>
+            <td style="padding: 8px 12px; text-align: right; border-bottom: 1px solid #e5e5e5;">{betrag(dunning_fee)}</td>
         </tr>"""
     if interest_amount > 0:
         costs_rows += f"""
         <tr>
             <td style="padding: 8px 12px; border-bottom: 1px solid #e5e5e5;">Verzugszinsen ({days_overdue} Tage)</td>
-            <td style="padding: 8px 12px; text-align: right; border-bottom: 1px solid #e5e5e5;">{interest_amount:,.2f} EUR</td>
+            <td style="padding: 8px 12px; text-align: right; border-bottom: 1px solid #e5e5e5;">{betrag(interest_amount)}</td>
         </tr>"""
 
     notes = dunning.get("notes", "")
@@ -212,7 +213,7 @@ def render(*, dunning, invoice, customer_name, customer_address,
             <tfoot>
                 <tr style="background: #f9f9f9;">
                     <td style="padding: 10px 12px; font-weight: 700; font-size: 11px; border-top: 2px solid {severity_color};">Gesamtforderung</td>
-                    <td style="padding: 10px 12px; text-align: right; font-weight: 700; font-size: 11px; border-top: 2px solid {severity_color}; color: {severity_color};">{total_due:,.2f} EUR</td>
+                    <td style="padding: 10px 12px; text-align: right; font-weight: 700; font-size: 11px; border-top: 2px solid {severity_color}; color: {severity_color};">{betrag(total_due)}</td>
                 </tr>
             </tfoot>
         </table>

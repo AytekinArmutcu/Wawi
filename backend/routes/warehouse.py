@@ -17,7 +17,7 @@ from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
-    as_ids,
+    as_ids, laufzettel_zu_angebot, rechnungsangaben,
     get_db, get_current_user, generate_invoice_number,
     find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
     belegfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
@@ -1810,6 +1810,10 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         "payment_terms_days": payment_days,
         "transport_costs": fracht_kosten,
         "transport_provider": (oc or {}).get("transport_provider"),
+        # Lieferbedingung, Zahlungstext, "Bestellt von" - aus dem Laufzettel
+        # des Angebots, wie in beiden Vorbelegungen (seit 2026-09-28; vorher
+        # fehlten sie auf jeder automatischen Rechnung).
+        **rechnungsangaben(await laufzettel_zu_angebot(db, quote_id), customer),
         "invoice_date": now_str,
         "due_date": due.isoformat(),
         "notes": f"Automatisch erstellt bei Warenausgang (Fracht: {freight.get('freight_number', '-')})",

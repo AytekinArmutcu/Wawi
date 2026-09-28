@@ -1,5 +1,6 @@
 """Sales Quote PDF Template"""
 from services.pdf_security import esc, esc_multiline
+from utils.format import betrag
 
 LANG = {
     "de": {
@@ -155,11 +156,11 @@ def render(*, quote, customer_name, customer_address, items_html,
                     {transport_table_html}
                 </div>
                 <table style="font-size: 10px;">
-                    <tr><td style="padding: 5px 20px; color: #6b7280;">{t['net']}:</td><td style="padding: 5px 0; text-align: right;">{net_total:.2f} €</td></tr>
-                    <tr><td style="padding: 5px 20px; color: #6b7280;">{vat_label}:</td><td style="padding: 5px 0; text-align: right;">{tax_total:.2f} €</td></tr>
+                    <tr><td style="padding: 5px 20px; color: #6b7280;">{t['net']}:</td><td style="padding: 5px 0; text-align: right;">{betrag(net_total, language)}</td></tr>
+                    <tr><td style="padding: 5px 20px; color: #6b7280;">{vat_label}:</td><td style="padding: 5px 0; text-align: right;">{betrag(tax_total, language)}</td></tr>
                     <tr style="border-top: 2px solid {primary};">
                         <td style="padding: 10px 20px; font-weight: 700; font-size: 12px;">{t['gross']}:</td>
-                        <td style="padding: 10px 0; text-align: right; font-weight: 700; font-size: 12px; color: {primary};">{gross_total:.2f} €</td>
+                        <td style="padding: 10px 0; text-align: right; font-weight: 700; font-size: 12px; color: {primary};">{betrag(gross_total, language)}</td>
                     </tr>
                 </table>
             </div>
