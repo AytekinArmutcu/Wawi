@@ -45,9 +45,14 @@ WORKDIR /app
 # Hinweis: python:3.11-slim zeigt inzwischen auf Debian 13 (trixie). Dort wurde das
 # Übergangspaket libgdk-pixbuf2.0-0 entfernt – der echte Paketname ist
 # libgdk-pixbuf-2.0-0 und existiert auch in bookworm.
+# libharfbuzz-subset0: seit WeasyPrint 70 der vorgesehene Weg, Schriften fuers
+# PDF zu verkleinern; ohne warnt es, kuenftige Versionen verlangen es.
+# Dieselbe Liste steht in .github/workflows/ci.yml
+# (tests/test_weasyprint_bibliotheken.py haelt beide gleich).
 RUN apt-get update && apt-get install -y \
     libpango-1.0-0 \
     libpangoft2-1.0-0 \
+    libharfbuzz-subset0 \
     libfontconfig1 \
     libcairo2 \
     libgdk-pixbuf-2.0-0 \

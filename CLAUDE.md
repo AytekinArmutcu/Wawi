@@ -34,7 +34,7 @@ Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
 | Backend      | **FastAPI** 0.141 / Starlette 1.7 (Python 3.11), Pydantic v2, uvicorn |
 | Datenbank    | **MongoDB 8** via `motor` 3.7 / `pymongo` 4.18 (async) — kein ODM, rohe Collections |
 | Auth         | JWT (PyJWT, **HS256**) + bcrypt — deshalb braucht es kein `cryptography` |
-| PDF          | **WeasyPrint** 68 (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML) |
+| PDF          | **WeasyPrint** 70 (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML) |
 | E-Mail       | **Resend** API |
 | E-Rechnung   | **ZUGFeRD 2.0 BASIC** (Factur-X 1.0) via `lxml` — XRechnung entfernt (reiner B2B-Betrieb; `EInvoiceFormat.XRECHNUNG` in `models/enums.py` ist ein toter Rest) |
 | Deployment   | Lokal `docker-compose.yml` (mongodb, backend:8001, frontend:3000, alles auf `127.0.0.1`); Server `docker-compose.server.yml` mit **Caddy** als einzigem Einstieg (80/443). Kein nginx-Proxy mehr (§8) |
@@ -1142,9 +1142,22 @@ eingebetteter `factur-x.xml`. Der E-Mail-Versand hängt dasselbe PDF an. XRechnu
   Methode, `_wrap_rdf_generator` reicht deshalb die Argumente unverändert durch.
   `restricted_url_fetcher` nutzt `URLFetcher(allowed_protocols={"data"},
   allow_redirects=False)`. `default_url_fetcher` ist veraltet, fällt mit 69 weg und war
-  der Weg der SSRF über Weiterleitungen. Beim nächsten Versionssprung zuerst
-  `tests/test_zugferd.py` laufen lassen, am besten mit
-  `-W error::DeprecationWarning:weasyprint`.
+  der Weg der SSRF über Weiterleitungen.
+- **WeasyPrint 70** (seit 2026-09-28, Paket-Updates nach `pip-audit`). An der
+  Schnittstelle hat sich für uns nichts geändert. Zwei Begleiter gehören dazu:
+  - **`libharfbuzz-subset0`** im Image und in der CI (ohne warnt WeasyPrint,
+    künftige Versionen verlangen es);
+  - **cssselect2 ab 0.9**, obwohl WeasyPrint 0.8 zulässt, sonst stehen bei
+    jedem Start und PDF drei Warnungen „Invalid or unsupported selector“ im
+    Log.
+
+  `tests/test_weasyprint_bibliotheken.py` hält beides fest.
+- **Beim nächsten Versionssprung** zuerst `tests/test_zugferd.py` laufen lassen,
+  im gebauten Image (unter Windows rendert WeasyPrint mit der alten GTK-Runtime
+  nicht). Veraltungswarnungen als Fehler mit
+  `-o filterwarnings=error::DeprecationWarning:weasyprint`. **Nicht** mit
+  `-W error::DeprecationWarning:weasyprint`: `-W` nimmt den Modulnamen wörtlich
+  und übersieht jede Warnung aus einem Untermodul wie `weasyprint.text.ffi`.
 - **Beträge kommen aus einer Stelle:** `utils/pricing.document_lines` erzeugt die
   Belegzeilen (Position + ggf. Klischeezeile), `utils/tax.document_totals` die
   Summen je Steuersatz. PDF, XML, Rechnungsliste und DATEV benutzen genau das —
@@ -2857,7 +2870,7 @@ jedem Pull Request und jedem Push auf `main`.
 |---|---|
 | `backend` | die **komplette** `backend/tests`-Suite gegen ein frisch gestartetes Backend, eine leere MongoDB 8.0 (Service) und einen per `create_admin.py` angelegten Zugang. Dazu die Container-Tests mit echtem `caddy:2-alpine` und `mongo:8.0` und die Spiegeltests über Node |
 | `frontend` | `no-undef`-Lint, Vitest, Produktionsbuild, Prüfung auf Source Maps |
-| `abhaengigkeiten` | `yarn audit` und `pip-audit`, **nur zur Information** (`continue-on-error`): eine neu veröffentlichte Meldung soll einen fremden PR nicht rot machen |
+| `abhaengigkeiten` | `yarn audit` und `pip-audit`, **nur zur Information**: Funde erscheinen als Warnung und in der Lauf-Zusammenfassung, der Job bleibt grün. Eine neu veröffentlichte Meldung soll einen fremden PR nicht rot machen |
 
 - **`RESEND_API_KEY` ist leer**, verschickt wird nichts (§5.9). Zugangsdaten
   im Workflow sind Wegwerfwerte für die Datenbank eines Laufs.
@@ -2915,6 +2928,25 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
 > die 38 Pakete, die am 2026-09-16 entfallen sind (pandas, numpy, boto3, zeep,
 > reportlab, qrcode, passlib, python-jose, cryptography …) — keines davon wurde
 > importiert.
+
+> **Eine behobene Lücke kommt nicht zurück** (seit 2026-09-28). Am
+> 2026-09-25 meldete `pip-audit` 13 Einträge in sieben Paketen; seit den
+> Updates vom 2026-09-28 meldet es keinen. `tests/test_abhaengigkeiten_sicher.py`
+> führt je Paket die Mindestversion samt Meldung (`MINDESTENS`). Wer ein
+> Paket aktualisiert, weil `pip-audit` anschlägt, trägt es dort ein. Die
+> Mindestversionen werden nur angehoben, nie gesenkt.
+>
+> Zwei der Updates haben eigene Verhaltenstests. Sie sind gegen die alte Version
+> rot:
+> - `test_domainpruefung_schnell.py`: idna 3.10 brauchte für einen langen
+>   Domainnamen 10 s, über `EmailStr` bis 0,17 s je Anfrage.
+> - `test_brotli_bombe.py`: urllib3 entpackte mit brotli 1.1 eine Antwort
+>   ohne Obergrenze.
+>
+> Dazu `test_uvicorn_startbefehl.py`: click ist die Kommandozeile von
+> uvicorn. Der Test liest die Startbefehle aus Dockerfile und Compose und
+> prüft, was bei `uvicorn.run` ankommt (`--no-access-log`, `--workers 1`,
+> `--proxy-headers`).
 
 ---
 
