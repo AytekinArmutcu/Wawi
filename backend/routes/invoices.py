@@ -2380,15 +2380,20 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     if customer_id:
         customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
 
-    # Load running sheet
-    running_sheet = None
-    if rs_id:
-        running_sheet = await db.running_sheets.find_one({"id": rs_id}, {"_id": 0})
-
     # Load AB
     ab = None
     if ab_id:
         ab = await db.order_confirmations.find_one({"id": ab_id}, {"_id": 0})
+
+    # Der Laufzettel wird ueber das Angebot abgeleitet (CLAUDE.md 5.13), wie in
+    # der Vorbelegung aus der AB. Die beim Schritt "an die Logistik geben"
+    # kopierte `running_sheet_id` ist nur noch Rueckfall fuer Altbestand ohne
+    # Angebotsbezug: ein spaeter angelegter Laufzettel fehlte ihr, und mit ihm
+    # Lieferbedingung, Zahlungstext und "Bestellt von" auf der Rechnung.
+    running_sheet = (await laufzettel_zu_beleg(db, ab)
+                     or await laufzettel_zu_beleg(db, packing_items[0] if packing_items else None))
+    if running_sheet is None and rs_id:
+        running_sheet = await db.running_sheets.find_one({"id": rs_id}, {"_id": 0})
 
     # Build invoice items from packing items (quantity from pack list)
     invoice_items = []

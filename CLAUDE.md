@@ -2318,6 +2318,15 @@ die Bestellung als `sales_quote_id` (Pflichtfeld), AB und Rechnung optional.
 `helpers/laufzettel.laufzettel_zu_beleg(db, beleg)` löst das auf; `None` ist
 ein gültiges Ergebnis und kein Fehler.
 
+> **Auch die Rechnungs-Vorbelegung aus dem Lieferschein leitet ihn so ab**
+> (seit 2026-09-28). Vorher las sie nur die `running_sheet_id`, die beim
+> Schritt „an die Logistik geben“ an die Verpackungsposition kopiert wird. Ein
+> später angelegter Laufzettel fehlte ihr, und mit ihm Lieferbedingung,
+> Zahlungstext und „Bestellt von“ auf der Rechnung. Die kopierte ID ist nur
+> noch Rückfall für Altbestand ohne Angebotsbezug.
+> `tests/test_rechnung_laufzettel_spaet.py`. Die **automatische Rechnung** beim
+> Warenausgang übernimmt diese drei Felder gar nicht (offen).
+
 | Stelle | was sie zeigt |
 |---|---|
 | `GET /purchase-orders/{id}/running-sheet` | den Laufzettel, im Modul `purchase` |
