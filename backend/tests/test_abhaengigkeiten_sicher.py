@@ -26,6 +26,9 @@ MINDESTENS = {
     # TLS-Pruefung bei Umlautdomains (httpx -> Make.com-Webhooks) und nie
     # geleerter stderr der Prozess-Pool-Worker (nutzen wir nicht).
     "anyio": ("4.14.2", "CVE-2026-63374, CVE-2026-64847"),
+    # Ohne output_buffer_limit entpackt urllib3 Brotli-Antworten unbegrenzt
+    # (test_brotli_bombe.py).
+    "brotli": ("1.2.0", "PYSEC-2026-1906, PYSEC-2026-2401"),
 }
 
 
