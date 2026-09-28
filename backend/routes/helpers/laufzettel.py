@@ -53,9 +53,14 @@ def rechnungsangaben(laufzettel: dict | None, kunde: dict | None) -> dict:
     (dort Kundenstamm zuerst), aus dem Lieferschein (Laufzettel zuerst), und
     die automatische Rechnung beim Warenausgang setzte die Felder gar nicht.
     "Bestellt von" ist am Laufzettel `contact_person`.
+
+    Dazu die Nummer des Kunden (`customer_vat_id`, "USt-Nr." auf der PDF):
+    USt-ID, sonst Steuernummer. Die automatische Rechnung beim Warenausgang
+    setzte sie bis 2026-09-28 nicht, die Zeile blieb dort leer.
     """
     lz, k = laufzettel or {}, kunde or {}
     return {
+        "customer_vat_id": k.get("vat_id") or k.get("tax_number") or "",
         "delivery_terms": lz.get("delivery_terms") or k.get("delivery_terms") or "",
         "payment_method_text": (lz.get("payment_terms") or lz.get("payment_method_text")
                                 or k.get("payment_terms_text") or ""),
