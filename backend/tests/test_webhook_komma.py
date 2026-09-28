@@ -1,0 +1,93 @@
+"""Zahlen an die Make-Webhooks gehen als Text mit Komma (seit 2026-09-28).
+
+Preiskalkulation: bis 2026-09-28 gingen nur `druckkosten` und
+`extra_beutel_wert` als "12,5", alle anderen Zahlen (Maße, Stärken,
+`…_wert`, EK, Menge, RPT) als Zahl mit Punkt. Transport: der Dialog im
+Browser schickte `gewicht_kg` schon als "12,50", die automatische
+Kalkulation im Backend (Schnellbestellung) als 12.5. Jetzt überall Text mit
+Komma. `calcUtils.js` wird über Node aus der echten Datei geladen.
+"""
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("JWT_SECRET", "nur-fuer-den-test-0123456789abcdef0123456789")
+
+from _node import js_aufrufen  # noqa: E402
+from utils.format import komma_text  # noqa: E402
+
+CALC = {
+    "folientyp": "FLACHBEUTEL", "material": "LDPE", "material_staerke": "12.5",
+    "verbund_materialien": [{"material": "PET", "staerke": 12}, {"material": "PE", "staerke": ""}],
+    "masse_breite": 120, "masse_laenge": "250.5", "masse_breite_unten": "",
+    "masse_bodenfalte": "40", "masse_header": None, "masse_seitentasche": "0.125",
+    "masse_falten": "3", "masse_klappe": "1234.5",
+    "verschnitt": True, "verschnitt_wert": "2.5",
+    "seitentasche": True, "seitentasche_wert": "30",
+    "bodenfalte": False, "bodenfalte_wert": "40",
+    "falten": True, "falten_wert": "",
+    "header": False, "header_wert": "15",
+    "breite_unten": True, "breite_unten_wert": "80.75",
+    "quotation": "88.5", "menge": "10000", "druckkosten": "150.5",
+    "rpt_menge_val": "25000", "rpt_ek_preis": "91.25",
+}
+
+
+def _payload():
+    return js_aufrufen("components/purchase/inquiry/calcUtils.js", "buildCalcPayload",
+                       [[{"position_number": 1, "article_name": "TEST"}, CALC]])[0]
+
+
+def test_preiskalkulation_zahlen_mit_komma():
+    p = _payload()
+    erwartet = {
+        "material_staerke": "12,5",
+        "masse_breite": "120", "masse_laenge": "250,5", "masse_breite_unten": "0",
+        "masse_bodenfalte": "40", "masse_header": "0", "masse_seitentasche": "0,125",
+        "masse_falten": "3", "masse_klappe": "1234,5",
+        "verschnitt_wert": "2,5", "seitentasche_wert": "30", "bodenfalte_wert": "0",
+        "falten_wert": "0", "header_wert": "0", "breite_unten_wert": "80,75",
+        "quotation": "88,5", "menge": "10000", "druckkosten": "150,5",
+        "rpt_menge_1": "25000", "rpt_ek_preis": "91,25",
+    }
+    assert {k: p[k] for k in erwartet} == erwartet
+    assert p["verbund_materialien"] == [{"material": "PET", "staerke": "12"},
+                                        {"material": "PE", "staerke": "0"}]
+
+
+def test_keine_zahl_mit_punkt_mehr():
+    """Jede Zahl im Payload ist Text - bis auf die Positionsnummer (eine
+    Kennung, keine Größe) und die Schalter."""
+    p = _payload()
+    zahlen = [k for k, v in p.items()
+              if isinstance(v, (int, float)) and not isinstance(v, bool) and k != "position_number"]
+    assert not zahlen, zahlen
+    assert not [k for k, v in p.items() if isinstance(v, str) and re.fullmatch(r"-?\d+\.\d+", v)]
+
+
+def test_varianten_zweig_im_dialog():
+    """AllCalcModal ueberschreibt Staerken, Menge und EK je Variante - dort
+    ebenfalls als Text mit Komma, nicht wieder ueber parseFloat."""
+    quelle = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "components"
+              / "purchase" / "inquiry" / "AllCalcModal.js").read_text(encoding="utf-8")
+    block = quelle[quelle.index("...buildCalcPayload(form, form, extraBeutelThresholds),"):]
+    block = block[:block.index("};")]
+    assert "parseFloat" not in block and "kommaText(overrides.material_staerke)" in block
+
+
+def test_komma_text():
+    assert komma_text(12.5) == "12,50"
+    assert komma_text(1234.567) == "1234,57"
+    assert komma_text(None) == "0,00"
+    assert komma_text("abc") == "0,00"
+
+
+def test_automatische_transportkalkulation_mit_komma():
+    """Die Schnellbestellung ruft den Transport-Webhook im Backend; dort ging
+    gewicht_kg als Zahl mit Punkt, im Dialog als "12,50"."""
+    quelle = (Path(__file__).resolve().parents[1] / "routes" / "purchase.py").read_text(encoding="utf-8")
+    i = quelle.index("async def _auto_calculate_transport")
+    rumpf = quelle[i:quelle.index("\nasync def ", i + 10) if "\nasync def " in quelle[i + 10:] else None]
+    assert '"gewicht_kg": komma_text(c["gewicht_kg"])' in rumpf

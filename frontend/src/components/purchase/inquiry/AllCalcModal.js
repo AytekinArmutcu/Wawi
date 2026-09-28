@@ -3,7 +3,7 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Calculator, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { useToast } from '../../../hooks/use-toast';
-import { priceCalcOptions, buildCalcPayload, PRICE_CALC_ENDPOINT, loadCalcMappings, applyExtraBeutelRule } from './calcUtils';
+import { priceCalcOptions, buildCalcPayload, PRICE_CALC_ENDPOINT, loadCalcMappings, applyExtraBeutelRule, kommaText } from './calcUtils';
 
 const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) => {
   const { toast } = useToast();
@@ -94,10 +94,10 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) 
               const payload = {
                 ...buildCalcPayload(form, form, extraBeutelThresholds),
                 material: overrides.material,
-                material_staerke: parseFloat(overrides.material_staerke) || 0,
-                verbund_materialien: overrides.verbund_materialien.map(vm => ({ material: vm.material, staerke: parseFloat(vm.staerke) || 0 })),
-                menge: parseInt(overrides.menge) || 0,
-                quotation: parseFloat(overrides.quotation) || 0,
+                material_staerke: kommaText(overrides.material_staerke),
+                verbund_materialien: overrides.verbund_materialien.map(vm => ({ material: vm.material, staerke: kommaText(vm.staerke) })),
+                menge: String(parseInt(overrides.menge) || 0),
+                quotation: kommaText(overrides.quotation),
               };
               try {
                 const resp = await apiClient.post(PRICE_CALC_ENDPOINT, { positions: [payload] });
