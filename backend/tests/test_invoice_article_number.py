@@ -26,62 +26,12 @@ class TestInvoiceArticleNumber:
         self.token = login_resp.json().get('access_token')
         self.headers = {'Authorization': f'Bearer {self.token}'}
     
-    def test_prefill_from_order_confirmation_returns_article_number(self):
-        """Test GET /api/invoices/prefill-from-order-confirmation/{id} returns article_number from variant_name"""
-        ab_id = 'fb67b996-2542-47b6-9e76-413b39b85c39'
-        resp = requests.get(f'{BASE_URL}/api/invoices/prefill-from-order-confirmation/{ab_id}', headers=self.headers)
-        
-        assert resp.status_code == 200, f"Prefill failed: {resp.text}"
-        data = resp.json()
-        
-        # Verify items have article_number
-        assert 'items' in data, "Response should contain 'items'"
-        assert len(data['items']) > 0, "Should have at least one item"
-        
-        # Check each item has article_number field
-        for i, item in enumerate(data['items']):
-            assert 'article_number' in item, f"Item {i} should have 'article_number' field"
-            art_nr = item['article_number']
-            # article_number should be a non-empty string (from variant_name)
-            assert isinstance(art_nr, str), f"article_number should be a string"
-            # Note: article_number might be empty if no variant_name exists, but should be present
-            print(f"Item {i}: article_number='{art_nr}', variant_name='{item.get('variant_name', '')}'")
-    
-    def test_prefill_article_number_matches_variant_name(self):
-        """Test that article_number is resolved from variant_name when article_number is empty"""
-        ab_id = 'fb67b996-2542-47b6-9e76-413b39b85c39'
-        resp = requests.get(f'{BASE_URL}/api/invoices/prefill-from-order-confirmation/{ab_id}', headers=self.headers)
-        
-        assert resp.status_code == 200
-        data = resp.json()
-        
-        # Check that article_number is populated (from variant_name or other sources)
-        for item in data['items']:
-            art_nr = item.get('article_number', '')
-            variant_name = item.get('variant_name', '')
-            
-            # If variant_name exists and looks like an article number (numeric), 
-            # article_number should match or be populated
-            if variant_name and variant_name.isdigit():
-                # article_number should be the variant_name
-                assert art_nr == variant_name, f"article_number '{art_nr}' should match variant_name '{variant_name}'"
-    
-    def test_prefill_returns_expected_article_numbers(self):
-        """Test that prefill returns specific expected article numbers (e.g., '3147378', '1234501')"""
-        ab_id = 'fb67b996-2542-47b6-9e76-413b39b85c39'
-        resp = requests.get(f'{BASE_URL}/api/invoices/prefill-from-order-confirmation/{ab_id}', headers=self.headers)
-        
-        assert resp.status_code == 200
-        data = resp.json()
-        
-        # Collect all article numbers
-        article_numbers = [item.get('article_number', '') for item in data['items']]
-        print(f"Article numbers found: {article_numbers}")
-        
-        # At least one item should have a non-empty article number
-        non_empty = [an for an in article_numbers if an]
-        assert len(non_empty) > 0, f"At least one item should have a non-empty article_number"
-    
+    # Entfernt 2026-09-28: test_prefill_from_order_confirmation_returns_article_number,
+    #   test_prefill_article_number_matches_variant_name,
+    #   test_prefill_returns_expected_article_numbers.
+    # variant_name heisst seit 2026-04-06 variant_number; die Artikelnummer aus AB und
+    # Lieferschein prueft test_invoice_prefill_delivery_note.py.
+
     def test_invoice_creation_stores_article_number(self):
         """Test that invoices store article_number correctly after creation"""
         # Get a customer first
@@ -266,63 +216,6 @@ class TestInvoicePDFGeneration:
         assert pdf_size > 5000, f"PDF should have substantial content"
 
 
-class TestResolveArticleNumberLogic:
-    """Tests for the resolve_article_number logic in invoices.py"""
-    
-    @pytest.fixture(autouse=True)
-    def setup(self):
-        """Login and get auth token"""
-        login_resp = requests.post(f'{BASE_URL}/api/auth/login', json={
-            'email': os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
-            'password': os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
-        })
-        assert login_resp.status_code == 200
-        self.token = login_resp.json().get('access_token')
-        self.headers = {'Authorization': f'Bearer {self.token}'}
-    
-    def test_order_confirmation_items_have_variant_name(self):
-        """Test that order confirmation items have variant_name field"""
-        ab_id = 'fb67b996-2542-47b6-9e76-413b39b85c39'
-        
-        # Get the order confirmation directly
-        ab_resp = requests.get(f'{BASE_URL}/api/order-confirmations/{ab_id}', headers=self.headers)
-        assert ab_resp.status_code == 200, f"Failed to get AB: {ab_resp.text}"
-        
-        ab = ab_resp.json()
-        items = ab.get('items', [])
-        
-        print(f"Order confirmation has {len(items)} items")
-        for i, item in enumerate(items):
-            variant_name = item.get('variant_name', '')
-            article_number = item.get('article_number', '')
-            print(f"  Item {i}: variant_name='{variant_name}', article_number='{article_number}'")
-    
-    def test_prefill_uses_variant_name_as_article_number(self):
-        """Test that prefill endpoint uses variant_name as article_number when article_number is empty"""
-        ab_id = 'fb67b996-2542-47b6-9e76-413b39b85c39'
-        
-        # Get prefill data
-        prefill_resp = requests.get(f'{BASE_URL}/api/invoices/prefill-from-order-confirmation/{ab_id}', headers=self.headers)
-        assert prefill_resp.status_code == 200
-        
-        prefill_data = prefill_resp.json()
-        
-        # Get original AB data
-        ab_resp = requests.get(f'{BASE_URL}/api/order-confirmations/{ab_id}', headers=self.headers)
-        ab = ab_resp.json()
-        
-        # Compare: prefill article_number should come from variant_name
-        for i, (prefill_item, ab_item) in enumerate(zip(prefill_data['items'], ab.get('items', []))):
-            prefill_art_nr = prefill_item.get('article_number', '')
-            ab_variant_name = ab_item.get('variant_name', '')
-            ab_article_number = ab_item.get('article_number', '')
-            
-            print(f"Item {i}:")
-            print(f"  AB article_number: '{ab_article_number}'")
-            print(f"  AB variant_name: '{ab_variant_name}'")
-            print(f"  Prefill article_number: '{prefill_art_nr}'")
-            
-            # If AB article_number is empty but variant_name exists, prefill should use variant_name
-            if not ab_article_number and ab_variant_name:
-                assert prefill_art_nr == ab_variant_name, \
-                    f"Prefill article_number should be variant_name when article_number is empty"
+# TestResolveArticleNumberLogic: entfernt 2026-09-28 - variant_name heisst seit
+# 2026-04-06 variant_number; die Artikelnummer aus AB und Lieferschein prueft
+# test_invoice_prefill_delivery_note.py.

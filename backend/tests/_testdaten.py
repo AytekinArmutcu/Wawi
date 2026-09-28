@@ -182,6 +182,71 @@ class Testdaten:
         self.merken(f"/api/purchase-orders/{order_id}")
         return self.lesen(f"/api/purchase-orders/{order_id}")
 
+    def lieferkette(self, kunde: dict | None = None, positionen: list | None = None,
+                    laufzettel: dict | None = None) -> dict:
+        """Die ganze Kette bis zum Lieferschein, wie im Betrieb:
+
+        Angebot -> Freigabe -> Bestellung -> "bestellt" (legt die AB an) ->
+        Wareneingang je Position -> an die Logistik -> Fracht (legt den
+        Lieferschein an). Nach dem Muster von test_fracht_nur_einmal.py, aber
+        ueber ein Angebot - sonst fehlt der Bezug Lieferschein -> AB -> Angebot,
+        an dem die Rechnungs-Vorbelegung haengt (CLAUDE.md §5.6b).
+
+        Die Positionen brauchen supplier_id (derselbe Lieferant fuer alle).
+        `laufzettel` (Felder) legt einen Laufzettel zum Angebot an, bevor
+        bestellt wird - wie im ueblichen Ablauf.
+        """
+        kunde = kunde or self.kunde()
+        if positionen is None:
+            lieferant = self.lieferant()
+            positionen = [self.position(self.artikel(), purchase_price_per_1000=80.0,
+                                        supplier_id=lieferant["id"], supplier_name=lieferant["name"])]
+        angebot = self.angebot(kunde=kunde, positionen=positionen)
+        self.freigeben(angebot["id"])
+        if laufzettel is not None:
+            felder = {"quote_id": angebot["id"],
+                      "customer_name": kunde.get("company") or kunde.get("last_name")}
+            felder.update(laufzettel)
+            self._anlegen("/api/running-sheets", felder)
+        bestellung = self.bestellen(angebot["id"])
+        oid = bestellung["id"]
+        r = self.s.put(f"{BASE_URL}/api/purchase-orders/{oid}", json={"status": "ordered"},
+                       timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+        r = self.s.get(f"{BASE_URL}/api/order-confirmations", params={"purchase_order_id": oid},
+                       timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+        ab = next(a for a in r.json() if a.get("purchase_order_id") == oid)
+
+        for i, item in enumerate(bestellung["items"]):
+            menge = item["quantity"]
+            for r in (
+                self.s.put(f"{BASE_URL}/api/production-plan/{oid}/items/{i}/delivered-quantity",
+                           json={"delivered_quantity": menge}, timeout=TIMEOUT),
+                self.s.put(f"{BASE_URL}/api/warehouse/incoming/receive", timeout=TIMEOUT,
+                           json={"items": [{"order_id": oid, "item_index": i,
+                                            "delivered_quantity": menge}]}),
+                self.s.post(f"{BASE_URL}/api/warehouse/incoming/send-to-logistics", timeout=TIMEOUT,
+                            json={"items": [{"order_id": oid, "item_index": i}]}),
+            ):
+                assert r.status_code == 200, r.text
+
+        r = self.s.get(f"{BASE_URL}/api/packing-items", params={"limit": 500}, timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+        verpackung = [p for p in r.json() if p.get("purchase_order_id") == oid]
+        assert len(verpackung) == len(bestellung["items"]), verpackung
+        r = self.s.post(f"{BASE_URL}/api/registered-freight", timeout=TIMEOUT, json={
+            "carrier": "Test-Spedition", "customer_id": kunde["id"],
+            "customer_name": kunde.get("company") or kunde.get("last_name"),
+            "packing_item_ids": [p["id"] for p in verpackung]})
+        assert r.status_code == 200, r.text
+        fracht = r.json()
+        self.merken(f"/api/registered-freight/{fracht['id']}")
+        assert fracht.get("delivery_note_id"), fracht
+        return {"kunde": kunde, "angebot": angebot, "bestellung": bestellung, "ab": ab,
+                "verpackung": verpackung, "fracht": fracht,
+                "lieferschein_id": fracht["delivery_note_id"]}
+
     def aufraeumen(self) -> None:
         for pfad in reversed(self._pfade):
             try:

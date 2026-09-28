@@ -1,215 +1,129 @@
 """
-Test Invoice Prefill from Delivery Note - Verifies that:
-1. customer_id, order_confirmation_id, running_sheet_id are resolved from packing items when missing on delivery note
-2. Prices (price_per_1000, total_price) come from AB items
-3. Full description text is returned (not just dimensions)
-4. article_number is resolved from variant_name
-5. customer_vat_id, delivery_terms, payment_method_text are returned
+Rechnung aus dem Lieferschein vorbelegen - was alles mitkommen muss:
+
+1. Kunde und Auftragsbestaetigung (ueber die Verpackungspositionen)
+2. Preise aus der AB, nicht aus dem Lieferschein
+3. ein vollstaendiger Beschreibungstext, nicht nur die Masse
+4. die 7-stellige Artikelnummer der Variante
+5. USt-ID des Kunden, Lieferbedingungen und Zahlungstext (aus dem Laufzettel)
+
+Bis 2026-09-28 hing die Datei an LS-2026-00001/-00002 und AB-2026-00001 der
+Emergent-Sandbox (Preis 47,87, Artikelnummer 3147378, USt-ID DE987654321).
+Jetzt baut sie denselben Fall selbst: `Testdaten.lieferkette` plus Laufzettel.
+
+Der Laufzettel entsteht hier vor der Bestellung. Die Vorbelegung aus dem
+Lieferschein findet ihn nur ueber die beim Wareneingang kopierte
+`running_sheet_id` - ein spaeter angelegter fehlt ihr (die aus der AB leitet
+ihn ueber das Angebot ab). Offener Befund, siehe Aenderungs-Log 2026-09-28.
 """
 import pytest
-import requests
-import os
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
+from _testdaten import BASE_URL, TIMEOUT, Testdaten, sitzung
 
-# Test delivery note IDs (have packing items linking to AB)
-DELIVERY_NOTE_1_ID = "4a3f348f-d2dd-4575-8ee0-306d70d0619e"  # LS-2026-00001
-DELIVERY_NOTE_2_ID = "11aae8b8-25fe-48dd-9614-9def2de24667"  # LS-2026-00002
-ORDER_CONFIRMATION_ID = "fb67b996-2542-47b6-9e76-413b39b85c39"  # AB-2026-00001
+UST_ID = "DE987654321"
 
 
 @pytest.fixture(scope="module")
-def auth_token():
-    """Get authentication token"""
-    response = requests.post(
-        f"{BASE_URL}/api/auth/login",
-        json={"email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"), "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")}
-    )
-    assert response.status_code == 200, f"Login failed: {response.text}"
-    return response.json()["access_token"]
+def kette():
+    d = Testdaten(sitzung(), "TEST_Rechnung_aus_LS")
+    lieferant = d.lieferant()
+    lief = {"supplier_id": lieferant["id"], "supplier_name": lieferant["name"]}
+    k = d.lieferkette(kunde=d.kunde(vat_id=UST_ID), positionen=[
+        d.position(d.artikel(name="TEST_Flachbeutel"), position_number=1, quantity=5000,
+                   price_per_1000=47.87, purchase_price_per_1000=30.0, material="ldpe",
+                   material_thickness=50, weight_per_1000=4.2, width=200, length=300, **lief),
+        d.position(d.artikel(name="TEST_Headerbeutel"), position_number=2, quantity=2000,
+                   price_per_1000=60.0, purchase_price_per_1000=40.0, **lief),
+    ], laufzettel={"delivery_terms": "TEST Lieferbedingung",
+                   "payment_terms": "TEST 30 Tage netto"})
+    k["d"] = d
+    k["artikelnummern"] = {i["position_number"]: i.get("variant_number")
+                           for i in d.lesen(f"/api/sales-quotes/{k['angebot']['id']}")["items"]}
+    yield k
+    d.aufraeumen()
 
 
-@pytest.fixture(scope="module")
-def api_client(auth_token):
-    """Authenticated requests session"""
-    session = requests.Session()
-    session.headers.update({
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {auth_token}"
-    })
-    return session
+def _ls(kette) -> dict:
+    return kette["d"].lesen(f"/api/invoices/prefill-from-delivery-note/{kette['lieferschein_id']}")
+
+
+def _ab(kette) -> dict:
+    return kette["d"].lesen(f"/api/invoices/prefill-from-order-confirmation/{kette['ab']['id']}")
+
+
+def _flachbeutel(items) -> dict:
+    return next(i for i in items if i.get("article_name") == "TEST_Flachbeutel")
 
 
 class TestPrefillFromDeliveryNote:
-    """Tests for GET /api/invoices/prefill-from-delivery-note/{id}"""
 
-    def test_prefill_resolves_customer_id_from_packing_items(self, api_client):
-        """Verify customer_id is resolved from packing items when missing on delivery note"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-delivery-note/{DELIVERY_NOTE_1_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        # customer_id should be resolved (not empty)
-        assert data.get("customer_id"), "customer_id should be resolved from packing items"
-        assert data["customer_id"] == "bddd9f50-6e79-4248-b6d5-48ffbe35f772"
+    def test_prefill_resolves_customer_id(self, kette):
+        assert _ls(kette)["customer_id"] == kette["kunde"]["id"]
 
-    def test_prefill_resolves_order_confirmation_id_from_packing_items(self, api_client):
-        """Verify order_confirmation_id is resolved from packing items"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-delivery-note/{DELIVERY_NOTE_1_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        # order_confirmation_id should be resolved
-        assert data.get("order_confirmation_id"), "order_confirmation_id should be resolved from packing items"
-        assert data["order_confirmation_id"] == ORDER_CONFIRMATION_ID
+    def test_prefill_resolves_order_confirmation_id(self, kette):
+        assert _ls(kette)["order_confirmation_id"] == kette["ab"]["id"]
 
-    def test_prefill_returns_prices_from_ab_items(self, api_client):
-        """Verify price_per_1000 and total_price come from AB items"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-delivery-note/{DELIVERY_NOTE_2_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        items = data.get("items", [])
-        assert len(items) > 0, "Should have at least one item"
-        
-        item = items[0]
-        # Prices should be non-zero (from AB)
-        assert item.get("price_per_1000", 0) > 0, "price_per_1000 should be from AB items"
-        assert item.get("total_price", 0) > 0, "total_price should be calculated"
-        
-        # Verify specific values for LS-2026-00002 (Flachbeutel)
-        assert item["price_per_1000"] == 47.87, f"Expected price_per_1000=47.87, got {item['price_per_1000']}"
+    def test_prefill_returns_prices_from_ab_items(self, kette):
+        item = _flachbeutel(_ls(kette)["items"])
+        assert item["price_per_1000"] == pytest.approx(47.87)
+        assert item["total_price"] == pytest.approx(5000 * 47.87 / 1000, abs=0.01)
 
-    def test_prefill_returns_full_description(self, api_client):
-        """Verify description contains full article specs, not just dimensions"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-delivery-note/{DELIVERY_NOTE_2_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        items = data.get("items", [])
-        assert len(items) > 0
-        
-        description = items[0].get("description", "")
-        assert description, "description should not be empty"
-        
-        # Description should contain multiple lines with specs
-        assert "\n" in description, "Description should be multi-line"
-        assert "mm" in description, "Description should contain dimensions"
-        assert "kg/1.000" in description, "Description should contain weight"
-        assert "LDPE" in description or "HDPE" in description, "Description should contain material"
+    def test_prefill_returns_full_description(self, kette):
+        text = _flachbeutel(_ls(kette)["items"])["description"]
+        assert "\n" in text, "mehrzeilig"
+        assert "mm" in text and "kg/1.000" in text
+        assert "LDPE" in text.upper()
 
-    def test_prefill_returns_article_number_from_variant_name(self, api_client):
-        """Verify article_number is resolved from variant_name"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-delivery-note/{DELIVERY_NOTE_2_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        items = data.get("items", [])
-        assert len(items) > 0
-        
-        item = items[0]
-        # article_number should be "3147378" (from variant_name)
-        assert item.get("article_number") == "3147378", f"Expected article_number='3147378', got '{item.get('article_number')}'"
+    def test_prefill_returns_article_number_of_the_variant(self, kette):
+        item = _flachbeutel(_ls(kette)["items"])
+        assert item["article_number"] == kette["artikelnummern"][1]
+        assert len(item["article_number"]) == 7
 
-    def test_prefill_returns_customer_vat_id(self, api_client):
-        """Verify customer_vat_id is returned"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-delivery-note/{DELIVERY_NOTE_1_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        assert data.get("customer_vat_id"), "customer_vat_id should be returned"
-        assert data["customer_vat_id"] == "DE987654321"
+    def test_prefill_returns_customer_vat_id(self, kette):
+        assert _ls(kette)["customer_vat_id"] == UST_ID
 
-    def test_prefill_returns_delivery_terms(self, api_client):
-        """Verify delivery_terms is returned"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-delivery-note/{DELIVERY_NOTE_1_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        assert data.get("delivery_terms"), "delivery_terms should be returned"
+    def test_prefill_returns_delivery_terms(self, kette):
+        assert _ls(kette)["delivery_terms"] == "TEST Lieferbedingung"
 
-    def test_prefill_returns_payment_method_text(self, api_client):
-        """Verify payment_method_text is returned"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-delivery-note/{DELIVERY_NOTE_1_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        assert data.get("payment_method_text"), "payment_method_text should be returned"
+    def test_prefill_returns_payment_method_text(self, kette):
+        assert _ls(kette)["payment_method_text"] == "TEST 30 Tage netto"
 
-    def test_prefill_returns_delivery_note_number(self, api_client):
-        """Verify delivery_note_number is returned"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-delivery-note/{DELIVERY_NOTE_1_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        assert data.get("delivery_note_number") == "LS-2026-00001"
+    def test_prefill_returns_delivery_note_number(self, kette):
+        ls = kette["d"].lesen(f"/api/delivery-notes/{kette['lieferschein_id']}")
+        assert _ls(kette)["delivery_note_number"] == ls["delivery_note_number"]
 
 
 class TestPrefillFromOrderConfirmation:
-    """Tests for GET /api/invoices/prefill-from-order-confirmation/{id}"""
 
-    def test_prefill_from_ab_returns_customer_id(self, api_client):
-        """Verify customer_id is returned from AB"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-order-confirmation/{ORDER_CONFIRMATION_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        assert data.get("customer_id") == "bddd9f50-6e79-4248-b6d5-48ffbe35f772"
+    def test_prefill_from_ab_returns_customer_id(self, kette):
+        assert _ab(kette)["customer_id"] == kette["kunde"]["id"]
 
-    def test_prefill_from_ab_returns_prices(self, api_client):
-        """Verify prices are returned from AB items"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-order-confirmation/{ORDER_CONFIRMATION_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        items = data.get("items", [])
-        assert len(items) >= 2, "AB should have at least 2 items"
-        
-        # Check first item (Flachbeutel)
-        flachbeutel = next((i for i in items if i.get("article_name") == "Flachbeutel"), None)
-        assert flachbeutel, "Should have Flachbeutel item"
-        assert flachbeutel["price_per_1000"] == 47.87
-        assert flachbeutel["article_number"] == "3147378"
+    def test_prefill_from_ab_returns_prices(self, kette):
+        items = _ab(kette)["items"]
+        assert len(items) == 2
+        item = _flachbeutel(items)
+        assert item["price_per_1000"] == pytest.approx(47.87)
+        assert item["article_number"] == kette["artikelnummern"][1]
 
-    def test_prefill_from_ab_returns_full_description(self, api_client):
-        """Verify description is full text from AB"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-order-confirmation/{ORDER_CONFIRMATION_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        items = data.get("items", [])
-        for item in items:
-            description = item.get("description", "")
-            assert description, f"Item {item.get('article_name')} should have description"
-            assert "\n" in description, "Description should be multi-line"
+    def test_prefill_from_ab_returns_full_description(self, kette):
+        for item in _ab(kette)["items"]:
+            assert "\n" in (item.get("description") or ""), item.get("article_name")
 
-    def test_prefill_from_ab_returns_customer_vat_id(self, api_client):
-        """Verify customer_vat_id is returned"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-order-confirmation/{ORDER_CONFIRMATION_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        assert data.get("customer_vat_id") == "DE987654321"
+    def test_prefill_from_ab_returns_customer_vat_id(self, kette):
+        assert _ab(kette)["customer_vat_id"] == UST_ID
 
-    def test_prefill_from_ab_returns_foil_weight(self, api_client):
-        """Verify foil_weight is calculated"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-order-confirmation/{ORDER_CONFIRMATION_ID}")
-        assert response.status_code == 200
-        data = response.json()
-        
-        assert data.get("foil_weight"), "foil_weight should be calculated"
-        assert "kg" in data["foil_weight"]
+    def test_prefill_from_ab_returns_foil_weight(self, kette):
+        assert "kg" in (_ab(kette).get("foil_weight") or "")
 
 
 class TestPrefillNotFound:
-    """Tests for error handling"""
 
-    def test_prefill_delivery_note_not_found(self, api_client):
-        """Verify 404 for non-existent delivery note"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-delivery-note/non-existent-id")
-        assert response.status_code == 404
+    def test_prefill_delivery_note_not_found(self, kette):
+        r = kette["d"].s.get(f"{BASE_URL}/api/invoices/prefill-from-delivery-note/non-existent-id",
+                             timeout=TIMEOUT)
+        assert r.status_code == 404
 
-    def test_prefill_order_confirmation_not_found(self, api_client):
-        """Verify 404 for non-existent order confirmation"""
-        response = api_client.get(f"{BASE_URL}/api/invoices/prefill-from-order-confirmation/non-existent-id")
-        assert response.status_code == 404
+    def test_prefill_order_confirmation_not_found(self, kette):
+        r = kette["d"].s.get(f"{BASE_URL}/api/invoices/prefill-from-order-confirmation/non-existent-id",
+                             timeout=TIMEOUT)
+        assert r.status_code == 404
