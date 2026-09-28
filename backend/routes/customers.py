@@ -128,19 +128,22 @@ async def create_customer(customer_data: CustomerCreate, current_user: User = De
     """Create a new customer"""
     db = get_db()
 
-    if not customer_data.customer_number:
-        # Interessenten haben ihren eigenen Kreis (INT-, CLAUDE.md §5.3) - wie
-        # bei `quick-create`. Bis 2026-09-28 bekam ein Interessent hier eine
-        # K-Nummer, fiel damit aus dem DATEV-Export (dort ausgenommen) und
-        # bekam bei der Umwandlung eine zweite.
-        if customer_data.customer_type == "interessent":
-            customer_data.customer_number = await generate_interessent_number()
-        else:
-            customer_data.customer_number = await generate_customer_number()
-
     customer_dict = prepare_customer_for_mongo(customer_data.dict())
     await _protect_warehouse_flag(db, customer_dict, None)
     await _vertreter_pruefen(db, customer_dict.get("sales_representative"))
+
+    # Die Nummer erst nach allen Pruefungen (CLAUDE.md §5.3). Bis 2026-09-28
+    # stand sie vor der Vertreterpruefung, und jede Absage liess eine Luecke.
+    if not customer_dict.get("customer_number"):
+        # Interessenten haben ihren eigenen Kreis (INT-) - wie bei
+        # `quick-create`. Bis 2026-09-28 bekam ein Interessent hier eine
+        # K-Nummer, fiel damit aus dem DATEV-Export (dort ausgenommen) und
+        # bekam bei der Umwandlung eine zweite.
+        if customer_dict.get("customer_type") == "interessent":
+            customer_dict["customer_number"] = await generate_interessent_number()
+        else:
+            customer_dict["customer_number"] = await generate_customer_number()
+
     customer = Customer(**customer_dict)
     await db.customers.insert_one(customer.dict(exclude={"sales_representative_name"}))
     return Customer(**(await mit_vertreternamen(db, [customer.dict()]))[0])

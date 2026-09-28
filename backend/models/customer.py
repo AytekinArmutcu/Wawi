@@ -1,8 +1,8 @@
 """
 Customer Models für das ERP-System
 """
-from pydantic import BaseModel, Field, EmailStr
-from typing import List, Optional
+from pydantic import BaseModel, Field, EmailStr, field_validator
+from typing import List, Literal, Optional
 from datetime import datetime, timezone
 import uuid
 
@@ -80,9 +80,24 @@ class Customer(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+KUNDENARTEN = ("kunde", "interessent")
+
+
 class CustomerCreate(BaseModel):
     customer_number: Optional[str] = None
-    customer_type: str = "kunde"  # "interessent" or "kunde"
+    # Nur diese zwei Werte (seit 2026-09-28). Nummernvergabe, DATEV und die
+    # Umwandlung zum Kunden vergleichen exakt mit "interessent"; freier Text
+    # lief an allen dreien vorbei. Das Lesemodell `Customer` bleibt `str`.
+    customer_type: Literal["kunde", "interessent"] = "kunde"
+
+    @field_validator("customer_type", mode="before")
+    @classmethod
+    def _kundenart(cls, wert):
+        if wert is None or (isinstance(wert, str) and not wert.strip()):
+            return "kunde"
+        if isinstance(wert, str) and wert.strip().lower() in KUNDENARTEN:
+            return wert.strip().lower()
+        raise ValueError('Kundenart ist "kunde" oder "interessent".')
     
     # Grunddaten
     company: Optional[str] = None

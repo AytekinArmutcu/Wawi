@@ -8,7 +8,7 @@ LANG = {
         "conf_nr": "AB-Nr.", "date": "Datum", "quote_ref": "Angebots-Nr.",
         "tel": "Tel", "fax": "Fax", "email": "E-Mail",
         "pos": "Pos", "article": "Artikel / Beschreibung", "quantity": "Menge",
-        "unit_price": "Stückpreis", "total": "Gesamt",
+        "unit_price": "Preis/1.000", "total": "Gesamt",
         "net": "Nettobetrag", "vat": "MwSt. ({satz}%)", "vat_exempt": "MwSt.",
         "gross": "Gesamtbetrag",
         "transport": "Transportkosten", "notes": "Bemerkungen", "director": "Geschäftsführer",

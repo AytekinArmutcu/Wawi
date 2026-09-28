@@ -170,27 +170,29 @@ class TestPDFService:
     """Test PDF service Frei-Haus display logic (code verification)"""
     
     def test_pdf_service_frei_haus_logic(self):
-        """Verify PDF service shows '0,00 € (Frei Haus)' for combos above threshold"""
-        # This is a code verification test - we check the pdf_service.py logic
-        from pathlib import Path
-        # Frueher der Sandbox-Pfad /app/backend/...
-        
-        # Read the pdf_service.py file and verify the is_free logic
-        pdf_service = Path(__file__).resolve().parents[1] / "services" / "pdf_service.py"
-        with open(pdf_service, 'r', encoding='utf-8') as f:
-            content = f.read()
-        
-        # Check for the Frei-Haus display logic
-        assert "is_free" in content, "is_free variable should exist in pdf_service.py"
-        assert "0,00 € (Frei Haus)" in content, "Frei Haus display text should exist"
-        
-        # Verify the logic: is_free = value >= free_threshold
-        assert "value >= free_threshold" in content or "is_free" in content
-        
-        print("PASS: PDF service contains Frei-Haus display logic")
-        print("  - is_free check exists")
-        print("  - '0,00 € (Frei Haus)' display text exists")
+        """Ab der Freigrenze zeigt die Transporttabelle '0,00 € (Frei Haus)'.
 
+        Frueher eine Suche nach dem festen Text im Quelltext; seit 2026-09-28
+        entsteht er aus `betrag` und `FRACHT_TEXTE`, deshalb jetzt gerendert.
+        """
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        os.environ.setdefault("JWT_SECRET", "nur-fuer-den-test-0123456789abcdef0123456789")
+        from services.pdf_service import PDFService
+
+        quote = {"transport_calculation_data": {
+            "country": "de", "results": [],
+            "combinations": [{"label": "ueber", "wert_eur": 900},
+                             {"label": "unter", "wert_eur": 899.99}],
+        }}
+        regeln = {"parcel_shipping": {"free_shipping_threshold": 900}}
+        html = PDFService()._build_transport_table_html(quote, regeln, "#000")
+        zeilen = html.split("<tr")
+        ueber = next(z for z in zeilen if ">ueber<" in z)
+        unter = next(z for z in zeilen if ">unter<" in z)
+        assert "0,00 € (Frei Haus)" in ueber
+        assert "Frei Haus" not in unter
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

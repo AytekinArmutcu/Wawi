@@ -509,6 +509,16 @@ denselben Zähler anlegen.
   `tests/test_nummer_nach_pruefung.py` meldet jedes `generate_*_number()` vor
   einer 400/404/422-Absage; 409 bleibt erlaubt (verlorene Wettläufe bei
   Storno und Schlussrechnung).
+  **Eine Absage in einer Hilfsfunktion sieht der Sucher nicht.** So zog
+  `POST /customers` die K-/INT-Nummer bis 2026-09-28 vor der Prüfung des
+  Handelsvertreters (`_vertreter_pruefen`); jetzt danach,
+  `tests/test_kundennummer_nach_pruefung.py`.
+- **Welcher Kreis, entscheidet die Kundenart** — und die ist nur „kunde“
+  oder „interessent“ (`CustomerCreate`, seit 2026-09-28; Schreibweise egal,
+  leer heißt „kunde“, sonst 422). Nummernvergabe, DATEV-Debitorenliste und
+  die Umwandlung beim ersten Auftrag vergleichen exakt mit „interessent“.
+  Das Lesemodell `Customer` bleibt `str`, damit Altbestand lesbar bleibt.
+  `tests/test_kundenart_geprueft.py`.
 - **Erstbefüllung:** Existiert der Zähler noch nicht, richtet ihn `_max_suffix`
   am höchsten vorhandenen Beleg aus (`seed`-Funktion je Generator). Ein
   bestehendes System fängt nach dem Update also **nicht** wieder bei 1 an. Die
@@ -2332,6 +2342,10 @@ ein gültiges Ergebnis und kein Fehler.
 > Kundenstamm**. Beide Vorbelegungen und die **automatische Rechnung beim
 > Warenausgang** nutzen ihn (seit 2026-09-28; die automatische setzte die
 > Felder vorher gar nicht, und die AB-Vorbelegung nahm den Kundenstamm zuerst).
+> Dazu kommt `customer_vat_id` (USt-ID, sonst Steuernummer des Kunden): die
+> Rechnungs-PDF druckt „USt-Nr.“ nur aus diesem Feld, und auf der
+> automatischen Rechnung blieb es bis 2026-09-28 leer
+> (`tests/test_rechnung_ustid.py`).
 
 | Stelle | was sie zeigt |
 |---|---|
@@ -2543,11 +2557,20 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   `tests/test_masszahlen.py`.
 - **Beträge im Beleg über `utils/format.betrag(wert, sprache)`** (seit
   2026-09-28): Deutsch und Türkisch „1.234,50 €“, Englisch „1,234.50 €“ – die
-  PDFs zum Mailversand entstehen in der Mailsprache. Vorher schrieben Angebot,
-  AB, Bestellung, Gutschrift und Laufzettel `{wert:.2f} €` („1234.50 €“),
-  nur die Rechnung war deutsch (`money_de`). Klischee- und Frachtzeile nehmen
-  dafür `sprache`. `tests/test_belegbetraege.py` sucht nach jedem neuen
-  `:.2f} €` in den Belegvorlagen.
+  PDFs zum Mailversand entstehen in der Mailsprache. Vorher schrieben Angebot
+  (samt Varianten-VK), AB, Bestellung, Gutschrift und Laufzettel
+  `{wert:.2f} €` („1234.50 €“) und die Mahnung „1,234.50 EUR“; nur die
+  Rechnung war deutsch (`money_de`). Klischee- und Frachtzeile nehmen dafür
+  `sprache`. `tests/test_belegbetraege.py` sucht nach jedem neuen
+  `:.2f}` vor €, dem Escape `\u20ac` oder „EUR“ in den Belegvorlagen.
+- **Frachtzeile und Transporttabelle des Angebots sind übersetzt**
+  (`pdf_service.FRACHT_TEXTE`, de/en/tr, seit 2026-09-28). Die AB ist nur
+  deutsch. `tests/test_fracht_uebersetzt.py`.
+- **Die AB zeigt „Preis/1.000“ wie Angebot und Rechnung** (seit 2026-09-28),
+  über `utils/pricing.approved_price_per_1000` — dieselbe Quelle wie die
+  Rechnung (§5.6b). Vorher der Stückpreis auf Cent gerundet: 98,76 € je
+  1.000 standen als „0,10 €“ da, und Menge × Preis ging nicht auf.
+  `tests/test_ab_preis_je_1000.py`.
 - **Beträge nie neu ausrechnen**: Rechnungssummen kommen aus
   `utils/tax.document_totals` (inkl. Klischee, mit Steuerfall) — im Backend über
   `routes/helpers/betraege.invoice_totals`/`invoice_gross`, die den Kunden

@@ -77,7 +77,8 @@ def test_laufzettel_vor_kundenstamm(laufzettel, kunde, erwartet):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     os.environ.setdefault("JWT_SECRET", "nur-fuer-den-test-0123456789abcdef0123456789")
     from routes.helpers.laufzettel import rechnungsangaben
-    assert rechnungsangaben(laufzettel, kunde) == erwartet
+    angaben = rechnungsangaben(laufzettel, kunde)
+    assert {feld: angaben[feld] for feld in erwartet} == erwartet
 
 
 def test_die_verpackung_kennt_den_laufzettel_nicht(kette):

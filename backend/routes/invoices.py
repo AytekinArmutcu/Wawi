@@ -2516,7 +2516,7 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     payment_text = angaben["payment_method_text"]
     delivery_terms = angaben["delivery_terms"]
     ordered_by = angaben["ordered_by"]
-    customer_vat = (customer or {}).get("vat_id") or (customer or {}).get("tax_number", "")
+    customer_vat = angaben["customer_vat_id"]
 
     # Generate article descriptions and resolve article numbers for all items
     for item in invoice_items:
@@ -2649,8 +2649,6 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
             da_city = f'{billing.get("zip", "")} {billing.get("city", "")}'.strip()
             da_country = billing.get("country", "")
 
-    customer_vat = (customer or {}).get("vat_id") or (customer or {}).get("tax_number", "")
-
     # Load running sheet for additional info
     running_sheet = None
     quote_id = ab.get("sales_quote_id")
@@ -2660,6 +2658,7 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
     payment_text = angaben["payment_method_text"]
     delivery_terms = angaben["delivery_terms"]
     ordered_by = angaben["ordered_by"]
+    customer_vat = angaben["customer_vat_id"]
 
     # Foil weight from items
     total_weight = 0
