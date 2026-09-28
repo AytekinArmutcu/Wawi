@@ -158,53 +158,54 @@ export const buildItemCalcDefaults = (item, salesItem, calc, mappings, printCost
   };
 };
 
+// Zahl als Text mit Komma fuer den Make-Webhook: "12,5", ganze Zahlen "12",
+// leer "0". Seit 2026-09-28 fuer jede Zahl der Preiskalkulation, vorher nur
+// fuer druckkosten und extra_beutel_wert - der Rest ging als Zahl mit Punkt.
+export const kommaText = (val) => (parseFloat(val) || 0).toString().replace('.', ',');
+const kommaGanz = (val) => String(parseInt(val) || 0);
+
 export const buildCalcPayload = (item, calc, extraBeutelThresholds = []) => {
   if (!calc) return null;
-  // Helper: format number with comma (German format)
-  const fmtComma = (val) => {
-    const num = parseFloat(val) || 0;
-    return num.toString().replace('.', ',');
-  };
   return {
     position_number: item.position_number,
     article_name: item.article_name || item.variant_number || '',
     folientyp: calc.folientyp || '',
     material: calc.material || '',
-    material_staerke: parseFloat(calc.material_staerke) || 0,
-    verbund_materialien: (calc.verbund_materialien || []).map(vm => ({ material: vm.material, staerke: parseFloat(vm.staerke) || 0 })),
+    material_staerke: kommaText(calc.material_staerke),
+    verbund_materialien: (calc.verbund_materialien || []).map(vm => ({ material: vm.material, staerke: kommaText(vm.staerke) })),
     klebverschluss: calc.klebverschluss || '',
     stanzung: calc.stanzung || '',
     druck: calc.druck || '',
     inlay: calc.inlay || '',
-    masse_breite: parseFloat(calc.masse_breite) || 0,
-    masse_laenge: parseFloat(calc.masse_laenge) || 0,
-    masse_breite_unten: parseFloat(calc.masse_breite_unten) || 0,
-    masse_bodenfalte: parseFloat(calc.masse_bodenfalte) || 0,
-    masse_header: parseFloat(calc.masse_header) || 0,
-    masse_seitentasche: parseFloat(calc.masse_seitentasche) || 0,
-    masse_falten: parseFloat(calc.masse_falten) || 0,
-    masse_klappe: parseFloat(calc.masse_klappe) || 0,
+    masse_breite: kommaText(calc.masse_breite),
+    masse_laenge: kommaText(calc.masse_laenge),
+    masse_breite_unten: kommaText(calc.masse_breite_unten),
+    masse_bodenfalte: kommaText(calc.masse_bodenfalte),
+    masse_header: kommaText(calc.masse_header),
+    masse_seitentasche: kommaText(calc.masse_seitentasche),
+    masse_falten: kommaText(calc.masse_falten),
+    masse_klappe: kommaText(calc.masse_klappe),
     verschnitt: calc.verschnitt || false,
-    verschnitt_wert: calc.verschnitt ? parseFloat(calc.verschnitt_wert) || 0 : 0,
-    quotation: parseFloat(calc.quotation) || 0,
-    menge: parseInt(calc.menge) || 0,
+    verschnitt_wert: calc.verschnitt ? kommaText(calc.verschnitt_wert) : '0',
+    quotation: kommaText(calc.quotation),
+    menge: kommaGanz(calc.menge),
     fob_zu_dap: calc.fob_zu_dap || false,
-    druckkosten: fmtComma(calc.druckkosten),
+    druckkosten: kommaText(calc.druckkosten),
     extra_beutel: calc.extra_beutel || false,
     extra_beutel_wert: calc.extra_beutel ? applyExtraBeutelRule(calc.extra_beutel_wert, extraBeutelThresholds) : "0",
     seitentasche: calc.seitentasche || false,
-    seitentasche_wert: calc.seitentasche ? parseFloat(calc.seitentasche_wert) || 0 : 0,
+    seitentasche_wert: calc.seitentasche ? kommaText(calc.seitentasche_wert) : '0',
     bodenfalte: calc.bodenfalte || false,
-    bodenfalte_wert: calc.bodenfalte ? parseFloat(calc.bodenfalte_wert) || 0 : 0,
+    bodenfalte_wert: calc.bodenfalte ? kommaText(calc.bodenfalte_wert) : '0',
     falten: calc.falten || false,
-    falten_wert: calc.falten ? parseFloat(calc.falten_wert) || 0 : 0,
+    falten_wert: calc.falten ? kommaText(calc.falten_wert) : '0',
     header: calc.header || false,
-    header_wert: calc.header ? parseFloat(calc.header_wert) || 0 : 0,
+    header_wert: calc.header ? kommaText(calc.header_wert) : '0',
     breite_unten: calc.breite_unten || false,
-    breite_unten_wert: calc.breite_unten ? parseFloat(calc.breite_unten_wert) || 0 : 0,
+    breite_unten_wert: calc.breite_unten ? kommaText(calc.breite_unten_wert) : '0',
     // RPT-Info
-    rpt_menge_1: parseFloat(calc.rpt_menge_val) || 0,
-    rpt_ek_preis: parseFloat(calc.rpt_ek_preis) || 0,
+    rpt_menge_1: kommaText(calc.rpt_menge_val),
+    rpt_ek_preis: kommaText(calc.rpt_ek_preis),
     rpt_material: calc.rpt_material || '',
     rpt_klebverschluss: calc.rpt_klebverschluss || '',
     rpt_druck: calc.rpt_druck || '',

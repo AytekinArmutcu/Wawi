@@ -46,6 +46,7 @@ from .helpers import (
     uebersicht_filter,
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
+from utils.format import komma_text
 
 router = APIRouter()
 
@@ -2692,7 +2693,10 @@ async def _auto_calculate_transport(db, quote: dict):
             payload = {
                 "plz": plz,
                 "gewicht_kombinationen": [
-                    {"label": c["label"], "positionen": c["positionen"], "gewicht_kg": c["gewicht_kg"]}
+                    # Gewicht als Text mit Komma, wie der Transport-Dialog im
+                    # Browser (seit 2026-09-28; vorher eine Zahl mit Punkt).
+                    {"label": c["label"], "positionen": c["positionen"],
+                     "gewicht_kg": komma_text(c["gewicht_kg"])}
                     for c in combos_to_calc
                 ]
             }

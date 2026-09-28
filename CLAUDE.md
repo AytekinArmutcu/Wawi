@@ -2557,6 +2557,14 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (`utils/tax.resolve_tax_case` ↔ `frontend/src/utils/taxRate.js`) und die
   DATEV-Kontenvorbelegung (`routes/helpers/datev.py` ↔ `settings/BusinessRulesPage.js`)
   existieren doppelt. Änderungen immer beidseitig.
+- **Zahlen an die Make-Webhooks gehen als Text mit Komma** (seit
+  2026-09-28): „12,5“ statt 12.5. Preiskalkulation über
+  `calcUtils.kommaText` (jede Zahl im Payload bis auf `position_number`,
+  leer „0“; auch im Varianten-Zweig von `AllCalcModal`), Transport im
+  Dialog über `formatComma` und in der automatischen Kalkulation im Backend
+  über `utils/format.komma_text` (zwei Nachkommastellen). Vorher gingen nur
+  `druckkosten`, `extra_beutel_wert` und das Gewicht aus dem Dialog so raus.
+  Eingabe und Speicherung sind unberührt. `tests/test_webhook_komma.py`.
 - **Maße, Stärken und Gewichte im Beleg über `utils/format.masszahl`**
   (seit 2026-09-28): „89“ statt „89.0“, „12,5“ statt „12.5“. Das Modell führt
   Maße als Kommazahl; roh eingesetzt stand „89.0 x 67.0 mm / HDPE 78.0 µ“ auf

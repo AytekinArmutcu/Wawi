@@ -52,6 +52,17 @@ def masszahl(value) -> str:
     return f"{zahl:.3f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
+
+def komma_text(value, decimals: int = 2) -> str:
+    """12.5 → ``12,50`` - ohne Tausenderpunkt, wie der Transport-Dialog im
+    Browser (``toFixed(2).replace('.', ',')``) es an den Make-Webhook schickt."""
+    try:
+        zahl = float(value or 0)
+    except (TypeError, ValueError):
+        zahl = 0.0
+    return f"{zahl:.{decimals}f}".replace(".", ",")
+
+
 def money_de(value, currency: str = "EUR") -> str:
     """1234.5 → ``1.234,50 EUR``"""
     return f"{number_de(value)} {currency}".strip()
