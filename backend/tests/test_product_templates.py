@@ -344,11 +344,13 @@ class TestFieldLibrary:
 
         u = admin_session.put(
             f"{BASE_URL}/api/field-library/{item['id']}",
-            json={"label": "Updated", "placeholder": "enter value"},
+            # "placeholder" kennt die Feld-Bibliothek nicht (FieldLibraryItemUpdate),
+            # Pydantic verwarf es still; der Vorgabewert ist das echte Feld.
+            json={"label": "Updated", "default_value": "enter value"},
         )
         assert u.status_code == 200
         assert u.json()["label"] == "Updated"
-        assert u.json()["placeholder"] == "enter value"
+        assert u.json()["default_value"] == "enter value"
 
         d = admin_session.delete(f"{BASE_URL}/api/field-library/{item['id']}")
         assert d.status_code == 200

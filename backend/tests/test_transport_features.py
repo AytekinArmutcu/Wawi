@@ -34,62 +34,39 @@ def api_client(auth_token):
     return session
 
 
+@pytest.fixture(scope="class")
+def regeln_zuruecksetzen(api_client):
+    """Die Geschaeftsregeln nach der Klasse so hinterlassen, wie sie waren.
+    Vorher setzte eine eigene Test-Klasse die Schwelle pauschal auf 0."""
+    vorher = api_client.get(f"{BASE_URL}/api/settings/business-rules").json()
+    yield
+    api_client.put(f"{BASE_URL}/api/settings/business-rules", json=vorher)
+
+
+def _schwelle_setzen(api_client, wert):
+    """Den Block `parcel_shipping` gibt es erst nach dem ersten Speichern -
+    auf einer leeren Datenbank liefert GET nur die Klischeerundung."""
+    regeln = api_client.get(f"{BASE_URL}/api/settings/business-rules").json()
+    regeln.setdefault("parcel_shipping", {})["transport_min_threshold"] = wert
+    r = api_client.put(f"{BASE_URL}/api/settings/business-rules", json=regeln)
+    assert r.status_code == 200, f"Failed to update rules: {r.text}"
+    return api_client.get(f"{BASE_URL}/api/settings/business-rules").json()
+
+
+@pytest.mark.usefixtures("regeln_zuruecksetzen")
 class TestBusinessRulesTransportThreshold:
     """Tests for Business Rules - Transport Minimum Threshold Field"""
-    
-    def test_get_business_rules_returns_transport_threshold(self, api_client):
-        """Test that business rules include transport_min_threshold field"""
-        response = api_client.get(f"{BASE_URL}/api/settings/business-rules")
-        assert response.status_code == 200
-        
-        data = response.json()
-        assert "parcel_shipping" in data, "parcel_shipping section missing"
-        parcel_shipping = data["parcel_shipping"]
-        
-        # Check for transport_min_threshold field
-        assert "transport_min_threshold" in parcel_shipping, "transport_min_threshold field missing from parcel_shipping"
-        print(f"Current transport_min_threshold: {parcel_shipping['transport_min_threshold']}")
-    
+
     def test_update_transport_threshold_value(self, api_client):
-        """Test that transport_min_threshold can be updated and persists"""
-        # First, get current rules
-        get_response = api_client.get(f"{BASE_URL}/api/settings/business-rules")
-        assert get_response.status_code == 200
-        rules = get_response.json()
-        
-        # Set a specific test value
-        test_threshold = 42.50
-        rules["parcel_shipping"]["transport_min_threshold"] = test_threshold
-        
-        # Update the rules
-        put_response = api_client.put(f"{BASE_URL}/api/settings/business-rules", json=rules)
-        assert put_response.status_code == 200, f"Failed to update rules: {put_response.text}"
-        
-        # Verify the update persisted
-        verify_response = api_client.get(f"{BASE_URL}/api/settings/business-rules")
-        assert verify_response.status_code == 200
-        updated_rules = verify_response.json()
-        
-        actual_threshold = updated_rules["parcel_shipping"]["transport_min_threshold"]
-        assert actual_threshold == test_threshold, f"Expected {test_threshold}, got {actual_threshold}"
-        print(f"PASS: transport_min_threshold updated and persisted: {actual_threshold}")
-    
+        """transport_min_threshold wird gespeichert und zurueckgegeben."""
+        regeln = _schwelle_setzen(api_client, 42.50)
+        assert "parcel_shipping" in regeln, "parcel_shipping section missing"
+        assert regeln["parcel_shipping"]["transport_min_threshold"] == 42.50
+
     def test_transport_threshold_with_high_value(self, api_client):
-        """Test threshold with high value to mark prices as invalid"""
-        get_response = api_client.get(f"{BASE_URL}/api/settings/business-rules")
-        rules = get_response.json()
-        
-        # Set threshold to 100€ - this should mark most standard transport prices as invalid
-        rules["parcel_shipping"]["transport_min_threshold"] = 100.00
-        
-        put_response = api_client.put(f"{BASE_URL}/api/settings/business-rules", json=rules)
-        assert put_response.status_code == 200
-        
-        # Verify
-        verify_response = api_client.get(f"{BASE_URL}/api/settings/business-rules")
-        actual = verify_response.json()["parcel_shipping"]["transport_min_threshold"]
-        assert actual == 100.00
-        print(f"PASS: High threshold value (100€) saved correctly")
+        """Threshold with high value to mark prices as invalid"""
+        regeln = _schwelle_setzen(api_client, 100.00)
+        assert regeln["parcel_shipping"]["transport_min_threshold"] == 100.00
 
 
 class TestTransportCalculatorWebhook:
@@ -236,22 +213,6 @@ class TestSalesQuoteTransportCalculationData:
                 print(f"  - Calculated at: {td.get('calculated_at')}")
         else:
             print(f"Quote {quote.get('quote_number')} does not have transport_calculation_data yet")
-
-
-class TestCleanup:
-    """Cleanup after tests - reset threshold to reasonable value"""
-    
-    def test_reset_threshold_to_reasonable_value(self, api_client):
-        """Reset transport_min_threshold to a reasonable default"""
-        get_response = api_client.get(f"{BASE_URL}/api/settings/business-rules")
-        rules = get_response.json()
-        
-        # Reset to 0 (no minimum threshold)
-        rules["parcel_shipping"]["transport_min_threshold"] = 0
-        
-        put_response = api_client.put(f"{BASE_URL}/api/settings/business-rules", json=rules)
-        assert put_response.status_code == 200
-        print("Reset transport_min_threshold to 0")
 
 
 if __name__ == "__main__":

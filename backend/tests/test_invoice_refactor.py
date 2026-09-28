@@ -82,9 +82,8 @@ class TestInvoiceRefactor:
                     "weight_per_1000": 3.5,
                     "material": "ldpe",
                     "material_thickness": 50,
-                    "material_finish": "matte",
                     "print_sides": "one_sided",
-                    "color_count": 4,
+                    "color_count": "4",
                     "print_motif": "standard"
                 }
             ]
@@ -222,9 +221,8 @@ class TestInvoiceRefactor:
                     "length": 250,
                     "material": "ldpe",
                     "material_thickness": 40,
-                    "material_finish": "glossy",
                     "print_sides": "two_sided",
-                    "color_count": 6
+                    "color_count": "6"
                 }
             ]
         }
@@ -353,9 +351,8 @@ class TestInvoiceRefactor:
                     "weight_per_1000": 4.2,
                     "material": "ldpe",
                     "material_thickness": 60,
-                    "material_finish": "matte",
                     "print_sides": "one_sided",
-                    "color_count": 3,
+                    "color_count": "3",
                     "print_motif": "standard",
                     "description": "Zusätzliche Beschreibung für Test"
                 }
@@ -375,9 +372,9 @@ class TestInvoiceRefactor:
         assert item.get("weight_per_1000") == 4.2
         assert item.get("material") == "ldpe"
         assert item.get("material_thickness") == 60
-        assert item.get("material_finish") == "matte"
+        # material_finish ist seit dem Legacy-Cleanup kein Feld mehr (CLAUDE.md §5.1).
         assert item.get("print_sides") == "one_sided"
-        assert item.get("color_count") == 3
+        assert item.get("color_count") == "3"  # Optionswert, kein int (CLAUDE.md §5.6b)
         
         # Generate PDF to ensure it doesn't error
         pdf_response = self.session.get(f"{BASE_URL}/api/invoices/{invoice['id']}/pdf")

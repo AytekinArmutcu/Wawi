@@ -24,8 +24,11 @@ LEGACY_ARTICLE_FLAGS = {
 LEGACY_VARIANT_FIELDS = {
     "die_cut_type", "adhesive_strip_type", "bundling_type", "zip_closure_type",
     "box_type", "box_quantity", "filling_type", "roll_type", "inlay_type",
-    "packaging_type", "material_finish", "print_motif",
+    "packaging_type", "material_finish",
 }
+# print_motif stand hier bis 2026-09-28. Es ist seit dem Bugfix vom 2026-08-10
+# ("Druckmotiv und Materialoptik gingen verloren") wieder ein Kernfeld
+# (CLAUDE.md §5.1, Legacy-Warnung) und gehoert nicht in diese Liste.
 ACTIVE_ARTICLE_FLAGS = {
     "has_material", "has_printing", "has_bottom_width", "has_bottom_fold",
     "has_header", "has_side_pocket", "has_folds", "has_flap",
@@ -69,11 +72,19 @@ def created_article_ids():
 class TestArticlesLegacyCleanup:
 
     def test_get_articles_no_legacy_fields(self, client):
+        # Frueher "Expected seeded articles": auf einer leeren Datenbank gibt es
+        # keine. Ein eigenes Produkt stellt sicher, dass die Liste etwas prueft.
+        r = client.post(f"{BASE_URL}/api/articles",
+                        json={"name": f"TEST_LegacyList_{uuid.uuid4().hex[:8]}"})
+        assert r.status_code == 200, r.text
+        eigenes = r.json()["article"]["id"]
         r = client.get(f"{BASE_URL}/api/articles")
+        # Gleich wieder weg: die Tests darunter nehmen created_article_ids[0].
+        client.delete(f"{BASE_URL}/api/articles/{eigenes}")
         assert r.status_code == 200, r.text
         data = r.json()
         assert isinstance(data, list)
-        assert len(data) > 0, "Expected seeded articles"
+        assert len(data) > 0
         for art in data:
             present_legacy = LEGACY_ARTICLE_FLAGS.intersection(art.keys())
             assert not present_legacy, f"Legacy flags leaked: {present_legacy} in article {art.get('id')}"
@@ -278,11 +289,10 @@ class TestRelatedEndpoints:
         assert body.get("created", 0) == 0, f"Expected created=0 with empty defaults, got {body}"
         assert body.get("total", 0) == 0
 
-    def test_business_rules_get_contains_weight_calculation(self, client):
-        r = client.get(f"{BASE_URL}/api/settings/business-rules")
-        assert r.status_code == 200, r.text
-        body = r.json()
-        assert "weight_calculation" in body, f"weight_calculation missing in {list(body.keys())}"
+    # Frueher: "GET enthaelt weight_calculation". Auf einer leeren Datenbank
+    # liefert der Endpunkt nur die Vorgaben der Klischeerundung, die uebrigen
+    # Bloecke entstehen beim ersten Speichern (die Vorgabewerte stehen in
+    # Backend und Formular). Das Zurueckgeben prueft der Test darunter.
 
     def test_business_rules_post_persists(self, client):
         # NOTE: actual endpoint method is PUT (not POST as in task description).

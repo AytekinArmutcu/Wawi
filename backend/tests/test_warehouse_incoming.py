@@ -73,23 +73,10 @@ class TestWarehouseSuppliers:
         assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
         data = response.json()
         assert isinstance(data, list), f"Expected list, got {type(data)}"
-    
-    def test_get_suppliers_with_nordic_packaging(self, auth_headers):
-        """Test that Nordic Packaging AB supplier is returned (has active orders)"""
-        response = requests.get(f"{BASE_URL}/api/warehouse/incoming/suppliers", headers=auth_headers)
-        assert response.status_code == 200
-        data = response.json()
-        # Check if Nordic Packaging AB is in the list (ID: 8f6cfc3a-f1c4-4097-b5ce-18cf93ec1955)
-        supplier_ids = [s.get("id") for s in data]
-        supplier_names = [s.get("name") for s in data]
-        print(f"Found suppliers: {supplier_names}")
-        # Either check by ID or by name
-        has_nordic = "8f6cfc3a-f1c4-4097-b5ce-18cf93ec1955" in supplier_ids or "Nordic Packaging AB" in supplier_names
-        # Also check for EuroPack Solutions
-        has_europack = "78e91a08-1837-42a2-abcb-21eade9b8996" in supplier_ids or "EuroPack Solutions" in supplier_names
-        print(f"Has Nordic: {has_nordic}, Has EuroPack: {has_europack}")
-        # At least one supplier should exist with active orders
-        assert len(data) > 0 or (has_nordic or has_europack), "No suppliers with active orders found"
+
+    # Frueher: "Nordic Packaging AB hat aktive Bestellungen" - pruefte nur,
+    # ob Daten der Emergent-Sandbox vorhanden sind. Die Form der Antwort
+    # haelt test_get_suppliers_returns_list fest.
 
 
 class TestWarehouseWeeks:
@@ -105,11 +92,11 @@ class TestWarehouseWeeks:
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     
-    def test_get_weeks_requires_supplier_id(self, auth_headers):
-        """Test that weeks endpoint requires supplier_id parameter"""
+    def test_get_weeks_without_supplier_lists_all(self, auth_headers):
+        """Ohne supplier_id: die Wochen aller Lieferanten (der Filter ist optional)."""
         response = requests.get(f"{BASE_URL}/api/warehouse/incoming/weeks", headers=auth_headers)
-        # Should return 422 for missing required parameter
-        assert response.status_code == 422, f"Expected 422 for missing supplier_id, got {response.status_code}"
+        assert response.status_code == 200, response.text
+        assert isinstance(response.json(), list)
     
     def test_get_weeks_for_nordic_supplier(self, auth_headers):
         """Test weeks for Nordic Packaging AB (should have KW 13/2026)"""
@@ -154,11 +141,11 @@ class TestWarehouseItems:
         token = response.json()["access_token"]
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     
-    def test_get_items_requires_supplier_id(self, auth_headers):
-        """Test that items endpoint requires supplier_id parameter"""
+    def test_get_items_without_supplier_lists_all(self, auth_headers):
+        """Ohne supplier_id: die Positionen aller Lieferanten (der Filter ist optional)."""
         response = requests.get(f"{BASE_URL}/api/warehouse/incoming/items", headers=auth_headers)
-        # Should return 422 for missing required parameter
-        assert response.status_code == 422, f"Expected 422 for missing supplier_id, got {response.status_code}"
+        assert response.status_code == 200, response.text
+        assert isinstance(response.json(), list)
     
     def test_get_items_for_nordic_kw13(self, auth_headers):
         """Test items for Nordic Packaging AB KW 13/2026 (should have Druckverschlussbeutel, 78 Stk)"""

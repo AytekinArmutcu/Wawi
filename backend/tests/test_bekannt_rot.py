@@ -22,7 +22,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 #: Stand bei Einfuehrung der CI. Wer Eintraege entfernt, darf die Zahl senken;
 #: erhoehen heisst, eine Altlast neu zu schaffen.
-HOECHSTENS = 205
+HOECHSTENS = 175
 
 
 def test_die_liste_waechst_nicht():

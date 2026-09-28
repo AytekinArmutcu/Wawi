@@ -5,11 +5,21 @@ import pytest
 import requests
 import uuid
 
+from _testdaten import Testdaten, sitzung
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")
 ADMIN_PASSWORD = os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
 ARTICLE_ID = "72a7fa9a-389f-4593-a80c-78fbeb136b00"
-CUSTOMER_ID = "b2f8b6e3-80a1-45d6-ad3a-bb6e93d0c1c5"
+
+
+@pytest.fixture(scope="module")
+def daten():
+    """Kunde fuer die Anfrage. Vorher stand hier die feste ID eines Kunden aus
+    der Emergent-Sandbox; auf einer leeren Datenbank kam 404."""
+    d = Testdaten(sitzung(), "TEST_Vorlage")
+    yield d
+    d.aufraeumen()
 
 
 @pytest.fixture(scope="module")
@@ -98,18 +108,15 @@ def test_create_template_duplicate_article_id_rejected(admin_client, cleanup_tem
 # seed-defaults idempotency & count==12
 # ---------------------------------------------------------------------------
 
-def test_seed_defaults_idempotent_and_twelve_fields(admin_client):
-    r1 = admin_client.post(f"{BASE_URL}/api/field-library/seed-defaults")
-    assert r1.status_code == 200, f"Seed failed: {r1.text}"
-    data1 = r1.json()
-    assert data1["total"] == 12, f"Expected 12 default library fields, got {data1['total']}"
-
-    # Second call should skip all (idempotent)
-    r2 = admin_client.post(f"{BASE_URL}/api/field-library/seed-defaults")
-    assert r2.status_code == 200
-    data2 = r2.json()
-    assert data2["created"] == 0, f"Second seed created={data2['created']}, expected 0"
-    assert data2["skipped"] == 12
+def test_seed_defaults_legt_nichts_mehr_an(admin_client):
+    """Seit dem Legacy-Cleanup gibt es keine vorgeschlagenen Standardfelder
+    mehr (`DEFAULT_LIBRARY_FIELDS = []`), die Feld-Bibliothek pflegt der
+    Nutzer selbst. Frueher erwartete dieser Test zwoelf Felder. Der Endpunkt
+    bleibt aufrufbar und aendert nichts - auch beim zweiten Mal."""
+    for _ in range(2):
+        r = admin_client.post(f"{BASE_URL}/api/field-library/seed-defaults")
+        assert r.status_code == 200, f"Seed failed: {r.text}"
+        assert r.json() == {"created": 0, "skipped": 0, "total": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +181,7 @@ def test_allow_alternatives_rejected_on_toggle_on_create(admin_client, cleanup_t
 # Sales inquiry: template_values with alternatives persists + convert-to-quote
 # ---------------------------------------------------------------------------
 
-def test_inquiry_template_values_with_alternatives_persist_through_quote(admin_client, cleanup_templates):
+def test_inquiry_template_values_with_alternatives_persist_through_quote(admin_client, cleanup_templates, daten):
     # Create template with article_id != ARTICLE_ID (it's already bound)
     # Use a one-off uuid for a random article_id -> or do without article_id (optional field)
     r = admin_client.post(f"{BASE_URL}/api/product-templates", json={
@@ -194,7 +201,7 @@ def test_inquiry_template_values_with_alternatives_persist_through_quote(admin_c
     }
 
     inquiry_payload = {
-        "customer_id": CUSTOMER_ID,
+        "customer_id": daten.kunde()["id"],
         "items": [{
             "position_number": 1,
             "article_id": ARTICLE_ID,
@@ -250,14 +257,15 @@ def test_obsolete_fields_not_in_inquiry_item_model():
     """Import InquiryItem and QuoteItem, ensure obsolete fields are removed."""
     import sys
     from pathlib import Path
-    sys.path.insert(0, str(Path("/app/backend")))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from models.sales import InquiryItem, QuoteItem
 
     obsolete = {
         "bundling_type", "box_type", "packaging_type", "filling_type",
         "roll_type", "inlay_type", "zip_closure_type", "adhesive_strip_type",
-        "die_cut_type", "print_motif", "print_motif_custom", "material_finish",
+        "die_cut_type", "print_motif_custom", "material_finish",
     }
+    # print_motif ist seit 2026-08-10 wieder Kernfeld (CLAUDE.md §5.1).
     inq_fields = set(InquiryItem.model_fields.keys())
     q_fields = set(QuoteItem.model_fields.keys())
     leaked_inq = obsolete & inq_fields
