@@ -12,8 +12,8 @@ from services.pdf_security import (
     esc, esc_multiline, restricted_url_fetcher,
 )
 from utils.format import betrag, masszahl, money_de
-from utils.pricing import (compute_position_total, invoice_line_amounts,
-                          transport_lines)
+from utils.pricing import (approved_price_per_1000, compute_position_total,
+                           invoice_line_amounts, transport_lines)
 
 
 # =========================================================================
@@ -1501,7 +1501,11 @@ class PDFService:
         for pos in items:
             qty = int(pos.get('quantity', 0) or 0)
             qty_formatted = self._format_number(qty)
-            unit_price = float(pos.get('unit_price', 0) or 0)
+            # Preis je 1.000 wie Angebot und Rechnung (seit 2026-09-28). Vorher
+            # der Stueckpreis auf Cent gerundet: 98,76 je 1.000 wurden "0,10 €",
+            # und Menge x Preis ging nicht auf. Quelle wie die Rechnung (5.6b):
+            # freigegebene Variante vor VK, nie EK oder `unit_price`.
+            preis_je_1000 = approved_price_per_1000(pos)
             total_price = float(pos.get('total_price', 0) or 0)
 
             cliche_val, cliche_factor = self._cliche_for(pos)
@@ -1530,7 +1534,7 @@ class PDFService:
 
             items_html += self._render_position_row(
                 pos_counter, article_name, specs, qty_cell,
-                betrag(unit_price, language), betrag(total_price, language), primary,
+                betrag(preis_je_1000, language), betrag(total_price, language), primary,
                 pos.get('variant_number'),
             )
 
