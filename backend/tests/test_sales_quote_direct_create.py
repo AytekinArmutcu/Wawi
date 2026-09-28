@@ -7,14 +7,17 @@ Detailseite (response_model=SalesQuote), Freigabe, Bestellung.
 
 Aufräumen: Angebote werden gelöscht, der eigens angelegte Test-Artikel ebenso
 (daran hängen die von `_auto_link_articles` erzeugten Artikel-Varianten).
-Kunden und Lieferanten werden nur gelesen — ein gelöschter Kunde risse eine
-Lücke in den Nummernkreis.
+Kunde und Lieferanten legt der Test selbst an (`_testdaten`). Früher las er
+vorhandene und war auf einer leeren Datenbank rot; die Sorge, ein gelöschter
+Kunde risse den Nummernkreis, ist seit dem Zähler (CLAUDE.md §5.3) erledigt.
 """
 import os
 import uuid
 
 import pytest
 import requests
+
+from _testdaten import Testdaten, sitzung
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
@@ -38,19 +41,21 @@ def session():
 
 
 @pytest.fixture(scope="module")
-def customer(session):
-    """Ein bestehender Kunde – der Lager-Kunde scheidet aus."""
-    customers = session.get(f"{BASE_URL}/api/customers", timeout=TIMEOUT).json()
-    picked = next((c for c in customers if not c.get("is_internal_warehouse")), None)
-    assert picked, "Kein regulärer Kunde vorhanden"
-    return picked
+def daten():
+    d = Testdaten(sitzung(), "TEST_Direktangebot")
+    yield d
+    d.aufraeumen()
 
 
 @pytest.fixture(scope="module")
-def suppliers(session):
-    result = session.get(f"{BASE_URL}/api/suppliers", timeout=TIMEOUT).json()
-    assert len(result) >= 2, "Test braucht mindestens zwei Lieferanten"
-    return result
+def customer(daten):
+    return daten.kunde()
+
+
+@pytest.fixture(scope="module")
+def suppliers(daten):
+    """Zwei Lieferanten: die Bestellung wird je Lieferant getrennt."""
+    return [daten.lieferant(), daten.lieferant()]
 
 
 @pytest.fixture(scope="module")

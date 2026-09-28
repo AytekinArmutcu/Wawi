@@ -16,9 +16,11 @@ umbaut, legt seine Daten hierueber an:
         ...
         daten.merken(f"/api/sales-quotes/{angebot['id']}")
 
-Abgeraeumt wird in umgekehrter Reihenfolge, Belege also vor dem Kunden. Ein
-Kunde mit Beleg wird beim Loeschen nur gesperrt (CLAUDE.md §5.12a) - auf einer
-Wegwerf-Datenbank egal, lokal traegt er die Marke im Namen.
+Abgeraeumt wird in umgekehrter Reihenfolge, Belege also vor dem Kunden, und
+nur ueber die API. Was die API absichtlich nicht loescht, bleibt stehen: ein
+bestelltes Angebot (409, `NICHT_MEHR_LOESCHBAR`) und damit sein Kunde, der
+dann nur gesperrt wird (CLAUDE.md §5.12a). Auf der Wegwerf-Datenbank der CI
+egal; lokal traegt alles die Marke im Namen.
 """
 import os
 import uuid
@@ -89,6 +91,86 @@ class Testdaten:
         # Die Antwort traegt das Produkt unter "article" (dazu die Meldung
         # ueber zusammengefuehrte Duplikate).
         return self._anlegen("/api/articles", daten, huelle="article")
+
+    def position(self, artikel: dict, **felder) -> dict:
+        """Eine vollstaendige Angebotsposition (wie `POST /sales-quotes` sie annimmt)."""
+        item = {
+            "position_number": 1,
+            "article_id": artikel["id"], "article_name": artikel["name"],
+            "material": "pe", "material_thickness": 50,
+            "print_sides": "one_sided", "color_count": "2",
+            "width": 100, "length": 200,
+            "quantity": 5000, "price_per_1000": 120.0,
+        }
+        item.update(felder)
+        return item
+
+    def angebot(self, kunde: dict | None = None, positionen: list | None = None,
+                **felder) -> dict:
+        """Ein Angebot im Entwurf, direkt angelegt (CLAUDE.md §5.1b). Ohne
+        Angaben mit eigenem Kunden, eigenem Produkt und einer Position."""
+        kunde = kunde or self.kunde()
+        if positionen is None:
+            positionen = [self.position(self.artikel())]
+        daten = {"customer_id": kunde["id"], "items": positionen}
+        daten.update(felder)
+        return self._anlegen("/api/sales-quotes", daten)
+
+    def verkaufsanfrage(self, kunde: dict | None = None, positionen: list | None = None,
+                        **felder) -> dict:
+        kunde = kunde or self.kunde()
+        if positionen is None:
+            positionen = [self.position(self.artikel())]
+        daten = {"customer_id": kunde["id"], "items": positionen}
+        daten.update(felder)
+        return self._anlegen("/api/sales-inquiries", daten)
+
+    def einkaufsanfrage(self, kunde: dict | None = None, positionen: list | None = None,
+                        **felder) -> dict:
+        kunde = kunde or self.kunde()
+        if positionen is None:
+            positionen = [self.position(self.artikel())]
+        daten = {"customer_id": kunde["id"], "items": positionen}
+        daten.update(felder)
+        return self._anlegen("/api/purchase-inquiries", daten)
+
+    @staticmethod
+    def varianten(lieferant: dict, mengen=(10000, 25000, 50000), ek=(90.0, 80.0, 70.0)) -> list:
+        """Varianten, wie `convert-to-quote` sie aus der Einkaufsanfrage
+        verlangt: je EK, Lieferant und Lieferzeit (routes/purchase.py)."""
+        return [{
+            "label": f"Staffel {menge}", "quantity": menge, "is_base": i == 0,
+            "material": "pe", "material_thickness": 50,
+            "supplier_id": lieferant["id"], "supplier_name": lieferant["name"],
+            "purchase_price_per_1000": preis, "delivery_time_min": 3, "delivery_time_max": 4,
+            "price_calculation": {"result": {"preise": [{"k": "VK", "v": round(preis * 1.3, 2)}]}},
+        } for i, (menge, preis) in enumerate(zip(mengen, ek))]
+
+    def lesen(self, pfad: str) -> dict:
+        r = self.s.get(f"{BASE_URL}{pfad}", timeout=TIMEOUT)
+        assert r.status_code == 200, f"{pfad}: {r.status_code} {r.text[:300]}"
+        return r.json()
+
+    def freigeben(self, angebot_id: str) -> dict:
+        """Positionen freigeben und das Angebot ueber den eigenen Endpunkt
+        freigeben - den Status per PUT zu setzen, lehnt der Server ab."""
+        angebot = self.lesen(f"/api/sales-quotes/{angebot_id}")
+        for item in angebot["items"]:
+            item["approved"] = True
+        r = self.s.put(f"{BASE_URL}/api/sales-quotes/{angebot_id}", json=angebot, timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+        r = self.s.post(f"{BASE_URL}/api/sales-quotes/{angebot_id}/approve", timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+        return self.lesen(f"/api/sales-quotes/{angebot_id}")
+
+    def bestellen(self, angebot_id: str) -> dict:
+        """Freigegebenes Angebot -> Bestellung (eine je Lieferant; hier die erste)."""
+        r = self.s.post(f"{BASE_URL}/api/sales-quotes/{angebot_id}/convert-to-purchase-order",
+                        timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+        order_id = r.json()["order_id"]
+        self.merken(f"/api/purchase-orders/{order_id}")
+        return self.lesen(f"/api/purchase-orders/{order_id}")
 
     def aufraeumen(self) -> None:
         for pfad in reversed(self._pfade):

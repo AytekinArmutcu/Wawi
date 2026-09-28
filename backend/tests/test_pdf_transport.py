@@ -1,115 +1,75 @@
 """
-Test PDF generation with transport calculator table
-Tests: PDF generation for quotes with different transport data scenarios
+Angebots-PDF mit Transportrechner-Tabelle - drei Faelle:
+angenommene Fracht, Rechnerdaten ohne Annahme, gar keine Transportdaten.
+
+Bis 2026-09-28 hingen die Tests an drei festen Angeboten der Emergent-Sandbox
+(ANG-2026-00004/-00006/-00007) und waren auf einer leeren Datenbank rot. Jetzt
+legt die Datei ihre Angebote selbst an. Neu gegenueber damals: beim Angebot
+mit angenommener Fracht muss der Betrag auch im PDF stehen - vorher zaehlte
+nur die Dateigroesse.
 """
+import io
+
 import pytest
-import requests
-import os
+from PyPDF2 import PdfReader
 
-# Get BASE_URL from environment - public URL for testing
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
+from _testdaten import BASE_URL, TIMEOUT, Testdaten, sitzung
 
-class TestPDFTransportTable:
-    """Test PDF generation with transport calculator table feature"""
-    
-    @pytest.fixture(autouse=True)
-    def setup(self):
-        """Setup authentication token"""
-        response = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
-            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
-        })
-        assert response.status_code == 200, f"Login failed: {response.text}"
-        data = response.json()
-        self.token = data.get("access_token")
-        assert self.token, "No access_token in login response"
-        self.headers = {"Authorization": f"Bearer {self.token}"}
-    
-    def test_pdf_quote_with_accepted_transport_costs(self):
-        """Test PDF generation for quote ANG-2026-00007 WITH accepted transport costs"""
-        quote_id = "b6aed5fa-171b-4d47-9be5-c4e4456e4172"
-        
-        # First verify the quote has transport costs
-        quote_response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}", headers=self.headers)
-        assert quote_response.status_code == 200, f"Failed to get quote: {quote_response.text}"
-        quote = quote_response.json()
-        
-        # Verify quote has expected transport data
-        print(f"Quote {quote.get('quote_number')} transport_costs: {quote.get('transport_costs')}")
-        print(f"Quote transport_provider: {quote.get('transport_provider')}")
-        assert quote.get('transport_costs') is not None, "Quote should have transport_costs"
-        assert float(quote.get('transport_costs')) == 150.49, f"Expected transport_costs 150.49, got {quote.get('transport_costs')}"
-        assert quote.get('transport_provider') == 'PM Logistics DE', f"Expected provider 'PM Logistics DE', got {quote.get('transport_provider')}"
-        
-        # Generate PDF
-        pdf_response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}/pdf", headers=self.headers)
-        assert pdf_response.status_code == 200, f"PDF generation failed: {pdf_response.status_code}"
-        assert pdf_response.headers.get('content-type') == 'application/pdf', "Response should be PDF"
-        
-        # Verify PDF has content
-        assert len(pdf_response.content) > 1000, "PDF should have substantial content"
-        print(f"✓ PDF generated successfully for quote with accepted transport costs ({len(pdf_response.content)} bytes)")
-    
-    def test_pdf_quote_with_transport_data_no_accepted_costs(self):
-        """Test PDF generation for quote ANG-2026-00004 WITH transport data but NO accepted costs"""
-        quote_id = "09f9c5ed-ea86-4a7c-97dd-ecafb7f70c21"
-        
-        # First verify the quote has transport calculation data but no accepted cost
-        quote_response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}", headers=self.headers)
-        assert quote_response.status_code == 200, f"Failed to get quote: {quote_response.text}"
-        quote = quote_response.json()
-        
-        print(f"Quote {quote.get('quote_number')} transport_costs: {quote.get('transport_costs')}")
-        print(f"Quote has transport_calculation_data: {bool(quote.get('transport_calculation_data'))}")
-        
-        # This quote should have transport_calculation_data but no accepted transport_costs
-        # (or transport_costs could be None)
-        has_tcd = quote.get('transport_calculation_data') is not None
-        print(f"Has transport_calculation_data: {has_tcd}")
-        
-        # Generate PDF - should work regardless of transport data state
-        pdf_response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}/pdf", headers=self.headers)
-        assert pdf_response.status_code == 200, f"PDF generation failed: {pdf_response.status_code}"
-        assert pdf_response.headers.get('content-type') == 'application/pdf', "Response should be PDF"
-        
-        # Verify PDF has content
-        assert len(pdf_response.content) > 1000, "PDF should have substantial content"
-        print(f"✓ PDF generated successfully for quote with transport data but no accepted costs ({len(pdf_response.content)} bytes)")
-    
-    def test_pdf_quote_without_transport_data(self):
-        """Test PDF generation for quote ANG-2026-00006 WITHOUT transport data"""
-        quote_id = "3786679c-4ae8-4999-9d0b-0e777ad39cb6"
-        
-        # First verify the quote has no transport data
-        quote_response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}", headers=self.headers)
-        assert quote_response.status_code == 200, f"Failed to get quote: {quote_response.text}"
-        quote = quote_response.json()
-        
-        print(f"Quote {quote.get('quote_number')} transport_costs: {quote.get('transport_costs')}")
-        print(f"Quote transport_calculation_data: {quote.get('transport_calculation_data')}")
-        
-        # Generate PDF - should work without transport data
-        pdf_response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}/pdf", headers=self.headers)
-        assert pdf_response.status_code == 200, f"PDF generation failed: {pdf_response.status_code}"
-        assert pdf_response.headers.get('content-type') == 'application/pdf', "Response should be PDF"
-        
-        # Verify PDF has content
-        assert len(pdf_response.content) > 1000, "PDF should have substantial content"
-        print(f"✓ PDF generated successfully for quote without transport data ({len(pdf_response.content)} bytes)")
-    
-    def test_quote_data_verification(self):
-        """Verify the test quotes exist and have expected data"""
-        quotes = [
-            ("b6aed5fa-171b-4d47-9be5-c4e4456e4172", "ANG-2026-00007", "with accepted transport"),
-            ("09f9c5ed-ea86-4a7c-97dd-ecafb7f70c21", "ANG-2026-00004", "with transport data, no accepted"),
-            ("3786679c-4ae8-4999-9d0b-0e777ad39cb6", "ANG-2026-00006", "without transport data"),
-        ]
-        
-        for quote_id, expected_number, description in quotes:
-            response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}", headers=self.headers)
-            assert response.status_code == 200, f"Quote {expected_number} not found: {response.text}"
-            quote = response.json()
-            print(f"✓ Quote {quote.get('quote_number')} ({description}) exists")
-            print(f"  - transport_costs: {quote.get('transport_costs')}")
-            print(f"  - transport_provider: {quote.get('transport_provider')}")
-            print(f"  - has transport_calculation_data: {bool(quote.get('transport_calculation_data'))}")
+RECHNERDATEN = {
+    "plz": "12",
+    "combinations": [{"label": "Alle Positionen", "positionen": [1],
+                      "gewicht_kg": 50.0, "wert_eur": 500.0, "isAll": True}],
+    "results": [{"label": "Alle Positionen", "positionen": [1],
+                 "dpd": {"base": 8.50, "addon": 0, "total": 8.50}}],
+}
+
+
+@pytest.fixture(scope="module")
+def daten():
+    d = Testdaten(sitzung(), "TEST_PDF_Transport")
+    yield d
+    d.aufraeumen()
+
+
+def _angebot_mit(daten, **felder) -> dict:
+    angebot = daten.angebot()
+    if felder:
+        r = daten.s.put(f"{BASE_URL}/api/sales-quotes/{angebot['id']}", json=felder,
+                        timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+    r = daten.s.get(f"{BASE_URL}/api/sales-quotes/{angebot['id']}", timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _pdf_text(daten, quote_id) -> str:
+    r = daten.s.get(f"{BASE_URL}/api/sales-quotes/{quote_id}/pdf", timeout=60)
+    assert r.status_code == 200, f"PDF generation failed: {r.status_code} {r.text[:200]}"
+    assert r.headers.get("content-type") == "application/pdf"
+    assert len(r.content) > 1000, "PDF should have substantial content"
+    return "".join(seite.extract_text() or "" for seite in PdfReader(io.BytesIO(r.content)).pages)
+
+
+def test_pdf_quote_with_accepted_transport_costs(daten):
+    quote = _angebot_mit(daten, transport_costs=150.49, transport_provider="PM Logistics DE",
+                         transport_calculation_data=RECHNERDATEN)
+    assert float(quote["transport_costs"]) == 150.49
+    assert quote["transport_provider"] == "PM Logistics DE"
+    text = _pdf_text(daten, quote["id"])
+    # Als eigene Position in der Artikeltabelle (CLAUDE.md §5.6b). Das
+    # Angebots-PDF druckt Betraege derzeit mit Punkt ("150.49 EUR").
+    assert "Frachtkosten" in text, "Frachtzeile fehlt im PDF"
+    assert "150.49" in text or "150,49" in text, "angenommene Fracht fehlt im PDF"
+
+
+def test_pdf_quote_with_transport_data_no_accepted_costs(daten):
+    quote = _angebot_mit(daten, transport_calculation_data=RECHNERDATEN)
+    assert quote["transport_calculation_data"] is not None
+    assert not quote.get("transport_costs")
+    _pdf_text(daten, quote["id"])
+
+
+def test_pdf_quote_without_transport_data(daten):
+    quote = _angebot_mit(daten)
+    assert quote.get("transport_calculation_data") is None
+    _pdf_text(daten, quote["id"])
