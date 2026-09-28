@@ -16,6 +16,10 @@ REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements.txt"
 MINDESTENS = {
     # varLib schreibt beliebige Dateien; WeasyPrint nutzt nur das Subsetting.
     "fonttools": ("4.60.2", "CVE-2025-66034"),
+    # write_pdf(stylesheets=, xmp_metadata=) umging den url_fetcher; 69 schloss
+    # die CSS-Einschleusung ueber presentational_hints. Die Wawi nutzt keins
+    # von beidem, der Filter in pdf_security bleibt trotzdem die zweite Sperre.
+    "weasyprint": ("70.0", "CVE-2026-55073, CVE-2026-49452"),
 }
 
 
