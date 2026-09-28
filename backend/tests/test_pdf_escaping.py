@@ -66,6 +66,39 @@ def test_eingebettete_daten_bleiben_erlaubt():
         ergebnis.close()
 
 
+
+@pytest.mark.parametrize("src", [
+    "https://firma.example/logo.png",
+    "file:///etc/passwd",
+])
+def test_blockiertes_bild_bricht_das_pdf_nicht_ab(src, caplog):
+    """Ein blockiertes Bild fehlt im PDF, der Beleg entsteht trotzdem.
+
+    Seit WeasyPrint 70 liest `weasyprint.urls.fetch` nach jeder Ablehnung
+    `url_fetcher._fail_on_errors`. Solange `restricted_url_fetcher` eine
+    blanke Funktion war, gab es das Attribut nicht: jedes Beleg-PDF mit einem
+    Firmenlogo als Web-Adresse endete in einem 500 (Server, 2026-09-28).
+    Kein Skip bei AttributeError - genau das war der Fehler.
+    """
+    try:
+        from services.pdf_service import pdf_service
+    except OSError as exc:  # pragma: no cover
+        pytest.skip(f"WeasyPrint-Bibliotheken fehlen: {exc}")
+    html = f'<html><body><img src="{src}" style="width:40px"/><p>Beleg</p></body></html>'
+    with caplog.at_level("WARNING"):
+        pdf = pdf_service.generate_pdf_bytes(html)
+    assert pdf.startswith(b"%PDF")
+    assert b"/Image" not in pdf, "blockiertes Bild ist trotzdem im PDF"
+    assert "blockiert" in caplog.text
+
+
+def test_abrufer_ist_ein_urlfetcher_der_nicht_abbricht():
+    """WeasyPrint erwartet einen `URLFetcher`; `_fail_on_errors` muss aus
+    bleiben, sonst reisst ein einzelnes Bild den ganzen Beleg mit."""
+    from weasyprint.urls import URLFetcher
+    assert isinstance(restricted_url_fetcher, URLFetcher)
+    assert restricted_url_fetcher._fail_on_errors is False
+
 def test_kein_veralteter_fetcher():
     """`default_url_fetcher` ist seit WeasyPrint 68 veraltet und folgte
     Weiterleitungen (AUDIT.md #51) - der Filter nutzt `URLFetcher` ohne."""
@@ -73,7 +106,7 @@ def test_kein_veralteter_fetcher():
 
     quelle = Path(pdf_security.__file__).read_text(encoding="utf-8")
     assert "import default_url_fetcher" not in quelle and "default_url_fetcher(" not in quelle
-    assert pdf_security._NUR_DATA._allowed_protocols == {"data"}
+    assert pdf_security.restricted_url_fetcher._allowed_protocols == {"data"}
 
 
 def test_alle_weasyprint_aufrufe_nutzen_den_filter():
