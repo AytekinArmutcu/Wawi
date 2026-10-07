@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Info, Plus, X } from 'lucide-react';
-import { taxFactorFromDocument } from '../../../utils/taxRate';
 import { matchArticles } from '../../shared/articleSearch';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import { mitGewicht, describeWeightCalculation } from '../salesinquiry/InquiryFormHelpers';
@@ -96,21 +95,22 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
       templateFelder,
     });
 
-    const updatedItems = [...existingItems, newItem];
-    const subtotal = updatedItems.reduce((sum, it) => sum + (parseFloat(it.total_price) || 0), 0);
-    // Steuersatz aus dem Angebot, nicht pauschal 19 % (AUDIT.md #17).
-    const tax_amount = subtotal * taxFactorFromDocument(quote);
-    const total_amount = subtotal + tax_amount;
-
+    // Eigener Endpunkt statt PUT mit dem ganzen Angebot: der Server vergibt
+    // die Positionsnummer, verknüpft die Spezifikation mit einem bestehenden
+    // Artikel oder legt einen neuen an und rechnet die Summen.
     try {
-      await apiClient.put(`/sales-quotes/${quoteId}`, {
-        ...quote, items: updatedItems, subtotal, tax_amount, total_amount
-      });
-      toast({ title: "Erfolg", description: `Position ${newItem.position_number} (${selectedArticle.name}) hinzugefügt.` });
+      const res = await apiClient.post(`/sales-quotes/${quoteId}/items`, newItem);
+      const pos = res.data?.item || newItem;
+      const artikel = pos.variant_number ? `, Artikel ${pos.variant_number}` : '';
+      toast({ title: "Erfolg", description: `Position ${pos.position_number} (${selectedArticle.name}${artikel}) hinzugefügt.` });
       resetAndClose();
       onDataRefresh();
     } catch (error) {
-      toast({ title: "Fehler", description: "Position konnte nicht hinzugefügt werden.", variant: "destructive" });
+      toast({
+        title: "Fehler",
+        description: error.response?.data?.detail || "Position konnte nicht hinzugefügt werden.",
+        variant: "destructive",
+      });
     }
   };
 

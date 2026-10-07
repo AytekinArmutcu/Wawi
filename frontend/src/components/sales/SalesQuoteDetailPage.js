@@ -552,11 +552,27 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       ))}
 
       {/* Add Position Button */}
-      <div className="flex justify-center">
-        <Button variant="outline" onClick={() => setShowAddPositionModal(true)} data-testid="add-position-btn" className="border-dashed border-2 text-gray-500 hover:text-primary hover:border-primary">
+      <div className="flex flex-col items-center gap-1">
+        {/* Nicht im Bearbeiten-Modus: die Position geht direkt an den Server
+            (POST …/items), das Neuladen danach verwürfe ungespeicherte
+            Änderungen, und ein späteres Speichern des Formulars ohne die neue
+            Position löschte sie wieder. */}
+        <Button
+          variant="outline"
+          onClick={() => setShowAddPositionModal(true)}
+          disabled={editing}
+          title={editing ? 'Erst speichern oder abbrechen, dann Position hinzufügen' : undefined}
+          data-testid="add-position-btn"
+          className="border-dashed border-2 text-gray-500 hover:text-primary hover:border-primary"
+        >
           <Plus className="h-4 w-4 mr-2" />
           Position hinzufügen
         </Button>
+        {editing && (
+          <p className="text-xs text-gray-500" data-testid="add-position-hint">
+            Erst speichern oder abbrechen, dann eine Position hinzufügen.
+          </p>
+        )}
       </div>
 
       {/* Notizen */}

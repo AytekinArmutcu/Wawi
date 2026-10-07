@@ -10,7 +10,7 @@ import uuid
 from models import (
     User, UserRole, 
     SalesInquiry, SalesInquiryCreate,
-    SalesQuote, SalesQuoteCreate,
+    SalesQuote, SalesQuoteCreate, SalesQuoteItemCreate,
     SalesFolder, SalesFolderCreate, SalesFolderUpdate,
     QuoteFolder, QuoteFolderCreate, QuoteFolderUpdate,
     ConfirmationFolder, ConfirmationFolderCreate, ConfirmationFolderUpdate,
@@ -922,6 +922,77 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     return quote
+
+
+#: In diesen Status nimmt ein Angebot keine neue Position mehr an. Bestellt
+#: ist bestellt - eine nachgeschobene Position kaeme in keine Bestellung;
+#: ein zusammengefuehrtes Angebot ist aus dem Ablauf raus (CLAUDE.md 5.1c).
+POSITION_NICHT_MEHR = ("ordered", "converted", "merged", "cancelled")
+
+
+@router.post("/sales-quotes/{quote_id}/items")
+async def add_sales_quote_item(quote_id: str, item_data: SalesQuoteItemCreate,
+                               current_user: User = Depends(get_current_user)):
+    """Eine Position an ein bestehendes Angebot haengen ("Position hinzufuegen").
+
+    Laeuft wie die Direktanlage (``POST /sales-quotes``): ``build_quote_item``
+    baut die Position, ``_auto_link_articles`` verknuepft sie per Fingerprint
+    mit einem bestehenden Artikel oder legt einen neuen an. Bis 2026-10-07
+    schickte der Dialog das ganze Angebot per ``PUT`` zurueck - dort entstand
+    kein Artikel, und eine zwischenzeitliche Aenderung eines anderen Nutzers
+    wurde ueberschrieben.
+
+    Die Positionsnummer vergibt der Server. Geschrieben wird nur, solange das
+    Angebot so viele Positionen hat wie gelesen; sonst wird neu gelesen.
+    """
+    db = get_db()
+    # Geld und Mengen nie negativ (AUDIT.md #77).
+    assert_keine_negativen_betraege(item_data.model_dump())
+    if not await db.articles.find_one({"id": item_data.article_id}, {"_id": 0, "id": 1}):
+        raise HTTPException(status_code=404, detail="Produkt nicht gefunden")
+
+    quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
+    if not quote:
+        raise HTTPException(status_code=404, detail="Sales quote not found")
+
+    item = ensure_item_ids(await build_quote_item(db, item_data.model_dump()))
+    # Artikel je Position verknuepfen oder anlegen - einmal, nicht je Versuch:
+    # ein zweiter Lauf faende den eben angelegten Artikel ohnehin wieder.
+    item = (await _auto_link_articles(db, {"items": [item]}))["items"][0]
+    await adopt_inline_attachments(db, [item], quote.get("customer_id"), current_user)
+
+    multiplikatoren = await load_cliche_multipliers(db)
+    kunde = await steuer_kunde(db, quote.get("customer_id"))
+    for _ in range(5):
+        if quote.get("merged_into") or quote.get("status") in POSITION_NICHT_MEHR:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Angebot im Status '{quote.get('status')}' nimmt keine Position mehr an.",
+            )
+        vorher = quote.get("items") or []
+        item["position_number"] = max(
+            [int(p.get("position_number") or 0) for p in vorher] + [0]) + 1
+        items = [*vorher, item]
+        # 422 vor dem Schreiben statt 500 auf der Detailseite (AUDIT.md #76).
+        validiere_gegen(SalesQuote, quote, {"items": items})
+        subtotal, tax_amount, total_amount = recalculate_quote_totals(
+            items, quote.get("status"), multiplikatoren, customer=kunde,
+            transport_costs=await belegfracht(db, quote))
+        ergebnis = await db.sales_quotes.update_one(
+            {"id": quote_id, "items": {"$size": len(vorher)}},
+            {"$push": {"items": item},
+             "$set": {"subtotal": subtotal, "tax_amount": tax_amount,
+                      "total_amount": total_amount,
+                      "updated_at": datetime.now(timezone.utc)}},
+        )
+        if ergebnis.matched_count:
+            return {"item": item,
+                    "quote": await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})}
+        quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
+        if not quote:
+            raise HTTPException(status_code=404, detail="Sales quote not found")
+    raise HTTPException(status_code=409,
+                        detail="Das Angebot wird gerade geaendert. Bitte neu laden und erneut versuchen.")
 
 
 #: Aus diesen Status heraus wird nicht mehr freigegeben. Eine erneute Freigabe
