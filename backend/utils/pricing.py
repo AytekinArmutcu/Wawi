@@ -520,6 +520,21 @@ def _transport_line(betrag: float, satz: float) -> dict:
     }
 
 
+def getilgt(payments) -> float:
+    """Was die erfassten Zahlungen von der Forderung tilgen: Betrag,
+    verrechnete Gutschrift und gewaehrter Skonto.
+
+    Bis 2026-10-07 als ``_getilgt`` in ``routes/invoices.py``; hier, damit die
+    Kundenauswertung (``services/customer_analytics``) dieselbe Regel nimmt -
+    ``services/`` zeigt nicht auf ``routes/``.
+    """
+    return sum(
+        (p.get("amount") or 0) + (p.get("credit_amount") or 0)
+        + ((p.get("skonto_amount") or 0) if p.get("skonto_applied") else 0)
+        for p in (payments or [])
+    )
+
+
 def invoice_line_amounts(item: dict, multipliers: dict = None) -> tuple:
     """Beträge einer Rechnungsposition: ``(warenwert, klischee, klischee_faktor)``.
 

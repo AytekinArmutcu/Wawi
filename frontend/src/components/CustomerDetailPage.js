@@ -12,12 +12,15 @@ import CustomerDocumentsTab from './customer-detail/CustomerDocumentsTab';
 import CustomerProductsTab from './customer-detail/CustomerProductsTab';
 import CustomerSalesTab from './customer-detail/CustomerSalesTab';
 import AuskunftButton from './shared/AuskunftButton';
+import { angemeldeterNutzer, hatRecht } from '../utils/sessionUser';
 
 const TABS = [
   { id: 'details', name: 'Kundendetails', icon: Edit },
   { id: 'documents', name: 'Druckdaten', icon: FileText },
   { id: 'products', name: 'Schmückungen', icon: Sparkles },
-  { id: 'sales', name: 'Umsätze', icon: TrendingUp }
+  // Umsätze sind Buchhaltungszahlen: der Server verlangt dafür
+  // `can_view_accounting` (customers.UMSATZ_RECHT), der Reiter auch.
+  { id: 'sales', name: 'Umsätze', icon: TrendingUp, recht: 'can_view_accounting' }
 ];
 
 const CustomerDetailPage = ({ apiClient }) => {
@@ -95,7 +98,7 @@ const CustomerDetailPage = ({ apiClient }) => {
       {!cd.isNewCustomer && (
         <div className="border-b border-gray-200">
           <nav className="-mb-px flex space-x-8">
-            {TABS.map((tab) => {
+            {TABS.filter((tab) => !tab.recht || hatRecht(angemeldeterNutzer(), tab.recht)).map((tab) => {
               const Icon = tab.icon;
               return (
                 <button key={tab.id} onClick={() => cd.setActiveTab(tab.id)}
@@ -137,7 +140,10 @@ const CustomerDetailPage = ({ apiClient }) => {
         />
       )}
       {cd.activeTab === 'products' && <CustomerProductsTab decoratedArticles={cd.decoratedArticles} />}
-      {cd.activeTab === 'sales' && <CustomerSalesTab salesData={cd.salesData} productsData={cd.productsData} />}
+      {cd.activeTab === 'sales' && (
+        <CustomerSalesTab salesData={cd.salesData} productsData={cd.productsData}
+          fehler={cd.umsatzFehler} onReload={cd.loadUmsatz} />
+      )}
     </div>
   );
 };

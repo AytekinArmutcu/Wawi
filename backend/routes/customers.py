@@ -19,9 +19,12 @@ from services.customer_analytics import (
     aggregate_products_from_invoices,
     build_documents_timeline,
     compute_sales_stats,
+    rechnung_zaehlt,
 )
 from .helpers import (
     MAX_LISTE, STANDARD_LISTE, alle_dokumente, uebersicht,
+    load_cliche_multipliers,
+    user_has_permission,
     auskunft,
     loeschen,
     generate_customer_number,
@@ -497,58 +500,85 @@ async def _ensure_customer_exists(customer_id: str) -> None:
         raise HTTPException(status_code=404, detail="Customer not found")
 
 
+#: Was die Umsatzauswertung je Beleg braucht - keine Anhaenge, keine PDFs.
+_UMSATZ_FELDER = {
+    "_id": 0, "id": 1, "status": 1, "is_storno": 1, "items": 1,
+    "transport_costs": 1, "invoice_date": 1, "credit_date": 1, "due_date": 1,
+    "created_at": 1, "payments": 1, "invoice_number": 1, "credit_note_number": 1,
+    "original_invoice_id": 1,
+}
+
+
+#: Umsatz, offene Posten und gekaufte Artikel sind Buchhaltungszahlen. Der
+#: Kunden-Router haengt am Modul `master_data`; ohne diese Pruefung saehe sie
+#: jeder, der Kunden pflegen darf - wie vorher das Dashboard (AUDIT.md #131).
+UMSATZ_RECHT = "can_view_accounting"
+
+
+def _assert_umsatz_recht(user: User) -> None:
+    if not user_has_permission(user, UMSATZ_RECHT):
+        raise HTTPException(status_code=403, detail=f"Berechtigung fehlt: {UMSATZ_RECHT}")
+
+
+async def _umsatz_belege(db, customer_id: str) -> tuple:
+    """Kunde, Klischee-Faktoren, Rechnungen und Gutschriften - vollstaendig.
+
+    Bis 2026-10-07 mit ``limit(500)``: ab der 501. Rechnung war der Umsatz
+    still zu niedrig (AUDIT.md #41 - was summiert wird, wird nie gekappt).
+    """
+    kunde = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+    if not kunde:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    rechnungen = await alle_dokumente(db, "invoices", {"customer_id": customer_id},
+                                      projektion=_UMSATZ_FELDER, zweck="Der Kundenumsatz")
+    gutschriften = await alle_dokumente(db, "credit_notes", {"customer_id": customer_id},
+                                        projektion=_UMSATZ_FELDER, zweck="Der Kundenumsatz")
+    return kunde, await load_cliche_multipliers(db), rechnungen, gutschriften
+
+
 @router.get("/customers/{customer_id}/sales")
 async def get_customer_sales(customer_id: str, current_user: User = Depends(get_current_user)):
-    """Get customer sales/revenue data"""
-    await _ensure_customer_exists(customer_id)
-
-    invoices = await get_db().invoices.find(
-        {"customer_id": customer_id},
-        {"_id": 0, "id": 1, "status": 1, "created_at": 1, "gross_total": 1},
-    ).limit(500).to_list(500)
-
-    return {"customer_id": customer_id, **compute_sales_stats(invoices)}
+    """Umsatz des Kunden (`services/customer_analytics.compute_sales_stats`):
+    netto aus denselben Betraegen wie Rechnungsliste und DATEV, ohne Entwuerfe
+    und Stornos, abzueglich Gutschriften, nach Rechnungsdatum."""
+    _assert_umsatz_recht(current_user)
+    kunde, faktoren, rechnungen, gutschriften = await _umsatz_belege(get_db(), customer_id)
+    return {"customer_id": customer_id,
+            **compute_sales_stats(rechnungen, gutschriften, kunde, faktoren)}
 
 
 @router.get("/customers/{customer_id}/products")
 async def get_customer_products(customer_id: str, current_user: User = Depends(get_current_user)):
-    """Get products/articles purchased by customer"""
-    await _ensure_customer_exists(customer_id)
-
-    invoices = await get_db().invoices.find(
-        {"customer_id": customer_id},
-        {"_id": 0, "id": 1, "status": 1, "items": 1},
-    ).limit(500).to_list(500)
-
-    products = aggregate_products_from_invoices(invoices)
+    """Gekaufte Artikel des Kunden, je Produkt und Artikelnummer."""
+    _assert_umsatz_recht(current_user)
+    kunde, faktoren, rechnungen, _gutschriften = await _umsatz_belege(get_db(), customer_id)
+    products = aggregate_products_from_invoices(rechnungen, faktoren)
     return {
         "customer_id": customer_id,
         "products": products,
         "unique_products": len(products),
-        "total_orders": len(invoices),
+        "total_orders": len([r for r in rechnungen if rechnung_zaehlt(r)]),
     }
 
 
 @router.get("/customers/{customer_id}/documents")
 async def get_customer_documents(customer_id: str, current_user: User = Depends(get_current_user)):
-    """Get document history for customer"""
-    await _ensure_customer_exists(customer_id)
-    db = get_db()
+    """Belegverlauf des Kunden (Reiter „Druckdaten“).
 
-    invoices = await db.invoices.find(
-        {"customer_id": customer_id},
-        {"_id": 0, "id": 1, "invoice_number": 1, "created_at": 1, "status": 1, "gross_total": 1},
-    ).sort("created_at", -1).limit(100).to_list(100)
-    # Die Zeitachse zaehlt am Ende („12 Belege") - dafuer muss sie
-    # vollstaendig sein (AUDIT.md #41).
-    credit_notes = await alle_dokumente(db, "credit_notes",
-                                        {"customer_id": customer_id},
-                                        zweck="Die Belegzeitachse")
+    Betraege wie im Reiter „Umsaetze“ und nur mit demselben Recht: der Router
+    haengt an `master_data`, Rechnungsbetraege sind Buchhaltung. Ohne das
+    Recht bleibt die Liste, `amount` ist `None`. Bis 2026-10-07 kamen die
+    Betraege aus `gross_total` (immer 0) und nur die letzten 100 Rechnungen.
+    """
+    db = get_db()
+    kunde, faktoren, invoices, credit_notes = await _umsatz_belege(db, customer_id)
     packing_lists = await alle_dokumente(db, "packing_lists",
                                          {"customer_id": customer_id},
                                          zweck="Die Belegzeitachse")
 
-    documents = build_documents_timeline(invoices, credit_notes, packing_lists)
+    documents = build_documents_timeline(
+        invoices, credit_notes, packing_lists, kunde, faktoren,
+        mit_betraegen=user_has_permission(current_user, UMSATZ_RECHT))
 
     return {
         "customer_id": customer_id,

@@ -43,7 +43,7 @@ from .helpers import (
     versandte_menge, ab_position_zur_verpackung, lade_bestellpositionen,
     lade_abs_zur_verpackung, ab_zur_verpackung,
 )
-from utils.pricing import (calculate_item_cliche, effective_quantity,
+from utils.pricing import (calculate_item_cliche, effective_quantity, getilgt,
                           invoice_position_price, positions_without_price,
                           resolve_cliche_multiplier)
 from utils.format import kunden_anzeige, masszahl
@@ -1681,14 +1681,9 @@ _GUTSCHRIFT_VERRECHNUNG = ("settlement_status", "settlement_type", "settled_invo
                            "settled_invoice_number", "settled_date")
 
 
-def _getilgt(payments) -> float:
-    """Was die erfassten Zahlungen von der Forderung tilgen: Betrag,
-    verrechnete Gutschrift und gewaehrter Skonto."""
-    return sum(
-        (p.get("amount") or 0) + (p.get("credit_amount") or 0)
-        + ((p.get("skonto_amount") or 0) if p.get("skonto_applied") else 0)
-        for p in (payments or [])
-    )
+#: Seit 2026-10-07 in `utils/pricing.getilgt`, damit die Kundenauswertung
+#: (`services/customer_analytics`) dieselbe Regel nimmt.
+_getilgt = getilgt
 
 
 def _assert_zahlbar(invoice: dict) -> None:

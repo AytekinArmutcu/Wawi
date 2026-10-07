@@ -1644,6 +1644,12 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   eigens. Vorher sahen beide Fälle gleich aus: eine leere Seite
   (`tests/test_dashboard_ladefehler.py`). Vorher sah ein Mitarbeiter ohne
   jedes Recht Rechnungszahlen, Überfällige und die Provisionssumme.
+- **Kundenumsatz verlangt Buchhaltung** (seit 2026-10-07):
+  `GET /customers/{id}/sales` und `/products` prüfen zusätzlich
+  `can_view_accounting` (`customers.UMSATZ_RECHT`). Der Kunden-Router hängt am
+  Modul `master_data`; ohne die Prüfung sah jeder, der Kunden pflegt, Umsatz,
+  offene Posten und Preise — dieselbe Lücke wie beim Dashboard (#131). Die
+  Oberfläche blendet den Reiter „Umsätze“ ohne das Recht aus.
 - Fehlt das Rechteobjekt ganz, gilt dieselbe Regel wie im Frontend: lesen ja,
   schreiben nein.
 
