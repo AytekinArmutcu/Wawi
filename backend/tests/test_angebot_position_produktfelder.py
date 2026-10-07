@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._node import FRONTEND_SRC, js_aufrufen
+from _node import FRONTEND_SRC, js_aufrufen
 
 MODUL = "components/shared/articleFields.js"
 

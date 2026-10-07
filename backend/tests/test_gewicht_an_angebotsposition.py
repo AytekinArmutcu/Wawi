@@ -10,7 +10,7 @@ Die Rechnung steht in `InquiryFormHelpers.mitGewicht`; geprüft über Node an
 der echten Datei, dazu per Sucher, dass Dialog und beide Detailseiten sie
 benutzen.
 """
-from tests._node import FRONTEND_SRC, js_aufrufen
+from _node import FRONTEND_SRC, js_aufrufen
 
 MODUL = "components/sales/salesinquiry/InquiryFormHelpers.js"
 

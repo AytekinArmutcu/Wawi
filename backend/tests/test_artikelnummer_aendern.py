@@ -16,7 +16,7 @@ import secrets
 import pytest
 import requests
 
-from tests._testdaten import BASE_URL, TIMEOUT, Testdaten, sitzung
+from _testdaten import BASE_URL, TIMEOUT, Testdaten, sitzung
 
 
 @pytest.fixture(scope="module")

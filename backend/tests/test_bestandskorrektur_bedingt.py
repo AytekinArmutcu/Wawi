@@ -17,6 +17,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import requests
 
+from _testdaten import artikelnummer
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
 
@@ -59,7 +61,7 @@ def lager(session, request):
 
     artikel = session.post(f"{BASE_URL}/api/articles", timeout=TIMEOUT, json={
         "name": f"ZZ-Test Korrektur {tag}", "article_type": "stock_item",
-        "variants": [{"id": str(uuid.uuid4()), "article_number_7": f"7{tag[:6]}",
+        "variants": [{"id": str(uuid.uuid4()), "article_number_7": artikelnummer("7"),
                       "material": "PE", "material_thickness": 60.0,
                       "width": 120.0, "length": 240.0}]})
     assert artikel.status_code == 200, artikel.text
