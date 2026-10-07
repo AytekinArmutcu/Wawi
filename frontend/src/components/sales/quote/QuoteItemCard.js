@@ -11,8 +11,9 @@ import AttachmentUploader from '../../shared/AttachmentUploader';
 // Summenlogik liegt in quoteTotals.js, damit das Neuanlage-Formular dieselbe nutzt.
 import { calcItemTotalFromVariants, frachtbetrag, recalcTotals } from './quoteTotals';
 import { taxFactorFromDocument } from '../../../utils/taxRate';
+import { zusatzmasse, hatMaterial, hatDruck } from '../../shared/articleFields';
 
-const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories, freiHausSchwelle }) => {
+const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories, freiHausSchwelle, articles = [] }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
   const colorCountOptions = productSettings?.color_count_options || [];
@@ -58,6 +59,14 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
       )}
     </div>
   ) : null;
+
+  // Welche Felder das Produkt hat (`shared/articleFields`). Ein Maß mit Wert
+  // bleibt sichtbar, auch wenn das Produkt es nicht mehr kennt — es steht
+  // auf dem Beleg und muss änderbar bleiben.
+  const editArticle = articles.find((a) => a.id === (editItem?.article_id || item?.article_id)) || null;
+  const editMasse = zusatzmasse(editArticle, editItem);
+  const editMaterial = hatMaterial(editArticle) || Boolean(editItem?.material);
+  const editDruck = hatDruck(editArticle) || Boolean(editItem?.print_sides && editItem.print_sides !== 'none');
 
   // Load product-template for dynamic form in edit mode
   const [template, setTemplate] = useState(null);
@@ -429,6 +438,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
             <h4 className="font-semibold text-gray-900 text-sm mb-3">Produktspezifikation bearbeiten</h4>
             <div className="space-y-3">
               {/* Material */}
+              {editMaterial && (
               <div>
                 <p className="text-xs font-semibold text-gray-700 mb-1.5">Material</p>
                 <div className="grid grid-cols-2 gap-3">
@@ -445,7 +455,9 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                   </div>
                 </div>
               </div>
+              )}
               {/* Druck */}
+              {editDruck && (
               <div>
                 <p className="text-xs font-semibold text-gray-700 mb-1.5">Druck</p>
                 <div className="grid grid-cols-2 gap-3">
@@ -465,7 +477,8 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                   </div>
                 </div>
               </div>
-              {/* Maße im Bearbeitungsmodus */}
+              )}
+              {/* Maße im Bearbeitungsmodus: Zusatzmaße nach dem Produkt */}
               <div>
                 <p className="text-xs font-semibold text-gray-700 mb-1.5">Maße</p>
                 <div className="grid grid-cols-4 gap-3">
@@ -481,6 +494,12 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                     <label className="text-xs text-gray-500">Gewicht/1000 (kg)</label>
                     <Input type="number" step="0.01" value={editItem?.weight_per_1000 ?? ''} onChange={(e) => onUpdateItem(index, 'weight_per_1000', e.target.value ? parseFloat(e.target.value) : null)} data-testid={`quote-item-weight-${index}`} />
                   </div>
+                  {editMasse.map((m) => (
+                    <div key={m.key}>
+                      <label className="text-xs text-gray-500">{m.label}</label>
+                      <Input type="number" step="0.1" value={editItem?.[m.key] ?? ''} onChange={(e) => onUpdateItem(index, m.key, e.target.value ? parseFloat(e.target.value) : null)} data-testid={`quote-item-${m.key}-${index}`} />
+                    </div>
+                  ))}
                 </div>
               </div>
 

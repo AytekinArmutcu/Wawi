@@ -34,6 +34,14 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 ---
 
+## Oktober 2026
+
+Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
+
+- „Position hinzufügen“ am Angebot mit Produkt-Template und Produktmaßen – 2026-10-07
+
+---
+
 ## September 2026
 
 Datei: [`memory/prd/2026-09.md`](prd/2026-09.md)

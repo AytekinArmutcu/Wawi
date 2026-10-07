@@ -470,6 +470,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
         <QuoteItemCard
           key={item.id || index}
           freiHausSchwelle={freiHausSchwelle}
+          articles={articles}
           item={item}
           index={index}
           editing={editing}
