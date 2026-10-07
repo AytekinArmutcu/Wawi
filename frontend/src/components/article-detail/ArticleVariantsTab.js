@@ -1,9 +1,64 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Button } from '../ui/button';
-import { Plus, Trash2, Package } from 'lucide-react';
+import { Input } from '../ui/input';
+import { Plus, Trash2, Package, Pencil, Check, X } from 'lucide-react';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 
-const ArticleVariantsTab = ({ article, productSettings, onAddVariant, onDeleteVariant }) => {
+/** Genau 7 Ziffern — dieselbe Regel prüft der Server (helpers/artikelnummer). */
+const SIEBEN_ZIFFERN = /^\d{7}$/;
+
+/** Die Artikelnummer mit Stift zum Ändern. Ob sie frei ist, weiß nur der
+ *  Server: er antwortet mit 409 und nennt das Produkt, das sie schon trägt. */
+const Artikelnummer = ({ variant, onChangeNumber }) => {
+  const nummer = variant.article_number_7 || '';
+  const [bearbeiten, setBearbeiten] = useState(false);
+  const [wert, setWert] = useState(nummer);
+  const [speichert, setSpeichert] = useState(false);
+  const gueltig = SIEBEN_ZIFFERN.test(wert.trim());
+
+  if (!bearbeiten) {
+    return (
+      <div className="flex items-center gap-2">
+        <h4 className="font-semibold text-gray-900 text-lg" data-testid={`variant-number-${variant.id}`}>{nummer || variant.name}</h4>
+        {onChangeNumber && (
+          <button type="button" onClick={() => { setWert(nummer); setBearbeiten(true); }}
+            className="text-gray-400 hover:text-[#86154B]" title="Artikelnummer ändern"
+            data-testid={`variant-number-edit-${variant.id}`}>
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+    );
+  }
+  const speichern = async () => {
+    if (!gueltig || speichert) return;
+    setSpeichert(true);
+    const ok = await onChangeNumber(variant.id, wert.trim());
+    setSpeichert(false);
+    if (ok) setBearbeiten(false);
+  };
+  return (
+    <div>
+      <div className="flex items-center gap-2">
+        <Input value={wert} onChange={(e) => setWert(e.target.value)} maxLength={7} inputMode="numeric"
+          className="w-32 font-semibold" autoFocus
+          onKeyDown={(e) => { if (e.key === 'Enter') speichern(); if (e.key === 'Escape') setBearbeiten(false); }}
+          data-testid={`variant-number-input-${variant.id}`} />
+        <Button size="sm" onClick={speichern} disabled={!gueltig || speichert} data-testid={`variant-number-save-${variant.id}`}>
+          <Check className="h-4 w-4" />
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setBearbeiten(false)}>
+          <X className="h-4 w-4" />
+        </Button>
+      </div>
+      <p className={`text-xs mt-1 ${gueltig || !wert ? 'text-gray-500' : 'text-red-600'}`}>
+        Genau 7 Ziffern. Offene Anfragen und Angebote übernehmen die neue Nummer, bestellte und berechnete Belege behalten die alte.
+      </p>
+    </div>
+  );
+};
+
+const ArticleVariantsTab = ({ article, productSettings, onAddVariant, onDeleteVariant, onChangeNumber }) => {
   // Druckseiten und Farbanzahl sind Options-Slugs aus Einstellungen → Produkt
   // (z. B. `ds1`, `fz2`). Ohne Auflösung stand hier jeder Wert außer `one_sided`
   // als „Beidseitig" und die Farbanzahl als roher Slug.
@@ -23,7 +78,7 @@ const ArticleVariantsTab = ({ article, productSettings, onAddVariant, onDeleteVa
           <div key={variant.id || index} className="card">
             <div className="card-body">
               <div className="flex justify-between items-start mb-4">
-                <h4 className="font-semibold text-gray-900 text-lg">{variant.article_number_7 || variant.name}</h4>
+                <Artikelnummer variant={variant} onChangeNumber={onChangeNumber} />
                 <Button size="sm" variant="ghost" onClick={() => onDeleteVariant(index)}>
                   <Trash2 className="h-4 w-4 text-red-500" />
                 </Button>

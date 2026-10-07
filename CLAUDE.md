@@ -542,6 +542,23 @@ denselben Zähler anlegen.
   geändert, läuft die Reihe weiter, statt bei 1 neu zu beginnen und alte
   Nummern zu spiegeln.
 
+**Die Artikelnummer** (`articles.variants[].article_number_7`, 7 Ziffern) ist
+kein Zähler, sie wird zufällig vergeben. Seit 2026-10-07 lässt sie sich im
+Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
+`PUT /articles/{id}/variants/{variant_id}/number`). Regeln in
+`routes/helpers/artikelnummer.py`:
+- genau 7 Ziffern (422), über alle Produkte nur einmal (409, mit dem Produkt,
+  das sie trägt), geprüft vor und nach dem Schreiben;
+- offene Belege ziehen nach (`OFFENE_BELEGE`: Verkaufsanfrage außer
+  `converted`, Einkaufsanfrage `pending`/`sent`, Angebot `draft`/`sent`),
+  ebenso die Stammkopien (`STAMM_KOPIEN`: Lagerware, Muster, Schmückungen);
+  freigegebene, bestellte, bestätigte, gelieferte und berechnete Belege
+  behalten die alte Nummer — so wurden sie verschickt;
+- `POST`/`PUT /articles` und `add-variant` nehmen eine Nummer nur für einen
+  **neuen** Artikel an und prüfen sie genauso; die Nummer eines bestehenden
+  bleibt dort, wie gespeichert. Vorher ging über `add-variant` eine schon
+  vergebene Nummer durch.
+
 ### 5.4 Gewichts- und Preisberechnung
 
 - `utils/weight.py` — Formel-Parser mit **AST-basiertem Safe-Evaluator** (kein `eval`!),

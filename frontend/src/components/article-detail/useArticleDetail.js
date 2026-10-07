@@ -192,6 +192,27 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
     }
   };
 
+  // Artikelnummer ändern (seit 2026-10-07). 7 Ziffern und „nicht doppelt"
+  // prüft der Server; dort ziehen auch die offenen Belege nach.
+  const changeVariantNumber = async (variantId, nummer) => {
+    try {
+      const r = await apiClient.put(`/articles/${articleId}/variants/${variantId}/number`, { article_number_7: nummer });
+      const anzahl = Object.values(r.data.nachgezogen || {}).reduce((a, b) => a + b, 0);
+      toast({
+        title: 'Artikelnummer geändert',
+        description: r.data.vorher
+          ? `${r.data.vorher} → ${r.data.article_number_7}${anzahl ? `, ${anzahl} offene Belege/Stammsätze nachgezogen` : ''}.`
+          : `Neue Nummer ${r.data.article_number_7}.`,
+      });
+      const ar = await apiClient.get(`/articles/${articleId}`);
+      setArticle(ar.data);
+      return true;
+    } catch (error) {
+      toast({ title: 'Fehler', description: error.response?.data?.detail || 'Artikelnummer konnte nicht geändert werden', variant: 'destructive' });
+      return false;
+    }
+  };
+
   const deleteVariant = async (variantIndex) => {
     if (!(await confirm('Artikel wirklich löschen?'))) return;
     try {
@@ -210,6 +231,6 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
     productSettings, businessRules,
     weightAssignment, setWeightAssignment,
     showVariantModal, setShowVariantModal, variantForm, setVariantForm,
-    saveArticle, deleteArticle, addVariant, deleteVariant, navigate
+    saveArticle, deleteArticle, addVariant, deleteVariant, changeVariantNumber, navigate
   };
 }
