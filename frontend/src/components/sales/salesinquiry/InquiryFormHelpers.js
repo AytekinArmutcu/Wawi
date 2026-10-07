@@ -196,6 +196,16 @@ export const GEWICHTSFELDER = [
  */
 export function mitGewicht(pos, feld, weightRules, articleName = pos.article_name || '') {
   if (!GEWICHTSFELDER.includes(feld)) return pos;
+  return gewichtGerechnet(pos, weightRules, articleName);
+}
+
+/**
+ * Das Gewicht rechnen, unabhängig davon, welches Feld sich geändert hat — für
+ * die Auswahl eines Produkts oder Artikels, die alle Felder auf einmal setzt.
+ * „Neues Angebot" rechnet an dieser Stelle ebenso (`updatePositionFields`).
+ * Ist nichts zu rechnen, bleibt die Position unverändert.
+ */
+export function gewichtGerechnet(pos, weightRules, articleName = pos.article_name || '') {
   const gewicht = calculateWeight(pos, articleName, weightRules);
   return gewicht !== null ? { ...pos, weight_per_1000: parseFloat(gewicht) } : pos;
 }

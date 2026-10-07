@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Gewicht schon bei der Auswahl im Dialog „Position hinzufügen“ – 2026-10-07
 - Nach dem Löschen eines Artikels stand „Keine Artikel“ – 2026-10-07
 - Artikelnummer im Produktstamm änderbar, nie doppelt – 2026-10-07
 - „Position hinzufügen“ legt den Artikel an (eigener Endpunkt) – 2026-10-07

@@ -65,3 +65,21 @@ def test_bearbeiten_rechnet_das_gewicht():
         rumpf = rumpf[:rumpf.index("\n  };")]
         assert "mitGewicht(" in rumpf, f"{pfad}: updateItem rechnet kein Gewicht"
         assert "weight_calculation" in q, f"{pfad}: Gewichtsregeln nicht geladen"
+
+
+def test_auswahl_eines_artikels_rechnet_gleich():
+    """Produkt oder Artikel auswählen setzt alle Felder auf einmal - gerechnet
+    wird sofort, wie in „Neues Angebot" (`updatePositionFields`). Bis
+    2026-10-07 erst bei der nächsten Eingabe; wer nur auswählte, bekam das
+    alte (oft leere) Gewicht des Artikels."""
+    aus = js_aufrufen(MODUL, "gewichtGerechnet", [
+        [{**POSITION, "weight_per_1000": None, "article_name": None}, REGELN, "Flachbeutel"],
+        [{**POSITION, "material": ""}, REGELN, "Flachbeutel"],   # nicht rechenbar
+    ])
+    assert aus[0]["weight_per_1000"] == 5.52
+    assert aus[1]["weight_per_1000"] == 1.0
+
+    q = _quelle("components/sales/quote/AddPositionModal.js")
+    auswahl = q[q.index("const selectArticle = "):]
+    auswahl = auswahl[:auswahl.index("\n  };")]
+    assert "gewichtGerechnet(" in auswahl, "die Auswahl rechnet das Gewicht nicht"

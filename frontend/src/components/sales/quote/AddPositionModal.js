@@ -4,7 +4,7 @@ import { Input } from '../../ui/input';
 import { Info, Plus, X } from 'lucide-react';
 import { matchArticles } from '../../shared/articleSearch';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
-import { mitGewicht, describeWeightCalculation } from '../salesinquiry/InquiryFormHelpers';
+import { mitGewicht, gewichtGerechnet, describeWeightCalculation } from '../salesinquiry/InquiryFormHelpers';
 import {
   zusatzmasse, hatMaterial, hatDruck, templateVorbelegung, neuePosition, formAusVariante,
 } from '../../shared/articleFields';
@@ -69,7 +69,12 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
     setSelectedArticle(article);
     setArticleSearch(article.name);
     setSelectedVariant(variant);
-    setForm((prev) => ({ ...INITIAL_FORM, quantity: prev.quantity, price_per_1000: prev.price_per_1000, ...formAusVariante(variant) }));
+    // Die Auswahl setzt alle Felder auf einmal - gerechnet wird gleich mit,
+    // wie in „Neues Angebot". Bis 2026-10-07 erst bei der nächsten Eingabe.
+    setForm((prev) => gewichtGerechnet(
+      { ...INITIAL_FORM, quantity: prev.quantity, price_per_1000: prev.price_per_1000, ...formAusVariante(variant) },
+      weightRules, article.name || '',
+    ));
   };
 
   // Maß oder Material geändert: Gewicht/1000 aus den Geschäftsregeln, wie in
