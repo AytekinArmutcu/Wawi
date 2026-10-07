@@ -24,6 +24,7 @@ from services.customer_analytics import (
 from .helpers import (
     MAX_LISTE, STANDARD_LISTE, alle_dokumente, uebersicht,
     load_cliche_multipliers,
+    user_has_permission,
     auskunft,
     loeschen,
     generate_customer_number,
@@ -507,6 +508,17 @@ _UMSATZ_FELDER = {
 }
 
 
+#: Umsatz, offene Posten und gekaufte Artikel sind Buchhaltungszahlen. Der
+#: Kunden-Router haengt am Modul `master_data`; ohne diese Pruefung saehe sie
+#: jeder, der Kunden pflegen darf - wie vorher das Dashboard (AUDIT.md #131).
+UMSATZ_RECHT = "can_view_accounting"
+
+
+def _assert_umsatz_recht(user: User) -> None:
+    if not user_has_permission(user, UMSATZ_RECHT):
+        raise HTTPException(status_code=403, detail=f"Berechtigung fehlt: {UMSATZ_RECHT}")
+
+
 async def _umsatz_belege(db, customer_id: str) -> tuple:
     """Kunde, Klischee-Faktoren, Rechnungen und Gutschriften - vollstaendig.
 
@@ -528,6 +540,7 @@ async def get_customer_sales(customer_id: str, current_user: User = Depends(get_
     """Umsatz des Kunden (`services/customer_analytics.compute_sales_stats`):
     netto aus denselben Betraegen wie Rechnungsliste und DATEV, ohne Entwuerfe
     und Stornos, abzueglich Gutschriften, nach Rechnungsdatum."""
+    _assert_umsatz_recht(current_user)
     kunde, faktoren, rechnungen, gutschriften = await _umsatz_belege(get_db(), customer_id)
     return {"customer_id": customer_id,
             **compute_sales_stats(rechnungen, gutschriften, kunde, faktoren)}
@@ -536,6 +549,7 @@ async def get_customer_sales(customer_id: str, current_user: User = Depends(get_
 @router.get("/customers/{customer_id}/products")
 async def get_customer_products(customer_id: str, current_user: User = Depends(get_current_user)):
     """Gekaufte Artikel des Kunden, je Produkt und Artikelnummer."""
+    _assert_umsatz_recht(current_user)
     kunde, faktoren, rechnungen, _gutschriften = await _umsatz_belege(get_db(), customer_id)
     products = aggregate_products_from_invoices(rechnungen, faktoren)
     return {
