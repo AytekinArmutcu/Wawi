@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
-import { Plus, X } from 'lucide-react';
+import { Info, Plus, X } from 'lucide-react';
 import { taxFactorFromDocument } from '../../../utils/taxRate';
 import { matchArticles } from '../../shared/articleSearch';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
+import { mitGewicht, describeWeightCalculation } from '../salesinquiry/InquiryFormHelpers';
 import {
   zusatzmasse, hatMaterial, hatDruck, templateVorbelegung, neuePosition, formAusVariante,
 } from '../../shared/articleFields';
@@ -28,7 +29,7 @@ const variantLabel = (v) => v.article_number_7 || v.name || '';
  * Produkt-Template. Bis 2026-10-07 waren alle Maße fest verdrahtet und das
  * Template fehlte ganz — die Position kam ohne `template_values` an.
  */
-const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, articles, productSettings, editForm, onDataRefresh }) => {
+const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, articles, productSettings, weightRules, editForm, onDataRefresh }) => {
   const [articleSearch, setArticleSearch] = useState('');
   const [selectedArticle, setSelectedArticle] = useState(null);
   const [selectedVariant, setSelectedVariant] = useState(null);
@@ -72,7 +73,12 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
     setForm((prev) => ({ ...INITIAL_FORM, quantity: prev.quantity, price_per_1000: prev.price_per_1000, ...formAusVariante(variant) }));
   };
 
-  const set = (key) => (e) => setForm((prev) => ({ ...prev, [key]: e.target.value }));
+  // Maß oder Material geändert: Gewicht/1000 aus den Geschäftsregeln, wie in
+  // Anfrage und „Neues Angebot".
+  const set = (key) => (e) => {
+    const wert = e.target.value;
+    setForm((prev) => mitGewicht({ ...prev, [key]: wert }, key, weightRules, selectedArticle?.name || ''));
+  };
 
   const addPosition = async () => {
     if (!selectedArticle) {
@@ -114,6 +120,7 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
   const masse = zusatzmasse(selectedArticle);
   const mitMaterial = hatMaterial(selectedArticle);
   const mitDruck = hatDruck(selectedArticle);
+  const gewichtsHerleitung = describeWeightCalculation(form, selectedArticle?.name || '', weightRules);
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-start justify-center z-50 pt-10 overflow-y-auto">
@@ -207,8 +214,15 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
                     <Input type="number" step="0.1" value={form.length} onChange={set('length')} />
                   </div>
                   <div>
-                    <label className="text-xs text-gray-500">Gewicht/1000 (kg)</label>
-                    <Input type="number" step="0.01" value={form.weight_per_1000} onChange={set('weight_per_1000')} />
+                    <label className="text-xs text-gray-500 flex items-center gap-1">
+                      <span>Gewicht/1000 {weightRules?.enabled ? '(auto)' : '(kg)'}</span>
+                      {gewichtsHerleitung && (
+                        <span title={gewichtsHerleitung} className="text-gray-400 hover:text-[#86154B] cursor-help" data-testid="add-pos-weight-info" aria-label="Berechnungsdetails">
+                          <Info className="h-3 w-3" />
+                        </span>
+                      )}
+                    </label>
+                    <Input type="number" step="0.01" value={form.weight_per_1000} onChange={set('weight_per_1000')} data-testid="add-pos-weight" />
                   </div>
                   {masse.map((m) => (
                     <div key={m.key}>

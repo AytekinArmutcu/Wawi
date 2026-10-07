@@ -10,6 +10,7 @@ import EmailModal from './quote/EmailModal';
 import NoteTemplateManager from './quote/NoteTemplateManager';
 import DecorateArticleModal from './quote/DecorateArticleModal';
 import QuoteItemCard from './quote/QuoteItemCard';
+import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 import { frachtbetrag } from './quote/quoteTotals';
 import { validierungstext } from '../../utils/apiClient';
@@ -54,6 +55,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
   const [productSettings, setProductSettings] = useState(null);
   // Die Freigrenze steht in den Geschäftsregeln, nicht in den Produkteinstellungen.
   const [freiHausSchwelle, setFreiHausSchwelle] = useState(undefined);
+  const [weightRules, setWeightRules] = useState(null);
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState({ items: [] });
   const [suppliers, setSuppliers] = useState([]);
@@ -103,6 +105,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       setSuppliers(suppRes.data || []);
       const schwelle = brRes.data?.parcel_shipping?.free_shipping_threshold;
       if (schwelle !== undefined && schwelle !== null) setFreiHausSchwelle(schwelle);
+      setWeightRules(brRes.data?.weight_calculation || null);
       const data = confRes.data;
       if (!data.subtotal) {
         Object.assign(data, summenDerAb(data.items || [], data, schwelle));
@@ -235,7 +238,8 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
 
   const updateItem = (index, field, value) => {
     const items = [...editForm.items];
-    items[index] = { ...items[index], [field]: value };
+    // Maß oder Material geändert: Gewicht/1000 aus den Geschäftsregeln.
+    items[index] = mitGewicht({ ...items[index], [field]: value }, field, weightRules);
     if (field === 'quantity' || field === 'unit_price') {
       const qty = field === 'quantity' ? value : items[index].quantity;
       const price = field === 'unit_price' ? value : items[index].unit_price;

@@ -16,6 +16,7 @@ import NoteTemplateManager from './quote/NoteTemplateManager';
 import AddPositionModal from './quote/AddPositionModal';
 import Versandprotokoll from '../shared/Versandprotokoll';
 import QuoteItemCard from './quote/QuoteItemCard';
+import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import { recalcTotals as recalcQuoteTotals, frachtbetrag } from './quote/quoteTotals';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
@@ -52,6 +53,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   // Produkteinstellungen. Ohne sie rechnete die Vorschau mit der Vorgabe und
   // wiche vom Server ab, sobald jemand die Grenze anpasst.
   const [freiHausSchwelle, setFreiHausSchwelle] = useState(undefined);
+  const [weightRules, setWeightRules] = useState(null);
 
   // Modal visibility states
   const [showTransportModal, setShowTransportModal] = useState(false);
@@ -99,6 +101,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       ]);
       const schwelle = brRes.data?.parcel_shipping?.free_shipping_threshold;
       if (schwelle !== undefined && schwelle !== null) setFreiHausSchwelle(schwelle);
+      setWeightRules(brRes.data?.weight_calculation || null);
       const suppRes = await apiClient.get('/suppliers').catch(() => ({ data: [] }));
       setSuppliers(suppRes.data || []);
       setQuote(quoteRes.data);
@@ -246,7 +249,8 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
 
   const updateItem = (index, field, value) => {
     const items = [...editForm.items];
-    items[index] = { ...items[index], [field]: value };
+    // Maß oder Material geändert: Gewicht/1000 aus den Geschäftsregeln.
+    items[index] = mitGewicht({ ...items[index], [field]: value }, field, weightRules);
     if (field === 'quantity' || field === 'unit_price') {
       const qty = field === 'quantity' ? value : items[index].quantity;
       const price = field === 'unit_price' ? value : items[index].unit_price;
@@ -627,7 +631,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       <EmailModal show={showEmailModal} onClose={() => setShowEmailModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} onDataRefresh={loadData} />
       <TransportCalculatorModal show={showTransportModal} onClose={() => setShowTransportModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} editing={editing} editForm={editForm} onDataRefresh={loadData} />
       <DecorateArticleModal show={showDecorateModal} onClose={() => { setShowDecorateModal(false); setDecorateItemIndex(null); }} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} itemIndex={decorateItemIndex} onDataRefresh={loadData} />
-      <AddPositionModal show={showAddPositionModal} onClose={() => setShowAddPositionModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} articles={articles} productSettings={productSettings} editForm={editForm} onDataRefresh={loadData} />
+      <AddPositionModal show={showAddPositionModal} onClose={() => setShowAddPositionModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} articles={articles} productSettings={productSettings} weightRules={weightRules} editForm={editForm} onDataRefresh={loadData} />
       {showProjectModal && quote.project_number && (
         <ProjectModal projectNumber={quote.project_number} onClose={() => setShowProjectModal(false)} />
       )}

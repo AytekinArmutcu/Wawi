@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Gewicht/1000 auch bei „Position hinzufügen“ und beim Bearbeiten – 2026-10-07
 - „Position hinzufügen“ am Angebot mit Produkt-Template und Produktmaßen – 2026-10-07
 
 ---
