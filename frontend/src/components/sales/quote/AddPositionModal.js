@@ -1,22 +1,61 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
-import { Plus, X } from 'lucide-react';
-import { taxFactorFromDocument } from '../../../utils/taxRate';
+import { Info, Plus, X } from 'lucide-react';
+import { matchArticles } from '../../shared/articleSearch';
+import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
+import { mitGewicht, gewichtGerechnet, describeWeightCalculation } from '../salesinquiry/InquiryFormHelpers';
+import {
+  zusatzmasse, hatMaterial, hatDruck, templateVorbelegung, neuePosition, formAusVariante,
+} from '../../shared/articleFields';
 
 const INITIAL_FORM = {
-  quantity: '', total_price: '',
-  material: '', material_thickness: '',
-  width: '', length: '', bottom_width: '', bottom_fold: '', header_size: '', side_pocket: '', folds: '', flap: '',
-  weight_per_1000: '',
-  print_sides: 'none', color_count: '0',
+  quantity: '', price_per_1000: '',
+  material: '', material_thickness: '', material_look: '', compound_materials: [],
+  width: '', length: '', weight_per_1000: '',
+  bottom_width: '', bottom_fold: '', header_size: '', side_pocket: '', folds: '', flap: '',
+  print_sides: 'none', color_count: '0', print_motif: '',
 };
 
-const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, articles, productSettings, editForm, onDataRefresh }) => {
+const aktiv = (optionen) => (optionen || []).filter((o) => o.is_active !== false);
+const variantLabel = (v) => v.article_number_7 || v.name || '';
+
+/**
+ * „Position hinzufügen" auf der Angebots-Detailseite.
+ *
+ * Felder nach dem Produkt (`shared/articleFields`): nur die Zusatzmaße, die das
+ * Produkt hat, Material und Druck nur, wenn es sie erfasst, darunter das
+ * Produkt-Template. Bis 2026-10-07 waren alle Maße fest verdrahtet und das
+ * Template fehlte ganz — die Position kam ohne `template_values` an.
+ */
+const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, articles, productSettings, weightRules, editForm, onDataRefresh }) => {
   const [articleSearch, setArticleSearch] = useState('');
   const [selectedArticle, setSelectedArticle] = useState(null);
   const [selectedVariant, setSelectedVariant] = useState(null);
   const [form, setForm] = useState({ ...INITIAL_FORM });
+  const [template, setTemplate] = useState(null);
+  const [templateLoading, setTemplateLoading] = useState(false);
+  const [templateFelder, setTemplateFelder] = useState(null);
+
+  // Das aktive Template des Produkts (1:1, §5.1). 404 heißt: keins hinterlegt.
+  const articleId = selectedArticle?.id;
+  useEffect(() => {
+    setTemplate(null);
+    if (!articleId) return undefined;
+    let abgebrochen = false;
+    setTemplateLoading(true);
+    apiClient.get(`/articles/${articleId}/template`)
+      .then((res) => { if (!abgebrochen) setTemplate(res.data); })
+      .catch(() => { /* kein Template für dieses Produkt — der Abschnitt sagt das */ })
+      .finally(() => { if (!abgebrochen) setTemplateLoading(false); });
+    return () => { abgebrochen = true; };
+  }, [articleId, apiClient]);
+
+  // Ein anderes Template oder ein anderer Artikel setzt die Werte neu: ohne
+  // Artikel die Vorgaben, mit Artikel seine gespeicherten Werte.
+  useEffect(() => {
+    setTemplateFelder(templateVorbelegung(template, selectedVariant));
+  }, [template, selectedVariant]);
 
   const resetAndClose = () => {
     setArticleSearch('');
@@ -26,30 +65,23 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
     onClose();
   };
 
-  const selectArticle = (article) => {
+  const selectArticle = (article, variant = null) => {
     setSelectedArticle(article);
     setArticleSearch(article.name);
-    setSelectedVariant(null);
+    setSelectedVariant(variant);
+    // Die Auswahl setzt alle Felder auf einmal - gerechnet wird gleich mit,
+    // wie in „Neues Angebot". Bis 2026-10-07 erst bei der nächsten Eingabe.
+    setForm((prev) => gewichtGerechnet(
+      { ...INITIAL_FORM, quantity: prev.quantity, price_per_1000: prev.price_per_1000, ...formAusVariante(variant) },
+      weightRules, article.name || '',
+    ));
   };
 
-  const selectVariant = (variant) => {
-    setSelectedVariant(variant);
-    setForm(prev => ({
-      ...prev,
-      material: variant.material || prev.material,
-      material_thickness: variant.material_thickness || prev.material_thickness,
-      width: variant.width || prev.width,
-      length: variant.length || prev.length,
-      bottom_width: variant.bottom_width || prev.bottom_width,
-      bottom_fold: variant.bottom_fold || prev.bottom_fold,
-      header_size: variant.header_size || prev.header_size,
-      side_pocket: variant.side_pocket || prev.side_pocket,
-      folds: variant.folds || prev.folds,
-      flap: variant.flap || prev.flap,
-      weight_per_1000: variant.weight_per_1000 || prev.weight_per_1000,
-      print_sides: variant.print_sides || prev.print_sides || 'none',
-      color_count: variant.color_count || prev.color_count || '0',
-    }));
+  // Maß oder Material geändert: Gewicht/1000 aus den Geschäftsregeln, wie in
+  // Anfrage und „Neues Angebot".
+  const set = (key) => (e) => {
+    const wert = e.target.value;
+    setForm((prev) => mitGewicht({ ...prev, [key]: wert }, key, weightRules, selectedArticle?.name || ''));
   };
 
   const addPosition = async () => {
@@ -57,56 +89,43 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
       toast({ title: "Fehler", description: "Bitte wählen Sie einen Artikel aus.", variant: "destructive" });
       return;
     }
-    const qty = parseFloat(form.quantity) || 0;
-    const pricePer1000 = parseFloat(form.total_price) || 0;
-    const unitPrice = pricePer1000 / 1000;
-    const totalPrice = qty * unitPrice;
-    const parseNum = (v) => { const n = parseFloat(v); return isNaN(n) ? null : n; };
-
     const existingItems = editForm.items || quote.items || [];
-    const newItem = {
-      id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
-      position_number: existingItems.length + 1,
-      article_id: selectedArticle.id,
-      article_name: selectedArticle.name,
-      variant_id: selectedVariant?.id || null,
-      variant_number: selectedVariant?.name || null,
-      quantity: qty,
-      price_per_1000: pricePer1000,
-      unit_price: unitPrice,
-      total_price: totalPrice,
-      width: parseNum(form.width), length: parseNum(form.length),
-      weight_per_1000: parseNum(form.weight_per_1000),
-      bottom_width: parseNum(form.bottom_width), bottom_fold: parseNum(form.bottom_fold),
-      header_size: parseNum(form.header_size), side_pocket: parseNum(form.side_pocket),
-      folds: parseNum(form.folds), flap: parseNum(form.flap),
-      material: form.material || null,
-      material_thickness: parseNum(form.material_thickness),
-      print_sides: form.print_sides || 'none',
-      color_count: form.color_count || '0',
-      material_alternatives: [],
-      compound_materials: [], staffed_prices: [], attachments: []
-    };
+    const newItem = neuePosition({
+      id: crypto.randomUUID(),
+      positionNumber: existingItems.length + 1,
+      article: selectedArticle,
+      variant: selectedVariant,
+      form,
+      template,
+      templateFelder,
+    });
 
-    const updatedItems = [...existingItems, newItem];
-    const subtotal = updatedItems.reduce((sum, it) => sum + (parseFloat(it.total_price) || 0), 0);
-    // Steuersatz aus dem Angebot, nicht pauschal 19 % (AUDIT.md #17).
-    const tax_amount = subtotal * taxFactorFromDocument(quote);
-    const total_amount = subtotal + tax_amount;
-
+    // Eigener Endpunkt statt PUT mit dem ganzen Angebot: der Server vergibt
+    // die Positionsnummer, verknüpft die Spezifikation mit einem bestehenden
+    // Artikel oder legt einen neuen an und rechnet die Summen.
     try {
-      await apiClient.put(`/sales-quotes/${quoteId}`, {
-        ...quote, items: updatedItems, subtotal, tax_amount, total_amount
-      });
-      toast({ title: "Erfolg", description: `Position ${newItem.position_number} (${selectedArticle.name}) hinzugefügt.` });
+      const res = await apiClient.post(`/sales-quotes/${quoteId}/items`, newItem);
+      const pos = res.data?.item || newItem;
+      const artikel = pos.variant_number ? `, Artikel ${pos.variant_number}` : '';
+      toast({ title: "Erfolg", description: `Position ${pos.position_number} (${selectedArticle.name}${artikel}) hinzugefügt.` });
       resetAndClose();
       onDataRefresh();
     } catch (error) {
-      toast({ title: "Fehler", description: "Position konnte nicht hinzugefügt werden.", variant: "destructive" });
+      toast({
+        title: "Fehler",
+        description: error.response?.data?.detail || "Position konnte nicht hinzugefügt werden.",
+        variant: "destructive",
+      });
     }
   };
 
   if (!show) return null;
+
+  const treffer = articleSearch && !selectedArticle ? matchArticles(articles, articleSearch) : [];
+  const masse = zusatzmasse(selectedArticle);
+  const mitMaterial = hatMaterial(selectedArticle);
+  const mitDruck = hatDruck(selectedArticle);
+  const gewichtsHerleitung = describeWeightCalculation(form, selectedArticle?.name || '', weightRules);
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-start justify-center z-50 pt-10 overflow-y-auto">
@@ -116,70 +135,57 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
           <Button variant="ghost" size="sm" onClick={resetAndClose}><X className="h-4 w-4" /></Button>
         </div>
         <div className="p-4 space-y-4 max-h-[70vh] overflow-y-auto" style={{ overflow: !selectedArticle && articleSearch ? 'visible' : undefined }}>
-          {/* Article + Variant Search */}
+          {/* Produkt- und Artikelsuche, über Name und Artikelnummer */}
           <div>
             <label className="text-sm font-medium text-gray-700 block mb-1">Produkt / Artikel suchen</label>
             <div className="relative">
               <Input
-                placeholder="Produkt oder Artikel suchen..."
+                placeholder="Produktname oder Artikelnummer..."
                 value={articleSearch}
                 onChange={(e) => { setArticleSearch(e.target.value); setSelectedArticle(null); setSelectedVariant(null); }}
                 data-testid="add-pos-article-search"
               />
-              {articleSearch && !selectedArticle && (() => {
-                const term = articleSearch.toLowerCase();
-                const results = [];
-                articles.forEach(article => {
-                  const articleMatch = article.name?.toLowerCase().includes(term);
-                  (article.variants || []).forEach(variant => {
-                    const variantMatch = variant.name?.toLowerCase().includes(term);
-                    if (articleMatch || variantMatch) {
-                      results.push({ article, variant });
-                    }
-                  });
-                  if (articleMatch && (!article.variants || article.variants.length === 0)) {
-                    results.push({ article, variant: null });
-                  }
-                });
-                return results.length > 0 ? (
+              {articleSearch && !selectedArticle && (
+                treffer.length > 0 ? (
                   <div className="absolute z-50 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-60 overflow-y-auto">
-                    {results.map((r, idx) => (
-                      <button key={`${r.article.id}-${r.variant?.id || 'no-variant'}-${idx}`} onClick={() => {
-                        selectArticle(r.article);
-                        if (r.variant) selectVariant(r.variant);
-                      }} className="w-full text-left px-3 py-2 hover:bg-gray-100 text-sm border-b last:border-0">
-                        <span className="font-medium">{r.article.name}</span>
-                        {r.variant && <span className="text-gray-600 ml-1">- {r.variant.name}</span>}
-                        {r.variant?.width && r.variant?.length && (
-                          <span className="text-gray-400 ml-2 text-xs">{r.variant.width}x{r.variant.length}mm</span>
-                        )}
-                      </button>
+                    {treffer.map(({ article, variants }) => (
+                      <React.Fragment key={article.id}>
+                        <button type="button" onClick={() => selectArticle(article)} className="w-full text-left px-3 py-2 hover:bg-gray-100 text-sm border-b">
+                          <span className="font-medium">{article.name}</span>
+                        </button>
+                        {variants.map((v) => (
+                          <button key={v.id} type="button" onClick={() => selectArticle(article, v)} className="w-full text-left pl-8 pr-3 py-1.5 hover:bg-gray-100 text-sm border-b">
+                            <span className="text-gray-700">{variantLabel(v)}</span>
+                            {v.width && v.length && <span className="text-gray-400 ml-2 text-xs">{v.width} x {v.length} mm</span>}
+                          </button>
+                        ))}
+                      </React.Fragment>
                     ))}
                   </div>
                 ) : (
                   <div className="absolute z-50 w-full mt-1 bg-white border rounded-lg shadow-lg">
                     <div className="px-3 py-2 text-sm text-gray-500">Kein Ergebnis gefunden</div>
                   </div>
-                );
-              })()}
+                )
+              )}
             </div>
             {selectedArticle && (
               <div className="mt-2 flex items-center gap-2 text-sm bg-gray-50 rounded px-3 py-2">
                 <span className="font-medium">{selectedArticle.name}</span>
-                {selectedVariant && <span className="text-gray-600">- {selectedVariant.name}</span>}
-                <button onClick={() => { setSelectedArticle(null); setSelectedVariant(null); setArticleSearch(''); }} className="ml-auto text-gray-400 hover:text-red-500"><X className="h-3.5 w-3.5" /></button>
+                {selectedVariant && <span className="text-gray-600">- {variantLabel(selectedVariant)}</span>}
+                <button type="button" onClick={() => { setSelectedArticle(null); setSelectedVariant(null); setArticleSearch(''); }} className="ml-auto text-gray-400 hover:text-red-500"><X className="h-3.5 w-3.5" /></button>
               </div>
             )}
           </div>
 
-          {/* Variant Selection */}
+          {/* Bestehenden Artikel wählen (optional) */}
           {selectedArticle && !selectedVariant && selectedArticle.variants?.length > 0 && (
             <div>
-              <label className="text-sm font-medium text-gray-700 block mb-1">Artikel wählen</label>
-              <div className="space-y-1">
-                {(selectedArticle.variants || []).map(variant => (
-                  <button key={variant.id} onClick={() => selectVariant(variant)} className="w-full text-left px-3 py-2 hover:bg-gray-100 text-sm border rounded">
-                    <span className="font-medium">{variant.name}</span>
+              <label className="text-sm font-medium text-gray-700 block mb-1">Bestehenden Artikel übernehmen (optional)</label>
+              <div className="space-y-1 max-h-40 overflow-y-auto">
+                {selectedArticle.variants.map((variant) => (
+                  <button key={variant.id} type="button" onClick={() => selectArticle(selectedArticle, variant)} className="w-full text-left px-3 py-2 hover:bg-gray-100 text-sm border rounded">
+                    <span className="font-medium">{variantLabel(variant)}</span>
                     {variant.width && variant.length && <span className="text-gray-500 ml-2">{variant.width} x {variant.length} mm</span>}
                   </button>
                 ))}
@@ -187,80 +193,119 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
             </div>
           )}
 
-          {/* Quantity & Price + Properties */}
           {selectedArticle && (
             <>
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-sm font-medium text-gray-700 block mb-1">Menge (Stück)</label>
-                  <Input type="number" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} data-testid="add-pos-quantity" placeholder="z.B. 10000" />
+                  <Input type="number" value={form.quantity} onChange={set('quantity')} data-testid="add-pos-quantity" placeholder="z.B. 10000" />
                 </div>
                 <div>
                   <label className="text-sm font-medium text-gray-700 block mb-1">Preis pro 1.000 Stk. (€)</label>
-                  <Input type="number" step="0.01" value={form.total_price} onChange={(e) => setForm({ ...form, total_price: e.target.value })} data-testid="add-pos-total-price" placeholder="z.B. 50.00" />
+                  <Input type="number" step="0.01" value={form.price_per_1000} onChange={set('price_per_1000')} data-testid="add-pos-total-price" placeholder="z.B. 50.00" />
                 </div>
               </div>
 
-              {/* Dimensions */}
-              <div>
-                <h4 className="text-sm font-semibold text-gray-800 mb-2">Maße</h4>
-                <div className="grid grid-cols-4 gap-3">
-                  {[
-                    ['Breite (mm)', 'width'], ['Länge (mm)', 'length'], ['Gewicht/1000', 'weight_per_1000'], ['Breite unten', 'bottom_width'],
-                    ['Bodenfalte', 'bottom_fold'], ['Header', 'header_size'], ['Seitentasche', 'side_pocket'], ['Klappe', 'flap']
-                  ].map(([label, key]) => (
-                    <div key={key}>
-                      <label className="text-xs text-gray-500">{label}</label>
-                      <Input type="number" step={key === 'weight_per_1000' ? '0.01' : undefined} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+              {/* Maße: Breite, Länge, Gewicht immer, Zusatzmaße nur die des Produkts */}
+              <div data-testid="add-pos-dimensions">
+                <h4 className="text-sm font-semibold text-gray-800 mb-2">Maße & Gewicht</h4>
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-xs text-gray-500">Breite (mm)</label>
+                    <Input type="number" step="0.1" value={form.width} onChange={set('width')} />
+                  </div>
+                  <div>
+                    <label className="text-xs text-gray-500">Länge (mm)</label>
+                    <Input type="number" step="0.1" value={form.length} onChange={set('length')} />
+                  </div>
+                  <div>
+                    <label className="text-xs text-gray-500 flex items-center gap-1">
+                      <span>Gewicht/1000 {weightRules?.enabled ? '(auto)' : '(kg)'}</span>
+                      {gewichtsHerleitung && (
+                        <span title={gewichtsHerleitung} className="text-gray-400 hover:text-[#86154B] cursor-help" data-testid="add-pos-weight-info" aria-label="Berechnungsdetails">
+                          <Info className="h-3 w-3" />
+                        </span>
+                      )}
+                    </label>
+                    <Input type="number" step="0.01" value={form.weight_per_1000} onChange={set('weight_per_1000')} data-testid="add-pos-weight" />
+                  </div>
+                  {masse.map((m) => (
+                    <div key={m.key}>
+                      <label className="text-xs text-gray-500">{m.label}</label>
+                      <Input type="number" step="0.1" value={form[m.key]} onChange={set(m.key)} data-testid={`add-pos-${m.key}`} />
                     </div>
                   ))}
                 </div>
               </div>
 
-              {/* Material */}
-              <div>
-                <h4 className="text-sm font-semibold text-gray-800 mb-2">Material</h4>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs text-gray-500">Material</label>
-                    <select className="w-full border rounded-md px-3 py-2 text-sm" value={form.material} onChange={(e) => setForm({ ...form, material: e.target.value })}>
-                      <option value="">-- Auswählen --</option>
-                      {productSettings?.material_types?.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-xs text-gray-500">Stärke (µ)</label>
-                    <Input type="number" value={form.material_thickness} onChange={(e) => setForm({ ...form, material_thickness: e.target.value })} />
+              {mitMaterial && (
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-800 mb-2">Material</h4>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-xs text-gray-500">Material</label>
+                      <select className="w-full border rounded-md px-3 py-2 text-sm" value={form.material} onChange={set('material')}>
+                        <option value="">-- Auswählen --</option>
+                        {aktiv(productSettings?.material_types).map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs text-gray-500">Stärke (µ)</label>
+                      <Input type="number" step="0.1" value={form.material_thickness} onChange={set('material_thickness')} />
+                    </div>
+                    <div>
+                      <label className="text-xs text-gray-500">Material-Optik</label>
+                      <select className="w-full border rounded-md px-3 py-2 text-sm" value={form.material_look} onChange={set('material_look')}>
+                        <option value="">-- Auswählen --</option>
+                        {aktiv(productSettings?.material_look_options).map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                      </select>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
-              {/* Print */}
-              <div>
-                <h4 className="text-sm font-semibold text-gray-800 mb-2">Druck</h4>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs text-gray-500">Druckseiten</label>
-                    <select className="w-full border rounded-md px-3 py-2 text-sm" value={form.print_sides} onChange={(e) => setForm({ ...form, print_sides: e.target.value })}>
-                      <option value="none">Kein Druck</option>
-                      {productSettings?.print_sides_options?.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-xs text-gray-500">Farben</label>
-                    <select className="w-full border rounded-md px-3 py-2 text-sm" value={form.color_count} onChange={(e) => setForm({ ...form, color_count: e.target.value })}>
-                      <option value="0">0</option>
-                      {productSettings?.color_count_options?.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-                    </select>
+              {mitDruck && (
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-800 mb-2">Druck</h4>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-xs text-gray-500">Druckseiten</label>
+                      <select className="w-full border rounded-md px-3 py-2 text-sm" value={form.print_sides} onChange={set('print_sides')}>
+                        <option value="none">Kein Druck</option>
+                        {aktiv(productSettings?.print_sides_options).map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs text-gray-500">Farben</label>
+                      <select className="w-full border rounded-md px-3 py-2 text-sm" value={form.color_count} onChange={set('color_count')}>
+                        <option value="0">0</option>
+                        {aktiv(productSettings?.color_count_options).map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs text-gray-500">Druckmotiv</label>
+                      <select className="w-full border rounded-md px-3 py-2 text-sm" value={form.print_motif} onChange={set('print_motif')}>
+                        <option value="">-- Auswählen --</option>
+                        {aktiv(productSettings?.print_motif_options).map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                      </select>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
+
+              {/* Produkt-Template */}
+              <TemplateFieldsSection
+                template={template}
+                loading={templateLoading}
+                templateValues={templateFelder?.template_values || {}}
+                onChange={(vals) => setTemplateFelder((prev) => ({ ...prev, template_values: vals }))}
+              />
             </>
           )}
         </div>
         <div className="flex justify-end gap-2 p-4 border-t">
           <Button variant="ghost" onClick={resetAndClose}>Abbrechen</Button>
-          <Button onClick={addPosition} disabled={!selectedArticle} data-testid="add-pos-confirm-btn">
+          <Button onClick={addPosition} disabled={!selectedArticle || templateLoading} data-testid="add-pos-confirm-btn">
             <Plus className="h-4 w-4 mr-2" />Hinzufügen
           </Button>
         </div>

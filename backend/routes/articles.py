@@ -17,6 +17,9 @@ from .helpers import (
     filter_update,
     suchmuster,
 )
+from .helpers.artikelnummer import (
+    OFFENE_BELEGE, STAMM_KOPIEN, assert_frei, nummern_absichern, pruefe_format, vergeben_an,
+)
 router = APIRouter()
 
 # `STANDARD_LISTE` und `MAX_LISTE` kommen seit AUDIT.md #41 aus
@@ -102,7 +105,9 @@ async def create_article(article_data: ArticleCreate, current_user: User = Depen
     db = get_db()
     
     article_dict = article_data.dict()
-    
+    # Mitgebrachte Artikelnummern: Format und frei (helpers/artikelnummer).
+    await nummern_absichern(db, article_dict.get("variants") or [])
+
     # Process variants for duplicates
     duplicate_info = []
     if article_dict.get('variants'):
@@ -168,6 +173,10 @@ async def update_article(article_id: str, article_data: ArticleCreate, current_u
     
     update_data = article_data.dict()
     update_data["updated_at"] = datetime.now(timezone.utc)
+    # Die Nummer eines bestehenden Artikels aendert nur der eigene Endpunkt
+    # (Doppelpruefung, offene Belege); neue Artikel werden geprueft.
+    await nummern_absichern(db, update_data.get("variants") or [],
+                            existing_article.get("variants") or [])
 
     # Process variants for duplicates
     duplicate_info = []
@@ -326,7 +335,8 @@ async def add_variant_to_article(article_id: str, variant_data: dict, current_us
     variant_data = filter_update(variant_data, ArticleVariant, ())
 
     existing_variants = article.get("variants", [])
-    
+    await nummern_absichern(db, [variant_data], existing_variants)
+
     # Check for duplicate
     duplicate = find_duplicate_variant(existing_variants, variant_data)
     
@@ -363,6 +373,70 @@ async def add_variant_to_article(article_id: str, variant_data: dict, current_us
         "is_duplicate": False,
         "message": "Neuer Artikel erfolgreich hinzugefügt."
     }
+
+
+@router.put("/articles/{article_id}/variants/{variant_id}/number")
+async def change_variant_number(article_id: str, variant_id: str, data: dict = Body(...),
+                                current_user: User = Depends(get_current_user)):
+    """Die Artikelnummer eines Artikels aendern (seit 2026-10-07).
+
+    Genau 7 Ziffern, ueber alle Produkte nur einmal (409 sonst). Offene Belege
+    (`OFFENE_BELEGE`) und die Stammkopien (`STAMM_KOPIEN`) bekommen die neue
+    Nummer ueber die `variant_id`; bestellte, bestaetigte, gelieferte und
+    berechnete Belege behalten die alte - so wurden sie verschickt.
+    """
+    db = get_db()
+    neu = pruefe_format(data.get("article_number_7"))
+
+    produkt = await db.articles.find_one({"id": article_id}, {"_id": 0})
+    if not produkt:
+        raise HTTPException(status_code=404, detail="Article not found")
+    variante = next((v for v in produkt.get("variants") or [] if v.get("id") == variant_id), None)
+    if not variante:
+        raise HTTPException(status_code=404, detail="Artikel nicht gefunden")
+    alt = variante.get("article_number_7")
+    if alt == neu:
+        return {"article_number_7": neu, "nachgezogen": {}}
+    await assert_frei(db, neu, ausser_variante=variant_id)
+
+    setzen = {"variants.$[v].article_number_7": neu,
+              "updated_at": datetime.now(timezone.utc)}
+    # Der Name ist bei automatisch angelegten Artikeln die Nummer selbst.
+    if not variante.get("name") or variante.get("name") == alt:
+        setzen["variants.$[v].name"] = neu
+    # Nur auf den gelesenen Stand schreiben: zwei gleichzeitige Aenderungen
+    # derselben Nummer gewinnt die erste, die zweite bekommt 409.
+    ergebnis = await db.articles.update_one(
+        {"id": article_id, "variants": {"$elemMatch": {"id": variant_id, "article_number_7": alt}}},
+        {"$set": setzen},
+        array_filters=[{"v.id": variant_id}],
+    )
+    if not ergebnis.matched_count:
+        raise HTTPException(status_code=409,
+                            detail="Die Artikelnummer wurde gerade geaendert. Bitte neu laden.")
+    # Zwei Aenderungen auf dieselbe neue Nummer zur selben Zeit: beide sahen
+    # sie frei. Wer danach nicht allein ist, nimmt seine zurueck.
+    if await vergeben_an(db, neu, ausser_variante=variant_id):
+        zurueck = {"variants.$[v].article_number_7": alt}
+        if "variants.$[v].name" in setzen:
+            zurueck["variants.$[v].name"] = variante.get("name")
+        await db.articles.update_one({"id": article_id}, {"$set": zurueck},
+                                     array_filters=[{"v.id": variant_id}])
+        await assert_frei(db, neu, ausser_variante=variant_id)
+
+    nachgezogen = {}
+    for sammlung, offen in OFFENE_BELEGE.items():
+        r = await db[sammlung].update_many(
+            {**offen, "items.variant_id": variant_id},
+            {"$set": {"items.$[p].variant_number": neu}},
+            array_filters=[{"p.variant_id": variant_id}],
+        )
+        nachgezogen[sammlung] = r.modified_count
+    for sammlung in STAMM_KOPIEN:
+        r = await db[sammlung].update_many(
+            {"variant_id": variant_id}, {"$set": {"variant_number": neu}})
+        nachgezogen[sammlung] = r.modified_count
+    return {"article_number_7": neu, "vorher": alt, "nachgezogen": nachgezogen}
 
 
 @router.post("/articles/{article_id}/check-variant-duplicate")

@@ -17,6 +17,8 @@ import uuid
 import pytest
 import requests
 
+from _testdaten import artikelnummer
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
 
@@ -173,7 +175,7 @@ def test_lagerware_aus_der_ab_steht_mit_menge_auf_der_rechnung(session, bag):
     tag = uuid.uuid4().hex[:8]
     artikel = session.post(f"{BASE_URL}/api/articles", timeout=TIMEOUT, json={
         "name": f"ZZ-Test Rechnung Lagerware {tag}", "article_type": "stock_item",
-        "variants": [{"id": str(uuid.uuid4()), "article_number_7": f"7{tag[:6]}",
+        "variants": [{"id": str(uuid.uuid4()), "article_number_7": artikelnummer("7"),
                       "material": "PE", "material_thickness": 60.0,
                       "width": 120.0, "length": 240.0}],
     })

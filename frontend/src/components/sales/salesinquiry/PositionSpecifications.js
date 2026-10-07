@@ -15,6 +15,7 @@ import { Plus, Trash2, X, Info } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { describeWeightCalculation } from './InquiryFormHelpers';
+import { zusatzmasse } from '../../shared/articleFields';
 
 export const PositionSpecifications = ({
   article, position, productSettings, weightRules, onUpdate, onDuplicateForDimensions, groupPositions
@@ -234,46 +235,16 @@ export const PositionSpecifications = ({
           </div>
         </div>
 
-        {(article.has_bottom_width || article.has_bottom_fold || article.has_header || article.has_side_pocket || article.has_folds || article.has_flap) && (
+        {zusatzmasse(article).length > 0 && (
           <div className="mt-3">
             <h6 className="text-xs font-medium text-gray-500 mb-2">Zusätzliche Maße</h6>
             <div className="grid grid-cols-3 gap-4">
-              {article.has_bottom_width && (
-                <div>
-                  <label className="form-label text-xs">Breite unten (mm)</label>
-                  <Input type="number" step="0.1" value={position.bottom_width || ''} onChange={(e) => onUpdate('bottom_width', e.target.value)} />
+              {zusatzmasse(article).map((m) => (
+                <div key={m.key}>
+                  <label className="form-label text-xs">{m.label}</label>
+                  <Input type="number" step="0.1" value={position[m.key] || ''} onChange={(e) => onUpdate(m.key, e.target.value)} />
                 </div>
-              )}
-              {article.has_bottom_fold && (
-                <div>
-                  <label className="form-label text-xs">Bodenfalte (mm)</label>
-                  <Input type="number" step="0.1" value={position.bottom_fold || ''} onChange={(e) => onUpdate('bottom_fold', e.target.value)} />
-                </div>
-              )}
-              {article.has_header && (
-                <div>
-                  <label className="form-label text-xs">Header (mm)</label>
-                  <Input type="number" step="0.1" value={position.header_size || ''} onChange={(e) => onUpdate('header_size', e.target.value)} />
-                </div>
-              )}
-              {article.has_side_pocket && (
-                <div>
-                  <label className="form-label text-xs">Seitentasche (mm)</label>
-                  <Input type="number" step="0.1" value={position.side_pocket || ''} onChange={(e) => onUpdate('side_pocket', e.target.value)} />
-                </div>
-              )}
-              {article.has_folds && (
-                <div>
-                  <label className="form-label text-xs">Falten (mm)</label>
-                  <Input type="number" step="0.1" value={position.folds || ''} onChange={(e) => onUpdate('folds', e.target.value)} />
-                </div>
-              )}
-              {article.has_flap && (
-                <div>
-                  <label className="form-label text-xs">Klappe (mm)</label>
-                  <Input type="number" step="0.1" value={position.flap || ''} onChange={(e) => onUpdate('flap', e.target.value)} />
-                </div>
-              )}
+              ))}
             </div>
           </div>
         )}

@@ -21,6 +21,8 @@ import uuid
 import pytest
 import requests
 
+from _testdaten import artikelnummer
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
 
@@ -62,7 +64,7 @@ def stamm(session, bag):
         "name": f"STATUS78_L_{tag}"}).json()
     artikel = session.post(f"{BASE_URL}/api/articles", timeout=TIMEOUT, json={
         "name": f"STATUS78_A_{tag}", "article_type": "stock_item",
-        "variants": [{"id": str(uuid.uuid4()), "article_number_7": f"8{tag}",
+        "variants": [{"id": str(uuid.uuid4()), "article_number_7": artikelnummer("8"),
                       "material": "PE", "width": 100.0, "length": 200.0}]}).json()["article"]
     bag["customers"].append(kunde["id"])
     bag["suppliers"].append(lieferant["id"])

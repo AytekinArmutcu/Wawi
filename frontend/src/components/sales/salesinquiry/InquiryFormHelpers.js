@@ -179,6 +179,37 @@ export function calculateWeight(pos, articleName, weightRules /* productSettings
   return r ? r.weight : null;
 }
 
+/** Felder, nach deren Änderung das Gewicht/1000 neu gerechnet wird. */
+export const GEWICHTSFELDER = [
+  'material', 'material_thickness', 'width', 'length', 'side_pocket',
+  'folds', 'header_size', 'bottom_fold', 'flap', 'bottom_width', 'compound_materials',
+];
+
+/**
+ * Die Position nach einer Änderung an `feld`: ist es ein Gewichtsfeld und
+ * lässt sich das Gewicht rechnen, steht es danach in `weight_per_1000`
+ * (als Zahl). Sonst bleibt die Position unverändert — ein von Hand
+ * eingetragenes Gewicht wird nur durch einen gerechneten Wert ersetzt.
+ *
+ * Für „Position hinzufügen" und das Bearbeiten am Angebot und an der AB
+ * (seit 2026-10-07); Anfrage und „Neues Angebot" rechnen genauso.
+ */
+export function mitGewicht(pos, feld, weightRules, articleName = pos.article_name || '') {
+  if (!GEWICHTSFELDER.includes(feld)) return pos;
+  return gewichtGerechnet(pos, weightRules, articleName);
+}
+
+/**
+ * Das Gewicht rechnen, unabhängig davon, welches Feld sich geändert hat — für
+ * die Auswahl eines Produkts oder Artikels, die alle Felder auf einmal setzt.
+ * „Neues Angebot" rechnet an dieser Stelle ebenso (`updatePositionFields`).
+ * Ist nichts zu rechnen, bleibt die Position unverändert.
+ */
+export function gewichtGerechnet(pos, weightRules, articleName = pos.article_name || '') {
+  const gewicht = calculateWeight(pos, articleName, weightRules);
+  return gewicht !== null ? { ...pos, weight_per_1000: parseFloat(gewicht) } : pos;
+}
+
 /**
  * Returns a human-readable, multi-line description of how the weight was
  * (or would be) calculated — used as a tooltip in the position UI.

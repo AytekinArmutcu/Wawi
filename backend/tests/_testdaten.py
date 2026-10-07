@@ -23,12 +23,29 @@ dann nur gesperrt wird (CLAUDE.md §5.12a). Auf der Wegwerf-Datenbank der CI
 egal; lokal traegt alles die Marke im Namen.
 """
 import os
+import secrets
 import uuid
 
 import requests
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 TIMEOUT = 30
+
+
+#: Laufende Zahl fuer `artikelnummer`, je Prozess an zufaelliger Stelle.
+_NUMMERN = [secrets.randbelow(900_000)]
+
+
+def artikelnummer(erste: str = "9") -> str:
+    """Eine 7-stellige Artikelnummer fuer Testdaten.
+
+    Seit 2026-10-07 nimmt der Server nur genau 7 Ziffern an und keine
+    Nummer zweimal (`helpers/artikelnummer`). Vorher bauten Tests sie aus
+    einer UUID (`f"6{tag[:6]}"`) - mit Buchstaben a-f. Innerhalb eines
+    Laufs wiederholt sich keine Nummer.
+    """
+    _NUMMERN[0] = (_NUMMERN[0] + 1) % 1_000_000
+    return f"{erste}{_NUMMERN[0]:06d}"
 
 
 def sitzung() -> requests.Session:

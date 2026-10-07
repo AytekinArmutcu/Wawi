@@ -227,6 +227,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
 | `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal` |
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
+| `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
@@ -296,6 +297,17 @@ Vier Wege führen zu einem `sales_quote` — drei Konvertierungen und seit
 | **Duplizieren eines bestehenden Angebots** | derselbe `POST /sales-quotes` (UI: Detailseite → „Duplizieren") |
 | **Aus Lagerware** | derselbe `POST /sales-quotes`, Position mit `is_stock_item` (§5.5c) |
 | **Mehrere Angebote zusammenführen** | `POST /sales-quotes/combine` (§5.1c) |
+
+**Eine Position an ein bestehendes Angebot** hängt `POST /sales-quotes/{id}/items`
+an (UI: Detailseite → „Position hinzufügen", seit 2026-10-07). Derselbe Weg wie
+die Direktanlage: `build_quote_item` baut die Position, `_auto_link_articles`
+verknüpft sie mit einem Artikel oder legt einen neuen an; Positionsnummer und
+Summen kommen vom Server. Geschrieben wird nur, solange das Angebot so viele
+Positionen hat wie gelesen. `ordered`, `converted`, `merged` und `cancelled`
+nehmen keine Position mehr an (409). Vorher schickte der Dialog das ganze
+Angebot per `PUT` — dort entsteht **kein** Artikel. Im Bearbeiten-Modus der
+Detailseite ist der Knopf gesperrt, sonst verwürfe das Neuladen ungespeicherte
+Änderungen bzw. das spätere Speichern die neue Position.
 
 Die Direktanlage geht, weil **kein** Folgeschritt auf `sales_inquiries` zugreift —
 Freigabe, PDF, E-Mail, AB und Bestellung kommen ohne Anfrage aus. Zu beachten:
@@ -529,6 +541,23 @@ denselben Zähler anlegen.
 - Der Zählerschlüssel enthält **kein Präfix**: wird es in den Geschäftsregeln
   geändert, läuft die Reihe weiter, statt bei 1 neu zu beginnen und alte
   Nummern zu spiegeln.
+
+**Die Artikelnummer** (`articles.variants[].article_number_7`, 7 Ziffern) ist
+kein Zähler, sie wird zufällig vergeben. Seit 2026-10-07 lässt sie sich im
+Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
+`PUT /articles/{id}/variants/{variant_id}/number`). Regeln in
+`routes/helpers/artikelnummer.py`:
+- genau 7 Ziffern (422), über alle Produkte nur einmal (409, mit dem Produkt,
+  das sie trägt), geprüft vor und nach dem Schreiben;
+- offene Belege ziehen nach (`OFFENE_BELEGE`: Verkaufsanfrage außer
+  `converted`, Einkaufsanfrage `pending`/`sent`, Angebot `draft`/`sent`),
+  ebenso die Stammkopien (`STAMM_KOPIEN`: Lagerware, Muster, Schmückungen);
+  freigegebene, bestellte, bestätigte, gelieferte und berechnete Belege
+  behalten die alte Nummer — so wurden sie verschickt;
+- `POST`/`PUT /articles` und `add-variant` nehmen eine Nummer nur für einen
+  **neuen** Artikel an und prüfen sie genauso; die Nummer eines bestehenden
+  bleibt dort, wie gespeichert. Vorher ging über `add-variant` eine schon
+  vergebene Nummer durch.
 
 ### 5.4 Gewichts- und Preisberechnung
 

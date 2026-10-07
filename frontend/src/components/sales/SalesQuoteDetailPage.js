@@ -16,6 +16,7 @@ import NoteTemplateManager from './quote/NoteTemplateManager';
 import AddPositionModal from './quote/AddPositionModal';
 import Versandprotokoll from '../shared/Versandprotokoll';
 import QuoteItemCard from './quote/QuoteItemCard';
+import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import { recalcTotals as recalcQuoteTotals, frachtbetrag } from './quote/quoteTotals';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
@@ -52,6 +53,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   // Produkteinstellungen. Ohne sie rechnete die Vorschau mit der Vorgabe und
   // wiche vom Server ab, sobald jemand die Grenze anpasst.
   const [freiHausSchwelle, setFreiHausSchwelle] = useState(undefined);
+  const [weightRules, setWeightRules] = useState(null);
 
   // Modal visibility states
   const [showTransportModal, setShowTransportModal] = useState(false);
@@ -99,6 +101,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       ]);
       const schwelle = brRes.data?.parcel_shipping?.free_shipping_threshold;
       if (schwelle !== undefined && schwelle !== null) setFreiHausSchwelle(schwelle);
+      setWeightRules(brRes.data?.weight_calculation || null);
       const suppRes = await apiClient.get('/suppliers').catch(() => ({ data: [] }));
       setSuppliers(suppRes.data || []);
       setQuote(quoteRes.data);
@@ -246,7 +249,8 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
 
   const updateItem = (index, field, value) => {
     const items = [...editForm.items];
-    items[index] = { ...items[index], [field]: value };
+    // Maß oder Material geändert: Gewicht/1000 aus den Geschäftsregeln.
+    items[index] = mitGewicht({ ...items[index], [field]: value }, field, weightRules);
     if (field === 'quantity' || field === 'unit_price') {
       const qty = field === 'quantity' ? value : items[index].quantity;
       const price = field === 'unit_price' ? value : items[index].unit_price;
@@ -526,6 +530,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
         <QuoteItemCard
           key={item.id || index}
           freiHausSchwelle={freiHausSchwelle}
+          articles={articles}
           item={item}
           index={index}
           editing={editing}
@@ -547,11 +552,27 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       ))}
 
       {/* Add Position Button */}
-      <div className="flex justify-center">
-        <Button variant="outline" onClick={() => setShowAddPositionModal(true)} data-testid="add-position-btn" className="border-dashed border-2 text-gray-500 hover:text-primary hover:border-primary">
+      <div className="flex flex-col items-center gap-1">
+        {/* Nicht im Bearbeiten-Modus: die Position geht direkt an den Server
+            (POST …/items), das Neuladen danach verwürfe ungespeicherte
+            Änderungen, und ein späteres Speichern des Formulars ohne die neue
+            Position löschte sie wieder. */}
+        <Button
+          variant="outline"
+          onClick={() => setShowAddPositionModal(true)}
+          disabled={editing}
+          title={editing ? 'Erst speichern oder abbrechen, dann Position hinzufügen' : undefined}
+          data-testid="add-position-btn"
+          className="border-dashed border-2 text-gray-500 hover:text-primary hover:border-primary"
+        >
           <Plus className="h-4 w-4 mr-2" />
           Position hinzufügen
         </Button>
+        {editing && (
+          <p className="text-xs text-gray-500" data-testid="add-position-hint">
+            Erst speichern oder abbrechen, dann eine Position hinzufügen.
+          </p>
+        )}
       </div>
 
       {/* Notizen */}
@@ -626,7 +647,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       <EmailModal show={showEmailModal} onClose={() => setShowEmailModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} onDataRefresh={loadData} />
       <TransportCalculatorModal show={showTransportModal} onClose={() => setShowTransportModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} editing={editing} editForm={editForm} onDataRefresh={loadData} />
       <DecorateArticleModal show={showDecorateModal} onClose={() => { setShowDecorateModal(false); setDecorateItemIndex(null); }} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} itemIndex={decorateItemIndex} onDataRefresh={loadData} />
-      <AddPositionModal show={showAddPositionModal} onClose={() => setShowAddPositionModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} articles={articles} productSettings={productSettings} editForm={editForm} onDataRefresh={loadData} />
+      <AddPositionModal show={showAddPositionModal} onClose={() => setShowAddPositionModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} articles={articles} productSettings={productSettings} weightRules={weightRules} editForm={editForm} onDataRefresh={loadData} />
       {showProjectModal && quote.project_number && (
         <ProjectModal projectNumber={quote.project_number} onClose={() => setShowProjectModal(false)} />
       )}

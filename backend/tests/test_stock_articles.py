@@ -15,6 +15,8 @@ import uuid
 import pytest
 import requests
 
+from _testdaten import artikelnummer
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")
 ADMIN_PASSWORD = os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
@@ -52,7 +54,7 @@ def test_article(headers, request):
         "article_type": "stock_item",
         "variants": [{
             "id": variant_id,
-            "article_number_7": f"9{tag[:6]}",
+            "article_number_7": artikelnummer("9"),
             "material": "PE",
             "material_thickness": 50.0,
             "width": 100.0,
