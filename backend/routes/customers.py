@@ -19,9 +19,11 @@ from services.customer_analytics import (
     aggregate_products_from_invoices,
     build_documents_timeline,
     compute_sales_stats,
+    rechnung_zaehlt,
 )
 from .helpers import (
     MAX_LISTE, STANDARD_LISTE, alle_dokumente, uebersicht,
+    load_cliche_multipliers,
     auskunft,
     loeschen,
     generate_customer_number,
@@ -497,35 +499,50 @@ async def _ensure_customer_exists(customer_id: str) -> None:
         raise HTTPException(status_code=404, detail="Customer not found")
 
 
+#: Was die Umsatzauswertung je Beleg braucht - keine Anhaenge, keine PDFs.
+_UMSATZ_FELDER = {
+    "_id": 0, "id": 1, "status": 1, "is_storno": 1, "items": 1,
+    "transport_costs": 1, "invoice_date": 1, "credit_date": 1, "due_date": 1,
+    "created_at": 1, "payments": 1,
+}
+
+
+async def _umsatz_belege(db, customer_id: str) -> tuple:
+    """Kunde, Klischee-Faktoren, Rechnungen und Gutschriften - vollstaendig.
+
+    Bis 2026-10-07 mit ``limit(500)``: ab der 501. Rechnung war der Umsatz
+    still zu niedrig (AUDIT.md #41 - was summiert wird, wird nie gekappt).
+    """
+    kunde = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+    if not kunde:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    rechnungen = await alle_dokumente(db, "invoices", {"customer_id": customer_id},
+                                      projektion=_UMSATZ_FELDER, zweck="Der Kundenumsatz")
+    gutschriften = await alle_dokumente(db, "credit_notes", {"customer_id": customer_id},
+                                        projektion=_UMSATZ_FELDER, zweck="Der Kundenumsatz")
+    return kunde, await load_cliche_multipliers(db), rechnungen, gutschriften
+
+
 @router.get("/customers/{customer_id}/sales")
 async def get_customer_sales(customer_id: str, current_user: User = Depends(get_current_user)):
-    """Get customer sales/revenue data"""
-    await _ensure_customer_exists(customer_id)
-
-    invoices = await get_db().invoices.find(
-        {"customer_id": customer_id},
-        {"_id": 0, "id": 1, "status": 1, "created_at": 1, "gross_total": 1},
-    ).limit(500).to_list(500)
-
-    return {"customer_id": customer_id, **compute_sales_stats(invoices)}
+    """Umsatz des Kunden (`services/customer_analytics.compute_sales_stats`):
+    netto aus denselben Betraegen wie Rechnungsliste und DATEV, ohne Entwuerfe
+    und Stornos, abzueglich Gutschriften, nach Rechnungsdatum."""
+    kunde, faktoren, rechnungen, gutschriften = await _umsatz_belege(get_db(), customer_id)
+    return {"customer_id": customer_id,
+            **compute_sales_stats(rechnungen, gutschriften, kunde, faktoren)}
 
 
 @router.get("/customers/{customer_id}/products")
 async def get_customer_products(customer_id: str, current_user: User = Depends(get_current_user)):
-    """Get products/articles purchased by customer"""
-    await _ensure_customer_exists(customer_id)
-
-    invoices = await get_db().invoices.find(
-        {"customer_id": customer_id},
-        {"_id": 0, "id": 1, "status": 1, "items": 1},
-    ).limit(500).to_list(500)
-
-    products = aggregate_products_from_invoices(invoices)
+    """Gekaufte Artikel des Kunden, je Produkt und Artikelnummer."""
+    kunde, faktoren, rechnungen, _gutschriften = await _umsatz_belege(get_db(), customer_id)
+    products = aggregate_products_from_invoices(rechnungen, faktoren)
     return {
         "customer_id": customer_id,
         "products": products,
         "unique_products": len(products),
-        "total_orders": len(invoices),
+        "total_orders": len([r for r in rechnungen if rechnung_zaehlt(r)]),
     }
 
 

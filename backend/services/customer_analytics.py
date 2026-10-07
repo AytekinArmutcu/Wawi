@@ -5,84 +5,201 @@ These functions take already-loaded MongoDB documents and produce the
 aggregated structures the frontend expects. They do NOT touch the database
 themselves – DB I/O stays in the route layer so the analytics can be unit
 tested in isolation.
+
+Seit 2026-10-07 rechnen Umsatz und Produkte ueber dieselben Betraege wie
+Rechnungsliste, PDF und DATEV (``utils.tax.document_totals``,
+``utils.pricing.invoice_line_amounts``). Vorher lasen sie ``gross_total`` und
+``unit_price`` - beides steht an keiner Rechnung, der Reiter „Umsaetze“ zeigte
+nur Nullen.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Iterable, List
+
+from utils.pricing import getilgt, invoice_line_amounts
+from utils.tax import document_totals
 
 
 def _parse_dt(value):
+    """ISO-Text oder datetime -> datetime mit Zeitzone (naiv = UTC).
+
+    `created_at` und `invoice_date` liegen je nach Erzeuger als Text oder als
+    BSON-Date vor (CLAUDE.md 5.10); ohne Angleichung liesse sich nicht
+    vergleichen, und ein naives gegen ein zeitzonenbehaftetes Datum wirft.
+    """
     if isinstance(value, str):
         try:
-            return datetime.fromisoformat(value.replace('Z', '+00:00'))
+            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
         except (ValueError, AttributeError):
             return None
-    return value
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def compute_sales_stats(invoices: Iterable[dict]) -> dict:
-    """Aggregate revenue / counts from raw invoice documents."""
-    total_revenue = 0.0
-    monthly_sales: dict = {}
-    yearly_sales: dict = {}
-    invoice_count = 0
-    last_order_date = None
+#: Diese Rechnungen sind kein Umsatz: ein Entwurf ist noch nicht gestellt,
+#: eine stornierte ist aufgehoben (`cancelled` ist der Altstatus dafuer).
+NICHT_GEZAEHLT = ("draft", "storniert", "cancelled")
 
-    for invoice in invoices:
-        if invoice.get("status") == "cancelled":
+
+def rechnung_zaehlt(rechnung: dict) -> bool:
+    """Umsatz ist jede gestellte, nicht aufgehobene Ausgangsrechnung. Der
+    Storno-Beleg zaehlt nicht - die Rechnung, die er aufhebt, steht auf
+    `storniert` und zaehlt ebenso wenig; beide zusammen sind null."""
+    return (rechnung.get("status") not in NICHT_GEZAEHLT
+            and not rechnung.get("is_storno"))
+
+
+def gutschrift_zaehlt(gutschrift: dict) -> bool:
+    """Gutschriften bleiben in der Praxis auf `draft` stehen und werden ueber
+    `settlement_status` gelebt (routes/settings._gebucht_filter) - der
+    Entwurfsstatus sagt hier also nichts. Nur eine aufgehobene zaehlt nicht."""
+    return gutschrift.get("status") not in ("storniert", "cancelled")
+
+
+def belegdatum(beleg: dict, feld: str):
+    """Rechnungs- bzw. Gutschriftdatum, sonst das Anlagedatum."""
+    return _parse_dt(beleg.get(feld)) or _parse_dt(beleg.get("created_at"))
+
+
+def belegbetraege(beleg: dict, kunde: dict | None = None,
+                  multiplikatoren: dict | None = None) -> tuple:
+    """``(netto, brutto)`` eines Belegs - dieselbe Rechnung wie
+    ``routes/helpers/betraege.invoice_totals`` (Klischee, Fracht, Steuerfall),
+    nur mit Kunde und Klischee-Faktoren vom Aufrufer, damit eine Liste nicht
+    je Beleg nachlaedt."""
+    netto, _steuer, brutto, _gruppen = document_totals(
+        beleg.get("items") or [], kunde, multiplikatoren,
+        transport_costs=beleg.get("transport_costs"),
+    )
+    return netto, brutto
+
+
+def _tag(dt) -> str | None:
+    return dt.date().isoformat() if dt else None
+
+
+def compute_sales_stats(rechnungen: Iterable[dict], gutschriften: Iterable[dict] = (),
+                        kunde: dict | None = None, multiplikatoren: dict | None = None,
+                        heute: datetime | None = None) -> dict:
+    """Umsatz eines Kunden aus seinen Rechnungen und Gutschriften.
+
+    Gezaehlt wird netto (B2B), brutto steht daneben. Gutschriften gehen ab, im
+    Monat ihres Datums. Entwuerfe zaehlen nicht, ihre Zahl kommt als Hinweis
+    mit - sonst sieht ein Kunde mit lauter Entwuerfen aus wie ein Fehler.
+    """
+    heute = heute or datetime.now(timezone.utc)
+    rechnungen_netto = rechnungen_brutto = 0.0
+    gutschriften_netto = gutschriften_brutto = 0.0
+    offen = 0.0
+    anzahl = gutschriften_anzahl = entwuerfe = ueberfaellig = 0
+    monate: dict = {}
+    jahre: dict = {}
+    letzte = None
+
+    def buchen(dt, betrag):
+        if not dt:
+            return
+        monat, jahr = dt.strftime("%Y-%m"), dt.strftime("%Y")
+        monate[monat] = round(monate.get(monat, 0) + betrag, 2)
+        jahre[jahr] = round(jahre.get(jahr, 0) + betrag, 2)
+
+    for r in rechnungen:
+        if r.get("status") == "draft" and not r.get("is_storno"):
+            entwuerfe += 1
+        if not rechnung_zaehlt(r):
             continue
-        gross_total = invoice.get("gross_total") or 0
-        total_revenue += gross_total
-        invoice_count += 1
+        netto, brutto = belegbetraege(r, kunde, multiplikatoren)
+        rechnungen_netto += netto
+        rechnungen_brutto += brutto
+        anzahl += 1
+        dt = belegdatum(r, "invoice_date")
+        buchen(dt, netto)
+        if dt and (letzte is None or dt > letzte):
+            letzte = dt
+        if r.get("status") != "paid":
+            rest = max(0.0, round(brutto - getilgt(r.get("payments")), 2))
+            offen += rest
+            faellig = _parse_dt(r.get("due_date"))
+            if rest > 0 and faellig and faellig < heute:
+                ueberfaellig += 1
 
-        created_at = _parse_dt(invoice.get("created_at"))
-        if created_at:
-            year_month = created_at.strftime("%Y-%m")
-            year = created_at.strftime("%Y")
-            monthly_sales[year_month] = monthly_sales.get(year_month, 0) + gross_total
-            yearly_sales[year] = yearly_sales.get(year, 0) + gross_total
+    for g in gutschriften:
+        if not gutschrift_zaehlt(g):
+            continue
+        netto, brutto = belegbetraege(g, kunde, multiplikatoren)
+        gutschriften_netto += netto
+        gutschriften_brutto += brutto
+        gutschriften_anzahl += 1
+        buchen(belegdatum(g, "credit_date"), -netto)
 
-        raw_dt = invoice.get("created_at")
-        if raw_dt and (last_order_date is None or str(raw_dt) > str(last_order_date)):
-            last_order_date = raw_dt
-
+    umsatz_netto = round(rechnungen_netto - gutschriften_netto, 2)
     return {
-        "total_revenue": total_revenue,
-        "invoice_count": invoice_count,
-        "average_order_value": total_revenue / invoice_count if invoice_count else 0,
-        "monthly_sales": monthly_sales,
-        "yearly_sales": yearly_sales,
-        "last_order_date": last_order_date,
+        "umsatz_netto": umsatz_netto,
+        "umsatz_brutto": round(rechnungen_brutto - gutschriften_brutto, 2),
+        "rechnungen_netto": round(rechnungen_netto, 2),
+        "gutschriften_netto": round(gutschriften_netto, 2),
+        "gutschriften_anzahl": gutschriften_anzahl,
+        "invoice_count": anzahl,
+        "entwuerfe": entwuerfe,
+        "average_order_value": round(rechnungen_netto / anzahl, 2) if anzahl else 0,
+        "offen_brutto": round(offen, 2),
+        "ueberfaellig_anzahl": ueberfaellig,
+        "monthly_sales": monate,
+        "yearly_sales": jahre,
+        "last_order_date": _tag(letzte),
+        # Alter Schluessel, bleibt fuer bestehende Aufrufer: jetzt netto.
+        "total_revenue": umsatz_netto,
     }
 
 
-def aggregate_products_from_invoices(invoices: Iterable[dict]) -> List[dict]:
-    """Group invoice line items by description and compute totals."""
-    products: dict = {}
-    for invoice in invoices:
-        if invoice.get("status") == "cancelled":
+def aggregate_products_from_invoices(rechnungen: Iterable[dict],
+                                     multiplikatoren: dict | None = None) -> List[dict]:
+    """Gekaufte Artikel: je Produkt und Artikel eine Zeile, nach Umsatz.
+
+    Bis 2026-10-07 nach dem Beschreibungstext gruppiert (derselbe Artikel in
+    mehreren Zeilen) und mit ``unit_price``, das Rechnungspositionen nicht
+    fuehren. Der Warenwert kommt jetzt aus ``invoice_line_amounts``, ohne
+    Klischee und Fracht: die gehoeren nicht zum Artikel.
+    """
+    produkte: dict = {}
+    for r in rechnungen:
+        if not rechnung_zaehlt(r):
             continue
-        for item in invoice.get("items", []):
-            description = item.get("description", "Unknown")
-            quantity = item.get("quantity", 0) or 0
-            unit_price = item.get("unit_price", 0) or 0
-
-            entry = products.setdefault(description, {
-                "description": description,
-                "total_quantity": 0,
-                "total_value": 0,
-                "order_count": 0,
+        dt = belegdatum(r, "invoice_date")
+        for item in r.get("items") or []:
+            # Die Rechnungsposition fuehrt die Nummer als `article_number`
+            # (`InvoiceItem`); `variant_number` steht nur an Altbelegen.
+            artikelnummer = item.get("article_number") or item.get("variant_number") or None
+            name = item.get("article_name") or item.get("description") or "Unbekannt"
+            schluessel = (item.get("article_id") or name,
+                          item.get("variant_id") or artikelnummer or "")
+            warenwert, _klischee, _faktor = invoice_line_amounts(item, multiplikatoren)
+            menge = float(item.get("quantity") or 0)
+            p = produkte.setdefault(schluessel, {
+                "article_id": item.get("article_id"),
+                "article_name": name,
+                "variant_number": artikelnummer,
+                "description": f"{name} ({artikelnummer})" if artikelnummer else name,
+                "total_quantity": 0.0,
+                "total_value": 0.0,
+                "_rechnungen": set(),
                 "last_ordered": None,
-                "average_price": 0,
             })
-            entry["total_quantity"] += quantity
-            entry["total_value"] += quantity * unit_price
-            entry["order_count"] += 1
-            entry["last_ordered"] = invoice.get("created_at")
-            if entry["total_quantity"]:
-                entry["average_price"] = entry["total_value"] / entry["total_quantity"]
+            p["total_quantity"] += menge
+            p["total_value"] = round(p["total_value"] + warenwert, 2)
+            p["_rechnungen"].add(r.get("id"))
+            if dt and (p["last_ordered"] is None or dt > p["last_ordered"]):
+                p["last_ordered"] = dt
 
-    product_list = sorted(products.values(), key=lambda x: x["total_value"], reverse=True)
-    return product_list
+    liste = []
+    for p in produkte.values():
+        menge = p["total_quantity"]
+        p["order_count"] = len(p.pop("_rechnungen"))
+        p["average_price_per_1000"] = round(p["total_value"] / menge * 1000, 2) if menge else 0
+        p["average_price"] = round(p["total_value"] / menge, 6) if menge else 0
+        p["last_ordered"] = _tag(p["last_ordered"])
+        liste.append(p)
+    return sorted(liste, key=lambda x: x["total_value"], reverse=True)
 
 
 def _invoice_doc(invoice: dict) -> dict:
