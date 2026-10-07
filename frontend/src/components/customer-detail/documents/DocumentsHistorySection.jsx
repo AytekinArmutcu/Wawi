@@ -1,7 +1,7 @@
 import React from 'react';
 
 const formatCurrency = (amount) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(amount);
-const formatDate = (dateString) => new Date(dateString).toLocaleDateString('de-DE');
+const formatDate = (dateString) => (dateString ? new Date(dateString).toLocaleDateString('de-DE') : '–');
 
 const DocumentsHistorySection = ({ documentsData }) => (
   <div className="bg-white shadow rounded-lg p-6">
@@ -29,7 +29,8 @@ const DocumentsHistorySection = ({ documentsData }) => (
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{formatDate(doc.date)}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{doc.status}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {doc.amount !== 0 ? formatCurrency(doc.amount) : '-'}
+                    {/* null: ohne Buchhaltungsrecht liefert der Server keinen Betrag. */}
+                    {doc.amount == null || doc.amount === 0 ? '–' : formatCurrency(doc.amount)}
                   </td>
                 </tr>
               ))}

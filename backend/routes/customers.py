@@ -504,7 +504,7 @@ async def _ensure_customer_exists(customer_id: str) -> None:
 _UMSATZ_FELDER = {
     "_id": 0, "id": 1, "status": 1, "is_storno": 1, "items": 1,
     "transport_costs": 1, "invoice_date": 1, "credit_date": 1, "due_date": 1,
-    "created_at": 1, "payments": 1,
+    "created_at": 1, "payments": 1, "invoice_number": 1, "credit_note_number": 1,
 }
 
 
@@ -562,24 +562,22 @@ async def get_customer_products(customer_id: str, current_user: User = Depends(g
 
 @router.get("/customers/{customer_id}/documents")
 async def get_customer_documents(customer_id: str, current_user: User = Depends(get_current_user)):
-    """Get document history for customer"""
-    await _ensure_customer_exists(customer_id)
-    db = get_db()
+    """Belegverlauf des Kunden (Reiter „Druckdaten“).
 
-    invoices = await db.invoices.find(
-        {"customer_id": customer_id},
-        {"_id": 0, "id": 1, "invoice_number": 1, "created_at": 1, "status": 1, "gross_total": 1},
-    ).sort("created_at", -1).limit(100).to_list(100)
-    # Die Zeitachse zaehlt am Ende („12 Belege") - dafuer muss sie
-    # vollstaendig sein (AUDIT.md #41).
-    credit_notes = await alle_dokumente(db, "credit_notes",
-                                        {"customer_id": customer_id},
-                                        zweck="Die Belegzeitachse")
+    Betraege wie im Reiter „Umsaetze“ und nur mit demselben Recht: der Router
+    haengt an `master_data`, Rechnungsbetraege sind Buchhaltung. Ohne das
+    Recht bleibt die Liste, `amount` ist `None`. Bis 2026-10-07 kamen die
+    Betraege aus `gross_total` (immer 0) und nur die letzten 100 Rechnungen.
+    """
+    db = get_db()
+    kunde, faktoren, invoices, credit_notes = await _umsatz_belege(db, customer_id)
     packing_lists = await alle_dokumente(db, "packing_lists",
                                          {"customer_id": customer_id},
                                          zweck="Die Belegzeitachse")
 
-    documents = build_documents_timeline(invoices, credit_notes, packing_lists)
+    documents = build_documents_timeline(
+        invoices, credit_notes, packing_lists, kunde, faktoren,
+        mit_betraegen=user_has_permission(current_user, UMSATZ_RECHT))
 
     return {
         "customer_id": customer_id,

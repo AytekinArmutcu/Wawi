@@ -75,6 +75,10 @@ def test_umsatz_und_produkte_wie_die_rechnungsliste(daten):
     assert p["total_value"] == 1000.0
     assert p["average_price_per_1000"] == 100.0
 
+    belege = daten.lesen(f"/api/customers/{kunde['id']}/documents")["documents"]
+    beleg = next(b for b in belege if b["id"] == gestellt["id"])
+    assert beleg["amount"] == pytest.approx(brutto_liste), beleg
+
 
 def test_unbekannter_kunde(daten):
     assert daten.s.get(f"{BASE_URL}/api/customers/gibt-es-nicht/sales",

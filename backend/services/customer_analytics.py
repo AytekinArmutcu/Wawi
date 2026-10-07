@@ -202,53 +202,56 @@ def aggregate_products_from_invoices(rechnungen: Iterable[dict],
     return sorted(liste, key=lambda x: x["total_value"], reverse=True)
 
 
-def _invoice_doc(invoice: dict) -> dict:
-    return {
-        "id": invoice.get("id"),
-        "type": "invoice",
-        "number": invoice.get("invoice_number"),
-        "date": invoice.get("created_at"),
-        "status": invoice.get("status"),
-        "amount": invoice.get("gross_total") or 0,
-        "description": f"Rechnung {invoice.get('invoice_number')}",
-    }
-
-
-def _credit_note_doc(credit_note: dict) -> dict:
-    return {
-        "id": credit_note.get("id"),
-        "type": "credit_note",
-        "number": credit_note.get("credit_note_number"),
-        "date": credit_note.get("created_at"),
-        "status": credit_note.get("status"),
-        "amount": -credit_note.get("gross_total", 0),
-        "description": f"Gutschrift {credit_note.get('credit_note_number')}",
-    }
-
-
-def _packing_list_doc(packing_list: dict) -> dict:
-    return {
-        "id": packing_list.get("id"),
-        "type": "packing_list",
-        "number": packing_list.get("packing_list_number"),
-        "date": packing_list.get("created_at"),
-        "status": "completed",
-        "amount": 0,
-        "description": f"Pickliste {packing_list.get('packing_list_number')}",
-    }
+def _iso(dt) -> str | None:
+    return dt.isoformat() if dt else None
 
 
 def build_documents_timeline(
     invoices: Iterable[dict],
     credit_notes: Iterable[dict],
     packing_lists: Iterable[dict],
+    kunde: dict | None = None,
+    multiplikatoren: dict | None = None,
+    mit_betraegen: bool = True,
 ) -> List[dict]:
-    """Merge invoices, credit notes and packing lists into a single timeline,
-    sorted newest-first."""
-    documents = (
-        [_invoice_doc(i) for i in invoices]
-        + [_credit_note_doc(c) for c in credit_notes]
-        + [_packing_list_doc(p) for p in packing_lists]
-    )
-    documents.sort(key=lambda x: x["date"] if x["date"] else datetime.min, reverse=True)
-    return documents
+    """Rechnungen, Gutschriften und Picklisten als eine Zeitachse, neueste zuerst.
+
+    Betrag ist der Bruttobetrag des Belegs (``belegbetraege``), die Gutschrift
+    negativ; bis 2026-10-07 kam er aus ``gross_total`` und war immer 0.
+    Datum ist das Rechnungs- bzw. Gutschriftdatum. Ohne ``mit_betraegen``
+    (kein Buchhaltungsrecht) steht ``amount`` auf ``None``.
+    """
+    def betrag(beleg, vorzeichen=1):
+        if not mit_betraegen:
+            return None
+        return vorzeichen * belegbetraege(beleg, kunde, multiplikatoren)[1]
+
+    dokumente = []
+    for r in invoices:
+        dokumente.append({
+            "id": r.get("id"), "type": "invoice", "number": r.get("invoice_number"),
+            "_dt": belegdatum(r, "invoice_date"), "status": r.get("status"),
+            "amount": betrag(r),
+            "description": f"Rechnung {r.get('invoice_number')}",
+        })
+    for g in credit_notes:
+        dokumente.append({
+            "id": g.get("id"), "type": "credit_note", "number": g.get("credit_note_number"),
+            "_dt": belegdatum(g, "credit_date"), "status": g.get("status"),
+            "amount": betrag(g, -1),
+            "description": f"Gutschrift {g.get('credit_note_number')}",
+        })
+    for p in packing_lists:
+        dokumente.append({
+            "id": p.get("id"), "type": "packing_list", "number": p.get("packing_list_number"),
+            "_dt": _parse_dt(p.get("created_at")), "status": "completed",
+            "amount": 0 if mit_betraegen else None,
+            "description": f"Pickliste {p.get('packing_list_number')}",
+        })
+    # Sortiert ueber das angeglichene Datum: Text und datetime gemischt warf
+    # vorher einen TypeError, ein fehlendes Datum steht unten.
+    unten = datetime.min.replace(tzinfo=timezone.utc)
+    dokumente.sort(key=lambda d: d["_dt"] or unten, reverse=True)
+    for d in dokumente:
+        d["date"] = _iso(d.pop("_dt"))
+    return dokumente

@@ -170,17 +170,22 @@ def test_klischee_ist_kein_artikelumsatz():
 # build_documents_timeline
 # ---------------------------------------------------------------------------
 
-def test_build_documents_timeline_sorts_newest_first():
-    invoices = [
-        {"id": "i1", "invoice_number": "AR-2025-00001", "created_at": "2025-01-01", "status": "paid", "gross_total": 100},
-    ]
-    credit_notes = [
-        {"id": "c1", "credit_note_number": "GS-2025-00001", "created_at": "2025-03-01", "status": "issued", "gross_total": 20},
-    ]
-    packing_lists = [
-        {"id": "p1", "packing_list_number": "PKL-2025-000001", "created_at": "2025-02-01"},
-    ]
+def test_zeitachse_mit_echten_betraegen_neueste_zuerst():
+    invoices = [_rechnung("i1", "paid", "2025-01-01", _pos(10000, 100), invoice_number="AR-1")]
+    credit_notes = [{"id": "c1", "credit_note_number": "GS-1", "status": "draft",
+                     "credit_date": datetime(2025, 3, 1), "items": [_pos(1000, 100)]}]
+    packing_lists = [{"id": "p1", "packing_list_number": "PKL-1",
+                      "created_at": "2025-02-01T00:00:00Z"}]
     timeline = build_documents_timeline(invoices, credit_notes, packing_lists)
+    # Datum als Text und als datetime gemischt - frueher ein TypeError.
     assert [d["type"] for d in timeline] == ["credit_note", "packing_list", "invoice"]
-    assert timeline[0]["amount"] == -20  # credit notes negative
-    assert timeline[2]["amount"] == 100  # invoice from projection-trimmed dict
+    assert timeline[0]["amount"] == -119.0       # Gutschrift brutto, negativ
+    assert timeline[2]["amount"] == 1190.0       # Rechnung brutto aus den Positionen
+    assert timeline[2]["date"].startswith("2025-01-01")
+
+
+def test_zeitachse_ohne_buchhaltungsrecht_ohne_betrag():
+    timeline = build_documents_timeline(
+        [_rechnung("i1", "paid", "2025-01-01", _pos(10000, 100))], [], [],
+        mit_betraegen=False)
+    assert timeline[0]["amount"] is None

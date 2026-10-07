@@ -48,8 +48,10 @@ def admin():
     r = s.post(f"{BASE_URL}/api/auth/login", json=ADMIN, timeout=30)
     assert r.status_code == 200, r.text
     s.headers.update({"Authorization": f"Bearer {r.json()['access_token']}"})
-    angelegt = {"nutzer": [], "kunden": []}
+    angelegt = {"nutzer": [], "kunden": [], "rechnungen": []}
     yield s, angelegt
+    for rechnung_id in angelegt["rechnungen"]:
+        s.delete(f"{BASE_URL}/api/invoices/{rechnung_id}", timeout=30)
     for kunde_id in angelegt["kunden"]:
         s.delete(f"{BASE_URL}/api/customers/{kunde_id}", timeout=30)
     for nutzer_id in angelegt["nutzer"]:
@@ -86,14 +88,31 @@ def _kunde(admin) -> str:
     return r.json()["id"]
 
 
+def _rechnung(admin, kunde: str) -> None:
+    s, angelegt = admin
+    r = s.post(f"{BASE_URL}/api/invoices", timeout=30, json={
+        "invoice_type": "outgoing", "customer_id": kunde, "payment_terms": "net_30",
+        "items": [{"article_name": "TEST_UmsatzRechte", "quantity": 1000,
+                   "price_per_1000": 100, "total_price": 100, "tax_rate": 19.0}],
+    })
+    assert r.status_code in (200, 201), r.text
+    angelegt["rechnungen"].append(r.json()["id"])
+
+
 @braucht_api
 def test_nur_stammdaten_bekommt_403(admin):
     kunde = _kunde(admin)
+    _rechnung(admin, kunde)
     m = _mitarbeiter(admin, {"can_view_master_data": True})
     assert m.get(f"{BASE_URL}/api/customers/{kunde}", timeout=30).status_code == 200
     for pfad in ENDPUNKTE:
         r = m.get(f"{BASE_URL}/api/customers/{kunde}/{pfad}", timeout=30)
         assert r.status_code == 403, f"{pfad}: {r.status_code} {r.text[:200]}"
+    # Der Belegverlauf bleibt sichtbar, nur ohne Betraege.
+    r = m.get(f"{BASE_URL}/api/customers/{kunde}/documents", timeout=30)
+    assert r.status_code == 200, r.text
+    belege = r.json()["documents"]
+    assert belege and all(d["amount"] is None for d in belege), belege
 
 
 @braucht_api
