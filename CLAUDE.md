@@ -1650,6 +1650,13 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   Modul `master_data`; ohne die Prüfung sah jeder, der Kunden pflegt, Umsatz,
   offene Posten und Preise — dieselbe Lücke wie beim Dashboard (#131). Die
   Oberfläche blendet den Reiter „Umsätze“ ohne das Recht aus.
+- **Produkthistorie je Belegart** (seit 2026-10-07): `GET
+  /articles/{id}/history` (Reiter „Historie“ am Produkt) lädt Angebot und AB
+  nur mit `can_view_sales`, Bestellungen (Einkaufspreis) nur mit
+  `can_view_purchase`, Rechnungen und Umsatz nur mit `can_view_accounting`
+  (`services/article_history.BELEGARTEN`). Ohne Recht fehlt die Belegart, ihre
+  Kennzahlen stehen auf `None`. Der Verlauf wird bei jedem Aufruf aus den
+  Belegen abgeleitet; am Produkt gibt es kein Änderungsprotokoll.
 - Fehlt das Rechteobjekt ganz, gilt dieselbe Regel wie im Frontend: lesen ja,
   schreiben nein.
 

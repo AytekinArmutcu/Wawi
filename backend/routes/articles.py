@@ -16,7 +16,9 @@ from .helpers import (
     rename_product_assignments, remove_product_assignments,
     filter_update,
     suchmuster,
+    alle_dokumente, load_cliche_multipliers, user_has_permission,
 )
+from services.article_history import BELEGARTEN, FELDER, eintraege, kennzahlen, sortiert
 from .helpers.artikelnummer import (
     OFFENE_BELEGE, STAMM_KOPIEN, assert_frei, nummern_absichern, pruefe_format, vergeben_an,
 )
@@ -160,6 +162,55 @@ async def get_article(article_id: str, current_user: User = Depends(get_current_
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
     return Article(**article)
+
+
+@router.get("/articles/{article_id}/history")
+async def get_article_history(article_id: str, variant_id: str = "", jahr: str = "",
+                              current_user: User = Depends(get_current_user)):
+    """Belegverlauf und Kennzahlen eines Produkts (Reiter „Historie“).
+
+    Je Belegart nur mit ihrem Leserecht (`BELEGARTEN[..]["recht"]`): Angebot
+    und AB mit Verkauf, Bestellung (Einkaufspreis) mit Einkauf, Rechnung und
+    Umsatz mit Buchhaltung. Der Modul-Waechter `master_data` allein haette
+    jedem, der Produkte sehen darf, Einkaufspreise und Umsatz gezeigt.
+    `variant_id` filtert auf einen Artikel, `jahr` auf ein Jahr.
+    """
+    db = get_db()
+    if jahr and not (len(jahr) == 4 and jahr.isdigit()):
+        raise HTTPException(status_code=422, detail="Jahr bitte vierstellig angeben.")
+    produkt = await db.articles.find_one({"id": article_id}, {"_id": 0, "id": 1, "variants": 1})
+    if not produkt:
+        raise HTTPException(status_code=404, detail="Article not found")
+    artikel = [{"id": v.get("id"), "nummer": v.get("article_number_7") or v.get("name")}
+               for v in produkt.get("variants") or []]
+    variante = None
+    if variant_id:
+        variante = next((a for a in artikel if a["id"] == variant_id), None)
+        if not variante:
+            raise HTTPException(status_code=404, detail="Artikel nicht gefunden")
+
+    sichtbar = {typ: user_has_permission(current_user, art["recht"])
+                for typ, art in BELEGARTEN.items()}
+    faktoren = await load_cliche_multipliers(db)
+    zeilen = []
+    for typ, art in BELEGARTEN.items():
+        if not sichtbar[typ]:
+            continue
+        belege = await alle_dokumente(db, art["sammlung"], {"items.article_id": article_id},
+                                      projektion=FELDER, zweck="Die Produkthistorie")
+        zeilen += eintraege(typ, belege, article_id, variante, faktoren)
+
+    jahre = sorted({z["datum"][:4] for z in zeilen if z["datum"]}, reverse=True)
+    if jahr:
+        zeilen = [z for z in zeilen if (z["datum"] or "").startswith(jahr)]
+    return {
+        "article_id": article_id,
+        "artikel": artikel,
+        "sichtbar": sichtbar,
+        "jahre": jahre,
+        "kennzahlen": kennzahlen(zeilen, sichtbar),
+        "eintraege": sortiert(zeilen),
+    }
 
 
 @router.put("/articles/{article_id}", response_model=dict)
