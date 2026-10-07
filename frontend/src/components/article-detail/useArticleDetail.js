@@ -218,10 +218,12 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
     try {
       const updatedVariants = article.variants.filter((_, i) => i !== variantIndex);
       const r = await apiClient.put(`/articles/${articleId}`, { ...article, variants: updatedVariants });
-      setArticle(r.data);
+      // PUT antwortet mit { article, duplicate_variants_removed, message } -
+      // die Hülle als Produkt abgelegt, stand im Reiter „Keine Artikel".
+      setArticle(r.data.article || r.data);
       toast({ title: 'Erfolg', description: 'Artikel erfolgreich gelöscht' });
-    } catch {
-      toast({ title: 'Fehler', description: 'Artikel konnte nicht gelöscht werden', variant: 'destructive' });
+    } catch (error) {
+      toast({ title: 'Fehler', description: error.response?.data?.detail || 'Artikel konnte nicht gelöscht werden', variant: 'destructive' });
     }
   };
 
