@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { ladefehler } from '../../utils/ladefehler';
 const EMPTY_CUSTOMER = {
   customer_number: '', company: '', first_name: '', last_name: '',
   email_order_confirmation: '', email_invoices: '',
@@ -27,6 +28,9 @@ export default function useCustomerDetail({ customerId, apiClient, toast }) {
   // Tab data
   const [salesData, setSalesData] = useState(null);
   const [productsData, setProductsData] = useState(null);
+  // Statuscode, wenn die Umsätze nicht kamen (403 = kein Buchhaltungsrecht).
+  // Vorher blieb der Reiter bei einem Fehler endlos auf „Laden…".
+  const [umsatzFehler, setUmsatzFehler] = useState(null);
   const [decoratedArticles, setDecoratedArticles] = useState([]);
   const [documentsData, setDocumentsData] = useState(null);
 
@@ -84,24 +88,33 @@ export default function useCustomerDetail({ customerId, apiClient, toast }) {
     }
   };
 
+  // Umsatz und gekaufte Artikel kommen aus demselben Rechnungsbestand und
+  // verlangen beide `can_view_accounting` - geladen wird gemeinsam.
+  const loadUmsatz = async () => {
+    setUmsatzFehler(null);
+    try {
+      const [umsatz, artikel] = await Promise.all([
+        apiClient.get(`/customers/${customerId}/sales`),
+        apiClient.get(`/customers/${customerId}/products`),
+      ]);
+      setSalesData(umsatz.data);
+      setProductsData(artikel.data);
+    } catch (error) {
+      setUmsatzFehler(error.response?.status || 500);
+      if (error.response?.status !== 403) ladefehler(toast, 'Umsätze')(error);
+    }
+  };
+
   const loadTabData = async () => {
     try {
       switch (activeTab) {
         case 'sales':
-          if (!salesData) {
-            const response = await apiClient.get(`/customers/${customerId}/sales`);
-            setSalesData(response.data);
-          }
-          if (!productsData) {
-            const prodRes = await apiClient.get(`/customers/${customerId}/products`);
-            setProductsData(prodRes.data);
-          }
+          if (!salesData) await loadUmsatz();
           break;
         case 'products':
-          if (!productsData) {
-            const response = await apiClient.get(`/customers/${customerId}/products`);
-            setProductsData(response.data);
-          }
+          // Nur Schmückungen. Die gekauften Artikel (`/products`) gehören zum
+          // Reiter „Umsätze" und verlangen das Buchhaltungsrecht; hier
+          // geladen, brach ein 403 auch die Schmückungen ab.
           try {
             const decRes = await apiClient.get(`/decorated-articles?customer_id=${customerId}`);
             setDecoratedArticles(decRes.data || []);
@@ -233,7 +246,7 @@ export default function useCustomerDetail({ customerId, apiClient, toast }) {
   return {
     customer, loading, editing, setEditing, activeTab, setActiveTab,
     editForm, setEditForm, isNewCustomer,
-    salesData, productsData, decoratedArticles, documentsData,
+    salesData, productsData, decoratedArticles, documentsData, umsatzFehler, loadUmsatz,
     filesData, filesLoading, filesQuery, setFilesQuery, filesTypeFilter, setFilesTypeFilter,
     saveCustomer, deleteCustomer,
     addContact, updateContact, removeContact,

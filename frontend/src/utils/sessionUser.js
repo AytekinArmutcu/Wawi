@@ -51,3 +51,26 @@ export const initialen = (user) => {
   if (nn) return nn.substring(0, 2).toUpperCase();
   return (user?.role || '?').charAt(0).toUpperCase();
 };
+
+/**
+ * Hat die angemeldete Person dieses Recht? Dieselbe Regel wie
+ * `App.js::hasPermission` (und serverseitig `permissions.user_has_permission`):
+ * Admin immer, ohne Rechteobjekt nur Lesen, sonst das Flag selbst.
+ *
+ * Nur für die Anzeige — ob die Daten kommen, entscheidet der Server.
+ */
+export const hatRecht = (user, recht) => {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (!user.permissions) return String(recht).startsWith('can_view_');
+  return user.permissions[recht] === true;
+};
+
+/** Die gespeicherte Person aus `localStorage`, oder `null`. */
+export const angemeldeterNutzer = () => {
+  try {
+    return JSON.parse(localStorage.getItem('user') || 'null');
+  } catch {
+    return null; // kein oder kaputter Eintrag: wie nicht angemeldet
+  }
+};
