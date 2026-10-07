@@ -505,6 +505,7 @@ _UMSATZ_FELDER = {
     "_id": 0, "id": 1, "status": 1, "is_storno": 1, "items": 1,
     "transport_costs": 1, "invoice_date": 1, "credit_date": 1, "due_date": 1,
     "created_at": 1, "payments": 1, "invoice_number": 1, "credit_note_number": 1,
+    "original_invoice_id": 1,
 }
 
 

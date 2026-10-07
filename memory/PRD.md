@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Gutschrift auf eine nicht gezählte Rechnung zieht nichts ab – 2026-10-07
 - Belegverlauf am Kunden mit echten Beträgen – 2026-10-07
 - Reiter „Umsätze“ am Kunden neu – 2026-10-07
 - Kundenumsatz nur mit Buchhaltungsrecht – 2026-10-07

@@ -82,6 +82,30 @@ def test_gutschrift_geht_ab_im_monat_ihres_datums():
     assert s["monthly_sales"] == {"2025-01": 1000.0, "2025-02": -100.0}
 
 
+def test_gutschrift_auf_nicht_gezaehlte_rechnung_zieht_nichts_ab():
+    """So in der Dev-DB: zwei Gutschriften auf einen Entwurf ergaben einen
+    negativen Umsatz."""
+    rechnungen = [
+        _rechnung("entwurf", "draft", "2026-09-01", _pos(10000, 100)),
+        _rechnung("storniert", "storniert", "2026-09-02", _pos(10000, 100)),
+        _rechnung("gestellt", "sent", "2026-09-03", _pos(10000, 100)),
+    ]
+    gutschriften = [
+        {"id": "g1", "status": "draft", "credit_date": "2026-09-10",
+         "original_invoice_id": "entwurf", "items": [_pos(1000, 100)]},
+        {"id": "g2", "status": "draft", "credit_date": "2026-09-10",
+         "original_invoice_id": "storniert", "items": [_pos(1000, 100)]},
+        {"id": "g3", "status": "draft", "credit_date": "2026-09-10",
+         "original_invoice_id": "gestellt", "items": [_pos(1000, 100)]},
+        {"id": "g4", "status": "draft", "credit_date": "2026-09-10",
+         "original_invoice_id": "unbekannt", "items": [_pos(500, 100)]},
+    ]
+    s = compute_sales_stats(rechnungen, gutschriften, heute=HEUTE)
+    assert s["gutschriften_anzahl"] == 2          # g3 und g4
+    assert s["gutschriften_netto"] == 150.0
+    assert s["umsatz_netto"] == 850.0
+
+
 def test_klischee_und_fracht_gehoeren_zum_umsatz():
     rechnungen = [_rechnung("1", "sent", "2025-05-01",
                             _pos(10000, 100, cliche_costs=50, color_count="2"),

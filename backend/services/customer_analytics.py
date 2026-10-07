@@ -49,11 +49,20 @@ def rechnung_zaehlt(rechnung: dict) -> bool:
             and not rechnung.get("is_storno"))
 
 
-def gutschrift_zaehlt(gutschrift: dict) -> bool:
+def gutschrift_zaehlt(gutschrift: dict, rechnungen: dict | None = None) -> bool:
     """Gutschriften bleiben in der Praxis auf `draft` stehen und werden ueber
     `settlement_status` gelebt (routes/settings._gebucht_filter) - der
-    Entwurfsstatus sagt hier also nichts. Nur eine aufgehobene zaehlt nicht."""
-    return gutschrift.get("status") not in ("storniert", "cancelled")
+    Entwurfsstatus sagt hier also nichts. Eine aufgehobene zaehlt nicht.
+
+    **Und keine zu einer Rechnung, die selbst nicht zaehlt** (``rechnungen``:
+    id -> Rechnung). Eine Gutschrift auf einen Entwurf oder eine stornierte
+    Rechnung zoege sonst etwas ab, das nie Umsatz war - in der Dev-DB stand
+    ein Kunde so mit minus 683,64 EUR da. Ist die Rechnung unbekannt, zaehlt
+    die Gutschrift."""
+    if gutschrift.get("status") in ("storniert", "cancelled"):
+        return False
+    original = (rechnungen or {}).get(gutschrift.get("original_invoice_id"))
+    return original is None or rechnung_zaehlt(original)
 
 
 def belegdatum(beleg: dict, feld: str):
@@ -88,6 +97,7 @@ def compute_sales_stats(rechnungen: Iterable[dict], gutschriften: Iterable[dict]
     mit - sonst sieht ein Kunde mit lauter Entwuerfen aus wie ein Fehler.
     """
     heute = heute or datetime.now(timezone.utc)
+    rechnungen = list(rechnungen)        # zweimal gebraucht, auch als Generator
     rechnungen_netto = rechnungen_brutto = 0.0
     gutschriften_netto = gutschriften_brutto = 0.0
     offen = 0.0
@@ -123,8 +133,9 @@ def compute_sales_stats(rechnungen: Iterable[dict], gutschriften: Iterable[dict]
             if rest > 0 and faellig and faellig < heute:
                 ueberfaellig += 1
 
+    je_id = {r.get("id"): r for r in rechnungen if r.get("id")}
     for g in gutschriften:
-        if not gutschrift_zaehlt(g):
+        if not gutschrift_zaehlt(g, je_id):
             continue
         netto, brutto = belegbetraege(g, kunde, multiplikatoren)
         gutschriften_netto += netto
