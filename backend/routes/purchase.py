@@ -2599,10 +2599,21 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
 
 
 async def _auto_calculate_transport(db, quote: dict):
-    """Auto-trigger transport calculation after quote creation using customer PLZ"""
+    """Transportkalkulation direkt nach "Einkaufsanfrage -> Angebot".
+
+    Dieselben Kombinationen und derselbe Payload wie der Transport-Dialog
+    (``services/transport_kombinationen``, gespiegelt aus dem Browser), damit
+    der Dialog die Ergebnisse ueber ``titel == label`` wiederfindet. Bis
+    2026-10-07 rechnete diese Stelle eigene Kombinationen: Gewicht als Gramm
+    (1.000-fach zu klein), eine Menge je Position, ohne Warenwert. Fehlt das
+    Gewicht an der Position, kommt es wie im Dialog aus dem Produkt.
+
+    Kombinationen ab der Frei-Haus-Grenze gehen nicht an Make, gespeichert
+    werden alle.
+    """
     import httpx
-    import math
-    
+    from services.transport_kombinationen import gewicht_aus_artikel, kombinationen
+
     try:
         customer_id = quote.get("customer_id")
         if not customer_id:
@@ -2640,63 +2651,33 @@ async def _auto_calculate_transport(db, quote: dict):
         parcel_shipping = (business_rules or {}).get("parcel_shipping", {})
         free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
         
-        # Calculate weight combinations from quote items
-        items = quote.get("items", [])
-        pos_weights = []
-        for i, item in enumerate(items):
-            qty = float(item.get("quantity") or 0)
-            w_per_1000 = float(item.get("weight_per_1000") or 0)
-            total_price = float(item.get("total_price") or 0)
-            weight = round((qty / 1000) * (w_per_1000 / 1000) * 100) / 100  # w_per_1000 is in grams → /1000 for kg
-            value = round(total_price * 100) / 100
-            if weight > 0 or value > 0:
-                pos_weights.append({
-                    "index": i,
-                    "position": item.get("position_number", i + 1),
-                    "weight": weight,
-                    "value": value
-                })
-        
-        if not pos_weights:
+        items = quote.get("items") or []
+        artikel = {}
+        for item in items:
+            artikel_id = item.get("article_id")
+            if not item.get("weight_per_1000") and artikel_id and artikel_id not in artikel:
+                artikel[artikel_id] = await db.articles.find_one(
+                    {"id": artikel_id}, {"_id": 0, "variants": 1, "weight_per_1000": 1})
+        combos = kombinationen([
+            {**item, "weight_per_1000": gewicht_aus_artikel(item, artikel.get(item.get("article_id")))}
+            for item in items
+        ])
+        if not combos:
             return
-        
-        # Generate all combinations (2^n - 1)
-        n = len(pos_weights)
-        combos = []
-        for mask in range(1, 1 << n):
-            selected = []
-            total_w = 0
-            total_v = 0
-            for j in range(n):
-                if mask & (1 << j):
-                    selected.append(pos_weights[j])
-                    total_w += pos_weights[j]["weight"]
-                    total_v += pos_weights[j]["value"]
-            label = "Alle Positionen" if len(selected) == n and n > 1 else " + ".join(f"Pos. {s['position']}" for s in selected)
-            combos.append({
-                "label": label,
-                "positionen": [s["position"] for s in selected],
-                "gewicht_kg": round(total_w * 100) / 100,
-                "wert_eur": round(total_v * 100) / 100,
-                "isAll": len(selected) == n and n > 1
-            })
-        
-        # Sort: "Alle" first, then singles, then combos
-        combos.sort(key=lambda c: (0 if c.get("isAll") else 1, len(c["positionen"]), c["positionen"][0] if c["positionen"] else 0))
-        
-        # Only send combinations that are NOT free shipping
+
+        # Frei Haus: diese Kombinationen kosten den Kunden keine Fracht.
         combos_to_calc = [c for c in combos if c["wert_eur"] < free_threshold]
-        
+
         results = []
         if combos_to_calc:
             webhook_url = get_transport_webhook_url()
             payload = {
                 "plz": plz,
                 "gewicht_kombinationen": [
-                    # Gewicht als Text mit Komma, wie der Transport-Dialog im
-                    # Browser (seit 2026-09-28; vorher eine Zahl mit Punkt).
+                    # Zahlen als Text mit Komma, Felder wie im Transport-Dialog.
                     {"label": c["label"], "positionen": c["positionen"],
-                     "gewicht_kg": komma_text(c["gewicht_kg"])}
+                     "gewicht_kg": komma_text(c["gewicht_kg"]),
+                     "warenwert_eur": komma_text(c["wert_eur"])}
                     for c in combos_to_calc
                 ]
             }

@@ -38,6 +38,8 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Automatische Transportkalkulation rechnet wie der Dialog – 2026-10-07
+- Transportkombinationen als gemeinsames Modul (JS ↔ Python) – 2026-10-07
 - Produkthistorie: Reiter „Historie“ am Produkt – 2026-10-07
 - Produkthistorie: Belegverlauf und Kennzahlen (Backend) – 2026-10-07
 - Gutschrift auf eine nicht gezählte Rechnung zieht nichts ab – 2026-10-07
