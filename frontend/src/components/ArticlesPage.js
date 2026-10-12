@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, Trash2, Package, Search, ExternalLink } from 'lucide-react';
 
 import { useConfirm } from '../hooks/useConfirm';
+import { matchArticles } from './shared/articleSearch';
 import { useToast } from '../hooks/use-toast';
 
 const ArticlesPage = ({ apiClient }) => {
@@ -100,9 +101,14 @@ const ArticlesPage = ({ apiClient }) => {
     return supplier ? supplier.name : 'Unbekannt';
   };
 
-  const filteredArticles = articles.filter(article =>
-    article.name.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  // Name **und** Artikelnummer (seit 2026-10-12, vorher nur der Name).
+  // Traf die Nummer eines Artikels, steht er unter dem Produkt und führt
+  // direkt in den Reiter „Artikel“, gefiltert auf diese Nummer.
+  const treffer = matchArticles(articles, searchTerm);
+  const filteredArticles = treffer.map((t) => t.article);
+  const artikelTreffer = Object.fromEntries(treffer.map((t) => [t.article.id, t.variants]));
+  const zumArtikel = (article, variant) => navigate(
+    `/articles/${article.id}?artikel=${encodeURIComponent(variant.article_number_7 || variant.name || '')}`);
 
   if (loading) {
     return (
@@ -170,7 +176,8 @@ const ArticlesPage = ({ apiClient }) => {
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
               <input
                 type="text"
-                placeholder="Produkt suchen..."
+                placeholder="Produkt oder Artikelnummer suchen …"
+                data-testid="produkt-suche"
                 className="form-input pl-10"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -227,6 +234,28 @@ const ArticlesPage = ({ apiClient }) => {
                         </div>
                         {article.description && (
                           <div className="text-sm text-gray-500">{article.description}</div>
+                        )}
+                        {(artikelTreffer[article.id] || []).length > 0 && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1"
+                            data-testid={`produkt-artikeltreffer-${article.id}`}>
+                            {artikelTreffer[article.id].slice(0, 5).map((v) => (
+                              <button key={v.id} type="button" disabled={deleteMode}
+                                onClick={(e) => { e.stopPropagation(); zumArtikel(article, v); }}
+                                className="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-700 hover:bg-[#86154B]/10 hover:text-[#86154B]">
+                                Artikel {v.article_number_7 || v.name}
+                              </button>
+                            ))}
+                            {artikelTreffer[article.id].length > 5 && (
+                              <button type="button" disabled={deleteMode}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigate(`/articles/${article.id}?artikel=${encodeURIComponent(searchTerm.trim())}`);
+                                }}
+                                className="text-xs text-gray-500 hover:text-[#86154B]">
+                                +{artikelTreffer[article.id].length - 5} weitere
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>

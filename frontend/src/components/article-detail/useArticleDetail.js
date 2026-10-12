@@ -15,7 +15,7 @@ const EMPTY_ARTICLE = {
   translations: { en: { name: '' }, tr: { name: '' } }
 };
 
-export default function useArticleDetail({ articleId, apiClient, toast }) {
+export default function useArticleDetail({ articleId, apiClient, toast, initialTab = 'details' }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const isNewArticle = articleId === 'new';
@@ -23,7 +23,7 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
   const [article, setArticle] = useState(isNewArticle ? EMPTY_ARTICLE : null);
   const [loading, setLoading] = useState(!isNewArticle);
   const [editing, setEditing] = useState(isNewArticle);
-  const [activeTab, setActiveTab] = useState('details');
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [editForm, setEditForm] = useState(isNewArticle ? EMPTY_ARTICLE : {});
   const [suppliers, setSuppliers] = useState([]);
   const [productSettings, setProductSettings] = useState(null);

@@ -23,6 +23,7 @@ from .logistics import router as logistics_router
 from .settings import router as settings_router
 from .warehouse import router as warehouse_router
 from .product_templates import router as product_templates_router
+from .product_templates import lese_router as product_templates_lese_router
 from .oeffentlich import router as oeffentlich_router
 
 # Create main router
@@ -86,6 +87,13 @@ api_router.include_router(logistics_router, dependencies=_guard("logistics"), ta
 # Einstellungen. `settings` kennt nur view und edit.
 api_router.include_router(settings_router, dependencies=_guard("settings"), tags=["Settings"])
 api_router.include_router(product_templates_router, dependencies=_guard("settings"), tags=["Product Templates"])
+
+# Die Template-Definition lesen darf jeder Angemeldete (seit 2026-10-12): ohne
+# sie zeigen Belege und Artikel nur Rohschluessel, und die Anfrage-Formulare
+# haben keine Template-Felder. Nur GETs, angemeldet ueber `get_current_user`
+# am Endpunkt; Aendern bleibt beim Waechter `settings` und bei der
+# Admin-Pruefung im Endpunkt (`tests/test_vorlagen_lesen.py`).
+api_router.include_router(product_templates_lese_router, tags=["Product Templates"])
 
 # Database reference
 db = None

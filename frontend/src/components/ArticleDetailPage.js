@@ -1,5 +1,5 @@
 import React from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { Button } from './ui/button';
 import { useToast } from '../hooks/use-toast';
 import { ArrowLeft, Edit, Save, X, Trash2 } from 'lucide-react';
@@ -16,8 +16,12 @@ const TABS = [
 
 const ArticleDetailPage = ({ apiClient }) => {
   const { articleId } = useParams();
+  // `?artikel=<nummer>` kommt aus der Produktliste, wenn die Suche über eine
+  // Artikelnummer traf: gleich der Reiter „Artikel“, die Nummer im Suchfeld.
+  const [searchParams] = useSearchParams();
+  const artikelSuche = searchParams.get('artikel') || '';
   const { toast } = useToast();
-  const ad = useArticleDetail({ articleId, apiClient, toast });
+  const ad = useArticleDetail({ articleId, apiClient, toast, initialTab: artikelSuche ? 'variants' : 'details' });
 
   if (ad.loading && !ad.article) {
     return (
@@ -92,6 +96,7 @@ const ArticleDetailPage = ({ apiClient }) => {
       {/* Variants Tab */}
       {ad.activeTab === 'variants' && (
         <ArticleVariantsTab article={ad.article} productSettings={ad.productSettings}
+          apiClient={apiClient} initialSearch={artikelSuche}
           onDeleteVariant={ad.deleteVariant}
           onChangeNumber={ad.changeVariantNumber} />
       )}

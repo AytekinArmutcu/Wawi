@@ -28,6 +28,16 @@ from constants.price_calc import PRICE_CALC_MAPPING_OPTIONS, resolve_calc_catego
 
 router = APIRouter()
 
+#: Lesen der Template-Definition (Feldnamen, Optionen, Versionen) fuer jeden
+#: Angemeldeten, seit 2026-10-12. Am Beleg und am Artikel stehen nur Schluessel
+#: (`stanzung: "euroloch_rund"`); Beschriftung und Formular kommen aus der
+#: Definition. Unter dem Waechter `settings` bekam ein Mitarbeiter ohne
+#: "Einstellungen ansehen" ein 403 - er sah Rohschluessel statt Klartext, und
+#: die Anfrage-Formulare zeigten ihm gar keine Template-Felder. Die Definition
+#: enthaelt keine Geschaeftsdaten. Hier gehoeren nur GETs hin; was schreibt,
+#: bleibt am `router` mit Waechter (`tests/test_vorlagen_lesen.py`).
+lese_router = APIRouter()
+
 
 # ---------------------------------------------------------------------------
 # PRICE-CALC MAPPING OPTIONS (für Feld-Editor)
@@ -234,7 +244,7 @@ async def _bump_version_and_snapshot(template_id: str):
 # PRODUCT TEMPLATE CRUD
 # ===========================================================================
 
-@router.get("/product-templates", response_model=List[ProductTemplate])
+@lese_router.get("/product-templates", response_model=List[ProductTemplate])
 async def list_product_templates(
     include_inactive: bool = False,
     current_user: User = Depends(get_current_user),
@@ -245,7 +255,7 @@ async def list_product_templates(
     return [ProductTemplate(**t) for t in templates]
 
 
-@router.get("/product-templates/{template_id}", response_model=ProductTemplate)
+@lese_router.get("/product-templates/{template_id}", response_model=ProductTemplate)
 async def get_product_template(template_id: str, current_user: User = Depends(get_current_user)):
     db = get_db()
     template = await db.product_templates.find_one({"id": template_id}, {"_id": 0})
@@ -254,7 +264,7 @@ async def get_product_template(template_id: str, current_user: User = Depends(ge
     return ProductTemplate(**template)
 
 
-@router.get("/product-templates/{template_id}/versions/{version}", response_model=ProductTemplateVersion)
+@lese_router.get("/product-templates/{template_id}/versions/{version}", response_model=ProductTemplateVersion)
 async def get_product_template_version(
     template_id: str,
     version: int,
@@ -271,7 +281,7 @@ async def get_product_template_version(
     return ProductTemplateVersion(**snap)
 
 
-@router.get("/articles/{article_id}/template", response_model=ProductTemplate)
+@lese_router.get("/articles/{article_id}/template", response_model=ProductTemplate)
 async def get_template_for_article(
     article_id: str,
     current_user: User = Depends(get_current_user),

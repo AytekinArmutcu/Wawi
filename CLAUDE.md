@@ -142,7 +142,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 | `invoices.py` | `accounting`, `/commission…` → `commissions` | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen, Provisionen, E-Rechnung |
 | `datev.py` | `accounting` | **DATEV-Export**: Buchungsstapel (Vorschau/Download), Debitorenliste |
 | `settings.py` | `settings` | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln, Nummernkreise, DB-Reset |
-| `product_templates.py` | `settings` | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
+| `product_templates.py` | `settings`; die vier Lese-GETs (`lese_router`) nur angemeldet (§5.8) | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
 
 Die drei größten Router (`sales`, `invoices`, `purchase`) liegen bei je knapp
 3000 Zeilen, `warehouse` bei gut 1500 — die Fachlogik ist nur teilweise nach
@@ -225,7 +225,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `templateSchema.js` | Schema-Loader + Cache (`loadTemplateSchema`) | `TemplateValuesDisplay`, beide `DecorateArticleModal` |
 | `templateValueFormat.js` | `formatTemplateValueText`, `evaluateCondition`, `getPrimary/getAlternatives` | `DynamicFormRenderer`, `decorationFields` |
 | `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
-| `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal` |
+| `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal`, `ArticlesPage` |
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
 | `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
@@ -275,6 +275,23 @@ darauf setzt Produkt **und** Artikel in einem Patch. Wer eine Nummer eintippt,
 meint genau diesen Artikel und soll sie nicht im zweiten Feld erneut suchen.
 Bis 2026-08-16 filterte `InquiryPositionForm` trotz des Platzhalters
 „Name, Nummer" ausschließlich über den Produktnamen.
+
+**Produktliste und Reiter „Artikel“** (seit 2026-10-12):
+- Die Produktliste (`ArticlesPage`) sucht ebenfalls über `matchArticles`.
+  Ein Nummerntreffer steht als „Artikel …“ unter dem Produkt und öffnet es mit
+  `?artikel=<nummer>`: Reiter „Artikel“, Nummer im Suchfeld, ein einzelner
+  Treffer aufgeklappt.
+- Der Reiter „Artikel“ ist eine Tabelle, eine Zeile je Artikel, aufklappbar.
+  Die Spalte „Merkmale“ zeigt die Template-Werte im Klartext, meist der
+  einzige Unterschied zwischen zwei Artikeln mit gleichen Maßen (der
+  Fingerprint hält sie auseinander, §5.2). Aufgeklappt stehen alle Maße,
+  Material samt Optik und Verbund, Druck samt Motiv und `TemplateValuesDisplay`.
+- Gesucht wird im Klartext über Nummer, Maße (auch „200x300“, „12,5“ und
+  „12.5“), Material, Druck und Template-Werte. Jedes Wort muss vorkommen
+  (`article-detail/artikelSuche.js`). Die Schemata lädt der Reiter einmal je
+  Template und Version über `loadTemplateSchema`.
+- **Gelöscht wird über die Stelle in `article.variants`**, nicht über die in
+  der Trefferliste: `filterArtikel` liefert `{ variant, index }`.
 
 **Legacy-Warnung:** In `models/enums.py` existieren noch alte Enums
 (`BoxType`, `InlayType`, `DieCutType`, `MaterialFinish` …). Die zugehörigen
@@ -1715,6 +1732,24 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
 - **Ohne Wächter bleiben** `auth` (Login muss öffentlich sein, Registrierung und
   Nutzerverwaltung prüfen selbst auf Admin), `oeffentlich` und `dashboard`
   (modulübergreifende Kennzahlen).
+- **Die Template-Definition lesen darf jeder Angemeldete** (seit 2026-10-12).
+  Die vier GETs `/product-templates`, `/product-templates/{id}`,
+  `/product-templates/{id}/versions/{v}` und `/articles/{id}/template` hängen
+  an `product_templates.lese_router`, ohne Modul-Wächter.
+  - **Warum:** Am Beleg und am Artikel stehen nur Schlüssel
+    (`stanzung: "euroloch_rund"`), Feldnamen und Optionen kommen aus der
+    Definition. Unter dem Wächter `settings` bekam ein Mitarbeiter ohne
+    „Einstellungen ansehen“ (im Mitarbeiterformular standardmäßig aus) ein
+    403. Belege zeigten ihm Rohschlüssel, und die Anfrage-Formulare fingen
+    den Fehler still ab und zeigten **gar keine** Template-Felder.
+  - Die Definition enthält keine Geschäftsdaten. Ändern bleibt beim Wächter
+    und bei der Admin-Prüfung im Endpunkt. Auch die übrigen GETs der Verwaltung
+    (Feld-Bibliothek, Feldverwendung, Kalk-Werte) bleiben hinter `settings`.
+  - `tests/test_vorlagen_lesen.py` hält die Liste fest und prüft mit einem
+    Mitarbeiter ohne Einstellungsrecht beide Richtungen.
+  - **Offen:** `GET /product-settings` (Material, Druckseiten, Farbanzahl) und
+    `/settings/business-rules` hängen weiter an `settings`, mit derselben Folge
+    für die Auswahllisten.
 - **Impressum und Datenschutzerklärung kommen vom Server** (seit 2026-09-25,
   AUDIT.md #121). `GET /api/public/imprint` antwortet ohne Anmeldung, als
   einziger Endpunkt neben dem Login. Er liefert:
