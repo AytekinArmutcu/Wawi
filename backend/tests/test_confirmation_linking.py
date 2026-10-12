@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 import requests
+from _testdaten import bestellungen_direkt_entfernen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -258,6 +259,7 @@ def scenario(headers, request):
             requests.delete(f"{BASE_URL}/api/order-confirmations/{cid}", headers=headers, timeout=TIMEOUT)
         for oid in bag["orders"]:
             requests.delete(f"{BASE_URL}/api/purchase-orders/{oid}", headers=headers, timeout=TIMEOUT)
+        bestellungen_direkt_entfernen(bag["orders"])
         for qid in bag["quotes"]:
             requests.delete(f"{BASE_URL}/api/sales-quotes/{qid}", headers=headers, timeout=TIMEOUT)
         for cid in bag["customers"]:

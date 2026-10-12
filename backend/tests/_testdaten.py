@@ -17,10 +17,12 @@ Abwahlliste. Neue Tests legen ihre Daten hierueber an:
         daten.merken(f"/api/sales-quotes/{angebot['id']}")
 
 Abgeraeumt wird in umgekehrter Reihenfolge, Belege also vor dem Kunden, und
-nur ueber die API. Was die API absichtlich nicht loescht, bleibt stehen: ein
+ueber die API. Was die API absichtlich nicht loescht, bleibt stehen: ein
 bestelltes Angebot (409, `NICHT_MEHR_LOESCHBAR`) und damit sein Kunde, der
 dann nur gesperrt wird (CLAUDE.md §5.12a). Auf der Wegwerf-Datenbank der CI
-egal; lokal traegt alles die Marke im Namen.
+egal; lokal traegt alles die Marke im Namen. Einzige Ausnahme: eine
+Bestellung, die die API ablehnt (bestellt, zusammengefuehrt, mit Folgebelegen),
+geht direkt ueber die Datenbank (`bestellungen_direkt_entfernen`).
 """
 import os
 import secrets
@@ -265,9 +267,47 @@ class Testdaten:
                 "lieferschein_id": fracht["delivery_note_id"]}
 
     def aufraeumen(self) -> None:
+        abgelehnt = []
         for pfad in reversed(self._pfade):
             try:
-                self.s.delete(f"{BASE_URL}{pfad}", timeout=TIMEOUT)
+                r = self.s.delete(f"{BASE_URL}{pfad}", timeout=TIMEOUT)
             except requests.RequestException:
-                pass  # Aufraeumen darf einen Testlauf nicht abbrechen
+                continue  # Aufraeumen darf einen Testlauf nicht abbrechen
+            if r.status_code == 409 and pfad.startswith("/api/purchase-orders/"):
+                abgelehnt.append(pfad.rsplit("/", 1)[-1])
+        bestellungen_direkt_entfernen(abgelehnt)
         self._pfade.clear()
+
+
+def bestellungen_direkt_entfernen(order_ids) -> None:
+    """Bestellungen eines Tests, die die API nicht mehr loescht, aus der Datenbank.
+
+    Seit 2026-10-12 loescht `DELETE /purchase-orders/{id}` nur noch einen
+    Entwurf ohne Folgebelege (CLAUDE.md §5.5d). Wer bestellt, laesst die
+    Bestellung also stehen. Hier geht sie samt dem, was an ihr haengt: AB,
+    Verpackungspositionen und Lieferscheine mit ihrer `purchase_order_id`.
+
+    Nur die uebergebenen IDs, die es noch gibt - also nur, was der Test selbst
+    angelegt hat. Erst nach dem Loeschen ueber die API aufrufen; einen Entwurf
+    hat die API dann schon entfernt. Ohne erreichbare Datenbank (`MONGO_URL`,
+    `DB_NAME` wie beim Backend) bleibt alles stehen, wie ein bestelltes Angebot.
+    """
+    ids = [i for i in (order_ids or []) if isinstance(i, str) and i]
+    url = os.environ.get("MONGO_URL")
+    if not ids or not url:
+        return
+    try:
+        from pymongo import MongoClient
+
+        client = MongoClient(url, serverSelectionTimeoutMS=3000)
+        try:
+            db = client[os.environ.get("DB_NAME", "business_central")]
+            ids = [d["id"] for d in db.purchase_orders.find({"id": {"$in": ids}}, {"id": 1})]
+            if ids:
+                for sammlung in ("order_confirmations", "packing_items", "delivery_notes"):
+                    db[sammlung].delete_many({"purchase_order_id": {"$in": ids}})
+                db.purchase_orders.delete_many({"id": {"$in": ids}})
+        finally:
+            client.close()
+    except Exception:  # noqa: BLE001 - Aufraeumen darf einen Testlauf nie kippen
+        pass

@@ -320,13 +320,26 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   };
 
   const deleteOrder = async () => {
-    if (!(await confirm(`Bestellung ${order.order_number} wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.`))) return;
+    // Eine Sammelbestellung gibt beim Löschen ihre Quellen frei (CLAUDE.md §5.5d).
+    const quellen = order.merged_from?.length
+      ? ` Die Bestellungen ${order.merged_from.join(', ')} werden wieder freigegeben.`
+      : '';
+    if (!(await confirm(`Bestellung ${order.order_number} wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.${quellen}`))) return;
     try {
-      await apiClient.delete(`/purchase-orders/${orderId}`);
-      toast({ title: "Gelöscht", description: `Bestellung ${order.order_number} wurde gelöscht.` });
+      const { data } = await apiClient.delete(`/purchase-orders/${orderId}`);
+      const freigegeben = data?.freigegeben?.length
+        ? ` Wieder freigegeben: ${data.freigegeben.join(', ')}.`
+        : '';
+      toast({ title: "Gelöscht", description: `Bestellung ${order.order_number} wurde gelöscht.${freigegeben}` });
       navigate('/purchase/orders');
     } catch (error) {
-      toast({ title: "Fehler", description: "Bestellung konnte nicht gelöscht werden.", variant: "destructive" });
+      // Bestellt, zusammengeführt oder mit Folgebelegen: der Server sagt, woran es hängt.
+      const grund = error?.response?.data?.detail;
+      toast({
+        title: "Fehler",
+        description: typeof grund === 'string' ? grund : "Bestellung konnte nicht gelöscht werden.",
+        variant: "destructive",
+      });
     }
   };
 

@@ -390,6 +390,7 @@ hingen die Positionsanhänge (Druckdaten, §5.9) zudem an fremden Kundenablagen.
 | Projektnummer | erbt die der ersten Quelle | **eigene, neue** |
 | Positions-IDs | bleiben (Rückverfolgung in `resolve_confirmation_items`) | **neu vergeben** |
 | Quellen danach | Status `merged` + `merged_into` | genauso |
+| Sammelbeleg gelöscht | Quellen kommen in ihren alten Status zurück (§5.5d) | **noch nicht** — die Quellen bleiben `merged` |
 
 - **Freigegebene Angebote bleiben außen vor.** Die Freigabe hält je Position die
   gewählte Staffelmenge und Spezifikation fest (`selected_*`); beim Kombinieren
@@ -1102,6 +1103,53 @@ sonst ein Dokument zu einer Bestellung, die es im System noch nicht gibt.
   Bestellung stand nach dem 400 auf „bestellt", ohne dass es eine AB gab, und
   ein zweiter Versuch nach der Freigabe tat gar nichts mehr, weil der Status
   schon passte.
+
+**Gelöscht wird nur ein Entwurf** (seit 2026-10-12). `DELETE
+/purchase-orders/{id}` (nur Admin) löscht eine Bestellung, solange sie `draft`
+oder `pending` ist (`purchase.LOESCHBARE_BESTELLSTATUS`) und nichts an ihr
+hängt; sonst 409 mit den Folgebelegen. Vorher löschte der Endpunkt
+bedingungslos: die AB zeigte danach ins Leere, die Verpackungspositionen
+verloren ihre Bestellung, `find_confirmation_for_order` und
+`resolve_confirmation_items` liefen ins Leere, und das Angebot blieb
+„Bestellt". Vorbild ist `delete_sales_quote`.
+
+| Folgebeleg | woran erkannt |
+|---|---|
+| AB | `order_confirmations.purchase_order_id` |
+| Verpackungspositionen | `packing_items.purchase_order_id` |
+| Lieferschein | `delivery_notes.purchase_order_id` |
+| Lieferungen im Produktionsplan | `items[].deliveries`, `delivered_quantity`, `total_delivered` |
+| Wareneingang | `received_quantity`, `sent_to_logistics`, `total_received`; dazu `sample_quantity` |
+
+- **Die AB nur über `purchase_order_id`**, nicht über
+  `find_confirmation_for_order`: dessen Rückfall findet eine herrenlose AB des
+  Angebots. Die hängt am Angebot, bleibt gültig und wird vom nächsten
+  „Bestellt" übernommen.
+- **Der Status allein genügt nicht.** `PUT` lässt „Bestellt" zurück auf
+  „Entwurf" zu; die AB und alles danach bleiben dabei stehen.
+- **Bedingt gelöscht** (`purchase._loeschfilter`): nur solange Status und
+  Positionen stehen wie geprüft, sonst 409. Die Positionsbedingung
+  (`_POSITION_MIT_WARE`) und die Meldung (`_ware_an_der_bestellung`) lesen
+  dieselben Felder; `tests/test_bestellung_loeschen.py` hält beide aneinander.
+- **Ein gelöschter Entwurf gibt das Angebot frei.** Die Sperren für Freigabe
+  und neue Positionen fragen die Bestellungen (`vorgang.hat_bestellung`,
+  §5.14), also ist das Angebot danach wieder bestellbar.
+- **Eine Quelle einer Sammelbestellung** (`merged_into`) ist nicht löschbar
+  (409 mit der Sammelbestellung).
+- **Eine Sammelbestellung gibt beim Löschen ihre Quellen frei**
+  (`_quellen_freigeben`, Antwort `freigegeben`). Jede kehrt in ihren Status
+  von vor dem Zusammenführen zurück. Den merkt sich `reserviere_quellen` seit
+  2026-10-12 in `status_vor_zusammenfuehrung`; ältere Quellen werden Entwurf,
+  denn bestellt war keine (`NICHT_KOMBINIERBARE_BESTELLSTATUS`). Erst löschen,
+  dann freigeben: scheitert die Freigabe, sind die Quellen nur blockiert.
+  Andersherum stünde dieselbe Ware in Sammelbestellung und Quelle zugleich im
+  Ablauf. Vorher blieben die Quellen für immer `merged`, ihr `merged_into`
+  zeigte ins Leere, und ihr Angebot blieb über `hat_bestellung` gesperrt.
+- **Tests:** Was die API nicht mehr löscht, räumt
+  `tests/_testdaten.bestellungen_direkt_entfernen` über die Datenbank ab, samt
+  AB, Verpackungspositionen und Lieferscheinen. `Testdaten.aufraeumen` ruft es
+  für jede abgelehnte Bestellung auf. Eigene Teardowns rufen es nach dem
+  API-Löschen auf (§8).
 
 ### 5.5e Woran die Auftragsbestätigung hängt
 
@@ -3120,6 +3168,12 @@ jedem Pull Request und jedem Push auf `main`.
   - `merken(pfad)` und `aufraeumen()`: abgeräumt wird in umgekehrter
     Reihenfolge über die API. Was die API absichtlich nicht löscht (ein
     bestelltes Angebot, eine bezahlte Rechnung), bleibt mit der Marke stehen.
+  - Ausnahme Bestellungen (seit 2026-10-12): eine, die die API ablehnt
+    (bestellt, zusammengeführt, mit Folgebelegen, §5.5d), geht samt AB,
+    Verpackungspositionen und Lieferscheinen über die Datenbank
+    (`bestellungen_direkt_entfernen`, braucht `MONGO_URL`/`DB_NAME` wie das
+    Backend). **Wer ohne `Testdaten` bestellt, ruft es im eigenen Teardown
+    nach dem API-Löschen auf.**
 
   Bis 2026-09-28 wählte die CI 205 solcher Altlasten aus der Emergent-Zeit
   über eine Liste ab. Sie sind umgebaut oder, wo abgedeckt, entfernt; die
