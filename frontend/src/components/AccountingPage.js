@@ -6,6 +6,7 @@ import IncomingInvoicesTab from './accounting/IncomingInvoicesTab';
 import CreditNotesTab from './accounting/CreditNotesTab';
 import DunningTab from './accounting/DunningTab';
 import DatevExportTab from './accounting/DatevExportTab';
+import { ladefehler } from '../utils/ladefehler';
 
 const AccountingPage = ({ apiClient }) => {
   const { toast } = useToast();
@@ -25,7 +26,7 @@ const AccountingPage = ({ apiClient }) => {
           apiClient.get('/customers'),
           apiClient.get('/suppliers'),
           apiClient.get('/articles'),
-          apiClient.get('/product-settings'),
+          apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
           apiClient.get('/delivery-notes'),
           apiClient.get('/order-confirmations'),
         ]);

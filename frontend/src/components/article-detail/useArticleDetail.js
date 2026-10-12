@@ -52,7 +52,7 @@ export default function useArticleDetail({ articleId, apiClient, toast, initialT
     catch (e) { console.error('Produkteinstellungen konnten nicht geladen werden:', e); }
   };
   const loadBusinessRules = async () => {
-    try { const r = await apiClient.get('/settings/business-rules'); setBusinessRules(r.data); }
+    try { const r = await apiClient.get('/business-rules/forms'); setBusinessRules(r.data); }
     catch (e) { console.error('Geschaeftsregeln konnten nicht geladen werden:', e); }
   };
 

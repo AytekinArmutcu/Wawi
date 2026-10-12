@@ -102,7 +102,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
         apiClient.get(`/order-confirmations/${confirmationId}`),
         apiClient.get('/articles'),
         apiClient.get('/product-settings').catch(() => ({ data: null })),
-        apiClient.get('/settings/business-rules').catch(() => ({ data: null })),
+        apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
       ]);
       const suppRes = await apiClient.get('/suppliers').catch(() => ({ data: [] }));
       setSuppliers(suppRes.data || []);

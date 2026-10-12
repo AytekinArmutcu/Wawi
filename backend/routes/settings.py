@@ -17,11 +17,25 @@ import base64
 import binascii
 import re
 
-from .helpers import get_db, get_current_user, filter_update, require_admin, suchmuster
+from .helpers import (
+    get_db, get_current_user, filter_update, require_admin, suchmuster, user_has_permission,
+)
 
 import logging
 
 router = APIRouter()
+
+#: Nachschlagedaten, die die Arbeitsseiten zum Anzeigen brauchen - lesbar fuer
+#: jeden Angemeldeten, seit 2026-10-12. Unter dem Waechter `settings` bekam ein
+#: Mitarbeiter ohne "Einstellungen ansehen" ein 403, und mehrere Seiten luden
+#: dann gar nichts: die Verkaufsanfragen standen leer da, die Detailseite der
+#: Anfrage sprang zurueck auf die Liste. Hier gehoeren nur GETs ohne
+#: Geschaeftsdaten hin (Auswahllisten, Textbausteine, Namen der Anlagen) und
+#: der zugeschnittene Auszug aus den Geschaeftsregeln. Aendern bleibt am
+#: `router` mit Waechter. Eingebunden **vor** `router` (`main_router`), sonst
+#: faengt `/email-attachments/{attachment_id}` den Pfad `/list` ab
+#: (`tests/test_nachschlagedaten_lesen.py`).
+lese_router = APIRouter()
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +89,7 @@ async def update_company_settings(settings_data: CompanySettingsCreate, current_
 # NOTE TEMPLATE ROUTES
 # ============================================================================
 
-@router.get("/note-templates", response_model=List[NoteTemplate])
+@lese_router.get("/note-templates", response_model=List[NoteTemplate])
 async def get_note_templates(current_user: User = Depends(get_current_user)):
     """Get all active note templates"""
     db = get_db()
@@ -83,7 +97,7 @@ async def get_note_templates(current_user: User = Depends(get_current_user)):
     return [NoteTemplate(**t) for t in templates]
 
 
-@router.get("/note-templates/all", response_model=List[NoteTemplate])
+@lese_router.get("/note-templates/all", response_model=List[NoteTemplate])
 async def get_all_note_templates(current_user: User = Depends(get_current_user)):
     """Get all note templates including inactive ones (for admin)"""
     db = get_db()
@@ -144,7 +158,7 @@ async def get_email_attachments(current_user: User = Depends(get_current_user)):
     return [EmailAttachment(**att) for att in attachments]
 
 
-@router.get("/email-attachments/list")
+@lese_router.get("/email-attachments/list")
 async def get_email_attachments_list(current_user: User = Depends(get_current_user)):
     """Get email attachments list without file data (for selection in modals)"""
     db = get_db()
@@ -278,7 +292,7 @@ async def delete_email_attachment(attachment_id: str, current_user: User = Depen
 # PRODUCT SETTINGS ROUTES
 # ============================================================================
 
-@router.get("/product-settings", response_model=ProductSettings)
+@lese_router.get("/product-settings", response_model=ProductSettings)
 async def get_product_settings(current_user: User = Depends(get_current_user)):
     db = get_db()
     settings = await db.product_settings.find_one()
@@ -325,12 +339,10 @@ async def get_print_options(current_user: User = Depends(get_current_user)):
 # BUSINESS RULES ROUTES
 # ============================================================================
 
-@router.get("/settings/business-rules")
-async def get_business_rules(current_user: User = Depends(get_current_user)):
-    """Get business rules settings"""
-    db = get_db()
+async def _geschaeftsregeln(db) -> dict:
+    """Die Geschaeftsregeln, ohne gespeichertes Dokument die Vorgabe."""
     rules = await db.business_rules.find_one()
-    
+
     if not rules:
         # Default rules
         return {
@@ -350,6 +362,49 @@ async def get_business_rules(current_user: User = Depends(get_current_user)):
     # Remove MongoDB _id
     rules.pop('_id', None)
     return rules
+
+
+@router.get("/settings/business-rules")
+async def get_business_rules(current_user: User = Depends(get_current_user)):
+    """Alle Geschaeftsregeln - fuer die Einstellungsseite, Waechter `settings`."""
+    return await _geschaeftsregeln(get_db())
+
+
+#: Welche Bloecke der Geschaeftsregeln die Arbeitsseiten lesen, und mit
+#: welchem Leserecht (`None`: jeder Angemeldete). Seit 2026-10-12. Die ganzen
+#: Regeln bleiben hinter `settings`: darin stehen auch DATEV-Berater- und
+#: Mandantennummer, die Nummernkreise und die Druckkosten. Ein Block, den eine
+#: Seite ausserhalb der Einstellungen liest, muss hier stehen
+#: (`tests/test_nachschlagedaten_lesen.py` sucht danach).
+FORMULAR_REGELN = {
+    # Gewicht in Anfrage, Angebot und AB, Gewichtszuordnung am Produkt
+    "weight_calculation": None,
+    # Folientyp am Produkt (nur lesend) und in der Preiskalkulation
+    "folientyp_mapping": None,
+    # Paketversand und Frei-Haus-Grenze in Angebot, AB und Transportrechner
+    "parcel_shipping": "can_view_sales",
+    # Preiskalkulation der Einkaufsanfrage
+    "print_cost_defaults": "can_view_purchase",
+    "extra_beutel_rules": "can_view_purchase",
+    "material_mapping": "can_view_purchase",
+    "druck_mapping": "can_view_purchase",
+}
+
+
+@lese_router.get("/business-rules/forms")
+async def get_business_rules_for_forms(current_user: User = Depends(get_current_user)):
+    """Der Auszug aus den Geschaeftsregeln, den die Formulare brauchen.
+
+    Nur die Bloecke aus `FORMULAR_REGELN`, fuer die der Nutzer das Leserecht
+    hat; die anderen fehlen in der Antwort, die Seiten fallen dann auf ihre
+    Vorgaben zurueck.
+    """
+    regeln = await _geschaeftsregeln(get_db())
+    return {
+        block: regeln[block]
+        for block, recht in FORMULAR_REGELN.items()
+        if block in regeln and (recht is None or user_has_permission(current_user, recht))
+    }
 
 
 #: Die Bloecke, aus denen die Geschaeftsregeln bestehen. Alles andere faellt

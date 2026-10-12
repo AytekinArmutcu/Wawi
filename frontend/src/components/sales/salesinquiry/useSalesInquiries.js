@@ -7,6 +7,7 @@ import { getDefaultCreatorFilters } from '../../shared/CreatorFilter';
 import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
 import { waehlbareKunden } from '../../../utils/kundenAuswahl';
+import { ladefehler } from '../../../utils/ladefehler';
 export default function useSalesInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -91,9 +92,10 @@ export default function useSalesInquiries({ apiClient, toast }) {
       const [inquiriesRes, customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, usersRes, rulesRes, templatesRes] = await Promise.all([
         apiClient.get('/sales-inquiries'), apiClient.get('/customers'),
         apiClient.get('/articles'), apiClient.get('/suppliers'),
-        apiClient.get('/sales-folders'), apiClient.get('/product-settings'),
+        apiClient.get('/sales-folders'),
+        apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
         apiClient.get('/users').catch(() => ({ data: [] })),
-        apiClient.get('/settings/business-rules').catch(() => ({ data: null })),
+        apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
       ]);
       setInquiries(inquiriesRes.data); setCustomers(customersRes.data);

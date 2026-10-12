@@ -42,11 +42,13 @@ const DeliveryNoteTab = ({ toast }) => {
     setLoading(false);
   };
 
+  // Absender aus `/public/imprint` (Name und Anschrift), nicht aus den
+  // Firmendaten: die verlangen „Einstellungen ansehen“ (seit 2026-10-12).
   const loadCompanyData = async () => {
     try {
-      const res = await apiClient.get('/company-settings');
-      setCompanyData(res.data);
-    } catch { /* ignore */ }
+      const res = await apiClient.get('/public/imprint');
+      setCompanyData(res.data?.betreiber || null);
+    } catch { /* ohne Firmendaten bleibt der Absender leer und lässt sich eintippen */ }
   };
 
   const loadConfirmations = async () => {
@@ -59,7 +61,7 @@ const DeliveryNoteTab = ({ toast }) => {
   const getCompanySender = () => ({
     sender_name: companyData?.company_name || '',
     sender_address: companyData?.street || '',
-    sender_zip: companyData?.zip_code || '',
+    sender_zip: companyData?.postal_code || '',
     sender_city: companyData?.city || '',
     sender_country: companyData?.country || 'Deutschland',
   });

@@ -141,7 +141,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 | `logistics.py` | `logistics` | Pickliste, Frachtgruppen, angemeldete Fracht, Lieferscheine, Lager-Pick, Transportdienstleister + Transport-Webhook |
 | `invoices.py` | `accounting`, `/commission…` → `commissions` | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen, Provisionen, E-Rechnung |
 | `datev.py` | `accounting` | **DATEV-Export**: Buchungsstapel (Vorschau/Download), Debitorenliste |
-| `settings.py` | `settings` | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln, Nummernkreise, DB-Reset |
+| `settings.py` | `settings`; die Nachschlage-GETs (`lese_router`) nur angemeldet (§5.8) | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln samt Auszug `/business-rules/forms`, Nummernkreise, DB-Reset |
 | `product_templates.py` | `settings`; die vier Lese-GETs (`lese_router`) nur angemeldet (§5.8) | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
 
 Die drei größten Router (`sales`, `invoices`, `purchase`) liegen bei je knapp
@@ -1732,24 +1732,46 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
 - **Ohne Wächter bleiben** `auth` (Login muss öffentlich sein, Registrierung und
   Nutzerverwaltung prüfen selbst auf Admin), `oeffentlich` und `dashboard`
   (modulübergreifende Kennzahlen).
-- **Die Template-Definition lesen darf jeder Angemeldete** (seit 2026-10-12).
-  Die vier GETs `/product-templates`, `/product-templates/{id}`,
-  `/product-templates/{id}/versions/{v}` und `/articles/{id}/template` hängen
-  an `product_templates.lese_router`, ohne Modul-Wächter.
-  - **Warum:** Am Beleg und am Artikel stehen nur Schlüssel
-    (`stanzung: "euroloch_rund"`), Feldnamen und Optionen kommen aus der
-    Definition. Unter dem Wächter `settings` bekam ein Mitarbeiter ohne
-    „Einstellungen ansehen“ (im Mitarbeiterformular standardmäßig aus) ein
-    403. Belege zeigten ihm Rohschlüssel, und die Anfrage-Formulare fingen
-    den Fehler still ab und zeigten **gar keine** Template-Felder.
-  - Die Definition enthält keine Geschäftsdaten. Ändern bleibt beim Wächter
-    und bei der Admin-Prüfung im Endpunkt. Auch die übrigen GETs der Verwaltung
-    (Feld-Bibliothek, Feldverwendung, Kalk-Werte) bleiben hinter `settings`.
-  - `tests/test_vorlagen_lesen.py` hält die Liste fest und prüft mit einem
-    Mitarbeiter ohne Einstellungsrecht beide Richtungen.
-  - **Offen:** `GET /product-settings` (Material, Druckseiten, Farbanzahl) und
-    `/settings/business-rules` hängen weiter an `settings`, mit derselben Folge
-    für die Auswahllisten.
+- **Nachschlagedaten lesen darf jeder Angemeldete** (seit 2026-10-12). Das
+  sind die Daten, die Arbeitsseiten zum Anzeigen brauchen. Sie hängen an je
+  einem `lese_router` ohne Modul-Wächter:
+  - aus `product_templates.py`: `/product-templates`, `/product-templates/{id}`,
+    `/product-templates/{id}/versions/{v}` und `/articles/{id}/template`;
+  - aus `settings.py`: `/product-settings`, `/note-templates`,
+    `/note-templates/all`, `/email-attachments/list` und `/business-rules/forms`.
+
+  **Warum:** Am Beleg und am Artikel stehen nur Schlüssel
+  (`stanzung: "euroloch_rund"`, `material: "ldpe"`). Feldnamen und Optionen
+  kommen aus diesen Daten. Unter dem Wächter `settings` bekam ein Mitarbeiter
+  ohne „Einstellungen ansehen“ (im Mitarbeiterformular standardmäßig aus) ein
+  403. Belege zeigten ihm Rohschlüssel, die Anfrage-Formulare hatten keine
+  Template-Felder. Mehrere Seiten luden **gar nichts**: Die Verkaufsanfragen
+  standen leer da (im Browser nachgestellt), und die Detailseite einer Anfrage
+  sprang zurück auf die Liste.
+
+  - **Die ganzen Geschäftsregeln bleiben zu.** Darin stehen DATEV-Berater- und
+    Mandantennummer, Nummernkreise und Druckkosten. Die Arbeitsseiten lesen
+    den Auszug `/business-rules/forms`. `settings.FORMULAR_REGELN` legt je
+    Block das Leserecht fest:
+    - Gewichtsberechnung und Folientyp-Zuordnung für alle,
+    - Paketversand für Verkauf,
+    - Druckkosten und Kalkulations-Zuordnungen für Einkauf.
+
+    Liest eine Seite außerhalb der Einstellungen einen weiteren Block, gehört
+    er dort hinein, sonst fehlt er still.
+  - **Firmendaten bleiben zu** (Bankverbindung, Steuernummer, Logo).
+    Lieferschein und Fracht holen den Absender aus `/public/imprint`. Dabei
+    fiel auf: Der Lieferschein las `zip_code`, das Feld heißt `postal_code`,
+    die Absender-PLZ blieb also immer leer.
+  - Ändern bleibt beim Wächter `settings` bzw. beim Admin, ebenso die
+    Verwaltung (Feld-Bibliothek, Feldverwendung, Kalk-Werte, Anlagen mit
+    Inhalt).
+  - **Reihenfolge:** Die `lese_router` stehen in `main_router` **vor** den
+    Routern mit Wächter. Sonst fängt `/email-attachments/{attachment_id}` den
+    Pfad `/email-attachments/list` ab.
+  - Tests: `tests/test_vorlagen_lesen.py` und
+    `tests/test_nachschlagedaten_lesen.py` halten beide Listen fest und prüfen
+    mit einem Mitarbeiter ohne Einstellungsrecht beide Richtungen.
 - **Impressum und Datenschutzerklärung kommen vom Server** (seit 2026-09-25,
   AUDIT.md #121). `GET /api/public/imprint` antwortet ohne Anmeldung, als
   einziger Endpunkt neben dem Login. Er liefert:
@@ -3018,6 +3040,13 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (`utils/ladefehler.js`). Ein bewusster Rückfall schreibt seinen Grund als
   Kommentar in den Block (`catch { /* optional */ }`).
   `tests/test_ladefehler.py` sucht nach `.catch(() => {})` und leerem `catch {}`.
+- **Ein Nachschlageabruf im `Promise.all` trägt sein eigenes `.catch`**
+  (seit 2026-10-12): `.catch(ladefehler(toast, 'Produkteinstellungen', { data: null }))`,
+  der dritte Parameter ist der Ersatzwert. Ohne ihn reißt ein einzelner
+  Fehler das Laden der ganzen Seite mit. So standen die Verkaufsanfragen
+  leer da, sobald die Produkteinstellungen fehlten (§5.8). Die Hauptdaten der
+  Seite dürfen weiter scheitern. `tests/test_nachschlagedaten_lesen.py` sucht
+  nach Nachschlagepfaden ohne `.catch` in einem `Promise.all`.
 - **Kein natives `alert()`** — Rückmeldungen laufen über `hooks/use-toast`,
   genau wie Rückfragen über `useConfirm`. Die letzten rund 20 Aufrufe sind am
   2026-09-16 ersetzt worden, und `alert` steht seitdem **nicht** mehr in der

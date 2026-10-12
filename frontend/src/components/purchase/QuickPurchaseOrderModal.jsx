@@ -4,6 +4,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import DynamicFormRenderer from '../shared/DynamicFormRenderer';
 import { useToast } from '../../hooks/use-toast';
+import { ladefehler } from '../../utils/ladefehler';
 
 /**
  * QuickPurchaseOrderModal – Schnellanlage einer Bestellung direkt aus dem
@@ -63,8 +64,8 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
       apiClient.get('/customers'),
       apiClient.get('/suppliers'),
       apiClient.get('/articles'),
-      apiClient.get('/product-templates'),
-      apiClient.get('/product-settings'),
+      apiClient.get('/product-templates').catch(ladefehler(toast, 'Produkt-Templates', { data: [] })),
+      apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
     ]).then(([cR, sR, aR, tR, psR]) => {
       if (cancelled) return;
       const ext = (d) => (Array.isArray(d) ? d : d?.items || d?.customers || d?.suppliers || d?.articles || []);

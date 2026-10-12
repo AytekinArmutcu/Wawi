@@ -218,10 +218,13 @@ export const loadCalcMappings = async (apiClient) => {
   let templatesMap = {};
   try {
     const [rulesRes, templatesRes] = await Promise.all([
-      apiClient.get('/settings/business-rules'),
+      // Ohne Regeln rechnet die Kalkulation mit leeren Zuordnungen weiter; ohne
+      // Leserecht Einkauf fehlen sie im Auszug ohnehin. Die Templates kommen
+      // trotzdem, sie haengen nicht an den Regeln.
+      apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
       apiClient.get('/product-templates', { params: { include_inactive: false } }).catch(() => ({ data: [] })),
     ]);
-    const r = rulesRes.data;
+    const r = rulesRes.data || {};
     if (r?.print_cost_defaults?.enabled && r.print_cost_defaults.costs) printCosts = r.print_cost_defaults.costs;
     if (r?.material_mapping?.enabled && r.material_mapping.mappings) materialMappings = r.material_mapping.mappings;
     if (r?.druck_mapping?.enabled && r.druck_mapping.mappings) druckMappings = r.druck_mapping.mappings;
