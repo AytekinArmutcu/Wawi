@@ -2608,8 +2608,11 @@ async def _auto_calculate_transport(db, quote: dict):
     (1.000-fach zu klein), eine Menge je Position, ohne Warenwert. Fehlt das
     Gewicht an der Position, kommt es wie im Dialog aus dem Produkt.
 
-    Kombinationen ab der Frei-Haus-Grenze gehen nicht an Make, gespeichert
-    werden alle.
+    Auch Kombinationen ab der Frei-Haus-Grenze gehen an Make (seit
+    2026-10-12), genau wie im Dialog. Ob eine Kombination frei Haus ist,
+    entscheidet erst die Anzeige (``CombinationsTable``, ``TransportResultCard``)
+    ueber den Warenwert. Vorher liess die Automatik sie weg; danach hatten im
+    Dialog nur die Kombinationen unter der Grenze Preise.
     """
     import httpx
     from services.transport_kombinationen import gewicht_aus_artikel, kombinationen
@@ -2645,12 +2648,7 @@ async def _auto_calculate_transport(db, quote: dict):
             'türkei': 'tr', 'turkey': 'tr'
         }
         country = country_map.get(country_raw, country_raw[:2] if country_raw else 'de')
-        
-        # Get business rules for free shipping threshold
-        business_rules = await db.business_rules.find_one()
-        parcel_shipping = (business_rules or {}).get("parcel_shipping", {})
-        free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
-        
+
         items = quote.get("items") or []
         artikel = {}
         for item in items:
@@ -2665,29 +2663,25 @@ async def _auto_calculate_transport(db, quote: dict):
         if not combos:
             return
 
-        # Frei Haus: diese Kombinationen kosten den Kunden keine Fracht.
-        combos_to_calc = [c for c in combos if c["wert_eur"] < free_threshold]
-
         results = []
-        if combos_to_calc:
-            webhook_url = get_transport_webhook_url()
-            payload = {
-                "plz": plz,
-                "gewicht_kombinationen": [
-                    # Zahlen als Text mit Komma, Felder wie im Transport-Dialog.
-                    {"label": c["label"], "positionen": c["positionen"],
-                     "gewicht_kg": komma_text(c["gewicht_kg"]),
-                     "warenwert_eur": komma_text(c["wert_eur"])}
-                    for c in combos_to_calc
-                ]
-            }
-            async with httpx.AsyncClient(timeout=60) as client:
-                response = await client.post(webhook_url, json=payload)
-            if response.status_code == 200:
-                try:
-                    results = response.json()
-                except Exception:
-                    results = []
+        webhook_url = get_transport_webhook_url()
+        payload = {
+            "plz": plz,
+            "gewicht_kombinationen": [
+                # Zahlen als Text mit Komma, Felder wie im Transport-Dialog.
+                {"label": c["label"], "positionen": c["positionen"],
+                 "gewicht_kg": komma_text(c["gewicht_kg"]),
+                 "warenwert_eur": komma_text(c["wert_eur"])}
+                for c in combos
+            ]
+        }
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(webhook_url, json=payload)
+        if response.status_code == 200:
+            try:
+                results = response.json()
+            except Exception:
+                results = []
         
         # Save results to quote
         transport_data = {

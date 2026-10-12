@@ -7,7 +7,9 @@ Kombinationen und Felder an den Make-Webhook wie der Transport-Dialog
 - das Gewicht war 1.000-fach zu klein (``weight_per_1000`` als Gramm gelesen),
 - je Position nur eine Menge,
 - Labels "Pos. 1" / "Alle Positionen", die der Dialog nie wiederfand,
-- kein ``warenwert_eur``.
+- kein ``warenwert_eur``,
+- Kombinationen ab der Frei-Haus-Grenze gingen gar nicht an Make (bis
+  2026-10-12); der Dialog schickt sie mit, seitdem auch die Automatik.
 
 Datenbank und HTTP sind Attrappen - **Make wird nie aufgerufen**.
 """
@@ -117,12 +119,14 @@ def test_payload_wie_im_dialog():
     assert {"label": "Pos. 1 – Headerbeutel (20.000 Stk)", "positionen": [1],
             "gewicht_kg": "110,00", "warenwert_eur": "360,00"} in gesendet
 
-    # genau die Kombinationen des Dialogs unter der Frei-Haus-Grenze, in seiner Reihenfolge
+    # genau die Kombinationen des Dialogs, in seiner Reihenfolge - auch frei Haus
     mit_gewicht = [dict(i) for i in _angebot()["items"]]
     mit_gewicht[1]["weight_per_1000"] = 2
-    erwartet = [c for c in kombinationen(mit_gewicht) if c["wert_eur"] < 900]
+    erwartet = kombinationen(mit_gewicht)
     assert [k["label"] for k in gesendet] == [c["label"] for c in erwartet]
-    assert len(gesendet) == 5                       # 8 Kombinationen, 3 davon frei Haus
+    assert len(gesendet) == 8
+    assert {"label": "Pos. 2 – Folie (8.000 Stk)", "positionen": [2],
+            "gewicht_kg": "16,00", "warenwert_eur": "1200,00"} in gesendet      # ueber 900 EUR
 
 
 def test_gespeichert_werden_alle_kombinationen_und_die_ergebnisse():
@@ -135,7 +139,7 @@ def test_gespeichert_werden_alle_kombinationen_und_die_ergebnisse():
     assert daten["combinations"][0]["isAll"] is True
     titel = {r["titel"] for r in daten["results"]}
     # Der Dialog ordnet Ergebnisse ueber titel == label zu - das muss passen.
-    assert titel <= {c["label"] for c in daten["combinations"]} and len(titel) == 5
+    assert titel == {c["label"] for c in daten["combinations"]}            # alle haben Ergebnisse
     assert daten["plz"] == "45" and daten["country"] == "de" and daten["auto_calculated"] is True
 
 
@@ -145,9 +149,12 @@ def test_ohne_plz_kein_aufruf():
     assert db.sales_quotes.updates == []
 
 
-def test_alles_frei_haus_ruft_make_nicht_auf_speichert_aber():
+def test_alles_frei_haus_geht_trotzdem_an_make():
+    """Auch wenn jede Kombination ueber der Grenze liegt: Make rechnet, die
+    Anzeige markiert frei Haus - wie im Dialog."""
     db = _Db()
     db.business_rules = _Sammlung([{"parcel_shipping": {"free_shipping_threshold": 100}}])
-    assert _lauf(db, _angebot()) == []
+    aufrufe = _lauf(db, _angebot())
+    assert len(aufrufe) == 1 and len(aufrufe[0][1]["gewicht_kombinationen"]) == 8
     daten = db.sales_quotes.updates[0][1]["$set"]["transport_calculation_data"]
-    assert len(daten["combinations"]) == 8 and daten["results"] == []
+    assert len(daten["combinations"]) == 8 and len(daten["results"]) == 8

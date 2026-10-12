@@ -2618,8 +2618,10 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   `services/transport_kombinationen.py`. Vorher war das Gewicht 1.000-fach
   zu klein (`weight_per_1000` als Gramm gelesen), jede Position kam nur mit
   einer Menge, und der Dialog fand die Ergebnisse über `titel == label` nie
-  wieder. Kombinationen ab der Frei-Haus-Grenze gehen weiter nicht an Make,
-  gespeichert werden alle. `tests/test_transport_kombinationen.py` (beide
+  wieder. Auch Kombinationen ab der Frei-Haus-Grenze gehen an Make (seit
+  2026-10-12, wie im Dialog); frei Haus markiert erst die Anzeige über den
+  Warenwert. Das Kundenkennzeichen `frei_haus` spielt hier keine Rolle.
+  `tests/test_transport_kombinationen.py` (beide
   Seiten über Node), `tests/test_transport_automatik.py` (Make als Attrappe).
 - **Maße, Stärken und Gewichte im Beleg über `utils/format.masszahl`**
   (seit 2026-09-28): „89“ statt „89.0“, „12,5“ statt „12.5“. Das Modell führt
