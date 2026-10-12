@@ -32,8 +32,6 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const [editForm, setEditForm] = useState({ salesItems: [], notes: '', status: '' });
   const [articles, setArticles] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
-  const [processingOptions, setProcessingOptions] = useState({});
-  const [packagingOptions, setPackagingOptions] = useState({});
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
 
   // UI state
@@ -90,21 +88,19 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         } catch { setSalesInquiry(null); }
       }
 
-      // Load product settings
+      // Produkteinstellungen. Verarbeitung und Verpackung (`processing-options`,
+      // `packaging-options`) gibt es seit der Ausmistung im Februar 2026 nicht
+      // mehr als eigene Listen - sie stehen in den Produkt-Templates. Die Seite
+      // fragte beide Endpunkte bis 2026-10-12 trotzdem ab (zwei 404 je Aufruf)
+      // und reichte das leere Ergebnis an ein Formular, das es nie las.
       try {
-        const [psRes, procRes, packRes] = await Promise.all([
-          apiClient.get('/product-settings'),
-          apiClient.get('/product-settings/processing-options').catch(() => ({ data: null })),
-          apiClient.get('/product-settings/packaging-options').catch(() => ({ data: null }))
-        ]);
+        const psRes = await apiClient.get('/product-settings');
         if (psRes.data) {
           setResolveProperty(() => createPropertyResolver(psRes.data));
           setColorCountOptions(psRes.data.color_count_options || []);
           setProductSettings(psRes.data);
         }
-        setProcessingOptions(procRes.data || {});
-        setPackagingOptions(packRes.data || {});
-      } catch (e) { console.error('Produkt- und Verarbeitungsoptionen nicht geladen:', e); }
+      } catch (e) { console.error('Produkteinstellungen nicht geladen:', e); }
     } catch (error) {
       toast({ title: "Fehler", description: "Daten konnten nicht geladen werden", variant: "destructive" });
     } finally {
@@ -410,8 +406,6 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
           purchaseInquiry={purchaseInquiry}
           article={getArticleForItem(item)}
           suppliers={suppliers}
-          processingOptions={processingOptions}
-          packagingOptions={packagingOptions}
           resolveProperty={resolveProperty}
           calculateMargin={calculateMargin}
           updateItem={updateItem}

@@ -2843,6 +2843,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte
   Emergent-Sandbox (`/app/backend/…`). Lokal entspricht das dem Repo-Root.
+- **Wer einen Endpunkt entfernt, entfernt auch seine Aufrufer.**
+  `tests/test_frontend_api_pfade.py` prüft jedes `apiClient.<methode>('/…')`
+  mit festem Pfad gegen die Routen des Backends. Anlass: die
+  Einkaufsanfrage-Detailseite fragte bis 2026-10-12 zwei Endpunkte ab, die
+  seit Februar 2026 nicht mehr existierten — der 404 wurde abgefangen und fiel
+  nur als rote Zeile in der Browser-Konsole auf.
 - **Sicherheits-Header gibt es auch ohne Caddy** (seit 2026-09-25, AUDIT.md #108).
   `utils/sicherheits_header.SicherheitsHeader` (Backend) und `frontend/nginx.conf`
   setzen dieselben Werte wie der `header`-Block im Caddyfile. Einzige Abweichung:

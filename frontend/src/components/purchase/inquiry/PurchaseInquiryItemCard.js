@@ -18,8 +18,6 @@ const PurchaseInquiryItemCard = ({
   purchaseInquiry,
   article,
   suppliers,
-  processingOptions,
-  packagingOptions,
   resolveProperty,
   calculateMargin,
   updateItem,
@@ -101,7 +99,7 @@ const PurchaseInquiryItemCard = ({
         <ProductSection item={item} />
 
         {/* Produktspezifikation */}
-        <SpecSection item={item} index={index} editing={editing} editItem={editItem} article={article} processingOptions={processingOptions} packagingOptions={packagingOptions} resolveProperty={resolveProperty} productSettings={productSettings} updateItem={updateItem} apiClient={apiClient} />
+        <SpecSection item={item} index={index} editing={editing} editItem={editItem} article={article} resolveProperty={resolveProperty} productSettings={productSettings} updateItem={updateItem} apiClient={apiClient} />
 
         {/* Staffelmengen */}
         {item.staffed_prices && item.staffed_prices.length > 0 && (
@@ -441,11 +439,11 @@ const SpecReadOnly = ({ item, resolveProperty }) => {
   return <ProductSpecDisplay item={item} resolveProperty={resolveProperty}  emptyMessage="Keine Spezifikationen" />;
 };
 
-const SpecSection = ({ item, index, editing, editItem, article, processingOptions, packagingOptions, resolveProperty, productSettings, updateItem, apiClient }) => (
+const SpecSection = ({ item, index, editing, editItem, article, resolveProperty, productSettings, updateItem, apiClient }) => (
   <div className="border-t pt-4">
     <h4 className="font-semibold text-gray-900 mb-3">Produktspezifikation</h4>
     {editing ? (
-      <SpecEditForm editItem={editItem} index={index} article={article} processingOptions={processingOptions} packagingOptions={packagingOptions} productSettings={productSettings} updateItem={updateItem} apiClient={apiClient} />
+      <SpecEditForm editItem={editItem} index={index} article={article} productSettings={productSettings} updateItem={updateItem} apiClient={apiClient} />
     ) : (
       <div className="bg-gray-50 rounded-lg p-3">
         <SpecReadOnly item={item} resolveProperty={resolveProperty} />

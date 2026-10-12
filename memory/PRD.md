@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Einkaufsanfrage fragte zwei entfernte Endpunkte ab – 2026-10-12
 - Angebot und AB folgen dem echten Bestellen – 2026-10-12
 - Vorgangsstand neben jedem Beleg – 2026-10-12
 - Gleicher Status, gleiche Farbe, gleiches Wort – 2026-10-12
