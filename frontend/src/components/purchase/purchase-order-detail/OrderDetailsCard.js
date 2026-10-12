@@ -1,6 +1,7 @@
 import React from 'react';
+import { VorgangBadge } from '../../shared/StatusBadge';
 
-const OrderDetailsCard = ({ order, editing, editForm, setEditForm, getStatusColor, getStatusText }) => {
+const OrderDetailsCard = ({ order, editing, editForm, setEditForm, getStatusColor, getStatusText, vorgang }) => {
   return (
     <div className="card">
       <div className="card-header">
@@ -17,15 +18,18 @@ const OrderDetailsCard = ({ order, editing, editForm, setEditForm, getStatusColo
                   value={editForm.status}
                   onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
                 >
-                  <option value="pending">Ausstehend</option>
+                  <option value="pending">Offen</option>
                   <option value="ordered">Bestellt</option>
                   <option value="delivered">Geliefert</option>
                   <option value="completed">Abgeschlossen</option>
                 </select>
               ) : (
-                <span className={`px-3 py-1 rounded-full text-sm ${getStatusColor(order.status)}`}>
-                  {getStatusText(order.status)}
-                </span>
+                <>
+                  <span className={`inline-block px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(order.status)}`}>
+                    {getStatusText(order.status)}
+                  </span>
+                  <div className="mt-1"><VorgangBadge stufe={vorgang} /></div>
+                </>
               )}
             </div>
           </div>

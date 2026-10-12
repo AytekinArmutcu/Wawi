@@ -10,12 +10,13 @@ ohne jedes Leserecht alle zehn Werte. Fehlt das Recht, wird die Zahl gar nicht
 erst ausgerechnet und fehlt in der Antwort (`response_model_exclude_none`);
 die Oberfläche zeigt nur Kacheln, deren Wert ankommt.
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from datetime import datetime, timezone
 
 from models import User, DashboardStats
 from .helpers import get_db, get_current_user
 from .helpers.permissions import user_has_permission
+from .helpers.vorgang import STUFEN, vorgangsstaende
 
 router = APIRouter()
 
@@ -122,3 +123,38 @@ async def get_dashboard_stats(current_user: User = Depends(get_current_user)):
         if user_has_permission(current_user, recht):
             werte[feld] = await BERECHNUNG[feld](db)
     return DashboardStats(**werte)
+
+
+#: So viele Projekte nimmt ein Aufruf hoechstens - eine Uebersichtsseite
+#: braucht weniger, und die Abfrage geht ueber `$in`.
+MAX_PROJEKTE = 500
+
+
+@router.get("/vorgaenge")
+async def get_vorgaenge(projekte: str = "", current_user: User = Depends(get_current_user)):
+    """Der Vorgangsstand je Projektnummer, ``?projekte=PRJ-1,PRJ-2``.
+
+    Liegt hier, weil er modulübergreifend ist wie die Kennzahlen: ein
+    Vorgang läuft durch Verkauf, Einkauf, Lager und Buchhaltung. Deshalb
+    prüft der Endpunkt selbst:
+
+    * ohne Leserecht auf Verkauf **oder** Einkauf gibt es keinen Stand (403)
+      - die Belege, an denen er hängt, sieht man dann ohnehin nicht;
+    * "berechnet", "überfällig" und "bezahlt" nur mit Leserecht auf die
+      Buchhaltung - sonst endet der Stand vorher, dieselbe Grenze wie beim
+      Reiter "Umsätze" am Kunden.
+
+    Antwort ``{"stufen": {stufe: text}, "vorgaenge": {projekt: stufe}}`` -
+    Projekte ohne einen einzigen Beleg fehlen.
+    """
+    if not (user_has_permission(current_user, "can_view_sales")
+            or user_has_permission(current_user, "can_view_purchase")):
+        raise HTTPException(status_code=403, detail="Keine Berechtigung für Verkauf oder Einkauf")
+    liste = [p.strip() for p in projekte.split(",") if p.strip()]
+    if len(liste) > MAX_PROJEKTE:
+        raise HTTPException(status_code=422,
+                            detail=f"Höchstens {MAX_PROJEKTE} Projekte je Abfrage")
+    staende = await vorgangsstaende(
+        get_db(), liste,
+        mit_buchhaltung=user_has_permission(current_user, "can_view_accounting"))
+    return {"stufen": STUFEN, "vorgaenge": staende}

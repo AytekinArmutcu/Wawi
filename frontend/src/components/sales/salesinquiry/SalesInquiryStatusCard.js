@@ -1,29 +1,17 @@
 import React from 'react';
+import { StatusBadge, VorgangBadge } from '../../shared/StatusBadge';
+import { useVorgaenge } from '../../shared/useVorgaenge';
 
-const SalesInquiryStatusCard = ({ inquiry }) => (
+const SalesInquiryStatusCard = ({ inquiry }) => {
+  const vorgaenge = useVorgaenge([inquiry.project_number]);
+  return (
   <div className="card">
     <div className="card-body">
       <div className="grid grid-cols-4 gap-4">
         <div>
           <p className="text-sm text-gray-600">Status</p>
-          <span className={`inline-block px-3 py-1 mt-1 rounded-full text-sm font-medium ${
-            inquiry.status === 'draft' ? 'bg-gray-100 text-gray-800' :
-            inquiry.status === 'sent' ? 'bg-blue-100 text-blue-800' :
-            inquiry.status === 'accepted' ? 'bg-green-100 text-green-800' :
-            inquiry.status === 'in_purchase' ? 'bg-purple-100 text-purple-800' :
-            inquiry.status === 'quoted' ? 'bg-indigo-100 text-indigo-800' :
-            inquiry.status === 'ordered' ? 'bg-teal-100 text-teal-800' :
-            inquiry.status === 'rejected' ? 'bg-red-100 text-red-800' :
-            'bg-gray-100 text-gray-800'
-          }`}>
-            {inquiry.status === 'draft' ? 'Entwurf' :
-             inquiry.status === 'sent' ? 'Versendet' :
-             inquiry.status === 'accepted' ? 'Angenommen' :
-             inquiry.status === 'in_purchase' ? 'Im Einkauf' :
-             inquiry.status === 'quoted' ? 'Angeboten' :
-             inquiry.status === 'ordered' ? 'Bestellt' :
-             inquiry.status === 'rejected' ? 'Abgelehnt' : inquiry.status}
-          </span>
+          <StatusBadge status={inquiry.status} form="detail" />
+          <div className="mt-1"><VorgangBadge stufe={vorgaenge[inquiry.project_number]} /></div>
         </div>
         <div>
           <p className="text-sm text-gray-600">Erstellt am</p>
@@ -42,6 +30,7 @@ const SalesInquiryStatusCard = ({ inquiry }) => (
       </div>
     </div>
   </div>
-);
+  );
+};
 
 export default SalesInquiryStatusCard;

@@ -23,6 +23,7 @@ from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
+    ab_bestaetigen, angebot_bestellt, angebote_der_bestellung,
     loeschen,
     filter_update, lesbare, validiere_gegen, INQUIRY_GESPERRT,
     assert_keine_negativen_betraege,
@@ -750,6 +751,14 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                 # keinen Bestellbezug. Sie wird übernommen statt eine zweite mit
                 # denselben Positionen und eigener Nummer anzulegen.
                 existing_conf = await adopt_orphan_confirmation(db, existing)
+            # Eine übernommene AB ist jetzt genauso bestätigt wie eine neu
+            # angelegte - vorher blieb sie "Entwurf".
+            if existing_conf:
+                await ab_bestaetigen(db, existing_conf.get("id"))
+            # Erst jetzt ist das Angebot bestellt, nicht schon beim Anlegen
+            # des Bestellentwurfs - bei einer Sammelbestellung jedes dahinter.
+            for angebots_id in await angebote_der_bestellung(db, existing):
+                await angebot_bestellt(db, angebots_id)
             # Bei mehreren Lieferanten hat die erste Bestellung die herrenlose AB
             # bereits übernommen — die zweite fände keine mehr und bestätigte
             # Positionen ein zweites Mal. Deshalb zusätzlich prüfen, ob sie
@@ -1002,7 +1011,9 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
             "subtotal": q_subtotal,
             "tax_amount": q_tax,
             "total_amount": round(q_subtotal + q_tax, 2),
-            "status": "approved",
+            # Wird direkt bestellt, ist das Schatten-Angebot auch bestellt -
+            # dieselbe Regel wie bei "Bestellt" (`angebot_bestellt`).
+            "status": "ordered" if status_target == "ordered" else "approved",
             "approved": True,
             "purchase_order_id": po_id,
             "created_at": now,
@@ -1049,7 +1060,9 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
             "subtotal": subtotal_oc,
             "tax_amount": tax_oc,
             "total_amount": round(subtotal_oc + tax_oc, 2),
-            "status": "pending",
+            # Bestaetigt wie jede AB zu einer bestellten Bestellung (CLAUDE.md
+            # 5.5e) - bis 2026-10-12 stand hier "pending".
+            "status": "confirmed",
             "purchase_order_id": po_id,
             "sales_quote_id": quote_id,
             "created_at": now,

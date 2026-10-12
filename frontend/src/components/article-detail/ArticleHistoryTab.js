@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ladefehler } from '../../utils/ladefehler';
+import { StatusBadge } from '../shared/StatusBadge';
 
 /**
  * Reiter „Historie" am Produkt: Belegverlauf und Kennzahlen.
@@ -23,11 +24,6 @@ const BELEGART = {
 };
 const RECHT = {
   quote: 'Verkauf', confirmation: 'Verkauf', purchase_order: 'Einkauf', invoice: 'Buchhaltung',
-};
-const STATUS = {
-  draft: 'Entwurf', sent: 'Versendet', approved: 'Freigegeben', ordered: 'Bestellt',
-  confirmed: 'Bestätigt', paid: 'Bezahlt', overdue: 'Überfällig', storniert: 'Storniert',
-  cancelled: 'Storniert', pending: 'Offen', delivered: 'Geliefert', completed: 'Abgeschlossen',
 };
 
 const euro = (betrag) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(betrag || 0);
@@ -167,7 +163,7 @@ const ArticleHistoryTab = ({ articleId, apiClient, toast }) => {
                       <td className="px-3 py-2 text-right tabular-nums">{menge(z.menge)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{euro(z.preis_je_1000)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{euro(z.netto)}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">{STATUS[z.status] || z.status || '–'}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">{z.status ? <StatusBadge status={z.status} /> : '–'}</td>
                     </tr>
                   );
                 })}

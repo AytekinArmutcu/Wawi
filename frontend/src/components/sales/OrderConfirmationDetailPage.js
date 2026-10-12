@@ -36,6 +36,8 @@ const summenDerAb = (items, beleg, freiHausSchwelle) => {
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import AuditLogCard from '../shared/AuditLogCard';
 import Versandprotokoll from '../shared/Versandprotokoll';
+import { StatusBadge, VorgangBadge } from '../shared/StatusBadge';
+import { useVorgaenge } from '../shared/useVorgaenge';
 import LaufzettelKarte from '../shared/LaufzettelKarte';
 import StockPickModal from './confirmation/StockPickModal';
 
@@ -49,6 +51,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
   const { toast } = useToast();
 
   const [confirmation, setConfirmation] = useState(null);
+  const vorgaenge = useVorgaenge([confirmation?.project_number], confirmation?.status);
   const [articles, setArticles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
@@ -414,17 +417,10 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
                   <option value="cancelled">Storniert</option>
                 </select>
               ) : (
-                <span className={`inline-block px-3 py-1 mt-1 rounded-full text-sm ${
-                  confirmation.status === 'confirmed' ? 'bg-green-100 text-green-800' :
-                  confirmation.status === 'sent' ? 'bg-blue-100 text-blue-800' :
-                  confirmation.status === 'cancelled' ? 'bg-red-100 text-red-800' :
-                  'bg-gray-100 text-gray-800'
-                }`}>
-                  {confirmation.status === 'confirmed' ? 'Bestätigt' :
-                   confirmation.status === 'sent' ? 'Versendet' :
-                   confirmation.status === 'draft' ? 'Entwurf' :
-                   confirmation.status === 'cancelled' ? 'Storniert' : confirmation.status}
-                </span>
+                <>
+                  <StatusBadge status={confirmation.status} form="detail" />
+                  <div className="mt-1"><VorgangBadge stufe={vorgaenge[confirmation.project_number]} /></div>
+                </>
               )}
             </div>
             <div>

@@ -17,6 +17,8 @@ import DecorateArticleModal from './purchase-order-detail/DecorateArticleModal';
 import AuditLogCard from '../shared/AuditLogCard';
 import Versandprotokoll from '../shared/Versandprotokoll';
 import LaufzettelKarte from '../shared/LaufzettelKarte';
+import { statusKlasse, statusLabel } from '../shared/belegStatus';
+import { useVorgaenge } from '../shared/useVorgaenge';
 import { loadTemplateSchema } from '../shared/templateSchema';
 import { usePrintFiles } from '../shared/usePrintFiles';
 import { buildDecoratableFields } from '../shared/decorationFields';
@@ -31,6 +33,7 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   const { toast } = useToast();
   
   const [order, setOrder] = useState(null);
+  const vorgaenge = useVorgaenge([order?.project_number], order?.status);
   const [showProjectModal, setShowProjectModal] = useState(false);
   const [customer, setCustomer] = useState(null);
   const [articles, setArticles] = useState([]);
@@ -511,29 +514,9 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   };
 
   // Status helpers
-  const getStatusColor = (status) => {
-    switch(status) {
-      case 'pending': return 'bg-yellow-100 text-yellow-800';
-      case 'ordered': return 'bg-blue-100 text-blue-800';
-      case 'delivered': return 'bg-purple-100 text-purple-800';
-      case 'completed': return 'bg-green-100 text-green-800';
-      case 'merged': return 'bg-orange-100 text-orange-800';
-      default: return 'bg-gray-100 text-gray-800';
-    }
-  };
-
-  const getStatusText = (status) => {
-    switch(status) {
-      case 'draft': return 'Entwurf';
-      case 'pending': return 'Ausstehend';
-      case 'ordered': return 'Bestellt';
-      case 'delivered': return 'Geliefert';
-      case 'completed': return 'Abgeschlossen';
-      case 'cancelled': return 'Storniert';
-      case 'merged': return 'Zusammengeführt';
-      default: return status;
-    }
-  };
+  // Wort und Farbe aus `shared/belegStatus.js`.
+  const getStatusColor = statusKlasse;
+  const getStatusText = statusLabel;
 
   if (loading) {
     return (
@@ -581,6 +564,7 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
             setEditForm={setEditForm}
             getStatusColor={getStatusColor}
             getStatusText={getStatusText}
+            vorgang={vorgaenge[order.project_number]}
           />
 
           {/* Items */}

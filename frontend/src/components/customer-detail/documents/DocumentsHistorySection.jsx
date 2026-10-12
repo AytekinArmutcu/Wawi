@@ -1,4 +1,5 @@
 import React from 'react';
+import { StatusBadge } from '../../shared/StatusBadge';
 
 const formatCurrency = (amount) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(amount);
 const formatDate = (dateString) => (dateString ? new Date(dateString).toLocaleDateString('de-DE') : '–');
@@ -27,7 +28,7 @@ const DocumentsHistorySection = ({ documentsData }) => (
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{doc.number}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{formatDate(doc.date)}</td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{doc.status}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{doc.status ? <StatusBadge status={doc.status} /> : '–'}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {/* null: ohne Buchhaltungsrecht liefert der Server keinen Betrag. */}
                     {doc.amount == null || doc.amount === 0 ? '–' : formatCurrency(doc.amount)}

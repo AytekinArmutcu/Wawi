@@ -29,7 +29,7 @@ This repair:
                          Positionen in einer AB des Angebots         ordered
                          keine Spur                                  draft
     Angebot              in ein Sammelangebot aufgegangen            merged
-                         freigegeben und bestellt                    ordered
+                         freigegeben, eine Bestellung bestellt       ordered
                          freigegeben                                 approved
     Rechnung             storniert                                   storniert
                          Zahlungen decken den Betrag                 paid
@@ -76,6 +76,7 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 # "Bestellt" sie prueft.
 from routes.helpers.betraege import invoice_gross  # noqa: E402
 from routes.helpers.confirmations import order_positions_already_confirmed  # noqa: E402
+from routes.helpers.vorgang import angebot_ist_bestellt  # noqa: E402
 from utils.pricing import getilgt  # noqa: E402
 
 #: Wie bei `confirm-payment`: ein Cent Rundung gilt als gedeckt.
@@ -101,9 +102,10 @@ async def angebot(db, doc: dict):
         return "merged", f"in {doc['merged_into']} zusammengefuehrt"
     if not doc.get("approved"):
         return None, None
-    if await _gibt_es(db.purchase_orders, {"sales_quote_id": doc["id"],
-                                           "status": {"$ne": "cancelled"}}):
-        return "ordered", "freigegeben, Bestellung vorhanden"
+    # "Bestellt" erst mit einer wirklich bestellten Bestellung - ein Entwurf
+    # reicht nicht (repair_bestellstatus.py, 2026-10-12).
+    if await angebot_ist_bestellt(db, doc["id"]):
+        return "ordered", "freigegeben und bestellt"
     return "approved", "freigegeben"
 
 

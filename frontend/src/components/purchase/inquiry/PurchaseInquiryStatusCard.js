@@ -1,6 +1,10 @@
 import React from 'react';
+import { StatusBadge, VorgangBadge } from '../../shared/StatusBadge';
+import { useVorgaenge } from '../../shared/useVorgaenge';
 
-const PurchaseInquiryStatusCard = ({ purchaseInquiry, editing, editForm, setEditForm, displayItemsCount }) => (
+const PurchaseInquiryStatusCard = ({ purchaseInquiry, editing, editForm, setEditForm, displayItemsCount }) => {
+  const vorgaenge = useVorgaenge([purchaseInquiry.project_number], purchaseInquiry.status);
+  return (
   <div className="card">
     <div className="card-body">
       <div className="grid grid-cols-4 gap-4">
@@ -13,25 +17,16 @@ const PurchaseInquiryStatusCard = ({ purchaseInquiry, editing, editForm, setEdit
               onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
               data-testid="status-select"
             >
-              <option value="pending">Ausstehend</option>
+              <option value="pending">Offen</option>
               <option value="ordered">Bestellt</option>
               <option value="completed">Abgeschlossen</option>
               <option value="cancelled">Storniert</option>
             </select>
           ) : (
-            <span className={`inline-block px-3 py-1 mt-1 rounded-full text-sm font-medium ${
-              purchaseInquiry.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
-              purchaseInquiry.status === 'ordered' ? 'bg-blue-100 text-blue-800' :
-              purchaseInquiry.status === 'completed' ? 'bg-green-100 text-green-800' :
-              purchaseInquiry.status === 'quoted' ? 'bg-indigo-100 text-indigo-800' :
-              'bg-red-100 text-red-800'
-            }`}>
-              {purchaseInquiry.status === 'pending' ? 'Ausstehend' :
-               purchaseInquiry.status === 'ordered' ? 'Bestellt' :
-               purchaseInquiry.status === 'completed' ? 'Abgeschlossen' :
-               purchaseInquiry.status === 'quoted' ? 'Angeboten' :
-               purchaseInquiry.status === 'cancelled' ? 'Storniert' : purchaseInquiry.status}
-            </span>
+            <>
+              <StatusBadge status={purchaseInquiry.status} form="detail" />
+              <div className="mt-1"><VorgangBadge stufe={vorgaenge[purchaseInquiry.project_number]} /></div>
+            </>
           )}
         </div>
         <div>
@@ -51,6 +46,7 @@ const PurchaseInquiryStatusCard = ({ purchaseInquiry, editing, editForm, setEdit
       </div>
     </div>
   </div>
-);
+  );
+};
 
 export default PurchaseInquiryStatusCard;

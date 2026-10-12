@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { X, FileText, ShoppingCart, Package, ClipboardCheck, GitBranch } from 'lucide-react';
 import { Button } from './ui/button';
 import apiClient from '../utils/apiClient';
+import { StatusBadge, VorgangBadge } from './shared/StatusBadge';
+import { useVorgaenge } from './shared/useVorgaenge';
 
 const typeConfig = {
   sales_inquiry: { icon: FileText, color: 'text-blue-600', bg: 'bg-blue-50', border: 'border-blue-200' },
@@ -14,27 +16,11 @@ const typeConfig = {
 
 const typeOrder = ['sales_inquiry', 'purchase_inquiry', 'sales_quote', 'purchase_order', 'order_confirmation'];
 
-const statusLabels = {
-  draft: 'Entwurf',
-  pending: 'Ausstehend',
-  sent: 'Gesendet',
-  quoted: 'Angeboten',
-  ordered: 'Bestellt',
-  delivered: 'Geliefert',
-  completed: 'Abgeschlossen',
-  cancelled: 'Storniert',
-  merged: 'Zusammengeführt',
-  in_purchase: 'Im Einkauf',
-  in_review: 'In Prüfung',
-  approved: 'Genehmigt',
-  rejected: 'Abgelehnt',
-  confirmed: 'Bestätigt',
-  partially_delivered: 'Teilgeliefert',
-};
 
 const ProjectModal = ({ projectNumber, onClose }) => {
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
+  const vorgaenge = useVorgaenge([projectNumber]);
 
   useEffect(() => {
     if (!projectNumber) return;
@@ -63,6 +49,7 @@ const ProjectModal = ({ projectNumber, onClose }) => {
           <div className="flex items-center gap-2">
             <GitBranch className="h-5 w-5 text-[#86154B]" />
             <h2 className="text-lg font-semibold">Vorgang {projectNumber}</h2>
+            <VorgangBadge stufe={vorgaenge[projectNumber]} className="ml-2" />
           </div>
           <Button variant="ghost" size="sm" onClick={onClose}><X className="h-4 w-4" /></Button>
         </div>
@@ -90,7 +77,7 @@ const ProjectModal = ({ projectNumber, onClose }) => {
                       <span className="text-sm font-medium">{doc.number}</span>
                       {doc.customer_name && <span className="text-xs text-gray-500 ml-2">{doc.customer_name}</span>}
                     </div>
-                    <span className="text-xs px-2 py-0.5 bg-white rounded-full border text-gray-600">{statusLabels[doc.status] || doc.status}</span>
+                    <StatusBadge status={doc.status} />
                   </Link>
                 ))}
               </div>

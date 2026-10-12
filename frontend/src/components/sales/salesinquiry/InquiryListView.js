@@ -4,8 +4,10 @@ import { Plus, Folder, Trash2 } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { CreatorFilter, matchesCreatorFilter } from '../../shared/CreatorFilter';
-import { getStatusLabel, getStatusClassName, getUserShortName } from './InquiryFormHelpers';
+import { getUserShortName } from './InquiryFormHelpers';
 import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTableSort';
+import { StatusBadge, VorgangBadge } from '../../shared/StatusBadge';
+import { useVorgaenge } from '../../shared/useVorgaenge';
 
 export const InquiryListView = ({
   inquiries, folders, users,
@@ -17,6 +19,7 @@ export const InquiryListView = ({
   onNewInquiry,
 }) => {
   const navigate = useNavigate();
+  const vorgaenge = useVorgaenge(inquiries.map((i) => i.project_number));
 
   // Leere Liste = kein Ersteller-Filter (alle anzeigen)
   const hasCreatorFilter = (creatorFilters || []).length > 0;
@@ -114,6 +117,7 @@ export const InquiryListView = ({
             <option value="accepted">Angenommen</option>
             <option value="rejected">Abgelehnt</option>
             <option value="in_purchase">Im Einkauf</option>
+            <option value="converted">Konvertiert</option>
           </select>
           <CreatorFilter
             users={users}
@@ -180,9 +184,8 @@ export const InquiryListView = ({
                     className="py-4 px-6 cursor-pointer"
                     onClick={() => navigate(`/sales/inquiries/${inquiry.id}`)}
                   >
-                    <span className={`px-2 py-1 text-xs rounded ${getStatusClassName(inquiry.status)}`}>
-                      {getStatusLabel(inquiry.status)}
-                    </span>
+                    <StatusBadge status={inquiry.status} />
+                    <div className="mt-1"><VorgangBadge stufe={vorgaenge[inquiry.project_number]} /></div>
                   </td>
                   <td
                     className="py-4 px-6 text-sm text-gray-600 cursor-pointer"

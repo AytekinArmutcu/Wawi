@@ -2,19 +2,12 @@ import React from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTableSort';
+import { StatusBadge, VorgangBadge } from '../../shared/StatusBadge';
+import { useVorgaenge } from '../../shared/useVorgaenge';
 
-const STATUS_LABELS = {
-  pending: 'Ausstehend', ordered: 'Bestellt',
-  completed: 'Abgeschlossen', cancelled: 'Storniert', quoted: 'Angeboten'
-};
-
-const STATUS_COLORS = {
-  pending: 'bg-yellow-100 text-yellow-800',
-  ordered: 'bg-blue-100 text-blue-800',
-  completed: 'bg-green-100 text-green-800'
-};
 
 const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder, getUserShortName, navigate }) => {
+  const vorgaenge = useVorgaenge(filteredInquiries.map((i) => i.project_number));
   const sort = useTableSort(filteredInquiries, {
     inquiry_number: (i) => i.inquiry_number,
     sales_inquiry: (i) => i.sales_inquiry_number,
@@ -60,9 +53,8 @@ const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder,
                   </td>
                   <td className="py-3 px-4">{inquiry.items?.length || 0}</td>
                   <td className="py-3 px-4">
-                    <span className={`px-2 py-1 text-xs rounded ${STATUS_COLORS[inquiry.status] || 'bg-red-100 text-red-800'}`}>
-                      {STATUS_LABELS[inquiry.status] || inquiry.status}
-                    </span>
+                    <StatusBadge status={inquiry.status} />
+                    <div className="mt-1"><VorgangBadge stufe={vorgaenge[inquiry.project_number]} /></div>
                   </td>
                   <td className="py-3 px-4 text-sm text-gray-600">{new Date(inquiry.created_at).toLocaleDateString('de-DE')}</td>
                   <td className="py-3 px-4">

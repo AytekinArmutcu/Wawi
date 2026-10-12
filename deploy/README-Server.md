@@ -406,6 +406,7 @@ Die derzeit relevanten:
 | `migrate_nutzer_ids` | E-Mail-Adressen an Belegen durch die Nutzer-ID ersetzen | mittel — der Altbestand bleibt auch ohne sie lesbar, aber die Adresse liegt bis dahin verstreut über ein Dutzend Sammlungen |
 | `cleanup_freight_docs` | Frachtdokumente ohne Fracht aus dem Upload-Volume entfernen (AUDIT.md #84). **Ohne `--apply` wird nur aufgelistet**, vorher sichern | mittel — Papiere gelöschter Frachten liegen sonst mit Namen und Unterschriften weiter im Volume und in jeder Sicherung |
 | `repair_versandstatus` | Belege zurückholen, die ein E-Mail-Versand auf „versendet“ zurückgesetzt hat (AUDIT.md #142). **Ohne `--apply` wird nur aufgelistet**, vorher sichern | **hoch** — eine bestellte Bestellung, die danach verschickt wurde, fehlt sonst in Wareneingang und Produktionsplan; eine bezahlte Rechnung steht wieder im Mahnwesen |
+| `repair_bestellstatus` | Angebote, die schon beim Bestellentwurf „Bestellt“ wurden, zurück auf „Freigegeben“ (und umgekehrt das Schatten-Angebot der Schnellanlage); ABs zu bestellten Bestellungen auf „Bestätigt“ (CLAUDE.md §5.14). **Ohne `--apply` wird nur aufgelistet** | mittel — nur die Anzeige; die Sperren hängen nicht mehr am Status. Nach `repair_versandstatus` laufen lassen |
 
 > `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
 > ausdrücklich stehen und listet sie am Ende auf. Sie zu löschen wäre Sache des

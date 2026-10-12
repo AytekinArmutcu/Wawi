@@ -229,6 +229,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
 | `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
+| `belegStatus.js`, `StatusBadge.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus, `<StatusBadge>`, `<VorgangBadge>`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
 nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
@@ -1093,7 +1094,9 @@ sonst ein Dokument zu einer Bestellung, die es im System noch nicht gibt.
 - Bei `merged` (in einer Sammelbestellung aufgegangen) und `cancelled` gibt es
   keinen der beiden Knöpfe.
 - Der Statuswechsel legt zusätzlich die **Auftragsbestätigung** an; die Rückfrage
-  im UI sagt das, sonst käme sie unangekündigt.
+  im UI sagt das, sonst käme sie unangekündigt. Er setzt außerdem das Angebot
+  auf „Bestellt" und eine übernommene AB auf „Bestätigt" (§5.14) — beim
+  Anlegen des Bestellentwurfs bleibt das Angebot „Freigegeben".
 - **Die Vorbedingung „Angebot muss freigegeben sein" wird vor dem Schreiben
   geprüft.** Vorher lief `update_one` zuerst und der `raise` danach: die
   Bestellung stand nach dem 400 auf „bestellt", ohne dass es eine AB gab, und
@@ -2526,6 +2529,85 @@ Felder — gefüllte bleiben stehen):
 > formulieren. Führt ein Angebot zu zwei Bestellungen bei zwei Lieferanten,
 > bekommen beide denselben Satz in ihrer Sprache. Wer dort etwas anderes
 > braucht, schreibt es in die Notizen der Bestellung.
+
+### 5.14 Belegstatus: Wort, Farbe und Vorgangsstand
+
+Seit 2026-10-12. Vorher legte jeder Bildschirm Wort und Farbe eines Status
+selbst fest, an über einem Dutzend Stellen — Blau hieß im Verkauf
+„Versendet" und im Einkauf „Bestellt", die Liste der Einkaufsanfragen färbte
+jeden unbekannten Status **rot** (auch „Angeboten"), und Kunden-Belegverlauf
+und Suche zeigten den internen Schlüssel („ordered").
+
+**Wort und Farbe stehen nur in `frontend/src/components/shared/belegStatus.js`.**
+Angezeigt wird über `shared/StatusBadge.jsx` (`<StatusBadge status form="liste|detail">`).
+Die Farbe sagt, **wie weit** der Vorgang ist, nicht welche Belegart:
+
+| Ton | Farbe | Status |
+|---|---|---|
+| entwurf | grau | Entwurf |
+| offen | gelb | Offen (`pending` heißt **überall** „Offen"), In Prüfung |
+| unterwegs | blau | Versendet, Im Einkauf, Angeboten |
+| zugesagt | hellgrün | Freigegeben, Bestätigt, Angenommen |
+| bestellt | petrol | Bestellt |
+| geliefert | lila | Geliefert, Teilgeliefert |
+| erledigt | kräftig grün | Abgeschlossen, Bezahlt, Konvertiert, Geschlossen |
+| zusammengefuehrt | orange | Zusammengeführt |
+| abgebrochen | rot | Abgelehnt, Storniert, Überfällig |
+
+Ein **unbekannter** Status steht grau mit seinem Schlüssel da, nie rot.
+`tests/test_vorgang.py` sucht in allen Komponenten nach einer eigenen
+Zuordnung (`draft: 'bg-…'`, `=== 'draft' ? 'bg-…'`, `case 'draft': return …`,
+auch reine Wortlisten). Ausgenommen sind die Provisionen — dort heißt `paid`
+„Ausgezahlt", ein eigener Statussatz — und die Knopfbeschriftung der
+Schnellanlage. Logistik-Status (`offen`, `in_verpackung`, `versendet` der
+Verpackungspositionen, Fracht, Lieferschein) und die Verrechnung der
+Gutschrift haben eigene Schlüssel und sind **nicht** Teil davon.
+
+**Der Vorgangsstand** steht neben dem Belegstatus — in jeder Liste und auf
+jeder Detailseite von Verkaufsanfrage, Angebot, AB, Einkaufsanfrage und
+Bestellung sowie im Projektfenster („Vorgang: Bezahlt", Punkt statt Pille,
+`<VorgangBadge>`). Jeder Beleg behält seinen **eigenen** Status; der Stand sagt,
+wie weit der ganze Vorgang unter der Projektnummer ist:
+
+angefragt → angeboten → freigegeben → bestellt → teilgeliefert/geliefert →
+berechnet/überfällig → bezahlt, dazu abgelehnt und zusammengeführt.
+
+- **Berechnet, nie gespeichert** (`routes/helpers/vorgang.vorgangsstand`,
+  `GET /api/vorgaenge?projekte=…`). Den Stand in jeden Beleg zu schreiben hieße,
+  dass jeder spätere Schritt alle Belege davor kennen und anfassen muss — die
+  Verkettung, die beim Versand (AUDIT.md #142) Belege falsch zurückgesetzt hat.
+- **Eine Abfrage je Sammlung für viele Projekte** (`vorgangsstaende`), nicht
+  eine je Zeile; das Frontend fragt über `shared/useVorgaenge.js` einmal je
+  Übersicht, höchstens 500 Projekte je Aufruf.
+- **Woraus:** Anfragen und Angebot über `project_number`; bestellt heißt eine
+  Bestellung in `ordered`/`delivered`/`completed` (eine zusammengeführte zählt
+  mit dem Status ihrer Sammelbestellung); geliefert über die
+  Verpackungspositionen der AB und Bestellungen — Lagerware und leere Hüllen
+  eines Splits zählen nicht; Rechnungen über `sales_quote_id`/`order_confirmation_id`,
+  ohne Entwurf, Storno und Stornobeleg.
+- **Rechte:** Der Endpunkt hängt am Dashboard-Router (modulübergreifend) und
+  prüft selbst: ohne Leserecht auf Verkauf **oder** Einkauf 403; berechnet,
+  überfällig und bezahlt nur mit Leserecht auf die Buchhaltung — sonst endet
+  der Stand vorher, dieselbe Grenze wie beim Reiter „Umsätze".
+- Stufen und Wörter gespiegelt in `vorgang.STUFEN` ↔ `belegStatus.VORGANG`;
+  `tests/test_vorgang.py` hält beide aneinander.
+
+**Wann ein Schritt den Vorgänger mitnimmt** — nur wo der Vorgänger sonst etwas
+Falsches behauptet:
+
+- **Das Angebot wird erst „Bestellt", wenn eine seiner Bestellungen bestellt
+  ist** (`vorgang.angebot_bestellt`, aufgerufen bei „Bestellt", bei einer
+  Sammelbestellung für jedes Angebot dahinter über `angebote_der_bestellung`).
+  Vorher setzte schon `convert-to-purchase-order` — also der
+  **Bestellentwurf** — den Status. Freigabe und neue Positionen bleiben trotzdem
+  gesperrt, sobald es irgendeine Bestellung gibt: die Sperre fragt die
+  Bestellungen (`vorgang.hat_bestellung`), nicht mehr den Status.
+- **Eine AB zu einer bestellten Bestellung ist „Bestätigt"**
+  (`vorgang.ab_bestaetigen`), auch eine, die „Bestellt" übernimmt
+  (`adopt_orphan_confirmation`) — die blieb vorher „Entwurf" — und die der
+  Schnellanlage, die „pending" anlegte. Aus `sent` heraus ebenfalls:
+  „Bestätigt" ist der weitere Stand (§5.9a).
+- Altbestand: `python -m scripts.repair_bestellstatus` (Probelauf ohne `--apply`).
 
 ---
 

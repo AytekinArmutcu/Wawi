@@ -58,7 +58,9 @@ class TestSalesQuoteVariantTotals:
     def test_ordered_quote_uses_selected_variant_only(self, fall):
         """Nach der Freigabe: 20.000 x 59,53 + 10.000 x 78,75 - nicht die Summe aller Varianten."""
         angebot = fall["d"].lesen(f"/api/sales-quotes/{fall['freigegeben']['id']}")
-        assert angebot["status"] == "ordered"
+        # Seit 2026-10-12 bleibt das Angebot beim Bestellentwurf "Freigegeben";
+        # "Bestellt" wird es erst beim echten Bestellen (tests/test_vorgang.py).
+        assert angebot["status"] == "approved"
         assert angebot["subtotal"] == pytest.approx(1978.1, abs=0.01)
         assert angebot["tax_amount"] == pytest.approx(375.84, abs=0.01)
         assert angebot["total_amount"] == pytest.approx(2353.94, abs=0.01)

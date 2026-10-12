@@ -21,6 +21,7 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
+    hat_bestellung,
     loeschen,
     lesbare, validiere_gegen,
     assert_keine_negativen_betraege,
@@ -955,6 +956,15 @@ async def add_sales_quote_item(quote_id: str, item_data: SalesQuoteItemCreate,
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
+    # Eine nachgeschobene Position kaeme in keine Bestellung - auch nicht in
+    # einen Bestellentwurf. Das Angebot steht dann noch auf "Freigegeben"
+    # (es wird erst beim Bestellen "Bestellt"), deshalb fragt die Sperre die
+    # Bestellungen selbst.
+    if await hat_bestellung(db, quote_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Zu diesem Angebot gibt es schon eine Bestellung - neue Positionen bitte als eigenes Angebot.",
+        )
 
     item = ensure_item_ids(await build_quote_item(db, item_data.model_dump()))
     # Artikel je Position verknuepfen oder anlegen - einmal, nicht je Versuch:
@@ -1085,6 +1095,15 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
             status_code=409,
             detail=(f"Angebot im Status '{quote['status']}' kann nicht erneut "
                     "freigegeben werden."),
+        )
+    # Bis 2026-10-12 hielt das der Status: schon der Bestellentwurf setzte das
+    # Angebot auf `ordered`. Jetzt bleibt es bis zum echten Bestellen
+    # `approved` - eine geaenderte Auswahl erreichte die angelegte Bestellung
+    # aber trotzdem nicht mehr.
+    if await hat_bestellung(db, quote_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Zu diesem Angebot gibt es schon eine Bestellung - es kann nicht erneut freigegeben werden.",
         )
 
     # Recalculate totals based on approved items
@@ -2400,7 +2419,10 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             await db.purchase_orders.insert_one(order)
             created_orders.append({"order_id": order["id"], "order_number": sub_order_number, "supplier_name": supplier_name or "Ohne Lieferant"})
     
-    await db.sales_quotes.update_one({"id": quote_id}, {"$set": {"status": "ordered", "updated_at": datetime.now(timezone.utc)}})
+    # Das Angebot bleibt hier "Freigegeben": angelegt ist erst ein
+    # Bestellentwurf. "Bestellt" wird es, wenn eine der Bestellungen wirklich
+    # bestellt ist (`purchase.py`, Statuswechsel auf `ordered`). Vorher stand
+    # das Angebot auf "Bestellt", waehrend beim Lieferanten noch nichts lag.
 
     if len(created_orders) == 1:
         result = {"message": "Quote converted to purchase order", "order_id": created_orders[0]["order_id"], "order_number": created_orders[0]["order_number"]}
