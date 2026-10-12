@@ -43,7 +43,7 @@ QUOTE_GESPERRT = GEMEINSAM_GESPERRT | {
     "quote_number", "project_number",
     "sales_inquiry_id", "purchase_inquiry_id",
     "copied_from_quote_id", "copied_from_quote_number",
-    "merged_into", "merged_from",
+    "merged_into", "merged_from", "status_vor_zusammenfuehrung",
     "approved", "approved_by", "approved_at",
 }
 

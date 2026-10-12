@@ -88,13 +88,25 @@ class TestPacklistAutoCreation:
             print(f"  customer_name: {item.get('customer_name')}")
     
     def test_03_packing_item_fields_structure(self, auth_headers):
-        """Test that packing items have expected fields for Laufzettel functionality"""
-        resp = requests.get(f"{BASE_URL}/api/packing-items", headers=auth_headers)
-        assert resp.status_code == 200
-        items = resp.json()
-        
-        if not items:
-            pytest.skip("No packing items found to verify structure")
+        """Test that packing items have expected fields for Laufzettel functionality
+
+        Bringt seine Verpackungsposition selbst mit (`lieferkette`). Vorher
+        pruefte er die erstbeste in der Datenbank und lebte von Resten anderer
+        Tests - seit die abgeraeumt werden (2026-10-12), sprang er aus.
+        """
+        from _testdaten import Testdaten, sitzung
+
+        daten = Testdaten(sitzung(), "TEST_PacklistLaufzettel")
+        try:
+            kette = daten.lieferkette(laufzettel={})
+            resp = requests.get(f"{BASE_URL}/api/packing-items", headers=auth_headers,
+                                params={"limit": 500})
+            assert resp.status_code == 200
+            items = [i for i in resp.json()
+                     if i.get("purchase_order_id") == kette["bestellung"]["id"]]
+        finally:
+            daten.aufraeumen()
+        assert items, "Keine Verpackungsposition zur eigenen Bestellung"
         
         item = items[0]
         # Check essential fields exist

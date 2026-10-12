@@ -38,6 +38,12 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Bestellung nur als Entwurf löschbar, Sammelbestellung gibt ihre Quellen frei – 2026-10-12
+- Einkaufsanfrage fragte zwei entfernte Endpunkte ab – 2026-10-12
+- Angebot und AB folgen dem echten Bestellen – 2026-10-12
+- Vorgangsstand neben jedem Beleg – 2026-10-12
+- Gleicher Status, gleiche Farbe, gleiches Wort – 2026-10-12
+- Ein Versand setzt den Beleg nicht mehr auf „versendet“ zurück (Audit-Befund #142) – 2026-10-12
 - Produkthistorie: Reiter „Historie“ am Produkt – 2026-10-07
 - Produkthistorie: Belegverlauf und Kennzahlen (Backend) – 2026-10-07
 - Gutschrift auf eine nicht gezählte Rechnung zieht nichts ab – 2026-10-07

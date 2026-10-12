@@ -14,6 +14,7 @@ import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
 import { useTableSort, SortableTh } from '../shared/useTableSort';
 import JahrFilter from '../shared/JahrFilter';
+import { statusKlasse, statusLabel } from '../shared/belegStatus';
 // Der Server liefert `gross_total` inklusive Klischeekosten und mit dem
 // tatsächlichen Steuerfall (steuerfreie Ausfuhr/EU). Die Clientformel in
 // InvoiceFormModal kennt beides nicht und dient nur noch dem Formular.
@@ -103,14 +104,10 @@ const EMPTY_FORM = {
   ...LEERER_VORGANGSBEZUG,
 };
 
-const statusOptions = [
-  { value: 'draft', label: 'Entwurf', color: 'badge-info' },
-  { value: 'sent', label: 'Versendet', color: 'badge-warning' },
-  { value: 'paid', label: 'Bezahlt', color: 'badge-success' },
-  { value: 'overdue', label: 'Überfällig', color: 'badge-error' },
-  { value: 'cancelled', label: 'Storniert', color: 'badge-error' },
-  { value: 'storniert', label: 'Storniert (SR)', color: 'badge-error' },
-];
+// Wort und Farbe aus `shared/belegStatus.js` - vorher war hier ein Entwurf
+// blau und „Versendet" gelb, überall sonst grau und blau.
+const statusOptions = ['draft', 'sent', 'paid', 'overdue', 'cancelled', 'storniert']
+  .map((value) => ({ value, label: statusLabel(value), color: statusKlasse(value) }));
 
 const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles, productSettings, deliveryNotes, orderConfirmations }) => {
   const [invoices, setInvoices] = useState([]);
@@ -178,7 +175,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
     return c ? (c.company_name || `${c.first_name} ${c.last_name}`) : 'Unbekannt';
   };
 
-  const getStatusBadge = (status) => statusOptions.find(s => s.value === status) || { label: status, color: 'badge-info' };
+  const getStatusBadge = (status) => statusOptions.find(s => s.value === status) || { label: statusLabel(status), color: statusKlasse(status) };
 
   // Sortiert wird der **angezeigte** Wert — beim Kunden also sein Name, nicht
   // die ID. Datumsfelder als ISO-String, das sortiert korrekt.
@@ -622,7 +619,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
                     </td>
                     <td>
                       {isStorniert ? (
-                        <span className="badge badge-error text-xs">Storniert</span>
+                        <span className={`badge ${statusKlasse('storniert')} text-xs`}>Storniert</span>
                       ) : isStorno ? (
                         <span className="badge badge-error text-xs">Stornorechnung</span>
                       ) : (
@@ -631,7 +628,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
                           title={invoice.status === 'paid'
                             ? 'Bezahlte Rechnungen sind gebucht — Korrekturen laufen über Storno oder Gutschrift'
                             : undefined}
-                          className={`badge ${statusBadge.color} border-none text-xs`} style={{ appearance: 'none', background: 'transparent' }}>
+                          className={`badge ${statusBadge.color} border-none text-xs`} style={{ appearance: 'none' }}>
                           {statusOptions.filter(o => o.value !== 'storniert').map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select>
                       )}

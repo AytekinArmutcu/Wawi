@@ -178,8 +178,13 @@ def session():
 #: Sammlungen, die in einer Testdatenbank leer bleiben - sie entstehen erst
 #: weit hinten im Ablauf (Fracht, Eingangsrechnung, Provision). Ohne je zwei
 #: Datensaetze koennte der Kappungs-Test dort nichts pruefen und wuerde
-#: uebersprungen; genau die Endpunkte waeren dann ungetestet.
+#: uebersprungen; genau die Endpunkte waeren dann ungetestet. Die AB gehoert
+#: seit 2026-10-12 dazu: vorher blieben aus anderen Tests Dutzende stehen,
+#: deren Bestellung geloescht war - die raeumt jetzt
+#: `_testdaten.bestellungen_direkt_entfernen` mit ab.
 DUENN = {
+    "order_confirmations": {"confirmation_number": MARKE, "customer_name": MARKE,
+                            "status": "draft", "items": []},
     "registered_freight": {"status": "angemeldet", "customer_name": MARKE},
     "incoming_invoices": {"invoice_number": MARKE, "supplier_name": MARKE},
     "commissions": {"partner_id": MARKE, "invoice_id": MARKE,

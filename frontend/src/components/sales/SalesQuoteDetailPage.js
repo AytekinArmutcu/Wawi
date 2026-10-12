@@ -15,6 +15,8 @@ import DecorateArticleModal from './quote/DecorateArticleModal';
 import NoteTemplateManager from './quote/NoteTemplateManager';
 import AddPositionModal from './quote/AddPositionModal';
 import Versandprotokoll from '../shared/Versandprotokoll';
+import { StatusBadge, VorgangBadge } from '../shared/StatusBadge';
+import { useVorgaenge } from '../shared/useVorgaenge';
 import QuoteItemCard from './quote/QuoteItemCard';
 import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
@@ -43,6 +45,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   );
 
   const [quote, setQuote] = useState(null);
+  const vorgaenge = useVorgaenge([quote?.project_number], quote?.status);
   const [articles, setArticles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
@@ -464,21 +467,10 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                   <option value="rejected">Abgelehnt</option>
                 </select>
               ) : (
-                <span className={`inline-block px-3 py-1 mt-1 rounded-full text-sm ${
-                  quote.status === 'draft' ? 'bg-gray-100 text-gray-800' :
-                  quote.status === 'sent' ? 'bg-blue-100 text-blue-800' :
-                  quote.status === 'accepted' ? 'bg-green-100 text-green-800' :
-                  quote.status === 'approved' ? 'bg-green-100 text-green-800' :
-                  quote.status === 'ordered' ? 'bg-teal-100 text-teal-800' :
-                  quote.status === 'rejected' ? 'bg-red-100 text-red-800' : 'bg-gray-100 text-gray-800'
-                }`}>
-                  {quote.status === 'draft' ? 'Entwurf' :
-                   quote.status === 'sent' ? 'Versendet' :
-                   quote.status === 'accepted' ? 'Angenommen' :
-                   quote.status === 'approved' ? 'Freigegeben' :
-                   quote.status === 'ordered' ? 'Bestellt' :
-                   quote.status === 'rejected' ? 'Abgelehnt' : quote.status}
-                </span>
+                <>
+                  <StatusBadge status={quote.status} form="detail" />
+                  <div className="mt-1"><VorgangBadge stufe={vorgaenge[quote.project_number]} /></div>
+                </>
               )}
             </div>
             <div>

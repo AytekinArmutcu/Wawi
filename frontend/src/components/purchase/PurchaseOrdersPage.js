@@ -7,11 +7,15 @@ import { useConfirm } from '../../hooks/useConfirm';
 import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import JahrFilter from '../shared/JahrFilter';
+import { statusLabel } from '../shared/belegStatus';
+import { StatusBadge, VorgangBadge } from '../shared/StatusBadge';
+import { useVorgaenge } from '../shared/useVorgaenge';
 const PurchaseOrdersPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const { toast } = useToast();
   const [orders, setOrders] = useState([]);
+  const vorgaenge = useVorgaenge(orders.map((o) => o.project_number));
   const [folders, setFolders] = useState([]);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -183,18 +187,8 @@ const PurchaseOrdersPage = ({ apiClient }) => {
   const sortedOrders = sort.sorted;
 
   // Status translation
-  const getStatusLabel = (status) => {
-    const labels = {
-      'draft': 'Entwurf',
-      'pending': 'Ausstehend',
-      'ordered': 'Bestellt',
-      'delivered': 'Geliefert',
-      'completed': 'Abgeschlossen',
-      'cancelled': 'Storniert',
-      'merged': 'Zusammengeführt'
-    };
-    return labels[status] || status;
-  };
+  // Wort aus `shared/belegStatus.js` - dasselbe wie auf jeder anderen Seite.
+  const getStatusLabel = statusLabel;
 
   if (loading) {
     return <div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div></div>;
@@ -317,7 +311,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
           onChange={(e) => setStatusFilter(e.target.value)}
         >
           <option value="all">Alle Status</option>
-          <option value="pending">Ausstehend</option>
+          <option value="pending">Offen</option>
           <option value="ordered">Bestellt</option>
           <option value="delivered">Geliefert</option>
           <option value="completed">Abgeschlossen</option>
@@ -460,7 +454,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                         <td className="py-2 px-4 text-sm">{order.items?.length || 0}</td>
                         <td className="py-2 px-4 text-sm font-semibold">{order.total_amount?.toFixed(2)} €</td>
                         <td className="py-2 px-4">
-                          <span className={`px-2 py-1 text-xs rounded ${order.status === 'draft' ? 'bg-gray-100 text-gray-800' : order.status === 'pending' ? 'bg-yellow-100 text-yellow-800' : order.status === 'ordered' ? 'bg-blue-100 text-blue-800' : order.status === 'delivered' ? 'bg-green-100 text-green-800' : order.status === 'merged' ? 'bg-orange-100 text-orange-800' : 'bg-gray-100 text-gray-800'}`}>{getStatusLabel(order.status)}</span>
+                          <><StatusBadge status={order.status} /><div className="mt-1"><VorgangBadge stufe={vorgaenge[order.project_number]} /></div></>
                         </td>
                         <td className="py-2 px-4 text-xs text-gray-500">
                           <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
@@ -545,7 +539,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                             <td className="py-3 px-4">{totalItems}</td>
                             <td className="py-3 px-4 font-semibold">{totalAmount.toFixed(2)} €</td>
                             <td className="py-3 px-4">
-                              <span className={`px-2 py-1 text-xs rounded ${order.status === 'draft' ? 'bg-gray-100 text-gray-800' : order.status === 'pending' ? 'bg-yellow-100 text-yellow-800' : order.status === 'ordered' ? 'bg-blue-100 text-blue-800' : order.status === 'delivered' ? 'bg-green-100 text-green-800' : order.status === 'merged' ? 'bg-orange-100 text-orange-800' : 'bg-gray-100 text-gray-800'}`}>{getStatusLabel(order.status)}</span>
+                              <><StatusBadge status={order.status} /><div className="mt-1"><VorgangBadge stufe={vorgaenge[order.project_number]} /></div></>
                             </td>
                             <td className="py-3 px-4 text-sm text-gray-600">
                               <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
@@ -601,7 +595,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                               <td className="py-3 px-4 cursor-pointer" onClick={() => navigate(`/purchase/orders/${order.id}`)}>{order.items?.length || 0}</td>
                               <td className="py-3 px-4 font-semibold cursor-pointer" onClick={() => navigate(`/purchase/orders/${order.id}`)}>{order.total_amount?.toFixed(2)} €</td>
                               <td className="py-3 px-4 cursor-pointer" onClick={() => navigate(`/purchase/orders/${order.id}`)}>
-                                <span className={`px-2 py-1 text-xs rounded ${order.status === 'pending' ? 'bg-yellow-100 text-yellow-800' : order.status === 'ordered' ? 'bg-blue-100 text-blue-800' : order.status === 'delivered' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>{getStatusLabel(order.status)}</span>
+                                <StatusBadge status={order.status} />
                               </td>
                               <td className="py-3 px-4 text-sm text-gray-600 cursor-pointer" onClick={() => navigate(`/purchase/orders/${order.id}`)}>
                                 <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
@@ -631,7 +625,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                                   <td className="py-2 px-4 text-sm text-gray-500">{child.items?.length || 0}</td>
                                   <td className="py-2 px-4 text-sm text-gray-500">{child.total_amount?.toFixed(2)} €</td>
                                   <td className="py-2 px-4">
-                                    <span className="px-2 py-1 text-xs rounded bg-orange-100 text-orange-800">{getStatusLabel(child.status)}</span>
+                                    <StatusBadge status={child.status} />
                                   </td>
                                   <td className="py-2 px-4 text-xs text-gray-400">
                                     <div>{new Date(child.created_at).toLocaleDateString('de-DE')}</div>
@@ -665,7 +659,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                               <td className="py-3 px-4">{order.items?.length || 0}</td>
                               <td className="py-3 px-4 font-semibold">{order.total_amount?.toFixed(2)} €</td>
                               <td className="py-3 px-4">
-                                <span className={`px-2 py-1 text-xs rounded ${order.status === 'pending' ? 'bg-yellow-100 text-yellow-800' : order.status === 'ordered' ? 'bg-blue-100 text-blue-800' : order.status === 'delivered' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>{getStatusLabel(order.status)}</span>
+                                <StatusBadge status={order.status} />
                               </td>
                               <td className="py-3 px-4 text-sm text-gray-600">
                                 <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>

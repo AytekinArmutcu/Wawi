@@ -9,6 +9,9 @@ import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSor
 import { useConfirm } from '../../hooks/useConfirm';
 import { useToast } from '../../hooks/use-toast';
 import JahrFilter from '../shared/JahrFilter';
+import { statusLabel } from '../shared/belegStatus';
+import { StatusBadge, VorgangBadge } from '../shared/StatusBadge';
+import { useVorgaenge } from '../shared/useVorgaenge';
 const SalesQuotesPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -24,6 +27,7 @@ const SalesQuotesPage = ({ apiClient }) => {
   const duplicateFrom = searchParams.get('duplicate');
   const stockArticleId = searchParams.get('stock_article');
   const [quotes, setQuotes] = useState([]);
+  const vorgaenge = useVorgaenge(quotes.map((q) => q.project_number));
   const [folders, setFolders] = useState([]);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -249,16 +253,6 @@ const SalesQuotesPage = ({ apiClient }) => {
     }
   };
 
-  const statusLabel = (status) => ({
-    draft: 'Entwurf', sent: 'Versendet', accepted: 'Angenommen', approved: 'Freigegeben',
-    ordered: 'Bestellt', rejected: 'Abgelehnt', merged: 'Zusammengeführt',
-  }[status] || status);
-
-  const statusClass = (status) => ({
-    draft: 'bg-gray-100 text-gray-800', sent: 'bg-blue-100 text-blue-800',
-    accepted: 'bg-green-100 text-green-800', rejected: 'bg-red-100 text-red-800',
-    merged: 'bg-orange-100 text-orange-800',
-  }[status] || 'bg-gray-100 text-gray-800');
 
   /**
    * Eine Zeile der Angebotsliste.
@@ -347,9 +341,8 @@ const SalesQuotesPage = ({ apiClient }) => {
         <td className="py-3 px-4">{quote.items?.length || 0}</td>
         <td className="py-3 px-4 font-semibold">{quote.total_amount?.toFixed(2)} €</td>
         <td className="py-3 px-4">
-          <span className={`px-2 py-1 text-xs rounded ${statusClass(quote.status)}`}>
-            {statusLabel(quote.status)}
-          </span>
+          <StatusBadge status={quote.status} />
+          <div className="mt-1"><VorgangBadge stufe={vorgaenge[quote.project_number]} /></div>
         </td>
         <td className="py-3 px-4">
           <span
@@ -544,6 +537,8 @@ const SalesQuotesPage = ({ apiClient }) => {
           <option value="draft">Entwurf</option>
           <option value="sent">Versendet</option>
           <option value="accepted">Angenommen</option>
+          <option value="approved">Freigegeben</option>
+          <option value="ordered">Bestellt</option>
           <option value="rejected">Abgelehnt</option>
           <option value="merged">Zusammengeführt</option>
         </select>

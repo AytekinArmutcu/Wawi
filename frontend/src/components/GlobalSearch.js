@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, FileText, ShoppingCart, Package, ClipboardCheck, X } from 'lucide-react';
 import apiClient from '../utils/apiClient';
+import { StatusBadge } from './shared/StatusBadge';
 
 const typeIcons = {
   sales_inquiry: <FileText className="h-4 w-4 text-blue-500" />,
@@ -87,7 +88,7 @@ const GlobalSearch = () => {
                   {r.customer_name && <span className="truncate">{r.customer_name}</span>}
                 </div>
               </div>
-              {r.status && <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 whitespace-nowrap">{r.status}</span>}
+              {r.status && <StatusBadge status={r.status} />}
             </button>
           ))}
         </div>

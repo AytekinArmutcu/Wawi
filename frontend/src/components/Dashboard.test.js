@@ -43,7 +43,10 @@ describe('Dashboard', () => {
     zeigen(client);
 
     expect(await screen.findByTestId('dashboard-ladefehler')).toBeInTheDocument();
-    expect(await screen.findByText(/Die Kennzahlen konnten nicht geladen werden\. Bitte/)).toBeInTheDocument();
+    // `findAll`: Radix legt den Toast-Text für Screenreader kurz ein zweites
+    // Mal an. Lief die Suite langsam, fand `findByText` beide und scheiterte -
+    // etwa jeder vierte Gesamtlauf, auch auf `main` (2026-10-12).
+    expect((await screen.findAllByText(/Die Kennzahlen konnten nicht geladen werden\. Bitte/)).length).toBeGreaterThan(0);
     expect(screen.queryByTestId('dashboard-ohne-kennzahlen')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Erneut laden/ }));

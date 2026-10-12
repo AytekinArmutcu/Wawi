@@ -1,4 +1,5 @@
 import React from 'react';
+import { StatusBadge } from '../../shared/StatusBadge';
 
 const DeliveryNoteSelectionModal = ({ deliveryNotes, customers, onSelect, onClose }) => {
   return (
@@ -57,7 +58,7 @@ const OrderConfirmationSelectionModal = ({ orderConfirmations, customers, onSele
                     </div>
                     <div className="text-right">
                       <div className="text-xs text-gray-400">{oc.created_at ? new Date(oc.created_at).toLocaleDateString('de-DE') : ''}</div>
-                      <span className={`text-xs px-2 py-0.5 rounded ${oc.status === 'confirmed' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>{oc.status === 'confirmed' ? 'Bestätigt' : oc.status === 'draft' ? 'Entwurf' : oc.status}</span>
+                      <StatusBadge status={oc.status} />
                     </div>
                   </div>
                 );

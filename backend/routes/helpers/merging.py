@@ -53,9 +53,18 @@ async def reserviere_quellen(collection, quellen: list, ziel_nummer: str,
     reserviert: list = []
 
     for quelle in quellen:
+        # Als Pipeline, damit der bisherige Status im selben Schritt in
+        # `status_vor_zusammenfuehrung` landet: wird die Sammelbestellung
+        # geloescht, kehrt jede Quelle in genau diesen Status zurueck
+        # (purchase._quellen_freigeben, 2026-10-12).
         vorher = await collection.find_one_and_update(
             {"id": quelle["id"], "merged_into": None, **status_filter},
-            {"$set": {"status": "merged", "merged_into": ziel_nummer, "updated_at": jetzt}},
+            [{"$set": {
+                "status_vor_zusammenfuehrung": "$status",
+                "status": "merged",
+                "merged_into": {"$literal": ziel_nummer},
+                "updated_at": {"$literal": jetzt},
+            }}],
             return_document=ReturnDocument.BEFORE,
         )
         if vorher is None:
@@ -84,5 +93,5 @@ async def gib_quellen_frei(collection, reserviert: list, ziel_nummer: str) -> No
                 "status": vorher.get("status"),
                 "merged_into": None,
                 "updated_at": vorher.get("updated_at"),
-            }},
+            }, "$unset": {"status_vor_zusammenfuehrung": ""}},
         )

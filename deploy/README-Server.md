@@ -405,10 +405,27 @@ Die derzeit relevanten:
 | `migrate_vertreter_ids` | Handelsvertreter am Kunden als ID statt als Name (AUDIT.md #85). Nicht eindeutige Namen bleiben stehen und werden aufgelistet | niedrig — ohne sie zeigt die Kundenmaske den alten Namen weiter an, eine Umbenennung zieht dort aber nicht nach |
 | `migrate_nutzer_ids` | E-Mail-Adressen an Belegen durch die Nutzer-ID ersetzen | mittel — der Altbestand bleibt auch ohne sie lesbar, aber die Adresse liegt bis dahin verstreut über ein Dutzend Sammlungen |
 | `cleanup_freight_docs` | Frachtdokumente ohne Fracht aus dem Upload-Volume entfernen (AUDIT.md #84). **Ohne `--apply` wird nur aufgelistet**, vorher sichern | mittel — Papiere gelöschter Frachten liegen sonst mit Namen und Unterschriften weiter im Volume und in jeder Sicherung |
+| `repair_versandstatus` | Belege zurückholen, die ein E-Mail-Versand auf „versendet“ zurückgesetzt hat (AUDIT.md #142). **Ohne `--apply` wird nur aufgelistet**, vorher sichern | **hoch** — eine bestellte Bestellung, die danach verschickt wurde, fehlt sonst in Wareneingang und Produktionsplan; eine bezahlte Rechnung steht wieder im Mahnwesen |
+| `repair_bestellstatus` | Angebote, die schon beim Bestellentwurf „Bestellt“ wurden, zurück auf „Freigegeben“ (und umgekehrt das Schatten-Angebot der Schnellanlage); ABs zu bestellten Bestellungen auf „Bestätigt“ (CLAUDE.md §5.14). **Ohne `--apply` wird nur aufgelistet** | mittel — nur die Anzeige; die Sperren hängen nicht mehr am Status. Nach `repair_versandstatus` laufen lassen |
 
 > `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
 > ausdrücklich stehen und listet sie am Ende auf. Sie zu löschen wäre Sache des
 > Betreibers — sie sind der einzige Hinweis darauf, wer gehandelt hat.
+
+> `repair_versandstatus` kennt den früheren Status nicht — er ist nirgends
+> gespeichert. Es setzt deshalb nur zurück, was der Beleg **selbst belegt**:
+> eine AB oder Lieferung zur Bestellung, die Freigabe am Angebot, Zahlungen,
+> Mahnung oder Storno an der Rechnung. Eine Bestellung ohne jede Spur geht auf
+> Entwurf zurück, alles andere ohne Spur bleibt „versendet“. Zeilen mit `?`
+> (etwa eine Rechnung, die per Haken als vollständig bezahlt gebucht wurde,
+> obwohl der Betrag nicht reicht) ändert das Skript nicht — die bitte von Hand
+> ansehen. Erst nach dem Update laufen lassen: vorher setzt der nächste Versand
+> die Belege gleich wieder zurück.
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.repair_versandstatus
+> docker exec wawi_backend python -m scripts.repair_versandstatus --apply
+> ```
 
 Auf einem **frisch aufgesetzten** Server mit leerer Datenbank gibt es nichts zu
 migrieren. Nach einem `mongorestore` aus Schritt 7 ebenfalls nicht, sofern die

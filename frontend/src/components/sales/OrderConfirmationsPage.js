@@ -8,6 +8,9 @@ import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '.
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import { openPdfInNewTab } from '../../utils/downloadFile';
 import JahrFilter from '../shared/JahrFilter';
+import { statusLabel } from '../shared/belegStatus';
+import { StatusBadge, VorgangBadge } from '../shared/StatusBadge';
+import { useVorgaenge } from '../shared/useVorgaenge';
 
 const OrderConfirmationsPage = ({ apiClient }) => {
   const navigate = useNavigate();
@@ -15,6 +18,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
   const confirm = useConfirm();
 
   const [confirmations, setConfirmations] = useState([]);
+  const vorgaenge = useVorgaenge(confirmations.map((c) => c.project_number));
   const [folders, setFolders] = useState([]);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -130,7 +134,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
       await loadConfirmations();
       toast({
         title: "Status aktualisiert",
-        description: `Status wurde auf ${newStatus === 'confirmed' ? 'Bestätigt' : newStatus} geändert`
+        description: `Status wurde auf „${statusLabel(newStatus)}" geändert`
       });
     } catch (error) {
       toast({
@@ -141,23 +145,13 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     }
   };
 
-  const getStatusBadge = (status) => {
-    const styles = {
-      draft: 'bg-gray-100 text-gray-800',
-      sent: 'bg-blue-100 text-blue-800',
-      confirmed: 'bg-green-100 text-green-800'
-    };
-    const labels = {
-      draft: 'Entwurf',
-      sent: 'Versendet',
-      confirmed: 'Bestätigt'
-    };
-    return (
-      <span className={`px-2 py-1 text-xs rounded ${styles[status] || 'bg-gray-100 text-gray-800'}`}>
-        {labels[status] || status}
-      </span>
-    );
-  };
+  // Wort und Farbe aus `shared/belegStatus.js`, darunter der Vorgangsstand.
+  const getStatusBadge = (confirmation) => (
+    <>
+      <StatusBadge status={confirmation.status} />
+      <div className="mt-1"><VorgangBadge stufe={vorgaenge[confirmation.project_number]} /></div>
+    </>
+  );
 
   const filteredConfirmations = confirmations.filter(c => {
     const searchMatch = !searchTerm ||
@@ -270,6 +264,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
           <option value="draft">Entwurf</option>
           <option value="sent">Versendet</option>
           <option value="confirmed">Bestätigt</option>
+          <option value="cancelled">Storniert</option>
         </select>
         <CreatorFilter
           users={users}
@@ -347,7 +342,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
                       <td className="py-3 px-4 text-right font-medium">
                         {new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(confirmation.total_amount)}
                       </td>
-                      <td className="py-3 px-4">{getStatusBadge(confirmation.status)}</td>
+                      <td className="py-3 px-4">{getStatusBadge(confirmation)}</td>
                       <td className="py-3 px-4">
                         <span
                           className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary/10 text-primary text-xs font-bold"

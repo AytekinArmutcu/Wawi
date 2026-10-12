@@ -18,6 +18,7 @@ import uuid
 
 import pytest
 import requests
+from _testdaten import bestellungen_direkt_entfernen
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
@@ -73,6 +74,7 @@ def _teardown(session, created):
         session.delete(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT)
     if created.get("order_id"):
         session.delete(f"{BASE_URL}/api/purchase-orders/{created['order_id']}", timeout=TIMEOUT)
+        bestellungen_direkt_entfernen([created["order_id"]])
     if created.get("supplier"):
         session.delete(f"{BASE_URL}/api/suppliers/{created['supplier']['id']}", timeout=TIMEOUT)
     if created.get("customer"):

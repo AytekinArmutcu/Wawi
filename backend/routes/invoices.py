@@ -37,7 +37,7 @@ from .helpers import (
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     invoice_gross, invoice_totals,
     auskunft, loeschen, mit_namen,
-    protokoll, protokolliere, pruefe_empfaenger,
+    markiere_versendet, protokoll, protokolliere, pruefe_empfaenger,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
     versandte_menge, ab_position_zur_verpackung, lade_bestellpositionen,
@@ -2835,10 +2835,10 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
         belegnummer=invoice.get("invoice_number"), empfaenger=recipient_email,
         herkunft=herkunft, betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, kunde_id=invoice.get("customer_id"))
-    await db.invoices.update_one(
-        {"id": invoice_id},
-        {"$set": {"status": "sent", "updated_at": datetime.now(timezone.utc)}}
-    )
+    # Nur ein Entwurf wird "versendet" (AUDIT.md #142). Eine bezahlte
+    # Rechnung als Kopie zu schicken, stellte sie sonst wieder offen ins
+    # Mahnwesen und hob die Sperre aus §5.6a auf.
+    await markiere_versendet(db, "invoice", invoice_id)
 
     return result
 

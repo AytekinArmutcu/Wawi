@@ -212,7 +212,8 @@ from .nutzer import (  # noqa: F401
 
 from .versand import (  # noqa: F401
     BELEGARTEN, DOMAIN, FREEMAIL, FREI, INTERN, STAMM,
-    domain_von, empfaenger_liste, erlaubte_adressen, herkunft_von, protokoll,
+    VERSAND_HEBT, domain_von, empfaenger_liste, erlaubte_adressen, herkunft_von,
+    markiere_versendet, protokoll,
     protokolliere, protokolliere_viele, pruefe_empfaenger,
     pruefe_empfaenger_liste,
 )
@@ -248,4 +249,14 @@ from .zahlen import (  # noqa: F401,E402
     NICHT_NEGATIV,
     assert_keine_negativen_betraege,
     negative_betraege,
+)
+
+from .vorgang import (  # noqa: F401,E402
+    BESTELLT,
+    STUFEN,
+    ab_bestaetigen,
+    angebot_bestellt,
+    angebote_der_bestellung,
+    hat_bestellung,
+    vorgangsstaende,
 )

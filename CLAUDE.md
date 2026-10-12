@@ -229,6 +229,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
 | `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
+| `belegStatus.js`, `StatusBadge.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus, `<StatusBadge>`, `<VorgangBadge>`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
 nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
@@ -389,6 +390,7 @@ hingen die Positionsanhänge (Druckdaten, §5.9) zudem an fremden Kundenablagen.
 | Projektnummer | erbt die der ersten Quelle | **eigene, neue** |
 | Positions-IDs | bleiben (Rückverfolgung in `resolve_confirmation_items`) | **neu vergeben** |
 | Quellen danach | Status `merged` + `merged_into` | genauso |
+| Sammelbeleg gelöscht | Quellen kommen in ihren alten Status zurück (§5.5d) | **noch nicht** — die Quellen bleiben `merged` |
 
 - **Freigegebene Angebote bleiben außen vor.** Die Freigabe hält je Position die
   gewählte Staffelmenge und Spezifikation fest (`selected_*`); beim Kombinieren
@@ -1093,12 +1095,61 @@ sonst ein Dokument zu einer Bestellung, die es im System noch nicht gibt.
 - Bei `merged` (in einer Sammelbestellung aufgegangen) und `cancelled` gibt es
   keinen der beiden Knöpfe.
 - Der Statuswechsel legt zusätzlich die **Auftragsbestätigung** an; die Rückfrage
-  im UI sagt das, sonst käme sie unangekündigt.
+  im UI sagt das, sonst käme sie unangekündigt. Er setzt außerdem das Angebot
+  auf „Bestellt" und eine übernommene AB auf „Bestätigt" (§5.14) — beim
+  Anlegen des Bestellentwurfs bleibt das Angebot „Freigegeben".
 - **Die Vorbedingung „Angebot muss freigegeben sein" wird vor dem Schreiben
   geprüft.** Vorher lief `update_one` zuerst und der `raise` danach: die
   Bestellung stand nach dem 400 auf „bestellt", ohne dass es eine AB gab, und
   ein zweiter Versuch nach der Freigabe tat gar nichts mehr, weil der Status
   schon passte.
+
+**Gelöscht wird nur ein Entwurf** (seit 2026-10-12). `DELETE
+/purchase-orders/{id}` (nur Admin) löscht eine Bestellung, solange sie `draft`
+oder `pending` ist (`purchase.LOESCHBARE_BESTELLSTATUS`) und nichts an ihr
+hängt; sonst 409 mit den Folgebelegen. Vorher löschte der Endpunkt
+bedingungslos: die AB zeigte danach ins Leere, die Verpackungspositionen
+verloren ihre Bestellung, `find_confirmation_for_order` und
+`resolve_confirmation_items` liefen ins Leere, und das Angebot blieb
+„Bestellt". Vorbild ist `delete_sales_quote`.
+
+| Folgebeleg | woran erkannt |
+|---|---|
+| AB | `order_confirmations.purchase_order_id` |
+| Verpackungspositionen | `packing_items.purchase_order_id` |
+| Lieferschein | `delivery_notes.purchase_order_id` |
+| Lieferungen im Produktionsplan | `items[].deliveries`, `delivered_quantity`, `total_delivered` |
+| Wareneingang | `received_quantity`, `sent_to_logistics`, `total_received`; dazu `sample_quantity` |
+
+- **Die AB nur über `purchase_order_id`**, nicht über
+  `find_confirmation_for_order`: dessen Rückfall findet eine herrenlose AB des
+  Angebots. Die hängt am Angebot, bleibt gültig und wird vom nächsten
+  „Bestellt" übernommen.
+- **Der Status allein genügt nicht.** `PUT` lässt „Bestellt" zurück auf
+  „Entwurf" zu; die AB und alles danach bleiben dabei stehen.
+- **Bedingt gelöscht** (`purchase._loeschfilter`): nur solange Status und
+  Positionen stehen wie geprüft, sonst 409. Die Positionsbedingung
+  (`_POSITION_MIT_WARE`) und die Meldung (`_ware_an_der_bestellung`) lesen
+  dieselben Felder; `tests/test_bestellung_loeschen.py` hält beide aneinander.
+- **Ein gelöschter Entwurf gibt das Angebot frei.** Die Sperren für Freigabe
+  und neue Positionen fragen die Bestellungen (`vorgang.hat_bestellung`,
+  §5.14), also ist das Angebot danach wieder bestellbar.
+- **Eine Quelle einer Sammelbestellung** (`merged_into`) ist nicht löschbar
+  (409 mit der Sammelbestellung).
+- **Eine Sammelbestellung gibt beim Löschen ihre Quellen frei**
+  (`_quellen_freigeben`, Antwort `freigegeben`). Jede kehrt in ihren Status
+  von vor dem Zusammenführen zurück. Den merkt sich `reserviere_quellen` seit
+  2026-10-12 in `status_vor_zusammenfuehrung`; ältere Quellen werden Entwurf,
+  denn bestellt war keine (`NICHT_KOMBINIERBARE_BESTELLSTATUS`). Erst löschen,
+  dann freigeben: scheitert die Freigabe, sind die Quellen nur blockiert.
+  Andersherum stünde dieselbe Ware in Sammelbestellung und Quelle zugleich im
+  Ablauf. Vorher blieben die Quellen für immer `merged`, ihr `merged_into`
+  zeigte ins Leere, und ihr Angebot blieb über `hat_bestellung` gesperrt.
+- **Tests:** Was die API nicht mehr löscht, räumt
+  `tests/_testdaten.bestellungen_direkt_entfernen` über die Datenbank ab, samt
+  AB, Verpackungspositionen und Lieferscheinen. `Testdaten.aufraeumen` ruft es
+  für jede abgelehnte Bestellung auf. Eigene Teardowns rufen es nach dem
+  API-Löschen auf (§8).
 
 ### 5.5e Woran die Auftragsbestätigung hängt
 
@@ -2091,6 +2142,43 @@ Antwort ging nur an einen von beiden.
 > Umstellung auf Listen ihn stillschweigend entschärft — und genau das soll er
 > verhindern.
 
+**Was der Versand am Beleg ändert** (seit 2026-10-12, AUDIT.md #142): Er
+setzt `sent_at` und hebt **nur einen Entwurf** auf `sent`
+(`versand.markiere_versendet`, Regel in `VERSAND_HEBT`). Jeder andere Status
+bleibt stehen.
+
+| Beleg | wird `sent` aus | bleibt z. B. |
+|---|---|---|
+| Angebot | `draft` | `approved`, `ordered`, `merged` |
+| AB | `draft`, `pending` | `confirmed`, `cancelled` |
+| Einkaufsanfrage | `draft`, `pending` | `quoted`, `ordered` |
+| Rechnung | `draft` | `paid`, `overdue`, `storniert` |
+| Bestellung | — (kennt `sent` nicht) | alles |
+
+Vorher schrieb jeder Versender `status: "sent"` ohne Bedingung. Eine Mail ist
+aber ein Ereignis, kein Schritt im Ablauf — und ein Beleg wird oft ein zweites
+Mal verschickt, als Kopie oder mit geänderter Adresse:
+
+- eine **bezahlte** Rechnung stand danach wieder offen im **Mahnwesen** (es
+  liest `sent`/`overdue`) und war wieder änderbar (§5.6a);
+- eine **bestellte** Bestellung fiel aus **Wareneingang und Produktionsplan**,
+  die nur `ordered`/`delivered` lesen — `sent` steht nicht einmal in
+  `PurchaseOrderStatus` (#78), das Bearbeiten scheiterte danach mit 422;
+- ein **freigegebenes** Angebot fiel zurück, „Bestellung erzeugen" und
+  „Bestellt" lehnten danach mit „muss zuerst freigegeben werden" ab.
+
+Die Bedingung steht **im Filter** des Updates, nicht in einem vorherigen
+Lesen: sonst überschriebe ein Versand eine Zahlung, die zwischen Lesen und
+Schreiben gebucht wurde. Neue Versender rufen `markiere_versendet` **nach**
+`assert_mail_versendet`; `tests/test_versandstatus.py` hält das per Sucher
+fest und meldet jedes andere `"status": "sent"` unter `routes/`.
+
+> **Altbestand:** `python -m scripts.repair_versandstatus` (im Container,
+> erst ohne `--apply`) holt Belege zurück, die der alte Versand verschoben
+> hat — aber nur, wo der Beleg selbst belegt, wie weit er war (Lieferung, AB,
+> Freigabe, Zahlung, Mahnung, Storno, Folgebeleg). Ohne Spur bleibt `sent`
+> stehen. Ablauf in `deploy/README-Server.md`, Abschnitt 8b.
+
 ---
 
 ### 5.10 Belegübersichten: Seitengrenze und Filter
@@ -2490,6 +2578,85 @@ Felder — gefüllte bleiben stehen):
 > bekommen beide denselben Satz in ihrer Sprache. Wer dort etwas anderes
 > braucht, schreibt es in die Notizen der Bestellung.
 
+### 5.14 Belegstatus: Wort, Farbe und Vorgangsstand
+
+Seit 2026-10-12. Vorher legte jeder Bildschirm Wort und Farbe eines Status
+selbst fest, an über einem Dutzend Stellen — Blau hieß im Verkauf
+„Versendet" und im Einkauf „Bestellt", die Liste der Einkaufsanfragen färbte
+jeden unbekannten Status **rot** (auch „Angeboten"), und Kunden-Belegverlauf
+und Suche zeigten den internen Schlüssel („ordered").
+
+**Wort und Farbe stehen nur in `frontend/src/components/shared/belegStatus.js`.**
+Angezeigt wird über `shared/StatusBadge.jsx` (`<StatusBadge status form="liste|detail">`).
+Die Farbe sagt, **wie weit** der Vorgang ist, nicht welche Belegart:
+
+| Ton | Farbe | Status |
+|---|---|---|
+| entwurf | grau | Entwurf |
+| offen | gelb | Offen (`pending` heißt **überall** „Offen"), In Prüfung |
+| unterwegs | blau | Versendet, Im Einkauf, Angeboten |
+| zugesagt | hellgrün | Freigegeben, Bestätigt, Angenommen |
+| bestellt | petrol | Bestellt |
+| geliefert | lila | Geliefert, Teilgeliefert |
+| erledigt | kräftig grün | Abgeschlossen, Bezahlt, Konvertiert, Geschlossen |
+| zusammengefuehrt | orange | Zusammengeführt |
+| abgebrochen | rot | Abgelehnt, Storniert, Überfällig |
+
+Ein **unbekannter** Status steht grau mit seinem Schlüssel da, nie rot.
+`tests/test_vorgang.py` sucht in allen Komponenten nach einer eigenen
+Zuordnung (`draft: 'bg-…'`, `=== 'draft' ? 'bg-…'`, `case 'draft': return …`,
+auch reine Wortlisten). Ausgenommen sind die Provisionen — dort heißt `paid`
+„Ausgezahlt", ein eigener Statussatz — und die Knopfbeschriftung der
+Schnellanlage. Logistik-Status (`offen`, `in_verpackung`, `versendet` der
+Verpackungspositionen, Fracht, Lieferschein) und die Verrechnung der
+Gutschrift haben eigene Schlüssel und sind **nicht** Teil davon.
+
+**Der Vorgangsstand** steht neben dem Belegstatus — in jeder Liste und auf
+jeder Detailseite von Verkaufsanfrage, Angebot, AB, Einkaufsanfrage und
+Bestellung sowie im Projektfenster („Vorgang: Bezahlt", Punkt statt Pille,
+`<VorgangBadge>`). Jeder Beleg behält seinen **eigenen** Status; der Stand sagt,
+wie weit der ganze Vorgang unter der Projektnummer ist:
+
+angefragt → angeboten → freigegeben → bestellt → teilgeliefert/geliefert →
+berechnet/überfällig → bezahlt, dazu abgelehnt und zusammengeführt.
+
+- **Berechnet, nie gespeichert** (`routes/helpers/vorgang.vorgangsstand`,
+  `GET /api/vorgaenge?projekte=…`). Den Stand in jeden Beleg zu schreiben hieße,
+  dass jeder spätere Schritt alle Belege davor kennen und anfassen muss — die
+  Verkettung, die beim Versand (AUDIT.md #142) Belege falsch zurückgesetzt hat.
+- **Eine Abfrage je Sammlung für viele Projekte** (`vorgangsstaende`), nicht
+  eine je Zeile; das Frontend fragt über `shared/useVorgaenge.js` einmal je
+  Übersicht, höchstens 500 Projekte je Aufruf.
+- **Woraus:** Anfragen und Angebot über `project_number`; bestellt heißt eine
+  Bestellung in `ordered`/`delivered`/`completed` (eine zusammengeführte zählt
+  mit dem Status ihrer Sammelbestellung); geliefert über die
+  Verpackungspositionen der AB und Bestellungen — Lagerware und leere Hüllen
+  eines Splits zählen nicht; Rechnungen über `sales_quote_id`/`order_confirmation_id`,
+  ohne Entwurf, Storno und Stornobeleg.
+- **Rechte:** Der Endpunkt hängt am Dashboard-Router (modulübergreifend) und
+  prüft selbst: ohne Leserecht auf Verkauf **oder** Einkauf 403; berechnet,
+  überfällig und bezahlt nur mit Leserecht auf die Buchhaltung — sonst endet
+  der Stand vorher, dieselbe Grenze wie beim Reiter „Umsätze".
+- Stufen und Wörter gespiegelt in `vorgang.STUFEN` ↔ `belegStatus.VORGANG`;
+  `tests/test_vorgang.py` hält beide aneinander.
+
+**Wann ein Schritt den Vorgänger mitnimmt** — nur wo der Vorgänger sonst etwas
+Falsches behauptet:
+
+- **Das Angebot wird erst „Bestellt", wenn eine seiner Bestellungen bestellt
+  ist** (`vorgang.angebot_bestellt`, aufgerufen bei „Bestellt", bei einer
+  Sammelbestellung für jedes Angebot dahinter über `angebote_der_bestellung`).
+  Vorher setzte schon `convert-to-purchase-order` — also der
+  **Bestellentwurf** — den Status. Freigabe und neue Positionen bleiben trotzdem
+  gesperrt, sobald es irgendeine Bestellung gibt: die Sperre fragt die
+  Bestellungen (`vorgang.hat_bestellung`), nicht mehr den Status.
+- **Eine AB zu einer bestellten Bestellung ist „Bestätigt"**
+  (`vorgang.ab_bestaetigen`), auch eine, die „Bestellt" übernimmt
+  (`adopt_orphan_confirmation`) — die blieb vorher „Entwurf" — und die der
+  Schnellanlage, die „pending" anlegte. Aus `sent` heraus ebenfalls:
+  „Bestätigt" ist der weitere Stand (§5.9a).
+- Altbestand: `python -m scripts.repair_bestellstatus` (Probelauf ohne `--apply`).
+
 ---
 
 ## 6. MongoDB-Collections
@@ -2724,6 +2891,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Wahrheitstests (`NotImplementedError`). Immer `get_db() if db is None else db`.
 - **Legacy-Pfad `/app/…`**: Testdateien und PRD-Einträge referenzieren die alte
   Emergent-Sandbox (`/app/backend/…`). Lokal entspricht das dem Repo-Root.
+- **Wer einen Endpunkt entfernt, entfernt auch seine Aufrufer.**
+  `tests/test_frontend_api_pfade.py` prüft jedes `apiClient.<methode>('/…')`
+  mit festem Pfad gegen die Routen des Backends. Anlass: die
+  Einkaufsanfrage-Detailseite fragte bis 2026-10-12 zwei Endpunkte ab, die
+  seit Februar 2026 nicht mehr existierten — der 404 wurde abgefangen und fiel
+  nur als rote Zeile in der Browser-Konsole auf.
 - **Sicherheits-Header gibt es auch ohne Caddy** (seit 2026-09-25, AUDIT.md #108).
   `utils/sicherheits_header.SicherheitsHeader` (Backend) und `frontend/nginx.conf`
   setzen dieselben Werte wie der `header`-Block im Caddyfile. Einzige Abweichung:
@@ -2995,6 +3168,12 @@ jedem Pull Request und jedem Push auf `main`.
   - `merken(pfad)` und `aufraeumen()`: abgeräumt wird in umgekehrter
     Reihenfolge über die API. Was die API absichtlich nicht löscht (ein
     bestelltes Angebot, eine bezahlte Rechnung), bleibt mit der Marke stehen.
+  - Ausnahme Bestellungen (seit 2026-10-12): eine, die die API ablehnt
+    (bestellt, zusammengeführt, mit Folgebelegen, §5.5d), geht samt AB,
+    Verpackungspositionen und Lieferscheinen über die Datenbank
+    (`bestellungen_direkt_entfernen`, braucht `MONGO_URL`/`DB_NAME` wie das
+    Backend). **Wer ohne `Testdaten` bestellt, ruft es im eigenen Teardown
+    nach dem API-Löschen auf.**
 
   Bis 2026-09-28 wählte die CI 205 solcher Altlasten aus der Emergent-Zeit
   über eine Liste ab. Sie sind umgebaut oder, wo abgedeckt, entfernt; die
