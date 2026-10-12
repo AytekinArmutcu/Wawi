@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { Plus, Trash2, Package, Pencil, Check, X } from 'lucide-react';
+import { Trash2, Package, Pencil, Check, X } from 'lucide-react';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 
-/** Genau 7 Ziffern — dieselbe Regel prüft der Server (helpers/artikelnummer). */
-const SIEBEN_ZIFFERN = /^\d{7}$/;
+/** Frei wählbar, höchstens 40 Zeichen (seit 2026-10-12, vorher genau 7 Ziffern).
+ *  Hier nur Leer und Länge als Hilfe beim Tippen; was sonst nicht geht
+ *  (Tab, unsichtbare Zeichen) und ob die Nummer frei ist, sagt der Server
+ *  (helpers/artikelnummer) - die Meldung erscheint als Toast. */
+const MAX_LAENGE = 40;
 
 /** Die Artikelnummer mit Stift zum Ändern. Ob sie frei ist, weiß nur der
  *  Server: er antwortet mit 409 und nennt das Produkt, das sie schon trägt. */
@@ -14,7 +17,8 @@ const Artikelnummer = ({ variant, onChangeNumber }) => {
   const [bearbeiten, setBearbeiten] = useState(false);
   const [wert, setWert] = useState(nummer);
   const [speichert, setSpeichert] = useState(false);
-  const gueltig = SIEBEN_ZIFFERN.test(wert.trim());
+  const zeichen = [...wert.trim()].length;
+  const gueltig = zeichen > 0 && zeichen <= MAX_LAENGE;
 
   if (!bearbeiten) {
     return (
@@ -40,8 +44,8 @@ const Artikelnummer = ({ variant, onChangeNumber }) => {
   return (
     <div>
       <div className="flex items-center gap-2">
-        <Input value={wert} onChange={(e) => setWert(e.target.value)} maxLength={7} inputMode="numeric"
-          className="w-32 font-semibold" autoFocus
+        <Input value={wert} onChange={(e) => setWert(e.target.value)} maxLength={MAX_LAENGE}
+          className="w-64 font-semibold" autoFocus
           onKeyDown={(e) => { if (e.key === 'Enter') speichern(); if (e.key === 'Escape') setBearbeiten(false); }}
           data-testid={`variant-number-input-${variant.id}`} />
         <Button size="sm" onClick={speichern} disabled={!gueltig || speichert} data-testid={`variant-number-save-${variant.id}`}>
@@ -52,25 +56,26 @@ const Artikelnummer = ({ variant, onChangeNumber }) => {
         </Button>
       </div>
       <p className={`text-xs mt-1 ${gueltig || !wert ? 'text-gray-500' : 'text-red-600'}`}>
-        Genau 7 Ziffern. Offene Anfragen und Angebote übernehmen die neue Nummer, bestellte und berechnete Belege behalten die alte.
+        Frei wählbar, höchstens {MAX_LAENGE} Zeichen, nicht doppelt (auch nicht in anderer Groß-/Kleinschreibung).
+        Offene Anfragen und Angebote übernehmen die neue Nummer, bestellte und berechnete Belege behalten die alte.
       </p>
     </div>
   );
 };
 
-const ArticleVariantsTab = ({ article, productSettings, onAddVariant, onDeleteVariant, onChangeNumber }) => {
+/**
+ * Artikel (Varianten) eines Produkts. Angelegt werden sie nicht hier, sondern
+ * automatisch aus Anfragen und Angeboten (`_auto_link_articles`); den Knopf
+ * „Neuen Artikel erstellen“ samt Dialog gibt es seit 2026-10-12 nicht mehr.
+ */
+const ArticleVariantsTab = ({ article, productSettings, onDeleteVariant, onChangeNumber }) => {
   // Druckseiten und Farbanzahl sind Options-Slugs aus Einstellungen → Produkt
   // (z. B. `ds1`, `fz2`). Ohne Auflösung stand hier jeder Wert außer `one_sided`
   // als „Beidseitig" und die Farbanzahl als roher Slug.
   const resolveProperty = createPropertyResolver(productSettings);
   return (
   <div className="space-y-6">
-    <div className="flex justify-between items-center">
-      <h3 className="text-lg font-semibold">Artikel</h3>
-      <Button onClick={onAddVariant} data-testid="add-variant-btn">
-        <Plus className="h-4 w-4 mr-2" />Neuen Artikel erstellen
-      </Button>
-    </div>
+    <h3 className="text-lg font-semibold">Artikel</h3>
 
     {article.variants && article.variants.length > 0 ? (
       <div className="grid grid-cols-1 gap-4">
@@ -131,8 +136,7 @@ const ArticleVariantsTab = ({ article, productSettings, onAddVariant, onDeleteVa
         <div className="card-body text-center py-12">
           <Package className="h-16 w-16 mx-auto mb-4 text-gray-300" />
           <h3 className="text-lg font-medium text-gray-900 mb-2">Keine Artikel</h3>
-          <p className="text-gray-500 mb-4">Erstellen Sie Artikel mit spezifischen Eigenschaften</p>
-          <Button onClick={onAddVariant}><Plus className="h-4 w-4 mr-2" />Ersten Artikel erstellen</Button>
+          <p className="text-gray-500">Artikel entstehen automatisch, sobald das Produkt in einer Anfrage oder einem Angebot verwendet wird.</p>
         </div>
       </div>
       )}

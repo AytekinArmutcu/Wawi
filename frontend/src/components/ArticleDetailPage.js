@@ -6,7 +6,6 @@ import { ArrowLeft, Edit, Save, X, Trash2 } from 'lucide-react';
 import useArticleDetail from './article-detail/useArticleDetail';
 import ArticleDetailsTab from './article-detail/ArticleDetailsTab';
 import ArticleVariantsTab from './article-detail/ArticleVariantsTab';
-import ArticleVariantModal from './article-detail/ArticleVariantModal';
 import ArticleHistoryTab from './article-detail/ArticleHistoryTab';
 
 const TABS = [
@@ -93,19 +92,13 @@ const ArticleDetailPage = ({ apiClient }) => {
       {/* Variants Tab */}
       {ad.activeTab === 'variants' && (
         <ArticleVariantsTab article={ad.article} productSettings={ad.productSettings}
-          onAddVariant={() => ad.setShowVariantModal(true)} onDeleteVariant={ad.deleteVariant}
+          onDeleteVariant={ad.deleteVariant}
           onChangeNumber={ad.changeVariantNumber} />
       )}
 
       {/* History Tab */}
       {ad.activeTab === 'history' && !ad.isNewArticle && (
         <ArticleHistoryTab articleId={articleId} apiClient={apiClient} toast={toast} />
-      )}
-
-      {/* Variant Modal */}
-      {ad.showVariantModal && (
-        <ArticleVariantModal article={ad.article} variantForm={ad.variantForm} setVariantForm={ad.setVariantForm}
-          productSettings={ad.productSettings} onSave={ad.addVariant} onClose={() => ad.setShowVariantModal(false)} />
       )}
     </div>
   );

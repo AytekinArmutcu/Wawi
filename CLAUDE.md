@@ -578,13 +578,20 @@ denselben Zähler anlegen.
   geändert, läuft die Reihe weiter, statt bei 1 neu zu beginnen und alte
   Nummern zu spiegeln.
 
-**Die Artikelnummer** (`articles.variants[].article_number_7`, 7 Ziffern) ist
-kein Zähler, sie wird zufällig vergeben. Seit 2026-10-07 lässt sie sich im
-Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
+**Die Artikelnummer** (`articles.variants[].article_number_7`) ist kein
+Zähler, sie wird zufällig als 7 Ziffern vergeben. Seit 2026-10-07 lässt sie
+sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
 `PUT /articles/{id}/variants/{variant_id}/number`). Regeln in
 `routes/helpers/artikelnummer.py`:
-- genau 7 Ziffern (422), über alle Produkte nur einmal (409, mit dem Produkt,
-  das sie trägt), geprüft vor und nach dem Schreiben;
+- **frei wählbar** (seit 2026-10-12, vorher genau 7 Ziffern): Buchstaben,
+  Zeichen, Leerzeichen, höchstens `MAX_LAENGE` = 40 Zeichen, außen
+  bereinigt; leer, zu lang oder mit Steuer-/unsichtbaren Zeichen gibt 422.
+  Der Feldname `article_number_7` bleibt;
+- über alle Produkte nur einmal, **ohne Rücksicht auf Groß-/Kleinschreibung**
+  („AB-100“ = „ab-100“, gespeichert wie eingegeben): 409 mit dem Produkt,
+  das sie trägt, geprüft vor und nach dem Schreiben. Gesucht wird per Regex
+  mit maskierten Sonderzeichen (`re.escape`), entschieden über
+  `artikelnummer.schluessel`;
 - offene Belege ziehen nach (`OFFENE_BELEGE`: Verkaufsanfrage außer
   `converted`, Einkaufsanfrage `pending`/`sent`, Angebot `draft`/`sent`),
   ebenso die Stammkopien (`STAMM_KOPIEN`: Lagerware, Muster, Schmückungen);
@@ -2801,6 +2808,8 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`), der Steuersatz
   (`utils/tax.resolve_tax_case` ↔ `frontend/src/utils/taxRate.js`) und die
   DATEV-Kontenvorbelegung (`routes/helpers/datev.py` ↔ `settings/BusinessRulesPage.js`)
+  und die Transportkombinationen (`services/transport_kombinationen.py` ↔
+  `sales/quote/transportKombinationen.js`, hier ist das **JS die Vorlage**)
   existieren doppelt. Änderungen immer beidseitig.
 - **Zahlen an die Make-Webhooks gehen als Text mit Komma** (seit
   2026-09-28): „12,5“ statt 12.5. Preiskalkulation über
@@ -2810,6 +2819,20 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   über `utils/format.komma_text` (zwei Nachkommastellen). Vorher gingen nur
   `druckkosten`, `extra_beutel_wert` und das Gewicht aus dem Dialog so raus.
   Eingabe und Speicherung sind unberührt. `tests/test_webhook_komma.py`.
+- **Die automatische Transportkalkulation schickt, was der Dialog schickt**
+  (seit 2026-10-07). Nach „Einkaufsanfrage → Angebot“ ruft
+  `purchase._auto_calculate_transport` den Webhook mit denselben
+  Kombinationen, Labels und Feldern (`gewicht_kg`, `warenwert_eur`) wie
+  `useTransportCalculator`; die Regel steht in
+  `sales/quote/transportKombinationen.js`, gespiegelt in
+  `services/transport_kombinationen.py`. Vorher war das Gewicht 1.000-fach
+  zu klein (`weight_per_1000` als Gramm gelesen), jede Position kam nur mit
+  einer Menge, und der Dialog fand die Ergebnisse über `titel == label` nie
+  wieder. Auch Kombinationen ab der Frei-Haus-Grenze gehen an Make (seit
+  2026-10-12, wie im Dialog); frei Haus markiert erst die Anzeige über den
+  Warenwert. Das Kundenkennzeichen `frei_haus` spielt hier keine Rolle.
+  `tests/test_transport_kombinationen.py` (beide
+  Seiten über Node), `tests/test_transport_automatik.py` (Make als Attrappe).
 - **Maße, Stärken und Gewichte im Beleg über `utils/format.masszahl`**
   (seit 2026-09-28): „89“ statt „89.0“, „12,5“ statt „12.5“. Das Modell führt
   Maße als Kommazahl; roh eingesetzt stand „89.0 x 67.0 mm / HDPE 78.0 µ“ auf
