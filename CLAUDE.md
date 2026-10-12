@@ -229,7 +229,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
 | `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
-| `belegStatus.js`, `StatusBadge.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus, `<StatusBadge>`, `<VorgangBadge>`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
+| `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
 nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
@@ -2738,14 +2738,23 @@ Schnellanlage. Logistik-Status (`offen`, `in_verpackung`, `versendet` der
 Verpackungspositionen, Fracht, Lieferschein) und die Verrechnung der
 Gutschrift haben eigene Schlüssel und sind **nicht** Teil davon.
 
-**Der Vorgangsstand** steht neben dem Belegstatus — in jeder Liste und auf
+**Der Vorgangsstand ist seit 2026-10-13 die Pille** in jeder Liste und auf
 jeder Detailseite von Verkaufsanfrage, Angebot, AB, Einkaufsanfrage und
-Bestellung sowie im Projektfenster („Vorgang: Bezahlt", Punkt statt Pille,
-`<VorgangBadge>`). Jeder Beleg behält seinen **eigenen** Status; der Stand sagt,
-wie weit der ganze Vorgang unter der Projektnummer ist:
+Bestellung sowie im Projektfenster; der Belegstatus steht klein darunter
+(`shared/BelegStatus.jsx`). Jeder Beleg behält seinen **eigenen** Status; der
+Stand sagt, wie weit der ganze Vorgang unter der Projektnummer ist:
 
-angefragt → angeboten → freigegeben → bestellt → teilgeliefert/geliefert →
-berechnet/überfällig → bezahlt, dazu abgelehnt und zusammengeführt.
+angefragt → im Einkauf → Angebot in Arbeit → angeboten → freigegeben →
+bestellt → teilgeliefert/geliefert → berechnet/überfällig → bezahlt, dazu
+abgelehnt und zusammengeführt. Die Reihenfolge der Schlüssel in
+`vorgang.STUFEN` ist die Treppe, das Frontend sortiert danach.
+
+- **Vorne entscheiden die Angebote.** Ein aktives Angebot `sent` ist
+  „angeboten“, auch neben einem Entwurf; nur Entwürfe sind „Angebot in
+  Arbeit“; sind alle raus, bleibt es „abgelehnt“/„zusammengeführt“.
+- **Der Einkauf zählt nur ohne jedes Angebot:** „Im Einkauf“, sobald eine
+  Einkaufsanfrage `sent`, `quoted` oder `ordered` ist
+  (`vorgang.EINKAUF_UNTERWEGS`); `draft`/`pending` bleiben „angefragt“.
 
 - **Berechnet, nie gespeichert** (`routes/helpers/vorgang.vorgangsstand`,
   `GET /api/vorgaenge?projekte=…`). Den Stand in jeden Beleg zu schreiben hieße,

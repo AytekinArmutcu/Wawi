@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Vorgang als Statuspille, feinere Treppe vorne – 2026-10-13
 - Produkthistorie: Artikel durchsuchbar wählen – 2026-10-12
 - Arbeitsseiten ohne Einstellungsrecht: Nachschlagedaten lesbar, Seiten reißen nicht mehr ab – 2026-10-12
 - Reiter „Artikel“ mit Suche und Template-Werten, Template lesbar für alle – 2026-10-12

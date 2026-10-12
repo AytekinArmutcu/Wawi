@@ -9,8 +9,8 @@ import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSor
 import { useConfirm } from '../../hooks/useConfirm';
 import { useToast } from '../../hooks/use-toast';
 import JahrFilter from '../shared/JahrFilter';
-import { statusLabel } from '../shared/belegStatus';
-import { StatusBadge, VorgangBadge } from '../shared/StatusBadge';
+import { statusLabel, statusSortwert } from '../shared/belegStatus';
+import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 const SalesQuotesPage = ({ apiClient }) => {
   const navigate = useNavigate();
@@ -167,7 +167,7 @@ const SalesQuotesPage = ({ apiClient }) => {
     folder: (q) => folders.find((f) => f.id === q.folder_id)?.name,
     positions: (q) => q.items?.length || 0,
     total: (q) => q.total_amount || 0,
-    status: (q) => q.status,
+    status: (q) => statusSortwert(vorgaenge, q),
     creator: (q) => creatorSortName(users, q.created_by),
     running_sheet: (q) => (q.has_running_sheet ? 0 : 1),
     created: (q) => q.created_at,
@@ -341,8 +341,7 @@ const SalesQuotesPage = ({ apiClient }) => {
         <td className="py-3 px-4">{quote.items?.length || 0}</td>
         <td className="py-3 px-4 font-semibold">{quote.total_amount?.toFixed(2)} €</td>
         <td className="py-3 px-4">
-          <StatusBadge status={quote.status} />
-          <div className="mt-1"><VorgangBadge stufe={vorgaenge[quote.project_number]} /></div>
+          <BelegStatus status={quote.status} stufe={vorgaenge[quote.project_number]} projekt={quote.project_number} belegart="Angebot" />
         </td>
         <td className="py-3 px-4">
           <span
@@ -533,7 +532,7 @@ const SalesQuotesPage = ({ apiClient }) => {
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
-          <option value="all">Alle Status</option>
+          <option value="all">Alle Belegstatus</option>
           <option value="draft">Entwurf</option>
           <option value="sent">Versendet</option>
           <option value="accepted">Angenommen</option>

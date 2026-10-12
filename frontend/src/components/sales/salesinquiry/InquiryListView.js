@@ -6,7 +6,8 @@ import { Input } from '../../ui/input';
 import { CreatorFilter, matchesCreatorFilter } from '../../shared/CreatorFilter';
 import { getUserShortName } from './InquiryFormHelpers';
 import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTableSort';
-import { StatusBadge, VorgangBadge } from '../../shared/StatusBadge';
+import { BelegStatus } from '../../shared/BelegStatusFeld';
+import { statusSortwert } from '../../shared/belegStatus';
 import { useVorgaenge } from '../../shared/useVorgaenge';
 
 export const InquiryListView = ({
@@ -41,7 +42,7 @@ export const InquiryListView = ({
     customer: (i) => i.customer_name,
     folder: (i) => folders.find((f) => f.id === i.folder_id)?.name,
     positions: (i) => i.items?.length || 0,
-    status: (i) => i.status,
+    status: (i) => statusSortwert(vorgaenge, i),
     created: (i) => i.created_at,
     creator: (i) => creatorSortName(users, i.created_by),
   }, 'created', 'desc');
@@ -184,8 +185,7 @@ export const InquiryListView = ({
                     className="py-4 px-6 cursor-pointer"
                     onClick={() => navigate(`/sales/inquiries/${inquiry.id}`)}
                   >
-                    <StatusBadge status={inquiry.status} />
-                    <div className="mt-1"><VorgangBadge stufe={vorgaenge[inquiry.project_number]} /></div>
+                    <BelegStatus status={inquiry.status} stufe={vorgaenge[inquiry.project_number]} projekt={inquiry.project_number} belegart="Anfrage" />
                   </td>
                   <td
                     className="py-4 px-6 text-sm text-gray-600 cursor-pointer"

@@ -1,5 +1,5 @@
 import React from 'react';
-import { StatusBadge, VorgangBadge } from '../../shared/StatusBadge';
+import { BelegStatus } from '../../shared/BelegStatusFeld';
 import { useVorgaenge } from '../../shared/useVorgaenge';
 
 const SalesInquiryStatusCard = ({ inquiry }) => {
@@ -10,8 +10,7 @@ const SalesInquiryStatusCard = ({ inquiry }) => {
       <div className="grid grid-cols-4 gap-4">
         <div>
           <p className="text-sm text-gray-600">Status</p>
-          <StatusBadge status={inquiry.status} form="detail" />
-          <div className="mt-1"><VorgangBadge stufe={vorgaenge[inquiry.project_number]} /></div>
+          <BelegStatus status={inquiry.status} stufe={vorgaenge[inquiry.project_number]} projekt={inquiry.project_number} belegart="Anfrage" form="detail" />
         </div>
         <div>
           <p className="text-sm text-gray-600">Erstellt am</p>

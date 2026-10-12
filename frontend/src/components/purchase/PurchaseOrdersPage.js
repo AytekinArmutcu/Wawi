@@ -7,8 +7,9 @@ import { useConfirm } from '../../hooks/useConfirm';
 import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import JahrFilter from '../shared/JahrFilter';
-import { statusLabel } from '../shared/belegStatus';
-import { StatusBadge, VorgangBadge } from '../shared/StatusBadge';
+import { statusLabel, statusSortwert } from '../shared/belegStatus';
+import { StatusBadge } from '../shared/StatusBadge';
+import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 const PurchaseOrdersPage = ({ apiClient }) => {
   const navigate = useNavigate();
@@ -180,7 +181,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
     folder: (o) => folders.find((f) => f.id === o.folder_id)?.name,
     positions: (o) => o.items?.length || 0,
     total: (o) => o.total_amount || 0,
-    status: (o) => o.status,
+    status: (o) => statusSortwert(vorgaenge, o),
     created: (o) => o.created_at,
     creator: (o) => creatorSortName(users, o.created_by),
   }, 'created', 'desc');
@@ -310,7 +311,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
-          <option value="all">Alle Status</option>
+          <option value="all">Alle Belegstatus</option>
           <option value="pending">Offen</option>
           <option value="ordered">Bestellt</option>
           <option value="delivered">Geliefert</option>
@@ -454,7 +455,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                         <td className="py-2 px-4 text-sm">{order.items?.length || 0}</td>
                         <td className="py-2 px-4 text-sm font-semibold">{order.total_amount?.toFixed(2)} €</td>
                         <td className="py-2 px-4">
-                          <><StatusBadge status={order.status} /><div className="mt-1"><VorgangBadge stufe={vorgaenge[order.project_number]} /></div></>
+                          <BelegStatus status={order.status} stufe={vorgaenge[order.project_number]} projekt={order.project_number} belegart="Bestellung" />
                         </td>
                         <td className="py-2 px-4 text-xs text-gray-500">
                           <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
@@ -539,7 +540,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                             <td className="py-3 px-4">{totalItems}</td>
                             <td className="py-3 px-4 font-semibold">{totalAmount.toFixed(2)} €</td>
                             <td className="py-3 px-4">
-                              <><StatusBadge status={order.status} /><div className="mt-1"><VorgangBadge stufe={vorgaenge[order.project_number]} /></div></>
+                              <BelegStatus status={order.status} stufe={vorgaenge[order.project_number]} projekt={order.project_number} belegart="Bestellung" />
                             </td>
                             <td className="py-3 px-4 text-sm text-gray-600">
                               <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>

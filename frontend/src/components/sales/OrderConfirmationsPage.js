@@ -8,8 +8,8 @@ import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '.
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import { openPdfInNewTab } from '../../utils/downloadFile';
 import JahrFilter from '../shared/JahrFilter';
-import { statusLabel } from '../shared/belegStatus';
-import { StatusBadge, VorgangBadge } from '../shared/StatusBadge';
+import { statusLabel, statusSortwert } from '../shared/belegStatus';
+import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 
 const OrderConfirmationsPage = ({ apiClient }) => {
@@ -145,11 +145,10 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     }
   };
 
-  // Wort und Farbe aus `shared/belegStatus.js`, darunter der Vorgangsstand.
+  // Pille = Vorgangsstand, darunter klein der Belegstatus (`shared/BelegStatusFeld.jsx`).
   const getStatusBadge = (confirmation) => (
     <>
-      <StatusBadge status={confirmation.status} />
-      <div className="mt-1"><VorgangBadge stufe={vorgaenge[confirmation.project_number]} /></div>
+      <BelegStatus status={confirmation.status} stufe={vorgaenge[confirmation.project_number]} projekt={confirmation.project_number} belegart="AB" />
     </>
   );
 
@@ -173,7 +172,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     customer: (c) => c.customer_name,
     folder: (c) => folders.find((f) => f.id === c.folder_id)?.name,
     total: (c) => c.total_amount || 0,
-    status: (c) => c.status,
+    status: (c) => statusSortwert(vorgaenge, c),
     creator: (c) => creatorSortName(users, c.created_by),
     created: (c) => c.created_at,
   }, 'created', 'desc');
@@ -260,7 +259,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
-          <option value="all">Alle Status</option>
+          <option value="all">Alle Belegstatus</option>
           <option value="draft">Entwurf</option>
           <option value="sent">Versendet</option>
           <option value="confirmed">Bestätigt</option>
