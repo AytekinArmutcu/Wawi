@@ -8,7 +8,31 @@ import pytest
 import requests
 import os
 
+from _testdaten import Testdaten, sitzung
+
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
+
+@pytest.fixture(scope="module")
+def vorgang():
+    """Eigene AB ueber "Bestellt" (CLAUDE.md §8), zwei Positionen mit
+    Gewicht je 1.000 Stueck. Bis 2026-10-12 suchte jeder Test die erstbeste
+    AB der Datenbank und sprang ohne liegengebliebene AB eines anderen Tests
+    aus; auf einer leeren Datenbank gab es nie eine mit Gewicht."""
+    daten = Testdaten(sitzung(), "TEST_Frachtgewicht")
+    try:
+        lieferant = daten.lieferant()
+        lief = {"supplier_id": lieferant["id"], "supplier_name": lieferant["name"],
+                "purchase_price_per_1000": 80.0}
+        positionen = [
+            daten.position(daten.artikel(), position_number=1, quantity=5000,
+                           weight_per_1000=4.25, **lief),
+            daten.position(daten.artikel(), position_number=2, quantity=12000,
+                           weight_per_1000=11.5, **lief),
+        ]
+        yield daten.bestellt(positionen=positionen)
+    finally:
+        daten.aufraeumen()
+
 
 class TestFreightWeightCalculation:
     """Test freight weight calculation from order confirmation items"""
@@ -28,32 +52,9 @@ class TestFreightWeightCalculation:
         token = login_response.json().get("access_token")
         self.session.headers.update({"Authorization": f"Bearer {token}"})
         
-    def test_transport_data_endpoint_returns_items_with_weights(self):
+    def test_transport_data_endpoint_returns_items_with_weights(self, vorgang):
         """Test that transport-data endpoint returns items array with weight_per_1000"""
-        # First, get an order confirmation to test with
-        oc_response = self.session.get(f"{BASE_URL}/api/order-confirmations")
-        assert oc_response.status_code == 200, f"Failed to get order confirmations: {oc_response.text}"
-        
-        confirmations = oc_response.json()
-        if not confirmations:
-            pytest.skip("No order confirmations found to test with")
-        
-        # Find an OC with items that have weight_per_1000
-        test_oc = None
-        for oc in confirmations:
-            if oc.get("items"):
-                for item in oc["items"]:
-                    if item.get("weight_per_1000"):
-                        test_oc = oc
-                        break
-                if test_oc:
-                    break
-        
-        if not test_oc:
-            # Use first OC anyway
-            test_oc = confirmations[0]
-        
-        oc_id = test_oc["id"]
+        oc_id = vorgang["ab"]["id"]
         
         # Call the transport-data endpoint
         response = self.session.get(f"{BASE_URL}/api/packing-items/transport-data/{oc_id}")
@@ -68,14 +69,12 @@ class TestFreightWeightCalculation:
         assert "transport_calculation_data" in data, "Response should contain 'transport_calculation_data'"
         
         # Verify items structure
-        if data["items"]:
-            for item in data["items"]:
-                assert "article_id" in item, "Item should have article_id"
-                assert "article_name" in item, "Item should have article_name"
-                assert "quantity" in item, "Item should have quantity"
-                assert "weight_per_1000" in item, "Item should have weight_per_1000"
-        
-        print(f"✓ Transport data endpoint returns correct structure with {len(data['items'])} items")
+        assert len(data["items"]) == 2, data["items"]
+        for item in data["items"]:
+            assert "article_id" in item, "Item should have article_id"
+            assert "article_name" in item, "Item should have article_name"
+            assert "quantity" in item, "Item should have quantity"
+            assert "weight_per_1000" in item, "Item should have weight_per_1000"
         
     def test_transport_data_endpoint_nonexistent_oc(self):
         """Test transport-data endpoint with non-existent order confirmation"""
@@ -86,73 +85,28 @@ class TestFreightWeightCalculation:
         assert data["items"] == [], "Items should be empty for non-existent OC"
         assert data["transport_costs"] is None, "transport_costs should be None"
         
-        print("✓ Transport data endpoint handles non-existent OC correctly")
-        
-    def test_transport_data_returns_weight_per_1000_values(self):
-        """Test that weight_per_1000 values are correctly extracted from OC items"""
-        # Get all order confirmations
-        oc_response = self.session.get(f"{BASE_URL}/api/order-confirmations")
-        assert oc_response.status_code == 200
-        
-        confirmations = oc_response.json()
-        
-        # Find an OC with items that have weight_per_1000
-        for oc in confirmations:
-            if not oc.get("items"):
-                continue
-                
-            has_weight = any(item.get("weight_per_1000") for item in oc["items"])
-            if not has_weight:
-                continue
-            
-            # Call transport-data endpoint
-            response = self.session.get(f"{BASE_URL}/api/packing-items/transport-data/{oc['id']}")
-            assert response.status_code == 200
-            
-            data = response.json()
-            
-            # Verify weight_per_1000 values match
-            for oc_item in oc["items"]:
-                if oc_item.get("weight_per_1000"):
-                    # Find matching item in transport data
-                    matching = [i for i in data["items"] if i["article_id"] == oc_item.get("article_id")]
-                    if matching:
-                        assert matching[0]["weight_per_1000"] == oc_item["weight_per_1000"], \
-                            f"weight_per_1000 mismatch for {oc_item.get('article_name')}"
-                        print(f"✓ weight_per_1000 for {oc_item.get('article_name')}: {oc_item['weight_per_1000']} kg/1000")
-            
-            return  # Test passed
-        
-        pytest.skip("No order confirmations with weight_per_1000 found")
-        
-    def test_weight_calculation_formula(self):
-        """Test that weight can be calculated as: weight_per_1000 * quantity / 1000"""
-        # Get an OC with items
-        oc_response = self.session.get(f"{BASE_URL}/api/order-confirmations")
-        assert oc_response.status_code == 200
-        
-        confirmations = oc_response.json()
-        
-        for oc in confirmations:
-            if not oc.get("items"):
-                continue
-            
-            for item in oc["items"]:
-                weight_per_1000 = item.get("weight_per_1000")
-                quantity = item.get("quantity")
-                
-                if weight_per_1000 and quantity:
-                    # Calculate expected weight
-                    expected_weight = (float(weight_per_1000) * float(quantity)) / 1000
-                    expected_weight = round(expected_weight, 2)
-                    
-                    print(f"✓ {item.get('article_name')}: {weight_per_1000} kg/1000 × {quantity} / 1000 = {expected_weight} kg")
-                    
-                    # Verify the formula works
-                    assert expected_weight >= 0, "Calculated weight should be non-negative"
-                    return
-        
-        pytest.skip("No items with weight_per_1000 and quantity found")
+    def test_transport_data_returns_weight_per_1000_values(self, vorgang):
+        """Gewicht und Menge je Position kommen aus der AB - und die hat sie
+        beim "Bestellt" aus dem Angebot (`resolve_confirmation_items`).
+        Daraus rechnet der Frachtdialog das Gewicht (Gewicht je 1.000 x
+        Menge / 1.000), wenn die Verpackungsposition keines traegt."""
+        response = self.session.get(
+            f"{BASE_URL}/api/packing-items/transport-data/{vorgang['ab']['id']}")
+        assert response.status_code == 200
+        data = response.json()
+
+        erwartet = {i["article_id"]: (i["quantity"], i["weight_per_1000"])
+                    for i in vorgang["angebot"]["items"]}
+        geliefert = {i["article_id"]: (i["quantity"], i["weight_per_1000"])
+                     for i in data["items"]}
+        assert geliefert == erwartet
+        assert sorted(erwartet.values()) == [(5000, 4.25), (12000, 11.5)]
+
+
+# Entfallen am 2026-10-12: `test_weight_calculation_formula` rechnete
+# Gewicht x Menge / 1.000 in Python nach und pruefte nur, dass das Ergebnis
+# nicht negativ ist - nichts davon laeuft im Server. Die Werte, aus denen der
+# Frachtdialog rechnet, prueft der Test darueber.
 
 
 class TestRegisteredFreightEndpoints:

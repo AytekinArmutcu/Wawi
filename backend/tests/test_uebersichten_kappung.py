@@ -185,6 +185,11 @@ def session():
 DUENN = {
     "order_confirmations": {"confirmation_number": MARKE, "customer_name": MARKE,
                             "status": "draft", "items": []},
+    # Ebenso die Einkaufsanfrage, seit `test_conversion_material_look_print_motif`
+    # seine aus der Verkaufsanfrage entstandene wieder abraeumt.
+    "purchase_inquiries": {"inquiry_number": MARKE, "customer_id": MARKE,
+                           "customer_name": MARKE, "created_by": MARKE,
+                           "status": "pending", "items": []},
     "registered_freight": {"status": "angemeldet", "customer_name": MARKE},
     "incoming_invoices": {"invoice_number": MARKE, "supplier_name": MARKE},
     "commissions": {"partner_id": MARKE, "invoice_id": MARKE,

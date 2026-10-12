@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Alt-Tests bringen AB, Bestellung und Produktionsplan selbst mit – 2026-10-12
 - Bestellung nur als Entwurf löschbar, Sammelbestellung gibt ihre Quellen frei – 2026-10-12
 - Einkaufsanfrage fragte zwei entfernte Endpunkte ab – 2026-10-12
 - Angebot und AB folgen dem echten Bestellen – 2026-10-12

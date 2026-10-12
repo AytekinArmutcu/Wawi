@@ -71,6 +71,7 @@ def test_conversion_carries_material_look_and_print_motif(daten):
     assert r.ok, f"create inquiry: {r.text}"
     inquiry = r.json()
     inq_id = inquiry["id"]
+    daten.merken(f"/api/sales-inquiries/{inq_id}")
     item = inquiry["items"][0]
     assert item.get("material_look") == "glossy", f"SI: {item.get('material_look')}"
     assert item.get("print_motif") == "abstract", f"SI: {item.get('print_motif')}"
@@ -81,6 +82,7 @@ def test_conversion_carries_material_look_and_print_motif(daten):
     )
     assert r.ok, f"convert-to-quote: {r.text}"
     quote_id = r.json()["quote_id"]
+    daten.merken(f"/api/sales-quotes/{quote_id}")
     r = requests.get(f"{BASE}/sales-quotes/{quote_id}", headers=hdr(tok))
     assert r.ok
     quote = r.json()
@@ -96,6 +98,7 @@ def test_conversion_carries_material_look_and_print_motif(daten):
     if r.ok:
         pi_id = r.json().get("purchase_inquiry_id") or r.json().get("id")
         if pi_id:
+            daten.merken(f"/api/purchase-inquiries/{pi_id}")
             r = requests.get(f"{BASE}/purchase-inquiries/{pi_id}", headers=hdr(tok))
             if r.ok:
                 pi = r.json()
@@ -122,6 +125,10 @@ def test_conversion_carries_material_look_and_print_motif(daten):
     )
     assert r.ok, f"convert PO: {r.text}"
     po_id = r.json()["order_id"]
+    # Vorgemerkt seit 2026-10-12. Vorher blieb die bestellte Bestellung samt AB
+    # stehen, und rund 30 Alt-Tests lebten davon, weil sie "irgendeine AB" in
+    # der Datenbank suchten. Die bringen ihre Daten jetzt selbst mit.
+    daten.merken(f"/api/purchase-orders/{po_id}")
     r = requests.get(f"{BASE}/purchase-orders/{po_id}", headers=hdr(tok))
     assert r.ok
     po = r.json()
@@ -146,6 +153,7 @@ def test_conversion_carries_material_look_and_print_motif(daten):
         ocs = r.json() if isinstance(r.json(), list) else r.json().get("items", [])
         oc = next((o for o in ocs if o.get("purchase_order_id") == po_id), None)
         if oc:
+            daten.merken(f"/api/order-confirmations/{oc['id']}")
             ocitem = oc["items"][0]
             assert ocitem.get("material_look") == "glossy", f"OC: {ocitem}"
             assert ocitem.get("print_motif") == "abstract", f"OC: {ocitem}"

@@ -1,12 +1,19 @@
 """
-Test Packlist auto-creation and Laufzettel button features
+Test Packlist and Laufzettel button features
 
 Features tested:
-1. PUT /api/warehouse/incoming/receive - auto-creates packing items when delivered_quantity > 0
-2. PUT /api/warehouse/incoming/receive - updates existing packing item quantity_production
-3. GET /api/packing-items - returns items with running_sheet_id and quote_id fields
-4. GET /api/running-sheets/{sheet_id}/pdf - returns PDF for running sheet
-5. GET /api/running-sheets/by-quote/{quote_id}/pdf - returns PDF for running sheet by quote_id
+1. GET /api/packing-items - returns items with running_sheet_id and quote_id fields
+2. GET /api/running-sheets/{sheet_id}/pdf - returns PDF for running sheet
+3. GET /api/running-sheets/by-quote/{quote_id}/pdf - returns PDF for running sheet by quote_id
+
+Entfallen am 2026-10-12: zwei Tests zu `PUT /warehouse/incoming/receive`. Sie
+buchten einen Wareneingang auf die erstbeste bestellte Bestellung der
+Datenbank, also auf einen fremden Beleg, und sprangen ohne sie aus. Was sie
+prueften (Antwort des Endpunkts, `after >= before` bei den
+Verpackungspositionen), deckt `test_warehouse_incoming_workflow.py` mit
+eigener Bestellung ab. Ihre Annahme, der Wareneingang lege die
+Verpackungsposition an, stimmt nicht mehr: das tut erst "an die Logistik"
+(`send-to-logistics`, CLAUDE.md §5.5a).
 """
 
 import pytest
@@ -37,36 +44,6 @@ class TestPacklistAutoCreation:
     @pytest.fixture(scope='class')
     def auth_headers(self, auth_token):
         return {"Authorization": f"Bearer {auth_token}", "Content-Type": "application/json"}
-    
-    def test_01_receive_items_creates_packing_item(self, auth_headers):
-        """Test that receiving items with delivered_quantity > 0 creates packing items"""
-        # First get existing purchase orders
-        resp = requests.get(f"{BASE_URL}/api/purchase-orders", headers=auth_headers)
-        assert resp.status_code == 200
-        orders = resp.json()
-        
-        # Find an order with status 'ordered' 
-        ordered_orders = [o for o in orders if o.get('status') == 'ordered']
-        
-        if not ordered_orders:
-            pytest.skip("No orders with status 'ordered' found to test")
-        
-        order = ordered_orders[0]
-        order_id = order['id']
-        print(f"Using order: {order_id} - {order.get('order_number')}")
-        
-        # Record delivered quantity
-        resp = requests.put(f"{BASE_URL}/api/warehouse/incoming/receive", 
-            headers=auth_headers,
-            json={
-                "items": [{"order_id": order_id, "item_index": 0, "delivered_quantity": 1000}]
-            })
-        assert resp.status_code == 200, f"Receive failed: {resp.text}"
-        result = resp.json()
-        assert "results" in result
-        assert len(result["results"]) > 0
-        assert result["results"][0].get("delivered_quantity") == 1000
-        print(f"Received items result: {result}")
     
     def test_02_packing_items_have_quote_id(self, auth_headers):
         """Test that packing items include quote_id field"""
@@ -169,63 +146,6 @@ class TestRunningSheetPDF:
         # 404 is expected (no running sheet), but NOT 405 or 500
         assert resp.status_code in [200, 404], f"Unexpected status {resp.status_code}: {resp.text}"
         print(f"Endpoint exists and returns {resp.status_code} for known quote_id")
-
-
-class TestWarehouseReceiveAutoCreate:
-    """Test the warehouse receive endpoint auto-creates packing items"""
-    
-    @pytest.fixture(scope='class')
-    def auth_token(self):
-        resp = requests.post(f"{BASE_URL}/api/auth/login", json={
-            "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
-            "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
-        })
-        assert resp.status_code == 200
-        data = resp.json()
-        return data.get("access_token") or data.get("token")
-    
-    @pytest.fixture(scope='class')
-    def auth_headers(self, auth_token):
-        return {"Authorization": f"Bearer {auth_token}", "Content-Type": "application/json"}
-    
-    def test_01_get_incoming_suppliers(self, auth_headers):
-        """Test getting suppliers with pending deliveries"""
-        resp = requests.get(f"{BASE_URL}/api/warehouse/incoming/suppliers", headers=auth_headers)
-        assert resp.status_code == 200
-        suppliers = resp.json()
-        print(f"Found {len(suppliers)} suppliers with pending deliveries")
-    
-    def test_02_receive_creates_or_updates_packing_item(self, auth_headers):
-        """Test that receive endpoint creates/updates packing items"""
-        # Get orders
-        resp = requests.get(f"{BASE_URL}/api/purchase-orders", headers=auth_headers)
-        assert resp.status_code == 200
-        orders = resp.json()
-        
-        ordered = [o for o in orders if o.get('status') in ['ordered', 'delivered']]
-        if not ordered:
-            pytest.skip("No orders available for testing")
-        
-        order = ordered[0]
-        order_id = order['id']
-        
-        # Count packing items before
-        resp = requests.get(f"{BASE_URL}/api/packing-items", headers=auth_headers)
-        before_count = len(resp.json())
-        
-        # Receive items
-        resp = requests.put(f"{BASE_URL}/api/warehouse/incoming/receive",
-            headers=auth_headers,
-            json={"items": [{"order_id": order_id, "item_index": 0, "delivered_quantity": 500}]})
-        assert resp.status_code == 200
-        
-        # Check packing items after
-        resp = requests.get(f"{BASE_URL}/api/packing-items", headers=auth_headers)
-        after_count = len(resp.json())
-        
-        print(f"Packing items: before={before_count}, after={after_count}")
-        # Could be same (if item already existed) or +1 (if new item created)
-        assert after_count >= before_count
 
 
 class TestPackingItemsWithLaufzettelFields:

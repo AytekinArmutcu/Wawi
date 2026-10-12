@@ -16,6 +16,8 @@ import uuid
 import pytest
 import requests
 
+from _testdaten import Testdaten, sitzung
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL").rstrip("/")
 ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")
 ADMIN_PASSWORD = os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
@@ -118,23 +120,26 @@ def test_non_owner_cannot_update_or_delete_even_public(endpoint, admin_token, us
     assert r.status_code == 200
 
 
-def test_confirmation_folder_assignment_autopopulates_folder_name(admin_token):
+@pytest.fixture(scope="module")
+def eigene_ab():
+    """Eine AB nur fuer diesen Test (CLAUDE.md §8). Bis 2026-10-12 hing der
+    Ordner an der erstbesten AB der Datenbank - einem fremden Beleg -, und
+    ohne liegengebliebene AB eines anderen Tests sprang der Test aus."""
+    daten = Testdaten(sitzung(), "TEST_ABOrdner")
+    try:
+        yield daten.auftragsbestaetigung(daten.angebot()["id"])
+    finally:
+        daten.aufraeumen()
+
+
+def test_confirmation_folder_assignment_autopopulates_folder_name(admin_token, eigene_ab):
     # Create a confirmation folder
     payload = {"name": f"TEST_ab_{uuid.uuid4().hex[:6]}", "color": "#3366ff", "is_public": False}
     r = requests.post(f"{BASE_URL}/api/confirmation-folders", json=payload, headers=_headers(admin_token))
     assert r.status_code == 200
     folder = r.json()
     fid = folder["id"]
-
-    # Pick any existing order confirmation
-    r = requests.get(f"{BASE_URL}/api/order-confirmations", headers=_headers(admin_token))
-    assert r.status_code == 200
-    confs = r.json()
-    if not confs:
-        # cleanup + skip
-        requests.delete(f"{BASE_URL}/api/confirmation-folders/{fid}", headers=_headers(admin_token))
-        pytest.skip("No order confirmations available to test folder assignment")
-    conf_id = confs[0]["id"]
+    conf_id = eigene_ab["id"]
 
     # Assign folder via PUT
     r = requests.put(
@@ -162,31 +167,6 @@ def test_confirmation_folder_assignment_autopopulates_folder_name(admin_token):
     requests.delete(f"{BASE_URL}/api/confirmation-folders/{fid}", headers=_headers(admin_token))
 
 
-def test_deleting_folder_clears_reference_on_confirmations(admin_token):
-    # Create folder + assign to a confirmation, then delete folder → confirmation must be un-linked
-    payload = {"name": f"TEST_del_{uuid.uuid4().hex[:6]}", "color": "#123456", "is_public": False}
-    r = requests.post(f"{BASE_URL}/api/confirmation-folders", json=payload, headers=_headers(admin_token))
-    assert r.status_code == 200
-    fid = r.json()["id"]
-
-    r = requests.get(f"{BASE_URL}/api/order-confirmations", headers=_headers(admin_token))
-    confs = r.json()
-    if not confs:
-        requests.delete(f"{BASE_URL}/api/confirmation-folders/{fid}", headers=_headers(admin_token))
-        pytest.skip("No order confirmations available")
-    conf_id = confs[0]["id"]
-
-    requests.put(
-        f"{BASE_URL}/api/order-confirmations/{conf_id}",
-        json={"folder_id": fid},
-        headers=_headers(admin_token),
-    )
-
-    r = requests.delete(f"{BASE_URL}/api/confirmation-folders/{fid}", headers=_headers(admin_token))
-    assert r.status_code == 200
-
-    r = requests.get(f"{BASE_URL}/api/order-confirmations/{conf_id}", headers=_headers(admin_token))
-    assert r.status_code == 200
-    conf = r.json()
-    assert conf.get("folder_id") in (None, ""), f"folder_id not cleared after folder delete: {conf.get('folder_id')}"
-    assert conf.get("folder_name") in (None, ""), f"folder_name not cleared: {conf.get('folder_name')}"
+# Dass das Loeschen eines Ordners die ABs aus ihm nimmt, prueft
+# test_ordner_verwaltung.py::test_loeschen_nimmt_die_belege_aus_dem_ordner fuer
+# alle fuenf Ordnerarten. Der Test dazu hier ist am 2026-10-12 entfallen.
