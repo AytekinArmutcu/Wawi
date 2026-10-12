@@ -1,13 +1,6 @@
 import { useState, useEffect } from 'react';
 import { DEFAULT_PARCEL_RULES, COUNTRY_MAP } from './transportConstants';
-
-// Cartesian product of arrays
-const cartesianProduct = (arrays) =>
-  arrays.reduce((acc, curr) => {
-    const result = [];
-    acc.forEach(a => curr.forEach(b => result.push([...a, b])));
-    return result;
-  }, [[]]);
+import { gewichtAusArtikel, kombinationen } from './transportKombinationen';
 
 export default function useTransportCalculator({
   show, quote, quoteId, apiClient, toast, editing, editForm,
@@ -108,130 +101,21 @@ export default function useTransportCalculator({
 
     const items = editing ? editForm.items : (quote.items || []);
 
-    // Enrich items with weight_per_1000 from article variants if missing
+    // Gewicht aus dem Produktstamm, wenn die Position keines trägt – als Kopie,
+    // die Positionen des Belegs bleiben unberührt. Die Kombinationen selbst
+    // bildet `transportKombinationen` (dieselbe Regel rechnet das Backend).
     const articleCache = {};
+    const mitGewicht = [];
     for (const item of items) {
-      if (!item.weight_per_1000 && item.article_id) {
+      if (!item.weight_per_1000 && item.article_id && !(item.article_id in articleCache)) {
         try {
-          if (!articleCache[item.article_id]) {
-            const artRes = await apiClient.get(`/articles/${item.article_id}`);
-            articleCache[item.article_id] = artRes.data;
-          }
-          const article = articleCache[item.article_id];
-          const variants = article?.variants || [];
-          if (item.variant_id) {
-            const matchedVariant = variants.find(v => v.id === item.variant_id);
-            if (matchedVariant?.weight_per_1000) {
-              item.weight_per_1000 = matchedVariant.weight_per_1000;
-            }
-          }
-          // Fallback: use first variant with weight or article-level weight
-          if (!item.weight_per_1000) {
-            const vWithWeight = variants.find(v => v.weight_per_1000);
-            if (vWithWeight) item.weight_per_1000 = vWithWeight.weight_per_1000;
-            else if (article?.weight_per_1000) item.weight_per_1000 = article.weight_per_1000;
-          }
-        } catch { /* ignore lookup failures */ }
+          const artRes = await apiClient.get(`/articles/${item.article_id}`);
+          articleCache[item.article_id] = artRes.data;
+        } catch { /* ohne Produkt bleibt das Gewicht leer */ }
       }
+      mitGewicht.push({ ...item, weight_per_1000: gewichtAusArtikel(item, articleCache[item.article_id]) });
     }
-
-    const virtualPositions = [];
-    items.forEach((item, i) => {
-      const posNum = item.position_number || i + 1;
-      const name = item.article_name || `Pos. ${posNum}`;
-      const wPer1000 = parseFloat(item.weight_per_1000) || 0;
-
-      if (item.variants && item.variants.length > 0) {
-        const quantityMap = new Map();
-        item.variants.forEach(v => {
-          const qty = parseFloat(v.quantity) || 0;
-          if (qty > 0 && !quantityMap.has(qty)) {
-            const vk = parseFloat(v.selected_vk_per_1000) || 0;
-            quantityMap.set(qty, {
-              qty,
-              weight: Math.round((qty / 1000) * wPer1000 * 100) / 100,
-              value: vk > 0 ? Math.round((qty * vk / 1000) * 100) / 100 : 0
-            });
-          }
-        });
-        for (const [qty, data] of quantityMap) {
-          virtualPositions.push({ posIndex: i, position: posNum, name, qtyLabel: qty.toLocaleString('de-DE'), weight: data.weight, value: data.value, isVariant: true });
-        }
-      } else {
-        // Ohne Varianten kommen die Mengen aus den **Staffelmengen**: auch eine
-        // variantenlose Position wird in mehreren Mengen angeboten, und der
-        // Transport unterscheidet sich je Menge erheblich. Vorher entstand hier
-        // nur eine einzige virtuelle Position — bei zwei Positionen mit je zwei
-        // Staffelmengen also 3 statt 8 Kombinationen.
-        const vk = parseFloat(item.price_per_1000) || 0;
-        const mengen = [];
-        [item.quantity, ...(item.staffed_prices || []).map(sp => sp.quantity)].forEach(raw => {
-          const qty = parseFloat(raw) || 0;
-          if (qty > 0 && !mengen.includes(qty)) mengen.push(qty);
-        });
-        if (mengen.length === 0) {
-          const totalPrice = parseFloat(item.total_price) || 0;
-          virtualPositions.push({ posIndex: i, position: posNum, name, qtyLabel: null, weight: 0, value: Math.round(totalPrice * 100) / 100, isVariant: false });
-        } else {
-          mengen.forEach(qty => {
-            // Wert je Menge aus dem VK/1.000; nur bei einer einzigen Menge auf
-            // den gespeicherten Positionswert zurückfallen (dort kann ein von
-            // Hand gesetzter Betrag stehen).
-            const value = vk > 0
-              ? Math.round((qty * vk / 1000) * 100) / 100
-              : (mengen.length === 1 ? Math.round((parseFloat(item.total_price) || 0) * 100) / 100 : 0);
-            virtualPositions.push({
-              posIndex: i, position: posNum, name,
-              qtyLabel: qty.toLocaleString('de-DE'),
-              weight: Math.round((qty / 1000) * wPer1000 * 100) / 100,
-              value, isVariant: false,
-            });
-          });
-        }
-      }
-    });
-
-    const validPositions = virtualPositions.filter(p => p.weight > 0 || p.value > 0);
-    const positionGroups = new Map();
-    validPositions.forEach(vp => {
-      if (!positionGroups.has(vp.posIndex)) positionGroups.set(vp.posIndex, []);
-      positionGroups.get(vp.posIndex).push(vp);
-    });
-    const groups = [...positionGroups.values()];
-    const combos = [];
-
-    validPositions.forEach(vp => {
-      const label = vp.qtyLabel ? `Pos. ${vp.position} – ${vp.name} (${vp.qtyLabel} Stk)` : `Pos. ${vp.position} – ${vp.name}`;
-      combos.push({ label, positionen: [vp.position], gewicht_kg: vp.weight, wert_eur: vp.value, isAll: false, isSingle: true });
-    });
-
-    if (groups.length > 1) {
-      for (let mask = 3; mask < (1 << groups.length); mask++) {
-        const selectedGroupIndices = [];
-        for (let j = 0; j < groups.length; j++) {
-          if (mask & (1 << j)) selectedGroupIndices.push(j);
-        }
-        if (selectedGroupIndices.length < 2) continue;
-        const selectedGroups = selectedGroupIndices.map(gi => groups[gi]);
-        const products = cartesianProduct(selectedGroups);
-        const isAll = selectedGroupIndices.length === groups.length;
-        for (const combo of products) {
-          const totalW = combo.reduce((s, vp) => s + vp.weight, 0);
-          const totalV = combo.reduce((s, vp) => s + vp.value, 0);
-          const parts = combo.map(vp => vp.qtyLabel ? `Pos. ${vp.position} (${vp.qtyLabel})` : `Pos. ${vp.position}`);
-          const label = isAll && groups.length > 1 ? `Alle: ${parts.join(' + ')}` : parts.join(' + ');
-          combos.push({ label, positionen: combo.map(vp => vp.position), gewicht_kg: Math.round(totalW * 100) / 100, wert_eur: Math.round(totalV * 100) / 100, isAll });
-        }
-      }
-    }
-
-    combos.sort((a, b) => {
-      if (a.isAll && !b.isAll) return -1;
-      if (!a.isAll && b.isAll) return 1;
-      if (a.isSingle && !b.isSingle) return 1;
-      if (!a.isSingle && b.isSingle) return -1;
-      return a.positionen.length - b.positionen.length || a.gewicht_kg - b.gewicht_kg;
-    });
+    const combos = kombinationen(mitGewicht);
 
     setTransportCombinations(combos);
     const saved = quote.transport_calculation_data;

@@ -46,6 +46,9 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Vorgangsstand neben jedem Beleg – 2026-10-12
 - Gleicher Status, gleiche Farbe, gleiches Wort – 2026-10-12
 - Ein Versand setzt den Beleg nicht mehr auf „versendet“ zurück (Audit-Befund #142) – 2026-10-12
+- Transport-Automatik schickt auch Frei-Haus-Kombinationen – 2026-10-12
+- Automatische Transportkalkulation rechnet wie der Dialog – 2026-10-07
+- Transportkombinationen als gemeinsames Modul (JS ↔ Python) – 2026-10-07
 - Produkthistorie: Reiter „Historie“ am Produkt – 2026-10-07
 - Produkthistorie: Belegverlauf und Kennzahlen (Backend) – 2026-10-07
 - Gutschrift auf eine nicht gezählte Rechnung zieht nichts ab – 2026-10-07
