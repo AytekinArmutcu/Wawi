@@ -288,10 +288,18 @@ Bis 2026-08-16 filterte `InquiryPositionForm` trotz des Platzhalters
   Material samt Optik und Verbund, Druck samt Motiv und `TemplateValuesDisplay`.
 - Gesucht wird im Klartext über Nummer, Maße (auch „200x300“, „12,5“ und
   „12.5“), Material, Druck und Template-Werte. Jedes Wort muss vorkommen
-  (`article-detail/artikelSuche.js`). Die Schemata lädt der Reiter einmal je
-  Template und Version über `loadTemplateSchema`.
+  (`article-detail/artikelSuche.js`). Die Schemata lädt
+  `article-detail/useArtikelSchemata` einmal je Template und Version. Der Hook
+  hängt an den Schlüsseln als Text, nicht am Array; eine je Rendern neue Liste
+  ließe ihn sonst ohne Ende neu rendern.
 - **Gelöscht wird über die Stelle in `article.variants`**, nicht über die in
   der Trefferliste: `filterArtikel` liefert `{ variant, index }`.
+- **Reiter „Historie“:** Den Artikel wählt man über `article-detail/ArtikelAuswahl`,
+  ein durchsuchbares Feld mit derselben Suche. Jede Option zeigt Nummer, Maße,
+  Material, Druck und Merkmale. Pfeiltasten wählen vor, Enter übernimmt,
+  Escape schließt. Welche Artikel es gibt, sagt weiter der Server
+  (`daten.artikel`); die Angaben dazu kommen aus den Artikeln, die die
+  Detailseite schon geladen hat.
 
 **Legacy-Warnung:** In `models/enums.py` existieren noch alte Enums
 (`BoxType`, `InlayType`, `DieCutType`, `MaterialFinish` …). Die zugehörigen

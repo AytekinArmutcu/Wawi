@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ladefehler } from '../../utils/ladefehler';
+import { createPropertyResolver } from '../../utils/propertyResolver';
 import { StatusBadge } from '../shared/StatusBadge';
+import ArtikelAuswahl from './ArtikelAuswahl';
+import useArtikelSchemata from './useArtikelSchemata';
 
 /**
  * Reiter „Historie" am Produkt: Belegverlauf und Kennzahlen.
@@ -13,6 +16,11 @@ import { StatusBadge } from '../shared/StatusBadge';
  *
  * Jede Belegart kommt nur mit ihrem Leserecht; was fehlt, sagt der Hinweis
  * über der Tabelle. Bis 2026-10-07 stand hier „In Entwicklung".
+ *
+ * Den Artikel wählt man seit 2026-10-12 über ein durchsuchbares Feld
+ * (`ArtikelAuswahl`, dieselbe Suche wie im Reiter „Artikel“). Welche Artikel es
+ * gibt, sagt der Server (`daten.artikel`); Maße, Material und Merkmale kommen
+ * aus den Artikeln des Produkts, die die Detailseite schon geladen hat.
  */
 
 const BELEGART = {
@@ -41,7 +49,7 @@ const KENNZAHLEN = [
 
 const auswahl = 'border rounded-md px-3 py-2 text-sm bg-white';
 
-const ArticleHistoryTab = ({ articleId, apiClient, toast }) => {
+const ArticleHistoryTab = ({ articleId, apiClient, toast, variants, productSettings = null }) => {
   const [daten, setDaten] = useState(null);
   const [fehler, setFehler] = useState(false);
   const [variantId, setVariantId] = useState('');
@@ -68,6 +76,12 @@ const ArticleHistoryTab = ({ articleId, apiClient, toast }) => {
     () => (daten?.eintraege || []).filter((z) => !typ || z.typ === typ),
     [daten, typ],
   );
+  const resolveProperty = useMemo(() => createPropertyResolver(productSettings), [productSettings]);
+  const schemaFuer = useArtikelSchemata(variants, apiClient);
+  const artikel = useMemo(() => {
+    const nachId = Object.fromEntries((variants || []).map((v) => [v.id, v]));
+    return (daten?.artikel || []).map((a) => ({ article_number_7: a.nummer, ...(nachId[a.id] || {}), id: a.id }));
+  }, [daten, variants]);
 
   if (fehler && !daten) {
     return <div className="card"><div className="card-body text-gray-600">Die Historie konnte nicht geladen werden.</div></div>;
@@ -84,13 +98,11 @@ const ArticleHistoryTab = ({ articleId, apiClient, toast }) => {
     <div className="card" data-testid="produkt-historie">
       <div className="card-body space-y-6">
         <div className="flex flex-wrap gap-3 items-end">
-          <label className="text-sm text-gray-600 flex flex-col gap-1">
+          <div className="text-sm text-gray-600 flex flex-col gap-1">
             Artikel
-            <select className={auswahl} value={variantId} onChange={(e) => setVariantId(e.target.value)} data-testid="historie-artikel">
-              <option value="">Alle Artikel</option>
-              {(daten.artikel || []).map((a) => <option key={a.id} value={a.id}>{a.nummer || a.id}</option>)}
-            </select>
-          </label>
+            <ArtikelAuswahl variants={artikel} value={variantId} onChange={setVariantId}
+              schemaFuer={schemaFuer} resolveProperty={resolveProperty} testId="historie-artikel" />
+          </div>
           <label className="text-sm text-gray-600 flex flex-col gap-1">
             Belegart
             <select className={auswahl} value={typ} onChange={(e) => setTyp(e.target.value)} data-testid="historie-belegart">

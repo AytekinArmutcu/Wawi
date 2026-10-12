@@ -103,7 +103,8 @@ const ArticleDetailPage = ({ apiClient }) => {
 
       {/* History Tab */}
       {ad.activeTab === 'history' && !ad.isNewArticle && (
-        <ArticleHistoryTab articleId={articleId} apiClient={apiClient} toast={toast} />
+        <ArticleHistoryTab articleId={articleId} apiClient={apiClient} toast={toast}
+          variants={ad.article.variants} productSettings={ad.productSettings} />
       )}
     </div>
   );

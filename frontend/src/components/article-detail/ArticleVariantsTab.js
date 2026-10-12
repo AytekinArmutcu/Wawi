@@ -1,15 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Trash2, Package, Pencil, Check, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import SearchField from '../shared/SearchField';
 import TemplateValuesDisplay from '../shared/TemplateValuesDisplay';
-import { loadTemplateSchema } from '../shared/templateSchema';
 import { ZUSATZMASSE, hatDruck, hatMaterial } from '../shared/articleFields';
 import {
-  druckText, filterArtikel, gesetzt, masseText, materialText, merkmaleKurz, schemaSchluessel, zahl,
+  druckText, filterArtikel, gesetzt, masseText, materialText, merkmaleKurz, zahl,
 } from './artikelSuche';
+import useArtikelSchemata from './useArtikelSchemata';
 
 /** Frei wählbar, höchstens 40 Zeichen (seit 2026-10-12, vorher genau 7 Ziffern).
  *  Hier nur Leer und Länge als Hilfe beim Tippen; was sonst nicht geht
@@ -158,20 +158,7 @@ const ArticleVariantsTab = ({
     return new Set(erste.length === 1 ? [zeilenSchluessel(erste[0])] : []);
   });
   // Template-Schemata je Template und Version, für Klartext in Spalte und Suche.
-  // `loadTemplateSchema` cached; `TemplateValuesDisplay` greift auf denselben Cache.
-  const [schemata, setSchemata] = useState({});
-
-  useEffect(() => {
-    let aktiv = true;
-    const schluessel = [...new Set(variants.map(schemaSchluessel).filter(Boolean))];
-    Promise.all(schluessel.map(async (k) => {
-      const [id, version] = k.split(':');
-      return [k, await loadTemplateSchema(apiClient, id, version === 'latest' ? null : version)];
-    })).then((paare) => { if (aktiv) setSchemata(Object.fromEntries(paare)); });
-    return () => { aktiv = false; };
-  }, [variants, apiClient]);
-
-  const schemaFuer = (variant) => schemata[schemaSchluessel(variant)] || null;
+  const schemaFuer = useArtikelSchemata(variants, apiClient);
   const treffer = filterArtikel(variants, suche, { schemaFuer, resolveProperty });
   const mitMaterial = hatMaterial(article);
   const mitDruck = hatDruck(article);
