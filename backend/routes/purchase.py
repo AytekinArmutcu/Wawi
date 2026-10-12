@@ -50,6 +50,7 @@ from .helpers import (
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 from utils.format import komma_text
+from utils.kalenderwoche import liefer_kw
 
 router = APIRouter()
 
@@ -1442,17 +1443,9 @@ async def get_production_plan(
             if has_rpt is None:
                 has_rpt = False
         
-        # KW aus Versanddatum berechnen
-        shipping_date_str = order.get("shipping_date")
-        calc_week = order.get("delivery_week")
-        calc_year = order.get("delivery_year")
-        if shipping_date_str:
-            try:
-                from datetime import date as date_cls
-                sd = date_cls.fromisoformat(str(shipping_date_str)[:10])
-                calc_year, calc_week, _ = sd.isocalendar()
-            except (ValueError, TypeError):
-                pass
+        # KW aus Versanddatum, sonst aus dem Bestellkopf - eine Stelle mit dem
+        # Zulauf im Lagerbestand (`utils/kalenderwoche.liefer_kw`).
+        calc_week, calc_year = liefer_kw(order)
         # Fallback: Bestellungen ohne shipping_date UND ohne delivery_week/-year
         # (z. B. neue Bestellungen, die direkt auf "bestellt" gesetzt wurden) landen
         # in der aktuellen KW, damit sie im Produktionsplan überhaupt sichtbar sind.
@@ -1611,15 +1604,7 @@ async def search_production_plan(q: str, current_user: User = Depends(get_curren
         
         has_rpt = order.get("is_repeat_order") or False
         
-        calc_week = order.get("delivery_week")
-        calc_year = order.get("delivery_year")
-        shipping_date_str = order.get("shipping_date")
-        if shipping_date_str:
-            try:
-                sd = date.fromisoformat(str(shipping_date_str)[:10])
-                calc_year, calc_week, _ = sd.isocalendar()
-            except (ValueError, TypeError):
-                pass
+        calc_week, calc_year = liefer_kw(order)
         
         entry = ProductionPlanEntry(
             id=order.get("id"),

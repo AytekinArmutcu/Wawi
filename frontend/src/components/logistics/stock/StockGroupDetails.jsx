@@ -3,8 +3,10 @@ import {
   Truck, History, Layers, PackagePlus, FileText, ShoppingCart, Pencil,
   ChevronDown, ChevronRight,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Button } from '../../ui/button';
 import { formatNum, formatPrice, formatDateTime } from './stockFormat';
+import { kwText, sortiereZulauf, zulaufZusammenfassung } from './zulauf';
 
 /**
  * Aufklappbarer Abschnitt für Bewegungen und Historie.
@@ -61,10 +63,13 @@ const StockGroupDetails = ({
   const auditEntries = group.history || [];
   // Zugänge und Abgänge, neueste zuerst (`logistics_service._build_stock_movements`).
   const movements = group.movements || [];
+  const zulauf = sortiereZulauf(group.zulauf || []);
+  const zulaufSumme = zulaufZusammenfassung(group);
 
   return (
     <div className="border-t bg-gray-50/60 px-4 py-3 space-y-3" data-testid={`stock-details-${group.key}`}>
       <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-4">
         {/* Funktionen */}
         <div className="space-y-2">
           <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Funktionen</h4>
@@ -143,6 +148,49 @@ const StockGroupDetails = ({
               Weg ins Angebot.
             </p>
           )}
+        </div>
+
+        {/* Zulauf – nachbestellt, noch nicht eingelagert. Bewusst nicht
+            einklappbar: kurz und entscheidend für die nächste Nachbestellung. */}
+        {zulauf.length > 0 && (
+          <div className="space-y-2">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+              Zulauf <span className="font-normal normal-case tracking-normal text-gray-400">{formatNum(zulaufSumme.menge)} Stk.</span>
+            </h4>
+            <table className="w-full text-xs bg-white border rounded" data-testid="stock-zulauf-tabelle">
+              <thead>
+                <tr className="text-gray-500 text-left border-b">
+                  <th className="px-2 py-1 font-medium">Bestellung</th>
+                  <th className="px-2 py-1 font-medium">Lieferant</th>
+                  <th className="px-2 py-1 font-medium text-right">Menge</th>
+                  <th className="px-2 py-1 font-medium">KW</th>
+                  <th className="px-2 py-1 font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {zulauf.map((z) => (
+                  <tr key={`${z.order_id}-${z.position_number}`}>
+                    <td className="px-2 py-1">
+                      {z.order_id ? (
+                        <Link
+                          to={`/purchase/orders/${z.order_id}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="text-[#86154B] hover:underline"
+                        >
+                          {z.order_number || 'Bestellung'}
+                        </Link>
+                      ) : (z.order_number || '—')}
+                    </td>
+                    <td className="px-2 py-1 text-gray-700">{z.supplier_name || '—'}</td>
+                    <td className="px-2 py-1 text-right tabular-nums">{formatNum(z.quantity)}</td>
+                    <td className="px-2 py-1 text-gray-700">{kwText(z.delivery_week, z.delivery_year)}</td>
+                    <td className="px-2 py-1 text-gray-700">{z.im_wareneingang ? 'im Wareneingang' : 'bestellt'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
         </div>
 
         {/* Produkt-Infos */}

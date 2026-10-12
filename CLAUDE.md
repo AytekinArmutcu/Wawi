@@ -1068,6 +1068,21 @@ nachbestellt und oft direkt vom Lager zum Kunden geschickt wird. Seit
   `movements`/`movement_count` (§5.5a). Lagerwaren **ohne** Bestand kommen als
   eigene Zeilen mit Mengen 0 mit — samt Bewegungen, denn gerade dort steht,
   wohin der letzte Bestand gegangen ist.
+- **Zulauf** (seit 2026-10-12): je Zeile `zulauf` (Bestellung, Lieferant,
+  Position, Menge, KW, `im_wareneingang`) und `zulauf_menge`, in `totals` die
+  Summe `zulauf` (`logistics_service.zulauf_je_artikel`).
+  - **Quelle:** Bestellungen auf den Lager-Kunden in `ordered`/`delivered`,
+    ohne `merged_into`. Ein Entwurf ist keine Zusage und zählt nicht.
+  - **Grenze ist `sent_to_logistics`** an der Bestellposition: ab dann ist die
+    Ware `offen`, nie beides zugleich. Erfasst, aber nicht weitergegeben, steht
+    sie mit `im_wareneingang: true` noch im Zulauf.
+  - **KW** aus `utils/kalenderwoche.liefer_kw`, derselben Regel wie im
+    Produktionsplan (Versanddatum vor Bestellkopf), aber ohne dessen Rückfall
+    auf die laufende Woche; ohne Angabe `null`, sortiert zuletzt.
+  - Ware nur im Zulauf bekommt eine eigene Zeile mit Mengen 0 (`unmanaged`).
+  - **Kein Bestand:** `offen`, `stock_level` und die Dashboard-Kachel bleiben
+    unberührt — eine Lieferung kann sich verschieben, die Warnung bleibt.
+    `tests/test_lagerbestand_zulauf.py`.
 - **Migration:** `python -m backend.scripts.migrate_stock_articles` (idempotent)
   legt den Unique-Index an und erzeugt aus vorhandenem Lagerbestand Stammsätze
   — **inaktiv und ohne Preis**, weil beides eine kaufmännische Entscheidung ist.

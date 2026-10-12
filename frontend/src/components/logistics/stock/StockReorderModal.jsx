@@ -5,6 +5,7 @@ import { Input } from '../../ui/input';
 import { Loader2, ShoppingCart } from 'lucide-react';
 import { getCurrentIsoWeek } from '../../../utils/isoWeek';
 import { formatNum, formatPrice } from './stockFormat';
+import { nachbestellVorschlag, zulaufHinweis, zulaufZusammenfassung } from './zulauf';
 
 /**
  * Lagerware nachbestellen — direkt als Bestellung.
@@ -34,10 +35,12 @@ const StockReorderModal = ({ open, onClose, onConfirm, group, submitting = false
   const master = group?.stock_article || {};
   const frei = group?.offen || 0;
   const minStock = master.min_stock || 0;
-  // Vorschlag ist die Fehlmenge zum Mindestbestand. Liegt der Bestand darüber,
-  // bleibt das Feld leer — dann drängt nichts, und eine geratene Zahl wäre
-  // schlechter als keine.
-  const fehlmenge = Math.max(0, minStock - frei);
+  // Vorschlag ist die Fehlmenge zum Mindestbestand, abzüglich dessen, was
+  // schon nachbestellt und unterwegs ist (Zulauf). Liegt der Bestand samt
+  // Zulauf darüber, bleibt das Feld leer — dann drängt nichts, und eine
+  // geratene Zahl wäre schlechter als keine.
+  const fehlmenge = nachbestellVorschlag(group);
+  const zulaufMenge = zulaufZusammenfassung(group).menge;
 
   if (open && !lastOpen) {
     const jetzt = getCurrentIsoWeek();
@@ -100,6 +103,15 @@ const StockReorderModal = ({ open, onClose, onConfirm, group, submitting = false
             </dd>
           </dl>
 
+          {zulaufMenge > 0 && (
+            <p
+              className="text-xs px-3 py-2 rounded bg-sky-50 text-sky-700 border border-sky-200"
+              data-testid="stock-reorder-zulauf"
+            >
+              Bereits im Zulauf: {zulaufHinweis(group)}
+            </p>
+          )}
+
           <div>
             <label className="text-xs font-medium text-gray-600">Bestellmenge (Stk.) *</label>
             <Input
@@ -110,8 +122,10 @@ const StockReorderModal = ({ open, onClose, onConfirm, group, submitting = false
             />
             <p className="text-[11px] text-gray-500 mt-1">
               {fehlmenge > 0
-                ? `Vorgeschlagen ist die Fehlmenge zum Mindestbestand (${formatNum(fehlmenge)} Stk.).`
-                : 'Der Bestand liegt über dem Mindestbestand — Menge bitte selbst festlegen.'}
+                ? `Vorgeschlagen ist die Fehlmenge zum Mindestbestand${zulaufMenge > 0 ? ' abzüglich Zulauf' : ''} (${formatNum(fehlmenge)} Stk.).`
+                : zulaufMenge > 0
+                  ? 'Bestand und Zulauf decken den Mindestbestand — Menge bitte selbst festlegen.'
+                  : 'Der Bestand liegt über dem Mindestbestand — Menge bitte selbst festlegen.'}
             </p>
           </div>
 
