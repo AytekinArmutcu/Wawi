@@ -4,8 +4,11 @@ import { Input } from '../ui/input';
 import { Plus, Trash2, Package, Pencil, Check, X } from 'lucide-react';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 
-/** Genau 7 Ziffern — dieselbe Regel prüft der Server (helpers/artikelnummer). */
-const SIEBEN_ZIFFERN = /^\d{7}$/;
+/** Frei wählbar, höchstens 40 Zeichen (seit 2026-10-12, vorher genau 7 Ziffern).
+ *  Hier nur Leer und Länge als Hilfe beim Tippen; was sonst nicht geht
+ *  (Tab, unsichtbare Zeichen) und ob die Nummer frei ist, sagt der Server
+ *  (helpers/artikelnummer) - die Meldung erscheint als Toast. */
+const MAX_LAENGE = 40;
 
 /** Die Artikelnummer mit Stift zum Ändern. Ob sie frei ist, weiß nur der
  *  Server: er antwortet mit 409 und nennt das Produkt, das sie schon trägt. */
@@ -14,7 +17,8 @@ const Artikelnummer = ({ variant, onChangeNumber }) => {
   const [bearbeiten, setBearbeiten] = useState(false);
   const [wert, setWert] = useState(nummer);
   const [speichert, setSpeichert] = useState(false);
-  const gueltig = SIEBEN_ZIFFERN.test(wert.trim());
+  const zeichen = [...wert.trim()].length;
+  const gueltig = zeichen > 0 && zeichen <= MAX_LAENGE;
 
   if (!bearbeiten) {
     return (
@@ -40,8 +44,8 @@ const Artikelnummer = ({ variant, onChangeNumber }) => {
   return (
     <div>
       <div className="flex items-center gap-2">
-        <Input value={wert} onChange={(e) => setWert(e.target.value)} maxLength={7} inputMode="numeric"
-          className="w-32 font-semibold" autoFocus
+        <Input value={wert} onChange={(e) => setWert(e.target.value)} maxLength={MAX_LAENGE}
+          className="w-64 font-semibold" autoFocus
           onKeyDown={(e) => { if (e.key === 'Enter') speichern(); if (e.key === 'Escape') setBearbeiten(false); }}
           data-testid={`variant-number-input-${variant.id}`} />
         <Button size="sm" onClick={speichern} disabled={!gueltig || speichert} data-testid={`variant-number-save-${variant.id}`}>
@@ -52,7 +56,8 @@ const Artikelnummer = ({ variant, onChangeNumber }) => {
         </Button>
       </div>
       <p className={`text-xs mt-1 ${gueltig || !wert ? 'text-gray-500' : 'text-red-600'}`}>
-        Genau 7 Ziffern. Offene Anfragen und Angebote übernehmen die neue Nummer, bestellte und berechnete Belege behalten die alte.
+        Frei wählbar, höchstens {MAX_LAENGE} Zeichen, nicht doppelt (auch nicht in anderer Groß-/Kleinschreibung).
+        Offene Anfragen und Angebote übernehmen die neue Nummer, bestellte und berechnete Belege behalten die alte.
       </p>
     </div>
   );

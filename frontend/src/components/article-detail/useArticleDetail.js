@@ -192,8 +192,9 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
     }
   };
 
-  // Artikelnummer ändern (seit 2026-10-07). 7 Ziffern und „nicht doppelt"
-  // prüft der Server; dort ziehen auch die offenen Belege nach.
+  // Artikelnummer ändern (seit 2026-10-07, frei wählbar seit 2026-10-12).
+  // Gültigkeit und „nicht doppelt" prüft der Server; dort ziehen auch die
+  // offenen Belege nach.
   const changeVariantNumber = async (variantId, nummer) => {
     try {
       const r = await apiClient.put(`/articles/${articleId}/variants/${variantId}/number`, { article_number_7: nummer });

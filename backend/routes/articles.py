@@ -107,7 +107,7 @@ async def create_article(article_data: ArticleCreate, current_user: User = Depen
     db = get_db()
     
     article_dict = article_data.dict()
-    # Mitgebrachte Artikelnummern: Format und frei (helpers/artikelnummer).
+    # Mitgebrachte Artikelnummern: gueltig und frei (helpers/artikelnummer).
     await nummern_absichern(db, article_dict.get("variants") or [])
 
     # Process variants for duplicates
@@ -431,7 +431,9 @@ async def change_variant_number(article_id: str, variant_id: str, data: dict = B
                                 current_user: User = Depends(get_current_user)):
     """Die Artikelnummer eines Artikels aendern (seit 2026-10-07).
 
-    Genau 7 Ziffern, ueber alle Produkte nur einmal (409 sonst). Offene Belege
+    Frei waehlbar bis 40 Zeichen (seit 2026-10-12, vorher genau 7 Ziffern),
+    ueber alle Produkte nur einmal, ohne Ruecksicht auf Gross-/Kleinschreibung
+    (409 sonst; Regeln in `helpers/artikelnummer`). Offene Belege
     (`OFFENE_BELEGE`) und die Stammkopien (`STAMM_KOPIEN`) bekommen die neue
     Nummer ueber die `variant_id`; bestellte, bestaetigte, gelieferte und
     berechnete Belege behalten die alte - so wurden sie verschickt.
