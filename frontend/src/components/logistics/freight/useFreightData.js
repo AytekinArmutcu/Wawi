@@ -33,8 +33,10 @@ export function useFreightData(toast) {
 
   const loadCompanySettings = useCallback(async () => {
     try {
-      const res = await apiClient.get('/company-settings');
-      setCompanySettings(res.data);
+      // Name und Anschrift aus `/public/imprint`; die Firmendaten verlangen
+      // „Einstellungen ansehen“ (seit 2026-10-12).
+      const res = await apiClient.get('/public/imprint');
+      setCompanySettings(res.data?.betreiber || null);
     } catch {
       setCompanySettings(null);
     }

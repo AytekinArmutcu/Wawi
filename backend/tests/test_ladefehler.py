@@ -52,6 +52,33 @@ def test_helfer_meldet_richtig():
     assert "konnten nicht geladen" in netz["description"]
 
 
+_LAUF_ERSATZ = """
+import { ladefehler } from './ladefehler.mjs';
+const toast = () => {};
+console.log(JSON.stringify([
+  ladefehler(toast, 'X', { data: null })({response: {status: 403}}),
+  ladefehler(toast, 'X', { data: [] })({response: {status: 401}}),
+  ladefehler(toast, 'X')({response: {status: 500}}) === undefined,
+]));
+"""
+
+
+def test_helfer_gibt_den_ersatz_zurueck():
+    """Im `Promise.all` braucht ein Nachschlageabruf einen Ersatzwert (2026-10-12),
+    sonst reisst ein 403 auf die Produkteinstellungen die ganze Seite mit."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js fehlt")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "ladefehler.mjs").write_text((SRC / "utils" / "ladefehler.js").read_text(encoding="utf-8"),
+                                            encoding="utf-8")
+        (tmp / "lauf.mjs").write_text(_LAUF_ERSATZ, encoding="utf-8")
+        lauf = subprocess.run([node, str(tmp / "lauf.mjs")], capture_output=True, text=True, timeout=60)
+    assert lauf.returncode == 0, lauf.stderr
+    assert json.loads(lauf.stdout) == [{"data": None}, {"data": []}, True]
+
+
 LEER_PROMISE = re.compile(r"\.catch\(\s*\(?\s*\w*\s*\)?\s*=>\s*(\{\s*\}|null|undefined)\s*\)")
 LEER_BLOCK = re.compile(r"catch\s*(\(\s*\w*\s*\))?\s*\{\s*\}")
 

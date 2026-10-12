@@ -33,7 +33,7 @@ export default function useTransportCalculator({
     const pCountry = prefillData?.country || standaloneCountry;
     setCustomerCountry(pCountry);
     try {
-      const rulesRes = await apiClient.get('/settings/business-rules');
+      const rulesRes = await apiClient.get('/business-rules/forms');
       setParcelRules(rulesRes.data?.parcel_shipping || DEFAULT_PARCEL_RULES);
     } catch {
       setParcelRules(DEFAULT_PARCEL_RULES);
@@ -82,7 +82,7 @@ export default function useTransportCalculator({
     let country = '';
 
     try {
-      const rulesRes = await apiClient.get('/settings/business-rules');
+      const rulesRes = await apiClient.get('/business-rules/forms');
       setParcelRules(rulesRes.data?.parcel_shipping || DEFAULT_PARCEL_RULES);
     } catch {
       setParcelRules(DEFAULT_PARCEL_RULES);

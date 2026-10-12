@@ -38,6 +38,9 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Produkthistorie: Artikel durchsuchbar wählen – 2026-10-12
+- Arbeitsseiten ohne Einstellungsrecht: Nachschlagedaten lesbar, Seiten reißen nicht mehr ab – 2026-10-12
+- Reiter „Artikel“ mit Suche und Template-Werten, Template lesbar für alle – 2026-10-12
 - Sammelangebot löschen gibt die Quellangebote frei – 2026-10-12
 - Alt-Tests bringen AB, Bestellung und Produktionsplan selbst mit – 2026-10-12
 - Bestellung nur als Entwurf löschbar, Sammelbestellung gibt ihre Quellen frei – 2026-10-12

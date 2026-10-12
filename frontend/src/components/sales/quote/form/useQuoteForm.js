@@ -6,6 +6,7 @@ import { createPropertyResolver } from '../../../../utils/propertyResolver';
 import { recalcTotals, calcItemTotalFromVariants } from '../quoteTotals';
 import { taxFactorForCustomer, taxLabelForCustomer } from '../../../../utils/taxRate';
 import { waehlbareKunden } from '../../../../utils/kundenAuswahl';
+import { ladefehler } from '../../../../utils/ladefehler';
 
 /**
  * Angebot direkt anlegen — ohne vorherige Verkaufs- oder Einkaufsanfrage.
@@ -206,8 +207,8 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
         await Promise.all([
           apiClient.get('/customers'), apiClient.get('/articles'),
           apiClient.get('/suppliers'), apiClient.get('/quote-folders'),
-          apiClient.get('/product-settings'),
-          apiClient.get('/settings/business-rules').catch(() => ({ data: null })),
+          apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
+          apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
           apiClient.get('/product-templates').catch(() => ({ data: [] })),
           apiClient.get('/stock-articles?active_only=true').catch(() => ({ data: [] })),
           apiClient.get('/internal-warehouse-stock').catch(() => ({ data: null })),

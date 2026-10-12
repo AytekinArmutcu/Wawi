@@ -141,8 +141,8 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 | `logistics.py` | `logistics` | Pickliste, Frachtgruppen, angemeldete Fracht, Lieferscheine, Lager-Pick, Transportdienstleister + Transport-Webhook |
 | `invoices.py` | `accounting`, `/commission…` → `commissions` | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen, Provisionen, E-Rechnung |
 | `datev.py` | `accounting` | **DATEV-Export**: Buchungsstapel (Vorschau/Download), Debitorenliste |
-| `settings.py` | `settings` | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln, Nummernkreise, DB-Reset |
-| `product_templates.py` | `settings` | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
+| `settings.py` | `settings`; die Nachschlage-GETs (`lese_router`) nur angemeldet (§5.8) | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln samt Auszug `/business-rules/forms`, Nummernkreise, DB-Reset |
+| `product_templates.py` | `settings`; die vier Lese-GETs (`lese_router`) nur angemeldet (§5.8) | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
 
 Die drei größten Router (`sales`, `invoices`, `purchase`) liegen bei je knapp
 3000 Zeilen, `warehouse` bei gut 1500 — die Fachlogik ist nur teilweise nach
@@ -225,7 +225,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `templateSchema.js` | Schema-Loader + Cache (`loadTemplateSchema`) | `TemplateValuesDisplay`, beide `DecorateArticleModal` |
 | `templateValueFormat.js` | `formatTemplateValueText`, `evaluateCondition`, `getPrimary/getAlternatives` | `DynamicFormRenderer`, `decorationFields` |
 | `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
-| `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal` |
+| `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal`, `ArticlesPage` |
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
 | `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
@@ -275,6 +275,31 @@ darauf setzt Produkt **und** Artikel in einem Patch. Wer eine Nummer eintippt,
 meint genau diesen Artikel und soll sie nicht im zweiten Feld erneut suchen.
 Bis 2026-08-16 filterte `InquiryPositionForm` trotz des Platzhalters
 „Name, Nummer" ausschließlich über den Produktnamen.
+
+**Produktliste und Reiter „Artikel“** (seit 2026-10-12):
+- Die Produktliste (`ArticlesPage`) sucht ebenfalls über `matchArticles`.
+  Ein Nummerntreffer steht als „Artikel …“ unter dem Produkt und öffnet es mit
+  `?artikel=<nummer>`: Reiter „Artikel“, Nummer im Suchfeld, ein einzelner
+  Treffer aufgeklappt.
+- Der Reiter „Artikel“ ist eine Tabelle, eine Zeile je Artikel, aufklappbar.
+  Die Spalte „Merkmale“ zeigt die Template-Werte im Klartext, meist der
+  einzige Unterschied zwischen zwei Artikeln mit gleichen Maßen (der
+  Fingerprint hält sie auseinander, §5.2). Aufgeklappt stehen alle Maße,
+  Material samt Optik und Verbund, Druck samt Motiv und `TemplateValuesDisplay`.
+- Gesucht wird im Klartext über Nummer, Maße (auch „200x300“, „12,5“ und
+  „12.5“), Material, Druck und Template-Werte. Jedes Wort muss vorkommen
+  (`article-detail/artikelSuche.js`). Die Schemata lädt
+  `article-detail/useArtikelSchemata` einmal je Template und Version. Der Hook
+  hängt an den Schlüsseln als Text, nicht am Array; eine je Rendern neue Liste
+  ließe ihn sonst ohne Ende neu rendern.
+- **Gelöscht wird über die Stelle in `article.variants`**, nicht über die in
+  der Trefferliste: `filterArtikel` liefert `{ variant, index }`.
+- **Reiter „Historie“:** Den Artikel wählt man über `article-detail/ArtikelAuswahl`,
+  ein durchsuchbares Feld mit derselben Suche. Jede Option zeigt Nummer, Maße,
+  Material, Druck und Merkmale. Pfeiltasten wählen vor, Enter übernimmt,
+  Escape schließt. Welche Artikel es gibt, sagt weiter der Server
+  (`daten.artikel`); die Angaben dazu kommen aus den Artikeln, die die
+  Detailseite schon geladen hat.
 
 **Legacy-Warnung:** In `models/enums.py` existieren noch alte Enums
 (`BoxType`, `InlayType`, `DieCutType`, `MaterialFinish` …). Die zugehörigen
@@ -1715,6 +1740,46 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
 - **Ohne Wächter bleiben** `auth` (Login muss öffentlich sein, Registrierung und
   Nutzerverwaltung prüfen selbst auf Admin), `oeffentlich` und `dashboard`
   (modulübergreifende Kennzahlen).
+- **Nachschlagedaten lesen darf jeder Angemeldete** (seit 2026-10-12). Das
+  sind die Daten, die Arbeitsseiten zum Anzeigen brauchen. Sie hängen an je
+  einem `lese_router` ohne Modul-Wächter:
+  - aus `product_templates.py`: `/product-templates`, `/product-templates/{id}`,
+    `/product-templates/{id}/versions/{v}` und `/articles/{id}/template`;
+  - aus `settings.py`: `/product-settings`, `/note-templates`,
+    `/note-templates/all`, `/email-attachments/list` und `/business-rules/forms`.
+
+  **Warum:** Am Beleg und am Artikel stehen nur Schlüssel
+  (`stanzung: "euroloch_rund"`, `material: "ldpe"`). Feldnamen und Optionen
+  kommen aus diesen Daten. Unter dem Wächter `settings` bekam ein Mitarbeiter
+  ohne „Einstellungen ansehen“ (im Mitarbeiterformular standardmäßig aus) ein
+  403. Belege zeigten ihm Rohschlüssel, die Anfrage-Formulare hatten keine
+  Template-Felder. Mehrere Seiten luden **gar nichts**: Die Verkaufsanfragen
+  standen leer da (im Browser nachgestellt), und die Detailseite einer Anfrage
+  sprang zurück auf die Liste.
+
+  - **Die ganzen Geschäftsregeln bleiben zu.** Darin stehen DATEV-Berater- und
+    Mandantennummer, Nummernkreise und Druckkosten. Die Arbeitsseiten lesen
+    den Auszug `/business-rules/forms`. `settings.FORMULAR_REGELN` legt je
+    Block das Leserecht fest:
+    - Gewichtsberechnung und Folientyp-Zuordnung für alle,
+    - Paketversand für Verkauf,
+    - Druckkosten und Kalkulations-Zuordnungen für Einkauf.
+
+    Liest eine Seite außerhalb der Einstellungen einen weiteren Block, gehört
+    er dort hinein, sonst fehlt er still.
+  - **Firmendaten bleiben zu** (Bankverbindung, Steuernummer, Logo).
+    Lieferschein und Fracht holen den Absender aus `/public/imprint`. Dabei
+    fiel auf: Der Lieferschein las `zip_code`, das Feld heißt `postal_code`,
+    die Absender-PLZ blieb also immer leer.
+  - Ändern bleibt beim Wächter `settings` bzw. beim Admin, ebenso die
+    Verwaltung (Feld-Bibliothek, Feldverwendung, Kalk-Werte, Anlagen mit
+    Inhalt).
+  - **Reihenfolge:** Die `lese_router` stehen in `main_router` **vor** den
+    Routern mit Wächter. Sonst fängt `/email-attachments/{attachment_id}` den
+    Pfad `/email-attachments/list` ab.
+  - Tests: `tests/test_vorlagen_lesen.py` und
+    `tests/test_nachschlagedaten_lesen.py` halten beide Listen fest und prüfen
+    mit einem Mitarbeiter ohne Einstellungsrecht beide Richtungen.
 - **Impressum und Datenschutzerklärung kommen vom Server** (seit 2026-09-25,
   AUDIT.md #121). `GET /api/public/imprint` antwortet ohne Anmeldung, als
   einziger Endpunkt neben dem Login. Er liefert:
@@ -2983,6 +3048,13 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (`utils/ladefehler.js`). Ein bewusster Rückfall schreibt seinen Grund als
   Kommentar in den Block (`catch { /* optional */ }`).
   `tests/test_ladefehler.py` sucht nach `.catch(() => {})` und leerem `catch {}`.
+- **Ein Nachschlageabruf im `Promise.all` trägt sein eigenes `.catch`**
+  (seit 2026-10-12): `.catch(ladefehler(toast, 'Produkteinstellungen', { data: null }))`,
+  der dritte Parameter ist der Ersatzwert. Ohne ihn reißt ein einzelner
+  Fehler das Laden der ganzen Seite mit. So standen die Verkaufsanfragen
+  leer da, sobald die Produkteinstellungen fehlten (§5.8). Die Hauptdaten der
+  Seite dürfen weiter scheitern. `tests/test_nachschlagedaten_lesen.py` sucht
+  nach Nachschlagepfaden ohne `.catch` in einem `Promise.all`.
 - **Kein natives `alert()`** — Rückmeldungen laufen über `hooks/use-toast`,
   genau wie Rückfragen über `useConfirm`. Die letzten rund 20 Aufrufe sind am
   2026-09-16 ersetzt worden, und `alert` steht seitdem **nicht** mehr in der

@@ -21,8 +21,10 @@ from .sales import router as sales_router
 from .purchase import router as purchase_router
 from .logistics import router as logistics_router
 from .settings import router as settings_router
+from .settings import lese_router as settings_lese_router
 from .warehouse import router as warehouse_router
 from .product_templates import router as product_templates_router
+from .product_templates import lese_router as product_templates_lese_router
 from .oeffentlich import router as oeffentlich_router
 
 # Create main router
@@ -82,6 +84,17 @@ api_router.include_router(datev_router, dependencies=_guard("accounting"), tags=
 api_router.include_router(sales_router, dependencies=_guard("sales"), tags=["Sales"])
 api_router.include_router(purchase_router, dependencies=_guard("purchase"), tags=["Purchase"])
 api_router.include_router(logistics_router, dependencies=_guard("logistics"), tags=["Logistics"])
+
+# Nachschlagedaten lesen darf jeder Angemeldete (seit 2026-10-12): die
+# Template-Definition, Produkteinstellungen, Notizvorlagen, die Liste der
+# E-Mail-Anlagen und der Auszug `/business-rules/forms`. Ohne sie zeigten
+# Belege nur Rohschluessel, und mehrere Arbeitsseiten luden gar nichts. Nur
+# GETs, angemeldet ueber `get_current_user` am Endpunkt; Aendern bleibt beim
+# Waechter `settings`. **Vor** den Routern mit Waechter: sonst faengt dort
+# `/email-attachments/{attachment_id}` den Pfad `/email-attachments/list` ab
+# (`tests/test_vorlagen_lesen.py`, `tests/test_nachschlagedaten_lesen.py`).
+api_router.include_router(settings_lese_router, tags=["Settings"])
+api_router.include_router(product_templates_lese_router, tags=["Product Templates"])
 
 # Einstellungen. `settings` kennt nur view und edit.
 api_router.include_router(settings_router, dependencies=_guard("settings"), tags=["Settings"])

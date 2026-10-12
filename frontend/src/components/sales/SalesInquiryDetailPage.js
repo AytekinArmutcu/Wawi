@@ -10,6 +10,7 @@ import SalesInquiryItemCard from './salesinquiry/SalesInquiryItemCard';
 import QuotePreCheckModal from './salesinquiry/QuotePreCheckModal';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { ladefehler } from '../../utils/ladefehler';
 const SalesInquiryDetailPage = ({ apiClient }) => {
   const { inquiryId } = useParams();
   const confirm = useConfirm();
@@ -44,7 +45,7 @@ const SalesInquiryDetailPage = ({ apiClient }) => {
     try {
       const [inquiryRes, settingsRes, suppliersRes] = await Promise.all([
         apiClient.get(`/sales-inquiries/${inquiryId}`),
-        apiClient.get('/product-settings'),
+        apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
         apiClient.get('/suppliers')
       ]);
       setInquiry(inquiryRes.data);

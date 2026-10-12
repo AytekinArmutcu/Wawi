@@ -100,7 +100,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
         apiClient.get(`/sales-quotes/${quoteId}`),
         apiClient.get('/articles'),
         apiClient.get('/product-settings').catch(() => ({ data: null })),
-        apiClient.get('/settings/business-rules').catch(() => ({ data: null })),
+        apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
       ]);
       const schwelle = brRes.data?.parcel_shipping?.free_shipping_threshold;
       if (schwelle !== undefined && schwelle !== null) setFreiHausSchwelle(schwelle);

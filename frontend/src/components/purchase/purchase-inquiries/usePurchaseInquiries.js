@@ -4,6 +4,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
 import { validierungstext } from '../../../utils/apiClient';
+import { ladefehler } from '../../../utils/ladefehler';
 import { getDefaultCreatorFilters, matchesCreatorFilter } from '../../shared/CreatorFilter';
 /**
  * Anzeigename eines Kunden.
@@ -101,7 +102,8 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
       const [inquiriesRes, customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, usersRes, templatesRes] = await Promise.all([
         apiClient.get('/purchase-inquiries'), apiClient.get('/customers'),
         apiClient.get('/articles'), apiClient.get('/suppliers'),
-        apiClient.get('/purchase-folders'), apiClient.get('/product-settings'),
+        apiClient.get('/purchase-folders'),
+        apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
         apiClient.get('/users').catch(() => ({ data: [] })),
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
       ]);
