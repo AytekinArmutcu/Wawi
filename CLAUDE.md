@@ -607,6 +607,30 @@ denselben Zähler anlegen.
   geändert, läuft die Reihe weiter, statt bei 1 neu zu beginnen und alte
   Nummern zu spiegeln.
 
+**Projektnummer im Einkauf** (seit 2026-10-13). Die `PRJ`-Nummer hält einen
+Vorgang zusammen, der Vorgangsstand hängt an ihr (§5.14). Bis dahin vergab
+sie nur der Verkauf; eine direkte Einkaufsanfrage und die Schnellanlage
+blieben ohne, und alles daraus erbte das `None`. Heute:
+- **`POST /purchase-inquiries`** nimmt `project_number` an, sonst die der
+  Verkaufsanfrage (`sales_inquiry_id`), sonst eine neue.
+  `convert-to-purchase` (Verkaufsanfrage → Einkaufsanfrage) übernimmt die
+  Nummer der Verkaufsanfrage wie bisher.
+- **`POST /purchase-orders/quick-create`** (Produktionsplan, „Nachbestellen“
+  aus dem Lagerbestand) nimmt optional `project_number` (nur Text), sonst
+  eine neue. Dieselbe Nummer steht an Bestellung, Schatten-Angebot und AB.
+  Eine `purchase_inquiry_id` kennt der Rumpf nicht.
+- **Einkaufsanfrage → Angebot bzw. → Bestellung** übernehmen die Nummer der
+  Anfrage. Fehlt sie (Altbestand), zieht `helpers/projekt.projektnummer_der_anfrage`
+  nach den Prüfungen eine und trägt sie **bedingt** an der Anfrage nach
+  (nur solange dort keine steht; sonst gilt die inzwischen gesetzte).
+- Wie jede Nummer erst nach allen Prüfungen. Der Sucher in
+  `test_nummer_nach_pruefung.py` sieht den Helfer nicht, nur direkte
+  `generate_*_number`-Aufrufe.
+- Altbestand: `python -m scripts.migrate_projektnummern` (Probelauf, `--apply`
+  schreibt, idempotent). Nummer aus dem verknüpften Beleg, sonst neu; eine AB
+  ohne Bestellung und Angebot wird nur gemeldet.
+  `tests/test_projektnummer_einkauf.py`, `tests/test_migrate_projektnummern.py`.
+
 **Die Artikelnummer** (`articles.variants[].article_number_7`) ist kein
 Zähler, sie wird zufällig als 7 Ziffern vergeben. Seit 2026-10-07 lässt sie
 sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
@@ -2763,6 +2787,10 @@ abgelehnt und zusammengeführt. Die Reihenfolge der Schlüssel in
 - **Eine Abfrage je Sammlung für viele Projekte** (`vorgangsstaende`), nicht
   eine je Zeile; das Frontend fragt über `shared/useVorgaenge.js` einmal je
   Übersicht, höchstens 500 Projekte je Aufruf.
+- **Auch der Einkauf trägt eine Nummer** (seit 2026-10-13): direkte
+  Einkaufsanfrage und Schnellanlage samt Nachbestellen vergeben sie selbst
+  (§5.3, „Projektnummer im Einkauf“). Vorher fehlte dort der Vorgangsstand,
+  und die Statuspille zeigte nur den Belegstatus.
 - **Woraus:** Anfragen und Angebot über `project_number`; bestellt heißt eine
   Bestellung in `ordered`/`delivered`/`completed` (eine zusammengeführte zählt
   mit dem Status ihrer Sammelbestellung); geliefert über die

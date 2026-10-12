@@ -149,6 +149,10 @@ class PurchaseInquiry(BaseModel):
 
 class PurchaseInquiryCreate(BaseModel):
     sales_inquiry_id: Optional[str] = None
+    # Projektnummer des Vorgangs (CLAUDE.md 5.3, 5.14). Kommt eine mit, bleibt
+    # sie; sonst uebernimmt der Endpunkt die der Verkaufsanfrage oder zieht
+    # eine neue (seit 2026-10-13).
+    project_number: Optional[str] = None
     customer_id: str
     folder_id: Optional[str] = None
     items: List[PurchaseInquiryItem] = []
