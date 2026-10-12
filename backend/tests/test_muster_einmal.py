@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import requests
+from _testdaten import bestellungen_direkt_entfernen
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
@@ -56,6 +57,7 @@ def bag(session, request):
                 session.delete(f"{BASE_URL}/api/samples/{m['id']}", timeout=TIMEOUT)
         for oid in ids["orders"]:
             session.delete(f"{BASE_URL}/api/purchase-orders/{oid}", timeout=TIMEOUT)
+        bestellungen_direkt_entfernen(ids["orders"])
         for cid in ids["customers"]:
             session.delete(f"{BASE_URL}/api/customers/{cid}", timeout=TIMEOUT)
         for sid in ids["suppliers"]:

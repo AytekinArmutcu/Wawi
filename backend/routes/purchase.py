@@ -860,18 +860,172 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
     return order
 
 
+#: Nur aus diesen Status heraus wird eine Bestellung geloescht (2026-10-12).
+#: Ab "Bestellt" liegt sie beim Lieferanten, AB und Angebotsstatus haengen an
+#: ihr (CLAUDE.md 5.5d, 5.14); `merged` ist in einer Sammelbestellung
+#: aufgegangen, `cancelled` setzt kein Endpunkt.
+LOESCHBARE_BESTELLSTATUS = ("draft", "pending")
+
+#: Eine Position, an der schon Ware haengt - Produktionsplan (`deliveries`,
+#: `delivered_quantity`) oder Wareneingang (Ist-Menge, Muster, an die Logistik
+#: gegeben). Als Bedingung fuer das bedingte Loeschen; die Meldung dazu baut
+#: `_ware_an_der_bestellung` aus denselben Feldern.
+_POSITION_MIT_WARE = {"$or": [
+    {"deliveries.0": {"$exists": True}},
+    {"delivered_quantity": {"$gt": 0}},
+    {"received_quantity": {"$gt": 0}},
+    {"sample_quantity": {"$gt": 0}},
+    {"sent_to_logistics": True},
+]}
+
+
+def _menge_gesetzt(wert) -> bool:
+    try:
+        return float(wert or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _ware_an_der_bestellung(order: dict) -> list[str]:
+    """Lieferungen und Wareneingang an der Bestellung selbst, kurz benannt."""
+    items = order.get("items") or []
+    treffer = []
+    if (_menge_gesetzt(order.get("total_delivered"))
+            or any(it.get("deliveries") or _menge_gesetzt(it.get("delivered_quantity"))
+                   for it in items)):
+        treffer.append("Lieferungen im Produktionsplan")
+    if (_menge_gesetzt(order.get("total_received"))
+            or any(_menge_gesetzt(it.get("received_quantity")) or it.get("sent_to_logistics")
+                   for it in items)):
+        treffer.append("Wareneingang")
+    if any(_menge_gesetzt(it.get("sample_quantity")) for it in items):
+        treffer.append("Muster aus dem Wareneingang")
+    return treffer
+
+
+async def _folgebelege_der_bestellung(db, order: dict) -> list[str]:
+    """Was an dieser Bestellung haengt - kurz benannt fuer die Meldung.
+
+    Die AB nur ueber `purchase_order_id`, nicht ueber
+    `find_confirmation_for_order`: dessen Rueckfall auf eine herrenlose AB des
+    Angebots findet eine AB, die am **Angebot** haengt. Die bleibt gueltig,
+    wenn der Bestellentwurf geht, und uebernimmt das naechste "Bestellt".
+    """
+    oid = order["id"]
+    treffer = [
+        f"AB {ab.get('confirmation_number') or '?'}"
+        for ab in await db.order_confirmations.find(
+            {"purchase_order_id": oid}, {"_id": 0, "confirmation_number": 1}).to_list(50)
+    ]
+    anzahl = await db.packing_items.count_documents({"purchase_order_id": oid})
+    if anzahl:
+        treffer.append(f"{anzahl} Verpackungsposition{'en' if anzahl != 1 else ''}")
+    treffer += [
+        f"Lieferschein {ls.get('delivery_note_number') or '?'}"
+        for ls in await db.delivery_notes.find(
+            {"purchase_order_id": oid}, {"_id": 0, "delivery_note_number": 1}).to_list(50)
+    ]
+    return treffer + _ware_an_der_bestellung(order)
+
+
+def _loeschfilter(order_id: str) -> dict:
+    """Geloescht wird nur, solange Status und Positionen stehen wie geprueft -
+    sonst kaeme ein gleichzeitiges "Bestellt" oder eine Lieferung durch."""
+    return {
+        "id": order_id,
+        "status": {"$in": list(LOESCHBARE_BESTELLSTATUS)},
+        "merged_into": None,
+        "items": {"$not": {"$elemMatch": _POSITION_MIT_WARE}},
+        "total_delivered": {"$not": {"$gt": 0}},
+        "total_received": {"$not": {"$gt": 0}},
+    }
+
+
+async def _quellen_freigeben(db, sammel: dict) -> list[str]:
+    """Die Quellen einer geloeschten Sammelbestellung zurueck in den Ablauf.
+
+    Ohne das blieben sie fuer immer `merged` mit einem `merged_into`, das ins
+    Leere zeigt: weder bestell- noch kombinier- noch loeschbar, und ihr Angebot
+    bliebe ueber `hat_bestellung` gesperrt. Der Status kommt aus
+    `status_vor_zusammenfuehrung` (setzt `reserviere_quellen`); Quellen von vor
+    2026-10-12 haben ihn nicht und werden Entwurf - eine Quelle war nie
+    bestellt (`NICHT_KOMBINIERBARE_BESTELLSTATUS`).
+    """
+    filter_ = {"merged_into": sammel["order_number"], "status": "merged"}
+    nummern = [q["order_number"] async for q in db.purchase_orders.find(
+        filter_, {"_id": 0, "order_number": 1})]
+    if nummern:
+        await db.purchase_orders.update_many(filter_, [
+            {"$set": {
+                "status": {"$ifNull": ["$status_vor_zusammenfuehrung", "draft"]},
+                "merged_into": None,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+            {"$unset": "status_vor_zusammenfuehrung"},
+        ])
+    return nummern
+
+
 @router.delete("/purchase-orders/{order_id}")
 async def delete_purchase_order(order_id: str, current_user: User = Depends(get_current_user)):
-    """Delete a purchase order (admin only)"""
+    """Bestellung loeschen - nur als Entwurf und solange nichts an ihr haengt.
+
+    Bis 2026-10-12 loeschte der Endpunkt bedingungslos, auch eine bestellte
+    Bestellung. Die AB zeigte danach ins Leere, die Verpackungspositionen
+    verloren ihre Bestellung, `find_confirmation_for_order` und
+    `resolve_confirmation_items` liefen ins Leere, und das Angebot blieb
+    "Bestellt", obwohl nichts mehr bestellt war. Vorbild ist
+    `delete_sales_quote` (AUDIT.md #12).
+
+    Eine **Sammelbestellung** gibt beim Loeschen ihre Quellen frei
+    (`_quellen_freigeben`); eine **Quelle** selbst ist nicht loeschbar, solange
+    sie in einer Sammelbestellung steckt.
+    """
     db = get_db()
-    
+
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
-    
-    result = await db.purchase_orders.delete_one({"id": order_id})
-    if result.deleted_count == 0:
+
+    order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
         raise HTTPException(status_code=404, detail="Purchase order not found")
-    return {"message": "Purchase order deleted successfully"}
+    nummer = order.get("order_number") or order_id
+
+    if order.get("merged_into"):
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Bestellung {nummer} ist in der Sammelbestellung {order['merged_into']} "
+                    "aufgegangen. Löschen lässt sich nur die Sammelbestellung - das gibt "
+                    "diese Bestellung wieder frei."),
+        )
+    status = order.get("status")
+    if status not in LOESCHBARE_BESTELLSTATUS:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Bestellung {nummer} im Status '{status}' kann nicht gelöscht werden. "
+                    "Löschbar ist nur ein Entwurf ('draft' oder 'pending')."),
+        )
+    haengt_dran = await _folgebelege_der_bestellung(db, order)
+    if haengt_dran:
+        raise HTTPException(
+            status_code=409,
+            detail=f"An der Bestellung {nummer} hängen Folgebelege: " + ", ".join(haengt_dran),
+        )
+
+    result = await db.purchase_orders.delete_one(_loeschfilter(order_id))
+    if result.deleted_count == 0:
+        if await db.purchase_orders.find_one({"id": order_id}, {"_id": 1}) is None:
+            raise HTTPException(status_code=404, detail="Purchase order not found")
+        raise HTTPException(
+            status_code=409,
+            detail=f"Bestellung {nummer} wurde inzwischen geändert. Bitte neu laden.",
+        )
+
+    # Erst loeschen, dann freigeben: scheitert die Freigabe, sind die Quellen
+    # nur blockiert. Andersherum stuende dieselbe Ware in Sammelbestellung und
+    # Quelle zugleich im Ablauf.
+    freigegeben = await _quellen_freigeben(db, order) if order.get("merged_from") else []
+    return {"message": "Purchase order deleted successfully", "freigegeben": freigegeben}
 
 
 

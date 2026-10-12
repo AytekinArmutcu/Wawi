@@ -17,6 +17,7 @@ import uuid
 
 import pytest
 import requests
+from _testdaten import bestellungen_direkt_entfernen
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")
@@ -56,6 +57,7 @@ def scenario(headers, request):
             requests.delete(f"{BASE_URL}/api/order-confirmations/{cid}", headers=headers, timeout=TIMEOUT)
         for oid in bag["orders"]:
             requests.delete(f"{BASE_URL}/api/purchase-orders/{oid}", headers=headers, timeout=TIMEOUT)
+        bestellungen_direkt_entfernen(bag["orders"])
         for qid in bag["quotes"]:
             requests.delete(f"{BASE_URL}/api/sales-quotes/{qid}", headers=headers, timeout=TIMEOUT)
         for cid in bag["customers"]:
