@@ -37,6 +37,7 @@ from .helpers import (
     filter_attachments_by_file_ids, resolve_selected_print_files,
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
+    loese_sammelbeleg_auf, BESTELLUNG_RUECKFALL,
     bewahre_serverfelder,
     markiere_versendet, protokoll, protokolliere, protokolliere_viele,
     pruefe_empfaenger,
@@ -949,21 +950,13 @@ async def _quellen_freigeben(db, sammel: dict) -> list[str]:
     bliebe ueber `hat_bestellung` gesperrt. Der Status kommt aus
     `status_vor_zusammenfuehrung` (setzt `reserviere_quellen`); Quellen von vor
     2026-10-12 haben ihn nicht und werden Entwurf - eine Quelle war nie
-    bestellt (`NICHT_KOMBINIERBARE_BESTELLSTATUS`).
+    bestellt (`NICHT_KOMBINIERBARE_BESTELLSTATUS`, `BESTELLUNG_RUECKFALL`).
+
+    Dieselbe Regel wie beim Sammelangebot, an einer Stelle:
+    `helpers/merging.loese_sammelbeleg_auf`.
     """
-    filter_ = {"merged_into": sammel["order_number"], "status": "merged"}
-    nummern = [q["order_number"] async for q in db.purchase_orders.find(
-        filter_, {"_id": 0, "order_number": 1})]
-    if nummern:
-        await db.purchase_orders.update_many(filter_, [
-            {"$set": {
-                "status": {"$ifNull": ["$status_vor_zusammenfuehrung", "draft"]},
-                "merged_into": None,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }},
-            {"$unset": "status_vor_zusammenfuehrung"},
-        ])
-    return nummern
+    return await loese_sammelbeleg_auf(
+        db.purchase_orders, sammel.get("order_number"), "order_number", BESTELLUNG_RUECKFALL)
 
 
 @router.delete("/purchase-orders/{order_id}")

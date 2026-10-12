@@ -47,6 +47,7 @@ from .helpers import (
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
     bewahre_entnahmen, entnahme_bedingung,
+    loese_sammelbeleg_auf, ANGEBOT_RUECKFALL,
 )
 from utils.pricing import (calculate_item_total, effective_quantity, frachtbetrag,
                           recalculate_totals, sum_cliche)
@@ -909,6 +910,20 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     # Geld und Mengen nie negativ (AUDIT.md #77).
     assert_keine_negativen_betraege(quote_data)
     assert_status_transition(quote_data, existing, QUOTE_GESCHUETZTE_STATUS, "Angebot")
+    # Und auch nicht heraus (2026-10-12, wie die Bestellung seit AUDIT.md
+    # #78): ein zusammengefuehrtes Angebot kommt nur zurueck, wenn das
+    # Sammelangebot geloescht wird. Vorher holte "Ablehnen" oder ein
+    # beliebiger Status die Quelle zurueck, `merged_into` blieb stehen - das
+    # Angebot war nirgends mehr weiterzufuehren, und dieselben Positionen
+    # standen zugleich im Sammelangebot.
+    neuer_status = quote_data.get("status")
+    if existing.get("status") == "merged" and neuer_status not in (None, "merged"):
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Das Angebot ist im Sammelangebot {existing.get('merged_into') or '?'} "
+                    "aufgegangen und wechselt seinen Status nicht über das Formular. "
+                    "Zurück kommt es, wenn das Sammelangebot gelöscht wird."),
+        )
     # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
     # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
     # Uebersicht und taucht beim Besitzer unerwartet auf.
@@ -1039,12 +1054,32 @@ async def delete_sales_quote(quote_id: str, current_user: User = Depends(get_cur
     Bestellung oder AB liess `resolve_confirmation_items`,
     `find_confirmation_for_order` und die Druckdaten-Kette (CLAUDE.md 5.9) ins
     Leere laufen - die Folgebelege ziehen ihren Inhalt aus dem Angebot.
+
+    Ein **Sammelangebot** gibt beim Loeschen seine Quellen frei (seit
+    2026-10-12, `loese_sammelbeleg_auf`): jede kehrt in ihren Status von vor
+    dem Zusammenfuehren zurueck. Vorher blieben sie fuer immer `merged` mit
+    einem `merged_into` ins Leere - weder freigeb- noch kombinier- noch
+    loeschbar, und ihre Positionen waren verloren. Eine **Quelle** selbst ist
+    nicht loeschbar, solange sie in einem Sammelangebot steckt.
     """
     db = get_db()
-    quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0, "status": 1})
+    quote = await db.sales_quotes.find_one(
+        {"id": quote_id},
+        {"_id": 0, "status": 1, "quote_number": 1, "merged_into": 1, "merged_from": 1})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
+    nummer = quote.get("quote_number") or quote_id
 
+    # Die Positionen der Quelle stehen im Sammelangebot weiter. Geloescht,
+    # fehlte sie, wenn das Sammelangebot spaeter aufgeloest wird, und
+    # `merged_from` wie `source_quote_id` zeigten ins Leere.
+    if quote.get("merged_into"):
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Angebot {nummer} ist im Sammelangebot {quote['merged_into']} "
+                    "aufgegangen. Löschen lässt sich nur das Sammelangebot - das gibt "
+                    "dieses Angebot wieder frei."),
+        )
     if quote.get("status") in NICHT_MEHR_LOESCHBAR:
         raise HTTPException(
             status_code=409,
@@ -1057,10 +1092,30 @@ async def delete_sales_quote(quote_id: str, current_user: User = Depends(get_cur
             detail="Am Angebot haengen Folgebelege: " + ", ".join(haengt_dran),
         )
 
-    result = await db.sales_quotes.delete_one({"id": quote_id})
+    # Bedingt: ein gleichzeitiges Zusammenfuehren oder Bestellen zwischen
+    # Pruefung und Loeschen haette sonst eine Quelle bzw. ein bestelltes
+    # Angebot entfernt.
+    result = await db.sales_quotes.delete_one({
+        "id": quote_id,
+        "merged_into": None,
+        "status": {"$nin": list(NICHT_MEHR_LOESCHBAR)},
+    })
     if result.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Sales quote not found")
-    return {"message": "Sales quote deleted successfully"}
+        if await db.sales_quotes.find_one({"id": quote_id}, {"_id": 1}) is None:
+            raise HTTPException(status_code=404, detail="Sales quote not found")
+        raise HTTPException(
+            status_code=409,
+            detail=f"Angebot {nummer} wurde inzwischen geändert. Bitte neu laden.",
+        )
+
+    # Erst loeschen, dann freigeben (wie die Sammelbestellung, CLAUDE.md
+    # 5.1c): scheitert die Freigabe, sind die Quellen nur blockiert und das
+    # Reparaturskript holt sie zurueck. Andersherum stuenden dieselben
+    # Positionen zugleich im Sammelangebot und in der Quelle im Ablauf.
+    freigegeben = (await loese_sammelbeleg_auf(
+        db.sales_quotes, quote.get("quote_number"), "quote_number", ANGEBOT_RUECKFALL)
+        if quote.get("merged_from") else [])
+    return {"message": "Sales quote deleted successfully", "freigegeben": freigegeben}
 
 
 

@@ -95,3 +95,70 @@ async def gib_quellen_frei(collection, reserviert: list, ziel_nummer: str) -> No
                 "updated_at": vorher.get("updated_at"),
             }, "$unset": {"status_vor_zusammenfuehrung": ""}},
         )
+
+
+#: Status einer Quelle ohne ``status_vor_zusammenfuehrung`` - zusammengefuehrt
+#: vor 2026-10-12, als ``reserviere_quellen`` ihn noch nicht merkte. Beim
+#: Angebot (kombinierbar sind nur ``draft`` und ``sent``) steht "Versendet" nur
+#: mit Beleg dafuer: ``sent_at`` setzt allein der Mailversand. Sonst Entwurf -
+#: ein faelschlich "Versendet" verdeckte ein Angebot, das nie beim Kunden war;
+#: ein faelschlich "Entwurf" fuehrt hoechstens zu einem zweiten Versand, und
+#: das Versandprotokoll zeigt den ersten.
+ANGEBOT_RUECKFALL = {"$cond": [{"$ifNull": ["$sent_at", False]}, "sent", "draft"]}
+
+#: Bei der Bestellung Entwurf: bestellt war keine Quelle
+#: (``purchase.NICHT_KOMBINIERBARE_BESTELLSTATUS``).
+BESTELLUNG_RUECKFALL = "draft"
+
+
+def status_nach_aufloesung(rueckfall) -> dict:
+    """Der Status einer Quelle, wenn ihr Sammelbeleg geht - als Ausdruck.
+
+    Eine Stelle fuer ``loese_sammelbeleg_auf`` und den Probelauf von
+    ``scripts/repair_verwaiste_quellen.py``, der dieselbe Regel nur liest.
+    """
+    return {"$cond": [
+        {"$eq": ["$status", "merged"]},
+        {"$ifNull": ["$status_vor_zusammenfuehrung", rueckfall]},
+        "$status",
+    ]}
+
+
+async def loese_sammelbeleg_auf(collection, ziel_nummer: str, nummer_feld: str,
+                                rueckfall) -> list:
+    """Die Quellen eines **geloeschten** Sammelbelegs zurueck in den Ablauf.
+
+    Das Gegenstueck zu ``reserviere_quellen`` fuer einen Sammelbeleg, den es
+    nicht mehr gibt. Ohne das blieben die Quellen fuer immer ``merged`` mit
+    einem ``merged_into``, das ins Leere zeigt - weder freigeb- noch
+    kombinier- noch loeschbar, und ihre Positionen waeren verloren.
+
+    Jede Quelle bekommt den Status von vor dem Zusammenfuehren zurueck
+    (``status_vor_zusammenfuehrung``), fehlt er, ``rueckfall`` - einen Status
+    oder einen Aggregationsausdruck (``ANGEBOT_RUECKFALL``). Gefunden wird
+    ueber ``merged_into``, nicht ueber ``merged_from`` am Sammelbeleg. Eine
+    Quelle, die nicht mehr ``merged`` ist (``PUT`` und Mailversand konnten den
+    Status frueher verlassen), behaelt ihren Status und verliert nur den
+    Verweis.
+
+    Erst den Sammelbeleg loeschen, dann das hier: scheitert die Freigabe, sind
+    die Quellen nur blockiert. Andersherum stuende dieselbe Ware zugleich im
+    Sammelbeleg und in der Quelle im Ablauf.
+
+    Gibt die Nummern der freigegebenen Quellen zurueck.
+    """
+    if not ziel_nummer:
+        return []
+    filter_ = {"merged_into": ziel_nummer}
+    nummern = [q.get(nummer_feld) or q["id"] async for q in collection.find(
+        filter_, {"_id": 0, "id": 1, nummer_feld: 1})]
+    if nummern:
+        await collection.update_many(filter_, [
+            {"$set": {
+                "status": status_nach_aufloesung(rueckfall),
+                "merged_into": None,
+                "updated_at": {"$literal": datetime.now(timezone.utc)},
+            }},
+            {"$unset": "status_vor_zusammenfuehrung"},
+        ])
+    return sorted(nummern)

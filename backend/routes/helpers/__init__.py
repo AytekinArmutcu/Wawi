@@ -238,6 +238,10 @@ from .folders import (  # noqa: F401
 from .merging import (  # noqa: F401
     reserviere_quellen,
     gib_quellen_frei,
+    loese_sammelbeleg_auf,
+    ANGEBOT_RUECKFALL,
+    BESTELLUNG_RUECKFALL,
+    status_nach_aufloesung,
 )
 
 from .audit import (  # noqa: F401

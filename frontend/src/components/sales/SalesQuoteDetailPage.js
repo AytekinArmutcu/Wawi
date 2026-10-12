@@ -150,13 +150,26 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   };
 
   const deleteQuote = async () => {
-    if (!(await confirm(`Angebot ${quote.quote_number} wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.`))) return;
+    // Ein Sammelangebot gibt beim Löschen seine Quellen frei (CLAUDE.md §5.1c).
+    const quellen = quote.merged_from?.length
+      ? ` Die Angebote ${quote.merged_from.join(', ')} werden wieder freigegeben.`
+      : '';
+    if (!(await confirm(`Angebot ${quote.quote_number} wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.${quellen}`))) return;
     try {
-      await apiClient.delete(`/sales-quotes/${quoteId}`);
-      toast({ title: "Gelöscht", description: `Angebot ${quote.quote_number} wurde gelöscht.` });
+      const { data } = await apiClient.delete(`/sales-quotes/${quoteId}`);
+      const freigegeben = data?.freigegeben?.length
+        ? ` Wieder freigegeben: ${data.freigegeben.join(', ')}.`
+        : '';
+      toast({ title: "Gelöscht", description: `Angebot ${quote.quote_number} wurde gelöscht.${freigegeben}` });
       navigate('/sales/quotes');
     } catch (error) {
-      toast({ title: "Fehler", description: "Angebot konnte nicht gelöscht werden.", variant: "destructive" });
+      // Bestellt, zusammengeführt oder mit Folgebelegen: der Server sagt, woran es hängt.
+      const grund = error?.response?.data?.detail;
+      toast({
+        title: "Fehler",
+        description: typeof grund === 'string' ? grund : "Angebot konnte nicht gelöscht werden.",
+        variant: "destructive",
+      });
     }
   };
 
@@ -180,7 +193,13 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       setEditForm(response.data);
       toast({ title: "Angebot abgelehnt", description: "Das Angebot wurde als abgelehnt markiert" });
     } catch (error) {
-      toast({ title: "Fehler", description: "Ablehnung fehlgeschlagen", variant: "destructive" });
+      // Ein zusammengeführtes Angebot wechselt seinen Status nicht (409, §5.1c).
+      const grund = error?.response?.data?.detail;
+      toast({
+        title: "Fehler",
+        description: typeof grund === 'string' ? grund : "Ablehnung fehlgeschlagen",
+        variant: "destructive",
+      });
     }
   };
 
