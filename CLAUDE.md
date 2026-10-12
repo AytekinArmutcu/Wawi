@@ -3295,11 +3295,11 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
 - **P2** Component Library / Style Guide
 - **P3** Pagination für Kunden-Historie, Gutschriften, Picklisten — die
   Belegübersichten haben sie seit 2026-09-09 (§5.10)
-- Übersprungene Tests in der CI durchsehen (zuletzt 124; lokal auf leerer
-  Datenbank am 2026-10-12 noch 80). Die rund 35 Tests, die von der nie
-  abgeräumten Bestellung der Konvertierung lebten, sind umgebaut oder, wo
-  abgedeckt, entfernt (§8, „Kein Test nimmt ‚irgendeinen‘ Beleg“). Übrig
-  sind vor allem:
+- Übersprungene Tests in der CI durchsehen (zuletzt 69, Stand 2026-10-12;
+  lokal unter Windows 80, dort kommen die PDF-Tests ohne Pango dazu). Die
+  rund 35 Tests, die von der nie abgeräumten Bestellung der Konvertierung
+  lebten, sind umgebaut oder, wo abgedeckt, entfernt (§8, „Kein Test nimmt
+  ‚irgendeinen‘ Beleg“). Übrig sind vor allem:
   - feste Belegnummern der Sandbox (`EA-2026-00002`, `BEST-2026-00007`,
     `AR-2026-00002`, `VA-2026-00027`),
   - „irgendein“ Beleg, den es auf einer leeren Datenbank nie gibt, weil der
@@ -3309,8 +3309,7 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
   - leere Lagerlisten: `test_freight_to_warehouse`, `test_warehouse_outgoing`,
     `test_warehouse_incoming*`, `test_print_file_selection`.
 
-  Mit `_testdaten` umbauen wie die Altlasten (§8). Unter Windows kommen die
-  PDF-Tests ohne Pango dazu.
+  Mit `_testdaten` umbauen wie die Altlasten (§8).
 - Playwright-E2E für wenige Kernabläufe (Anmelden, Angebot anlegen und
   freigeben, PDF)
 
