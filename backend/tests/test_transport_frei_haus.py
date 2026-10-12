@@ -4,10 +4,21 @@ Test transport calculator Frei-Haus features:
 2. TransportCalculatorModal: ALL combinations sent to webhook (no filtering)
 3. Backend PDF: shows '0,00 € (Frei Haus)' for combos above threshold
 4. GET /api/packing-items/transport-data/{id} endpoint
+
+Entfallen am 2026-10-12, beide lebten von der erstbesten AB der Datenbank und
+sprangen ohne liegengebliebene AB eines anderen Tests aus:
+- `test_transport_data_endpoint_returns_correct_structure`: derselbe Aufruf
+  wie `test_transport_data_features.py::test_transport_data_with_existing_confirmation`,
+  der inzwischen mit eigener AB auch die Werte prueft.
+- `test_warenwert_decimal_precision`: verglich `round(x * 100) / 100` mit
+  `round(x, 2)`, also Python mit Python. Gerundet wird der Warenwert im
+  Frachtdialog des Frontends.
 """
 import pytest
 import requests
 import os
+
+from _testdaten import Testdaten, sitzung
 
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 
@@ -36,35 +47,6 @@ def api_client(auth_token):
 class TestTransportDataEndpoint:
     """Test GET /api/packing-items/transport-data/{order_confirmation_id}"""
     
-    def test_transport_data_endpoint_returns_correct_structure(self, api_client):
-        """Test that the endpoint returns proper structure"""
-        # Get an existing order confirmation
-        response = api_client.get(f"{BASE_URL}/api/order-confirmations")
-        assert response.status_code == 200
-        
-        confirmations = response.json()
-        if not confirmations:
-            pytest.skip("No order confirmations found")
-        
-        conf_id = confirmations[0].get("id")
-        
-        # Test the transport-data endpoint
-        response = api_client.get(f"{BASE_URL}/api/packing-items/transport-data/{conf_id}")
-        assert response.status_code == 200
-        
-        data = response.json()
-        # Verify response structure
-        assert "transport_costs" in data
-        assert "transport_provider" in data
-        assert "transport_calculation_data" in data
-        assert "total_amount" in data
-        assert "subtotal" in data
-        
-        print(f"PASS: Transport data endpoint returns correct structure")
-        print(f"  - transport_costs: {data.get('transport_costs')}")
-        print(f"  - transport_provider: {data.get('transport_provider')}")
-        print(f"  - subtotal: {data.get('subtotal')}")
-    
     def test_transport_data_with_nonexistent_id(self, api_client):
         """Test endpoint with non-existent ID returns null values"""
         response = api_client.get(f"{BASE_URL}/api/packing-items/transport-data/nonexistent-id")
@@ -80,71 +62,42 @@ class TestSalesQuoteTransportCalculation:
     """Test sales quote transport calculation data"""
     
     def test_quote_has_transport_calculation_data(self, api_client):
-        """Test that sales quote has transport_calculation_data"""
-        response = api_client.get(f"{BASE_URL}/api/sales-quotes")
-        assert response.status_code == 200
-        
-        quotes = response.json()
-        if not quotes:
-            pytest.skip("No sales quotes found")
-        
-        # Find a quote with transport_calculation_data
-        quote_with_transport = None
-        for quote in quotes:
-            if quote.get("transport_calculation_data"):
-                quote_with_transport = quote
-                break
-        
-        if not quote_with_transport:
-            pytest.skip("No quotes with transport_calculation_data found")
-        
-        tcd = quote_with_transport.get("transport_calculation_data")
-        
-        # Verify structure
-        assert "combinations" in tcd
-        assert "plz" in tcd
-        
-        combinations = tcd.get("combinations", [])
-        print(f"PASS: Quote has {len(combinations)} transport combinations")
-        
-        # Check that combinations include Frei-Haus ones (value >= 900)
-        frei_haus_count = sum(1 for c in combinations if c.get("wert_eur", 0) >= 900)
-        print(f"  - Frei-Haus combinations (value >= 900€): {frei_haus_count}")
-        
+        """Das Angebot behaelt die Transportkalkulation vollstaendig - auch die
+        Kombinationen ab der Freigrenze, die der Rechner nicht mehr ausfiltert.
+
+        Mit eigenem Angebot (CLAUDE.md §8). Bis 2026-10-12 suchte der Test
+        irgendein Angebot mit Kalkulation und sprang auf einer leeren
+        Datenbank immer aus.
+        """
+        daten = Testdaten(sitzung(), "TEST_FreiHaus")
+        try:
+            angebot = daten.lesen(f"/api/sales-quotes/{daten.angebot()['id']}")
+            angebot["transport_calculation_data"] = {
+                "plz": "80331", "country": "de",
+                "combinations": [
+                    {"label": "Alle Positionen", "gewicht_kg": 320.0, "wert_eur": 1250.0,
+                     "positionen": [1, 2]},
+                    {"label": "Nur Position 2", "gewicht_kg": 95.5, "wert_eur": 410.0,
+                     "positionen": [2]},
+                ],
+            }
+            r = api_client.put(f"{BASE_URL}/api/sales-quotes/{angebot['id']}", json=angebot)
+            assert r.status_code == 200, r.text
+            tcd = daten.lesen(f"/api/sales-quotes/{angebot['id']}")["transport_calculation_data"]
+        finally:
+            daten.aufraeumen()
+
+        assert tcd["plz"] == "80331"
+        combinations = tcd["combinations"]
+        assert len(combinations) == 2, "eine Kombination ist verloren gegangen"
+        assert sum(1 for c in combinations if c["wert_eur"] >= 900) == 1
+
         # Verify all combinations have required fields
         for combo in combinations:
             assert "label" in combo
             assert "gewicht_kg" in combo
             assert "wert_eur" in combo
             assert "positionen" in combo
-    
-    def test_warenwert_decimal_precision(self, api_client):
-        """Test that Warenwert values have proper decimal precision"""
-        response = api_client.get(f"{BASE_URL}/api/order-confirmations")
-        assert response.status_code == 200
-        
-        confirmations = response.json()
-        if not confirmations:
-            pytest.skip("No order confirmations found")
-        
-        conf_id = confirmations[0].get("id")
-        
-        # Get transport data
-        response = api_client.get(f"{BASE_URL}/api/packing-items/transport-data/{conf_id}")
-        assert response.status_code == 200
-        
-        data = response.json()
-        subtotal = data.get("subtotal")
-        
-        if subtotal is not None:
-            # The subtotal may have floating point precision issues
-            # The frontend should round it to 2 decimal places
-            rounded = round(subtotal * 100) / 100
-            print(f"PASS: Subtotal value: {subtotal}")
-            print(f"  - Rounded to 2 decimals: {rounded}")
-            
-            # Verify the rounding logic works
-            assert rounded == round(subtotal, 2)
 
 
 class TestBusinessRules:

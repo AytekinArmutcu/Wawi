@@ -201,26 +201,38 @@ class Testdaten:
         self.merken(f"/api/purchase-orders/{order_id}")
         return self.lesen(f"/api/purchase-orders/{order_id}")
 
-    def lieferkette(self, kunde: dict | None = None, positionen: list | None = None,
-                    laufzettel: dict | None = None) -> dict:
-        """Die ganze Kette bis zum Lieferschein, wie im Betrieb:
+    def auftragsbestaetigung(self, angebot_id: str) -> dict:
+        """AB direkt aus dem Angebot (`convert-to-confirmation`, CLAUDE.md
+        §5.5e): ohne Bestellung, Status `draft`. Der kuerzeste Weg zu einer AB;
+        das Angebot bleibt Entwurf und laesst sich wieder loeschen."""
+        r = self.s.post(f"{BASE_URL}/api/sales-quotes/{angebot_id}/convert-to-confirmation",
+                        timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+        ab_id = r.json()["confirmation_id"]
+        self.merken(f"/api/order-confirmations/{ab_id}")
+        return self.lesen(f"/api/order-confirmations/{ab_id}")
 
-        Angebot -> Freigabe -> Bestellung -> "bestellt" (legt die AB an) ->
-        Wareneingang je Position -> an die Logistik -> Fracht (legt den
-        Lieferschein an). Nach dem Muster von test_fracht_nur_einmal.py, aber
-        ueber ein Angebot - sonst fehlt der Bezug Lieferschein -> AB -> Angebot,
-        an dem die Rechnungs-Vorbelegung haengt (CLAUDE.md §5.6b).
+    def bestellt(self, kunde: dict | None = None, positionen: list | None = None,
+                 laufzettel: dict | None = None, angebot: dict | None = None) -> dict:
+        """Angebot -> Freigabe -> Bestellung -> "bestellt", der Anfang von
+        `lieferkette`. "Bestellt" legt die AB an (CLAUDE.md §5.5d); sie wird
+        mit abgeraeumt. Angebot und Bestellung kommen frisch gelesen zurueck,
+        im Stand nach dem Bestellen.
 
-        Die Positionen brauchen supplier_id (derselbe Lieferant fuer alle).
-        `laufzettel` (Felder) legt einen Laufzettel zum Angebot an, bevor
-        bestellt wird - wie im ueblichen Ablauf.
+        Ohne Positionen eine mit eigenem Lieferanten. `angebot` nimmt ein schon
+        angelegtes Angebot im Entwurf (etwa mit Transportdaten), `laufzettel`
+        (Felder) legt vor dem Bestellen einen Laufzettel an.
         """
-        kunde = kunde or self.kunde()
-        if positionen is None:
-            lieferant = self.lieferant()
-            positionen = [self.position(self.artikel(), purchase_price_per_1000=80.0,
-                                        supplier_id=lieferant["id"], supplier_name=lieferant["name"])]
-        angebot = self.angebot(kunde=kunde, positionen=positionen)
+        if angebot is None:
+            kunde = kunde or self.kunde()
+            if positionen is None:
+                lieferant = self.lieferant()
+                positionen = [self.position(self.artikel(), purchase_price_per_1000=80.0,
+                                            supplier_id=lieferant["id"],
+                                            supplier_name=lieferant["name"])]
+            angebot = self.angebot(kunde=kunde, positionen=positionen)
+        else:
+            kunde = kunde or self.lesen(f"/api/customers/{angebot['customer_id']}")
         self.freigeben(angebot["id"])
         if laufzettel is not None:
             felder = {"quote_id": angebot["id"],
@@ -236,6 +248,28 @@ class Testdaten:
                        timeout=TIMEOUT)
         assert r.status_code == 200, r.text
         ab = next(a for a in r.json() if a.get("purchase_order_id") == oid)
+        self.merken(f"/api/order-confirmations/{ab['id']}")
+        return {"kunde": kunde, "angebot": self.lesen(f"/api/sales-quotes/{angebot['id']}"),
+                "bestellung": self.lesen(f"/api/purchase-orders/{oid}"), "ab": ab}
+
+    def lieferkette(self, kunde: dict | None = None, positionen: list | None = None,
+                    laufzettel: dict | None = None) -> dict:
+        """Die ganze Kette bis zum Lieferschein, wie im Betrieb:
+
+        Angebot -> Freigabe -> Bestellung -> "bestellt" (legt die AB an) ->
+        Wareneingang je Position -> an die Logistik -> Fracht (legt den
+        Lieferschein an). Nach dem Muster von test_fracht_nur_einmal.py, aber
+        ueber ein Angebot - sonst fehlt der Bezug Lieferschein -> AB -> Angebot,
+        an dem die Rechnungs-Vorbelegung haengt (CLAUDE.md §5.6b).
+
+        Die Positionen brauchen supplier_id (derselbe Lieferant fuer alle).
+        `laufzettel` (Felder) legt einen Laufzettel zum Angebot an, bevor
+        bestellt wird - wie im ueblichen Ablauf.
+        """
+        vorgang = self.bestellt(kunde=kunde, positionen=positionen, laufzettel=laufzettel)
+        kunde, angebot, ab = vorgang["kunde"], vorgang["angebot"], vorgang["ab"]
+        bestellung = vorgang["bestellung"]
+        oid = bestellung["id"]
 
         for i, item in enumerate(bestellung["items"]):
             menge = item["quantity"]

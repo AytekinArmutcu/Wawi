@@ -3162,7 +3162,11 @@ jedem Pull Request und jedem Push auf `main`.
   - `Testdaten(sitzung(), "TEST_Marke")` mit `kunde()`, `interessent()`,
     `lieferant()`, `artikel()`, `position()`, `angebot()`,
     `verkaufsanfrage()`, `einkaufsanfrage()`, `varianten()`, `freigeben()`,
-    `bestellen()`,
+    `bestellen()` (Bestellung im Entwurf),
+  - `bestellt()` bis „Bestellt“ samt AB (seit 2026-10-12; nimmt auch ein
+    vorbereitetes Angebot, etwa mit Notizen oder Fracht) und
+    `auftragsbestaetigung(angebot_id)` für eine AB direkt aus dem Angebot,
+    ohne Bestellung — der kürzeste Weg zu einer AB,
   - `lieferkette()` für die ganze Kette bis zum Lieferschein (AB,
     Wareneingang, Fracht), optional mit Laufzettel,
   - `merken(pfad)` und `aufraeumen()`: abgeräumt wird in umgekehrter
@@ -3179,6 +3183,14 @@ jedem Pull Request und jedem Push auf `main`.
   über eine Liste ab. Sie sind umgebaut oder, wo abgedeckt, entfernt; die
   Liste gibt es nicht mehr. **Ein roter Test wird repariert, nicht
   abgewählt.**
+- **Kein Test nimmt „irgendeinen“ Beleg aus der Datenbank** (seit
+  2026-10-12). Rund 30 Alt-Tests suchten die erstbeste AB, Bestellung oder
+  Zeile im Produktionsplan und sprangen ohne sie aus. In der CI liefen sie nur,
+  weil ein anderer Test seine bestellte Bestellung nie abräumte. Einige
+  schrieben dabei in den fremden Beleg (Wareneingang, Notizen, Ordner,
+  Lieferadresse), einer löschte ihn danach sogar über seine Marke. Ein
+  `pytest.skip("No … found")` ist deshalb kein Ausweg, sondern derselbe
+  Fehler: der Test legt an, was er prüft.
 - **Kein Test ruft `send-email` mit Empfänger auf** (§5.9):
   `tests/test_tests_versenden_nicht.py` sucht per AST danach. Ohne
   Empfänger antwortet der Endpunkt mit 400, bevor er etwas rendert - so
@@ -3283,10 +3295,22 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
 - **P2** Component Library / Style Guide
 - **P3** Pagination für Kunden-Historie, Gutschriften, Picklisten — die
   Belegübersichten haben sie seit 2026-09-09 (§5.10)
-- Übersprungene Tests in der CI durchsehen (zuletzt 124): ein Teil
-  überspringt, weil ein Fixture auf vorhandene Daten wartet - so liefen in
-  `test_credit_note_items` sieben von acht Tests nie. Mit `_testdaten`
-  umbauen wie die Altlasten (§8)
+- Übersprungene Tests in der CI durchsehen (zuletzt 124; lokal auf leerer
+  Datenbank am 2026-10-12 noch 80). Die rund 35 Tests, die von der nie
+  abgeräumten Bestellung der Konvertierung lebten, sind umgebaut oder, wo
+  abgedeckt, entfernt (§8, „Kein Test nimmt ‚irgendeinen‘ Beleg“). Übrig
+  sind vor allem:
+  - feste Belegnummern der Sandbox (`EA-2026-00002`, `BEST-2026-00007`,
+    `AR-2026-00002`, `VA-2026-00027`),
+  - „irgendein“ Beleg, den es auf einer leeren Datenbank nie gibt, weil der
+    Test alphabetisch vor allen anderen läuft (`test_ab_pdf_frei_haus`,
+    „kein Lieferant vorhanden“ in `test_auskunft`, `test_confirmation_linking`,
+    `test_purchase_order_mark_ordered`),
+  - leere Lagerlisten: `test_freight_to_warehouse`, `test_warehouse_outgoing`,
+    `test_warehouse_incoming*`, `test_print_file_selection`.
+
+  Mit `_testdaten` umbauen wie die Altlasten (§8). Unter Windows kommen die
+  PDF-Tests ohne Pango dazu.
 - Playwright-E2E für wenige Kernabläufe (Anmelden, Angebot anlegen und
   freigeben, PDF)
 

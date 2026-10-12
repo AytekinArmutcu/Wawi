@@ -33,6 +33,7 @@ os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 
 from models import User, UserRole  # noqa: E402
+from _testdaten import Testdaten, sitzung  # noqa: E402
 from routes.helpers import nutzer  # noqa: E402
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
@@ -222,64 +223,97 @@ def _db():
 
 
 def _aufraeumen():
+    """Netz fuer die Altbestands-Dokumente der Migrationstests - nur ueber die
+    ID, die mit der Marke beginnt. Bis 2026-10-12 ging es ueber die Notiz, und
+    weil der Bestellungs-Test die Marke in eine fremde Bestellung schrieb,
+    loeschte das Aufraeumen eben diese fremde Bestellung."""
     try:
         client, db = _db()
-        db.purchase_orders.delete_many({"notes": {"$regex": MARKE}})
-        db.incoming_invoices.delete_many({"notes": {"$regex": MARKE}})
-        db.registered_freight.delete_many({"id": {"$regex": f"^{MARKE}"}})
+        for sammlung in ("purchase_orders", "incoming_invoices", "registered_freight"):
+            db[sammlung].delete_many({"id": {"$regex": f"^{MARKE}"}})
         client.close()
     except Exception:
         pass
 
 
+@pytest.fixture(scope="module")
+def daten():
+    """Eigene Belege (CLAUDE.md §8). Vorher nahmen die Tests die erstbeste
+    Bestellung im Entwurf bzw. die erstbeste AB der Datenbank und sprangen
+    ohne liegengebliebene Belege anderer Tests aus."""
+    d = Testdaten(sitzung(), MARKE)
+    yield d
+    d.aufraeumen()
+
+
+@pytest.fixture(scope="module")
+def eigene_bestellung(daten):
+    """Bestellung im Entwurf aus einem freigegebenen Angebot."""
+    angebot = daten.angebot()
+    daten.freigeben(angebot["id"])
+    return daten.bestellen(angebot["id"])
+
+
+def _menge_aendern(positionen):
+    """Positionen mit geaenderter Menge - daraus entsteht ein Audit-Eintrag."""
+    return [{**p, "quantity": (p.get("quantity") or 0) + 1000} for p in positionen]
+
+
 @braucht_api
 @braucht_db
-def test_die_bestellung_speichert_die_id(session):
-    """`PUT /purchase-orders/{id}` schrieb `updated_by` als Adresse."""
-    bestellungen = session.get(f"{BASE_URL}/api/purchase-orders", timeout=TIMEOUT).json()
-    offen = [b for b in bestellungen if b.get("status") == "draft"]
-    if not offen:
-        pytest.skip("keine Bestellung im Entwurf vorhanden")
-
-    r = session.put(f"{BASE_URL}/api/purchase-orders/{offen[0]['id']}", timeout=TIMEOUT,
-                    json={"notes": f"{MARKE} - Nutzerbezug"})
+def test_die_bestellung_speichert_die_id(session, eigene_bestellung):
+    """Am Beleg steht die ID: `created_by` aus der Umwandlung und der
+    Audit-Eintrag, den `PUT /purchase-orders/{id}` bei einer Mengenaenderung
+    schreibt. Ein `updated_by` schreibt der Endpunkt gar nicht; vorher pruefte
+    der Test es nur, wenn es eins gab, und bestand damit immer."""
+    r = session.put(f"{BASE_URL}/api/purchase-orders/{eigene_bestellung['id']}", timeout=TIMEOUT,
+                    json={"notes": f"{MARKE} - Nutzerbezug",
+                          "items": _menge_aendern(eigene_bestellung["items"])})
     assert r.status_code == 200, r.text
 
     client, db = _db()
-    roh = db.purchase_orders.find_one({"id": offen[0]["id"]}, {"_id": 0, "updated_by": 1})
+    roh = db.purchase_orders.find_one(
+        {"id": eigene_bestellung["id"]},
+        {"_id": 0, "created_by": 1, "updated_by": 1, "audit_log": 1})
     client.close()
-    if roh.get("updated_by"):
-        assert "@" not in roh["updated_by"], (
-            f"updated_by traegt eine Adresse: {roh['updated_by']}")
-        assert roh["updated_by"] == session.angemeldet["id"]
+    ich = session.angemeldet["id"]
+    assert roh["created_by"] == ich
+    assert "@" not in (roh.get("updated_by") or ""), roh["updated_by"]
+    assert roh.get("audit_log"), "die Mengenaenderung hat keinen Audit-Eintrag geschrieben"
+    for eintrag in roh["audit_log"]:
+        assert eintrag.get("user_id") == ich, eintrag
+        assert "user_email" not in eintrag, eintrag
 
 
 @braucht_api
-def test_die_bestellung_liefert_den_namen_dazu(session):
+def test_die_bestellung_liefert_den_namen_dazu(session, eigene_bestellung):
     """Gespeichert wird die ID, angezeigt der Name - aufgeloest beim Lesen."""
-    bestellungen = session.get(f"{BASE_URL}/api/purchase-orders", timeout=TIMEOUT).json()
-    mit_ersteller = [b for b in bestellungen if b.get("created_by")]
-    if not mit_ersteller:
-        pytest.skip("keine Bestellung mit Ersteller vorhanden")
-
     einzeln = session.get(
-        f"{BASE_URL}/api/purchase-orders/{mit_ersteller[0]['id']}", timeout=TIMEOUT).json()
+        f"{BASE_URL}/api/purchase-orders/{eigene_bestellung['id']}", timeout=TIMEOUT).json()
+    assert einzeln["created_by"] == session.angemeldet["id"], (
+        "das Originalfeld wurde veraendert - die Feldnamen sind Vertrag")
     assert "created_by_name" in einzeln, "der Name fehlt in der Antwort"
     assert einzeln["created_by_name"], "der Name ist leer"
-    assert einzeln["created_by"] == mit_ersteller[0]["created_by"], (
-        "das Originalfeld wurde veraendert - die Feldnamen sind Vertrag")
+    assert einzeln["created_by_name"] != einzeln["created_by"], "die ID statt des Namens"
 
 
 @braucht_api
-def test_die_auftragsbestaetigung_loest_das_audit_log_auf(session):
-    ab = session.get(f"{BASE_URL}/api/order-confirmations", timeout=TIMEOUT).json()
-    if not ab:
-        pytest.skip("keine Auftragsbestaetigung vorhanden")
+def test_die_auftragsbestaetigung_loest_das_audit_log_auf(session, daten):
+    """Eine Mengenaenderung an der AB schreibt einen Audit-Eintrag mit der ID;
+    die Detailseite bekommt den Namen dazu. Vorher pruefte der Test nur
+    Eintraege, die es zufaellig schon gab - auf einer frischen AB keinen."""
+    ab = daten.auftragsbestaetigung(daten.angebot()["id"])
+    r = session.put(f"{BASE_URL}/api/order-confirmations/{ab['id']}", timeout=TIMEOUT,
+                    json={"items": _menge_aendern(ab["items"])})
+    assert r.status_code == 200, r.text
+
     einzeln = session.get(
-        f"{BASE_URL}/api/order-confirmations/{ab[0]['id']}", timeout=TIMEOUT).json()
-    for eintrag in einzeln.get("audit_log") or []:
-        if eintrag.get("user_id"):
-            assert eintrag.get("user_name"), "user_id ohne aufgeloesten Namen"
+        f"{BASE_URL}/api/order-confirmations/{ab['id']}", timeout=TIMEOUT).json()
+    assert einzeln.get("audit_log"), "kein Audit-Eintrag nach der Mengenaenderung"
+    for eintrag in einzeln["audit_log"]:
+        assert eintrag.get("user_id") == session.angemeldet["id"], eintrag
+        assert eintrag.get("user_name"), "user_id ohne aufgeloesten Namen"
+        assert eintrag["user_name"] != eintrag["user_id"]
 
 
 # ---------------------------------------------------------------------------

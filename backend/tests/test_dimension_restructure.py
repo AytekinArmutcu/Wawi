@@ -12,7 +12,45 @@ import requests
 import os
 import uuid
 
+from _testdaten import Testdaten, sitzung
+
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'http://localhost:8001').rstrip('/')
+
+#: Alle sechs Zusatzmasse in mm, je ein eigener Wert
+ZUSATZMASSE = {"bottom_width": 40, "bottom_fold": 30, "header_size": 25,
+               "side_pocket": 15, "folds": 20, "flap": 35}
+
+
+@pytest.fixture(scope="module")
+def daten():
+    """Eigene Belege (CLAUDE.md §8). Bis 2026-10-12 lasen die Belegtests den
+    erstbesten Beleg der Datenbank und sprangen ohne ihn aus."""
+    d = Testdaten(sitzung(), "TEST_Zusatzmasse")
+    yield d
+    d.aufraeumen()
+
+
+@pytest.fixture(scope="module")
+def produkt(daten):
+    return daten.artikel(has_bottom_width=True, has_bottom_fold=True, has_header=True,
+                         has_side_pocket=True, has_folds=True, has_flap=True)
+
+
+@pytest.fixture(scope="module")
+def vorgang(daten, produkt):
+    """Angebot mit Zusatzmassen -> Freigabe -> Bestellung -> "Bestellt" (AB)."""
+    lieferant = daten.lieferant()
+    position = daten.position(produkt, purchase_price_per_1000=80.0,
+                              supplier_id=lieferant["id"], supplier_name=lieferant["name"],
+                              **ZUSATZMASSE)
+    return daten.bestellt(positionen=[position])
+
+
+def _hat_zusatzmasse(item: dict, beleg: str) -> None:
+    fehlt = {f: item.get(f) for f, w in ZUSATZMASSE.items() if item.get(f) != w}
+    assert not fehlt, f"{beleg}: Zusatzmasse fehlen oder weichen ab: {fehlt}"
+    assert "height" not in item or item["height"] is None, f"{beleg}: traegt noch height"
+
 
 class TestDimensionRestructure:
     """Test dimension restructuring across the application"""
@@ -39,17 +77,13 @@ class TestDimensionRestructure:
     # ARTICLE TESTS
     # =====================
     
-    def test_article_has_additional_dimension_flags(self, auth_headers):
+    def test_article_has_additional_dimension_flags(self, auth_headers, daten):
         """Test that articles have all 6 has_ flags for additional dimensions"""
-        # Get any article to check structure
-        response = requests.get(f"{BASE_URL}/api/articles", headers=auth_headers)
-        assert response.status_code == 200, f"Failed to get articles: {response.text}"
-        
-        articles = response.json()
-        if len(articles) == 0:
-            pytest.skip("No articles in database to test")
-        
-        article = articles[0]
+        # Eigenes Produkt statt des erstbesten der Datenbank (CLAUDE.md §8)
+        article_id = daten.artikel()["id"]
+        response = requests.get(f"{BASE_URL}/api/articles/{article_id}", headers=auth_headers)
+        assert response.status_code == 200, f"Failed to get article: {response.text}"
+        article = response.json()
         
         # Check all 6 has_ flags exist in article structure
         dimension_flags = [
@@ -62,7 +96,7 @@ class TestDimensionRestructure:
         ]
         
         for flag in dimension_flags:
-            assert flag in article or flag in article.keys(), f"Article missing {flag} field"
+            assert flag in article, f"Article missing {flag} field"
         print(f"✓ Article has all 6 additional dimension flags")
     
     def test_create_article_with_additional_dimension_flags(self, auth_headers):
@@ -216,194 +250,59 @@ class TestDimensionRestructure:
         # Cleanup
         requests.delete(f"{BASE_URL}/api/articles/{article_id}", headers=auth_headers)
     
-    def test_variant_no_height_field(self, auth_headers):
-        """Verify that height field is not present in variants"""
-        response = requests.get(f"{BASE_URL}/api/articles", headers=auth_headers)
-        assert response.status_code == 200
-        articles = response.json()
-        
-        for article in articles[:5]:  # Check first 5 articles
-            for variant in article.get("variants", []):
-                # Height should not be a primary dimension field
-                # It may exist as 'height' in old data but should not be used
-                if "height" in variant and variant["height"] is not None:
-                    print(f"Warning: Legacy height field found in variant {variant.get('name')}")
-        
-        print("✓ Verified variant structure (height field deprecated)")
+    # Entfallen am 2026-10-12: `test_variant_no_height_field` und
+    # `test_dimension_flow_article_to_sales_inquiry` lasen die ersten Belege der
+    # Datenbank und druckten nur aus. Die fuenf Belegtests unten taten dasselbe
+    # (`_ = item.get(feld)`) und sprangen ohne fremde Belege aus; jetzt legen
+    # sie eigene an und pruefen, dass die Zusatzmasse ankommen.
     
     # =====================
     # SALES INQUIRY TESTS
     # =====================
     
-    def test_sales_inquiry_has_additional_dimensions(self, auth_headers):
-        """Test that sales inquiry items have additional dimension fields"""
-        response = requests.get(f"{BASE_URL}/api/sales-inquiries", headers=auth_headers)
-        assert response.status_code == 200
-        
-        inquiries = response.json()
-        if len(inquiries) == 0:
-            pytest.skip("No sales inquiries to test")
-        
-        # Check structure of inquiry items
-        for inquiry in inquiries[:3]:
-            for item in inquiry.get("items", []):
-                # Check that additional dimension fields can exist
-                dimension_fields = ['width', 'length', 'bottom_width', 'bottom_fold', 
-                                   'header_size', 'side_pocket', 'folds', 'flap']
-                for field in dimension_fields:
-                    # Field should be accessible (may be None)
-                    _ = item.get(field)
-        
-        print("✓ Sales inquiry items support additional dimension fields")
+    def test_sales_inquiry_has_additional_dimensions(self, daten, produkt):
+        """Die Verkaufsanfrage speichert die Zusatzmasse der Position"""
+        anfrage = daten.verkaufsanfrage(positionen=[daten.position(produkt, **ZUSATZMASSE)])
+        item = daten.lesen(f"/api/sales-inquiries/{anfrage['id']}")["items"][0]
+        _hat_zusatzmasse(item, "Verkaufsanfrage")
     
     # =====================
     # SALES QUOTE TESTS
     # =====================
     
-    def test_sales_quote_has_additional_dimensions(self, auth_headers):
-        """Test that sales quote items have additional dimension fields"""
-        response = requests.get(f"{BASE_URL}/api/sales-quotes", headers=auth_headers)
-        assert response.status_code == 200
-        
-        quotes = response.json()
-        if len(quotes) == 0:
-            pytest.skip("No sales quotes to test")
-        
-        # Get a specific quote to check item structure
-        quote_id = quotes[0]["id"]
-        detail_response = requests.get(f"{BASE_URL}/api/sales-quotes/{quote_id}", headers=auth_headers)
-        assert detail_response.status_code == 200
-        
-        quote = detail_response.json()
-        for item in quote.get("items", []):
-            # Verify dimension fields exist in structure
-            assert 'width' in item or item.get('width') is None or 'width' not in item, "width field check"
-            assert 'length' in item or item.get('length') is None or 'length' not in item, "length field check"
-            
-            # Check additional dimension fields are accessible
-            dimension_fields = ['bottom_width', 'bottom_fold', 'header_size', 'side_pocket', 'folds', 'flap']
-            for field in dimension_fields:
-                _ = item.get(field)  # Should not raise error
-        
-        print(f"✓ Sales quote items support additional dimension fields (Quote: {quote.get('quote_number')})")
+    def test_sales_quote_has_additional_dimensions(self, daten, vorgang):
+        """Das Angebot fuehrt die Zusatzmasse der Position"""
+        item = daten.lesen(f"/api/sales-quotes/{vorgang['angebot']['id']}")["items"][0]
+        _hat_zusatzmasse(item, "Angebot")
     
     # =====================
     # PURCHASE INQUIRY TESTS
     # =====================
     
-    def test_purchase_inquiry_has_additional_dimensions(self, auth_headers):
-        """Test that purchase inquiry items have additional dimension fields"""
-        response = requests.get(f"{BASE_URL}/api/purchase-inquiries", headers=auth_headers)
-        assert response.status_code == 200
-        
-        inquiries = response.json()
-        if len(inquiries) == 0:
-            pytest.skip("No purchase inquiries to test")
-        
-        # Check first few inquiries
-        for inquiry in inquiries[:3]:
-            inquiry_id = inquiry["id"]
-            detail_response = requests.get(f"{BASE_URL}/api/purchase-inquiries/{inquiry_id}", headers=auth_headers)
-            if detail_response.status_code == 200:
-                pi = detail_response.json()
-                for item in pi.get("items", []):
-                    # Verify additional dimension fields accessible
-                    dimension_fields = ['width', 'length', 'bottom_width', 'bottom_fold', 
-                                       'header_size', 'side_pocket', 'folds', 'flap']
-                    for field in dimension_fields:
-                        _ = item.get(field)
-                break
-        
-        print("✓ Purchase inquiry items support additional dimension fields")
+    def test_purchase_inquiry_has_additional_dimensions(self, daten, produkt):
+        """Die Einkaufsanfrage speichert die Zusatzmasse der Position"""
+        anfrage = daten.einkaufsanfrage(positionen=[daten.position(produkt, **ZUSATZMASSE)])
+        item = daten.lesen(f"/api/purchase-inquiries/{anfrage['id']}")["items"][0]
+        _hat_zusatzmasse(item, "Einkaufsanfrage")
     
     # =====================
     # PURCHASE ORDER TESTS
     # =====================
     
-    def test_purchase_order_has_additional_dimensions(self, auth_headers):
-        """Test that purchase order items have additional dimension fields"""
-        response = requests.get(f"{BASE_URL}/api/purchase-orders", headers=auth_headers)
-        assert response.status_code == 200
-        
-        orders = response.json()
-        if len(orders) == 0:
-            pytest.skip("No purchase orders to test")
-        
-        # Check first order
-        order_id = orders[0]["id"]
-        detail_response = requests.get(f"{BASE_URL}/api/purchase-orders/{order_id}", headers=auth_headers)
-        assert detail_response.status_code == 200
-        
-        order = detail_response.json()
-        for item in order.get("items", []):
-            dimension_fields = ['width', 'length', 'bottom_width', 'bottom_fold', 
-                               'header_size', 'side_pocket', 'folds', 'flap']
-            for field in dimension_fields:
-                _ = item.get(field)  # Should be accessible
-        
-        print(f"✓ Purchase order items support additional dimension fields (Order: {order.get('order_number')})")
+    def test_purchase_order_has_additional_dimensions(self, daten, vorgang):
+        """Angebot -> Bestellung uebernimmt die Zusatzmasse - der Lieferant
+        produziert danach"""
+        item = daten.lesen(f"/api/purchase-orders/{vorgang['bestellung']['id']}")["items"][0]
+        _hat_zusatzmasse(item, "Bestellung")
     
     # =====================
     # ORDER CONFIRMATION TESTS
     # =====================
     
-    def test_order_confirmation_has_additional_dimensions(self, auth_headers):
-        """Test that order confirmation items have additional dimension fields"""
-        response = requests.get(f"{BASE_URL}/api/order-confirmations", headers=auth_headers)
-        assert response.status_code == 200
-        
-        confirmations = response.json()
-        if len(confirmations) == 0:
-            pytest.skip("No order confirmations to test")
-        
-        # Check first confirmation
-        conf_id = confirmations[0]["id"]
-        detail_response = requests.get(f"{BASE_URL}/api/order-confirmations/{conf_id}", headers=auth_headers)
-        assert detail_response.status_code == 200
-        
-        conf = detail_response.json()
-        for item in conf.get("items", []):
-            dimension_fields = ['width', 'length', 'bottom_width', 'bottom_fold', 
-                               'header_size', 'side_pocket', 'folds', 'flap']
-            for field in dimension_fields:
-                _ = item.get(field)  # Should be accessible
-        
-        print(f"✓ Order confirmation items support additional dimension fields")
-    
-    # =====================
-    # END-TO-END FLOW TEST
-    # =====================
-    
-    def test_dimension_flow_article_to_sales_inquiry(self, auth_headers):
-        """Test that dimensions flow correctly from article to sales inquiry"""
-        # This is a read-only test to verify existing data structure
-        response = requests.get(f"{BASE_URL}/api/sales-inquiries", headers=auth_headers)
-        assert response.status_code == 200
-        
-        inquiries = response.json()
-        found_with_dimensions = False
-        
-        for inquiry in inquiries[:10]:
-            for item in inquiry.get("items", []):
-                if item.get("width") and item.get("length"):
-                    found_with_dimensions = True
-                    print(f"  Found inquiry item with dimensions: {item.get('width')} x {item.get('length')} mm")
-                    
-                    # Check for additional dimensions
-                    if item.get("bottom_width"):
-                        print(f"    bottom_width: {item.get('bottom_width')} mm")
-                    if item.get("bottom_fold"):
-                        print(f"    bottom_fold: {item.get('bottom_fold')} mm")
-                    if item.get("header_size"):
-                        print(f"    header_size: {item.get('header_size')} mm")
-                    break
-            if found_with_dimensions:
-                break
-        
-        if not found_with_dimensions:
-            print("Note: No sales inquiry items with dimensions found in test data")
-        
-        print("✓ Dimension flow test completed")
+    def test_order_confirmation_has_additional_dimensions(self, daten, vorgang):
+        """Beim "Bestellt" uebernimmt die AB die Zusatzmasse aus dem Angebot"""
+        item = daten.lesen(f"/api/order-confirmations/{vorgang['ab']['id']}")["items"][0]
+        _hat_zusatzmasse(item, "Auftragsbestaetigung")
 
 
 if __name__ == "__main__":

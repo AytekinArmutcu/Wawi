@@ -15,6 +15,8 @@ import requests
 import os
 import uuid
 
+from _testdaten import Testdaten, sitzung
+
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 
 class TestDuplicateInquiryItems:
@@ -452,6 +454,22 @@ class TestDuplicateInquiryItems:
         print(f"SUCCESS: Duplicate rpt_infos not duplicated during merge")
 
 
+@pytest.fixture(scope="module")
+def daten():
+    d = Testdaten(sitzung(), "TEST_AnfrageRegression")
+    yield d
+    d.aufraeumen()
+
+
+@pytest.fixture(scope="module")
+def eigene_anfrage(daten):
+    """Eigene Verkaufsanfrage (CLAUDE.md §8). Bis 2026-10-12 lasen die Tests
+    die erstbeste Anfrage der Datenbank, und die Umwandlung haette die
+    erstbeste offene Anfrage eines anderen in ein Angebot verwandelt. Auf
+    einer leeren Datenbank sprangen beide aus."""
+    return daten.verkaufsanfrage()
+
+
 class TestExistingFunctionality:
     """Regression tests to ensure existing functionality still works"""
     
@@ -480,48 +498,30 @@ class TestExistingFunctionality:
         assert isinstance(response.json(), list), "Response should be a list"
         print(f"SUCCESS: GET /api/sales-inquiries returns {len(response.json())} inquiries")
     
-    def test_get_single_inquiry(self):
+    def test_get_single_inquiry(self, eigene_anfrage):
         """Test: GET /api/sales-inquiries/{id} still works"""
-        # Get list first
-        list_response = self.session.get(f"{BASE_URL}/api/sales-inquiries")
-        if list_response.status_code != 200 or not list_response.json():
-            pytest.skip("No inquiries available")
-        
-        inquiry_id = list_response.json()[0]["id"]
+        inquiry_id = eigene_anfrage["id"]
         
         response = self.session.get(f"{BASE_URL}/api/sales-inquiries/{inquiry_id}")
         assert response.status_code == 200, f"Failed to get inquiry: {response.status_code}"
         
         inquiry = response.json()
         assert inquiry.get("id") == inquiry_id
-        assert "inquiry_number" in inquiry
-        
-        print(f"SUCCESS: GET single inquiry {inquiry.get('inquiry_number')} works")
+        assert inquiry.get("inquiry_number") == eigene_anfrage["inquiry_number"]
+        assert len(inquiry.get("items", [])) == 1
     
-    def test_sales_inquiry_conversion_to_quote(self):
+    def test_sales_inquiry_conversion_to_quote(self, daten, eigene_anfrage):
         """Test: Converting inquiry to quote still works"""
-        # Get an unconverted inquiry
-        list_response = self.session.get(f"{BASE_URL}/api/sales-inquiries")
-        if list_response.status_code != 200:
-            pytest.skip("Cannot get inquiries")
-        
-        inquiries = list_response.json()
-        pending_inquiry = None
-        for inq in inquiries:
-            if inq.get("status") in ["pending", "new", None]:
-                pending_inquiry = inq
-                break
-        
-        if not pending_inquiry:
-            pytest.skip("No pending inquiry to convert")
-        
-        inquiry_id = pending_inquiry["id"]
+        inquiry_id = eigene_anfrage["id"]
         
         response = self.session.post(f"{BASE_URL}/api/sales-inquiries/{inquiry_id}/convert-to-quote")
-        # Should succeed or fail gracefully
-        assert response.status_code in [200, 400, 404], f"Unexpected status: {response.status_code}"
+        assert response.status_code == 200, f"Unexpected status: {response.status_code} {response.text}"
+        quote_id = response.json()["quote_id"]
+        daten.merken(f"/api/sales-quotes/{quote_id}")
         
-        print(f"SUCCESS: Inquiry to quote conversion endpoint responsive")
+        angebot = daten.lesen(f"/api/sales-quotes/{quote_id}")
+        assert angebot["customer_id"] == eigene_anfrage["customer_id"]
+        assert [i["article_id"] for i in angebot["items"]] ==             [i["article_id"] for i in eigene_anfrage["items"]]
 
 
 if __name__ == "__main__":
