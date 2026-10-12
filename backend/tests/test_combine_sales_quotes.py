@@ -55,7 +55,9 @@ def scenario(headers, request):
     bag = {"quotes": [], "articles": [], "customers": []}
 
     def _cleanup():
-        for qid in bag["quotes"]:
+        # Rueckwaerts: das Sammelangebot vor seinen Quellen - es gibt sie beim
+        # Loeschen frei, vorher ist eine Quelle nicht loeschbar (§5.1c).
+        for qid in reversed(bag["quotes"]):
             requests.delete(f"{BASE_URL}/api/sales-quotes/{qid}", headers=headers, timeout=TIMEOUT)
         for cid in bag["customers"]:
             requests.delete(f"{BASE_URL}/api/customers/{cid}", headers=headers, timeout=TIMEOUT)

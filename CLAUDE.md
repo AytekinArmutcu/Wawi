@@ -390,7 +390,7 @@ hingen die Positionsanhänge (Druckdaten, §5.9) zudem an fremden Kundenablagen.
 | Projektnummer | erbt die der ersten Quelle | **eigene, neue** |
 | Positions-IDs | bleiben (Rückverfolgung in `resolve_confirmation_items`) | **neu vergeben** |
 | Quellen danach | Status `merged` + `merged_into` | genauso |
-| Sammelbeleg gelöscht | Quellen kommen in ihren alten Status zurück (§5.5d) | **noch nicht** — die Quellen bleiben `merged` |
+| Sammelbeleg gelöscht | Quellen kommen in ihren alten Status zurück (§5.5d) | genauso; ohne gemerkten Status „Versendet" nur mit `sent_at`, sonst Entwurf |
 
 - **Freigegebene Angebote bleiben außen vor.** Die Freigabe hält je Position die
   gewählte Staffelmenge und Spezifikation fest (`selected_*`); beim Kombinieren
@@ -409,10 +409,44 @@ hingen die Positionsanhänge (Druckdaten, §5.9) zudem an fremden Kundenablagen.
   Zusammenstellung und wäre danach schlicht falsch), Freigabe (kommt in diesen
   Status nicht vor), die Verweise auf die Anfragen (der Sammelbeleg stammt aus
   mehreren) und der Laufzettel (hängt an `quote_id`).
-- **Die Quellen sind danach aus dem Ablauf raus.** Status `merged`,
-  `merged_into` zeigt auf den Sammelbeleg. Gesperrt sind deshalb `approve`
-  **und** `convert-to-confirmation` — letzteres prüft keinen Status und käme
-  sonst durch; `convert-to-purchase-order` fällt schon über den Status.
+- **Die Quellen sind danach aus dem Ablauf raus**, bis das Sammelangebot
+  gelöscht wird. Status `merged`, `merged_into` zeigt auf den Sammelbeleg.
+  Gesperrt sind deshalb `approve` **und** `convert-to-confirmation` — letzteres
+  prüft keinen Status und käme sonst durch; `convert-to-purchase-order` fällt
+  schon über den Status.
+- **Ein gelöschtes Sammelangebot gibt seine Quellen frei** (seit 2026-10-12,
+  `helpers/merging.loese_sammelbeleg_auf`, Antwortfeld `freigegeben`). Vorher
+  blieben sie für immer `merged`, ihr `merged_into` zeigte ins Leere, und
+  Freigabe, AB, erneutes Kombinieren und Löschen waren gesperrt — die
+  Positionen waren verloren.
+  - Jede Quelle kehrt in ihren Status von vor dem Zusammenführen zurück. Den
+    merkt sich `reserviere_quellen` in `status_vor_zusammenfuehrung`, für
+    Angebote und Bestellungen.
+  - **Ohne gemerkten Status** (zusammengeführt vor 2026-10-12) gilt
+    `ANGEBOT_RUECKFALL`: „Versendet" nur, wenn `sent_at` den Versand belegt,
+    sonst Entwurf. Ein falsches „Versendet" verdeckte ein Angebot, das nie beim
+    Kunden war; ein falsches „Entwurf" kostet höchstens einen zweiten Versand,
+    und das Versandprotokoll zeigt den ersten.
+  - **Erst löschen, dann freigeben**, wie bei der Sammelbestellung: scheitert
+    die Freigabe, sind die Quellen nur blockiert. Andersherum stünden dieselben
+    Positionen zugleich im Sammelangebot und in der Quelle im Ablauf.
+  - Ist eine Quelle nicht mehr `merged` (früher über `PUT` oder den Versand
+    möglich), behält sie ihren Status und verliert nur `merged_into`.
+  - Verschachtelt (ein Sammelangebot als Quelle eines weiteren) löst es sich
+    von außen nach innen auf.
+- **Eine Quelle ist nicht löschbar** (409 mit dem Sammelangebot). Ihre
+  Positionen stehen im Sammelangebot weiter; gelöscht fehlte sie, wenn das
+  Sammelangebot später aufgelöst wird, und `merged_from` wie `source_quote_id`
+  zeigten ins Leere. Gelöscht wird bedingt, nur solange Status und
+  `merged_into` stehen wie geprüft.
+- **Eine Quelle wechselt ihren Status nicht per `PUT`** (409), wie die
+  Bestellung seit AUDIT.md #78. Vorher holte „Ablehnen" sie aus `merged`, und
+  `merged_into` blieb stehen. Unverändert mitgeschickt bleibt erlaubt.
+- **Altlasten:** `python -m scripts.repair_verwaiste_quellen` (Probelauf,
+  `--apply` schreibt, idempotent) holt Quellen von Angeboten **und**
+  Bestellungen zurück, deren `merged_into` auf einen gelöschten Sammelbeleg
+  zeigt. Er überspringt einen Sammelbeleg, solange eine Quelle jünger als zehn
+  Minuten ist — so sieht auch ein laufendes Zusammenführen aus.
 - `merged_into`/`merged_from` **müssen im Modell stehen**: die Detailseite hängt
   an `response_model=SalesQuote` und stripte sie sonst weg.
 - Frontend `SalesQuotesPage`: Modus „Angebote kombinieren" mit Auswahlspalte,
@@ -1140,7 +1174,9 @@ verloren ihre Bestellung, `find_confirmation_for_order` und
   (`_quellen_freigeben`, Antwort `freigegeben`). Jede kehrt in ihren Status
   von vor dem Zusammenführen zurück. Den merkt sich `reserviere_quellen` seit
   2026-10-12 in `status_vor_zusammenfuehrung`; ältere Quellen werden Entwurf,
-  denn bestellt war keine (`NICHT_KOMBINIERBARE_BESTELLSTATUS`). Erst löschen,
+  denn bestellt war keine (`NICHT_KOMBINIERBARE_BESTELLSTATUS`). Die Regel
+  steht einmal, für Sammelangebot und Sammelbestellung:
+  `helpers/merging.loese_sammelbeleg_auf` (§5.1c). Erst löschen,
   dann freigeben: scheitert die Freigabe, sind die Quellen nur blockiert.
   Andersherum stünde dieselbe Ware in Sammelbestellung und Quelle zugleich im
   Ablauf. Vorher blieben die Quellen für immer `merged`, ihr `merged_into`

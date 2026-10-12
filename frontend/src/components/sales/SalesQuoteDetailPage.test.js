@@ -1,0 +1,76 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import SalesQuoteDetailPage from './SalesQuoteDetailPage';
+import { ConfirmProvider } from '../../hooks/useConfirm';
+import { Toaster } from '../ui/toaster';
+
+// CLAUDE.md §5.1c (2026-10-12): ein gelöschtes Sammelangebot gibt seine
+// Quellen frei, eine Quelle selbst ist nicht löschbar. Die Seite sagt beides:
+// die Freigabe in der Erfolgsmeldung, den Grund einer Absage aus dem Server.
+
+const ANGEBOT = {
+  id: 'q1', quote_number: 'ANG-2026-00009', status: 'draft', items: [],
+  customer_name: 'Testkunde', merged_from: ['ANG-2026-00001', 'ANG-2026-00002'],
+};
+
+const api = (angebot, loeschen) => ({
+  get: vi.fn((pfad) => Promise.resolve({
+    data: pfad === `/sales-quotes/${angebot.id}` ? angebot : (pfad.endsWith('s') ? [] : null),
+  })),
+  delete: vi.fn(loeschen),
+});
+
+const zeigen = (apiClient) => render(
+  <ConfirmProvider>
+    <MemoryRouter initialEntries={['/sales/quotes/q1']}>
+      <Routes>
+        <Route path="/sales/quotes/:quoteId" element={<SalesQuoteDetailPage apiClient={apiClient} />} />
+        <Route path="/sales/quotes" element={<div>Angebotsliste</div>} />
+      </Routes>
+    </MemoryRouter>
+    <Toaster />
+  </ConfirmProvider>,
+);
+
+const loeschenBestaetigen = async () => {
+  fireEvent.click(await screen.findByTestId('delete-quote-btn'));
+  fireEvent.click(await screen.findByTestId('confirm-dialog-confirm'));
+};
+
+describe('SalesQuoteDetailPage: Löschen', () => {
+  it('nennt beim Sammelangebot die Quellen, die wieder frei werden', async () => {
+    const client = api(ANGEBOT, () => Promise.resolve({
+      data: { freigegeben: ['ANG-2026-00001', 'ANG-2026-00002'] },
+    }));
+    zeigen(client);
+
+    fireEvent.click(await screen.findByTestId('delete-quote-btn'));
+    expect(await screen.findByText(/Die Angebote ANG-2026-00001, ANG-2026-00002 werden wieder freigegeben/))
+      .toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+
+    expect(await screen.findByText(/Wieder freigegeben: ANG-2026-00001, ANG-2026-00002\./))
+      .toBeInTheDocument();
+    expect(client.delete).toHaveBeenCalledWith('/sales-quotes/q1');
+    expect(await screen.findByText('Angebotsliste')).toBeInTheDocument();
+  });
+
+  it('zeigt bei einer Absage den Grund vom Server', async () => {
+    const detail = 'Angebot ANG-2026-00001 ist im Sammelangebot ANG-2026-00009 aufgegangen.';
+    const fehler = Object.assign(new Error('409'), { response: { status: 409, data: { detail } } });
+    zeigen(api({ ...ANGEBOT, merged_from: [], merged_into: 'ANG-2026-00009' },
+      () => Promise.reject(fehler)));
+
+    await loeschenBestaetigen();
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(screen.queryByText('Angebotsliste')).not.toBeInTheDocument();
+  });
+
+  it('fällt ohne Text vom Server auf die allgemeine Meldung zurück', async () => {
+    zeigen(api({ ...ANGEBOT, merged_from: [] }, () => Promise.reject(new Error('Netzwerk'))));
+
+    await loeschenBestaetigen();
+    expect(await screen.findByText('Angebot konnte nicht gelöscht werden.')).toBeInTheDocument();
+  });
+});
