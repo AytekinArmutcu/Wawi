@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Einkaufsanfrage ohne Verkaufsanfrage: Staffelmengen und Bearbeiten – 2026-10-13
 - Projektnummer auch für Einkaufsanfrage und Nachbestellung – 2026-10-13
 - Vorgang als Statuspille, feinere Treppe vorne – 2026-10-13
 - Produkthistorie: Artikel durchsuchbar wählen – 2026-10-12

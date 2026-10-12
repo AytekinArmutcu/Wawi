@@ -4,6 +4,7 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import AttachmentUploader from '../../shared/AttachmentUploader';
+import StaffelmengenFeld from '../../shared/StaffelmengenFeld';
 
 const InquiryPositionCard = ({
   position, index, positionsCount,
@@ -68,8 +69,8 @@ const InquiryPositionCard = ({
       </div>
     </div>
 
-    {/* Supplier & Prices */}
-    <div className="grid grid-cols-4 gap-4">
+    {/* Supplier & Prices — die Menge steht in den Staffelmengen darunter */}
+    <div className="grid grid-cols-3 gap-4">
       <div>
         <label className="form-label">Lieferant</label>
         {/* ID und Name gehören zusammen und gehen deshalb als **ein** Patch
@@ -89,10 +90,6 @@ const InquiryPositionCard = ({
         </select>
       </div>
       <div>
-        <label className="form-label">Menge</label>
-        <Input type="number" value={position.quantity} onChange={(e) => updatePosition(index, 'quantity', e.target.value)} placeholder="Stück" />
-      </div>
-      <div>
         <label className="form-label">VK-Preis/1000</label>
         <Input type="number" step="0.01" value={position.sales_price_per_1000} onChange={(e) => updatePosition(index, 'sales_price_per_1000', e.target.value)} placeholder="€" />
       </div>
@@ -101,6 +98,15 @@ const InquiryPositionCard = ({
         <Input type="number" step="0.01" value={position.purchase_price_per_1000} onChange={(e) => updatePosition(index, 'purchase_price_per_1000', e.target.value)} placeholder="€" />
       </div>
     </div>
+
+    {/* Staffelmengen: die erste ist die Menge (CLAUDE.md §5.1b), wie in der
+        Verkaufsanfrage. Ohne sie hatte eine Einkaufsanfrage ohne
+        Verkaufsanfrage (Nachbestellung, Direktanlage) nur eine Menge. */}
+    <StaffelmengenFeld
+      staffedPrices={position.staffed_prices}
+      onChange={(liste) => updatePosition(index, 'staffed_prices', liste)}
+      testId={`inquiry-staffed-prices-${index}`}
+    />
 
     {/* Product Properties */}
     {position.variant_id && (

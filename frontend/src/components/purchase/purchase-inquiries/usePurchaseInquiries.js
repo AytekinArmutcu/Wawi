@@ -6,6 +6,7 @@ import { meldeUnlesbare } from '../../../utils/unreadableNotice';
 import { validierungstext } from '../../../utils/apiClient';
 import { ladefehler } from '../../../utils/ladefehler';
 import { getDefaultCreatorFilters, matchesCreatorFilter } from '../../shared/CreatorFilter';
+import { positionenZumSpeichern, staffelnFuersFormular } from './positionenZumSpeichern';
 /**
  * Anzeigename eines Kunden.
  *
@@ -34,7 +35,9 @@ function createEmptyPosition(positionNumber) {
     width: '', length: '', weight_per_1000: '',
     bottom_width: '', bottom_fold: '', header_size: '', side_pocket: '', folds: '', flap: '',
     compound_materials: [],
-    staffed_prices: [], attachments: [], total_price: '',
+    // Die erste Staffel ist die Menge (CLAUDE.md §5.1b); eine leere Zeile,
+    // damit sie sofort eintippbar ist — ein eigenes Mengenfeld gibt es nicht.
+    staffed_prices: [{ quantity: '' }], attachments: [], total_price: '',
     template_id: null, template_version: null, template_values: {}
   };
 }
@@ -126,7 +129,8 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
       setSelectedFolderForNewInquiry(inquiry.folder_id || '');
       setNotes(inquiry.notes || '');
       const loaded = inquiry.items.map((item, i) => ({
-        ...createEmptyPosition(i + 1), ...item, position_number: item.position_number || i + 1
+        ...createEmptyPosition(i + 1), ...item, position_number: item.position_number || i + 1,
+        staffed_prices: staffelnFuersFormular(item),
       }));
       setPositions(loaded.length > 0 ? loaded : [createEmptyPosition(1)]);
       setShowForm(true);
@@ -326,22 +330,8 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const saveInquiry = async () => {
     if (!selectedCustomer) { toast({ title: 'Fehler', description: 'Bitte Kunde auswählen', variant: 'destructive' }); return; }
     const customer = customers.find(c => c.id === selectedCustomer);
-    const items = positions.filter(p => p.article_id || p.quantity).map(p => ({
-      ...p, quantity: parseInt(p.quantity) || 0,
-      sales_price_per_1000: parseFloat(p.sales_price_per_1000) || 0,
-      purchase_price_per_1000: parseFloat(p.purchase_price_per_1000) || null,
-      material_thickness: parseFloat(p.material_thickness) || null,
-      width: parseFloat(p.width) || null, length: parseFloat(p.length) || null,
-      weight_per_1000: parseFloat(p.weight_per_1000) || null,
-      bottom_width: parseFloat(p.bottom_width) || null, bottom_fold: parseFloat(p.bottom_fold) || null,
-      header_size: parseFloat(p.header_size) || null, side_pocket: parseFloat(p.side_pocket) || null,
-      folds: parseFloat(p.folds) || null, flap: parseFloat(p.flap) || null,
-      // Die Farbanzahl ist im Modell ein **String** (`PurchaseInquiryItem`,
-      // ebenso in Verkaufsanfrage und Angebot) — sie kann auch Werte wie „4+1"
-      // tragen. Das frühere `parseInt(...) || 0` schickte eine Zahl, und der
-      // Server lehnte damit **jede** Anfrage aus diesem Formular mit 422 ab.
-      color_count: p.color_count || null,
-    }));
+    // Menge aus der ersten Staffel, Zahlen geparst (`positionenZumSpeichern`).
+    const items = positionenZumSpeichern(positions);
     const data = { customer_id: selectedCustomer, customer_name: customerLabel(customer), folder_id: selectedFolderForNewInquiry || null, items, notes, status: 'pending' };
     try {
       if (editingInquiryId) { await apiClient.put(`/purchase-inquiries/${editingInquiryId}`, data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage aktualisiert' }); }

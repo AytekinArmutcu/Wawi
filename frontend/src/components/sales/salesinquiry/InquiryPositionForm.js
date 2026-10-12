@@ -5,6 +5,7 @@ import { Input } from '../../ui/input';
 import { PositionSpecifications } from './PositionSpecifications';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import AttachmentUploader from '../../shared/AttachmentUploader';
+import StaffelmengenFeld from '../../shared/StaffelmengenFeld';
 import { matchArticles } from '../../shared/articleSearch';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
@@ -451,46 +452,11 @@ export const InquiryPositionForm = ({
         )}
 
         {/* Staffelmengen (verschoben hinter das Template) */}
-        <div className="border-t pt-4 mt-4" data-testid={`staffed-prices-section-${posIndex}`}>
-          <div className="flex items-center gap-3 mb-2">
-            <h5 className="text-sm font-medium text-gray-700">Staffelmengen</h5>
-            <Button type="button" size="sm" variant="outline" className="h-6 text-xs" onClick={() => {
-              onUpdate('staffed_prices', [...(position.staffed_prices || []), { quantity: '' }]);
-            }}>
-              <Plus className="h-3 w-3 mr-1" />Staffel
-            </Button>
-          </div>
-          {(position.staffed_prices || []).length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {position.staffed_prices.map((staff, staffIndex) => (
-                <div key={staff._uid || `staff-${staffIndex}`} className="flex items-center gap-1.5 bg-gray-50 border rounded px-2 py-1">
-                  <span className="text-xs text-gray-500 whitespace-nowrap">{staffIndex === 0 ? 'Menge:' : `${staffIndex + 1}.`}</span>
-                  <div className="relative">
-                    <Input
-                      type="number" step="0.001" placeholder="z.B. 10"
-                      value={staff.quantity ? (parseFloat(staff.quantity) / 1000) : ''}
-                      onChange={(e) => {
-                        const tsd = parseFloat(e.target.value);
-                        const updated = [...position.staffed_prices];
-                        updated[staffIndex] = { ...updated[staffIndex], quantity: tsd ? Math.round(tsd * 1000) : '' };
-                        onUpdate('staffed_prices', updated);
-                      }}
-                      className="w-28 h-7 text-sm pr-7"
-                    />
-                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none">T.</span>
-                  </div>
-                  <button type="button" onClick={() => {
-                    onUpdate('staffed_prices', position.staffed_prices.filter((_, i) => i !== staffIndex));
-                  }} className="text-red-400 hover:text-red-600">
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-gray-400">Keine Staffelmengen</p>
-          )}
-        </div>
+        <StaffelmengenFeld
+          staffedPrices={position.staffed_prices}
+          onChange={(liste) => onUpdate('staffed_prices', liste)}
+          testId={`staffed-prices-section-${posIndex}`}
+        />
 
         {/* Anh&auml;nge pro Position — Dateien werden beim gew&auml;hlten Kunden hinterlegt */}
         <AttachmentUploader

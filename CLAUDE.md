@@ -230,6 +230,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
 | `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
+| `StaffelmengenFeld.jsx` | Staffelmengen einer Position: Eingabe in Tausend, gespeichert in Stück, erste Zeile = Menge (§5.1b) | `InquiryPositionForm` (Verkaufsanfrage), `purchase-inquiries/InquiryPositionCard` (Einkaufsanfrage) |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
 nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
@@ -1063,6 +1064,10 @@ nachbestellt und oft direkt vom Lager zum Kunden geschickt wird. Seit
   (`/purchase/inquiries?stock_article=<id>`) — dort fragt man Preise an und
   trägt den Lieferanten danach nach. Ein Angebot entsteht in **keinem** Fall:
   eine Zusage an den eigenen Bestand gibt es nicht.
+  Die Einkaufsanfrage hat seit 2026-10-13 eigene **Staffelmengen** (die erste
+  ist die Menge, `positionenZumSpeichern`) und ist auch ohne Verkaufsanfrage
+  bearbeitbar: die Detailseite baut ihre Positionen aus der Einkaufsanfrage,
+  die Verkaufsanfrage ergänzt nur (`inquiry/bearbeitungsPositionen`).
   - `status_target` ist zwingend **`draft`**: bei `"ordered"` legt der Endpunkt
     zusätzlich eine **Auftragsbestätigung** an — an das eigene Lager sinnlos.
   - Kein `create_sales_quote`: der Wareneingang liest das Angebot nur optional
