@@ -652,6 +652,23 @@ def _kopierte_position(item: dict) -> dict:
     return position
 
 
+def _ungueltige_angaben(exc: ValidationError, items: list) -> str:
+    """Welche Angaben der Kopie nicht durch die Prüfung kommen, als Stelle
+    („Position 2: width“) - nie der rohe Pydantic-Text (AUDIT.md #46)."""
+    stellen = []
+    for fehler in exc.errors():
+        loc = list(fehler.get("loc") or ())
+        if len(loc) >= 2 and loc[0] == "items" and isinstance(loc[1], int):
+            item = items[loc[1]] if loc[1] < len(items) else {}
+            nr = (item or {}).get("position_number") or loc[1] + 1
+            stelle = f"Position {nr}: " + ".".join(str(t) for t in loc[2:])
+        else:
+            stelle = ".".join(str(t) for t in loc)
+        if stelle not in stellen:
+            stellen.append(stelle)
+    return ", ".join(stellen)
+
+
 @router.post("/sales-quotes/{quote_id}/copy-for-new-order")
 async def copy_quote_for_new_order(quote_id: str, current_user: User = Depends(get_current_user)):
     """Kopie eines schon bestellten Angebots, um neu zu bestellen (seit 2026-10-12).
@@ -689,17 +706,21 @@ async def copy_quote_for_new_order(quote_id: str, current_user: User = Depends(g
             detail="Zu diesem Angebot gibt es noch keine Bestellung - bitte direkt bestellen.")
     nummern = sorted({b["order_number"] for b in bestellungen if b.get("order_number")})
 
+    items = quote.get("items") or []
     try:
         daten = SalesQuoteCreate(
             customer_id=quote.get("customer_id"),
             copied_from_quote_id=quote_id,
             folder_id=quote.get("folder_id"),
-            items=[SalesQuoteItemCreate(**_kopierte_position(i)) for i in quote.get("items") or []],
+            items=[_kopierte_position(i) for i in items],
             notes=quote.get("notes"),
             internal_notes=quote.get("internal_notes"),
         )
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=f"Angebot lässt sich nicht kopieren: {exc}") from exc
+        raise HTTPException(
+            status_code=422,
+            detail=f"Angebot lässt sich nicht kopieren, ungültige Angaben: {_ungueltige_angaben(exc, items)}",
+        ) from exc
 
     ergebnis = await create_sales_quote(daten, current_user)
     await db.sales_quotes.update_one(
