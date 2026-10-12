@@ -41,9 +41,9 @@ _NUMMERN = [secrets.randbelow(900_000)]
 def artikelnummer(erste: str = "9") -> str:
     """Eine 7-stellige Artikelnummer fuer Testdaten.
 
-    Seit 2026-10-07 nimmt der Server nur genau 7 Ziffern an und keine
-    Nummer zweimal (`helpers/artikelnummer`). Vorher bauten Tests sie aus
-    einer UUID (`f"6{tag[:6]}"`) - mit Buchstaben a-f. Innerhalb eines
+    Der Server nimmt keine Nummer zweimal (`helpers/artikelnummer`); seit
+    2026-10-12 ist das Format frei, 7 Ziffern wie die automatisch vergebenen
+    bleiben fuer Testdaten trotzdem die unauffaelligste Wahl. Innerhalb eines
     Laufs wiederholt sich keine Nummer.
     """
     _NUMMERN[0] = (_NUMMERN[0] + 1) % 1_000_000

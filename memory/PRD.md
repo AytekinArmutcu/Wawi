@@ -49,6 +49,8 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Transport-Automatik schickt auch Frei-Haus-Kombinationen – 2026-10-12
 - Automatische Transportkalkulation rechnet wie der Dialog – 2026-10-07
 - Transportkombinationen als gemeinsames Modul (JS ↔ Python) – 2026-10-07
+- Produkt: Knopf „Neuen Artikel erstellen“ samt Dialog entfernt – 2026-10-12
+- Artikelnummer frei wählbar, Doppelprüfung ohne Groß-/Kleinschreibung – 2026-10-12
 - Produkthistorie: Reiter „Historie“ am Produkt – 2026-10-07
 - Produkthistorie: Belegverlauf und Kennzahlen (Backend) – 2026-10-07
 - Gutschrift auf eine nicht gezählte Rechnung zieht nichts ab – 2026-10-07
