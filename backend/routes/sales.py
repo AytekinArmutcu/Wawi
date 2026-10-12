@@ -3,6 +3,7 @@ Sales Routes für das ERP-System
 Enthält: Sales Inquiries, Sales Quotes, Sales Folders, Quote Folders, Running Sheets, Order Confirmations
 """
 from fastapi import APIRouter, HTTPException, Depends, Body, Response
+from pydantic import ValidationError
 from typing import List
 from datetime import datetime, timezone
 import uuid
@@ -48,6 +49,7 @@ from .helpers import (
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
     bewahre_entnahmen, entnahme_bedingung,
     loese_sammelbeleg_auf, ANGEBOT_RUECKFALL,
+    user_has_permission,
 )
 from utils.pricing import (calculate_item_total, effective_quantity, frachtbetrag,
                           recalculate_totals, sum_cliche)
@@ -631,6 +633,90 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
         "quote_number": quote_number,
         "project_number": project_number,
     }
+
+
+#: Was eine Kopie für eine neue Bestellung nicht übernimmt - dieselbe Regel wie
+#: „Duplizieren" (§5.1b): Freigabe, Teillieferungen und IDs gehören zum
+#: Original. Was `SalesQuoteItemCreate` gar nicht kennt (`selected_*`,
+#: Entnahmen, Herkunft aus einem Sammelangebot), fällt beim Bauen ohnehin weg.
+KOPIE_OHNE = ("id", "approved", "selected_quantity", "deliveries", "unit_price", "total_price")
+
+
+def _kopierte_position(item: dict) -> dict:
+    position = {k: v for k, v in item.items() if k not in KOPIE_OHNE}
+    # Varianten-IDs neu, sonst trügen zwei Belege dieselben.
+    position["variants"] = [
+        {k: v for k, v in (variante or {}).items() if k != "id"}
+        for variante in item.get("variants") or []
+    ]
+    return position
+
+
+@router.post("/sales-quotes/{quote_id}/copy-for-new-order")
+async def copy_quote_for_new_order(quote_id: str, current_user: User = Depends(get_current_user)):
+    """Kopie eines schon bestellten Angebots, um neu zu bestellen (seit 2026-10-12).
+
+    Zu einem Angebot gibt es nur einen Bestellsatz (`convert-to-purchase-order`
+    lehnt einen zweiten mit 409 ab, AUDIT.md #12). Soll dieselbe Ware noch
+    einmal bestellt werden, entsteht ein **eigener Vorgang**: eine Kopie wie
+    beim Duplizieren - eigene Angebots- und Projektnummer, Entwurf, **ohne
+    Freigabe**, die läuft auf der Kopie neu. Angelegt wird sie über
+    `create_sales_quote`, mit denselben Prüfungen (inaktiver Kunde, Nummer erst
+    nach der Validierung). Am Original und seinen Bestellungen ändert sich
+    nichts. `vorherige_bestellungen` ist nur ein interner Hinweis; die
+    Bestellung der Kopie übernimmt ihn (`_herkunft_der_bestellung`), PDF und
+    Mail an den Lieferanten zeigen ihn nicht.
+    """
+    db = get_db()
+    # Der Router prüft für POST auf eine Ressource nur „bearbeiten"; hier
+    # entsteht ein neues Angebot.
+    if not user_has_permission(current_user, "can_create_sales"):
+        raise HTTPException(status_code=403, detail="Für die Kopie braucht es das Recht, Angebote anzulegen.")
+    quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
+    if not quote:
+        raise HTTPException(status_code=404, detail="Sales quote not found")
+    if quote.get("status") in ("merged", "cancelled"):
+        raise HTTPException(
+            status_code=409,
+            detail="Ein zusammengeführtes oder storniertes Angebot lässt sich so nicht neu bestellen.")
+    bestellungen = await db.purchase_orders.find(
+        {"sales_quote_id": quote_id, "status": {"$ne": "cancelled"}},
+        {"_id": 0, "order_number": 1},
+    ).to_list(50)
+    if not bestellungen:
+        raise HTTPException(
+            status_code=409,
+            detail="Zu diesem Angebot gibt es noch keine Bestellung - bitte direkt bestellen.")
+    nummern = sorted({b["order_number"] for b in bestellungen if b.get("order_number")})
+
+    try:
+        daten = SalesQuoteCreate(
+            customer_id=quote.get("customer_id"),
+            copied_from_quote_id=quote_id,
+            folder_id=quote.get("folder_id"),
+            items=[SalesQuoteItemCreate(**_kopierte_position(i)) for i in quote.get("items") or []],
+            notes=quote.get("notes"),
+            internal_notes=quote.get("internal_notes"),
+        )
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=f"Angebot lässt sich nicht kopieren: {exc}") from exc
+
+    ergebnis = await create_sales_quote(daten, current_user)
+    await db.sales_quotes.update_one(
+        {"id": ergebnis["id"]}, {"$set": {"vorherige_bestellungen": nummern}})
+    return {**ergebnis, "kopie_von": quote.get("quote_number"), "vorherige_bestellungen": nummern}
+
+
+@router.get("/sales-quotes/{quote_id}/copies")
+async def list_quote_copies(quote_id: str, current_user: User = Depends(get_current_user)):
+    """Angebote, die aus diesem kopiert wurden - beim Lesen ermittelt, nicht
+    gespeichert. Für den Hinweis „Kopien: ANG-…" auf der Detailseite."""
+    db = get_db()
+    kopien = await db.sales_quotes.find(
+        {"copied_from_quote_id": quote_id},
+        {"_id": 0, "id": 1, "quote_number": 1, "status": 1, "vorherige_bestellungen": 1},
+    ).to_list(100)
+    return sorted(kopien, key=lambda k: k.get("quote_number") or "")
 
 
 #: Angebote in diesen Status lassen sich zu einem Sammelangebot zusammenführen.
@@ -2137,6 +2223,19 @@ async def get_sales_quote_mails(quote_id: str, current_user: User = Depends(get_
     """
     return await protokoll(get_db(), "sales_quote", quote_id)
 
+def _herkunft_der_bestellung(quote: dict) -> dict:
+    """Interner Hinweis an der Bestellung einer Kopie: von welchem Angebot sie
+    stammt und welche Bestellung es dort schon gab (`copy-for-new-order`).
+    Steht nur in der Wawi, nicht auf PDF und Mail an den Lieferanten."""
+    if not quote.get("copied_from_quote_id"):
+        return {}
+    return {
+        "copied_from_quote_id": quote.get("copied_from_quote_id"),
+        "copied_from_quote_number": quote.get("copied_from_quote_number"),
+        "vorherige_bestellungen": list(quote.get("vorherige_bestellungen") or []),
+    }
+
+
 @router.post("/sales-quotes/{quote_id}/convert-to-purchase-order")
 async def convert_quote_to_purchase_order(quote_id: str, current_user: User = Depends(get_current_user)):
     """Convert a sales quote to a purchase order, applying selected individual properties"""
@@ -2434,7 +2533,8 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             "delivery_week": delivery_week,
             "delivery_year": delivery_year,
             "created_at": datetime.now(timezone.utc),
-            "created_by": current_user.id
+            "created_by": current_user.id,
+            **_herkunft_der_bestellung(quote),
         }
         await db.purchase_orders.insert_one(order)
         created_orders.append({"order_id": order["id"], "order_number": order_number})
@@ -2469,7 +2569,8 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                 "delivery_week": delivery_week,
                 "delivery_year": delivery_year,
                 "created_at": datetime.now(timezone.utc),
-                "created_by": current_user.id
+                "created_by": current_user.id,
+                **_herkunft_der_bestellung(quote),
             }
             await db.purchase_orders.insert_one(order)
             created_orders.append({"order_id": order["id"], "order_number": sub_order_number, "supplier_name": supplier_name or "Ohne Lieferant"})
@@ -2534,7 +2635,8 @@ async def check_existing_conversions(source_type: str, source_id: str, current_u
     elif source_type == "sales_quote":
         # Angebot → Bestellung
         async for doc in db.purchase_orders.find({"sales_quote_id": source_id}, {"_id": 0, "items": 0}).limit(100):
-            results.append({"type": "purchase_order", "label": "Bestellung", "number": doc.get("order_number"), "id": doc["id"]})
+            results.append({"type": "purchase_order", "label": "Bestellung", "number": doc.get("order_number"),
+                            "id": doc["id"], "status": doc.get("status")})
         # Angebot → AB
         async for doc in db.order_confirmations.find({"sales_quote_id": source_id}, {"_id": 0, "items": 0}).limit(100):
             results.append({"type": "order_confirmation", "label": "Auftragsbestätigung", "number": doc.get("confirmation_number"), "id": doc["id"]})

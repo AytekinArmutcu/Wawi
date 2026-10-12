@@ -42,7 +42,7 @@ GEMEINSAM_GESPERRT = frozenset({
 QUOTE_GESPERRT = GEMEINSAM_GESPERRT | {
     "quote_number", "project_number",
     "sales_inquiry_id", "purchase_inquiry_id",
-    "copied_from_quote_id", "copied_from_quote_number",
+    "copied_from_quote_id", "copied_from_quote_number", "vorherige_bestellungen",
     "merged_into", "merged_from", "status_vor_zusammenfuehrung",
     "approved", "approved_by", "approved_at",
 }
