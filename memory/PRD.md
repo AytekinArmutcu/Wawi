@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- „Position hinzufügen“ mit Staffelmengen – 2026-10-12
 - Sammelangebot löschen gibt die Quellangebote frei – 2026-10-12
 - Alt-Tests bringen AB, Bestellung und Produktionsplan selbst mit – 2026-10-12
 - Bestellung nur als Entwurf löschbar, Sammelbestellung gibt ihre Quellen frei – 2026-10-12
