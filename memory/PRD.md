@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Ein Versand setzt den Beleg nicht mehr auf „versendet“ zurück (Audit-Befund #142) – 2026-10-12
 - Produkthistorie: Reiter „Historie“ am Produkt – 2026-10-07
 - Produkthistorie: Belegverlauf und Kennzahlen (Backend) – 2026-10-07
 - Gutschrift auf eine nicht gezählte Rechnung zieht nichts ab – 2026-10-07

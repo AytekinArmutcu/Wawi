@@ -417,6 +417,64 @@ async def protokoll(db, belegart: str, beleg_id: str) -> list:
 
 
 # ---------------------------------------------------------------------------
+# Was der Versand am Beleg aendert (AUDIT.md #142)
+# ---------------------------------------------------------------------------
+
+#: Aus welchen Status ein gelungener Versand den Beleg auf ``sent`` hebt.
+#: **Jeder andere Status bleibt stehen.**
+#:
+#: Bis 2026-10-12 schrieb jeder Versender ``status: "sent"`` ohne Bedingung -
+#: auch ueber einen Stand, der weiter war als "versendet":
+#:
+#: * eine **bezahlte** Rechnung stand danach wieder offen im Mahnwesen und war
+#:   wieder aenderbar (§5.6a), eine gemahnte verlor ihr ``overdue``;
+#: * eine **bestellte** Bestellung fiel aus Wareneingang und Produktionsplan -
+#:   ``sent`` gibt es fuer Bestellungen gar nicht (`PurchaseOrderStatus`,
+#:   #78), beide Sichten lesen nur ``ordered``/``delivered``;
+#: * ein **freigegebenes** Angebot fiel zurueck, und "Bestellung erzeugen"
+#:   wie "Bestellt" lehnten danach ab: "muss zuerst freigegeben werden".
+#:
+#: Eine Mail ist ein Ereignis, kein Fortschritt im Ablauf. Sie macht aus
+#: einem **Entwurf** einen versendeten Beleg - mehr nicht. Was danach kommt
+#: (Freigabe, Bestellung, Zahlung, Mahnung, Storno), hat seinen eigenen Weg,
+#: und den darf ein zweiter Versand nicht zuruecknehmen.
+#:
+#: Die **Bestellung** hat keinen Eintrag: ``sent`` ist dort kein Status.
+#: Abgeschickt wird sie ueber "Bestellt" (§5.5d); die Mail setzt nur
+#: ``sent_at``. Die **AB** behaelt ``confirmed`` - das ist sie nach
+#: "Bestellt", und zurueck auf "versendet" waere ein Schritt rueckwaerts.
+VERSAND_HEBT = {
+    "sales_quote": ("draft",),
+    "order_confirmation": ("draft", "pending"),
+    "purchase_inquiry": ("draft", "pending"),
+    "invoice": ("draft",),
+    "purchase_order": (),
+}
+
+
+async def markiere_versendet(db, belegart: str, beleg_id: str) -> bool:
+    """Den Versand am Beleg vermerken; ``True``, wenn der Status gewechselt hat.
+
+    ``sent_at`` steht danach an **jedem** versendeten Beleg, der Status
+    wechselt nur aus den Status in `VERSAND_HEBT`. Die Bedingung steht im
+    Filter, nicht in einem vorherigen Lesen: zwischen Lesen und Schreiben
+    koennte die Zahlung gebucht werden, und dann ueberschriebe der Versand
+    sie doch wieder.
+    """
+    sammlung = db[BELEGARTEN[belegart][0]]
+    jetzt = datetime.now(timezone.utc)
+    await sammlung.update_one({"id": beleg_id},
+                              {"$set": {"sent_at": jetzt, "updated_at": jetzt}})
+    vorher = VERSAND_HEBT[belegart]
+    if not vorher:
+        return False
+    ergebnis = await sammlung.update_one(
+        {"id": beleg_id, "status": {"$in": list(vorher)}},
+        {"$set": {"status": "sent"}})
+    return ergebnis.modified_count == 1
+
+
+# ---------------------------------------------------------------------------
 # Aufbewahrungsfrist des Versandprotokolls (AUDIT.md #120)
 # ---------------------------------------------------------------------------
 

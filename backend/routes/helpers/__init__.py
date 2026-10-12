@@ -212,7 +212,8 @@ from .nutzer import (  # noqa: F401
 
 from .versand import (  # noqa: F401
     BELEGARTEN, DOMAIN, FREEMAIL, FREI, INTERN, STAMM,
-    domain_von, empfaenger_liste, erlaubte_adressen, herkunft_von, protokoll,
+    VERSAND_HEBT, domain_von, empfaenger_liste, erlaubte_adressen, herkunft_von,
+    markiere_versendet, protokoll,
     protokolliere, protokolliere_viele, pruefe_empfaenger,
     pruefe_empfaenger_liste,
 )

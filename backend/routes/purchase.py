@@ -37,7 +37,8 @@ from .helpers import (
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
     bewahre_serverfelder,
-    protokoll, protokolliere, protokolliere_viele, pruefe_empfaenger,
+    markiere_versendet, protokoll, protokolliere, protokolliere_viele,
+    pruefe_empfaenger,
     laufzettel_zu_beleg,
     empfaenger_liste, pruefe_empfaenger_liste,
     assert_ordner_zuweisbar, Ordnerart, ordner_routen,
@@ -2182,10 +2183,9 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
         betreff=betreff, anhaenge=attachments,
         nutzer_id=current_user.id,
         lieferant_id=email_data.get("filter_supplier_id"))
-    await db.purchase_inquiries.update_one(
-        {"id": inquiry_id},
-        {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
-    )
+    # Nur ein Entwurf wird "versendet" (AUDIT.md #142): ein zweiter Versand
+    # nimmt Freigabe, Bestellung oder Zahlung nicht zurueck.
+    await markiere_versendet(db, "purchase_inquiry", inquiry_id)
     
     return result
 
@@ -2925,10 +2925,10 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
         belegnummer=order.get("order_number"),
         betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, lieferant_id=order.get("supplier_id"))
-    await db.purchase_orders.update_one(
-        {"id": order_id},
-        {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
-    )
+    # Kein Statuswechsel (AUDIT.md #142): `sent` gibt es fuer Bestellungen
+    # nicht, und eine bestellte fiel damit aus Wareneingang und
+    # Produktionsplan. Abgeschickt wird sie ueber "Bestellt" (§5.5d).
+    await markiere_versendet(db, "purchase_order", order_id)
     
     return result
 

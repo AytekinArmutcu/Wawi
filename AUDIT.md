@@ -3696,6 +3696,57 @@ Stelle eine Obergrenze für die Länge der Liste (siehe #94).
 
 ---
 
+### #142 | hoch | K — Ein Versand setzt jeden Beleg auf „versendet“ zurück | `backend/routes/sales.py:2047-2050, 2788-2791`, `backend/routes/purchase.py:2185-2188, 2928-2931`, `backend/routes/invoices.py:2838-2841`
+
+*Gefunden am 2026-10-12 beim Durchgehen aller Mails der Anwendung.*
+
+**Problem:** Alle fünf Belegversender schreiben nach einem gelungenen Versand
+`status: "sent"` — ohne Bedingung. Keiner prüft, wo der Beleg gerade steht,
+und die Oberfläche bietet den Versand in jedem Status an (die Rechnung nur
+nicht bei Storno). Ein zweiter Versand — als Kopie, an eine weitere Adresse,
+nach einer Rückfrage — ist Alltag.
+
+```python
+await db.invoices.update_one(
+    {"id": invoice_id},
+    {"$set": {"status": "sent", "updated_at": datetime.now(timezone.utc)}}
+)
+```
+
+**Risiko:**
+
+| Beleg | vorher | danach |
+|---|---|---|
+| Rechnung | `paid` | steht wieder offen im **Mahnwesen** (liest `sent`/`overdue` mit Fälligkeit); `assert_aenderbar` greift nicht mehr, Bearbeiten und Löschen sind wieder offen (§5.6a) |
+| Rechnung | `overdue` | die Mahnstufe verliert ihren Status |
+| Bestellung | `ordered`/`delivered` | fällt aus **Wareneingang und Produktionsplan** (beide lesen nur `ordered`/`delivered`). `sent` steht nicht in `PurchaseOrderStatus` (#78): Speichern auf der Detailseite schickt den Status mit und scheitert mit 422; „Bestellt“ erscheint wieder, das PDF verschwindet |
+| Angebot | `approved`/`ordered` | „Bestellung erzeugen“ und „Bestellt“ lehnen ab („muss zuerst freigegeben werden“); die Artikelnummer gilt dort wieder als offen und wird beim Umbenennen nachgezogen |
+| Einkaufsanfrage | `ordered`/`quoted` | erscheint wieder als offen |
+
+Besonders die Bestellung ist kein Randfall: §5.5d sieht ausdrücklich vor,
+erst „Bestellt“ zu setzen und *danach* das PDF zu verschicken.
+
+**Fix:** Ein Helfer für alle fünf, die Bedingung im Filter des Updates.
+Der Versand setzt `sent_at` immer, den Status nur aus einem Entwurf heraus;
+die Bestellung kennt `sent` gar nicht und behält ihren Status.
+
+```python
+VERSAND_HEBT = {"sales_quote": ("draft",), "order_confirmation": ("draft", "pending"),
+                "purchase_inquiry": ("draft", "pending"), "invoice": ("draft",),
+                "purchase_order": ()}
+
+await sammlung.update_one({"id": beleg_id, "status": {"$in": list(vorher)}},
+                          {"$set": {"status": "sent"}})
+```
+
+Dazu `scripts/repair_versandstatus.py` für den Altbestand — er setzt nur
+zurück, wo der Beleg den früheren Stand selbst belegt (Lieferung, AB,
+Freigabe, Zahlung, Mahnung, Storno, Folgebeleg).
+
+**Aufwand:** S
+
+---
+
 ### Offene Frage zum Betrieb
 
 Eine Notiz vom 2026-09-18 nennt den Server `wawi.enol-app.com` als

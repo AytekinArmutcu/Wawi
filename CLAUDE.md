@@ -2091,6 +2091,43 @@ Antwort ging nur an einen von beiden.
 > Umstellung auf Listen ihn stillschweigend entschärft — und genau das soll er
 > verhindern.
 
+**Was der Versand am Beleg ändert** (seit 2026-10-12, AUDIT.md #142): Er
+setzt `sent_at` und hebt **nur einen Entwurf** auf `sent`
+(`versand.markiere_versendet`, Regel in `VERSAND_HEBT`). Jeder andere Status
+bleibt stehen.
+
+| Beleg | wird `sent` aus | bleibt z. B. |
+|---|---|---|
+| Angebot | `draft` | `approved`, `ordered`, `merged` |
+| AB | `draft`, `pending` | `confirmed`, `cancelled` |
+| Einkaufsanfrage | `draft`, `pending` | `quoted`, `ordered` |
+| Rechnung | `draft` | `paid`, `overdue`, `storniert` |
+| Bestellung | — (kennt `sent` nicht) | alles |
+
+Vorher schrieb jeder Versender `status: "sent"` ohne Bedingung. Eine Mail ist
+aber ein Ereignis, kein Schritt im Ablauf — und ein Beleg wird oft ein zweites
+Mal verschickt, als Kopie oder mit geänderter Adresse:
+
+- eine **bezahlte** Rechnung stand danach wieder offen im **Mahnwesen** (es
+  liest `sent`/`overdue`) und war wieder änderbar (§5.6a);
+- eine **bestellte** Bestellung fiel aus **Wareneingang und Produktionsplan**,
+  die nur `ordered`/`delivered` lesen — `sent` steht nicht einmal in
+  `PurchaseOrderStatus` (#78), das Bearbeiten scheiterte danach mit 422;
+- ein **freigegebenes** Angebot fiel zurück, „Bestellung erzeugen" und
+  „Bestellt" lehnten danach mit „muss zuerst freigegeben werden" ab.
+
+Die Bedingung steht **im Filter** des Updates, nicht in einem vorherigen
+Lesen: sonst überschriebe ein Versand eine Zahlung, die zwischen Lesen und
+Schreiben gebucht wurde. Neue Versender rufen `markiere_versendet` **nach**
+`assert_mail_versendet`; `tests/test_versandstatus.py` hält das per Sucher
+fest und meldet jedes andere `"status": "sent"` unter `routes/`.
+
+> **Altbestand:** `python -m scripts.repair_versandstatus` (im Container,
+> erst ohne `--apply`) holt Belege zurück, die der alte Versand verschoben
+> hat — aber nur, wo der Beleg selbst belegt, wie weit er war (Lieferung, AB,
+> Freigabe, Zahlung, Mahnung, Storno, Folgebeleg). Ohne Spur bleibt `sent`
+> stehen. Ablauf in `deploy/README-Server.md`, Abschnitt 8b.
+
 ---
 
 ### 5.10 Belegübersichten: Seitengrenze und Filter

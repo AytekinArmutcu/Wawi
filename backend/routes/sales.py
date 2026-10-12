@@ -38,7 +38,8 @@ from .helpers import (
     QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
-    protokoll, protokolliere, protokolliere_viele, pruefe_empfaenger,
+    markiere_versendet, protokoll, protokolliere, protokolliere_viele,
+    pruefe_empfaenger,
     laufzettel_zu_beleg,
     empfaenger_liste, pruefe_empfaenger_liste,
     assert_ordner_zuweisbar, Ordnerart, ordner_routen,
@@ -2044,10 +2045,9 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         belegnummer=quote.get("quote_number"),
         betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, kunde_id=quote.get("customer_id"))
-    await db.sales_quotes.update_one(
-        {"id": quote_id},
-        {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
-    )
+    # Nur ein Entwurf wird "versendet" (AUDIT.md #142): ein zweiter Versand
+    # nimmt Freigabe, Bestellung oder Zahlung nicht zurueck.
+    await markiere_versendet(db, "sales_quote", quote_id)
     
     return result
 
@@ -2785,10 +2785,9 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
         betreff=subject,
         anhaenge=attachments, nutzer_id=current_user.id,
         kunde_id=confirmation.get("customer_id"))
-    await db.order_confirmations.update_one(
-        {"id": confirmation_id},
-        {"$set": {"status": "sent", "sent_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}}
-    )
+    # Nur ein Entwurf wird "versendet" (AUDIT.md #142): ein zweiter Versand
+    # nimmt Freigabe, Bestellung oder Zahlung nicht zurueck.
+    await markiere_versendet(db, "order_confirmation", confirmation_id)
     
     return result
 
