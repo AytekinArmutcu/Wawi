@@ -329,6 +329,12 @@ Vier Wege führen zu einem `sales_quote` — drei Konvertierungen und seit
 | **Aus Lagerware** | derselbe `POST /sales-quotes`, Position mit `is_stock_item` (§5.5c) |
 | **Mehrere Angebote zusammenführen** | `POST /sales-quotes/combine` (§5.1c) |
 
+Die Varianten der Einkaufsanfrage (je Material und Staffel, mit Lieferant und EK),
+die der Hauptweg ins Angebot mitbringt, folgen beim Speichern ihren Staffeln
+(`purchase/inquiry/variantenZuStaffeln`, seit 2026-10-13): eine gestrichene
+Menge nimmt ihre Varianten mit, eine neue bekommt je Material und Lieferant
+eine Variante ohne Preis, die übrigen behalten EK und Kalkulation.
+
 **Eine Position an ein bestehendes Angebot** hängt `POST /sales-quotes/{id}/items`
 an (UI: Detailseite → „Position hinzufügen", seit 2026-10-07). Derselbe Weg wie
 die Direktanlage: `build_quote_item` baut die Position, `_auto_link_articles`
@@ -624,6 +630,10 @@ blieben ohne, und alles daraus erbte das `None`. Heute:
   Anfrage. Fehlt sie (Altbestand), zieht `helpers/projekt.projektnummer_der_anfrage`
   nach den Prüfungen eine und trägt sie **bedingt** an der Anfrage nach
   (nur solange dort keine steht; sonst gilt die inzwischen gesetzte).
+- **Die Nachproduktion aus dem Wareneingang** (`POST /warehouse/incoming/reorder`,
+  `BEST-…-n`) übernimmt die Nummer der Ursprungsbestellung; fehlt sie dort,
+  gilt derselbe Helfer mit `sammlung="purchase_orders"`
+  (`tests/test_nachproduktion_projektnummer.py`).
 - Wie jede Nummer erst nach allen Prüfungen. Der Sucher in
   `test_nummer_nach_pruefung.py` sieht den Helfer nicht, nur direkte
   `generate_*_number`-Aufrufe.

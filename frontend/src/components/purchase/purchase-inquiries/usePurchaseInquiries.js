@@ -7,6 +7,7 @@ import { validierungstext } from '../../../utils/apiClient';
 import { ladefehler } from '../../../utils/ladefehler';
 import { getDefaultCreatorFilters, matchesCreatorFilter } from '../../shared/CreatorFilter';
 import { positionenZumSpeichern, staffelnFuersFormular } from './positionenZumSpeichern';
+import { createPropertyResolver } from '../../../utils/propertyResolver';
 /**
  * Anzeigename eines Kunden.
  *
@@ -330,8 +331,10 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const saveInquiry = async () => {
     if (!selectedCustomer) { toast({ title: 'Fehler', description: 'Bitte Kunde auswählen', variant: 'destructive' }); return; }
     const customer = customers.find(c => c.id === selectedCustomer);
-    // Menge aus der ersten Staffel, Zahlen geparst (`positionenZumSpeichern`).
-    const items = positionenZumSpeichern(positions);
+    // Menge aus der ersten Staffel, Zahlen geparst, Varianten an die Staffeln
+    // angeglichen (`positionenZumSpeichern`).
+    const resolveProperty = productSettings ? createPropertyResolver(productSettings) : undefined;
+    const items = positionenZumSpeichern(positions, resolveProperty);
     const data = { customer_id: selectedCustomer, customer_name: customerLabel(customer), folder_id: selectedFolderForNewInquiry || null, items, notes, status: 'pending' };
     try {
       if (editingInquiryId) { await apiClient.put(`/purchase-inquiries/${editingInquiryId}`, data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage aktualisiert' }); }

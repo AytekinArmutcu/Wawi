@@ -9,7 +9,12 @@
  *
  * Leere Staffelzeilen fallen weg: `StaffedPrice.quantity` ist im Modell eine
  * Ganzzahl, eine leere Zeile ließe den Server mit 422 ablehnen.
+ *
+ * Vorhandene Varianten (Bearbeiten über `?edit=`) folgen den Staffeln
+ * (`inquiry/variantenZuStaffeln`): gestrichene Mengen fallen weg, neue
+ * bekommen Varianten ohne Preise. `resolveProperty` beschriftet sie.
  */
+import { variantenZuStaffeln } from '../inquiry/variantenZuStaffeln';
 
 const zahl = (wert) => parseFloat(wert) || null;
 
@@ -30,7 +35,7 @@ export const positionsMenge = (position) => {
   return parseInt(position?.quantity, 10) || 0;
 };
 
-export const positionenZumSpeichern = (positions) => (positions || [])
+export const positionenZumSpeichern = (positions, resolveProperty) => (positions || [])
   .filter((p) => p.article_id || positionsMenge(p) > 0)
   .map((p) => ({
     ...p,
@@ -49,7 +54,8 @@ export const positionenZumSpeichern = (positions) => (positions || [])
     // tragen. Das frühere `parseInt(...) || 0` schickte eine Zahl, und der
     // Server lehnte damit **jede** Anfrage aus diesem Formular mit 422 ab.
     color_count: p.color_count || null,
-  }));
+  }))
+  .map((p) => variantenZuStaffeln(p, resolveProperty));
 
 /**
  * Staffeln einer geladenen Position fürs Formular.

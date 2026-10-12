@@ -13,6 +13,7 @@ import AllCalcModal from './inquiry/AllCalcModal';
 import { loadCalcMappings, buildItemCalcDefaults } from './inquiry/calcUtils';
 import { generateVariants } from './inquiry/VariantsTable';
 import { bearbeitungsPositionen } from './inquiry/bearbeitungsPositionen';
+import { variantenZuStaffeln } from './inquiry/variantenZuStaffeln';
 import Versandprotokoll from '../shared/Versandprotokoll';
 
 import { useConfirm } from '../../hooks/useConfirm';
@@ -200,7 +201,10 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         // Die gespeicherte Preiskalkulation (Häkchen am Knopf „Kalkulation")
         // fehlte in der Liste und ging mit jedem Speichern verloren.
         price_calculation: item.price_calculation ?? null,
-      }));
+      }))
+        // Die Varianten folgen den Staffeln: gestrichene Mengen fallen weg,
+        // neue bekommen Varianten ohne Preise (`variantenZuStaffeln`).
+        .map((p) => variantenZuStaffeln(p, resolveProperty));
       await apiClient.put(`/purchase-inquiries/${inquiryId}`, { items: purchaseItems, notes: editForm.notes, status: editForm.status });
       toast({ title: "Erfolg", description: "Änderungen gespeichert" });
       setEditing(false);

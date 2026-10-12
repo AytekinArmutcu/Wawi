@@ -3,6 +3,28 @@ import { Input } from '../../ui/input';
 import { Copy } from 'lucide-react';
 
 /**
+ * Beschriftung einer Variante: Material (samt Verbund), wenn es mehrere
+ * Materialien gibt, und Menge, wenn es mehrere Mengen gibt. Eine Stelle für
+ * `generateVariants` und den Abgleich `variantenZuStaffeln`.
+ */
+export const variantenLabel = (mat, qty, hasMaterialAlts, hasQuantityAlts, resolveProperty = (v) => v) => {
+  const labelParts = [];
+  if (hasMaterialAlts) {
+    const matLabel = resolveProperty(mat.material, 'material');
+    const thickLabel = mat.material_thickness ? ` ${mat.material_thickness} µ` : '';
+    const cmLabel = (mat.compound_materials || [])
+      .filter((cm) => cm.material && cm.thickness)
+      .map((cm) => `${resolveProperty(cm.material, 'material')} ${cm.thickness} µ`)
+      .join(' / ');
+    labelParts.push(`${matLabel}${thickLabel}${cmLabel ? ' / ' + cmLabel : ''}`);
+  }
+  if (hasQuantityAlts) {
+    labelParts.push(`${qty.toLocaleString('de-DE')} Stk`);
+  }
+  return labelParts.join(' – ');
+};
+
+/**
  * Generates variants from material (base + alternatives) × quantities (base + staffed).
  * Each variant is a unique combination across both dimensions.
  *
@@ -58,21 +80,7 @@ export const generateVariants = (item, resolveProperty, existingVariants = []) =
       const key = `${mat.material}_${mat.material_thickness}_${qty}`;
       const existing = existingMap[key];
 
-      const labelParts = [];
-      if (hasMaterialAlts) {
-        const matLabel = resolveProperty(mat.material, 'material');
-        const thickLabel = mat.material_thickness ? ` ${mat.material_thickness} µ` : '';
-        const cmLabel = (mat.compound_materials || [])
-          .filter((cm) => cm.material && cm.thickness)
-          .map((cm) => `${resolveProperty(cm.material, 'material')} ${cm.thickness} µ`)
-          .join(' / ');
-        labelParts.push(`${matLabel}${thickLabel}${cmLabel ? ' / ' + cmLabel : ''}`);
-      }
-      if (hasQuantityAlts) {
-        labelParts.push(`${qty.toLocaleString('de-DE')} Stk`);
-      }
-
-      const label = labelParts.join(' – ');
+      const label = variantenLabel(mat, qty, hasMaterialAlts, hasQuantityAlts, resolveProperty);
       const isBase = mat.is_base && qty === item.quantity;
 
       variants.push({

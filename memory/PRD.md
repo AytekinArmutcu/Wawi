@@ -72,6 +72,9 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - „Position hinzufügen“ legt den Artikel an (eigener Endpunkt) – 2026-10-07
 - Gewicht/1000 auch bei „Position hinzufügen“ und beim Bearbeiten – 2026-10-07
 - „Position hinzufügen“ am Angebot mit Produkt-Template und Produktmaßen – 2026-10-07
+- Lagerware: „Kein fester Lieferant“ statt leerer Option – 2026-10-13
+- Nachproduktion übernimmt die Projektnummer – 2026-10-13
+- Varianten der Einkaufsanfrage folgen geänderten Staffeln – 2026-10-13
 
 ---
 

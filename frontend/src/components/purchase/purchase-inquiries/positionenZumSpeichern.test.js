@@ -93,3 +93,25 @@ describe('staffelnFuersFormular', () => {
     expect(staffelnFuersFormular({})).toEqual([{ quantity: '' }]);
   });
 });
+
+describe('positionenZumSpeichern: Varianten folgen den Staffeln', () => {
+  it('beim Bearbeiten fällt die Variante einer gestrichenen Staffel weg, die neue Staffel bekommt eine ohne Preis', () => {
+    const [p] = positionenZumSpeichern([{
+      position_number: 1, article_id: 'a1', material: 'ldpe', material_thickness: '50',
+      quantity: 1000, staffed_prices: [{ quantity: '1000' }, { quantity: '8000' }],
+      variants: [
+        { id: 'v1', material: 'ldpe', material_thickness: 50, quantity: 1000, supplier_id: 's1', purchase_price_per_1000: 12 },
+        { id: 'v2', material: 'ldpe', material_thickness: 50, quantity: 5000, supplier_id: 's1', purchase_price_per_1000: 9 },
+      ],
+    }]);
+    expect(p.variants.map((v) => [v.id, v.quantity, v.supplier_id, v.purchase_price_per_1000]))
+      .toEqual([['v1', 1000, 's1', 12], [undefined, 8000, 's1', null]]);
+  });
+
+  it('eine neue Position ohne Varianten bekommt keine', () => {
+    const [p] = positionenZumSpeichern([{
+      position_number: 1, article_id: 'a1', staffed_prices: [{ quantity: '1000' }, { quantity: '5000' }],
+    }]);
+    expect(p.variants).toBeUndefined();
+  });
+});

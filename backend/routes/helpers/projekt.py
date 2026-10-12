@@ -46,6 +46,11 @@ async def projektnummer_der_anfrage(db, inquiry: dict,
     Wettlauf bei Storno oder Schlussrechnung (CLAUDE.md 5.3). Eine gesetzte
     Nummer wird nie ueberschrieben.
 
+    Trotz des Namens gilt das fuer jeden Beleg mit ``id`` und
+    ``project_number`` in ``sammlung`` - so zieht die Nachproduktion aus dem
+    Wareneingang die Nummer an der Ursprungsbestellung nach
+    (``sammlung="purchase_orders"``).
+
     ``inquiry`` wird mit der verwendeten Nummer aktualisiert.
     """
     vorhanden = gesetzte_projektnummer(inquiry.get("project_number"))
