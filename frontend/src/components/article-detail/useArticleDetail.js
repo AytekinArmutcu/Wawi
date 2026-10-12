@@ -108,7 +108,10 @@ export default function useArticleDetail({ articleId, apiClient, toast, initialT
         article_text: editForm.article_text || null
       };
       if (isNewArticle) {
-        const r = await apiClient.post('/articles', { ...updateData, variants: [{ name: 'Standard', additional_info: {} }] });
+        // Kein Standard-Artikel mehr (2026-10-12): echte Artikel entstehen
+        // automatisch, sobald das Produkt in Anfrage oder Angebot benutzt wird.
+        // Ein leerer Artikel ohne Nummer stand nur als leere Zeile im Weg.
+        const r = await apiClient.post('/articles', { ...updateData, variants: [] });
         const d = r.data.article || r.data;
         await saveWeightAssignment(d.id);
         toast({ title: 'Erfolg', description: 'Produkt erfolgreich erstellt' });

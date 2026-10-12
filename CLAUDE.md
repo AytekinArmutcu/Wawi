@@ -292,6 +292,10 @@ Bis 2026-08-16 filterte `InquiryPositionForm` trotz des Platzhalters
   `article-detail/useArtikelSchemata` einmal je Template und Version. Der Hook
   hängt an den Schlüsseln als Text, nicht am Array; eine je Rendern neue Liste
   ließe ihn sonst ohne Ende neu rendern.
+- **Ein neues Produkt hat keine Artikel.** Sie entstehen über
+  `sales._auto_link_articles`, sobald das Produkt in Anfrage oder Angebot
+  vorkommt. Bis 2026-10-12 legte die Oberfläche einen leeren „Standard“ an
+  (ohne Nummer, ohne Spezifikation) — nicht wieder einführen.
 - **Gelöscht wird über die Stelle in `article.variants`**, nicht über die in
   der Trefferliste: `filterArtikel` liefert `{ variant, index }`.
 - **Reiter „Historie“:** Den Artikel wählt man über `article-detail/ArtikelAuswahl`,
