@@ -8,7 +8,6 @@ import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '.
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import JahrFilter from '../shared/JahrFilter';
 import { statusLabel, statusSortwert } from '../shared/belegStatus';
-import { StatusBadge } from '../shared/StatusBadge';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 const PurchaseOrdersPage = ({ apiClient }) => {
@@ -496,7 +495,10 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                             <td className="py-3 px-4"></td>
                             <td className="py-3 px-4">{totalItems}</td>
                             <td className="py-3 px-4 font-semibold">{totalAmount.toFixed(2)} €</td>
-                            <td className="py-3 px-4"><span className="px-2 py-1 text-xs rounded bg-gray-100 text-gray-800">Entwurf</span></td>
+                            <td className="py-3 px-4">
+                              {/* Die Gruppe steht für ihre erste Teilbestellung (§5.1a, Sortierung über die Gruppe). */}
+                              <BelegStatus status={siblings[0]?.status} stufe={vorgaenge[siblings[0]?.project_number]} projekt={siblings[0]?.project_number} belegart="Bestellung" />
+                            </td>
                             <td className="py-3 px-4 text-xs text-gray-500">
                               <div>{new Date(siblings[0]?.created_at).toLocaleDateString('de-DE')}</div>
                             </td>
@@ -596,7 +598,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                               <td className="py-3 px-4 cursor-pointer" onClick={() => navigate(`/purchase/orders/${order.id}`)}>{order.items?.length || 0}</td>
                               <td className="py-3 px-4 font-semibold cursor-pointer" onClick={() => navigate(`/purchase/orders/${order.id}`)}>{order.total_amount?.toFixed(2)} €</td>
                               <td className="py-3 px-4 cursor-pointer" onClick={() => navigate(`/purchase/orders/${order.id}`)}>
-                                <StatusBadge status={order.status} />
+                                <BelegStatus status={order.status} stufe={vorgaenge[order.project_number]} projekt={order.project_number} belegart="Bestellung" />
                               </td>
                               <td className="py-3 px-4 text-sm text-gray-600 cursor-pointer" onClick={() => navigate(`/purchase/orders/${order.id}`)}>
                                 <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
@@ -626,7 +628,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                                   <td className="py-2 px-4 text-sm text-gray-500">{child.items?.length || 0}</td>
                                   <td className="py-2 px-4 text-sm text-gray-500">{child.total_amount?.toFixed(2)} €</td>
                                   <td className="py-2 px-4">
-                                    <StatusBadge status={child.status} />
+                                    <BelegStatus status={child.status} stufe={vorgaenge[child.project_number]} projekt={child.project_number} belegart="Bestellung" />
                                   </td>
                                   <td className="py-2 px-4 text-xs text-gray-400">
                                     <div>{new Date(child.created_at).toLocaleDateString('de-DE')}</div>
@@ -660,7 +662,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                               <td className="py-3 px-4">{order.items?.length || 0}</td>
                               <td className="py-3 px-4 font-semibold">{order.total_amount?.toFixed(2)} €</td>
                               <td className="py-3 px-4">
-                                <StatusBadge status={order.status} />
+                                <BelegStatus status={order.status} stufe={vorgaenge[order.project_number]} projekt={order.project_number} belegart="Bestellung" />
                               </td>
                               <td className="py-3 px-4 text-sm text-gray-600">
                                 <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
