@@ -180,6 +180,11 @@ class PurchaseOrder(BaseModel):
     status: str = "pending"
     merged_into: Optional[str] = None
     merged_from: Optional[List[str]] = None
+    # Bestellung zu einer Angebotskopie (`copy-for-new-order`): nur interner
+    # Hinweis, nicht auf PDF und Mail an den Lieferanten.
+    copied_from_quote_id: Optional[str] = None
+    copied_from_quote_number: Optional[str] = None
+    vorherige_bestellungen: List[str] = []
     delivery_method: Optional[str] = None
     delivery_date: Optional[datetime] = None
     payment_terms: Optional[str] = None

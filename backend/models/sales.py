@@ -359,6 +359,9 @@ class SalesQuote(BaseModel):
     # Herkunft, wenn das Angebot durch Duplizieren entstanden ist
     copied_from_quote_id: Optional[str] = None
     copied_from_quote_number: Optional[str] = None
+    # Kopie für eine neue Bestellung (`copy-for-new-order`): die Bestellungen,
+    # die es zum Original schon gab. Nur interner Hinweis.
+    vorherige_bestellungen: List[str] = []
     # Sammelangebot (analog zur Sammelbestellung): `merged_from` steht am
     # Sammelbeleg und listet die Quellnummern, `merged_into` an den Quellen und
     # zeigt auf den Sammelbeleg. Beides muss im Modell stehen — die Detailseite

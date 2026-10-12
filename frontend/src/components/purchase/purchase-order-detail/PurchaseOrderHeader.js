@@ -55,6 +55,14 @@ const PurchaseOrderHeader = ({
                 Sammelbestellung aus {order.merged_from.join(', ')}
               </span>
             )}
+            {/* Bestellung zu einer Angebotskopie: nur intern, nicht auf PDF und Mail. */}
+            {order.copied_from_quote_number && (
+              <span className="text-xs px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full font-medium" data-testid="kopie-herkunft-badge"
+                title="Interner Hinweis - steht nicht auf PDF und Mail an den Lieferanten">
+                Aus Kopie {order.quote_number} von {order.copied_from_quote_number}
+                {order.vorherige_bestellungen?.length > 0 && ` · vorherige Bestellung ${order.vorherige_bestellungen.join(', ')}`}
+              </span>
+            )}
           </div>
         </div>
       </div>
