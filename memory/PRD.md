@@ -38,6 +38,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Produkt: Knopf „Neuen Artikel erstellen“ samt Dialog entfernt – 2026-10-12
 - Artikelnummer frei wählbar, Doppelprüfung ohne Groß-/Kleinschreibung – 2026-10-12
 - Produkthistorie: Reiter „Historie“ am Produkt – 2026-10-07
 - Produkthistorie: Belegverlauf und Kennzahlen (Backend) – 2026-10-07

@@ -15,15 +15,6 @@ const EMPTY_ARTICLE = {
   translations: { en: { name: '' }, tr: { name: '' } }
 };
 
-const EMPTY_VARIANT_FORM = {
-  name: '',
-  material: '', material_thickness: '',
-  print_sides: 'none', color_count: '0',
-  width: '', length: '', weight_per_1000: '',
-  bottom_width: '', bottom_fold: '', header_size: '', side_pocket: '', folds: '', flap: '',
-  unit_price: ''
-};
-
 export default function useArticleDetail({ articleId, apiClient, toast }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -37,8 +28,6 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
   const [suppliers, setSuppliers] = useState([]);
   const [productSettings, setProductSettings] = useState(null);
   const [businessRules, setBusinessRules] = useState(null);
-  const [showVariantModal, setShowVariantModal] = useState(false);
-  const [variantForm, setVariantForm] = useState(EMPTY_VARIANT_FORM);
   // Gewichtsformel/Längenzuschläge: liegen in den Geschäftsregeln, nicht am
   // Artikel – deshalb eigener State und ein eigener Save-Call.
   const [weightAssignment, setWeightAssignment] = useState({ formula_id: null, length_adjustment_ids: [] });
@@ -158,40 +147,6 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
     }
   };
 
-  const addVariant = async () => {
-    try {
-      const nv = {
-        name: variantForm.name,
-        material: article.has_material ? (variantForm.material || null) : null,
-        material_thickness: article.has_material ? (parseFloat(variantForm.material_thickness) || null) : null,
-        print_sides: article.has_printing ? variantForm.print_sides : null,
-        color_count: article.has_printing ? variantForm.color_count : null,
-        width: parseFloat(variantForm.width) || null,
-        length: parseFloat(variantForm.length) || null,
-        weight_per_1000: parseFloat(variantForm.weight_per_1000) || null,
-        bottom_width: article.has_bottom_width ? (parseFloat(variantForm.bottom_width) || null) : null,
-        bottom_fold: article.has_bottom_fold ? (parseFloat(variantForm.bottom_fold) || null) : null,
-        header_size: article.has_header ? (parseFloat(variantForm.header_size) || null) : null,
-        side_pocket: article.has_side_pocket ? (parseFloat(variantForm.side_pocket) || null) : null,
-        folds: article.has_folds ? (parseFloat(variantForm.folds) || null) : null,
-        flap: article.has_flap ? (parseFloat(variantForm.flap) || null) : null,
-        unit_price: parseFloat(variantForm.unit_price) || null
-      };
-      const r = await apiClient.post(`/articles/${articleId}/add-variant`, nv);
-      if (r.data.is_duplicate) {
-        toast({ title: 'Artikel existiert bereits', description: `Ein Artikel mit diesen Eigenschaften existiert bereits: "${r.data.variant.article_number_7 || r.data.variant.name}". Der existierende Artikel wird verwendet.` });
-      } else {
-        toast({ title: 'Erfolg', description: 'Artikel erfolgreich hinzugefügt' });
-      }
-      const ar = await apiClient.get(`/articles/${articleId}`);
-      setArticle(ar.data);
-      setVariantForm(EMPTY_VARIANT_FORM);
-      setShowVariantModal(false);
-    } catch {
-      toast({ title: 'Fehler', description: 'Artikel konnte nicht hinzugefügt werden', variant: 'destructive' });
-    }
-  };
-
   // Artikelnummer ändern (seit 2026-10-07, frei wählbar seit 2026-10-12).
   // Gültigkeit und „nicht doppelt" prüft der Server; dort ziehen auch die
   // offenen Belege nach.
@@ -233,7 +188,6 @@ export default function useArticleDetail({ articleId, apiClient, toast }) {
     editForm, setEditForm, isNewArticle, suppliers,
     productSettings, businessRules,
     weightAssignment, setWeightAssignment,
-    showVariantModal, setShowVariantModal, variantForm, setVariantForm,
-    saveArticle, deleteArticle, addVariant, deleteVariant, changeVariantNumber, navigate
+    saveArticle, deleteArticle, deleteVariant, changeVariantNumber, navigate
   };
 }

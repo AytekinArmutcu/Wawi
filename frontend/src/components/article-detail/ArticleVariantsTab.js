@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { Plus, Trash2, Package, Pencil, Check, X } from 'lucide-react';
+import { Trash2, Package, Pencil, Check, X } from 'lucide-react';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 
 /** Frei wählbar, höchstens 40 Zeichen (seit 2026-10-12, vorher genau 7 Ziffern).
@@ -63,19 +63,19 @@ const Artikelnummer = ({ variant, onChangeNumber }) => {
   );
 };
 
-const ArticleVariantsTab = ({ article, productSettings, onAddVariant, onDeleteVariant, onChangeNumber }) => {
+/**
+ * Artikel (Varianten) eines Produkts. Angelegt werden sie nicht hier, sondern
+ * automatisch aus Anfragen und Angeboten (`_auto_link_articles`); den Knopf
+ * „Neuen Artikel erstellen“ samt Dialog gibt es seit 2026-10-12 nicht mehr.
+ */
+const ArticleVariantsTab = ({ article, productSettings, onDeleteVariant, onChangeNumber }) => {
   // Druckseiten und Farbanzahl sind Options-Slugs aus Einstellungen → Produkt
   // (z. B. `ds1`, `fz2`). Ohne Auflösung stand hier jeder Wert außer `one_sided`
   // als „Beidseitig" und die Farbanzahl als roher Slug.
   const resolveProperty = createPropertyResolver(productSettings);
   return (
   <div className="space-y-6">
-    <div className="flex justify-between items-center">
-      <h3 className="text-lg font-semibold">Artikel</h3>
-      <Button onClick={onAddVariant} data-testid="add-variant-btn">
-        <Plus className="h-4 w-4 mr-2" />Neuen Artikel erstellen
-      </Button>
-    </div>
+    <h3 className="text-lg font-semibold">Artikel</h3>
 
     {article.variants && article.variants.length > 0 ? (
       <div className="grid grid-cols-1 gap-4">
@@ -136,8 +136,7 @@ const ArticleVariantsTab = ({ article, productSettings, onAddVariant, onDeleteVa
         <div className="card-body text-center py-12">
           <Package className="h-16 w-16 mx-auto mb-4 text-gray-300" />
           <h3 className="text-lg font-medium text-gray-900 mb-2">Keine Artikel</h3>
-          <p className="text-gray-500 mb-4">Erstellen Sie Artikel mit spezifischen Eigenschaften</p>
-          <Button onClick={onAddVariant}><Plus className="h-4 w-4 mr-2" />Ersten Artikel erstellen</Button>
+          <p className="text-gray-500">Artikel entstehen automatisch, sobald das Produkt in einer Anfrage oder einem Angebot verwendet wird.</p>
         </div>
       </div>
       )}
