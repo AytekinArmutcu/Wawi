@@ -58,6 +58,22 @@ def test_herkunft_nur_bei_einer_kopie():
         "vorherige_bestellungen": ["BEST-9"]}
 
 
+def test_ungueltige_kopie_nennt_die_stelle_nicht_den_ausnahmetext():
+    """Ein Altbeleg, der nicht durch `SalesQuoteCreate` kommt, gibt 422 mit der
+    Stelle - nie den rohen Pydantic-Text (AUDIT.md #46, test_fehlermeldungen)."""
+    from pydantic import ValidationError
+    from models.sales import SalesQuoteCreate
+    from routes.sales import _kopierte_position, _ungueltige_angaben
+
+    items = [{"position_number": 1, "article_id": "a1", "article_name": "Beutel"},
+             {"position_number": 7, "article_id": "a2", "article_name": "Folie", "width": "breit"}]
+    with pytest.raises(ValidationError) as fehler:
+        SalesQuoteCreate(customer_id="k1", items=[_kopierte_position(i) for i in items])
+    text = _ungueltige_angaben(fehler.value, items)
+    assert text == "Position 7: width"
+    assert "breit" not in text and "pydantic" not in text and "input" not in text
+
+
 def test_hinweis_steht_nicht_auf_dem_bestell_pdf():
     from services.pdf_service import PDFService
 
