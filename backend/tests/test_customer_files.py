@@ -190,6 +190,27 @@ def test_download_returns_original_bytes_with_token_query(session, customer, cle
     assert r.status_code == 200, r.text
     assert r.content == PDF_BYTES
     assert r.headers["Content-Type"].startswith("application/pdf")
+    # PDF wird im neuen Tab angezeigt, nicht heruntergeladen.
+    assert r.headers["Content-Disposition"].startswith("inline;")
+
+
+def test_download_without_browser_view_stays_attachment(session, customer, cleanup):
+    """Was der Browser nicht anzeigt (hier ein ZIP), bleibt ein Download."""
+    zip_bytes = b"PK\x03\x04" + b"zip-probe" + uuid.uuid4().hex.encode()
+    meta = upload_file(session, customer["id"], filename="Druckdaten.zip",
+                       data=base64.b64encode(zip_bytes).decode())
+    assert meta.status_code == 200, meta.text
+    meta = meta.json()
+    cleanup.append(("customer-files", meta["id"]))
+
+    pfad = f"/api/customer-files/{meta['id']}/download"
+    r = requests.get(
+        f"{BASE_URL}{pfad}",
+        params={"token": download_token(session, pfad)}, timeout=TIMEOUT,
+    )
+    assert r.status_code == 200, r.text
+    assert r.content == zip_bytes
+    assert r.headers["Content-Type"].startswith("application/octet-stream")
     assert r.headers["Content-Disposition"].startswith("attachment;")
 
 

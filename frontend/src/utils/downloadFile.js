@@ -77,7 +77,8 @@ const oeffneUndNavigiere = async (path) => {
 };
 
 /**
- * openPdfInNewTab – Beleg-PDF in einem neuen Tab **anzeigen** statt herunterladen.
+ * openInNewTab – Datei in einem neuen Tab **anzeigen** statt herunterladen
+ * (Beleg-PDFs, Kundendateien).
  *
  * Der Regelfall ist Ansehen, nicht Ablegen: wer das PDF behalten will, lädt es
  * aus dem PDF-Viewer des Browsers herunter. Deshalb schicken die Beleg-Endpunkte
@@ -88,7 +89,10 @@ const oeffneUndNavigiere = async (path) => {
  * @returns {Promise<boolean>}  `false`, wenn kein Token zu bekommen war oder
  *                              der Popup-Blocker zugeschlagen hat.
  */
-export const openPdfInNewTab = (path) => oeffneUndNavigiere(path);
+export const openInNewTab = (path) => oeffneUndNavigiere(path);
+
+/** Beleg-PDFs: derselbe Weg wie `openInNewTab`, Name bleibt für die Aufrufer. */
+export const openPdfInNewTab = openInNewTab;
 
 /**
  * downloadViaServerUrl – echte Datei herunterladen (`Content-Disposition: attachment`).

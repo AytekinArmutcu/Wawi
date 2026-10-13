@@ -70,16 +70,18 @@ def _hochladen(admin, kunde, name, inhalt, behaupteter_typ):
     return r.json()
 
 
-@pytest.mark.parametrize("name, behauptet, erwartet", [
-    ("bild.png", "text/html", "image/png"),                       # der Befund
-    ("logo.svg", "image/svg+xml", "application/octet-stream"),    # SVG nie als Bild
-    ("druck.pdf", "application/x-bogus", "application/pdf"),
+# PDF und Bilder gehen `inline` hinaus (neuer Tab, `customer_files.IM_BROWSER_ANZEIGBAR`),
+# alles andere als Download.
+@pytest.mark.parametrize("name, behauptet, erwartet, disposition", [
+    ("bild.png", "text/html", "image/png", "inline"),                          # der Befund
+    ("logo.svg", "image/svg+xml", "application/octet-stream", "attachment"),   # SVG nie als Bild
+    ("druck.pdf", "application/x-bogus", "application/pdf", "inline"),
 ])
-def test_gespeicherter_typ_und_download(admin, kunde, name, behauptet, erwartet):
+def test_gespeicherter_typ_und_download(admin, kunde, name, behauptet, erwartet, disposition):
     datei = _hochladen(admin, kunde, name, PNG, behauptet)
     assert datei["file_type"] == erwartet
     r = admin.get(f"{BASE_URL}/api/customer-files/{datei['id']}/download", timeout=TIMEOUT)
     assert r.status_code == 200
     assert r.headers["content-type"].split(";")[0] == erwartet
     assert r.headers.get("x-content-type-options") == "nosniff"
-    assert r.headers["content-disposition"].startswith("attachment")
+    assert r.headers["content-disposition"].startswith(disposition + ";")
