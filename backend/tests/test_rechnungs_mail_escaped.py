@@ -7,6 +7,13 @@ und setzte Freitext und Kundennamen **roh** ins HTML - mit Firmenabsender und
 einer echten Rechnung samt ZUGFeRD-XML im Anhang die glaubwuerdigste
 Phishing-Mail, die dieses System erzeugen kann.
 
+Seit 2026-10-13 baut auch die Rechnung ihre Mail in `services/email_service.py`
+(`generate_customer_email_html("invoice", ...)`, CLAUDE.md 5.9c); die eigene
+Vorlage `routes/invoices.rechnungs_mail_html` gibt es nicht mehr. Die Pruefungen
+unten gelten jetzt dem gemeinsamen Weg, mit allen Werten, die dort eingesetzt
+werden: Freitext, Anrede (Nachname), Markenname, Rechnungsnummer, Datum,
+Rechnungsmail, Telefon und die Firmen-Signatur.
+
 Reiner Unit-Test. **Kein `send-email` wird aufgerufen**: Resend verschickt mit
 gueltigem Key echte Mails (CLAUDE.md 5.9).
 """
@@ -19,49 +26,68 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 
-from routes.invoices import rechnungs_mail_html  # noqa: E402
+from services.email_service import EmailService, firmensignatur, rechnungsfelder  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[1]
 LINK = '<a href="https://boese.example/zahlung">Neue Bankverbindung</a>'
 
 
+def rechnungs_mail(firma: dict = None, kunde: dict = None, nachricht=None,
+                   rechnungsnummer: str = "AR-1", empfaenger=()) -> str:
+    """Die Rechnungs-Mail wie `routes/invoices.render_invoice_email`, ohne DB."""
+    firma = {"company_name": "Firma", **(firma or {})}
+    rechnung = {"invoice_number": rechnungsnummer, "invoice_date": "2026-10-13T00:00:00"}
+    return EmailService().generate_customer_email_html(
+        "invoice", kunde, custom_message=nachricht, empfaenger=empfaenger,
+        felder=rechnungsfelder(rechnung, firma), signatur_html=firmensignatur(firma))
+
+
 def test_markup_im_freitext_wird_text():
     """Der Kern des Befunds."""
-    mail = rechnungs_mail_html("Firma", "Kunde", LINK + '<img src="https://x.example/p.gif">',
-                               "AR-2026-00001")
+    mail = rechnungs_mail(nachricht=LINK + '<img src="https://x.example/p.gif">',
+                          rechnungsnummer="AR-2026-00001")
     assert "<a " not in mail and "<img" not in mail
     assert "&lt;a href=" in mail
 
 
 def test_zeilenumbrueche_bleiben_erhalten():
     """Vorher fiel ein mehrzeiliger Text im HTML auf eine Zeile zusammen."""
-    mail = rechnungs_mail_html("Firma", "", "Zeile 1\nZeile 2", "AR-1")
-    assert "Zeile 1<br>Zeile 2" in mail
+    assert "Zeile 1<br>Zeile 2" in rechnungs_mail(nachricht="Zeile 1\nZeile 2")
 
 
-def test_ohne_freitext_steht_der_vorgabetext():
-    for leer in (None, ""):
-        assert "anbei erhalten Sie unsere Rechnung." in rechnungs_mail_html("F", "", leer, "AR-1")
+def test_ohne_freitext_kein_leerer_absatz():
+    """Die Saetze zur Rechnung stehen immer da; ein leerer Freitext fehlt."""
+    for leer in (None, "", "  "):
+        mail = rechnungs_mail(nachricht=leer)
+        assert "Anbei erhalten Sie Ihre Rechnung AR-1 vom 13.10.2026." in mail
+        assert "<p></p>" not in mail
 
 
-def test_der_kundenname_wird_escaped():
+def test_der_nachname_in_der_anrede_wird_escaped():
     """Er kommt aus den Stammdaten, und die pflegt ein anderer Personenkreis."""
-    mail = rechnungs_mail_html("Firma", 'Muster <b onmouseover="x()">GmbH</b>', None, "AR-1")
+    kunde = {"contacts": [{"salutation": "herr", "last_name": 'Muster <b onmouseover="x()">GmbH</b>',
+                           "email": "m@kunde.de"}]}
+    mail = rechnungs_mail(kunde=kunde, empfaenger=["m@kunde.de"])
     assert "<b " not in mail
-    assert "Muster &lt;b" in mail
+    assert "Herr Muster &lt;b" in mail
 
 
 def test_firma_und_nummer_werden_escaped():
-    mail = rechnungs_mail_html("<script>x()</script>", "", None, "AR-<i>1</i>")
-    assert "<script>" not in mail and "<i>" not in mail
+    firma = {"company_name": "<script>x()</script>", "brand_name": "<i>Marke</i>",
+             "street": "<u>Str</u>", "postal_code": "<s>1</s>", "city": "<em>Ort</em>",
+             "invoice_email": None, "email": None, "phone": "<b>0</b>"}
+    mail = rechnungs_mail(firma=firma, rechnungsnummer="AR-<i>1</i>")
+    for roh in ("<script>", "<i>", "<u>", "<s>", "<em>", "<b>"):
+        assert roh not in mail, roh
 
 
 def test_normale_werte_bleiben_lesbar():
-    mail = rechnungs_mail_html("Müller & Söhne", "Schmidt GmbH", "Danke!", "AR-2026-00042")
-    assert "Müller &amp; Söhne" in mail
-    assert ", Schmidt GmbH," in mail
+    mail = rechnungs_mail(firma={"company_name": "Müller & Söhne", "email": "info@mueller.de"},
+                          nachricht="Danke!", rechnungsnummer="AR-2026-00042")
+    assert "Bestellung bei Müller &amp; Söhne!" in mail
     assert "<p>Danke!</p>" in mail
-    assert "<strong>AR-2026-00042</strong>" in mail
+    assert "Rechnung AR-2026-00042 vom 13.10.2026." in mail
+    assert "<p>Müller &amp; Söhne</p>" in mail, "die Firma unterschreibt"
 
 
 # ---------------------------------------------------------------------------
@@ -138,3 +164,22 @@ def test_der_sucher_findet_ueberhaupt_etwas():
     namen = {name for name, _ in _versender()}
     assert len(namen) >= 5, namen
     assert "invoices.py::send_invoice_email" in namen
+
+
+def test_die_rechnung_baut_kein_eigenes_mail_html():
+    """Versand und Vorschau gehen ueber den gemeinsamen Weg (CLAUDE.md 5.9c);
+    eine eigene Vorlage in `routes/invoices.py` waere die naechste, die beim
+    Escapen auseinanderlaeuft."""
+    quelle = (BACKEND / "routes" / "invoices.py").read_text(encoding="utf-8")
+    assert "def rechnungs_mail_html" not in quelle
+    baum = ast.parse(quelle)
+    render = next(k for k in ast.walk(baum)
+                  if isinstance(k, ast.AsyncFunctionDef) and k.name == "render_invoice_email")
+    assert any(isinstance(k, ast.Call) and isinstance(k.func, ast.Attribute)
+               and k.func.attr == "generate_customer_email_html"
+               and k.args and isinstance(k.args[0], ast.Constant) and k.args[0].value == "invoice"
+               for k in ast.walk(render)), "render_invoice_email baut nicht ueber den Dienst"
+    for name in ("send_invoice_email", "preview_invoice_email"):
+        funktion = next(k for k in ast.walk(baum)
+                        if isinstance(k, ast.AsyncFunctionDef) and k.name == name)
+        assert "render_invoice_email(" in ast.get_source_segment(quelle, funktion), name

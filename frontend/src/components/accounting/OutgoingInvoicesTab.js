@@ -109,6 +109,12 @@ const EMPTY_FORM = {
 const statusOptions = ['draft', 'sent', 'paid', 'overdue', 'cancelled', 'storniert']
   .map((value) => ({ value, label: statusLabel(value), color: statusKlasse(value) }));
 
+/** Kundensprache -> Sprache der Rechnungs-Mail, wie im Angebotsdialog. */
+const MAILSPRACHE = {
+  'Türkisch': 'tr', 'Englisch': 'en', 'Deutsch': 'de', 'Turkish': 'tr', 'English': 'en',
+  'German': 'de', de: 'de', en: 'en', tr: 'tr',
+};
+
 const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles, productSettings, deliveryNotes, orderConfirmations }) => {
   const [invoices, setInvoices] = useState([]);
   const confirm = useConfirm();
@@ -119,7 +125,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   const [showFromOrderConfirmation, setShowFromOrderConfirmation] = useState(false);
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [emailInvoice, setEmailInvoice] = useState(null);
-  const [emailForm, setEmailForm] = useState({ recipient_email: '', subject: '', message: '' });
+  const [emailForm, setEmailForm] = useState({ recipient_email: '', subject: '', message: '', language: 'de' });
   const [showCreditNoteModal, setShowCreditNoteModal] = useState(false);
   const [selectedInvoiceForCredit, setSelectedInvoiceForCredit] = useState(null);
   const [creditNoteData, setCreditNoteData] = useState({
@@ -359,8 +365,13 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   const handleOpenEmailModal = (invoice) => {
     setEmailInvoice(invoice);
     const cust = customers.find(c => c.id === invoice.customer_id);
-    const email = cust?.email_invoice || cust?.email_order_confirmation || cust?.email || (cust?.contacts?.[0]?.email) || '';
-    setEmailForm({ recipient_email: email, subject: `Rechnung ${invoice.invoice_number}`, message: '' });
+    const email = cust?.email_invoices || cust?.email_order_confirmation || cust?.email || (cust?.contacts?.[0]?.email) || '';
+    // Mailsprache wie im Angebotsdialog aus der Kundensprache vorbelegt;
+    // `language` geht mit `emailForm` an den Versand (CLAUDE.md §5.9c).
+    setEmailForm({
+      recipient_email: email, subject: `Rechnung ${invoice.invoice_number}`, message: '',
+      language: MAILSPRACHE[cust?.language] || 'de',
+    });
     setShowEmailModal(true);
   };
 

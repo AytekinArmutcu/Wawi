@@ -71,6 +71,35 @@ KUNDENMAIL = {
                "schluss": "Lütfen dikkatle kontrol edin. Sonraki itirazlar kabul edilemez.",
                "gruss": "Saygılarımızla"},
     },
+    # Platzhalter: {marke} {nummer} {datum} {mail} {telefon}, alle escaped
+    # (`rechnungsfelder`). Der Rueckfrage-Satz hat drei Formen: beide Wege,
+    # nur die Mail, nur das Telefon - ohne beide entfaellt er.
+    "invoice": {
+        "de": {"einleitung": "herzlichen Dank für Ihre Bestellung bei {marke}!",
+               "beleg": "Anbei erhalten Sie Ihre Rechnung {nummer} vom {datum}.",
+               "schluss": {
+                   "beide": "Bei Rückfragen stehen wir Ihnen gerne unter {mail} oder unter {telefon} zur Verfügung.",
+                   "mail": "Bei Rückfragen stehen wir Ihnen gerne unter {mail} zur Verfügung.",
+                   "telefon": "Bei Rückfragen stehen wir Ihnen gerne unter {telefon} zur Verfügung.",
+               },
+               "gruss": "Mit freundlichen Grüßen"},
+        "en": {"einleitung": "thank you very much for your order with {marke}!",
+               "beleg": "Please find attached your invoice {nummer} dated {datum}.",
+               "schluss": {
+                   "beide": "Should you have any questions, please contact us at {mail} or on {telefon}.",
+                   "mail": "Should you have any questions, please contact us at {mail}.",
+                   "telefon": "Should you have any questions, please contact us on {telefon}.",
+               },
+               "gruss": "Kind regards"},
+        "tr": {"einleitung": "{marke}'e verdiğiniz sipariş için çok teşekkür ederiz!",
+               "beleg": "{datum} tarihli {nummer} numaralı faturanız ektedir.",
+               "schluss": {
+                   "beide": "Sorularınız için {mail} adresinden veya {telefon} numarasından bize ulaşabilirsiniz.",
+                   "mail": "Sorularınız için {mail} adresinden bize ulaşabilirsiniz.",
+                   "telefon": "Sorularınız için {telefon} numarasından bize ulaşabilirsiniz.",
+               },
+               "gruss": "Saygılarımızla"},
+    },
 }
 
 #: Stammadressen des Kunden, ueber die der Kunde selbst angesprochen wird.
@@ -80,6 +109,11 @@ KUNDEN_STAMMADRESSEN = ("email", "email_order_confirmation", "email_invoices")
 
 #: Anreden, die einen Namen tragen. "keine" und leer heissen: neutral.
 PERSOENLICHE_ANREDEN = ("frau", "herr")
+
+
+class _LeerWennFehlt(dict):
+    def __missing__(self, schluessel):
+        return ""
 
 
 def _klein(adresse) -> str:
@@ -159,6 +193,66 @@ def signatur(user, company_settings=None) -> str:
                                   for f in ("first_name", "last_name"))))
     zeilen = [name] + [str(firma.get(f) or "").strip()
                        for f in ("company_name", "phone", "email", "website")]
+    return "<br>".join(_e(z) for z in zeilen if z)
+
+
+def belegdatum(wert, language: str = "de") -> str:
+    """Ein Belegdatum als Text: de/tr ``TT.MM.JJJJ``, en ``DD/MM/YYYY``.
+
+    Wie das Rechnungs-PDF (`pdf_service._safe_date`): das gespeicherte Datum,
+    ohne Umrechnung der Zeitzone - Mail und PDF nennen denselben Tag. Ein
+    Text, der kein ISO-Datum ist, bleibt stehen, wie er ist.
+    """
+    if isinstance(wert, str):
+        text = wert.strip()
+        if not text:
+            return ""
+        try:
+            wert = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return text
+    if hasattr(wert, "strftime"):
+        return wert.strftime("%d/%m/%Y" if language == "en" else "%d.%m.%Y")
+    return ""
+
+
+def rechnungsfelder(invoice: dict, company_settings=None, language: str = "de") -> dict:
+    """Die Platzhalter der Rechnungs-Mail (CLAUDE.md 5.9c), noch unescaped.
+
+    - ``marke``: ``brand_name`` der Firmendaten, sonst ``company_name``
+    - ``nummer``: die Rechnungsnummer
+    - ``datum``: ``invoice_date``, sonst ``created_at`` (:func:`belegdatum`)
+    - ``mail``: ``invoice_email``, sonst ``email`` der Firmendaten
+    - ``telefon``: ``phone`` der Firmendaten
+    """
+    firma = company_settings or {}
+    invoice = invoice or {}
+
+    def text(wert):
+        return str(wert or "").strip()
+
+    return {
+        "marke": text(firma.get("brand_name")) or text(firma.get("company_name")),
+        "nummer": text(invoice.get("invoice_number")),
+        "datum": belegdatum(invoice.get("invoice_date") or invoice.get("created_at"), language),
+        "mail": text(firma.get("invoice_email")) or text(firma.get("email")),
+        "telefon": text(firma.get("phone")),
+    }
+
+
+def firmensignatur(company_settings=None) -> str:
+    """Die Signatur der Rechnungs-Mail: die Firma, nicht der Absender.
+
+    Firmenname, Strasse, PLZ und Ort - nur gesetzte Zeilen, escaped, je
+    Zeile ein ``<br>``. Leer ohne Firmendaten.
+    """
+    firma = company_settings or {}
+
+    def text(feld):
+        return str(firma.get(feld) or "").strip()
+
+    ort = " ".join(filter(None, (text("postal_code"), text("city"))))
+    zeilen = (text("company_name"), text("street"), ort)
     return "<br>".join(_e(z) for z in zeilen if z)
 
 
@@ -305,8 +399,10 @@ class EmailService:
         empfaenger=(),
         signatur_html: str = "",
         interne=(),
+        felder: dict = None,
     ) -> str:
-        """Anschreiben zu Angebot (``belegart="quote"``) bzw. AB (``"confirmation"``).
+        """Anschreiben zu Angebot (``belegart="quote"``), AB (``"confirmation"``)
+        oder Rechnung (``"invoice"``).
 
         Seit 2026-10-13 ein reines Anschreiben: Anrede, Einleitung, Freitext
         aus dem Versand-Dialog, Schlusssatz, Grussformel, Signatur. Belegdaten,
@@ -315,19 +411,36 @@ class EmailService:
 
         ``empfaenger`` entscheidet ueber die Anrede (:func:`anrede`),
         ``interne`` sind Adressen, die dabei nicht mitzaehlen.
-        ``signatur_html`` kommt fertig escaped aus :func:`signatur`.
+        ``signatur_html`` kommt fertig escaped (:func:`signatur` bzw. bei der
+        Rechnung :func:`firmensignatur`). ``felder`` sind die Platzhalter der
+        Rechnung (:func:`rechnungsfelder`); escaped wird hier.
         """
         if belegart not in KUNDENMAIL:
             raise ValueError(f"Unbekannte Belegart fuer die Kundenmail: {belegart}")
         texte = KUNDENMAIL[belegart]
         t = texte.get(language) or texte["de"]
+        werte = {k: _e(str(v or "").strip()) for k, v in (felder or {}).items()}
+
+        def einsetzen(vorlage):
+            # Ein fehlender Platzhalter bleibt leer, statt den Versand mit
+            # einem KeyError abzubrechen.
+            return vorlage.format_map(_LeerWennFehlt(werte)) if vorlage else ""
+
+        schluss = t["schluss"]
+        if isinstance(schluss, dict):
+            # Rechnung: nur die Wege nennen, die es gibt (ohne "oder").
+            form = ("beide" if werte.get("mail") and werte.get("telefon")
+                    else "mail" if werte.get("mail")
+                    else "telefon" if werte.get("telefon") else None)
+            schluss = schluss[form] if form else ""
 
         anrede_text = anrede(customer_data, empfaenger, language, interne=interne)
         # Escaped (AUDIT.md #7): der Text kommt aus einem Eingabefeld. Seit
         # 2026-10-13 ein schlichter Absatz, nicht mehr gelb hinterlegt.
         freitext = clean_text_block(str(custom_message or "").strip())
 
-        absaetze = [f"{anrede_text},", t["einleitung"], freitext, t["schluss"], t["gruss"], signatur_html]
+        absaetze = [f"{anrede_text},", einsetzen(t["einleitung"]), einsetzen(t.get("beleg")),
+                    freitext, einsetzen(schluss), t["gruss"], signatur_html]
         rumpf = "\n\n".join(f"<p>{absatz}</p>" for absatz in absaetze if absatz)
 
         return f"""<!DOCTYPE html>

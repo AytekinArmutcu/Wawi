@@ -2290,10 +2290,11 @@ await protokolliere(db, belegart="sales_quote", beleg_id=quote_id, ...)
   auseinanderläuft. Die Absage sagt stattdessen, wie es doch geht.
 
 > **Der Freitext einer Mail ist Text, kein Markup.** Er läuft durch
-> `utils/mail_guard.clean_text_block` — bei Angebot, AB, Bestellung und
-> Einkaufsanfrage in `services/email_service.py`, bei der Rechnung in
-> `routes/invoices.rechnungs_mail_html` (seit 2026-09-24, AUDIT.md #65; vorher
-> stand er dort roh im HTML, samt Kundennamen). Wer eine Mail außerhalb von
+> `utils/mail_guard.clean_text_block` — bei Angebot, AB, Rechnung, Bestellung
+> und Einkaufsanfrage in `services/email_service.py` (die Rechnung baute ihre
+> Mail bis 2026-10-13 in `routes/invoices.rechnungs_mail_html`, escaped seit
+> 2026-09-24, AUDIT.md #65; vorher stand der Freitext dort roh im HTML, samt
+> Kundennamen; §5.9c). Wer eine Mail außerhalb von
 > `email_service` baut, escaped jeden eingesetzten Wert.
 > `tests/test_rechnungs_mail_escaped.py` sucht in jedem Versender unter
 > `routes/` nach einem Request-Wert, der unverändert in einem f-String steht.
@@ -2469,11 +2470,12 @@ fest und meldet jedes andere `"status": "sent"` unter `routes/`.
 > Freigabe, Zahlung, Mahnung, Storno, Folgebeleg). Ohne Spur bleibt `sent`
 > stehen. Ablauf in `deploy/README-Server.md`, Abschnitt 8b.
 
-### 5.9c Angebots- und AB-Mail an den Kunden
+### 5.9c Angebots-, AB- und Rechnungs-Mail an den Kunden
 
-Seit 2026-10-13 sind die Mails zu **Angebot** und **Auftragsbestätigung**
-reine Anschreiben, mit dem Betreiber abgestimmt. Alles Fachliche steht im
-angehängten PDF.
+Seit 2026-10-13 sind die Mails zu **Angebot**, **Auftragsbestätigung** und
+**Rechnung** reine Anschreiben, mit dem Betreiber abgestimmt. Alles
+Fachliche steht im angehängten PDF. Die Rechnung hat eigene Texte und
+unterschreibt mit der Firma statt mit dem Absender (unten, „Rechnung“).
 
 ```
 {Anrede},
@@ -2493,10 +2495,10 @@ angehängten PDF.
 - **Unverändert:** Anhänge (Beleg-PDF, Druckdaten §5.9, gespeicherte und
   einmalige Anlagen), Empfängerprüfung (§5.9a), Bündelung (§5.9b),
   Versandschutz, Protokoll und `markiere_versendet`.
-- **Nicht betroffen:** Einkaufsanfrage, Bestellung, Rechnung und
-  Abweichungsmail behalten ihren Aufbau.
+- **Nicht betroffen:** Einkaufsanfrage, Bestellung und Abweichungsmail
+  behalten ihren Aufbau.
 - **Die Texte stehen einmal**, in `services/email_service.KUNDENMAIL`, je
-  Belegart (`quote`, `confirmation`) und Sprache (de/en/tr), wörtlich wie
+  Belegart (`quote`, `confirmation`, `invoice`) und Sprache (de/en/tr), wörtlich wie
   abgestimmt. Nicht ohne Rücksprache umformulieren. Gebaut wird über
   `EmailService.generate_customer_email_html`. Schlichtes HTML (Arial, 10pt,
   max. 600 px), ein Absatz je Teil, keine Kästen.
@@ -2566,6 +2568,62 @@ die API; `tests/test_mail_stammdaten_escaped.py` das Escaping.
 
 > Die Vorlage der Verkaufsanfrage (`generate_inquiry_email_html`) ist am
 > selben Tag entfallen: sie wurde nur noch von einem Test aufgerufen.
+
+**Rechnung** (`POST /invoices/{id}/send-email`). Die eigene Vorlage
+`routes/invoices.rechnungs_mail_html` (Kopf in der Markenfarbe mit Firmenname,
+„Sehr geehrte Damen und Herren, &lt;Kunde&gt;“) gibt es nicht mehr; Versand und
+Vorschau bauen über `routes/invoices.render_invoice_email` →
+`generate_customer_email_html("invoice", …, felder=…)`.
+
+```
+{Anrede},
+herzlichen Dank für Ihre Bestellung bei {Markenname}!
+Anbei erhalten Sie Ihre Rechnung {Rechnungsnummer} vom {Datum}.
+<Freitext aus dem Dialog, falls vorhanden>
+Bei Rückfragen stehen wir Ihnen gerne unter {Rechnungsmail} oder unter {Telefon} zur Verfügung.
+Mit freundlichen Grüßen
+<Firmenname / Straße / PLZ Ort>
+```
+
+| Platzhalter | Quelle (`email_service.rechnungsfelder`) |
+|---|---|
+| Markenname | `company_settings.brand_name`, leer: `company_name` |
+| Rechnungsnummer | `invoice_number` |
+| Datum | `invoice_date`, sonst `created_at`; de/tr `TT.MM.JJJJ`, en `DD/MM/YYYY` (`belegdatum`, ohne Zeitzonenrechnung wie das PDF) |
+| Rechnungsmail | `company_settings.invoice_email`, leer: `email` |
+| Telefon | `company_settings.phone` |
+
+- EN und TR wörtlich in `KUNDENMAIL["invoice"]`. Der Rückfrage-Satz hat
+  drei Formen (`schluss`: `beide`, `mail`, `telefon`): fehlt einer der Wege,
+  steht nur der andere da, ohne „oder“; fehlen beide, entfällt der Satz.
+- Jeder Platzhalter wird escaped (`_e`); die Vorlage selbst ist Text. Ein
+  fehlender Platzhalter bleibt leer statt eines Fehlers.
+- **Die Signatur ist die Firma** (`email_service.firmensignatur`):
+  Firmenname, Straße, PLZ und Ort, nur gesetzte Zeilen, escaped, `<br>`.
+  Keine persönliche Signatur, kein farbiger Kopf.
+- **Anrede** wie oben über `anrede()`; der Dialog hat nur einen Empfänger,
+  `interne` greift erst bei mehreren.
+- **Sprache nur im Mailtext.** Der Versand nimmt `language` (Vorgabe „de“),
+  der Dialog (`accounting/modals/EmailModal.js`) belegt sie aus der
+  Kundensprache vor (`OutgoingInvoicesTab.MAILSPRACHE`). Das Rechnungs-PDF
+  kennt keine Sprache (`pdf_service.generate_invoice_html`) und bleibt
+  deutsch.
+- **Vorschau:** `POST /invoices/{id}/email-preview`, Rumpf `{language,
+  message, recipient_emails}` (ohne Pflicht, ungeprüft, wie bei Angebot und
+  AB), Antwort `{subject, html, language, attachment_name}`. Der Dialog
+  bindet `shared/EmailPreviewPanel` ein und schickt den Empfänger mit.
+- Betreff bleibt „Rechnung {Nummer}“ aus dem Dialog; Anhang, Empfängerprüfung,
+  Versandschutz, Protokoll und `markiere_versendet` unverändert.
+- **Firmendaten:** `brand_name` („Markenname“, Einstellungen → Unternehmen →
+  Grunddaten) und `invoice_email` („E-Mail für Rechnungsrückfragen“,
+  Kontaktdaten) an `CompanySettings`/`CompanySettingsCreate`; leer wird
+  `None`. Beide stehen **nicht** in `oeffentlich.OEFFENTLICHE_FELDER`, also
+  nicht im Impressum.
+- Tests: `tests/test_kundenmail.py` (Teil 3 und 4: Texte, Datum, Rückfrage,
+  Rückfälle, Firmen-Signatur, Escaping, Vorschau über die API),
+  `tests/test_rechnungs_mail_escaped.py` (Escaping über den gemeinsamen Weg,
+  der Sucher über alle Versender und dass `routes/invoices.py` keine eigene
+  Vorlage mehr baut), `accounting/modals/EmailModal.test.jsx`.
 
 ---
 

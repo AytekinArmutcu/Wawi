@@ -4,7 +4,6 @@ Enthält: Invoices, Credit Notes, Dunning, Commissions
 """
 from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from typing import List
-import html
 from datetime import datetime, timezone, timedelta
 from urllib.parse import quote
 
@@ -18,7 +17,7 @@ from models import (
     CommissionPartner, CommissionPartnerCreate,
     Commission, CommissionCreate
 )
-from utils.mail_guard import clean_attachment, clean_recipient, clean_subject, clean_text_block
+from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.uploads import (
     INCOMING_INVOICE_DIR, datei_entfernen, lese_begrenzt, pfad_im_verzeichnis, pruefe_upload,
 )
@@ -38,6 +37,7 @@ from .helpers import (
     invoice_gross, invoice_totals,
     auskunft, loeschen, mit_namen,
     markiere_versendet, protokoll, protokolliere, pruefe_empfaenger,
+    erlaubte_adressen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
     versandte_menge, ab_position_zur_verpackung, lade_bestellpositionen,
@@ -2721,33 +2721,75 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
 # INVOICE EMAIL SEND
 # ============================================================================
 
-def rechnungs_mail_html(firma: str, kunde: str, nachricht, rechnungsnummer: str) -> str:
-    """Der Text der Rechnungs-Mail, jeder eingesetzte Wert escaped (AUDIT.md #65).
+async def render_invoice_email(db, invoice: dict, language: str, message, empfaenger=()):
+    """E-Mail-HTML der Rechnung, fuer **Versand und Vorschau** (CLAUDE.md 5.9c).
 
-    Die anderen Belege bauen ihre Mail in `services/email_service.py` und
-    fuehren den Freitext dort durch `clean_text_block`. Die Rechnung baute sie
-    hier selbst und setzte Freitext und Kundennamen roh ein: ein Mitarbeiter
-    konnte beliebige Links und Bilder in eine Mail setzen, die mit Firmen-
-    absender und einer echten Rechnung samt ZUGFeRD-XML im Anhang rausging.
-    Firmenname und Rechnungsnummer stammen aus den Einstellungen und werden
-    aus demselben Grund escaped - im HTML ist jeder Wert Text, keiner Markup.
+    Ein reines Anschreiben wie bei Angebot und AB: Anrede (``anrede``, mit
+    ``interne`` bei mehr als einem Empfaenger), Dank fuer die Bestellung beim
+    Markennamen, Rechnungsnummer und -datum, Freitext, Rueckfrage-Satz mit
+    Rechnungsmail und Telefon, Grussformel und die **Firma** als Signatur -
+    nicht der Absender. Jeder eingesetzte Wert ist escaped (AUDIT.md #65),
+    das baut `email_service.generate_customer_email_html`.
+
+    Die Sprache wirkt nur auf den Mailtext: das Rechnungs-PDF kennt keine
+    (`pdf_service.generate_invoice_html`) und bleibt deutsch.
+
+    Liefert ``(html, customer_data)``.
     """
-    firma = html.escape(firma or "")
-    kunde = html.escape(kunde or "")
-    text = clean_text_block(nachricht)
-    return f"""
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <div style="padding: 20px; background: #f8f9fa; border-bottom: 3px solid #86154B;">
-            <h2 style="color: #86154B; margin: 0;">{firma}</h2>
-        </div>
-        <div style="padding: 20px;">
-            <p>Sehr geehrte Damen und Herren{f', {kunde}' if kunde else ''},</p>
-            {f'<p>{text}</p>' if text else '<p>anbei erhalten Sie unsere Rechnung.</p>'}
-            <p>Rechnung: <strong>{html.escape(rechnungsnummer or "")}</strong></p>
-            <p>Mit freundlichen Grüßen<br>{firma}</p>
-        </div>
-    </div>
+    from services import email_service
+    from services.email_service import firmensignatur, rechnungsfelder
+
+    customer_data = None
+    if invoice.get("customer_id"):
+        customer_data = await db.customers.find_one({"id": invoice["customer_id"]}, {"_id": 0})
+
+    company_settings = await db.company_settings.find_one({}, {"_id": 0}) or {}
+    if company_settings:
+        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
+
+    interne = ()
+    if len(empfaenger) > 1:
+        _, _, interne = await erlaubte_adressen(db)
+
+    html = email_service.generate_customer_email_html(
+        "invoice", customer_data, language=language, custom_message=message,
+        empfaenger=empfaenger, interne=interne,
+        felder=rechnungsfelder(invoice, company_settings, language),
+        signatur_html=firmensignatur(company_settings),
+    )
+    return html, customer_data
+
+
+@router.post("/invoices/{invoice_id}/email-preview")
+async def preview_invoice_email(invoice_id: str, preview_data: dict = Body(default={}), current_user: User = Depends(get_current_user)):
+    """Rechnungs-Mail rendern, ohne zu versenden (CLAUDE.md 5.9c).
+
+    Body: ``{"language", "message", "recipient_emails"}`` - die Empfaenger
+    bestimmen die Anrede wie beim Versand, sind aber keine Pflicht und werden
+    nicht geprueft: die Vorschau verschickt nichts.
     """
+    db = get_db()
+    invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Rechnung nicht gefunden")
+
+    roh = preview_data.get("recipient_emails")
+    if roh is None:
+        roh = [preview_data.get("recipient_email")]
+    elif not isinstance(roh, list):
+        raise HTTPException(status_code=422, detail="recipient_emails muss eine Liste sein")
+    empfaenger = [a.strip() for a in roh if isinstance(a, str) and a.strip()]
+
+    language = preview_data.get("language") or "de"
+    html, _ = await render_invoice_email(
+        db, invoice, language, preview_data.get("message", ""), empfaenger)
+    number = invoice.get("invoice_number", "")
+    return {
+        "subject": preview_data.get("subject") or f"Rechnung {number}",
+        "html": html,
+        "language": language,
+        "attachment_name": f"Rechnung_{number}.pdf",
+    }
 
 
 @router.post("/invoices/{invoice_id}/send-email")
@@ -2772,23 +2814,14 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
                          empfaenger=recipient_email, beleg="Die Rechnung")
 
     subject = clean_subject(email_data.get("subject"), f"Rechnung {invoice['invoice_number']}")
+    # Nur der Mailtext wechselt die Sprache, das PDF bleibt deutsch (CLAUDE.md 5.9c).
+    language = email_data.get("language") or "de"
 
-    customer_data = None
-    if invoice.get("customer_id"):
-        customer_data = await db.customers.find_one({"id": invoice["customer_id"]}, {"_id": 0})
+    # E-Mail-HTML ueber denselben Renderer wie die Vorschau.
+    email_html, customer_data = await render_invoice_email(
+        db, invoice, language, email_data.get("message", ""), [recipient_email])
 
     company_settings, cliche_multipliers = await _prepare_pdf_service(db, invoice.get('items'))
-    if company_settings:
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
-
-    # Build email HTML
-    company_name = (company_settings or {}).get("company_name", "Business Central")
-    customer_name = ""
-    if customer_data:
-        customer_name = kunden_anzeige(customer_data)
-
-    email_html = rechnungs_mail_html(
-        company_name, customer_name, email_data.get("message"), invoice["invoice_number"])
 
     # Anhang ist immer die E-Rechnung: strict=True lässt den Versand mit 422
     # scheitern, statt dem Kunden ein PDF ohne factur-x.xml zu schicken.
