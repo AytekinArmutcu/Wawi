@@ -78,6 +78,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Nachproduktion übernimmt die Projektnummer – 2026-10-13
 - Varianten der Einkaufsanfrage folgen geänderten Staffeln – 2026-10-13
 - Lagerbestand: eine Bewegungszeile je Entnahme – 2026-10-13
+- Bestellposition: „&check;“ statt Haken am Schmücken-Knopf – 2026-10-13
 
 ---
 

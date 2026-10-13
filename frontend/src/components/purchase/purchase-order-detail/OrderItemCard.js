@@ -169,7 +169,7 @@ const OrderItemCard = ({
             className={`${item.decorations && Object.keys(item.decorations).length > 0 ? 'bg-purple-50 border-purple-300 text-purple-700' : ''}`}
             data-testid={`decorate-btn-${index}`}>
             <Sparkles className="h-3 w-3 mr-1" />Schmücken
-            {item.decorations && Object.keys(item.decorations).length > 0 && <span className="ml-1 text-xs bg-purple-200 px-1 rounded">&check;</span>}
+            {item.decorations && Object.keys(item.decorations).length > 0 && <span className="ml-1 text-xs bg-purple-200 px-1 rounded">✓</span>}
           </Button>
         )}
       </div>
