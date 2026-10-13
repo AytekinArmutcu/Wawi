@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom';
 import { Button } from '../../ui/button';
 import { formatNum, formatPrice, formatDateTime } from './stockFormat';
 import { kwText, sortiereZulauf, zulaufZusammenfassung } from './zulauf';
+import { gruppiereBewegungen, losText } from './bewegungenGruppiert';
 
 /**
  * Aufklappbarer Abschnitt für Bewegungen und Historie.
@@ -63,6 +64,15 @@ const StockGroupDetails = ({
   const auditEntries = group.history || [];
   // Zugänge und Abgänge, neueste zuerst (`logistics_service._build_stock_movements`).
   const movements = group.movements || [];
+  // Eine Zeile je Entnahme, auch wenn sie aus mehreren Losen kam
+  // (`bewegungenGruppiert.js`); gebucht bleibt je Los.
+  const bewegungsGruppen = gruppiereBewegungen(movements);
+  // Der Server liefert höchstens STOCK_HISTORY_LIMIT Bewegungen; ist die Liste
+  // gekappt, bleibt nur die rohe Gesamtzahl.
+  const bewegungsZahl = (group.movement_count || 0) > movements.length
+    ? group.movement_count
+    : bewegungsGruppen.length;
+  const [offeneLose, setOffeneLose] = useState({});
   const zulauf = sortiereZulauf(group.zulauf || []);
   const zulaufSumme = zulaufZusammenfassung(group);
 
@@ -230,19 +240,22 @@ const StockGroupDetails = ({
         <CollapsibleBlock
           icon={Layers}
           title="Bewegungen"
-          count={group.movement_count || movements.length}
+          count={bewegungsZahl}
           testId={`stock-movements-toggle-${group.key}`}
         >
           <ul className="text-xs divide-y bg-white border rounded" data-testid={`stock-positions-${group.key}`}>
-            {movements.map((m, i) => {
+            {bewegungsGruppen.map((m, i) => {
               const style = MOVEMENT_STYLES[m.type] || MOVEMENT_STYLES.out;
               const bearbeitbar = m.type === 'in' && m.position_status === 'offen';
               const position = { id: m.item_id, quantity_production: m.position_quantity };
+              const mehrereLose = m.anteile.length > 1;
+              const loseOffen = !!offeneLose[i];
               return (
                 <li
-                  key={`${m.item_id}-${m.created_at}-${i}`}
-                  className="flex items-center justify-between gap-3 px-2 py-1.5"
+                  key={`${m.entnahme_id || m.item_id}-${m.created_at}-${i}`}
+                  className="px-2 py-1.5"
                 >
+                  <div className="flex items-center justify-between gap-3">
                   <span className="flex items-center gap-2 min-w-0">
                     <span
                       className={`tabular-nums font-semibold px-1.5 py-0.5 rounded border flex-shrink-0 ${style.cls}`}
@@ -254,6 +267,18 @@ const StockGroupDetails = ({
                       {m.text}
                       <span className="text-gray-400 ml-1.5">{formatDateTime(m.created_at)}</span>
                     </span>
+                    {mehrereLose && (
+                      <button
+                        type="button"
+                        className="flex items-center gap-0.5 text-gray-400 hover:text-[#86154B] flex-shrink-0"
+                        onClick={() => setOffeneLose((v) => ({ ...v, [i]: !v[i] }))}
+                        aria-expanded={loseOffen}
+                        data-testid={`stock-movement-lose-${i}`}
+                      >
+                        aus {m.anteile.length} Losen
+                        {loseOffen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                      </button>
+                    )}
                   </span>
                   {bearbeitbar && (
                     <span className="flex gap-1 flex-shrink-0">
@@ -274,6 +299,16 @@ const StockGroupDetails = ({
                         Löschen
                       </button>
                     </span>
+                  )}
+                  </div>
+                  {mehrereLose && loseOffen && (
+                    <ul className="mt-1 ml-6 space-y-0.5 text-gray-500" data-testid={`stock-movement-anteile-${i}`}>
+                      {m.anteile.map((a) => (
+                        <li key={`${a.item_id}-${a.created_at}`} className="tabular-nums">
+                          {a.quantity >= 0 ? '+' : '−'} {formatNum(Math.abs(a.quantity))} {losText(a)}
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </li>
               );

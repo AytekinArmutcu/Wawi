@@ -75,6 +75,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Lagerware: „Kein fester Lieferant“ statt leerer Option – 2026-10-13
 - Nachproduktion übernimmt die Projektnummer – 2026-10-13
 - Varianten der Einkaufsanfrage folgen geänderten Staffeln – 2026-10-13
+- Lagerbestand: eine Bewegungszeile je Entnahme – 2026-10-13
 
 ---
 

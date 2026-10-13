@@ -896,6 +896,13 @@ schoben sonst Funktionen und Produkt-Infos aus dem Blick.
   und dort verschwände ausgerechnet die Entnahme, die ein Los aufgebraucht hat.
   Reservierte Positionen bleiben außen vor: sie sind kein eigener Zugang, ihr
   Abgang steht am Quell-Los.
+- **Eine Entnahme, eine Zeile** (seit 2026-10-13): alle Abgänge eines
+  `perform_lager_pick` tragen dieselbe `entnahme_id` (= ID der neuen
+  Zielposition), die Bewegungsliste dazu je Abgang `lot_created_at` und
+  `lot_order_number`. Gebucht wird weiter je Los; der Tab fasst über
+  `stock/bewegungenGruppiert.js` zu einer Zeile mit Summe zusammen, aufklappbar
+  in die Anteile (Altbestand ohne Kennung: Abgänge mit gleichem Zeitstempel und
+  Text).
 
 **Auslagern, sofort oder geplant** (`POST /packing-items/lager-pick`): Der Bestand
 wird in beiden Fällen **sofort** entnommen — die Menge ist damit reserviert und

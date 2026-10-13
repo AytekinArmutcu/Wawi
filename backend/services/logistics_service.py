@@ -311,7 +311,8 @@ async def append_warehouse_note(db, item_id, existing_notes, line, now):
     )
 
 
-def stock_movement(kind: str, quantity: int, text: str, user_id: str | None, now) -> dict:
+def stock_movement(kind: str, quantity: int, text: str, user_id: str | None, now,
+                   entnahme_id: str | None = None) -> dict:
     """Eine **Veränderung** an einer bereits eingelagerten Position.
 
     Bewusst nur Abgänge (`out`) und Korrekturen (`correction`): der Zugang wird
@@ -327,14 +328,22 @@ def stock_movement(kind: str, quantity: int, text: str, user_id: str | None, now
     (CLAUDE.md 5.11); den Namen legt `get_internal_warehouse_stock` beim Lesen
     als `user_name` daneben. Bis 2026-09-25 stand hier der Klarname - weder
     Auskunft noch Loeschen fanden ihn.
+
+    `entnahme_id` (seit 2026-10-13) verbindet die Abgänge **einer** Entnahme,
+    die per FIFO aus mehreren Losen genommen hat. Gebucht wird weiter je Los;
+    die Anzeige fasst sie über diese Kennung zu einer Zeile zusammen.
+    Korrekturen tragen keine.
     """
-    return {
+    bewegung = {
         "type": kind,
         "quantity": int(quantity),
         "text": text,
         "user": user_id,
         "created_at": now,
     }
+    if entnahme_id:
+        bewegung["entnahme_id"] = entnahme_id
+    return bewegung
 
 
 # Ziele, auf die eine Teilmenge abgespalten werden kann.
@@ -864,7 +873,8 @@ _LOT_RETRIES = 3
 
 
 async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
-                            user_id: str | None, now: datetime) -> dict | None:
+                            user_id: str | None, now: datetime,
+                            entnahme_id: str | None = None) -> dict | None:
     """Bis zu ``wanted`` Stück **atomar** aus einem Los nehmen.
 
     Gibt ``None`` zurück, wenn nichts entnommen wurde (das Los ist inzwischen
@@ -889,7 +899,7 @@ async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
             return 0
         take = min(verfuegbar, wanted)
 
-        bewegung = stock_movement("out", -take, grund, user_id, now)
+        bewegung = stock_movement("out", -take, grund, user_id, now, entnahme_id)
         # Nur für den Rückbau (AUDIT.md #128): damit lässt sich genau diese
         # Bewegung wieder entfernen, falls die Auslagerung danach scheitert.
         bewegung["id"] = str(_uuid.uuid4())
@@ -1048,6 +1058,9 @@ async def perform_lager_pick(
         or "Kunde"
     )
 
+    # Eine Kennung je Entnahme, zugleich die ID der neuen Zielposition: jeder
+    # Abgang aus jedem Los trägt sie als `entnahme_id` (Anzeige gruppiert).
+    neue_id = str(_uuid.uuid4())
     remaining = quantity
     consumed_ids: list[str] = []
     scheine: list[dict] = []
@@ -1064,7 +1077,7 @@ async def perform_lager_pick(
             if template_source is None:
                 template_source = src
             schein = await _consume_from_lot(
-                db, src["id"], remaining, grund, user_id, now,
+                db, src["id"], remaining, grund, user_id, now, entnahme_id=neue_id,
             )
             if not schein:
                 continue
@@ -1089,7 +1102,7 @@ async def perform_lager_pick(
     #           (als eigene, sichtbar verplante Position) statt wochenlang in der
     #           Packliste. `handover_planned_lager_picks` schreibt sie
     #           PLANNED_HANDOVER_LEAD_DAYS vor dem Termin auf den Zielkunden um.
-    pick_item = {"id": str(_uuid.uuid4())}
+    pick_item = {"id": neue_id}
     if template_source:
         for f in ALWAYS_INHERITED:
             if template_source.get(f) is not None:
@@ -1604,6 +1617,10 @@ def _build_stock_movements(docs: list) -> list:
                 "position_status": doc.get("status"),
                 "position_quantity": int(doc.get("quantity_production") or 0),
             })
+        # Los-Kennung für die aufgeklappten Anteile einer Entnahme
+        # („aus BEST-…“ bzw. „aus Los vom …“), rein additiv.
+        lot_created_at = _iso_timestamp(doc.get("created_at"))
+        lot_order_number = doc.get("order_number")
         for m in moves:
             entries.append({
                 "item_id": doc.get("id"),
@@ -1612,6 +1629,9 @@ def _build_stock_movements(docs: list) -> list:
                 "text": m.get("text") or "",
                 "created_at": _iso_timestamp(m.get("created_at")),
                 "user": m.get("user"),
+                "entnahme_id": m.get("entnahme_id"),
+                "lot_created_at": lot_created_at,
+                "lot_order_number": lot_order_number,
             })
     entries.sort(key=lambda e: e["created_at"] or "", reverse=True)
     return entries
