@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import uuid
 
 from .enums import PaymentTerms, PaymentMethod, BusinessLanguage, PalletType
-from .common import Address, AddressCreate, ContactPerson, ContactPersonCreate
+from .common import Address, AddressCreate, Anrede, ContactPerson, ContactPersonCreate
 
 
 class Customer(BaseModel):
@@ -17,6 +17,8 @@ class Customer(BaseModel):
     
     # Grunddaten
     company: Optional[str] = None
+    #: Anrede der Person (Frau/Herr) fuer die Kundenmail, CLAUDE.md 5.9c.
+    salutation: Anrede = None
     first_name: str
     last_name: str
     
@@ -101,6 +103,8 @@ class CustomerCreate(BaseModel):
     
     # Grunddaten
     company: Optional[str] = None
+    #: Anrede der Person (Frau/Herr) fuer die Kundenmail, CLAUDE.md 5.9c.
+    salutation: Anrede = None
     first_name: str
     last_name: str
     

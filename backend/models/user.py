@@ -78,6 +78,9 @@ class User(BaseModel):
     last_name: Optional[str] = None
     permissions: Optional[UserPermissions] = None
     is_active: bool = True
+    #: Signatur unter Angebots- und AB-Mails (CLAUDE.md 5.9c). Leer: Name
+    #: plus Firmendaten. Setzt nur der Nutzer selbst (`PATCH /users/me`).
+    email_signature: Optional[str] = None
     #: Gesetzt, wenn der Satz pseudonymisiert wurde (AUDIT.md #18). Er muss
     #: **im Modell stehen**: die Endpunkte haengen an einem `response_model`
     #: und stripten das Feld sonst wieder weg - dieselbe Falle wie bei

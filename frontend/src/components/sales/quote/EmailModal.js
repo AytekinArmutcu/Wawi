@@ -371,7 +371,12 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
           <EmailPreviewPanel
             apiClient={apiClient}
             endpoint={previewEndpoint}
-            payload={{ language: emailLanguage, message: emailForm.message, subject: emailForm.subject }}
+            payload={{
+              language: emailLanguage, message: emailForm.message, subject: emailForm.subject,
+              // Die Empfänger bestimmen die Anrede – die Vorschau zeigt
+              // dieselbe wie der Versand (CLAUDE.md §5.9c).
+              recipient_emails: emailForm.recipient_emails,
+            }}
             disabled={sendingEmail}
           />
         </div>

@@ -1,6 +1,7 @@
 """
 Email Service - Centralized email sending via Resend
-Supports: Sales Inquiries, Sales Quotes, Purchase Orders, Invoices
+Supports: Anschreiben zu Angebot und Auftragsbestaetigung (CLAUDE.md 5.9c),
+Purchase Inquiries, Purchase Orders, plain text mails
 """
 from utils.mail_guard import clean_text_block, nur_domain
 import logging
@@ -29,6 +30,136 @@ def _e(wert) -> str:
     if wert is None:
         return ""
     return _html.escape(str(wert))
+
+
+# ============================================================================
+# KUNDENMAIL: ANREDE, TEXTE, SIGNATUR (CLAUDE.md 5.9c)
+# ============================================================================
+
+#: Anrede je Sprache. ``{name}`` ist der (escapte) Nachname.
+ANREDEN = {
+    "de": {"frau": "Sehr geehrte Frau {name}", "herr": "Sehr geehrter Herr {name}",
+           "neutral": "Sehr geehrte Damen und Herren"},
+    "en": {"frau": "Dear Ms {name}", "herr": "Dear Mr {name}",
+           "neutral": "Dear Sir or Madam"},
+    "tr": {"frau": "Sayın {name} Hanım", "herr": "Sayın {name} Bey",
+           "neutral": "Sayın Yetkili"},
+}
+
+#: Die Textbausteine der Angebots- und AB-Mail, je Belegart und Sprache.
+#: Mit dem Betreiber abgestimmt (2026-10-13) - nicht ohne Ruecksprache aendern.
+KUNDENMAIL = {
+    "quote": {
+        "de": {"einleitung": "vielen Dank für Ihre Anfrage. Anbei erhalten Sie unser freibleibendes Angebot.",
+               "schluss": "Bei Rückfragen stehen wir Ihnen jederzeit gerne zur Verfügung.",
+               "gruss": "Mit freundlichen Grüßen"},
+        "en": {"einleitung": "thank you for your enquiry. Please find attached our non-binding quotation.",
+               "schluss": "Should you have any questions, please do not hesitate to contact us.",
+               "gruss": "Kind regards"},
+        "tr": {"einleitung": "talebiniz için teşekkür ederiz. Bağlayıcı olmayan teklifimizi ekte bulabilirsiniz.",
+               "schluss": "Sorularınız için her zaman hizmetinizdeyiz.",
+               "gruss": "Saygılarımızla"},
+    },
+    "confirmation": {
+        "de": {"einleitung": "vielen Dank für Ihre Bestellung, anbei die gewünschte Auftragsbestätigung.",
+               "schluss": "Wir bitten um genaue Prüfung. Spätere Beanstandungen können leider nicht akzeptiert werden.",
+               "gruss": "Mit freundlichen Grüßen"},
+        "en": {"einleitung": "thank you for your order. Please find attached your order confirmation.",
+               "schluss": "We kindly ask you to check it carefully. Later complaints cannot be accepted.",
+               "gruss": "Kind regards"},
+        "tr": {"einleitung": "siparişiniz için teşekkür ederiz, talep ettiğiniz sipariş onayı ektedir.",
+               "schluss": "Lütfen dikkatle kontrol edin. Sonraki itirazlar kabul edilemez.",
+               "gruss": "Saygılarımızla"},
+    },
+}
+
+#: Stammadressen des Kunden, ueber die der Kunde selbst angesprochen wird.
+#: `email` fuehrt das Modell nicht; Altbestand kann es tragen, und der
+#: Versand-Dialog bietet es an erster Stelle an.
+KUNDEN_STAMMADRESSEN = ("email", "email_order_confirmation", "email_invoices")
+
+#: Anreden, die einen Namen tragen. "keine" und leer heissen: neutral.
+PERSOENLICHE_ANREDEN = ("frau", "herr")
+
+
+def _klein(adresse) -> str:
+    return str(adresse or "").strip().lower()
+
+
+def anrede(kunde, empfaenger_emails, language: str = "de", *, interne=()) -> str:
+    """Die Anrede der Kundenmail, HTML-sicher, ohne Komma.
+
+    Persoenlich nur, wenn **genau ein** externer Empfaenger angegeben ist
+    (Adressen aus ``interne`` zaehlen nicht mit, Gross/Klein egal) und
+
+    1. seine Adresse genau einem Ansprechpartner des Kunden gehoert, der eine
+       Anrede (Frau/Herr) und einen Nachnamen hat, oder
+    2. sie keinem Ansprechpartner gehoert, aber eine Stammadresse des Kunden
+       ist und der Kunde selbst Anrede und Nachnamen hat.
+
+    Sonst - mehrere Empfaenger, keine oder "keine" Anrede, unbekannte Adresse,
+    eine Adresse mehrerer Ansprechpartner - die neutrale Form. Eine falsche
+    persoenliche Anrede waere schlimmer als eine allgemeine.
+    """
+    texte = ANREDEN.get(language) or ANREDEN["de"]
+    neutral = texte["neutral"]
+    if not kunde:
+        return neutral
+
+    intern = {_klein(a) for a in (interne or ())}
+    extern = []
+    for adresse in empfaenger_emails or ():
+        klein = _klein(adresse)
+        if klein and klein not in intern and klein not in extern:
+            extern.append(klein)
+    if len(extern) != 1:
+        return neutral
+    adresse = extern[0]
+
+    treffer = [k for k in (kunde.get("contacts") or [])
+               if isinstance(k, dict) and _klein(k.get("email")) == adresse]
+    if treffer:
+        person = treffer[0] if len(treffer) == 1 else None
+    elif any(_klein(kunde.get(feld)) == adresse for feld in KUNDEN_STAMMADRESSEN):
+        person = kunde
+    else:
+        person = None
+
+    if not person:
+        return neutral
+    form = person.get("salutation")
+    nachname = str(person.get("last_name") or "").strip()
+    if form in PERSOENLICHE_ANREDEN and nachname:
+        return texte[form].format(name=_e(nachname))
+    return neutral
+
+
+def _feld(quelle, name):
+    if quelle is None:
+        return None
+    if isinstance(quelle, dict):
+        return quelle.get(name)
+    return getattr(quelle, name, None)
+
+
+def signatur(user, company_settings=None) -> str:
+    """Die Signatur des Absenders als HTML, escaped, Umbrueche als ``<br>``.
+
+    Steht am Nutzer ``email_signature``, gilt sie unveraendert (nicht
+    uebersetzt). Sonst der Rueckfall: Vor- und Nachname des Nutzers,
+    Firmenname, Telefon, E-Mail und Website aus den Firmendaten - nur, was
+    gesetzt ist. Leer, wenn es gar nichts gibt.
+    """
+    eigene = str(_feld(user, "email_signature") or "").strip()
+    if eigene:
+        return clean_text_block(eigene)
+
+    firma = company_settings or {}
+    name = " ".join(filter(None, (str(_feld(user, f) or "").strip()
+                                  for f in ("first_name", "last_name"))))
+    zeilen = [name] + [str(firma.get(f) or "").strip()
+                       for f in ("company_name", "phone", "email", "website")]
+    return "<br>".join(_e(z) for z in zeilen if z)
 
 
 class EmailService:
@@ -161,296 +292,49 @@ class EmailService:
             return {"success": False, "reason": "send_failed", "error": str(e)[:300]}
     
     # =========================================================================
-    # SALES INQUIRY EMAIL
+    # ANGEBOT UND AUFTRAGSBESTAETIGUNG AN DEN KUNDEN (CLAUDE.md 5.9c)
     # =========================================================================
-    
-    def generate_inquiry_email_html(
+
+    def generate_customer_email_html(
         self,
-        inquiry: dict,
+        belegart: str,
+        customer_data: dict = None,
         language: str = "de",
-        article_translations: dict = None
+        custom_message: str = "",
+        *,
+        empfaenger=(),
+        signatur_html: str = "",
+        interne=(),
     ) -> str:
-        """Generate HTML email content for sales inquiry"""
-        
-        templates = {
-            "de": {
-                "greeting": "Sehr geehrte Damen und Herren,",
-                "intro": "wir bitten um ein Angebot für folgende Artikel:",
-                "position": "Position",
-                "article": "Produkt",
-                "variant": "Artikel",
-                "quantity": "Menge",
-                "material": "Material",
-                "dimensions": "Maße (BxLxH)",
-                "print": "Druck",
-                "notes": "Anmerkungen",
-                "closing": "Mit freundlichen Grüßen",
-                "request_response": "Bitte senden Sie uns Ihr Angebot bis zum"
-            },
-            "en": {
-                "greeting": "Dear Sir or Madam,",
-                "intro": "We kindly request a quote for the following items:",
-                "position": "Position",
-                "article": "Article",
-                "variant": "Variant",
-                "quantity": "Quantity",
-                "material": "Material",
-                "dimensions": "Dimensions (WxLxH)",
-                "print": "Print",
-                "notes": "Notes",
-                "closing": "Best regards",
-                "request_response": "Please send us your quote by"
-            }
-        }
-        
-        t = templates.get(language, templates["de"])
-        positions = inquiry.get('positions', [])
-        
-        items_html = ""
-        for pos in positions:
-            # Use translations if available
-            article_name = pos.get('article_name', '')
-            variant_number = pos.get('variant_number', '')
-            
-            if article_translations and language != "de":
-                art_trans = article_translations.get(pos.get('article_id'), {})
-                article_name = art_trans.get('name', article_name)
-                variant_number = art_trans.get('variant_number', variant_number)
-            
-            dimensions = f"{_e(pos.get('width', '-'))} x {_e(pos.get('length', '-'))} x {_e(pos.get('height', '-'))} mm"
-            print_info = f"{_e(pos.get('print_sides', '-'))}, {_e(pos.get('color_count', '-'))} Farben"
-            qty_formatted = self._format_number(int(pos.get('quantity', 0)))
-            
-            items_html += f"""
-                <tr>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(pos.get('position_number', ''))}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(article_name)}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(variant_number)}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">{qty_formatted}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(pos.get('material', '-'))}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{dimensions}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{print_info}</td>
-                </tr>
-            """
-        
-        return f"""
-        <!DOCTYPE html>
-        <html>
-        <head><meta charset="UTF-8"></head>
-        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-            <p>{t['greeting']}</p>
-            <p>{t['intro']}</p>
-            
-            <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
-                <thead>
-                    <tr style="background-color: #f8f9fa;">
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['position']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['article']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['variant']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: right;">{t['quantity']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['material']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['dimensions']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['print']}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {items_html}
-                </tbody>
-            </table>
-            
-            {f'<p><strong>{t["notes"]}:</strong> {clean_text_block(inquiry.get("notes", ""))}</p>' if inquiry.get('notes') else ''}
-            
-            <p>{t['closing']},<br>
-            <strong>{_e(self.company_name)}</strong></p>
-        </body>
-        </html>
+        """Anschreiben zu Angebot (``belegart="quote"``) bzw. AB (``"confirmation"``).
+
+        Seit 2026-10-13 ein reines Anschreiben: Anrede, Einleitung, Freitext
+        aus dem Versand-Dialog, Schlusssatz, Grussformel, Signatur. Belegdaten,
+        Positionen, Nettosumme und Beleg-Anmerkungen stehen im angehaengten
+        PDF und nicht mehr zusaetzlich in der Mail.
+
+        ``empfaenger`` entscheidet ueber die Anrede (:func:`anrede`),
+        ``interne`` sind Adressen, die dabei nicht mitzaehlen.
+        ``signatur_html`` kommt fertig escaped aus :func:`signatur`.
         """
-    
-    # =========================================================================
-    # SALES QUOTE EMAIL
-    # =========================================================================
-    
-    def generate_quote_email_html(self, quote: dict, customer_data: dict = None, language: str = "de", custom_message: str = "") -> str:
-        """Generate HTML email content for sales quote with language support"""
-        # Language strings
-        LANG = {
-            "de": {
-                "greeting": "Sehr geehrte Damen und Herren",
-                "intro": "vielen Dank für Ihre Anfrage. Gerne unterbreiten wir Ihnen folgendes Angebot:",
-                "quote_number": "Angebotsnummer",
-                "quote_date": "Angebotsdatum",
-                "valid_until": "Gültig bis",
-                "delivery_terms": "Lieferbedingungen",
-                "payment_terms": "Zahlungsbedingungen",
-                "quantity": "Menge",
-                "price_per_1000": "Preis/1000",
-                "total": "Gesamt",
-                "pieces": "Stück",
-                "net_total": "Nettobetrag",
-                "vat_note": "zzgl. gesetzl. MwSt.",
-                "notes": "Anmerkungen",
-                "closing": "Bei Fragen stehen wir Ihnen gerne zur Verfügung.",
-                "regards": "Mit freundlichen Grüßen",
-                "auto_msg": "Dies ist eine automatisch generierte Nachricht."
-            },
-            "en": {
-                "greeting": "Dear Sir or Madam",
-                "intro": "Thank you for your inquiry. We are pleased to submit the following quotation:",
-                "quote_number": "Quotation No.",
-                "quote_date": "Date",
-                "valid_until": "Valid until",
-                "delivery_terms": "Delivery terms",
-                "payment_terms": "Payment terms",
-                "quantity": "Quantity",
-                "price_per_1000": "Price/1000",
-                "total": "Total",
-                "pieces": "pcs",
-                "net_total": "Net total",
-                "vat_note": "excl. VAT",
-                "notes": "Notes",
-                "closing": "Please do not hesitate to contact us if you have any questions.",
-                "regards": "Best regards",
-                "auto_msg": "This is an automatically generated message."
-            },
-            "tr": {
-                "greeting": "Sayın Yetkili",
-                "intro": "Talebiniz için teşekkür ederiz. Aşağıdaki teklifi sunmaktan memnuniyet duyarız:",
-                "quote_number": "Teklif No",
-                "quote_date": "Tarih",
-                "valid_until": "Geçerlilik",
-                "delivery_terms": "Teslimat koşulları",
-                "payment_terms": "Ödeme koşulları",
-                "quantity": "Miktar",
-                "price_per_1000": "Fiyat/1000",
-                "total": "Toplam",
-                "pieces": "adet",
-                "net_total": "Net toplam",
-                "vat_note": "KDV hariç",
-                "notes": "Notlar",
-                "closing": "Sorularınız için bizimle iletişime geçmekten çekinmeyin.",
-                "regards": "Saygılarımızla",
-                "auto_msg": "Bu otomatik olarak oluşturulmuş bir mesajdır."
-            }
-        }
-        t = LANG.get(language, LANG["de"])
-        
-        customer_name = "Kunde"
-        if customer_data:
-            if customer_data.get('company'):
-                customer_name = customer_data['company']
-            elif customer_data.get('company_name'):
-                customer_name = customer_data['company_name']
-            elif customer_data.get('first_name'):
-                customer_name = f"{customer_data.get('first_name', '')} {customer_data.get('last_name', '')}"
-        
-        items = quote.get('items', []) or quote.get('positions', [])
-        net_total = sum(float(item.get('total_price') or 0) for item in items)
-        
-        # Date handling
-        quote_date = quote.get('quote_date') or quote.get('created_at', '')
-        if isinstance(quote_date, datetime):
-            quote_date = quote_date.strftime('%d.%m.%Y')
-        elif isinstance(quote_date, str) and quote_date:
-            try:
-                quote_date = datetime.fromisoformat(quote_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except (ValueError, TypeError):
-                pass
-        
-        valid_until = quote.get('valid_until', '')
-        if isinstance(valid_until, datetime):
-            valid_until = valid_until.strftime('%d.%m.%Y')
-        elif isinstance(valid_until, str) and valid_until:
-            try:
-                valid_until = datetime.fromisoformat(valid_until.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except (ValueError, TypeError):
-                pass
-        
-        # Defaults
-        delivery_terms = quote.get('delivery_terms', '') or 'Nach Vereinbarung'
-        payment_terms = quote.get('payment_terms', '') or '30 Tage netto'
-        valid_until_display = valid_until or '30 Tage'
-        
-        # Build items list – uses dynamic Product-Template values only
-        items_text = ""
-        for item in items:
-            qty_formatted = self._format_number(int(item.get('quantity') or 0))
+        if belegart not in KUNDENMAIL:
+            raise ValueError(f"Unbekannte Belegart fuer die Kundenmail: {belegart}")
+        texte = KUNDENMAIL[belegart]
+        t = texte.get(language) or texte["de"]
 
-            specs_lines: List[str] = []
+        anrede_text = anrede(customer_data, empfaenger, language, interne=interne)
+        # Escaped (AUDIT.md #7): der Text kommt aus einem Eingabefeld. Seit
+        # 2026-10-13 ein schlichter Absatz, nicht mehr gelb hinterlegt.
+        freitext = clean_text_block(str(custom_message or "").strip())
 
-            # Dimensions (immer zeigen falls vorhanden)
-            width = item.get('width', '')
-            length = item.get('length', '')
-            height = item.get('height', '')
-            if width or length:
-                dim_str = f"{_e(width)} x {_e(length)}"
-                if height:
-                    dim_str += f" + {_e(height)}"
-                dim_str += " mm"
-                specs_lines.append(dim_str)
+        absaetze = [f"{anrede_text},", t["einleitung"], freitext, t["schluss"], t["gruss"], signatur_html]
+        rumpf = "\n\n".join(f"<p>{absatz}</p>" for absatz in absaetze if absatz)
 
-            # Dynamic Product-Template specs (Bündelung, Inlay, Material, etc.)
-            specs_lines.extend(self._build_template_specs_html(item, language, show_alternatives=False))
-
-            specs_html = ""
-            if specs_lines:
-                specs_html = '<br><span style="color: #555;">' + " | ".join(specs_lines) + '</span>'
-
-            # Price per 1000
-            price_per_1000 = float(item.get('unit_price') or item.get('price_per_1000') or 0) * 1000
-            
-            items_text += f"""
-<div style="margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid #ccc;">
-<strong>Pos. {_e(item.get('position_number', ''))}: {_e(item.get('article_name', ''))}</strong> ({_e(item.get('variant_number', ''))})<br>
-{t['quantity']}: {qty_formatted} {t['pieces']} | {t['price_per_1000']}: {price_per_1000:.2f} € | <strong>{t['total']}: {float(item.get('total_price') or 0):.2f} €</strong>
-{specs_html}
-</div>"""
-        
-        # Build quote details section
-        details_html = f"""<strong>{t['quote_number']}:</strong> {_e(quote.get('quote_number', ''))}<br>
-<strong>{t['quote_date']}:</strong> {_e(quote_date or '-')}<br>
-<strong>{t['valid_until']}:</strong> {_e(valid_until_display)}<br>
-<strong>{t['delivery_terms']}:</strong> {_e(delivery_terms)}<br>
-<strong>{t['payment_terms']}:</strong> {_e(payment_terms)}"""
-        
-        # Custom message block
-        custom_msg_html = ""
-        if custom_message and custom_message.strip():
-            # Escaped (AUDIT.md #7): der Text kommt aus einem Eingabefeld und
-            # landete unverändert im Mail-HTML. Damit ließen sich fremde Links
-            # und fremdes Layout in eine Mail setzen, die mit Absender und
-            # Briefkopf der Firma beim Kunden ankommt.
-            custom_msg_html = f'<div style="margin: 12px 0; padding: 10px; background: #fff3cd; border: 1px solid #ffc107; border-radius: 4px;">{clean_text_block(custom_message)}</div>'
-        
         return f"""<!DOCTYPE html>
 <html>
 <head><meta charset="UTF-8"></head>
 <body style="font-family: Arial, sans-serif; font-size: 10pt; line-height: 1.5; color: #333; max-width: 600px;">
-<p>{t['greeting']},</p>
-
-<p>{t['intro']}</p>
-
-{custom_msg_html}
-
-<div style="margin: 12px 0; padding: 10px; background: #f5f5f5;">
-{details_html}
-</div>
-
-{items_text}
-
-<div style="margin: 12px 0; padding: 10px; background: #f5f5f5;">
-<strong>{t['net_total']}: {net_total:.2f} €</strong><br>
-<span style="font-size: 9pt; color: #666;">{t['vat_note']}</span>
-</div>
-
-{f'<p><strong>{t["notes"]}:</strong><br>{clean_text_block(quote.get("notes", ""))}</p>' if quote.get('notes') else ''}
-
-<p>{t['closing']}</p>
-
-<p>{t['regards']}<br>
-<strong>{_e(self.company_name)}</strong></p>
-
-<hr style="border: none; border-top: 1px solid #ccc; margin: 20px 0;">
-<p style="font-size: 9pt; color: #888;">{t['auto_msg']}</p>
+{rumpf}
 </body>
 </html>"""
     

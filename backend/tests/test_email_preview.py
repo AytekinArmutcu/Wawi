@@ -115,7 +115,10 @@ def test_quote_preview_returns_html(session, documents):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["html"].strip(), "leeres Vorschau-HTML"
-    assert "Vorschau-Beutel" in body["html"], "Position fehlt in der Vorschau"
+    # Seit 2026-10-13 ein reines Anschreiben (CLAUDE.md 5.9c): die Positionen
+    # stehen nur noch im PDF.
+    assert "Vorschau-Beutel" not in body["html"], "Position gehoert ins PDF, nicht in die Mail"
+    assert "freibleibendes Angebot" in body["html"]
     assert body["subject"].startswith("Angebot ")
     assert body["attachment_name"].endswith(".pdf")
 

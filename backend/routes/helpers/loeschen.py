@@ -203,6 +203,8 @@ def kunde_pseudonym(kunde: dict) -> dict:
         "notes": None,
         "internal_notes": None,
         "delivery_times": None,
+        # Die Anrede ist keine Rechnungsangabe (CLAUDE.md 5.9c).
+        "salutation": None,
         "is_active": False,
         "geloescht_am": _jetzt(),
     }
@@ -273,6 +275,8 @@ def mitarbeiter_pseudonym(user: dict) -> dict:
         "first_name": "Geloeschter",
         "last_name": "Nutzer",
         "phone": None,
+        # Die Signatur der Kundenmails traegt Name und Durchwahl (CLAUDE.md 5.9c).
+        "email_signature": None,
         "is_active": False,
         "password_hash": hash_password(secrets.token_urlsafe(32)),
         "geloescht_am": _jetzt(),

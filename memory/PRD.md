@@ -82,6 +82,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Kundendateien öffnen sich im neuen Tab – 2026-10-13
 - Bestellung: Versanddatum und Liefertermin aus der Lieferzeit – 2026-10-13
 - Bestellposition: „&check;“ statt Haken am Schmücken-Knopf – 2026-10-13
+- Angebots- und AB-Mail: reines Anschreiben mit Anrede und Signatur – 2026-10-13
 
 ---
 

@@ -226,7 +226,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `templateValueFormat.js` | `formatTemplateValueText`, `evaluateCondition`, `getPrimary/getAlternatives` | `DynamicFormRenderer`, `decorationFields` |
 | `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
 | `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal`, `ArticlesPage` |
-| `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
+| `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel`, `SALUTATIONS`/`salutationLabel` (Anrede, §5.9c) | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection`, `CustomerBasicFields` |
 | `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition`, `staffelnBereinigt` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird, samt Staffelmengen | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
 | `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
@@ -2468,6 +2468,104 @@ fest und meldet jedes andere `"status": "sent"` unter `routes/`.
 > hat — aber nur, wo der Beleg selbst belegt, wie weit er war (Lieferung, AB,
 > Freigabe, Zahlung, Mahnung, Storno, Folgebeleg). Ohne Spur bleibt `sent`
 > stehen. Ablauf in `deploy/README-Server.md`, Abschnitt 8b.
+
+### 5.9c Angebots- und AB-Mail an den Kunden
+
+Seit 2026-10-13 sind die Mails zu **Angebot** und **Auftragsbestätigung**
+reine Anschreiben, mit dem Betreiber abgestimmt. Alles Fachliche steht im
+angehängten PDF.
+
+```
+{Anrede},
+<Einleitung je Belegart>
+<Freitext aus dem Versand-Dialog, falls vorhanden>
+<Schlusssatz je Belegart>
+<Grußformel>
+<Signatur des Absenders>
+```
+
+- **Weggefallen:** der graue Kasten mit Nummer, Datum, Gültigkeit und
+  Konditionen, die Positionsliste, die Nettosumme, die Beleg-Anmerkungen
+  (`notes`) und „Dies ist eine automatisch generierte Nachricht“. Alles stand
+  doppelt, im PDF und in der Mail, und die Mail rechnete Preis je 1.000 und
+  Menge selbst (`unit_price` × 1000, `quantity`) statt über die Helfer
+  des PDFs (§5.4, §5.6b).
+- **Unverändert:** Anhänge (Beleg-PDF, Druckdaten §5.9, gespeicherte und
+  einmalige Anlagen), Empfängerprüfung (§5.9a), Bündelung (§5.9b),
+  Versandschutz, Protokoll und `markiere_versendet`.
+- **Nicht betroffen:** Einkaufsanfrage, Bestellung, Rechnung und
+  Abweichungsmail behalten ihren Aufbau.
+- **Die Texte stehen einmal**, in `services/email_service.KUNDENMAIL`, je
+  Belegart (`quote`, `confirmation`) und Sprache (de/en/tr), wörtlich wie
+  abgestimmt. Nicht ohne Rücksprache umformulieren. Gebaut wird über
+  `EmailService.generate_customer_email_html`. Schlichtes HTML (Arial, 10pt,
+  max. 600 px), ein Absatz je Teil, keine Kästen.
+- **Der Freitext** läuft wie bisher durch `clean_text_block`, steht jetzt
+  aber als normaler Absatz da, nicht mehr gelb hinterlegt.
+
+**Anrede** (`email_service.anrede(kunde, empfaenger, sprache, interne=…)`,
+reine Funktion). Persönlich nur bei **genau einem** externen Empfänger:
+
+| Adresse des Empfängers (Groß/Klein egal) | Anrede |
+|---|---|
+| gehört genau einem Ansprechpartner mit `salutation` frau/herr und Nachnamen | dessen Nachname |
+| gehört keinem Ansprechpartner, aber einer Stammadresse des Kunden (`email`, `email_order_confirmation`, `email_invoices`), Kunde mit `salutation` und `last_name` | der Kunde |
+| sonst (mehrere Empfänger, „keine“ oder keine Anrede, fremde Adresse, Sammeladresse mehrerer Ansprechpartner) | neutral |
+
+| | Frau | Herr | neutral |
+|---|---|---|---|
+| de | Sehr geehrte Frau X | Sehr geehrter Herr X | Sehr geehrte Damen und Herren |
+| en | Dear Ms X | Dear Mr X | Dear Sir or Madam |
+| tr | Sayın X Hanım | Sayın X Bey | Sayın Yetkili |
+
+- Interne Adressen (aktive Mitarbeiter, Firmenadresse) zählen nicht mit:
+  wer sich selbst in die Mail nimmt, macht aus „Sehr geehrte Frau X“ keine
+  Sammelanrede. `render_quote_email` holt sie über
+  `versand.erlaubte_adressen`, nur bei mehr als einem Empfänger.
+- Passt die Adresse zu einem Ansprechpartner **ohne** Anrede, gilt die
+  neutrale Form, auch wenn der Kunde selbst eine hat: die Adresse gehört dem
+  Ansprechpartner.
+- Der Nachname wird escaped (`_e`).
+- **Gespeichert** als `salutation` an `ContactPerson`/`ContactPersonCreate`
+  (`models/common.Anrede`, auch beim Lieferanten vorhanden, dort ohne
+  Oberfläche) und an `Customer`/`CustomerCreate` (`PUT /customers/{id}`
+  nimmt `CustomerCreate`, ein eigenes Update-Modell gibt es nicht).
+  Schlüssel `frau`, `herr`, `keine`; leer wird `None`, Großschreibung wird
+  klein, alles andere 422.
+- **Oberfläche:** Auswahl „Anrede“ (– / Frau / Herr) im
+  Ansprechpartner-Formular (`CustomerContactsSection`) und bei den
+  Grunddaten des Kunden (`CustomerBasicFields`). Wort über
+  `shared/contactLabels.salutationLabel`; die Kontaktliste zeigt „Frau Erika
+  Muster“.
+- Beim Pseudonymisieren geht `salutation` mit (`loeschen.kunde_pseudonym`).
+
+**Signatur** (`email_service.signatur(user, company_settings)`):
+
+- `User.email_signature`, gesetzt nur vom Nutzer selbst über
+  `PATCH /users/me` (Profilseite, Feld „E-Mail-Signatur“). Höchstens
+  `auth.MAX_SIGNATUR` = 2000 Zeichen (sonst 422), außen bereinigt, leer oder
+  `null` löscht sie. Nicht im Mitarbeiterformular und nicht in `UserUpdate`.
+- **Rückfall** ohne eigene Signatur: Vor- und Nachname des Absenders,
+  Firmenname, Telefon, E-Mail und Website aus den Firmendaten, je eine
+  Zeile, nur was gesetzt ist.
+- Wird **nicht übersetzt**. Jede Zeile escaped, Umbrüche als `<br>`
+  (`clean_text_block` für die eigene Signatur).
+- Die Auskunft (§5.12) gibt sie mit dem Zugang heraus (`users` ganz, ohne
+  Passwort); beim Pseudonymisieren geht sie (`loeschen.mitarbeiter_pseudonym`).
+
+**Vorschau = Versand.** `routes/sales.render_quote_email` bekommt `belegart`,
+`current_user` (Signatur) und `empfaenger` (Anrede), alle drei als
+Pflicht-Schlüsselwörter. Der Versand gibt `recipient_emails` weiter, die
+Vorschau (`POST /sales-quotes/{id}/email-preview`,
+`/order-confirmations/{id}/email-preview`) nimmt dafür `recipient_emails`
+(Liste) im Rumpf, ungeprüft und ohne Pflicht — sie verschickt nichts. Der
+Dialog `sales/quote/EmailModal.js` schickt die Empfängerliste mit.
+`tests/test_kundenmail.py` prüft Anrede, Signatur, Texte, die weggefallenen
+Teile, die vier Aufrufe von `render_quote_email` (Sucher) und den Weg über
+die API; `tests/test_mail_stammdaten_escaped.py` das Escaping.
+
+> Die Vorlage der Verkaufsanfrage (`generate_inquiry_email_html`) ist am
+> selben Tag entfallen: sie wurde nur noch von einem Test aufgerufen.
 
 ---
 

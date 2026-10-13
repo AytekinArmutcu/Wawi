@@ -1,8 +1,8 @@
 """
 Gemeinsame Models für das ERP-System
 """
-from pydantic import BaseModel, Field, EmailStr, StringConstraints
-from typing import Annotated, List, Optional, Dict, Any
+from pydantic import BaseModel, BeforeValidator, Field, EmailStr, StringConstraints
+from typing import Annotated, List, Literal, Optional, Dict, Any
 from datetime import datetime, timezone
 import uuid
 
@@ -63,8 +63,24 @@ class DeliveryAddressCreate(BaseModel):
 # CONTACT MODELS
 # ============================================================================
 
+def _anrede_normalisieren(wert):
+    """Leer heisst: keine Angabe. Gross/klein egal (``"Frau"`` -> ``"frau"``)."""
+    if isinstance(wert, str):
+        return wert.strip().lower() or None
+    return wert
+
+
+#: Anrede einer Person fuer die Angebots- und AB-Mail (CLAUDE.md 5.9c).
+#: ``"keine"`` und leer fuehren zur neutralen Anrede. Gespeichert wird der
+#: kleine Schluessel, das Wort steht in der Oberflaeche
+#: (``shared/contactLabels.salutationLabel``).
+Anrede = Annotated[Optional[Literal["frau", "herr", "keine"]],
+                   BeforeValidator(_anrede_normalisieren)]
+
+
 class ContactPerson(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    salutation: Anrede = None
     first_name: str
     last_name: str
     function: ContactFunction
@@ -76,6 +92,7 @@ class ContactPerson(BaseModel):
 
 
 class ContactPersonCreate(BaseModel):
+    salutation: Anrede = None
     first_name: str
     last_name: str
     function: ContactFunction

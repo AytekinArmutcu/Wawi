@@ -78,9 +78,12 @@ def test_sucher_erkennt_die_muster():
 
 
 def test_datum_ohne_iso_format_bleibt_text():
-    """Der Rueckfall der Datumsformatierung wirkt weiter - jetzt gezielt."""
+    """Der Rueckfall der Datumsformatierung wirkt weiter - jetzt gezielt.
+
+    Bis 2026-10-13 an der Angebotsmail geprueft; die fuehrt seitdem keine
+    Belegdaten mehr (CLAUDE.md 5.9c), die Bestellmail schon."""
     from services.email_service import EmailService
 
-    html = EmailService().generate_quote_email_html(
-        {"quote_number": "ANG-1", "valid_until": "Ende des Monats", "items": []}, {}, "de")
+    html = EmailService().generate_purchase_order_email_html(
+        {"order_number": "BEST-1", "delivery_date": "Ende des Monats", "items": []}, {}, "de")
     assert "Ende des Monats" in html

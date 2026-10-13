@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 
-from services.email_service import EmailService  # noqa: E402
+from services.email_service import EmailService, signatur  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[1]
 X = '<img src=x onerror="alert(1)">'
@@ -72,20 +72,39 @@ def _pruefen(html):
     assert "&lt;img" in html, "die Markierung kommt gar nicht vor - Test waere leer"
 
 
-@pytest.mark.parametrize("sprache", ["de", "en"])
-def test_verkaufsanfrage(dienst, sprache):
-    _pruefen(dienst.generate_inquiry_email_html(
-        {"positions": [_position()], "notes": X}, language=sprache,
-        article_translations=UEBERSETZUNGEN))
+# Die Vorlage der Verkaufsanfrage (`generate_inquiry_email_html`) ist am
+# 2026-10-13 entfallen: sie wurde nirgends mehr aufgerufen, nur noch hier.
+
+#: Kunde, dessen Ansprechpartner und Stammdaten ueberall Markup tragen.
+KUNDE_MIT_MARKUP = {
+    "company": X, "first_name": X, "last_name": X, "salutation": "herr",
+    "email_order_confirmation": "einkauf@kunde.de",
+    "contacts": [{"salutation": "frau", "first_name": X, "last_name": X,
+                  "email": "erika@kunde.de"}],
+}
 
 
-@pytest.mark.parametrize("sprache", ["de", "en"])
-def test_angebot(dienst, sprache):
-    quote = {"quote_number": X, "quote_date": X, "valid_until": X,
-             "delivery_terms": X, "payment_terms": X, "notes": X,
-             "items": [_position()]}
-    _pruefen(dienst.generate_quote_email_html(quote, {"company": X}, language=sprache,
-                                              custom_message=X))
+@pytest.mark.parametrize("belegart", ["quote", "confirmation"])
+@pytest.mark.parametrize("sprache", ["de", "en", "tr"])
+@pytest.mark.parametrize("empfaenger", ["erika@kunde.de", "einkauf@kunde.de"])
+def test_angebot_und_ab(dienst, belegart, sprache, empfaenger):
+    """Anschreiben an den Kunden (CLAUDE.md 5.9c): Nachname in der Anrede
+    (Ansprechpartner und Kunde), Signatur, Firmenname und Freitext."""
+    html = dienst.generate_customer_email_html(
+        belegart, KUNDE_MIT_MARKUP, language=sprache, custom_message=X,
+        empfaenger=[empfaenger],
+        signatur_html=signatur({"email_signature": X}, {"company_name": X}))
+    _pruefen(html)
+    # Die Anrede ist persoenlich - sonst stuende der Nachname gar nicht drin.
+    assert html.count("&lt;img") >= 3, "Nachname, Freitext und Signatur muessen escaped vorkommen"
+
+
+def test_signatur_rueckfall_escaped():
+    """Ohne eigene Signatur: Name und Firmendaten, jeder Teil escaped."""
+    html = signatur({"first_name": X, "last_name": X},
+                    {"company_name": X, "phone": X, "email": X, "website": X})
+    _pruefen(html)
+    assert html.count("&lt;img") == 6
 
 
 def test_bestellung(dienst):
@@ -138,13 +157,22 @@ def test_text_mail(dienst):
 
 def test_zeilenumbrueche_und_zeichen_bleiben_lesbar(dienst):
     """Escapen heisst nicht verstuemmeln: `&` und Umbrueche kommen an."""
-    quote = {"quote_number": "ANG-1", "notes": "Zeile 1\nZeile 2",
-             "delivery_terms": "frei Haus & verzollt",
+    order = {"order_number": "BEST-1", "notes": "Zeile 1\nZeile 2",
+             "delivery_method": "frei Haus & verzollt",
              "items": [_position(article_name="Beutel 10 x 20 & Co", position_number=1)]}
-    html = dienst.generate_quote_email_html(quote)
+    html = dienst.generate_purchase_order_email_html(order)
     assert "Zeile 1<br>Zeile 2" in html
     assert "frei Haus &amp; verzollt" in html
     assert "Beutel 10 x 20 &amp; Co" in html
+
+
+def test_kundenmail_bleibt_lesbar(dienst):
+    """Dasselbe fuer Freitext und Signatur der Angebotsmail."""
+    html = dienst.generate_customer_email_html(
+        "quote", {}, custom_message="Zeile 1\nZeile 2 & Co",
+        signatur_html=signatur({"email_signature": "Max Muster\nMueller & Soehne"}))
+    assert "Zeile 1<br>Zeile 2 &amp; Co" in html
+    assert "Max Muster<br>Mueller &amp; Soehne" in html
 
 
 def test_absender_bleibt_unescaped():

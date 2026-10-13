@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useConfirm } from '../../hooks/useConfirm';
 import { ladefehler } from '../../utils/ladefehler';
 const EMPTY_CUSTOMER = {
-  customer_number: '', company: '', first_name: '', last_name: '',
+  customer_number: '', company: '', salutation: null, first_name: '', last_name: '',
   email_order_confirmation: '', email_invoices: '',
   billing_address: null, delivery_addresses: [], contacts: [],
   payment_terms: 'net_30', payment_method: 'bank_transfer',
@@ -201,7 +201,7 @@ export default function useCustomerDetail({ customerId, apiClient, toast }) {
     setEditForm({
       ...editForm,
       contacts: [...(editForm.contacts || []), {
-        id: Date.now().toString(), first_name: '', last_name: '',
+        id: Date.now().toString(), salutation: null, first_name: '', last_name: '',
         function: 'other', email: '', phone: '', mobile: '', notes: '', is_primary: false
       }]
     });

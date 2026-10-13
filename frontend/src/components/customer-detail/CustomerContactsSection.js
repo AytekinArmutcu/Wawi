@@ -2,7 +2,7 @@ import React from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Plus, Trash2 } from 'lucide-react';
-import { CONTACT_FUNCTIONS, contactName, contactFunctionLabel } from '../shared/contactLabels';
+import { CONTACT_FUNCTIONS, SALUTATIONS, contactName, contactFunctionLabel, salutationLabel } from '../shared/contactLabels';
 
 // Bezeichnungen liegen in `shared/contactLabels` — sie standen vorher dreifach
 // im Projekt und die Anzeige zeigte trotzdem den rohen englischen Enum-Wert.
@@ -32,6 +32,13 @@ const CustomerContactsSection = ({
               </Button>
             </div>
             <div className="grid grid-cols-2 gap-4">
+              {/* Anrede fuer die Angebots- und AB-Mail (CLAUDE.md 5.9c); "–" = keine Angabe. */}
+              <select value={contact.salutation || ''} onChange={(e) => updateContact(index, 'salutation', e.target.value || null)}
+                aria-label="Anrede" className="border border-gray-300 rounded-md px-3 py-2"
+                data-testid={`contact-salutation-${index}`}>
+                <option value="">Anrede: –</option>
+                {SALUTATIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+              </select>
               <Input placeholder="Vorname" value={contact.first_name || ''} onChange={(e) => updateContact(index, 'first_name', e.target.value)} />
               <Input placeholder="Nachname" value={contact.last_name || ''} onChange={(e) => updateContact(index, 'last_name', e.target.value)} />
               <select value={contact.function || 'other'} onChange={(e) => updateContact(index, 'function', e.target.value)}
@@ -52,7 +59,7 @@ const CustomerContactsSection = ({
             <div key={index} className="border border-gray-200 rounded-lg p-4">
               <div className="flex justify-between items-start">
                 <div>
-                  <h4 className="font-medium">{contactName(contact)}</h4>
+                  <h4 className="font-medium">{[salutationLabel(contact.salutation), contactName(contact)].filter(Boolean).join(' ')}</h4>
                   <p className="text-sm text-gray-600">{contactFunctionLabel(contact.function)}</p>
                 </div>
                 <div className="text-right text-sm text-gray-600">

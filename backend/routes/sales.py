@@ -43,7 +43,7 @@ from .helpers import (
     markiere_versendet, protokoll, protokolliere, protokolliere_viele,
     pruefe_empfaenger,
     laufzettel_zu_beleg,
-    empfaenger_liste, pruefe_empfaenger_liste,
+    empfaenger_liste, erlaubte_adressen, pruefe_empfaenger_liste,
     assert_ordner_zuweisbar, Ordnerart, ordner_routen,
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
@@ -2082,16 +2082,23 @@ async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_cu
     return inline_pdf(pdf, f"Angebot_{quote['quote_number']}.pdf")
 
 
-async def render_quote_email(db, doc: dict, language: str, message: str):
-    """E-Mail-HTML für Angebot bzw. Auftragsbestätigung aufbauen.
+async def render_quote_email(db, doc: dict, language: str, message: str, *,
+                             belegart: str, current_user: User, empfaenger=()):
+    """E-Mail-HTML für Angebot bzw. Auftragsbestätigung aufbauen (CLAUDE.md 5.9c).
 
     Wird von **Versand und Vorschau** genutzt – sonst zeigt die Vorschau
-    irgendwann etwas anderes, als tatsächlich rausgeht.
+    irgendwann etwas anderes, als tatsächlich rausgeht. Beide geben deshalb
+    auch die Empfänger (für die Anrede) und den Absender (für die Signatur)
+    mit.
+
+    ``belegart`` ist ``"quote"`` oder ``"confirmation"``.
 
     Liefert ``(html, templates_map, customer_data)``; die Aufrufer im
-    Versandweg nutzen ``templates_map`` gleich für das PDF weiter.
+    Versandweg nutzen ``templates_map`` gleich für das PDF weiter. Die Mail
+    selbst braucht die Templates nicht mehr – sie führt keine Positionen.
     """
     from services import email_service
+    from services.email_service import signatur
     from .helpers import load_templates_for_items
 
     customer_data = None
@@ -2103,19 +2110,41 @@ async def render_quote_email(db, doc: dict, language: str, message: str):
         email_service.set_company_name(company_settings.get("company_name", "Business Central"))
 
     templates_map = await load_templates_for_items(doc.get("items") or [])
-    email_service.set_templates_data(templates_map)
 
-    html = email_service.generate_quote_email_html(
-        doc, customer_data, language=language, custom_message=message,
+    # Eine Kollegin in Kopie macht aus "Sehr geehrte Frau ..." keine
+    # Sammelanrede: interne Adressen zählen für die Anrede nicht mit. Nur
+    # nötig, wenn es überhaupt mehr als einen Empfänger gibt.
+    interne = ()
+    if len(empfaenger) > 1:
+        _, _, interne = await erlaubte_adressen(db)
+
+    html = email_service.generate_customer_email_html(
+        belegart, customer_data, language=language, custom_message=message,
+        empfaenger=empfaenger, interne=interne,
+        signatur_html=signatur(current_user, company_settings),
     )
     return html, templates_map, customer_data
+
+
+def _vorschau_empfaenger(preview_data: dict) -> list:
+    """Die Empfänger einer Vorschau: dieselbe Form wie beim Versand
+    (``recipient_emails`` als Liste, sonst ``recipient_email``), aber ohne
+    Pflicht und ohne Prüfung – die Vorschau verschickt nichts und darf auch
+    ohne Empfänger laufen. Sie bestimmen nur die Anrede."""
+    roh = preview_data.get("recipient_emails")
+    if roh is None:
+        roh = [preview_data.get("recipient_email")]
+    elif not isinstance(roh, list):
+        raise HTTPException(status_code=422, detail="recipient_emails muss eine Liste sein")
+    return [a.strip() for a in roh if isinstance(a, str) and a.strip()]
 
 
 @router.post("/sales-quotes/{quote_id}/email-preview")
 async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(default={}), current_user: User = Depends(get_current_user)):
     """Angebots-E-Mail rendern, ohne zu versenden.
 
-    Body: ``{"language": "de", "message": "..."}``
+    Body: ``{"language": "de", "message": "...", "recipient_emails": [...]}`` –
+    die Empfänger bestimmen die Anrede wie beim Versand (CLAUDE.md 5.9c).
     """
     db = get_db()
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
@@ -2124,7 +2153,9 @@ async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(def
 
     language = preview_data.get("language", "de")
     message = preview_data.get("message", "")
-    html, _, _ = await render_quote_email(db, quote, language, message)
+    html, _, _ = await render_quote_email(
+        db, quote, language, message, belegart="quote", current_user=current_user,
+        empfaenger=_vorschau_empfaenger(preview_data))
     return {
         "subject": preview_data.get("subject") or f"Angebot {quote.get('quote_number', '')}",
         "html": html,
@@ -2165,7 +2196,9 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         pdf_service.set_company_info(company_settings)
 
     # E-Mail-HTML über denselben Helper wie die Vorschau
-    html_content, templates_map, customer_data = await render_quote_email(db, quote, language, message)
+    html_content, templates_map, customer_data = await render_quote_email(
+        db, quote, language, message, belegart="quote", current_user=current_user,
+        empfaenger=recipient_emails)
 
     # Load translation data for non-German PDFs
     if language != "de":
@@ -2887,7 +2920,11 @@ async def get_order_confirmation_pdf(confirmation_id: str, current_user: User = 
 
 @router.post("/order-confirmations/{confirmation_id}/email-preview")
 async def preview_order_confirmation_email(confirmation_id: str, preview_data: dict = Body(default={}), current_user: User = Depends(get_current_user)):
-    """AB-E-Mail rendern, ohne zu versenden. Body: ``{"language", "message"}``"""
+    """AB-E-Mail rendern, ohne zu versenden.
+
+    Body: ``{"language", "message", "recipient_emails"}`` – die Empfänger
+    bestimmen die Anrede wie beim Versand (CLAUDE.md 5.9c).
+    """
     db = get_db()
     confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
     if not confirmation:
@@ -2895,7 +2932,9 @@ async def preview_order_confirmation_email(confirmation_id: str, preview_data: d
 
     language = preview_data.get("language", "de")
     message = preview_data.get("message", "")
-    html, _, _ = await render_quote_email(db, confirmation, language, message)
+    html, _, _ = await render_quote_email(
+        db, confirmation, language, message, belegart="confirmation",
+        current_user=current_user, empfaenger=_vorschau_empfaenger(preview_data))
     number = confirmation.get("confirmation_number", "")
     return {
         "subject": preview_data.get("subject") or f"Auftragsbestätigung {number}",
@@ -2935,7 +2974,9 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
         pdf_service.set_company_info(company_settings)
 
     # E-Mail-HTML über denselben Helper wie die Vorschau
-    html_content, templates_map, customer_data = await render_quote_email(db, confirmation, language, message)
+    html_content, templates_map, customer_data = await render_quote_email(
+        db, confirmation, language, message, belegart="confirmation",
+        current_user=current_user, empfaenger=recipient_emails)
 
     product_settings = await db.product_settings.find_one({}, {"_id": 0})
     business_rules = await db.business_rules.find_one({}, {"_id": 0}) or {}

@@ -14,7 +14,8 @@ import { Button } from '../ui/button';
  *
  * Props:
  *  - apiClient, endpoint: POST-Ziel der Vorschau
- *  - payload: { language, message, subject } — der aktuelle Formularstand
+ *  - payload: { language, message, subject } — der aktuelle Formularstand;
+ *    Angebot und AB schicken dazu `recipient_emails` mit (Anrede, CLAUDE.md §5.9c)
  *  - disabled: Button sperren (z. B. während des Versands)
  */
 const EmailPreviewPanel = ({ apiClient, endpoint, payload, disabled = false }) => {

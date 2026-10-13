@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { Textarea } from '../ui/textarea';
 import { useToast } from '../../hooks/use-toast';
 import { User, Mail, Lock, Save } from 'lucide-react';
 import AuskunftButton from '../shared/AuskunftButton';
@@ -24,11 +25,17 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
   // also wird sie hier geholt. `GET /users/{id}` ist fuer den eigenen Zugang
   // erlaubt.
   const [email, setEmail] = useState('');
+  // Die E-Mail-Signatur (CLAUDE.md §5.9c) kommt aus demselben Abruf.
+  const [signatur, setSignatur] = useState('');
   useEffect(() => {
     if (!user?.id) return;
     let abgebrochen = false;
     apiClient.get(`/users/${user.id}`)
-      .then((res) => { if (!abgebrochen) setEmail(res.data?.email || ''); })
+      .then((res) => {
+        if (abgebrochen) return;
+        setEmail(res.data?.email || '');
+        setSignatur(res.data?.email_signature || '');
+      })
       .catch(() => { /* Ohne Adresse bleibt das Feld leer - kein Grund fuer einen Fehler. */ });
     return () => { abgebrochen = true; };
   }, [apiClient, user?.id]);
@@ -40,10 +47,14 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
       // `PUT /users/{id}` ist Admin-only — für einen Mitarbeiter endete das
       // Speichern hier immer in einem 403 (AUDIT.md #22). Der eigene Name
       // läuft über `PATCH /users/me`, Rolle und Rechte bleiben dort außen vor.
-      await apiClient.patch('/users/me', {
+      // Die Signatur steht unter Angebots- und AB-Mails; leer heißt: Name
+      // und Firmendaten (Rückfall im Server, CLAUDE.md §5.9c).
+      const res = await apiClient.patch('/users/me', {
         first_name: profileForm.first_name,
-        last_name: profileForm.last_name
+        last_name: profileForm.last_name,
+        email_signature: signatur.trim() ? signatur : null
       });
+      setSignatur(res.data?.email_signature || '');
       if (onUserUpdate) onUserUpdate({ first_name: profileForm.first_name, last_name: profileForm.last_name });
       toast({ title: "Erfolg", description: "Profil gespeichert" });
     } catch (error) {
@@ -148,6 +159,20 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
                   data-testid="profile-last-name"
                 />
               </div>
+            </div>
+            <div>
+              <label className="form-label" htmlFor="profile-email-signature">E-Mail-Signatur</label>
+              <Textarea
+                id="profile-email-signature"
+                value={signatur}
+                onChange={(e) => setSignatur(e.target.value)}
+                rows={5}
+                maxLength={2000}
+                data-testid="profile-email-signature"
+              />
+              <p className="text-xs text-gray-500 mt-1">
+                Steht unter Angebots- und AB-Mails; leer = Name, Firma, Telefon, E-Mail, Website aus den Firmendaten.
+              </p>
             </div>
             <div className="flex items-center gap-4">
               <Button type="submit" disabled={loading} data-testid="save-profile-btn">
