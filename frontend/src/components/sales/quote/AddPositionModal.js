@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
-import { Info, Plus, X } from 'lucide-react';
+import { Info, Plus, Trash2, X } from 'lucide-react';
 import { matchArticles } from '../../shared/articleSearch';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import { mitGewicht, gewichtGerechnet, describeWeightCalculation } from '../salesinquiry/InquiryFormHelpers';
@@ -9,8 +9,9 @@ import {
   zusatzmasse, hatMaterial, hatDruck, templateVorbelegung, neuePosition, formAusVariante,
 } from '../../shared/articleFields';
 
+const neueStaffel = () => ({ _uid: crypto.randomUUID(), quantity: '', price_per_1000: '' });
+
 const INITIAL_FORM = {
-  quantity: '', price_per_1000: '',
   material: '', material_thickness: '', material_look: '', compound_materials: [],
   width: '', length: '', weight_per_1000: '',
   bottom_width: '', bottom_fold: '', header_size: '', side_pocket: '', folds: '', flap: '',
@@ -27,12 +28,18 @@ const variantLabel = (v) => v.article_number_7 || v.name || '';
  * Produkt hat, Material und Druck nur, wenn es sie erfasst, darunter das
  * Produkt-Template. Bis 2026-10-07 waren alle Maße fest verdrahtet und das
  * Template fehlte ganz — die Position kam ohne `template_values` an.
+ *
+ * Mengen als Staffeln (seit 2026-10-12): die erste Zeile ist die Menge, jede
+ * weitere eine Staffelmenge mit eigenem VK. Ab zwei Mengen baut
+ * `neuePosition` daraus `staffed_prices` und je Menge eine Variante, wie beim
+ * Neuanlegen. Vorher ging hier nur eine Menge.
  */
 const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, articles, productSettings, weightRules, editForm, onDataRefresh }) => {
   const [articleSearch, setArticleSearch] = useState('');
   const [selectedArticle, setSelectedArticle] = useState(null);
   const [selectedVariant, setSelectedVariant] = useState(null);
   const [form, setForm] = useState({ ...INITIAL_FORM });
+  const [staffeln, setStaffeln] = useState(() => [neueStaffel()]);
   const [template, setTemplate] = useState(null);
   const [templateLoading, setTemplateLoading] = useState(false);
   const [templateFelder, setTemplateFelder] = useState(null);
@@ -62,6 +69,7 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
     setSelectedArticle(null);
     setSelectedVariant(null);
     setForm({ ...INITIAL_FORM });
+    setStaffeln([neueStaffel()]);
     onClose();
   };
 
@@ -72,7 +80,7 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
     // Die Auswahl setzt alle Felder auf einmal - gerechnet wird gleich mit,
     // wie in „Neues Angebot". Bis 2026-10-07 erst bei der nächsten Eingabe.
     setForm((prev) => gewichtGerechnet(
-      { ...INITIAL_FORM, quantity: prev.quantity, price_per_1000: prev.price_per_1000, ...formAusVariante(variant) },
+      { ...INITIAL_FORM, ...formAusVariante(variant) },
       weightRules, article.name || '',
     ));
   };
@@ -83,6 +91,13 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
     const wert = e.target.value;
     setForm((prev) => mitGewicht({ ...prev, [key]: wert }, key, weightRules, selectedArticle?.name || ''));
   };
+
+  const setStaffel = (index, key) => (e) => {
+    const wert = e.target.value;
+    setStaffeln((prev) => prev.map((s, i) => (i === index ? { ...s, [key]: wert } : s)));
+  };
+  const staffelDazu = () => setStaffeln((prev) => [...prev, neueStaffel()]);
+  const staffelWeg = (index) => setStaffeln((prev) => prev.filter((_, i) => i !== index));
 
   const addPosition = async () => {
     if (!selectedArticle) {
@@ -98,6 +113,7 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
       form,
       template,
       templateFelder,
+      staffeln,
     });
 
     // Eigener Endpunkt statt PUT mit dem ganzen Angebot: der Server vergibt
@@ -195,14 +211,41 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
 
           {selectedArticle && (
             <>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-sm font-medium text-gray-700 block mb-1">Menge (Stück)</label>
-                  <Input type="number" value={form.quantity} onChange={set('quantity')} data-testid="add-pos-quantity" placeholder="z.B. 10000" />
+              {/* Menge und Staffelmengen, je Zeile mit VK/1.000 */}
+              <div data-testid="add-pos-staffeln">
+                <div className="grid grid-cols-[1fr_1fr_2rem] gap-x-4 gap-y-2 items-end">
+                  {staffeln.map((s, i) => (
+                    <React.Fragment key={s._uid}>
+                      <div>
+                        <label className="text-sm font-medium text-gray-700 block mb-1">{i === 0 ? 'Menge (Stück)' : `Staffelmenge ${i + 1} (Stück)`}</label>
+                        <Input type="number" value={s.quantity} onChange={setStaffel(i, 'quantity')}
+                          data-testid={i === 0 ? 'add-pos-quantity' : `add-pos-staffel-${i}-quantity`} placeholder="z.B. 10000" />
+                      </div>
+                      <div>
+                        <label className="text-sm font-medium text-gray-700 block mb-1">Preis pro 1.000 Stk. (€)</label>
+                        <Input type="number" step="0.01" value={s.price_per_1000} onChange={setStaffel(i, 'price_per_1000')}
+                          data-testid={i === 0 ? 'add-pos-total-price' : `add-pos-staffel-${i}-price`} placeholder="z.B. 50.00" />
+                      </div>
+                      <div className="pb-2">
+                        {i > 0 && (
+                          <button type="button" onClick={() => staffelWeg(i)} className="text-gray-400 hover:text-red-500"
+                            title="Staffelmenge entfernen" data-testid={`add-pos-staffel-${i}-remove`}>
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </React.Fragment>
+                  ))}
                 </div>
-                <div>
-                  <label className="text-sm font-medium text-gray-700 block mb-1">Preis pro 1.000 Stk. (€)</label>
-                  <Input type="number" step="0.01" value={form.price_per_1000} onChange={set('price_per_1000')} data-testid="add-pos-total-price" placeholder="z.B. 50.00" />
+                <div className="flex items-center gap-3 mt-2">
+                  <Button type="button" variant="outline" size="sm" onClick={staffelDazu} data-testid="add-pos-staffel-add">
+                    <Plus className="h-3.5 w-3.5 mr-1" />Staffelmenge
+                  </Button>
+                  {staffeln.length > 1 && (
+                    <span className="text-xs text-gray-500">
+                      Je Menge entsteht eine Zeile in der Artikeltabelle; EK und Lieferant dort im Bearbeiten-Modus.
+                    </span>
+                  )}
                 </div>
               </div>
 

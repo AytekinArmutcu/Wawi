@@ -227,7 +227,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
 | `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal`, `ArticlesPage` |
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
-| `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
+| `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition`, `staffelnBereinigt` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird, samt Staffelmengen | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
 | `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
 | `StaffelmengenFeld.jsx` | Staffelmengen einer Position: Eingabe in Tausend, gespeichert in Stück, erste Zeile = Menge (§5.1b) | `InquiryPositionForm` (Verkaufsanfrage), `purchase-inquiries/InquiryPositionCard` (Einkaufsanfrage) |
@@ -345,6 +345,13 @@ nehmen keine Position mehr an (409). Vorher schickte der Dialog das ganze
 Angebot per `PUT` — dort entsteht **kein** Artikel. Im Bearbeiten-Modus der
 Detailseite ist der Knopf gesperrt, sonst verwürfe das Neuladen ungespeicherte
 Änderungen bzw. das spätere Speichern die neue Position.
+**Staffelmengen** gehen dort seit 2026-10-12 auch: die erste Zeile ist die
+Menge, jede weitere eine Staffel mit eigenem VK. Ab zwei Mengen baut
+`articleFields.neuePosition` `staffed_prices` und je Menge eine Variante
+(Aufbau wie `generateVariants`, VK in `selected_vk_per_1000`, auch ohne
+Material); EK und Lieferant kommen im Bearbeiten-Modus dazu. Eine Menge
+bleibt eine einfache Position. Staffeln einer **bestehenden** Position
+lassen sich weiter nicht ändern.
 
 Die Direktanlage geht, weil **kein** Folgeschritt auf `sales_inquiries` zugreift —
 Freigabe, PDF, E-Mail, AB und Bestellung kommen ohne Anfrage aus. Zu beachten:
@@ -406,6 +413,21 @@ ein Abbruch hinterlässt keinen Beleg und keine Lücke im Nummernkreis. Details:
   Positionsanhänge über `POST /customer-files/{id}/copy` in die Ablage des neuen
   Kunden — ohne das hingen sie am Beleg, wären aber in dessen Druckdaten
   unsichtbar (gleiche Logik wie beim Bestellimport in `useSalesInquiries`).
+- **Schon bestellt? Dann als Kopie neu bestellen** (seit 2026-10-12). Zu
+  einem Angebot gibt es nur einen Bestellsatz (`convert-to-purchase-order` →
+  409, AUDIT.md #12). „Weiterreichen → Bestellung" bietet stattdessen
+  `POST /sales-quotes/{id}/copy-for-new-order` an: eine Kopie nach denselben
+  Regeln wie oben, aber **am Server** gebaut (`KOPIE_OHNE`,
+  `_kopierte_position`) und über `create_sales_quote` angelegt — also mit
+  dessen Prüfungen (inaktiver Kunde, Nummer erst nach der Validierung). Die
+  Kopie ist Entwurf ohne Freigabe; die Detailseite öffnet über
+  `?freigeben=bestellen` den Freigabe-Dialog und bestellt danach über den
+  normalen Weg (`ApprovalModal.onApproved`). `vorherige_bestellungen` an der
+  Kopie und `_herkunft_der_bestellung` an deren Bestellung sind **nur
+  interne** Hinweise, nicht auf PDF und Mail an den Lieferanten. Am Original
+  ändert sich nichts; es zeigt seine Kopien über `GET /sales-quotes/{id}/copies`
+  (beim Lesen ermittelt). Verlangt `can_create_sales`, gesperrt für
+  zusammengeführte und stornierte Angebote und ohne bestehende Bestellung.
 - **Die übernommenen Varianten dürfen nicht neu erzeugt werden**: `loadTemplateQuote`
   belegt `variantSigRef` und den Orphan-Cache vor, sonst liefe der
   Regenerierungs-Effekt einmal los und ersetzte die geladenen Varianten samt

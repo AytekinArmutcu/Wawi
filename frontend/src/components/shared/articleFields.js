@@ -79,6 +79,49 @@ const zahl = (wert) => {
 };
 
 /**
+ * Staffelmengen aus dem Dialog: ganze Mengen über 0, jede nur einmal (die
+ * erste zählt), mit optionalem VK je 1.000. Leere Zeilen fallen weg.
+ */
+export const staffelnBereinigt = (staffeln) => {
+  const gesehen = new Set();
+  const aus = [];
+  (staffeln || []).forEach((s) => {
+    const menge = Math.round(zahl(s && s.quantity) || 0);
+    if (menge <= 0 || gesehen.has(menge)) return;
+    gesehen.add(menge);
+    const vk = zahl(s.price_per_1000);
+    aus.push({ quantity: menge, price_per_1000: vk && vk > 0 ? vk : null });
+  });
+  return aus;
+};
+
+/**
+ * Je Staffelmenge eine Variante, im Aufbau wie
+ * `purchase/inquiry/VariantsTable.generateVariants` (Menge × Material, hier
+ * ohne Materialalternativen) - die Detailseite zeigt sie in der
+ * Artikeltabelle, dort kommen EK und Lieferant dazu. Anders als dort auch
+ * ohne Material: sonst gäbe es für ein Produkt ohne Material keinen VK je
+ * Menge. Der eingegebene VK steht in `selected_vk_per_1000`.
+ */
+const staffelVarianten = (position, staffeln) => staffeln.map((s) => ({
+  material: position.material,
+  material_thickness: position.material_thickness,
+  compound_materials: position.compound_materials,
+  quantity: s.quantity,
+  is_base: s.quantity === position.quantity,
+  label: `${s.quantity.toLocaleString('de-DE')} Stk`,
+  supplier_id: null,
+  supplier_name: null,
+  purchase_price_per_1000: null,
+  delivery_time_min: null,
+  delivery_time_max: null,
+  selected_vk_per_1000: s.price_per_1000,
+  supplier_delivery_time_min: null,
+  supplier_delivery_time_max: null,
+  price_calculation: null,
+}));
+
+/**
  * Die neue Angebotsposition aus Produkt, Artikel, Template und Formular.
  *
  * Was das Produkt nicht hat, wird nicht gespeichert: ein abgeschaltetes
@@ -88,9 +131,14 @@ const zahl = (wert) => {
  */
 export const neuePosition = ({
   id, positionNumber, article, variant = null, form = {}, template = null, templateFelder = null,
+  staffeln = null,
 }) => {
-  const menge = zahl(form.quantity) || 0;
-  const preisJe1000 = zahl(form.price_per_1000) || 0;
+  // Mit Staffeln (seit 2026-10-12) ist die erste die Menge, wie beim
+  // Neuanlegen (`useQuoteForm.positionQuantity`); ohne gilt das Formular.
+  const mengen = staffeln ? staffelnBereinigt(staffeln) : [];
+  const erste = mengen[0] || null;
+  const menge = erste ? erste.quantity : (zahl(form.quantity) || 0);
+  const preisJe1000 = (erste && erste.price_per_1000) || zahl(form.price_per_1000) || 0;
   const material = hatMaterial(article);
   const druck = hatDruck(article);
   // `templateFelder`: was im Dialog im Template steht; ohne die Vorbelegung.
@@ -126,6 +174,12 @@ export const neuePosition = ({
   ZUSATZMASSE.forEach((m) => {
     position[m.key] = erlaubt.has(m.key) ? zahl(form[m.key]) : null;
   });
+  // Eine Menge bleibt eine einfache Position; erst ab zwei gibt es Staffeln
+  // und je Menge eine Variante.
+  if (mengen.length > 1) {
+    position.staffed_prices = mengen.map((s) => ({ quantity: s.quantity }));
+    position.variants = staffelVarianten(position, mengen);
+  }
   return position;
 };
 

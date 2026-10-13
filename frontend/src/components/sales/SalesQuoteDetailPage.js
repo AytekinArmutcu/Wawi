@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { useToast } from '../../hooks/use-toast';
@@ -25,10 +25,12 @@ import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
+import { ladefehler } from '../../utils/ladefehler';
 const SalesQuoteDetailPage = ({ apiClient }) => {
   const { quoteId } = useParams();
   const confirm = useConfirm();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToast();
 
   // Summen über `quote/quoteTotals` — dieselbe Stelle wie `QuoteItemCard` und
@@ -84,6 +86,16 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
     loadData();
     loadNoteTemplates();
   }, [quoteId]);
+
+  // Kopien dieses Angebots (Duplizieren oder „Kopie für neue Bestellung"),
+  // beim Lesen ermittelt.
+  const [kopien, setKopien] = useState([]);
+  useEffect(() => {
+    setKopien([]);
+    apiClient.get(`/sales-quotes/${quoteId}/copies`)
+      .then((res) => setKopien(res.data || []))
+      .catch(ladefehler(toast, 'Die Kopien des Angebots'));
+  }, [quoteId, apiClient, toast]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -211,13 +223,72 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
     }
   };
 
+  // Zu einem Angebot gibt es nur einen Bestellsatz (der Server lehnt einen
+  // zweiten mit 409 ab, AUDIT.md #12). Ist schon bestellt, wird stattdessen
+  // eine Kopie als eigener Vorgang angelegt, neu freigegeben und bestellt
+  // (`copy-for-new-order`, seit 2026-10-12).
+  const bestehendeBestellungen = async () => {
+    try {
+      const res = await apiClient.get(`/check-conversions/sales_quote/${quoteId}`);
+      return (res.data.existing || []).filter((e) => e.type === 'purchase_order' && e.status !== 'cancelled');
+    } catch {
+      return []; /* ohne Auskunft der alte Weg - der Server lehnt einen zweiten Bestellsatz ohnehin ab */
+    }
+  };
+
+  const kopieFuerNeueBestellung = async (bestellungen) => {
+    const nummern = bestellungen.map((b) => b.number).join(', ');
+    const ok = await confirm({
+      title: 'Schon bestellt',
+      description: `Zu ${quote.quote_number} gibt es schon die Bestellung ${nummern}.\n\n`
+        + 'Als Kopie neu anlegen und bestellen? Die Kopie bekommt eine eigene Angebots- und Projektnummer, '
+        + 'wird neu freigegeben, und danach entsteht ihre Bestellung. Am Original ändert sich nichts.',
+      confirmText: 'Kopie anlegen',
+      cancelText: 'Abbrechen',
+    });
+    if (!ok) return;
+    try {
+      const res = await apiClient.post(`/sales-quotes/${quoteId}/copy-for-new-order`);
+      toast({ title: 'Kopie angelegt', description: `${res.data.quote_number} (Kopie von ${quote.quote_number}) - bitte freigeben, danach wird bestellt.` });
+      navigate(`/sales/quotes/${res.data.id}?freigeben=bestellen`);
+    } catch (error) {
+      toast({ title: 'Fehler', description: error.response?.data?.detail || 'Kopie konnte nicht angelegt werden', variant: 'destructive' });
+    }
+  };
+
+  // Nach der Kopie (`?freigeben=bestellen`) den Freigabe-Dialog von selbst
+  // öffnen; ist freigegeben, wird gleich bestellt. Das Flag geht sofort aus
+  // der URL, sonst käme der Dialog bei jedem Reload wieder.
+  const bestellenNachFreigabe = useRef(false);
+  useEffect(() => {
+    if (!quote || searchParams.get('freigeben') !== 'bestellen') return;
+    setSearchParams({}, { replace: true });
+    bestellenNachFreigabe.current = true;
+    setShowApprovalModal(true);
+  }, [quote, searchParams, setSearchParams]);
+
+  const nachFreigabe = async () => {
+    if (!bestellenNachFreigabe.current) return;
+    bestellenNachFreigabe.current = false;
+    await bestellungErzeugen({ zurListe: false });
+  };
+
   const convertToPurchaseOrder = async () => {
+    const bestellungen = await bestehendeBestellungen();
+    if (bestellungen.length > 0) {
+      await kopieFuerNeueBestellung(bestellungen);
+      return;
+    }
     if (!quote.approved) {
       toast({ title: "Nicht freigegeben", description: "Das Angebot muss zuerst freigegeben werden, bevor es an den Einkauf weitergeleitet werden kann.", variant: "destructive", duration: 5000 });
       return;
     }
     const proceed = await checkConversionWarning(apiClient, 'sales_quote', quoteId, 'eine weitere Bestellung', confirm);
     if (!proceed) return;
+    await bestellungErzeugen({ zurListe: true });
+  };
+
+  const bestellungErzeugen = async ({ zurListe }) => {
     try {
       const response = await apiClient.post(`/sales-quotes/${quoteId}/convert-to-purchase-order`);
       const data = response.data;
@@ -233,7 +304,9 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       } else {
         toast({ title: "Erfolg", description: `Einkaufsbestellung ${data.order_number} erstellt${skippedNote}`, duration: skipped.length ? 8000 : undefined });
       }
-      navigate(`/sales/quotes`);
+      // Nach der Freigabe einer Kopie bleibt man auf dem neuen Angebot.
+      if (zurListe) navigate(`/sales/quotes`);
+      else loadData();
     } catch (error) {
       // Der „nur Lagerware"-Fall erklärt sich selbst — die Server-Meldung
       // sagt, wo die Ware stattdessen herkommt.
@@ -358,6 +431,22 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                 >
                   <Copy className="h-3 w-3" />Kopie von {quote.copied_from_quote_number}
                 </button>
+              )}
+              {quote.vorherige_bestellungen?.length > 0 && (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full"
+                  title="Interner Hinweis: zum Original gab es schon diese Bestellung" data-testid="vorherige-bestellungen-badge">
+                  Vorherige Bestellung: {quote.vorherige_bestellungen.join(', ')}
+                </span>
+              )}
+              {kopien.length > 0 && (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full" data-testid="kopien-badge">
+                  <Copy className="h-3 w-3" />Kopien:
+                  {kopien.map((k) => (
+                    <button key={k.id} type="button" onClick={() => navigate(`/sales/quotes/${k.id}`)} className="underline hover:text-amber-900">
+                      {k.quote_number}
+                    </button>
+                  ))}
+                </span>
               )}
               {/* Sammelangebot: `merged_from` steht am Sammelbeleg,
                   `merged_into` an den Quellen (§5.1c). */}
@@ -651,8 +740,8 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
 
       {/* Modals */}
       <NoteTemplateManager show={showTemplateManager} onClose={() => setShowTemplateManager(false)} apiClient={apiClient} toast={toast} onTemplatesChanged={loadNoteTemplates} />
-      <ApprovalModal show={showApprovalModal} onClose={() => setShowApprovalModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} onDataRefresh={loadData}
-        productSettings={productSettings} freiHausSchwelle={freiHausSchwelle} />
+      <ApprovalModal show={showApprovalModal} onClose={() => { setShowApprovalModal(false); bestellenNachFreigabe.current = false; }} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} onDataRefresh={loadData}
+        productSettings={productSettings} freiHausSchwelle={freiHausSchwelle} onApproved={nachFreigabe} />
       <RunningSheetModal show={showRunningSheetModal} onClose={() => setShowRunningSheetModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} onDataRefresh={loadData} />
       <EmailModal show={showEmailModal} onClose={() => setShowEmailModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} onDataRefresh={loadData} />
       <TransportCalculatorModal show={showTransportModal} onClose={() => setShowTransportModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} editing={editing} editForm={editForm} onDataRefresh={loadData} />

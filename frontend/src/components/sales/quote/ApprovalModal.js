@@ -5,7 +5,7 @@ import { taxFactorFromDocument } from '../../../utils/taxRate';
 import { frachtbetrag, recalcTotals } from './quoteTotals';
 
 const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolveProperty,
-                        onDataRefresh, productSettings, freiHausSchwelle }) => {
+                        onDataRefresh, productSettings, freiHausSchwelle, onApproved }) => {
   const [approvalSelections, setApprovalSelections] = useState([]);
   const [templateSchemas, setTemplateSchemas] = useState({});
   // Map: { [itemIndex]: { [fieldKey]: chosenValue } }
@@ -181,6 +181,8 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
       await apiClient.post(`/sales-quotes/${quoteId}/approve`);
 
       toast({ title: "Erfolg", description: `Angebot freigegeben (${selectedCount} Position${selectedCount > 1 ? 'en' : ''})` });
+      // Nach „Kopie für neue Bestellung" bestellt die Detailseite gleich weiter.
+      if (onApproved) await onApproved();
       onClose();
       onDataRefresh();
     } catch (error) {
