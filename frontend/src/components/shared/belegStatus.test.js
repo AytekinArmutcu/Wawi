@@ -58,7 +58,8 @@ describe('StatusBadge', () => {
 describe('Vorgangsstufen', () => {
   it('kennt die Stufen vor dem Angebot', () => {
     expect(vorgangLabel('im_einkauf')).toBe('Im Einkauf');
-    expect(vorgangLabel('angebot_in_arbeit')).toBe('Angebot in Arbeit');
+    expect(vorgangLabel('angefragt')).toBe('Entwurf');
+    expect(vorgangLabel('angebot_in_arbeit')).toBe('Entwurf');
     expect(vorgangKlasse('im_einkauf')).toBe(TON.unterwegs);
     expect(vorgangKlasse('angebot_in_arbeit')).toBe(TON.offen);
   });
