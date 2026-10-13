@@ -2812,17 +2812,22 @@ Bestellung sowie im Projektfenster; der Belegstatus steht klein darunter
 (`shared/BelegStatus.jsx`). Jeder Beleg behält seinen **eigenen** Status; der
 Stand sagt, wie weit der ganze Vorgang unter der Projektnummer ist:
 
-angefragt → im Einkauf → Angebot in Arbeit → angeboten → freigegeben →
+`angefragt` → `im_einkauf` → `angebot_in_arbeit` → angeboten → freigegeben →
 bestellt → teilgeliefert/geliefert → berechnet/überfällig → bezahlt, dazu
 abgelehnt und zusammengeführt. Die Reihenfolge der Schlüssel in
 `vorgang.STUFEN` ist die Treppe, das Frontend sortiert danach.
 
+- **Beide Entwurfsstufen heißen „Entwurf“** (`angefragt` und
+  `angebot_in_arbeit`, gelb; seit 2026-10-13, vorher „Angefragt“ und
+  „Angebot in Arbeit“): noch nichts ist beim Kunden. Welcher Beleg im
+  Entwurf steht, sagt die Zeile unter der Pille; sortiert wird über den
+  Schlüssel, die Stufen bleiben getrennt.
 - **Vorne entscheiden die Angebote.** Ein aktives Angebot `sent` ist
-  „angeboten“, auch neben einem Entwurf; nur Entwürfe sind „Angebot in
-  Arbeit“; sind alle raus, bleibt es „abgelehnt“/„zusammengeführt“.
+  „angeboten“, auch neben einem Entwurf; nur Entwürfe sind
+  `angebot_in_arbeit`; sind alle raus, bleibt es „abgelehnt“/„zusammengeführt“.
 - **Der Einkauf zählt nur ohne jedes Angebot:** „Im Einkauf“, sobald eine
   Einkaufsanfrage `sent`, `quoted` oder `ordered` ist
-  (`vorgang.EINKAUF_UNTERWEGS`); `draft`/`pending` bleiben „angefragt“.
+  (`vorgang.EINKAUF_UNTERWEGS`); `draft`/`pending` bleiben `angefragt`.
 
 - **Berechnet, nie gespeichert** (`routes/helpers/vorgang.vorgangsstand`,
   `GET /api/vorgaenge?projekte=…`). Den Stand in jeden Beleg zu schreiben hieße,
