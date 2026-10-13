@@ -43,6 +43,11 @@ router = APIRouter()
 #: Zeilenumbrueche zerlegen den Header (AUDIT.md #45).
 _HEADER_UNZULAESSIG = re.compile("[" + re.escape(chr(34) + chr(92) + chr(13) + chr(10) + ";") + "]")
 
+# Typen, die der Browser selbst anzeigt (Präfixvergleich auf den Typ aus
+# `content_type_for_name`). Nur sie gehen `inline` hinaus, siehe
+# `download_customer_file`.
+IM_BROWSER_ANZEIGBAR = ("application/pdf", "image/")
+
 
 async def _get_file_or_404(db, file_id: str, *, with_data: bool = False) -> dict:
     projection = {"_id": 0} if with_data else {"_id": 0, "file_data": 0}
@@ -149,11 +154,19 @@ async def get_customer_file(file_id: str, current_user: User = Depends(get_curre
 
 @router.get("/customer-files/{file_id}/download")
 async def download_customer_file(file_id: str, current_user: User = Depends(get_current_user)):
-    """Datei herunterladen.
+    """Datei ausliefern: PDF und Bilder zum Ansehen, alles andere als Download.
 
-    ``get_current_user`` akzeptiert den JWT auch als ``?token=``-Query-Parameter,
-    weil der Download über Top-Level-Navigation läuft (Blob-Downloads sind im
+    ``get_current_user`` akzeptiert ein Download-Token als ``?token=``, weil
+    der Abruf über Top-Level-Navigation läuft (Blob-Downloads sind im
     Sandbox-Iframe blockiert).
+
+    Druckdaten werden angesehen, nicht abgelegt: die Oberfläche öffnet sie in
+    einem neuen Tab, gespeichert wird bei Bedarf aus dem Viewer des Browsers -
+    wie bei den Beleg-PDFs. Deshalb ``inline`` für die Typen aus
+    ``IM_BROWSER_ANZEIGBAR``. Alles andere bleibt ``attachment``: ein Typ, den
+    der Browser nicht rendert, würde mit ``inline`` ohnehin heruntergeladen.
+    SVG geht als ``application/octet-stream`` hinaus (AUDIT.md #109) und wird
+    so nie als Bild im Kontext der Anwendung geöffnet.
     """
     doc = await _get_file_or_404(get_db(), file_id, with_data=True)
     try:
@@ -171,8 +184,10 @@ async def download_customer_file(file_id: str, current_user: User = Depends(get_
     # einen kaputten Header und speicherte unter irgendetwas.
     ascii_name = filename.encode("ascii", "ignore").decode()
     ascii_name = _HEADER_UNZULAESSIG.sub("_", ascii_name) or "download"
+    media_type = content_type_for_name(filename)
+    art = "inline" if media_type.startswith(IM_BROWSER_ANZEIGBAR) else "attachment"
     disposition = (
-        f'attachment; filename="{ascii_name}"; '
+        f'{art}; filename="{ascii_name}"; '
         f"filename*=UTF-8''{quote(filename)}"
     )
     # Der Typ kommt aus der Endung, nicht aus dem gespeicherten `file_type`
@@ -180,7 +195,7 @@ async def download_customer_file(file_id: str, current_user: User = Depends(get_
     # zusaetzlich, damit auch ohne Caddy nichts als HTML gedeutet wird.
     return Response(
         content=raw,
-        media_type=content_type_for_name(filename),
+        media_type=media_type,
         headers={"Content-Disposition": disposition, "X-Content-Type-Options": "nosniff"},
     )
 

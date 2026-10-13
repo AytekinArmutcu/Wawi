@@ -2963,8 +2963,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   sucht nach jeder Datei-Variante.
   Betroffen sind Angebot, AB, Bestellung, Laufzettel, Rechnung, Gutschrift,
   Mahnung, Lieferschein und die Pickliste. **Echte Dateidownloads bleiben
-  `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien, Frachtdokumente und
-  Kundendateien — die will niemand im Browser ansehen.
+  `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien und Frachtdokumente
+  — die will niemand im Browser ansehen. **Kundendateien** (Druckdaten,
+  Positionsanhänge) gehen seit 2026-10-13 für PDF und Bilder `inline` hinaus
+  (`customer_files.IM_BROWSER_ANZEIGBAR`), alles andere weiter `attachment`:
+  Druckdaten werden angesehen, nicht abgelegt. Die Oberfläche öffnet sie über
+  `utils/downloadAttachment.oeffneAnhang` im neuen Tab.
 - **`dangerouslySetInnerHTML` immer mit `DOMPurify.sanitize(...)`.** Für
   Mail-HTML inline im App-DOM gilt die strengere
   `utils/mailPreview.sanitizeMailPreview` (seit 2026-09-25, AUDIT.md #72):
