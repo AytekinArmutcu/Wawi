@@ -1,5 +1,5 @@
 /**
- * Beim Kunden hinterlegte Dateien — Anzeige, Suche, Download.
+ * Beim Kunden hinterlegte Dateien — Anzeige, Suche, Öffnen im neuen Tab.
  *
  * Die Dateien entstehen beim Upload an einer Beleg-Position (Verkaufsanfrage,
  * Angebot, Auftragsbestätigung, Einkaufsanfrage, Bestellung) und liegen zentral
@@ -12,10 +12,10 @@
  * nur über den API-Endpunkt und nur, solange keine Fundstelle existiert.
  */
 import React from 'react';
-import { Search, Download, FileText, Image as ImageIcon, File as FileIcon } from 'lucide-react';
+import { Search, ExternalLink, FileText, Image as ImageIcon, File as FileIcon } from 'lucide-react';
 import { Input } from '../../ui/input';
 import { Button } from '../../ui/button';
-import { downloadAttachment } from '../../../utils/downloadAttachment';
+import { oeffneAnhang } from '../../../utils/downloadAttachment';
 
 const DOCUMENT_TYPE_FILTERS = [
   { value: '', label: 'Alle Belegarten' },
@@ -141,11 +141,11 @@ const CustomerFilesSection = ({ filesData, loading, query, onQueryChange, typeFi
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => downloadAttachment({ file_id: file.id })}
-                        title={`${file.display_name} herunterladen`}
+                        onClick={() => oeffneAnhang({ file_id: file.id })}
+                        title={`${file.display_name} öffnen`}
                         data-testid={`customer-file-download-${index}`}
                       >
-                        <Download className="h-4 w-4" />
+                        <ExternalLink className="h-4 w-4" />
                       </Button>
                     </td>
                   </tr>

@@ -1,5 +1,5 @@
 /**
- * Positions-Anhänge: hochladen, benennen, herunterladen, entfernen.
+ * Positions-Anhänge: hochladen, benennen, im neuen Tab öffnen, entfernen.
  *
  * Ersetzt die vormals vier separaten Upload-Blöcke in Verkaufsanfrage,
  * Einkaufsanfrage-Formular und Einkaufsanfrage-Detail und bringt die Upload-UI
@@ -12,13 +12,13 @@
  * Upload ab, es entsteht also keine unbenannte Karteileiche in der Ablage.
  */
 import React, { useRef, useState } from 'react';
-import { Paperclip, Upload, Download, Trash2, File as FileIcon, FileText, Image as ImageIcon } from 'lucide-react';
+import { Paperclip, Upload, ExternalLink, Trash2, File as FileIcon, FileText, Image as ImageIcon } from 'lucide-react';
 import { Button } from './../ui/button';
 import { Input } from './../ui/input';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from './../ui/dialog';
-import { downloadAttachment, attachmentLabel } from '../../utils/downloadAttachment';
+import { oeffneAnhang, attachmentLabel } from '../../utils/downloadAttachment';
 import useAttachmentUpload, {
   ATTACHMENT_ACCEPT, MAX_ATTACHMENT_MB, stripExtension,
 } from './useAttachmentUpload';
@@ -162,12 +162,12 @@ const AttachmentUploader = ({
             >
               <button
                 type="button"
-                onClick={(e) => { e.stopPropagation(); downloadAttachment(att); }}
+                onClick={(e) => { e.stopPropagation(); oeffneAnhang(att); }}
                 className="inline-flex items-center gap-1 hover:underline"
                 title={`${attachmentLabel(att)} (${formatFileSize(att.file_size)})`}
                 data-testid={`${testIdPrefix}-download-${i}`}
               >
-                <Download className="h-3 w-3" />
+                <ExternalLink className="h-3 w-3" />
                 {attachmentLabel(att)}
               </button>
               {!readOnly && (
@@ -222,11 +222,11 @@ const AttachmentUploader = ({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={(e) => { e.stopPropagation(); downloadAttachment(att); }}
-                  title={`${attachmentLabel(att)} herunterladen`}
+                  onClick={(e) => { e.stopPropagation(); oeffneAnhang(att); }}
+                  title={`${attachmentLabel(att)} öffnen`}
                   data-testid={`${testIdPrefix}-download-${i}`}
                 >
-                  <Download className="h-4 w-4" />
+                  <ExternalLink className="h-4 w-4" />
                 </Button>
                 {!readOnly && (
                   <Button

@@ -1,6 +1,6 @@
 import React from 'react';
-import { Paperclip, Download, FileText, Image, File } from 'lucide-react';
-import { downloadAttachment, attachmentLabel } from '../../utils/downloadAttachment';
+import { Paperclip, ExternalLink, FileText, Image, File } from 'lucide-react';
+import { oeffneAnhang, attachmentLabel } from '../../utils/downloadAttachment';
 
 const formatFileSize = (bytes) => {
   if (!bytes) return '';
@@ -26,12 +26,12 @@ const AttachmentList = ({ attachments, compact = false }) => {
         {attachments.map((att, i) => (
           <button
             key={att.id || i}
-            onClick={(e) => { e.stopPropagation(); downloadAttachment(att); }}
+            onClick={(e) => { e.stopPropagation(); oeffneAnhang(att); }}
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors cursor-pointer"
             title={`${attachmentLabel(att)} (${formatFileSize(att.file_size)})`}
             data-testid={`attachment-download-${i}`}
           >
-            <Download className="h-3 w-3" />
+            <ExternalLink className="h-3 w-3" />
             {attachmentLabel(att)}
           </button>
         ))}
@@ -53,9 +53,9 @@ const AttachmentList = ({ attachments, compact = false }) => {
           return (
             <button
               key={att.id || i}
-              onClick={(e) => { e.stopPropagation(); downloadAttachment(att); }}
+              onClick={(e) => { e.stopPropagation(); oeffneAnhang(att); }}
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm bg-gray-50 border border-gray-200 hover:bg-blue-50 hover:border-blue-300 transition-colors cursor-pointer group"
-              title={`${attachmentLabel(att)} herunterladen`}
+              title={`${attachmentLabel(att)} öffnen`}
               data-testid={`attachment-download-${i}`}
             >
               <IconComp className="h-4 w-4 text-gray-400 group-hover:text-blue-500" />
@@ -63,7 +63,7 @@ const AttachmentList = ({ attachments, compact = false }) => {
               {att.file_size && (
                 <span className="text-xs text-gray-400">{formatFileSize(att.file_size)}</span>
               )}
-              <Download className="h-3.5 w-3.5 text-gray-300 group-hover:text-blue-500" />
+              <ExternalLink className="h-3.5 w-3.5 text-gray-300 group-hover:text-blue-500" />
             </button>
           );
         })}
