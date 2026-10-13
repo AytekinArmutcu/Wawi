@@ -1251,6 +1251,8 @@ sonst ein Dokument zu einer Bestellung, die es im System noch nicht gibt.
   im UI sagt das, sonst käme sie unangekündigt. Er setzt außerdem das Angebot
   auf „Bestellt" und eine übernommene AB auf „Bestätigt" (§5.14) — beim
   Anlegen des Bestellentwurfs bleibt das Angebot „Freigegeben".
+- Er rechnet außerdem **Versanddatum und Liefertermin** mit dem jetzigen
+  Zeitpunkt neu, soweit sie noch automatisch sind (§5.5f).
 - **Die Vorbedingung „Angebot muss freigegeben sein" wird vor dem Schreiben
   geprüft.** Vorher lief `update_one` zuerst und der `raise` danach: die
   Bestellung stand nach dem 400 auf „bestellt", ohne dass es eine AB gab, und
@@ -1368,6 +1370,99 @@ Drei Stellen schreiben nach `order_confirmations`:
   Unique-Index `confirmation_purchase_order` (je Bestellung eine AB, herrenlose
   ausgenommen) als Netz, vor allem für Bestellungen ohne Angebot. Vorher
   ergaben vier gleichzeitige „Bestellt" vier ABs mit eigener Nummer.
+
+### 5.5f Versanddatum und Liefertermin der Bestellung
+
+Seit 2026-10-13. `convert-to-purchase-order` (Angebot) und
+`POST /purchase-inquiries/{id}/convert-to-order` (Einkaufsanfrage aufs eigene
+Lager) setzen `shipping_date` und `delivery_date` der Bestellung aus der
+Lieferzeit der Positionen; vorher blieben beide leer, und die Liefer-KW kam
+beim Angebot allein aus der Wunsch-KW des Laufzettels. Die Regel steht einmal,
+in `backend/utils/liefertermine.py` (reine Funktionen, ohne DB); die
+Kopffelder beider Wege baut `kopffelder_der_termine`:
+
+- **Gesamt-Lieferzeit einer Position** = `delivery_time_max +
+  supplier_delivery_time_max` in Wochen; fehlt ein `*_max`, gilt das `*_min`
+  daneben, fehlt ein Teil ganz, zählt der andere allein. 0 und leer sind
+  „keine Angabe“ (wie `QuoteItemCard.getCombinedDelivery`), eine angebrochene
+  Woche zählt voll. Gelesen wird an der **Bestellposition**: dort liegen schon
+  die Werte der freigegebenen Variante (`selected_quantity`, §5.4), sonst die
+  der Angebotsposition.
+- **Aus der Einkaufsanfrage** (`convert-to-order`): die Einkaufsposition
+  trägt nur ihre eigene `delivery_time_*`. Die Lieferzeit des Lieferanten
+  kommt aus dem Stamm (`suppliers.delivery_time_*`, einmal je
+  Lieferantengruppe geladen wie in `convert-to-quote`) und steht danach als
+  `supplier_delivery_time_*` an jeder Bestellposition, damit „Bestellt“ damit
+  rechnen kann. Hat die Position `variants`, gilt die Lieferzeit der
+  Variante mit demselben Schlüssel wie in `variantenZuStaffeln.js` –
+  Material und Stärke der Position, ihr Lieferant, die bestellte Menge
+  (`lieferzeit_der_variante`); ohne passende Variante die der Position. Die
+  Varianten selbst gehen nicht in die Bestellung. Eine Wunsch-KW gibt es
+  hier nicht: ohne Lieferzeit bleiben Termine und KW leer.
+- **Je Bestellung die längste** Lieferzeit ihrer Positionen; bei mehreren
+  Lieferanten also je Teilbestellung eine eigene.
+- **Startmontag** nach deutscher Zeit (`zoneinfo` Europe/Berlin; ohne
+  Zeitzonendatenbank, etwa nativ unter Windows ohne `tzdata`, rechnet
+  `_nach_eu_regel` dieselbe Zeit): Montag oder Dienstag **vor** 12:00 →
+  Montag der laufenden Woche, Dienstag ab 12:00 bis Sonntag → Montag der
+  nächsten.
+- **Versanddatum** = Startmontag + N Wochen (immer ein Montag).
+  **Liefertermin** = Freitag der Woche nach dem Versanddatum (beim Montag
+  + 11 Tage). **Liefer-KW** = ISO-Woche des Versanddatums (`kw_aus_datum`,
+  auch im `PUT`). Die Wunsch-KW des Laufzettels gilt nur noch ohne Lieferzeit.
+- Gespeichert als `datetime` um 00:00 UTC, wie ein Datum aus dem Formular.
+
+| Bestellt (deutsche Zeit) | Lieferzeit | Versand | KW | Liefertermin |
+|---|---|---|---|---|
+| Di 13.10.2026 10:00 | 6 Wo. | Mo 23.11.2026 | 48 | Fr 04.12.2026 |
+| Di 13.10.2026 14:00 | 6 Wo. | Mo 30.11.2026 | 49 | Fr 11.12.2026 |
+| Fr 16.10.2026 | 6 Wo. | Mo 30.11.2026 | 49 | Fr 11.12.2026 |
+| Mo 19.10.2026 16:00 | 6 Wo. | Mo 30.11.2026 | 49 | Fr 11.12.2026 |
+| Di 15.12.2026 10:00 | 2 Wo. | Mo 28.12.2026 | 53/2026 | Fr 08.01.2027 |
+
+**Kennzeichen** `shipping_date_auto`/`delivery_date_auto` am Bestellkopf (im
+Modell `PurchaseOrder`, **nicht** in `PurchaseOrderUpdate` — nur der Server
+setzt sie; fehlt das Feld, gilt der Termin als von Hand).
+
+- **Beim Anlegen** beide `True`, auch **ohne** Lieferzeit: von Hand ist dann
+  nichts gesetzt, und trägt eine Position bis „Bestellt" doch eine (etwa nach
+  einem Lieferantenwechsel), rechnet „Bestellt" die Termine aus.
+- **`PUT` von Hand** (`termine_aus_formular`): weicht das Versanddatum vom
+  gespeicherten ab → `shipping_date_auto = False`, die KW folgt, ein noch
+  automatischer Liefertermin folgt (Freitag der Folgewoche). Weicht der
+  Liefertermin ab → `delivery_date_auto = False` — außer er ist genau der
+  Wert, den die Automatik zum neuen Versanddatum ergäbe (den schlägt die
+  Detailseite vor). Unverändert mitgeschickt ändert nichts; die Detailseite
+  schickt beim Speichern immer beide.
+- **„Bestellt"** (`termine_bei_bestellt`): nur beim Wechsel aus `draft`/
+  `pending` auf `ordered` (`TERMINE_NEU_BEI_BESTELLT_AUS`). Ein Speichern
+  einer schon bestellten Bestellung schickt `ordered` unverändert mit und
+  verschiebt nichts. Neu gerechnet wird nur, was noch `_auto` ist: das
+  Versanddatum aus jetzt + Lieferzeit (ohne Lieferzeit bleibt es stehen),
+  danach ein automatischer Liefertermin aus dem gültigen Versanddatum.
+- **Nicht betroffen:** `quick-create` (Schnellanlage, Nachbestellen) – dort
+  fragt der Dialog die Liefer-KW selbst ab.
+
+**Gespiegelt** ist nur der Liefertermin: `frontend/src/utils/liefertermine.js`
+schlägt ihn in `purchase-order-detail/DeliveryDetailsCard` beim Ändern des
+Versanddatums vor, solange `delivery_date_auto` gilt und der Nutzer ihn in
+dieser Bearbeitung nicht selbst angefasst hat. Darunter steht grau
+„automatisch aus der Lieferzeit berechnet“ bzw. „von Hand gesetzt“.
+`tests/test_liefertermine.py` vergleicht beide Seiten über Node;
+`tests/test_bestellung_liefertermine.py` geht den Weg durch die API.
+
+**Die KW-Verschiebung zieht das Versanddatum mit**
+(`termine_bei_kw_verschiebung`): `PUT /warehouse/incoming/shift-item` und
+`PUT /production-plan/{id}` setzen das Versanddatum auf den Montag der neuen
+ISO-Woche, `shipping_date_auto = False` (eine Entscheidung von Hand), die KW wie
+bisher, und ein automatischer Liefertermin folgt; einer von Hand bleibt. Grund:
+Produktionsplan und Zulauf lesen zuerst `shipping_date`
+(`utils/kalenderwoche.liefer_kw`), eine Verschiebung nur der KW sähe man dort
+nicht. Eine KW, die es im Jahr nicht gibt (KW 53/2027), ist ein 422. Der
+Produktionsplan schickt beim Speichern das ganze Formular; nur eine KW, die von
+der angezeigten der Zeile abweicht (`_kw_der_zeile`: Suffix der Lieferzeile,
+sonst `liefer_kw` mit Rückfall auf die laufende Woche), ist eine Verschiebung.
+Fehlt das Jahr, gilt das bisherige.
 
 ### 5.6 Umsatzsteuer, Rechnungs-PDF und E-Rechnung
 
@@ -2812,17 +2907,22 @@ Bestellung sowie im Projektfenster; der Belegstatus steht klein darunter
 (`shared/BelegStatus.jsx`). Jeder Beleg behält seinen **eigenen** Status; der
 Stand sagt, wie weit der ganze Vorgang unter der Projektnummer ist:
 
-angefragt → im Einkauf → Angebot in Arbeit → angeboten → freigegeben →
+`angefragt` → `im_einkauf` → `angebot_in_arbeit` → angeboten → freigegeben →
 bestellt → teilgeliefert/geliefert → berechnet/überfällig → bezahlt, dazu
 abgelehnt und zusammengeführt. Die Reihenfolge der Schlüssel in
 `vorgang.STUFEN` ist die Treppe, das Frontend sortiert danach.
 
+- **Beide Entwurfsstufen heißen „Entwurf“** (`angefragt` und
+  `angebot_in_arbeit`, gelb; seit 2026-10-13, vorher „Angefragt“ und
+  „Angebot in Arbeit“): noch nichts ist beim Kunden. Welcher Beleg im
+  Entwurf steht, sagt die Zeile unter der Pille; sortiert wird über den
+  Schlüssel, die Stufen bleiben getrennt.
 - **Vorne entscheiden die Angebote.** Ein aktives Angebot `sent` ist
-  „angeboten“, auch neben einem Entwurf; nur Entwürfe sind „Angebot in
-  Arbeit“; sind alle raus, bleibt es „abgelehnt“/„zusammengeführt“.
+  „angeboten“, auch neben einem Entwurf; nur Entwürfe sind
+  `angebot_in_arbeit`; sind alle raus, bleibt es „abgelehnt“/„zusammengeführt“.
 - **Der Einkauf zählt nur ohne jedes Angebot:** „Im Einkauf“, sobald eine
   Einkaufsanfrage `sent`, `quoted` oder `ordered` ist
-  (`vorgang.EINKAUF_UNTERWEGS`); `draft`/`pending` bleiben „angefragt“.
+  (`vorgang.EINKAUF_UNTERWEGS`); `draft`/`pending` bleiben `angefragt`.
 
 - **Berechnet, nie gespeichert** (`routes/helpers/vorgang.vorgangsstand`,
   `GET /api/vorgaenge?projekte=…`). Den Stand in jeden Beleg zu schreiben hieße,
@@ -2958,8 +3058,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   sucht nach jeder Datei-Variante.
   Betroffen sind Angebot, AB, Bestellung, Laufzettel, Rechnung, Gutschrift,
   Mahnung, Lieferschein und die Pickliste. **Echte Dateidownloads bleiben
-  `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien, Frachtdokumente und
-  Kundendateien — die will niemand im Browser ansehen.
+  `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien und Frachtdokumente
+  — die will niemand im Browser ansehen. **Kundendateien** (Druckdaten,
+  Positionsanhänge) gehen seit 2026-10-13 für PDF und Bilder `inline` hinaus
+  (`customer_files.IM_BROWSER_ANZEIGBAR`), alles andere weiter `attachment`:
+  Druckdaten werden angesehen, nicht abgelegt. Die Oberfläche öffnet sie über
+  `utils/downloadAttachment.oeffneAnhang` im neuen Tab.
 - **`dangerouslySetInnerHTML` immer mit `DOMPurify.sanitize(...)`.** Für
   Mail-HTML inline im App-DOM gilt die strengere
   `utils/mailPreview.sanitizeMailPreview` (seit 2026-09-25, AUDIT.md #72):
@@ -2975,6 +3079,8 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   DATEV-Kontenvorbelegung (`routes/helpers/datev.py` ↔ `settings/BusinessRulesPage.js`)
   und die Transportkombinationen (`services/transport_kombinationen.py` ↔
   `sales/quote/transportKombinationen.js`, hier ist das **JS die Vorlage**)
+  und der Liefertermin der Bestellung (`utils/liefertermine.liefertermin` ↔
+  `frontend/src/utils/liefertermine.js`, §5.5f)
   existieren doppelt. Änderungen immer beidseitig.
 - **Zahlen an die Make-Webhooks gehen als Text mit Komma** (seit
   2026-09-28): „12,5“ statt 12.5. Preiskalkulation über

@@ -73,9 +73,11 @@ export const STATUS = {
  * der Übersichten (`vorgangRang`).
  */
 export const VORGANG = {
-  angefragt: ['Angefragt', 'offen'],
+  // Beide Entwurfsstufen heißen gleich (seit 2026-10-13): noch nichts ist beim
+  // Kunden. Welcher Beleg im Entwurf steht, sagt die Zeile unter der Pille.
+  angefragt: ['Entwurf', 'offen'],
   im_einkauf: ['Im Einkauf', 'unterwegs'],
-  angebot_in_arbeit: ['Angebot in Arbeit', 'offen'],
+  angebot_in_arbeit: ['Entwurf', 'offen'],
   angeboten: ['Angeboten', 'unterwegs'],
   freigegeben: ['Freigegeben', 'zugesagt'],
   bestellt: ['Bestellt', 'bestellt'],

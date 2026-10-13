@@ -13,6 +13,7 @@ from pymongo import ReturnDocument
 
 from models import User
 from utils.laufzettel import etiketten_text
+from utils.liefertermine import termine_bei_kw_verschiebung
 from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers.versandschutz import Versandschutz, versandschutz
@@ -1083,6 +1084,14 @@ async def shift_item_week(data: dict = Body(...), current_user: User = Depends(g
     old_week = order.get("delivery_week")
     old_year = order.get("delivery_year")
     new_week, new_year = _kalenderwoche(data.get("new_week"), data.get("new_year"))
+    # Das Versanddatum geht mit (CLAUDE.md 5.5f): Produktionsplan und Zulauf
+    # lesen zuerst `shipping_date`, eine Verschiebung nur der KW saehe man
+    # dort nicht.
+    try:
+        termine = termine_bei_kw_verschiebung(order, new_week, new_year)
+    except ValueError:
+        raise HTTPException(status_code=422,
+                            detail=f"KW {new_week} gibt es im Jahr {new_year} nicht")
     reason = data.get("reason", "")
     
     note = f"Verschoben von KW {old_week}/{old_year} nach KW {new_week}/{new_year}"
@@ -1098,8 +1107,7 @@ async def shift_item_week(data: dict = Body(...), current_user: User = Depends(g
     await db.purchase_orders.update_one(
         {"id": order_id},
         {"$set": {
-            "delivery_week": new_week,
-            "delivery_year": new_year,
+            **termine,
             "notes": updated_notes,
             "updated_at": datetime.now(timezone.utc).isoformat()
         }}

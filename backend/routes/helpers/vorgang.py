@@ -135,12 +135,15 @@ async def angebote_der_bestellung(db, order: dict) -> list[str]:
 #: Schluessel ist die Treppe** - die Oberflaeche sortiert danach und faerbt die
 #: Stufen ueber `shared/belegStatus.js` (`VORGANG`). Seit 2026-10-13 ist der
 #: Vorgang dort die Statuspille jedes Belegs; deshalb ist die Treppe vorne feiner
-#: ("Im Einkauf", "Angebot in Arbeit") - eine Anfrage, die seit zwei Wochen beim
-#: Lieferanten liegt, hiess vorher weiter "Angefragt".
+#: ("Im Einkauf" zwischen den beiden Entwurfsstufen) - eine Anfrage, die seit
+#: zwei Wochen beim Lieferanten liegt, hiess vorher weiter "Angefragt".
+#: "angefragt" und "angebot_in_arbeit" heissen beide "Entwurf" (seit
+#: 2026-10-13): noch nichts ist beim Kunden. Welcher Beleg im Entwurf steht,
+#: sagt die Zeile unter der Pille; sortiert wird weiter ueber den Schluessel.
 STUFEN = {
-    "angefragt": "Angefragt",
+    "angefragt": "Entwurf",
     "im_einkauf": "Im Einkauf",
-    "angebot_in_arbeit": "Angebot in Arbeit",
+    "angebot_in_arbeit": "Entwurf",
     "angeboten": "Angeboten",
     "freigegeben": "Freigegeben",
     "bestellt": "Bestellt",
@@ -185,7 +188,7 @@ def vorgangsstand(belege: dict, *, mit_buchhaltung: bool = True) -> str | None:
 
     Vorne entscheiden die Angebote, der Einkauf nur ohne jedes Angebot: ein
     Angebot ``sent`` ist "angeboten", auch neben einem Entwurf; nur Entwuerfe
-    sind "Angebot in Arbeit"; sind alle Angebote raus, bleibt es "abgelehnt"
+    sind "angebot_in_arbeit"; sind alle Angebote raus, bleibt es "abgelehnt"
     bzw. "zusammengefuehrt", auch wenn daneben eine Einkaufsanfrage laeuft.
     """
     if mit_buchhaltung:

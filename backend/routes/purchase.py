@@ -52,6 +52,9 @@ from .helpers import (
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 from utils.format import komma_text
 from utils.kalenderwoche import liefer_kw
+from utils.liefertermine import (kopffelder_der_termine, lieferzeit_der_variante,
+                                  termine_aus_formular, termine_bei_bestellt,
+                                  termine_bei_kw_verschiebung)
 
 router = APIRouter()
 
@@ -595,6 +598,13 @@ async def get_purchase_order(order_id: str, current_user: User = Depends(get_cur
 #: Status, die `PUT /purchase-orders/{id}` weder setzt noch verlaesst (AUDIT.md #78).
 STATUS_NICHT_PER_PUT = ("merged", "cancelled")
 
+#: Aus diesen Status heraus ist `status: "ordered"` das "Bestellt" der
+#: Detailseite: dann rechnen Versanddatum und Liefertermin mit dem jetzigen
+#: Zeitpunkt neu (CLAUDE.md 5.5f). Ein Speichern einer schon bestellten
+#: Bestellung schickt `ordered` unveraendert mit und darf nichts verschieben,
+#: ebenso wenig ein Zurueck aus "Geliefert".
+TERMINE_NEU_BEI_BESTELLT_AUS = ("draft", "pending")
+
 
 @router.put("/purchase-orders/{order_id}")
 async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate, current_user: User = Depends(get_current_user)):
@@ -726,22 +736,25 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
     # Neue Lieferdetails-Felder
     if order_update.delivery_method is not None:
         update_data["delivery_method"] = order_update.delivery_method
-    if order_update.delivery_date is not None:
-        update_data["delivery_date"] = order_update.delivery_date
-    if order_update.shipping_date is not None:
-        update_data["shipping_date"] = order_update.shipping_date
-        # KW automatisch aus Versanddatum berechnen
-        try:
-            from datetime import date as date_cls
-            sd = date_cls.fromisoformat(str(order_update.shipping_date)[:10])
-            iso_year, iso_week, _ = sd.isocalendar()
-            update_data["delivery_week"] = iso_week
-            update_data["delivery_year"] = iso_year
-        except (ValueError, TypeError):
-            pass
+    # Versanddatum und Liefertermin (CLAUDE.md 5.5f): die KW folgt dem
+    # Versanddatum wie bisher; ein geaenderter Wert ist von Hand gesetzt und
+    # schaltet die Automatik dieses Felds ab, ein automatischer Liefertermin
+    # folgt einem neuen Versanddatum. Unveraendert mitgeschickt (so speichert
+    # die Detailseite) aendert nichts. Die Kennzeichen `*_auto` setzt nur der
+    # Server - `PurchaseOrderUpdate` kennt sie nicht.
+    update_data.update(termine_aus_formular(
+        existing, order_update.shipping_date, order_update.delivery_date))
     if order_update.payment_terms is not None:
         update_data["payment_terms"] = order_update.payment_terms
-    
+
+    # "Bestellt": die automatischen Termine rechnen mit dem jetzigen Zeitpunkt
+    # neu - nur die Felder, deren `*_auto` noch steht, und mit den Positionen,
+    # wie sie nach diesem Aufruf stehen.
+    if (order_update.status == "ordered"
+            and existing.get("status") in TERMINE_NEU_BEI_BESTELLT_AUS):
+        update_data.update(termine_bei_bestellt(
+            {**existing, **update_data}, datetime.now(timezone.utc)))
+
     update_data["updated_at"] = datetime.now(timezone.utc)
 
     # Bei Sammelbestellungen gehört eine Position fachlich ihrem Herkunftskunden,
@@ -1731,6 +1744,34 @@ async def get_production_plan_order_items(po_id: str, current_user: User = Depen
     }
 
 
+def _kw_der_zeile(order: dict, entry_id: str) -> tuple:
+    """Die KW, die der Produktionsplan fuer diese Zeile anzeigt.
+
+    Eine Lieferzeile traegt ihre KW im Suffix der ID (`{po}::{sid}::47-2026`),
+    die Restzeile die KW der Bestellung (`liefer_kw`), ohne jede Angabe die
+    laufende Woche - derselbe Rueckfall wie in `get_production_plan`. Die
+    Seite schickt beim Speichern das ganze Formular samt dieser KW mit; nur
+    eine **andere** KW ist eine Verschiebung.
+    """
+    teile = entry_id.split("::")
+    suffix = teile[-1] if len(teile) > 1 else ""
+    if "-" in suffix and suffix.replace("-", "").isdigit():
+        woche, jahr = suffix.split("-", 1)
+        return int(woche), int(jahr)
+    kw, jahr = liefer_kw(order)
+    if kw is None or jahr is None:
+        heute_jahr, heute_kw, _ = date.today().isocalendar()
+        kw, jahr = kw or heute_kw, jahr or heute_jahr
+    return kw, jahr
+
+
+def _als_jahr(wert):
+    try:
+        return int(wert) if wert not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
 @router.put("/production-plan/{entry_id}")
 async def update_production_plan_entry(entry_id: str, entry_update: ProductionPlanEntryUpdate, current_user: User = Depends(get_current_user)):
     """Update a production plan entry.
@@ -1749,10 +1790,29 @@ async def update_production_plan_entry(entry_id: str, entry_update: ProductionPl
     update_data = {}
     if entry_update.notes is not None:
         update_data["notes"] = entry_update.notes
-    if entry_update.delivery_week is not None:
-        update_data["delivery_week"] = entry_update.delivery_week
-    if entry_update.delivery_year is not None:
-        update_data["delivery_year"] = entry_update.delivery_year
+    if entry_update.delivery_week is not None or entry_update.delivery_year is not None:
+        # KW-Verschiebung: das Versanddatum geht mit (CLAUDE.md 5.5f) -
+        # Produktionsplan und Zulauf lesen zuerst `shipping_date`.
+        bisher_kw, bisher_jahr = liefer_kw(order)
+        kw = entry_update.delivery_week if entry_update.delivery_week is not None else bisher_kw
+        jahr = (entry_update.delivery_year if entry_update.delivery_year is not None
+                else _als_jahr(order.get("delivery_year")) or bisher_jahr
+                or date.today().isocalendar()[0])
+        if kw is None:
+            # Nur ein Jahr, keine Woche - wie bisher
+            update_data["delivery_year"] = jahr
+        elif (kw, jahr) == _kw_der_zeile(order, entry_id):
+            # Unveraendert mitgeschickt. Eine Bestellung ganz ohne KW haelt die
+            # angezeigte Woche fest wie bisher, ohne Versanddatum.
+            if bisher_kw is None or bisher_jahr is None:
+                update_data["delivery_week"] = kw
+                update_data["delivery_year"] = jahr
+        else:
+            try:
+                update_data.update(termine_bei_kw_verschiebung(order, kw, jahr))
+            except ValueError:
+                raise HTTPException(status_code=422,
+                                    detail=f"KW {kw} gibt es im Jahr {jahr} nicht")
     if entry_update.is_repeat_order is not None:
         update_data["is_repeat_order"] = entry_update.is_repeat_order
     if entry_update.anonymous_labels is not None:
@@ -2513,6 +2573,12 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
             "total_price": round(qty / 1000.0 * ek, 2),
             "approved": True,
         })
+        # Lieferzeit der bestellten Variante (Material/Staerke, Lieferant,
+        # Menge), sonst bleibt die der Position (CLAUDE.md 5.5f). Die
+        # Varianten selbst gehen nicht in die Bestellung.
+        variante = lieferzeit_der_variante(raw, raw.get("supplier_id"), int(qty))
+        if variante:
+            item.update(variante)
         processed.append(item)
 
     # Die Nummer erst nach allen Pruefungen (AUDIT.md #122): eine Position
@@ -2530,6 +2596,14 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
     created = []
     for sub_index, (supplier_id, items_for_supplier) in enumerate(groups.items(), start=1):
         number = base_number if len(groups) == 1 else f"{base_number}-{sub_index}"
+        # Die Lieferzeit des Lieferanten steht nur im Stamm - einmal je Gruppe
+        # laden und an jede Position schreiben, wie `convert-to-quote`. Sie
+        # bleibt an der Bestellposition, damit "Bestellt" damit rechnen kann.
+        lieferant = await db.suppliers.find_one(
+            {"id": supplier_id}, {"_id": 0, "delivery_time_min": 1, "delivery_time_max": 1}) or {}
+        for it in items_for_supplier:
+            it["supplier_delivery_time_min"] = lieferant.get("delivery_time_min")
+            it["supplier_delivery_time_max"] = lieferant.get("delivery_time_max")
         total = round(sum(float(i.get("total_price") or 0) for i in items_for_supplier)
                       + sum_cliche(items_for_supplier, cliche_multipliers), 2)
         order = {
@@ -2552,6 +2626,9 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
             "notes": inquiry.get("notes"),
             "internal_notes": f"Aus Einkaufsanfrage {inquiry.get('inquiry_number') or ''}".strip(),
             "status": "draft",
+            # Versanddatum, Liefertermin, KW und `*_auto` wie beim Angebot;
+            # eine Wunsch-KW gibt es hier nicht (CLAUDE.md 5.5f).
+            **kopffelder_der_termine(items_for_supplier, now),
             "created_at": now,
             "updated_at": now,
             "created_by": current_user.id,
