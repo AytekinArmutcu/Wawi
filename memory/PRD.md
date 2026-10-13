@@ -81,6 +81,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Vorgangsstufen „Angefragt“ und „Angebot in Arbeit“ heißen „Entwurf“ – 2026-10-13
 - Kundendateien öffnen sich im neuen Tab – 2026-10-13
 - Bestellung: Versanddatum und Liefertermin aus der Lieferzeit – 2026-10-13
+- Bestellposition: „&check;“ statt Haken am Schmücken-Knopf – 2026-10-13
 
 ---
 
