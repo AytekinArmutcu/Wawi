@@ -54,7 +54,7 @@ from .helpers import (
 from utils.pricing import (calculate_item_total, effective_quantity, frachtbetrag,
                           recalculate_totals, sum_cliche)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
-from utils.liefertermine import termine_der_bestellung
+from utils.liefertermine import kopffelder_der_termine
 
 router = APIRouter()
 
@@ -2518,24 +2518,13 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         delivery_week = running_sheet["calendar_week_request"]
         delivery_year = datetime.now(timezone.utc).year
 
+    # Versanddatum, Liefertermin und KW je Bestellung aus der laengsten
+    # Lieferzeit ihrer Positionen, sonst leer mit der Wunsch-KW
+    # (`utils/liefertermine.kopffelder_der_termine`).
     jetzt = datetime.now(timezone.utc)
 
     def _termine(positionen: list) -> dict:
-        """Versanddatum, Liefertermin und Liefer-KW einer Bestellung.
-
-        Aus der laengsten Gesamt-Lieferzeit ihrer Positionen
-        (`utils/liefertermine`), sonst wie bisher leer mit der Wunsch-KW.
-        Die Kennzeichen `*_auto` stehen auch **ohne** Lieferzeit auf True:
-        von Hand ist dann nichts gesetzt, das zu schuetzen waere, und traegt
-        eine Position bis "Bestellt" doch noch eine Lieferzeit (etwa nach
-        einem Lieferantenwechsel), rechnet "Bestellt" die Termine aus. Ohne
-        Lieferzeit laesst "Bestellt" alles stehen.
-        """
-        termine = termine_der_bestellung(positionen, jetzt) or {
-            "shipping_date": None, "delivery_date": None,
-            "delivery_week": delivery_week, "delivery_year": delivery_year,
-        }
-        return {**termine, "shipping_date_auto": True, "delivery_date_auto": True}
+        return kopffelder_der_termine(positionen, jetzt, (delivery_week, delivery_year))
 
     # Group items by supplier_id
     # Die Nummer erst **nach** allen Pruefungen ziehen (AUDIT.md #122). Vorher

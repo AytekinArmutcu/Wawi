@@ -16,8 +16,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from utils import liefertermine as lt  # noqa: E402
 from utils.liefertermine import (  # noqa: E402
-    als_datum, gesamt_lieferzeit_wochen, kw_aus_datum, laengste_lieferzeit, liefertermin,
-    startmontag, termine_aus_formular, termine_bei_bestellt, termine_bei_kw_verschiebung,
+    als_datum, gesamt_lieferzeit_wochen, kopffelder_der_termine, kw_aus_datum,
+    laengste_lieferzeit, liefertermin, lieferzeit_der_variante, startmontag, termine_aus_formular, termine_bei_bestellt, termine_bei_kw_verschiebung,
     termine_der_bestellung, versanddatum,
 )
 
@@ -215,6 +215,80 @@ def test_laengste_lieferzeit_gewinnt():
     assert laengste_lieferzeit([{}, {"delivery_time_min": 0}]) is None
     assert laengste_lieferzeit(None) is None
     assert termine_der_bestellung([{}], utc(2026, 10, 13, 8, 0)) is None
+
+
+# ------------------------------------------------- Kopffelder beim Anlegen
+
+def test_kopffelder_mit_lieferzeit(zeitzone):
+    assert kopffelder_der_termine(
+        [{"delivery_time_max": 4, "supplier_delivery_time_max": 2}],
+        utc(2026, 10, 13, 8, 0), (51, 2026)) == {
+        "shipping_date": utc(2026, 11, 23), "delivery_date": utc(2026, 12, 4),
+        "delivery_week": 48, "delivery_year": 2026,
+        "shipping_date_auto": True, "delivery_date_auto": True,
+    }
+
+
+def test_kopffelder_ohne_lieferzeit():
+    jetzt = utc(2026, 10, 13, 8, 0)
+    # Mit Wunsch-KW (Angebot mit Laufzettel)
+    assert kopffelder_der_termine([{}], jetzt, (51, 2026)) == {
+        "shipping_date": None, "delivery_date": None,
+        "delivery_week": 51, "delivery_year": 2026,
+        "shipping_date_auto": True, "delivery_date_auto": True,
+    }
+    # Ohne (Einkaufsanfrage)
+    leer = kopffelder_der_termine([{}], jetzt)
+    assert leer["shipping_date"] is None and leer["delivery_week"] is None
+    assert leer["shipping_date_auto"] is True and leer["delivery_date_auto"] is True
+
+
+# --------------------------------------------- Variante der Einkaufsposition
+
+def _ea_position(**felder):
+    position = {
+        "supplier_id": "L1", "quantity": 25000, "material": "pe", "material_thickness": 50,
+        "delivery_time_min": 3, "delivery_time_max": 4,
+        "variants": [
+            {"supplier_id": "L1", "quantity": 10000, "material": "pe",
+             "material_thickness": 50, "delivery_time_min": 2, "delivery_time_max": 3},
+            {"supplier_id": "L1", "quantity": 25000, "material": "pe",
+             "material_thickness": 50.0, "delivery_time_min": 5, "delivery_time_max": 7},
+            {"supplier_id": "L2", "quantity": 25000, "material": "pe",
+             "material_thickness": 50, "delivery_time_min": 9, "delivery_time_max": 10},
+            {"supplier_id": "L1", "quantity": 25000, "material": "ldpe",
+             "material_thickness": 50, "delivery_time_min": 11, "delivery_time_max": 12},
+        ],
+    }
+    position.update(felder)
+    return position
+
+
+def test_variante_mit_material_lieferant_und_menge_gewinnt():
+    assert lieferzeit_der_variante(_ea_position(), "L1", 25000) == {
+        "delivery_time_min": 5, "delivery_time_max": 7}
+    assert lieferzeit_der_variante(_ea_position(), "L2", "25000") == {
+        "delivery_time_min": 9, "delivery_time_max": 10}
+    assert lieferzeit_der_variante(_ea_position(material="ldpe"), "L1", 25000) == {
+        "delivery_time_min": 11, "delivery_time_max": 12}
+
+
+def test_ohne_passende_variante_gilt_die_position():
+    # Andere Menge, anderer Lieferant, anderes Material, andere Staerke
+    assert lieferzeit_der_variante(_ea_position(), "L1", 30000) is None
+    assert lieferzeit_der_variante(_ea_position(), "L3", 25000) is None
+    assert lieferzeit_der_variante(_ea_position(material="hdpe"), "L1", 25000) is None
+    assert lieferzeit_der_variante(_ea_position(material_thickness=60), "L1", 25000) is None
+    # Ohne Varianten, ohne Menge, ohne Position
+    assert lieferzeit_der_variante(_ea_position(variants=[]), "L1", 25000) is None
+    assert lieferzeit_der_variante(_ea_position(), "L1", None) is None
+    assert lieferzeit_der_variante(None, "L1", 25000) is None
+
+
+def test_passende_variante_ohne_lieferzeit_zaehlt_nicht():
+    position = _ea_position(variants=[{"supplier_id": "L1", "quantity": 25000,
+                                       "material": "pe", "material_thickness": 50}])
+    assert lieferzeit_der_variante(position, "L1", 25000) is None
 
 
 # ------------------------------------------- Aenderung ueber das Formular

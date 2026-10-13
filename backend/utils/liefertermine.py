@@ -5,8 +5,9 @@ beim Kunden?“. `convert-to-purchase-order` (`routes/sales.py`) rechnet beim
 Anlegen, „Bestellt“ (`PUT /purchase-orders/{id}`, `routes/purchase.py`) rechnet
 neu, und dasselbe `PUT` entscheidet über eine Änderung von Hand. Die
 KW-Verschiebung (`PUT /warehouse/incoming/shift-item`,
-`PUT /production-plan/{id}`) zieht das Versanddatum mit. Alle kommen hierher;
-reine Funktionen ohne Datenbank.
+`PUT /production-plan/{id}`) zieht das Versanddatum mit. Einkaufsanfrage →
+Bestellung (`convert-to-order`, nur aufs eigene Lager) rechnet wie das Angebot.
+Alle kommen hierher; reine Funktionen ohne Datenbank.
 
 Die Regel, mit dem Betreiber abgestimmt:
 
@@ -245,6 +246,80 @@ def termine_der_bestellung(positionen, jetzt: datetime) -> dict | None:
     if wochen is None:
         return None
     return termine_aus_lieferzeit(wochen, jetzt)
+
+
+def kopffelder_der_termine(positionen, jetzt: datetime, rueckfall_kw=None) -> dict:
+    """Die Terminfelder des Bestellkopfs beim Anlegen einer Bestellung.
+
+    Gemeinsam für Angebot → Bestellung (`routes/sales.py`) und
+    Einkaufsanfrage → Bestellung (`routes/purchase.py`). Aus der längsten
+    Lieferzeit der Positionen (`termine_der_bestellung`); ohne jede Lieferzeit
+    bleiben Versanddatum und Liefertermin leer, und die KW kommt aus
+    ``rueckfall_kw`` = ``(kw, jahr)`` (beim Angebot die Wunsch-KW des
+    Laufzettels), sonst bleibt auch sie leer.
+
+    Die Kennzeichen ``*_auto`` stehen auch **ohne** Lieferzeit auf ``True``:
+    von Hand ist dann nichts gesetzt, das zu schützen wäre, und trägt eine
+    Position bis „Bestellt“ doch noch eine Lieferzeit (etwa nach einem
+    Lieferantenwechsel), rechnet „Bestellt“ die Termine aus. Ohne Lieferzeit
+    lässt „Bestellt“ alles stehen.
+    """
+    termine = termine_der_bestellung(positionen, jetzt)
+    if termine is None:
+        kw, jahr = rueckfall_kw or (None, None)
+        termine = {"shipping_date": None, "delivery_date": None,
+                   "delivery_week": kw, "delivery_year": jahr}
+    return {**termine, "shipping_date_auto": True, "delivery_date_auto": True}
+
+
+def _menge(wert) -> float | None:
+    try:
+        zahl = float(wert)
+    except (TypeError, ValueError):
+        return None
+    return zahl if zahl > 0 and not math.isnan(zahl) else None
+
+
+def _staerke(wert) -> float:
+    try:
+        return float(wert or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def lieferzeit_der_variante(position: dict, supplier_id, quantity) -> dict | None:
+    """Lieferzeit der Variante einer Einkaufsposition, die bestellt wird.
+
+    Varianten entstehen je Material und Staffelmenge und tragen Lieferant und
+    Lieferzeit (`purchase/inquiry/variantenZuStaffeln.js`). Bestellt wird die
+    Variante mit demselben Schlüssel: Material und Stärke der Position,
+    ``supplier_id`` der Position und die bestellte Menge. Die Stärke wird als
+    Zahl verglichen (50 = 50.0), wie dort.
+
+    ``{"delivery_time_min": …, "delivery_time_max": …}`` der passenden
+    Variante; ``None``, wenn keine passt oder die passende keine Lieferzeit
+    trägt – dann gelten die Felder der Position.
+    """
+    if not isinstance(position, dict):
+        return None
+    menge = _menge(quantity)
+    for variante in position.get("variants") or []:
+        if not isinstance(variante, dict):
+            continue
+        if (variante.get("supplier_id") or None) != (supplier_id or None):
+            continue
+        if menge is None or _menge(variante.get("quantity")) != menge:
+            continue
+        if variante.get("material") != position.get("material"):
+            continue
+        if _staerke(variante.get("material_thickness")) != _staerke(position.get("material_thickness")):
+            continue
+        zeiten = {"delivery_time_min": variante.get("delivery_time_min"),
+                  "delivery_time_max": variante.get("delivery_time_max")}
+        if _teil(zeiten, "delivery_time") is None:
+            return None
+        return zeiten
+    return None
 
 
 def termine_aus_formular(bestand: dict, versand_neu=None, liefer_neu=None) -> dict:

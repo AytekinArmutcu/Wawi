@@ -52,7 +52,8 @@ from .helpers import (
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 from utils.format import komma_text
 from utils.kalenderwoche import liefer_kw
-from utils.liefertermine import (termine_aus_formular, termine_bei_bestellt,
+from utils.liefertermine import (kopffelder_der_termine, lieferzeit_der_variante,
+                                  termine_aus_formular, termine_bei_bestellt,
                                   termine_bei_kw_verschiebung)
 
 router = APIRouter()
@@ -2572,6 +2573,12 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
             "total_price": round(qty / 1000.0 * ek, 2),
             "approved": True,
         })
+        # Lieferzeit der bestellten Variante (Material/Staerke, Lieferant,
+        # Menge), sonst bleibt die der Position (CLAUDE.md 5.5f). Die
+        # Varianten selbst gehen nicht in die Bestellung.
+        variante = lieferzeit_der_variante(raw, raw.get("supplier_id"), int(qty))
+        if variante:
+            item.update(variante)
         processed.append(item)
 
     # Die Nummer erst nach allen Pruefungen (AUDIT.md #122): eine Position
@@ -2589,6 +2596,14 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
     created = []
     for sub_index, (supplier_id, items_for_supplier) in enumerate(groups.items(), start=1):
         number = base_number if len(groups) == 1 else f"{base_number}-{sub_index}"
+        # Die Lieferzeit des Lieferanten steht nur im Stamm - einmal je Gruppe
+        # laden und an jede Position schreiben, wie `convert-to-quote`. Sie
+        # bleibt an der Bestellposition, damit "Bestellt" damit rechnen kann.
+        lieferant = await db.suppliers.find_one(
+            {"id": supplier_id}, {"_id": 0, "delivery_time_min": 1, "delivery_time_max": 1}) or {}
+        for it in items_for_supplier:
+            it["supplier_delivery_time_min"] = lieferant.get("delivery_time_min")
+            it["supplier_delivery_time_max"] = lieferant.get("delivery_time_max")
         total = round(sum(float(i.get("total_price") or 0) for i in items_for_supplier)
                       + sum_cliche(items_for_supplier, cliche_multipliers), 2)
         order = {
@@ -2611,6 +2626,9 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
             "notes": inquiry.get("notes"),
             "internal_notes": f"Aus Einkaufsanfrage {inquiry.get('inquiry_number') or ''}".strip(),
             "status": "draft",
+            # Versanddatum, Liefertermin, KW und `*_auto` wie beim Angebot;
+            # eine Wunsch-KW gibt es hier nicht (CLAUDE.md 5.5f).
+            **kopffelder_der_termine(items_for_supplier, now),
             "created_at": now,
             "updated_at": now,
             "created_by": current_user.id,

@@ -4,6 +4,8 @@
 der Positionen, `PUT /purchase-orders/{id}` erkennt eine Aenderung von Hand,
 und "Bestellt" rechnet nur die noch automatischen Felder neu (CLAUDE.md §5.5f).
 Eine KW-Verschiebung (Wareneingang, Produktionsplan) zieht das Versanddatum mit.
+Einkaufsanfrage -> Bestellung (nur aufs eigene Lager) rechnet wie das Angebot,
+mit der Lieferzeit des Lieferanten aus dem Stamm.
 Die genaue Uhrzeitregel steht in `test_liefertermine.py`; hier wird nur grob
 geprueft: der Versand ist ein Montag, N Wochen nach dem Montag dieser oder
 der naechsten Woche.
@@ -450,3 +452,98 @@ def test_produktionsplan_verschiebung_auf_eine_woche_die_es_nicht_gibt(daten):
     assert r.status_code == 422, r.text
     b = daten.lesen(f"/api/purchase-orders/{bestellung['id']}")
     assert b["shipping_date_auto"] is True
+
+
+# ------------------------------------- (g) Einkaufsanfrage -> Bestellung
+
+@pytest.fixture(scope="module")
+def lager(daten):
+    r = daten.s.get(f"{BASE_URL}/api/internal-warehouse-stock", timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    return r.json()["warehouse_customer"]
+
+
+def _ea_bestellen(d, lager, positionen):
+    """Einkaufsanfrage aufs eigene Lager -> `convert-to-order`; je Lieferant
+    eine Bestellung, nach Lieferant."""
+    ea = d.einkaufsanfrage(kunde=lager, positionen=positionen)
+    vorher = _heute()
+    r = d.s.post(f"{BASE_URL}/api/purchase-inquiries/{ea['id']}/convert-to-order",
+                 json={}, timeout=TIMEOUT)
+    assert r.status_code in (200, 201), r.text
+    bestellungen = {}
+    for eintrag in r.json()["orders"]:
+        d.merken(f"/api/purchase-orders/{eintrag['order_id']}")
+        b = d.lesen(f"/api/purchase-orders/{eintrag['order_id']}")
+        bestellungen[b["supplier_id"]] = b
+    return bestellungen, vorher
+
+
+def _ea_position(d, lieferant, **felder):
+    return d.position(d.artikel(), purchase_price_per_1000=40.0,
+                      supplier_id=lieferant["id"], supplier_name=lieferant["name"], **felder)
+
+
+def test_einkaufsanfrage_rechnet_mit_der_lieferzeit_aus_dem_stamm(daten, lager):
+    lieferant = daten.lieferant(delivery_time_min=1, delivery_time_max=2)
+    bestellungen, vorher = _ea_bestellen(daten, lager, [
+        _ea_position(daten, lieferant, delivery_time_min=3, delivery_time_max=4)])
+    bestellung = bestellungen[lieferant["id"]]
+    item = bestellung["items"][0]
+    # Die Lieferzeit des Lieferanten steht an der Bestellposition
+    assert (item["supplier_delivery_time_min"], item["supplier_delivery_time_max"]) == (1, 2)
+    # Position 4 + Lieferant 2 Wochen
+    _pruefe_automatik(bestellung, 6, vorher)
+
+
+def test_einkaufsanfrage_je_lieferant_die_eigene_lieferzeit(daten, lager):
+    mit_stamm = daten.lieferant(delivery_time_min=1, delivery_time_max=2)
+    ohne_stamm = daten.lieferant()
+    bestellungen, vorher = _ea_bestellen(daten, lager, [
+        _ea_position(daten, mit_stamm, position_number=1, delivery_time_min=3, delivery_time_max=4),
+        _ea_position(daten, ohne_stamm, position_number=2, delivery_time_min=2, delivery_time_max=5),
+    ])
+    _pruefe_automatik(bestellungen[mit_stamm["id"]], 6, vorher)
+    _pruefe_automatik(bestellungen[ohne_stamm["id"]], 5, vorher)
+    item = bestellungen[ohne_stamm["id"]]["items"][0]
+    assert item["supplier_delivery_time_min"] is None
+    assert item["supplier_delivery_time_max"] is None
+
+
+def test_einkaufsanfrage_nimmt_die_bestellte_variante(daten, lager):
+    """Bestellt werden 25.000 - deren Variante liefert in 6-8 Wochen, die
+    Position selbst sagt 2-3."""
+    lieferant = daten.lieferant()
+    varianten = Testdaten.varianten(lieferant, mengen=(10000, 25000), ek=(45.0, 40.0))
+    varianten[1]["delivery_time_min"], varianten[1]["delivery_time_max"] = 6, 8
+    bestellungen, vorher = _ea_bestellen(daten, lager, [_ea_position(
+        daten, lieferant, quantity=25000, delivery_time_min=2, delivery_time_max=3,
+        variants=varianten)])
+    bestellung = bestellungen[lieferant["id"]]
+    item = bestellung["items"][0]
+    assert (item["delivery_time_min"], item["delivery_time_max"]) == (6, 8)
+    assert not item.get("variants")
+    _pruefe_automatik(bestellung, 8, vorher)
+
+
+def test_einkaufsanfrage_ohne_passende_variante_gilt_die_position(daten, lager):
+    lieferant = daten.lieferant()
+    varianten = Testdaten.varianten(lieferant, mengen=(10000, 25000), ek=(45.0, 40.0))
+    bestellungen, vorher = _ea_bestellen(daten, lager, [_ea_position(
+        daten, lieferant, quantity=30000, delivery_time_min=2, delivery_time_max=5,
+        variants=varianten)])
+    bestellung = bestellungen[lieferant["id"]]
+    assert (bestellung["items"][0]["delivery_time_min"],
+            bestellung["items"][0]["delivery_time_max"]) == (2, 5)
+    _pruefe_automatik(bestellung, 5, vorher)
+
+
+def test_einkaufsanfrage_ohne_lieferzeit_bleibt_leer(daten, lager):
+    lieferant = daten.lieferant()
+    bestellungen, _ = _ea_bestellen(daten, lager, [_ea_position(daten, lieferant)])
+    bestellung = bestellungen[lieferant["id"]]
+    assert bestellung.get("shipping_date") is None
+    assert bestellung.get("delivery_date") is None
+    assert bestellung.get("delivery_week") is None
+    assert bestellung["shipping_date_auto"] is True
+    assert bestellung["delivery_date_auto"] is True

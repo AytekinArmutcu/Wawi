@@ -1373,11 +1373,13 @@ Drei Stellen schreiben nach `order_confirmations`:
 
 ### 5.5f Versanddatum und Liefertermin der Bestellung
 
-Seit 2026-10-13. `convert-to-purchase-order` setzt `shipping_date` und
-`delivery_date` der Bestellung aus der Lieferzeit der freigegebenen
-Positionen; vorher blieben beide leer, und die Liefer-KW kam allein aus der
-Wunsch-KW des Laufzettels. Die Regel steht einmal, in
-`backend/utils/liefertermine.py` (reine Funktionen, ohne DB):
+Seit 2026-10-13. `convert-to-purchase-order` (Angebot) und
+`POST /purchase-inquiries/{id}/convert-to-order` (Einkaufsanfrage aufs eigene
+Lager) setzen `shipping_date` und `delivery_date` der Bestellung aus der
+Lieferzeit der Positionen; vorher blieben beide leer, und die Liefer-KW kam
+beim Angebot allein aus der Wunsch-KW des Laufzettels. Die Regel steht einmal,
+in `backend/utils/liefertermine.py` (reine Funktionen, ohne DB); die
+Kopffelder beider Wege baut `kopffelder_der_termine`:
 
 - **Gesamt-Lieferzeit einer Position** = `delivery_time_max +
   supplier_delivery_time_max` in Wochen; fehlt ein `*_max`, gilt das `*_min`
@@ -1386,6 +1388,17 @@ Wunsch-KW des Laufzettels. Die Regel steht einmal, in
   Woche zählt voll. Gelesen wird an der **Bestellposition**: dort liegen schon
   die Werte der freigegebenen Variante (`selected_quantity`, §5.4), sonst die
   der Angebotsposition.
+- **Aus der Einkaufsanfrage** (`convert-to-order`): die Einkaufsposition
+  trägt nur ihre eigene `delivery_time_*`. Die Lieferzeit des Lieferanten
+  kommt aus dem Stamm (`suppliers.delivery_time_*`, einmal je
+  Lieferantengruppe geladen wie in `convert-to-quote`) und steht danach als
+  `supplier_delivery_time_*` an jeder Bestellposition, damit „Bestellt“ damit
+  rechnen kann. Hat die Position `variants`, gilt die Lieferzeit der
+  Variante mit demselben Schlüssel wie in `variantenZuStaffeln.js` –
+  Material und Stärke der Position, ihr Lieferant, die bestellte Menge
+  (`lieferzeit_der_variante`); ohne passende Variante die der Position. Die
+  Varianten selbst gehen nicht in die Bestellung. Eine Wunsch-KW gibt es
+  hier nicht: ohne Lieferzeit bleiben Termine und KW leer.
 - **Je Bestellung die längste** Lieferzeit ihrer Positionen; bei mehreren
   Lieferanten also je Teilbestellung eine eigene.
 - **Startmontag** nach deutscher Zeit (`zoneinfo` Europe/Berlin; ohne
@@ -1427,8 +1440,8 @@ setzt sie; fehlt das Feld, gilt der Termin als von Hand).
   verschiebt nichts. Neu gerechnet wird nur, was noch `_auto` ist: das
   Versanddatum aus jetzt + Lieferzeit (ohne Lieferzeit bleibt es stehen),
   danach ein automatischer Liefertermin aus dem gültigen Versanddatum.
-- **Nicht betroffen:** `quick-create` (Schnellanlage, Nachbestellen) und
-  Einkaufsanfrage → Bestellung.
+- **Nicht betroffen:** `quick-create` (Schnellanlage, Nachbestellen) – dort
+  fragt der Dialog die Liefer-KW selbst ab.
 
 **Gespiegelt** ist nur der Liefertermin: `frontend/src/utils/liefertermine.js`
 schlägt ihn in `purchase-order-detail/DeliveryDetailsCard` beim Ändern des
