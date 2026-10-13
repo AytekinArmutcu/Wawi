@@ -54,6 +54,7 @@ from .helpers import (
 from utils.pricing import (calculate_item_total, effective_quantity, frachtbetrag,
                           recalculate_totals, sum_cliche)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
+from utils.liefertermine import kopffelder_der_termine
 
 router = APIRouter()
 
@@ -2508,14 +2509,23 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
     total_amount = sum(float(item.get("total_price", 0) or 0) for item in processed_items) \
         + sum_cliche(processed_items, cliche_multipliers)
     
-    # Get running sheet for calendar week
+    # Wunsch-KW aus dem Laufzettel - sie gilt nur noch, wenn keine Position
+    # der Bestellung eine Lieferzeit traegt (CLAUDE.md 5.5f).
     running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
     delivery_week = None
     delivery_year = None
     if running_sheet and running_sheet.get("calendar_week_request"):
         delivery_week = running_sheet["calendar_week_request"]
         delivery_year = datetime.now(timezone.utc).year
-    
+
+    # Versanddatum, Liefertermin und KW je Bestellung aus der laengsten
+    # Lieferzeit ihrer Positionen, sonst leer mit der Wunsch-KW
+    # (`utils/liefertermine.kopffelder_der_termine`).
+    jetzt = datetime.now(timezone.utc)
+
+    def _termine(positionen: list) -> dict:
+        return kopffelder_der_termine(positionen, jetzt, (delivery_week, delivery_year))
+
     # Group items by supplier_id
     # Die Nummer erst **nach** allen Pruefungen ziehen (AUDIT.md #122). Vorher
     # stand sie ganz oben: jeder abgelehnte Versuch - nicht freigegeben,
@@ -2551,8 +2561,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             "notes": quote.get("notes"),
             "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
             "status": "draft",
-            "delivery_week": delivery_week,
-            "delivery_year": delivery_year,
+            **_termine(processed_items),
             "created_at": datetime.now(timezone.utc),
             "created_by": current_user.id,
             **_herkunft_der_bestellung(quote),
@@ -2587,8 +2596,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                 "notes": quote.get("notes"),
                 "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
                 "status": "draft",
-                "delivery_week": delivery_week,
-                "delivery_year": delivery_year,
+                **_termine(items_for_supplier),
                 "created_at": datetime.now(timezone.utc),
                 "created_by": current_user.id,
                 **_herkunft_der_bestellung(quote),

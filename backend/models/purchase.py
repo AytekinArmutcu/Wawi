@@ -195,6 +195,11 @@ class PurchaseOrder(BaseModel):
     shipping_date: Optional[datetime] = None
     delivery_week: Optional[int] = None
     delivery_year: Optional[int] = None
+    # Versanddatum/Liefertermin aus der Lieferzeit berechnet (CLAUDE.md 5.5f).
+    # Nur der Server setzt sie - deshalb nicht in `PurchaseOrderUpdate`.
+    # Altbestand ohne Feld gilt als "von Hand".
+    shipping_date_auto: bool = False
+    delivery_date_auto: bool = False
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: Optional[datetime] = None

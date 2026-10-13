@@ -1,7 +1,44 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Input } from '../../ui/input';
+import { liefertermin } from '../../../utils/liefertermine';
+
+const HINWEIS_AUTO = 'automatisch aus der Lieferzeit berechnet';
+const HINWEIS_HAND = 'von Hand gesetzt';
+
+const datumsteil = (wert) => (wert ? String(wert).split('T')[0] : '');
+
+/** Kleiner grauer Hinweis, woher ein Termin stammt (CLAUDE.md §5.5f). */
+const Herkunft = ({ auto, testId }) => (
+  <p className="text-xs text-gray-400 mt-1" data-testid={testId}>
+    {auto ? HINWEIS_AUTO : HINWEIS_HAND}
+  </p>
+);
 
 const DeliveryDetailsCard = ({ order, editing, editForm, setEditForm }) => {
+  // Hat der Nutzer den Liefertermin in dieser Bearbeitung selbst angefasst,
+  // schlägt ein neues Versanddatum keinen mehr vor.
+  const [lieferterminAngefasst, setLieferterminAngefasst] = useState(false);
+  useEffect(() => { setLieferterminAngefasst(false); }, [editing]);
+
+  // Versanddatum und Liefertermin rechnet der Server aus der Lieferzeit
+  // (`shipping_date_auto`/`delivery_date_auto`). Im Formular wird der
+  // Liefertermin zum neuen Versanddatum nur vorgeschlagen, solange er noch
+  // automatisch ist – gespiegelt mit dem Server (`utils/liefertermine`).
+  const versanddatumAendern = (wert) => {
+    const neu = { ...editForm, shipping_date: wert };
+    if (order.delivery_date_auto && !lieferterminAngefasst) {
+      const vorschlag = liefertermin(wert);
+      if (vorschlag) neu.delivery_date = vorschlag;
+    }
+    setEditForm(neu);
+  };
+
+  const versandAuto = Boolean(order.shipping_date_auto)
+    && !(editing && datumsteil(editForm.shipping_date) !== datumsteil(order.shipping_date));
+  const lieferAuto = Boolean(order.delivery_date_auto) && !(editing && lieferterminAngefasst);
+  const lieferWert = editing ? editForm.delivery_date : order.delivery_date;
+  const versandWert = editing ? editForm.shipping_date : order.shipping_date;
+
   return (
     <div className="card">
       <div className="card-header">
@@ -38,7 +75,10 @@ const DeliveryDetailsCard = ({ order, editing, editForm, setEditForm }) => {
               type="date"
               className="w-full mt-1"
               value={editForm.delivery_date ? editForm.delivery_date.split('T')[0] : ''}
-              onChange={(e) => setEditForm({ ...editForm, delivery_date: e.target.value })}
+              onChange={(e) => {
+                setLieferterminAngefasst(true);
+                setEditForm({ ...editForm, delivery_date: e.target.value });
+              }}
               data-testid="delivery-date-input"
             />
           ) : (
@@ -48,6 +88,7 @@ const DeliveryDetailsCard = ({ order, editing, editForm, setEditForm }) => {
                 : 'Nach Vereinbarung'}
             </p>
           )}
+          {lieferWert && <Herkunft auto={lieferAuto} testId="delivery-date-source" />}
         </div>
 
         {/* Versanddatum */}
@@ -58,7 +99,7 @@ const DeliveryDetailsCard = ({ order, editing, editForm, setEditForm }) => {
               type="date"
               className="w-full mt-1"
               value={editForm.shipping_date ? editForm.shipping_date.split('T')[0] : ''}
-              onChange={(e) => setEditForm({ ...editForm, shipping_date: e.target.value })}
+              onChange={(e) => versanddatumAendern(e.target.value)}
               data-testid="shipping-date-input"
             />
           ) : (
@@ -68,6 +109,7 @@ const DeliveryDetailsCard = ({ order, editing, editForm, setEditForm }) => {
                 : '-'}
             </p>
           )}
+          {versandWert && <Herkunft auto={versandAuto} testId="shipping-date-source" />}
         </div>
 
         {/* Zahlungsfrist */}
