@@ -31,7 +31,8 @@ from .helpers import (
     as_ids, optional_id,
     get_db, get_current_user, generate_order_number, get_transport_webhook_url,
     get_price_calc_webhook_url, maskiere_webhook,
-    generate_purchase_inquiry_number,
+    generate_purchase_inquiry_number, generate_project_number,
+    gesetzte_projektnummer, projektnummer_der_anfrage,
     load_cliche_multipliers, belegfracht, adopt_inline_attachments,
     resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
@@ -50,6 +51,7 @@ from .helpers import (
 )
 from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
 from utils.format import komma_text
+from utils.kalenderwoche import liefer_kw
 
 router = APIRouter()
 
@@ -363,6 +365,19 @@ async def create_purchase_inquiry(inquiry_data: PurchaseInquiryCreate, current_u
     await loeschen.assert_kunde_aktiv(db, inquiry_data.customer_id)
     number = await generate_purchase_inquiry_number()
 
+    # Projektnummer (CLAUDE.md 5.3, 5.14, seit 2026-10-13): der Vorgangsstand
+    # haengt an ihr. Bis dahin trug eine direkt angelegte Einkaufsanfrage keine,
+    # und Angebot wie Bestellung daraus erbten das `None`. Eine mitgeschickte
+    # Nummer bleibt, sonst die der Verkaufsanfrage, sonst eine neue - wie jede
+    # Nummer erst nach den Pruefungen (#122).
+    project_number = gesetzte_projektnummer(inquiry_data.project_number)
+    if not project_number and inquiry_data.sales_inquiry_id:
+        va = await db.sales_inquiries.find_one(
+            {"id": inquiry_data.sales_inquiry_id}, {"_id": 0, "project_number": 1})
+        project_number = gesetzte_projektnummer((va or {}).get("project_number"))
+    if not project_number:
+        project_number = await generate_project_number()
+
     # Get customer name
     customer = await db.customers.find_one({"id": inquiry_data.customer_id})
     customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}" if customer else "Unknown"
@@ -370,6 +385,7 @@ async def create_purchase_inquiry(inquiry_data: PurchaseInquiryCreate, current_u
     inquiry = {
         'id': str(uuid.uuid4()),
         'inquiry_number': number,
+        'project_number': project_number,
         'sales_inquiry_id': inquiry_data.sales_inquiry_id,
         'customer_id': inquiry_data.customer_id,
         'customer_name': customer_name,
@@ -1047,6 +1063,9 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
     items_in = payload.get("items") or []
     status_target = payload.get("status_target") or "draft"
     create_sales_quote = bool(payload.get("create_sales_quote"))
+    # Optional eine vorhandene Projektnummer (nur Text, wie eine ID - kein
+    # Operator, AUDIT.md #26); sonst wird unten eine gezogen.
+    project_number = optional_id(payload.get("project_number"), "project_number")
 
     if not customer_id:
         raise HTTPException(status_code=400, detail="customer_id ist Pflicht")
@@ -1123,6 +1142,12 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
 
     now = datetime.now(timezone.utc)
     order_number = await generate_order_number()
+    # Ein eigener Vorgang (CLAUDE.md 5.14, seit 2026-10-13) - Schnellanlage aus
+    # dem Produktionsplan wie Nachbestellen aus dem Lagerbestand. Dieselbe
+    # Nummer steht an Bestellung, Schatten-Angebot und AB. Erst nach allen
+    # Pruefungen (#122). Eine `purchase_inquiry_id` kennt der Rumpf nicht.
+    if not project_number:
+        project_number = await generate_project_number()
     po_id = str(uuid.uuid4())
 
     quote_id = None
@@ -1151,6 +1176,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
         quote_doc = {
             "id": q_id,
             "quote_number": q_number,
+            "project_number": project_number,
             "customer_id": customer_id,
             "customer_name": customer_name,
             "customer_address": customer.get("address"),
@@ -1174,6 +1200,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
     order_doc = {
         "id": po_id,
         "order_number": order_number,
+        "project_number": project_number,
         "customer_id": customer_id,
         "customer_name": customer_display,
         "supplier_id": supplier_id,
@@ -1201,6 +1228,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
         await db.order_confirmations.insert_one({
             "id": str(uuid.uuid4()),
             "confirmation_number": conf_number,
+            "project_number": project_number,
             "customer_id": customer_id,
             "customer_name": customer_display,
             "items": processed_items,
@@ -1442,17 +1470,9 @@ async def get_production_plan(
             if has_rpt is None:
                 has_rpt = False
         
-        # KW aus Versanddatum berechnen
-        shipping_date_str = order.get("shipping_date")
-        calc_week = order.get("delivery_week")
-        calc_year = order.get("delivery_year")
-        if shipping_date_str:
-            try:
-                from datetime import date as date_cls
-                sd = date_cls.fromisoformat(str(shipping_date_str)[:10])
-                calc_year, calc_week, _ = sd.isocalendar()
-            except (ValueError, TypeError):
-                pass
+        # KW aus Versanddatum, sonst aus dem Bestellkopf - eine Stelle mit dem
+        # Zulauf im Lagerbestand (`utils/kalenderwoche.liefer_kw`).
+        calc_week, calc_year = liefer_kw(order)
         # Fallback: Bestellungen ohne shipping_date UND ohne delivery_week/-year
         # (z. B. neue Bestellungen, die direkt auf "bestellt" gesetzt wurden) landen
         # in der aktuellen KW, damit sie im Produktionsplan überhaupt sichtbar sind.
@@ -1611,15 +1631,7 @@ async def search_production_plan(q: str, current_user: User = Depends(get_curren
         
         has_rpt = order.get("is_repeat_order") or False
         
-        calc_week = order.get("delivery_week")
-        calc_year = order.get("delivery_year")
-        shipping_date_str = order.get("shipping_date")
-        if shipping_date_str:
-            try:
-                sd = date.fromisoformat(str(shipping_date_str)[:10])
-                calc_year, calc_week, _ = sd.isocalendar()
-            except (ValueError, TypeError):
-                pass
+        calc_week, calc_year = liefer_kw(order)
         
         entry = ProductionPlanEntry(
             id=order.get("id"),
@@ -2506,6 +2518,9 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
     # Die Nummer erst nach allen Pruefungen (AUDIT.md #122): eine Position
     # ohne Menge verbrauchte vorher eine BEST-Nummer.
     base_number = await generate_order_number()
+    # Altbestand ohne Projektnummer bekommt hier eine, nachgetragen auch an der
+    # Anfrage (2026-10-13) - sonst stuenden Anfrage und Bestellung ohne Vorgang.
+    project_number = await projektnummer_der_anfrage(db, inquiry)
     cliche_multipliers = await load_cliche_multipliers(db)
     from collections import defaultdict
     groups = defaultdict(list)
@@ -2521,7 +2536,7 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
             "id": str(uuid_module.uuid4()),
             "order_number": number,
             "parent_order_number": None if len(groups) == 1 else base_number,
-            "project_number": inquiry.get("project_number"),
+            "project_number": project_number,
             # Herkunft: die Bestellung stammt aus dieser Anfrage, nicht aus einem
             # Angebot. `sales_quote_id` bleibt bewusst leer.
             "purchase_inquiry_id": inquiry_id,
@@ -2613,6 +2628,9 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
         cliche_rounding_rules = business_rules.get("cliche_cost_rounding")
     
     quote_number = await generate_quote_number()
+    # Wie bei convert-to-order: fehlt der Anfrage die Projektnummer (Altbestand),
+    # wird sie nach den Pruefungen gezogen und an der Anfrage nachgetragen.
+    project_number = await projektnummer_der_anfrage(db, inquiry)
     
     # Transform purchase inquiry items to sales quote items
     quote_items = []
@@ -2727,7 +2745,7 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     quote = {
         "id": str(uuid_module.uuid4()),
         "quote_number": quote_number,
-        "project_number": inquiry.get("project_number"),
+        "project_number": project_number,
         "inquiry_id": inquiry.get("sales_inquiry_id"),
         "purchase_inquiry_id": inquiry_id,
         "customer_id": inquiry.get("customer_id") or (sales_inquiry.get("customer_id") if sales_inquiry else None),

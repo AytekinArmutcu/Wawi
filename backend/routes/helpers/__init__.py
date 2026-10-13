@@ -222,6 +222,8 @@ from .laufzettel import (  # noqa: F401
     angebots_id, laufzettel_zu_angebot, laufzettel_zu_beleg, rechnungsangaben,
 )
 
+from .projekt import gesetzte_projektnummer, projektnummer_der_anfrage  # noqa: F401
+
 from .listen import (  # noqa: F401
     MAX_LISTE, MAX_VOLLSTAENDIG, STANDARD_LISTE, alle_dokumente, grenzen,
     jahr_filter, lesbare, such_filter, uebersicht, uebersicht_filter,

@@ -35,6 +35,17 @@ describe('useTableSort', () => {
     expect(result.current.sorted.map((z) => z.ordner)).toEqual(['B', 'a', '', null]);
   });
 
+  it('mehrere Schlüssel: der zweite entscheidet bei Gleichstand, leer je Stelle unten', () => {
+    const zeilen = [
+      { id: 'a', k: [2, 'x'] }, { id: 'b', k: [null, 'a'] }, { id: 'c', k: [1, 'z'] },
+      { id: 'd', k: [2, ''] }, { id: 'e', k: [1, 'y'] },
+    ];
+    const { result } = renderHook(() => useTableSort(zeilen, { k: (z) => z.k }, 'k'));
+    expect(result.current.sorted.map((z) => z.id)).toEqual(['e', 'c', 'a', 'd', 'b']);
+    act(() => result.current.toggle('k'));
+    expect(result.current.sorted.map((z) => z.id)).toEqual(['a', 'd', 'c', 'e', 'b']);
+  });
+
   it('eine neue Spalte beginnt aufsteigend', () => {
     const { result } = renderHook(() => useTableSort(ZEILEN, ZUGRIFF, 'ordner', 'desc'));
     act(() => result.current.toggle('nr'));

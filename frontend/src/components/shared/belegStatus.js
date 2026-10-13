@@ -36,19 +36,6 @@ export const TON = {
   abgebrochen: 'bg-red-100 text-red-800',
 };
 
-/** Dieselben Töne als Punkt - für den Vorgangsstand neben dem Belegstatus. */
-export const PUNKT = {
-  entwurf: 'bg-gray-400',
-  offen: 'bg-yellow-400',
-  unterwegs: 'bg-blue-500',
-  zugesagt: 'bg-green-400',
-  bestellt: 'bg-teal-500',
-  geliefert: 'bg-purple-500',
-  erledigt: 'bg-green-700',
-  zusammengefuehrt: 'bg-orange-400',
-  abgebrochen: 'bg-red-500',
-};
-
 /**
  * Status -> [Wort, Ton]. Die Schlüssel sind die Werte aus der Datenbank;
  * dieselben gelten für alle Belegarten. „pending" heißt überall „Offen".
@@ -80,9 +67,15 @@ export const STATUS = {
 /**
  * Vorgangsstand -> [Wort, Ton]. Gespiegelt aus `routes/helpers/vorgang.STUFEN`;
  * `tests/test_vorgang.py` hält beide Listen aneinander.
+ *
+ * **Die Reihenfolge der Schlüssel ist die Treppe** - von der Anfrage bis zur
+ * Zahlung, dahinter die beiden Ausgänge. Danach sortiert die Statusspalte
+ * der Übersichten (`vorgangRang`).
  */
 export const VORGANG = {
   angefragt: ['Angefragt', 'offen'],
+  im_einkauf: ['Im Einkauf', 'unterwegs'],
+  angebot_in_arbeit: ['Angebot in Arbeit', 'offen'],
   angeboten: ['Angeboten', 'unterwegs'],
   freigegeben: ['Freigegeben', 'zugesagt'],
   bestellt: ['Bestellt', 'bestellt'],
@@ -105,12 +98,34 @@ export function statusKlasse(status) {
   return TON[STATUS[status]?.[1]] ?? TON.entwurf;
 }
 
+/** Anzeigewort einer Vorgangsstufe; eine unbekannte bleibt, wie sie ist (wie beim Status). */
 export function vorgangLabel(stufe) {
-  return VORGANG[stufe]?.[0] ?? '';
+  return VORGANG[stufe]?.[0] ?? (stufe || '');
 }
 
-export function vorgangPunkt(stufe) {
-  return PUNKT[VORGANG[stufe]?.[1]] ?? PUNKT.entwurf;
+/** Tailwind-Klassen einer Vorgangsstufe - dieselben Töne wie beim Belegstatus. */
+export function vorgangKlasse(stufe) {
+  return TON[VORGANG[stufe]?.[1]] ?? TON.entwurf;
+}
+
+const STUFEN = Object.keys(VORGANG);
+
+/** Platz einer Stufe auf der Treppe (0 = angefragt); unbekannt oder ohne Stufe `null`. */
+export function vorgangRang(stufe) {
+  const rang = STUFEN.indexOf(stufe);
+  return rang === -1 ? null : rang;
+}
+
+/**
+ * Sortierwert der Statusspalte in den Übersichten: erst der Vorgangsstand
+ * (wie weit das ganze Projekt ist), dann das Wort des Belegstatus.
+ *
+ * Als Liste für `useTableSort`: ohne Vorgangsstand ist der erste Schlüssel
+ * leer, die Zeile steht damit in beiden Richtungen unter allen mit Stand und
+ * ist dort nach ihrem Belegstatus geordnet.
+ */
+export function statusSortwert(vorgaenge, beleg) {
+  return [vorgangRang(vorgaenge?.[beleg?.project_number]), statusLabel(beleg?.status)];
 }
 
 /** Auswahllisten (Filter, Statuswechsel): `[{ value, label }]` in der übergebenen Reihenfolge. */

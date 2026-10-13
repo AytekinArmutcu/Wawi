@@ -2,7 +2,8 @@ import React from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTableSort';
-import { StatusBadge, VorgangBadge } from '../../shared/StatusBadge';
+import { BelegStatus } from '../../shared/BelegStatusFeld';
+import { statusSortwert } from '../../shared/belegStatus';
 import { useVorgaenge } from '../../shared/useVorgaenge';
 
 
@@ -14,7 +15,7 @@ const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder,
     customer: (i) => i.customer_name,
     folder: (i) => folders.find((f) => f.id === i.folder_id)?.name,
     positions: (i) => i.items?.length || 0,
-    status: (i) => i.status,
+    status: (i) => statusSortwert(vorgaenge, i),
     created: (i) => i.created_at,
     creator: (i) => creatorSortName(users, i.created_by),
   }, 'created', 'desc');
@@ -53,8 +54,7 @@ const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder,
                   </td>
                   <td className="py-3 px-4">{inquiry.items?.length || 0}</td>
                   <td className="py-3 px-4">
-                    <StatusBadge status={inquiry.status} />
-                    <div className="mt-1"><VorgangBadge stufe={vorgaenge[inquiry.project_number]} /></div>
+                    <BelegStatus status={inquiry.status} stufe={vorgaenge[inquiry.project_number]} projekt={inquiry.project_number} belegart="Einkaufsanfrage" />
                   </td>
                   <td className="py-3 px-4 text-sm text-gray-600">{new Date(inquiry.created_at).toLocaleDateString('de-DE')}</td>
                   <td className="py-3 px-4">

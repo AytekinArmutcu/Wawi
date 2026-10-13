@@ -14,6 +14,7 @@ import StockArticleModal from './stock/StockArticleModal';
 import StockBookingModal from './stock/StockBookingModal';
 import StockReorderModal from './stock/StockReorderModal';
 import { formatNum, formatPrice, GRID_COLS, SortHeader, StockLevelBadge } from './stock/stockFormat';
+import { zulaufBadgeText, zulaufTooltip, zulaufZusammenfassung } from './stock/zulauf';
 
 /** Lagerbestand-Tab: Bestände aggregiert pro Artikel + Variante (Fingerprint-konsistent),
  *  zusammengeführt mit den Lagerartikel-Stammsätzen.
@@ -300,6 +301,17 @@ const StockTab = ({ toast, initialCriticalOnly = false }) => {
                     minStock={g.stock_article?.min_stock}
                     testId={`stock-level-${g.key}`}
                   />
+                  {/* Nachbestellt, aber noch nicht eingelagert (Bestellung auf
+                      das Lager, Liefer-KW aus der Bestellung). */}
+                  {zulaufZusammenfassung(g).menge > 0 && (
+                    <span
+                      className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap"
+                      title={zulaufTooltip(g)}
+                      data-testid={`stock-zulauf-${g.key}`}
+                    >
+                      {zulaufBadgeText(g)}
+                    </span>
+                  )}
                   {/* Herkunft der eingelagerten Lose. Bei mehreren Kunden in
                       einer Zeile steht hier „gemischt" — der Auslager-Dialog
                       belegt dann bewusst nichts vor (§5.5a). */}

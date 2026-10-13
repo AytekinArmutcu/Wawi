@@ -24,6 +24,7 @@ from .helpers import (
     protokolliere, pruefe_empfaenger,
     quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
     lade_bestellpositionen, lade_abs_zur_verpackung, ab_zur_verpackung,
+    projektnummer_der_anfrage,
 )
 from utils.tax import document_totals
 from utils.pricing import (effective_quantity, invoice_position_price,
@@ -1021,6 +1022,13 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
     sub_number = existing_subs + 1
     new_order_number = f"{original_order_number}-{sub_number}"
     
+    # Derselbe Vorgang wie die Ursprungsbestellung (CLAUDE.md 5.3, 5.14):
+    # ohne Projektnummer stuende die Nachproduktion ohne Vorgangsstand da.
+    # Altbestand ohne Nummer zieht hier eine - nach allen Pruefungen, damit
+    # eine Absage keine Luecke hinterlaesst - und traegt sie bedingt an der
+    # Ursprungsbestellung nach.
+    project_number = await projektnummer_der_anfrage(db, order, sammlung="purchase_orders")
+
     reorder_item = {**original_item, "id": str(uuid.uuid4()), "quantity": reorder_qty, "delivered_quantity": 0}
     reorder_item["total_price"] = reorder_qty * (original_item.get("unit_price", 0) or 0)
     
@@ -1028,6 +1036,7 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
         "id": str(uuid.uuid4()),
         "order_number": new_order_number,
         "parent_order_number": original_order_number,
+        "project_number": project_number,
         "sales_quote_id": order.get("sales_quote_id"),
         "quote_number": order.get("quote_number"),
         "customer_id": order.get("customer_id"),

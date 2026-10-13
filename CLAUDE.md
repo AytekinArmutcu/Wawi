@@ -229,7 +229,8 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel` | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection` |
 | `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition`, `staffelnBereinigt` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird, samt Staffelmengen | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
-| `belegStatus.js`, `StatusBadge.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus, `<StatusBadge>`, `<VorgangBadge>`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
+| `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
+| `StaffelmengenFeld.jsx` | Staffelmengen einer Position: Eingabe in Tausend, gespeichert in Stück, erste Zeile = Menge (§5.1b) | `InquiryPositionForm` (Verkaufsanfrage), `purchase-inquiries/InquiryPositionCard` (Einkaufsanfrage) |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
 nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
@@ -292,6 +293,10 @@ Bis 2026-08-16 filterte `InquiryPositionForm` trotz des Platzhalters
   `article-detail/useArtikelSchemata` einmal je Template und Version. Der Hook
   hängt an den Schlüsseln als Text, nicht am Array; eine je Rendern neue Liste
   ließe ihn sonst ohne Ende neu rendern.
+- **Ein neues Produkt hat keine Artikel.** Sie entstehen über
+  `sales._auto_link_articles`, sobald das Produkt in Anfrage oder Angebot
+  vorkommt. Bis 2026-10-12 legte die Oberfläche einen leeren „Standard“ an
+  (ohne Nummer, ohne Spezifikation) — nicht wieder einführen.
 - **Gelöscht wird über die Stelle in `article.variants`**, nicht über die in
   der Trefferliste: `filterArtikel` liefert `{ variant, index }`.
 - **Reiter „Historie“:** Den Artikel wählt man über `article-detail/ArtikelAuswahl`,
@@ -323,6 +328,12 @@ Vier Wege führen zu einem `sales_quote` — drei Konvertierungen und seit
 | **Duplizieren eines bestehenden Angebots** | derselbe `POST /sales-quotes` (UI: Detailseite → „Duplizieren") |
 | **Aus Lagerware** | derselbe `POST /sales-quotes`, Position mit `is_stock_item` (§5.5c) |
 | **Mehrere Angebote zusammenführen** | `POST /sales-quotes/combine` (§5.1c) |
+
+Die Varianten der Einkaufsanfrage (je Material und Staffel, mit Lieferant und EK),
+die der Hauptweg ins Angebot mitbringt, folgen beim Speichern ihren Staffeln
+(`purchase/inquiry/variantenZuStaffeln`, seit 2026-10-13): eine gestrichene
+Menge nimmt ihre Varianten mit, eine neue bekommt je Material und Lieferant
+eine Variante ohne Preis, die übrigen behalten EK und Kalkulation.
 
 **Eine Position an ein bestehendes Angebot** hängt `POST /sales-quotes/{id}/items`
 an (UI: Detailseite → „Position hinzufügen", seit 2026-10-07). Derselbe Weg wie
@@ -625,6 +636,34 @@ denselben Zähler anlegen.
   geändert, läuft die Reihe weiter, statt bei 1 neu zu beginnen und alte
   Nummern zu spiegeln.
 
+**Projektnummer im Einkauf** (seit 2026-10-13). Die `PRJ`-Nummer hält einen
+Vorgang zusammen, der Vorgangsstand hängt an ihr (§5.14). Bis dahin vergab
+sie nur der Verkauf; eine direkte Einkaufsanfrage und die Schnellanlage
+blieben ohne, und alles daraus erbte das `None`. Heute:
+- **`POST /purchase-inquiries`** nimmt `project_number` an, sonst die der
+  Verkaufsanfrage (`sales_inquiry_id`), sonst eine neue.
+  `convert-to-purchase` (Verkaufsanfrage → Einkaufsanfrage) übernimmt die
+  Nummer der Verkaufsanfrage wie bisher.
+- **`POST /purchase-orders/quick-create`** (Produktionsplan, „Nachbestellen“
+  aus dem Lagerbestand) nimmt optional `project_number` (nur Text), sonst
+  eine neue. Dieselbe Nummer steht an Bestellung, Schatten-Angebot und AB.
+  Eine `purchase_inquiry_id` kennt der Rumpf nicht.
+- **Einkaufsanfrage → Angebot bzw. → Bestellung** übernehmen die Nummer der
+  Anfrage. Fehlt sie (Altbestand), zieht `helpers/projekt.projektnummer_der_anfrage`
+  nach den Prüfungen eine und trägt sie **bedingt** an der Anfrage nach
+  (nur solange dort keine steht; sonst gilt die inzwischen gesetzte).
+- **Die Nachproduktion aus dem Wareneingang** (`POST /warehouse/incoming/reorder`,
+  `BEST-…-n`) übernimmt die Nummer der Ursprungsbestellung; fehlt sie dort,
+  gilt derselbe Helfer mit `sammlung="purchase_orders"`
+  (`tests/test_nachproduktion_projektnummer.py`).
+- Wie jede Nummer erst nach allen Prüfungen. Der Sucher in
+  `test_nummer_nach_pruefung.py` sieht den Helfer nicht, nur direkte
+  `generate_*_number`-Aufrufe.
+- Altbestand: `python -m scripts.migrate_projektnummern` (Probelauf, `--apply`
+  schreibt, idempotent). Nummer aus dem verknüpften Beleg, sonst neu; eine AB
+  ohne Bestellung und Angebot wird nur gemeldet.
+  `tests/test_projektnummer_einkauf.py`, `tests/test_migrate_projektnummern.py`.
+
 **Die Artikelnummer** (`articles.variants[].article_number_7`) ist kein
 Zähler, sie wird zufällig als 7 Ziffern vergeben. Seit 2026-10-07 lässt sie
 sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
@@ -879,6 +918,13 @@ schoben sonst Funktionen und Produkt-Infos aus dem Blick.
   und dort verschwände ausgerechnet die Entnahme, die ein Los aufgebraucht hat.
   Reservierte Positionen bleiben außen vor: sie sind kein eigener Zugang, ihr
   Abgang steht am Quell-Los.
+- **Eine Entnahme, eine Zeile** (seit 2026-10-13): alle Abgänge eines
+  `perform_lager_pick` tragen dieselbe `entnahme_id` (= ID der neuen
+  Zielposition), die Bewegungsliste dazu je Abgang `lot_created_at` und
+  `lot_order_number`. Gebucht wird weiter je Los; der Tab fasst über
+  `stock/bewegungenGruppiert.js` zu einer Zeile mit Summe zusammen, aufklappbar
+  in die Anteile (Altbestand ohne Kennung: Abgänge mit gleichem Zeitstempel und
+  Text).
 
 **Auslagern, sofort oder geplant** (`POST /packing-items/lager-pick`): Der Bestand
 wird in beiden Fällen **sofort** entnommen — die Menge ist damit reserviert und
@@ -1057,6 +1103,10 @@ nachbestellt und oft direkt vom Lager zum Kunden geschickt wird. Seit
   (`/purchase/inquiries?stock_article=<id>`) — dort fragt man Preise an und
   trägt den Lieferanten danach nach. Ein Angebot entsteht in **keinem** Fall:
   eine Zusage an den eigenen Bestand gibt es nicht.
+  Die Einkaufsanfrage hat seit 2026-10-13 eigene **Staffelmengen** (die erste
+  ist die Menge, `positionenZumSpeichern`) und ist auch ohne Verkaufsanfrage
+  bearbeitbar: die Detailseite baut ihre Positionen aus der Einkaufsanfrage,
+  die Verkaufsanfrage ergänzt nur (`inquiry/bearbeitungsPositionen`).
   - `status_target` ist zwingend **`draft`**: bei `"ordered"` legt der Endpunkt
     zusätzlich eine **Auftragsbestätigung** an — an das eigene Lager sinnlos.
   - Kein `create_sales_quote`: der Wareneingang liest das Angebot nur optional
@@ -1086,6 +1136,21 @@ nachbestellt und oft direkt vom Lager zum Kunden geschickt wird. Seit
   `movements`/`movement_count` (§5.5a). Lagerwaren **ohne** Bestand kommen als
   eigene Zeilen mit Mengen 0 mit — samt Bewegungen, denn gerade dort steht,
   wohin der letzte Bestand gegangen ist.
+- **Zulauf** (seit 2026-10-12): je Zeile `zulauf` (Bestellung, Lieferant,
+  Position, Menge, KW, `im_wareneingang`) und `zulauf_menge`, in `totals` die
+  Summe `zulauf` (`logistics_service.zulauf_je_artikel`).
+  - **Quelle:** Bestellungen auf den Lager-Kunden in `ordered`/`delivered`,
+    ohne `merged_into`. Ein Entwurf ist keine Zusage und zählt nicht.
+  - **Grenze ist `sent_to_logistics`** an der Bestellposition: ab dann ist die
+    Ware `offen`, nie beides zugleich. Erfasst, aber nicht weitergegeben, steht
+    sie mit `im_wareneingang: true` noch im Zulauf.
+  - **KW** aus `utils/kalenderwoche.liefer_kw`, derselben Regel wie im
+    Produktionsplan (Versanddatum vor Bestellkopf), aber ohne dessen Rückfall
+    auf die laufende Woche; ohne Angabe `null`, sortiert zuletzt.
+  - Ware nur im Zulauf bekommt eine eigene Zeile mit Mengen 0 (`unmanaged`).
+  - **Kein Bestand:** `offen`, `stock_level` und die Dashboard-Kachel bleiben
+    unberührt — eine Lieferung kann sich verschieben, die Warnung bleibt.
+    `tests/test_lagerbestand_zulauf.py`.
 - **Migration:** `python -m backend.scripts.migrate_stock_articles` (idempotent)
   legt den Unique-Index an und erzeugt aus vorhandenem Lagerbestand Stammsätze
   — **inaktiv und ohne Preis**, weil beides eine kaufmännische Entscheidung ist.
@@ -2741,14 +2806,23 @@ Schnellanlage. Logistik-Status (`offen`, `in_verpackung`, `versendet` der
 Verpackungspositionen, Fracht, Lieferschein) und die Verrechnung der
 Gutschrift haben eigene Schlüssel und sind **nicht** Teil davon.
 
-**Der Vorgangsstand** steht neben dem Belegstatus — in jeder Liste und auf
+**Der Vorgangsstand ist seit 2026-10-13 die Pille** in jeder Liste und auf
 jeder Detailseite von Verkaufsanfrage, Angebot, AB, Einkaufsanfrage und
-Bestellung sowie im Projektfenster („Vorgang: Bezahlt", Punkt statt Pille,
-`<VorgangBadge>`). Jeder Beleg behält seinen **eigenen** Status; der Stand sagt,
-wie weit der ganze Vorgang unter der Projektnummer ist:
+Bestellung sowie im Projektfenster; der Belegstatus steht klein darunter
+(`shared/BelegStatus.jsx`). Jeder Beleg behält seinen **eigenen** Status; der
+Stand sagt, wie weit der ganze Vorgang unter der Projektnummer ist:
 
-angefragt → angeboten → freigegeben → bestellt → teilgeliefert/geliefert →
-berechnet/überfällig → bezahlt, dazu abgelehnt und zusammengeführt.
+angefragt → im Einkauf → Angebot in Arbeit → angeboten → freigegeben →
+bestellt → teilgeliefert/geliefert → berechnet/überfällig → bezahlt, dazu
+abgelehnt und zusammengeführt. Die Reihenfolge der Schlüssel in
+`vorgang.STUFEN` ist die Treppe, das Frontend sortiert danach.
+
+- **Vorne entscheiden die Angebote.** Ein aktives Angebot `sent` ist
+  „angeboten“, auch neben einem Entwurf; nur Entwürfe sind „Angebot in
+  Arbeit“; sind alle raus, bleibt es „abgelehnt“/„zusammengeführt“.
+- **Der Einkauf zählt nur ohne jedes Angebot:** „Im Einkauf“, sobald eine
+  Einkaufsanfrage `sent`, `quoted` oder `ordered` ist
+  (`vorgang.EINKAUF_UNTERWEGS`); `draft`/`pending` bleiben „angefragt“.
 
 - **Berechnet, nie gespeichert** (`routes/helpers/vorgang.vorgangsstand`,
   `GET /api/vorgaenge?projekte=…`). Den Stand in jeden Beleg zu schreiben hieße,
@@ -2757,6 +2831,10 @@ berechnet/überfällig → bezahlt, dazu abgelehnt und zusammengeführt.
 - **Eine Abfrage je Sammlung für viele Projekte** (`vorgangsstaende`), nicht
   eine je Zeile; das Frontend fragt über `shared/useVorgaenge.js` einmal je
   Übersicht, höchstens 500 Projekte je Aufruf.
+- **Auch der Einkauf trägt eine Nummer** (seit 2026-10-13): direkte
+  Einkaufsanfrage und Schnellanlage samt Nachbestellen vergeben sie selbst
+  (§5.3, „Projektnummer im Einkauf“). Vorher fehlte dort der Vorgangsstand,
+  und die Statuspille zeigte nur den Belegstatus.
 - **Woraus:** Anfragen und Angebot über `project_number`; bestellt heißt eine
   Bestellung in `ordered`/`delivered`/`completed` (eine zusammengeführte zählt
   mit dem Status ihrer Sammelbestellung); geliefert über die

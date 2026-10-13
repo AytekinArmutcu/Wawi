@@ -1,7 +1,7 @@
 import React from 'react';
-import { VorgangBadge } from '../../shared/StatusBadge';
+import { BelegStatus } from '../../shared/BelegStatusFeld';
 
-const OrderDetailsCard = ({ order, editing, editForm, setEditForm, getStatusColor, getStatusText, vorgang }) => {
+const OrderDetailsCard = ({ order, editing, editForm, setEditForm, vorgang }) => {
   return (
     <div className="card">
       <div className="card-header">
@@ -24,12 +24,7 @@ const OrderDetailsCard = ({ order, editing, editForm, setEditForm, getStatusColo
                   <option value="completed">Abgeschlossen</option>
                 </select>
               ) : (
-                <>
-                  <span className={`inline-block px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(order.status)}`}>
-                    {getStatusText(order.status)}
-                  </span>
-                  <div className="mt-1"><VorgangBadge stufe={vorgang} /></div>
-                </>
+                <BelegStatus status={order.status} stufe={vorgang} projekt={order.project_number} belegart="Bestellung" form="detail" />
               )}
             </div>
           </div>

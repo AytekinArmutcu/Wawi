@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { X, FileText, ShoppingCart, Package, ClipboardCheck, GitBranch } from 'lucide-react';
 import { Button } from './ui/button';
 import apiClient from '../utils/apiClient';
-import { StatusBadge, VorgangBadge } from './shared/StatusBadge';
+import { StatusBadge } from './shared/StatusBadge';
+import { BelegStatus } from './shared/BelegStatusFeld';
 import { useVorgaenge } from './shared/useVorgaenge';
 
 const typeConfig = {
@@ -49,7 +50,7 @@ const ProjectModal = ({ projectNumber, onClose }) => {
           <div className="flex items-center gap-2">
             <GitBranch className="h-5 w-5 text-[#86154B]" />
             <h2 className="text-lg font-semibold">Vorgang {projectNumber}</h2>
-            <VorgangBadge stufe={vorgaenge[projectNumber]} className="ml-2" />
+            <BelegStatus stufe={vorgaenge[projectNumber]} projekt={projectNumber} className="ml-2" />
           </div>
           <Button variant="ghost" size="sm" onClick={onClose}><X className="h-4 w-4" /></Button>
         </div>

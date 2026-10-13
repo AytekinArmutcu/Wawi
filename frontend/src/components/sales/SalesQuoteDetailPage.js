@@ -15,7 +15,7 @@ import DecorateArticleModal from './quote/DecorateArticleModal';
 import NoteTemplateManager from './quote/NoteTemplateManager';
 import AddPositionModal from './quote/AddPositionModal';
 import Versandprotokoll from '../shared/Versandprotokoll';
-import { StatusBadge, VorgangBadge } from '../shared/StatusBadge';
+import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 import QuoteItemCard from './quote/QuoteItemCard';
 import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
@@ -576,8 +576,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                 </select>
               ) : (
                 <>
-                  <StatusBadge status={quote.status} form="detail" />
-                  <div className="mt-1"><VorgangBadge stufe={vorgaenge[quote.project_number]} /></div>
+                  <BelegStatus status={quote.status} stufe={vorgaenge[quote.project_number]} projekt={quote.project_number} belegart="Angebot" form="detail" />
                 </>
               )}
             </div>

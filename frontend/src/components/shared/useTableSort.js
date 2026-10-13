@@ -15,12 +15,32 @@ import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
  *    auch wenn der Nummernkreis irgendwann fünfstellig wird.
  *  - **Leere Werte stehen immer unten**, in beide Richtungen. Ein Beleg ohne
  *    Ordner ist keine „kleinste" Sortierung, sondern eine fehlende Angabe.
+ *  - **Mehrere Schlüssel** liefert ein Accessor als Liste (`[rang, wort]`):
+ *    verglichen wird Stelle für Stelle, der nächste Schlüssel entscheidet nur
+ *    bei Gleichstand. Die Regel für leere Werte gilt je Stelle - so steht in
+ *    der Statusspalte ein Beleg ohne Vorgangsstand unter allen mit Stand und
+ *    ist dort trotzdem nach seinem Belegstatus geordnet.
  */
 const isEmpty = (v) => v === null || v === undefined || v === '';
 
 const compareValues = (a, b) => {
   if (typeof a === 'number' && typeof b === 'number') return a - b;
   return String(a).localeCompare(String(b), 'de', { numeric: true, sensitivity: 'base' });
+};
+
+const compareRows = (a, b, dir) => {
+  const as = Array.isArray(a) ? a : [a];
+  const bs = Array.isArray(b) ? b : [b];
+  for (let i = 0; i < Math.max(as.length, bs.length); i += 1) {
+    const x = as[i];
+    const y = bs[i];
+    if (isEmpty(x) && isEmpty(y)) continue;
+    if (isEmpty(x)) return 1;
+    if (isEmpty(y)) return -1;
+    const c = compareValues(x, y);
+    if (c !== 0) return dir === 'asc' ? c : -c;
+  }
+  return 0;
 };
 
 /**
@@ -56,14 +76,7 @@ export const useTableSort = (rows, accessors, initialKey = null, initialDir = 'a
   const accessor = accessors[state.key];
   // Ohne Sortierspalte bleibt die Reihenfolge, wie sie vom Server kam.
   const sorted = accessor
-    ? [...rows].sort((ra, rb) => {
-        const a = accessor(ra);
-        const b = accessor(rb);
-        if (isEmpty(a) && isEmpty(b)) return 0;
-        if (isEmpty(a)) return 1;
-        if (isEmpty(b)) return -1;
-        return state.dir === 'asc' ? compareValues(a, b) : compareValues(b, a);
-      })
+    ? [...rows].sort((ra, rb) => compareRows(accessor(ra), accessor(rb), state.dir))
     : rows;
 
   return { sorted, key: state.key, dir: state.dir, toggle };

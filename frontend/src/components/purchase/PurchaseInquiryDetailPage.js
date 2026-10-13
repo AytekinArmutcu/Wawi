@@ -12,6 +12,8 @@ import PriceCalculationModal from './inquiry/PriceCalculationModal';
 import AllCalcModal from './inquiry/AllCalcModal';
 import { loadCalcMappings, buildItemCalcDefaults } from './inquiry/calcUtils';
 import { generateVariants } from './inquiry/VariantsTable';
+import { bearbeitungsPositionen } from './inquiry/bearbeitungsPositionen';
+import { variantenZuStaffeln } from './inquiry/variantenZuStaffeln';
 import Versandprotokoll from '../shared/Versandprotokoll';
 
 import { useConfirm } from '../../hooks/useConfirm';
@@ -113,27 +115,10 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   // Initialize edit form when entering edit mode
   const initializeEditForm = useCallback(() => {
     if (!purchaseInquiry) return;
-    const items = salesInquiry?.items || [];
-    const salesItems = items.map((si, i) => {
-      const pi = purchaseInquiry.items?.find(p => p.position_number === si.position_number) || {};
-      return {
-        ...si,
-        purchase_price_per_1000: pi.purchase_price_per_1000 || null,
-        supplier_id: pi.supplier_id || si.supplier_id || null,
-        supplier_name: pi.supplier_name || si.supplier_name || null,
-        cliche_costs: pi.cliche_costs ?? si.cliche_costs ?? null,
-        delivery_time_min: pi.delivery_time_min ?? si.delivery_time_min ?? null,
-        delivery_time_max: pi.delivery_time_max ?? si.delivery_time_max ?? null,
-        quantity: pi.quantity || si.quantity || 0,
-        rpt_purchase_prices: pi.rpt_purchase_prices || si.rpt_purchase_prices || [],
-        variants: pi.variants || [],
-        // Produkt-Template: bevorzuge Werte aus Purchase Inquiry (evtl. überschrieben),
-        // fallback auf Sales Inquiry
-        template_id: pi.template_id ?? si.template_id ?? null,
-        template_version: pi.template_version ?? si.template_version ?? null,
-        template_values: pi.template_values ?? si.template_values ?? {},
-      };
-    });
+    // Grundlage sind die Positionen der Einkaufsanfrage, die Verkaufsanfrage
+    // ergänzt nur (`bearbeitungsPositionen`). Vorher entstand die Liste aus der
+    // Verkaufsanfrage und war ohne sie leer.
+    const salesItems = bearbeitungsPositionen(purchaseInquiry, salesInquiry);
     setEditForm({ salesItems, notes: purchaseInquiry.notes || '', status: purchaseInquiry.status || 'pending' });
   }, [purchaseInquiry, salesInquiry]);
 
@@ -177,9 +162,12 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const saveInquiry = async () => {
     try {
       const purchaseItems = editForm.salesItems.map((item, idx) => ({
-        id: purchaseInquiry.items?.[idx]?.id || `item_${Date.now()}_${idx}`,
+        id: item.id || purchaseInquiry.items?.[idx]?.id || `item_${Date.now()}_${idx}`,
         position_number: item.position_number, order_number: item.order_number, date: item.date,
-        quantity: item.quantity || 0, sales_price_per_1000: item.price_per_1000 || 0,
+        // `price_per_1000` ist hier der VK (`bearbeitungsPositionen`): der der
+        // Verkaufsanfrage, ohne sie der der Einkaufsanfrage. Vorher las das nur
+        // die Verkaufsanfrage, ohne sie ging 0 an den Server.
+        quantity: item.quantity || 0, sales_price_per_1000: item.price_per_1000 || item.sales_price_per_1000 || 0,
         purchase_price_per_1000: item.purchase_price_per_1000 ? parseFloat(item.purchase_price_per_1000) : null,
         article_id: item.article_id || "unknown", article_name: item.article_name || "Unbekannt",
         variant_id: item.variant_id, variant_number: item.variant_number,
@@ -199,15 +187,24 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         header_size: item.header_size, side_pocket: item.side_pocket,
         folds: item.folds, flap: item.flap,
         compound_materials: item.compound_materials || [], material_alternatives: item.material_alternatives || [],
+        print_alternatives: item.print_alternatives || [],
         staffed_prices: item.staffed_prices || [],
+        group_id: item.group_id ?? null,
+        dimension_variants: item.dimension_variants || [],
         // Produkt-Template (dynamische Felder)
         template_id: item.template_id || null,
         template_version: item.template_version || null,
         template_values: item.template_values || {},
         attachments: item.attachments || [], notes: item.notes,
         rpt_infos: item.rpt_infos || [], rpt_purchase_prices: item.rpt_purchase_prices || [],
-        variants: item.variants || []
-      }));
+        variants: item.variants || [],
+        // Die gespeicherte Preiskalkulation (Häkchen am Knopf „Kalkulation")
+        // fehlte in der Liste und ging mit jedem Speichern verloren.
+        price_calculation: item.price_calculation ?? null,
+      }))
+        // Die Varianten folgen den Staffeln: gestrichene Mengen fallen weg,
+        // neue bekommen Varianten ohne Preise (`variantenZuStaffeln`).
+        .map((p) => variantenZuStaffeln(p, resolveProperty));
       await apiClient.put(`/purchase-inquiries/${inquiryId}`, { items: purchaseItems, notes: editForm.notes, status: editForm.status });
       toast({ title: "Erfolg", description: "Änderungen gespeichert" });
       setEditing(false);
@@ -364,7 +361,9 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     );
   }
 
-  const displayItems = editing ? editForm.salesItems : (salesInquiry?.items || purchaseInquiry?.items || []);
+  // Anzeige und Bearbeiten bauen auf denselben Positionen auf: denen der
+  // Einkaufsanfrage, ergänzt um die der Verkaufsanfrage.
+  const displayItems = editing ? editForm.salesItems : bearbeitungsPositionen(purchaseInquiry, salesInquiry);
 
   return (
     <div className="space-y-6 pb-10">

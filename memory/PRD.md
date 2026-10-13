@@ -38,6 +38,9 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 
+- Einkaufsanfrage ohne Verkaufsanfrage: Staffelmengen und Bearbeiten – 2026-10-13
+- Projektnummer auch für Einkaufsanfrage und Nachbestellung – 2026-10-13
+- Vorgang als Statuspille, feinere Treppe vorne – 2026-10-13
 - Produkthistorie: Artikel durchsuchbar wählen – 2026-10-12
 - Arbeitsseiten ohne Einstellungsrecht: Nachschlagedaten lesbar, Seiten reißen nicht mehr ab – 2026-10-12
 - Reiter „Artikel“ mit Suche und Template-Werten, Template lesbar für alle – 2026-10-12
@@ -56,6 +59,8 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Transportkombinationen als gemeinsames Modul (JS ↔ Python) – 2026-10-07
 - Produkt: Knopf „Neuen Artikel erstellen“ samt Dialog entfernt – 2026-10-12
 - Artikelnummer frei wählbar, Doppelprüfung ohne Groß-/Kleinschreibung – 2026-10-12
+- Neues Produkt ohne leeren „Standard“-Artikel – 2026-10-12
+- Lagerbestand zeigt den Zulauf aus Nachbestellungen – 2026-10-12
 - Produkthistorie: Reiter „Historie“ am Produkt – 2026-10-07
 - Produkthistorie: Belegverlauf und Kennzahlen (Backend) – 2026-10-07
 - Gutschrift auf eine nicht gezählte Rechnung zieht nichts ab – 2026-10-07
@@ -69,6 +74,10 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - „Position hinzufügen“ legt den Artikel an (eigener Endpunkt) – 2026-10-07
 - Gewicht/1000 auch bei „Position hinzufügen“ und beim Bearbeiten – 2026-10-07
 - „Position hinzufügen“ am Angebot mit Produkt-Template und Produktmaßen – 2026-10-07
+- Lagerware: „Kein fester Lieferant“ statt leerer Option – 2026-10-13
+- Nachproduktion übernimmt die Projektnummer – 2026-10-13
+- Varianten der Einkaufsanfrage folgen geänderten Staffeln – 2026-10-13
+- Lagerbestand: eine Bewegungszeile je Entnahme – 2026-10-13
 
 ---
 

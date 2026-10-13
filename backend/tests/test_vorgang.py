@@ -41,10 +41,24 @@ def _stand(**belege):
 
 @pytest.mark.parametrize("belege,stufe", [
     ({}, None),
-    ({"anfragen": [1]}, "angefragt"),
-    ({"angebote": [{"status": "draft"}]}, "angeboten"),
+    ({"verkaufsanfragen": [1]}, "angefragt"),
+    # Die Einkaufsanfrage zaehlt erst, wenn sie beim Lieferanten liegt (2026-10-13).
+    ({"einkaufsanfragen": [{"status": "pending"}]}, "angefragt"),
+    ({"einkaufsanfragen": [{"status": "draft"}]}, "angefragt"),
+    ({"verkaufsanfragen": [1], "einkaufsanfragen": [{"status": "sent"}]}, "im_einkauf"),
+    ({"einkaufsanfragen": [{"status": "quoted"}]}, "im_einkauf"),
+    ({"einkaufsanfragen": [{"status": "ordered"}, {"status": "pending"}]}, "im_einkauf"),
+    # Nur Entwuerfe: das Angebot ist noch nicht beim Kunden.
+    ({"angebote": [{"status": "draft"}]}, "angebot_in_arbeit"),
+    ({"angebote": [{"status": "draft"}], "einkaufsanfragen": [{"status": "quoted"}]},
+     "angebot_in_arbeit"),
     ({"angebote": [{"status": "sent"}]}, "angeboten"),
+    # Ein Angebot beim Kunden ist "angeboten", auch neben einem Entwurf.
+    ({"angebote": [{"status": "draft"}, {"status": "sent"}]}, "angeboten"),
     ({"angebote": [{"status": "approved", "approved": True}]}, "freigegeben"),
+    # Freigegeben schlaegt versendet.
+    ({"angebote": [{"status": "sent"}, {"status": "approved", "approved": True}]},
+     "freigegeben"),
     # Eine AB ohne Bestellung (Lagerware) ist eine Zusage.
     ({"angebote": [{"status": "draft"}], "abs": [1]}, "freigegeben"),
     # Ein Bestellentwurf ist noch keine Bestellung.
@@ -63,6 +77,9 @@ def _stand(**belege):
     ({"positionen": ["versendet"],
       "rechnungen": [{"status": "storniert"}, {"status": "sent", "is_storno": True}]}, "geliefert"),
     ({"angebote": [{"status": "rejected"}]}, "abgelehnt"),
+    # Die Angebote entscheiden: der Einkauf zaehlt nur ohne jedes Angebot.
+    ({"angebote": [{"status": "rejected"}], "einkaufsanfragen": [{"status": "sent"}]},
+     "abgelehnt"),
     ({"angebote": [{"status": "merged", "merged_into": "ANG-9"}]}, "zusammengefuehrt"),
     # Ein abgelehntes neben einem offenen: der Vorgang laeuft weiter.
     ({"angebote": [{"status": "rejected"}, {"status": "sent"}]}, "angeboten"),
@@ -250,11 +267,17 @@ def test_vorgangsstaende_aus_der_datenbank():
     async def ablauf(db):
         await db.customers.insert_one({"id": "lager", "is_internal_warehouse": True})
         await db.sales_inquiries.insert_one({"id": "va", "project_number": "P-ANFRAGE"})
+        await db.purchase_inquiries.insert_many([
+            {"id": "ea-neu", "project_number": "P-ANFRAGE", "status": "pending"},
+            {"id": "ea-raus", "project_number": "P-EINKAUF", "status": "sent"},
+            {"id": "ea-alt", "project_number": "P-ENTWURF", "status": "quoted"},
+        ])
         await db.sales_quotes.insert_many([
             {"id": "q-frei", "project_number": "P-FREI", "status": "approved", "approved": True},
             {"id": "q-lief", "project_number": "P-LIEF", "status": "ordered", "approved": True},
             {"id": "q-geld", "project_number": "P-GELD", "status": "ordered", "approved": True},
             {"id": "q-sammel", "project_number": "P-SAMMEL", "status": "approved", "approved": True},
+            {"id": "q-entwurf", "project_number": "P-ENTWURF", "status": "draft"},
         ])
         await db.purchase_orders.insert_many([
             {"id": "po-frei", "project_number": "P-FREI", "order_number": "BEST-1", "status": "draft"},
@@ -287,12 +310,13 @@ def test_vorgangsstaende_aus_der_datenbank():
             {"id": "r1", "order_confirmation_id": "ab-geld", "status": "paid"},
             {"id": "r2", "sales_quote_id": "q-geld", "status": "sent", "is_storno": True},
         ])
-        projekte = ["P-ANFRAGE", "P-FREI", "P-LIEF", "P-GELD", "P-SAMMEL", "P-LEER", ""]
+        projekte = ["P-ANFRAGE", "P-EINKAUF", "P-ENTWURF", "P-FREI", "P-LIEF", "P-GELD", "P-SAMMEL", "P-LEER", ""]
         return (await vorgang.vorgangsstaende(db, projekte),
                 await vorgang.vorgangsstaende(db, projekte, mit_buchhaltung=False))
 
     voll, ohne = _mit_db(ablauf)
-    assert voll == {"P-ANFRAGE": "angefragt", "P-FREI": "freigegeben", "P-LIEF": "teilgeliefert",
+    assert voll == {"P-ANFRAGE": "angefragt", "P-EINKAUF": "im_einkauf",
+                    "P-ENTWURF": "angebot_in_arbeit", "P-FREI": "freigegeben", "P-LIEF": "teilgeliefert",
                     "P-GELD": "bezahlt", "P-SAMMEL": "bestellt"}
     assert ohne["P-GELD"] == "geliefert"
 
@@ -371,7 +395,8 @@ def test_angebot_wird_erst_beim_bestellen_bestellt(daten):
 
     angebot = daten.angebot(positionen=_mit_lieferant(daten))
     projekt = angebot["project_number"]
-    assert _vorgaenge(daten, projekt) == {projekt: "angeboten"}
+    # Direkt angelegt ist es ein Entwurf - noch nicht beim Kunden.
+    assert _vorgaenge(daten, projekt) == {projekt: "angebot_in_arbeit"}
 
     daten.freigeben(angebot["id"])
     bestellung = daten.bestellen(angebot["id"])

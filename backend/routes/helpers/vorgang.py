@@ -131,10 +131,16 @@ async def angebote_der_bestellung(db, order: dict) -> list[str]:
 # zurueckgesetzt hat. Hier liest ein Aufruf die Belege und leitet ab; wird ein
 # Beleg geloescht oder storniert, stimmt der Stand beim naechsten Lesen von selbst.
 
-#: Die Stufen in ihrer Reihenfolge, mit Anzeigetext. Die Oberflaeche faerbt sie
-#: ueber `shared/belegStatus.js` (`VORGANG`).
+#: Die Stufen in ihrer Reihenfolge, mit Anzeigetext. **Die Reihenfolge der
+#: Schluessel ist die Treppe** - die Oberflaeche sortiert danach und faerbt die
+#: Stufen ueber `shared/belegStatus.js` (`VORGANG`). Seit 2026-10-13 ist der
+#: Vorgang dort die Statuspille jedes Belegs; deshalb ist die Treppe vorne feiner
+#: ("Im Einkauf", "Angebot in Arbeit") - eine Anfrage, die seit zwei Wochen beim
+#: Lieferanten liegt, hiess vorher weiter "Angefragt".
 STUFEN = {
     "angefragt": "Angefragt",
+    "im_einkauf": "Im Einkauf",
+    "angebot_in_arbeit": "Angebot in Arbeit",
     "angeboten": "Angeboten",
     "freigegeben": "Freigegeben",
     "bestellt": "Bestellt",
@@ -152,6 +158,13 @@ STUFEN = {
 #: Grenze wie beim Reiter "Umsätze" am Kunden.
 NUR_BUCHHALTUNG = ("berechnet", "ueberfaellig", "bezahlt")
 
+#: Einkaufsanfragen, die beim Lieferanten liegen oder schon beantwortet sind:
+#: ``sent`` (der Versand hebt ``draft``/``pending`` darauf, `versand.VERSAND_HEBT`),
+#: ``quoted`` (daraus wurde ein Angebot, `convert-to-quote`) und ``ordered``
+#: (daraus wurden Bestellungen). ``draft`` und ``pending`` (die Vorgabe beim
+#: Anlegen) zaehlen nicht - die Anfrage ist noch nicht raus.
+EINKAUF_UNTERWEGS = ("sent", "quoted", "ordered")
+
 _ANGEBOT_RAUS = ("merged", "rejected", "cancelled")
 _RECHNUNG_RAUS = ("draft", "storniert", "cancelled")
 
@@ -161,13 +174,19 @@ def vorgangsstand(belege: dict, *, mit_buchhaltung: bool = True) -> str | None:
 
     ``belege`` (alles Listen, fehlende Schluessel zaehlen als leer):
 
-    * ``anfragen``     - Verkaufs- und Einkaufsanfragen (nur ihre Anzahl zaehlt)
+    * ``verkaufsanfragen`` - Verkaufsanfragen (nur ihre Anzahl zaehlt)
+    * ``einkaufsanfragen`` - ``{status}`` je Einkaufsanfrage
     * ``angebote``     - ``{status, approved, merged_into}``
     * ``bestellungen`` - wirksamer Status je Bestellung (eine zusammengefuehrte
       traegt den der Sammelbestellung, siehe `vorgangsstaende`)
     * ``abs``          - Auftragsbestaetigungen (nur ihre Anzahl zaehlt)
     * ``positionen``   - Status der Ware fuer den Kunden (`packing_items`)
     * ``rechnungen``   - ``{status, is_storno}``
+
+    Vorne entscheiden die Angebote, der Einkauf nur ohne jedes Angebot: ein
+    Angebot ``sent`` ist "angeboten", auch neben einem Entwurf; nur Entwuerfe
+    sind "Angebot in Arbeit"; sind alle Angebote raus, bleibt es "abgelehnt"
+    bzw. "zusammengefuehrt", auch wenn daneben eine Einkaufsanfrage laeuft.
     """
     if mit_buchhaltung:
         rechnungen = [r for r in belege.get("rechnungen") or []
@@ -195,13 +214,18 @@ def vorgangsstand(belege: dict, *, mit_buchhaltung: bool = True) -> str | None:
     if belege.get("abs") or any(q.get("approved") or q.get("status") in ("approved", "ordered")
                                 for q in aktiv):
         return "freigegeben"
-    if aktiv:
+    if any(q.get("status") == "sent" for q in aktiv):
         return "angeboten"
+    if aktiv:
+        return "angebot_in_arbeit"
     if angebote:
         if all(q.get("merged_into") or q.get("status") == "merged" for q in angebote):
             return "zusammengefuehrt"
         return "abgelehnt"
-    if belege.get("anfragen"):
+    einkauf = belege.get("einkaufsanfragen") or []
+    if any(e.get("status") in EINKAUF_UNTERWEGS for e in einkauf):
+        return "im_einkauf"
+    if belege.get("verkaufsanfragen") or einkauf:
         return "angefragt"
     return None
 
@@ -216,12 +240,16 @@ async def vorgangsstaende(db, projekte, *, mit_buchhaltung: bool = True) -> dict
     if not projekte:
         return {}
     filter_ = {"project_number": {"$in": projekte}}
-    belege = {p: {"anfragen": [], "angebote": [], "bestellungen": [], "abs": [],
-                  "positionen": [], "rechnungen": []} for p in projekte}
+    belege = {p: {"verkaufsanfragen": [], "einkaufsanfragen": [], "angebote": [],
+                  "bestellungen": [], "abs": [], "positionen": [], "rechnungen": []}
+              for p in projekte}
 
-    for sammlung in ("sales_inquiries", "purchase_inquiries"):
-        async for d in db[sammlung].find(filter_, {"_id": 0, "project_number": 1}):
-            belege[d["project_number"]]["anfragen"].append(1)
+    async for d in db.sales_inquiries.find(filter_, {"_id": 0, "project_number": 1}):
+        belege[d["project_number"]]["verkaufsanfragen"].append(1)
+    # Die Einkaufsanfrage mit Status: ob sie schon beim Lieferanten liegt.
+    async for d in db.purchase_inquiries.find(filter_, {"_id": 0, "project_number": 1,
+                                                        "status": 1}):
+        belege[d["project_number"]]["einkaufsanfragen"].append({"status": d.get("status")})
 
     angebot_projekt = {}
     async for d in db.sales_quotes.find(filter_, {"_id": 0, "id": 1, "project_number": 1,

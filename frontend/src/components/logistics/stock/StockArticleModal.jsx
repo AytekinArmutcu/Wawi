@@ -305,16 +305,21 @@ const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, su
               </p>
             </div>
             <div>
-              <label className="text-xs font-medium text-gray-600">Lieferant (für Nachbestellung)</label>
+              <label className="text-xs font-medium text-gray-600">Lieferant für Nachbestellungen</label>
               <select
                 className="form-input w-full text-sm"
                 value={supplierId}
                 onChange={(e) => setSupplierId(e.target.value)}
                 data-testid="stock-article-supplier"
               >
-                <option value="">-- Keiner --</option>
+                <option value="">Kein fester Lieferant – Preise per Einkaufsanfrage einholen</option>
                 {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
+              <p className="text-[11px] text-gray-500 mt-1">
+                {supplierId
+                  ? 'Nachbestellen legt direkt eine Bestellung bei diesem Lieferanten an.'
+                  : 'Nachbestellen führt in eine Einkaufsanfrage, dort werden Preise angefragt. Den Lieferanten danach hier nachtragen.'}
+              </p>
             </div>
           </div>
 

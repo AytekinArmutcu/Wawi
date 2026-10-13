@@ -17,7 +17,6 @@ import DecorateArticleModal from './purchase-order-detail/DecorateArticleModal';
 import AuditLogCard from '../shared/AuditLogCard';
 import Versandprotokoll from '../shared/Versandprotokoll';
 import LaufzettelKarte from '../shared/LaufzettelKarte';
-import { statusKlasse, statusLabel } from '../shared/belegStatus';
 import { useVorgaenge } from '../shared/useVorgaenge';
 import { loadTemplateSchema } from '../shared/templateSchema';
 import { usePrintFiles } from '../shared/usePrintFiles';
@@ -526,11 +525,6 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
     }
   };
 
-  // Status helpers
-  // Wort und Farbe aus `shared/belegStatus.js`.
-  const getStatusColor = statusKlasse;
-  const getStatusText = statusLabel;
-
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -575,8 +569,6 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
             editing={editing}
             editForm={editForm}
             setEditForm={setEditForm}
-            getStatusColor={getStatusColor}
-            getStatusText={getStatusText}
             vorgang={vorgaenge[order.project_number]}
           />
 

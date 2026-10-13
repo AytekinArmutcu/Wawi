@@ -36,7 +36,7 @@ const summenDerAb = (items, beleg, freiHausSchwelle) => {
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import AuditLogCard from '../shared/AuditLogCard';
 import Versandprotokoll from '../shared/Versandprotokoll';
-import { StatusBadge, VorgangBadge } from '../shared/StatusBadge';
+import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 import LaufzettelKarte from '../shared/LaufzettelKarte';
 import StockPickModal from './confirmation/StockPickModal';
@@ -418,8 +418,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
                 </select>
               ) : (
                 <>
-                  <StatusBadge status={confirmation.status} form="detail" />
-                  <div className="mt-1"><VorgangBadge stufe={vorgaenge[confirmation.project_number]} /></div>
+                  <BelegStatus status={confirmation.status} stufe={vorgaenge[confirmation.project_number]} projekt={confirmation.project_number} belegart="AB" form="detail" />
                 </>
               )}
             </div>

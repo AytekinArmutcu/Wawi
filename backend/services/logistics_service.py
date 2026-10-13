@@ -311,7 +311,8 @@ async def append_warehouse_note(db, item_id, existing_notes, line, now):
     )
 
 
-def stock_movement(kind: str, quantity: int, text: str, user_id: str | None, now) -> dict:
+def stock_movement(kind: str, quantity: int, text: str, user_id: str | None, now,
+                   entnahme_id: str | None = None) -> dict:
     """Eine **Veränderung** an einer bereits eingelagerten Position.
 
     Bewusst nur Abgänge (`out`) und Korrekturen (`correction`): der Zugang wird
@@ -327,14 +328,22 @@ def stock_movement(kind: str, quantity: int, text: str, user_id: str | None, now
     (CLAUDE.md 5.11); den Namen legt `get_internal_warehouse_stock` beim Lesen
     als `user_name` daneben. Bis 2026-09-25 stand hier der Klarname - weder
     Auskunft noch Loeschen fanden ihn.
+
+    `entnahme_id` (seit 2026-10-13) verbindet die Abgänge **einer** Entnahme,
+    die per FIFO aus mehreren Losen genommen hat. Gebucht wird weiter je Los;
+    die Anzeige fasst sie über diese Kennung zu einer Zeile zusammen.
+    Korrekturen tragen keine.
     """
-    return {
+    bewegung = {
         "type": kind,
         "quantity": int(quantity),
         "text": text,
         "user": user_id,
         "created_at": now,
     }
+    if entnahme_id:
+        bewegung["entnahme_id"] = entnahme_id
+    return bewegung
 
 
 # Ziele, auf die eine Teilmenge abgespalten werden kann.
@@ -864,7 +873,8 @@ _LOT_RETRIES = 3
 
 
 async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
-                            user_id: str | None, now: datetime) -> dict | None:
+                            user_id: str | None, now: datetime,
+                            entnahme_id: str | None = None) -> dict | None:
     """Bis zu ``wanted`` Stück **atomar** aus einem Los nehmen.
 
     Gibt ``None`` zurück, wenn nichts entnommen wurde (das Los ist inzwischen
@@ -889,7 +899,7 @@ async def _consume_from_lot(db, lot_id: str, wanted: int, grund: str,
             return 0
         take = min(verfuegbar, wanted)
 
-        bewegung = stock_movement("out", -take, grund, user_id, now)
+        bewegung = stock_movement("out", -take, grund, user_id, now, entnahme_id)
         # Nur für den Rückbau (AUDIT.md #128): damit lässt sich genau diese
         # Bewegung wieder entfernen, falls die Auslagerung danach scheitert.
         bewegung["id"] = str(_uuid.uuid4())
@@ -1048,6 +1058,9 @@ async def perform_lager_pick(
         or "Kunde"
     )
 
+    # Eine Kennung je Entnahme, zugleich die ID der neuen Zielposition: jeder
+    # Abgang aus jedem Los trägt sie als `entnahme_id` (Anzeige gruppiert).
+    neue_id = str(_uuid.uuid4())
     remaining = quantity
     consumed_ids: list[str] = []
     scheine: list[dict] = []
@@ -1064,7 +1077,7 @@ async def perform_lager_pick(
             if template_source is None:
                 template_source = src
             schein = await _consume_from_lot(
-                db, src["id"], remaining, grund, user_id, now,
+                db, src["id"], remaining, grund, user_id, now, entnahme_id=neue_id,
             )
             if not schein:
                 continue
@@ -1089,7 +1102,7 @@ async def perform_lager_pick(
     #           (als eigene, sichtbar verplante Position) statt wochenlang in der
     #           Packliste. `handover_planned_lager_picks` schreibt sie
     #           PLANNED_HANDOVER_LEAD_DAYS vor dem Termin auf den Zielkunden um.
-    pick_item = {"id": str(_uuid.uuid4())}
+    pick_item = {"id": neue_id}
     if template_source:
         for f in ALWAYS_INHERITED:
             if template_source.get(f) is not None:
@@ -1604,6 +1617,10 @@ def _build_stock_movements(docs: list) -> list:
                 "position_status": doc.get("status"),
                 "position_quantity": int(doc.get("quantity_production") or 0),
             })
+        # Los-Kennung für die aufgeklappten Anteile einer Entnahme
+        # („aus BEST-…“ bzw. „aus Los vom …“), rein additiv.
+        lot_created_at = _iso_timestamp(doc.get("created_at"))
+        lot_order_number = doc.get("order_number")
         for m in moves:
             entries.append({
                 "item_id": doc.get("id"),
@@ -1612,9 +1629,138 @@ def _build_stock_movements(docs: list) -> list:
                 "text": m.get("text") or "",
                 "created_at": _iso_timestamp(m.get("created_at")),
                 "user": m.get("user"),
+                "entnahme_id": m.get("entnahme_id"),
+                "lot_created_at": lot_created_at,
+                "lot_order_number": lot_order_number,
             })
     entries.sort(key=lambda e: e["created_at"] or "", reverse=True)
     return entries
+
+
+# Bestellstatus, in denen Ware zugesagt ist und kommt. `draft`/`pending` sind
+# keine Zusage an niemanden, `completed` ist erledigt, `cancelled` kommt nie,
+# und eine Quelle einer Sammelbestellung (`merged`) trägt ihre Ware nicht mehr
+# selbst — die Sammelbestellung tut es.
+ZULAUF_BESTELLSTATUS = ("ordered", "delivered")
+
+
+def _zulauf_sortierung(eintrag: dict) -> tuple:
+    """Nach (Jahr, KW), ohne KW zuletzt; bei Gleichstand stabil über Nummer
+    und Position, sonst wechselte die Reihenfolge von Aufruf zu Aufruf."""
+    kw, jahr = eintrag.get("delivery_week"), eintrag.get("delivery_year")
+    return (kw is None, jahr is None, jahr or 0, kw or 0,
+            eintrag.get("order_number") or "", eintrag.get("position_number") or 0)
+
+
+async def zulauf_je_artikel(db, warehouse_id: str) -> dict:
+    """Bestellte, aber noch nicht eingelagerte Ware je ``(article_id, variant_id)``.
+
+    **Warum es den Zulauf gibt:** Eine Lagerware wird über „Nachbestellen“ als
+    Bestellung auf den Lager-Kunden nachgekauft (§5.5c). Bis sie eingelagert
+    war, zeigte der Lagerbestand-Tab nur „leer“ oder „fast leer“ — ob schon
+    nachbestellt war, sah niemand, und eine zweite Nachbestellung lag nahe.
+
+    **Der Zulauf ist kein Bestand.** Er fließt weder in ``STOCK_STATUSES`` noch
+    in ``stock_level`` noch in die Dashboard-Kachel: Was kommt, lässt sich
+    nicht auslagern, und eine Warnung, die der Zulauf stumm schaltet, wäre
+    falsch, sobald sich die Lieferung verschiebt.
+
+    **Die Grenze ist ``sent_to_logistics`` an der Bestellposition.** Ab dann
+    gibt es eine Verpackungsposition beim Lager-Kunden, und die Ware zählt in
+    ``offen`` (§5.5). Davor ist sie Zulauf, auch wenn der Wareneingang die
+    Ist-Menge schon erfasst hat — das meldet ``im_wareneingang``. So steht
+    dieselbe Ware nie zugleich im Zulauf und im Bestand.
+
+    Menge ist die bestellte ``quantity`` der Position, nicht
+    ``effective_quantity``: Die Bestellung trägt die freigegebene Menge schon in
+    ``quantity`` (``convert-to-purchase-order`` schreibt sie so), eine
+    Nachbestellung hat gar keine Freigabe, und ein mitkopiertes, später
+    überholtes ``selected_quantity`` gewönne sonst gegen eine geänderte
+    Bestellmenge.
+
+    Die KW kommt aus ``utils/kalenderwoche.liefer_kw`` — derselben Regel wie im
+    Produktionsplan, aber ohne dessen Rückfall auf die laufende Woche.
+    """
+    # Spät importiert wie `generate_delivery_note_number`: `services/` lädt
+    # `routes/` nicht beim Import, sonst zöge das die ganze App nach sich.
+    from routes.helpers.listen import alle_dokumente
+    from utils.kalenderwoche import liefer_kw
+
+    bestellungen = await alle_dokumente(
+        db, "purchase_orders",
+        {"customer_id": warehouse_id,
+         "status": {"$in": list(ZULAUF_BESTELLSTATUS)},
+         "merged_into": {"$in": [None, ""]},
+         # Eine ganz eingelagerte Bestellung bleibt oft auf `delivered` stehen;
+         # sie trägt nichts mehr bei und muss nicht gelesen werden.
+         "items": {"$elemMatch": {"sent_to_logistics": {"$ne": True}}}},
+        projektion={"_id": 0, "id": 1, "order_number": 1, "supplier_name": 1,
+                    "delivery_week": 1, "delivery_year": 1, "shipping_date": 1,
+                    "items": 1},
+        zweck="Der Zulauf im Lagerbestand",
+    )
+    zulauf: dict = {}
+    for order in bestellungen:
+        kw, jahr = liefer_kw(order)
+        for item in order.get("items") or []:
+            if item.get("sent_to_logistics") or not item.get("article_id"):
+                continue
+            try:
+                menge = int(float(item.get("quantity") or 0))
+            except (TypeError, ValueError):
+                menge = 0
+            if menge <= 0:
+                continue
+            zulauf.setdefault((item["article_id"], item.get("variant_id") or None), []).append({
+                "order_id": order.get("id"),
+                "order_number": order.get("order_number"),
+                "supplier_name": item.get("supplier_name") or order.get("supplier_name"),
+                "position_number": item.get("position_number"),
+                "quantity": menge,
+                "delivery_week": kw,
+                "delivery_year": jahr,
+                "im_wareneingang": bool(item.get("received_quantity")),
+                # Nur für eine Zeile ohne Bestand und Stammsatz, nie in der Antwort.
+                "_article_name": item.get("article_name"),
+                "_variant_number": item.get("variant_number"),
+            })
+    for eintraege in zulauf.values():
+        eintraege.sort(key=_zulauf_sortierung)
+    return zulauf
+
+
+def _ohne_anzeigefelder(eintraege: list) -> list:
+    return [{k: v for k, v in e.items() if not k.startswith("_")} for e in eintraege]
+
+
+def _leere_zeile(*, article_id, article_name, variant_id, variant_number,
+                 movements: tuple, master: dict | None) -> dict:
+    """Eine Bestandszeile ohne Bestand: für eine Lagerware, deren letzte
+    Position aufgebraucht ist, und für Ware, die nur im Zulauf steht. Beide
+    sehen gleich aus — Mengen 0, keine Positionen, aber die Bewegungen
+    (``movements`` = Ergebnis von ``_movements_for``)."""
+    bewegungen, anzahl = movements
+    return {
+        "article_id": article_id,
+        "article_name": article_name or "—",
+        "variant_id": variant_id,
+        "variant_number": variant_number,
+        "item_count": 0,
+        "reference": {
+            "width": None, "length": None, "height": None,
+            "material_look": None, "print_motif": None,
+            "weight_per_1000": None, "pack_type": None,
+        },
+        "history": [],
+        "history_count": 0,
+        "movements": bewegungen,
+        "movement_count": anzahl,
+        "positions": [],
+        **_origin_summary([]),
+        **{s: 0 for s in STOCK_STATUSES},
+        "stock_article": _stock_master_info(master) if master else None,
+        "stock_level": stock_level(0, master),
+    }
 
 
 async def get_internal_warehouse_stock(db) -> dict:
@@ -1644,10 +1790,15 @@ async def get_internal_warehouse_stock(db) -> dict:
     als eigene Zeilen mit Mengen 0 in `items` — genau dafür gibt es den
     Stammsatz. `totals` meldet dazu `kritisch` (Anzahl leerer/knapper
     Lagerwaren) und `lagerartikel` (Anzahl aktiver Stammsätze).
+
+    `zulauf`/`zulauf_menge` je Zeile und `totals.zulauf` sind die bestellte,
+    noch nicht eingelagerte Ware (`zulauf_je_artikel`) — kein Bestand. Ware nur
+    im Zulauf bekommt eine eigene Zeile mit Mengen 0.
     """
     warehouse = await ensure_warehouse_customer(db)
     empty_totals = {s: 0 for s in STOCK_STATUSES}
     empty_totals["geplant"] = 0
+    empty_totals["zulauf"] = 0
 
     def _sum_for(status):
         return {"$sum": {"$cond": [{"$eq": ["$status", status]}, "$quantity_production", 0]}}
@@ -1765,6 +1916,9 @@ async def get_internal_warehouse_stock(db) -> dict:
     masters = await db.stock_articles.find({}, {"_id": 0}).to_list(5000)
     masters_map = {(m.get("article_id"), m.get("variant_id") or None): m for m in masters}
 
+    # Nachbestellte, noch nicht eingelagerte Ware (`zulauf_je_artikel`).
+    zulauf = await zulauf_je_artikel(db, warehouse["id"])
+
     # Referenz-Items nachladen und durch dieselbe Anreicherung schicken wie die
     # Packliste – damit es keine zweite Gewichtslogik gibt.
     ref_ids = [r["reference_id"] for r in rows if r.get("reference_id")]
@@ -1847,29 +2001,36 @@ async def get_internal_warehouse_stock(db) -> dict:
             continue
         # Auch eine leergelaufene Lagerware hat eine Vorgeschichte — gerade sie:
         # dort steht, wann und wohin der letzte Bestand gegangen ist.
-        leer_movements, leer_count = _movements_for(
-            master.get("article_id"), master.get("variant_id"))
-        items.append({
-            "article_id": master.get("article_id"),
-            "article_name": master.get("article_name") or "—",
-            "variant_id": master.get("variant_id"),
-            "variant_number": master.get("variant_number"),
-            "item_count": 0,
-            "reference": {
-                "width": None, "length": None, "height": None,
-                "material_look": None, "print_motif": None,
-                "weight_per_1000": None, "pack_type": None,
-            },
-            "history": [],
-            "history_count": 0,
-            "movements": leer_movements,
-            "movement_count": leer_count,
-            "positions": [],
-            **_origin_summary([]),
-            **{s: 0 for s in STOCK_STATUSES},
-            "stock_article": _stock_master_info(master),
-            "stock_level": stock_level(0, master),
-        })
+        items.append(_leere_zeile(
+            article_id=master.get("article_id"),
+            article_name=master.get("article_name"),
+            variant_id=master.get("variant_id"),
+            variant_number=master.get("variant_number"),
+            movements=_movements_for(master.get("article_id"), master.get("variant_id")),
+            master=master,
+        ))
+        seen.add(master_key)
+
+    # Ware, die nur im Zulauf steht — weder Bestand noch Stammsatz, etwa eine
+    # Bestellung direkt aufs Lager ohne gepflegte Lagerware. Ohne eigene Zeile
+    # bliebe sie bis zum Wareneingang unsichtbar.
+    for zulauf_key, eintraege in zulauf.items():
+        if zulauf_key in seen:
+            continue
+        items.append(_leere_zeile(
+            article_id=zulauf_key[0],
+            article_name=next((e["_article_name"] for e in eintraege if e.get("_article_name")), None),
+            variant_id=zulauf_key[1],
+            variant_number=next((e["_variant_number"] for e in eintraege if e.get("_variant_number")), None),
+            movements=_movements_for(zulauf_key[0], zulauf_key[1]),
+            master=None,
+        ))
+
+    # Zulauf je Zeile — zusätzlich, kein Bestand (siehe `zulauf_je_artikel`).
+    for row in items:
+        eintraege = _ohne_anzeigefelder(zulauf.get((row["article_id"], row["variant_id"] or None)) or [])
+        row["zulauf"] = eintraege
+        row["zulauf_menge"] = sum(e["quantity"] for e in eintraege)
 
     # Nach Anzeige sortiert, bei Gleichstand über den Schlüssel — sonst stünden
     # zwei gleichnamige Waren bei jedem Aufruf in anderer Reihenfolge.
@@ -1877,6 +2038,7 @@ async def get_internal_warehouse_stock(db) -> dict:
                               r.get("article_id") or "", r.get("variant_id") or ""))
 
     totals["geplant"] = planned_total
+    totals["zulauf"] = sum(r["zulauf_menge"] for r in items)
     # Nur gepflegte Lagerware zählt als kritisch — ein Restposten ohne
     # Stammsatz (`unmanaged`) ist kein Versorgungsproblem.
     totals["kritisch"] = sum(1 for r in items if r["stock_level"] in STOCK_LEVEL_CRITICAL)
