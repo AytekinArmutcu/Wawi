@@ -43,7 +43,7 @@ from .helpers import (
     markiere_versendet, protokoll, protokolliere, protokolliere_viele,
     pruefe_empfaenger,
     laufzettel_zu_beleg,
-    empfaenger_liste, erlaubte_adressen, pruefe_empfaenger_liste,
+    empfaenger_liste, erlaubte_adressen, pruefe_empfaenger_liste, vorschau_empfaenger,
     assert_ordner_zuweisbar, Ordnerart, ordner_routen,
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
@@ -2126,19 +2126,6 @@ async def render_quote_email(db, doc: dict, language: str, message: str, *,
     return html, templates_map, customer_data
 
 
-def _vorschau_empfaenger(preview_data: dict) -> list:
-    """Die Empfänger einer Vorschau: dieselbe Form wie beim Versand
-    (``recipient_emails`` als Liste, sonst ``recipient_email``), aber ohne
-    Pflicht und ohne Prüfung – die Vorschau verschickt nichts und darf auch
-    ohne Empfänger laufen. Sie bestimmen nur die Anrede."""
-    roh = preview_data.get("recipient_emails")
-    if roh is None:
-        roh = [preview_data.get("recipient_email")]
-    elif not isinstance(roh, list):
-        raise HTTPException(status_code=422, detail="recipient_emails muss eine Liste sein")
-    return [a.strip() for a in roh if isinstance(a, str) and a.strip()]
-
-
 @router.post("/sales-quotes/{quote_id}/email-preview")
 async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(default={}), current_user: User = Depends(get_current_user)):
     """Angebots-E-Mail rendern, ohne zu versenden.
@@ -2155,7 +2142,7 @@ async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(def
     message = preview_data.get("message", "")
     html, _, _ = await render_quote_email(
         db, quote, language, message, belegart="quote", current_user=current_user,
-        empfaenger=_vorschau_empfaenger(preview_data))
+        empfaenger=vorschau_empfaenger(preview_data))
     return {
         "subject": preview_data.get("subject") or f"Angebot {quote.get('quote_number', '')}",
         "html": html,
@@ -2934,7 +2921,7 @@ async def preview_order_confirmation_email(confirmation_id: str, preview_data: d
     message = preview_data.get("message", "")
     html, _, _ = await render_quote_email(
         db, confirmation, language, message, belegart="confirmation",
-        current_user=current_user, empfaenger=_vorschau_empfaenger(preview_data))
+        current_user=current_user, empfaenger=vorschau_empfaenger(preview_data))
     number = confirmation.get("confirmation_number", "")
     return {
         "subject": preview_data.get("subject") or f"Auftragsbestätigung {number}",

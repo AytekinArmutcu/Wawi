@@ -2470,7 +2470,7 @@ fest und meldet jedes andere `"status": "sent"` unter `routes/`.
 > Freigabe, Zahlung, Mahnung, Storno, Folgebeleg). Ohne Spur bleibt `sent`
 > stehen. Ablauf in `deploy/README-Server.md`, Abschnitt 8b.
 
-### 5.9c Angebots-, AB- und Rechnungs-Mail an den Kunden
+### 5.9c Angebots-, AB- und Rechnungs-Mail an den Kunden, Einkaufsanfrage und Bestellung an den Lieferanten
 
 Seit 2026-10-13 sind die Mails zu **Angebot**, **Auftragsbestätigung** und
 **Rechnung** reine Anschreiben, mit dem Betreiber abgestimmt. Alles
@@ -2495,8 +2495,9 @@ unterschreibt mit der Firma statt mit dem Absender (unten, „Rechnung“).
 - **Unverändert:** Anhänge (Beleg-PDF, Druckdaten §5.9, gespeicherte und
   einmalige Anlagen), Empfängerprüfung (§5.9a), Bündelung (§5.9b),
   Versandschutz, Protokoll und `markiere_versendet`.
-- **Nicht betroffen:** Einkaufsanfrage, Bestellung und Abweichungsmail
-  behalten ihren Aufbau.
+- **Nicht betroffen:** die Abweichungsmail behält ihren Aufbau.
+  Einkaufsanfrage und Bestellung haben seit demselben Tag eigene Texte
+  (unten, „Einkaufsanfrage und Bestellung“).
 - **Die Texte stehen einmal**, in `services/email_service.KUNDENMAIL`, je
   Belegart (`quote`, `confirmation`, `invoice`) und Sprache (de/en/tr), wörtlich wie
   abgestimmt. Nicht ohne Rücksprache umformulieren. Gebaut wird über
@@ -2624,6 +2625,121 @@ Mit freundlichen Grüßen
   `tests/test_rechnungs_mail_escaped.py` (Escaping über den gemeinsamen Weg,
   der Sucher über alle Versender und dass `routes/invoices.py` keine eigene
   Vorlage mehr baut), `accounting/modals/EmailModal.test.jsx`.
+
+**Einkaufsanfrage und Bestellung** (seit 2026-10-13, mit dem Betreiber
+abgestimmt): eigene Texte in DE/EN/TR, eine persönliche Anrede aus den
+Ansprechpartnern des Lieferanten und die Signatur der Einkaufsabteilung mit
+Logo.
+
+```
+{Anrede}
+<Einleitung>                       Bestellung: mit Nummer, ggf. Versanddatum
+<Positionsliste der Anfrage>        bzw. <Hinweisblock der Bestellung>
+<Freitext aus dem Versand-Dialog, falls vorhanden>
+<Schluss>
+<Gruß>
+<Signatur der Einkaufsabteilung (Tabelle mit Logo)>
+```
+
+| | Einkaufsanfrage | Bestellung |
+|---|---|---|
+| de | „für die folgenden Beutel bitte ich um Ihr Preisangebot und den Versandtermin:“ | „anbei unsere Bestellung {Nummer}. Bitte nehmen Sie sie so in die Produktion, dass sie am {Versanddatum} bei Ihnen versandt wird.“ |
+| en | „please quote your price and shipping date for the following bags:“ | „please find attached our order {Nummer}. Please schedule production so that it ships from your site on {Versanddatum}.“ |
+| tr | „aşağıdaki torbalar için fiyat teklifinizi ve sevk tarihini belirtmenizi rica ediyorum.“ | „{Nummer} numaralı siparişimiz ektedir. {Versanddatum} tarihinde sizden sevk edilecek şekilde üretime alınmasını rica ediyorum.“ |
+
+Schluss und Gruß für beide: „Vielen Dank im Voraus.“ / „Mit freundlichen
+Grüßen“, „Thank you in advance.“ / „Kind regards“, „Şimdiden teşekkür
+ederiz.“ / „İyi çalışmalar“.
+
+- **Die Texte stehen einmal**, in `services/email_service.LIEFERANTENMAIL`
+  (`inquiry`, `order`), wörtlich wie abgestimmt; gebaut über
+  `EmailService.generate_supplier_email_html` (Mitte als fertiges HTML).
+  Nicht ohne Rücksprache umformulieren.
+- **Versanddatum** = `order.shipping_date` über `belegdatum` (de/tr
+  `TT.MM.JJJJ`, en `DD/MM/YYYY`). **Ohne Versanddatum entfällt der zweite
+  Satz** (`termin`), die Nummer bleibt.
+- **Bestellung – weggefallen:** grauer Kasten (Nummer, Datum, Lieferart,
+  Termine, Zahlungsfrist), Positionsliste, Nettobetrag, „automatisch
+  generierte Nachricht“. Alles Fachliche steht im PDF. **Geblieben** ist der
+  Hinweisblock „Anmerkungen“/„Notes“/„Notlar“: Laufzettel-Hinweise vor den
+  Bemerkungen der Bestellung (§5.13).
+- **Einkaufsanfrage – geblieben:** die Positionsliste mit RPT-Zeilen, Staffeln,
+  Druckdaten-Namen (nur die mitgeschickten), Positionsnotizen und den
+  Anmerkungen der Anfrage, unverändert. Nur Rahmen, Texte und Signatur sind neu.
+- **Freitext statt bearbeitbarer Einleitung (Nebenbefund).** Der Dialog der
+  Einkaufsanfrage hatte zwei Textfelder „Einleitung“ und „Schluss“, vorbelegt
+  mit den alten Texten und als `custom_text` mit einer Markierung „Position 1“
+  geschickt; der Server zerlegte ihn per Regex. Ein umformulierter Schluss
+  ohne die erwarteten Signalwörter ging dabei still verloren, und mit den
+  neuen, festen Texten und der Anrede je Mail passen die Felder nicht mehr
+  zusammen. Jetzt hat der Dialog wie die Bestellung ein Feld „Nachricht
+  (optional)“ (`message`), der Freitext steht als Absatz **nach** der
+  Positionsliste (`clean_text_block`). `custom_text` wird nicht mehr gelesen;
+  `custom_intro`/`custom_closing` gibt es nicht mehr.
+
+**Anrede** (`email_service.anrede_lieferant`, dieselbe Kernlogik wie
+`anrede()`, `_angesprochene_person` + `_anrede_aus`). Persönlich nur bei
+**genau einem** externen Empfänger, dessen Adresse genau einem
+Ansprechpartner (`suppliers.contacts[]`) mit `salutation` frau/herr gehört.
+Stammadressen des Lieferanten (`email_inquiries`, `email_orders`,
+`email_print_data`, `email`) sind Sammelpostfächer → neutral; steht dieselbe
+Adresse an genau einem Ansprechpartner, gilt er (wie beim Kunden).
+
+| | Frau | Herr | neutral |
+|---|---|---|---|
+| de | Guten Tag Frau {Nachname}, | Guten Tag Herr {Nachname}, | Guten Tag, |
+| en | Dear Ms {Nachname}, | Dear Mr {Nachname}, | Hello, |
+| tr | {Vorname} Hanım, merhaba, | {Vorname} Bey, merhaba, | Merhaba, |
+
+- Das Komma gehört zur Form (`LIEFERANTEN_ANREDEN`); Türkisch spricht mit
+  dem **Vornamen** an. Fehlt der Name, den die Form braucht, gilt die
+  neutrale. Namen escaped.
+- **Welcher Lieferant:** bei der Einkaufsanfrage der der Mail
+  (`filter_supplier_id`, der Dialog schickt je Lieferant eine eigene Mail,
+  §5.9b), sonst der der Anfrage, sonst neutral; bei der Bestellung ihr
+  Lieferant. Interne Adressen zählen nicht mit (`versand.erlaubte_adressen`,
+  nur bei mehr als einem Empfänger).
+- **Oberfläche:** Auswahl „Anrede“ (– / Frau / Herr) im
+  Ansprechpartner-Formular der Lieferanten-Detailseite (`SupplierDetailPage`),
+  die Kontaktliste zeigt „Frau Ayşe Demir“. Gespeichert wie beim Kunden in
+  `ContactPerson.salutation`. Beim Pseudonymisieren gehen die Ansprechpartner
+  ganz (`loeschen.lieferant_pseudonym`, `contacts: []`) und mit ihnen die Anrede.
+
+**Signatur mit Inline-Logo.**
+
+- `backend/services/templates/signaturen/einkauf.html` (Tabelle, Rumpf ohne
+  `<html>`) und `einkauf-logo.png`. `email_service.einkaufssignatur()` liest
+  die Vorlage einmal (`lru_cache`) und hängt sie **unescaped** an: eine
+  Firmenvorlage aus dem Repo, kein Nutzertext. Sprachunabhängig, gilt nur für
+  Einkaufsanfrage und Bestellung.
+- Das Logo steht dort als `<img src="cid:einkauf-logo">` und geht als
+  **Inline-Anhang** mit: `send_email(…, inline_attachments=[einkauf_logo_anhang()])`
+  (`content_id` laut Resend-SDK 2.19, `content_type: image/png`). Resend
+  bekommt beide Listen als `attachments`; der Aufrufer schreibt nur
+  `attachments` ins Versandprotokoll – **das Logo zählt nicht als Anhang**.
+- **Vorschau:** `vorschau_mit_logo` ersetzt `cid:einkauf-logo` durch
+  `data:image/png;base64,…` – nur in der Vorschau-Antwort, ein `cid:` kann
+  der Browser nicht auflösen. DOMPurify lässt `data:` an `<img>` stehen, die
+  CSP erlaubt `img-src data:` (Caddyfile, nginx, Backend).
+
+**Vorschau = Versand.** `routes/purchase.render_purchase_order_email` und
+`render_purchase_inquiry_email` nehmen `empfaenger` als Pflicht-Schlüsselwort;
+Versand und Vorschau rendern darüber. Die Vorschau-Rümpfe nehmen
+`recipient_emails` (`versand.vorschau_empfaenger`, ohne Pflicht, ungeprüft;
+dieselbe Funktion nutzt jetzt auch `sales.py`). Die Anfrage-Vorschau nimmt
+dazu `message`, `filter_supplier_id`, `selected_item_ids`, `rpt_selections`
+und `selected_file_ids` wie der Versand. Beide Dialoge (`purchase/inquiry/
+PurchaseInquiryEmailModal.js`, `purchase/purchase-order-detail/EmailModal.js`)
+schicken die Empfänger mit; der Anfrage-Dialog zeigt über
+`shared/EmailPreviewPanel` die **erste** Mail (bei mehreren Lieferanten mit
+Hinweis darunter) und behält die Positionsliste zur Auswahl.
+
+Tests: `tests/test_lieferantenmail.py` (Anrede je Sprache und Fall, Texte und
+Reihenfolge, Versanddatum mit/ohne, Positionsliste und Freitext der Anfrage,
+Signatur, `cid:`/`data:`, Inline-Anhang in `send_email`, Vorschau über die API,
+Versand in-process mit `send_email` als Attrappe samt Protokoll ohne Logo),
+`tests/test_mail_stammdaten_escaped.py`, `PurchaseInquiryEmailModal.test.jsx`,
+`purchase-order-detail/EmailModal.test.jsx`, `utils/mailPreview.test.js`.
 
 ---
 
@@ -2980,6 +3096,8 @@ der Mail.
   Das ganze Dokument umzustellen wäre eine eigene Entscheidung.
 - Die Sätze stehen **im selben Kasten wie die Bemerkungen** der Bestellung und
   vor ihnen — für den Lieferanten ist beides dasselbe: was er beachten muss.
+  In der Mail ist das seit 2026-10-13 der Block „Anmerkungen“ direkt nach der
+  Einleitung; grauer Kasten und Positionsliste sind dort weg (§5.9c).
 - Übergeben werden sie als **Parameter** (`laufzettel_hinweise`), nicht über das
   `order`-dict: ein Feld im Beleg lüde dazu ein, sie versehentlich
   mitzuschreiben, und damit wäre die Ableitung wieder eine Kopie.

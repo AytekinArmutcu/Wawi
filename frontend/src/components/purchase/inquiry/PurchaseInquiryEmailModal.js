@@ -1,9 +1,10 @@
-import React, { useState, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import { sanitizeMailPreview } from '../../../utils/mailPreview';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Mail, Plus, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { useToast } from '../../../hooks/use-toast';
+import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
 import PrintDataSelector from '../../shared/PrintDataSelector';
 import SearchField from '../../shared/SearchField';
 import { preselectedFileIds, usePrintFiles } from '../../shared/usePrintFiles';
@@ -70,20 +71,19 @@ export const groupRecipientsBySupplier = (emails, supplierMap = {}) => {
   return gruppen;
 };
 
-const emailTemplates = {
-  de: { intro: 'Sehr geehrte Damen und Herren,\nanbei erhalten Sie unsere Anfrage', closing: 'Bitte senden Sie uns Ihr Angebot.\n\nMit freundlichen Grüßen' },
-  en: { intro: 'Dear Sir or Madam,\nplease find our inquiry', closing: 'Please send us your quote.\n\nBest regards' },
-  tr: { intro: 'Sayın Yetkili,\ntalebimizi ekte bulabilirsiniz', closing: 'Lütfen teklifinizi gönderin.\n\nSaygılarımızla' }
-};
-
+/*
+ * Anrede, Einleitung, Schluss, Gruß und Signatur der Mail stehen seit
+ * 2026-10-13 fest im Backend (`email_service.LIEFERANTENMAIL`, CLAUDE.md
+ * §5.9c) — die Anrede richtet sich je Mail nach deren Empfängern. Vorher
+ * schickte dieser Dialog Einleitung und Schluss als bearbeitbaren
+ * `custom_text`; geblieben ist der Freitext (`message`), ein Absatz nach der
+ * Positionsliste.
+ */
 const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseInquiry, salesInquiry, onClose }) => {
   const { toast } = useToast();
-  const introRef = useRef(null);
-  const closingRef = useRef(null);
 
   const [emailPreview, setEmailPreview] = useState('');
-  const [emailIntro, setEmailIntro] = useState(emailTemplates.de.intro);
-  const [emailClosing, setEmailClosing] = useState(emailTemplates.de.closing);
+  const [emailMessage, setEmailMessage] = useState('');
   const [recipientEmails, setRecipientEmails] = useState([]);
   const [customEmail, setCustomEmail] = useState('');
   const [emailLanguage, setEmailLanguage] = useState('de');
@@ -143,6 +143,11 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
   };
 
   const totalSelectedFiles = Object.values(filesByRecipient).reduce((sum, ids) => sum + ids.length, 0);
+
+  // Vereinigungsmenge der Druckdaten: in einer gemeinsamen Mail kann es nur
+  // **eine** Auswahl geben. Wer eine Datei für eines der Postfächer angehakt
+  // hat, will sie beim Lieferanten haben.
+  const dateienDerGruppe = (emails) => [...new Set(emails.flatMap(e => filesByRecipient[e] || []))];
 
   // Get RPT infos for a purchase inquiry item from the linked sales inquiry
   const getItemRptInfos = useCallback((piItem) => {
@@ -217,22 +222,8 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
     })();
   }, [initialized, apiClient, inquiryId, toast, purchaseInquiry, getItemRptInfos, getSelectionPayload]);
 
-  const wrapBold = (ref, setter) => {
-    const el = ref.current;
-    if (!el) return;
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
-    const val = el.value;
-    if (start === end) return;
-    const newVal = val.slice(0, start) + '**' + val.slice(start, end) + '**' + val.slice(end);
-    setter(newVal);
-    setTimeout(() => { el.selectionStart = start + 2; el.selectionEnd = end + 2; el.focus(); }, 0);
-  };
-
-  const loadEmailTemplate = async (lang) => {
-    const tmpl = emailTemplates[lang] || emailTemplates.de;
-    setEmailIntro(tmpl.intro);
-    setEmailClosing(tmpl.closing);
+  const changeLanguage = async (lang) => {
+    setEmailLanguage(lang);
     await updatePreview(lang, itemSelections);
   };
 
@@ -304,17 +295,13 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
     if (recipientEmails.length === 0) { toast({ title: "Fehler", description: "Bitte mindestens eine E-Mail-Adresse hinzufügen", variant: "destructive" }); return; }
     setSendingEmail(true);
     try {
-      const customText = `${emailIntro}\n\nPosition 1\n\n${emailClosing}`;
       const { selected_item_ids, rpt_selections } = getSelectionPayload(itemSelections);
       const gruppen = groupRecipientsBySupplier(recipientEmails, emailSupplierMap);
       const results = await Promise.allSettled(
         gruppen.map(({ supplierId, emails }) => {
-          // Vereinigungsmenge der Druckdaten: in einer gemeinsamen Mail kann
-          // es nur **eine** Auswahl geben. Wer eine Datei für eines der
-          // Postfächer angehakt hat, will sie beim Lieferanten haben.
-          const dateien = [...new Set(emails.flatMap(e => filesByRecipient[e] || []))];
+          const dateien = dateienDerGruppe(emails);
           return apiClient.post(`/purchase-inquiries/${inquiryId}/send-email`, {
-            recipient_emails: emails, language: emailLanguage, custom_text: customText,
+            recipient_emails: emails, language: emailLanguage, message: emailMessage,
             selected_file_ids: dateien,
             attachment_ids: selectedAttachments,
             filter_supplier_id: supplierId, custom_attachment: customFileAttachment,
@@ -355,6 +342,20 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
 
   const items = purchaseInquiry?.items || [];
   const selectedCount = Object.values(itemSelections).filter(s => s.selected).length;
+
+  // Die Vorschau zeigt die **erste** Mail: je Lieferant geht eine eigene, und
+  // die Anrede richtet sich nach deren Empfängern (CLAUDE.md §5.9b, §5.9c).
+  // Gerendert wird mit denselben Angaben wie beim Versand dieser Mail.
+  const vorschauGruppen = groupRecipientsBySupplier(recipientEmails, emailSupplierMap);
+  const ersteMail = vorschauGruppen[0] || null;
+  const vorschauPayload = {
+    language: emailLanguage,
+    message: emailMessage,
+    ...getSelectionPayload(itemSelections),
+    recipient_emails: ersteMail ? ersteMail.emails : [],
+    filter_supplier_id: ersteMail ? ersteMail.supplierId : null,
+    ...(ersteMail ? { selected_file_ids: dateienDerGruppe(ersteMail.emails) } : {}),
+  };
 
   // Lieferanten mit mindestens einer hinterlegten Adresse — nur die lassen sich
   // überhaupt auswählen und bilden die Bezugsgröße der Trefferanzeige.
@@ -473,7 +474,7 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="form-label">Sprache</label>
-              <select className="form-input w-full" value={emailLanguage} onChange={(e) => { setEmailLanguage(e.target.value); loadEmailTemplate(e.target.value); }} data-testid="email-language-select">
+              <select className="form-input w-full" value={emailLanguage} onChange={(e) => changeLanguage(e.target.value)} data-testid="email-language-select">
                 <option value="de">Deutsch</option><option value="en">English</option><option value="tr">Türkçe</option>
               </select>
             </div>
@@ -571,23 +572,21 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
           {/* Email Content */}
           <div className="space-y-3">
             <label className="form-label mb-0">E-Mail-Inhalt:</label>
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs text-gray-500">Einleitung</label>
-                <button type="button" onClick={() => wrapBold(introRef, setEmailIntro)} className="text-xs px-1.5 py-0.5 rounded bg-gray-200 hover:bg-gray-300 font-bold" title="Markierten Text fett machen">B</button>
-              </div>
-              <textarea ref={introRef} className="form-input w-full text-sm" rows="3" value={emailIntro} onChange={(e) => setEmailIntro(e.target.value)} data-testid="email-intro-input" />
-            </div>
             <div className="border rounded-lg bg-gray-50 overflow-hidden">
               <div className="px-3 py-1.5 bg-gray-100 border-b text-xs text-gray-500 font-medium">Positionen (automatisch generiert – {selectedCount} ausgewählt)</div>
               <div className="p-3 text-sm max-h-[200px] overflow-y-auto" style={{ lineHeight: '1.5' }} dangerouslySetInnerHTML={{ __html: sanitizeMailPreview(emailPreview) }} data-testid="email-positions-preview" />
             </div>
+            {/* Freitext: steht in der Mail als Absatz nach der Positionsliste. */}
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs text-gray-500">Schluss</label>
-                <button type="button" onClick={() => wrapBold(closingRef, setEmailClosing)} className="text-xs px-1.5 py-0.5 rounded bg-gray-200 hover:bg-gray-300 font-bold" title="Markierten Text fett machen">B</button>
-              </div>
-              <textarea ref={closingRef} className="form-input w-full text-sm" rows="3" value={emailClosing} onChange={(e) => setEmailClosing(e.target.value)} data-testid="email-closing-input" />
+              <label className="block text-sm font-medium text-gray-700 mb-1">Nachricht (optional)</label>
+              <textarea
+                className="form-input w-full text-sm"
+                rows="3"
+                placeholder="Zusätzliche Nachricht an den Lieferanten..."
+                value={emailMessage}
+                onChange={(e) => setEmailMessage(e.target.value)}
+                data-testid="email-message-input"
+              />
             </div>
           </div>
 
@@ -635,6 +634,18 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
                 ))}
               </div>
             </div>
+          )}
+
+          <EmailPreviewPanel
+            apiClient={apiClient}
+            endpoint={`/purchase-inquiries/${inquiryId}/email-preview`}
+            payload={vorschauPayload}
+            disabled={sendingEmail}
+          />
+          {vorschauGruppen.length > 1 && (
+            <p className="text-xs text-gray-500" data-testid="email-preview-first-mail-hint">
+              Je Lieferant geht eine eigene E-Mail; die Vorschau zeigt die an {ersteMail.emails.join(', ')}.
+            </p>
           )}
         </div>
 

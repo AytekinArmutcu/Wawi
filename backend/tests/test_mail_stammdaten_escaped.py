@@ -23,7 +23,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 
-from services.email_service import EmailService, signatur  # noqa: E402
+from services.email_service import (  # noqa: E402
+    EmailService, einkaufssignatur, signatur, vorschau_mit_logo,
+)
 
 BACKEND = Path(__file__).resolve().parents[1]
 X = '<img src=x onerror="alert(1)">'
@@ -68,6 +70,10 @@ def dienst():
 
 
 def _pruefen(html):
+    # Die Einkaufssignatur ist Firmenvorlage aus dem Repo und traegt das Logo
+    # als <img> (CLAUDE.md 5.9c) - sie zaehlt nicht, alles andere schon.
+    for sig in (einkaufssignatur(), vorschau_mit_logo(einkaufssignatur())):
+        html = html.replace(sig, "")
     assert "<img" not in html, html[max(0, html.find("<img") - 200):html.find("<img") + 80]
     assert "&lt;img" in html, "die Markierung kommt gar nicht vor - Test waere leer"
 
@@ -107,12 +113,27 @@ def test_signatur_rueckfall_escaped():
     assert html.count("&lt;img") == 6
 
 
-def test_bestellung(dienst):
+#: Lieferant, dessen Ansprechpartner ueberall Markup tragen (Anrede, 5.9c).
+LIEFERANT_MIT_MARKUP = {
+    "company_name": X, "name": X, "email_orders": "bestellung@lieferant.de",
+    "contacts": [{"salutation": "herr", "first_name": X, "last_name": X,
+                  "email": "ahmet@lieferant.de"}],
+}
+
+
+@pytest.mark.parametrize("sprache", ["de", "en", "tr"])
+def test_bestellung(dienst, sprache):
+    """Seit 2026-10-13 ein Anschreiben (CLAUDE.md 5.9c): Nummer und
+    Versanddatum im Satz, Hinweise, Notizen, Freitext, Name in der Anrede."""
     order = {"order_number": X, "order_date": X, "delivery_date": X, "shipping_date": X,
              "delivery_method": X, "payment_terms": X, "notes": X,
              "items": [_position(purchase_price_per_1000=10)]}
-    _pruefen(dienst.generate_purchase_order_email_html(
-        order, {"company_name": X}, custom_message=X, laufzettel_hinweise=[X]))
+    html = dienst.generate_purchase_order_email_html(
+        order, LIEFERANT_MIT_MARKUP, sprache, custom_message=X, laufzettel_hinweise=[X],
+        empfaenger=["ahmet@lieferant.de"])
+    _pruefen(html)
+    # Anrede (Vor- bzw. Nachname), Nummer, Datum, Hinweis, Notiz, Freitext
+    assert html.count("&lt;img") == 6, html
 
 
 def _einkaufsanfrage():
@@ -125,17 +146,21 @@ def _einkaufsanfrage():
     ]}
 
 
-@pytest.mark.parametrize("sprache", ["de", "en"])
+@pytest.mark.parametrize("sprache", ["de", "en", "tr"])
 def test_einkaufsanfrage(dienst, sprache):
     _pruefen(dienst.generate_purchase_inquiry_email_html(
-        _einkaufsanfrage(), {"company_name": X}, language=sprache,
-        product_settings=PRODUKT_EINSTELLUNGEN, article_translations=UEBERSETZUNGEN))
+        _einkaufsanfrage(), LIEFERANT_MIT_MARKUP, language=sprache,
+        product_settings=PRODUKT_EINSTELLUNGEN, article_translations=UEBERSETZUNGEN,
+        empfaenger=["ahmet@lieferant.de"]))
 
 
-def test_einkaufsanfrage_mit_eigenem_text(dienst):
-    _pruefen(dienst.generate_purchase_inquiry_email_html(
-        _einkaufsanfrage(), custom_intro=X, custom_closing=X,
-        product_settings=PRODUKT_EINSTELLUNGEN))
+def test_einkaufsanfrage_mit_freitext(dienst):
+    """Der Freitext aus dem Dialog (seit 2026-10-13 `custom_message`, vorher
+    Einleitung und Schluss als `custom_intro`/`custom_closing`)."""
+    html = dienst.generate_purchase_inquiry_email_html(
+        _einkaufsanfrage(), custom_message=X, product_settings=PRODUKT_EINSTELLUNGEN)
+    _pruefen(html)
+    assert f"<p>{X.replace('<', '&lt;').replace('>', '&gt;')}</p>" in html
 
 
 @pytest.mark.parametrize("sprache", ["de", "en"])
@@ -157,13 +182,19 @@ def test_text_mail(dienst):
 
 def test_zeilenumbrueche_und_zeichen_bleiben_lesbar(dienst):
     """Escapen heisst nicht verstuemmeln: `&` und Umbrueche kommen an."""
-    order = {"order_number": "BEST-1", "notes": "Zeile 1\nZeile 2",
-             "delivery_method": "frei Haus & verzollt",
+    order = {"order_number": "BEST-1 & 2", "notes": "Zeile 1\nZeile 2",
              "items": [_position(article_name="Beutel 10 x 20 & Co", position_number=1)]}
-    html = dienst.generate_purchase_order_email_html(order)
+    html = dienst.generate_purchase_order_email_html(
+        order, custom_message="Gruss\nan Mueller & Soehne")
     assert "Zeile 1<br>Zeile 2" in html
-    assert "frei Haus &amp; verzollt" in html
-    assert "Beutel 10 x 20 &amp; Co" in html
+    assert "anbei unsere Bestellung BEST-1 &amp; 2." in html
+    assert "<p>Gruss<br>an Mueller &amp; Soehne</p>" in html
+    # Die Positionen stehen seit 2026-10-13 nur noch im PDF (CLAUDE.md 5.9c).
+    assert "Beutel 10 x 20" not in html
+    anfrage = dienst.generate_purchase_inquiry_email_html(
+        {"items": [_position(article_name="Beutel 10 x 20 & Co", position_number=1,
+                             attachments=[], rpt_infos=[])]})
+    assert "Beutel 10 x 20 &amp; Co" in anfrage
 
 
 def test_kundenmail_bleibt_lesbar(dienst):

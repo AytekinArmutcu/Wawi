@@ -247,6 +247,19 @@ def empfaenger_liste(email_data: dict) -> list:
     return adressen
 
 
+def vorschau_empfaenger(preview_data: dict) -> list:
+    """Die Empfaenger einer Vorschau: dieselbe Form wie beim Versand
+    (``recipient_emails`` als Liste, sonst ``recipient_email``), aber ohne
+    Pflicht und ohne Pruefung - die Vorschau verschickt nichts und darf auch
+    ohne Empfaenger laufen. Sie bestimmen nur die Anrede (CLAUDE.md 5.9c)."""
+    roh = preview_data.get("recipient_emails")
+    if roh is None:
+        roh = [preview_data.get("recipient_email")]
+    elif not isinstance(roh, list):
+        raise HTTPException(status_code=422, detail="recipient_emails muss eine Liste sein")
+    return [a.strip() for a in roh if isinstance(a, str) and a.strip()]
+
+
 async def lieferanten_je_adresse(db) -> tuple:
     """``({adresse: {lieferant_id}}, {domain: {lieferant_id}})`` ueber den
     ganzen Lieferantenstamm - fuer `nur_ein_haus` (AUDIT.md #140)."""

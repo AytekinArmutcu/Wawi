@@ -223,6 +223,8 @@ def lieferant_pseudonym(lieferant: dict) -> dict:
     Eingangsrechnung und damit dort Pflichtangabe.
     """
     return {
+        # Mit den Ansprechpartnern geht auch ihre Anrede (`salutation`, Anrede
+        # der Einkaufsmails, CLAUDE.md 5.9c); der Lieferant selbst hat keine.
         "contacts": [],
         "email_inquiries": None,
         "email_orders": None,

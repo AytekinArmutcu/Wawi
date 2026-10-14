@@ -183,7 +183,10 @@ def test_purchase_order_preview_returns_html(session, documents):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["html"].strip()
-    assert "Vorschau-Beutel" in body["html"]
+    # Seit 2026-10-13 ein Anschreiben (CLAUDE.md 5.9c): die Positionen stehen
+    # nur noch im PDF, die Mail nennt die Nummer.
+    assert "Vorschau-Beutel" not in body["html"], "Position gehoert ins PDF, nicht in die Mail"
+    assert "anbei unsere Bestellung BEST-" in body["html"]
     assert body["subject"].startswith("Bestellung ")
     assert body["attachment_name"].startswith("Bestellung_")
 

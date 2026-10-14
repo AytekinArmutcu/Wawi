@@ -43,7 +43,7 @@ from .helpers import (
     markiere_versendet, protokoll, protokolliere, protokolliere_viele,
     pruefe_empfaenger,
     laufzettel_zu_beleg,
-    empfaenger_liste, pruefe_empfaenger_liste,
+    empfaenger_liste, erlaubte_adressen, pruefe_empfaenger_liste, vorschau_empfaenger,
     assert_ordner_zuweisbar, Ordnerart, ordner_routen,
     steuer_kunde, steuersatz, mit_namen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
@@ -2013,73 +2013,119 @@ async def delete_delivery(entry_id: str, item_index: int, delivery_id: str, curr
 # PURCHASE INQUIRY EMAIL ROUTES
 # ============================================================================
 
-@router.get("/purchase-inquiries/{inquiry_id}/email-preview")
-async def get_purchase_inquiry_email_preview(inquiry_id: str, language: str = "de", filter_supplier_id: str = None, current_user: User = Depends(get_current_user)):
-    """Get email preview for purchase inquiry with optional supplier filtering for RPT infos"""
+async def render_purchase_inquiry_email(db, inquiry: dict, language: str, message: str, *,
+                                        empfaenger, filter_supplier_id=None,
+                                        selected_item_ids=None, rpt_selections=None,
+                                        visible_file_ids=None):
+    """E-Mail-HTML einer Einkaufsanfrage aufbauen (CLAUDE.md 5.9c).
+
+    Wird von **Versand und Vorschau** genutzt - sonst zeigt die Vorschau
+    irgendwann etwas anderes, als tatsaechlich rausgeht. Beide geben die
+    Empfaenger mit: sie bestimmen die Anrede.
+
+    Die Anrede kommt aus den Ansprechpartnern des Lieferanten **dieser Mail**:
+    ``filter_supplier_id`` (der Dialog schickt je Lieferant eine eigene Mail
+    und nennt ihn), sonst der Lieferant der Anfrage. Ohne beide neutral.
+
+    ``message`` ist der Freitext aus dem Dialog; er steht als Absatz nach der
+    Positionsliste. Bis 2026-10-13 schickte der Dialog stattdessen Einleitung
+    und Schluss als `custom_text`, der hier zerlegt wurde; das gibt es nicht
+    mehr - die Texte sind abgestimmt (`email_service.LIEFERANTENMAIL`).
+
+    Ergaenzt die Positionen um die RPT-Angaben der verknuepften
+    Verkaufsanfrage (veraendert ``inquiry["items"]``).
+
+    Liefert ``(html, positions_html)``; ``positions_html`` ist der
+    Positionsblock fuer die Auswahlansicht im Dialog.
+    """
     from services import email_service
-    
-    db = get_db()
-    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
-    if not inquiry:
-        raise HTTPException(status_code=404, detail="Purchase inquiry not found")
-    
-    # Get RPT infos from the linked sales inquiry
+    from .helpers import load_templates_for_items
+
+    # RPT-Angaben aus der verknuepften Verkaufsanfrage, je Position ueber
+    # Variante bzw. Artikel zugeordnet.
     sales_inquiry_id = inquiry.get("sales_inquiry_id")
     if sales_inquiry_id:
         sales_inquiry = await db.sales_inquiries.find_one({"id": sales_inquiry_id}, {"_id": 0})
         if sales_inquiry:
             sales_items = sales_inquiry.get("items", [])
             inquiry_items = inquiry.get("items", [])
-            
-            # Merge RPT infos from sales inquiry items into purchase inquiry items
-            # Match by variant_id or article_id
             for pi_item in inquiry_items:
                 pi_variant_id = pi_item.get("variant_id")
                 pi_article_id = pi_item.get("article_id")
-                
                 for si_item in sales_items:
                     si_variant_id = si_item.get("variant_id")
                     si_article_id = si_item.get("article_id")
-                    
-                    # Match items
                     if (pi_variant_id and pi_variant_id == si_variant_id) or \
                        (not pi_variant_id and pi_article_id and pi_article_id == si_article_id):
-                        # Copy RPT infos to purchase inquiry item
                         if si_item.get("rpt_infos"):
                             pi_item["rpt_infos"] = si_item["rpt_infos"]
                         break
-            
             inquiry["items"] = inquiry_items
-    
+
     supplier_data = None
-    if inquiry.get("supplier_id"):
-        supplier_data = await db.suppliers.find_one({"id": inquiry["supplier_id"]}, {"_id": 0})
-    
+    lieferant_id = filter_supplier_id or inquiry.get("supplier_id")
+    if lieferant_id:
+        supplier_data = await db.suppliers.find_one({"id": lieferant_id}, {"_id": 0})
+
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
     if company_settings:
         email_service.set_company_name(company_settings.get("company_name", "Business Central"))
-    
+
     product_settings = await db.product_settings.find_one({}, {"_id": 0}) or {}
 
     # Load dynamic Product-Templates for positions
-    from .helpers import load_templates_for_items
     templates_map = await load_templates_for_items(inquiry.get('items') or [])
     email_service.set_templates_data(templates_map)
 
-    # Load article translations
     article_translations = {}
     article_ids = list(set(item.get('article_id') for item in inquiry.get('items', []) if item.get('article_id')))
     if article_ids and language != "de":
         async for art in db.articles.find({"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}):
             if art.get('translations', {}).get(language):
                 article_translations[art['id']] = art['translations'][language]
-    
-    html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations)
-    positions_html = email_service.generate_purchase_inquiry_positions_html(inquiry, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations)
-    
+
+    # Eine Kollegin in Kopie macht aus "Ahmet Bey, merhaba," keine
+    # Sammelanrede: interne Adressen zaehlen fuer die Anrede nicht mit.
+    interne = ()
+    if len(empfaenger) > 1:
+        _, _, interne = await erlaubte_adressen(db)
+
+    html = email_service.generate_purchase_inquiry_email_html(
+        inquiry, supplier_data, language, filter_supplier_id,
+        custom_message=message,
+        product_settings=product_settings,
+        article_translations=article_translations,
+        selected_item_ids=selected_item_ids,
+        rpt_selections=rpt_selections,
+        visible_file_ids=visible_file_ids,
+        empfaenger=empfaenger, interne=interne,
+    )
+    positions_html = email_service.generate_purchase_inquiry_positions_html(
+        inquiry, language, filter_supplier_id, product_settings=product_settings,
+        article_translations=article_translations, selected_item_ids=selected_item_ids,
+        rpt_selections=rpt_selections)
+    return html, positions_html
+
+
+@router.get("/purchase-inquiries/{inquiry_id}/email-preview")
+async def get_purchase_inquiry_email_preview(inquiry_id: str, language: str = "de", filter_supplier_id: str = None, current_user: User = Depends(get_current_user)):
+    """Get email preview for purchase inquiry with optional supplier filtering for RPT infos"""
+    from services.email_service import vorschau_mit_logo
+
+    db = get_db()
+    inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Purchase inquiry not found")
+
+    html_content, positions_html = await render_purchase_inquiry_email(
+        db, inquiry, language, "", empfaenger=[],
+        filter_supplier_id=optional_id(filter_supplier_id, "filter_supplier_id"))
+
     return {
         "subject": f"Anfrage {inquiry.get('inquiry_number', '')}",
-        "html": html_content,
+        # Das Logo der Signatur als data:-URI - ein cid: kann der Browser
+        # nicht aufloesen (CLAUDE.md 5.9c). Nur in der Vorschau.
+        "html": vorschau_mit_logo(html_content),
         "positions_html": positions_html,
         "language": language,
         "filter_supplier_id": filter_supplier_id
@@ -2087,116 +2133,34 @@ async def get_purchase_inquiry_email_preview(inquiry_id: str, language: str = "d
 
 
 @router.post("/purchase-inquiries/{inquiry_id}/email-preview")
-async def get_purchase_inquiry_email_preview_with_custom_text(inquiry_id: str, preview_data: dict, current_user: User = Depends(get_current_user)):
-    """Get email preview for purchase inquiry with custom text - returns formatted HTML with styled positions"""
-    from services import email_service
-    import re
-    
+async def preview_purchase_inquiry_email(inquiry_id: str, preview_data: dict, current_user: User = Depends(get_current_user)):
+    """Vorschau der Anfrage-Mail, ohne zu versenden (CLAUDE.md 5.9c).
+
+    Body: ``{"language", "message", "recipient_emails", "filter_supplier_id",
+    "selected_item_ids", "rpt_selections", "selected_file_ids"}`` - dieselben
+    Angaben wie beim Versand; die Empfaenger bestimmen die Anrede, ohne
+    Pflicht und ungeprueft (die Vorschau verschickt nichts).
+    """
+    from services.email_service import vorschau_mit_logo
+
     db = get_db()
     inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
     if not inquiry:
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
-    
+
     language = preview_data.get("language", "de")
-    filter_supplier_id = preview_data.get("filter_supplier_id")
-    custom_text = preview_data.get("custom_text", "").strip()
-    selected_item_ids = preview_data.get("selected_item_ids")
-    rpt_selections = preview_data.get("rpt_selections")
-    # Die Vorschau zeigt dieselbe Anhänge-Zeile wie die spätere Mail.
-    selected_file_ids = preview_data.get("selected_file_ids")
-    
-    # Get RPT infos from the linked sales inquiry
-    sales_inquiry_id = inquiry.get("sales_inquiry_id")
-    if sales_inquiry_id:
-        sales_inquiry = await db.sales_inquiries.find_one({"id": sales_inquiry_id}, {"_id": 0})
-        if sales_inquiry:
-            sales_items = sales_inquiry.get("items", [])
-            inquiry_items = inquiry.get("items", [])
-            
-            for pi_item in inquiry_items:
-                pi_variant_id = pi_item.get("variant_id")
-                pi_article_id = pi_item.get("article_id")
-                
-                for si_item in sales_items:
-                    si_variant_id = si_item.get("variant_id")
-                    si_article_id = si_item.get("article_id")
-                    
-                    if (pi_variant_id and pi_variant_id == si_variant_id) or \
-                       (not pi_variant_id and pi_article_id and pi_article_id == si_article_id):
-                        if si_item.get("rpt_infos"):
-                            pi_item["rpt_infos"] = si_item["rpt_infos"]
-                        break
-            
-            inquiry["items"] = inquiry_items
-    
-    supplier_data = None
-    if inquiry.get("supplier_id"):
-        supplier_data = await db.suppliers.find_one({"id": inquiry["supplier_id"]}, {"_id": 0})
-    
-    company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
-    
-    product_settings = await db.product_settings.find_one({}, {"_id": 0}) or {}
+    html_content, positions_html = await render_purchase_inquiry_email(
+        db, inquiry, language, preview_data.get("message", ""),
+        empfaenger=vorschau_empfaenger(preview_data),
+        filter_supplier_id=optional_id(preview_data.get("filter_supplier_id"), "filter_supplier_id"),
+        selected_item_ids=preview_data.get("selected_item_ids"),
+        rpt_selections=preview_data.get("rpt_selections"),
+        # Die Vorschau zeigt dieselbe Anhaenge-Zeile wie die spaetere Mail.
+        visible_file_ids=preview_data.get("selected_file_ids"))
 
-    # Load dynamic Product-Templates for positions
-    from .helpers import load_templates_for_items
-    templates_map = await load_templates_for_items(inquiry.get('items') or [])
-    email_service.set_templates_data(templates_map)
-
-    article_translations = {}
-    article_ids = list(set(item.get('article_id') for item in inquiry.get('items', []) if item.get('article_id')))
-    if article_ids and language != "de":
-        async for art in db.articles.find({"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}):
-            if art.get('translations', {}).get(language):
-                article_translations[art['id']] = art['translations'][language]
-    
-    if custom_text:
-        position_match = re.search(r'\n\s*Position\s+\d+', custom_text, re.IGNORECASE)
-        
-        closing_markers = [
-            r'Bitte\s+senden\s+Sie\s+uns',
-            r'Please\s+send\s+us',
-            r'Lütfen\s+teklifinizi',
-            r'Mit\s+freundlichen\s+Grüßen',
-            r'Best\s+regards',
-            r'Saygılarımızla'
-        ]
-        
-        closing_match = None
-        for marker in closing_markers:
-            match = re.search(marker, custom_text, re.IGNORECASE)
-            if match:
-                if closing_match is None or match.start() < closing_match.start():
-                    closing_match = match
-        
-        custom_intro = None
-        custom_closing = None
-        
-        if position_match:
-            custom_intro = custom_text[:position_match.start()].strip()
-        
-        if closing_match:
-            custom_closing = custom_text[closing_match.start():].strip()
-        
-        html_content = email_service.generate_purchase_inquiry_email_html(
-            inquiry, supplier_data, language, filter_supplier_id,
-            custom_intro=custom_intro,
-            custom_closing=custom_closing,
-            product_settings=product_settings,
-            article_translations=article_translations,
-            selected_item_ids=selected_item_ids,
-            rpt_selections=rpt_selections,
-            visible_file_ids=selected_file_ids
-        )
-    else:
-        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections, visible_file_ids=selected_file_ids)
-
-    positions_html = email_service.generate_purchase_inquiry_positions_html(inquiry, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections)
-    
     return {
         "subject": f"Anfrage {inquiry.get('inquiry_number', '')}",
-        "html": html_content,
+        "html": vorschau_mit_logo(html_content),
         "positions_html": positions_html,
         "language": language
     }
@@ -2206,13 +2170,13 @@ async def get_purchase_inquiry_email_preview_with_custom_text(inquiry_id: str, p
 async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send purchase inquiry via email with RPT info filtered by supplier"""
     from services import email_service
-    import base64
-    
+    from services.email_service import einkauf_logo_anhang
+
     db = get_db()
     inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
     if not inquiry:
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
-    
+
     # Empfaenger pruefen (AUDIT.md #7). `alle_lieferanten`, weil der
     # Versand-Dialog der Einkaufsanfrage bewusst **alle** Lieferanten anbietet
     # und nicht nur die der Anfrage (CLAUDE.md 5.9) - eine Nachproduktion geht
@@ -2228,115 +2192,28 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     # Und der Server prueft es jetzt auch (AUDIT.md #140): alle externen
     # Adressen eines Aufrufs muessen zu einem Lieferanten gehoeren - zu dem,
     # fuer den der Inhalt zugeschnitten ist, wenn `filter_supplier_id` steht.
+    filter_supplier_id = optional_id(email_data.get("filter_supplier_id"), "filter_supplier_id")
     herkuenfte = await pruefe_empfaenger_liste(
         db, recipient_emails, current_user, alle_lieferanten=True, nur_ein_haus=True,
-        fuer_lieferant=optional_id(email_data.get("filter_supplier_id"), "filter_supplier_id"))
+        fuer_lieferant=filter_supplier_id)
 
     # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94).
     await schutz.pruefen(db, current_user, belegart="purchase_inquiry", beleg_id=inquiry_id,
                          empfaenger=recipient_emails, beleg="Die Einkaufsanfrage")
-    
+
     language = email_data.get("language", "de")
     include_attachments = email_data.get("include_attachments", False)
-    filter_supplier_id = email_data.get("filter_supplier_id")
-    selected_item_ids = email_data.get("selected_item_ids")
-    rpt_selections = email_data.get("rpt_selections")
     # Auswahl der Druckdaten aus dem Versand-Dialog, je Empfänger. `None` = der
     # alte Weg über `include_attachments` (siehe unten bei den Anhängen).
     selected_file_ids = email_data.get("selected_file_ids")
-    
-    # Get RPT infos from the linked sales inquiry
-    sales_inquiry_id = inquiry.get("sales_inquiry_id")
-    if sales_inquiry_id:
-        sales_inquiry = await db.sales_inquiries.find_one({"id": sales_inquiry_id}, {"_id": 0})
-        if sales_inquiry:
-            sales_items = sales_inquiry.get("items", [])
-            inquiry_items = inquiry.get("items", [])
-            
-            # Merge RPT infos from sales inquiry items into purchase inquiry items
-            for pi_item in inquiry_items:
-                pi_variant_id = pi_item.get("variant_id")
-                pi_article_id = pi_item.get("article_id")
-                
-                for si_item in sales_items:
-                    si_variant_id = si_item.get("variant_id")
-                    si_article_id = si_item.get("article_id")
-                    
-                    if (pi_variant_id and pi_variant_id == si_variant_id) or \
-                       (not pi_variant_id and pi_article_id and pi_article_id == si_article_id):
-                        if si_item.get("rpt_infos"):
-                            pi_item["rpt_infos"] = si_item["rpt_infos"]
-                        break
-            
-            inquiry["items"] = inquiry_items
-    
-    supplier_data = None
-    if inquiry.get("supplier_id"):
-        supplier_data = await db.suppliers.find_one({"id": inquiry["supplier_id"]}, {"_id": 0})
-    
-    company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
-    
-    product_settings = await db.product_settings.find_one({}, {"_id": 0}) or {}
 
-    # Load dynamic Product-Templates for positions
-    from .helpers import load_templates_for_items
-    templates_map = await load_templates_for_items(inquiry.get('items') or [])
-    email_service.set_templates_data(templates_map)
-
-    article_translations = {}
-    article_ids = list(set(item.get('article_id') for item in inquiry.get('items', []) if item.get('article_id')))
-    if article_ids and language != "de":
-        async for art in db.articles.find({"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}):
-            if art.get('translations', {}).get(language):
-                article_translations[art['id']] = art['translations'][language]
-    
-    # Check if custom text was provided (user edited the email)
-    custom_text = email_data.get("custom_text", "").strip()
-    
-    if custom_text:
-        import re
-        
-        position_match = re.search(r'\n\s*Position\s+\d+', custom_text, re.IGNORECASE)
-        
-        closing_markers = [
-            r'Bitte\s+senden\s+Sie\s+uns',
-            r'Please\s+send\s+us',
-            r'Lütfen\s+teklifinizi',
-            r'Mit\s+freundlichen\s+Grüßen',
-            r'Best\s+regards',
-            r'Saygılarımızla'
-        ]
-        
-        closing_match = None
-        for marker in closing_markers:
-            match = re.search(marker, custom_text, re.IGNORECASE)
-            if match:
-                if closing_match is None or match.start() < closing_match.start():
-                    closing_match = match
-        
-        custom_intro = None
-        custom_closing = None
-        
-        if position_match:
-            custom_intro = custom_text[:position_match.start()].strip()
-        
-        if closing_match:
-            custom_closing = custom_text[closing_match.start():].strip()
-        
-        html_content = email_service.generate_purchase_inquiry_email_html(
-            inquiry, supplier_data, language, filter_supplier_id,
-            custom_intro=custom_intro,
-            custom_closing=custom_closing,
-            product_settings=product_settings,
-            article_translations=article_translations,
-            selected_item_ids=selected_item_ids,
-            rpt_selections=rpt_selections,
-            visible_file_ids=selected_file_ids
-        )
-    else:
-        html_content = email_service.generate_purchase_inquiry_email_html(inquiry, supplier_data, language, filter_supplier_id, product_settings=product_settings, article_translations=article_translations, selected_item_ids=selected_item_ids, rpt_selections=rpt_selections, visible_file_ids=selected_file_ids)
+    # E-Mail-HTML über denselben Helper wie die Vorschau
+    html_content, _ = await render_purchase_inquiry_email(
+        db, inquiry, language, email_data.get("message", ""),
+        empfaenger=recipient_emails, filter_supplier_id=filter_supplier_id,
+        selected_item_ids=email_data.get("selected_item_ids"),
+        rpt_selections=email_data.get("rpt_selections"),
+        visible_file_ids=selected_file_ids)
 
     # Prepare attachments
     attachments = []
@@ -2396,11 +2273,15 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
         attachments.append(geprueft)
     
     betreff = f"Anfrage {inquiry.get('inquiry_number', '')}"
+    # Das Logo der Einkaufssignatur geht als Inline-Anhang mit (cid:) und
+    # bewusst **nicht** in `attachments`: es ist Teil der Mail, kein
+    # gewaehlter Anhang, und gehoert nicht ins Versandprotokoll.
     result = await email_service.send_email(
         to=recipient_emails,
         subject=betreff,
         html_content=html_content,
-        attachments=attachments if attachments else None
+        attachments=attachments if attachments else None,
+        inline_attachments=[einkauf_logo_anhang()],
     )
 
     assert_mail_versendet(result, "Die Einkaufsanfrage")
@@ -2414,7 +2295,7 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
         belegnummer=inquiry.get("inquiry_number"),
         betreff=betreff, anhaenge=attachments,
         nutzer_id=current_user.id,
-        lieferant_id=email_data.get("filter_supplier_id"))
+        lieferant_id=filter_supplier_id)
     # Nur ein Entwurf wird "versendet" (AUDIT.md #142): ein zweiter Versand
     # nimmt Freigabe, Bestellung oder Zahlung nicht zurueck.
     await markiere_versendet(db, "purchase_inquiry", inquiry_id)
@@ -3015,13 +2896,16 @@ async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get
     return inline_pdf(pdf, f"Bestellung_{order['order_number']}.pdf")
 
 
-async def render_purchase_order_email(db, order: dict, language: str, message: str):
-    """E-Mail-HTML einer Bestellung aufbauen.
+async def render_purchase_order_email(db, order: dict, language: str, message: str, *,
+                                      empfaenger):
+    """E-Mail-HTML einer Bestellung aufbauen (CLAUDE.md 5.9c).
 
     Wird von **Versand und Vorschau** genutzt – sonst zeigt die Vorschau
-    irgendwann etwas anderes, als tatsächlich rausgeht.
+    irgendwann etwas anderes, als tatsächlich rausgeht. Beide geben die
+    Empfänger mit: sie bestimmen die Anrede (Ansprechpartner des Lieferanten).
 
-    Liefert ``(html, templates_map, supplier_data)``.
+    Liefert ``(html, templates_map, supplier_data)``. Die Mail selbst führt
+    keine Positionen mehr; ``templates_map`` braucht der Versand fürs PDF.
     """
     from services import email_service
     from .helpers import load_templates_for_items
@@ -3035,7 +2919,6 @@ async def render_purchase_order_email(db, order: dict, language: str, message: s
         email_service.set_company_name(company_settings.get("company_name", "Business Central"))
 
     templates_map = await load_templates_for_items(order.get("items") or [])
-    email_service.set_templates_data(templates_map)
 
     # Wie beim PDF: abgeleitet, nicht gespeichert (CLAUDE.md 5.13). Die
     # Sprache der **Hinweise** kommt aus dem Lieferantenstamm, nicht aus der
@@ -3045,16 +2928,28 @@ async def render_purchase_order_email(db, order: dict, language: str, message: s
         await laufzettel_zu_beleg(db, order),
         sprache_des_lieferanten(supplier_data))
 
+    # Interne Adressen zählen für die Anrede nicht mit (wie beim Angebot).
+    interne = ()
+    if len(empfaenger) > 1:
+        _, _, interne = await erlaubte_adressen(db)
+
     html = email_service.generate_purchase_order_email_html(
         order, supplier_data, language=language, custom_message=message,
-        laufzettel_hinweise=hinweise,
+        laufzettel_hinweise=hinweise, empfaenger=empfaenger, interne=interne,
     )
     return html, templates_map, supplier_data
 
 
 @router.post("/purchase-orders/{order_id}/email-preview")
 async def preview_purchase_order_email(order_id: str, preview_data: dict = Body(default={}), current_user: User = Depends(get_current_user)):
-    """Bestell-E-Mail rendern, ohne zu versenden. Body: ``{"language", "message"}``"""
+    """Bestell-E-Mail rendern, ohne zu versenden.
+
+    Body: ``{"language", "message", "recipient_emails"}`` – die Empfänger
+    bestimmen die Anrede wie beim Versand (CLAUDE.md 5.9c). Das Logo der
+    Signatur steht in der Antwort als ``data:``-URI statt ``cid:``.
+    """
+    from services.email_service import vorschau_mit_logo
+
     db = get_db()
     order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
     if not order:
@@ -3062,11 +2957,12 @@ async def preview_purchase_order_email(order_id: str, preview_data: dict = Body(
 
     language = preview_data.get("language", "de")
     message = preview_data.get("message", "")
-    html, _, _ = await render_purchase_order_email(db, order, language, message)
+    html, _, _ = await render_purchase_order_email(
+        db, order, language, message, empfaenger=vorschau_empfaenger(preview_data))
     number = order.get("order_number", "")
     return {
         "subject": preview_data.get("subject") or f"Bestellung {number}",
-        "html": html,
+        "html": vorschau_mit_logo(html),
         "language": language,
         "attachment_name": f"Bestellung_{number}.pdf",
     }
@@ -3076,6 +2972,7 @@ async def preview_purchase_order_email(order_id: str, preview_data: dict = Body(
 async def send_purchase_order_email(order_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send purchase order via email"""
     from services import email_service, pdf_service
+    from services.email_service import einkauf_logo_anhang
 
     db = get_db()
     order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
@@ -3102,7 +2999,8 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
         pdf_service.set_company_info(company_settings)
 
     # E-Mail-HTML über denselben Helper wie die Vorschau
-    html_content, templates_map, supplier_data = await render_purchase_order_email(db, order, language, message)
+    html_content, templates_map, supplier_data = await render_purchase_order_email(
+        db, order, language, message, empfaenger=recipient_emails)
     pdf_service.set_templates_data(templates_map)
     pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
 
@@ -3117,7 +3015,12 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     else:
         pdf_service.set_translation_data(None, [])
 
-    pdf_html = pdf_service.generate_purchase_order_html(order, supplier_data, language=language)
+    # Die Laufzettel-Hinweise gehoeren auch in das angehaengte PDF (CLAUDE.md
+    # 5.13) - bis 2026-10-14 standen sie nur in der Mail, der Anhang war ohne.
+    pdf_html = pdf_service.generate_purchase_order_html(
+        order, supplier_data, language=language,
+        laufzettel_hinweise=lieferanten_hinweise(
+            await laufzettel_zu_beleg(db, order), sprache_des_lieferanten(supplier_data)))
     pdf_bytes = pdf_service.generate_pdf_bytes(pdf_html)
     
     attachments = [{
@@ -3142,11 +3045,14 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     if geprueft:
         attachments.append(geprueft)
     
+    # Logo der Einkaufssignatur inline (cid:), nicht in `attachments` - es
+    # gehoert nicht ins Versandprotokoll (CLAUDE.md 5.9c).
     result = await email_service.send_email(
         to=recipient_emails,
         subject=subject,
         html_content=html_content,
-        attachments=attachments
+        attachments=attachments,
+        inline_attachments=[einkauf_logo_anhang()],
     )
 
     assert_mail_versendet(result, "Die Bestellung")

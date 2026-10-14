@@ -225,7 +225,13 @@ const EmailModal = ({
             <EmailPreviewPanel
               apiClient={apiClient}
               endpoint={`/purchase-orders/${orderId}/email-preview`}
-              payload={{ language: emailLanguage, message: emailForm.message, subject: emailForm.subject }}
+              payload={{
+                language: emailLanguage,
+                message: emailForm.message,
+                subject: emailForm.subject,
+                // Die Empfänger bestimmen die Anrede wie beim Versand (CLAUDE.md §5.9c).
+                recipient_emails: recipientEmails,
+              }}
               disabled={sendingEmail}
             />
           )}
