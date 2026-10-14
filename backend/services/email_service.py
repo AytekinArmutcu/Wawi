@@ -1037,7 +1037,7 @@ class EmailService:
 
                 # Build grouped position HTML - common specs on top
                 position_html = f"""
-            <div style="margin-bottom: 15px; padding: 8px; border-left: 3px solid #f59e0b;">
+            <div style="margin-bottom: 15px; padding: 8px; border-left: 3px solid #86154B;">
                 <div style="color: #666; margin-bottom: 3px;">Position {position_counter}</div>
                 <div style="margin: 3px 0;">{product_line}</div>
                 {f'<div>{shared_material}</div>' if shared_material else ''}
@@ -1209,7 +1209,7 @@ class EmailService:
             qty_formatted = self._format_number(int(quantity)) if quantity else ""
             
             position_html = f"""
-            <div style="margin-bottom: 15px; padding: 8px; border-left: 3px solid #f59e0b;">
+            <div style="margin-bottom: 15px; padding: 8px; border-left: 3px solid #86154B;">
                 <div style="color: #666; margin-bottom: 3px;">Position {_e(pos_number)}</div>
                 {f'<div style="color: #888; font-size: 0.9em;">{rpt_line}</div>' if rpt_line else ''}
                 <div style="margin: 3px 0;">{product_line}</div>
@@ -1319,7 +1319,7 @@ class EmailService:
                     dim_lines += dim_line
 
                 common_html = "".join(f'<div>{val}</div>' for _lbl, val in common.items())
-                positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left:3px solid #f59e0b;">
+                positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left: 3px solid #86154B;">
 <div style="color:#666;margin-bottom:2px;">Position {position_counter}</div>
 <div style="margin:2px 0;">{product_line}</div>
 {f'<div>{shared_material}</div>' if shared_material else ''}
@@ -1379,7 +1379,7 @@ class EmailService:
             print_line = self._format_print_line(pos, language, product_settings or {})
             template_compact = self._format_template_values_compact(pos, language)
             stf = self._format_staffed_prices(pos, language)
-            positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left:3px solid #f59e0b;">
+            positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left: 3px solid #86154B;">
 <div style="color:#666;margin-bottom:2px;">Position {position_counter}</div>
 {f'<div style="color:#888;font-size:0.9em;">{rpt_line}</div>' if rpt_line else ''}
 <div style="margin:2px 0;">{product_line}</div>
