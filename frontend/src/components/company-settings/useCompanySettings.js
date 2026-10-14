@@ -4,6 +4,7 @@ import { useToast } from '../../hooks/use-toast';
 const INITIAL_FORM = {
   company_name: '',
   legal_form: '',
+  brand_name: '',
   street: '',
   postal_code: '',
   city: '',
@@ -11,6 +12,7 @@ const INITIAL_FORM = {
   phone: '',
   fax: '',
   email: '',
+  invoice_email: '',
   website: '',
   managing_director: '',
   tax_number: '',

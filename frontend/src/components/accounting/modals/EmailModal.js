@@ -2,6 +2,7 @@ import React from 'react';
 import { Send, FileText } from 'lucide-react';
 import Versandprotokoll from '../../shared/Versandprotokoll';
 import LaufzettelKarte from '../../shared/LaufzettelKarte';
+import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
 
 const EmailModal = ({ emailInvoice, emailForm, setEmailForm, onSubmit, onClose, apiClient }) => {
   return (
@@ -19,10 +20,23 @@ const EmailModal = ({ emailInvoice, emailForm, setEmailForm, onSubmit, onClose, 
               <label className="form-label">Betreff</label>
               <input type="text" className="form-input" value={emailForm.subject} onChange={(e) => setEmailForm({ ...emailForm, subject: e.target.value })} />
             </div>
+            {/* Nur der Mailtext wechselt die Sprache, das Rechnungs-PDF bleibt
+                deutsch (CLAUDE.md §5.9c). */}
+            <div className="form-group">
+              <label className="form-label">Sprache der E-Mail</label>
+              <select className="form-input" value={emailForm.language || 'de'}
+                onChange={(e) => setEmailForm({ ...emailForm, language: e.target.value })}
+                data-testid="email-language-select">
+                <option value="de">Deutsch</option>
+                <option value="en">English</option>
+                <option value="tr">Türkçe</option>
+              </select>
+            </div>
             <div className="form-group">
               <label className="form-label">Nachricht (optional)</label>
-              <textarea className="form-input" rows="4" placeholder="Anbei erhalten Sie unsere Rechnung..." value={emailForm.message}
-                onChange={(e) => setEmailForm({ ...emailForm, message: e.target.value })} />
+              <textarea className="form-input" rows="4" placeholder="Zusätzliche Nachricht..." value={emailForm.message}
+                onChange={(e) => setEmailForm({ ...emailForm, message: e.target.value })}
+                data-testid="email-message-input" />
             </div>
             <div className="p-3 bg-gray-50 rounded-md text-sm text-gray-600">
               <div className="flex items-center gap-2 mb-1">
@@ -31,6 +45,17 @@ const EmailModal = ({ emailInvoice, emailForm, setEmailForm, onSubmit, onClose, 
               </div>
               <p className="text-xs text-gray-400">Das PDF wird automatisch angehängt.</p>
             </div>
+
+            <EmailPreviewPanel
+              apiClient={apiClient}
+              endpoint={`/invoices/${emailInvoice.id}/email-preview`}
+              payload={{
+                language: emailForm.language || 'de', message: emailForm.message, subject: emailForm.subject,
+                // Der Empfänger bestimmt die Anrede – die Vorschau zeigt
+                // dieselbe wie der Versand (CLAUDE.md §5.9c).
+                recipient_emails: emailForm.recipient_email ? [emailForm.recipient_email] : [],
+              }}
+            />
 
             {/* Was beim Angebot vereinbart wurde (CLAUDE.md §5.13) */}
             <LaufzettelKarte apiClient={apiClient} pfad="/invoices" id={emailInvoice.id} />

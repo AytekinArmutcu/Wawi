@@ -21,5 +21,12 @@ export const ContactSection = ({ formData, updateField }) => (
         <Input value={formData.website || ''} onChange={(e) => updateField('website', e.target.value)} placeholder="www.unternehmen.de" />
       </Field>
     </div>
+    <Field label="E-Mail für Rechnungsrückfragen">
+      <Input type="email" value={formData.invoice_email || ''} onChange={(e) => updateField('invoice_email', e.target.value)}
+        placeholder={formData.email || 'rechnung@unternehmen.de'} data-testid="company-invoice-email" />
+      <p className="text-xs text-gray-500 mt-1">
+        Steht in der Rechnungs-Mail als Adresse für Rückfragen. Leer = E-Mail oben.
+      </p>
+    </Field>
   </SectionCard>
 );

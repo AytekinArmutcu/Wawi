@@ -4,7 +4,7 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { useToast } from '../hooks/use-toast';
 import { ArrowLeft, Edit, Save, X, Plus, Trash2, Building2, Mail, Phone } from 'lucide-react';
-import { CONTACT_FUNCTIONS, contactName, contactFunctionLabel } from './shared/contactLabels';
+import { CONTACT_FUNCTIONS, SALUTATIONS, contactName, contactFunctionLabel, salutationLabel } from './shared/contactLabels';
 import AuskunftButton from './shared/AuskunftButton';
 
 import { useConfirm } from '../hooks/useConfirm';
@@ -164,6 +164,7 @@ const SupplierDetailPage = ({ apiClient }) => {
   const addContact = () => {
     const newContact = {
       id: `new-${Date.now()}`,
+      salutation: null,
       first_name: '',
       last_name: '',
       function: 'other',
@@ -526,17 +527,34 @@ const SupplierDetailPage = ({ apiClient }) => {
                             <Trash2 className="h-4 w-4 text-red-500" />
                           </Button>
                         </div>
-                        <div>
-                          <label className="form-label">Funktion</label>
-                          <select
-                            className="form-input"
-                            value={contact.function || 'other'}
-                            onChange={(e) => updateContact(index, 'function', e.target.value)}
-                          >
-                            {CONTACT_FUNCTIONS.map(f => (
-                              <option key={f.value} value={f.value}>{f.label}</option>
-                            ))}
-                          </select>
+                        <div className="grid grid-cols-2 gap-3">
+                          {/* Anrede fuer Einkaufsanfrage und Bestellung (CLAUDE.md §5.9c); "–" = keine Angabe. */}
+                          <div>
+                            <label className="form-label">Anrede</label>
+                            <select
+                              className="form-input"
+                              value={contact.salutation || ''}
+                              onChange={(e) => updateContact(index, 'salutation', e.target.value || null)}
+                              data-testid={`supplier-contact-salutation-${index}`}
+                            >
+                              <option value="">–</option>
+                              {SALUTATIONS.map(s => (
+                                <option key={s.value} value={s.value}>{s.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="form-label">Funktion</label>
+                            <select
+                              className="form-input"
+                              value={contact.function || 'other'}
+                              onChange={(e) => updateContact(index, 'function', e.target.value)}
+                            >
+                              {CONTACT_FUNCTIONS.map(f => (
+                                <option key={f.value} value={f.value}>{f.label}</option>
+                              ))}
+                            </select>
+                          </div>
                         </div>
                         <div className="grid grid-cols-2 gap-3">
                           <div>
@@ -561,7 +579,7 @@ const SupplierDetailPage = ({ apiClient }) => {
                         <div className="flex items-start justify-between">
                           <div>
                             <p className="font-medium text-gray-900">
-                              {contactName(contact)}
+                              {[salutationLabel(contact.salutation), contactName(contact)].filter(Boolean).join(' ')}
                             </p>
                             <p className="text-sm text-gray-600">
                               {contactFunctionLabel(contact.function)}

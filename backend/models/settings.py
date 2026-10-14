@@ -48,6 +48,9 @@ class CompanySettings(BaseModel):
     # Grunddaten
     company_name: str
     legal_form: Optional[str] = None
+    #: Markenname fuer die Rechnungs-Mail ("Bestellung bei ..."), leer: der
+    #: Firmenname (CLAUDE.md 5.9c). Nicht im Impressum.
+    brand_name: Optional[str] = None
     
     # Adresse
     street: str
@@ -59,6 +62,9 @@ class CompanySettings(BaseModel):
     phone: Optional[str] = None
     fax: Optional[str] = None
     email: Optional[EmailStr] = None
+    #: Adresse fuer Rechnungsrueckfragen in der Rechnungs-Mail, leer: `email`
+    #: (CLAUDE.md 5.9c). Nicht im Impressum.
+    invoice_email: Optional[EmailStr] = None
     website: Optional[str] = None
     
     # Geschäftsführung
@@ -149,6 +155,7 @@ def pruefe_logo_url(wert: Optional[str]) -> Optional[str]:
 class CompanySettingsCreate(BaseModel):
     company_name: str
     legal_form: Optional[str] = None
+    brand_name: Optional[str] = None
     street: str
     postal_code: str
     city: str
@@ -156,6 +163,7 @@ class CompanySettingsCreate(BaseModel):
     phone: Optional[str] = None
     fax: Optional[str] = None
     email: Optional[EmailStr] = None
+    invoice_email: Optional[EmailStr] = None
     website: Optional[str] = None
     managing_director: Optional[str] = None
     tax_number: Optional[str] = None
@@ -169,6 +177,15 @@ class CompanySettingsCreate(BaseModel):
     logo_url: Optional[str] = None
     logo_data: Optional[str] = None  # Base64 encoded logo image
 
+
+    @field_validator("brand_name", "invoice_email", mode="before")
+    @classmethod
+    def _leer_heisst_keine_angabe(cls, v):
+        """Das Formular schickt ein leeres Feld als ``""`` - fuer die
+        Rechnungs-Mail heisst das: Rueckfall auf Firmenname bzw. E-Mail."""
+        if isinstance(v, str):
+            return v.strip() or None
+        return v
 
     @field_validator("logo_data")
     @classmethod

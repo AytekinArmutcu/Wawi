@@ -1,9 +1,11 @@
 """
-Vorschau der Einkaufsanfrage mit eigenem Text: Anrede und Schluss aus dem Text,
-die Positionen behalten ihre Formatierung (gelber Streifen).
+Vorschau der Einkaufsanfrage mit Freitext: die Positionen behalten ihre
+Formatierung (gelber Streifen), der Freitext steht als Absatz danach.
 
-POST /purchase-inquiries/{id}/email-preview nimmt `custom_text`, wandelt
-**fett** in <strong> und setzt die formatierten Positionen dazwischen.
+Bis 2026-10-13 nahm POST /purchase-inquiries/{id}/email-preview `custom_text`
+(Einleitung und Schluss aus dem Dialog, **fett** als <strong>). Seitdem stehen
+Anrede, Einleitung, Schluss und Gruss fest (CLAUDE.md 5.9c), der Dialog
+schickt nur noch `message`; ein alter `custom_text` wird nicht mehr gelesen.
 
 Bis 2026-09-28 hing die Datei an EA-2026-00008 der Emergent-Sandbox; jetzt legt
 sie ihre Anfrage selbst an.
@@ -12,7 +14,7 @@ import pytest
 
 from _testdaten import BASE_URL, TIMEOUT, Testdaten, sitzung
 
-STREIFEN = "3px solid #f59e0b"
+STREIFEN = "3px solid #86154B"
 
 
 @pytest.fixture(scope="module")
@@ -46,27 +48,27 @@ class TestEmailPreviewWithCustomText:
         assert "Position 1" in data["html"]
         assert data["language"] == "de"
 
-    def test_post_email_preview_with_custom_text(self, daten, anfrage):
-        text = (f"**Sehr geehrte Damen und Herren,**\n\nDies ist ein TEST-Text.\n"
-                f"anbei erhalten Sie unsere Anfrage {anfrage['inquiry_number']}:\n\n"
-                "Position 1\n\nBitte senden Sie uns Ihr Angebot.\n\nMit freundlichen Grüßen,\nENOL")
-        html = _post(daten, anfrage, custom_text=text)["html"]
-        assert STREIFEN in html, "Positionsstreifen fehlt in der Vorschau mit eigenem Text"
-        assert "<strong>Sehr geehrte Damen und Herren,</strong>" in html
-        assert "Dies ist ein TEST-Text." in html
+    def test_post_email_preview_with_message(self, daten, anfrage):
+        html = _post(daten, anfrage, message="Dies ist ein **TEST**-Text.\nZweite Zeile")["html"]
+        assert STREIFEN in html, "Positionsstreifen fehlt in der Vorschau mit Freitext"
+        assert "<p>Dies ist ein **TEST**-Text.<br>Zweite Zeile</p>" in html, \
+            "Freitext als Absatz, escaped, ohne Fett-Umwandlung"
         assert "Position 1" in html
         assert "TEST_Vorschaubeutel" in html
+        # Der Freitext steht nach der Positionsliste, vor dem Schluss.
+        assert html.index(STREIFEN) < html.index("Zweite Zeile") < html.index("Vielen Dank im Voraus.")
 
-    def test_post_email_preview_preserves_position_formatting(self, daten, anfrage):
-        html = _post(daten, anfrage, custom_text="Hallo,\n\nhier ist unsere Anfrage:\n\n"
-                                                 "Position 1\n\nTest\n\nDanke!")["html"]
+    def test_alter_custom_text_wird_nicht_mehr_gelesen(self, daten, anfrage):
+        html = _post(daten, anfrage, custom_text="Hallo,\n\nPosition 1\n\nDanke!")["html"]
         assert STREIFEN in html
-        assert "Hallo," in html
+        assert "Hallo," not in html
+        assert "<p>Guten Tag,</p>" in html
 
-    def test_post_email_preview_without_custom_text(self, daten, anfrage):
+    def test_post_email_preview_without_message(self, daten, anfrage):
         html = _post(daten, anfrage)["html"]
         assert STREIFEN in html
-        assert "Sehr geehrte Damen und Herren," in html
+        assert "<p>Guten Tag,</p>" in html
+        assert "für die folgenden Beutel bitte ich um Ihr Preisangebot und den Versandtermin:" in html
 
     def test_post_email_preview_with_filter(self, daten):
         """Der Lieferantenfilter blendet Positionen anderer Lieferanten aus.
@@ -79,7 +81,6 @@ class TestEmailPreviewWithCustomText:
             daten.position(daten.artikel(name="TEST_Beutel_fuer_B"), position_number=2,
                            supplier_id=b["id"], supplier_name=b["name"]),
         ])
-        html = _post(daten, ea, filter_supplier_id=a["id"],
-                     custom_text="Test intro\n\nPosition 1\n\nBitte senden Sie uns Ihr Angebot.")["html"]
+        html = _post(daten, ea, filter_supplier_id=a["id"], message="Test")["html"]
         assert "TEST_Beutel_fuer_A" in html
         assert "TEST_Beutel_fuer_B" not in html

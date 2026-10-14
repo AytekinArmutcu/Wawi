@@ -383,18 +383,43 @@ async def assert_nicht_letzter_admin(db, user_id: str, was: str) -> None:
         )
 
 
+#: Hoechstlaenge der eigenen E-Mail-Signatur (CLAUDE.md 5.9c). Eine Signatur
+#: hat ein paar Zeilen; mehr ist ein Versehen (eingefuegter Mailverlauf).
+MAX_SIGNATUR = 2000
+
+
+def _signatur_eingabe(wert):
+    """``email_signature`` aus dem Rumpf: Text oder ``None``, leer heisst ``None``."""
+    if wert is None:
+        return None
+    if not isinstance(wert, str):
+        raise HTTPException(status_code=422, detail="Die E-Mail-Signatur muss Text sein")
+    wert = wert.strip()
+    if len(wert) > MAX_SIGNATUR:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Die E-Mail-Signatur darf hoechstens {MAX_SIGNATUR} Zeichen haben")
+    return wert or None
+
+
 @router.patch("/users/me", response_model=User)
 async def update_own_profile(data: dict = Body(...), current_user: User = Depends(get_current_user)):
-    """Den eigenen Namen aendern - ohne Admin-Recht.
+    """Den eigenen Namen und die eigene E-Mail-Signatur aendern - ohne Admin-Recht.
 
     Die Profilseite schickte dafuer `PUT /users/{id}`; fuer einen Mitarbeiter
     endete jedes Speichern in einem 403 (AUDIT.md #22). Rolle, Rechte,
     `is_active` und die E-Mail bleiben hier bewusst aussen vor: das sind
     Entscheidungen der Verwaltung, nicht des Nutzers.
+
+    ``email_signature`` steht unter Angebots- und AB-Mails (CLAUDE.md 5.9c);
+    ``null`` oder leer loescht sie, dann gilt der Rueckfall aus Name und
+    Firmendaten.
     """
     db = get_db()
     erlaubt = {"first_name", "last_name"}
     update = {k: v for k, v in data.items() if k in erlaubt and isinstance(v, str)}
+    if "email_signature" in data:
+        update["email_signature"] = _signatur_eingabe(data["email_signature"])
     if not update:
         raise HTTPException(status_code=400, detail="Nichts zu aendern")
 

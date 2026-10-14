@@ -93,7 +93,7 @@ def test_leerzeichen_sind_keine_firma():
 
 @pytest.mark.parametrize("feld", [
     "contacts", "delivery_addresses", "email_order_confirmation",
-    "email_invoices", "notes", "internal_notes",
+    "email_invoices", "notes", "internal_notes", "salutation",
 ])
 def test_die_angaben_zur_person_gehen(feld):
     neu = loeschen.kunde_pseudonym({"company": "X GmbH"})
@@ -130,6 +130,8 @@ def test_der_mitarbeiter_behaelt_seine_id():
     assert "id" not in neu, "die ID wuerde ueberschrieben"
     assert neu["first_name"] == "Geloeschter"
     assert neu["last_name"] == "Nutzer"
+    # Die Signatur der Kundenmails traegt Name und Durchwahl (CLAUDE.md 5.9c).
+    assert "email_signature" in neu and neu["email_signature"] is None
 
 
 def test_die_adresse_des_mitarbeiters_wird_unbrauchbar_und_eindeutig():

@@ -16,5 +16,12 @@ export const BasicInfoSection = ({ formData, updateField }) => (
     <Field label="Geschäftsführer">
       <Input value={formData.managing_director || ''} onChange={(e) => updateField('managing_director', e.target.value)} placeholder="Max Mustermann" />
     </Field>
+    <Field label="Markenname">
+      <Input value={formData.brand_name || ''} onChange={(e) => updateField('brand_name', e.target.value)}
+        placeholder={formData.company_name || 'Markenname'} data-testid="company-brand-name" />
+      <p className="text-xs text-gray-500 mt-1">
+        Steht in der Rechnungs-Mail („Bestellung bei …“). Leer = Firmenname.
+      </p>
+    </Field>
   </SectionCard>
 );

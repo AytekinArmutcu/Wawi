@@ -1,13 +1,19 @@
 """
 Email Service - Centralized email sending via Resend
-Supports: Sales Inquiries, Sales Quotes, Purchase Orders, Invoices
+Supports: Anschreiben zu Angebot, Auftragsbestaetigung und Rechnung,
+Einkaufsanfrage und Bestellung an den Lieferanten (CLAUDE.md 5.9c),
+plain text mails
 """
 from utils.mail_guard import clean_text_block, nur_domain
+import base64
 import logging
 import os
 import asyncio
 import html as _html
+import string
 import resend
+from functools import lru_cache
+from pathlib import Path
 from typing import Optional, List
 from datetime import datetime
 
@@ -29,6 +35,385 @@ def _e(wert) -> str:
     if wert is None:
         return ""
     return _html.escape(str(wert))
+
+
+# ============================================================================
+# KUNDENMAIL: ANREDE, TEXTE, SIGNATUR (CLAUDE.md 5.9c)
+# ============================================================================
+
+#: Anrede je Sprache. ``{name}`` ist der (escapte) Nachname.
+ANREDEN = {
+    "de": {"frau": "Sehr geehrte Frau {name}", "herr": "Sehr geehrter Herr {name}",
+           "neutral": "Sehr geehrte Damen und Herren"},
+    "en": {"frau": "Dear Ms {name}", "herr": "Dear Mr {name}",
+           "neutral": "Dear Sir or Madam"},
+    "tr": {"frau": "Sayın {name} Hanım", "herr": "Sayın {name} Bey",
+           "neutral": "Sayın Yetkili"},
+}
+
+#: Die Textbausteine der Angebots- und AB-Mail, je Belegart und Sprache.
+#: Mit dem Betreiber abgestimmt (2026-10-13) - nicht ohne Ruecksprache aendern.
+KUNDENMAIL = {
+    "quote": {
+        "de": {"einleitung": "vielen Dank für Ihre Anfrage. Anbei erhalten Sie unser freibleibendes Angebot.",
+               "schluss": "Bei Rückfragen stehen wir Ihnen jederzeit gerne zur Verfügung.",
+               "gruss": "Mit freundlichen Grüßen"},
+        "en": {"einleitung": "thank you for your enquiry. Please find attached our non-binding quotation.",
+               "schluss": "Should you have any questions, please do not hesitate to contact us.",
+               "gruss": "Kind regards"},
+        "tr": {"einleitung": "talebiniz için teşekkür ederiz. Bağlayıcı olmayan teklifimizi ekte bulabilirsiniz.",
+               "schluss": "Sorularınız için her zaman hizmetinizdeyiz.",
+               "gruss": "Saygılarımızla"},
+    },
+    "confirmation": {
+        "de": {"einleitung": "vielen Dank für Ihre Bestellung, anbei die gewünschte Auftragsbestätigung.",
+               "schluss": "Wir bitten um genaue Prüfung. Spätere Beanstandungen können leider nicht akzeptiert werden.",
+               "gruss": "Mit freundlichen Grüßen"},
+        "en": {"einleitung": "thank you for your order. Please find attached your order confirmation.",
+               "schluss": "We kindly ask you to check it carefully. Later complaints cannot be accepted.",
+               "gruss": "Kind regards"},
+        "tr": {"einleitung": "siparişiniz için teşekkür ederiz, talep ettiğiniz sipariş onayı ektedir.",
+               "schluss": "Lütfen dikkatle kontrol edin. Sonraki itirazlar kabul edilemez.",
+               "gruss": "Saygılarımızla"},
+    },
+    # Platzhalter: {marke} {nummer} {datum} {mail} {telefon}, alle escaped
+    # (`rechnungsfelder`). Der Rueckfrage-Satz hat drei Formen: beide Wege,
+    # nur die Mail, nur das Telefon - ohne beide entfaellt er.
+    "invoice": {
+        "de": {"einleitung": "herzlichen Dank für Ihre Bestellung bei {marke}!",
+               "beleg": "Anbei erhalten Sie Ihre Rechnung {nummer} vom {datum}.",
+               "schluss": {
+                   "beide": "Bei Rückfragen stehen wir Ihnen gerne unter {mail} oder unter {telefon} zur Verfügung.",
+                   "mail": "Bei Rückfragen stehen wir Ihnen gerne unter {mail} zur Verfügung.",
+                   "telefon": "Bei Rückfragen stehen wir Ihnen gerne unter {telefon} zur Verfügung.",
+               },
+               "gruss": "Mit freundlichen Grüßen"},
+        "en": {"einleitung": "thank you very much for your order with {marke}!",
+               "beleg": "Please find attached your invoice {nummer} dated {datum}.",
+               "schluss": {
+                   "beide": "Should you have any questions, please contact us at {mail} or on {telefon}.",
+                   "mail": "Should you have any questions, please contact us at {mail}.",
+                   "telefon": "Should you have any questions, please contact us on {telefon}.",
+               },
+               "gruss": "Kind regards"},
+        "tr": {"einleitung": "{marke}'e verdiğiniz sipariş için çok teşekkür ederiz!",
+               "beleg": "{datum} tarihli {nummer} numaralı faturanız ektedir.",
+               "schluss": {
+                   "beide": "Sorularınız için {mail} adresinden veya {telefon} numarasından bize ulaşabilirsiniz.",
+                   "mail": "Sorularınız için {mail} adresinden bize ulaşabilirsiniz.",
+                   "telefon": "Sorularınız için {telefon} numarasından bize ulaşabilirsiniz.",
+               },
+               "gruss": "Saygılarımızla"},
+    },
+}
+
+#: Stammadressen des Kunden, ueber die der Kunde selbst angesprochen wird.
+#: `email` fuehrt das Modell nicht; Altbestand kann es tragen, und der
+#: Versand-Dialog bietet es an erster Stelle an.
+KUNDEN_STAMMADRESSEN = ("email", "email_order_confirmation", "email_invoices")
+
+#: Anreden, die einen Namen tragen. "keine" und leer heissen: neutral.
+PERSOENLICHE_ANREDEN = ("frau", "herr")
+
+
+# ============================================================================
+# LIEFERANTENMAIL: EINKAUFSANFRAGE UND BESTELLUNG (CLAUDE.md 5.9c)
+# ============================================================================
+
+#: Anrede an den Lieferanten, je Sprache, **mit** Komma - es gehoert zur Form
+#: („Ahmet Bey, merhaba,“). Tuerkisch spricht mit dem Vornamen an, Deutsch und
+#: Englisch mit dem Nachnamen. Mit dem Betreiber abgestimmt (2026-10-13).
+LIEFERANTEN_ANREDEN = {
+    "de": {"frau": "Guten Tag Frau {nachname},", "herr": "Guten Tag Herr {nachname},",
+           "neutral": "Guten Tag,"},
+    "en": {"frau": "Dear Ms {nachname},", "herr": "Dear Mr {nachname},",
+           "neutral": "Hello,"},
+    "tr": {"frau": "{vorname} Hanım, merhaba,", "herr": "{vorname} Bey, merhaba,",
+           "neutral": "Merhaba,"},
+}
+
+#: Die Textbausteine der Einkaufsanfrage und der Bestellung, je Sprache.
+#: Mit dem Betreiber abgestimmt (2026-10-13) - nicht ohne Ruecksprache aendern.
+#: Platzhalter der Bestellung: {nummer} (Bestellnummer), {datum}
+#: (Versanddatum, `belegdatum`). Ohne Versanddatum entfaellt ``termin``.
+LIEFERANTENMAIL = {
+    "inquiry": {
+        "de": {"einleitung": "für die folgenden Beutel bitte ich um Ihr Preisangebot und den Versandtermin:",
+               "schluss": "Vielen Dank im Voraus.",
+               "gruss": "Mit freundlichen Grüßen"},
+        "en": {"einleitung": "please quote your price and shipping date for the following bags:",
+               "schluss": "Thank you in advance.",
+               "gruss": "Kind regards"},
+        "tr": {"einleitung": "aşağıdaki torbalar için fiyat teklifinizi ve sevk tarihini belirtmenizi rica ediyorum.",
+               "schluss": "Şimdiden teşekkür ederiz.",
+               "gruss": "İyi çalışmalar"},
+    },
+    "order": {
+        "de": {"einleitung": "anbei unsere Bestellung {nummer}.",
+               "termin": "Bitte nehmen Sie sie so in die Produktion, dass sie am {datum} bei Ihnen versandt wird.",
+               "schluss": "Vielen Dank im Voraus.",
+               "gruss": "Mit freundlichen Grüßen"},
+        "en": {"einleitung": "please find attached our order {nummer}.",
+               "termin": "Please schedule production so that it ships from your site on {datum}.",
+               "schluss": "Thank you in advance.",
+               "gruss": "Kind regards"},
+        "tr": {"einleitung": "{nummer} numaralı siparişimiz ektedir.",
+               "termin": "{datum} tarihinde sizden sevk edilecek şekilde üretime alınmasını rica ediyorum.",
+               "schluss": "Şimdiden teşekkür ederiz.",
+               "gruss": "İyi çalışmalar"},
+    },
+}
+
+#: Ueberschrift des Hinweisblocks der Bestellung (Laufzettel-Hinweise und
+#: Bemerkungen, CLAUDE.md 5.13) - wie vor 2026-10-13.
+HINWEIS_TITEL = {"de": "Anmerkungen", "en": "Notes", "tr": "Notlar"}
+
+#: Signaturen der Abteilungen liegen als Firmenvorlage im Repo.
+SIGNATUREN = Path(__file__).resolve().parent / "templates" / "signaturen"
+
+#: Content-ID des Logos in der Einkaufssignatur (``<img src="cid:einkauf-logo">``).
+EINKAUF_LOGO_CID = "einkauf-logo"
+
+
+class _LeerWennFehlt(dict):
+    def __missing__(self, schluessel):
+        return ""
+
+
+def _klein(adresse) -> str:
+    return str(adresse or "").strip().lower()
+
+
+def _angesprochene_person(stamm, empfaenger_emails, *, interne=(), stammfelder=()):
+    """Die Person hinter **genau einem** externen Empfaenger, sonst ``None``.
+
+    Adressen aus ``interne`` zaehlen nicht mit, Gross/Klein egal. Gehoert die
+    Adresse genau einem Ansprechpartner des Stammsatzes, ist er es; gehoert sie
+    mehreren (Sammeladresse), niemand. Gehoert sie keinem, aber einem der
+    ``stammfelder``, ist es der Stammsatz selbst - beim Kunden die
+    Stammadressen, beim Lieferanten gibt es den Fall nicht (``stammfelder=()``).
+    """
+    if not stamm:
+        return None
+    intern = {_klein(a) for a in (interne or ())}
+    extern = []
+    for adresse in empfaenger_emails or ():
+        klein = _klein(adresse)
+        if klein and klein not in intern and klein not in extern:
+            extern.append(klein)
+    if len(extern) != 1:
+        return None
+    adresse = extern[0]
+
+    treffer = [k for k in (stamm.get("contacts") or [])
+               if isinstance(k, dict) and _klein(k.get("email")) == adresse]
+    if treffer:
+        return treffer[0] if len(treffer) == 1 else None
+    if any(_klein(stamm.get(feld)) == adresse for feld in stammfelder):
+        return stamm
+    return None
+
+
+def _anrede_aus(formen: dict, person) -> str:
+    """Die Anrede aus ``formen`` (``frau``/``herr``/``neutral``) fuer ``person``.
+
+    Persoenlich nur mit Anrede Frau/Herr und jedem Namen, den die Form braucht
+    (``{name}``/``{nachname}``: Nachname, ``{vorname}``: Vorname); fehlt einer,
+    die neutrale Form. Namen escaped.
+    """
+    neutral = formen["neutral"]
+    if not person:
+        return neutral
+    form = person.get("salutation")
+    if form not in PERSOENLICHE_ANREDEN:
+        return neutral
+    werte = {"vorname": str(person.get("first_name") or "").strip(),
+             "nachname": str(person.get("last_name") or "").strip()}
+    werte["name"] = werte["nachname"]
+    vorlage = formen[form]
+    noetig = {feld for _, feld, _, _ in string.Formatter().parse(vorlage) if feld}
+    if not all(werte.get(feld) for feld in noetig):
+        return neutral
+    return vorlage.format(**{k: _e(v) for k, v in werte.items()})
+
+
+def anrede(kunde, empfaenger_emails, language: str = "de", *, interne=()) -> str:
+    """Die Anrede der Kundenmail, HTML-sicher, ohne Komma.
+
+    Persoenlich nur, wenn **genau ein** externer Empfaenger angegeben ist
+    (Adressen aus ``interne`` zaehlen nicht mit, Gross/Klein egal) und
+
+    1. seine Adresse genau einem Ansprechpartner des Kunden gehoert, der eine
+       Anrede (Frau/Herr) und einen Nachnamen hat, oder
+    2. sie keinem Ansprechpartner gehoert, aber eine Stammadresse des Kunden
+       ist und der Kunde selbst Anrede und Nachnamen hat.
+
+    Sonst - mehrere Empfaenger, keine oder "keine" Anrede, unbekannte Adresse,
+    eine Adresse mehrerer Ansprechpartner - die neutrale Form. Eine falsche
+    persoenliche Anrede waere schlimmer als eine allgemeine.
+    """
+    formen = ANREDEN.get(language) or ANREDEN["de"]
+    return _anrede_aus(formen, _angesprochene_person(
+        kunde, empfaenger_emails, interne=interne, stammfelder=KUNDEN_STAMMADRESSEN))
+
+
+def anrede_lieferant(lieferant, empfaenger_emails, language: str = "de", *, interne=()) -> str:
+    """Die Anrede der Einkaufsanfrage und der Bestellung, HTML-sicher, **mit**
+    Komma (CLAUDE.md 5.9c, „Einkaufsanfrage und Bestellung“).
+
+    Dieselbe Regel wie :func:`anrede`, mit einem Unterschied: eine
+    Stammadresse des Lieferanten (`email_inquiries`, `email_orders`,
+    `email_print_data`, `email`) ist ein Sammelpostfach und fuehrt zur
+    neutralen Form - der Lieferant hat keine Anrede. Persoenlich nur ueber
+    genau einen Ansprechpartner (``contacts[]``) mit Anrede Frau/Herr; auf
+    Tuerkisch mit dem **Vornamen** („Ahmet Bey, merhaba,“), sonst mit dem
+    Nachnamen. Steht eine Stammadresse zugleich an genau einem
+    Ansprechpartner, gilt er - wie beim Kunden.
+    """
+    formen = LIEFERANTEN_ANREDEN.get(language) or LIEFERANTEN_ANREDEN["de"]
+    return _anrede_aus(formen, _angesprochene_person(
+        lieferant, empfaenger_emails, interne=interne))
+
+
+def _feld(quelle, name):
+    if quelle is None:
+        return None
+    if isinstance(quelle, dict):
+        return quelle.get(name)
+    return getattr(quelle, name, None)
+
+
+def signatur(user, company_settings=None) -> str:
+    """Die Signatur des Absenders als HTML, escaped, Umbrueche als ``<br>``.
+
+    Steht am Nutzer ``email_signature``, gilt sie unveraendert (nicht
+    uebersetzt). Sonst der Rueckfall: Vor- und Nachname des Nutzers,
+    Firmenname, Telefon, E-Mail und Website aus den Firmendaten - nur, was
+    gesetzt ist. Leer, wenn es gar nichts gibt.
+    """
+    eigene = str(_feld(user, "email_signature") or "").strip()
+    if eigene:
+        return clean_text_block(eigene)
+
+    firma = company_settings or {}
+    name = " ".join(filter(None, (str(_feld(user, f) or "").strip()
+                                  for f in ("first_name", "last_name"))))
+    zeilen = [name] + [str(firma.get(f) or "").strip()
+                       for f in ("company_name", "phone", "email", "website")]
+    return "<br>".join(_e(z) for z in zeilen if z)
+
+
+def belegdatum(wert, language: str = "de") -> str:
+    """Ein Belegdatum als Text: de/tr ``TT.MM.JJJJ``, en ``DD/MM/YYYY``.
+
+    Wie das Rechnungs-PDF (`pdf_service._safe_date`): das gespeicherte Datum,
+    ohne Umrechnung der Zeitzone - Mail und PDF nennen denselben Tag. Ein
+    Text, der kein ISO-Datum ist, bleibt stehen, wie er ist.
+    """
+    if isinstance(wert, str):
+        text = wert.strip()
+        if not text:
+            return ""
+        try:
+            wert = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return text
+    if hasattr(wert, "strftime"):
+        return wert.strftime("%d/%m/%Y" if language == "en" else "%d.%m.%Y")
+    return ""
+
+
+def rechnungsfelder(invoice: dict, company_settings=None, language: str = "de") -> dict:
+    """Die Platzhalter der Rechnungs-Mail (CLAUDE.md 5.9c), noch unescaped.
+
+    - ``marke``: ``brand_name`` der Firmendaten, sonst ``company_name``
+    - ``nummer``: die Rechnungsnummer
+    - ``datum``: ``invoice_date``, sonst ``created_at`` (:func:`belegdatum`)
+    - ``mail``: ``invoice_email``, sonst ``email`` der Firmendaten
+    - ``telefon``: ``phone`` der Firmendaten
+    """
+    firma = company_settings or {}
+    invoice = invoice or {}
+
+    def text(wert):
+        return str(wert or "").strip()
+
+    return {
+        "marke": text(firma.get("brand_name")) or text(firma.get("company_name")),
+        "nummer": text(invoice.get("invoice_number")),
+        "datum": belegdatum(invoice.get("invoice_date") or invoice.get("created_at"), language),
+        "mail": text(firma.get("invoice_email")) or text(firma.get("email")),
+        "telefon": text(firma.get("phone")),
+    }
+
+
+def firmensignatur(company_settings=None) -> str:
+    """Die Signatur der Rechnungs-Mail: die Firma, nicht der Absender.
+
+    Firmenname, Strasse, PLZ und Ort - nur gesetzte Zeilen, escaped, je
+    Zeile ein ``<br>``. Leer ohne Firmendaten.
+    """
+    firma = company_settings or {}
+
+    def text(feld):
+        return str(firma.get(feld) or "").strip()
+
+    ort = " ".join(filter(None, (text("postal_code"), text("city"))))
+    zeilen = (text("company_name"), text("street"), ort)
+    return "<br>".join(_e(z) for z in zeilen if z)
+
+
+@lru_cache(maxsize=None)
+def einkaufssignatur() -> str:
+    """Die Signatur der Einkaufsabteilung als HTML (Einkaufsanfrage, Bestellung).
+
+    Eine Firmenvorlage aus dem Repo (`templates/signaturen/einkauf.html`), kein
+    Nutzertext und kein Wert aus der Datenbank - deshalb **nicht** escaped;
+    sie ist selbst Markup (Tabelle, Links, Logo). Sprachunabhaengig. Das Logo
+    steht dort als ``cid:einkauf-logo`` und geht als Inline-Anhang mit
+    (:func:`einkauf_logo_anhang`); die Vorschau setzt es als ``data:``-URI
+    ein (:func:`vorschau_mit_logo`). Einmal gelesen, danach aus dem Speicher.
+    """
+    return (SIGNATUREN / "einkauf.html").read_text(encoding="utf-8").strip()
+
+
+@lru_cache(maxsize=None)
+def _einkauf_logo_base64() -> str:
+    return base64.b64encode((SIGNATUREN / "einkauf-logo.png").read_bytes()).decode("ascii")
+
+
+def einkauf_logo_anhang() -> dict:
+    """Das Logo der Einkaufssignatur als Inline-Anhang fuer Resend.
+
+    ``content_id`` ist der Schluessel, den das Resend-SDK (2.19,
+    ``resend.emails._attachment.Attachment``) fuer ``cid:``-Verweise im HTML
+    vorsieht. Kein Eintrag im Versandprotokoll: es ist Teil der Signatur, kein
+    Anhang, den jemand ausgewaehlt hat. Jedes Mal ein neues dict.
+    """
+    return {"filename": "einkauf-logo.png", "content": _einkauf_logo_base64(),
+            "content_type": "image/png", "content_id": EINKAUF_LOGO_CID}
+
+
+def vorschau_mit_logo(html: str) -> str:
+    """Fuer die Vorschau im Dialog: ``cid:einkauf-logo`` als ``data:``-URI.
+
+    Ein ``cid:`` kann der Browser nicht aufloesen, der Dialog zeigte sonst ein
+    leeres Bild. Nur fuer die Vorschau-Antwort - die Mail selbst behaelt den
+    ``cid:``-Verweis und das Logo als Inline-Anhang.
+    """
+    return (html or "").replace(f"cid:{EINKAUF_LOGO_CID}",
+                                f"data:image/png;base64,{_einkauf_logo_base64()}")
+
+
+def _mail_dokument(rumpf: str) -> str:
+    """Der Rahmen aller Anschreiben: schlichtes HTML, Arial 10pt, max. 600 px."""
+    return f"""<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"></head>
+<body style="font-family: Arial, sans-serif; font-size: 10pt; line-height: 1.5; color: #333; max-width: 600px;">
+{rumpf}
+</body>
+</html>"""
 
 
 class EmailService:
@@ -90,11 +475,12 @@ class EmailService:
         html_content: str,
         attachments: List[dict] = None,
         cc=None,                 # str | List[str]
-        bcc=None                 # str | List[str]
+        bcc=None,                # str | List[str]
+        inline_attachments: List[dict] = None,
     ) -> dict:
         """
         Send email via Resend API
-        
+
         Args:
             to: Empfaengeradresse oder **Liste** von Adressen. Mehrere landen
                 gemeinsam im To-Feld und sehen einander.
@@ -103,6 +489,12 @@ class EmailService:
             attachments: List of attachments [{"filename": "...", "content": bytes}]
             cc: CC recipient
             bcc: BCC recipient
+            inline_attachments: Bilder, auf die das HTML per ``cid:`` zeigt
+                (``{filename, content (Base64), content_type, content_id}``),
+                etwa das Logo der Einkaufssignatur. Getrennt von
+                ``attachments``, damit der Aufrufer sie nicht ins
+                Versandprotokoll schreibt - sie sind Teil der Mail, kein
+                gewaehlter Anhang. Resend bekommt beide in einer Liste.
         
         Returns:
             dict with success status and message/error
@@ -138,9 +530,10 @@ class EmailService:
             if bcc:
                 params["bcc"] = [bcc] if isinstance(bcc, str) else list(bcc)
             
-            if attachments:
-                params["attachments"] = attachments
-            
+            alle_anhaenge = list(attachments or []) + [dict(a) for a in (inline_attachments or [])]
+            if alle_anhaenge:
+                params["attachments"] = alle_anhaenge
+
             result = await asyncio.to_thread(resend.Emails.send, params)
             
             return {
@@ -161,448 +554,155 @@ class EmailService:
             return {"success": False, "reason": "send_failed", "error": str(e)[:300]}
     
     # =========================================================================
-    # SALES INQUIRY EMAIL
+    # ANGEBOT UND AUFTRAGSBESTAETIGUNG AN DEN KUNDEN (CLAUDE.md 5.9c)
     # =========================================================================
-    
-    def generate_inquiry_email_html(
+
+    def generate_customer_email_html(
         self,
-        inquiry: dict,
+        belegart: str,
+        customer_data: dict = None,
         language: str = "de",
-        article_translations: dict = None
+        custom_message: str = "",
+        *,
+        empfaenger=(),
+        signatur_html: str = "",
+        interne=(),
+        felder: dict = None,
     ) -> str:
-        """Generate HTML email content for sales inquiry"""
-        
-        templates = {
-            "de": {
-                "greeting": "Sehr geehrte Damen und Herren,",
-                "intro": "wir bitten um ein Angebot für folgende Artikel:",
-                "position": "Position",
-                "article": "Produkt",
-                "variant": "Artikel",
-                "quantity": "Menge",
-                "material": "Material",
-                "dimensions": "Maße (BxLxH)",
-                "print": "Druck",
-                "notes": "Anmerkungen",
-                "closing": "Mit freundlichen Grüßen",
-                "request_response": "Bitte senden Sie uns Ihr Angebot bis zum"
-            },
-            "en": {
-                "greeting": "Dear Sir or Madam,",
-                "intro": "We kindly request a quote for the following items:",
-                "position": "Position",
-                "article": "Article",
-                "variant": "Variant",
-                "quantity": "Quantity",
-                "material": "Material",
-                "dimensions": "Dimensions (WxLxH)",
-                "print": "Print",
-                "notes": "Notes",
-                "closing": "Best regards",
-                "request_response": "Please send us your quote by"
-            }
-        }
-        
-        t = templates.get(language, templates["de"])
-        positions = inquiry.get('positions', [])
-        
-        items_html = ""
-        for pos in positions:
-            # Use translations if available
-            article_name = pos.get('article_name', '')
-            variant_number = pos.get('variant_number', '')
-            
-            if article_translations and language != "de":
-                art_trans = article_translations.get(pos.get('article_id'), {})
-                article_name = art_trans.get('name', article_name)
-                variant_number = art_trans.get('variant_number', variant_number)
-            
-            dimensions = f"{_e(pos.get('width', '-'))} x {_e(pos.get('length', '-'))} x {_e(pos.get('height', '-'))} mm"
-            print_info = f"{_e(pos.get('print_sides', '-'))}, {_e(pos.get('color_count', '-'))} Farben"
-            qty_formatted = self._format_number(int(pos.get('quantity', 0)))
-            
-            items_html += f"""
-                <tr>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(pos.get('position_number', ''))}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(article_name)}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(variant_number)}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">{qty_formatted}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{_e(pos.get('material', '-'))}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{dimensions}</td>
-                    <td style="padding: 8px; border: 1px solid #ddd;">{print_info}</td>
-                </tr>
-            """
-        
-        return f"""
-        <!DOCTYPE html>
-        <html>
-        <head><meta charset="UTF-8"></head>
-        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-            <p>{t['greeting']}</p>
-            <p>{t['intro']}</p>
-            
-            <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
-                <thead>
-                    <tr style="background-color: #f8f9fa;">
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['position']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['article']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['variant']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: right;">{t['quantity']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['material']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['dimensions']}</th>
-                        <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">{t['print']}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {items_html}
-                </tbody>
-            </table>
-            
-            {f'<p><strong>{t["notes"]}:</strong> {clean_text_block(inquiry.get("notes", ""))}</p>' if inquiry.get('notes') else ''}
-            
-            <p>{t['closing']},<br>
-            <strong>{_e(self.company_name)}</strong></p>
-        </body>
-        </html>
+        """Anschreiben zu Angebot (``belegart="quote"``), AB (``"confirmation"``)
+        oder Rechnung (``"invoice"``).
+
+        Seit 2026-10-13 ein reines Anschreiben: Anrede, Einleitung, Freitext
+        aus dem Versand-Dialog, Schlusssatz, Grussformel, Signatur. Belegdaten,
+        Positionen, Nettosumme und Beleg-Anmerkungen stehen im angehaengten
+        PDF und nicht mehr zusaetzlich in der Mail.
+
+        ``empfaenger`` entscheidet ueber die Anrede (:func:`anrede`),
+        ``interne`` sind Adressen, die dabei nicht mitzaehlen.
+        ``signatur_html`` kommt fertig escaped (:func:`signatur` bzw. bei der
+        Rechnung :func:`firmensignatur`). ``felder`` sind die Platzhalter der
+        Rechnung (:func:`rechnungsfelder`); escaped wird hier.
         """
-    
+        if belegart not in KUNDENMAIL:
+            raise ValueError(f"Unbekannte Belegart fuer die Kundenmail: {belegart}")
+        texte = KUNDENMAIL[belegart]
+        t = texte.get(language) or texte["de"]
+        werte = {k: _e(str(v or "").strip()) for k, v in (felder or {}).items()}
+
+        def einsetzen(vorlage):
+            # Ein fehlender Platzhalter bleibt leer, statt den Versand mit
+            # einem KeyError abzubrechen.
+            return vorlage.format_map(_LeerWennFehlt(werte)) if vorlage else ""
+
+        schluss = t["schluss"]
+        if isinstance(schluss, dict):
+            # Rechnung: nur die Wege nennen, die es gibt (ohne "oder").
+            form = ("beide" if werte.get("mail") and werte.get("telefon")
+                    else "mail" if werte.get("mail")
+                    else "telefon" if werte.get("telefon") else None)
+            schluss = schluss[form] if form else ""
+
+        anrede_text = anrede(customer_data, empfaenger, language, interne=interne)
+        # Escaped (AUDIT.md #7): der Text kommt aus einem Eingabefeld. Seit
+        # 2026-10-13 ein schlichter Absatz, nicht mehr gelb hinterlegt.
+        freitext = clean_text_block(str(custom_message or "").strip())
+
+        absaetze = [f"{anrede_text},", einsetzen(t["einleitung"]), einsetzen(t.get("beleg")),
+                    freitext, einsetzen(schluss), t["gruss"], signatur_html]
+        rumpf = "\n\n".join(f"<p>{absatz}</p>" for absatz in absaetze if absatz)
+
+        return _mail_dokument(rumpf)
+
     # =========================================================================
-    # SALES QUOTE EMAIL
+    # EINKAUFSANFRAGE UND BESTELLUNG AN DEN LIEFERANTEN (CLAUDE.md 5.9c)
     # =========================================================================
-    
-    def generate_quote_email_html(self, quote: dict, customer_data: dict = None, language: str = "de", custom_message: str = "") -> str:
-        """Generate HTML email content for sales quote with language support"""
-        # Language strings
-        LANG = {
-            "de": {
-                "greeting": "Sehr geehrte Damen und Herren",
-                "intro": "vielen Dank für Ihre Anfrage. Gerne unterbreiten wir Ihnen folgendes Angebot:",
-                "quote_number": "Angebotsnummer",
-                "quote_date": "Angebotsdatum",
-                "valid_until": "Gültig bis",
-                "delivery_terms": "Lieferbedingungen",
-                "payment_terms": "Zahlungsbedingungen",
-                "quantity": "Menge",
-                "price_per_1000": "Preis/1000",
-                "total": "Gesamt",
-                "pieces": "Stück",
-                "net_total": "Nettobetrag",
-                "vat_note": "zzgl. gesetzl. MwSt.",
-                "notes": "Anmerkungen",
-                "closing": "Bei Fragen stehen wir Ihnen gerne zur Verfügung.",
-                "regards": "Mit freundlichen Grüßen",
-                "auto_msg": "Dies ist eine automatisch generierte Nachricht."
-            },
-            "en": {
-                "greeting": "Dear Sir or Madam",
-                "intro": "Thank you for your inquiry. We are pleased to submit the following quotation:",
-                "quote_number": "Quotation No.",
-                "quote_date": "Date",
-                "valid_until": "Valid until",
-                "delivery_terms": "Delivery terms",
-                "payment_terms": "Payment terms",
-                "quantity": "Quantity",
-                "price_per_1000": "Price/1000",
-                "total": "Total",
-                "pieces": "pcs",
-                "net_total": "Net total",
-                "vat_note": "excl. VAT",
-                "notes": "Notes",
-                "closing": "Please do not hesitate to contact us if you have any questions.",
-                "regards": "Best regards",
-                "auto_msg": "This is an automatically generated message."
-            },
-            "tr": {
-                "greeting": "Sayın Yetkili",
-                "intro": "Talebiniz için teşekkür ederiz. Aşağıdaki teklifi sunmaktan memnuniyet duyarız:",
-                "quote_number": "Teklif No",
-                "quote_date": "Tarih",
-                "valid_until": "Geçerlilik",
-                "delivery_terms": "Teslimat koşulları",
-                "payment_terms": "Ödeme koşulları",
-                "quantity": "Miktar",
-                "price_per_1000": "Fiyat/1000",
-                "total": "Toplam",
-                "pieces": "adet",
-                "net_total": "Net toplam",
-                "vat_note": "KDV hariç",
-                "notes": "Notlar",
-                "closing": "Sorularınız için bizimle iletişime geçmekten çekinmeyin.",
-                "regards": "Saygılarımızla",
-                "auto_msg": "Bu otomatik olarak oluşturulmuş bir mesajdır."
-            }
-        }
-        t = LANG.get(language, LANG["de"])
-        
-        customer_name = "Kunde"
-        if customer_data:
-            if customer_data.get('company'):
-                customer_name = customer_data['company']
-            elif customer_data.get('company_name'):
-                customer_name = customer_data['company_name']
-            elif customer_data.get('first_name'):
-                customer_name = f"{customer_data.get('first_name', '')} {customer_data.get('last_name', '')}"
-        
-        items = quote.get('items', []) or quote.get('positions', [])
-        net_total = sum(float(item.get('total_price') or 0) for item in items)
-        
-        # Date handling
-        quote_date = quote.get('quote_date') or quote.get('created_at', '')
-        if isinstance(quote_date, datetime):
-            quote_date = quote_date.strftime('%d.%m.%Y')
-        elif isinstance(quote_date, str) and quote_date:
-            try:
-                quote_date = datetime.fromisoformat(quote_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except (ValueError, TypeError):
-                pass
-        
-        valid_until = quote.get('valid_until', '')
-        if isinstance(valid_until, datetime):
-            valid_until = valid_until.strftime('%d.%m.%Y')
-        elif isinstance(valid_until, str) and valid_until:
-            try:
-                valid_until = datetime.fromisoformat(valid_until.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except (ValueError, TypeError):
-                pass
-        
-        # Defaults
-        delivery_terms = quote.get('delivery_terms', '') or 'Nach Vereinbarung'
-        payment_terms = quote.get('payment_terms', '') or '30 Tage netto'
-        valid_until_display = valid_until or '30 Tage'
-        
-        # Build items list – uses dynamic Product-Template values only
-        items_text = ""
-        for item in items:
-            qty_formatted = self._format_number(int(item.get('quantity') or 0))
 
-            specs_lines: List[str] = []
+    def generate_supplier_email_html(
+        self,
+        belegart: str,
+        supplier_data: dict = None,
+        language: str = "de",
+        custom_message: str = "",
+        *,
+        empfaenger=(),
+        interne=(),
+        felder: dict = None,
+        mitte_html: str = "",
+    ) -> str:
+        """Mail an den Lieferanten: Einkaufsanfrage (``belegart="inquiry"``)
+        oder Bestellung (``"order"``).
 
-            # Dimensions (immer zeigen falls vorhanden)
-            width = item.get('width', '')
-            length = item.get('length', '')
-            height = item.get('height', '')
-            if width or length:
-                dim_str = f"{_e(width)} x {_e(length)}"
-                if height:
-                    dim_str += f" + {_e(height)}"
-                dim_str += " mm"
-                specs_lines.append(dim_str)
+        Aufbau: Anrede, Einleitung, ``mitte_html`` (Positionsliste der Anfrage
+        bzw. Hinweisblock der Bestellung, fertiges HTML), Freitext aus dem
+        Versand-Dialog, Schlusssatz, Grussformel, Signatur der Einkaufsabteilung
+        (:func:`einkaufssignatur`, mit ``cid:``-Logo).
 
-            # Dynamic Product-Template specs (Bündelung, Inlay, Material, etc.)
-            specs_lines.extend(self._build_template_specs_html(item, language, show_alternatives=False))
+        ``empfaenger`` entscheidet ueber die Anrede (:func:`anrede_lieferant`),
+        ``interne`` zaehlen dabei nicht mit. ``felder`` sind die Platzhalter
+        der Bestellung (``nummer``, ``datum``); escaped wird hier. Ohne
+        ``datum`` entfaellt der Satz zum Versandtermin.
+        """
+        if belegart not in LIEFERANTENMAIL:
+            raise ValueError(f"Unbekannte Belegart fuer die Lieferantenmail: {belegart}")
+        texte = LIEFERANTENMAIL[belegart]
+        t = texte.get(language) or texte["de"]
+        werte = {k: _e(str(v or "").strip()) for k, v in (felder or {}).items()}
 
-            specs_html = ""
-            if specs_lines:
-                specs_html = '<br><span style="color: #555;">' + " | ".join(specs_lines) + '</span>'
+        def einsetzen(vorlage):
+            return vorlage.format_map(_LeerWennFehlt(werte)) if vorlage else ""
 
-            # Price per 1000
-            price_per_1000 = float(item.get('unit_price') or item.get('price_per_1000') or 0) * 1000
-            
-            items_text += f"""
-<div style="margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid #ccc;">
-<strong>Pos. {_e(item.get('position_number', ''))}: {_e(item.get('article_name', ''))}</strong> ({_e(item.get('variant_number', ''))})<br>
-{t['quantity']}: {qty_formatted} {t['pieces']} | {t['price_per_1000']}: {price_per_1000:.2f} € | <strong>{t['total']}: {float(item.get('total_price') or 0):.2f} €</strong>
-{specs_html}
-</div>"""
-        
-        # Build quote details section
-        details_html = f"""<strong>{t['quote_number']}:</strong> {_e(quote.get('quote_number', ''))}<br>
-<strong>{t['quote_date']}:</strong> {_e(quote_date or '-')}<br>
-<strong>{t['valid_until']}:</strong> {_e(valid_until_display)}<br>
-<strong>{t['delivery_terms']}:</strong> {_e(delivery_terms)}<br>
-<strong>{t['payment_terms']}:</strong> {_e(payment_terms)}"""
-        
-        # Custom message block
-        custom_msg_html = ""
-        if custom_message and custom_message.strip():
-            # Escaped (AUDIT.md #7): der Text kommt aus einem Eingabefeld und
-            # landete unverändert im Mail-HTML. Damit ließen sich fremde Links
-            # und fremdes Layout in eine Mail setzen, die mit Absender und
-            # Briefkopf der Firma beim Kunden ankommt.
-            custom_msg_html = f'<div style="margin: 12px 0; padding: 10px; background: #fff3cd; border: 1px solid #ffc107; border-radius: 4px;">{clean_text_block(custom_message)}</div>'
-        
-        return f"""<!DOCTYPE html>
-<html>
-<head><meta charset="UTF-8"></head>
-<body style="font-family: Arial, sans-serif; font-size: 10pt; line-height: 1.5; color: #333; max-width: 600px;">
-<p>{t['greeting']},</p>
+        einleitung = einsetzen(t["einleitung"])
+        if t.get("termin") and werte.get("datum"):
+            einleitung = f"{einleitung} {einsetzen(t['termin'])}"
 
-<p>{t['intro']}</p>
+        # Escaped (AUDIT.md #7): der Freitext kommt aus einem Eingabefeld.
+        freitext = clean_text_block(str(custom_message or "").strip())
 
-{custom_msg_html}
+        # Positionsliste und Signatur sind Bloecke (div, table) - kein <p>.
+        teile = [f"<p>{anrede_lieferant(supplier_data, empfaenger, language, interne=interne)}</p>",
+                 f"<p>{einleitung}</p>",
+                 mitte_html.strip() if mitte_html else "",
+                 f"<p>{freitext}</p>" if freitext else "",
+                 f"<p>{t['schluss']}</p>",
+                 f"<p>{t['gruss']}</p>",
+                 einkaufssignatur()]
+        return _mail_dokument("\n\n".join(teil for teil in teile if teil))
 
-<div style="margin: 12px 0; padding: 10px; background: #f5f5f5;">
-{details_html}
-</div>
-
-{items_text}
-
-<div style="margin: 12px 0; padding: 10px; background: #f5f5f5;">
-<strong>{t['net_total']}: {net_total:.2f} €</strong><br>
-<span style="font-size: 9pt; color: #666;">{t['vat_note']}</span>
-</div>
-
-{f'<p><strong>{t["notes"]}:</strong><br>{clean_text_block(quote.get("notes", ""))}</p>' if quote.get('notes') else ''}
-
-<p>{t['closing']}</p>
-
-<p>{t['regards']}<br>
-<strong>{_e(self.company_name)}</strong></p>
-
-<hr style="border: none; border-top: 1px solid #ccc; margin: 20px 0;">
-<p style="font-size: 9pt; color: #888;">{t['auto_msg']}</p>
-</body>
-</html>"""
-    
     # =========================================================================
     # PURCHASE ORDER EMAIL
     # =========================================================================
-    
-    def generate_purchase_order_email_html(self, order: dict, supplier_data: dict = None, language: str = "de", custom_message: str = "", laufzettel_hinweise=()) -> str:
-        """Generate HTML email content for purchase order with language support.
+
+    def generate_purchase_order_email_html(self, order: dict, supplier_data: dict = None, language: str = "de", custom_message: str = "", laufzettel_hinweise=(), *, empfaenger=(), interne=()) -> str:
+        """Anschreiben zur Bestellung (CLAUDE.md 5.9c).
+
+        Seit 2026-10-13 ohne grauen Kasten (Nummer, Datum, Lieferart, Termine,
+        Zahlungsfrist), Positionsliste, Nettobetrag und „automatisch generierte
+        Nachricht“ - alles Fachliche steht im angehaengten PDF. Die Einleitung
+        nennt Bestellnummer und, falls gesetzt, das Versanddatum.
 
         ``laufzettel_hinweise``: die aus dem Laufzettel abgeleiteten Saetze fuer
         den Lieferanten (CLAUDE.md 5.13). Sie stehen im selben Block wie die
         Bemerkungen der Bestellung — fuer den Lieferanten ist beides dasselbe.
         """
-        LANG = {
-            "de": {"greeting": "Sehr geehrte Damen und Herren", "intro": "hiermit bestellen wir folgende Artikel:", "order_number": "Bestellnummer", "order_date": "Bestelldatum", "delivery_method": "Lieferart", "delivery_date": "Liefertermin", "shipping_date": "Versanddatum", "payment_terms": "Zahlungsfrist", "quantity": "Menge", "pieces": "Stück", "total": "Gesamt", "net_total": "Nettobetrag", "notes": "Anmerkungen", "closing": "Bitte bestätigen Sie den Eingang dieser Bestellung.", "regards": "Mit freundlichen Grüßen", "auto_msg": "Dies ist eine automatisch generierte Nachricht."},
-            "en": {"greeting": "Dear Sir or Madam", "intro": "We hereby order the following items:", "order_number": "Order No.", "order_date": "Order Date", "delivery_method": "Delivery Method", "delivery_date": "Delivery Date", "shipping_date": "Shipping Date", "payment_terms": "Payment Terms", "quantity": "Quantity", "pieces": "pcs", "total": "Total", "net_total": "Net total", "notes": "Notes", "closing": "Please confirm receipt of this order.", "regards": "Best regards", "auto_msg": "This is an automatically generated message."},
-            "tr": {"greeting": "Sayın Yetkili", "intro": "Aşağıdaki ürünleri sipariş ediyoruz:", "order_number": "Sipariş No", "order_date": "Sipariş Tarihi", "delivery_method": "Teslimat Şekli", "delivery_date": "Teslimat Tarihi", "shipping_date": "Sevk Tarihi", "payment_terms": "Ödeme Koşulları", "quantity": "Miktar", "pieces": "adet", "total": "Toplam", "net_total": "Net toplam", "notes": "Notlar", "closing": "Lütfen bu siparişin alındığını onaylayın.", "regards": "Saygılarımızla", "auto_msg": "Bu otomatik olarak oluşturulmuş bir mesajdır."}
-        }
-        t = LANG.get(language, LANG["de"])
-        supplier_name = "Lieferant"
-        if supplier_data:
-            supplier_name = supplier_data.get('company_name', '') or f"{supplier_data.get('first_name', '')} {supplier_data.get('last_name', '')}"
-        
-        items = order.get('items', [])
-        net_total = sum(float(item.get('total_price') or 0) for item in items)
-        
-        # Date handling
-        order_date = order.get('order_date') or order.get('created_at', '')
-        if isinstance(order_date, datetime):
-            order_date = order_date.strftime('%d.%m.%Y')
-        elif isinstance(order_date, str) and order_date:
-            try:
-                order_date = datetime.fromisoformat(order_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except (ValueError, TypeError):
-                pass
-        
-        delivery_date = order.get('delivery_date', '')
-        if isinstance(delivery_date, datetime):
-            delivery_date = delivery_date.strftime('%d.%m.%Y')
-        elif isinstance(delivery_date, str) and delivery_date:
-            try:
-                delivery_date = datetime.fromisoformat(delivery_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except (ValueError, TypeError):
-                pass
-        
-        shipping_date = order.get('shipping_date', '')
-        if isinstance(shipping_date, datetime):
-            shipping_date = shipping_date.strftime('%d.%m.%Y')
-        elif isinstance(shipping_date, str) and shipping_date:
-            try:
-                shipping_date = datetime.fromisoformat(shipping_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-            except (ValueError, TypeError):
-                pass
-        
-        # Defaults for empty fields
-        delivery_method = order.get('delivery_method', '') or 'Standard'
-        payment_terms = order.get('payment_terms', '') or '30 Tage netto'
-        delivery_date_display = delivery_date or 'Nach Vereinbarung'
-        shipping_date_display = shipping_date or '-'
-
         # Hinweise aus dem Laufzettel vor den Bemerkungen der Bestellung, im
         # selben Block (CLAUDE.md 5.13). Escaped, obwohl die Saetze aus einer
         # festen Tabelle kommen — sonst waere hier die eine ungeschuetzte
         # Stelle, sobald dort einmal etwas Freies landet.
-        import html as _html_mod
-        hinweis_zeilen = [_html_mod.escape(str(h)) for h in (laufzettel_hinweise or []) if h]
+        hinweis_zeilen = [_e(h) for h in (laufzettel_hinweise or []) if h]
         notiz_text = "<br>".join(hinweis_zeilen)
         eigene_notiz = clean_text_block(order.get("notes", ""))
         if eigene_notiz:
             notiz_text = f"{notiz_text}<br>{eigene_notiz}" if notiz_text else eigene_notiz
+        titel = HINWEIS_TITEL.get(language) or HINWEIS_TITEL["de"]
+        hinweise_html = f"<p><strong>{titel}:</strong><br>{notiz_text}</p>" if notiz_text else ""
 
-        # Build items list – uses dynamic Product-Template values only
-        items_text = ""
-        for item in items:
-            qty_formatted = self._format_number(int(item.get('quantity', 0)))
+        return self.generate_supplier_email_html(
+            "order", supplier_data, language, custom_message,
+            empfaenger=empfaenger, interne=interne, mitte_html=hinweise_html,
+            felder={"nummer": order.get("order_number"),
+                    "datum": belegdatum(order.get("shipping_date"), language)},
+        )
 
-            specs_lines: List[str] = []
-
-            # Dimensions
-            width = item.get('width', '')
-            length = item.get('length', '')
-            height = item.get('height', '')
-            if width or length:
-                dim_str = f"{_e(width)} x {_e(length)}"
-                if height:
-                    dim_str += f" + {_e(height)}"
-                dim_str += " mm"
-                specs_lines.append(dim_str)
-
-            # Dynamic Product-Template specs (Bündelung, Inlay, Material, etc.)
-            specs_lines.extend(self._build_template_specs_html(item, language, show_alternatives=False))
-
-            specs_html = ""
-            if specs_lines:
-                specs_html = '<br><span style="color: #555;">' + " | ".join(specs_lines) + '</span>'
-            
-            items_text += f"""
-<div style="margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid #ccc;">
-<strong>Pos. {_e(item.get('position_number', ''))}: {_e(item.get('article_name', ''))}</strong> ({_e(item.get('variant_number', ''))})<br>
-Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_1000') or 0):.2f} € | <strong>Gesamt: {float(item.get('total_price') or 0):.2f} €</strong>
-{specs_html}
-</div>"""
-        
-        # Build order details section
-        details_html = f"""<strong>{t['order_number']}:</strong> {_e(order.get('order_number', ''))}<br>
-<strong>{t['order_date']}:</strong> {_e(order_date or '-')}<br>
-<strong>{t['delivery_method']}:</strong> {_e(delivery_method)}<br>
-<strong>{t['delivery_date']}:</strong> {_e(delivery_date_display)}<br>
-<strong>{t['shipping_date']}:</strong> {_e(shipping_date_display)}<br>
-<strong>{t['payment_terms']}:</strong> {_e(payment_terms)}"""
-        
-        custom_msg_html = ""
-        if custom_message and custom_message.strip():
-            # Escaped (AUDIT.md #7): der Text kommt aus einem Eingabefeld und
-            # landete unverändert im Mail-HTML. Damit ließen sich fremde Links
-            # und fremdes Layout in eine Mail setzen, die mit Absender und
-            # Briefkopf der Firma beim Kunden ankommt.
-            custom_msg_html = f'<div style="margin: 12px 0; padding: 10px; background: #fff3cd; border: 1px solid #ffc107; border-radius: 4px;">{clean_text_block(custom_message)}</div>'
-        
-        return f"""<!DOCTYPE html>
-<html>
-<head><meta charset="UTF-8"></head>
-<body style="font-family: Arial, sans-serif; font-size: 10pt; line-height: 1.5; color: #333; max-width: 600px;">
-<p>{t['greeting']},</p>
-
-<p>{t['intro']}</p>
-
-{custom_msg_html}
-
-<div style="margin: 12px 0; padding: 10px; background: #f5f5f5;">
-{details_html}
-</div>
-
-{items_text}
-
-<div style="margin: 12px 0; padding: 10px; background: #f5f5f5;">
-<strong>{t['net_total']}: {net_total:.2f} €</strong>
-</div>
-
-{f'<p><strong>{t["notes"]}:</strong><br>{notiz_text}</p>' if notiz_text else ''}
-
-<p>{t['closing']}</p>
-
-<p>{t['regards']}<br>
-<strong>{_e(self.company_name)}</strong></p>
-
-<hr style="border: none; border-top: 1px solid #ccc; margin: 20px 0;">
-<p style="font-size: 9pt; color: #888;">{t['auto_msg']}</p>
-</body>
-</html>"""
-    
     # =========================================================================
     # PURCHASE INQUIRY EMAIL (Request for Quote)
     # =========================================================================
@@ -830,56 +930,46 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
         supplier_data: dict = None,
         language: str = "de",
         filter_supplier_id: str = None,
-        custom_intro: str = None,
-        custom_closing: str = None,
+        custom_message: str = "",
         product_settings: dict = None,
         article_translations: dict = None,
         selected_item_ids: list = None,
         rpt_selections: dict = None,
-        visible_file_ids: list = None
+        visible_file_ids: list = None,
+        *,
+        empfaenger=(),
+        interne=(),
     ) -> str:
-        """Generate HTML email content for purchase inquiry (RFQ) - Detailed format
-        
+        """Mail zur Einkaufsanfrage (CLAUDE.md 5.9c).
+
+        Anrede, Einleitung, die Positionsliste wie bisher (RPT-Zeilen,
+        Staffeln, Druckdaten-Namen, Anmerkungen der Positionen und der
+        Anfrage), Freitext aus dem Dialog, Schluss, Gruss und die Signatur der
+        Einkaufsabteilung (:meth:`generate_supplier_email_html`).
+
         Args:
             inquiry: The purchase inquiry data
-            supplier_data: Optional supplier data
+            supplier_data: der Lieferant der Mail - seine Ansprechpartner
+                bestimmen die Anrede (:func:`anrede_lieferant`)
             language: Email language (de, en, tr)
             filter_supplier_id: If provided, only show RPT infos from this supplier
-            custom_intro: Custom introduction text (replaces greeting + intro)
-            custom_closing: Custom closing text (replaces request + closing)
+            custom_message: Freitext aus dem Versand-Dialog, als Absatz nach
+                der Positionsliste (escaped)
             selected_item_ids: list of item IDs to include (None = all)
             rpt_selections: dict mapping item_id to list of RPT indices to include (None = all)
+            empfaenger, interne: wie bei :meth:`generate_supplier_email_html`
         """
-        
+
+        # Seit 2026-10-13 nur noch das Wort fuer die Druckdaten-Zeile der
+        # Positionen; Anrede, Einleitung, Schluss und Gruss stehen in
+        # `LIEFERANTENMAIL`.
         templates = {
-            "de": {
-                "greeting": "Sehr geehrte Damen und Herren,",
-                "intro": "anbei erhalten Sie unsere Anfrage",
-                "closing": "Mit freundlichen Grüßen",
-                "request": "Bitte senden Sie uns Ihr Angebot.",
-                "notes": "Anmerkungen",
-                "attachments": "Anhänge"
-            },
-            "en": {
-                "greeting": "Dear Sir or Madam,",
-                "intro": "please find our inquiry",
-                "closing": "Best regards",
-                "request": "Please send us your quote.",
-                "notes": "Notes",
-                "attachments": "Attachments"
-            },
-            "tr": {
-                "greeting": "Sayın Yetkili,",
-                "intro": "talebimizi ekte bulabilirsiniz",
-                "closing": "Saygılarımızla",
-                "request": "Lütfen teklifinizi gönderin.",
-                "notes": "Notlar",
-                "attachments": "Ekler"
-            }
+            "de": {"attachments": "Anhänge"},
+            "en": {"attachments": "Attachments"},
+            "tr": {"attachments": "Ekler"},
         }
-        
+
         t = templates.get(language, templates["de"])
-        inquiry_number = inquiry.get('inquiry_number', '')
         # Support both 'items' (purchase inquiries) and 'positions'/'salesItems' (sales inquiries)
         positions = inquiry.get('items', []) or inquiry.get('positions', []) or inquiry.get('salesItems', [])
         
@@ -947,7 +1037,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
 
                 # Build grouped position HTML - common specs on top
                 position_html = f"""
-            <div style="margin-bottom: 15px; padding: 8px; border-left: 3px solid #f59e0b;">
+            <div style="margin-bottom: 15px; padding: 8px; border-left: 3px solid #86154B;">
                 <div style="color: #666; margin-bottom: 3px;">Position {position_counter}</div>
                 <div style="margin: 3px 0;">{product_line}</div>
                 {f'<div>{shared_material}</div>' if shared_material else ''}
@@ -1119,7 +1209,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
             qty_formatted = self._format_number(int(quantity)) if quantity else ""
             
             position_html = f"""
-            <div style="margin-bottom: 15px; padding: 8px; border-left: 3px solid #f59e0b;">
+            <div style="margin-bottom: 15px; padding: 8px; border-left: 3px solid #86154B;">
                 <div style="color: #666; margin-bottom: 3px;">Position {_e(pos_number)}</div>
                 {f'<div style="color: #888; font-size: 0.9em;">{rpt_line}</div>' if rpt_line else ''}
                 <div style="margin: 3px 0;">{product_line}</div>
@@ -1140,44 +1230,11 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
         if general_notes:
             notes_section = f'<div style="margin: 10px 0; padding: 8px; background: #f9f9f9; border-radius: 5px;"><em>{clean_text_block(general_notes)}</em></div>'
         
-        # Helper function to convert **text** to <strong>text</strong>
-        def convert_bold_markers(text):
-            import re
-            return re.sub(r'\*\*([^*]+)\*\*', r'<strong>\1</strong>', text)
-        
-        # Build intro section - use custom or default
-        if custom_intro:
-            # Convert plain text intro to HTML
-            import html as html_module
-            intro_html = html_module.escape(custom_intro).replace('\n', '<br>\n')
-            intro_html = convert_bold_markers(intro_html)  # Convert **bold** to <strong>
-            intro_section = f'<div style="margin-bottom: 10px;">{intro_html}</div>'
-        else:
-            intro_section = f'''<p style="margin-bottom: 5px;">{t['greeting']}</p>
-<p style="margin-bottom: 10px;">{t['intro']} <strong>{_e(inquiry_number)}</strong>:</p>'''
-        
-        # Build closing section - use custom or default
-        if custom_closing:
-            # Convert plain text closing to HTML
-            import html as html_module
-            closing_html = html_module.escape(custom_closing).replace('\n', '<br>\n')
-            closing_html = convert_bold_markers(closing_html)  # Convert **bold** to <strong>
-            closing_section = f'<div style="margin-top: 10px;">{closing_html}</div>'
-        else:
-            closing_section = f'''<p style="margin-top: 10px;">{t['request']}</p>
-<p>{t['closing']},<br>
-<strong>{_e(self.company_name)}</strong></p>'''
-        
-        return f"""<!DOCTYPE html>
-<html>
-<head><meta charset="UTF-8"></head>
-<body style="font-family: Arial, sans-serif; line-height: 1.5; color: #333; max-width: 600px;">
-{intro_section}
-{positions_html}
-{notes_section}
-{closing_section}
-</body>
-</html>"""
+        return self.generate_supplier_email_html(
+            "inquiry", supplier_data, language, custom_message,
+            empfaenger=empfaenger, interne=interne,
+            mitte_html=f"{positions_html}\n{notes_section}",
+        )
 
     def generate_purchase_inquiry_positions_html(self, inquiry, language="de", filter_supplier_id=None, product_settings=None, article_translations=None, selected_item_ids=None, rpt_selections=None):
         """Generate only the positions HTML (without intro/closing) for preview
@@ -1262,7 +1319,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
                     dim_lines += dim_line
 
                 common_html = "".join(f'<div>{val}</div>' for _lbl, val in common.items())
-                positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left:3px solid #f59e0b;">
+                positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left: 3px solid #86154B;">
 <div style="color:#666;margin-bottom:2px;">Position {position_counter}</div>
 <div style="margin:2px 0;">{product_line}</div>
 {f'<div>{shared_material}</div>' if shared_material else ''}
@@ -1322,7 +1379,7 @@ Menge: {qty_formatted} Stück | EK/1000: {float(item.get('purchase_price_per_100
             print_line = self._format_print_line(pos, language, product_settings or {})
             template_compact = self._format_template_values_compact(pos, language)
             stf = self._format_staffed_prices(pos, language)
-            positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left:3px solid #f59e0b;">
+            positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left: 3px solid #86154B;">
 <div style="color:#666;margin-bottom:2px;">Position {position_counter}</div>
 {f'<div style="color:#888;font-size:0.9em;">{rpt_line}</div>' if rpt_line else ''}
 <div style="margin:2px 0;">{product_line}</div>
