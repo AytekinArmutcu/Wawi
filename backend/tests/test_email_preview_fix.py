@@ -14,7 +14,7 @@ import pytest
 
 from _testdaten import BASE_URL, TIMEOUT, Testdaten, sitzung
 
-STREIFEN = "3px solid #f59e0b"
+STREIFEN = "3px solid #86154B"
 
 
 @pytest.fixture(scope="module")

@@ -35,7 +35,7 @@ from services.email_service import (  # noqa: E402
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 braucht_api = pytest.mark.skipif(not BASE_URL, reason="REACT_APP_BACKEND_URL fehlt")
 TIMEOUT = 30
-STREIFEN = "3px solid #f59e0b"
+STREIFEN = "3px solid #86154B"
 LOGO_BYTES = (SIGNATUREN / "einkauf-logo.png").read_bytes()
 
 
