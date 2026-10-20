@@ -292,3 +292,23 @@ def entnahme_bedingung(alt: Iterable[Mapping[str, Any]]) -> list:
         {"items": {"$elemMatch": {"id": a["id"], "picked_quantity": a.get("picked_quantity")}}}
         for a in (alt or []) if isinstance(a, Mapping) and a.get("id")
     ]
+
+
+def kunden_artikelnummern_pruefen(items) -> None:
+    """Die Kunden-Artikelnummer jeder Position bereinigen, in-place.
+
+    Fuer die Endpunkte mit freiem ``dict``-Rumpf (`PUT` von Angebot, AB und
+    Rechnung, CLAUDE.md 5.15, 5.6d): dort laeuft keine Modellpruefung, die den
+    Wert kuerzen koennte. Aussen bereinigt, leer wird ``None``, zu lang oder
+    kein Text gibt 422 mit dem Feldpfad (`models.sales.kunden_artikelnummer`).
+    """
+    from models.sales import kunden_artikelnummer
+
+    for nr, item in enumerate(items or []):
+        if not isinstance(item, dict) or "customer_article_number" not in item:
+            continue
+        try:
+            item["customer_article_number"] = kunden_artikelnummer(item["customer_article_number"])
+        except ValueError as fehler:
+            raise HTTPException(status_code=422, detail=[
+                {"loc": ["items", nr, "customer_article_number"], "msg": str(fehler)}])

@@ -15,7 +15,7 @@ from pymongo import ReturnDocument
 from models import (
     User, UserRole,
     Invoice, InvoiceCreate, InvoiceResponse, InvoiceItem, InvoiceStatus,
-    CreditNote, CreditNoteCreate,
+    CreditNote, CreditNoteCreate, CreditNoteItem,
     DunningProcess, DunningProcessCreate, DunningLevel, DunningRun, DUNNING_LEVEL_NUMBER,
     CommissionPartner, CommissionPartnerCreate,
     Commission, CommissionCreate
@@ -37,6 +37,7 @@ from .helpers import (
     load_cliche_multipliers, inline_pdf,
     laufzettel_zu_beleg, rechnungsangaben,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
+    kunden_artikelnummern_pruefen, bestellmengen_der_rechnung,
     invoice_gross, invoice_totals,
     auskunft, loeschen, mit_namen,
     markiere_versendet, protokoll, protokolliere, pruefe_empfaenger,
@@ -409,6 +410,9 @@ async def update_invoice(invoice_id: str, invoice_data: dict, current_user: User
     # dessen Positionen sind es.
     if not existing.get("is_storno"):
         assert_keine_negativen_betraege(invoice_data)
+    # Freier Rumpf, keine Modellpruefung: die Kunden-Artikelnummer der
+    # Positionen wie beim Angebot bereinigen (CLAUDE.md 5.6d).
+    kunden_artikelnummern_pruefen(invoice_data.get("items"))
     invoice_data = filter_update(invoice_data, Invoice, INVOICE_GESPERRT)
     # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): Liste und
     # Detailseite bauen `Invoice(**…)`, ein Text als Menge fiele erst dort.
@@ -524,7 +528,9 @@ async def create_credit_note(credit_note_data: CreditNoteCreate, current_user: U
             qty = item_dict.get('quantity') or 0
             p1000 = item_dict.get('price_per_1000') or 0
             item_dict['total_price'] = (qty / 1000) * p1000 if qty and p1000 else 0
-        item = InvoiceItem(**item_dict)
+        # Die Gutschriftsposition traegt dazu die beiden Liefermengen und den
+        # Verweis auf ihre Rechnungsposition (CLAUDE.md 5.6d).
+        item = CreditNoteItem(**item_dict)
         items.append(item)
     
     credit_note = CreditNote(
@@ -2814,6 +2820,9 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
             "template_id": src.get("template_id"),
             "template_version": src.get("template_version"),
             "template_values": src.get("template_values") or {},
+            # Nicht auf dem Rechnungs-PDF; die Gutschrift liest sie von der
+            # Rechnungsposition (CLAUDE.md 5.6d). Nur aus der AB-Position.
+            "customer_article_number": (ab_item or {}).get("customer_article_number"),
         }
         invoice_items.append(item)
 
@@ -2853,6 +2862,8 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
                 "template_id": abi.get("template_id"),
                 "template_version": abi.get("template_version"),
                 "template_values": abi.get("template_values") or {},
+                # fuer die Gutschrift, nicht fuers Rechnungs-PDF (CLAUDE.md 5.6d)
+                "customer_article_number": abi.get("customer_article_number"),
             }
             invoice_items.append(item)
 
@@ -2990,6 +3001,8 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
             "template_id": abi.get("template_id"),
             "template_version": abi.get("template_version"),
             "template_values": abi.get("template_values") or {},
+            # fuer die Gutschrift, nicht fuers Rechnungs-PDF (CLAUDE.md 5.6d)
+            "customer_article_number": abi.get("customer_article_number"),
         }
         invoice_items.append(item)
 
@@ -3279,6 +3292,37 @@ async def get_invoice_running_sheet(invoice_id: str, current_user: User = Depend
 # CREDIT NOTE PDF ROUTE
 # ============================================================================
 
+async def _gutschrift_kontext(db, credit_note: dict) -> dict:
+    """Was das Gutschrift-PDF ausser der Gutschrift braucht (CLAUDE.md 5.6d).
+
+    * ``rechnung``: die Rechnung, zu der sie gehoert - Nummer und Datum fuer
+      den Kasten und die erste Positionszeile, die Lieferbedingung fuer das
+      Seitenende und die Positionen fuer die Bestellmenge.
+    * ``produkte``: die Produkte der Positionen nach ID (Warennummer), in
+      einem Zugriff.
+    * ``bestellmengen``: ``{invoice_item_id: Menge}`` aus der AB bzw. dem
+      Angebot der Rechnung (`helpers.bestellmengen_der_rechnung`) - die
+      Menge an der Rechnungsposition ist oft die gelieferte.
+    """
+    rechnung = None
+    if credit_note.get("original_invoice_id"):
+        rechnung = await db.invoices.find_one(
+            {"id": credit_note["original_invoice_id"]},
+            {"_id": 0, "invoice_number": 1, "invoice_date": 1, "created_at": 1,
+             "delivery_terms": 1, "items": 1, "order_confirmation_id": 1,
+             "sales_quote_id": 1})
+    article_ids = sorted({str(i.get("article_id")) for i in credit_note.get("items") or []
+                          if isinstance(i, dict) and i.get("article_id")})
+    produkte = {}
+    if article_ids:
+        async for produkt in db.articles.find(
+                {"id": {"$in": article_ids}},
+                {"_id": 0, "id": 1, "customs_tariff_number": 1}):
+            produkte[produkt["id"]] = produkt
+    return {"rechnung": rechnung, "produkte": produkte,
+            "bestellmengen": await bestellmengen_der_rechnung(db, rechnung) if rechnung else {}}
+
+
 @router.get("/credit-notes/{credit_note_id}/pdf")
 async def get_credit_note_pdf(credit_note_id: str, current_user: User = Depends(get_current_user)):
     """Gutschrift-PDF — ebenfalls ZUGFeRD (TypeCode 381), sofern die Daten reichen."""
@@ -3296,7 +3340,8 @@ async def get_credit_note_pdf(credit_note_id: str, current_user: User = Depends(
         customer_data = await db.customers.find_one({"id": credit_note["customer_id"]}, {"_id": 0})
 
     company_settings, cliche_multipliers = await _prepare_pdf_service(db, credit_note.get('items'))
-    html_content = pdf_service.generate_credit_note_html(credit_note, customer_data)
+    html_content = pdf_service.generate_credit_note_html(
+        credit_note, customer_data, await _gutschrift_kontext(db, credit_note))
     pdf_bytes, errors = await render_zugferd_pdf(
         db, credit_note, customer_data, html_content, company_settings, cliche_multipliers,
         type_code=TYPE_CODE_CREDIT_NOTE,

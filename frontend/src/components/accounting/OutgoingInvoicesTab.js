@@ -6,6 +6,7 @@ import PaymentModal from './modals/PaymentModal';
 import PaymentHistoryModal from './modals/PaymentHistoryModal';
 import VorkasseModal from './modals/VorkasseModal';
 import CreditNoteModal from './modals/CreditNoteModal';
+import { gutschriftNutzlast, gutschriftPosition } from './modals/gutschriftPositionen';
 import EmailModal from './modals/EmailModal';
 import FinalInvoiceModal from './modals/FinalInvoiceModal';
 import { DeliveryNoteSelectionModal, OrderConfirmationSelectionModal } from './modals/SourceSelectionModals';
@@ -38,6 +39,10 @@ const EMPTY_ITEM = {
  * PDF als eigene Zeile — die Rechnung war damit still um genau diesen Betrag
  * niedriger als die Auftragsbestätigung, aus der sie entstand. `color_count`
  * muss mit: ohne die Farbanzahl lässt sich der Klischee-Faktor nicht auflösen.
+ *
+ * Dieselbe Liste baut die Positionen der Gutschrift aus der Rechnung
+ * (`gutschriftPosition`). `customer_article_number` steht nicht auf dem
+ * Rechnungs-PDF, die Gutschrift liest sie von hier (CLAUDE.md §5.6d).
  */
 const POSITIONSFELDER = [
   'article_id', 'article_name', 'article_number', 'description',
@@ -47,6 +52,7 @@ const POSITIONSFELDER = [
   'material_look', 'compound_materials', 'print_sides', 'print_motif',
   'bottom_width', 'bottom_fold', 'header_size', 'side_pocket', 'folds', 'flap',
   'template_id', 'template_version', 'template_values',
+  'customer_article_number',
 ];
 
 /** Eine Position aus dem Vorgang in das Rechnungsformular übernehmen. */
@@ -237,6 +243,8 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         width: item.width || '', length: item.length || '', weight_per_1000: item.weight_per_1000 || '',
         material: item.material || '', material_thickness: item.material_thickness || '',
         print_sides: item.print_sides || '', color_count: item.color_count || '',
+        // Sonst verlöre das Speichern sie, und die Gutschrift fände sie nicht.
+        customer_article_number: item.customer_article_number || null,
       })),
       notes: invoice.notes || '', internal_reference: invoice.internal_reference || '',
       delivery_note_number: invoice.delivery_note_number || '',
@@ -406,14 +414,11 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
       // Rechnung gefordert hat — die Differenz bliebe als Restforderung.
       transport_costs: invoice.transport_costs ?? null,
       transport_provider: invoice.transport_provider || null,
-      items: invoice.items.map(item => ({
-        article_name: item.article_name || '', description: item.description || '',
-        quantity: item.quantity, price_per_1000: item.price_per_1000 || 0,
-        total_price: item.total_price || 0, tax_rate: item.tax_rate,
-        // Ohne Klischee und Farbanzahl schriebe die Gutschrift weniger gut, als
-        // die Rechnung gefordert hat — die Differenz bliebe als Restforderung.
-        cliche_costs: item.cliche_costs || 0, color_count: item.color_count ?? null,
-      })),
+      // Die Positionen kommen aus der Rechnung, mit allem, was das
+      // Gutschrift-PDF zeigt, dem Verweis auf die Rechnungsposition und den
+      // beiden Liefermengen (CLAUDE.md §5.6d). Klischee und Farbanzahl gehen
+      // mit — sonst bliebe die Differenz als Restforderung.
+      items: invoice.items.map((item) => gutschriftPosition(item, POSITIONSFELDER)),
       reason_description: '', notes: '', settlement_type: 'verrechnung',
     });
     setShowCreditNoteModal(true);
@@ -422,9 +427,10 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   const handleCreditNoteSubmit = async (e) => {
     e.preventDefault();
     try {
-      await apiClient.post('/credit-notes', creditNoteData);
+      // Leere Liefermengen gehen als `null`, nicht als `''` (sonst 422).
+      await apiClient.post('/credit-notes', gutschriftNutzlast(creditNoteData));
       setShowCreditNoteModal(false); setSelectedInvoiceForCredit(null);
-    } catch (e) { console.error('Fehler beim Erstellen der Gutschrift:', e); }
+    } catch (e) { zeigeFehler(e, 'Fehler beim Erstellen der Gutschrift'); }
   };
 
   // ---- Storno ----

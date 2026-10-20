@@ -4,6 +4,50 @@ from services.pdf_security import esc, esc_multiline
 from utils.format import money_de
 
 
+def fusszeile(*, company_name, company_street, company_plz_city, company_phone,
+              company_fax, company_email, company_info, primary) -> str:
+    """Die dreispaltige Fusszeile der Rechnung: Firma und Kontakt | Bank |
+    Geschaeftsfuehrer, Register, USt-IdNr.
+
+    Auch die Gutschrift (CLAUDE.md 5.6d) setzt sie ein - eine Fusszeile fuer
+    beide, keine zweite Variante. Alle Werte sind schon escaped
+    (`PDFService.set_company_info`/`_extract_company_display`).
+    """
+    company_info = company_info or {}
+    managing_director = company_info.get('managing_director', '')
+    commercial_register = company_info.get('commercial_register', '')
+    register_number = company_info.get('commercial_register_number', '')
+    company_vat = company_info.get('tax_number', '')
+    bank_name = company_info.get('bank_name', '')
+    iban = company_info.get('iban', '')
+    bic = company_info.get('bic', '')
+    website = company_info.get('website', '')
+    return f"""
+            <table style="width: 100%; border-collapse: collapse;">
+                <tr>
+                    <td style="vertical-align: top; width: 33%; padding-right: 12px;">
+                        <div style="font-weight: 700; color: {primary}; margin-bottom: 3px;">{company_name}</div>
+                        {f'<div>{company_street}</div>' if company_street else ''}
+                        {f'<div>{company_plz_city}</div>' if company_plz_city else ''}
+                        {f'<div>Tel.: {company_phone}</div>' if company_phone else ''}
+                        {f'<div>Fax: {company_fax}</div>' if company_fax else ''}
+                        {f'<div>Web: {website}</div>' if website else ''}
+                        {f'<div>Email: {company_email}</div>' if company_email else ''}
+                    </td>
+                    <td style="vertical-align: top; width: 33%; padding-right: 12px;">
+                        {f'<div><strong>{bank_name}</strong></div>' if bank_name else ''}
+                        {f'<div>IBAN: {iban}</div>' if iban else ''}
+                        {f'<div>BIC/Swift: {bic}</div>' if bic else ''}
+                    </td>
+                    <td style="vertical-align: top; width: 33%;">
+                        {f'<div>Geschäftsführer: {managing_director}</div>' if managing_director else ''}
+                        {f'<div>Handelsregister: {commercial_register} {register_number}</div>' if commercial_register else ''}
+                        {f'<div>USt-ID-Nr: {company_vat}</div>' if company_vat else ''}
+                    </td>
+                </tr>
+            </table>"""
+
+
 def render(*, invoice, customer_name, customer_address,
            items_html, net_total, tax_total, gross_total,
            invoice_date, due_date, primary, company_name,
@@ -46,16 +90,6 @@ def render(*, invoice, customer_name, customer_address,
     if da_name or da_street:
         da_parts = [p for p in [da_name, da_street, da_city, da_country] if p]
         delivery_addr_html = "<br>".join(da_parts)
-
-    # Managing director, register, VAT from company_info
-    managing_director = company_info.get('managing_director', '')
-    commercial_register = company_info.get('commercial_register', '')
-    register_number = company_info.get('commercial_register_number', '')
-    company_vat = company_info.get('tax_number', '')
-    bank_name = company_info.get('bank_name', '')
-    iban = company_info.get('iban', '')
-    bic = company_info.get('bic', '')
-    website = company_info.get('website', '')
 
     # Steuerzeilen: der Aufrufer liefert je Steuersatz eine Zeile. Fällt das aus
     # (Altaufrufe), bleibt die Summenzeile ohne Steueraufschlüsselung stehen statt
@@ -261,29 +295,10 @@ def render(*, invoice, customer_name, customer_address,
 
         <!-- FOOTER: 3-column -->
         <div style="position: fixed; bottom: 0; left: 0; right: 0; padding: 10px 15mm; border-top: 2px solid {primary}; font-size: 7.5px; color: #555;">
-            <table style="width: 100%; border-collapse: collapse;">
-                <tr>
-                    <td style="vertical-align: top; width: 33%; padding-right: 12px;">
-                        <div style="font-weight: 700; color: {primary}; margin-bottom: 3px;">{company_name}</div>
-                        {f'<div>{company_street}</div>' if company_street else ''}
-                        {f'<div>{company_plz_city}</div>' if company_plz_city else ''}
-                        {f'<div>Tel.: {company_phone}</div>' if company_phone else ''}
-                        {f'<div>Fax: {company_fax}</div>' if company_fax else ''}
-                        {f'<div>Web: {website}</div>' if website else ''}
-                        {f'<div>Email: {company_email}</div>' if company_email else ''}
-                    </td>
-                    <td style="vertical-align: top; width: 33%; padding-right: 12px;">
-                        {f'<div><strong>{bank_name}</strong></div>' if bank_name else ''}
-                        {f'<div>IBAN: {iban}</div>' if iban else ''}
-                        {f'<div>BIC/Swift: {bic}</div>' if bic else ''}
-                    </td>
-                    <td style="vertical-align: top; width: 33%;">
-                        {f'<div>Geschäftsführer: {managing_director}</div>' if managing_director else ''}
-                        {f'<div>Handelsregister: {commercial_register} {register_number}</div>' if commercial_register else ''}
-                        {f'<div>USt-ID-Nr: {company_vat}</div>' if company_vat else ''}
-                    </td>
-                </tr>
-            </table>
+            {fusszeile(company_name=company_name, company_street=company_street,
+                       company_plz_city=company_plz_city, company_phone=company_phone,
+                       company_fax=company_fax, company_email=company_email,
+                       company_info=company_info, primary=primary)}
         </div>
     </body>
     </html>

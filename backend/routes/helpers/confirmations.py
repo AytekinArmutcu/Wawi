@@ -229,6 +229,69 @@ def ab_position_zur_verpackung(packing_item: dict, ab: dict, bestellpositionen: 
     return None
 
 
+def _vorgangsposition_zur_rechnungsposition(item: dict, positionen: list):
+    """Die AB- bzw. Angebotsposition zu einer Rechnungsposition, oder None.
+
+    Ueber `quote_position_number`, sonst `position_number`, sonst die
+    `article_id` - jeweils nur bei **genau einem** Treffer. Zwei Positionen
+    desselben Produkts in verschiedenen Groessen sind normal (AUDIT.md #67);
+    geraten wird nicht.
+    """
+    nummer = item.get("quote_position_number")
+    if nummer is not None:
+        treffer = _eindeutig([p for p in positionen if angebotsposition(p) == nummer])
+        if treffer is not None:
+            return treffer
+    nummer = item.get("position_number")
+    if nummer is not None:
+        treffer = _eindeutig([p for p in positionen if p.get("position_number") == nummer])
+        if treffer is not None:
+            return treffer
+    article_id = item.get("article_id")
+    if article_id:
+        return _eindeutig([p for p in positionen if p.get("article_id") == article_id])
+    return None
+
+
+async def bestellmengen_der_rechnung(db, rechnung: dict) -> dict:
+    """``{invoice_item_id: Bestellmenge}`` - die **bestellte** Menge je
+    Rechnungsposition (CLAUDE.md 5.6d).
+
+    Die Menge an der Rechnungsposition ist bei Rechnungen aus Lieferschein
+    und Warenausgang die *gelieferte* (`versandte_menge`); bestellt wurde,
+    was in der AB steht. Quelle ist deshalb die AB der Rechnung
+    (`order_confirmation_id`), ohne sie das Angebot (`sales_quote_id`); die
+    Menge ueber `utils/pricing.effective_quantity` (die freigegebene Staffel).
+
+    Eine Rechnungsposition ohne eindeutige Vorgangsposition fehlt im
+    Ergebnis - der Aufrufer zeigt dann keine Bestellmenge, statt auf die
+    Rechnungsmenge zurueckzufallen. Genutzt vom Gutschrift-PDF.
+    """
+    from utils.pricing import effective_quantity
+
+    rechnung = rechnung or {}
+    vorgang = None
+    if rechnung.get("order_confirmation_id"):
+        vorgang = await db.order_confirmations.find_one(
+            {"id": str(rechnung["order_confirmation_id"])}, {"_id": 0, "items": 1})
+    if vorgang is None and rechnung.get("sales_quote_id"):
+        vorgang = await db.sales_quotes.find_one(
+            {"id": str(rechnung["sales_quote_id"])}, {"_id": 0, "items": 1})
+    positionen = [p for p in (vorgang or {}).get("items") or [] if isinstance(p, dict)]
+    if not positionen:
+        return {}
+
+    ergebnis = {}
+    for item in rechnung.get("items") or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        quelle = _vorgangsposition_zur_rechnungsposition(item, positionen)
+        menge = effective_quantity(quelle) if quelle else 0
+        if menge and menge > 0:
+            ergebnis[item["id"]] = menge
+    return ergebnis
+
+
 async def lade_bestellpositionen(db, packing_items) -> dict:
     """``{order_id: {position_number: bestellposition}}`` fuer alle Bestellungen
     der Verpackungspositionen - ein Zugriff fuer alle, nicht einer je Position."""
