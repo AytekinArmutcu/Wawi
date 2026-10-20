@@ -1856,7 +1856,9 @@ unter `commission_resolver`).
   ein Doppelklick legte sonst sofort Stufe 2 an. Je Kunde läuft ein Lauf zur
   Zeit (`asyncio.Lock` im Prozess, `--workers 1` wie §5.8).
 - Mahnung mit `dunning_fee = 0`, `interest_amount = 0`, `days_overdue` = Tage
-  seit Fälligkeit zum Datum des Laufs (deutsche Kalendertage), `due_amount` =
+  seit dem **Rechnungsdatum** zum Datum des Laufs (deutsche Kalendertage; so
+  zählen die Muster des Betreibers „Tage offen“; die Arbeitsliste nennt das
+  `days_open` und `days_overdue` dort ab Fälligkeit), `due_amount` =
   Brutto (`invoice_gross`) minus `paid_amount`, dazu `paid_amount` als Stand
   beim Anlegen, `payment_deadline` und `created_by` (ID). Die Rechnung geht von
   `sent` auf `overdue`, bedingt (eine zwischendurch gebuchte Zahlung bleibt).

@@ -843,6 +843,11 @@ async def get_overdue_invoices_enhanced(current_user: User = Depends(get_current
             continue
 
         days_overdue = (today - due_date).days
+        # "Tage offen" im Mahnbrief zaehlt ab dem Rechnungsdatum (so die
+        # Muster der Betreiberin), "ueberfaellig" in der Arbeitsliste ab der
+        # Faelligkeit.
+        rechnungsdatum = _als_zeitpunkt(invoice.get("invoice_date")) or due_date
+        days_open = (today - rechnungsdatum).days
         gross_total = await invoice_gross(db, invoice)
         paid_amount = invoice.get("paid_amount") or 0
         remaining = round(gross_total - paid_amount, 2)
@@ -876,6 +881,7 @@ async def get_overdue_invoices_enhanced(current_user: User = Depends(get_current
             "due_amount": remaining,
             "gross_total": gross_total,
             "days_overdue": days_overdue,
+            "days_open": days_open,
             "existing_dunnings": len(inv_dunnings),
             "last_dunning_level": last_level,
             "last_dunning_date": last_date,
@@ -1246,7 +1252,8 @@ async def create_dunning_run(data: dict = Body(...), current_user: User = Depend
             if offen <= 0:
                 continue
             kandidaten.append({"rechnung": rechnung, "faellig": faellig, "stufe": stufe,
-                               "offen": offen, "bezahlt": bezahlt, "frueher": frueher})
+                               "offen": offen, "bezahlt": bezahlt, "frueher": frueher,
+                               "rechnungsdatum": _als_zeitpunkt(rechnung.get("invoice_date")) or faellig})
 
         if auswahl is not None:
             gefunden = {k["rechnung"]["id"] for k in kandidaten}
@@ -1291,7 +1298,9 @@ async def create_dunning_run(data: dict = Body(...), current_user: User = Depend
                 due_amount=k["offen"],
                 dunning_fee=0.0,
                 interest_amount=0.0,
-                days_overdue=(lauftag - deutsche_zeit(k["faellig"]).date()).days,
+                # "Tage offen" ab dem Rechnungsdatum, wie in den Mustern der
+                # Betreiberin (36 bzw. 58 Tage) - nicht ab der Faelligkeit.
+                days_overdue=(lauftag - deutsche_zeit(k["rechnungsdatum"]).date()).days,
                 created_by=current_user.id,
                 dunning_run_id=run_id,
                 payment_deadline=frist,

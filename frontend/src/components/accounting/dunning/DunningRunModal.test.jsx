@@ -12,7 +12,7 @@ vi.mock('../../../utils/downloadFile', () => ({ openPdfInNewTab: vi.fn() }));
 
 const rechnung = (id, felder = {}) => ({
   invoice_id: id, invoice_number: `AR-2026-0000${id}`, customer_id: 'k1', customer_name: 'Fischer GmbH',
-  invoice_date: '2026-08-17T10:00:00', gross_total: 1190, due_amount: 1190, days_overdue: 30,
+  invoice_date: '2026-08-17T10:00:00', gross_total: 1190, due_amount: 1190, days_overdue: 30, days_open: 60,
   suggested_next_level: 'zahlungserinnerung', can_create_dunning: true,
   run_payment_deadline: '2026-10-26T00:00:00+00:00', ...felder,
 });
@@ -42,7 +42,7 @@ describe('DunningRunModal', () => {
     expect(zeile).toHaveTextContent('AR-2026-00002');
     expect(zeile).toHaveTextContent('17.08.2026');
     expect(zeile).toHaveTextContent('1.190,00 EUR');
-    expect(zeile).toHaveTextContent('30');
+    expect(zeile).toHaveTextContent('60');
     expect(zeile).toHaveTextContent('1. Mahnung');
     expect(screen.getByTestId('dunning-run-hint')).toHaveTextContent('26.10.2026');
     expect(screen.queryByText(/Gebühr/)).toBeNull();

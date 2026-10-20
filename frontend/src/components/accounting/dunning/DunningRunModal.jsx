@@ -108,7 +108,7 @@ const DunningRunModal = ({ gruppe, vorauswahl = null, apiClient, toast, onClose,
                     <td className="py-1.5 font-mono">{r.invoice_number}</td>
                     <td className="py-1.5">{datumText(r.invoice_date)}</td>
                     <td className="py-1.5 text-right">{betragText(r.gross_total)} EUR</td>
-                    <td className="py-1.5 text-right">{r.days_overdue}</td>
+                    <td className="py-1.5 text-right">{r.days_open ?? r.days_overdue}</td>
                     <td className="py-1.5 pl-4">{LEVEL_LABELS[r.suggested_next_level] || r.suggested_next_level}</td>
                   </tr>
                 ))}

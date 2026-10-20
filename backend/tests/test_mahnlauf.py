@@ -391,9 +391,10 @@ def test_mahnlauf_von_anlage_bis_zweiter_stufe(umgebung):
         assert p["created_by"] == db.users.find_one({"email": os.environ.get(
             "TEST_ADMIN_EMAIL", "admin@test.de")})["id"]
         assert isinstance(p["created_at"], datetime)
-    # Tage offen = Tage seit Faelligkeit zum Datum des Laufs (30 bzw. 15)
-    assert abs(prozesse[alt["id"]]["days_overdue"] - 30) <= 1
-    assert abs(prozesse[juenger["id"]]["days_overdue"] - 15) <= 1
+    # Tage offen = Tage seit dem **Rechnungsdatum** zum Datum des Laufs (wie
+    # in den Mustern der Betreiberin): die Rechnungen sind 60 bzw. 45 Tage alt.
+    assert abs(prozesse[alt["id"]]["days_overdue"] - 60) <= 1
+    assert abs(prozesse[juenger["id"]]["days_overdue"] - 45) <= 1
     assert abs(prozesse[alt["id"]]["due_amount"] - 1190.0) < 0.01
     assert db.invoices.find_one({"id": alt["id"]})["status"] == "overdue"
     assert isinstance(db.dunning_runs.find_one({"id": lauf["id"]})["created_at"], datetime)
