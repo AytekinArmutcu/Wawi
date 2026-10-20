@@ -168,6 +168,7 @@ KUNDE: tuple = (
     Fundstelle("invoices", ("customer_id",), "Rechnungen"),
     Fundstelle("credit_notes", ("customer_id",), "Gutschriften"),
     Fundstelle("dunning_processes", ("customer_id",), "Mahnungen"),
+    Fundstelle("dunning_runs", ("customer_id",), "Mahnlaeufe (Mahnbriefe)"),
     Fundstelle("commissions", ("customer_id",), "Provisionen zu diesem Kunden",
                intern=INTERN_PROVISION_IM_KUNDENEXPORT),
 
@@ -299,6 +300,8 @@ MITARBEITER: tuple = (
     Fundstelle("credit_notes", ("created_by",), "Von dieser Person angelegt: Gutschriften",
                nur=NUR_BELEGKOPF),
     Fundstelle("dunning_processes", ("created_by",), "Von dieser Person angelegt: Mahnungen",
+               nur=NUR_BELEGKOPF),
+    Fundstelle("dunning_runs", ("created_by",), "Von dieser Person angelegt: Mahnlaeufe",
                nur=NUR_BELEGKOPF),
 
     Fundstelle("customer_files", ("uploaded_by",),

@@ -5,7 +5,7 @@ ERP Models Package - Re-exports all models for backward compatibility
 # Enums
 from .enums import (
     UserRole, InvoiceStatus, InvoiceType, EInvoiceFormat,
-    DunningLevel, CreditNoteReason, CreditNoteSettlementType, CreditNoteSettlementStatus, CommissionType, PaymentTerms, PaymentMethod,
+    DunningLevel, DUNNING_LEVEL_NUMBER, CreditNoteReason, CreditNoteSettlementType, CreditNoteSettlementStatus, CommissionType, PaymentTerms, PaymentMethod,
     ArticleType, UnitOfMeasurement, MaterialType, MaterialFinish, PrintSides,
     ColorCount, PrintMotif, DieCutType, AdhesiveStrip, Bundling, BoxType,
     FillingType, RollType, ZipClosure, InlayType, PackagingType,
@@ -55,7 +55,7 @@ from .sample import (
 # Invoice Models
 from .invoice import (
     InvoiceItem, InvoiceItemCreate, InvoiceResponse, Invoice, InvoiceCreate,
-    CreditNote, CreditNoteCreate, DunningProcess, DunningProcessCreate,
+    CreditNote, CreditNoteCreate, DunningProcess, DunningProcessCreate, DunningRun,
     CommissionPartner, CommissionPartnerCreate,
     Commission, CommissionCreate
 )
@@ -100,7 +100,7 @@ from .settings import (
 __all__ = [
     # Enums
     'UserRole', 'InvoiceStatus', 'InvoiceType', 'EInvoiceFormat',
-    'DunningLevel', 'CreditNoteReason', 'CreditNoteSettlementType', 'CreditNoteSettlementStatus', 'CommissionType', 'PaymentTerms', 'PaymentMethod',
+    'DunningLevel', 'DUNNING_LEVEL_NUMBER', 'CreditNoteReason', 'CreditNoteSettlementType', 'CreditNoteSettlementStatus', 'CommissionType', 'PaymentTerms', 'PaymentMethod',
     'ArticleType', 'UnitOfMeasurement', 'MaterialType', 'MaterialFinish', 'PrintSides',
     'ColorCount', 'PrintMotif', 'DieCutType', 'AdhesiveStrip', 'Bundling', 'BoxType',
     'FillingType', 'RollType', 'ZipClosure', 'InlayType', 'PackagingType',
@@ -134,7 +134,7 @@ __all__ = [
 
     # Invoice
     'InvoiceItem', 'InvoiceItemCreate', 'InvoiceResponse', 'Invoice', 'InvoiceCreate',
-    'CreditNote', 'CreditNoteCreate', 'DunningProcess', 'DunningProcessCreate',
+    'CreditNote', 'CreditNoteCreate', 'DunningProcess', 'DunningProcessCreate', 'DunningRun',
     'CommissionPartner', 'CommissionPartnerCreate',
     'Commission', 'CommissionCreate',
     

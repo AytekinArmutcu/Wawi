@@ -139,7 +139,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 | `sales.py` | `sales` | Verkaufsanfragen, Angebote (inkl. Direktanlage, §5.1b), Auftragsbestätigungen, Laufzettel, Ordner, Konvertierungen, PDFs/E-Mails |
 | `purchase.py` | `purchase` | Einkaufsanfragen, Bestellungen, **Produktionsplan + Lieferungen** (samt Suche, alle Routen nur hier, seit 2026-09-25), `POST /price-calculations/webhook` |
 | `logistics.py` | `logistics` | Pickliste, Frachtgruppen, angemeldete Fracht, Lieferscheine, Lager-Pick, Transportdienstleister + Transport-Webhook |
-| `invoices.py` | `accounting`, `/commission…` → `commissions` | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen, Provisionen, E-Rechnung |
+| `invoices.py` | `accounting`, `/commission…` → `commissions` | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen samt Mahnlauf je Kunde (§5.6c), Provisionen, E-Rechnung |
 | `datev.py` | `accounting` | **DATEV-Export**: Buchungsstapel (Vorschau/Download), Debitorenliste |
 | `settings.py` | `settings`; die Nachschlage-GETs (`lese_router`) nur angemeldet (§5.8) | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln samt Auszug `/business-rules/forms`, Nummernkreise, DB-Reset |
 | `product_templates.py` | `settings`; die vier Lese-GETs (`lese_router`) nur angemeldet (§5.8) | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
@@ -1811,6 +1811,140 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
 > lautloser Ausfall ist keine Lösung: gesucht wird sonst nichts, weil niemand
 > den fehlenden Beleg vermisst (AUDIT.md #33).
 
+### 5.6c Mahnlauf je Kunde
+
+Seit 2026-10-20. Gemahnt wird je Kunde: **ein Brief** über alle Rechnungen,
+die gemahnt werden, nach den Mustern der Betreiberin („Zahlungserinnerung KD
+6507“, „Mahnung KD 7106“). Vorher war eine Mahnung ein Brief je Rechnung, mit
+Mahngebühr und Verzugszinsen.
+
+**Lauf und Mahnung.** Der Lauf (`dunning_runs`: `customer_id`,
+`customer_name`, `dunning_ids`, `invoice_ids`, `run_date`, `payment_deadline`,
+`level`, `created_by`, `created_at`) bündelt; je Rechnung entsteht weiter eine
+Mahnung (`dunning_processes`) mit eigener Stufe und MH-Nummer, verknüpft über
+`dunning_run_id`. Der Lauf hat **keine eigene Belegnummer** (die Muster tragen
+keine).
+
+| Endpunkt | |
+|---|---|
+| `POST /dunning-runs` | Rumpf `{customer_id, invoice_ids?}`; legt den Lauf an |
+| `GET /dunning-runs` | Liste, neueste zuerst, `?customer_id=`, Kappung wie §5.10; je Lauf `invoice_numbers` |
+| `GET /dunning-runs/{id}` | Lauf samt `dunnings` |
+| `GET /dunning-runs/{id}/pdf` | der Brief, `inline` |
+| `GET /dunning-processes/{id}/pdf` | gehört die Mahnung zu einem Lauf, **dessen** Brief; sonst derselbe Brief mit genau dieser Rechnung (Altbestand, Einzel-Endpunkt) |
+
+Alle am Router `invoices.py`, Modul `accounting` (`/dunning-runs` fällt nicht
+unter `commission_resolver`).
+
+**Was `POST /dunning-runs` mahnt** (`invoices.create_dunning_run`):
+- Ohne `invoice_ids` alle Rechnungen des Kunden aus `_ueberfaellig_filter`
+  (`sent`/`overdue`, fällig vor jetzt, kein Storno-Beleg – dieselbe Regel wie
+  Arbeitsliste und Zusammenfassung) mit offenem Betrag und einer nächsten
+  Stufe. Ein Endstand (§5.6a) kommt nie hinein.
+- Mit `invoice_ids` genau diese; ist eine nicht mahnbar (bezahlt, nicht
+  überfällig, alle Stufen durch, anderer Kunde), **400 mit ihrer Nummer** statt
+  sie still wegzulassen. `[]` ist ein 400, kein Kunde 404, keine mahnbare
+  Rechnung 400. IDs über `as_id`/`as_ids`.
+- Je Rechnung die nächste Stufe über `_naechste_stufe` (= `_get_next_dunning_level`,
+  dazu Ende bei „Rechtliche Schritte“, die nur der Einzel-Endpunkt setzt). Die
+  Arbeitsliste nutzt dieselbe Funktion, sonst böte der Dialog an, was der Lauf
+  ablehnt.
+- **Kein 6-Tage-Intervall** wie beim Einzel-Endpunkt: der Lauf entscheidet der
+  Mensch. Der Dialog fragt nach, wenn die Frist der letzten Mahnung noch läuft
+  (`can_create_dunning` falsch). **Wiederholungsschutz:** wurde eine der
+  Rechnungen vor weniger als 60 s gemahnt (`MAHNLAUF_WIEDERHOLSCHUTZ`), 409 –
+  ein Doppelklick legte sonst sofort Stufe 2 an. Je Kunde läuft ein Lauf zur
+  Zeit (`asyncio.Lock` im Prozess, `--workers 1` wie §5.8).
+- Mahnung mit `dunning_fee = 0`, `interest_amount = 0`, `days_overdue` = Tage
+  seit Fälligkeit zum Datum des Laufs (deutsche Kalendertage), `due_amount` =
+  Brutto (`invoice_gross`) minus `paid_amount`, dazu `paid_amount` als Stand
+  beim Anlegen, `payment_deadline` und `created_by` (ID). Die Rechnung geht von
+  `sent` auf `overdue`, bedingt (eine zwischendurch gebuchte Zahlung bleibt).
+- **MH-Nummern erst nach allen Prüfungen** (§5.3); erst die Mahnungen, dann
+  der Lauf – scheitert der letzte Schritt, fällt das PDF der Mahnungen auf den
+  Einzelbrief zurück.
+
+**Stufen als Zahl** (`models/enums.DUNNING_LEVEL_NUMBER`, einmal):
+Zahlungserinnerung 1, 1. Mahnung 2, 2. Mahnung 3, Letzte Mahnung 4,
+Rechtliche Schritte 5. `level` am Lauf ist die höchste Stufe darin. Die
+Oberfläche zeigt weiter die Beschriftungen (`accounting/dunning/mahnlauf.LEVEL_LABELS`).
+
+**Frist** = `run_date` + `DUNNING_INTERVAL_DAYS` (6), beim Anlegen am Lauf und
+an jeder Mahnung gespeichert. `run_date` ist der deutsche Kalendertag,
+gespeichert 00:00 UTC (`utils/liefertermine.als_speicherdatum`). Die
+Arbeitsliste liefert je Zeile `run_payment_deadline` für den Hinweis im
+Dialog – die Regel steht nicht im Browser.
+
+**Der Brief** (`services/templates/dunning.py`, die einzige Vorlage;
+`PDFService.generate_dunning_html(kontext)`, Kontext aus
+`invoices._mahnbrief_kontext`):
+- Logo rechts oben, unterstrichene Absenderzeile „Firmenname / Straße • PLZ
+  Ort“ (Firmenname in der Markenfarbe), Rechnungsanschrift des Kunden (Land
+  nur außerhalb Deutschlands, `utils/tax.country_code`), rechts „Ort, Datum“,
+  Titel, Brieftext, „**Kontoauszug** Konto : Kundennummer“, Tabelle,
+  Zahlungsaufforderung (fett), Gruß, Unterschrift, Fußzeile.
+- **Die Texte stehen einmal**, in `TEXTE` je Stufe; Stufe 1 und 2 wörtlich aus
+  den Mustern, Stufe 3 = Stufe 2, Stufe 4 „LETZTE MAHNUNG“ und 5 „MAHNUNG –
+  RECHTLICHE SCHRITTE“ mit dem Aufbau von 2 und je einem Satz nach der
+  Zahlungsaufforderung (der Betreiberin zur Prüfung vorgelegt). Nicht ohne
+  Rücksprache umformulieren.
+- Stufe 1: Spalten Datum, Beleg-Nr., Netto, MwSt, Brutto, Tage offen,
+  Mahnstufe; ab Stufe 2 ohne Netto und MwSt. Bei gemischten Stufen gelten
+  Titel, Text und Tabellenform der **höchsten**, die Spalte „Mahnstufe“ zeigt je
+  Zeile ihre eigene.
+- Netto/MwSt/Brutto je Rechnung aus `helpers/betraege.invoice_totals`, nie
+  selbst gerechnet (§7). „Tage offen“ und „bereits gezahlt“ von der Mahnung
+  (Stand beim Anlegen; Altbestand ohne `paid_amount` nimmt den der Rechnung):
+  der Brief ändert sich beim erneuten Öffnen nicht. Summenzeile fett; bei einer
+  Teilzahlung dazu „abzüglich bereits gezahlt“ und „Offener Betrag“.
+- Beträge deutsch **ohne Währungszeichen** (`number_de`, „10.361,37“).
+- **Keine Mahngebühr, keine Verzugszinsen.** `DUNNING_FEE_MAP` und die
+  Zinsrechnung bleiben am Einzel-Endpunkt `POST /dunning-processes` für
+  Altaufrufer; die Oberfläche benutzt ihn nicht mehr und zeigt keine Gebühr.
+- **Unterschrift:** fett „Firmenname Rechtsform“ (`company_info["name"]`),
+  darunter der anlegende Zugang als „Frau N. Okuslu“
+  (`dunning.unterzeichner_text`: Anrede, Initial, Nachname; ohne Anrede „Vorname
+  Nachname“). Aufgelöst beim Lesen über `created_by` (§5.11), Altbestand auch
+  über die E-Mail-Adresse.
+- **Fußzeile** dreispaltig, nur gesetzte Zeilen: Geschäftsführer, E Mail,
+  Handelsregister | Tel., Fax, IBAN, BIC/Swift | Bankverbindung, USt-Id-Nr.
+  (`vat_id`, sonst `tax_number`). Keine Kundenbetreuung, kein KTO/BLZ. Als
+  Running Element im Seitenrand (`position: running(fuss)`).
+- Alles escaped (Kunde, Anschrift, Belegnummer, Unterzeichner in der Vorlage,
+  Firmendaten in `set_company_info`). Notizen stehen nicht im Brief.
+
+**Anrede am Zugang.** `User.salutation` (`models/common.Anrede`: frau, herr,
+keine), gesetzt **nur** über `PATCH /users/me` (`auth._anrede_eingabe`: Groß/
+klein egal, leer → `None`, sonst 422) – nicht in `UserUpdate`, nicht im
+Mitarbeiterformular. Profilseite: Auswahl „Anrede“ (– / Frau / Herr) über der
+E-Mail-Signatur. `loeschen.mitarbeiter_pseudonym` leert sie, die Auskunft gibt
+`users` ohnehin ganz heraus.
+
+**Daten.** `dunning_runs` steht in `auskunft.KUNDE` (`customer_id`) und
+`MITARBEITER` (`created_by`, nur Belegkopf) und in `collections_to_clear`.
+Eine Rechnung mit Lauf ist nicht löschbar, weil schon ihre Mahnung
+`folgebelege_der_rechnung` sperrt. Kein Mailversand der Mahnung – es gibt
+keinen.
+
+**Oberfläche** (Buchhaltung → Mahnwesen, `accounting/DunningTab.js`): die
+überfälligen Rechnungen nach Kunde gruppiert (`dunning/mahnlauf.gruppiereNachKunde`,
+die Gruppe steht dort, wo ihre erste Rechnung in der Sortierung landet, §5.1a),
+je Kunde „Mahnlauf starten“. Der Dialog (`dunning/DunningRunModal.jsx`) hakt
+alle mahnbaren Rechnungen vor (Nummer, Datum, Brutto, Tage offen, nächste
+Stufe, Frist als Hinweis), fragt per `useConfirm`, wenn eine letzte Frist noch
+läuft, und öffnet nach dem Anlegen den Brief im neuen Tab. Der Knopf an einer
+Zeile (`create-dunning-btn-<id>`) öffnet denselben Dialog mit nur dieser
+Rechnung; der alte Einzeldialog mit Stufe und Gebühr ist weg. Darunter die
+Mahnläufe je Kunde (`dunning/DunningRunsList.jsx`: Datum, Stufe, Rechnungen,
+PDF).
+
+Tests: `tests/test_mahnlauf.py` (Vorlage je Stufe, Texte, Spalten, Summen,
+Teilzahlung, Signatur, Fußzeile, Escaping; API: Anlage, Frist, PDF, Stufe 2,
+Wiederholungsschutz, bezahlte Rechnung, Absagen, Altbestand, Anrede im
+Profil), `test_pdf_escaping::test_mahnung`, `test_belegbetraege`,
+`accounting/DunningTab.test.jsx`, `accounting/dunning/*.test.*`,
+`settings/ProfilePage.test.jsx`.
+
 ### 5.7 DATEV-Export
 
 Buchhaltung → **DATEV-Export**: Zeitraum wählen, Vorschau prüfen, herunterladen.
@@ -3377,6 +3511,7 @@ Felder, Weg durch die API mit PDF-Text über PyPDF2),
 `purchase_inquiries` · `purchase_orders` · `production_plan` · `running_sheets` ·
 `decorated_articles` · `packing_items` · `registered_freight` · `delivery_notes` ·
 `invoices` · `incoming_invoices` · `credit_notes` · `dunning_processes` ·
+`dunning_runs` (Mahnlauf je Kunde, §5.6c) ·
 `commissions` · `commission_partners` · `sent_emails` (Versandprotokoll, §5.9a) ·
 `product_templates` ·
 `product_template_versions` · `field_library` · `product_settings` ·
@@ -3457,7 +3592,8 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   liegen. `generate_pdf` gibt es nicht mehr; `tests/test_pdf_aufraeumen.py`
   sucht nach jeder Datei-Variante.
   Betroffen sind Angebot, AB, Bestellung, Laufzettel, Rechnung, Gutschrift,
-  Mahnung, Lieferschein und die Pickliste. Der Lieferschein baute sein HTML
+  Mahnung (der Brief des Mahnlaufs, §5.6c), Lieferschein und die Pickliste.
+  Der Lieferschein baute sein HTML
   bis 2026-10-20 als einziger Beleg selbst in der Route und rief `weasyprint`
   direkt; seitdem wie die anderen über `pdf_service` und `inline_pdf`
   (§5.15). **Echte Dateidownloads bleiben

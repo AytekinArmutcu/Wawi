@@ -54,6 +54,19 @@ class DunningLevel(str, Enum):
     LEGAL_ACTION = "legal_action"
 
 
+#: Die Mahnstufe als Zahl (CLAUDE.md 5.6c): so steht sie im Mahnbrief in der
+#: Spalte "Mahnstufe", und nach ihr richtet sich, welche Stufe in einem
+#: Mahnlauf die hoechste ist. Einmal hier, damit Router und Vorlage dieselbe
+#: Reihenfolge benutzen; die Oberflaeche zeigt weiter die Beschriftungen.
+DUNNING_LEVEL_NUMBER = {
+    "zahlungserinnerung": 1,
+    "first_reminder": 2,
+    "second_reminder": 3,
+    "final_notice": 4,
+    "legal_action": 5,
+}
+
+
 class CreditNoteReason(str, Enum):
     CANCELLATION = "cancellation"
     DISCOUNT = "discount"

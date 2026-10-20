@@ -6,6 +6,7 @@ from typing import Optional
 from datetime import datetime, timezone
 import uuid
 
+from .common import Anrede
 from .enums import UserRole
 
 
@@ -81,6 +82,9 @@ class User(BaseModel):
     #: Signatur unter Angebots- und AB-Mails (CLAUDE.md 5.9c). Leer: Name
     #: plus Firmendaten. Setzt nur der Nutzer selbst (`PATCH /users/me`).
     email_signature: Optional[str] = None
+    #: Anrede fuer die Unterschrift im Mahnbrief ("Frau N. Okuslu",
+    #: CLAUDE.md 5.6c). Setzt nur der Nutzer selbst (`PATCH /users/me`).
+    salutation: Anrede = None
     #: Gesetzt, wenn der Satz pseudonymisiert wurde (AUDIT.md #18). Er muss
     #: **im Modell stehen**: die Endpunkte haengen an einem `response_model`
     #: und stripten das Feld sonst wieder weg - dieselbe Falle wie bei
