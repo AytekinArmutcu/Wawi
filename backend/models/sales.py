@@ -1,12 +1,36 @@
 """
 Sales Models für das ERP-System (Verkaufsanfragen, Angebote)
 """
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 import uuid
 
 from .common import Attachment, ItemVariant, OrdnerAendern, OrdnerAnlegen, OrdnerBasis
+
+
+#: Hoechstlaenge der Kunden-Artikelnummer an einer Angebotsposition.
+KUNDEN_ARTIKELNUMMER_MAX = 60
+
+
+def kunden_artikelnummer(wert) -> Optional[str]:
+    """Die Artikelnummer des Kunden an einer Position, bereinigt - oder ``None``.
+
+    Freier Text (der Kunde vergibt sie, "6025HS/00"), aussen bereinigt,
+    hoechstens ``KUNDEN_ARTIKELNUMMER_MAX`` Zeichen; leer heisst "keine".
+    Steht nur auf dem Lieferschein, nicht auf AB und Rechnung (CLAUDE.md 5.15).
+    """
+    if wert is None:
+        return None
+    if not isinstance(wert, (str, int)) or isinstance(wert, bool):
+        raise ValueError("Die Kunden-Artikelnummer ist ein Text.")
+    text = str(wert).strip()
+    if not text:
+        return None
+    if len(text) > KUNDEN_ARTIKELNUMMER_MAX:
+        raise ValueError(
+            f"Die Kunden-Artikelnummer hat höchstens {KUNDEN_ARTIKELNUMMER_MAX} Zeichen.")
+    return text
 
 
 # ============================================================================
@@ -291,6 +315,11 @@ class QuoteItem(BaseModel):
     decorated_number: Optional[str] = None
     decoration_name: Optional[str] = None
     decorations: Optional[Dict[str, str]] = None
+
+    # Artikelnummer des Kunden. Laeuft mit der Position bis in die AB und
+    # steht nur auf dem Lieferschein (CLAUDE.md 5.15). Im Lesemodell ohne
+    # Pruefung; die schreibenden Wege pruefen ueber `kunden_artikelnummer`.
+    customer_article_number: Optional[str] = None
     
     # Sammelbestellung: Herkunftsdaten
     source_customer_id: Optional[str] = None
@@ -444,6 +473,9 @@ class SalesQuoteItemCreate(BaseModel):
     attachments: List[Attachment] = []
     group_id: Optional[str] = None
 
+    # Artikelnummer des Kunden (nur Lieferschein, CLAUDE.md 5.15)
+    customer_article_number: Optional[str] = None
+
     # Lagerware: Position kommt aus dem eigenen Lager statt aus einer Bestellung
     is_stock_item: bool = False
     stock_article_id: Optional[str] = None
@@ -454,6 +486,11 @@ class SalesQuoteItemCreate(BaseModel):
     template_id: Optional[str] = None
     template_version: Optional[int] = None
     template_values: Dict[str, Any] = {}
+
+    @field_validator("customer_article_number", mode="before")
+    @classmethod
+    def _kunden_artikelnummer(cls, v):
+        return kunden_artikelnummer(v)
 
 
 class SalesQuoteCreate(BaseModel):

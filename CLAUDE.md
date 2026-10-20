@@ -3239,6 +3239,132 @@ Falsches behauptet:
   „Bestätigt" ist der weitere Stand (§5.9a).
 - Altbestand: `python -m scripts.repair_bestellstatus` (Probelauf ohne `--apply`).
 
+### 5.15 Lieferschein-PDF
+
+Seit 2026-10-20 folgt `GET /api/delivery-notes/{id}/pdf` dem Muster der
+Betreiberin. Vorher baute die Route ein eigenes HTML (Absender und Notiz
+unescaped) mit Produktname, Artikelnummer, Menge und Einheit, ohne Logo,
+Spezifikation und Fußzeile. Vorlage `services/templates/delivery_note.py`,
+gebaut von `PDFService.generate_delivery_note_html(note, kontext)`; den
+Kontext lädt `routes/logistics._lieferschein_kontext`. Ausgeliefert über
+`inline_pdf`, der Abruf setzt den Lieferschein wie bisher auf „gedruckt“.
+
+**Aufbau** (von oben):
+
+- Logo rechts oben (`company_settings.logo_data`/`logo_url`, ohne Logo der
+  Firmenname wie auf der AB), links die kleine unterstrichene Absenderzeile
+  „Firma / Straße • PLZ Ort“ und darunter die Empfängeranschrift mit Land.
+- „LIEFERSCHEIN“ und drei umrandete Kästen:
+
+  | Kasten | Zeile | Quelle |
+  |---|---|---|
+  | 1 | Lieferschein-Nr., Lieferschein-Datum | `delivery_note_number`; `delivery_date`, sonst `created_at` |
+  | 2 | Bestellt von | Laufzettel über `rechnungsangaben` (`ordered_by`, sonst `contact_person`) |
+  | 2 | Bestellt am | Datum der AB (`confirmation_date`, sonst `created_at`) |
+  | 2 | Referenz | Laufzettel `customer_reference` |
+  | 3 | Kunden-Nr | `customers.customer_number` |
+  | 3 | Ust-Nr | `rechnungsangaben` (`vat_id`, sonst `tax_number`) – dieselbe Regel wie „USt-Nr.“ auf der Rechnung |
+
+  Leere Werte bleiben leer, die Zeile bleibt stehen.
+- Tabelle „Pos. / Menge / Art.-Nr. / Artikelbezeichnung“ und je Zeile ein
+  leeres Kästchen „OK“. Menge mit Tausenderpunkt (Lieferscheinzeile, sonst
+  `quantity_packed`/`quantity_production`). Art.-Nr. ist unsere
+  Artikelnummer: Zeile, Verpackungsposition, AB-Position, sonst
+  `article_number_7` der Variante im Produkt.
+- Die Bezeichnung: Produktname, die Spezifikation **wie auf der AB**
+  (`_build_item_specs`, deutsch, `show_alternatives=False`, mit Schmückungen
+  und Template-Werten), aber **ohne die Gewichtszeile** (`include_weight=False`
+  – sonst stünde das Gewicht zweimal). Dann „Bestellmenge“ (AB-Position,
+  `effective_quantity`), „Liefermenge“, abgesetzt „art. &lt;Kunden-Artikelnummer&gt;“
+  (nur wenn gesetzt), abgesetzt „Nettogewicht/1.000 Stück: X kg“
+  (`weight_per_1000` der AB-Position, sonst der Verpackungsposition,
+  `masszahl`) und „Warennummer“ (nur wenn gesetzt). Die Notiz der
+  Lieferscheinzeile steht darunter.
+- **Fracht** als letzte Position, wenn eine der beteiligten ABs Fracht
+  berechnet (`belegfracht`, Frei-Haus-Grenze eingerechnet wie Rechnung und AB,
+  §5.6b): Menge 1, Art.-Nr. „FKD“, „Frachtkosten per Spedition / auf Palette“,
+  bei reinen Paketen „Frachtkosten per Paketdienst“
+  (`pdf_service.frachtbezeichnung`). **Keine Beträge** – der Lieferschein
+  nennt keinen Preis.
+- Unter der Tabelle der feste Eigentumsvorbehalt, dann „Foliengewicht“
+  (Σ `weight_per_1000` × Liefermenge / 1000, „X kg netto“; ohne bekanntes
+  Gewicht leer statt „0 kg“) und „Versandeinheiten“ (`pdf_service.versandeinheiten`:
+  eine Einheit je `pallet_group_id`, sonst je Position; `palette_type`
+  euro/einweg → „Europalette“/„Einwegpalette“, `pack_type` paket → „Paket“,
+  ohne Angabe „Palette“ wie in Pickliste und Fracht-Formular), danach die
+  Notiz des Lieferscheins als „Bemerkung“ – außer dem internen Hinweis
+  „Automatisch erstellt aus Fracht …“ (`logistics_service.AUTO_NOTIZ`).
+- Fußzeile wie auf AB und Angebot (Firma, Anschrift, Kontakt;
+  Geschäftsführer, Register, USt-IdNr.; Bank).
+
+**Datenweg je Zeile.** Die Zeilen sind die des Lieferscheins (`items`).
+- **Verpackungsposition:** über `DeliveryNoteItem.packing_item_id`, das
+  `auto_create_delivery_note` seit 2026-10-20 setzt. Altbestand ohne das Feld
+  ordnet `logistics_service.lieferschein_zuordnung` unter den
+  `packing_item_ids` des Lieferscheins nach Positionsnummer, Produktname und
+  Artikelnummer zu, jeweils nur eindeutig. Die Positionsnummer allein ist die
+  der Bestellung und zwischen zwei Bestellungen nicht eindeutig; geraten wird
+  nicht.
+- **AB:** die eigene der Verpackungsposition (`order_confirmation_id`), sonst
+  die des Lieferscheins, sonst die der Bestellung (`find_confirmation_for_order`).
+- **AB-Position:** `ab_position_zur_verpackung` (AUDIT.md #67), dieselbe
+  Zuordnung wie die Rechnung. Ein Lieferschein ohne Verpackungspositionen,
+  aus einer AB angelegt, findet seine AB-Positionen über die Positionsnummer.
+- **Laufzettel** über das Angebot der AB (`laufzettel_zu_beleg`, §5.13),
+  sonst über die Verpackungsposition, sonst `running_sheet_id`.
+- **Produkte** (Warennummer, Artikelnummern) in einem `$in`-Zugriff.
+- Ohne Verpackung und AB (Fracht mit `content_description`) bleibt die Zeile
+  schlicht: Text und Menge.
+
+**Absender.** Beide Erzeuger (`POST /delivery-notes`,
+`auto_create_delivery_note`) lasen bis 2026-10-20 `db.settings` mit
+`{"type": "company"}` – die Sammlung gibt es nicht, der gespeicherte Absender
+blieb immer leer. Jetzt `logistics_service.absender_aus_firmendaten`
+(`company_settings`: Firmenname mit Rechtsform, Straße, PLZ, Ort, Land).
+Das PDF liest den Absender ohnehin **live** aus den Firmendaten (nur der
+Firmenname, wie auf der AB); die gespeicherten `sender_*` gelten nur, wenn
+es keine Firmendaten gibt. Die Empfängeranschrift ist die des Lieferscheins;
+fehlt sie ganz, die erste Lieferadresse des Kunden, sonst seine
+Rechnungsanschrift.
+
+**Anonym** (`is_anonymous`): kein Logo, keine Firmen-Fußzeile, die
+Absenderzeile allein aus `anonymous_sender_*` – fehlen die, bleibt sie leer,
+ein Rückfall auf unser Haus wäre genau, was verborgen werden soll. Das rote
+„ANONYMISIERT“ steht **nicht** mehr auf dem PDF (es geht an den Endkunden);
+die Lieferscheinliste (`DeliveryNoteTab`) zeigt es weiter.
+
+**Zwei neue Felder**, beide nur auf dem Lieferschein:
+
+| Feld | wo | Regel |
+|---|---|---|
+| `customs_tariff_number` „Warennummer (Zolltarif)“ | `Article`/`ArticleCreate`, Stammdaten → Produkte, Reiter „Details“ | nur Ziffern und Leerzeichen, höchstens 20 Zeichen, außen bereinigt, leer → `None`, sonst 422 (`models/article.warennummer`, Validator nur an `ArticleCreate`) |
+| `customer_article_number` „Kunden-Artikelnummer“ | Angebotsposition (`QuoteItem`, `SalesQuoteItemCreate`) | freier Text, höchstens 60 Zeichen, außen bereinigt, leer → `None` (`models/sales.kunden_artikelnummer`) |
+
+- `PUT /articles/{id}` setzt das ganze Produkt: die Oberfläche schickt das
+  geladene Produkt samt Feld mit (`useArticleDetail`), wer die API direkt
+  ruft, ebenfalls – sonst ist die Warennummer danach leer.
+- Die Kunden-Artikelnummer läuft mit der Position durch:
+  `build_quote_item` (`_QUOTE_ITEM_COPIED_FIELDS`), `convert-to-confirmation`
+  und `resolve_confirmation_items` kopieren die Angebotsposition ganz,
+  Duplizieren, Kopie für eine neue Bestellung und Sammelangebot ebenso. Die
+  `PUT`s von Angebot und AB (freier `dict`-Rumpf) bereinigen sie über
+  `sales._kunden_artikelnummern` (422 bei zu lang). Eingabe im
+  Neuanlage-Formular (`quote/form/QuotePositionForm`) und im
+  Bearbeiten-Modus von `QuoteItemCard` – damit auch auf der AB-Detailseite,
+  die dieselbe Karte nutzt; so lässt sie sich nach dem Anlegen der AB
+  nachtragen. Auch bei Lagerware: sie gehört zum Kundenauftrag.
+- **Nicht** auf AB-, Rechnungs- und Bestell-PDF (eigene Entscheidung): keine
+  dieser Vorlagen liest das Feld, und die Rechnungs-Vorbelegung übernimmt es
+  nicht. `tests/test_lieferschein_pdf.py` prüft AB und Rechnung.
+
+Tests: `tests/test_lieferschein_pdf.py` (Aufbau und Reihenfolge, Escaping,
+anonym, Fracht, Foliengewicht, Versandeinheiten, Zuordnung, Absender, beide
+Felder, Weg durch die API mit PDF-Text über PyPDF2),
+`tests/test_pdf_escaping.py::test_lieferschein`,
+`article-detail/ArticleDetailsTab.test.jsx`,
+`sales/quote/form/QuotePositionForm.test.jsx`,
+`sales/quote/QuoteItemCard.test.jsx`.
+
 ---
 
 ## 6. MongoDB-Collections
@@ -3331,7 +3457,10 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   liegen. `generate_pdf` gibt es nicht mehr; `tests/test_pdf_aufraeumen.py`
   sucht nach jeder Datei-Variante.
   Betroffen sind Angebot, AB, Bestellung, Laufzettel, Rechnung, Gutschrift,
-  Mahnung, Lieferschein und die Pickliste. **Echte Dateidownloads bleiben
+  Mahnung, Lieferschein und die Pickliste. Der Lieferschein baute sein HTML
+  bis 2026-10-20 als einziger Beleg selbst in der Route und rief `weasyprint`
+  direkt; seitdem wie die anderen über `pdf_service` und `inline_pdf`
+  (§5.15). **Echte Dateidownloads bleiben
   `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien und Frachtdokumente
   — die will niemand im Browser ansehen. **Kundendateien** (Druckdaten,
   Positionsanhänge) gehen seit 2026-10-13 für PDF und Bilder `inline` hinaus

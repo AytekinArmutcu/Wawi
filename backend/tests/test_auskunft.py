@@ -139,9 +139,9 @@ OHNE_PERSONENBEZUG = {
     "note_templates", "number_counters", "product_settings",
     "product_template_versions", "stock_articles",
     "transport_providers",
-    # `settings` wird nur gelesen (`{"type": "company"}` fuer den Briefkopf)
-    # und nirgends geschrieben - die Firmendaten des Betreibers, keine Angaben
-    # ueber eine andere Person.
+    # `settings` las bis 2026-10-20 der Lieferschein (`{"type": "company"}`),
+    # geschrieben wurde sie nie - die Sammlung gibt es nicht. Seitdem liest
+    # niemand mehr daraus; der Eintrag schadet nicht.
     "settings",
     # Ordner tragen nur einen Namen und den Ersteller; sie stehen bewusst
     # nicht in der Auskunft - ein Ordnername ist keine Angabe ueber die

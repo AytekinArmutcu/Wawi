@@ -1,12 +1,40 @@
 """
 Article Models für das ERP-System
 """
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
+import re
 import uuid
 
 from .enums import ArticleType, UnitOfMeasurement
+
+
+#: Hoechstlaenge der Warennummer (Zolltarifnummer). Die KN-Nummer hat acht,
+#: der TARIC zehn Stellen; mit Leerzeichen zur Gliederung ("3923 29 90")
+#: reichen 20 Zeichen.
+WARENNUMMER_MAX = 20
+_WARENNUMMER = re.compile(r"[0-9 ]+")
+
+
+def warennummer(wert) -> Optional[str]:
+    """Die Warennummer (Zolltarif) eines Produkts, bereinigt - oder ``None``.
+
+    Nur Ziffern und Leerzeichen, hoechstens ``WARENNUMMER_MAX`` Zeichen,
+    aussen bereinigt; leer heisst "keine". Alles andere ist ein
+    ``ValueError`` (in den Modellen ein 422). Steht auf dem Lieferschein
+    (CLAUDE.md 5.15).
+    """
+    if wert is None:
+        return None
+    text = str(wert).strip()
+    if not text:
+        return None
+    if len(text) > WARENNUMMER_MAX:
+        raise ValueError(f"Die Warennummer hat höchstens {WARENNUMMER_MAX} Zeichen.")
+    if not _WARENNUMMER.fullmatch(text):
+        raise ValueError("Die Warennummer besteht nur aus Ziffern und Leerzeichen.")
+    return text
 
 
 class ArticleVariant(BaseModel):
@@ -76,6 +104,10 @@ class Article(BaseModel):
     
     # Gewicht
     weight: Optional[float] = None
+
+    # Warennummer (Zolltarif), steht auf dem Lieferschein. Im Lesemodell ohne
+    # Pruefung - geprueft wird beim Schreiben (`ArticleCreate`).
+    customs_tariff_number: Optional[str] = None
     
     # Lieferant
     supplier_id: Optional[str] = None
@@ -113,6 +145,7 @@ class ArticleCreate(BaseModel):
     variants: List[ArticleVariant] = []
     unit_of_measurement: UnitOfMeasurement = UnitOfMeasurement.PIECE
     weight: Optional[float] = None
+    customs_tariff_number: Optional[str] = None
     supplier_id: Optional[str] = None
     purchase_price: Optional[float] = None
     sales_price: Optional[float] = None
@@ -126,3 +159,8 @@ class ArticleCreate(BaseModel):
     has_folds: bool = False
     has_flap: bool = False
     is_active: bool = True
+
+    @field_validator("customs_tariff_number", mode="before")
+    @classmethod
+    def _warennummer(cls, v):
+        return warennummer(v)

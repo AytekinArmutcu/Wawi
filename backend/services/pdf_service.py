@@ -1,7 +1,7 @@
 """
 PDF Service - Centralized PDF generation for all document types
 Supports: Invoices, Credit Notes, Sales Quotes, Purchase Orders, Order Confirmations,
-          Packing Lists, Running Sheets
+          Packing Lists, Running Sheets, Delivery Notes
 """
 import re
 from datetime import datetime, timedelta
@@ -13,7 +13,7 @@ from services.pdf_security import (
 )
 from utils.format import betrag, masszahl, money_de
 from utils.pricing import (approved_price_per_1000, compute_position_total,
-                           invoice_line_amounts, transport_lines)
+                           effective_quantity, invoice_line_amounts, transport_lines)
 
 
 # =========================================================================
@@ -66,6 +66,96 @@ FRACHT_TEXTE = {
 
 def fracht_texte(sprache: str) -> dict:
     return FRACHT_TEXTE.get(sprache) or FRACHT_TEXTE["de"]
+
+
+# =========================================================================
+# LIEFERSCHEIN (CLAUDE.md 5.15)
+# =========================================================================
+
+#: Versandeinheiten auf dem Lieferschein: Bezeichnung je Einheit, Mehrzahl,
+#: in dieser Reihenfolge. `palette_type` "euro"/"einweg" der Verpackungsposition.
+VERSANDEINHEITEN = (
+    ("euro", "Europalette", "Europaletten"),
+    ("einweg", "Einwegpalette", "Einwegpaletten"),
+    ("palette", "Palette", "Paletten"),
+    ("paket", "Paket", "Pakete"),
+)
+
+#: Die Art.-Nr. der Frachtposition auf dem Lieferschein (Muster der Betreiberin).
+FRACHT_ARTNR = "FKD"
+
+
+def _einheit_art(pi: dict) -> str:
+    """Art der Versandeinheit einer Verpackungsposition.
+
+    Ohne `pack_type` gilt Palette - dieselbe Vorgabe wie in Pickliste und
+    Fracht-Formular (`pack_type || 'palette'`).
+    """
+    if (pi.get("pack_type") or "palette") == "paket":
+        return "paket"
+    typ = pi.get("palette_type")
+    return typ if typ in ("euro", "einweg") else "palette"
+
+
+def versandeinheiten(verpackung: list) -> str:
+    """Versandeinheiten aus den Verpackungspositionen: "1 Europalette",
+    "2 Europaletten, 3 Pakete".
+
+    Eine Einheit ist eine Paletten-Gruppe (`pallet_group_id`: was auf eine
+    physische Palette kommt); eine Position ohne Gruppe ist ihre eigene
+    Einheit. Die Art kommt von der ersten Position der Gruppe.
+    """
+    einheiten: dict = {}
+    for pi in verpackung or []:
+        if not isinstance(pi, dict):
+            continue
+        schluessel = pi.get("pallet_group_id") or f"position:{pi.get('id')}"
+        einheiten.setdefault(schluessel, _einheit_art(pi))
+    teile = []
+    for art, einzahl, mehrzahl in VERSANDEINHEITEN:
+        anzahl = sum(1 for a in einheiten.values() if a == art)
+        if anzahl:
+            teile.append(f"{anzahl} {einzahl if anzahl == 1 else mehrzahl}")
+    return ", ".join(teile)
+
+
+def frachtbezeichnung(verpackung: list) -> list:
+    """Bezeichnung der Frachtposition nach Versandart, als Zeilen.
+
+    Nur Pakete: "per Paketdienst"; sonst (auch ohne Angabe) "per Spedition"
+    mit "auf Palette" darunter, wie im Muster.
+    """
+    arten = {_einheit_art(pi) for pi in verpackung or [] if isinstance(pi, dict)}
+    if arten and arten <= {"paket"}:
+        return ["Frachtkosten per Paketdienst"]
+    return ["Frachtkosten per Spedition", "auf Palette"]
+
+
+def _datum_text(value) -> str:
+    """TT.MM.JJJJ oder leer - ohne Rueckfall auf "heute" wie `_safe_date`."""
+    if not value:
+        return ""
+    if isinstance(value, datetime):
+        return value.strftime("%d.%m.%Y")
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%d.%m.%Y")
+    except (TypeError, ValueError):
+        return ""
+
+
+def _menge_text(value) -> str:
+    """8100 -> "8.100" (deutscher Tausenderpunkt)."""
+    try:
+        return f"{int(value or 0):,}".replace(",", ".")
+    except (TypeError, ValueError):
+        return ""
+
+
+def _zahl(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 class PDFService:
@@ -126,8 +216,10 @@ class PDFService:
             g = lambda *keys: esc(next((company_settings.get(k) for k in keys
                                         if company_settings.get(k)), ''))
             self.company_info = {
-                "name": esc(f"{company_settings.get('company_name', 'Business Central')} "
-                            f"{company_settings.get('legal_form', '')}".strip()),
+                # `or`, nicht der Vorgabewert von `get`: ein gespeichertes `None`
+                # stand sonst als "Firma None" in der Fusszeile (bis 2026-10-20).
+                "name": esc(f"{company_settings.get('company_name') or 'Business Central'} "
+                            f"{company_settings.get('legal_form') or ''}".strip()),
                 "company_name": g('company_name') or esc('Business Central'),
                 "street": g('street'),
                 "address": g('street'),
@@ -473,10 +565,13 @@ class PDFService:
         finish_map: dict, sides_map: dict,
         include_delivery_time: bool = False,
         show_alternatives: bool = True,
+        include_weight: bool = True,
     ) -> list:
         """Build product specification lines for a position/item.
 
         Returns a list of spec strings to be joined with <br>.
+        ``include_weight=False`` laesst die Zeile "X kg/1000" weg - der
+        Lieferschein nennt das Gewicht in einer eigenen Zeile am Ende.
         """
         specs = []
         decorations = item.get('decorations') or {}
@@ -495,7 +590,7 @@ class PDFService:
 
         # 2. Weight per 1000
         weight = item.get('weight_per_1000')
-        if weight:
+        if weight and include_weight:
             specs.append(f"{esc(masszahl(weight))} kg/1000")
 
         # 3. Material + thickness
@@ -1677,6 +1772,173 @@ class PDFService:
 
         return pl_tpl.render(
             packing_list=packing_list, items_html=items_html, packed_at=packed_at,
+        )
+
+    # =====================================================================
+    # DELIVERY NOTE PDF (CLAUDE.md 5.15)
+    # =====================================================================
+
+    def generate_delivery_note_html(self, note: dict, kontext: dict = None) -> str:
+        """HTML des Lieferscheins - keine Preise, Aufbau nach dem Muster.
+
+        ``note`` ist der Lieferschein, ``kontext`` baut der Router
+        (`routes/logistics.py::_lieferschein_kontext`) aus Kunde, AB,
+        Laufzettel und Verpackungspositionen. Alle Werte sind roh, escaped wird
+        hier:
+
+        * ``absender``/``empfaenger``: ``name``, ``strasse``, ``plz``, ``ort``,
+          ``land``;
+        * ``kopf``: ``kunden_nr``, ``ust_nr``, ``bestellt_von``,
+          ``bestellt_am`` (Datum), ``referenz``;
+        * ``positionen``: je Lieferscheinzeile ``{"zeile", "verpackung",
+          "ab_position", "produkt"}`` - die drei letzten duerfen fehlen;
+        * ``verpackung``: alle Verpackungspositionen (Versandeinheiten,
+          Versandart der Fracht);
+        * ``fracht``: was der Kunde an Fracht bezahlt (`belegfracht`); ueber 0
+          steht eine Frachtposition ohne Betrag am Ende.
+
+        Die Spezifikation einer Position steht wie auf der AB
+        (`_build_item_specs`, deutsch, mit Schmueckungen und Template-Werten
+        aus `set_templates_data`), nur ohne die Gewichtszeile: die steht als
+        "Nettogewicht/1.000 Stück" weiter unten.
+        """
+        from .templates import delivery_note as dn_tpl
+        from services.logistics_service import AUTO_NOTIZ
+
+        kontext = kontext or {}
+        anonym = bool(note.get("is_anonymous"))
+        primary = PRIMARY_COLOR
+
+        translations = self._build_translations("de")
+        finish_map = self._get_finish_map("de")
+        sides_map = self._get_sides_map("de")
+
+        items_html = ""
+        pos_counter = 0
+        gewicht_kg = 0.0
+        gewicht_bekannt = False
+        ok_zelle = '<td class="ok">OK<span class="kaestchen"></span></td>'
+
+        for eintrag in kontext.get("positionen") or []:
+            zeile = eintrag.get("zeile") or {}
+            pi = eintrag.get("verpackung") or {}
+            ab_pos = eintrag.get("ab_position") or {}
+            produkt = eintrag.get("produkt") or {}
+            pos_counter += 1
+
+            menge = zeile.get("quantity")
+            if not menge and pi:
+                menge = pi.get("quantity_packed") or pi.get("quantity_production")
+            menge = int(_zahl(menge) or 0)
+
+            name = zeile.get("article_name") or ab_pos.get("article_name") or pi.get("article_name") or ""
+            artnr = (zeile.get("variant_number") or pi.get("variant_number")
+                     or ab_pos.get("variant_number") or "")
+            if not artnr:
+                variant_id = pi.get("variant_id") or ab_pos.get("variant_id")
+                artnr = next((v.get("article_number_7") or "" for v in produkt.get("variants") or []
+                              if variant_id and v.get("id") == variant_id), "")
+
+            zeilen = [f"<div>{esc(name)}</div>"]
+            quelle = ab_pos or pi
+            if quelle:
+                specs = self._build_item_specs(
+                    quelle, translations, "de", finish_map, sides_map,
+                    include_delivery_time=False, show_alternatives=False,
+                    include_weight=False,
+                )
+                zeilen += [f"<div>{spec}</div>" for spec in specs]
+                if ab_pos:
+                    zeilen.append(f"<div>Bestellmenge: {_menge_text(effective_quantity(ab_pos))} Stück</div>")
+                zeilen.append(f"<div>Liefermenge: {_menge_text(menge)} Stück</div>")
+
+                kunden_nr = ab_pos.get("customer_article_number")
+                if kunden_nr:
+                    zeilen.append(f'<div class="abstand">art. {esc(kunden_nr)}</div>')
+
+                gewicht = _zahl(ab_pos.get("weight_per_1000") or pi.get("weight_per_1000"))
+                warennr = produkt.get("customs_tariff_number")
+                block = []
+                if gewicht:
+                    gewicht_bekannt = True
+                    gewicht_kg += gewicht * menge / 1000
+                    block.append(f"<div>Nettogewicht/1.000 Stück: {esc(masszahl(gewicht))} kg</div>")
+                if warennr:
+                    block.append(f"<div>Warennummer: {esc(warennr)}</div>")
+                if block:
+                    zeilen.append(f'<div class="abstand">{"".join(block)}</div>')
+
+            if zeile.get("notes"):
+                zeilen.append(f'<div class="abstand">{esc_multiline(zeile.get("notes"))}</div>')
+
+            items_html += (
+                f"<tr><td>{pos_counter}</td><td>{_menge_text(menge)}</td>"
+                f'<td class="artnr">{esc(artnr)}</td><td>{"".join(zeilen)}</td>{ok_zelle}</tr>'
+            )
+
+        # Frachtposition: nur der Hinweis, dass Fracht berechnet wird - die
+        # Betraege stehen auf der Rechnung, nicht auf dem Lieferschein.
+        fracht = _zahl(kontext.get("fracht")) or 0.0
+        if fracht > 0:
+            pos_counter += 1
+            bezeichnung = "".join(f"<div>{esc(z)}</div>"
+                                  for z in frachtbezeichnung(kontext.get("verpackung")))
+            items_html += (
+                f'<tr><td>{pos_counter}</td><td>1</td><td class="artnr">{FRACHT_ARTNR}</td>'
+                f"<td>{bezeichnung}</td>{ok_zelle}</tr>"
+            )
+
+        # Absenderzeile: unser Haus aus den Firmendaten, anonym der Absender
+        # des Lieferscheins. Welcher es ist, entscheidet der Router.
+        absender = kontext.get("absender") or {}
+        ort = " ".join(filter(None, [esc(absender.get("plz")), esc(absender.get("ort"))]))
+        adresse = " • ".join(filter(None, [esc(absender.get("strasse")), ort]))
+        absender_name = esc(absender.get("name"))
+        if absender_name:
+            klasse = "" if anonym else ' class="firma"'
+            trenner = " /" if adresse else ""
+            absenderzeile = f"<span{klasse}>{absender_name}{trenner}</span> {adresse}".strip()
+        else:
+            absenderzeile = adresse
+
+        empfaenger = kontext.get("empfaenger") or {}
+        plz_ort = " ".join(filter(None, [esc(empfaenger.get("plz")), esc(empfaenger.get("ort"))]))
+        empfaenger_html = "<br>".join(filter(None, [
+            esc(empfaenger.get("name")), esc(empfaenger.get("strasse")), plz_ort,
+            esc(empfaenger.get("land")),
+        ]))
+
+        kopf_roh = kontext.get("kopf") or {}
+        kopf = {
+            "kunden_nr": esc(kopf_roh.get("kunden_nr")),
+            "ust_nr": esc(kopf_roh.get("ust_nr")),
+            "bestellt_von": esc(kopf_roh.get("bestellt_von")),
+            "bestellt_am": esc(_datum_text(kopf_roh.get("bestellt_am"))),
+            "referenz": esc(kopf_roh.get("referenz")),
+        }
+
+        # Die Notiz des Lieferscheins steht unten - ausser dem internen Hinweis
+        # eines aus der Fracht erzeugten Lieferscheins (`AUTO_NOTIZ`).
+        notiz = note.get("notes") or ""
+        bemerkung_html = "" if (not notiz or notiz.startswith(AUTO_NOTIZ)) else esc_multiline(notiz)
+
+        foliengewicht = (f"{esc(masszahl(round(gewicht_kg, 2)))} kg netto"
+                         if gewicht_bekannt else "")
+
+        return dn_tpl.render(
+            nummer=esc(note.get("delivery_note_number")),
+            datum=esc(_datum_text(note.get("delivery_date") or note.get("created_at"))),
+            kopf=kopf,
+            absenderzeile=absenderzeile,
+            empfaenger_html=empfaenger_html,
+            items_html=items_html,
+            foliengewicht=foliengewicht,
+            versandeinheiten=esc(versandeinheiten(kontext.get("verpackung"))),
+            bemerkung_html=bemerkung_html,
+            logo_html="" if anonym else self._extract_company_display(primary)["logo_html"],
+            company_info=self.company_info,
+            anonym=anonym,
+            primary=primary,
         )
 
     # =====================================================================
