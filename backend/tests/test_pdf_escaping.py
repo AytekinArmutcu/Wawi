@@ -315,19 +315,18 @@ def test_bestellung():
 
 
 def test_mahnung():
-    mahnung = {
-        "dunning_number": f"MH-2026-00001{PAYLOAD}",
-        "dunning_level": 1,
-        "notes": f"Mahntext{PAYLOAD}",
-        "fee": 5.0,
+    """Der Mahnbrief eines Mahnlaufs (CLAUDE.md 5.6c): Kunde, Belegnummer,
+    Unterzeichner und Firmendaten."""
+    kontext = {
+        "kunde": {**_kunde(), "customer_number": f"K{PAYLOAD}"},
+        "zeilen": [{"datum": "2026-01-01", "beleg_nr": f"AR-2026-00001{PAYLOAD}",
+                    "netto": 100.0, "steuer": 19.0, "brutto": 119.0, "bezahlt": 0,
+                    "tage_offen": 30, "stufe": 2}],
+        "datum": "2026-02-01", "frist": "2026-02-07",
+        "unterzeichner": {"salutation": "frau", "first_name": f"Vor{PAYLOAD}",
+                          "last_name": f"Nach{PAYLOAD}"},
     }
-    rechnung = {
-        "invoice_number": f"AR-2026-00001{PAYLOAD}",
-        "items": [_position()],
-        "invoice_date": "2026-01-01",
-        "due_date": "2026-01-31",
-    }
-    _pruefe(_service().generate_dunning_html(mahnung, rechnung, _kunde()), "Mahnung")
+    _pruefe(_service().generate_dunning_html(kontext), "Mahnung")
 
 
 def test_laufzettel():

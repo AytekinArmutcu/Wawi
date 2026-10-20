@@ -74,8 +74,13 @@ def test_varianten_vk_im_angebot():
 
 def test_gutschrift_und_mahnung_deutsch():
     """Gutschrift-Summen standen als "1234.50 €", die Mahnung als
-    "1,234.50 EUR" - englische Schreibweise auf einem deutschen Brief."""
+    "1,234.50 EUR" - englische Schreibweise auf einem deutschen Brief.
+
+    Der Mahnbrief (CLAUDE.md 5.6c) schreibt seine Betraege wie das Muster der
+    Betreiberin ohne Waehrungszeichen ("10.361,37") - deutsch ueber
+    `number_de`, die Zahl hinter `betrag`."""
     from services.templates import credit_note, dunning
-    for modul in (credit_note, dunning):
-        quelle = Path(modul.__file__).read_text(encoding="utf-8")
-        assert "betrag(" in quelle, modul.__name__
+    assert "betrag(" in Path(credit_note.__file__).read_text(encoding="utf-8")
+    quelle = Path(dunning.__file__).read_text(encoding="utf-8")
+    assert "number_de(" in quelle
+    assert "€" not in quelle and "EUR" not in quelle

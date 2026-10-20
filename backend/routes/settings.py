@@ -726,7 +726,7 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
         "purchase_inquiries", "purchase_orders", "purchase_quotes",
         "running_sheets", "decorated_articles",
         "invoices", "credit_notes", "incoming_invoices",
-        "dunning_processes", "commissions", "commission_partners",
+        "dunning_processes", "dunning_runs", "commissions", "commission_partners",
         "shipments", "packing_lists", "goods_receipts",
         "transport_providers", "transport_calculations",
         "order_confirmations", "production_plan",

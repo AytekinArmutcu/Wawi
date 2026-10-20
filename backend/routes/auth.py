@@ -402,9 +402,29 @@ def _signatur_eingabe(wert):
     return wert or None
 
 
+#: Erlaubte Anreden eines Zugangs - dieselben Schluessel wie am
+#: Ansprechpartner (`models/common.Anrede`).
+ANREDEN = ("frau", "herr", "keine")
+
+
+def _anrede_eingabe(wert):
+    """``salutation`` aus dem Rumpf: ``frau``/``herr``/``keine`` (Gross/klein
+    egal) oder ``None``; leer heisst ``None``, alles andere 422."""
+    if wert is None:
+        return None
+    if not isinstance(wert, str):
+        raise HTTPException(status_code=422, detail="Die Anrede muss Text sein")
+    wert = wert.strip().lower()
+    if not wert:
+        return None
+    if wert not in ANREDEN:
+        raise HTTPException(status_code=422, detail="Anrede: erlaubt sind Frau, Herr oder keine")
+    return wert
+
+
 @router.patch("/users/me", response_model=User)
 async def update_own_profile(data: dict = Body(...), current_user: User = Depends(get_current_user)):
-    """Den eigenen Namen und die eigene E-Mail-Signatur aendern - ohne Admin-Recht.
+    """Den eigenen Namen, die Anrede und die E-Mail-Signatur aendern - ohne Admin-Recht.
 
     Die Profilseite schickte dafuer `PUT /users/{id}`; fuer einen Mitarbeiter
     endete jedes Speichern in einem 403 (AUDIT.md #22). Rolle, Rechte,
@@ -414,12 +434,17 @@ async def update_own_profile(data: dict = Body(...), current_user: User = Depend
     ``email_signature`` steht unter Angebots- und AB-Mails (CLAUDE.md 5.9c);
     ``null`` oder leer loescht sie, dann gilt der Rueckfall aus Name und
     Firmendaten.
+
+    ``salutation`` steht in der Unterschrift des Mahnbriefs (CLAUDE.md 5.6c):
+    "Frau N. Okuslu"; ``null`` oder leer loescht sie, dann "Vorname Nachname".
     """
     db = get_db()
     erlaubt = {"first_name", "last_name"}
     update = {k: v for k, v in data.items() if k in erlaubt and isinstance(v, str)}
     if "email_signature" in data:
         update["email_signature"] = _signatur_eingabe(data["email_signature"])
+    if "salutation" in data:
+        update["salutation"] = _anrede_eingabe(data["salutation"])
     if not update:
         raise HTTPException(status_code=400, detail="Nichts zu aendern")
 

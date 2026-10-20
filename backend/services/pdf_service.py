@@ -1035,27 +1035,34 @@ class PDFService:
     # DUNNING LETTER PDF
     # =====================================================================
 
-    def generate_dunning_html(self, dunning: dict, invoice: dict, customer_data: dict = None) -> str:
-        """Generate HTML for dunning letter PDF"""
+    def generate_dunning_html(self, kontext: dict) -> str:
+        """HTML des Mahnbriefs (CLAUDE.md 5.6c) - ein Brief je Mahnlauf.
+
+        ``kontext`` baut der Router (`routes/invoices.py::_mahnbrief_kontext`):
+        ``kunde`` (roh), ``zeilen`` (je Rechnung Datum, Beleg-Nr., Netto, MwSt,
+        Brutto, bereits gezahlt, Tage offen, Stufe), ``datum``, ``frist`` und
+        ``unterzeichner`` (der anlegende Zugang). Escaped wird in der Vorlage;
+        die Firmendaten sind es seit `set_company_info` schon.
+        """
         from .templates import dunning as dunning_tpl
-        customer_name, customer_address = self._format_customer(customer_data)
         primary = PRIMARY_COLOR
         cd = self._extract_company_display(primary)
-
+        firma = {
+            "company_name": cd["company_name"],
+            "street": cd["company_street"],
+            "plz_city": cd["company_plz_city"],
+            "city": self.company_info.get("city") or "",
+            "logo_html": cd["logo_html"],
+            "info": self.company_info,
+        }
         return dunning_tpl.render(
-            dunning=dunning,
-            invoice=invoice,
-            customer_name=customer_name,
-            customer_address=customer_address,
+            firma=firma,
+            kunde=kontext.get("kunde"),
+            zeilen=kontext.get("zeilen") or [],
+            datum=kontext.get("datum"),
+            frist=kontext.get("frist"),
+            unterzeichner=kontext.get("unterzeichner"),
             primary=primary,
-            company_name=cd["company_name"],
-            company_street=cd["company_street"],
-            company_plz_city=cd["company_plz_city"],
-            company_phone=cd["company_phone"],
-            company_fax=cd["company_fax"],
-            company_email=cd["company_email"],
-            logo_html=cd["logo_html"],
-            company_info=self.company_info,
         )
 
     # =====================================================================

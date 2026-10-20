@@ -426,6 +426,17 @@ class DunningProcess(BaseModel):
     notes: Optional[str] = None
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    # Mahnlauf je Kunde (CLAUDE.md 5.6c). Altbestand und der Einzel-Endpunkt
+    # `POST /dunning-processes` lassen alle drei leer.
+    #: Der Lauf, in dem diese Mahnung steht - sein Brief ist auch ihr PDF.
+    dunning_run_id: Optional[str] = None
+    #: Zahlungsfrist des Briefs, beim Anlegen gespeichert: das PDF zeigt
+    #: spaeter dasselbe Datum.
+    payment_deadline: Optional[datetime] = None
+    #: Was beim Anlegen schon bezahlt war (`invoice.paid_amount`). Der Brief
+    #: ist ein Kontoauszug zum Datum des Laufs; eine spaetere Zahlung aendert
+    #: ihn nicht.
+    paid_amount: Optional[float] = None
 
 
 class DunningProcessCreate(BaseModel):
@@ -433,6 +444,31 @@ class DunningProcessCreate(BaseModel):
     dunning_level: DunningLevel
     dunning_fee: Betrag = 0.0
     notes: Optional[str] = None
+
+
+class DunningRun(BaseModel):
+    """Ein Mahnlauf: **ein** Brief an einen Kunden ueber alle Rechnungen, die
+    darin gemahnt werden (CLAUDE.md 5.6c).
+
+    Der Lauf traegt keine eigene Belegnummer - die Mahnungen darin
+    (`dunning_processes`, je Rechnung eine) behalten ihre MH-Nummer. Kein
+    Betrag am Lauf: die Zahlen kommen beim Drucken aus den Rechnungen
+    (`helpers/betraege.invoice_totals`) und aus den Mahnungen.
+    """
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    customer_id: str
+    customer_name: Optional[str] = None
+    dunning_ids: List[str] = Field(default_factory=list)
+    invoice_ids: List[str] = Field(default_factory=list)
+    #: Datum des Briefs (deutscher Kalendertag, 00:00 UTC gespeichert).
+    run_date: datetime
+    #: `run_date` + `DUNNING_INTERVAL_DAYS`.
+    payment_deadline: datetime
+    #: Die hoechste Stufe im Lauf - nach ihr richten sich Titel, Text und
+    #: Tabellenform des Briefs.
+    level: DunningLevel
+    created_by: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class CommissionPartner(BaseModel):

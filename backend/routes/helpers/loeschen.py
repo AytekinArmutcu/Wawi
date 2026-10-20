@@ -279,6 +279,8 @@ def mitarbeiter_pseudonym(user: dict) -> dict:
         "phone": None,
         # Die Signatur der Kundenmails traegt Name und Durchwahl (CLAUDE.md 5.9c).
         "email_signature": None,
+        # Steht in der Unterschrift des Mahnbriefs (CLAUDE.md 5.6c).
+        "salutation": None,
         "is_active": False,
         "password_hash": hash_password(secrets.token_urlsafe(32)),
         "geloescht_am": _jetzt(),

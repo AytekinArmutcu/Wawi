@@ -35,6 +35,8 @@ SAMMLUNGEN = {
     "sales_inquiries", "sales_quotes", "order_confirmations", "purchase_inquiries",
     "purchase_orders", "invoices", "incoming_invoices", "credit_notes",
     "dunning_processes", "delivery_notes",
+    # Mahnlauf je Kunde (CLAUDE.md 5.6c) - sortiert neueste zuerst.
+    "dunning_runs",
 }
 
 

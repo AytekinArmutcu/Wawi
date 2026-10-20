@@ -5,6 +5,7 @@ import { Textarea } from '../ui/textarea';
 import { useToast } from '../../hooks/use-toast';
 import { User, Mail, Lock, Save } from 'lucide-react';
 import AuskunftButton from '../shared/AuskunftButton';
+import { SALUTATIONS } from '../shared/contactLabels';
 import { initialen } from '../../utils/sessionUser';
 
 const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
@@ -27,6 +28,8 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
   const [email, setEmail] = useState('');
   // Die E-Mail-Signatur (CLAUDE.md §5.9c) kommt aus demselben Abruf.
   const [signatur, setSignatur] = useState('');
+  // Die Anrede steht in der Unterschrift des Mahnbriefs (CLAUDE.md §5.6c).
+  const [anrede, setAnrede] = useState('');
   useEffect(() => {
     if (!user?.id) return;
     let abgebrochen = false;
@@ -35,6 +38,7 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
         if (abgebrochen) return;
         setEmail(res.data?.email || '');
         setSignatur(res.data?.email_signature || '');
+        setAnrede(res.data?.salutation || '');
       })
       .catch(() => { /* Ohne Adresse bleibt das Feld leer - kein Grund fuer einen Fehler. */ });
     return () => { abgebrochen = true; };
@@ -52,9 +56,11 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
       const res = await apiClient.patch('/users/me', {
         first_name: profileForm.first_name,
         last_name: profileForm.last_name,
-        email_signature: signatur.trim() ? signatur : null
+        email_signature: signatur.trim() ? signatur : null,
+        salutation: anrede || null
       });
       setSignatur(res.data?.email_signature || '');
+      setAnrede(res.data?.salutation || '');
       if (onUserUpdate) onUserUpdate({ first_name: profileForm.first_name, last_name: profileForm.last_name });
       toast({ title: "Erfolg", description: "Profil gespeichert" });
     } catch (error) {
@@ -159,6 +165,22 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
                   data-testid="profile-last-name"
                 />
               </div>
+            </div>
+            <div>
+              <label className="form-label" htmlFor="profile-salutation">Anrede</label>
+              <select
+                id="profile-salutation"
+                value={anrede}
+                onChange={(e) => setAnrede(e.target.value)}
+                className="w-full border border-gray-300 rounded-md px-3 py-2"
+                data-testid="profile-salutation"
+              >
+                <option value="">–</option>
+                {SALUTATIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+              </select>
+              <p className="text-xs text-gray-500 mt-1">
+                Steht in der Unterschrift des Mahnbriefs („Frau N. Muster“); ohne Anrede Vor- und Nachname.
+              </p>
             </div>
             <div>
               <label className="form-label" htmlFor="profile-email-signature">E-Mail-Signatur</label>
