@@ -13,7 +13,8 @@ import os
 import weasyprint
 from pymongo import ReturnDocument
 
-from services.pdf_security import esc, esc_multiline, restricted_url_fetcher
+from services.pdf_security import esc, restricted_url_fetcher
+from utils.format import kunden_anzeige
 from utils.uploads import (
     FREIGHT_DOC_DIR, datei_entfernen, lese_begrenzt, pfad_im_verzeichnis, pruefe_upload,
 )
@@ -34,10 +35,15 @@ from .helpers import (
     find_confirmation_for_order, nutzer_label, mit_namen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
+    ab_position_zur_verpackung, ab_zur_verpackung, belegfracht, inline_pdf,
+    lade_abs_zur_verpackung, lade_bestellpositionen, laufzettel_zu_beleg,
+    load_templates_for_items, rechnungsangaben,
 )
 from services.logistics_service import (
     ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
+    absender_aus_firmendaten,
     auto_create_delivery_note,
+    lieferschein_zuordnung,
     cancel_lager_plan,
     correct_stock_quantity,
     enrich_packing_items_with_shipping_info,
@@ -1122,15 +1128,13 @@ async def create_delivery_note(data: DeliveryNoteCreate, current_user: User = De
             if not data.recipient_country:
                 data.recipient_country = rs.get("delivery_country")
 
-    # Get company info for sender
-    company = await db.settings.find_one({"type": "company"}, {"_id": 0})
-    if company and not data.sender_name:
-        cd = company.get("data", {})
-        data.sender_name = cd.get("name")
-        data.sender_address = cd.get("address")
-        data.sender_zip = cd.get("zip")
-        data.sender_city = cd.get("city")
-        data.sender_country = cd.get("country", "Deutschland")
+    # Absender aus den Firmendaten, wenn das Formular keinen mitbringt. Bis
+    # 2026-10-20 stand hier `db.settings` - die Sammlung gibt es nicht.
+    if not data.sender_name:
+        company = await db.company_settings.find_one({}, {"_id": 0})
+        if company:
+            for feld, wert in absender_aus_firmendaten(company).items():
+                setattr(data, feld, wert)
 
     note = DeliveryNote(**data.dict(), delivery_note_number=number, created_by=current_user.id, status="erstellt")
     await db.delivery_notes.insert_one(note.dict())
@@ -1166,88 +1170,174 @@ async def delete_delivery_note(note_id: str, current_user: User = Depends(get_cu
     return {"message": "Deleted"}
 
 
+def _lieferschein_absender(note: dict, company: dict | None) -> dict:
+    """Wer auf der Absenderzeile steht (CLAUDE.md 5.15).
+
+    Anonym: ausschliesslich der anonyme Absender des Lieferscheins - fehlt er,
+    bleibt die Zeile leer. Ein Rueckfall auf unser Haus hiesse, genau das zu
+    zeigen, was der anonyme Lieferschein verbergen soll.
+
+    Sonst die Firmendaten, live gelesen (wie der Absender auf der AB nur der
+    Firmenname, ohne Rechtsform); ohne Firmendaten der beim Anlegen
+    gespeicherte Absender.
+    """
+    if note.get("is_anonymous"):
+        return {"name": note.get("anonymous_sender_name"), "strasse": note.get("anonymous_sender_address"),
+                "plz": note.get("anonymous_sender_zip"), "ort": note.get("anonymous_sender_city"),
+                "land": note.get("anonymous_sender_country")}
+    if company:
+        return {"name": company.get("company_name"), "strasse": company.get("street"),
+                "plz": company.get("postal_code"), "ort": company.get("city"),
+                "land": company.get("country")}
+    return {"name": note.get("sender_name"), "strasse": note.get("sender_address"),
+            "plz": note.get("sender_zip"), "ort": note.get("sender_city"),
+            "land": note.get("sender_country")}
+
+
+def _lieferschein_empfaenger(note: dict, kunde: dict | None) -> dict:
+    """Die Empfaengeranschrift: die des Lieferscheins.
+
+    Steht dort gar keine Anschrift (eine Fracht ohne Lieferadresse), die erste
+    Lieferadresse des Kunden, sonst seine Rechnungsanschrift - dieselbe Regel
+    wie beim Anlegen aus der AB (`DeliveryNoteTab.createFromConfirmation`).
+    """
+    name = note.get("recipient_name") or note.get("customer_name") or kunden_anzeige(kunde)
+    if any(note.get(f) for f in ("recipient_address", "recipient_zip", "recipient_city")):
+        return {"name": name, "strasse": note.get("recipient_address"), "plz": note.get("recipient_zip"),
+                "ort": note.get("recipient_city"), "land": note.get("recipient_country")}
+    k = kunde or {}
+    adresse = next(iter(k.get("delivery_addresses") or []), None) or k.get("billing_address") or {}
+    return {"name": name, "strasse": adresse.get("street"), "plz": adresse.get("postal_code"),
+            "ort": adresse.get("city"), "land": adresse.get("country") or note.get("recipient_country")}
+
+
+async def _lieferschein_kontext(db, note: dict, company: dict | None = None) -> dict:
+    """Alles, was das Lieferschein-PDF ueber den Lieferschein hinaus braucht.
+
+    Je Zeile: Verpackungsposition (`logistics_service.lieferschein_zuordnung`),
+    deren AB - die eigene der Position, sonst die des Lieferscheins, sonst die
+    der Bestellung (`find_confirmation_for_order`) - und darin die
+    AB-Position (`ab_position_zur_verpackung`, AUDIT.md #67). Ein Lieferschein
+    ohne Verpackungspositionen, aus einer AB angelegt, findet seine
+    AB-Positionen ueber die Positionsnummer. Laufzettel ueber das Angebot der
+    AB (CLAUDE.md 5.13), Produkte in einem Zugriff (Warennummer, Artikelnummer).
+    """
+    ids = [i for i in note.get("packing_item_ids") or [] if isinstance(i, str) and i]
+    verpackung = []
+    if ids:
+        gefunden = {pi["id"]: pi for pi in await db.packing_items.find(
+            {"id": {"$in": ids}}, {"_id": 0}).to_list(len(ids))}
+        verpackung = [gefunden[i] for i in ids if i in gefunden]
+
+    standard_ab = None
+    if note.get("order_confirmation_id"):
+        standard_ab = await db.order_confirmations.find_one(
+            {"id": note["order_confirmation_id"]}, {"_id": 0})
+    abs_ = await lade_abs_zur_verpackung(db, verpackung, standard_ab)
+    bestellpositionen = await lade_bestellpositionen(db, verpackung)
+
+    ab_je_bestellung: dict = {}
+    for pi in verpackung:
+        oid = pi.get("purchase_order_id")
+        if ab_zur_verpackung(pi, abs_, standard_ab) is None and oid and oid not in ab_je_bestellung:
+            bestellung = await db.purchase_orders.find_one(
+                {"id": oid}, {"_id": 0, "id": 1, "sales_quote_id": 1, "quote_id": 1})
+            ab_je_bestellung[oid] = (await find_confirmation_for_order(db, bestellung)
+                                     if bestellung else None)
+
+    items = [i for i in note.get("items") or [] if isinstance(i, dict)]
+    positionen, beteiligte_abs = [], []
+    for item, pi in zip(items, lieferschein_zuordnung(items, verpackung)):
+        ab = ab_pos = None
+        if pi:
+            ab = (ab_zur_verpackung(pi, abs_, standard_ab)
+                  or ab_je_bestellung.get(pi.get("purchase_order_id")))
+            ab_pos = ab_position_zur_verpackung(pi, ab, bestellpositionen) if ab else None
+        elif standard_ab:
+            treffer = [i for i in standard_ab.get("items") or []
+                       if isinstance(i, dict) and i.get("position_number") == item.get("position_number")]
+            ab_pos = treffer[0] if len(treffer) == 1 else None
+            ab = standard_ab if ab_pos else None
+        if ab and all(ab.get("id") != b.get("id") for b in beteiligte_abs):
+            beteiligte_abs.append(ab)
+        positionen.append({"zeile": item, "verpackung": pi, "ab_position": ab_pos})
+
+    produkt_ids = sorted({(e["verpackung"] or {}).get("article_id") or (e["ab_position"] or {}).get("article_id")
+                          for e in positionen} - {None, ""})
+    produkte = {}
+    if produkt_ids:
+        async for produkt in db.articles.find(
+                {"id": {"$in": produkt_ids}},
+                {"_id": 0, "id": 1, "customs_tariff_number": 1,
+                 "variants.id": 1, "variants.article_number_7": 1}):
+            produkte[produkt["id"]] = produkt
+    for e in positionen:
+        art = (e["verpackung"] or {}).get("article_id") or (e["ab_position"] or {}).get("article_id")
+        e["produkt"] = produkte.get(art)
+
+    kopf_ab = standard_ab or next(iter(beteiligte_abs), None)
+    erste = verpackung[0] if verpackung else None
+    kunde_id = (note.get("customer_id") or (erste or {}).get("customer_id")
+                or (kopf_ab or {}).get("customer_id"))
+    kunde = await db.customers.find_one({"id": kunde_id}, {"_id": 0}) if kunde_id else None
+
+    laufzettel = await laufzettel_zu_beleg(db, kopf_ab) or await laufzettel_zu_beleg(db, erste)
+    rs_id = note.get("running_sheet_id") or (erste or {}).get("running_sheet_id")
+    if laufzettel is None and rs_id:
+        laufzettel = await db.running_sheets.find_one({"id": rs_id}, {"_id": 0})
+    angaben = rechnungsangaben(laufzettel, kunde)
+
+    # Fracht wie auf Rechnung und AB: berechnet wird, was mit dem Kunden
+    # vereinbart ist, Frei-Haus-Grenze eingerechnet (CLAUDE.md 5.6b).
+    fracht = 0.0
+    for ab in beteiligte_abs:
+        fracht = await belegfracht(db, ab)
+        if fracht > 0:
+            break
+
+    return {
+        "absender": _lieferschein_absender(note, company),
+        "empfaenger": _lieferschein_empfaenger(note, kunde),
+        "kopf": {
+            "kunden_nr": (kunde or {}).get("customer_number"),
+            "ust_nr": angaben["customer_vat_id"],
+            "bestellt_von": angaben["ordered_by"],
+            "bestellt_am": (kopf_ab or {}).get("confirmation_date") or (kopf_ab or {}).get("created_at"),
+            "referenz": (laufzettel or {}).get("customer_reference"),
+        },
+        "positionen": positionen,
+        "verpackung": verpackung,
+        "fracht": fracht,
+    }
+
+
 @router.get("/delivery-notes/{note_id}/pdf")
 async def get_delivery_note_pdf(note_id: str, current_user: User = Depends(get_current_user)):
-    """Generate PDF for delivery note"""
+    """Lieferschein-PDF (CLAUDE.md 5.15): Vorlage `services/templates/delivery_note.py`,
+    hier nur der Kontext. Setzt den Lieferschein auf "gedruckt"."""
+    from services import pdf_service
+
     db = get_db()
     note = await db.delivery_notes.find_one({"id": note_id}, {"_id": 0})
     if not note:
         raise HTTPException(status_code=404, detail="Delivery note not found")
+    dn = DeliveryNote(**note).model_dump()
 
-    dn = DeliveryNote(**note)
+    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    if company_settings:
+        pdf_service.set_company_info(company_settings)
+    kontext = await _lieferschein_kontext(db, dn, company_settings)
 
-    # Use anonymous data if set
-    sender_name = dn.anonymous_sender_name if dn.is_anonymous and dn.anonymous_sender_name else dn.sender_name or ""
-    sender_addr = dn.anonymous_sender_address if dn.is_anonymous and dn.anonymous_sender_address else dn.sender_address or ""
-    sender_zip = dn.anonymous_sender_zip if dn.is_anonymous and dn.anonymous_sender_zip else dn.sender_zip or ""
-    sender_city = dn.anonymous_sender_city if dn.is_anonymous and dn.anonymous_sender_city else dn.sender_city or ""
-    sender_country = dn.anonymous_sender_country if dn.is_anonymous and dn.anonymous_sender_country else dn.sender_country or ""
+    pdf_service.set_translation_data(await db.product_settings.find_one({}, {"_id": 0}), [])
+    pdf_service.set_templates_data(await load_templates_for_items(
+        [e["ab_position"] for e in kontext["positionen"] if e.get("ab_position")]))
 
-    anon_badge = '<span style="background:#dc2626;color:#fff;padding:2px 8px;border-radius:4px;font-size:11px;margin-left:10px;">ANONYMISIERT</span>' if dn.is_anonymous else ""
+    html = pdf_service.generate_delivery_note_html(dn, kontext)
+    pdf = pdf_service.generate_pdf_bytes(html)
 
-    items_html = ""
-    for item in dn.items:
-        items_html += f"""
-        <tr>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{esc(item.position_number)}</td>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{esc(item.article_name) or '-'}</td>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{esc(item.variant_number) or '-'}</td>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;">{esc(item.quantity)}</td>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{esc(item.unit)}</td>
-            <td style="padding:8px;border-bottom:1px solid #e5e7eb;">{esc_multiline(item.notes) or ''}</td>
-        </tr>"""
-
-    date_str = dn.delivery_date.strftime("%d.%m.%Y") if dn.delivery_date else datetime.now().strftime("%d.%m.%Y")
-
-    html = f"""<!DOCTYPE html>
-    <html><head><meta charset="utf-8"><style>
-    body {{ font-family: Arial, sans-serif; font-size: 12px; margin: 40px; }}
-    h1 {{ font-size: 20px; margin-bottom: 5px; }}
-    .header {{ display: flex; justify-content: space-between; margin-bottom: 30px; }}
-    .addr-block {{ border: 1px solid #d1d5db; padding: 15px; min-width: 250px; border-radius: 4px; }}
-    .addr-label {{ font-size: 10px; color: #6b7280; text-transform: uppercase; margin-bottom: 5px; }}
-    table {{ width: 100%; border-collapse: collapse; margin-top: 20px; }}
-    th {{ text-align: left; padding: 8px; background: #f3f4f6; border-bottom: 2px solid #d1d5db; font-size: 11px; }}
-    .notes {{ margin-top: 30px; padding: 10px; background: #f9fafb; border-radius: 4px; }}
-    </style></head><body>
-    <h1>Lieferschein {esc(dn.delivery_note_number)}{anon_badge}</h1>
-    <p style="color:#6b7280;">Datum: {date_str} | {esc(dn.confirmation_number or dn.order_number or '')}</p>
-    <div class="header">
-        <div class="addr-block">
-            <div class="addr-label">Absender</div>
-            <strong>{sender_name}</strong><br>
-            {sender_addr}<br>
-            {sender_zip} {sender_city}<br>
-            {sender_country}
-        </div>
-        <div class="addr-block">
-            <div class="addr-label">Empfänger</div>
-            <strong>{esc(dn.recipient_name) or ''}</strong><br>
-            {esc(dn.recipient_address) or ''}<br>
-            {esc(dn.recipient_zip) or ''} {esc(dn.recipient_city) or ''}<br>
-            {esc(dn.recipient_country) or ''}
-        </div>
-    </div>
-    <table>
-        <thead><tr>
-            <th>Pos.</th><th>Produkt</th><th>Artikel</th><th style="text-align:right;">Menge</th><th>Einheit</th><th>Bemerkung</th>
-        </tr></thead>
-        <tbody>{items_html}</tbody>
-    </table>
-    {"<div class='notes'><strong>Notizen:</strong> " + dn.notes + "</div>" if dn.notes else ""}
-    </body></html>"""
-
-    pdf = weasyprint.HTML(string=html, url_fetcher=restricted_url_fetcher).write_pdf()
-
-    # Mark as printed
-    await db.delivery_notes.update_one({"id": note_id}, {"$set": {"status": "gedruckt", "updated_at": datetime.now(timezone.utc)}})
-
-    return Response(
-        content=pdf,
-        media_type="application/pdf",
-        # `inline` – siehe Pickliste.
-        headers={"Content-Disposition": f'inline; filename="Lieferschein_{dn.delivery_note_number}.pdf"'}
-    )
+    await db.delivery_notes.update_one(
+        {"id": note_id}, {"$set": {"status": "gedruckt", "updated_at": datetime.now(timezone.utc)}})
+    return inline_pdf(pdf, f"Lieferschein_{dn['delivery_note_number']}.pdf")
 
 
 # ============================================================================

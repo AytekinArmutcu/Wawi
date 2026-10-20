@@ -703,6 +703,73 @@ async def process_scheduled_sends(db):
 # Delivery note helpers
 # ---------------------------------------------------------------------------
 
+#: Anfang der Notiz, die ein aus der Fracht erzeugter Lieferschein bekommt.
+#: Ein interner Hinweis fuer die Lieferscheinliste - das PDF geht an den
+#: Kunden und laesst ihn weg (`pdf_service.generate_delivery_note_html`).
+AUTO_NOTIZ = "Automatisch erstellt aus Fracht"
+
+
+def absender_aus_firmendaten(company: dict | None) -> dict:
+    """Absender eines Lieferscheins aus den Firmendaten (`company_settings`).
+
+    Bis 2026-10-20 lasen beide Erzeuger `db.settings` mit
+    ``{"type": "company"}`` - die Sammlung gibt es nicht, der gespeicherte
+    Absender blieb immer leer. Ohne Firmendaten ist alles ``None``.
+    """
+    c = company or {}
+    name = f"{c.get('company_name') or ''} {c.get('legal_form') or ''}".strip()
+    return {
+        "sender_name": name or None,
+        "sender_address": c.get("street") or None,
+        "sender_zip": c.get("postal_code") or None,
+        "sender_city": c.get("city") or None,
+        "sender_country": c.get("country") or ("Deutschland" if company else None),
+    }
+
+
+def _gleich(a, b) -> bool:
+    """Gleich, wobei fehlend, ``None`` und ``""`` dasselbe sind."""
+    return (a or None) == (b or None)
+
+
+def lieferschein_zuordnung(items: list, packing_items: list) -> list:
+    """Je Lieferscheinzeile ihre Verpackungsposition (oder ``None``).
+
+    1. ueber `packing_item_id` an der Zeile (seit 2026-10-20);
+    2. Altbestand: unter den noch freien Positionen des Lieferscheins nach
+       Positionsnummer, Produktname und Artikelnummer - jeweils nur, wenn
+       genau eine passt. Die Positionsnummer allein ist die der Bestellung
+       und zwischen zwei Bestellungen nicht eindeutig; geraten wird nicht.
+    """
+    nach_id = {pi.get("id"): pi for pi in packing_items or [] if isinstance(pi, dict)}
+    vergeben: set = set()
+    ergebnis: list = [None] * len(items or [])
+
+    for i, item in enumerate(items or []):
+        pid = (item or {}).get("packing_item_id")
+        if pid and pid in nach_id and pid not in vergeben:
+            ergebnis[i] = nach_id[pid]
+            vergeben.add(pid)
+
+    stufen = (
+        ("position_number", "article_name", "variant_number"),
+        ("position_number", "article_name"),
+        ("article_name", "variant_number"),
+    )
+    for i, item in enumerate(items or []):
+        if ergebnis[i] is not None or (item or {}).get("packing_item_id") in vergeben:
+            continue
+        for felder in stufen:
+            frei = [pi for pid, pi in nach_id.items() if pid not in vergeben]
+            treffer = [pi for pi in frei
+                       if all(_gleich(pi.get(f), item.get(f)) for f in felder)]
+            if len(treffer) == 1:
+                ergebnis[i] = treffer[0]
+                vergeben.add(treffer[0].get("id"))
+                break
+    return ergebnis
+
+
 async def generate_delivery_note_number(db) -> str:
     """Naechste Lieferscheinnummer - aus dem persistenten Zaehler.
 
@@ -741,6 +808,7 @@ async def auto_create_delivery_note(
             quantity=pi.get("quantity_packed") or pi.get("quantity_production", 0),
             unit="Stück",
             notes=None,
+            packing_item_id=pi.get("id"),
         ))
 
     # If no packing items, create a single item from content_description
@@ -752,16 +820,8 @@ async def auto_create_delivery_note(
             unit="Stück",
         ))
 
-    # Sender = company info
-    sender_name = sender_address = sender_zip = sender_city = sender_country = None
-    company = await db.settings.find_one({"type": "company"}, {"_id": 0})
-    if company:
-        cd = company.get("data", {})
-        sender_name = cd.get("name")
-        sender_address = cd.get("address")
-        sender_zip = cd.get("zip")
-        sender_city = cd.get("city")
-        sender_country = cd.get("country", "Deutschland")
+    # Absender = die eigenen Firmendaten (CLAUDE.md 5.15)
+    absender = absender_aus_firmendaten(await db.company_settings.find_one({}, {"_id": 0}))
 
     # Anonymization
     is_anonymous = False
@@ -782,11 +842,7 @@ async def auto_create_delivery_note(
         customer_name=freight.customer_name,
         customer_id=freight.customer_id,
         packing_item_ids=packing_item_ids or [],
-        sender_name=sender_name,
-        sender_address=sender_address,
-        sender_zip=sender_zip,
-        sender_city=sender_city,
-        sender_country=sender_country,
+        **absender,
         recipient_name=freight.customer_name,
         recipient_address=freight.delivery_address,
         recipient_zip=freight.delivery_zip,
@@ -800,7 +856,7 @@ async def auto_create_delivery_note(
         anonymous_sender_country=anon_sender_country,
         items=note_items,
         delivery_date=freight.pickup_date,
-        notes=f"Automatisch erstellt aus Fracht ({freight.carrier or 'Spediteur'})",
+        notes=f"{AUTO_NOTIZ} ({freight.carrier or 'Spediteur'})",
         status="erstellt",
         created_by=current_user.id,
     )

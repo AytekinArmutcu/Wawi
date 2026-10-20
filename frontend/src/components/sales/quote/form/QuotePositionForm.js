@@ -166,6 +166,25 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
             />
           </div>
 
+          {/* Artikelnummer des Kunden: läuft bis in die AB und steht nur auf dem
+              Lieferschein (CLAUDE.md §5.15). Auch bei Lagerware – sie gehört zum
+              Kundenauftrag, nicht zum Produkt. */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="text-xs text-gray-600 block mb-1" htmlFor={`quote-pos-customer-article-number-${posIndex}`}>
+                Kunden-Artikelnummer
+              </label>
+              <Input
+                id={`quote-pos-customer-article-number-${posIndex}`}
+                value={position.customer_article_number || ''}
+                onChange={(e) => update('customer_article_number', e.target.value)}
+                maxLength={60}
+                className="text-sm"
+                data-testid={`quote-pos-customer-article-number-${posIndex}`}
+              />
+            </div>
+          </div>
+
           {shortfall > 0 && (
             <div
               className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"

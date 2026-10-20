@@ -348,3 +348,20 @@ def test_packliste():
         "notes": f"Notiz{PAYLOAD}",
     }
     _pruefe(_service().generate_packing_list_html(liste), "Packliste")
+
+
+def test_lieferschein():
+    """Seit 2026-10-20 aus `generate_delivery_note_html` (CLAUDE.md 5.15).
+    Vorher setzte die Route den Absender und die Notiz roh ins HTML."""
+    zeile = {"position_number": 1, "article_name": f"Beutel{PAYLOAD}", "quantity": 100,
+             "notes": f"Notiz{PAYLOAD}"}
+    lieferschein = {"delivery_note_number": f"LS{PAYLOAD}", "notes": f"Bemerkung{PAYLOAD}",
+                    "items": [zeile]}
+    kontext = {
+        "absender": {"name": f"Absender{PAYLOAD}", "strasse": f"Strasse{PAYLOAD}"},
+        "empfaenger": {"name": f"Kunde{PAYLOAD}", "ort": f"Stadt{PAYLOAD}"},
+        "kopf": {"referenz": f"Referenz{PAYLOAD}", "bestellt_von": f"Besteller{PAYLOAD}"},
+        "positionen": [{"zeile": zeile, "verpackung": {"id": "pi"}, "ab_position": _position(),
+                        "produkt": {"customs_tariff_number": f"39{PAYLOAD}"}}],
+    }
+    _pruefe(_service().generate_delivery_note_html(lieferschein, kontext), "Lieferschein")

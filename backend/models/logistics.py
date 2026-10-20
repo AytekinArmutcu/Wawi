@@ -374,6 +374,14 @@ class DeliveryNoteItem(BaseModel):
     quantity: int = 0
     unit: str = "Stück"
     notes: Optional[str] = None
+    # Die Verpackungsposition, aus der die Zeile stammt (seit 2026-10-20,
+    # gesetzt von `auto_create_delivery_note`). Daran haengt das PDF die
+    # AB-Position mit Spezifikation, Bestellmenge und Kunden-Artikelnummer
+    # (CLAUDE.md 5.15). `position_number` ist dort die der **Bestellung** und
+    # zwischen zwei Bestellungen nicht eindeutig; Altbestand ohne das Feld
+    # ordnet `logistics_service.lieferschein_zuordnung` ueber Nummer, Name
+    # und Artikel zu.
+    packing_item_id: Optional[str] = None
 
 
 class DeliveryNote(BaseModel):

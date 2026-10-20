@@ -85,6 +85,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Angebots- und AB-Mail: reines Anschreiben mit Anrede und Signatur – 2026-10-13
 - Rechnungs-Mail: Anschreiben mit Markenname, Rückfrage-Satz und Firmen-Signatur – 2026-10-13
 - Einkaufsanfrage und Bestellung: neue Texte, Anrede des Lieferanten, Einkaufssignatur mit Logo – 2026-10-13
+- Lieferschein-PDF nach dem Muster: Kopfkästen, Spezifikation wie auf der AB, Kunden-Artikelnummer und Warennummer – 2026-10-20
 
 ---
 

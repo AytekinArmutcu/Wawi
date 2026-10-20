@@ -429,6 +429,30 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
           </div>
         </div>
 
+        {/* Kunden-Artikelnummer: steht nur auf dem Lieferschein (CLAUDE.md §5.15).
+            Bearbeitbar auch bei Lagerware – sie gehört zum Kundenauftrag. */}
+        {(editing || item.customer_article_number) && (
+          <div className="grid grid-cols-2 gap-4">
+            <div className="text-sm">
+              <p className="text-gray-500">Kunden-Artikelnummer</p>
+              {editing ? (
+                <Input
+                  value={editItem?.customer_article_number ?? ''}
+                  onChange={(e) => onUpdateItem(index, 'customer_article_number', e.target.value)}
+                  maxLength={60}
+                  className="text-sm"
+                  aria-label="Kunden-Artikelnummer"
+                  data-testid={`quote-item-customer-article-number-${index}`}
+                />
+              ) : (
+                <p className="font-medium" data-testid={`quote-item-customer-article-number-view-${index}`}>
+                  {item.customer_article_number}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Produktspezifikation — Lagerware bleibt auch im Bearbeiten-Modus nur
             lesbar: die Ware liegt fertig im Lager, ihre Spezifikation gehört zum
             Artikel und nicht zum Beleg (CLAUDE.md §5.5c). Menge und Preis der
