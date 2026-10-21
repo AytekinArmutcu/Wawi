@@ -1,6 +1,8 @@
 import React from 'react';
 import { BelegStatus } from '../../shared/BelegStatusFeld';
 
+const euro = (wert) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(wert || 0);
+
 const OrderDetailsCard = ({ order, editing, editForm, setEditForm, vorgang }) => {
   return (
     <div className="card">
@@ -28,12 +30,29 @@ const OrderDetailsCard = ({ order, editing, editForm, setEditForm, vorgang }) =>
               )}
             </div>
           </div>
+          {/* `total_amount` ist der Nettobetrag. MwSt und Gesamtbetrag rechnet
+              der Server beim Lesen wie auf dem Bestell-PDF (CLAUDE.md §5.5g);
+              beim Bearbeiten stünden sie auf dem alten Stand und fehlen. */}
           <div>
-            <label className="text-sm font-medium text-gray-500">Gesamtbetrag</label>
-            <p className="mt-1 text-lg font-semibold">
-              {new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(editing ? (editForm.total_amount || 0) : (order.total_amount || 0))}
+            <label className="text-sm font-medium text-gray-500">Nettobetrag</label>
+            <p className="mt-1 text-lg font-semibold" data-testid="order-net-total">
+              {euro(editing ? editForm.total_amount : (order.net_total ?? order.total_amount))}
             </p>
           </div>
+          {!editing && order.gross_total != null && (
+            <>
+              <div>
+                <label className="text-sm font-medium text-gray-500">
+                  MwSt. ({order.tax_rate ?? 0} %){order.tax_exempt ? ' – steuerfrei' : ''}
+                </label>
+                <p className="mt-1" data-testid="order-tax-total">{euro(order.tax_total)}</p>
+              </div>
+              <div>
+                <label className="text-sm font-medium text-gray-500">Gesamtbetrag</label>
+                <p className="mt-1 font-semibold" data-testid="order-gross-total">{euro(order.gross_total)}</p>
+              </div>
+            </>
+          )}
           <div>
             <label className="text-sm font-medium text-gray-500">Erstellt am</label>
             <p className="mt-1">

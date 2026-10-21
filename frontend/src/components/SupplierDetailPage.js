@@ -36,6 +36,7 @@ const SupplierDetailPage = ({ apiClient }) => {
     vat_id: '',
     is_vat_free: false,
     datev_kreditor_account: '',
+    customer_number_at_supplier: '',
     notes: '',
     is_active: true,
     created_at: new Date().toISOString(),
@@ -84,7 +85,9 @@ const SupplierDetailPage = ({ apiClient }) => {
         email_inquiries: editForm.email_inquiries || null,
         email_orders: editForm.email_orders || null,
         email_print_data: editForm.email_print_data || null,
-        notes: editForm.notes || null
+        notes: editForm.notes || null,
+        // Leer heißt „keine“; der Server bereinigt (CLAUDE.md §5.5g).
+        customer_number_at_supplier: (editForm.customer_number_at_supplier || '').trim() || null
       };
 
       let response;
@@ -319,6 +322,24 @@ const SupplierDetailPage = ({ apiClient }) => {
                     />
                   ) : (
                     <p className="text-gray-900">{displayData.vat_id || '-'}</p>
+                  )}
+                </div>
+                {/* Unsere Kundennummer beim Lieferanten: steht auf dem
+                    Bestell-PDF im zweiten Kasten (CLAUDE.md §5.5g). */}
+                <div>
+                  <label className="form-label" htmlFor="supplier-customer-number">Unsere Kundennummer beim Lieferanten</label>
+                  {editing ? (
+                    <Input
+                      id="supplier-customer-number"
+                      value={editForm.customer_number_at_supplier || ''}
+                      onChange={(e) => setEditForm({ ...editForm, customer_number_at_supplier: e.target.value })}
+                      maxLength={40}
+                      data-testid="supplier-customer-number"
+                    />
+                  ) : (
+                    <p className="text-gray-900" data-testid="supplier-customer-number-view">
+                      {displayData.customer_number_at_supplier || '-'}
+                    </p>
                   )}
                 </div>
               </div>

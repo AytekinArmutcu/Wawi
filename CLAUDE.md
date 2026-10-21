@@ -1244,6 +1244,7 @@ Auf der Bestell-Detailseite steht **„Bestellt"** (`PUT /purchase-orders/{id}`
 mit `status: "ordered"`); **„Bestellung PDF" erscheint erst danach**. Das PDF ist
 der Beleg der *abgeschickten* Bestellung — solange sie Entwurf ist, gäbe es
 sonst ein Dokument zu einer Bestellung, die es im System noch nicht gibt.
+Aufbau, Sprache und Inhalt des PDFs: §5.5g.
 
 - Bei `merged` (in einer Sammelbestellung aufgegangen) und `cancelled` gibt es
   keinen der beiden Knöpfe.
@@ -1463,6 +1464,160 @@ Produktionsplan schickt beim Speichern das ganze Formular; nur eine KW, die von
 der angezeigten der Zeile abweicht (`_kw_der_zeile`: Suffix der Lieferzeile,
 sonst `liefer_kw` mit Rückfall auf die laufende Woche), ist eine Verschiebung.
 Fehlt das Jahr, gilt das bisherige.
+
+### 5.5g Bestell-PDF
+
+Seit 2026-10-21. `GET /api/purchase-orders/{id}/pdf` und der Anhang von
+`POST /purchase-orders/{id}/send-email` entstehen über **einen** Helfer,
+`routes/purchase.bestell_pdf_html(db, order)`; Vorlage
+`services/templates/purchase_order.py`, gebaut von
+`PDFService.generate_purchase_order_html(order, lieferant, language,
+laufzettel_hinweise, kontext)`. Inhaltlich vollständig gegenüber dem alten
+Bestellmuster der Betreiberin, im Aufbau wie Lieferschein, Gutschrift und
+Storno. Vorher: eigenes Layout mit farbigem Tabellenkopf, ohne Kundennummer,
+Projekt, RPT und Positionsnotiz, immer 19 %.
+
+**Aufbau:**
+
+- Logo rechts oben (Running Element, auf jeder Seite), unterstrichene
+  Absenderzeile (Firmenname in der Markenfarbe, „Straße • PLZ Ort“), die
+  Anschrift des Lieferanten: Name, Straße, PLZ Ort, Land und
+  „Ansprechpartner: Vorname Nachname“. Ansprechpartner ist der Kontakt mit
+  `is_primary`, sonst der mit der Adresse aus `email_orders`, sonst der
+  einzige; bei mehreren ohne solche Angabe keiner (`PDFService._ansprechpartner`).
+- „BESTELLUNG“ („PURCHASE ORDER“, „SİPARİŞ“) und drei Kästen (`kaesten.py`):
+
+  | Kasten | Zeilen | Quelle |
+  |---|---|---|
+  | 1 | Bestell-Nr., Datum | `order_number`; `order_date`, sonst `created_at` |
+  | 2 | Unsere Kundennummer, Projekt-Nr. | `supplier.customer_number_at_supplier`; `project_number` |
+  | 3 | Liefertermin, Versanddatum, Lieferart, Zahlungsfrist | `delivery_date`, `shipping_date`, `delivery_method`, `payment_terms` |
+
+  Leer bleibt leer, die Zeile bleibt stehen. Ausnahme wie bisher und wie die
+  Detailseite (`DeliveryDetailsCard`): Liefertermin „Nach Vereinbarung“,
+  Lieferart „Standard“, Zahlungsfrist „30 Tage netto“, jeweils übersetzt;
+  eine Zahl als Zahlungsfrist wird „N Tage netto“.
+- Tabelle Pos. / Menge / Art.-Nr. / Artikelbezeichnung / Preis/1.000 /
+  Gesamtpreis im `thead` (wiederholt sich je Seite). Menge in Stück wie auf
+  allen Belegen (nicht in Tausend wie im Muster), Art.-Nr. ist die
+  `variant_number`, Preis `purchase_price_per_1000`, Gesamt `total_price`.
+  Die Bezeichnung: Produktname (übersetzt), Spezifikation
+  (`_build_item_specs` in der Lieferantensprache, ohne Alternativen), die
+  RPT-Zeilen, die Positionsnotiz. Klischee als eigene Zeile (Menge = Faktor,
+  Preis je Platte).
+- Nettobetrag, MwSt., Gesamtbetrag mit Doppellinie. Darunter „Bemerkungen“:
+  die Laufzettel-Hinweise vor `order.notes` (§5.13). Die Fußzeile wie bisher
+  (Firma und Kontakt; Geschäftsführer, Register, USt-IdNr.; Bank), übersetzt,
+  als Running Element auf jeder Seite.
+- **Nicht** darauf: Kunden-Artikelnummer, Endkunde, interne Notizen,
+  Herkunft einer Kopie.
+
+**Immer in der Sprache des Lieferanten** (`sprache_des_lieferanten`,
+de/en/tr), beim Knopf und im Mailanhang. Die Sprachwahl des Versand-Dialogs
+gilt nur für den Mailtext. Bis 2026-10-21 war das PDF beim Knopf deutsch und
+im Mailanhang in der Mailsprache. Beschriftungen in `purchase_order.LANG`,
+Beträge über `betrag(wert, sprache)`, Produktnamen aus
+`articles.translations` (der Helfer lädt sie für en/tr), Optionen aus den
+Produkteinstellungen, Daten als TT.MM.JJJJ. Bekannte Grenze: die
+Bezeichnungen der weiteren Maße (`pdf_service.EXTRA_DIM_FIELDS`, „Bodenfalte“
+…) sind auch im en/tr-PDF deutsch.
+
+**MwSt.:** 19 %; 0 % mit der Zeile „steuerfrei“ („VAT exempt“, „KDV'den
+muaf“), wenn der **Lieferant** `is_vat_free` trägt (Entscheidung des
+Betreibers; vorher galten immer 19 %). Gerechnet über
+`utils/pricing.bestellsummen(items, faktoren, steuerfrei)`: netto = Σ
+`total_price` + Klischee mit Faktor (`bestellsumme`) – dieselbe Rechnung, mit
+der alle Erzeuger `total_amount` schreiben. **Nicht** `recalculate_totals`:
+das rechnet mit dem VK.
+
+> **`total_amount` der Bestellung ist der Nettobetrag, und die Oberfläche
+> nennt ihn so** (seit 2026-10-21; vorher „Gesamtbetrag“, auf dem PDF ist das
+> aber Netto plus MwSt). Liste (`PurchaseOrdersPage`, Spalte „Nettobetrag“,
+> auch die Summen der Gruppen) und Detailseite (`OrderDetailsCard`).
+> **MwSt und Brutto berechnet der Server beim Lesen**, gespeichert wird
+> nichts: `GET /purchase-orders/{id}` und die Antwort von `PUT` tragen
+> zusätzlich `net_total`, `tax_rate`, `tax_total`, `gross_total`,
+> `tax_exempt` aus `bestellsummen` (`purchase.mit_bestellsummen`, dieselbe
+> Rechnung wie das PDF). Beide Endpunkte hängen an keinem `response_model`,
+> die Felder stehen deshalb nicht im Modell. Die Detailseite zeigt
+> Nettobetrag, „MwSt. (19 %)“ bzw. „MwSt. (0 %) – steuerfrei“ und
+> Gesamtbetrag; beim Bearbeiten nur den laufenden Nettobetrag (MwSt und
+> Brutto stünden auf dem alten Stand). Die Liste bleibt beim Nettobetrag.
+
+**RPT je Position:** „RPT: {Bestell-Nr.} – {Datum} – {Menge} – {Preis}/1000“.
+Teile, Reihenfolge und Datum stehen einmal in `utils/rpt.rpt_teile`, gemeinsam
+mit der Einkaufsanfrage-Mail (`email_service._rpt_zeile_mail`); den Preis
+schreibt das PDF in der Belegsprache, die Mail wie bisher „30.00 €/1000“.
+Gedruckt werden die Angaben des bestellten Lieferanten und die ohne
+`supplier_id` (`utils/rpt.rpt_fuer_lieferant`), nie die eines anderen.
+„RPT“ bleibt in allen Sprachen.
+
+- **Weg:** `rpt_infos: List[RptInfo]` an `QuoteItem` (und an
+  `SalesQuoteItemCreate`, damit Duplizieren und die Kopie für eine neue
+  Bestellung sie mitnehmen). `build_quote_item` übernimmt sie aus der
+  Verkaufsanfrage (`convert-to-quote`). Einkaufsanfrage → Angebot nimmt die
+  der Einkaufsposition, sonst die der Verkaufsanfrage: die Einkaufsposition
+  verliert sie beim ersten Speichern, `PurchaseInquiryItem` kennt sie nicht
+  (deshalb liest auch die Anfrage-Mail aus der Verkaufsanfrage).
+  `convert-to-purchase-order` kopiert die Angebotsposition ganz,
+  `convert-to-order` (Lager) die Einkaufsposition.
+- **Altbestand** (Bestellposition ohne `rpt_infos`):
+  `purchase._rpt_aus_der_anfrage` holt sie beim Rendern aus der
+  Verkaufsanfrage – über das Angebot (`inquiry_id`, sonst
+  `sales_inquiry_id`), sonst über die Einkaufsanfrage (`sales_inquiry_id`).
+  Die Anfrageposition über `quote_position_number` (älter
+  `position_number`), passend zum Produkt, sonst die einzige Position
+  desselben Produkts (`_anfrageposition`). Geraten wird nicht; Positionen
+  einer Sammelbestellung (`source_order_number`) bleiben ohne.
+- Nicht auf AB, Rechnung, Lieferschein und Angebot. Aus der
+  Lieferantenauskunft entfernt (`INTERN_IM_LIEFERANTENEXPORT`, §5.12): die
+  Angaben nennen auch frühere Bestellungen bei anderen Lieferanten.
+
+**Positionsnotiz** („Notiz für den Lieferanten“, `notes` an `QuoteItem`):
+höchstens 2000 Zeichen, außen bereinigt, leer → `None`
+(`models/sales.positionsnotiz`). Geprüft in `InquiryItem` und
+`SalesQuoteItemCreate`, beim `PUT` von Angebot und Bestellung über
+`helpers.positionsnotizen_pruefen` (422 mit `loc`; eine unverändert
+mitgeschickte längere Notiz wird nicht beanstandet). Das Lesemodell prüft
+nicht.
+
+- **Weg:** `InquiryItem.notes` (neu; die Anfrage-Oberfläche hat kein Feld)
+  → `build_quote_item` → Bestellung. Verkaufsanfrage → Einkaufsanfrage
+  übernimmt sie (vorher fest `None`), Einkaufsanfrage → Angebot ebenso (die
+  Einkaufsposition hatte `notes` schon; die alte Kopie in `description`
+  bleibt).
+- **Bearbeitbar** auf der Bestell-Detailseite (`OrderItemCard`,
+  Bearbeiten-Modus) und auf der Angebots-Detailseite (`QuoteItemCard` mit
+  `lieferantenNotiz`; nicht auf der AB-Seite, die dieselbe Karte nutzt –
+  dort ginge eine Änderung in keine Bestellung mehr). Beim Duplizieren geht
+  sie mit (`useQuoteForm`). `PUT /purchase-orders/{id}` nimmt sie aus dem
+  Rumpf: das Feld steht im Modell, `bewahre_serverfelder` bewahrt nur
+  Unbekanntes.
+- Auf dem PDF unter Spezifikation und RPT, escaped, Umbrüche als `<br>`.
+
+**Unsere Kundennummer beim Lieferanten** (`customer_number_at_supplier` an
+`Supplier`/`SupplierCreate`): freier Text, höchstens 40 Zeichen, außen
+bereinigt, leer → `None`, eine Zahl gilt als Text, sonst 422
+(`models/supplier.kundennummer_beim_lieferanten`, Validator nur an
+`SupplierCreate`). Pflege in Stammdaten → Lieferanten → Grundinformationen.
+Die Auskunft gibt den ganzen Stammsatz heraus (§5.12); beim Pseudonymisieren
+bleibt sie stehen – es ist unsere Nummer bei ihm (`loeschen.lieferant_pseudonym`).
+`PUT /suppliers/{id}` setzt das ganze Objekt; wer die API direkt ruft,
+schickt das Feld mit.
+
+Tests: `tests/test_bestellung_pdf.py` (Beschriftungen je Sprache, Kästen,
+leere Zeilen, Vorgaben, Anschrift und Ansprechpartner, Reihenfolge in der
+Position, RPT-Filter, Altbestand über den Kontext, Klischee, Summen und
+steuerfrei, Bemerkungen, Mehrseitigkeit, Fußzeile, Escaping; RPT-Helfer und
+die unveränderte Mailzeile; Modelle und Prüfungen; `build_quote_item`,
+`_anfrageposition`, `_rpt_aus_der_anfrage`; Sucher für Knopf und Mailanhang,
+AB/Rechnung/Angebot ohne RPT und Notiz, Auskunft; API: Lieferantenfeld,
+Verkaufsanfrage → Angebot → Bestellung mit RPT und Notiz, PDF auf Türkisch
+mit 0 %, Notiz per `PUT`, Altbestand, Einkaufsanfrage → Angebot),
+`test_betrag_eine_quelle`, `test_pdf_escaping::test_bestellung`,
+`SupplierDetailPage.test.jsx`, `purchase-order-detail/OrderItemCard.test.jsx`,
+`purchase-order-detail/OrderDetailsCard.test.jsx`, `PurchaseOrdersPage.test.jsx`,
+`sales/quote/QuoteItemCard.test.jsx`.
 
 ### 5.6 Umsatzsteuer, Rechnungs-PDF und E-Rechnung
 
@@ -3535,10 +3690,11 @@ der Mail.
 - **Die Sprache kommt aus dem Lieferantenstamm** (`supplier.language`), nicht
   aus der Sprachwahl des Versand-Dialogs: der Hinweis gehört zum Beleg und soll
   auch im PDF richtig stehen, das niemand per Mail verschickt.
-- **Nur der Hinweis wird übersetzt, nicht das Dokument.** Das Bestell-PDF bleibt
-  deutsch wie bisher (`generate_purchase_order_html` bekommt kein `language`).
-  Das ganze Dokument umzustellen wäre eine eigene Entscheidung.
-- Die Sätze stehen **im selben Kasten wie die Bemerkungen** der Bestellung und
+- **Das ganze Bestell-PDF steht seit 2026-10-21 in der Sprache des
+  Lieferanten** (§5.5g), nicht nur der Hinweis – Abruf und Mailanhang gleich
+  (`purchase.bestell_pdf_html`). Bis dahin blieb das Dokument deutsch, und im
+  Mailanhang galt die Mailsprache.
+- Die Sätze stehen **im selben Block wie die Bemerkungen** der Bestellung und
   vor ihnen — für den Lieferanten ist beides dasselbe: was er beachten muss.
   In der Mail ist das seit 2026-10-13 der Block „Anmerkungen“ direkt nach der
   Einleitung; grauer Kasten und Positionsliste sind dort weg (§5.9c).
@@ -3967,7 +4123,8 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   `tests/test_masszahlen.py`.
 - **Beträge im Beleg über `utils/format.betrag(wert, sprache)`** (seit
   2026-09-28): Deutsch und Türkisch „1.234,50 €“, Englisch „1,234.50 €“ – die
-  PDFs zum Mailversand entstehen in der Mailsprache. Vorher schrieben Angebot
+  PDFs zum Mailversand entstehen in der Mailsprache, das Bestell-PDF immer in
+  der Sprache des Lieferanten (§5.5g). Vorher schrieben Angebot
   (samt Varianten-VK), AB, Bestellung, Gutschrift und Laufzettel
   `{wert:.2f} €` („1234.50 €“) und die Mahnung „1,234.50 EUR“; nur die
   Rechnung war deutsch (`money_de`). Klischee- und Frachtzeile nehmen dafür
@@ -3987,8 +4144,10 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   `routes/helpers/betraege.invoice_totals`/`invoice_gross`, die den Kunden
   nachladen. Angebot und AB rechnen über
   `utils/pricing.recalculate_totals(..., customer=…)`; **ohne** `customer` gilt
-  dort der Regelsatz von 19 %, was nur für Belege ohne Kundenbezug richtig ist
-  (die Bestellung geht an einen Lieferanten). Die Rechnungsliste im Frontend
+  dort der Regelsatz von 19 %, was nur für Belege ohne Kundenbezug richtig ist.
+  Die Bestellung rechnet nicht darüber (dort zählt der EK): ihr PDF nimmt
+  `utils/pricing.bestellsummen`, 0 % bei steuerfreiem **Lieferanten** (§5.5g).
+  Die Rechnungsliste im Frontend
   zeigt `gross_total` vom Server; die Formel in `InvoiceFormModal` dient nur
   noch dem Eingabeformular und kennt weder Klischee noch Steuerbefreiung.
   `Invoice.gross_total` (Pydantic-Property) ist **keine** gültige Betragsquelle:

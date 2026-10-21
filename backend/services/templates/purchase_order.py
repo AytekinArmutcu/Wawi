@@ -1,170 +1,232 @@
-"""Purchase Order PDF Template - matching sales quote style"""
+"""Bestell-PDF (CLAUDE.md 5.5g) - im Aufbau wie Lieferschein, Gutschrift und
+Storno.
+
+Logo rechts oben (Running Element, auf jeder Seite), links die
+unterstrichene Absenderzeile und darunter die Anschrift des Lieferanten mit
+Land und Ansprechpartner, dann "BESTELLUNG" mit drei umrandeten Kaesten
+(`kaesten.py`): Bestellung, Kundennummer beim Lieferanten und Projekt,
+Termine und Konditionen. Danach die Positionstabelle (Kopf je Seite), die
+Summen, die Bemerkungen und die Fusszeile (je Seite).
+
+**Immer in der Sprache des Lieferanten** (`supplier.language`) - beim
+Abruf und im Mailanhang gleich. Alle Beschriftungen stehen hier in ``LANG``.
+
+Alle Werte kommen escaped bzw. als fertiges HTML aus
+`PDFService.generate_purchase_order_html`; hier wird nur zusammengesetzt.
+"""
+from .kaesten import KAESTEN_CSS, kasten
 
 LANG = {
     "de": {
-        "order_nr": "Bestell-Nr.", "date": "Datum", "supplier": "Lieferant",
-        "delivery_method": "Lieferart", "delivery_date": "Liefertermin",
-        "shipping_date": "Versanddatum", "payment_terms": "Zahlungsfrist",
-        "pos": "Pos", "article": "Artikel / Beschreibung", "quantity": "Menge",
-        "price_1000": "EK/1000", "total": "Gesamt",
-        "net": "Nettobetrag", "vat": "MwSt. (19%)", "gross": "Gesamtbetrag",
-        "notes": "Bemerkungen", "director": "Geschäftsführer",
-        "default_delivery": "Nach Vereinbarung", "default_payment": "30 Tage netto", "default_method": "Standard",
+        "title": "BESTELLUNG",
+        "order_nr": "Bestell-Nr.", "date": "Datum",
+        "customer_nr": "Unsere Kundennummer", "project_nr": "Projekt-Nr.",
+        "delivery_date": "Liefertermin", "shipping_date": "Versanddatum",
+        "delivery_method": "Lieferart", "payment_terms": "Zahlungsfrist",
+        "contact": "Ansprechpartner",
+        "pos": "Pos.", "quantity": "Menge", "artnr": "Art.-Nr.",
+        "article": "Artikelbezeichnung", "price_1000": "Preis/1.000", "total": "Gesamtpreis",
+        "net": "Nettobetrag", "vat": "MwSt. ({satz}%)", "tax_free": "steuerfrei",
+        "gross": "Gesamtbetrag",
+        "notes": "Bemerkungen",
+        "director": "Geschäftsführer", "tel": "Tel", "vat_id": "USt-IdNr.",
+        "default_delivery": "Nach Vereinbarung", "default_payment": "30 Tage netto",
+        "default_method": "Standard", "days_net": "{tage} Tage netto",
     },
     "en": {
-        "order_nr": "Order No.", "date": "Date", "supplier": "Supplier",
-        "delivery_method": "Delivery Method", "delivery_date": "Delivery Date",
-        "shipping_date": "Shipping Date", "payment_terms": "Payment Terms",
-        "pos": "Pos", "article": "Article / Description", "quantity": "Qty",
-        "price_1000": "Price/1000", "total": "Total",
-        "net": "Net amount", "vat": "VAT (19%)", "gross": "Total amount",
-        "notes": "Notes", "director": "Managing Director",
-        "default_delivery": "To be agreed", "default_payment": "30 days net", "default_method": "Standard",
+        "title": "PURCHASE ORDER",
+        "order_nr": "Order No.", "date": "Date",
+        "customer_nr": "Our customer no.", "project_nr": "Project No.",
+        "delivery_date": "Delivery Date", "shipping_date": "Shipping Date",
+        "delivery_method": "Delivery Method", "payment_terms": "Payment Terms",
+        "contact": "Contact",
+        "pos": "Pos.", "quantity": "Qty", "artnr": "Art. No.",
+        "article": "Article / Description", "price_1000": "Price/1,000", "total": "Total",
+        "net": "Net amount", "vat": "VAT ({satz}%)", "tax_free": "VAT exempt",
+        "gross": "Total amount",
+        "notes": "Notes",
+        "director": "Managing Director", "tel": "Phone", "vat_id": "VAT ID",
+        "default_delivery": "To be agreed", "default_payment": "30 days net",
+        "default_method": "Standard", "days_net": "{tage} days net",
     },
     "tr": {
-        "order_nr": "Sipariş No", "date": "Tarih", "supplier": "Tedarikçi",
-        "delivery_method": "Teslimat Şekli", "delivery_date": "Teslimat Tarihi",
-        "shipping_date": "Sevk Tarihi", "payment_terms": "Ödeme Koşulları",
-        "pos": "Pos", "article": "Ürün / Açıklama", "quantity": "Miktar",
-        "price_1000": "Fiyat/1000", "total": "Toplam",
-        "net": "Net tutar", "vat": "KDV (%19)", "gross": "Genel toplam",
-        "notes": "Notlar", "director": "Genel Müdür",
-        "default_delivery": "Anlaşmaya bağlı", "default_payment": "30 gün net", "default_method": "Standart",
+        "title": "SİPARİŞ",
+        "order_nr": "Sipariş No", "date": "Tarih",
+        "customer_nr": "Müşteri No", "project_nr": "Proje No",
+        "delivery_date": "Teslimat Tarihi", "shipping_date": "Sevk Tarihi",
+        "delivery_method": "Teslimat Şekli", "payment_terms": "Ödeme Koşulları",
+        "contact": "İlgili kişi",
+        "pos": "Pos.", "quantity": "Miktar", "artnr": "Art.-No.",
+        "article": "Ürün / Açıklama", "price_1000": "Fiyat/1.000", "total": "Toplam",
+        "net": "Net tutar", "vat": "KDV (%{satz})", "tax_free": "KDV'den muaf",
+        "gross": "Genel toplam",
+        "notes": "Notlar",
+        "director": "Genel Müdür", "tel": "Tel", "vat_id": "KDV No",
+        "default_delivery": "Anlaşmaya bağlı", "default_payment": "30 gün net",
+        "default_method": "Standart", "days_net": "{tage} gün net",
     },
 }
 
+#: Beschriftung der RPT-Zeile - in allen Sprachen gleich (CLAUDE.md 5.5g).
+RPT = "RPT"
 
-from services.pdf_security import esc, esc_deep, esc_multiline
-from utils.format import betrag
 
-def render(*, company_info, order, supplier_name, supplier_address, supplier_contact,
-           items_html, net_total, tax_total, gross_total, order_date,
-           delivery_date, shipping_date, payment_terms, delivery_method, language="de",
-           laufzettel_hinweise=(), primary="#86154B"):
-    order = esc_deep(order)
-    t = LANG.get(language, LANG["de"])
+def texte(sprache: str) -> dict:
+    """Die Beschriftungen einer Sprache, Rueckfall Deutsch."""
+    return LANG.get(sprache) or LANG["de"]
 
-    # Hinweise aus dem Laufzettel (CLAUDE.md 5.13). Sie stehen **vor** den
-    # Bemerkungen der Bestellung, im selben Kasten: fuer den Lieferanten ist
-    # beides dasselbe — was er beim Fertigen beachten muss. Abgeleitet und
-    # nicht gespeichert, deshalb kommen sie als Parameter und nicht aus `order`.
-    hinweis_zeilen = [esc(h) for h in (laufzettel_hinweise or []) if h]
-    notiz_text = "<br>".join(hinweis_zeilen)
-    eigene_notiz = order.get("notes", "")
-    if eigene_notiz:
-        notiz_text = f"{notiz_text}<br>{eigene_notiz}" if notiz_text else eigene_notiz
-    ci = company_info
 
-    company_name = ci.get('company_name') or ci.get('name', '')
-    company_street = ci.get('street') or ci.get('address', '')
-    company_plz_city = f"{ci.get('postal_code', '')} {ci.get('city', '')}".strip()
-    company_email = ci.get('email', '')
-    company_phone = ci.get('phone', '')
+def fusszeile(ci: dict, t: dict) -> str:
+    """Die drei Fusszeilen wie bisher (Firma und Kontakt; Geschaeftsfuehrer,
+    Register, USt-IdNr.; Bank), Beschriftungen in der Belegsprache. Die Werte
+    sind schon escaped (`PDFService.set_company_info`)."""
+    ci = ci or {}
+    teile = [f"<strong>{ci.get('name') or ci.get('company_name', '')}</strong>"]
+    strasse = ci.get("street") or ci.get("address") or ""
+    ort = f"{ci.get('postal_code', '')} {ci.get('city', '')}".strip()
+    adresse = f"{strasse}, {ort}".strip().strip(",").strip()
+    if adresse:
+        teile.append(adresse)
+    if ci.get("phone"):
+        teile.append(f"{t['tel']}: {ci['phone']}")
+    if ci.get("email"):
+        teile.append(ci["email"])
+    zeile1 = " | ".join(teile)
 
-    # Logo
-    logo = ci.get('logo_data') or ci.get('logo_url') or ''
-    logo_html = f'<img src="{logo}" style="max-height: 50px; max-width: 150px; object-fit: contain;" />' if logo else f'<div style="font-size: 18px; font-weight: bold; color: {primary};">{company_name}</div>'
+    recht = []
+    if ci.get("managing_director"):
+        recht.append(f"{t['director']}: {ci['managing_director']}")
+    if ci.get("commercial_register"):
+        register = ci["commercial_register"]
+        if ci.get("commercial_register_number"):
+            register += f" {ci['commercial_register_number']}"
+        recht.append(register)
+    if ci.get("tax_number"):
+        recht.append(f"{t['vat_id']}: {ci['tax_number']}")
+    zeile2 = " | ".join(recht)
 
-    # Footer
-    footer_parts = [f"<strong>{ci.get('name', company_name)}</strong>"]
-    addr = f"{company_street}, {company_plz_city}".strip().strip(',')
-    if addr: footer_parts.append(addr)
-    if company_phone: footer_parts.append(f"Tel: {company_phone}")
-    if company_email: footer_parts.append(company_email)
-    row1 = " | ".join(footer_parts)
-    legal_parts = []
-    if ci.get('managing_director'): legal_parts.append(f"{t['director']}: {ci['managing_director']}")
-    if ci.get('commercial_register'):
-        reg = ci['commercial_register']
-        if ci.get('commercial_register_number'): reg += f" {ci['commercial_register_number']}"
-        legal_parts.append(reg)
-    if ci.get('tax_number'): legal_parts.append(f"USt-IdNr.: {ci['tax_number']}")
-    row2 = " | ".join(legal_parts) if legal_parts else ""
-    bank_parts = []
-    if ci.get('bank_name'): bank_parts.append(ci['bank_name'])
-    if ci.get('iban'): bank_parts.append(f"IBAN: {ci['iban']}")
-    if ci.get('bic'): bank_parts.append(f"BIC: {ci['bic']}")
-    row3 = " | ".join(bank_parts) if bank_parts else ""
+    bank = []
+    if ci.get("bank_name"):
+        bank.append(ci["bank_name"])
+    if ci.get("iban"):
+        bank.append(f"IBAN: {ci['iban']}")
+    if ci.get("bic"):
+        bank.append(f"BIC: {ci['bic']}")
+    zeile3 = " | ".join(bank)
+    return "".join(f"<div>{z}</div>" for z in (zeile1, zeile2, zeile3) if z)
+
+
+def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
+           items_html, net_total, vat_label, tax_total, gross_total, steuerfrei,
+           bemerkungen_html, company_info, primary):
+    """HTML der Bestellung.
+
+    ``kopf``: escaped Werte ``datum``, ``kundennummer``, ``projekt``,
+    ``liefertermin``, ``versanddatum``, ``lieferart``, ``zahlungsfrist``.
+    Betraege (``net_total`` ...) kommen fertig formatiert. ``steuerfrei``
+    fuegt unter der MwSt die Zeile "steuerfrei" an.
+    """
+    t = texte(sprache)
+    kasten1 = kasten([(t["order_nr"], nummer), (t["date"], kopf.get("datum", ""))])
+    kasten2 = kasten([(t["customer_nr"], kopf.get("kundennummer", "")),
+                      (t["project_nr"], kopf.get("projekt", ""))])
+    kasten3 = kasten([(t["delivery_date"], kopf.get("liefertermin", "")),
+                      (t["shipping_date"], kopf.get("versanddatum", "")),
+                      (t["delivery_method"], kopf.get("lieferart", "")),
+                      (t["payment_terms"], kopf.get("zahlungsfrist", ""))])
+    steuerfrei_zeile = (f'<tr><td class="steuerfrei" colspan="2">{t["tax_free"]}</td></tr>'
+                        if steuerfrei else "")
+    bemerkungen = (f'<div class="bemerkungen"><div class="bl">{t["notes"]}:</div>'
+                   f'<div>{bemerkungen_html}</div></div>' if bemerkungen_html else "")
+    fuss = fusszeile(company_info, t)
 
     return f"""
         <!DOCTYPE html>
-        <html>
+        <html lang="{sprache}">
         <head>
             <meta charset="UTF-8">
-            <title>{order.get('order_number', '')}</title>
+            <title>{t['title']} {nummer}</title>
             <style>
-                @page {{ size: A4; margin: 18mm 20mm 22mm 20mm; }}
-                body {{ font-family: 'Segoe UI', Arial, sans-serif; font-size: 10px; line-height: 1.5; color: #374151; margin: 0; padding: 0; }}
+                @page {{
+                    size: A4;
+                    margin: 36mm 15mm 30mm 15mm;
+                    @top-right {{ content: element(kopf); vertical-align: middle; }}
+                    @bottom-left {{ content: element(fuss); vertical-align: top; width: 100%; }}
+                }}
+                body {{ font-family: Arial, Helvetica, sans-serif; font-size: 10px; line-height: 1.4; color: #111827; margin: 0; padding: 0; }}
+                .kopf {{ position: running(kopf); text-align: right; }}
+                .fuss {{ position: running(fuss); width: 100%; padding-top: 6px; border-top: 2px solid {primary}; font-size: 6.5px; color: #555; line-height: 1.6; text-align: center; }}
+                .absender {{ font-size: 7px; text-decoration: underline; margin-bottom: 4px; }}
+                .absender .firma {{ color: {primary}; font-weight: 700; }}
+                .empfaenger {{ font-size: 11px; line-height: 1.5; min-height: 80px; }}
+                h1 {{ font-size: 20px; font-weight: 700; margin: 36px 0 6px 0; letter-spacing: 0.3px; }}
+                {KAESTEN_CSS}
+                .positionen {{ width: 100%; border-collapse: collapse; margin-top: 30px; }}
+                .positionen th {{ text-align: left; font-size: 11px; font-weight: 700; padding: 0 4px 2px 4px; border-bottom: 1.5px solid #111827; }}
+                .positionen td {{ padding: 6px 4px 2px 4px; vertical-align: top; font-size: 10px; }}
+                .positionen tr {{ page-break-inside: avoid; }}
+                .positionen tfoot td {{ border-top: 1.5px solid #111827; padding: 0; }}
+                .positionen .r {{ text-align: right; white-space: nowrap; }}
+                .artnr {{ font-size: 8.5px; word-break: break-all; }}
+                .abstand {{ margin-top: 8px; }}
+                .ende {{ margin-top: 12px; page-break-inside: avoid; }}
+                .summen-rahmen {{ width: 100%; border-collapse: collapse; }}
+                .summen {{ width: 100%; border-collapse: collapse; font-size: 11px; }}
+                .summen td {{ padding: 1px 0; }}
+                .summen .r {{ text-align: right; white-space: nowrap; }}
+                .summen .steuerfrei {{ font-size: 8.5px; color: #444; }}
+                .summen .endbetrag td {{ font-weight: 700; padding-top: 6px; padding-bottom: 3px; border-top: 1px solid #111827; border-bottom: 3px double #111827; }}
+                .bemerkungen {{ margin-top: 18px; font-size: 10px; page-break-inside: avoid; }}
+                .bemerkungen .bl {{ font-size: 8.5px; font-weight: 700; margin-bottom: 2px; }}
             </style>
         </head>
         <body>
-            <!-- Logo -->
-            <table style="width: 100%; margin-bottom: 10px;">
+            <div class="kopf">{logo_html}</div>
+            <div class="fuss">{fuss}</div>
+
+            <div class="absender">{absenderzeile}</div>
+            <div class="empfaenger">{empfaenger_html}</div>
+
+            <h1>{t['title']}</h1>
+            <table class="kaesten">
                 <tr>
-                    <td style="width: 60%;"></td>
-                    <td style="width: 40%; text-align: right; vertical-align: top;">{logo_html}</td>
+                    <td class="kasten">{kasten1}</td>
+                    <td class="kasten">{kasten2}</td>
+                    <td class="kasten">{kasten3}</td>
                 </tr>
             </table>
 
-            <!-- Absenderzeile -->
-            <div style="font-size: 7px; color: #9ca3af; border-bottom: 1px solid #d1d5db; padding-bottom: 4px; margin-bottom: 6px;">
-                {company_name} · {company_street} · {company_plz_city}
-            </div>
-
-            <!-- Empfänger + Dokumentinfo -->
-            <table style="width: 100%; margin-bottom: 30px;">
-                <tr>
-                    <td style="width: 55%; vertical-align: top; padding-top: 8px;">
-                        <div style="font-size: 8px; color: #9ca3af; margin-bottom: 4px;">{t['supplier']}</div>
-                        <div style="font-weight: 600; font-size: 12px; color: #1f2937;">{supplier_name}</div>
-                        <div style="color: #6b7280; font-size: 10px; margin-top: 4px; line-height: 1.6;">{supplier_address}</div>
-                        {f'<div style="color: #6b7280; font-size: 10px;">{supplier_contact}</div>' if supplier_contact else ''}
-                    </td>
-                    <td style="width: 45%; vertical-align: top; padding-top: 8px;">
-                        <table style="margin-left: auto; font-size: 9px; border-collapse: collapse;">
-                            <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['order_nr']}:</td><td style="font-weight: 600; padding: 3px 0;">{order.get('order_number', '')}</td></tr>
-                            <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['date']}:</td><td style="font-weight: 600; padding: 3px 0;">{order_date.strftime('%d.%m.%Y')}</td></tr>
-                            <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['delivery_method']}:</td><td style="padding: 3px 0;">{delivery_method or t['default_method']}</td></tr>
-                            <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['delivery_date']}:</td><td style="padding: 3px 0;">{delivery_date or t['default_delivery']}</td></tr>
-                            <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['shipping_date']}:</td><td style="padding: 3px 0;">{shipping_date or '-'}</td></tr>
-                            <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['payment_terms']}:</td><td style="padding: 3px 0;">{payment_terms or t['default_payment']}</td></tr>
-                        </table>
-                    </td>
-                </tr>
-            </table>
-
-            <!-- Items -->
-            <table style="width: 100%; border-collapse: collapse; margin-bottom: 25px;">
+            <table class="positionen">
                 <thead>
-                    <tr style="background: {primary}; color: white;">
-                        <th style="padding: 10px 8px; text-align: left; font-size: 9px; font-weight: 600; width: 5%;">{t['pos']}</th>
-                        <th style="padding: 10px 8px; text-align: left; font-size: 9px; font-weight: 600; width: 50%;">{t['article']}</th>
-                        <th style="padding: 10px 8px; text-align: right; font-size: 9px; font-weight: 600; width: 15%;">{t['quantity']}</th>
-                        <th style="padding: 10px 8px; text-align: right; font-size: 9px; font-weight: 600; width: 15%;">{t['price_1000']}</th>
-                        <th style="padding: 10px 8px; text-align: right; font-size: 9px; font-weight: 600; width: 15%;">{t['total']}</th>
+                    <tr>
+                        <th style="width: 6%;">{t['pos']}</th>
+                        <th class="r" style="width: 11%;">{t['quantity']}</th>
+                        <th style="width: 13%;">{t['artnr']}</th>
+                        <th style="width: 42%;">{t['article']}</th>
+                        <th class="r" style="width: 14%;">{t['price_1000']}</th>
+                        <th class="r" style="width: 14%;">{t['total']}</th>
                     </tr>
                 </thead>
                 <tbody>{items_html}</tbody>
+                <tfoot><tr><td colspan="6"></td></tr></tfoot>
             </table>
 
-            <!-- Totals -->
-            <table style="margin-left: auto; font-size: 10px;">
-                <tr><td style="padding: 5px 20px; color: #6b7280;">{t['net']}:</td><td style="padding: 5px 0; text-align: right;">{betrag(net_total, language)}</td></tr>
-                <tr><td style="padding: 5px 20px; color: #6b7280;">{t['vat']}:</td><td style="padding: 5px 0; text-align: right;">{betrag(tax_total, language)}</td></tr>
-                <tr style="border-top: 2px solid {primary};">
-                    <td style="padding: 10px 20px; font-weight: 700; font-size: 12px;">{t['gross']}:</td>
-                    <td style="padding: 10px 0; text-align: right; font-weight: 700; font-size: 12px; color: {primary};">{betrag(gross_total, language)}</td>
-                </tr>
-            </table>
-
-            {f'<div style="margin-top: 25px; padding: 12px; background: #f9fafb; border-left: 3px solid {primary}; font-size: 9px; line-height: 1.6;"><strong>{t["notes"]}:</strong><br>{notiz_text}</div>' if notiz_text else ''}
-
-            <!-- Footer -->
-            <div style="position: fixed; bottom: 0; left: 0; right: 0; font-size: 6.5px; color: #6b7280; border-top: 1px solid #d1d5db; padding: 6px 20mm 0 20mm; line-height: 1.6;">
-                <div style="text-align: center;">{row1}</div>
-                {f'<div style="text-align: center;">{row2}</div>' if row2 else ''}
-                {f'<div style="text-align: center;">{row3}</div>' if row3 else ''}
+            <div class="ende">
+                <table class="summen-rahmen">
+                    <tr>
+                        <td style="width: 55%;"></td>
+                        <td>
+                            <table class="summen">
+                                <tr><td>{t['net']}</td><td class="r">{net_total}</td></tr>
+                                <tr><td>{vat_label}</td><td class="r">{tax_total}</td></tr>
+                                {steuerfrei_zeile}
+                                <tr class="endbetrag"><td>{t['gross']}</td><td class="r">{gross_total}</td></tr>
+                            </table>
+                        </td>
+                    </tr>
+                </table>
             </div>
+            {bemerkungen}
         </body>
         </html>
         """

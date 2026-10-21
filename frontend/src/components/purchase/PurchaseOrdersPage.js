@@ -358,7 +358,8 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                     <SortableTh sort={sort} columnKey="customer" className="text-left py-2 px-4">Kunde</SortableTh>
                     <SortableTh sort={sort} columnKey="folder" className="text-left py-2 px-4">Ordner</SortableTh>
                     <SortableTh sort={sort} columnKey="positions" className="text-left py-2 px-4">Positionen</SortableTh>
-                    <SortableTh sort={sort} columnKey="total" className="text-left py-2 px-4">Gesamtbetrag</SortableTh>
+                    {/* `total_amount` ist der Nettobetrag (CLAUDE.md §5.5g). */}
+                    <SortableTh sort={sort} columnKey="total" className="text-left py-2 px-4">Nettobetrag</SortableTh>
                     <SortableTh sort={sort} columnKey="status" className="text-left py-2 px-4">Status</SortableTh>
                     <SortableTh sort={sort} columnKey="created" className="text-left py-2 px-4">Erstellt / Vertreter</SortableTh>
                   </tr>

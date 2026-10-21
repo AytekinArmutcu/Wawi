@@ -187,9 +187,12 @@ KUNDE: tuple = (
 #: Was in einer **Lieferanten**auskunft nichts zu suchen hat: der Endkunde
 #: (eine andere Person - dieselbe Ueberlegung wie umgekehrt) und die
 #: Verkaufspreise, aus denen sich die Marge des Betreibers ergibt.
+#: ``rpt_infos`` (RPT-Angaben der Position, CLAUDE.md 5.5g) nennen fruehere
+#: Bestellungen auch bei **anderen** Lieferanten - samt deren Namen.
 INTERN_IM_LIEFERANTENEXPORT = (
     "customer_id", "customer_name", "customer_number",
     "sales_price_per_1000", "price_per_1000", "internal_notes",
+    "rpt_infos",
 )
 
 LIEFERANT: tuple = (

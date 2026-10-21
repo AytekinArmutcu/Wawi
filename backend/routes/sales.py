@@ -24,6 +24,7 @@ from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
     hat_bestellung,
     kunden_artikelnummern_pruefen,
+    positionsnotizen_pruefen,
     loeschen,
     lesbare, validiere_gegen,
     assert_keine_negativen_betraege,
@@ -200,6 +201,9 @@ _QUOTE_ITEM_COPIED_FIELDS = [
     # Nur fuer den Lieferschein (CLAUDE.md 5.15); geprueft in
     # `SalesQuoteItemCreate` bzw. `helpers.kunden_artikelnummern_pruefen`.
     "customer_article_number",
+    # Notiz fuer den Lieferanten, nur aufs Bestell-PDF (CLAUDE.md 5.5g);
+    # geprueft in `InquiryItem`/`SalesQuoteItemCreate`.
+    "notes",
 ]
 
 
@@ -255,6 +259,10 @@ async def build_quote_item(db, src: dict, position_number: int = None,
         "is_stock_item": bool(src.get("is_stock_item")),
         "stock_article_id": src.get("stock_article_id"),
         "advance_delivery": bool(src.get("advance_delivery")),
+        # RPT-Angaben der Anfrage, nur aufs Bestell-PDF (CLAUDE.md 5.5g).
+        # Hier und nicht in `_QUOTE_ITEM_COPIED_FIELDS`: ohne Angaben muss
+        # eine Liste stehen, `None` liesse `SalesQuote(**quote)` scheitern.
+        "rpt_infos": [dict(r) for r in (src.get("rpt_infos") or []) if isinstance(r, dict)],
     }
     for field in _QUOTE_ITEM_COPIED_FIELDS:
         item[field] = src.get(field)
@@ -1017,6 +1025,7 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
     quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
     kunden_artikelnummern_pruefen(quote_data.get("items"))
+    positionsnotizen_pruefen(quote_data.get("items"), existing.get("items"))
     # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): sonst faellt der
     # Beleg erst auf der Detailseite mit 500 (`response_model=SalesQuote`).
     validiere_gegen(SalesQuote, existing, quote_data)
@@ -2000,7 +2009,9 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
             "staffed_prices": item.get("staffed_prices", []),
             "dimension_variants": item.get("dimension_variants", []),
             "group_id": item.get("group_id"),
-            "notes": None,
+            # Die Notiz fuer den Lieferanten geht mit (CLAUDE.md 5.5g); bis
+            # 2026-10-21 hatte die Anfrageposition keine.
+            "notes": item.get("notes"),
             "attachments": item.get("attachments", []),
             "rpt_infos": item.get("rpt_infos", []),
             "rpt_purchase_prices": [],

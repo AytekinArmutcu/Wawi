@@ -644,6 +644,10 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
         group_id: pos.group_id || null,
         // Nur für den Lieferschein (CLAUDE.md §5.15); der Server bereinigt.
         customer_article_number: (pos.customer_article_number || '').trim() || null,
+        // Nur fürs Bestell-PDF (CLAUDE.md §5.5g) – beim Duplizieren gehen
+        // Notiz für den Lieferanten und RPT-Angaben mit.
+        notes: (pos.notes || '').trim() || null,
+        rpt_infos: pos.rpt_infos || [],
         // Lagerware: wird nicht bestellt, sondern über die Auftragsbestätigung
         // aus dem eigenen Lager entnommen.
         is_stock_item: Boolean(pos.is_stock_item),

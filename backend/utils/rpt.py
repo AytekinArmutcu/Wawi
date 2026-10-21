@@ -1,0 +1,81 @@
+"""RPT-Angaben einer Position: die Wiederholung einer frueheren Bestellung.
+
+Eine RPT-Angabe (``rpt_infos`` an der Position, `models.sales.RptInfo`) nennt
+Bestellnummer, Datum, Menge und Preis je 1.000 einer frueheren Bestellung,
+optional mit Lieferant. Sie entsteht in der Verkaufsanfrage und steht in der
+Einkaufsanfrage-Mail und seit 2026-10-21 auf dem Bestell-PDF
+(CLAUDE.md 5.5g).
+
+Hier steht **einmal**, wie eine Angabe als Zeile aussieht - die Teile, ihre
+Reihenfolge und das Datum - und welche Angaben fuer einen Lieferanten gelten.
+Mail (`email_service`) und PDF (`pdf_service`) setzen beides nur zusammen.
+Den Preis schreibt jeder Aufrufer selbst: die Mail wie bisher, das PDF in der
+Schreibweise der Belegsprache (`utils.format.betrag`, CLAUDE.md 7).
+
+Alles hier liefert **Rohtext**; escaped wird beim Aufrufer.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Callable, Iterable
+
+#: Trenner zwischen den Teilen einer Zeile, wie in der Einkaufsanfrage-Mail.
+TRENNER = " – "
+
+
+def rpt_datum(wert) -> str:
+    """``TT.MM.JJJJ`` aus einem Datum oder ISO-Text; anderer Text bleibt."""
+    if not wert:
+        return ""
+    if isinstance(wert, datetime):
+        return wert.strftime("%d.%m.%Y")
+    if isinstance(wert, str):
+        try:
+            return datetime.fromisoformat(wert.replace("Z", "+00:00")).strftime("%d.%m.%Y")
+        except (ValueError, TypeError):
+            return wert
+    return str(wert)
+
+
+def _menge(wert) -> str:
+    """20000 -> ``20.000``; ein unlesbarer Wert bleibt, wie er ist."""
+    try:
+        return f"{int(float(wert)):,}".replace(",", ".")
+    except (TypeError, ValueError):
+        return str(wert)
+
+
+def rpt_preis(rpt: dict):
+    """Der Preis je 1.000 einer Angabe (``price_per_1000``, Altbestand
+    ``sales_price_per_1000``) - oder ``None``."""
+    return rpt.get("price_per_1000") or rpt.get("sales_price_per_1000") or None
+
+
+def rpt_teile(rpt: dict, preis_text: Callable[[object], str]) -> list:
+    """Die Teile einer Angabe in fester Reihenfolge: Bestellnummer, Datum,
+    Menge, Preis. Leere Teile fallen weg. ``preis_text`` macht aus dem Preis
+    je 1.000 den Text."""
+    if not isinstance(rpt, dict):
+        return []
+    teile = []
+    if rpt.get("order_number"):
+        teile.append(str(rpt["order_number"]))
+    datum = rpt_datum(rpt.get("date"))
+    if datum:
+        teile.append(datum)
+    if rpt.get("quantity"):
+        teile.append(_menge(rpt["quantity"]))
+    preis = rpt_preis(rpt)
+    if preis:
+        teile.append(preis_text(preis))
+    return teile
+
+
+def rpt_fuer_lieferant(rpt_infos: Iterable | None, lieferant_id: str | None) -> list:
+    """Die Angaben, die auf eine Bestellung an diesen Lieferanten gehoeren:
+    seine eigenen und die ohne Lieferant. Eine Angabe eines anderen
+    Lieferanten nennt dessen Bestellung und Preis - die hat beim Wettbewerber
+    nichts verloren."""
+    return [r for r in (rpt_infos or [])
+            if isinstance(r, dict)
+            and (not r.get("supplier_id") or r.get("supplier_id") == lieferant_id)]

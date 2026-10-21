@@ -351,6 +351,37 @@ const OrderItemCard = ({
           </div>
         )}
 
+        {/* Notiz für den Lieferanten: steht auf dem Bestell-PDF unter der
+            Spezifikation, auf keinem Kundenbeleg (CLAUDE.md §5.5g). */}
+        {(editing || item.notes) && (
+          <div className="border-t pt-4">
+            <label
+              className="font-semibold text-gray-900 text-sm mb-2 block"
+              htmlFor={`order-item-notes-${index}`}
+            >
+              Notiz für den Lieferanten
+            </label>
+            {editing ? (
+              <textarea
+                id={`order-item-notes-${index}`}
+                className="form-input w-full text-sm"
+                rows={3}
+                maxLength={2000}
+                value={editItem?.notes ?? ''}
+                onChange={(e) => updateItem(index, 'notes', e.target.value)}
+                data-testid={`order-item-notes-${index}`}
+              />
+            ) : (
+              <p
+                className="text-sm text-gray-900 whitespace-pre-wrap"
+                data-testid={`order-item-notes-view-${index}`}
+              >
+                {item.notes}
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Anhänge — bei Sammelbestellungen gehört die Position dem Herkunftskunden */}
         <AttachmentUploader
           readOnly={!editing}

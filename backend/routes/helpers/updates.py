@@ -312,3 +312,30 @@ def kunden_artikelnummern_pruefen(items) -> None:
         except ValueError as fehler:
             raise HTTPException(status_code=422, detail=[
                 {"loc": ["items", nr, "customer_article_number"], "msg": str(fehler)}])
+
+
+def positionsnotizen_pruefen(items, bestand=None) -> None:
+    """Die Notiz fuer den Lieferanten jeder Position bereinigen, in-place
+    (CLAUDE.md 5.5g).
+
+    Fuer `PUT` von Angebot (freier ``dict``-Rumpf) und Bestellung (``QuoteItem``
+    ohne Pruefung im Lesemodell). Aussen bereinigt, leer wird ``None``, zu
+    lang oder kein Text gibt 422 mit dem Feldpfad
+    (`models.sales.positionsnotiz`). Eine **unveraendert** mitgeschickte Notiz
+    (gleiche Positions-ID, gleicher Text) wird nicht beanstandet: eine laengere
+    Notiz aus der Einkaufsanfrage soll den Beleg nicht unspeicherbar machen.
+    """
+    from models.sales import positionsnotiz
+
+    alt = {a["id"]: a.get("notes") for a in (bestand or [])
+           if isinstance(a, Mapping) and a.get("id")}
+    for nr, item in enumerate(items or []):
+        if not isinstance(item, dict) or "notes" not in item:
+            continue
+        if item.get("id") in alt and item["notes"] == alt[item.get("id")]:
+            continue
+        try:
+            item["notes"] = positionsnotiz(item["notes"])
+        except ValueError as fehler:
+            raise HTTPException(status_code=422, detail=[
+                {"loc": ["items", nr, "notes"], "msg": str(fehler)}])
