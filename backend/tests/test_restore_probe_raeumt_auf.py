@@ -26,6 +26,8 @@ from pathlib import Path
 
 import pytest
 
+from _testdaten import MONGO_WARTEZEIT, mongo_nicht_bereit
+
 WURZEL = Path(__file__).resolve().parents[2]
 RESTORE = WURZEL / "deploy" / "restore.sh"
 PASSWORT = "Probe-" + uuid.uuid4().hex[:10]
@@ -83,12 +85,11 @@ def mongo():
         pytest.skip(f"Container startet nicht: {start.stderr[-300:]}")
     m = Mongo(docker, name)
     try:
-        for _ in range(60):
-            if m.js("db.runCommand({ping: 1}).ok") == "1":
-                break
+        frist = time.monotonic() + MONGO_WARTEZEIT
+        while m.js("db.runCommand({ping: 1}).ok") != "1":
+            if time.monotonic() > frist:
+                pytest.fail(mongo_nicht_bereit(docker, name))
             time.sleep(1)
-        else:
-            pytest.fail("Wegwerf-Mongo wird nicht bereit")
         m.js(f"db.getSiblingDB('{QUELLE}').invoices.insertMany([{{n: 1}}, {{n: 2}}, {{n: 3}}])")
         yield m
     finally:
