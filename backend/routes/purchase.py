@@ -49,7 +49,7 @@ from .helpers import (
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
 )
-from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
+from utils.pricing import bestellsummen, sum_cliche, recalculate_totals, effective_quantity
 from utils.format import komma_text
 from utils.kalenderwoche import liefer_kw
 from utils.liefertermine import (kopffelder_der_termine, lieferzeit_der_variante,
@@ -583,6 +583,28 @@ async def search_purchase_orders_by_number(q: str, current_user: User = Depends(
     } for order in orders]
 
 
+async def mit_bestellsummen(db, order: dict) -> dict:
+    """Netto, MwSt und Brutto der Bestellung, **beim Lesen berechnet**
+    (CLAUDE.md 5.5g): ``net_total``, ``tax_rate``, ``tax_total``,
+    ``gross_total``, ``tax_exempt``. Dieselbe Rechnung wie das Bestell-PDF
+    (`utils.pricing.bestellsummen`, 0 % bei steuerfreiem Lieferanten).
+
+    Additiv und nirgends gespeichert: ``total_amount`` bleibt der gespeicherte
+    Nettobetrag. Die Endpunkte haengen an keinem ``response_model``, die
+    Felder kommen also durch.
+    """
+    lieferant = None
+    if order.get("supplier_id"):
+        lieferant = await db.suppliers.find_one(
+            {"id": order["supplier_id"]}, {"_id": 0, "is_vat_free": 1})
+    steuerfrei = bool((lieferant or {}).get("is_vat_free"))
+    netto, satz, steuer, brutto = bestellsummen(
+        order.get("items") or [], await load_cliche_multipliers(db), steuerfrei=steuerfrei)
+    order.update(net_total=netto, tax_rate=satz, tax_total=steuer, gross_total=brutto,
+                 tax_exempt=steuerfrei)
+    return order
+
+
 @router.get("/purchase-orders/{order_id}")
 async def get_purchase_order(order_id: str, current_user: User = Depends(get_current_user)):
     """Get a specific purchase order"""
@@ -592,7 +614,9 @@ async def get_purchase_order(order_id: str, current_user: User = Depends(get_cur
         raise HTTPException(status_code=404, detail="Purchase order not found")
     # Die Namen zu `created_by`/`updated_by` und zu jedem Audit-Log-Eintrag
     # (AUDIT.md #35 - gespeichert ist nur die ID).
-    return await mit_namen(db, order)
+    order = await mit_namen(db, order)
+    # Netto, MwSt und Brutto fuer die Detailseite (CLAUDE.md 5.5g).
+    return await mit_bestellsummen(db, order)
 
 
 #: Status, die `PUT /purchase-orders/{id}` weder setzt noch verlaesst (AUDIT.md #78).
@@ -890,7 +914,8 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                     )
     
     order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
-    return order
+    # Die Detailseite uebernimmt die Antwort - mit den Summen wie beim Lesen.
+    return await mit_bestellsummen(db, order)
 
 
 #: Nur aus diesen Status heraus wird eine Bestellung geloescht (2026-10-12).

@@ -1530,12 +1530,19 @@ Betreibers; vorher galten immer 19 %). Gerechnet über
 der alle Erzeuger `total_amount` schreiben. **Nicht** `recalculate_totals`:
 das rechnet mit dem VK.
 
-> **`total_amount` der Bestellung ist der Nettobetrag.** Liste
-> (`PurchaseOrdersPage`, Spalte „Gesamtbetrag“) und Detailseite
-> (`OrderDetailsCard`, „Gesamtbetrag“) zeigen ihn unter diesem Wort; auf dem
-> PDF heißt er „Nettobetrag“, dort ist „Gesamtbetrag“ Netto plus MwSt. Die
-> Steuer ist nirgends gespeichert. Offen: die Oberfläche müsste „Nettobetrag“
-> sagen.
+> **`total_amount` der Bestellung ist der Nettobetrag, und die Oberfläche
+> nennt ihn so** (seit 2026-10-21; vorher „Gesamtbetrag“, auf dem PDF ist das
+> aber Netto plus MwSt). Liste (`PurchaseOrdersPage`, Spalte „Nettobetrag“,
+> auch die Summen der Gruppen) und Detailseite (`OrderDetailsCard`).
+> **MwSt und Brutto berechnet der Server beim Lesen**, gespeichert wird
+> nichts: `GET /purchase-orders/{id}` und die Antwort von `PUT` tragen
+> zusätzlich `net_total`, `tax_rate`, `tax_total`, `gross_total`,
+> `tax_exempt` aus `bestellsummen` (`purchase.mit_bestellsummen`, dieselbe
+> Rechnung wie das PDF). Beide Endpunkte hängen an keinem `response_model`,
+> die Felder stehen deshalb nicht im Modell. Die Detailseite zeigt
+> Nettobetrag, „MwSt. (19 %)“ bzw. „MwSt. (0 %) – steuerfrei“ und
+> Gesamtbetrag; beim Bearbeiten nur den laufenden Nettobetrag (MwSt und
+> Brutto stünden auf dem alten Stand). Die Liste bleibt beim Nettobetrag.
 
 **RPT je Position:** „RPT: {Bestell-Nr.} – {Datum} – {Menge} – {Preis}/1000“.
 Teile, Reihenfolge und Datum stehen einmal in `utils/rpt.rpt_teile`, gemeinsam
@@ -1609,6 +1616,7 @@ Verkaufsanfrage → Angebot → Bestellung mit RPT und Notiz, PDF auf Türkisch
 mit 0 %, Notiz per `PUT`, Altbestand, Einkaufsanfrage → Angebot),
 `test_betrag_eine_quelle`, `test_pdf_escaping::test_bestellung`,
 `SupplierDetailPage.test.jsx`, `purchase-order-detail/OrderItemCard.test.jsx`,
+`purchase-order-detail/OrderDetailsCard.test.jsx`, `PurchaseOrdersPage.test.jsx`,
 `sales/quote/QuoteItemCard.test.jsx`.
 
 ### 5.6 Umsatzsteuer, Rechnungs-PDF und E-Rechnung

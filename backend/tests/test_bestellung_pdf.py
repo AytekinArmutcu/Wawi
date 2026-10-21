@@ -669,3 +669,37 @@ def test_api_einkaufsanfrage_traegt_notiz_und_rpt_ins_angebot(daten):
     pos = daten.lesen(f"/api/sales-quotes/{r.json()['quote_id']}")["items"][0]
     assert pos["notes"] == "EA-Notiz"
     assert [x["order_number"] for x in pos["rpt_infos"]] == ["EA-RPT-1"]
+
+
+@api
+def test_api_summen_beim_lesen_steuerfrei(daten, vorgang):
+    """`total_amount` ist der Nettobetrag; MwSt und Brutto rechnet der Server
+    beim Lesen wie auf dem PDF (CLAUDE.md 5.5g) - steuerfreier Lieferant: 0."""
+    best = daten.lesen(f"/api/purchase-orders/{vorgang['bestellung']['id']}")
+    assert best["tax_exempt"] is True and best["tax_rate"] == 0
+    assert best["tax_total"] == 0
+    assert best["net_total"] == best["gross_total"] == round(best["total_amount"], 2) == 400.0
+
+
+@api
+def test_api_summen_beim_lesen_19_prozent_und_nach_put(daten):
+    lieferant = daten.lieferant()
+    position = daten.position(daten.artikel(), purchase_price_per_1000=80.0, quantity=5000,
+                              cliche_costs=20.0, color_count=None,
+                              supplier_id=lieferant["id"], supplier_name=lieferant["name"])
+    angebot = daten.angebot(positionen=[position])
+    daten.freigeben(angebot["id"])
+    best = daten.bestellen(angebot["id"])
+    assert (best["net_total"], best["tax_rate"], best["tax_total"], best["gross_total"]) == \
+        (420.0, 19.0, 79.8, 499.8)
+    assert best["tax_exempt"] is False and best["total_amount"] == 420.0
+    # Gespeichert wird nichts davon ...
+    r = daten.s.put(f"{BASE_URL}/api/purchase-orders/{best['id']}", json={"notes": "neu"},
+                    timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    # ... aber die Antwort des PUT traegt die Summen wie das Lesen.
+    assert r.json()["gross_total"] == 499.8
+    liste = daten.s.get(f"{BASE_URL}/api/purchase-orders", params={"q": best["order_number"]},
+                        timeout=TIMEOUT).json()
+    eintrag = next(o for o in liste if o["id"] == best["id"])
+    assert eintrag["total_amount"] == 420.0 and "gross_total" not in eintrag
