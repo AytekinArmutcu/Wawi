@@ -78,6 +78,25 @@ jobs:
         with:
           node-version: "22"
 
+      # Ubuntu 22.04 (siehe runs-on) hat in keinem Paket libharfbuzz-subset,
+      # das WeasyPrint 70 fuer die Schrift-Teilmengen braucht. Deshalb vorab
+      # harfbuzz 6.0 aus Debian bookworm - genau der Stand des Backend-Images
+      # (python:3.11-slim). Danach kennt apt das Paket als installiert, und die
+      # Paketliste des naechsten Schritts bleibt dieselbe wie im Dockerfile
+      # (tests/test_weasyprint_bibliotheken.py vergleicht beide).
+      - name: harfbuzz wie im Backend-Image (Debian bookworm)
+        run: |
+          set -e
+          cd "$(mktemp -d)"
+          quelle=http://deb.debian.org/debian/pool/main/h/harfbuzz
+          curl -sSfLO "$quelle/libharfbuzz0b_6.0.0+dfsg-3_amd64.deb"
+          curl -sSfLO "$quelle/libharfbuzz-subset0_6.0.0+dfsg-3_amd64.deb"
+          sha256sum -c <<'SUMMEN'
+          bfce132b7ee67b9c2d2166075b1936a25c8cc6866b6a049f99b8e94baa916e71  libharfbuzz0b_6.0.0+dfsg-3_amd64.deb
+          020de1eeba5fb56052a6ca71b259f8cbe3f6fce5038f4caca751c7e4867ca33f  libharfbuzz-subset0_6.0.0+dfsg-3_amd64.deb
+          SUMMEN
+          sudo apt-get install -y --no-install-recommends ./libharfbuzz0b_6.0.0+dfsg-3_amd64.deb ./libharfbuzz-subset0_6.0.0+dfsg-3_amd64.deb
+
       # Dieselben Laufzeitbibliotheken wie im Backend-Image (WeasyPrint).
       - name: Systembibliotheken fuer WeasyPrint
         run: |
