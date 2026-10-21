@@ -745,13 +745,26 @@ nimmt der Versand-Endpunkt für ältere Aufrufer weiter an.
 
 **Die Nachproduktion** (`POST /warehouse/incoming/reorder`, Unterbestellung
 `BEST-…-n` mit `parent_order_number`, `source: "reorder_from_incoming"`)
-kopiert die Ursprungsposition mit der Fehlmenge. Seit 2026-10-21 rechnet sie
-wie jeder Erzeuger einer Bestellung (§5.5g): `total_price` = Menge ×
-**Einkaufspreis** je 1.000 der Ursprungsposition
-(`utils/pricing.bestellposition_betrag`, ohne EK 0), `total_amount` über
-`bestellsumme` samt Klischee mit Faktor. Vorher kam der Positionsbetrag aus
-`unit_price` – dem VK je Stück – und der Nettobetrag ohne Klischee, obwohl
-die kopierte Position ihr Klischee behält und das Bestell-PDF es druckt.
+kopiert die Ursprungsposition mit der Fehlmenge. Seit 2026-10-21:
+
+- **Ohne Wareneingang**: die Kopie läuft durch `helpers.ohne_wareneingang`,
+  das alle Felder aus `WARENEINGANG_FELDER` (`routes/helpers/updates.py`)
+  weglässt – `deliveries`, `delivered_quantity`, `ready_for_incoming`,
+  `received_quantity`, `sample_quantity`, `sent_to_logistics`,
+  `deviation_email_sent(_at)`. Vorher kopierte sie Teillieferungen, Ist-Menge,
+  Muster und das Logistik-Kennzeichen der Ursprungsposition mit: die
+  Unterbestellung stand schon als erfasst und weitergegeben da, und
+  `send-to-logistics` lehnte sie ab (bzw. hätte ohne das Kennzeichen die
+  Ist-Menge der Ursprungsposition weitergegeben). Jetzt kommt sie wie eine
+  frische Position in Produktionsplan und Wareneingang.
+- **Druckplatten werden bei einer Nachproduktion nicht erneut berechnet**
+  (Entscheidung des Betreibers): `cliche_costs` ist leer, auf Bestellung und
+  PDF steht keine Klischeezeile.
+- `total_price` = Menge × **Einkaufspreis** je 1.000 der Ursprungsposition
+  (`utils/pricing.bestellposition_betrag`, ohne EK 0), `total_amount` über
+  `bestellsumme` wie bei jedem Erzeuger (§5.5g). Vorher kam der
+  Positionsbetrag aus `unit_price` – dem VK je Stück.
+
 Altbestand: `python -m scripts.repair_bestellsummen` (§5.5g).
 
 ### 5.5a Lagerbestand (eigenes Lager)
@@ -1573,8 +1586,10 @@ Abweichung ab einem Cent; bei Nachproduktionen (`source`, sonst
 `parent_order_number` auf eine **bestehende** Bestellung und eigene Nummer
 `<parent>-…`; Teilbestellungen je Lieferant zählen nicht, ihre Basisnummer
 ist keine Bestellung) zuerst `total_price` aus EK × Menge, nur mit EK – ohne
-wird die Position gemeldet. Geschrieben wird je Feld und nur, solange der Wert
-steht wie gelesen. Ablauf in `deploy/README-Server.md`, Abschnitt 8b.
+wird die Position gemeldet. Ein Klischee an einer alten Nachproduktion bleibt
+stehen (und zählt in ihrer Summe) und wird nur gemeldet. Geschrieben wird je
+Feld und nur, solange der Wert steht wie gelesen. Ablauf in
+`deploy/README-Server.md`, Abschnitt 8b.
 
 **RPT je Position:** „RPT: {Bestell-Nr.} – {Datum} – {Menge} – {Preis}/1000“.
 Teile, Reihenfolge und Datum stehen einmal in `utils/rpt.rpt_teile`, gemeinsam

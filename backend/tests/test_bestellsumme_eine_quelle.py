@@ -196,7 +196,10 @@ def test_reparatur_der_bestellsummen():
     }
     assert echt["positionen"] == [("BEST-1-1", 1, 120.0, 80.0)]
     assert sorted(echt["summen"]) == [("BEST-1-1", 120.0, 110.0), ("BEST-3", 1.0, 80.0)]
-    assert echt["pruefen"] == [("BEST-1-2", 1, "kein Einkaufspreis")]
+    # Ein Klischee an einer alten Nachproduktion bleibt (und zaehlt in der
+    # Summe, weil es an der Position steht) - es wird nur gemeldet.
+    assert echt["pruefen"] == [("BEST-1-1", 1, "Klischee an der Nachproduktion"),
+                               ("BEST-1-2", 1, "kein Einkaufspreis")]
     # Idempotent: der zweite Lauf aendert nichts mehr, meldet aber weiter.
     assert zweiter["positionen"] == [] and zweiter["summen"] == []
     assert zweiter["pruefen"] == echt["pruefen"]
@@ -228,8 +231,19 @@ def daten():
     d.aufraeumen()
 
 
+def _pdf_text(daten, bestellung_id) -> str:
+    import io
+    r = daten.s.get(f"{BASE_URL}/api/purchase-orders/{bestellung_id}/pdf", timeout=60)
+    assert r.status_code == 200 and r.content.startswith(b"%PDF"), r.text[:300]
+    PyPDF2 = pytest.importorskip("PyPDF2")
+    return " ".join(seite.extract_text() or "" for seite in PyPDF2.PdfReader(io.BytesIO(r.content)).pages)
+
+
 @api
-def test_api_nachproduktion_rechnet_mit_ek_und_klischee(daten):
+def test_api_nachproduktion_rechnet_mit_ek_ohne_klischee(daten):
+    """EK × Menge statt VK je Stueck, und **ohne Klischee**: die Druckplatten
+    werden bei einer Nachproduktion nicht erneut berechnet (Entscheidung des
+    Betreibers, 2026-10-21)."""
     lieferant = daten.lieferant()
     position = daten.position(daten.artikel(), quantity=5000, price_per_1000=120.0,
                               purchase_price_per_1000=80.0, cliche_costs=20.0, color_count=None,
@@ -256,7 +270,103 @@ def test_api_nachproduktion_rechnet_mit_ek_und_klischee(daten):
 
     pos = neu["items"][0]
     assert pos["total_price"] == 80.0, "EK × Menge, nicht VK je Stück (120)"
-    assert neu["total_amount"] == bestellsumme(neu["items"]) == 100.0   # 80 + Klischee 20
+    assert not pos.get("cliche_costs"), "Klischee an der Nachproduktion"
+    assert neu["total_amount"] == bestellsumme(neu["items"]) == 80.0
     assert neu["source"] == "reorder_from_incoming"
     gelesen = daten.lesen(f"/api/purchase-orders/{neu['id']}")
-    assert gelesen["total_amount"] == gelesen["net_total"] == 100.0
+    assert gelesen["total_amount"] == gelesen["net_total"] == 80.0
+    # Die Ursprungsbestellung druckt ihre Klischeezeile, die Nachproduktion nicht.
+    assert "Klischeekosten" in _pdf_text(daten, oid)
+    assert "Klischeekosten" not in _pdf_text(daten, neu["id"])
+
+
+def test_wareneingang_felder_kennen_jeden_schreiber():
+    """Jedes Feld, das Wareneingang und Musterlager ueber ``items.<i>.<feld>``
+    an die Bestellposition schreiben oder pruefen, und die Felder des
+    Produktionsplans stehen in `WARENEINGANG_FELDER` - sonst kopierte die
+    Nachproduktion es wieder mit."""
+    from routes.helpers import WARENEINGANG_FELDER
+
+    felder = set()
+    for name in ("warehouse.py", "samples.py"):
+        quelle = (BACKEND / "routes" / name).read_text(encoding="utf-8")
+        felder |= set(re.findall(r"items\.\{[^}]+\}\.([a-z_]+)", quelle))
+        felder |= set(re.findall(r"\{feld\}\.([a-z_]+)", quelle))
+        felder |= set(re.findall(r'_positionsfeld\([^,]+, "([a-z_]+)"', quelle))
+    felder |= {"deliveries", "delivered_quantity", "ready_for_incoming"}  # Produktionsplan
+    assert felder, "der Sucher findet nichts mehr"
+    assert felder <= set(WARENEINGANG_FELDER), felder - set(WARENEINGANG_FELDER)
+
+
+def test_nachproduktion_kopiert_ohne_wareneingang():
+    from routes.helpers import ohne_wareneingang
+    code = dict(((d, n), c) for d, n, c in _funktionen())[("warehouse.py", "create_reorder")]
+    assert "ohne_wareneingang(original_item)" in code
+    position = {"id": "p", "quantity": 5, "received_quantity": 4, "sent_to_logistics": True,
+                "notes": "bleibt", "cliche_costs": 15}
+    assert ohne_wareneingang(position) == {"id": "p", "quantity": 5, "notes": "bleibt",
+                                           "cliche_costs": 15}
+
+
+from routes.helpers import WARENEINGANG_FELDER as WARENEINGANG  # noqa: E402
+
+
+def _erfassen_und_weitergeben(daten, oid, menge):
+    for r in (
+        daten.s.put(f"{BASE_URL}/api/production-plan/{oid}/items/0/delivered-quantity",
+                    json={"delivered_quantity": menge}, timeout=TIMEOUT),
+        daten.s.put(f"{BASE_URL}/api/warehouse/incoming/receive", timeout=TIMEOUT,
+                    json={"items": [{"order_id": oid, "item_index": 0, "delivered_quantity": menge}]}),
+    ):
+        assert r.status_code == 200, r.text
+
+
+def _an_die_logistik(daten, oid):
+    r = daten.s.post(f"{BASE_URL}/api/warehouse/incoming/send-to-logistics", timeout=TIMEOUT,
+                     json={"items": [{"order_id": oid, "item_index": 0}]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+@api
+def test_api_nachproduktion_kommt_frisch_in_den_wareneingang(daten):
+    """Die Nachproduktion kopierte den Wareneingang der Ursprungsposition mit:
+    Ist-Menge, Logistik-Kennzeichen, Muster, Teillieferungen. Die
+    Unterbestellung stand damit schon als erfasst und weitergegeben da, und
+    `send-to-logistics` lehnte sie ab bzw. haette die Ist-Menge der
+    Ursprungsposition weitergegeben."""
+    lieferant = daten.lieferant()
+    position = daten.position(daten.artikel(), quantity=5000, purchase_price_per_1000=80.0,
+                              supplier_id=lieferant["id"], supplier_name=lieferant["name"])
+    ursprung = daten.bestellt(positionen=[position])["bestellung"]
+    oid = ursprung["id"]
+    _erfassen_und_weitergeben(daten, oid, 4000)
+    r = daten.s.post(f"{BASE_URL}/api/samples/from-incoming", timeout=TIMEOUT,
+                     json={"order_id": oid, "item_index": 0, "quantity": 100})
+    assert r.status_code == 200, r.text
+    # Muster: erst aufbrauchen, dann loeschen (CLAUDE.md 5.5b).
+    daten.merken(f"/api/samples/{r.json()['sample_id']}")
+    daten.merken(f"/api/samples/{r.json()['sample_id']}")
+    assert "error" not in str(_an_die_logistik(daten, oid))
+    position = daten.lesen(f"/api/purchase-orders/{oid}")["items"][0]
+    assert position["sent_to_logistics"] is True and position["received_quantity"] == 4000
+
+    r = daten.s.post(f"{BASE_URL}/api/warehouse/incoming/reorder", timeout=TIMEOUT, json={
+        "order_id": oid, "item_index": 0, "reorder_quantity": 1000,
+        "target_week": 50, "target_year": 2026})
+    assert r.status_code == 200, r.text
+    neu_id = r.json()["order"]["id"]
+    daten.merken(f"/api/purchase-orders/{neu_id}")
+
+    kopiert = {f: v for f, v in daten.lesen(f"/api/purchase-orders/{neu_id}")["items"][0].items()
+               if f in WARENEINGANG and v not in (None, False, 0, [])}
+    assert not kopiert, f"aus der Ursprungsposition kopiert: {kopiert}"
+
+    # Wie eine frische Position: erfassen, an die Logistik geben.
+    _erfassen_und_weitergeben(daten, neu_id, 1000)
+    antwort = _an_die_logistik(daten, neu_id)
+    assert "error" not in str(antwort), antwort
+    r = daten.s.get(f"{BASE_URL}/api/packing-items", params={"limit": 500}, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    verpackung = [p for p in r.json() if p.get("purchase_order_id") == neu_id]
+    assert [p["quantity_production"] for p in verpackung] == [1000]

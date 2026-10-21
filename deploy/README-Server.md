@@ -433,8 +433,11 @@ Die derzeit relevanten:
 > `repair_bestellsummen` rechnet mit den Klischee-Faktoren der **heutigen**
 > Produkteinstellungen, wie jedes Speichern einer Bestellung. Wurde ein Faktor
 > seit dem Anlegen geändert, erscheint die Bestellung deshalb ebenfalls in der
-> Liste. Zeilen mit `?` (Nachproduktion ohne Einkaufspreis) ändert das Skript
-> nicht – dort den Einkaufspreis an der Position nachtragen und speichern.
+> Liste. Zeilen mit `?` ändert das Skript nicht: eine Nachproduktion ohne
+> Einkaufspreis (dort den Einkaufspreis an der Position nachtragen und
+> speichern) und eine alte Nachproduktion mit Klischee – seit 2026-10-21 werden
+> die Druckplatten bei einer Nachproduktion nicht erneut berechnet; ob es dort
+> stehen bleibt, klärt der Einkauf mit dem Lieferanten.
 >
 > ```bash
 > docker exec wawi_backend python -m scripts.repair_bestellsummen

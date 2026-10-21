@@ -13,7 +13,9 @@ Context:
       Stueck** - statt aus dem Einkaufspreis je 1.000;
     * ``total_amount`` war nur dieser Positionsbetrag, **ohne Klischee**,
       obwohl die kopierte Position ihr Klischee behielt (und das Bestell-PDF
-      es als Zeile druckt).
+      es als Zeile druckt). Seit 2026-10-21 legt die Nachproduktion die
+      Position ganz ohne Klischee an (Entscheidung des Betreibers: die
+      Druckplatten werden nicht erneut berechnet).
 
     Ein ``PUT`` nur mit ``total_amount`` (ohne Positionen) uebernahm
     ausserdem den Wert des Clients.
@@ -21,7 +23,9 @@ Context:
 This repair:
     1. **Positionen der Nachproduktion**: ``total_price`` = Menge × EK je
        1.000 (``bestellposition_betrag``), aber **nur mit EK**; ohne EK wird
-       die Position nur gemeldet. Nachproduktion heisst: ``source`` ist
+       die Position nur gemeldet. Ein Klischee an einer alten Nachproduktion
+       bleibt stehen und wird **nur gemeldet** - ob es dort berechnet wurde,
+       ist mit dem Lieferanten zu klaeren. Nachproduktion heisst: ``source`` ist
        ``reorder_from_incoming`` (seit 2026-10-21), oder - Altbestand -
        ``parent_order_number`` zeigt auf eine **bestehende** Bestellung und die
        eigene Nummer beginnt mit ``<parent>-``. Teilbestellungen je Lieferant
@@ -103,6 +107,10 @@ async def reparieren(db, *, anwenden: bool = False, ausgabe=print) -> dict:
                 if not isinstance(item, dict):
                     continue
                 pos = item.get("position_number") or i + 1
+                if _zahl(item.get("cliche_costs")) > 0:
+                    pruefen.append((nummer, pos, "Klischee an der Nachproduktion"))
+                    ausgabe(f"  ? {nummer} Pos. {pos}: Klischee an der Nachproduktion - "
+                            "bleibt, nur gemeldet")
                 ek = item.get("purchase_price_per_1000")
                 if not _zahl(ek):
                     pruefen.append((nummer, pos, "kein Einkaufspreis"))
@@ -147,8 +155,8 @@ async def main() -> None:
         ergebnis = await reparieren(db, anwenden=args.apply)
         anzahl = len(ergebnis["positionen"]) + len(ergebnis["summen"])
         if ergebnis["pruefen"]:
-            print(f"\n{len(ergebnis['pruefen'])} Position(en) ohne Einkaufspreis - "
-                  "bitte von Hand pruefen.")
+            print(f"\n{len(ergebnis['pruefen'])} Position(en) ohne Einkaufspreis oder "
+                  "mit Klischee an einer Nachproduktion - bitte von Hand pruefen.")
         if not anzahl:
             print("Alle Bestellsummen stimmen - nichts zu tun.")
             return

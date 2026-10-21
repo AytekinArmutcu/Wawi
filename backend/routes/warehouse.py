@@ -25,7 +25,7 @@ from .helpers import (
     protokolliere, pruefe_empfaenger,
     quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
     lade_bestellpositionen, lade_abs_zur_verpackung, ab_zur_verpackung,
-    projektnummer_der_anfrage,
+    projektnummer_der_anfrage, ohne_wareneingang,
 )
 from utils.tax import document_totals
 from utils.pricing import (bestellposition_betrag, bestellsumme, effective_quantity,
@@ -1030,10 +1030,18 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
     # Ursprungsbestellung nach.
     project_number = await projektnummer_der_anfrage(db, order, sammlung="purchase_orders")
 
-    reorder_item = {**original_item, "id": str(uuid.uuid4()), "quantity": reorder_qty, "delivered_quantity": 0}
+    # Die Ursprungsposition ohne ihren Wareneingang (Teillieferungen,
+    # Ist-Menge, Muster, an die Logistik, Abweichungsmail): bis 2026-10-21
+    # kopierte die Nachproduktion ihn mit, stand damit schon als erfasst und
+    # weitergegeben da, und `send-to-logistics` lehnte sie ab.
+    # **Ohne Klischee** (Entscheidung des Betreibers, 2026-10-21): die
+    # Druckplatten gibt es schon, eine Nachproduktion berechnet sie nicht
+    # erneut - keine Klischeezeile auf Bestellung und PDF.
+    reorder_item = {**ohne_wareneingang(original_item), "id": str(uuid.uuid4()),
+                    "quantity": reorder_qty, "cliche_costs": None}
     # Betrag aus dem **Einkaufspreis** je 1.000 wie bei jedem Erzeuger einer
     # Bestellung (CLAUDE.md 5.5, 5.5g). Bis 2026-10-21 stand hier
-    # `unit_price` - der VK je Stueck - und der Nettobetrag ohne Klischee.
+    # `unit_price` - der VK je Stueck.
     reorder_item["total_price"] = bestellposition_betrag(
         reorder_qty, original_item.get("purchase_price_per_1000"))
     

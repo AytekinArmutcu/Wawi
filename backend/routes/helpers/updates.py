@@ -143,6 +143,27 @@ def assert_status_transition(payload: Mapping[str, Any], vorhanden: Mapping[str,
         )
 
 
+#: Was Produktionsplan (Teillieferungen), Wareneingang (Ist-Menge, an die
+#: Logistik), Musterlager und Abweichungsmail an eine **Bestellposition**
+#: schreiben (CLAUDE.md 5.5a). Bis auf ``deliveries`` kennt ``QuoteItem`` keines
+#: davon - `bewahre_serverfelder` bewahrt sie deshalb beim ``PUT``.
+#: `ohne_wareneingang` nimmt sie aus einer kopierten Position heraus (die
+#: Nachproduktion, `warehouse.create_reorder`); `tests/test_bestellsumme_eine_quelle.py`
+#: hält die Liste gegen jeden Schreiber ``items.<i>.<feld>``.
+WARENEINGANG_FELDER = (
+    "deliveries", "delivered_quantity", "ready_for_incoming",
+    "received_quantity", "sample_quantity", "sent_to_logistics",
+    "deviation_email_sent", "deviation_email_sent_at",
+)
+
+
+def ohne_wareneingang(position: Mapping[str, Any]) -> dict:
+    """Kopie einer Bestellposition ohne ihren Wareneingang
+    (`WARENEINGANG_FELDER`): sie kommt wie eine frische Position in
+    Produktionsplan und Wareneingang."""
+    return {k: v for k, v in position.items() if k not in WARENEINGANG_FELDER}
+
+
 def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], model) -> list:
     """Positionen aus dem Rumpf, ergaenzt um die Felder, die das Modell nicht kennt.
 
@@ -161,7 +182,9 @@ def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], m
     Pydantic hat es schon verworfen. Also bleibt es, wie es war. Bewusst ohne
     feste Feldliste: jeder neue Schreiber an der Position (etwa ein weiterer
     Wareneingangs-Schritt) ist damit automatisch geschuetzt, statt erst in eine
-    Liste eingetragen werden zu muessen, die sonst veraltet.
+    Liste eingetragen werden zu muessen, die sonst veraltet. Welche Felder es
+    heute sind, nennt `WARENEINGANG_FELDER` - die Liste braucht, wer eine
+    Position **kopiert** (`ohne_wareneingang`), nicht diese Funktion.
 
     **Zuordnung.** Hat der Client eine ID mitgeschickt, zaehlt nur die: eine
     unbekannte ID ist eine neue Position und erbt nichts. Ohne ID - die
