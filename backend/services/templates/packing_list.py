@@ -16,7 +16,7 @@ from .invoice import fusszeile
 
 T = {
     "title": "Pickliste",
-    "kunde": "Kd-Nr. / Kunde", "bestellung": "Bestellung", "artikel": "Artikel",
+    "nr": "Nr.", "kunde": "Kd-Nr. / Kunde", "bestellung": "Bestellung", "artikel": "Artikel",
     "kw": "KW", "boxen": "Boxen", "menge": "Menge", "verpackt": "Verpackt",
     "packart": "Packart", "status": "Status",
     "summe": "Summe", "gesamtmenge": "Gesamtmenge", "boxen_gesamt": "Boxen gesamt",
@@ -35,8 +35,10 @@ STATUS = {
 #: quer bekommt der Artikel Platz und die Mengen bleiben einzeilig.
 SEITE = "A4 landscape"
 
+#: "Nr." ist die laufende Nummer der gedruckten Zeile (Wunsch des Betreibers:
+#: bei 100 Positionen soll die 18. auf Anhieb zu finden sein), keine Kennung.
 SPALTEN = (
-    ("kunde", 16, ""), ("bestellung", 11, ""), ("artikel", 28, ""), ("kw", 5, ""),
+    ("nr", 3, "r"), ("kunde", 16, ""), ("bestellung", 11, ""), ("artikel", 25, ""), ("kw", 5, ""),
     ("boxen", 10, ""), ("menge", 8, "r"), ("verpackt", 7, "r"), ("packart", 6, ""),
     ("status", 9, ""),
 )
@@ -123,7 +125,7 @@ def render(*, datum, zeilen_html, gesamtmenge, boxen_gesamt, logo_html,
                 <tbody>
                     {zeilen_html}
                     <tr class="summe">
-                        <td colspan="4" class="r">{T['summe']}</td>
+                        <td colspan="5" class="r">{T['summe']}</td>
                         <td><div class="klein">{T['boxen_gesamt']}</div><div>{boxen_gesamt}</div></td>
                         <td class="r"><div class="klein">{T['gesamtmenge']}</div><div>{gesamtmenge}</div></td>
                         <td colspan="3"></td>

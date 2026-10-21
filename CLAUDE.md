@@ -4181,7 +4181,9 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
     nur gedrängt). Kopf „Pickliste – TT.MM.JJJJ“ (deutsche Zeit,
     `utils/liefertermine.deutsche_zeit`) links und Logo rechts, Tabellenkopf
     und die Fußzeile der Rechnung (`invoice.fusszeile`) auf jeder Seite.
-  - **Spalten:** Kd-Nr. / Kunde (zwei Zeilen) · Bestellung · Artikel
+  - **Spalten:** Nr. (laufende Nummer der gedruckten Zeile, keine Kennung –
+    bei 100 Positionen soll die 18. auf Anhieb zu finden sein) · Kd-Nr. /
+    Kunde (zwei Zeilen) · Bestellung · Artikel
     (Artikelnummer, Produktname, darunter je eine Zeile **Maße**, **Material
     mit Stärke**, **Druck mit Farben und Motiv**) · KW (Kundenwunsch, sonst
     AB) · Boxen (je Box-Zeile „10 × 1.000“, darunter „11 Boxen“) · Menge

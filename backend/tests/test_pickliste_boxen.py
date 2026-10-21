@@ -245,9 +245,12 @@ def test_vorlage_spalten_boxen_beschreibung_und_summen():
     html = service.generate_picklist_html(pis, kontext)
     text = _klartext(html)
     assert "Pickliste – 21.10.2026" in text
-    for kopf in ("Kd-Nr. / Kunde", "Bestellung", "Artikel", "KW", "Boxen", "Menge",
+    for kopf in ("Nr.", "Kd-Nr. / Kunde", "Bestellung", "Artikel", "KW", "Boxen", "Menge",
                  "Verpackt", "Packart", "Status"):
         assert f">{kopf}</th>" in html
+    # Laufende Nummer ganz links, je gedruckter Zeile eine (Wunsch des Betreibers)
+    assert html.count('<tr><td class="r">') == len(pis)
+    assert '<tr><td class="r">1</td>' in html
     assert "size: A4 landscape" in html
     assert "<thead>" in html and "running(kopf)" in html and "running(fuss)" in html
     # Fusszeile der Rechnung

@@ -2111,9 +2111,11 @@ class PDFService:
         zeilen_html = ""
         gesamtmenge = 0
         boxen_gesamt = 0
+        nr = 0
         for pi in items or []:
             if not isinstance(pi, dict):
                 continue
+            nr += 1
             position = bestellpositionen.get(pi.get("id")) or {}
             menge = int(_zahl(pi.get("quantity_production")) or 0)
             verpackt = int(_zahl(pi.get("quantity_packed")) or 0)
@@ -2141,7 +2143,7 @@ class PDFService:
             packart = (pi.get("pack_type") or "").capitalize()
 
             zeilen_html += (
-                f"<tr><td>{kunde}</td>"
+                f'<tr><td class="r">{nr}</td><td>{kunde}</td>'
                 f"<td>{esc(pi.get('order_number'))}</td>"
                 f"<td>{''.join(artikel)}</td>"
                 f"<td>{'KW ' + esc(kw) if kw else ''}</td>"
