@@ -1,59 +1,122 @@
-"""Packing List PDF Template"""
+"""Pickliste-PDF (CLAUDE.md 7 „Pickliste-PDF“) - im Aufbau wie die anderen Belege.
+
+Kopf mit Titel „Pickliste – <Datum>“ links und Logo rechts und der
+Tabellenkopf auf jeder Seite; **keine Fusszeile** (Wunsch des Betreibers -
+die Liste ist ein internes Arbeitsblatt). Je Position:
+Kunde (Kd-Nr. darueber), Bestellung, Artikel (Artikelnummer, Produktname,
+Masse, Material mit Staerke, Druck), KW, Boxen (je Box-Zeile „10 × 1.000“,
+darunter „11 Boxen“), Menge, Verpackt, Packart, Status. Am Ende eine
+Summenzeile mit Gesamtmenge und Boxen gesamt.
+
+Bis 2026-10-21 stand hier die Vorlage einer alten „Packing List“
+(`packing_lists`), die kein Endpunkt mehr aufrief; die Route baute ihr HTML
+selbst. Alle Werte kommen escaped bzw. als fertiges HTML aus
+`PDFService.generate_picklist_html`; hier wird nur zusammengesetzt.
+"""
+
+T = {
+    "title": "Pickliste",
+    "nr": "Nr.", "kunde": "Kd-Nr. / Kunde", "bestellung": "Bestellung", "artikel": "Artikel",
+    "kw": "KW", "boxen": "Boxen", "menge": "Menge", "verpackt": "Verpackt",
+    "packart": "Packart", "status": "Status",
+    "summe": "Summe", "gesamtmenge": "Gesamtmenge", "boxen_gesamt": "Boxen gesamt",
+    "leer": "Keine Positionen in der Pickliste.",
+}
+
+#: Wort und Farbe je Status - wie im alten Pickliste-PDF.
+STATUS = {
+    "offen": ("#d97706", "Offen"),
+    "in_verpackung": ("#2563eb", "In Kommissionierung"),
+    "fertig": ("#16a34a", "Fertig"),
+    "versendet": ("#6b7280", "Versendet"),
+}
+
+#: Neun Spalten mit Beschreibungszeilen passen hochkant nur gedraengt;
+#: quer bekommt der Artikel Platz und die Mengen bleiben einzeilig.
+SEITE = "A4 landscape"
+
+#: "Nr." ist die laufende Nummer der gedruckten Zeile (Wunsch des Betreibers:
+#: bei 100 Positionen soll die 18. auf Anhieb zu finden sein), keine Kennung.
+SPALTEN = (
+    ("nr", 3, "r"), ("kunde", 16, ""), ("bestellung", 11, ""), ("artikel", 25, ""), ("kw", 5, ""),
+    ("boxen", 10, ""), ("menge", 8, "r"), ("verpackt", 7, "r"), ("packart", 6, ""),
+    ("status", 9, ""),
+)
 
 
-from services.pdf_security import esc, esc_deep, esc_multiline
+def status_zelle(status) -> str:
+    farbe, wort = STATUS.get(status or "offen", STATUS["offen"])
+    return f'<span class="status" style="color:{farbe};">{wort}</span>'
 
-def render(*, packing_list, items_html, packed_at):
-    # `items_html` kommt fertig aufgebaut und bleibt unberuehrt.
-    packing_list = esc_deep(packing_list)
+
+def render(*, datum, zeilen_html, gesamtmenge, boxen_gesamt, logo_html, primary):
+    """HTML der Pickliste.
+
+    ``zeilen_html``: die fertigen ``<tr>`` der Positionen. ``gesamtmenge``
+    und ``boxen_gesamt`` sind fertige Texte (Tausenderpunkt).
+    """
+    kopf_zellen = "".join(
+        f'<th class="{klasse}" style="width: {breite}%;">{T[schluessel]}</th>'
+        for schluessel, breite, klasse in SPALTEN
+    )
+    if not zeilen_html:
+        zeilen_html = f'<tr><td colspan="{len(SPALTEN)}" class="leer">{T["leer"]}</td></tr>'
+
     return f"""
         <!DOCTYPE html>
         <html>
         <head>
             <meta charset="UTF-8">
-            <title>Pickliste {packing_list.get('packing_list_number', '')}</title>
+            <title>{T['title']} {datum}</title>
             <style>
-                body {{ font-family: Arial, sans-serif; margin: 40px; }}
-                .header {{ text-align: center; margin-bottom: 30px; }}
-                .info {{ margin-bottom: 20px; }}
-                table {{ width: 100%; border-collapse: collapse; margin-bottom: 20px; }}
-                th, td {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
-                th {{ background-color: #f2f2f2; }}
-                .totals {{ margin-top: 20px; font-weight: bold; }}
+                @page {{
+                    size: {SEITE};
+                    margin: 30mm 12mm 14mm 12mm;
+                    @top-left {{ content: element(kopf); vertical-align: bottom; width: 100%; }}
+                }}
+                body {{ font-family: Arial, Helvetica, sans-serif; font-size: 9.5px; line-height: 1.35; color: #111827; margin: 0; padding: 0; }}
+                .kopf {{ position: running(kopf); width: 100%; padding-bottom: 4mm; }}
+                .kopf table {{ width: 100%; border-collapse: collapse; }}
+                .kopf td {{ vertical-align: bottom; padding: 0; }}
+                .kopf h1 {{ font-size: 20px; font-weight: 700; margin: 0; letter-spacing: 0.3px; }}
+                .kopf .logo {{ text-align: right; }}
+                .positionen {{ width: 100%; border-collapse: collapse; }}
+                .positionen th {{ text-align: left; font-size: 9.5px; font-weight: 700; padding: 0 4px 3px 4px; border-bottom: 1.5px solid #111827; }}
+                .positionen td {{ padding: 5px 4px 4px 4px; vertical-align: top; border-bottom: 1px solid #e5e7eb; }}
+                .positionen tr {{ page-break-inside: avoid; }}
+                .positionen .r {{ text-align: right; white-space: nowrap; }}
+                .kdnr {{ font-weight: 700; }}
+                .artnr {{ font-size: 8.5px; color: #374151; }}
+                .name {{ font-weight: 700; }}
+                .spec {{ font-size: 8.5px; }}
+                .box {{ white-space: nowrap; }}
+                .boxsumme {{ font-weight: 700; margin-top: 2px; white-space: nowrap; }}
+                .status {{ font-weight: 700; }}
+                .positionen tr.summe td {{ border-top: 1.5px solid #111827; border-bottom: none; padding-top: 6px; font-weight: 700; }}
+                .klein {{ font-size: 7.5px; font-weight: 400; color: #374151; white-space: nowrap; }}
+                .leer {{ color: #6b7280; padding: 12px 4px; }}
             </style>
         </head>
         <body>
-            <div class="header">
-                <h1>Pickliste</h1>
-                <h2>{packing_list.get('packing_list_number', '')}</h2>
+            <div class="kopf">
+                <table><tr>
+                    <td><h1>{T['title']} – {datum}</h1></td>
+                    <td class="logo">{logo_html}</td>
+                </tr></table>
             </div>
-            
-            <div class="info">
-                <p><strong>Erstellt am:</strong> {packed_at.strftime('%d.%m.%Y %H:%M')}</p>
-                <p><strong>Gepackt von:</strong> {packing_list.get('packed_by', '')}</p>
-                <p><strong>Anzahl Pakete:</strong> {packing_list.get('number_of_packages', 0)}</p>
-            </div>
-            
-            <table>
-                <thead>
-                    <tr>
-                        <th>Artikel</th>
-                        <th>Art.-Nr.</th>
-                        <th style="text-align: center;">Menge</th>
-                        <th style="text-align: right;">Gewicht/Einheit (kg)</th>
-                        <th style="text-align: right;">Gesamtgewicht (kg)</th>
-                        <th>Besondere Hinweise</th>
+
+            <table class="positionen">
+                <thead><tr>{kopf_zellen}</tr></thead>
+                <tbody>
+                    {zeilen_html}
+                    <tr class="summe">
+                        <td colspan="5" class="r">{T['summe']}</td>
+                        <td><div class="klein">{T['boxen_gesamt']}</div><div>{boxen_gesamt}</div></td>
+                        <td class="r"><div class="klein">{T['gesamtmenge']}</div><div>{gesamtmenge}</div></td>
+                        <td colspan="3"></td>
                     </tr>
-                </thead>
-                <tbody>{items_html}</tbody>
+                </tbody>
             </table>
-            
-            <div class="totals">
-                <p>Gesamtgewicht: {float(packing_list.get('total_weight', 0)):.2f} kg</p>
-                <p>Gesamtvolumen: {float(packing_list.get('total_volume', 0)):.3f} m³</p>
-            </div>
-            
-            {f'<div class="info"><strong>Spezielle Anweisungen:</strong><br>{packing_list.get("special_instructions", "")}</div>' if packing_list.get('special_instructions') else ''}
         </body>
         </html>
         """

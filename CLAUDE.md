@@ -771,6 +771,50 @@ kopiert die Ursprungsposition mit der Fehlmenge. Seit 2026-10-21:
 
 Altbestand: `python -m scripts.repair_bestellsummen` (§5.5g).
 
+**Boxen je Lieferung** (seit 2026-10-21, mit dem Betreiber abgestimmt). Eine
+Lieferung im Produktionsplan (`items[].deliveries[]` der Bestellung) hält
+fest, wie die Ware ankommt: `boxes: [{count, per_box}]` – Anzahl Boxen ×
+Stück je Box, optional, mehrere Zeilen. Die Pickliste und ihr PDF zeigen sie
+(§7, „Pickliste-PDF“).
+
+- **Endpunkte:** `POST /production-plan/{id}/items/{i}/deliveries` nimmt
+  `boxes`; `PUT …/deliveries/{delivery_id}` ersetzt sie mit einem
+  mitgeschickten `boxes`, `[]` (oder `null`) löscht sie, ohne den Schlüssel
+  bleiben sie stehen. Geprüft in `utils/boxen.boxen_pruefen`: höchstens
+  `MAX_ZEILEN` = 20 Zeilen, `count` und `per_box` ganze Zahlen von 1 bis
+  `MAX_WERT` = 1.000.000 (Ziffern als Text gelten, wie bei der Liefermenge
+  der Gutschrift); sonst 422 mit `loc` (`["boxes", 0, "count"]`). Gespeichert
+  werden nur die beiden Felder; eine Lieferung ohne Boxen trägt den
+  Schlüssel nicht.
+- **Menge = Summe der Box-Zeilen.** Hat die Lieferung (nach dem Schreiben)
+  Box-Zeilen, setzt der Server `quantity` auf Σ `count` × `per_box`
+  (`purchase._menge_aus_boxen`). Eine mitgeschickte Menge muss passen, sonst
+  **422** mit `loc: ["quantity"]` – nicht still überschrieben (gleiche
+  Haltung wie bei angenommenen, aber verworfenen Feldern, §5.6b). Fehlt sie
+  (`null`/leer), rechnet der Server sie. Der Dialog schickt immer die Summe
+  mit, also nie eine Abweichung. Ohne Box-Zeilen bleibt `quantity` frei wie
+  bisher (> 0, sonst 400). `_sync_item_delivered` bleibt die einzige Stelle,
+  die `delivered_quantity` rechnet.
+- **Dialog** (`purchase/production/DeliveriesSection`, `DeliveryForm`):
+  unter Menge und Notiz der Block „Boxen“ mit „+ Box-Zeile“ (höchstens 20)
+  und je Zeile „Anzahl × Stück je Box“, entfernbar. Sind Zeilen da, ist das
+  Mengenfeld schreibgeschützt und zeigt die Summe, darunter die Rechnung
+  („10 × 1.000 + 1 × 300 = 10.300“); eine unvollständige Zeile lehnt der
+  Dialog mit einem Hinweis ab, statt zu speichern. Die Lieferungsliste zeigt
+  „10 × 1.000, 1 × 300“. Summe und Schreibweise in
+  `frontend/src/utils/boxen.js`, wortgleich mit `backend/utils/boxen.py`.
+  Neue `data-testid`s: `{prefix}-add-box-`, `-box-row-`, `-box-count-`,
+  `-box-per-`, `-box-remove-`, `-box-sum-`, `-boxes-` (Präfix
+  `delivery-new`/`delivery-edit`), `delivery-boxes-{i}-{n}` in der Liste.
+- Die Boxen gehen mit `deliveries`: `PUT /purchase-orders/{id}` trägt sie im
+  Positionsfeld `deliveries` (`List[Dict[str, Any]]`) unverändert mit, Kopien
+  (`KOPIE_OHNE`, `ohne_wareneingang`) lassen sie mit den Lieferungen weg; der
+  Altweg `…/delivered-quantity` ersetzt alle Lieferungen durch eine ohne
+  Boxen.
+
+Tests: `tests/test_pickliste_boxen.py`,
+`purchase/production/DeliveriesSection.test.jsx`, `utils/boxen.test.js`.
+
 ### 5.5a Lagerbestand (eigenes Lager)
 
 > Die **Lagerware-Stammsätze** (Festpreis, Mindestbestand, Warnungen, Verkauf
@@ -4290,7 +4334,8 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Der Lieferschein baute sein HTML
   bis 2026-10-20 als einziger Beleg selbst in der Route und rief `weasyprint`
   direkt; seitdem wie die anderen über `pdf_service` und `inline_pdf`
-  (§5.15). Die Gutschrift hat seit demselben Tag den Aufbau der Rechnung,
+  (§5.15). Die Pickliste ebenso seit 2026-10-21 (siehe „Pickliste-PDF“
+  unten). Die Gutschrift hat seit demselben Tag den Aufbau der Rechnung,
   mit Minus nur in der Anzeige (§5.6d), die Storno-Rechnung ihren Kopf mit
   den gespeicherten negativen Beträgen in eigener Vorlage
   (`templates/storno_invoice.py`, §5.6e). Die AB folgt seit 2026-10-21 demselben
@@ -4304,6 +4349,61 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (`customer_files.IM_BROWSER_ANZEIGBAR`), alles andere weiter `attachment`:
   Druckdaten werden angesehen, nicht abgelegt. Die Oberfläche öffnet sie über
   `utils/downloadAttachment.oeffneAnhang` im neuen Tab.
+- **Pickliste-PDF** (`GET /packing-items/pdf/export`, Knopf „PDF“ in Logistik
+  → Pickliste, seit 2026-10-21 mit dem Betreiber abgestimmt). Vorlage
+  `services/templates/packing_list.py` (vorher die Vorlage einer alten
+  „Packing List“, die niemand mehr aufrief; die Route baute ihr HTML selbst
+  und rief `weasyprint` direkt), gebaut von
+  `PDFService.generate_picklist_html(items, kontext)`; den Kontext lädt
+  `routes/logistics._pickliste_kontext`. Über `generate_pdf_bytes` und
+  `inline_pdf`. Auswahl unverändert: **alle** Positionen in `offen`,
+  `in_verpackung` und `fertig` (`alle_dokumente`, AUDIT.md #41), in der
+  Reihenfolge der Datenbank.
+  - **Aufbau:** A4 quer (neun Spalten mit Beschreibungszeilen passen hochkant
+    nur gedrängt). Kopf „Pickliste – TT.MM.JJJJ“ (deutsche Zeit,
+    `utils/liefertermine.deutsche_zeit`) links und Logo rechts und der
+    Tabellenkopf auf jeder Seite. **Keine Fußzeile** (Entscheidung des
+    Betreibers): die Pickliste ist ein internes Arbeitsblatt.
+  - **Spalten:** Nr. (laufende Nummer der gedruckten Zeile, keine Kennung –
+    bei 100 Positionen soll die 18. auf Anhieb zu finden sein) · Kd-Nr. /
+    Kunde (zwei Zeilen) · Bestellung · Artikel
+    (Artikelnummer, Produktname, darunter je eine Zeile **Maße**, **Material
+    mit Stärke**, **Druck mit Farben und Motiv**) · KW (Kundenwunsch, sonst
+    AB) · Boxen (je Box-Zeile „10 × 1.000“, darunter „11 Boxen“) · Menge
+    (`quantity_production`) · Verpackt (`quantity_packed`) · Packart ·
+    Status (Wort und Farbe wie im alten PDF). Mengen mit Tausenderpunkt,
+    leere Werte bleiben leer. Am Ende eine Summenzeile: **Boxen gesamt** und
+    **Gesamtmenge** (Σ `quantity_production`, „… Stück“).
+  - **Beschreibung aus der Bestellposition:** über `purchase_order_id` +
+    `position_number` (`helpers.lade_bestellpositionen` mit `felder`, ein
+    Zugriff für alle). `PDFService._pickliste_specs` gibt
+    `_build_item_specs` nur die Felder dieser drei Zeilen (`PICKLISTE_SPEC_FELDER`)
+    – dieselbe Schreibweise wie AB und Lieferschein, ohne Optik, Verbund,
+    weitere Maße, Template-Werte, Gewicht und Schmückungen. Lagerware ohne
+    Bestellposition: die Maße der Picklisten-Position.
+  - **Boxen abgeleitet, nichts kopiert:** `logistics_service.boxen_der_positionen(db, items)`
+    liest die `deliveries[].boxes` der Bestellposition (§5.5, „Boxen je
+    Lieferung“), alle Lieferungen zusammen (`utils/boxen.boxen_der_lieferungen`;
+    gleiche Stückzahl je Box wird zusammengezählt, 5 × 1.000 + 5 × 1.000 =
+    10 × 1.000). Zwei Zugriffe für alle Positionen.
+  - **Geteilte Positionen:** die Boxen stehen nur an der **ursprünglichen**
+    Picklisten-Position. Eine abgespaltene (`split_off_quantity`,
+    Teilbestellung oder Lager) erbt `purchase_order_id` und
+    `position_number` und trägt kein eigenes Kennzeichen; ursprünglich ist
+    deshalb die **älteste** Position je Bestellposition (`created_at`,
+    sortiert über `fifo_order` – Text- und Date-Werte gemischt). Gesucht
+    wird über alle Positionen der Bestellung, nicht nur die gedruckten bzw.
+    angezeigten: ist das Original ausgeblendet (keine offene Menge),
+    versendet oder gelöscht, bekommt eine Kopie die Boxen **nicht** (bzw.
+    nach dem Löschen die nächstälteste) – sonst zählte die Summe doppelt.
+    Lagerware ohne `purchase_order_id` (Lager-Pick, Zugangsbuchung) bleibt leer.
+  - **Dieselbe Funktion für die Oberfläche:** `GET /packing-items` trägt je
+    Position additiv `boxes` und `box_count`; `logistics/PacklistTab` zeigt
+    sie unter der Zeile („10 × 1.000, 1 × 300 · 11 Boxen“,
+    `packlist-boxes-{id}`).
+  - Tests: `tests/test_pickliste_boxen.py` (Prüfung, Zuordnung gegen eine
+    Attrappe, Vorlage, Sucher, API bis zum PDF-Text über PyPDF2),
+    `tests/test_pdf_escaping.py::test_packliste`, `logistics/PacklistTab.test.jsx`.
 - **`dangerouslySetInnerHTML` immer mit `DOMPurify.sanitize(...)`.** Für
   Mail-HTML inline im App-DOM gilt die strengere
   `utils/mailPreview.sanitizeMailPreview` (seit 2026-09-25, AUDIT.md #72):

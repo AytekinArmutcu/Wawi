@@ -359,13 +359,16 @@ def test_laufzettel():
 
 
 def test_packliste():
-    liste = {
-        "packing_list_number": f"PL{PAYLOAD}",
-        "customer_name": f"Kunde{PAYLOAD}",
-        "items": [_position()],
-        "notes": f"Notiz{PAYLOAD}",
-    }
-    _pruefe(_service().generate_packing_list_html(liste), "Packliste")
+    """Seit 2026-10-21 aus `generate_picklist_html` (CLAUDE.md 7 „Pickliste-PDF“).
+    Vorher baute die Route das HTML selbst; die alte Vorlage einer „Packing
+    List“ rief niemand mehr auf."""
+    pi = {"id": "pi", "customer_number": f"K{PAYLOAD}", "customer_name": f"Kunde{PAYLOAD}",
+          "order_number": f"BEST{PAYLOAD}", "article_name": f"Beutel{PAYLOAD}",
+          "variant_number": f"VAR{PAYLOAD}", "delivery_week_customer": f"4{PAYLOAD}",
+          "pack_type": f"palette{PAYLOAD}", "quantity_production": 1000, "status": "offen"}
+    kontext = {"bestellpositionen": {"pi": _position()},
+               "boxen": {"pi": {"boxes": [{"count": 1, "per_box": 1000}], "box_count": 1}}}
+    _pruefe(_service().generate_picklist_html([pi], kontext), "Pickliste")
 
 
 def test_lieferschein():

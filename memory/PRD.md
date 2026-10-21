@@ -95,6 +95,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - AB-PDF nach dem Muster: Lieferanschrift, drei Kästen, Hinweise und Konditionen, de/en/tr; Warennummer als Freitext – 2026-10-21
 - Nettobetrag der Bestellung aus einer Stelle, Nachproduktion rechnet mit dem EK – 2026-10-21
 - Laufzettel-PDF nach der Word-Vorlage: A4 hoch, schwarz-weiß, Betreuer, NK, SIP aus den Bestellungen – 2026-10-21
+- Boxen je Lieferung im Produktionsplan, Pickliste-PDF nach dem Aufbau der Belege – 2026-10-21
 
 ---
 

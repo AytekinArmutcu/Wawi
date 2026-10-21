@@ -52,6 +52,7 @@ from .helpers import (
 from utils.pricing import (bestellsumme, bestellsummen, sum_cliche, recalculate_totals,
                            effective_quantity)
 from utils.format import komma_text
+from utils.boxen import BoxenFehler, boxen_pruefen, boxen_summe, stueck_text
 from utils.kalenderwoche import liefer_kw
 from utils.liefertermine import (kopffelder_der_termine, lieferzeit_der_variante,
                                   termine_aus_formular, termine_bei_bestellt,
@@ -1932,6 +1933,41 @@ async def update_delivered_quantity(entry_id: str, item_index: int, data: dict, 
     }
 
 
+def _boxen_aus_rumpf(data: dict) -> list:
+    """Die Box-Zeilen einer Lieferung aus dem Rumpf (CLAUDE.md 5.5, „Boxen je
+    Lieferung“), geprueft ueber `utils/boxen.boxen_pruefen`. Ungueltig gibt
+    422 mit dem Feldpfad (``["boxes", 0, "count"]``)."""
+    try:
+        return boxen_pruefen(data.get("boxes"))
+    except BoxenFehler as fehler:
+        raise HTTPException(status_code=422,
+                            detail=[{"loc": list(fehler.loc), "msg": fehler.msg}])
+
+
+def _menge_aus_boxen(boxes: list, quantity) -> int:
+    """Mit Box-Zeilen ist die Menge der Lieferung **ihre Summe**.
+
+    Eine mitgeschickte Menge muss dazu passen, sonst 422 - der Server rechnet
+    die Summe selbst, verwirft aber keine abweichende Angabe stillschweigend.
+    Der Dialog zeigt die Summe im schreibgeschuetzten Mengenfeld und schickt
+    genau sie mit; eine fehlende Menge (``None``/``""``) ist ebenso richtig.
+    """
+    summe = boxen_summe(boxes)
+    if quantity is None or (isinstance(quantity, str) and not quantity.strip()):
+        return summe
+    try:
+        passt = (not isinstance(quantity, bool)) and float(quantity) == summe
+    except (TypeError, ValueError):
+        passt = False
+    if not passt:
+        raise HTTPException(status_code=422, detail=[{
+            "loc": ["quantity"],
+            "msg": (f"Mit Box-Zeilen ist die Menge ihre Summe ({stueck_text(summe)} Stück); "
+                    "die Menge bitte weglassen oder die Summe schicken."),
+        }])
+    return summe
+
+
 @router.get("/production-plan/{entry_id}/items/{item_index}/deliveries")
 async def list_deliveries(entry_id: str, item_index: int, current_user: User = Depends(get_current_user)):
     """Alle Teillieferungen einer Position auflisten."""
@@ -1948,7 +1984,11 @@ async def list_deliveries(entry_id: str, item_index: int, current_user: User = D
 async def add_delivery(entry_id: str, item_index: int, data: dict, current_user: User = Depends(get_current_user)):
     """Fügt eine neue Teillieferung zu einer Position hinzu.
 
-    Body: {quantity: int, delivered_date: 'YYYY-MM-DD', notes?: str}
+    Body: {quantity: int, delivered_date: 'YYYY-MM-DD', notes?: str,
+    boxes?: [{count: int, per_box: int}]}
+
+    Mit Box-Zeilen (CLAUDE.md 5.5, „Boxen je Lieferung“) ist ``quantity``
+    deren Summe; der Server rechnet sie selbst, eine abweichende Menge gibt 422.
     """
     db = get_db()
     real_entry_id, _ = _split_entry_id(entry_id)
@@ -1958,7 +1998,8 @@ async def add_delivery(entry_id: str, item_index: int, data: dict, current_user:
     items = order.get("items", [])
     real_index = _resolve_item_index(order, entry_id, item_index)
 
-    quantity = data.get("quantity")
+    boxes = _boxen_aus_rumpf(data)
+    quantity = _menge_aus_boxen(boxes, data.get("quantity")) if boxes else data.get("quantity")
     delivered_date = data.get("delivered_date")
     if not quantity or int(quantity) <= 0:
         raise HTTPException(status_code=400, detail="quantity muss > 0 sein")
@@ -1973,6 +2014,8 @@ async def add_delivery(entry_id: str, item_index: int, data: dict, current_user:
         "created_at": datetime.now(timezone.utc).isoformat(),
         "created_by": current_user.id,
     }
+    if boxes:
+        entry["boxes"] = boxes
     deliveries = items[real_index].get("deliveries") or []
     deliveries.append(entry)
     items[real_index]["deliveries"] = deliveries
@@ -1983,7 +2026,13 @@ async def add_delivery(entry_id: str, item_index: int, data: dict, current_user:
 
 @router.put("/production-plan/{entry_id}/items/{item_index}/deliveries/{delivery_id}")
 async def update_delivery(entry_id: str, item_index: int, delivery_id: str, data: dict, current_user: User = Depends(get_current_user)):
-    """Aktualisiert eine bestehende Teillieferung."""
+    """Aktualisiert eine bestehende Teillieferung.
+
+    ``boxes`` im Rumpf ersetzt die Box-Zeilen der Lieferung, ``[]`` (oder
+    ``null``) loescht sie; ohne den Schluessel bleiben sie stehen. Hat die
+    Lieferung danach Box-Zeilen, ist ``quantity`` deren Summe - eine
+    abweichende mitgeschickte Menge gibt 422 (CLAUDE.md 5.5).
+    """
     db = get_db()
     real_entry_id, _ = _split_entry_id(entry_id)
     order = await db.purchase_orders.find_one({"id": real_entry_id})
@@ -1992,10 +2041,18 @@ async def update_delivery(entry_id: str, item_index: int, delivery_id: str, data
     items = order.get("items", [])
     real_index = _resolve_item_index(order, entry_id, item_index)
 
+    neue_boxen = _boxen_aus_rumpf(data) if "boxes" in data else None
     deliveries = items[real_index].get("deliveries") or []
     for d in deliveries:
         if d.get("id") == delivery_id:
-            if "quantity" in data and data["quantity"] is not None:
+            if neue_boxen is not None:
+                if neue_boxen:
+                    d["boxes"] = neue_boxen
+                else:
+                    d.pop("boxes", None)
+            if d.get("boxes"):
+                d["quantity"] = _menge_aus_boxen(d["boxes"], data.get("quantity"))
+            elif "quantity" in data and data["quantity"] is not None:
                 q = int(data["quantity"])
                 if q <= 0:
                     raise HTTPException(status_code=400, detail="quantity muss > 0 sein")
