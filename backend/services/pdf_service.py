@@ -2142,32 +2142,109 @@ class PDFService:
         )
 
     # =====================================================================
-    # PACKING LIST PDF
+    # PICKLISTE PDF (CLAUDE.md 7 „Pickliste-PDF“)
     # =====================================================================
 
-    def generate_packing_list_html(self, packing_list: dict) -> str:
-        """Generate HTML for packing list PDF"""
-        from .templates import packing_list as pl_tpl
-        packed_at = self._safe_date(
-            packing_list.get('packed_at') or packing_list.get('created_at')
+    #: Die Felder der Bestellposition, aus denen die drei Beschreibungszeilen
+    #: der Pickliste entstehen: Masse, Material mit Staerke, Druck mit Farben
+    #: und Motiv. Mehr nicht - keine Optik, kein Verbund, keine weiteren Masse,
+    #: keine Template-Werte, kein Gewicht.
+    PICKLISTE_SPEC_FELDER = ("width", "length", "material", "material_thickness",
+                             "print_sides", "color_count", "print_motif")
+
+    def _pickliste_specs(self, position: dict, translations: dict) -> list:
+        """Masse, Material mit Staerke und Druck - in derselben Schreibweise wie
+        auf AB und Lieferschein, weil sie aus `_build_item_specs` kommen. Der
+        bekommt nur die Felder der drei Zeilen und liefert deshalb genau diese
+        (escaped), jede nur, wenn sie einen Wert hat."""
+        reduziert = {feld: position.get(feld) for feld in self.PICKLISTE_SPEC_FELDER}
+        return self._build_item_specs(
+            reduziert, translations, "de", self._get_finish_map("de"), self._get_sides_map("de"),
+            include_delivery_time=False, show_alternatives=False, include_weight=False,
         )
 
-        items_html = ""
-        for item in packing_list.get('items', []):
-            total_weight = float(item.get('quantity', 0)) * float(item.get('weight_per_unit', 0))
-            items_html += f"""
-                <tr>
-                    <td>{esc(item.get('article_name', ''))}</td>
-                    <td>{esc(item.get('article_number', ''))}</td>
-                    <td style="text-align: center;">{esc(item.get('quantity', 0))}</td>
-                    <td style="text-align: right;">{float(item.get('weight_per_unit', 0)):.2f}</td>
-                    <td style="text-align: right;">{total_weight:.2f}</td>
-                    <td>{esc(item.get('special_handling', '')) or '-'}</td>
-                </tr>
-            """
+    def generate_picklist_html(self, items: list, kontext: dict = None) -> str:
+        """HTML der Pickliste.
 
+        ``items`` sind die Picklisten-Positionen (`packing_items`) in der
+        Reihenfolge des Drucks. ``kontext`` baut der Router
+        (`routes/logistics._pickliste_kontext`), alle Werte roh:
+
+        * ``bestellpositionen``: ``{packing_item_id: bestellposition}`` - daraus
+          die Beschreibungszeilen; ohne Bestellposition (Lagerware) die Masse
+          der Picklisten-Position;
+        * ``boxen``: ``{packing_item_id: {"boxes", "box_count"}}`` aus
+          `logistics_service.boxen_der_positionen` - nur die urspruengliche
+          Position traegt sie;
+        * ``datum``: Datum des Drucks.
+
+        Menge ist `quantity_production`, Verpackt `quantity_packed`, beide in
+        Stueck mit Tausenderpunkt. Die Summenzeile zaehlt Menge und Boxen
+        ueber alle Positionen.
+        """
+        from .templates import packing_list as pl_tpl
+        from utils.boxen import box_zeile_text, boxen_anzahl_text, stueck_text
+
+        kontext = kontext or {}
+        bestellpositionen = kontext.get("bestellpositionen") or {}
+        boxen = kontext.get("boxen") or {}
+        translations = self._build_translations("de")
+
+        zeilen_html = ""
+        gesamtmenge = 0
+        boxen_gesamt = 0
+        nr = 0
+        for pi in items or []:
+            if not isinstance(pi, dict):
+                continue
+            nr += 1
+            position = bestellpositionen.get(pi.get("id")) or {}
+            menge = int(_zahl(pi.get("quantity_production")) or 0)
+            verpackt = int(_zahl(pi.get("quantity_packed")) or 0)
+            gesamtmenge += menge
+
+            kunde = (f'<div class="kdnr">{esc(pi.get("customer_number"))}</div>'
+                     f'<div>{esc(pi.get("customer_name"))}</div>')
+
+            artnr = pi.get("variant_number") or position.get("variant_number") or ""
+            name = pi.get("article_name") or position.get("article_name") or ""
+            artikel = [f'<div class="artnr">{esc(artnr)}</div>' if artnr else "",
+                       f'<div class="name">{esc(name)}</div>']
+            artikel += [f'<div class="spec">{spec}</div>'
+                        for spec in self._pickliste_specs(position or pi, translations)]
+
+            eintrag = boxen.get(pi.get("id")) or {}
+            box_zeilen = [f'<div class="box">{esc(box_zeile_text(z))}</div>'
+                          for z in eintrag.get("boxes") or []]
+            anzahl = int(_zahl(eintrag.get("box_count")) or 0)
+            if box_zeilen and anzahl:
+                boxen_gesamt += anzahl
+                box_zeilen.append(f'<div class="boxsumme">{esc(boxen_anzahl_text(anzahl))}</div>')
+
+            kw = pi.get("delivery_week_customer") or pi.get("delivery_week_ab")
+            packart = (pi.get("pack_type") or "").capitalize()
+
+            zeilen_html += (
+                f'<tr><td class="r">{nr}</td><td>{kunde}</td>'
+                f"<td>{esc(pi.get('order_number'))}</td>"
+                f"<td>{''.join(artikel)}</td>"
+                f"<td>{'KW ' + esc(kw) if kw else ''}</td>"
+                f"<td>{''.join(box_zeilen)}</td>"
+                f'<td class="r">{stueck_text(menge)}</td>'
+                f'<td class="r">{stueck_text(verpackt)}</td>'
+                f"<td>{esc(packart)}</td>"
+                f"<td>{pl_tpl.status_zelle(pi.get('status'))}</td></tr>"
+            )
+
+        primary = PRIMARY_COLOR
+        cd = self._extract_company_display(primary)
         return pl_tpl.render(
-            packing_list=packing_list, items_html=items_html, packed_at=packed_at,
+            datum=esc(_datum_text(kontext.get("datum") or datetime.now())),
+            zeilen_html=zeilen_html,
+            gesamtmenge=f"{stueck_text(gesamtmenge)} Stück",
+            boxen_gesamt=stueck_text(boxen_gesamt),
+            logo_html=cd["logo_html"],
+            primary=primary,
         )
 
     # =====================================================================

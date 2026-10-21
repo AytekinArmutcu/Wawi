@@ -10,10 +10,8 @@ from datetime import datetime, timezone
 import logging
 import uuid
 import os
-import weasyprint
 from pymongo import ReturnDocument
 
-from services.pdf_security import esc, restricted_url_fetcher
 from utils.format import kunden_anzeige
 from utils.uploads import (
     FREIGHT_DOC_DIR, datei_entfernen, lese_begrenzt, pfad_im_verzeichnis, pruefe_upload,
@@ -43,6 +41,7 @@ from services.logistics_service import (
     ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
     absender_aus_firmendaten,
     auto_create_delivery_note,
+    boxen_der_positionen,
     lieferschein_zuordnung,
     cancel_lager_plan,
     correct_stock_quantity,
@@ -172,6 +171,10 @@ async def get_packing_items(
 
     Gefiltert wird in der Query, damit die Seitengrenze für die tatsächlich
     sichtbaren Positionen gilt.
+
+    Je Position additiv `boxes` und `box_count`: die Box-Zeilen der
+    Lieferungen aus dem Produktionsplan, nur an der ursprünglichen Position
+    (`logistics_service.boxen_der_positionen`, CLAUDE.md 5.5).
     """
     db = get_db()
     query = {}
@@ -186,12 +189,50 @@ async def get_packing_items(
     items = await uebersicht(db, "packing_items", query, antwort=antwort,
                              skip=skip, limit=limit)
     items = await _enrich_packing_items_with_shipping_info(items, db)
+    boxen = await boxen_der_positionen(db, items)
+    for item in items:
+        item.update(boxen.get(item.get("id")) or {"boxes": [], "box_count": 0})
     return items
+
+
+#: Felder der Bestellposition, die das Pickliste-PDF liest: Artikelnummer und
+#: Produktname als Rueckfall, dazu die drei Beschreibungszeilen Masse,
+#: Material mit Staerke, Druck mit Farben und Motiv (CLAUDE.md 7).
+PICKLISTE_BESTELLFELDER = (
+    "variant_number", "article_name", "width", "length",
+    "material", "material_thickness", "print_sides", "color_count", "print_motif",
+)
+
+
+async def _pickliste_kontext(db, items: list) -> dict:
+    """Was das Pickliste-PDF ueber die Picklisten-Positionen hinaus braucht.
+
+    Je Position die Bestellposition (`lade_bestellpositionen` ueber
+    `purchase_order_id` + `position_number`) und die Box-Zeilen
+    (`logistics_service.boxen_der_positionen`: nur an der urspruenglichen
+    Position, CLAUDE.md 7 „Pickliste-PDF“). Abgeleitet beim Drucken, an der
+    Position wird nichts gespeichert. Dazu das Datum nach deutscher Zeit.
+    """
+    from utils.liefertermine import deutsche_zeit
+
+    bestellungen = await lade_bestellpositionen(db, items, felder=PICKLISTE_BESTELLFELDER)
+    return {
+        "bestellpositionen": {
+            pi["id"]: (bestellungen.get(pi.get("purchase_order_id")) or {}).get(pi.get("position_number"))
+            for pi in items if pi.get("id")
+        },
+        "boxen": await boxen_der_positionen(db, items),
+        "datum": deutsche_zeit(datetime.now(timezone.utc)),
+    }
 
 
 @router.get("/packing-items/pdf/export")
 async def export_packing_list_pdf(current_user: User = Depends(get_current_user)):
-    """Export packing list as PDF"""
+    """Pickliste als PDF (CLAUDE.md 7 „Pickliste-PDF“): Vorlage
+    `services/templates/packing_list.py`, gebaut von
+    `PDFService.generate_picklist_html`; hier nur Auswahl und Kontext."""
+    from services import pdf_service
+
     db = get_db()
     # **Vollstaendig** (AUDIT.md #41): eine gedruckte Pickliste, der die
     # letzten Positionen fehlen, schickt jemanden mit halber Ware los.
@@ -200,43 +241,17 @@ async def export_packing_list_pdf(current_user: User = Depends(get_current_user)
         {"status": {"$in": ["offen", "in_verpackung", "fertig"]}},
         zweck="Die Pickliste")
 
-    rows = ""
-    for item in items:
-        kw = esc(item.get("delivery_week_customer") or item.get("delivery_week_ab") or "-")
-        status_map = {"offen": ("#d97706", "Offen"), "in_verpackung": ("#2563eb", "In Kommissionierung"), "fertig": ("#16a34a", "Fertig"), "versendet": ("#6b7280", "Versendet")}
-        status_color, status_label = status_map.get(item.get("status", "offen"), ("#d97706", "Offen"))
-        rows += f"""<tr>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{esc(item.get('customer_number', '-'))}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{esc(item.get('customer_name', '-'))}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{esc(item.get('article_name', '-'))}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{esc(item.get('order_number', '-'))}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;text-align:center;">KW {kw}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;text-align:right;">{esc(item.get('quantity_production', 0))}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;text-align:right;">{esc(item.get('quantity_packed', 0))}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;">{esc((item.get('pack_type') or '-').capitalize())}</td>
-            <td style="padding:6px;border-bottom:1px solid #e5e7eb;color:{status_color};font-weight:bold;">{status_label}</td>
-        </tr>"""
+    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    if company_settings:
+        pdf_service.set_company_info(company_settings)
+    pdf_service.set_translation_data(await db.product_settings.find_one({}, {"_id": 0}), [])
+    kontext = await _pickliste_kontext(db, items)
 
-    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-    body {{ font-family: Arial, sans-serif; font-size: 11px; margin: 20px; }}
-    h1 {{ font-size: 18px; }}
-    table {{ width: 100%; border-collapse: collapse; }}
-    th {{ text-align: left; padding: 6px; background: #f3f4f6; border-bottom: 2px solid #d1d5db; font-size: 10px; }}
-    </style></head><body>
-    <h1>Pickliste – {datetime.now().strftime('%d.%m.%Y')}</h1>
-    <table><thead><tr>
-        <th>Kd-Nr.</th><th>Kunde</th><th>Artikel</th><th>Bestellung</th><th>KW</th><th style="text-align:right;">Prod.</th><th style="text-align:right;">Verpackt</th><th>Packart</th><th>Status</th>
-    </tr></thead><tbody>{rows}</tbody></table>
-    </body></html>"""
-
-    pdf = weasyprint.HTML(string=html, url_fetcher=restricted_url_fetcher).write_pdf()
-    return Response(
-        content=pdf,
-        media_type="application/pdf",
-        # `inline` – der Browser zeigt das PDF im neuen Tab an, statt es in den
-        # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
-        headers={"Content-Disposition": f'inline; filename="Pickliste_{datetime.now().strftime("%Y%m%d")}.pdf"'}
-    )
+    html = pdf_service.generate_picklist_html(items, kontext)
+    pdf = pdf_service.generate_pdf_bytes(html)
+    # `inline` - der Browser zeigt das PDF im neuen Tab an, statt es in den
+    # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
+    return inline_pdf(pdf, f"Pickliste_{kontext['datum'].strftime('%Y%m%d')}.pdf")
 
 
 @router.get("/packing-items/ready-for-freight")
