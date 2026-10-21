@@ -1748,7 +1748,8 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
   `pricing.transport_lines` den Betrag im **Verhältnis der Nettobeträge** auf —
   eine Zeile je Satz. Der Rundungsrest landet bei der größten Gruppe, damit die
   Zeilensumme den Belegbetrag cent-genau trifft; sonst wäre die ZUGFeRD-XML
-  nicht mehr rechenbar.
+  nicht mehr rechenbar. Negative Fracht gibt es nur am Storno, gespiegelt
+  aufgeteilt (§5.6e).
 - **Als Belegzeile, nicht als Kopfbetrag.** Über `document_lines` läuft sie
   automatisch in Summen, Rechnungsliste, ZUGFeRD-XML und DATEV. Das PDF baut
   seine Zeilen selbst und ruft denselben Helfer — beide müssen auf den Cent
@@ -2105,8 +2106,8 @@ deutsch, mit Template-Werten, `include_weight=False`), „Bestellmenge: N Stück
 positiv), abgesetzt „Nettogewicht/1.000 Stk.: X kg“ (`weight_per_1000`,
 `masszahl`) und „Warennummer“ (`customs_tariff_number` des Produkts, ein
 `$in`). **Keine** Kunden-Artikelnummer und keine Notiz (`notes` lautet
-„Storno zu Rechnung …“, das steht im Kasten). Klischee- und Frachtzeile wie
-auf der Rechnung, wenn der Beleg sie trägt. Seitenende: „Das Leistungsdatum
+„Storno zu Rechnung …“, das steht im Kasten). Klischee- und Frachtzeile als
+eigene Positionen wie auf der Rechnung, negativ (siehe unten). Seitenende: „Das Leistungsdatum
 entspricht dem Rechnungsdatum.“, „Lieferung:“ (`delivery_terms`),
 „Zahlungsart:“ (`payment_method_text`), leer je „------------“, AGB-Satz und
 Eigentumsvorbehalt, rechts Nettobetrag, Steuergruppen (samt
@@ -2116,9 +2117,40 @@ Befreiungshinweis) und Endbetrag mit Doppellinie. Fußzeile
 - **Negativ wie gespeichert.** `create_storno` legt `price_per_1000` und
   `total_price` negativ ab, `quantity` positiv. Die Vorlage zeigt Menge
   („-30.000“, in Stück) und Gesamtpreis negativ, den Preis je 1.000 positiv
-  (`storno_invoice.menge`, `preis`, `betrag`). Zeilen über
-  `invoice_line_amounts`/`transport_lines`, Summen über `utils/tax`, beim
-  Storno negativ; null ohne Vorzeichen. Nichts wird selbst gerechnet.
+  (`storno_invoice.menge`, `preis`, `betrag`); Klischee- und Frachtzeile
+  ebenso mit Menge „-1“ (`storno_invoice.zusatzmenge`), Preis positiv,
+  Betrag negativ. Zeilen über `invoice_line_amounts`/`transport_lines`,
+  Summen über `utils/tax`, beim Storno negativ; null ohne Vorzeichen. Nichts
+  wird selbst gerechnet.
+- **Der Storno hebt die Rechnung vollständig auf** (seit 2026-10-20,
+  Entscheidung des Betreibers). Vorher fehlten Klischee und Fracht, der
+  Endbetrag des Stornos war bei solchen Rechnungen kleiner als der der
+  Rechnung. `create_storno` übernimmt je Position `cliche_costs` mit Minus
+  (nur ein positiver Betrag, der auf der Rechnung zählt) samt `color_count`
+  (Klischeefaktor) und am Beleg `transport_costs` mit Minus samt
+  `transport_provider` (nur eine positive Fracht). Damit gilt
+  `invoice_gross(storno) == -invoice_gross(rechnung)`, Gruppe für Gruppe.
+  Dafür lassen die Rechenstellen negative Beträge **nur am Storno** zu:
+
+  | Stelle | Regel |
+  |---|---|
+  | `pricing.invoice_line_amounts` | ein negativer Klischeebetrag zählt nur an einer Position mit nicht positivem Warenwert; an einer normalen Position bleibt er wie bisher 0 |
+  | `pricing.document_lines` | Klischeezeile bei jedem Betrag ≠ 0 (vorher nur > 0) |
+  | `pricing.transport_lines` | negative Fracht nur neben nicht positiver Ware; **gespiegelt** aufgeteilt – jede Zeile ist das Negativ der Rechnungszeile (gleiche Sätze, gleicher Rundungsrest). Neben positiver Ware wie bisher keine Zeile |
+
+  Was die vier Stellen daraus machen, alle aus `document_lines`/
+  `document_totals`: das **Storno-PDF** zeigt Klischee- und Frachtzeile(n)
+  negativ und denselben Endbetrag; die **Rechnungsliste** und
+  `GET /invoices/{id}` (`gross_total`) sowie `helpers.invoice_gross` liefern
+  das Negativ; die **ZUGFeRD-XML** (TypeCode 384) trägt beide als eigene
+  Zeilen mit negativem `ChargeAmount` und `LineTotalAmount` (wie die
+  Warenzeilen des Stornos schon vorher), alle Summen negiert; **DATEV** bucht
+  je Steuerfall den Betrag positiv auf Haben (`datev_service._amount` nimmt
+  den Betrag), also spiegelbildlich zur Rechnung. Die normale Rechnung und
+  die Gutschrift ändern sich nicht (dort sind beide Beträge positiv). Die
+  Modellprüfungen (`Betrag`, `assert_keine_negativen_betraege`) greifen
+  nicht: `create_storno` baut `InvoiceItem`/`Invoice` (Lesemodelle), und
+  `PUT /invoices` nimmt Storno-Belege von der Prüfung aus.
 - **Bestellmenge über `quote_position_number`.** Neues Feld an
   `InvoiceItem`/`InvoiceItemCreate`: die Angebots-Positionsnummer der
   AB-Position (`helpers.angebotsposition`). Gesetzt in allen drei
@@ -2138,19 +2170,23 @@ Befreiungshinweis) und Endbetrag mit Doppellinie. Fußzeile
   (Stornos von davor) nimmt fehlende Spezifikation von der eindeutig
   passenden Position der Originalrechnung (gleicher Name und gleiche
   Artikelnummer, `pdf_service._rechnungsposition` wie bei der Gutschrift),
-  die Beträge nie.
-- **Bekannte Lücke:** `create_storno` übernimmt weder `cliche_costs` noch
-  `transport_costs`. Der Storno einer Rechnung mit Klischee oder Fracht
-  storniert diese Beträge nicht mit; sein Endbetrag ist dann kleiner als der
-  der Rechnung. Unverändert, eine eigene Entscheidung.
+  die Beträge nie. Stornos von davor tragen weiter kein Klischee und keine
+  Fracht; nachgezogen wird nichts.
+- **Hinweis E-Rechnung:** EN 16931 verbietet einen negativen Nettopreis je
+  Position (BR-27); der Storno führt ihn seit jeher so (Preis negativ, Menge
+  positiv). Klischee und Fracht folgen derselben Darstellung. Ein Umbau auf
+  negative Menge mit positivem Preis beträfe alle Zeilen und ist eine eigene
+  Entscheidung.
 
 Tests: `tests/test_storno_pdf.py` (Vorlage: Titel, Kästen, Originaldatum,
 Reihenfolge, Bestellmenge je Position, negative Beträge, Summen aus
 `utils/tax`, Steuerbefreiung ohne „-0,00“, Striche, Klischee und Fracht,
 Altbestand, Escaping; die Rechnung unverändert; die Positionsnummer in
 Modellen, Rechnungswegen, Storno und Formular; XML und PDF/A; API mit zwei
-Positionen desselben Produkts und PDF-Text über PyPDF2), `test_storno_invoice`,
-`test_zugferd`, `test_belegbetraege`.
+Positionen desselben Produkts und PDF-Text über PyPDF2; voller Storno:
+Summen und Zeilen als Negativ, Klischee mit Faktor, Fracht auf 19 und 7 %
+gespiegelt, XML, DATEV, Rechnungsliste und `invoice_gross` über die API),
+`test_storno_invoice`, `test_zugferd`, `test_frachtkosten`, `test_belegbetraege`.
 
 ### 5.7 DATEV-Export
 

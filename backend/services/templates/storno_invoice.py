@@ -9,10 +9,12 @@ mit Leistungsdatum, Lieferung, Zahlungsart, AGB-Satz und den Summen, und die
 Fusszeile der Rechnung (`invoice.fusszeile`, keine zweite).
 
 **Negativ wie gespeichert.** `create_storno` legt Preis je 1.000 und
-Gesamtpreis negativ ab, die Menge positiv; die ZUGFeRD-XML (TypeCode 384)
-liest sie so. Angezeigt werden Menge und Gesamtpreis mit Minus, der Preis je
-1.000 positiv - wie im Muster. Nettobetrag, Steuer und Endbetrag kommen
-negativ aus `utils/tax` und stehen so da; hier wird nichts gerechnet.
+Gesamtpreis negativ ab, die Menge positiv, dazu Klischee und Fracht mit Minus;
+die ZUGFeRD-XML (TypeCode 384) liest sie so. Angezeigt werden Menge und
+Gesamtpreis mit Minus, der Preis je 1.000 positiv - wie im Muster; Klischee-
+und Frachtzeile ebenso ("-1", Preis positiv, Betrag negativ). Nettobetrag,
+Steuer und Endbetrag kommen negativ aus `utils/tax` und stehen so da; hier
+wird nichts gerechnet.
 
 Die normale Rechnung bleibt in `invoice.py` unveraendert. Alle Werte kommen
 escaped bzw. als fertiges HTML aus `PDFService.generate_storno_invoice_html`;
@@ -71,6 +73,17 @@ def menge(wert) -> str:
     except (TypeError, ValueError):
         zahl = 0.0
     return minus_menge(zahl)
+
+
+def zusatzmenge(wert) -> str:
+    """Die Menge einer Klischee- oder Frachtzeile: ``-1`` neben einem
+    negativen Betrag (der Storno hebt die Zeile der Rechnung auf), sonst
+    ``1``."""
+    try:
+        negativ = float(wert or 0) < 0
+    except (TypeError, ValueError):
+        negativ = False
+    return "-1" if negativ else "1"
 
 
 def render(*, nummer, datum, bezug, kunden_nr, ust_nr, absenderzeile,

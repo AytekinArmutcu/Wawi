@@ -376,7 +376,9 @@ def document_lines(items: list, multipliers: dict = None,
             "tax_rate": item.get("tax_rate"),
             "is_cliche": False,
         })
-        if cliche > 0:
+        # Auch negativ: am Storno hebt die Klischeezeile die der Rechnung auf
+        # (`invoice_line_amounts` laesst einen negativen Betrag nur dort zu).
+        if cliche:
             suffix = f" (Faktor {factor})" if factor > 1 else ""
             lines.append({
                 "name": f"Klischeekosten pro Farbe zu {name}{suffix}"[:250],
@@ -471,12 +473,26 @@ def transport_lines(transport_costs, warenzeilen: list) -> list:
     Gibt es ueberhaupt keine Warenzeile, gilt der Regelsatz; ob der Kunde
     steuerfrei ist, entscheidet ohnehin erst
     :func:`utils.tax.build_tax_groups` ueber ``resolve_tax_case``.
+
+    **Negative Fracht gibt es nur am Storno** (CLAUDE.md 5.6e): `create_storno`
+    uebernimmt die Fracht der Rechnung mit Minus. Sie wird gespiegelt
+    aufgeteilt - jede Zeile ist genau das Negativ der Rechnungszeile, also
+    dieselben Steuersaetze und derselbe Rundungsrest. Neben positiver Ware
+    (einer normalen Rechnung) bleibt ein negativer Betrag wie bisher ohne
+    Zeile.
     """
     try:
         betrag = round(float(transport_costs or 0), 2)
     except (TypeError, ValueError):
         return []
-    if betrag <= 0:
+    if betrag < 0:
+        gespiegelt = [{**zeile, "net": -float(zeile.get("net") or 0)}
+                      for zeile in warenzeilen or []]
+        if round(sum(zeile["net"] for zeile in gespiegelt), 2) < 0:
+            return []
+        return [_transport_line(-zeile["net"], zeile["tax_rate"])
+                for zeile in transport_lines(-betrag, gespiegelt)]
+    if betrag == 0:
         return []
 
     je_satz: dict = {}
@@ -546,7 +562,13 @@ def invoice_line_amounts(item: dict, multipliers: dict = None) -> tuple:
     """
     qty = float(item.get('quantity') or 0)
     price_per_1000 = float(item.get('price_per_1000') or 0)
-    net = compute_position_total(qty, price_per_1000, item.get('total_price') or 0)
+    net = round(compute_position_total(qty, price_per_1000, item.get('total_price') or 0), 2)
     cliche = calculate_item_cliche(item, multipliers)
+    # Ein **negativer** Klischeebetrag zaehlt nur an einer Position, deren
+    # Warenwert nicht positiv ist - am Storno, der die Klischeezeile der
+    # Rechnung mit Minus aufhebt (CLAUDE.md 5.6e). An einer normalen Position
+    # bleibt er wie bisher ohne Zeile.
+    if cliche < 0 and net > 0:
+        cliche = 0.0
     factor = resolve_cliche_multiplier(item.get('color_count'), multipliers) if cliche else 1
-    return round(net, 2), cliche, factor
+    return net, cliche, factor

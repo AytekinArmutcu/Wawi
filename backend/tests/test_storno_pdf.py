@@ -242,19 +242,33 @@ def test_kein_minus_null_und_preis_positiv():
     assert menge(30000) == "-30.000" and menge(-62000) == "-62.000" and menge(0) == "0"
 
 
-def test_klischee_und_fracht_wie_bisher():
-    """`create_storno` uebernimmt beides nicht; traegt der Beleg sie doch,
-    stehen sie als eigene Zeilen da und zaehlen in die Summe - dieselben
-    Zeilen wie in der ZUGFeRD-XML (`document_lines`)."""
+def test_klischee_und_fracht_negativ():
+    """`create_storno` uebernimmt beide mit Minus. Sie stehen wie die Ware da
+    (Menge -1, Preis positiv, Betrag negativ) und zaehlen in die Summe -
+    dieselben Zeilen wie in der ZUGFeRD-XML (`document_lines`)."""
+    from services.templates.storno_invoice import betrag
     from utils.tax import document_totals
-    st = _storno(items=[_position(cliche_costs=60.0, color_count="2")],
-                 transport_costs=35.5, transport_provider="Spedition Nord")
+    st = _storno(items=[_position(cliche_costs=-60.0, color_count="2")],
+                 transport_costs=-35.5, transport_provider="Spedition Nord")
     text = _text(_html(st))
     assert "Klischeekosten pro Farbe zu Klappenbeutel" in text
+    assert "-1 Klischeekosten pro Farbe zu Klappenbeutel 60,00 EUR -60,00 EUR" in text
     assert "Frachtkosten" in text and "Spedition Nord" in text
-    _n, _s, brutto, _ = document_totals(st["items"], KUNDE, {}, transport_costs=35.5)
-    from services.templates.storno_invoice import betrag
+    assert "-1 Frachtkosten Spedition Nord 35,50 EUR -35,50 EUR" in text
+    _n, _s, brutto, _ = document_totals(st["items"], KUNDE, {}, transport_costs=-35.5)
+    assert brutto == round(-(2243.70 + 60 + 35.5) * 1.19, 2)
     assert f"Endbetrag {betrag(brutto)}" in text
+
+
+def test_klischee_mit_faktor_negativ():
+    """Der Faktor der Farbanzahl gilt wie auf der Rechnung: `color_count`
+    kommt mit, `cliche_costs` ist der Grundbetrag mit Minus."""
+    s = _service()
+    s.set_cliche_multipliers({"fz3": 3})
+    text = _text(s.generate_invoice_html(
+        _storno(items=[_position(cliche_costs=-40.0, color_count="fz3")]), KUNDE, _kontext()))
+    assert "120,00 EUR -120,00 EUR" in text
+    assert "Nettobetrag -2.363,70 EUR" in text
 
 
 def test_lieferung_und_zahlungsart_sonst_strich():
@@ -319,8 +333,8 @@ def test_escaping():
     st = _storno(invoice_number=f"SR{FETT}", delivery_terms=f"frei{FETT}",
                  payment_method_text=f"Zahlung{FETT}",
                  items=[_position(article_name=f"Beutel{FETT}", article_number=f"A{FETT}",
-                                  cliche_costs=10, color_count="1")],
-                 transport_costs=10, transport_provider=f"Spedi{FETT}")
+                                  cliche_costs=-10, color_count="1")],
+                 transport_costs=-10, transport_provider=f"Spedi{FETT}")
     kunde = {**KUNDE, "company": f"Kunde{FETT}", "customer_number": f"7{FETT}", "vat_id": f"DE{FETT}"}
     kontext = _kontext(invoice_number=f"AR{FETT}")
     kontext["produkte"]["art-1"]["customs_tariff_number"] = f"39{FETT}"
@@ -429,10 +443,12 @@ def test_automatische_rechnung_setzt_die_positionsnummer():
 def test_storno_kopiert_positionsnummer_und_spezifikation():
     rumpf = _rumpf("invoices.py", "create_storno_invoice")
     for feld in ("quote_position_number", "template_values", "template_id", "material_look",
-                 "print_motif", "flap", "decorations"):
+                 "print_motif", "flap", "decorations", "color_count"):
         assert f"{feld}=item.{feld}" in rumpf, feld
-    # keine Betraege dazu
-    assert "cliche_costs=" not in rumpf and "transport_costs=" not in rumpf
+    # Klischee und Fracht mit Minus (CLAUDE.md 5.6e)
+    assert "cliche_costs=(-item.cliche_costs" in rumpf
+    assert "transport_costs=-fracht if fracht > 0 else None" in rumpf
+    assert "transport_provider=original_obj.transport_provider" in rumpf
 
 
 def test_abruf_und_mail_bauen_dasselbe_html():
@@ -530,6 +546,182 @@ def test_zugferd_pdf_mit_der_neuen_vorlage():
     namen = leser.trailer["/Root"]["/Names"]["/EmbeddedFiles"].get_object()["/Names"]
     xml = namen[1].get_object()["/EF"]["/F"].get_object().get_data().decode("utf-8")
     assert "<ram:TypeCode>384</ram:TypeCode>" in xml
+
+
+# ---------------------------------------------------------------------------
+# Teil 4b: der Storno hebt die Rechnung vollstaendig auf
+# ---------------------------------------------------------------------------
+
+def _gespiegelt(rechnung: dict) -> dict:
+    """Der Storno, wie `create_storno` ihn aus der Rechnung baut - nur die
+    Betraege: Preis und Gesamtpreis -abs, Menge bleibt, Klischee und Fracht
+    mit Minus."""
+    items = []
+    for item in rechnung["items"]:
+        neu = dict(item, price_per_1000=-abs(item.get("price_per_1000") or 0),
+                   total_price=-abs(item.get("total_price") or 0) if item.get("total_price") else 0)
+        if (item.get("cliche_costs") or 0) > 0:
+            neu["cliche_costs"] = -item["cliche_costs"]
+        items.append(neu)
+    fracht = round(float(rechnung.get("transport_costs") or 0), 2)
+    return {**rechnung, "items": items, "is_storno": True,
+            "transport_costs": -fracht if fracht > 0 else None}
+
+
+def _rechnung_mit_klischee_und_fracht(**felder):
+    rechnung = {"invoice_number": "AR-2026-00099", "invoice_date": "2026-09-21T00:00:00",
+                "due_date": "2026-10-21T00:00:00", "customer_id": "k-1",
+                "items": [
+                    {"id": "r1", "article_name": "Klappenbeutel", "quantity": 30000,
+                     "price_per_1000": 74.79, "total_price": 2243.70, "tax_rate": 19,
+                     "cliche_costs": 45.5, "color_count": "fz3"},
+                    {"id": "r2", "article_name": "Flachbeutel", "quantity": 62000,
+                     "price_per_1000": 47.75, "total_price": 2960.50, "tax_rate": 7},
+                ],
+                "transport_costs": 35.55, "transport_provider": "Spedition Nord"}
+    rechnung.update(felder)
+    return rechnung
+
+
+MULTIPLIKATOR = {"fz3": 3}
+
+
+@pytest.mark.parametrize("kunde", [
+    KUNDE,
+    {**KUNDE, "is_vat_free": True,
+     "billing_address": {**KUNDE["billing_address"], "country": "Niederlande"}},
+])
+def test_storno_summen_sind_genau_das_negativ(kunde):
+    """Klischee mit Faktor, Fracht aufgeteilt auf 19 % und 7 % samt
+    Rundungsrest: jede Gruppe und der Endbetrag des Stornos sind das Negativ
+    der Rechnung (`document_totals`, dieselbe Stelle wie Liste, XML, DATEV)."""
+    from utils.tax import document_totals
+    rechnung = _rechnung_mit_klischee_und_fracht()
+    storno = _gespiegelt(rechnung)
+    r = document_totals(rechnung["items"], kunde, MULTIPLIKATOR,
+                        transport_costs=rechnung["transport_costs"])
+    s = document_totals(storno["items"], kunde, MULTIPLIKATOR,
+                        transport_costs=storno["transport_costs"])
+    assert s[:3] == tuple(-x for x in r[:3])
+    assert [(g.case.rate, g.basis, g.tax_amount) for g in s[3]] == \
+        [(g.case.rate, -g.basis, -g.tax_amount) for g in r[3]]
+    assert r[0] == round(2243.70 + 136.50 + 2960.50 + 35.55, 2)
+
+
+def test_storno_zeilen_sind_genau_das_negativ():
+    """Jede Belegzeile (Ware, Klischee, Fracht je Steuersatz) einzeln - so
+    stehen sie in der ZUGFeRD-XML."""
+    from utils.pricing import document_lines
+    rechnung = _rechnung_mit_klischee_und_fracht()
+    storno = _gespiegelt(rechnung)
+    r = document_lines(rechnung["items"], MULTIPLIKATOR, rechnung["transport_costs"])
+    s = document_lines(storno["items"], MULTIPLIKATOR, storno["transport_costs"])
+    assert [(z["name"], z["tax_rate"], -z["net"]) for z in r] == \
+        [(z["name"], z["tax_rate"], z["net"]) for z in s]
+    assert sum(1 for z in s if z.get("is_transport")) == 2       # aufgeteilt auf 19 und 7 %
+    assert [z["net"] for z in s if z["is_cliche"]] == [-136.5]
+
+
+@pytest.mark.parametrize("betrag", [0.01, 35.55, 99.99, 100.0, 1234.56])
+def test_negative_fracht_wird_gespiegelt_aufgeteilt(betrag):
+    from utils.pricing import transport_lines
+    waren = [{"net": 333.33, "tax_rate": 19.0}, {"net": 333.33, "tax_rate": 7.0},
+             {"net": 333.34, "tax_rate": 0.0}]
+    negativ = [{**w, "net": -w["net"]} for w in waren]
+    vorwaerts = transport_lines(betrag, waren)
+    rueckwaerts = transport_lines(-betrag, negativ)
+    assert [(z["tax_rate"], -z["net"]) for z in vorwaerts] == \
+        [(z["tax_rate"], z["net"]) for z in rueckwaerts]
+    assert round(sum(z["net"] for z in rueckwaerts), 2) == -betrag
+
+
+def test_negative_fracht_neben_positiver_ware_bleibt_ohne_zeile():
+    """Nur am Storno (Ware nicht positiv) gibt es eine negative Fracht -
+    auf einer normalen Rechnung bleibt sie wie bisher ohne Zeile."""
+    from utils.pricing import transport_lines
+    assert transport_lines(-5, [{"net": 100.0, "tax_rate": 19.0}]) == []
+    zeile, = transport_lines(-5, [])
+    assert (zeile["net"], zeile["tax_rate"]) == (-5.0, 19.0)
+
+
+def test_negatives_klischee_nur_an_negativer_position():
+    from utils.pricing import invoice_line_amounts
+    normal = {"quantity": 1000, "price_per_1000": 10, "cliche_costs": -20, "color_count": "fz3"}
+    assert invoice_line_amounts(normal, MULTIPLIKATOR) == (10.0, 0.0, 1)
+    storno = dict(normal, price_per_1000=-10)
+    assert invoice_line_amounts(storno, MULTIPLIKATOR) == (-10.0, -60.0, 3)
+    ohne_preis = dict(normal, price_per_1000=0, total_price=0)
+    assert invoice_line_amounts(ohne_preis, MULTIPLIKATOR)[1] == -60.0
+
+
+def test_xml_des_vollen_stornos_ist_das_negativ_der_rechnung():
+    """TypeCode 384, gueltig nach `validate`, und dieselben Summen mit
+    umgekehrtem Vorzeichen; Klischee und Fracht als eigene Zeilen."""
+    from einvoice_generator import create_einvoice_generator
+    gen = create_einvoice_generator()
+    rechnung = _rechnung_mit_klischee_und_fracht()
+    storno = dict(_gespiegelt(rechnung), invoice_number="SR-2026-00099",
+                  storno_of_invoice_number="AR-2026-00099")
+    assert gen.validate(storno, company=ZUGFERD_FIRMA, customer=KUNDE) == []
+
+    def werte(dokument, tag):
+        xml = gen.build_xml(dokument, company=ZUGFERD_FIRMA, customer=KUNDE,
+                            cliche_multipliers=MULTIPLIKATOR).decode("utf-8")
+        return xml, [float(w) for w in re.findall(rf"<ram:{tag}[^>]*>([^<]+)<", xml)]
+
+    xml, _ = werte(storno, "GrandTotalAmount")
+    assert "<ram:TypeCode>384</ram:TypeCode>" in xml
+    assert "Klischeekosten pro Farbe zu Klappenbeutel (Faktor 3)" in xml
+    assert xml.count("<ram:Name>Frachtkosten</ram:Name>") == 2
+    for tag in ("LineTotalAmount", "TaxBasisTotalAmount", "TaxTotalAmount",
+                "GrandTotalAmount", "DuePayableAmount", "CalculatedAmount", "BasisAmount"):
+        _, s = werte(storno, tag)
+        _, r = werte(rechnung, tag)
+        assert s == [-x for x in r], tag
+    _, zeilen = werte(storno, "LineTotalAmount")
+    _, gesamt = werte(storno, "TaxBasisTotalAmount")
+    assert round(sum(zeilen[:-1]), 2) == gesamt[0]   # letzter Wert ist die Kopfsumme
+
+
+def test_datev_bucht_den_storno_spiegelbildlich():
+    """Je Steuerfall eine Buchung, Betrag positiv (DATEV kennt nur S/H) -
+    beim Storno auf Haben, mit denselben Betraegen wie die Rechnung."""
+    from routes.datev import _bookings_for_document
+    from datetime import datetime, timezone
+    rechnung = _rechnung_mit_klischee_und_fracht(id="r-99")
+    storno = dict(_gespiegelt(rechnung), id="s-99")
+    konten = {"domestic_19": "8400", "domestic_7": "8300"}
+
+    def buchungen(dokument, haben):
+        return _bookings_for_document(
+            doc=dokument, doc_type="invoice", number=dokument["invoice_number"],
+            date=datetime(2026, 9, 21, tzinfo=timezone.utc), due=None, partner=KUNDE,
+            partner_label="Kunde", accounts=konten, multipliers=MULTIPLIKATOR, warnings=[],
+            credit_side=haben, order_number="")
+
+    r = buchungen(rechnung, False)
+    s = buchungen(storno, True)
+    assert [(b.debit_credit, b.contra_account, b.tax_rate) for b in r] == \
+        [("S", "8400", 19.0), ("S", "8300", 7.0)]
+    assert [(b.debit_credit, b.contra_account) for b in s] == [("H", "8400"), ("H", "8300")]
+    assert [b.amount for b in s] == [-b.amount for b in r]
+    from services.datev_service import _amount
+    assert [_amount(b.amount) for b in s] == [_amount(b.amount) for b in r]
+
+
+def test_storno_pdf_zeigt_das_negativ_der_rechnung():
+    from services.templates.storno_invoice import betrag
+    from utils.tax import document_totals
+    s = _service()
+    s.set_cliche_multipliers(MULTIPLIKATOR)
+    rechnung = _rechnung_mit_klischee_und_fracht()
+    storno = _gespiegelt(rechnung)
+    text = _text(s.generate_invoice_html(storno, KUNDE, _kontext()))
+    _n, _s, brutto, _ = document_totals(rechnung["items"], KUNDE, MULTIPLIKATOR,
+                                        transport_costs=rechnung["transport_costs"])
+    assert f"Endbetrag {betrag(-brutto)}" in text
+    assert "Klischeekosten pro Farbe zu Klappenbeutel" in text and "-136,50 EUR" in text
+    assert text.count("Frachtkosten") == 2 and "Spedition Nord" in text
 
 
 # ---------------------------------------------------------------------------
@@ -657,6 +849,117 @@ def test_api_storno_pdf(daten, vorgang):
     stellen = [text.index(e) for e in erwartet]
     assert stellen == sorted(stellen), stellen
     assert "None" not in text and "€" not in text
+
+
+FARBE = f"fz-storno-{uuid.uuid4().hex[:6]}"
+
+
+@pytest.fixture(scope="module")
+def farbe_mit_faktor(daten):
+    """Farbanzahl-Option mit Klischee-Faktor 3 anlegen und danach
+    zurueckbauen (wie `test_cliche_multiplier_api`)."""
+    import copy
+    s = daten.s
+    original = daten.lesen("/api/product-settings")
+    optionen = copy.deepcopy(original.get("color_count_options") or [])
+    neu = optionen + [{"value": FARBE, "label": "3 Klischees (Test)", "translations": {},
+                       "cliche_multiplier": 3, "is_active": True}]
+    r = s.put(f"{BASE_URL}/api/product-settings", json={"color_count_options": neu}, timeout=30)
+    assert r.status_code == 200, r.text
+    yield 3
+    s.put(f"{BASE_URL}/api/product-settings", json={"color_count_options": optionen}, timeout=30)
+
+
+@pytest.fixture(scope="module")
+def voller_storno(daten, farbe_mit_faktor):
+    """Rechnung mit Klischee (Faktor 3), zwei Steuersaetzen und Fracht ->
+    Storno."""
+    s = daten.s
+    kunde = daten.kunde()
+    r = s.post(f"{BASE_URL}/api/invoices", timeout=30, json={
+        "invoice_type": "outgoing", "customer_id": kunde["id"], "payment_terms": "net_30",
+        "notes": f"{MARKE} voller Storno", "transport_costs": 35.55,
+        "transport_provider": "Spedition Nord",
+        "items": [
+            {"article_name": "Klappenbeutel", "quantity": 30000, "price_per_1000": 74.79,
+             "total_price": 2243.70, "tax_rate": 19, "cliche_costs": 45.5,
+             "color_count": FARBE},
+            {"article_name": "Flachbeutel", "quantity": 62000, "price_per_1000": 47.75,
+             "total_price": 2960.50, "tax_rate": 7},
+        ],
+    })
+    assert r.status_code in (200, 201), r.text
+    rechnung = r.json()
+    r = s.post(f"{BASE_URL}/api/invoices/{rechnung['id']}/storno", timeout=30)
+    assert r.status_code == 200, r.text
+    return {"rechnung": rechnung, "storno": r.json(), "kunde": kunde}
+
+
+def _invoice_gross_direkt(*ids):
+    """`helpers.invoice_gross` selbst, gegen die Datenbank des Backends."""
+    url = os.environ.get("MONGO_URL")
+    if not url:
+        pytest.skip("MONGO_URL nicht gesetzt")
+    import asyncio
+    from motor.motor_asyncio import AsyncIOMotorClient
+    from routes.helpers.betraege import invoice_gross
+
+    async def lauf():
+        client = AsyncIOMotorClient(url, serverSelectionTimeoutMS=3000)
+        try:
+            db = client[os.environ.get("DB_NAME", "business_central")]
+            ergebnis = []
+            for beleg_id in ids:
+                beleg = await db.invoices.find_one({"id": beleg_id}, {"_id": 0})
+                ergebnis.append(await invoice_gross(db, beleg))
+            return ergebnis
+        finally:
+            client.close()
+    return asyncio.run(lauf())
+
+
+@api
+def test_api_storno_uebernimmt_klischee_und_fracht(daten, voller_storno):
+    storno = daten.lesen(f"/api/invoices/{voller_storno['storno']['id']}")
+    klischee = [(i["cliche_costs"], i["color_count"]) for i in storno["items"] if i.get("cliche_costs")]
+    assert klischee == [(-45.5, FARBE)]
+    assert (storno["transport_costs"], storno["transport_provider"]) == (-35.55, "Spedition Nord")
+
+
+@api
+def test_api_storno_ist_genau_das_negativ(daten, voller_storno):
+    rechnung = daten.lesen(f"/api/invoices/{voller_storno['rechnung']['id']}")
+    storno = daten.lesen(f"/api/invoices/{voller_storno['storno']['id']}")
+    netto = round(2243.70 + 3 * 45.5 + 2960.50 + 35.55, 2)
+    assert rechnung["net_total"] == netto
+    assert (storno["net_total"], storno["tax_total"], storno["gross_total"]) == \
+        (-rechnung["net_total"], -rechnung["tax_total"], -rechnung["gross_total"])
+    # dieselbe Zahl in der Rechnungsliste
+    brutto = {}
+    for beleg in (rechnung, storno):
+        liste = daten.s.get(f"{BASE_URL}/api/invoices", params={"q": beleg["invoice_number"]},
+                            timeout=30).json()
+        brutto.update({i["id"]: i["gross_total"] for i in liste})
+    assert brutto[storno["id"]] == -brutto[rechnung["id"]] == -rechnung["gross_total"]
+    r, s = _invoice_gross_direkt(rechnung["id"], storno["id"])
+    assert s == -r == storno["gross_total"]
+
+
+@api
+def test_api_storno_pdf_mit_klischee_und_fracht(daten, voller_storno):
+    r = daten.s.get(f"{BASE_URL}/api/invoices/{voller_storno['storno']['id']}/pdf", timeout=60)
+    assert r.status_code == 200, r.text[:300]
+    assert r.content.startswith(b"%PDF")
+    PyPDF2 = pytest.importorskip("PyPDF2")
+    import io
+    text = re.sub(r"\s+", "", " ".join(
+        seite.extract_text() or "" for seite in PyPDF2.PdfReader(io.BytesIO(r.content)).pages))
+    rechnung = daten.lesen(f"/api/invoices/{voller_storno['rechnung']['id']}")
+    from utils.format import money_de
+    for erwartet in ("Klischeekosten pro Farbe zu Klappenbeutel", "136,50EUR-136,50EUR",
+                     "Frachtkosten", "Spedition Nord", "15,84EUR-15,84EUR", "19,71EUR-19,71EUR",
+                     "Endbetrag" + money_de(-rechnung["gross_total"]).replace(" ", "")):
+        assert re.sub(r"\s+", "", erwartet) in text, erwartet
 
 
 @api

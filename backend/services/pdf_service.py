@@ -991,12 +991,13 @@ class PDFService:
         for item in invoice.get("items") or []:
             if not isinstance(item, dict):
                 continue
-            # Betraege allein aus der Storno-Position - wie die XML.
+            # Betraege allein aus der Storno-Position - wie die XML. Klischee
+            # (und unten die Fracht) sind am Storno negativ (CLAUDE.md 5.6e).
             net, cliche, _faktor = invoice_line_amounts(
                 item, getattr(self, '_cliche_multipliers', None)
             )
             tax_lines.append({'net': net, 'tax_rate': item.get('tax_rate')})
-            if cliche > 0:
+            if cliche:
                 tax_lines.append({'net': cliche, 'tax_rate': item.get('tax_rate')})
 
             # Altbestand: `create_storno` kopierte bis 2026-10-20 nur einen Teil
@@ -1046,25 +1047,25 @@ class PDFService:
                 esc(daten.get("article_number") or ""), "".join(bloecke),
                 st_tpl.preis(item.get("price_per_1000")), st_tpl.betrag(net))
 
-            if cliche > 0:
+            # Wie die Ware: Menge mit Minus, Preis positiv, Betrag wie gespeichert.
+            if cliche:
                 pos_counter += 1
                 items_html += _gutschrift_zeile(
-                    pos_counter, "1", "",
+                    pos_counter, st_tpl.zusatzmenge(cliche), "",
                     f"<div>Klischeekosten pro Farbe zu {name}</div>",
-                    money_de(cliche), st_tpl.betrag(cliche))
+                    st_tpl.preis(cliche), st_tpl.betrag(cliche))
 
-        # Fracht wie auf der Rechnung (`transport_lines`); `create_storno`
-        # uebernimmt sie nicht, die Zeile entsteht also nur, wenn der Beleg
-        # selbst eine Fracht traegt.
+        # Fracht wie auf der Rechnung (`transport_lines`): `create_storno`
+        # uebernimmt sie mit Minus, aufgeteilt wie dort.
         anbieter = invoice.get("transport_provider")
         for fracht in transport_lines(invoice.get('transport_costs'), tax_lines):
             tax_lines.append({'net': fracht['net'], 'tax_rate': fracht['tax_rate']})
             pos_counter += 1
             items_html += _gutschrift_zeile(
-                pos_counter, "1", "",
+                pos_counter, st_tpl.zusatzmenge(fracht['net']), "",
                 f"<div>{esc(fracht['name'])}</div>"
                 + (f"<div>{esc(anbieter)}</div>" if anbieter else ""),
-                money_de(fracht['net']), st_tpl.betrag(fracht['net']))
+                st_tpl.preis(fracht['net']), st_tpl.betrag(fracht['net']))
 
         tax_groups = build_tax_groups(tax_lines, customer_data)
         net_total, _tax_total, gross_total = totals_from_groups(tax_groups)

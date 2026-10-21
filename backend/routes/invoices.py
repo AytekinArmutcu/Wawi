@@ -1883,6 +1883,14 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
     
     original_obj = Invoice(**original)
     storno_number = await generate_storno_number()
+
+    # Der Storno hebt die Rechnung **vollstaendig** auf (CLAUDE.md 5.6e):
+    # Klischee und Fracht mit Minus wie die Warenwerte. Uebernommen wird nur,
+    # was auf der Rechnung zaehlt (positive Betraege); dann ist der Endbetrag
+    # des Stornos genau das Negativ des Rechnungsbetrags (`document_totals`).
+    # Bis 2026-10-20 fehlten beide, und der Storno hob die Rechnung nur zum
+    # Teil auf.
+    fracht = round(float(original_obj.transport_costs or 0), 2)
     
     # Storno-Items: gleiche Positionen mit negativen Beträgen
     storno_items = []
@@ -1906,8 +1914,7 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
             color_count=item.color_count,
             # Die Spezifikation ganz, damit das Storno-PDF sie wie die Rechnung
             # zeigt (CLAUDE.md 5.6e) - Template-Werte, Optik, Motiv, weitere
-            # Masse, Schmueckungen. Keine Betraege: `cliche_costs` und die
-            # Fracht uebernimmt der Storno wie bisher nicht.
+            # Masse, Schmueckungen.
             material_look=item.material_look,
             print_motif=item.print_motif,
             template_id=item.template_id,
@@ -1922,6 +1929,9 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
             decorations=item.decorations,
             # Darueber findet das Storno-PDF die Bestellmenge in der AB.
             quote_position_number=item.quote_position_number,
+            # Klischee mit Minus; `color_count` (oben) traegt den Faktor.
+            cliche_costs=(-item.cliche_costs
+                          if item.cliche_costs and item.cliche_costs > 0 else None),
         )
         storno_items.append(storno_item)
     
@@ -1948,6 +1958,8 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
         delivery_address_country=original_obj.delivery_address_country,
         foil_weight=original_obj.foil_weight,
         order_confirmation_id=original_obj.order_confirmation_id,
+        transport_costs=-fracht if fracht > 0 else None,
+        transport_provider=original_obj.transport_provider if fracht > 0 else None,
         storno_of_invoice_id=original_obj.id,
         storno_of_invoice_number=original_obj.invoice_number,
         is_storno=True,

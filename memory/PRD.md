@@ -88,7 +88,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Lieferschein-PDF nach dem Muster: Kopfkästen, Spezifikation wie auf der AB, Kunden-Artikelnummer und Warennummer – 2026-10-20
 - Mahnlauf je Kunde: ein Brief über alle überfälligen Rechnungen, ohne Mahngebühr – 2026-10-20
 - Gutschrift-PDF nach dem Muster: Aufbau der Rechnung, drei Kästen, Liefermengen, Minus nur in der Anzeige – 2026-10-20
-- Storno-Rechnung nach dem Muster: Kopf der Gutschrift, Bestellmenge je Position – 2026-10-20
+- Storno-Rechnung nach dem Muster: Kopf der Gutschrift, Bestellmenge je Position, hebt die Rechnung vollständig auf – 2026-10-20
 
 ---
 
