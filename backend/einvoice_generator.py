@@ -24,7 +24,7 @@ from services.pdf_security import restricted_url_fetcher
 from lxml import etree
 
 from utils.pricing import PRICE_BASIS_QUANTITY, document_lines
-from utils.tax import country_code, document_totals, resolve_tax_case
+from utils.tax import CATEGORY_INTRA_COMMUNITY, country_code, document_totals, resolve_tax_case
 
 NS = {
     "rsm": "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
@@ -123,6 +123,62 @@ def _address_of(party: dict | None) -> dict:
         "city": party.get("city") or billing.get("city") or "",
         "country": country_code(party.get("country_code") or party.get("country") or billing.get("country")),
     }
+
+
+def _lieferanschrift(invoice: dict, customer: dict | None) -> dict | None:
+    """Lieferanschrift fuer ``ShipToTradeParty`` (BG-13/BG-15), oder ``None``.
+
+    Dieselbe Reihenfolge wie Laufzettel und Rechnung (CLAUDE.md 5.13): die
+    Lieferadresse der Rechnung (``delivery_address_*``), sonst die **erste**
+    Lieferadresse des Kunden, sonst die Rechnungsanschrift. Eine Quelle zaehlt,
+    wenn sie ein Land traegt; ohne Land geht es zur naechsten. Ist das Land der
+    gewaehlten Quelle unbekannt (`utils/tax.country_code`), gibt es keine
+    Lieferanschrift - geraten wird nicht, ein falsches Lieferland waere eine
+    falsche Angabe zur innergemeinschaftlichen Lieferung.
+
+    Die Lieferadresse der Rechnung fuehrt PLZ und Ort in einem Feld
+    (``delivery_address_city``); es steht unveraendert als Ort da.
+    """
+    customer = customer or {}
+    quellen = [{
+        "name": invoice.get("delivery_address_name"),
+        "street": invoice.get("delivery_address_street"),
+        "postal_code": None,
+        "city": invoice.get("delivery_address_city"),
+        "land": invoice.get("delivery_address_country"),
+    }]
+    lieferadressen = [a for a in customer.get("delivery_addresses") or [] if isinstance(a, dict)]
+    if lieferadressen:
+        erste = lieferadressen[0]
+        quellen.append({
+            "name": erste.get("company") or erste.get("name") or _party_name(customer, ""),
+            "street": erste.get("street"),
+            "postal_code": erste.get("postal_code") or erste.get("zip"),
+            "city": erste.get("city"),
+            "land": erste.get("country"),
+        })
+    rechnungsanschrift = customer.get("billing_address") or {}
+    quellen.append({
+        "name": _party_name(customer, ""),
+        "street": _address_of(customer)["street"],
+        "postal_code": _address_of(customer)["postal_code"],
+        "city": _address_of(customer)["city"],
+        "land": (customer.get("country_code") or customer.get("country")
+                 or rechnungsanschrift.get("country")),
+    })
+    for quelle in quellen:
+        if str(quelle["land"] or "").strip():
+            land = country_code(quelle["land"])
+            if not land:
+                return None
+            return {
+                "name": str(quelle["name"] or "").strip(),
+                "street": str(quelle["street"] or "").strip(),
+                "postal_code": str(quelle["postal_code"] or "").strip(),
+                "city": str(quelle["city"] or "").strip(),
+                "country": land,
+            }
+    return None
 
 
 class EInvoiceGenerator:
@@ -257,6 +313,25 @@ class EInvoiceGenerator:
 
         # 3.c Lieferung
         ahtd = _sub(tx, "ram", "ApplicableHeaderTradeDelivery")
+        # Lieferanschrift (BG-13/BG-15) samt Lieferland (BT-80) - immer, nicht
+        # nur bei EU-Kunden. Bei der innergemeinschaftlichen Lieferung ist das
+        # Land Pflicht (BR-IC-12); bis 2026-10-21 fehlte es, und der
+        # Mustang-Validator wies jede Rechnung an einen steuerfreien EU-Kunden
+        # zurueck. BASIC kennt an der Partei Name und Anschrift (Schema des
+        # Profils); geschrieben wird, was vorliegt, das Land immer.
+        lieferung = _lieferanschrift(invoice, customer)
+        if lieferung:
+            ship_to = _sub(ahtd, "ram", "ShipToTradeParty")
+            if lieferung["name"]:
+                _sub(ship_to, "ram", "Name", lieferung["name"])
+            st_addr = _sub(ship_to, "ram", "PostalTradeAddress")
+            if lieferung["postal_code"]:
+                _sub(st_addr, "ram", "PostcodeCode", lieferung["postal_code"])
+            if lieferung["street"]:
+                _sub(st_addr, "ram", "LineOne", lieferung["street"])
+            if lieferung["city"]:
+                _sub(st_addr, "ram", "CityName", lieferung["city"])
+            _sub(st_addr, "ram", "CountryID", lieferung["country"])
         ev = _sub(ahtd, "ram", "ActualDeliverySupplyChainEvent")
         occ = _sub(ev, "ram", "OccurrenceDateTime")
         _sub(occ, "udt", "DateTimeString",
@@ -408,6 +483,16 @@ class EInvoiceGenerator:
             errs.append(
                 "Land der Rechnungsanschrift fehlt oder ist unbekannt — "
                 "ohne Ländercode lässt sich der Steuerfall nicht bestimmen"
+            )
+        # Bei der innergemeinschaftlichen Lieferung ist das Lieferland Pflicht
+        # (BR-IC-12). Ein unbekanntes Land der Rechnungsanschrift faellt schon
+        # oben auf (ohne Land gibt es den Fall K gar nicht, `resolve_tax_case`);
+        # hier bleibt eine Lieferadresse mit unbekanntem Land.
+        elif (resolve_tax_case(None, customer).category_code == CATEGORY_INTRA_COMMUNITY
+              and not _lieferanschrift(invoice, customer)):
+            errs.append(
+                "Land der Lieferadresse unbekannt — bei einer innergemeinschaftlichen "
+                "Lieferung ist das Lieferland Pflicht"
             )
         return errs
 

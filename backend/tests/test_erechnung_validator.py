@@ -7,8 +7,10 @@ der **Mustang-Validator** (Mustangproject, Apache-2.0, Java): veraPDF fuer
 PDF/A-3, dazu XSD und Schematron fuer Factur-X und EN 16931 (Regeln wie BR-27).
 
 Ueber die laufende API entstehen eine **Rechnung** (Klischee mit Faktor,
-Fracht, zwei Steuersaetze), eine **Gutschrift** dazu und eine zweite Rechnung
-mit **Storno-Rechnung**. Ihre PDFs (`GET /invoices/{id}/pdf`,
+Fracht, zwei Steuersaetze), eine **Gutschrift** dazu, eine zweite Rechnung
+mit **Storno-Rechnung** und eine Rechnung an einen **steuerfreien EU-Kunden**
+(Oesterreich, USt-IdNr., innergemeinschaftliche Lieferung mit Lieferland,
+BR-IC-12). Ihre PDFs (`GET /invoices/{id}/pdf`,
 `/credit-notes/{id}/pdf`) laufen einzeln durch
 
     java -jar Mustang-CLI-<v>.jar --disable-file-logging --action validate --source <pdf>
@@ -375,14 +377,25 @@ def _positionen(produkt: dict) -> list:
 @pytest.fixture(scope="module")
 def belege(daten, firma, farbe_mit_faktor):
     """Rechnung A mit Gutschrift, Rechnung B mit Storno - beide mit Klischee
-    (Faktor 3), Fracht (aufgeteilt auf 19 und 7 %) und zwei Steuersaetzen."""
+    (Faktor 3), Fracht (aufgeteilt auf 19 und 7 %) und zwei Steuersaetzen.
+    Dazu eine Rechnung an einen steuerfreien Kunden in Oesterreich mit
+    USt-IdNr. und Lieferadresse in Graz: innergemeinschaftliche Lieferung
+    (Kategorie K), Lieferland Pflicht (BR-IC-12)."""
     s = daten.s
     kunde = daten.kunde(vat_id="DE811203633")
+    kunde_eu = daten.kunde(
+        vat_id="ATU12345678", is_vat_free=True,
+        billing_address={"address_type": "billing", "street": "Ringstrasse 1",
+                         "postal_code": "1010", "city": "Wien", "country": "Österreich"},
+        delivery_addresses=[{"address_type": "delivery", "company": "Lager Graz",
+                             "street": "Lagerweg 2", "postal_code": "8010", "city": "Graz",
+                             "country": "Österreich"}])
     produkt = daten.artikel(customs_tariff_number="3923 21 00")
 
-    def rechnung(text: str) -> dict:
+    def rechnung(text: str, an: dict | None = None) -> dict:
         r = s.post(f"{BASE_URL}/api/invoices", timeout=30, json={
-            "invoice_type": "outgoing", "customer_id": kunde["id"], "payment_terms": "net_30",
+            "invoice_type": "outgoing", "customer_id": (an or kunde)["id"],
+            "payment_terms": "net_30",
             "notes": f"{MARKE} {text}", "transport_costs": 35.55,
             "transport_provider": "Spedition Nord", "delivery_terms": "frei Haus",
             "items": _positionen(produkt),
@@ -408,14 +421,16 @@ def belege(daten, firma, farbe_mit_faktor):
     r = s.post(f"{BASE_URL}/api/invoices/{rechnung_b['id']}/storno", timeout=30)
     assert r.status_code == 200, r.text
     storno = r.json()
+    rechnung_eu = rechnung("Rechnung an steuerfreien EU-Kunden", an=kunde_eu)
     return {
         "rechnung": f"/api/invoices/{rechnung_a['id']}/pdf",
         "gutschrift": f"/api/credit-notes/{gutschrift['id']}/pdf",
         "storno": f"/api/invoices/{storno['id']}/pdf",
+        "eu_rechnung": f"/api/invoices/{rechnung_eu['id']}/pdf",
     }
 
 
-@pytest.mark.parametrize("belegart", ["rechnung", "gutschrift", "storno"])
+@pytest.mark.parametrize("belegart", ["rechnung", "gutschrift", "storno", "eu_rechnung"])
 def test_e_rechnung_besteht_den_validator(daten, belege, belegart, tmp_path):
     r = daten.s.get(f"{BASE_URL}{belege[belegart]}", timeout=120)
     assert r.status_code == 200, r.text[:300]

@@ -195,6 +195,82 @@ def test_vollstaendige_daten_ohne_fehler():
     assert create_einvoice_generator().validate(_invoice(), COMPANY, CUSTOMER_DE) == []
 
 
+# ------------------------------------------------------- Lieferanschrift
+
+def _ship_to(xml: str) -> str:
+    """Der ``ShipToTradeParty``-Block, leer ohne."""
+    m = re.search(r"<ram:ShipToTradeParty>.*?</ram:ShipToTradeParty>", xml, re.S)
+    return m.group(0) if m else ""
+
+
+def test_lieferland_immer_auch_im_inland():
+    """BT-80 steht immer in der XML (BR-IC-12 verlangt es fuer die
+    innergemeinschaftliche Lieferung), ohne Lieferadresse aus der
+    Rechnungsanschrift - vor `ActualDeliverySupplyChainEvent`, wie das
+    Schema es verlangt."""
+    xml = _xml()
+    block = _ship_to(xml)
+    assert "<ram:CountryID>DE</ram:CountryID>" in block
+    assert "<ram:Name>Müller Verpackungen GmbH</ram:Name>" in block
+    assert "<ram:PostcodeCode>50667</ram:PostcodeCode>" in block
+    assert "<ram:LineOne>Hauptstr. 3</ram:LineOne>" in block
+    assert "<ram:CityName>Köln</ram:CityName>" in block
+    assert xml.index("ShipToTradeParty") < xml.index("ActualDeliverySupplyChainEvent")
+
+
+def test_lieferland_bei_innergemeinschaftlicher_lieferung():
+    block = _ship_to(_xml(customer=CUSTOMER_NL))
+    assert "<ram:CountryID>NL</ram:CountryID>" in block
+
+
+def test_lieferadresse_der_rechnung_vor_der_des_kunden():
+    """Reihenfolge wie Laufzettel und Rechnung (CLAUDE.md 5.13): Rechnung,
+    erste Lieferadresse des Kunden, Rechnungsanschrift."""
+    kunde = {**CUSTOMER_NL, "delivery_addresses": [
+        {"company": "Lager Graz", "street": "Lagerweg 2", "postal_code": "8010",
+         "city": "Graz", "country": "Österreich"},
+        {"company": "Zweitlager", "street": "X", "postal_code": "1", "city": "Y",
+         "country": "Frankreich"},
+    ]}
+    block = _ship_to(_xml(customer=kunde))
+    assert "<ram:CountryID>AT</ram:CountryID>" in block
+    assert "<ram:Name>Lager Graz</ram:Name>" in block and "8010" in block
+
+    rechnung = _invoice(delivery_address_name="Filiale Lüttich",
+                        delivery_address_street="Rue 1", delivery_address_city="4000 Liège",
+                        delivery_address_country="Belgien")
+    block = _ship_to(_xml(customer=kunde, invoice=rechnung))
+    assert "<ram:CountryID>BE</ram:CountryID>" in block
+    assert "<ram:CityName>4000 Liège</ram:CityName>" in block      # PLZ und Ort in einem Feld
+    assert "PostcodeCode" not in block
+
+    # eine Quelle ohne Land zaehlt nicht
+    ohne_land = _invoice(delivery_address_name="Nur Name")
+    assert "<ram:CountryID>AT</ram:CountryID>" in _ship_to(_xml(customer=kunde, invoice=ohne_land))
+
+
+def test_unbekanntes_lieferland_wird_nicht_geraten():
+    """Ein Land, das `country_code` nicht kennt, faellt nicht auf die
+    Rechnungsanschrift zurueck - kein Lieferland. Bei der
+    innergemeinschaftlichen Lieferung meldet `validate` das (BR-IC-12),
+    im Inland nicht (dort ist BT-80 freiwillig)."""
+    rechnung = _invoice(delivery_address_country="Atlantis")
+    assert _ship_to(_xml(customer=CUSTOMER_NL, invoice=rechnung)) == ""
+    gen = create_einvoice_generator()
+    assert any("Lieferadresse" in e for e in gen.validate(rechnung, COMPANY, CUSTOMER_NL))
+    assert gen.validate(rechnung, COMPANY, CUSTOMER_DE) == []
+    assert gen.validate(_invoice(), COMPANY, CUSTOMER_NL) == []
+
+
+def test_steuerfreier_eu_kunde_ohne_land_kommt_nicht_durch():
+    """Ohne auflösbares Land gibt es keinen Fall K (`resolve_tax_case`) -
+    `validate` haelt die Rechnung schon an der Rechnungsanschrift an."""
+    kunde = {**CUSTOMER_NL, "billing_address": {**CUSTOMER_NL["billing_address"],
+                                                "country": "Atlantis"}}
+    fehler = create_einvoice_generator().validate(_invoice(), COMPANY, kunde)
+    assert any("Land der Rechnungsanschrift" in e for e in fehler)
+
+
 # ---------------------------------------------------------------------- PDF
 
 @pytest.fixture(scope="module")

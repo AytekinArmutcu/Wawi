@@ -1531,7 +1531,8 @@ eingebetteter `factur-x.xml`. Der E-Mail-Versand hängt dasselbe PDF an. XRechnu
   `einvoice_generator.validate` prüft nur die eigene Plausibilität (Nummer,
   Datum, IBAN, Anschrift). `tests/test_erechnung_validator.py` legt über die
   API eine Rechnung (Klischee mit Faktor, Fracht, 19 und 7 %), eine
-  Gutschrift und einen Storno an und gibt die PDFs an den
+  Gutschrift, einen Storno und eine Rechnung an einen steuerfreien EU-Kunden
+  (innergemeinschaftliche Lieferung) an und gibt die PDFs an den
   **Mustang-Validator** (Mustangproject, Apache-2.0, `Mustang-CLI` 2.26.0):
   veraPDF für PDF/A-3, XSD des Profils BASIC, Schematron für Factur-X und
   EN 16931 samt Rechenprüfung. Fehler (`<error>`) machen den Test rot, mit
@@ -1546,6 +1547,7 @@ eingebetteter `factur-x.xml`. Der E-Mail-Versand hängt dasselbe PDF an. XRechnu
   | „Not a PDF/A-3“, XMP nicht lesbar | `_wrap_rdf_generator` schrieb eine XML-Deklaration mitten ins XMP-Paket; veraPDF fand die PDF/A-Kennung nicht und prüfte als PDF/A-1b |
   | Schemafehler (`AccountName`) | BASIC kennt weder Kontoname (BT-85, dort stand zudem die Bank statt des Kontoinhabers) noch BIC (BT-86), Produktbeschreibung (BT-154) und Lieferscheinnummer (BT-16). Alle vier fehlen jetzt in der XML, sie stehen im PDF |
   | BR-27 (5× am Storno) | negativer Einzelpreis, siehe unten und §5.6e |
+  | BR-IC-12 (steuerfreier EU-Kunde, gefunden an einer erzeugten XML) | kein Lieferland, siehe unten |
 
 - **Kein negativer Einzelpreis** (EN 16931 BR-27 für den Nettopreis BT-146,
   BR-28 für den Bruttopreis BT-148, den die XML nicht führt). Negativ dürfen
@@ -1558,6 +1560,24 @@ eingebetteter `factur-x.xml`. Der E-Mail-Versand hängt dasselbe PDF an. XRechnu
   ändern sich nicht. Ein Storno von vor 2026-10-21 (Preis negativ
   gespeichert) ergibt dieselbe XML. `validate` nimmt eine negative Menge nur
   am Storno an.
+- **Lieferanschrift mit Lieferland** (BG-13/BG-15, BT-80, seit 2026-10-21,
+  Entscheidung des Betreibers). Vorher fehlte sie, und jede Rechnung an einen
+  steuerfreien EU-Kunden (Kategorie K) scheiterte an BR-IC-12 („Deliver to
+  country code shall not be blank“). Jetzt steht `ShipToTradeParty` in
+  **jeder** XML (`einvoice_generator._lieferanschrift`), aus der
+  Lieferadresse der Rechnung (`delivery_address_*`), sonst der ersten
+  Lieferadresse des Kunden, sonst der Rechnungsanschrift – dieselbe
+  Reihenfolge wie Laufzettel und Rechnung (§5.13). Eine Quelle zählt, wenn
+  sie ein Land trägt. Geschrieben werden Name, PLZ, Straße, Ort (das kennt
+  das Schema von BASIC an der Partei) und das Land über `utils/tax.country_code`;
+  die Lieferadresse der Rechnung führt PLZ und Ort in einem Feld, es steht
+  unverändert als Ort da. **Geraten wird nicht:** ist das Land der gewählten
+  Quelle unbekannt, fehlt die Lieferanschrift. Bei Kategorie K meldet
+  `validate` das dann als Fehler (PDF ohne XML, Mailversand 422); ohne
+  auflösbares Land der Rechnungsanschrift gibt es den Fall K gar nicht
+  (`resolve_tax_case`), dort greift schon der Fehler zur Rechnungsanschrift.
+  Der Validator-Test prüft dafür eine Rechnung an einen Kunden in Österreich
+  mit USt-IdNr. und Lieferadresse in Graz.
 
 ### 5.6a Eine gebuchte Rechnung ist unveränderlich
 
