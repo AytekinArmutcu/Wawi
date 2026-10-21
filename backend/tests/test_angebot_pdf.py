@@ -463,7 +463,7 @@ def test_steuerfreier_kunde():
     eu = {**KUNDE, "is_vat_free": True,
           "billing_address": {"street": "Ring 1", "postal_code": "1010", "city": "Wien", "country": "AT"}}
     de = _text(_html(kunde=eu))
-    assert ("Alle aufgeführten Preise sind Nettopreise; Steuerfreie innergemeinschaftliche "
+    assert ("Alle aufgeführten Preise sind Nettopreise. Steuerfreie innergemeinschaftliche "
             "Lieferung (§ 4 Nr. 1b UStG).") in de
     assert "zzgl. der gesetzlichen Mehrwertsteuer" not in de
     assert "Frei Haus AT ab" in de

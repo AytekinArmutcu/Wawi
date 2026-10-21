@@ -53,7 +53,7 @@ LANG = {
         "paket_1": "1 Paket", "paket_n": "{n} Pakete",
         "ab": "ab {betrag}", "auf_anfrage": "auf Anfrage",
         "mwst": "Alle aufgeführten Preise verstehen sich zzgl. der gesetzlichen Mehrwertsteuer!",
-        "steuerfrei": "Alle aufgeführten Preise sind Nettopreise; {grund}.",
+        "steuerfrei": "Alle aufgeführten Preise sind Nettopreise. {grund}.",
         "steuerfrei_neutral": "Alle aufgeführten Preise sind Nettopreise.",
         "bemerkungen": "Bemerkungen:",
         "bedingungen": "Liefer- und Zahlungsbedingungen",
