@@ -59,12 +59,13 @@ def _service():
 
 
 def _position(**felder):
-    """Eine Storno-Position, wie `create_storno` sie ablegt: Preis und Betrag
-    negativ, Menge positiv."""
+    """Eine Storno-Position, wie `create_storno` sie seit 2026-10-21 ablegt:
+    Menge und Betrag negativ, Preis positiv (EN 16931 BR-27). Altbestand
+    (Menge positiv, Preis negativ) baut `_alt`."""
     pos = {
         "id": "sp-1", "article_id": "art-1", "article_name": "Klappenbeutel",
         "article_number": "KB3855805555", "quote_position_number": 1,
-        "quantity": 30000, "price_per_1000": -74.79, "total_price": -2243.70, "tax_rate": 19,
+        "quantity": -30000, "price_per_1000": 74.79, "total_price": -2243.70, "tax_rate": 19,
         "width": 385, "length": 580, "flap": 40, "material": "ldpe", "material_thickness": 40,
         "weight_per_1000": 17.057, "template_id": "TPL-ST",
         "template_values": {"buendelung": "100 Stück"},
@@ -72,6 +73,13 @@ def _position(**felder):
     }
     pos.update(felder)
     return pos
+
+
+def _alt(position: dict) -> dict:
+    """Dieselbe Storno-Position, wie `create_storno` sie bis 2026-10-20
+    ablegte: Menge positiv, Preis negativ."""
+    return dict(position, quantity=abs(position.get("quantity") or 0),
+                price_per_1000=-abs(position.get("price_per_1000") or 0))
 
 
 def _storno(**felder):
@@ -172,8 +180,8 @@ def test_bestellmenge_je_position_ueber_die_id():
     """Zwei Positionen desselben Produkts: jede bekommt ihre Bestellmenge -
     der Kontext liefert sie je Storno-Positions-ID."""
     st = _storno(items=[_position(),
-                        _position(id="sp-2", quote_position_number=2, quantity=62000,
-                                  price_per_1000=-47.75, total_price=-2960.50, width=300,
+                        _position(id="sp-2", quote_position_number=2, quantity=-62000,
+                                  price_per_1000=47.75, total_price=-2960.50, width=300,
                                   length=500)])
     kontext = _kontext()
     kontext["bestellmengen"] = {"sp-1": 25000, "sp-2": 50000}
@@ -209,13 +217,13 @@ def test_betraege_negativ_wie_gespeichert():
     assert "zzgl. MwSt (19%) -426,30 EUR" in text
     assert "Endbetrag -2.670,00 EUR" in text
     # gespeichert bleibt, wie es war
-    assert st["items"][0]["quantity"] == 30000 and st["items"][0]["total_price"] == -2243.70
+    assert st["items"][0]["quantity"] == -30000 and st["items"][0]["total_price"] == -2243.70
 
 
 def test_summen_kommen_aus_utils_tax():
     from services.templates.storno_invoice import betrag
     from utils.tax import document_totals
-    st = _storno(items=[_position(), _position(id="sp-2", quantity=1000, price_per_1000=-116.03,
+    st = _storno(items=[_position(), _position(id="sp-2", quantity=-1000, price_per_1000=116.03,
                                                total_price=-116.03, tax_rate=7)])
     netto, steuer, brutto, _ = document_totals(st["items"], KUNDE, {})
     text = _text(_html(st))
@@ -553,12 +561,13 @@ def test_zugferd_pdf_mit_der_neuen_vorlage():
 # ---------------------------------------------------------------------------
 
 def _gespiegelt(rechnung: dict) -> dict:
-    """Der Storno, wie `create_storno` ihn aus der Rechnung baut - nur die
-    Betraege: Preis und Gesamtpreis -abs, Menge bleibt, Klischee und Fracht
-    mit Minus."""
+    """Der Storno, wie `create_storno` ihn seit 2026-10-21 aus der Rechnung
+    baut - nur die Betraege: Menge und Gesamtpreis -abs, Preis abs (BR-27),
+    Klischee und Fracht mit Minus."""
     items = []
     for item in rechnung["items"]:
-        neu = dict(item, price_per_1000=-abs(item.get("price_per_1000") or 0),
+        neu = dict(item, quantity=-abs(item.get("quantity") or 0),
+                   price_per_1000=abs(item.get("price_per_1000") or 0),
                    total_price=-abs(item.get("total_price") or 0) if item.get("total_price") else 0)
         if (item.get("cliche_costs") or 0) > 0:
             neu["cliche_costs"] = -item["cliche_costs"]
@@ -566,6 +575,19 @@ def _gespiegelt(rechnung: dict) -> dict:
     fracht = round(float(rechnung.get("transport_costs") or 0), 2)
     return {**rechnung, "items": items, "is_storno": True,
             "transport_costs": -fracht if fracht > 0 else None}
+
+
+def _gespiegelt_alt(rechnung: dict) -> dict:
+    """Derselbe Storno in der Form bis 2026-10-20: Menge positiv, Preis
+    negativ. Er muss dieselben Betraege, dasselbe PDF und dieselbe XML
+    ergeben."""
+    storno = _gespiegelt(rechnung)
+    return {**storno, "items": [_alt(i) for i in storno["items"]]}
+
+
+#: Beide Datenformen des Stornos.
+SPIEGEL = pytest.mark.parametrize("spiegel", [_gespiegelt, _gespiegelt_alt],
+                                  ids=["neu", "altbestand"])
 
 
 def _rechnung_mit_klischee_und_fracht(**felder):
@@ -586,18 +608,19 @@ def _rechnung_mit_klischee_und_fracht(**felder):
 MULTIPLIKATOR = {"fz3": 3}
 
 
+@SPIEGEL
 @pytest.mark.parametrize("kunde", [
     KUNDE,
     {**KUNDE, "is_vat_free": True,
      "billing_address": {**KUNDE["billing_address"], "country": "Niederlande"}},
 ])
-def test_storno_summen_sind_genau_das_negativ(kunde):
+def test_storno_summen_sind_genau_das_negativ(kunde, spiegel):
     """Klischee mit Faktor, Fracht aufgeteilt auf 19 % und 7 % samt
     Rundungsrest: jede Gruppe und der Endbetrag des Stornos sind das Negativ
     der Rechnung (`document_totals`, dieselbe Stelle wie Liste, XML, DATEV)."""
     from utils.tax import document_totals
     rechnung = _rechnung_mit_klischee_und_fracht()
-    storno = _gespiegelt(rechnung)
+    storno = spiegel(rechnung)
     r = document_totals(rechnung["items"], kunde, MULTIPLIKATOR,
                         transport_costs=rechnung["transport_costs"])
     s = document_totals(storno["items"], kunde, MULTIPLIKATOR,
@@ -608,12 +631,13 @@ def test_storno_summen_sind_genau_das_negativ(kunde):
     assert r[0] == round(2243.70 + 136.50 + 2960.50 + 35.55, 2)
 
 
-def test_storno_zeilen_sind_genau_das_negativ():
+@SPIEGEL
+def test_storno_zeilen_sind_genau_das_negativ(spiegel):
     """Jede Belegzeile (Ware, Klischee, Fracht je Steuersatz) einzeln - so
     stehen sie in der ZUGFeRD-XML."""
     from utils.pricing import document_lines
     rechnung = _rechnung_mit_klischee_und_fracht()
-    storno = _gespiegelt(rechnung)
+    storno = spiegel(rechnung)
     r = document_lines(rechnung["items"], MULTIPLIKATOR, rechnung["transport_costs"])
     s = document_lines(storno["items"], MULTIPLIKATOR, storno["transport_costs"])
     assert [(z["name"], z["tax_rate"], -z["net"]) for z in r] == \
@@ -648,19 +672,22 @@ def test_negatives_klischee_nur_an_negativer_position():
     from utils.pricing import invoice_line_amounts
     normal = {"quantity": 1000, "price_per_1000": 10, "cliche_costs": -20, "color_count": "fz3"}
     assert invoice_line_amounts(normal, MULTIPLIKATOR) == (10.0, 0.0, 1)
-    storno = dict(normal, price_per_1000=-10)
+    storno = dict(normal, quantity=-1000)
     assert invoice_line_amounts(storno, MULTIPLIKATOR) == (-10.0, -60.0, 3)
+    altbestand = dict(normal, price_per_1000=-10)
+    assert invoice_line_amounts(altbestand, MULTIPLIKATOR) == (-10.0, -60.0, 3)
     ohne_preis = dict(normal, price_per_1000=0, total_price=0)
     assert invoice_line_amounts(ohne_preis, MULTIPLIKATOR)[1] == -60.0
 
 
-def test_xml_des_vollen_stornos_ist_das_negativ_der_rechnung():
+@SPIEGEL
+def test_xml_des_vollen_stornos_ist_das_negativ_der_rechnung(spiegel):
     """TypeCode 384, gueltig nach `validate`, und dieselben Summen mit
     umgekehrtem Vorzeichen; Klischee und Fracht als eigene Zeilen."""
     from einvoice_generator import create_einvoice_generator
     gen = create_einvoice_generator()
     rechnung = _rechnung_mit_klischee_und_fracht()
-    storno = dict(_gespiegelt(rechnung), invoice_number="SR-2026-00099",
+    storno = dict(spiegel(rechnung), invoice_number="SR-2026-00099",
                   storno_of_invoice_number="AR-2026-00099")
     assert gen.validate(storno, company=ZUGFERD_FIRMA, customer=KUNDE) == []
 
@@ -683,13 +710,14 @@ def test_xml_des_vollen_stornos_ist_das_negativ_der_rechnung():
     assert round(sum(zeilen[:-1]), 2) == gesamt[0]   # letzter Wert ist die Kopfsumme
 
 
-def test_datev_bucht_den_storno_spiegelbildlich():
+@SPIEGEL
+def test_datev_bucht_den_storno_spiegelbildlich(spiegel):
     """Je Steuerfall eine Buchung, Betrag positiv (DATEV kennt nur S/H) -
     beim Storno auf Haben, mit denselben Betraegen wie die Rechnung."""
     from routes.datev import _bookings_for_document
     from datetime import datetime, timezone
     rechnung = _rechnung_mit_klischee_und_fracht(id="r-99")
-    storno = dict(_gespiegelt(rechnung), id="s-99")
+    storno = dict(spiegel(rechnung), id="s-99")
     konten = {"domestic_19": "8400", "domestic_7": "8300"}
 
     def buchungen(dokument, haben):
@@ -709,19 +737,89 @@ def test_datev_bucht_den_storno_spiegelbildlich():
     assert [_amount(b.amount) for b in s] == [_amount(b.amount) for b in r]
 
 
-def test_storno_pdf_zeigt_das_negativ_der_rechnung():
+@SPIEGEL
+def test_storno_pdf_zeigt_das_negativ_der_rechnung(spiegel):
     from services.templates.storno_invoice import betrag
     from utils.tax import document_totals
     s = _service()
     s.set_cliche_multipliers(MULTIPLIKATOR)
     rechnung = _rechnung_mit_klischee_und_fracht()
-    storno = _gespiegelt(rechnung)
+    storno = spiegel(rechnung)
     text = _text(s.generate_invoice_html(storno, KUNDE, _kontext()))
     _n, _s, brutto, _ = document_totals(rechnung["items"], KUNDE, MULTIPLIKATOR,
                                         transport_costs=rechnung["transport_costs"])
     assert f"Endbetrag {betrag(-brutto)}" in text
     assert "Klischeekosten pro Farbe zu Klappenbeutel" in text and "-136,50 EUR" in text
     assert text.count("Frachtkosten") == 2 and "Spedition Nord" in text
+
+
+# ---------------------------------------------------------------------------
+# Teil 4c: kein negativer Einzelpreis (EN 16931 BR-27, seit 2026-10-21)
+# ---------------------------------------------------------------------------
+
+def test_altbestand_und_neue_form_ergeben_dasselbe_pdf():
+    """Menge negativ und Preis positiv (seit 2026-10-21) oder Menge positiv
+    und Preis negativ (davor): Zeichen fuer Zeichen dasselbe HTML."""
+    s = _service()
+    s.set_cliche_multipliers(MULTIPLIKATOR)
+    rechnung = _rechnung_mit_klischee_und_fracht()
+    assert (s.generate_invoice_html(_gespiegelt(rechnung), KUNDE, _kontext())
+            == s.generate_invoice_html(_gespiegelt_alt(rechnung), KUNDE, _kontext()))
+    assert _html(_storno()) == _html(_storno(items=[_alt(_position())]))
+
+
+@SPIEGEL
+def test_belegzeilen_des_stornos_ohne_negativen_preis(spiegel):
+    """Ware mit negativer Menge, Klischee und Fracht mit Menge -1, jeder
+    Preis positiv - und Menge x Preis ist genau der Zeilenbetrag."""
+    from utils.pricing import document_lines
+    rechnung = _rechnung_mit_klischee_und_fracht()
+    storno = spiegel(rechnung)
+    zeilen = document_lines(storno["items"], MULTIPLIKATOR, storno["transport_costs"])
+    assert all(z["price"] >= 0 for z in zeilen)
+    waren = [z for z in zeilen if not z["is_cliche"] and not z.get("is_transport")]
+    assert [(z["quantity"], z["price"]) for z in waren] == [(-30000.0, 74.79), (-62000.0, 47.75)]
+    zusatz = [z for z in zeilen if z["is_cliche"] or z.get("is_transport")]
+    assert len(zusatz) == 3 and all(z["quantity"] == -1.0 for z in zusatz)
+    for z in zeilen:
+        assert round(z["quantity"] * z["price"] / z["price_basis"], 2) == z["net"], z
+    # die Rechnung selbst: alles positiv wie bisher
+    assert all(z["quantity"] > 0 and z["price"] > 0 for z in document_lines(
+        rechnung["items"], MULTIPLIKATOR, rechnung["transport_costs"]))
+
+
+def test_xml_des_stornos_ohne_negativen_preis():
+    """`BilledQuantity` negativ, `ChargeAmount` (BT-146) positiv,
+    `LineTotalAmount` negativ; beide Datenformen ergeben dieselbe XML."""
+    from einvoice_generator import create_einvoice_generator
+    gen = create_einvoice_generator()
+    rechnung = _rechnung_mit_klischee_und_fracht()
+
+    def xml(spiegel):
+        storno = dict(spiegel(rechnung), invoice_number="SR-2026-00099",
+                      storno_of_invoice_number="AR-2026-00099")
+        return gen.build_xml(storno, company=ZUGFERD_FIRMA, customer=KUNDE,
+                             cliche_multipliers=MULTIPLIKATOR).decode("utf-8")
+
+    neu = xml(_gespiegelt)
+    assert neu == xml(_gespiegelt_alt)
+    preise = [float(w) for w in re.findall(r"<ram:ChargeAmount>([^<]+)<", neu)]
+    mengen = [float(w) for w in re.findall(r"<ram:BilledQuantity[^>]*>([^<]+)<", neu)]
+    assert len(preise) == 5 and all(p > 0 for p in preise)
+    assert mengen == [-30000, -1, -62000, -1, -1]      # Klischee folgt seiner Position
+    zeilen = re.findall(r"<ram:SpecifiedTradeSettlementLineMonetarySummation>\s*"
+                        r"<ram:LineTotalAmount>([^<]+)<", neu)
+    assert len(zeilen) == 5 and all(float(w) < 0 for w in zeilen)
+
+
+def test_validate_nimmt_die_negative_menge_nur_am_storno():
+    from einvoice_generator import create_einvoice_generator
+    gen = create_einvoice_generator()
+    assert gen.validate(_storno(), company=ZUGFERD_FIRMA, customer=KUNDE) == []
+    assert "Position 1: Ungültige Menge" in gen.validate(
+        dict(_storno(), is_storno=False), company=ZUGFERD_FIRMA, customer=KUNDE)
+    assert "Position 1: Ungültige Menge" in gen.validate(
+        _storno(items=[_position(quantity=0)]), company=ZUGFERD_FIRMA, customer=KUNDE)
 
 
 # ---------------------------------------------------------------------------
@@ -816,9 +914,10 @@ def test_api_vorbelegung_traegt_die_positionsnummer(vorgang):
 def test_api_storno_kopiert_positionsnummer_und_spezifikation(daten, vorgang):
     storno = daten.lesen(f"/api/invoices/{vorgang['storno']['id']}")
     assert storno["is_storno"] is True
-    paare = sorted((i["quote_position_number"], i["quantity"], i["total_price"], i["width"])
-                   for i in storno["items"])
-    assert paare == [(1, 30000, -2243.70, 385), (2, 62000, -2960.50, 300)]
+    paare = sorted((i["quote_position_number"], i["quantity"], i["price_per_1000"],
+                    i["total_price"], i["width"]) for i in storno["items"])
+    # Menge negativ, Preis positiv (BR-27, seit 2026-10-21)
+    assert paare == [(1, -30000, 74.79, -2243.70, 385), (2, -62000, 47.75, -2960.50, 300)]
 
 
 @api

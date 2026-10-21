@@ -151,9 +151,26 @@ def test_kaeufer_traegt_den_firmennamen():
 
 
 def test_profil_ist_zugferd_basic():
+    """Die Kennung des Profils BASIC (BT-24) - bis 2026-10-21 stand dort
+    ``urn:factur-x.eu:1p0:basic``, die der Mustang-Validator ablehnte
+    ("Unsupported profile type", FX-SCH-A-000493)."""
     xml = _xml()
-    assert PROFILE_URN in xml
+    assert PROFILE_URN == "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic"
+    assert f"<ram:ID>{PROFILE_URN}</ram:ID>" in xml
     assert "xrechnung" not in xml.lower()
+
+
+def test_nur_elemente_des_profils_basic():
+    """Das Schema von BASIC kennt weder Produktbeschreibung (BT-154),
+    Lieferscheinnummer (BT-16), Kontoname (BT-85) noch BIC (BT-86) - mit
+    einem davon war jede E-Rechnung schemawidrig (Mustang, CLAUDE.md 5.6)."""
+    invoice = _invoice(delivery_note_number="LS-2026-00001")
+    invoice["items"][0]["description"] = "Beschreibung abweichend vom Namen"
+    xml = _xml(invoice=invoice)
+    for tag in ("Description>Beschreibung", "DeliveryNoteReferencedDocument",
+                "AccountName", "BICID", "PayeeSpecifiedCreditorFinancialInstitution"):
+        assert f"ram:{tag}" not in xml, tag
+    assert "<ram:IBANID>DE02120300000000202051</ram:IBANID>" in xml
 
 
 def test_typecodes():
@@ -176,6 +193,82 @@ def test_validierung_meldet_fehlende_stammdaten():
 
 def test_vollstaendige_daten_ohne_fehler():
     assert create_einvoice_generator().validate(_invoice(), COMPANY, CUSTOMER_DE) == []
+
+
+# ------------------------------------------------------- Lieferanschrift
+
+def _ship_to(xml: str) -> str:
+    """Der ``ShipToTradeParty``-Block, leer ohne."""
+    m = re.search(r"<ram:ShipToTradeParty>.*?</ram:ShipToTradeParty>", xml, re.S)
+    return m.group(0) if m else ""
+
+
+def test_lieferland_immer_auch_im_inland():
+    """BT-80 steht immer in der XML (BR-IC-12 verlangt es fuer die
+    innergemeinschaftliche Lieferung), ohne Lieferadresse aus der
+    Rechnungsanschrift - vor `ActualDeliverySupplyChainEvent`, wie das
+    Schema es verlangt."""
+    xml = _xml()
+    block = _ship_to(xml)
+    assert "<ram:CountryID>DE</ram:CountryID>" in block
+    assert "<ram:Name>Müller Verpackungen GmbH</ram:Name>" in block
+    assert "<ram:PostcodeCode>50667</ram:PostcodeCode>" in block
+    assert "<ram:LineOne>Hauptstr. 3</ram:LineOne>" in block
+    assert "<ram:CityName>Köln</ram:CityName>" in block
+    assert xml.index("ShipToTradeParty") < xml.index("ActualDeliverySupplyChainEvent")
+
+
+def test_lieferland_bei_innergemeinschaftlicher_lieferung():
+    block = _ship_to(_xml(customer=CUSTOMER_NL))
+    assert "<ram:CountryID>NL</ram:CountryID>" in block
+
+
+def test_lieferadresse_der_rechnung_vor_der_des_kunden():
+    """Reihenfolge wie Laufzettel und Rechnung (CLAUDE.md 5.13): Rechnung,
+    erste Lieferadresse des Kunden, Rechnungsanschrift."""
+    kunde = {**CUSTOMER_NL, "delivery_addresses": [
+        {"company": "Lager Graz", "street": "Lagerweg 2", "postal_code": "8010",
+         "city": "Graz", "country": "Österreich"},
+        {"company": "Zweitlager", "street": "X", "postal_code": "1", "city": "Y",
+         "country": "Frankreich"},
+    ]}
+    block = _ship_to(_xml(customer=kunde))
+    assert "<ram:CountryID>AT</ram:CountryID>" in block
+    assert "<ram:Name>Lager Graz</ram:Name>" in block and "8010" in block
+
+    rechnung = _invoice(delivery_address_name="Filiale Lüttich",
+                        delivery_address_street="Rue 1", delivery_address_city="4000 Liège",
+                        delivery_address_country="Belgien")
+    block = _ship_to(_xml(customer=kunde, invoice=rechnung))
+    assert "<ram:CountryID>BE</ram:CountryID>" in block
+    assert "<ram:CityName>4000 Liège</ram:CityName>" in block      # PLZ und Ort in einem Feld
+    assert "PostcodeCode" not in block
+
+    # eine Quelle ohne Land zaehlt nicht
+    ohne_land = _invoice(delivery_address_name="Nur Name")
+    assert "<ram:CountryID>AT</ram:CountryID>" in _ship_to(_xml(customer=kunde, invoice=ohne_land))
+
+
+def test_unbekanntes_lieferland_wird_nicht_geraten():
+    """Ein Land, das `country_code` nicht kennt, faellt nicht auf die
+    Rechnungsanschrift zurueck - kein Lieferland. Bei der
+    innergemeinschaftlichen Lieferung meldet `validate` das (BR-IC-12),
+    im Inland nicht (dort ist BT-80 freiwillig)."""
+    rechnung = _invoice(delivery_address_country="Atlantis")
+    assert _ship_to(_xml(customer=CUSTOMER_NL, invoice=rechnung)) == ""
+    gen = create_einvoice_generator()
+    assert any("Lieferadresse" in e for e in gen.validate(rechnung, COMPANY, CUSTOMER_NL))
+    assert gen.validate(rechnung, COMPANY, CUSTOMER_DE) == []
+    assert gen.validate(_invoice(), COMPANY, CUSTOMER_NL) == []
+
+
+def test_steuerfreier_eu_kunde_ohne_land_kommt_nicht_durch():
+    """Ohne auflösbares Land gibt es keinen Fall K (`resolve_tax_case`) -
+    `validate` haelt die Rechnung schon an der Rechnungsanschrift an."""
+    kunde = {**CUSTOMER_NL, "billing_address": {**CUSTOMER_NL["billing_address"],
+                                                "country": "Atlantis"}}
+    fehler = create_einvoice_generator().validate(_invoice(), COMPANY, kunde)
+    assert any("Land der Rechnungsanschrift" in e for e in fehler)
 
 
 # ---------------------------------------------------------------------- PDF
@@ -234,6 +327,12 @@ def test_xmp_traegt_die_facturx_angaben(zugferd_pdf):
             break
 
     assert xmp, "kein XMP-Paket im PDF"
+    # Wohlgeformt: keine XML-Deklaration mitten im Paket (bis 2026-10-21 -
+    # veraPDF las die Metadaten nicht und pruefte als PDF/A-1b).
+    assert b"<?xml" not in xmp
+    from lxml import etree
+    paket = xmp[xmp.index(b"<x:xmpmeta"):xmp.index(b"</x:xmpmeta>") + len(b"</x:xmpmeta>")]
+    etree.fromstring(paket)
     assert b'part="3"' in xmp or b"part='3'" in xmp
     assert b"ConformanceLevel" in xmp and b"BASIC" in xmp
     assert b"pdfaExtension" in xmp, "ohne Extension-Schema ist der fx-Namensraum PDF/A-widrig"

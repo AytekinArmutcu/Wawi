@@ -24,7 +24,7 @@ from services.pdf_security import restricted_url_fetcher
 from lxml import etree
 
 from utils.pricing import PRICE_BASIS_QUANTITY, document_lines
-from utils.tax import country_code, document_totals, resolve_tax_case
+from utils.tax import CATEGORY_INTRA_COMMUNITY, country_code, document_totals, resolve_tax_case
 
 NS = {
     "rsm": "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
@@ -33,8 +33,12 @@ NS = {
     "udt": "urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100",
 }
 
-#: ZUGFeRD 2.x BASIC == Factur-X 1.0 BASIC
-PROFILE_URN = "urn:factur-x.eu:1p0:basic"
+#: ZUGFeRD 2.x BASIC == Factur-X 1.0 BASIC (BT-24, "Specification identifier").
+#: Bis 2026-10-21 stand hier ``urn:factur-x.eu:1p0:basic`` - die Kennung gibt es
+#: nicht; der Mustang-Validator meldete "Unsupported profile type" und
+#: FX-SCH-A-000493 (CLAUDE.md 5.6). BASIC ist eine CIUS der EN 16931, deshalb
+#: das Praefix.
+PROFILE_URN = "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic"
 CONFORMANCE_LEVEL = "BASIC"
 FACTURX_FILENAME = "factur-x.xml"
 FACTURX_NS = "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#"
@@ -121,6 +125,62 @@ def _address_of(party: dict | None) -> dict:
     }
 
 
+def _lieferanschrift(invoice: dict, customer: dict | None) -> dict | None:
+    """Lieferanschrift fuer ``ShipToTradeParty`` (BG-13/BG-15), oder ``None``.
+
+    Dieselbe Reihenfolge wie Laufzettel und Rechnung (CLAUDE.md 5.13): die
+    Lieferadresse der Rechnung (``delivery_address_*``), sonst die **erste**
+    Lieferadresse des Kunden, sonst die Rechnungsanschrift. Eine Quelle zaehlt,
+    wenn sie ein Land traegt; ohne Land geht es zur naechsten. Ist das Land der
+    gewaehlten Quelle unbekannt (`utils/tax.country_code`), gibt es keine
+    Lieferanschrift - geraten wird nicht, ein falsches Lieferland waere eine
+    falsche Angabe zur innergemeinschaftlichen Lieferung.
+
+    Die Lieferadresse der Rechnung fuehrt PLZ und Ort in einem Feld
+    (``delivery_address_city``); es steht unveraendert als Ort da.
+    """
+    customer = customer or {}
+    quellen = [{
+        "name": invoice.get("delivery_address_name"),
+        "street": invoice.get("delivery_address_street"),
+        "postal_code": None,
+        "city": invoice.get("delivery_address_city"),
+        "land": invoice.get("delivery_address_country"),
+    }]
+    lieferadressen = [a for a in customer.get("delivery_addresses") or [] if isinstance(a, dict)]
+    if lieferadressen:
+        erste = lieferadressen[0]
+        quellen.append({
+            "name": erste.get("company") or erste.get("name") or _party_name(customer, ""),
+            "street": erste.get("street"),
+            "postal_code": erste.get("postal_code") or erste.get("zip"),
+            "city": erste.get("city"),
+            "land": erste.get("country"),
+        })
+    rechnungsanschrift = customer.get("billing_address") or {}
+    quellen.append({
+        "name": _party_name(customer, ""),
+        "street": _address_of(customer)["street"],
+        "postal_code": _address_of(customer)["postal_code"],
+        "city": _address_of(customer)["city"],
+        "land": (customer.get("country_code") or customer.get("country")
+                 or rechnungsanschrift.get("country")),
+    })
+    for quelle in quellen:
+        if str(quelle["land"] or "").strip():
+            land = country_code(quelle["land"])
+            if not land:
+                return None
+            return {
+                "name": str(quelle["name"] or "").strip(),
+                "street": str(quelle["street"] or "").strip(),
+                "postal_code": str(quelle["postal_code"] or "").strip(),
+                "city": str(quelle["city"] or "").strip(),
+                "country": land,
+            }
+    return None
+
+
 class EInvoiceGenerator:
     """ZUGFeRD 2.0 BASIC: CII-XML bauen und als PDF/A-3 ausliefern."""
 
@@ -185,10 +245,11 @@ class EInvoiceGenerator:
             adld = _sub(li, "ram", "AssociatedDocumentLineDocument")
             _sub(adld, "ram", "LineID", str(idx))
 
+            # BASIC kennt am Produkt nur den Namen (BT-153); eine
+            # Beschreibung (BT-154) lehnt das Schema des Profils ab. Sie steht
+            # im PDF.
             prod = _sub(li, "ram", "SpecifiedTradeProduct")
             _sub(prod, "ram", "Name", line["name"])
-            if line["description"]:
-                _sub(prod, "ram", "Description", str(line["description"])[:500])
 
             # Preis je Preisbasis statt Stückpreis: 88,00 € je 1.000 Stück würde
             # als Stückpreis auf 0,09 € gerundet und die EN-16931-Rechenregel
@@ -252,28 +313,43 @@ class EInvoiceGenerator:
 
         # 3.c Lieferung
         ahtd = _sub(tx, "ram", "ApplicableHeaderTradeDelivery")
+        # Lieferanschrift (BG-13/BG-15) samt Lieferland (BT-80) - immer, nicht
+        # nur bei EU-Kunden. Bei der innergemeinschaftlichen Lieferung ist das
+        # Land Pflicht (BR-IC-12); bis 2026-10-21 fehlte es, und der
+        # Mustang-Validator wies jede Rechnung an einen steuerfreien EU-Kunden
+        # zurueck. BASIC kennt an der Partei Name und Anschrift (Schema des
+        # Profils); geschrieben wird, was vorliegt, das Land immer.
+        lieferung = _lieferanschrift(invoice, customer)
+        if lieferung:
+            ship_to = _sub(ahtd, "ram", "ShipToTradeParty")
+            if lieferung["name"]:
+                _sub(ship_to, "ram", "Name", lieferung["name"])
+            st_addr = _sub(ship_to, "ram", "PostalTradeAddress")
+            if lieferung["postal_code"]:
+                _sub(st_addr, "ram", "PostcodeCode", lieferung["postal_code"])
+            if lieferung["street"]:
+                _sub(st_addr, "ram", "LineOne", lieferung["street"])
+            if lieferung["city"]:
+                _sub(st_addr, "ram", "CityName", lieferung["city"])
+            _sub(st_addr, "ram", "CountryID", lieferung["country"])
         ev = _sub(ahtd, "ram", "ActualDeliverySupplyChainEvent")
         occ = _sub(ev, "ram", "OccurrenceDateTime")
         _sub(occ, "udt", "DateTimeString",
              _date_yyyymmdd(invoice.get("delivery_date") or invoice.get("invoice_date")), format="102")
-        if invoice.get("delivery_note_number"):
-            dn = _sub(ahtd, "ram", "DeliveryNoteReferencedDocument")
-            _sub(dn, "ram", "IssuerAssignedID", str(invoice["delivery_note_number"]))
+        # Die Lieferscheinnummer (BT-16) kennt BASIC nicht - sie steht im PDF.
 
         # 3.d Abrechnung
         ahts = _sub(tx, "ram", "ApplicableHeaderTradeSettlement")
         _sub(ahts, "ram", "InvoiceCurrencyCode", invoice.get("currency") or "EUR")
 
+        # BASIC fuehrt am Zahlungskonto nur die IBAN (BT-84). Kontoname
+        # (BT-85, der Kontoinhaber - nicht die Bank, wie es hier stand) und
+        # BIC (BT-86) lehnt das Schema des Profils ab; beide stehen im PDF.
         pm = _sub(ahts, "ram", "SpecifiedTradeSettlementPaymentMeans")
         _sub(pm, "ram", "TypeCode", "58")  # SEPA-Überweisung
         if company.get("iban"):
             payee = _sub(pm, "ram", "PayeePartyCreditorFinancialAccount")
             _sub(payee, "ram", "IBANID", str(company["iban"]))
-            if company.get("bank_name"):
-                _sub(payee, "ram", "AccountName", str(company["bank_name"]))
-        if company.get("bic"):
-            inst = _sub(pm, "ram", "PayeeSpecifiedCreditorFinancialInstitution")
-            _sub(inst, "ram", "BICID", str(company["bic"]))
 
         # Eine Steuergruppe je Satz — Reihenfolge der Kindelemente ist vom
         # CII-Schema vorgegeben (ExemptionReason vor BasisAmount).
@@ -379,9 +455,13 @@ class EInvoiceGenerator:
         for i, it in enumerate(items, 1):
             if not (it.get("article_name") or it.get("description") or it.get("name")):
                 errs.append(f"Position {i}: Bezeichnung fehlt")
+            # Der Storno fuehrt seine Mengen seit 2026-10-21 negativ (BR-27:
+            # das Minus steht an der Menge, nicht am Preis, CLAUDE.md 5.6e);
+            # an jedem anderen Beleg ist eine Menge unter 0 ein Fehler.
             qty = it.get("quantity")
             try:
-                if qty is None or float(qty) <= 0:
+                menge = float(qty)
+                if menge == 0 or (menge < 0 and not invoice.get("is_storno")):
                     errs.append(f"Position {i}: Ungültige Menge")
             except (TypeError, ValueError):
                 errs.append(f"Position {i}: Ungültige Menge")
@@ -403,6 +483,16 @@ class EInvoiceGenerator:
             errs.append(
                 "Land der Rechnungsanschrift fehlt oder ist unbekannt — "
                 "ohne Ländercode lässt sich der Steuerfall nicht bestimmen"
+            )
+        # Bei der innergemeinschaftlichen Lieferung ist das Lieferland Pflicht
+        # (BR-IC-12). Ein unbekanntes Land der Rechnungsanschrift faellt schon
+        # oben auf (ohne Land gibt es den Fall K gar nicht, `resolve_tax_case`);
+        # hier bleibt eine Lieferadresse mit unbekanntem Land.
+        elif (resolve_tax_case(None, customer).category_code == CATEGORY_INTRA_COMMUNITY
+              and not _lieferanschrift(invoice, customer)):
+            errs.append(
+                "Land der Lieferadresse unbekannt — bei einer innergemeinschaftlichen "
+                "Lieferung ist das Lieferland Pflicht"
             )
         return errs
 
@@ -501,13 +591,19 @@ def _wrap_rdf_generator(default_generator):
     ist er eine Methode und bekommt ``(variant, version, conformance)``. Die
     Neuerung ``DocumentMetadata.xmp_metadata`` taugt hier nicht: sie haengt ein
     zweites ``rdf:RDF`` an, und XMP erlaubt nur eines.
+
+    **Ohne XML-Deklaration** (seit 2026-10-21): WeasyPrint setzt das
+    ``rdf:RDF`` mitten in das XMP-Paket (``<?xpacket?>`` und
+    ``<x:xmpmeta>`` davor). Eine Deklaration dort ist kein wohlgeformtes XML;
+    veraPDF konnte die Metadaten nicht lesen, fand die PDF/A-Kennung nicht und
+    pruefte das Dokument als PDF/A-1b ("Not a PDF/A-3", CLAUDE.md 5.6).
     """
     def generate(*args):
         base = etree.fromstring(default_generator(*args))
         fragment = etree.fromstring(_FACTURX_RDF_FRAGMENT.encode("utf-8"))
         for child in fragment:
             base.append(child)
-        return etree.tostring(base, xml_declaration=True, encoding="utf-8")
+        return etree.tostring(base, xml_declaration=False, encoding="utf-8")
 
     return generate
 

@@ -360,31 +360,42 @@ def document_lines(items: list, multipliers: dict = None,
     ``transport_costs`` ist ein **Belegfeld**, keine Position — deshalb steht es
     im Parameter und nicht in ``items``. Seit 2026-09-18 wird es berechnet; die
     Zeile entsteht in :func:`transport_lines`.
+
+    **Der Preis einer Zeile ist nie negativ** (EN 16931 BR-27, seit
+    2026-10-21). Das Minus einer Zeile steht an der Menge: die Storno-Ware
+    mit negativer Menge (`create_storno`), Klischee- und Frachtzeile des
+    Stornos mit Menge -1. Ein Storno aus der Zeit davor (Menge positiv, Preis
+    negativ) bekommt das Vorzeichen hier umgesetzt (:func:`_minus_an_die_menge`)
+    - der Betrag ``net`` bleibt in jedem Fall unberuehrt.
     """
     lines = []
     for item in items or []:
         net, cliche, factor = invoice_line_amounts(item, multipliers)
         name = item.get("article_name") or item.get("description") or item.get("name") or "Position"
         description = item.get("description")
+        menge, preis = _minus_an_die_menge(float(item.get("quantity") or 0),
+                                           float(item.get("price_per_1000") or 0))
         lines.append({
             "name": str(name)[:250],
             "description": description if description and description != item.get("article_name") else None,
-            "quantity": float(item.get("quantity") or 0),
-            "price": float(item.get("price_per_1000") or 0),
+            "quantity": menge,
+            "price": preis,
             "price_basis": PRICE_BASIS_QUANTITY,
             "net": net,
             "tax_rate": item.get("tax_rate"),
             "is_cliche": False,
         })
         # Auch negativ: am Storno hebt die Klischeezeile die der Rechnung auf
-        # (`invoice_line_amounts` laesst einen negativen Betrag nur dort zu).
+        # (`invoice_line_amounts` laesst einen negativen Betrag nur dort zu) -
+        # dann mit Menge -1 und positivem Preis.
         if cliche:
             suffix = f" (Faktor {factor})" if factor > 1 else ""
+            menge, preis = _minus_an_die_menge(1.0, cliche)
             lines.append({
                 "name": f"Klischeekosten pro Farbe zu {name}{suffix}"[:250],
                 "description": None,
-                "quantity": 1.0,
-                "price": cliche,
+                "quantity": menge,
+                "price": preis,
                 "price_basis": 1,
                 "net": cliche,
                 "tax_rate": item.get("tax_rate"),
@@ -392,6 +403,18 @@ def document_lines(items: list, multipliers: dict = None,
             })
     lines += transport_lines(transport_costs, lines)
     return lines
+
+
+def _minus_an_die_menge(menge: float, preis: float) -> tuple:
+    """``(menge, preis)`` mit nicht negativem Preis (EN 16931 BR-27).
+
+    Ein negativer Preis gibt sein Vorzeichen an die Menge ab; das Produkt
+    ``menge x preis`` und damit der Zeilenbetrag bleiben gleich. Eine Menge 0
+    bleibt 0 (kein "-0").
+    """
+    if preis < 0:
+        return (-menge if menge else 0.0), -preis
+    return menge, preis
 
 
 #: Der Regelsteuersatz. Nur fuer den Fall, dass es gar keine Warenzeile gibt,
@@ -523,11 +546,13 @@ def transport_lines(transport_costs, warenzeilen: list) -> list:
 
 
 def _transport_line(betrag: float, satz: float) -> dict:
+    # Am Storno ist die Fracht negativ: Menge -1, Preis positiv (BR-27).
+    menge, preis = _minus_an_die_menge(1.0, betrag)
     return {
         "name": TRANSPORT_LABEL,
         "description": None,
-        "quantity": 1.0,
-        "price": betrag,
+        "quantity": menge,
+        "price": preis,
         "price_basis": 1,
         "net": betrag,
         "tax_rate": satz,

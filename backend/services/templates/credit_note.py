@@ -57,9 +57,13 @@ def minus_betrag(wert) -> str:
 
 def minus_menge(wert) -> str:
     """``-47.600``: die gutgeschriebene Menge in Stueck, mit Minus und
-    deutschem Tausenderpunkt. Null ohne Vorzeichen."""
+    deutschem Tausenderpunkt. Null ohne Vorzeichen.
+
+    Immer ``-abs``: die Gutschrift speichert die Menge positiv, der Storno
+    seit 2026-10-21 negativ (`storno_invoice.menge`) - doppelt negiert stuende
+    dort sonst eine positive Menge."""
     try:
-        zahl = int(round(float(wert or 0)))
+        zahl = abs(int(round(float(wert or 0))))
     except (TypeError, ValueError):
         zahl = 0
     return f"{-zahl:,}".replace(",", ".") if zahl else "0"

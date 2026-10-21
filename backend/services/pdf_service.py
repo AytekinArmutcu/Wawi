@@ -1217,7 +1217,7 @@ class PDFService:
             items_html += _gutschrift_zeile(
                 pos_counter, cn_tpl.minus_menge(item.get("quantity")),
                 esc(daten.get("article_number") or ""), "".join(bloecke),
-                money_de(item.get("price_per_1000")), cn_tpl.minus_betrag(net))
+                money_de(abs(_zahl(item.get("price_per_1000")) or 0)), cn_tpl.minus_betrag(net))
 
             if cliche > 0:
                 pos_counter += 1
