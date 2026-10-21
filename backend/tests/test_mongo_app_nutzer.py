@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pytest
 
+from _testdaten import MONGO_WARTEZEIT, mongo_nicht_bereit
+
 WURZEL = Path(__file__).resolve().parents[2]
 BACKEND = WURZEL / "backend"
 SKRIPT = WURZEL / "deploy" / "mongo-app-nutzer.sh"
@@ -134,14 +136,15 @@ def mongo(tmp_path_factory):
         from pymongo import MongoClient
         admin = MongoClient(f"mongodb://admin:{ADMIN_PW}@127.0.0.1:{port}/?authSource=admin",
                             serverSelectionTimeoutMS=2000)
-        for _ in range(60):
+        frist = time.monotonic() + MONGO_WARTEZEIT
+        while True:
             try:
                 admin.admin.command("ping")
                 break
             except Exception:
+                if time.monotonic() > frist:
+                    pytest.fail(mongo_nicht_bereit(docker, name))
                 time.sleep(1)
-        else:
-            pytest.fail("Wegwerf-Mongo wird nicht bereit")
         ordner = tmp_path_factory.mktemp("app119")
         env = _env_datei(ordner, MONGO_PASSWORD=ADMIN_PW, MONGO_APP_PASSWORD=APP_PW,
                          MONGO_CONTAINER=name, DB_NAME="business_central")

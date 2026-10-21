@@ -90,6 +90,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Gutschrift-PDF nach dem Muster: Aufbau der Rechnung, drei Kästen, Liefermengen, Minus nur in der Anzeige – 2026-10-20
 - Storno-Rechnung nach dem Muster: Kopf der Gutschrift, Bestellmenge je Position, hebt die Rechnung vollständig auf – 2026-10-20
 - E-Rechnung gegen den Mustang-Validator: Profilkennung, XMP, BASIC-Schema, Storno ohne negativen Einzelpreis – 2026-10-21
+- Rechnungs-Vorbelegung aus der AB: Postleitzahl der Lieferadresse fehlte – 2026-10-21
 
 ---
 

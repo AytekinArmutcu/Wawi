@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pytest
 
+from _testdaten import MONGO_WARTEZEIT, mongo_nicht_bereit
+
 WURZEL = Path(__file__).resolve().parents[2]
 DEPLOY = WURZEL / "deploy"
 ZUGANG = DEPLOY / "mongo-zugang.sh"
@@ -163,13 +165,12 @@ def wegwerf_mongo():
         pytest.skip(f"Container startet nicht: {start.stderr[-300:]}")
     try:
         umgebung = {"MONGO_PASSWORD": PASSWORT, "MONGO_CONTAINER": name}
-        for _ in range(60):
-            if _lauf(f'. "{ZUGANG.as_posix()}"; mongo_js "zugang.runCommand({{ping: 1}}).ok"',
-                     umgebung).stdout.strip() == "1":
-                break
+        frist = time.monotonic() + MONGO_WARTEZEIT
+        while _lauf(f'. "{ZUGANG.as_posix()}"; mongo_js "zugang.runCommand({{ping: 1}}).ok"',
+                    umgebung).stdout.strip() != "1":
+            if time.monotonic() > frist:
+                pytest.fail(mongo_nicht_bereit(docker, name))
             time.sleep(1)
-        else:
-            pytest.fail("Wegwerf-Mongo wird nicht bereit")
         yield name, umgebung
     finally:
         subprocess.run([docker, "rm", "-f", name], capture_output=True, timeout=60)

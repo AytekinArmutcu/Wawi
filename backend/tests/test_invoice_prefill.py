@@ -53,7 +53,24 @@ class TestInvoicePrefillEndpoints:
         for feld in ("delivery_address_name", "delivery_address_street",
                      "delivery_address_city", "delivery_address_country"):
             assert feld in data, feld
-        assert data["delivery_address_city"] == "Berlin"
+        # PLZ und Ort - bis 2026-10-21 las der Endpunkt `zip` statt
+        # `postal_code`, und hier stand nur "Berlin".
+        plz = kette["kunde"]["billing_address"]["postal_code"]
+        assert data["delivery_address_city"] == f"{plz} Berlin"
+
+    def test_prefill_from_order_confirmation_uses_delivery_address_postal_code(self, kette):
+        """Mit Lieferadresse am Kunden gelten deren PLZ und Ort. Die Adresse
+        geht mit dem Testkunden beim Aufraeumen; die Tests danach haengen
+        nicht an der Anschrift."""
+        d = kette["d"]
+        r = d.s.post(f"{BASE_URL}/api/customers/{kette['kunde']['id']}/delivery-addresses", json={
+            "street": "Lagerweg 2", "postal_code": "20457", "city": "Hamburg",
+            "country": "Deutschland", "company": "Lager Nord"}, timeout=TIMEOUT)
+        assert r.status_code in (200, 201), r.text
+        data = _ab(kette)
+        assert data["delivery_address_city"] == "20457 Hamburg"
+        assert data["delivery_address_street"] == "Lagerweg 2"
+        assert data["delivery_address_name"] == "Lager Nord"
 
     def test_prefill_from_order_confirmation_returns_items_with_all_fields(self, kette):
         item = _ab(kette)["items"][0]

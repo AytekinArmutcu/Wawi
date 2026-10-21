@@ -3100,7 +3100,15 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
         }
         invoice_items.append(item)
 
-    # Delivery address from customer (first delivery address or billing)
+    # Delivery address from customer (first delivery address or billing).
+    # Die PLZ heisst im Adressmodell `postal_code` (`models/common.Address`);
+    # bis 2026-10-21 stand hier `zip`, und die Lieferadresse der Rechnung kam
+    # ohne Postleitzahl - derselbe Fehler wie beim Lieferschein (CLAUDE.md
+    # 5.8). `zip` bleibt nur als Rueckfall fuer Altbestand.
+    def plz_ort(adresse: dict) -> str:
+        plz = adresse.get("postal_code") or adresse.get("zip") or ""
+        return f'{plz} {adresse.get("city") or ""}'.strip()
+
     da_name = ""
     da_street = ""
     da_city = ""
@@ -3111,13 +3119,13 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
             addr = delivery_addrs[0]
             da_name = addr.get("company") or addr.get("name") or customer.get("company") or ""
             da_street = addr.get("street", "")
-            da_city = f'{addr.get("zip", "")} {addr.get("city", "")}'.strip()
+            da_city = plz_ort(addr)
             da_country = addr.get("country", "")
         else:
             billing = customer.get("billing_address") or {}
             da_name = customer.get("company") or f'{customer.get("first_name", "")} {customer.get("last_name", "")}'.strip()
             da_street = billing.get("street", "")
-            da_city = f'{billing.get("zip", "")} {billing.get("city", "")}'.strip()
+            da_city = plz_ort(billing)
             da_country = billing.get("country", "")
 
     # Load running sheet for additional info

@@ -345,3 +345,23 @@ def bestellungen_direkt_entfernen(order_ids) -> None:
             client.close()
     except Exception:  # noqa: BLE001 - Aufraeumen darf einen Testlauf nie kippen
         pass
+
+
+# ---------------------------------------------------------------------------
+# Wegwerf-MongoDB in den Container-Tests
+# ---------------------------------------------------------------------------
+
+#: Wie lange ein Test auf seine Wegwerf-MongoDB wartet, nach Uhr. 60 Schleifen
+#: zu je einem `docker exec` reichten auf dem CI-Runner nicht immer (2026-10-21,
+#: CI zu PR #41: 3573 gruen, 4 Fehler nur in dieser Fixture).
+MONGO_WARTEZEIT = 120
+
+
+def mongo_nicht_bereit(docker: str, name: str) -> str:
+    """Fehlertext samt der letzten Zeilen des Container-Logs - ohne sie ist
+    "wird nicht bereit" in der CI nicht zu deuten."""
+    import subprocess
+    logs = subprocess.run([docker, "logs", "--tail", "25", name],
+                          capture_output=True, text=True, timeout=30)
+    return (f"Wegwerf-Mongo wird nicht bereit ({MONGO_WARTEZEIT} s):\n"
+            + (logs.stdout + logs.stderr)[-2000:])
