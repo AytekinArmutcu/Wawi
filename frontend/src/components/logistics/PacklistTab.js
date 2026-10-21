@@ -9,6 +9,7 @@ import SplitOffModal from './SplitOffModal';
 import SampleBookingModal from '../warehouse/SampleBookingModal';
 import PacklistBadgeFilters from './PacklistBadgeFilters';
 import { openPdfInNewTab } from '../../utils/downloadFile';
+import { boxenAnzahlText, boxenText } from '../../utils/boxen';
 
 /** Berechnet aktuelle ISO-Woche und liefert KW-Infos des Items */
 const getItemWeekInfo = (item) => {
@@ -700,7 +701,8 @@ const PacklistTab = ({ toast }) => {
             <div className="w-4" />
           )}
           {expanded ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
-          <div className="flex-1 grid grid-cols-8 gap-2 text-sm items-center">
+          <div className="flex-1">
+          <div className="grid grid-cols-8 gap-2 text-sm items-center">
             <span className="font-medium truncate">{item.customer_number || '-'}</span>
             <span className="truncate">{item.customer_name || '-'}</span>
             <span className="truncate">{item.article_name || '-'}</span>
@@ -748,6 +750,17 @@ const PacklistTab = ({ toast }) => {
                 </button>
               )}
             </div>
+          </div>
+          {/* Boxen aus den Lieferungen im Produktionsplan, nur an der
+              ursprünglichen Position (Server: `boxen_der_positionen`, §5.5). */}
+          {item.box_count > 0 && (
+            <div className="mt-1 text-xs text-gray-600 flex items-center gap-1" data-testid={`packlist-boxes-${item.id}`}>
+              <Package className="h-3 w-3 text-gray-400" />
+              <span className="font-mono">{boxenText(item.boxes)}</span>
+              <span className="text-gray-400">·</span>
+              <span className="font-medium">{boxenAnzahlText(item.box_count)}</span>
+            </div>
+          )}
           </div>
         </div>
 

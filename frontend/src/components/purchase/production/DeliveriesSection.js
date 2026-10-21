@@ -7,8 +7,19 @@ import { useConfirm } from '../../../hooks/useConfirm';
 import DeviationEmailModal from '../../warehouse/deviation/DeviationEmailModal';
 import { ReorderModal } from '../../warehouse/deviation/ReorderAndShiftModals';
 import { computeTolerance } from '../../warehouse/deviation/DeviationActionsBar';
+import {
+  MAX_BOX_ZEILEN, boxZeileGueltig, boxenNutzlast, boxenRechnung, boxenSumme, boxenText,
+} from '../../../utils/boxen';
 
 const fmt = (n) => new Intl.NumberFormat('de-DE').format(n || 0);
+
+// Eine Box-Zeile im Formular: Anzahl × Stück je Box, als Text aus den
+// Eingabefeldern. `_uid` ist nur der React-Key (keine Index-Keys, §7).
+const neueBoxZeile = (zeile = {}) => ({
+  _uid: crypto.randomUUID(),
+  count: zeile.count != null ? String(zeile.count) : '',
+  per_box: zeile.per_box != null ? String(zeile.per_box) : '',
+});
 
 // ISO week (Mo-Basis) aus Datum
 const isoWeek = (isoDate) => {
@@ -54,7 +65,7 @@ const DeliveriesSection = ({ entryId, itemIndex, initialDeliveries, targetQuanti
     if (defaultWeek && defaultYear) return { week: Number(defaultWeek), year: Number(defaultYear) };
     return todayIsoWeek();
   };
-  const [draft, setDraft] = useState({ quantity: '', notes: '' });
+  const [draft, setDraft] = useState({ quantity: '', notes: '', boxes: [] });
   const [busy, setBusy] = useState(false);
 
   const total = deliveries.reduce((sum, d) => sum + (Number(d.quantity) || 0), 0);
@@ -62,7 +73,7 @@ const DeliveriesSection = ({ entryId, itemIndex, initialDeliveries, targetQuanti
 
   const beginAdd = () => {
     setEditingId(null);
-    setDraft({ quantity: '', notes: '' });
+    setDraft({ quantity: '', notes: '', boxes: [] });
     setAdding(true);
   };
   const beginEdit = (d) => {
@@ -71,16 +82,31 @@ const DeliveriesSection = ({ entryId, itemIndex, initialDeliveries, targetQuanti
     setDraft({
       quantity: String(d.quantity ?? ''),
       notes: d.notes || '',
+      boxes: (d.boxes || []).map(neueBoxZeile),
     });
   };
   const cancel = () => { setAdding(false); setEditingId(null); };
 
   const submitDraft = async () => {
-    const qty = parseInt(draft.quantity, 10);
+    // Mit Box-Zeilen ist die Menge ihre Summe (CLAUDE.md §5.5) – das
+    // Mengenfeld ist dann schreibgeschützt; der Server rechnet dieselbe Summe.
+    const mitBoxen = draft.boxes.length > 0;
+    if (mitBoxen && !draft.boxes.every(boxZeileGueltig)) {
+      toast({
+        title: 'Ungültige Box-Zeile',
+        description: 'Anzahl und Stück je Box müssen ganze Zahlen ab 1 sein – oder die Zeile entfernen.',
+        variant: 'destructive',
+      });
+      return false;
+    }
+    const qty = mitBoxen ? boxenSumme(draft.boxes) : parseInt(draft.quantity, 10);
     if (!qty || qty <= 0) {
       toast({ title: 'Ungültige Menge', description: 'Bitte eine Menge > 0 eingeben.', variant: 'destructive' });
       return false;
     }
+    // Immer mitgeschickt: beim Bearbeiten ersetzt die Liste die bisherigen
+    // Box-Zeilen, `[]` löscht sie.
+    const boxes = boxenNutzlast(draft.boxes);
     setBusy(true);
     try {
       let res;
@@ -88,7 +114,7 @@ const DeliveriesSection = ({ entryId, itemIndex, initialDeliveries, targetQuanti
         // Bei Edit: Datum der Lieferung unverändert lassen (Body ohne delivered_date)
         res = await apiClient.put(
           `/production-plan/${entryId}/items/${itemIndex}/deliveries/${editingId}`,
-          { quantity: qty, notes: draft.notes || null },
+          { quantity: qty, notes: draft.notes || null, boxes },
         );
       } else {
         // Bei Add: automatisch das Datum der aktuellen KW-Zeile verwenden
@@ -96,7 +122,7 @@ const DeliveriesSection = ({ entryId, itemIndex, initialDeliveries, targetQuanti
         const delivered_date = mondayOfIsoWeek(week, year);
         res = await apiClient.post(
           `/production-plan/${entryId}/items/${itemIndex}/deliveries`,
-          { quantity: qty, delivered_date, notes: draft.notes || null },
+          { quantity: qty, delivered_date, notes: draft.notes || null, boxes },
         );
       }
       const newList = res.data?.deliveries || [];
@@ -213,6 +239,11 @@ const DeliveriesSection = ({ entryId, itemIndex, initialDeliveries, targetQuanti
                       <CalendarDays className="h-3 w-3" />
                       {wk ? `KW ${wk.week}/${wk.year}` : '–'}
                     </span>
+                    {d.boxes?.length > 0 && (
+                      <span className="text-gray-600 font-mono text-xs" data-testid={`delivery-boxes-${itemIndex}-${i}`}>
+                        {boxenText(d.boxes)}
+                      </span>
+                    )}
                     {d.notes && <span className="text-gray-500 italic truncate max-w-[240px]">&bdquo;{d.notes}&ldquo;</span>}
                     <div className="ml-auto flex gap-1">
                       <Button size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={() => beginEdit(d)} data-testid={`edit-delivery-${itemIndex}-${i}`}>
@@ -351,39 +382,119 @@ const DeliveriesSection = ({ entryId, itemIndex, initialDeliveries, targetQuanti
   );
 };
 
-const DeliveryForm = ({ draft, setDraft, onSave, onCancel, busy, itemIndex, testPrefix }) => (
-  <div className="flex items-end gap-2 flex-wrap">
-    <div>
-      <label className="text-xs text-gray-500 block mb-0.5">Menge (Stk)</label>
-      <Input
-        type="number"
-        min="1"
-        className="w-28 text-right h-8 text-sm font-mono"
-        value={draft.quantity}
-        onChange={(e) => setDraft({ ...draft, quantity: e.target.value })}
-        data-testid={`${testPrefix}-qty-${itemIndex}`}
-      />
+/**
+ * Box-Zeilen einer Lieferung: je Zeile „Anzahl × Stück je Box“, entfernbar,
+ * darunter die Rechnung („10 × 1.000 + 1 × 300 = 10.300“).
+ */
+const BoxenBlock = ({ draft, setDraft, busy, itemIndex, testPrefix }) => {
+  const zeilen = draft.boxes || [];
+  const setZeilen = (neu) => setDraft({ ...draft, boxes: neu });
+  const aendern = (uid, feld, wert) =>
+    setZeilen(zeilen.map((z) => (z._uid === uid ? { ...z, [feld]: wert } : z)));
+  return (
+    <div data-testid={`${testPrefix}-boxes-${itemIndex}`}>
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-gray-500">Boxen</span>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-6 px-2 text-xs"
+          onClick={() => setZeilen([...zeilen, neueBoxZeile()])}
+          disabled={busy || zeilen.length >= MAX_BOX_ZEILEN}
+          data-testid={`${testPrefix}-add-box-${itemIndex}`}
+        >
+          <Plus className="h-3 w-3 mr-1" />
+          Box-Zeile
+        </Button>
+      </div>
+      {zeilen.map((z, r) => (
+        <div key={z._uid} className="flex items-center gap-1 mt-1" data-testid={`${testPrefix}-box-row-${itemIndex}-${r}`}>
+          <Input
+            type="number"
+            min="1"
+            className="w-20 h-7 text-right text-sm font-mono"
+            placeholder="Anzahl"
+            aria-label="Anzahl Boxen"
+            value={z.count}
+            onChange={(e) => aendern(z._uid, 'count', e.target.value)}
+            data-testid={`${testPrefix}-box-count-${itemIndex}-${r}`}
+          />
+          <span className="text-gray-500 text-sm">×</span>
+          <Input
+            type="number"
+            min="1"
+            className="w-24 h-7 text-right text-sm font-mono"
+            placeholder="Stück"
+            aria-label="Stück je Box"
+            value={z.per_box}
+            onChange={(e) => aendern(z._uid, 'per_box', e.target.value)}
+            data-testid={`${testPrefix}-box-per-${itemIndex}-${r}`}
+          />
+          <span className="text-xs text-gray-500">Stk je Box</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 w-6 p-0 text-red-600 hover:bg-red-50"
+            onClick={() => setZeilen(zeilen.filter((x) => x._uid !== z._uid))}
+            disabled={busy}
+            title="Box-Zeile entfernen"
+            data-testid={`${testPrefix}-box-remove-${itemIndex}-${r}`}
+          >
+            <X className="h-3 w-3" />
+          </Button>
+        </div>
+      ))}
+      {zeilen.length > 0 && (
+        <div className="text-xs text-gray-600 mt-1 font-mono" data-testid={`${testPrefix}-box-sum-${itemIndex}`}>
+          {boxenRechnung(zeilen) || 'Anzahl und Stück je Box eintragen'}
+        </div>
+      )}
     </div>
-    <div className="flex-1 min-w-[200px]">
-      <label className="text-xs text-gray-500 block mb-0.5">Notiz (optional)</label>
-      <Input
-        type="text"
-        className="h-8 text-sm"
-        value={draft.notes}
-        onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
-        placeholder="z. B. Container B, Reststückzahl folgt ..."
-        data-testid={`${testPrefix}-notes-${itemIndex}`}
-      />
+  );
+};
+
+const DeliveryForm = ({ draft, setDraft, onSave, onCancel, busy, itemIndex, testPrefix }) => {
+  // Sind Box-Zeilen da, ist die Menge ihre Summe und nicht von Hand änderbar.
+  const mitBoxen = (draft.boxes || []).length > 0;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-end gap-2 flex-wrap">
+        <div>
+          <label className="text-xs text-gray-500 block mb-0.5">Menge (Stk)</label>
+          <Input
+            type="number"
+            min="1"
+            className={`w-28 text-right h-8 text-sm font-mono ${mitBoxen ? 'bg-gray-100' : ''}`}
+            value={mitBoxen ? String(boxenSumme(draft.boxes) || '') : draft.quantity}
+            readOnly={mitBoxen}
+            title={mitBoxen ? 'Summe der Box-Zeilen' : undefined}
+            onChange={(e) => { if (!mitBoxen) setDraft({ ...draft, quantity: e.target.value }); }}
+            data-testid={`${testPrefix}-qty-${itemIndex}`}
+          />
+        </div>
+        <div className="flex-1 min-w-[200px]">
+          <label className="text-xs text-gray-500 block mb-0.5">Notiz (optional)</label>
+          <Input
+            type="text"
+            className="h-8 text-sm"
+            value={draft.notes}
+            onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+            placeholder="z. B. Container B, Reststückzahl folgt ..."
+            data-testid={`${testPrefix}-notes-${itemIndex}`}
+          />
+        </div>
+        <Button size="sm" onClick={onSave} disabled={busy} data-testid={`${testPrefix}-save-${itemIndex}`}>
+          <Check className="h-3 w-3 mr-1" />
+          {busy ? '...' : 'Speichern'}
+        </Button>
+        <Button size="sm" variant="outline" onClick={onCancel} disabled={busy} data-testid={`${testPrefix}-cancel-${itemIndex}`}>
+          <X className="h-3 w-3 mr-1" />
+          Abbrechen
+        </Button>
+      </div>
+      <BoxenBlock draft={draft} setDraft={setDraft} busy={busy} itemIndex={itemIndex} testPrefix={testPrefix} />
     </div>
-    <Button size="sm" onClick={onSave} disabled={busy} data-testid={`${testPrefix}-save-${itemIndex}`}>
-      <Check className="h-3 w-3 mr-1" />
-      {busy ? '...' : 'Speichern'}
-    </Button>
-    <Button size="sm" variant="outline" onClick={onCancel} disabled={busy} data-testid={`${testPrefix}-cancel-${itemIndex}`}>
-      <X className="h-3 w-3 mr-1" />
-      Abbrechen
-    </Button>
-  </div>
-);
+  );
+};
 
 export default DeliveriesSection;

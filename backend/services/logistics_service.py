@@ -272,6 +272,73 @@ async def enrich_packing_items_with_shipping_info(items: list, db) -> list:
 
 
 # ---------------------------------------------------------------------------
+# Boxen je Lieferung auf der Pickliste (CLAUDE.md 5.5, 7 „Pickliste-PDF“)
+# ---------------------------------------------------------------------------
+
+async def boxen_der_positionen(db, items: list) -> dict:
+    """``{packing_item_id: {"boxes": [...], "box_count": n}}`` fuer jede Position.
+
+    **Abgeleitet beim Lesen, nichts kopiert:** die Box-Zeilen stehen an den
+    Lieferungen der Bestellposition (`items[].deliveries[].boxes`, erfasst im
+    Produktionsplan). Die Picklisten-Position findet ihre Bestellposition ueber
+    `purchase_order_id` + `position_number` - dieselbe Zuordnung wie beim
+    Anlegen im Wareneingang (`position_number`, sonst Stelle + 1). Alle
+    Lieferungen der Position zusammen (`utils/boxen.boxen_der_lieferungen`).
+
+    **Nur die urspruengliche Position traegt die Boxen.** Eine abgespaltene
+    (`split_off_quantity`: Teilbestellung oder Lager) erbt `purchase_order_id`
+    und `position_number`, ein eigenes Kennzeichen hat sie nicht. Urspruenglich
+    ist deshalb die **aelteste** Position je Bestellposition (`created_at`,
+    sortiert wie im FIFO, `fifo_order`) - gesucht ueber alle Positionen der
+    Bestellung, nicht nur die angezeigten: ist das Original ausgeblendet
+    (keine offene Menge) oder schon versendet, stehen die Boxen bei keiner
+    Kopie, sonst zaehlte die Summe doppelt. Lagerware ohne Bestellposition
+    bleibt leer.
+
+    Zwei Zugriffe fuer alle Positionen (Bestellungen, Positionen der
+    Bestellungen), keiner je Position.
+    """
+    from utils.boxen import boxen_anzahl, boxen_der_lieferungen
+
+    ergebnis = {pi.get("id"): {"boxes": [], "box_count": 0}
+                for pi in items or [] if isinstance(pi, dict)}
+    order_ids = sorted({pi.get("purchase_order_id") for pi in items or []
+                        if isinstance(pi, dict) and pi.get("purchase_order_id")})
+    if not order_ids:
+        return ergebnis
+
+    boxen_je_position = {}
+    async for order in db.purchase_orders.find(
+            {"id": {"$in": order_ids}},
+            {"_id": 0, "id": 1, "items.position_number": 1, "items.deliveries.boxes": 1}):
+        for idx, position in enumerate(order.get("items") or []):
+            if not isinstance(position, dict):
+                continue
+            boxen = boxen_der_lieferungen(position.get("deliveries"))
+            if boxen:
+                boxen_je_position[(order["id"], position.get("position_number", idx + 1))] = boxen
+    if not boxen_je_position:
+        return ergebnis
+
+    alle = await db.packing_items.find(
+        {"purchase_order_id": {"$in": order_ids}},
+        {"_id": 0, "id": 1, "purchase_order_id": 1, "position_number": 1, "created_at": 1},
+    ).to_list(None)
+    urspruenglich = {}
+    for pi in fifo_order(alle):
+        urspruenglich.setdefault((pi.get("purchase_order_id"), pi.get("position_number")), pi.get("id"))
+
+    for pi in items or []:
+        if not isinstance(pi, dict):
+            continue
+        schluessel = (pi.get("purchase_order_id"), pi.get("position_number"))
+        boxen = boxen_je_position.get(schluessel)
+        if boxen and urspruenglich.get(schluessel) == pi.get("id"):
+            ergebnis[pi.get("id")] = {"boxes": boxen, "box_count": boxen_anzahl(boxen)}
+    return ergebnis
+
+
+# ---------------------------------------------------------------------------
 # Partial split (Restposten) for send-to-warehouse
 # ---------------------------------------------------------------------------
 

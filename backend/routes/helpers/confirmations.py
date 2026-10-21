@@ -292,17 +292,21 @@ async def bestellmengen_der_rechnung(db, rechnung: dict) -> dict:
     return ergebnis
 
 
-async def lade_bestellpositionen(db, packing_items) -> dict:
+async def lade_bestellpositionen(db, packing_items, felder=()) -> dict:
     """``{order_id: {position_number: bestellposition}}`` fuer alle Bestellungen
-    der Verpackungspositionen - ein Zugriff fuer alle, nicht einer je Position."""
+    der Verpackungspositionen - ein Zugriff fuer alle, nicht einer je Position.
+
+    Gelesen werden Positions- und Angebotspositionsnummer; ``felder`` nimmt
+    weitere Felder der Bestellposition dazu (die Pickliste: Masse, Material,
+    Druck, CLAUDE.md 7 „Pickliste-PDF“)."""
     ids = sorted({pi.get("purchase_order_id") for pi in packing_items or []
                   if isinstance(pi, dict) and pi.get("purchase_order_id")})
     if not ids:
         return {}
+    projektion = {"_id": 0, "id": 1, "items.position_number": 1, "items.quote_position_number": 1}
+    projektion.update({f"items.{feld}": 1 for feld in felder})
     ergebnis = {}
-    async for order in db.purchase_orders.find(
-            {"id": {"$in": ids}},
-            {"_id": 0, "id": 1, "items.position_number": 1, "items.quote_position_number": 1}):
+    async for order in db.purchase_orders.find({"id": {"$in": ids}}, projektion):
         ergebnis[order["id"]] = {
             i.get("position_number"): i for i in order.get("items") or [] if isinstance(i, dict)
         }
