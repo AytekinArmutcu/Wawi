@@ -24,6 +24,7 @@ from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
     hat_bestellung,
     kunden_artikelnummern_pruefen,
+    positionsnotizen_pruefen,
     loeschen,
     lesbare, validiere_gegen,
     assert_keine_negativen_betraege,
@@ -200,6 +201,9 @@ _QUOTE_ITEM_COPIED_FIELDS = [
     # Nur fuer den Lieferschein (CLAUDE.md 5.15); geprueft in
     # `SalesQuoteItemCreate` bzw. `helpers.kunden_artikelnummern_pruefen`.
     "customer_article_number",
+    # Notiz fuer den Lieferanten, nur aufs Bestell-PDF (CLAUDE.md 5.5g);
+    # geprueft in `InquiryItem`/`SalesQuoteItemCreate`.
+    "notes",
 ]
 
 
@@ -255,6 +259,10 @@ async def build_quote_item(db, src: dict, position_number: int = None,
         "is_stock_item": bool(src.get("is_stock_item")),
         "stock_article_id": src.get("stock_article_id"),
         "advance_delivery": bool(src.get("advance_delivery")),
+        # RPT-Angaben der Anfrage, nur aufs Bestell-PDF (CLAUDE.md 5.5g).
+        # Hier und nicht in `_QUOTE_ITEM_COPIED_FIELDS`: ohne Angaben muss
+        # eine Liste stehen, `None` liesse `SalesQuote(**quote)` scheitern.
+        "rpt_infos": [dict(r) for r in (src.get("rpt_infos") or []) if isinstance(r, dict)],
     }
     for field in _QUOTE_ITEM_COPIED_FIELDS:
         item[field] = src.get(field)
@@ -1017,6 +1025,7 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
     quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
     kunden_artikelnummern_pruefen(quote_data.get("items"))
+    positionsnotizen_pruefen(quote_data.get("items"), existing.get("items"))
     # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): sonst faellt der
     # Beleg erst auf der Detailseite mit 500 (`response_model=SalesQuote`).
     validiere_gegen(SalesQuote, existing, quote_data)
@@ -2000,7 +2009,9 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
             "staffed_prices": item.get("staffed_prices", []),
             "dimension_variants": item.get("dimension_variants", []),
             "group_id": item.get("group_id"),
-            "notes": None,
+            # Die Notiz fuer den Lieferanten geht mit (CLAUDE.md 5.5g); bis
+            # 2026-10-21 hatte die Anfrageposition keine.
+            "notes": item.get("notes"),
             "attachments": item.get("attachments", []),
             "rpt_infos": item.get("rpt_infos", []),
             "rpt_purchase_prices": [],
@@ -2049,32 +2060,24 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
 # SALES QUOTE PDF & EMAIL ROUTES
 # ============================================================================
 
-@router.get("/sales-quotes/{quote_id}/pdf")
-async def get_sales_quote_pdf(quote_id: str, language: str | None = None,
-                              current_user: User = Depends(get_current_user)):
-    """Angebots-PDF. Sprache wie beim AB-PDF (CLAUDE.md 5.5h): ``?language=``
-    (de/en/tr), sonst die Kundensprache, sonst Deutsch - bis 2026-10-21
-    beim Knopf immer Deutsch. Der Mailanhang nimmt die Sprache der Mail."""
+async def angebots_pdf_html(db, quote: dict, customer_data: dict | None, sprache: str,
+                            templates_map: dict | None = None) -> str:
+    """HTML des Angebots-PDFs - fuer Abruf **und** Mailanhang dasselbe
+    (wie `ab_pdf_html` und `purchase.bestell_pdf_html`).
+
+    Bis 2026-10-21 lud der Mailanhang auf Deutsch keine Produkteinstellungen
+    (Optionen standen dort als Schluessel, im Knopf-PDF mit Namen) und keine
+    Geschaeftsregeln (Frei-Haus-Grenze fest 900 EUR statt der gepflegten).
+    """
     from services import pdf_service
     from .helpers import load_templates_for_items
-    from .helpers.ab_pdf import belegsprache
-    
-    db = get_db()
-    quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
-    if not quote:
-        raise HTTPException(status_code=404, detail="Sales quote not found")
-    
-    customer_data = None
-    if quote.get("customer_id"):
-        customer_data = await db.customers.find_one({"id": quote["customer_id"]}, {"_id": 0})
-    sprache = belegsprache(language, customer_data)
-    
+
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
     if company_settings:
         pdf_service.set_company_info(company_settings)
-    
+
     # Produkteinstellungen fuer die Beschriftungen; ausserhalb von Deutsch
-    # dazu die Produkte fuer die Uebersetzung des Namens (wie der Mailanhang).
+    # dazu die Produkte fuer die Uebersetzung des Namens.
     product_settings = await db.product_settings.find_one({}, {"_id": 0})
     articles = []
     article_ids = sorted({item.get('article_id') for item in (quote.get('items') or [])
@@ -2085,18 +2088,40 @@ async def get_sales_quote_pdf(quote_id: str, language: str | None = None,
         ).to_list(len(article_ids))
     pdf_service.set_translation_data(product_settings, articles)
 
-    # Load dynamic Product-Templates for positions
-    templates_map = await load_templates_for_items(quote.get('items') or [])
+    if templates_map is None:
+        templates_map = await load_templates_for_items(quote.get('items') or [])
     pdf_service.set_templates_data(templates_map)
     pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
-    
-    # Load business rules for transport threshold
+
+    # Geschaeftsregeln fuer die Frei-Haus-Grenze der Transporttabelle.
     business_rules = await db.business_rules.find_one({}, {"_id": 0})
-    
-    html_content = pdf_service.generate_sales_quote_html(
+    return pdf_service.generate_sales_quote_html(
         quote, customer_data, language=sprache, business_rules=business_rules)
+
+
+@router.get("/sales-quotes/{quote_id}/pdf")
+async def get_sales_quote_pdf(quote_id: str, language: str | None = None,
+                              current_user: User = Depends(get_current_user)):
+    """Angebots-PDF. Sprache wie beim AB-PDF (CLAUDE.md 5.5h): ``?language=``
+    (de/en/tr), sonst die Kundensprache, sonst Deutsch - bis 2026-10-21
+    beim Knopf immer Deutsch. Der Mailanhang nimmt die Sprache der Mail;
+    beide bauen ueber `angebots_pdf_html`."""
+    from services import pdf_service
+    from .helpers.ab_pdf import belegsprache
+
+    db = get_db()
+    quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
+    if not quote:
+        raise HTTPException(status_code=404, detail="Sales quote not found")
+
+    customer_data = None
+    if quote.get("customer_id"):
+        customer_data = await db.customers.find_one({"id": quote["customer_id"]}, {"_id": 0})
+
+    html_content = await angebots_pdf_html(
+        db, quote, customer_data, belegsprache(language, customer_data))
     pdf = pdf_service.generate_pdf_bytes(html_content)
-    
+
     # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
     # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
     return inline_pdf(pdf, f"Angebot_{quote['quote_number']}.pdf")
@@ -2207,22 +2232,10 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         db, quote, language, message, belegart="quote", current_user=current_user,
         empfaenger=recipient_emails)
 
-    # Load translation data for non-German PDFs
-    if language != "de":
-        product_settings = await db.product_settings.find_one({}, {"_id": 0})
-        # Collect article IDs from quote items and load their translations
-        article_ids = [item.get('article_id') for item in (quote.get('items') or []) if item.get('article_id')]
-        articles = []
-        if article_ids:
-            articles = await db.articles.find({"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}).to_list(100)
-        pdf_service.set_translation_data(product_settings, articles)
-    else:
-        pdf_service.set_translation_data(None, [])
-
-    pdf_service.set_templates_data(templates_map)
-    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
-
-    pdf_html = pdf_service.generate_sales_quote_html(quote, customer_data, language=language)
+    # Derselbe Helfer wie der Knopf: der Anhang ist dasselbe PDF, in der
+    # Sprache der Mail.
+    pdf_html = await angebots_pdf_html(db, quote, customer_data, language,
+                                       templates_map=templates_map)
     pdf_bytes = pdf_service.generate_pdf_bytes(pdf_html)
     
     attachments = [{

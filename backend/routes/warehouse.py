@@ -26,7 +26,7 @@ from .helpers import (
     protokolliere, pruefe_empfaenger,
     quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
     lade_bestellpositionen, lade_abs_zur_verpackung, ab_zur_verpackung,
-    projektnummer_der_anfrage,
+    projektnummer_der_anfrage, zahlungsziel_tage,
 )
 from utils.tax import document_totals
 from utils.pricing import (effective_quantity, invoice_position_price,
@@ -1810,13 +1810,11 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         invoice_items, customer, await load_cliche_multipliers(db),
         transport_costs=fracht_kosten)
     
-    # Payment terms from customer
-    payment_terms_map = {
-        'net_30': 30, 'net_60': 60, 'net_14': 14, 'net_7': 7,
-        'immediate': 0, 'prepaid': 0, 'cod': 0
-    }
+    # Payment terms from customer. Die Tage aus derselben Tabelle wie
+    # `calculate_due_date` (`helpers.zahlungsziel_tage`, seit 2026-10-21 samt
+    # Vorkasse = 0 Tage); vorher stand hier eine eigene Liste.
     zahlungsziel = (customer or {}).get("payment_terms") or "net_30"
-    payment_days = payment_terms_map.get(zahlungsziel, 30)
+    payment_days = zahlungsziel_tage(zahlungsziel)
     
     invoice_number = await generate_invoice_number(InvoiceType.OUTGOING)
     invoice_id = str(uuid.uuid4())

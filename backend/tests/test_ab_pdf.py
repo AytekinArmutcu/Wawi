@@ -383,6 +383,9 @@ def test_preis_je_1000_der_freigegebenen_variante():
     # Vorkasse ohne Skonto-Text (Schluessel am Beleg; `PaymentTerms` kennt keinen)
     ("Vorkasse", "de", "Vorkasse"), ("prepaid", "de", "Vorkasse"),
     ("PREPAYMENT", "en", "Payment in advance"), ("vorkasse", "tr", "Peşin ödeme"),
+    # das Zahlungsziel `PaymentTerms.PREPAYMENT` (seit 2026-10-21)
+    ("prepayment", "de", "Vorkasse"), ("prepayment", "en", "Payment in advance"),
+    ("prepayment", "tr", "Peşin ödeme"),
 ])
 def test_zahlungsart_text(bedingung, sprache, text):
     from routes.helpers.business import zahlungsart_text
@@ -398,6 +401,37 @@ def test_vorkasse_schlaegt_das_zahlungsziel(sprache, text):
     from routes.helpers.business import zahlungsart_text
     assert zahlungsart_text("net_30", sprache, vorkasse=True) == text
     assert zahlungsart_text(None, sprache, vorkasse=True) == text
+
+
+def test_vorkasse_als_zahlungsziel():
+    """`PaymentTerms.PREPAYMENT`: faellig mit dem Rechnungsdatum, kein Skonto,
+    auf der AB "Vorkasse" - auch aus dem Enum-Wert selbst."""
+    from models import PaymentTerms
+    from routes.helpers.business import (calculate_due_date, get_skonto_config,
+                                         zahlungsart_text, zahlungsziel_tage)
+    datum = datetime(2026, 10, 21, 9, 30)
+    assert PaymentTerms("prepayment") is PaymentTerms.PREPAYMENT
+    assert calculate_due_date(PaymentTerms.PREPAYMENT, datum) == datum
+    assert get_skonto_config(PaymentTerms.PREPAYMENT) == {"skonto_days": None,
+                                                          "skonto_percentage": None}
+    assert zahlungsart_text(PaymentTerms.PREPAYMENT, "de") == "Vorkasse"
+
+
+@pytest.mark.parametrize("wert,tage", [
+    ("prepayment", 0), ("net_30", 30), ("net_60", 60), ("net_14", 14), ("net_7", 7),
+    ("immediate", 0), ("prepaid", 0), ("cod", 0), ("unbekannt", 30), (None, 30), ("", 30),
+])
+def test_zahlungsziel_tage(wert, tage):
+    from routes.helpers.business import zahlungsziel_tage
+    assert zahlungsziel_tage(wert) == tage
+
+
+def test_automatische_rechnung_ohne_eigene_zahlungszieltabelle():
+    """Sucher: der Warenausgang rechnet die Faelligkeit ueber
+    `zahlungsziel_tage` - vorher stand dort eine eigene Liste ohne Vorkasse."""
+    quelle = (BACKEND / "routes" / "warehouse.py").read_text(encoding="utf-8")
+    assert "payment_terms_map" not in quelle
+    assert "zahlungsziel_tage(zahlungsziel)" in quelle
 
 
 class _Sammlung:
@@ -719,6 +753,37 @@ def test_api_vorkasse_ab(daten):
         assert "Skonto" not in text and "discount" not in text and "iskonto" not in text
 
 
+@api
+def test_api_kunde_mit_vorkasse(daten):
+    """Zahlungsziel Vorkasse am Kunden: AB-PDF "Vorkasse" ohne Skonto, die
+    Rechnung aus der AB ist mit dem Rechnungsdatum faellig und hat keine
+    Skontofrist."""
+    kunde = daten.kunde(payment_terms="prepayment")
+    assert kunde["payment_terms"] == "prepayment"
+    ab = daten.auftragsbestaetigung(daten.angebot(kunde=kunde)["id"])
+    text = _pdf_text(daten, ab["id"], language="de")
+    assert "Zahlungsart:Vorkasse" in text and "Skonto" not in text
+
+    vorbelegung = daten.lesen(f"/api/invoices/prefill-from-order-confirmation/{ab['id']}")
+    assert vorbelegung["payment_terms"] == "prepayment"
+    r = daten.s.post(f"{BASE_URL}/api/invoices", timeout=30, json={
+        "invoice_type": "outgoing", "customer_id": kunde["id"],
+        "payment_terms": vorbelegung["payment_terms"],
+        "order_confirmation_id": ab["id"],
+        "items": [{"article_name": i["article_name"], "quantity": i["quantity"],
+                   "price_per_1000": i.get("price_per_1000") or 100.0, "tax_rate": 19.0}
+                  for i in vorbelegung["items"]],
+    })
+    assert r.status_code in (200, 201), r.text
+    rechnung = r.json()
+    daten.merken(f"/api/invoices/{rechnung['id']}")
+    assert rechnung["payment_terms"] == "prepayment"
+    assert str(rechnung["due_date"])[:10] == str(rechnung["invoice_date"])[:10]
+    assert rechnung.get("skonto_days") is None
+    assert rechnung.get("skonto_percentage") is None
+    assert rechnung.get("skonto_deadline") is None
+
+
 # ---------------------------------------------------------------------------
 # Angebots-PDF in der Kundensprache (Knopf), wie die AB
 # ---------------------------------------------------------------------------
@@ -753,6 +818,34 @@ def test_api_angebot_deutscher_kunde_bleibt_deutsch(daten):
     assert "Angebots-Nr" in text
 
 
+def test_angebot_knopf_und_mailanhang_ueber_denselben_helfer():
+    """Sucher: Knopf- und Mail-PDF des Angebots bauen ueber
+    `sales.angebots_pdf_html` (Produkteinstellungen, Uebersetzungen,
+    Templates, Klischee-Faktoren, Geschaeftsregeln) - sonst ruft niemand den
+    Renderer. Vorher lud der Mailanhang auf Deutsch keine Produkteinstellungen."""
+    import ast
+    quelle = (BACKEND / "routes" / "sales.py").read_text(encoding="utf-8")
+    rufer = {}
+    for knoten in ast.walk(ast.parse(quelle)):
+        if isinstance(knoten, ast.AsyncFunctionDef):
+            rufer[knoten.name] = {
+                n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
+                for n in ast.walk(knoten) if isinstance(n, ast.Call)}
+    assert "angebots_pdf_html" in rufer["get_sales_quote_pdf"]
+    assert "angebots_pdf_html" in rufer["send_sales_quote_email"]
+    direkt = [name for name, namen in rufer.items()
+              if "generate_sales_quote_html" in namen and name != "angebots_pdf_html"]
+    assert not direkt, direkt
+    unter_routes = [d.name for d in (BACKEND / "routes").rglob("*.py")
+                    if re.search(r"generate_sales_quote_html\(", d.read_text(encoding="utf-8"))]
+    assert unter_routes == ["sales.py"], unter_routes
+    helfer = ast.get_source_segment(quelle, next(
+        k for k in ast.walk(ast.parse(quelle))
+        if isinstance(k, ast.AsyncFunctionDef) and k.name == "angebots_pdf_html"))
+    assert "set_translation_data(product_settings" in helfer
+    assert "set_translation_data(None" not in quelle
+
+
 def test_angebots_knopf_nimmt_die_belegsprache():
     """Sucher: der Abruf des Angebots-PDFs reicht `belegsprache` an den
     Renderer - bis 2026-10-21 war der Knopf immer deutsch."""
@@ -762,4 +855,4 @@ def test_angebots_knopf_nimmt_die_belegsprache():
                     if isinstance(k, ast.AsyncFunctionDef) and k.name == "get_sales_quote_pdf")
     code = ast.get_source_segment(quelle, funktion)
     assert "belegsprache(language, customer_data)" in code
-    assert "language=sprache" in code
+    assert "angebots_pdf_html(" in code

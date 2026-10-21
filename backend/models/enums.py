@@ -106,6 +106,9 @@ class PaymentTerms(str, Enum):
     NET_14 = "net_14"
     NET_30 = "net_30"
     NET_60 = "net_60"
+    #: Vorkasse (seit 2026-10-21): faellig mit dem Rechnungsdatum, kein Skonto
+    #: (`routes/helpers/business.ZAHLUNGSZIEL_TAGE`, `get_skonto_config`).
+    PREPAYMENT = "prepayment"
 
 
 class PaymentMethod(str, Enum):

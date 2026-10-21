@@ -14,6 +14,8 @@ const paymentTermsOptions = [
   { value: 'net_14', label: 'Netto 14 Tage' },
   { value: 'net_30', label: 'Netto 30 Tage' },
   { value: 'net_60', label: 'Netto 60 Tage' },
+  // Vorkasse: fällig mit dem Rechnungsdatum, kein Skonto (Server, CLAUDE.md 5.6b)
+  { value: 'prepayment', label: 'Vorkasse' },
 ];
 
 const calculateItemTotal = (item) => {

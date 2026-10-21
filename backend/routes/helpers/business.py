@@ -15,7 +15,26 @@ ZAHLUNGSZIEL_TAGE = {
     PaymentTerms.NET_14: 14,
     PaymentTerms.NET_30: 30,
     PaymentTerms.NET_60: 60,
+    # Vorkasse: faellig mit dem Rechnungsdatum (und ohne Skonto, siehe
+    # `get_skonto_config`).
+    PaymentTerms.PREPAYMENT: 0,
 }
+
+#: Altwerte ausserhalb von `PaymentTerms`, die am Beleg vorkommen ("prepaid"
+#: und "cod" aus der Laufzettel-Vorbelegung): sofort faellig.
+ALTE_ZAHLUNGSZIELE_TAGE = {"prepaid": 0, "cod": 0}
+
+
+def zahlungsziel_tage(payment_terms) -> int:
+    """Tage bis zur Faelligkeit fuer einen gespeicherten Wert (Enum, Text oder
+    Altwert), unbekannt 30 - wie `calculate_due_date`. Fuer Stellen, die den
+    Wert roh aus einem Dokument lesen (automatische Rechnung beim Warenausgang)."""
+    roh = getattr(payment_terms, "value", payment_terms)
+    text = str(roh or "").strip()
+    try:
+        return ZAHLUNGSZIEL_TAGE[PaymentTerms(text)]
+    except (ValueError, KeyError):
+        return ALTE_ZAHLUNGSZIELE_TAGE.get(text.lower(), 30)
 
 
 def calculate_due_date(payment_terms: PaymentTerms, invoice_date: datetime) -> datetime:
@@ -24,7 +43,8 @@ def calculate_due_date(payment_terms: PaymentTerms, invoice_date: datetime) -> d
 
 def get_skonto_config(payment_terms: PaymentTerms) -> dict:
     """Skonto-Konfiguration basierend auf Zahlungsbedingungen.
-    Standard: 14 Tage 2% Skonto bei net_30 und net_60.
+    Standard: 14 Tage 2% Skonto bei net_30 und net_60. Vorkasse
+    (`PREPAYMENT`), sofort und kurze Ziele: kein Skonto.
     """
     skonto_map = {
         PaymentTerms.NET_30: {"skonto_days": 14, "skonto_percentage": 2.0},
@@ -47,11 +67,11 @@ ZAHLUNGSART_TEXTE = {
            "vorkasse": "Peşin ödeme"},
 }
 
-#: Schluessel bzw. Texte, unter denen ein Beleg "Vorkasse" fuehrt.
-#: `PaymentTerms` kennt (Stand 2026-10-21) **keinen** solchen Wert; am Beleg
-#: (`payment_terms` ist dort freier Text) kommen sie vor - "prepaid" aus der
+#: Schluessel bzw. Texte, unter denen ein Beleg "Vorkasse" fuehrt: das
+#: Zahlungsziel `PaymentTerms.PREPAYMENT` (seit 2026-10-21) und die Altwerte
+#: am Beleg (`payment_terms` ist dort freier Text) - "prepaid" aus der
 #: Laufzettel-Vorbelegung, "Vorkasse" als Freitext.
-VORKASSE_SCHLUESSEL = frozenset({"prepaid", "prepayment", "vorkasse"})
+VORKASSE_SCHLUESSEL = frozenset({PaymentTerms.PREPAYMENT.value, "prepaid", "vorkasse"})
 
 
 def zahlungsart_text(payment_terms, sprache: str = "de", vorkasse: bool = False) -> str:

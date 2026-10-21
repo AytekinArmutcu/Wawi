@@ -334,6 +334,37 @@ def recalculate_totals(items: list, tax_rate: float = 0.19, quote_status: str = 
     return subtotal, tax_amount, total_amount
 
 
+#: Steuersatz der Bestellung an einen nicht steuerfreien Lieferanten.
+BESTELL_STEUERSATZ = 19.0
+
+
+def bestellsumme(items: list, multipliers: dict = None) -> float:
+    """Nettobetrag einer Bestellung: die Positionsbetraege (``total_price``,
+    EK-basiert) plus Klischeekosten mit Faktor.
+
+    Dieselbe Rechnung, mit der die Erzeuger ``purchase_orders.total_amount``
+    schreiben (Angebot -> Bestellung, Einkaufsanfrage -> Bestellung, ``PUT``,
+    Detailseite). **Nicht** :func:`recalculate_totals`: das rechnet ueber
+    :func:`calculate_item_total` mit dem VK.
+    """
+    positionen = [it for it in (items or []) if isinstance(it, dict)]
+    return round(sum(float(it.get("total_price") or 0) for it in positionen)
+                 + sum_cliche(positionen, multipliers), 2)
+
+
+def bestellsummen(items: list, multipliers: dict = None, steuerfrei: bool = False) -> tuple:
+    """``(netto, satz, steuer, brutto)`` des Bestell-PDFs (CLAUDE.md 5.5g).
+
+    19 %, 0 % bei einem steuerfreien Lieferanten (``supplier.is_vat_free``).
+    Die Steuer ist nirgends gespeichert: ``total_amount`` an der Bestellung ist
+    der Nettobetrag.
+    """
+    netto = bestellsumme(items, multipliers)
+    satz = 0.0 if steuerfrei else BESTELL_STEUERSATZ
+    steuer = round(netto * satz / 100, 2)
+    return netto, satz, steuer, round(netto + steuer, 2)
+
+
 def compute_position_total(qty: float, price_per_1000: float, stored_total: float = 0) -> float:
     """Compute a single position total from quantity and price_per_1000.
     Falls back to stored_total if inputs are missing.

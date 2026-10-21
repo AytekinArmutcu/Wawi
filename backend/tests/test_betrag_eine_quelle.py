@@ -398,18 +398,23 @@ def test_keine_vorlage_behauptet_mehr_fest_19_prozent():
     assert not treffer, "fester Steuersatz im Belegtext:\n  " + "\n  ".join(treffer)
 
 
-def test_die_bestellung_bleibt_bewusst_bei_19_prozent():
-    """`purchase_order.py` geht an einen **Lieferanten**.
+def test_die_bestellung_rechnet_mit_dem_lieferanten():
+    """`purchase_order.py` geht an einen **Lieferanten** (CLAUDE.md 5.5g).
 
-    `is_vat_free` steht am Kunden und sagt ueber den Einkauf nichts aus; ein
-    auslaendischer Lieferant waere ein Reverse-Charge-Fall, den das System
-    nirgends erfasst. Den zu erfinden waere keine Korrektur.
+    `is_vat_free` des **Kunden** sagt ueber den Einkauf nichts aus. Seit
+    2026-10-21 entscheidet der Betreiber: 0 % mit "steuerfrei", wenn der
+    **Lieferant** `is_vat_free` traegt, sonst 19 % - beides ueber
+    `utils.pricing.bestellsummen`, nicht als fester Text in der Vorlage.
     """
-    from pathlib import Path
+    from utils.pricing import bestellsummen
 
-    quelle = (Path(__file__).resolve().parents[1] / "services" / "templates"
-              / "purchase_order.py").read_text(encoding="utf-8")
-    assert "19%" in quelle, "wurde mitgeaendert - siehe Begruendung im Docstring"
+    items = [{"total_price": 100.0}]
+    assert bestellsummen(items) == (100.0, 19.0, 19.0, 119.0)
+    assert bestellsummen(items, steuerfrei=True) == (100.0, 0.0, 0.0, 100.0)
+    html = _pdf_service().generate_purchase_order_html(
+        {"order_number": "BEST-TEST", "items": [BELEG_POSITION]},
+        {"id": "l-1", "name": "Lieferant GmbH", "is_vat_free": True})
+    assert "MwSt. (0%)" in html and "steuerfrei" in html and "MwSt. (19%)" not in html
 
 
 def test_die_vorlagen_bauen_die_steuerzeile_aus_dem_fall():

@@ -647,6 +647,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
           onOpenDecorate={openDecorateModal}
           onLoadData={loadData}
           suppliers={suppliers}
+          lieferantenNotiz
         />
       ))}
 

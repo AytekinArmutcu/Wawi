@@ -39,7 +39,7 @@ from .helpers import (
     inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
     loese_sammelbeleg_auf, BESTELLUNG_RUECKFALL,
-    bewahre_serverfelder,
+    bewahre_serverfelder, positionsnotizen_pruefen,
     markiere_versendet, protokoll, protokolliere, protokolliere_viele,
     pruefe_empfaenger,
     laufzettel_zu_beleg,
@@ -49,7 +49,7 @@ from .helpers import (
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
 )
-from utils.pricing import sum_cliche, recalculate_totals, effective_quantity
+from utils.pricing import bestellsummen, sum_cliche, recalculate_totals, effective_quantity
 from utils.format import komma_text
 from utils.kalenderwoche import liefer_kw
 from utils.liefertermine import (kopffelder_der_termine, lieferzeit_der_variante,
@@ -583,6 +583,28 @@ async def search_purchase_orders_by_number(q: str, current_user: User = Depends(
     } for order in orders]
 
 
+async def mit_bestellsummen(db, order: dict) -> dict:
+    """Netto, MwSt und Brutto der Bestellung, **beim Lesen berechnet**
+    (CLAUDE.md 5.5g): ``net_total``, ``tax_rate``, ``tax_total``,
+    ``gross_total``, ``tax_exempt``. Dieselbe Rechnung wie das Bestell-PDF
+    (`utils.pricing.bestellsummen`, 0 % bei steuerfreiem Lieferanten).
+
+    Additiv und nirgends gespeichert: ``total_amount`` bleibt der gespeicherte
+    Nettobetrag. Die Endpunkte haengen an keinem ``response_model``, die
+    Felder kommen also durch.
+    """
+    lieferant = None
+    if order.get("supplier_id"):
+        lieferant = await db.suppliers.find_one(
+            {"id": order["supplier_id"]}, {"_id": 0, "is_vat_free": 1})
+    steuerfrei = bool((lieferant or {}).get("is_vat_free"))
+    netto, satz, steuer, brutto = bestellsummen(
+        order.get("items") or [], await load_cliche_multipliers(db), steuerfrei=steuerfrei)
+    order.update(net_total=netto, tax_rate=satz, tax_total=steuer, gross_total=brutto,
+                 tax_exempt=steuerfrei)
+    return order
+
+
 @router.get("/purchase-orders/{order_id}")
 async def get_purchase_order(order_id: str, current_user: User = Depends(get_current_user)):
     """Get a specific purchase order"""
@@ -592,7 +614,9 @@ async def get_purchase_order(order_id: str, current_user: User = Depends(get_cur
         raise HTTPException(status_code=404, detail="Purchase order not found")
     # Die Namen zu `created_by`/`updated_by` und zu jedem Audit-Log-Eintrag
     # (AUDIT.md #35 - gespeichert ist nur die ID).
-    return await mit_namen(db, order)
+    order = await mit_namen(db, order)
+    # Netto, MwSt und Brutto fuer die Detailseite (CLAUDE.md 5.5g).
+    return await mit_bestellsummen(db, order)
 
 
 #: Status, die `PUT /purchase-orders/{id}` weder setzt noch verlaesst (AUDIT.md #78).
@@ -688,6 +712,9 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
         # (AUDIT.md #61).
         update_data["items"] = bewahre_serverfelder(
             order_update.items, existing.get("items") or [], QuoteItem)
+        # Die Notiz fuer den Lieferanten je Position (CLAUDE.md 5.5g):
+        # `QuoteItem` prueft sie als Lesemodell nicht.
+        positionsnotizen_pruefen(update_data["items"], existing.get("items"))
         # Recalculate total_amount from items
         _po_items = update_data["items"]
         update_data["total_amount"] = sum(float(it.get("total_price", 0) or 0) for it in _po_items) + sum_cliche(_po_items, await load_cliche_multipliers(db))
@@ -887,7 +914,8 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                     )
     
     order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
-    return order
+    # Die Detailseite uebernimmt die Antwort - mit den Summen wie beim Lesen.
+    return await mit_bestellsummen(db, order)
 
 
 #: Nur aus diesen Status heraus wird eine Bestellung geloescht (2026-10-12).
@@ -2635,6 +2663,15 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
             "unit_price": unit_price,
             "total_price": total_price,
             "description": item.get("notes"),
+            # Notiz und RPT-Angaben fuer den Lieferanten laufen weiter bis
+            # aufs Bestell-PDF (CLAUDE.md 5.5g). Die RPT-Angaben stehen nur
+            # roh an der Einkaufsposition und gehen beim ersten Speichern der
+            # Anfrage verloren (`PurchaseInquiryItem` kennt sie nicht) - dann
+            # kommen sie wie in der Anfrage-Mail aus der Verkaufsanfrage.
+            "notes": item.get("notes"),
+            "rpt_infos": item.get("rpt_infos") or (
+                _anfrageposition(item, (sales_inquiry or {}).get("items") or []) or {}
+            ).get("rpt_infos") or [],
             "purchase_price_per_1000": ek_price or item.get("purchase_price_per_1000"),
             "sales_price_per_1000": vk_price,
             "cliche_costs": cliche_costs,
@@ -2847,50 +2884,133 @@ async def _auto_calculate_transport(db, quote: dict):
 # PURCHASE ORDER PDF & EMAIL ROUTES
 # ============================================================================
 
-@router.get("/purchase-orders/{order_id}/pdf")
-async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get_current_user)):
-    """Generate PDF for purchase order"""
+async def _verkaufsanfrage_der_bestellung(db, order: dict) -> dict | None:
+    """Die Verkaufsanfrage hinter einer Bestellung, oder ``None``.
+
+    Ueber das Angebot (``inquiry_id``, wie `convert-to-quote` und
+    Einkaufsanfrage -> Angebot ihn schreiben; ``sales_inquiry_id`` im Modell),
+    sonst ueber die Einkaufsanfrage (`convert-to-order` aufs eigene Lager).
+    """
+    anfrage_id = None
+    ea_id = order.get("purchase_inquiry_id")
+    angebots_id = order.get("sales_quote_id") or order.get("quote_id")
+    if angebots_id:
+        angebot = await db.sales_quotes.find_one(
+            {"id": angebots_id},
+            {"_id": 0, "inquiry_id": 1, "sales_inquiry_id": 1, "purchase_inquiry_id": 1})
+        if angebot:
+            anfrage_id = angebot.get("inquiry_id") or angebot.get("sales_inquiry_id")
+            ea_id = ea_id or angebot.get("purchase_inquiry_id")
+    if not anfrage_id and ea_id:
+        ea = await db.purchase_inquiries.find_one({"id": ea_id}, {"_id": 0, "sales_inquiry_id": 1})
+        anfrage_id = (ea or {}).get("sales_inquiry_id")
+    if not anfrage_id:
+        return None
+    return await db.sales_inquiries.find_one({"id": anfrage_id}, {"_id": 0, "items": 1})
+
+
+def _anfrageposition(item: dict, anfragepositionen: list) -> dict | None:
+    """Die Anfrageposition zu einer Bestellposition: ueber die
+    Angebots-Positionsnummer (``quote_position_number``, aelter die
+    Positionsnummer selbst; das Angebot uebernimmt die der Anfrage), passend
+    zum Produkt - sonst die einzige Position desselben Produkts. Geraten wird
+    nicht."""
+    artikel = item.get("article_id")
+    nummer = item.get("quote_position_number") or item.get("position_number")
+    if nummer is not None:
+        treffer = [p for p in anfragepositionen
+                   if p.get("position_number") == nummer
+                   and (not artikel or not p.get("article_id") or p.get("article_id") == artikel)]
+        if len(treffer) == 1:
+            return treffer[0]
+    if artikel:
+        treffer = [p for p in anfragepositionen if p.get("article_id") == artikel]
+        if len(treffer) == 1:
+            return treffer[0]
+    return None
+
+
+async def _rpt_aus_der_anfrage(db, order: dict) -> dict:
+    """RPT-Angaben fuer Bestellpositionen **ohne** eigene ``rpt_infos``
+    (Altbestand von vor dem 2026-10-21, CLAUDE.md 5.5g): ``{Index der
+    Position: rpt_infos}`` aus der Verkaufsanfrage.
+
+    Positionen einer Sammelbestellung (``source_order_number``) bleiben
+    aussen vor: sie stammen aus verschiedenen Vorgaengen, eine Zuordnung
+    ueber die Anfrage der ersten Quelle waere geraten.
+    """
+    offen = [(index, item) for index, item in enumerate(order.get("items") or [])
+             if isinstance(item, dict) and not item.get("rpt_infos")
+             and not item.get("source_order_number")]
+    if not offen:
+        return {}
+    anfrage = await _verkaufsanfrage_der_bestellung(db, order)
+    positionen = [p for p in ((anfrage or {}).get("items") or []) if isinstance(p, dict)]
+    if not positionen:
+        return {}
+    ergebnis = {}
+    for index, item in offen:
+        position = _anfrageposition(item, positionen)
+        if position and position.get("rpt_infos"):
+            ergebnis[index] = position["rpt_infos"]
+    return ergebnis
+
+
+async def bestell_pdf_html(db, order: dict) -> str:
+    """HTML des Bestell-PDFs - fuer den Abruf und den Mailanhang dasselbe
+    (CLAUDE.md 5.5g).
+
+    **Immer in der Sprache des Lieferanten** (`sprache_des_lieferanten`),
+    auch wenn die Mail in einer anderen Sprache rausgeht. Bis 2026-10-21
+    war das PDF beim Abruf deutsch und im Mailanhang in der Mailsprache.
+
+    Die Hinweise aus dem Laufzettel werden **bei jedem Abruf frisch
+    gelesen** (CLAUDE.md 5.13): nichts davon steht an der Bestellung, der
+    Laufzettel darf auch danach noch entstehen.
+    """
     from services import pdf_service
     from .helpers import load_templates_for_items
-    
+
+    supplier_data = None
+    if order.get("supplier_id"):
+        supplier_data = await db.suppliers.find_one({"id": order["supplier_id"]}, {"_id": 0})
+    sprache = sprache_des_lieferanten(supplier_data)
+    items = [it for it in (order.get("items") or []) if isinstance(it, dict)]
+
+    company_settings = await db.company_settings.find_one({}, {"_id": 0})
+    if company_settings:
+        pdf_service.set_company_info(company_settings)
+
+    # Beschriftungen der Optionen und Produktnamen in der Lieferantensprache.
+    product_settings = await db.product_settings.find_one({}, {"_id": 0})
+    artikel = []
+    article_ids = sorted({it.get("article_id") for it in items if it.get("article_id")})
+    if sprache != "de" and article_ids:
+        artikel = await db.articles.find(
+            {"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1},
+        ).to_list(len(article_ids))
+    pdf_service.set_translation_data(product_settings, artikel)
+    pdf_service.set_templates_data(await load_templates_for_items(items))
+    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
+
+    hinweise = lieferanten_hinweise(await laufzettel_zu_beleg(db, order), sprache)
+    return pdf_service.generate_purchase_order_html(
+        order, supplier_data, language=sprache, laufzettel_hinweise=hinweise,
+        kontext={"rpt": await _rpt_aus_der_anfrage(db, order)})
+
+
+@router.get("/purchase-orders/{order_id}/pdf")
+async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get_current_user)):
+    """Bestell-PDF (CLAUDE.md 5.5g), in der Sprache des Lieferanten."""
+    from services import pdf_service
+
     db = get_db()
     order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
     if not order:
         raise HTTPException(status_code=404, detail="Purchase order not found")
-    
-    supplier_data = None
-    if order.get("supplier_id"):
-        supplier_data = await db.suppliers.find_one({"id": order["supplier_id"]}, {"_id": 0})
-    
-    company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        pdf_service.set_company_info(company_settings)
-    
-    # Load product settings for German labels
-    product_settings = await db.product_settings.find_one({}, {"_id": 0})
-    pdf_service.set_translation_data(product_settings, [])
 
-    # Load dynamic Product-Templates for positions
-    templates_map = await load_templates_for_items(order.get('items') or [])
-    pdf_service.set_templates_data(templates_map)
-    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
-    
-    # Hinweise aus dem Laufzettel, **bei jedem Abruf frisch gelesen**
-    # (CLAUDE.md 5.13). Nichts davon steht an der Bestellung, es gibt also
-    # keinen Zeitpunkt, zu dem etwas einfriert, und keine Reihenfolge, die
-    # einzuhalten waere: der Laufzettel darf auch danach noch entstehen.
-    #
-    # Die Sprache kommt aus dem **Lieferantenstamm** und gilt nur fuer diese
-    # Saetze — das uebrige PDF bleibt deutsch, wie bisher. Wer das ganze
-    # Dokument uebersetzen will, uebergibt `language` an
-    # `generate_purchase_order_html`; das waere eine eigene Entscheidung.
-    hinweise = lieferanten_hinweise(
-        await laufzettel_zu_beleg(db, order),
-        sprache_des_lieferanten(supplier_data))
-    html_content = pdf_service.generate_purchase_order_html(
-        order, supplier_data, laufzettel_hinweise=hinweise)
-    pdf = pdf_service.generate_pdf_bytes(html_content)
-    
+    pdf = pdf_service.generate_pdf_bytes(await bestell_pdf_html(db, order))
+
     # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den
     # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
     return inline_pdf(pdf, f"Bestellung_{order['order_number']}.pdf")
@@ -2994,33 +3114,14 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     subject = clean_subject(email_data.get("subject"), f"Bestellung {order['order_number']}")
     message = email_data.get("message", "")
 
-    company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        pdf_service.set_company_info(company_settings)
-
-    # E-Mail-HTML über denselben Helper wie die Vorschau
-    html_content, templates_map, supplier_data = await render_purchase_order_email(
+    # E-Mail-HTML über denselben Helper wie die Vorschau. Die Mailsprache
+    # gilt nur fuer den Mailtext.
+    html_content, _templates_map, _supplier_data = await render_purchase_order_email(
         db, order, language, message, empfaenger=recipient_emails)
-    pdf_service.set_templates_data(templates_map)
-    pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
 
-    # Load translation data for non-German PDFs
-    if language != "de":
-        product_settings = await db.product_settings.find_one({}, {"_id": 0})
-        article_ids = [item.get('article_id') for item in order.get('items', []) if item.get('article_id')]
-        articles = []
-        if article_ids:
-            articles = await db.articles.find({"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}).to_list(100)
-        pdf_service.set_translation_data(product_settings, articles)
-    else:
-        pdf_service.set_translation_data(None, [])
-
-    # Die Laufzettel-Hinweise gehoeren auch in das angehaengte PDF (CLAUDE.md
-    # 5.13) - bis 2026-10-14 standen sie nur in der Mail, der Anhang war ohne.
-    pdf_html = pdf_service.generate_purchase_order_html(
-        order, supplier_data, language=language,
-        laufzettel_hinweise=lieferanten_hinweise(
-            await laufzettel_zu_beleg(db, order), sprache_des_lieferanten(supplier_data)))
+    # Das angehaengte PDF entsteht wie beim Abruf - in der Sprache des
+    # Lieferanten, mit Laufzettel-Hinweisen und RPT (CLAUDE.md 5.5g, 5.13).
+    pdf_html = await bestell_pdf_html(db, order)
     pdf_bytes = pdf_service.generate_pdf_bytes(pdf_html)
     
     attachments = [{

@@ -47,3 +47,28 @@ describe('QuoteItemCard – Kunden-Artikelnummer', () => {
     expect(onUpdateItem).toHaveBeenCalledWith(0, 'customer_article_number', 'KD-4711');
   });
 });
+
+// Notiz für den Lieferanten (2026-10-21, CLAUDE.md §5.5g): nur auf der
+// Angebotsseite (`lieferantenNotiz`), nicht auf der AB, die dieselbe Karte nutzt.
+describe('QuoteItemCard – Notiz für den Lieferanten', () => {
+  it('zeigt sie auf der Angebotsseite an, wenn sie gesetzt ist', () => {
+    zeigen({ item: { ...POSITION, notes: 'Druckposition beachten' }, editing: false, lieferantenNotiz: true });
+    expect(screen.getByTestId('quote-item-notes-view-0')).toHaveTextContent('Druckposition beachten');
+  });
+
+  it('bleibt ohne den Schalter verborgen (AB-Detailseite)', () => {
+    zeigen({ item: { ...POSITION, notes: 'Druckposition beachten' }, editItem: POSITION, editing: true });
+    expect(screen.queryByTestId('quote-item-notes-view-0')).toBeNull();
+    expect(screen.queryByTestId('quote-item-notes-0')).toBeNull();
+  });
+
+  it('nimmt sie im Bearbeiten-Modus auf', () => {
+    const onUpdateItem = vi.fn();
+    zeigen({ item: POSITION, editItem: { ...POSITION, notes: 'alt' }, editing: true,
+      onUpdateItem, lieferantenNotiz: true });
+    const feld = screen.getByLabelText('Notiz für den Lieferanten');
+    expect(feld).toHaveValue('alt');
+    fireEvent.change(feld, { target: { value: 'Kartons mit Trennwänden' } });
+    expect(onUpdateItem).toHaveBeenCalledWith(0, 'notes', 'Kartons mit Trennwänden');
+  });
+});
