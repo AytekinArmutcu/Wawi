@@ -1,14 +1,16 @@
 """
-Angebots-PDF mit Transportrechner-Tabelle - drei Faelle:
-angenommene Fracht, Rechnerdaten ohne Annahme, gar keine Transportdaten.
+Angebots-PDF mit Daten des Transportrechners - drei Faelle:
+gewaehlter Anbieter, Rechnerdaten ohne Auswahl, gar keine Transportdaten.
 
 Bis 2026-09-28 hingen die Tests an drei festen Angeboten der Emergent-Sandbox
 (ANG-2026-00004/-00006/-00007) und waren auf einer leeren Datenbank rot. Jetzt
 legt die Datei ihre Angebote selbst an. Neu gegenueber damals: beim Angebot
 mit angenommener Fracht muss der Betrag auch im PDF stehen - vorher zaehlte
-nur die Dateigroesse.
+nur die Dateigroesse. Seit 2026-10-21 (CLAUDE.md 5.5i) steht er nicht mehr
+als Frachtzeile, sondern als Versandkosten der Staffel im Positionsblock.
 """
 import io
+import re
 
 import pytest
 from PyPDF2 import PdfReader
@@ -51,16 +53,27 @@ def _pdf_text(daten, quote_id) -> str:
 
 
 def test_pdf_quote_with_accepted_transport_costs(daten):
-    quote = _angebot_mit(daten, transport_costs=150.49, transport_provider="PM Logistics DE",
-                         transport_calculation_data=RECHNERDATEN)
+    angebot = daten.lesen(f"/api/sales-quotes/{daten.angebot()['id']}")
+    pos = angebot["items"][0]
+    label = f"Pos. 1 – {pos['article_name']} (5.000 Stk)"
+    rechner = {"combinations": [{"label": label, "gewicht_kg": 50.0, "wert_eur": 600.0}],
+               "results": [], "combo_selections": {label: {
+                   "baseName": "PM Logistics DE", "basePrice": 150.49, "finalPrice": 150.49}}}
+    r = daten.s.put(f"{BASE_URL}/api/sales-quotes/{angebot['id']}", timeout=TIMEOUT, json={
+        "transport_costs": 150.49, "transport_provider": "PM Logistics DE",
+        "transport_calculation_data": rechner})
+    assert r.status_code == 200, r.text
+    quote = daten.lesen(f"/api/sales-quotes/{angebot['id']}")
     assert float(quote["transport_costs"]) == 150.49
     assert quote["transport_provider"] == "PM Logistics DE"
-    text = _pdf_text(daten, quote["id"])
-    # Als eigene Position in der Artikeltabelle (CLAUDE.md §5.6b), in
-    # deutscher Schreibweise (utils.format.betrag, seit 2026-09-28).
-    assert "Frachtkosten" in text, "Frachtzeile fehlt im PDF"
-    assert "150,49 €" in text, "angenommene Fracht fehlt im PDF"
+    text = re.sub(r"\s+", "", _pdf_text(daten, quote["id"]))
+    # Als Versandkosten der Staffel (CLAUDE.md 5.5i), in deutscher
+    # Schreibweise (utils.format.betrag, seit 2026-09-28). Eine Frachtzeile
+    # und Summen fuehrt das Angebot nicht mehr.
+    assert "Versandkosten:" in text
+    assert "PMLogisticsDE:150,49€" in text, "gewaehlter Anbieter fehlt im PDF"
     assert "150.49" not in text
+    assert "Frachtkosten" not in text and "Nettobetrag" not in text
 
 
 def test_pdf_quote_with_transport_data_no_accepted_costs(daten):

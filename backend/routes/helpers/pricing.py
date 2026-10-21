@@ -45,15 +45,11 @@ async def load_frei_haus_schwelle(db=None) -> float:
     Warenwert der gewaehlten Transportkombination diese Grenze, wird die Fracht
     **nicht berechnet** (``utils.pricing.frachtbetrag``).
     """
-    from utils.pricing import FREI_HAUS_SCHWELLE
+    from utils.pricing import frei_haus_schwelle
 
     database = get_db() if db is None else db
     regeln = await database.business_rules.find_one({}, {"_id": 0, "parcel_shipping": 1})
-    wert = ((regeln or {}).get("parcel_shipping") or {}).get("free_shipping_threshold")
-    try:
-        return float(wert)
-    except (TypeError, ValueError):
-        return float(FREI_HAUS_SCHWELLE)
+    return frei_haus_schwelle(regeln)
 
 
 async def belegfracht(db, beleg: dict | None) -> float:

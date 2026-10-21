@@ -66,6 +66,9 @@ class CompanySettings(BaseModel):
     #: (CLAUDE.md 5.9c). Nicht im Impressum.
     invoice_email: Optional[EmailStr] = None
     website: Optional[str] = None
+    #: Adresse der AGB fuer den Brieftext des Angebots-PDFs ("gemaess unserer
+    #: AGB's (siehe ...)", CLAUDE.md 5.5i). Nicht im Impressum.
+    terms_url: Optional[str] = None
     
     # Geschäftsführung
     managing_director: Optional[str] = None
@@ -152,6 +155,35 @@ def pruefe_logo_url(wert: Optional[str]) -> Optional[str]:
     return wert.strip()
 
 
+#: Hoechstlaenge der AGB-Adresse.
+MAX_AGB_ADRESSE = 200
+
+#: http(s)-Adresse oder nackte Domain, jeweils mit optionalem Pfad: ein Host
+#: mit Punkt und Endung, danach nichts, was aus Text oder Attribut ausbricht.
+_AGB_ADRESSE = re.compile(
+    r"(?:https?://)?[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}(?::\d{1,5})?(?:[/?#][^\s\"'<>`]*)?")
+
+
+def pruefe_agb_adresse(wert):
+    """Die AGB-Adresse (``terms_url``): Text, hoechstens `MAX_AGB_ADRESSE`
+    Zeichen, außen bereinigt, leer -> ``None``; ``https://firma.de/agb`` oder
+    ``www.firma.de/agb.html``. Sie steht im Brieftext des Angebots-PDFs
+    (CLAUDE.md 5.5i), dort escaped."""
+    if wert is None:
+        return None
+    if not isinstance(wert, str):
+        raise ValueError("AGB-Adresse muss Text sein")
+    wert = wert.strip()
+    if not wert:
+        return None
+    if len(wert) > MAX_AGB_ADRESSE:
+        raise ValueError(f"AGB-Adresse darf hoechstens {MAX_AGB_ADRESSE} Zeichen haben")
+    if not _AGB_ADRESSE.fullmatch(wert):
+        raise ValueError("AGB-Adresse: eine Web-Adresse wie www.firma.de/agb.html "
+                         "oder https://firma.de/agb")
+    return wert
+
+
 class CompanySettingsCreate(BaseModel):
     company_name: str
     legal_form: Optional[str] = None
@@ -165,6 +197,7 @@ class CompanySettingsCreate(BaseModel):
     email: Optional[EmailStr] = None
     invoice_email: Optional[EmailStr] = None
     website: Optional[str] = None
+    terms_url: Optional[str] = None
     managing_director: Optional[str] = None
     tax_number: Optional[str] = None
     vat_id: Optional[str] = None
@@ -186,6 +219,11 @@ class CompanySettingsCreate(BaseModel):
         if isinstance(v, str):
             return v.strip() or None
         return v
+
+    @field_validator("terms_url", mode="before")
+    @classmethod
+    def _agb_adresse_pruefen(cls, v):
+        return pruefe_agb_adresse(v)
 
     @field_validator("logo_data")
     @classmethod

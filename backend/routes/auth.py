@@ -422,9 +422,30 @@ def _anrede_eingabe(wert):
     return wert
 
 
+#: Hoechstlaengen von Durchwahl und Funktion des Zugangs (CLAUDE.md 5.5i).
+MAX_DURCHWAHL = 40
+MAX_FUNKTION = 60
+
+
+def _profiltext_eingabe(wert, bezeichnung: str, hoechstens: int):
+    """Durchwahl bzw. Funktion aus dem Rumpf: Text oder ``None``, außen
+    bereinigt, leer heisst ``None``; zu lang oder kein Text 422."""
+    if wert is None:
+        return None
+    if not isinstance(wert, str):
+        raise HTTPException(status_code=422, detail=f"{bezeichnung} muss Text sein")
+    wert = wert.strip()
+    if len(wert) > hoechstens:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{bezeichnung} darf hoechstens {hoechstens} Zeichen haben")
+    return wert or None
+
+
 @router.patch("/users/me", response_model=User)
 async def update_own_profile(data: dict = Body(...), current_user: User = Depends(get_current_user)):
-    """Den eigenen Namen, die Anrede und die E-Mail-Signatur aendern - ohne Admin-Recht.
+    """Den eigenen Namen, die Anrede, Durchwahl, Funktion und die E-Mail-Signatur
+    aendern - ohne Admin-Recht.
 
     Die Profilseite schickte dafuer `PUT /users/{id}`; fuer einen Mitarbeiter
     endete jedes Speichern in einem 403 (AUDIT.md #22). Rolle, Rechte,
@@ -437,6 +458,11 @@ async def update_own_profile(data: dict = Body(...), current_user: User = Depend
 
     ``salutation`` steht in der Unterschrift des Mahnbriefs (CLAUDE.md 5.6c):
     "Frau N. Okuslu"; ``null`` oder leer loescht sie, dann "Vorname Nachname".
+
+    ``phone`` (Durchwahl) und ``job_title`` (Funktion, "Verkauf / Sales")
+    stehen im Kopf und in der Unterschrift des Angebots-PDFs (CLAUDE.md
+    5.5i); ``null`` oder leer loescht sie, dann gilt das Firmentelefon bzw.
+    nur der Name.
     """
     db = get_db()
     erlaubt = {"first_name", "last_name"}
@@ -445,6 +471,10 @@ async def update_own_profile(data: dict = Body(...), current_user: User = Depend
         update["email_signature"] = _signatur_eingabe(data["email_signature"])
     if "salutation" in data:
         update["salutation"] = _anrede_eingabe(data["salutation"])
+    if "phone" in data:
+        update["phone"] = _profiltext_eingabe(data["phone"], "Die Durchwahl", MAX_DURCHWAHL)
+    if "job_title" in data:
+        update["job_title"] = _profiltext_eingabe(data["job_title"], "Die Funktion", MAX_FUNKTION)
     if not update:
         raise HTTPException(status_code=400, detail="Nichts zu aendern")
 

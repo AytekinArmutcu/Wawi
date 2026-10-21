@@ -2062,15 +2062,18 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
 
 async def angebots_pdf_html(db, quote: dict, customer_data: dict | None, sprache: str,
                             templates_map: dict | None = None) -> str:
-    """HTML des Angebots-PDFs - fuer Abruf **und** Mailanhang dasselbe
-    (wie `ab_pdf_html` und `purchase.bestell_pdf_html`).
+    """HTML des Angebots-PDFs (CLAUDE.md 5.5i) - fuer Abruf **und** Mailanhang
+    dasselbe (wie `ab_pdf_html` und `purchase.bestell_pdf_html`).
 
     Bis 2026-10-21 lud der Mailanhang auf Deutsch keine Produkteinstellungen
     (Optionen standen dort als Schluessel, im Knopf-PDF mit Namen) und keine
     Geschaeftsregeln (Frei-Haus-Grenze fest 900 EUR statt der gepflegten).
+    Bearbeiter, Anrede, Referenz und Zahlungsbedingung kommen aus
+    `helpers/angebot_pdf.angebot_pdf_kontext`.
     """
     from services import pdf_service
     from .helpers import load_templates_for_items
+    from .helpers.angebot_pdf import angebot_pdf_kontext
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
     if company_settings:
@@ -2093,10 +2096,12 @@ async def angebots_pdf_html(db, quote: dict, customer_data: dict | None, sprache
     pdf_service.set_templates_data(templates_map)
     pdf_service.set_cliche_multipliers(await load_cliche_multipliers(db))
 
-    # Geschaeftsregeln fuer die Frei-Haus-Grenze der Transporttabelle.
+    # Geschaeftsregeln fuer Frei-Haus-Grenze und Paketversand der Versandkosten.
     business_rules = await db.business_rules.find_one({}, {"_id": 0})
+    kontext = await angebot_pdf_kontext(db, quote, customer_data, sprache)
     return pdf_service.generate_sales_quote_html(
-        quote, customer_data, language=sprache, business_rules=business_rules)
+        quote, customer_data, language=sprache, business_rules=business_rules,
+        kontext=kontext)
 
 
 @router.get("/sales-quotes/{quote_id}/pdf")

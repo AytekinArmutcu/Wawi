@@ -145,7 +145,8 @@ def bedingungs_text(wert) -> str:
     return str(wert)
 
 
-def format_template_value(field: Optional[dict], value, language: str, show_alternatives: bool = True) -> str:
+def format_template_value(field: Optional[dict], value, language: str, show_alternatives: bool = True,
+                          alternativen: Optional[str] = None) -> str:
     """Format a single template value with HTML output.
 
     Handles:
@@ -154,6 +155,10 @@ def format_template_value(field: Optional[dict], value, language: str, show_alte
       - toggle: Ja/Nein (DE/EN/TR)
       - date: DD.MM.YYYY
       - text/number: raw
+
+    ``alternativen`` waehlt die Schreibweise der Alternativen: ohne Angabe wie
+    bisher ``Wert <i>(Alt: a, b)</i>``, mit einem Wort (das Angebots-PDF,
+    CLAUDE.md 5.5i: "alternativ") ``Wert <span class="alt">alternativ a, b</span>``.
     """
     if value is None or value == "":
         return ""
@@ -175,6 +180,9 @@ def format_template_value(field: Optional[dict], value, language: str, show_alte
         ]
         if not alt_strs:
             return primary_str
+        if alternativen:
+            return (f'{primary_str} <span class="alt">{_escape(alternativen)} '
+                    f'{", ".join(alt_strs)}</span>')
         return f"{primary_str} <i>(Alt: {', '.join(alt_strs)})</i>"
 
     ftype = (field or {}).get('type') if field else None
@@ -226,10 +234,13 @@ def build_template_specs(
     language: str,
     show_alternatives: bool = True,
     decorations: Optional[dict] = None,
+    alternativen: Optional[str] = None,
 ) -> List[Tuple[str, str]]:
     """Return a list of ``(label, html_value)`` tuples for an item.
 
     Caller decides how to render (inline with ``<b>``, table rows, etc.).
+    ``alternativen``: Schreibweise der Alternativen, siehe
+    :func:`format_template_value` (ohne Angabe unveraendert).
 
     ``decorations`` sind die Schmückungen der Position; Template-Felder werden
     darin unter ``tpl:<key>`` bzw. ``tpl:<key>#<instanz>`` geführt. Ohne Angabe
@@ -249,7 +260,8 @@ def build_template_specs(
         # Schema nicht mehr verfügbar -> rohe key:value Paare
         out: List[Tuple[str, str]] = []
         for k, v in template_values.items():
-            rendered = format_template_value(None, v, language, show_alternatives=show_alternatives)
+            rendered = format_template_value(None, v, language, show_alternatives=show_alternatives,
+                                             alternativen=alternativen)
             if rendered:
                 out.append((_escape(k), apply_decoration(rendered, decorations, decoration_key(k))))
         return out
@@ -284,7 +296,8 @@ def build_template_specs(
                 if not isinstance(inst, dict):
                     continue
                 main_val = inst.get(key)
-                main_rendered = format_template_value(f, main_val, language, show_alternatives=show_alternatives)
+                main_rendered = format_template_value(f, main_val, language, show_alternatives=show_alternatives,
+                                                      alternativen=alternativen)
                 if not main_rendered:
                     continue
                 inst_label = f"{f.get('label') or key} #{idx}" if len(instances) > 1 else (f.get('label') or key)
@@ -299,13 +312,15 @@ def build_template_specs(
                         continue
                     if not is_field_visible(cf, {key: main_val, **children}):
                         continue
-                    crendered = format_template_value(cf, children[ck], language, show_alternatives=show_alternatives)
+                    crendered = format_template_value(cf, children[ck], language, show_alternatives=show_alternatives,
+                                                      alternativen=alternativen)
                     if not crendered:
                         continue
                     out.append((_escape(f"  ↳ {cf.get('label') or ck}"), crendered))
             continue
 
-        rendered = format_template_value(f, template_values[key], language, show_alternatives=show_alternatives)
+        rendered = format_template_value(f, template_values[key], language, show_alternatives=show_alternatives,
+                                         alternativen=alternativen)
         if not rendered:
             continue
         rendered = apply_decoration(rendered, decorations, decoration_key(key))
@@ -462,12 +477,14 @@ def build_template_specs_html(
     language: str,
     show_alternatives: bool = True,
     decorations: Optional[dict] = None,
+    alternativen: Optional[str] = None,
 ) -> List[str]:
     """Return pre-rendered HTML spec lines: ``<b>Label:</b> value``."""
     return [
         f"<b>{label}:</b> {value}"
         for label, value in build_template_specs(
-            item, templates_map, language, show_alternatives, decorations=decorations
+            item, templates_map, language, show_alternatives, decorations=decorations,
+            alternativen=alternativen,
         )
     ]
 

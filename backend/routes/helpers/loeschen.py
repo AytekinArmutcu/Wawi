@@ -281,6 +281,8 @@ def mitarbeiter_pseudonym(user: dict) -> dict:
         "email_signature": None,
         # Steht in der Unterschrift des Mahnbriefs (CLAUDE.md 5.6c).
         "salutation": None,
+        # Durchwahl und Funktion stehen im Angebots-PDF (CLAUDE.md 5.5i).
+        "job_title": None,
         "is_active": False,
         "password_hash": hash_password(secrets.token_urlsafe(32)),
         "geloescht_am": _jetzt(),

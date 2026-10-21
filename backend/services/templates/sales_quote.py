@@ -1,177 +1,392 @@
-"""Sales Quote PDF Template"""
-from services.pdf_security import esc, esc_multiline
-from utils.format import betrag
+"""Angebots-PDF (CLAUDE.md 5.5i) - Aufbau nach dem Muster der Betreiberin.
+
+Kopf wie AB und Lieferschein: Logo rechts oben (auf jeder Seite), die
+unterstrichene Absenderzeile, links die Rechnungsanschrift, rechts daneben
+mit senkrechter Linie Bearbeiter, Angebots-Nr., Angebotsdatum, Telefon, Fax
+und E-Mail. Dann der Brief ("vielen Dank fuer Ihre Anfrage ..."), die
+Referenzzeile und je Position ein Block ("Angebot fuer ...") mit
+Druck-, Beutel- und Materialeigenschaften, Format, Stueckzahlen, Preisen je
+1.000 und Versandkosten je Stueckzahl. **Keine Summen.** Darunter der
+Mehrwertsteuer-Satz und die Bemerkungen, auf Seite 2 die Liefer- und
+Zahlungsbedingungen, Mengentoleranzen und die Unterschrift. Fusszeile der
+Rechnung.
+
+**Die festen Texte stehen einmal, hier in `LANG`**, je Sprache (de/en/tr);
+die deutschen wortgleich wie mit dem Betreiber abgestimmt, Englisch und
+Tuerkisch vom Entwickler uebersetzt. Nicht ohne Ruecksprache umformulieren.
+Die Mengentoleranzen kommen aus `utils/mengentoleranz` - dieselben Zahlen wie
+auf der AB und im Wareneingang.
+
+Alle Werte kommen escaped bzw. als fertiges HTML aus
+`PDFService.generate_sales_quote_html`; hier wird nur zusammengesetzt.
+"""
+from utils.mengentoleranz import AB_GRENZE, GRENZE, UNTER_GRENZE
+
+from .invoice import fusszeile
+from .order_confirmation import stueck
+
+#: Stueckzahlen je Spaltenblock: mehr Staffeln stehen in einem weiteren Block
+#: (Stueckzahl, Preise und Versand wiederholt).
+SPALTEN_JE_BLOCK = 4
 
 LANG = {
     "de": {
-        "quote_nr": "Angebots-Nr.", "date": "Datum", "valid_until": "Gültig bis",
-        "tel": "Tel", "fax": "Fax", "email": "E-Mail",
-        "pos": "Pos", "article": "Artikel / Beschreibung", "quantity": "Menge",
-        "unit_price": "Preis/1.000", "total": "Gesamt",
-        "net": "Nettobetrag", "vat": "MwSt. ({satz}%)", "vat_exempt": "MwSt.",
-        "gross": "Gesamtbetrag",
-        "notes": "Bemerkungen", "director": "Geschäftsführer",
+        "dokument": "Angebot",
+        "bearbeiter": "Bearbeiter:", "nummer": "Angebots-Nr.:", "datum": "Angebotsdatum:",
+        "tel": "Tel.:", "fax": "Fax:", "email": "E-Mail:",
+        "einleitung": "vielen Dank für Ihre Anfrage. Wir unterbreiten Ihnen gemäß unserer "
+                      "AGB’s{agb} folgendes freibleibendes Angebot:",
+        "agb": " (siehe {adresse})",
+        "kd_nr": "Ihre KD-Nr:", "anfrage": "Ihre Anfrage:",
+        "titel": "Angebot für {name}", "pos": "Pos. {nr}", "artikel": "Artikel {nr}",
+        "druck": "Druckeigenschaften:", "beutel": "Beuteleigenschaften:",
+        "material": "Materialeigenschaften:", "format": "Format:",
+        "format_hinweis": "Breite x Länge",
+        "stueckzahl": "Stückzahl:", "preis": "Preis / 1.000:",
+        "preis_material": "Preis / 1.000 {material}:",
+        "versand": "Versandkosten:", "kunden_artnr": "Ihre Art-Nr.: {nr}",
+        "unbedruckt": "unbedruckt", "alternativ": "alternativ", "motiv": "Motiv",
+        "farben": "Farben",
+        "klischee": "Klischeekosten pro Farbe: {preis} × {n} {klischees} = <b>{gesamt}</b> (einmalig)",
+        "klischee_1": "Klischee", "klischee_n": "Klischees",
+        "frei": "frei Haus", "palette_1": "1 Palette", "palette_n": "{n} Paletten",
+        "paket_1": "1 Paket", "paket_n": "{n} Pakete",
+        "ab": "ab {betrag}", "auf_anfrage": "auf Anfrage",
+        "mwst": "Alle aufgeführten Preise verstehen sich zzgl. der gesetzlichen Mehrwertsteuer!",
+        "steuerfrei": "Alle aufgeführten Preise sind Nettopreise; {grund}.",
+        "steuerfrei_neutral": "Alle aufgeführten Preise sind Nettopreise.",
+        "bemerkungen": "Bemerkungen:",
+        "bedingungen": "Liefer- und Zahlungsbedingungen",
+        "lieferung": "Lieferung:",
+        "lieferung_text": "<b>Unfrei</b> – Frei Haus {land} ab {grenze} netto Warenwert",
+        "lieferzeit": "Lieferzeit:",
+        "lieferzeit_spanne": "ca. {von}–{bis} Wochen nach Auftragserhalt",
+        "lieferzeit_wochen": "ca. {n} Wochen nach Auftragserhalt",
+        "lieferzeit_offen": "nach Vereinbarung",
+        "gueltigkeit": "Preisgültigkeit:",
+        "gueltigkeit_text": "aktuell {tage} {einheit} (bis {datum})",
+        "tag_1": "Tag", "tag_n": "Tage",
+        "zahlung": "Zahlungsbedingung:",
+        "toleranz_titel": "Wir liefern gemäß folgender Mengentoleranzregelungen:",
+        "toleranz_unter": "bei einer Menge unterhalb {grenze} Stück pro Abmessung: max. {min} / {max} %",
+        "toleranz_ab": "ab einer Menge von {grenze} Stück pro Abmessung: max. {min} / {max} %",
+        "toleranz_unterlieferung": "Falls nicht unterliefert werden darf, bitten wir um eine "
+                                   "entsprechende Ankündigung",
+        "fragen": "Bei Fragen und Wünschen stehe ich Ihnen selbstverständlich gerne zur Verfügung.",
+        "gruss": "mit freundlichen Grüßen",
+        "deutschland": "Deutschland",
     },
     "en": {
-        "quote_nr": "Quotation No.", "date": "Date", "valid_until": "Valid until",
-        "tel": "Phone", "fax": "Fax", "email": "Email",
-        "pos": "Pos", "article": "Article / Description", "quantity": "Qty",
-        "unit_price": "Price/1,000", "total": "Total",
-        "net": "Net amount", "vat": "VAT ({satz}%)", "vat_exempt": "VAT",
-        "gross": "Total amount",
-        "notes": "Notes", "director": "Managing Director",
+        "dokument": "Quotation",
+        "bearbeiter": "Handled by:", "nummer": "Quotation No.:", "datum": "Quotation date:",
+        "tel": "Phone:", "fax": "Fax:", "email": "Email:",
+        "einleitung": "thank you for your enquiry. In accordance with our general terms and "
+                      "conditions{agb} we are pleased to submit the following non-binding offer:",
+        "agb": " (see {adresse})",
+        "kd_nr": "Your customer no.:", "anfrage": "Your enquiry:",
+        "titel": "Quotation for {name}", "pos": "Pos. {nr}", "artikel": "Item {nr}",
+        "druck": "Print properties:", "beutel": "Bag properties:",
+        "material": "Material properties:", "format": "Format:",
+        "format_hinweis": "Width x Length",
+        "stueckzahl": "Quantity:", "preis": "Price / 1,000:",
+        "preis_material": "Price / 1,000 {material}:",
+        "versand": "Shipping costs:", "kunden_artnr": "Your item no.: {nr}",
+        "unbedruckt": "unprinted", "alternativ": "alternatively", "motiv": "Motif",
+        "farben": "colors",
+        "klischee": "Cliché costs per colour: {preis} × {n} {klischees} = <b>{gesamt}</b> (one-off)",
+        "klischee_1": "cliché", "klischee_n": "clichés",
+        "frei": "free delivery", "palette_1": "1 pallet", "palette_n": "{n} pallets",
+        "paket_1": "1 parcel", "paket_n": "{n} parcels",
+        "ab": "from {betrag}", "auf_anfrage": "on request",
+        "mwst": "All prices listed are exclusive of statutory VAT!",
+        "steuerfrei": "All prices listed are net prices, exempt from VAT.",
+        "steuerfrei_neutral": "All prices listed are net prices, exempt from VAT.",
+        "bemerkungen": "Notes:",
+        "bedingungen": "Terms of delivery and payment",
+        "lieferung": "Delivery:",
+        "lieferung_text": "<b>Carriage forward</b> – free delivery to {land} from {grenze} net goods value",
+        "lieferzeit": "Delivery time:",
+        "lieferzeit_spanne": "approx. {von}–{bis} weeks after receipt of order",
+        "lieferzeit_wochen": "approx. {n} weeks after receipt of order",
+        "lieferzeit_offen": "by arrangement",
+        "gueltigkeit": "Price validity:",
+        "gueltigkeit_text": "currently {tage} {einheit} (until {datum})",
+        "tag_1": "day", "tag_n": "days",
+        "zahlung": "Payment terms:",
+        "toleranz_titel": "We deliver according to the following quantity tolerances:",
+        "toleranz_unter": "for quantities below {grenze} pcs per size: max. {min} / {max} %",
+        "toleranz_ab": "for quantities from {grenze} pcs per size: max. {min} / {max} %",
+        "toleranz_unterlieferung": "If under-delivery is not acceptable, please let us know in advance",
+        "fragen": "If you have any questions or requests, I will be happy to help.",
+        "gruss": "Kind regards",
+        "deutschland": "Germany",
     },
     "tr": {
-        "quote_nr": "Teklif No", "date": "Tarih", "valid_until": "Geçerlilik",
-        "tel": "Tel", "fax": "Faks", "email": "E-posta",
-        "pos": "Pos", "article": "Ürün / Açıklama", "quantity": "Miktar",
-        "unit_price": "Fiyat/1.000", "total": "Toplam",
-        "net": "Net tutar", "vat": "KDV (%{satz})", "vat_exempt": "KDV",
-        "gross": "Genel toplam",
-        "notes": "Notlar", "director": "Genel Müdür",
+        "dokument": "Teklif",
+        "bearbeiter": "İlgili:", "nummer": "Teklif No:", "datum": "Teklif tarihi:",
+        "tel": "Tel.:", "fax": "Faks:", "email": "E-posta:",
+        "einleitung": "talebiniz için teşekkür ederiz. Genel satış koşullarımız{agb} uyarınca "
+                      "aşağıdaki bağlayıcı olmayan teklifimizi sunarız:",
+        "agb": " (bkz. {adresse})",
+        "kd_nr": "Müşteri No:", "anfrage": "Talebiniz:",
+        "titel": "{name} için teklif", "pos": "Poz. {nr}", "artikel": "Ürün {nr}",
+        "druck": "Baskı özellikleri:", "beutel": "Torba özellikleri:",
+        "material": "Malzeme özellikleri:", "format": "Format:",
+        "format_hinweis": "En x Boy",
+        "stueckzahl": "Adet:", "preis": "Fiyat / 1.000:",
+        "preis_material": "Fiyat / 1.000 {material}:",
+        "versand": "Nakliye bedeli:", "kunden_artnr": "Ürün kodunuz: {nr}",
+        "unbedruckt": "baskısız", "alternativ": "alternatif olarak", "motiv": "Motif",
+        "farben": "renk",
+        "klischee": "Renk başına klişe bedeli: {preis} × {n} {klischees} = <b>{gesamt}</b> (tek seferlik)",
+        "klischee_1": "klişe", "klischee_n": "klişe",
+        "frei": "ücretsiz teslimat", "palette_1": "1 palet", "palette_n": "{n} palet",
+        "paket_1": "1 koli", "paket_n": "{n} koli",
+        "ab": "min. {betrag}", "auf_anfrage": "talep üzerine",
+        "mwst": "Belirtilen tüm fiyatlara yasal KDV dahil değildir!",
+        "steuerfrei": "Belirtilen tüm fiyatlar KDV'den muaf net fiyatlardır.",
+        "steuerfrei_neutral": "Belirtilen tüm fiyatlar KDV'den muaf net fiyatlardır.",
+        "bemerkungen": "Notlar:",
+        "bedingungen": "Teslimat ve ödeme koşulları",
+        "lieferung": "Teslimat:",
+        "lieferung_text": "<b>Navlun alıcıya ait</b> – {grenze} net mal bedelinden itibaren "
+                          "{land} adresine ücretsiz teslimat",
+        "lieferzeit": "Teslim süresi:",
+        "lieferzeit_spanne": "sipariş alındıktan sonra yakl. {von}–{bis} hafta",
+        "lieferzeit_wochen": "sipariş alındıktan sonra yakl. {n} hafta",
+        "lieferzeit_offen": "anlaşmaya göre",
+        "gueltigkeit": "Fiyat geçerliliği:",
+        "gueltigkeit_text": "şu an {tage} {einheit} ({datum} tarihine kadar)",
+        "tag_1": "gün", "tag_n": "gün",
+        "zahlung": "Ödeme koşulu:",
+        "toleranz_titel": "Aşağıdaki miktar toleransı kurallarına göre teslim ediyoruz:",
+        "toleranz_unter": "ebat başına {grenze} adedin altındaki miktarlarda: maks. {min} / {max} %",
+        "toleranz_ab": "ebat başına {grenze} adet ve üzeri miktarlarda: maks. {min} / {max} %",
+        "toleranz_unterlieferung": "Eksik teslimat kabul edilmiyorsa, lütfen bunu önceden bildiriniz",
+        "fragen": "Soru ve istekleriniz için memnuniyetle yardımcı olurum.",
+        "gruss": "Saygılarımızla",
+        "deutschland": "Almanya",
     },
 }
 
 
-def render(*, quote, customer_name, customer_address, items_html,
-           net_total, tax_total, gross_total, quote_date, valid_until,
-           primary, company_name, company_street, company_plz_city,
-           company_phone, company_fax, company_email, logo_html, company_info,
-           language="de", transport_table_html="",
-           tax_rate=19.0, tax_exempt=False, tax_exemption_reason=None):
-    t = LANG.get(language, LANG["de"])
-
-    # Steuerzeile aus dem tatsaechlichen Steuerfall (AUDIT.md #17). Vorher stand
-    # hier fest „MwSt. (19%)" — ein steuerfreier EU-Kunde las auf dem Beleg
-    # 19 % und bekam danach eine Rechnung ohne Steuer.
-    if tax_exempt:
-        # Der Befreiungsgrund kommt aus `utils.tax` und ist deutsch — auf einem
-        # englischen oder tuerkischen Beleg bleibt es beim neutralen Wort.
-        vat_label = t.get("vat_exempt", "MwSt.")
-        if tax_exemption_reason and language == "de":
-            vat_label = tax_exemption_reason
-    else:
-        vat_label = t["vat"].format(satz=f"{float(tax_rate):g}")
+def texte(sprache: str) -> dict:
+    """Die Texte einer Sprache, unbekannt heisst Deutsch."""
+    return LANG.get(sprache) or LANG["de"]
 
 
-    # Build legal footer
-    ci = company_info
-    footer_parts = [f"<strong>{ci.get('name', company_name)}</strong>"]
-    addr = f"{ci.get('street', company_street)}, {ci.get('postal_code', '')} {ci.get('city', '')}".strip().strip(',')
-    if addr:
-        footer_parts.append(addr)
-    if ci.get('phone'):
-        footer_parts.append(f"{t['tel']}: {ci['phone']}")
-    if ci.get('fax'):
-        footer_parts.append(f"{t['fax']}: {ci['fax']}")
-    if ci.get('email'):
-        footer_parts.append(ci['email'])
-    row1 = " | ".join(footer_parts)
+def mit_alternativen(haupt: str, alternativen: list, sprache: str) -> str:
+    """Hauptwert und Alternativen als Text: eine Alternative inline
+    ("… alternativ …"), mehrere je in einer eigenen Zeile. Alles schon
+    escaped."""
+    wort = texte(sprache)["alternativ"]
+    alternativen = [a for a in alternativen or [] if a]
+    if not alternativen:
+        return haupt
+    if len(alternativen) == 1:
+        return f'{haupt} <span class="alt">{wort} {alternativen[0]}</span>'
+    return haupt + "".join(f'<br><span class="alt">{wort} {a}</span>' for a in alternativen)
 
-    legal_parts = []
-    if ci.get('managing_director'):
-        legal_parts.append(f"{t['director']}: {ci['managing_director']}")
-    if ci.get('commercial_register'):
-        reg = ci['commercial_register']
-        if ci.get('commercial_register_number'):
-            reg += f" {ci['commercial_register_number']}"
-        legal_parts.append(reg)
-    if ci.get('tax_number'):
-        legal_parts.append(f"USt-IdNr.: {ci['tax_number']}")
-    row2 = " | ".join(legal_parts) if legal_parts else ""
 
-    bank_parts = []
-    if ci.get('bank_name'):
-        bank_parts.append(ci['bank_name'])
-    if ci.get('iban'):
-        bank_parts.append(f"IBAN: {ci['iban']}")
-    if ci.get('bic'):
-        bank_parts.append(f"BIC: {ci['bic']}")
-    row3 = " | ".join(bank_parts) if bank_parts else ""
+def toleranz_zeilen(sprache: str) -> list:
+    """Die drei Punkte der Mengentoleranzen, Grenze und Prozente aus
+    `utils/mengentoleranz` (dieselbe Regel wie AB und Wareneingang)."""
+    t = texte(sprache)
+    grenze = stueck(GRENZE, sprache)
+    return [
+        t["toleranz_unter"].format(grenze=grenze, min=f"{UNTER_GRENZE[0]:+d}",
+                                   max=f"{UNTER_GRENZE[1]:+d}"),
+        t["toleranz_ab"].format(grenze=grenze, min=f"{AB_GRENZE[0]:+d}",
+                                max=f"{AB_GRENZE[1]:+d}"),
+        t["toleranz_unterlieferung"],
+    ]
+
+
+def steuerhinweis(sprache: str, tax_exempt: bool, grund=None) -> str:
+    """Der Satz unter den Positionen: zzgl. Mehrwertsteuer, beim steuerfreien
+    Kunden die Nettopreise mit dem Befreiungsgrund aus `utils.tax`. Der Grund
+    ist deutsch und steht nur auf dem deutschen Angebot; auf Englisch und
+    Tuerkisch der neutrale Satz (wie auf der AB)."""
+    t = texte(sprache)
+    if not tax_exempt:
+        return t["mwst"]
+    if grund and "{grund}" in t["steuerfrei"]:
+        return t["steuerfrei"].format(grund=grund)
+    return t["steuerfrei_neutral"]
+
+
+def positionsblock(*, titel, posnr, kopfzeile, eigenschaften, mengen, preiszeilen,
+                   versand, hinweis="", sprache="de") -> str:
+    """Ein Block "Angebot fuer ..." mit grauer Beschriftungsspalte links.
+
+    ``eigenschaften``: ``[(beschriftung, html)]`` ueber die ganze Breite.
+    ``mengen``: die Stueckzahlen als Text (eine Spalte je Staffel),
+    ``preiszeilen``: ``[(beschriftung, [zelle je Menge])]``, ``versand``: eine
+    Zelle je Menge. Mehr als `SPALTEN_JE_BLOCK` Stueckzahlen stehen in einem
+    weiteren Spaltenblock darunter, Stueckzahl, Preise und Versand wiederholt.
+    Titel und Block bleiben zusammen auf einer Seite (``.block``).
+    """
+    t = texte(sprache)
+    breite = max(1, min(len(mengen), SPALTEN_JE_BLOCK))
+    spalten = "".join(f'<col style="width: {75 / breite:.3f}%">' for _ in range(breite))
+    zeilen = [f'<tr><td class="l">{posnr}</td><td colspan="{breite}" class="t">{kopfzeile}</td></tr>']
+    zeilen += [f'<tr><td class="l">{beschriftung}</td><td colspan="{breite}">{html}</td></tr>'
+               for beschriftung, html in eigenschaften]
+
+    def auffuellen(zellen):
+        return list(zellen) + [""] * (breite - len(zellen))
+
+    for start in range(0, max(len(mengen), 1), SPALTEN_JE_BLOCK):
+        ende = start + SPALTEN_JE_BLOCK
+        weiter = ' class="weiter"' if start else ""
+        zeilen.append(f'<tr{weiter}><td class="l">{t["stueckzahl"]}</td>'
+                      + "".join(f'<td class="m">{m}</td>' for m in auffuellen(mengen[start:ende]))
+                      + "</tr>")
+        for beschriftung, zellen in preiszeilen:
+            zeilen.append(f'<tr><td class="l">{beschriftung}</td>'
+                          + "".join(f'<td class="p">{z}</td>' for z in auffuellen(zellen[start:ende]))
+                          + "</tr>")
+        zeilen.append(f'<tr><td class="l">{t["versand"]}</td>'
+                      + "".join(f'<td class="v">{z}</td>' for z in auffuellen(versand[start:ende]))
+                      + "</tr>")
+    if hinweis:
+        zeilen.append(f'<tr><td class="l"></td><td colspan="{breite}" class="h">{hinweis}</td></tr>')
+    return (f'<div class="block"><div class="titel">{titel}</div>'
+            f'<table class="pos"><colgroup><col style="width: 25%">{spalten}</colgroup>'
+            f'{"".join(zeilen)}</table></div>')
+
+
+def render(*, nummer, kopf, absenderzeile, customer_name, customer_address, anrede,
+           agb_adresse, kd_nr, referenz, bloecke_html, notes_html, lieferung_html,
+           lieferzeit, gueltigkeit, zahlung, firma, unterzeichner, logo_html, company,
+           company_info, primary, tax_exempt=False, tax_exemption_reason=None,
+           language="de"):
+    """HTML des Angebots.
+
+    ``kopf``: escaped ``bearbeiter``, ``datum``, ``tel``, ``fax``, ``email``.
+    ``company``: Anzeige der Firmendaten aus `_extract_company_display`
+    (schon escaped), fuer die Fusszeile der Rechnung. ``tax_exempt`` und
+    ``tax_exemption_reason``: Steuerfall des Kunden (`utils.tax`), daraus
+    `steuerhinweis`. ``agb_adresse`` leer: der Klammerzusatz entfaellt.
+    """
+    t = texte(language)
+
+    agb = t["agb"].format(adresse=f"<b><u>{agb_adresse}</u></b>") if agb_adresse else ""
+    einleitung = t["einleitung"].format(agb=agb)
+
+    fuss = fusszeile(
+        company_name=company.get("company_name", ""),
+        company_street=company.get("company_street", ""),
+        company_plz_city=company.get("company_plz_city", ""),
+        company_phone=company.get("company_phone", ""),
+        company_fax=company.get("company_fax", ""),
+        company_email=company.get("company_email", ""),
+        company_info=company_info, primary=primary,
+    )
+
+    toleranzen = "".join(f"<li>{z}</li>" for z in toleranz_zeilen(language))
+    bemerkungen = (f'<div class="bemerkungen"><b>{t["bemerkungen"]}</b><br>{notes_html}</div>'
+                   if notes_html else "")
+    unterschrift = f"<b>{firma}</b>" + (f"<br>{unterzeichner}" if unterzeichner else "")
 
     return f"""
         <!DOCTYPE html>
         <html>
         <head>
             <meta charset="UTF-8">
-            <title>Angebot {esc(quote.get('quote_number', ''))}</title>
+            <title>{t['dokument']} {nummer}</title>
             <style>
-                @page {{ size: A4; margin: 18mm 20mm 22mm 20mm; }}
-                body {{ font-family: 'Segoe UI', Arial, sans-serif; font-size: 10px; line-height: 1.5; color: #374151; margin: 0; padding: 0; }}
+                @page {{
+                    size: A4;
+                    margin: 36mm 15mm 36mm 15mm;
+                    @top-right {{ content: element(kopf); vertical-align: middle; }}
+                    @bottom-left {{ content: element(fuss); vertical-align: top; width: 100%; }}
+                }}
+                body {{ font-family: Arial, Helvetica, sans-serif; font-size: 10px; line-height: 1.4; color: #111827; margin: 0; padding: 0; }}
+                .kopf {{ position: running(kopf); text-align: right; }}
+                .fuss {{ position: running(fuss); width: 100%; padding-top: 8px; border-top: 2px solid {primary}; font-size: 7.5px; color: #555; }}
+                .absender {{ font-size: 7px; text-decoration: underline; margin-bottom: 6px; }}
+                .absender .firma {{ color: {primary}; font-weight: 700; }}
+                .anschriften {{ width: 100%; border-collapse: collapse; }}
+                .anschriften td {{ vertical-align: top; padding: 0; }}
+                .empfaenger {{ font-size: 11px; line-height: 1.5; width: 58%; height: 80px; }}
+                .info {{ width: 42%; border-left: 1px solid #111827; padding-left: 12px !important; font-size: 9px; }}
+                .info table {{ border-collapse: collapse; }}
+                .info td {{ padding: 1px 10px 1px 0; vertical-align: top; }}
+                .info .nr {{ color: {primary}; font-weight: 700; }}
+                .info .abstand td {{ padding-top: 8px; }}
+                .brief {{ margin: 18px 0 14px 0; font-size: 10.5px; }}
+                .ref {{ width: 100%; border-collapse: collapse; font-size: 9.5px; margin-bottom: 6px; }}
+                .ref td {{ text-align: center; padding: 2px; vertical-align: top; }}
+                .titel {{ background: #eceef1; text-align: center; font-size: 13px; font-weight: 600; padding: 3px; border-bottom: 1px solid #111827; margin-top: 8px; }}
+                .block {{ page-break-inside: avoid; }}
+                .pos {{ width: 100%; border-collapse: collapse; margin-bottom: 12px; table-layout: fixed; }}
+                .pos td {{ padding: 4px 8px; vertical-align: top; font-size: 10px; text-align: left; word-wrap: break-word; }}
+                .pos td.l {{ background: #eceef1; font-size: 9px; }}
+                .pos td.t {{ font-weight: 700; font-size: 11px; }}
+                .pos td.m, .pos td.p {{ font-weight: 700; }}
+                .pos td.v {{ font-size: 9px; }}
+                .pos td.h {{ font-size: 9px; color: #444; }}
+                .pos tr.weiter td {{ padding-top: 10px; }}
+                .geld {{ white-space: nowrap; }}
+                .k {{ font-size: 7.5px; color: #555; }}
+                .alt {{ color: #444; }}
+                .frei {{ color: #166534; font-weight: 700; }}
+                .mwst {{ text-align: center; font-weight: 700; margin: 16px 0; page-break-inside: avoid; }}
+                .bemerkungen {{ margin-top: 10px; font-size: 9.5px; line-height: 1.5; page-break-inside: avoid; }}
+                .bed {{ page-break-before: always; }}
+                .bed table {{ border-collapse: collapse; font-size: 10px; margin-top: 10px; }}
+                .bed td {{ padding: 2px 10px 2px 0; vertical-align: top; }}
+                .bed td.al {{ font-weight: 700; width: 120px; }}
+                .bed ul {{ margin: 4px 0 0 0; padding-left: 18px; }}
+                .bed .tol {{ margin-top: 14px; font-weight: 700; text-decoration: underline; }}
+                hr {{ border: 0; border-top: 1px solid #999; margin: 14px 0; }}
             </style>
         </head>
         <body>
-            <!-- Logo rechts oben -->
-            <table style="width: 100%; margin-bottom: 10px;">
+            <div class="kopf">{logo_html}</div>
+            <div class="fuss">{fuss}</div>
+
+            <div class="absender">{absenderzeile}</div>
+            <table class="anschriften">
                 <tr>
-                    <td style="width: 60%;"></td>
-                    <td style="width: 40%; text-align: right; vertical-align: top;">
-                        {logo_html}
-                    </td>
+                    <td class="empfaenger"><b>{customer_name}</b><br>{customer_address}</td>
+                    <td class="info"><table>
+                        <tr><td>{t['bearbeiter']}</td><td>{kopf.get('bearbeiter', '')}</td></tr>
+                        <tr><td>{t['nummer']}</td><td class="nr">{nummer}</td></tr>
+                        <tr><td>{t['datum']}</td><td>{kopf.get('datum', '')}</td></tr>
+                        <tr class="abstand"><td>{t['tel']}</td><td>{kopf.get('tel', '')}</td></tr>
+                        <tr><td>{t['fax']}</td><td>{kopf.get('fax', '')}</td></tr>
+                        <tr><td>{t['email']}</td><td>{kopf.get('email', '')}</td></tr>
+                    </table></td>
                 </tr>
             </table>
 
-            <!-- Absenderzeile -->
-            <div style="font-size: 7px; color: #9ca3af; border-bottom: 1px solid #d1d5db; padding-bottom: 4px; margin-bottom: 6px;">
-                {company_name} · {company_street} · {company_plz_city}
-            </div>
+            <div class="brief">{anrede},<br><br>{einleitung}</div>
+            <table class="ref"><tr>
+                <td style="width: 30%;"><b>{t['kd_nr']}</b><br>{kd_nr}</td>
+                <td><b>{t['anfrage']}</b><br>{referenz}</td>
+            </tr></table>
 
-            <!-- Empfänger + Dokumentinfo -->
-            <table style="width: 100%; margin-bottom: 30px;">
-                <tr>
-                    <td style="width: 55%; vertical-align: top; padding-top: 8px;">
-                        <div style="font-weight: 600; font-size: 12px; color: #1f2937;">{customer_name}</div>
-                        <div style="color: #6b7280; font-size: 10px; margin-top: 4px; line-height: 1.6;">{customer_address}</div>
-                    </td>
-                    <td style="width: 45%; vertical-align: top; padding-top: 8px;">
-                        <table style="margin-left: auto; font-size: 9px; border-collapse: collapse;">
-                            <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['quote_nr']}:</td><td style="font-weight: 600; padding: 3px 0;">{esc(quote.get('quote_number', ''))}</td></tr>
-                            <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['date']}:</td><td style="font-weight: 600; padding: 3px 0;">{quote_date.strftime('%d.%m.%Y')}</td></tr>
-                            <tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t['valid_until']}:</td><td style="font-weight: 600; padding: 3px 0;">{valid_until.strftime('%d.%m.%Y')}</td></tr>
-                            {f'<tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t["tel"]}:</td><td style="padding: 3px 0;">{company_phone}</td></tr>' if company_phone else ''}
-                            {f'<tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t["fax"]}:</td><td style="padding: 3px 0;">{company_fax}</td></tr>' if company_fax else ''}
-                            {f'<tr><td style="color: #6b7280; padding: 3px 12px 3px 0;">{t["email"]}:</td><td style="padding: 3px 0;">{company_email}</td></tr>' if company_email else ''}
-                        </table>
-                    </td>
-                </tr>
-            </table>
+            {bloecke_html}
 
-            <!-- Items Table -->
-            <table style="width: 100%; border-collapse: collapse; margin-bottom: 25px;">
-                <thead>
-                    <tr style="background: {primary}; color: white;">
-                        <th style="padding: 10px 8px; text-align: left; font-size: 9px; font-weight: 600; width: 5%;">{t['pos']}</th>
-                        <th style="padding: 10px 8px; text-align: left; font-size: 9px; font-weight: 600; width: 50%;">{t['article']}</th>
-                        <th style="padding: 10px 8px; text-align: right; font-size: 9px; font-weight: 600; width: 15%;">{t['quantity']}</th>
-                        <th style="padding: 10px 8px; text-align: right; font-size: 9px; font-weight: 600; width: 15%;">{t['unit_price']}</th>
-                        <th style="padding: 10px 8px; text-align: right; font-size: 9px; font-weight: 600; width: 15%;">{t['total']}</th>
-                    </tr>
-                </thead>
-                <tbody>{items_html}</tbody>
-            </table>
+            <div class="mwst">{steuerhinweis(language, tax_exempt, tax_exemption_reason)}</div>
+            {bemerkungen}
 
-            <!-- Totals + Transport side by side -->
-            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-top: 10px;">
-                <div style="flex: 1; max-width: 55%;">
-                    {transport_table_html}
-                </div>
-                <table style="font-size: 10px;">
-                    <tr><td style="padding: 5px 20px; color: #6b7280;">{t['net']}:</td><td style="padding: 5px 0; text-align: right;">{betrag(net_total, language)}</td></tr>
-                    <tr><td style="padding: 5px 20px; color: #6b7280;">{vat_label}:</td><td style="padding: 5px 0; text-align: right;">{betrag(tax_total, language)}</td></tr>
-                    <tr style="border-top: 2px solid {primary};">
-                        <td style="padding: 10px 20px; font-weight: 700; font-size: 12px;">{t['gross']}:</td>
-                        <td style="padding: 10px 0; text-align: right; font-weight: 700; font-size: 12px; color: {primary};">{betrag(gross_total, language)}</td>
-                    </tr>
+            <div class="bed">
+                <div class="titel">{t['bedingungen']}</div>
+                <table>
+                    <tr><td class="al">{t['lieferung']}</td><td>{lieferung_html}</td></tr>
+                    <tr><td class="al">{t['lieferzeit']}</td><td>{lieferzeit}</td></tr>
+                    <tr><td class="al">{t['gueltigkeit']}</td><td>{gueltigkeit}</td></tr>
+                    <tr><td class="al">{t['zahlung']}</td><td>{zahlung}</td></tr>
                 </table>
-            </div>
-
-            {f'<div style="margin-top: 25px; padding: 12px; background: #f9fafb; border-left: 3px solid {primary}; font-size: 9px; line-height: 1.6;"><strong>{t["notes"]}:</strong><br>{esc_multiline(quote.get("notes", ""))}</div>' if quote.get('notes') else ''}
-
-            <!-- Footer -->
-            <div style="position: fixed; bottom: 0; left: 0; right: 0; font-size: 6.5px; color: #6b7280; border-top: 1px solid #d1d5db; padding: 6px 20mm 0 20mm; line-height: 1.6;">
-                <div style="text-align: center;">{row1}</div>
-                {f'<div style="text-align: center;">{row2}</div>' if row2 else ''}
-                {f'<div style="text-align: center;">{row3}</div>' if row3 else ''}
+                <div class="tol">{t['toleranz_titel']}</div>
+                <ul>{toleranzen}</ul>
+                <hr>
+                <p>{t['fragen']}</p>
+                <p>{t['gruss']}</p>
+                <p>{unterschrift}</p>
             </div>
         </body>
         </html>

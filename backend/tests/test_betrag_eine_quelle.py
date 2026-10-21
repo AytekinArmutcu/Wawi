@@ -422,10 +422,12 @@ def test_die_vorlagen_bauen_die_steuerzeile_aus_dem_fall():
 
     from services.templates import order_confirmation, sales_quote
 
-    for modul in (sales_quote, order_confirmation):
-        quelle = inspect.getsource(modul.render)
-        assert "tax_exempt" in quelle, modul.__name__
-        assert "vat_label" in quelle, modul.__name__
+    quelle = inspect.getsource(order_confirmation.render)
+    assert "tax_exempt" in quelle and "vat_label" in quelle
+    # Das Angebot fuehrt seit 2026-10-21 keine Summen mehr (CLAUDE.md 5.5i),
+    # nur den Satz zur Mehrwertsteuer - ebenfalls aus dem Steuerfall.
+    quelle = inspect.getsource(sales_quote.render)
+    assert "tax_exempt" in quelle and "steuerhinweis(" in quelle
 
 
 # ---------------------------------------------------------------------------
@@ -457,31 +459,33 @@ def _pdf_service():
 
 
 def test_angebots_html_steuerfrei_nennt_den_grund():
+    """Das Angebot nennt seit 2026-10-21 keine Summen, nur einen Satz zur
+    Mehrwertsteuer (CLAUDE.md 5.5i) - beim steuerfreien Kunden mit Grund."""
     html = _pdf_service().generate_sales_quote_html(
         {"quote_number": "ANG-TEST", "items": [BELEG_POSITION]}, STEUERFREI)
     assert "MwSt. (19%)" not in html, "der feste Satz steht noch im Belegtext"
+    assert "zzgl. der gesetzlichen Mehrwertsteuer" not in html
     assert "innergemeinschaftliche Lieferung" in html
-    assert "1.000,00 €" in html   # deutsche Schreibweise (test_belegbetraege.py)
+    assert "100,00 €" in html   # deutsche Schreibweise (test_belegbetraege.py)
 
 
 def test_angebots_html_im_regelfall_unveraendert():
     html = _pdf_service().generate_sales_quote_html(
         {"quote_number": "ANG-TEST", "items": [BELEG_POSITION]}, INLAND)
-    assert "MwSt. (19%)" in html
-    assert "190,00 €" in html
-    assert "1.190,00 €" in html
+    assert "zzgl. der gesetzlichen Mehrwertsteuer" in html
+    assert "190,00 €" not in html and "1.190,00 €" not in html   # keine Summen
 
 
 def test_englisches_angebot_bleibt_englisch():
     """Der Befreiungsgrund aus `utils.tax` ist deutsch - auf einem englischen
-    Beleg steht deshalb das neutrale Wort."""
+    Beleg steht deshalb der neutrale Satz."""
     html = _pdf_service().generate_sales_quote_html(
         {"quote_number": "ANG-TEST", "items": [BELEG_POSITION]}, STEUERFREI,
         language="en")
     assert "VAT (19%)" not in html
     assert "innergemeinschaftliche" not in html
-    assert ">VAT:" in html or "VAT:" in html
-    assert "1,000.00 €" in html   # englische Schreibweise (test_belegbetraege.py)
+    assert "net prices, exempt from VAT" in html
+    assert "100.00 €" in html   # englische Schreibweise (test_belegbetraege.py)
 
 
 def test_ab_html_folgt_demselben_fall():

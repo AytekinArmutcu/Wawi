@@ -85,6 +85,11 @@ class User(BaseModel):
     #: Anrede fuer die Unterschrift im Mahnbrief ("Frau N. Okuslu",
     #: CLAUDE.md 5.6c). Setzt nur der Nutzer selbst (`PATCH /users/me`).
     salutation: Anrede = None
+    #: Durchwahl und Funktion ("Verkauf / Sales") - stehen im Kopf und in der
+    #: Unterschrift des Angebots-PDFs (CLAUDE.md 5.5i). Setzt nur der Nutzer
+    #: selbst (`PATCH /users/me`), nicht das Mitarbeiterformular.
+    phone: Optional[str] = None
+    job_title: Optional[str] = None
     #: Gesetzt, wenn der Satz pseudonymisiert wurde (AUDIT.md #18). Er muss
     #: **im Modell stehen**: die Endpunkte haengen an einem `response_model`
     #: und stripten das Feld sonst wieder weg - dieselbe Falle wie bei

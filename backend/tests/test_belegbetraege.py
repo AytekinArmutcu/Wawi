@@ -35,18 +35,30 @@ def test_betrag(wert, sprache, text):
     assert betrag(wert, sprache) == text
 
 
-def test_frachtzeile_in_beiden_sprachen():
+def _angebot(sprache="de", **position):
+    """Angebots-HTML (CLAUDE.md 5.5i) mit einer Position."""
     from services.pdf_service import PDFService
-    de = PDFService._render_transport_row(2, 1234.5, "Spedition", "#000")
-    en = PDFService._render_transport_row(2, 1234.5, "Spedition", "#000", sprache="en")
+    s = PDFService()
+    s.set_cliche_multipliers({"2": 2})
+    pos = {"position_number": 1, "article_name": "Beutel", "quantity": 10000, **position}
+    label = "Pos. 1 – Beutel (10.000 Stk)"
+    quote = {"quote_number": "ANG-1", "items": [pos], "transport_calculation_data": {
+        "combinations": [{"label": label, "wert_eur": 100}],
+        "combo_selections": {label: {"baseName": "Spedition", "finalPrice": 1234.5}}}}
+    return s.generate_sales_quote_html(quote, {"company": "K"}, language=sprache)
+
+
+def test_versandkosten_in_beiden_sprachen():
+    """Die Versandkosten je Stueckzahl (vorher die Frachtzeile des Angebots)."""
+    de, en = _angebot(), _angebot("en")
     assert "1.234,50 €" in de and "1234.50" not in de
     assert "1,234.50 €" in en
 
 
-def test_klischeezeile_deutsch():
-    from services.pdf_service import PDFService
-    zeile = PDFService._render_cliche_row(3, "Klischeekosten pro Farbe zu", "Beutel", 300.0, "#000", 2)
-    assert "150,00 €" in zeile and "300,00 €" in zeile
+def test_klischeekosten_deutsch():
+    """Klischee je Platte mal Faktor (vorher eine eigene Zeile)."""
+    html = _angebot(cliche_costs=150.0, color_count="2")
+    assert "150,00 €" in html and "300,00 €" in html
 
 
 def test_kein_punktformat_in_den_belegvorlagen():
@@ -63,11 +75,10 @@ def test_kein_punktformat_in_den_belegvorlagen():
 
 
 def test_varianten_vk_im_angebot():
-    """Die Variantentabelle des Angebots-PDFs zeigte "VK/1.000" als "85.00 €"."""
-    from services.pdf_service import PDFService
-    variante = {"quantity": 10000, "selected_vk_per_1000": 1234.5}
-    de = PDFService()._render_variants_table([variante], {}, "de", {}, "#000")
-    en = PDFService()._render_variants_table([variante], {}, "en", {}, "#000")
+    """Die Variantentabelle des Angebots-PDFs zeigte "VK/1.000" als "85.00 €";
+    seit 2026-10-21 steht der VK der Variante in der Preiszeile (5.5i)."""
+    variante = {"quantity": 20000, "selected_vk_per_1000": 1234.5}
+    de, en = _angebot(variants=[variante]), _angebot("en", variants=[variante])
     assert "1.234,50 €" in de and "1234.50" not in de
     assert "1,234.50 €" in en
 
