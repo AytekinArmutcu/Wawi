@@ -4275,7 +4275,7 @@ jedem Pull Request und jedem Push auf `main`.
 
 | Job | was |
 |---|---|
-| `backend` | die **komplette** `backend/tests`-Suite gegen ein frisch gestartetes Backend, eine leere MongoDB 8.0 (Service) und einen per `create_admin.py` angelegten Zugang. Dazu die Container-Tests mit echtem `caddy:2-alpine` und `mongo:8.0` und die Spiegeltests über Node |
+| `backend` | die **komplette** `backend/tests`-Suite gegen ein frisch gestartetes Backend, eine leere MongoDB 8.0 (Service) und einen per `create_admin.py` angelegten Zugang. Dazu die Container-Tests mit echtem `caddy:2-alpine` und `mongo:8.0` und die Spiegeltests über Node. **Läuft auf `ubuntu-22.04`** (seit 2026-10-21): MongoDB 8 verweigert auf Linux-Kernel 6.19 bis 7.0.13 den Start (TCMalloc gegen `rseq`, [SERVER-121912](https://jira.mongodb.org/browse/SERVER-121912)), und das `ubuntu-24.04`-Image trägt seit dem 18.10. Kernel 7.0.0. Das gilt genauso für jeden Server: vor einem Kernel-Update auf dem Demoserver `uname -r` prüfen, ab 7.0.14 ist es wieder frei |
 | `frontend` | `no-undef`-Lint, Vitest, Produktionsbuild, Prüfung auf Source Maps |
 | `abhaengigkeiten` | `yarn audit` und `pip-audit`, **nur zur Information**: Funde erscheinen als Warnung und in der Lauf-Zusammenfassung, der Job bleibt grün. Eine neu veröffentlichte Meldung soll einen fremden PR nicht rot machen |
 

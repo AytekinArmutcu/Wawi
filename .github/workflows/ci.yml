@@ -35,7 +35,11 @@ concurrency:
 jobs:
   backend:
     name: Backend-Tests
-    runs-on: ubuntu-24.04
+    # ubuntu-22.04, nicht 24.04: das 24.04-Image traegt seit 2026-10-18 Kernel
+    # 7.0.0, und MongoDB 8 verweigert auf Kernel 6.19 bis 7.0.13 den Start
+    # (TCMalloc gegen rseq, SERVER-121912). Das 22.04-Image hat Kernel 6.8.
+    # Zurueck auf 24.04, sobald dessen Kernel >= 7.0.14 ist (CLAUDE.md 8).
+    runs-on: ubuntu-22.04
     timeout-minutes: 40
     services:
       mongodb:
