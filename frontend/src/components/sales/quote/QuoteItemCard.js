@@ -13,7 +13,7 @@ import { calcItemTotalFromVariants, frachtbetrag, recalcTotals } from './quoteTo
 import { taxFactorFromDocument } from '../../../utils/taxRate';
 import { zusatzmasse, hatMaterial, hatDruck } from '../../shared/articleFields';
 
-const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories, freiHausSchwelle, articles = [] }) => {
+const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories, freiHausSchwelle, articles = [], lieferantenNotiz = false }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
   const colorCountOptions = productSettings?.color_count_options || [];
@@ -450,6 +450,33 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                 </p>
               )}
             </div>
+          </div>
+        )}
+
+        {/* Notiz für den Lieferanten: läuft mit der Position in die Bestellung
+            und steht nur auf dem Bestell-PDF (CLAUDE.md §5.5g). Nur auf der
+            Angebotsseite (`lieferantenNotiz`), nicht auf der AB, die dieselbe
+            Karte nutzt – dort ginge eine Änderung in keine Bestellung mehr. */}
+        {lieferantenNotiz && (editing || item.notes) && (
+          <div className="text-sm">
+            <label className="text-gray-500 block" htmlFor={`quote-item-notes-${index}`}>
+              Notiz für den Lieferanten
+            </label>
+            {editing ? (
+              <textarea
+                id={`quote-item-notes-${index}`}
+                className="form-input w-full text-sm"
+                rows={2}
+                maxLength={2000}
+                value={editItem?.notes ?? ''}
+                onChange={(e) => onUpdateItem(index, 'notes', e.target.value)}
+                data-testid={`quote-item-notes-${index}`}
+              />
+            ) : (
+              <p className="font-medium whitespace-pre-wrap" data-testid={`quote-item-notes-view-${index}`}>
+                {item.notes}
+              </p>
+            )}
           </div>
         )}
 

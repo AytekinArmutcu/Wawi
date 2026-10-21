@@ -184,7 +184,8 @@ def _rechnungsposition(item: dict, positionen: list):
 
 def _gutschrift_zeile(pos: int, menge: str, artnr: str, bezeichnung: str,
                       preis: str, gesamt: str) -> str:
-    """Eine Zeile der Gutschrift bzw. Storno-Rechnung (CLAUDE.md 5.6d/5.6e):
+    """Eine Zeile der Gutschrift, Storno-Rechnung bzw. Bestellung (CLAUDE.md
+    5.6d/5.6e/5.5g):
     Pos., Menge, Art.-Nr., Bezeichnung, Preis/1.000, Gesamtpreis - alles
     schon escaped bzw. formatiert."""
     return (f'<tr><td>{pos}</td><td class="r">{menge}</td><td class="artnr">{artnr}</td>'
@@ -1711,133 +1712,189 @@ class PDFService:
 
     def generate_purchase_order_html(
         self, order: dict, supplier_data: dict = None, language: str = "de",
-        laufzettel_hinweise=(),
+        laufzettel_hinweise=(), kontext: dict = None,
     ) -> str:
-        """Generate HTML for purchase order PDF - matching sales quote style.
+        """HTML des Bestell-PDFs (CLAUDE.md 5.5g).
+
+        ``language`` ist die Sprache des **Lieferanten** - Abruf und
+        Mailanhang uebergeben `sprache_des_lieferanten`. Beschriftungen aus
+        `purchase_order.LANG`, Spezifikation ueber `_build_item_specs`,
+        Betraege ueber `betrag`.
 
         ``laufzettel_hinweise`` sind die aus dem Laufzettel **abgeleiteten**
-        Saetze fuer den Lieferanten (CLAUDE.md 5.13). Sie kommen als Parameter
-        und nicht aus ``order``: an der Bestellung sind sie nicht gespeichert,
-        und ein Feld im Beleg lud dazu ein, sie versehentlich mitzuschreiben.
+        Saetze fuer den Lieferanten (CLAUDE.md 5.13), schon in seiner
+        Sprache. Sie kommen als Parameter und nicht aus ``order``: an der
+        Bestellung sind sie nicht gespeichert.
+
+        ``kontext["rpt"]`` (``{Index der Position: [RPT-Angaben]}``) liefert
+        der Router fuer Altbestand ohne ``rpt_infos`` an der Position, aus der
+        Verkaufsanfrage (`routes/purchase._rpt_aus_der_anfrage`). Gedruckt
+        werden die Angaben des bestellten Lieferanten und die ohne Lieferant.
+
+        Summen ueber `utils.pricing.bestellsummen`: der Nettobetrag wie
+        ``total_amount`` der Bestellung, 0 % MwSt bei einem steuerfreien
+        Lieferanten, sonst 19 %.
         """
-        from .templates import purchase_order as purchase_order_tpl
+        from .templates import purchase_order as po_tpl
+        from utils.pricing import bestellsummen
+        from utils.rpt import TRENNER, rpt_fuer_lieferant, rpt_teile
 
-        supplier_name, supplier_address, supplier_contact = self._format_supplier(supplier_data)
-
-        items = order.get('items', [])
-        net_total = sum(float(item.get('total_price') or 0) for item in items)
-
-        # Date handling
-        order_date = self._safe_date(order.get('order_date') or order.get('created_at'))
-        delivery_date = order.get('delivery_date') or order.get('liefertermin', '')
-        if delivery_date:
-            delivery_date = self._safe_date(delivery_date).strftime('%d.%m.%Y')
-        shipping_date = order.get('shipping_date') or order.get('versanddatum', '')
-        if shipping_date:
-            shipping_date = self._safe_date(shipping_date).strftime('%d.%m.%Y')
-        payment_terms = order.get('payment_terms') or order.get('zahlungsfrist', '')
-        if payment_terms and isinstance(payment_terms, (int, float)):
-            payment_terms = f"{int(payment_terms)} Tage netto"
-        delivery_method = order.get('delivery_method') or order.get('lieferart', '')
-
-        # Translation helpers
-        translations = self._build_translations(language)
-        article_translations = self._build_article_translations(language)
-        finish_map = self._get_finish_map(language)
-        sides_map = self._get_sides_map(language)
-        cliche_label = self._get_cliche_label(language)
-
+        kontext = kontext or {}
+        rpt_aus_anfrage = kontext.get("rpt") or {}
+        sprache = language if language in po_tpl.LANG else "de"
+        t = po_tpl.texte(sprache)
+        lieferant = supplier_data or {}
+        lieferant_id = order.get("supplier_id") or lieferant.get("id")
         primary = PRIMARY_COLOR
+        cd = self._extract_company_display(primary)
+
+        translations = self._build_translations(sprache)
+        article_translations = self._build_article_translations(sprache)
+        finish_map = self._get_finish_map(sprache)
+        sides_map = self._get_sides_map(sprache)
+        cliche_label = esc(self._get_cliche_label(sprache))
+
+        def rpt_preis(preis) -> str:
+            return f"{betrag(preis, sprache)}/1000"
+
         items_html = ""
-        cliche_total = 0.0
         pos_counter = 0
-
-        for item in items:
-            qty_formatted = self._format_number(int(item.get('quantity', 0)))
-
-            cliche_val, cliche_factor = self._cliche_for(item)
-            if cliche_val > 0:
-                cliche_total += cliche_val
-
-            # Build specs
-            specs = self._build_item_specs(
-                item, translations, language, finish_map, sides_map,
-                include_delivery_time=False,
-                show_alternatives=False,
-            )
-
+        positionen = order.get("items") or []
+        for index, item in enumerate(positionen):
+            if not isinstance(item, dict):
+                continue
             pos_counter += 1
-            article_name = self._tr_article(
-                article_translations, language,
-                item.get('article_id', ''), item.get('article_name', ''),
-            )
-            purchase_price = float(item.get('purchase_price_per_1000') or 0)
-            total_price = float(item.get('total_price') or 0)
+            name = esc(self._tr_article(
+                article_translations, sprache,
+                item.get("article_id", ""), item.get("article_name", "")))
 
-            items_html += self._render_position_row(
-                pos_counter, article_name, specs, qty_formatted,
-                betrag(purchase_price, language), betrag(total_price, language), primary,
-                item.get('variant_number'),
+            beschreibung = [f"<div>{name}</div>"] if name else []
+            specs = self._build_item_specs(
+                item, translations, sprache, finish_map, sides_map,
+                include_delivery_time=False, show_alternatives=False,
             )
+            beschreibung += [f"<div>{spec}</div>" for spec in specs]
+            bloecke = ["".join(beschreibung)]
 
+            # RPT: die Angaben an der Position, fuer Altbestand die aus der
+            # Anfrage; nur die des bestellten Lieferanten und die ohne.
+            quelle = item.get("rpt_infos") or rpt_aus_anfrage.get(index) or []
+            rpt_zeilen = []
+            for rpt in rpt_fuer_lieferant(quelle, lieferant_id):
+                teile = rpt_teile(rpt, rpt_preis)
+                if teile:
+                    rpt_zeilen.append(f"<div>{po_tpl.RPT}: {esc(TRENNER.join(teile))}</div>")
+            if rpt_zeilen:
+                bloecke.append(f'<div class="abstand">{"".join(rpt_zeilen)}</div>')
+
+            # Die Notiz fuer den Lieferanten unter der Spezifikation.
+            notiz = item.get("notes")
+            if isinstance(notiz, str) and notiz.strip():
+                bloecke.append(f'<div class="abstand">{esc_multiline(notiz.strip())}</div>')
+
+            items_html += _gutschrift_zeile(
+                pos_counter, _menge_text(item.get("quantity")),
+                esc(item.get("variant_number") or ""), "".join(bloecke),
+                betrag(item.get("purchase_price_per_1000") or 0, sprache),
+                betrag(item.get("total_price") or 0, sprache))
+
+            cliche_val, faktor = self._cliche_for(item)
             if cliche_val > 0:
                 pos_counter += 1
-                items_html += self._render_cliche_row(
-                    pos_counter, cliche_label, article_name, cliche_val, primary, cliche_factor,
-                    sprache=language,
-                )
+                platten = max(int(faktor or 1), 1)
+                items_html += _gutschrift_zeile(
+                    pos_counter, str(platten), "",
+                    f"<div>{cliche_label} {name}</div>",
+                    betrag(cliche_val / platten, sprache), betrag(cliche_val, sprache))
 
-        if cliche_total > 0:
-            net_total += cliche_total
-        # Hier bleiben es bewusst 19 % (AUDIT.md #17 betrifft die Kundenseite):
-        # die Bestellung geht an einen **Lieferanten**. `is_vat_free` steht am
-        # Kunden und sagt ueber den Einkauf nichts aus; ein auslaendischer
-        # Lieferant waere ein Reverse-Charge-Fall, den das System nirgends
-        # erfasst - der waere zu erfinden, nicht zu korrigieren.
-        tax_total = net_total * 0.19
-        gross_total = net_total + tax_total
+        netto, satz, steuer, brutto = bestellsummen(
+            positionen, getattr(self, "_cliche_multipliers", None),
+            steuerfrei=bool(lieferant.get("is_vat_free")))
 
-        return purchase_order_tpl.render(
-            company_info=self.company_info, order=order,
-            supplier_name=supplier_name, supplier_address=supplier_address,
-            supplier_contact=supplier_contact,
-            items_html=items_html, net_total=net_total, tax_total=tax_total,
-            gross_total=gross_total, order_date=order_date,
-            delivery_date=delivery_date, shipping_date=shipping_date,
-            payment_terms=payment_terms, delivery_method=delivery_method,
-            language=language, laufzettel_hinweise=laufzettel_hinweise,
-            primary=primary,
+        # Hinweise aus dem Laufzettel vor den Bemerkungen der Bestellung, im
+        # selben Block: fuer den Lieferanten ist beides dasselbe (5.13).
+        bemerkungen = [esc(h) for h in (laufzettel_hinweise or []) if h]
+        if order.get("notes"):
+            bemerkungen.append(esc_multiline(order.get("notes")))
+
+        zahlungsfrist = order.get("payment_terms") or order.get("zahlungsfrist")
+        if isinstance(zahlungsfrist, (int, float)) and not isinstance(zahlungsfrist, bool):
+            zahlungsfrist = t["days_net"].format(tage=int(zahlungsfrist))
+        kopf = {
+            "datum": esc(_datum_text(order.get("order_date") or order.get("created_at"))),
+            "kundennummer": esc(lieferant.get("customer_number_at_supplier")),
+            "projekt": esc(order.get("project_number")),
+            "liefertermin": esc(_datum_text(order.get("delivery_date") or order.get("liefertermin"))
+                                or t["default_delivery"]),
+            "versanddatum": esc(_datum_text(order.get("shipping_date") or order.get("versanddatum"))),
+            "lieferart": esc(order.get("delivery_method") or order.get("lieferart")
+                             or t["default_method"]),
+            "zahlungsfrist": esc(zahlungsfrist or t["default_payment"]),
+        }
+
+        # Absenderzeile wie Lieferschein und Gutschrift (schon escaped).
+        adresse = " • ".join(filter(None, [cd["company_street"], cd["company_plz_city"]]))
+        trenner = " /" if adresse else ""
+        absenderzeile = f'<span class="firma">{cd["company_name"]}{trenner}</span> {adresse}'.strip()
+
+        return po_tpl.render(
+            sprache=sprache,
+            nummer=esc(order.get("order_number")),
+            kopf=kopf,
+            absenderzeile=absenderzeile,
+            empfaenger_html=self._format_supplier(lieferant, order, t["contact"]),
+            logo_html=cd["logo_html"],
+            items_html=items_html,
+            net_total=betrag(netto, sprache),
+            vat_label=t["vat"].format(satz=f"{satz:g}"),
+            tax_total=betrag(steuer, sprache),
+            gross_total=betrag(brutto, sprache),
+            steuerfrei=bool(lieferant.get("is_vat_free")),
+            bemerkungen_html="<br>".join(bemerkungen),
+            company_info=self.company_info, primary=primary,
         )
 
     @staticmethod
-    def _format_supplier(supplier_data: dict) -> tuple:
-        """Format supplier name, address, and contact"""
-        if not supplier_data:
-            return "Unbekannter Lieferant", "", ""
+    def _ansprechpartner(lieferant: dict) -> dict | None:
+        """Der Ansprechpartner des Lieferanten fuer die Bestellung: der als
+        Hauptkontakt markierte, sonst der mit der Bestelladresse, sonst der
+        einzige. Bei mehreren ohne solche Angabe keiner - geraten wird nicht."""
+        kontakte = [k for k in (lieferant.get("contacts") or []) if isinstance(k, dict)]
+        haupt = [k for k in kontakte if k.get("is_primary")]
+        if haupt:
+            return haupt[0]
+        bestelladresse = (lieferant.get("email_orders") or "").strip().lower()
+        if bestelladresse:
+            passend = [k for k in kontakte
+                       if (k.get("email") or "").strip().lower() == bestelladresse]
+            if len(passend) == 1:
+                return passend[0]
+        return kontakte[0] if len(kontakte) == 1 else None
 
-        # Escapen wie beim Kunden (AUDIT.md #5); die `<br>` unten setzt diese
-        # Funktion selbst und bleiben Markup.
-        supplier_name = esc(
-            supplier_data.get('name', '')
-            or supplier_data.get('company_name', '')
-            or "Unbekannter Lieferant"
-        )
-        addr = supplier_data.get('supplier_address') or {}
-        addr_parts = []
-        if addr.get('street'):
-            addr_parts.append(esc(addr['street']))
-        plz_city = esc(f"{addr.get('postal_code', '')} {addr.get('city', '')}".strip())
-        if plz_city:
-            addr_parts.append(plz_city)
-        if addr.get('country'):
-            addr_parts.append(esc(addr['country']))
-        supplier_address = "<br>".join(addr_parts)
-        supplier_contact = (
-            supplier_data.get('email_orders')
-            or supplier_data.get('email_inquiries')
-            or supplier_data.get('email', '')
-        )
-        return supplier_name, supplier_address, supplier_contact
+    @classmethod
+    def _format_supplier(cls, lieferant: dict, order: dict = None,
+                         label_ansprechpartner: str = "Ansprechpartner") -> str:
+        """Anschrift des Lieferanten fuer das Bestell-PDF, escaped: Name,
+        Strasse, PLZ Ort, Land, darunter der Ansprechpartner."""
+        lieferant = lieferant or {}
+        name = (lieferant.get("name") or lieferant.get("company_name")
+                or (order or {}).get("supplier_name") or "")
+        addr = lieferant.get("supplier_address") or {}
+        zeilen = [esc(name)] if name else []
+        if addr.get("street"):
+            zeilen.append(esc(addr["street"]))
+        ort = f"{addr.get('postal_code', '') or ''} {addr.get('city', '') or ''}".strip()
+        if ort:
+            zeilen.append(esc(ort))
+        if addr.get("country"):
+            zeilen.append(esc(addr["country"]))
+        kontakt = cls._ansprechpartner(lieferant)
+        if kontakt:
+            kontakt_name = " ".join(
+                str(kontakt.get(f) or "").strip() for f in ("first_name", "last_name")).strip()
+            if kontakt_name:
+                zeilen.append(f"{esc(label_ansprechpartner)}: {esc(kontakt_name)}")
+        return "<br>".join(zeilen)
 
     # =====================================================================
     # ORDER CONFIRMATION PDF

@@ -34,6 +34,31 @@ def kunden_artikelnummer(wert) -> Optional[str]:
     return text
 
 
+#: Hoechstlaenge der Notiz fuer den Lieferanten an einer Position.
+POSITIONSNOTIZ_MAX = 2000
+
+
+def positionsnotiz(wert) -> Optional[str]:
+    """Die Notiz fuer den Lieferanten an einer Position, bereinigt - oder ``None``.
+
+    Freier Text, mehrzeilig, aussen bereinigt, hoechstens
+    ``POSITIONSNOTIZ_MAX`` Zeichen; leer heisst "keine". Gedruckt nur auf dem
+    Bestell-PDF unter der Spezifikation (CLAUDE.md 5.5g), escaped und mit
+    ``<br>`` fuer Umbrueche - nicht auf AB, Rechnung und Lieferschein.
+    """
+    if wert is None:
+        return None
+    if not isinstance(wert, str):
+        raise ValueError("Die Notiz für den Lieferanten ist ein Text.")
+    text = wert.strip()
+    if not text:
+        return None
+    if len(text) > POSITIONSNOTIZ_MAX:
+        raise ValueError(
+            f"Die Notiz für den Lieferanten hat höchstens {POSITIONSNOTIZ_MAX} Zeichen.")
+    return text
+
+
 # ============================================================================
 # ALTERNATIVES MODELS
 # ============================================================================
@@ -148,14 +173,25 @@ class InquiryItem(BaseModel):
     
     # Anhänge
     attachments: List[Attachment] = []
-    
+
+    # Notiz fuer den Lieferanten (CLAUDE.md 5.5g). `build_quote_item` traegt
+    # sie ins Angebot, von dort laeuft sie in die Bestellung. Bis 2026-10-21
+    # hatte die Anfrageposition kein solches Feld; eine Eingabe in der
+    # Anfrage-Oberflaeche gibt es nicht.
+    notes: Optional[str] = None
+
     # Dynamic Product Template (Form Builder)
     template_id: Optional[str] = None
     template_version: Optional[int] = None
     template_values: Dict[str, Any] = {}
-    
+
     # Gesamt
     total_price: Optional[float] = None
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def _positionsnotiz(cls, v):
+        return positionsnotiz(v)
 
 
 class SalesInquiry(BaseModel):
@@ -321,7 +357,15 @@ class QuoteItem(BaseModel):
     # steht nur auf dem Lieferschein (CLAUDE.md 5.15). Im Lesemodell ohne
     # Pruefung; die schreibenden Wege pruefen ueber `kunden_artikelnummer`.
     customer_article_number: Optional[str] = None
-    
+
+    # Einkaufswissen, nur auf dem Bestell-PDF (CLAUDE.md 5.5g): die
+    # RPT-Angaben (Wiederholung einer frueheren Bestellung) aus der
+    # Verkaufsanfrage und die Notiz fuer den Lieferanten. Beide laufen mit der
+    # Position Anfrage -> Angebot -> Bestellung. Im Lesemodell ohne Pruefung;
+    # die schreibenden Wege pruefen ueber `positionsnotiz`.
+    rpt_infos: List[RptInfo] = []
+    notes: Optional[str] = None
+
     # Sammelbestellung: Herkunftsdaten
     source_customer_id: Optional[str] = None
     source_customer_name: Optional[str] = None
@@ -477,6 +521,11 @@ class SalesQuoteItemCreate(BaseModel):
     # Artikelnummer des Kunden (nur Lieferschein, CLAUDE.md 5.15)
     customer_article_number: Optional[str] = None
 
+    # Nur fuers Bestell-PDF (CLAUDE.md 5.5g). Hier, damit Duplizieren und die
+    # Kopie fuer eine neue Bestellung beides mitnehmen.
+    rpt_infos: List[RptInfo] = []
+    notes: Optional[str] = None
+
     # Lagerware: Position kommt aus dem eigenen Lager statt aus einer Bestellung
     is_stock_item: bool = False
     stock_article_id: Optional[str] = None
@@ -492,6 +541,11 @@ class SalesQuoteItemCreate(BaseModel):
     @classmethod
     def _kunden_artikelnummer(cls, v):
         return kunden_artikelnummer(v)
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def _positionsnotiz(cls, v):
+        return positionsnotiz(v)
 
 
 class SalesQuoteCreate(BaseModel):

@@ -42,6 +42,7 @@ from .updates import (  # noqa: F401
     entnahme_bedingung,
     filter_update,
     kunden_artikelnummern_pruefen,
+    positionsnotizen_pruefen,
 )
 
 from .permissions import (  # noqa: F401

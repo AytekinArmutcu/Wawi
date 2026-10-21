@@ -19,6 +19,7 @@ from datetime import datetime
 
 from services import template_renderer
 from utils.attachments import attachment_label, filter_attachments_by_file_ids
+from utils.rpt import TRENNER as RPT_TRENNER, rpt_teile
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,18 @@ def _e(wert) -> str:
     if wert is None:
         return ""
     return _html.escape(str(wert))
+
+
+def _rpt_preis_mail(preis) -> str:
+    """Der Preis einer RPT-Angabe in der Einkaufsanfrage-Mail, wie bisher
+    ("30.00 €/1000"). Das Bestell-PDF schreibt ihn in der Belegsprache."""
+    return f"{float(preis):.2f} €/1000"
+
+
+def _rpt_zeile_mail(rpt: dict) -> str:
+    """Eine RPT-Angabe als Mailzeile - Teile und Reihenfolge aus `utils.rpt`,
+    gemeinsam mit dem Bestell-PDF (CLAUDE.md 5.5g)."""
+    return RPT_TRENNER.join(_e(teil) for teil in rpt_teile(rpt, _rpt_preis_mail))
 
 
 # ============================================================================
@@ -721,25 +734,7 @@ class EmailService:
         else:
             filtered = rpt_infos
         
-        lines = []
-        for rpt in filtered:
-            parts = []
-            if rpt.get('order_number'): parts.append(rpt['order_number'])
-            rpt_date = rpt.get('date', '')
-            if rpt_date:
-                if isinstance(rpt_date, datetime):
-                    parts.append(rpt_date.strftime('%d.%m.%Y'))
-                elif isinstance(rpt_date, str):
-                    try:
-                        parts.append(datetime.fromisoformat(rpt_date.replace('Z', '+00:00')).strftime('%d.%m.%Y'))
-                    except (ValueError, TypeError):
-                        parts.append(rpt_date)
-            if rpt.get('quantity'): parts.append(self._format_number(int(rpt['quantity'])))
-            if rpt.get('price_per_1000') or rpt.get('sales_price_per_1000'):
-                price = rpt.get('price_per_1000') or rpt.get('sales_price_per_1000')
-                parts.append(f"{float(price):.2f} €/1000")
-            if parts:
-                lines.append(" – ".join(_e(p) for p in parts))
+        lines = [zeile for zeile in (_rpt_zeile_mail(rpt) for rpt in filtered) if zeile]
         return "<br>".join(lines)
     def _format_staffed_prices(self, pos: dict, language: str = "de") -> str:
         """Format staffed prices as quantities only"""
@@ -1113,32 +1108,8 @@ class EmailService:
             
             if filtered_rpt_infos and len(filtered_rpt_infos) > 0:
                 # Build RPT lines from filtered infos
-                rpt_lines = []
-                for rpt in filtered_rpt_infos:
-                    rpt_parts = []
-                    rpt_order = rpt.get('order_number', '')
-                    rpt_date_raw = rpt.get('date', '')
-                    rpt_qty = rpt.get('quantity', '')
-                    rpt_price = rpt.get('price_per_1000', '') or rpt.get('sales_price_per_1000', '')
-                    
-                    if rpt_order:
-                        rpt_parts.append(rpt_order)
-                    if rpt_date_raw:
-                        if isinstance(rpt_date_raw, datetime):
-                            rpt_parts.append(rpt_date_raw.strftime('%d.%m.%Y'))
-                        elif isinstance(rpt_date_raw, str):
-                            try:
-                                rpt_parts.append(datetime.fromisoformat(rpt_date_raw.replace('Z', '+00:00')).strftime('%d.%m.%Y'))
-                            except (ValueError, TypeError):
-                                rpt_parts.append(rpt_date_raw)
-                    if rpt_qty:
-                        rpt_parts.append(self._format_number(int(rpt_qty)))
-                    if rpt_price:
-                        rpt_parts.append(f"{float(rpt_price):.2f} €/1000")
-                    
-                    if rpt_parts:
-                        rpt_lines.append(" – ".join(_e(p) for p in rpt_parts))
-                
+                rpt_lines = [zeile for zeile in (_rpt_zeile_mail(rpt) for rpt in filtered_rpt_infos)
+                             if zeile]
                 if rpt_lines:
                     rpt_line = "<br>".join(rpt_lines)
             elif not has_any_rpt_info:
@@ -1350,18 +1321,8 @@ class EmailService:
                 filtered_rpt_infos = rpt_infos if has_any_rpt_info else []
             rpt_line = ""
             if filtered_rpt_infos:
-                rpt_lines = []
-                for rpt in filtered_rpt_infos:
-                    rpt_parts = []
-                    if rpt.get('order_number'): rpt_parts.append(rpt['order_number'])
-                    rd = rpt.get('date', '')
-                    if rd:
-                        try: rpt_parts.append(datetime.fromisoformat(str(rd).replace('Z','+00:00')).strftime('%d.%m.%Y'))
-                        except (ValueError, TypeError): rpt_parts.append(str(rd))
-                    if rpt.get('quantity'): rpt_parts.append(self._format_number(int(rpt['quantity'])))
-                    rp = rpt.get('price_per_1000') or rpt.get('sales_price_per_1000')
-                    if rp: rpt_parts.append(f"{float(rp):.2f} €/1000")
-                    if rpt_parts: rpt_lines.append(" – ".join(_e(p) for p in rpt_parts))
+                rpt_lines = [zeile for zeile in (_rpt_zeile_mail(rpt) for rpt in filtered_rpt_infos)
+                             if zeile]
                 if rpt_lines: rpt_line = "<br>".join(rpt_lines)
             article_name = pos.get('article_name', '')
             if article_translations and language != "de":
