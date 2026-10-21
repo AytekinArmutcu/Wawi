@@ -54,7 +54,7 @@ LANG = {
         "toleranz_sonder": "- Sonderregelungen werden in der Artikelbeschreibung ausdrücklich von uns bestätigt",
         "lagerung": "Lagerung/Verarbeitung:",
         "lagerung_zeilen": (
-            "- Unsere Artikel sollten innerhalb von zwölf Monate verarbeitet werden.",
+            "- Unsere Artikel sollten innerhalb von zwölf Monaten verarbeitet werden.",
             "- Die Lagerung/Verarbeitung sollte bei einer Raumtemperatur von 18-20°C "
             "und einer Luftfeuchtigkeit von 40-60 % erfolgen.",
         ),

@@ -244,7 +244,7 @@ def test_angaben_am_seitenende():
         "Mengentoleranzen: - Produktionsware unterhalb 20.000 Stück pro Abmessung: max. -10 / +20 %"
         " - Produktionsware ab 20.000 Stück pro Abmessung: max. -10 / +10 %"
         " - Sonderregelungen werden in der Artikelbeschreibung ausdrücklich von uns bestätigt",
-        "Lagerung/Verarbeitung: - Unsere Artikel sollten innerhalb von zwölf Monate verarbeitet "
+        "Lagerung/Verarbeitung: - Unsere Artikel sollten innerhalb von zwölf Monaten verarbeitet "
         "werden. - Die Lagerung/Verarbeitung sollte bei einer Raumtemperatur von 18-20°C und "
         "einer Luftfeuchtigkeit von 40-60 % erfolgen.",
         "Es gelten unsere allgemeinen Verkaufs-, Lieferungs- und Zahlungsbedingungen.",
