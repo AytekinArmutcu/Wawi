@@ -2162,8 +2162,6 @@ class PDFService:
             gesamtmenge=f"{stueck_text(gesamtmenge)} Stück",
             boxen_gesamt=stueck_text(boxen_gesamt),
             logo_html=cd["logo_html"],
-            company=cd,
-            company_info=self.company_info,
             primary=primary,
         )
 

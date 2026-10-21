@@ -1,7 +1,8 @@
 """Pickliste-PDF (CLAUDE.md 7 „Pickliste-PDF“) - im Aufbau wie die anderen Belege.
 
-Kopf mit Titel „Pickliste – <Datum>“ links und Logo rechts, Tabellenkopf und
-Fusszeile der Rechnung (`invoice.fusszeile`) auf jeder Seite. Je Position:
+Kopf mit Titel „Pickliste – <Datum>“ links und Logo rechts und der
+Tabellenkopf auf jeder Seite; **keine Fusszeile** (Wunsch des Betreibers -
+die Liste ist ein internes Arbeitsblatt). Je Position:
 Kunde (Kd-Nr. darueber), Bestellung, Artikel (Artikelnummer, Produktname,
 Masse, Material mit Staerke, Druck), KW, Boxen (je Box-Zeile „10 × 1.000“,
 darunter „11 Boxen“), Menge, Verpackt, Packart, Status. Am Ende eine
@@ -12,7 +13,6 @@ Bis 2026-10-21 stand hier die Vorlage einer alten „Packing List“
 selbst. Alle Werte kommen escaped bzw. als fertiges HTML aus
 `PDFService.generate_picklist_html`; hier wird nur zusammengesetzt.
 """
-from .invoice import fusszeile
 
 T = {
     "title": "Pickliste",
@@ -49,24 +49,12 @@ def status_zelle(status) -> str:
     return f'<span class="status" style="color:{farbe};">{wort}</span>'
 
 
-def render(*, datum, zeilen_html, gesamtmenge, boxen_gesamt, logo_html,
-           company, company_info, primary):
+def render(*, datum, zeilen_html, gesamtmenge, boxen_gesamt, logo_html, primary):
     """HTML der Pickliste.
 
     ``zeilen_html``: die fertigen ``<tr>`` der Positionen. ``gesamtmenge``
     und ``boxen_gesamt`` sind fertige Texte (Tausenderpunkt).
-    ``company``: die escaped Firmenangaben aus `_extract_company_display`
-    fuer die Fusszeile der Rechnung.
     """
-    fuss = fusszeile(
-        company_name=company.get("company_name", ""),
-        company_street=company.get("company_street", ""),
-        company_plz_city=company.get("company_plz_city", ""),
-        company_phone=company.get("company_phone", ""),
-        company_fax=company.get("company_fax", ""),
-        company_email=company.get("company_email", ""),
-        company_info=company_info, primary=primary,
-    )
     kopf_zellen = "".join(
         f'<th class="{klasse}" style="width: {breite}%;">{T[schluessel]}</th>'
         for schluessel, breite, klasse in SPALTEN
@@ -83,9 +71,8 @@ def render(*, datum, zeilen_html, gesamtmenge, boxen_gesamt, logo_html,
             <style>
                 @page {{
                     size: {SEITE};
-                    margin: 30mm 12mm 34mm 12mm;
+                    margin: 30mm 12mm 14mm 12mm;
                     @top-left {{ content: element(kopf); vertical-align: bottom; width: 100%; }}
-                    @bottom-left {{ content: element(fuss); vertical-align: top; width: 100%; }}
                 }}
                 body {{ font-family: Arial, Helvetica, sans-serif; font-size: 9.5px; line-height: 1.35; color: #111827; margin: 0; padding: 0; }}
                 .kopf {{ position: running(kopf); width: 100%; padding-bottom: 4mm; }}
@@ -93,7 +80,6 @@ def render(*, datum, zeilen_html, gesamtmenge, boxen_gesamt, logo_html,
                 .kopf td {{ vertical-align: bottom; padding: 0; }}
                 .kopf h1 {{ font-size: 20px; font-weight: 700; margin: 0; letter-spacing: 0.3px; }}
                 .kopf .logo {{ text-align: right; }}
-                .fuss {{ position: running(fuss); width: 100%; padding-top: 8px; border-top: 2px solid {primary}; font-size: 7.5px; color: #555; }}
                 .positionen {{ width: 100%; border-collapse: collapse; }}
                 .positionen th {{ text-align: left; font-size: 9.5px; font-weight: 700; padding: 0 4px 3px 4px; border-bottom: 1.5px solid #111827; }}
                 .positionen td {{ padding: 5px 4px 4px 4px; vertical-align: top; border-bottom: 1px solid #e5e7eb; }}
@@ -118,7 +104,6 @@ def render(*, datum, zeilen_html, gesamtmenge, boxen_gesamt, logo_html,
                     <td class="logo">{logo_html}</td>
                 </tr></table>
             </div>
-            <div class="fuss">{fuss}</div>
 
             <table class="positionen">
                 <thead><tr>{kopf_zellen}</tr></thead>

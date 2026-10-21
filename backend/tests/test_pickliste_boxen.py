@@ -252,9 +252,10 @@ def test_vorlage_spalten_boxen_beschreibung_und_summen():
     assert html.count('<tr><td class="r">') == len(pis)
     assert '<tr><td class="r">1</td>' in html
     assert "size: A4 landscape" in html
-    assert "<thead>" in html and "running(kopf)" in html and "running(fuss)" in html
-    # Fusszeile der Rechnung
-    assert "IBAN: DE00 1111" in html and "Geschäftsführer: Chefin" in html
+    assert "<thead>" in html and "running(kopf)" in html
+    # Keine Fusszeile (Wunsch des Betreibers): weder Running Element noch Bankdaten
+    assert "running(fuss)" not in html
+    assert "IBAN: DE00 1111" not in html and "Geschäftsführer: Chefin" not in html
     # Artikel: Nummer, Name, genau Masse / Material mit Staerke / Druck
     assert "1234567" in text and "Flachbeutel" in text
     assert "100 x 250 mm" in text

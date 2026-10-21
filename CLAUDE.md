@@ -4179,8 +4179,9 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Reihenfolge der Datenbank.
   - **Aufbau:** A4 quer (neun Spalten mit Beschreibungszeilen passen hochkant
     nur gedrängt). Kopf „Pickliste – TT.MM.JJJJ“ (deutsche Zeit,
-    `utils/liefertermine.deutsche_zeit`) links und Logo rechts, Tabellenkopf
-    und die Fußzeile der Rechnung (`invoice.fusszeile`) auf jeder Seite.
+    `utils/liefertermine.deutsche_zeit`) links und Logo rechts und der
+    Tabellenkopf auf jeder Seite. **Keine Fußzeile** (Entscheidung des
+    Betreibers): die Pickliste ist ein internes Arbeitsblatt.
   - **Spalten:** Nr. (laufende Nummer der gedruckten Zeile, keine Kennung –
     bei 100 Positionen soll die 18. auf Anhieb zu finden sein) · Kd-Nr. /
     Kunde (zwei Zeilen) · Bestellung · Artikel
