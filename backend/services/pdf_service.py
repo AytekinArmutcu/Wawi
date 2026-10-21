@@ -158,6 +158,38 @@ def _zahl(value):
         return None
 
 
+# =========================================================================
+# GUTSCHRIFT (CLAUDE.md 5.6d)
+# =========================================================================
+
+def _rechnungsposition(item: dict, positionen: list):
+    """Die Rechnungsposition, aus der eine Gutschriftsposition entstand.
+
+    Ueber den Verweis `invoice_item_id`, den der Gutschrift-Dialog setzt;
+    zeigt er ins Leere, gibt es keine. Altbestand ohne Verweis: nur bei
+    genau einer Position mit gleichem Produktnamen und gleicher
+    Artikelnummer - geraten wird nicht.
+    """
+    ref = item.get("invoice_item_id")
+    if ref:
+        return next((p for p in positionen if p.get("id") == ref), None)
+    name = item.get("article_name") or ""
+    if not name:
+        return None
+    treffer = [p for p in positionen
+               if (p.get("article_name") or "") == name
+               and (p.get("article_number") or "") == (item.get("article_number") or "")]
+    return treffer[0] if len(treffer) == 1 else None
+
+
+def _gutschrift_zeile(pos: int, menge: str, artnr: str, bezeichnung: str,
+                      preis: str, gesamt: str) -> str:
+    """Eine Zeile der Gutschrift: Pos., Menge, Art.-Nr., Bezeichnung,
+    Preis/1.000, Gesamtpreis - alles schon escaped bzw. formatiert."""
+    return (f'<tr><td>{pos}</td><td class="r">{menge}</td><td class="artnr">{artnr}</td>'
+            f'<td>{bezeichnung}</td><td class="r">{preis}</td><td class="r">{gesamt}</td></tr>')
+
+
 class PDFService:
     """Centralized PDF generation service"""
 
@@ -297,29 +329,6 @@ class PDFService:
     # SHARED FORMATTING HELPERS
     # =====================================================================
 
-    def _base_styles(self, primary_color: str = "#2563eb") -> str:
-        """Common CSS styles for all PDF documents"""
-        return f"""
-            @page {{ margin: 2cm; }}
-            body {{ font-family: 'Arial', sans-serif; font-size: 11pt; line-height: 1.4; color: #333; }}
-            .header {{ display: flex; justify-content: space-between; margin-bottom: 30px; }}
-            .company-info {{ flex: 1; }}
-            .company-info h1 {{ color: {primary_color}; font-size: 18pt; margin: 0 0 10px 0; }}
-            .document-info {{ text-align: right; flex: 1; }}
-            .document-title {{ font-size: 24pt; font-weight: bold; color: {primary_color}; margin-bottom: 20px; }}
-            .address-box {{ margin: 30px 0; padding: 20px; background-color: #f8fafc; border-left: 4px solid {primary_color}; }}
-            .items-table {{ width: 100%; border-collapse: collapse; margin: 30px 0; }}
-            .items-table th {{ background-color: {primary_color}; color: white; padding: 12px; text-align: left; }}
-            .items-table td {{ padding: 8px; border-bottom: 1px solid #eee; }}
-            .totals {{ float: right; margin-top: 20px; }}
-            .totals table {{ border-collapse: collapse; }}
-            .totals td {{ padding: 8px 12px; }}
-            .totals .total-row {{ font-weight: bold; font-size: 12pt; background-color: #f8fafc; }}
-            .footer {{ margin-top: 50px; padding-top: 20px; border-top: 1px solid #eee; font-size: 9pt; color: #666; clear: both; }}
-            .payment-info {{ margin: 30px 0; padding: 15px; background-color: #fef3c7; border-left: 4px solid #f59e0b; }}
-            .notes {{ margin-top: 20px; padding: 15px; background-color: #f8fafc; border-radius: 4px; }}
-        """
-
     def _format_customer(self, customer_data: dict) -> tuple:
         """Format customer name and address"""
         if not customer_data:
@@ -396,34 +405,6 @@ class PDFService:
 
         html += "</tbody></table>"
         return html
-
-    def _company_header(self) -> str:
-        """Generate company header HTML"""
-        return f"""
-            <div class="company-info">
-                <h1>{self.company_info['name']}</h1>
-                <p>
-                    {self.company_info['address']}<br>
-                    {self.company_info['city']}<br>
-                    {f"Tel: {self.company_info['phone']}<br>" if self.company_info.get('phone') else ''}
-                    {f"E-Mail: {self.company_info['email']}<br>" if self.company_info.get('email') else ''}
-                    {f"Web: {self.company_info['website']}" if self.company_info.get('website') else ''}
-                </p>
-            </div>
-        """
-
-    def _company_footer(self) -> str:
-        """Generate company footer HTML"""
-        return f"""
-            <div class="footer">
-                <p><strong>{self.company_info['name']}</strong></p>
-                <p>{self.company_info['address']} | {self.company_info['city']}
-                    {f" | Tel: {self.company_info['phone']}" if self.company_info.get('phone') else ''}
-                    {f" | {self.company_info['email']}" if self.company_info.get('email') else ''}
-                </p>
-                {f"<p>USt-IdNr.: {self.company_info['tax_number']}</p>" if self.company_info.get('tax_number') else ''}
-            </div>
-        """
 
     # =====================================================================
     # SHARED TRANSLATION & SPEC HELPERS
@@ -956,79 +937,174 @@ class PDFService:
     # CREDIT NOTE PDF
     # =====================================================================
 
-    def generate_credit_note_html(self, credit_note: dict, customer_data: dict = None) -> str:
-        """Generate HTML for credit note PDF"""
-        from .templates import credit_note as credit_note_tpl
-        from utils.tax import build_tax_groups, totals_from_groups
-        customer_name, customer_address = self._format_customer(customer_data)
-        items = credit_note.get('items', [])
-        credit_note_date = self._safe_date(
-            credit_note.get('credit_note_date') or credit_note.get('credit_date')
-            or credit_note.get('created_at')
-        )
+    def generate_credit_note_html(self, credit_note: dict, customer_data: dict = None,
+                                  kontext: dict = None) -> str:
+        """HTML der Gutschrift "Rechnungskorrektur" (CLAUDE.md 5.6d).
 
-        # `net_amount`/`tax_amount`/`gross_amount` sind Pydantic-Properties und
-        # stehen deshalb NICHT im gespeicherten Dokument – die Gutschrift zeigte
-        # damit in jeder Zeile 0,00 €. Gerechnet wird jetzt wie auf der Rechnung.
+        ``kontext`` baut der Router (`routes/invoices.py::_gutschrift_kontext`):
+        ``rechnung`` (die Rechnung der Gutschrift: Nummer, Datum,
+        Lieferbedingung, Positionen), ``produkte`` (nach ID, fuer die
+        Warennummer) und ``bestellmengen`` (``{invoice_item_id: Menge}`` aus
+        der AB, `helpers.bestellmengen_der_rechnung`). Ohne Kontext entsteht
+        der Beleg trotzdem, nur ohne diese Angaben. Alle Werte sind roh,
+        escaped wird hier.
+
+        **Betraege wie auf der Rechnung, Vorzeichen nur in der Anzeige.**
+        Zeilen ueber `invoice_line_amounts`/`transport_lines`, Summen ueber
+        `utils/tax` - dieselben Stellen wie die ZUGFeRD-XML der Gutschrift,
+        die positiv bleibt. Das Minus setzt die Vorlage.
+        """
+        from .templates import credit_note as cn_tpl
+        from utils.tax import build_tax_groups, totals_from_groups
+
+        kontext = kontext or {}
+        rechnung = kontext.get("rechnung") or {}
+        produkte = kontext.get("produkte") or {}
+        bestellmengen = kontext.get("bestellmengen") or {}
+        primary = PRIMARY_COLOR
+        cd = self._extract_company_display(primary)
+        customer_name, customer_address = self._format_customer(customer_data)
+        kunde = customer_data or {}
+
+        translations = self._build_translations("de")
+        finish_map = self._get_finish_map("de")
+        sides_map = self._get_sides_map("de")
+
+        rechnungsnummer = (rechnung.get("invoice_number")
+                           or credit_note.get("original_invoice_number") or "")
+        rechnungsdatum = _datum_text(rechnung.get("invoice_date") or rechnung.get("created_at"))
+        bezug = esc(f"{rechnungsnummer} v. {rechnungsdatum}" if rechnungsdatum else rechnungsnummer)
+        rechnungspositionen = [p for p in rechnung.get("items") or [] if isinstance(p, dict)]
+
         items_html = ""
         tax_lines = []
-        for item in items:
-            net, cliche, factor = invoice_line_amounts(
+        pos_counter = 0
+        for item in credit_note.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            # Betraege allein aus der Gutschriftsposition - wie die XML.
+            net, cliche, _faktor = invoice_line_amounts(
                 item, getattr(self, '_cliche_multipliers', None)
             )
             tax_lines.append({'net': net, 'tax_rate': item.get('tax_rate')})
-            name = esc(item.get('article_name') or item.get('description', ''))
-            items_html += f"""
-                <tr>
-                    <td>{name}</td>
-                    <td style="text-align: center;">{self._format_number(int(float(item.get('quantity', 0) or 0)))}</td>
-                    <td style="text-align: right;">{betrag(item.get('price_per_1000'))}</td>
-                    <td style="text-align: right;">{float(item.get('tax_rate', 19) or 0):.0f}%</td>
-                    <td style="text-align: right; font-weight: bold;">{betrag(net)}</td>
-                </tr>
-            """
             if cliche > 0:
-                suffix = f" (Faktor {factor})" if factor > 1 else ""
                 tax_lines.append({'net': cliche, 'tax_rate': item.get('tax_rate')})
-                items_html += f"""
-                <tr>
-                    <td>Klischeekosten pro Farbe zu {name}{suffix}</td>
-                    <td style="text-align: center;">1</td>
-                    <td style="text-align: right;">{betrag(cliche)}</td>
-                    <td style="text-align: right;">{float(item.get('tax_rate', 19) or 0):.0f}%</td>
-                    <td style="text-align: right; font-weight: bold;">{betrag(cliche)}</td>
-                </tr>
-            """
+
+            rpos = _rechnungsposition(item, rechnungspositionen)
+            # Die Beschreibung darf auf die Rechnungsposition zurueckgreifen
+            # (Altbestand trug keine Spezifikation), die Betraege nie.
+            daten = {**(rpos or {}),
+                     **{k: v for k, v in item.items() if v not in (None, "", [], {})}}
+            name = esc(daten.get("article_name") or "")
+            pos_counter += 1
+
+            bloecke = [f"<div>Gutschrift zu unserer Rechnung {bezug}</div>"]
+            beschreibung = [f"<div>{name}</div>"] if name else []
+            specs = self._build_item_specs(
+                daten, translations, "de", finish_map, sides_map,
+                include_delivery_time=False, show_alternatives=False,
+                include_weight=False,
+            )
+            if specs:
+                beschreibung += [f"<div>{spec}</div>" for spec in specs]
+            elif daten.get("description"):
+                beschreibung.append(f"<div>{esc_multiline(daten.get('description'))}</div>")
+            # Bestellt ist, was in der AB steht, nicht die (oft gelieferte)
+            # Menge der Rechnungsposition. Ohne Zuordnung keine Zeile.
+            bestellmenge = bestellmengen.get((rpos or {}).get("id"))
+            if bestellmenge:
+                beschreibung.append(f"<div>Bestellmenge: {_menge_text(bestellmenge)} Stück</div>")
+            if beschreibung:
+                bloecke.append(f'<div class="abstand">{"".join(beschreibung)}</div>')
+
+            laut_rechnung = item.get("invoiced_quantity")
+            tatsaechlich = item.get("actual_quantity")
+            if laut_rechnung is not None and tatsaechlich is not None:
+                bloecke.append(
+                    '<div class="abstand">'
+                    f"<div>Liefermenge laut Rechnung: {_menge_text(laut_rechnung)} Stück</div>"
+                    f"<div>tatsächliche Liefermenge: {_menge_text(tatsaechlich)} Stück</div>"
+                    "</div>")
+
+            kunden_nr = daten.get("customer_article_number")
+            if kunden_nr:
+                bloecke.append(f'<div class="abstand">Art.Nr.: {esc(kunden_nr)}</div>')
+
+            gewicht = _zahl(daten.get("weight_per_1000"))
+            warennr = (produkte.get(daten.get("article_id")) or {}).get("customs_tariff_number")
+            block = []
+            if gewicht:
+                block.append(f"<div>Nettogewicht/1.000 Stück: {esc(masszahl(gewicht))} kg</div>")
+            if warennr:
+                block.append(f"<div>Warennummer: {esc(warennr)}</div>")
+            if block:
+                bloecke.append(f'<div class="abstand">{"".join(block)}</div>')
+
+            items_html += _gutschrift_zeile(
+                pos_counter, cn_tpl.minus_menge(item.get("quantity")),
+                esc(daten.get("article_number") or ""), "".join(bloecke),
+                money_de(item.get("price_per_1000")), cn_tpl.minus_betrag(net))
+
+            if cliche > 0:
+                pos_counter += 1
+                items_html += _gutschrift_zeile(
+                    pos_counter, cn_tpl.minus_menge(1), "",
+                    f"<div>Klischeekosten pro Farbe zu {name}</div>",
+                    money_de(cliche), cn_tpl.minus_betrag(cliche))
 
         # Die Fracht wird mit gutgeschrieben, aufgeteilt wie auf der Rechnung.
+        anbieter = credit_note.get("transport_provider")
         for fracht in transport_lines(credit_note.get('transport_costs'), tax_lines):
             tax_lines.append({'net': fracht['net'], 'tax_rate': fracht['tax_rate']})
-            items_html += f"""
-                <tr>
-                    <td>{esc(fracht['name'])}</td>
-                    <td style="text-align: center;">1</td>
-                    <td style="text-align: right;">{betrag(fracht['net'])}</td>
-                    <td style="text-align: right;">{float(fracht['tax_rate'] or 0):.0f}%</td>
-                    <td style="text-align: right; font-weight: bold;">{betrag(fracht['net'])}</td>
-                </tr>
-            """
+            pos_counter += 1
+            items_html += _gutschrift_zeile(
+                pos_counter, cn_tpl.minus_menge(1), "",
+                f"<div>{esc(fracht['name'])}</div>"
+                + (f"<div>{esc(anbieter)}</div>" if anbieter else ""),
+                money_de(fracht['net']), cn_tpl.minus_betrag(fracht['net']))
 
-        net_total, tax_total, gross_total = totals_from_groups(
-            build_tax_groups(tax_lines, customer_data)
-        )
+        tax_groups = build_tax_groups(tax_lines, customer_data)
+        net_total, _tax_total, gross_total = totals_from_groups(tax_groups)
 
-        reason = credit_note.get('reason', '')
-        if hasattr(reason, 'value'):
-            reason = reason.value
+        # Steuerzeilen wie auf der Rechnung: je Gruppe Beschriftung und
+        # Steuerbetrag, Befreiungen als Hinweis darunter.
+        tax_rows_html = ""
+        tax_notes = []
+        for group in tax_groups:
+            tax_rows_html += (f"<tr><td>{esc(group.case.label)}</td>"
+                              f'<td class="r">{cn_tpl.minus_betrag(group.tax_amount)}</td></tr>')
+            if group.case.is_exempt and group.case.exemption_reason:
+                tax_notes.append(group.case.exemption_reason)
+        tax_notes_html = ""
+        if tax_notes:
+            tax_notes_html = ('<div class="hinweise">'
+                              + "<br>".join(esc(n) for n in tax_notes) + "</div>")
 
-        return credit_note_tpl.render(
-            base_styles=self._base_styles("#059669"),
-            company_header=self._company_header(),
-            company_footer=self._company_footer(),
-            credit_note=credit_note, customer_name=customer_name,
-            customer_address=customer_address,
-            items_html=items_html, net_total=net_total, tax_total=tax_total,
-            gross_total=gross_total, credit_note_date=credit_note_date, reason=reason
+        # Absenderzeile wie Lieferschein und Mahnbrief: Firmenname in der
+        # Markenfarbe, dahinter Strasse und Ort (schon escaped).
+        adresse = " • ".join(filter(None, [cd["company_street"], cd["company_plz_city"]]))
+        trenner = " /" if adresse else ""
+        absenderzeile = f'<span class="firma">{cd["company_name"]}{trenner}</span> {adresse}'.strip()
+
+        begruendung = credit_note.get("reason_description")
+
+        return cn_tpl.render(
+            nummer=esc(credit_note.get("credit_note_number")),
+            datum=esc(_datum_text(credit_note.get("credit_note_date") or credit_note.get("credit_date")
+                                  or credit_note.get("created_at"))),
+            bezug=bezug,
+            kunden_nr=esc(kunde.get("customer_number")),
+            ust_nr=esc(kunde.get("vat_id") or kunde.get("tax_number")),
+            absenderzeile=absenderzeile,
+            customer_name=customer_name, customer_address=customer_address,
+            logo_html=cd["logo_html"],
+            items_html=items_html,
+            begruendung_html=esc_multiline(begruendung) if begruendung else "",
+            lieferung=esc(rechnung.get("delivery_terms")),
+            zahlungsart=esc(cn_tpl.ZAHLUNGSART.get(credit_note.get("settlement_type") or "", "")),
+            net_total=net_total, tax_rows_html=tax_rows_html, gross_total=gross_total,
+            tax_notes_html=tax_notes_html,
+            company=cd, company_info=self.company_info, primary=primary,
         )
 
     # =====================================================================

@@ -55,7 +55,8 @@ from .sample import (
 # Invoice Models
 from .invoice import (
     InvoiceItem, InvoiceItemCreate, InvoiceResponse, Invoice, InvoiceCreate,
-    CreditNote, CreditNoteCreate, DunningProcess, DunningProcessCreate, DunningRun,
+    CreditNote, CreditNoteCreate, CreditNoteItem, CreditNoteItemCreate,
+    DunningProcess, DunningProcessCreate, DunningRun,
     CommissionPartner, CommissionPartnerCreate,
     Commission, CommissionCreate
 )
@@ -134,7 +135,8 @@ __all__ = [
 
     # Invoice
     'InvoiceItem', 'InvoiceItemCreate', 'InvoiceResponse', 'Invoice', 'InvoiceCreate',
-    'CreditNote', 'CreditNoteCreate', 'DunningProcess', 'DunningProcessCreate', 'DunningRun',
+    'CreditNote', 'CreditNoteCreate', 'CreditNoteItem', 'CreditNoteItemCreate',
+    'DunningProcess', 'DunningProcessCreate', 'DunningRun',
     'CommissionPartner', 'CommissionPartnerCreate',
     'Commission', 'CommissionCreate',
     

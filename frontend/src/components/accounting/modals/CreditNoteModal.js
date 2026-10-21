@@ -1,5 +1,6 @@
 import React from 'react';
 import { Trash2 } from 'lucide-react';
+import { differenzVorschlag, positionsbetrag, rechnungspositionZu } from './gutschriftPositionen';
 
 const creditNoteReasons = [
   { value: 'cancellation', label: 'Stornierung' },
@@ -12,14 +13,29 @@ const creditNoteReasons = [
 const CreditNoteModal = ({ selectedInvoice, creditNoteData, setCreditNoteData, onSubmit, onClose }) => {
   const items = creditNoteData.items || [];
 
+  // Die Rechnungsposition zu einer Zeile – über den Verweis, damit das
+  // Entfernen einer Zeile die Höchstmenge nicht verschiebt.
+  const origItemOf = (item, idx) => rechnungspositionZu(item, selectedInvoice.items, idx);
+  const maxQtyOf = (item, idx) => {
+    const orig = origItemOf(item, idx);
+    return orig ? orig.quantity : Infinity;
+  };
+
   const updateItem = (index, field, value) => {
     const updated = items.map((item, i) => {
       if (i !== index) return item;
       const newItem = { ...item, [field]: value };
+      if (field === 'invoiced_quantity' || field === 'actual_quantity') {
+        // Sind beide Liefermengen gefüllt, wird die Differenz als Menge
+        // vorgeschlagen; ändern lässt sie sich danach wie bisher.
+        const vorschlag = differenzVorschlag(newItem);
+        if (vorschlag !== null) {
+          newItem.quantity = Math.min(vorschlag, maxQtyOf(item, i));
+          newItem.total_price = positionsbetrag(newItem.quantity, newItem.price_per_1000);
+        }
+      }
       if (field === 'quantity' || field === 'price_per_1000') {
-        const qty = field === 'quantity' ? parseFloat(value) || 0 : parseFloat(newItem.quantity) || 0;
-        const p1000 = field === 'price_per_1000' ? parseFloat(value) || 0 : parseFloat(newItem.price_per_1000) || 0;
-        newItem.total_price = parseFloat(((qty / 1000) * p1000).toFixed(2));
+        newItem.total_price = positionsbetrag(newItem.quantity, newItem.price_per_1000);
       }
       return newItem;
     });
@@ -91,10 +107,11 @@ const CreditNoteModal = ({ selectedInvoice, creditNoteData, setCreditNoteData, o
                   </thead>
                   <tbody className="divide-y">
                     {items.map((item, idx) => {
-                      const origItem = (selectedInvoice.items || [])[idx];
-                      const maxQty = origItem ? origItem.quantity : Infinity;
+                      const origItem = origItemOf(item, idx);
+                      const maxQty = maxQtyOf(item, idx);
                       return (
-                        <tr key={idx} className="hover:bg-gray-50/50">
+                        <React.Fragment key={item.invoice_item_id || `pos-${idx}`}>
+                        <tr className="hover:bg-gray-50/50">
                           <td className="p-2">
                             <div className="text-sm font-medium">{item.article_name || '-'}</div>
                             {item.description && <div className="text-xs text-gray-500 truncate max-w-[200px]">{item.description}</div>}
@@ -136,6 +153,30 @@ const CreditNoteModal = ({ selectedInvoice, creditNoteData, setCreditNoteData, o
                             )}
                           </td>
                         </tr>
+                        {/* Liefermengen – stehen nur auf dem Gutschrift-PDF (CLAUDE.md §5.6d) */}
+                        <tr className="border-t-0">
+                          <td colSpan={6} className="px-2 pb-2 pt-0">
+                            <div className="flex flex-wrap gap-4 text-xs text-gray-600">
+                              <label className="flex items-center gap-2">
+                                Liefermenge laut Rechnung
+                                <input type="number" min="0" step="1"
+                                  value={item.invoiced_quantity ?? ''}
+                                  onChange={(e) => updateItem(idx, 'invoiced_quantity', e.target.value)}
+                                  className="w-28 border rounded p-1 text-right text-sm font-mono"
+                                  data-testid={`credit-item-invoiced-qty-${idx}`} />
+                              </label>
+                              <label className="flex items-center gap-2">
+                                tatsächliche Liefermenge
+                                <input type="number" min="0" step="1"
+                                  value={item.actual_quantity ?? ''}
+                                  onChange={(e) => updateItem(idx, 'actual_quantity', e.target.value)}
+                                  className="w-28 border rounded p-1 text-right text-sm font-mono"
+                                  data-testid={`credit-item-actual-qty-${idx}`} />
+                              </label>
+                            </div>
+                          </td>
+                        </tr>
+                        </React.Fragment>
                       );
                     })}
                   </tbody>

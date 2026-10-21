@@ -1947,6 +1947,127 @@ Profil), `test_pdf_escaping::test_mahnung`, `test_belegbetraege`,
 `accounting/DunningTab.test.jsx`, `accounting/dunning/*.test.*`,
 `settings/ProfilePage.test.jsx`.
 
+### 5.6d Gutschrift-PDF „Rechnungskorrektur“
+
+Seit 2026-10-20 folgt `GET /api/credit-notes/{id}/pdf` dem Muster der
+Betreiberin („RG 475995 KD 7050“). Vorher war die Gutschrift ein eigenes
+grünes Layout ohne Spezifikation, mit dem rohen Schlüssel „cancellation“ als
+Grund und positiven Beträgen. Vorlage `services/templates/credit_note.py`,
+gebaut von `PDFService.generate_credit_note_html(credit_note, kunde, kontext)`;
+den Kontext lädt `routes/invoices._gutschrift_kontext` (die Rechnung der
+Gutschrift und die Produkte der Positionen in einem `$in`). Die ZUGFeRD-Hülle
+(TypeCode 381, §5.6) ist unverändert, nur das HTML ist neu. Einen Mailversand
+der Gutschrift gibt es nicht.
+
+**Aufbau wie die Rechnung:** Logo rechts oben (Running Element, auf jeder
+Seite), unterstrichene Absenderzeile „Firma / Straße • PLZ Ort“ (Firmenname
+in der Markenfarbe), Rechnungsanschrift des Kunden (`_format_customer` wie die
+Rechnung), „RECHNUNGSKORREKTUR“ und drei umrandete Kästen
+(`services/templates/kaesten.py`, gemeinsam mit dem Lieferschein):
+
+| Kasten | Inhalt |
+|---|---|
+| 1 | Gutschrifts-Nr., Gutschrift-Datum (`credit_date`, sonst `created_at`) |
+| 2 | mittig „zu unserer Rechnung“, darunter „{Rechnungsnummer} v. {Rechnungsdatum}“ |
+| 3 | Kunden-Nr. (`customer_number`), USt-Nr. (`vat_id`, sonst `tax_number` des Kunden) |
+
+Tabelle Pos. / Menge / Art.-Nr. / Artikelbezeichnung / Preis/1.000 /
+Gesamtpreis im `thead` (wiederholt sich je Seite). Die Bezeichnung je Position:
+
+1. „Gutschrift zu unserer Rechnung {Nr} v. {Datum}“
+2. Produktname, die Spezifikation **wie auf der Rechnung** (`_build_item_specs`,
+   deutsch, mit Template-Werten, `include_weight=False`) und „Bestellmenge:
+   N Stück“ aus der AB-Position (siehe unten) – nicht die Menge der
+   Rechnungsposition, die ist bei Rechnungen aus Lieferschein und Warenausgang
+   die gelieferte
+3. „Liefermenge laut Rechnung“ und „tatsächliche Liefermenge“ – nur wenn
+   beide gesetzt sind
+4. „Art.Nr.: {Kunden-Artikelnummer}“ – nur wenn gesetzt
+5. „Nettogewicht/1.000 Stück“ (`weight_per_1000`, `masszahl`) und
+   „Warennummer“ (`customs_tariff_number` des Produkts)
+
+Keine Chargennummer. Klischee- und Frachtzeile wie bisher als eigene
+Positionen. Darunter die freie Begründung (`reason_description`), dann das
+Seitenende: „Das Leistungsdatum entspricht dem Rechnungsdatum.“, „Lieferung:“
+(`delivery_terms` der Rechnung, leer „------------“), „Zahlungsart:“ aus
+`settlement_type` („Zur Verrechnung“ / „Auszahlung“, leer ebenfalls der
+Strich), AGB-Satz und Eigentumsvorbehalt, rechts Nettobetrag, die
+Steuergruppen wie auf der Rechnung (samt Befreiungshinweis) und „Endbetrag“
+fett mit Doppellinie. Fußzeile: die der Rechnung
+(`services/templates/invoice.fusszeile`, keine zweite Variante), als Running
+Element im Seitenrand. Alles escaped.
+
+- **Kein Grund auf dem PDF.** `reason` (cancellation, return …) steht nur in
+  der Oberfläche, in Worten (`CreditNotesTab.reasonLabels`).
+- **Negativ nur in der Anzeige.** Gespeichert bleiben Mengen und Beträge
+  positiv – die ZUGFeRD-Gutschrift führt sie so. Erst die Vorlage setzt das
+  Minus (`credit_note.minus_betrag`, `minus_menge`): Menge („-200“, in Stück),
+  Gesamtpreis, Nettobetrag, MwSt und Endbetrag; der Preis je 1.000 bleibt
+  positiv. Beträge mit „EUR“ wie auf der Rechnung (`money_de`), null ohne
+  Vorzeichen. Zeilen über `invoice_line_amounts`/`transport_lines`, Summen
+  über `utils/tax` – dieselben Stellen wie die XML, nie selbst gerechnet.
+- **Bestellmenge aus der AB.** Die Gutschriftsposition trägt die
+  gutgeschriebene Menge; ihre Rechnungsposition findet das PDF über
+  `invoice_item_id`, den der Dialog setzt (zeigt er ins Leere: keine
+  Bestellmenge). Altbestand ohne Verweis: nur eine eindeutige Position mit
+  gleichem Produktnamen und gleicher Artikelnummer. Die Beschreibung darf
+  dort Spezifikation, Gewicht und Kunden-Artikelnummer nachschlagen (der alte
+  Dialog kopierte nur Name, Menge und Preis), die Beträge nie.
+  Die Menge selbst liefert `helpers/confirmations.bestellmengen_der_rechnung(db,
+  rechnung)` → ``{invoice_item_id: Menge}`` (im Kontext als `bestellmengen`):
+  AB der Rechnung (`order_confirmation_id`), ohne sie das Angebot
+  (`sales_quote_id`); je Rechnungsposition die Vorgangsposition über
+  `quote_position_number`, sonst `position_number`, sonst die `article_id`,
+  jeweils nur eindeutig; Menge über `effective_quantity` (freigegebene
+  Staffel). Keine Zuordnung → keine Zeile, **kein** Rückfall auf die
+  Rechnungsmenge. Rechnungspositionen tragen heute keine Positionsnummer,
+  in der Praxis greift also die `article_id`: zwei Positionen desselben
+  Produkts bekommen keine Bestellmenge. Der Helfer ist für weitere Belege
+  gedacht (Storno-Rechnung), deshalb nicht im `pdf_service`.
+
+**Positionsmodell der Gutschrift** `CreditNoteItem(InvoiceItem)` bzw.
+`CreditNoteItemCreate(InvoiceItemCreate)` in `models/invoice.py` – die Rechnung
+bekommt die Felder nicht:
+
+| Feld | Regel |
+|---|---|
+| `invoiced_quantity` „Liefermenge laut Rechnung“ | ganze Zahl ≥ 0, optional (`liefermenge`): leer → `None`, Ziffern als Text gelten, Kommazahl, negativ, Wahrheitswert oder sonstiger Text → 422 |
+| `actual_quantity` „tatsächliche Liefermenge“ | dito |
+| `invoice_item_id` | Verweis auf die Rechnungsposition, nur gespeichert |
+
+**Dialog** (`accounting/modals/CreditNoteModal.js`): die Positionen baut
+`modals/gutschriftPositionen.gutschriftPosition` aus der Rechnung über
+`OutgoingInvoicesTab.POSITIONSFELDER` (dieselbe Liste wie das
+Rechnungsformular, samt Spezifikation, Template-Werten, Produkt und
+Kunden-Artikelnummer) plus Verweis. Je Position „Liefermenge laut Rechnung“
+(vorbelegt mit der Menge der Rechnungsposition, wenn sie ganzzahlig ist) und
+„tatsächliche Liefermenge“ (leer). Sind beide gefüllt, schlägt der Dialog die
+Differenz als Menge vor (nie negativ, höchstens die Menge der
+Rechnungsposition); änderbar bleibt sie. Leere Felder gehen als `null`
+(`gutschriftNutzlast`). Die Höchstmenge je Zeile hängt am Verweis, nicht mehr
+an der Stelle in der Liste – nach dem Entfernen einer Zeile verrutschte sie.
+
+**Kunden-Artikelnummer bis zur Rechnungsposition** (§5.15):
+`customer_article_number` steht an `InvoiceItem`/`InvoiceItemCreate` (Prüfung
+wie an der Angebotsposition, `models/sales.kunden_artikelnummer`). Die beiden
+Vorbelegungen übernehmen sie aus der AB-Position, die automatische Rechnung
+(`warehouse._kunden_artikelnummer`) aus der AB-Position vor der
+Angebotsposition (auf der AB nachtragbar). Das Rechnungsformular führt sie in
+`POSITIONSFELDER` und beim Bearbeiten. **Nicht** auf dem Rechnungs-PDF.
+`PUT /invoices/{id}` (freier Rumpf) bereinigt sie je Position wie die `PUT`s
+von Angebot und AB (`helpers.kunden_artikelnummern_pruefen`, vorher
+`sales._kunden_artikelnummern`; zu lang oder kein Text → 422 mit `loc`).
+Bekannte Lücke: `handleEdit` des Rechnungsformulars übernimmt weiter nur einen
+Teil der Positionsfelder (keine Template-Werte, keine Optik); eine bearbeitete
+Rechnung verliert sie, und die Gutschrift sieht sie dann nicht.
+
+Tests: `tests/test_gutschrift_pdf.py` (Vorlage, Reihenfolge, Bestellmenge aus der AB, Liefermengen,
+negative Anzeige, Summen aus `utils/tax`, Steuerbefreiung, Klischee und
+Fracht, Zahlungsart, Begründung, Escaping, Altbestand; Modelle; die Wege der
+Kunden-Artikelnummer; XML und PDF/A positiv; API mit PDF-Text über PyPDF2),
+`test_belegbetraege`, `accounting/modals/gutschriftPositionen.test.js`,
+`accounting/modals/CreditNoteModal.test.jsx`.
+
 ### 5.7 DATEV-Export
 
 Buchhaltung → **DATEV-Export**: Zeitraum wählen, Vorschau prüfen, herunterladen.
@@ -3484,14 +3605,17 @@ die Lieferscheinliste (`DeliveryNoteTab`) zeigt es weiter.
   und `resolve_confirmation_items` kopieren die Angebotsposition ganz,
   Duplizieren, Kopie für eine neue Bestellung und Sammelangebot ebenso. Die
   `PUT`s von Angebot und AB (freier `dict`-Rumpf) bereinigen sie über
-  `sales._kunden_artikelnummern` (422 bei zu lang). Eingabe im
+  `helpers.kunden_artikelnummern_pruefen` (422 bei zu lang; seit 2026-10-20
+  auch `PUT /invoices`, §5.6d). Eingabe im
   Neuanlage-Formular (`quote/form/QuotePositionForm`) und im
   Bearbeiten-Modus von `QuoteItemCard` – damit auch auf der AB-Detailseite,
   die dieselbe Karte nutzt; so lässt sie sich nach dem Anlegen der AB
   nachtragen. Auch bei Lagerware: sie gehört zum Kundenauftrag.
 - **Nicht** auf AB-, Rechnungs- und Bestell-PDF (eigene Entscheidung): keine
-  dieser Vorlagen liest das Feld, und die Rechnungs-Vorbelegung übernimmt es
-  nicht. `tests/test_lieferschein_pdf.py` prüft AB und Rechnung.
+  dieser Vorlagen liest das Feld. `tests/test_lieferschein_pdf.py` prüft AB und
+  Rechnung. Seit 2026-10-20 läuft sie aber bis zur **Rechnungsposition** mit
+  (beide Vorbelegungen und die automatische Rechnung), denn die Gutschrift
+  druckt sie als „Art.Nr.“ (§5.6d).
 
 Tests: `tests/test_lieferschein_pdf.py` (Aufbau und Reihenfolge, Escaping,
 anonym, Fracht, Foliengewicht, Versandeinheiten, Zuordnung, Absender, beide
@@ -3598,7 +3722,8 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Der Lieferschein baute sein HTML
   bis 2026-10-20 als einziger Beleg selbst in der Route und rief `weasyprint`
   direkt; seitdem wie die anderen über `pdf_service` und `inline_pdf`
-  (§5.15). **Echte Dateidownloads bleiben
+  (§5.15). Die Gutschrift hat seit demselben Tag den Aufbau der Rechnung,
+  mit Minus nur in der Anzeige (§5.6d). **Echte Dateidownloads bleiben
   `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien und Frachtdokumente
   — die will niemand im Browser ansehen. **Kundendateien** (Druckdaten,
   Positionsanhänge) gehen seit 2026-10-13 für PDF und Bilder `inline` hinaus
@@ -3657,7 +3782,8 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (samt Varianten-VK), AB, Bestellung, Gutschrift und Laufzettel
   `{wert:.2f} €` („1234.50 €“) und die Mahnung „1,234.50 EUR“; nur die
   Rechnung war deutsch (`money_de`). Klischee- und Frachtzeile nehmen dafür
-  `sprache`. `tests/test_belegbetraege.py` sucht nach jedem neuen
+  `sprache`. Die Gutschrift schreibt seit 2026-10-20 wie die Rechnung
+  „1.234,50 EUR“ (`money_de`, mit Minus über `credit_note.minus_betrag`, §5.6d). `tests/test_belegbetraege.py` sucht nach jedem neuen
   `:.2f}` vor €, dem Escape `\u20ac` oder „EUR“ in den Belegvorlagen.
 - **Frachtzeile und Transporttabelle des Angebots sind übersetzt**
   (`pdf_service.FRACHT_TEXTE`, de/en/tr, seit 2026-09-28). Die AB ist nur

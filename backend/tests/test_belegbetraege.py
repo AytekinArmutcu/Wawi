@@ -78,9 +78,12 @@ def test_gutschrift_und_mahnung_deutsch():
 
     Der Mahnbrief (CLAUDE.md 5.6c) schreibt seine Betraege wie das Muster der
     Betreiberin ohne Waehrungszeichen ("10.361,37") - deutsch ueber
-    `number_de`, die Zahl hinter `betrag`."""
+    `number_de`, die Zahl hinter `betrag`. Die Gutschrift (5.6d) schreibt wie
+    die Rechnung "1.234,50 EUR" (`money_de`), mit Minus nur in der Anzeige."""
     from services.templates import credit_note, dunning
-    assert "betrag(" in Path(credit_note.__file__).read_text(encoding="utf-8")
+    from services.templates.credit_note import minus_betrag
+    assert "money_de(" in Path(credit_note.__file__).read_text(encoding="utf-8")
+    assert minus_betrag(1234.5) == "-1.234,50 EUR"
     quelle = Path(dunning.__file__).read_text(encoding="utf-8")
     assert "number_de(" in quelle
     assert "€" not in quelle and "EUR" not in quelle

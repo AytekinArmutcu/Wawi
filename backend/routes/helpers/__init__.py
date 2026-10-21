@@ -41,6 +41,7 @@ from .updates import (  # noqa: F401
     bewahre_entnahmen,
     entnahme_bedingung,
     filter_update,
+    kunden_artikelnummern_pruefen,
 )
 
 from .permissions import (  # noqa: F401
@@ -189,6 +190,7 @@ from .confirmations import (  # noqa: F401
     angebotsposition,
     versandte_menge,
     ab_position_zur_verpackung,
+    bestellmengen_der_rechnung,
     lade_bestellpositionen,
     lade_abs_zur_verpackung,
     ab_zur_verpackung,

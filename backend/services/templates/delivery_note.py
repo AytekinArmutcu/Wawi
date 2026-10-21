@@ -8,7 +8,9 @@ Zeile, der Eigentumsvorbehalt, Foliengewicht und Versandeinheiten.
 
 Alle Werte kommen escaped bzw. als fertiges HTML aus
 `PDFService.generate_delivery_note_html`; hier wird nur zusammengesetzt.
+Die Kaesten teilt der Lieferschein mit der Gutschrift (`kaesten.py`).
 """
+from .kaesten import KAESTEN_CSS, kasten as _kasten
 
 T = {
     "title": "LIEFERSCHEIN",
@@ -21,16 +23,6 @@ T = {
     "bemerkung": "Bemerkung:",
     "tel": "Tel", "fax": "Fax", "director": "Geschäftsführer",
 }
-
-
-def _kasten(zeilen) -> str:
-    """Ein umrandeter Kasten: je Zeile Beschriftung, Doppelpunkt, Wert.
-    Leere Werte bleiben leer, die Zeile bleibt stehen."""
-    rows = "".join(
-        f'<tr><td class="kl">{label}</td><td class="kd">:</td><td class="kw">{wert}</td></tr>'
-        for label, wert in zeilen
-    )
-    return f'<table class="kasten-innen">{rows}</table>'
 
 
 def _fusszeile(ci: dict) -> tuple:
@@ -115,13 +107,7 @@ def render(*, nummer, datum, kopf, absenderzeile, empfaenger_html, items_html,
                 .absender .firma {{ color: {primary}; font-weight: 700; }}
                 .empfaenger {{ font-size: 12px; line-height: 1.5; min-height: 80px; }}
                 h1 {{ font-size: 20px; font-weight: 700; margin: 40px 0 6px 0; letter-spacing: 0.3px; }}
-                .kaesten {{ width: 100%; border-collapse: separate; border-spacing: 6px 0; margin-left: -6px; }}
-                .kasten {{ border: 1px solid #111827; padding: 6px 8px; vertical-align: top; height: 52px; width: 33.3%; }}
-                .kasten-innen {{ border-collapse: collapse; }}
-                .kasten-innen td {{ padding: 0 2px; vertical-align: top; }}
-                .kl {{ font-size: 8.5px; font-weight: 700; white-space: nowrap; padding-right: 6px !important; }}
-                .kd {{ font-size: 10px; }}
-                .kw {{ font-size: 11px; }}
+                {KAESTEN_CSS}
                 .positionen {{ width: 100%; border-collapse: collapse; margin-top: 34px; }}
                 .positionen th {{ text-align: left; font-size: 11.5px; font-weight: 700; padding: 0 4px 2px 4px; border-bottom: 1.5px solid #111827; }}
                 .positionen td {{ padding: 8px 4px 2px 4px; vertical-align: top; }}

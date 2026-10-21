@@ -1595,6 +1595,19 @@ async def _rechnung_zur_fracht(db, freight, current_user) -> dict:
     return ergebnis
 
 
+def _kunden_artikelnummer(ab_position: dict, angebotsposition: dict) -> dict:
+    """Die Kunden-Artikelnummer fuer die Rechnungsposition - ``{}`` ohne.
+
+    **Die AB vor dem Angebot**, anders als die Spezifikation: die Nummer
+    laesst sich auf der AB nachtragen (CLAUDE.md 5.15), die spaetere Angabe
+    gilt. Nicht auf dem Rechnungs-PDF; die Gutschrift liest sie von der
+    Rechnungsposition (CLAUDE.md 5.6d).
+    """
+    nummer = ((ab_position or {}).get("customer_article_number")
+              or (angebotsposition or {}).get("customer_article_number"))
+    return {"customer_article_number": nummer} if nummer else {}
+
+
 async def _auto_create_outgoing_invoice(db, freight, current_user):
     """Create an outgoing invoice from freight data when goods are picked up."""
     from models.invoice import InvoiceType
@@ -1726,6 +1739,7 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
                 val = quote_item.get(field) or oc_item.get(field)
                 if val is not None:
                     inv_item[field] = val
+            inv_item.update(_kunden_artikelnummer(oc_item, quote_item))
             
             # Build article description from specs
             inv_item["description"] = await build_article_description(inv_item, db)
@@ -1760,6 +1774,7 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
                 val = quote_item.get(field) or oc_item.get(field)
                 if val is not None:
                     inv_item[field] = val
+            inv_item.update(_kunden_artikelnummer(oc_item, quote_item))
             
             inv_item["description"] = await build_article_description(inv_item, db)
             

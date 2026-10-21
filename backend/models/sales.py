@@ -18,7 +18,8 @@ def kunden_artikelnummer(wert) -> Optional[str]:
 
     Freier Text (der Kunde vergibt sie, "6025HS/00"), aussen bereinigt,
     hoechstens ``KUNDEN_ARTIKELNUMMER_MAX`` Zeichen; leer heisst "keine".
-    Steht nur auf dem Lieferschein, nicht auf AB und Rechnung (CLAUDE.md 5.15).
+    Gedruckt auf Lieferschein und Gutschrift, nicht auf AB und Rechnung
+    (CLAUDE.md 5.15, 5.6d); an der Rechnungsposition laeuft sie nur mit.
     """
     if wert is None:
         return None

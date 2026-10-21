@@ -19,11 +19,11 @@ from models import (
     OrderConfirmation,
     DecoratedArticle, DecoratedArticleCreate
 )
-from models.sales import kunden_artikelnummer
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
     hat_bestellung,
+    kunden_artikelnummern_pruefen,
     loeschen,
     lesbare, validiere_gegen,
     assert_keine_negativen_betraege,
@@ -198,27 +198,9 @@ _QUOTE_ITEM_COPIED_FIELDS = [
     "supplier_id", "supplier_name", "group_id",
     "template_id", "template_version",
     # Nur fuer den Lieferschein (CLAUDE.md 5.15); geprueft in
-    # `SalesQuoteItemCreate` bzw. `_kunden_artikelnummern`.
+    # `SalesQuoteItemCreate` bzw. `helpers.kunden_artikelnummern_pruefen`.
     "customer_article_number",
 ]
-
-
-def _kunden_artikelnummern(items) -> None:
-    """Die Kunden-Artikelnummer jeder Position bereinigen, in-place.
-
-    Fuer die Endpunkte mit freiem ``dict``-Rumpf (`PUT` von Angebot und AB):
-    dort laeuft keine Modellpruefung, die den Wert kuerzen koennte. Aussen
-    bereinigt, leer wird ``None``, zu lang oder kein Text gibt 422
-    (`models.sales.kunden_artikelnummer`).
-    """
-    for nr, item in enumerate(items or []):
-        if not isinstance(item, dict) or "customer_article_number" not in item:
-            continue
-        try:
-            item["customer_article_number"] = kunden_artikelnummer(item["customer_article_number"])
-        except ValueError as fehler:
-            raise HTTPException(status_code=422, detail=[
-                {"loc": ["items", nr, "customer_article_number"], "msg": str(fehler)}])
 
 
 async def _supplier_delivery_times(db, supplier_id, cache: dict):
@@ -1034,7 +1016,7 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     # Nur bearbeitbare Felder (AUDIT.md #4). Vorher war jedes Feld
     # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
     quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
-    _kunden_artikelnummern(quote_data.get("items"))
+    kunden_artikelnummern_pruefen(quote_data.get("items"))
     # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): sonst faellt der
     # Beleg erst auf der Detailseite mit 500 (`response_model=SalesQuote`).
     validiere_gegen(SalesQuote, existing, quote_data)
@@ -1444,7 +1426,7 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
     # `audit_log` und `folder_name` setzt der Endpunkt selbst und stehen
     # deshalb auf der Sperrliste.
     confirmation_data = filter_update(confirmation_data, OrderConfirmation, CONFIRMATION_GESPERRT)
-    _kunden_artikelnummern(confirmation_data.get("items"))
+    kunden_artikelnummern_pruefen(confirmation_data.get("items"))
     # Geld und Mengen nie negativ (AUDIT.md #77).
     assert_keine_negativen_betraege(confirmation_data)
     # Nur die Status, die es gibt (AUDIT.md #78) - vorher nahm das Feld jeden

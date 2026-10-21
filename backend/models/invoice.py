@@ -1,7 +1,7 @@
 """
 Invoice, CreditNote & Dunning Models für das ERP-System
 """
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field, EmailStr, field_validator
 from typing import Annotated, List, Optional, Dict, Any
 from datetime import datetime, timezone
 import uuid
@@ -10,6 +10,7 @@ from .enums import (
     InvoiceStatus, InvoiceType, PaymentTerms, 
     CreditNoteReason, DunningLevel, CommissionType
 )
+from .sales import kunden_artikelnummer
 
 
 class InvoiceItem(BaseModel):
@@ -72,6 +73,11 @@ class InvoiceItem(BaseModel):
     # Decorations
     decorations: Optional[dict] = None
 
+    # Artikelnummer des Kunden, aus der AB-Position uebernommen. Steht nicht auf
+    # dem Rechnungs-PDF; die Gutschrift liest sie von hier (CLAUDE.md 5.6d).
+    # Im Lesemodell ohne Pruefung, `InvoiceItemCreate` prueft.
+    customer_article_number: Optional[str] = None
+
     @property
     def net_amount(self) -> float:
         if self.total_price:
@@ -128,6 +134,69 @@ class InvoiceItemCreate(BaseModel):
     template_id: Optional[str] = None
     template_version: Optional[int] = None
     template_values: Dict[str, Any] = {}
+    # Artikelnummer des Kunden (s. InvoiceItem)
+    customer_article_number: Optional[str] = None
+
+    @field_validator("customer_article_number", mode="before")
+    @classmethod
+    def _kunden_artikelnummer(cls, v):
+        return kunden_artikelnummer(v)
+
+
+def liefermenge(wert) -> Optional[int]:
+    """Eine Liefermenge an der Gutschriftsposition in Stueck - oder ``None``.
+
+    Ganze Zahl ab 0. Leer (``None``, ``""``) heisst "nicht angegeben"; eine
+    Kommazahl mit Nachkommastellen, eine negative Zahl, ein Wahrheitswert oder
+    ein Text, der keine Zahl ist, gibt 422. Ziffern als Text ("47600") kommen
+    aus Formularfeldern und gelten als Zahl.
+    """
+    if wert is None:
+        return None
+    if isinstance(wert, bool):
+        raise ValueError("Die Liefermenge ist eine ganze Zahl in Stück.")
+    if isinstance(wert, str):
+        text = wert.strip()
+        if not text:
+            return None
+        if not (text.isascii() and text.isdigit()):
+            raise ValueError("Die Liefermenge ist eine ganze Zahl in Stück.")
+        return int(text)
+    if isinstance(wert, float):
+        if not wert.is_integer():
+            raise ValueError("Die Liefermenge ist eine ganze Zahl in Stück.")
+        wert = int(wert)
+    if not isinstance(wert, int):
+        raise ValueError("Die Liefermenge ist eine ganze Zahl in Stück.")
+    if wert < 0:
+        raise ValueError("Die Liefermenge ist nicht negativ.")
+    return wert
+
+
+class CreditNoteItem(InvoiceItem):
+    """Position einer Gutschrift (CLAUDE.md 5.6d).
+
+    Die Rechnungsposition plus die beiden Liefermengen, die nur auf dem
+    Gutschrift-PDF stehen ("Liefermenge laut Rechnung", "tatsaechliche
+    Liefermenge"), und der Verweis auf die Rechnungsposition, aus der sie
+    entstand - ueber sie findet das PDF die Bestellmenge in der AB
+    (`helpers.bestellmengen_der_rechnung`). Die Rechnung bekommt diese
+    Felder bewusst nicht.
+    """
+    invoiced_quantity: Optional[int] = None
+    actual_quantity: Optional[int] = None
+    invoice_item_id: Optional[str] = None
+
+
+class CreditNoteItemCreate(InvoiceItemCreate):
+    invoiced_quantity: Optional[int] = None
+    actual_quantity: Optional[int] = None
+    invoice_item_id: Optional[str] = None
+
+    @field_validator("invoiced_quantity", "actual_quantity", mode="before")
+    @classmethod
+    def _liefermenge(cls, v):
+        return liefermenge(v)
 
 
 class InvoiceResponse(BaseModel):
@@ -362,7 +431,7 @@ class CreditNote(BaseModel):
 
     credit_date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
-    items: List[InvoiceItem] = []
+    items: List[CreditNoteItem] = []
     transport_costs: Optional[float] = None
     transport_provider: Optional[str] = None
 
@@ -398,7 +467,7 @@ class CreditNote(BaseModel):
 class CreditNoteCreate(BaseModel):
     original_invoice_id: str
     reason: CreditNoteReason
-    items: List[InvoiceItemCreate]
+    items: List[CreditNoteItemCreate]
     reason_description: Optional[str] = None
     notes: Optional[str] = None
     settlement_type: Optional[str] = None   # verrechnung / auszahlung
