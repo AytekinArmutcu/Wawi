@@ -45,7 +45,7 @@ from .helpers import (
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
     versandte_menge, ab_position_zur_verpackung, lade_bestellpositionen,
-    lade_abs_zur_verpackung, ab_zur_verpackung,
+    lade_abs_zur_verpackung, ab_zur_verpackung, angebotsposition,
 )
 from utils.pricing import (calculate_item_cliche, effective_quantity, getilgt,
                           invoice_position_price, positions_without_price,
@@ -1710,6 +1710,59 @@ async def render_zugferd_pdf(db, document: dict, customer: dict | None,
     return pdf_bytes, []
 
 
+async def _storno_kontext(db, storno: dict) -> dict:
+    """Was das Storno-PDF ausser der Storno-Rechnung braucht (CLAUDE.md 5.6e).
+
+    * ``original``: die stornierte Rechnung (`storno_of_invoice_id`) - Nummer
+      und Datum fuer den mittleren Kasten, die Positionen als Rueckfall fuer
+      die Spezifikation von Altbestand.
+    * ``produkte``: die Produkte der Positionen nach ID (Warennummer), in
+      einem Zugriff.
+    * ``bestellmengen``: ``{Storno-Positions-ID: Menge}`` aus der AB bzw. dem
+      Angebot (`helpers.bestellmengen_der_rechnung`), je Position ueber ihre
+      `quote_position_number`. Den Vorgangsbezug traegt der Storno nur zum
+      Teil (`create_storno` kopiert die AB, nicht das Angebot); was fehlt,
+      kommt von der Originalrechnung.
+    """
+    original = None
+    if storno.get("storno_of_invoice_id"):
+        original = await db.invoices.find_one(
+            {"id": str(storno["storno_of_invoice_id"])},
+            {"_id": 0, "invoice_number": 1, "invoice_date": 1, "created_at": 1,
+             "items": 1, "order_confirmation_id": 1, "sales_quote_id": 1})
+    original = original or {}
+    positionen = [i for i in storno.get("items") or [] if isinstance(i, dict)]
+    article_ids = sorted({str(i.get("article_id"))
+                          for i in positionen + [p for p in original.get("items") or []
+                                                 if isinstance(p, dict)]
+                          if i.get("article_id")})
+    produkte = {}
+    if article_ids:
+        async for produkt in db.articles.find(
+                {"id": {"$in": article_ids}},
+                {"_id": 0, "id": 1, "customs_tariff_number": 1}):
+            produkte[produkt["id"]] = produkt
+    vorgang = {
+        "order_confirmation_id": (storno.get("order_confirmation_id")
+                                  or original.get("order_confirmation_id")),
+        "sales_quote_id": storno.get("sales_quote_id") or original.get("sales_quote_id"),
+        "items": positionen,
+    }
+    return {"original": original, "produkte": produkte,
+            "bestellmengen": await bestellmengen_der_rechnung(db, vorgang)}
+
+
+async def rechnungs_html(db, invoice: dict, customer_data: dict | None) -> str:
+    """HTML des Rechnungs-PDFs - fuer den Abruf und den Mailanhang dasselbe.
+
+    Eine Storno-Rechnung bekommt ihren Kontext (`_storno_kontext`, CLAUDE.md
+    5.6e); die normale Rechnung entsteht wie bisher ohne.
+    """
+    from services import pdf_service
+    kontext = await _storno_kontext(db, invoice) if invoice.get("is_storno") else None
+    return pdf_service.generate_invoice_html(invoice, customer_data, kontext)
+
+
 @router.get("/invoices/{invoice_id}/pdf")
 async def get_invoice_pdf(invoice_id: str, current_user: User = Depends(get_current_user)):
     """Rechnungs-PDF — ZUGFeRD 2.0 BASIC mit eingebetteter factur-x.xml.
@@ -1719,7 +1772,6 @@ async def get_invoice_pdf(invoice_id: str, current_user: User = Depends(get_curr
     (``einvoice_errors``).
     """
     from fastapi.responses import Response
-    from services import pdf_service
 
     db = get_db()
     invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
@@ -1731,7 +1783,7 @@ async def get_invoice_pdf(invoice_id: str, current_user: User = Depends(get_curr
         customer_data = await db.customers.find_one({"id": invoice["customer_id"]}, {"_id": 0})
 
     company_settings, cliche_multipliers = await _prepare_pdf_service(db, invoice.get('items'))
-    html_content = pdf_service.generate_invoice_html(invoice, customer_data)
+    html_content = await rechnungs_html(db, invoice, customer_data)
     pdf_bytes, errors = await render_zugferd_pdf(
         db, invoice, customer_data, html_content, company_settings, cliche_multipliers,
     )
@@ -1831,6 +1883,14 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
     
     original_obj = Invoice(**original)
     storno_number = await generate_storno_number()
+
+    # Der Storno hebt die Rechnung **vollstaendig** auf (CLAUDE.md 5.6e):
+    # Klischee und Fracht mit Minus wie die Warenwerte. Uebernommen wird nur,
+    # was auf der Rechnung zaehlt (positive Betraege); dann ist der Endbetrag
+    # des Stornos genau das Negativ des Rechnungsbetrags (`document_totals`).
+    # Bis 2026-10-20 fehlten beide, und der Storno hob die Rechnung nur zum
+    # Teil auf.
+    fracht = round(float(original_obj.transport_costs or 0), 2)
     
     # Storno-Items: gleiche Positionen mit negativen Beträgen
     storno_items = []
@@ -1852,6 +1912,26 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
             compound_materials=item.compound_materials,
             print_sides=item.print_sides,
             color_count=item.color_count,
+            # Die Spezifikation ganz, damit das Storno-PDF sie wie die Rechnung
+            # zeigt (CLAUDE.md 5.6e) - Template-Werte, Optik, Motiv, weitere
+            # Masse, Schmueckungen.
+            material_look=item.material_look,
+            print_motif=item.print_motif,
+            template_id=item.template_id,
+            template_version=item.template_version,
+            template_values=item.template_values,
+            bottom_width=item.bottom_width,
+            bottom_fold=item.bottom_fold,
+            header_size=item.header_size,
+            side_pocket=item.side_pocket,
+            folds=item.folds,
+            flap=item.flap,
+            decorations=item.decorations,
+            # Darueber findet das Storno-PDF die Bestellmenge in der AB.
+            quote_position_number=item.quote_position_number,
+            # Klischee mit Minus; `color_count` (oben) traegt den Faktor.
+            cliche_costs=(-item.cliche_costs
+                          if item.cliche_costs and item.cliche_costs > 0 else None),
         )
         storno_items.append(storno_item)
     
@@ -1878,6 +1958,8 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
         delivery_address_country=original_obj.delivery_address_country,
         foil_weight=original_obj.foil_weight,
         order_confirmation_id=original_obj.order_confirmation_id,
+        transport_costs=-fracht if fracht > 0 else None,
+        transport_provider=original_obj.transport_provider if fracht > 0 else None,
         storno_of_invoice_id=original_obj.id,
         storno_of_invoice_number=original_obj.invoice_number,
         is_storno=True,
@@ -2823,6 +2905,9 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
             # Nicht auf dem Rechnungs-PDF; die Gutschrift liest sie von der
             # Rechnungsposition (CLAUDE.md 5.6d). Nur aus der AB-Position.
             "customer_article_number": (ab_item or {}).get("customer_article_number"),
+            # Darueber findet das Storno- und Gutschrift-PDF die Bestellmenge
+            # (`bestellmengen_der_rechnung`, CLAUDE.md 5.6e).
+            "quote_position_number": angebotsposition(ab_item) if ab_item else None,
         }
         invoice_items.append(item)
 
@@ -2864,6 +2949,7 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
                 "template_values": abi.get("template_values") or {},
                 # fuer die Gutschrift, nicht fuers Rechnungs-PDF (CLAUDE.md 5.6d)
                 "customer_article_number": abi.get("customer_article_number"),
+                "quote_position_number": angebotsposition(abi),
             }
             invoice_items.append(item)
 
@@ -3003,6 +3089,9 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
             "template_values": abi.get("template_values") or {},
             # fuer die Gutschrift, nicht fuers Rechnungs-PDF (CLAUDE.md 5.6d)
             "customer_article_number": abi.get("customer_article_number"),
+            # Angebots-Positionsnummer der AB-Position: darueber findet das
+            # Storno-PDF die Bestellmenge (CLAUDE.md 5.6e).
+            "quote_position_number": angebotsposition(abi),
         }
         invoice_items.append(item)
 
@@ -3178,7 +3267,7 @@ async def preview_invoice_email(invoice_id: str, preview_data: dict = Body(defau
 async def send_invoice_email(invoice_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send invoice via email with PDF attachment"""
     import base64
-    from services import email_service, pdf_service
+    from services import email_service
 
     db = get_db()
     invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
@@ -3207,7 +3296,7 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
 
     # Anhang ist immer die E-Rechnung: strict=True lässt den Versand mit 422
     # scheitern, statt dem Kunden ein PDF ohne factur-x.xml zu schicken.
-    pdf_html = pdf_service.generate_invoice_html(invoice, customer_data)
+    pdf_html = await rechnungs_html(db, invoice, customer_data)
     pdf_bytes, _ = await render_zugferd_pdf(
         db, invoice, customer_data, pdf_html, company_settings, cliche_multipliers,
         strict=True,

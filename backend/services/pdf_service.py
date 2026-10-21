@@ -184,8 +184,9 @@ def _rechnungsposition(item: dict, positionen: list):
 
 def _gutschrift_zeile(pos: int, menge: str, artnr: str, bezeichnung: str,
                       preis: str, gesamt: str) -> str:
-    """Eine Zeile der Gutschrift: Pos., Menge, Art.-Nr., Bezeichnung,
-    Preis/1.000, Gesamtpreis - alles schon escaped bzw. formatiert."""
+    """Eine Zeile der Gutschrift bzw. Storno-Rechnung (CLAUDE.md 5.6d/5.6e):
+    Pos., Menge, Art.-Nr., Bezeichnung, Preis/1.000, Gesamtpreis - alles
+    schon escaped bzw. formatiert."""
     return (f'<tr><td>{pos}</td><td class="r">{menge}</td><td class="artnr">{artnr}</td>'
             f'<td>{bezeichnung}</td><td class="r">{preis}</td><td class="r">{gesamt}</td></tr>')
 
@@ -791,8 +792,16 @@ class PDFService:
     # INVOICE PDF
     # =====================================================================
 
-    def generate_invoice_html(self, invoice: dict, customer_data: dict = None) -> str:
-        """Generate HTML for invoice PDF - matches ENOL design"""
+    def generate_invoice_html(self, invoice: dict, customer_data: dict = None,
+                              kontext: dict = None) -> str:
+        """Generate HTML for invoice PDF - matches ENOL design
+
+        Eine Storno-Rechnung (``is_storno``) hat seit 2026-10-20 eine eigene
+        Vorlage (`generate_storno_invoice_html`, CLAUDE.md 5.6e); nur fuer sie
+        gilt ``kontext``. Die normale Rechnung bleibt, wie sie war.
+        """
+        if invoice.get('is_storno'):
+            return self.generate_storno_invoice_html(invoice, customer_data, kontext)
         from .templates import invoice as invoice_tpl
         customer_name, customer_address = self._format_customer(customer_data)
 
@@ -931,6 +940,171 @@ class PDFService:
             company_email=cd['company_email'], logo_html=cd['logo_html'],
             company_info=self.company_info,
             tax_rows_html=tax_rows_html, tax_notes=tax_notes,
+        )
+
+    # =====================================================================
+    # STORNO INVOICE PDF (CLAUDE.md 5.6e)
+    # =====================================================================
+
+    def generate_storno_invoice_html(self, invoice: dict, customer_data: dict = None,
+                                     kontext: dict = None) -> str:
+        """HTML der Storno-Rechnung nach dem Muster der Betreiberin.
+
+        ``kontext`` baut der Router (`routes/invoices.py::_storno_kontext`):
+        ``original`` (die stornierte Rechnung: Nummer, Datum, Positionen),
+        ``produkte`` (nach ID, fuer die Warennummer) und ``bestellmengen``
+        (``{Storno-Positions-ID: Menge}`` aus der AB bzw. dem Angebot,
+        `helpers.bestellmengen_der_rechnung`). Ohne Kontext entsteht der Beleg
+        trotzdem, nur ohne diese Angaben. Alle Werte sind roh, escaped wird
+        hier.
+
+        **Betraege wie gespeichert.** Zeilen ueber `invoice_line_amounts`/
+        `transport_lines`, Summen ueber `utils/tax` - dieselben Stellen wie
+        die ZUGFeRD-XML (TypeCode 384). Die Vorlage zeigt Menge und
+        Gesamtpreis negativ, den Preis je 1.000 positiv.
+        """
+        from .templates import storno_invoice as st_tpl
+        from utils.tax import build_tax_groups, totals_from_groups
+
+        kontext = kontext or {}
+        original = kontext.get("original") or {}
+        produkte = kontext.get("produkte") or {}
+        bestellmengen = kontext.get("bestellmengen") or {}
+        primary = PRIMARY_COLOR
+        cd = self._extract_company_display(primary)
+        customer_name, customer_address = self._format_customer(customer_data)
+        kunde = customer_data or {}
+
+        translations = self._build_translations("de")
+        finish_map = self._get_finish_map("de")
+        sides_map = self._get_sides_map("de")
+
+        original_nummer = (original.get("invoice_number")
+                           or invoice.get("storno_of_invoice_number") or "")
+        original_datum = _datum_text(original.get("invoice_date") or original.get("created_at"))
+        bezug = esc(f"{original_nummer} v. {original_datum}" if original_datum else original_nummer)
+        original_positionen = [p for p in original.get("items") or [] if isinstance(p, dict)]
+
+        items_html = ""
+        tax_lines = []
+        pos_counter = 0
+        for item in invoice.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            # Betraege allein aus der Storno-Position - wie die XML. Klischee
+            # (und unten die Fracht) sind am Storno negativ (CLAUDE.md 5.6e).
+            net, cliche, _faktor = invoice_line_amounts(
+                item, getattr(self, '_cliche_multipliers', None)
+            )
+            tax_lines.append({'net': net, 'tax_rate': item.get('tax_rate')})
+            if cliche:
+                tax_lines.append({'net': cliche, 'tax_rate': item.get('tax_rate')})
+
+            # Altbestand: `create_storno` kopierte bis 2026-10-20 nur einen Teil
+            # der Spezifikation (keine Template-Werte, Optik, Motiv). Die
+            # Beschreibung darf dann auf die eindeutig passende Position der
+            # Originalrechnung zurueckgreifen (gleicher Name und gleiche
+            # Artikelnummer, wie bei der Gutschrift), die Betraege nie.
+            rpos = _rechnungsposition(item, original_positionen)
+            daten = {**(rpos or {}),
+                     **{k: v for k, v in item.items() if v not in (None, "", [], {})}}
+            name = esc(daten.get("article_name") or "")
+            pos_counter += 1
+
+            beschreibung = [f"<div>{name}</div>"] if name else []
+            specs = self._build_item_specs(
+                daten, translations, "de", finish_map, sides_map,
+                include_delivery_time=False, show_alternatives=False,
+                include_weight=False,
+            )
+            if specs:
+                beschreibung += [f"<div>{spec}</div>" for spec in specs]
+            elif daten.get("description"):
+                beschreibung.append(f"<div>{esc_multiline(daten.get('description'))}</div>")
+            # Bestellt ist, was in der AB steht; ohne Zuordnung keine Zeile.
+            bestellmenge = bestellmengen.get(item.get("id"))
+            if bestellmenge:
+                beschreibung.append(f"<div>Bestellmenge: {_menge_text(bestellmenge)} Stück</div>")
+            # Geliefert (und berechnet) war die Menge der Rechnungsposition -
+            # hier als Betrag, ohne das Minus der Mengenspalte.
+            liefermenge = abs(_zahl(item.get("quantity")) or 0)
+            if liefermenge:
+                beschreibung.append(f"<div>Liefermenge: {_menge_text(liefermenge)} Stück</div>")
+            bloecke = [f'<div>{"".join(beschreibung)}</div>'] if beschreibung else []
+
+            gewicht = _zahl(daten.get("weight_per_1000"))
+            warennr = (produkte.get(daten.get("article_id")) or {}).get("customs_tariff_number")
+            block = []
+            if gewicht:
+                block.append(f"<div>Nettogewicht/1.000 Stk.: {esc(masszahl(gewicht))} kg</div>")
+            if warennr:
+                block.append(f"<div>Warennummer: {esc(warennr)}</div>")
+            if block:
+                bloecke.append(f'<div class="abstand">{"".join(block)}</div>')
+
+            items_html += _gutschrift_zeile(
+                pos_counter, st_tpl.menge(item.get("quantity")),
+                esc(daten.get("article_number") or ""), "".join(bloecke),
+                st_tpl.preis(item.get("price_per_1000")), st_tpl.betrag(net))
+
+            # Wie die Ware: Menge mit Minus, Preis positiv, Betrag wie gespeichert.
+            if cliche:
+                pos_counter += 1
+                items_html += _gutschrift_zeile(
+                    pos_counter, st_tpl.zusatzmenge(cliche), "",
+                    f"<div>Klischeekosten pro Farbe zu {name}</div>",
+                    st_tpl.preis(cliche), st_tpl.betrag(cliche))
+
+        # Fracht wie auf der Rechnung (`transport_lines`): `create_storno`
+        # uebernimmt sie mit Minus, aufgeteilt wie dort.
+        anbieter = invoice.get("transport_provider")
+        for fracht in transport_lines(invoice.get('transport_costs'), tax_lines):
+            tax_lines.append({'net': fracht['net'], 'tax_rate': fracht['tax_rate']})
+            pos_counter += 1
+            items_html += _gutschrift_zeile(
+                pos_counter, st_tpl.zusatzmenge(fracht['net']), "",
+                f"<div>{esc(fracht['name'])}</div>"
+                + (f"<div>{esc(anbieter)}</div>" if anbieter else ""),
+                st_tpl.preis(fracht['net']), st_tpl.betrag(fracht['net']))
+
+        tax_groups = build_tax_groups(tax_lines, customer_data)
+        net_total, _tax_total, gross_total = totals_from_groups(tax_groups)
+
+        # Steuerzeilen wie auf der Rechnung: je Gruppe Beschriftung und
+        # Steuerbetrag, Befreiungen als Hinweis darunter.
+        tax_rows_html = ""
+        tax_notes = []
+        for group in tax_groups:
+            tax_rows_html += (f"<tr><td>{esc(group.case.label)}</td>"
+                              f'<td class="r">{st_tpl.betrag(group.tax_amount)}</td></tr>')
+            if group.case.is_exempt and group.case.exemption_reason:
+                tax_notes.append(group.case.exemption_reason)
+        tax_notes_html = ""
+        if tax_notes:
+            tax_notes_html = ('<div class="hinweise">'
+                              + "<br>".join(esc(n) for n in tax_notes) + "</div>")
+
+        # Absenderzeile wie Gutschrift und Lieferschein: Firmenname in der
+        # Markenfarbe, dahinter Strasse und Ort (schon escaped).
+        adresse = " • ".join(filter(None, [cd["company_street"], cd["company_plz_city"]]))
+        trenner = " /" if adresse else ""
+        absenderzeile = f'<span class="firma">{cd["company_name"]}{trenner}</span> {adresse}'.strip()
+
+        return st_tpl.render(
+            nummer=esc(invoice.get("invoice_number")),
+            datum=esc(_datum_text(invoice.get("invoice_date") or invoice.get("created_at"))),
+            bezug=bezug,
+            kunden_nr=esc(kunde.get("customer_number")),
+            ust_nr=esc(kunde.get("vat_id") or kunde.get("tax_number")),
+            absenderzeile=absenderzeile,
+            customer_name=customer_name, customer_address=customer_address,
+            logo_html=cd["logo_html"],
+            items_html=items_html,
+            lieferung=esc(invoice.get("delivery_terms")),
+            zahlungsart=esc(invoice.get("payment_method_text")),
+            net_total=net_total, tax_rows_html=tax_rows_html, gross_total=gross_total,
+            tax_notes_html=tax_notes_html,
+            company=cd, company_info=self.company_info, primary=primary,
         )
 
     # =====================================================================

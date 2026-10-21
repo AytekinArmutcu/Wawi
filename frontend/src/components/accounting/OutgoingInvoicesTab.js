@@ -43,6 +43,8 @@ const EMPTY_ITEM = {
  * Dieselbe Liste baut die Positionen der Gutschrift aus der Rechnung
  * (`gutschriftPosition`). `customer_article_number` steht nicht auf dem
  * Rechnungs-PDF, die Gutschrift liest sie von hier (CLAUDE.md §5.6d).
+ * `quote_position_number` ist die Angebots-Positionsnummer der AB-Position:
+ * darüber findet das Storno-PDF die Bestellmenge (CLAUDE.md §5.6e).
  */
 const POSITIONSFELDER = [
   'article_id', 'article_name', 'article_number', 'description',
@@ -52,7 +54,7 @@ const POSITIONSFELDER = [
   'material_look', 'compound_materials', 'print_sides', 'print_motif',
   'bottom_width', 'bottom_fold', 'header_size', 'side_pocket', 'folds', 'flap',
   'template_id', 'template_version', 'template_values',
-  'customer_article_number',
+  'customer_article_number', 'quote_position_number',
 ];
 
 /** Eine Position aus dem Vorgang in das Rechnungsformular übernehmen. */
@@ -245,6 +247,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         print_sides: item.print_sides || '', color_count: item.color_count || '',
         // Sonst verlöre das Speichern sie, und die Gutschrift fände sie nicht.
         customer_article_number: item.customer_article_number || null,
+        // Ebenso die Angebots-Positionsnummer: ohne sie fände das Storno-PDF
+        // die Bestellmenge nicht mehr (CLAUDE.md §5.6e).
+        quote_position_number: item.quote_position_number ?? null,
       })),
       notes: invoice.notes || '', internal_reference: invoice.internal_reference || '',
       delivery_note_number: invoice.delivery_note_number || '',

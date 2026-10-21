@@ -1748,7 +1748,8 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
   `pricing.transport_lines` den Betrag im **Verhältnis der Nettobeträge** auf —
   eine Zeile je Satz. Der Rundungsrest landet bei der größten Gruppe, damit die
   Zeilensumme den Belegbetrag cent-genau trifft; sonst wäre die ZUGFeRD-XML
-  nicht mehr rechenbar.
+  nicht mehr rechenbar. Negative Fracht gibt es nur am Storno, gespiegelt
+  aufgeteilt (§5.6e).
 - **Als Belegzeile, nicht als Kopfbetrag.** Über `document_lines` läuft sie
   automatisch in Summen, Rechnungsliste, ZUGFeRD-XML und DATEV. Das PDF baut
   seine Zeilen selbst und ruft denselben Helfer — beide müssen auf den Cent
@@ -2020,10 +2021,11 @@ Element im Seitenrand. Alles escaped.
   `quote_position_number`, sonst `position_number`, sonst die `article_id`,
   jeweils nur eindeutig; Menge über `effective_quantity` (freigegebene
   Staffel). Keine Zuordnung → keine Zeile, **kein** Rückfall auf die
-  Rechnungsmenge. Rechnungspositionen tragen heute keine Positionsnummer,
-  in der Praxis greift also die `article_id`: zwei Positionen desselben
-  Produkts bekommen keine Bestellmenge. Der Helfer ist für weitere Belege
-  gedacht (Storno-Rechnung), deshalb nicht im `pdf_service`.
+  Rechnungsmenge. Seit 2026-10-20 tragen Rechnungspositionen
+  `quote_position_number` (§5.6e); Rechnungen von davor nicht, dort greift
+  die `article_id`, und zwei Positionen desselben Produkts bekommen keine
+  Bestellmenge. Der Helfer dient auch der Storno-Rechnung (§5.6e), deshalb
+  nicht im `pdf_service`.
 
 **Positionsmodell der Gutschrift** `CreditNoteItem(InvoiceItem)` bzw.
 `CreditNoteItemCreate(InvoiceItemCreate)` in `models/invoice.py` – die Rechnung
@@ -2067,6 +2069,124 @@ Fracht, Zahlungsart, Begründung, Escaping, Altbestand; Modelle; die Wege der
 Kunden-Artikelnummer; XML und PDF/A positiv; API mit PDF-Text über PyPDF2),
 `test_belegbetraege`, `accounting/modals/gutschriftPositionen.test.js`,
 `accounting/modals/CreditNoteModal.test.jsx`.
+
+### 5.6e Storno-Rechnung
+
+Seit 2026-10-20 folgt `GET /api/invoices/{id}/pdf` einer Storno-Rechnung
+(`is_storno`) dem Muster der Betreiberin („STORNO RG 475875 KD 5555“).
+Vorher war sie die Rechnungsvorlage mit Titel „STORNORECHNUNG“ und einer
+Zeile „Storno zu Rechnung“. `PDFService.generate_invoice_html` verzweigt über
+`is_storno` in `generate_storno_invoice_html` (Vorlage
+`services/templates/storno_invoice.py`); den Kontext lädt
+`routes/invoices._storno_kontext`. Abruf und Mailanhang bauen das HTML über
+denselben Helfer `invoices.rechnungs_html`, der Mailversand hängt also
+dasselbe PDF an. Die ZUGFeRD-XML (TypeCode 384, §5.6) ist unverändert.
+
+**Die normale Rechnung bleibt zeichengleich.** `services/templates/invoice.py`
+ist unberührt, ein `kontext` ändert an ihr nichts (`test_storno_pdf.py`,
+Teil 2). Die alten `is_storno`-Zweige dort erreicht der `pdf_service` nicht
+mehr.
+
+**Aufbau:** Kopf wie die Gutschrift (§5.6d): Logo rechts oben (Running
+Element, auf jeder Seite), unterstrichene Absenderzeile, Rechnungsanschrift
+(`_format_customer`), „STORNO-RECHNUNG“ und drei Kästen
+(`services/templates/kaesten.py`):
+
+| Kasten | Inhalt |
+|---|---|
+| 1 | Storno-Nr. (`invoice_number`), Datum (`invoice_date`, sonst `created_at`) |
+| 2 | mittig „zu unserer Rechnung“, darunter „{Nummer} v. {Rechnungsdatum}“ der stornierten Rechnung (über `storno_of_invoice_id`; ohne sie nur `storno_of_invoice_number`) |
+| 3 | Kunden-Nr. (`customer_number`), USt-Nr. (`vat_id`, sonst `tax_number` des Kunden) |
+
+Tabelle wie die Rechnung (Pos. / Menge / Art.-Nr. / Artikelbezeichnung /
+Preis/1.000 / Gesamtpreis im `thead`, Beträge mit „EUR“ über `money_de`). Die
+Bezeichnung je Position: Produktname, Spezifikation (`_build_item_specs`,
+deutsch, mit Template-Werten, `include_weight=False`), „Bestellmenge: N Stück“
+(siehe unten), „Liefermenge: N Stück“ (die Menge der Rechnungsposition,
+positiv), abgesetzt „Nettogewicht/1.000 Stk.: X kg“ (`weight_per_1000`,
+`masszahl`) und „Warennummer“ (`customs_tariff_number` des Produkts, ein
+`$in`). **Keine** Kunden-Artikelnummer und keine Notiz (`notes` lautet
+„Storno zu Rechnung …“, das steht im Kasten). Klischee- und Frachtzeile als
+eigene Positionen wie auf der Rechnung, negativ (siehe unten). Seitenende: „Das Leistungsdatum
+entspricht dem Rechnungsdatum.“, „Lieferung:“ (`delivery_terms`),
+„Zahlungsart:“ (`payment_method_text`), leer je „------------“, AGB-Satz und
+Eigentumsvorbehalt, rechts Nettobetrag, Steuergruppen (samt
+Befreiungshinweis) und Endbetrag mit Doppellinie. Fußzeile
+`invoice.fusszeile`, mehrseitig wie die Gutschrift. Alles escaped.
+
+- **Negativ wie gespeichert.** `create_storno` legt `price_per_1000` und
+  `total_price` negativ ab, `quantity` positiv. Die Vorlage zeigt Menge
+  („-30.000“, in Stück) und Gesamtpreis negativ, den Preis je 1.000 positiv
+  (`storno_invoice.menge`, `preis`, `betrag`); Klischee- und Frachtzeile
+  ebenso mit Menge „-1“ (`storno_invoice.zusatzmenge`), Preis positiv,
+  Betrag negativ. Zeilen über `invoice_line_amounts`/`transport_lines`,
+  Summen über `utils/tax`, beim Storno negativ; null ohne Vorzeichen. Nichts
+  wird selbst gerechnet.
+- **Der Storno hebt die Rechnung vollständig auf** (seit 2026-10-20,
+  Entscheidung des Betreibers). Vorher fehlten Klischee und Fracht, der
+  Endbetrag des Stornos war bei solchen Rechnungen kleiner als der der
+  Rechnung. `create_storno` übernimmt je Position `cliche_costs` mit Minus
+  (nur ein positiver Betrag, der auf der Rechnung zählt) samt `color_count`
+  (Klischeefaktor) und am Beleg `transport_costs` mit Minus samt
+  `transport_provider` (nur eine positive Fracht). Damit gilt
+  `invoice_gross(storno) == -invoice_gross(rechnung)`, Gruppe für Gruppe.
+  Dafür lassen die Rechenstellen negative Beträge **nur am Storno** zu:
+
+  | Stelle | Regel |
+  |---|---|
+  | `pricing.invoice_line_amounts` | ein negativer Klischeebetrag zählt nur an einer Position mit nicht positivem Warenwert; an einer normalen Position bleibt er wie bisher 0 |
+  | `pricing.document_lines` | Klischeezeile bei jedem Betrag ≠ 0 (vorher nur > 0) |
+  | `pricing.transport_lines` | negative Fracht nur neben nicht positiver Ware; **gespiegelt** aufgeteilt – jede Zeile ist das Negativ der Rechnungszeile (gleiche Sätze, gleicher Rundungsrest). Neben positiver Ware wie bisher keine Zeile |
+
+  Was die vier Stellen daraus machen, alle aus `document_lines`/
+  `document_totals`: das **Storno-PDF** zeigt Klischee- und Frachtzeile(n)
+  negativ und denselben Endbetrag; die **Rechnungsliste** und
+  `GET /invoices/{id}` (`gross_total`) sowie `helpers.invoice_gross` liefern
+  das Negativ; die **ZUGFeRD-XML** (TypeCode 384) trägt beide als eigene
+  Zeilen mit negativem `ChargeAmount` und `LineTotalAmount` (wie die
+  Warenzeilen des Stornos schon vorher), alle Summen negiert; **DATEV** bucht
+  je Steuerfall den Betrag positiv auf Haben (`datev_service._amount` nimmt
+  den Betrag), also spiegelbildlich zur Rechnung. Die normale Rechnung und
+  die Gutschrift ändern sich nicht (dort sind beide Beträge positiv). Die
+  Modellprüfungen (`Betrag`, `assert_keine_negativen_betraege`) greifen
+  nicht: `create_storno` baut `InvoiceItem`/`Invoice` (Lesemodelle), und
+  `PUT /invoices` nimmt Storno-Belege von der Prüfung aus.
+- **Bestellmenge über `quote_position_number`.** Neues Feld an
+  `InvoiceItem`/`InvoiceItemCreate`: die Angebots-Positionsnummer der
+  AB-Position (`helpers.angebotsposition`). Gesetzt in allen drei
+  Rechnungswegen (§5.6b: beide Vorbelegungen, `_auto_create_outgoing_invoice`),
+  geführt im Formular (`OutgoingInvoicesTab.POSITIONSFELDER` und
+  `handleEdit`), von `create_storno` kopiert. `_storno_kontext` ruft
+  `bestellmengen_der_rechnung` mit den Storno-Positionen und der AB bzw. dem
+  Angebot – vom Storno, sonst von der Originalrechnung (`create_storno`
+  kopiert die AB, nicht das Angebot). Zwei Positionen desselben Produkts
+  bekommen so je ihre Bestellmenge. Das Lesemodell nimmt einen unlesbaren
+  Wert als `None` (`models/invoice.positionsnummer_lesen`; die automatische
+  Rechnung schreibt rohe dicts, AUDIT.md #33), das Eingabemodell prüft
+  (422). Ohne Nummer (Altbestand) bleibt der Rückfall auf die eindeutige
+  `article_id`.
+- **`create_storno` kopiert die ganze Spezifikation**: Template-Werte, Optik,
+  Motiv, weitere Maße, Schmückungen und `quote_position_number`. Altbestand
+  (Stornos von davor) nimmt fehlende Spezifikation von der eindeutig
+  passenden Position der Originalrechnung (gleicher Name und gleiche
+  Artikelnummer, `pdf_service._rechnungsposition` wie bei der Gutschrift),
+  die Beträge nie. Stornos von davor tragen weiter kein Klischee und keine
+  Fracht; nachgezogen wird nichts.
+- **Hinweis E-Rechnung:** EN 16931 verbietet einen negativen Nettopreis je
+  Position (BR-27); der Storno führt ihn seit jeher so (Preis negativ, Menge
+  positiv). Klischee und Fracht folgen derselben Darstellung. Ein Umbau auf
+  negative Menge mit positivem Preis beträfe alle Zeilen und ist eine eigene
+  Entscheidung.
+
+Tests: `tests/test_storno_pdf.py` (Vorlage: Titel, Kästen, Originaldatum,
+Reihenfolge, Bestellmenge je Position, negative Beträge, Summen aus
+`utils/tax`, Steuerbefreiung ohne „-0,00“, Striche, Klischee und Fracht,
+Altbestand, Escaping; die Rechnung unverändert; die Positionsnummer in
+Modellen, Rechnungswegen, Storno und Formular; XML und PDF/A; API mit zwei
+Positionen desselben Produkts und PDF-Text über PyPDF2; voller Storno:
+Summen und Zeilen als Negativ, Klischee mit Faktor, Fracht auf 19 und 7 %
+gespiegelt, XML, DATEV, Rechnungsliste und `invoice_gross` über die API),
+`test_storno_invoice`, `test_zugferd`, `test_frachtkosten`, `test_belegbetraege`.
 
 ### 5.7 DATEV-Export
 
@@ -3723,7 +3843,9 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   bis 2026-10-20 als einziger Beleg selbst in der Route und rief `weasyprint`
   direkt; seitdem wie die anderen über `pdf_service` und `inline_pdf`
   (§5.15). Die Gutschrift hat seit demselben Tag den Aufbau der Rechnung,
-  mit Minus nur in der Anzeige (§5.6d). **Echte Dateidownloads bleiben
+  mit Minus nur in der Anzeige (§5.6d), die Storno-Rechnung ihren Kopf mit
+  den gespeicherten negativen Beträgen in eigener Vorlage
+  (`templates/storno_invoice.py`, §5.6e). **Echte Dateidownloads bleiben
   `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien und Frachtdokumente
   — die will niemand im Browser ansehen. **Kundendateien** (Druckdaten,
   Positionsanhänge) gehen seit 2026-10-13 für PDF und Bilder `inline` hinaus
@@ -4153,7 +4275,7 @@ jedem Pull Request und jedem Push auf `main`.
 
 | Job | was |
 |---|---|
-| `backend` | die **komplette** `backend/tests`-Suite gegen ein frisch gestartetes Backend, eine leere MongoDB 8.0 (Service) und einen per `create_admin.py` angelegten Zugang. Dazu die Container-Tests mit echtem `caddy:2-alpine` und `mongo:8.0` und die Spiegeltests über Node |
+| `backend` | die **komplette** `backend/tests`-Suite gegen ein frisch gestartetes Backend, eine leere MongoDB 8.0 (Service) und einen per `create_admin.py` angelegten Zugang. Dazu die Container-Tests mit echtem `caddy:2-alpine` und `mongo:8.0` und die Spiegeltests über Node. **Läuft auf `ubuntu-22.04`** (seit 2026-10-21): MongoDB 8 verweigert auf Linux-Kernel 6.19 bis 7.0.13 den Start (TCMalloc gegen `rseq`, [SERVER-121912](https://jira.mongodb.org/browse/SERVER-121912)), und das `ubuntu-24.04`-Image trägt seit dem 18.10. Kernel 7.0.0. Das gilt genauso für jeden Server: vor einem Kernel-Update auf dem Demoserver `uname -r` prüfen, ab 7.0.14 ist es wieder frei. Ubuntu 22.04 hat in keinem Paket `libharfbuzz-subset`; der Job installiert vorab harfbuzz 6.0 aus Debian bookworm (zwei `.deb` mit SHA-256, derselbe Stand wie im Image), die apt-Liste danach bleibt die des Dockerfiles |
 | `frontend` | `no-undef`-Lint, Vitest, Produktionsbuild, Prüfung auf Source Maps |
 | `abhaengigkeiten` | `yarn audit` und `pip-audit`, **nur zur Information**: Funde erscheinen als Warnung und in der Lauf-Zusammenfassung, der Job bleibt grün. Eine neu veröffentlichte Meldung soll einen fremden PR nicht rot machen |
 

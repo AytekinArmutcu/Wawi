@@ -13,6 +13,25 @@ from .enums import (
 from .sales import kunden_artikelnummer
 
 
+def positionsnummer_lesen(wert) -> Optional[int]:
+    """Die Angebots-Positionsnummer einer gespeicherten Rechnungsposition -
+    oder ``None``, nie ein Fehler.
+
+    Die automatische Rechnung schreibt ihre Positionen als rohes dict
+    (`warehouse._auto_create_outgoing_invoice`). Ein unlesbarer Wert liesse
+    sonst `Invoice(**…)` scheitern, und die Rechnungsliste haengt an einem
+    `response_model`: die Rechnung fiele stumm heraus (AUDIT.md #33).
+    `InvoiceItemCreate` prueft streng.
+    """
+    if wert is None or isinstance(wert, bool):
+        return None
+    try:
+        zahl = float(wert)
+    except (TypeError, ValueError):
+        return None
+    return int(zahl) if zahl.is_integer() and zahl > 0 else None
+
+
 class InvoiceItem(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
 
@@ -78,6 +97,18 @@ class InvoiceItem(BaseModel):
     # Im Lesemodell ohne Pruefung, `InvoiceItemCreate` prueft.
     customer_article_number: Optional[str] = None
 
+    # Angebots-Positionsnummer der AB-Position, aus der die Rechnungsposition
+    # entstand (`helpers.angebotsposition`). Darueber findet
+    # `helpers.bestellmengen_der_rechnung` die Bestellmenge auch bei zwei
+    # Positionen desselben Produkts (CLAUDE.md 5.6d/5.6e); die Storno-Rechnung
+    # kopiert sie mit.
+    quote_position_number: Optional[int] = None
+
+    @field_validator("quote_position_number", mode="before")
+    @classmethod
+    def _positionsnummer_lesen(cls, v):
+        return positionsnummer_lesen(v)
+
     @property
     def net_amount(self) -> float:
         if self.total_price:
@@ -136,6 +167,8 @@ class InvoiceItemCreate(BaseModel):
     template_values: Dict[str, Any] = {}
     # Artikelnummer des Kunden (s. InvoiceItem)
     customer_article_number: Optional[str] = None
+    # Angebots-Positionsnummer (s. InvoiceItem)
+    quote_position_number: Optional[int] = None
 
     @field_validator("customer_article_number", mode="before")
     @classmethod

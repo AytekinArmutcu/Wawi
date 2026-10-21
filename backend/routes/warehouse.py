@@ -1732,6 +1732,9 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
                 "price_per_1000": price_per_1000,
                 "total_price": total_price,
                 "tax_rate": 19.0,
+                # Angebots-Positionsnummer der AB-Position: darueber findet das
+                # Storno-PDF die Bestellmenge (CLAUDE.md 5.6e).
+                "quote_position_number": angebotsposition(oc_item),
             }
             
             # Copy spec fields from quote item (richest source), then OC item as fallback
@@ -1768,6 +1771,9 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
                 "price_per_1000": price_per_1000,
                 "total_price": total_price,
                 "tax_rate": 19.0,
+                # Angebots-Positionsnummer der AB-Position: darueber findet das
+                # Storno-PDF die Bestellmenge (CLAUDE.md 5.6e).
+                "quote_position_number": angebotsposition(oc_item),
             }
             
             for field in SPEC_FIELDS:
