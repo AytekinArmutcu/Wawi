@@ -26,11 +26,11 @@ from .helpers import (
     protokolliere, pruefe_empfaenger,
     quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
     lade_bestellpositionen, lade_abs_zur_verpackung, ab_zur_verpackung,
-    projektnummer_der_anfrage, zahlungsziel_tage,
+    projektnummer_der_anfrage, zahlungsziel_tage, ohne_wareneingang,
 )
 from utils.tax import document_totals
-from utils.pricing import (effective_quantity, invoice_position_price,
-                          positions_without_price)
+from utils.pricing import (bestellposition_betrag, bestellsumme, effective_quantity,
+                          invoice_position_price, positions_without_price)
 
 router = APIRouter()
 
@@ -1031,8 +1031,20 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
     # Ursprungsbestellung nach.
     project_number = await projektnummer_der_anfrage(db, order, sammlung="purchase_orders")
 
-    reorder_item = {**original_item, "id": str(uuid.uuid4()), "quantity": reorder_qty, "delivered_quantity": 0}
-    reorder_item["total_price"] = reorder_qty * (original_item.get("unit_price", 0) or 0)
+    # Die Ursprungsposition ohne ihren Wareneingang (Teillieferungen,
+    # Ist-Menge, Muster, an die Logistik, Abweichungsmail): bis 2026-10-21
+    # kopierte die Nachproduktion ihn mit, stand damit schon als erfasst und
+    # weitergegeben da, und `send-to-logistics` lehnte sie ab.
+    # **Ohne Klischee** (Entscheidung des Betreibers, 2026-10-21): die
+    # Druckplatten gibt es schon, eine Nachproduktion berechnet sie nicht
+    # erneut - keine Klischeezeile auf Bestellung und PDF.
+    reorder_item = {**ohne_wareneingang(original_item), "id": str(uuid.uuid4()),
+                    "quantity": reorder_qty, "cliche_costs": None}
+    # Betrag aus dem **Einkaufspreis** je 1.000 wie bei jedem Erzeuger einer
+    # Bestellung (CLAUDE.md 5.5, 5.5g). Bis 2026-10-21 stand hier
+    # `unit_price` - der VK je Stueck.
+    reorder_item["total_price"] = bestellposition_betrag(
+        reorder_qty, original_item.get("purchase_price_per_1000"))
     
     new_order = {
         "id": str(uuid.uuid4()),
@@ -1047,8 +1059,11 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
         "supplier_name": order.get("supplier_name"),
         "folder_id": order.get("folder_id"),
         "items": [reorder_item],
-        "total_amount": reorder_item["total_price"],
+        "total_amount": bestellsumme([reorder_item], await load_cliche_multipliers(db)),
         "notes": f"Nachproduktion zu {order['order_number']} - Fehlmenge {reorder_qty} Stk",
+        # Herkunft wie bei Schnellanlage und Einkaufsanfrage - die Reparatur
+        # (`scripts/repair_bestellsummen`) erkennt die Nachproduktion daran.
+        "source": "reorder_from_incoming",
         "status": "draft",
         "delivery_week": ziel_woche,
         "delivery_year": ziel_jahr,

@@ -93,6 +93,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Rechnungs-Vorbelegung aus der AB: Postleitzahl der Lieferadresse fehlte – 2026-10-21
 - Bestell-PDF: Kopf mit drei Kästen, Sprache des Lieferanten, RPT, Positionsnotiz, Kundennummer beim Lieferanten – 2026-10-21
 - AB-PDF nach dem Muster: Lieferanschrift, drei Kästen, Hinweise und Konditionen, de/en/tr; Warennummer als Freitext – 2026-10-21
+- Nettobetrag der Bestellung aus einer Stelle, Nachproduktion rechnet mit dem EK – 2026-10-21
 
 ---
 

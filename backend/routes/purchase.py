@@ -49,7 +49,8 @@ from .helpers import (
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
 )
-from utils.pricing import bestellsummen, sum_cliche, recalculate_totals, effective_quantity
+from utils.pricing import (bestellsumme, bestellsummen, sum_cliche, recalculate_totals,
+                           effective_quantity)
 from utils.format import komma_text
 from utils.kalenderwoche import liefer_kw
 from utils.liefertermine import (kopffelder_der_termine, lieferzeit_der_variante,
@@ -550,8 +551,7 @@ async def get_purchase_orders(antwort: Response, q: str = "", jahr: int = 0,
         if not order.get("quote_number"):
             order["quote_number"] = order.get("order_number", "N/A")
         if order.get("total_amount") is None:
-            items = order.get("items", [])
-            order["total_amount"] = sum(float(item.get("total_price", 0) or 0) for item in items) + sum_cliche(items, cliche_multipliers)
+            order["total_amount"] = bestellsumme(order.get("items", []), cliche_multipliers)
         if not order.get("customer_id"):
             order["customer_id"] = "unknown"
         if not order.get("customer_name"):
@@ -715,9 +715,9 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
         # Die Notiz fuer den Lieferanten je Position (CLAUDE.md 5.5g):
         # `QuoteItem` prueft sie als Lesemodell nicht.
         positionsnotizen_pruefen(update_data["items"], existing.get("items"))
-        # Recalculate total_amount from items
-        _po_items = update_data["items"]
-        update_data["total_amount"] = sum(float(it.get("total_price", 0) or 0) for it in _po_items) + sum_cliche(_po_items, await load_cliche_multipliers(db))
+        # Der Nettobetrag aus den Positionen, wie bei jedem Erzeuger (5.5g).
+        update_data["total_amount"] = bestellsumme(
+            update_data["items"], await load_cliche_multipliers(db))
         # Audit-Log: Änderungen an Positionen protokollieren
         from .helpers import build_item_audit_entries
         new_entries = build_item_audit_entries(
@@ -744,7 +744,7 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
         update_data["items"] = items
         # Rebuild total_amount if items list was newly constructed
         if "total_amount" not in update_data:
-            update_data["total_amount"] = sum(float(it.get("total_price", 0) or 0) for it in items) + sum_cliche(items, await load_cliche_multipliers(db))
+            update_data["total_amount"] = bestellsumme(items, await load_cliche_multipliers(db))
         # Audit-log: order-level supplier change
         supplier_audit = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -853,8 +853,9 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                         customer=ab_kunde,
                         transport_costs=await belegfracht(db, ab_fracht_quelle))
                 else:
-                    subtotal = round(sum(float(it.get("total_price", 0) or 0) for it in items)
-                                     + sum_cliche(items, cliche_multipliers), 2)
+                    # Ohne Angebot traegt die AB die Positionen der
+                    # Bestellung - netto also deren Summe.
+                    subtotal = bestellsumme(items, cliche_multipliers)
                     tax_amount = round(subtotal * steuersatz(ab_kunde), 2)
                     total_amount = round(subtotal + tax_amount, 2)
             
@@ -1178,8 +1179,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
     processed_items = pseudo["items"]
 
     qc_cliche_multipliers = await load_cliche_multipliers(db)
-    total_amount = round(sum(it.get("total_price", 0) for it in processed_items)
-                         + sum_cliche(processed_items, qc_cliche_multipliers), 2)
+    total_amount = bestellsumme(processed_items, qc_cliche_multipliers)
 
     now = datetime.now(timezone.utc)
     order_number = await generate_order_number()
@@ -1353,7 +1353,7 @@ async def combine_purchase_orders(data: dict, current_user: User = Depends(get_c
         if order.get("notes"):
             combined_notes_parts.append(f"[{order['order_number']}] {order['notes']}")
     
-    total_amount = sum(float(it.get("total_price", 0) or 0) for it in combined_items) + sum_cliche(combined_items, await load_cliche_multipliers(db))
+    total_amount = bestellsumme(combined_items, await load_cliche_multipliers(db))
     combined_notes = "\n".join(combined_notes_parts) if combined_notes_parts else None
     
     # Use first order's supplier info
@@ -2513,8 +2513,7 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
         for it in items_for_supplier:
             it["supplier_delivery_time_min"] = lieferant.get("delivery_time_min")
             it["supplier_delivery_time_max"] = lieferant.get("delivery_time_max")
-        total = round(sum(float(i.get("total_price") or 0) for i in items_for_supplier)
-                      + sum_cliche(items_for_supplier, cliche_multipliers), 2)
+        total = bestellsumme(items_for_supplier, cliche_multipliers)
         order = {
             "id": str(uuid_module.uuid4()),
             "order_number": number,

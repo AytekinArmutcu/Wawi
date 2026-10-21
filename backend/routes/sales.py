@@ -53,8 +53,8 @@ from .helpers import (
     loese_sammelbeleg_auf, ANGEBOT_RUECKFALL,
     user_has_permission,
 )
-from utils.pricing import (calculate_item_total, effective_quantity, frachtbetrag,
-                          recalculate_totals, sum_cliche)
+from utils.pricing import (bestellsumme, calculate_item_total, effective_quantity,
+                          frachtbetrag, recalculate_totals)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 from utils.liefertermine import kopffelder_der_termine
 
@@ -2557,10 +2557,9 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         processed_item["quote_position_number"] = processed_item.get("position_number")
         processed_item["position_number"] = neue_nummer
     
-    # Calculate total amount
+    # Nettobetrag der Bestellung, wie bei jedem Erzeuger (CLAUDE.md 5.5g).
     cliche_multipliers = await load_cliche_multipliers(db)
-    total_amount = sum(float(item.get("total_price", 0) or 0) for item in processed_items) \
-        + sum_cliche(processed_items, cliche_multipliers)
+    total_amount = bestellsumme(processed_items, cliche_multipliers)
     
     # Wunsch-KW aus dem Laufzettel - sie gilt nur noch, wenn keine Position
     # der Bestellung eine Lieferzeit traegt (CLAUDE.md 5.5f).
@@ -2627,8 +2626,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         for sid, items_for_supplier in supplier_groups.items():
             sub_index += 1
             sub_order_number = f"{order_number}-{sub_index}"
-            sub_total = sum(float(it.get("total_price", 0) or 0) for it in items_for_supplier) \
-                + sum_cliche(items_for_supplier, cliche_multipliers)
+            sub_total = bestellsumme(items_for_supplier, cliche_multipliers)
             supplier_name = items_for_supplier[0].get("supplier_name") if items_for_supplier else None
             supplier_id = sid if sid != "_no_supplier" else None
             
