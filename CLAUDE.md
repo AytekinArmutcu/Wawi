@@ -3901,6 +3901,72 @@ Felder — gefüllte bleiben stehen):
 > bekommen beide denselben Satz in ihrer Sprache. Wer dort etwas anderes
 > braucht, schreibt es in die Notizen der Bestellung.
 
+**Laufzettel-PDF** (seit 2026-10-21, Entscheidung des Betreibers).
+`GET /running-sheets/{id}/pdf` und `/running-sheets/by-quote/{quote_id}/pdf`
+folgen der Word-Vorlage „Laufzettel Kundenauftrag“: **A4 hoch,
+schwarz-weiß, ohne Logo, ohne Fußzeile**, Raster, Linien (dünn 0,5 pt,
+dick 2,25 pt unter Kopf, Artikeln, Klischee, Faktura und Sonstigem),
+Grautöne (#f2f2f2: Kunde, Referenz, Lieferzeit-Zeile, Zahlungsbedingungen)
+und Reihenfolge wie dort. Vorher ein Querformat mit vier Kästen in der
+Markenfarbe, Firmenkopf und Fußzeile. Beide Wege bauen über
+`sales.laufzettel_pdf_html`; den Kontext sucht
+`helpers/laufzettel_pdf.laufzettel_pdf_kontext(db, sheet)` beim Lesen
+zusammen, gespeichert wird nichts. Vorlage `services/templates/running_sheet.py`
+(Spaltenbreiten in mm als Konstanten), Renderer
+`PDFService.generate_running_sheet_html(sheet, kontext)` – er formatiert und
+escaped nur.
+
+| Feld | Quelle |
+|---|---|
+| Betreuer | Initialen des Anlegenden (`created_by` → `users`, Vor- und Nachname; Altbestand über die E-Mail-Adresse), ohne Namen leer |
+| Kunde, Land, Ansprechpartner, Referenz Kunde | `customer_name`, `country`, `contact_person`, `customer_reference` |
+| Datum | `date` des Laufzettels als deutscher Kalendertag, `TT.MM.JJ` |
+| Kunden-Nr | Laufzettel, sonst Kunde; Umbruch nach dem Bindestrich |
+| NK (unter der Kunden-Nr) | Interessent, **oder** keine AB des Kunden zu einem anderen Angebot, angelegt vor dem Laufzettel und nicht storniert (`ist_neukunde`; Datum oder Text, in Python verglichen; AB ohne Datum zählt als früher) |
+| Angebots-Nr | Laufzettel, sonst Angebot |
+| SIP/Charge | je Lieferant der Bestellungen zum Angebot (`sales_quote_id`) „( ) Lieferant Nummer, Nummer“; stornierte nicht, eine zusammengeführte unter der Nummer ihrer Sammelbestellung; ohne Bestellung drei leere Ankreuzzeilen |
+| Artikeltabelle | **immer mindestens sechs Zeilen**; je Laufzettel-Artikel Name, `info`, `material`, „{n} T Stk“ (`quantity`/1000, Dezimalkomma), „€ {Preis}“ je 1.000 (`number_de`, Euro vorn wie die Vorlage) |
+| Maße, Art.nr. | aus der zugeordneten Angebotsposition (`zuordnen`, siehe unten): „350 x 600 mm“ und die Zusatzmaße wie in `_build_item_specs` („Seitentasche: 100 mm“), `variant_number` als „Art.nr.“ über `info` |
+| Lieferzeit | `utils/liefertermine.lieferzeit_spanne` über die freigegebenen Positionen mit den Werten der freigegebenen Variante, „5-6 Wochen“ / „ab 5“ / „bis 6“ – **nicht** `delivery_time` des Laufzettels (das sind die Anlieferzeiten) |
+| KW-Wunsch | `calendar_week_request` als „KW 46“ |
+| Druckfreigabe | `print_approval`, in der Kopfzeile hinter der Beschriftung |
+| Anzahl Klischees / Klischeekosten | Summe der Klischee-Faktoren (`resolve_cliche_multiplier`) bzw. `sum_cliche` über die freigegebenen Positionen mit Klischeekosten (§5.4); ohne leer |
+| Lieferadresse, Land | `delivery_address` (mehrzeilig), `delivery_country` unten in der Zelle |
+| Etiketten | `utils/laufzettel.etiketten_text(neutral_labels, labels)` |
+| Versandbedingungen | `shipping_conditions`, „WA: {Anlieferzeiten}“ (`delivery_time` des Laufzettels, sonst `customers.delivery_times`), „Muster ENOL: {sample_enol}“, „Max. Pal.-Höhe: … cm“ nur wenn gesetzt |
+| Lieferbedingungen | „{delivery_terms} //“, darunter „Frei Haus“ (Kundenkennzeichen `frei_haus`) oder „Unfrei/ Frachtdifferenz:“ mit „{Betrag} €“ aus `belegfracht` des Angebots (§5.6b); bei Frei Haus kein Betrag |
+| Faktura | „AB per Mail an:“ `order_confirmation_email`, „RG per Mail an:“ `invoice_email`; Zahlungsbedingungen: Text des Laufzettels, sonst `zahlungsart_text` der Bedingung des Kunden |
+| Sonstiges | `miscellaneous`: erste Zeile in der ersten Linie, der Rest in der zweiten |
+
+- **Stempelfelder bleiben leer**: „PRODUKTIONS-PLAN“, „VERKAUFS-LISTE“
+  (unter Datum und Kunden-Nr), „DRUCK-FREIGABE“ (unter dem Preis),
+  „BEZAHLT!“ (über den Zahlungsbedingungen), grau und dünn umrandet – sie
+  werden auf Papier abgehakt. Ebenso die sechs Kästchen im Kopf und die
+  Kästchen „Klischee-AB“/„Klischee-RG“.
+- **Zuordnung Artikel → Angebotsposition**: der Laufzettel führt keinen
+  Verweis. Die Vorbelegung (`RunningSheetModal`) legt die Artikel in der
+  Reihenfolge der freigegebenen Positionen an (`approved !== false`); es gilt
+  die Position an derselben Stelle, solange der Name passt, sonst die
+  einzige mit genau diesem Namen. Geraten wird nicht – ohne Zuordnung keine
+  Maße und keine Art.nr. Die Maße, die die Vorbelegung an den Namen hängt
+  („Beutel (350 x 600 mm)“), werden bei einer Zuordnung abgeschnitten
+  (`utils/laufzettel.name_ohne_masse`), sie stehen darunter.
+- **`price` des Laufzettels ist kein Frachtbetrag**: die Vorbelegung setzt
+  dort die Angebotssumme (`quote.total_amount`), ein Formularfeld gibt es
+  nicht. Das PDF liest es deshalb nicht.
+- Schrift im Image ist DejaVu Sans (breiter als Arial): Angebots-Nr. 9,5 pt
+  fett in einer Zeile, „Kunden-Nr:“ 9,5 pt.
+
+Tests: `tests/test_laufzettel_pdf.py` (Vorlage: Reihenfolge, A4 hoch ohne
+Markenfarbe/Logo/Firmendaten, sechs Zeilen, T Stk, Euro vorn, Maße und
+Art.nr., Betreuer, NK, SIP mit und ohne Bestellung, Klischee, Frei
+Haus/Unfrei, WA, leere Felder, Escaping; Helfer mit einer Attrappe der
+Datenbank: `lieferzeit_spanne`, `zuordnen`, `ist_neukunde`,
+`bestellungen_zum_angebot`, Kontext; Sucher für beide Routen; API: beide
+Wege `inline`, PDF-Text über PyPDF2 mit Betreuer, Kunde, T Stk, Lieferant
+und Bestellnummer, NK beim Neukunden und Interessenten, keins nach einem
+früheren Auftrag), `test_pdf_escaping::test_laufzettel`.
+
 ### 5.14 Belegstatus: Wort, Farbe und Vorgangsstand
 
 Seit 2026-10-12. Vorher legte jeder Bildschirm Wort und Farbe eines Status
@@ -4229,7 +4295,9 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   den gespeicherten negativen Beträgen in eigener Vorlage
   (`templates/storno_invoice.py`, §5.6e). Die AB folgt seit 2026-10-21 demselben
   Kopf, in de/en/tr, und Abruf wie Mailanhang bauen über `sales.ab_pdf_html`
-  (§5.5h). **Echte Dateidownloads bleiben
+  (§5.5h). Der Laufzettel folgt seit demselben Tag der Word-Vorlage des
+  Betreibers, A4 hoch, schwarz-weiß, ohne Logo und Fußzeile (§5.13,
+  „Laufzettel-PDF“). **Echte Dateidownloads bleiben
   `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien und Frachtdokumente
   — die will niemand im Browser ansehen. **Kundendateien** (Druckdaten,
   Positionsanhänge) gehen seit 2026-10-13 für PDF und Bilder `inline` hinaus

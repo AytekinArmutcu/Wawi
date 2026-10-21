@@ -220,6 +220,39 @@ def laengste_lieferzeit(positionen) -> int | None:
     return max(zeiten) if zeiten else None
 
 
+def lieferzeit_spanne(positionen) -> tuple[float | None, float | None]:
+    """Gesamt-Lieferzeit als Spanne ``(von, bis)`` in Wochen, für den Laufzettel.
+
+    Je Position wie die Anzeige am Angebot (`QuoteItemCard.getCombinedDelivery`):
+    ``von`` = ``delivery_time_min + supplier_delivery_time_min``, ``bis`` =
+    ``delivery_time_max + supplier_delivery_time_max``; ein fehlender Teil
+    zählt 0, 0 und leer sind „keine Angabe“ (`_wochen`). Über die Positionen
+    gilt die längste: ``von`` und ``bis`` sind je das Maximum. Liegt ``von``
+    danach über ``bis`` (eine Position nur mit Mindestwert), gilt ``bis =
+    von``. ``(None, None)`` ohne jede Angabe.
+
+    Die Positionen tragen schon die Werte der freigegebenen Variante – der
+    Aufrufer legt sie darüber (`routes/helpers/laufzettel_pdf`).
+    """
+    von = bis = None
+    for position in positionen or []:
+        if not isinstance(position, dict):
+            continue
+        teile_von = [w for w in (_wochen(position.get("delivery_time_min")),
+                                 _wochen(position.get("supplier_delivery_time_min")))
+                     if w is not None]
+        teile_bis = [w for w in (_wochen(position.get("delivery_time_max")),
+                                 _wochen(position.get("supplier_delivery_time_max")))
+                     if w is not None]
+        if teile_von:
+            von = max(von or 0, sum(teile_von))
+        if teile_bis:
+            bis = max(bis or 0, sum(teile_bis))
+    if von is not None and bis is not None and von > bis:
+        bis = von
+    return von, bis
+
+
 def termine_aus_lieferzeit(wochen: int, jetzt: datetime) -> dict:
     """Die Felder des Bestellkopfs für ``wochen`` Wochen Lieferzeit ab ``jetzt``.
 

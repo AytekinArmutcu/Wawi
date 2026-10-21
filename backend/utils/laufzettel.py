@@ -25,6 +25,20 @@ im PDF richtig stehen, das niemand per Mail verschickt.
 """
 from __future__ import annotations
 
+import re
+
+#: So haengt die Vorbelegung des Laufzettels (`RunningSheetModal`,
+#: `formatArticleWithDimensions`) die Masse an den Produktnamen:
+#: "Beutel (350 x 600 mm | Header: 30)". Auf dem Laufzettel-PDF stehen die
+#: Masse in einer eigenen Zeile darunter, im Namen waeren sie doppelt.
+MASSE_IM_NAMEN = re.compile(r"\s*\(\s*[\d.,]+\s*x\s*[\d.,]+\s*mm(?:\s*\|\s*Header:[^)]*)?\)\s*$")
+
+
+def name_ohne_masse(name) -> str:
+    """Der Produktname eines Laufzettel-Artikels ohne die angehaengten Masse."""
+    text = str(name).strip() if name not in (None, "") else ""
+    return MASSE_IM_NAMEN.sub("", text).strip()
+
 #: Feste Formulierungen je Kennzeichen und Sprache.
 #:
 #: Bewusst ganze Saetze und keine zusammengesetzten Bausteine — ein Satz laesst
