@@ -2837,50 +2837,51 @@ async def get_project_documents(project_number: str, current_user: User = Depend
 # RUNNING SHEET PDF ROUTES
 # ============================================================================
 
+async def laufzettel_pdf_html(db, sheet: dict) -> str:
+    """HTML des Laufzettel-PDFs (CLAUDE.md 5.13) - fuer beide Abrufwege.
+
+    Die Vorlage folgt der Word-Vorlage des Betreibers: schwarz-weiss, ohne
+    Logo und ohne Fusszeile, deshalb ohne Firmendaten. Was ueber den
+    Laufzettel hinaus darauf steht (Betreuer, NK, Bestellungen, Masse,
+    Lieferzeit, Klischee, Fracht), sucht `helpers/laufzettel_pdf` zusammen.
+    """
+    from services import pdf_service
+    from .helpers.laufzettel_pdf import laufzettel_pdf_kontext
+
+    kontext = await laufzettel_pdf_kontext(db, sheet)
+    return pdf_service.generate_running_sheet_html(sheet, kontext)
+
+
+def _laufzettel_dateiname(sheet: dict) -> str:
+    return f"Laufzettel_{sheet.get('quote_number') or sheet.get('id', 'unknown')}.pdf"
+
+
 @router.get("/running-sheets/{sheet_id}/pdf")
 async def get_running_sheet_pdf(sheet_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for running sheet"""
     from services import pdf_service
-    
+
     db = get_db()
     sheet = await db.running_sheets.find_one({"id": sheet_id}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=404, detail="Running sheet not found")
-    
-    company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        pdf_service.set_company_info(company_settings)
-    
-    # Use sheet_number or quote_number as fallback
-    sheet_number = sheet.get('sheet_number') or sheet.get('quote_number') or sheet.get('id', 'unknown')
-    
-    html_content = pdf_service.generate_running_sheet_html(sheet)
-    pdf = pdf_service.generate_pdf_bytes(html_content)
-    
-    return inline_pdf(pdf, f"Laufzettel_{sheet_number}.pdf")
+
+    pdf = pdf_service.generate_pdf_bytes(await laufzettel_pdf_html(db, sheet))
+    return inline_pdf(pdf, _laufzettel_dateiname(sheet))
 
 
 @router.get("/running-sheets/by-quote/{quote_id}/pdf")
 async def get_running_sheet_by_quote_pdf(quote_id: str, current_user: User = Depends(get_current_user)):
     """Generate PDF for running sheet by quote ID"""
     from services import pdf_service
-    
+
     db = get_db()
     sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=404, detail="Running sheet not found for this quote")
-    
-    company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        pdf_service.set_company_info(company_settings)
-    
-    # Use sheet_number or quote_number as fallback
-    sheet_number = sheet.get('sheet_number') or sheet.get('quote_number') or sheet.get('id', 'unknown')
-    
-    html_content = pdf_service.generate_running_sheet_html(sheet)
-    pdf = pdf_service.generate_pdf_bytes(html_content)
-    
-    return inline_pdf(pdf, f"Laufzettel_{sheet_number}.pdf")
+
+    pdf = pdf_service.generate_pdf_bytes(await laufzettel_pdf_html(db, sheet))
+    return inline_pdf(pdf, _laufzettel_dateiname(sheet))
 
 
 # ============================================================================

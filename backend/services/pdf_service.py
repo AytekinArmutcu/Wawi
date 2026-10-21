@@ -2102,44 +2102,137 @@ class PDFService:
     # RUNNING SHEET PDF
     # =====================================================================
 
-    def generate_running_sheet_html(self, sheet: dict) -> str:
-        """Generate HTML for running sheet PDF"""
+    def generate_running_sheet_html(self, sheet: dict, kontext: Optional[dict] = None) -> str:
+        """Laufzettel-PDF nach der Word-Vorlage des Betreibers (CLAUDE.md 5.13).
+
+        ``kontext`` aus `routes/helpers/laufzettel_pdf.laufzettel_pdf_kontext`
+        (Betreuer, NK, Bestellungen, Angebotspositionen, Lieferzeit, Klischee,
+        Fracht ...); ohne ihn bleiben diese Felder leer. Hier wird nur
+        formatiert und escaped, gerechnet hat der Kontext.
+        """
         from .templates import running_sheet as rs_tpl
-        sheet_date = self._safe_date(sheet.get('created_at'))
+        from utils.format import number_de
+        from utils.laufzettel import etiketten_text
+        from utils.liefertermine import deutsche_zeit
 
-        articles_html = ""
-        for article in sheet.get('articles', []):
-            qty_formatted = self._format_number(int(article.get('quantity', 0) or 0))
-            price = float(article.get('price', 0) or 0)
-            articles_html += f"""
-                <tr>
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(article.get('article_name', ''))}</td>
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(article.get('info', ''))}</td>
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(article.get('material', ''))}</td>
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{qty_formatted}</td>
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{betrag(price)}</td>
-                </tr>
-            """
+        k = kontext or {}
+        positionen = k.get("positionen") or []
+        artikel = [a for a in (sheet.get("articles") or []) if isinstance(a, dict)]
+        zeilen = [self._laufzettel_zeile(a, positionen[i] if i < len(positionen) else None)
+                  for i, a in enumerate(artikel)]
 
-        if not articles_html:
-            for item in sheet.get('items', []):
-                qty_formatted = self._format_number(int(item.get('quantity', 0) or 0))
-                articles_html += f"""
-                    <tr>
-                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(item.get('article_name', ''))}</td>
-                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(item.get('variant_number', ''))}</td>
-                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb;">{esc(item.get('material', ''))}</td>
-                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{qty_formatted}</td>
-                        <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">-</td>
-                    </tr>
-                """
+        datum = deutsche_zeit(self._safe_date(sheet.get("date") or sheet.get("created_at")))
 
-        sheet_number = esc(sheet.get('sheet_number') or sheet.get('quote_number') or '')
+        sip_zeilen = [
+            f"( ) {esc(b.get('lieferant'))} {esc(', '.join(b.get('nummern') or []))}".rstrip()
+            for b in k.get("bestellungen") or []
+        ]
+
+        versand = []
+        if (sheet.get("shipping_conditions") or "").strip():
+            versand.append(esc_multiline(sheet["shipping_conditions"].strip()))
+        versand.append(f"WA: {esc(k.get('anlieferzeiten'))}".rstrip())
+        versand.append(f"Muster ENOL: {esc(sheet.get('sample_enol'))}".rstrip())
+        if sheet.get("max_pallet_height"):
+            versand.append(f"Max. Pal.-Höhe: {esc(masszahl(sheet['max_pallet_height']))} cm")
+
+        fracht = k.get("fracht")
+        frei_haus = bool(k.get("frei_haus"))
+
+        sonstiges = (sheet.get("miscellaneous") or sheet.get("notes") or "").strip()
+        sonstiges = sonstiges.replace("\r\n", "\n").replace("\r", "\n").split("\n") if sonstiges else []
+        sonstiges = [esc(sonstiges[0]), esc_multiline("\n".join(sonstiges[1:]))] if sonstiges else []
+
+        kw = sheet.get("calendar_week_request")
+        anzahl = k.get("klischee_anzahl")
+        kosten = k.get("klischee_kosten")
+
         return rs_tpl.render(
-            company_info=self.company_info, sheet=sheet,
-            articles_html=articles_html, sheet_date=sheet_date,
-            sheet_number=sheet_number,
+            titel_nr=esc(k.get("angebots_nr") or sheet.get("quote_number") or ""),
+            betreuer=esc(k.get("betreuer")),
+            kunde=esc(sheet.get("customer_name")),
+            land=esc(sheet.get("country")),
+            ansprechpartner=esc(sheet.get("contact_person")),
+            datum=datum.strftime("%d.%m.%y"),
+            # Umbruch nach dem Bindestrich: "K-2026-" / "07213" statt abgeschnitten.
+            kunden_nr=esc(k.get("kunden_nr") or sheet.get("customer_number")).replace("-", "-<wbr>"),
+            neukunde=bool(k.get("neukunde")),
+            referenz=esc(sheet.get("customer_reference")),
+            angebots_nr=esc(k.get("angebots_nr") or sheet.get("quote_number")),
+            sip_zeilen=sip_zeilen,
+            zeilen=zeilen,
+            lieferzeit=esc(self._laufzettel_lieferzeit(k.get("lieferzeit"))),
+            kw=f"KW {esc(kw)}" if kw else "",
+            druckfreigabe=esc(sheet.get("print_approval")),
+            klischee_anzahl=esc(anzahl) if anzahl else "",
+            klischee_kosten=number_de(kosten) if kosten else "",
+            lieferadresse=esc_multiline((sheet.get("delivery_address") or "").strip()),
+            lieferland=esc(sheet.get("delivery_country")),
+            etiketten=esc_multiline(etiketten_text(sheet.get("neutral_labels"), sheet.get("labels")) or ""),
+            versand_zeilen=versand,
+            lieferbedingung=esc(sheet.get("delivery_terms")),
+            frei_haus=frei_haus,
+            fracht=number_de(fracht) if (fracht and not frei_haus) else "",
+            ab_mail=esc(sheet.get("order_confirmation_email")),
+            rg_mail=esc(sheet.get("invoice_email")),
+            zahlungsbedingungen=esc(k.get("zahlungsbedingungen") or sheet.get("payment_terms")),
+            sonstiges=sonstiges,
         )
+
+    def _laufzettel_zeile(self, artikel: dict, position: Optional[dict]) -> dict:
+        """Eine Zeile der Artikeltabelle des Laufzettels, fertig escaped.
+
+        Name, Info, Material, Menge und Preis aus dem Laufzettel; Masse und
+        Artikelnummer aus der zugeordneten Angebotsposition (ohne Zuordnung
+        leer). Die Masse in der Schreibweise der Belege (`_build_item_specs`):
+        "350 x 600 mm", dahinter die Zusatzmasse. Die Menge in Tausend Stueck.
+        """
+        from utils.format import number_de
+        from utils.laufzettel import name_ohne_masse
+
+        name = (artikel.get("article_name") or "").strip()
+        masse = ""
+        artnr = ""
+        if position:
+            teile = []
+            breite, laenge = position.get("width"), position.get("length")
+            if breite or laenge:
+                teile.append(f"{esc(masszahl(breite)) or '-'} x {esc(masszahl(laenge)) or '-'} mm")
+            teile.extend(self._build_extra_dims(position))
+            masse = " | ".join(teile)
+            if masse:
+                # Die Vorbelegung hing die Masse an den Namen; sie stehen jetzt darunter.
+                name = name_ohne_masse(name) or name
+            artnr = esc(position.get("variant_number"))
+        try:
+            menge = float(artikel.get("quantity") or 0)
+        except (TypeError, ValueError):
+            menge = 0
+        try:
+            preis = float(artikel.get("price") or 0)
+        except (TypeError, ValueError):
+            preis = 0
+        return {
+            "artikel": esc(name),
+            "masse": masse,
+            "artnr": artnr,
+            "info": esc_multiline((artikel.get("info") or "").strip()),
+            "material": esc(artikel.get("material")),
+            "menge": masszahl(menge / 1000) if menge else "",
+            "preis": number_de(preis) if preis else "",
+        }
+
+    @staticmethod
+    def _laufzettel_lieferzeit(spanne) -> str:
+        """"5-6 Wochen" aus ``(von, bis)``, wie die Lieferzeit im Angebots-PDF."""
+        von, bis = (list(spanne or ()) + [None, None])[:2]
+        if von and bis and von != bis:
+            return f"{masszahl(von)}-{masszahl(bis)} Wochen"
+        if bis:
+            return f"{masszahl(bis)} Wochen" if von else f"bis {masszahl(bis)} Wochen"
+        if von:
+            return f"ab {masszahl(von)} Wochen"
+        return ""
 
     # =====================================================================
     # PICKLISTE PDF (CLAUDE.md 7 „Pickliste-PDF“)

@@ -330,13 +330,32 @@ def test_mahnung():
 
 
 def test_laufzettel():
-    zettel = {
-        "sheet_number": f"LZ{PAYLOAD}",
-        "customer_name": f"Kunde{PAYLOAD}",
-        "items": [_position()],
-        "notes": f"Notiz{PAYLOAD}",
-    }
-    _pruefe(_service().generate_running_sheet_html(zettel), "Laufzettel")
+    """Die Vorlage nach dem Word-Muster (CLAUDE.md 5.13): jedes Textfeld des
+    Laufzettels und jeder Wert aus dem Kontext. Firmendaten stehen nicht
+    darauf (ohne Logo, ohne Fusszeile)."""
+    textfelder = ("quote_number", "customer_name", "country", "contact_person",
+                  "customer_number", "customer_reference", "print_approval",
+                  "delivery_address", "delivery_country", "labels", "shipping_conditions",
+                  "sample_enol", "delivery_terms", "order_confirmation_email",
+                  "invoice_email", "payment_terms", "miscellaneous")
+    zettel = {feld: f"{feld}{PAYLOAD}" for feld in textfelder}
+    zettel["articles"] = [{"article_name": f"Beutel{PAYLOAD}", "info": f"Info{PAYLOAD}",
+                           "material": f"Material{PAYLOAD}", "quantity": 1000, "price": 1.0}]
+    kontext = {"betreuer": f"B{PAYLOAD}", "angebots_nr": f"ANG{PAYLOAD}",
+               "kunden_nr": f"K{PAYLOAD}", "anlieferzeiten": f"WA{PAYLOAD}",
+               "zahlungsbedingungen": f"Z{PAYLOAD}",
+               "bestellungen": [{"lieferant": f"L{PAYLOAD}", "nummern": [f"BEST{PAYLOAD}"]}],
+               "positionen": [{"variant_number": f"VAR{PAYLOAD}", "width": 1, "length": 2,
+                               "header_size": f"H{PAYLOAD}"}]}
+    html = _service().generate_running_sheet_html(zettel, kontext)
+    _pruefe(html, "Laufzettel")
+    # Angebots-Nr., Kunden-Nr. und Zahlungsbedingungen kommen aus dem Kontext.
+    vom_laufzettel = [f for f in textfelder
+                      if f not in ("quote_number", "customer_number", "payment_terms")]
+    for wert in [*vom_laufzettel, "Beutel", "Info", "Material", "Betreuer: B", "ANG", "( ) L",
+                 "BEST", "Art.nr. VAR", "WA: WA", "Header: H", ">Z", ">K"]:
+        assert f"{wert}{ESCAPED}" in html, wert
+    assert "EigeneFirma" not in html
 
 
 def test_packliste():
