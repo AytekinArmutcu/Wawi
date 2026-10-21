@@ -380,11 +380,91 @@ def test_preis_je_1000_der_freigegebenen_variante():
     ("net_30", "tr", "14 gün içinde %2,0 iskonto, 30 gün içinde iskontosuz"),
     ("net_30", "fr", "14 Tage 2,0% Skonto, 30 Tage ohne Abzug"),
     (None, "de", ""), ("", "de", ""),
-    ("Vorkasse", "de", "Vorkasse"),
+    # Vorkasse ohne Skonto-Text (Schluessel am Beleg; `PaymentTerms` kennt keinen)
+    ("Vorkasse", "de", "Vorkasse"), ("prepaid", "de", "Vorkasse"),
+    ("PREPAYMENT", "en", "Payment in advance"), ("vorkasse", "tr", "Peşin ödeme"),
 ])
 def test_zahlungsart_text(bedingung, sprache, text):
     from routes.helpers.business import zahlungsart_text
     assert zahlungsart_text(bedingung, sprache) == text
+
+
+@pytest.mark.parametrize("sprache,text", [
+    ("de", "Vorkasse"), ("en", "Payment in advance"), ("tr", "Peşin ödeme"),
+])
+def test_vorkasse_schlaegt_das_zahlungsziel(sprache, text):
+    """Eine Vorkasse-AB (`is_vorkasse`) nennt "Vorkasse", auch wenn der Kunde
+    ein Zahlungsziel mit Skonto hat - ein Skonto auf Vorkasse gibt es nicht."""
+    from routes.helpers.business import zahlungsart_text
+    assert zahlungsart_text("net_30", sprache, vorkasse=True) == text
+    assert zahlungsart_text(None, sprache, vorkasse=True) == text
+
+
+class _Sammlung:
+    def __init__(self, eins=None, viele=()):
+        self.eins, self.viele = eins, list(viele)
+
+    async def find_one(self, *args, **kwargs):
+        return self.eins
+
+    def find(self, *args, **kwargs):
+        viele = self.viele
+
+        class _Cursor:
+            def __aiter__(self):
+                self._it = iter(viele)
+                return self
+
+            async def __anext__(self):
+                try:
+                    return next(self._it)
+                except StopIteration:
+                    raise StopAsyncIteration
+
+        return _Cursor()
+
+
+class _Db:
+    def __init__(self, laufzettel=None, bestellung=None, produkte=()):
+        self.running_sheets = _Sammlung(laufzettel)
+        self.purchase_orders = _Sammlung(bestellung)
+        self.articles = _Sammlung(viele=produkte)
+
+
+@pytest.mark.parametrize("ab,kunde,sprache,text", [
+    ({"is_vorkasse": True, "payment_terms": "net_30"}, {"payment_terms": "net_60"}, "de", "Vorkasse"),
+    ({"is_vorkasse": True}, {"payment_terms": "net_30"}, "en", "Payment in advance"),
+    ({"payment_terms": "prepaid"}, {"payment_terms": "net_30"}, "tr", "Peşin ödeme"),
+    ({"payment_terms": "net_14"}, {"payment_terms": "net_30"}, "de", "14 Tage ohne Abzug"),
+    ({}, {"payment_terms": "net_60"}, "de", "14 Tage 2,0% Skonto, 60 Tage ohne Abzug"),
+])
+def test_kontext_zahlungsart(ab, kunde, sprache, text):
+    import asyncio
+    from routes.helpers.ab_pdf import ab_pdf_kontext
+    kontext = asyncio.run(ab_pdf_kontext(_Db(), {"items": [], **ab}, kunde, sprache))
+    assert kontext["zahlungsart"] == text
+
+
+def test_kontext_aus_laufzettel_bestellung_und_produkten():
+    import asyncio
+    from routes.helpers.ab_pdf import ab_pdf_kontext
+    db = _Db(laufzettel={"contact_person": "Frau Röder", "customer_reference": "per Mail"},
+             bestellung={"id": "po-1", "shipping_date": "2026-11-23T00:00:00"},
+             produkte=[{"id": "art-1", "customs_tariff_number": "PE 3923 21 00"}])
+    ab = {"sales_quote_id": "q-1", "purchase_order_id": "po-1",
+          "items": [{"article_id": "art-1"}]}
+    kunde = {"delivery_addresses": [{"street": "Hafenstr. 5"}], "payment_terms": "net_30"}
+    kontext = asyncio.run(ab_pdf_kontext(db, ab, kunde, "de"))
+    assert kontext["bestellt_von"] == "Frau Röder" and kontext["referenz"] == "per Mail"
+    assert kontext["liefer_kw"] == 48
+    assert kontext["lieferanschrift"] == {"street": "Hafenstr. 5"}
+    assert kontext["produkte"]["art-1"]["customs_tariff_number"] == "PE 3923 21 00"
+
+
+def test_vorkasse_im_pdf_ohne_skonto():
+    text = _text(_html(kontext=_kontext(zahlungsart="Vorkasse")))
+    assert "Zahlungsart: Vorkasse Mengentoleranzen:" in text
+    assert "Skonto" not in text
 
 
 def test_zahlungsart_aus_denselben_quellen_wie_die_rechnung():
@@ -621,3 +701,65 @@ def test_api_ohne_laufzettel_und_bestellung_bleibt_der_termin_leer(daten):
     text = _pdf_text(daten, ab["id"], language="de")
     assert "Liefertermin:Zahlungsart:" in text
     assert "Versandstart" not in text
+
+
+@api
+def test_api_vorkasse_ab(daten):
+    """`is_vorkasse` an der AB (per `PUT` setzbar) -> "Vorkasse", kein Skonto,
+    auch wenn der Kunde 30 Tage mit Skonto hat."""
+    kunde = daten.kunde(payment_terms="net_30")
+    ab = daten.auftragsbestaetigung(daten.angebot(kunde=kunde)["id"])
+    r = daten.s.put(f"{BASE_URL}/api/order-confirmations/{ab['id']}", timeout=30,
+                    json={"is_vorkasse": True})
+    assert r.status_code == 200, r.text
+    for sprache, wort in (("de", "Zahlungsart:Vorkasse"), ("en", "Paymentterms:Paymentinadvance"),
+                          ("tr", "Ödemeşekli:Peşinödeme")):
+        text = _pdf_text(daten, ab["id"], language=sprache)
+        assert wort in text, sprache
+        assert "Skonto" not in text and "discount" not in text and "iskonto" not in text
+
+
+# ---------------------------------------------------------------------------
+# Angebots-PDF in der Kundensprache (Knopf), wie die AB
+# ---------------------------------------------------------------------------
+
+def _angebots_text(daten, quote_id, **params):
+    r = daten.s.get(f"{BASE_URL}/api/sales-quotes/{quote_id}/pdf", params=params, timeout=60)
+    assert r.status_code == 200, r.text[:300]
+    assert r.content.startswith(b"%PDF")
+    assert r.headers["content-disposition"].startswith("inline;")
+    PyPDF2 = pytest.importorskip("PyPDF2")
+    import io
+    text = " ".join(seite.extract_text() or "" for seite in PyPDF2.PdfReader(io.BytesIO(r.content)).pages)
+    return re.sub(r"\s+", "", text)
+
+
+@api
+def test_api_angebot_in_der_kundensprache(daten):
+    kunde = daten.kunde(language="tr")
+    angebot = daten.angebot(kunde=kunde)
+    tuerkisch = _angebots_text(daten, angebot["id"])
+    assert "TeklifNo" in tuerkisch and "Angebots-Nr" not in tuerkisch
+    deutsch = _angebots_text(daten, angebot["id"], language="de")
+    assert "Angebots-Nr" in deutsch and "TeklifNo" not in deutsch
+    englisch = _angebots_text(daten, angebot["id"], language="en")
+    assert "QuotationNo" in englisch
+
+
+@api
+def test_api_angebot_deutscher_kunde_bleibt_deutsch(daten):
+    angebot = daten.angebot(kunde=daten.kunde())
+    text = _angebots_text(daten, angebot["id"])
+    assert "Angebots-Nr" in text
+
+
+def test_angebots_knopf_nimmt_die_belegsprache():
+    """Sucher: der Abruf des Angebots-PDFs reicht `belegsprache` an den
+    Renderer - bis 2026-10-21 war der Knopf immer deutsch."""
+    import ast
+    quelle = (BACKEND / "routes" / "sales.py").read_text(encoding="utf-8")
+    funktion = next(k for k in ast.walk(ast.parse(quelle))
+                    if isinstance(k, ast.AsyncFunctionDef) and k.name == "get_sales_quote_pdf")
+    code = ast.get_source_segment(quelle, funktion)
+    assert "belegsprache(language, customer_data)" in code
+    assert "language=sprache" in code

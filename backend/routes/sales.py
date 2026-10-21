@@ -2050,10 +2050,14 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
 # ============================================================================
 
 @router.get("/sales-quotes/{quote_id}/pdf")
-async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_current_user)):
-    """Generate PDF for sales quote"""
+async def get_sales_quote_pdf(quote_id: str, language: str | None = None,
+                              current_user: User = Depends(get_current_user)):
+    """Angebots-PDF. Sprache wie beim AB-PDF (CLAUDE.md 5.5h): ``?language=``
+    (de/en/tr), sonst die Kundensprache, sonst Deutsch - bis 2026-10-21
+    beim Knopf immer Deutsch. Der Mailanhang nimmt die Sprache der Mail."""
     from services import pdf_service
     from .helpers import load_templates_for_items
+    from .helpers.ab_pdf import belegsprache
     
     db = get_db()
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
@@ -2063,14 +2067,23 @@ async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_cu
     customer_data = None
     if quote.get("customer_id"):
         customer_data = await db.customers.find_one({"id": quote["customer_id"]}, {"_id": 0})
+    sprache = belegsprache(language, customer_data)
     
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
     if company_settings:
         pdf_service.set_company_info(company_settings)
     
-    # Load product settings for German labels
+    # Produkteinstellungen fuer die Beschriftungen; ausserhalb von Deutsch
+    # dazu die Produkte fuer die Uebersetzung des Namens (wie der Mailanhang).
     product_settings = await db.product_settings.find_one({}, {"_id": 0})
-    pdf_service.set_translation_data(product_settings, [])
+    articles = []
+    article_ids = sorted({item.get('article_id') for item in (quote.get('items') or [])
+                          if isinstance(item, dict) and item.get('article_id')})
+    if sprache != "de" and article_ids:
+        articles = await db.articles.find(
+            {"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}
+        ).to_list(len(article_ids))
+    pdf_service.set_translation_data(product_settings, articles)
 
     # Load dynamic Product-Templates for positions
     templates_map = await load_templates_for_items(quote.get('items') or [])
@@ -2080,7 +2093,8 @@ async def get_sales_quote_pdf(quote_id: str, current_user: User = Depends(get_cu
     # Load business rules for transport threshold
     business_rules = await db.business_rules.find_one({}, {"_id": 0})
     
-    html_content = pdf_service.generate_sales_quote_html(quote, customer_data, business_rules=business_rules)
+    html_content = pdf_service.generate_sales_quote_html(
+        quote, customer_data, language=sprache, business_rules=business_rules)
     pdf = pdf_service.generate_pdf_bytes(html_content)
     
     # `inline_pdf`: der Browser zeigt den Beleg im neuen Tab an, statt ihn in den

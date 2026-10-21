@@ -18,10 +18,11 @@ AB_SPRACHEN = ("de", "en", "tr")
 
 
 def belegsprache(gewuenscht, kunde: dict | None = None) -> str:
-    """Die Sprache des AB-PDFs.
+    """Die Sprache des AB- und des Angebots-PDFs.
 
     Eine ausdruecklich gewaehlte (Mail-Dialog, ``?language=``) geht vor,
-    sonst die Kundensprache (`customer.language`), sonst Deutsch.
+    sonst die Kundensprache (`customer.language`), sonst Deutsch. Beide
+    Vorlagen tragen de/en/tr.
     """
     for wert in (gewuenscht, (kunde or {}).get("language")):
         text = str(getattr(wert, "value", wert) or "").strip().lower()
@@ -78,7 +79,7 @@ async def ab_pdf_kontext(db, ab: dict, kunde: dict | None, sprache: str) -> dict
     * ``liefer_kw``: `versand_kw` mit der Bestellung der AB
       (`purchase_order_id`);
     * ``zahlungsart``: aus der Zahlungsbedingung der AB, sonst der des Kunden
-      (`zahlungsart_text`);
+      (`zahlungsart_text`); eine Vorkasse-AB (`is_vorkasse`) heisst "Vorkasse";
     * ``produkte``: nach ID, fuer Warennummer und Uebersetzung des Namens.
     """
     laufzettel = await laufzettel_zu_beleg(db, ab)
@@ -106,6 +107,7 @@ async def ab_pdf_kontext(db, ab: dict, kunde: dict | None, sprache: str) -> dict
         "lieferung": angaben["delivery_terms"],
         "liefer_kw": versand_kw(laufzettel, bestellung),
         "zahlungsart": zahlungsart_text(
-            ab.get("payment_terms") or (kunde or {}).get("payment_terms"), sprache),
+            ab.get("payment_terms") or (kunde or {}).get("payment_terms"), sprache,
+            vorkasse=bool(ab.get("is_vorkasse"))),
         "produkte": produkte,
     }

@@ -1531,7 +1531,7 @@ steht sie wie im Muster auf der nächsten): die drei Hinweise mit „!“
 |---|---|
 | Lieferung | `ab.delivery_terms`, sonst `rechnungsangaben` (Laufzettel, sonst Kundenstamm) |
 | Liefertermin | „Versandstart in ca. KW n“: Wunsch-KW des Laufzettels (`calendar_week_request`), sonst `utils/kalenderwoche.liefer_kw` der Bestellung der AB (`purchase_order_id`), sonst leer; nicht rot (`ab_pdf.versand_kw`) |
-| Zahlungsart | `helpers/business.zahlungsart_text` aus `ab.payment_terms`, sonst `customer.payment_terms`: Ziel aus `ZAHLUNGSZIEL_TAGE`, Skonto aus `get_skonto_config` – dieselben Quellen wie Fälligkeit und Skontofrist der Rechnung („14 Tage 2,0% Skonto, 30 Tage ohne Abzug“, ohne Skonto „14 Tage ohne Abzug“, sofort „sofort ohne Abzug“); ein freier Text eines Altbelegs bleibt stehen |
+| Zahlungsart | `helpers/business.zahlungsart_text` aus `ab.payment_terms`, sonst `customer.payment_terms`: Ziel aus `ZAHLUNGSZIEL_TAGE`, Skonto aus `get_skonto_config` – dieselben Quellen wie Fälligkeit und Skontofrist der Rechnung („14 Tage 2,0% Skonto, 30 Tage ohne Abzug“, ohne Skonto „14 Tage ohne Abzug“, sofort „sofort ohne Abzug“). **Vorkasse** – `ab.is_vorkasse` oder ein Wert aus `VORKASSE_SCHLUESSEL` („prepaid“, „prepayment“, „vorkasse“; `PaymentTerms` selbst kennt keinen) – heißt „Vorkasse“ / „Payment in advance“ / „Peşin ödeme“, ohne Skonto-Text, auch wenn der Kunde ein Zahlungsziel mit Skonto hat. Ein sonstiger freier Text eines Altbelegs bleibt stehen |
 | Mengentoleranzen | drei Zeilen, Grenze und Prozente aus `utils/mengentoleranz` (`GRENZE`, `UNTER_GRENZE`, `AB_GRENZE`) – dieselbe Regel, gegen die `warehouse.check_tolerance` prüft (§5.5) |
 | Lagerung/Verarbeitung | die zwei Zeilen aus dem Muster |
 
@@ -1545,8 +1545,10 @@ deutschen wortgleich aus dem Muster, Englisch und Türkisch vom Entwickler
 übersetzt (der Betreiberin zur Prüfung vorgelegt). **Nicht ohne Rücksprache
 umformulieren.** Die Sprache: im Mailversand die des Dialogs, beim Knopf
 `?language=` (de/en/tr), sonst `customer.language`, sonst Deutsch
-(`ab_pdf.belegsprache`). Das Angebots-PDF nimmt beim Knopf dagegen immer
-Deutsch. Datum en `DD/MM/YYYY`, Mengen en mit Komma, Maße und Gewichte über
+(`ab_pdf.belegsprache`). Das **Angebots-PDF** beim Knopf
+(`GET /sales-quotes/{id}/pdf`) folgt derselben Regel (seit 2026-10-21, vorher
+immer Deutsch; die Produktübersetzungen lädt es dann mit), sein Mailanhang
+nimmt weiter die Sprache der Mail. Datum en `DD/MM/YYYY`, Mengen en mit Komma, Maße und Gewichte über
 `masszahl` (deutsch, wie in allen Belegen).
 
 Tests: `tests/test_ab_pdf.py` (Titel und Kästen je Sprache, Lieferanschrift,
@@ -4075,7 +4077,10 @@ Kopf, in de/en/tr, und Abruf wie Mailanhang bauen über `sales.ab_pdf_html`
   (`pdf_service.FRACHT_TEXTE`, de/en/tr, seit 2026-09-28). Die AB gibt es
   seit 2026-10-21 ebenfalls in de/en/tr (§5.5h); ihre Frachtzeile nennt die
   Fracht wie der Lieferschein, übersetzt über `frachtbezeichnung(…, sprache)`
-  (Texte ebenfalls in `FRACHT_TEXTE`). `tests/test_fracht_uebersetzt.py`.
+  (Texte ebenfalls in `FRACHT_TEXTE`). Beide PDFs nehmen beim Knopf seit
+  2026-10-21 die Kundensprache, überschreibbar per `?language=`
+  (`ab_pdf.belegsprache`), der Mailanhang die Sprache der Mail.
+  `tests/test_fracht_uebersetzt.py`, `tests/test_ab_pdf.py`.
 - **Die AB zeigt „Preis/1.000“ wie Angebot und Rechnung** (seit 2026-09-28),
   über `utils/pricing.approved_price_per_1000` — dieselbe Quelle wie die
   Rechnung (§5.6b). Vorher der Stückpreis auf Cent gerundet: 98,76 € je
