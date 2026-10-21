@@ -264,6 +264,8 @@ def test_kein_minus_null():
     assert minus_betrag(0) == "0,00 EUR" and minus_betrag(None) == "0,00 EUR"
     assert minus_menge(0) == "0" and minus_menge(47600) == "-47.600"
     assert minus_betrag(1234.5) == "-1.234,50 EUR"
+    # nie doppelt negiert: der Storno fuehrt die Menge seit 2026-10-21 negativ
+    assert minus_menge(-47600) == "-47.600"
 
 
 @pytest.mark.parametrize("art,wort", [("verrechnung", "Zur Verrechnung"), ("auszahlung", "Auszahlung")])

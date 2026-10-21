@@ -1891,8 +1891,13 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
     # Bis 2026-10-20 fehlten beide, und der Storno hob die Rechnung nur zum
     # Teil auf.
     fracht = round(float(original_obj.transport_costs or 0), 2)
-    
-    # Storno-Items: gleiche Positionen mit negativen Beträgen
+
+    # Storno-Items: gleiche Positionen, **Menge negativ, Preis positiv**
+    # (seit 2026-10-21). EN 16931 verbietet einen negativen Einzelpreis
+    # (BR-27); negative Menge, Zeilen- und Endbetrag sind erlaubt. Bis dahin
+    # stand das Minus am Preis, und der Mustang-Validator wies jede
+    # Storno-E-Rechnung zurueck (CLAUDE.md 5.6, 5.6e). Der Betrag bleibt
+    # derselbe: (-Menge) x Preis = Menge x (-Preis).
     storno_items = []
     for item in original_obj.items:
         storno_item = InvoiceItem(
@@ -1900,8 +1905,8 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
             article_name=item.article_name,
             article_number=item.article_number,
             description=item.description,
-            quantity=item.quantity,
-            price_per_1000=-abs(item.price_per_1000),
+            quantity=-abs(item.quantity),
+            price_per_1000=abs(item.price_per_1000),
             total_price=-abs(item.total_price) if item.total_price else 0,
             tax_rate=item.tax_rate,
             width=item.width,

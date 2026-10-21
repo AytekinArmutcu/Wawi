@@ -128,7 +128,10 @@ class TestStornoInvoiceCreation:
             pass
     
     def test_storno_has_negative_amounts(self, api_client, test_invoice):
-        """Test storno invoice has negative price_per_1000"""
+        """Storno: Menge und Betraege negativ, der Preis je 1.000 positiv.
+
+        Seit 2026-10-21 steht das Minus an der Menge, nicht am Preis
+        (EN 16931 BR-27, CLAUDE.md 5.6e)."""
         original_id = test_invoice["id"]
         
         # Create storno
@@ -140,7 +143,8 @@ class TestStornoInvoiceCreation:
         # Verify items have negative amounts
         assert len(storno["items"]) > 0, "Storno should have items"
         for item in storno["items"]:
-            assert item["price_per_1000"] < 0, f"price_per_1000 should be negative, got: {item['price_per_1000']}"
+            assert item["price_per_1000"] >= 0, f"price_per_1000 must not be negative (BR-27), got: {item['price_per_1000']}"
+            assert item["quantity"] < 0, f"quantity should be negative, got: {item['quantity']}"
             if item.get("total_price"):
                 assert item["total_price"] < 0, f"total_price should be negative, got: {item['total_price']}"
         

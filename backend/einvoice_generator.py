@@ -33,8 +33,12 @@ NS = {
     "udt": "urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100",
 }
 
-#: ZUGFeRD 2.x BASIC == Factur-X 1.0 BASIC
-PROFILE_URN = "urn:factur-x.eu:1p0:basic"
+#: ZUGFeRD 2.x BASIC == Factur-X 1.0 BASIC (BT-24, "Specification identifier").
+#: Bis 2026-10-21 stand hier ``urn:factur-x.eu:1p0:basic`` - die Kennung gibt es
+#: nicht; der Mustang-Validator meldete "Unsupported profile type" und
+#: FX-SCH-A-000493 (CLAUDE.md 5.6). BASIC ist eine CIUS der EN 16931, deshalb
+#: das Praefix.
+PROFILE_URN = "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic"
 CONFORMANCE_LEVEL = "BASIC"
 FACTURX_FILENAME = "factur-x.xml"
 FACTURX_NS = "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#"
@@ -185,10 +189,11 @@ class EInvoiceGenerator:
             adld = _sub(li, "ram", "AssociatedDocumentLineDocument")
             _sub(adld, "ram", "LineID", str(idx))
 
+            # BASIC kennt am Produkt nur den Namen (BT-153); eine
+            # Beschreibung (BT-154) lehnt das Schema des Profils ab. Sie steht
+            # im PDF.
             prod = _sub(li, "ram", "SpecifiedTradeProduct")
             _sub(prod, "ram", "Name", line["name"])
-            if line["description"]:
-                _sub(prod, "ram", "Description", str(line["description"])[:500])
 
             # Preis je Preisbasis statt Stückpreis: 88,00 € je 1.000 Stück würde
             # als Stückpreis auf 0,09 € gerundet und die EN-16931-Rechenregel
@@ -256,24 +261,20 @@ class EInvoiceGenerator:
         occ = _sub(ev, "ram", "OccurrenceDateTime")
         _sub(occ, "udt", "DateTimeString",
              _date_yyyymmdd(invoice.get("delivery_date") or invoice.get("invoice_date")), format="102")
-        if invoice.get("delivery_note_number"):
-            dn = _sub(ahtd, "ram", "DeliveryNoteReferencedDocument")
-            _sub(dn, "ram", "IssuerAssignedID", str(invoice["delivery_note_number"]))
+        # Die Lieferscheinnummer (BT-16) kennt BASIC nicht - sie steht im PDF.
 
         # 3.d Abrechnung
         ahts = _sub(tx, "ram", "ApplicableHeaderTradeSettlement")
         _sub(ahts, "ram", "InvoiceCurrencyCode", invoice.get("currency") or "EUR")
 
+        # BASIC fuehrt am Zahlungskonto nur die IBAN (BT-84). Kontoname
+        # (BT-85, der Kontoinhaber - nicht die Bank, wie es hier stand) und
+        # BIC (BT-86) lehnt das Schema des Profils ab; beide stehen im PDF.
         pm = _sub(ahts, "ram", "SpecifiedTradeSettlementPaymentMeans")
         _sub(pm, "ram", "TypeCode", "58")  # SEPA-Überweisung
         if company.get("iban"):
             payee = _sub(pm, "ram", "PayeePartyCreditorFinancialAccount")
             _sub(payee, "ram", "IBANID", str(company["iban"]))
-            if company.get("bank_name"):
-                _sub(payee, "ram", "AccountName", str(company["bank_name"]))
-        if company.get("bic"):
-            inst = _sub(pm, "ram", "PayeeSpecifiedCreditorFinancialInstitution")
-            _sub(inst, "ram", "BICID", str(company["bic"]))
 
         # Eine Steuergruppe je Satz — Reihenfolge der Kindelemente ist vom
         # CII-Schema vorgegeben (ExemptionReason vor BasisAmount).
@@ -379,9 +380,13 @@ class EInvoiceGenerator:
         for i, it in enumerate(items, 1):
             if not (it.get("article_name") or it.get("description") or it.get("name")):
                 errs.append(f"Position {i}: Bezeichnung fehlt")
+            # Der Storno fuehrt seine Mengen seit 2026-10-21 negativ (BR-27:
+            # das Minus steht an der Menge, nicht am Preis, CLAUDE.md 5.6e);
+            # an jedem anderen Beleg ist eine Menge unter 0 ein Fehler.
             qty = it.get("quantity")
             try:
-                if qty is None or float(qty) <= 0:
+                menge = float(qty)
+                if menge == 0 or (menge < 0 and not invoice.get("is_storno")):
                     errs.append(f"Position {i}: Ungültige Menge")
             except (TypeError, ValueError):
                 errs.append(f"Position {i}: Ungültige Menge")
@@ -501,13 +506,19 @@ def _wrap_rdf_generator(default_generator):
     ist er eine Methode und bekommt ``(variant, version, conformance)``. Die
     Neuerung ``DocumentMetadata.xmp_metadata`` taugt hier nicht: sie haengt ein
     zweites ``rdf:RDF`` an, und XMP erlaubt nur eines.
+
+    **Ohne XML-Deklaration** (seit 2026-10-21): WeasyPrint setzt das
+    ``rdf:RDF`` mitten in das XMP-Paket (``<?xpacket?>`` und
+    ``<x:xmpmeta>`` davor). Eine Deklaration dort ist kein wohlgeformtes XML;
+    veraPDF konnte die Metadaten nicht lesen, fand die PDF/A-Kennung nicht und
+    pruefte das Dokument als PDF/A-1b ("Not a PDF/A-3", CLAUDE.md 5.6).
     """
     def generate(*args):
         base = etree.fromstring(default_generator(*args))
         fragment = etree.fromstring(_FACTURX_RDF_FRAGMENT.encode("utf-8"))
         for child in fragment:
             base.append(child)
-        return etree.tostring(base, xml_declaration=True, encoding="utf-8")
+        return etree.tostring(base, xml_declaration=False, encoding="utf-8")
 
     return generate
 

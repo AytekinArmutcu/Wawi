@@ -151,9 +151,26 @@ def test_kaeufer_traegt_den_firmennamen():
 
 
 def test_profil_ist_zugferd_basic():
+    """Die Kennung des Profils BASIC (BT-24) - bis 2026-10-21 stand dort
+    ``urn:factur-x.eu:1p0:basic``, die der Mustang-Validator ablehnte
+    ("Unsupported profile type", FX-SCH-A-000493)."""
     xml = _xml()
-    assert PROFILE_URN in xml
+    assert PROFILE_URN == "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic"
+    assert f"<ram:ID>{PROFILE_URN}</ram:ID>" in xml
     assert "xrechnung" not in xml.lower()
+
+
+def test_nur_elemente_des_profils_basic():
+    """Das Schema von BASIC kennt weder Produktbeschreibung (BT-154),
+    Lieferscheinnummer (BT-16), Kontoname (BT-85) noch BIC (BT-86) - mit
+    einem davon war jede E-Rechnung schemawidrig (Mustang, CLAUDE.md 5.6)."""
+    invoice = _invoice(delivery_note_number="LS-2026-00001")
+    invoice["items"][0]["description"] = "Beschreibung abweichend vom Namen"
+    xml = _xml(invoice=invoice)
+    for tag in ("Description>Beschreibung", "DeliveryNoteReferencedDocument",
+                "AccountName", "BICID", "PayeeSpecifiedCreditorFinancialInstitution"):
+        assert f"ram:{tag}" not in xml, tag
+    assert "<ram:IBANID>DE02120300000000202051</ram:IBANID>" in xml
 
 
 def test_typecodes():
@@ -234,6 +251,12 @@ def test_xmp_traegt_die_facturx_angaben(zugferd_pdf):
             break
 
     assert xmp, "kein XMP-Paket im PDF"
+    # Wohlgeformt: keine XML-Deklaration mitten im Paket (bis 2026-10-21 -
+    # veraPDF las die Metadaten nicht und pruefte als PDF/A-1b).
+    assert b"<?xml" not in xmp
+    from lxml import etree
+    paket = xmp[xmp.index(b"<x:xmpmeta"):xmp.index(b"</x:xmpmeta>") + len(b"</x:xmpmeta>")]
+    etree.fromstring(paket)
     assert b'part="3"' in xmp or b"part='3'" in xmp
     assert b"ConformanceLevel" in xmp and b"BASIC" in xmp
     assert b"pdfaExtension" in xmp, "ohne Extension-Schema ist der fx-Namensraum PDF/A-widrig"

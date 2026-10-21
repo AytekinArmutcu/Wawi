@@ -8,13 +8,15 @@ Rechnung, Kunde). Die Positionstabelle wie auf der Rechnung, das Seitenende
 mit Leistungsdatum, Lieferung, Zahlungsart, AGB-Satz und den Summen, und die
 Fusszeile der Rechnung (`invoice.fusszeile`, keine zweite).
 
-**Negativ wie gespeichert.** `create_storno` legt Preis je 1.000 und
-Gesamtpreis negativ ab, die Menge positiv, dazu Klischee und Fracht mit Minus;
-die ZUGFeRD-XML (TypeCode 384) liest sie so. Angezeigt werden Menge und
-Gesamtpreis mit Minus, der Preis je 1.000 positiv - wie im Muster; Klischee-
-und Frachtzeile ebenso ("-1", Preis positiv, Betrag negativ). Nettobetrag,
-Steuer und Endbetrag kommen negativ aus `utils/tax` und stehen so da; hier
-wird nichts gerechnet.
+**Angezeigt: Menge und Gesamtpreis mit Minus, der Preis je 1.000 positiv**
+- wie im Muster und wie die ZUGFeRD-XML (TypeCode 384, EN 16931 BR-27).
+`create_storno` legt seit 2026-10-21 die Menge negativ und den Preis positiv
+ab, davor (Altbestand) die Menge positiv und den Preis negativ; Gesamtpreis,
+Klischee und Fracht sind in beiden Formen negativ. Die Vorlage zeigt beide
+gleich (`menge` = ``-abs``, `preis` = ``abs``). Klischee- und Frachtzeile
+ebenso ("-1", Preis positiv, Betrag negativ). Nettobetrag, Steuer und
+Endbetrag kommen negativ aus `utils/tax` und stehen so da; hier wird nichts
+gerechnet.
 
 Die normale Rechnung bleibt in `invoice.py` unveraendert. Alle Werte kommen
 escaped bzw. als fertiges HTML aus `PDFService.generate_storno_invoice_html`;
@@ -56,8 +58,8 @@ def betrag(wert) -> str:
 
 
 def preis(wert) -> str:
-    """``74,79 EUR``: der Preis je 1.000 - im PDF immer positiv, gespeichert
-    ist er am Storno negativ."""
+    """``74,79 EUR``: der Preis je 1.000 - im PDF immer positiv (am Storno
+    von davor ist er negativ gespeichert)."""
     try:
         zahl = abs(round(float(wert or 0), 2))
     except (TypeError, ValueError):
@@ -67,7 +69,8 @@ def preis(wert) -> str:
 
 def menge(wert) -> str:
     """``-30.000``: die stornierte Menge in Stueck, mit Minus und deutschem
-    Tausenderpunkt. Gespeichert ist sie positiv; null ohne Vorzeichen."""
+    Tausenderpunkt - ``-abs``, ob negativ (seit 2026-10-21) oder positiv
+    (Altbestand) gespeichert; null ohne Vorzeichen."""
     try:
         zahl = abs(float(wert or 0))
     except (TypeError, ValueError):

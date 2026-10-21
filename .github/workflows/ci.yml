@@ -6,7 +6,9 @@
 #                    gestartetes Backend und eine leere MongoDB. Abgewaehlt
 #                    wird nichts: die Altlasten aus der Emergent-Zeit sind
 #                    seit 2026-09-28 abgebaut, jeder Test bringt seine Daten
-#                    selbst mit (backend/tests/_testdaten.py).
+#                    selbst mit (backend/tests/_testdaten.py). Dazu laeuft
+#                    der Mustang-Validator gegen die E-Rechnungen (Java 21,
+#                    Jar mit fester Version und SHA-256 von Maven Central).
 #   frontend       - no-undef-Lint, Vitest, Produktionsbuild, keine Source Maps.
 #   abhaengigkeiten - yarn audit und pip-audit. Nur zur Information: der Job
 #                    bleibt gruen, Meldungen erscheinen als Warnung und in der
@@ -113,6 +115,42 @@ jobs:
       # Service schon vor.
       - name: Images fuer die Container-Tests
         run: docker pull caddy:2-alpine
+
+      # Der Mustang-Validator (Mustangproject, Apache-2.0) prueft Rechnung,
+      # Gutschrift und Storno als E-Rechnung: veraPDF fuer PDF/A-3, XSD und
+      # Schematron fuer ZUGFeRD/Factur-X BASIC und EN 16931
+      # (tests/test_erechnung_validator.py, CLAUDE.md 5.6). Wie bei den
+      # Container-Tests: ohne Java oder Jar ueberspringt sich der Test, hier
+      # soll er laufen. Feste Version, Pruefsumme gegen das Jar, das Maven
+      # Central ausliefert:
+      # https://repo1.maven.org/maven2/org/mustangproject/Mustang-CLI/2.26.0/Mustang-CLI-2.26.0.jar
+      # Neue Version: Jar laden, `sha256sum` bilden (Maven Central fuehrt nur
+      # .sha1/.md5 - gegen die .sha1 abgleichen), beide Werte hier und im
+      # Cache-Schluessel tauschen.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Mustang-Validator aus dem Cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mustang
+          key: mustang-cli-2.26.0
+
+      - name: Mustang-Validator laden und pruefen
+        env:
+          MUSTANG_VERSION: "2.26.0"
+          MUSTANG_SHA256: 42d7868cb68264874a7b8cab4c3587b03b23ccc7cd72373da917f66758bb9736
+        run: |
+          mkdir -p ~/.cache/mustang
+          jar="$HOME/.cache/mustang/Mustang-CLI-$MUSTANG_VERSION.jar"
+          if [ ! -f "$jar" ]; then
+            curl -sSfL --retry 3 -o "$jar" \
+              "https://repo1.maven.org/maven2/org/mustangproject/Mustang-CLI/$MUSTANG_VERSION/Mustang-CLI-$MUSTANG_VERSION.jar"
+          fi
+          echo "$MUSTANG_SHA256  $jar" | sha256sum -c -
+          echo "MUSTANG_CLI_JAR=$jar" >> "$GITHUB_ENV"
 
       # Die Ablagen der Uploads stehen fest im Code und sind Pfade im
       # Container (`utils/uploads.py`: /app/uploads, /app/backend/uploads).

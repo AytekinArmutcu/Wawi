@@ -1527,6 +1527,37 @@ eingebetteter `factur-x.xml`. Der E-Mail-Versand hängt dasselbe PDF an. XRechnu
   Rechnungsliste liefert `einvoice_ready` + `einvoice_errors` je Rechnung
   (ein Batch-Query, keine N+1) und zeigt ein Warn-Badge.
 - Gutschriften laufen über denselben Weg (`TypeCode` 381), Storno über 384.
+- **Ein fremder Validator prüft das Ergebnis** (seit 2026-10-21).
+  `einvoice_generator.validate` prüft nur die eigene Plausibilität (Nummer,
+  Datum, IBAN, Anschrift). `tests/test_erechnung_validator.py` legt über die
+  API eine Rechnung (Klischee mit Faktor, Fracht, 19 und 7 %), eine
+  Gutschrift und einen Storno an und gibt die PDFs an den
+  **Mustang-Validator** (Mustangproject, Apache-2.0, `Mustang-CLI` 2.26.0):
+  veraPDF für PDF/A-3, XSD des Profils BASIC, Schematron für Factur-X und
+  EN 16931 samt Rechenprüfung. Fehler (`<error>`) machen den Test rot, mit
+  Regel-ID; Warnungen gehen ins Testprotokoll; die sechs Hinweise
+  (`<notice>`: PEPPOL-EN16931-R001/R010/R020, BR-DE-2/15/21) sind
+  XRechnung-Regeln und gelten für B2B nicht. Läuft in der CI, lokal siehe §8.
+  Beim ersten Lauf waren alle drei Belege ungültig:
+
+  | Befund | Ursache, behoben |
+  |---|---|
+  | „Unsupported profile type“, FX-SCH-A-000493 | `PROFILE_URN` war `urn:factur-x.eu:1p0:basic`; BASIC heißt `urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic` (BT-24) |
+  | „Not a PDF/A-3“, XMP nicht lesbar | `_wrap_rdf_generator` schrieb eine XML-Deklaration mitten ins XMP-Paket; veraPDF fand die PDF/A-Kennung nicht und prüfte als PDF/A-1b |
+  | Schemafehler (`AccountName`) | BASIC kennt weder Kontoname (BT-85, dort stand zudem die Bank statt des Kontoinhabers) noch BIC (BT-86), Produktbeschreibung (BT-154) und Lieferscheinnummer (BT-16). Alle vier fehlen jetzt in der XML, sie stehen im PDF |
+  | BR-27 (5× am Storno) | negativer Einzelpreis, siehe unten und §5.6e |
+
+- **Kein negativer Einzelpreis** (EN 16931 BR-27 für den Nettopreis BT-146,
+  BR-28 für den Bruttopreis BT-148, den die XML nicht führt). Negativ dürfen
+  Menge, Zeilen- und Endbetrag sein. `pricing.document_lines` setzt das
+  Minus einer Zeile deshalb an die Menge (`_minus_an_die_menge`): am Storno
+  Ware mit negativer `BilledQuantity` und positivem Preis je 1.000
+  (`BasisQuantity` 1000), Klischee- und Frachtzeile mit Menge −1 und
+  positivem Preis, `LineTotalAmount` und alle Summen negativ. Der
+  Zeilenbetrag `net` bleibt dabei unberührt, Summen, Steuergruppen und DATEV
+  ändern sich nicht. Ein Storno von vor 2026-10-21 (Preis negativ
+  gespeichert) ergibt dieselbe XML. `validate` nimmt eine negative Menge nur
+  am Storno an.
 
 ### 5.6a Eine gebuchte Rechnung ist unveränderlich
 
@@ -2114,14 +2145,27 @@ Eigentumsvorbehalt, rechts Nettobetrag, Steuergruppen (samt
 Befreiungshinweis) und Endbetrag mit Doppellinie. Fußzeile
 `invoice.fusszeile`, mehrseitig wie die Gutschrift. Alles escaped.
 
-- **Negativ wie gespeichert.** `create_storno` legt `price_per_1000` und
-  `total_price` negativ ab, `quantity` positiv. Die Vorlage zeigt Menge
-  („-30.000“, in Stück) und Gesamtpreis negativ, den Preis je 1.000 positiv
-  (`storno_invoice.menge`, `preis`, `betrag`); Klischee- und Frachtzeile
-  ebenso mit Menge „-1“ (`storno_invoice.zusatzmenge`), Preis positiv,
-  Betrag negativ. Zeilen über `invoice_line_amounts`/`transport_lines`,
-  Summen über `utils/tax`, beim Storno negativ; null ohne Vorzeichen. Nichts
-  wird selbst gerechnet.
+- **Menge negativ, Preis positiv** (seit 2026-10-21, EN 16931 BR-27,
+  §5.6). `create_storno` legt `quantity` und `total_price` negativ ab,
+  `price_per_1000` positiv; `cliche_costs` und `transport_costs` bleiben
+  negativ gespeichert. Sie haben kein Mengenfeld; ihr Vorzeichen aus der
+  Ware abzuleiten, hätte die Bedeutung eines positiven Betrags an jeder
+  Rechnung geändert. `invoice_line_amounts` und `transport_lines` lassen das
+  Minus wie bisher nur neben nicht positiver Ware zu, erst `document_lines`
+  macht daraus Menge −1 mit positivem Preis.
+  Vorher standen Preis und Gesamtpreis negativ, die Menge positiv – der
+  Mustang-Validator wies jede Storno-E-Rechnung mit BR-27 zurück.
+  **Altbestand bleibt so gespeichert** und ergibt dasselbe: dieselben
+  Beträge (Menge × Preis hat dasselbe Vorzeichen), dasselbe PDF und dieselbe
+  XML (`document_lines` setzt das Minus an die Menge). Die Vorlage zeigt
+  Menge („-30.000“, in Stück) und Gesamtpreis negativ, den Preis je 1.000
+  positiv (`storno_invoice.menge` = `-abs`, `preis` = `abs`, `betrag`);
+  Klischee- und Frachtzeile ebenso mit Menge „-1“
+  (`storno_invoice.zusatzmenge`), Preis positiv, Betrag negativ. Zeilen über
+  `invoice_line_amounts`/`transport_lines`, Summen über `utils/tax`, beim
+  Storno negativ; null ohne Vorzeichen. Nichts wird selbst gerechnet. Die
+  Produkthistorie (`services/article_history`) zeigt die Storno-Zeile seitdem
+  mit negativer Menge und positivem Preis; sie zählt dort wie bisher nicht.
 - **Der Storno hebt die Rechnung vollständig auf** (seit 2026-10-20,
   Entscheidung des Betreibers). Vorher fehlten Klischee und Fracht, der
   Endbetrag des Stornos war bei solchen Rechnungen kleiner als der der
@@ -2172,11 +2216,11 @@ Befreiungshinweis) und Endbetrag mit Doppellinie. Fußzeile
   Artikelnummer, `pdf_service._rechnungsposition` wie bei der Gutschrift),
   die Beträge nie. Stornos von davor tragen weiter kein Klischee und keine
   Fracht; nachgezogen wird nichts.
-- **Hinweis E-Rechnung:** EN 16931 verbietet einen negativen Nettopreis je
-  Position (BR-27); der Storno führt ihn seit jeher so (Preis negativ, Menge
-  positiv). Klischee und Fracht folgen derselben Darstellung. Ein Umbau auf
-  negative Menge mit positivem Preis beträfe alle Zeilen und ist eine eigene
-  Entscheidung.
+- **E-Rechnung:** In der ZUGFeRD-XML (TypeCode 384) trägt jede Zeile des
+  Stornos eine negative `BilledQuantity` (Ware, Klischee und Fracht −1),
+  einen positiven `ChargeAmount` und einen negativen `LineTotalAmount`; der
+  Mustang-Validator nimmt Rechnung, Gutschrift und Storno ohne Fehler an
+  (`tests/test_erechnung_validator.py`, §5.6).
 
 Tests: `tests/test_storno_pdf.py` (Vorlage: Titel, Kästen, Originaldatum,
 Reihenfolge, Bestellmenge je Position, negative Beträge, Summen aus
@@ -2185,8 +2229,11 @@ Altbestand, Escaping; die Rechnung unverändert; die Positionsnummer in
 Modellen, Rechnungswegen, Storno und Formular; XML und PDF/A; API mit zwei
 Positionen desselben Produkts und PDF-Text über PyPDF2; voller Storno:
 Summen und Zeilen als Negativ, Klischee mit Faktor, Fracht auf 19 und 7 %
-gespiegelt, XML, DATEV, Rechnungsliste und `invoice_gross` über die API),
-`test_storno_invoice`, `test_zugferd`, `test_frachtkosten`, `test_belegbetraege`.
+gespiegelt, XML, DATEV, Rechnungsliste und `invoice_gross` über die API;
+BR-27: Belegzeilen und XML ohne negativen Preis, Altbestand und neue Form
+ergeben dasselbe PDF und dieselbe XML, `validate` mit negativer Menge nur am
+Storno), `test_storno_invoice`, `test_zugferd`, `test_frachtkosten`,
+`test_belegbetraege`, `test_erechnung_validator`.
 
 ### 5.7 DATEV-Export
 
@@ -4275,12 +4322,47 @@ jedem Pull Request und jedem Push auf `main`.
 
 | Job | was |
 |---|---|
-| `backend` | die **komplette** `backend/tests`-Suite gegen ein frisch gestartetes Backend, eine leere MongoDB 8.0 (Service) und einen per `create_admin.py` angelegten Zugang. Dazu die Container-Tests mit echtem `caddy:2-alpine` und `mongo:8.0` und die Spiegeltests über Node. **Läuft auf `ubuntu-22.04`** (seit 2026-10-21): MongoDB 8 verweigert auf Linux-Kernel 6.19 bis 7.0.13 den Start (TCMalloc gegen `rseq`, [SERVER-121912](https://jira.mongodb.org/browse/SERVER-121912)), und das `ubuntu-24.04`-Image trägt seit dem 18.10. Kernel 7.0.0. Das gilt genauso für jeden Server: vor einem Kernel-Update auf dem Demoserver `uname -r` prüfen, ab 7.0.14 ist es wieder frei. Ubuntu 22.04 hat in keinem Paket `libharfbuzz-subset`; der Job installiert vorab harfbuzz 6.0 aus Debian bookworm (zwei `.deb` mit SHA-256, derselbe Stand wie im Image), die apt-Liste danach bleibt die des Dockerfiles |
+| `backend` | die **komplette** `backend/tests`-Suite gegen ein frisch gestartetes Backend, eine leere MongoDB 8.0 (Service) und einen per `create_admin.py` angelegten Zugang. Dazu die Container-Tests mit echtem `caddy:2-alpine` und `mongo:8.0`, die Spiegeltests über Node und der **Mustang-Validator** gegen Rechnung, Gutschrift und Storno (Java 21 über `actions/setup-java`, `Mustang-CLI` 2.26.0 von Maven Central mit fester SHA-256, im Actions-Cache; siehe unten). **Läuft auf `ubuntu-22.04`** (seit 2026-10-21): MongoDB 8 verweigert auf Linux-Kernel 6.19 bis 7.0.13 den Start (TCMalloc gegen `rseq`, [SERVER-121912](https://jira.mongodb.org/browse/SERVER-121912)), und das `ubuntu-24.04`-Image trägt seit dem 18.10. Kernel 7.0.0. Das gilt genauso für jeden Server: vor einem Kernel-Update auf dem Demoserver `uname -r` prüfen, ab 7.0.14 ist es wieder frei. Ubuntu 22.04 hat in keinem Paket `libharfbuzz-subset`; der Job installiert vorab harfbuzz 6.0 aus Debian bookworm (zwei `.deb` mit SHA-256, derselbe Stand wie im Image), die apt-Liste danach bleibt die des Dockerfiles |
 | `frontend` | `no-undef`-Lint, Vitest, Produktionsbuild, Prüfung auf Source Maps |
 | `abhaengigkeiten` | `yarn audit` und `pip-audit`, **nur zur Information**: Funde erscheinen als Warnung und in der Lauf-Zusammenfassung, der Job bleibt grün. Eine neu veröffentlichte Meldung soll einen fremden PR nicht rot machen |
 
 - **`RESEND_API_KEY` ist leer**, verschickt wird nichts (§5.9). Zugangsdaten
   im Workflow sind Wegwerfwerte für die Datenbank eines Laufs.
+- **E-Rechnung gegen den Mustang-Validator** (seit 2026-10-21, §5.6):
+  `tests/test_erechnung_validator.py` überspringt sich ohne
+  `MUSTANG_CLI_JAR` (Pfad zum Jar) oder ohne Java. Java kommt aus dem
+  `PATH`; fehlt es, läuft der Validator mit `MUSTANG_DOCKER_IMAGE` (etwa
+  `eclipse-temurin:21-jre`) in einem Wegwerf-Container, Jar und PDFs als
+  Volumes – so unter Windows ohne Java-Installation. Das Jar (59 MB) gehört
+  **nicht** ins Repo:
+
+  ```bash
+  # einmal laden und pruefen (dieselbe Version und Summe wie in ci.yml)
+  curl -sSfLO https://repo1.maven.org/maven2/org/mustangproject/Mustang-CLI/2.26.0/Mustang-CLI-2.26.0.jar
+  sha256sum Mustang-CLI-2.26.0.jar   # 42d7868c…66758bb9736
+  export MUSTANG_CLI_JAR=$PWD/Mustang-CLI-2.26.0.jar
+  export MUSTANG_DOCKER_IMAGE=eclipse-temurin:21-jre   # nur ohne Java im PATH
+  cd backend && python -m pytest tests/test_erechnung_validator.py -rfEs
+
+  # ein einzelnes PDF von Hand (Bericht als XML auf stdout, Exit-Code != 0 bei Fehlern;
+  # in Git Bash unter Windows MSYS_NO_PATHCONV=1 voranstellen)
+  docker run --rm -v "$PWD:/d" -w /d eclipse-temurin:21-jre \
+    java -Xmx1G -Dfile.encoding=UTF-8 -jar Mustang-CLI-2.26.0.jar \
+    --disable-file-logging --action validate --source Rechnung.pdf
+  ```
+
+  Der Test braucht wie alle API-Tests ein laufendes Backend; fehlen in den
+  Firmendaten USt-IdNr./Steuernummer oder IBAN, setzt er Platzhalter und
+  stellt danach den alten Stand her. Läuft pytest in einem Backend-Container
+  ohne Java, geht der Docker-Weg nicht (kein `docker` im Container): dann
+  den JRE aus `eclipse-temurin:21-jre` in den Container kopieren
+  (`docker create --name jre eclipse-temurin:21-jre`, dann
+  `docker cp jre:/opt/java/openjdk - | docker exec -i -u root <backend> sh -c
+  'mkdir -p /opt/java && tar -x -C /opt/java && ln -sf
+  /opt/java/openjdk/bin/java /usr/local/bin/java'`) oder pytest auf dem Wirt
+  laufen lassen.
+  Ausgewertet wird der XML-Bericht, nicht der Exit-Code; die Fehlermeldung
+  nennt jede Regel-ID und bei PDF/A-Fehlern die verletzten veraPDF-Regeln.
 - **Jeder Test bringt seine Daten selbst mit** (seit 2026-09-28). Die CI
   läuft gegen eine leere Datenbank; wer vorhandene Kunden, feste IDs oder
   „mindestens einen Lieferanten“ voraussetzt, ist dort rot. Dafür gibt es
