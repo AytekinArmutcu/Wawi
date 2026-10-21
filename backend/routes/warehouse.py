@@ -14,6 +14,7 @@ from pymongo import ReturnDocument
 from models import User
 from utils.laufzettel import etiketten_text
 from utils.liefertermine import termine_bei_kw_verschiebung
+from utils.mengentoleranz import toleranz as mengentoleranz
 from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers.versandschutz import Versandschutz, versandschutz
@@ -136,17 +137,17 @@ def check_tolerance(expected: int, actual: int) -> dict:
     """Check quantity tolerance rules.
     < 20.000 Stk: -10% / +20%
     >= 20.000 Stk: -10% / +10%
+
+    Grenze und Prozente stehen in `utils/mengentoleranz` - dieselben Zahlen
+    sagt die Auftragsbestaetigung dem Kunden zu (CLAUDE.md 5.5h).
     """
     if expected <= 0:
         return {"status": "ok", "deviation_pct": 0, "min_allowed": 0, "max_allowed": 0}
-    
+
     deviation_pct = ((actual - expected) / expected) * 100
-    
-    if expected < 20000:
-        min_pct, max_pct = -10, 20
-    else:
-        min_pct, max_pct = -10, 10
-    
+
+    min_pct, max_pct = mengentoleranz(expected)
+
     min_allowed = int(expected * (1 + min_pct / 100))
     max_allowed = int(expected * (1 + max_pct / 100))
     

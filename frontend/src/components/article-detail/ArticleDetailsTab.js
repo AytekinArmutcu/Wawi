@@ -97,17 +97,17 @@ const ArticleDetailsTab = ({
                   <p className="text-gray-900">{displayData.product_group || '-'}</p>
                 )}
               </div>
-              {/* Warennummer (Zolltarif): steht auf dem Lieferschein. Nur Ziffern
-                  und Leerzeichen, höchstens 20 Zeichen – geprüft vom Server. */}
+              {/* Warennummer (Zolltarif): steht auf Lieferschein, AB, Gutschrift
+                  und Storno. Freier Text mit Kürzel („PE 3923 21 00“), höchstens
+                  40 Zeichen, ohne Steuerzeichen – geprüft vom Server. */}
               <div>
-                <label className="form-label" htmlFor="article-customs-tariff-number">Warennummer (Zolltarif)</label>
+                <label className="form-label" htmlFor="article-customs-tariff-number">Warennummer (Zolltarif, z. B. PE 3923 21 00)</label>
                 {editing ? (
                   <Input
                     id="article-customs-tariff-number"
                     value={editForm.customs_tariff_number || ''}
                     onChange={(e) => setEditForm({ ...editForm, customs_tariff_number: e.target.value })}
-                    inputMode="numeric"
-                    maxLength={20}
+                    maxLength={40}
                     placeholder="z. B. 39232990"
                     data-testid="article-customs-tariff-number"
                   />

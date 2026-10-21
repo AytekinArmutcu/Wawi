@@ -729,6 +729,10 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
 `routes/warehouse.py::check_tolerance`: < 20.000 Stk → −10 % / +20 %;
 ≥ 20.000 Stk → −10 % / +10 %. Bei Abweichung: Kunden-Mail, Nachproduktion,
 KW-Verschiebung — die Aktionen liegen im **Produktionsplan**, der Wareneingang zeigt nur Status.
+Grenze und Prozente stehen seit 2026-10-21 in `utils/mengentoleranz`
+(`GRENZE`, `UNTER_GRENZE`, `AB_GRENZE`): dieselben Zahlen sagt die AB dem
+Kunden als „Mengentoleranzen“ zu (§5.5h). Gespiegelt, nicht daran
+angebunden, ist die Anzeige im Wareneingang (`WarenEingangTab.js`).
 
 **Die Kunden-Mail baut der Server** (seit 2026-09-24, AUDIT.md #73). Der
 Dialog (`warehouse/deviation/DeviationEmailModal`) schickt nur Textteile —
@@ -1463,6 +1467,97 @@ Produktionsplan schickt beim Speichern das ganze Formular; nur eine KW, die von
 der angezeigten der Zeile abweicht (`_kw_der_zeile`: Suffix der Lieferzeile,
 sonst `liefer_kw` mit Rückfall auf die laufende Woche), ist eine Verschiebung.
 Fehlt das Jahr, gilt das bisherige.
+
+### 5.5h AB-PDF
+
+Seit 2026-10-21 folgt `GET /api/order-confirmations/{id}/pdf` dem Muster der
+Betreiberin („AB 269226 KD 7186“) und sieht aus wie Lieferschein (§5.15),
+Gutschrift (§5.6d) und Storno (§5.6e). Vorher war die AB eine Kopie des
+Angebotslayouts (Kopfband in der Markenfarbe, Angebots-Nr., Staffelmengen,
+nur deutsch). Vorlage `services/templates/order_confirmation.py`, gebaut von
+`PDFService.generate_order_confirmation_html(ab, kunde, language,
+business_rules, kontext)`; den Kontext lädt
+`routes/helpers/ab_pdf.ab_pdf_kontext`. **Abruf und Mailanhang** bauen das HTML
+über denselben Helfer `sales.ab_pdf_html` (samt Fracht-Nachtrag aus dem
+Angebot, den vorher nur der Abruf kannte); `tests/test_ab_pdf.py` sucht nach
+jedem anderen Aufruf des Renderers.
+
+**Kopf:** Logo rechts oben (Running Element, auf jeder Seite), unterstrichene
+Absenderzeile, links die Rechnungsanschrift (`_format_customer`), rechts
+daneben „Lieferanschrift:“ mit `ab.delivery_address`, sonst der ersten
+Lieferadresse des Kunden (`postal_code`, `zip` nur für Altbestand; **kein**
+Rückfall auf die Rechnungsanschrift; Land außer Deutschland). Dann
+„AUFTRAGSBESTÄTIGUNG“ und drei Kästen (`templates/kaesten.py`):
+
+| Kasten | Inhalt |
+|---|---|
+| 1 | AB-Nr., AB-Datum (`confirmation_date`, sonst `created_at`) |
+| 2 | Bestellt von (`rechnungsangaben`: Laufzettel `ordered_by`, sonst `contact_person`), Bestellt am (= AB-Datum, wie beim Lieferschein), Referenz (Laufzettel `customer_reference`) |
+| 3 | Kunden-Nr. (`customer_number`), USt-Nr. (`vat_id`, sonst `tax_number`) |
+
+Laufzettel über `helpers/laufzettel.laufzettel_zu_beleg` (§5.13). Leere Werte
+bleiben leer, die Zeile bleibt stehen. Die Angebots-Nr. und die
+Kontaktzeilen des alten Kopfs stehen nicht mehr da (Fußzeile).
+
+**Tabelle** Pos. / Menge / Art.-Nr. / Artikelbezeichnung / Preis/1.000 /
+Gesamtpreis im `thead` (wiederholt sich je Seite). Menge und „Bestellmenge“
+sind die **freigegebene** Menge (`effective_quantity`), keine Staffeln mehr in
+der Mengenspalte; Art.-Nr. ist `variant_number`. Die Bezeichnung: Produktname
+(übersetzt, wenn das Produkt eine Übersetzung hat), Spezifikation
+(`_build_item_specs`, mit Template-Werten, `include_weight=False`),
+„Bestellmenge: N Stück“, abgesetzt „Lagerware“ bei `is_stock_item`, abgesetzt
+„Nettogewicht/1.000 Stück: X kg“ (`weight_per_1000`, `masszahl`) und
+„Warennummer: …“ (`customs_tariff_number` des Produkts, ein `$in`). **Keine**
+Liefermenge und keine Kunden-Artikelnummer (§5.15). Klischeezeile wie bisher
+(Menge = Klischee-Faktor, Preis je Klischee). Fracht als eigene Zeile mit
+Art.-Nr. „FKD“ (`pdf_service.FRACHT_ARTNR`), Bezeichnung wie auf dem
+Lieferschein (`frachtbezeichnung`, ohne Verpackungspositionen immer
+„Frachtkosten per Spedition / auf Palette“), der Spediteur
+(`transport_provider`) darunter. Bei Frei Haus keine Frachtzeile, der Hinweis
+„Transportkosten 0,00 € (Frei Haus)“ bleibt bei den Summen (`ist_frei_haus`).
+
+**Beträge wie bisher, nichts neu gerechnet:** Zeilen aus `total_price`,
+Preis je 1.000 über `approved_price_per_1000`, Klischee über `_cliche_for`,
+Fracht über `frachtbetrag`, Steuer aus `utils.tax.resolve_tax_case` (Steuerfall
+des Kunden), Schreibweise über `betrag(wert, sprache)`. Steuerzeile deutsch
+„zzgl. MwSt (19%)“, steuerfrei der Befreiungsgrund aus `utils/tax` (auf EN/TR
+das neutrale Wort, wie im Angebot).
+
+**Zweite Hälfte** (`.ende`, umbruchfest – passt sie nicht mehr auf die Seite,
+steht sie wie im Muster auf der nächsten): die drei Hinweise mit „!“
+(kursiv, wortgleich aus dem Muster), dann
+
+| Zeile | Quelle |
+|---|---|
+| Lieferung | `ab.delivery_terms`, sonst `rechnungsangaben` (Laufzettel, sonst Kundenstamm) |
+| Liefertermin | „Versandstart in ca. KW n“: Wunsch-KW des Laufzettels (`calendar_week_request`), sonst `utils/kalenderwoche.liefer_kw` der Bestellung der AB (`purchase_order_id`), sonst leer; nicht rot (`ab_pdf.versand_kw`) |
+| Zahlungsart | `helpers/business.zahlungsart_text` aus `ab.payment_terms`, sonst `customer.payment_terms`: Ziel aus `ZAHLUNGSZIEL_TAGE`, Skonto aus `get_skonto_config` – dieselben Quellen wie Fälligkeit und Skontofrist der Rechnung („14 Tage 2,0% Skonto, 30 Tage ohne Abzug“, ohne Skonto „14 Tage ohne Abzug“, sofort „sofort ohne Abzug“); ein freier Text eines Altbelegs bleibt stehen |
+| Mengentoleranzen | drei Zeilen, Grenze und Prozente aus `utils/mengentoleranz` (`GRENZE`, `UNTER_GRENZE`, `AB_GRENZE`) – dieselbe Regel, gegen die `warehouse.check_tolerance` prüft (§5.5) |
+| Lagerung/Verarbeitung | die zwei Zeilen aus dem Muster |
+
+Darunter AGB-Satz und Eigentumsvorbehalt, rechts Nettobetrag, Steuerzeile und
+Endbetrag mit Doppellinie. Die Bemerkungen der AB (`notes`) danach als Absatz
+wie bisher. Fußzeile `invoice.fusszeile` (deutsch, keine zweite Variante).
+Alles escaped.
+
+**Sprachen.** `LANG` in der Vorlage trägt alle Texte in de/en/tr, die
+deutschen wortgleich aus dem Muster, Englisch und Türkisch vom Entwickler
+übersetzt (der Betreiberin zur Prüfung vorgelegt). **Nicht ohne Rücksprache
+umformulieren.** Die Sprache: im Mailversand die des Dialogs, beim Knopf
+`?language=` (de/en/tr), sonst `customer.language`, sonst Deutsch
+(`ab_pdf.belegsprache`). Das Angebots-PDF nimmt beim Knopf dagegen immer
+Deutsch. Datum en `DD/MM/YYYY`, Mengen en mit Komma, Maße und Gewichte über
+`masszahl` (deutsch, wie in allen Belegen).
+
+Tests: `tests/test_ab_pdf.py` (Titel und Kästen je Sprache, Lieferanschrift,
+Bezeichnung in Reihenfolge, freigegebene Menge, Fracht FKD und Frei Haus,
+Klischee, Hinweise wortgleich, Angaben je Sprache, Summen nach Steuerfall,
+Bemerkung, leere Felder, Escaping, Fußzeile; Helfer Zahlungsart, Sprache,
+Lieferanschrift, KW; Toleranz-Konstante gegen `check_tolerance`; Sucher über
+Abruf und Mailanhang; API: PDF in de/en/tr mit PDF-Text über PyPDF2, Sprache
+aus dem Kunden, KW aus Laufzettel und Bestellung, Warennummer mit
+Buchstaben), `test_ab_preis_je_1000`, `test_betrag_eine_quelle`,
+`test_frachtkosten`, `test_fracht_uebersetzt`, `test_pdf_escaping`.
 
 ### 5.6 Umsatzsteuer, Rechnungs-PDF und E-Rechnung
 
@@ -3781,7 +3876,7 @@ die Lieferscheinliste (`DeliveryNoteTab`) zeigt es weiter.
 
 | Feld | wo | Regel |
 |---|---|---|
-| `customs_tariff_number` „Warennummer (Zolltarif)“ | `Article`/`ArticleCreate`, Stammdaten → Produkte, Reiter „Details“ | nur Ziffern und Leerzeichen, höchstens 20 Zeichen, außen bereinigt, leer → `None`, sonst 422 (`models/article.warennummer`, Validator nur an `ArticleCreate`) |
+| `customs_tariff_number` „Warennummer (Zolltarif, z. B. PE 3923 21 00)“ | `Article`/`ArticleCreate`, Stammdaten → Produkte, Reiter „Details“ | freier Text seit 2026-10-21 (Kürzel wie „PE 3923 21 00“, „Kraft 4819 30 00“; vorher nur Ziffern und Leerzeichen bis 20 Zeichen): außen bereinigt, höchstens 40 Zeichen, keine Steuer- oder unsichtbaren Zeichen (Regel der Artikelnummer), leer → `None`, sonst 422 (`models/article.warennummer`, Validator nur an `ArticleCreate`). Steht auch auf AB (§5.5h), Gutschrift und Storno |
 | `customer_article_number` „Kunden-Artikelnummer“ | Angebotsposition (`QuoteItem`, `SalesQuoteItemCreate`) | freier Text, höchstens 60 Zeichen, außen bereinigt, leer → `None` (`models/sales.kunden_artikelnummer`) |
 
 - `PUT /articles/{id}` setzt das ganze Produkt: die Oberfläche schickt das
@@ -3912,7 +4007,9 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (§5.15). Die Gutschrift hat seit demselben Tag den Aufbau der Rechnung,
   mit Minus nur in der Anzeige (§5.6d), die Storno-Rechnung ihren Kopf mit
   den gespeicherten negativen Beträgen in eigener Vorlage
-  (`templates/storno_invoice.py`, §5.6e). **Echte Dateidownloads bleiben
+  (`templates/storno_invoice.py`, §5.6e). Die AB folgt seit 2026-10-21 demselben
+Kopf, in de/en/tr, und Abruf wie Mailanhang bauen über `sales.ab_pdf_html`
+(§5.5h). **Echte Dateidownloads bleiben
   `attachment`**: DATEV-Stapel, Eingangsrechnungs-Dateien und Frachtdokumente
   — die will niemand im Browser ansehen. **Kundendateien** (Druckdaten,
   Positionsanhänge) gehen seit 2026-10-13 für PDF und Bilder `inline` hinaus
@@ -3975,8 +4072,10 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   „1.234,50 EUR“ (`money_de`, mit Minus über `credit_note.minus_betrag`, §5.6d). `tests/test_belegbetraege.py` sucht nach jedem neuen
   `:.2f}` vor €, dem Escape `\u20ac` oder „EUR“ in den Belegvorlagen.
 - **Frachtzeile und Transporttabelle des Angebots sind übersetzt**
-  (`pdf_service.FRACHT_TEXTE`, de/en/tr, seit 2026-09-28). Die AB ist nur
-  deutsch. `tests/test_fracht_uebersetzt.py`.
+  (`pdf_service.FRACHT_TEXTE`, de/en/tr, seit 2026-09-28). Die AB gibt es
+  seit 2026-10-21 ebenfalls in de/en/tr (§5.5h); ihre Frachtzeile nennt die
+  Fracht wie der Lieferschein, übersetzt über `frachtbezeichnung(…, sprache)`
+  (Texte ebenfalls in `FRACHT_TEXTE`). `tests/test_fracht_uebersetzt.py`.
 - **Die AB zeigt „Preis/1.000“ wie Angebot und Rechnung** (seit 2026-09-28),
   über `utils/pricing.approved_price_per_1000` — dieselbe Quelle wie die
   Rechnung (§5.6b). Vorher der Stückpreis auf Cent gerundet: 98,76 € je

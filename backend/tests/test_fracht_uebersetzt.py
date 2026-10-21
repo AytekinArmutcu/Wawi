@@ -3,8 +3,9 @@
 Ein englisches oder tuerkisches Angebots-PDF trug bis 2026-09-28 die
 Positionszeile "Frachtkosten" und eine Transporttabelle mit "Kombination",
 "Warenwert", "Transportkosten", "Frei Haus", "Europalette" und "ab" - alles
-deutsch, die Betraege darin ebenfalls deutsch geschrieben. Die AB ist nur
-deutsch und bleibt es.
+deutsch, die Betraege darin ebenfalls deutsch geschrieben. Die AB gibt es
+seit 2026-10-21 ebenfalls in de/en/tr (CLAUDE.md 5.5h); ihre Frachtzeile
+benennt die Fracht wie der Lieferschein (`frachtbezeichnung`), uebersetzt.
 
 Reine Unit-Tests, keine laufende API.
 """
@@ -65,3 +66,22 @@ def test_transporttabelle_deutsch_unveraendert():
     for wort in ("Kombination", "Warenwert", "Transportkosten", "0,00 € (Frei Haus)",
                  "1.000,00 €", "105,00 €"):
         assert wort in html, wort
+
+
+@pytest.mark.parametrize("sprache,zeilen", [
+    ("de", ["Frachtkosten per Spedition", "auf Palette"]),
+    ("en", ["Freight costs by forwarding agent", "on pallet"]),
+    ("tr", ["Nakliye bedeli (nakliye firması ile)", "palet üzerinde"]),
+    ("fr", ["Frachtkosten per Spedition", "auf Palette"]),
+])
+def test_frachtbezeichnung_je_sprache(sprache, zeilen):
+    from services.pdf_service import frachtbezeichnung
+    assert frachtbezeichnung([], sprache) == zeilen
+
+
+def test_frachtbezeichnung_paket_und_lieferschein_unveraendert():
+    from services.pdf_service import frachtbezeichnung
+    paket = [{"pack_type": "paket"}]
+    assert frachtbezeichnung(paket) == ["Frachtkosten per Paketdienst"]
+    assert frachtbezeichnung(paket, "en") == ["Freight costs by parcel service"]
+    assert frachtbezeichnung([{"pack_type": "palette"}]) == ["Frachtkosten per Spedition", "auf Palette"]
