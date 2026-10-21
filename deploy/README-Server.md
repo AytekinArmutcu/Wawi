@@ -408,6 +408,7 @@ Die derzeit relevanten:
 | `repair_versandstatus` | Belege zurückholen, die ein E-Mail-Versand auf „versendet“ zurückgesetzt hat (AUDIT.md #142). **Ohne `--apply` wird nur aufgelistet**, vorher sichern | **hoch** — eine bestellte Bestellung, die danach verschickt wurde, fehlt sonst in Wareneingang und Produktionsplan; eine bezahlte Rechnung steht wieder im Mahnwesen |
 | `repair_bestellstatus` | Angebote, die schon beim Bestellentwurf „Bestellt“ wurden, zurück auf „Freigegeben“ (und umgekehrt das Schatten-Angebot der Schnellanlage); ABs zu bestellten Bestellungen auf „Bestätigt“ (CLAUDE.md §5.14). **Ohne `--apply` wird nur aufgelistet** | mittel — nur die Anzeige; die Sperren hängen nicht mehr am Status. Nach `repair_versandstatus` laufen lassen |
 | `repair_standard_artikel` | Leere Artikel „Standard“ aus dem Produktstamm entfernen, die die Oberfläche bis 2026-10-12 zu jedem neuen Produkt anlegte (CLAUDE.md §5.1a). Nur ohne Nummer, ohne Spezifikation und ohne Verweis aus einem Beleg oder Stammsatz; alles andere wird mit Grund aufgelistet. **Ohne `--apply` wird nur aufgelistet** | niedrig — nur eine leere Zeile im Reiter „Artikel“ und im Artikel-Dropdown der Anfrage; eine Position ohne jede Angabe hängt sich sonst an diesen leeren Artikel |
+| `repair_bestellsummen` | Nettobetrag (`total_amount`) aller Bestellungen über `bestellsumme` nachrechnen (CLAUDE.md §5.5g); bei Nachproduktionen aus dem Wareneingang (`BEST-…-n`) zuerst den Positionsbetrag aus Einkaufspreis × Menge statt aus dem VK je Stück. Positionen ohne Einkaufspreis werden nur gemeldet. **Ohne `--apply` wird nur aufgelistet** | mittel — Nachproduktionen zeigen sonst einen VK-basierten Betrag ohne Klischee in Liste und Detailseite; auf dem Bestell-PDF steht der Positionsbetrag |
 | `migrate_projektnummern` | Projektnummer an Einkaufsanfragen, Angeboten, Bestellungen und ABs nachtragen, die bis 2026-10-13 ohne entstanden (direkte Einkaufsanfrage, Schnellanlage, Nachbestellen; CLAUDE.md §5.3). Aus dem verknüpften Beleg, sonst eine neue Nummer; eine AB ohne Bestellung und Angebot wird nur gemeldet. **Ohne `--apply` wird nur aufgelistet** | mittel — ohne sie fehlt der Vorgangsstand an alten Einkaufsbelegen, die Statuspille zeigt dort nur den Belegstatus |
 
 > `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
@@ -427,6 +428,20 @@ Die derzeit relevanten:
 > ```bash
 > docker exec wawi_backend python -m scripts.repair_versandstatus
 > docker exec wawi_backend python -m scripts.repair_versandstatus --apply
+> ```
+
+> `repair_bestellsummen` rechnet mit den Klischee-Faktoren der **heutigen**
+> Produkteinstellungen, wie jedes Speichern einer Bestellung. Wurde ein Faktor
+> seit dem Anlegen geändert, erscheint die Bestellung deshalb ebenfalls in der
+> Liste. Zeilen mit `?` ändert das Skript nicht: eine Nachproduktion ohne
+> Einkaufspreis (dort den Einkaufspreis an der Position nachtragen und
+> speichern) und eine alte Nachproduktion mit Klischee – seit 2026-10-21 werden
+> die Druckplatten bei einer Nachproduktion nicht erneut berechnet; ob es dort
+> stehen bleibt, klärt der Einkauf mit dem Lieferanten.
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.repair_bestellsummen
+> docker exec wawi_backend python -m scripts.repair_bestellsummen --apply
 > ```
 
 Auf einem **frisch aufgesetzten** Server mit leerer Datenbank gibt es nichts zu

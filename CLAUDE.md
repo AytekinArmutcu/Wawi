@@ -743,6 +743,30 @@ Dialog das gerenderte HTML zeigte. **Kein HTML im Client bauen**;
 `tests/test_abweichungsmail_rumpf.py` sucht danach. `body` als reiner Text
 nimmt der Versand-Endpunkt für ältere Aufrufer weiter an.
 
+**Die Nachproduktion** (`POST /warehouse/incoming/reorder`, Unterbestellung
+`BEST-…-n` mit `parent_order_number`, `source: "reorder_from_incoming"`)
+kopiert die Ursprungsposition mit der Fehlmenge. Seit 2026-10-21:
+
+- **Ohne Wareneingang**: die Kopie läuft durch `helpers.ohne_wareneingang`,
+  das alle Felder aus `WARENEINGANG_FELDER` (`routes/helpers/updates.py`)
+  weglässt – `deliveries`, `delivered_quantity`, `ready_for_incoming`,
+  `received_quantity`, `sample_quantity`, `sent_to_logistics`,
+  `deviation_email_sent(_at)`. Vorher kopierte sie Teillieferungen, Ist-Menge,
+  Muster und das Logistik-Kennzeichen der Ursprungsposition mit: die
+  Unterbestellung stand schon als erfasst und weitergegeben da, und
+  `send-to-logistics` lehnte sie ab (bzw. hätte ohne das Kennzeichen die
+  Ist-Menge der Ursprungsposition weitergegeben). Jetzt kommt sie wie eine
+  frische Position in Produktionsplan und Wareneingang.
+- **Druckplatten werden bei einer Nachproduktion nicht erneut berechnet**
+  (Entscheidung des Betreibers): `cliche_costs` ist leer, auf Bestellung und
+  PDF steht keine Klischeezeile.
+- `total_price` = Menge × **Einkaufspreis** je 1.000 der Ursprungsposition
+  (`utils/pricing.bestellposition_betrag`, ohne EK 0), `total_amount` über
+  `bestellsumme` wie bei jedem Erzeuger (§5.5g). Vorher kam der
+  Positionsbetrag aus `unit_price` – dem VK je Stück.
+
+Altbestand: `python -m scripts.repair_bestellsummen` (§5.5g).
+
 ### 5.5a Lagerbestand (eigenes Lager)
 
 > Die **Lagerware-Stammsätze** (Festpreis, Mindestbestand, Warnungen, Verkauf
@@ -1543,6 +1567,29 @@ das rechnet mit dem VK.
 > Nettobetrag, „MwSt. (19 %)“ bzw. „MwSt. (0 %) – steuerfrei“ und
 > Gesamtbetrag; beim Bearbeiten nur den laufenden Nettobetrag (MwSt und
 > Brutto stünden auf dem alten Stand). Die Liste bleibt beim Nettobetrag.
+
+**Eine Quelle für `total_amount`** (seit 2026-10-21): jeder Erzeuger ruft
+`utils/pricing.bestellsumme` – Angebot → Bestellung (auch je Lieferant),
+Einkaufsanfrage → Bestellung, Schnellanlage, Sammelbestellung,
+Nachproduktion (§5.5), `PUT` mit Positionen oder Lieferantenwechsel, der
+Rückfall der Liste für Altbestand ohne Betrag und die AB aus einer Bestellung
+ohne Angebot. Vorher rechneten sie dieselbe Formel je für sich (mit und ohne
+Rundung), die Nachproduktion eine eigene. `tests/test_bestellsumme_eine_quelle.py`
+verlangt den Aufruf in jedem Erzeuger, meldet jede eigene
+`sum(…total_price…)`-Formel dort (ausgenommen die Summe des
+Schatten-Angebots der Schnellanlage, `q_subtotal`: VK) und jeden neuen
+`purchase_orders.insert_one` ohne Eintrag. Ein `PUT` nur mit `total_amount`
+(ohne Positionen) übernimmt weiter den Wert des Clients.
+`python -m scripts.repair_bestellsummen` (Probelauf, `--apply`, idempotent)
+rechnet `total_amount` aller Bestellungen nach und schreibt nur bei einer
+Abweichung ab einem Cent; bei Nachproduktionen (`source`, sonst
+`parent_order_number` auf eine **bestehende** Bestellung und eigene Nummer
+`<parent>-…`; Teilbestellungen je Lieferant zählen nicht, ihre Basisnummer
+ist keine Bestellung) zuerst `total_price` aus EK × Menge, nur mit EK – ohne
+wird die Position gemeldet. Ein Klischee an einer alten Nachproduktion bleibt
+stehen (und zählt in ihrer Summe) und wird nur gemeldet. Geschrieben wird je
+Feld und nur, solange der Wert steht wie gelesen. Ablauf in
+`deploy/README-Server.md`, Abschnitt 8b.
 
 **RPT je Position:** „RPT: {Bestell-Nr.} – {Datum} – {Menge} – {Preis}/1000“.
 Teile, Reihenfolge und Datum stehen einmal in `utils/rpt.rpt_teile`, gemeinsam

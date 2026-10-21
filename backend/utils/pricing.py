@@ -338,14 +338,33 @@ def recalculate_totals(items: list, tax_rate: float = 0.19, quote_status: str = 
 BESTELL_STEUERSATZ = 19.0
 
 
+def bestellposition_betrag(menge, ek_per_1000) -> float:
+    """Betrag einer Bestellposition: Menge × **Einkaufspreis** je 1.000
+    (``purchase_price_per_1000``), auf Cent gerundet - wie
+    `convert-to-purchase-order`, Einkaufsanfrage -> Bestellung und die
+    Schnellanlage ihn anlegen. Ohne EK 0, nie der VK (``unit_price``).
+
+    Genutzt von der Nachproduktion (`warehouse.create_reorder`) und ihrer
+    Reparatur (`scripts/repair_bestellsummen`).
+    """
+    try:
+        return round(float(menge or 0) * float(ek_per_1000 or 0) / 1000, 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def bestellsumme(items: list, multipliers: dict = None) -> float:
     """Nettobetrag einer Bestellung: die Positionsbetraege (``total_price``,
     EK-basiert) plus Klischeekosten mit Faktor.
 
-    Dieselbe Rechnung, mit der die Erzeuger ``purchase_orders.total_amount``
-    schreiben (Angebot -> Bestellung, Einkaufsanfrage -> Bestellung, ``PUT``,
-    Detailseite). **Nicht** :func:`recalculate_totals`: das rechnet ueber
-    :func:`calculate_item_total` mit dem VK.
+    **Jeder** Erzeuger von ``purchase_orders.total_amount`` ruft sie (seit
+    2026-10-21, `tests/test_bestellsumme_eine_quelle.py`): Angebot ->
+    Bestellung, Einkaufsanfrage -> Bestellung, Schnellanlage,
+    Sammelbestellung, Nachproduktion, ``PUT``; dazu das Bestell-PDF und die
+    Summen beim Lesen. Die Detailseite rechnet im Browser gleich
+    (`sumCliche`), der Server rechnet beim Speichern nach. **Nicht**
+    :func:`recalculate_totals`: das rechnet ueber :func:`calculate_item_total`
+    mit dem VK.
     """
     positionen = [it for it in (items or []) if isinstance(it, dict)]
     return round(sum(float(it.get("total_price") or 0) for it in positionen)
