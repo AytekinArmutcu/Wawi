@@ -54,13 +54,16 @@ EXTRA_DIM_FIELDS = [
 FRACHT_TEXTE = {
     "de": {"fracht": "Frachtkosten", "kombination": "Kombination", "warenwert": "Warenwert",
            "transport": "Transportkosten", "frei": "Frei Haus", "palette": "Europalette",
-           "ab": "ab"},
+           "ab": "ab", "spedition": "Frachtkosten per Spedition", "auf_palette": "auf Palette",
+           "paketdienst": "Frachtkosten per Paketdienst"},
     "en": {"fracht": "Freight costs", "kombination": "Combination", "warenwert": "Goods value",
            "transport": "Transport costs", "frei": "free delivery", "palette": "Euro pallet",
-           "ab": "from"},
+           "ab": "from", "spedition": "Freight costs by forwarding agent",
+           "auf_palette": "on pallet", "paketdienst": "Freight costs by parcel service"},
     "tr": {"fracht": "Nakliye bedeli", "kombination": "Kombinasyon", "warenwert": "Mal bedeli",
            "transport": "Nakliye maliyeti", "frei": "ücretsiz teslimat", "palette": "Euro palet",
-           "ab": "min."},
+           "ab": "min.", "spedition": "Nakliye bedeli (nakliye firması ile)",
+           "auf_palette": "palet üzerinde", "paketdienst": "Nakliye bedeli (kargo ile)"},
 }
 
 
@@ -119,26 +122,31 @@ def versandeinheiten(verpackung: list) -> str:
     return ", ".join(teile)
 
 
-def frachtbezeichnung(verpackung: list) -> list:
+def frachtbezeichnung(verpackung: list, sprache: str = "de") -> list:
     """Bezeichnung der Frachtposition nach Versandart, als Zeilen.
 
     Nur Pakete: "per Paketdienst"; sonst (auch ohne Angabe) "per Spedition"
-    mit "auf Palette" darunter, wie im Muster.
+    mit "auf Palette" darunter, wie im Muster. Lieferschein (deutsch) und AB
+    (de/en/tr, ohne Verpackungspositionen also immer Spedition) teilen sie.
     """
+    texte = fracht_texte(sprache)
     arten = {_einheit_art(pi) for pi in verpackung or [] if isinstance(pi, dict)}
     if arten and arten <= {"paket"}:
-        return ["Frachtkosten per Paketdienst"]
-    return ["Frachtkosten per Spedition", "auf Palette"]
+        return [texte["paketdienst"]]
+    return [texte["spedition"], texte["auf_palette"]]
 
 
-def _datum_text(value) -> str:
-    """TT.MM.JJJJ oder leer - ohne Rueckfall auf "heute" wie `_safe_date`."""
+def _datum_text(value, sprache: str = "de") -> str:
+    """TT.MM.JJJJ oder leer - ohne Rueckfall auf "heute" wie `_safe_date`.
+
+    Englisch ``DD/MM/YYYY`` wie die Mails (`email_service.belegdatum`)."""
     if not value:
         return ""
+    muster = "%d/%m/%Y" if sprache == "en" else "%d.%m.%Y"
     if isinstance(value, datetime):
-        return value.strftime("%d.%m.%Y")
+        return value.strftime(muster)
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%d.%m.%Y")
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime(muster)
     except (TypeError, ValueError):
         return ""
 
@@ -1902,119 +1910,193 @@ class PDFService:
 
     def generate_order_confirmation_html(
         self, confirmation: dict, customer_data: dict = None, language: str = "de",
-        business_rules: dict = None,
+        business_rules: dict = None, kontext: dict = None,
     ) -> str:
-        """Generate HTML for order confirmation PDF - matches sales quote design"""
+        """HTML der Auftragsbestaetigung nach dem Muster der Betreiberin
+        (CLAUDE.md 5.5h), in der Belegsprache (de/en/tr, sonst Deutsch).
+
+        ``kontext`` baut der Router (`routes/helpers/ab_pdf.ab_pdf_kontext`),
+        alle Werte roh, escaped wird hier: ``bestellt_von``, ``referenz``
+        (Laufzettel), ``lieferanschrift`` (dict oder Text), ``lieferung``
+        (Laufzettel/Kundenstamm, die der AB geht vor), ``liefer_kw``,
+        ``zahlungsart`` (fertiger Text) und ``produkte`` (nach ID, fuer die
+        Warennummer). Ohne Kontext entsteht der Beleg trotzdem, nur ohne
+        diese Angaben.
+
+        **Betraege wie bisher**: Zeilen aus `total_price`, Klischee ueber
+        `_cliche_for`, Fracht ueber `frachtbetrag` (Frei-Haus-Grenze), Steuer
+        aus dem Steuerfall des Kunden (`utils.tax.resolve_tax_case`) - nichts
+        neu gerechnet (CLAUDE.md 7).
+        """
         from .templates import order_confirmation as oc_tpl
-        customer_name, customer_address = self._format_customer(customer_data)
+        from utils.pricing import frachtbetrag
+        from utils.tax import resolve_tax_case
 
-        items = confirmation.get('items', [])
-        net_total = sum(float(item.get('total_price', 0) or 0) for item in items)
-
-        confirmation_date = self._safe_date(
-            confirmation.get('confirmation_date') or confirmation.get('created_at')
-        )
-
+        sprache = language if language in oc_tpl.LANG else "de"
+        t = oc_tpl.texte(sprache)
+        kontext = kontext or {}
+        produkte = kontext.get("produkte") or {}
+        kunde = customer_data or {}
         primary = PRIMARY_COLOR
         cd = self._extract_company_display(primary)
+        customer_name, customer_address = self._format_customer(customer_data)
 
-        # Translation helpers
-        translations = self._build_translations(language)
-        article_translations = self._build_article_translations(language)
-        finish_map = self._get_finish_map(language)
-        sides_map = self._get_sides_map(language)
+        translations = self._build_translations(sprache)
+        article_translations = self._build_article_translations(sprache)
+        finish_map = self._get_finish_map(sprache)
+        sides_map = self._get_sides_map(sprache)
+        cliche_label = self._get_cliche_label(sprache)
 
-        cliche_total = 0.0
+        net_total = 0.0
         pos_counter = 0
         items_html = ""
 
-        for pos in items:
-            qty = int(pos.get('quantity', 0) or 0)
-            qty_formatted = self._format_number(qty)
-            # Preis je 1.000 wie Angebot und Rechnung (seit 2026-09-28). Vorher
-            # der Stueckpreis auf Cent gerundet: 98,76 je 1.000 wurden "0,10 €",
-            # und Menge x Preis ging nicht auf. Quelle wie die Rechnung (5.6b):
-            # freigegebene Variante vor VK, nie EK oder `unit_price`.
+        for pos in confirmation.get('items') or []:
+            if not isinstance(pos, dict):
+                continue
+            menge = effective_quantity(pos)
+            # Preis je 1.000 wie Angebot und Rechnung (seit 2026-09-28): die
+            # freigegebene Variante vor dem VK, nie EK oder `unit_price` (5.6b).
             preis_je_1000 = approved_price_per_1000(pos)
-            total_price = float(pos.get('total_price', 0) or 0)
-
+            total_price = _zahl(pos.get('total_price')) or 0.0
+            net_total += total_price
             cliche_val, cliche_factor = self._cliche_for(pos)
-            if cliche_val > 0:
-                cliche_total += cliche_val
-
-            # Build specs
-            specs = self._build_item_specs(
-                pos, translations, language, finish_map, sides_map,
-                include_delivery_time=False,
-                show_alternatives=False,
-            )
-
-            # Staffed quantities
-            staffed_qty_html = self._build_staffed_qty_html(pos.get('staffed_prices', []))
 
             pos_counter += 1
-            article_name = self._tr_article(
-                article_translations, language,
-                pos.get('article_id', ''), pos.get('article_name', ''),
+            name = esc(self._tr_article(
+                article_translations, sprache,
+                pos.get('article_id', ''), pos.get('article_name', '') or '',
+            ))
+            beschreibung = [f"<div>{name}</div>"] if name else []
+            specs = self._build_item_specs(
+                pos, translations, sprache, finish_map, sides_map,
+                include_delivery_time=False, show_alternatives=False,
+                include_weight=False,
             )
-            qty_cell = (
-                staffed_qty_html if staffed_qty_html
-                else f'<div style="font-weight: 600;">{qty_formatted}</div>'
-            )
+            beschreibung += [f"<div>{spec}</div>" for spec in specs]
+            # Bestellt ist die freigegebene Menge (`effective_quantity`); eine
+            # Liefermenge gibt es auf der AB noch nicht.
+            if menge:
+                beschreibung.append(
+                    f"<div>{t['bestellmenge'].format(menge=oc_tpl.stueck(menge, sprache))}</div>")
+            bloecke = [f'<div>{"".join(beschreibung)}</div>'] if beschreibung else []
+            if pos.get("is_stock_item"):
+                bloecke.append(f'<div class="abstand">{t["lagerware"]}</div>')
 
-            items_html += self._render_position_row(
-                pos_counter, article_name, specs, qty_cell,
-                betrag(preis_je_1000, language), betrag(total_price, language), primary,
-                pos.get('variant_number'),
-            )
+            gewicht = _zahl(pos.get("weight_per_1000"))
+            warennr = (produkte.get(pos.get("article_id")) or {}).get("customs_tariff_number")
+            block = []
+            if gewicht:
+                block.append(f"<div>{t['gewicht'].format(gewicht=esc(masszahl(gewicht)))}</div>")
+            if warennr:
+                block.append(f"<div>{t['warennummer'].format(nummer=esc(warennr))}</div>")
+            if block:
+                bloecke.append(f'<div class="abstand">{"".join(block)}</div>')
 
+            items_html += _gutschrift_zeile(
+                pos_counter, oc_tpl.stueck(menge, sprache) or "0",
+                esc(pos.get('variant_number') or pos.get('article_number') or ''),
+                "".join(bloecke), betrag(preis_je_1000, sprache), betrag(total_price, sprache))
+
+            # Klischee wie bisher: Menge = Klischee-Faktor, Preis je Klischee.
             if cliche_val > 0:
+                net_total += cliche_val
                 pos_counter += 1
-                # Label war hier hartcodiert deutsch – eine englische/türkische AB
-                # zeigte trotzdem "Klischeekosten zu".
-                items_html += self._render_cliche_row(
-                    pos_counter, self._get_cliche_label(language), article_name,
-                    cliche_val, primary, cliche_factor, sprache=language,
-                )
+                anzahl = max(int(cliche_factor or 1), 1)
+                items_html += _gutschrift_zeile(
+                    pos_counter, str(anzahl), "", f"<div>{esc(cliche_label)} {name}</div>",
+                    betrag(cliche_val / anzahl, sprache), betrag(cliche_val, sprache))
 
-        if cliche_total > 0:
-            net_total += cliche_total
-
-        # Extract free shipping threshold from business rules
-        parcel_shipping = (business_rules or {}).get("parcel_shipping", {})
-        free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
-
-        # Die Fracht als Position, und damit im Nettobetrag (CLAUDE.md §5.6b).
+        # Die Fracht als Position, und damit im Nettobetrag (CLAUDE.md 5.6b).
         # `frachtbetrag` beruecksichtigt die Frei-Haus-Freigrenze: dort bleibt
-        # `transport_costs` gesetzt, berechnet wird aber nichts.
-        from utils.pricing import frachtbetrag
+        # `transport_costs` gesetzt, berechnet wird aber nichts. Bezeichnung
+        # wie auf dem Lieferschein, Art.-Nr. "FKD"; der Spediteur darunter.
+        parcel_shipping = (business_rules or {}).get("parcel_shipping") or {}
+        free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
         fracht = frachtbetrag(confirmation, free_threshold)
         if fracht > 0:
-            pos_counter += 1
-            items_html += self._render_transport_row(
-                pos_counter, fracht, confirmation.get('transport_provider'), primary,
-                sprache=language)
             net_total += fracht
+            pos_counter += 1
+            anbieter = confirmation.get('transport_provider')
+            bezeichnung = "".join(f"<div>{esc(z)}</div>" for z in frachtbezeichnung([], sprache))
+            if anbieter:
+                bezeichnung += f"<div>{esc(anbieter)}</div>"
+            items_html += _gutschrift_zeile(
+                pos_counter, "1", FRACHT_ARTNR, bezeichnung,
+                betrag(fracht, sprache), betrag(fracht, sprache))
 
         # Wie beim Angebot: der Kunde entscheidet den Steuerfall (AUDIT.md #17).
-        from utils.tax import resolve_tax_case
         fall = resolve_tax_case(19.0, customer_data)
         tax_total = round(net_total * fall.rate / 100, 2)
         gross_total = net_total + tax_total
 
+        datum = _datum_text(confirmation.get('confirmation_date') or confirmation.get('created_at'),
+                            sprache)
+        kopf = {
+            "bestellt_von": esc(kontext.get("bestellt_von")),
+            # Bestellt am = Datum der AB, wie auf dem Lieferschein (5.15).
+            "bestellt_am": esc(datum),
+            "referenz": esc(kontext.get("referenz")),
+            "kunden_nr": esc(kunde.get("customer_number")),
+            # USt-ID, sonst Steuernummer - die Regel von `rechnungsangaben`.
+            "ust_nr": esc(kunde.get("vat_id") or kunde.get("tax_number")),
+        }
+
+        # Absenderzeile wie Lieferschein, Gutschrift und Storno: Firmenname in
+        # der Markenfarbe, dahinter Strasse und Ort (schon escaped).
+        adresse = " • ".join(filter(None, [cd["company_street"], cd["company_plz_city"]]))
+        trenner = " /" if adresse else ""
+        absenderzeile = f'<span class="firma">{cd["company_name"]}{trenner}</span> {adresse}'.strip()
+
+        notes = confirmation.get("notes")
         return oc_tpl.render(
-            confirmation=confirmation, customer_name=customer_name,
-            customer_address=customer_address,
+            confirmation=confirmation,
+            nummer=esc(confirmation.get('confirmation_number')),
+            datum=esc(datum),
+            kopf=kopf,
+            absenderzeile=absenderzeile,
+            customer_name=customer_name, customer_address=customer_address,
+            lieferanschrift_html=self._lieferanschrift_html(kontext.get("lieferanschrift")),
+            items_html=items_html,
+            net_total=net_total, tax_total=tax_total, gross_total=gross_total,
+            lieferung=esc(confirmation.get("delivery_terms") or kontext.get("lieferung")),
+            liefer_kw=esc(kontext.get("liefer_kw")),
+            zahlungsart=esc(kontext.get("zahlungsart")),
+            notes_html=esc_multiline(notes) if notes else "",
+            logo_html=cd['logo_html'],
+            company=cd, company_info=self.company_info, primary=primary,
+            fracht_woerter=fracht_texte(sprache),
+            free_threshold=free_threshold,
             tax_rate=fall.rate, tax_exempt=fall.is_exempt,
-            tax_exemption_reason=fall.exemption_reason,
-            items_html=items_html, net_total=net_total, tax_total=tax_total,
-            gross_total=gross_total, confirmation_date=confirmation_date, primary=primary,
-            company_name=cd['company_name'], company_street=cd['company_street'],
-            company_plz_city=cd['company_plz_city'], company_phone=cd['company_phone'],
-            company_fax=cd['company_fax'], company_email=cd['company_email'],
-            logo_html=cd['logo_html'], company_info=self.company_info,
-            free_threshold=free_threshold, language=language,
+            tax_exemption_reason=esc(fall.exemption_reason),
+            language=sprache,
         )
+
+    @staticmethod
+    def _lieferanschrift_html(adresse) -> str:
+        """Die Lieferanschrift der AB als Zeilen: Firma, Name, Strasse, PLZ
+        Ort, Land (ausser Deutschland, wie die Rechnungsanschrift).
+
+        Die PLZ heisst im Adressmodell `postal_code` (`models/common.Address`);
+        `zip` nur als Rueckfall fuer Altbestand. Ein Altbeleg mit der Anschrift
+        als Text zeigt den Text.
+        """
+        if not adresse:
+            return ""
+        if isinstance(adresse, str):
+            return esc_multiline(adresse)
+        if not isinstance(adresse, dict):
+            return ""
+        from utils.tax import country_code
+        firma = adresse.get("company") or ""
+        name = adresse.get("name") or ""
+        plz = adresse.get("postal_code") or adresse.get("zip") or ""
+        plz_ort = " ".join(filter(None, [str(plz).strip(), str(adresse.get("city") or "").strip()]))
+        land = adresse.get("country") or ""
+        if country_code(land) == "DE":
+            land = ""
+        zeilen = [firma, name if name != firma else "", adresse.get("street") or "", plz_ort, land]
+        return "<br>".join(esc(z) for z in zeilen if z)
 
     # =====================================================================
     # RUNNING SHEET PDF

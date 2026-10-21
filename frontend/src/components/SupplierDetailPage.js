@@ -658,6 +658,7 @@ const SupplierDetailPage = ({ apiClient }) => {
                     <option value="net_14">14 Tage</option>
                     <option value="net_30">30 Tage</option>
                     <option value="net_60">60 Tage</option>
+                    <option value="prepayment">Vorkasse</option>
                   </select>
                 ) : (
                   <p className="text-gray-900">
@@ -665,7 +666,8 @@ const SupplierDetailPage = ({ apiClient }) => {
                      displayData.payment_terms === 'net_7' ? '7 Tage' :
                      displayData.payment_terms === 'net_14' ? '14 Tage' :
                      displayData.payment_terms === 'net_30' ? '30 Tage' :
-                     displayData.payment_terms === 'net_60' ? '60 Tage' : '-'}
+                     displayData.payment_terms === 'net_60' ? '60 Tage' :
+                     displayData.payment_terms === 'prepayment' ? 'Vorkasse' : '-'}
                   </p>
                 )}
               </div>

@@ -160,7 +160,7 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
         customerData = cRes.data;
       } catch (e) { console.error('Kundendaten fuer den Laufzettel nicht geladen:', e); }
 
-      const paymentTermsMap = {'net_30':'30 Tage netto','net_60':'60 Tage netto','net_14':'14 Tage netto','net_7':'7 Tage netto','immediate':'Sofort','prepaid':'Vorkasse','cod':'Nachnahme'};
+      const paymentTermsMap = {'net_30':'30 Tage netto','net_60':'60 Tage netto','net_14':'14 Tage netto','net_7':'7 Tage netto','immediate':'Sofort','prepayment':'Vorkasse','prepaid':'Vorkasse','cod':'Nachnahme'};
 
       // Pre-load product-template schemas so that template_values can be rendered in `info`
       const approvedItems = (quote.items || []).filter(item => item.approved !== false);
@@ -281,7 +281,7 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
         calendar_week_request: '',
         order_confirmation_email: customerData.email_order_confirmation || '',
         invoice_email: customerData.email_invoices || '',
-        payment_terms: ({'net_30':'30 Tage netto','net_60':'60 Tage netto','net_14':'14 Tage netto','net_7':'7 Tage netto','immediate':'Sofort','prepaid':'Vorkasse','cod':'Nachnahme'}[customerData.payment_terms] || customerData.payment_terms || ''),
+        payment_terms: ({'net_30':'30 Tage netto','net_60':'60 Tage netto','net_14':'14 Tage netto','net_7':'7 Tage netto','immediate':'Sofort','prepayment':'Vorkasse','prepaid':'Vorkasse','cod':'Nachnahme'}[customerData.payment_terms] || customerData.payment_terms || ''),
         max_pallet_height: customerData.max_pallet_height || '',
         miscellaneous: ''
       });

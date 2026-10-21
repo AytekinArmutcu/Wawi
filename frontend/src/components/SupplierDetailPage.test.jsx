@@ -57,3 +57,17 @@ describe('SupplierDetailPage – Kundennummer beim Lieferanten', () => {
     expect(apiClient.post.mock.calls[0][1].customer_number_at_supplier).toBeNull();
   });
 });
+
+describe('SupplierDetailPage – Zahlungsziel Vorkasse', () => {
+  it('zeigt Vorkasse beim Lieferanten an', async () => {
+    const apiClient = { get: vi.fn(() => Promise.resolve({ data: { ...LIEFERANT, payment_terms: 'prepayment' } })) };
+    zeigen('/suppliers/l1', apiClient);
+    expect(await screen.findByText('Vorkasse')).toBeInTheDocument();
+  });
+
+  it('bietet Vorkasse beim Anlegen an', () => {
+    const apiClient = { get: vi.fn(() => Promise.resolve({ data: [] })) };
+    zeigen('/suppliers/new', apiClient);
+    expect(screen.getByRole('option', { name: 'Vorkasse' })).toHaveValue('prepayment');
+  });
+});

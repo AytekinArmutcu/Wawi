@@ -14,6 +14,7 @@ from pymongo import ReturnDocument
 from models import User
 from utils.laufzettel import etiketten_text
 from utils.liefertermine import termine_bei_kw_verschiebung
+from utils.mengentoleranz import toleranz as mengentoleranz
 from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers.versandschutz import Versandschutz, versandschutz
@@ -25,7 +26,7 @@ from .helpers import (
     protokolliere, pruefe_empfaenger,
     quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
     lade_bestellpositionen, lade_abs_zur_verpackung, ab_zur_verpackung,
-    projektnummer_der_anfrage, ohne_wareneingang,
+    projektnummer_der_anfrage, zahlungsziel_tage, ohne_wareneingang,
 )
 from utils.tax import document_totals
 from utils.pricing import (bestellposition_betrag, bestellsumme, effective_quantity,
@@ -136,17 +137,17 @@ def check_tolerance(expected: int, actual: int) -> dict:
     """Check quantity tolerance rules.
     < 20.000 Stk: -10% / +20%
     >= 20.000 Stk: -10% / +10%
+
+    Grenze und Prozente stehen in `utils/mengentoleranz` - dieselben Zahlen
+    sagt die Auftragsbestaetigung dem Kunden zu (CLAUDE.md 5.5h).
     """
     if expected <= 0:
         return {"status": "ok", "deviation_pct": 0, "min_allowed": 0, "max_allowed": 0}
-    
+
     deviation_pct = ((actual - expected) / expected) * 100
-    
-    if expected < 20000:
-        min_pct, max_pct = -10, 20
-    else:
-        min_pct, max_pct = -10, 10
-    
+
+    min_pct, max_pct = mengentoleranz(expected)
+
     min_allowed = int(expected * (1 + min_pct / 100))
     max_allowed = int(expected * (1 + max_pct / 100))
     
@@ -1824,13 +1825,11 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         invoice_items, customer, await load_cliche_multipliers(db),
         transport_costs=fracht_kosten)
     
-    # Payment terms from customer
-    payment_terms_map = {
-        'net_30': 30, 'net_60': 60, 'net_14': 14, 'net_7': 7,
-        'immediate': 0, 'prepaid': 0, 'cod': 0
-    }
+    # Payment terms from customer. Die Tage aus derselben Tabelle wie
+    # `calculate_due_date` (`helpers.zahlungsziel_tage`, seit 2026-10-21 samt
+    # Vorkasse = 0 Tage); vorher stand hier eine eigene Liste.
     zahlungsziel = (customer or {}).get("payment_terms") or "net_30"
-    payment_days = payment_terms_map.get(zahlungsziel, 30)
+    payment_days = zahlungsziel_tage(zahlungsziel)
     
     invoice_number = await generate_invoice_number(InvoiceType.OUTGOING)
     invoice_id = str(uuid.uuid4())

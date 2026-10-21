@@ -78,6 +78,8 @@ from .business import (  # noqa: F401
     calculate_due_date,
     get_skonto_config,
     calculate_commission,
+    zahlungsart_text,
+    zahlungsziel_tage,
 )
 
 from .numbering import (  # noqa: F401

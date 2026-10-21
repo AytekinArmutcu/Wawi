@@ -4,36 +4,49 @@ Article Models für das ERP-System
 from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
-import re
+import unicodedata
 import uuid
 
 from .enums import ArticleType, UnitOfMeasurement
 
 
 #: Hoechstlaenge der Warennummer (Zolltarifnummer). Die KN-Nummer hat acht,
-#: der TARIC zehn Stellen; mit Leerzeichen zur Gliederung ("3923 29 90")
-#: reichen 20 Zeichen.
-WARENNUMMER_MAX = 20
-_WARENNUMMER = re.compile(r"[0-9 ]+")
+#: der TARIC zehn Stellen; dazu Gliederung und ein Kuerzel davor ("PE 3923 21
+#: 00", "Kraft 4819 30 00") - 40 Zeichen wie bei der Artikelnummer.
+WARENNUMMER_MAX = 40
+
+
+def _steuerzeichen(zeichen: str) -> bool:
+    """Steuer- und unsichtbare Zeichen (Unicode-Kategorie C, Zeilentrenner):
+    ein Tab oder ein Leerzeichen der Breite null saehe im Beleg aus wie eine
+    andere Nummer. Dieselbe Regel wie bei der Artikelnummer
+    (`routes/helpers/artikelnummer.py`)."""
+    kategorie = unicodedata.category(zeichen)
+    return kategorie.startswith("C") or kategorie in ("Zl", "Zp")
 
 
 def warennummer(wert) -> Optional[str]:
     """Die Warennummer (Zolltarif) eines Produkts, bereinigt - oder ``None``.
 
-    Nur Ziffern und Leerzeichen, hoechstens ``WARENNUMMER_MAX`` Zeichen,
-    aussen bereinigt; leer heisst "keine". Alles andere ist ein
-    ``ValueError`` (in den Modellen ein 422). Steht auf dem Lieferschein
-    (CLAUDE.md 5.15).
+    Freier Text seit 2026-10-21 ("PE 3923 21 00"; vorher nur Ziffern und
+    Leerzeichen bis 20 Zeichen): aussen bereinigt, hoechstens
+    ``WARENNUMMER_MAX`` Zeichen, keine Steuer- oder unsichtbaren Zeichen;
+    leer heisst "keine". Alles andere ist ein ``ValueError`` (in den Modellen
+    ein 422). Steht auf Lieferschein, AB, Gutschrift und Storno (CLAUDE.md
+    5.15, 5.5h).
     """
     if wert is None:
         return None
+    if isinstance(wert, bool) or not isinstance(wert, (str, int)):
+        raise ValueError("Die Warennummer ist ein Text.")
     text = str(wert).strip()
     if not text:
         return None
     if len(text) > WARENNUMMER_MAX:
         raise ValueError(f"Die Warennummer hat höchstens {WARENNUMMER_MAX} Zeichen.")
-    if not _WARENNUMMER.fullmatch(text):
-        raise ValueError("Die Warennummer besteht nur aus Ziffern und Leerzeichen.")
+    if any(_steuerzeichen(z) for z in text):
+        raise ValueError("Die Warennummer darf keine Steuer- oder unsichtbaren Zeichen "
+                         "(Tab, Zeilenumbruch …) enthalten.")
     return text
 
 

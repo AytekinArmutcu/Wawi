@@ -361,13 +361,17 @@ def test_kein_db_settings_mehr():
 @pytest.mark.parametrize("wert,ergebnis", [
     ("39232990", "39232990"), ("  3923 29 90 ", "3923 29 90"), ("", None), ("   ", None),
     (None, None), (39232990, "39232990"),
+    # Freitext seit 2026-10-21 (CLAUDE.md 5.15): Kuerzel und Zeichen erlaubt.
+    ("PE 3923 21 00", "PE 3923 21 00"), (" Kraft 4819 30 00 ", "Kraft 4819 30 00"),
+    ("3923-29-90", "3923-29-90"), ("x" * 40, "x" * 40),
 ])
 def test_warennummer_gueltig(wert, ergebnis):
     from models import ArticleCreate
     assert ArticleCreate(name="P", customs_tariff_number=wert).customs_tariff_number == ergebnis
 
 
-@pytest.mark.parametrize("wert", ["3923-29-90", "ABC", "1" * 21, "3923\t29"])
+@pytest.mark.parametrize("wert", ["x" * 41, "3923\t29", "3923\n29", "3923​29",
+                                  True, 3.5, ["3923"]])
 def test_warennummer_ungueltig(wert):
     from models import ArticleCreate
     with pytest.raises(ValidationError):
@@ -504,7 +508,7 @@ def test_api_pdf(daten, kette):
 def test_api_warennummer_wird_geprueft(daten, kette):
     produkt = daten.lesen(f"/api/articles/{kette['produkt']['id']}")
     r = daten.s.put(f"{BASE_URL}/api/articles/{produkt['id']}", timeout=30,
-                    json={**produkt, "customs_tariff_number": "3923-29"})
+                    json={**produkt, "customs_tariff_number": "3923 29" * 6})
     assert r.status_code == 422, r.text
     r = daten.s.put(f"{BASE_URL}/api/articles/{produkt['id']}", timeout=30,
                     json={**produkt, "customs_tariff_number": ""})

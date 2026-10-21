@@ -13,6 +13,7 @@ const PAYMENT_TERMS_LABELS = {
   net_14: '14 Tage netto',
   net_30: '30 Tage netto',
   net_60: '60 Tage netto',
+  prepayment: 'Vorkasse',
 };
 
 const DeliveryAddressBlock = ({

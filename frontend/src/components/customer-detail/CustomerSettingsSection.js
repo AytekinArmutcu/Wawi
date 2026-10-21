@@ -8,7 +8,8 @@ const PAYMENT_TERMS = [
   { value: 'net_7', label: '7 Tage' },
   { value: 'net_14', label: '14 Tage' },
   { value: 'net_30', label: '30 Tage' },
-  { value: 'net_60', label: '60 Tage' }
+  { value: 'net_60', label: '60 Tage' },
+  { value: 'prepayment', label: 'Vorkasse' }
 ];
 
 const PAYMENT_METHODS = [
