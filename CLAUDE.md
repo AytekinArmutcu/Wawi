@@ -2692,10 +2692,12 @@ Zeile „Storno zu Rechnung“. `PDFService.generate_invoice_html` verzweigt üb
 denselben Helfer `invoices.rechnungs_html`, der Mailversand hängt also
 dasselbe PDF an. Die ZUGFeRD-XML (TypeCode 384, §5.6) ist unverändert.
 
-**Die normale Rechnung bleibt zeichengleich.** `services/templates/invoice.py`
-ist unberührt, ein `kontext` ändert an ihr nichts (`test_storno_pdf.py`,
-Teil 2). Die alten `is_storno`-Zweige dort erreicht der `pdf_service` nicht
-mehr.
+**Rechnung und Storno-Rechnung sind getrennte Vorlagen.** Bis 2026-10-21
+blieb die normale Rechnung zeichengleich; seit 2026-10-22 hat sie den Aufbau
+nach dem Muster (§5.6f, `services/templates/invoice.py`, eigener Kontext
+`_rechnungs_kontext`). Die Storno-Vorlage ist davon unberührt:
+`generate_invoice_html` gibt `is_storno` unverändert an
+`generate_storno_invoice_html` ab (`test_storno_pdf.py`, Teil 2).
 
 **Aufbau:** Kopf wie die Gutschrift (§5.6d): Logo rechts oben (Running
 Element, auf jeder Seite), unterstrichene Absenderzeile, Rechnungsanschrift
@@ -2804,7 +2806,7 @@ Befreiungshinweis) und Endbetrag mit Doppellinie. Fußzeile
 Tests: `tests/test_storno_pdf.py` (Vorlage: Titel, Kästen, Originaldatum,
 Reihenfolge, Bestellmenge je Position, negative Beträge, Summen aus
 `utils/tax`, Steuerbefreiung ohne „-0,00“, Striche, Klischee und Fracht,
-Altbestand, Escaping; die Rechnung unverändert; die Positionsnummer in
+Altbestand, Escaping; Rechnung und Storno getrennte Vorlagen; die Positionsnummer in
 Modellen, Rechnungswegen, Storno und Formular; XML und PDF/A; API mit zwei
 Positionen desselben Produkts und PDF-Text über PyPDF2; voller Storno:
 Summen und Zeilen als Negativ, Klischee mit Faktor, Fracht auf 19 und 7 %
@@ -2813,6 +2815,154 @@ BR-27: Belegzeilen und XML ohne negativen Preis, Altbestand und neue Form
 ergeben dasselbe PDF und dieselbe XML, `validate` mit negativer Menge nur am
 Storno), `test_storno_invoice`, `test_zugferd`, `test_frachtkosten`,
 `test_belegbetraege`, `test_erechnung_validator`.
+
+### 5.6f Rechnungs-PDF
+
+Seit 2026-10-22 folgt `GET /api/invoices/{id}/pdf` einer Rechnung dem Muster
+der Betreiberin („RG 474846 KD 5844“) und sieht aus wie Gutschrift (§5.6d)
+und Storno (§5.6e). Vorher: großer Firmenname links oben, Kopf ohne Kästen,
+Bezeichnung aus der gespeicherten `description`, Fußzeile als
+`position: fixed`. Vorlage `services/templates/invoice.py` (`render`;
+`fusszeile` bleibt dort die gemeinsame Fußzeile von Rechnung, Gutschrift,
+Storno, AB und Angebot), gebaut von `PDFService.generate_invoice_html(invoice,
+kunde, kontext)`; den Kontext lädt `routes/invoices._rechnungs_kontext`.
+**Abruf und Mailanhang** bauen das HTML über `invoices.rechnungs_html`;
+Firmendaten, Produkteinstellungen (Beschriftungen), Templates und
+Klischee-Faktoren setzt vorher `_prepare_pdf_service`. Nur Deutsch, wie
+bisher. Die ZUGFeRD-XML (TypeCode 380, §5.6) ist unverändert, das PDF bleibt
+PDF/A-3 mit eingebetteter `factur-x.xml`.
+
+**Kopf:** Logo rechts oben (Running Element, auf jeder Seite), unterstrichene
+Absenderzeile („Firma / Straße • PLZ Ort“, Firmenname in der Markenfarbe),
+Rechnungsanschrift (`_format_customer`), „RECHNUNG“ und drei Kästen
+(`templates/kaesten.py`):
+
+| Kasten | Zeile | Quelle |
+|---|---|---|
+| 1 | Rechnungs-Nr., Rechnungs-Datum, Lieferschein-Nr. | `invoice_number`; `invoice_date`, sonst `created_at`; `delivery_note_number` |
+| 2 | Bestellt von, Bestellt am, Referenz | `ordered_by`; `ordered_date` als TT.MM.JJJJ (datetime wie ISO-Text, ein anderer Text bleibt stehen, `pdf_service._datum_oder_text`); `internal_reference` |
+| 3 | Kunden-Nr., USt-Nr. | `customers.customer_number` (Kunde über `customer_id`); `customer_vat_id`, sonst `vat_id`, sonst `tax_number` des Kunden |
+
+Beschriftungen mit Punkt wie auf Gutschrift und Storno. Leere Werte bleiben
+leer, die Zeile bleibt stehen.
+
+**Tabelle** Pos. / Menge / Art.-Nr. / Artikelbezeichnung / Preis/1.000 /
+Gesamtpreis im `thead` (wiederholt sich je Seite), Beträge „1.234,50 EUR“
+über `money_de`. Die Bezeichnung je Position **aus den Feldern**, wie beim
+Storno:
+
+1. Produktname, Spezifikation (`_build_item_specs`, deutsch, mit
+   Template-Werten und Schmückungen, ohne Alternativen,
+   `include_weight=False`; Beschriftungen aus den Produkteinstellungen)
+2. „neutrale Etiketten“, wenn der Laufzettel zur Rechnung (`laufzettel_zu_beleg`)
+   `neutral_labels` trägt – Wortlaut `utils/laufzettel.NEUTRALE_ETIKETTEN`
+3. „Bestellmenge: N Stück“ (`bestellmengen_der_rechnung`; ohne Zuordnung keine
+   Zeile), „Liefermenge: N Stück“ (Menge der Rechnungsposition)
+4. abgesetzt „Nettogewicht/1.000 Stk.: X kg“ (`weight_per_1000`, `masszahl`)
+   und „Warennummer: …“ (`customs_tariff_number` des Produkts, ein `$in`)
+
+**Keine** Kunden-Artikelnummer (Entscheidung des Betreibers, §5.15), keine
+Positionsnotiz (§5.5g), kein „(Außenmaß)“. Die gespeicherte `description`
+nur noch als Rückfall für Altbestand ohne Spezifikationsfelder.
+Klischeezeile (Menge 1, Betrag mit Faktor) und Frachtzeile(n) mit dem
+Spediteur darunter wie bisher aus `invoice_line_amounts`/`transport_lines`,
+Steuerzeilen und Summen aus `utils/tax` – nichts selbst gerechnet.
+
+**Seitenende:** „Das Rechnungsdatum entspricht dem Leistungsdatum.“,
+darunter die Angaben:
+
+| Zeile | Quelle |
+|---|---|
+| Lieferung | `delivery_terms`, leer „------------“ wie Gutschrift und Storno |
+| Zahlungsart | `payment_method_text`, sonst `helpers/business.zahlungsart_text(payment_terms)` (im Kontext), leer „------------“ |
+| darunter die Fristen | mit Skonto (`utils/pricing.skonto_gilt`: `skonto_days`, `skonto_percentage` **und** `skonto_deadline`) „mit Skonto zahlbar bis zum {Skontofrist} // **Skontobetrag: … EUR**“ und „netto zahlbar bis zum {due_date}“; ohne Skonto „zahlbar bis zum {due_date}“; ohne Fälligkeit keine Zeile |
+| Foliengewicht | `foil_weight`, sonst gerechnet wie der Lieferschein („X kg netto“); ohne bekanntes Gewicht keine Zeile |
+| Lieferung an | `delivery_address_*` der Rechnung, sonst die erste Lieferadresse des Kunden (die Reihenfolge von `einvoice_generator._lieferanschrift`, **ohne** Rückfall auf die Rechnungsanschrift – die steht oben), je Teil eine Zeile, Land außer Deutschland (`_lieferanschrift_html` wie auf der AB) |
+
+Darunter links AGB-Satz und Eigentumsvorbehalt, rechts daneben
+Nettobetrag, Steuerzeilen samt Befreiungshinweis und „Endbetrag“ fett mit
+Doppellinie (`.abschluss`, eine Tabellenzeile wie auf Gutschrift und
+Storno), danach die Bemerkungen (`notes`). Fußzeile `invoice.fusszeile` als
+Running Element (`position: running(fuss)`, `@bottom-left`), mehrseitig
+sauber. Alles escaped.
+
+**Umbruch** (seit 2026-10-22, Nachtrag): Zusammen bleiben nur die Summen bis
+zum Endbetrag und die zwei AGB-Sätze – `.abschluss` ist unteilbar
+(`page-break-inside: avoid`). Leistungsdatum und Angaben dürfen sich davon
+und von der Positionstabelle trennen: der Umbruch darf zwischen zwei
+Angaben-Zeilen fallen (`.angaben tr` je Zeile unteilbar, das Leistungsdatum
+bleibt mit `page-break-after: avoid` bei der ersten), und die Tabelle darf
+davor enden (ihre Zeilen sind unteilbar). Bei Platz steht so alles auf der
+Seite der Positionen; reicht er nicht, bleiben Leistungsdatum und Angaben
+dort, und nur Summen mit AGB gehen geschlossen auf die nächste Seite. In der
+ersten Fassung desselben Tages war der ganze Schlussblock (`.ende`)
+unteilbar und rutschte geschlossen auf Seite 2, obwohl Seite 1 noch ein
+Viertel frei hatte; die Summen standen dort rechts neben den Angaben.
+
+**Interne Notiz der automatischen Rechnung:** beginnt die Notiz mit
+`warehouse.AUTO_RECHNUNGS_NOTIZ` („Automatisch erstellt bei Warenausgang
+(Fracht: …)“, so schreibt sie `_auto_create_outgoing_invoice`), steht sie
+nicht als Bemerkung auf dem PDF – wie `logistics_service.AUTO_NOTIZ` am
+Lieferschein. Erkannt wird nur dieser Anfang (`_rechnungs_kontext`,
+`notiz_ist_intern`); jede andere Notiz bleibt. An der Rechnung selbst bleibt
+sie stehen (Übersicht, Formular).
+
+- **Der Skontobetrag steht einmal:** `utils/pricing.skontobetrag(brutto,
+  prozent)`, Brutto mal Prozent, auf den Cent gerundet. Dieselbe Funktion und
+  dieselbe Bedingung (`skonto_gilt`) rechnen `skonto_amount` in
+  `GET /invoices/{id}/payment-info`. Brutto ist im PDF der gedruckte
+  Endbetrag aus `utils/tax`, in payment-info `invoice_gross` – dieselbe
+  Rechnung. Deshalb steht der Betrag nicht im Kontext.
+- **Das Foliengewicht hat einen Rechenweg:** `pdf_service.foliengewicht(zeilen)`
+  (je Position Gewicht je 1.000 und Menge) für Lieferschein (§5.15),
+  Rechnung und die Vorbelegung aus der AB. Diese las `weight_per_1000` bis
+  2026-10-22 als **Gramm**: 25 kg standen als „0,025 kg“ im Formular und,
+  weil ein gesetztes `foil_weight` vor dem gerechneten gilt, auf der
+  Rechnung. Rechnungen von davor tragen den alten Wert weiter.
+- **Referenz = Kundenreferenz des Laufzettels.** `rechnungsangaben` (§5.13)
+  liefert seit 2026-10-22 auch `internal_reference` (= `customer_reference`,
+  ohne Laufzettel leer). Beide Vorbelegungen nehmen sie, die automatische
+  Rechnung beim Warenausgang über ihren Spread. Vorher stand dort die
+  Projektnummer (bzw. die AB-Nummer), die automatische Rechnung hatte keine.
+  Das Feld „Referenz“ im Rechnungsformular bleibt änderbar, bestehende
+  Rechnungen bleiben, wie sie sind.
+
+**Drei behobene Fehler:**
+
+- „Kunden-Nr.“ zeigte die ersten acht Zeichen der Kunden-**ID**.
+- „Bestellt am“ zeigte den rohen Zeitstempel „2026-10-13 00:00:00“: die
+  Vorlage escapte den Wert, bevor sie ihn als Datum erkennen konnte.
+- Die Spezifikation stand mit Rohschlüsseln da („two_sided / 2“). Gedruckt
+  wurde die beim Anlegen gespeicherte `description`; ihr Baustein
+  (`invoices.build_article_description`) gibt für eine Option ohne Eintrag in
+  den Produkteinstellungen den Schlüssel zurück statt der Vorgabe („2-seitig“,
+  „2 Farben“). Die Produkteinstellungen lud der Rechnungsweg schon
+  (`_prepare_pdf_service`); jetzt druckt das PDF aus den Feldern. Die
+  gespeicherte Beschreibung selbst ist unverändert.
+
+**Bekannte Grenze:** Die automatische Rechnung beim Warenausgang trägt kein
+Skonto (`skonto_*` setzt nur `POST /invoices`), ihr PDF zeigt deshalb nur
+„zahlbar bis zum …“.
+
+Tests: `tests/test_rechnung_pdf.py` (Kopf und Kästen, Kunden-Nr aus dem
+Kunden, „Bestellt am“ mit datetime/ISO/leer/Text, USt-Nr-Rückfall,
+Bezeichnung in Reihenfolge, Beschriftungen aus den Produkteinstellungen und
+Vorgaben statt Schlüsseln, Beschreibung nur für Altbestand, keine
+Kunden-Artikelnummer, neutrale Etiketten mit/ohne, Bestellmenge je Position,
+Zahlungsart, Skonto-Block mit/ohne, Skontobetrag und Sucher gegen
+payment-info, Foliengewicht gesetzt/gerechnet/unbekannt und ein Rechenweg,
+Lieferung an aus Rechnung/Kunde/keine, Steuerbefreiung, Klischee und
+Fracht, Summen aus `utils/tax`, Seitenende, Umbruchregeln (CSS und
+gerendert mit wachsender Positionszahl), interne Notiz, gemeinsame Fußzeile,
+Storno-Vorlage unberührt, Escaping; Kontext mit Attrappe samt interner Notiz;
+Referenz in beiden Vorbelegungen und der automatischen Rechnung;
+ZUGFeRD-PDF/A-3 mit der neuen Vorlage, Mehrseitigkeit mit Kopf und Fuß je
+Seite; API: Kette mit Laufzettel bis zum PDF-Text über PyPDF2, Skontobetrag
+gleich payment-info, automatische Rechnung ohne interne Notiz auf dem PDF),
+`test_storno_pdf` (Teil 2), `test_pdf_escaping::test_rechnung`,
+`test_rechnung_laufzettel_spaet` (Referenz), `test_invoice_prefill`,
+`test_invoice_prefill_delivery_note` (Foliengewicht in kg),
+`test_frachtkosten`, `test_zugferd`, `test_erechnung_validator` (CI).
 
 ### 5.7 DATEV-Export
 
@@ -4051,7 +4201,9 @@ ein gültiges Ergebnis und kein Fehler.
 > Dazu kommt `customer_vat_id` (USt-ID, sonst Steuernummer des Kunden): die
 > Rechnungs-PDF druckt „USt-Nr.“ nur aus diesem Feld, und auf der
 > automatischen Rechnung blieb es bis 2026-09-28 leer
-> (`tests/test_rechnung_ustid.py`).
+> (`tests/test_rechnung_ustid.py`). Seit 2026-10-22 auch die **Referenz**
+> (`internal_reference` = `customer_reference` des Laufzettels, ohne ihn
+> leer; vorher die Projektnummer, §5.6f).
 
 | Stelle | was sie zeigt |
 |---|---|
@@ -4361,7 +4513,8 @@ Kontext lädt `routes/logistics._lieferschein_kontext`. Ausgeliefert über
   nennt keinen Preis.
 - Unter der Tabelle der feste Eigentumsvorbehalt, dann „Foliengewicht“
   (Σ `weight_per_1000` × Liefermenge / 1000, „X kg netto“; ohne bekanntes
-  Gewicht leer statt „0 kg“) und „Versandeinheiten“ (`pdf_service.versandeinheiten`:
+  Gewicht leer statt „0 kg“; seit 2026-10-22 über `pdf_service.foliengewicht`,
+  denselben Rechenweg wie Rechnung und AB-Vorbelegung, §5.6f) und „Versandeinheiten“ (`pdf_service.versandeinheiten`:
   eine Einheit je `pallet_group_id`, sonst je Position; `palette_type`
   euro/einweg → „Europalette“/„Einwegpalette“, `pack_type` paket → „Paket“,
   ohne Angabe „Palette“ wie in Pickliste und Fracht-Formular), danach die
@@ -4429,7 +4582,9 @@ die Lieferscheinliste (`DeliveryNoteTab`) zeigt es weiter.
   nachtragen. Auch bei Lagerware: sie gehört zum Kundenauftrag.
 - **Nicht** auf AB-, Rechnungs- und Bestell-PDF (eigene Entscheidung): keine
   dieser Vorlagen liest das Feld. `tests/test_lieferschein_pdf.py` prüft AB und
-  Rechnung. Seit 2026-10-20 läuft sie aber bis zur **Rechnungsposition** mit
+  Rechnung; für das Rechnungs-PDF nach dem Muster (§5.6f) vom Betreiber am
+  2026-10-22 bestätigt, `tests/test_rechnung_pdf.py` prüft es dort noch einmal.
+  Seit 2026-10-20 läuft sie aber bis zur **Rechnungsposition** mit
   (beide Vorbelegungen und die automatische Rechnung), denn die Gutschrift
   druckt sie als „Art.Nr.“ (§5.6d).
 
@@ -4543,7 +4698,9 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   unten). Die Gutschrift hat seit demselben Tag den Aufbau der Rechnung,
   mit Minus nur in der Anzeige (§5.6d), die Storno-Rechnung ihren Kopf mit
   den gespeicherten negativen Beträgen in eigener Vorlage
-  (`templates/storno_invoice.py`, §5.6e). Die AB folgt seit 2026-10-21 demselben
+  (`templates/storno_invoice.py`, §5.6e). Die Rechnung selbst folgt seit
+  2026-10-22 demselben Kopf mit drei Kästen, Bezeichnung aus den Feldern,
+  Skonto-Block und Fußzeile im Seitenrand (§5.6f). Die AB folgt seit 2026-10-21 demselben
   Kopf, in de/en/tr, und Abruf wie Mailanhang bauen über `sales.ab_pdf_html`
   (§5.5h). Der Laufzettel folgt seit demselben Tag der Word-Vorlage des
   Betreibers, A4 hoch, schwarz-weiß, ohne Logo und Fußzeile (§5.13,

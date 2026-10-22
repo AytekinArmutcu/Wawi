@@ -1,7 +1,30 @@
-"""Invoice PDF Template - Professional German invoice matching ENOL design"""
+"""Rechnungs-PDF (CLAUDE.md 5.6f) - Aufbau nach dem Muster der Betreiberin
+("RG 474846 KD 5844"), wie Gutschrift (5.6d) und Storno (5.6e).
 
-from services.pdf_security import esc, esc_multiline
+Logo rechts oben (auf jeder Seite), links die unterstrichene Absenderzeile
+und die Rechnungsanschrift des Kunden, dann "RECHNUNG" mit drei umrandeten
+Kaesten (Rechnung, Bestellung, Kunde), die Positionstabelle, das Seitenende
+mit Leistungsdatum und den Angaben (Lieferung, Zahlungsart samt Fristen und
+Skonto, Foliengewicht, Lieferanschrift), darunter links AGB-Satz und
+Eigentumsvorbehalt, rechts daneben die Summen, danach die Bemerkungen, und die
+Fusszeile im Seitenrand.
+
+**Umbruch:** Zusammen bleiben nur Summen (bis zum Endbetrag) und AGB-Saetze
+(`.abschluss`, eine Tabellenzeile). Leistungsdatum und Angaben duerfen sich
+davon und von der Positionstabelle trennen: der Umbruch darf zwischen zwei
+Angaben-Zeilen fallen (je Zeile unteilbar, das Leistungsdatum bleibt bei der
+ersten). So bleibt bei Platz alles auf der Seite der Positionen, statt dass
+der ganze Schlussblock auf die naechste rutscht.
+
+`fusszeile` ist die gemeinsame Fusszeile von Rechnung, Gutschrift, Storno,
+AB und Angebot - keine zweite Variante.
+
+Alle Werte kommen escaped bzw. als fertiges HTML aus
+`PDFService.generate_invoice_html`; hier wird nur zusammengesetzt.
+"""
 from utils.format import money_de
+
+from .kaesten import KAESTEN_CSS, kasten
 
 
 def fusszeile(*, company_name, company_street, company_plz_city, company_phone,
@@ -48,258 +71,160 @@ def fusszeile(*, company_name, company_street, company_plz_city, company_phone,
             </table>"""
 
 
-def render(*, invoice, customer_name, customer_address,
-           items_html, net_total, tax_total, gross_total,
-           invoice_date, due_date, primary, company_name,
-           company_street, company_plz_city, company_phone,
-           company_fax, company_email, logo_html, company_info,
-           tax_rows_html="", tax_notes=()):
+T = {
+    "title": "RECHNUNG",
+    "nummer": "Rechnungs-Nr.", "datum": "Rechnungs-Datum", "lieferschein": "Lieferschein-Nr.",
+    "bestellt_von": "Bestellt von", "bestellt_am": "Bestellt am", "referenz": "Referenz",
+    "kunden_nr": "Kunden-Nr.", "ust_nr": "USt-Nr.",
+    "pos": "Pos.", "menge": "Menge", "artnr": "Art.-Nr.", "bezeichnung": "Artikelbezeichnung",
+    "preis": "Preis/1.000", "gesamt": "Gesamtpreis",
+    "leistung": "Das Rechnungsdatum entspricht dem Leistungsdatum.",
+    "lieferung": "Lieferung:", "zahlungsart": "Zahlungsart:",
+    "foliengewicht": "Foliengewicht:", "lieferung_an": "Lieferung an:",
+    "agb": "Es gelten unsere allgemeinen Verkaufs-, Lieferungs- und Zahlungsbedingungen.",
+    "eigentum": "Sämtliche Ware bleibt bis zur vollständigen Bezahlung unser Eigentum.",
+    "netto": "Nettobetrag", "endbetrag": "Endbetrag",
+}
 
-    is_storno = invoice.get('is_storno', False)
-    storno_of_number = esc(invoice.get('storno_of_invoice_number', ''))
-    doc_title = "STORNORECHNUNG" if is_storno else "RECHNUNG"
-    doc_label = "Stornorechnung" if is_storno else "Rechnung"
+#: Platzhalter fuer eine leere Lieferung oder Zahlungsart, wie auf Gutschrift
+#: und Storno (`credit_note.LEER`).
+LEER = "------------"
 
-    sender_line = f"{company_name} | {company_street} | {company_plz_city}"
-    invoice_number = esc(invoice.get('invoice_number', ''))
-    delivery_note = esc(invoice.get('delivery_note_number', ''))
-    ordered_by = esc(invoice.get('ordered_by', ''))
-    ordered_date = esc(invoice.get('ordered_date', ''))
-    if ordered_date and hasattr(ordered_date, 'strftime'):
-        ordered_date = ordered_date.strftime('%d.%m.%Y')
-    elif ordered_date and isinstance(ordered_date, str) and 'T' in ordered_date:
-        try:
-            from datetime import datetime
-            ordered_date = datetime.fromisoformat(ordered_date.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-        except ValueError:
-            pass  # kein ISO-Datum: der Text bleibt, wie er ist
-    reference = esc(invoice.get('internal_reference', ''))
-    customer_number = invoice.get('customer_id', '')[:8] if invoice.get('customer_id') else ''
-    customer_vat = esc(invoice.get('customer_vat_id', ''))
-    delivery_terms = esc(invoice.get('delivery_terms', ''))
-    payment_text = esc(invoice.get('payment_method_text', ''))
-    foil_weight = esc(invoice.get('foil_weight', ''))
-    notes = esc_multiline(invoice.get('notes', ''))
 
-    # Delivery address
-    da_name = esc(invoice.get('delivery_address_name', ''))
-    da_street = esc(invoice.get('delivery_address_street', ''))
-    da_city = esc(invoice.get('delivery_address_city', ''))
-    da_country = esc(invoice.get('delivery_address_country', ''))
-    delivery_addr_html = ""
-    if da_name or da_street:
-        da_parts = [p for p in [da_name, da_street, da_city, da_country] if p]
-        delivery_addr_html = "<br>".join(da_parts)
+def render(*, nummer, datum, kopf, absenderzeile, customer_name, customer_address,
+           logo_html, items_html, lieferung, zahlungsart, fristen_html, foliengewicht,
+           lieferung_an_html, net_total, tax_rows_html, gross_total, tax_notes_html,
+           notes_html, company, company_info, primary):
+    """HTML der Rechnung (CLAUDE.md 5.6f).
 
-    # Steuerzeilen: der Aufrufer liefert je Steuersatz eine Zeile. Fällt das aus
-    # (Altaufrufe), bleibt die Summenzeile ohne Steueraufschlüsselung stehen statt
-    # wie früher pauschal 19 % zu behaupten.
-    if not tax_rows_html:
-        tax_rows_html = f"""
-                        <tr>
-                            <td style="padding: 3px 0; color: #666;">zzgl. MwSt</td>
-                            <td style="padding: 3px 0; text-align: right;">{money_de(tax_total)}</td>
-                        </tr>"""
+    ``kopf``: escaped ``lieferschein_nr``, ``bestellt_von``, ``bestellt_am``,
+    ``referenz``, ``kunden_nr``, ``ust_nr``. ``fristen_html``: die Zeilen
+    unter der Zahlungsart (Skonto, Faelligkeit), ``lieferung_an_html`` die
+    Lieferadresse als Zeilen - beides fertiges HTML. ``company``: Anzeige der
+    Firmendaten aus `_extract_company_display` (schon escaped), fuer die
+    Fusszeile. ``net_total``/``gross_total`` sind die Summen aus `utils/tax`.
+    """
+    kasten1 = kasten([(T["nummer"], nummer), (T["datum"], datum),
+                      (T["lieferschein"], kopf.get("lieferschein_nr", ""))])
+    kasten2 = kasten([(T["bestellt_von"], kopf.get("bestellt_von", "")),
+                      (T["bestellt_am"], kopf.get("bestellt_am", "")),
+                      (T["referenz"], kopf.get("referenz", ""))])
+    kasten3 = kasten([(T["kunden_nr"], kopf.get("kunden_nr", "")),
+                      (T["ust_nr"], kopf.get("ust_nr", ""))])
+    fuss = fusszeile(
+        company_name=company.get("company_name", ""),
+        company_street=company.get("company_street", ""),
+        company_plz_city=company.get("company_plz_city", ""),
+        company_phone=company.get("company_phone", ""),
+        company_fax=company.get("company_fax", ""),
+        company_email=company.get("company_email", ""),
+        company_info=company_info, primary=primary,
+    )
 
-    tax_notes_html = ""
-    if tax_notes:
-        notes_html = "<br>".join(esc(n) for n in tax_notes if n)
-        if notes_html:
-            tax_notes_html = (
-                '<div style="font-size: 8.5px; color: #444; margin-bottom: 10px;">'
-                f'{notes_html}</div>'
-            )
-
-    # Payment section
-    payment_section = ""
-    payment_parts = []
-    if delivery_terms:
-        payment_parts.append(f"""
-            <div style="display: flex; gap: 40px; margin-bottom: 6px;">
-                <span style="color: #666; min-width: 120px;">Lieferung:</span>
-                <span style="font-weight: 600;">{delivery_terms}</span>
-            </div>""")
-    if payment_text:
-        payment_parts.append(f"""
-            <div style="display: flex; gap: 40px; margin-bottom: 6px;">
-                <span style="color: #666; min-width: 120px;">Zahlungsart:</span>
-                <span>{payment_text}</span>
-            </div>""")
-    if foil_weight:
-        payment_parts.append(f"""
-            <div style="display: flex; gap: 40px; margin-bottom: 6px;">
-                <span style="color: #666; min-width: 120px;">Foliengewicht:</span>
-                <span>{foil_weight}</span>
-            </div>""")
-    if delivery_addr_html:
-        payment_parts.append(f"""
-            <div style="display: flex; gap: 40px; margin-bottom: 6px;">
-                <span style="color: #666; min-width: 120px;">Lieferung an:</span>
-                <span>{delivery_addr_html}</span>
-            </div>""")
-    if payment_parts:
-        payment_section = f"""
-            <div style="margin-top: 20px; padding: 12px 0; border-top: 1px solid #e0e0e0; font-size: 9px;">
-                {''.join(payment_parts)}
-            </div>"""
+    angaben = [
+        f'<tr><td class="al">{T["lieferung"]}</td><td>{lieferung or LEER}</td></tr>',
+        f'<tr><td class="al">{T["zahlungsart"]}</td>'
+        f'<td><div>{zahlungsart or LEER}</div>{fristen_html}</td></tr>',
+    ]
+    if foliengewicht:
+        angaben.append(f'<tr><td class="al">{T["foliengewicht"]}</td><td>{foliengewicht}</td></tr>')
+    if lieferung_an_html:
+        angaben.append(f'<tr><td class="al">{T["lieferung_an"]}</td><td>{lieferung_an_html}</td></tr>')
+    bemerkungen = f'<div class="bemerkungen">{notes_html}</div>' if notes_html else ""
 
     return f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <meta charset="UTF-8">
-        <title>{doc_label} {invoice_number}</title>
-        <style>
-            @page {{ margin: 18mm 15mm 25mm 15mm; }}
-            body {{ font-family: Arial, Helvetica, sans-serif; font-size: 10px; color: #333; line-height: 1.4; margin: 0; }}
-        </style>
-    </head>
-    <body>
-        <!-- HEADER: Logo right, Company left -->
-        <table style="width: 100%; margin-bottom: 8px;">
-            <tr>
-                <td style="vertical-align: top; width: 60%;">
-                    <div style="font-size: 14px; font-weight: 700; color: {primary};">{company_name}</div>
-                </td>
-                <td style="vertical-align: top; text-align: right; width: 40%;">
-                    {logo_html}
-                </td>
-            </tr>
-        </table>
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="UTF-8">
+            <title>Rechnung {nummer}</title>
+            <style>
+                @page {{
+                    size: A4;
+                    margin: 36mm 15mm 36mm 15mm;
+                    @top-right {{ content: element(kopf); vertical-align: middle; }}
+                    @bottom-left {{ content: element(fuss); vertical-align: top; width: 100%; }}
+                }}
+                body {{ font-family: Arial, Helvetica, sans-serif; font-size: 10px; line-height: 1.4; color: #111827; margin: 0; padding: 0; }}
+                .kopf {{ position: running(kopf); text-align: right; }}
+                .fuss {{ position: running(fuss); width: 100%; padding-top: 8px; border-top: 2px solid {primary}; font-size: 7.5px; color: #555; }}
+                .absender {{ font-size: 7px; text-decoration: underline; margin-bottom: 4px; }}
+                .absender .firma {{ color: {primary}; font-weight: 700; }}
+                .empfaenger {{ font-size: 11px; line-height: 1.5; min-height: 80px; }}
+                h1 {{ font-size: 20px; font-weight: 700; margin: 36px 0 6px 0; letter-spacing: 0.3px; }}
+                {KAESTEN_CSS}
+                .positionen {{ width: 100%; border-collapse: collapse; margin-top: 30px; }}
+                .positionen th {{ text-align: left; font-size: 11px; font-weight: 700; padding: 0 4px 2px 4px; border-bottom: 1.5px solid #111827; }}
+                .positionen td {{ padding: 6px 4px 2px 4px; vertical-align: top; font-size: 10px; }}
+                .positionen tr {{ page-break-inside: avoid; }}
+                .positionen .r {{ text-align: right; white-space: nowrap; }}
+                .artnr {{ font-size: 8.5px; word-break: break-all; }}
+                .abstand {{ margin-top: 11px; }}
+                .ende {{ margin-top: 16px; }}
+                .leistung {{ border-top: 1.5px solid #111827; padding-top: 4px; font-size: 11px; page-break-after: avoid; }}
+                .angaben {{ border-collapse: collapse; margin-top: 4px; }}
+                .angaben tr {{ page-break-inside: avoid; }}
+                .angaben td {{ padding: 1px 0; vertical-align: top; font-size: 11px; }}
+                .angaben .al {{ font-size: 8.5px; font-weight: 700; width: 140px; padding-top: 2px; }}
+                .abschluss {{ width: 100%; border-collapse: collapse; margin-top: 6px; border-top: 1.5px solid #111827; page-break-inside: avoid; }}
+                .abschluss td {{ vertical-align: top; padding-top: 6px; }}
+                .agb {{ font-size: 8px; line-height: 1.6; width: 62%; padding-right: 12px; }}
+                .summen {{ width: 100%; border-collapse: collapse; font-size: 11px; }}
+                .summen td {{ padding: 1px 0; }}
+                .summen .r {{ text-align: right; white-space: nowrap; }}
+                .summen .endbetrag td {{ font-weight: 700; padding-top: 6px; padding-bottom: 3px; border-top: 1px solid #111827; border-bottom: 3px double #111827; }}
+                .hinweise {{ font-size: 8.5px; color: #444; margin-top: 8px; }}
+                .bemerkungen {{ margin-top: 10px; font-size: 10px; }}
+            </style>
+        </head>
+        <body>
+            <div class="kopf">{logo_html}</div>
+            <div class="fuss">{fuss}</div>
 
-        <!-- Sender line (small, above customer address) -->
-        <div style="font-size: 7px; color: #999; border-bottom: 1px solid #ccc; padding-bottom: 2px; margin-bottom: 8px;">
-            {sender_line}
-        </div>
+            <div class="absender">{absenderzeile}</div>
+            <div class="empfaenger">{customer_name}<br>{customer_address}</div>
 
-        <!-- Customer address block -->
-        <div style="font-size: 10px; line-height: 1.5; margin-bottom: 20px; min-height: 80px;">
-            {customer_name}<br>
-            {customer_address}
-        </div>
-
-        <!-- Titel -->
-        <div style="font-size: 16px; font-weight: 700; color: {primary}; margin-bottom: 12px; letter-spacing: 1px;">{doc_title}</div>
-        {'<div style="font-size: 9px; color: #666; margin-bottom: 12px;">Storno zu Rechnung: <strong>' + storno_of_number + '</strong></div>' if is_storno and storno_of_number else ''}
-
-        <!-- Metadata block (3 columns) -->
-        <table style="width: 100%; font-size: 9px; margin-bottom: 16px; border-collapse: collapse;">
-            <tr>
-                <td style="vertical-align: top; width: 33%; padding-right: 12px;">
-                    <table style="border-collapse: collapse; width: 100%;">
-                        <tr>
-                            <td style="color: #666; padding: 2px 0; white-space: nowrap;">Rechnungs-Nr.</td>
-                            <td style="padding: 2px 0 2px 12px; font-weight: 600;">{invoice_number}</td>
-                        </tr>
-                        <tr>
-                            <td style="color: #666; padding: 2px 0; white-space: nowrap;">Rechnungs-Datum</td>
-                            <td style="padding: 2px 0 2px 12px;">{invoice_date.strftime('%d.%m.%Y')}</td>
-                        </tr>
-                        <tr>
-                            <td style="color: #666; padding: 2px 0; white-space: nowrap;">Lieferschein-Nr.</td>
-                            <td style="padding: 2px 0 2px 12px;">{delivery_note}</td>
-                        </tr>
-                    </table>
-                </td>
-                <td style="vertical-align: top; width: 33%; padding-right: 12px;">
-                    <table style="border-collapse: collapse; width: 100%;">
-                        <tr>
-                            <td style="color: #666; padding: 2px 0; white-space: nowrap;">Bestellt von</td>
-                            <td style="padding: 2px 0 2px 12px;">{ordered_by}</td>
-                        </tr>
-                        <tr>
-                            <td style="color: #666; padding: 2px 0; white-space: nowrap;">Bestellt am</td>
-                            <td style="padding: 2px 0 2px 12px;">{ordered_date}</td>
-                        </tr>
-                        <tr>
-                            <td style="color: #666; padding: 2px 0; white-space: nowrap;">Referenz</td>
-                            <td style="padding: 2px 0 2px 12px;">{reference}</td>
-                        </tr>
-                    </table>
-                </td>
-                <td style="vertical-align: top; width: 33%;">
-                    <table style="border-collapse: collapse; width: 100%;">
-                        <tr>
-                            <td style="color: #666; padding: 2px 0; white-space: nowrap;">Kunden-Nr.</td>
-                            <td style="padding: 2px 0 2px 12px;">{customer_number}</td>
-                        </tr>
-                        <tr>
-                            <td style="color: #666; padding: 2px 0; white-space: nowrap;">USt-Nr.</td>
-                            <td style="padding: 2px 0 2px 12px;">{customer_vat}</td>
-                        </tr>
-                    </table>
-                </td>
-            </tr>
-        </table>
-
-        <!-- Divider -->
-        <div style="border-top: 2px solid {primary}; margin-bottom: 4px;"></div>
-
-        <!-- Items table -->
-        <table style="width: 100%; border-collapse: collapse; font-size: 9px;">
-            <thead>
-                <tr style="border-bottom: 1px solid #ccc;">
-                    <th style="text-align: left; padding: 6px 4px; font-weight: 600; width: 5%; color: #666;">Pos.</th>
-                    <th style="text-align: right; padding: 6px 4px; font-weight: 600; width: 12%; color: #666;">Menge</th>
-                    <th style="text-align: left; padding: 6px 4px; font-weight: 600; width: 10%; color: #666;">Art.-Nr.</th>
-                    <th style="text-align: left; padding: 6px 4px; font-weight: 600; width: 43%; color: #666;">Artikelbezeichnung</th>
-                    <th style="text-align: right; padding: 6px 4px; font-weight: 600; width: 15%; color: #666;">Preis/1.000</th>
-                    <th style="text-align: right; padding: 6px 4px; font-weight: 600; width: 15%; color: #666;">Gesamtpreis</th>
+            <h1>{T['title']}</h1>
+            <table class="kaesten">
+                <tr>
+                    <td class="kasten">{kasten1}</td>
+                    <td class="kasten">{kasten2}</td>
+                    <td class="kasten">{kasten3}</td>
                 </tr>
-            </thead>
-            <tbody>
-                {items_html}
-            </tbody>
-        </table>
+            </table>
 
-        <!-- Divider -->
-        <div style="border-top: 1px solid #ccc; margin-top: 4px;"></div>
+            <table class="positionen">
+                <thead>
+                    <tr>
+                        <th style="width: 6%;">{T['pos']}</th>
+                        <th class="r" style="width: 10%;">{T['menge']}</th>
+                        <th style="width: 14%;">{T['artnr']}</th>
+                        <th style="width: 42%;">{T['bezeichnung']}</th>
+                        <th class="r" style="width: 14%;">{T['preis']}</th>
+                        <th class="r" style="width: 14%;">{T['gesamt']}</th>
+                    </tr>
+                </thead>
+                <tbody>{items_html}</tbody>
+            </table>
 
-        <!-- Leistungsdatum note -->
-        <div style="font-size: 8px; color: #666; margin-top: 8px; margin-bottom: 12px;">
-            Das Rechnungsdatum entspricht dem Leistungsdatum.
-        </div>
-
-        <!-- Totals (right-aligned) -->
-        <table style="width: 100%; font-size: 10px; margin-bottom: 8px;">
-            <tr>
-                <td style="width: 65%;"></td>
-                <td style="width: 35%;">
-                    <table style="width: 100%; border-collapse: collapse;">
-                        <tr>
-                            <td style="padding: 3px 0; color: #666;">Nettobetrag</td>
-                            <td style="padding: 3px 0; text-align: right; font-weight: 600;">{money_de(net_total)}</td>
-                        </tr>
-                        {tax_rows_html}
-                        <tr style="border-top: 1px solid #333;">
-                            <td style="padding: 6px 0 3px; font-weight: 700; font-size: 11px;">Endbetrag</td>
-                            <td style="padding: 6px 0 3px; text-align: right; font-weight: 700; font-size: 11px;">{money_de(gross_total)}</td>
-                        </tr>
-                    </table>
-                </td>
-            </tr>
-        </table>
-
-        {tax_notes_html}
-
-        {payment_section}
-
-        <!-- Notes -->
-        {f'<div style="margin-top: 10px; font-size: 9px; color: #555;">{notes}</div>' if notes else ''}
-
-        <!-- Legal text -->
-        <div style="margin-top: 16px; font-size: 7.5px; color: #888; border-top: 1px solid #e0e0e0; padding-top: 8px;">
-            Es gelten unsere allgemeinen Verkaufs-, Lieferungs- und Zahlungsbedingungen.<br>
-            Sämtliche Ware bleibt bis zur vollständigen Bezahlung unser Eigentum.
-        </div>
-
-        <!-- FOOTER: 3-column -->
-        <div style="position: fixed; bottom: 0; left: 0; right: 0; padding: 10px 15mm; border-top: 2px solid {primary}; font-size: 7.5px; color: #555;">
-            {fusszeile(company_name=company_name, company_street=company_street,
-                       company_plz_city=company_plz_city, company_phone=company_phone,
-                       company_fax=company_fax, company_email=company_email,
-                       company_info=company_info, primary=primary)}
-        </div>
-    </body>
-    </html>
-    """
+            <div class="ende">
+                <div class="leistung">{T['leistung']}</div>
+                <table class="angaben">{''.join(angaben)}</table>
+                <table class="abschluss">
+                    <tr>
+                        <td class="agb">{T['agb']}<br>{T['eigentum']}</td>
+                        <td>
+                            <table class="summen">
+                                <tr><td>{T['netto']}</td><td class="r">{money_de(net_total)}</td></tr>
+                                {tax_rows_html}
+                                <tr class="endbetrag"><td>{T['endbetrag']}</td><td class="r">{money_de(gross_total)}</td></tr>
+                            </table>
+                            {tax_notes_html}
+                        </td>
+                    </tr>
+                </table>
+            </div>
+            {bemerkungen}
+        </body>
+        </html>
+        """

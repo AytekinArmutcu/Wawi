@@ -7,6 +7,10 @@ geben" an die Verpackungsposition kopiert wird. Gab es den Laufzettel da noch
 nicht, blieben die drei Felder leer, ohne Hinweis. Die Vorbelegung aus der AB
 fand ihn immer, sie leitet ihn ueber das Angebot ab (CLAUDE.md 5.13: der
 Laufzettel darf vor oder nach der Bestellung entstehen).
+
+Seit 2026-10-22 dazu die Referenz: die Kundenreferenz des Laufzettels
+(`customer_reference`) kommt als `internal_reference` an die Rechnung, in
+beiden Vorbelegungen und der automatischen Rechnung (CLAUDE.md 5.6f).
 """
 import pytest
 
@@ -14,7 +18,8 @@ from _testdaten import BASE_URL, TIMEOUT, Testdaten, sitzung
 
 LAUFZETTEL = {"delivery_terms": "TEST Lieferbedingung spaet",
               "payment_terms": "TEST Zahlungstext spaet",
-              "contact_person": "TEST Frau Spaet"}
+              "contact_person": "TEST Frau Spaet",
+              "customer_reference": "TEST Referenz spaet"}
 
 
 @pytest.fixture(scope="module")
@@ -41,6 +46,7 @@ def test_spaeter_laufzettel_kommt_an(kette, art):
     assert data["delivery_terms"] == LAUFZETTEL["delivery_terms"]
     assert data["payment_method_text"] == LAUFZETTEL["payment_terms"]
     assert data["ordered_by"] == LAUFZETTEL["contact_person"]
+    assert data["internal_reference"] == LAUFZETTEL["customer_reference"]
 
 
 def test_automatische_rechnung_traegt_die_angaben(kette):
@@ -57,15 +63,20 @@ def test_automatische_rechnung_traegt_die_angaben(kette):
     assert rechnung["delivery_terms"] == LAUFZETTEL["delivery_terms"]
     assert rechnung["payment_method_text"] == LAUFZETTEL["payment_terms"]
     assert rechnung["ordered_by"] == LAUFZETTEL["contact_person"]
+    assert rechnung["internal_reference"] == LAUFZETTEL["customer_reference"]
 
 
 @pytest.mark.parametrize("laufzettel,kunde,erwartet", [
-    ({"delivery_terms": "LZ", "payment_terms": "LZ-Zahlung", "contact_person": "LZ-Person"},
+    ({"delivery_terms": "LZ", "payment_terms": "LZ-Zahlung", "contact_person": "LZ-Person",
+      "customer_reference": "LZ-Referenz"},
      {"delivery_terms": "K", "payment_terms_text": "K-Zahlung"},
-     {"delivery_terms": "LZ", "payment_method_text": "LZ-Zahlung", "ordered_by": "LZ-Person"}),
+     {"delivery_terms": "LZ", "payment_method_text": "LZ-Zahlung", "ordered_by": "LZ-Person",
+      "internal_reference": "LZ-Referenz"}),
     (None, {"delivery_terms": "K", "payment_terms_text": "K-Zahlung"},
-     {"delivery_terms": "K", "payment_method_text": "K-Zahlung", "ordered_by": ""}),
-    (None, None, {"delivery_terms": "", "payment_method_text": "", "ordered_by": ""}),
+     {"delivery_terms": "K", "payment_method_text": "K-Zahlung", "ordered_by": "",
+      "internal_reference": ""}),
+    (None, None, {"delivery_terms": "", "payment_method_text": "", "ordered_by": "",
+                  "internal_reference": ""}),
 ])
 def test_laufzettel_vor_kundenstamm(laufzettel, kunde, erwartet):
     """Die Regel steht einmal (helpers/laufzettel.rechnungsangaben). Vorher nahm

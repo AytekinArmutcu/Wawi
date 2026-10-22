@@ -639,6 +639,31 @@ def getilgt(payments) -> float:
     )
 
 
+def skonto_gilt(beleg: dict | None) -> bool:
+    """Traegt die Rechnung ein Skonto - Tage, Prozentsatz **und** Frist?
+
+    Dieselbe Bedingung fuer `payment-info` (``routes/invoices.py``) und den
+    Skonto-Block des Rechnungs-PDFs (CLAUDE.md 5.6f).
+    """
+    b = beleg or {}
+    return bool(b.get("skonto_days") and b.get("skonto_percentage") and b.get("skonto_deadline"))
+
+
+def skontobetrag(brutto, prozent) -> float:
+    """Der Skonto in EUR: Bruttobetrag mal Prozentsatz, auf den Cent gerundet.
+
+    Eine Stelle fuer `payment-info` (``skonto_amount``, Zahlbetrag) und das
+    Rechnungs-PDF ("Skontobetrag: … EUR", CLAUDE.md 5.6f) - der Kunde liest
+    auf dem Beleg denselben Betrag, den die Buchhaltung beim Zahlungseingang
+    erwartet. Der Bruttobetrag kommt aus `utils/tax` (`invoice_gross` bzw.
+    die Summen des PDFs), nie aus dem Modell.
+    """
+    try:
+        return round(float(brutto or 0) * (float(prozent or 0) / 100), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def invoice_line_amounts(item: dict, multipliers: dict = None) -> tuple:
     """Beträge einer Rechnungsposition: ``(warenwert, klischee, klischee_faktor)``.
 

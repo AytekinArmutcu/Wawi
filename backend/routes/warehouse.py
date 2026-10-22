@@ -1624,6 +1624,13 @@ def _kunden_artikelnummer(ab_position: dict, angebotsposition: dict) -> dict:
     return {"customer_article_number": nummer} if nummer else {}
 
 
+#: Anfang der Notiz, die die automatische Rechnung beim Warenausgang traegt.
+#: Ein interner Hinweis wie `logistics_service.AUTO_NOTIZ` am Lieferschein:
+#: das Rechnungs-PDF druckt eine Notiz, die so beginnt, nicht als Bemerkung
+#: (`invoices._rechnungs_kontext`, CLAUDE.md 5.6f).
+AUTO_RECHNUNGS_NOTIZ = "Automatisch erstellt bei Warenausgang"
+
+
 async def _auto_create_outgoing_invoice(db, freight, current_user):
     """Create an outgoing invoice from freight data when goods are picked up."""
     from models.invoice import InvoiceType
@@ -1864,11 +1871,13 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         "transport_provider": (oc or {}).get("transport_provider"),
         # Lieferbedingung, Zahlungstext, "Bestellt von" - aus dem Laufzettel
         # des Angebots, wie in beiden Vorbelegungen (seit 2026-09-28; vorher
-        # fehlten sie auf jeder automatischen Rechnung).
+        # fehlten sie auf jeder automatischen Rechnung). Seit 2026-10-22 auch
+        # die Referenz (`internal_reference` = Kundenreferenz des Laufzettels,
+        # CLAUDE.md 5.6f).
         **rechnungsangaben(await laufzettel_zu_angebot(db, quote_id), customer),
         "invoice_date": now_str,
         "due_date": due.isoformat(),
-        "notes": f"Automatisch erstellt bei Warenausgang (Fracht: {freight.get('freight_number', '-')})",
+        "notes": f"{AUTO_RECHNUNGS_NOTIZ} (Fracht: {freight.get('freight_number', '-')})",
         "created_by": current_user.id,
         "created_at": datetime.now(timezone.utc),
         "updated_at": now_str,

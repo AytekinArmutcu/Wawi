@@ -57,6 +57,12 @@ def rechnungsangaben(laufzettel: dict | None, kunde: dict | None) -> dict:
     Dazu die Nummer des Kunden (`customer_vat_id`, "USt-Nr." auf der PDF):
     USt-ID, sonst Steuernummer. Die automatische Rechnung beim Warenausgang
     setzte sie bis 2026-09-28 nicht, die Zeile blieb dort leer.
+
+    Und die **Referenz** (`internal_reference`, Kasten 2 des Rechnungs-PDFs,
+    CLAUDE.md 5.6f): die Kundenreferenz des Laufzettels (`customer_reference`),
+    wie auf AB und Lieferschein - ohne Laufzettel leer. Bis 2026-10-22 trugen
+    beide Vorbelegungen dort die Projektnummer (bzw. die AB-Nummer) ein, die
+    automatische Rechnung nichts.
     """
     lz, k = laufzettel or {}, kunde or {}
     return {
@@ -65,4 +71,5 @@ def rechnungsangaben(laufzettel: dict | None, kunde: dict | None) -> dict:
         "payment_method_text": (lz.get("payment_terms") or lz.get("payment_method_text")
                                 or k.get("payment_terms_text") or ""),
         "ordered_by": lz.get("ordered_by") or lz.get("contact_person") or "",
+        "internal_reference": str(lz.get("customer_reference") or "").strip(),
     }

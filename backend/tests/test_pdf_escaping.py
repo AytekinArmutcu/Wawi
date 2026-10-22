@@ -215,8 +215,26 @@ def test_rechnung():
         "ordered_by": f"Besteller{PAYLOAD}",
         "customer_vat_id": f"DE{PAYLOAD}",
         "delivery_note_number": f"LS{PAYLOAD}",
+        # seit 2026-10-22 (CLAUDE.md 5.6f) auch Referenz, Bestelldatum als
+        # Text, Zahlungsart, Foliengewicht und Lieferanschrift
+        "internal_reference": f"Ref{PAYLOAD}",
+        "ordered_date": f"am{PAYLOAD}",
+        "payment_method_text": f"Zahlung{PAYLOAD}",
+        "foil_weight": f"1 kg{PAYLOAD}",
+        "delivery_address_name": f"Lager{PAYLOAD}",
+        "delivery_address_street": f"Weg{PAYLOAD}",
+        "delivery_address_city": f"Ort{PAYLOAD}",
+        "transport_costs": 10.0,
+        "transport_provider": f"Spedition{PAYLOAD}",
     }
-    _pruefe(_service().generate_invoice_html(rechnung, _kunde()), "Rechnung")
+    rechnung["items"][0]["article_id"] = "a"
+    kunde = {**_kunde(), "customer_number": f"K{PAYLOAD}"}
+    kontext = {"produkte": {"a": {"customs_tariff_number": f"39{PAYLOAD}"}},
+               "zahlungsart": f"Ziel{PAYLOAD}"}
+    html = _service().generate_invoice_html(rechnung, kunde, kontext)
+    _pruefe(html, "Rechnung")
+    for wert in ("Ref", "am", "Zahlung", "1 kg", "Lager", "Weg", "Ort", "Spedition", "K", "39"):
+        assert f"{wert}{ESCAPED}" in html, wert
 
 
 def test_angebot():

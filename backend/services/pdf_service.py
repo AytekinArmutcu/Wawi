@@ -309,6 +309,37 @@ def _zahl(value):
         return None
 
 
+def _datum_oder_text(value) -> str:
+    """TT.MM.JJJJ aus einem datetime oder ISO-Text ("Bestellt am" der
+    Rechnung, CLAUDE.md 5.6f). Bis 2026-10-22 stand dort der rohe Zeitstempel
+    "2026-10-13 00:00:00": die Vorlage escapte den Wert, bevor sie ihn als
+    Datum erkennen konnte. Ein Text, der kein Datum ist (Altbestand), bleibt
+    stehen; leer bleibt leer."""
+    if value is None or value == "":
+        return ""
+    return _datum_text(value) or str(value)
+
+
+def foliengewicht(zeilen) -> str:
+    """Das Foliengewicht als Text, "403,62 kg netto" - ohne bekanntes Gewicht leer.
+
+    ``zeilen``: je Position ``(weight_per_1000, Menge)``; das Gewicht ist kg
+    je 1.000 Stueck, also Summe Gewicht x Menge / 1.000. Eine Stelle fuer
+    Lieferschein (CLAUDE.md 5.15), Rechnungs-PDF und die Vorbelegung der
+    Rechnung aus der AB (5.6f). Positionen ohne Gewicht zaehlen nicht mit;
+    hat keine eines, gibt es keine Zeile statt "0 kg".
+    """
+    kg = 0.0
+    bekannt = False
+    for gewicht, menge in zeilen or ():
+        g = _zahl(gewicht)
+        if not g:
+            continue
+        bekannt = True
+        kg += g * (_zahl(menge) or 0) / 1000
+    return f"{masszahl(round(kg, 2))} kg netto" if bekannt else ""
+
+
 # =========================================================================
 # GUTSCHRIFT (CLAUDE.md 5.6d)
 # =========================================================================
@@ -824,151 +855,227 @@ class PDFService:
 
     def generate_invoice_html(self, invoice: dict, customer_data: dict = None,
                               kontext: dict = None) -> str:
-        """Generate HTML for invoice PDF - matches ENOL design
+        """HTML des Rechnungs-PDFs nach dem Muster der Betreiberin
+        ("RG 474846 KD 5844", CLAUDE.md 5.6f) - im Aufbau wie Gutschrift
+        (5.6d) und Storno (5.6e).
 
-        Eine Storno-Rechnung (``is_storno``) hat seit 2026-10-20 eine eigene
-        Vorlage (`generate_storno_invoice_html`, CLAUDE.md 5.6e); nur fuer sie
-        gilt ``kontext``. Die normale Rechnung bleibt, wie sie war.
+        Eine Storno-Rechnung (``is_storno``) hat ihre eigene Vorlage
+        (`generate_storno_invoice_html`); fuer sie gilt ihr eigener Kontext.
+
+        ``kontext`` baut der Router (`routes/invoices.py::_rechnungs_kontext`):
+
+        * ``produkte``: die Produkte der Positionen nach ID (Warennummer);
+        * ``bestellmengen``: ``{Positions-ID: Menge}`` aus der AB bzw. dem
+          Angebot (`helpers.bestellmengen_der_rechnung`);
+        * ``neutrale_etiketten``: das Kennzeichen des Laufzettels zur Rechnung;
+        * ``zahlungsart``: `helpers.zahlungsart_text` aus dem Zahlungsziel -
+          der Rueckfall, wenn ``payment_method_text`` leer ist;
+        * ``notiz_ist_intern``: die Notiz ist der interne Hinweis der
+          automatischen Rechnung und steht nicht als Bemerkung da.
+
+        Ohne Kontext entsteht die Rechnung trotzdem, nur ohne diese Angaben.
+        Alle Werte sind roh, escaped wird hier.
+
+        **Nichts selbst gerechnet.** Zeilen ueber `invoice_line_amounts`/
+        `transport_lines`, Summen ueber `utils/tax` - dieselben Stellen wie die
+        ZUGFeRD-XML (CLAUDE.md 5.6). Der Skontobetrag ueber
+        `utils/pricing.skontobetrag` aus genau diesem Bruttobetrag, wie
+        `payment-info`; das Foliengewicht ueber `foliengewicht`, wie der
+        Lieferschein.
         """
         if invoice.get('is_storno'):
             return self.generate_storno_invoice_html(invoice, customer_data, kontext)
         from .templates import invoice as invoice_tpl
-        customer_name, customer_address = self._format_customer(customer_data)
+        from utils.laufzettel import NEUTRALE_ETIKETTEN
+        from utils.pricing import skonto_gilt, skontobetrag
+        from utils.tax import build_tax_groups, totals_from_groups
 
+        kontext = kontext or {}
+        produkte = kontext.get("produkte") or {}
+        bestellmengen = kontext.get("bestellmengen") or {}
+        neutral = bool(kontext.get("neutrale_etiketten"))
         primary = PRIMARY_COLOR
         cd = self._extract_company_display(primary)
+        customer_name, customer_address = self._format_customer(customer_data)
+        kunde = customer_data or {}
 
-        positions = invoice.get('items', [])
+        # Beschriftungen aus den Produkteinstellungen (`set_translation_data`,
+        # vom Router ueber `_prepare_pdf_service` geladen).
         translations = self._build_translations("de")
         finish_map = self._get_finish_map("de")
         sides_map = self._get_sides_map("de")
 
         items_html = ""
-        # Steuerzeilen: Warenwert und Klischee je Position mit deren Steuersatz.
-        # Ausgewiesen wird, was `utils/tax.py` daraus macht — nicht mehr pauschal 19 %.
         tax_lines = []
+        gewichte = []
         pos_counter = 0
-
-        for pos in positions:
-            qty = float(pos.get('quantity', 0) or 0)
-            price_per_1000 = float(pos.get('price_per_1000', 0) or 0)
-            # Beträge über `utils/pricing.invoice_line_amounts` – dieselbe Stelle,
-            # aus der die ZUGFeRD-XML ihre Zeilen zieht.
-            total_price, cliche_val, cliche_factor = invoice_line_amounts(
-                pos, getattr(self, '_cliche_multipliers', None)
+        for item in invoice.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            # Betraege ueber `utils/pricing.invoice_line_amounts` - dieselbe
+            # Stelle, aus der die ZUGFeRD-XML ihre Zeilen zieht.
+            net, cliche, _faktor = invoice_line_amounts(
+                item, getattr(self, '_cliche_multipliers', None)
             )
-            tax_lines.append({'net': total_price, 'tax_rate': pos.get('tax_rate')})
-            if cliche_val > 0:
-                tax_lines.append({'net': cliche_val, 'tax_rate': pos.get('tax_rate')})
+            tax_lines.append({'net': net, 'tax_rate': item.get('tax_rate')})
+            if cliche > 0:
+                tax_lines.append({'net': cliche, 'tax_rate': item.get('tax_rate')})
 
+            name = esc(item.get("article_name") or "")
+            menge = _zahl(item.get("quantity")) or 0
+            gewicht = _zahl(item.get("weight_per_1000"))
+            gewichte.append((gewicht, menge))
             pos_counter += 1
-            article_name = esc(pos.get('article_name', ''))
-            article_number = esc(pos.get('article_number', ''))
-            qty_formatted = self._format_number(int(qty)) if qty == int(qty) else f"{qty:,.0f}".replace(',', '.')
 
-            # Build specs: prefer stored description, fallback to computed specs
-            desc = pos.get('description', '')
-            if desc:
-                # Use pre-generated description text (from AB-like format)
-                desc_lines = esc_multiline(desc)
-                specs_html = f'<div style="font-size: 8px; color: #666; margin-top: 3px;">{desc_lines}</div>'
-            else:
-                # Fallback: compute specs from individual fields (legacy invoices)
-                specs = self._build_item_specs(
-                    pos, translations, "de", finish_map, sides_map,
-                    show_alternatives=False,
-                )
-                specs_html = ""
-                if specs:
-                    specs_html = f'<div style="font-size: 8px; color: #666; margin-top: 3px;">{"<br>".join(specs)}</div>'
+            # Die Bezeichnung aus den Feldern der Position, wie Storno und
+            # Gutschrift. Die beim Anlegen gespeicherte `description` nur noch
+            # fuer Altbestand ohne Spezifikationsfelder: dort standen
+            # Rohschluessel ("two_sided / 2"), weil ihr Baustein den
+            # Optionsschluessel statt des Rueckfalls zurueckgab.
+            beschreibung = [f"<div>{name}</div>"] if name else []
+            specs = self._build_item_specs(
+                item, translations, "de", finish_map, sides_map,
+                show_alternatives=False,
+                include_weight=False,
+            )
+            if specs:
+                beschreibung += [f"<div>{spec}</div>" for spec in specs]
+            elif item.get("description"):
+                beschreibung.append(f"<div>{esc_multiline(item.get('description'))}</div>")
+            if neutral:
+                beschreibung.append(f"<div>{esc(NEUTRALE_ETIKETTEN)}</div>")
+            # Bestellt ist, was in der AB steht; ohne Zuordnung keine Zeile.
+            bestellmenge = bestellmengen.get(item.get("id"))
+            if bestellmenge:
+                beschreibung.append(f"<div>Bestellmenge: {_menge_text(bestellmenge)} Stück</div>")
+            # Geliefert und berechnet ist die Menge der Rechnungsposition.
+            if menge:
+                beschreibung.append(f"<div>Liefermenge: {_menge_text(round(menge))} Stück</div>")
+            bloecke = [f'<div>{"".join(beschreibung)}</div>'] if beschreibung else []
 
-                # Weight info (only for legacy, new description already includes it)
-                w1000 = pos.get('weight_per_1000')
-                if w1000:
-                    specs_html += f'<div style="font-size: 8px; color: #888; margin-top: 2px;">Nettogewicht/1.000 Stk.: {w1000} kg</div>'
+            warennr = (produkte.get(item.get("article_id")) or {}).get("customs_tariff_number")
+            block = []
+            if gewicht:
+                block.append(f"<div>Nettogewicht/1.000 Stk.: {esc(masszahl(gewicht))} kg</div>")
+            if warennr:
+                block.append(f"<div>Warennummer: {esc(warennr)}</div>")
+            if block:
+                bloecke.append(f'<div class="abstand">{"".join(block)}</div>')
 
-            items_html += f"""
-                <tr>
-                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{pos_counter}</td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{qty_formatted}</td>
-                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{article_number}</td>
-                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">
-                        <div style="font-weight: 600;">{article_name}</div>
-                        {specs_html}
-                    </td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{money_de(price_per_1000)}</td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0; font-weight: 600;">{money_de(total_price)}</td>
-                </tr>
-            """
+            items_html += _gutschrift_zeile(
+                pos_counter, _menge_text(round(menge)), esc(item.get("article_number") or ""),
+                "".join(bloecke), money_de(_zahl(item.get("price_per_1000")) or 0), money_de(net))
 
-            # Cliche costs as separate position
-            if cliche_val > 0:
+            # Klischee als eigene Zeile wie bisher: Menge 1, Betrag mit Faktor.
+            if cliche > 0:
                 pos_counter += 1
-                items_html += f"""
-                <tr>
-                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{pos_counter}</td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">1</td>
-                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;"></td>
-                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">
-                        <div style="font-weight: 600;">Klischeekosten pro Farbe zu {article_name}</div>
-                    </td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{money_de(cliche_val)}</td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0; font-weight: 600;">{money_de(cliche_val)}</td>
-                </tr>
-                """
+                items_html += _gutschrift_zeile(
+                    pos_counter, "1", "", f"<div>Klischeekosten pro Farbe zu {name}</div>",
+                    money_de(cliche), money_de(cliche))
 
         # Die Fracht als eigene Zeile, aufgeteilt wie in der ZUGFeRD-XML
-        # (`pricing.transport_lines`). Beide müssen auf den Cent dieselben
-        # Zahlen zeigen: die XML ist das führende Dokument, das PDF das, was der
-        # Kunde liest (CLAUDE.md §5.6).
+        # (`pricing.transport_lines`). Beide muessen auf den Cent dieselben
+        # Zahlen zeigen: die XML ist das fuehrende Dokument, das PDF das, was
+        # der Kunde liest (CLAUDE.md 5.6).
+        anbieter = invoice.get("transport_provider")
         for fracht in transport_lines(invoice.get('transport_costs'), tax_lines):
             tax_lines.append({'net': fracht['net'], 'tax_rate': fracht['tax_rate']})
             pos_counter += 1
-            items_html += f"""
-                <tr>
-                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{pos_counter}</td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">1</td>
-                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;"></td>
-                    <td style="padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #f0f0f0;">
-                        <div style="font-weight: 600;">{esc(fracht['name'])}</div>
-                        {f'<div style="color: #666; font-size: 8px;">{esc(invoice.get("transport_provider"))}</div>' if invoice.get('transport_provider') else ''}
-                    </td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0;">{money_de(fracht['net'])}</td>
-                    <td style="padding: 6px 4px; text-align: right; vertical-align: top; border-bottom: 1px solid #f0f0f0; font-weight: 600;">{money_de(fracht['net'])}</td>
-                </tr>
-                """
-
-        from utils.tax import build_tax_groups, totals_from_groups
+            items_html += _gutschrift_zeile(
+                pos_counter, "1", "",
+                f"<div>{esc(fracht['name'])}</div>"
+                + (f"<div>{esc(anbieter)}</div>" if anbieter else ""),
+                money_de(fracht['net']), money_de(fracht['net']))
 
         tax_groups = build_tax_groups(tax_lines, customer_data)
-        net_total, tax_total, gross_total = totals_from_groups(tax_groups)
+        net_total, _tax_total, gross_total = totals_from_groups(tax_groups)
 
+        # Steuerzeilen je Gruppe: Beschriftung und Steuerbetrag (steuerfrei
+        # also 0,00 EUR); die Begruendung steht als Hinweis unter der Summe.
         tax_rows_html = ""
         tax_notes = []
         for group in tax_groups:
-            # Die Spalte zeigt immer den Steuerbetrag – bei steuerfreien Gruppen
-            # also 0,00 EUR; die Begründung steht als Hinweis unter der Summe.
-            tax_rows_html += f"""
-                        <tr>
-                            <td style="padding: 3px 0; color: #666;">{group.case.label}</td>
-                            <td style="padding: 3px 0; text-align: right;">{money_de(group.tax_amount)}</td>
-                        </tr>"""
+            tax_rows_html += (f"<tr><td>{esc(group.case.label)}</td>"
+                              f'<td class="r">{money_de(group.tax_amount)}</td></tr>')
             if group.case.is_exempt and group.case.exemption_reason:
                 tax_notes.append(group.case.exemption_reason)
+        tax_notes_html = ""
+        if tax_notes:
+            tax_notes_html = ('<div class="hinweise">'
+                              + "<br>".join(esc(n) for n in tax_notes) + "</div>")
 
-        invoice_date = self._safe_date(invoice.get('invoice_date') or invoice.get('created_at'))
-        due_date = self._safe_date(invoice.get('due_date'), default_days_offset=30)
+        # Zahlungsart und darunter die Fristen. Skonto nur, wenn die Rechnung
+        # Tage, Prozentsatz und Frist traegt (`skonto_gilt`, wie payment-info).
+        faellig = _datum_text(invoice.get("due_date"))
+        frist = _datum_text(invoice.get("skonto_deadline"))
+        fristen = []
+        if skonto_gilt(invoice) and frist:
+            skonto = skontobetrag(gross_total, invoice.get("skonto_percentage"))
+            fristen.append(f"<div>mit Skonto zahlbar bis zum {esc(frist)} // "
+                           f"<strong>Skontobetrag: {money_de(skonto)}</strong></div>")
+            if faellig:
+                fristen.append(f"<div>netto zahlbar bis zum {esc(faellig)}</div>")
+        elif faellig:
+            fristen.append(f"<div>zahlbar bis zum {esc(faellig)}</div>")
 
+        # Foliengewicht: von Hand gesetzt (`foil_weight`), sonst gerechnet wie
+        # auf dem Lieferschein; ohne bekanntes Gewicht keine Zeile.
+        gewicht_text = esc(invoice.get("foil_weight") or foliengewicht(gewichte))
+
+        # Lieferung an: die Lieferadresse der Rechnung, sonst die erste
+        # Lieferadresse des Kunden (die Reihenfolge der E-Rechnung,
+        # `einvoice_generator._lieferanschrift`). Die Rechnungsanschrift steht
+        # schon oben; ein zweites Mal waere sie keine Angabe.
+        lieferadresse = {
+            "company": invoice.get("delivery_address_name"),
+            "street": invoice.get("delivery_address_street"),
+            # PLZ und Ort stehen dort in einem Feld.
+            "city": invoice.get("delivery_address_city"),
+            "country": invoice.get("delivery_address_country"),
+        }
+        if not any(str(lieferadresse[k] or "").strip() for k in ("company", "street", "city")):
+            lieferadresse = next((a for a in kunde.get("delivery_addresses") or []
+                                  if isinstance(a, dict)), None)
+
+        # Absenderzeile wie Gutschrift und Storno: Firmenname in der
+        # Markenfarbe, dahinter Strasse und Ort (schon escaped).
+        adresse = " • ".join(filter(None, [cd["company_street"], cd["company_plz_city"]]))
+        trenner = " /" if adresse else ""
+        absenderzeile = f'<span class="firma">{cd["company_name"]}{trenner}</span> {adresse}'.strip()
+
+        kopf = {
+            "lieferschein_nr": esc(invoice.get("delivery_note_number")),
+            "bestellt_von": esc(invoice.get("ordered_by")),
+            "bestellt_am": esc(_datum_oder_text(invoice.get("ordered_date"))),
+            "referenz": esc(invoice.get("internal_reference")),
+            # Die Kundennummer aus dem Stammsatz - bis 2026-10-22 standen hier
+            # die ersten acht Zeichen der Kunden-ID.
+            "kunden_nr": esc(kunde.get("customer_number")),
+            "ust_nr": esc(invoice.get("customer_vat_id") or kunde.get("vat_id")
+                          or kunde.get("tax_number")),
+        }
+
+        # Bemerkungen - ausser dem internen Hinweis der automatischen Rechnung
+        # ("Automatisch erstellt bei Warenausgang …"), den der Router erkennt
+        # (`notiz_ist_intern`, wie `AUTO_NOTIZ` am Lieferschein).
+        notes = "" if kontext.get("notiz_ist_intern") else invoice.get("notes")
         return invoice_tpl.render(
-            invoice=invoice, customer_name=customer_name, customer_address=customer_address,
-            items_html=items_html, net_total=net_total, tax_total=tax_total,
-            gross_total=gross_total, invoice_date=invoice_date, due_date=due_date,
-            primary=primary, company_name=cd['company_name'],
-            company_street=cd['company_street'], company_plz_city=cd['company_plz_city'],
-            company_phone=cd['company_phone'], company_fax=cd['company_fax'],
-            company_email=cd['company_email'], logo_html=cd['logo_html'],
-            company_info=self.company_info,
-            tax_rows_html=tax_rows_html, tax_notes=tax_notes,
+            nummer=esc(invoice.get("invoice_number")),
+            datum=esc(_datum_text(invoice.get("invoice_date") or invoice.get("created_at"))),
+            kopf=kopf,
+            absenderzeile=absenderzeile,
+            customer_name=customer_name, customer_address=customer_address,
+            logo_html=cd["logo_html"],
+            items_html=items_html,
+            lieferung=esc(invoice.get("delivery_terms")),
+            zahlungsart=esc(invoice.get("payment_method_text") or kontext.get("zahlungsart")),
+            fristen_html="".join(fristen),
+            foliengewicht=gewicht_text,
+            lieferung_an_html=self._lieferanschrift_html(lieferadresse),
+            net_total=net_total, tax_rows_html=tax_rows_html, gross_total=gross_total,
+            tax_notes_html=tax_notes_html,
+            notes_html=esc_multiline(notes) if notes else "",
+            company=cd, company_info=self.company_info, primary=primary,
         )
 
     # =====================================================================
@@ -2445,8 +2552,8 @@ class PDFService:
 
         items_html = ""
         pos_counter = 0
-        gewicht_kg = 0.0
-        gewicht_bekannt = False
+        # (Gewicht je 1.000, Liefermenge) je Position fuer `foliengewicht`.
+        gewichte = []
         ok_zelle = '<td class="ok">OK<span class="kaestchen"></span></td>'
 
         for eintrag in kontext.get("positionen") or []:
@@ -2489,9 +2596,8 @@ class PDFService:
                 gewicht = _zahl(ab_pos.get("weight_per_1000") or pi.get("weight_per_1000"))
                 warennr = produkt.get("customs_tariff_number")
                 block = []
+                gewichte.append((gewicht, menge))
                 if gewicht:
-                    gewicht_bekannt = True
-                    gewicht_kg += gewicht * menge / 1000
                     block.append(f"<div>Nettogewicht/1.000 Stück: {esc(masszahl(gewicht))} kg</div>")
                 if warennr:
                     block.append(f"<div>Warennummer: {esc(warennr)}</div>")
@@ -2552,8 +2658,8 @@ class PDFService:
         notiz = note.get("notes") or ""
         bemerkung_html = "" if (not notiz or notiz.startswith(AUTO_NOTIZ)) else esc_multiline(notiz)
 
-        foliengewicht = (f"{esc(masszahl(round(gewicht_kg, 2)))} kg netto"
-                         if gewicht_bekannt else "")
+        # Derselbe Rechenweg wie das Rechnungs-PDF (CLAUDE.md 5.6f).
+        gewicht_text = esc(foliengewicht(gewichte))
 
         return dn_tpl.render(
             nummer=esc(note.get("delivery_note_number")),
@@ -2562,7 +2668,7 @@ class PDFService:
             absenderzeile=absenderzeile,
             empfaenger_html=empfaenger_html,
             items_html=items_html,
-            foliengewicht=foliengewicht,
+            foliengewicht=gewicht_text,
             versandeinheiten=esc(versandeinheiten(kontext.get("verpackung"))),
             bemerkung_html=bemerkung_html,
             logo_html="" if anonym else self._extract_company_display(primary)["logo_html"],

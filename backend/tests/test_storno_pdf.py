@@ -1,8 +1,9 @@
 """Storno-Rechnung nach dem Muster der Betreiberin (CLAUDE.md 5.6e).
 
 Teil 1 sind Unit-Tests auf `PDFService.generate_invoice_html` mit
-``is_storno`` - das HTML entsteht auch ohne Pango. Teil 2 haelt fest, dass die
-normale Rechnung sich nicht aendert. Teil 3 prueft die Angebots-
+``is_storno`` - das HTML entsteht auch ohne Pango. Teil 2 haelt fest, dass
+Rechnung und Storno-Rechnung getrennte Vorlagen bleiben (die Rechnung selbst
+prueft seit 2026-10-22 `test_rechnung_pdf.py`). Teil 3 prueft die Angebots-
 Positionsnummer an der Rechnungsposition (Modelle, die drei Rechnungswege,
 `create_storno`, das Formular), Teil 4 die ZUGFeRD-Huelle, Teil 5 den Weg
 durch die API.
@@ -352,7 +353,13 @@ def test_escaping():
 
 
 # ---------------------------------------------------------------------------
-# Teil 2: die normale Rechnung bleibt, wie sie war
+# Teil 2: Rechnung und Storno-Rechnung bleiben getrennte Vorlagen
+#
+# Bis 2026-10-21 hielt dieser Teil fest, dass die normale Rechnung sich nicht
+# aendert. Seit 2026-10-22 hat sie den Aufbau nach dem Muster der Betreiberin
+# (CLAUDE.md 5.6f, `tests/test_rechnung_pdf.py`); hier bleibt die Zusicherung,
+# dass die Storno-Vorlage davon unberuehrt ist und die Rechnung nicht als
+# Storno erscheint.
 # ---------------------------------------------------------------------------
 
 def _rechnung(**felder):
@@ -367,31 +374,37 @@ def _rechnung(**felder):
     return rechnung
 
 
-def test_die_rechnung_hat_weiter_ihren_kopf():
+def test_die_rechnung_ist_keine_storno_rechnung():
     html = _service().generate_invoice_html(_rechnung(), KUNDE)
     text = _text(html)
     assert "RECHNUNG" in text and "STORNO" not in text and "Storno" not in text
-    assert 'class="kasten' not in html and "running(kopf)" not in html
-    for zeile in ("Rechnungs-Nr. AR-2026-00017", "Rechnungs-Datum 21.09.2026",
-                  "Lieferschein-Nr. LS-1", "Bestellt von Frau Muster", "Bestellt am",
-                  "Referenz PRJ-1", "Kunden-Nr. abcdef12", "USt-Nr. DE1",
+    assert "zu unserer Rechnung" not in text
+    for zeile in ("Rechnungs-Nr. : AR-2026-00017", "Rechnungs-Datum : 21.09.2026",
+                  "Lieferschein-Nr. : LS-1", "Bestellt von : Frau Muster",
+                  "Referenz : PRJ-1", "Kunden-Nr. : 5555", "USt-Nr. : DE1",
                   "Das Rechnungsdatum entspricht dem Leistungsdatum.",
                   "Lieferung: frei Haus", "Zahlungsart: 30 Tage", "Danke"):
         assert zeile in text, zeile
-    # Betraege der Rechnung positiv, keine Bestellmenge, keine Warennummer
-    assert "2.243,70 EUR" in text and "-2.243,70" not in text
-    assert "Bestellmenge" not in text and "Warennummer" not in text
+    # Betraege der Rechnung positiv, Menge ohne Minus
+    assert "2.243,70 EUR" in text and "-2.243,70" not in text and "-30.000" not in text
 
 
-def test_der_kontext_aendert_die_rechnung_nicht():
-    """Nur die Storno-Rechnung liest ihn; die Rechnung ist mit und ohne
-    zeichengleich."""
+def test_der_storno_kontext_macht_die_rechnung_nicht_zum_storno():
+    """Der Kontext der Storno-Rechnung (`original`) gilt nur fuer sie: an der
+    Rechnung bleibt der Kopf ohne Bezug auf eine andere Rechnung."""
+    text = _text(_service().generate_invoice_html(_rechnung(), KUNDE, _kontext()))
+    assert "zu unserer Rechnung" not in text and "STORNO" not in text
+
+
+def test_die_storno_vorlage_bleibt_unberuehrt():
+    """Fuer ``is_storno`` gibt `generate_invoice_html` an die eigene Vorlage
+    ab - zeichengleich mit `generate_storno_invoice_html`."""
     s = _service()
-    assert s.generate_invoice_html(_rechnung(), KUNDE) == s.generate_invoice_html(
-        _rechnung(), KUNDE, _kontext())
+    assert s.generate_invoice_html(_storno(), KUNDE, _kontext()) == \
+        s.generate_storno_invoice_html(_storno(), KUNDE, _kontext())
 
 
-def test_die_vorlage_der_rechnung_blieb_unberuehrt():
+def test_die_vorlage_der_rechnung_ist_eine_eigene():
     """Die Storno-Variante steht in einer eigenen Vorlage; `invoice.py` wird
     nur fuer `is_storno` = False aufgerufen."""
     quelle = (BACKEND / "services" / "pdf_service.py").read_text(encoding="utf-8")
@@ -1070,4 +1083,9 @@ def test_api_rechnungs_pdf_bleibt_rechnung(daten, vorgang):
     import io
     text = " ".join(seite.extract_text() or "" for seite in PyPDF2.PdfReader(io.BytesIO(r.content)).pages)
     # die Notiz mit der Marke steht auf der Rechnung, deshalb nicht nur "STORNO"
-    assert "RECHNUNG" in text and "STORNO-RECHNUNG" not in text and "Bestellmenge" not in text
+    assert "RECHNUNG" in text and "STORNO-RECHNUNG" not in text
+    # die Rechnung zeigt ihre Mengen und Betraege ohne Minus, und seit
+    # 2026-10-22 (CLAUDE.md 5.6f) wie der Storno die Bestellmenge je Position
+    flach = re.sub(r"\s+", "", text)
+    assert "-30.000" not in flach and "-2.243,70" not in flach and "2.243,70EUR" in flach
+    assert "Bestellmenge:25.000Stück" in flach and "Bestellmenge:50.000Stück" in flach
