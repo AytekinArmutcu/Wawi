@@ -35,7 +35,7 @@ from .helpers import (
     generate_storno_number,
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers, inline_pdf,
-    laufzettel_zu_beleg, rechnungsangaben,
+    laufzettel_zu_beleg, rechnungsangaben, zahlungsart_text,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     kunden_artikelnummern_pruefen, bestellmengen_der_rechnung,
     invoice_gross, invoice_totals,
@@ -49,7 +49,7 @@ from .helpers import (
 )
 from utils.pricing import (calculate_item_cliche, effective_quantity, getilgt,
                           invoice_position_price, positions_without_price,
-                          resolve_cliche_multiplier)
+                          resolve_cliche_multiplier, skonto_gilt, skontobetrag)
 from utils.format import kunden_anzeige, masszahl
 from utils.liefertermine import als_speicherdatum, deutsche_zeit
 
@@ -1752,14 +1752,62 @@ async def _storno_kontext(db, storno: dict) -> dict:
             "bestellmengen": await bestellmengen_der_rechnung(db, vorgang)}
 
 
+async def _rechnungs_kontext(db, invoice: dict) -> dict:
+    """Was das Rechnungs-PDF ausser der Rechnung braucht (CLAUDE.md 5.6f).
+
+    * ``produkte``: die Produkte der Positionen nach ID (Warennummer), in
+      einem Zugriff.
+    * ``bestellmengen``: ``{Positions-ID: Menge}`` aus der AB bzw. dem Angebot
+      (`helpers.bestellmengen_der_rechnung`), je Position ueber ihre
+      `quote_position_number`.
+    * ``neutrale_etiketten``: das Kennzeichen des Laufzettels zur Rechnung
+      (`laufzettel_zu_beleg` ueber `sales_quote_id`, CLAUDE.md 5.13).
+    * ``zahlungsart``: `zahlungsart_text` aus dem Zahlungsziel der Rechnung -
+      der Rueckfall, wenn ``payment_method_text`` leer ist.
+    * ``notiz_ist_intern``: die Notiz beginnt mit
+      `warehouse.AUTO_RECHNUNGS_NOTIZ` ("Automatisch erstellt bei
+      Warenausgang (Fracht: …)") - ein interner Hinweis der automatischen
+      Rechnung, der nicht als Bemerkung aufs PDF gehoert (wie
+      `logistics_service.AUTO_NOTIZ` am Lieferschein). Jede andere Notiz
+      bleibt.
+
+    Den Kunden laden die Aufrufer ohnehin (Steuerfall, Anschrift). Den
+    Skontobetrag rechnet der Renderer aus den Summen, die er druckt
+    (`utils/pricing.skontobetrag`, wie `payment-info`).
+    """
+    from .warehouse import AUTO_RECHNUNGS_NOTIZ
+
+    positionen = [i for i in invoice.get("items") or [] if isinstance(i, dict)]
+    article_ids = sorted({str(i.get("article_id")) for i in positionen if i.get("article_id")})
+    produkte = {}
+    if article_ids:
+        async for produkt in db.articles.find(
+                {"id": {"$in": article_ids}},
+                {"_id": 0, "id": 1, "customs_tariff_number": 1}):
+            produkte[produkt["id"]] = produkt
+    laufzettel = await laufzettel_zu_beleg(db, invoice)
+    return {
+        "produkte": produkte,
+        "bestellmengen": await bestellmengen_der_rechnung(db, invoice),
+        "neutrale_etiketten": bool((laufzettel or {}).get("neutral_labels")),
+        "zahlungsart": zahlungsart_text(invoice.get("payment_terms")),
+        "notiz_ist_intern": str(invoice.get("notes") or "").startswith(AUTO_RECHNUNGS_NOTIZ),
+    }
+
+
 async def rechnungs_html(db, invoice: dict, customer_data: dict | None) -> str:
     """HTML des Rechnungs-PDFs - fuer den Abruf und den Mailanhang dasselbe.
 
-    Eine Storno-Rechnung bekommt ihren Kontext (`_storno_kontext`, CLAUDE.md
-    5.6e); die normale Rechnung entsteht wie bisher ohne.
+    Rechnung (`_rechnungs_kontext`, CLAUDE.md 5.6f) und Storno-Rechnung
+    (`_storno_kontext`, 5.6e) bekommen je ihren Kontext. Firmendaten,
+    Produkteinstellungen (Beschriftungen), Templates und Klischee-Faktoren
+    setzt vorher `_prepare_pdf_service` - beide Aufrufer tun das.
     """
     from services import pdf_service
-    kontext = await _storno_kontext(db, invoice) if invoice.get("is_storno") else None
+    if invoice.get("is_storno"):
+        kontext = await _storno_kontext(db, invoice)
+    else:
+        kontext = await _rechnungs_kontext(db, invoice)
     return pdf_service.generate_invoice_html(invoice, customer_data, kontext)
 
 
@@ -2040,13 +2088,15 @@ async def get_payment_info(invoice_id: str, current_user: User = Depends(get_cur
     
     within_skonto = False
     skonto_amount = 0.0
-    if skonto_days and skonto_pct and skonto_deadline_str:
+    # Bedingung und Betrag aus `utils/pricing` - dieselben Helfer wie der
+    # Skonto-Block des Rechnungs-PDFs (CLAUDE.md 5.6f).
+    if skonto_gilt(invoice):
         try:
             skonto_deadline = datetime.fromisoformat(skonto_deadline_str.replace("Z", "+00:00"))
             within_skonto = now <= skonto_deadline
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, AttributeError):
             pass
-        skonto_amount = round(gross_total * (skonto_pct / 100), 2)
+        skonto_amount = skontobetrag(gross_total, skonto_pct)
     
     # Bereits geleistete Zahlungen
     payments = invoice.get("payments", [])
@@ -3014,8 +3064,13 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
         "delivery_address_street": da_street,
         "delivery_address_city": da_city,
         "delivery_address_country": da_country,
+        # Kein vorbelegtes Foliengewicht: das PDF rechnet es aus den Positionen
+        # (Entscheidung des Betreibers, CLAUDE.md 5.6f).
+        "foil_weight": "",
         "items": invoice_items,
-        "internal_reference": (ab or {}).get("project_number") or (ab or {}).get("reference", ""),
+        # Referenz = Kundenreferenz des Laufzettels (`rechnungsangaben`, CLAUDE.md
+        # 5.6f), nicht mehr die Projektnummer; ohne Laufzettel leer.
+        "internal_reference": angaben["internal_reference"],
         # Der Vorgangsbezug. Ohne ihn ist die Rechnung ein Beleg ohne
         # Vorgeschichte: der Laufzettel wird ueber `sales_quote_id` gefunden
         # (CLAUDE.md 5.13) und erscheint sonst nicht, und die Suche der
@@ -3139,14 +3194,6 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
     ordered_by = angaben["ordered_by"]
     customer_vat = angaben["customer_vat_id"]
 
-    # Foil weight from items
-    total_weight = 0
-    for abi in (ab.get("items") or []):
-        w1000 = abi.get("weight_per_1000") or 0
-        qty = abi.get("quantity") or 0
-        if w1000 and qty:
-            total_weight += (qty / 1000) * float(w1000) / 1000  # w1000 is in grams → /1000 for kg
-    foil_weight = f"{total_weight:,.3f} kg".replace(",", "X").replace(".", ",").replace("X", ".") if total_weight else ""
 
     # Generate article descriptions and resolve article numbers for all items
     for item in invoice_items:
@@ -3179,9 +3226,16 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
         "delivery_address_street": da_street,
         "delivery_address_city": da_city,
         "delivery_address_country": da_country,
-        "foil_weight": foil_weight,
+        # Das Foliengewicht wird nicht vorbelegt (Entscheidung des Betreibers,
+        # CLAUDE.md 5.6f): das PDF rechnet es aus den Positionen der Rechnung,
+        # ein von Hand eingetragener Wert geht vor. Bis 2026-10-22 rechnete die
+        # Vorbelegung es selbst - mit `weight_per_1000` als Gramm ("0,025 kg"
+        # statt 25 kg), und nach einer Mengenaenderung im Formular veraltet.
+        "foil_weight": "",
         "items": invoice_items,
-        "internal_reference": ab.get("project_number") or ab.get("confirmation_number", ""),
+        # Referenz = Kundenreferenz des Laufzettels (`rechnungsangaben`, CLAUDE.md
+        # 5.6f), nicht mehr Projekt- oder AB-Nummer; ohne Laufzettel leer.
+        "internal_reference": angaben["internal_reference"],
         # Frei Haus heisst: keine Fracht auf der Rechnung (CLAUDE.md §5.6b).
         "transport_costs": await belegfracht(db, ab),
         "transport_provider": ab.get("transport_provider"),
