@@ -905,7 +905,7 @@ def test_api_angebots_pdf(daten):
                      "(siehewww.test-agb.example/agb.html)", f"IhreKD-Nr:{kunde['customer_number']}",
                      f"Angebotfür{produkt['name'].replace(' ', '')}", "Stückzahl:10.00020.000",
                      "Preis/1.000:19,50€–", "Versandkosten:SpeditionTest:150,49€",
-                     "IhreArt-Nr.:KD-4711",
+                     "IhreArt.-Nr.:KD-4711",
                      "AlleaufgeführtenPreiseverstehensichzzgl.dergesetzlichenMehrwertsteuer!",
                      "Bemerkungen:Bittebeachten", "Liefer-undZahlungsbedingungen",
                      "aktuell10Tage", "PetraPrüfer–Verkauf/Sales"):

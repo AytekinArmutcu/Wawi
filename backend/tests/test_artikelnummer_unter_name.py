@@ -131,6 +131,9 @@ def test_keine_spalte_art_nr_mehr(datei):
     quelle = (VORLAGEN / datei).read_text(encoding="utf-8")
     assert not re.search(r"""['"]artnr['"]""", quelle)
     assert "artnr" not in quelle.replace("kunden_artnr", "")
+    # Die Kunden-Artikelnummer ("Ihre Art.-Nr.: …", Angebot und Gutschrift)
+    # ist ein anderes Feld und bleibt in der Vorlage.
+    quelle = quelle.replace("Ihre Art.-Nr.", "")
     for vorsatz in ("Art.-Nr.", "Item No.", "Ürün No", "Art. No.", "Art.-No."):
         assert vorsatz not in quelle, vorsatz
 
