@@ -139,3 +139,17 @@
 #
 # Achtung: Der Hash enthaelt $-Zeichen. Steht er in einer Compose-Variable,
 # muessen sie als $$ geschrieben werden - direkt im Caddyfile nicht.
+
+# Weitere Sites hinter diesem Caddy ("Gast-Sites"). Caddy haelt 80 und 443 auf
+# dem Server; ein zweites Tool mit eigener Domain kann deshalb keinen eigenen
+# Proxy davorstellen und haengt sich hier ein. Jede Datei
+# deploy/sites/<name>.caddy (serverlokal, per .gitignore draussen) traegt
+# genau einen oder mehrere eigene Site-Bloecke - Anleitung in
+# deploy/sites/README.md.
+#
+# Bewusst ganz am Ende und **ausserhalb** des Wawi-Blocks: ein Site-Block erbt
+# nichts von einem anderen, CSP, Upload-Grenzen und Zugriffslog oben gelten
+# fuer die Gaeste also nicht - und umgekehrt kann ein Gast sie hier nicht
+# aufweichen. Passt keine Datei, schreibt Caddy nur die Warnung
+# "No files matching import glob pattern"; die Konfiguration bleibt gueltig.
+import /etc/caddy/sites/*.caddy
