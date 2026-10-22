@@ -571,6 +571,18 @@ Anwendung läuft deshalb seit demselben Tag auf `motor 3.7.1` / `pymongo
 der nicht zum Server passt — beim Rollback (Abschnitt 8c) also darauf achten,
 nicht hinter diesen Stand zurückzugehen, solange die Datenbank auf 8.0 steht.
 
+### 8e. Weitere Tools hinter diesem Caddy
+
+Caddy hält 80 und 443. Ein zweites Tool mit eigener Domain hängt sich
+deshalb hier ein, statt einen eigenen Proxy davorzustellen: eine Site-Datei
+unter `deploy/sites/<name>.caddy`, sein Dienst im Netz `wawi-proxy`, dann
+`caddy reload`. Anleitung und Regeln in **`deploy/sites/README.md`**.
+
+Die Site-Dateien sind per `.gitignore` serverlokal. Ein Update mit `git pull`
+fasst sie nicht an, `git status --porcelain` bleibt leer. Caddyfile und
+Compose-Datei bleiben dafür unverändert; wer dort für ein anderes Tool
+etwas ändert, handelt sich bei jedem Update einen Konflikt ein.
+
 ---
 
 ## 9. Nützliche Befehle

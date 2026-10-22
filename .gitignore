@@ -87,4 +87,7 @@ backend/uploads/
 # Die Vorlagen gehoeren ins Repo; nur die daraus erzeugten Dateien mit den
 # echten Secrets bleiben draussen (deploy/server.env, .env).
 !deploy/server.env.example
+
+# Gast-Sites hinter dem Caddy sind serverlokal (deploy/sites/README.md).
+deploy/sites/*.caddy
 !.env.example

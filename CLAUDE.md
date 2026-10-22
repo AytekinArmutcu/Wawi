@@ -5100,6 +5100,16 @@ Schritt 8 der Anleitung.
 > `-f` kann deshalb die Container des Server-Stacks mitreißen; Dev-Container
 > stattdessen gezielt über `docker rm -f business_central_*` entfernen.
 
+> **Weitere Tools mit eigener Domain hängen hinter dem Wawi-Caddy** (seit
+> 2026-10-22): eine serverlokale Site-Datei `deploy/sites/<name>.caddy`
+> (gitignored, importiert am Ende des Caddyfile), der Dienst des Gastes im
+> Netz `wawi-proxy` (`PROXY_NETZ`; nicht external, nur Caddy darin), dann
+> `docker exec wawi_caddy caddy reload --config /etc/caddy/Caddyfile`.
+> Anleitung in `deploy/sites/README.md`. **Nie Caddyfile oder Compose-Datei
+> für einen Gast auf dem Server ändern** – das war bis dahin ein lokaler
+> Commit, und ein halb gelaufener Rebase ließ den Server-Klon wochenlang mit
+> losgelöstem HEAD stehen. `tests/test_caddy_gastseiten.py`.
+
 > **MongoDB 8.0** seit 2026-09-10 (AUDIT.md #59). Der Bildwechsel allein
 > migriert nichts: 8.0 startet auf einem 7.0-Datenverzeichnis und laesst die
 > `featureCompatibilityVersion` auf 7.0 — bis dahin kommt man durch

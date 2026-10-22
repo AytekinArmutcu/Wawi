@@ -193,6 +193,9 @@ services:
       SITE_ADDRESS: ${SITE_ADDRESS:?SITE_ADDRESS fehlt - Domain (wawi.example.de) oder :80 fuer reinen IP-Betrieb}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Gast-Sites (deploy/sites/README.md). Schreibgeschuetzt: Caddy liest
+      # sie nur, die Dateien pflegt der Betreiber auf dem Wirt.
+      - ./deploy/sites:/etc/caddy/sites:ro
       # caddy_data haelt die Zertifikate. Ohne das Volume holt Caddy nach jedem
       # Neustart neue und laeuft in das Rate-Limit von Let's Encrypt.
       - caddy_data:/data
@@ -215,6 +218,9 @@ services:
       - frontend
     networks:
       - wawi
+      # Nur Caddy steht in diesem Netz - die Gast-Sites erreichen darueber
+      # Caddy und sonst nichts, weder Backend noch Datenbank.
+      - proxy
     logging:
       driver: json-file
       options:
@@ -231,3 +237,15 @@ volumes:
 networks:
   wawi:
     driver: bridge
+  # Netz fuer die Gast-Sites hinter Caddy (deploy/sites/README.md). Der Dienst
+  # eines Gastes tritt ihm in SEINER Compose-Datei als `external: true` bei und
+  # ist fuer Caddy unter seinem Alias erreichbar.
+  #
+  # Der feste Name (statt `wawi_proxy`) ist das, worauf der Gast verweist.
+  # Bewusst **nicht** external: Compose legt das Netz an, wo es fehlt, also
+  # braucht ein Server ohne Gaeste keinen Handgriff. Gibt es das Netz schon
+  # von Hand (PROXY_NETZ in server.env), uebernimmt Compose es mit einer
+  # Warnung und laesst es bei `down` stehen (mit Compose 5.5 geprueft).
+  proxy:
+    driver: bridge
+    name: ${PROXY_NETZ:-wawi-proxy}
