@@ -1594,9 +1594,11 @@ gilt nur für den Mailtext. Bis 2026-10-21 war das PDF beim Knopf deutsch und
 im Mailanhang in der Mailsprache. Beschriftungen in `purchase_order.LANG`,
 Beträge über `betrag(wert, sprache)`, Produktnamen aus
 `articles.translations` (der Helfer lädt sie für en/tr), Optionen aus den
-Produkteinstellungen, Daten als TT.MM.JJJJ. Bekannte Grenze: die
-Bezeichnungen der weiteren Maße (`pdf_service.EXTRA_DIM_FIELDS`, „Bodenfalte“
-…) sind auch im en/tr-PDF deutsch.
+Produkteinstellungen, Daten als TT.MM.JJJJ. Die Bezeichnungen der weiteren
+Maße (`pdf_service.EXTRA_DIM_FIELDS`: Bodenfalte, Header, Seitentasche …)
+stehen seit 2026-10-22 je Sprache dort (en „Bottom gusset“, tr „Taban
+körüğü“); `_build_extra_dims(item, sprache)` nimmt die Belegsprache, auf AB,
+Bestellung und Angebot. `tests/test_masse_uebersetzt.py`.
 
 **MwSt.:** 19 %; 0 % mit der Zeile „steuerfrei“ („VAT exempt“, „KDV'den
 muaf“), wenn der **Lieferant** `is_vat_free` trägt (Entscheidung des
