@@ -80,11 +80,12 @@ class TestInvoicePrefillEndpoints:
             assert feld in item, feld
         assert item["quantity"] == 5000
 
-    def test_prefill_from_order_confirmation_returns_foil_weight(self, kette):
-        """5.000 Stueck x 5 kg je 1.000 = 25 kg. Bis 2026-10-22 las die
-        Vorbelegung das Gewicht als Gramm und lieferte "0,025 kg" - die alte
-        Pruefung auf "25" im Text bemerkte das nicht."""
-        assert _ab(kette)["foil_weight"] == "25 kg netto"
+    def test_prefill_from_order_confirmation_leaves_foil_weight_empty(self, kette):
+        """Das Foliengewicht wird nicht vorbelegt (Entscheidung des Betreibers,
+        CLAUDE.md 5.6f): das Rechnungs-PDF rechnet es aus den Positionen. Bis
+        2026-10-22 rechnete die Vorbelegung selbst, mit dem Gewicht als Gramm
+        ("0,025 kg" statt 25 kg)."""
+        assert _ab(kette)["foil_weight"] == ""
 
     def test_prefill_from_order_confirmation_returns_transport_info(self, kette):
         data = _ab(kette)

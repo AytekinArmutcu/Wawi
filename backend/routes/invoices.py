@@ -3064,6 +3064,9 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
         "delivery_address_street": da_street,
         "delivery_address_city": da_city,
         "delivery_address_country": da_country,
+        # Kein vorbelegtes Foliengewicht: das PDF rechnet es aus den Positionen
+        # (Entscheidung des Betreibers, CLAUDE.md 5.6f).
+        "foil_weight": "",
         "items": invoice_items,
         # Referenz = Kundenreferenz des Laufzettels (`rechnungsangaben`, CLAUDE.md
         # 5.6f), nicht mehr die Projektnummer; ohne Laufzettel leer.
@@ -3191,13 +3194,6 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
     ordered_by = angaben["ordered_by"]
     customer_vat = angaben["customer_vat_id"]
 
-    # Foliengewicht der berechneten Mengen, derselbe Rechenweg wie Lieferschein
-    # und Rechnungs-PDF (`pdf_service.foliengewicht`, CLAUDE.md 5.6f).
-    # `weight_per_1000` ist kg je 1.000 Stueck; bis 2026-10-22 las die
-    # Vorbelegung es als Gramm, und 25 kg standen als "0,025 kg" im Formular.
-    from services.pdf_service import foliengewicht
-    foil_weight = foliengewicht(
-        (item.get("weight_per_1000"), item.get("quantity")) for item in invoice_items)
 
     # Generate article descriptions and resolve article numbers for all items
     for item in invoice_items:
@@ -3230,7 +3226,12 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
         "delivery_address_street": da_street,
         "delivery_address_city": da_city,
         "delivery_address_country": da_country,
-        "foil_weight": foil_weight,
+        # Das Foliengewicht wird nicht vorbelegt (Entscheidung des Betreibers,
+        # CLAUDE.md 5.6f): das PDF rechnet es aus den Positionen der Rechnung,
+        # ein von Hand eingetragener Wert geht vor. Bis 2026-10-22 rechnete die
+        # Vorbelegung es selbst - mit `weight_per_1000` als Gramm ("0,025 kg"
+        # statt 25 kg), und nach einer Mengenaenderung im Formular veraltet.
+        "foil_weight": "",
         "items": invoice_items,
         # Referenz = Kundenreferenz des Laufzettels (`rechnungsangaben`, CLAUDE.md
         # 5.6f), nicht mehr Projekt- oder AB-Nummer; ohne Laufzettel leer.

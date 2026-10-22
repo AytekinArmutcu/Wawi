@@ -2876,7 +2876,7 @@ darunter die Angaben:
 | Lieferung | `delivery_terms`, leer „------------“ wie Gutschrift und Storno |
 | Zahlungsart | `payment_method_text`, sonst `helpers/business.zahlungsart_text(payment_terms)` (im Kontext), leer „------------“ |
 | darunter die Fristen | mit Skonto (`utils/pricing.skonto_gilt`: `skonto_days`, `skonto_percentage` **und** `skonto_deadline`) „mit Skonto zahlbar bis zum {Skontofrist} // **Skontobetrag: … EUR**“ und „netto zahlbar bis zum {due_date}“; ohne Skonto „zahlbar bis zum {due_date}“; ohne Fälligkeit keine Zeile |
-| Foliengewicht | `foil_weight`, sonst gerechnet wie der Lieferschein („X kg netto“); ohne bekanntes Gewicht keine Zeile |
+| Foliengewicht | von Hand eingetragenes `foil_weight`, sonst aus den Positionen gerechnet wie der Lieferschein („X kg netto“); ohne bekanntes Gewicht keine Zeile |
 | Lieferung an | `delivery_address_*` der Rechnung, sonst die erste Lieferadresse des Kunden (die Reihenfolge von `einvoice_generator._lieferanschrift`, **ohne** Rückfall auf die Rechnungsanschrift – die steht oben), je Teil eine Zeile, Land außer Deutschland (`_lieferanschrift_html` wie auf der AB) |
 
 Darunter links AGB-Satz und Eigentumsvorbehalt, rechts daneben
@@ -2913,12 +2913,17 @@ sie stehen (Übersicht, Formular).
   `GET /invoices/{id}/payment-info`. Brutto ist im PDF der gedruckte
   Endbetrag aus `utils/tax`, in payment-info `invoice_gross` – dieselbe
   Rechnung. Deshalb steht der Betrag nicht im Kontext.
-- **Das Foliengewicht hat einen Rechenweg:** `pdf_service.foliengewicht(zeilen)`
-  (je Position Gewicht je 1.000 und Menge) für Lieferschein (§5.15),
-  Rechnung und die Vorbelegung aus der AB. Diese las `weight_per_1000` bis
-  2026-10-22 als **Gramm**: 25 kg standen als „0,025 kg“ im Formular und,
-  weil ein gesetztes `foil_weight` vor dem gerechneten gilt, auf der
-  Rechnung. Rechnungen von davor tragen den alten Wert weiter.
+- **Das Foliengewicht wird nicht vorbelegt** (Entscheidung des Betreibers,
+  2026-10-22). Beide Vorbelegungen liefern `foil_weight: ""`, die
+  automatische Rechnung setzt es nicht; das PDF rechnet es aus den Positionen
+  der Rechnung über `pdf_service.foliengewicht(zeilen)` (je Position Gewicht
+  je 1.000 und Menge), denselben Rechenweg wie der Lieferschein (§5.15). Ein
+  von Hand eingetragener Wert geht weiter vor. Bis 2026-10-22 rechnete die
+  AB-Vorbelegung selbst und las `weight_per_1000` als **Gramm**: 25 kg
+  standen als „0,025 kg“ im Formular und, weil ein gesetztes `foil_weight`
+  vor dem gerechneten gilt, auf der Rechnung; nach einer Mengenänderung im
+  Formular wäre auch ein richtiger Wert veraltet. Rechnungen von davor
+  tragen den alten Wert weiter.
 - **Referenz = Kundenreferenz des Laufzettels.** `rechnungsangaben` (§5.13)
   liefert seit 2026-10-22 auch `internal_reference` (= `customer_reference`,
   ohne Laufzettel leer). Beide Vorbelegungen nehmen sie, die automatische
@@ -2961,7 +2966,7 @@ Seite; API: Kette mit Laufzettel bis zum PDF-Text über PyPDF2, Skontobetrag
 gleich payment-info, automatische Rechnung ohne interne Notiz auf dem PDF),
 `test_storno_pdf` (Teil 2), `test_pdf_escaping::test_rechnung`,
 `test_rechnung_laufzettel_spaet` (Referenz), `test_invoice_prefill`,
-`test_invoice_prefill_delivery_note` (Foliengewicht in kg),
+`test_invoice_prefill_delivery_note` (Foliengewicht nicht vorbelegt),
 `test_frachtkosten`, `test_zugferd`, `test_erechnung_validator` (CI).
 
 ### 5.7 DATEV-Export
@@ -4514,7 +4519,7 @@ Kontext lädt `routes/logistics._lieferschein_kontext`. Ausgeliefert über
 - Unter der Tabelle der feste Eigentumsvorbehalt, dann „Foliengewicht“
   (Σ `weight_per_1000` × Liefermenge / 1000, „X kg netto“; ohne bekanntes
   Gewicht leer statt „0 kg“; seit 2026-10-22 über `pdf_service.foliengewicht`,
-  denselben Rechenweg wie Rechnung und AB-Vorbelegung, §5.6f) und „Versandeinheiten“ (`pdf_service.versandeinheiten`:
+  denselben Rechenweg wie das Rechnungs-PDF, §5.6f) und „Versandeinheiten“ (`pdf_service.versandeinheiten`:
   eine Einheit je `pallet_group_id`, sonst je Position; `palette_type`
   euro/einweg → „Europalette“/„Einwegpalette“, `pack_type` paket → „Paket“,
   ohne Angabe „Palette“ wie in Pickliste und Fracht-Formular), danach die

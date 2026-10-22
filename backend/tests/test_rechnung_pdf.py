@@ -399,16 +399,39 @@ def test_foliengewicht_helfer(zeilen, text):
 
 
 def test_foliengewicht_ein_rechenweg():
-    """Lieferschein, Rechnung und die AB-Vorbelegung rufen denselben Helfer;
-    die eigene Summe des Lieferscheins und die Gramm-Rechnung der Vorbelegung
-    sind weg."""
+    """Lieferschein und Rechnungs-PDF rufen denselben Helfer; die eigene Summe
+    des Lieferscheins ist weg."""
     lieferschein = _rumpf("services/pdf_service.py", "generate_delivery_note_html")
     rechnung = _rumpf("services/pdf_service.py", "generate_invoice_html")
-    vorbelegung = _rumpf("routes/invoices.py", "prefill_invoice_from_order_confirmation")
-    for rumpf in (lieferschein, rechnung, vorbelegung):
+    for rumpf in (lieferschein, rechnung):
         assert "foliengewicht(" in rumpf
     assert "gewicht_kg" not in lieferschein
-    assert "total_weight" not in vorbelegung and "grams" not in vorbelegung
+
+
+@pytest.mark.parametrize("datei,funktion", [
+    ("routes/invoices.py", "prefill_invoice_from_order_confirmation"),
+    ("routes/invoices.py", "prefill_invoice_from_delivery_note"),
+    ("routes/warehouse.py", "_auto_create_outgoing_invoice"),
+])
+def test_foliengewicht_wird_nicht_vorbelegt(datei, funktion):
+    """Entscheidung des Betreibers: beide Vorbelegungen und die automatische
+    Rechnung lassen `foil_weight` leer, das PDF rechnet es aus den
+    Positionen. Bis 2026-10-22 rechnete die AB-Vorbelegung selbst - mit dem
+    Gewicht als Gramm."""
+    rumpf = _rumpf(datei, funktion)
+    assert "foliengewicht(" not in rumpf and "total_weight" not in rumpf
+    if funktion.startswith("prefill"):
+        assert '"foil_weight": "",' in rumpf
+    else:
+        assert "foil_weight" not in rumpf
+
+
+def test_leeres_foliengewicht_wird_gerechnet():
+    """Eine vorbelegte Rechnung (``foil_weight`` leer) zeigt das aus den
+    Positionen gerechnete Gewicht; ein von Hand eingetragenes geht vor."""
+    assert "Foliengewicht: 403,6 kg netto" in _text(_html(_rechnung(foil_weight="")))
+    assert "Foliengewicht: 403,6 kg netto" in _text(_html(_rechnung(foil_weight=None)))
+    assert "Foliengewicht: 400 kg Lieferung an" in _text(_html(_rechnung(foil_weight="400 kg")))
 
 
 def test_lieferung_an_aus_der_rechnung():
@@ -919,12 +942,19 @@ def test_api_automatische_rechnung_ohne_interne_notiz_auf_dem_pdf(daten, vorgang
     flach = re.sub(r"\s+", "", " ".join(_pdf_text(r.content)))
     assert "RECHNUNG" in flach and re.sub(r"\s+", "", f"Referenz:{REFERENZ}") in flach
     assert "Automatischerstellt" not in flach and "Warenausgang" not in flach
+    # ohne vorbelegtes Foliengewicht, gerechnet aus den Positionen
+    assert not auto.get("foil_weight")
+    assert "Foliengewicht:403,6kgnetto" in flach
 
 
 @api
-def test_api_ab_vorbelegung_foliengewicht_in_kg(vorgang):
-    """20,18 kg je 1.000 x 20.000 Stueck = 403,6 kg (vorher "0,404 kg")."""
-    assert vorgang["vor_ab"]["foil_weight"] == "403,6 kg netto"
+def test_api_vorbelegungen_ohne_foliengewicht(daten, vorgang):
+    """Beide Vorbelegungen lassen das Foliengewicht leer; die daraus angelegte
+    Rechnung traegt keins, ihr PDF zeigt das gerechnete (20,18 kg je 1.000 x
+    20.000 Stueck = 403,6 kg, `test_api_rechnungs_pdf`)."""
+    assert vorgang["vor_ab"]["foil_weight"] == ""
+    assert vorgang["vor_ls"]["foil_weight"] == ""
+    assert not daten.lesen(f"/api/invoices/{vorgang['rechnung']['id']}").get("foil_weight")
 
 
 @api

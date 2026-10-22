@@ -325,9 +325,9 @@ def foliengewicht(zeilen) -> str:
 
     ``zeilen``: je Position ``(weight_per_1000, Menge)``; das Gewicht ist kg
     je 1.000 Stueck, also Summe Gewicht x Menge / 1.000. Eine Stelle fuer
-    Lieferschein (CLAUDE.md 5.15), Rechnungs-PDF und die Vorbelegung der
-    Rechnung aus der AB (5.6f). Positionen ohne Gewicht zaehlen nicht mit;
-    hat keine eines, gibt es keine Zeile statt "0 kg".
+    Lieferschein (CLAUDE.md 5.15) und Rechnungs-PDF (5.6f); an der Rechnung
+    selbst steht es nicht vorbelegt, nur von Hand. Positionen ohne Gewicht
+    zaehlen nicht mit; hat keine eines, gibt es keine Zeile statt "0 kg".
     """
     kg = 0.0
     bekannt = False

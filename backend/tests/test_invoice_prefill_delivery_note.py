@@ -112,10 +112,13 @@ class TestPrefillFromOrderConfirmation:
     def test_prefill_from_ab_returns_customer_vat_id(self, kette):
         assert _ab(kette)["customer_vat_id"] == UST_ID
 
-    def test_prefill_from_ab_returns_foil_weight(self, kette):
-        """5.000 x 4,2 kg je 1.000 = 21 kg; der Headerbeutel hat kein Gewicht
-        und zaehlt nicht mit (wie auf dem Lieferschein, CLAUDE.md 5.6f)."""
-        assert _ab(kette).get("foil_weight") == "21 kg netto"
+    def test_prefills_leave_foil_weight_empty(self, kette):
+        """Kein vorbelegtes Foliengewicht, weder aus der AB noch aus dem
+        Lieferschein (Entscheidung des Betreibers, CLAUDE.md 5.6f): das
+        Rechnungs-PDF rechnet es aus den Positionen, ein von Hand
+        eingetragener Wert geht vor."""
+        assert _ab(kette).get("foil_weight") == ""
+        assert _ls(kette).get("foil_weight") == ""
 
 
 class TestPrefillNotFound:
