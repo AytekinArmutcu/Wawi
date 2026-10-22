@@ -44,14 +44,27 @@ SIDES_MAPS = {
     "tr": {"one_sided": "1 taraflı", "two_sided": "2 taraflı"},
 }
 
+#: Die weiteren Masse einer Position und ihre Bezeichnung je Belegsprache.
+#: Bis 2026-10-22 standen sie auch im englischen und tuerkischen PDF deutsch
+#: („Bodenfalte: 80 mm“ auf einer Bestellung nach Ostasien); die Mail kuerzt
+#: sie anders ab (`email_service._fmt_dim`), das bleibt.
 EXTRA_DIM_FIELDS = [
-    ('bottom_width', 'Breite unten'),
-    ('bottom_fold', 'Bodenfalte'),
-    ('header_size', 'Header'),
-    ('side_pocket', 'Seitentasche'),
-    ('folds', 'Falten'),
-    ('flap', 'Klappe'),
+    ('bottom_width', {'de': 'Breite unten', 'en': 'Bottom width', 'tr': 'Taban genişliği'}),
+    ('bottom_fold', {'de': 'Bodenfalte', 'en': 'Bottom gusset', 'tr': 'Taban körüğü'}),
+    ('header_size', {'de': 'Header', 'en': 'Header', 'tr': 'Başlık'}),
+    ('side_pocket', {'de': 'Seitentasche', 'en': 'Side gusset', 'tr': 'Yan körük'}),
+    ('folds', {'de': 'Falten', 'en': 'Folds', 'tr': 'Katlar'}),
+    ('flap', {'de': 'Klappe', 'en': 'Flap', 'tr': 'Kapak'}),
 ]
+
+
+def extra_dim_label(feld: str, sprache: str = "de") -> str:
+    """Die Bezeichnung eines weiteren Masses in der Belegsprache; unbekannte
+    Sprache heisst Deutsch."""
+    for name, labels in EXTRA_DIM_FIELDS:
+        if name == feld:
+            return labels.get(sprache) or labels["de"]
+    return feld
 
 #: Fracht-Woerter je Belegsprache: die Frachtzeile auf AB und Lieferschein
 #: (`frachtbezeichnung`) und der Frei-Haus-Hinweis bei den Summen der AB. Bis
@@ -717,12 +730,14 @@ class PDFService:
         }
 
     @staticmethod
-    def _build_extra_dims(item: dict) -> list:
-        """Build extra dimension strings for an item"""
+    def _build_extra_dims(item: dict, sprache: str = "de") -> list:
+        """„Bodenfalte: 80 mm“ je gesetztem weiteren Mass, Bezeichnung in der
+        Belegsprache (`EXTRA_DIM_FIELDS`)."""
         extra_dims = []
-        for field, label in EXTRA_DIM_FIELDS:
+        for field, labels in EXTRA_DIM_FIELDS:
             val = item.get(field)
             if val:
+                label = labels.get(sprache) or labels["de"]
                 extra_dims.append(f"{label}: {esc(masszahl(val))} mm")
         return extra_dims
 
@@ -749,7 +764,7 @@ class PDFService:
             specs.append(f"{esc(masszahl(width)) or '-'} x {esc(masszahl(length_val)) or '-'} mm")
 
         # Extra dimensions
-        extra_dims = self._build_extra_dims(item)
+        extra_dims = self._build_extra_dims(item, language)
         if extra_dims:
             specs.append(" | ".join(extra_dims))
 
@@ -1617,7 +1632,7 @@ class PDFService:
         if pos.get("width") or pos.get("length"):
             masse.append(f"<b>{esc(masszahl(pos.get('width'))) or '-'} x "
                          f"{esc(masszahl(pos.get('length'))) or '-'} mm</b>")
-        masse += self._build_extra_dims(pos)
+        masse += self._build_extra_dims(pos, sprache)
         format_html = " · ".join(masse) or "–"
         if pos.get("width") or pos.get("length"):
             format_html += f'<br><span class="k">{t["format_hinweis"]}</span>'

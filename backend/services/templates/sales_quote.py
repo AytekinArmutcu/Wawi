@@ -94,7 +94,7 @@ LANG = {
         "versand": "Shipping costs:", "kunden_artnr": "Your item no.: {nr}",
         "unbedruckt": "unprinted", "alternativ": "alternatively", "motiv": "Motif",
         "farben": "colors",
-        "klischee": "Cliché costs per colour: {preis} × {n} {klischees} = <b>{gesamt}</b> (one-off)",
+        "klischee": "Cliché costs per color: {preis} × {n} {klischees} = <b>{gesamt}</b> (one-off)",
         "klischee_1": "cliché", "klischee_n": "clichés",
         "frei": "free delivery", "palette_1": "1 pallet", "palette_n": "{n} pallets",
         "paket_1": "1 parcel", "paket_n": "{n} parcels",

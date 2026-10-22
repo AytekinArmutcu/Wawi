@@ -99,6 +99,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Angebots-PDF nach dem Muster: Bearbeiter, Brief, Block je Position mit Materialalternativen und Versandkosten je Stückzahl, keine Summen, Bedingungen auf Seite 2 – 2026-10-21
 - Rechnungs-PDF nach dem Muster: drei Kästen, Bezeichnung aus den Feldern, Skonto-Block, Foliengewicht, Lieferanschrift; Referenz aus dem Laufzettel – 2026-10-22
 - Artikelnummer unter dem Produktnamen statt in eigener Spalte, auf allen sieben Belegen – 2026-10-22
+- Weitere Maße (Bodenfalte, Header, Seitentasche …) auf EN/TR-Belegen übersetzt – 2026-10-22
 
 ---
 
