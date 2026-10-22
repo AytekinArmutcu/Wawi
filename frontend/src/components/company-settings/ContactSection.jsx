@@ -21,6 +21,13 @@ export const ContactSection = ({ formData, updateField }) => (
         <Input value={formData.website || ''} onChange={(e) => updateField('website', e.target.value)} placeholder="www.unternehmen.de" />
       </Field>
     </div>
+    <Field label="AGB-Adresse">
+      <Input value={formData.terms_url || ''} onChange={(e) => updateField('terms_url', e.target.value)}
+        placeholder="www.unternehmen.de/agb.html" maxLength={200} data-testid="company-terms-url" />
+      <p className="text-xs text-gray-500 mt-1">
+        Steht im Angebots-PDF („gemäß unserer AGB’s (siehe …)“). Leer = ohne Verweis.
+      </p>
+    </Field>
     <Field label="E-Mail für Rechnungsrückfragen">
       <Input type="email" value={formData.invoice_email || ''} onChange={(e) => updateField('invoice_email', e.target.value)}
         placeholder={formData.email || 'rechnung@unternehmen.de'} data-testid="company-invoice-email" />

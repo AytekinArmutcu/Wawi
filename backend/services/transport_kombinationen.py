@@ -76,12 +76,52 @@ def gewicht_aus_artikel(item: dict, article: dict | None):
     return item.get("weight_per_1000")
 
 
+#: Vorgabe der Paketversand-Regeln, wenn die Geschaeftsregeln keine fuehren -
+#: gespiegelt aus ``DEFAULT_PARCEL_RULES`` in
+#: ``frontend/src/components/sales/quote/transportConstants.js``. Der Dialog
+#: rechnet ohne gepflegte Regeln mit genau diesen; das Angebots-PDF
+#: (CLAUDE.md 5.5i) zeigt dann dieselben Paketpreise.
+PAKETVERSAND_VORGABE = {
+    "enabled": True,
+    "max_total_weight": 100,
+    "free_shipping_threshold": 900,
+    "transport_min_threshold": 0,
+    "providers": [
+        {"name": "DPD", "key": "dpd_1paket", "max_per_parcel": 25},
+        {"name": "UPS", "key": "ups_1paket", "max_per_parcel": 25},
+    ],
+}
+
+
+def _kopf(item: dict, i: int):
+    """Positionsnummer und Name einer Position, wie die Kombinationen sie
+    beschriften (ohne Namen "Pos. n")."""
+    pos = item.get("position_number") or i + 1
+    return pos, item.get("article_name") or f"Pos. {_text(pos)}"
+
+
+def einzel_label(position, name, qty_label) -> str:
+    """Die Beschriftung der Kombination aus genau einer Position und Menge:
+    "Pos. 1 – Headerbeutel (10.000 Stk)", ohne Menge "Pos. 1 – Headerbeutel"."""
+    pos = _text(position)
+    return f"Pos. {pos} – {name} ({qty_label} Stk)" if qty_label else f"Pos. {pos} – {name}"
+
+
+def einzel_label_der_menge(item: dict, index: int, menge) -> str:
+    """Die Beschriftung der Einzelkombination fuer Position ``index`` (Stelle
+    in ``items``) und ``menge`` - so, wie `kombinationen` sie bildet. Das
+    Angebots-PDF findet darueber je Staffel das Ergebnis des Transportrechners
+    (``titel == label``), statt die Beschriftung selbst nachzubauen."""
+    pos, name = _kopf(item, index)
+    zahl = _zahl(menge)
+    return einzel_label(pos, name, menge_de(zahl) if zahl > 0 else None)
+
+
 def virtuelle_positionen(items) -> list:
     """Je Position und angebotener Menge eine Zeile mit Gewicht und Warenwert."""
     aus = []
     for i, item in enumerate(items or []):
-        pos = item.get("position_number") or i + 1
-        name = item.get("article_name") or f"Pos. {_text(pos)}"
+        pos, name = _kopf(item, i)
         w_je_1000 = _zahl(item.get("weight_per_1000"))
 
         varianten = item.get("variants") or []
@@ -130,9 +170,7 @@ def kombinationen(items) -> list:
 
     combos = []
     for vp in gueltig:
-        pos = _text(vp["position"])
-        label = (f"Pos. {pos} – {vp['name']} ({vp['qtyLabel']} Stk)" if vp["qtyLabel"]
-                 else f"Pos. {pos} – {vp['name']}")
+        label = einzel_label(vp["position"], vp["name"], vp["qtyLabel"])
         combos.append({"label": label, "positionen": [vp["position"]], "gewicht_kg": vp["weight"],
                        "wert_eur": vp["value"], "isAll": False, "isSingle": True})
 

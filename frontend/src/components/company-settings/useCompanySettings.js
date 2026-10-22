@@ -14,6 +14,7 @@ const INITIAL_FORM = {
   email: '',
   invoice_email: '',
   website: '',
+  terms_url: '',
   managing_director: '',
   tax_number: '',
   vat_id: '',

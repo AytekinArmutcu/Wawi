@@ -12,8 +12,9 @@ import AttachmentUploader from '../../shared/AttachmentUploader';
 import { calcItemTotalFromVariants, frachtbetrag, recalcTotals } from './quoteTotals';
 import { taxFactorFromDocument } from '../../../utils/taxRate';
 import { zusatzmasse, hatMaterial, hatDruck } from '../../shared/articleFields';
+import { staffelnOhnePreis } from './pdfStaffeln';
 
-const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories, freiHausSchwelle, articles = [], lieferantenNotiz = false }) => {
+const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories, freiHausSchwelle, articles = [], lieferantenNotiz = false, pdfHinweis = false }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
   const colorCountOptions = productSettings?.color_count_options || [];
@@ -57,6 +58,24 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
           Freigegeben: {releasedQty.toLocaleString('de-DE')} Stk. — steht in keiner Staffel.
         </p>
       )}
+    </div>
+  ) : null;
+
+  /* Hinweis auf der Angebotsseite (`pdfHinweis`, CLAUDE.md §5.5i): Stückzahlen,
+     die im Angebots-PDF ohne VK stünden – dort steht dann ein Strich. Beim
+     Bearbeiten mit den Werten des Formulars, damit der Hinweis beim Eintragen
+     des VK verschwindet. */
+  const ohnePreis = pdfHinweis
+    ? staffelnOhnePreis(editing && editItem ? editItem : item,
+      (wert) => (resolveProperty ? resolveProperty(wert, 'material') : wert))
+    : [];
+  const pdfHinweisBlock = ohnePreis.length > 0 ? (
+    <div className="mt-2 space-y-0.5" data-testid={`quote-pdf-ohne-preis-${index}`}>
+      {ohnePreis.map(({ menge, material }) => (
+        <p key={`${material || ''}-${menge}`} className="text-[11px] text-amber-700">
+          Staffel {menge.toLocaleString('de-DE')} Stk{material ? ` (${material})` : ''} ohne VK – erscheint im PDF mit Strich
+        </p>
+      ))}
     </div>
   ) : null;
 
@@ -600,6 +619,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                 selectedQuantity={releasedQty}
               />
             )}
+            {pdfHinweisBlock}
           </div>
         ) : (
           <div className="border-t pt-4">
@@ -648,6 +668,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                 selectedQuantity={releasedQty}
               />
             )}
+            {pdfHinweisBlock}
           </div>
         )}
 

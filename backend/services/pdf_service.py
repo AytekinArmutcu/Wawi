@@ -3,6 +3,7 @@ PDF Service - Centralized PDF generation for all document types
 Supports: Invoices, Credit Notes, Sales Quotes, Purchase Orders, Order Confirmations,
           Packing Lists, Running Sheets, Delivery Notes
 """
+import math
 import re
 from datetime import datetime, timedelta
 import weasyprint
@@ -11,9 +12,11 @@ from typing import Optional
 from services.pdf_security import (
     esc, esc_multiline, restricted_url_fetcher,
 )
+from services.transport_kombinationen import PAKETVERSAND_VORGABE
 from utils.format import betrag, masszahl, money_de
 from utils.pricing import (approved_price_per_1000, compute_position_total,
                            effective_quantity, invoice_line_amounts, transport_lines)
+from utils.tax import country_code
 
 
 # =========================================================================
@@ -49,26 +52,166 @@ EXTRA_DIM_FIELDS = [
     ('flap', 'Klappe'),
 ]
 
-#: Frachtzeile und Transporttabelle des Angebots je Belegsprache. Bis
-#: 2026-09-28 stand beides auch im englischen und tuerkischen PDF deutsch.
+#: Fracht-Woerter je Belegsprache: die Frachtzeile auf AB und Lieferschein
+#: (`frachtbezeichnung`) und der Frei-Haus-Hinweis bei den Summen der AB. Bis
+#: 2026-09-28 stand das auch im englischen und tuerkischen PDF deutsch. Die
+#: Woerter der Transporttabelle des Angebots sind mit ihr entfallen (seit
+#: 2026-10-21 Versandkosten je Stueckzahl, CLAUDE.md 5.5i).
 FRACHT_TEXTE = {
-    "de": {"fracht": "Frachtkosten", "kombination": "Kombination", "warenwert": "Warenwert",
-           "transport": "Transportkosten", "frei": "Frei Haus", "palette": "Europalette",
-           "ab": "ab", "spedition": "Frachtkosten per Spedition", "auf_palette": "auf Palette",
+    "de": {"transport": "Transportkosten", "frei": "Frei Haus",
+           "spedition": "Frachtkosten per Spedition", "auf_palette": "auf Palette",
            "paketdienst": "Frachtkosten per Paketdienst"},
-    "en": {"fracht": "Freight costs", "kombination": "Combination", "warenwert": "Goods value",
-           "transport": "Transport costs", "frei": "free delivery", "palette": "Euro pallet",
-           "ab": "from", "spedition": "Freight costs by forwarding agent",
+    "en": {"transport": "Transport costs", "frei": "free delivery",
+           "spedition": "Freight costs by forwarding agent",
            "auf_palette": "on pallet", "paketdienst": "Freight costs by parcel service"},
-    "tr": {"fracht": "Nakliye bedeli", "kombination": "Kombinasyon", "warenwert": "Mal bedeli",
-           "transport": "Nakliye maliyeti", "frei": "ücretsiz teslimat", "palette": "Euro palet",
-           "ab": "min.", "spedition": "Nakliye bedeli (nakliye firması ile)",
+    "tr": {"transport": "Nakliye maliyeti", "frei": "ücretsiz teslimat",
+           "spedition": "Nakliye bedeli (nakliye firması ile)",
            "auf_palette": "palet üzerinde", "paketdienst": "Nakliye bedeli (kargo ile)"},
 }
 
 
 def fracht_texte(sprache: str) -> dict:
     return FRACHT_TEXTE.get(sprache) or FRACHT_TEXTE["de"]
+
+
+# =========================================================================
+# ANGEBOT (CLAUDE.md 5.5i)
+# =========================================================================
+
+#: Laendername der Rechnungsanschrift -> Laenderschluessel der Spediteurspreise
+#: im Transportrechner (`transportConstants.COUNTRY_MAP` im Browser).
+TRANSPORT_LAENDER_NAMEN = {
+    'deutschland': 'de', 'germany': 'de',
+    'österreich': 'au', 'austria': 'au',
+    'schweiz': 'ch', 'switzerland': 'ch',
+    'niederlande': 'nl', 'netherlands': 'nl',
+    'belgien': 'be', 'belgium': 'be',
+    'frankreich': 'fr', 'france': 'fr',
+    'dänemark': 'dk', 'denmark': 'dk',
+    'schweden': 'swe', 'sweden': 'swe',
+    'tschechien': 'cze', 'czech': 'cze',
+    'türkei': 'tr', 'turkey': 'tr',
+}
+
+#: ISO-Code der Rechnungsanschrift -> Laenderschluessel (Oesterreich heisst
+#: im Transportrechner ``au``).
+ISO_ZU_TRANSPORT = {"DE": "de", "AT": "au", "CH": "ch", "NL": "nl", "BE": "be",
+                    "FR": "fr", "DK": "dk", "SE": "swe", "CZ": "cze", "TR": "tr"}
+
+#: Laenderschluessel -> Spalten der Spediteurspreise (`transportConstants.CA`).
+TRANSPORT_LAENDER_ALIASE = {
+    'de': ['de'], 'au': ['au'], 'ch': ['ch'], 'nl': ['nl'],
+    'be': ['be', 'bel'], 'fr': ['fr'], 'dk': ['dk', 'dk_1palette'],
+    'swe': ['swe', 'swe_1palette'], 'cze': ['cze'],
+}
+
+_PREIS_ANFANG = re.compile(r"\d*\.?\d+")
+
+
+def _preis(wert) -> float:
+    """Ein Betrag aus dem Transportrechner wie ``pp`` im Browser
+    (`transportConstants.js`): alles ausser Ziffern, Punkt und Komma weg, das
+    erste Komma als Dezimalpunkt, dann die fuehrende Zahl. Unlesbar 0 - die
+    Daten sind ungeprueft (AUDIT.md #74)."""
+    if wert is None or isinstance(wert, bool) or wert == "":
+        return 0.0
+    if isinstance(wert, (int, float)):
+        zahl = float(wert)
+        return zahl if math.isfinite(zahl) else 0.0
+    text = re.sub(r"[^\d.,]", "", str(wert)).replace(",", ".", 1)
+    treffer = _PREIS_ANFANG.match(text)
+    return float(treffer.group(0)) if treffer else 0.0
+
+
+def _geld(wert, sprache: str) -> str:
+    """`betrag` als Einheit, die nicht umbricht: in den schmalen Spalten des
+    Angebots stand "83,89" sonst in der einen und "€" in der naechsten Zeile
+    (CSS ``.geld`` in `templates/sales_quote`)."""
+    return f'<span class="geld">{betrag(wert, sprache)}</span>'
+
+
+def _ganzzahl(wert) -> int:
+    """Eine Stueckzahl als ganze Zahl, unlesbar 0."""
+    zahl = _zahl(wert)
+    return int(zahl) if zahl is not None and math.isfinite(zahl) else 0
+
+
+def _dicke(wert):
+    """Eine Staerke fuer den Materialschluessel: Zahl, sonst Text, leer/0 -> None."""
+    zahl = _zahl(wert)
+    if zahl is not None:
+        return zahl or None
+    if wert is None:
+        return None
+    return str(wert).strip() or None
+
+
+def _material_schluessel(quelle: dict) -> tuple:
+    """Material + Staerke + Verbund - der Schluessel, unter dem Varianten
+    desselben Materials zusammengehoeren (wie ``variantenLabel`` in
+    `purchase/inquiry/VariantsTable.js`; die Optik gehoert nicht dazu)."""
+    verbund = tuple(
+        (str(v.get("material") or "").strip().lower(), _dicke(v.get("thickness")))
+        for v in quelle.get("compound_materials") or []
+        if isinstance(v, dict) and v.get("material") and v.get("thickness"))
+    return (str(quelle.get("material") or "").strip().lower(),
+            _dicke(quelle.get("material_thickness")), verbund)
+
+
+def _angebotsmengen(pos: dict) -> list:
+    """Die Stueckzahlen einer Angebotsposition: Menge, Staffeln und die Mengen
+    der Varianten, aufsteigend, ohne Doppelte."""
+    werte = [pos.get("quantity")]
+    werte += [s.get("quantity") for s in pos.get("staffed_prices") or [] if isinstance(s, dict)]
+    werte += [v.get("quantity") for v in pos.get("variants") or [] if isinstance(v, dict)]
+    return sorted({m for m in (_ganzzahl(w) for w in werte) if m > 0})
+
+
+def _staffelpreis(pos: dict, menge: int) -> float:
+    """VK je 1.000 einer Stueckzahl ohne bepreiste Variante: der Preis der
+    Staffel, fuer die Basismenge sonst der Preis der Position
+    (`approved_price_per_1000` ohne Varianten: Verkaufspreis vor dem flachen
+    Feld, CLAUDE.md 5.6b). 0 heisst: kein Preis."""
+    for staffel in pos.get("staffed_prices") or []:
+        if isinstance(staffel, dict) and _ganzzahl(staffel.get("quantity")) == menge:
+            preis = _zahl(staffel.get("price_per_1000")) or 0.0
+            if preis > 0:
+                return preis
+    if menge and menge == _ganzzahl(pos.get("quantity")):
+        return approved_price_per_1000({**pos, "variants": []})
+    return 0.0
+
+
+def _variantenpreis(varianten: list, schluessel: tuple, menge: int) -> float:
+    """``selected_vk_per_1000`` der ersten Variante mit diesem Material und
+    dieser Menge, die einen VK traegt (mehrere Lieferanten je Material und
+    Menge sind moeglich); 0 ohne."""
+    for variante in varianten:
+        if (_material_schluessel(variante) == schluessel
+                and _ganzzahl(variante.get("quantity")) == menge):
+            preis = _zahl(variante.get("selected_vk_per_1000")) or 0.0
+            if preis > 0:
+                return preis
+    return 0.0
+
+
+def _transport_daten(ergebnisse: list, label: str) -> dict:
+    """``daten[0]`` des Rechner-Ergebnisses mit ``titel == label`` (Preise je
+    Anbieter), sonst leer."""
+    eintrag = next((r for r in ergebnisse or []
+                    if isinstance(r, dict) and r.get("titel") == label), None)
+    daten = (eintrag or {}).get("daten")
+    if isinstance(daten, list) and daten and isinstance(daten[0], dict):
+        return daten[0]
+    return {}
+
+
+def _paletten_anzahl(auswahl: dict) -> int:
+    """Wie viele Europaletten der Aufschlag meint: aus ``paletteKey``
+    ("paul_weidlich-3xeuropalette"), sonst 1."""
+    treffer = re.search(r"(\d+)\s*x\s*europalette", str(auswahl.get("paletteKey") or ""), re.I)
+    anzahl = int(treffer.group(1)) if treffer else 1
+    return anzahl if 1 <= anzahl <= 99 else 1
 
 
 # =========================================================================
@@ -278,6 +421,8 @@ class PDFService:
                 "bank_name": g('bank_name'),
                 "iban": g('iban'),
                 "bic": g('bic'),
+                # AGB-Adresse fuer den Brieftext des Angebots (CLAUDE.md 5.5i).
+                "terms_url": g('terms_url'),
                 # Base64-Daten bzw. URL: das Escaping veraendert sie nicht
                 # (der Zeichenvorrat enthaelt nichts Escapebares), schuetzt
                 # aber davor, mit `"` aus dem src-Attribut auszubrechen.
@@ -554,7 +699,6 @@ class PDFService:
     def _build_item_specs(
         self, item: dict, translations: dict, language: str,
         finish_map: dict, sides_map: dict,
-        include_delivery_time: bool = False,
         show_alternatives: bool = True,
         include_weight: bool = True,
     ) -> list:
@@ -655,147 +799,24 @@ class PDFService:
         template_specs = self._build_template_specs(item, language, show_alternatives=show_alternatives)
         specs.extend(template_specs)
 
-        # Delivery time (only for sales quotes)
-        if include_delivery_time:
-            self._append_delivery_time_spec(item, specs, language)
-
         return specs
 
-    def _build_template_specs(self, item: dict, language: str, show_alternatives: bool = True) -> list:
+    def _build_template_specs(self, item: dict, language: str, show_alternatives: bool = True,
+                              alternativen: Optional[str] = None) -> list:
         """Render dynamic Product-Template values as spec-lines.
 
         Delegates to the shared renderer; expects pre-loaded templates via
         set_templates_data().
         Returns list like ["<b>Bündelung:</b> 5er",
                           "<b>Druck-Motiv:</b> 242 <i>(Alt: 342)</i>"].
+        ``alternativen``: Schreibweise der Alternativen (das Angebot:
+        "242 alternativ 342"), ohne Angabe wie bisher.
         """
         from services import template_renderer
         return template_renderer.build_template_specs_html(
             item, self._templates_cache, language, show_alternatives=show_alternatives,
-            decorations=item.get('decorations'),
+            decorations=item.get('decorations'), alternativen=alternativen,
         )
-
-    @staticmethod
-    def _append_delivery_time_spec(item: dict, specs: list, language: str):
-        """Append delivery time spec line if delivery times are present"""
-        dt_min = item.get('delivery_time_min')
-        dt_max = item.get('delivery_time_max')
-        sdt_min = item.get('supplier_delivery_time_min')
-        sdt_max = item.get('supplier_delivery_time_max')
-        if not (dt_min or dt_max):
-            return
-        combined_min = (int(dt_min) if dt_min else 0) + (int(sdt_min) if sdt_min else 0)
-        combined_max = (int(dt_max) if dt_max else 0) + (int(sdt_max) if sdt_max else 0)
-        weeks_label = {"de": "Wochen", "en": "weeks", "tr": "hafta"}.get(language, "Wochen")
-        if combined_min and combined_max:
-            specs.append(f"{combined_min}-{combined_max} {weeks_label}")
-        elif combined_min:
-            specs.append(f"ab {combined_min} {weeks_label}")
-        elif combined_max:
-            specs.append(f"bis {combined_max} {weeks_label}")
-
-    @staticmethod
-    def _render_position_row(
-        pos_counter: int, article_name: str, specs: list,
-        qty_cell: str, unit_price_str: str, total_price_str: str,
-        primary: str, variant_number: str = None,
-    ) -> str:
-        """Render a standard item position row"""
-        # `specs` ist bereits escaped (Rohwerte in `_build_item_specs`,
-        # Template-Werte im `template_renderer`) - hier nicht erneut escapen.
-        specs_html = "<br>".join(specs) if specs else ""
-        article_name = esc(article_name)
-        variant_number = esc(variant_number) if variant_number else variant_number
-        specs_div = (
-            f'<div style="font-size:9px; color:#6b7280; margin-top:4px;">{specs_html}</div>'
-            if specs_html else ''
-        )
-        # Die Artikelnummer identifiziert die konkrete Variante — ohne sie ist
-        # auf dem Beleg nicht erkennbar, welcher Artikel gemeint ist, wenn ein
-        # Produkt mehrere hat. Sie stand bis 2026-08-18 in keinem Beleg.
-        artikel_div = (
-            f'<div style="font-size:9px; color:#6b7280;">Artikel {variant_number}</div>'
-            if variant_number else ''
-        )
-        return f"""
-                <tr>
-                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600; color: {primary};">{pos_counter}</td>
-                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
-                        <div style="font-weight: 600; color: #1f2937;">{article_name}</div>
-                        {artikel_div}
-                        {specs_div}
-                    </td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
-                        {qty_cell}
-                    </td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
-                        <div>{unit_price_str}</div>
-                    </td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{total_price_str}</td>
-                </tr>
-            """
-
-    @staticmethod
-    def _render_cliche_row(
-        pos_counter: int, cliche_label: str, article_name: str,
-        cliche_val: float, primary: str, factor: int = 1, sprache: str = "de",
-    ) -> str:
-        """Render a cliche cost position row.
-
-        ``factor`` ist der Klischee-Faktor der Farbanzahl (ein Klischee je
-        Farbe). Bei 1 bleibt die Zeile wie bisher; darüber wird die Menge als
-        Faktor ausgewiesen und der Einzelpreis ist der Grundbetrag je Platte.
-        """
-        qty = max(int(factor or 1), 1)
-        unit_val = cliche_val / qty if qty else cliche_val
-        return f"""
-                <tr>
-                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600; color: {primary};">{pos_counter}</td>
-                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
-                        <div style="font-weight: 600; color: #1f2937;">{cliche_label} {article_name}</div>
-                    </td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{qty}</td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{betrag(unit_val, sprache)}</td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{betrag(cliche_val, sprache)}</td>
-                </tr>
-                """
-
-    @staticmethod
-    def _render_transport_row(pos_counter: int, fracht: float, anbieter: str,
-                              primary: str, sprache: str = "de") -> str:
-        """Die Frachtzeile in der Artikeltabelle von Angebot und AB.
-
-        Dieselbe Darstellung wie die Klischeezeile: die Fracht ist Teil des
-        Nettobetrags und gehoert deshalb in die Tabelle, nicht neben die Summe.
-        """
-        anbieter_div = (
-            f'<div style="font-size:9px; color:#6b7280;">{esc(anbieter)}</div>'
-            if anbieter else ''
-        )
-        return f"""
-                <tr>
-                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600; color: {primary};">{pos_counter}</td>
-                    <td style="padding: 10px 8px; vertical-align: top; border-bottom: 1px solid #e5e7eb;">
-                        <div style="font-weight: 600; color: #1f2937;">{fracht_texte(sprache)['fracht']}</div>
-                        {anbieter_div}
-                    </td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">1</td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb;">{betrag(fracht, sprache)}</td>
-                    <td style="padding: 10px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{betrag(fracht, sprache)}</td>
-                </tr>
-                """
-
-    def _build_staffed_qty_html(self, staffed_prices: list) -> str:
-        """Build stacked quantity HTML for tiered pricing"""
-        html = ""
-        for tier in (staffed_prices or []):
-            tier_qty = tier.get('quantity', 0)
-            if tier_qty:
-                html += (
-                    f"<div style='color:#666; font-size:8px;'>"
-                    f"{self._format_number(tier_qty)} Stk.</div>"
-                )
-        return html
 
     # =====================================================================
     # INVOICE PDF
@@ -855,7 +876,6 @@ class PDFService:
                 # Fallback: compute specs from individual fields (legacy invoices)
                 specs = self._build_item_specs(
                     pos, translations, "de", finish_map, sides_map,
-                    include_delivery_time=False,
                     show_alternatives=False,
                 )
                 specs_html = ""
@@ -1023,7 +1043,7 @@ class PDFService:
             beschreibung = [f"<div>{name}</div>"] if name else []
             specs = self._build_item_specs(
                 daten, translations, "de", finish_map, sides_map,
-                include_delivery_time=False, show_alternatives=False,
+                show_alternatives=False,
                 include_weight=False,
             )
             if specs:
@@ -1185,7 +1205,7 @@ class PDFService:
             beschreibung = [f"<div>{name}</div>"] if name else []
             specs = self._build_item_specs(
                 daten, translations, "de", finish_map, sides_map,
-                include_delivery_time=False, show_alternatives=False,
+                show_alternatives=False,
                 include_weight=False,
             )
             if specs:
@@ -1325,393 +1345,437 @@ class PDFService:
         )
 
     # =====================================================================
-    # SALES QUOTE PDF
+    # SALES QUOTE PDF (CLAUDE.md 5.5i)
     # =====================================================================
 
     def generate_sales_quote_html(
         self, quote: dict, customer_data: dict = None,
-        language: str = "de", business_rules: dict = None,
+        language: str = "de", business_rules: dict = None, kontext: dict = None,
     ) -> str:
-        """Generate HTML for sales quote PDF"""
-        from .templates import sales_quote as sales_quote_tpl
-        customer_name, customer_address = self._format_customer(customer_data)
+        """HTML des Angebots nach dem Muster der Betreiberin (CLAUDE.md 5.5i),
+        in der Belegsprache (de/en/tr, sonst Deutsch).
 
-        positions = quote.get('items', []) or quote.get('positions', [])
-        net_total = sum(float(p.get('total_price', 0) or 0) for p in positions)
+        ``kontext`` baut der Router (`routes/helpers/angebot_pdf.angebot_pdf_kontext`),
+        alle Werte roh, escaped wird hier: ``bearbeiter`` (Zugang des Anlegers:
+        Vor- und Nachname, ``phone``, ``email``, ``job_title``), ``angesprochen``
+        (die Person fuer die Anrede), ``referenz`` ("Ihre Anfrage") und
+        ``zahlungsart`` (fertiger Text). Ohne Kontext entsteht das Angebot
+        trotzdem: Anrede aus dem Kunden, Kopf mit den Firmendaten.
 
-        quote_date = self._safe_date(quote.get('quote_date') or quote.get('created_at'))
-        valid_until = self._safe_date(quote.get('valid_until'), default_days_offset=30)
+        **Keine Summen.** Preise je 1.000 aus Varianten, Staffeln und dem
+        Basispreis (`_angebot_materialien`, `_staffelpreis`), Klischee ueber
+        `_cliche_for`, Versand je Stueckzahl aus dem Transportrechner
+        (`_angebot_versand`) - nichts wird zu einem Betrag aufsummiert.
+        """
+        from services.email_service import anrede_fuer
+        from utils.liefertermine import lieferzeit_spanne
+        from utils.preisgueltigkeit import gueltig_bis, gueltigkeit_tage
+        from utils.pricing import frei_haus_schwelle
+        from utils.tax import resolve_tax_case
+        from .templates import sales_quote as tpl
 
+        sprache = language if language in tpl.LANG else "de"
+        t = tpl.texte(sprache)
+        kontext = kontext or {}
+        kunde = customer_data or {}
+        regeln = business_rules or {}
         primary = PRIMARY_COLOR
         cd = self._extract_company_display(primary)
-        cliche_label = self._get_cliche_label(language)
-        translations = self._build_translations(language)
-        article_translations = self._build_article_translations(language)
-        finish_map = self._get_finish_map(language)
-        sides_map = self._get_sides_map(language)
+        customer_name, customer_address = self._format_customer(customer_data)
 
-        items_html = ""
-        cliche_total = 0.0
-        pos_counter = 0
-
-        for pos in positions:
-            qty = int(pos.get('quantity', 0) or 0)
-            qty_formatted = self._format_number(qty)
-            price_per_1000 = float(pos.get('price_per_1000', 0) or 0)
-            total_price = float(pos.get('total_price', 0) or 0)
-
-            cliche_val, cliche_factor = self._cliche_for(pos)
-            if cliche_val > 0:
-                cliche_total += cliche_val
-
-            # Build specs
-            specs = self._build_item_specs(
-                pos, translations, language, finish_map, sides_map,
-                include_delivery_time=True,
-            )
-
-            # Staffed quantities
-            staffed_qty_html = self._build_staffed_qty_html(pos.get('staffed_prices', []))
-
-            pos_counter += 1
-            article_name = self._tr_article(
-                article_translations, language,
-                pos.get('article_id', ''), pos.get('article_name', ''),
-            )
-            qty_cell = (
-                staffed_qty_html if staffed_qty_html
-                else f'<div style="font-weight: 600;">{qty_formatted}</div>'
-            )
-
-            items_html += self._render_position_row(
-                pos_counter, article_name, specs, qty_cell,
-                betrag(price_per_1000, language), betrag(total_price, language), primary,
-                pos.get('variant_number'),
-            )
-
-            # Variants table
-            variants = pos.get('variants', [])
-            if variants:
-                items_html += self._render_variants_table(
-                    variants, translations, language, finish_map, primary,
-                )
-
-            # Cliche costs
-            if cliche_val > 0:
-                pos_counter += 1
-                items_html += self._render_cliche_row(
-                    pos_counter, cliche_label, article_name, cliche_val, primary, cliche_factor,
-                    sprache=language,
-                )
-
-        # Add cliche total to net_total
-        if cliche_total > 0:
-            net_total += cliche_total
-
-        # Die Fracht als Position, und damit im Nettobetrag (CLAUDE.md §5.6b).
-        # Die Auswahltabelle darunter (`_build_transport_table_html`) zeigt
-        # weiterhin, **wie** der Betrag zustande kam — sie ist die Herleitung,
-        # diese Zeile die Forderung.
-        from utils.pricing import frachtbetrag
-        angebots_fracht = frachtbetrag(
-            quote,
-            ((business_rules or {}).get("parcel_shipping") or {}).get(
-                "free_shipping_threshold", 900),
-        )
-        if angebots_fracht > 0:
-            pos_counter += 1
-            items_html += self._render_transport_row(
-                pos_counter, angebots_fracht, quote.get('transport_provider'), primary,
-                sprache=language)
-            net_total += angebots_fracht
-
-        # Steuerfall aus dem Kunden statt pauschal 19 % (AUDIT.md #17): sonst
-        # weist das Angebot Mehrwertsteuer aus, die auf der Rechnung zu
-        # demselben Auftrag nicht mehr auftaucht.
-        from utils.tax import resolve_tax_case
-        fall = resolve_tax_case(19.0, customer_data)
-        tax_total = round(net_total * fall.rate / 100, 2)
-        gross_total = net_total + tax_total
-
-        transport_table_html = self._build_transport_table_html(
-            quote, business_rules, primary, customer_data, language=language,
-        )
-
-        return sales_quote_tpl.render(
-            quote=quote, customer_name=customer_name, customer_address=customer_address,
-            tax_rate=fall.rate, tax_exempt=fall.is_exempt,
-            tax_exemption_reason=fall.exemption_reason,
-            items_html=items_html, net_total=net_total, tax_total=tax_total,
-            gross_total=gross_total, quote_date=quote_date, valid_until=valid_until,
-            primary=primary, company_name=cd['company_name'],
-            company_street=cd['company_street'], company_plz_city=cd['company_plz_city'],
-            company_phone=cd['company_phone'], company_fax=cd['company_fax'],
-            company_email=cd['company_email'], logo_html=cd['logo_html'],
-            company_info=self.company_info, language=language,
-            transport_table_html=transport_table_html,
-        )
-
-    def _render_variants_table(
-        self, variants: list, translations: dict, language: str,
-        finish_map: dict, primary: str,
-    ) -> str:
-        """Render variants sub-table HTML for a sales quote position"""
-        variants_label = {"de": "Artikel", "en": "Variants", "tr": "Varyantlar"}.get(language, "Artikel")
-        qty_label = {"de": "Menge", "en": "Quantity", "tr": "Miktar"}.get(language, "Menge")
-        vk_label = {"de": "VK/1.000", "en": "SP/1,000", "tr": "SF/1.000"}.get(language, "VK/1.000")
-        dt_label = {"de": "Lieferzeit", "en": "Delivery", "tr": "Teslimat"}.get(language, "Lieferzeit")
-        mat_label = {"de": "Material", "en": "Material", "tr": "Malzeme"}.get(language, "Material")
-        weeks_label_short = {"de": "Wo.", "en": "wk.", "tr": "hf."}.get(language, "Wo.")
-
-        variants_rows = ""
-        for v in variants:
-            v_desc = self._build_variant_material_desc(v, translations, finish_map)
-
-            v_qty = self._format_number(int(v.get('quantity', 0) or 0))
-            v_vk = (
-                betrag(v['selected_vk_per_1000'], language)
-                if v.get('selected_vk_per_1000') else "\u2013"
-            )
-
-            v_dt_min = (v.get('delivery_time_min') or 0) + (v.get('supplier_delivery_time_min') or 0)
-            v_dt_max = (v.get('delivery_time_max') or 0) + (v.get('supplier_delivery_time_max') or 0)
-            if v_dt_min and v_dt_max:
-                v_delivery = f"{v_dt_min}\u2013{v_dt_max} {weeks_label_short}"
-            elif v_dt_min:
-                v_delivery = f"ab {v_dt_min} {weeks_label_short}"
-            elif v_dt_max:
-                v_delivery = f"bis {v_dt_max} {weeks_label_short}"
-            else:
-                v_delivery = "\u2013"
-
-            is_base = v.get('is_base', False)
-            row_bg = "background-color: rgba(134, 21, 75, 0.04);" if is_base else ""
-            base_badge = (
-                f'<span style="font-size:7px; background:#f3e8ee; color:{primary}; '
-                f'padding:1px 4px; border-radius:3px; margin-right:4px; font-weight:600;">'
-                f'Basis</span>'
-            ) if is_base else ''
-
-            variants_rows += f"""
-                        <tr style="{row_bg}">
-                            <td style="padding: 4px 6px; border-bottom: 1px solid #f3f4f6;">{base_badge}{v_desc}</td>
-                            <td style="padding: 4px 6px; text-align: right; border-bottom: 1px solid #f3f4f6;">{v_qty}</td>
-                            <td style="padding: 4px 6px; text-align: right; border-bottom: 1px solid #f3f4f6; font-weight: 600; color: {primary};">{v_vk}</td>
-                            <td style="padding: 4px 6px; text-align: right; border-bottom: 1px solid #f3f4f6;">{v_delivery}</td>
-                        </tr>"""
-
-        return f"""
-                <tr>
-                    <td style="border-bottom: 1px solid #e5e7eb;"></td>
-                    <td colspan="4" style="padding: 0 8px 10px 0; border-bottom: 1px solid #e5e7eb;">
-                        <div style="font-size: 9px; font-weight: 600; color: {primary}; margin-bottom: 4px;">{variants_label} ({len(variants)})</div>
-                        <table style="width: 100%; font-size: 9px; border-collapse: collapse;">
-                            <thead>
-                                <tr style="background-color: #f9fafb;">
-                                    <th style="text-align: left; padding: 4px 6px; border-bottom: 1px solid #e5e7eb; color: #6b7280; font-size: 8px; font-weight: 600;">{mat_label}</th>
-                                    <th style="text-align: right; padding: 4px 6px; border-bottom: 1px solid #e5e7eb; color: #6b7280; font-size: 8px; font-weight: 600;">{qty_label}</th>
-                                    <th style="text-align: right; padding: 4px 6px; border-bottom: 1px solid #e5e7eb; color: #6b7280; font-size: 8px; font-weight: 600;">{vk_label}</th>
-                                    <th style="text-align: right; padding: 4px 6px; border-bottom: 1px solid #e5e7eb; color: #6b7280; font-size: 8px; font-weight: 600;">{dt_label}</th>
-                                </tr>
-                            </thead>
-                            <tbody>{variants_rows}</tbody>
-                        </table>
-                    </td>
-                </tr>
-                """
-
-    def _build_variant_material_desc(
-        self, variant: dict, translations: dict, finish_map: dict,
-    ) -> str:
-        """Build material description string for a variant"""
-        v_mat_raw = (variant.get('material') or '').lower()
-        v_mat = self._tr_prop(translations, 'material_types', v_mat_raw) or v_mat_raw.upper()
-        v_thick = variant.get('material_thickness')
-        v_desc = v_mat
-        if v_thick:
-            v_desc += f" {v_thick} \u00b5"
-        # Compound materials
-        for cm in (variant.get('compound_materials') or []):
-            cm_mat_raw = (cm.get('material') or '').lower()
-            cm_mat = self._tr_prop(translations, 'material_types', cm_mat_raw) or cm_mat_raw.upper()
-            cm_thick = cm.get('thickness')
-            if cm_mat and cm_thick:
-                v_desc += f" + {cm_mat} {cm_thick} \u00b5"
-        return v_desc
-
-    # =====================================================================
-    # TRANSPORT TABLE (for Sales Quote PDF)
-    # =====================================================================
-
-    def _build_transport_table_html(
-        self, quote: dict, business_rules: dict = None,
-        primary: str = PRIMARY_COLOR, customer_data: dict = None,
-        language: str = "de",
-    ) -> str:
-        """Build transport calculation table for the PDF"""
-        t = fracht_texte(language)
+        # Paketversand-Regeln wie im Transport-Dialog: ohne gepflegte Regeln
+        # die Vorgabe (`DEFAULT_PARCEL_RULES` im Browser).
+        paket = regeln.get("parcel_shipping")
+        if not isinstance(paket, dict) or not paket:
+            paket = PAKETVERSAND_VORGABE
+        schwelle = frei_haus_schwelle(regeln)
         tcd = quote.get("transport_calculation_data")
-        if not tcd:
-            return ""
-
-        combinations = tcd.get("combinations", [])
-        results = tcd.get("results", [])
-        saved_country = tcd.get("country")
-
-        # Fallback: resolve country from customer data
-        if not saved_country and customer_data:
-            ba = customer_data.get("billing_address") or {}
-            country_raw = (ba.get("country", "") or "").lower()
-            country_map = {
-                'deutschland': 'de', 'germany': 'de',
-                'österreich': 'au', 'austria': 'au',
-                'schweiz': 'ch', 'switzerland': 'ch',
-                'niederlande': 'nl', 'netherlands': 'nl',
-                'belgien': 'be', 'belgium': 'be',
-                'frankreich': 'fr', 'france': 'fr',
-                'dänemark': 'dk', 'denmark': 'dk',
-                'schweden': 'swe', 'sweden': 'swe',
-                'tschechien': 'cze', 'czech': 'cze',
-                'türkei': 'tr', 'turkey': 'tr',
-            }
-            saved_country = country_map.get(country_raw, country_raw[:2] if country_raw else 'de')
-        saved_country = saved_country or 'de'
-
-        if not combinations:
-            return ""
-
-        # Business rules
-        parcel_shipping = (business_rules or {}).get("parcel_shipping", {})
-        free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
-        min_threshold = parcel_shipping.get("transport_min_threshold", 0)
-
-        # Country key mappings
-        country_aliases = {
-            'de': ['de'], 'au': ['au'], 'ch': ['ch'], 'nl': ['nl'],
-            'be': ['be', 'bel'], 'fr': ['fr'], 'dk': ['dk', 'dk_1palette'],
-            'swe': ['swe', 'swe_1palette'], 'cze': ['cze'],
+        tcd = tcd if isinstance(tcd, dict) else {}
+        umgebung = {
+            "t": t, "sprache": sprache,
+            "translations": self._build_translations(sprache),
+            "article_translations": self._build_article_translations(sprache),
+            "sides_map": self._get_sides_map(sprache),
+            "tcd": tcd, "paket": paket, "schwelle": schwelle,
+            "laender": self._transport_laender(tcd, kunde),
         }
-        target_keys = country_aliases.get(saved_country, [saved_country])
+        positionen = quote.get("items") or []
+        bloecke = "".join(self._angebotsblock(pos, index, umgebung)
+                          for index, pos in enumerate(positionen) if isinstance(pos, dict))
 
-        combo_selections = tcd.get("combo_selections", {})
+        # Kopf: der Zugang, der das Angebot angelegt hat (CLAUDE.md 5.11).
+        # Ohne Durchwahl das Firmentelefon, ohne Adresse die der Firma.
+        bearbeiter = kontext.get("bearbeiter") or {}
+        name = " ".join(filter(None, (str(bearbeiter.get(f) or "").strip()
+                                      for f in ("first_name", "last_name"))))
+        funktion = str(bearbeiter.get("job_title") or "").strip()
+        angebotsdatum = self._safe_date(quote.get("quote_date") or quote.get("created_at"))
+        bis = gueltig_bis(quote.get("valid_until"), angebotsdatum)
+        tage = gueltigkeit_tage(bis, angebotsdatum)
+        kopf = {
+            "bearbeiter": esc(name),
+            "datum": esc(_datum_text(angebotsdatum, sprache)),
+            "tel": esc(str(bearbeiter.get("phone") or "").strip()) or cd["company_phone"],
+            "fax": cd["company_fax"],
+            "email": esc(str(bearbeiter.get("email") or "").strip()) or cd["company_email"],
+        }
 
-        def fmt_eur(wert):
-            return betrag(wert, language)
+        # Absenderzeile wie AB und Lieferschein (schon escaped).
+        adresse = " • ".join(filter(None, [cd["company_street"], cd["company_plz_city"]]))
+        trenner = " /" if adresse else ""
+        absenderzeile = f'<span class="firma">{cd["company_name"]}{trenner}</span> {adresse}'.strip()
 
-        # `transport_calculation_data` ist am Angebot ein freies dict und über
-        # `PUT /sales-quotes/{id}` ungeprüft beschreibbar (AUDIT.md #74). Texte
-        # gehen deshalb durch `esc`, Beträge durch `zahl` - ein Text an einer
-        # Zahlenstelle machte sonst aus dem PDF einen 500.
-        def zahl(v):
-            try:
-                return float(v or 0)
-            except (TypeError, ValueError):
-                return 0.0
+        von, bis_wochen = lieferzeit_spanne(positionen)
+        if von and bis_wochen and von != bis_wochen:
+            lieferzeit = t["lieferzeit_spanne"].format(von=masszahl(von), bis=masszahl(bis_wochen))
+        elif von or bis_wochen:
+            lieferzeit = t["lieferzeit_wochen"].format(n=masszahl(bis_wochen or von))
+        else:
+            lieferzeit = t["lieferzeit_offen"]
 
-        # Build rows - only include combinations selected for quote
-        selected_indices = set(tcd.get("selected_for_quote", range(len(combinations))))
-        rows_html = ""
-        for ci, combo in enumerate(combinations):
-            if ci not in selected_indices or not isinstance(combo, dict):
-                continue
-            # Roh für die Zuordnung (Auswahl, Ergebnisliste), escaped für die Anzeige.
-            label = combo.get("label", "")
-            value = zahl(combo.get("wert_eur", 0))
-            is_free = value >= zahl(free_threshold)
-            sel = combo_selections.get(label, {}) if isinstance(label, str) else {}
-            if not isinstance(sel, dict):
-                sel = {}
+        gueltigkeit = t["gueltigkeit_text"].format(
+            tage=tage, einheit=t["tag_1"] if tage == 1 else t["tag_n"],
+            datum=esc(_datum_text(bis, sprache)))
 
-            # Determine transport cost display
-            if is_free:
-                cost_display = f'<span style="color: #16a34a; font-weight: 600;">{fmt_eur(0)} ({t["frei"]})</span>'
-            elif sel and zahl(sel.get("finalPrice", 0)) > 0:
-                fp = zahl(sel["finalPrice"])
-                base_name = esc(sel.get("baseName", ""))
-                express = zahl(sel.get("express", 0))
-                nd_slot = esc(sel.get("ndSlot", ""))
+        fall = resolve_tax_case(19.0, customer_data)
+        notes = quote.get("notes")
+        unterzeichner = esc(name)
+        if name and funktion:
+            unterzeichner = f"{unterzeichner} – {esc(funktion)}"
 
-                cost_display = f'<span style="font-weight: 700;">{fmt_eur(fp)}</span>'
+        return tpl.render(
+            nummer=esc(quote.get("quote_number")),
+            kopf=kopf,
+            absenderzeile=absenderzeile,
+            customer_name=customer_name, customer_address=customer_address,
+            anrede=anrede_fuer(kontext.get("angesprochen", kunde), sprache),
+            agb_adresse=self.company_info.get("terms_url") or "",
+            kd_nr=esc(kunde.get("customer_number")) or "–",
+            referenz=esc(kontext.get("referenz") or quote.get("customer_reference")) or "–",
+            bloecke_html=bloecke,
+            notes_html=esc_multiline(notes) if notes else "",
+            lieferung_html=t["lieferung_text"].format(
+                land=esc(self._angebot_land(kunde, t)), grenze=_geld(schwelle, sprache)),
+            lieferzeit=lieferzeit,
+            gueltigkeit=gueltigkeit,
+            zahlung=esc(kontext.get("zahlungsart")) or "–",
+            firma=self.company_info.get("name") or cd["company_name"],
+            unterzeichner=unterzeichner,
+            logo_html=cd["logo_html"],
+            company=cd, company_info=self.company_info, primary=primary,
+            tax_exempt=fall.is_exempt, tax_exemption_reason=esc(fall.exemption_reason),
+            language=sprache,
+        )
 
-                parts = []
-                palette = zahl(sel.get("palette", 0))
-                if palette > 0:
-                    if base_name:
-                        parts.append(f'{base_name} → {t["palette"]}: {fmt_eur(palette)}')
-                    else:
-                        parts.append(f'{t["palette"]}: {fmt_eur(palette)}')
-                elif base_name:
-                    parts.append(f'{base_name}: {fmt_eur(zahl(sel.get("basePrice", 0)))}')
-                if express > 0:
-                    slot_label = f' ({nd_slot})' if nd_slot else ''
-                    parts.append(f'+Day Express{slot_label}: {fmt_eur(express)}')
-            else:
-                cheapest = self._find_cheapest_transport(
-                    results, label, target_keys, min_threshold,
-                )
-                if cheapest is not None:
-                    cost_display = f'<span style="color: #374151;">{t["ab"]} {fmt_eur(cheapest)}</span>'
+    def _angebotsblock(self, pos: dict, index: int, u: dict) -> str:
+        """Der Block einer Position (CLAUDE.md 5.5i): Kopfzeile, Druck-, Beutel-
+        und Materialeigenschaften, Format, Stueckzahlen, Preise je 1.000,
+        Versandkosten, Kunden-Artikelnummer. ``index`` ist die Stelle in
+        ``items`` - darueber findet `_angebot_versand` die Kombination des
+        Transportrechners. ``u``: Sprache, Uebersetzungen und Transportdaten
+        aus `generate_sales_quote_html`."""
+        from services.transport_kombinationen import einzel_label_der_menge
+        from .templates import sales_quote as tpl
+        from .templates.order_confirmation import stueck
+
+        t, sprache, tr = u["t"], u["sprache"], u["translations"]
+        deko = pos.get("decorations") if isinstance(pos.get("decorations"), dict) else {}
+        name = esc(self._tr_article(u["article_translations"], sprache,
+                                    pos.get("article_id", ""), pos.get("article_name") or ""))
+        kopfzeile = name
+        if pos.get("variant_number"):
+            artikel = t["artikel"].format(nr=esc(pos["variant_number"]))
+            kopfzeile = f"{name} · {artikel}" if name else artikel
+
+        # Druck: Hauptwert samt Schmueckung, Alternativen immer als Text.
+        haupt = self._druck_text(pos, tr, sprache, u["sides_map"]) or t["unbedruckt"]
+        druck = tpl.mit_alternativen(
+            self._decorate(deko, "print_sides", haupt),
+            [self._druck_text(a, tr, sprache, u["sides_map"])
+             for a in pos.get("print_alternatives") or [] if isinstance(a, dict)],
+            sprache)
+        klischee, faktor = self._cliche_for(pos)
+        if klischee > 0:
+            anzahl = max(int(faktor or 1), 1)
+            druck += "<br>" + t["klischee"].format(
+                preis=_geld(klischee / anzahl, sprache), n=anzahl,
+                klischees=t["klischee_1"] if anzahl == 1 else t["klischee_n"],
+                gesamt=_geld(klischee, sprache))
+
+        # Template-Werte; Alternativen als "Wert alternativ a, b".
+        beutel = " · ".join(self._build_template_specs(
+            pos, sprache, show_alternatives=True, alternativen=t["alternativ"])) or "–"
+
+        material, bepreist = self._angebot_materialien(pos, tr, sprache)
+
+        masse = []
+        if pos.get("width") or pos.get("length"):
+            masse.append(f"<b>{esc(masszahl(pos.get('width'))) or '-'} x "
+                         f"{esc(masszahl(pos.get('length'))) or '-'} mm</b>")
+        masse += self._build_extra_dims(pos)
+        format_html = " · ".join(masse) or "–"
+        if pos.get("width") or pos.get("length"):
+            format_html += f'<br><span class="k">{t["format_hinweis"]}</span>'
+
+        mengen = _angebotsmengen(pos)
+
+        def zelle(preis):
+            return _geld(preis, sprache) if preis and preis > 0 else "–"
+
+        if bepreist:
+            varianten = [v for v in pos.get("variants") or [] if isinstance(v, dict)]
+            preiszeilen = []
+            for beschriftung, schluessel, mit_vk in bepreist:
+                if mit_vk:
+                    zellen = [zelle(_variantenpreis(varianten, schluessel, m)) for m in mengen]
                 else:
-                    cost_display = '<span style="color: #9ca3af;">–</span>'
+                    zellen = [zelle(_staffelpreis(pos, m)) for m in mengen]
+                preiszeilen.append((t["preis_material"].format(material=beschriftung)
+                                    if beschriftung else t["preis"], zellen or ["–"]))
+        else:
+            preiszeilen = [(t["preis"], [zelle(_staffelpreis(pos, m)) for m in mengen] or ["–"])]
 
-            value_str = fmt_eur(value)
-            bg = "background: #f0fdf4;" if is_free else ""
-            bold = "font-weight: 600;" if combo.get("isAll") else ""
+        versand = [self._angebot_versand(einzel_label_der_menge(pos, index, m), u)
+                   for m in mengen] or ["–"]
+        kunden_artnr = str(pos.get("customer_article_number") or "").strip()
 
-            rows_html += f"""
-                <tr style="{bg}">
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; {bold}">{esc(label)}</td>
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right; font-family: monospace;">{value_str}</td>
-                    <td style="padding: 4px 6px; border-bottom: 1px solid #e5e7eb; text-align: right;">{cost_display}</td>
-                </tr>"""
+        return tpl.positionsblock(
+            titel=t["titel"].format(name=name),
+            posnr=t["pos"].format(nr=esc(pos.get("position_number") or index + 1)),
+            kopfzeile=kopfzeile,
+            eigenschaften=[(t["druck"], druck), (t["beutel"], beutel),
+                           (t["material"], material), (t["format"], format_html)],
+            mengen=[stueck(m, sprache) for m in mengen] or ["–"],
+            preiszeilen=preiszeilen,
+            versand=versand,
+            hinweis=t["kunden_artnr"].format(nr=esc(kunden_artnr)) if kunden_artnr else "",
+            sprache=sprache,
+        )
 
-        return f"""
-                <table style="width: 100%; border-collapse: collapse; font-size: 8px;">
-                    <thead>
-                        <tr style="background: #f3f4f6;">
-                            <th style="padding: 4px 6px; text-align: left; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">{t['kombination']}</th>
-                            <th style="padding: 4px 6px; text-align: right; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">{t['warenwert']}</th>
-                            <th style="padding: 4px 6px; text-align: right; font-weight: 600; border-bottom: 2px solid {primary}; font-size: 8px;">{t['transport']}</th>
-                        </tr>
-                    </thead>
-                    <tbody>{rows_html}</tbody>
-                </table>"""
+    def _druck_text(self, quelle: dict, translations: dict, sprache: str,
+                    sides_map: dict) -> str:
+        """"1-seitig / 2 Farben / Motiv: dm" - Seiten, Farbanzahl, Motiv wie in
+        `_build_item_specs`, ohne Schmueckung. Escaped; leer ohne Druck."""
+        from .templates import sales_quote as tpl
+
+        t = tpl.texte(sprache)
+        teile = []
+        seiten = quelle.get("print_sides")
+        if isinstance(seiten, str) and self._is_valid(seiten):
+            teile.append(esc(translations.get("print_sides_options", {}).get(seiten)
+                             or sides_map.get(seiten, seiten)))
+        farben = quelle.get("color_count")
+        if isinstance(farben, (str, int)) and farben and str(farben) != "0":
+            label = translations.get("color_count_options", {}).get(str(farben))
+            teile.append(esc(label) if label else f"{esc(farben)} {t['farben']}")
+        motiv = quelle.get("print_motif")
+        if isinstance(motiv, str) and motiv:
+            teile.append(f"{t['motiv']}: "
+                         f"{esc(self._tr_prop(translations, 'print_motif_options', motiv) or motiv)}")
+        return " / ".join(teile)
+
+    def _material_text(self, quelle: dict, translations: dict, mit_optik: bool = True) -> str:
+        """"HDPE 78 µ, transparent + PET 12 µ": Material mit Staerke, Optik
+        (``mit_optik``) und Verbund in einer Zeile. Escaped; leer ohne Material."""
+        roh = str(quelle.get("material") or "").strip()
+        text = ""
+        if roh:
+            text = esc(self._tr_prop(translations, "material_types", roh.lower()) or roh.upper())
+            if quelle.get("material_thickness"):
+                text += f" {esc(masszahl(quelle.get('material_thickness')))} µ"
+        optik = quelle.get("material_look")
+        if mit_optik and isinstance(optik, str) and optik:
+            optik = esc(self._tr_prop(translations, "material_look_options", optik) or optik)
+            text = f"{text}, {optik}" if text else optik
+        for verbund in quelle.get("compound_materials") or []:
+            if not isinstance(verbund, dict):
+                continue
+            stoff = str(verbund.get("material") or "").strip()
+            if stoff and verbund.get("thickness"):
+                stoff = esc(self._tr_prop(translations, "material_types", stoff.lower()) or stoff.upper())
+                text += f" + {stoff} {esc(masszahl(verbund.get('thickness')))} µ"
+        return text.strip()
+
+    def _angebot_materialien(self, pos: dict, translations: dict, sprache: str):
+        """Die Zeile "Materialeigenschaften" und die Materialien mit eigener
+        Preiszeile (CLAUDE.md 5.5i).
+
+        **Regel:** Ein Material (Schluessel Material + Staerke + Verbund, wie
+        ``variantenLabel`` in `purchase/inquiry/VariantsTable.js`) bekommt eine
+        eigene Preiszeile, sobald in ``variants`` mindestens eine Variante dieses
+        Materials einen ``selected_vk_per_1000`` traegt; solche Materialien stehen
+        in der Materialzeile je in einer eigenen Zeile. Eine
+        ``material_alternatives``-Alternative ohne jeden VK steht als Text
+        "alternativ ..." (eine inline, mehrere je Zeile). Optik-Alternativen
+        (gleiches Material, andere Optik) sind immer Text.
+
+        Gibt es bepreiste Materialien, steht das Hauptmaterial immer zuerst und
+        mit Preiszeile - ohne eigenen VK aus Staffeln und Basispreis. Liefert
+        ``(html, [(beschriftung, schluessel, mit_vk)])``; die Liste ist leer,
+        wenn keine Variante einen VK traegt (dann eine Zeile "Preis / 1.000").
+        """
+        from .templates import sales_quote as tpl
+
+        deko = pos.get("decorations") if isinstance(pos.get("decorations"), dict) else {}
+        varianten = [v for v in pos.get("variants") or [] if isinstance(v, dict)]
+        mit_vk = {_material_schluessel(v) for v in varianten
+                  if (_zahl(v.get("selected_vk_per_1000")) or 0) > 0}
+        haupt = self._material_text(pos, translations)
+        if haupt or deko.get("material"):
+            haupt = self._decorate(deko, "material", haupt).strip()
+        alternativen = [a for a in pos.get("material_alternatives") or [] if isinstance(a, dict)]
+
+        if not mit_vk:
+            return tpl.mit_alternativen(
+                haupt or "–", [self._material_text(a, translations) for a in alternativen],
+                sprache), []
+
+        schluessel = _material_schluessel(pos)
+        zeilen = [haupt or "–"]
+        bepreist = [(self._material_text(pos, translations, mit_optik=False), schluessel,
+                     schluessel in mit_vk)]
+        gezeigt = {schluessel}
+        als_text = []
+        for alternative in alternativen:
+            k = _material_schluessel(alternative)
+            text = self._material_text(alternative, translations)
+            if k in mit_vk and k not in gezeigt:
+                zeilen.append(text or "–")
+                bepreist.append((self._material_text(alternative, translations, mit_optik=False),
+                                 k, True))
+                gezeigt.add(k)
+            elif text and text not in zeilen and text not in als_text:
+                als_text.append(text)
+        # Bepreiste Materialien, die nur noch in den Varianten stehen.
+        for variante in varianten:
+            k = _material_schluessel(variante)
+            if k in mit_vk and k not in gezeigt:
+                text = self._material_text(variante, translations)
+                zeilen.append(text or "–")
+                bepreist.append((text, k, True))
+                gezeigt.add(k)
+        return tpl.mit_alternativen("<br>".join(zeilen), als_text, sprache), bepreist
+
+    def _angebot_versand(self, label: str, u: dict) -> str:
+        """Die Versandkosten einer Stueckzahl aus dem Transportrechner
+        (CLAUDE.md 5.5i). ``label`` ist die Einzelkombination der Position und
+        Menge (`transport_kombinationen.einzel_label_der_menge`).
+
+        * Kombination fehlt oder ist nicht fuers Angebot gewaehlt
+          (``selected_for_quote``): "–";
+        * Warenwert ab der Frei-Haus-Grenze: "frei Haus";
+        * gewaehlter Anbieter (``combo_selections[label].finalPrice``):
+          "Name: Betrag", mit "n Paletten" davor bei einem Paletten-Aufschlag;
+        * sonst Paketdienste wie im Dialog (`TransportResultCard`): bis zum
+          Hoechstgewicht je Anbieter n = Gewicht / Gewicht je Paket
+          (aufgerundet), "n Pakete", "Name: n × Einzelpreis";
+        * sonst der guenstigste Spediteur fuers Land ("ab Betrag"), sonst
+          "auf Anfrage".
+
+        Die Daten sind ungeprueft (AUDIT.md #74): Texte escaped, Zahlen
+        tolerant gelesen.
+        """
+        t, sprache, tcd, paket = u["t"], u["sprache"], u["tcd"], u["paket"]
+        kombis = tcd.get("combinations") if isinstance(tcd.get("combinations"), list) else []
+        stelle = next((i for i, k in enumerate(kombis)
+                       if isinstance(k, dict) and k.get("label") == label), None)
+        if stelle is None:
+            return "–"
+        gewaehlt = tcd.get("selected_for_quote")
+        if isinstance(gewaehlt, (list, tuple)) and stelle not in {
+                g for g in gewaehlt if isinstance(g, int) and not isinstance(g, bool)}:
+            return "–"
+        kombi = kombis[stelle]
+        if _preis(kombi.get("wert_eur")) >= u["schwelle"]:
+            return f'<span class="frei">{t["frei"]}</span>'
+
+        auswahl = (tcd.get("combo_selections") or {}).get(label) \
+            if isinstance(tcd.get("combo_selections"), dict) else None
+        if isinstance(auswahl, dict) and _preis(auswahl.get("finalPrice")) > 0:
+            zeilen = []
+            if _preis(auswahl.get("palette")) > 0:
+                n = _paletten_anzahl(auswahl)
+                zeilen.append(t["palette_1"] if n == 1 else t["palette_n"].format(n=n))
+            anbieter = esc(str(auswahl.get("baseName") or "").strip())
+            preis = _geld(_preis(auswahl.get("finalPrice")), sprache)
+            zeilen.append(f"{anbieter}: {preis}" if anbieter else preis)
+            return "<br>".join(zeilen)
+
+        ergebnisse = tcd.get("results") if isinstance(tcd.get("results"), list) else []
+        daten = _transport_daten(ergebnisse, label)
+        gewicht = _preis(kombi.get("gewicht_kg"))
+        hoechstens = _preis(paket.get("max_total_weight")) or 100
+        if paket.get("enabled") is not False and 0 < gewicht <= hoechstens:
+            angebote = []
+            for anbieter in paket.get("providers") or []:
+                if not isinstance(anbieter, dict):
+                    continue
+                einzeln = _preis(daten.get(anbieter.get("key")))
+                if einzeln <= 0:
+                    continue
+                anzahl = math.ceil(gewicht / (_preis(anbieter.get("max_per_parcel")) or 25))
+                angebote.append((esc(anbieter.get("name") or anbieter.get("key")), anzahl,
+                                 anzahl * einzeln))
+            if angebote:
+                def pakete(n):
+                    return t["paket_1"] if n == 1 else t["paket_n"].format(n=n)
+                if len({n for _, n, _ in angebote}) == 1:
+                    return "<br>".join([pakete(angebote[0][1])]
+                                       + [f"{name}: {_geld(summe, sprache)}"
+                                          for name, _, summe in angebote])
+                return "<br>".join(f"{name}: {_geld(summe, sprache)} ({pakete(n)})"
+                                   for name, n, summe in angebote)
+
+        guenstigster = self._find_cheapest_transport(
+            ergebnisse, label, u["laender"], _preis(paket.get("transport_min_threshold")))
+        if guenstigster:
+            return t["ab"].format(betrag=_geld(guenstigster, sprache))
+        return t["auf_anfrage"]
+
+    @staticmethod
+    def _transport_laender(tcd: dict, kunde: dict) -> list:
+        """Die Laenderschluessel der Spediteurspreise: das Land des
+        Transportrechners, sonst das der Rechnungsanschrift (Name oder
+        ISO-Code), sonst Deutschland - samt Aliassen (``be``/``bel`` ...)."""
+        land = tcd.get("country") if isinstance(tcd.get("country"), str) else ""
+        land = land.strip().lower()
+        if not land:
+            roh = str(((kunde or {}).get("billing_address") or {}).get("country") or "").strip()
+            land = (TRANSPORT_LAENDER_NAMEN.get(roh.lower())
+                    or ISO_ZU_TRANSPORT.get(country_code(roh) or "")
+                    or (roh[:2].lower() if roh else "de"))
+        return TRANSPORT_LAENDER_ALIASE.get(land, [land])
+
+    @staticmethod
+    def _angebot_land(kunde: dict, t: dict) -> str:
+        """Das Land fuer "Frei Haus {Land}": das der Rechnungsanschrift wie
+        eingetragen; Deutschland (auch als "DE" oder ohne Angabe) im Wortlaut
+        der Belegsprache. Roh, der Aufrufer escaped."""
+        roh = str(((kunde or {}).get("billing_address") or {}).get("country")
+                  or (kunde or {}).get("country") or "").strip()
+        if not roh or country_code(roh) == "DE":
+            return t["deutschland"]
+        return roh
 
     @staticmethod
     def _find_cheapest_transport(
         results: list, label: str, target_keys: list, min_threshold: float,
     ) -> Optional[float]:
-        """Find cheapest valid transport price for a combination"""
-        result_entry = None
-        for r in results:
-            if r.get("titel") == label:
-                result_entry = r
-                break
-
-        if not result_entry:
-            return None
-
+        """Der guenstigste gueltige Spediteurspreis einer Kombination fuers Land
+        (``target_keys``); Preise unter ``min_threshold`` zaehlen nicht."""
+        prov_data = _transport_daten(results, label)
         cheapest = None
-        prov_data = result_entry.get("daten", [{}])[0] if result_entry.get("daten") else {}
         for prov_val in prov_data.values():
             if not isinstance(prov_val, dict):
                 continue
             for tk in target_keys:
-                raw = prov_val.get(tk)
-                if not raw:
-                    continue
-                cleaned = re.sub(r'[^\d.,]', '', str(raw)).replace(',', '.')
-                try:
-                    price = float(cleaned)
-                except ValueError:
-                    continue
+                price = _preis(prov_val.get(tk))
                 if price <= 0:
                     continue
                 if min_threshold > 0 and price < min_threshold:
                     continue
                 if cheapest is None or price < cheapest:
                     cheapest = price
-
         return cheapest
 
     # =====================================================================
@@ -1779,7 +1843,7 @@ class PDFService:
             beschreibung = [f"<div>{name}</div>"] if name else []
             specs = self._build_item_specs(
                 item, translations, sprache, finish_map, sides_map,
-                include_delivery_time=False, show_alternatives=False,
+                show_alternatives=False,
             )
             beschreibung += [f"<div>{spec}</div>" for spec in specs]
             bloecke = ["".join(beschreibung)]
@@ -1970,7 +2034,7 @@ class PDFService:
             beschreibung = [f"<div>{name}</div>"] if name else []
             specs = self._build_item_specs(
                 pos, translations, sprache, finish_map, sides_map,
-                include_delivery_time=False, show_alternatives=False,
+                show_alternatives=False,
                 include_weight=False,
             )
             beschreibung += [f"<div>{spec}</div>" for spec in specs]
@@ -2253,7 +2317,7 @@ class PDFService:
         reduziert = {feld: position.get(feld) for feld in self.PICKLISTE_SPEC_FELDER}
         return self._build_item_specs(
             reduziert, translations, "de", self._get_finish_map("de"), self._get_sides_map("de"),
-            include_delivery_time=False, show_alternatives=False, include_weight=False,
+            show_alternatives=False, include_weight=False,
         )
 
     def generate_picklist_html(self, items: list, kontext: dict = None) -> str:
@@ -2410,7 +2474,7 @@ class PDFService:
             if quelle:
                 specs = self._build_item_specs(
                     quelle, translations, "de", finish_map, sides_map,
-                    include_delivery_time=False, show_alternatives=False,
+                    show_alternatives=False,
                     include_weight=False,
                 )
                 zeilen += [f"<div>{spec}</div>" for spec in specs]

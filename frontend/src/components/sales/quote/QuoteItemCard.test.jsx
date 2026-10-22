@@ -72,3 +72,41 @@ describe('QuoteItemCard – Notiz für den Lieferanten', () => {
     expect(onUpdateItem).toHaveBeenCalledWith(0, 'notes', 'Kartons mit Trennwänden');
   });
 });
+
+// Hinweis auf der Angebotsseite (`pdfHinweis`, CLAUDE.md §5.5i): Stückzahlen
+// ohne VK stehen im Angebots-PDF mit einem Strich.
+describe('QuoteItemCard – Hinweis auf Staffeln ohne VK', () => {
+  const mitStaffeln = { ...POSITION, staffed_prices: [{ quantity: 10000 }, { quantity: 30000 }] };
+
+  it('nennt die Staffel ohne Preis', () => {
+    zeigen({ item: mitStaffeln, editing: false, pdfHinweis: true });
+    expect(screen.getByTestId('quote-pdf-ohne-preis-0'))
+      .toHaveTextContent('Staffel 30.000 Stk ohne VK – erscheint im PDF mit Strich');
+  });
+
+  it('nennt bei Materialzeilen das Material', () => {
+    const item = { ...POSITION, material: 'hdpe', material_thickness: 78, variants: [
+      { material: 'hdpe', material_thickness: 78, quantity: 10000, selected_vk_per_1000: 24 },
+      { material: 'hdpe', material_thickness: 78, quantity: 20000 },
+    ] };
+    zeigen({ item, editing: false, pdfHinweis: true, resolveProperty: (wert) => wert.toUpperCase() });
+    expect(screen.getByTestId('quote-pdf-ohne-preis-0'))
+      .toHaveTextContent('Staffel 20.000 Stk (HDPE 78 µ) ohne VK');
+  });
+
+  it('folgt beim Bearbeiten dem Formular', () => {
+    zeigen({ item: mitStaffeln, editItem: { ...mitStaffeln, staffed_prices: [{ quantity: 10000 }] },
+      editing: true, pdfHinweis: true });
+    expect(screen.queryByTestId('quote-pdf-ohne-preis-0')).toBeNull();
+  });
+
+  it('fehlt ohne den Schalter (AB-Detailseite)', () => {
+    zeigen({ item: mitStaffeln, editing: false });
+    expect(screen.queryByTestId('quote-pdf-ohne-preis-0')).toBeNull();
+  });
+
+  it('fehlt, wenn jede Stückzahl einen Preis hat', () => {
+    zeigen({ item: POSITION, editing: false, pdfHinweis: true });
+    expect(screen.queryByTestId('quote-pdf-ohne-preis-0')).toBeNull();
+  });
+});

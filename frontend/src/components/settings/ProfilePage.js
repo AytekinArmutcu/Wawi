@@ -30,6 +30,10 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
   const [signatur, setSignatur] = useState('');
   // Die Anrede steht in der Unterschrift des Mahnbriefs (CLAUDE.md §5.6c).
   const [anrede, setAnrede] = useState('');
+  // Durchwahl und Funktion stehen im Kopf und in der Unterschrift des
+  // Angebots-PDFs (CLAUDE.md §5.5i).
+  const [durchwahl, setDurchwahl] = useState('');
+  const [funktion, setFunktion] = useState('');
   useEffect(() => {
     if (!user?.id) return;
     let abgebrochen = false;
@@ -39,6 +43,8 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
         setEmail(res.data?.email || '');
         setSignatur(res.data?.email_signature || '');
         setAnrede(res.data?.salutation || '');
+        setDurchwahl(res.data?.phone || '');
+        setFunktion(res.data?.job_title || '');
       })
       .catch(() => { /* Ohne Adresse bleibt das Feld leer - kein Grund fuer einen Fehler. */ });
     return () => { abgebrochen = true; };
@@ -57,10 +63,14 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
         first_name: profileForm.first_name,
         last_name: profileForm.last_name,
         email_signature: signatur.trim() ? signatur : null,
-        salutation: anrede || null
+        salutation: anrede || null,
+        phone: durchwahl.trim() || null,
+        job_title: funktion.trim() || null
       });
       setSignatur(res.data?.email_signature || '');
       setAnrede(res.data?.salutation || '');
+      setDurchwahl(res.data?.phone || '');
+      setFunktion(res.data?.job_title || '');
       if (onUserUpdate) onUserUpdate({ first_name: profileForm.first_name, last_name: profileForm.last_name });
       toast({ title: "Erfolg", description: "Profil gespeichert" });
     } catch (error) {
@@ -166,21 +176,51 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
                 />
               </div>
             </div>
-            <div>
-              <label className="form-label" htmlFor="profile-salutation">Anrede</label>
-              <select
-                id="profile-salutation"
-                value={anrede}
-                onChange={(e) => setAnrede(e.target.value)}
-                className="w-full border border-gray-300 rounded-md px-3 py-2"
-                data-testid="profile-salutation"
-              >
-                <option value="">–</option>
-                {SALUTATIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-              </select>
-              <p className="text-xs text-gray-500 mt-1">
-                Steht in der Unterschrift des Mahnbriefs („Frau N. Muster“); ohne Anrede Vor- und Nachname.
-              </p>
+            <div className="grid grid-cols-3 gap-4">
+              <div>
+                <label className="form-label" htmlFor="profile-salutation">Anrede</label>
+                <select
+                  id="profile-salutation"
+                  value={anrede}
+                  onChange={(e) => setAnrede(e.target.value)}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2"
+                  data-testid="profile-salutation"
+                >
+                  <option value="">–</option>
+                  {SALUTATIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                </select>
+                <p className="text-xs text-gray-500 mt-1">
+                  Steht in der Unterschrift des Mahnbriefs („Frau N. Muster“); ohne Anrede Vor- und Nachname.
+                </p>
+              </div>
+              <div>
+                <label className="form-label" htmlFor="profile-phone">Telefon (Durchwahl)</label>
+                <Input
+                  id="profile-phone"
+                  value={durchwahl}
+                  onChange={(e) => setDurchwahl(e.target.value)}
+                  maxLength={40}
+                  placeholder="+49 451 880523-14"
+                  data-testid="profile-phone"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Steht im Kopf des Angebots-PDFs; leer = Telefon aus den Firmendaten.
+                </p>
+              </div>
+              <div>
+                <label className="form-label" htmlFor="profile-job-title">Funktion</label>
+                <Input
+                  id="profile-job-title"
+                  value={funktion}
+                  onChange={(e) => setFunktion(e.target.value)}
+                  maxLength={60}
+                  placeholder="Verkauf / Sales"
+                  data-testid="profile-job-title"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Steht in der Unterschrift des Angebots-PDFs hinter dem Namen.
+                </p>
+              </div>
             </div>
             <div>
               <label className="form-label" htmlFor="profile-email-signature">E-Mail-Signatur</label>

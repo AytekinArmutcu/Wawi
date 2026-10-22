@@ -96,6 +96,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Nettobetrag der Bestellung aus einer Stelle, Nachproduktion rechnet mit dem EK – 2026-10-21
 - Laufzettel-PDF nach der Word-Vorlage: A4 hoch, schwarz-weiß, Betreuer, NK, SIP aus den Bestellungen – 2026-10-21
 - Boxen je Lieferung im Produktionsplan, Pickliste-PDF nach dem Aufbau der Belege – 2026-10-21
+- Angebots-PDF nach dem Muster: Bearbeiter, Brief, Block je Position mit Materialalternativen und Versandkosten je Stückzahl, keine Summen, Bedingungen auf Seite 2 – 2026-10-21
 
 ---
 

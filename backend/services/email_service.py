@@ -270,6 +270,16 @@ def anrede(kunde, empfaenger_emails, language: str = "de", *, interne=()) -> str
         kunde, empfaenger_emails, interne=interne, stammfelder=KUNDEN_STAMMADRESSEN))
 
 
+def anrede_fuer(person, language: str = "de") -> str:
+    """Die Anrede an eine bekannte Person (Kunde oder Ansprechpartner),
+    HTML-sicher, ohne Komma - dieselben Formen und dieselbe Regel wie
+    :func:`anrede`, nur ohne den Umweg ueber die Empfaengeradressen. Das
+    Angebots-PDF (CLAUDE.md 5.5i) kennt keinen Empfaenger. Ohne Anrede
+    Frau/Herr oder ohne Nachnamen die neutrale Form."""
+    formen = ANREDEN.get(language) or ANREDEN["de"]
+    return _anrede_aus(formen, person if isinstance(person, dict) else None)
+
+
 def anrede_lieferant(lieferant, empfaenger_emails, language: str = "de", *, interne=()) -> str:
     """Die Anrede der Einkaufsanfrage und der Bestellung, HTML-sicher, **mit**
     Komma (CLAUDE.md 5.9c, „Einkaufsanfrage und Bestellung“).

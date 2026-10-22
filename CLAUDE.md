@@ -329,6 +329,9 @@ Vier Wege führen zu einem `sales_quote` — drei Konvertierungen und seit
 | **Aus Lagerware** | derselbe `POST /sales-quotes`, Position mit `is_stock_item` (§5.5c) |
 | **Mehrere Angebote zusammenführen** | `POST /sales-quotes/combine` (§5.1c) |
 
+Das PDF des Angebots (Aufbau, Materialalternativen, Versandkosten je
+Stückzahl, Preisgültigkeit 10 Tage) steht in §5.5i.
+
 Die Varianten der Einkaufsanfrage (je Material und Staffel, mit Lieferant und EK),
 die der Hauptweg ins Angebot mitbringt, folgen beim Speichern ihren Staffeln
 (`purchase/inquiry/variantenZuStaffeln`, seit 2026-10-13): eine gestrichene
@@ -1811,6 +1814,203 @@ aus dem Kunden, KW aus Laufzettel und Bestellung, Warennummer mit
 Buchstaben), `test_ab_preis_je_1000`, `test_betrag_eine_quelle`,
 `test_frachtkosten`, `test_fracht_uebersetzt`, `test_pdf_escaping`.
 
+### 5.5i Angebots-PDF
+
+Seit 2026-10-21 folgt `GET /api/sales-quotes/{id}/pdf` dem Muster der
+Betreiberin; alle Entscheidungen sind mit dem Betreiber abgestimmt. Vorher:
+Positionstabelle mit Gesamtpreisen, Variantentabelle, Klischee- und
+Frachtzeile, Kombinationstabelle des Transportrechners, Summen. Vorlage
+`services/templates/sales_quote.py`, gebaut von
+`PDFService.generate_sales_quote_html(quote, kunde, language,
+business_rules, kontext)`; den Kontext lädt
+`routes/helpers/angebot_pdf.angebot_pdf_kontext`. Abruf und Mailanhang
+bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
+`belegsprache`, Mailanhang in der Mailsprache), weiter über
+`generate_pdf_bytes` und `inline_pdf`.
+
+**Aufbau** (A4 hoch, de/en/tr; alle festen Texte einmal in
+`sales_quote.LANG`, deutsch wörtlich wie abgestimmt, EN/TR vom Entwickler
+übersetzt – nicht ohne Rücksprache umformulieren):
+
+1. **Kopf** wie die AB: Logo rechts oben (Running Element, auf jeder Seite),
+   unterstrichene Absenderzeile, Rechnungsanschrift (`_format_customer`).
+   Rechts daneben mit senkrechter Linie „Bearbeiter“, „Angebots-Nr.“
+   (Markenfarbe, fett), „Angebotsdatum“, dann „Tel.“ (Durchwahl des
+   Anlegers, sonst Firmentelefon), „Fax“ (Firma), „E-Mail“ (des Anlegers,
+   sonst der Firma). Der Anleger kommt über `created_by` (ID, Altbestand
+   über die E-Mail-Adresse, wie die Unterschrift im Mahnbrief §5.6c); ein
+   pseudonymisierter Zugang zählt nicht (dann stehen die Firmendaten).
+2. **Brief:** „{Anrede},“ und „vielen Dank für Ihre Anfrage. Wir unterbreiten
+   Ihnen gemäß unserer AGB’s (siehe {AGB-Adresse}) folgendes freibleibendes
+   Angebot:“. Ohne AGB-Adresse entfällt der Klammerzusatz. Die Anrede hat die
+   Formen der Kundenmail (§5.9c) über `email_service.anrede_fuer(person)`:
+   persönlich bei Anrede Frau/Herr und Nachnamen, sonst „Sehr geehrte Damen
+   und Herren“. Angesprochen ist ein am Angebot eindeutig auflösbarer
+   Ansprechpartner (nur Altbestand: `contact_person_id`, sonst
+   `contact_person` als Name), sonst der Kunde
+   (`angebot_pdf.angesprochene_person`). Das PDF kennt keinen Empfänger,
+   Knopf und Mailanhang sprechen deshalb gleich an.
+3. **Referenzzeile:** „Ihre KD-Nr“ (`customer_number`) und „Ihre Anfrage“:
+   `customer_reference` am Angebot, sonst die Referenz des Laufzettels zum
+   Angebot (§5.13), sonst „–“. Das Angebot hat das Feld im Modell nicht und
+   keine Eingabe dafür – heute greift praktisch nur der Laufzettel.
+4. **Je Position ein Block** „Angebot für {Produktname}“ (grauer Titel, Name
+   übersetzt wie bisher), darunter die Tabelle mit grauer Beschriftungsspalte;
+   Titel und Block bleiben zusammen auf einer Seite (`page-break-inside:
+   avoid`). Zeilen:
+   - „Pos. n“ | „{Produktname} · Artikel {variant_number}“.
+   - **Druckeigenschaften:** Seiten / Farbanzahl / „Motiv: …“ wie
+     `_build_item_specs` (Beschriftungen aus den Produkteinstellungen), die
+     Schmückung `decorations.print_sides` hinter dem Hauptwert; ohne Druck
+     „unbedruckt“. `print_alternatives` als Text: eine inline „… alternativ
+     …“, mehrere je in einer eigenen Zeile. Mit Klischee (`_cliche_for`) eine
+     zweite Zeile „Klischeekosten pro Farbe: {je Platte} × {n} Klischee(s) =
+     **{Gesamt}** (einmalig)“.
+   - **Beuteleigenschaften:** alle Template-Werte als „**Label:** Wert“, mit
+     „ · “ verbunden (`template_renderer`, Bedingungen und Instanzen wie
+     bisher). Template-Alternativen als „Wert alternativ a, b“: der Renderer
+     nimmt dafür `alternativen=` (`format_template_value`,
+     `build_template_specs(_html)`); ohne den Parameter bleibt es für alle
+     anderen Aufrufer „(Alt: …)“. Leer „–“.
+   - **Materialeigenschaften:** Hauptmaterial wie `_build_item_specs`
+     (Material, Stärke µ, Optik, Verbund „+ PET 12 µ“ in derselben Zeile),
+     Schmückung `decorations.material` dahinter.
+   - **Format:** „**{Breite} x {Länge} mm**“ · weitere Maße
+     (`_build_extra_dims`), darunter klein „Breite x Länge“.
+   - **Stückzahl:** Spalten = Vereinigung aus `quantity`,
+     `staffed_prices[].quantity` und `variants[].quantity`, aufsteigend; mehr
+     als vier stehen in einem weiteren Spaltenblock darunter (Stückzahl,
+     Preise und Versand wiederholt, `SPALTEN_JE_BLOCK`).
+   - **Preis / 1.000** (eine oder mehrere Zeilen, siehe Regel unten),
+     fehlender Preis „–“.
+   - **Versandkosten** je Stückzahl (siehe unten).
+   - „Ihre Art-Nr.: {customer_article_number}“, nur wenn gesetzt.
+5. **Keine Summen** (kein Netto, keine MwSt, kein Gesamtbetrag). Darunter
+   mittig fett „Alle aufgeführten Preise verstehen sich zzgl. der gesetzlichen
+   Mehrwertsteuer!“; beim steuerfreien Kunden (`utils/tax.resolve_tax_case`)
+   „Alle aufgeführten Preise sind Nettopreise; {Befreiungsgrund}.“ (auf
+   EN/TR der neutrale Satz, `sales_quote.steuerhinweis`). Dann „Bemerkungen“
+   aus `notes` (escaped, Umbrüche).
+6. **Seite 2** (`page-break-before`), „Liefer- und Zahlungsbedingungen“:
+
+   | Zeile | Quelle |
+   |---|---|
+   | Lieferung | „**Unfrei** – Frei Haus {Land} ab {Grenze} netto Warenwert“; Land der Rechnungsanschrift wie eingetragen, Deutschland (auch „DE“ oder leer) im Wortlaut der Sprache; Grenze `utils/pricing.frei_haus_schwelle` (die Regel von `load_frei_haus_schwelle`) |
+   | Lieferzeit | „ca. {von}–{bis} Wochen nach Auftragserhalt“ über `utils/liefertermine.lieferzeit_spanne` (Positionen); nur ein Wert „ca. n Wochen …“, ohne Angabe „nach Vereinbarung“ |
+   | Preisgültigkeit | „aktuell {N} Tage (bis {Datum})“, siehe unten |
+   | Zahlungsbedingung | `helpers/business.zahlungsart_text` aus `payment_terms` des Angebots, sonst des Kunden (die Regel der AB), leer „–“ |
+
+   Dann „**Wir liefern gemäß folgender Mengentoleranzregelungen:**“ mit drei
+   Punkten aus `utils/mengentoleranz` (Grenze und Prozente wie AB und
+   Wareneingang) und dem Satz zur Unterlieferung, Trennlinie, „Bei Fragen und
+   Wünschen …“, „mit freundlichen Grüßen“, fett der Firmenname
+   (`company_info["name"]`, mit Rechtsform wie im Mahnbrief), darunter
+   „{Anleger} – {Funktion}“ (ohne Funktion nur der Name, ohne Anleger nur die
+   Firma).
+7. **Fußzeile** `invoice.fusszeile` als Running Element, wie die AB.
+
+**Regel für Materialalternativen** (abgestimmt, `PDFService._angebot_materialien`):
+
+> Ein Material (Schlüssel Material + Stärke + Verbund, wie `variantenLabel` in
+> `purchase/inquiry/VariantsTable.js`) bekommt eine eigene Preiszeile, sobald
+> in `variants` mindestens eine Variante dieses Materials einen
+> `selected_vk_per_1000` trägt; solche Materialien stehen in der Materialzeile
+> je in eigener Zeile. Eine `material_alternatives`-Alternative ohne jeden VK
+> steht als Text „alternativ {Material Stärke µ, Optik, Verbund}“ (eine
+> inline, mehrere je Zeile). Druck-, Optik- und Template-Alternativen sind
+> immer Text.
+
+- Trägt keine Variante einen VK: eine Zeile „Preis / 1.000:“ aus
+  `staffed_prices[].price_per_1000`, für die Basismenge der Preis der
+  Position (`approved_price_per_1000` ohne Varianten, also
+  `sales_price_per_1000` vor `price_per_1000` – im EA-Pfad steht dort der EK,
+  §5.1b).
+- Sonst je bepreistem Material „Preis / 1.000 {Material}:“ mit dem VK der
+  Variante je Menge (bei mehreren Varianten desselben Materials und derselben
+  Menge – je Lieferant eine – die erste mit VK). Das **Hauptmaterial** steht
+  dann immer zuerst; trägt es selbst keinen VK, kommen seine Preise aus
+  Staffeln und Basispreis. Bepreiste Materialien, die nur noch in den
+  Varianten stehen, kommen danach.
+- Eine Alternative mit demselben Schlüssel wie ein schon gezeigtes Material
+  (nur andere Optik) ist Text. Ohne Materialnamen (Varianten ohne Material aus
+  „Position hinzufügen“, §5.1b) lautet die Zeile „Preis / 1.000:“.
+
+**Versandkosten je Stückzahl** (`PDFService._angebot_versand`): die
+Kombination des Transportrechners für genau diese Position und Menge,
+gefunden über ihre Beschriftung aus
+`transport_kombinationen.einzel_label_der_menge` (dieselbe, mit der
+`kombinationen` sie bildet und unter der der Dialog die Ergebnisse
+speichert; nicht als Text nachgebaut).
+
+| Fall | Zelle |
+|---|---|
+| keine Rechnerdaten, keine Kombination oder nicht in `selected_for_quote` | „–“ |
+| `wert_eur` ≥ Frei-Haus-Grenze | „frei Haus“ (grün, fett) |
+| `combo_selections[label].finalPrice` > 0 | „{baseName}: {Betrag}“, davor „n Paletten“ bei `palette` > 0 (Anzahl aus `paletteKey` „…-2xeuropalette“, sonst 1) |
+| Paketversand (`parcel_shipping.enabled` nicht `false`, 0 < `gewicht_kg` ≤ `max_total_weight`, je Anbieter aus `providers` mit Preis in `results[titel==label].daten[0][key]`) | „n Paket(e)“, je Anbieter „{Name}: {n × Einzelpreis}“, n = Gewicht / `max_per_parcel` aufgerundet (wie `TransportResultCard`); bei verschiedener Anzahl je Anbieter „{Name}: {Betrag} (n Pakete)“ |
+| sonst der günstigste Spediteur fürs Land (`_find_cheapest_transport`, Länderschlüssel aus dem Rechner, sonst der Rechnungsanschrift, auch als ISO-Code) | „ab {Betrag}“ |
+| sonst | „auf Anfrage“ |
+
+- Ohne gepflegte `parcel_shipping` gilt die Vorgabe des Dialogs
+  (`transport_kombinationen.PAKETVERSAND_VORGABE`, gespiegelt aus
+  `DEFAULT_PARCEL_RULES` in `transportConstants.js`).
+- Die Daten sind ungeprüft (AUDIT.md #74): Texte escaped, Beträge über
+  `_preis` wie `pp` im Browser, kaputte Listen werden übersprungen.
+- Beträge in den Spalten über `betrag(wert, sprache)` in einem `<span
+  class="geld">` ohne Umbruch.
+- `transport_costs` am Angebot und die Summen am Beleg (`recalculate_totals`,
+  Fracht, Klischee) bleiben unverändert und laufen in die Folgebelege; nur
+  das Angebots-PDF zeigt sie nicht mehr.
+
+**Preisgültigkeit 10 Tage** (`utils/preisgueltigkeit`, Konstante `TAGE`):
+ohne `valid_until` am Angebot gilt Angebotsdatum + 10 Tage; ein gesetztes
+`valid_until` (`PUT /sales-quotes/{id}`) geht vor. Vorher 30 Tage, gerechnet
+ab dem **Abruf** des PDFs – jedes erneute Öffnen verschob die Frist. Keine
+Anlage (Formular, Konvertierungen, Schnellanlage, Kopie) schreibt
+`valid_until`; die Frist steht deshalb nur an dieser einen Stelle.
+
+**Neue Felder:**
+
+| Feld | wo | Regel |
+|---|---|---|
+| `phone` „Telefon (Durchwahl)“ | `User`, Profilseite | Text ≤ 40 (`auth.MAX_DURCHWAHL`), außen bereinigt, leer → `None`, sonst 422 |
+| `job_title` „Funktion“ | `User`, Profilseite | Text ≤ 60 (`auth.MAX_FUNKTION`), wie oben |
+| `terms_url` „AGB-Adresse“ | `CompanySettings`/`CompanySettingsCreate`, Einstellungen → Unternehmen → Kontaktdaten | Text ≤ 200, `https://…` oder nackte Domain mit Pfad, außen bereinigt, leer → `None` (`models/settings.pruefe_agb_adresse`); nicht in `oeffentlich.OEFFENTLICHE_FELDER` |
+
+- Durchwahl und Funktion setzt **nur** der Nutzer selbst über `PATCH
+  /users/me` (`auth._profiltext_eingabe`), wie Anrede und Signatur – nicht
+  `UserUpdate`, nicht das Mitarbeiterformular. `loeschen.mitarbeiter_pseudonym`
+  leert beide; die Auskunft gibt `users` ganz heraus.
+- `set_company_info` führt `terms_url` escaped mit.
+
+**Oberfläche:** Auf der Angebots-Detailseite (`QuoteItemCard` mit
+`pdfHinweis`, nicht auf der AB) steht unter Staffeln und Artikeln
+„Staffel 30.000 Stk (Material) ohne VK – erscheint im PDF mit Strich“, wenn
+eine Stückzahl im PDF ohne Preis stünde (`sales/quote/pdfStaffeln.js`, Spiegel
+der Regel oben nur für den Hinweis; beim Bearbeiten aus dem Formular).
+
+**Entfallen:** `_render_position_row`, `_render_cliche_row`,
+`_render_transport_row`, `_build_staffed_qty_html`, `_render_variants_table`,
+`_build_variant_material_desc`, `_build_transport_table_html`,
+`_append_delivery_time_spec` samt Parameter `include_delivery_time`, die
+eigene Fußzeile des Angebots und die Wörter der Kombinationstabelle in
+`FRACHT_TEXTE`.
+
+Tests: `tests/test_angebot_pdf.py` (Aufbau und Reihenfolge, keine Summen,
+Beschriftungen je Sprache, Druck mit Schmückung und Alternativen, Klischee
+mit Faktor, Template-Alternativen und der unveränderte Renderer, Format,
+Kunden-Artikelnummer, die Materialregel in allen Fällen, Preiszeilen und
+Striche, mehr als vier Stückzahlen, jede Versandzelle samt Paketvorgabe und
+Land, Kombinationen wie der Rechner, Steuerfall, Bedingungen,
+Preisgültigkeit, Bearbeiter mit und ohne Durchwahl/Funktion, AGB-Adresse,
+Anrede, Escaping aller Nutzerwerte samt `transport_calculation_data`;
+Modelle, Prüfungen, Pseudonym, `frei_haus_schwelle`; Sucher; API:
+`PATCH /users/me`, AGB-Adresse, PDF-Text über PyPDF2 in de/en),
+`test_belegbetraege`, `test_betrag_eine_quelle`, `test_fracht_uebersetzt`,
+`test_transport_frei_haus`, `test_pdf_escaping`, `test_pdf_transport`;
+Frontend `sales/quote/pdfStaffeln.test.js`, `QuoteItemCard.test.jsx`,
+`settings/ProfilePage.test.jsx`, `company-settings/ContactSection.test.jsx`.
+
 ### 5.6 Umsatzsteuer, Rechnungs-PDF und E-Rechnung
 
 **Ein Weg, ein Dokument:** `GET /api/invoices/{id}/pdf` liefert das Rechnungs-PDF
@@ -2172,17 +2372,18 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
 
 - **Angebot und Auftragsbestätigung rechnen sie mit** (seit 2026-09-18).
   `recalculate_totals` nimmt sie als Parameter, alle zehn Aufrufer in
-  `sales.py`/`purchase.py` reichen sie durch. Auf beiden PDFs steht sie als
+  `sales.py`/`purchase.py` reichen sie durch. Auf dem AB-PDF steht sie als
   **Position in der Artikeltabelle**, nicht neben der Summe; vorher stand sie
-  auf dem AB-PDF zwischen Steuer und Gesamtbetrag, ohne addiert zu werden — der
-  gedruckte Beleg ging sichtbar nicht auf. Die Auswahltabelle des Angebots
-  bleibt daneben: sie ist die Herleitung, die Zeile die Forderung.
-  **Ihre Daten sind ungeprüft** — `transport_calculation_data` ist ein freies
-  dict und über `PUT /sales-quotes/{id}` beschreibbar. `_build_transport_table_html`
-  escaped deshalb jeden Text und liest Beträge über `zahl()` (seit 2026-09-25,
-  AUDIT.md #74). Vorher ließ ein `<style>` im Kombinationsnamen die ganze
-  Positionstabelle aus dem PDF verschwinden, und ein Text als Warenwert war ein
-  500.
+  dort zwischen Steuer und Gesamtbetrag, ohne addiert zu werden — der
+  gedruckte Beleg ging sichtbar nicht auf. Das **Angebots-PDF** führt seit
+  2026-10-21 weder Frachtzeile noch Summen, sondern Versandkosten je
+  Stückzahl aus dem Transportrechner (§5.5i); der Betrag am Beleg bleibt.
+  **Die Rechnerdaten sind ungeprüft** — `transport_calculation_data` ist ein
+  freies dict und über `PUT /sales-quotes/{id}` beschreibbar. Das Angebots-PDF
+  escaped deshalb jeden Text und liest Beträge tolerant (`pdf_service._preis`,
+  seit 2026-09-25, AUDIT.md #74). Vorher ließ ein `<style>` im
+  Kombinationsnamen die ganze Positionstabelle aus dem PDF verschwinden, und
+  ein Text als Warenwert war ein 500.
 - **Die AB rechnet beim Lesen nicht nach**, anders als das Angebot: ihr
   gespeicherter Betrag ist der angezeigte. Wer auf der Detailseite Positionen
   ändert, muss die Fracht deshalb mitführen — `OrderConfirmationDetailPage`
@@ -3331,6 +3532,9 @@ reine Funktion). Persönlich nur bei **genau einem** externen Empfänger:
   neutrale Form, auch wenn der Kunde selbst eine hat: die Adresse gehört dem
   Ansprechpartner.
 - Der Nachname wird escaped (`_e`).
+- **Das Angebots-PDF** (§5.5i) spricht mit denselben Formen an, über
+  `anrede_fuer(person, sprache)` ohne Empfänger: den Kunden, oder einen am
+  Angebot eindeutig auflösbaren Ansprechpartner.
 - **Gespeichert** als `salutation` an `ContactPerson`/`ContactPersonCreate`
   (`models/common.Anrede`, auch beim Lieferanten vorhanden, dort ohne
   Oberfläche) und an `Customer`/`CustomerCreate` (`PUT /customers/{id}`
@@ -4329,7 +4533,8 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   schrieben dieselbe Datei, und bei einem Verbindungsabbruch blieb das PDF
   liegen. `generate_pdf` gibt es nicht mehr; `tests/test_pdf_aufraeumen.py`
   sucht nach jeder Datei-Variante.
-  Betroffen sind Angebot, AB, Bestellung, Laufzettel, Rechnung, Gutschrift,
+  Betroffen sind Angebot (Aufbau seit 2026-10-21 nach dem Muster, §5.5i),
+  AB, Bestellung, Laufzettel, Rechnung, Gutschrift,
   Mahnung (der Brief des Mahnlaufs, §5.6c), Lieferschein und die Pickliste.
   Der Lieferschein baute sein HTML
   bis 2026-10-20 als einziger Beleg selbst in der Route und rief `weasyprint`
@@ -4457,17 +4662,21 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (samt Varianten-VK), AB, Bestellung, Gutschrift und Laufzettel
   `{wert:.2f} €` („1234.50 €“) und die Mahnung „1,234.50 EUR“; nur die
   Rechnung war deutsch (`money_de`). Klischee- und Frachtzeile nehmen dafür
-  `sprache`. Die Gutschrift schreibt seit 2026-10-20 wie die Rechnung
+  `sprache`. Das Angebot (§5.5i) schreibt Preise, Klischee und Versandkosten
+  über `pdf_service._geld` (`betrag` ohne Umbruch). Die Gutschrift schreibt seit 2026-10-20 wie die Rechnung
   „1.234,50 EUR“ (`money_de`, mit Minus über `credit_note.minus_betrag`, §5.6d). `tests/test_belegbetraege.py` sucht nach jedem neuen
   `:.2f}` vor €, dem Escape `\u20ac` oder „EUR“ in den Belegvorlagen.
-- **Frachtzeile und Transporttabelle des Angebots sind übersetzt**
-  (`pdf_service.FRACHT_TEXTE`, de/en/tr, seit 2026-09-28). Die AB gibt es
-  seit 2026-10-21 ebenfalls in de/en/tr (§5.5h); ihre Frachtzeile nennt die
-  Fracht wie der Lieferschein, übersetzt über `frachtbezeichnung(…, sprache)`
-  (Texte ebenfalls in `FRACHT_TEXTE`). Beide PDFs nehmen beim Knopf seit
-  2026-10-21 die Kundensprache, überschreibbar per `?language=`
+- **Versandkosten des Angebots und Frachtzeile der AB sind übersetzt**
+  (seit 2026-09-28). Das Angebot (§5.5i) führt seit 2026-10-21 statt
+  Frachtzeile und Transporttabelle Versandkosten je Stückzahl, Wörter in
+  `templates/sales_quote.LANG`. Die AB gibt es seit 2026-10-21 ebenfalls in
+  de/en/tr (§5.5h); ihre Frachtzeile nennt die Fracht wie der Lieferschein,
+  übersetzt über `frachtbezeichnung(…, sprache)` (Texte in
+  `pdf_service.FRACHT_TEXTE`). Beide PDFs nehmen beim Knopf seit 2026-10-21
+  die Kundensprache, überschreibbar per `?language=`
   (`ab_pdf.belegsprache`), der Mailanhang die Sprache der Mail.
-  `tests/test_fracht_uebersetzt.py`, `tests/test_ab_pdf.py`.
+  `tests/test_fracht_uebersetzt.py`, `tests/test_ab_pdf.py`,
+  `tests/test_angebot_pdf.py`.
 - **Die AB zeigt „Preis/1.000“ wie Angebot und Rechnung** (seit 2026-09-28),
   über `utils/pricing.approved_price_per_1000` — dieselbe Quelle wie die
   Rechnung (§5.6b). Vorher der Stückpreis auf Cent gerundet: 98,76 € je

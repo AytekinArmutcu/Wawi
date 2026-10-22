@@ -231,44 +231,54 @@ def test_angebot():
 
 def _transportdaten():
     """`transport_calculation_data` ist ein freies dict am Angebot, ueber
-    `PUT /sales-quotes/{id}` ungeprueft beschreibbar (AUDIT.md #74)."""
-    kombi = f"Kombi{PAYLOAD}"
+    `PUT /sales-quotes/{id}` ungeprueft beschreibbar (AUDIT.md #74). Seit
+    2026-10-21 stehen daraus die Versandkosten je Stueckzahl im Angebot
+    (CLAUDE.md 5.5i): Anbietername der Auswahl und Paketdienste."""
+    eins = f"Pos. 1 – Beutel{PAYLOAD} (1.000 Stk)"
+    zwei = f"Pos. 1 – Beutel{PAYLOAD} (2.000 Stk)"
     return {
         "country": "de",
         "combinations": [
-            {"label": kombi, "wert_eur": 100},
+            {"label": eins, "wert_eur": 100, "gewicht_kg": 10},
+            {"label": zwei, "wert_eur": 200, "gewicht_kg": 30},
             {"label": f"Ohne Auswahl{PAYLOAD}", "wert_eur": 200},
-            {"label": f"Frei{PAYLOAD}", "wert_eur": 5000},
         ],
-        "combo_selections": {kombi: {
+        "combo_selections": {eins: {
             "finalPrice": 55, "basePrice": 40, "baseName": f"Spedition{PAYLOAD}",
-            "palette": 12, "express": 8, "ndSlot": f"bis 10 Uhr{PAYLOAD}"}},
-        "results": [],
+            "palette": 12, "paletteKey": f"x{PAYLOAD}", "express": 8,
+            "ndSlot": f"bis 10 Uhr{PAYLOAD}"}},
+        "results": [{"titel": zwei, "daten": [{"dpd_1paket": "7,00"}]}],
     }
 
 
-def test_angebot_transporttabelle():
-    angebot = {
-        "quote_number": "ANG-2026-00001",
-        "items": [_position()],
-        "subtotal": 100.0, "tax_amount": 19.0, "total_amount": 119.0,
-        "transport_calculation_data": _transportdaten(),
-    }
-    html = _service()._build_transport_table_html(angebot, {})
-    _pruefe(html, "Transporttabelle")
-    # `baseName` und `ndSlot` landen heute gar nicht im PDF (die Aufschluesselung
-    # wird gebaut, aber nicht ausgegeben) - escaped sind sie trotzdem.
-    for teil in ("Kombi", "Ohne Auswahl", "Frei"):
+def _angebot_mit_transport(daten):
+    pos = _position()
+    pos.update(quantity=1000, staffed_prices=[{"quantity": 1000}, {"quantity": 2000}])
+    return {"quote_number": "ANG-2026-00001", "items": [pos],
+            "transport_calculation_data": daten}
+
+
+def test_angebot_versandkosten():
+    regeln = {"parcel_shipping": {"providers": [
+        {"name": f"DPD{PAYLOAD}", "key": "dpd_1paket", "max_per_parcel": 25}]}}
+    html = _service().generate_sales_quote_html(
+        _angebot_mit_transport(_transportdaten()), _kunde(), business_rules=regeln)
+    _pruefe(html, "Angebot mit Transport")
+    for teil in ("Spedition", "DPD"):
         assert f"{teil}{ESCAPED}" in html, teil
-    _pruefe(_service().generate_sales_quote_html(angebot, _kunde()), "Angebot mit Transport")
+    assert "55,00 €" in html and "14,00 €" in html     # 2 Pakete je 7,00 €
 
 
-def test_transporttabelle_ueberlebt_text_an_zahlenstellen():
+def test_versandkosten_ueberleben_text_an_zahlenstellen():
     """Vorher ein 500 beim PDF: `"abc" >= 900` bzw. `format("abc", ",.2f")`."""
     daten = _transportdaten()
     daten["combinations"][0]["wert_eur"] = "viel"
-    daten["combo_selections"][f"Kombi{PAYLOAD}"].update(finalPrice="55", palette="x", express=None)
-    html = _service()._build_transport_table_html({"transport_calculation_data": daten}, {})
+    daten["combinations"][1]["gewicht_kg"] = "schwer"
+    daten["combo_selections"][f"Pos. 1 – Beutel{PAYLOAD} (1.000 Stk)"].update(
+        finalPrice="55", palette="x", express=None)
+    daten["results"] = ["kaputt", {"titel": None, "daten": "nein"}]
+    daten["selected_for_quote"] = ["a", None, 0, 1]
+    html = _service().generate_sales_quote_html(_angebot_mit_transport(daten), _kunde())
     assert "55,00 €" in html
 
 

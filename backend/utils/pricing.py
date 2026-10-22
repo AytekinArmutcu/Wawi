@@ -479,6 +479,19 @@ TRANSPORT_LABEL = "Frachtkosten"
 FREI_HAUS_SCHWELLE = 900
 
 
+def frei_haus_schwelle(regeln: dict | None) -> float:
+    """Die Frei-Haus-Grenze aus den Geschaeftsregeln
+    (``parcel_shipping.free_shipping_threshold``), ohne gepflegten Wert
+    `FREI_HAUS_SCHWELLE`. Die Regel von ``routes/helpers/pricing.load_frei_haus_schwelle``
+    fuer Aufrufer, die die Regeln schon geladen haben (Angebots-PDF)."""
+    paket = regeln.get("parcel_shipping") if isinstance(regeln, dict) else None
+    wert = paket.get("free_shipping_threshold") if isinstance(paket, dict) else None
+    try:
+        return float(wert)
+    except (TypeError, ValueError):
+        return float(FREI_HAUS_SCHWELLE)
+
+
 def ist_frei_haus(beleg: dict | None, schwelle=FREI_HAUS_SCHWELLE) -> bool:
     """Wird die Fracht dem Kunden **erlassen**?
 

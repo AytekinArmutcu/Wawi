@@ -648,6 +648,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
           onLoadData={loadData}
           suppliers={suppliers}
           lieferantenNotiz
+          pdfHinweis
         />
       ))}
 

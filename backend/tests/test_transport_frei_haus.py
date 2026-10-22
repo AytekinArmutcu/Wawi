@@ -123,10 +123,11 @@ class TestPDFService:
     """Test PDF service Frei-Haus display logic (code verification)"""
     
     def test_pdf_service_frei_haus_logic(self):
-        """Ab der Freigrenze zeigt die Transporttabelle '0,00 € (Frei Haus)'.
+        """Ab der Freigrenze zeigt das Angebot bei der Staffel "frei Haus".
 
-        Frueher eine Suche nach dem festen Text im Quelltext; seit 2026-09-28
-        entsteht er aus `betrag` und `FRACHT_TEXTE`, deshalb jetzt gerendert.
+        Frueher eine Suche nach dem festen Text im Quelltext, dann die
+        Transporttabelle; seit 2026-10-21 stehen die Versandkosten je
+        Stueckzahl im Positionsblock (CLAUDE.md 5.5i), deshalb dort gerendert.
         """
         import sys
         from pathlib import Path
@@ -134,18 +135,19 @@ class TestPDFService:
         os.environ.setdefault("JWT_SECRET", "nur-fuer-den-test-0123456789abcdef0123456789")
         from services.pdf_service import PDFService
 
-        quote = {"transport_calculation_data": {
+        pos = {"position_number": 1, "article_name": "Beutel", "quantity": 1000,
+               "staffed_prices": [{"quantity": 1000}, {"quantity": 2000}]}
+        quote = {"items": [pos], "transport_calculation_data": {
             "country": "de", "results": [],
-            "combinations": [{"label": "ueber", "wert_eur": 900},
-                             {"label": "unter", "wert_eur": 899.99}],
+            "combinations": [{"label": "Pos. 1 – Beutel (1.000 Stk)", "wert_eur": 900},
+                             {"label": "Pos. 1 – Beutel (2.000 Stk)", "wert_eur": 899.99}],
         }}
         regeln = {"parcel_shipping": {"free_shipping_threshold": 900}}
-        html = PDFService()._build_transport_table_html(quote, regeln, "#000")
-        zeilen = html.split("<tr")
-        ueber = next(z for z in zeilen if ">ueber<" in z)
-        unter = next(z for z in zeilen if ">unter<" in z)
-        assert "0,00 € (Frei Haus)" in ueber
-        assert "Frei Haus" not in unter
+        html = PDFService().generate_sales_quote_html(quote, {}, business_rules=regeln)
+        versand = html.split("Versandkosten:")[1].split("</tr>")[0]
+        ueber, unter = versand.split('<td class="v">')[1:3]
+        assert "frei Haus" in ueber
+        assert "frei Haus" not in unter and "auf Anfrage" in unter
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
