@@ -179,12 +179,63 @@ def test_position_mit_spezifikation_rpt_und_notiz_in_dieser_reihenfolge():
     html = _service().generate_purchase_order_html(_bestellung(), LIEFERANT, language="de")
     zeile = html.split("<tbody>")[1].split("</tr>")[0]
     text = _text("<body>" + zeile)
-    assert text.startswith("1 50.000 KB200250 Faltenbeutel 200 x 250 mm LDPE 40 µ")
+    assert text.startswith("1 50.000 Faltenbeutel Art.-Nr. KB200250 200 x 250 mm LDPE 40 µ")
     assert text.index("200 x 250 mm") < text.index("RPT:") < text.index("Fakat baskıda")
     assert "RPT: 18270 – 06.03.2024 – 50.000 – 13,20 €/1000" in text
     assert "13,70 €" in text and "685,00 €" in text
     # Umbruch der Notiz als <br>
     assert "Fakat baskıda<br>değişiklik olacak" in zeile
+
+
+@pytest.mark.parametrize("sprache,vorsatz", [
+    ("de", "Art.-Nr."), ("en", "Item No."), ("tr", "Ürün No"),
+])
+def test_artikelnummer_unter_dem_namen(sprache, vorsatz):
+    """Entscheidung vom 2026-10-22 (CLAUDE.md 7): keine Spalte "Art.-Nr." mehr,
+    die Nummer (`variant_number`) steht als eigene Zeile direkt unter dem
+    Produktnamen - fett, kleiner, dunkelgrau, mit Vorsatz in der Sprache des
+    Lieferanten (`templates/artikelnummer`). Vorher hiess die Spalte auf
+    Englisch "Art. No." und auf Tuerkisch "Art.-No."."""
+    from services.templates.artikelnummer import ARTIKELNUMMER_CSS
+    html = _service().generate_purchase_order_html(_bestellung(), LIEFERANT, language=sprache)
+    thead = html[html.index("<thead>"):html.index("</thead>")]
+    assert thead.count("</th>") == 5 and 'style="width: 55%;"' in thead
+    for alt in ("Art.-Nr.", "Art. No.", "Art.-No.", "Item No.", "Ürün No"):
+        assert alt not in thead
+    assert '<tfoot><tr><td colspan="5"></td></tr></tfoot>' in html
+    # der Name fett, die Nummer darunter, die Spezifikation normal
+    assert ('<div class="produktname">Faltenbeutel</div>'
+            f'<div class="artikelnummer">{vorsatz} KB200250</div><div>200 x 250 mm</div>') in html
+    assert ".produktname { font-weight: 700; }" in html
+    assert ARTIKELNUMMER_CSS in html and 'class="artnr"' not in html
+    zeile = html.split("<tbody>")[1].split("</tr>")[0]
+    assert zeile.count("<td") == 5
+
+
+def test_ohne_artikelnummer_keine_zeile():
+    """Ohne `variant_number` keine Zeile; die Klischeezeile traegt nie eine."""
+    bestellung = _bestellung(items=[_position(variant_number=None, cliche_costs=15.0,
+                                              color_count="2")])
+    html = _service({"2": 2}).generate_purchase_order_html(bestellung, LIEFERANT, language="de")
+    assert 'class="artikelnummer"' not in html and "Art.-Nr." not in html
+    assert "Faltenbeutel" in html.split("<tbody>")[1].split("</tr>")[1]
+
+
+def test_artikelnummer_im_pdf_text_unter_dem_namen():
+    """Im gerenderten PDF (PyPDF2): Name, Nummer, Spezifikation."""
+    pytest.importorskip("weasyprint")
+    PyPDF2 = pytest.importorskip("PyPDF2")
+    import io
+    s = _service()
+    try:
+        pdf = s.generate_pdf_bytes(s.generate_purchase_order_html(_bestellung(), LIEFERANT,
+                                                                  language="tr"))
+    except (OSError, AttributeError) as exc:
+        pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
+    text = " ".join(t.extract_text() or "" for t in PyPDF2.PdfReader(io.BytesIO(pdf)).pages)
+    text = re.sub(r"\s+", " ", text)
+    stellen = [text.index(t) for t in ("Faltenbeutel", "Ürün No KB200250", "200 x 250 mm")]
+    assert stellen == sorted(stellen), text[:600]
 
 
 def test_rpt_nur_des_bestellten_lieferanten_und_ohne_lieferant():
@@ -285,6 +336,7 @@ def test_escaping():
     assert FETT not in html
     for roh in ("Lief", "K", "Vor", "Beutel", "A", "Notiz", "R", "BEST", "P", "Bem", "Hinweis"):
         assert f"{roh}{FETT_ESC}" in html, roh
+    assert f'<div class="artikelnummer">Art.-Nr. A{FETT_ESC}</div>' in html
 
 
 def test_kein_hinweis_auf_kopie_oder_endkunden():
@@ -606,6 +658,13 @@ def test_api_pdf_in_der_sprache_des_lieferanten(daten, vorgang):
                      "KDV(%0)", "Miktar", "Fiyat/1.000"):
         assert erwartet in text, erwartet
     assert f"RPTFREMD{m}" not in text
+    # die Artikelnummer direkt unter dem Produktnamen, vor den Massen, mit
+    # tuerkischem Vorsatz (CLAUDE.md 7)
+    position = vorgang["bestellung"]["items"][0]
+    assert position.get("variant_number")
+    stellen = [text.index(re.sub(r"\s+", "", t)) for t in (
+        position["article_name"], f"Ürün No {position['variant_number']}", "100 x 200 mm")]
+    assert stellen == sorted(stellen), stellen
 
 
 @api

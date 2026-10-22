@@ -10,6 +10,7 @@ Alle Werte kommen escaped bzw. als fertiges HTML aus
 `PDFService.generate_delivery_note_html`; hier wird nur zusammengesetzt.
 Die Kaesten teilt der Lieferschein mit der Gutschrift (`kaesten.py`).
 """
+from .artikelnummer import ARTIKELNUMMER_CSS
 from .kaesten import KAESTEN_CSS, kasten as _kasten
 
 T = {
@@ -17,7 +18,7 @@ T = {
     "nummer": "Lieferschein-Nr.", "datum": "Lieferschein-Datum",
     "bestellt_von": "Bestellt von", "bestellt_am": "Bestellt am", "referenz": "Referenz",
     "kunden_nr": "Kunden-Nr", "ust_nr": "Ust-Nr",
-    "pos": "Pos.", "menge": "Menge", "artnr": "Art.-Nr.", "bezeichnung": "Artikelbezeichnung",
+    "pos": "Pos.", "menge": "Menge", "bezeichnung": "Artikelbezeichnung",
     "eigentum": "Sämtliche Ware bleibt bis zur vollständigen Bezahlung unser Eigentum.",
     "foliengewicht": "Foliengewicht:", "versandeinheiten": "Versandeinheiten:",
     "bemerkung": "Bemerkung:",
@@ -113,7 +114,7 @@ def render(*, nummer, datum, kopf, absenderzeile, empfaenger_html, items_html,
                 .positionen td {{ padding: 8px 4px 2px 4px; vertical-align: top; }}
                 .positionen tr {{ page-break-inside: avoid; }}
                 .positionen tfoot td {{ border-top: 1.5px solid #111827; padding: 0; }}
-                .artnr {{ font-size: 8.5px; word-break: break-all; }}
+                {ARTIKELNUMMER_CSS}
                 .abstand {{ margin-top: 11px; }}
                 .ok {{ text-align: right; white-space: nowrap; font-size: 8.5px; }}
                 .kaestchen {{ display: inline-block; width: 13px; height: 13px; border: 1px solid #111827; vertical-align: middle; margin-left: 3px; }}
@@ -145,13 +146,12 @@ def render(*, nummer, datum, kopf, absenderzeile, empfaenger_html, items_html,
                     <tr>
                         <th style="width: 7%;">{T['pos']}</th>
                         <th style="width: 11%;">{T['menge']}</th>
-                        <th style="width: 15%;">{T['artnr']}</th>
-                        <th style="width: 57%;">{T['bezeichnung']}</th>
+                        <th style="width: 72%;">{T['bezeichnung']}</th>
                         <th style="width: 10%;"></th>
                     </tr>
                 </thead>
                 <tbody>{items_html}</tbody>
-                <tfoot><tr><td colspan="5"></td></tr></tfoot>
+                <tfoot><tr><td colspan="4"></td></tr></tfoot>
             </table>
             <div class="eigentum">{T['eigentum']}</div>
 

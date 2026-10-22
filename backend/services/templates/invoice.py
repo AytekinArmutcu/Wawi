@@ -3,7 +3,9 @@
 
 Logo rechts oben (auf jeder Seite), links die unterstrichene Absenderzeile
 und die Rechnungsanschrift des Kunden, dann "RECHNUNG" mit drei umrandeten
-Kaesten (Rechnung, Bestellung, Kunde), die Positionstabelle, das Seitenende
+Kaesten (Rechnung, Bestellung, Kunde), die Positionstabelle (Pos., Menge,
+Artikelbezeichnung mit der Artikelnummer unter dem Produktnamen, Preis/1.000,
+Gesamtpreis - CLAUDE.md 7, `artikelnummer.py`), das Seitenende
 mit Leistungsdatum und den Angaben (Lieferung, Zahlungsart samt Fristen und
 Skonto, Foliengewicht, Lieferanschrift), darunter links AGB-Satz und
 Eigentumsvorbehalt, rechts daneben die Summen, danach die Bemerkungen, und die
@@ -24,6 +26,7 @@ Alle Werte kommen escaped bzw. als fertiges HTML aus
 """
 from utils.format import money_de
 
+from .artikelnummer import ARTIKELNUMMER_CSS
 from .kaesten import KAESTEN_CSS, kasten
 
 
@@ -76,7 +79,7 @@ T = {
     "nummer": "Rechnungs-Nr.", "datum": "Rechnungs-Datum", "lieferschein": "Lieferschein-Nr.",
     "bestellt_von": "Bestellt von", "bestellt_am": "Bestellt am", "referenz": "Referenz",
     "kunden_nr": "Kunden-Nr.", "ust_nr": "USt-Nr.",
-    "pos": "Pos.", "menge": "Menge", "artnr": "Art.-Nr.", "bezeichnung": "Artikelbezeichnung",
+    "pos": "Pos.", "menge": "Menge", "bezeichnung": "Artikelbezeichnung",
     "preis": "Preis/1.000", "gesamt": "Gesamtpreis",
     "leistung": "Das Rechnungsdatum entspricht dem Leistungsdatum.",
     "lieferung": "Lieferung:", "zahlungsart": "Zahlungsart:",
@@ -158,7 +161,7 @@ def render(*, nummer, datum, kopf, absenderzeile, customer_name, customer_addres
                 .positionen td {{ padding: 6px 4px 2px 4px; vertical-align: top; font-size: 10px; }}
                 .positionen tr {{ page-break-inside: avoid; }}
                 .positionen .r {{ text-align: right; white-space: nowrap; }}
-                .artnr {{ font-size: 8.5px; word-break: break-all; }}
+                {ARTIKELNUMMER_CSS}
                 .abstand {{ margin-top: 11px; }}
                 .ende {{ margin-top: 16px; }}
                 .leistung {{ border-top: 1.5px solid #111827; padding-top: 4px; font-size: 11px; page-break-after: avoid; }}
@@ -198,8 +201,7 @@ def render(*, nummer, datum, kopf, absenderzeile, customer_name, customer_addres
                     <tr>
                         <th style="width: 6%;">{T['pos']}</th>
                         <th class="r" style="width: 10%;">{T['menge']}</th>
-                        <th style="width: 14%;">{T['artnr']}</th>
-                        <th style="width: 42%;">{T['bezeichnung']}</th>
+                        <th style="width: 56%;">{T['bezeichnung']}</th>
                         <th class="r" style="width: 14%;">{T['preis']}</th>
                         <th class="r" style="width: 14%;">{T['gesamt']}</th>
                     </tr>

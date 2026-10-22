@@ -4,7 +4,8 @@ Muster der Betreiberin ("RG 475995 KD 7050").
 Im Aufbau die Rechnung: Logo rechts oben (auf jeder Seite), links die
 unterstrichene Absenderzeile und die Rechnungsanschrift des Kunden, dann
 "RECHNUNGSKORREKTUR" mit drei umrandeten Kaesten (Gutschrift, Bezug auf die
-Rechnung, Kunde), die Positionstabelle wie auf der Rechnung, die freie
+Rechnung, Kunde), die Positionstabelle wie auf der Rechnung (die
+Artikelnummer unter dem Produktnamen, `artikelnummer.py`), die freie
 Begruendung, das Seitenende mit Leistungsdatum, Lieferung, Zahlungsart,
 AGB-Satz und den Summen, und die Fusszeile der Rechnung.
 
@@ -18,6 +19,7 @@ Alle Werte kommen escaped bzw. als fertiges HTML aus
 """
 from utils.format import money_de
 
+from .artikelnummer import ARTIKELNUMMER_CSS
 from .invoice import fusszeile
 from .kaesten import KAESTEN_CSS, kasten
 
@@ -26,7 +28,7 @@ T = {
     "nummer": "Gutschrifts-Nr.", "datum": "Gutschrift-Datum",
     "bezug": "zu unserer Rechnung",
     "kunden_nr": "Kunden-Nr.", "ust_nr": "USt-Nr.",
-    "pos": "Pos.", "menge": "Menge", "artnr": "Art.-Nr.", "bezeichnung": "Artikelbezeichnung",
+    "pos": "Pos.", "menge": "Menge", "bezeichnung": "Artikelbezeichnung",
     "preis": "Preis/1.000", "gesamt": "Gesamtpreis",
     "leistung": "Das Leistungsdatum entspricht dem Rechnungsdatum.",
     "lieferung": "Lieferung:", "zahlungsart": "Zahlungsart:",
@@ -122,7 +124,7 @@ def render(*, nummer, datum, bezug, kunden_nr, ust_nr, absenderzeile,
                 .positionen td {{ padding: 6px 4px 2px 4px; vertical-align: top; font-size: 10px; }}
                 .positionen tr {{ page-break-inside: avoid; }}
                 .positionen .r {{ text-align: right; white-space: nowrap; }}
-                .artnr {{ font-size: 8.5px; word-break: break-all; }}
+                {ARTIKELNUMMER_CSS}
                 .abstand {{ margin-top: 11px; }}
                 .begruendung {{ margin-top: 14px; font-size: 10px; }}
                 .ende {{ margin-top: 16px; page-break-inside: avoid; }}
@@ -161,8 +163,7 @@ def render(*, nummer, datum, bezug, kunden_nr, ust_nr, absenderzeile,
                     <tr>
                         <th style="width: 6%;">{T['pos']}</th>
                         <th class="r" style="width: 10%;">{T['menge']}</th>
-                        <th style="width: 14%;">{T['artnr']}</th>
-                        <th style="width: 42%;">{T['bezeichnung']}</th>
+                        <th style="width: 56%;">{T['bezeichnung']}</th>
                         <th class="r" style="width: 14%;">{T['preis']}</th>
                         <th class="r" style="width: 14%;">{T['gesamt']}</th>
                     </tr>

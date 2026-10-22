@@ -133,20 +133,23 @@ def test_kopf_wie_die_rechnung():
     assert '<span class="firma">ENOL Folien &amp; Verpackungen /</span> Rapsacker 13 • 23556 Lübeck' in html
     text = _text(html)
     assert "Storopack Deutschland GmbH &amp; Co.KG Untere Rietstr. 30 72555 Metzingen" in text
-    # Tabellenkopf wie die Rechnung, im thead (wiederholt sich je Seite)
+    # Tabellenkopf wie die Rechnung, im thead (wiederholt sich je Seite);
+    # keine Spalte "Art.-Nr." mehr (CLAUDE.md 7, seit 2026-10-22)
     thead = html[html.index("<thead>"):html.index("</thead>")]
-    for spalte in ("Pos.", "Menge", "Art.-Nr.", "Artikelbezeichnung", "Preis/1.000", "Gesamtpreis"):
+    for spalte in ("Pos.", "Menge", "Artikelbezeichnung", "Preis/1.000", "Gesamtpreis"):
         assert spalte in thead
+    assert "Art.-Nr." not in thead and thead.count("</th>") == 5
 
 
 def test_positionstext_in_der_reihenfolge_des_musters():
     text = _text(_html())
     erwartet = [
         "Gutschrift zu unserer Rechnung AR-2026-00007 v. 29.09.2026",
-        "Headerbeutel", "100 x 350 mm", "LDPE 90 µ", "Bündelung: 100 Stück auf Konen",
+        "Headerbeutel", "Art.-Nr. SB1003507050", "100 x 350 mm", "LDPE 90 µ",
+        "Bündelung: 100 Stück auf Konen",
         "Bestellmenge: 50.000 Stück",
         "Liefermenge laut Rechnung: 47.600 Stück", "tatsächliche Liefermenge: 47.400 Stück",
-        "Art.Nr.: 189580",
+        "Ihre Art.-Nr.: 189580",
         "Nettogewicht/1.000 Stück: 9,152 kg", "Warennummer: 3923 21 00",
     ]
     stellen = [text.index(e) for e in erwartet]
@@ -154,6 +157,52 @@ def test_positionstext_in_der_reihenfolge_des_musters():
     # die Gewichtszeile der Spezifikation steht nicht zusaetzlich da
     assert "kg/1000" not in text
     assert "Ch.-Nr" not in text
+
+
+def test_artikelnummer_unter_dem_namen():
+    """Entscheidung vom 2026-10-22 (CLAUDE.md 7): keine Spalte "Art.-Nr." mehr,
+    die Nummer steht als eigene Zeile direkt unter dem Produktnamen - fett,
+    kleiner, dunkelgrau (`templates/artikelnummer`). Daneben bleibt die
+    Kunden-Artikelnummer ("Ihre Art.-Nr.: 189580") weiter unten stehen."""
+    from services.templates.artikelnummer import ARTIKELNUMMER_CSS
+    html = _html()
+    # der Name fett, die Nummer darunter, die Spezifikation normal
+    assert ('<div class="produktname">Headerbeutel</div>'
+            '<div class="artikelnummer">Art.-Nr. SB1003507050</div><div>100 x 350 mm</div>'
+            in html)
+    assert ".produktname { font-weight: 700; }" in html
+    assert ARTIKELNUMMER_CSS in html and 'class="artnr"' not in html
+    # Pos., Menge, Bezeichnung, Preis, Gesamtpreis - fuenf Zellen je Zeile
+    zeile = html[html.index("<tbody>"):]
+    zeile = zeile[:zeile.index("</tr>")]
+    assert zeile.count("<td") == 5
+
+
+def test_ohne_artikelnummer_keine_zeile():
+    """Auch nicht aus der Rechnungsposition: hat keine der beiden eine Nummer,
+    gibt es keine Zeile. Klischee- und Frachtzeile tragen nie eine."""
+    kontext = _kontext()
+    kontext["rechnung"]["items"][0]["article_number"] = ""
+    html = _html(_gutschrift(items=[_position(article_number=None, cliche_costs=40.0,
+                                              color_count="2", customer_article_number=None)],
+                             transport_costs=20), kontext=kontext)
+    assert 'class="artikelnummer"' not in html and "Art.-Nr." not in html
+    assert "Klischeekosten pro Farbe zu Headerbeutel" in html
+
+
+def test_artikelnummer_im_pdf_text_unter_dem_namen():
+    """Im gerenderten PDF (PyPDF2): Name, Nummer, Spezifikation."""
+    pytest.importorskip("weasyprint")
+    PyPDF2 = pytest.importorskip("PyPDF2")
+    import io
+    try:
+        pdf = _service().generate_pdf_bytes(_html())
+    except (OSError, AttributeError) as exc:
+        pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
+    text = " ".join(s.extract_text() or "" for s in PyPDF2.PdfReader(io.BytesIO(pdf)).pages)
+    text = re.sub(r"\s+", " ", text)
+    stellen = [text.index(t) for t in ("Headerbeutel", "Art.-Nr. SB1003507050", "100 x 350 mm")]
+    assert stellen == sorted(stellen), text[:600]
 
 
 def test_bestellmenge_aus_der_ab_nicht_aus_der_rechnungsmenge():
@@ -321,6 +370,7 @@ def test_escaping():
     html = _service().generate_credit_note_html(gs, kunde, kontext)
     assert FETT not in html
     assert html.count(FETT_ESC) >= 10
+    assert f'<div class="artikelnummer">Art.-Nr. A{FETT_ESC}</div>' in html
 
 
 def test_ohne_kontext_entsteht_der_beleg():
@@ -693,11 +743,18 @@ def test_api_pdf(daten, vorgang):
     text = " ".join(seite.extract_text() or "" for seite in PyPDF2.PdfReader(io.BytesIO(r.content)).pages)
     text = re.sub(r"\s+", "", text)
     rechnung = vorgang["rechnung"]
+    # Die Artikelnummer der Rechnungsposition direkt unter dem Produktnamen,
+    # vor der Spezifikation (CLAUDE.md 7).
+    nummer = rechnung["items"][0]["article_number"]
+    assert nummer
+    stellen = [text.index(re.sub(r"\s+", "", t))
+               for t in (vorgang["produkt"]["name"], f"Art.-Nr. {nummer}", "100 x 350 mm")]
+    assert stellen == sorted(stellen), stellen
     for erwartet in ("RECHNUNGSKORREKTUR", "zu unserer Rechnung", rechnung["invoice_number"],
                      f"Gutschrifts-Nr.:{vorgang['gutschrift']['credit_note_number']}",
                      f"Kunden-Nr.:{vorgang['kunde']['customer_number']}", "USt-Nr.:DE172155500",
                      "Bestellmenge: 50.000 Stück", "Liefermenge laut Rechnung: 47.600 Stück",
-                     "tatsächliche Liefermenge: 47.400 Stück", "Art.Nr.: 189580",
+                     "tatsächliche Liefermenge: 47.400 Stück", "Ihre Art.-Nr.: 189580",
                      "Nettogewicht/1.000 Stück: 9,152 kg", "Warennummer: 3923 21 00",
                      "-200", "116,03EUR", "-23,21EUR", "Endbetrag-27,62EUR",
                      "Lieferung:frei Haus", "Zahlungsart:Zur Verrechnung",

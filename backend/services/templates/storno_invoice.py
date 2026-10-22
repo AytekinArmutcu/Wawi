@@ -24,6 +24,7 @@ hier wird nur zusammengesetzt.
 """
 from utils.format import money_de
 
+from .artikelnummer import ARTIKELNUMMER_CSS
 from .credit_note import LEER, minus_menge
 from .invoice import fusszeile
 from .kaesten import KAESTEN_CSS, kasten
@@ -33,7 +34,7 @@ T = {
     "nummer": "Storno-Nr.", "datum": "Datum",
     "bezug": "zu unserer Rechnung",
     "kunden_nr": "Kunden-Nr.", "ust_nr": "USt-Nr.",
-    "pos": "Pos.", "menge": "Menge", "artnr": "Art.-Nr.", "bezeichnung": "Artikelbezeichnung",
+    "pos": "Pos.", "menge": "Menge", "bezeichnung": "Artikelbezeichnung",
     "preis": "Preis/1.000", "gesamt": "Gesamtpreis",
     "leistung": "Das Leistungsdatum entspricht dem Rechnungsdatum.",
     "lieferung": "Lieferung:", "zahlungsart": "Zahlungsart:",
@@ -141,7 +142,7 @@ def render(*, nummer, datum, bezug, kunden_nr, ust_nr, absenderzeile,
                 .positionen td {{ padding: 6px 4px 2px 4px; vertical-align: top; font-size: 10px; }}
                 .positionen tr {{ page-break-inside: avoid; }}
                 .positionen .r {{ text-align: right; white-space: nowrap; }}
-                .artnr {{ font-size: 8.5px; word-break: break-all; }}
+                {ARTIKELNUMMER_CSS}
                 .abstand {{ margin-top: 11px; }}
                 .ende {{ margin-top: 16px; page-break-inside: avoid; }}
                 .leistung {{ border-top: 1.5px solid #111827; padding-top: 4px; font-size: 11px; }}
@@ -179,8 +180,7 @@ def render(*, nummer, datum, bezug, kunden_nr, ust_nr, absenderzeile,
                     <tr>
                         <th style="width: 6%;">{T['pos']}</th>
                         <th class="r" style="width: 10%;">{T['menge']}</th>
-                        <th style="width: 14%;">{T['artnr']}</th>
-                        <th style="width: 42%;">{T['bezeichnung']}</th>
+                        <th style="width: 56%;">{T['bezeichnung']}</th>
                         <th class="r" style="width: 14%;">{T['preis']}</th>
                         <th class="r" style="width: 14%;">{T['gesamt']}</th>
                     </tr>

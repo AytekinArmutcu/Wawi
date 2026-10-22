@@ -202,16 +202,62 @@ def test_ust_nr_wie_gutschrift_und_storno(rechnung_ust, kunde, erwartet):
 
 def test_bezeichnung_in_der_reihenfolge_des_musters():
     text = _text(_html())
-    reihe = ["Seitenfaltenbeutel", "300 x 450 mm", "50 µ", "2-seitig / 2 Farben",
+    reihe = ["Seitenfaltenbeutel", "Art.-Nr. 3147378", "300 x 450 mm", "50 µ",
+             "2-seitig / 2 Farben",
              "Bündelung", "100 Stück", "neutrale Etiketten",
              "Bestellmenge: 25.000 Stück", "Liefermenge: 20.000 Stück",
              "Nettogewicht/1.000 Stk.: 20,18 kg", "Warennummer: 3923 21 00"]
     stellen = [text.index(teil) for teil in reihe]
     assert stellen == sorted(stellen), list(zip(reihe, stellen))
-    # Pos., Menge, Art.-Nr. vor der Bezeichnung, Preis und Gesamtpreis danach
+    # Pos. und Menge vor der Bezeichnung, Preis und Gesamtpreis danach; die
+    # Artikelnummer steht unter dem Namen statt in einer eigenen Spalte
     zeile = text[text.index("Gesamtpreis") + len("Gesamtpreis"):]
-    assert zeile.startswith(" 1 20.000 3147378 Seitenfaltenbeutel")
+    assert zeile.startswith(" 1 20.000 Seitenfaltenbeutel Art.-Nr. 3147378 300 x 450 mm")
     assert "Warennummer: 3923 21 00 50,00 EUR 1.000,00 EUR" in text
+
+
+def test_artikelnummer_unter_dem_namen():
+    """Entscheidung vom 2026-10-22 (CLAUDE.md 7): keine Spalte "Art.-Nr." mehr,
+    die Nummer steht als eigene Zeile direkt unter dem Produktnamen - fett,
+    kleiner, dunkelgrau (`templates/artikelnummer`). Die Bezeichnung bekommt
+    die frei werdende Breite."""
+    from services.templates.artikelnummer import ARTIKELNUMMER_CSS
+    html = _html()
+    thead = html[html.index("<thead>"):html.index("</thead>")]
+    assert "Art.-Nr." not in thead and thead.count("</th>") == 5
+    assert 'style="width: 56%;">Artikelbezeichnung' in thead
+    # der Name fett, die Nummer darunter, die Spezifikation normal
+    assert ('<div class="produktname">Seitenfaltenbeutel</div>'
+            '<div class="artikelnummer">Art.-Nr. 3147378</div><div>300 x 450 mm</div>' in html)
+    assert ".produktname { font-weight: 700; }" in html
+    assert ARTIKELNUMMER_CSS in html and 'class="artnr"' not in html
+    zeile = html[html.index("<tbody>"):]
+    assert zeile[:zeile.index("</tr>")].count("<td") == 5
+
+
+def test_ohne_artikelnummer_keine_zeile():
+    """Ohne Nummer (Altbestand, Freitextposition) keine Zeile; Klischee- und
+    Frachtzeile tragen nie eine."""
+    rechnung = _rechnung(items=[_position(article_number=None, cliche_costs=40.0),
+                                {"id": "p-9", "article_name": "Freitext", "article_number": "  ",
+                                 "quantity": 1, "total_price": 1, "tax_rate": 19}],
+                         transport_costs=60.0)
+    html = _html(rechnung)
+    assert 'class="artikelnummer"' not in html and "Art.-Nr." not in html
+    assert "Klischeekosten pro Farbe zu Seitenfaltenbeutel" in html
+
+
+def test_artikelnummer_im_pdf_text_unter_dem_namen():
+    """Im gerenderten PDF (PyPDF2): Name, Nummer, Spezifikation."""
+    pytest.importorskip("weasyprint")
+    try:
+        from services.pdf_service import PDFService
+        pdf = PDFService().generate_pdf_bytes(_html())
+    except (OSError, AttributeError) as exc:
+        pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
+    text = re.sub(r"\s+", " ", " ".join(_pdf_text(pdf)))
+    stellen = [text.index(t) for t in ("Seitenfaltenbeutel", "Art.-Nr. 3147378", "300 x 450 mm")]
+    assert stellen == sorted(stellen), text[:600]
 
 
 def test_gewicht_nicht_doppelt():
@@ -629,6 +675,7 @@ def test_escaping():
     html = _service().generate_invoice_html(rechnung, kunde, kontext)
     assert FETT not in html
     assert html.count(FETT_ESC) >= 18
+    assert f'<div class="artikelnummer">Art.-Nr. A{FETT_ESC}</div>' in html
     assert "Notiz&lt;b&gt;FETT&lt;/b&gt;<br>Zeile 2" in html
 
 
@@ -991,3 +1038,10 @@ def test_api_rechnungs_pdf(daten, vorgang):
         assert re.sub(r"\s+", "", erwartet) in text, erwartet
     assert SEITE not in text and kunde["id"][:8] not in text
     assert "None" not in text and "00:00:00" not in text
+    # die Artikelnummer direkt unter dem Produktnamen, vor den Massen
+    # (CLAUDE.md 7)
+    position = rechnung["items"][0]
+    assert position.get("article_number")
+    stellen = [text.index(re.sub(r"\s+", "", t)) for t in (
+        position["article_name"], f"Art.-Nr. {position['article_number']}", "300 x 450 mm")]
+    assert stellen == sorted(stellen), stellen

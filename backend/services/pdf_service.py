@@ -13,6 +13,7 @@ from services.pdf_security import (
     esc, esc_multiline, restricted_url_fetcher,
 )
 from services.transport_kombinationen import PAKETVERSAND_VORGABE
+from services.templates.artikelnummer import name_mit_nummer
 from utils.format import betrag, masszahl, money_de
 from utils.pricing import (approved_price_per_1000, compute_position_total,
                            effective_quantity, invoice_line_amounts, transport_lines)
@@ -227,10 +228,6 @@ VERSANDEINHEITEN = (
     ("paket", "Paket", "Pakete"),
 )
 
-#: Die Art.-Nr. der Frachtposition auf dem Lieferschein (Muster der Betreiberin).
-FRACHT_ARTNR = "FKD"
-
-
 def _einheit_art(pi: dict) -> str:
     """Art der Versandeinheit einer Verpackungsposition.
 
@@ -364,13 +361,15 @@ def _rechnungsposition(item: dict, positionen: list):
     return treffer[0] if len(treffer) == 1 else None
 
 
-def _gutschrift_zeile(pos: int, menge: str, artnr: str, bezeichnung: str,
+def _gutschrift_zeile(pos: int, menge: str, bezeichnung: str,
                       preis: str, gesamt: str) -> str:
-    """Eine Zeile der Gutschrift, Storno-Rechnung bzw. Bestellung (CLAUDE.md
-    5.6d/5.6e/5.5g):
-    Pos., Menge, Art.-Nr., Bezeichnung, Preis/1.000, Gesamtpreis - alles
-    schon escaped bzw. formatiert."""
-    return (f'<tr><td>{pos}</td><td class="r">{menge}</td><td class="artnr">{artnr}</td>'
+    """Eine Zeile von Rechnung, Gutschrift, Storno-Rechnung, AB und
+    Bestellung (CLAUDE.md 5.6f/5.6d/5.6e/5.5h/5.5g):
+    Pos., Menge, Bezeichnung, Preis/1.000, Gesamtpreis - alles schon escaped
+    bzw. formatiert. Eine Spalte "Art.-Nr." gibt es seit 2026-10-22 nicht
+    mehr, die Nummer steht in der Bezeichnung unter dem fetten Produktnamen
+    (`templates/artikelnummer.name_mit_nummer`)."""
+    return (f'<tr><td>{pos}</td><td class="r">{menge}</td>'
             f'<td>{bezeichnung}</td><td class="r">{preis}</td><td class="r">{gesamt}</td></tr>')
 
 
@@ -931,8 +930,9 @@ class PDFService:
             # Gutschrift. Die beim Anlegen gespeicherte `description` nur noch
             # fuer Altbestand ohne Spezifikationsfelder: dort standen
             # Rohschluessel ("two_sided / 2"), weil ihr Baustein den
-            # Optionsschluessel statt des Rueckfalls zurueckgab.
-            beschreibung = [f"<div>{name}</div>"] if name else []
+            # Optionsschluessel statt des Rueckfalls zurueckgab. Die
+            # Artikelnummer steht direkt unter dem Namen (CLAUDE.md 7).
+            beschreibung = name_mit_nummer(name, item.get("article_number"))
             specs = self._build_item_specs(
                 item, translations, "de", finish_map, sides_map,
                 show_alternatives=False,
@@ -963,14 +963,14 @@ class PDFService:
                 bloecke.append(f'<div class="abstand">{"".join(block)}</div>')
 
             items_html += _gutschrift_zeile(
-                pos_counter, _menge_text(round(menge)), esc(item.get("article_number") or ""),
+                pos_counter, _menge_text(round(menge)),
                 "".join(bloecke), money_de(_zahl(item.get("price_per_1000")) or 0), money_de(net))
 
             # Klischee als eigene Zeile wie bisher: Menge 1, Betrag mit Faktor.
             if cliche > 0:
                 pos_counter += 1
                 items_html += _gutschrift_zeile(
-                    pos_counter, "1", "", f"<div>Klischeekosten pro Farbe zu {name}</div>",
+                    pos_counter, "1", f"<div>Klischeekosten pro Farbe zu {name}</div>",
                     money_de(cliche), money_de(cliche))
 
         # Die Fracht als eigene Zeile, aufgeteilt wie in der ZUGFeRD-XML
@@ -982,7 +982,7 @@ class PDFService:
             tax_lines.append({'net': fracht['net'], 'tax_rate': fracht['tax_rate']})
             pos_counter += 1
             items_html += _gutschrift_zeile(
-                pos_counter, "1", "",
+                pos_counter, "1",
                 f"<div>{esc(fracht['name'])}</div>"
                 + (f"<div>{esc(anbieter)}</div>" if anbieter else ""),
                 money_de(fracht['net']), money_de(fracht['net']))
@@ -1147,7 +1147,7 @@ class PDFService:
             name = esc(daten.get("article_name") or "")
             pos_counter += 1
 
-            beschreibung = [f"<div>{name}</div>"] if name else []
+            beschreibung = name_mit_nummer(name, daten.get("article_number"))
             specs = self._build_item_specs(
                 daten, translations, "de", finish_map, sides_map,
                 show_alternatives=False,
@@ -1179,15 +1179,14 @@ class PDFService:
                 bloecke.append(f'<div class="abstand">{"".join(block)}</div>')
 
             items_html += _gutschrift_zeile(
-                pos_counter, st_tpl.menge(item.get("quantity")),
-                esc(daten.get("article_number") or ""), "".join(bloecke),
+                pos_counter, st_tpl.menge(item.get("quantity")), "".join(bloecke),
                 st_tpl.preis(item.get("price_per_1000")), st_tpl.betrag(net))
 
             # Wie die Ware: Menge mit Minus, Preis positiv, Betrag wie gespeichert.
             if cliche:
                 pos_counter += 1
                 items_html += _gutschrift_zeile(
-                    pos_counter, st_tpl.zusatzmenge(cliche), "",
+                    pos_counter, st_tpl.zusatzmenge(cliche),
                     f"<div>Klischeekosten pro Farbe zu {name}</div>",
                     st_tpl.preis(cliche), st_tpl.betrag(cliche))
 
@@ -1198,7 +1197,7 @@ class PDFService:
             tax_lines.append({'net': fracht['net'], 'tax_rate': fracht['tax_rate']})
             pos_counter += 1
             items_html += _gutschrift_zeile(
-                pos_counter, st_tpl.zusatzmenge(fracht['net']), "",
+                pos_counter, st_tpl.zusatzmenge(fracht['net']),
                 f"<div>{esc(fracht['name'])}</div>"
                 + (f"<div>{esc(anbieter)}</div>" if anbieter else ""),
                 st_tpl.preis(fracht['net']), st_tpl.betrag(fracht['net']))
@@ -1309,7 +1308,7 @@ class PDFService:
             pos_counter += 1
 
             bloecke = [f"<div>Gutschrift zu unserer Rechnung {bezug}</div>"]
-            beschreibung = [f"<div>{name}</div>"] if name else []
+            beschreibung = name_mit_nummer(name, daten.get("article_number"))
             specs = self._build_item_specs(
                 daten, translations, "de", finish_map, sides_map,
                 show_alternatives=False,
@@ -1338,7 +1337,7 @@ class PDFService:
 
             kunden_nr = daten.get("customer_article_number")
             if kunden_nr:
-                bloecke.append(f'<div class="abstand">Art.Nr.: {esc(kunden_nr)}</div>')
+                bloecke.append(f'<div class="abstand">Ihre Art.-Nr.: {esc(kunden_nr)}</div>')
 
             gewicht = _zahl(daten.get("weight_per_1000"))
             warennr = (produkte.get(daten.get("article_id")) or {}).get("customs_tariff_number")
@@ -1351,14 +1350,13 @@ class PDFService:
                 bloecke.append(f'<div class="abstand">{"".join(block)}</div>')
 
             items_html += _gutschrift_zeile(
-                pos_counter, cn_tpl.minus_menge(item.get("quantity")),
-                esc(daten.get("article_number") or ""), "".join(bloecke),
+                pos_counter, cn_tpl.minus_menge(item.get("quantity")), "".join(bloecke),
                 money_de(abs(_zahl(item.get("price_per_1000")) or 0)), cn_tpl.minus_betrag(net))
 
             if cliche > 0:
                 pos_counter += 1
                 items_html += _gutschrift_zeile(
-                    pos_counter, cn_tpl.minus_menge(1), "",
+                    pos_counter, cn_tpl.minus_menge(1),
                     f"<div>Klischeekosten pro Farbe zu {name}</div>",
                     money_de(cliche), cn_tpl.minus_betrag(cliche))
 
@@ -1368,7 +1366,7 @@ class PDFService:
             tax_lines.append({'net': fracht['net'], 'tax_rate': fracht['tax_rate']})
             pos_counter += 1
             items_html += _gutschrift_zeile(
-                pos_counter, cn_tpl.minus_menge(1), "",
+                pos_counter, cn_tpl.minus_menge(1),
                 f"<div>{esc(fracht['name'])}</div>"
                 + (f"<div>{esc(anbieter)}</div>" if anbieter else ""),
                 money_de(fracht['net']), cn_tpl.minus_betrag(fracht['net']))
@@ -1575,9 +1573,10 @@ class PDFService:
         )
 
     def _angebotsblock(self, pos: dict, index: int, u: dict) -> str:
-        """Der Block einer Position (CLAUDE.md 5.5i): Kopfzeile, Druck-, Beutel-
-        und Materialeigenschaften, Format, Stueckzahlen, Preise je 1.000,
-        Versandkosten, Kunden-Artikelnummer. ``index`` ist die Stelle in
+        """Der Block einer Position (CLAUDE.md 5.5i): Kopfzeile (Produktname,
+        darunter die Artikelnummer wie auf allen Belegen, CLAUDE.md 7), Druck-,
+        Beutel- und Materialeigenschaften, Format, Stueckzahlen, Preise je
+        1.000, Versandkosten, Kunden-Artikelnummer. ``index`` ist die Stelle in
         ``items`` - darueber findet `_angebot_versand` die Kombination des
         Transportrechners. ``u``: Sprache, Uebersetzungen und Transportdaten
         aus `generate_sales_quote_html`."""
@@ -1589,10 +1588,9 @@ class PDFService:
         deko = pos.get("decorations") if isinstance(pos.get("decorations"), dict) else {}
         name = esc(self._tr_article(u["article_translations"], sprache,
                                     pos.get("article_id", ""), pos.get("article_name") or ""))
-        kopfzeile = name
-        if pos.get("variant_number"):
-            artikel = t["artikel"].format(nr=esc(pos["variant_number"]))
-            kopfzeile = f"{name} · {artikel}" if name else artikel
+        # Die Nummer als eigene Zeile unter dem Namen, nicht mehr "{Name} ·
+        # Artikel {Nummer}" in einer Zeile (Entscheidung vom 2026-10-22).
+        kopfzeile = "".join(name_mit_nummer(name, pos.get("variant_number"), sprache))
 
         # Druck: Hauptwert samt Schmueckung, Alternativen immer als Text.
         haupt = self._druck_text(pos, tr, sprache, u["sides_map"]) or t["unbedruckt"]
@@ -1947,7 +1945,7 @@ class PDFService:
                 article_translations, sprache,
                 item.get("article_id", ""), item.get("article_name", "")))
 
-            beschreibung = [f"<div>{name}</div>"] if name else []
+            beschreibung = name_mit_nummer(name, item.get("variant_number"), sprache)
             specs = self._build_item_specs(
                 item, translations, sprache, finish_map, sides_map,
                 show_alternatives=False,
@@ -1972,8 +1970,7 @@ class PDFService:
                 bloecke.append(f'<div class="abstand">{esc_multiline(notiz.strip())}</div>')
 
             items_html += _gutschrift_zeile(
-                pos_counter, _menge_text(item.get("quantity")),
-                esc(item.get("variant_number") or ""), "".join(bloecke),
+                pos_counter, _menge_text(item.get("quantity")), "".join(bloecke),
                 betrag(item.get("purchase_price_per_1000") or 0, sprache),
                 betrag(item.get("total_price") or 0, sprache))
 
@@ -1982,7 +1979,7 @@ class PDFService:
                 pos_counter += 1
                 platten = max(int(faktor or 1), 1)
                 items_html += _gutschrift_zeile(
-                    pos_counter, str(platten), "",
+                    pos_counter, str(platten),
                     f"<div>{cliche_label} {name}</div>",
                     betrag(cliche_val / platten, sprache), betrag(cliche_val, sprache))
 
@@ -2138,7 +2135,8 @@ class PDFService:
                 article_translations, sprache,
                 pos.get('article_id', ''), pos.get('article_name', '') or '',
             ))
-            beschreibung = [f"<div>{name}</div>"] if name else []
+            beschreibung = name_mit_nummer(
+                name, pos.get('variant_number') or pos.get('article_number'), sprache)
             specs = self._build_item_specs(
                 pos, translations, sprache, finish_map, sides_map,
                 show_alternatives=False,
@@ -2166,7 +2164,6 @@ class PDFService:
 
             items_html += _gutschrift_zeile(
                 pos_counter, oc_tpl.stueck(menge, sprache) or "0",
-                esc(pos.get('variant_number') or pos.get('article_number') or ''),
                 "".join(bloecke), betrag(preis_je_1000, sprache), betrag(total_price, sprache))
 
             # Klischee wie bisher: Menge = Klischee-Faktor, Preis je Klischee.
@@ -2175,13 +2172,13 @@ class PDFService:
                 pos_counter += 1
                 anzahl = max(int(cliche_factor or 1), 1)
                 items_html += _gutschrift_zeile(
-                    pos_counter, str(anzahl), "", f"<div>{esc(cliche_label)} {name}</div>",
+                    pos_counter, str(anzahl), f"<div>{esc(cliche_label)} {name}</div>",
                     betrag(cliche_val / anzahl, sprache), betrag(cliche_val, sprache))
 
         # Die Fracht als Position, und damit im Nettobetrag (CLAUDE.md 5.6b).
         # `frachtbetrag` beruecksichtigt die Frei-Haus-Freigrenze: dort bleibt
         # `transport_costs` gesetzt, berechnet wird aber nichts. Bezeichnung
-        # wie auf dem Lieferschein, Art.-Nr. "FKD"; der Spediteur darunter.
+        # wie auf dem Lieferschein, ohne Artikelnummer; der Spediteur darunter.
         parcel_shipping = (business_rules or {}).get("parcel_shipping") or {}
         free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
         fracht = frachtbetrag(confirmation, free_threshold)
@@ -2193,7 +2190,7 @@ class PDFService:
             if anbieter:
                 bezeichnung += f"<div>{esc(anbieter)}</div>"
             items_html += _gutschrift_zeile(
-                pos_counter, "1", FRACHT_ARTNR, bezeichnung,
+                pos_counter, "1", bezeichnung,
                 betrag(fracht, sprache), betrag(fracht, sprache))
 
         # Wie beim Angebot: der Kunde entscheidet den Steuerfall (AUDIT.md #17).
@@ -2576,7 +2573,8 @@ class PDFService:
                 artnr = next((v.get("article_number_7") or "" for v in produkt.get("variants") or []
                               if variant_id and v.get("id") == variant_id), "")
 
-            zeilen = [f"<div>{esc(name)}</div>"]
+            # Die Artikelnummer direkt unter dem Namen (CLAUDE.md 7).
+            zeilen = name_mit_nummer(esc(name), artnr)
             quelle = ab_pos or pi
             if quelle:
                 specs = self._build_item_specs(
@@ -2609,7 +2607,7 @@ class PDFService:
 
             items_html += (
                 f"<tr><td>{pos_counter}</td><td>{_menge_text(menge)}</td>"
-                f'<td class="artnr">{esc(artnr)}</td><td>{"".join(zeilen)}</td>{ok_zelle}</tr>'
+                f'<td>{"".join(zeilen)}</td>{ok_zelle}</tr>'
             )
 
         # Frachtposition: nur der Hinweis, dass Fracht berechnet wird - die
@@ -2620,7 +2618,7 @@ class PDFService:
             bezeichnung = "".join(f"<div>{esc(z)}</div>"
                                   for z in frachtbezeichnung(kontext.get("verpackung")))
             items_html += (
-                f'<tr><td>{pos_counter}</td><td>1</td><td class="artnr">{FRACHT_ARTNR}</td>'
+                f"<tr><td>{pos_counter}</td><td>1</td>"
                 f"<td>{bezeichnung}</td>{ok_zelle}</tr>"
             )
 

@@ -150,7 +150,8 @@ def test_lieferanschrift_formen(adresse, erwartet):
 
 def test_positionsbezeichnung_in_der_reihenfolge_des_musters():
     text = _text(_html(ab=_ab(items=[_position(is_stock_item=True)])))
-    folge = ["Papierversandtaschen", "370 x 450 mm", "Kraftpapier braun",
+    folge = ["Papierversandtaschen", "Art.-Nr. PVB370450LAG-FSC", "370 x 450 mm",
+             "Kraftpapier braun",
              "Bündelung: zu 50 Stück", "Bestellmenge: 3.000 Stück", "Lagerware",
              "Nettogewicht/1.000 Stück: 36,63 kg", "Warennummer: Kraft 4819 30 00"]
     stellen = [text.index(teil) for teil in folge]
@@ -166,14 +167,73 @@ def test_menge_ist_die_freigegebene():
     """Menge und Bestellmenge aus `effective_quantity`, nicht die angebotene
     Basismenge."""
     text = _text(_html())
-    assert "1 3.000 PVB370450LAG-FSC" in text
+    assert "1 3.000 Papierversandtaschen Art.-Nr. PVB370450LAG-FSC" in text
     assert "10.000" not in text
 
 
+@pytest.mark.parametrize("sprache,vorsatz", [
+    ("de", "Art.-Nr."), ("en", "Item No."), ("tr", "Ürün No"),
+])
+def test_artikelnummer_unter_dem_namen(sprache, vorsatz):
+    """Entscheidung vom 2026-10-22 (CLAUDE.md 7): keine Spalte "Art.-Nr." mehr,
+    die Nummer steht als eigene Zeile direkt unter dem Produktnamen - fett,
+    kleiner, dunkelgrau, mit Vorsatz in der Belegsprache
+    (`templates/artikelnummer`)."""
+    from services.templates.artikelnummer import ARTIKELNUMMER_CSS
+    html = _html(sprache=sprache)
+    thead = html[html.index("<thead>"):html.index("</thead>")]
+    assert thead.count("</th>") == 5 and 'style="width: 56%;"' in thead
+    for alt in ("Art.-Nr.", "Item No.", "Ürün No"):
+        assert alt not in thead
+    # der Name fett, die Nummer darunter, die Spezifikation normal
+    assert ('<div class="produktname">Papierversandtaschen</div>'
+            f'<div class="artikelnummer">{vorsatz} PVB370450LAG-FSC</div>'
+            '<div>370 x 450 mm</div>') in html
+    assert ".produktname { font-weight: 700; }" in html
+    assert ARTIKELNUMMER_CSS in html and 'class="artnr"' not in html
+    zeile = html[html.index("<tbody>"):]
+    assert zeile[:zeile.index("</tr>")].count("<td") == 5
+
+
+def test_artikelnummer_sonst_aus_der_artikelnummer_der_position():
+    """Dieselbe Quelle wie die alte Spalte: `variant_number`, sonst
+    `article_number`."""
+    ab = _ab(items=[_position(variant_number=None, article_number="ALT-1")])
+    assert '<div class="artikelnummer">Art.-Nr. ALT-1</div>' in _html(ab=ab)
+
+
+def test_ohne_artikelnummer_keine_zeile():
+    """Ohne Nummer keine Zeile; Klischee- und Frachtzeile tragen nie eine."""
+    ab = _ab(items=[_position(variant_number=None, cliche_costs=50, color_count="2")],
+             transport_provider="Spedition Muster")
+    html = _html(ab=ab)
+    assert 'class="artikelnummer"' not in html and "Art.-Nr." not in html
+    assert "Klischeekosten pro Farbe zu Papierversandtaschen" in html
+    assert "Frachtkosten per Spedition" in html
+
+
+def test_artikelnummer_im_pdf_text_unter_dem_namen():
+    """Im gerenderten PDF (PyPDF2): Name, Nummer, Spezifikation."""
+    pytest.importorskip("weasyprint")
+    PyPDF2 = pytest.importorskip("PyPDF2")
+    import io
+    try:
+        pdf = _service().generate_pdf_bytes(_html())
+    except (OSError, AttributeError) as exc:
+        pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
+    text = " ".join(s.extract_text() or "" for s in PyPDF2.PdfReader(io.BytesIO(pdf)).pages)
+    text = re.sub(r"\s+", " ", text)
+    stellen = [text.index(t) for t in ("Papierversandtaschen", "Art.-Nr. PVB370450LAG-FSC",
+                                       "370 x 450 mm")]
+    assert stellen == sorted(stellen), text[:600]
+
+
 @pytest.mark.parametrize("sprache,erwartet", [
-    ("en", ("Order quantity: 3,000 pcs", "Stock item", "Net weight/1,000 pcs: 36,63 kg",
+    ("en", ("Item No. PVB370450LAG-FSC",
+            "Order quantity: 3,000 pcs", "Stock item", "Net weight/1,000 pcs: 36,63 kg",
             "Commodity code: Kraft 4819 30 00", "133.35 €", "400.05 €")),
-    ("tr", ("Sipariş miktarı: 3.000 adet", "Stok ürünü", "Net ağırlık/1.000 adet: 36,63 kg",
+    ("tr", ("Ürün No PVB370450LAG-FSC",
+            "Sipariş miktarı: 3.000 adet", "Stok ürünü", "Net ağırlık/1.000 adet: 36,63 kg",
             "GTİP: Kraft 4819 30 00", "133,35 €")),
 ])
 def test_positionsbezeichnung_uebersetzt(sprache, erwartet):
@@ -181,24 +241,28 @@ def test_positionsbezeichnung_uebersetzt(sprache, erwartet):
     for teil in erwartet:
         assert teil in text, teil
     assert "Bestellmenge" not in text and "Lagerware" not in text
+    assert "Art.-Nr." not in text
 
 
 def test_ohne_lagerware_kein_hinweis():
     assert "Lagerware" not in _text(_html())
 
 
-def test_frachtzeile_mit_fkd():
+def test_frachtzeile_ohne_artikelnummer():
+    """Das "FKD" der alten Spalte ist mit ihr entfallen (2026-10-22,
+    CLAUDE.md 7); die Frachtzeile hat keine Artikelnummer."""
     text = _text(_html(ab=_ab(transport_provider="Spedition Muster")))
-    assert ("2 1 FKD Frachtkosten per Spedition auf Palette Spedition Muster 53,00 € 53,00 €"
+    assert ("2 1 Frachtkosten per Spedition auf Palette Spedition Muster 53,00 € 53,00 €"
             in text)
+    assert "FKD" not in text
 
 
 @pytest.mark.parametrize("sprache,wort", [("en", "Freight costs by forwarding agent"),
                                           ("tr", "Nakliye bedeli (nakliye firması ile)")])
 def test_frachtzeile_uebersetzt(sprache, wort):
     text = _text(_html(sprache=sprache))
-    assert f"FKD {wort}" in text
-    assert "Frachtkosten" not in text
+    assert f"2 1 {wort}" in text
+    assert "Frachtkosten" not in text and "FKD" not in text
 
 
 def test_frei_haus_ohne_frachtzeile():
@@ -206,7 +270,7 @@ def test_frei_haus_ohne_frachtzeile():
              "combo_selections": {"Pos 1": {"finalPrice": 53.0}}}
     html = _html(ab=_ab(transport_calculation_data=daten))
     text = _text(html)
-    assert "FKD" not in text
+    assert "Frachtkosten per" not in text
     assert "Transportkosten 0,00 € (Frei Haus)" in text
     assert "Nettobetrag 400,05 €" in text
 
@@ -343,12 +407,13 @@ def test_alles_escaped():
                        lieferanschrift={"company": f"Lager{PAYLOAD}", "street": f"Weg{PAYLOAD}",
                                         "postal_code": "1", "city": f"Ort{PAYLOAD}"},
                        produkte={"art-1": {"customs_tariff_number": f"PE{PAYLOAD}"}})
-    for sprache in ("de", "en", "tr"):
+    for sprache, vorsatz in (("de", "Art.-Nr."), ("en", "Item No."), ("tr", "Ürün No")):
         html = _html(ab=ab, kunde=kunde, kontext=kontext, sprache=sprache)
         assert PAYLOAD not in html, sprache
         for teil in ("AB", "Notiz", "Lieferung", "Spedition", "Beutel", "Firma", "Besteller",
                      "Ref", "Zahlung", "Lager", "Weg", "Ort", "PE"):
             assert f"{teil}{ESCAPED}" in html, (sprache, teil)
+        assert f'<div class="artikelnummer">{vorsatz} A{ESCAPED}</div>' in html, sprache
 
 
 def test_fusszeile_der_rechnung():
@@ -706,6 +771,15 @@ def test_api_pdf_je_sprache(daten, produkt, ab_direkt, sprache, erwartet):
     assert _ohne(warennr) in text
     assert _ohne(ab_direkt["ab"]["confirmation_number"]) in text
     assert "None" not in text
+    # die Artikelnummer direkt unter dem Produktnamen, vor den Massen, mit
+    # Vorsatz in der Belegsprache (CLAUDE.md 7)
+    from services.templates.artikelnummer import vorsatz
+    position = ab_direkt["ab"]["items"][0]
+    assert position.get("variant_number")
+    stellen = [text.index(_ohne(t)) for t in (
+        position["article_name"], f"{vorsatz(sprache)} {position['variant_number']}",
+        "100 x 200 mm")]
+    assert stellen == sorted(stellen), (sprache, stellen)
 
 
 @api

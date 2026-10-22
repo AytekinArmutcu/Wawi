@@ -139,8 +139,8 @@ def test_absender_und_empfaenger():
 def test_position_in_der_reihenfolge_des_musters():
     text = _text(_html())
     reihenfolge = [
-        "Pos. Menge Art.-Nr. Artikelbezeichnung",
-        "1 8.100 FB2705005943 Flachbeutel",
+        "Pos. Menge Artikelbezeichnung",
+        "1 8.100 Flachbeutel Art.-Nr. FB2705005943",
         "270 x 500 mm",
         "OPP 35 µ",
         "Bündelung: 200 Stück",
@@ -197,7 +197,55 @@ def test_artikelnummer_aus_dem_produkt():
     pos["zeile"] = dict(pos["zeile"], variant_number=None)
     pos["ab_position"] = _ab_position(variant_number=None)
     pos["produkt"] = {"id": "art-1", "variants": [{"id": "var-1", "article_number_7": "7654321"}]}
-    assert "1 8.100 7654321 Flachbeutel" in _text(_html(kontext=_kontext(positionen=[pos])))
+    assert "1 8.100 Flachbeutel Art.-Nr. 7654321" in _text(_html(kontext=_kontext(positionen=[pos])))
+
+
+def test_artikelnummer_unter_dem_namen():
+    """Entscheidung vom 2026-10-22 (CLAUDE.md 7): keine Spalte "Art.-Nr." mehr,
+    die Nummer steht als eigene Zeile direkt unter dem Produktnamen - fett,
+    kleiner, dunkelgrau (`templates/artikelnummer`). Die Bezeichnung bekommt
+    die frei werdende Breite."""
+    from services.templates.artikelnummer import ARTIKELNUMMER_CSS
+    html = _html()
+    thead = html[html.index("<thead>"):html.index("</thead>")]
+    assert "Art.-Nr." not in thead and thead.count("</th>") == 4
+    assert 'style="width: 72%;">Artikelbezeichnung' in thead
+    assert '<tfoot><tr><td colspan="4"></td></tr></tfoot>' in html
+    # der Name fett, die Nummer darunter, die Spezifikation normal
+    assert ('<div class="produktname">Flachbeutel</div>'
+            '<div class="artikelnummer">Art.-Nr. FB2705005943</div><div>270 x 500 mm</div>'
+            in html)
+    assert ".produktname { font-weight: 700; }" in html
+    assert ARTIKELNUMMER_CSS in html and 'class="artnr"' not in html
+    zeile = html[html.index("<tbody>"):]
+    assert zeile[:zeile.index("</tr>")].count("<td") == 4
+
+
+def test_ohne_artikelnummer_keine_zeile():
+    """Ohne Nummer an Zeile, Verpackung, AB und Produkt keine Zeile; die
+    Frachtposition traegt keine (vorher "FKD")."""
+    pos = _kontext()["positionen"][0]
+    pos["zeile"] = dict(pos["zeile"], variant_number=None)
+    pos["ab_position"] = _ab_position(variant_number=None)
+    pos["produkt"] = {"id": "art-1", "variants": [{"id": "var-1", "article_number_7": ""}]}
+    html = _html(kontext=_kontext(positionen=[pos], fracht=80.0))
+    assert 'class="artikelnummer"' not in html and "Art.-Nr." not in html
+    assert "Frachtkosten per Spedition" in html
+
+
+def test_artikelnummer_im_pdf_text_unter_dem_namen():
+    """Im gerenderten PDF (PyPDF2): Name, Nummer, Spezifikation."""
+    pytest.importorskip("weasyprint")
+    PyPDF2 = pytest.importorskip("PyPDF2")
+    import io
+    try:
+        pdf = _service().generate_pdf_bytes(_html())
+    except (OSError, AttributeError) as exc:
+        pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
+    text = " ".join(s.extract_text() or "" for s in PyPDF2.PdfReader(io.BytesIO(pdf)).pages)
+    text = re.sub(r"\s+", " ", text)
+    stellen = [text.index(t) for t in ("Flachbeutel", "Art.-Nr. FB2705005943", "270 x 500 mm")]
+    assert stellen == sorted(stellen), text[:600]
 
 
 def test_schmueckung_wie_auf_der_ab():
@@ -221,19 +269,22 @@ def test_einfache_position_ohne_verpackung_und_ab():
 # ---------------------------------------------------------------------------
 
 def test_frachtposition_per_spedition():
+    """Ohne Artikelnummer: das "FKD" der alten Spalte ist mit ihr entfallen
+    (2026-10-22, CLAUDE.md 7)."""
     text = _text(_html(kontext=_kontext(fracht=80.0)))
-    assert "2 1 FKD Frachtkosten per Spedition auf Palette" in text
+    assert "2 1 Frachtkosten per Spedition auf Palette" in text
+    assert "FKD" not in text
 
 
 def test_frachtposition_nur_pakete():
     pi = {"id": "pi-1", "pack_type": "paket"}
     text = _text(_html(kontext=_kontext(fracht=12.0, verpackung=[pi])))
-    assert "FKD Frachtkosten per Paketdienst" in text
+    assert "2 1 Frachtkosten per Paketdienst" in text
     assert "auf Palette" not in text
 
 
 def test_ohne_fracht_keine_frachtposition():
-    assert "FKD" not in _html(kontext=_kontext(fracht=0))
+    assert "Frachtkosten" not in _html(kontext=_kontext(fracht=0))
 
 
 @pytest.mark.parametrize("verpackung,text", [
@@ -305,6 +356,7 @@ def test_nutzertexte_werden_escaped():
     for wert in ("Beutel", "V", "Notiz", "K", "B", "1", "Firma", "S", "Kunde", "Str", "L",
                  "U", "Von", "Ref", "LS", "Bemerkung"):
         assert f"{wert}{FETT_ESC}" in html, wert
+    assert f'<div class="artikelnummer">Art.-Nr. V{FETT_ESC}</div>' in html
 
 
 # ---------------------------------------------------------------------------
@@ -502,6 +554,13 @@ def test_api_pdf(daten, kette):
                      "Foliengewicht: 43 kg netto", "Versandeinheiten: 1 Europalette"):
         assert re.sub(r"\s+", "", erwartet) in text, erwartet
     assert "€" not in text and "None" not in text
+    # die Artikelnummer der AB-Position direkt unter dem Produktnamen, vor den
+    # Massen (CLAUDE.md 7)
+    nummer = kette["ab"]["items"][0].get("variant_number")
+    assert nummer
+    stellen = [text.index(re.sub(r"\s+", "", t))
+               for t in (kette["produkt"]["name"], f"Art.-Nr. {nummer}", "100 x 200 mm")]
+    assert stellen == sorted(stellen), stellen
 
 
 @api
