@@ -22,6 +22,7 @@ Alle Werte kommen escaped bzw. als fertiges HTML aus
 """
 from utils.mengentoleranz import AB_GRENZE, GRENZE, UNTER_GRENZE
 
+from .artikelnummer import ARTIKELNUMMER_CSS
 from .invoice import fusszeile
 from .order_confirmation import stueck
 
@@ -38,13 +39,13 @@ LANG = {
                       "AGB’s{agb} folgendes freibleibendes Angebot:",
         "agb": " (siehe {adresse})",
         "kd_nr": "Ihre KD-Nr:", "anfrage": "Ihre Anfrage:",
-        "titel": "Angebot für {name}", "pos": "Pos. {nr}", "artikel": "Artikel {nr}",
+        "titel": "Angebot für {name}", "pos": "Pos. {nr}",
         "druck": "Druckeigenschaften:", "beutel": "Beuteleigenschaften:",
         "material": "Materialeigenschaften:", "format": "Format:",
         "format_hinweis": "Breite x Länge",
         "stueckzahl": "Stückzahl:", "preis": "Preis / 1.000:",
         "preis_material": "Preis / 1.000 {material}:",
-        "versand": "Versandkosten:", "kunden_artnr": "Ihre Art-Nr.: {nr}",
+        "versand": "Versandkosten:", "kunden_artnr": "Ihre Art.-Nr.: {nr}",
         "unbedruckt": "unbedruckt", "alternativ": "alternativ", "motiv": "Motiv",
         "farben": "Farben",
         "klischee": "Klischeekosten pro Farbe: {preis} × {n} {klischees} = <b>{gesamt}</b> (einmalig)",
@@ -84,7 +85,7 @@ LANG = {
                       "conditions{agb} we are pleased to submit the following non-binding offer:",
         "agb": " (see {adresse})",
         "kd_nr": "Your customer no.:", "anfrage": "Your enquiry:",
-        "titel": "Quotation for {name}", "pos": "Pos. {nr}", "artikel": "Item {nr}",
+        "titel": "Quotation for {name}", "pos": "Pos. {nr}",
         "druck": "Print properties:", "beutel": "Bag properties:",
         "material": "Material properties:", "format": "Format:",
         "format_hinweis": "Width x Length",
@@ -129,7 +130,7 @@ LANG = {
                       "aşağıdaki bağlayıcı olmayan teklifimizi sunarız:",
         "agb": " (bkz. {adresse})",
         "kd_nr": "Müşteri No:", "anfrage": "Talebiniz:",
-        "titel": "{name} için teklif", "pos": "Poz. {nr}", "artikel": "Ürün {nr}",
+        "titel": "{name} için teklif", "pos": "Poz. {nr}",
         "druck": "Baskı özellikleri:", "beutel": "Torba özellikleri:",
         "material": "Malzeme özellikleri:", "format": "Format:",
         "format_hinweis": "En x Boy",
@@ -324,6 +325,7 @@ def render(*, nummer, kopf, absenderzeile, customer_name, customer_address, anre
                 .pos td {{ padding: 4px 8px; vertical-align: top; font-size: 10px; text-align: left; word-wrap: break-word; }}
                 .pos td.l {{ background: #eceef1; font-size: 9px; }}
                 .pos td.t {{ font-weight: 700; font-size: 11px; }}
+                {ARTIKELNUMMER_CSS}
                 .pos td.m, .pos td.p {{ font-weight: 700; }}
                 .pos td.v {{ font-size: 9px; }}
                 .pos td.h {{ font-size: 9px; color: #444; }}

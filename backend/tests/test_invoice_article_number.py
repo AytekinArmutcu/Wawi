@@ -4,7 +4,8 @@ Tests that:
 1. GET /api/invoices/prefill-from-order-confirmation/{id} returns correct article_number from variant_name
 2. Invoice items store article_number and description correctly after creation
 3. GET /api/invoices/{id}/pdf generates PDF with description text under article name
-4. PDF positions show Art.-Nr. column with correct variant numbers
+4. PDF positions show the variant number as "Art.-Nr. …" under the article
+   name (no own column since 2026-10-22, CLAUDE.md 7)
 """
 import pytest
 import requests

@@ -129,7 +129,7 @@ def test_aufbau_und_reihenfolge():
         "ANG-2026-00042", "Angebotsdatum:", "21.10.2026", "Tel.:", "Fax:", "E-Mail:",
         "Sehr geehrter Herr Muster,", "vielen Dank für Ihre Anfrage", "Ihre KD-Nr:", "K-00042",
         "Ihre Anfrage:", "Anfrage vom 08.01.2026", "Angebot für Headerbeutel", "Pos. 1",
-        "Headerbeutel · Artikel 5938963", "Druckeigenschaften:", "Beuteleigenschaften:",
+        "Headerbeutel", "Art.-Nr. 5938963", "Druckeigenschaften:", "Beuteleigenschaften:",
         "Materialeigenschaften:", "Format:", "Stückzahl:", "Preis / 1.000:", "Versandkosten:",
         "Alle aufgeführten Preise verstehen sich zzgl. der gesetzlichen Mehrwertsteuer!",
         "Liefer- und Zahlungsbedingungen", "Lieferung:", "Lieferzeit:", "Preisgültigkeit:",
@@ -182,6 +182,49 @@ def test_beschriftungen_je_sprache(sprache, woerter, fremd):
 
 def test_unbekannte_sprache_ist_deutsch():
     assert "Druckeigenschaften:" in _html(sprache="fr")
+
+
+@pytest.mark.parametrize("sprache,vorsatz,alt", [
+    ("de", "Art.-Nr.", "Artikel 5938963"), ("en", "Item No.", "Item 5938963"),
+    ("tr", "Ürün No", "Ürün 5938963"),
+])
+def test_artikelnummer_unter_dem_namen(sprache, vorsatz, alt):
+    """Entscheidung vom 2026-10-22 (CLAUDE.md 7): die Nummer steht nicht mehr
+    in der Kopfzeile ("Headerbeutel · Artikel 5938963"), sondern wie auf allen
+    Belegen als eigene Zeile direkt unter dem Produktnamen - fett, kleiner,
+    dunkelgrau, mit Vorsatz in der Belegsprache (`templates/artikelnummer`)."""
+    from services.templates import sales_quote
+    from services.templates.artikelnummer import ARTIKELNUMMER_CSS
+    html = _html(sprache=sprache)
+    assert ('<td colspan="1" class="t"><div class="produktname">Headerbeutel</div>'
+            f'<div class="artikelnummer">{vorsatz} 5938963</div></td>') in html
+    assert ".produktname { font-weight: 700; }" in html
+    assert alt not in html and " · Art" not in html
+    assert ARTIKELNUMMER_CSS in html
+    assert "artikel" not in sales_quote.texte(sprache)
+
+
+def test_ohne_artikelnummer_keine_zeile():
+    html = _html(_angebot(_pos(variant_number=None)))
+    assert '<td colspan="1" class="t"><div class="produktname">Headerbeutel</div></td>' in html
+    assert 'class="artikelnummer"' not in html and "Art.-Nr." not in html
+
+
+def test_artikelnummer_im_pdf_text_unter_dem_namen():
+    """Im gerenderten PDF (PyPDF2): Name, Nummer, Spezifikation."""
+    pytest.importorskip("weasyprint")
+    PyPDF2 = pytest.importorskip("PyPDF2")
+    import io
+    try:
+        pdf = _service().generate_pdf_bytes(_html())
+    except (OSError, AttributeError) as exc:
+        pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
+    text = " ".join(s.extract_text() or "" for s in PyPDF2.PdfReader(io.BytesIO(pdf)).pages)
+    text = re.sub(r"\s+", " ", text)
+    start = text.index("Pos. 1")
+    stellen = [text.index(t, start) for t in ("Headerbeutel", "Art.-Nr. 5938963",
+                                              "Druckeigenschaften:", "1-seitig")]
+    assert stellen == sorted(stellen), text[:900]
 
 
 # --- Druck, Template-Werte, Format ------------------------------------------
@@ -239,8 +282,8 @@ def test_format_mit_weiteren_massen():
 
 
 def test_kunden_artikelnummer_nur_wenn_gesetzt():
-    assert "Ihre Art-Nr.: H-30310" in _html(_angebot(_pos(customer_article_number="H-30310")))
-    assert "Ihre Art-Nr." not in _html()
+    assert "Ihre Art.-Nr.: H-30310" in _html(_angebot(_pos(customer_article_number="H-30310")))
+    assert "Ihre Art.-Nr." not in _html()
 
 
 # --- Materialalternativen und Preiszeilen -----------------------------------
@@ -604,6 +647,7 @@ def test_escaping_aller_nutzerwerte():
     for teil in ("mat", "alt"):
         assert f"{teil}{ESCAPED.lower()}" in html, teil
     assert f"Notiz{ESCAPED}<br>Zeile" in html
+    assert f'<div class="artikelnummer">Art.-Nr. V{ESCAPED}</div>' in html
 
 
 def test_ungepruefte_rechnerdaten_reissen_das_pdf_nicht_ab():
@@ -848,12 +892,20 @@ def test_api_angebots_pdf(daten):
         assert r.status_code == 200, r.text
 
         text = _pdf_text(daten, angebot["id"])
+        # die Artikelnummer direkt unter dem Produktnamen, vor den
+        # Druckeigenschaften (CLAUDE.md 7)
+        nummer = daten.lesen(f"/api/sales-quotes/{angebot['id']}")["items"][0].get("variant_number")
+        assert nummer
+        start = text.index("Pos.1")
+        stellen = [text.index(t, start) for t in (
+            produkt["name"].replace(" ", ""), f"Art.-Nr.{nummer}", "Druckeigenschaften:")]
+        assert stellen == sorted(stellen), stellen
         for teil in ("Bearbeiter:PetraPrüfer", f"Angebots-Nr.:{angebot['quote_number']}",
                      "Tel.:045199-77", "SehrgeehrteFrauKundin,",
                      "(siehewww.test-agb.example/agb.html)", f"IhreKD-Nr:{kunde['customer_number']}",
                      f"Angebotfür{produkt['name'].replace(' ', '')}", "Stückzahl:10.00020.000",
                      "Preis/1.000:19,50€–", "Versandkosten:SpeditionTest:150,49€",
-                     "IhreArt-Nr.:KD-4711",
+                     "IhreArt.-Nr.:KD-4711",
                      "AlleaufgeführtenPreiseverstehensichzzgl.dergesetzlichenMehrwertsteuer!",
                      "Bemerkungen:Bittebeachten", "Liefer-undZahlungsbedingungen",
                      "aktuell10Tage", "PetraPrüfer–Verkauf/Sales"):
@@ -863,7 +915,7 @@ def test_api_angebots_pdf(daten):
 
         englisch = _pdf_text(daten, angebot["id"], language="en")
         for teil in ("QuotationNo.:", "DearMsKundin,", "Price/1,000:19.50€", "Shippingcosts:",
-                     "Termsofdeliveryandpayment"):
+                     "Termsofdeliveryandpayment", f"ItemNo.{nummer}"):
             assert teil in englisch, teil
     finally:
         daten.s.patch(f"{BASE_URL}/api/users/me", timeout=30, json={

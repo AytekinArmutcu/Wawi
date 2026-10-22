@@ -14,6 +14,7 @@ Abruf und im Mailanhang gleich. Alle Beschriftungen stehen hier in ``LANG``.
 Alle Werte kommen escaped bzw. als fertiges HTML aus
 `PDFService.generate_purchase_order_html`; hier wird nur zusammengesetzt.
 """
+from .artikelnummer import ARTIKELNUMMER_CSS
 from .kaesten import KAESTEN_CSS, kasten
 
 LANG = {
@@ -24,7 +25,7 @@ LANG = {
         "delivery_date": "Liefertermin", "shipping_date": "Versanddatum",
         "delivery_method": "Lieferart", "payment_terms": "Zahlungsfrist",
         "contact": "Ansprechpartner",
-        "pos": "Pos.", "quantity": "Menge", "artnr": "Art.-Nr.",
+        "pos": "Pos.", "quantity": "Menge",
         "article": "Artikelbezeichnung", "price_1000": "Preis/1.000", "total": "Gesamtpreis",
         "net": "Nettobetrag", "vat": "MwSt. ({satz}%)", "tax_free": "steuerfrei",
         "gross": "Gesamtbetrag",
@@ -40,7 +41,7 @@ LANG = {
         "delivery_date": "Delivery Date", "shipping_date": "Shipping Date",
         "delivery_method": "Delivery Method", "payment_terms": "Payment Terms",
         "contact": "Contact",
-        "pos": "Pos.", "quantity": "Qty", "artnr": "Art. No.",
+        "pos": "Pos.", "quantity": "Qty",
         "article": "Article / Description", "price_1000": "Price/1,000", "total": "Total",
         "net": "Net amount", "vat": "VAT ({satz}%)", "tax_free": "VAT exempt",
         "gross": "Total amount",
@@ -56,7 +57,7 @@ LANG = {
         "delivery_date": "Teslimat Tarihi", "shipping_date": "Sevk Tarihi",
         "delivery_method": "Teslimat Şekli", "payment_terms": "Ödeme Koşulları",
         "contact": "İlgili kişi",
-        "pos": "Pos.", "quantity": "Miktar", "artnr": "Art.-No.",
+        "pos": "Pos.", "quantity": "Miktar",
         "article": "Ürün / Açıklama", "price_1000": "Fiyat/1.000", "total": "Toplam",
         "net": "Net tutar", "vat": "KDV (%{satz})", "tax_free": "KDV'den muaf",
         "gross": "Genel toplam",
@@ -167,7 +168,7 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
                 .positionen tr {{ page-break-inside: avoid; }}
                 .positionen tfoot td {{ border-top: 1.5px solid #111827; padding: 0; }}
                 .positionen .r {{ text-align: right; white-space: nowrap; }}
-                .artnr {{ font-size: 8.5px; word-break: break-all; }}
+                {ARTIKELNUMMER_CSS}
                 .abstand {{ margin-top: 8px; }}
                 .ende {{ margin-top: 12px; page-break-inside: avoid; }}
                 .summen-rahmen {{ width: 100%; border-collapse: collapse; }}
@@ -201,14 +202,13 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
                     <tr>
                         <th style="width: 6%;">{t['pos']}</th>
                         <th class="r" style="width: 11%;">{t['quantity']}</th>
-                        <th style="width: 13%;">{t['artnr']}</th>
-                        <th style="width: 42%;">{t['article']}</th>
+                        <th style="width: 55%;">{t['article']}</th>
                         <th class="r" style="width: 14%;">{t['price_1000']}</th>
                         <th class="r" style="width: 14%;">{t['total']}</th>
                     </tr>
                 </thead>
                 <tbody>{items_html}</tbody>
-                <tfoot><tr><td colspan="6"></td></tr></tfoot>
+                <tfoot><tr><td colspan="5"></td></tr></tfoot>
             </table>
 
             <div class="ende">

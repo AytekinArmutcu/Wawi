@@ -1572,14 +1572,15 @@ Projekt, RPT und Positionsnotiz, immer 19 %.
   Detailseite (`DeliveryDetailsCard`): Liefertermin „Nach Vereinbarung“,
   Lieferart „Standard“, Zahlungsfrist „30 Tage netto“, jeweils übersetzt;
   eine Zahl als Zahlungsfrist wird „N Tage netto“.
-- Tabelle Pos. / Menge / Art.-Nr. / Artikelbezeichnung / Preis/1.000 /
-  Gesamtpreis im `thead` (wiederholt sich je Seite). Menge in Stück wie auf
-  allen Belegen (nicht in Tausend wie im Muster), Art.-Nr. ist die
-  `variant_number`, Preis `purchase_price_per_1000`, Gesamt `total_price`.
-  Die Bezeichnung: Produktname (übersetzt), Spezifikation
+- Tabelle Pos. / Menge / Artikelbezeichnung / Preis/1.000 / Gesamtpreis im
+  `thead` (wiederholt sich je Seite). Menge in Stück wie auf allen Belegen
+  (nicht in Tausend wie im Muster), Preis `purchase_price_per_1000`, Gesamt
+  `total_price`. Die Bezeichnung: Produktname (übersetzt, fett), darunter die Zeile
+  „Art.-Nr. …“ („Item No.“, „Ürün No“) mit der `variant_number` (seit
+  2026-10-22 statt einer eigenen Spalte, §7), Spezifikation
   (`_build_item_specs` in der Lieferantensprache, ohne Alternativen), die
   RPT-Zeilen, die Positionsnotiz. Klischee als eigene Zeile (Menge = Faktor,
-  Preis je Platte).
+  Preis je Platte), ohne Artikelnummer.
 - Nettobetrag, MwSt., Gesamtbetrag mit Doppellinie. Darunter „Bemerkungen“:
   die Laufzettel-Hinweise vor `order.notes` (§5.13). Die Fußzeile wie bisher
   (Firma und Kontakt; Geschäftsführer, Register, USt-IdNr.; Bank), übersetzt,
@@ -1748,19 +1749,21 @@ Laufzettel über `helpers/laufzettel.laufzettel_zu_beleg` (§5.13). Leere Werte
 bleiben leer, die Zeile bleibt stehen. Die Angebots-Nr. und die
 Kontaktzeilen des alten Kopfs stehen nicht mehr da (Fußzeile).
 
-**Tabelle** Pos. / Menge / Art.-Nr. / Artikelbezeichnung / Preis/1.000 /
-Gesamtpreis im `thead` (wiederholt sich je Seite). Menge und „Bestellmenge“
-sind die **freigegebene** Menge (`effective_quantity`), keine Staffeln mehr in
-der Mengenspalte; Art.-Nr. ist `variant_number`. Die Bezeichnung: Produktname
-(übersetzt, wenn das Produkt eine Übersetzung hat), Spezifikation
+**Tabelle** Pos. / Menge / Artikelbezeichnung / Preis/1.000 / Gesamtpreis im
+`thead` (wiederholt sich je Seite). Menge und „Bestellmenge“ sind die
+**freigegebene** Menge (`effective_quantity`), keine Staffeln mehr in der
+Mengenspalte. Die Bezeichnung: Produktname (fett; übersetzt, wenn das Produkt
+eine Übersetzung hat), darunter die Zeile „Art.-Nr. …“ („Item No.“, „Ürün No“) mit
+`variant_number`, sonst `article_number` (seit 2026-10-22 statt einer eigenen
+Spalte, §7), Spezifikation
 (`_build_item_specs`, mit Template-Werten, `include_weight=False`),
 „Bestellmenge: N Stück“, abgesetzt „Lagerware“ bei `is_stock_item`, abgesetzt
 „Nettogewicht/1.000 Stück: X kg“ (`weight_per_1000`, `masszahl`) und
 „Warennummer: …“ (`customs_tariff_number` des Produkts, ein `$in`). **Keine**
 Liefermenge und keine Kunden-Artikelnummer (§5.15). Klischeezeile wie bisher
-(Menge = Klischee-Faktor, Preis je Klischee). Fracht als eigene Zeile mit
-Art.-Nr. „FKD“ (`pdf_service.FRACHT_ARTNR`), Bezeichnung wie auf dem
-Lieferschein (`frachtbezeichnung`, ohne Verpackungspositionen immer
+(Menge = Klischee-Faktor, Preis je Klischee). Fracht als eigene Zeile ohne
+Artikelnummer (das „FKD“ der alten Spalte ist mit ihr entfallen), Bezeichnung
+wie auf dem Lieferschein (`frachtbezeichnung`, ohne Verpackungspositionen immer
 „Frachtkosten per Spedition / auf Palette“), der Spediteur
 (`transport_provider`) darunter. Bei Frei Haus keine Frachtzeile, der Hinweis
 „Transportkosten 0,00 € (Frei Haus)“ bleibt bei den Summen (`ist_frei_haus`).
@@ -1805,7 +1808,8 @@ Datum en `DD/MM/YYYY`, Mengen en mit Komma, Maße und Gewichte über
 `masszahl` (deutsch, wie in allen Belegen).
 
 Tests: `tests/test_ab_pdf.py` (Titel und Kästen je Sprache, Lieferanschrift,
-Bezeichnung in Reihenfolge, freigegebene Menge, Fracht FKD und Frei Haus,
+Bezeichnung in Reihenfolge, Artikelnummer unter dem Namen je Sprache,
+freigegebene Menge, Fracht ohne Artikelnummer und Frei Haus,
 Klischee, Hinweise wortgleich, Angaben je Sprache, Summen nach Steuerfall,
 Bemerkung, leere Felder, Escaping, Fußzeile; Helfer Zahlungsart, Sprache,
 Lieferanschrift, KW; Toleranz-Konstante gegen `check_tolerance`; Sucher über
@@ -1858,7 +1862,10 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
    übersetzt wie bisher), darunter die Tabelle mit grauer Beschriftungsspalte;
    Titel und Block bleiben zusammen auf einer Seite (`page-break-inside:
    avoid`). Zeilen:
-   - „Pos. n“ | „{Produktname} · Artikel {variant_number}“.
+   - „Pos. n“ | „{Produktname}“ (fett), darunter die Zeile „Art.-Nr.
+     {variant_number}“ („Item No.“, „Ürün No“) wie auf allen Belegen (§7;
+     bis 2026-10-22 „{Produktname} · Artikel {variant_number}“ in einer
+     Zeile).
    - **Druckeigenschaften:** Seiten / Farbanzahl / „Motiv: …“ wie
      `_build_item_specs` (Beschriftungen aus den Produkteinstellungen), die
      Schmückung `decorations.print_sides` hinter dem Hauptwert; ohne Druck
@@ -1884,7 +1891,7 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
    - **Preis / 1.000** (eine oder mehrere Zeilen, siehe Regel unten),
      fehlender Preis „–“.
    - **Versandkosten** je Stückzahl (siehe unten).
-   - „Ihre Art-Nr.: {customer_article_number}“, nur wenn gesetzt.
+   - „Ihre Art.-Nr.: {customer_article_number}“, nur wenn gesetzt.
 5. **Keine Summen** (kein Netto, keine MwSt, kein Gesamtbetrag). Darunter
    mittig fett „Alle aufgeführten Preise verstehen sich zzgl. der gesetzlichen
    Mehrwertsteuer!“; beim steuerfreien Kunden (`utils/tax.resolve_tax_case`)
@@ -2582,18 +2589,22 @@ Rechnung), „RECHNUNGSKORREKTUR“ und drei umrandete Kästen
 | 2 | mittig „zu unserer Rechnung“, darunter „{Rechnungsnummer} v. {Rechnungsdatum}“ |
 | 3 | Kunden-Nr. (`customer_number`), USt-Nr. (`vat_id`, sonst `tax_number` des Kunden) |
 
-Tabelle Pos. / Menge / Art.-Nr. / Artikelbezeichnung / Preis/1.000 /
-Gesamtpreis im `thead` (wiederholt sich je Seite). Die Bezeichnung je Position:
+Tabelle Pos. / Menge / Artikelbezeichnung / Preis/1.000 / Gesamtpreis im
+`thead` (wiederholt sich je Seite). Die Bezeichnung je Position:
 
 1. „Gutschrift zu unserer Rechnung {Nr} v. {Datum}“
-2. Produktname, die Spezifikation **wie auf der Rechnung** (`_build_item_specs`,
+2. Produktname (fett), darunter die Zeile „Art.-Nr. …“ (`article_number`, für
+   Altbestand von der Rechnungsposition; seit 2026-10-22 statt einer eigenen
+   Spalte, §7), die Spezifikation **wie auf der Rechnung** (`_build_item_specs`,
    deutsch, mit Template-Werten, `include_weight=False`) und „Bestellmenge:
    N Stück“ aus der AB-Position (siehe unten) – nicht die Menge der
    Rechnungsposition, die ist bei Rechnungen aus Lieferschein und Warenausgang
    die gelieferte
 3. „Liefermenge laut Rechnung“ und „tatsächliche Liefermenge“ – nur wenn
    beide gesetzt sind
-4. „Art.Nr.: {Kunden-Artikelnummer}“ – nur wenn gesetzt
+4. „Ihre Art.-Nr.: {Kunden-Artikelnummer}“ – nur wenn gesetzt (bis 2026-10-22
+   „Art.Nr.: …“; daneben steht seitdem unsere Nummer „Art.-Nr. …“ unter dem
+   Namen, §7)
 5. „Nettogewicht/1.000 Stück“ (`weight_per_1000`, `masszahl`) und
    „Warennummer“ (`customs_tariff_number` des Produkts)
 
@@ -2710,9 +2721,10 @@ Element, auf jeder Seite), unterstrichene Absenderzeile, Rechnungsanschrift
 | 2 | mittig „zu unserer Rechnung“, darunter „{Nummer} v. {Rechnungsdatum}“ der stornierten Rechnung (über `storno_of_invoice_id`; ohne sie nur `storno_of_invoice_number`) |
 | 3 | Kunden-Nr. (`customer_number`), USt-Nr. (`vat_id`, sonst `tax_number` des Kunden) |
 
-Tabelle wie die Rechnung (Pos. / Menge / Art.-Nr. / Artikelbezeichnung /
-Preis/1.000 / Gesamtpreis im `thead`, Beträge mit „EUR“ über `money_de`). Die
-Bezeichnung je Position: Produktname, Spezifikation (`_build_item_specs`,
+Tabelle wie die Rechnung (Pos. / Menge / Artikelbezeichnung / Preis/1.000 /
+Gesamtpreis im `thead`, Beträge mit „EUR“ über `money_de`). Die Bezeichnung je
+Position: Produktname (fett), darunter die Zeile „Art.-Nr. …“ (`article_number`, seit
+2026-10-22 statt einer eigenen Spalte, §7), Spezifikation (`_build_item_specs`,
 deutsch, mit Template-Werten, `include_weight=False`), „Bestellmenge: N Stück“
 (siehe unten), „Liefermenge: N Stück“ (die Menge der Rechnungsposition,
 positiv), abgesetzt „Nettogewicht/1.000 Stk.: X kg“ (`weight_per_1000`,
@@ -2846,12 +2858,13 @@ Rechnungsanschrift (`_format_customer`), „RECHNUNG“ und drei Kästen
 Beschriftungen mit Punkt wie auf Gutschrift und Storno. Leere Werte bleiben
 leer, die Zeile bleibt stehen.
 
-**Tabelle** Pos. / Menge / Art.-Nr. / Artikelbezeichnung / Preis/1.000 /
-Gesamtpreis im `thead` (wiederholt sich je Seite), Beträge „1.234,50 EUR“
-über `money_de`. Die Bezeichnung je Position **aus den Feldern**, wie beim
-Storno:
+**Tabelle** Pos. / Menge / Artikelbezeichnung / Preis/1.000 / Gesamtpreis im
+`thead` (wiederholt sich je Seite), Beträge „1.234,50 EUR“ über `money_de`.
+Die Bezeichnung je Position **aus den Feldern**, wie beim Storno:
 
-1. Produktname, Spezifikation (`_build_item_specs`, deutsch, mit
+1. Produktname (fett), darunter die Zeile „Art.-Nr. …“ (`article_number`, seit
+   2026-10-22 statt einer eigenen Spalte, §7), Spezifikation
+   (`_build_item_specs`, deutsch, mit
    Template-Werten und Schmückungen, ohne Alternativen,
    `include_weight=False`; Beschriftungen aus den Produkteinstellungen)
 2. „neutrale Etiketten“, wenn der Laufzettel zur Rechnung (`laufzettel_zu_beleg`)
@@ -4496,12 +4509,13 @@ Kontext lädt `routes/logistics._lieferschein_kontext`. Ausgeliefert über
   | 3 | Ust-Nr | `rechnungsangaben` (`vat_id`, sonst `tax_number`) – dieselbe Regel wie „USt-Nr.“ auf der Rechnung |
 
   Leere Werte bleiben leer, die Zeile bleibt stehen.
-- Tabelle „Pos. / Menge / Art.-Nr. / Artikelbezeichnung“ und je Zeile ein
-  leeres Kästchen „OK“. Menge mit Tausenderpunkt (Lieferscheinzeile, sonst
-  `quantity_packed`/`quantity_production`). Art.-Nr. ist unsere
+- Tabelle „Pos. / Menge / Artikelbezeichnung“ und je Zeile ein leeres
+  Kästchen „OK“. Menge mit Tausenderpunkt (Lieferscheinzeile, sonst
+  `quantity_packed`/`quantity_production`).
+- Die Bezeichnung: Produktname (fett), darunter die Zeile „Art.-Nr. …“ mit unserer
   Artikelnummer: Zeile, Verpackungsposition, AB-Position, sonst
-  `article_number_7` der Variante im Produkt.
-- Die Bezeichnung: Produktname, die Spezifikation **wie auf der AB**
+  `article_number_7` der Variante im Produkt (seit 2026-10-22 statt einer
+  eigenen Spalte, §7). Dann die Spezifikation **wie auf der AB**
   (`_build_item_specs`, deutsch, `show_alternatives=False`, mit Schmückungen
   und Template-Werten), aber **ohne die Gewichtszeile** (`include_weight=False`
   – sonst stünde das Gewicht zweimal). Dann „Bestellmenge“ (AB-Position,
@@ -4512,7 +4526,8 @@ Kontext lädt `routes/logistics._lieferschein_kontext`. Ausgeliefert über
   Lieferscheinzeile steht darunter.
 - **Fracht** als letzte Position, wenn eine der beteiligten ABs Fracht
   berechnet (`belegfracht`, Frei-Haus-Grenze eingerechnet wie Rechnung und AB,
-  §5.6b): Menge 1, Art.-Nr. „FKD“, „Frachtkosten per Spedition / auf Palette“,
+  §5.6b): Menge 1, ohne Artikelnummer (bis 2026-10-22 „FKD“ in der Spalte),
+  „Frachtkosten per Spedition / auf Palette“,
   bei reinen Paketen „Frachtkosten per Paketdienst“
   (`pdf_service.frachtbezeichnung`). **Keine Beträge** – der Lieferschein
   nennt keinen Preis.
@@ -4591,7 +4606,7 @@ die Lieferscheinliste (`DeliveryNoteTab`) zeigt es weiter.
   2026-10-22 bestätigt, `tests/test_rechnung_pdf.py` prüft es dort noch einmal.
   Seit 2026-10-20 läuft sie aber bis zur **Rechnungsposition** mit
   (beide Vorbelegungen und die automatische Rechnung), denn die Gutschrift
-  druckt sie als „Art.Nr.“ (§5.6d).
+  druckt sie als „Ihre Art.-Nr.“ (§5.6d).
 
 Tests: `tests/test_lieferschein_pdf.py` (Aufbau und Reihenfolge, Escaping,
 anonym, Fracht, Foliengewicht, Versandeinheiten, Zuordnung, Absender, beide
@@ -4817,6 +4832,30 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Rechnung, Angebot, AB und Bestellung. Die Mails behalten
   `email_service._fmt_dim` (auch EN/TR, dort wäre das Komma falsch).
   `tests/test_masszahlen.py`.
+- **Die Artikelnummer steht unter dem Produktnamen, nicht in einer Spalte**
+  (seit 2026-10-22, Entscheidung des Betreibers). Rechnung, Gutschrift,
+  Storno, Lieferschein, AB, Bestellung und Angebot haben keine Spalte
+  „Art.-Nr.“ mehr; die Artikelbezeichnung hat ihre Breite. Jede Bezeichnung
+  beginnt gleich: der Produktname fett, die Nummer als eigene Zeile direkt
+  darunter, fett, 85 % der Schrift (`0.85em`), dunkelgrau, mit Vorsatz
+  „Art.-Nr.“ / „Item No.“ / „Ürün No“; die Spezifikation darunter normal.
+  Ohne Nummer (Altbestand, Freitextposition) und an Klischee- und
+  Frachtzeilen keine Nummernzeile. Das Angebot trug die Nummer vorher in der
+  Kopfzeile („{Name} · Artikel {Nummer}“), AB und Lieferschein in der
+  Frachtzeile „FKD“ – beides ist weg. Vorher war der Name nur im Angebot fett.
+  - **Eine Stelle:** `services/templates/artikelnummer.py` – Vorsatz je Sprache
+    (`VORSATZ`), Escaping der Nummer und das CSS beider Zeilen
+    (`ARTIKELNUMMER_CSS` mit `.produktname` und `.artikelnummer`, das jede der
+    sieben Vorlagen in ihren Stil setzt). `PDFService` baut den Anfang der
+    Bezeichnung auf allen sieben über `name_mit_nummer(name, nummer, sprache)`
+    (Name schon escaped, Nummer roh); `_gutschrift_zeile` hat fünf Zellen.
+    Kein Vorsatz und keine Spalte in einer Vorlage.
+  - Die Nummer kommt aus derselben Quelle wie vorher die Spalte
+    (`variant_number`, `article_number`, die Zuordnung des Lieferscheins).
+  - Pickliste und Laufzettel bleiben, wie sie sind.
+  - `tests/test_artikelnummer_unter_name.py` (Baustein und Sucher), dazu je
+    Beleg die eigene Suite (Kopf ohne Spalte, Zeile unter dem Namen, ohne
+    Nummer keine Zeile, Escaping, Sprachen, PDF-Text über PyPDF2).
 - **Beträge im Beleg über `utils/format.betrag(wert, sprache)`** (seit
   2026-09-28): Deutsch und Türkisch „1.234,50 €“, Englisch „1,234.50 €“ – die
   PDFs zum Mailversand entstehen in der Mailsprache, das Bestell-PDF immer in

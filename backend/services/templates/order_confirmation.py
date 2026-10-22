@@ -20,6 +20,7 @@ from utils.format import betrag
 from utils.mengentoleranz import AB_GRENZE, GRENZE, UNTER_GRENZE
 from utils.pricing import ist_frei_haus
 
+from .artikelnummer import ARTIKELNUMMER_CSS
 from .invoice import fusszeile
 from .kaesten import KAESTEN_CSS, kasten
 
@@ -29,7 +30,7 @@ LANG = {
         "nummer": "AB-Nr.", "datum": "AB-Datum",
         "bestellt_von": "Bestellt von", "bestellt_am": "Bestellt am", "referenz": "Referenz",
         "kunden_nr": "Kunden-Nr.", "ust_nr": "USt-Nr.",
-        "pos": "Pos.", "menge": "Menge", "artnr": "Art.-Nr.", "bezeichnung": "Artikelbezeichnung",
+        "pos": "Pos.", "menge": "Menge", "bezeichnung": "Artikelbezeichnung",
         "preis": "Preis/1.000", "gesamt": "Gesamtpreis",
         "bestellmenge": "Bestellmenge: {menge} Stück",
         "lagerware": "Lagerware",
@@ -68,7 +69,7 @@ LANG = {
         "nummer": "Confirmation No.", "datum": "Confirmation date",
         "bestellt_von": "Ordered by", "bestellt_am": "Ordered on", "referenz": "Reference",
         "kunden_nr": "Customer No.", "ust_nr": "VAT No.",
-        "pos": "Pos.", "menge": "Qty", "artnr": "Item No.", "bezeichnung": "Description",
+        "pos": "Pos.", "menge": "Qty", "bezeichnung": "Description",
         "preis": "Price/1,000", "gesamt": "Total price",
         "bestellmenge": "Order quantity: {menge} pcs",
         "lagerware": "Stock item",
@@ -107,7 +108,7 @@ LANG = {
         "nummer": "Onay No", "datum": "Onay tarihi",
         "bestellt_von": "Sipariş veren", "bestellt_am": "Sipariş tarihi", "referenz": "Referans",
         "kunden_nr": "Müşteri No", "ust_nr": "KDV No",
-        "pos": "Poz.", "menge": "Miktar", "artnr": "Ürün No", "bezeichnung": "Ürün tanımı",
+        "pos": "Poz.", "menge": "Miktar", "bezeichnung": "Ürün tanımı",
         "preis": "Fiyat/1.000", "gesamt": "Toplam fiyat",
         "bestellmenge": "Sipariş miktarı: {menge} adet",
         "lagerware": "Stok ürünü",
@@ -267,7 +268,7 @@ def render(*, confirmation, nummer, datum, kopf, absenderzeile, customer_name,
                 .positionen td {{ padding: 6px 4px 2px 4px; vertical-align: top; font-size: 10px; }}
                 .positionen tr {{ page-break-inside: avoid; }}
                 .positionen .r {{ text-align: right; white-space: nowrap; }}
-                .artnr {{ font-size: 8.5px; word-break: break-all; }}
+                {ARTIKELNUMMER_CSS}
                 .abstand {{ margin-top: 11px; }}
                 .ende {{ margin-top: 16px; page-break-inside: avoid; }}
                 .hinweise-ab {{ border-top: 1.5px solid #111827; padding-top: 4px; font-size: 10px; font-style: italic; }}
@@ -312,8 +313,7 @@ def render(*, confirmation, nummer, datum, kopf, absenderzeile, customer_name,
                     <tr>
                         <th style="width: 6%;">{t['pos']}</th>
                         <th class="r" style="width: 10%;">{t['menge']}</th>
-                        <th style="width: 14%;">{t['artnr']}</th>
-                        <th style="width: 42%;">{t['bezeichnung']}</th>
+                        <th style="width: 56%;">{t['bezeichnung']}</th>
                         <th class="r" style="width: 14%;">{t['preis']}</th>
                         <th class="r" style="width: 14%;">{t['gesamt']}</th>
                     </tr>

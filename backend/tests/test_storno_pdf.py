@@ -154,16 +154,19 @@ def test_kopf_wie_die_gutschrift():
     text = _text(html)
     assert ("JACK WOLFSKIN Ausrüstung für Draussen GmbH &amp; Co. KGaA "
             "Jack Wolfskin Kreisel 1 65510 Idstein Germany") in text
-    # Tabellenkopf wie die Rechnung, im thead (wiederholt sich je Seite)
+    # Tabellenkopf wie die Rechnung, im thead (wiederholt sich je Seite);
+    # keine Spalte "Art.-Nr." mehr (CLAUDE.md 7, seit 2026-10-22)
     thead = html[html.index("<thead>"):html.index("</thead>")]
-    for spalte in ("Pos.", "Menge", "Art.-Nr.", "Artikelbezeichnung", "Preis/1.000", "Gesamtpreis"):
+    for spalte in ("Pos.", "Menge", "Artikelbezeichnung", "Preis/1.000", "Gesamtpreis"):
         assert spalte in thead
+    assert "Art.-Nr." not in thead and thead.count("</th>") == 5
 
 
 def test_positionstext_in_der_reihenfolge_des_musters():
     text = _text(_html())
     erwartet = [
-        "Klappenbeutel", "385 x 580 mm", "Klappe: 40 mm", "LDPE 40 µ", "Bündelung: 100 Stück",
+        "Klappenbeutel", "Art.-Nr. KB3855805555", "385 x 580 mm", "Klappe: 40 mm", "LDPE 40 µ",
+        "Bündelung: 100 Stück",
         "Bestellmenge: 25.000 Stück", "Liefermenge: 30.000 Stück",
         "Nettogewicht/1.000 Stk.: 17,057 kg", "Warennummer: PE 3923 21 00",
     ]
@@ -175,6 +178,47 @@ def test_positionstext_in_der_reihenfolge_des_musters():
     # "Storno zu unserer Rechnung"
     assert "KD-189580" not in text and "Art.Nr." not in text
     assert text.count("zu unserer Rechnung") == 1
+
+
+def test_artikelnummer_unter_dem_namen():
+    """Entscheidung vom 2026-10-22 (CLAUDE.md 7): keine Spalte "Art.-Nr." mehr,
+    die Nummer steht als eigene Zeile direkt unter dem Produktnamen - fett,
+    kleiner, dunkelgrau (`templates/artikelnummer`)."""
+    from services.templates.artikelnummer import ARTIKELNUMMER_CSS
+    html = _html()
+    # der Name fett, die Nummer darunter, die Spezifikation normal
+    assert ('<div class="produktname">Klappenbeutel</div>'
+            '<div class="artikelnummer">Art.-Nr. KB3855805555</div><div>385 x 580 mm</div>'
+            in html)
+    assert ".produktname { font-weight: 700; }" in html
+    assert ARTIKELNUMMER_CSS in html and 'class="artnr"' not in html
+    zeile = html[html.index("<tbody>"):]
+    assert zeile[:zeile.index("</tr>")].count("<td") == 5
+
+
+def test_ohne_artikelnummer_keine_zeile():
+    """Ohne Nummer an Storno- und Originalposition keine Zeile; Klischee- und
+    Frachtzeile tragen nie eine."""
+    html = _html(_storno(items=[_position(article_number="", cliche_costs=-10,
+                                          color_count="1")],
+                         transport_costs=-10))
+    assert 'class="artikelnummer"' not in html and "Art.-Nr." not in html
+    assert "Klischeekosten pro Farbe zu Klappenbeutel" in html
+
+
+def test_artikelnummer_im_pdf_text_unter_dem_namen():
+    """Im gerenderten PDF (PyPDF2): Name, Nummer, Spezifikation."""
+    pytest.importorskip("weasyprint")
+    PyPDF2 = pytest.importorskip("PyPDF2")
+    import io
+    try:
+        pdf = _service().generate_pdf_bytes(_html())
+    except (OSError, AttributeError) as exc:
+        pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
+    text = " ".join(s.extract_text() or "" for s in PyPDF2.PdfReader(io.BytesIO(pdf)).pages)
+    text = re.sub(r"\s+", " ", text)
+    stellen = [text.index(t) for t in ("Klappenbeutel", "Art.-Nr. KB3855805555", "385 x 580 mm")]
+    assert stellen == sorted(stellen), text[:600]
 
 
 def test_bestellmenge_je_position_ueber_die_id():
@@ -350,6 +394,7 @@ def test_escaping():
     html = _service().generate_invoice_html(st, kunde, kontext)
     assert FETT not in html
     assert html.count(FETT_ESC) >= 10
+    assert f'<div class="artikelnummer">Art.-Nr. A{FETT_ESC}</div>' in html
 
 
 # ---------------------------------------------------------------------------
@@ -961,6 +1006,18 @@ def test_api_storno_pdf(daten, vorgang):
     stellen = [text.index(e) for e in erwartet]
     assert stellen == sorted(stellen), stellen
     assert "None" not in text and "€" not in text
+    # je Position die Artikelnummer direkt unter dem Namen, vor den Massen
+    # (CLAUDE.md 7); zwei Positionen desselben Produkts, je eigene Nummer
+    erwartet = []
+    for item, masse in zip(storno["items"], ("385x580mm", "300x500mm")):
+        assert item.get("article_number")
+        erwartet += [re.sub(r"\s+", "", item["article_name"]),
+                     f"Art.-Nr.{item['article_number']}", masse]
+    stellen, ab = [], 0
+    for teil in erwartet:
+        ab = text.index(teil, ab)
+        stellen.append(ab)
+    assert stellen == sorted(stellen), list(zip(erwartet, stellen))
 
 
 FARBE = f"fz-storno-{uuid.uuid4().hex[:6]}"
