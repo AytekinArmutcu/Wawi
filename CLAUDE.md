@@ -1577,14 +1577,15 @@ Positionsnotiz, immer 19 %.
   Beschriftungen in `purchase_order.LANG[…]["kopf"]`. Ein pseudonymisierter
   Anleger, „system“ oder kein Treffer: Bearbeiter leer, Telefon und E-Mail
   der Firma.
-- „BESTELLUNG“ („PURCHASE ORDER“, „SİPARİŞ“) und **zwei** Kästen über die
-  Breite (`<table class="kaesten zwei">`, `kaesten.py`). Bestell-Nr. und
-  Datum stehen seit 2026-10-25 nur noch im Kopfblock, nicht doppelt:
+- „BESTELLUNG“ („PURCHASE ORDER“, „SİPARİŞ“) und drei Kästen (`kaesten.py`).
+  Bestell-Nr. und Datum stehen seit 2026-10-25 nur noch im Kopfblock, nicht
+  doppelt:
 
   | Kasten | Zeilen | Quelle |
   |---|---|---|
   | 1 | Unsere Kundennummer, Projekt-Nr. | `supplier.customer_number_at_supplier`; `project_number` |
-  | 2 | Liefertermin, Versanddatum, Lieferart, Zahlungsfrist | `delivery_date`, `shipping_date`, `delivery_method`, `payment_terms` |
+  | 2 | Liefertermin, Versanddatum | `delivery_date`, `shipping_date` |
+  | 3 | Lieferart, Zahlungsfrist | `delivery_method`, `payment_terms` |
 
   Leer bleibt leer, die Zeile bleibt stehen. Ausnahme wie bisher und wie die
   Detailseite (`DeliveryDetailsCard`): Liefertermin „Nach Vereinbarung“,
@@ -2915,8 +2916,8 @@ Datum stehen seit 2026-10-25 nur im Kopfblock, nicht doppelt:
 
 | Kasten | Zeile | Quelle |
 |---|---|---|
-| 1 | Lieferschein-Nr. | `delivery_note_number` |
-| 2 | Bestellt von, Bestellt am, Referenz | `ordered_by`; `ordered_date` als TT.MM.JJJJ (datetime wie ISO-Text, ein anderer Text bleibt stehen, `pdf_service._datum_oder_text`); `internal_reference` |
+| 1 | Lieferschein-Nr., Referenz | `delivery_note_number`; `internal_reference` |
+| 2 | Bestellt von, Bestellt am | `ordered_by`; `ordered_date` als TT.MM.JJJJ (datetime wie ISO-Text, ein anderer Text bleibt stehen, `pdf_service._datum_oder_text`) |
 | 3 | Kunden-Nr., USt-Nr. | `customers.customer_number` (Kunde über `customer_id`); `customer_vat_id`, sonst `vat_id`, sonst `tax_number` des Kunden |
 
 Beschriftungen mit Punkt wie auf Gutschrift und Storno. Leere Werte bleiben

@@ -4,8 +4,8 @@
 Logo rechts oben (auf jeder Seite), links die unterstrichene Absenderzeile
 und die Rechnungsanschrift des Kunden, rechts daneben der Kopfblock wie im
 Angebot (`kopfblock.py`: Bearbeiter, Rechnungs-Nr., Rechnungsdatum, Telefon,
-Fax, E-Mail), dann "RECHNUNG" mit drei umrandeten Kaesten (Lieferschein,
-Bestellung, Kunde - Nummer und Datum stehen nur im Kopfblock), die
+Fax, E-Mail), dann "RECHNUNG" mit drei umrandeten Kaesten (Lieferschein und
+Referenz, Bestellung, Kunde - Nummer und Datum stehen nur im Kopfblock), die
 Positionstabelle (Pos., Menge, Artikelbezeichnung mit der Artikelnummer unter
 dem Produktnamen, Preis/1.000, Gesamtpreis - CLAUDE.md 7, `artikelnummer.py`),
 das Seitenende mit Leistungsdatum und den Angaben (Lieferung, Zahlungsart
@@ -110,18 +110,18 @@ def render(*, nummer, datum, kopf, absenderzeile, customer_name, customer_addres
     ``bestellt_von``, ``bestellt_am``, ``referenz``, ``kunden_nr``,
     ``ust_nr``. ``nummer`` und ``datum`` stehen nur im Kopfblock.
     ``fristen_html``: die Zeilen unter der Zahlungsart (Skonto, Faelligkeit),
-    ``lieferung_an_html`` die Lieferadresse als Zeilen - beides fertiges HTML. ``company``: Anzeige der
-    Firmendaten aus `_extract_company_display` (schon escaped), fuer die
-    Fusszeile. ``net_total``/``gross_total`` sind die Summen aus `utils/tax`.
+    ``lieferung_an_html`` die Lieferadresse als Zeilen - beides fertiges HTML.
+    ``company``: Anzeige der Firmendaten aus `_extract_company_display` (schon
+    escaped), fuer die Fusszeile. ``net_total``/``gross_total`` sind die Summen aus `utils/tax`.
     """
     kopfblock = anschriften(f"{customer_name}<br>{customer_address}",
                             beschriftungen=T["kopf"], nummer=nummer, datum=datum, kopf=kopf)
-    # Kasten 1 nur noch mit der Lieferschein-Nr.: Nummer und Datum stehen im
-    # Kopfblock (Entscheidung des Betreibers, keine Dopplung).
-    kasten1 = kasten([(T["lieferschein"], kopf.get("lieferschein_nr", ""))])
-    kasten2 = kasten([(T["bestellt_von"], kopf.get("bestellt_von", "")),
-                      (T["bestellt_am"], kopf.get("bestellt_am", "")),
+    # Nummer und Datum stehen nur im Kopfblock (Entscheidung des Betreibers,
+    # keine Dopplung); Kasten 1 traegt Lieferschein-Nr. und Referenz.
+    kasten1 = kasten([(T["lieferschein"], kopf.get("lieferschein_nr", "")),
                       (T["referenz"], kopf.get("referenz", ""))])
+    kasten2 = kasten([(T["bestellt_von"], kopf.get("bestellt_von", "")),
+                      (T["bestellt_am"], kopf.get("bestellt_am", ""))])
     kasten3 = kasten([(T["kunden_nr"], kopf.get("kunden_nr", "")),
                       (T["ust_nr"], kopf.get("ust_nr", ""))])
     fuss = fusszeile(

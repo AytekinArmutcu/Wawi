@@ -119,15 +119,16 @@ def test_beschriftungen_je_sprache(sprache, titel, kunden_nr, netto, mwst, steue
     assert mwst in text
 
 
-def test_kopf_mit_zwei_kaesten():
-    """Seit 2026-10-25 zwei Kaesten: Bestell-Nr. und Datum stehen nur noch im
-    Kopfblock neben der Anschrift (`test_kopfblock.py`)."""
+def test_kopf_mit_drei_kaesten():
+    """Seit 2026-10-25 stehen Bestell-Nr. und Datum nur noch im Kopfblock
+    neben der Anschrift (`test_kopfblock.py`); die drei Kaesten tragen
+    Kunde/Projekt, Termine und Konditionen."""
     html = _service().generate_purchase_order_html(_bestellung(), LIEFERANT, language="de")
-    assert html.count('<td class="kasten">') == 2
-    assert '<table class="kaesten zwei">' in html
+    assert html.count('<td class="kasten">') == 3
+    assert '<table class="kaesten">' in html
     assert _kasten(html, 1) == "Unsere Kundennummer : 7051 Projekt-Nr. : PRJ-2026-00017"
-    assert _kasten(html, 2) == ("Liefertermin : 04.12.2026 Versanddatum : 23.11.2026 "
-                                "Lieferart : DAP Lübeck Zahlungsfrist : 30 days after")
+    assert _kasten(html, 2) == "Liefertermin : 04.12.2026 Versanddatum : 23.11.2026"
+    assert _kasten(html, 3) == "Lieferart : DAP Lübeck Zahlungsfrist : 30 days after"
 
 
 def test_leere_angaben_lassen_die_zeile_stehen():
@@ -135,21 +136,23 @@ def test_leere_angaben_lassen_die_zeile_stehen():
     html = _service().generate_purchase_order_html(
         _bestellung(project_number=None, shipping_date=None), lieferant, language="de")
     assert _kasten(html, 1) == "Unsere Kundennummer : Projekt-Nr. :"
-    assert "Versanddatum : Lieferart" in _kasten(html, 2)
+    assert _kasten(html, 2) == "Liefertermin : 04.12.2026 Versanddatum :"
     assert html.split('<td class="kasten">')[1].count('<td class="kw"></td>') == 2
+    assert html.split('<td class="kasten">')[2].count('<td class="kw"></td>') == 1
 
 
 def test_vorgaben_wie_bisher_in_der_sprache():
     html = _service().generate_purchase_order_html(
         _bestellung(delivery_date=None, delivery_method=None, payment_terms=None),
         LIEFERANT, language="tr")
-    kasten = _kasten(html, 2)
-    assert "Anlaşmaya bağlı" in kasten and "Standart" in kasten and "30 gün net" in kasten
+    assert "Anlaşmaya bağlı" in _kasten(html, 2)
+    kasten = _kasten(html, 3)
+    assert "Standart" in kasten and "30 gün net" in kasten
 
 
 def test_zahlungsfrist_als_zahl_in_der_sprache():
     html = _service().generate_purchase_order_html(_bestellung(payment_terms=45), LIEFERANT, language="en")
-    assert "45 days net" in _kasten(html, 2)
+    assert "45 days net" in _kasten(html, 3)
 
 
 def test_lieferant_mit_land_und_ansprechpartner():

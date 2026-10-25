@@ -231,18 +231,18 @@ def test_bestellung_bestelldatum_vor_dem_anlagedatum():
     assert "Bestelldatum: 19.10.2026" in _info(html)
 
 
-def test_bestellung_zwei_kaesten_ohne_dopplung():
+def test_bestellung_drei_kaesten_ohne_dopplung():
+    """Kunde/Projekt, Termine, Konditionen - Nummer und Datum nur im
+    Kopfblock (Nachtrag des Betreibers 2026-10-25)."""
     html = _bestell_html()
     text = _text(html)
-    assert '<table class="kaesten zwei">' in html
+    assert '<table class="kaesten">' in html and "kaesten zwei" not in html
     assert _kaesten(html) == [
         "Unsere Kundennummer : 7051 Projekt-Nr. : PRJ-2026-00017",
-        "Liefertermin : 04.12.2026 Versanddatum : 23.11.2026 Lieferart : DAP Lübeck "
-        "Zahlungsfrist : 30 Tage netto"]
+        "Liefertermin : 04.12.2026 Versanddatum : 23.11.2026",
+        "Lieferart : DAP Lübeck Zahlungsfrist : 30 Tage netto"]
     assert text.count("BEST-2026-00042") == 1
     assert text.count("Bestell-Nr.") == 1 and text.count("21.10.2026") == 1
-    # zwei Kaesten teilen sich die Breite
-    assert ".kaesten.zwei .kasten { width: 50%; }" in html
 
 
 def test_rechnung_kopfblock():
@@ -264,12 +264,14 @@ def test_rechnung_ohne_bearbeiter_die_firmendaten():
                     "Tel.: 0451 880523-0 Fax: 0451 880523-99 E-Mail: info@enol.example")
 
 
-def test_rechnung_kasten_eins_nur_mit_lieferschein():
+def test_rechnung_kasten_eins_mit_lieferschein_und_referenz():
+    """Kasten 1 Lieferschein-Nr. und Referenz, Kasten 2 Bestellt von und am,
+    Kasten 3 Kunde (Nachtrag des Betreibers 2026-10-25)."""
     html = _rechnungs_html()
     text = _text(html)
     assert _kaesten(html) == [
-        "Lieferschein-Nr. : LS-2026-00007",
-        "Bestellt von : Frau Muster Bestellt am : 13.10.2026 Referenz : Bestellung 4711",
+        "Lieferschein-Nr. : LS-2026-00007 Referenz : Bestellung 4711",
+        "Bestellt von : Frau Muster Bestellt am : 13.10.2026",
         "Kunden-Nr. : 5844 USt-Nr. : DE811203633"]
     assert text.count("AR-2026-00042") == 1
     assert text.count("Rechnungs-Nr.") == 1 and "Rechnungs-Datum" not in text

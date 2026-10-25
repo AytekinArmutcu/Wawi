@@ -142,12 +142,16 @@ def test_kopf_wie_gutschrift_und_storno():
 
 def test_drei_kaesten():
     """Nummer und Datum stehen seit 2026-10-25 nur im Kopfblock neben der
-    Anschrift (`test_kopfblock.py`); Kasten 1 traegt nur die Lieferschein-Nr."""
+    Anschrift (`test_kopfblock.py`); Kasten 1 traegt Lieferschein-Nr. und
+    Referenz, Kasten 2 Bestellt von und am."""
     html = _html()
     text = _text(html)
     assert html.count('<td class="kasten') == 3
-    kasten1 = html.split('<td class="kasten">')[1].split("</table>")[0]
-    assert _text("<body>" + kasten1) == "Lieferschein-Nr. : LS-2026-00007"
+    kaesten = [_text("<body>" + teil.split("</table>")[0])
+               for teil in html.split('<td class="kasten">')[1:]]
+    assert kaesten == ["Lieferschein-Nr. : LS-2026-00007 Referenz : Bestellung 4711",
+                       "Bestellt von : Frau Muster Bestellt am : 13.10.2026",
+                       "Kunden-Nr. : 5844 USt-Nr. : DE811203633"]
     assert "Rechnungs-Nr.: AR-2026-00042" in text and "Rechnungsdatum: 22.10.2026" in text
     assert "Rechnungs-Nr. :" not in text and "Rechnungs-Datum" not in text
     for zeile in ("Lieferschein-Nr. : LS-2026-00007",
@@ -169,7 +173,7 @@ def test_leere_werte_bleiben_leer():
     """Die Zeile bleibt stehen, der Wert leer - wie auf Gutschrift und Storno."""
     text = _text(_html(_rechnung(delivery_note_number=None, ordered_by="", ordered_date=None,
                                  internal_reference=None)))
-    assert ("Lieferschein-Nr. : Bestellt von : Bestellt am : Referenz : "
+    assert ("Lieferschein-Nr. : Referenz : Bestellt von : Bestellt am : "
             "Kunden-Nr. : 5844") in text
     assert "None" not in text
 
@@ -189,7 +193,8 @@ def test_bestellt_am_als_datum(wert, anzeige):
     """Vorher escapte die Vorlage den Wert zuerst und erkannte ihn dann nicht
     mehr als Datum: "2026-10-13 00:00:00" stand roh im Kasten."""
     text = _text(_html(_rechnung(ordered_date=wert)))
-    erwartet = f"Bestellt am : {anzeige} Referenz" if anzeige else "Bestellt am : Referenz"
+    erwartet = (f"Bestellt am : {anzeige} Kunden-Nr." if anzeige
+                else "Bestellt am : Kunden-Nr.")
     assert erwartet in text
     assert "00:00:00" not in text
 

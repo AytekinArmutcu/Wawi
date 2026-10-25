@@ -5,9 +5,9 @@ Logo rechts oben (Running Element, auf jeder Seite), links die
 unterstrichene Absenderzeile und darunter die Anschrift des Lieferanten mit
 Land und Ansprechpartner, rechts daneben der Kopfblock wie im Angebot
 (`kopfblock.py`: Bearbeiter, Bestell-Nr., Bestelldatum, Telefon, Fax,
-E-Mail). Dann "BESTELLUNG" mit zwei umrandeten Kaesten (`kaesten.py`):
-Kundennummer beim Lieferanten und Projekt, Termine und Konditionen - Nummer
-und Datum stehen nur im Kopfblock. Danach die Positionstabelle (Kopf je
+E-Mail). Dann "BESTELLUNG" mit drei umrandeten Kaesten (`kaesten.py`):
+Kundennummer beim Lieferanten und Projekt, Liefertermin und Versanddatum,
+Lieferart und Zahlungsfrist - Nummer und Datum stehen nur im Kopfblock. Danach die Positionstabelle (Kopf je
 Seite), die Summen, die Bemerkungen und die Fusszeile (je Seite).
 
 **Immer in der Sprache des Lieferanten** (`supplier.language`) - beim
@@ -138,13 +138,13 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
     t = texte(sprache)
     kopfblock = anschriften(empfaenger_html, beschriftungen=t["kopf"], nummer=nummer,
                             datum=kopf.get("datum", ""), kopf=kopf)
-    # Zwei Kaesten: Nummer und Datum stehen nur im Kopfblock (Entscheidung
-    # des Betreibers, keine Dopplung).
+    # Nummer und Datum stehen nur im Kopfblock (Entscheidung des Betreibers,
+    # keine Dopplung); die drei Kaesten: Kunde/Projekt, Termine, Konditionen.
     kasten1 = kasten([(t["customer_nr"], kopf.get("kundennummer", "")),
                       (t["project_nr"], kopf.get("projekt", ""))])
     kasten2 = kasten([(t["delivery_date"], kopf.get("liefertermin", "")),
-                      (t["shipping_date"], kopf.get("versanddatum", "")),
-                      (t["delivery_method"], kopf.get("lieferart", "")),
+                      (t["shipping_date"], kopf.get("versanddatum", ""))])
+    kasten3 = kasten([(t["delivery_method"], kopf.get("lieferart", "")),
                       (t["payment_terms"], kopf.get("zahlungsfrist", ""))])
     steuerfrei_zeile = (f'<tr><td class="steuerfrei" colspan="2">{t["tax_free"]}</td></tr>'
                         if steuerfrei else "")
@@ -200,10 +200,11 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
             {kopfblock}
 
             <h1>{t['title']}</h1>
-            <table class="kaesten zwei">
+            <table class="kaesten">
                 <tr>
                     <td class="kasten">{kasten1}</td>
                     <td class="kasten">{kasten2}</td>
+                    <td class="kasten">{kasten3}</td>
                 </tr>
             </table>
 
