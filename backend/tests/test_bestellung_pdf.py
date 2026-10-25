@@ -34,7 +34,9 @@ FIRMA = {
     "company_name": "ENOL Folien", "legal_form": "GmbH", "street": "Rapsacker 13",
     "postal_code": "23556", "city": "Lübeck", "phone": "0451 8805230",
     "email": "info@enol.example", "managing_director": "Chefin Muster",
-    "iban": "DE00 1234", "bank_name": "Sparkasse", "vat_id": "DE814544356",
+    "fax": "0451 8805231", "website": "www.enol.example",
+    "commercial_register": "Amtsgericht Lübeck", "commercial_register_number": "HRB 1234",
+    "iban": "DE00 1234", "bic": "NOLADE21LBK", "bank_name": "Sparkasse", "vat_id": "DE814544356",
     "logo_data": LOGO,
 }
 
@@ -120,29 +122,34 @@ def test_beschriftungen_je_sprache(sprache, titel, kunden_nr, netto, mwst, steue
 
 
 def test_kopf_mit_drei_kaesten():
+    """Seit 2026-10-25 stehen Bestell-Nr. und Datum nur noch im Kopfblock
+    neben der Anschrift (`test_kopfblock.py`); die drei Kaesten tragen
+    Kunde/Projekt, Termine und Konditionen."""
     html = _service().generate_purchase_order_html(_bestellung(), LIEFERANT, language="de")
     assert html.count('<td class="kasten">') == 3
-    assert _kasten(html, 1) == "Bestell-Nr. : BEST-2026-00042 Datum : 21.10.2026"
-    assert _kasten(html, 2) == "Unsere Kundennummer : 7051 Projekt-Nr. : PRJ-2026-00017"
-    assert _kasten(html, 3) == ("Liefertermin : 04.12.2026 Versanddatum : 23.11.2026 "
-                                "Lieferart : DAP Lübeck Zahlungsfrist : 30 days after")
+    assert '<table class="kaesten">' in html
+    assert _kasten(html, 1) == "Unsere Kundennummer : 7051 Projekt-Nr. : PRJ-2026-00017"
+    assert _kasten(html, 2) == "Liefertermin : 04.12.2026 Versanddatum : 23.11.2026"
+    assert _kasten(html, 3) == "Lieferart : DAP Lübeck Zahlungsfrist : 30 days after"
 
 
 def test_leere_angaben_lassen_die_zeile_stehen():
     lieferant = {**LIEFERANT, "customer_number_at_supplier": None}
     html = _service().generate_purchase_order_html(
         _bestellung(project_number=None, shipping_date=None), lieferant, language="de")
-    assert _kasten(html, 2) == "Unsere Kundennummer : Projekt-Nr. :"
-    assert "Versanddatum : Lieferart" in _kasten(html, 3)
-    assert html.split('<td class="kasten">')[2].count('<td class="kw"></td>') == 2
+    assert _kasten(html, 1) == "Unsere Kundennummer : Projekt-Nr. :"
+    assert _kasten(html, 2) == "Liefertermin : 04.12.2026 Versanddatum :"
+    assert html.split('<td class="kasten">')[1].count('<td class="kw"></td>') == 2
+    assert html.split('<td class="kasten">')[2].count('<td class="kw"></td>') == 1
 
 
 def test_vorgaben_wie_bisher_in_der_sprache():
     html = _service().generate_purchase_order_html(
         _bestellung(delivery_date=None, delivery_method=None, payment_terms=None),
         LIEFERANT, language="tr")
+    assert "Anlaşmaya bağlı" in _kasten(html, 2)
     kasten = _kasten(html, 3)
-    assert "Anlaşmaya bağlı" in kasten and "Standart" in kasten and "30 gün net" in kasten
+    assert "Standart" in kasten and "30 gün net" in kasten
 
 
 def test_zahlungsfrist_als_zahl_in_der_sprache():
@@ -152,7 +159,7 @@ def test_zahlungsfrist_als_zahl_in_der_sprache():
 
 def test_lieferant_mit_land_und_ansprechpartner():
     html = _service().generate_purchase_order_html(_bestellung(), LIEFERANT, language="tr")
-    empfaenger = html.split('<div class="empfaenger">')[1].split("</div>")[0]
+    empfaenger = html.split('<td class="empfaenger">')[1].split("</td>")[0]
     assert empfaenger == ("AS Plastik Ambalaj<br>Yassiören Mah. Mediha Sok.<br>"
                           "34277 Arnavutköy - Istanbul<br>Türkei<br>İlgili kişi: Ayşe Demir")
     # Absenderzeile wie Lieferschein und Gutschrift
@@ -316,11 +323,85 @@ def test_mehrseitig_wie_die_gutschrift():
     assert LOGO in html
 
 
-def test_fusszeile_uebersetzt():
-    html = _service().generate_purchase_order_html(_bestellung(), LIEFERANT, language="en")
-    fuss = html.split('<div class="fuss">')[1].split("</div>\n")[0]
-    assert "Managing Director: Chefin Muster" in fuss and "VAT ID: DE814544356" in fuss
-    assert "Phone: 0451 8805230" in fuss
+def _fuss(html: str) -> str:
+    """Der Inhalt des Running Elements ``fuss`` (bis zum Ende seiner Tabelle)."""
+    return html.split('<div class="fuss">')[1].split("</table>")[0] + "</table>"
+
+
+@pytest.mark.parametrize("sprache, zeilen", [
+    ("de", ["Tel.: 0451 8805230", "Fax: 0451 8805231", "Web: www.enol.example",
+            "Email: info@enol.example", "Geschäftsführer: Chefin Muster",
+            "Handelsregister: Amtsgericht Lübeck HRB 1234", "USt-ID-Nr: DE814544356"]),
+    ("en", ["Phone: 0451 8805230", "Fax: 0451 8805231", "Web: www.enol.example",
+            "Email: info@enol.example", "Managing Director: Chefin Muster",
+            "Commercial register: Amtsgericht Lübeck HRB 1234", "VAT ID: DE814544356"]),
+    ("tr", ["Tel.: 0451 8805230", "Faks: 0451 8805231", "Web: www.enol.example",
+            "E-posta: info@enol.example", "Genel Müdür: Chefin Muster",
+            "Ticaret sicili: Amtsgericht Lübeck HRB 1234", "KDV No: DE814544356"]),
+])
+def test_fusszeile_dreispaltig_wie_die_rechnung_in_der_sprache(sprache, zeilen):
+    """Die Fusszeile der Rechnung (`invoice.fusszeile`), Beschriftungen in der
+    Sprache des Lieferanten (CLAUDE.md 5.5g)."""
+    from services.templates.invoice import fusszeile
+    html = _service().generate_purchase_order_html(_bestellung(), LIEFERANT, language=sprache)
+    fuss = _fuss(html)
+    assert fuss.count("<td ") == 3
+    for zeile in zeilen:
+        assert f"<div>{zeile}</div>" in fuss, (sprache, zeile)
+    assert "<div><strong>Sparkasse</strong></div>" in fuss
+    assert "<div>IBAN: DE00 1234</div>" in fuss and "<div>BIC/Swift: NOLADE21LBK</div>" in fuss
+    # Spalte 1 Firma/Kontakt, 2 Bank, 3 Geschaeftsfuehrer/Register/USt-ID
+    spalten = fuss.split("<td ")[1:]
+    assert "ENOL Folien" in spalten[0] and zeilen[0] in spalten[0]
+    assert "IBAN" in spalten[1] and zeilen[4] in spalten[2]
+    # genau dieselbe Fusszeile wie die Rechnung, nur in der Sprache
+    cd = _service()._extract_company_display("#86154B")
+    erwartet = fusszeile(
+        company_name=cd["company_name"], company_street=cd["company_street"],
+        company_plz_city=cd["company_plz_city"], company_phone=cd["company_phone"],
+        company_fax=cd["company_fax"], company_email=cd["company_email"],
+        company_info=_service().company_info, primary="#86154B", sprache=sprache)
+    assert erwartet.strip() in html
+
+
+def test_fusszeile_als_running_element_mit_platz_wie_die_rechnung():
+    html = _service().generate_purchase_order_html(_bestellung(), LIEFERANT, language="de")
+    assert "@bottom-left { content: element(fuss); vertical-align: top; width: 100%; }" in html
+    assert "margin: 36mm 15mm 36mm 15mm;" in html
+    assert ".fuss { position: running(fuss); width: 100%; padding-top: 8px;" in html
+    assert "text-align: center" not in html.split(".fuss {")[1].split("}")[0]
+
+
+def test_fusszeile_ohne_alte_schluessel():
+    """Die Bestellung hat keine eigene Fusszeile mehr: weder Funktion noch
+    Beschriftungen in ``LANG``."""
+    from services.templates import purchase_order
+    assert purchase_order.fusszeile.__module__ == "services.templates.invoice"
+    for t in purchase_order.LANG.values():
+        assert not {"director", "tel", "vat_id"} & set(t)
+
+
+@pytest.mark.parametrize("sprache, bezeichnung", [
+    ("de", "Geschäftsführer"), ("en", "Managing Director"), ("tr", "Genel Müdür")])
+def test_mehrseitig_fuss_und_logo_auf_jeder_seite(sprache, bezeichnung):
+    pytest.importorskip("weasyprint")
+    import io
+    import PyPDF2
+    items = [_position(id=f"bp-{i}", position_number=i, article_name=f"Beutel Nr. {i}")
+             for i in range(1, 31)]
+    html = _service().generate_purchase_order_html(
+        _bestellung(items=items, total_amount=685.0 * 30), LIEFERANT, language=sprache)
+    try:
+        pdf = _service().generate_pdf_bytes(html)
+    except (OSError, AttributeError) as exc:
+        pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
+    seiten = [re.sub(r"\s+", " ", s.extract_text() or "")
+              for s in PyPDF2.PdfReader(io.BytesIO(pdf)).pages]
+    assert len(seiten) >= 3, len(seiten)
+    for nr, seite in enumerate(seiten, 1):
+        assert f"{bezeichnung}: Chefin Muster" in seite, f"Fusszeile fehlt auf Seite {nr}"
+        assert "IBAN: DE00 1234" in seite, f"Bank fehlt auf Seite {nr}"
+    assert "Beutel Nr. 30" in " ".join(seiten)
 
 
 def test_escaping():

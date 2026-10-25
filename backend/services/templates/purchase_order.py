@@ -3,10 +3,12 @@ Storno.
 
 Logo rechts oben (Running Element, auf jeder Seite), links die
 unterstrichene Absenderzeile und darunter die Anschrift des Lieferanten mit
-Land und Ansprechpartner, dann "BESTELLUNG" mit drei umrandeten Kaesten
-(`kaesten.py`): Bestellung, Kundennummer beim Lieferanten und Projekt,
-Termine und Konditionen. Danach die Positionstabelle (Kopf je Seite), die
-Summen, die Bemerkungen und die Fusszeile (je Seite).
+Land und Ansprechpartner, rechts daneben der Kopfblock wie im Angebot
+(`kopfblock.py`: Bearbeiter, Bestell-Nr., Bestelldatum, Telefon, Fax,
+E-Mail). Dann "BESTELLUNG" mit drei umrandeten Kaesten (`kaesten.py`):
+Kundennummer beim Lieferanten und Projekt, Liefertermin und Versanddatum,
+Lieferart und Zahlungsfrist - Nummer und Datum stehen nur im Kopfblock. Danach die Positionstabelle (Kopf je
+Seite), die Summen, die Bemerkungen und die Fusszeile (je Seite).
 
 **Immer in der Sprache des Lieferanten** (`supplier.language`) - beim
 Abruf und im Mailanhang gleich. Alle Beschriftungen stehen hier in ``LANG``.
@@ -15,12 +17,15 @@ Alle Werte kommen escaped bzw. als fertiges HTML aus
 `PDFService.generate_purchase_order_html`; hier wird nur zusammengesetzt.
 """
 from .artikelnummer import ARTIKELNUMMER_CSS
+from .invoice import fusszeile
 from .kaesten import KAESTEN_CSS, kasten
+from .kopfblock import anschriften, kopfblock_css
 
 LANG = {
     "de": {
         "title": "BESTELLUNG",
-        "order_nr": "Bestell-Nr.", "date": "Datum",
+        "kopf": {"bearbeiter": "Bearbeiter:", "nummer": "Bestell-Nr.:", "datum": "Bestelldatum:",
+                 "tel": "Tel.:", "fax": "Fax:", "email": "E-Mail:"},
         "customer_nr": "Unsere Kundennummer", "project_nr": "Projekt-Nr.",
         "delivery_date": "Liefertermin", "shipping_date": "Versanddatum",
         "delivery_method": "Lieferart", "payment_terms": "Zahlungsfrist",
@@ -30,13 +35,13 @@ LANG = {
         "net": "Nettobetrag", "vat": "MwSt. ({satz}%)", "tax_free": "steuerfrei",
         "gross": "Gesamtbetrag",
         "notes": "Bemerkungen",
-        "director": "Geschäftsführer", "tel": "Tel", "vat_id": "USt-IdNr.",
         "default_delivery": "Nach Vereinbarung", "default_payment": "30 Tage netto",
         "default_method": "Standard", "days_net": "{tage} Tage netto",
     },
     "en": {
         "title": "PURCHASE ORDER",
-        "order_nr": "Order No.", "date": "Date",
+        "kopf": {"bearbeiter": "Handled by:", "nummer": "Order No.:", "datum": "Order date:",
+                 "tel": "Phone:", "fax": "Fax:", "email": "Email:"},
         "customer_nr": "Our customer no.", "project_nr": "Project No.",
         "delivery_date": "Delivery Date", "shipping_date": "Shipping Date",
         "delivery_method": "Delivery Method", "payment_terms": "Payment Terms",
@@ -46,13 +51,13 @@ LANG = {
         "net": "Net amount", "vat": "VAT ({satz}%)", "tax_free": "VAT exempt",
         "gross": "Total amount",
         "notes": "Notes",
-        "director": "Managing Director", "tel": "Phone", "vat_id": "VAT ID",
         "default_delivery": "To be agreed", "default_payment": "30 days net",
         "default_method": "Standard", "days_net": "{tage} days net",
     },
     "tr": {
         "title": "SİPARİŞ",
-        "order_nr": "Sipariş No", "date": "Tarih",
+        "kopf": {"bearbeiter": "İlgili:", "nummer": "Sipariş No:", "datum": "Sipariş tarihi:",
+                 "tel": "Tel.:", "fax": "Faks:", "email": "E-posta:"},
         "customer_nr": "Müşteri No", "project_nr": "Proje No",
         "delivery_date": "Teslimat Tarihi", "shipping_date": "Sevk Tarihi",
         "delivery_method": "Teslimat Şekli", "payment_terms": "Ödeme Koşulları",
@@ -62,7 +67,6 @@ LANG = {
         "net": "Net tutar", "vat": "KDV (%{satz})", "tax_free": "KDV'den muaf",
         "gross": "Genel toplam",
         "notes": "Notlar",
-        "director": "Genel Müdür", "tel": "Tel", "vat_id": "KDV No",
         "default_delivery": "Anlaşmaya bağlı", "default_payment": "30 gün net",
         "default_method": "Standart", "days_net": "{tage} gün net",
     },
@@ -77,69 +81,44 @@ def texte(sprache: str) -> dict:
     return LANG.get(sprache) or LANG["de"]
 
 
-def fusszeile(ci: dict, t: dict) -> str:
-    """Die drei Fusszeilen wie bisher (Firma und Kontakt; Geschaeftsfuehrer,
-    Register, USt-IdNr.; Bank), Beschriftungen in der Belegsprache. Die Werte
-    sind schon escaped (`PDFService.set_company_info`)."""
-    ci = ci or {}
-    teile = [f"<strong>{ci.get('name') or ci.get('company_name', '')}</strong>"]
-    strasse = ci.get("street") or ci.get("address") or ""
-    ort = f"{ci.get('postal_code', '')} {ci.get('city', '')}".strip()
-    adresse = f"{strasse}, {ort}".strip().strip(",").strip()
-    if adresse:
-        teile.append(adresse)
-    if ci.get("phone"):
-        teile.append(f"{t['tel']}: {ci['phone']}")
-    if ci.get("email"):
-        teile.append(ci["email"])
-    zeile1 = " | ".join(teile)
-
-    recht = []
-    if ci.get("managing_director"):
-        recht.append(f"{t['director']}: {ci['managing_director']}")
-    if ci.get("commercial_register"):
-        register = ci["commercial_register"]
-        if ci.get("commercial_register_number"):
-            register += f" {ci['commercial_register_number']}"
-        recht.append(register)
-    if ci.get("tax_number"):
-        recht.append(f"{t['vat_id']}: {ci['tax_number']}")
-    zeile2 = " | ".join(recht)
-
-    bank = []
-    if ci.get("bank_name"):
-        bank.append(ci["bank_name"])
-    if ci.get("iban"):
-        bank.append(f"IBAN: {ci['iban']}")
-    if ci.get("bic"):
-        bank.append(f"BIC: {ci['bic']}")
-    zeile3 = " | ".join(bank)
-    return "".join(f"<div>{z}</div>" for z in (zeile1, zeile2, zeile3) if z)
-
-
 def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
            items_html, net_total, vat_label, tax_total, gross_total, steuerfrei,
-           bemerkungen_html, company_info, primary):
+           bemerkungen_html, company, company_info, primary):
     """HTML der Bestellung.
 
-    ``kopf``: escaped Werte ``datum``, ``kundennummer``, ``projekt``,
-    ``liefertermin``, ``versanddatum``, ``lieferart``, ``zahlungsfrist``.
+    ``kopf``: escaped Werte - fuer den Kopfblock ``bearbeiter``, ``datum``,
+    ``tel``, ``fax``, ``email`` (`kopfblock.kopfwerte`), fuer die Kaesten
+    ``kundennummer``, ``projekt``, ``liefertermin``, ``versanddatum``,
+    ``lieferart``, ``zahlungsfrist``.
     Betraege (``net_total`` ...) kommen fertig formatiert. ``steuerfrei``
-    fuegt unter der MwSt die Zeile "steuerfrei" an.
+    fuegt unter der MwSt die Zeile "steuerfrei" an. ``company``: Anzeige der
+    Firmendaten aus `_extract_company_display` (escaped) fuer die
+    dreispaltige Fusszeile der Rechnung (`invoice.fusszeile`, in ``sprache``).
     """
     t = texte(sprache)
-    kasten1 = kasten([(t["order_nr"], nummer), (t["date"], kopf.get("datum", ""))])
-    kasten2 = kasten([(t["customer_nr"], kopf.get("kundennummer", "")),
+    kopfblock = anschriften(empfaenger_html, beschriftungen=t["kopf"], nummer=nummer,
+                            datum=kopf.get("datum", ""), kopf=kopf)
+    # Nummer und Datum stehen nur im Kopfblock (Entscheidung des Betreibers,
+    # keine Dopplung); die drei Kaesten: Kunde/Projekt, Termine, Konditionen.
+    kasten1 = kasten([(t["customer_nr"], kopf.get("kundennummer", "")),
                       (t["project_nr"], kopf.get("projekt", ""))])
-    kasten3 = kasten([(t["delivery_date"], kopf.get("liefertermin", "")),
-                      (t["shipping_date"], kopf.get("versanddatum", "")),
-                      (t["delivery_method"], kopf.get("lieferart", "")),
+    kasten2 = kasten([(t["delivery_date"], kopf.get("liefertermin", "")),
+                      (t["shipping_date"], kopf.get("versanddatum", ""))])
+    kasten3 = kasten([(t["delivery_method"], kopf.get("lieferart", "")),
                       (t["payment_terms"], kopf.get("zahlungsfrist", ""))])
     steuerfrei_zeile = (f'<tr><td class="steuerfrei" colspan="2">{t["tax_free"]}</td></tr>'
                         if steuerfrei else "")
     bemerkungen = (f'<div class="bemerkungen"><div class="bl">{t["notes"]}:</div>'
                    f'<div>{bemerkungen_html}</div></div>' if bemerkungen_html else "")
-    fuss = fusszeile(company_info, t)
+    fuss = fusszeile(
+        company_name=company.get("company_name", ""),
+        company_street=company.get("company_street", ""),
+        company_plz_city=company.get("company_plz_city", ""),
+        company_phone=company.get("company_phone", ""),
+        company_fax=company.get("company_fax", ""),
+        company_email=company.get("company_email", ""),
+        company_info=company_info, primary=primary, sprache=sprache,
+    )
 
     return f"""
         <!DOCTYPE html>
@@ -150,16 +129,16 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
             <style>
                 @page {{
                     size: A4;
-                    margin: 36mm 15mm 30mm 15mm;
+                    margin: 36mm 15mm 36mm 15mm;
                     @top-right {{ content: element(kopf); vertical-align: middle; }}
                     @bottom-left {{ content: element(fuss); vertical-align: top; width: 100%; }}
                 }}
                 body {{ font-family: Arial, Helvetica, sans-serif; font-size: 10px; line-height: 1.4; color: #111827; margin: 0; padding: 0; }}
                 .kopf {{ position: running(kopf); text-align: right; }}
-                .fuss {{ position: running(fuss); width: 100%; padding-top: 6px; border-top: 2px solid {primary}; font-size: 6.5px; color: #555; line-height: 1.6; text-align: center; }}
+                .fuss {{ position: running(fuss); width: 100%; padding-top: 8px; border-top: 2px solid {primary}; font-size: 7.5px; color: #555; }}
                 .absender {{ font-size: 7px; text-decoration: underline; margin-bottom: 4px; }}
                 .absender .firma {{ color: {primary}; font-weight: 700; }}
-                .empfaenger {{ font-size: 11px; line-height: 1.5; min-height: 80px; }}
+                {kopfblock_css(primary)}
                 h1 {{ font-size: 20px; font-weight: 700; margin: 36px 0 6px 0; letter-spacing: 0.3px; }}
                 {KAESTEN_CSS}
                 .positionen {{ width: 100%; border-collapse: collapse; margin-top: 30px; }}
@@ -186,7 +165,7 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
             <div class="fuss">{fuss}</div>
 
             <div class="absender">{absenderzeile}</div>
-            <div class="empfaenger">{empfaenger_html}</div>
+            {kopfblock}
 
             <h1>{t['title']}</h1>
             <table class="kaesten">

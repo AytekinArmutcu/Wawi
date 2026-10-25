@@ -424,7 +424,8 @@ def test_die_rechnung_ist_keine_storno_rechnung():
     text = _text(html)
     assert "RECHNUNG" in text and "STORNO" not in text and "Storno" not in text
     assert "zu unserer Rechnung" not in text
-    for zeile in ("Rechnungs-Nr. : AR-2026-00017", "Rechnungs-Datum : 21.09.2026",
+    # Nummer und Datum im Kopfblock neben der Anschrift (CLAUDE.md 5.6f)
+    for zeile in ("Rechnungs-Nr.: AR-2026-00017", "Rechnungsdatum: 21.09.2026",
                   "Lieferschein-Nr. : LS-1", "Bestellt von : Frau Muster",
                   "Referenz : PRJ-1", "Kunden-Nr. : 5555", "USt-Nr. : DE1",
                   "Das Rechnungsdatum entspricht dem Leistungsdatum.",

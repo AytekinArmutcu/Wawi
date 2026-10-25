@@ -14,6 +14,7 @@ from services.pdf_security import (
 )
 from services.transport_kombinationen import PAKETVERSAND_VORGABE
 from services.templates.artikelnummer import name_mit_nummer
+from services.templates.kopfblock import bearbeiter_name, kopfwerte
 from utils.format import betrag, masszahl, money_de
 from utils.pricing import (approved_price_per_1000, compute_position_total,
                            effective_quantity, invoice_line_amounts, transport_lines)
@@ -885,7 +886,11 @@ class PDFService:
         * ``zahlungsart``: `helpers.zahlungsart_text` aus dem Zahlungsziel -
           der Rueckfall, wenn ``payment_method_text`` leer ist;
         * ``notiz_ist_intern``: die Notiz ist der interne Hinweis der
-          automatischen Rechnung und steht nicht als Bemerkung da.
+          automatischen Rechnung und steht nicht als Bemerkung da;
+        * ``bearbeiter``: der Zugang, der die Rechnung angelegt hat
+          (`routes/helpers/bearbeiter.bearbeiter_des_belegs`) - bei der
+          automatischen Rechnung, wer "Abgeholt" gesetzt hat. Kopfblock wie im
+          Angebot (`templates/kopfblock`), ohne ihn die Firmendaten.
 
         Ohne Kontext entsteht die Rechnung trotzdem, nur ohne diese Angaben.
         Alle Werte sind roh, escaped wird hier.
@@ -1059,6 +1064,9 @@ class PDFService:
         absenderzeile = f'<span class="firma">{cd["company_name"]}{trenner}</span> {adresse}'.strip()
 
         kopf = {
+            # Kopfblock: Bearbeiter, Durchwahl (sonst Firmentelefon), Fax,
+            # E-Mail (sonst die der Firma); Nummer und Datum kommen dazu.
+            **kopfwerte(kontext.get("bearbeiter"), cd),
             "lieferschein_nr": esc(invoice.get("delivery_note_number")),
             "bestellt_von": esc(invoice.get("ordered_by")),
             "bestellt_am": esc(_datum_oder_text(invoice.get("ordered_date"))),
@@ -1523,22 +1531,17 @@ class PDFService:
         bloecke = "".join(self._angebotsblock(pos, index, umgebung)
                           for index, pos in enumerate(positionen) if isinstance(pos, dict))
 
-        # Kopf: der Zugang, der das Angebot angelegt hat (CLAUDE.md 5.11).
-        # Ohne Durchwahl das Firmentelefon, ohne Adresse die der Firma.
+        # Kopf: der Zugang, der das Angebot angelegt hat (CLAUDE.md 5.11), im
+        # gemeinsamen Kopfblock von Angebot, Bestellung und Rechnung - ohne
+        # Durchwahl das Firmentelefon, ohne Adresse die der Firma.
         bearbeiter = kontext.get("bearbeiter") or {}
-        name = " ".join(filter(None, (str(bearbeiter.get(f) or "").strip()
-                                      for f in ("first_name", "last_name"))))
+        name = bearbeiter_name(bearbeiter)
         funktion = str(bearbeiter.get("job_title") or "").strip()
         angebotsdatum = self._safe_date(quote.get("quote_date") or quote.get("created_at"))
         bis = gueltig_bis(quote.get("valid_until"), angebotsdatum)
         tage = gueltigkeit_tage(bis, angebotsdatum)
-        kopf = {
-            "bearbeiter": esc(name),
-            "datum": esc(_datum_text(angebotsdatum, sprache)),
-            "tel": esc(str(bearbeiter.get("phone") or "").strip()) or cd["company_phone"],
-            "fax": cd["company_fax"],
-            "email": esc(str(bearbeiter.get("email") or "").strip()) or cd["company_email"],
-        }
+        kopf = {**kopfwerte(bearbeiter, cd),
+                "datum": esc(_datum_text(angebotsdatum, sprache))}
 
         # Absenderzeile wie AB und Lieferschein (schon escaped).
         adresse = " • ".join(filter(None, [cd["company_street"], cd["company_plz_city"]]))
@@ -1923,6 +1926,13 @@ class PDFService:
         Verkaufsanfrage (`routes/purchase._rpt_aus_der_anfrage`). Gedruckt
         werden die Angaben des bestellten Lieferanten und die ohne Lieferant.
 
+        ``kontext["bearbeiter"]`` ist der Zugang, der die Bestellung angelegt
+        hat (`routes/helpers/bearbeiter.bearbeiter_des_belegs`, roh). Er steht
+        im Kopfblock wie im Angebot (`templates/kopfblock`): Name, die
+        Durchwahl des Einkaeufers (sonst das Firmentelefon), das Fax der Firma
+        und seine E-Mail-Adresse (sonst die der Firma). Ohne ihn die
+        Firmendaten.
+
         Summen ueber `utils.pricing.bestellsummen`: der Nettobetrag wie
         ``total_amount`` der Bestellung, 0 % MwSt bei einem steuerfreien
         Lieferanten, sonst 19 %.
@@ -2012,6 +2022,9 @@ class PDFService:
         if isinstance(zahlungsfrist, (int, float)) and not isinstance(zahlungsfrist, bool):
             zahlungsfrist = t["days_net"].format(tage=int(zahlungsfrist))
         kopf = {
+            # Kopfblock: Bearbeiter, Durchwahl, Fax, E-Mail und das
+            # Bestelldatum (TT.MM.JJJJ wie alle Daten der Bestellung).
+            **kopfwerte(kontext.get("bearbeiter"), cd),
             "datum": esc(_datum_text(order.get("order_date") or order.get("created_at"))),
             "kundennummer": esc(lieferant.get("customer_number_at_supplier")),
             "projekt": esc(order.get("project_number")),
@@ -2042,7 +2055,7 @@ class PDFService:
             gross_total=betrag(brutto, sprache),
             steuerfrei=bool(lieferant.get("is_vat_free")),
             bemerkungen_html="<br>".join(bemerkungen),
-            company_info=self.company_info, primary=primary,
+            company=cd, company_info=self.company_info, primary=primary,
         )
 
     @staticmethod

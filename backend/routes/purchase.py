@@ -3023,9 +3023,14 @@ async def bestell_pdf_html(db, order: dict) -> str:
     Die Hinweise aus dem Laufzettel werden **bei jedem Abruf frisch
     gelesen** (CLAUDE.md 5.13): nichts davon steht an der Bestellung, der
     Laufzettel darf auch danach noch entstehen.
+
+    Im Kopfblock steht der Anleger (``created_by``) ueber
+    `helpers/bearbeiter.bearbeiter_des_belegs` - derselbe Helfer wie Angebot
+    und Rechnung; seine Durchwahl, nicht die Firmennummer.
     """
     from services import pdf_service
     from .helpers import load_templates_for_items
+    from .helpers.bearbeiter import bearbeiter_des_belegs
 
     supplier_data = None
     if order.get("supplier_id"):
@@ -3052,7 +3057,8 @@ async def bestell_pdf_html(db, order: dict) -> str:
     hinweise = lieferanten_hinweise(await laufzettel_zu_beleg(db, order), sprache)
     return pdf_service.generate_purchase_order_html(
         order, supplier_data, language=sprache, laufzettel_hinweise=hinweise,
-        kontext={"rpt": await _rpt_aus_der_anfrage(db, order)})
+        kontext={"rpt": await _rpt_aus_der_anfrage(db, order),
+                 "bearbeiter": await bearbeiter_des_belegs(db, order.get("created_by"))})
 
 
 @router.get("/purchase-orders/{order_id}/pdf")

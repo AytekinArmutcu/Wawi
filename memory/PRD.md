@@ -101,6 +101,7 @@ Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)
 - Artikelnummer unter dem Produktnamen statt in eigener Spalte, auf allen sieben Belegen – 2026-10-22
 - Weitere Maße (Bodenfalte, Header, Seitentasche …) auf EN/TR-Belegen übersetzt – 2026-10-22
 - Weitere Tools hinter dem Wawi-Caddy: Gast-Sites aus deploy/sites/, Netz wawi-proxy – 2026-10-22
+- Kopfblock wie im Angebot auf Bestellung und Rechnung: Bearbeiter, Nummer, Datum, Durchwahl; keine Dopplung in den Kästen – 2026-10-25
 
 ---
 

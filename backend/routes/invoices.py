@@ -1770,11 +1770,15 @@ async def _rechnungs_kontext(db, invoice: dict) -> dict:
       Rechnung, der nicht als Bemerkung aufs PDF gehoert (wie
       `logistics_service.AUTO_NOTIZ` am Lieferschein). Jede andere Notiz
       bleibt.
+    * ``bearbeiter``: der Anleger (``created_by``) ueber
+      `helpers/bearbeiter.bearbeiter_des_belegs`, fuer den Kopfblock wie im
+      Angebot - bei der automatischen Rechnung, wer "Abgeholt" gesetzt hat.
 
     Den Kunden laden die Aufrufer ohnehin (Steuerfall, Anschrift). Den
     Skontobetrag rechnet der Renderer aus den Summen, die er druckt
     (`utils/pricing.skontobetrag`, wie `payment-info`).
     """
+    from .helpers.bearbeiter import bearbeiter_des_belegs
     from .warehouse import AUTO_RECHNUNGS_NOTIZ
 
     positionen = [i for i in invoice.get("items") or [] if isinstance(i, dict)]
@@ -1792,6 +1796,7 @@ async def _rechnungs_kontext(db, invoice: dict) -> dict:
         "neutrale_etiketten": bool((laufzettel or {}).get("neutral_labels")),
         "zahlungsart": zahlungsart_text(invoice.get("payment_terms")),
         "notiz_ist_intern": str(invoice.get("notes") or "").startswith(AUTO_RECHNUNGS_NOTIZ),
+        "bearbeiter": await bearbeiter_des_belegs(db, invoice.get("created_by")),
     }
 
 
