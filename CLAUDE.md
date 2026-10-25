@@ -1549,8 +1549,9 @@ Seit 2026-10-21. `GET /api/purchase-orders/{id}/pdf` und der Anhang von
 `PDFService.generate_purchase_order_html(order, lieferant, language,
 laufzettel_hinweise, kontext)`. Inhaltlich vollständig gegenüber dem alten
 Bestellmuster der Betreiberin, im Aufbau wie Lieferschein, Gutschrift und
-Storno. Vorher: eigenes Layout mit farbigem Tabellenkopf, ohne Kundennummer,
-Projekt, RPT und Positionsnotiz, immer 19 %.
+Storno, der Kopf seit 2026-10-25 wie das Angebot (§5.5i). Vorher: eigenes
+Layout mit farbigem Tabellenkopf, ohne Kundennummer, Projekt, RPT und
+Positionsnotiz, immer 19 %.
 
 **Aufbau:**
 
@@ -1560,13 +1561,30 @@ Projekt, RPT und Positionsnotiz, immer 19 %.
   „Ansprechpartner: Vorname Nachname“. Ansprechpartner ist der Kontakt mit
   `is_primary`, sonst der mit der Adresse aus `email_orders`, sonst der
   einzige; bei mehreren ohne solche Angabe keiner (`PDFService._ansprechpartner`).
-- „BESTELLUNG“ („PURCHASE ORDER“, „SİPARİŞ“) und drei Kästen (`kaesten.py`):
+- Rechts neben der Anschrift der **Kopfblock wie im Angebot** (seit
+  2026-10-25, Entscheidung des Betreibers; Baustein und Helfer in §5.5i,
+  „Kopfblock“): Anschrift 58 %, Block 42 % mit senkrechter Linie.
+
+  | Zeile (de / en / tr) | Quelle |
+  |---|---|
+  | Bearbeiter / Handled by / İlgili | Vor- und Nachname des Anlegers (`created_by`) |
+  | Bestell-Nr. / Order No. / Sipariş No | `order_number`, Markenfarbe, fett |
+  | Bestelldatum / Order date / Sipariş tarihi | `order_date`, sonst `created_at` (TT.MM.JJJJ) |
+  | Tel. / Phone / Tel. | **Durchwahl des Einkäufers** (Profilfeld `phone`), sonst Firmentelefon |
+  | Fax / Fax / Faks | Fax der Firma |
+  | E-Mail / Email / E-posta | Adresse des Anlegers, sonst die der Firma |
+
+  Beschriftungen in `purchase_order.LANG[…]["kopf"]`. Ein pseudonymisierter
+  Anleger, „system“ oder kein Treffer: Bearbeiter leer, Telefon und E-Mail
+  der Firma.
+- „BESTELLUNG“ („PURCHASE ORDER“, „SİPARİŞ“) und **zwei** Kästen über die
+  Breite (`<table class="kaesten zwei">`, `kaesten.py`). Bestell-Nr. und
+  Datum stehen seit 2026-10-25 nur noch im Kopfblock, nicht doppelt:
 
   | Kasten | Zeilen | Quelle |
   |---|---|---|
-  | 1 | Bestell-Nr., Datum | `order_number`; `order_date`, sonst `created_at` |
-  | 2 | Unsere Kundennummer, Projekt-Nr. | `supplier.customer_number_at_supplier`; `project_number` |
-  | 3 | Liefertermin, Versanddatum, Lieferart, Zahlungsfrist | `delivery_date`, `shipping_date`, `delivery_method`, `payment_terms` |
+  | 1 | Unsere Kundennummer, Projekt-Nr. | `supplier.customer_number_at_supplier`; `project_number` |
+  | 2 | Liefertermin, Versanddatum, Lieferart, Zahlungsfrist | `delivery_date`, `shipping_date`, `delivery_method`, `payment_terms` |
 
   Leer bleibt leer, die Zeile bleibt stehen. Ausnahme wie bisher und wie die
   Detailseite (`DeliveryDetailsCard`): Liefertermin „Nach Vereinbarung“,
@@ -1706,7 +1724,8 @@ bleibt sie stehen – es ist unsere Nummer bei ihm (`loeschen.lieferant_pseudony
 `PUT /suppliers/{id}` setzt das ganze Objekt; wer die API direkt ruft,
 schickt das Feld mit.
 
-Tests: `tests/test_bestellung_pdf.py` (Beschriftungen je Sprache, Kästen,
+Tests: `tests/test_kopfblock.py` (Kopfblock, siehe §5.5i),
+`tests/test_bestellung_pdf.py` (Beschriftungen je Sprache, Kästen,
 leere Zeilen, Vorgaben, Anschrift und Ansprechpartner, Reihenfolge in der
 Position, RPT-Filter, Altbestand über den Kontext, Klischee, Summen und
 steuerfrei, Bemerkungen, Mehrseitigkeit, Fußzeile, Escaping; RPT-Helfer und
@@ -1846,6 +1865,27 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
    sonst der Firma). Der Anleger kommt über `created_by` (ID, Altbestand
    über die E-Mail-Adresse, wie die Unterschrift im Mahnbrief §5.6c); ein
    pseudonymisierter Zugang zählt nicht (dann stehen die Firmendaten).
+
+   **Kopfblock, gemeinsam mit Bestellung (§5.5g) und Rechnung (§5.6f)**,
+   seit 2026-10-25 (Entscheidung des Betreibers):
+   - **Laden:** `routes/helpers/bearbeiter.bearbeiter_des_belegs(db,
+     created_by)` – über die ID, sonst über die E-Mail-Adresse (Altbestand),
+     `None` für einen pseudonymisierten Zugang (`geloescht_am`), „system“,
+     keinen Treffer und alles, was kein Text ist (kein Operator in die
+     Query). Projektion `BEARBEITER_FELDER`: nur Name, `phone`, `email`,
+     `job_title`. Aufgerufen von `angebot_pdf.angebot_pdf_kontext`,
+     `purchase.bestell_pdf_html` und `invoices._rechnungs_kontext`; die
+     eigene Fassung des Angebots (`bearbeiter_des_angebots`) ist entfallen.
+   - **Darstellen:** `services/templates/kopfblock.py` – `kopfwerte(bearbeiter,
+     firma)` (escaped; Durchwahl sonst Firmentelefon, Fax der Firma, Adresse
+     sonst die der Firma), `anschriften(empfaenger_html, beschriftungen=…,
+     nummer=…, datum=…, kopf=…)` (die Zeile aus Anschrift und Block) und
+     `kopfblock_css(primary)`. Angebot, Bestellung und Rechnung setzen ihren
+     Kopf nur darüber; keine Vorlage baut `class="info"` selbst. Der
+     Abstand vor „Tel.“ hängt an `tr.kontakt` (vorher `abstand`, das in
+     Rechnung und Bestellung schon den Abstand der Bezeichnungsblöcke trägt).
+   - Gutschrift, Storno, AB, Lieferschein und Mahnbrief bleiben unverändert.
+   - Tests: `tests/test_kopfblock.py`.
 2. **Brief:** „{Anrede},“ und „vielen Dank für Ihre Anfrage. Wir unterbreiten
    Ihnen gemäß unserer AGB’s (siehe {AGB-Adresse}) folgendes freibleibendes
    Angebot:“. Ohne AGB-Adresse entfällt der Klammerzusatz. Die Anrede hat die
@@ -2834,8 +2874,9 @@ Storno), `test_storno_invoice`, `test_zugferd`, `test_frachtkosten`,
 
 Seit 2026-10-22 folgt `GET /api/invoices/{id}/pdf` einer Rechnung dem Muster
 der Betreiberin („RG 474846 KD 5844“) und sieht aus wie Gutschrift (§5.6d)
-und Storno (§5.6e). Vorher: großer Firmenname links oben, Kopf ohne Kästen,
-Bezeichnung aus der gespeicherten `description`, Fußzeile als
+und Storno (§5.6e) – bis auf den Kopfblock neben der Anschrift (seit
+2026-10-25, wie das Angebot). Vorher: großer Firmenname links oben, Kopf
+ohne Kästen, Bezeichnung aus der gespeicherten `description`, Fußzeile als
 `position: fixed`. Vorlage `services/templates/invoice.py` (`render`;
 `fusszeile` bleibt dort die gemeinsame Fußzeile von Rechnung, Gutschrift,
 Storno, AB und Angebot), gebaut von `PDFService.generate_invoice_html(invoice,
@@ -2848,12 +2889,33 @@ PDF/A-3 mit eingebetteter `factur-x.xml`.
 
 **Kopf:** Logo rechts oben (Running Element, auf jeder Seite), unterstrichene
 Absenderzeile („Firma / Straße • PLZ Ort“, Firmenname in der Markenfarbe),
-Rechnungsanschrift (`_format_customer`), „RECHNUNG“ und drei Kästen
-(`templates/kaesten.py`):
+Rechnungsanschrift (`_format_customer`), rechts daneben der **Kopfblock wie
+im Angebot** (seit 2026-10-25, Entscheidung des Betreibers; Baustein und
+Helfer in §5.5i, „Kopfblock“), nur Deutsch:
+
+| Zeile | Quelle |
+|---|---|
+| Bearbeiter | Vor- und Nachname des Anlegers (`created_by`, über `_rechnungs_kontext`) |
+| Rechnungs-Nr. | `invoice_number`, Markenfarbe, fett |
+| Rechnungsdatum | `invoice_date`, sonst `created_at` |
+| Tel. | Durchwahl des Anlegers (Profilfeld `phone`), sonst Firmentelefon |
+| Fax | Fax der Firma |
+| E-Mail | Adresse des Anlegers, sonst die der Firma |
+
+Anleger einer Rechnung aus dem Formular ist, wer sie angelegt hat; bei der
+**automatischen Rechnung beim Warenausgang**, wer „Abgeholt“ gesetzt hat
+(`_auto_create_outgoing_invoice` schreibt `created_by: current_user.id`).
+Ältere automatische Rechnungen tragen die ID seit AUDIT.md #35, davor die
+E-Mail-Adresse – beides löst der Helfer auf, nachgezogen wird nichts.
+Ein pseudonymisierter Anleger zählt nicht: Bearbeiter leer, Telefon und
+E-Mail der Firma.
+
+Darunter „RECHNUNG“ und drei Kästen (`templates/kaesten.py`); Nummer und
+Datum stehen seit 2026-10-25 nur im Kopfblock, nicht doppelt:
 
 | Kasten | Zeile | Quelle |
 |---|---|---|
-| 1 | Rechnungs-Nr., Rechnungs-Datum, Lieferschein-Nr. | `invoice_number`; `invoice_date`, sonst `created_at`; `delivery_note_number` |
+| 1 | Lieferschein-Nr. | `delivery_note_number` |
 | 2 | Bestellt von, Bestellt am, Referenz | `ordered_by`; `ordered_date` als TT.MM.JJJJ (datetime wie ISO-Text, ein anderer Text bleibt stehen, `pdf_service._datum_oder_text`); `internal_reference` |
 | 3 | Kunden-Nr., USt-Nr. | `customers.customer_number` (Kunde über `customer_id`); `customer_vat_id`, sonst `vat_id`, sonst `tax_number` des Kunden |
 
@@ -2964,8 +3026,10 @@ sie stehen (Übersicht, Formular).
 Skonto (`skonto_*` setzt nur `POST /invoices`), ihr PDF zeigt deshalb nur
 „zahlbar bis zum …“.
 
-Tests: `tests/test_rechnung_pdf.py` (Kopf und Kästen, Kunden-Nr aus dem
-Kunden, „Bestellt am“ mit datetime/ISO/leer/Text, USt-Nr-Rückfall,
+Tests: `tests/test_kopfblock.py` (Kopfblock samt automatischer Rechnung
+und pseudonymisiertem Anleger über die API), `tests/test_rechnung_pdf.py`
+(Kopf und Kästen, Kunden-Nr aus dem Kunden, „Bestellt am“ mit
+datetime/ISO/leer/Text, USt-Nr-Rückfall,
 Bezeichnung in Reihenfolge, Beschriftungen aus den Produkteinstellungen und
 Vorgaben statt Schlüsseln, Beschreibung nur für Altbestand, keine
 Kunden-Artikelnummer, neutrale Etiketten mit/ohne, Bestellmenge je Position,

@@ -2,38 +2,16 @@
 
 Der Renderer (`PDFService.generate_sales_quote_html`) bekommt die Werte roh
 und escaped selbst; hier werden sie nur zusammengesucht - der Zugang des
-Anlegers, die angesprochene Person, die Referenz und der Text der
-Zahlungsbedingung. Abruf (`GET /sales-quotes/{id}/pdf`) und Mailanhang bauen
-das PDF ueber denselben Helfer `sales.angebots_pdf_html`, also auch ueber
-diesen Kontext.
+Anlegers (`helpers/bearbeiter`, gemeinsam mit Bestellung und Rechnung), die
+angesprochene Person, die Referenz und der Text der Zahlungsbedingung. Abruf
+(`GET /sales-quotes/{id}/pdf`) und Mailanhang bauen das PDF ueber denselben
+Helfer `sales.angebots_pdf_html`, also auch ueber diesen Kontext.
 """
 from __future__ import annotations
 
+from .bearbeiter import bearbeiter_des_belegs
 from .business import zahlungsart_text
 from .laufzettel import laufzettel_zu_angebot
-
-#: Die Felder des Zugangs, die das Angebot zeigt: Name (Bearbeiter und
-#: Unterschrift), Durchwahl, E-Mail, Funktion.
-BEARBEITER_FELDER = {"_id": 0, "first_name": 1, "last_name": 1, "email": 1, "phone": 1,
-                     "job_title": 1, "geloescht_am": 1}
-
-
-async def bearbeiter_des_angebots(db, angelegt_von) -> dict | None:
-    """Der Zugang, der das Angebot angelegt hat (`created_by`).
-
-    Ueber die ID; Altbestand traegt mitunter noch die E-Mail-Adresse
-    (CLAUDE.md 5.11) - dieselbe Aufloesung wie die Unterschrift im Mahnbrief.
-    Ein pseudonymisierter Zugang (CLAUDE.md 5.12a) zaehlt nicht: "Geloeschter
-    Nutzer" und seine Ersatzadresse gehoeren nicht auf ein Angebot, dort
-    stehen dann die Firmendaten.
-    """
-    if not angelegt_von or not isinstance(angelegt_von, str):
-        return None
-    zugang = (await db.users.find_one({"id": angelegt_von}, BEARBEITER_FELDER)
-              or await db.users.find_one({"email": angelegt_von}, BEARBEITER_FELDER))
-    if not zugang or zugang.get("geloescht_am"):
-        return None
-    return zugang
 
 
 def angesprochene_person(angebot: dict, kunde: dict | None):
@@ -65,8 +43,9 @@ def angesprochene_person(angebot: dict, kunde: dict | None):
 async def angebot_pdf_kontext(db, angebot: dict, kunde: dict | None, sprache: str) -> dict:
     """Kontext fuer `PDFService.generate_sales_quote_html`.
 
-    * ``bearbeiter``: `bearbeiter_des_angebots` (Name, Durchwahl, E-Mail,
-      Funktion);
+    * ``bearbeiter``: der Anleger ueber `helpers/bearbeiter.bearbeiter_des_belegs`
+      (Name, Durchwahl, E-Mail, Funktion) - derselbe Helfer wie Bestellung
+      und Rechnung;
     * ``angesprochen``: `angesprochene_person`;
     * ``referenz`` ("Ihre Anfrage"): ``customer_reference`` am Angebot, sonst
       die Referenz des Laufzettels zum Angebot (CLAUDE.md 5.13), sonst leer;
@@ -78,7 +57,7 @@ async def angebot_pdf_kontext(db, angebot: dict, kunde: dict | None, sprache: st
         laufzettel = await laufzettel_zu_angebot(db, angebot["id"])
         referenz = str((laufzettel or {}).get("customer_reference") or "").strip()
     return {
-        "bearbeiter": await bearbeiter_des_angebots(db, angebot.get("created_by")),
+        "bearbeiter": await bearbeiter_des_belegs(db, angebot.get("created_by")),
         "angesprochen": angesprochene_person(angebot, kunde),
         "referenz": referenz,
         "zahlungsart": zahlungsart_text(

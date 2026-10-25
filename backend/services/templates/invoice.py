@@ -2,12 +2,14 @@
 ("RG 474846 KD 5844"), wie Gutschrift (5.6d) und Storno (5.6e).
 
 Logo rechts oben (auf jeder Seite), links die unterstrichene Absenderzeile
-und die Rechnungsanschrift des Kunden, dann "RECHNUNG" mit drei umrandeten
-Kaesten (Rechnung, Bestellung, Kunde), die Positionstabelle (Pos., Menge,
-Artikelbezeichnung mit der Artikelnummer unter dem Produktnamen, Preis/1.000,
-Gesamtpreis - CLAUDE.md 7, `artikelnummer.py`), das Seitenende
-mit Leistungsdatum und den Angaben (Lieferung, Zahlungsart samt Fristen und
-Skonto, Foliengewicht, Lieferanschrift), darunter links AGB-Satz und
+und die Rechnungsanschrift des Kunden, rechts daneben der Kopfblock wie im
+Angebot (`kopfblock.py`: Bearbeiter, Rechnungs-Nr., Rechnungsdatum, Telefon,
+Fax, E-Mail), dann "RECHNUNG" mit drei umrandeten Kaesten (Lieferschein,
+Bestellung, Kunde - Nummer und Datum stehen nur im Kopfblock), die
+Positionstabelle (Pos., Menge, Artikelbezeichnung mit der Artikelnummer unter
+dem Produktnamen, Preis/1.000, Gesamtpreis - CLAUDE.md 7, `artikelnummer.py`),
+das Seitenende mit Leistungsdatum und den Angaben (Lieferung, Zahlungsart
+samt Fristen und Skonto, Foliengewicht, Lieferanschrift), darunter links AGB-Satz und
 Eigentumsvorbehalt, rechts daneben die Summen, danach die Bemerkungen, und die
 Fusszeile im Seitenrand.
 
@@ -28,6 +30,7 @@ from utils.format import money_de
 
 from .artikelnummer import ARTIKELNUMMER_CSS
 from .kaesten import KAESTEN_CSS, kasten
+from .kopfblock import anschriften, kopfblock_css
 
 
 def fusszeile(*, company_name, company_street, company_plz_city, company_phone,
@@ -76,7 +79,9 @@ def fusszeile(*, company_name, company_street, company_plz_city, company_phone,
 
 T = {
     "title": "RECHNUNG",
-    "nummer": "Rechnungs-Nr.", "datum": "Rechnungs-Datum", "lieferschein": "Lieferschein-Nr.",
+    "kopf": {"bearbeiter": "Bearbeiter:", "nummer": "Rechnungs-Nr.:", "datum": "Rechnungsdatum:",
+             "tel": "Tel.:", "fax": "Fax:", "email": "E-Mail:"},
+    "lieferschein": "Lieferschein-Nr.",
     "bestellt_von": "Bestellt von", "bestellt_am": "Bestellt am", "referenz": "Referenz",
     "kunden_nr": "Kunden-Nr.", "ust_nr": "USt-Nr.",
     "pos": "Pos.", "menge": "Menge", "bezeichnung": "Artikelbezeichnung",
@@ -100,15 +105,20 @@ def render(*, nummer, datum, kopf, absenderzeile, customer_name, customer_addres
            notes_html, company, company_info, primary):
     """HTML der Rechnung (CLAUDE.md 5.6f).
 
-    ``kopf``: escaped ``lieferschein_nr``, ``bestellt_von``, ``bestellt_am``,
-    ``referenz``, ``kunden_nr``, ``ust_nr``. ``fristen_html``: die Zeilen
-    unter der Zahlungsart (Skonto, Faelligkeit), ``lieferung_an_html`` die
-    Lieferadresse als Zeilen - beides fertiges HTML. ``company``: Anzeige der
+    ``kopf``: escaped - fuer den Kopfblock ``bearbeiter``, ``tel``, ``fax``,
+    ``email`` (`kopfblock.kopfwerte`), fuer die Kaesten ``lieferschein_nr``,
+    ``bestellt_von``, ``bestellt_am``, ``referenz``, ``kunden_nr``,
+    ``ust_nr``. ``nummer`` und ``datum`` stehen nur im Kopfblock.
+    ``fristen_html``: die Zeilen unter der Zahlungsart (Skonto, Faelligkeit),
+    ``lieferung_an_html`` die Lieferadresse als Zeilen - beides fertiges HTML. ``company``: Anzeige der
     Firmendaten aus `_extract_company_display` (schon escaped), fuer die
     Fusszeile. ``net_total``/``gross_total`` sind die Summen aus `utils/tax`.
     """
-    kasten1 = kasten([(T["nummer"], nummer), (T["datum"], datum),
-                      (T["lieferschein"], kopf.get("lieferschein_nr", ""))])
+    kopfblock = anschriften(f"{customer_name}<br>{customer_address}",
+                            beschriftungen=T["kopf"], nummer=nummer, datum=datum, kopf=kopf)
+    # Kasten 1 nur noch mit der Lieferschein-Nr.: Nummer und Datum stehen im
+    # Kopfblock (Entscheidung des Betreibers, keine Dopplung).
+    kasten1 = kasten([(T["lieferschein"], kopf.get("lieferschein_nr", ""))])
     kasten2 = kasten([(T["bestellt_von"], kopf.get("bestellt_von", "")),
                       (T["bestellt_am"], kopf.get("bestellt_am", "")),
                       (T["referenz"], kopf.get("referenz", ""))])
@@ -153,7 +163,7 @@ def render(*, nummer, datum, kopf, absenderzeile, customer_name, customer_addres
                 .fuss {{ position: running(fuss); width: 100%; padding-top: 8px; border-top: 2px solid {primary}; font-size: 7.5px; color: #555; }}
                 .absender {{ font-size: 7px; text-decoration: underline; margin-bottom: 4px; }}
                 .absender .firma {{ color: {primary}; font-weight: 700; }}
-                .empfaenger {{ font-size: 11px; line-height: 1.5; min-height: 80px; }}
+                {kopfblock_css(primary)}
                 h1 {{ font-size: 20px; font-weight: 700; margin: 36px 0 6px 0; letter-spacing: 0.3px; }}
                 {KAESTEN_CSS}
                 .positionen {{ width: 100%; border-collapse: collapse; margin-top: 30px; }}
@@ -185,7 +195,7 @@ def render(*, nummer, datum, kopf, absenderzeile, customer_name, customer_addres
             <div class="fuss">{fuss}</div>
 
             <div class="absender">{absenderzeile}</div>
-            <div class="empfaenger">{customer_name}<br>{customer_address}</div>
+            {kopfblock}
 
             <h1>{T['title']}</h1>
             <table class="kaesten">

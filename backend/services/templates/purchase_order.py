@@ -3,10 +3,12 @@ Storno.
 
 Logo rechts oben (Running Element, auf jeder Seite), links die
 unterstrichene Absenderzeile und darunter die Anschrift des Lieferanten mit
-Land und Ansprechpartner, dann "BESTELLUNG" mit drei umrandeten Kaesten
-(`kaesten.py`): Bestellung, Kundennummer beim Lieferanten und Projekt,
-Termine und Konditionen. Danach die Positionstabelle (Kopf je Seite), die
-Summen, die Bemerkungen und die Fusszeile (je Seite).
+Land und Ansprechpartner, rechts daneben der Kopfblock wie im Angebot
+(`kopfblock.py`: Bearbeiter, Bestell-Nr., Bestelldatum, Telefon, Fax,
+E-Mail). Dann "BESTELLUNG" mit zwei umrandeten Kaesten (`kaesten.py`):
+Kundennummer beim Lieferanten und Projekt, Termine und Konditionen - Nummer
+und Datum stehen nur im Kopfblock. Danach die Positionstabelle (Kopf je
+Seite), die Summen, die Bemerkungen und die Fusszeile (je Seite).
 
 **Immer in der Sprache des Lieferanten** (`supplier.language`) - beim
 Abruf und im Mailanhang gleich. Alle Beschriftungen stehen hier in ``LANG``.
@@ -16,11 +18,13 @@ Alle Werte kommen escaped bzw. als fertiges HTML aus
 """
 from .artikelnummer import ARTIKELNUMMER_CSS
 from .kaesten import KAESTEN_CSS, kasten
+from .kopfblock import anschriften, kopfblock_css
 
 LANG = {
     "de": {
         "title": "BESTELLUNG",
-        "order_nr": "Bestell-Nr.", "date": "Datum",
+        "kopf": {"bearbeiter": "Bearbeiter:", "nummer": "Bestell-Nr.:", "datum": "Bestelldatum:",
+                 "tel": "Tel.:", "fax": "Fax:", "email": "E-Mail:"},
         "customer_nr": "Unsere Kundennummer", "project_nr": "Projekt-Nr.",
         "delivery_date": "Liefertermin", "shipping_date": "Versanddatum",
         "delivery_method": "Lieferart", "payment_terms": "Zahlungsfrist",
@@ -36,7 +40,8 @@ LANG = {
     },
     "en": {
         "title": "PURCHASE ORDER",
-        "order_nr": "Order No.", "date": "Date",
+        "kopf": {"bearbeiter": "Handled by:", "nummer": "Order No.:", "datum": "Order date:",
+                 "tel": "Phone:", "fax": "Fax:", "email": "Email:"},
         "customer_nr": "Our customer no.", "project_nr": "Project No.",
         "delivery_date": "Delivery Date", "shipping_date": "Shipping Date",
         "delivery_method": "Delivery Method", "payment_terms": "Payment Terms",
@@ -52,7 +57,8 @@ LANG = {
     },
     "tr": {
         "title": "SİPARİŞ",
-        "order_nr": "Sipariş No", "date": "Tarih",
+        "kopf": {"bearbeiter": "İlgili:", "nummer": "Sipariş No:", "datum": "Sipariş tarihi:",
+                 "tel": "Tel.:", "fax": "Faks:", "email": "E-posta:"},
         "customer_nr": "Müşteri No", "project_nr": "Proje No",
         "delivery_date": "Teslimat Tarihi", "shipping_date": "Sevk Tarihi",
         "delivery_method": "Teslimat Şekli", "payment_terms": "Ödeme Koşulları",
@@ -122,16 +128,21 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
            bemerkungen_html, company_info, primary):
     """HTML der Bestellung.
 
-    ``kopf``: escaped Werte ``datum``, ``kundennummer``, ``projekt``,
-    ``liefertermin``, ``versanddatum``, ``lieferart``, ``zahlungsfrist``.
+    ``kopf``: escaped Werte - fuer den Kopfblock ``bearbeiter``, ``datum``,
+    ``tel``, ``fax``, ``email`` (`kopfblock.kopfwerte`), fuer die Kaesten
+    ``kundennummer``, ``projekt``, ``liefertermin``, ``versanddatum``,
+    ``lieferart``, ``zahlungsfrist``.
     Betraege (``net_total`` ...) kommen fertig formatiert. ``steuerfrei``
     fuegt unter der MwSt die Zeile "steuerfrei" an.
     """
     t = texte(sprache)
-    kasten1 = kasten([(t["order_nr"], nummer), (t["date"], kopf.get("datum", ""))])
-    kasten2 = kasten([(t["customer_nr"], kopf.get("kundennummer", "")),
+    kopfblock = anschriften(empfaenger_html, beschriftungen=t["kopf"], nummer=nummer,
+                            datum=kopf.get("datum", ""), kopf=kopf)
+    # Zwei Kaesten: Nummer und Datum stehen nur im Kopfblock (Entscheidung
+    # des Betreibers, keine Dopplung).
+    kasten1 = kasten([(t["customer_nr"], kopf.get("kundennummer", "")),
                       (t["project_nr"], kopf.get("projekt", ""))])
-    kasten3 = kasten([(t["delivery_date"], kopf.get("liefertermin", "")),
+    kasten2 = kasten([(t["delivery_date"], kopf.get("liefertermin", "")),
                       (t["shipping_date"], kopf.get("versanddatum", "")),
                       (t["delivery_method"], kopf.get("lieferart", "")),
                       (t["payment_terms"], kopf.get("zahlungsfrist", ""))])
@@ -159,7 +170,7 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
                 .fuss {{ position: running(fuss); width: 100%; padding-top: 6px; border-top: 2px solid {primary}; font-size: 6.5px; color: #555; line-height: 1.6; text-align: center; }}
                 .absender {{ font-size: 7px; text-decoration: underline; margin-bottom: 4px; }}
                 .absender .firma {{ color: {primary}; font-weight: 700; }}
-                .empfaenger {{ font-size: 11px; line-height: 1.5; min-height: 80px; }}
+                {kopfblock_css(primary)}
                 h1 {{ font-size: 20px; font-weight: 700; margin: 36px 0 6px 0; letter-spacing: 0.3px; }}
                 {KAESTEN_CSS}
                 .positionen {{ width: 100%; border-collapse: collapse; margin-top: 30px; }}
@@ -186,14 +197,13 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
             <div class="fuss">{fuss}</div>
 
             <div class="absender">{absenderzeile}</div>
-            <div class="empfaenger">{empfaenger_html}</div>
+            {kopfblock}
 
             <h1>{t['title']}</h1>
-            <table class="kaesten">
+            <table class="kaesten zwei">
                 <tr>
                     <td class="kasten">{kasten1}</td>
                     <td class="kasten">{kasten2}</td>
-                    <td class="kasten">{kasten3}</td>
                 </tr>
             </table>
 

@@ -24,6 +24,7 @@ from utils.mengentoleranz import AB_GRENZE, GRENZE, UNTER_GRENZE
 
 from .artikelnummer import ARTIKELNUMMER_CSS
 from .invoice import fusszeile
+from .kopfblock import anschriften, kopfblock_css
 from .order_confirmation import stueck
 
 #: Stueckzahlen je Spaltenblock: mehr Staffeln stehen in einem weiteren Block
@@ -264,13 +265,19 @@ def render(*, nummer, kopf, absenderzeile, customer_name, customer_address, anre
            language="de"):
     """HTML des Angebots.
 
-    ``kopf``: escaped ``bearbeiter``, ``datum``, ``tel``, ``fax``, ``email``.
+    ``kopf``: escaped ``bearbeiter``, ``datum``, ``tel``, ``fax``, ``email``
+    (`kopfblock.kopfwerte` und das Datum), gesetzt ueber den gemeinsamen
+    Kopfblock von Angebot, Bestellung und Rechnung (`kopfblock.anschriften`).
     ``company``: Anzeige der Firmendaten aus `_extract_company_display`
     (schon escaped), fuer die Fusszeile der Rechnung. ``tax_exempt`` und
     ``tax_exemption_reason``: Steuerfall des Kunden (`utils.tax`), daraus
     `steuerhinweis`. ``agb_adresse`` leer: der Klammerzusatz entfaellt.
     """
     t = texte(language)
+    kopfblock = anschriften(
+        f"<b>{customer_name}</b><br>{customer_address}",
+        beschriftungen={k: t[k] for k in ("bearbeiter", "nummer", "datum", "tel", "fax", "email")},
+        nummer=nummer, datum=kopf.get("datum", ""), kopf=kopf)
 
     agb = t["agb"].format(adresse=f"<b><u>{agb_adresse}</u></b>") if agb_adresse else ""
     einleitung = t["einleitung"].format(agb=agb)
@@ -308,14 +315,7 @@ def render(*, nummer, kopf, absenderzeile, customer_name, customer_address, anre
                 .fuss {{ position: running(fuss); width: 100%; padding-top: 8px; border-top: 2px solid {primary}; font-size: 7.5px; color: #555; }}
                 .absender {{ font-size: 7px; text-decoration: underline; margin-bottom: 6px; }}
                 .absender .firma {{ color: {primary}; font-weight: 700; }}
-                .anschriften {{ width: 100%; border-collapse: collapse; }}
-                .anschriften td {{ vertical-align: top; padding: 0; }}
-                .empfaenger {{ font-size: 11px; line-height: 1.5; width: 58%; height: 80px; }}
-                .info {{ width: 42%; border-left: 1px solid #111827; padding-left: 12px !important; font-size: 9px; }}
-                .info table {{ border-collapse: collapse; }}
-                .info td {{ padding: 1px 10px 1px 0; vertical-align: top; }}
-                .info .nr {{ color: {primary}; font-weight: 700; }}
-                .info .abstand td {{ padding-top: 8px; }}
+                {kopfblock_css(primary)}
                 .brief {{ margin: 18px 0 14px 0; font-size: 10.5px; }}
                 .ref {{ width: 100%; border-collapse: collapse; font-size: 9.5px; margin-bottom: 6px; }}
                 .ref td {{ text-align: center; padding: 2px; vertical-align: top; }}
@@ -350,19 +350,7 @@ def render(*, nummer, kopf, absenderzeile, customer_name, customer_address, anre
             <div class="fuss">{fuss}</div>
 
             <div class="absender">{absenderzeile}</div>
-            <table class="anschriften">
-                <tr>
-                    <td class="empfaenger"><b>{customer_name}</b><br>{customer_address}</td>
-                    <td class="info"><table>
-                        <tr><td>{t['bearbeiter']}</td><td>{kopf.get('bearbeiter', '')}</td></tr>
-                        <tr><td>{t['nummer']}</td><td class="nr">{nummer}</td></tr>
-                        <tr><td>{t['datum']}</td><td>{kopf.get('datum', '')}</td></tr>
-                        <tr class="abstand"><td>{t['tel']}</td><td>{kopf.get('tel', '')}</td></tr>
-                        <tr><td>{t['fax']}</td><td>{kopf.get('fax', '')}</td></tr>
-                        <tr><td>{t['email']}</td><td>{kopf.get('email', '')}</td></tr>
-                    </table></td>
-                </tr>
-            </table>
+            {kopfblock}
 
             <div class="brief">{anrede},<br><br>{einleitung}</div>
             <table class="ref"><tr>

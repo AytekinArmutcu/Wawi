@@ -141,11 +141,16 @@ def test_kopf_wie_gutschrift_und_storno():
 
 
 def test_drei_kaesten():
+    """Nummer und Datum stehen seit 2026-10-25 nur im Kopfblock neben der
+    Anschrift (`test_kopfblock.py`); Kasten 1 traegt nur die Lieferschein-Nr."""
     html = _html()
     text = _text(html)
     assert html.count('<td class="kasten') == 3
-    for zeile in ("Rechnungs-Nr. : AR-2026-00042", "Rechnungs-Datum : 22.10.2026",
-                  "Lieferschein-Nr. : LS-2026-00007",
+    kasten1 = html.split('<td class="kasten">')[1].split("</table>")[0]
+    assert _text("<body>" + kasten1) == "Lieferschein-Nr. : LS-2026-00007"
+    assert "Rechnungs-Nr.: AR-2026-00042" in text and "Rechnungsdatum: 22.10.2026" in text
+    assert "Rechnungs-Nr. :" not in text and "Rechnungs-Datum" not in text
+    for zeile in ("Lieferschein-Nr. : LS-2026-00007",
                   "Bestellt von : Frau Muster", "Bestellt am : 13.10.2026",
                   "Referenz : Bestellung 4711",
                   "Kunden-Nr. : 5844", "USt-Nr. : DE811203633"):
