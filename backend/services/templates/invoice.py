@@ -33,15 +33,34 @@ from .kaesten import KAESTEN_CSS, kasten
 from .kopfblock import anschriften, kopfblock_css
 
 
+#: Beschriftungen der Fusszeile je Sprache. Deutsch fuer alle Kundenbelege;
+#: en/tr braucht nur das Bestell-PDF, das in der Sprache des Lieferanten steht
+#: (CLAUDE.md 5.5g).
+FUSS_TEXTE = {
+    "de": {"tel": "Tel.", "fax": "Fax", "web": "Web", "email": "Email",
+           "director": "Geschäftsführer", "register": "Handelsregister",
+           "vat_id": "USt-ID-Nr"},
+    "en": {"tel": "Phone", "fax": "Fax", "web": "Web", "email": "Email",
+           "director": "Managing Director", "register": "Commercial register",
+           "vat_id": "VAT ID"},
+    "tr": {"tel": "Tel.", "fax": "Faks", "web": "Web", "email": "E-posta",
+           "director": "Genel Müdür", "register": "Ticaret sicili",
+           "vat_id": "KDV No"},
+}
+
+
 def fusszeile(*, company_name, company_street, company_plz_city, company_phone,
-              company_fax, company_email, company_info, primary) -> str:
+              company_fax, company_email, company_info, primary, sprache="de") -> str:
     """Die dreispaltige Fusszeile der Rechnung: Firma und Kontakt | Bank |
     Geschaeftsfuehrer, Register, USt-IdNr.
 
-    Auch die Gutschrift (CLAUDE.md 5.6d) setzt sie ein - eine Fusszeile fuer
-    beide, keine zweite Variante. Alle Werte sind schon escaped
+    Auch Gutschrift (CLAUDE.md 5.6d), Storno, AB, Angebot und Bestellung
+    (5.5g) setzen sie ein - eine Fusszeile fuer alle, keine zweite Variante.
+    ``sprache`` (de/en/tr, Rueckfall de) waehlt nur die Beschriftungen; ohne
+    sie ist die Ausgabe die deutsche. Alle Werte sind schon escaped
     (`PDFService.set_company_info`/`_extract_company_display`).
     """
+    t = FUSS_TEXTE.get(sprache) or FUSS_TEXTE["de"]
     company_info = company_info or {}
     managing_director = company_info.get('managing_director', '')
     commercial_register = company_info.get('commercial_register', '')
@@ -58,10 +77,10 @@ def fusszeile(*, company_name, company_street, company_plz_city, company_phone,
                         <div style="font-weight: 700; color: {primary}; margin-bottom: 3px;">{company_name}</div>
                         {f'<div>{company_street}</div>' if company_street else ''}
                         {f'<div>{company_plz_city}</div>' if company_plz_city else ''}
-                        {f'<div>Tel.: {company_phone}</div>' if company_phone else ''}
-                        {f'<div>Fax: {company_fax}</div>' if company_fax else ''}
-                        {f'<div>Web: {website}</div>' if website else ''}
-                        {f'<div>Email: {company_email}</div>' if company_email else ''}
+                        {f'<div>{t["tel"]}: {company_phone}</div>' if company_phone else ''}
+                        {f'<div>{t["fax"]}: {company_fax}</div>' if company_fax else ''}
+                        {f'<div>{t["web"]}: {website}</div>' if website else ''}
+                        {f'<div>{t["email"]}: {company_email}</div>' if company_email else ''}
                     </td>
                     <td style="vertical-align: top; width: 33%; padding-right: 12px;">
                         {f'<div><strong>{bank_name}</strong></div>' if bank_name else ''}
@@ -69,9 +88,9 @@ def fusszeile(*, company_name, company_street, company_plz_city, company_phone,
                         {f'<div>BIC/Swift: {bic}</div>' if bic else ''}
                     </td>
                     <td style="vertical-align: top; width: 33%;">
-                        {f'<div>Geschäftsführer: {managing_director}</div>' if managing_director else ''}
-                        {f'<div>Handelsregister: {commercial_register} {register_number}</div>' if commercial_register else ''}
-                        {f'<div>USt-ID-Nr: {company_vat}</div>' if company_vat else ''}
+                        {f'<div>{t["director"]}: {managing_director}</div>' if managing_director else ''}
+                        {f'<div>{t["register"]}: {commercial_register} {register_number}</div>' if commercial_register else ''}
+                        {f'<div>{t["vat_id"]}: {company_vat}</div>' if company_vat else ''}
                     </td>
                 </tr>
             </table>"""

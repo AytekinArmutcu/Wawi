@@ -1601,9 +1601,18 @@ Positionsnotiz, immer 19 %.
   RPT-Zeilen, die Positionsnotiz. Klischee als eigene Zeile (Menge = Faktor,
   Preis je Platte), ohne Artikelnummer.
 - Nettobetrag, MwSt., Gesamtbetrag mit Doppellinie. Darunter „Bemerkungen“:
-  die Laufzettel-Hinweise vor `order.notes` (§5.13). Die Fußzeile wie bisher
-  (Firma und Kontakt; Geschäftsführer, Register, USt-IdNr.; Bank), übersetzt,
-  als Running Element auf jeder Seite.
+  die Laufzettel-Hinweise vor `order.notes` (§5.13).
+- **Fußzeile wie die Rechnung** (seit 2026-10-26, Entscheidung des
+  Betreibers): `invoice.fusszeile`, dreispaltig (Firma, Anschrift, Tel., Fax,
+  Web, Email | Bank, IBAN, BIC/Swift | Geschäftsführer, Handelsregister,
+  USt-ID-Nr), als Running Element (`position: running(fuss)`,
+  `@bottom-left`) auf jeder Seite, Seitenränder 36 mm oben und unten wie die
+  Rechnung. Die Beschriftungen in der Sprache des Lieferanten über
+  `fusszeile(…, sprache=…)` (`invoice.FUSS_TEXTE`: en „Phone, Fax, Web,
+  Email, Managing Director, Commercial register, VAT ID“, tr „Tel., Faks,
+  Web, E-posta, Genel Müdür, Ticaret sicili, KDV No“). Vorher drei
+  zentrierte Zeilen aus `purchase_order.fusszeile`; die Funktion und ihre
+  Schlüssel in `LANG` sind weg.
 - **Nicht** darauf: Kunden-Artikelnummer, Endkunde, interne Notizen,
   Herkunft einer Kopie.
 
@@ -1729,7 +1738,8 @@ Tests: `tests/test_kopfblock.py` (Kopfblock, siehe §5.5i),
 `tests/test_bestellung_pdf.py` (Beschriftungen je Sprache, Kästen,
 leere Zeilen, Vorgaben, Anschrift und Ansprechpartner, Reihenfolge in der
 Position, RPT-Filter, Altbestand über den Kontext, Klischee, Summen und
-steuerfrei, Bemerkungen, Mehrseitigkeit, Fußzeile, Escaping; RPT-Helfer und
+steuerfrei, Bemerkungen, Mehrseitigkeit, Fußzeile der Rechnung je Sprache
+samt Running Element und PDF-Text auf jeder Seite, Escaping; RPT-Helfer und
 die unveränderte Mailzeile; Modelle und Prüfungen; `build_quote_item`,
 `_anfrageposition`, `_rpt_aus_der_anfrage`; Sucher für Knopf und Mailanhang,
 AB/Rechnung/Angebot ohne RPT und Notiz, Auskunft; API: Lieferantenfeld,
@@ -2660,7 +2670,10 @@ Strich), AGB-Satz und Eigentumsvorbehalt, rechts Nettobetrag, die
 Steuergruppen wie auf der Rechnung (samt Befreiungshinweis) und „Endbetrag“
 fett mit Doppellinie. Fußzeile: die der Rechnung
 (`services/templates/invoice.fusszeile`, keine zweite Variante), als Running
-Element im Seitenrand. Alles escaped.
+Element im Seitenrand. Sie ist die gemeinsame Fußzeile von Rechnung,
+Gutschrift, Storno, AB, Angebot und seit 2026-10-26 der Bestellung; nur die
+Bestellung übergibt `sprache` (§5.5g), ohne den Parameter bleibt die Ausgabe
+zeichengleich deutsch (`tests/test_fusszeile_sprache.py`). Alles escaped.
 
 - **Kein Grund auf dem PDF.** `reason` (cancellation, return …) steht nur in
   der Oberfläche, in Worten (`CreditNotesTab.reasonLabels`).
@@ -2880,7 +2893,7 @@ und Storno (§5.6e) – bis auf den Kopfblock neben der Anschrift (seit
 ohne Kästen, Bezeichnung aus der gespeicherten `description`, Fußzeile als
 `position: fixed`. Vorlage `services/templates/invoice.py` (`render`;
 `fusszeile` bleibt dort die gemeinsame Fußzeile von Rechnung, Gutschrift,
-Storno, AB und Angebot), gebaut von `PDFService.generate_invoice_html(invoice,
+Storno, AB, Angebot und Bestellung), gebaut von `PDFService.generate_invoice_html(invoice,
 kunde, kontext)`; den Kontext lädt `routes/invoices._rechnungs_kontext`.
 **Abruf und Mailanhang** bauen das HTML über `invoices.rechnungs_html`;
 Firmendaten, Produkteinstellungen (Beschriftungen), Templates und

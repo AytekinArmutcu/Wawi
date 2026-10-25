@@ -2055,7 +2055,7 @@ class PDFService:
             gross_total=betrag(brutto, sprache),
             steuerfrei=bool(lieferant.get("is_vat_free")),
             bemerkungen_html="<br>".join(bemerkungen),
-            company_info=self.company_info, primary=primary,
+            company=cd, company_info=self.company_info, primary=primary,
         )
 
     @staticmethod
