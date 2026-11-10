@@ -17,6 +17,7 @@ from models import User, DashboardStats
 from .helpers import get_db, get_current_user
 from .helpers.permissions import user_has_permission
 from .helpers.vorgang import STUFEN, vorgangsstaende
+from .invoices import _ueberfaellig_filter
 
 router = APIRouter()
 
@@ -58,10 +59,12 @@ async def _offene_rechnungen(db):
 
 
 async def _ueberfaellige_rechnungen(db):
-    return await db.invoices.count_documents({
-        "status": {"$in": ["sent"]},
-        "due_date": {"$lt": datetime.now(timezone.utc)},
-    })
+    """Dieselbe Regel wie das Mahnwesen (`invoices._ueberfaellig_filter`,
+    CLAUDE.md 5.6c). Bis 2026-11-10 zaehlte die Kachel nur ``sent``: eine
+    gemahnte Rechnung (``overdue``) fiel heraus, und der Storno-Beleg (Status
+    ``sent``, Faelligkeit des Originals) zaehlte mit."""
+    return await db.invoices.count_documents(
+        _ueberfaellig_filter(datetime.now(timezone.utc)))
 
 
 async def _anzahl_gutschriften(db):

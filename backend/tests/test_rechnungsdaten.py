@@ -355,3 +355,56 @@ def test_migration_holt_rechnung_ins_mahnwesen(daten):
             db.invoices.delete_one({"id": rid})
         finally:
             client.close()
+
+
+# ---------------------------------------------------------------------------
+# Dashboard-Kachel "Ueberfaellig"
+# ---------------------------------------------------------------------------
+
+def test_dashboard_kachel_nutzt_die_regel_des_mahnwesens():
+    """Eine Regel, nicht zwei: die Kachel ruft `_ueberfaellig_filter`."""
+    quelle = (Path(__file__).resolve().parents[1] / "routes" / "dashboard.py").read_text(
+        encoding="utf-8")
+    rumpf = quelle.split("async def _ueberfaellige_rechnungen", 1)[1].split("\nasync def ", 1)[0]
+    assert "_ueberfaellig_filter(" in rumpf
+    assert '"status"' not in rumpf, "eigene Statusliste in der Kachel"
+
+
+@braucht_api
+@braucht_mongo
+def test_dashboard_kachel_zaehlt_gemahnte_und_keine_stornos(daten):
+    """Bis 2026-11-10 zaehlte die Kachel nur ``sent``: eine gemahnte Rechnung
+    (``overdue``) fehlte, ein Storno-Beleg zaehlte mit."""
+    kunde = daten.kunde()
+
+    def kachel() -> int:
+        r = daten.s.get(f"{BASE_URL}/api/dashboard", timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+        return r.json()["overdue_invoices"]
+
+    def beleg(**felder) -> dict:
+        return {"id": str(uuid.uuid4()), "invoice_number": f"{MARKE}-{uuid.uuid4().hex[:6]}",
+                "invoice_type": "outgoing", "customer_id": kunde["id"],
+                "payment_terms": "net_30", "items": [], "notes": MARKE,
+                "invoice_date": datetime(2026, 9, 1, 10, 0),
+                "due_date": datetime(2026, 10, 1, 10, 0),
+                "created_at": datetime(2026, 9, 1, 10, 0), **felder}
+
+    ids = []
+    client, db = _mongo()
+    try:
+        vorher = kachel()
+        for felder in ({"status": "overdue"}, {"status": "sent"}):
+            doc = beleg(**felder)
+            ids.append(doc["id"])
+            db.invoices.insert_one(doc)
+        assert kachel() == vorher + 2, "gemahnte Rechnung fehlt in der Kachel"
+        for felder in ({"status": "sent", "is_storno": True}, {"status": "paid"},
+                       {"status": "draft"}):
+            doc = beleg(**felder)
+            ids.append(doc["id"])
+            db.invoices.insert_one(doc)
+        assert kachel() == vorher + 2, "Storno, bezahlt oder Entwurf zaehlt als ueberfaellig"
+    finally:
+        db.invoices.delete_many({"id": {"$in": ids}})
+        client.close()

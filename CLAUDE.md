@@ -4089,6 +4089,9 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
   scripts.migrate_rechnungsdaten` (Probelauf, `--apply`, idempotent, je Feld
   nur solange derselbe Text steht); das Protokoll nennt die Rechnungen, die
   danach **zum ersten Mal im Mahnwesen** stehen. `tests/test_rechnungsdaten.py`.
+  Die Dashboard-Kachel „Überfällig“ zählt über denselben
+  `invoices._ueberfaellig_filter` wie das Mahnwesen (vorher nur `sent`: eine
+  gemahnte Rechnung fehlte, der Storno-Beleg zählte mit).
 - **Ein kaputter Beleg reißt keine Übersicht mehr mit** (seit 2026-09-25,
   AUDIT.md #76). Die Listen von Verkaufs- und Einkaufsanfragen bauen ihre
   Modelle über `helpers.lesbare(…)`: ein unlesbares Dokument fällt heraus und
