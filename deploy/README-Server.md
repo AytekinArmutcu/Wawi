@@ -409,6 +409,7 @@ Die derzeit relevanten:
 | `repair_bestellstatus` | Angebote, die schon beim Bestellentwurf „Bestellt“ wurden, zurück auf „Freigegeben“ (und umgekehrt das Schatten-Angebot der Schnellanlage); ABs zu bestellten Bestellungen auf „Bestätigt“ (CLAUDE.md §5.14). **Ohne `--apply` wird nur aufgelistet** | mittel — nur die Anzeige; die Sperren hängen nicht mehr am Status. Nach `repair_versandstatus` laufen lassen |
 | `repair_standard_artikel` | Leere Artikel „Standard“ aus dem Produktstamm entfernen, die die Oberfläche bis 2026-10-12 zu jedem neuen Produkt anlegte (CLAUDE.md §5.1a). Nur ohne Nummer, ohne Spezifikation und ohne Verweis aus einem Beleg oder Stammsatz; alles andere wird mit Grund aufgelistet. **Ohne `--apply` wird nur aufgelistet** | niedrig — nur eine leere Zeile im Reiter „Artikel“ und im Artikel-Dropdown der Anfrage; eine Position ohne jede Angabe hängt sich sonst an diesen leeren Artikel |
 | `repair_bestellsummen` | Nettobetrag (`total_amount`) aller Bestellungen über `bestellsumme` nachrechnen (CLAUDE.md §5.5g); bei Nachproduktionen aus dem Wareneingang (`BEST-…-n`) zuerst den Positionsbetrag aus Einkaufspreis × Menge statt aus dem VK je Stück. Positionen ohne Einkaufspreis werden nur gemeldet. **Ohne `--apply` wird nur aufgelistet** | mittel — Nachproduktionen zeigen sonst einen VK-basierten Betrag ohne Klischee in Liste und Detailseite; auf dem Bestell-PDF steht der Positionsbetrag |
+| `migrate_rechnungsdaten` | Rechnungsdatum, Fälligkeit, `updated_at` und „Bestellt am“ der Rechnungen als echtes Datum statt als Text (CLAUDE.md §5.10, 2026-11-10). Unlesbare Werte bleiben stehen und werden gemeldet (Exit-Code 1). **Ohne `--apply` wird nur aufgelistet** | **hoch** — ohne sie fehlt jede automatische Rechnung aus dem Warenausgang in Mahnwesen, Mahnlauf und Dashboard-Kachel, auch wenn sie längst überfällig ist |
 | `migrate_projektnummern` | Projektnummer an Einkaufsanfragen, Angeboten, Bestellungen und ABs nachtragen, die bis 2026-10-13 ohne entstanden (direkte Einkaufsanfrage, Schnellanlage, Nachbestellen; CLAUDE.md §5.3). Aus dem verknüpften Beleg, sonst eine neue Nummer; eine AB ohne Bestellung und Angebot wird nur gemeldet. **Ohne `--apply` wird nur aufgelistet** | mittel — ohne sie fehlt der Vorgangsstand an alten Einkaufsbelegen, die Statuspille zeigt dort nur den Belegstatus |
 
 > `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
@@ -442,6 +443,22 @@ Die derzeit relevanten:
 > ```bash
 > docker exec wawi_backend python -m scripts.repair_bestellsummen
 > docker exec wawi_backend python -m scripts.repair_bestellsummen --apply
+> ```
+
+> **`migrate_rechnungsdaten` holt bisher unsichtbare Rechnungen ins
+> Mahnwesen.** Jede automatische Rechnung aus dem Warenausgang trug ihre
+> Fälligkeit als Text, und das Mahnwesen findet nur echte Daten. Nach dem Lauf
+> stehen alle davon, die versendet bzw. überfällig und fällig sind, zum ersten
+> Mal in der Überfälligenliste, im Mahnlauf und in der Dashboard-Kachel –
+> unter Umständen viele auf einmal und mit hohen „Tagen überfällig“. Das
+> Protokoll nennt sie am Ende mit Nummer, schon im Probelauf: die Liste vor
+> dem `--apply` mit der Buchhaltung durchgehen (bezahlt, aber nicht gebucht?).
+> Erst nach dem Update laufen lassen, sonst legt der nächste Warenausgang
+> wieder Text an.
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.migrate_rechnungsdaten
+> docker exec wawi_backend python -m scripts.migrate_rechnungsdaten --apply
 > ```
 
 Auf einem **frisch aufgesetzten** Server mit leerer Datenbank gibt es nichts zu

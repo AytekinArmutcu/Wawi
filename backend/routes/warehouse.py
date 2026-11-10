@@ -1840,12 +1840,18 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     
     invoice_number = await generate_invoice_number(InvoiceType.OUTGOING)
     invoice_id = str(uuid.uuid4())
-    now_str = datetime.now(timezone.utc).isoformat()
-    
+    # **Echte Daten, kein ISO-Text** (seit 2026-11-10, CLAUDE.md 5.10): das
+    # Mahnwesen und die Dashboard-Kachel filtern `due_date` per `$lt` gegen ein
+    # datetime, und MongoDB vergleicht Text nie mit einem Datum. Bis dahin
+    # tauchte keine automatische Rechnung je in Ueberfaelligenliste, Mahnlauf
+    # oder Kachel auf - alle anderen Erzeuger schreiben ueber `Invoice(...)`
+    # schon immer ein datetime. Altbestand: `scripts/migrate_rechnungsdaten`.
+    jetzt = datetime.now(timezone.utc)
+
     # Due date
     from datetime import timedelta
-    due = datetime.now(timezone.utc) + timedelta(days=payment_days)
-    
+    due = jetzt + timedelta(days=payment_days)
+
     invoice_doc = {
         "id": invoice_id,
         "invoice_number": invoice_number,
@@ -1875,12 +1881,12 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         # die Referenz (`internal_reference` = Kundenreferenz des Laufzettels,
         # CLAUDE.md 5.6f).
         **rechnungsangaben(await laufzettel_zu_angebot(db, quote_id), customer),
-        "invoice_date": now_str,
-        "due_date": due.isoformat(),
+        "invoice_date": jetzt,
+        "due_date": due,
         "notes": f"{AUTO_RECHNUNGS_NOTIZ} (Fracht: {freight.get('freight_number', '-')})",
         "created_by": current_user.id,
-        "created_at": datetime.now(timezone.utc),
-        "updated_at": now_str,
+        "created_at": jetzt,
+        "updated_at": jetzt,
     }
     
     await db.invoices.insert_one(invoice_doc)
