@@ -146,7 +146,7 @@ const DatabaseSettingsPage = ({ apiClient }) => {
                     checked={modus === m.wert}
                     onChange={() => setModus(m.wert)}
                     disabled={resetting}
-                    className="h-4 w-4 mt-0.5 border-gray-300"
+                    className="h-4 w-4 mt-0.5 shrink-0 border-gray-300"
                     data-testid={`reset-mode-${m.wert}`}
                   />
                   <div>
