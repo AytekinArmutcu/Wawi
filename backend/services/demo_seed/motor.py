@@ -53,11 +53,19 @@ und deshalb keinen Endpunkt gibt:
    mit ``create_access_token`` aus, wie der Login es tut.
 
 Was der Motor **nie** aufruft (`AUSSENWIRKUNG`, harte Sperre vor jedem
-Aufruf): ``send-email``, die beiden Make-Webhooks und
-``purchase-inquiries/{id}/convert-to-quote`` (startet im Hintergrund die
-automatische Transportkalkulation über Make, CLAUDE.md §7). Wer das
-Angebot aus einer Einkaufsanfrage braucht, legt es direkt an
-(``POST /sales-quotes`` mit Varianten).
+Aufruf): ``send-email`` und die beiden Make-Webhooks.
+
+**Entschärft** statt gesperrt (`ENTSCHAERFT`) ist
+``purchase-inquiries/{id}/convert-to-quote`` - der Hauptweg zum Angebot
+(CLAUDE.md §5.1b). Der Endpunkt startet im Hintergrund die automatische
+Transportkalkulation über Make (``routes.purchase._auto_calculate_transport``,
+CLAUDE.md §7). Für die **Dauer genau dieses einen Aufrufs** setzt der Motor
+dort eine Attrappe ein, die nichts tut; danach steht die echte Funktion
+wieder. Der Endpunkt legt den Hintergrundauftrag noch während der Anfrage
+an (``asyncio.ensure_future(_auto_calculate_transport(...))`` liest den
+Namen beim Aufruf), deshalb genügt das Fenster der Anfrage. Die
+Transportkalkulation trägt die Demo danach selbst ein, wie der Dialog sie
+speichert (`transportkalkulation`, ``PUT /sales-quotes/{id}``).
 
 Rückdatierung
 =============
@@ -94,34 +102,20 @@ die KW folgt.
   zusammenpassen, laufen die Schritte aller Vorgänge über den `Zeitplan`
   (`Motor.schritt`, `Motor.zeitplan_ausfuehren`) in zeitlicher Reihenfolge.
 * Werte, die ein Endpunkt aus „jetzt“ *ableitet* und nicht als Datum
-  speichert (``days_overdue`` am Mahnlauf, Status „überfällig“), stimmen nur
-  zum echten Zeitpunkt. Mahnläufe deshalb auf ``tag(0)`` legen.
+  speichert, stimmen nur zum echten Zeitpunkt: ``days_overdue`` am Mahnlauf
+  zieht `buchhaltung.mahnlauf` deshalb nach; was aus "jetzt" *filtert*
+  (Mahnlauf: Rechnung faellig vor jetzt; Skontofrist in ``payment-info``)
+  muss am echten Tag gelten oder wird im Baustein selbst gerechnet
+  (`bausteine.zahlung`).
+* Freitexte mit Datum (Lagernotizen "[10.11.2026 14:03 UTC] Zugang …")
+  schreibt der Endpunkt mit dem echten Zeitpunkt; sie bleiben, wie sie sind.
 
-Schnittstelle für die Vorgänge (Teil 2)
-======================================
+Schnittstelle für die Vorgänge
+==============================
 
-::
-
-    async def anlegen(m: Motor) -> None:
-        kunde = m.stamm.kunde("nordwind")
-        produkt = m.stamm.produkt("flachbeutel")
-        vorgang = {}
-
-        async def angebot():
-            q = await m.post("/api/sales-quotes", als="verkauf", json={...})
-            await m.datieren("sales_quotes", q["id"], m.tag(-62))
-            vorgang["angebot"] = q
-
-        async def freigabe():
-            ...
-            await m.datieren("sales_quotes", vorgang["angebot"]["id"],
-                             m.tag(-60), felder=("approved_at", "updated_at"))
-
-        m.schritt(m.tag(-62), "Angebot Nordwind", angebot)
-        m.schritt(m.tag(-60), "Freigabe Nordwind", freigabe)
-
-`seed_demo` ruft danach `Motor.zeitplan_ausfuehren`. Ein vollständiges
-Beispiel steht in ``vorgaenge.py``.
+Die Vorgaenge melden ihre Schritte beim Zeitplan an (`Motor.schritt`);
+`seed_demo` ruft danach `Motor.zeitplan_ausfuehren`. Aufbau und Bausteine:
+``vorgaenge.py`` und ``bausteine.py``.
 """
 from __future__ import annotations
 
@@ -145,9 +139,22 @@ AUSSENWIRKUNG = (
     # der `send_email` ruft (`tests/test_demo_seed.py` prueft das nach).
     (re.compile(r"/send-(?:[a-z]+-)*email(?:$|[/?])"), "verschickt ueber Resend echte Post"),
     (re.compile(r"/webhook(?:$|[/?])"), "ruft einen Make-Webhook"),
-    (re.compile(r"^/api/purchase-inquiries/[^/]+/convert-to-quote"),
-     "startet die automatische Transportkalkulation ueber Make"),
     (re.compile(r"^/api/auth/login"), "zaehlt in die Login-Bremse - der Motor stellt Tokens selbst aus"),
+)
+
+
+async def _keine_transportkalkulation(db, quote) -> None:
+    """Attrappe fuer `routes.purchase._auto_calculate_transport`: kein
+    Make-Webhook, kein Netzwerk, nichts geschrieben."""
+    return None
+
+
+#: Pfade, deren Aussenwirkung der Motor fuer die Dauer des Aufrufs durch eine
+#: Attrappe ersetzt: ``(Muster, Modul, Name, Attrappe, Grund)``.
+ENTSCHAERFT = (
+    (re.compile(r"^/api/purchase-inquiries/[^/]+/convert-to-quote(?:$|[/?])"),
+     "routes.purchase", "_auto_calculate_transport", _keine_transportkalkulation,
+     "startet im Hintergrund die Transportkalkulation ueber Make"),
 )
 
 #: Adressen, an die der Motor einen Versand protokollieren darf.
@@ -192,7 +199,8 @@ KOPFDATEN: dict[str, tuple[str, ...]] = {
     "purchase_inquiries": ("created_at", "updated_at"),
     "purchase_orders": ("created_at", "updated_at"),
     # Lager und Logistik
-    "packing_items": ("created_at", "updated_at"),
+    # ``arrival_date`` stempelt "an die Logistik" (warehouse.send_to_logistics).
+    "packing_items": ("created_at", "updated_at", "arrival_date"),
     "registered_freight": ("created_at", "updated_at", "pickup_date"),
     "delivery_notes": ("created_at", "updated_at", "delivery_date"),
     # Buchhaltung
@@ -207,6 +215,58 @@ KOPFDATEN: dict[str, tuple[str, ...]] = {
 
 class SeedFehler(RuntimeError):
     """Ein Schritt der Demodaten ist gescheitert - mit Pfad und Antwort."""
+
+
+# ---------------------------------------------------------------------------
+# Transportpreise ohne Make
+# ---------------------------------------------------------------------------
+
+#: Laendername der Rechnungsanschrift -> Schluessel der Spediteurspreise,
+#: gespiegelt aus ``COUNTRY_MAP`` (``sales/quote/transportConstants.js``).
+TRANSPORT_LAENDER = {
+    "deutschland": "de", "germany": "de", "österreich": "au", "austria": "au",
+    "schweiz": "ch", "switzerland": "ch", "niederlande": "nl", "netherlands": "nl",
+    "belgien": "be", "belgium": "be", "frankreich": "fr", "france": "fr",
+    "dänemark": "dk", "denmark": "dk", "schweden": "swe", "sweden": "swe",
+    "tschechien": "cze", "czech": "cze", "türkei": "tr", "turkey": "tr",
+}
+
+#: Anzeigenamen der Anbieter (``PL`` in ``transportConstants.js``).
+TRANSPORT_ANBIETER = {"raben": "Raben", "hellmann": "Hellmann", "pm_logitics": "PM Logistics",
+                      "paul_weidlich": "Paul Weidlich"}
+
+
+def _komma(betrag: float) -> str:
+    return f"{betrag:.2f}".replace(".", ",")
+
+
+def _preis_aus_text(text) -> float:
+    """``pp`` aus ``transportConstants.js``: "12,34" -> 12.34."""
+    try:
+        return float(str(text).replace(",", "."))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def transport_preise(gewicht_kg: float, land: str) -> dict:
+    """Ein Ergebnis-``daten``-Eintrag, wie der Make-Webhook ihn liefert - mit
+    festen Preisen aus dem Gewicht (Demo, kein Tarif). Paketdienste je Paket
+    (``dpd_1paket``/``ups_1paket``), Spediteure je Land, in Deutschland dazu
+    Paletten- und Next-Day-Aufschlaege. Inland billiger als Ausland."""
+    g = max(float(gewicht_kg or 0), 1.0)
+    faktor = 1.0 if land == "de" else 1.75
+    daten = {"dpd_1paket": _komma(6.90 * faktor), "ups_1paket": _komma(7.45 * faktor)}
+    daten["raben"] = {land: _komma((41.0 + 0.19 * g) * faktor)}
+    daten["hellmann"] = {land: _komma((44.5 + 0.16 * g) * faktor)}
+    if land == "de":
+        daten["raben"]["next_day_12"] = _komma(69.0 + 0.22 * g)
+        daten["pm_logitics"] = {"de": _komma(38.0 + 0.21 * g),
+                                "2xeuropalette": _komma(92.0 + 0.05 * g),
+                                "3xeuropalette": _komma(128.0 + 0.05 * g),
+                                "next_day_18": _komma(24.0)}
+        daten["paul_weidlich"] = {"de": _komma(43.0 + 0.18 * g),
+                                  "2xeuropalette": _komma(98.0 + 0.04 * g)}
+    return daten
 
 
 # ---------------------------------------------------------------------------
@@ -471,20 +531,34 @@ class Motor:
         return self._tokens[nutzer_id]
 
     async def aufruf(self, methode: str, pfad: str, *, als: str = "admin", json=None,
-                     params=None, erwartet: Iterable[int] = (200, 201)):
+                     params=None, files=None, data=None,
+                     erwartet: Iterable[int] = (200, 201)):
         """Einen Endpunkt als Zugang ``als`` aufrufen und die Antwort liefern.
 
-        Wirft `SeedFehler`, wenn der Pfad nach aussen wirkt (`AUSSENWIRKUNG`)
-        oder der Status nicht in ``erwartet`` liegt.
+        ``files``/``data`` fuer Multipart-Uploads (wie ``httpx``). Wirft
+        `SeedFehler`, wenn der Pfad nach aussen wirkt (`AUSSENWIRKUNG`) oder
+        der Status nicht in ``erwartet`` liegt. Pfade aus `ENTSCHAERFT` laufen
+        mit ihrer Attrappe.
         """
+        import importlib
+
         for muster, grund in AUSSENWIRKUNG:
             if muster.search(pfad):
                 raise SeedFehler(f"{methode} {pfad}: gesperrt - {grund}.")
         nutzer = self.stamm.nutzer(als)
         token = await self._token(nutzer["id"])
-        antwort = await self._client.request(
-            methode, pfad, json=json, params=params,
-            headers={"Authorization": f"Bearer {token}"})
+        tausch = [(importlib.import_module(modul), name, attrappe)
+                  for muster, modul, name, attrappe, _ in ENTSCHAERFT if muster.search(pfad)]
+        echt = [(modul, name, getattr(modul, name)) for modul, name, _ in tausch]
+        for modul, name, attrappe in tausch:
+            setattr(modul, name, attrappe)
+        try:
+            antwort = await self._client.request(
+                methode, pfad, json=json, params=params, files=files, data=data,
+                headers={"Authorization": f"Bearer {token}"})
+        finally:
+            for modul, name, original in echt:
+                setattr(modul, name, original)
         self.aufrufe += 1
         if antwort.status_code not in tuple(erwartet):
             raise SeedFehler(f"{methode} {pfad} als {als}: {antwort.status_code} "
@@ -654,6 +728,82 @@ class Motor:
                 await self.datieren("sent_emails", eintrag["id"], ziel)
         return {"herkuenfte": herkuenfte, "protokoll": [e["id"] for e in eintraege]}
 
+    # -- Transportkalkulation ohne Make ------------------------------------
+
+    async def transportkalkulation(self, angebot_id: str, *, als: str = "verkauf",
+                                   auswahl: int | None = 0, ziel: datetime | None = None) -> dict:
+        """Transportkalkulation eines Angebots so speichern, wie der Dialog sie
+        speichert (`useTransportCalculator.saveSelectionToQuote`):
+        ``PUT /sales-quotes/{id}`` mit ``transport_calculation_data``,
+        ``transport_costs`` und ``transport_provider``.
+
+        Statt des Make-Webhooks liefert `transport_preise` je Kombination
+        feste, aus dem Gewicht gerechnete Preise in der Form, die Make
+        liefert (``results[{titel, daten: [{anbieter: {land: "12,34"}, …}]}]``,
+        Preise als Text mit Komma). Kombinationen bildet dieselbe Regel wie
+        Dialog und Automatik (`services.transport_kombinationen`), also findet
+        der Dialog die Ergebnisse ueber ``titel == label`` wieder.
+
+        ``auswahl``: Stelle der Kombination, deren Preis uebernommen wird
+        (``None``: keine Auswahl, keine Transportkosten). Bis
+        ``max_total_weight`` gewinnt der guenstigere Paketdienst, darueber in
+        Deutschland der Paletten-Aufschlag von PM Logistics, im Ausland der
+        guenstigste Spediteur des Landes - wie die Auswahl im Dialog.
+        """
+        import math
+
+        from services.transport_kombinationen import PAKETVERSAND_VORGABE, kombinationen
+
+        angebot = await self.get(f"/api/sales-quotes/{angebot_id}", als=als)
+        kunde = await self.get(f"/api/customers/{angebot['customer_id']}", als=als)
+        anschrift = kunde.get("billing_address") or {}
+        plz = str(anschrift.get("postal_code") or "")[:2]
+        roh = str(anschrift.get("country") or "").strip().lower()
+        land = TRANSPORT_LAENDER.get(roh, roh[:2] or "de")
+        regeln = (await self.db.business_rules.find_one({}, {"_id": 0, "parcel_shipping": 1})
+                  or {}).get("parcel_shipping") or PAKETVERSAND_VORGABE
+        combos = kombinationen(angebot.get("items") or [])
+        if not combos:
+            raise SeedFehler(f"Angebot {angebot_id}: keine Transportkombination (Gewicht fehlt?)")
+        ergebnisse = [{"titel": c["label"], "daten": [transport_preise(c["gewicht_kg"], land)]}
+                      for c in combos]
+        daten = {"plz": plz, "country": land, "combinations": combos, "results": ergebnisse,
+                 "calculated_at": (ziel or self.jetzt).isoformat(),
+                 "selected_for_quote": list(range(len(combos)))}
+        rumpf = {"transport_calculation_data": daten}
+        if auswahl is not None:
+            combo, preise = combos[auswahl], ergebnisse[auswahl]["daten"][0]
+            gewicht = combo["gewicht_kg"]
+            wahl: dict = {"express": 0, "expressKey": None, "ndSlot": None, "palette": 0,
+                          "paletteKey": None, "palType": None}
+            if 0 < gewicht <= float(regeln.get("max_total_weight") or 100):
+                pakete = []
+                for anbieter in regeln.get("providers") or []:
+                    einzeln = _preis_aus_text(preise.get(anbieter["key"]))
+                    anzahl = math.ceil(gewicht / float(anbieter.get("max_per_parcel") or 25))
+                    pakete.append((anzahl * einzeln, anzahl, anbieter))
+                summe, anzahl, anbieter = min(pakete, key=lambda p: p[0])
+                wahl.update(basePrice=round(summe, 2), baseName=f"{anbieter['name']} ({anzahl}x)",
+                            baseProvider=anbieter["key"], finalPrice=round(summe, 2))
+            elif land == "de":
+                basis = _preis_aus_text(preise["pm_logitics"]["de"])
+                palette = _preis_aus_text(preise["pm_logitics"]["2xeuropalette"])
+                wahl.update(basePrice=basis, baseName="PM Logistics DE", baseProvider="pm_logitics",
+                            palette=palette, paletteKey="pm_logitics-2xeuropalette",
+                            palType="euro", euroCount="2", finalPrice=palette)
+            else:
+                anbieter, preis = min(((a, _preis_aus_text(w.get(land))) for a, w in preise.items()
+                                       if isinstance(w, dict) and w.get(land)), key=lambda p: p[1])
+                wahl.update(basePrice=preis, baseName=f"{TRANSPORT_ANBIETER[anbieter]} {land.upper()}",
+                            baseProvider=anbieter, finalPrice=preis)
+            daten["combo_selections"] = {combo["label"]: wahl}
+            rumpf.update(transport_costs=wahl["finalPrice"], transport_provider=wahl["baseName"])
+        daten["last_saved_at"] = (ziel or self.jetzt).isoformat()
+        antwort = await self.put(f"/api/sales-quotes/{angebot_id}", als=als, json=rumpf)
+        if ziel is not None:
+            await self.datieren("sales_quotes", angebot_id, ziel, felder=("updated_at",))
+        return antwort
+
     # -- Zeitplan ----------------------------------------------------------
 
     def schritt(self, ziel: datetime, name: str, ausfuehren: Callable[[], Awaitable[Any]]) -> None:
@@ -678,6 +828,8 @@ class Motor:
                 await schritt.ausfuehren()
             except SeedFehler as fehler:
                 raise SeedFehler(f"Schritt '{schritt.name}': {fehler}") from fehler
+            except Exception as fehler:  # noqa: BLE001 - jeder Fehler nennt seinen Schritt
+                raise SeedFehler(f"Schritt '{schritt.name}': {type(fehler).__name__}: {fehler}") from fehler
         return len(schritte)
 
 

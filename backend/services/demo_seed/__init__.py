@@ -52,7 +52,8 @@ Nutzer, keine Adresse). Der DB-Reset leert sie mit den Geschaeftsdaten
 (`routes/settings.reset_database`).
 
 Architektur und Rueckdatierung: siehe `motor`. Die Stammdaten: `stammdaten`.
-Die Vorgaenge: `vorgaenge`.
+Die Vorgaenge: `vorgaenge` (Uebersicht und Aufbau), gebaut aus `bausteine`,
+verteilt auf `auftraege`, `verkauf`, `lager` und `buchhaltung`.
 """
 from __future__ import annotations
 

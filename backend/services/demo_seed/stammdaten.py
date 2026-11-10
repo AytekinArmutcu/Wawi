@@ -209,8 +209,9 @@ ZUGAENGE = [
     {"schluessel": "lager", "email": f"j.petersen@{FIRMEN_DOMAIN}",
      "first_name": "Jan", "last_name": "Petersen", "salutation": "herr",
      "phone": "+49 451 98765-41", "job_title": "Lager & Logistik",
+     # Muster buchen haengt am Modul Stammdaten (samples.py, §5.5b).
      "rechte": rechte(stock="ve", logistics="vced", purchase="v", sales="v",
-                      master_data="v")},
+                      master_data="vce")},
     {"schluessel": "buchhaltung", "email": f"c.brandt@{FIRMEN_DOMAIN}",
      "first_name": "Claudia", "last_name": "Brandt", "salutation": "frau",
      "phone": "+49 451 98765-51", "job_title": "Buchhaltung / Accounting",

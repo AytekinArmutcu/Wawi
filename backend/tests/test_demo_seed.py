@@ -14,6 +14,15 @@ Geprueft wird in zwei Teilen:
   Mengen, Adressen, kein Passwort im Klartext, Rueckdatierung, Anmeldung und
   Rechte der Demo-Zugaenge, der Beispielvorgang samt PDFs, ein zweiter Lauf
   bricht ab, und der Weg ohne Passwort (DB-Reset) deaktiviert die Zugaenge.
+* **die Vorgaenge (Teil 2)** auf demselben Lauf: jede Sammlung der Kette
+  gefuellt, die verlangten Status je Belegart, jede Stufe des Vorgangsstands,
+  alle Listen lesbar, Dashboard und Lagerbestand (ok/low/empty, Zulauf,
+  geplant), Brutto aus einer Quelle, je Belegart ein PDF (nur mit
+  WeasyPrint, also im Container), Rechnungen als E-Rechnung, Nummern steigen
+  mit dem Datum, nichts liegt nach dem Laufdatum, Mahnlauf in der
+  Vergangenheit. Die Transportautomatik von ``convert-to-quote`` laeuft mit
+  Attrappe - der Harnisch setzt eine Webhook-Adresse, ein echter Aufruf
+  landete im abgefangenen Netzwerk.
 """
 import ast
 import json
@@ -123,7 +132,6 @@ def test_tag_und_nach_rechnen_in_deutscher_zeit():
     "/api/warehouse/incoming/send-deviation-email",
     "/api/transport-calculations/webhook",
     "/api/price-calculations/webhook",
-    "/api/purchase-inquiries/abc/convert-to-quote",
     "/api/auth/login",
 ])
 def test_aussenwirkung_ist_gesperrt(pfad):
@@ -137,7 +145,8 @@ def test_aussenwirkung_ist_gesperrt(pfad):
 
 def test_jeder_mailversender_ist_gesperrt():
     """Sucher: jeder Endpunkt unter `routes/`, der `send_email` ruft oder
-    einen Webhook anspricht, steht in der Sperrliste - auch ein kuenftiger."""
+    einen Webhook anspricht, steht in der Sperrliste oder laeuft mit
+    Attrappe (`ENTSCHAERFT`) - auch ein kuenftiger."""
     import asyncio
 
     gefunden = []
@@ -149,9 +158,66 @@ def test_jeder_mailversender_ist_gesperrt():
                 gefunden.append("/api" + pfad.replace("{", "").replace("}", ""))
     assert len(gefunden) >= 7, gefunden
     m = Motor(None, admin_id="x")
+    entschaerft = [p for p in gefunden if any(e[0].search(p) for e in motor_modul.ENTSCHAERFT)]
+    assert entschaerft == ["/api/purchase-inquiries/inquiry_id/convert-to-quote"], entschaerft
     for pfad in gefunden:
+        if pfad in entschaerft:
+            continue
         with pytest.raises(SeedFehler, match="gesperrt"):
             asyncio.run(m.post(pfad, json={}))
+
+
+def test_convert_to_quote_laeuft_mit_attrappe():
+    """Waehrend des Aufrufs steht in `routes.purchase` die Attrappe statt der
+    Transportkalkulation ueber Make, danach wieder die echte Funktion -
+    auch wenn der Aufruf scheitert."""
+    import asyncio
+
+    import routes.purchase as purchase
+
+    echt = purchase._auto_calculate_transport
+    gesehen = []
+
+    class Antwort:
+        status_code = 200
+        content = b"{}"
+
+        def json(self):
+            return {}
+
+    class Client:
+        def __init__(self, fehler=False):
+            self.fehler = fehler
+
+        async def request(self, methode, pfad, **kw):
+            gesehen.append(purchase._auto_calculate_transport)
+            if self.fehler:
+                raise RuntimeError("Abbruch")
+            return Antwort()
+
+    m = Motor(None, admin_id="x")
+    m.stamm.merken("nutzer", "admin", {"id": "x"})
+    m._tokens["x"] = "token"
+    m._client = Client()
+    asyncio.run(m.post("/api/purchase-inquiries/abc/convert-to-quote"))
+    asyncio.run(m.post("/api/purchase-inquiries/abc"))
+    m._client = Client(fehler=True)
+    with pytest.raises(RuntimeError):
+        asyncio.run(m.post("/api/purchase-inquiries/abc/convert-to-quote"))
+    assert gesehen[0] is motor_modul._keine_transportkalkulation
+    assert gesehen[1] is echt and gesehen[2] is motor_modul._keine_transportkalkulation
+    assert purchase._auto_calculate_transport is echt
+    assert asyncio.run(motor_modul._keine_transportkalkulation(None, {"id": "q"})) is None
+
+
+def test_transportpreise_in_der_form_von_make():
+    """`transport_preise` liefert, was `TransportResultCard` liest: Paket-
+    dienste als Text je Paket, Spediteure je Land, Paletten nur in DE."""
+    de = motor_modul.transport_preise(180, "de")
+    assert de["dpd_1paket"] == "6,90" and set(de["pm_logitics"]) >= {"de", "2xeuropalette"}
+    nl = motor_modul.transport_preise(180, "nl")
+    assert set(nl["raben"]) == {"nl"} and "pm_logitics" not in nl
+    assert motor_modul._preis_aus_text(nl["raben"]["nl"]) > motor_modul._preis_aus_text(de["raben"]["de"])
 
 
 def test_demo_adressen():
@@ -248,6 +314,83 @@ httpx.AsyncHTTPTransport.handle_async_request = _kein_netz
 from motor.motor_asyncio import AsyncIOMotorClient
 from services.demo_seed import DemoAbbruch, baue_app, seed_demo
 
+LISTEN = ["/api/sales-inquiries", "/api/purchase-inquiries", "/api/sales-quotes",
+          "/api/order-confirmations", "/api/purchase-orders", "/api/production-plan",
+          "/api/packing-items", "/api/packing-items?for_packlist=true", "/api/registered-freight",
+          "/api/delivery-notes", "/api/invoices", "/api/credit-notes", "/api/dunning-runs",
+          "/api/dunning-processes", "/api/dunning-processes/overdue-invoices", "/api/commissions",
+          "/api/commission-partners", "/api/incoming-invoices", "/api/samples", "/api/stock-articles",
+          "/api/internal-warehouse-stock", "/api/warehouse/incoming/items",
+          "/api/warehouse/packing/items", "/api/warehouse/outgoing/items", "/api/customers",
+          "/api/suppliers", "/api/articles", "/api/decorated-articles", "/api/sales-folders",
+          "/api/quote-folders", "/api/order-folders", "/api/dashboard"]
+
+
+async def bestand(db, c, mit_pdf):
+    # Was nach dem Lauf auf den Seiten steht - als Admin, ueber die API.
+    from routes.helpers.auth import create_access_token, token_version
+    from routes.helpers.betraege import invoice_gross
+
+    admin = await db.users.find_one({"role": "admin"})
+    h = {"Authorization": "Bearer " + create_access_token({"sub": admin["id"]}, version=token_version(admin))}
+    aus = {"listen": {}}
+    for pfad in LISTEN:
+        r = await c.get(pfad, headers=h)
+        aus["listen"][pfad] = [r.status_code, r.headers.get("x-unreadable-count")]
+    projekte = set()
+    for sammlung in ("sales_inquiries", "purchase_inquiries", "sales_quotes", "purchase_orders"):
+        projekte |= set(await db[sammlung].distinct("project_number"))
+    r = await c.get("/api/vorgaenge", headers=h,
+                    params={"projekte": ",".join(sorted(p for p in projekte if p))})
+    aus["vorgaenge"] = r.json()["vorgaenge"]
+    aus["dashboard"] = (await c.get("/api/dashboard", headers=h)).json()
+    aus["lager"] = (await c.get("/api/internal-warehouse-stock", headers=h)).json()
+    aus["brutto"] = []
+    for rechnung in (await c.get("/api/invoices", headers=h)).json():
+        doc = await db.invoices.find_one({"id": rechnung["id"]}, {"_id": 0})
+        aus["brutto"].append([rechnung["invoice_number"], rechnung["gross_total"],
+                              round(await invoice_gross(db, doc), 2)])
+    if not mit_pdf:
+        aus["pdf"] = None
+        return aus
+    sprache = {s["id"]: s.get("language") for s in await db.suppliers.find().to_list(None)}
+    ziele = {}
+    for po in await db.purchase_orders.find({"status": {"$in": ["ordered", "delivered"]}}).to_list(None):
+        ziele.setdefault("bestellung_" + str(sprache.get(po["supplier_id"])),
+                         f"/api/purchase-orders/{po['id']}/pdf")
+    for q in await db.sales_quotes.find({"status": {"$in": ["sent", "approved"]}}).to_list(None):
+        k = await db.customers.find_one({"id": q["customer_id"]})
+        ziele.setdefault("angebot_" + (k.get("language") or "de"), f"/api/sales-quotes/{q['id']}/pdf")
+    ab = await db.order_confirmations.find_one()
+    ziele["ab"] = f"/api/order-confirmations/{ab['id']}/pdf"
+    blatt = await db.running_sheets.find_one()
+    ziele["laufzettel"] = f"/api/running-sheets/{blatt['id']}/pdf"
+    ziele["pickliste"] = "/api/packing-items/pdf/export"
+    for d in await db.invoices.find().to_list(None):
+        art = "storno_" if d.get("is_storno") else "rechnung_"
+        ziele[art + d["invoice_number"]] = f"/api/invoices/{d['id']}/pdf"
+    for d in await db.credit_notes.find().to_list(None):
+        ziele["gutschrift_" + d["credit_note_number"]] = f"/api/credit-notes/{d['id']}/pdf"
+    for d in await db.dunning_runs.find().to_list(None):
+        ziele["mahnlauf_" + d["id"]] = f"/api/dunning-runs/{d['id']}/pdf"
+    for d in await db.delivery_notes.find().to_list(None):
+        art = "lieferschein_anonym_" if d.get("is_anonymous") else "lieferschein_"
+        ziele[art + d["delivery_note_number"]] = f"/api/delivery-notes/{d['id']}/pdf"
+    aus["pdf"] = {}
+    for name, pfad in ziele.items():
+        r = await c.get(pfad, headers=h)
+        text = ""
+        try:
+            import io
+            from PyPDF2 import PdfReader
+            text = " ".join(seite.extract_text() or "" for seite in PdfReader(io.BytesIO(r.content)).pages)
+        except Exception:  # noqa: BLE001 - Text ist nur ein Zusatz
+            pass
+        aus["pdf"][name] = [r.status_code, r.headers.get("content-type", ""), r.content[:5].decode("latin-1"),
+                            r.headers.get("x-einvoice-status"), text[:4000]]
+    return aus
+
+
 async def main():
     db = AsyncIOMotorClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]]
     passwort = os.environ.get("DEMO_PASSWORD") or None
@@ -294,6 +437,7 @@ async def main():
                 aus["pdf"][name] = [r.status_code, r.headers.get("content-type", ""), r.content[:5].decode("latin-1")]
         except (ImportError, OSError):
             aus["pdf"] = None
+        aus["bestand"] = await bestand(db, c, aus["pdf"] is not None)
         await c.aclose()
     aus["aufrufe"] = aufrufe
     print("ERGEBNIS " + json.dumps(aus, default=str))
@@ -336,6 +480,10 @@ def _admin_anlegen(url, db_name):
 
 
 def _harnisch(url, db_name, **env):
+    # Eine Webhook-Adresse, damit ein echter Aufruf der Transportautomatik
+    # bis ins (abgefangene) Netzwerk kaeme - ohne sie bricht er vorher ab.
+    env.setdefault("MAKE_TRANSPORT_WEBHOOK_URL", "https://hook.make.invalid/transport")
+    env.setdefault("MAKE_PRICECALC_WEBHOOK_URL", "https://hook.make.invalid/preis")
     lauf = _lauf(["-c", _HARNISCH], _env(url, db_name, **env))
     assert lauf.returncode == 0, (lauf.stdout[-2000:], lauf.stderr[-4000:])
     zeile = next(z for z in lauf.stdout.splitlines() if z.startswith("ERGEBNIS "))
@@ -494,7 +642,7 @@ def test_rueckdatierung(geseedet):
 
     _, _, db, _, _ = geseedet
     m = Motor(None, admin_id="x", laufdatum=LAUFDATUM)
-    start = m.tag(-75)
+    start = m.tag(-84)
     angebot = db.sales_quotes.find_one()
     assert isinstance(angebot["created_at"], datetime)
     assert angebot["created_at"].replace(tzinfo=timezone.utc) == start
@@ -538,7 +686,8 @@ def test_beispielvorgang_vollstaendig(geseedet):
     ab = db.order_confirmations.find_one()
     assert angebot["quote_number"] == f"ANG-{jahr}-00001" and angebot["status"] == "ordered"
     assert angebot["approved"] is True
-    assert bestellung["order_number"] == f"BEST-{jahr}-00001" and bestellung["status"] == "ordered"
+    # Inzwischen geliefert (Teil 2: Wareneingang bis Rechnung).
+    assert bestellung["order_number"] == f"BEST-{jahr}-00001" and bestellung["status"] == "delivered"
     assert bestellung["sales_quote_id"] == angebot["id"]
     assert ab["confirmation_number"] == f"AB-{jahr}-00001" and ab["status"] == "confirmed"
     assert ab["purchase_order_id"] == bestellung["id"]
@@ -555,7 +704,8 @@ def test_beispielvorgang_vollstaendig(geseedet):
     assert nutzer[angebot["created_by"]] == "s.krueger@muster-folien.example"
     assert nutzer[ab["created_by"]] == "m.demir@muster-folien.example"
     # Versand protokolliert, an Stammadressen.
-    protokoll = {e["document_type"]: e for e in db.sent_emails.find()}
+    protokoll = {e["document_type"]: e for e in db.sent_emails.find(
+        {"document_id": {"$in": [angebot["id"], bestellung["id"]]}})}
     assert protokoll["sales_quote"]["recipient"] == "k.albers@nordwind-feinkost.example"
     assert protokoll["purchase_order"]["herkunft"] == "stamm"
     if aus["pdf"] is not None:
@@ -604,3 +754,240 @@ def test_skript_legt_die_demodaten_an(mongo):
     assert "Fertig:" in lauf.stdout and "kunden: 12" in lauf.stdout
     assert DEMO_PASSWORT not in lauf.stdout + lauf.stderr
     assert db.demo_seed.find_one()["status"] == "fertig"
+
+
+# ---------------------------------------------------------------------------
+# Teil 2: die Vorgaenge
+# ---------------------------------------------------------------------------
+
+#: Sammlungen der Kette, die nach dem Lauf nicht leer sein duerfen.
+KETTE = ("sales_inquiries", "purchase_inquiries", "sales_quotes", "order_confirmations",
+         "purchase_orders", "running_sheets", "decorated_articles", "customer_files", "packing_items",
+         "registered_freight", "delivery_notes", "invoices", "credit_notes", "dunning_processes",
+         "dunning_runs", "commissions", "incoming_invoices", "sample_articles", "sample_movements",
+         "sent_emails", "customer_history", "sales_folders", "quote_folders", "order_folders")
+
+#: Status, die je Belegart mindestens einmal vorkommen muessen.
+STATUS = {
+    "sales_inquiries": {"draft", "in_purchase"},
+    "purchase_inquiries": {"sent", "quoted"},
+    "sales_quotes": {"draft", "sent", "approved", "ordered", "rejected", "merged"},
+    "order_confirmations": {"confirmed", "sent"},
+    "purchase_orders": {"draft", "ordered", "delivered", "merged"},
+    "packing_items": {"offen", "in_verpackung", "fertig", "versendet"},
+    "invoices": {"draft", "sent", "paid", "overdue", "storniert"},
+    "commissions": {"calculated", "paid"},
+}
+
+
+def test_kette_vollstaendig(geseedet):
+    _, _, db, aus, _ = geseedet
+    leer = [s for s in KETTE if db[s].count_documents({}) == 0]
+    assert leer == []
+    assert len(aus["ergebnis"]["vorgaenge"]) >= 25
+
+
+def test_statusverteilung(geseedet):
+    _, _, db, _, _ = geseedet
+    fehlt = {s: sorted(soll - set(db[s].distinct("status"))) for s, soll in STATUS.items()}
+    assert {s: f for s, f in fehlt.items() if f} == {}
+    assert set(db.credit_notes.distinct("settlement_status")) >= {"offen", "verrechnet"}
+    assert set(db.registered_freight.distinct("outgoing_status")) >= {"ready", "picked_up"}
+    assert db.delivery_notes.count_documents({"is_anonymous": True}) >= 1
+    assert set(db.dunning_runs.distinct("level")) >= {"zahlungserinnerung", "first_reminder"}
+    assert db.incoming_invoices.count_documents({"is_paid": True}) >= 1
+    assert db.incoming_invoices.count_documents({"is_paid": False}) >= 1
+    # Teilbezahlt, Skonto, Storno, Vorkasse mit Schlussrechnung.
+    assert db.invoices.count_documents({"status": "sent", "paid_amount": {"$gt": 0}}) >= 1
+    assert db.invoices.count_documents({"payments.skonto_applied": True}) >= 1
+    assert db.invoices.count_documents({"is_storno": True}) == 1
+    assert db.invoices.count_documents({"is_vorkasse": True, "vorkasse_invoice_id": {"$ne": None}}) == 1
+    assert db.invoices.count_documents({"is_final_invoice": True}) == 1
+    # Angebote: Kopie, Transportkalkulation (Paket, Spediteur mit Palette, frei Haus),
+    # Sammelangebot, Varianten aus der Einkaufsanfrage.
+    assert db.sales_quotes.count_documents({"copied_from_quote_id": {"$ne": None}}) == 1
+    assert db.sales_quotes.count_documents({"merged_from.1": {"$exists": True}}) == 1
+    auswahl = [next(iter(q["transport_calculation_data"].get("combo_selections", {}).values()), {})
+               for q in db.sales_quotes.find({"transport_calculation_data": {"$ne": None}})]
+    assert len(auswahl) >= 3
+    assert any(a.get("baseProvider") == "dpd_1paket" or a.get("baseProvider") == "ups_1paket" for a in auswahl)
+    assert any(a.get("palType") == "euro" for a in auswahl)
+    ea_angebot = db.sales_quotes.find_one({"purchase_inquiry_id": {"$ne": None}})
+    varianten = ea_angebot["items"][0]["variants"]
+    assert len(varianten) == 6 and all(v.get("selected_vk_per_1000") for v in varianten)
+    assert {v["material"] for v in varianten} == {"ldpe", "opp"}
+    # Positionen: Template-Alternative, Schmueckung, Kunden-Artikelnummer, Notiz, RPT.
+    items = [i for q in db.sales_quotes.find() for i in q["items"]]
+    assert any(isinstance(i.get("template_values", {}).get("buendelung"), dict) for i in items)
+    assert any(i.get("decorations") for i in items)
+    assert any(i.get("customer_article_number") for i in items)
+    assert any(i.get("notes") and i.get("rpt_infos") for i in items)
+    # Lager und Einkauf.
+    assert db.purchase_orders.count_documents({"source": "reorder_from_incoming"}) == 1
+    assert db.purchase_orders.count_documents({"source": "quick_create_from_production_plan"}) == 2
+    assert db.purchase_orders.count_documents({"items.deliveries.boxes": {"$exists": True}}) >= 3
+    assert db.sample_articles.count_documents({}) >= 3
+    assert db.packing_items.count_documents({"pallet_group_id": {"$nin": [None, ""]}}) >= 2
+    assert db.packing_items.count_documents({"origin_customer_id": {"$nin": [None, ""]}}) >= 1
+    assert db.running_sheets.count_documents({"neutral_labels": True}) >= 1
+
+
+def test_vorgangsstand_zeigt_jede_stufe(geseedet):
+    from routes.helpers.vorgang import STUFEN
+
+    _, _, _, aus, _ = geseedet
+    gezeigt = set(aus["bestand"]["vorgaenge"].values())
+    assert set(STUFEN) - gezeigt == set()
+
+
+def test_listen_lesbar(geseedet):
+    _, _, _, aus, _ = geseedet
+    schlecht = {p: w for p, w in aus["bestand"]["listen"].items() if w != [200, None]}
+    assert schlecht == {}
+
+
+def test_dashboard_und_lager(geseedet):
+    _, _, _, aus, _ = geseedet
+    dash = aus["bestand"]["dashboard"]
+    for kennzahl in ("total_customers", "total_suppliers", "total_articles", "total_invoices",
+                     "pending_invoices", "overdue_invoices", "total_credit_notes",
+                     "warehouse_stock_quantity", "critical_stock_articles"):
+        assert dash.get(kennzahl), kennzahl
+    # "Provisionen" zaehlt den laufenden Monat (`dashboard._provisionen_des_monats`)
+    # - eine Provision entsteht im Monat des Laufdatums.
+    if datetime.now(timezone.utc).strftime("%Y-%m") == LAUFDATUM.strftime("%Y-%m"):
+        assert dash.get("total_commissions", 0) > 0
+    lager = aus["bestand"]["lager"]
+    stufen = {z.get("stock_level") for z in lager["items"]}
+    assert stufen >= {"ok", "low", "empty", "unmanaged"}
+    assert sum(z.get("zulauf_menge") or 0 for z in lager["items"]) > 0
+    assert len(lager.get("planned") or []) == 1
+    assert any(z.get("origin_customer") for z in lager["items"])
+
+
+def test_rechnungsbrutto_aus_einer_quelle(geseedet):
+    _, _, _, aus, _ = geseedet
+    abweichend = [r for r in aus["bestand"]["brutto"] if round(r[1], 2) != r[2]]
+    assert abweichend == []
+    # Der Storno hebt die Rechnung ganz auf (Klischee und Fracht, §5.6e).
+    brutto = {nr: b for nr, b, _ in aus["bestand"]["brutto"]}
+    storno = [b for nr, b in brutto.items() if nr.startswith("SR-")]
+    assert len(storno) == 1 and storno[0] < 0 and -storno[0] in brutto.values()
+
+
+def test_jede_belegart_rendert(geseedet):
+    _, _, _, aus, _ = geseedet
+    pdf = aus["bestand"]["pdf"]
+    if pdf is None:
+        pytest.skip("WeasyPrint nicht verfuegbar (nur im Container)")
+    arten = {name.split("_")[0] for name in pdf}
+    assert arten >= {"angebot", "ab", "bestellung", "laufzettel", "pickliste", "rechnung", "storno",
+                     "gutschrift", "mahnlauf", "lieferschein"}
+    assert {"angebot_de", "angebot_en", "bestellung_de", "bestellung_tr", "bestellung_en"} <= set(pdf)
+    assert any(n.startswith("lieferschein_anonym_") for n in pdf)
+    for name, (status, typ, kopf, erechnung, _) in pdf.items():
+        assert (status, typ, kopf) == (200, "application/pdf", "%PDF-"), name
+        if name.startswith(("rechnung_", "storno_")):
+            assert erechnung == "zugferd", name
+    if pdf["bestellung_tr"][4]:   # Text nur mit PyPDF2
+        assert "SİPARİŞ" in pdf["bestellung_tr"][4] or "SIPARIS" in pdf["bestellung_tr"][4].upper()
+        assert "PURCHASE ORDER" in pdf["bestellung_en"][4]
+
+
+def test_nummern_steigen_mit_dem_datum(geseedet):
+    _, _, db, _, _ = geseedet
+    for sammlung, feld, muster in (("sales_quotes", "quote_number", r"^ANG-\d{4}-\d+$"),
+                                   ("purchase_orders", "order_number", r"^BEST-\d{4}-\d+$"),
+                                   ("order_confirmations", "confirmation_number", r"^AB-\d{4}-\d+$"),
+                                   ("invoices", "invoice_number", r"^AR-\d{4}-\d+$"),
+                                   ("sales_inquiries", "inquiry_number", r"^VA-\d{4}-\d+$")):
+        belege = sorted((d[feld], d["created_at"]) for d in db[sammlung].find({feld: {"$regex": muster}}))
+        daten = [d for _, d in belege]
+        assert all(isinstance(d, datetime) for d in daten), sammlung
+        assert daten == sorted(daten), sammlung
+
+
+#: Felder, die nach dem Laufdatum liegen duerfen: Termine und Fristen.
+ZUKUNFT = {"shipping_date", "delivery_date", "due_date", "skonto_deadline", "payment_deadline",
+           "valid_until", "scheduled_send_at", "period_end", "zugferd_generated_at"}
+
+
+def test_alles_rueckdatiert(geseedet):
+    """Kein Zeitstempel eines Belegs liegt nach dem Laufdatum - ausser
+    Terminen und Fristen (`ZUKUNFT`). Stammsaetze, Zugaenge und Einstellungen
+    zaehlen nicht (der Abschluss schreibt sie heute)."""
+    _, _, db, _, _ = geseedet
+    grenze = LAUFDATUM.replace(tzinfo=None)
+    zu_spaet = set()
+
+    def lauf(sammlung, pfad, wert):
+        if isinstance(wert, dict):
+            for k, w in wert.items():
+                lauf(sammlung, k if pfad == "" else f"{pfad}.{k}", w)
+        elif isinstance(wert, list):
+            for w in wert:
+                lauf(sammlung, pfad + "[]", w)
+        elif pfad.split(".")[-1].split("[")[0] not in ZUKUNFT:
+            zeit = wert
+            if isinstance(wert, str) and len(wert) >= 19 and wert[4] == "-" and "T" in wert:
+                try:
+                    zeit = datetime.fromisoformat(wert.replace("Z", "+00:00"))
+                except ValueError:
+                    return
+                if zeit.tzinfo:
+                    zeit = zeit.astimezone(timezone.utc).replace(tzinfo=None)
+            if isinstance(zeit, datetime) and zeit > grenze:
+                zu_spaet.add(f"{sammlung}.{pfad}")
+
+    for sammlung in KETTE:
+        for doc in db[sammlung].find({}, {"_id": 0}):
+            lauf(sammlung, "", doc)
+    # Der PDF-Abruf im Harnisch setzt den Lieferschein auf "gedruckt" - heute.
+    assert zu_spaet - {"delivery_notes.updated_at", "delivery_notes.printed_at"} == set()
+
+
+def _tag(wert):
+    """Kalendertag (deutsche Zeit) eines gespeicherten Datums (datetime oder Text)."""
+    from utils.liefertermine import deutsche_zeit
+
+    if isinstance(wert, str):
+        wert = datetime.fromisoformat(wert.replace("Z", "+00:00"))
+    return deutsche_zeit(wert if wert.tzinfo else wert.replace(tzinfo=timezone.utc)).date()
+
+
+def test_faelligkeit_nicht_vor_dem_belegdatum(geseedet):
+    """Jede Rechnung (auch Storno und Schlussrechnung) ist nicht vor ihrem
+    Belegdatum faellig, die Skontofrist liegt dazwischen; jede Gutschrift
+    liegt nicht vor ihrer Rechnung."""
+    _, _, db, _, _ = geseedet
+    falsch = []
+    for r in db.invoices.find():
+        beleg, faellig = _tag(r["invoice_date"]), _tag(r["due_date"])
+        if faellig < beleg:
+            falsch.append((r["invoice_number"], str(beleg), str(faellig)))
+        if r.get("skonto_deadline") and not beleg <= _tag(r["skonto_deadline"]) <= faellig:
+            falsch.append((r["invoice_number"], "skonto", r["skonto_deadline"]))
+    for g in db.credit_notes.find():
+        rechnung = db.invoices.find_one({"id": g["original_invoice_id"]})
+        if _tag(g["credit_date"]) < _tag(rechnung["invoice_date"]):
+            falsch.append((g["credit_note_number"], "vor der Rechnung"))
+    assert falsch == []
+    assert db.invoices.count_documents({"is_storno": True}) == 1
+
+
+def test_mahnlauf_vor_drei_wochen_rechnet_ab_seinem_tag(geseedet):
+    """Der zurueckliegende Lauf zeigt die Tage offen an seinem Laufdatum."""
+    from utils.liefertermine import deutsche_zeit
+
+    _, _, db, _, _ = geseedet
+    laeufe = sorted(db.dunning_runs.find(), key=lambda r: r["run_date"])
+    assert len(laeufe) == 3 and laeufe[0]["run_date"] < laeufe[-1]["run_date"]
+    for lauf in laeufe:
+        for mahnung in db.dunning_processes.find({"dunning_run_id": lauf["id"]}):
+            rechnung = db.invoices.find_one({"id": mahnung["invoice_id"]})
+            datum = rechnung["invoice_date"]
+            if isinstance(datum, str):
+                datum = datetime.fromisoformat(datum.replace("Z", "+00:00"))
+            tag = deutsche_zeit(datum if datum.tzinfo else datum.replace(tzinfo=timezone.utc)).date()
+            assert mahnung["days_overdue"] == (lauf["run_date"].date() - tag).days
+            assert mahnung["dunning_date"].date() == lauf["run_date"].date()
