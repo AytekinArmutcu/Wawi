@@ -249,7 +249,43 @@ sofort auffällt.
 Termin ein paar Datensätze live anlegen. Zeigt den Workflow und enthält
 garantiert keine echten Geschäftsdaten.
 
-**Variante B — lokalen Stand mitnehmen.** Deine lokale Datenbank enthält
+**Variante B — Demobestand** (seit 2026-11-10, CLAUDE.md §5.16): 12 Kunden,
+6 Lieferanten, 8 Produkte, vier Demo-Mitarbeiter und 32 Vorgänge über rund
+drei Monate, angelegt über die echten Endpunkte. Nur Demo-Adressen
+(`example.com`), keine Mail, kein Make-Aufruf. Er entsteht **nur in einer
+Datenbank ohne Geschäftsdaten**; Einstellungen, Zugänge und Templates dürfen
+schon da sein, die Firmendaten nur dann, wenn sie fehlen.
+
+*Über das Skript* (nach Schritt 6, ein Admin muss existieren). Das Passwort
+der Demo-Zugänge kommt aus der Umgebung der aufrufenden Shell und steht nie
+in der Befehlszeile:
+
+```bash
+cd ~/wawi
+read -rs DEMO_PASSWORD; export DEMO_PASSWORD     # mindestens 12 Zeichen
+docker exec -e DEMO_PASSWORD wawi_backend python -m scripts.seed_demo           # Probelauf
+docker exec -e DEMO_PASSWORD wawi_backend python -m scripts.seed_demo --apply   # schreibt
+unset DEMO_PASSWORD
+```
+
+Der Probelauf zeigt, ob die Datenbank leer ist, als welcher Admin
+geschrieben würde und was entstünde. Bricht `--apply` mitten im Lauf ab,
+ist die Datenbank halb gefüllt: über Einstellungen → Datenbank zurücksetzen
+und neu starten.
+
+*Über den Reset-Dialog*: Einstellungen → Datenbank, „Nach dem
+Zurücksetzen: Vollständiger Demobestand“, `RESET` eingeben. Leert und füllt
+in einem Schritt (rund 10 Sekunden). Das Passwort der Demo-Zugänge ist dort
+`DEMO_PASSWORD` aus `deploy/server.env`; leer bleiben die Zugänge
+deaktiviert und werden unter Einstellungen → Mitarbeiter freigeschaltet.
+Nach einem Demobestand stehen gebuchte Rechnungen in der Datenbank – jeder
+weitere Reset verlangt deshalb `RESET-INCLUDING-INVOICES`.
+
+> **Ein Server mit echtem Bestand wird dafür bewusst zurückgesetzt** – und
+> vorher gesichert (`deploy/backup.sh`, Abschnitt 10). Der Reset löscht alle
+> Geschäftsdaten; zurück geht es nur aus der Sicherung.
+
+**Variante C — lokalen Stand mitnehmen.** Deine lokale Datenbank enthält
 echte Daten; überleg vorher, ob die auf einen erreichbaren Server und vor
 fremde Augen gehören.
 

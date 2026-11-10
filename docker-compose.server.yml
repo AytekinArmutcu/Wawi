@@ -93,6 +93,9 @@ services:
       SENDER_EMAIL: ${SENDER_EMAIL:-}
       MAKE_TRANSPORT_WEBHOOK_URL: ${MAKE_TRANSPORT_WEBHOOK_URL:-}
       MAKE_PRICECALC_WEBHOOK_URL: ${MAKE_PRICECALC_WEBHOOK_URL:-}
+      # Passwort der vier Demo-Zugaenge beim DB-Reset mit Demobestand
+      # (CLAUDE.md 5.16). Leer: die Zugaenge werden angelegt und deaktiviert.
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       # Nur noetig, wenn das Frontend auf einem anderen Origin laeuft. Im
       # Normalfall reicht Caddy /api am selben Origin durch, dann gibt es gar
       # keinen CORS-Preflight und der Wert bleibt leer.

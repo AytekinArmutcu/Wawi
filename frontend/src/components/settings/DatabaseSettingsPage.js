@@ -6,6 +6,38 @@ import { Input } from '../ui/input';
 import { useToast } from '../../hooks/use-toast';
 
 import { useConfirm } from '../../hooks/useConfirm';
+
+/* Was nach dem Zurücksetzen entsteht (`seed_mode`, CLAUDE.md 5.16). Der
+   Server nimmt daneben weiter `seed_data` an; beide gehen passend mit. */
+export const RESET_MODI = [
+  {
+    wert: 'none',
+    titel: 'Leer lassen',
+    text: 'Die Datenbank wird komplett leer zurückgesetzt.',
+    knopf: 'Reset ohne Daten',
+    rueckfrage: 'Alle Geschäftsdaten werden unwiderruflich gelöscht! Die Datenbank wird komplett leer sein.',
+  },
+  {
+    wert: 'basic',
+    titel: 'Stammdaten-Beispiele',
+    text: '5 Kunden, 5 Lieferanten und 5 Produkte werden als Beispieldaten erstellt.',
+    knopf: 'Reset mit Beispieldaten',
+    rueckfrage: 'Alle Geschäftsdaten werden gelöscht und durch Beispieldaten ersetzt!',
+  },
+  {
+    wert: 'demo',
+    titel: 'Vollständiger Demobestand',
+    text: '12 Kunden, 6 Lieferanten, 8 Produkte und rund 30 Vorgänge durch die ganze Kette: '
+      + 'Angebote, Bestellungen, Lager, Rechnungen, Mahnwesen. Vier Demo-Mitarbeiter werden '
+      + 'angelegt. Dauert einige Sekunden.',
+    knopf: 'Reset mit Demobestand',
+    rueckfrage: 'Alle Geschäftsdaten werden gelöscht und durch den Demobestand ersetzt!',
+  },
+];
+
+export const HINWEIS_ZUGAENGE_DEAKTIVIERT = 'Die Demo-Zugänge sind deaktiviert. Unter Einstellungen → '
+  + 'Mitarbeiter ein Passwort setzen und aktivieren.';
+
 const DatabaseSettingsPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -13,7 +45,8 @@ const DatabaseSettingsPage = ({ apiClient }) => {
   const [confirmText, setConfirmText] = useState('');
   const [resetting, setResetting] = useState(false);
   const [result, setResult] = useState(null);
-  const [seedData, setSeedData] = useState(true);
+  const [modus, setModus] = useState('basic');
+  const gewaehlt = RESET_MODI.find((m) => m.wert === modus);
   /* Der Server lehnt mit 409 ab, solange gebuchte Belege in der Datenbank
      stehen (AUDIT.md #18). Seine Meldung landet hier und schaltet den zweiten
      Schritt frei — die Aufzählung gehört vor Augen, nicht in einen Toast,
@@ -26,12 +59,16 @@ const DatabaseSettingsPage = ({ apiClient }) => {
   const senden = async (bestaetigung) => {
     setResetting(true);
     try {
-      const res = await apiClient.post('/settings/reset-database', { confirm: bestaetigung, seed_data: seedData });
+      const res = await apiClient.post('/settings/reset-database', {
+        confirm: bestaetigung, seed_mode: modus, seed_data: modus !== 'none',
+      });
       setResult(res.data);
       setConfirmText('');
       setSperre(null);
       setSperrText('');
-      toast({ title: "Datenbank zurückgesetzt", description: res.data.message });
+      const hinweis = res.data.demo && res.data.demo.zugaenge_aktiv === false
+        ? ` ${HINWEIS_ZUGAENGE_DEAKTIVIERT}` : '';
+      toast({ title: "Datenbank zurückgesetzt", description: `${res.data.message}${hinweis}` });
     } catch (error) {
       const detail = error.response?.data?.detail;
       if (error.response?.status === 409 && typeof detail === 'string' && detail.includes(STARK)) {
@@ -49,10 +86,7 @@ const DatabaseSettingsPage = ({ apiClient }) => {
       toast({ title: "Fehler", description: "Bitte geben Sie RESET ein um zu bestätigen", variant: "destructive" });
       return;
     }
-    const msg = seedData
-      ? 'Alle Geschäftsdaten werden gelöscht und durch Beispieldaten ersetzt!'
-      : 'Alle Geschäftsdaten werden unwiderruflich gelöscht! Die Datenbank wird komplett leer sein.';
-    if (!(await confirm(msg))) return;
+    if (!(await confirm(gewaehlt.rueckfrage))) return;
     await senden('RESET');
   };
 
@@ -100,23 +134,28 @@ const DatabaseSettingsPage = ({ apiClient }) => {
             </ul>
           </div>
 
-          <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg">
-            <label className="flex items-center gap-3 cursor-pointer" data-testid="seed-data-toggle">
-              <input
-                type="checkbox"
-                checked={seedData}
-                onChange={(e) => setSeedData(e.target.checked)}
-                className="h-4 w-4 rounded border-gray-300"
-              />
-              <div>
-                <span className="text-sm font-medium text-gray-900">Mit Beispieldaten füllen</span>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  {seedData
-                    ? '5 Kunden, 5 Lieferanten und 5 Produkte werden als Beispieldaten erstellt'
-                    : 'Die Datenbank wird komplett leer zurückgesetzt'}
-                </p>
-              </div>
-            </label>
+          <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg" data-testid="seed-data-toggle">
+            <p id="reset-mode-titel" className="text-sm font-medium mb-3">Nach dem Zurücksetzen</p>
+            <div className="space-y-3" role="radiogroup" aria-labelledby="reset-mode-titel">
+              {RESET_MODI.map((m) => (
+                <label key={m.wert} className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="reset-mode"
+                    value={m.wert}
+                    checked={modus === m.wert}
+                    onChange={() => setModus(m.wert)}
+                    disabled={resetting}
+                    className="h-4 w-4 mt-0.5 border-gray-300"
+                    data-testid={`reset-mode-${m.wert}`}
+                  />
+                  <div>
+                    <span className="text-sm font-medium text-gray-900">{m.titel}</span>
+                    <p className="text-xs text-gray-500 mt-0.5">{m.text}</p>
+                  </div>
+                </label>
+              ))}
+            </div>
           </div>
 
           <div>
@@ -138,7 +177,9 @@ const DatabaseSettingsPage = ({ apiClient }) => {
                 data-testid="reset-confirm-btn"
               >
                 <Trash2 className="h-4 w-4 mr-2" />
-                {resetting ? 'Wird zurückgesetzt...' : seedData ? 'Reset mit Beispieldaten' : 'Reset ohne Daten'}
+                {resetting
+                  ? (modus === 'demo' ? 'Demobestand wird angelegt...' : 'Wird zurückgesetzt...')
+                  : gewaehlt.knopf}
               </Button>
             </div>
           </div>

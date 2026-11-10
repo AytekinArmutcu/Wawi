@@ -34,6 +34,14 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 ---
 
+## November 2026
+
+Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
+
+- Demodaten: vorführbarer Bestand über Skript und DB-Reset – 2026-11-10
+
+---
+
 ## Oktober 2026
 
 Datei: [`memory/prd/2026-10.md`](prd/2026-10.md)

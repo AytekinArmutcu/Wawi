@@ -15,6 +15,7 @@ from models import (
 )
 import base64
 import binascii
+import os
 import re
 
 from .helpers import (
@@ -429,6 +430,68 @@ _BELEGSAMMLUNGEN = (
 BESTAETIGUNG = "RESET"
 BESTAETIGUNG_MIT_BELEGEN = "RESET-INCLUDING-INVOICES"
 
+#: Was nach dem Leeren entsteht (`seed_mode`, seit 2026-11-10):
+#: ``none`` nichts, ``basic`` die fuenf Kunden/Lieferanten/Produkte von hier,
+#: ``demo`` der volle Demobestand (`services/demo_seed`, CLAUDE.md 5.16).
+#: Ohne `seed_mode` gilt wie bisher `seed_data` (wahr -> basic).
+SEED_MODI = ("none", "basic", "demo")
+
+
+def seed_modus(confirmation: dict) -> str:
+    """`seed_mode` aus dem Rumpf, sonst aus `seed_data`; unbekannt -> 422."""
+    if "seed_mode" in confirmation and confirmation["seed_mode"] is not None:
+        modus = confirmation["seed_mode"]
+        if modus not in SEED_MODI:
+            raise HTTPException(
+                status_code=422,
+                detail=f"seed_mode muss einer von {', '.join(SEED_MODI)} sein.")
+        return modus
+    return "basic" if confirmation.get("seed_data", True) else "none"
+
+
+async def _demo_anlegen(db, current_user, geloescht: int) -> dict:
+    """Nach dem Leeren den Demobestand anlegen (`seed_demo`) - mit den
+    Fehlerwegen des Resets. Kein Passwort in Antwort oder Log."""
+    from services.demo_seed import DemoAbbruch, SeedFehler, seed_demo
+    from utils.mail_guard import nur_domain
+
+    zeilen: list[str] = []
+    try:
+        ergebnis = await seed_demo(db, admin_id=current_user.id,
+                                   passwort=os.environ.get("DEMO_PASSWORD") or None,
+                                   ausgabe=zeilen.append)
+    except DemoAbbruch as abbruch:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Die Geschäftsdaten wurden gelöscht ({geloescht} Datensätze), der "
+                    "Demobestand wurde nicht angelegt: " + "; ".join(abbruch.gruende)),
+        ) from abbruch
+    except Exception as exc:  # SeedFehler und alles Unerwartete: Datenbank halb gefuellt
+        art = "Schritt gescheitert" if isinstance(exc, SeedFehler) else type(exc).__name__
+        logger.error("Demobestand unvollstaendig (%s): %s", art, nur_domain(str(exc))[:500])
+        raise HTTPException(
+            status_code=500,
+            detail=(f"Die Geschäftsdaten wurden gelöscht ({geloescht} Datensätze), aber der "
+                    "Demobestand ließ sich nicht vollständig anlegen. Die Datenbank ist jetzt "
+                    "teilweise gefüllt. Bitte den Reset wiederholen; Einzelheiten stehen im "
+                    "Log des Backends."),
+        ) from exc
+
+    mengen = dict(ergebnis["mengen"])
+    vorgaenge = len(ergebnis.get("vorgaenge") or {})
+    zugaenge = ergebnis.get("zugaenge") or {}
+    zugaenge_aktiv = bool(zugaenge) and all(zugaenge.values())
+    message = (f"{geloescht} Datensätze gelöscht, Demobestand angelegt: "
+               f"{mengen.get('kunden', 0)} Kunden, {mengen.get('lieferanten', 0)} Lieferanten, "
+               f"{mengen.get('produkte', 0)} Produkte, {len(zugaenge)} Demo-Mitarbeiter, "
+               f"{vorgaenge} Vorgänge")
+    return {
+        "message": message,
+        "demo": {"mengen": {**mengen, "vorgaenge": vorgaenge},
+                 "schritte": ergebnis.get("schritte"),
+                 "zugaenge_aktiv": zugaenge_aktiv},
+    }
+
 #: Sammlungen mit Buchungsbelegen, mit dem Namen fuer die Meldung. Genau diese
 #: drei markiert der DATEV-Export als exportiert (`routes/datev.py`).
 GEBUCHTE_BELEGE = (
@@ -678,7 +741,8 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
     if bestaetigung not in (BESTAETIGUNG, BESTAETIGUNG_MIT_BELEGEN):
         raise HTTPException(status_code=400, detail="Confirmation required: send {\"confirm\": \"RESET\"}")
     
-    seed_data = confirmation.get("seed_data", True)
+    modus = seed_modus(confirmation)
+    seed_data = modus != "none"
 
     db = get_db()
 
@@ -718,6 +782,24 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
                 "die Beispieldaten nicht anlegen: " + "; ".join(broken_indexes)
             )
         )
+
+    # Demobestand: was `seed_demo` nach dem Leeren ablehnen wuerde und sich
+    # schon jetzt pruefen laesst (Passwort, ausfuehrender Admin), lehnt der
+    # Reset vorher ab - sonst stuende die Datenbank leer da statt gefuellt.
+    if modus == "demo":
+        from services.demo_seed import ausfuehrender_admin
+        from .auth import passwort_fehler
+
+        gruende = []
+        if not await ausfuehrender_admin(db, current_user.id):
+            gruende.append("Der ausfuehrende Admin ist unbekannt oder inaktiv")
+        demo_passwort = os.environ.get("DEMO_PASSWORD") or None
+        if demo_passwort is not None and passwort_fehler(demo_passwort):
+            gruende.append("DEMO_PASSWORD taugt nicht: " + passwort_fehler(demo_passwort))
+        if gruende:
+            raise HTTPException(
+                status_code=409,
+                detail="Reset abgebrochen – es wurde nichts gelöscht. " + "; ".join(gruende))
 
     # Collections to clear (business data)
     collections_to_clear = [
@@ -803,7 +885,17 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
             "details": deleted,
             "not_cleared": nicht_geleert,
         }
-    
+
+    if modus == "demo":
+        demo = await _demo_anlegen(db, current_user, sum(deleted.values()))
+        return {
+            "success": not nicht_geleert,
+            "message": demo["message"],
+            "details": deleted,
+            "not_cleared": nicht_geleert,
+            "demo": demo["demo"],
+        }
+
     # Seed data
     import uuid as uuid_module
     now = datetime.now(timezone.utc).isoformat()
