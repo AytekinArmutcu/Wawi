@@ -139,6 +139,9 @@ OHNE_PERSONENBEZUG = {
     "note_templates", "number_counters", "product_settings",
     "product_template_versions", "stock_articles",
     "transport_providers",
+    # Die Marke der Demodaten (`services/demo_seed`): Version, Datum, Mengen -
+    # bewusst ohne Nutzer oder Adresse.
+    "demo_seed",
     # `settings` las bis 2026-10-20 der Lieferschein (`{"type": "company"}`),
     # geschrieben wurde sie nie - die Sammlung gibt es nicht. Seitdem liest
     # niemand mehr daraus; der Eintrag schadet nicht.

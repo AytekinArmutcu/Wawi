@@ -745,6 +745,10 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
         #   `sent_emails`    - das Versandprotokoll samt Kundenadressen zu
         #     Belegen, die es nicht mehr gibt (AUDIT.md #7).
         "customer_files", "stock_articles", "sent_emails",
+        # Die Marke der Demodaten (`services/demo_seed`) gehoert zu den
+        # Geschaeftsdaten, die sie beschreibt - nach dem Reset ist die
+        # Datenbank wieder leer und darf neu geseedet werden.
+        "demo_seed",
     ]
     
     # Collections to KEEP: users, company_settings, product_settings, 
