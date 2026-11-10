@@ -223,6 +223,8 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         transport_costs: formData.transport_costs === '' || formData.transport_costs === null
           ? null : Number(formData.transport_costs),
         transport_provider: formData.transport_provider || null,
+        // Ein leeres „Bestellt am“ ist kein Datum.
+        ordered_date: formData.ordered_date || null,
       };
       if (editingInvoice) await apiClient.put(`/invoices/${editingInvoice.id}`, nutzlast);
       else await apiClient.post('/invoices', nutzlast);
@@ -543,7 +545,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         : r.difference < 0 ? `Gutschrift: ${Math.abs(r.difference).toFixed(2)} EUR` : 'Ausgeglichen';
       toast({ title: `Schlussrechnung ${r.invoice_number} erstellt`,
               description: `Vorkasse ${r.vorkasse_amount.toFixed(2)} EUR, `
-                         + `Warenwert ${r.final_amount.toFixed(2)} EUR. ${diffText}` });
+                         + `Rechnungsbetrag ${r.final_amount.toFixed(2)} EUR. ${diffText}` });
       setShowFinalInvoiceModal(false); setFinalInvoiceSource(null); fetchInvoices();
     } catch (e) { zeigeFehler(e, 'Fehler beim Erstellen der Schlussrechnung'); }
   };

@@ -2230,6 +2230,35 @@ Seit 2026-09-09 (AUDIT.md #13) hat die Rechnung eine Richtung. Drei Wächter in
 - `mark-vorkasse` setzt `paid` **nur, wenn die Vorauszahlung den Beleg deckt**,
   und lehnt eine zweite Vorkasse sowie eine Rechnung mit bereits erfassten
   Zahlungen ab. `create-final-invoice` gibt es je Vorkasse genau einmal.
+- **Die Schlussrechnung trägt den ganzen Beleg** (seit 2026-11-10). Positionen
+  und Summen baut `invoices._schlussrechnung_entwurf` – für das Anlegen
+  **und** die Vorschau `POST /invoices/{id}/final-invoice-preview` (Rumpf
+  `{final_items?}`, schreibt nichts, zieht keine Nummer, dieselben 404/400/409;
+  Antwort `net_total`, `tax_total`, `gross_total`, `goods_total`,
+  `cliche_total`, `transport_costs`, `vorkasse_amount`, `difference`,
+  `difference_label`).
+  - **Positionen über `id`:** eine mitgeschickte Position mit der `id` einer
+    Position der Vorkasse ist diese Position, geändert werden nur Menge,
+    Preis/1.000, Betrag, Steuersatz, Name, Nummer, Beschreibung
+    (`SCHLUSS_AENDERBAR`). Ohne oder mit unbekannter `id` gilt sie wie
+    geschickt (ältere Aufrufer). Vorher baute der Server jede Position aus
+    diesen sieben Feldern neu: Klischee, Spezifikation, `quote_position_number`
+    und Kunden-Artikelnummer gingen verloren, die Schlussrechnung war um das
+    Klischee zu niedrig. Negative Beträge: 422.
+  - **Neue Positions-IDs**, auch ohne `final_items` (vorher die der Vorkasse).
+  - **Fracht und Spediteur** von der Vorkasse, unverändert; vorher fehlten
+    sie in Schlussrechnung, PDF, XML und Differenz.
+  - **Belegkopf** über `BELEGKOPF` wie beim Storno (§5.6e): Kundenname,
+    Vorgangsbezug, Referenz, Lieferschein-Nr., „Bestellt von/am“, USt-Nr.,
+    Lieferung, Zahlungsart, Lieferanschrift, Foliengewicht. Nicht
+    `freight_id`/`delivery_note_id`.
+  - **Der Dialog rechnet nicht mehr selbst** (`FinalInvoiceModal`): er fragt
+    die Vorschau beim Öffnen und 300 ms nach jeder Änderung, verwirft
+    veraltete Antworten und zeigt Warenwert, Klischee, Fracht (nur > 0), MwSt,
+    „Rechnungsbetrag brutto“, Vorkasse und Differenz. Vorher: Satz 0 wurde 19,
+    ohne Klischee, Fracht und Steuerbefreiung.
+  - Tests: `tests/test_schlussrechnung_vollstaendig.py`,
+    `accounting/modals/FinalInvoiceModal.test.jsx`.
 - **`is_vorkasse` und `vorkasse_amount` setzt ausschließlich `mark-vorkasse`**
   (seit 2026-09-24, AUDIT.md #60). Beide stehen in `INVOICE_GESPERRT`.
   `create-final-invoice` liest `vorkasse_amount` als **bereits gezahlten**
@@ -2865,6 +2894,17 @@ Befreiungshinweis) und Endbetrag mit Doppellinie. Fußzeile
   Artikelnummer, `pdf_service._rechnungsposition` wie bei der Gutschrift),
   die Beträge nie. Stornos von davor tragen weiter kein Klischee und keine
   Fracht; nachgezogen wird nichts.
+- **Kundenname und Vorgangsbezug** (seit 2026-11-10): der Storno übernimmt den
+  Belegkopf der Rechnung über `invoices.BELEGKOPF`/`belegkopf_der_rechnung`
+  (dieselbe Liste wie die Schlussrechnung, §5.6a), darunter `customer_name`
+  (fehlt er am Original: `kunden_anzeige` aus dem Stamm),
+  `order_confirmation_number`, `sales_quote_id`, `quote_number`,
+  `order_number`. Vorher fehlte `customer_name`, und die Suche der Übersicht
+  (`such_filter`) fand keinen Storno. **Nicht** `freight_id`: über sie sucht
+  `warehouse._rechnung_zur_fracht` die Rechnung zur Fracht. `sales_quote_id`
+  am Storno ist unbedenklich: an Rechnungen lesen es nur der Vorgangsstand
+  (§5.14, nimmt Storno-Belege aus), der Laufzettel (derselbe wie am Original)
+  und `bestellmengen_der_rechnung` (AB zuerst).
 - **E-Rechnung:** In der ZUGFeRD-XML (TypeCode 384) trägt jede Zeile des
   Stornos eine negative `BilledQuantity` (Ware, Klischee und Fracht −1),
   einen positiven `ChargeAmount` und einen negativen `LineTotalAmount`; der
@@ -4030,6 +4070,25 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
   bleiben Text — über sie sortiert niemand in MongoDB. Nebenwirkung, die
   schon für alle Modell-Belege galt: Mongo liefert das Datum ohne Zeitzone
   zurück, die Antwort trägt dann kein `+00:00`.
+- **Rechnungsdatum und Fälligkeit sind ebenfalls Daten** (seit 2026-11-10).
+  Mahnwesen (Arbeitsliste, Zusammenfassung, Mahnlauf) und die Dashboard-Kachel
+  filtern `due_date` per `$lt` gegen ein datetime; MongoDB vergleicht Text nie
+  mit einem Datum. Die automatische Rechnung beim Warenausgang schrieb
+  `invoice_date`, `due_date` und `updated_at` als Text und erschien deshalb
+  **nie** im Mahnwesen. Sie schreibt jetzt datetime; `PUT /invoices/{id}`
+  speichert `invoice_date`, `due_date` und `ordered_date` aus dem Rumpf als
+  datetime in UTC (`invoices.rechnungsdaten_als_datum`, dieselbe Lesart wie das
+  Modell; Unlesbares ist schon in `validiere_gegen` ein 422, ein leeres
+  `ordered_date` wird `None`). `POST /invoices` liest ein leeres
+  `ordered_date`/`due_date` ebenfalls als `None` (`InvoiceCreate._leeres_datum`;
+  vorher 422 für jede neue Rechnung ohne „Bestellt am“, das Formular schickte
+  `""`). Die Zahlungs-, Storno-, Vorkasse- und
+  Schlussrechnungswege schreiben `updated_at` ebenfalls als datetime. Der
+  Sucher in `test_beleg_datum.py` prüft `invoice_date`/`due_date`/`updated_at`
+  an jeder `db.invoices.insert_one`. Altbestand: `python -m
+  scripts.migrate_rechnungsdaten` (Probelauf, `--apply`, idempotent, je Feld
+  nur solange derselbe Text steht); das Protokoll nennt die Rechnungen, die
+  danach **zum ersten Mal im Mahnwesen** stehen. `tests/test_rechnungsdaten.py`.
 - **Ein kaputter Beleg reißt keine Übersicht mehr mit** (seit 2026-09-25,
   AUDIT.md #76). Die Listen von Verkaufs- und Einkaufsanfragen bauen ihre
   Modelle über `helpers.lesbare(…)`: ein unlesbares Dokument fällt heraus und

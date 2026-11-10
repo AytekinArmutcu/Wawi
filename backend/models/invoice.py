@@ -451,6 +451,14 @@ class InvoiceCreate(BaseModel):
     transport_costs: Optional[Betrag] = None
     transport_provider: Optional[str] = None
 
+    # Das Formular schickt ein leeres "Bestellt am" als "" - das heisst "keins".
+    # Ohne das scheiterte jede neue Rechnung ohne dieses Datum mit 422
+    # (seit 2026-11-10, wie `rechnungsdaten_leeren` am PUT).
+    @field_validator("ordered_date", "due_date", mode="before")
+    @classmethod
+    def _leeres_datum(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
+
 
 class CreditNote(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))

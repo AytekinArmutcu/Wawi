@@ -57,7 +57,11 @@ def _ist_text(wert: ast.AST) -> bool:
     return isinstance(wert, ast.Constant) and isinstance(wert.value, str)
 
 
-def _text_datum_an_einfuegestellen(wurzel: Path = BACKEND):
+def _text_datum_an_einfuegestellen(wurzel: Path = BACKEND, felder=("created_at",),
+                                    sammlungen=SAMMLUNGEN):
+    """Einfuegestellen, die eines der `felder` als Text in eine der
+    `sammlungen` schreiben. Vorgabe: `created_at` der Belege (AUDIT.md #88);
+    die Rechnungsdaten prueft `test_rechnung_entsteht_ohne_text_datum`."""
     funde = []
     for datei in sorted((wurzel / "routes").rglob("*.py")):
         baum = ast.parse(datei.read_text(encoding="utf-8"))
@@ -71,24 +75,24 @@ def _text_datum_an_einfuegestellen(wurzel: Path = BACKEND):
                     ziel = knoten.targets[0]
                     if isinstance(ziel, ast.Name) and isinstance(knoten.value, ast.Dict):
                         for k, v in zip(knoten.value.keys, knoten.value.values):
-                            if isinstance(k, ast.Constant) and k.value == "created_at":
+                            if isinstance(k, ast.Constant) and k.value in felder:
                                 werte.setdefault(ziel.id, []).append(v)
                     if (isinstance(ziel, ast.Subscript) and isinstance(ziel.value, ast.Name)
                             and isinstance(ziel.slice, ast.Constant)
-                            and ziel.slice.value == "created_at"):
+                            and ziel.slice.value in felder):
                         werte.setdefault(ziel.value.id, []).append(knoten.value)
             for knoten in ast.walk(funktion):
                 if not (isinstance(knoten, ast.Call) and isinstance(knoten.func, ast.Attribute)
                         and knoten.func.attr == "insert_one" and knoten.args):
                     continue
                 sammlung = knoten.func.value
-                if not (isinstance(sammlung, ast.Attribute) and sammlung.attr in SAMMLUNGEN):
+                if not (isinstance(sammlung, ast.Attribute) and sammlung.attr in sammlungen):
                     continue
                 arg = knoten.args[0]
                 kandidaten = []
                 if isinstance(arg, ast.Dict):
                     kandidaten = [v for k, v in zip(arg.keys, arg.values)
-                                  if isinstance(k, ast.Constant) and k.value == "created_at"]
+                                  if isinstance(k, ast.Constant) and k.value in felder]
                 elif isinstance(arg, ast.Name):
                     kandidaten = werte.get(arg.id, [])
                 if any(_ist_text(v) for v in kandidaten):
@@ -99,6 +103,19 @@ def _text_datum_an_einfuegestellen(wurzel: Path = BACKEND):
 def test_kein_beleg_entsteht_mit_text_datum():
     funde = _text_datum_an_einfuegestellen()
     assert not funde, "created_at als Text an einer Einfuegestelle:\n  " + "\n  ".join(funde)
+
+
+#: Rechnungsdaten, mit denen MongoDB vergleicht (CLAUDE.md 5.10): Mahnwesen,
+#: Mahnlauf und Dashboard filtern `due_date` per `$lt` gegen ein Datum - einen
+#: Text findet der Vergleich nie. Die automatische Rechnung beim Warenausgang
+#: schrieb beide bis 2026-11-10 als Text und fehlte damit im Mahnwesen.
+RECHNUNGSDATEN = ("invoice_date", "due_date", "updated_at")
+
+
+def test_rechnung_entsteht_ohne_text_datum():
+    funde = _text_datum_an_einfuegestellen(felder=RECHNUNGSDATEN, sammlungen={"invoices"})
+    assert not funde, ("Rechnungsdatum/Faelligkeit als Text an einer Einfuegestelle:\n  "
+                       + "\n  ".join(funde))
 
 
 def test_der_sucher_sieht_das_muster(tmp_path):
@@ -122,6 +139,29 @@ async def k(db):
     (tmp_path / "routes" / "beispiel.py").write_text(quelle, encoding="utf-8")
     funde = _text_datum_an_einfuegestellen(tmp_path)
     assert [f.split(" ")[1] for f in funde] == ["f", "g", "k"], funde
+
+
+def test_der_sucher_sieht_rechnungsdaten(tmp_path):
+    """Der Stand der automatischen Rechnung vor 2026-11-10: `now_str` und
+    `due.isoformat()` im Dokument. Ein datetime bleibt unbeanstandet, ebenso
+    ein Text-Datum in einer anderen Sammlung."""
+    quelle = '''
+async def alt(db):
+    now_str = datetime.now(timezone.utc).isoformat()
+    due = datetime.now(timezone.utc)
+    doc = {"id": "a", "invoice_date": now_str, "due_date": due.isoformat()}
+    await db.invoices.insert_one(doc)
+async def neu(db):
+    jetzt = datetime.now(timezone.utc)
+    await db.invoices.insert_one({"id": "b", "invoice_date": jetzt, "due_date": jetzt})
+async def fremd(db):
+    await db.incoming_invoices.insert_one({"id": "c", "due_date": "2026-01-01"})
+'''
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "routes" / "beispiel.py").write_text(quelle, encoding="utf-8")
+    funde = _text_datum_an_einfuegestellen(tmp_path, felder=RECHNUNGSDATEN,
+                                          sammlungen={"invoices"})
+    assert [f.split(" ")[1] for f in funde] == ["alt"], funde
 
 
 # ---------------------------------------------------------------------------
