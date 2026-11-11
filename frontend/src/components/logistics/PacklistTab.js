@@ -72,22 +72,34 @@ const formatScheduled = (value) => {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-const LaufzettelButton = ({ item, toast }) => {
-  // Kein Ladezustand mehr: der Laufzettel wird als Server-URL im neuen Tab
-  // geöffnet (`utils/downloadFile.openPdfInNewTab`) — es gibt keinen
-  // Zwischenschritt, auf den zu warten wäre. Bewusst kein Blob: Chrome
-  // blockiert `blob:`-URLs im Iframe.
+/**
+ * Laufzettel einer Picklisten-Position (CLAUDE.md 5.13).
+ *
+ * Geöffnet über den Logistik-Router (`/packing-items/{id}/running-sheet/pdf`),
+ * nicht über `/running-sheets/…/pdf` aus dem Verkauf: dort bekam, wer nur
+ * Logistik darf, ein 403 im neuen Tab. Ob es einen Laufzettel gibt, sagt der
+ * Server je Position in `has_running_sheet`; ohne Laufzettel steht der Knopf
+ * ausgegraut da, statt im neuen Tab eine Fehlermeldung zu öffnen. Fehlt das
+ * Feld (ältere Antwort), gilt der Knopf als aktiv.
+ *
+ * Kein Ladezustand und kein Blob: der Laufzettel wird als Server-URL im neuen
+ * Tab geöffnet (`utils/downloadFile.openPdfInNewTab`), Chrome blockiert
+ * `blob:`-URLs im Iframe.
+ */
+export const LaufzettelButton = ({ item, toast }) => {
+  if (item.has_running_sheet === false) {
+    return (
+      <Button size="sm" variant="outline" className="text-xs h-7" disabled
+        title="Zu diesem Vorgang wurde noch kein Laufzettel angelegt"
+        data-testid={`laufzettel-fehlt-${item.id}`}>
+        <FileText className="h-3 w-3 mr-1" />
+        Kein Laufzettel
+      </Button>
+    );
+  }
+
   const openLaufzettel = async () => {
-    let url;
-    if (item.running_sheet_id) {
-      url = `/running-sheets/${item.running_sheet_id}/pdf`;
-    } else if (item.quote_id) {
-      url = `/running-sheets/by-quote/${item.quote_id}/pdf`;
-    } else {
-      toast({ title: "Hinweis", description: "Kein Laufzettel vorhanden", variant: "destructive" });
-      return;
-    }
-    if (!(await openPdfInNewTab(url))) {
+    if (!(await openPdfInNewTab(`/packing-items/${item.id}/running-sheet/pdf`))) {
       toast({ title: "Fehler", description: "Laufzettel konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };

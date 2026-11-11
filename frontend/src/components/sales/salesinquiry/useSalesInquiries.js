@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { createEmptyPosition, calculateWeight } from './InquiryFormHelpers';
 import { findDuplicatePosition } from '../../../utils/itemFingerprint';
-import { getDefaultCreatorFilters } from '../../shared/CreatorFilter';
+import { useCreatorFilters } from '../../shared/useCreatorFilters';
 
 import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
@@ -37,7 +37,8 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const [statusFilter, setStatusFilter] = useState('all');
   // Ersteller-Filter: Liste von user_ids (Mehrfachauswahl). Leere Liste = alle
   // Ersteller anzeigen, Vorbelegung = nur eigene Anfragen.
-  const [creatorFilters, setCreatorFilters] = useState(getDefaultCreatorFilters);
+  // Gemeinsam für alle fünf Belegübersichten, je Benutzer gemerkt (shared/useCreatorFilters).
+  const [creatorFilters, setCreatorFilters] = useCreatorFilters(users);
 
   // Form
   const [selectedCustomer, setSelectedCustomer] = useState('');

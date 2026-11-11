@@ -4,7 +4,8 @@ import { Button } from '../ui/button';
 import { useToast } from '../../hooks/use-toast';
 import { useConfirm } from '../../hooks/useConfirm';
 import { Search, FileText, Download, FolderPlus, X } from 'lucide-react';
-import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
+import { CreatorFilter, matchesCreatorFilter } from '../shared/CreatorFilter';
+import { useCreatorFilters } from '../shared/useCreatorFilters';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import { openPdfInNewTab } from '../../utils/downloadFile';
 import JahrFilter from '../shared/JahrFilter';
@@ -25,7 +26,8 @@ const OrderConfirmationsPage = ({ apiClient }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   // Ersteller-Filter (Mehrfachauswahl), Vorbelegung = nur eigene Auftragsbestätigungen
-  const [creatorFilters, setCreatorFilters] = useState(getDefaultCreatorFilters);
+  // Gemeinsam für alle fünf Belegübersichten, je Benutzer gemerkt (shared/useCreatorFilters).
+  const [creatorFilters, setCreatorFilters] = useCreatorFilters(users);
 
   // Folder state
   const [selectedFolder, setSelectedFolder] = useState('all');
