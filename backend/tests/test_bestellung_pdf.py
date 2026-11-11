@@ -830,6 +830,16 @@ def test_api_summen_beim_lesen_19_prozent_und_nach_put(daten):
     angebot = daten.angebot(positionen=[position])
     daten.freigeben(angebot["id"])
     best = daten.bestellen(angebot["id"])
+    # Das Klischee des Angebots ist der Kundenbetrag; den Einkauf kennt die
+    # Bestellung erst, wenn ihn jemand eintraegt (seit 2026-11-11, 5.4).
+    assert best["items"][0]["cliche_costs"] is None
+    assert (best["net_total"], best["tax_rate"], best["tax_total"], best["gross_total"]) == \
+        (400.0, 19.0, 76.0, 476.0)
+    best["items"][0].update(cliche_costs=20.0, cliche_ek_pruefen=False)
+    r = daten.s.put(f"{BASE_URL}/api/purchase-orders/{best['id']}", json={"items": best["items"]},
+                    timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    best = r.json()
     assert (best["net_total"], best["tax_rate"], best["tax_total"], best["gross_total"]) == \
         (420.0, 19.0, 79.8, 499.8)
     assert best["tax_exempt"] is False and best["total_amount"] == 420.0

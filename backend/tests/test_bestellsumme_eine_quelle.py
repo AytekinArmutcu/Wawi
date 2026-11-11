@@ -250,7 +250,17 @@ def test_api_nachproduktion_rechnet_mit_ek_ohne_klischee(daten):
                               supplier_id=lieferant["id"], supplier_name=lieferant["name"])
     bestellung = daten.bestellt(positionen=[position])["bestellung"]
     oid = bestellung["id"]
-    assert bestellung["total_amount"] == bestellsumme(bestellung["items"]) == 420.0
+    # Direkt angelegtes Angebot: der Klischee-Einkauf ist unbekannt, die
+    # Bestellung traegt keinen Betrag, sondern den Hinweis (seit 2026-11-11,
+    # CLAUDE.md 5.4) - die 20 sind der Kundenbetrag.
+    assert bestellung["items"][0]["cliche_ek_pruefen"] is True
+    assert bestellung["total_amount"] == bestellsumme(bestellung["items"]) == 400.0
+    # Den Einkauf eintragen, wie auf der Detailseite.
+    bestellung["items"][0].update(cliche_costs=20.0, cliche_ek_pruefen=False)
+    r = daten.s.put(f"{BASE_URL}/api/purchase-orders/{oid}", json={"items": bestellung["items"]},
+                    timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    assert r.json()["total_amount"] == 420.0
 
     # Wareneingang mit Fehlmenge: 4.000 statt 5.000 (ausserhalb der Toleranz).
     for r in (
@@ -271,6 +281,7 @@ def test_api_nachproduktion_rechnet_mit_ek_ohne_klischee(daten):
     pos = neu["items"][0]
     assert pos["total_price"] == 80.0, "EK × Menge, nicht VK je Stück (120)"
     assert not pos.get("cliche_costs"), "Klischee an der Nachproduktion"
+    assert not pos.get("cliche_ek_pruefen"), "Hinweis 'Klischee EK pruefen' an der Nachproduktion"
     assert neu["total_amount"] == bestellsumme(neu["items"]) == 80.0
     assert neu["source"] == "reorder_from_incoming"
     gelesen = daten.lesen(f"/api/purchase-orders/{neu['id']}")

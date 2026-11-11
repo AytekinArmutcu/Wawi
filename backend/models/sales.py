@@ -307,6 +307,9 @@ class QuoteItem(BaseModel):
     
     # Einkaufs-spezifische Felder
     cliche_costs: Optional[float] = None
+    # Klischee des Lieferanten (Einkauf), ungerundet - `cliche_costs` ist am
+    # Angebot der Kundenbetrag. Die Bestellung uebernimmt diesen Betrag
+    # (`utils/pricing.klischee_fuer_bestellung`, CLAUDE.md 5.4).
     cliche_costs_original: Optional[float] = None
     delivery_time_min: Optional[int] = None  # Lieferzeit von (Wochen)
     delivery_time_max: Optional[int] = None  # Lieferzeit bis (Wochen)
@@ -410,6 +413,13 @@ class QuoteItem(BaseModel):
     # Lagerware-Position. Die Auftragsbestätigung zeigt dafür die volle
     # Angebotsposition, nicht diesen Rest.
     is_stock_shortfall: Optional[bool] = False
+    # Nur an Bestellpositionen (seit 2026-11-11, CLAUDE.md 5.4): das Angebot
+    # berechnet dem Kunden Klischee, der Einkauf des Lieferanten ist nicht
+    # bekannt (`utils/pricing.klischee_fuer_bestellung`). Die Bestell-
+    # Detailseite zeigt "Klischee EK pruefen" und setzt das Kennzeichen auf
+    # False, sobald jemand den Betrag eintraegt. Steht im Modell, damit
+    # `PUT /purchase-orders` es aus dem Rumpf nimmt (`bewahre_serverfelder`).
+    cliche_ek_pruefen: Optional[bool] = None
     # Aus der Auftragsbestätigung heraus bereits ausgelagerte Menge. Teilmengen
     # sind erlaubt, deshalb kumulativ.
     picked_quantity: Optional[int] = None

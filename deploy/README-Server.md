@@ -410,6 +410,7 @@ Die derzeit relevanten:
 | `repair_standard_artikel` | Leere Artikel „Standard“ aus dem Produktstamm entfernen, die die Oberfläche bis 2026-10-12 zu jedem neuen Produkt anlegte (CLAUDE.md §5.1a). Nur ohne Nummer, ohne Spezifikation und ohne Verweis aus einem Beleg oder Stammsatz; alles andere wird mit Grund aufgelistet. **Ohne `--apply` wird nur aufgelistet** | niedrig — nur eine leere Zeile im Reiter „Artikel“ und im Artikel-Dropdown der Anfrage; eine Position ohne jede Angabe hängt sich sonst an diesen leeren Artikel |
 | `repair_bestellsummen` | Nettobetrag (`total_amount`) aller Bestellungen über `bestellsumme` nachrechnen (CLAUDE.md §5.5g); bei Nachproduktionen aus dem Wareneingang (`BEST-…-n`) zuerst den Positionsbetrag aus Einkaufspreis × Menge statt aus dem VK je Stück. Positionen ohne Einkaufspreis werden nur gemeldet. **Ohne `--apply` wird nur aufgelistet** | mittel — Nachproduktionen zeigen sonst einen VK-basierten Betrag ohne Klischee in Liste und Detailseite; auf dem Bestell-PDF steht der Positionsbetrag |
 | `migrate_rechnungsdaten` | Rechnungsdatum, Fälligkeit, `updated_at` und „Bestellt am“ der Rechnungen als echtes Datum statt als Text (CLAUDE.md §5.10, 2026-11-10). Unlesbare Werte bleiben stehen und werden gemeldet (Exit-Code 1). **Ohne `--apply` wird nur aufgelistet** | **hoch** — ohne sie fehlt jede automatische Rechnung aus dem Warenausgang in Mahnwesen, Mahnlauf und Dashboard-Kachel, auch wenn sie längst überfällig ist |
+| `repair_klischee_bestellungen` | Klischee offener Bestellungen (Entwurf, offen) aus einem Angebot auf den **Einkauf** setzen statt den Kundenbetrag des Angebots, `total_amount` neu (CLAUDE.md §5.4, 2026-11-11). Ohne bekannten Einkauf bleibt der Betrag und die Position bekommt den Hinweis „Klischee EK prüfen“; abgeschickte Bestellungen werden nur aufgelistet. **Ohne `--apply` wird nur aufgelistet** | mittel — offene Bestellungen gehen sonst mit dem aufgerundeten Kundenbetrag als Klischeezeile an den Lieferanten |
 | `migrate_projektnummern` | Projektnummer an Einkaufsanfragen, Angeboten, Bestellungen und ABs nachtragen, die bis 2026-10-13 ohne entstanden (direkte Einkaufsanfrage, Schnellanlage, Nachbestellen; CLAUDE.md §5.3). Aus dem verknüpften Beleg, sonst eine neue Nummer; eine AB ohne Bestellung und Angebot wird nur gemeldet. **Ohne `--apply` wird nur aufgelistet** | mittel — ohne sie fehlt der Vorgangsstand an alten Einkaufsbelegen, die Statuspille zeigt dort nur den Belegstatus |
 
 > `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
@@ -443,6 +444,20 @@ Die derzeit relevanten:
 > ```bash
 > docker exec wawi_backend python -m scripts.repair_bestellsummen
 > docker exec wawi_backend python -m scripts.repair_bestellsummen --apply
+> ```
+
+> `repair_klischee_bestellungen` ändert nur Bestellungen in Entwurf oder
+> offen. Zeilen mit `~` setzt `--apply` auf den Einkauf (aus der
+> Bestellposition, sonst aus der eindeutig passenden Angebotsposition). Zeilen
+> mit `?` haben keinen bekannten Einkauf: der Betrag bleibt, die Position zeigt
+> auf der Detailseite „Klischee EK prüfen“ – dort den Betrag des Lieferanten
+> eintragen (0, wenn keine anfallen). Zeilen mit `!` sind schon abgeschickt
+> und bleiben, wie sie beim Lieferanten liegen; die Liste mit dem Einkauf
+> durchgehen. Erst nach dem Update laufen lassen.
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.repair_klischee_bestellungen
+> docker exec wawi_backend python -m scripts.repair_klischee_bestellungen --apply
 > ```
 
 > **`migrate_rechnungsdaten` holt bisher unsichtbare Rechnungen ins
