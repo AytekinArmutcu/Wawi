@@ -75,6 +75,56 @@ describe('SalesQuoteDetailPage: Löschen', () => {
   });
 });
 
+// CLAUDE.md §5.1b (2026-11-12): der Artikel folgt einer geänderten
+// Spezifikation. Nach dem Speichern meldet die Seite, welche Position jetzt
+// welchen Artikel trägt, und lädt den Stand des Servers neu.
+describe('SalesQuoteDetailPage: Speichern', () => {
+  const POSITION = {
+    id: 'p1', position_number: 1, article_id: 'a1', article_name: 'Beutel',
+    variant_id: 'v-alt', variant_number: '1111111', quantity: 5000, width: 100,
+  };
+  const speichern = async (antwortItems) => {
+    let angebot = { ...ANGEBOT, merged_from: [], items: [POSITION] };
+    const client = {
+      ...api(angebot),
+      get: vi.fn((pfad) => Promise.resolve({
+        data: pfad === '/sales-quotes/q1' ? angebot : (pfad.endsWith('s') ? [] : null),
+      })),
+      put: vi.fn(() => {
+        angebot = { ...angebot, items: antwortItems };
+        return Promise.resolve({ data: angebot });
+      }),
+    };
+    zeigen(client);
+    fireEvent.click(await screen.findByTitle('Bearbeiten'));
+    fireEvent.click(await screen.findByRole('button', { name: /Speichern/ }));
+    return client;
+  };
+
+  it('meldet den neuen Artikel und lädt den Stand des Servers', async () => {
+    const client = await speichern([{ ...POSITION, width: 150, variant_id: 'v-neu', variant_number: '7654321' }]);
+    await vi.waitFor(() => expect(screen.getByText(
+      'Angebot gespeichert. Position 1: Spezifikation geändert – Artikel jetzt 7654321.',
+    )).toBeInTheDocument());
+    expect(client.put).toHaveBeenCalledWith('/sales-quotes/q1', expect.objectContaining({
+      items: [expect.objectContaining({ id: 'p1', variant_id: 'v-alt' })],
+    }));
+    // Neu geladen: ein zweites Speichern schickt den neuen Artikel.
+    await screen.findByTitle('Bearbeiten');
+    expect(client.get.mock.calls.filter(([p]) => p === '/sales-quotes/q1').length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(screen.getByTitle('Bearbeiten'));
+    fireEvent.click(await screen.findByRole('button', { name: /Speichern/ }));
+    await vi.waitFor(() => expect(client.put).toHaveBeenCalledTimes(2));
+    expect(client.put.mock.calls[1][1].items[0]).toMatchObject({ variant_id: 'v-neu', variant_number: '7654321' });
+  });
+
+  it('bleibt ohne Artikelwechsel bei der bisherigen Meldung', async () => {
+    await speichern([{ ...POSITION, quantity: 7000 }]);
+    await vi.waitFor(() => expect(screen.getByText('Angebot gespeichert')).toBeInTheDocument());
+    expect(screen.queryByText(/Spezifikation geändert/)).not.toBeInTheDocument();
+  });
+});
+
 // CLAUDE.md §5.4 (2026-11-11): ist der Klischee-Einkauf einer Position nicht
 // bekannt, meldet `convert-to-purchase-order` sie in `cliche_ek_offen`.
 describe('SalesQuoteDetailPage: Bestellung erzeugen', () => {

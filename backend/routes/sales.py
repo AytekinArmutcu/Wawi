@@ -21,8 +21,9 @@ from models import (
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
-from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
-                                    merke_kunden_artikelnummern)
+from .helpers.kundenartikel import (KEIN_ARTIKEL, ergaenze_kunden_artikelnummern,
+                                    merke_kunden_artikelnummern,
+                                    nummern_nach_artikelwechsel)
 from .helpers import (
     hat_bestellung,
     kunden_artikelnummern_pruefen,
@@ -85,6 +86,26 @@ def recalculate_quote_totals(items, quote_status=None, cliche_multipliers=None,
                               customer=customer, transport_costs=transport_costs)
 
 
+#: Die Felder einer Position, aus denen ihr Artikel (die Variante im Produkt)
+#: besteht. ``_auto_link_articles`` legt daraus einen neuen Artikel an, und
+#: ``_artikel_folgt_spezifikation`` erkennt daran eine geaenderte Position -
+#: beides immer ueber ``generate_variant_property_hash``, das
+#: ``template_id``/``template_version`` bewusst nicht hasht (CLAUDE.md 5.2).
+ARTIKEL_SPEZ_FELDER = (
+    "material", "material_thickness", "material_look",
+    "width", "length", "bottom_width", "bottom_fold",
+    "header_size", "side_pocket", "folds", "flap",
+    "print_sides", "color_count", "print_motif",
+    "compound_materials",
+    "template_id", "template_version", "template_values",
+)
+
+
+def _artikel_spez(item: dict) -> dict:
+    """Die Spezifikation einer Position, wie sie in ihren Artikel eingeht."""
+    return {k: item.get(k) for k in ARTIKEL_SPEZ_FELDER}
+
+
 async def _auto_link_articles(db, inquiry_dict: dict) -> dict:
     """For each position that has an article_id, check if a matching variant exists
     (fingerprint check). If yes, link it. If not, create a new variant with a 7-digit number."""
@@ -119,17 +140,7 @@ async def _auto_link_articles(db, inquiry_dict: dict) -> dict:
             continue
 
         # Build variant properties from the position
-        variant_props = {
-            k: item.get(k)
-            for k in [
-                "material", "material_thickness", "material_look",
-                "width", "length", "bottom_width", "bottom_fold",
-                "header_size", "side_pocket", "folds", "flap",
-                "print_sides", "color_count", "print_motif",
-                "compound_materials",
-                "template_id", "template_version", "template_values",
-            ]
-        }
+        variant_props = _artikel_spez(item)
 
         # If already linked to a variant, check if properties still match
         if item.get("variant_id"):
@@ -184,6 +195,74 @@ async def _auto_link_articles(db, inquiry_dict: dict) -> dict:
 
     inquiry_dict["items"] = items
     return inquiry_dict
+
+
+def _ohne_produkt(item: dict) -> bool:
+    article_id = item.get("article_id")
+    return not isinstance(article_id, str) or article_id.strip() in KEIN_ARTIKEL
+
+
+def _spez_geaendert(gespeichert: dict, neu: dict) -> bool:
+    """Hat dieses Speichern die Spezifikation der Position geaendert?
+
+    Ueber den Fingerprint, nicht Feld fuer Feld: ``"89"`` gegen ``89.0`` oder
+    ``""`` gegen ``None`` ist keine Aenderung. Ein anderes Produkt ist eine -
+    der gespeicherte Artikel gehoert dann zu einem anderen.
+    """
+    return (gespeichert.get("article_id") != neu.get("article_id")
+            or generate_variant_property_hash(_artikel_spez(gespeichert))
+            != generate_variant_property_hash(_artikel_spez(neu)))
+
+
+async def _artikel_folgt_spezifikation(db, items: list, gespeichert: list) -> list:
+    """``PUT /sales-quotes/{id}``: der Artikel einer Position folgt ihrer
+    Spezifikation - aber nur, wenn **dieses** Speichern sie geaendert hat
+    (seit 2026-11-12, CLAUDE.md 5.1b).
+
+    * Geaenderte Position mit echtem Produkt: ``_auto_link_articles``
+      verknuepft den passenden Artikel oder legt einen neuen an.
+    * Neu mitgeschickte Position (keine gespeicherte mit dieser ``id``) mit
+      Produkt und ohne ``variant_id``: verknuepft wie bei
+      ``POST /sales-quotes/{id}/items``.
+    * Unveraenderte Position: es gilt die **gespeicherte** Verknuepfung, auch
+      wenn der Browser einen veralteten Stand schickt und auch wenn die
+      Spezifikation schon nicht mehr zum Artikel passt (Altbestand) - eine
+      Notiz soll keinem Angebot eine andere Artikelnummer geben. Am Angebot
+      gibt es keine bewusste Artikelwahl.
+    * Lagerware nie (sie *ist* ihr Lagerartikel, CLAUDE.md 5.5c), Positionen
+      ohne Produkt nie.
+
+    Aendert die Positionen in ``items`` an Ort und Stelle. Liefert
+    ``(position, gespeicherte)`` je Position, deren Artikel gewechselt hat -
+    fuer die Kunden-Artikelnummer (``nummern_nach_artikelwechsel``).
+
+    Legt Artikel an: erst aufrufen, wenn alle Pruefungen durch sind.
+    """
+    alte = {p.get("id"): p for p in (gespeichert or [])
+            if isinstance(p, dict) and p.get("id")}
+    zu_verknuepfen = []
+    for item in items or []:
+        if not isinstance(item, dict) or _ohne_produkt(item):
+            continue
+        alt = alte.get(item.get("id")) if item.get("id") else None
+        if alt is None:
+            if not item.get("variant_id") and not item.get("is_stock_item"):
+                zu_verknuepfen.append(item)
+            continue
+        if item.get("is_stock_item") or alt.get("is_stock_item") or not _spez_geaendert(alt, item):
+            for feld in ("variant_id", "variant_number"):
+                if alt.get(feld) is None:
+                    item.pop(feld, None)
+                else:
+                    item[feld] = alt[feld]
+            continue
+        zu_verknuepfen.append(item)
+
+    if zu_verknuepfen:
+        await _auto_link_articles(db, {"items": zu_verknuepfen})
+    return [(item, alte[item["id"]]) for item in zu_verknuepfen
+            if item.get("id") in alte
+            and item.get("variant_id") != alte[item["id"]].get("variant_id")]
 
 
 # ============================================================================
@@ -1067,13 +1146,24 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
         db, quote_data.get("items"),
         quote_data.get("customer_id") or existing.get("customer_id"), current_user,
     )
+    kunde_id = quote_data.get("customer_id") or existing.get("customer_id")
+    if isinstance(quote_data.get("items"), list):
+        # Der Artikel folgt der geaenderten Spezifikation (seit 2026-11-12,
+        # CLAUDE.md 5.1b). Erst hier, nach allen Pruefungen: der Schritt legt
+        # Artikel im Produktstamm an, ein abgelehntes Speichern soll keinen
+        # hinterlassen. Und vor dem Merken - sonst merkte es die Nummer fuer
+        # den alten Artikel.
+        wechsel = await _artikel_folgt_spezifikation(
+            db, quote_data["items"], existing.get("items"))
+        # Die einzige Stelle im PUT, die eine Nummer setzt: sie folgt dem
+        # Artikel, wenn der Nutzer sie nicht selbst geaendert hat (CLAUDE.md 5.15).
+        await nummern_nach_artikelwechsel(db, kunde_id, wechsel)
     await db.sales_quotes.update_one({"id": quote_id}, {"$set": quote_data})
     # Nur merken, nie ergaenzen: wer die Nummer hier leert, will sie an
     # diesem Beleg nicht (CLAUDE.md 5.15).
     if quote_data.get("items"):
         await merke_kunden_artikelnummern(
-            db, quote_data.get("customer_id") or existing.get("customer_id"),
-            quote_data["items"], current_user.id)
+            db, kunde_id, quote_data["items"], current_user.id)
     
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     return quote

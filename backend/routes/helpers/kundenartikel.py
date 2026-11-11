@@ -24,6 +24,16 @@ eines Produkts beim selben Kunden eine Nummer: ein Beutel in anderer Groesse
 bekaeme still die Nummer des ersten, und die stuende falsch auf Lieferschein
 und Gutschrift. Keine Nummer ist der harmlose Fall, eine falsche nicht.
 
+Eine begruendete Ausnahme im ``PUT`` des Angebots (seit 2026-11-12):
+
+* :func:`nummern_nach_artikelwechsel` - wechselt eine Position beim Speichern
+  ihren Artikel, weil ihre Spezifikation geaendert wurde
+  (``sales._artikel_folgt_spezifikation``), gehoert eine **unveraendert**
+  mitgeschickte Nummer zum alten Artikel: sie wird durch die fuer den neuen
+  Artikel gemerkte ersetzt, sonst geleert. Eine im selben Speichern
+  geaenderte Nummer bleibt. Andere Positionen fasst die Funktion nicht an -
+  ein allgemeines Ergaenzen im ``PUT`` gibt es weiter nicht.
+
 Beides darf das Speichern eines Belegs nie scheitern lassen: Fehler werden
 protokolliert, der Beleg bleibt gespeichert.
 """
@@ -173,3 +183,42 @@ async def ergaenze_kunden_artikelnummern(db, customer_id, items) -> int:
             item["customer_article_number"] = nummer
             ergaenzt += 1
     return ergaenzt
+
+
+async def nummern_nach_artikelwechsel(db, customer_id, wechsel) -> int:
+    """Die Nummer folgt dem Artikel (``PUT`` des Angebots, seit 2026-11-12).
+
+    ``wechsel`` ist eine Liste ``(position, gespeicherte_position)`` - nur
+    Positionen, deren Artikel dieses Speichern gewechselt hat. Wurde die
+    Nummer dabei nicht geaendert (gleich der gespeicherten, nach der Regel des
+    Modells verglichen), gehoert sie zum alten Artikel: ersetzt durch die fuer
+    den neuen Artikel gemerkte, sonst geleert. Eine geaenderte Nummer bleibt.
+
+    Ein Zugriff fuer alle Positionen. Kann die gemerkte nicht gelesen werden,
+    wird geleert - keine Nummer ist der harmlose Fall, die des alten Artikels
+    nicht. Liefert die Zahl der umgesetzten Positionen.
+    """
+    betroffen = [item for item, alt in wechsel or []
+                 if isinstance(item, dict) and isinstance(alt, dict)
+                 and positionsnummer(item) == positionsnummer(alt)]
+    if not betroffen:
+        return 0
+
+    kunde = _kunde(customer_id)
+    schluessel = {id(item): positionsschluessel(item) for item in betroffen}
+    artikel = sorted({s[0] for s in schluessel.values() if s})
+    gemerkt = {}
+    if kunde and artikel:
+        try:
+            async for dok in db[SAMMLUNG].find(
+                    {"customer_id": kunde, "article_id": {"$in": artikel}},
+                    {"_id": 0, "article_id": 1, "variant_id": 1, "number": 1}):
+                if dok.get("number"):
+                    gemerkt[(dok.get("article_id"), normalize_variant_id(dok.get("variant_id")))] = dok["number"]
+        except Exception:
+            logger.exception("Gemerkte Kunden-Artikelnummern fuer Kunde %s nicht gelesen", kunde)
+            gemerkt = {}
+
+    for item in betroffen:
+        item["customer_article_number"] = gemerkt.get(schluessel[id(item)]) or None
+    return len(betroffen)

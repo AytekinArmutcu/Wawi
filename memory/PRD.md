@@ -41,6 +41,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Rechnungen: Daten als Datum, Kundenname an Storno und Schlussrechnung, Schlussrechnung mit Fracht, Klischee und Belegkopf – 2026-11-10
 - Klischee in der Bestellung: Einkauf statt Kundenbetrag, Hinweis „Klischee EK prüfen“ – 2026-11-11
 - Kunden-Artikelnummer je Kunde und Artikel gemerkt – 2026-11-11
+- Angebot: der Artikel folgt der geänderten Spezifikation – 2026-11-12
 
 ## Oktober 2026
 

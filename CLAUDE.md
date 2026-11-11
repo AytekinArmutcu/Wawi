@@ -356,6 +356,52 @@ Material); EK und Lieferant kommen im Bearbeiten-Modus dazu. Eine Menge
 bleibt eine einfache Position. Staffeln einer **bestehenden** Position
 lassen sich weiter nicht ändern.
 
+**Der Artikel folgt der Spezifikation** (seit 2026-11-12, mit dem Betreiber
+abgestimmt). `PUT /sales-quotes/{id}` ruft `_artikel_folgt_spezifikation`.
+Vorher speicherte das `PUT` Positionen, ohne zu verknüpfen: wer auf der
+Detailseite Maße, Material, Druck oder Template-Werte änderte – oder in der
+Freigabe eine Alternative wählte –, behielt den **alten** Artikel. Angebot,
+AB, Lieferschein und Rechnung druckten dessen Nummer, Bestellung,
+Wareneingang und Lager erbten dessen `variant_id`, die Produkthistorie
+rechnete ihm den Vorgang zu, und die Kunden-Artikelnummer wurde für ihn
+gemerkt.
+
+1. **Nur geänderte Positionen.** Geändert heißt: der Fingerprint
+   (`generate_variant_property_hash` über `ARTIKEL_SPEZ_FELDER`, dieselbe
+   Liste wie `_auto_link_articles`) der gespeicherten Position (über die
+   Positions-`id`) weicht vom mitgeschickten ab, oder das Produkt ist ein
+   anderes. „89“ gegen 89.0, `""` gegen `None` oder eine Template-Alternative
+   `{primary, alternatives}`, die zu ihrem `primary` aufgelöst wird, ist
+   keine Änderung. Geänderte Positionen laufen durch `_auto_link_articles`
+   (passender Artikel, sonst ein neuer). Eine neu mitgeschickte Position mit
+   Produkt und ohne `variant_id` wird verknüpft wie bei `…/items`.
+   **Unveränderte bleiben**, auch Altbestand, dessen Spezifikation schon
+   nicht zum Artikel passt; schickt der Browser für sie eine andere
+   `variant_id`, gilt die gespeicherte – eine bewusste Artikelwahl gibt es am
+   Angebot nicht. **Lagerware nie**, Positionen ohne Produkt nie. Gilt in
+   jedem Status, in dem das `PUT` Positionen speichert, auch `sent` und
+   `approved`. `variants[]` und `selected_*` zählen nicht: die Position trägt
+   ihr Material selbst, `convert-to-purchase-order` wählt danach die passende
+   Variante für Preis und Lieferant.
+2. **Erst nach allen Prüfungen** (`filter_update`, `validiere_gegen`,
+   Status, Ordner, Anhänge), direkt vor dem Schreiben: ein abgelehntes `PUT`
+   legt keinen Artikel an.
+3. **Die Kunden-Artikelnummer folgt dem Artikel** (§5.15).
+
+**Die Freigabe ist der häufigste Fall.** Das `ApprovalModal` schreibt die
+gewählte Material-/Druck-Alternative und die aufgelösten Template-Alternativen
+in die Positionsfelder und speichert per `PUT`; danach trägt die Position den
+Artikel der gewählten Ausführung, und Bestellung und AB übernehmen ihn.
+Wahl „Original“ bzw. `primary` ändert nichts. `approve` selbst fasst die
+Positionen nicht an.
+
+Die Detailseite meldet nach dem Speichern im Erfolgs-Toast „Position N:
+Spezifikation geändert – Artikel jetzt 1234567.“ (`quote/artikelWechsel.js`,
+Vergleich über die Positions-`id`) und lädt den Stand des Servers neu.
+Nicht betroffen: `PUT /order-confirmations/{id}`, `PUT /purchase-orders/{id}`.
+Tests: `tests/test_angebot_artikel_folgt_spezifikation.py`,
+`quote/artikelWechsel.test.js`, `SalesQuoteDetailPage.test.js`.
+
 Die Direktanlage geht, weil **kein** Folgeschritt auf `sales_inquiries` zugreift —
 Freigabe, PDF, E-Mail, AB und Bestellung kommen ohne Anfrage aus. Zu beachten:
 
@@ -4807,7 +4853,12 @@ Pflegemaske, ohne eigenen Endpunkt. Regeln einmal in
   `create_sales_quote`; dann tragen Angebot, AB und Bestellung die Nummer).
   Wo `_auto_link_articles` läuft, danach – erst dann steht die Variante.
   **Nicht beim `PUT`**: wer die Nummer dort leert, will sie an diesem Beleg
-  nicht.
+  nicht. **Einzige Ausnahme** (seit 2026-11-12,
+  `nummern_nach_artikelwechsel`): wechselt eine Position im `PUT` des
+  Angebots ihren Artikel, weil ihre Spezifikation geändert wurde (§5.1b),
+  gehört eine unverändert mitgeschickte Nummer zum alten Artikel – sie wird
+  durch die für den neuen gemerkte ersetzt, sonst geleert; eine im selben
+  Speichern geänderte gilt. Danach wird gemerkt, also für den neuen Artikel.
 - **Gemerkt** (`merke_kunden_artikelnummern`) wird auf denselben Wegen nach dem
   Ergänzen und bei `PUT /sales-quotes/{id}` und `PUT /order-confirmations/{id}`
   (dort wird sie oft nachgetragen; Kunde der AB, ohne `customer_id` der ihres

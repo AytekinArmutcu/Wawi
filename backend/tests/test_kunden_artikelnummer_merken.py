@@ -9,7 +9,10 @@ Jetzt (``routes/helpers/kundenartikel.py``):
 * **gemerkt** wird bei jedem Speichern einer Angebots- oder AB-Position mit
   Nummer, der letzte Stand gewinnt, eine leere Nummer loescht nichts;
 * **ergaenzt** wird nur beim Entstehen einer Angebotsposition, in Positionen
-  ohne Nummer - nie beim ``PUT``.
+  ohne Nummer - nie beim ``PUT``. Einzige Ausnahme (seit 2026-11-12): im
+  ``PUT`` des Angebots folgt die unveraenderte Nummer einer Position, deren
+  Artikel wegen einer geaenderten Spezifikation gewechselt hat
+  (``nummern_nach_artikelwechsel``).
 
 Teil 1: die beiden Helfer gegen eine Wegwerf-Datenbank bzw. eine Attrappe.
 Teil 2: die Wege durch die API.
@@ -188,6 +191,52 @@ def test_merken_laesst_einen_fehler_nicht_durch(caplog):
         {"customer_article_numbers": Kaputt()}, "k1",
         [{"article_id": "a1", "variant_id": "v1"}])) == 0
     assert "nicht gemerkt" in caplog.text
+
+
+def test_nach_artikelwechsel_folgt_die_unveraenderte_nummer_dem_artikel():
+    """Die eine Ausnahme im PUT (seit 2026-11-12): wechselt eine Position den
+    Artikel, gehoert eine unveraendert mitgeschickte Nummer zum alten."""
+    h = _helfer()
+    sammlung = _Sammlung([
+        {"customer_id": "k1", "article_id": "a1", "variant_id": "neu", "number": "KD-NEU"},
+    ])
+    gemerkt = {"article_id": "a1", "variant_id": "neu", "customer_article_number": "KD-ALT"}
+    ohne = {"article_id": "a1", "variant_id": "frisch", "customer_article_number": "KD-ALT"}
+    geaendert = {"article_id": "a1", "variant_id": "frisch", "customer_article_number": "KD-EIGEN"}
+    leer = {"article_id": "a1", "variant_id": "neu", "customer_article_number": ""}
+    alt = {"article_id": "a1", "variant_id": "alt", "customer_article_number": " KD-ALT "}
+    alt_leer = {"article_id": "a1", "variant_id": "alt"}
+    anzahl = asyncio.run(h.nummern_nach_artikelwechsel(_db(sammlung), "k1", [
+        (gemerkt, alt), (ohne, alt), (geaendert, alt), (leer, alt_leer)]))
+    assert anzahl == 3
+    assert len(sammlung.finds) == 1, "ein Zugriff fuer alle Positionen"
+    assert gemerkt["customer_article_number"] == "KD-NEU", "die fuer den neuen Artikel gemerkte"
+    assert ohne["customer_article_number"] is None, "keine gemerkte: geleert"
+    assert geaendert["customer_article_number"] == "KD-EIGEN", "vom Nutzer geaendert: bleibt"
+    assert leer["customer_article_number"] == "KD-NEU", "unveraendert leer: die gemerkte"
+    assert not sammlung.updates
+
+
+def test_nach_artikelwechsel_ohne_kunden_oder_bei_fehler_geleert(caplog):
+    h = _helfer()
+
+    class Kaputt:
+        def find(self, *a, **k):
+            raise RuntimeError("Datenbank weg")
+
+    def paar():
+        return ({"article_id": "a1", "variant_id": "neu", "customer_article_number": "KD"},
+                {"article_id": "a1", "variant_id": "alt", "customer_article_number": "KD"})
+
+    item, alt = paar()
+    assert asyncio.run(h.nummern_nach_artikelwechsel(_db(_Sammlung()), None, [(item, alt)])) == 1
+    assert item["customer_article_number"] is None
+    item, alt = paar()
+    assert asyncio.run(h.nummern_nach_artikelwechsel(
+        {"customer_article_numbers": Kaputt()}, "k1", [(item, alt)])) == 1
+    assert item["customer_article_number"] is None
+    assert "nicht gelesen" in caplog.text
+    assert asyncio.run(h.nummern_nach_artikelwechsel(_db(_Sammlung()), "k1", [])) == 0
 
 
 @pytest.mark.skipif(not MONGO_URL, reason="MONGO_URL fehlt")
@@ -498,6 +547,36 @@ def test_jedes_speichern_merkt_aber_ergaenzt_nicht(datei, name):
     assert "merke_kunden_artikelnummern(" in rumpf, f"{datei}::{name} merkt nicht"
     assert "ergaenze_kunden_artikelnummern(" not in rumpf, \
         f"{datei}::{name}: beim PUT wird nicht ergaenzt - eine geleerte Nummer kaeme sonst zurueck"
+
+
+#: Die eine begruendete Ausnahme (seit 2026-11-12): im PUT des Angebots folgt
+#: die Nummer einer Position, deren Artikel wegen einer geaenderten
+#: Spezifikation gewechselt hat (CLAUDE.md 5.15). Nur dort, nur fuer die
+#: Positionen aus `_artikel_folgt_spezifikation`.
+NACH_ARTIKELWECHSEL = ("routes/sales.py", "update_sales_quote")
+
+
+def test_nummer_folgt_dem_artikel_nur_im_put_des_angebots():
+    gefunden = set()
+    for pfad in sorted((BACKEND / "routes").rglob("*.py")):
+        quelle = pfad.read_text(encoding="utf-8")
+        datei = pfad.relative_to(BACKEND).as_posix()
+        for treffer in re.finditer(r"^(?:async )?def (\w+)\(", quelle, re.M):
+            if "nummern_nach_artikelwechsel(" in _funktion(quelle, treffer.group(1)):
+                gefunden.add((datei, treffer.group(1)))
+    assert gefunden == {NACH_ARTIKELWECHSEL}
+
+    datei, name = NACH_ARTIKELWECHSEL
+    rumpf = _funktion((BACKEND / datei).read_text(encoding="utf-8"), name)
+    # Nur die Positionen, deren Artikel gewechselt hat - kein allgemeines Ergaenzen.
+    aufruf = re.search(r"(\w+) = await _artikel_folgt_spezifikation\(", rumpf)
+    assert aufruf, "der Wechsel kommt aus _artikel_folgt_spezifikation"
+    assert re.search(r"nummern_nach_artikelwechsel\(\s*db,\s*\w+,\s*" + aufruf.group(1) + r"\)", rumpf)
+    # Reihenfolge: neu verknuepfen -> Nummer folgt -> schreiben -> merken.
+    stellen = [rumpf.index(s) for s in (
+        "_artikel_folgt_spezifikation(", "nummern_nach_artikelwechsel(",
+        "sales_quotes.update_one(", "merke_kunden_artikelnummern(")]
+    assert stellen == sorted(stellen), "erst verknuepfen, dann die Nummer, dann schreiben und merken"
 
 
 def test_ein_neuer_weg_zum_angebot_faellt_auf():
