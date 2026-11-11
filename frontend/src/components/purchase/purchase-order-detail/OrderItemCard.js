@@ -366,6 +366,14 @@ const OrderItemCard = ({
                 Spezifikation gesperrt: zu dieser Position ist bereits Ware erfasst.
               </p>
             )}
+            {/* Das Gewicht gehört nicht zum Artikel (nicht im Fingerprint) und
+                bleibt deshalb auch bei gesperrter Spezifikation änderbar. */}
+            {editing && (
+              <div className="mb-3 max-w-[12rem]">
+                <label className="text-xs text-gray-500">Gewicht/1000 (kg)</label>
+                <Input type="number" step="0.1" value={editItem?.weight_per_1000 ?? ''} onChange={(e) => updateItem(index, 'weight_per_1000', e.target.value ? parseFloat(e.target.value) : null)} data-testid={`item-weight-${index}`} />
+              </div>
+            )}
             <div className="bg-gray-50 rounded-lg p-3">
               <ProductSpecDisplay item={item} resolveProperty={resolveProperty} decorations={item.decorations} />
             </div>

@@ -105,8 +105,10 @@ describe('OrderItemCard – Spezifikation gesperrt', () => {
   const specFelder = ['item-material-0', 'item-thickness-0', 'item-width-0', 'item-length-0',
     'item-print-sides-0', 'item-color-count-0'];
   const bleibtAenderbar = () => {
+    // Das Gewicht gehört nicht zum Artikel und bleibt auch bei gesperrter
+    // Spezifikation änderbar.
     ['item-quantity-0', 'item-price-per-1000-0', 'item-delivery-min-0', 'cliche-costs-item-0',
-      'order-item-notes-0'].forEach((id) => expect(screen.getByTestId(id)).toBeInTheDocument());
+      'order-item-notes-0', 'item-weight-0'].forEach((id) => expect(screen.getByTestId(id)).toBeInTheDocument());
   };
 
   it('eine normale Position bleibt bearbeitbar, ohne Hinweis', () => {

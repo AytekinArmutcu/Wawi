@@ -1522,7 +1522,7 @@ Jetzt (`purchase._spezifikation_der_bestellung`, Regel wie am Angebot, §5.1b):
   `deliveries`, `sample_quantity`) ist die Spezifikation im Bearbeiten-Modus
   nur lesbar, mit „Spezifikation gesperrt: zu dieser Position ist bereits
   Ware erfasst.“ (`spez-gesperrt-{index}`); Lagerware siehe §5.5c
-  (`spez-lagerware-{index}`). Der Server bleibt maßgeblich (er kennt auch die
+  (`spez-lagerware-{index}`). Das Gewicht (`weight_per_1000`) steht nicht im Fingerprint und bleibt in beiden Fällen änderbar. Der Server bleibt maßgeblich (er kennt auch die
   Verpackungspositionen), seine Meldung steht im Fehler-Toast. Nach dem
   Speichern übernimmt die Seite den Stand des Servers und meldet wie das
   Angebot „Position N: Spezifikation geändert – Artikel jetzt 1234567.“
