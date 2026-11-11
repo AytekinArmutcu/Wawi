@@ -1037,9 +1037,11 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
     # weitergegeben da, und `send-to-logistics` lehnte sie ab.
     # **Ohne Klischee** (Entscheidung des Betreibers, 2026-10-21): die
     # Druckplatten gibt es schon, eine Nachproduktion berechnet sie nicht
-    # erneut - keine Klischeezeile auf Bestellung und PDF.
+    # erneut - keine Klischeezeile auf Bestellung und PDF. Deshalb auch kein
+    # Hinweis "Klischee EK pruefen" der Ursprungsposition (CLAUDE.md 5.4).
     reorder_item = {**ohne_wareneingang(original_item), "id": str(uuid.uuid4()),
-                    "quantity": reorder_qty, "cliche_costs": None}
+                    "quantity": reorder_qty, "cliche_costs": None,
+                    "cliche_ek_pruefen": None}
     # Betrag aus dem **Einkaufspreis** je 1.000 wie bei jedem Erzeuger einer
     # Bestellung (CLAUDE.md 5.5, 5.5g). Bis 2026-10-21 stand hier
     # `unit_price` - der VK je Stueck.

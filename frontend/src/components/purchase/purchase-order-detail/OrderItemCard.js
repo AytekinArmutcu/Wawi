@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Package, Sparkles, Warehouse } from 'lucide-react';
+import { AlertTriangle, Package, Sparkles, Warehouse } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
@@ -174,6 +174,21 @@ const OrderItemCard = ({
         )}
       </div>
       <div className="card-body space-y-4">
+        {/* Das Angebot berechnet dem Kunden Klischee, der Einkauf des
+            Lieferanten ist nicht bekannt (§5.4). Weg, sobald das Klischeefeld
+            geändert und gespeichert ist. */}
+        {(editing ? editItem?.cliche_ek_pruefen : item.cliche_ek_pruefen) && (
+          <div
+            className="flex items-start gap-2 bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg p-2 text-xs"
+            data-testid={`cliche-ek-pruefen-${index}`}
+          >
+            <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+            <span>
+              Klischee EK prüfen: Im Angebot sind Klischeekosten berechnet, der Einkaufsbetrag
+              des Lieferanten ist nicht bekannt. Bitte hier eintragen (0, wenn keine anfallen).
+            </span>
+          </div>
+        )}
         {/* Menge, Preis, Lieferzeit */}
         <div className="grid grid-cols-4 gap-4">
           <div>

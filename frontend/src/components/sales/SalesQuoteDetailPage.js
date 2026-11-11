@@ -26,6 +26,7 @@ import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
 import { ladefehler } from '../../utils/ladefehler';
+import { klischeeEkMeldung } from '../../utils/klischeeEk';
 const SalesQuoteDetailPage = ({ apiClient }) => {
   const { quoteId } = useParams();
   const confirm = useConfirm();
@@ -298,11 +299,16 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       const skippedNote = skipped.length > 0
         ? ` Nicht bestellt (Lagerware): ${skipped.map(s => s.article_name).join(', ')} — über die Auftragsbestätigung auslagern.`
         : '';
+      // Klischee-Einkauf unbekannt (§5.4). In derselben Meldung, denn es
+      // steht immer nur ein Toast da - ein zweiter verdrängte den ersten.
+      const klischee = klischeeEkMeldung(data);
+      const klischeeNote = klischee ? ` ${klischee}` : '';
+      const duration = (skipped.length || klischee) ? 8000 : undefined;
       if (data.orders && data.orders.length > 1) {
         const details = data.orders.map(o => `${o.order_number} (${o.supplier_name})`).join(', ');
-        toast({ title: "Erfolg", description: `${data.orders.length} Bestellungen erstellt: ${details}${skippedNote}`, duration: skipped.length ? 8000 : undefined });
+        toast({ title: "Erfolg", description: `${data.orders.length} Bestellungen erstellt: ${details}${skippedNote}${klischeeNote}`, duration });
       } else {
-        toast({ title: "Erfolg", description: `Einkaufsbestellung ${data.order_number} erstellt${skippedNote}`, duration: skipped.length ? 8000 : undefined });
+        toast({ title: "Erfolg", description: `Einkaufsbestellung ${data.order_number} erstellt${skippedNote}${klischeeNote}`, duration });
       }
       // Nach der Freigabe einer Kopie bleibt man auf dem neuen Angebot.
       if (zurListe) navigate(`/sales/quotes`);
