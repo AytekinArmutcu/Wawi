@@ -190,10 +190,18 @@ async def main() -> None:
         if not args.apply:
             print("Probelauf - es wird nichts geschrieben. Schreiben mit --apply.\n")
         ergebnis = await reparieren(db, anwenden=args.apply, nur=args.nur)
-        if ergebnis["abgeschickt"]:
-            print(f"\n{len(ergebnis['abgeschickt'])} Position(en) in abgeschickten Bestellungen "
-                  "mit einem anderen Klischee als dem Einkauf - nicht geaendert, bitte mit "
-                  "dem Lieferanten klaeren.")
+        # Zwei Aussagen, nicht eine: "weicht ab" ist ein Befund, "Einkauf
+        # unbekannt" nur eine offene Frage - der Betrag kann stimmen.
+        abweichend = [a for a in ergebnis["abgeschickt"] if a[3] is not None]
+        ohne_einkauf = [a for a in ergebnis["abgeschickt"] if a[3] is None]
+        if abweichend:
+            print(f"\n{len(abweichend)} Position(en) in abgeschickten Bestellungen mit einem "
+                  "anderen Klischee als dem Einkauf - nicht geaendert, bitte mit dem "
+                  "Lieferanten klaeren.")
+        if ohne_einkauf:
+            print(f"\n{len(ohne_einkauf)} Position(en) in abgeschickten Bestellungen mit "
+                  "Klischee, deren Einkauf nicht bekannt ist - nicht geaendert, nur zur "
+                  "Kenntnis (der Betrag kann stimmen).")
         if ergebnis["uebersprungen"]:
             print(f"{ergebnis['uebersprungen']} Bestellung(en) inzwischen geaendert - "
                   "uebersprungen, bitte erneut laufen lassen.")
