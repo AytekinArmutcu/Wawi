@@ -108,3 +108,26 @@ def test_anwenden_legt_an_und_ist_idempotent():
     assert nach[("a4", "v4")]["customer_id"] == "k1"
     assert all(d["id"] for d in docs)
     assert zweiter["neu"] == []
+
+
+def test_ausgabe_nennt_kunde_und_artikel_mit_namen():
+    """Der Betreiber liest die Liste vor dem `--apply`: Kundennummer, Firma und
+    Artikelnummer statt interner IDs. Was sich nicht aufloesen laesst, bleibt
+    bei seiner ID; die Rueckgabe traegt weiter die IDs."""
+    async def ablauf(db):
+        await _bestand(db)
+        await db.customers.insert_one(
+            {"id": "k1", "customer_number": "K-2026-00007", "company": "Muster GmbH"})
+        await db.articles.insert_one(
+            {"id": "a1", "name": "Flachbeutel",
+             "variants": [{"id": "v1", "article_number_7": "1234567"}]})
+        zeilen = []
+        ergebnis = await vorbefuellen(db, anwenden=False, ausgabe=zeilen.append)
+        return ergebnis, zeilen
+
+    ergebnis, zeilen = _mit_db(ablauf)
+    text = "\n".join(zeilen)
+    assert "Kunde K-2026-00007 Muster GmbH, Artikel 1234567 (Flachbeutel) -> NEU" in text
+    # a4/v4 gibt es nicht als Produkt: die IDs bleiben stehen
+    assert "Artikel a4/v4 -> AB-NR" in text
+    assert ("k1", "a1", "v1", "NEU") in ergebnis["neu"]

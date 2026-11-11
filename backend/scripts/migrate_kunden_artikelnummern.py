@@ -88,6 +88,35 @@ def _nutzer(doc):
     return None
 
 
+async def _namen(db, schluessel) -> tuple:
+    """Lesbare Namen fuer die Ausgabe: ``({customer_id: "K-… Firma"},
+    {(article_id, variant_id): "1234567 (Produkt)"})`` - zwei Zugriffe fuer
+    alle Eintraege. Was sich nicht aufloesen laesst, bleibt bei seiner ID."""
+    from utils.format import kunden_anzeige
+
+    kunden, artikel = {}, {}
+    kunden_ids = sorted({k for k, _a, _v in schluessel})
+    artikel_ids = sorted({a for _k, a, _v in schluessel})
+    if kunden_ids:
+        async for k in db.customers.find(
+                {"id": {"$in": kunden_ids}},
+                {"_id": 0, "id": 1, "customer_number": 1, "company": 1,
+                 "first_name": 1, "last_name": 1}):
+            kunden[k.get("id")] = " ".join(
+                t for t in (k.get("customer_number"), kunden_anzeige(k)) if t)
+    if artikel_ids:
+        async for a in db.articles.find(
+                {"id": {"$in": artikel_ids}},
+                {"_id": 0, "id": 1, "name": 1, "variants.id": 1,
+                 "variants.article_number_7": 1}):
+            for v in a.get("variants") or []:
+                if isinstance(v, dict) and v.get("article_number_7"):
+                    artikel[(a.get("id"), v.get("id"))] = (
+                        f"{v['article_number_7']} ({a.get('name')})" if a.get("name")
+                        else str(v["article_number_7"]))
+    return kunden, artikel
+
+
 async def vorbefuellen(db, *, anwenden: bool = False, ausgabe=print) -> dict:
     """``{"neu": [...], "vorhanden": [...], "widerspruch": [...],
     "ohne_variante": N}``. Auch vom Test benutzt.
@@ -121,6 +150,14 @@ async def vorbefuellen(db, *, anwenden: bool = False, ausgabe=print) -> dict:
                         (_zeit(doc), nummer, f"{bezeichnung} {doc.get(feld) or doc.get('id')}",
                          _nutzer(doc)))
 
+    # Namen statt IDs in der Ausgabe - der Betreiber liest die Liste vor dem
+    # `--apply`. Die Rueckgabe bleibt bei den IDs.
+    kunden_namen, artikel_namen = await _namen(db, list(kandidaten))
+
+    def wer(kunde, article_id, variant_id) -> str:
+        return (f"Kunde {kunden_namen.get(kunde) or kunde}, Artikel "
+                f"{artikel_namen.get((article_id, variant_id)) or f'{article_id}/{variant_id}'}")
+
     ergebnis = {"neu": [], "vorhanden": [], "widerspruch": [], "ohne_variante": ohne_variante}
     for (kunde, article_id, variant_id), liste in sorted(
             kandidaten.items(), key=lambda e: tuple(str(t) for t in e[0])):
@@ -129,14 +166,14 @@ async def vorbefuellen(db, *, anwenden: bool = False, ausgabe=print) -> dict:
         nummern = sorted({e[1] for e in liste})
         if len(nummern) > 1:
             ergebnis["widerspruch"].append((kunde, article_id, variant_id, (nummer, nummern)))
-            ausgabe(f"  ! Kunde {kunde}, Artikel {article_id}/{variant_id or '-'}: "
+            ausgabe(f"  ! {wer(kunde, article_id, variant_id)}: "
                     f"verschiedene Nummern {', '.join(nummern)} - genommen {nummer} ({beleg})")
         filter_ = {"customer_id": kunde, "article_id": article_id, "variant_id": variant_id}
         vorhanden = await db[SAMMLUNG].find_one(filter_, {"_id": 0, "number": 1})
         if vorhanden:
             ergebnis["vorhanden"].append((kunde, article_id, variant_id, vorhanden.get("number")))
             if vorhanden.get("number") != nummer:
-                ausgabe(f"  = Kunde {kunde}, Artikel {article_id}/{variant_id or '-'}: "
+                ausgabe(f"  = {wer(kunde, article_id, variant_id)}: "
                         f"gemerkt ist {vorhanden.get('number')}, im Bestand {nummer} - bleibt")
             continue
         if anwenden:
@@ -151,7 +188,7 @@ async def vorbefuellen(db, *, anwenden: bool = False, ausgabe=print) -> dict:
                 continue
         ergebnis["neu"].append((kunde, article_id, variant_id, nummer))
         # Bewusst "->" statt eines Pfeils: die Windows-Konsole laeuft in cp1252.
-        ausgabe(f"  + Kunde {kunde}, Artikel {article_id}/{variant_id or '-'} -> {nummer} ({beleg})")
+        ausgabe(f"  + {wer(kunde, article_id, variant_id)} -> {nummer} ({beleg})")
     if ohne_variante:
         ausgabe(f"  ! {ohne_variante} Position(en) mit Nummer, aber ohne Artikel/Variante "
                 "- nicht uebernommen")
