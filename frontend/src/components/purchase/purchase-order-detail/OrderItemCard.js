@@ -8,6 +8,20 @@ import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
 
+// Ist an dieser Position schon Ware erfasst? Dieselben Felder, mit denen der
+// Server die Spezifikation sperrt (`purchase._ware_an_der_position`,
+// CLAUDE.md §5.5d). Der Server prüft zusätzlich die Verpackungspositionen und
+// bleibt maßgeblich; hier geht es nur darum, die Felder gar nicht erst
+// anzubieten.
+const menge = (wert) => (parseFloat(wert) || 0) > 0;
+export const positionMitWare = (item) => Boolean(item && (
+  (Array.isArray(item.deliveries) && item.deliveries.length > 0)
+  || menge(item.delivered_quantity)
+  || menge(item.received_quantity)
+  || menge(item.sample_quantity)
+  || item.sent_to_logistics
+));
+
 const OrderItemCard = ({
   item,
   index,
@@ -23,6 +37,10 @@ const OrderItemCard = ({
   toast,
 }) => {
   const colorCountOptions = productSettings?.color_count_options || [];
+  // Lagerware (auch die Fehlmenge einer Lagerware) und Positionen mit Ware:
+  // die Spezifikation bleibt beim Bearbeiten nur lesbar (§5.5c, §5.5d).
+  const lagerware = Boolean(item.is_stock_item || item.is_stock_shortfall);
+  const specGesperrt = lagerware || positionMitWare(item);
 
   // Load product-template for dynamic form in edit mode
   const [template, setTemplate] = useState(null);
@@ -328,7 +346,7 @@ const OrderItemCard = ({
         </div>
 
         {/* Specs section */}
-        {editing ? renderEditableSpecs() : (
+        {editing && !specGesperrt ? renderEditableSpecs() : (
           <div className="border-t pt-4">
             <div className="flex items-center justify-between mb-3">
               <h4 className="font-semibold text-gray-900 text-sm">Produktspezifikation</h4>
@@ -338,6 +356,24 @@ const OrderItemCard = ({
                 </span>
               )}
             </div>
+            {editing && lagerware && (
+              <p className="text-xs text-gray-500 mb-2" data-testid={`spez-lagerware-${index}`}>
+                Lagerware: Spezifikation wird am Artikel gepflegt.
+              </p>
+            )}
+            {editing && !lagerware && (
+              <p className="text-xs text-gray-500 mb-2" data-testid={`spez-gesperrt-${index}`}>
+                Spezifikation gesperrt: zu dieser Position ist bereits Ware erfasst.
+              </p>
+            )}
+            {/* Das Gewicht gehört nicht zum Artikel (nicht im Fingerprint) und
+                bleibt deshalb auch bei gesperrter Spezifikation änderbar. */}
+            {editing && (
+              <div className="mb-3 max-w-[12rem]">
+                <label className="text-xs text-gray-500">Gewicht/1000 (kg)</label>
+                <Input type="number" step="0.1" value={editItem?.weight_per_1000 ?? ''} onChange={(e) => updateItem(index, 'weight_per_1000', e.target.value ? parseFloat(e.target.value) : null)} data-testid={`item-weight-${index}`} />
+              </div>
+            )}
             <div className="bg-gray-50 rounded-lg p-3">
               <ProductSpecDisplay item={item} resolveProperty={resolveProperty} decorations={item.decorations} />
             </div>

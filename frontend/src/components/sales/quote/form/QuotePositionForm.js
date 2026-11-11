@@ -182,6 +182,10 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
                 className="text-sm"
                 data-testid={`quote-pos-customer-article-number-${posIndex}`}
               />
+              {/* Der Server setzt die gemerkte Nummer ein (CLAUDE.md §5.15). */}
+              <p className="text-xs text-gray-500" data-testid={`quote-pos-customer-article-number-hint-${posIndex}`}>
+                Leer lassen: die zuletzt für diesen Kunden und Artikel verwendete Nummer wird eingesetzt.
+              </p>
             </div>
           </div>
 

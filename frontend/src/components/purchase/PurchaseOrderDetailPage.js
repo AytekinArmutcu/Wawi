@@ -23,6 +23,7 @@ import { usePrintFiles } from '../shared/usePrintFiles';
 import { buildDecoratableFields } from '../shared/decorationFields';
 import { sumCliche } from '../../utils/clicheCosts';
 import { klischeeEkRueckfrage, klischeeGeprueft } from '../../utils/klischeeEk';
+import { artikelWechselBestellung } from '../shared/artikelWechsel';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
@@ -200,13 +201,29 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
         payment_terms: editForm.payment_terms
       });
       
+      // Der Artikel folgt einer geänderten Spezifikation (CLAUDE.md §5.5d);
+      // die Seite übernimmt den Stand des Servers samt neuer `variant_id`,
+      // sonst schickte ein zweites Speichern den alten Artikel.
+      const meldungen = artikelWechselBestellung(order?.items, response.data?.items, response.data?.status);
       setOrder(response.data);
       setEditForm(response.data);
       setEditing(false);
-      toast({ title: "Erfolg", description: "Bestellung erfolgreich aktualisiert" });
+      toast({
+        title: "Erfolg",
+        description: meldungen.length
+          ? ["Bestellung erfolgreich aktualisiert.", ...meldungen].join(' ')
+          : "Bestellung erfolgreich aktualisiert",
+      });
     } catch (error) {
       console.error('Error saving order:', error);
-      toast({ title: "Fehler", description: "Bestellung konnte nicht gespeichert werden", variant: "destructive" });
+      // Die Absage des Servers sagt, warum (etwa: Spezifikation gesperrt,
+      // weil schon Ware erfasst ist, §5.5d).
+      const detail = error.response?.data?.detail;
+      toast({
+        title: "Fehler",
+        description: typeof detail === 'string' && detail ? detail : "Bestellung konnte nicht gespeichert werden",
+        variant: "destructive",
+      });
     }
   };
 

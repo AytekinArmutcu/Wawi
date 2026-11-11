@@ -164,7 +164,8 @@ def ohne_wareneingang(position: Mapping[str, Any]) -> dict:
     return {k: v for k, v in position.items() if k not in WARENEINGANG_FELDER}
 
 
-def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], model) -> list:
+def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], model,
+                         zuordnung: list | None = None) -> list:
     """Positionen aus dem Rumpf, ergaenzt um die Felder, die das Modell nicht kennt.
 
     **Warum (AUDIT.md #61).** ``PurchaseOrderUpdate.items`` ist als
@@ -198,6 +199,12 @@ def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], m
 
     Felder, die das Modell **kennt**, bleiben unberuehrt: dort gilt, was der
     Client schickt.
+
+    ``zuordnung`` (eine Liste, optional): bekommt je Ergebnis-Position die
+    gespeicherte, der sie zugeordnet wurde, sonst ``None`` - in derselben
+    Reihenfolge. Damit vergleicht der Aufrufer mit genau der Position, deren
+    Felder hier bewahrt wurden (`PUT /purchase-orders`: hat sich die
+    Spezifikation geaendert, CLAUDE.md 5.5d).
     """
     bekannt = set(model.model_fields)
     alt_liste = [a for a in (alt or []) if isinstance(a, Mapping)]
@@ -242,6 +249,8 @@ def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], m
                 if feld not in bekannt and feld != "_id":
                     daten[feld] = wert
         ergebnis.append(daten)
+        if zuordnung is not None:
+            zuordnung.append(vorher)
     return ergebnis
 
 

@@ -22,6 +22,10 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers.versandschutz import Versandschutz, versandschutz
+from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
+                                    merke_kunden_artikelnummern)
+from .helpers.artikel_verknuepfung import (auto_link_articles, ohne_produkt,
+                                           spez_geaendert, verknuepfung_uebernehmen)
 from .helpers import (
     ab_bestaetigen, angebot_bestellt, angebote_der_bestellung,
     loeschen,
@@ -657,6 +661,7 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
             )
     
     update_data = {}
+    zu_verknuepfen = []
     if order_update.status is not None:
         update_data["status"] = order_update.status
     if order_update.notes is not None:
@@ -711,11 +716,19 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
         # bei jedem Speichern - Ist-Menge, Mustermenge, Logistik-Kennzeichen,
         # dazu `quote_position_number`, an der die AB-Aufloesung haengt
         # (AUDIT.md #61).
+        gespeicherte = []
         update_data["items"] = bewahre_serverfelder(
-            order_update.items, existing.get("items") or [], QuoteItem)
+            order_update.items, existing.get("items") or [], QuoteItem,
+            zuordnung=gespeicherte)
         # Die Notiz fuer den Lieferanten je Position (CLAUDE.md 5.5g):
         # `QuoteItem` prueft sie als Lesemodell nicht.
         positionsnotizen_pruefen(update_data["items"], existing.get("items"))
+        # Der Artikel folgt der Spezifikation (seit 2026-11-12, CLAUDE.md
+        # 5.5d) - aber nicht, wo schon Ware haengt, bei Lagerware und in einer
+        # Sammelbestellung (409). Hier nur pruefen; verknuepft wird erst
+        # direkt vor dem Schreiben.
+        zu_verknuepfen = await _spezifikation_der_bestellung(
+            db, existing, update_data["items"], gespeicherte)
         # Der Nettobetrag aus den Positionen, wie bei jedem Erzeuger (5.5g).
         update_data["total_amount"] = bestellsumme(
             update_data["items"], await load_cliche_multipliers(db))
@@ -798,6 +811,11 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
     ab_sperre = (ab_anlage_sperre(db, quote_id_of(existing))
                  if order_update.status == "ordered" else nullcontext())
     async with ab_sperre:
+        # Erst hier, nach allen Pruefungen (auch der AB-Sperre): der Schritt
+        # legt Artikel im Produktstamm an, ein abgelehntes Speichern soll
+        # keinen hinterlassen. Die Summe haengt nicht am Artikel.
+        if zu_verknuepfen:
+            await auto_link_articles(db, {"items": zu_verknuepfen})
         await db.purchase_orders.update_one({"id": order_id}, {"$set": update_data})
     
         # Auto-create order confirmation when status changes to "ordered"
@@ -946,21 +964,126 @@ def _menge_gesetzt(wert) -> bool:
         return False
 
 
+#: Die Benennungen von `_ware_an_der_position`, in dieser Reihenfolge.
+_LIEFERUNGEN, _WARENEINGANG, _MUSTER = (
+    "Lieferungen im Produktionsplan", "Wareneingang", "Muster aus dem Wareneingang")
+
+
+def _ware_an_der_position(it: dict) -> list[str]:
+    """Was an einer Bestellposition schon an Ware haengt, kurz benannt - aus
+    denselben Feldern wie `_POSITION_MIT_WARE`."""
+    treffer = []
+    if it.get("deliveries") or _menge_gesetzt(it.get("delivered_quantity")):
+        treffer.append(_LIEFERUNGEN)
+    if _menge_gesetzt(it.get("received_quantity")) or it.get("sent_to_logistics"):
+        treffer.append(_WARENEINGANG)
+    if _menge_gesetzt(it.get("sample_quantity")):
+        treffer.append(_MUSTER)
+    return treffer
+
+
 def _ware_an_der_bestellung(order: dict) -> list[str]:
     """Lieferungen und Wareneingang an der Bestellung selbst, kurz benannt."""
-    items = order.get("items") or []
-    treffer = []
-    if (_menge_gesetzt(order.get("total_delivered"))
-            or any(it.get("deliveries") or _menge_gesetzt(it.get("delivered_quantity"))
-                   for it in items)):
-        treffer.append("Lieferungen im Produktionsplan")
-    if (_menge_gesetzt(order.get("total_received"))
-            or any(_menge_gesetzt(it.get("received_quantity")) or it.get("sent_to_logistics")
-                   for it in items)):
-        treffer.append("Wareneingang")
-    if any(_menge_gesetzt(it.get("sample_quantity")) for it in items):
-        treffer.append("Muster aus dem Wareneingang")
-    return treffer
+    gefunden = set()
+    for it in order.get("items") or []:
+        gefunden.update(_ware_an_der_position(it))
+    if _menge_gesetzt(order.get("total_delivered")):
+        gefunden.add(_LIEFERUNGEN)
+    if _menge_gesetzt(order.get("total_received")):
+        gefunden.add(_WARENEINGANG)
+    return [t for t in (_LIEFERUNGEN, _WARENEINGANG, _MUSTER) if t in gefunden]
+
+
+def _ist_lagerware(item) -> bool:
+    return bool(isinstance(item, dict)
+                and (item.get("is_stock_item") or item.get("is_stock_shortfall")))
+
+
+async def _spezifikation_der_bestellung(db, existing: dict, items: list,
+                                        gespeicherte: list) -> list:
+    """``PUT /purchase-orders/{id}``: der Artikel folgt der Spezifikation
+    (seit 2026-11-12, CLAUDE.md 5.5d).
+
+    ``gespeicherte`` ist je Position die gespeicherte, der
+    ``bewahre_serverfelder`` sie zugeordnet hat (sonst ``None``).
+
+    * Unveraenderte Spezifikation (Fingerprint): es gilt die **gespeicherte**
+      ``variant_id``/``variant_number`` - ein veralteter Stand aus dem
+      Browser zaehlt nicht. Eine bewusste Artikelwahl gibt es an der
+      Bestellung nicht.
+    * Geaendert: 409, wenn die Bestellung in einer Sammelbestellung
+      aufgegangen ist, die Position Lagerware ist (``is_stock_item``,
+      ``is_stock_shortfall``) oder schon Ware an ihr haengt (Felder der
+      gespeicherten Position oder eine Verpackungsposition mit
+      ``purchase_order_id`` + ``position_number``). Sonst neu verknuepfen.
+    * Neue Position mit Produkt, ohne ``variant_id``, keine Lagerware:
+      verknuepfen.
+    * Positionen ohne Produkt bleiben, wie sie sind.
+
+    Prueft nur und legt nichts an. Liefert die zu verknuepfenden Positionen
+    (fuer ``auto_link_articles`` direkt vor dem Schreiben). Die AB bleibt
+    unberuehrt - sie folgt dem Angebot.
+    """
+    zu_verknuepfen, geaendert = [], []
+    for item, alt in zip(items, gespeicherte):
+        if not isinstance(item, dict) or ohne_produkt(item):
+            continue
+        if alt is None:
+            if not item.get("variant_id") and not _ist_lagerware(item):
+                zu_verknuepfen.append(item)
+            continue
+        if not spez_geaendert(alt, item):
+            verknuepfung_uebernehmen(item, alt)
+            continue
+        geaendert.append((item, alt))
+    if not geaendert:
+        return zu_verknuepfen
+
+    def nummer(item, alt):
+        return alt.get("position_number") or item.get("position_number") or "?"
+
+    if existing.get("merged_into") or existing.get("status") == "merged":
+        sammel = None
+        if existing.get("merged_into"):
+            sammel = await db.purchase_orders.find_one(
+                {"id": existing["merged_into"]}, {"_id": 0, "order_number": 1})
+        sammel_text = (f"der Sammelbestellung {sammel.get('order_number') or '?'}"
+                       if sammel else "einer Sammelbestellung")
+        positionen = ", ".join(str(nummer(it, alt)) for it, alt in geaendert)
+        raise HTTPException(status_code=409, detail=(
+            f"Position {positionen}: Die Spezifikation lässt sich nicht mehr ändern – "
+            f"die Bestellung ist in {sammel_text} aufgegangen."))
+
+    nummern = [alt.get("position_number") for _, alt in geaendert
+               if alt.get("position_number") is not None]
+    verpackt = set()
+    if nummern and existing.get("id"):
+        async for p in db.packing_items.find(
+                {"purchase_order_id": existing["id"], "position_number": {"$in": nummern}},
+                {"_id": 0, "position_number": 1}):
+            verpackt.add(p.get("position_number"))
+
+    meldungen, mit_ware = [], False
+    for item, alt in geaendert:
+        if _ist_lagerware(item) or _ist_lagerware(alt):
+            meldungen.append(f"Position {nummer(item, alt)}: Lagerware – die Spezifikation "
+                             "wird am Artikel gepflegt (Stammdaten → Produkte).")
+            continue
+        gruende = _ware_an_der_position(alt)
+        if not gruende and alt.get("position_number") in verpackt:
+            gruende = ["Logistik"]
+        if gruende:
+            mit_ware = True
+            meldungen.append(f"Position {nummer(item, alt)}: Die Spezifikation lässt sich nicht "
+                             "mehr ändern – zu dieser Position ist bereits Ware erfasst "
+                             f"({', '.join(gruende)}).")
+            continue
+        zu_verknuepfen.append(item)
+    if meldungen:
+        if mit_ware:
+            meldungen.append("Mengen, Preise und Notizen bleiben änderbar.")
+        raise HTTPException(status_code=409, detail=" ".join(meldungen))
+    return zu_verknuepfen
 
 
 async def _folgebelege_der_bestellung(db, order: dict) -> list[str]:
@@ -1178,6 +1301,10 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
     pseudo = {"items": processed_items}
     pseudo = await _auto_link_articles(db, pseudo)
     processed_items = pseudo["items"]
+    # Nur mit Schatten-Angebot entsteht eine Angebotsposition; dann tragen
+    # Angebot, AB und Bestellung dieselbe Nummer (CLAUDE.md 5.15).
+    if create_sales_quote:
+        await ergaenze_kunden_artikelnummern(db, customer_id, processed_items)
 
     qc_cliche_multipliers = await load_cliche_multipliers(db)
     total_amount = bestellsumme(processed_items, qc_cliche_multipliers)
@@ -1237,6 +1364,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
             "source": "quick_create_from_production_plan",
         }
         await db.sales_quotes.insert_one(quote_doc)
+        await merke_kunden_artikelnummern(db, customer_id, quote_items, current_user.id)
         quote_id = q_id
 
     order_doc = {
@@ -2474,6 +2602,35 @@ async def save_item_variants(inquiry_id: str, item_index: int, variants: list = 
 
 
 
+async def _lagerware_positionen(db, items: list) -> set:
+    """``id()`` der Positionen, die Lagerware sind: mit ``is_stock_item``,
+    oder ihr ``(article_id, variant_id)`` ist ein Lagerware-Stammsatz.
+
+    Die Einkaufsanfrage kennt ``is_stock_item`` nicht (``PurchaseInquiryItem``
+    verwirft es). "Nachbestellen" aus dem Lagerbestand legt die Position mit
+    der Variante des Stammsatzes an, aber nicht zwingend mit derselben
+    Spezifikation (das Formular belegt etwa die Farbanzahl mit "0" vor). Ein
+    neuer Artikel dafuer stuende im Lager neben der Lagerware statt unter ihr.
+    Ein Zugriff fuer alle Positionen.
+    """
+    from models.stock_article import normalize_variant_id
+
+    ergebnis = {id(it) for it in items if it.get("is_stock_item")}
+    produkte = sorted({it.get("article_id") for it in items
+                       if isinstance(it.get("article_id"), str) and it.get("article_id")})
+    if not produkte:
+        return ergebnis
+    stamm = {
+        (sa.get("article_id"), normalize_variant_id(sa.get("variant_id")))
+        async for sa in db.stock_articles.find(
+            {"article_id": {"$in": produkte}}, {"_id": 0, "article_id": 1, "variant_id": 1})
+    }
+    for it in items:
+        if (it.get("article_id"), normalize_variant_id(it.get("variant_id"))) in stamm:
+            ergebnis.add(id(it))
+    return ergebnis
+
+
 @router.post("/purchase-inquiries/{inquiry_id}/convert-to-order")
 async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User = Depends(get_current_user)):
     """Einkaufsanfrage direkt in eine Bestellung überführen — nur fürs eigene Lager.
@@ -2546,6 +2703,15 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
         if variante:
             item.update(variante)
         processed.append(item)
+
+    # Der Artikel folgt der Spezifikation (seit 2026-11-12, CLAUDE.md 5.1b):
+    # wie bei der Schnellanlage der passende Artikel, sonst ein neuer. Eine
+    # veraltete `variant_id` (Spezifikation in der Anfrage geaendert) heilt
+    # dabei. Nach allen Pruefungen, der Schritt legt Artikel an. Lagerware
+    # bleibt bei ihrem Artikel - daran haengt der Bestand (CLAUDE.md 5.5c).
+    lagerware = await _lagerware_positionen(db, processed)
+    await auto_link_articles(
+        db, {"items": [it for it in processed if id(it) not in lagerware]})
 
     # Die Nummer erst nach allen Pruefungen (AUDIT.md #122): eine Position
     # ohne Menge verbrauchte vorher eine BEST-Nummer.
@@ -2790,6 +2956,15 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     from .sales import recalculate_quote_totals
     ea_kunden_id = (inquiry.get("customer_id")
                     or (sales_inquiry.get("customer_id") if sales_inquiry else None))
+    # Der Artikel folgt der Spezifikation (seit 2026-11-12, CLAUDE.md 5.1b):
+    # der passende Artikel, sonst ein neuer - wie bei jedem anderen Weg zum
+    # Angebot. Vorher blieb eine Position aus einer direkten Einkaufsanfrage
+    # ohne gewaehlten Artikel fuer immer ohne, und eine in der Anfrage
+    # geaenderte Spezifikation behielt den alten. Positionen ohne Produkt
+    # ("unknown") bleiben ohne. Vor dem Ergaenzen: die gemerkte Kunden-
+    # Artikelnummer gilt je Artikel (CLAUDE.md 5.15).
+    await auto_link_articles(db, {"items": quote_items})
+    await ergaenze_kunden_artikelnummern(db, ea_kunden_id, quote_items)
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
         quote_items, customer=await steuer_kunde(db, ea_kunden_id), transport_costs=0)
     
@@ -2812,6 +2987,7 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     }
     
     await db.sales_quotes.insert_one(quote)
+    await merke_kunden_artikelnummern(db, ea_kunden_id, quote_items, current_user.id)
     
     # Update purchase inquiry status
     await db.purchase_inquiries.update_one(

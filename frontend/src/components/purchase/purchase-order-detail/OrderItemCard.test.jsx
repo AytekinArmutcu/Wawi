@@ -95,3 +95,65 @@ describe('OrderItemCard – Klischee EK prüfen', () => {
     expect(screen.queryByTestId('cliche-ek-pruefen-0')).toBeNull();
   });
 });
+
+// Spezifikation gesperrt (2026-11-12, CLAUDE.md §5.5c, §5.5d): an Lagerware
+// und an einer Position mit Ware sind Material, Maße, Druck und Template-Werte
+// beim Bearbeiten nur lesbar; Menge, Preis, Klischee, Lieferzeit und Notiz
+// bleiben änderbar. Der Server lehnt eine Änderung ohnehin mit 409 ab.
+describe('OrderItemCard – Spezifikation gesperrt', () => {
+  const bearbeiten = (position) => zeigen({ item: position, editItem: position, editing: true });
+  const specFelder = ['item-material-0', 'item-thickness-0', 'item-width-0', 'item-length-0',
+    'item-print-sides-0', 'item-color-count-0'];
+  const bleibtAenderbar = () => {
+    // Das Gewicht gehört nicht zum Artikel und bleibt auch bei gesperrter
+    // Spezifikation änderbar.
+    ['item-quantity-0', 'item-price-per-1000-0', 'item-delivery-min-0', 'cliche-costs-item-0',
+      'order-item-notes-0', 'item-weight-0'].forEach((id) => expect(screen.getByTestId(id)).toBeInTheDocument());
+  };
+
+  it('eine normale Position bleibt bearbeitbar, ohne Hinweis', () => {
+    bearbeiten(POSITION);
+    specFelder.forEach((id) => expect(screen.getByTestId(id)).toBeInTheDocument());
+    expect(screen.queryByTestId('spez-gesperrt-0')).toBeNull();
+    expect(screen.queryByTestId('spez-lagerware-0')).toBeNull();
+  });
+
+  it.each([
+    ['is_stock_item', { is_stock_item: true }],
+    ['is_stock_shortfall', { is_stock_shortfall: true }],
+  ])('Lagerware (%s): nur lesbar, mit Hinweis', (_, kennzeichen) => {
+    bearbeiten({ ...POSITION, ...kennzeichen });
+    specFelder.forEach((id) => expect(screen.queryByTestId(id)).toBeNull());
+    expect(screen.getByTestId('spez-lagerware-0'))
+      .toHaveTextContent('Lagerware: Spezifikation wird am Artikel gepflegt.');
+    expect(screen.queryByTestId('spez-gesperrt-0')).toBeNull();
+    bleibtAenderbar();
+  });
+
+  it.each([
+    ['received_quantity', { received_quantity: 5000 }],
+    ['sent_to_logistics', { sent_to_logistics: true }],
+    ['delivered_quantity', { delivered_quantity: 100 }],
+    ['deliveries', { deliveries: [{ id: 'l1', quantity: 100 }] }],
+    ['sample_quantity', { sample_quantity: 10 }],
+  ])('Position mit Ware (%s): nur lesbar, mit Hinweis', (_, ware) => {
+    bearbeiten({ ...POSITION, ...ware });
+    specFelder.forEach((id) => expect(screen.queryByTestId(id)).toBeNull());
+    expect(screen.getByTestId('spez-gesperrt-0'))
+      .toHaveTextContent('Spezifikation gesperrt: zu dieser Position ist bereits Ware erfasst.');
+    bleibtAenderbar();
+  });
+
+  it('leere Lieferungen und Nullmengen sind keine Ware', () => {
+    bearbeiten({ ...POSITION, deliveries: [], received_quantity: 0, sample_quantity: '',
+      delivered_quantity: null, sent_to_logistics: false });
+    expect(screen.queryByTestId('spez-gesperrt-0')).toBeNull();
+    expect(screen.getByTestId('item-width-0')).toBeInTheDocument();
+  });
+
+  it('außerhalb der Bearbeitung kein Hinweis', () => {
+    zeigen({ item: { ...POSITION, received_quantity: 5000, is_stock_item: true }, editing: false });
+    expect(screen.queryByTestId('spez-gesperrt-0')).toBeNull();
+    expect(screen.queryByTestId('spez-lagerware-0')).toBeNull();
+  });
+});

@@ -18,6 +18,7 @@ import Versandprotokoll from '../shared/Versandprotokoll';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 import QuoteItemCard from './quote/QuoteItemCard';
+import { artikelWechsel } from '../shared/artikelWechsel';
 import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import { recalcTotals as recalcQuoteTotals, frachtbetrag } from './quote/quoteTotals';
@@ -188,8 +189,17 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
 
   const saveQuote = async () => {
     try {
-      await apiClient.put(`/sales-quotes/${quoteId}`, editForm);
-      toast({ title: "Erfolg", description: "Angebot gespeichert" });
+      const { data } = await apiClient.put(`/sales-quotes/${quoteId}`, editForm);
+      // Der Artikel folgt einer geänderten Spezifikation (CLAUDE.md §5.1b);
+      // `loadData` übernimmt danach den Stand des Servers samt neuer
+      // `variant_id`, sonst schickte ein zweites Speichern den alten Artikel.
+      const meldungen = artikelWechsel(quote?.items, data?.items);
+      toast({
+        title: "Erfolg",
+        description: meldungen.length
+          ? ["Angebot gespeichert.", ...meldungen].join(' ')
+          : "Angebot gespeichert",
+      });
       setEditing(false);
       loadData();
     } catch (error) {
