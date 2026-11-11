@@ -4,7 +4,8 @@ import { FileCheck, FolderPlus, X, Search, ChevronDown, ChevronRight, Combine } 
 import { useToast } from '../../hooks/use-toast';
 
 import { useConfirm } from '../../hooks/useConfirm';
-import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
+import { CreatorFilter, matchesCreatorFilter } from '../shared/CreatorFilter';
+import { useCreatorFilters } from '../shared/useCreatorFilters';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import JahrFilter from '../shared/JahrFilter';
 import { statusLabel, statusSortwert } from '../shared/belegStatus';
@@ -31,7 +32,8 @@ const PurchaseOrdersPage = ({ apiClient }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   // Ersteller-Filter (Mehrfachauswahl), Vorbelegung = nur eigene Bestellungen
-  const [creatorFilters, setCreatorFilters] = useState(getDefaultCreatorFilters);
+  // Gemeinsam für alle fünf Belegübersichten, je Benutzer gemerkt (shared/useCreatorFilters).
+  const [creatorFilters, setCreatorFilters] = useCreatorFilters(users);
   const [expandedGroups, setExpandedGroups] = useState({});
   
   // Combine state

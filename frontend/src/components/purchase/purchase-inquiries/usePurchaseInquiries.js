@@ -5,7 +5,8 @@ import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
 import { validierungstext } from '../../../utils/apiClient';
 import { ladefehler } from '../../../utils/ladefehler';
-import { getDefaultCreatorFilters, matchesCreatorFilter } from '../../shared/CreatorFilter';
+import { matchesCreatorFilter } from '../../shared/CreatorFilter';
+import { useCreatorFilters } from '../../shared/useCreatorFilters';
 import { positionenZumSpeichern, staffelnFuersFormular } from './positionenZumSpeichern';
 import { createPropertyResolver } from '../../../utils/propertyResolver';
 /**
@@ -70,7 +71,8 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   // Ersteller-Filter (Mehrfachauswahl), Vorbelegung = nur eigene Anfragen
-  const [creatorFilters, setCreatorFilters] = useState(getDefaultCreatorFilters);
+  // Gemeinsam für alle fünf Belegübersichten, je Benutzer gemerkt (shared/useCreatorFilters).
+  const [creatorFilters, setCreatorFilters] = useCreatorFilters(users);
 
   // Form
   const [selectedCustomer, setSelectedCustomer] = useState('');
