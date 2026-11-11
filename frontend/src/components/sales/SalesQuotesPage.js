@@ -3,7 +3,8 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { FileText, CheckCircle, FolderPlus, Plus, X, Search, Combine, ChevronDown, ChevronRight } from 'lucide-react';
 import ViewRunningSheetModal from './quote/ViewRunningSheetModal';
 import QuoteFormView from './quote/form/QuoteFormView';
-import { CreatorFilter, getDefaultCreatorFilters, matchesCreatorFilter } from '../shared/CreatorFilter';
+import { CreatorFilter, matchesCreatorFilter } from '../shared/CreatorFilter';
+import { useCreatorFilters } from '../shared/useCreatorFilters';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 
 import { useConfirm } from '../../hooks/useConfirm';
@@ -52,7 +53,8 @@ const SalesQuotesPage = ({ apiClient }) => {
   const [combining, setCombining] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState({});
   // Ersteller-Filter (Mehrfachauswahl), Vorbelegung = nur eigene Angebote
-  const [creatorFilters, setCreatorFilters] = useState(getDefaultCreatorFilters);
+  // Gemeinsam für alle fünf Belegübersichten, je Benutzer gemerkt (shared/useCreatorFilters).
+  const [creatorFilters, setCreatorFilters] = useCreatorFilters(users);
 
   // Der Jahresfilter geht an den **Server** (AUDIT.md #41): ohne ihn kommen
   // nur die 2.000 neuesten Belege an, und die Suche in dieser Tabelle findet

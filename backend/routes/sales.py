@@ -62,6 +62,12 @@ from utils.pricing import (bestellsumme, calculate_item_total, effective_quantit
                           frachtbetrag, klischee_fuer_bestellung, recalculate_totals)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 from utils.liefertermine import kopffelder_der_termine
+# Laufzettel-PDF: HTML und Dateiname stehen dort, weil auch die Pickliste
+# (`routes/logistics.py`) den Laufzettel darueber baut (CLAUDE.md 5.13).
+from .helpers.laufzettel_pdf import (
+    laufzettel_dateiname as _laufzettel_dateiname,
+    laufzettel_pdf_html,
+)
 
 router = APIRouter()
 
@@ -2839,23 +2845,8 @@ async def get_project_documents(project_number: str, current_user: User = Depend
 # RUNNING SHEET PDF ROUTES
 # ============================================================================
 
-async def laufzettel_pdf_html(db, sheet: dict) -> str:
-    """HTML des Laufzettel-PDFs (CLAUDE.md 5.13) - fuer beide Abrufwege.
-
-    Die Vorlage folgt der Word-Vorlage des Betreibers: schwarz-weiss, ohne
-    Logo und ohne Fusszeile, deshalb ohne Firmendaten. Was ueber den
-    Laufzettel hinaus darauf steht (Betreuer, NK, Bestellungen, Masse,
-    Lieferzeit, Klischee, Fracht), sucht `helpers/laufzettel_pdf` zusammen.
-    """
-    from services import pdf_service
-    from .helpers.laufzettel_pdf import laufzettel_pdf_kontext
-
-    kontext = await laufzettel_pdf_kontext(db, sheet)
-    return pdf_service.generate_running_sheet_html(sheet, kontext)
-
-
-def _laufzettel_dateiname(sheet: dict) -> str:
-    return f"Laufzettel_{sheet.get('quote_number') or sheet.get('id', 'unknown')}.pdf"
+# HTML und Dateiname: `helpers/laufzettel_pdf` (oben importiert), denselben
+# Weg nimmt die Pickliste (`routes/logistics.py`).
 
 
 @router.get("/running-sheets/{sheet_id}/pdf")
