@@ -371,6 +371,46 @@ def bestellsumme(items: list, multipliers: dict = None) -> float:
                  + sum_cliche(positionen, multipliers), 2)
 
 
+def positiver_betrag(wert):
+    """``wert`` als Zahl > 0, sonst ``None`` - auch fuer Text, Wahrheitswerte
+    und NaN, ohne Ausnahme."""
+    if isinstance(wert, bool) or wert is None:
+        return None
+    try:
+        zahl = float(wert)
+    except (TypeError, ValueError):
+        return None
+    return zahl if zahl > 0 and zahl != float("inf") else None
+
+
+def klischee_fuer_bestellung(position: dict) -> tuple:
+    """Klischeekosten einer Bestellposition aus der Angebotsposition:
+    ``(betrag, pruefen)`` (seit 2026-11-11, CLAUDE.md 5.4).
+
+    Am Angebot ist ``cliche_costs`` der **Kundenbetrag** (beim Weg ueber die
+    Einkaufsanfrage nach ``cliche_cost_rounding`` aufgerundet, danach von Hand
+    aenderbar); der Betrag des Lieferanten steht ungerundet in
+    ``cliche_costs_original``. Die Bestellung geht an den Lieferanten und
+    rechnet mit dem **Einkauf**:
+
+    * ``cliche_costs_original`` > 0 -> dieser Betrag, auch wenn der
+      Kundenbetrag 0 oder leer ist;
+    * sonst und Kundenbetrag > 0 -> ``None`` und ``pruefen`` (der Einkauf ist
+      nicht bekannt; die Bestell-Detailseite zeigt "Klischee EK pruefen");
+    * sonst wie bisher: der Wert der Angebotsposition, ohne Kennzeichen.
+
+    Vorher trug die Bestellung den Kundenbetrag - auf der Detailseite, in
+    ``total_amount`` und als Klischeezeile auf dem Bestell-PDF.
+    """
+    position = position if isinstance(position, dict) else {}
+    einkauf = positiver_betrag(position.get("cliche_costs_original"))
+    if einkauf is not None:
+        return einkauf, False
+    if positiver_betrag(position.get("cliche_costs")) is not None:
+        return None, True
+    return position.get("cliche_costs"), False
+
+
 def bestellsummen(items: list, multipliers: dict = None, steuerfrei: bool = False) -> tuple:
     """``(netto, satz, steuer, brutto)`` des Bestell-PDFs (CLAUDE.md 5.5g).
 

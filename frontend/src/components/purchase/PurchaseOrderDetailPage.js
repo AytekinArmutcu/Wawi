@@ -22,6 +22,7 @@ import { loadTemplateSchema } from '../shared/templateSchema';
 import { usePrintFiles } from '../shared/usePrintFiles';
 import { buildDecoratableFields } from '../shared/decorationFields';
 import { sumCliche } from '../../utils/clicheCosts';
+import { klischeeEkRueckfrage, klischeeGeprueft } from '../../utils/klischeeEk';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
@@ -212,6 +213,9 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   const updateItem = (index, field, value) => {
     const items = [...(editForm.items || [])];
     items[index] = { ...items[index], [field]: value };
+    // Wer das Klischee einträgt (auch 0), hat den Einkauf geprüft: der
+    // Hinweis „Klischee EK prüfen“ geht mit dem Speichern weg (§5.4).
+    if (field === 'cliche_costs') items[index] = klischeeGeprueft(items[index]);
 
     if (field === 'quantity' || field === 'price_per_1000' || field === 'purchase_price_per_1000') {
       const qty = field === 'quantity' ? (parseInt(value) || 0) : (parseInt(items[index].quantity) || 0);
@@ -261,9 +265,12 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
    * steht deshalb auch in der Rückfrage, sonst käme die AB unangekündigt.
    */
   const markAsOrdered = async () => {
+    // Nicht gesperrt, aber angesagt: Positionen ohne geprüften Klischee-Einkauf.
+    const klischeeHinweis = klischeeEkRueckfrage(order.items);
     if (!(await confirm(
       `Bestellung ${order.order_number} als bestellt markieren? `
       + 'Dazu wird die Auftragsbestätigung für den Kunden erzeugt.'
+      + (klischeeHinweis ? `\n\n${klischeeHinweis}` : '')
     ))) return;
     setMarkingOrdered(true);
     try {

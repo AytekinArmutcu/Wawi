@@ -56,7 +56,7 @@ from .helpers import (
     user_has_permission,
 )
 from utils.pricing import (bestellsumme, calculate_item_total, effective_quantity,
-                          frachtbetrag, recalculate_totals)
+                          frachtbetrag, klischee_fuer_bestellung, recalculate_totals)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 from utils.liefertermine import kopffelder_der_termine
 
@@ -2583,6 +2583,17 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         processed_item.pop("variants", None)
         processed_item.pop("staffed_prices", None)
 
+        # Klischee: die Bestellung rechnet mit dem **Einkauf**, nicht mit dem
+        # Kundenbetrag des Angebots (seit 2026-11-11, CLAUDE.md 5.4). Ist er
+        # unbekannt, bleibt der Betrag leer und die Position traegt den
+        # Hinweis "Klischee EK pruefen".
+        klischee, pruefen = klischee_fuer_bestellung(item)
+        processed_item["cliche_costs"] = klischee
+        if pruefen:
+            processed_item["cliche_ek_pruefen"] = True
+        else:
+            processed_item.pop("cliche_ek_pruefen", None)
+
         processed_items.append(processed_item)
 
     # In der Reihenfolge des Angebots sortieren (Fehlmengen-Positionen wurden
@@ -2658,7 +2669,8 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             **_herkunft_der_bestellung(quote),
         }
         await db.purchase_orders.insert_one(order)
-        created_orders.append({"order_id": order["id"], "order_number": order_number})
+        created_orders.append({"order_id": order["id"], "order_number": order_number,
+                               "_items": processed_items})
     else:
         # Multiple suppliers → split into multiple orders
         sub_index = 0
@@ -2692,12 +2704,23 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                 **_herkunft_der_bestellung(quote),
             }
             await db.purchase_orders.insert_one(order)
-            created_orders.append({"order_id": order["id"], "order_number": sub_order_number, "supplier_name": supplier_name or "Ohne Lieferant"})
+            created_orders.append({"order_id": order["id"], "order_number": sub_order_number, "supplier_name": supplier_name or "Ohne Lieferant", "_items": items_for_supplier})
     
     # Das Angebot bleibt hier "Freigegeben": angelegt ist erst ein
     # Bestellentwurf. "Bestellt" wird es, wenn eine der Bestellungen wirklich
     # bestellt ist (`purchase.py`, Statuswechsel auf `ordered`). Vorher stand
     # das Angebot auf "Bestellt", waehrend beim Lieferanten noch nichts lag.
+
+    # Positionen, deren Klischee-Einkauf nicht bekannt ist - die Detailseite
+    # des Angebots meldet sie (wie `skipped_stock_items`).
+    cliche_ek_offen = [
+        {"order_number": eintrag["order_number"],
+         "position_number": pos.get("position_number"),
+         "article_name": pos.get("article_name")}
+        for eintrag in created_orders
+        for pos in eintrag.pop("_items")
+        if pos.get("cliche_ek_pruefen")
+    ]
 
     if len(created_orders) == 1:
         result = {"message": "Quote converted to purchase order", "order_id": created_orders[0]["order_id"], "order_number": created_orders[0]["order_number"]}
@@ -2715,6 +2738,9 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         if fehlt:
             hinweis += f", {fehlt} Stk. fehlten und wurden mitbestellt"
         result["message"] += hinweis
+    # Ebenso nur, wenn es etwas zu melden gibt.
+    if cliche_ek_offen:
+        result["cliche_ek_offen"] = cliche_ek_offen
     return result
 
 
