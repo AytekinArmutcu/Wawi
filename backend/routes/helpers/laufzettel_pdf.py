@@ -263,3 +263,26 @@ def _zahl(wert) -> float:
         return float(wert or 0)
     except (TypeError, ValueError):
         return 0.0
+
+
+async def laufzettel_pdf_html(db, sheet: dict) -> str:
+    """HTML des Laufzettel-PDFs (CLAUDE.md 5.13) - fuer alle Abrufwege.
+
+    Die Vorlage folgt der Word-Vorlage des Betreibers: schwarz-weiss, ohne
+    Logo und ohne Fusszeile, deshalb ohne Firmendaten. Was ueber den
+    Laufzettel hinaus darauf steht (Betreuer, NK, Bestellungen, Masse,
+    Lieferzeit, Klischee, Fracht), sucht `laufzettel_pdf_kontext` zusammen.
+
+    Liegt seit 2026-11-11 hier statt in `routes/sales.py`: auch die Pickliste
+    (`routes/logistics.py`, Modul `logistics`) baut den Laufzettel darueber,
+    ohne ein zweites Layout und ohne Import quer zwischen den Fachroutern.
+    """
+    from services import pdf_service
+
+    kontext = await laufzettel_pdf_kontext(db, sheet)
+    return pdf_service.generate_running_sheet_html(sheet, kontext)
+
+
+def laufzettel_dateiname(sheet: dict) -> str:
+    """Dateiname des Laufzettel-PDFs, gleich fuer alle Abrufwege."""
+    return f"Laufzettel_{sheet.get('quote_number') or sheet.get('id', 'unknown')}.pdf"

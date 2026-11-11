@@ -39,6 +39,7 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 
 - Rechnungen: Daten als Datum, Kundenname an Storno und Schlussrechnung, Schlussrechnung mit Fracht, Klischee und Belegkopf – 2026-11-10
+- Ersteller-Filter gemerkt für alle fünf Belegübersichten, Laufzettel-Knopf der Pickliste über den Logistik-Router – 2026-11-11
 
 ## Oktober 2026
 
