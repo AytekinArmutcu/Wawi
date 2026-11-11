@@ -231,6 +231,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
 | `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
 | `StaffelmengenFeld.jsx` | Staffelmengen einer Position: Eingabe in Tausend, gespeichert in Stück, erste Zeile = Menge (§5.1b) | `InquiryPositionForm` (Verkaufsanfrage), `purchase-inquiries/InquiryPositionCard` (Einkaufsanfrage) |
+| `useCreatorFilters.js` | Ersteller-Filter der Belegübersichten, gemeinsam und je Benutzer gemerkt (siehe unten) | Verkaufsanfragen, Angebote, AB, Einkaufsanfragen, Bestellungen |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
 nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
@@ -254,6 +255,21 @@ neueste zuerst", Rechnungen nach Rechnungsdatum, das Mahnwesen „am längsten
   „Logistik" (erledigt erst, wenn alle Positionen raus sind). „Produkt / Maße",
   „Toleranz" und „Muster" gehören zur einzelnen Position und bleiben
   absichtlich unsortierbar.
+
+**Der Ersteller-Filter bleibt stehen** (seit 2026-11-11). Verkaufsanfragen,
+Angebote, AB, Einkaufsanfragen und Bestellungen teilen sich **eine** Auswahl
+(`shared/useCreatorFilters`, Rückgabe wie `useState`). Vorher setzte jede Liste
+sie bei jedem Öffnen auf „nur meine“ zurück.
+- Gemerkt im `localStorage` unter `wawi.erstellerFilter.<userId>` als
+  JSON-Array von User-IDs; `[]` ist „Alle Ersteller“ und wird so gemerkt.
+- Kein oder unlesbarer Eintrag: die Vorgabe wie bisher, nur der eigene
+  (`getDefaultCreatorFilters`). Ohne Speicher läuft die Seite weiter, nur ohne
+  Gedächtnis – es ist eine Bequemlichkeit, keine Einstellung.
+- Ist die Nutzerliste geladen und nicht leer, fallen IDs heraus, die es nicht
+  mehr gibt (gelöschter Zugang); bleibt nichts, gilt „Alle Ersteller“. Sonst
+  filterte eine tote ID die Liste dauerhaft leer. Der Hook hängt dafür an den
+  IDs als Text, nicht am Array.
+- Tests: `shared/useCreatorFilters.test.js`.
 
 **Nicht sortierbar sind die kartenbasierten Listen** — Eingangsrechnungen
 (`IncomingInvoicesTab`), Warenausgang (`WarenAusgangTab`) und Kommissionierung
@@ -4410,12 +4426,34 @@ ein gültiges Ergebnis und kein Fehler.
 | `GET /order-confirmations/{id}/running-sheet` | dito, Modul `sales` |
 | `GET /invoices/{id}/running-sheet` | dito, Modul `accounting` |
 | `shared/LaufzettelKarte.jsx` | die aufklappbare Karte auf allen dreien |
+| `GET /packing-items/{id}/running-sheet/pdf` | das **PDF** zur Picklisten-Position, Modul `logistics` (seit 2026-11-11) |
 
 > **Je Fachrouter ein eigener Endpunkt**, nicht der vorhandene unter
 > `/running-sheets/`. Der hängt am Modul `sales`; wer nur Einkauf darf, sähe auf
 > der Bestellseite sonst ein 403 statt des Laufzettels. Dieselbe Überlegung wie
 > beim Versandprotokoll (§5.9a). Die Karte hat aus demselben Grund **keinen
 > PDF-Knopf** — der Laufzettel-Druck liegt in `sales`.
+>
+> **Die Pickliste druckt ihn selbst** (seit 2026-11-11). Ihr Knopf
+> „Laufzettel“ öffnete vorher `/running-sheets/…/pdf` aus `sales`: ohne
+> Laufzettel zum Angebot stand im neuen Tab rohes JSON („Running sheet not
+> found for this quote“), und wer nur Logistik darf, bekam ein 403.
+> - `GET /packing-items` trägt je Position `has_running_sheet`, beim Lesen
+>   abgeleitet: zuerst über das Angebot (`quote_id`), sonst über eine
+>   `running_sheet_id`, die es noch gibt. Ein später angelegter Laufzettel
+>   zählt sofort. Regel einmal in `helpers/laufzettel` (`laufzettel_der_positionen`
+>   für alle Positionen in zwei Zugriffen, `laufzettel_der_position` für den
+>   Abruf).
+> - `GET /packing-items/{id}/running-sheet/pdf` (Router `logistics`) baut das
+>   PDF über `helpers/laufzettel_pdf.laufzettel_pdf_html` – denselben Weg wie
+>   `sales.py`, der Helfer liegt deshalb dort statt in `sales.py` – und
+>   antwortet `inline`; ohne Laufzettel 404 „Zu dieser Position gibt es keinen
+>   Laufzettel.“
+> - `logistics/PacklistTab`: mit Laufzettel der Knopf wie bisher
+>   (`laufzettel-btn-{id}`), ohne ihn ausgegraut „Kein Laufzettel“
+>   (`laufzettel-fehlt-{id}`); ohne Vorgang kein Knopf. Fehlt das Feld (ältere
+>   Antwort), gilt er als aktiv.
+> - Tests: `tests/test_pickliste_laufzettel.py`, `logistics/PacklistTab.test.jsx`.
 
 **Neutrale Etiketten sind ein Kennzeichen, kein Text.** `neutral_labels` am
 Laufzettel trägt die Aussage, das Freitextfeld `labels` bleibt für alles
@@ -5030,6 +5068,10 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
     Position additiv `boxes` und `box_count`; `logistics/PacklistTab` zeigt
     sie unter der Zeile („10 × 1.000, 1 × 300 · 11 Boxen“,
     `packlist-boxes-{id}`).
+  - **Laufzettel je Position:** `GET /packing-items` trägt dazu
+    `has_running_sheet`; der Knopf „Laufzettel“ öffnet
+    `/packing-items/{id}/running-sheet/pdf` im Logistik-Router oder steht
+    ausgegraut da (§5.13, seit 2026-11-11).
   - Tests: `tests/test_pickliste_boxen.py` (Prüfung, Zuordnung gegen eine
     Attrappe, Vorlage, Sucher, API bis zum PDF-Text über PyPDF2),
     `tests/test_pdf_escaping.py::test_packliste`, `logistics/PacklistTab.test.jsx`.

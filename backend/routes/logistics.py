@@ -35,6 +35,7 @@ from .helpers import (
     uebersicht_filter,
     ab_position_zur_verpackung, ab_zur_verpackung, belegfracht, inline_pdf,
     lade_abs_zur_verpackung, lade_bestellpositionen, laufzettel_zu_beleg,
+    laufzettel_der_position, laufzettel_der_positionen,
     load_templates_for_items, rechnungsangaben,
 )
 from services.logistics_service import (
@@ -175,6 +176,10 @@ async def get_packing_items(
     Je Position additiv `boxes` und `box_count`: die Box-Zeilen der
     Lieferungen aus dem Produktionsplan, nur an der ursprünglichen Position
     (`logistics_service.boxen_der_positionen`, CLAUDE.md 5.5).
+
+    Dazu `has_running_sheet`: ob es zur Position einen Laufzettel gibt, beim
+    Lesen abgeleitet (`helpers.laufzettel_der_positionen`, CLAUDE.md 5.13) -
+    die Pickliste graut ihren Laufzettel-Knopf sonst aus.
     """
     db = get_db()
     query = {}
@@ -190,8 +195,10 @@ async def get_packing_items(
                              skip=skip, limit=limit)
     items = await _enrich_packing_items_with_shipping_info(items, db)
     boxen = await boxen_der_positionen(db, items)
+    laufzettel = await laufzettel_der_positionen(db, items)
     for item in items:
         item.update(boxen.get(item.get("id")) or {"boxes": [], "box_count": 0})
+        item["has_running_sheet"] = laufzettel.get(item.get("id"), False)
     return items
 
 
@@ -252,6 +259,34 @@ async def export_packing_list_pdf(current_user: User = Depends(get_current_user)
     # `inline` - der Browser zeigt das PDF im neuen Tab an, statt es in den
     # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
     return inline_pdf(pdf, f"Pickliste_{kontext['datum'].strftime('%Y%m%d')}.pdf")
+
+
+@router.get("/packing-items/{item_id}/running-sheet/pdf")
+async def get_packing_item_running_sheet_pdf(item_id: str,
+                                             current_user: User = Depends(get_current_user)):
+    """Der Laufzettel einer Picklisten-Position als PDF (seit 2026-11-11).
+
+    Ein eigener Abruf im Logistik-Router, nicht `/running-sheets/…/pdf` aus
+    `sales.py`: der haengt am Modul `sales`, und wer nur Logistik darf, bekam
+    im neuen Tab ein 403 (CLAUDE.md 5.13, je Fachrouter ein Endpunkt).
+    Gefunden wird der Laufzettel mit derselben Regel wie das Kennzeichen
+    `has_running_sheet` (`helpers.laufzettel_der_position`), gebaut ueber
+    denselben Weg wie dort (`laufzettel_pdf_html`), ausgeliefert `inline`.
+    """
+    from services import pdf_service
+    from .helpers.laufzettel_pdf import laufzettel_dateiname, laufzettel_pdf_html
+
+    db = get_db()
+    position = await db.packing_items.find_one(
+        {"id": item_id}, {"_id": 0, "id": 1, "quote_id": 1, "running_sheet_id": 1})
+    if not position:
+        raise HTTPException(status_code=404, detail="Position nicht gefunden")
+    sheet = await laufzettel_der_position(db, position)
+    if not sheet:
+        raise HTTPException(status_code=404, detail="Zu dieser Position gibt es keinen Laufzettel.")
+
+    pdf = pdf_service.generate_pdf_bytes(await laufzettel_pdf_html(db, sheet))
+    return inline_pdf(pdf, laufzettel_dateiname(sheet))
 
 
 @router.get("/packing-items/ready-for-freight")
