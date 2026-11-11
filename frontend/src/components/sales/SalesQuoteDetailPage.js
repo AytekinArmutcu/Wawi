@@ -18,7 +18,7 @@ import Versandprotokoll from '../shared/Versandprotokoll';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 import QuoteItemCard from './quote/QuoteItemCard';
-import { artikelWechsel } from './quote/artikelWechsel';
+import { artikelWechsel } from '../shared/artikelWechsel';
 import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import { recalcTotals as recalcQuoteTotals, frachtbetrag } from './quote/quoteTotals';

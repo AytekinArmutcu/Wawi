@@ -395,11 +395,12 @@ def test_einkaufsanfrage_zum_angebot_ergaenzt(daten):
 
 
 @pytest.mark.skipif(not MONGO_URL, reason="MONGO_URL fehlt")
-def test_einkaufsanfrage_ohne_variante_merkt_und_ergaenzt_nicht(daten):
-    """Ohne gewaehlten Artikel (Variante) laeuft auf diesem Weg kein
-    `_auto_link_articles`. Die Nummer gilt je Artikel - ohne Variante teilten
-    sich alle Groessen eines Produkts eine Nummer, und eine falsche stuende auf
-    Lieferschein und Gutschrift. Also weder merken noch einsetzen."""
+def test_einkaufsanfrage_ohne_variante_bekommt_artikel_und_nummer(daten):
+    """Ohne gewaehlten Artikel (Variante) blieb die Position auf diesem Weg bis
+    2026-11-12 ohne Artikel - und bekam nie eine gemerkte Nummer. Seitdem
+    laeuft `auto_link_articles` (CLAUDE.md 5.1b): die Position bekommt den
+    Artikel ihrer Spezifikation, die Nummer gilt je Artikel. Eine andere
+    Groesse ist ein anderer Artikel und bekommt sie nicht."""
     kunde, produkt, lieferant = _kunde(daten), daten.artikel(), daten.lieferant()
 
     def angebot_aus_ea(**felder):
@@ -413,17 +414,21 @@ def test_einkaufsanfrage_ohne_variante_merkt_und_ergaenzt_nicht(daten):
         return daten.lesen(f"/api/sales-quotes/{r.json()['quote_id']}")
 
     erstes = angebot_aus_ea()
-    assert not erstes["items"][0].get("variant_id")
-    # Nummer am Angebot nachgetragen (PUT merkt) - aber ohne Variante nicht.
+    assert erstes["items"][0].get("variant_id")
     erstes["items"][0]["customer_article_number"] = "EA-OHNE"
     r = daten.s.put(f"{BASE_URL}/api/sales-quotes/{erstes['id']}",
                     json={"items": erstes["items"]}, timeout=TIMEOUT)
     assert r.status_code == 200, r.text
-    assert _mongo().customer_article_numbers.count_documents({"customer_id": kunde["id"]}) == 0
+    assert _mongo().customer_article_numbers.count_documents({"customer_id": kunde["id"]}) == 1
 
-    # Zweites Angebot desselben Produkts (andere Groesse): bekommt nichts.
+    # Andere Groesse: anderer Artikel, keine Nummer.
     zweites = angebot_aus_ea(width=333)
+    assert zweites["items"][0]["variant_id"] != erstes["items"][0]["variant_id"]
     assert _nummern(zweites) == [None]
+    # Dieselbe Spezifikation: derselbe Artikel, die gemerkte Nummer.
+    drittes = angebot_aus_ea()
+    assert drittes["items"][0]["variant_id"] == erstes["items"][0]["variant_id"]
+    assert _nummern(drittes) == ["EA-OHNE"]
 
 
 def test_position_hinzufuegen_ergaenzt_und_merkt(daten):

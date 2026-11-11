@@ -21,9 +21,12 @@ from models import (
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
-from .helpers.kundenartikel import (KEIN_ARTIKEL, ergaenze_kunden_artikelnummern,
+from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
                                     merke_kunden_artikelnummern,
                                     nummern_nach_artikelwechsel)
+from .helpers.artikel_verknuepfung import (artikel_folgt_spezifikation,
+                                           auto_link_articles, ohne_produkt,
+                                           spez_geaendert)
 from .helpers import (
     hat_bestellung,
     kunden_artikelnummern_pruefen,
@@ -37,8 +40,7 @@ from .helpers import (
     generate_inquiry_number, generate_quote_number,
     prepare_inquiry_for_mongo, ensure_item_ids, generate_customer_number,
     generate_project_number,
-    generate_variant_property_hash, find_duplicate_variant,
-    generate_variant_article_number, load_cliche_multipliers,
+    load_cliche_multipliers,
     belegfracht, load_frei_haus_schwelle,
     adopt_inline_attachments, resolve_selected_print_files,
     filter_update, assert_status_transition,
@@ -86,183 +88,12 @@ def recalculate_quote_totals(items, quote_status=None, cliche_multipliers=None,
                               customer=customer, transport_costs=transport_costs)
 
 
-#: Die Felder einer Position, aus denen ihr Artikel (die Variante im Produkt)
-#: besteht. ``_auto_link_articles`` legt daraus einen neuen Artikel an, und
-#: ``_artikel_folgt_spezifikation`` erkennt daran eine geaenderte Position -
-#: beides immer ueber ``generate_variant_property_hash``, das
-#: ``template_id``/``template_version`` bewusst nicht hasht (CLAUDE.md 5.2).
-ARTIKEL_SPEZ_FELDER = (
-    "material", "material_thickness", "material_look",
-    "width", "length", "bottom_width", "bottom_fold",
-    "header_size", "side_pocket", "folds", "flap",
-    "print_sides", "color_count", "print_motif",
-    "compound_materials",
-    "template_id", "template_version", "template_values",
-)
-
-
-def _artikel_spez(item: dict) -> dict:
-    """Die Spezifikation einer Position, wie sie in ihren Artikel eingeht."""
-    return {k: item.get(k) for k in ARTIKEL_SPEZ_FELDER}
-
-
-async def _auto_link_articles(db, inquiry_dict: dict) -> dict:
-    """For each position that has an article_id, check if a matching variant exists
-    (fingerprint check). If yes, link it. If not, create a new variant with a 7-digit number."""
-    items = inquiry_dict.get("items", [])
-    if not items:
-        return inquiry_dict
-
-    # Cache articles to avoid repeated DB lookups
-    article_cache = {}
-
-    for item in items:
-        article_id = item.get("article_id")
-        if not article_id:
-            continue
-
-        # Lagerware ist per Definition an eine bestehende Variante gebunden –
-        # sie *ist* der Lagerartikel. Die Position trägt aber nicht zwingend die
-        # volle Spezifikation, der Fingerprint träfe also nie und es entstünde
-        # bei jedem Angebot eine neue Geistervariante. Danach stünde die Ware
-        # unter zwei `variant_id`s und `perform_lager_pick` fände nichts mehr.
-        if item.get("is_stock_item") and item.get("variant_id"):
-            continue
-
-        # Load article (from cache or DB)
-        if article_id not in article_cache:
-            article = await db.articles.find_one({"id": article_id}, {"_id": 0})
-            article_cache[article_id] = article
-        else:
-            article = article_cache[article_id]
-
-        if not article:
-            continue
-
-        # Build variant properties from the position
-        variant_props = _artikel_spez(item)
-
-        # If already linked to a variant, check if properties still match
-        if item.get("variant_id"):
-            existing_variants = article.get("variants", [])
-            linked_variant = None
-            for v in existing_variants:
-                if v.get("id") == item["variant_id"]:
-                    linked_variant = v
-                    break
-
-            if linked_variant:
-                # Compare fingerprints: current item props vs linked variant
-                current_hash = generate_variant_property_hash(variant_props)
-                linked_hash = generate_variant_property_hash(linked_variant)
-                if current_hash == linked_hash:
-                    # Properties unchanged – keep link, ensure name is set
-                    if not item.get("variant_number"):
-                        item["variant_number"] = linked_variant.get("article_number_7") or linked_variant.get("name")
-                    continue
-                # Properties changed! Clear variant_id so we re-check below
-                item.pop("variant_id", None)
-                item.pop("variant_number", None)
-
-        existing_variants = article.get("variants", [])
-        duplicate = find_duplicate_variant(existing_variants, variant_props)
-
-        if duplicate:
-            # Link existing variant
-            item["variant_id"] = duplicate.get("id")
-            item["variant_number"] = duplicate.get("article_number_7") or duplicate.get("name")
-        else:
-            # Create new variant
-            new_variant_id = str(uuid.uuid4())
-            art_number_7 = await generate_variant_article_number()
-            new_variant = {
-                **variant_props,
-                "id": new_variant_id,
-                "name": art_number_7,
-                "article_number_7": art_number_7,
-                "property_hash": generate_variant_property_hash(variant_props),
-            }
-            existing_variants.append(new_variant)
-            await db.articles.update_one(
-                {"id": article_id},
-                {"$set": {"variants": existing_variants}}
-            )
-            # Update cache
-            article_cache[article_id]["variants"] = existing_variants
-
-            item["variant_id"] = new_variant_id
-            item["variant_number"] = art_number_7
-
-    inquiry_dict["items"] = items
-    return inquiry_dict
-
-
-def _ohne_produkt(item: dict) -> bool:
-    article_id = item.get("article_id")
-    return not isinstance(article_id, str) or article_id.strip() in KEIN_ARTIKEL
-
-
-def _spez_geaendert(gespeichert: dict, neu: dict) -> bool:
-    """Hat dieses Speichern die Spezifikation der Position geaendert?
-
-    Ueber den Fingerprint, nicht Feld fuer Feld: ``"89"`` gegen ``89.0`` oder
-    ``""`` gegen ``None`` ist keine Aenderung. Ein anderes Produkt ist eine -
-    der gespeicherte Artikel gehoert dann zu einem anderen.
-    """
-    return (gespeichert.get("article_id") != neu.get("article_id")
-            or generate_variant_property_hash(_artikel_spez(gespeichert))
-            != generate_variant_property_hash(_artikel_spez(neu)))
-
-
-async def _artikel_folgt_spezifikation(db, items: list, gespeichert: list) -> list:
-    """``PUT /sales-quotes/{id}``: der Artikel einer Position folgt ihrer
-    Spezifikation - aber nur, wenn **dieses** Speichern sie geaendert hat
-    (seit 2026-11-12, CLAUDE.md 5.1b).
-
-    * Geaenderte Position mit echtem Produkt: ``_auto_link_articles``
-      verknuepft den passenden Artikel oder legt einen neuen an.
-    * Neu mitgeschickte Position (keine gespeicherte mit dieser ``id``) mit
-      Produkt und ohne ``variant_id``: verknuepft wie bei
-      ``POST /sales-quotes/{id}/items``.
-    * Unveraenderte Position: es gilt die **gespeicherte** Verknuepfung, auch
-      wenn der Browser einen veralteten Stand schickt und auch wenn die
-      Spezifikation schon nicht mehr zum Artikel passt (Altbestand) - eine
-      Notiz soll keinem Angebot eine andere Artikelnummer geben. Am Angebot
-      gibt es keine bewusste Artikelwahl.
-    * Lagerware nie (sie *ist* ihr Lagerartikel, CLAUDE.md 5.5c), Positionen
-      ohne Produkt nie.
-
-    Aendert die Positionen in ``items`` an Ort und Stelle. Liefert
-    ``(position, gespeicherte)`` je Position, deren Artikel gewechselt hat -
-    fuer die Kunden-Artikelnummer (``nummern_nach_artikelwechsel``).
-
-    Legt Artikel an: erst aufrufen, wenn alle Pruefungen durch sind.
-    """
-    alte = {p.get("id"): p for p in (gespeichert or [])
-            if isinstance(p, dict) and p.get("id")}
-    zu_verknuepfen = []
-    for item in items or []:
-        if not isinstance(item, dict) or _ohne_produkt(item):
-            continue
-        alt = alte.get(item.get("id")) if item.get("id") else None
-        if alt is None:
-            if not item.get("variant_id") and not item.get("is_stock_item"):
-                zu_verknuepfen.append(item)
-            continue
-        if item.get("is_stock_item") or alt.get("is_stock_item") or not _spez_geaendert(alt, item):
-            for feld in ("variant_id", "variant_number"):
-                if alt.get(feld) is None:
-                    item.pop(feld, None)
-                else:
-                    item[feld] = alt[feld]
-            continue
-        zu_verknuepfen.append(item)
-
-    if zu_verknuepfen:
-        await _auto_link_articles(db, {"items": zu_verknuepfen})
-    return [(item, alte[item["id"]]) for item in zu_verknuepfen
-            if item.get("id") in alte
-            and item.get("variant_id") != alte[item["id"]].get("variant_id")]
+# Die Bausteine "Artikel folgt der Spezifikation" stehen seit 2026-11-12 in
+# `helpers/artikel_verknuepfung.py` - Angebot, Bestellung und die Wege aus der
+# Einkaufsanfrage nutzen dieselben (CLAUDE.md 5.1b, 5.5d). Die alten Namen
+# bleiben hier erhalten.
+_auto_link_articles = auto_link_articles
+_artikel_folgt_spezifikation = artikel_folgt_spezifikation
 
 
 # ============================================================================
@@ -2540,6 +2371,9 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
 
     # Process items and apply selected individual properties
     processed_items = []
+    # Positionen, deren Spezifikation die Uebernahmen unten geaendert haben
+    # (seit 2026-11-12, CLAUDE.md 5.1b) - sie bekommen den passenden Artikel.
+    umverknuepfen = []
     for item in source_items:
         processed_item = dict(item)
         processed_item["id"] = str(uuid_module.uuid4())
@@ -2582,6 +2416,15 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                         processed_item["color_count"] = alt.get("color_count", processed_item.get("color_count"))
                     if alt.get("print_motif") is not None:
                         processed_item["print_motif"] = alt.get("print_motif", processed_item.get("print_motif"))
+
+        # Die Uebernahmen aus `selected_*` und den Alternativen koennen die
+        # Spezifikation aendern (die Oberflaeche schreibt diese Felder seit der
+        # Freigabe per PUT nicht mehr, per API geht es noch). Dann gehoert
+        # die Bestellposition zu einem anderen Artikel als die Angebots-
+        # position - sonst bleibt die `variant_id` des Angebots. Lagerware nie.
+        if (not item.get("is_stock_item") and not ohne_produkt(processed_item)
+                and spez_geaendert(item, processed_item)):
+            umverknuepfen.append(processed_item)
 
         # Remove alternatives and selection metadata from the order item
         keys_to_remove = [
@@ -2685,6 +2528,10 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             processed_item.pop("cliche_ek_pruefen", None)
 
         processed_items.append(processed_item)
+
+    # Erst nach allen Pruefungen: der Schritt legt Artikel im Produktstamm an.
+    if umverknuepfen:
+        await auto_link_articles(db, {"items": umverknuepfen})
 
     # In der Reihenfolge des Angebots sortieren (Fehlmengen-Positionen wurden
     # hinten angehängt) und dann fortlaufend durchnummerieren. Wird Lagerware

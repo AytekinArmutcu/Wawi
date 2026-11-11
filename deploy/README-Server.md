@@ -413,6 +413,7 @@ Die derzeit relevanten:
 | `repair_klischee_bestellungen` | Klischee offener Bestellungen (Entwurf, offen) aus einem Angebot auf den **Einkauf** setzen statt den Kundenbetrag des Angebots, `total_amount` neu (CLAUDE.md §5.4, 2026-11-11). Ohne bekannten Einkauf bleibt der Betrag und die Position bekommt den Hinweis „Klischee EK prüfen“; abgeschickte Bestellungen werden nur aufgelistet. **Ohne `--apply` wird nur aufgelistet** | mittel — offene Bestellungen gehen sonst mit dem aufgerundeten Kundenbetrag als Klischeezeile an den Lieferanten |
 | `migrate_projektnummern` | Projektnummer an Einkaufsanfragen, Angeboten, Bestellungen und ABs nachtragen, die bis 2026-10-13 ohne entstanden (direkte Einkaufsanfrage, Schnellanlage, Nachbestellen; CLAUDE.md §5.3). Aus dem verknüpften Beleg, sonst eine neue Nummer; eine AB ohne Bestellung und Angebot wird nur gemeldet. **Ohne `--apply` wird nur aufgelistet** | mittel — ohne sie fehlt der Vorgangsstand an alten Einkaufsbelegen, die Statuspille zeigt dort nur den Belegstatus |
 | `migrate_kunden_artikelnummern` | Gemerkte Kunden-Artikelnummern (CLAUDE.md §5.15, 2026-11-11) aus bestehenden Angeboten und ABs vorbefüllen: je Kunde und Artikel (nur mit Variante) die Nummer des jüngsten Belegs; widersprüchliche Nummern werden gemeldet, schon gemerkte bleiben, Positionen ohne Produkt oder Variante werden nur gezählt („nicht übernommen“). **Ohne `--apply` wird nur aufgelistet** | niedrig — ohne sie füllt sich der Speicher erst beim nächsten Speichern eines Angebots oder einer AB mit Nummer |
+| `pruefe_artikelverknuepfung` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.1b, §5.5d, 2026-11-12): listet Belegpositionen, deren Artikel nicht (mehr) zu ihrer Spezifikation passt, Verpackungspositionen mit anderem Artikel als ihre Bestellposition und **gemischte Lagerzeilen**. Exit-Code 1, wenn etwas auffällt | mittel — vor dem Update konnte Ware unter dem Artikel einer alten Spezifikation ins Lager laufen; die Lagerzeilen im Regal prüfen |
 
 > `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
 > ausdrücklich stehen und listet sie am Ende auf. Sie zu löschen wäre Sache des
@@ -475,6 +476,30 @@ Die derzeit relevanten:
 > ```bash
 > docker exec wawi_backend python -m scripts.migrate_rechnungsdaten
 > docker exec wawi_backend python -m scripts.migrate_rechnungsdaten --apply
+> ```
+
+> **`pruefe_artikelverknuepfung` ändert nichts** – es gibt keinen Schreibmodus,
+> und keine automatische Reparatur. Bis 2026-11-12 folgte der Artikel einer
+> geänderten Spezifikation weder am Angebot noch an der Bestellung, und der
+> Wareneingang kopiert den Artikel der Bestellposition ins Lager. Die Listen:
+>
+> * **Belege** (Angebote, ABs, Bestellungen): `passt_nicht` – die Position
+>   trägt einen Artikel mit anderer Spezifikation; `variante_fehlt` – den
+>   Artikel oder das Produkt gibt es nicht mehr. Bei Bestellungen steht dabei,
+>   ob schon Ware hängt. Ein Speichern mit geänderter Spezifikation verknüpft
+>   neu; an Positionen mit Ware geht das nicht mehr (409), dort entscheidet
+>   der Einkauf.
+> * **Verpackungspositionen** mit anderem Artikel als ihre Bestellposition,
+>   oder aus einer Bestellposition, die nicht zu ihrem Artikel passt;
+>   „IM LAGER“ heißt: liegt im Lagerbestand.
+> * **Gemischte Lagerzeilen** – die wichtigste Liste: unter einer
+>   Artikelnummer liegen Lose aus Bestellungen mit verschiedener
+>   Spezifikation, oder die Ware passt nicht zum Artikel. Diese Zeilen **im
+>   Regal prüfen** und den Bestand von Hand richtigstellen (Menge korrigieren,
+>   neu einbuchen).
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.pruefe_artikelverknuepfung
 > ```
 
 Auf einem **frisch aufgesetzten** Server mit leerer Datenbank gibt es nichts zu

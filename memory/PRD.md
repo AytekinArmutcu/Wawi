@@ -42,6 +42,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Klischee in der Bestellung: Einkauf statt Kundenbetrag, Hinweis „Klischee EK prüfen“ – 2026-11-11
 - Kunden-Artikelnummer je Kunde und Artikel gemerkt – 2026-11-11
 - Angebot: der Artikel folgt der geänderten Spezifikation – 2026-11-12
+- Bestellung und Einkaufsanfrage: der Artikel folgt der Spezifikation, Sperre bei Ware, Prüfskript – 2026-11-12
 
 ## Oktober 2026
 

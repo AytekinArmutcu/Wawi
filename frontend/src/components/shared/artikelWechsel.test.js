@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { artikelWechsel } from './artikelWechsel';
+import { artikelWechsel, artikelWechselBestellung } from './artikelWechsel';
 
 // CLAUDE.md §5.1b (2026-11-12): nach dem Speichern meldet die Detailseite
 // jede Position, deren Artikel der Spezifikation gefolgt ist.
@@ -28,5 +28,25 @@ describe('artikelWechsel', () => {
     expect(artikelWechsel([{ position_number: 1, variant_number: '1' }],
       [{ position_number: 1, variant_number: '2' }])).toEqual([]);
     expect(artikelWechsel(undefined, null)).toEqual([]);
+  });
+});
+
+describe('artikelWechselBestellung', () => {
+  const vorher = [pos('a', 1, '1111111')];
+  const nachher = [pos('a', 1, '2222222')];
+
+  it('bittet bei einer bestellten Bestellung, sie erneut zu senden', () => {
+    ['ordered', 'delivered', 'completed'].forEach((status) => {
+      expect(artikelWechselBestellung(vorher, nachher, status)).toEqual([
+        'Position 1: Spezifikation geändert – Artikel jetzt 2222222.',
+        'Bitte die Bestellung erneut an den Lieferanten senden.',
+      ]);
+    });
+  });
+
+  it('nicht im Entwurf und nicht ohne Wechsel', () => {
+    expect(artikelWechselBestellung(vorher, nachher, 'draft'))
+      .toEqual(['Position 1: Spezifikation geändert – Artikel jetzt 2222222.']);
+    expect(artikelWechselBestellung(vorher, vorher, 'ordered')).toEqual([]);
   });
 });

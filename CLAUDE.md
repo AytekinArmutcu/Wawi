@@ -396,11 +396,29 @@ Wahl „Original“ bzw. `primary` ändert nichts. `approve` selbst fasst die
 Positionen nicht an.
 
 Die Detailseite meldet nach dem Speichern im Erfolgs-Toast „Position N:
-Spezifikation geändert – Artikel jetzt 1234567.“ (`quote/artikelWechsel.js`,
+Spezifikation geändert – Artikel jetzt 1234567.“ (`shared/artikelWechsel.js`,
 Vergleich über die Positions-`id`) und lädt den Stand des Servers neu.
-Nicht betroffen: `PUT /order-confirmations/{id}`, `PUT /purchase-orders/{id}`.
+Nicht betroffen: `PUT /order-confirmations/{id}` – die AB ist das
+Kundendokument und folgt dem Angebot.
 Tests: `tests/test_angebot_artikel_folgt_spezifikation.py`,
-`quote/artikelWechsel.test.js`, `SalesQuoteDetailPage.test.js`.
+`shared/artikelWechsel.test.js`, `SalesQuoteDetailPage.test.js`.
+
+**Dieselben Bausteine an den übrigen Wegen** (seit 2026-11-12). Sie stehen in
+`routes/helpers/artikel_verknuepfung.py` (`ARTIKEL_SPEZ_FELDER`,
+`auto_link_articles`, `spez_geaendert`, `artikel_folgt_spezifikation`);
+`sales.py` behält die alten Namen `_auto_link_articles` und
+`_artikel_folgt_spezifikation`. Vorher blieb an diesen Wegen der Artikel
+stehen, wo die Spezifikation sich geändert hatte – und der Wareneingang
+kopiert die `variant_id` der Bestellposition ins Lager (§5.5a):
+
+| Weg | was passiert |
+|---|---|
+| Einkaufsanfrage → Angebot (`convert-to-quote`) | alle Positionen durch `auto_link_articles`, vor `ergaenze_kunden_artikelnummern`. Vorher blieb eine Position aus einer direkten Einkaufsanfrage ohne gewählten Artikel für immer ohne (und ohne gemerkte Kunden-Artikelnummer, §5.15); eine in der Anfrage geänderte Spezifikation behielt die alte `variant_id`. Positionen ohne Produkt (`unknown`) bleiben ohne |
+| Einkaufsanfrage → Bestellung aufs Lager (`convert-to-order`) | dito, nach allen Prüfungen und vor der Nummer. **Lagerware bleibt bei ihrem Artikel**: `is_stock_item` oder `(article_id, variant_id)` ist ein Lagerware-Stammsatz (`purchase._lagerware_positionen`) – die Einkaufsanfrage kennt `is_stock_item` nicht, und „Nachbestellen“ belegt etwa die Farbanzahl mit „0“ vor; ein neuer Artikel stünde im Lager neben der Lagerware |
+| Angebot → Bestellung (`convert-to-purchase-order`) | ändern die Übernahmen aus `selected_*`/`selected_*_alt` die Spezifikation (die Oberfläche schreibt sie nicht mehr, per API geht es), bekommt die Bestellposition den passenden Artikel; sonst bleibt die `variant_id` des Angebots. Lagerware nie |
+| `PUT /purchase-orders/{id}` | §5.5d, „Der Artikel folgt der Spezifikation“ |
+
+Tests: `tests/test_bestellung_artikel_verknuepfung.py`.
 
 Die Direktanlage geht, weil **kein** Folgeschritt auf `sales_inquiries` zugreift —
 Freigabe, PDF, E-Mail, AB und Bestellung kommen ohne Anfrage aus. Zu beachten:
@@ -1385,6 +1403,11 @@ aus der URL genommen, sonst käme der Dialog bei jedem Reload wieder.
   Preis und Anhänge bleiben bearbeitbar: die gehören zum Kundenauftrag, nicht
   zum Produkt. Gepflegt wird die Spezifikation über den Artikel
   (Stammdaten → Produkte) bzw. den Lagerware-Stammsatz.
+- **An der Bestellung ebenso** (seit 2026-11-12): eine Position mit
+  `is_stock_item` oder `is_stock_shortfall` zeigt auf der Bestell-Detailseite
+  (`OrderItemCard`) die Spezifikation auch im Bearbeiten-Modus nur an, mit dem
+  Hinweis „Lagerware: Spezifikation wird am Artikel gepflegt.“; der Server
+  lehnt eine geänderte Spezifikation mit 409 ab (§5.5d).
 
 ### 5.5d Bestellung abschicken: „Bestellt" vor dem PDF
 
@@ -1456,6 +1479,60 @@ verloren ihre Bestellung, `find_confirmation_for_order` und
   AB, Verpackungspositionen und Lieferscheinen. `Testdaten.aufraeumen` ruft es
   für jede abgelehnte Bestellung auf. Eigene Teardowns rufen es nach dem
   API-Löschen auf (§8).
+
+**Der Artikel folgt der Spezifikation** (seit 2026-11-12, mit dem Betreiber
+abgestimmt). `PUT /purchase-orders/{id}` verknüpfte bis dahin nie neu: eine
+auf der Detailseite geänderte Breite behielt die Artikelnummer der alten,
+das Bestell-PDF druckte sie (die Lieferanten ordnen darüber zu), und der
+Wareneingang buchte die Ware unter dem alten Artikel ins Lager (§5.5a).
+Jetzt (`purchase._spezifikation_der_bestellung`, Regel wie am Angebot, §5.1b):
+
+- **Nur Positionen, deren Spezifikation dieses Speichern geändert hat**
+  (`spez_geaendert`, Fingerprint). Zugeordnet wird die gespeicherte Position
+  wie in `bewahre_serverfelder` – über die `id`, ohne ID über die eindeutige
+  Positionsnummer; die Funktion liefert die Zuordnung dafür über
+  `zuordnung=`. Unveränderte Positionen behalten die **gespeicherte**
+  `variant_id`/`variant_number`, ein veralteter Stand aus dem Browser zählt
+  nicht – eine bewusste Artikelwahl gibt es an der Bestellung nicht. Eine neu
+  mitgeschickte Position mit Produkt, ohne `variant_id` und keine Lagerware
+  wird verknüpft.
+- **409, nichts geschrieben, kein Artikel angelegt**, wenn die Spezifikation
+  geändert ist und …
+
+  | Fall | Meldung (Beispiel) |
+  |---|---|
+  | an der Position hängt Ware: ein Feld aus `_POSITION_MIT_WARE` an der gespeicherten Position (`_ware_an_der_position`, dieselbe Benennung wie `_ware_an_der_bestellung`) oder eine Verpackungsposition mit `purchase_order_id` + `position_number` (ein Zugriff) | „Position 2: Die Spezifikation lässt sich nicht mehr ändern – zu dieser Position ist bereits Ware erfasst (Wareneingang). Mengen, Preise und Notizen bleiben änderbar.“ |
+  | Lagerware (`is_stock_item` oder `is_stock_shortfall`, gespeichert oder mitgeschickt) | „Position N: Lagerware – die Spezifikation wird am Artikel gepflegt (Stammdaten → Produkte).“ |
+  | die Bestellung ist in einer Sammelbestellung aufgegangen (`merged`/`merged_into`) | „… – die Bestellung ist in der Sammelbestellung BEST-… aufgegangen.“ |
+
+  Mengen, Preise, Klischee, Lieferzeit und Notizen bleiben an solchen
+  Positionen änderbar. Sonst wird neu verknüpft, **auch im Status
+  „Bestellt“**, solange keine Ware hängt.
+- **Erst geprüft, dann verknüpft:** die Prüfung steht nach
+  `bewahre_serverfelder`, `auto_link_articles` direkt vor dem Schreiben,
+  innerhalb der AB-Sperre – ein abgelehntes `PUT` legt keinen Artikel an.
+  Der Nettobetrag hängt nicht am Artikel.
+- **Die AB wird nicht angefasst**, `PUT /order-confirmations` bleibt
+  unverändert: sie ist das Kundendokument und folgt dem Angebot. AB und
+  Bestellung können danach verschiedene Artikel tragen (die Bestellung den
+  der geänderten Ausführung).
+- Die Kunden-Artikelnummer spielt an der Bestellung keine Rolle.
+- **Oberfläche** (`purchase-order-detail/OrderItemCard`): an einer Position
+  mit Ware (`received_quantity`, `sent_to_logistics`, `delivered_quantity`,
+  `deliveries`, `sample_quantity`) ist die Spezifikation im Bearbeiten-Modus
+  nur lesbar, mit „Spezifikation gesperrt: zu dieser Position ist bereits
+  Ware erfasst.“ (`spez-gesperrt-{index}`); Lagerware siehe §5.5c
+  (`spez-lagerware-{index}`). Der Server bleibt maßgeblich (er kennt auch die
+  Verpackungspositionen), seine Meldung steht im Fehler-Toast. Nach dem
+  Speichern übernimmt die Seite den Stand des Servers und meldet wie das
+  Angebot „Position N: Spezifikation geändert – Artikel jetzt 1234567.“
+  (`shared/artikelWechsel.artikelWechselBestellung`), ab „Bestellt“ dazu
+  „Bitte die Bestellung erneut an den Lieferanten senden.“
+- **Altbestand prüfen:** `python -m scripts.pruefe_artikelverknuepfung`
+  (liest nur, deploy/README-Server.md 8b).
+
+Tests: `tests/test_bestellung_artikel_verknuepfung.py`,
+`purchase-order-detail/OrderItemCard.test.jsx`, `shared/artikelWechsel.test.js`.
 
 ### 5.5e Woran die Auftragsbestätigung hängt
 
@@ -4875,11 +4952,12 @@ Pflegemaske, ohne eigenen Endpunkt. Regeln einmal in
   ist der harmlose Fall, eine falsche nicht. Unique-Index
   `customer_article_number_key` (`server.py`), eine gleichzeitige Erstanlage
   wird zum Update. `updated_by` ist die Nutzer-ID (§5.11).
-- **Einkaufsanfrage → Angebot** ruft kein `_auto_link_articles`: die Variante
-  ist die der Einkaufsposition (aus der Verkaufsanfrage übernommen oder im
-  Formular gewählt). **Folge:** Angebote aus einer direkten Einkaufsanfrage
-  ohne gewählten Artikel bekommen keine gemerkte Nummer, und eine dort
-  nachgetragene wird nicht gemerkt.
+- **Einkaufsanfrage → Angebot** verknüpft seit 2026-11-12 jede Position mit
+  dem Artikel ihrer Spezifikation (`auto_link_articles`, §5.1b), **vor** dem
+  Ergänzen. Auch eine Position aus einer direkten Einkaufsanfrage ohne
+  gewählten Artikel bekommt so einen, die gemerkte Nummer wird ergänzt und
+  eine dort nachgetragene gemerkt. Vorher blieb sie ohne Variante und damit
+  ohne Nummer. Ohne Variante bleiben nur Positionen ohne Produkt.
 - **Duplizieren mit Kundenwechsel** (`quote/form/kundenArtikelnummer.js`):
   `positionFromQuoteItem` merkt sich die übernommene Nummer, beim Wechsel auf
   einen anderen Kunden (`selectCustomer`, Schnellanlage eines Interessenten)
@@ -4900,7 +4978,7 @@ Pflegemaske, ohne eigenen Endpunkt. Regeln einmal in
 
 Tests: `tests/test_kunden_artikelnummer_merken.py` (Helfer gegen Attrappe und
 Wegwerf-Datenbank samt Wettlauf, ohne Variante weder Lesen noch Schreiben,
-alle Wege über die API samt Einkaufsanfrage ohne Variante, Auskunft und
+alle Wege über die API samt Einkaufsanfrage ohne gewählten Artikel, Auskunft und
 Löschen, Sucher über die Wege), `tests/test_migrate_kunden_artikelnummern.py`,
 `sales/quote/form/kundenArtikelnummer.test.jsx`,
 `sales/quote/form/QuotePositionForm.test.jsx`.
