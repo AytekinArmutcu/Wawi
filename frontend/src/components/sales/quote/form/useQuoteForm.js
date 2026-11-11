@@ -7,6 +7,7 @@ import { recalcTotals, calcItemTotalFromVariants } from '../quoteTotals';
 import { taxFactorForCustomer, taxLabelForCustomer } from '../../../../utils/taxRate';
 import { waehlbareKunden } from '../../../../utils/kundenAuswahl';
 import { ladefehler } from '../../../../utils/ladefehler';
+import { mitVorlagenNummer, ohneVorlagenNummern } from './kundenArtikelnummer';
 
 /**
  * Angebot direkt anlegen — ohne vorherige Verkaufs- oder Einkaufsanfrage.
@@ -140,7 +141,9 @@ const positionFromQuoteItem = (item, index) => {
     unit_price: _up, total_price: _tp, ...rest
   } = item;
 
-  return {
+  // Die übernommene Kunden-Artikelnummer gehört dem Kunden der Vorlage –
+  // beim Kundenwechsel geht sie wieder (`ohneVorlagenNummern`).
+  return mitVorlagenNummer({
     ...base,
     ...rest,
     _uid: crypto.randomUUID(),
@@ -150,7 +153,7 @@ const positionFromQuoteItem = (item, index) => {
     variants: (item.variants || []).map(({ id: _vid, ...variant }) => ({ ...variant })),
     attachments: item.attachments || [],
     template_values: item.template_values || {},
-  };
+  });
 };
 
 export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom, stockArticleId }) {
@@ -490,7 +493,17 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       || c.email?.toLowerCase().includes(term));
   };
 
+  /**
+   * Beim Duplizieren auf einen anderen Kunden die aus der Vorlage übernommenen
+   * Kunden-Artikelnummern leeren – sonst merkte der Server die Nummer des
+   * alten Kunden für den neuen. Selbst eingetippte bleiben.
+   */
+  const kundenArtikelnummernFuer = (customerId) => {
+    if (sourceQuote && customerId !== sourceQuote.customer_id) patchItems(ohneVorlagenNummern);
+  };
+
   const selectCustomer = (customer) => {
+    kundenArtikelnummernFuer(customer.id);
     setSelectedCustomer(customer.id);
     setCustomerSearchTerm(customer.id ? (customer.company || `${customer.first_name} ${customer.last_name}`) : '');
     setShowCustomerDropdown(false);
@@ -501,6 +514,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       const res = await apiClient.post('/customers/quick-create', { company: customerSearchTerm.trim() });
       const newCustomer = res.data;
       setCustomers((prev) => [newCustomer, ...prev]);
+      kundenArtikelnummernFuer(newCustomer.id);
       setSelectedCustomer(newCustomer.id);
       setCustomerSearchTerm(newCustomer.company);
       setShowCustomerDropdown(false);
@@ -552,7 +566,11 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       toast({ title: 'Kunde fehlt', description: 'Bitte wählen Sie einen Kunden aus', variant: 'destructive' });
       return;
     }
-    const validPositions = form.items.filter((pos) => pos.article_id);
+    // Netz hinter `kundenArtikelnummernFuer`: weicht der Kunde von dem der
+    // Vorlage ab, geht keine übernommene Nummer mit.
+    const kundeGewechselt = sourceQuote && sourceQuote.customer_id !== selectedCustomer;
+    const validPositions = (kundeGewechselt ? ohneVorlagenNummern(form.items) : form.items)
+      .filter((pos) => pos.article_id);
     if (validPositions.length === 0) {
       toast({ title: 'Keine Position', description: 'Bitte wählen Sie mindestens ein Produkt aus', variant: 'destructive' });
       return;

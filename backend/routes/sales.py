@@ -21,6 +21,8 @@ from models import (
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
+from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
+                                    merke_kunden_artikelnummern)
 from .helpers import (
     hat_bestellung,
     kunden_artikelnummern_pruefen,
@@ -612,6 +614,9 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
     # beiden Konvertierungen brauchen das nicht – dort hat es die Anfrage schon
     # erledigt; hier gibt es keine Anfrage.
     quote = await _auto_link_articles(db, quote)
+    # Erst jetzt steht die Variante fest: gemerkte Kunden-Artikelnummern in
+    # Positionen ohne Nummer eintragen (CLAUDE.md 5.15).
+    await ergaenze_kunden_artikelnummern(db, quote_data.customer_id, quote.get("items"))
     await adopt_inline_attachments(db, quote.get("items"), quote_data.customer_id, current_user)
     # Lieferadresse und Bedingungen aus dem Kundenstamm: convert-to-confirmation
     # liest sie direkt vom Angebot.
@@ -638,6 +643,7 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
     quote["project_number"] = project_number
 
     await db.sales_quotes.insert_one(quote)
+    await merke_kunden_artikelnummern(db, quote_data.customer_id, quote.get("items"), current_user.id)
 
     return {
         "message": "Sales quote created",
@@ -852,6 +858,9 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
 
     if not combined_items:
         raise HTTPException(status_code=400, detail="Die gewählten Angebote haben keine Positionen")
+    # Mitgebrachte Kunden-Artikelnummern bleiben; fehlende kommen aus dem
+    # Gedaechtnis (CLAUDE.md 5.15). Die Varianten stammen aus den Quellen.
+    await ergaenze_kunden_artikelnummern(db, customer_id, combined_items)
 
     erste = quotes[0]
     combined = {
@@ -918,6 +927,7 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         # Sammelbeleg gibt, auf den sie zeigen.
         await gib_quellen_frei(db.sales_quotes, reserviert, quote_number)
         raise
+    await merke_kunden_artikelnummern(db, customer_id, combined_items, current_user.id)
 
     return {
         "message": "Sammelangebot erstellt",
@@ -1058,6 +1068,12 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
         quote_data.get("customer_id") or existing.get("customer_id"), current_user,
     )
     await db.sales_quotes.update_one({"id": quote_id}, {"$set": quote_data})
+    # Nur merken, nie ergaenzen: wer die Nummer hier leert, will sie an
+    # diesem Beleg nicht (CLAUDE.md 5.15).
+    if quote_data.get("items"):
+        await merke_kunden_artikelnummern(
+            db, quote_data.get("customer_id") or existing.get("customer_id"),
+            quote_data["items"], current_user.id)
     
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     return quote
@@ -1107,6 +1123,7 @@ async def add_sales_quote_item(quote_id: str, item_data: SalesQuoteItemCreate,
     # Artikel je Position verknuepfen oder anlegen - einmal, nicht je Versuch:
     # ein zweiter Lauf faende den eben angelegten Artikel ohnehin wieder.
     item = (await _auto_link_articles(db, {"items": [item]}))["items"][0]
+    await ergaenze_kunden_artikelnummern(db, quote.get("customer_id"), [item])
     await adopt_inline_attachments(db, [item], quote.get("customer_id"), current_user)
 
     multiplikatoren = await load_cliche_multipliers(db)
@@ -1134,6 +1151,7 @@ async def add_sales_quote_item(quote_id: str, item_data: SalesQuoteItemCreate,
                       "updated_at": datetime.now(timezone.utc)}},
         )
         if ergebnis.matched_count:
+            await merke_kunden_artikelnummern(db, quote.get("customer_id"), [item], current_user.id)
             return {"item": item,
                     "quote": await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})}
         quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
@@ -1505,7 +1523,18 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
         raise HTTPException(status_code=409, detail=(
             "Waehrend des Bearbeitens wurde Ware aus dem Lager ausgelagert. "
             "Bitte die Auftragsbestaetigung neu laden und die Aenderung wiederholen."))
-    
+    # Auf der AB wird die Kunden-Artikelnummer oft nachgetragen - gemerkt
+    # wird sie fuer den Kunden der AB, ohne `customer_id` (Altbestand) fuer
+    # den ihres Angebots. Nie ergaenzen (CLAUDE.md 5.15).
+    if items_geaendert:
+        ab_kunde = confirmation_data.get("customer_id") or existing.get("customer_id")
+        if not ab_kunde and existing.get("sales_quote_id"):
+            ab_angebot = await db.sales_quotes.find_one(
+                {"id": existing["sales_quote_id"]}, {"_id": 0, "customer_id": 1})
+            ab_kunde = (ab_angebot or {}).get("customer_id")
+        await merke_kunden_artikelnummern(
+            db, ab_kunde, confirmation_data["items"], current_user.id)
+
     confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
     return confirmation
 
@@ -1925,6 +1954,10 @@ async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends
             supplier_cache=supplier_cache,
         ))
 
+    # Die Varianten hat die Anfrage schon verknuepft (`_auto_link_articles`
+    # beim Anlegen und Speichern der Verkaufsanfrage).
+    await ergaenze_kunden_artikelnummern(db, inquiry.get("customer_id"), quote_items)
+
     # New quote is draft status
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
         quote_items, "draft", await load_cliche_multipliers(db),
@@ -1949,6 +1982,7 @@ async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends
     }
     
     await db.sales_quotes.insert_one(quote)
+    await merke_kunden_artikelnummern(db, quote.get("customer_id"), quote_items, current_user.id)
     await db.sales_inquiries.update_one({"id": inquiry_id}, {"$set": {"status": "converted", "updated_at": datetime.now(timezone.utc)}})
     
     return {"message": "Inquiry converted to quote", "quote_id": quote["id"], "quote_number": quote_number}

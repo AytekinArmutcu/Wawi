@@ -4750,6 +4750,71 @@ die Lieferscheinliste (`DeliveryNoteTab`) zeigt es weiter.
   (beide Vorbelegungen und die automatische Rechnung), denn die Gutschrift
   druckt sie als „Ihre Art.-Nr.“ (§5.6d).
 
+**Gemerkt je Kunde und Artikel** (seit 2026-11-11, mit dem Betreiber
+abgestimmt). Vorher stand die Nummer nur an der einzelnen Position und war bei
+jedem neuen Angebot desselben Kunden neu einzutippen; auf dem Hauptweg
+(Einkaufsanfrage → Angebot) gab es beim Anlegen nicht einmal ein Feld. Jetzt
+merkt sich das System die zuletzt gespeicherte Nummer je
+`(customer_id, article_id, variant_id)` in `customer_article_numbers` – ohne
+Pflegemaske, ohne eigenen Endpunkt. Regeln einmal in
+`routes/helpers/kundenartikel.py`:
+
+- **Ergänzt** (`ergaenze_kunden_artikelnummern`) wird nur beim **Entstehen**
+  einer Angebotsposition, in Positionen ohne Nummer, ein Zugriff für alle:
+  `POST /sales-quotes` (Direktanlage, Duplizieren, Lagerware,
+  `copy-for-new-order`), `POST /sales-quotes/{id}/items`, Verkaufsanfrage →
+  Angebot, Einkaufsanfrage → Angebot, Sammelangebot (mitgebrachte Nummern
+  bleiben) und das Schatten-Angebot der Schnellanlage (`quick-create` mit
+  `create_sales_quote`; dann tragen Angebot, AB und Bestellung die Nummer).
+  Wo `_auto_link_articles` läuft, danach – erst dann steht die Variante.
+  **Nicht beim `PUT`**: wer die Nummer dort leert, will sie an diesem Beleg
+  nicht.
+- **Gemerkt** (`merke_kunden_artikelnummern`) wird auf denselben Wegen nach dem
+  Ergänzen und bei `PUT /sales-quotes/{id}` und `PUT /order-confirmations/{id}`
+  (dort wird sie oft nachgetragen; Kunde der AB, ohne `customer_id` der ihres
+  Angebots). Der letzte Stand gewinnt, geschrieben wird nur bei einer anderen
+  Nummer, eine leere löscht nichts. Nicht aus Rechnung, Gutschrift, Bestellung,
+  Anfrage. Fehler werden protokolliert, das Speichern des Belegs scheitert nie.
+- **Nur mit Variante** (Entscheidung des Betreibers): die Nummer gilt je
+  Artikel mit eigener Artikelnummer. Nie gemerkt oder ergänzt werden
+  Positionen ohne Variante (`variant_id` leer oder `None`), ohne echtes
+  Produkt (`article_id` leer oder `"unknown"`) und Belege ohne Kunden.
+  **Grund:** ohne Variante teilten sich alle Größen eines Produkts beim selben
+  Kunden eine Nummer, ein Beutel in anderer Größe bekäme still die Nummer des
+  ersten, und die stünde falsch auf Lieferschein und Gutschrift. Keine Nummer
+  ist der harmlose Fall, eine falsche nicht. Unique-Index
+  `customer_article_number_key` (`server.py`), eine gleichzeitige Erstanlage
+  wird zum Update. `updated_by` ist die Nutzer-ID (§5.11).
+- **Einkaufsanfrage → Angebot** ruft kein `_auto_link_articles`: die Variante
+  ist die der Einkaufsposition (aus der Verkaufsanfrage übernommen oder im
+  Formular gewählt). **Folge:** Angebote aus einer direkten Einkaufsanfrage
+  ohne gewählten Artikel bekommen keine gemerkte Nummer, und eine dort
+  nachgetragene wird nicht gemerkt.
+- **Duplizieren mit Kundenwechsel** (`quote/form/kundenArtikelnummer.js`):
+  `positionFromQuoteItem` merkt sich die übernommene Nummer, beim Wechsel auf
+  einen anderen Kunden (`selectCustomer`, Schnellanlage eines Interessenten)
+  leert `ohneVorlagenNummern` die noch unveränderten; geänderte und danach
+  eingetippte bleiben. `handleSubmit` wendet dieselbe Regel noch einmal an.
+  Sonst merkte der Server die Nummer des alten Kunden für den neuen.
+- Im Formular steht unter dem Feld der Hinweis „Leer lassen: die zuletzt für
+  diesen Kunden und Artikel verwendete Nummer wird eingesetzt.“
+- Auskunft (`auskunft.KUNDE` über `customer_id`, `MITARBEITER` über
+  `updated_by`, nur Kopf), geht mit dem Kunden (`loeschen.GANZ_WEG`), Reset
+  leert sie. Ein gelöschtes Produkt lässt seine Einträge stehen (wie
+  Lagerware-Stammsätze), sie treffen dann nichts mehr.
+- Altbestand: `python -m scripts.migrate_kunden_artikelnummern` (Probelauf,
+  `--apply`, idempotent) füllt den Speicher aus Angeboten und ABs vor, je
+  Tripel die Nummer des jüngsten Belegs; Widersprüche werden gemeldet, ein
+  bestehender Eintrag bleibt. Positionen mit Nummer, aber ohne Produkt oder
+  Variante übernimmt es nicht und zählt sie am Ende.
+
+Tests: `tests/test_kunden_artikelnummer_merken.py` (Helfer gegen Attrappe und
+Wegwerf-Datenbank samt Wettlauf, ohne Variante weder Lesen noch Schreiben,
+alle Wege über die API samt Einkaufsanfrage ohne Variante, Auskunft und
+Löschen, Sucher über die Wege), `tests/test_migrate_kunden_artikelnummern.py`,
+`sales/quote/form/kundenArtikelnummer.test.jsx`,
+`sales/quote/form/QuotePositionForm.test.jsx`.
+
 Tests: `tests/test_lieferschein_pdf.py` (Aufbau und Reihenfolge, Escaping,
 anonym, Fracht, Foliengewicht, Versandeinheiten, Zuordnung, Absender, beide
 Felder, Weg durch die API mit PDF-Text über PyPDF2),
@@ -4768,7 +4833,8 @@ Felder, Weg durch die API mit PDF-Text über PyPDF2),
 `sample_articles` · `sample_movements` ·
 `sales_inquiries` · `sales_quotes` · `order_confirmations` ·
 `purchase_inquiries` · `purchase_orders` · `production_plan` · `running_sheets` ·
-`decorated_articles` · `packing_items` · `registered_freight` · `delivery_notes` ·
+`decorated_articles` · `customer_article_numbers` (gemerkte Kunden-Artikelnummern, §5.15) ·
+`packing_items` · `registered_freight` · `delivery_notes` ·
 `invoices` · `incoming_invoices` · `credit_notes` · `dunning_processes` ·
 `dunning_runs` (Mahnlauf je Kunde, §5.6c) ·
 `commissions` · `commission_partners` · `sent_emails` (Versandprotokoll, §5.9a) ·

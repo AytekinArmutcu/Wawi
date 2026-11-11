@@ -225,6 +225,18 @@ async def startup_event():
     except Exception as exc:
         logger.warning(f"Index sample_article_key nicht angelegt: {exc}")
 
+    # Je Kunde und Artikel eine gemerkte Kunden-Artikelnummer (seit
+    # 2026-11-11, `helpers/kundenartikel`). Eintraege gibt es nur mit
+    # Variante - ohne sie wird nichts gemerkt. Wie oben: bestehende Dubletten
+    # verhindern den Start nicht.
+    try:
+        await db.customer_article_numbers.create_index(
+            [("customer_id", 1), ("article_id", 1), ("variant_id", 1)],
+            unique=True, name="customer_article_number_key",
+        )
+    except Exception as exc:
+        logger.warning(f"Index customer_article_number_key nicht angelegt: {exc}")
+
     # Je E-Mail-Adresse genau ein Zugang, ohne Gross-/Kleinschreibung
     # (AUDIT.md #101). Die Pruefung in `helpers.nutzer.assert_email_frei`
     # sieht zwei gleichzeitige Anlagen nicht - der Index schon. Bestehende

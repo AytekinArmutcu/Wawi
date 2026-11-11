@@ -745,6 +745,9 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
         #   `sent_emails`    - das Versandprotokoll samt Kundenadressen zu
         #     Belegen, die es nicht mehr gibt (AUDIT.md #7).
         "customer_files", "stock_articles", "sent_emails",
+        # Gemerkte Kunden-Artikelnummern (seit 2026-11-11) - ohne Kunden und
+        # Produkte zeigten sie ins Leere.
+        "customer_article_numbers",
     ]
     
     # Collections to KEEP: users, company_settings, product_settings, 

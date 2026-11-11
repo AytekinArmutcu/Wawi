@@ -146,6 +146,10 @@ KUNDE: tuple = (
     # Belegfunktion - sie gehen beim Loeschen ganz (`loeschen.GANZ_WEG`); die
     # Belege tragen ihre Schmueckung selbst (`item.decorations`).
     Fundstelle("decorated_articles", ("customer_id",), "Kundenspezifische Schmueckungen"),
+    # Die zuletzt verwendete Kunden-Artikelnummer je Artikel (seit 2026-11-11,
+    # `helpers/kundenartikel`). Ohne Belegfunktion - geht beim Loeschen ganz.
+    Fundstelle("customer_article_numbers", ("customer_id",),
+               "Gemerkte Kunden-Artikelnummern", sortierung="updated_at"),
     # Altbestand: der Produktionsplan wird heute aus den Bestellungen
     # berechnet, die alte Sammlung aber noch gelesen - mit Kundenname und
     # -nummer je Eintrag (AUDIT.md #117).
@@ -324,6 +328,9 @@ MITARBEITER: tuple = (
                nur=NUR_BELEGKOPF),
     Fundstelle("decorated_articles", ("created_by",), "Von dieser Person angelegt: Schmueckungen",
                nur=NUR_BELEGKOPF),
+    Fundstelle("customer_article_numbers", ("updated_by",),
+               "Von dieser Person zuletzt gespeichert: Kunden-Artikelnummern",
+               nur=NUR_BELEGKOPF, sortierung="updated_at"),
 
     # Derselbe Gedanke wie bei NUR_BELEGKOPF, eine Stufe schaerfer: die Angabe
     # ueber den Mitarbeiter ist „hat Beleg X am Tag Y verschickt". **Wer** ihn

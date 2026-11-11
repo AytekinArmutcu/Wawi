@@ -22,6 +22,8 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers.versandschutz import Versandschutz, versandschutz
+from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
+                                    merke_kunden_artikelnummern)
 from .helpers import (
     ab_bestaetigen, angebot_bestellt, angebote_der_bestellung,
     loeschen,
@@ -1178,6 +1180,10 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
     pseudo = {"items": processed_items}
     pseudo = await _auto_link_articles(db, pseudo)
     processed_items = pseudo["items"]
+    # Nur mit Schatten-Angebot entsteht eine Angebotsposition; dann tragen
+    # Angebot, AB und Bestellung dieselbe Nummer (CLAUDE.md 5.15).
+    if create_sales_quote:
+        await ergaenze_kunden_artikelnummern(db, customer_id, processed_items)
 
     qc_cliche_multipliers = await load_cliche_multipliers(db)
     total_amount = bestellsumme(processed_items, qc_cliche_multipliers)
@@ -1237,6 +1243,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
             "source": "quick_create_from_production_plan",
         }
         await db.sales_quotes.insert_one(quote_doc)
+        await merke_kunden_artikelnummern(db, customer_id, quote_items, current_user.id)
         quote_id = q_id
 
     order_doc = {
@@ -2790,6 +2797,11 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     from .sales import recalculate_quote_totals
     ea_kunden_id = (inquiry.get("customer_id")
                     or (sales_inquiry.get("customer_id") if sales_inquiry else None))
+    # Gemerkte Kunden-Artikelnummern (CLAUDE.md 5.15). Kein
+    # `_auto_link_articles` auf diesem Weg: die Variante kommt so, wie die
+    # Einkaufsposition sie traegt (aus der Verkaufsanfrage oder der Auswahl
+    # im Formular), ohne sie gilt der Artikel mit leerer Variante.
+    await ergaenze_kunden_artikelnummern(db, ea_kunden_id, quote_items)
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
         quote_items, customer=await steuer_kunde(db, ea_kunden_id), transport_costs=0)
     
@@ -2812,6 +2824,7 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     }
     
     await db.sales_quotes.insert_one(quote)
+    await merke_kunden_artikelnummern(db, ea_kunden_id, quote_items, current_user.id)
     
     # Update purchase inquiry status
     await db.purchase_inquiries.update_one(

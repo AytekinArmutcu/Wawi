@@ -44,8 +44,11 @@ from .auth import hash_password
 #: Sammlungen, die mit der Person **ganz** verschwinden: sie tragen keine
 #: Belegfunktion, nur Angaben ueber sie. Die Schmueckungen eines Kunden
 #: (`decorated_articles`, AUDIT.md #117) sind seine Vorlagen fuer Zusatztexte;
-#: jeder Beleg traegt seine Schmueckung selbst (`item.decorations`).
-GANZ_WEG = ("customer_history", "customer_files", "decorated_articles")
+#: jeder Beleg traegt seine Schmueckung selbst (`item.decorations`). Ebenso
+#: die gemerkten Kunden-Artikelnummern (`customer_article_numbers`, seit
+#: 2026-11-11): jede Position traegt ihre Nummer selbst.
+GANZ_WEG = ("customer_history", "customer_files", "decorated_articles",
+            "customer_article_numbers")
 
 #: Felder, die an einem **Beleg** verschwinden. Bewusst kurz:
 #:
