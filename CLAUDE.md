@@ -740,6 +740,33 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
   Belegzeile lautet „Klischeekosten pro Farbe zu &lt;Produkt&gt;" und steht wortgleich
   in `pdf_service._get_cliche_label`, `pdf_service` (Rechnungs-HTML) und
   `utils/pricing.document_lines` — PDF und ZUGFeRD-XML dürfen nicht auseinanderlaufen.
+- **Klischee in der Bestellung ist der Einkauf** (seit 2026-11-11). Am Angebot
+  ist `cliche_costs` der **Kundenbetrag**; Einkaufsanfrage → Angebot rundet den
+  Betrag des Lieferanten nach `business_rules.cliche_cost_rounding` auf (80 →
+  100) und legt ihn ungerundet als `cliche_costs_original` daneben.
+  `convert-to-purchase-order` setzt je Position über
+  `utils/pricing.klischee_fuer_bestellung` (vor `bestellsumme`, also auch je
+  Teilbestellung):
+  - `cliche_costs_original` > 0 → dieser Betrag (auch bei Kundenbetrag 0);
+  - sonst Kundenbetrag > 0 → `cliche_costs` leer und `cliche_ek_pruefen: True`
+    (Feld an `QuoteItem`, nur an Bestellpositionen). Die Antwort meldet sie in
+    `cliche_ek_offen` (`{order_number, position_number, article_name}`), die
+    Angebotsseite hängt es an die Erfolgsmeldung; `OrderItemCard` zeigt gelb
+    „Klischee EK prüfen“ (`cliche-ek-pruefen-{index}`), eine Änderung am
+    Klischeefeld setzt das Kennzeichen zurück (`utils/klischeeEk`), die
+    Rückfrage zu „Bestellt“ nennt offene Positionen, gesperrt wird nicht;
+  - sonst wie bisher.
+
+  Vorher trug die Bestellung den Kundenbetrag: Detailseite, `total_amount`
+  und Klischeezeile auf dem Bestell-PDF an den Lieferanten. **Kundenseite
+  unverändert:** AB (`resolve_confirmation_items` nimmt die Angebotsposition),
+  Rechnung und Gutschrift rechnen mit dem Kundenbetrag. Duplizieren und
+  `copy-for-new-order` nehmen `cliche_costs_original` nicht mit
+  (`build_quote_item`), dort greift der Hinweis; Sammelangebot und
+  Sammelbestellung kopieren die Position samt Feldern. Die Nachproduktion
+  setzt das Kennzeichen zurück (kein Klischee, §5.5). Altbestand:
+  `python -m scripts.repair_klischee_bestellungen` (§5.5g).
+  `tests/test_klischee_ek_bestellung.py`, `utils/klischeeEk.test.js`.
 - `constants/price_calc.py` — feste Kalkulations-Wertelisten (Folientyp, Material,
   Klebverschluss, Stanzung, Druck, Inlay), gespiegelt in `purchase/inquiry/calcUtils.js`.
 
@@ -1688,6 +1715,18 @@ wird die Position gemeldet. Ein Klischee an einer alten Nachproduktion bleibt
 stehen (und zählt in ihrer Summe) und wird nur gemeldet. Geschrieben wird je
 Feld und nur, solange der Wert steht wie gelesen. Ablauf in
 `deploy/README-Server.md`, Abschnitt 8b.
+
+**Das Klischee der Bestellposition ist seit 2026-11-11 der Einkauf** (§5.4,
+`klischee_fuer_bestellung`), `bestellsumme` rechnet also mit dem Betrag des
+Lieferanten. Altbestand: `python -m scripts.repair_klischee_bestellungen`
+(Probelauf, `--apply`, `--nur <Nummer>`, idempotent) betrachtet Bestellungen
+in `draft`/`pending` aus einem Angebot ohne `merged_into`. Einkauf ist
+`cliche_costs_original` der Position, sonst der eindeutig passenden
+Angebotsposition; weicht `cliche_costs` ab, wird er gesetzt und
+`total_amount` neu gerechnet. Ohne bekannten Einkauf bleibt der Betrag und
+die Position bekommt `cliche_ek_pruefen`. Abgeschickte Bestellungen werden nur
+gelistet. Geschrieben wird je Feld und nur, solange der Betrag steht wie
+gelesen.
 
 **RPT je Position:** „RPT: {Bestell-Nr.} – {Datum} – {Menge} – {Preis}/1000“.
 Teile, Reihenfolge und Datum stehen einmal in `utils/rpt.rpt_teile`, gemeinsam

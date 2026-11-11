@@ -74,3 +74,34 @@ describe('SalesQuoteDetailPage: Löschen', () => {
     expect(await screen.findByText('Angebot konnte nicht gelöscht werden.')).toBeInTheDocument();
   });
 });
+
+// CLAUDE.md §5.4 (2026-11-11): ist der Klischee-Einkauf einer Position nicht
+// bekannt, meldet `convert-to-purchase-order` sie in `cliche_ek_offen`.
+describe('SalesQuoteDetailPage: Bestellung erzeugen', () => {
+  const bestellen = async (antwort) => {
+    const client = {
+      ...api({ ...ANGEBOT, merged_from: [], status: 'approved', approved: true }),
+      post: vi.fn(() => Promise.resolve({ data: antwort })),
+    };
+    zeigen(client);
+    fireEvent.click(await screen.findByTestId('forward-btn'));
+    fireEvent.click(await screen.findByTestId('forward-to-order-btn'));
+    return client;
+  };
+
+  it('meldet Positionen ohne bekannten Klischee-Einkauf', async () => {
+    const client = await bestellen({
+      order_number: 'BEST-2026-00042',
+      cliche_ek_offen: [{ order_number: 'BEST-2026-00042', position_number: 1, article_name: 'Beutel' }],
+    });
+    expect(await screen.findByText(
+      /Einkaufsbestellung BEST-2026-00042 erstellt Klischee-Einkauf prüfen: bei 1 Position\(en\) ist der Einkaufsbetrag nicht bekannt\. Bitte in der Bestellung eintragen\./,
+    )).toBeInTheDocument();
+    expect(client.post).toHaveBeenCalledWith('/sales-quotes/q1/convert-to-purchase-order');
+  });
+
+  it('bleibt ohne Fund bei der bisherigen Meldung', async () => {
+    await bestellen({ order_number: 'BEST-2026-00043' });
+    expect(await screen.findByText('Einkaufsbestellung BEST-2026-00043 erstellt')).toBeInTheDocument();
+  });
+});
