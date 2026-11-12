@@ -322,6 +322,52 @@ Bis 2026-08-16 filterte `InquiryPositionForm` trotz des Platzhalters
   (`daten.artikel`); die Angaben dazu kommen aus den Artikeln, die die
   Detailseite schon geladen hat.
 
+**Artikel und Produkt löschen nur ohne Verweise** (seit 2026-11-12). Vorher
+ließen sich beide löschen, obwohl Belege, Lagerbestand, Lagerware oder Muster
+auf sie zeigten. **Jeder Verweis sperrt**, auch aus einem alten, abgelehnten
+oder stornierten Beleg (Lieferschein, Gutschrift und Storno holen Artikel- und
+Warennummer beim Drucken aus dem Produkt).
+- **Die Fundstellen stehen einmal**, als Daten in
+  `routes/helpers/artikel_verweise.FUNDSTELLEN`: die Positionen von
+  Verkaufs-/Einkaufsanfrage, Angebot, AB, Bestellung, Rechnung, Gutschrift,
+  Lieferschein und dem alten `production_plan`, dazu `packing_items`
+  (Pickliste und Lagerbestand), `stock_articles`, `sample_articles`,
+  `decorated_articles`. Rechnung und Gutschrift führen keine `variant_id` im
+  Modell; dort zählt auch die Artikelnummer (`variant_number`,
+  `article_number`). `verweise_auf_varianten` und `verweise_auf_produkte`
+  fragen je Sammlung **einmal**. Die gemerkten Kunden-Artikelnummern (§5.15)
+  sperren nicht, sie gehen mit (`gemerkte_nummern_entfernen`).
+- **Artikel:** `PUT /articles/{id}` ohne eine gespeicherte Variante (über
+  ihre `id`) gibt **409**, wenn etwas auf sie zeigt – „Artikel 1234567 lässt
+  sich nicht löschen – er kommt vor in: 3 Angeboten, 1 Bestellung,
+  Pickliste/Lagerbestand (2 Positionen).“ Geschrieben wird dann nichts. Die
+  Oberfläche (`useArticleDetail.deleteVariant`) zeigt die Meldung im Toast.
+- **Doppelte Varianten** (gleicher Fingerprint) legt `PUT` weiter zusammen,
+  aber es bleibt **die mit Verweisen** (vorher immer die erste); zeigen
+  Verweise auf zwei, 409 („lassen sich nicht zusammenlegen“).
+  `duplicate_variants_removed` bleibt.
+- **Produkt:** `DELETE /articles/{id}` (Admin) nur ohne Verweise, sonst 409
+  mit „stattdessen stilllegen“. `POST /articles/bulk-delete` löscht die
+  freien und nennt die übrigen in `nicht_geloescht: [{id, name, grund}]`
+  (additiv, `deleted_count` wie bisher); die Produktliste zeigt beides im
+  Toast (`utils/produktAuswahl.mehrfachLoeschenText`).
+- **Stilllegen** statt löschen: `Article.is_active`, Schalter „Aktiv“ im
+  Reiter „Details“ (Bearbeiten-Modus, `article-active-toggle`). Die
+  Produktliste blendet inaktive aus und zeigt sie mit dem Kennzeichen
+  „Inaktiv“ nur über „Inaktive anzeigen“ (`articles-show-inactive`), auch für
+  die Suche. Die Auswahlfelder für neue Positionen und Stammsätze filtern über
+  `utils/produktAuswahl.waehlbareProdukte(articles, gewaehlteId)`, ein schon
+  gewähltes bleibt sichtbar: `InquiryPositionForm` (Verkaufsanfrage,
+  Angebot-Neuanlage), `AddPositionModal`, Einkaufsanfrage
+  (`InquiryPositionCard`), Schnellanlage (`QuickPurchaseOrderModal`),
+  Lagerware (`StockArticleModal`). **Kein Server-Riegel:** bestehende
+  Vorgänge (Umwandlungen, Nachbestellen) laufen weiter, der Server lehnt ein
+  inaktives Produkt nicht ab. Einzelne Artikel lassen sich nicht stilllegen.
+- Tests: `tests/test_artikel_loeschen.py` (mit Sucher, siehe §6),
+  `utils/produktAuswahl.test.js`, `ArticlesPage.test.js`,
+  `article-detail/ArticleDetailsTab.test.jsx`,
+  `purchase/purchase-inquiries/InquiryPositionCard.test.jsx`.
+
 **Legacy-Warnung:** In `models/enums.py` existieren noch alte Enums
 (`BoxType`, `InlayType`, `DieCutType`, `MaterialFinish` …). Die zugehörigen
 statischen Item-Felder wurden **entfernt** — nicht wiederbeleben, alles Neue gehört
@@ -1612,6 +1658,40 @@ Drei Stellen schreiben nach `order_confirmations`:
   Unique-Index `confirmation_purchase_order` (je Bestellung eine AB, herrenlose
   ausgenommen) als Netz, vor allem für Bestellungen ohne Angebot. Vorher
   ergaben vier gleichzeitige „Bestellt" vier ABs mit eigener Nummer.
+
+**Gelöscht wird nur eine AB ohne Folgebelege** (seit 2026-11-12).
+`DELETE /order-confirmations/{id}` verlangt einen **Admin** (403 sonst, wie
+die Bestellung) und lehnt mit **409** ab, solange etwas an der AB hängt; die
+Meldung nennt es (`sales._folgebelege_der_ab`, Nummern je Art höchstens drei,
+dann „und N weitere“). Vorher löschte der Endpunkt ohne jede Prüfung mit dem
+Recht „Verkauf löschen“: Verpackungspositionen, Lieferscheine und Rechnungen
+zeigten ins Leere, die Entnahmen aus dem Lager waren weg (dieselbe Ware ließ
+sich nach einer neuen AB erneut entnehmen), und eine bestellte Bestellung
+hatte keine AB mehr.
+
+| sperrt | woran erkannt |
+|---|---|
+| bestellte Bestellung | `purchase_order_id` mit Status in `vorgang.BESTELLT`, eine Quelle über den Status ihrer Sammelbestellung (wie `angebot_ist_bestellt`); Entwurf, storniert oder gelöscht sperrt nicht |
+| Verpackungspositionen | `packing_items.order_confirmation_id` (Wareneingang, `pick-stock`) |
+| Lieferschein | `delivery_notes.order_confirmation_id` oder seine `packing_item_ids` (der aus der Fracht trägt keine AB) |
+| Rechnung | `invoices.order_confirmation_id`; eine Gutschrift hängt an ihrer Rechnung |
+| Fracht | `registered_freight.order_confirmation_id`, nur Altbestand |
+| Entnahme aus dem Lager | eine Position mit `picked_quantity` > 0 oder `stock_picks` |
+
+- **Unkritisch** bleiben: das Versandprotokoll (`sent_emails`, Historie), die
+  Ordnerzuordnung (steht an der AB), Laufzettel und AB-Anlage-Sperre (hängen
+  am Angebot), der Vorgangsstand (berechnet beim Lesen).
+- **Bedingt gelöscht** (`sales._ab_loeschfilter`): nur solange
+  `purchase_order_id` steht wie gelesen und keine Position eine Entnahme trägt
+  (`_AB_POSITION_MIT_ENTNAHME`); Prüfen und Löschen laufen unter der
+  `ab_anlage_sperre` des Angebots, damit „Bestellt“ die AB nicht in derselben
+  Zeit übernimmt.
+- **Am Angebot ändert sich nichts:** `convert-to-confirmation` setzt dort
+  weder Status noch Verweis; danach lässt der Doppelschutz wieder eine AB zu.
+  Die Umwandlung eines Interessenten zum Kunden (K-Nummer) bleibt bestehen.
+- Oberfläche: der Löschknopf der AB-Detailseite steht nur für Admins da, die
+  409-Meldung steht im Fehler-Toast. Tests: `tests/test_ab_loeschen.py`,
+  `sales/OrderConfirmationDetailPage.test.jsx`.
 
 ### 5.5f Versanddatum und Liefertermin der Bestellung
 
@@ -5093,6 +5173,13 @@ Löschen darf der Ersteller oder ein Admin (sonst 403, AUDIT.md #30).
 > `db.<name>.` im Code durch und schlägt sonst fehl. Ohne das wäre die
 > DSGVO-Auskunft (§5.12) genau so lange vollständig, bis jemand die nächste
 > Sammlung anlegt.
+
+> **Und in `routes/helpers/artikel_verweise.FUNDSTELLEN`**, wenn sie
+> `article_id`/`variant_id` trägt (am Dokument oder an Positionen) – sonst
+> lässt sich ein Artikel löschen, auf den sie zeigt (§5.1a). Ohne
+> Artikelbezug steht sie mit Grund in `OHNE_ARTIKELBEZUG` in
+> `tests/test_artikel_loeschen.py`; der Sucher dort geht alle Sammlungen im
+> Code durch (seit 2026-11-12).
 
 Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
 

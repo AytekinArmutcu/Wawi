@@ -5,6 +5,7 @@ import { Plus, Trash2, Package, Search, ExternalLink } from 'lucide-react';
 import { useConfirm } from '../hooks/useConfirm';
 import { matchArticles } from './shared/articleSearch';
 import { useToast } from '../hooks/use-toast';
+import { mehrfachLoeschenText } from '../utils/produktAuswahl';
 
 const ArticlesPage = ({ apiClient }) => {
   const navigate = useNavigate();
@@ -16,6 +17,9 @@ const ArticlesPage = ({ apiClient }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedArticles, setSelectedArticles] = useState([]);
   const [deleteMode, setDeleteMode] = useState(false);
+  // Stillgelegte Produkte (CLAUDE.md §5.1a) sind standardmäßig ausgeblendet;
+  // die Suche findet sie nur mit eingeschaltetem Umschalter.
+  const [inaktiveZeigen, setInaktiveZeigen] = useState(false);
 
   useEffect(() => {
     fetchArticles();
@@ -66,11 +70,13 @@ const ArticlesPage = ({ apiClient }) => {
     
     if ((await confirm(`${selectedArticles.length} Artikel wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.`))) {
       try {
-        await apiClient.post('/articles/bulk-delete', selectedArticles);
-        const anzahl = selectedArticles.length;
+        const { data } = await apiClient.post('/articles/bulk-delete', selectedArticles);
         setSelectedArticles([]);
         fetchArticles();
-        toast({ title: 'Gelöscht', description: `${anzahl} Produkte erfolgreich gelöscht` });
+        // Produkte mit Verweisen bleiben stehen (seit 2026-11-12); der Server
+        // nennt sie mit Grund in `nicht_geloescht`.
+        const ergebnis = mehrfachLoeschenText(data);
+        toast({ title: ergebnis.teilweise ? 'Teilweise gelöscht' : 'Gelöscht', description: ergebnis.text });
       } catch (error) {
         console.error('Fehler beim Löschen:', error);
         toast({ title: 'Fehler beim Löschen',
@@ -104,7 +110,8 @@ const ArticlesPage = ({ apiClient }) => {
   // Name **und** Artikelnummer (seit 2026-10-12, vorher nur der Name).
   // Traf die Nummer eines Artikels, steht er unter dem Produkt und führt
   // direkt in den Reiter „Artikel“, gefiltert auf diese Nummer.
-  const treffer = matchArticles(articles, searchTerm);
+  const sichtbar = inaktiveZeigen ? articles : articles.filter((a) => a.is_active !== false);
+  const treffer = matchArticles(sichtbar, searchTerm);
   const filteredArticles = treffer.map((t) => t.article);
   const artikelTreffer = Object.fromEntries(treffer.map((t) => [t.article.id, t.variants]));
   const zumArtikel = (article, variant) => navigate(
@@ -183,6 +190,16 @@ const ArticlesPage = ({ apiClient }) => {
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
             </div>
+            <label className="flex items-center gap-2 text-sm text-gray-700 whitespace-nowrap cursor-pointer">
+              <input
+                type="checkbox"
+                checked={inaktiveZeigen}
+                onChange={(e) => setInaktiveZeigen(e.target.checked)}
+                className="h-4 w-4 rounded border-gray-300"
+                data-testid="articles-show-inactive"
+              />
+              Inaktive anzeigen
+            </label>
             {deleteMode && (
               <button
                 onClick={toggleSelectAll}
@@ -230,6 +247,11 @@ const ArticlesPage = ({ apiClient }) => {
                       <div>
                         <div className="font-medium text-gray-900 flex items-center">
                           {article.name}
+                          {article.is_active === false && (
+                            <span className="badge badge-error ml-2" data-testid={`produkt-inaktiv-${article.id}`}>
+                              Inaktiv
+                            </span>
+                          )}
                           <ExternalLink className="h-3 w-3 ml-2 text-gray-400" />
                         </div>
                         {article.description && (

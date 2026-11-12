@@ -43,8 +43,12 @@ import StockPickModal from './confirmation/StockPickModal';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
+import { angemeldeterNutzer } from '../../utils/sessionUser';
 const OrderConfirmationDetailPage = ({ apiClient }) => {
   const { confirmationId } = useParams();
+  // Löschen darf nur ein Admin, und nur ohne Folgebelege (CLAUDE.md §5.5e) –
+  // der Server prüft beides, der Knopf steht nur für Admins da.
+  const istAdmin = angemeldeterNutzer()?.role === 'admin';
   const confirm = useConfirm();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -166,7 +170,13 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       toast({ title: "Gelöscht", description: `Auftragsbestätigung ${confirmation.confirmation_number} wurde gelöscht.` });
       navigate('/sales/order-confirmations');
     } catch (error) {
-      toast({ title: "Fehler", description: "Auftragsbestätigung konnte nicht gelöscht werden.", variant: "destructive" });
+      // Mit Folgebelegen, Entnahmen oder bestellter Bestellung: der Server sagt, woran es hängt.
+      const grund = error?.response?.data?.detail;
+      toast({
+        title: "Fehler",
+        description: typeof grund === 'string' ? grund : "Auftragsbestätigung konnte nicht gelöscht werden.",
+        variant: "destructive",
+      });
     }
   };
 
@@ -394,10 +404,12 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
                 <Edit className="h-4 w-4" />
                 <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Bearbeiten</span>
               </Button>
-              <Button variant="outline" onClick={deleteConfirmation} data-testid="delete-confirmation-btn" className="text-red-600 border-red-200 hover:bg-red-50 relative group" title="Löschen">
-                <Trash2 className="h-4 w-4" />
-                <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Löschen</span>
-              </Button>
+              {istAdmin && (
+                <Button variant="outline" onClick={deleteConfirmation} data-testid="delete-confirmation-btn" className="text-red-600 border-red-200 hover:bg-red-50 relative group" title="Löschen">
+                  <Trash2 className="h-4 w-4" />
+                  <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Löschen</span>
+                </Button>
+              )}
             </>
           )}
         </div>

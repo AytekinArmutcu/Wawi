@@ -1466,13 +1466,175 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
     return confirmation
 
 
+#: Eine AB-Position, aus der schon Lagerware ausgelagert wurde (`pick-stock`,
+#: CLAUDE.md 5.5c). Als Bedingung fuer das bedingte Loeschen; die Meldung baut
+#: `_entnahmen_der_ab` aus denselben Feldern.
+_AB_POSITION_MIT_ENTNAHME = {"$or": [
+    {"picked_quantity": {"$gt": 0}},
+    {"stock_picks.0": {"$exists": True}},
+]}
+
+#: Wie viele Belegnummern je Art die Meldung nennt, danach "und N weitere".
+_NUMMERN_IN_DER_MELDUNG = 3
+
+
+def _belege_benannt(einzahl: str, mehrzahl: str, nummern: list) -> str:
+    """"Rechnung AR-1" bzw. "Rechnungen AR-1, AR-2, AR-3 und 2 weitere"."""
+    nummern = [n or "?" for n in nummern]
+    genannt = ", ".join(nummern[:_NUMMERN_IN_DER_MELDUNG])
+    rest = len(nummern) - _NUMMERN_IN_DER_MELDUNG
+    if rest > 0:
+        genannt += f" und {rest} weitere"
+    return f"{einzahl if len(nummern) == 1 else mehrzahl} {genannt}"
+
+
+def _entnahmen_der_ab(ab: dict) -> list[str]:
+    """Positionen, aus denen schon Lagerware ausgelagert wurde - aus denselben
+    Feldern wie `_AB_POSITION_MIT_ENTNAHME`."""
+    positionen = []
+    for nr, item in enumerate(ab.get("items") or [], start=1):
+        if not isinstance(item, dict):
+            continue
+        try:
+            entnommen = float(item.get("picked_quantity") or 0) > 0
+        except (TypeError, ValueError):
+            entnommen = False
+        if entnommen or item.get("stock_picks"):
+            positionen.append(str(item.get("position_number") or nr))
+    if not positionen:
+        return []
+    return [f"Lagerware ausgelagert (Position {', '.join(positionen)})"]
+
+
+async def _bestellung_der_ab_bestellt(db, ab: dict) -> str | None:
+    """Liegt die Bestellung der AB beim Lieferanten? Dann ihre Benennung.
+
+    Bestellt heisst wie im Vorgangsstand (`vorgang.BESTELLT`): `ordered`,
+    `delivered`, `completed`; eine in eine Sammelbestellung aufgegangene
+    zaehlt mit dem Status der Sammelbestellung (`vorgang.angebot_ist_bestellt`).
+    Ein Entwurf, eine stornierte oder eine geloeschte Bestellung sperrt nicht.
+    """
+    from .helpers.vorgang import BESTELLT
+
+    oid = ab.get("purchase_order_id")
+    if not oid:
+        return None
+    order = await db.purchase_orders.find_one(
+        {"id": oid}, {"_id": 0, "order_number": 1, "status": 1, "merged_into": 1})
+    if not order:
+        return None
+    nummer = order.get("order_number") or "?"
+    if order.get("status") in BESTELLT:
+        return f"Bestellung {nummer} (bestellt)"
+    if order.get("merged_into"):
+        sammel = await db.purchase_orders.find_one(
+            {"order_number": order["merged_into"], "status": {"$in": list(BESTELLT)}},
+            {"_id": 0, "order_number": 1})
+        if sammel:
+            return (f"Bestellung {nummer} (bestellt in der Sammelbestellung "
+                    f"{sammel.get('order_number') or '?'})")
+    return None
+
+
+async def _folgebelege_der_ab(db, ab: dict) -> list[str]:
+    """Was an dieser AB haengt - kurz benannt fuer die Meldung (CLAUDE.md 5.5e).
+
+    Gesucht wird ueber `order_confirmation_id`: Verpackungspositionen (aus
+    Wareneingang und `pick-stock`), Lieferscheine, Rechnungen (eine Gutschrift
+    haengt an ihrer Rechnung) und - vorsorglich, nur Altbestand - Frachten.
+    Dazu die Entnahmen aus dem Lager und eine bestellte Bestellung.
+    """
+    abid = ab["id"]
+    treffer = []
+    bestellt = await _bestellung_der_ab_bestellt(db, ab)
+    if bestellt:
+        treffer.append(bestellt)
+    verpackung = [p["id"] for p in await db.packing_items.find(
+        {"order_confirmation_id": abid}, {"_id": 0, "id": 1}).to_list(None) if p.get("id")]
+    if verpackung:
+        anzahl = len(verpackung)
+        treffer.append(f"{anzahl} Verpackungsposition{'en' if anzahl != 1 else ''}")
+    # Der Lieferschein aus der Fracht (`auto_create_delivery_note`) traegt
+    # keine AB, nur ihre Verpackungspositionen - er gehoert trotzdem in die
+    # Meldung.
+    lieferschein_filter = {"order_confirmation_id": abid}
+    if verpackung:
+        lieferschein_filter = {"$or": [lieferschein_filter,
+                                       {"packing_item_ids": {"$in": verpackung}}]}
+    for sammlung, feld, einzahl, mehrzahl, filter_ in (
+        ("delivery_notes", "delivery_note_number", "Lieferschein", "Lieferscheine",
+         lieferschein_filter),
+        ("invoices", "invoice_number", "Rechnung", "Rechnungen",
+         {"order_confirmation_id": abid}),
+    ):
+        nummern = [d.get(feld) for d in await db[sammlung].find(
+            filter_, {"_id": 0, feld: 1}).to_list(None)]
+        if nummern:
+            treffer.append(_belege_benannt(einzahl, mehrzahl, nummern))
+    frachten = await db.registered_freight.count_documents({"order_confirmation_id": abid})
+    if frachten:
+        treffer.append(f"{frachten} Fracht{'en' if frachten != 1 else ''}")
+    return treffer + _entnahmen_der_ab(ab)
+
+
+def _ab_loeschfilter(ab: dict) -> dict:
+    """Geloescht wird nur, solange der Bestellbezug steht wie gelesen und
+    keine Position eine Entnahme traegt - sonst kaeme eine gleichzeitige
+    Uebernahme durch "Bestellt" oder ein `pick-stock` durch."""
+    return {
+        "id": ab["id"],
+        "purchase_order_id": ab.get("purchase_order_id"),
+        "items": {"$not": {"$elemMatch": _AB_POSITION_MIT_ENTNAHME}},
+    }
+
+
 @router.delete("/order-confirmations/{confirmation_id}")
 async def delete_order_confirmation(confirmation_id: str, current_user: User = Depends(get_current_user)):
-    """Delete an order confirmation"""
+    """AB loeschen - nur Admin, und nur solange nichts an ihr haengt.
+
+    Bis 2026-11-12 loeschte der Endpunkt ohne jede Pruefung, mit dem Recht
+    "Verkauf loeschen". Verpackungspositionen, Lieferscheine und Rechnungen
+    zeigten danach ins Leere, die Entnahmen aus dem Lager (`picked_quantity`,
+    `stock_picks`) waren weg - dieselbe Ware liess sich nach einer neuen AB
+    erneut entnehmen -, und eine bestellte Bestellung hatte keine AB mehr.
+    Vorbild ist `delete_purchase_order` (CLAUDE.md 5.5d, 5.5e).
+
+    Pruefen und Loeschen laufen unter der AB-Anlage-Sperre des Angebots
+    (`ab_anlage_sperre`): "Bestellt" uebernimmt sonst womoeglich genau diese
+    AB, waehrend sie geht. Geloescht wird bedingt - nur solange Bestellbezug
+    und Entnahmen stehen wie geprueft. Am Angebot aendert die Umwandlung
+    nichts (kein Status, kein Verweis), es gibt also nichts zurueckzustellen;
+    der Doppelschutz von `convert-to-confirmation` laesst danach eine neue
+    AB zu.
+    """
     db = get_db()
-    result = await db.order_confirmations.delete_one({"id": confirmation_id})
-    if result.deleted_count == 0:
+
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    ab = await db.order_confirmations.find_one(
+        {"id": confirmation_id}, {"_id": 0, "sales_quote_id": 1})
+    if not ab:
         raise HTTPException(status_code=404, detail="Order confirmation not found")
+
+    async with ab_anlage_sperre(db, ab.get("sales_quote_id")):
+        ab = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
+        if not ab:
+            raise HTTPException(status_code=404, detail="Order confirmation not found")
+        nummer = ab.get("confirmation_number") or confirmation_id
+        haengt_dran = await _folgebelege_der_ab(db, ab)
+        if haengt_dran:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"Die Auftragsbestätigung {nummer} lässt sich nicht löschen – an ihr "
+                        "hängen Folgebelege: " + ", ".join(haengt_dran) + "."),
+            )
+        result = await db.order_confirmations.delete_one(_ab_loeschfilter(ab))
+    if result.deleted_count == 0:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Die Auftragsbestätigung {nummer} wurde inzwischen geändert. Bitte neu laden.",
+        )
     return {"message": "Order confirmation deleted successfully"}
 
 

@@ -1043,12 +1043,10 @@ async def _spezifikation_der_bestellung(db, existing: dict, items: list,
         return alt.get("position_number") or item.get("position_number") or "?"
 
     if existing.get("merged_into") or existing.get("status") == "merged":
-        sammel = None
-        if existing.get("merged_into"):
-            sammel = await db.purchase_orders.find_one(
-                {"id": existing["merged_into"]}, {"_id": 0, "order_number": 1})
-        sammel_text = (f"der Sammelbestellung {sammel.get('order_number') or '?'}"
-                       if sammel else "einer Sammelbestellung")
+        # `merged_into` traegt die **Nummer** der Sammelbestellung
+        # (`helpers/merging.reserviere_quellen`), nicht ihre ID.
+        sammel_text = (f"der Sammelbestellung {existing['merged_into']}"
+                       if existing.get("merged_into") else "einer Sammelbestellung")
         positionen = ", ".join(str(nummer(it, alt)) for it, alt in geaendert)
         raise HTTPException(status_code=409, detail=(
             f"Position {positionen}: Die Spezifikation lässt sich nicht mehr ändern – "

@@ -417,7 +417,9 @@ def test_put_zusammengefuehrte_bestellung_409(daten):
     produkt, bestellung = _entwurf(daten)
     _, sammel = _entwurf(daten)
     _mongo().purchase_orders.update_one({"id": bestellung["id"]},
-                                        {"$set": {"status": "merged", "merged_into": sammel["id"]}})
+                                        {"$set": {"status": "merged",
+                                                  # die Nummer, wie `reserviere_quellen` sie setzt
+                                                  "merged_into": sammel["order_number"]}})
     _abgelehnt(daten, produkt, bestellung, f"Sammelbestellung {sammel['order_number']}")
     # Ohne Aenderung der Spezifikation bleibt das Speichern erlaubt.
     gespeichert = daten.lesen(f"/api/purchase-orders/{bestellung['id']}")

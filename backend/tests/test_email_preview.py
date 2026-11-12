@@ -12,7 +12,7 @@ import uuid
 
 import pytest
 import requests
-from _testdaten import bestellungen_direkt_entfernen
+from _testdaten import bestellungen_direkt_entfernen, api_oder_direkt
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
@@ -95,7 +95,7 @@ def documents(session):
         if created.get("quote_id"):
             session.delete(f"{BASE_URL}/api/sales-quotes/{created['quote_id']}", timeout=TIMEOUT)
         if created.get("confirmation_id"):
-            session.delete(f"{BASE_URL}/api/order-confirmations/{created['confirmation_id']}", timeout=TIMEOUT)
+            api_oder_direkt(session.delete(f"{BASE_URL}/api/order-confirmations/{created['confirmation_id']}", timeout=TIMEOUT), "order_confirmations", created['confirmation_id'])
         if created.get("supplier"):
             session.delete(f"{BASE_URL}/api/suppliers/{created['supplier']['id']}", timeout=TIMEOUT)
         if created.get("customer"):

@@ -148,12 +148,32 @@ const ArticleDetailsTab = ({
         <div className="card">
           <div className="card-header"><h3 className="card-title">Status</h3></div>
           <div className="card-body space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-600">Aktiv</span>
-              <span className={`px-2 py-1 rounded-full text-xs font-medium ${displayData.is_active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
-                {displayData.is_active ? 'Ja' : 'Nein'}
-              </span>
-            </div>
+            {/* Stilllegen statt löschen (CLAUDE.md §5.1a): ein inaktives Produkt
+                steht in keiner Auswahl für neue Positionen mehr. */}
+            {editing ? (
+              <div>
+                <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editForm.is_active !== false}
+                    onChange={(e) => setEditForm({ ...editForm, is_active: e.target.checked })}
+                    className="h-4 w-4 rounded border-gray-300"
+                    data-testid="article-active-toggle"
+                  />
+                  Aktiv
+                </label>
+                <p className="text-xs text-gray-500 mt-1">
+                  Inaktive Produkte stehen in keiner Auswahl mehr, bleiben aber in bestehenden Belegen erhalten.
+                </p>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-gray-600">Aktiv</span>
+                <span className={`px-2 py-1 rounded-full text-xs font-medium ${displayData.is_active !== false ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                  {displayData.is_active !== false ? 'Ja' : 'Nein'}
+                </span>
+              </div>
+            )}
             {displayData.created_at && (
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-600">Erstellt am</span>

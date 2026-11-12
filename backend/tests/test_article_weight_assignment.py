@@ -13,6 +13,8 @@ import uuid
 import pytest
 import requests
 
+from _testdaten import api_oder_direkt
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
 
@@ -83,7 +85,7 @@ def article(session):
     assert r.status_code == 200, r.text
     created = r.json().get("article") or r.json()
     yield created
-    session.delete(f"{BASE_URL}/api/articles/{created['id']}", timeout=TIMEOUT)
+    api_oder_direkt(session.delete(f"{BASE_URL}/api/articles/{created['id']}", timeout=TIMEOUT), "articles", created['id'])
 
 
 def _assign(session, article_id, formula_id=None, adjustment_ids=None):
@@ -234,7 +236,7 @@ def test_inherited_formula_is_reported(session, rules_with_test_formulas):
         assert body["inherited_formula"] is not None
         assert body["inherited_formula"]["matched_by"] == "beutel"
     finally:
-        session.delete(f"{BASE_URL}/api/articles/{created['id']}", timeout=TIMEOUT)
+        api_oder_direkt(session.delete(f"{BASE_URL}/api/articles/{created['id']}", timeout=TIMEOUT), "articles", created['id'])
 
 
 if __name__ == "__main__":
