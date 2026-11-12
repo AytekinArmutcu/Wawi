@@ -13,6 +13,8 @@ import uuid
 import pytest
 import requests
 
+from _testdaten import api_oder_direkt
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "http://localhost:8001").rstrip("/")
 ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")
 ADMIN_PASS = os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
@@ -80,7 +82,7 @@ class TestArticlesLegacyCleanup:
         eigenes = r.json()["article"]["id"]
         r = client.get(f"{BASE_URL}/api/articles")
         # Gleich wieder weg: die Tests darunter nehmen created_article_ids[0].
-        client.delete(f"{BASE_URL}/api/articles/{eigenes}")
+        api_oder_direkt(client.delete(f"{BASE_URL}/api/articles/{eigenes}"), "articles", eigenes)
         assert r.status_code == 200, r.text
         data = r.json()
         assert isinstance(data, list)
@@ -327,6 +329,6 @@ class TestZZCleanup:
     def test_cleanup_created_articles(self, client, created_article_ids):
         for aid in list(created_article_ids):
             try:
-                client.delete(f"{BASE_URL}/api/articles/{aid}")
+                api_oder_direkt(client.delete(f"{BASE_URL}/api/articles/{aid}"), "articles", aid)
             except Exception:
                 pass

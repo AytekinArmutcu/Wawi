@@ -19,6 +19,8 @@ from pathlib import Path
 import pytest
 import requests
 
+from _testdaten import nach_409_direkt
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("JWT_SECRET", "test-secret")
 
@@ -59,7 +61,7 @@ def admin():
     angelegt = {"nutzer": [], "pfade": []}
     yield s, angelegt
     for pfad in reversed(angelegt["pfade"]):
-        s.delete(f"{BASE_URL}{pfad}", timeout=30)
+        nach_409_direkt(s.delete(f"{BASE_URL}{pfad}", timeout=30), f"{pfad}")
     for nutzer_id in angelegt["nutzer"]:
         s.delete(f"{BASE_URL}/api/users/{nutzer_id}", timeout=30)
 

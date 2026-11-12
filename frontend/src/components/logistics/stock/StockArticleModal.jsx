@@ -5,6 +5,7 @@ import { Input } from '../../ui/input';
 import { Loader2, Warehouse } from 'lucide-react';
 import apiClient from '../../../utils/apiClient';
 import { matchArticles } from '../../shared/articleSearch';
+import { waehlbareProdukte } from '../../../utils/produktAuswahl';
 
 /**
  * Lagerware anlegen oder bearbeiten.
@@ -92,7 +93,10 @@ const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, su
     return () => document.removeEventListener('mousedown', close);
   }, [showArticleDropdown]);
 
-  const matches = useMemo(() => matchArticles(articles, articleSearch), [articles, articleSearch]);
+  // Stillgelegte Produkte stehen nicht zur Wahl, das gewählte bleibt (CLAUDE.md §5.1a).
+  const matches = useMemo(
+    () => matchArticles(waehlbareProdukte(articles, articleId), articleSearch),
+    [articles, articleId, articleSearch]);
 
   const selectedArticle = articles.find((a) => a.id === articleId);
   const variants = selectedArticle?.variants || [];

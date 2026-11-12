@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 import requests
-from _testdaten import bestellungen_direkt_entfernen
+from _testdaten import bestellungen_direkt_entfernen, api_oder_direkt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -256,7 +256,7 @@ def scenario(headers, request):
 
     def _cleanup():
         for cid in bag["confirmations"]:
-            requests.delete(f"{BASE_URL}/api/order-confirmations/{cid}", headers=headers, timeout=TIMEOUT)
+            api_oder_direkt(requests.delete(f"{BASE_URL}/api/order-confirmations/{cid}", headers=headers, timeout=TIMEOUT), "order_confirmations", cid)
         for oid in bag["orders"]:
             requests.delete(f"{BASE_URL}/api/purchase-orders/{oid}", headers=headers, timeout=TIMEOUT)
         bestellungen_direkt_entfernen(bag["orders"])
@@ -265,7 +265,7 @@ def scenario(headers, request):
         for cid in bag["customers"]:
             requests.delete(f"{BASE_URL}/api/customers/{cid}", headers=headers, timeout=TIMEOUT)
         for aid in bag["articles"]:
-            requests.delete(f"{BASE_URL}/api/articles/{aid}", headers=headers, timeout=TIMEOUT)
+            api_oder_direkt(requests.delete(f"{BASE_URL}/api/articles/{aid}", headers=headers, timeout=TIMEOUT), "articles", aid)
 
     request.addfinalizer(_cleanup)
 

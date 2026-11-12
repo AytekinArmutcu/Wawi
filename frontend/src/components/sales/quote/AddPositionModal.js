@@ -3,6 +3,7 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Info, Plus, Trash2, X } from 'lucide-react';
 import { matchArticles } from '../../shared/articleSearch';
+import { waehlbareProdukte } from '../../../utils/produktAuswahl';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import { mitGewicht, gewichtGerechnet, describeWeightCalculation } from '../salesinquiry/InquiryFormHelpers';
 import {
@@ -137,7 +138,9 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
 
   if (!show) return null;
 
-  const treffer = articleSearch && !selectedArticle ? matchArticles(articles, articleSearch) : [];
+  // Stillgelegte Produkte stehen nicht zur Wahl (CLAUDE.md §5.1a).
+  const treffer = articleSearch && !selectedArticle
+    ? matchArticles(waehlbareProdukte(articles), articleSearch) : [];
   const masse = zusatzmasse(selectedArticle);
   const mitMaterial = hatMaterial(selectedArticle);
   const mitDruck = hatDruck(selectedArticle);

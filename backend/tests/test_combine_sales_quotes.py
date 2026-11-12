@@ -22,6 +22,8 @@ import uuid
 import pytest
 import requests
 
+from _testdaten import api_oder_direkt
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")
 ADMIN_PASSWORD = os.environ.get("TEST_ADMIN_PASSWORD", "admin123")
@@ -62,7 +64,7 @@ def scenario(headers, request):
         for cid in bag["customers"]:
             requests.delete(f"{BASE_URL}/api/customers/{cid}", headers=headers, timeout=TIMEOUT)
         for aid in bag["articles"]:
-            requests.delete(f"{BASE_URL}/api/articles/{aid}", headers=headers, timeout=TIMEOUT)
+            api_oder_direkt(requests.delete(f"{BASE_URL}/api/articles/{aid}", headers=headers, timeout=TIMEOUT), "articles", aid)
 
     request.addfinalizer(_cleanup)
 

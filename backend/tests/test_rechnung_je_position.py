@@ -17,7 +17,7 @@ import uuid
 import pytest
 import requests
 
-from _testdaten import artikelnummer, bestellungen_direkt_entfernen
+from _testdaten import artikelnummer, bestellungen_direkt_entfernen, nach_409_direkt
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
@@ -57,7 +57,7 @@ def bag(session, request):
                           ("customers", "customers"), ("suppliers", "suppliers"),
                           ("articles", "articles")):
             for x in ids[art]:
-                session.delete(f"{BASE_URL}/api/{pfad}/{x}", timeout=TIMEOUT)
+                nach_409_direkt(session.delete(f"{BASE_URL}/api/{pfad}/{x}", timeout=TIMEOUT), f"/api/{pfad}/{x}")
             if art == "orders":
                 bestellungen_direkt_entfernen(ids[art])
 

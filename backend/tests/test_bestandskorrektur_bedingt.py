@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import requests
 
-from _testdaten import artikelnummer
+from _testdaten import artikelnummer, nach_409_direkt
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
@@ -55,7 +55,7 @@ def lager(session, request):
         for art, pfad in (("stock_articles", "stock-articles"), ("customers", "customers"),
                           ("articles", "articles")):
             for x in bag[art]:
-                session.delete(f"{BASE_URL}/api/{pfad}/{x}", timeout=TIMEOUT)
+                nach_409_direkt(session.delete(f"{BASE_URL}/api/{pfad}/{x}", timeout=TIMEOUT), f"/api/{pfad}/{x}")
 
     request.addfinalizer(aufraeumen)
 

@@ -5,6 +5,7 @@ import { Input } from '../ui/input';
 import DynamicFormRenderer from '../shared/DynamicFormRenderer';
 import { useToast } from '../../hooks/use-toast';
 import { ladefehler } from '../../utils/ladefehler';
+import { waehlbareProdukte } from '../../utils/produktAuswahl';
 
 /**
  * QuickPurchaseOrderModal – Schnellanlage einer Bestellung direkt aus dem
@@ -273,7 +274,8 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
                     <label className="form-label text-xs">Produkt *</label>
                     <select className="form-input" value={pos.article_id} onChange={(e) => onArticleChange(idx, e.target.value)} data-testid={`quick-po-article-${idx}`}>
                       <option value="">Bitte wählen…</option>
-                      {articles.map((a) => (
+                      {/* Stillgelegte Produkte stehen nicht zur Wahl, das gewählte bleibt (CLAUDE.md §5.1a). */}
+                      {waehlbareProdukte(articles, pos.article_id).map((a) => (
                         <option key={a.id} value={a.id}>{a.name}</option>
                       ))}
                     </select>

@@ -19,6 +19,10 @@ from .helpers import (
     alle_dokumente, load_cliche_multipliers, user_has_permission,
 )
 from services.article_history import BELEGARTEN, FELDER, eintraege, kennzahlen, sortiert
+from .helpers.artikel_verweise import (
+    artikel_bezeichnung, gemerkte_nummern_entfernen, verweise_auf_produkte,
+    verweise_auf_varianten, verweise_text,
+)
 from .helpers.artikelnummer import (
     OFFENE_BELEGE, STAMM_KOPIEN, assert_frei, nummern_absichern, pruefe_format, vergeben_an,
 )
@@ -67,34 +71,102 @@ async def _drop_assignments(names: List[str]) -> None:
 # HELPER FUNCTIONS
 # ============================================================================
 
-def process_variants_for_duplicates(variants: list) -> tuple:
-    """
-    Process a list of variants and remove duplicates.
-    Returns (processed_variants, duplicate_info)
+def _doppelte_gruppen(variants: list) -> list:
+    """Die Varianten je Fingerprint, in der Reihenfolge ihres ersten Auftretens:
+    ``[(hash, [variante, ...]), ...]``."""
+    gruppen: dict = {}
+    for variant in variants:
+        gruppen.setdefault(generate_variant_property_hash(variant), []).append(variant)
+    return list(gruppen.items())
+
+
+def process_variants_for_duplicates(variants: list, mit_verweisen=frozenset()) -> tuple:
+    """Doppelte Varianten (gleicher Fingerprint, CLAUDE.md 5.2) zusammenlegen.
+
+    Liefert ``(varianten, duplicate_info, nicht_zusammenlegbar)``.
+
+    Je Gruppe bleibt **die Variante mit Verweisen** (``mit_verweisen``: ihre
+    IDs, `helpers/artikel_verweise`), sonst wie bisher die erste - an der
+    Stelle der ersten. Bis 2026-11-12 blieb immer die erste, und eine spaeter
+    stehende verschwand, auch wenn Belege auf sie zeigten. Zeigen Verweise auf
+    zwei Varianten einer Gruppe, laesst sie sich nicht zusammenlegen: sie
+    steht in ``nicht_zusammenlegbar`` (je Gruppe die Varianten mit Verweisen),
+    der Aufrufer lehnt ab.
     """
     processed = []
     duplicates_info = []
-    seen_hashes = {}
-    
-    for variant in variants:
-        property_hash = generate_variant_property_hash(variant)
-        
-        if property_hash in seen_hashes:
-            # Duplicate found
+    nicht_zusammenlegbar = []
+
+    for property_hash, gruppe in _doppelte_gruppen(variants):
+        referenziert = [v for v in gruppe if v.get("id") and v["id"] in mit_verweisen]
+        if len(referenziert) > 1:
+            nicht_zusammenlegbar.append(referenziert)
+        behalten = referenziert[0] if referenziert else gruppe[0]
+        for variant in gruppe:
+            if variant is behalten:
+                continue
             duplicates_info.append({
                 "duplicate_name": variant.get("name"),
-                "kept_name": seen_hashes[property_hash].get("name"),
+                "kept_name": behalten.get("name"),
                 "property_hash": property_hash
             })
-        else:
-            # New unique variant
-            variant["property_hash"] = property_hash
-            if not variant.get("id"):
-                variant["id"] = str(uuid.uuid4())
-            seen_hashes[property_hash] = variant
-            processed.append(variant)
-    
-    return processed, duplicates_info
+        behalten["property_hash"] = property_hash
+        if not behalten.get("id"):
+            behalten["id"] = str(uuid.uuid4())
+        processed.append(behalten)
+
+    return processed, duplicates_info, nicht_zusammenlegbar
+
+
+def _nicht_loeschbar(variante: dict, zaehler: dict) -> str:
+    return (f"Artikel {artikel_bezeichnung(variante)} lässt sich nicht löschen – "
+            f"er kommt vor in: {verweise_text(zaehler)}.")
+
+
+async def _varianten_absichern(db, article_id: str, gespeichert: list, neu: list) -> tuple:
+    """``PUT /articles/{id}``: es verschwindet keine Variante, auf die etwas
+    zeigt (seit 2026-11-12, CLAUDE.md 5.1a).
+
+    Geprueft werden die gespeicherten Varianten, die im Rumpf fehlen (ueber
+    ihre ``id``), und die gespeicherten unter doppelten (gleicher
+    Fingerprint). 409 ohne zu schreiben; sonst
+    ``(varianten, duplicate_info, entfernte_ids)`` - ``entfernte_ids`` sind
+    die gespeicherten Varianten, die danach fehlen.
+    """
+    gespeichert = [v for v in gespeichert if isinstance(v, dict)]
+    gespeicherte_ids = {v["id"] for v in gespeichert if v.get("id")}
+    neu = [v for v in neu if isinstance(v, dict)]
+    neu_ids = {v["id"] for v in neu if v.get("id")}
+    fehlend = [v for v in gespeichert if v.get("id") and v["id"] not in neu_ids]
+
+    in_doppelten = {
+        v["id"] for _, gruppe in _doppelte_gruppen(neu) if len(gruppe) > 1
+        for v in gruppe if v.get("id") in gespeicherte_ids
+    }
+    zu_pruefen = {v["id"] for v in fehlend} | in_doppelten
+    verweise = (await verweise_auf_varianten(db, article_id, zu_pruefen, gespeichert)
+                if zu_pruefen else {})
+
+    meldungen = [_nicht_loeschbar(v, verweise[v["id"]]) for v in fehlend if v["id"] in verweise]
+    if meldungen:
+        raise HTTPException(status_code=409, detail=" ".join(meldungen))
+
+    varianten, duplicate_info, nicht_zusammenlegbar = process_variants_for_duplicates(
+        neu, mit_verweisen=set(verweise))
+    if nicht_zusammenlegbar:
+        nach_id = {v["id"]: v for v in gespeichert if v.get("id")}
+        meldungen = []
+        for gruppe in nicht_zusammenlegbar:
+            teile = [f"{artikel_bezeichnung(nach_id.get(v['id'], v))} "
+                     f"({verweise_text(verweise[v['id']])})" for v in gruppe]
+            meldungen.append(
+                "Die Artikel " + " und ".join(teile) + " haben dieselbe Spezifikation, lassen sich "
+                "aber nicht zusammenlegen – auf beide verweisen Belege oder Bestände.")
+        raise HTTPException(status_code=409, detail=" ".join(meldungen))
+
+    bleibt = {v.get("id") for v in varianten}
+    entfernt = sorted(i for i in gespeicherte_ids if i not in bleibt)
+    return varianten, duplicate_info, entfernt
 
 
 # ============================================================================
@@ -113,7 +185,8 @@ async def create_article(article_data: ArticleCreate, current_user: User = Depen
     # Process variants for duplicates
     duplicate_info = []
     if article_dict.get('variants'):
-        processed_variants, duplicate_info = process_variants_for_duplicates(article_dict['variants'])
+        # Neue Varianten - auf sie zeigt noch nichts.
+        processed_variants, duplicate_info, _ = process_variants_for_duplicates(article_dict['variants'])
         article_dict['variants'] = processed_variants
     
     article = Article(**article_dict)
@@ -229,13 +302,16 @@ async def update_article(article_id: str, article_data: ArticleCreate, current_u
     await nummern_absichern(db, update_data.get("variants") or [],
                             existing_article.get("variants") or [])
 
-    # Process variants for duplicates
-    duplicate_info = []
-    if update_data.get('variants'):
-        processed_variants, duplicate_info = process_variants_for_duplicates(update_data['variants'])
-        update_data['variants'] = processed_variants
+    # Fehlende und doppelte Varianten: nur ohne Verweise (409 sonst, nichts
+    # wird geschrieben). Auch ein leeres `variants` laeuft hier durch - es
+    # entfernt alle.
+    update_data["variants"], duplicate_info, entfernt = await _varianten_absichern(
+        db, article_id, existing_article.get("variants") or [],
+        update_data.get("variants") or [])
 
     await db.articles.update_one({"id": article_id}, {"$set": update_data})
+    if entfernt:
+        await gemerkte_nummern_entfernen(db, article_id, entfernt)
 
     # Umbenennung: Formel-/Zuschlag-Zuordnung in den Geschäftsregeln mitziehen,
     # sie hängt am Produktnamen und würde sonst still verloren gehen.
@@ -250,35 +326,92 @@ async def update_article(article_id: str, article_data: ArticleCreate, current_u
     }
 
 
+def _produkt_nicht_loeschbar(name, zaehler: dict) -> str:
+    return (f"Produkt {name or 'ohne Namen'} lässt sich nicht löschen – es kommt vor in: "
+            f"{verweise_text(zaehler)}; stattdessen stilllegen.")
+
+
 @router.delete("/articles/{article_id}")
 async def delete_article(article_id: str, current_user: User = Depends(get_current_user)):
-    """Delete an article (admin only)"""
+    """Produkt loeschen - nur Admin, und nur solange nichts darauf zeigt.
+
+    Seit 2026-11-12 (CLAUDE.md 5.1a): zeigt ein Beleg, eine Lagerposition,
+    ein Lagerware-Stammsatz, ein Muster oder eine Schmueckung auf das Produkt
+    (`helpers/artikel_verweise`), 409 - stattdessen stilllegen
+    (``is_active``). Bedingt loeschen geht hier nicht, die Verweise liegen in
+    anderen Sammlungen; geprueft wird direkt davor.
+    """
     db = get_db()
-    
+
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
-    
+
     article = await db.articles.find_one({"id": article_id}, {"_id": 0, "name": 1})
+    if not article:
+        raise HTTPException(status_code=404, detail="Article not found")
+    verweise = (await verweise_auf_produkte(db, [article_id])).get(article_id)
+    if verweise:
+        raise HTTPException(status_code=409,
+                            detail=_produkt_nicht_loeschbar(article.get("name"), verweise))
     result = await db.articles.delete_one({"id": article_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Article not found")
-    if article and article.get("name"):
+    await gemerkte_nummern_entfernen(db, article_id)
+    if article.get("name"):
         await _drop_assignments([article["name"]])
     return {"message": "Article deleted successfully"}
 
 
+#: Wie viele nicht geloeschte Produkte die Meldung des Mehrfach-Loeschens
+#: beim Namen nennt.
+NICHT_GELOESCHT_IN_DER_MELDUNG = 3
+
+
 @router.post("/articles/bulk-delete")
 async def bulk_delete_articles(article_ids: List[str], current_user: User = Depends(get_current_user)):
-    """Bulk delete articles (admin only)"""
+    """Mehrere Produkte loeschen (nur Admin): die freien gehen, die anderen
+    bleiben stehen.
+
+    Seit 2026-11-12: ein Produkt, auf das etwas zeigt (wie bei
+    ``DELETE /articles/{id}``), steht mit Grund in ``nicht_geloescht``
+    (``[{id, name, grund}]``); ``deleted_count`` zaehlt wie bisher die
+    geloeschten. Die IDs prueft das Modell (``List[str]``) - ein Operator
+    kommt so nicht in die Abfrage (CLAUDE.md 7).
+    """
     db = get_db()
 
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
 
-    doomed = await db.articles.find({"id": {"$in": article_ids}}, {"_id": 0, "name": 1}).to_list(len(article_ids) or 1)
-    result = await db.articles.delete_many({"id": {"$in": article_ids}})
-    await _drop_assignments([a.get("name") for a in doomed if a.get("name")])
-    return {"message": f"{result.deleted_count} articles deleted successfully", "deleted_count": result.deleted_count}
+    ids = list(dict.fromkeys(i for i in article_ids if i))
+    produkte = await db.articles.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(len(ids) or 1)
+    verweise = await verweise_auf_produkte(db, [p["id"] for p in produkte])
+    nicht_geloescht = [
+        {"id": p["id"], "name": p.get("name"),
+         "grund": f"kommt vor in: {verweise_text(verweise[p['id']])}"}
+        for p in produkte if p["id"] in verweise
+    ]
+    frei = [p for p in produkte if p["id"] not in verweise]
+
+    deleted_count = 0
+    if frei:
+        result = await db.articles.delete_many({"id": {"$in": [p["id"] for p in frei]}})
+        deleted_count = result.deleted_count
+        for p in frei:
+            await gemerkte_nummern_entfernen(db, p["id"])
+        await _drop_assignments([p.get("name") for p in frei if p.get("name")])
+
+    meldung = f"{deleted_count} Produkt{'e' if deleted_count != 1 else ''} gelöscht"
+    if nicht_geloescht:
+        namen = [n.get("name") or n["id"] for n in nicht_geloescht]
+        genannt = ", ".join(namen[:NICHT_GELOESCHT_IN_DER_MELDUNG])
+        rest = len(namen) - NICHT_GELOESCHT_IN_DER_MELDUNG
+        if rest > 0:
+            genannt += f" und {rest} weitere"
+        meldung += (f", {len(nicht_geloescht)} nicht gelöscht (Belege oder Bestände "
+                    f"verweisen darauf): {genannt}")
+    return {"message": meldung, "deleted_count": deleted_count,
+            "nicht_geloescht": nicht_geloescht}
 
 
 # ============================================================================

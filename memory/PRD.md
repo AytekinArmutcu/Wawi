@@ -44,6 +44,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Kunden-Artikelnummer je Kunde und Artikel gemerkt – 2026-11-11
 - Angebot: der Artikel folgt der geänderten Spezifikation – 2026-11-12
 - Bestellung und Einkaufsanfrage: der Artikel folgt der Spezifikation, Sperre bei Ware, Prüfskript – 2026-11-12
+- Löschen abgesichert: AB nur ohne Folgebelege, Artikel und Produkt nur ohne Verweise, Produkt stilllegen – 2026-11-12
 
 ## Oktober 2026
 

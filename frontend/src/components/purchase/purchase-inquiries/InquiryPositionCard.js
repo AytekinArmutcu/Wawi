@@ -5,6 +5,7 @@ import { Input } from '../../ui/input';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import AttachmentUploader from '../../shared/AttachmentUploader';
 import StaffelmengenFeld from '../../shared/StaffelmengenFeld';
+import { waehlbareProdukte } from '../../../utils/produktAuswahl';
 
 const InquiryPositionCard = ({
   position, index, positionsCount,
@@ -37,7 +38,8 @@ const InquiryPositionCard = ({
           placeholder="Produkt suchen..." />
         {showArticleDropdown[index] && (
           <div className="absolute z-10 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-48 overflow-y-auto">
-            {articles.filter(a => !articleSearchTerms[index] || a.name.toLowerCase().includes(articleSearchTerms[index].toLowerCase())).slice(0, 10)
+            {/* Stillgelegte Produkte stehen nicht zur Wahl, das gewählte bleibt (CLAUDE.md §5.1a). */}
+            {waehlbareProdukte(articles, position.article_id).filter(a => !articleSearchTerms[index] || a.name.toLowerCase().includes(articleSearchTerms[index].toLowerCase())).slice(0, 10)
               .map(article => (
                 <div key={article.id} className="px-3 py-2 hover:bg-gray-100 cursor-pointer" onClick={() => selectArticle(index, article)}>
                   <div className="font-medium">{article.name}</div>

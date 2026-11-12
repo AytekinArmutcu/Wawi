@@ -10,6 +10,7 @@ import { matchArticles } from '../../shared/articleSearch';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import { createPropertyResolver } from '../../../utils/propertyResolver';
+import { waehlbareProdukte } from '../../../utils/produktAuswahl';
 
 export const InquiryPositionForm = ({
   position, posIndex, canRemove,
@@ -41,8 +42,9 @@ export const InquiryPositionForm = ({
 
   // Sucht über Produktname **und** Artikelnummer (`shared/articleSearch`).
   // Treffer über die Nummer kommen als eigene Zeilen unter dem Produkt zurück
-  // und setzen beim Klick Produkt und Artikel in einem Schritt.
-  const articleMatches = matchArticles(articles, articleSearchTerm);
+  // und setzen beim Klick Produkt und Artikel in einem Schritt. Stillgelegte
+  // Produkte stehen nicht zur Wahl, das gewählte bleibt (`waehlbareProdukte`).
+  const articleMatches = matchArticles(waehlbareProdukte(articles, position.article_id), articleSearchTerm);
 
   const getFilteredVariants = () => {
     if (!selectedArticle?.variants) return [];
