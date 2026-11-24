@@ -14,3 +14,4 @@
 Caddyfile   text eol=lf
 Dockerfile  text eol=lf
 *.yml       text eol=lf
+*.gs        text eol=lf

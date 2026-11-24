@@ -715,8 +715,18 @@ jedem Lauf.
 
 > **Nachtragen ist eine Zeile**, nichts muss neu installiert werden — der
 > nächste Lauf nimmt sie. Ein Hetzner-Storage-Box-Ziel sieht so aus:
-> `BACKUP_REMOTE=u123456@u123456.your-storagebox.de:wawi`. Vorher einmal
-> `ssh-copy-id` machen, damit der Lauf ohne Passwort durchkommt.
+> `BACKUP_REMOTE=u123456@u123456.your-storagebox.de:wawi`. Zwei Dinge gehören
+> dazu: Der Lauf gehört root, also braucht **root** den SSH-Schlüssel
+> (`sudo ssh-keygen -t ed25519`, dann
+> `sudo ssh-copy-id -p 23 -s u123456@u123456.your-storagebox.de`). Und Hetzner
+> bietet rsync auf **Port 23** an; er steht in `/root/.ssh/config`:
+>
+> ```
+> Host *.your-storagebox.de
+>     Port 23
+> ```
+>
+> **Ohne eigenen Speicher** geht die Kopie auch nach Google Drive, siehe 10f.
 
 **Probelauf**, er schreibt nichts. Liegt der Klon woanders als in Schritt 3 —
 Groß- und Kleinschreibung zählt unter Linux —, dort hinein wechseln; die
@@ -767,7 +777,8 @@ systemctl cat wawi-backup.service | grep -E 'WorkingDirectory|ExecStart'
 3. Manifest (Datum, Host, Git-Stand, SHA-256 je Teil)
 4. alles zusammen mit GnuPG/AES-256 verschlüsselt
 5. **gegengelesen** — entschlüsseln, Inhalt prüfen
-6. Kopie nach `BACKUP_REMOTE`
+6. Kopie nach `BACKUP_REMOTE` und/oder Google Drive (10f); scheitert eine,
+   gilt der Lauf als gescheitert und meldet sich
 7. Sicherungen älter als `BACKUP_KEEP_DAYS` entfernen
 
 > **Die Sicherung enthält damit auch die Zugangsdaten des Servers.** Sie ist
@@ -915,6 +926,63 @@ dann `server.env` nach Schritt 4 neu anlegen und 4. unten überspringen.
 8. Sicherung wieder einplanen: die Schleife aus 10a samt `systemctl enable
    --now wawi-backup.timer`, danach `sudo ./deploy/backup-meldung.sh --test`.
 9. Aufräumen: `sudo rm -rf /root/wawi-einstellungen`.
+
+### 10f. Kopie nach Google Drive
+
+Ein Freigabelink genügt nicht: Zum Hochladen verlangt Google eine Anmeldung.
+Deshalb nimmt ein kleines Skript in deinem Google-Konto
+(`deploy/drive-empfang.gs`) die Sicherung an und legt sie in einem Ordner ab.
+Der Server kann dort **nur ablegen**, nichts lesen, überschreiben oder löschen.
+Geeignet bis 30 MB je Sicherung, ab 20 MB warnt der Lauf.
+
+> **Die Passphrase nie in dasselbe Google-Konto legen.** Sicherung und
+> Passphrase zusammen öffnen alles, auch die Zugangsdaten des Servers.
+
+**In Google** (einmalig, mit dem Konto, in dessen Drive die Kopien liegen
+sollen):
+
+1. [script.google.com](https://script.google.com) → **Neues Projekt**, Name
+   „Wawi-Sicherung“. Den vorhandenen Text löschen, den Inhalt von
+   `deploy/drive-empfang.gs` einfügen, speichern.
+2. Oben die Funktion **`einrichten`** auswählen, **Ausführen**. Google fragt
+   nach der Berechtigung für Drive („nicht überprüfte App“ → *Erweitert* →
+   *Zu Wawi-Sicherung wechseln*; es ist dein eigenes Skript). Im Protokoll
+   stehen danach der Ordner und die Zeile `BACKUP_DRIVE_KENNWORT=…`.
+3. **Bereitstellen → Neue Bereitstellung → Web-App**: *Ausführen als* „Ich“,
+   *Zugriff* **„Jeder“** (nicht „Jeder mit Google-Konto“). **Bereitstellen** und
+   die Web-App-URL kopieren, sie endet auf `/exec`.
+
+> Bei einem **Firmenkonto** kann „Jeder“ fehlen oder gesperrt sein. Das
+> erlaubt der Administrator (Admin-Konsole → Apps → Google Workspace → Drive
+> und Docs → Freigabeeinstellungen: Freigabe außerhalb der Organisation).
+> Andernfalls ein anderes Konto nehmen.
+> Enthält die URL `/a/macros/<domain>/`, und der Lauf meldet „Google verlangt
+> eine Anmeldung“: den Teil durch `/macros/` ersetzen.
+
+**Auf dem Server** beide Zeilen in `deploy/server.env` eintragen:
+
+```ini
+BACKUP_DRIVE_URL=https://script.google.com/macros/s/…/exec
+BACKUP_DRIVE_KENNWORT=…
+```
+
+Dann ein echter Lauf:
+
+```bash
+sudo ./deploy/backup.sh
+```
+
+Er muss mit „Kopie in Google Drive abgelegt“ enden; Google meldet die
+Prüfsumme zurück, sonst gilt der Lauf als gescheitert.
+
+Kopien bleiben 90 Tage, mindestens aber die 14 neuesten; ältere wandern in den
+Papierkorb. Mehr als sechs Uploads in 24 Stunden nimmt das Skript nicht an.
+Ändern: die Zahlen oben im Skript, danach **Bereitstellen → Bereitstellungen
+verwalten → Bearbeiten → Neue Version** (die URL bleibt gleich). Kennwort
+wechseln: in den Projekteinstellungen die Skripteigenschaft `KENNWORT` löschen,
+`einrichten` erneut ausführen und `server.env` anpassen.
+
+Zurückholen: die Datei in Drive herunterladen und nach 10c bzw. 10e verfahren.
 
 ---
 

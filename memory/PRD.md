@@ -46,6 +46,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Bestellung und Einkaufsanfrage: der Artikel folgt der Spezifikation, Sperre bei Ware, Prüfskript – 2026-11-12
 - Löschen abgesichert: AB nur ohne Folgebelege, Artikel und Produkt nur ohne Verweise, Produkt stilllegen – 2026-11-12
 - Sicherung: Prüfsummen, Einstellungen, Meldung bei Fehlern, leerer Server – 2026-11-24
+- Sicherung: Kopie nach Google Drive – 2026-11-24
 
 ## Oktober 2026
 
