@@ -2011,7 +2011,7 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
             new_number = await generate_customer_number()
             await db.customers.update_one(
                 {"id": customer_id},
-                {"$set": {"customer_type": "kunde", "customer_number": new_number, "updated_at": datetime.now(timezone.utc).isoformat()}}
+                {"$set": {"customer_type": "kunde", "customer_number": new_number, "updated_at": datetime.now(timezone.utc)}}
             )
     
     return {"message": "Auftragsbestätigung erstellt", "confirmation_id": confirmation["id"], "confirmation_number": confirmation_number}

@@ -806,6 +806,9 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
     # Seed data
     import uuid as uuid_module
     now = datetime.now(timezone.utc).isoformat()
+    # Kunden und Lieferanten mit einem Datum, nicht als Text (seit 2026-11-24,
+    # CLAUDE.md 5.10): die Listen sortieren in MongoDB nach `created_at`.
+    jetzt = datetime.now(timezone.utc)
     
     def mkcontact(fn, ln, func, email, phone):
         return {"id": str(uuid_module.uuid4()), "first_name": fn, "last_name": ln, "function": func, "email": email, "phone": phone, "is_primary": True}
@@ -821,21 +824,21 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
          "contacts": [mkcontact("Thomas", "Müller", "managing_director", "t.mueller@mueller-verpackungen.de", "+49 89 123456")],
          "payment_terms": "net_30", "payment_method": "bank_transfer", "vat_id": "DE123456789", "language": "de",
          "has_loading_dock": True, "pallet_type": "euro_pallet", "neutral_labels": False, "is_vat_free": False,
-         "notes": "Stammkunde seit 2020", "is_active": True, "created_at": now, "updated_at": now},
+         "notes": "Stammkunde seit 2020", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "customer_number": "K-00002", "company": "Van den Berg Packaging BV", "first_name": "Jan", "last_name": "van den Berg",
          "billing_address": mkaddr("Keizersgracht 112", "Amsterdam", "1015 AA", "Niederlande"),
          "delivery_addresses": [], "email_order_confirmation": "j.vandenberg@vdb-packaging.nl", "email_invoices": "invoices@vdb-packaging.nl",
          "contacts": [mkcontact("Jan", "van den Berg", "buyer", "j.vandenberg@vdb-packaging.nl", "+31 20 555 1234")],
          "payment_terms": "net_14", "payment_method": "bank_transfer", "vat_id": "NL987654321B01", "language": "de",
          "has_loading_dock": True, "pallet_type": "euro_pallet", "neutral_labels": True, "is_vat_free": False,
-         "notes": "Internationaler Kunde", "is_active": True, "created_at": now, "updated_at": now},
+         "notes": "Internationaler Kunde", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "customer_number": "K-00003", "company": "Oezdemir Plastik A.S.", "first_name": "Ahmet", "last_name": "Özdemir",
          "billing_address": mkaddr("Sanayi Cad. 45", "Istanbul", "34100", "Türkei"),
          "delivery_addresses": [], "email_order_confirmation": "ahmet@oezdemir-plastik.com.tr", "email_invoices": "muhasebe@oezdemir-plastik.com.tr",
          "contacts": [mkcontact("Ahmet", "Özdemir", "managing_director", "ahmet@oezdemir-plastik.com.tr", "+90 212 555 6789")],
          "payment_terms": "immediate", "payment_method": "bank_transfer", "vat_id": "TR1234567890", "language": "tr",
          "has_loading_dock": False, "pallet_type": "euro_pallet", "neutral_labels": False, "is_vat_free": True,
-         "notes": "Export-Kunde Türkei", "is_active": True, "created_at": now, "updated_at": now},
+         "notes": "Export-Kunde Türkei", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "customer_number": "K-00004", "company": "Schmidt und Soehne KG", "first_name": "Klaus", "last_name": "Schmidt",
          "billing_address": mkaddr("Hauptstr. 78", "Hamburg", "20095", "Deutschland"),
          "delivery_addresses": [{"id": str(uuid_module.uuid4()), "address_type": "delivery", "street": "Hafenstr. 3", "city": "Hamburg", "postal_code": "20457", "country": "Deutschland"}],
@@ -843,14 +846,14 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
          "contacts": [mkcontact("Klaus", "Schmidt", "buyer", "k.schmidt@schmidt-soehne.de", "+49 40 987654"), mkcontact("Lisa", "Weber", "accounting", "l.weber@schmidt-soehne.de", "+49 40 987655")],
          "payment_terms": "net_60", "payment_method": "bank_transfer", "vat_id": "DE987654321", "language": "de",
          "has_loading_dock": True, "pallet_type": "disposable_pallet", "neutral_labels": False, "is_vat_free": False,
-         "notes": "Großkunde", "is_active": True, "created_at": now, "updated_at": now},
+         "notes": "Großkunde", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "customer_number": "K-00005", "company": "Weber Lebensmittel AG", "first_name": "Anna", "last_name": "Weber",
          "billing_address": mkaddr("Rue de la Paix 25", "Paris", "75002", "Frankreich"),
          "delivery_addresses": [], "email_order_confirmation": "a.weber@weber-food.fr", "email_invoices": "comptabilite@weber-food.fr",
          "contacts": [mkcontact("Anna", "Weber", "buyer", "a.weber@weber-food.fr", "+33 1 42 68 5300")],
          "payment_terms": "net_30", "payment_method": "bank_transfer", "vat_id": "FR12345678901", "language": "de",
          "has_loading_dock": False, "pallet_type": "euro_pallet", "neutral_labels": True, "is_vat_free": False,
-         "notes": "Lebensmittelbranche", "is_active": True, "created_at": now, "updated_at": now},
+         "notes": "Lebensmittelbranche", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
     ]
     
     suppliers_seed = [
@@ -858,27 +861,27 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
          "supplier_address": mkaddr("Rheinuferstr. 12", "Düsseldorf", "40213", "Deutschland"),
          "email_inquiries": "anfrage@folien-rhein.de", "email_orders": "bestellung@folien-rhein.de", "email_print_data": "druck@folien-rhein.de",
          "contacts": [], "payment_terms": "net_30", "payment_method": "bank_transfer", "language": "de", "is_vat_free": False,
-         "delivery_time_min": 2, "delivery_time_max": 3, "fob_to_dap": False, "notes": "LDPE/HDPE Spezialist", "is_active": True, "created_at": now, "updated_at": now},
+         "delivery_time_min": 2, "delivery_time_max": 3, "fob_to_dap": False, "notes": "LDPE/HDPE Spezialist", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "supplier_number": "L-00002", "name": "EuroPack Solutions",
          "supplier_address": mkaddr("Europastr. 88", "Wien", "1010", "Österreich"),
          "email_inquiries": "sales@europack-solutions.at", "email_orders": "orders@europack-solutions.at", "email_print_data": "print@europack-solutions.at",
          "contacts": [], "payment_terms": "net_30", "payment_method": "bank_transfer", "language": "de", "is_vat_free": False,
-         "delivery_time_min": 2, "delivery_time_max": 4, "fob_to_dap": False, "notes": "Headerbeutel Spezialist", "is_active": True, "created_at": now, "updated_at": now},
+         "delivery_time_min": 2, "delivery_time_max": 4, "fob_to_dap": False, "notes": "Headerbeutel Spezialist", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "supplier_number": "L-00003", "name": "Nordic Packaging AB",
          "supplier_address": mkaddr("Storgatan 15", "Stockholm", "111 29", "Schweden"),
          "email_inquiries": "info@nordic-packaging.se", "email_orders": "order@nordic-packaging.se", "email_print_data": None,
          "contacts": [], "payment_terms": "net_14", "payment_method": "bank_transfer", "language": "en", "is_vat_free": True,
-         "delivery_time_min": 1, "delivery_time_max": 2, "fob_to_dap": True, "notes": "FOB-Preise", "is_active": True, "created_at": now, "updated_at": now},
+         "delivery_time_min": 1, "delivery_time_max": 2, "fob_to_dap": True, "notes": "FOB-Preise", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "supplier_number": "L-00004", "name": "Plastik Teknik Ltd.",
          "supplier_address": mkaddr("Organize Sanayi 3. Cadde", "Istanbul", "34956", "Türkei"),
          "email_inquiries": "satis@plastik-teknik.com.tr", "email_orders": "siparis@plastik-teknik.com.tr", "email_print_data": "baski@plastik-teknik.com.tr",
          "contacts": [], "payment_terms": "immediate", "payment_method": "bank_transfer", "language": "tr", "is_vat_free": True,
-         "delivery_time_min": 3, "delivery_time_max": 5, "fob_to_dap": True, "notes": "Günstig, FOB Istanbul", "is_active": True, "created_at": now, "updated_at": now},
+         "delivery_time_min": 3, "delivery_time_max": 5, "fob_to_dap": True, "notes": "Günstig, FOB Istanbul", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "supplier_number": "L-00005", "name": "PackPro Italia S.r.l.",
          "supplier_address": mkaddr("Via Industria 22", "Milano", "20100", "Italien"),
          "email_inquiries": "vendite@packpro-italia.it", "email_orders": "ordini@packpro-italia.it", "email_print_data": None,
          "contacts": [], "payment_terms": "net_30", "payment_method": "bank_transfer", "language": "de", "is_vat_free": False,
-         "delivery_time_min": 2, "delivery_time_max": 3, "fob_to_dap": False, "notes": "OPP/CPP Folien", "is_active": True, "created_at": now, "updated_at": now},
+         "delivery_time_min": 2, "delivery_time_max": 3, "fob_to_dap": False, "notes": "OPP/CPP Folien", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
     ]
     
     # 5 diverse Folien-Artikel

@@ -41,7 +41,11 @@ const InquiryForm = ({
             <>
               <div className="form-input bg-gray-50 text-gray-700 cursor-not-allowed"
                    data-testid="inquiry-customer-locked">
-                {customerLabel(customers.find(c => c.id === selectedCustomer))} (Eigenes Lager)
+                {/* Der Lager-Kunde muss nicht in der geladenen Kundenliste
+                    stehen (höchstens 2.000, neueste zuerst) – dann gilt der
+                    Name, den die Nachbestellung mitbringt. */}
+                {customerLabel(customers.find(c => c.id === selectedCustomer))
+                  || reorderStockArticle.customer_name} (Eigenes Lager)
               </div>
               <p className="text-[11px] text-gray-500 mt-1">
                 Nachbestellungen laufen immer auf das eigene Lager.

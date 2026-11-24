@@ -993,6 +993,14 @@ Er bleibt aber ein **normaler, auswählbarer Kunde**: eine Anfrage oder
 Bestellung darf direkt aufs Lager laufen. In der Kundenliste trägt er dafür das
 Kennzeichen „Eigenes Lager".
 
+**Wer den Lager-Kunden braucht, holt ihn über `GET /customers/internal-warehouse`**
+(seit 2026-11-24), nicht aus `GET /customers`. Die Liste liefert höchstens
+`STANDARD_LISTE` = 2.000 Kunden, neueste zuerst; bei einem großen Stamm fiel
+der Lager-Kunde heraus, und „Nachbestellen“ ohne Lieferant
+(`usePurchaseInquiries.loadStockArticleForReorder`) meldete „Kein
+Lager-Kunde“. Ausfiltern oder beschriften über `is_internal_warehouse` bleibt
+erlaubt. Vitest: `purchase-inquiries/usePurchaseInquiries.test.js`.
+
 > **Testfallstrick:** `test_lager_pick.py` löschte früher in einer
 > `autouse`-Fixture *alle* Positionen des Lager-Kunden. Auf einer Datenbank mit
 > echtem Bestand ist das Datenverlust. Beide Lager-Suiten räumen jetzt nur noch
@@ -4328,6 +4336,32 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
   bleiben Text — über sie sortiert niemand in MongoDB. Nebenwirkung, die
   schon für alle Modell-Belege galt: Mongo liefert das Datum ohne Zeitzone
   zurück, die Antwort trägt dann kein `+00:00`.
+- **Auch Kunden und Lieferanten tragen ein Datum** (seit 2026-11-24).
+  `POST /customers/quick-create` („Als Interessent anlegen“) schrieb
+  `created_at`/`updated_at` als Text; die Kundenliste sortiert absteigend
+  danach, der neue Interessent stand hinter allen anderen und fiel ab 2.000
+  Kunden heraus. Ebenso der Seed des DB-Resets und die Umwandlung zum Kunden
+  (`updated_at`, `sales.py`/`purchase.py`). Die Antwort von `quick-create`
+  trägt das Datum weiter als ISO-Text. Der Sucher in `test_beleg_datum.py`
+  (`test_stammdaten_entstehen_ohne_text_datum`) prüft `customers`/`suppliers`
+  in `routes/` **und** `services/`, auch `insert_many`, das `$set` von
+  `update_*` und lokale Namen (`now = ….isoformat()`). Altbestand: `python -m
+  scripts.migrate_stammdaten_dates` (Probelauf, `--apply`, idempotent).
+  `tests/test_stammdaten_datum.py`.
+- **E-Mail-Adressen der Stammdaten prüft nur der Eingang** (seit
+  2026-11-24). `Customer`, `Supplier` und `ContactPerson` (Lesemodelle) führen
+  `Optional[str]`, `CustomerCreate`, `SupplierCreate` und
+  `ContactPersonCreate` weiter `EmailStr`. Vorher lief beim Lesen jede
+  Adresse durch email-validator, bei 2.500 Kunden mit je drei Adressen
+  gemessen 0,42 s statt 0,05 s für `GET /customers` (Wegwerf-Stack, je drei
+  Läufe; im einzigen Arbeitsprozess warten in der Zeit alle). Eine kaputte
+  Altadresse (Import) ist dadurch lesbar, Speichern damit gibt 422 mit dem
+  Feld. Alle Schreibwege laufen über die Eingabemodelle oder schreiben keine
+  Adresse; wer einen neuen baut, prüft am Eingang.
+  `tests/test_stammdaten_email_lesen.py` hält die Modelle fest.
+- **Die Lieferantenliste meldet ihre Kappung** (seit 2026-11-24): `GET
+  /suppliers` über `uebersicht` und `lesbare` wie oben (vorher `to_list(1000)`
+  ohne Hinweis). `tests/test_lieferantenliste_kappung.py`.
 - **Rechnungsdatum und Fälligkeit sind ebenfalls Daten** (seit 2026-11-10).
   Mahnwesen (Arbeitsliste, Zusammenfassung, Mahnlauf) und die Dashboard-Kachel
   filtern `due_date` per `$lt` gegen ein datetime; MongoDB vergleicht Text nie
@@ -5410,6 +5444,15 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   jeden Rumpfwert durch Zuweisungen und Schleifen bis in den Filter; ein
   Selbsttest hält fest, dass er die Umwege sieht. Umschalter aus dem Rumpf
   (`is_urgent` …) gehen durch `bool()`.
+- **Index auf `id`** (seit 2026-11-24). Gelesen wird fast überall über das
+  Feld `id`, einen Index darauf gab es in keiner Sammlung. Beim Start legt
+  `routes/helpers/indizes.id_indizes_anlegen` je Sammlung aus
+  `ID_INDEX_SAMMLUNGEN` (Stammdaten, Belege, Logistik) einen **nicht
+  eindeutigen** Index `<sammlung>_id` an — ein eindeutiger scheiterte an
+  Dubletten im Altbestand. Ein Fehler ist nur eine Warnung im Log.
+  **Wer eine Sammlung über `id` liest, trägt sie dort ein** oder begründet
+  sie in `OHNE_ID_INDEX` (`tests/test_id_index.py`, Sucher über alle
+  `db.<sammlung>.…({"id": …})`).
 - **Was in einen Satz mit `response_model` geschrieben wird, läuft durch ein
   Modell.** `POST /customers/{id}/delivery-addresses` nahm bis 2026-09-25 ein
   freies `dict` (AUDIT.md #127). Ein `null` in der Straße landete im

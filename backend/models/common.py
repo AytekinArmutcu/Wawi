@@ -84,7 +84,11 @@ class ContactPerson(BaseModel):
     first_name: str
     last_name: str
     function: ContactFunction
-    email: Optional[EmailStr] = None
+    #: Lesemodell: ohne Pruefung (seit 2026-11-24, CLAUDE.md 5.10). Geprueft
+    #: wird am Eingang, `ContactPersonCreate`; beim Lesen kostete email-validator
+    #: den Grossteil der Kundenliste, und eine kaputte Altadresse muss sich
+    #: anzeigen lassen, damit man sie korrigieren kann.
+    email: Optional[str] = None
     phone: Optional[str] = None
     mobile: Optional[str] = None
     notes: Optional[str] = None

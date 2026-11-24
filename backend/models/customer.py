@@ -27,8 +27,13 @@ class Customer(BaseModel):
     delivery_addresses: List[Address] = []
     
     # E-Mail-Adressen
-    email_order_confirmation: Optional[EmailStr] = None
-    email_invoices: Optional[EmailStr] = None
+    #: Lesemodell: ohne Pruefung (seit 2026-11-24, CLAUDE.md 5.10). Geprueft
+    #: wird am Eingang (`CustomerCreate`). `GET /customers` baut bis zu 2.000
+    #: Kunden ueber dieses Modell; mit `EmailStr` lief jede Adresse bei jedem
+    #: Abruf erneut durch email-validator. Eine kaputte Altadresse (Import)
+    #: muss lesbar bleiben, Speichern damit gibt 422.
+    email_order_confirmation: Optional[str] = None
+    email_invoices: Optional[str] = None
     
     # Ansprechpartner
     contacts: List[ContactPerson] = []
