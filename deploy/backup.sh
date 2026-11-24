@@ -11,7 +11,7 @@
 # Dieses Skript macht daraus einen Vorgang:
 #
 #   1. Datenbank sichern (`mongodump`, Archiv direkt aus dem Container)
-#   2. beide Upload-Volumes sichern
+#   2. beide Upload-Volumes sichern, dazu die Einstellungen des Servers
 #   3. alles mit einem Manifest zusammenpacken
 #   4. verschluesseln (GnuPG, AES-256, symmetrisch)
 #   5. **pruefen, dass sich das Ergebnis wieder oeffnen laesst**
@@ -157,17 +157,40 @@ for volume in $VOLUMES; do
 done
 
 # ---------------------------------------------------------------------------
+# 2b. Einstellungen
+# ---------------------------------------------------------------------------
+# Ohne sie kommt auf einem neuen Server nichts hoch: `server.env` traegt
+# Passwoerter und JWT-Secret, `deploy/sites` die Gast-Sites. Beide sind
+# gitignored und lagen bis 2026-11-24 in keiner Sicherung.
+#
+# Die Passphrase ist **nicht** dabei - sie liegt ausserhalb dieses Ordners und
+# bleibt dort. Wer Sicherung und Passphrase hat, hat damit auch diese
+# Zugangsdaten; die zwei gehoeren deshalb an getrennte Orte.
+meldung "Einstellungen sichern ..."
+mkdir -p "$ARBEIT/einstellungen/sites"
+cp "$UMGEBUNG" "$ARBEIT/einstellungen/server.env"
+find "$WURZEL/deploy/sites" -maxdepth 1 -name '*.caddy' \
+    -exec cp {} "$ARBEIT/einstellungen/sites/" \; 2>/dev/null || true
+tar czf "$ARBEIT/einstellungen.tar.gz" -C "$ARBEIT/einstellungen" .
+rm -rf "$ARBEIT/einstellungen"
+
+# ---------------------------------------------------------------------------
 # 3. Manifest
 # ---------------------------------------------------------------------------
 # Wer in zwei Jahren eine Sicherung einspielt, muss wissen, *wohin* sie
 # gehoert: welcher Stand, welche Volumes, welche Groessen.
+#
+# `safe.directory`: der Lauf gehoert root, der Klon nicht - Git verweigert
+# dann die Auskunft ("dubious ownership"), und im Manifest stand bis
+# 2026-11-24 `git_commit=unbekannt`.
+stand() { git -c safe.directory="$WURZEL" -C "$WURZEL" rev-parse "$@" 2>/dev/null || echo unbekannt; }
 {
     echo "erstellt_am=$(date --iso-8601=seconds)"
     echo "host=$(hostname)"
     echo "datenbank=$MONGO_DB"
     echo "volumes=$VOLUMES"
-    echo "git_commit=$(git -C "$WURZEL" rev-parse --short HEAD 2>/dev/null || echo unbekannt)"
-    echo "git_branch=$(git -C "$WURZEL" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unbekannt)"
+    echo "git_commit=$(stand --short HEAD)"
+    echo "git_branch=$(stand --abbrev-ref HEAD)"
     echo "---"
     (cd "$ARBEIT" && sha256sum ./*.gz)
 } > "$ARBEIT/MANIFEST.txt"
@@ -193,6 +216,7 @@ INHALT="$(gpg --batch --quiet --decrypt \
           | tar tzf - )" || abbruch "die Sicherung laesst sich nicht wieder oeffnen"
 echo "$INHALT" | grep -q "MANIFEST.txt" || abbruch "im Archiv fehlt das Manifest"
 echo "$INHALT" | grep -q "mongodb.archive.gz" || abbruch "im Archiv fehlt die Datenbank"
+echo "$INHALT" | grep -q "einstellungen.tar.gz" || abbruch "im Archiv fehlen die Einstellungen"
 for volume in $VOLUMES; do
     echo "$INHALT" | grep -q "$volume.tar.gz" || abbruch "im Archiv fehlt $volume"
 done

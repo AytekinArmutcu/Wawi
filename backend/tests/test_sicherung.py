@@ -362,6 +362,7 @@ def test_der_demo_import_sagt_dass_die_uploads_fehlen():
 @pytest.mark.parametrize("schluessel", [
     "BACKUP_DIR", "BACKUP_KEEP_DAYS", "BACKUP_PASSPHRASE_FILE",
     "BACKUP_REMOTE", "BACKUP_VOLUMES",
+    "BACKUP_MELDUNG_AN", "BACKUP_RESEND_API_KEY", "BACKUP_MELDUNG_VON",
 ])
 def test_jede_einstellung_steht_in_der_vorlage(schluessel):
     """Wer den Server aufsetzt, arbeitet die Vorlage ab. Was dort fehlt,
