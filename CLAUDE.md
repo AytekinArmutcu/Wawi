@@ -4406,6 +4406,36 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
   gedruckte Pickliste.
 - Frontend: `shared/JahrFilter.jsx` schickt das Jahr an den **Server**. Ein
   Filter über die geladene Liste hülfe genau dort nicht, wo er gebraucht wird.
+- **Die Kundenliste blättert** (seit 2026-11-24). Vorher lud sie
+  `GET /customers` ganz (höchstens 2.000, neueste zuerst), zeigte Karten und
+  suchte im Browser; ab dem 2.001. Kunden fehlten die ältesten, und die Karten
+  lasen Felder, die es am Kunden nicht gibt (`city`, `email`, `phone`, §5.1a).
+  Jetzt eine Tabelle zu 50 je Seite (`components/customers/`:
+  `useKundenliste`, `KundenTabelle`, `kundenAnzeige`), Seite und Suche in der
+  URL (`?seite=3&q=…`, per `replace`; ein Begriff, der von außen in die URL
+  kommt, etwa über „Kunden“ in der Navigation, geht ins Suchfeld), Suche
+  300 ms entprellt, veraltete
+  Antworten verworfen, eine Seite hinter dem Ende fällt auf die letzte zurück,
+  die Löschauswahl gilt nur für die sichtbare Seite. `GET /customers` hat
+  dafür:
+  - `sortierung=name`: Anzeigename A–Z (Firma, sonst „Nachname Vorname“;
+    eine Firma aus Leerzeichen zählt als leer), in einer Aggregation mit
+    `NAMENS_KOLLATION` (`de`, Stärke 1: „Ärmel“ bei A, ohne Groß/Klein),
+    ohne Namen unten, Gleichstand über Kundennummer und `id`. Die Kollation
+    braucht kein Recht über `readWrite` (`wawi_app`, §8). Vorgabe bleibt
+    `neueste`, jetzt mit `id` als Gleichstandsbrecher; anderes 422.
+  - `q` über `KUNDENSUCHE_FELDER` (Nummer, Namen, PLZ und Ort der
+    Rechnungsanschrift, beide Stammadressen, `contacts.email`); jedes Wort
+    muss vorkommen („müller dortmund“), jedes einzeln durch `suchmuster`.
+  - `skip < 0` gilt als 0, auch für `X-Truncated`.
+
+  **Kein Kappungshinweis für eine Seite:** der Server sendet `X-Truncated`
+  weiter (es liegt ja noch etwas dahinter); die Liste ruft mit
+  `seitenweise: true` im axios-Config, und `apiClient.meldeKappung`
+  übergeht solche Antworten, ohne den Pfad als gemeldet zu verbuchen.
+  Gemessen mit 10.000 Kunden: eine Seite nach Name 65–150 ms, eine Suche
+  90–140 ms. Tests: `tests/test_kundenliste.py`,
+  `CustomersPage.test.jsx`, `utils/apiClient.test.js`.
 
 ### 5.11 Nutzerbezug an Belegen
 
