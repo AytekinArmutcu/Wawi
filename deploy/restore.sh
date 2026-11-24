@@ -91,7 +91,10 @@ MONGO_PASSWORD="$(einstellung MONGO_PASSWORD)"
 if [ "$MODUS" != "einstellungen" ]; then
     [ -n "$MONGO_PASSWORD" ] || abbruch "MONGO_PASSWORD fehlt in $UMGEBUNG"
 fi
-BACKUP_PASSPHRASE_FILE="$(einstellung BACKUP_PASSPHRASE_FILE)"
+# Ohne `server.env` (leerer Server) darf der Pfad aus der Umgebung kommen;
+# steht er in der Datei, gilt die Datei.
+PASSPHRASE_AUS_DATEI="$(einstellung BACKUP_PASSPHRASE_FILE)"
+BACKUP_PASSPHRASE_FILE="${PASSPHRASE_AUS_DATEI:-${BACKUP_PASSPHRASE_FILE:-}}"
 BACKUP_PASSPHRASE_FILE="${BACKUP_PASSPHRASE_FILE:-/etc/wawi/backup.passphrase}"
 MONGO_CONTAINER="$(einstellung MONGO_CONTAINER)"; MONGO_CONTAINER="${MONGO_CONTAINER:-wawi_mongodb}"
 # Datenbankzugang ohne Passwort in der Prozessliste (AUDIT.md #107).
