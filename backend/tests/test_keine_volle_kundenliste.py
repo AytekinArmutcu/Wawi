@@ -23,12 +23,9 @@ from pathlib import Path
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src"
 
 #: Datei -> Begruendung. Jede Ausnahme braucht einen Grund.
-AUSNAHMEN = {
-    # Die Kundenliste selbst. Sie wird parallel auf seitenweises Laden ueber
-    # `GET /customers?skip=&limit=` umgebaut (eigener Auftrag, 2026-11-24);
-    # danach faellt dieser Eintrag weg.
-    "components/CustomersPage.js",
-}
+#: Leer: auch die Kundenliste laedt seit 2026-11-24 seitenweise
+#: (`components/customers/useKundenliste`, mit `params`).
+AUSNAHMEN = {}
 
 #: `apiClient.get('/customers')` - der Pfad endet mit dem Anfuehrungszeichen,
 #: danach kommt nur noch die schliessende Klammer.
@@ -55,9 +52,7 @@ def test_keine_seite_laedt_die_volle_kundenliste():
 
 def test_ausnahmen_gibt_es_noch():
     """Eine Ausnahme fuer eine Datei, die es nicht mehr gibt, gehoert
-    gestrichen. Ob sie das Muster noch enthaelt, prueft der Test bewusst
-    nicht: die Kundenliste wird parallel umgebaut, und nach der Zusammenfuehrung
-    soll der Eintrag von Hand gehen, nicht ein roter Test daran erinnern."""
+    gestrichen."""
     for datei in AUSNAHMEN:
         assert (FRONTEND / datei).exists(), datei
 

@@ -94,8 +94,14 @@ def test_artikel_liste_ebenso(session):
 # ---------------------------------------------------------------------------
 
 def test_suche_findet_gezielt(session, kunden):
-    """Ohne serverseitige Suche muesste man den ganzen Stamm laden."""
-    r = session.get(f"{BASE_URL}/api/customers", params={"q": f"{MARKE} Handel 1"},
+    """Ohne serverseitige Suche muesste man den ganzen Stamm laden.
+
+    Seit 2026-11-24 muss jedes Wort *irgendwo* vorkommen (Kundenliste,
+    `test_kundenliste.py`). „Handel 1“ traf damit alle drei, sobald die
+    zufaellige Marke eine 1 enthielt - gesucht wird deshalb ueber den
+    eindeutigen Nachnamen.
+    """
+    r = session.get(f"{BASE_URL}/api/customers", params={"q": f"{MARKE} Ung1"},
                     timeout=TIMEOUT)
     assert r.status_code == 200, r.text
     assert len(r.json()) == 1

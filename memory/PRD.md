@@ -49,6 +49,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Sicherung: Kopie nach Google Drive – 2026-11-24
 - Kundenliste: E-Mail-Prüfung nur beim Speichern, Index auf `id`, Lager-Kunde gezielt, Datum der Interessenten, Lieferantenliste mit Kappung – 2026-11-24
 - Kundenauswahl: schlanke, vollständige Liste, Kundennamen vom Server – 2026-11-24
+- Kundenliste seitenweise: Tabelle, 50 je Seite, Suche und Namenssortierung am Server – 2026-11-24
 
 ## Oktober 2026
 

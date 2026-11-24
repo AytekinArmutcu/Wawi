@@ -79,6 +79,19 @@ describe('Anfrage und Antwort', () => {
     expect(gemeldet).toHaveBeenCalledTimes(1);
     expect(gemeldet.mock.calls[0][0].detail).toEqual({ pfad: '/kunden-gekappt', geladen: 2, gesamt: 7 });
   });
+
+  it('eine seitenweise Liste meldet keine Kappung und verbraucht den Pfad nicht', async () => {
+    const gemeldet = vi.fn();
+    window.addEventListener('liste-gekappt', gemeldet);
+    mitAntwort({ status: 200, data: [1, 2], headers: { 'x-truncated': 'true', 'x-total-count': '7' } });
+    await apiClient.get('/kunden-seitenweise', { params: { skip: 0, limit: 2 }, seitenweise: true });
+    await apiClient.get('/kunden-seitenweise', { params: { skip: 2, limit: 2 }, seitenweise: true });
+    expect(gemeldet).not.toHaveBeenCalled();
+    // Ein gewoehnlicher Abruf desselben Pfads meldet die Kappung weiter.
+    await apiClient.get('/kunden-seitenweise');
+    window.removeEventListener('liste-gekappt', gemeldet);
+    expect(gemeldet).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('Hilfsfunktionen', () => {
