@@ -37,7 +37,6 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   const vorgaenge = useVorgaenge([order?.project_number], order?.status);
   const [showProjectModal, setShowProjectModal] = useState(false);
   const [customer, setCustomer] = useState(null);
-  const [articles, setArticles] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
@@ -157,16 +156,14 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
 
   const loadOrderData = async () => {
     try {
-      const [orderResponse, articlesResponse, suppliersResponse, psRes] = await Promise.all([
+      const [orderResponse, suppliersResponse, psRes] = await Promise.all([
         apiClient.get(`/purchase-orders/${orderId}`),
-        apiClient.get('/articles'),
         apiClient.get('/suppliers'),
         apiClient.get('/product-settings').catch(() => ({ data: null }))
       ]);
       
       setOrder(orderResponse.data);
       setEditForm(orderResponse.data);
-      setArticles(articlesResponse.data);
       setSuppliers(suppliersResponse.data);
       if (psRes.data) {
         setResolveProperty(() => createPropertyResolver(psRes.data));

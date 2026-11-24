@@ -7,6 +7,8 @@ import { recalcTotals, calcItemTotalFromVariants } from '../quoteTotals';
 import { taxFactorForCustomer, taxLabelForCustomer } from '../../../../utils/taxRate';
 import { kundenName, kundeTrifft, ladeKunde, waehlbareKunden } from '../../../../utils/kundenAuswahl';
 import { useKundenAuswahl } from '../../../shared/useKundenAuswahl';
+import { useProduktAuswahl } from '../../../shared/useProduktAuswahl';
+import { ladeArtikel } from '../../../../utils/produktAuswahl';
 import { ladefehler } from '../../../../utils/ladefehler';
 import { mitVorlagenNummer, ohneVorlagenNummern } from './kundenArtikelnummer';
 
@@ -98,15 +100,15 @@ const newPosition = (positionNumber) => ({
  *
  * Lieferant und Lieferzeit bleiben leer: Lagerware wird nicht bestellt.
  */
-const stockVariantNumber = (stockArticle, articles) => {
-  const article = (articles || []).find((a) => a.id === stockArticle.article_id);
-  const variant = (article?.variants || []).find((v) => v.id === stockArticle.variant_id);
-  return stockArticle.variant_number || variant?.article_number_7 || '';
-};
+// `artikel` ist die Antwort von `ladeArtikel` (`{ article, variant }`) oder
+// `null` – seit 2026-11-24 wird der eine Artikel geladen statt in der Liste
+// aller Produkte gesucht (CLAUDE.md §5.10).
+const stockVariantNumber = (stockArticle, artikel) =>
+  stockArticle.variant_number || artikel?.variant?.article_number_7 || '';
 
-const positionFromStockArticle = (stockArticle, articles, positionNumber) => {
-  const article = (articles || []).find((a) => a.id === stockArticle.article_id);
-  const variant = (article?.variants || []).find((v) => v.id === stockArticle.variant_id);
+const positionFromStockArticle = (stockArticle, artikel, positionNumber) => {
+  const article = artikel?.article || null;
+  const variant = artikel?.variant || null;
 
   const spec = {};
   STOCK_SPEC_FIELDS.forEach((field) => {
@@ -119,7 +121,7 @@ const positionFromStockArticle = (stockArticle, articles, positionNumber) => {
     article_id: stockArticle.article_id,
     article_name: stockArticle.article_name || article?.name || '',
     variant_id: stockArticle.variant_id || '',
-    variant_number: stockVariantNumber(stockArticle, articles),
+    variant_number: stockVariantNumber(stockArticle, artikel),
     price_per_1000: stockArticle.price_per_1000 ?? '',
     purchase_price_per_1000: stockArticle.purchase_price_per_1000 ?? '',
     is_stock_item: true,
@@ -163,7 +165,11 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   // Schlanke, vollständige Kundenauswahl (seit 2026-11-24, CLAUDE.md §5.10).
   // Sie trägt `is_vat_free` – mehr braucht die Steuervorschau nicht.
   const { kunden: customers, hinzufuegen: kundeAufnehmen } = useKundenAuswahl(apiClient, toast);
-  const [articles, setArticles] = useState([]);
+  // Schlanke Produktauswahl ohne Artikel (seit 2026-11-24, CLAUDE.md §5.10).
+  // Die Artikel eines gewählten Produkts lädt die Position über `mitArtikeln`;
+  // das ändert `articles`, nie eine Position – der Varianten-Effekt unten
+  // hängt nur an den Positionen und bleibt still.
+  const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
   const [folders, setFolders] = useState([]);
   // Lagerware: Stammsätze (Festpreis) + freier Bestand je Artikel/Variante.
@@ -208,10 +214,9 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
 
   const fetchData = async () => {
     try {
-      const [articlesRes, suppliersRes, foldersRes, settingsRes, rulesRes, templatesRes,
+      const [suppliersRes, foldersRes, settingsRes, rulesRes, templatesRes,
         stockArticlesRes, stockRes] =
         await Promise.all([
-          apiClient.get('/articles'),
           apiClient.get('/suppliers'), apiClient.get('/quote-folders'),
           apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
           apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
@@ -219,7 +224,6 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
           apiClient.get('/stock-articles?active_only=true').catch(() => ({ data: [] })),
           apiClient.get('/internal-warehouse-stock').catch(() => ({ data: null })),
         ]);
-      setArticles(articlesRes.data);
       setSuppliers(suppliersRes.data); setFolders(foldersRes.data);
       setProductSettings(settingsRes.data);
       setProductTemplates(templatesRes.data || []);
@@ -236,7 +240,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       if (duplicateFrom) {
         await loadTemplateQuote(duplicateFrom, settingsRes.data?.color_count_options || []);
       } else if (stockArticleId) {
-        loadStockArticlePosition(stockArticleId, loadedStockArticles, articlesRes.data,
+        await loadStockArticlePosition(stockArticleId, loadedStockArticles,
           settingsRes.data?.color_count_options || []);
       }
     } catch (error) {
@@ -316,11 +320,19 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
    * verschwände das VK-Feld mit dem Festpreis (dieselbe Falle wie beim
    * Duplizieren).
    */
-  const applyStockArticle = (index, stockArticle) => {
+  /** Den Artikel einer Lagerware laden (`ladeArtikel`); ohne Variante,
+   *  gelöscht oder bei einem Fehler `null` – dann trägt die Position nur, was
+   *  im Stammsatz steht, wie früher ohne gefundene Variante. */
+  const artikelDerLagerware = (stockArticle) =>
+    ladeArtikel(apiClient, stockArticle.variant_id)
+      .catch(ladefehler(toast, 'Artikel der Lagerware', null));
+
+  const applyStockArticle = async (index, stockArticle) => {
+    const artikel = await artikelDerLagerware(stockArticle);
     patchItems((items) => items.map((pos, i) => {
       if (i !== index) return pos;
       const next = {
-        ...positionFromStockArticle(stockArticle, articles, pos.position_number),
+        ...positionFromStockArticle(stockArticle, artikel, pos.position_number),
         _uid: pos._uid,
         // Eine bereits eingetragene Menge bleibt stehen.
         staffed_prices: pos.staffed_prices?.[0]?.quantity ? pos.staffed_prices : [{ quantity: '' }],
@@ -332,7 +344,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     // Die Suchfelder von Produkt **und** Artikel sind eigener State — ohne das
     // stand die Artikelnummer zwar in der Position, das Feld „Artikel" blieb
     // aber leer und sah aus wie „kein Artikel gewählt".
-    setVariantSearchTerms((prev) => ({ ...prev, [index]: stockVariantNumber(stockArticle, articles) }));
+    setVariantSearchTerms((prev) => ({ ...prev, [index]: stockVariantNumber(stockArticle, artikel) }));
   };
 
   /** Eine Position von Lagerware zurück auf eine normale Position stellen. */
@@ -341,7 +353,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   )));
 
   /** Formular mit einer Lagerware vorbefüllen (Button „Angebot erstellen"). */
-  const loadStockArticlePosition = (id, loadedStockArticles, loadedArticles, loadedColorOptions) => {
+  const loadStockArticlePosition = async (id, loadedStockArticles, loadedColorOptions) => {
     const stockArticle = (loadedStockArticles || []).find((sa) => sa.id === id);
     if (!stockArticle) {
       toast({
@@ -351,7 +363,8 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       });
       return;
     }
-    const position = positionFromStockArticle(stockArticle, loadedArticles, 1);
+    const artikel = await artikelDerLagerware(stockArticle);
+    const position = positionFromStockArticle(stockArticle, artikel, 1);
     variantSigRef.current[position._uid] = variantSignature(position);
     setForm((prev) => ({ ...prev, ...applyTotals([position], loadedColorOptions) }));
     setArticleSearchTerms({ 0: position.article_name || '' });
@@ -716,7 +729,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
 
   return {
     // Daten
-    customers, articles, suppliers, folders, productSettings, weightRules,
+    customers, articles, mitArtikeln, laedtArtikel, suppliers, folders, productSettings, weightRules,
     productTemplates, colorCountOptions, loading, saving,
     stockArticles, availableStock,
     // Formular-State

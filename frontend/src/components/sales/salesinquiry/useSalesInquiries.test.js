@@ -52,3 +52,54 @@ describe('useSalesInquiries – Kundenauswahl', () => {
     expect(result.current.customers[0]).toMatchObject({ id: 'k-neu', name: 'Neu KG' });
   });
 });
+
+// Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die schlanke Liste statt
+// `GET /articles` samt aller Artikel; der Bestellimport löst die
+// Artikelnummern je `variant_id` über `GET /articles/variants/{id}` auf.
+describe('useSalesInquiries – Produktauswahl', () => {
+  const BESTELLUNG = {
+    id: 'po-1', order_number: 'BEST-1', customer_id: 'k-1',
+    items: [
+      { id: 'i1', article_id: 'a', variant_id: 'v1', variant_number: 'klein' },
+      { id: 'i2', article_id: 'a', variant_id: 'v1', variant_number: 'klein' },
+      { id: 'i3', article_id: 'a', variant_id: 'v-weg', variant_number: 'alt' },
+      { id: 'i4', article_id: 'b' },
+    ],
+  };
+  const produktClient = () => ({
+    get: vi.fn((pfad) => {
+      if (pfad === '/customers/lookup') return Promise.resolve({ data: AUSWAHL });
+      if (pfad === '/articles/lookup') return Promise.resolve({ data: [{ id: 'a', name: 'Beutel', variant_count: 1 }] });
+      if (pfad === '/purchase-orders/po-1') return Promise.resolve({ data: BESTELLUNG });
+      if (pfad === '/articles/variants/v1') {
+        return Promise.resolve({ data: { article: { id: 'a' }, variant: { id: 'v1', article_number_7: '1234567' } } });
+      }
+      if (pfad === '/articles/variants/v-weg') return Promise.reject({ response: { status: 404 } });
+      return Promise.resolve({ data: [] });
+    }),
+    post: vi.fn(),
+  });
+
+  it('lädt /articles/lookup und nie /articles', async () => {
+    const apiClient = produktClient();
+    const { result } = renderHook(() => useSalesInquiries({ apiClient, toast: vi.fn() }), { wrapper: MemoryRouter });
+    await waitFor(() => expect(result.current.articles).toHaveLength(1));
+    expect(typeof result.current.mitArtikeln).toBe('function');
+    const pfade = apiClient.get.mock.calls.map(([pfad]) => pfad);
+    expect(pfade).toContain('/articles/lookup');
+    expect(pfade).not.toContain('/articles');
+  });
+
+  it('Bestellimport: Artikelnummern je Artikel einmal, ein gelöschter ohne Meldung', async () => {
+    const apiClient = produktClient();
+    const toast = vi.fn();
+    const { result } = renderHook(() => useSalesInquiries({ apiClient, toast }), { wrapper: MemoryRouter });
+    await waitFor(() => expect(result.current.articles).toHaveLength(1));
+    await act(() => result.current.selectPurchaseOrderForImport({ id: 'po-1', order_number: 'BEST-1' }));
+    await waitFor(() => expect(result.current.poArtikelnummern).toEqual({ v1: '1234567' }));
+    const pfade = apiClient.get.mock.calls.map(([pfad]) => pfad);
+    expect(pfade.filter((p) => p === '/articles/variants/v1')).toHaveLength(1);
+    expect(pfade).toContain('/articles/variants/v-weg');
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Laden fehlgeschlagen' }));
+  });
+});

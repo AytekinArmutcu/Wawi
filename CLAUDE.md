@@ -225,7 +225,8 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `templateSchema.js` | Schema-Loader + Cache (`loadTemplateSchema`) | `TemplateValuesDisplay`, beide `DecorateArticleModal` |
 | `templateValueFormat.js` | `formatTemplateValueText`, `evaluateCondition`, `getPrimary/getAlternatives` | `DynamicFormRenderer`, `decorationFields` |
 | `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
-| `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal`, `ArticlesPage` |
+| `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer der geladenen Produkte; `sucheProdukte` — dasselbe Ergebnis aus schlanker Auswahl und Artikelsuche am Server (§5.10) | `matchArticles`: nur noch `ArticlesPage`; `sucheProdukte`: `InquiryPositionForm`, `logistics/stock/StockArticleModal`, `quote/AddPositionModal` |
+| `useProduktAuswahl.js`, `useArtikelSuche.js` | Produktauswahl ohne Artikel (`GET /articles/lookup`, `mitArtikeln`, `ladeFuer`) und entprellte Artikelsuche am Server (§5.10) | alle Positionsformulare und Detailseiten außer der Produktliste |
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel`, `SALUTATIONS`/`salutationLabel` (Anrede, §5.9c) | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection`, `CustomerBasicFields` |
 | `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition`, `staffelnBereinigt` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird, samt Staffelmengen | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
@@ -286,7 +287,9 @@ Ansprechpartnern der Bestellung der Fall. Für Kontakte gibt es dafür
 `purchase-inquiries/usePurchaseInquiries.js`.
 
 **Produktsuche:** `matchArticles(articles, term)` liefert `{ article, variants }`,
-wobei `variants` **nur die Treffer** über die `article_number_7` enthält. Die
+wobei `variants` **nur die Treffer** über die `article_number_7` enthält. Seit
+2026-11-24 rechnen das die Formulare über `sucheProdukte` (Namen aus der
+schlanken Auswahl, Nummern vom Server, §5.10) – gleiche Form, gleiche Anzeige. Die
 Oberfläche zeigt sie als eigene, eingerückte Zeilen unter dem Produkt; ein Klick
 darauf setzt Produkt **und** Artikel in einem Patch. Wer eine Nummer eintippt,
 meint genau diesen Artikel und soll sie nicht im zweiten Feld erneut suchen.
@@ -4394,7 +4397,7 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
     `apiClient.get('/customers')` ohne Parameter unter `frontend/src`, ohne
     Ausnahme (die Kundenliste blättert, siehe unten).
 - **Produktauswahl und Artikelsuche ohne die Artikel aller Produkte** (seit
-  2026-11-24, Server-Seite; das Frontend folgt). Die Artikel stecken
+  2026-11-24, Server und Frontend). Die Artikel stecken
   eingebettet im Produkt (`variants`), und `GET /articles` liefert jedes
   Produkt samt allen – bei 1.000 Produkten mit 100.000 Artikeln 68 MB und
   2–3 s; 14 Stellen im Frontend luden das. Drei Endpunkte in
@@ -4444,6 +4447,61 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
   - `tests/test_produktauswahl.py` (Felder, Sortierung, Kappung, Routen,
     Suche, Indizes, Rechte, gleichzeitige Anlagen über `add-variant` und
     Angebot), `tests/test_id_index.py` (Indexliste).
+  - **Im Frontend lädt keine Seite außer der Produktliste mehr `GET
+    /articles`.** Bausteine:
+    - **`shared/useProduktAuswahl(apiClient, toast, { aktiv })`** lädt den
+      Lookup (Ladefehler über `ladefehler`, `aktiv: show` für Dialoge) und
+      liefert `{ produkte, laedt, neuLaden, mitArtikeln, ladeFuer,
+      laedtArtikel }`. `mitArtikeln(id)` lädt das **gewählte** Produkt einmal
+      (`GET /articles/{id}`, gleichzeitige Aufrufe teilen sich den Abruf) und
+      legt es an seine Stelle in `produkte` – wer `articles.find(...).variants`
+      liest, findet die Artikel eines gewählten Produkts also wie früher; ein
+      ungewähltes trägt nur `variant_count`. `ladeFuer(ids)` tut das für
+      mehrere, entdoppelt. Ein 404 (gelöschtes Produkt) bleibt still und wird
+      nicht erneut gefragt, andere Fehler melden sich und dürfen später neu
+      laden. `laedtArtikel(id)` treibt den Ladezustand im Artikel-Feld
+      („Artikel werden geladen…“ statt „Keine Artikel“). `neuLaden` holt auch
+      die schon geladenen Produkte neu (nach „Position hinzufügen“).
+    - Die Positionsformulare (`InquiryPositionForm`,
+      `purchase-inquiries/InquiryPositionCard`) rufen `mitArtikeln` selbst in
+      einem Effekt auf `position.article_id` – beim Wählen, beim Öffnen eines
+      bestehenden Belegs, nach Duplizieren und Import. Das ändert nur
+      `articles`, nie eine Position; der Varianten-Effekt in `useQuoteForm`
+      (§5.1b) bleibt still.
+    - **`shared/useArtikelSuche(apiClient, begriff, { toast })`** fragt
+      `GET /articles/variant-search` **ab 2 Zeichen**, entprellt (275 ms),
+      verwirft veraltete Antworten, ist beim Leeren sofort leer und meldet
+      die Kappung als `gekappt` (das Feld sagt „Weitere Artikel gefunden“;
+      `seitenweise: true` hält den allgemeinen Hinweis von `apiClient` fern).
+      Gefragt wird nur, solange die Vorschlagsliste offen ist.
+    - **`shared/articleSearch.sucheProdukte(produkte, begriff, treffer)`**
+      verbindet Namenstreffer aus der Auswahl mit den Artikeltreffern des
+      Servers zur Form von `matchArticles`; ein Treffer eines Produkts, das
+      nicht in der (per `waehlbareProdukte` gefilterten) Auswahl steht,
+      fällt heraus. `matchArticles` bleibt für die Produktliste.
+    - Ein Klick auf einen Artikeltreffer lädt den vollen Artikel über
+      `utils/produktAuswahl.ladeArtikel` (`GET /articles/variants/{id}`,
+      `{ article, variant }`, 404 → `null`) und setzt Produkt und Artikel
+      samt Spezifikation in einem Patch. Ebenso über `ladeArtikel`:
+      Lagerware im Angebot (`?stock_article=`, Picker), Nachbestellen
+      (Einkaufsanfrage und Lagerbestand), die Artikelnummern im Bestellimport
+      der Verkaufsanfrage (je `variant_id` einmal, parallel).
+    - Detailseiten (Angebot, AB, Einkaufsanfrage) und die Einstellungen
+      (Produkt-Templates, Geschäftsregeln) brauchen nur Namen und Kennzeichen
+      und nehmen die schlanke Liste; Buchhaltung und Bestell-Detailseite
+      luden die Produkte, ohne sie zu lesen – gestrichen.
+    - `tests/test_keine_volle_produktliste.py` meldet jedes
+      `apiClient.get('/articles')` ohne Parameter unter `frontend/src`.
+      **Einzige Ausnahme ist `components/ArticlesPage.js`** (sie zeigt und
+      durchsucht die Artikel aller Produkte); ihr Umbau ist ein Folgeauftrag,
+      danach gehört die Ausnahme gestrichen. Vitest neben dem Code
+      (`useProduktAuswahl`, `useArtikelSuche`, `articleSearch`,
+      `produktAuswahl`, die Formulare und Dialoge) und
+      `components/produktauswahlSeiten.test.jsx` (je Seite: Lookup, nie
+      `/articles`).
+    - Gemessen im Browser mit 1.000 × 100 Artikeln: größte Antwort der
+      Formulare ist der Lookup (270 KB, ~30 ms), ein gewähltes Produkt mit
+      100 Artikeln 53 KB, eine Suche ~3 KB; die volle Liste waren 53 MB.
 - **Rechnungsdatum und Fälligkeit sind ebenfalls Daten** (seit 2026-11-10).
   Mahnwesen (Arbeitsliste, Zusammenfassung, Mahnlauf) und die Dashboard-Kachel
   filtern `due_date` per `$lt` gegen ein datetime; MongoDB vergleicht Text nie

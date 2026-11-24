@@ -90,7 +90,8 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
       const [tplRes, libRes, artRes] = await Promise.all([
         apiClient.get('/product-templates', { params: { include_inactive: includeInactive } }),
         apiClient.get('/field-library'),
-        apiClient.get('/articles').catch(() => ({ data: [] })),
+        // Schlanke Produktauswahl (§5.10): `id` und `name` genügen, inaktive bleiben drin.
+        apiClient.get('/articles/lookup').catch(() => ({ data: [] })),
       ]);
       setTemplates(tplRes.data);
       setLibraryItems(libRes.data);

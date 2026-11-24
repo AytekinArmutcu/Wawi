@@ -67,7 +67,7 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
           selectedCustomer={pi.selectedCustomer} setSelectedCustomer={pi.setSelectedCustomer}
           selectedFolderForNewInquiry={pi.selectedFolderForNewInquiry} setSelectedFolderForNewInquiry={pi.setSelectedFolderForNewInquiry}
           notes={pi.notes} setNotes={pi.setNotes} positions={pi.positions}
-          articles={pi.articles} suppliers={pi.suppliers} productSettings={pi.productSettings} productTemplates={pi.productTemplates}
+          articles={pi.articles} mitArtikeln={pi.mitArtikeln} laedtArtikel={pi.laedtArtikel} suppliers={pi.suppliers} productSettings={pi.productSettings} productTemplates={pi.productTemplates}
           articleSearchTerms={pi.articleSearchTerms} setArticleSearchTerms={pi.setArticleSearchTerms}
           variantSearchTerms={pi.variantSearchTerms} setVariantSearchTerms={pi.setVariantSearchTerms}
           showArticleDropdown={pi.showArticleDropdown} setShowArticleDropdown={pi.setShowArticleDropdown}

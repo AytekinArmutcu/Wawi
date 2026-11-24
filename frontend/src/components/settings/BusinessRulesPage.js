@@ -96,7 +96,8 @@ const BusinessRulesPage = ({ apiClient }) => {
       const [rulesRes, psRes, articlesRes, seqDefaultsRes] = await Promise.all([
         apiClient.get('/settings/business-rules').catch(() => ({ data: null })),
         apiClient.get('/product-settings').catch(() => ({ data: null })),
-        apiClient.get('/articles').catch(() => ({ data: [] })),
+        // Schlanke Produktauswahl: nur Name und `is_active` werden gebraucht (§5.10).
+        apiClient.get('/articles/lookup').catch(() => ({ data: [] })),
         apiClient.get('/settings/number-sequences/defaults').catch(() => ({ data: {} }))
       ]);
       if (seqDefaultsRes.data) setNumberDefaults(seqDefaultsRes.data);

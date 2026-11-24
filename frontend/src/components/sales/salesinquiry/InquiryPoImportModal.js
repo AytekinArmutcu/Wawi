@@ -3,7 +3,9 @@ import { Paperclip } from 'lucide-react';
 import { Button } from '../../ui/button';
 
 export const InquiryPoImportModal = ({
-  show, purchaseOrder, positions, articles,
+  show, purchaseOrder, positions,
+  // variant_id -> Artikelnummer, aufgelöst über `ladeArtikel` (§5.10)
+  artikelnummern = {},
   selectedItems, onToggleItem, onSelectAll, onSelectNone,
   importMode, onImportModeChange,
   attachmentSelection = {}, onToggleAttachments, targetCustomerId, importing = false,
@@ -116,11 +118,9 @@ export const InquiryPoImportModal = ({
                       <span className="font-medium">Position {item.position_number || idx + 1}</span>
                       <span className="text-sm text-gray-600">&bull; {item.article_name}</span>
                       {item.variant_number && (
-                        <span className="text-xs text-gray-500">({item.variant_number}{(() => {
-                          const art = articles.find(a => a.variants?.some(v => v.id === item.variant_id));
-                          const vrnt = art?.variants?.find(v => v.id === item.variant_id);
-                          return vrnt?.article_number_7 ? ` – ${vrnt.article_number_7}` : '';
-                        })()})</span>
+                        <span className="text-xs text-gray-500">({item.variant_number}{
+                          artikelnummern[item.variant_id] ? ` – ${artikelnummern[item.variant_id]}` : ''
+                        })</span>
                       )}
                       {variantExistsInPositions && (
                         <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-medium">

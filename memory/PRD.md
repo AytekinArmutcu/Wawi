@@ -51,6 +51,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Kundenauswahl: schlanke, vollständige Liste, Kundennamen vom Server – 2026-11-24
 - Kundenliste seitenweise: Tabelle, 50 je Seite, Suche und Namenssortierung am Server – 2026-11-24
 - Produktauswahl und Artikelsuche ohne alle Artikel, Indizes auf Artikel-ID und -Nummer, neuer Artikel angehängt statt überschrieben – 2026-11-24
+- Produktauswahl im Frontend: schlanke Liste, Artikel nur für das gewählte Produkt, Artikelsuche am Server – 2026-11-25
 
 ## Oktober 2026
 

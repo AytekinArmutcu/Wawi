@@ -125,7 +125,7 @@ const MAILSPRACHE = {
   'German': 'de', de: 'de', en: 'en', tr: 'tr',
 };
 
-const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles, productSettings, deliveryNotes, orderConfirmations }) => {
+const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, productSettings, deliveryNotes, orderConfirmations }) => {
   const [invoices, setInvoices] = useState([]);
   const confirm = useConfirm();
   const [formData, setFormData] = useState({ ...EMPTY_FORM });

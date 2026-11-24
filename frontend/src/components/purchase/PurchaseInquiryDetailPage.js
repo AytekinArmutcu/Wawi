@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useToast } from '../../hooks/use-toast';
+import { useProduktAuswahl } from '../shared/useProduktAuswahl';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import { checkConversionWarning } from '../../utils/conversionCheck';
 import ProjectModal from '../ProjectModal';
@@ -32,7 +33,10 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState({ salesItems: [], notes: '', status: '' });
-  const [articles, setArticles] = useState([]);
+  // Schlanke Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die
+  // Positionen brauchen nur die Kennzeichen des Produkts (Material, Druck,
+  // Zusatzmaße), nicht seine Artikel.
+  const { produkte: articles } = useProduktAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
 
@@ -69,18 +73,15 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [piRes, suppRes, artRes, whRes] = await Promise.all([
+      const [piRes, suppRes, whRes] = await Promise.all([
         apiClient.get(`/purchase-inquiries/${inquiryId}`),
         apiClient.get('/suppliers'),
-        apiClient.get('/articles'),
         apiClient.get('/customers/internal-warehouse').catch(() => ({ data: null })),
       ]);
       setPurchaseInquiry(piRes.data);
       setWarehouseId(whRes.data?.id || null);
       const suppData = suppRes.data;
       setSuppliers(Array.isArray(suppData) ? suppData : suppData?.suppliers || []);
-      const artData = artRes.data;
-      setArticles(Array.isArray(artData) ? artData : artData?.articles || []);
 
       // Load linked sales inquiry
       if (piRes.data.sales_inquiry_id) {

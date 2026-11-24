@@ -16,7 +16,6 @@ const AccountingPage = ({ apiClient }) => {
   // 2026-11-24). Die Namen in den Listen kommen vom Server (`customer_name`).
   const { kunden: customers } = useKundenAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
-  const [articles, setArticles] = useState([]);
   const [productSettings, setProductSettings] = useState(null);
   const [deliveryNotes, setDeliveryNotes] = useState([]);
   const [orderConfirmations, setOrderConfirmations] = useState([]);
@@ -25,15 +24,13 @@ const AccountingPage = ({ apiClient }) => {
   useEffect(() => {
     const fetchSharedData = async () => {
       try {
-        const [suppliersRes, articlesRes, psRes, dnRes, ocRes] = await Promise.all([
+        const [suppliersRes, psRes, dnRes, ocRes] = await Promise.all([
           apiClient.get('/suppliers'),
-          apiClient.get('/articles'),
           apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
           apiClient.get('/delivery-notes'),
           apiClient.get('/order-confirmations'),
         ]);
         setSuppliers(suppliersRes.data);
-        setArticles(articlesRes.data || []);
         if (psRes.data) setProductSettings(psRes.data);
         const dnData = dnRes.data;
         setDeliveryNotes(Array.isArray(dnData) ? dnData : (dnData?.items || dnData?.delivery_notes || []));
@@ -89,7 +86,7 @@ const AccountingPage = ({ apiClient }) => {
       {/* Tab Content */}
       {activeTab === 'outgoing' && (
         <OutgoingInvoicesTab apiClient={apiClient} toast={toast}
-          customers={customers} suppliers={suppliers} articles={articles}
+          customers={customers} suppliers={suppliers}
           productSettings={productSettings} deliveryNotes={deliveryNotes}
           orderConfirmations={orderConfirmations} />
       )}

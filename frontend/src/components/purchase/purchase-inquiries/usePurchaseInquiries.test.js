@@ -21,6 +21,12 @@ const apiClientMit = (kundenliste) => ({
     if (pfad === '/customers') return Promise.resolve({ data: kundenliste });
     if (pfad === '/stock-articles') return Promise.resolve({ data: [LAGERWARE] });
     if (pfad === '/product-settings') return Promise.resolve({ data: null });
+    if (pfad === '/articles/lookup') return Promise.resolve({ data: [{ id: 'art-1', name: 'Beutel', variant_count: 1 }] });
+    if (pfad === '/articles/variants/v-1') {
+      return Promise.resolve({ data: { article: { id: 'art-1', name: 'Beutel' }, variant: {
+        id: 'v-1', article_number_7: '1234567', material: 'LDPE', width: 200,
+        template_values: { stanzung: 'euroloch' } } } });
+    }
     return Promise.resolve({ data: [] });
   }),
   post: vi.fn(), put: vi.fn(), delete: vi.fn(),
@@ -67,5 +73,24 @@ describe('usePurchaseInquiries – Kundenauswahl', () => {
     const pfade = apiClient.get.mock.calls.map(([pfad]) => pfad);
     expect(pfade).toContain('/customers/lookup');
     expect(pfade).not.toContain('/customers');
+  });
+});
+
+// Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die schlanke Liste statt
+// `GET /articles`, beim Nachbestellen nur der eine Artikel der Lagerware.
+describe('usePurchaseInquiries – Produktauswahl', () => {
+  it('Nachbestellen übernimmt die Spezifikation aus GET /articles/variants/{id}', async () => {
+    const apiClient = apiClientMit([]);
+    const { result } = renderHook(() => usePurchaseInquiries({ apiClient, toast: vi.fn() }));
+    await waitFor(() => expect(result.current.showForm).toBe(true));
+    expect(result.current.positions[0]).toMatchObject({
+      article_id: 'art-1', variant_id: 'v-1', variant_number: '1234567',
+      material: 'LDPE', width: 200, template_values: { stanzung: 'euroloch' },
+    });
+    const pfade = apiClient.get.mock.calls.map(([pfad]) => pfad);
+    expect(pfade).toContain('/articles/variants/v-1');
+    expect(pfade).toContain('/articles/lookup');
+    expect(pfade).not.toContain('/articles');
+    expect(typeof result.current.mitArtikeln).toBe('function');
   });
 });

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { createEmptyPosition, calculateWeight } from './InquiryFormHelpers';
 import { findDuplicatePosition } from '../../../utils/itemFingerprint';
@@ -8,6 +8,8 @@ import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
 import { kundenName, kundeTrifft, waehlbareKunden } from '../../../utils/kundenAuswahl';
 import { useKundenAuswahl } from '../../shared/useKundenAuswahl';
+import { useProduktAuswahl } from '../../shared/useProduktAuswahl';
+import { ladeArtikel } from '../../../utils/produktAuswahl';
 import { ladefehler } from '../../../utils/ladefehler';
 export default function useSalesInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
@@ -17,7 +19,9 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const [inquiries, setInquiries] = useState([]);
   // Schlanke, vollständige Kundenauswahl (seit 2026-11-24, CLAUDE.md §5.10).
   const { kunden: customers, hinzufuegen: kundeAufnehmen } = useKundenAuswahl(apiClient, toast);
-  const [articles, setArticles] = useState([]);
+  // Schlanke Produktauswahl ohne Artikel (seit 2026-11-24, CLAUDE.md §5.10);
+  // die Artikel eines gewählten Produkts lädt die Position über `mitArtikeln`.
+  const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
   const [folders, setFolders] = useState([]);
   const [users, setUsers] = useState([]);
@@ -72,6 +76,10 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const [poAttachmentSelection, setPoAttachmentSelection] = useState({});
   // Der Import kopiert Anhänge ggf. serverseitig — solange läuft er asynchron.
   const [poImporting, setPoImporting] = useState(false);
+  // Artikelnummern der Bestellpositionen, je `variant_id` über `ladeArtikel`
+  // aufgelöst (vorher in der Liste aller Produkte gesucht).
+  const [poArtikelnummern, setPoArtikelnummern] = useState({});
+  const poArtikelnummernLauf = useRef(0);
 
   // Mode: Create for Purchase Inquiry
   const [createForPurchaseMode, setCreateForPurchaseMode] = useState(false);
@@ -92,9 +100,9 @@ export default function useSalesInquiries({ apiClient, toast }) {
 
   const fetchData = async () => {
     try {
-      const [inquiriesRes, articlesRes, suppliersRes, foldersRes, settingsRes, usersRes, rulesRes, templatesRes] = await Promise.all([
+      const [inquiriesRes, suppliersRes, foldersRes, settingsRes, usersRes, rulesRes, templatesRes] = await Promise.all([
         apiClient.get('/sales-inquiries'),
-        apiClient.get('/articles'), apiClient.get('/suppliers'),
+        apiClient.get('/suppliers'),
         apiClient.get('/sales-folders'),
         apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
         apiClient.get('/users').catch(() => ({ data: [] })),
@@ -103,7 +111,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
       ]);
       setInquiries(inquiriesRes.data);
       meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
-      setArticles(articlesRes.data); setSuppliers(suppliersRes.data);
+      setSuppliers(suppliersRes.data);
       setFolders(foldersRes.data); setProductSettings(settingsRes.data);
       setUsers(usersRes.data);
       setProductTemplates(templatesRes.data || []);
@@ -314,8 +322,31 @@ export default function useSalesInquiries({ apiClient, toast }) {
         fullOrder.items.forEach((item, idx) => { if (item.attachments?.length > 0) preselected[idx] = true; });
         setPoAttachmentSelection(preselected);
         setShowPoImportModal(true);
+        ladePoArtikelnummern(fullOrder.items);
       } else { toast({ title: "Keine Positionen", description: "Diese Bestellung enthält keine Positionen zum Importieren.", variant: "destructive" }); }
     } catch { toast({ title: "Fehler", description: "Bestellung konnte nicht geladen werden.", variant: "destructive" }); }
+  };
+
+  /**
+   * Die Artikelnummern der Bestellpositionen für den Import-Dialog: je
+   * `variant_id` ein `ladeArtikel`, parallel und entdoppelt. Ein gelöschter
+   * Artikel (404) bleibt ohne Nummer; ein anderer Fehler wird einmal gemeldet.
+   */
+  const ladePoArtikelnummern = async (items) => {
+    const lauf = ++poArtikelnummernLauf.current;
+    setPoArtikelnummern({});
+    const ids = [...new Set((items || []).map((i) => i.variant_id).filter(Boolean))];
+    if (ids.length === 0) return;
+    const ergebnisse = await Promise.allSettled(ids.map((id) => ladeArtikel(apiClient, id)));
+    if (lauf !== poArtikelnummernLauf.current) return;
+    const nummern = {};
+    const fehler = ergebnisse.find((e) => e.status === 'rejected');
+    ergebnisse.forEach((e, i) => {
+      const nummer = e.status === 'fulfilled' ? e.value?.variant?.article_number_7 : null;
+      if (nummer) nummern[ids[i]] = nummer;
+    });
+    if (fehler) ladefehler(toast, 'Artikelnummern der Bestellung')(fehler.reason);
+    setPoArtikelnummern(nummern);
   };
 
   const togglePoItemSelection = (itemIndex) => setSelectedPoItems(prev => prev.includes(itemIndex) ? prev.filter(i => i !== itemIndex) : [...prev, itemIndex]);
@@ -600,7 +631,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
 
   return {
     // Data
-    inquiries, customers, articles, suppliers, folders, users, loading,
+    inquiries, customers, articles, mitArtikeln, laedtArtikel, suppliers, folders, users, loading,
     productSettings, weightRules, productTemplates, templateForArticle,
     // UI state
     showForm, setShowForm,
@@ -618,7 +649,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
     // PO import
     poSearchTerm, poSearchResults, showPoSearchDropdown, loadingPoSearch, showPoImportModal,
     selectedPurchaseOrder, selectedPoItems, poImportMode, setPoImportMode,
-    poAttachmentSelection, togglePoAttachmentSelection, poImporting,
+    poAttachmentSelection, togglePoAttachmentSelection, poImporting, poArtikelnummern,
     setShowPoSearchDropdown, setSelectedPoItems,
     // Actions
     createFolder, deleteFolder, assignToFolder,

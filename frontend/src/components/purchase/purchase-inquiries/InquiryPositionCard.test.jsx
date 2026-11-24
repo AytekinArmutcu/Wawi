@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import InquiryPositionCard from './InquiryPositionCard';
 
@@ -39,5 +39,46 @@ describe('InquiryPositionCard – Produktauswahl', () => {
   it('ein schon gewähltes stillgelegtes Produkt bleibt in der Auswahl', () => {
     zeigen({ article_id: 'b', article_name: 'Altbeutel' });
     expect(screen.getAllByText('Altbeutel').length).toBeGreaterThan(0);
+  });
+});
+
+// Schlanke Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die Artikel des
+// gewählten Produkts werden nachgeladen; Suche über Nummer und Namen, auch
+// wenn ein Artikel oder Produkt keinen Namen hat.
+describe('InquiryPositionCard – Artikel des gewählten Produkts', () => {
+  const karte = (props) => render(
+    <InquiryPositionCard
+      position={{ position_number: 1, article_id: 'a', staffed_prices: [] }}
+      index={0} positionsCount={1} suppliers={[]} productSettings={{}}
+      articleSearchTerms={{}} setArticleSearchTerms={vi.fn()}
+      variantSearchTerms={{}} setVariantSearchTerms={vi.fn()}
+      showArticleDropdown={{}} setShowArticleDropdown={vi.fn()}
+      showVariantDropdown={{ 0: true }} setShowVariantDropdown={vi.fn()}
+      updatePosition={vi.fn()} updatePositionFields={vi.fn()} removePosition={vi.fn()}
+      selectArticle={vi.fn()} selectVariant={vi.fn()}
+      customerId="k1" apiClient={{}} toast={vi.fn()} setAttachments={vi.fn()}
+      {...props}
+    />,
+  );
+
+  it('lädt die Artikel des gewählten Produkts und zeigt solange „wird geladen“', async () => {
+    const mitArtikeln = vi.fn();
+    karte({ articles: [{ id: 'a', name: 'Beutel', variant_count: 3 }], mitArtikeln, laedtArtikel: () => true });
+    await waitFor(() => expect(mitArtikeln).toHaveBeenCalledWith('a'));
+    expect(screen.getAllByText('Artikel werden geladen…').length).toBeGreaterThan(0);
+  });
+
+  it('stürzt ohne Artikelnamen nicht ab und findet über die Nummer', () => {
+    karte({
+      articles: [{ id: 'a', name: 'Beutel', variants: [
+        { id: 'v1', article_number_7: '1234567', material: 'LDPE' },
+        { id: 'v2', article_number_7: '7654321', name: 'groß' },
+      ] }, { id: 'ohne-name' }],
+      variantSearchTerms: { 0: '1234' },
+      showArticleDropdown: { 0: true },
+      articleSearchTerms: { 0: 'beu' },
+    });
+    expect(screen.getByText('1234567')).toBeInTheDocument();
+    expect(screen.queryByText('groß')).not.toBeInTheDocument();
   });
 });
