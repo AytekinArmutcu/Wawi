@@ -469,6 +469,11 @@ class CreditNote(BaseModel):
     status: InvoiceStatus = InvoiceStatus.DRAFT
 
     customer_id: str
+    #: Nur in der Antwort: `helpers/kunden.mit_kundennamen` legt den Namen aus
+    #: dem Stamm daneben (seit 2026-11-24). Gespeichert wird er nie
+    #: (`create_credit_note` schreibt ohne das Feld); ein Altbeleg, der ihn
+    #: traegt, behaelt ihn.
+    customer_name: Optional[str] = None
 
     credit_date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -623,6 +628,9 @@ class Commission(BaseModel):
     partner_id: str
     invoice_id: str
     customer_id: str
+    #: Nur in der Antwort (`helpers/kunden.mit_kundennamen`, seit 2026-11-24),
+    #: nie im Dokument.
+    customer_name: Optional[str] = None
     commission_amount: float
     commission_rate: float
     invoice_amount: float

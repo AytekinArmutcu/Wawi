@@ -4362,6 +4362,37 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
 - **Die Lieferantenliste meldet ihre Kappung** (seit 2026-11-24): `GET
   /suppliers` über `uebersicht` und `lesbare` wie oben (vorher `to_list(1000)`
   ohne Hinweis). `tests/test_lieferantenliste_kappung.py`.
+- **Keine Seite lädt den vollen Kundenstamm für eine Auswahl** (seit
+  2026-11-24). Vorher luden zehn Stellen `GET /customers` – höchstens 2.000
+  volle Sätze, neueste zuerst – und filterten im Browser; mit über 2.200
+  Altkunden fehlten die ältesten in jeder Auswahl, und Buchhaltung und
+  Provisionen suchten Namen in dieser Liste (dazu über `company_name`, §5.6b).
+  Heute:
+  - **`GET /customers/lookup`** liefert alle Kunden außer pseudonymisierten
+    (inaktive und der Lager-Kunde bleiben drin), je Kunde nur `id`,
+    `customer_number`, `name` (`kunden_anzeige`), `company`, `first_name`,
+    `last_name`, `city`/`postal_code` (Rechnungsanschrift), `customer_type`,
+    `is_active`, `is_internal_warehouse`, `is_vat_free`, `language` und
+    `has_email` – keine Adressen, Ansprechpartner, Notizen. Sortiert nach
+    Anzeigename, deutsch, ohne Groß-/Kleinschreibung
+    (`helpers/kunden.sortierschluessel`); `q`, `limit` (Vorgabe und Deckel
+    `MAX_LISTE`), `X-Total-Count`/`X-Truncated` wie oben. Ohne Modell je Zeile.
+  - Im Frontend lädt **`shared/useKundenAuswahl`** die Liste (Ladefehler über
+    `ladefehler`, `{ aktiv: show }` für Dialoge), `utils/kundenAuswahl.kundenName`
+    ist der Anzeigename, `kundeTrifft` die Suche (Name, Nummer, Ort, PLZ),
+    `waehlbareKunden` blendet Inaktive aus. Wer mehr braucht (Mailadresse,
+    USt-ID), lädt **den gewählten** Kunden mit `ladeKunde` (`GET /customers/{id}`).
+  - **Kundennamen an Belegen kommen vom Server**:
+    `helpers/kunden.mit_kundennamen` legt `customer_name` beim Lesen an
+    Dokumente ohne Namen (wie `mit_namen`, §5.11: ein Zugriff, nie gespeichert,
+    ein gespeicherter Name bleibt, Pseudonymisierte werden aufgelöst) – an
+    Gutschrift, Provision, AB-Liste und Lieferscheinliste; die Rechnungsliste
+    tut dasselbe mit den schon geladenen Kunden. `CreditNote` und `Commission`
+    führen das Feld nur für die Antwort, angelegt wird ohne.
+  - `tests/test_kundenauswahl.py` (Felder, Sortierung, Kappung, Namen, nichts
+    in der DB); `tests/test_keine_volle_kundenliste.py` meldet jedes
+    `apiClient.get('/customers')` ohne Parameter unter `frontend/src`,
+    Ausnahme nur `CustomersPage.js` (die Kundenliste selbst).
 - **Rechnungsdatum und Fälligkeit sind ebenfalls Daten** (seit 2026-11-10).
   Mahnwesen (Arbeitsliste, Zusammenfassung, Mahnlauf) und die Dashboard-Kachel
   filtern `due_date` per `$lt` gegen ein datetime; MongoDB vergleicht Text nie

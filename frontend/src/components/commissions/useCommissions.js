@@ -14,25 +14,22 @@ export function useCommissions(apiClient, confirm) {
   const [commissions, setCommissions] = useState([]);
   const [invoices, setInvoices] = useState([]);
   const [allInvoices, setAllInvoices] = useState([]);
-  const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const fetchData = useCallback(async () => {
     try {
-      const [partnersRes, commissionsRes, invoicesRes, customersRes] = await Promise.all([
+      const [partnersRes, commissionsRes, invoicesRes] = await Promise.all([
         // Auch gesperrte Partner (AUDIT.md #85): ihre alten Provisionen
         // brauchen den Namen. Zur Wahl stehen sie nicht mehr.
         apiClient.get('/commission-partners', { params: { geloescht: true } }),
         apiClient.get('/commissions'),
         apiClient.get('/invoices'),
-        apiClient.get('/customers'),
       ]);
       setCommissionPartners(partnersRes.data);
       setCommissions(commissionsRes.data);
       const usedInvoiceIds = new Set(commissionsRes.data.map((c) => c.invoice_id));
       setAllInvoices(invoicesRes.data);
       setInvoices(invoicesRes.data.filter((inv) => inv.invoice_type === 'outgoing' && inv.status === 'paid' && !usedInvoiceIds.has(inv.id)));
-      setCustomers(customersRes.data);
     } catch (err) {
       console.error('Fehler beim Laden der Daten:', err);
     } finally {
@@ -66,11 +63,11 @@ export function useCommissions(apiClient, confirm) {
     await fetchData();
   };
 
-  const getCustomerName = (customerId) => {
-    const c = customers.find((x) => x.id === customerId);
-    if (!c) return 'Unbekannt';
-    return c.company_name || `${c.first_name} ${c.last_name}`;
-  };
+  // Der Kundenname kommt vom Server, an Provision und Rechnung
+  // (`helpers/kunden.mit_kundennamen`, seit 2026-11-24). Vorher lud die Seite
+  // dafür die ganze Kundenliste (höchstens 2.000) und las `company_name`, das
+  // es am Kunden nicht gibt: ein Firmenkunde erschien als Person.
+  const getCustomerName = (beleg) => beleg?.customer_name || 'Unbekannt';
 
   const getInvoiceNumber = (invoiceId) => {
     const inv = allInvoices.find((i) => i.id === invoiceId);
@@ -81,7 +78,7 @@ export function useCommissions(apiClient, confirm) {
     (await apiClient.get(`/commissions/report/${partnerId}?period_start=${period.start}&period_end=${period.end}`)).data;
 
   return {
-    commissionPartners, commissions, invoices, customers, loading,
+    commissionPartners, commissions, invoices, loading,
     fetchData, savePartner, deletePartner, createCommission,
     getCustomerName, getInvoiceNumber, generateReport,
     INITIAL_PARTNER,

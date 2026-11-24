@@ -40,7 +40,7 @@ from .helpers import (
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     kunden_artikelnummern_pruefen, bestellmengen_der_rechnung,
     invoice_gross, invoice_totals,
-    auskunft, loeschen, mit_namen,
+    auskunft, kunden as kundenhilfe, loeschen, mit_namen,
     markiere_versendet, protokoll, protokolliere, pruefe_empfaenger,
     erlaubte_adressen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
@@ -313,8 +313,15 @@ async def get_invoices(antwort: Response, q: str = "", jahr: int = 0,
     unlesbar = []
     for inv_data in invoices:
         try:
-            invoice = Invoice(**inv_data)
             customer = customers.get(inv_data.get("customer_id"))
+            # Der Name aus dem Stamm, wenn der Beleg keinen traegt (seit
+            # 2026-11-24, CLAUDE.md 5.10): die Liste suchte ihn vorher im
+            # Browser in der Kundenliste, las dort `company_name` und zeigte
+            # beim Firmenkunden die Person. Ein gespeicherter Name bleibt - so
+            # ging die Rechnung hinaus. Gespeichert wird hier nichts.
+            if not inv_data.get("customer_name") and kunden_anzeige(customer):
+                inv_data["customer_name"] = kunden_anzeige(customer)
+            invoice = Invoice(**inv_data)
             errors = generator.validate(inv_data, company=company, customer=customer)
             # Summen wie im PDF: inklusive Klischeekosten und mit dem
             # tatsächlichen Steuerfall (die Model-Properties kennen beides nicht).
@@ -593,8 +600,11 @@ async def create_credit_note(credit_note_data: CreditNoteCreate, current_user: U
         created_by=current_user.id
     )
     
-    await db.credit_notes.insert_one(credit_note.dict())
-    return credit_note
+    # `customer_name` steht nur in der Antwort (`mit_kundennamen`), nie im
+    # Dokument: der Name gehoert zum Kundenstamm (seit 2026-11-24).
+    dokument = credit_note.dict(exclude={"customer_name"})
+    await db.credit_notes.insert_one(dict(dokument))
+    return CreditNote(**(await kundenhilfe.mit_kundennamen(db, dokument)))
 
 
 @router.get("/credit-notes", response_model=List[CreditNote])
@@ -609,6 +619,8 @@ async def get_credit_notes(antwort: Response, q: str = "", jahr: int = 0,
     )
     credit_notes = await uebersicht(db, "credit_notes", filter_, antwort=antwort,
                                     skip=skip, limit=limit)
+    # Der Kundenname kommt vom Server, beim Lesen (seit 2026-11-24, CLAUDE.md 5.10).
+    await kundenhilfe.mit_kundennamen(db, credit_notes)
     return [CreditNote(**cn) for cn in credit_notes]
 
 
@@ -619,7 +631,7 @@ async def get_credit_note(credit_note_id: str, current_user: User = Depends(get_
     credit_note = await db.credit_notes.find_one({"id": credit_note_id})
     if not credit_note:
         raise HTTPException(status_code=404, detail="Credit note not found")
-    return CreditNote(**credit_note)
+    return CreditNote(**(await kundenhilfe.mit_kundennamen(db, credit_note)))
 
 
 @router.put("/credit-notes/{credit_note_id}/settle")
@@ -1605,8 +1617,10 @@ async def create_commission(commission_data: CommissionCreate, current_user: Use
         period_end=period_end
     )
     
-    await db.commissions.insert_one(commission.dict())
-    return commission
+    # `customer_name` nur in der Antwort, nie im Dokument (seit 2026-11-24).
+    dokument = commission.dict(exclude={"customer_name"})
+    await db.commissions.insert_one(dict(dokument))
+    return Commission(**(await kundenhilfe.mit_kundennamen(db, dokument)))
 
 
 @router.get("/commissions", response_model=List[Commission])
@@ -1622,6 +1636,8 @@ async def get_commissions(antwort: Response, skip: int = 0,
     commissions = await uebersicht(db, "commissions", {}, antwort=antwort,
                                    skip=skip, limit=limit,
                                    sortierung="commission_date")
+    # Der Kundenname kommt vom Server (seit 2026-11-24, CLAUDE.md 5.10).
+    await kundenhilfe.mit_kundennamen(db, commissions)
     return [Commission(**c) for c in commissions]
 
 
@@ -1634,6 +1650,8 @@ async def get_commissions_by_partner(partner_id: str, antwort: Response,
     commissions = await uebersicht(db, "commissions", {"partner_id": partner_id},
                                    antwort=antwort, skip=skip, limit=limit,
                                    sortierung="commission_date")
+    # Der Kundenname kommt vom Server (seit 2026-11-24, CLAUDE.md 5.10).
+    await kundenhilfe.mit_kundennamen(db, commissions)
     return [Commission(**c) for c in commissions]
 
 

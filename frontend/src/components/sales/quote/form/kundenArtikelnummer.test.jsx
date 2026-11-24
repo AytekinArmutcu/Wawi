@@ -44,7 +44,7 @@ const VORLAGE = {
 
 const apiClient = () => {
   const daten = {
-    '/customers': [{ id: 'k-alt', company: 'Alt GmbH' }, { id: 'k-neu', company: 'Neu GmbH' }],
+    '/customers/lookup': [{ id: 'k-alt', name: 'Alt GmbH' }, { id: 'k-neu', name: 'Neu GmbH' }],
     '/sales-quotes/q1': VORLAGE,
   };
   return {

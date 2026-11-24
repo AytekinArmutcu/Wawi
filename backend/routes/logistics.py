@@ -28,6 +28,7 @@ from models import (
 )
 from .helpers import (
     loeschen,
+    kunden as kundenhilfe,
     as_ids, optional_id,
     get_db, get_current_user, get_transport_webhook_url,
     find_confirmation_for_order, nutzer_label, mit_namen,
@@ -1133,6 +1134,9 @@ async def get_delivery_notes(antwort: Response, status: Optional[str] = None,
     )
     notes = await uebersicht(db, "delivery_notes", query, antwort=antwort,
                              skip=skip, limit=limit)
+    # Die Auswahl „Aus Lieferschein“ im Rechnungsformular zeigt den Namen vom
+    # Beleg; Altbelege ohne bekommen ihn beim Lesen (seit 2026-11-24, CLAUDE.md 5.10).
+    await kundenhilfe.mit_kundennamen(db, notes)
     return [DeliveryNote(**n) for n in notes]
 
 

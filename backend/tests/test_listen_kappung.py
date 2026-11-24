@@ -142,8 +142,12 @@ def test_lookup_liefert_nur_was_ein_dropdown_braucht(session, kunden):
     assert r.status_code == 200, r.text
     assert len(r.json()) == 3
     eintrag = r.json()[0]
-    assert set(eintrag) <= {"id", "customer_number", "company", "first_name",
-                            "last_name", "is_internal_warehouse", "customer_type"}
+    # Seit 2026-11-24 die vollstaendige Kundenauswahl (CLAUDE.md §5.10), die
+    # Felder im Einzelnen haelt `test_kundenauswahl.py` fest.
+    assert set(eintrag) <= {"id", "customer_number", "name", "company", "first_name",
+                            "last_name", "city", "postal_code", "customer_type",
+                            "is_active", "is_internal_warehouse", "is_vat_free",
+                            "language", "has_email"}
     assert "contacts" not in eintrag
     assert "billing_address" not in eintrag
 

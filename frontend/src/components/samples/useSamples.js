@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useToast } from '../../hooks/use-toast';
 import { ladefehler } from '../../utils/ladefehler';
 import { createPropertyResolver } from '../../utils/propertyResolver';
+import { kundenName } from '../../utils/kundenAuswahl';
+import { useKundenAuswahl } from '../shared/useKundenAuswahl';
 
 /**
  * Datenzugriff für das Musterlager (Stammdaten → Muster).
@@ -13,7 +15,8 @@ import { createPropertyResolver } from '../../utils/propertyResolver';
 export function useSamples(apiClient) {
   const { toast } = useToast();
   const [samples, setSamples] = useState([]);
-  const [customers, setCustomers] = useState([]);
+  // Schlanke, vollständige Kundenauswahl (seit 2026-11-24, CLAUDE.md §5.10).
+  const { kunden: customers } = useKundenAuswahl(apiClient, toast);
   const [movements, setMovements] = useState({});
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
@@ -38,12 +41,6 @@ export function useSamples(apiClient) {
       .then((res) => { if (res.data) setResolveProperty(() => createPropertyResolver(res.data)); })
       .catch(ladefehler(toast, 'Produkteinstellungen'));
   }, [apiClient, toast]);
-
-  useEffect(() => {
-    apiClient.get('/customers')
-      .then((res) => setCustomers(res.data || []))
-      .catch(() => setCustomers([]));
-  }, [apiClient]);
 
   const loadMovements = useCallback(async (sampleId, { force = false } = {}) => {
     if (!force && movements[sampleId]) return;
@@ -119,7 +116,7 @@ export function useSamples(apiClient) {
       .filter((c) => !c.is_internal_warehouse)
       .map((c) => ({
         id: c.id,
-        label: c.company || `${c.first_name || ''} ${c.last_name || ''}`.trim(),
+        label: kundenName(c),
         customer_number: c.customer_number,
       })),
     [customers],

@@ -6,15 +6,20 @@ import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
 import PrintDataSelector from '../../shared/PrintDataSelector';
 import SearchField from '../../shared/SearchField';
 import { usePrintFiles } from '../../shared/usePrintFiles';
-import { waehlbareKunden } from '../../../utils/kundenAuswahl';
+import { useKundenAuswahl } from '../../shared/useKundenAuswahl';
+import { kundenName, kundeTrifft, ladeKunde, waehlbareKunden } from '../../../utils/kundenAuswahl';
+import { ladefehler } from '../../../utils/ladefehler';
 
-/** Anzeigename eines Kunden — Firma vor Personenname. */
-const customerName = (c) =>
-  c?.company || c?.company_name || `${c?.first_name || ''} ${c?.last_name || ''}`.trim();
-
-/** Adresse für Belege: allgemeine vor AB- vor Rechnungs-Postfach, sonst Kontakt. */
+/**
+ * Adresse für Belege aus dem **vollen** Kundensatz: AB- vor Rechnungs-Postfach,
+ * sonst der erste Ansprechpartner mit Adresse. Die Kundenauswahl trägt keine
+ * Adressen (nur `has_email`); der Satz kommt deshalb über `ladeKunde`.
+ */
 const customerEmail = (c) =>
-  c?.email || c?.email_order_confirmation || c?.email_invoices || c?.contacts?.[0]?.email || '';
+  c?.email_order_confirmation || c?.email_invoices
+  || (c?.contacts || []).find((k) => k?.email)?.email || '';
+
+const SPRACHEN = { 'Türkisch': 'tr', 'Englisch': 'en', 'Deutsch': 'de', 'Turkish': 'tr', 'English': 'en', 'German': 'de', 'de': 'de', 'en': 'en', 'tr': 'tr' };
 
 const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRefresh, documentType, documentNumber }) => {
   const sendEndpoint = documentType === 'confirmation'
@@ -32,7 +37,9 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
   const [selectedAttachments, setSelectedAttachments] = useState([]);
   const [emailLanguage, setEmailLanguage] = useState('de');
   const [customFileAttachment, setCustomFileAttachment] = useState(null);
-  const [emailCustomers, setEmailCustomers] = useState([]);
+  // Schlanke Kundenauswahl, geladen bei jedem Öffnen (seit 2026-11-24). Den
+  // Kunden des Belegs und einen gewählten anderen lädt `ladeKunde` gezielt.
+  const { kunden: emailCustomers } = useKundenAuswahl(apiClient, toast, { aktiv: show });
   const [customerSearch, setCustomerSearch] = useState('');
   const [emailForm, setEmailForm] = useState({
     recipient_emails: [],
@@ -50,16 +57,15 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
 
   // Die Kundenliste umfasst den gesamten Stamm — ohne Suche wird das Dropdown
   // schnell unbenutzbar. Gesucht wird auch über die Kundennummer, weil im
-  // Alltag oft danach gegriffen wird.
-  const filteredCustomers = useMemo(() => {
-    const needle = customerSearch.trim().toLowerCase();
-    const auswahl = waehlbareKunden(emailCustomers);
-    if (!needle) return auswahl;
-    return auswahl.filter(c =>
-      customerName(c).toLowerCase().includes(needle)
-      || (c.customer_number || '').toLowerCase().includes(needle)
-      || customerEmail(c).toLowerCase().includes(needle));
-  }, [emailCustomers, customerSearch]);
+  // Alltag oft danach gegriffen wird, dazu über Ort und PLZ. Zur Wahl stehen
+  // nur Kunden mit Adresse (`has_email`); die Zählung „3 von 12" bezieht sich
+  // auf sie (CLAUDE.md §5.9).
+  const mitAdresse = useMemo(
+    () => waehlbareKunden(emailCustomers).filter((c) => c.has_email),
+    [emailCustomers]);
+  const filteredCustomers = useMemo(
+    () => mitAdresse.filter((c) => kundeTrifft(c, customerSearch)),
+    [mitAdresse, customerSearch]);
 
   useEffect(() => {
     if (show && quote) initEmailModal();
@@ -80,23 +86,16 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
       setEmailAttachments([]);
     }
 
-    let allCustomers = [];
-    try {
-      const custRes = await apiClient.get('/customers');
-      allCustomers = custRes.data || [];
-    } catch { allCustomers = []; }
-    setEmailCustomers(allCustomers);
-
-    const quoteCustomer = allCustomers.find(c => c.id === quote.customer_id);
+    // Der Kunde des Belegs, gezielt: vorher wurde er in `GET /customers`
+    // gesucht, und ab dem 2.001. Kunden fehlte die Vorbelegung.
+    const quoteCustomer = await ladeKunde(apiClient, quote.customer_id)
+      .catch(ladefehler(toast, 'Kunde des Belegs', null));
     const prefillEmails = [];
-    if (quoteCustomer) {
-      const custEmail = quoteCustomer.email || quoteCustomer.email_order_confirmation || quoteCustomer.email_invoices || quoteCustomer.contacts?.[0]?.email;
-      if (custEmail) prefillEmails.push(custEmail);
-    }
+    const custEmail = customerEmail(quoteCustomer);
+    if (custEmail) prefillEmails.push(custEmail);
 
     if (quoteCustomer?.language) {
-      const langMap = { 'Türkisch': 'tr', 'Englisch': 'en', 'Deutsch': 'de', 'Turkish': 'tr', 'English': 'en', 'German': 'de', 'de': 'de', 'en': 'en', 'tr': 'tr' };
-      setEmailLanguage(langMap[quoteCustomer.language] || 'de');
+      setEmailLanguage(SPRACHEN[quoteCustomer.language] || 'de');
     }
 
     setEmailForm({
@@ -106,16 +105,18 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
     });
   };
 
-  const onCustomerSelect = (customerId) => {
-    const customer = emailCustomers.find(c => c.id === customerId);
+  // Erst die Wahl lädt den vollen Satz – die Auswahl trägt keine Adressen.
+  const onCustomerSelect = async (customerId) => {
+    const customer = await ladeKunde(apiClient, customerId)
+      .catch(ladefehler(toast, 'Kunde', null));
     if (!customer) return;
-    const email = customer.email || customer.email_order_confirmation || customer.email_invoices || (customer.contacts?.[0]?.email);
-    if (email && !emailForm.recipient_emails.includes(email)) {
-      setEmailForm(prev => ({ ...prev, recipient_emails: [...prev.recipient_emails, email] }));
+    const email = customerEmail(customer);
+    if (email) {
+      setEmailForm(prev => (prev.recipient_emails.includes(email) ? prev
+        : { ...prev, recipient_emails: [...prev.recipient_emails, email] }));
     }
-    const langMap = { 'Türkisch': 'tr', 'Englisch': 'en', 'Deutsch': 'de', 'Turkish': 'tr', 'English': 'en', 'German': 'de', 'de': 'de', 'en': 'en', 'tr': 'tr' };
-    if (customer.language && langMap[customer.language]) {
-      setEmailLanguage(langMap[customer.language]);
+    if (customer.language && SPRACHEN[customer.language]) {
+      setEmailLanguage(SPRACHEN[customer.language]);
     }
   };
 
@@ -239,9 +240,9 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
               className="mb-2"
               value={customerSearch}
               onChange={setCustomerSearch}
-              placeholder="Kunde, Kundennummer oder E-Mail suchen..."
+              placeholder="Kunde, Kundennummer, Ort oder PLZ suchen..."
               resultCount={filteredCustomers.length}
-              totalCount={emailCustomers.length}
+              totalCount={mitAdresse.length}
               entityLabel="Kunden"
               emptyText="Kein Kunde gefunden"
               testId="customer-search"
@@ -252,13 +253,11 @@ const EmailModal = ({ show, onClose, quote, quoteId, apiClient, toast, onDataRef
               data-testid="customer-select"
             >
               <option value="">-- Kunde wählen --</option>
-              {filteredCustomers.map(c => {
-                const custEmail = customerEmail(c);
-                const custName = customerName(c);
-                return (
-                  <option key={c.id} value={c.id}>{custName}{custEmail ? ` (${custEmail})` : ''}</option>
-                );
-              })}
+              {filteredCustomers.map(c => (
+                <option key={c.id} value={c.id}>
+                  {kundenName(c)}{c.customer_number ? ` (${c.customer_number})` : ''}
+                </option>
+              ))}
             </select>
           </div>
 

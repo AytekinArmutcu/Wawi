@@ -10,6 +10,7 @@ from typing import List
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
 
 from models import (
     Address, Customer, CustomerCreate, CustomerHistory, CustomerHistoryCreate,
@@ -26,6 +27,7 @@ from .helpers import (
     load_cliche_multipliers,
     user_has_permission,
     auskunft,
+    kunden as kundenhilfe,
     loeschen,
     generate_customer_number,
     generate_interessent_number,
@@ -204,26 +206,48 @@ async def quick_create_customer(data: dict, current_user: User = Depends(get_cur
 
 
 @router.get("/customers/lookup")
-async def lookup_customers(q: str = "", limit: int = 500,
+async def lookup_customers(q: str = "", limit: int = MAX_LISTE,
                            current_user: User = Depends(get_current_user)):
-    """Schlanke Liste fuer Auswahlfelder: nur was ein Dropdown braucht.
+    """Die Kundenauswahl: **alle** waehlbaren Kunden, je Kunde nur die Felder
+    eines Auswahlfelds (seit 2026-11-24, CLAUDE.md §5.10).
 
-    Der volle Kundensatz traegt Adressen, Ansprechpartner und Notizen; fuer die
-    Auswahl reichen Nummer und Name. Damit laesst sich serverseitig suchen,
-    statt den ganzen Stamm zu laden und im Browser zu filtern (AUDIT.md #20).
+    Vorher luden zehn Stellen im Frontend `GET /customers` - hoechstens 2.000
+    volle Saetze, neueste zuerst. Ab dem 2.001. Kunden fehlten die aeltesten
+    in jeder Auswahl. Hier geht der ganze Stamm hinaus, aber schlank
+    (`helpers/kunden.auswahl_zeile`): ohne Adressen, Ansprechpartner und Notizen; ob
+    eine Mailadresse da ist, sagt `has_email`. Den vollen Satz laedt eine
+    Seite erst fuer den gewaehlten Kunden (`GET /customers/{id}`).
+
+    * Pseudonymisierte fehlen (wie in `get_customers`), **inaktive bleiben
+      drin** und tragen `is_active: false` - das Frontend blendet sie ueber
+      `waehlbareKunden` aus, ein schon gewaehlter bleibt sichtbar. Der
+      Lager-Kunde steht drin (`is_internal_warehouse`).
+    * Sortiert nach Anzeigename, deutsch und ohne Gross-/Kleinschreibung
+      (`helpers/kunden.sortierschluessel`) - in Python, weil MongoDB den Namen aus
+      Firma oder Person erst bilden muesste und eine Kollation am Server
+      Umlaute anders stellt als die Suche im Browser.
+    * Ohne Pydantic-Modell je Zeile: bei 10.000 Kunden zaehlt jede Millisekunde.
+    * `limit` hat `MAX_LISTE` als Vorgabe und Deckel; eine Kappung meldet
+      `X-Truncated`, `apiClient.meldeKappung` zeigt sie an.
     """
     db = get_db()
-    filter_ = {}
+    filter_ = {"geloescht_am": None}
     if q.strip():
         muster = suchmuster(q)
-        filter_ = {"$or": [{"company": muster}, {"customer_number": muster},
-                           {"first_name": muster}, {"last_name": muster}]}
-    treffer = await db.customers.find(
-        filter_, {"_id": 0, "id": 1, "customer_number": 1, "company": 1,
-                  "first_name": 1, "last_name": 1, "is_internal_warehouse": 1,
-                  "customer_type": 1},
-    ).sort("company", 1).limit(max(1, min(limit, MAX_LISTE))).to_list(MAX_LISTE)
-    return treffer
+        filter_ = {"$and": [filter_, {"$or": [
+            {"company": muster}, {"customer_number": muster},
+            {"first_name": muster}, {"last_name": muster},
+            {"billing_address.city": muster}, {"billing_address.postal_code": muster}]}]}
+    limit = max(1, min(limit, MAX_LISTE))
+    zeilen = [kundenhilfe.auswahl_zeile(k) async for k in
+              db.customers.find(filter_, kundenhilfe.AUSWAHL_PROJEKTION)]
+    kopf = {"X-Total-Count": str(len(zeilen))}
+    if len(zeilen) > limit:
+        kopf["X-Truncated"] = "true"
+    # Direkt als JSON: die Zeilen tragen nur Text, Wahrheitswerte und `None`.
+    # `jsonable_encoder` ginge sonst jedes der 14 Felder jeder Zeile einzeln
+    # durch - bei 10.000 Kunden etwa die Haelfte der Antwortzeit.
+    return JSONResponse(kundenhilfe.auswahl_sortiert(zeilen)[:limit], headers=kopf)
 
 
 @router.get("/customers", response_model=List[Customer])

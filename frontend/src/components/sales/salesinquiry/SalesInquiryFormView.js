@@ -3,6 +3,7 @@ import { Plus, Save, X } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { InquiryPositionForm } from './InquiryPositionForm';
+import { kundenName } from '../../../utils/kundenAuswahl';
 
 const SalesInquiryFormView = ({ si }) => (
   <form onSubmit={si.handleSubmit} className="space-y-6">
@@ -42,16 +43,16 @@ const SalesInquiryFormView = ({ si }) => (
                 <div key={customer.id} className="p-3 hover:bg-gray-50 cursor-pointer border-b last:border-b-0"
                   onClick={() => si.selectCustomer(customer)}>
                   <div className="flex items-center gap-2">
-                    <p className="font-medium text-sm">{customer.company || `${customer.first_name} ${customer.last_name}`}</p>
+                    <p className="font-medium text-sm">{kundenName(customer)}</p>
                     {customer.customer_type === 'interessent' && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Interessent</span>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500">#{customer.customer_number} {customer.email && `• ${customer.email}`}</p>
+                  <p className="text-xs text-gray-500">#{customer.customer_number}</p>
                 </div>
               ))}
               {si.customerSearchTerm.trim() && !si.customers.some(c =>
-                (c.company || `${c.first_name} ${c.last_name}`).toLowerCase() === si.customerSearchTerm.trim().toLowerCase()
+                kundenName(c).toLowerCase() === si.customerSearchTerm.trim().toLowerCase()
               ) && (
                 <div className="p-3 hover:bg-amber-50 cursor-pointer border-t bg-amber-50/50" onClick={si.quickCreateCustomer}>
                   <p className="font-medium text-sm text-amber-800">+ "{si.customerSearchTerm.trim()}" als Interessent anlegen</p>

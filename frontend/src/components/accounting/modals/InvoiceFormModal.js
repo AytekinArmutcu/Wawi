@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plus, Trash2, FileText } from 'lucide-react';
-import { waehlbareKunden } from '../../../utils/kundenAuswahl';
+import { kundenName, ladeKunde, waehlbareKunden } from '../../../utils/kundenAuswahl';
+import { ladefehler } from '../../../utils/ladefehler';
 
 const EMPTY_ITEM = {
   article_id: '', article_name: '', article_number: '', description: '',
@@ -36,7 +37,21 @@ const calculateInvoiceTotal = (items) => {
   return { netTotal, taxTotal, grossTotal: netTotal + taxTotal };
 };
 
-const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onClose, customers }) => {
+// `customers` ist die schlanke Kundenauswahl (`GET /customers/lookup`, seit
+// 2026-11-24). USt-ID und Steuernummer stehen dort nicht; sie kommen aus dem
+// vollen Satz des gewählten Kunden (`ladeKunde`).
+const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onClose, customers, apiClient, toast }) => {
+  const kundeGewaehlt = async (customerId) => {
+    setFormData((vorher) => ({ ...vorher, customer_id: customerId }));
+    const kunde = await ladeKunde(apiClient, customerId)
+      .catch(ladefehler(toast, 'Kunde', null));
+    if (!kunde) return;
+    // Nur, solange der Kunde noch gewählt ist – ein schneller zweiter Wechsel
+    // soll nicht die USt-ID des ersten bekommen.
+    setFormData((vorher) => (vorher.customer_id !== customerId ? vorher
+      : { ...vorher, customer_vat_id: kunde.vat_id || kunde.tax_number || '' }));
+  };
+
   const addItem = () => setFormData({ ...formData, items: [...formData.items, { ...EMPTY_ITEM }] });
   const removeItem = (idx) => { if (formData.items.length > 1) setFormData({ ...formData, items: formData.items.filter((_, i) => i !== idx) }); };
   const updateItem = (index, field, value) => {
@@ -68,14 +83,9 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
               <div className="form-group">
                 <label className="form-label">Kunde *</label>
                 <select className="form-input" value={formData.customer_id} required
-                  onChange={(e) => {
-                    const newData = { ...formData, customer_id: e.target.value };
-                    const cust = customers.find(c => c.id === e.target.value);
-                    if (cust) newData.customer_vat_id = cust.vat_id || cust.tax_number || '';
-                    setFormData(newData);
-                  }}>
+                  onChange={(e) => kundeGewaehlt(e.target.value)}>
                   <option value="">Auswählen...</option>
-                  {waehlbareKunden(customers, formData.customer_id).map(c => <option key={c.id} value={c.id}>{c.company_name || `${c.first_name} ${c.last_name}`}</option>)}
+                  {waehlbareKunden(customers, formData.customer_id).map(c => <option key={c.id} value={c.id}>{kundenName(c)}</option>)}
                 </select>
               </div>
               <div className="form-group">

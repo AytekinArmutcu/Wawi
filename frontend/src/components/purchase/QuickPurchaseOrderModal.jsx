@@ -6,6 +6,8 @@ import DynamicFormRenderer from '../shared/DynamicFormRenderer';
 import { useToast } from '../../hooks/use-toast';
 import { ladefehler } from '../../utils/ladefehler';
 import { waehlbareProdukte } from '../../utils/produktAuswahl';
+import { kundenName, waehlbareKunden } from '../../utils/kundenAuswahl';
+import { useKundenAuswahl } from '../shared/useKundenAuswahl';
 
 /**
  * QuickPurchaseOrderModal – Schnellanlage einer Bestellung direkt aus dem
@@ -41,7 +43,8 @@ const emptyPosition = () => ({
 const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
   const { toast } = useToast();
 
-  const [customers, setCustomers] = useState([]);
+  // Schlanke, vollständige Kundenauswahl, geladen beim Öffnen (seit 2026-11-24).
+  const { kunden: customers } = useKundenAuswahl(apiClient, toast, { aktiv: show });
   const [suppliers, setSuppliers] = useState([]);
   const [articles, setArticles] = useState([]);
   const [templates, setTemplates] = useState([]);
@@ -62,15 +65,13 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
     if (!show) return undefined;
     let cancelled = false;
     Promise.all([
-      apiClient.get('/customers'),
       apiClient.get('/suppliers'),
       apiClient.get('/articles'),
       apiClient.get('/product-templates').catch(ladefehler(toast, 'Produkt-Templates', { data: [] })),
       apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
-    ]).then(([cR, sR, aR, tR, psR]) => {
+    ]).then(([sR, aR, tR, psR]) => {
       if (cancelled) return;
-      const ext = (d) => (Array.isArray(d) ? d : d?.items || d?.customers || d?.suppliers || d?.articles || []);
-      setCustomers(ext(cR.data));
+      const ext = (d) => (Array.isArray(d) ? d : d?.items || d?.suppliers || d?.articles || []);
       setSuppliers(ext(sR.data));
       setArticles(ext(aR.data));
       setTemplates(Array.isArray(tR.data) ? tR.data : tR.data?.items || []);
@@ -185,9 +186,9 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
 
   if (!show) return null;
 
-  const customerOpts = customers.filter((c) => c.is_active !== false);
+  const customerOpts = waehlbareKunden(customers, customerId);
   const supplierOpts = suppliers.filter((s) => s.is_active !== false);
-  const customerLabel = (c) => c.company || [c.first_name, c.last_name].filter(Boolean).join(' ') || c.name || c.id;
+  const customerLabel = (c) => kundenName(c) || c.customer_number || c.id;
   const supplierLabel = (s) => s.company || s.name || [s.first_name, s.last_name].filter(Boolean).join(' ') || s.id;
 
   return (
