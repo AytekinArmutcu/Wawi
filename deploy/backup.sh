@@ -60,6 +60,7 @@ BACKUP_KEEP_DAYS="$(einstellung BACKUP_KEEP_DAYS)"; BACKUP_KEEP_DAYS="${BACKUP_K
 BACKUP_PASSPHRASE_FILE="$(einstellung BACKUP_PASSPHRASE_FILE)"
 BACKUP_PASSPHRASE_FILE="${BACKUP_PASSPHRASE_FILE:-/etc/wawi/backup.passphrase}"
 BACKUP_REMOTE="$(einstellung BACKUP_REMOTE)"
+BACKUP_DRIVE_URL="$(einstellung BACKUP_DRIVE_URL)"
 MONGO_CONTAINER="$(einstellung MONGO_CONTAINER)"; MONGO_CONTAINER="${MONGO_CONTAINER:-wawi_mongodb}"
 # Datenbankzugang ohne Passwort in der Prozessliste (AUDIT.md #107).
 # shellcheck source=deploy/mongo-zugang.sh
@@ -96,7 +97,11 @@ if [ "$PROBELAUF" = 1 ]; then
     meldung "  Datenbank : $MONGO_DB aus $MONGO_CONTAINER"
     meldung "  Volumes   : $VOLUMES"
     meldung "  Ziel      : $ZIEL"
-    meldung "  Auswaerts : ${BACKUP_REMOTE:-<keins - die Sicherung bleibt auf diesem Server>}"
+    if [ -z "$BACKUP_REMOTE$BACKUP_DRIVE_URL" ]; then
+        meldung "  Auswaerts : <keins - die Sicherung bleibt auf diesem Server>"
+    else
+        meldung "  Auswaerts : $BACKUP_REMOTE ${BACKUP_DRIVE_URL:+Google Drive}"
+    fi
     meldung "  Aufbewahrung: $BACKUP_KEEP_DAYS Tage"
     exit 0
 fi
@@ -229,18 +234,29 @@ meldung "fertig: $ZIEL ($GROESSE)"
 # ---------------------------------------------------------------------------
 # Eine Sicherung, die neben dem Original liegt, ueberlebt genau die Ausfaelle,
 # die das Original auch ueberlebt haette.
+#
+# Zwei Wege, einzeln oder zusammen. Scheitert der eine, wird der andere
+# trotzdem versucht; der Lauf gilt danach als gescheitert und meldet sich.
+KOPIE_FEHLT=""
 if [ -n "$BACKUP_REMOTE" ]; then
     meldung "Kopie nach $BACKUP_REMOTE ..."
+    KOPIE_OK=1
     if command -v rsync >/dev/null; then
         rsync -a --chmod=F600 "$ZIEL" "$BACKUP_REMOTE/" \
-            || abbruch "Kopie nach $BACKUP_REMOTE fehlgeschlagen"
+            || KOPIE_OK=0
     else
         scp -q "$ZIEL" "$BACKUP_REMOTE/" \
-            || abbruch "Kopie nach $BACKUP_REMOTE fehlgeschlagen"
+            || KOPIE_OK=0
     fi
-    meldung "Kopie abgelegt."
-else
-    meldung "WARNUNG: BACKUP_REMOTE ist nicht gesetzt - die Sicherung liegt nur"
+    if [ "$KOPIE_OK" = 1 ]; then meldung "Kopie abgelegt."; else KOPIE_FEHLT="$BACKUP_REMOTE"; fi
+fi
+if [ -n "$BACKUP_DRIVE_URL" ]; then
+    meldung "Kopie nach Google Drive ..."
+    "$WURZEL/deploy/drive-kopie.sh" "$ZIEL" || KOPIE_FEHLT="$KOPIE_FEHLT Google Drive"
+fi
+[ -z "$KOPIE_FEHLT" ] || abbruch "Kopie ausser Haus fehlgeschlagen: $KOPIE_FEHLT"
+if [ -z "$BACKUP_REMOTE$BACKUP_DRIVE_URL" ]; then
+    meldung "WARNUNG: kein Ziel ausser Haus gesetzt - die Sicherung liegt nur"
     meldung "         auf diesem Server. Ein Ausfall der Maschine nimmt sie mit."
 fi
 

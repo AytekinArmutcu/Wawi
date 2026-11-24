@@ -5656,6 +5656,10 @@ Schritt 8 der Anleitung.
 > `deploy/backup-meldung.sh` (Mail über Resend, Empfänger `BACKUP_MELDUNG_AN`;
 > eigener Schlüssel `BACKUP_RESEND_API_KEY`, damit die Anwendung stumm bleiben
 > kann). `tests/test_sicherung_pruefsummen_und_meldung.py`.
+> **Kopie nach Google Drive** (`deploy/drive-kopie.sh` → Apps-Script-Web-App
+> `deploy/drive-empfang.gs`, README 10f): der Server kann dort nur ablegen, die
+> zurückgemeldete Prüfsumme entscheidet über Erfolg. Höchstens 30 MB.
+> `tests/test_sicherung_drive.py` fährt das Google-Skript in Node.
 >
 > **Die Anwendung ist nicht Mongo-Administrator** (seit 2026-09-25, AUDIT.md
 > #119). Im Server-Stack meldet sich das Backend als `wawi_app` an, mit
