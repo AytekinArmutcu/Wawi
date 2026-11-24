@@ -54,3 +54,18 @@ describe('usePurchaseInquiries – Nachbestellen aus der Lagerware', () => {
     expect(result.current.selectedCustomer).toBe('');
   });
 });
+
+// Kundenauswahl (seit 2026-11-24): die schlanke Liste, nicht GET /customers.
+describe('usePurchaseInquiries – Kundenauswahl', () => {
+  it('lädt /customers/lookup und nie die volle Kundenliste', async () => {
+    const apiClient = apiClientMit([]);
+    const original = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((pfad) => (pfad === '/customers/lookup'
+      ? Promise.resolve({ data: [{ id: 'k-1', name: 'Alpha GmbH', is_active: true }] }) : original(pfad)));
+    const { result } = renderHook(() => usePurchaseInquiries({ apiClient, toast: vi.fn() }));
+    await waitFor(() => expect(result.current.customers).toHaveLength(1));
+    const pfade = apiClient.get.mock.calls.map(([pfad]) => pfad);
+    expect(pfade).toContain('/customers/lookup');
+    expect(pfade).not.toContain('/customers');
+  });
+});

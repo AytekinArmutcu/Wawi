@@ -6,7 +6,8 @@ import { useCreatorFilters } from '../../shared/useCreatorFilters';
 
 import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
-import { waehlbareKunden } from '../../../utils/kundenAuswahl';
+import { kundenName, kundeTrifft, waehlbareKunden } from '../../../utils/kundenAuswahl';
+import { useKundenAuswahl } from '../../shared/useKundenAuswahl';
 import { ladefehler } from '../../../utils/ladefehler';
 export default function useSalesInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
@@ -14,7 +15,8 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const location = useLocation();
 
   const [inquiries, setInquiries] = useState([]);
-  const [customers, setCustomers] = useState([]);
+  // Schlanke, vollständige Kundenauswahl (seit 2026-11-24, CLAUDE.md §5.10).
+  const { kunden: customers, hinzufuegen: kundeAufnehmen } = useKundenAuswahl(apiClient, toast);
   const [articles, setArticles] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [folders, setFolders] = useState([]);
@@ -90,8 +92,8 @@ export default function useSalesInquiries({ apiClient, toast }) {
 
   const fetchData = async () => {
     try {
-      const [inquiriesRes, customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, usersRes, rulesRes, templatesRes] = await Promise.all([
-        apiClient.get('/sales-inquiries'), apiClient.get('/customers'),
+      const [inquiriesRes, articlesRes, suppliersRes, foldersRes, settingsRes, usersRes, rulesRes, templatesRes] = await Promise.all([
+        apiClient.get('/sales-inquiries'),
         apiClient.get('/articles'), apiClient.get('/suppliers'),
         apiClient.get('/sales-folders'),
         apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
@@ -99,7 +101,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
         apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
       ]);
-      setInquiries(inquiriesRes.data); setCustomers(customersRes.data);
+      setInquiries(inquiriesRes.data);
       meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
       setArticles(articlesRes.data); setSuppliers(suppliersRes.data);
       setFolders(foldersRes.data); setProductSettings(settingsRes.data);
@@ -140,7 +142,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
       setNotes(inquiry.notes || '');
       setShowForm(true);
       if (inquiry.customer_name) setCustomerSearchTerm(inquiry.customer_name);
-      else { const customer = customers.find(c => c.id === inquiry.customer_id); if (customer) setCustomerSearchTerm(customer.company || `${customer.first_name} ${customer.last_name}`); }
+      else { const customer = customers.find(c => c.id === inquiry.customer_id); if (customer) setCustomerSearchTerm(kundenName(customer)); }
       const searchTermsObj = {};
       (inquiry.items || []).forEach((item, index) => { if (item.article_name) searchTermsObj[index] = item.article_name; });
       setArticleSearchTerms(searchTermsObj);
@@ -571,14 +573,14 @@ export default function useSalesInquiries({ apiClient, toast }) {
 
   const getFilteredCustomers = () => {
     const auswahl = waehlbareKunden(customers, selectedCustomer);
-    if (!customerSearchTerm) return auswahl;
-    const term = customerSearchTerm.toLowerCase();
-    return auswahl.filter(c => c.company?.toLowerCase().includes(term) || c.first_name?.toLowerCase().includes(term) || c.last_name?.toLowerCase().includes(term) || c.customer_number?.toLowerCase().includes(term) || c.email?.toLowerCase().includes(term));
+    // Name, Nummer, Ort und PLZ (`kundeTrifft`); ein Feld `email` hatte die
+    // Liste nie.
+    return auswahl.filter(c => kundeTrifft(c, customerSearchTerm));
   };
 
   const selectCustomer = (customer) => {
     setSelectedCustomer(customer.id);
-    setCustomerSearchTerm(customer.company || `${customer.first_name} ${customer.last_name}`);
+    setCustomerSearchTerm(kundenName(customer));
     setShowCustomerDropdown(false);
   };
 
@@ -586,7 +588,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
     try {
       const res = await apiClient.post('/customers/quick-create', { company: customerSearchTerm.trim() });
       const newCustomer = res.data;
-      setCustomers(prev => [newCustomer, ...prev]);
+      kundeAufnehmen(newCustomer);
       setSelectedCustomer(newCustomer.id);
       setCustomerSearchTerm(newCustomer.company);
       setShowCustomerDropdown(false);

@@ -1,7 +1,11 @@
 import React from 'react';
 import { StatusBadge } from '../../shared/StatusBadge';
 
-const DeliveryNoteSelectionModal = ({ deliveryNotes, customers, onSelect, onClose }) => {
+// Der Kundenname steht am Beleg; Altbelege ohne bekommen ihn vom Server
+// (`helpers/kunden.mit_kundennamen`, seit 2026-11-24). Vorher suchte die
+// Auswahl ihn in der Kundenliste und las dort `company_name`, das es am Kunden
+// nicht gibt.
+const DeliveryNoteSelectionModal = ({ deliveryNotes, onSelect, onClose }) => {
   return (
     <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" style={{ maxWidth: '650px' }} onClick={(e) => e.stopPropagation()}>
@@ -12,8 +16,7 @@ const DeliveryNoteSelectionModal = ({ deliveryNotes, customers, onSelect, onClos
           ) : (
             <div className="space-y-2" style={{ maxHeight: '400px', overflowY: 'auto' }}>
               {deliveryNotes.map(dn => {
-                const cust = customers.find(c => c.id === dn.customer_id);
-                const custName = cust ? (cust.company_name || cust.company || `${cust.first_name || ''} ${cust.last_name || ''}`.trim()) : dn.recipient_name || '-';
+                const custName = dn.customer_name || dn.recipient_name || '-';
                 return (
                   <div key={dn.id} className="flex items-center justify-between p-3 border rounded-md hover:bg-gray-50 cursor-pointer"
                     style={{ borderLeft: '3px solid #86154B' }} onClick={() => onSelect(dn.id)} data-testid={`delivery-note-${dn.delivery_note_number}`}>
@@ -34,7 +37,7 @@ const DeliveryNoteSelectionModal = ({ deliveryNotes, customers, onSelect, onClos
   );
 };
 
-const OrderConfirmationSelectionModal = ({ orderConfirmations, customers, onSelect, onClose }) => {
+const OrderConfirmationSelectionModal = ({ orderConfirmations, onSelect, onClose }) => {
   return (
     <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" style={{ maxWidth: '700px' }} onClick={(e) => e.stopPropagation()}>
@@ -45,7 +48,7 @@ const OrderConfirmationSelectionModal = ({ orderConfirmations, customers, onSele
           ) : (
             <div className="space-y-2" style={{ maxHeight: '400px', overflowY: 'auto' }}>
               {orderConfirmations.map(oc => {
-                const custName = oc.customer_name || customers.find(c => c.id === oc.customer_id)?.company_name || '-';
+                const custName = oc.customer_name || '-';
                 const itemCount = (oc.items || []).length;
                 const total = oc.total_amount || oc.subtotal || 0;
                 return (

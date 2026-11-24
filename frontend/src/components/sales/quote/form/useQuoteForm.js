@@ -5,7 +5,8 @@ import { generateVariants } from '../../../purchase/inquiry/VariantsTable';
 import { createPropertyResolver } from '../../../../utils/propertyResolver';
 import { recalcTotals, calcItemTotalFromVariants } from '../quoteTotals';
 import { taxFactorForCustomer, taxLabelForCustomer } from '../../../../utils/taxRate';
-import { waehlbareKunden } from '../../../../utils/kundenAuswahl';
+import { kundenName, kundeTrifft, ladeKunde, waehlbareKunden } from '../../../../utils/kundenAuswahl';
+import { useKundenAuswahl } from '../../../shared/useKundenAuswahl';
 import { ladefehler } from '../../../../utils/ladefehler';
 import { mitVorlagenNummer, ohneVorlagenNummern } from './kundenArtikelnummer';
 
@@ -159,7 +160,9 @@ const positionFromQuoteItem = (item, index) => {
 export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom, stockArticleId }) {
   const navigate = useNavigate();
 
-  const [customers, setCustomers] = useState([]);
+  // Schlanke, vollständige Kundenauswahl (seit 2026-11-24, CLAUDE.md §5.10).
+  // Sie trägt `is_vat_free` – mehr braucht die Steuervorschau nicht.
+  const { kunden: customers, hinzufuegen: kundeAufnehmen } = useKundenAuswahl(apiClient, toast);
   const [articles, setArticles] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [folders, setFolders] = useState([]);
@@ -205,10 +208,10 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
 
   const fetchData = async () => {
     try {
-      const [customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, rulesRes, templatesRes,
+      const [articlesRes, suppliersRes, foldersRes, settingsRes, rulesRes, templatesRes,
         stockArticlesRes, stockRes] =
         await Promise.all([
-          apiClient.get('/customers'), apiClient.get('/articles'),
+          apiClient.get('/articles'),
           apiClient.get('/suppliers'), apiClient.get('/quote-folders'),
           apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
           apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
@@ -216,7 +219,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
           apiClient.get('/stock-articles?active_only=true').catch(() => ({ data: [] })),
           apiClient.get('/internal-warehouse-stock').catch(() => ({ data: null })),
         ]);
-      setCustomers(customersRes.data); setArticles(articlesRes.data);
+      setArticles(articlesRes.data);
       setSuppliers(suppliersRes.data); setFolders(foldersRes.data);
       setProductSettings(settingsRes.data);
       setProductTemplates(templatesRes.data || []);
@@ -231,8 +234,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       setStockLevels(levels);
       if (rulesRes.data?.weight_calculation) setWeightRules(rulesRes.data.weight_calculation);
       if (duplicateFrom) {
-        await loadTemplateQuote(duplicateFrom, customersRes.data,
-          settingsRes.data?.color_count_options || []);
+        await loadTemplateQuote(duplicateFrom, settingsRes.data?.color_count_options || []);
       } else if (stockArticleId) {
         loadStockArticlePosition(stockArticleId, loadedStockArticles, articlesRes.data,
           settingsRes.data?.color_count_options || []);
@@ -246,7 +248,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   };
 
   /** Formular aus einem bestehenden Angebot vorbefüllen („Duplizieren"). */
-  const loadTemplateQuote = async (quoteId, loadedCustomers, loadedColorOptions) => {
+  const loadTemplateQuote = async (quoteId, loadedColorOptions) => {
     try {
       const { data: source } = await apiClient.get(`/sales-quotes/${quoteId}`);
       const items = (source.items || []).map(positionFromQuoteItem);
@@ -271,9 +273,12 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       setInternalNotes(source.internal_notes || '');
       setSourceQuote({ id: source.id, quote_number: source.quote_number, customer_id: source.customer_id });
 
-      const customer = (loadedCustomers || []).find((c) => c.id === source.customer_id);
-      setCustomerSearchTerm(source.customer_name
-        || (customer ? (customer.company || `${customer.first_name} ${customer.last_name}`) : ''));
+      // Der Name steht am Angebot; nur ein Altbeleg ohne ihn lädt den einen
+      // Kunden nach (die Auswahl ist hier womöglich noch nicht geladen).
+      const kunde = source.customer_name ? null
+        : await ladeKunde(apiClient, source.customer_id)
+          .catch(ladefehler(toast, 'Kunde der Vorlage', null));
+      setCustomerSearchTerm(source.customer_name || kundenName(kunde));
       const terms = {};
       const variantTerms = {};
       positions.forEach((pos, index) => {
@@ -485,12 +490,9 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
 
   const getFilteredCustomers = () => {
     const auswahl = waehlbareKunden(customers, selectedCustomer);
-    if (!customerSearchTerm) return auswahl;
-    const term = customerSearchTerm.toLowerCase();
-    return auswahl.filter((c) =>
-      c.company?.toLowerCase().includes(term) || c.first_name?.toLowerCase().includes(term)
-      || c.last_name?.toLowerCase().includes(term) || c.customer_number?.toLowerCase().includes(term)
-      || c.email?.toLowerCase().includes(term));
+    // Name, Nummer, Ort und PLZ (`kundeTrifft`); ein Feld `email` hatte die
+    // Liste nie.
+    return auswahl.filter((c) => kundeTrifft(c, customerSearchTerm));
   };
 
   /**
@@ -505,7 +507,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   const selectCustomer = (customer) => {
     kundenArtikelnummernFuer(customer.id);
     setSelectedCustomer(customer.id);
-    setCustomerSearchTerm(customer.id ? (customer.company || `${customer.first_name} ${customer.last_name}`) : '');
+    setCustomerSearchTerm(customer.id ? kundenName(customer) : '');
     setShowCustomerDropdown(false);
   };
 
@@ -513,7 +515,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     try {
       const res = await apiClient.post('/customers/quick-create', { company: customerSearchTerm.trim() });
       const newCustomer = res.data;
-      setCustomers((prev) => [newCustomer, ...prev]);
+      kundeAufnehmen(newCustomer);
       kundenArtikelnummernFuer(newCustomer.id);
       setSelectedCustomer(newCustomer.id);
       setCustomerSearchTerm(newCustomer.company);
@@ -705,9 +707,12 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   // Mehrwertsteuer des vorigen Kunden stehen, bis jemand eine Position anfasst.
   useEffect(() => {
     setForm((prev) => ({ ...prev, ...applyTotals(prev.items || []) }));
-    // Absichtlich nur `selectedCustomer`: `applyTotals` haengt am gesamten
+    // Absichtlich nur der Kunde: `applyTotals` haengt am gesamten
     // Formular-State und wuerde als Abhaengigkeit eine Schleife bauen.
-  }, [selectedCustomer]);
+    // `steuerFaktor` dazu, weil die Kundenauswahl seit 2026-11-24 neben dem
+    // Formular laedt: beim Duplizieren steht der Kunde womoeglich fest, bevor
+    // die Liste da ist, und der Satz stuende sonst auf 19 %.
+  }, [selectedCustomer, steuerFaktor]);
 
   return {
     // Daten

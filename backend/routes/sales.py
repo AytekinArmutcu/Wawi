@@ -53,6 +53,7 @@ from .helpers import (
     empfaenger_liste, erlaubte_adressen, pruefe_empfaenger_liste, vorschau_empfaenger,
     assert_ordner_zuweisbar, Ordnerart, ordner_routen,
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
+    kunden as kundenhilfe,
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
     bewahre_entnahmen, entnahme_bedingung,
     loese_sammelbeleg_auf, ANGEBOT_RUECKFALL,
@@ -1334,8 +1335,10 @@ async def get_order_confirmations(antwort: Response, q: str = "", jahr: int = 0,
         if not conf.get('confirmation_number'):
             conf['confirmation_number'] = conf.get('order_number', f"AB-{conf.get('id', 'unknown')[:8]}")
         result.append(conf)
-    
-    return result
+
+    # Die Auswahl „Aus AB“ im Rechnungsformular zeigt den Namen vom Beleg;
+    # Altbelege ohne bekommen ihn beim Lesen (seit 2026-11-24, CLAUDE.md 5.10).
+    return await kundenhilfe.mit_kundennamen(db, result)
 
 
 @router.get("/order-confirmations/{confirmation_id}")

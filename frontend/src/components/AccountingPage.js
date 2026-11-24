@@ -7,11 +7,14 @@ import CreditNotesTab from './accounting/CreditNotesTab';
 import DunningTab from './accounting/DunningTab';
 import DatevExportTab from './accounting/DatevExportTab';
 import { ladefehler } from '../utils/ladefehler';
+import { useKundenAuswahl } from './shared/useKundenAuswahl';
 
 const AccountingPage = ({ apiClient }) => {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState('outgoing');
-  const [customers, setCustomers] = useState([]);
+  // Schlanke, vollständige Kundenauswahl für das Rechnungsformular (seit
+  // 2026-11-24). Die Namen in den Listen kommen vom Server (`customer_name`).
+  const { kunden: customers } = useKundenAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
   const [articles, setArticles] = useState([]);
   const [productSettings, setProductSettings] = useState(null);
@@ -22,15 +25,13 @@ const AccountingPage = ({ apiClient }) => {
   useEffect(() => {
     const fetchSharedData = async () => {
       try {
-        const [customersRes, suppliersRes, articlesRes, psRes, dnRes, ocRes] = await Promise.all([
-          apiClient.get('/customers'),
+        const [suppliersRes, articlesRes, psRes, dnRes, ocRes] = await Promise.all([
           apiClient.get('/suppliers'),
           apiClient.get('/articles'),
           apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
           apiClient.get('/delivery-notes'),
           apiClient.get('/order-confirmations'),
         ]);
-        setCustomers(customersRes.data);
         setSuppliers(suppliersRes.data);
         setArticles(articlesRes.data || []);
         if (psRes.data) setProductSettings(psRes.data);
@@ -96,7 +97,7 @@ const AccountingPage = ({ apiClient }) => {
         <div className="card"><div className="card-body"><IncomingInvoicesTab toast={toast} suppliers={suppliers} /></div></div>
       )}
       {activeTab === 'credit_notes' && (
-        <CreditNotesTab apiClient={apiClient} toast={toast} customers={customers} />
+        <CreditNotesTab apiClient={apiClient} toast={toast} />
       )}
       {activeTab === 'dunning' && (
         <DunningTab apiClient={apiClient} toast={toast} />

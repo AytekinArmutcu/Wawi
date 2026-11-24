@@ -9,6 +9,8 @@ import { matchesCreatorFilter } from '../../shared/CreatorFilter';
 import { useCreatorFilters } from '../../shared/useCreatorFilters';
 import { positionenZumSpeichern, staffelnFuersFormular } from './positionenZumSpeichern';
 import { createPropertyResolver } from '../../../utils/propertyResolver';
+import { kundenName } from '../../../utils/kundenAuswahl';
+import { useKundenAuswahl } from '../../shared/useKundenAuswahl';
 /**
  * Anzeigename eines Kunden.
  *
@@ -18,11 +20,13 @@ import { createPropertyResolver } from '../../../utils/propertyResolver';
  * optisch: `POST /purchase-inquiries` leitet `customer_name` serverseitig aus
  * dem Kundenstamm ab (`routes/purchase.py`), gespeichert war also immer das
  * Richtige.
+ *
+ * Seit 2026-11-24 über `utils/kundenAuswahl.kundenName`, die eine Stelle für
+ * den Namen; hier nur der Rückfall auf die Nummer.
  */
 export const customerLabel = (c) => {
   if (!c) return '';
-  const person = `${c.first_name || ''} ${c.last_name || ''}`.trim();
-  return c.company || person || c.customer_number || 'Unbenannter Kunde';
+  return kundenName(c) || c.customer_number || 'Unbenannter Kunde';
 };
 
 function createEmptyPosition(positionNumber) {
@@ -50,7 +54,8 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const location = useLocation();
 
   const [inquiries, setInquiries] = useState([]);
-  const [customers, setCustomers] = useState([]);
+  // Schlanke, vollständige Kundenauswahl (seit 2026-11-24, CLAUDE.md §5.10).
+  const { kunden: customers } = useKundenAuswahl(apiClient, toast);
   const [articles, setArticles] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [folders, setFolders] = useState([]);
@@ -105,15 +110,15 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
 
   const fetchData = async () => {
     try {
-      const [inquiriesRes, customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, usersRes, templatesRes] = await Promise.all([
-        apiClient.get('/purchase-inquiries'), apiClient.get('/customers'),
+      const [inquiriesRes, articlesRes, suppliersRes, foldersRes, settingsRes, usersRes, templatesRes] = await Promise.all([
+        apiClient.get('/purchase-inquiries'),
         apiClient.get('/articles'), apiClient.get('/suppliers'),
         apiClient.get('/purchase-folders'),
         apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
         apiClient.get('/users').catch(() => ({ data: [] })),
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
       ]);
-      setInquiries(inquiriesRes.data); setCustomers(customersRes.data);
+      setInquiries(inquiriesRes.data);
       meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
       setArticles(articlesRes.data); setSuppliers(suppliersRes.data);
       setFolders(foldersRes.data); setProductSettings(settingsRes.data);

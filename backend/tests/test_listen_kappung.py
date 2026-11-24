@@ -94,8 +94,14 @@ def test_artikel_liste_ebenso(session):
 # ---------------------------------------------------------------------------
 
 def test_suche_findet_gezielt(session, kunden):
-    """Ohne serverseitige Suche muesste man den ganzen Stamm laden."""
-    r = session.get(f"{BASE_URL}/api/customers", params={"q": f"{MARKE} Handel 1"},
+    """Ohne serverseitige Suche muesste man den ganzen Stamm laden.
+
+    Seit 2026-11-24 muss jedes Wort *irgendwo* vorkommen (Kundenliste,
+    `test_kundenliste.py`). „Handel 1“ traf damit alle drei, sobald die
+    zufaellige Marke eine 1 enthielt - gesucht wird deshalb ueber den
+    eindeutigen Nachnamen.
+    """
+    r = session.get(f"{BASE_URL}/api/customers", params={"q": f"{MARKE} Ung1"},
                     timeout=TIMEOUT)
     assert r.status_code == 200, r.text
     assert len(r.json()) == 1
@@ -142,8 +148,12 @@ def test_lookup_liefert_nur_was_ein_dropdown_braucht(session, kunden):
     assert r.status_code == 200, r.text
     assert len(r.json()) == 3
     eintrag = r.json()[0]
-    assert set(eintrag) <= {"id", "customer_number", "company", "first_name",
-                            "last_name", "is_internal_warehouse", "customer_type"}
+    # Seit 2026-11-24 die vollstaendige Kundenauswahl (CLAUDE.md §5.10), die
+    # Felder im Einzelnen haelt `test_kundenauswahl.py` fest.
+    assert set(eintrag) <= {"id", "customer_number", "name", "company", "first_name",
+                            "last_name", "city", "postal_code", "customer_type",
+                            "is_active", "is_internal_warehouse", "is_vat_free",
+                            "language", "has_email"}
     assert "contacts" not in eintrag
     assert "billing_address" not in eintrag
 
