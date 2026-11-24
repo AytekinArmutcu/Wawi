@@ -4393,6 +4393,57 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
     in der DB); `tests/test_keine_volle_kundenliste.py` meldet jedes
     `apiClient.get('/customers')` ohne Parameter unter `frontend/src`, ohne
     Ausnahme (die Kundenliste blättert, siehe unten).
+- **Produktauswahl und Artikelsuche ohne die Artikel aller Produkte** (seit
+  2026-11-24, Server-Seite; das Frontend folgt). Die Artikel stecken
+  eingebettet im Produkt (`variants`), und `GET /articles` liefert jedes
+  Produkt samt allen – bei 1.000 Produkten mit 100.000 Artikeln 68 MB und
+  2–3 s; 14 Stellen im Frontend luden das. Drei Endpunkte in
+  `routes/articles.py` (Bausteine in `helpers/produkte.py`), alle vor
+  `/articles/{article_id}` und am Wächter `master_data`:
+  - **`GET /articles/lookup`**: alle Produkte, inaktive eingeschlossen, je
+    Produkt `id`, `name`, `is_active`, `variant_count` (`$size` in MongoDB, die
+    Artikel gehen nicht über die Leitung) und die Kennzeichen der
+    Positionsformulare `has_material`, `has_printing`, `has_bottom_width`,
+    `has_bottom_fold`, `has_header`, `has_side_pocket`, `has_folds`, `has_flap`
+    (Vorgaben wie im Modell). Sortiert wie die Kundenauswahl
+    (`helpers/suche.sortierschluessel`, dorthin gezogen); `q` im Namen,
+    `limit`, `X-Total-Count`/`X-Truncated` wie oben.
+  - **`GET /articles/variant-search?q=`**: die Nummernsuche von
+    `matchArticles` am Server – Artikel, deren `article_number_7` oder `name`
+    den Begriff enthält (Teilstring, ohne Groß-/Kleinschreibung, Sonderzeichen
+    als Text). Antwort `[{article: {id, name, is_active}, variants: [{id,
+    article_number_7, name, material, material_thickness, width, length}]}]`,
+    je Produkt nur die treffenden, nach Produktname und Nummer; `limit` zählt
+    Artikel (20, höchstens 100), `X-Total-Count` alle Treffer. Treffer im
+    Produkt**namen** bildet das Frontend aus dem Lookup.
+  - **`GET /articles/variants/{id}`**: `{article: <Zeile wie oben>, variant:
+    <voller Artikel>}`, 404 sonst.
+  - **Indizes** `articles_variants_id` und `articles_variants_article_number_7`
+    (nicht eindeutig, `helpers/indizes.FELD_INDIZES`, beim Start wie die
+    `id`-Indizes). Die Zufallsnummer und `vergeben_an` mit einer Nummer ohne
+    Buchstaben treffen sie gezielt (~1 ms); eine Nummer mit Buchstaben läuft
+    als Regex ohne Groß-/Kleinschreibung durch alle Schlüssel (~90 ms bei
+    100.000 Artikeln). Die Artikelsuche liest wegen `variants.name` ohne Index
+    die Sammlung (~75 ms) – ein Index auf den Namen machte sie langsamer.
+  - **Ein neuer Artikel wird angehängt, nicht das Array überschrieben**
+    (`artikel_verknuepfung.artikel_anhaengen`, für `auto_link_articles` und
+    `add-variant`): `$push` nur, solange kein Artikel den Fingerprint trägt
+    (`variants.property_hash: {$ne: …}`); sonst neu lesen und auf die
+    Dublette verknüpfen (Neuberechnung über `find_duplicate_variant`). Vorher
+    blieben von 12 gleichzeitigen Anlagen zum selben Produkt 2 übrig, und
+    Positionen zeigten auf Artikel, die es nicht gab. Eine mitgebrachte Nummer
+    prüft `add-variant` jetzt auch nach dem Schreiben. `PUT /articles/{id}`
+    und `migrate-article-numbers` schreiben weiter das ganze Array.
+  - **Gemessen** (1.000 × 100 Artikel): Lookup 35–47 ms, 274 KB; Suche
+    ~75 ms, ein einzelnes Zeichen („2“, 102.000 Treffer) ~0,5 s; Artikel per
+    ID 4–8 ms. Je Produkt bleiben Laden und Anlegen bis etwa 10.000 Artikel
+    unter 0,3 s (5.000: ~0,1 s; 20.000: 0,3–0,5 s; Grenze ist die
+    Dokumentgröße von 16 MB bei rund 25.000 Artikeln).
+  - Die Rechnungs-PDF lädt für die Übersetzung nur noch `id`/`translations`
+    der Produkte des Belegs (vorher bis zu 1.000 volle Produkte).
+  - `tests/test_produktauswahl.py` (Felder, Sortierung, Kappung, Routen,
+    Suche, Indizes, Rechte, gleichzeitige Anlagen über `add-variant` und
+    Angebot), `tests/test_id_index.py` (Indexliste).
 - **Rechnungsdatum und Fälligkeit sind ebenfalls Daten** (seit 2026-11-10).
   Mahnwesen (Arbeitsliste, Zusammenfassung, Mahnlauf) und die Dashboard-Kachel
   filtern `due_date` per `$lt` gegen ein datetime; MongoDB vergleicht Text nie

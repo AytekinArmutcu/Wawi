@@ -50,6 +50,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Kundenliste: E-Mail-Prüfung nur beim Speichern, Index auf `id`, Lager-Kunde gezielt, Datum der Interessenten, Lieferantenliste mit Kappung – 2026-11-24
 - Kundenauswahl: schlanke, vollständige Liste, Kundennamen vom Server – 2026-11-24
 - Kundenliste seitenweise: Tabelle, 50 je Seite, Suche und Namenssortierung am Server – 2026-11-24
+- Produktauswahl und Artikelsuche ohne alle Artikel, Indizes auf Artikel-ID und -Nummer, neuer Artikel angehängt statt überschrieben – 2026-11-24
 
 ## Oktober 2026
 

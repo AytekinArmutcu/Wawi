@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import uuid
 
+from fastapi import HTTPException
+
 from .kundenartikel import KEIN_ARTIKEL
 from .numbering import generate_variant_article_number
 from .variants import find_duplicate_variant, generate_variant_property_hash
@@ -49,6 +51,66 @@ ARTIKEL_SPEZ_FELDER = (
 
 #: Was eine Position mit ihrem Artikel verbindet.
 VERKNUEPFUNG = ("variant_id", "variant_number")
+
+#: Wie oft `artikel_anhaengen` nach einem gleichzeitigen Schreiben neu liest.
+ANHAENGEN_VERSUCHE = 5
+
+
+async def artikel_anhaengen(db, article_id: str, neu: dict, gelesen, setzen: dict | None = None):
+    """Einen neuen Artikel an das Produkt **anhaengen** (seit 2026-11-24).
+
+    Vorher schrieben ``auto_link_articles`` und ``add-variant`` das ganze
+    ``variants``-Array per ``$set`` zurueck: zwei gleichzeitige Speicherungen
+    zum selben Produkt verloren einen Artikel, und je neuem Artikel ging das
+    ganze Produkt neu in die Datenbank.
+
+    * ``$push`` mit der Bedingung, dass noch kein Artikel den Fingerprint
+      ``neu["property_hash"]`` traegt. Zwei gleichzeitige Aufrufe mit
+      derselben Spezifikation legen so nur **einen** Artikel an; mit
+      verschiedenen Spezifikationen kommen beide durch.
+    * Greift die Bedingung nicht, wird neu gelesen: findet
+      ``find_duplicate_variant`` (Fingerprint neu berechnet, CLAUDE.md 5.2)
+      jetzt eine Dublette, gilt sie. Sonst traegt ein Altbestand den Hash
+      veraltet - dann haengt die Bedingung an der gelesenen Laenge des Arrays.
+    * ``gelesen`` ist das gelesene ``variants`` (``None`` bei fehlendem oder
+      ``null``-Feld - dort geht ``$push`` nicht, es wird gesetzt).
+
+    Liefert ``(artikel, angelegt, varianten)``: den angelegten oder den
+    vorhandenen Artikel, ob angelegt wurde, und die Artikel des Produkts
+    danach (fuer Caches). ``(None, False, [])``, wenn das Produkt
+    inzwischen fehlt; 409 nach ``ANHAENGEN_VERSUCHE`` vergeblichen Versuchen.
+    """
+    fingerprint = neu["property_hash"]
+    roh = gelesen
+    for _ in range(ANHAENGEN_VERSUCHE):
+        varianten = [v for v in roh if isinstance(v, dict)] if isinstance(roh, list) else []
+        if not isinstance(roh, list):
+            filter_ = {"id": article_id, "variants": None}
+            aenderung = {"$set": {"variants": [neu], **(setzen or {})}}
+        else:
+            if any(v.get("property_hash") == fingerprint for v in varianten):
+                # Veralteter Hash im Bestand (die Neuberechnung fand keine
+                # Dublette): auf die gelesene Laenge schreiben.
+                filter_ = {"id": article_id, "variants": {"$size": len(roh)}}
+            else:
+                filter_ = {"id": article_id, "variants.property_hash": {"$ne": fingerprint}}
+            aenderung = {"$push": {"variants": neu}}
+            if setzen:
+                aenderung["$set"] = setzen
+        ergebnis = await db.articles.update_one(filter_, aenderung)
+        if ergebnis.matched_count:
+            return neu, True, varianten + [neu]
+        produkt = await db.articles.find_one({"id": article_id}, {"_id": 0, "variants": 1})
+        if not produkt:
+            return None, False, []
+        roh = produkt.get("variants")
+        vorhanden = find_duplicate_variant(
+            [v for v in roh if isinstance(v, dict)] if isinstance(roh, list) else [], neu)
+        if vorhanden:
+            return vorhanden, False, [v for v in roh if isinstance(v, dict)]
+    raise HTTPException(status_code=409,
+                        detail="Das Produkt wurde gerade mehrfach gleichzeitig geändert. "
+                               "Bitte erneut speichern.")
 
 
 def artikel_spez(item: dict) -> dict:
@@ -108,9 +170,11 @@ async def auto_link_articles(db, inquiry_dict: dict) -> dict:
         if item.get("is_stock_item") and item.get("variant_id"):
             continue
 
-        # Load article (from cache or DB)
+        # Load article (from cache or DB) - nur die Artikel, mehr wird hier
+        # nicht gelesen.
         if article_id not in article_cache:
-            article = await db.articles.find_one({"id": article_id}, {"_id": 0})
+            article = await db.articles.find_one({"id": article_id},
+                                                 {"_id": 0, "id": 1, "variants": 1})
             article_cache[article_id] = article
         else:
             article = article_cache[article_id]
@@ -143,34 +207,31 @@ async def auto_link_articles(db, inquiry_dict: dict) -> dict:
                 item.pop("variant_id", None)
                 item.pop("variant_number", None)
 
-        existing_variants = article.get("variants", [])
+        gelesen = article.get("variants")
+        existing_variants = gelesen if isinstance(gelesen, list) else []
         duplicate = find_duplicate_variant(existing_variants, variant_props)
 
-        if duplicate:
-            # Link existing variant
-            item["variant_id"] = duplicate.get("id")
-            item["variant_number"] = duplicate.get("article_number_7") or duplicate.get("name")
-        else:
-            # Create new variant
-            new_variant_id = str(uuid.uuid4())
+        if not duplicate:
+            # Neuer Artikel - angehaengt, nicht das ganze Array ueberschrieben
+            # (seit 2026-11-24). Hat ein gleichzeitiges Speichern denselben
+            # Artikel eben angelegt, gilt dessen.
             art_number_7 = await generate_variant_article_number()
             new_variant = {
                 **variant_props,
-                "id": new_variant_id,
+                "id": str(uuid.uuid4()),
                 "name": art_number_7,
                 "article_number_7": art_number_7,
                 "property_hash": generate_variant_property_hash(variant_props),
             }
-            existing_variants.append(new_variant)
-            await db.articles.update_one(
-                {"id": article_id},
-                {"$set": {"variants": existing_variants}}
-            )
-            # Update cache
-            article_cache[article_id]["variants"] = existing_variants
+            duplicate, _, varianten = await artikel_anhaengen(db, article_id, new_variant, gelesen)
+            if duplicate is None:
+                continue  # Produkt inzwischen geloescht
+            # Der Cache muss den neuen Artikel kennen, sonst legte die
+            # naechste gleiche Position dieses Belegs einen zweiten an.
+            article_cache[article_id]["variants"] = varianten
 
-            item["variant_id"] = new_variant_id
-            item["variant_number"] = art_number_7
+        item["variant_id"] = duplicate.get("id")
+        item["variant_number"] = duplicate.get("article_number_7") or duplicate.get("name")
 
     inquiry_dict["items"] = items
     return inquiry_dict

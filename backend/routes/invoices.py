@@ -1728,7 +1728,17 @@ async def _prepare_pdf_service(db, items: list) -> tuple:
         pdf_service.set_company_info(company_settings)
 
     product_settings = await db.product_settings.find_one({}, {"_id": 0})
-    articles = await db.articles.find({}, {"_id": 0}).to_list(1000)
+    # Fuer die Uebersetzung des Produktnamens nur die Produkte des Belegs und
+    # nur `id` und `translations` (seit 2026-11-24, wie `sales.py`). Vorher
+    # bis zu 1.000 volle Produkte samt allen Artikeln je PDF.
+    article_ids = sorted({item.get('article_id') for item in (items or [])
+                          if isinstance(item, dict) and isinstance(item.get('article_id'), str)
+                          and item.get('article_id')})
+    articles = []
+    if article_ids:
+        articles = await db.articles.find(
+            {"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}
+        ).to_list(len(article_ids))
     pdf_service.set_translation_data(product_settings, articles)
 
     pdf_service.set_templates_data(await load_templates_for_items(items or []))
