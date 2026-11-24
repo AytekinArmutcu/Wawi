@@ -77,6 +77,11 @@ def test_kaputte_dokumente_landen_im_log(modul, funktion):
     import importlib
 
     quelle = inspect.getsource(getattr(importlib.import_module(modul), funktion))
+    if "lesbare(" in quelle:
+        # Seit 2026-11-24 baut die Lieferantenliste ihre Modelle ueber
+        # `helpers.lesbare` - dort steht das Log (und `X-Unreadable-Count`).
+        from routes.helpers.listen import lesbare
+        quelle = inspect.getsource(lesbare)
     assert "logger.warning" in quelle
     assert "laesst sich nicht lesen" in quelle
 

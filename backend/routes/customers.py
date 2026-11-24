@@ -162,7 +162,12 @@ async def quick_create_customer(data: dict, current_user: User = Depends(get_cur
         raise HTTPException(status_code=400, detail="Firmenname erforderlich")
 
     interessent_number = await generate_interessent_number()
-    now = datetime.now(timezone.utc).isoformat()
+    # Ein Datum, kein ISO-Text (seit 2026-11-24, CLAUDE.md 5.10): die Liste
+    # sortiert `created_at` absteigend, und MongoDB stellt jedes Datum vor
+    # jeden Text - der neue Interessent stand hinter allen anderen Kunden und
+    # fiel ab 2.000 Kunden aus der Liste. In der Antwort macht FastAPI daraus
+    # wieder ISO-Text.
+    now = datetime.now(timezone.utc)
 
     customer = {
         "id": str(uuid.uuid4()),

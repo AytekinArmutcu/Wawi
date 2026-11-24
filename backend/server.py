@@ -298,6 +298,13 @@ async def startup_event():
     except Exception as exc:  # ein fehlender Index bremst, er verfaelscht nichts
         logger.warning(f"Indizes auf sent_emails nicht angelegt: {exc}")
 
+    # Index auf `id` fuer Stammdaten, Belege und Logistik (seit 2026-11-24):
+    # gelesen wird fast ueberall ueber `id`, und ohne Index las jeder Zugriff
+    # die ganze Sammlung. Nicht eindeutig, Fehler nur als Warnung
+    # (`routes/helpers/indizes.py`).
+    from routes.helpers.indizes import id_indizes_anlegen
+    await id_indizes_anlegen(db, logger)
+
     # Aufbewahrungsfrist des Versandprotokolls (AUDIT.md #120). Die Zahl legt
     # der Betreiber in SENT_EMAILS_AUFBEWAHRUNG_TAGE fest; leer heisst, es
     # bleibt alles stehen. Ein unlesbarer Wert haelt den Start an - still

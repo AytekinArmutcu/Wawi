@@ -930,7 +930,7 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                     new_number = await generate_customer_number()
                     await db.customers.update_one(
                         {"id": cid},
-                        {"$set": {"customer_type": "kunde", "customer_number": new_number, "updated_at": datetime.now(timezone.utc).isoformat()}}
+                        {"$set": {"customer_type": "kunde", "customer_number": new_number, "updated_at": datetime.now(timezone.utc)}}
                     )
     
     order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})

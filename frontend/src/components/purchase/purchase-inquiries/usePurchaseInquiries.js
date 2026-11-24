@@ -150,12 +150,17 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
    * wieder im Lagerbestand landet (CLAUDE.md §5.5a). Ein Abbruch hinterlässt so
    * weder eine Anfrage noch eine Lücke im Nummernkreis — dieselbe Begründung
    * wie beim Duplizieren eines Angebots.
+   *
+   * Den Lager-Kunden holt `GET /customers/internal-warehouse` gezielt (seit
+   * 2026-11-24). Vorher wurde er in `GET /customers` gesucht; die Liste
+   * liefert höchstens 2.000 Kunden, neueste zuerst, und bei einem großen
+   * Stamm fiel er heraus — der Knopf meldete dann „Kein Lager-Kunde".
    */
   const loadStockArticleForReorder = async (stockArticleId) => {
     try {
-      const [stockRes, customersRes, articlesRes] = await Promise.all([
+      const [stockRes, warehouseRes, articlesRes] = await Promise.all([
         apiClient.get('/stock-articles'),
-        apiClient.get('/customers'),
+        apiClient.get('/customers/internal-warehouse'),
         apiClient.get('/articles'),
       ]);
       const stockArticle = (stockRes.data || []).find((sa) => sa.id === stockArticleId);
@@ -163,7 +168,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
         toast({ title: 'Lagerware nicht gefunden', description: 'Sie wurde inzwischen entfernt.', variant: 'destructive' });
         return;
       }
-      const warehouse = (customersRes.data || []).find((c) => c.is_internal_warehouse);
+      const warehouse = warehouseRes.data;
       if (!warehouse) {
         toast({ title: 'Kein Lager-Kunde', description: 'Der Lager-Kunde konnte nicht ermittelt werden.', variant: 'destructive' });
         return;
@@ -203,7 +208,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
 
       setEditingInquiryId(null);
       setSelectedCustomer(warehouse.id);
-      setReorderStockArticle({ ...stockArticle, customer_name: warehouse.company });
+      setReorderStockArticle({ ...stockArticle, customer_name: customerLabel(warehouse) });
       setPositions([position]);
       setNotes(`Nachbestellung Lagerware: ${position.article_name}`);
       setArticleSearchTerms({ 0: position.article_name });
@@ -337,7 +342,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     // angeglichen (`positionenZumSpeichern`).
     const resolveProperty = productSettings ? createPropertyResolver(productSettings) : undefined;
     const items = positionenZumSpeichern(positions, resolveProperty);
-    const data = { customer_id: selectedCustomer, customer_name: customerLabel(customer), folder_id: selectedFolderForNewInquiry || null, items, notes, status: 'pending' };
+    const data = { customer_id: selectedCustomer, customer_name: customerLabel(customer) || reorderStockArticle?.customer_name || '', folder_id: selectedFolderForNewInquiry || null, items, notes, status: 'pending' };
     try {
       if (editingInquiryId) { await apiClient.put(`/purchase-inquiries/${editingInquiryId}`, data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage aktualisiert' }); }
       else { await apiClient.post('/purchase-inquiries', data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage erstellt' }); }
