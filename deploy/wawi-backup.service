@@ -7,7 +7,7 @@
 # kennt kein `~`. Beim Installieren wird der echte eingesetzt:
 #
 #   cd ~/wawi   # bzw. dorthin, wo der Klon wirklich liegt
-#   for unit in wawi-backup.service wawi-backup.timer; do
+#   for unit in wawi-backup.service wawi-backup.timer wawi-backup-meldung.service; do
 #     sed "s|/home/aytekin/wawi|$PWD|g" "deploy/$unit" | sudo tee "/etc/systemd/system/$unit" >/dev/null
 #   done
 #   sudo systemctl daemon-reload
@@ -23,6 +23,8 @@ Documentation=file:///home/aytekin/wawi/deploy/README-Server.md
 # Ohne Docker gibt es nichts zu sichern.
 Requires=docker.service
 After=docker.service
+# Scheitert der Lauf - auch durch Zeitueberschreitung -, geht eine Mail raus.
+OnFailure=wawi-backup-meldung.service
 
 [Service]
 Type=oneshot

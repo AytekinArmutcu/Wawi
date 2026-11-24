@@ -20,7 +20,14 @@
 #   ./deploy/restore.sh --datei <sicherung> --anschauen
 #       Entpackt nur das Manifest und listet den Inhalt. Aendert nichts.
 #
-# Ohne einen dieser drei Schalter tut das Skript nichts. Ein Wiederherstellen
+#   ./deploy/restore.sh --datei <sicherung> --einstellungen <neuer-ordner>
+#       Legt `server.env` und die Gast-Sites aus der Sicherung in einem neuen
+#       Ordner ab. Der einzige Gang ohne `server.env` - fuer den leeren Server
+#       (README-Server.md 10e). Ueberschreibt nichts.
+#
+# In jedem Gang werden die Pruefsummen aus dem Manifest verglichen.
+#
+# Ohne einen dieser vier Schalter tut das Skript nichts. Ein Wiederherstellen
 # aus Versehen waere schlimmer als gar keines.
 
 set -euo pipefail
@@ -31,6 +38,7 @@ UMGEBUNG="${BACKUP_ENV_FILE:-$WURZEL/deploy/server.env}"
 DATEI=""
 MODUS=""
 BEHALTEN=0
+NACH=""
 
 meldung() { printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 abbruch() { meldung "FEHLER: $*" >&2; exit 1; }
@@ -48,6 +56,11 @@ while [ $# -gt 0 ]; do
             esac
             DATEI="$2"; shift 2 ;;
         --probe|--ernstfall|--anschauen) MODUS="${1#--}"; shift ;;
+        --einstellungen)
+            case "${2:-}" in
+                --*|"") abbruch "--einstellungen braucht einen neuen Ordner als Ziel" ;;
+            esac
+            MODUS="einstellungen"; NACH="$2"; shift 2 ;;
         --behalten) BEHALTEN=1; shift ;;
         *) abbruch "unbekannter Schalter: $1" ;;
     esac
@@ -56,9 +69,12 @@ done
 [ -n "$DATEI" ] || abbruch "--datei <sicherung> fehlt"
 [ -f "$DATEI" ] || abbruch "$DATEI gibt es nicht"
 [ -n "$MODUS" ] || abbruch \
-    "einer von --probe, --ernstfall oder --anschauen muss dabeistehen"
+    "einer von --probe, --ernstfall, --anschauen oder --einstellungen muss dabeistehen"
 
-[ -f "$UMGEBUNG" ] || abbruch "$UMGEBUNG fehlt"
+# Wer die Einstellungen erst aus der Sicherung holt, hat noch keine.
+[ -f "$UMGEBUNG" ] || [ "$MODUS" = "einstellungen" ] || abbruch "$UMGEBUNG fehlt"
+[ "$MODUS" != "einstellungen" ] || [ ! -e "$NACH" ] || abbruch \
+    "$NACH gibt es schon - bitte einen neuen Ordner nennen, hier wird nichts ueberschrieben"
 
 # **Die Datei wird gelesen, nicht ausgefuehrt.** `deploy/server.env` ist eine
 # Env-Datei fuer `docker compose --env-file` - einfache `KEY=VALUE`-Zeilen ohne
@@ -67,11 +83,14 @@ done
 # Backtick in einem Passwort ebenso. In dieser Datei stehen Zugangsdaten - sie
 # gehoert gelesen, nicht ausgefuehrt.
 einstellung() {
+    [ -f "$UMGEBUNG" ] || return 0
     sed -n "s/^$1=//p" "$UMGEBUNG" | tail -n 1
 }
 
 MONGO_PASSWORD="$(einstellung MONGO_PASSWORD)"
-[ -n "$MONGO_PASSWORD" ] || abbruch "MONGO_PASSWORD fehlt in $UMGEBUNG"
+if [ "$MODUS" != "einstellungen" ]; then
+    [ -n "$MONGO_PASSWORD" ] || abbruch "MONGO_PASSWORD fehlt in $UMGEBUNG"
+fi
 BACKUP_PASSPHRASE_FILE="$(einstellung BACKUP_PASSPHRASE_FILE)"
 BACKUP_PASSPHRASE_FILE="${BACKUP_PASSPHRASE_FILE:-/etc/wawi/backup.passphrase}"
 MONGO_CONTAINER="$(einstellung MONGO_CONTAINER)"; MONGO_CONTAINER="${MONGO_CONTAINER:-wawi_mongodb}"
@@ -89,7 +108,7 @@ PROBE_DB="$(einstellung RESTORE_PROBE_DB)"; PROBE_DB="${PROBE_DB:-${MONGO_DB}_pr
 VOLUMES="$(einstellung BACKUP_VOLUMES | tr ',' ' ')"
 VOLUMES="${VOLUMES:-wawi_incoming_invoices wawi_freight_docs}"
 
-# **Auch das Zurueckspielen gehoert root** - und zwar in *allen* drei Gaengen:
+# **Auch das Zurueckspielen gehoert root** - und zwar in *allen* Gaengen:
 # schon `--anschauen` muss die Sicherung entschluesseln, und die Passphrase
 # darf nur root lesen. Anders als bei `backup.sh --probelauf` gibt es hier
 # keinen Modus, der ohne auskommt.
@@ -118,6 +137,36 @@ cat "$ARBEIT/MANIFEST.txt"
 echo "-------------------------------------------------------------------"
 echo
 
+# ---------------------------------------------------------------------------
+# Pruefsummen
+# ---------------------------------------------------------------------------
+# `backup.sh` schreibt sie seit jeher ins Manifest, verglichen hat sie bis
+# 2026-11-24 niemand. Vor allem anderen: ein beschaedigter Teil soll auffallen,
+# **bevor** etwas ueberschrieben ist.
+( cd "$ARBEIT" && grep -E '^[0-9a-f]{64}  ' MANIFEST.txt > .summen || true )
+if [ -s "$ARBEIT/.summen" ]; then
+    ( cd "$ARBEIT" && sha256sum --quiet -c .summen ) \
+        || abbruch "die Pruefsummen stimmen nicht - die Sicherung ist beschaedigt"
+    # Ein Teil ohne Summe waere ungeprueft durchgerutscht.
+    for teil in "$ARBEIT"/*.gz; do
+        grep -qF "  ./$(basename "$teil")" "$ARBEIT/.summen" \
+            || abbruch "$(basename "$teil") steht nicht im Manifest"
+    done
+    meldung "Pruefsummen stimmen ($(wc -l < "$ARBEIT/.summen" | tr -d ' ') Teile)."
+else
+    meldung "WARNUNG: das Manifest nennt keine Pruefsummen - ungeprueft."
+fi
+
+if [ "$MODUS" = "einstellungen" ]; then
+    [ -f "$ARBEIT/einstellungen.tar.gz" ] || abbruch \
+        "diese Sicherung enthaelt keine Einstellungen (vor 2026-11-24 erstellt)"
+    (umask 077 && mkdir -p "$NACH" && tar xzf "$ARBEIT/einstellungen.tar.gz" -C "$NACH")
+    chmod 700 "$NACH"
+    chmod 600 "$NACH/server.env"
+    meldung "Einstellungen liegen in $NACH - weiter mit README-Server.md 10e."
+    exit 0
+fi
+
 if [ "$MODUS" = "anschauen" ]; then
     meldung "nur angesehen - es wurde nichts geaendert."
     exit 0
@@ -129,6 +178,14 @@ fi
 if [ "$MODUS" = "probe" ]; then
     meldung "Probe: Datenbank wird als '$PROBE_DB' eingespielt."
     meldung "Die echte Datenbank '$MONGO_DB' und die Uploads bleiben unberuehrt."
+
+    # Die Uploads werden nicht eingespielt, aber **gelesen** (seit 2026-11-24):
+    # vorher sagte eine gelungene Probe ueber sie gar nichts aus.
+    for volume in $VOLUMES; do
+        [ -f "$ARBEIT/$volume.tar.gz" ] || abbruch "im Archiv fehlt $volume"
+        LISTE="$(tar tzf "$ARBEIT/$volume.tar.gz")" || abbruch "$volume laesst sich nicht lesen"
+        meldung "Uploads $volume: $(printf '%s\n' "$LISTE" | grep -vc '/$' || true) Datei(en), lesbar."
+    done
 
     # Die Probe hinterlaesst nichts (AUDIT.md #135). Vorher blieb nach jeder
     # Uebung eine vollstaendige Kopie aller Echtdaten liegen, bis jemand sie

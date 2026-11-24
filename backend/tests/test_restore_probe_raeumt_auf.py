@@ -32,6 +32,8 @@ WURZEL = Path(__file__).resolve().parents[2]
 RESTORE = WURZEL / "deploy" / "restore.sh"
 PASSWORT = "Probe-" + uuid.uuid4().hex[:10]
 QUELLE = "wawi_quelle"
+#: Die Probe liest auch die Uploads (seit 2026-11-24).
+VOLUMES = ("wawi_incoming_invoices", "wawi_freight_docs")
 
 
 def _msys(pfad: Path) -> str:
@@ -48,6 +50,14 @@ def _bash(skript: str, umgebung: dict = None, timeout=180):
     env = {**os.environ, **(umgebung or {}), "MSYS_NO_PATHCONV": "1"}
     return subprocess.run([bash, "-c", skript], env=env, capture_output=True,
                           text=True, encoding="utf-8", timeout=timeout)
+
+
+def _uploads(ordner: Path) -> str:
+    """Leere Upload-Archive anlegen; liefert ihre Namen fuer `tar`."""
+    for volume in VOLUMES:
+        lauf = _bash(f'tar czf "{_msys(ordner / (volume + ".tar.gz"))}" -T /dev/null')
+        assert lauf.returncode == 0, lauf.stderr
+    return " ".join(f"{volume}.tar.gz" for volume in VOLUMES)
 
 
 class Mongo:
@@ -116,7 +126,7 @@ def sicherung(mongo, tmp_path_factory):
     gnupg.mkdir()
     datei = ordner / "wawi-test.tar.gz.gpg"
     lauf = _bash(
-        f'cd "{_msys(inhalt)}" && tar czf - MANIFEST.txt mongodb.archive.gz '
+        f'cd "{_msys(inhalt)}" && tar czf - MANIFEST.txt mongodb.archive.gz {_uploads(inhalt)} '
         f'| gpg --batch --quiet --symmetric --pinentry-mode loopback '
         f'--passphrase-file "{_msys(passphrase)}" -o "{_msys(datei)}"',
         {"GNUPGHOME": _msys(gnupg)})
@@ -172,7 +182,7 @@ def test_auch_eine_gescheiterte_probe_raeumt_ab(mongo, sicherung):
     (kaputt / "mongodb.archive.gz").write_bytes(b"kein archiv")
     datei = sicherung["ordner"] / "kaputt.tar.gz.gpg"
     lauf = _bash(
-        f'cd "{_msys(kaputt)}" && tar czf - MANIFEST.txt mongodb.archive.gz '
+        f'cd "{_msys(kaputt)}" && tar czf - MANIFEST.txt mongodb.archive.gz {_uploads(kaputt)} '
         f'| gpg --batch --quiet --yes --symmetric --pinentry-mode loopback '
         f'--passphrase-file "{_msys(sicherung["passphrase"])}" -o "{_msys(datei)}"',
         {"GNUPGHOME": _msys(sicherung["gnupg"])})
