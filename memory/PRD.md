@@ -45,6 +45,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Angebot: der Artikel folgt der geänderten Spezifikation – 2026-11-12
 - Bestellung und Einkaufsanfrage: der Artikel folgt der Spezifikation, Sperre bei Ware, Prüfskript – 2026-11-12
 - Löschen abgesichert: AB nur ohne Folgebelege, Artikel und Produkt nur ohne Verweise, Produkt stilllegen – 2026-11-12
+- Sicherung: Prüfsummen, Einstellungen, Meldung bei Fehlern, leerer Server – 2026-11-24
 - Kundenliste: E-Mail-Prüfung nur beim Speichern, Index auf `id`, Lager-Kunde gezielt, Datum der Interessenten, Lieferantenliste mit Kappung – 2026-11-24
 
 ## Oktober 2026

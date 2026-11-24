@@ -702,7 +702,20 @@ sudo cat /etc/wawi/backup.passphrase
 
 **Einstellungen ergänzen** in `deploy/server.env` (Vorlage in
 `server.env.example`): `BACKUP_DIR`, `BACKUP_KEEP_DAYS`,
-`BACKUP_PASSPHRASE_FILE`, `BACKUP_VOLUMES` und `BACKUP_REMOTE`.
+`BACKUP_PASSPHRASE_FILE`, `BACKUP_VOLUMES`, `BACKUP_REMOTE` und
+`BACKUP_MELDUNG_AN`.
+
+**Meldung bei einem gescheiterten Lauf** (seit 2026-11-24). `BACKUP_MELDUNG_AN`
+ist die Adresse, an die eine Mail geht; vorher stand ein Fehler nur im Journal.
+Verschickt wird über Resend. `RESEND_API_KEY` darf dafür leer bleiben (die
+Anwendung verschickt dann weiter nichts): `BACKUP_RESEND_API_KEY` und
+`BACKUP_MELDUNG_VON` gelten nur für diese Meldung. Prüfen:
+
+```bash
+sudo ./deploy/backup-meldung.sh --test
+```
+
+> Steht der ganze Server, startet kein Lauf und es kommt auch keine Mail.
 
 **`BACKUP_REMOTE` darf zunächst leer bleiben** — dann läuft alles außer der
 Kopie außer Haus: sichern, verschlüsseln, gegenlesen, rotieren. Was fehlt, ist
@@ -743,7 +756,7 @@ zu kopieren und hinterher zu korrigieren:
 
 ```bash
 cd ~/wawi
-for unit in wawi-backup.service wawi-backup.timer; do
+for unit in wawi-backup.service wawi-backup.timer wawi-backup-meldung.service; do
   sed "s|/home/aytekin/wawi|$PWD|g" "deploy/$unit" | sudo tee "/etc/systemd/system/$unit" >/dev/null
 done
 sudo systemctl daemon-reload
@@ -760,12 +773,17 @@ systemctl cat wawi-backup.service | grep -E 'WorkingDirectory|ExecStart'
 ### 10b. Was ein Lauf tut
 
 1. `mongodump` der Datenbank
-2. beide Upload-Volumes als `tar.gz`
+2. beide Upload-Volumes als `tar.gz`, dazu `server.env` und die Gast-Sites
+   (`deploy/sites/*.caddy`, seit 2026-11-24)
 3. Manifest (Datum, Host, Git-Stand, SHA-256 je Teil)
 4. alles zusammen mit GnuPG/AES-256 verschlüsselt
 5. **gegengelesen** — entschlüsseln, Inhalt prüfen
 6. Kopie nach `BACKUP_REMOTE`
 7. Sicherungen älter als `BACKUP_KEEP_DAYS` entfernen
+
+> **Die Sicherung enthält damit auch die Zugangsdaten des Servers.** Sie ist
+> verschlüsselt; wer sie **und** die Passphrase hat, hat alles. Deshalb gehört
+> die Passphrase nicht an denselben Ort wie die Kopie außer Haus.
 
 Schritt 5 ist kein Beiwerk. Ohne ihn fällt eine kaputte Passphrase, ein volles
 Dateisystem oder ein abgebrochenes `gpg` erst am Tag des Ausfalls auf. Schritt
@@ -805,8 +823,12 @@ sudo ./deploy/restore.sh --datei /var/backups/wawi/wawi-2026-09-09-0320.tar.gz.g
 > nachfolgende `--probe` als Wert, und die Meldung lautete „--probe gibt es
 > nicht". Das Skript fängt diesen Fall inzwischen ab und sagt, woran es liegt.
 
-> Beim Zurückspielen braucht **jeder** der drei Gänge `sudo` — schon
+> Beim Zurückspielen braucht **jeder** Gang `sudo` — schon
 > `--anschauen` muss die Sicherung entschlüsseln.
+
+In jedem Gang vergleicht das Skript zuerst die Prüfsummen aus dem Manifest und
+bricht bei einer Abweichung ab (seit 2026-11-24). Die Uploads liest die Probe
+nur, sie spielt sie nicht ein; sie nennt je Volume die Zahl der Dateien.
 
 Am Ende steht, wie viele Sammlungen und Rechnungen angekommen sind. Danach
 entfernt das Skript die Probe-Datenbank wieder selbst, auch wenn das
@@ -852,6 +874,58 @@ Danach zwei Stichproben, die beide Hälften abdecken:
 
 - eine Rechnung öffnen (Datenbank),
 - eine Eingangsrechnungs-Datei herunterladen (Uploads).
+
+### 10e. Wiederherstellung auf einem leeren Server
+
+Der alte Server ist weg. Gebraucht werden drei Dinge: eine Sicherung (aus
+`BACKUP_REMOTE`), die **Passphrase** vom zweiten Ort und Zugriff auf das
+Repository. Sicherungen von vor dem 2026-11-24 enthalten keine Einstellungen;
+dann `server.env` nach Schritt 4 neu anlegen und 4. unten überspringen.
+
+1. Server vorbereiten und Code holen: Schritte 1 bis 3.
+2. Passphrase eintragen. Der Befehl wartet auf die Eingabe: einfügen, Enter,
+   dann Strg+D.
+
+   ```bash
+   sudo mkdir -p /etc/wawi
+   sudo tee /etc/wawi/backup.passphrase >/dev/null
+   sudo chmod 600 /etc/wawi/backup.passphrase
+   ```
+
+3. Die Sicherung auf den Server kopieren, hier nach `/root/sicherung.tar.gz.gpg`.
+4. Einstellungen auspacken und an ihren Platz legen:
+
+   ```bash
+   cd ~/wawi
+   sudo ./deploy/restore.sh --datei /root/sicherung.tar.gz.gpg --einstellungen /root/wawi-einstellungen
+   sudo install -m 600 -o "$USER" /root/wawi-einstellungen/server.env deploy/server.env
+   sudo find /root/wawi-einstellungen/sites -name '*.caddy' -exec install -m 644 -o "$USER" {} deploy/sites/ \;
+   ```
+
+   Das Manifest in der Ausgabe nennt unter `git_commit` den Programmstand der
+   Sicherung. Auf genau den gehen, damit Code und Daten zusammenpassen:
+   `git checkout <git_commit>`. Erst nach der Wiederherstellung wieder auf
+   `main` und das Update nach 8a nachholen.
+5. Starten. Den Datenbanknutzer der Anwendung enthält die Sicherung nicht, er
+   wird aus `MONGO_APP_PASSWORD` neu angelegt:
+
+   ```bash
+   docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d mongodb
+   ./deploy/mongo-app-nutzer.sh
+   docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
+   ```
+
+6. Daten und Uploads einspielen:
+
+   ```bash
+   sudo ./deploy/restore.sh --datei /root/sicherung.tar.gz.gpg --ernstfall
+   ```
+
+7. Die beiden Stichproben aus 10d, dann die Domain auf den neuen Server zeigen
+   lassen (Schritt 2).
+8. Sicherung wieder einplanen: die Schleife aus 10a samt `systemctl enable
+   --now wawi-backup.timer`, danach `sudo ./deploy/backup-meldung.sh --test`.
+9. Aufräumen: `sudo rm -rf /root/wawi-einstellungen`.
 
 ---
 

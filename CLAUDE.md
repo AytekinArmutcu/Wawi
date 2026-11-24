@@ -5690,6 +5690,16 @@ Schritt 8 der Anleitung.
 > **Nie wieder `--password` in einem Skript**; `tests/test_sicherung_passwort.py`
 > sucht danach und prüft den Weg gegen einen Wegwerf-Container `mongo:8.0`.
 >
+> **Nachgebessert** (seit 2026-11-24): Die Sicherung enthält auch `server.env`
+> und `deploy/sites/*.caddy` (`einstellungen.tar.gz`), nie die Passphrase.
+> `restore.sh` vergleicht in jedem Gang zuerst die Prüfsummen des Manifests,
+> die Probe liest zusätzlich die Uploads, `--einstellungen <neuer-ordner>` holt
+> die Einstellungen ohne vorhandene `server.env` (leerer Server, README 10e).
+> Scheitert der nächtliche Lauf, ruft `wawi-backup.service` per `OnFailure=`
+> `deploy/backup-meldung.sh` (Mail über Resend, Empfänger `BACKUP_MELDUNG_AN`;
+> eigener Schlüssel `BACKUP_RESEND_API_KEY`, damit die Anwendung stumm bleiben
+> kann). `tests/test_sicherung_pruefsummen_und_meldung.py`.
+>
 > **Die Anwendung ist nicht Mongo-Administrator** (seit 2026-09-25, AUDIT.md
 > #119). Im Server-Stack meldet sich das Backend als `wawi_app` an, mit
 > `readWrite` auf `DB_NAME` und sonst nichts (`MONGO_APP_PASSWORD` in
