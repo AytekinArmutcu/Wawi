@@ -1448,6 +1448,12 @@ nachbestellt und oft direkt vom Lager zum Kunden geschickt wird. Seit
   ist die Menge, `positionenZumSpeichern`) und ist auch ohne Verkaufsanfrage
   bearbeitbar: die Detailseite baut ihre Positionen aus der Einkaufsanfrage,
   die Verkaufsanfrage ergänzt nur (`inquiry/bearbeitungsPositionen`).
+  **Verbundmaterialien** lassen sich seit 2026-11-25 im Formular der
+  Einkaufsanfrage (Nachbestellen, Bearbeiten über `?edit=`) und auf ihrer
+  Detailseite eingeben – dieselbe Komponente wie in der Verkaufsanfrage
+  (`shared/VerbundMaterialien.jsx`). Gespeichert wie dort (Stärke als Zahl,
+  nur vollständige Einträge, `positionenZumSpeichern.verbundBereinigt`), ein
+  übernommener Artikel füllt sie vor, ein anderes Produkt leert sie.
   - `status_target` ist zwingend **`draft`**: bei `"ordered"` legt der Endpunkt
     zusätzlich eine **Auftragsbestätigung** an — an das eigene Lager sinnlos.
   - Kein `create_sales_quote`: der Wareneingang liest das Angebot nur optional
@@ -4337,10 +4343,17 @@ ederiz.“ / „İyi çalışmalar“.
   Grundmaterial, Verbund dahinter, nur Einträge mit Material **und** Stärke,
   Name übersetzt in der Mailsprache); eine Schmückung bleibt am Grundmaterial.
   Vorher fehlte `compound_materials` in `_format_material_chunk`, und der
-  Lieferant kalkulierte das falsche Material. In einer Gruppe „Weitere Maße“
-  gilt die gemeinsame Materialzeile nur, wenn alle Positionen dieselbe haben,
-  sonst steht das Material an jeder Position (`_gruppen_material`).
-  `tests/test_lieferantenmail_verbund.py`.
+  Lieferant kalkulierte das falsche Material. `tests/test_lieferantenmail_verbund.py`.
+- **Gruppen „Weitere Maße“ (`group_id`): eine gemeinsame Zeile nur, wenn sie
+  für alle Positionen gilt** (seit 2026-11-25, `email_service._gruppen_zeile`,
+  Mail und Positionsauswahl gleich). Das betrifft Produkt und Artikelnummer,
+  Material, Druck, die kompakten Template-Werte, Positionsnotiz und die Namen
+  der Druckdaten: ist eine Angabe überall gleich, steht sie einmal oben wie
+  bisher (die Mail ist dann Zeichen für Zeichen die alte); sonst steht sie an
+  jeder Position. Maße, Staffeln und RPT standen schon immer je Position.
+  Unterscheiden sich die Template-Werte, entfällt die beschriftete Aufteilung
+  (`split_group_specs`), weil sie keine Alternativen kennt. Vorher kam alles
+  aus der **ersten** Position. `tests/test_lieferantenmail_gruppe.py`.
 - **Freitext statt bearbeitbarer Einleitung (Nebenbefund).** Der Dialog der
   Einkaufsanfrage hatte zwei Textfelder „Einleitung“ und „Schluss“, vorbelegt
   mit den alten Texten und als `custom_text` mit einer Markierung „Position 1“

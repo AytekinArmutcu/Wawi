@@ -18,6 +18,7 @@ import { variantenZuStaffeln } from './inquiry/variantenZuStaffeln';
 import Versandprotokoll from '../shared/Versandprotokoll';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { verbundBereinigt } from './purchase-inquiries/positionenZumSpeichern';
 const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const { inquiryId } = useParams();
   const confirm = useConfirm();
@@ -190,7 +191,8 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         bottom_width: item.bottom_width, bottom_fold: item.bottom_fold,
         header_size: item.header_size, side_pocket: item.side_pocket,
         folds: item.folds, flap: item.flap,
-        compound_materials: item.compound_materials || [], material_alternatives: item.material_alternatives || [],
+        // Stärke als Zahl, nur vollständige Einträge (`verbundBereinigt`).
+        compound_materials: verbundBereinigt(item.compound_materials), material_alternatives: item.material_alternatives || [],
         print_alternatives: item.print_alternatives || [],
         staffed_prices: item.staffed_prices || [],
         group_id: item.group_id ?? null,

@@ -147,3 +147,36 @@ def test_gruppe_mit_gleichem_material_bleibt_gemeinsam(erzeuger):
     ])
     assert html.count("LDPE 50 µ, glänzend + PET 12 µ") == 1
     assert html.index("LDPE 50 µ, glänzend + PET 12 µ") < html.index("100 x 200 mm")
+
+
+# ---------------------------------------------------------------------------
+# Direktanlage der Einkaufsanfrage mit Verbund (seit 2026-11-25)
+# ---------------------------------------------------------------------------
+
+BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
+
+
+@pytest.mark.skipif(not BASE_URL, reason="REACT_APP_BACKEND_URL fehlt")
+def test_direktanlage_mit_verbund_steht_in_der_mail():
+    """`POST /purchase-inquiries` (wie das Formular „Neue Einkaufsanfrage“)
+    speichert `compound_materials` an der Position; die Mail-Vorschau nennt
+    ihn. Nur die Vorschau - nie `send-email` (CLAUDE.md 5.9)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _testdaten import TIMEOUT, Testdaten, sitzung
+
+    daten = Testdaten(sitzung(), "TEST_Verbund")
+    try:
+        lieferant = daten.lieferant()
+        verbund = [{"material": "PET", "thickness": 12}, {"material": "ALUFOLIE", "thickness": 9}]
+        ea = daten.einkaufsanfrage(positionen=[daten.position(
+            daten.artikel(), supplier_id=lieferant["id"], supplier_name=lieferant["name"],
+            compound_materials=verbund, staffed_prices=[{"quantity": 5000}])])
+        gelesen = daten.lesen(f"/api/purchase-inquiries/{ea['id']}")
+        assert gelesen["items"][0]["compound_materials"] == verbund
+        r = daten.s.post(f"{BASE_URL}/api/purchase-inquiries/{ea['id']}/email-preview",
+                         json={"language": "de", "filter_supplier_id": lieferant["id"]},
+                         timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+        assert "+ PET 12 µ + ALUFOLIE 9 µ" in r.json()["html"]
+    finally:
+        daten.aufraeumen()

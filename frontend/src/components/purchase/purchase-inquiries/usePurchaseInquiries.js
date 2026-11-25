@@ -308,6 +308,8 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
         article_name: article.name,
         variant_id: '',
         variant_number: '',
+        // Der Verbund gehört zum Artikel des alten Produkts (seit 2026-11-25).
+        compound_materials: [],
         template_id: tpl?.id || null,
         template_version: tpl?.version || null,
         template_values: defaults,

@@ -35,6 +35,16 @@ export const positionsMenge = (position) => {
   return parseInt(position?.quantity, 10) || 0;
 };
 
+/**
+ * Verbundmaterialien wie in der Verkaufsanfrage (`useSalesInquiries.handleSubmit`):
+ * Stärke als Zahl, nur Einträge mit Material **und** Stärke – so liest sie
+ * auch der Fingerprint (`utils/itemFingerprint`), die Mail und das PDF.
+ */
+export const verbundBereinigt = (liste) => (liste || [])
+  .filter((cm) => cm && typeof cm === 'object')
+  .map((cm) => ({ material: cm.material || null, thickness: parseFloat(cm.thickness) || null }))
+  .filter((cm) => cm.material && cm.thickness);
+
 export const positionenZumSpeichern = (positions, resolveProperty) => (positions || [])
   .filter((p) => p.article_id || positionsMenge(p) > 0)
   .map((p) => ({
@@ -54,6 +64,7 @@ export const positionenZumSpeichern = (positions, resolveProperty) => (positions
     // tragen. Das frühere `parseInt(...) || 0` schickte eine Zahl, und der
     // Server lehnte damit **jede** Anfrage aus diesem Formular mit 422 ab.
     color_count: p.color_count || null,
+    compound_materials: verbundBereinigt(p.compound_materials),
   }))
   .map((p) => variantenZuStaffeln(p, resolveProperty));
 
