@@ -389,16 +389,6 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     return folderMatch && searchMatch && statusMatch && creatorMatch;
   });
 
-  const getUserShortName = (userId) => {
-    const user = users.find(u => u.id === userId);
-    if (!user) return '–';
-    const fn = (user.first_name || '').trim();
-    const ln = (user.last_name || '').trim();
-    if (fn && ln) return (fn.substring(0, 2) + ln.substring(0, 1)).toUpperCase();
-    if (fn) return fn.substring(0, 3).toUpperCase();
-    return (user.email || '').split('@')[0].substring(0, 3).toUpperCase();
-  };
-
   return {
     inquiries, customers, articles, mitArtikeln, laedtArtikel, suppliers, folders, users, loading,
     showForm, setShowForm, productSettings, productTemplates,
@@ -419,7 +409,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     addPosition, removePosition, updatePosition, updatePositionFields,
     selectArticle, selectVariant,
     setAttachments,
-    saveInquiry, resetForm, getUserShortName, navigate,
+    saveInquiry, resetForm, navigate,
     // für den Anhang-Upload in den Positionen
     apiClient, toast
   };

@@ -4,7 +4,7 @@ import { Plus, Folder, Trash2 } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { CreatorFilter, matchesCreatorFilter } from '../../shared/CreatorFilter';
-import { getUserShortName } from './InquiryFormHelpers';
+import { kuerzelZuNutzer } from '../../../utils/vertreterKuerzel';
 import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTableSort';
 import { BelegStatus } from '../../shared/BelegStatusFeld';
 import { statusSortwert } from '../../shared/belegStatus';
@@ -200,7 +200,7 @@ export const InquiryListView = ({
                       onClick={() => navigate(`/sales/inquiries/${inquiry.id}`)}
                       data-testid="vertreter-badge"
                     >
-                      {getUserShortName(inquiry.created_by, users)}
+                      {kuerzelZuNutzer(users, inquiry.created_by)}
                     </span>
                   </td>
                 </tr>

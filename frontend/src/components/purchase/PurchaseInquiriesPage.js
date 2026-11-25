@@ -84,7 +84,7 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
         <InquiriesListTable
           filteredInquiries={pi.filteredInquiries} folders={pi.folders}
           users={pi.users} assignToFolder={pi.assignToFolder}
-          getUserShortName={pi.getUserShortName} navigate={pi.navigate}
+          navigate={pi.navigate}
         />
       )}
 

@@ -234,13 +234,20 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
 | `StaffelmengenFeld.jsx` | Staffelmengen einer Position: Eingabe in Tausend, gespeichert in Stück, erste Zeile = Menge (§5.1b) | `InquiryPositionForm` (Verkaufsanfrage), `purchase-inquiries/InquiryPositionCard` (Einkaufsanfrage) |
 | `useCreatorFilters.js` | Ersteller-Filter der Belegübersichten, gemeinsam und je Benutzer gemerkt (siehe unten) | Verkaufsanfragen, Angebote, AB, Einkaufsanfragen, Bestellungen |
+| `utils/vertreterKuerzel.js` (in `utils/`, weil es reine Nutzerlogik ohne Komponente ist, neben `sessionUser.js`) | `vertreterKuerzel(nutzer)`, `kuerzelZuNutzer(users, id)` — das Kürzel der Spalte „Vertreter“ (siehe unten) | Verkaufsanfragen, Angebote, AB, Einkaufsanfragen, Bestellungen, Profilseite |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
 nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
 „Ordner" zeigt ein Auswahlfeld, „Vertreter" ein Kürzel. Sortiert wird der
 angezeigte Wert (beim Ordner also sein Name, nicht die ID); einzige Ausnahme ist
 der Vertreter, wo `creatorSortName` nach dem Namen statt nach dem Kürzel
-sortiert. **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
+sortiert. Das Kürzel selbst bildet nur `utils/vertreterKuerzel` (seit
+2026-11-25): zwei Buchstaben des Vornamens + einer des Nachnamens, groß
+(„Torben Andreas“ → „TOA“), nur Vorname → drei Buchstaben, ohne Vornamen →
+drei Zeichen vor dem „@“, unbekannter Nutzer → „–“. Vorher stand die Regel
+sechsmal im Code, und die Verkaufsanfragen lasen `u.name` (gibt es nicht) und
+zeigten „AE“ aus der Adresse; `tests/test_vertreter_kuerzel_einmal.py` sucht
+nach eigenen Fassungen. **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
 ohne Ordner ist keine „kleinste" Sortierung, sondern eine fehlende Angabe.
 Vorbelegung ist jeweils die fachlich sinnvolle Reihenfolge — Belege „Erstellt,
 neueste zuerst", Rechnungen nach Rechnungsdatum, das Mahnwesen „am längsten

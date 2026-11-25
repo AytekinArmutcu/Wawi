@@ -11,6 +11,7 @@ import JahrFilter from '../shared/JahrFilter';
 import { statusLabel, statusSortwert } from '../shared/belegStatus';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
+import { kuerzelZuNutzer } from '../../utils/vertreterKuerzel';
 const PurchaseOrdersPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -195,17 +196,6 @@ const PurchaseOrdersPage = ({ apiClient }) => {
   if (loading) {
     return <div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div></div>;
   }
-
-  const getUserShortName = (userId) => {
-    const user = users.find(u => u.id === userId);
-    if (!user) return '–';
-    const fn = (user.first_name || '').trim();
-    const ln = (user.last_name || '').trim();
-    if (fn && ln) return (fn.substring(0, 2) + ln.substring(0, 1)).toUpperCase();
-    if (fn) return fn.substring(0, 3).toUpperCase();
-    const prefix = (user.email || '').split('@')[0];
-    return prefix.substring(0, 3).toUpperCase();
-  };
 
   return (
     <div className="space-y-6">
@@ -461,7 +451,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                         </td>
                         <td className="py-2 px-4 text-xs text-gray-500">
                           <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-0.5" title={users.find(u => u.id === order.created_by)?.email || ''}>{getUserShortName(order.created_by)}</span>
+                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-0.5" title={users.find(u => u.id === order.created_by)?.email || ''}>{kuerzelZuNutzer(users, order.created_by)}</span>
                         </td>
                       </tr>
                     );
@@ -549,7 +539,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                             </td>
                             <td className="py-3 px-4 text-sm text-gray-600">
                               <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
-                              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={users.find(u => u.id === order.created_by)?.email || ''}>{getUserShortName(order.created_by)}</span>
+                              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={users.find(u => u.id === order.created_by)?.email || ''}>{kuerzelZuNutzer(users, order.created_by)}</span>
                             </td>
                           </tr>
                         );
@@ -605,7 +595,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                               </td>
                               <td className="py-3 px-4 text-sm text-gray-600 cursor-pointer" onClick={() => navigate(`/purchase/orders/${order.id}`)}>
                                 <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
-                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={users.find(u => u.id === order.created_by)?.email || ''}>{getUserShortName(order.created_by)}</span>
+                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={users.find(u => u.id === order.created_by)?.email || ''}>{kuerzelZuNutzer(users, order.created_by)}</span>
                               </td>
                             </tr>
                           );
@@ -669,7 +659,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                               </td>
                               <td className="py-3 px-4 text-sm text-gray-600">
                                 <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
-                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={users.find(u => u.id === order.created_by)?.email || ''}>{getUserShortName(order.created_by)}</span>
+                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={users.find(u => u.id === order.created_by)?.email || ''}>{kuerzelZuNutzer(users, order.created_by)}</span>
                               </td>
                             </tr>
                           );

@@ -54,6 +54,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Produktauswahl im Frontend: schlanke Liste, Artikel nur für das gewählte Produkt, Artikelsuche am Server – 2026-11-25
 - Produktliste seitenweise: Tabelle, 50 je Seite, Suche am Server, Prüfskript für Produktgrößen – 2026-11-25
 - Produkt speichern ohne Artikel, Artikel über die ID löschen – 2026-11-25
+- Vertreter-Kürzel aus einer Funktion, Verkaufsanfragen zeigen „TOA“ statt „AE“ – 2026-11-25
 
 ## Oktober 2026
 

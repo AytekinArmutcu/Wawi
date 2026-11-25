@@ -46,7 +46,7 @@ const compareRows = (a, b, dir) => {
 /**
  * Name des Erstellers zum Sortieren der Spalte „Vertreter".
  *
- * Angezeigt wird dort ein Kürzel (`getUserShortName`), sortiert wird aber der
+ * Angezeigt wird dort ein Kürzel (`utils/vertreterKuerzel`), sortiert wird aber der
  * Name: nach „ABC" sucht niemand, und zwei Kollegen können dasselbe Kürzel
  * tragen. Ohne Namen bleibt die E-Mail — ohne Treffer der leere Wert, damit die
  * Zeile unten landet statt unter „–".

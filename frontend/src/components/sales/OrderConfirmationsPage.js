@@ -8,6 +8,7 @@ import { CreatorFilter, matchesCreatorFilter } from '../shared/CreatorFilter';
 import { useCreatorFilters } from '../shared/useCreatorFilters';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import { openPdfInNewTab } from '../../utils/downloadFile';
+import { kuerzelZuNutzer } from '../../utils/vertreterKuerzel';
 import JahrFilter from '../shared/JahrFilter';
 import { statusLabel, statusSortwert } from '../shared/belegStatus';
 import { BelegStatus } from '../shared/BelegStatusFeld';
@@ -105,17 +106,6 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     } catch (error) {
       console.error('Error assigning to folder:', error);
     }
-  };
-
-  const getUserShortName = (userId) => {
-    const user = users.find(u => u.id === userId);
-    if (!user) return '–';
-    const fn = (user.first_name || '').trim();
-    const ln = (user.last_name || '').trim();
-    if (fn && ln) return (fn.substring(0, 2) + ln.substring(0, 1)).toUpperCase();
-    if (fn) return fn.substring(0, 3).toUpperCase();
-    const prefix = (user.email || '').split('@')[0];
-    return prefix.substring(0, 3).toUpperCase();
   };
 
   // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
@@ -350,7 +340,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
                           title={users.find(u => u.id === confirmation.created_by)?.email || ''}
                           data-testid={`vertreter-${confirmation.id}`}
                         >
-                          {getUserShortName(confirmation.created_by)}
+                          {kuerzelZuNutzer(users, confirmation.created_by)}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-gray-500">
