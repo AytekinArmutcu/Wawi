@@ -55,7 +55,7 @@ from .helpers import (
     uebersicht_filter,
 )
 from utils.rpt import ohne_ek_preis
-from utils.pricing import (bestellsumme, bestellsummen, sum_cliche, recalculate_totals,
+from utils.pricing import (ohne_verkaufspreis, bestellsumme, bestellsummen, sum_cliche, recalculate_totals,
                            effective_quantity)
 from utils.format import komma_text
 from utils.boxen import BoxenFehler, boxen_pruefen, boxen_summe, stueck_text
@@ -2861,117 +2861,46 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     # Cache supplier delivery times to avoid repeated DB lookups
     supplier_cache = {}
     
+    # Die Position entsteht wie auf allen anderen Wegen ueber `build_quote_item`
+    # (seit 2026-11-25, CLAUDE.md 5.1b): `price_per_1000` ist der **VK**, der
+    # Einkauf steht in `purchase_price_per_1000`, die Basis-Variante wird auf
+    # Positionsebene gespiegelt. Bis dahin baute diese Stelle eine eigene
+    # Fassung und schrieb den **EK** nach `price_per_1000` (den VK daneben in
+    # `sales_price_per_1000`, das `QuoteItem` nicht kennt und die Freigabe
+    # abstreift). Eine Position ohne Varianten stand damit auf Detailseite,
+    # in den Summen, auf AB und Rechnung zum Einkaufspreis.
+    from .sales import build_quote_item
+    ohne_vk = []
     for item in inquiry.get("items", []):
-        quantity = item.get("quantity", 0)
-        # Bestellungen: EK als Basis-Preis verwenden
-        ek_price = item.get("purchase_price_per_1000") or 0
         anfrage_pos = _anfrageposition(item, (sales_inquiry or {}).get("items") or [])
-        # Der VK der Einkaufsanfrage - nie der Preis einer RPT-Angabe. Bis
-        # 2026-11-25 schrieb `convert-to-purchase` den RPT-Preis der
-        # Verkaufsanfrage hierher, und `invoice_position_price` liest
-        # `sales_price_per_1000` vor `price_per_1000`: der Einkaufspreis der
-        # letzten Bestellung landete auf der Rechnung (CLAUDE.md 5.5g).
+        # Der VK der Einkaufsanfrage (Kalkulation `selected_verkaufspreis`,
+        # Formular, Verkaufsanfrage) - nie der Preis einer RPT-Angabe
+        # (CLAUDE.md 5.5g). Ohne ihn nimmt `build_quote_item` den VK der
+        # Basis-Variante, sonst bleibt der Preis 0 - nie der EK.
         vk_price = ohne_ek_preis(item.get("sales_price_per_1000"), item, anfrage_pos)
-        price_per_1000 = ek_price if ek_price else vk_price
-        # Calculate unit_price (price per piece = price_per_1000 / 1000)
-        unit_price = price_per_1000 / 1000 if price_per_1000 else 0
-        # Calculate total_price based on EK
-        total_price = (quantity * price_per_1000 / 1000) if quantity and price_per_1000 else 0
-        
+
         # Apply cliche cost rounding if enabled
         cliche_costs = item.get("cliche_costs") if item.get("cliche_costs") is not None else 0.0
         if cliche_costs and cliche_rounding_rules:
             cliche_costs = apply_cliche_cost_rounding(cliche_costs, cliche_rounding_rules)
-        
-        # Fetch supplier delivery time from supplier master data
-        supplier_delivery_time_min = None
-        supplier_delivery_time_max = None
-        supplier_id = item.get("supplier_id")
-        if supplier_id:
-            if supplier_id not in supplier_cache:
-                supplier_doc = await db.suppliers.find_one({"id": supplier_id}, {"_id": 0, "delivery_time_min": 1, "delivery_time_max": 1})
-                supplier_cache[supplier_id] = supplier_doc or {}
-            cached = supplier_cache[supplier_id]
-            supplier_delivery_time_min = cached.get("delivery_time_min")
-            supplier_delivery_time_max = cached.get("delivery_time_max")
-        
-        quote_item = {
-            "id": str(uuid_module.uuid4()),
-            "position_number": item.get("position_number", 1),
-            "article_id": item.get("article_id") or "unknown",
-            "article_name": item.get("article_name") or "Unbekannt",
-            "variant_id": item.get("variant_id"),
-            "variant_number": item.get("variant_number"),
-            "quantity": quantity,
-            "price_per_1000": price_per_1000,
-            "unit_price": unit_price,
-            "total_price": total_price,
+
+        quote_item = await build_quote_item(db, {
+            **item,
+            "price_per_1000": vk_price,
+            "purchase_price_per_1000": item.get("purchase_price_per_1000") or None,
+            "cliche_costs": cliche_costs,
             "description": item.get("notes"),
             # Notiz und RPT-Angaben fuer den Lieferanten laufen weiter bis
             # aufs Bestell-PDF (CLAUDE.md 5.5g). Die RPT-Angaben stehen nur
             # roh an der Einkaufsposition und gehen beim ersten Speichern der
             # Anfrage verloren (`PurchaseInquiryItem` kennt sie nicht) - dann
             # kommen sie wie in der Anfrage-Mail aus der Verkaufsanfrage.
-            "notes": item.get("notes"),
-            "rpt_infos": item.get("rpt_infos") or (
-                anfrage_pos or {}
-            ).get("rpt_infos") or [],
-            "purchase_price_per_1000": ek_price or item.get("purchase_price_per_1000"),
-            "sales_price_per_1000": vk_price,
-            "cliche_costs": cliche_costs,
-            "cliche_costs_original": item.get("cliche_costs"),  # Store original for reference
-            "delivery_time_min": item.get("delivery_time_min"),
-            "delivery_time_max": item.get("delivery_time_max"),
-            "supplier_delivery_time_min": supplier_delivery_time_min,
-            "supplier_delivery_time_max": supplier_delivery_time_max,
-            "material": item.get("material"),
-            "material_thickness": item.get("material_thickness"),
-            "material_look": item.get("material_look"),
-            "print_sides": item.get("print_sides"),
-            "color_count": item.get("color_count"),
-            "print_motif": item.get("print_motif"),
-            "width": item.get("width"),
-            "length": item.get("length"),
-            "weight_per_1000": item.get("weight_per_1000"),
-            "bottom_width": item.get("bottom_width"),
-            "bottom_fold": item.get("bottom_fold"),
-            "header_size": item.get("header_size"),
-            "side_pocket": item.get("side_pocket"),
-            "folds": item.get("folds"),
-            "flap": item.get("flap"),
-            "compound_materials": item.get("compound_materials", []),
-            "staffed_prices": item.get("staffed_prices", []),
-            "attachments": item.get("attachments", []),
-            "supplier_id": item.get("supplier_id"),
-            "supplier_name": item.get("supplier_name"),
-            # Copy alternatives (Material- und Druck-Gruppe)
-            "material_alternatives": item.get("material_alternatives", []),
-            "print_alternatives": item.get("print_alternatives", []),
-            "selected_material_alt": -1,
-            "selected_print_alt": -1,
-            "price_calculation": item.get("price_calculation"),
-            "variants": item.get("variants", []),
-            "group_id": item.get("group_id"),
-            # Propagate dynamic product template values
-            "template_id": item.get("template_id"),
-            "template_version": item.get("template_version"),
-            "template_values": item.get("template_values") or {},
-        }
-        
-        # Enrich variants with supplier delivery times from master data
-        enriched_variants = []
-        for v in quote_item.get("variants", []):
-            v_supplier_id = v.get("supplier_id")
-            if v_supplier_id:
-                if v_supplier_id not in supplier_cache:
-                    supplier_doc = await db.suppliers.find_one({"id": v_supplier_id}, {"_id": 0, "delivery_time_min": 1, "delivery_time_max": 1})
-                    supplier_cache[v_supplier_id] = supplier_doc or {}
-                cached_s = supplier_cache[v_supplier_id]
-                v["supplier_delivery_time_min"] = cached_s.get("delivery_time_min")
-                v["supplier_delivery_time_max"] = cached_s.get("delivery_time_max")
-            enriched_variants.append(v)
-        quote_item["variants"] = enriched_variants
-        
+            "rpt_infos": item.get("rpt_infos") or (anfrage_pos or {}).get("rpt_infos") or [],
+        }, position_number=item.get("position_number", 1), supplier_cache=supplier_cache)
+        quote_item["cliche_costs_original"] = item.get("cliche_costs")  # Store original for reference
+        quote_item["price_calculation"] = item.get("price_calculation")
+        if ohne_verkaufspreis(quote_item):
+            ohne_vk.append(quote_item["position_number"])
         quote_items.append(quote_item)
     
     # Recalculate totals including variant prices
@@ -3025,7 +2954,11 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     import asyncio
     asyncio.ensure_future(_auto_calculate_transport(db, quote))
     
-    return {"message": "Sales quote created", "id": quote["id"], "quote_id": quote["id"], "quote_number": quote_number}
+    # Positionen ohne Verkaufspreis: das Angebot entsteht, steht dort aber auf
+    # 0 und ist bis zum Eintragen gesperrt (Freigabe, Versand, AB). Die
+    # Oberflaeche nennt sie gleich nach dem Umwandeln.
+    return {"message": "Sales quote created", "id": quote["id"], "quote_id": quote["id"],
+            "quote_number": quote_number, "positions_without_price": ohne_vk}
 
 
 

@@ -138,13 +138,15 @@ def test_ohne_freigabe_gilt_die_basisvariante():
 # ---------------------------------------------------------------------------
 
 def test_der_verkaufspreis_schlaegt_das_flache_feld():
-    """Sonst stuende der **Einkaufspreis** auf der Kundenrechnung.
+    """Sonst stuende bei Altbestand der **Einkaufspreis** auf der Kundenrechnung.
 
-    ``convert_purchase_inquiry_to_quote`` schreibt im EA-Pfad den EK nach
-    ``price_per_1000`` und legt den VK daneben in ``sales_price_per_1000``
-    (CLAUDE.md §5.1b nennt das ausdruecklich „kein Vorbild"). Genau deshalb las
-    der alte Code den Verkaufspreis zuerst — die Reihenfolge muss bleiben,
-    sonst berechnet die Rechnung die eigene Marge mit.
+    ``convert_purchase_inquiry_to_sales_quote`` schrieb bis 2026-11-25 den EK
+    nach ``price_per_1000`` und legte den VK daneben in
+    ``sales_price_per_1000``. Neue Positionen tragen den VK in
+    ``price_per_1000`` (``build_quote_item``, CLAUDE.md §5.1b, geprueft in
+    ``test_ea_angebot_vk.py``); alte Belege mit beiden Feldern gibt es weiter -
+    die Reihenfolge muss bleiben, sonst berechnet die Rechnung die eigene
+    Marge mit.
     """
     position = {"quantity": 10000, "price_per_1000": 60.0,
                 "sales_price_per_1000": 100.0, "purchase_price_per_1000": 60.0}

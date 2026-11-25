@@ -541,15 +541,39 @@ Die Direktanlage geht, weil **kein** Folgeschritt auf `sales_inquiries` zugreift
 Freigabe, PDF, E-Mail, AB und Bestellung kommen ohne Anfrage aus. Zu beachten:
 
 - **`sales.py::build_quote_item` ist die einzige Feldliste** für die
-  Angebotsposition; `convert_inquiry_to_quote` und `POST /sales-quotes` nutzen
-  sie gemeinsam. Sie normalisiert `unit_price`/`total_price`, zieht
+  Angebotsposition; `convert_inquiry_to_quote`, `POST /sales-quotes` und seit
+  2026-11-25 auch „Einkaufsanfrage → Angebot“ nutzen sie gemeinsam. Sie normalisiert `unit_price`/`total_price`, zieht
   `supplier_delivery_time_*` aus dem Lieferantenstamm und **spiegelt die
   Basis-Variante auf Positionsebene** — `convert-to-purchase-order` fällt auf die
   Positionsfelder zurück und gruppiert über `item.supplier_id`.
 - **`price_per_1000` ist der VK**, der Einkauf steht in
-  `purchase_price_per_1000`. `purchase.py` schreibt im EA-Pfad bewusst den EK in
-  `price_per_1000` — das ist **kein** Vorbild, sonst wäre der Einkaufspreis der
-  Kundenpreis (`utils/pricing.calculate_item_total`).
+  `purchase_price_per_1000` – auf **jedem** Weg, auch „Einkaufsanfrage →
+  Angebot“ (seit 2026-11-25). Bis dahin baute `convert_purchase_inquiry_to_sales_quote`
+  eine eigene Fassung und schrieb den **EK** nach `price_per_1000` (Menge × EK
+  nach `total_price`), den VK daneben nach `sales_price_per_1000`, das
+  `QuoteItem` nicht kennt und die Freigabe abstreift. Eine Position ohne
+  Varianten (eine Menge, ein Material – der Normalfall) stand damit auf
+  Detailseite, in den Summen, auf AB und Rechnung zum Einkaufspreis; mit
+  Varianten nannte das AB-PDF einen Betrag zum EK. Heute:
+  - Preis = VK der Einkaufsposition (`sales_price_per_1000`, etwa aus der
+    Kalkulation; nie ein RPT-Preis, §5.5g), sonst der VK der Basis-Variante,
+    sonst **0** – nie der EK. Neue Positionen tragen kein
+    `sales_price_per_1000` mehr.
+  - Die Antwort nennt `positions_without_price`, die Einkaufsanfrage meldet
+    sie per Toast. Den VK einer einfachen Position trägt man im Angebot ein
+    („Verkaufspreis/1000“, an der Position „Kein Verkaufspreis“); die
+    Einkaufsanfrage hat bewusst kein VK-Feld.
+  - **Bis dahin gesperrt** (409 mit den Positionsnummern,
+    `sales.assert_verkaufspreise`): Freigabe, Versand (erste Prüfung, vor
+    Empfänger und Rendern) und Angebot → AB. Gesperrt wird nur ein Angebot
+    **aus einer Einkaufsanfrage** (`purchase_inquiry_id`), und nur eine
+    Position ganz ohne VK (`utils/pricing.ohne_verkaufspreis`: keine Variante
+    mit VK, kein flacher Preis; Lagerware und abgewählte Positionen zählen
+    nicht). Andere Wege bleiben frei – eine Position zu 0 kann dort gewollt
+    sein; die Detailseite warnt nur.
+  - Altbestand: `python -m scripts.pruefe_ea_angebote` (liest nur).
+    Tests: `test_ea_angebot_vk.py`, `test_pruefe_ea_angebote.py`, Vitest
+    `quote/eaAngebotVk.test.jsx`.
 - **`prepare_inquiry_for_mongo` nie für Angebote**: es dedupliziert Positionen
   (`deduplicate_inquiry_items`). Im Angebot sind zwei Positionen mit gleicher
   Spezifikation, aber anderer Menge oder anderem Lieferanten legitim. Für die
@@ -2416,8 +2440,8 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
 - Trägt keine Variante einen VK: eine Zeile „Preis / 1.000:“ aus
   `staffed_prices[].price_per_1000`, für die Basismenge der Preis der
   Position (`approved_price_per_1000` ohne Varianten, also
-  `sales_price_per_1000` vor `price_per_1000` – im EA-Pfad steht dort der EK,
-  §5.1b).
+  `sales_price_per_1000` vor `price_per_1000` – bei alten Angeboten aus der
+  Einkaufsanfrage stand dort der EK, §5.1b).
 - Sonst je bepreistem Material „Preis / 1.000 {Material}:“ mit dem VK der
   Variante je Menge (bei mehreren Varianten desselben Materials und derselben
   Menge – je Lieferant eine – die erste mit VK). Das **Hauptmaterial** steht
@@ -2800,9 +2824,18 @@ freigegebene Variante (selected_quantity → selected_vk_per_1000)
   abgeleitete Wert eine Kopie, die veraltet. Wer den Preis liest, muss deshalb
   über die Variante gehen.
 - **`sales_price_per_1000` steht vor `price_per_1000`.** Der EA-Pfad
-  (`convert_purchase_inquiry_to_quote`) schreibt den **Einkaufspreis** ins
-  flache Feld und legt den VK daneben (§5.1b). Ohne diese Reihenfolge stünde
-  der Einkaufspreis auf der Kundenrechnung.
+  (`convert_purchase_inquiry_to_sales_quote`) schrieb bis 2026-11-25 den
+  **Einkaufspreis** ins flache Feld und legte den VK daneben (§5.1b). Neue
+  Positionen tragen den VK im flachen Feld; für alte Belege, die beide Felder
+  noch tragen, muss die Reihenfolge bleiben, sonst stünde der Einkaufspreis
+  auf der Kundenrechnung.
+- **Das AB-PDF rechnet den Zeilenbetrag aus derselben Quelle wie den Preis**
+  (`invoice_position_price`, seit 2026-11-25), nicht aus dem gespeicherten
+  `total_price`. Bei Angeboten aus der Einkaufsanfrage mit Varianten stand
+  dort Menge × EK; das PDF nannte bei 110 €/1000 einen Betrag zum EK und einen
+  zu kleinen Gesamtbetrag. Eine abgewählte Position (`approved: false`) zählt
+  wie in `calculate_item_total` nicht. Die gespeicherte AB-Summe rechnete
+  schon immer über die Variante; PDF und Summe stimmen jetzt überein.
 - **`unit_price` ist keine Preisquelle.** Das ist der Preis je **Stück**; als
   Rückfall hinter `price_per_1000` war er ein Faktor 1.000, und eine Rechnung
   über ein Tausendstel fällt vor dem Versand niemandem auf.

@@ -23,9 +23,12 @@ Context:
 This check:
     Je Angebotsposition der VK, der zum Kunden geht:
 
-    * Angebot aus einer Einkaufsanfrage (``purchase_inquiry_id``):
-      ``sales_price_per_1000`` - ``price_per_1000`` ist dort der EK (5.1b);
-    * sonst ``price_per_1000``.
+    * Angebot aus einer Einkaufsanfrage (``purchase_inquiry_id``), bis
+      2026-11-25 angelegt: ``sales_price_per_1000`` - ``price_per_1000`` war
+      dort der EK (5.1b). Steht dort nur noch der EK (Freigabe hat
+      ``sales_price_per_1000`` abgestreift), meldet das
+      ``pruefe_ea_angebote`` (Gruppe A), nicht dieses Skript;
+    * sonst ``price_per_1000`` - seit 2026-11-25 auch im Einkaufsweg der VK.
 
     Verglichen wird mit den RPT-Preisen der Position (`utils.rpt.ek_preise`,
     auf den Cent): denen an der Angebotsposition selbst (``rpt_infos``, seit
@@ -114,7 +117,10 @@ def anfrageposition(item: dict, anfragepositionen: list) -> dict | None:
 def kundenpreis(angebot: dict, item: dict) -> float:
     """Der VK der Angebotsposition, der zum Kunden geht."""
     if angebot.get("purchase_inquiry_id"):
-        return _zahl(item.get("sales_price_per_1000"))
+        if "sales_price_per_1000" in item:
+            return _zahl(item.get("sales_price_per_1000"))
+        if _gleich(item.get("price_per_1000"), item.get("purchase_price_per_1000")):
+            return 0.0  # der EK selbst - `pruefe_ea_angebote`, Gruppe A
     return _zahl(item.get("price_per_1000"))
 
 

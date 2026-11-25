@@ -39,7 +39,8 @@ def test_freigegebene_variante_je_1000():
 
 
 def test_verkaufspreis_statt_einkaufspreis():
-    """EA-Pfad: `price_per_1000` ist dort der EK, der VK steht daneben."""
+    """Altbestand aus dem EA-Pfad (bis 2026-11-25): `price_per_1000` ist dort
+    der EK, der VK steht daneben in `sales_price_per_1000`."""
     html = _ab_html({
         "article_name": "TEST Folie", "quantity": 5000, "unit_price": 0.12,
         "total_price": 600.0, "price_per_1000": 80.0, "sales_price_per_1000": 120.0,

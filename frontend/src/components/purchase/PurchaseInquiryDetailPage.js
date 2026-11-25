@@ -14,6 +14,7 @@ import AllCalcModal from './inquiry/AllCalcModal';
 import { loadCalcMappings, buildItemCalcDefaults } from './inquiry/calcUtils';
 import { generateVariants } from './inquiry/VariantsTable';
 import { bearbeitungsPositionen } from './inquiry/bearbeitungsPositionen';
+import { meldungOhneVerkaufspreis } from './inquiry/ohneVerkaufspreis';
 import { variantenZuStaffeln } from './inquiry/variantenZuStaffeln';
 import Versandprotokoll from '../shared/Versandprotokoll';
 
@@ -308,6 +309,10 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     try {
       const response = await apiClient.post(`/purchase-inquiries/${inquiryId}/convert-to-quote`);
       toast({ title: "Erfolg", description: `Angebot ${response.data.quote_number} erstellt` });
+      // Ohne Verkaufspreis steht die Position im Angebot auf 0 (nie der EK);
+      // freigeben und versenden geht erst, wenn er eingetragen ist.
+      const ohneVk = meldungOhneVerkaufspreis(response.data);
+      if (ohneVk) toast(ohneVk);
       navigate('/purchase/inquiries');
     } catch (error) {
       toast({ title: "Fehler", description: error.response?.data?.detail || "Angebot konnte nicht erstellt werden", variant: "destructive" });

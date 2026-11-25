@@ -395,7 +395,10 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
             )}
           </div>
           <div>
-            <p className="text-xs text-gray-600">Preis pro 1.000 Stk.</p>
+            {/* Der Verkaufspreis. Aus der Einkaufsanfrage kommt eine einfache
+                Position seit 2026-11-25 ohne ihn (0, nie der EK) - er wird hier
+                eingetragen; bis dahin sperrt der Server Freigabe, Versand und AB. */}
+            <p className="text-xs text-gray-600">Verkaufspreis/1000</p>
             {editing ? (
               <Input
                 type="number"
@@ -418,6 +421,11 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
               />
             ) : (
               <p className="font-semibold text-primary">{(item.price_per_1000 || 0).toFixed(2)} € / 1.000</p>
+            )}
+            {!item.is_stock_item && !(parseFloat((editing ? editItem : item)?.price_per_1000) > 0) && (
+              <p className="text-xs font-medium text-red-600 mt-1" data-testid={`quote-kein-vk-${index}`}>
+                Kein Verkaufspreis
+              </p>
             )}
           </div>
         </div>

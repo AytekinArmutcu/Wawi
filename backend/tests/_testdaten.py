@@ -255,7 +255,7 @@ class Testdaten:
                 "bestellung": self.lesen(f"/api/purchase-orders/{oid}"), "ab": ab}
 
     def lieferkette(self, kunde: dict | None = None, positionen: list | None = None,
-                    laufzettel: dict | None = None) -> dict:
+                    laufzettel: dict | None = None, angebot: dict | None = None) -> dict:
         """Die ganze Kette bis zum Lieferschein, wie im Betrieb:
 
         Angebot -> Freigabe -> Bestellung -> "bestellt" (legt die AB an) ->
@@ -266,9 +266,11 @@ class Testdaten:
 
         Die Positionen brauchen supplier_id (derselbe Lieferant fuer alle).
         `laufzettel` (Felder) legt einen Laufzettel zum Angebot an, bevor
-        bestellt wird - wie im ueblichen Ablauf.
+        bestellt wird - wie im ueblichen Ablauf. `angebot` nimmt ein schon
+        angelegtes Angebot im Entwurf (wie bei `bestellt`).
         """
-        vorgang = self.bestellt(kunde=kunde, positionen=positionen, laufzettel=laufzettel)
+        vorgang = self.bestellt(kunde=kunde, positionen=positionen, laufzettel=laufzettel,
+                                angebot=angebot)
         kunde, angebot, ab = vorgang["kunde"], vorgang["angebot"], vorgang["ab"]
         bestellung = vorgang["bestellung"]
         oid = bestellung["id"]
