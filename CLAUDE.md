@@ -438,7 +438,7 @@ Stückzahl, Preisgültigkeit 10 Tage) steht in §5.5i.
 
 **Aus der Verkaufsanfrage kommt kein Einkaufspreis als VK** (seit
 2026-11-25, §5.5g). Der Vorab-Dialog „Angebot erstellen“
-(`QuotePreCheckModal`) lässt das Pflichtfeld „Preis/1000“ leer; daneben steht
+(`QuotePreCheckModal`) lässt das Pflichtfeld „Verkaufspreis/1000“ leer; daneben steht
 nur als Hinweis „Letzter Einkaufspreis: 123,45 €/1000 (BEST-…, TT.MM.JJJJ)“
 aus der **jüngsten** RPT-Angabe mit Preis (`salesinquiry/letzterEinkauf`,
 `data-testid="precheck-letzter-ek-{index}"`). Der eingegebene VK geht
