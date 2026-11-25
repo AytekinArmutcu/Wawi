@@ -15,6 +15,13 @@ const EMPTY_ARTICLE = {
   translations: { en: { name: '' }, tr: { name: '' } }
 };
 
+/**
+ * Was das geladene Produkt trägt, aber beim Speichern der Stammdaten nicht
+ * mitgeht: die Artikel (eigene Wege: angehängt aus den Belegen, gelöscht über
+ * `DELETE /articles/{id}/variants/{variant_id}`) und die Systemfelder.
+ */
+export const NICHT_STAMMDATEN = ['variants', 'id', 'created_at', 'updated_at'];
+
 export default function useArticleDetail({ articleId, apiClient, toast, initialTab = 'details' }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -99,11 +106,29 @@ export default function useArticleDetail({ articleId, apiClient, toast, initialT
     }
   };
 
+  // Das Produkt neu vom Server holen, ohne den Bearbeiten-Modus zu verlassen
+  // (eine laufende Eingabe bleibt stehen).
+  const produktNachladen = async () => {
+    try {
+      const r = await apiClient.get(`/articles/${articleId}`);
+      setArticle(r.data);
+    } catch (e) {
+      console.error('Produkt konnte nicht neu geladen werden:', e);
+    }
+  };
+
   const saveArticle = async () => {
     setLoading(true);
     try {
+      // Die Stammdaten ohne die Artikel (seit 2026-11-25): ohne `variants`
+      // lässt der Server sie unberührt, ein inzwischen angelegter Artikel
+      // geht beim Speichern nicht mehr verloren. Weggelassen wird nur, was
+      // nicht zu den Stammdaten gehört - jedes andere fehlende Feld fiele
+      // serverseitig auf seine Vorgabe zurück (CLAUDE.md 5.15).
+      const stammdaten = { ...editForm };
+      NICHT_STAMMDATEN.forEach((feld) => { delete stammdaten[feld]; });
       const updateData = {
-        ...editForm, name: editForm.name || article?.name || '',
+        ...stammdaten, name: editForm.name || article?.name || '',
         supplier_id: editForm.supplier_id || null, product_group: editForm.product_group || null,
         article_text: editForm.article_text || null
       };
@@ -133,6 +158,13 @@ export default function useArticleDetail({ articleId, apiClient, toast, initialT
         else if (Array.isArray(d)) msg = d.map(e => e.msg || JSON.stringify(e)).join(', ');
         else if (typeof d === 'object') msg = d.msg || JSON.stringify(d);
       } else if (error.message) msg = error.message;
+      // Ohne `variants` gibt es beim Speichern kein 409 mehr; kommt doch eins
+      // (das Produkt hat sich inzwischen geändert), zeigt die Seite den
+      // aktuellen Stand. Die Eingaben im Formular bleiben stehen.
+      if (!isNewArticle && error.response?.status === 409) {
+        await produktNachladen();
+        msg += ' Das Produkt wurde neu geladen.';
+      }
       toast({ title: 'Fehler', description: msg, variant: 'destructive' });
     } finally { setLoading(false); }
   };
@@ -172,17 +204,29 @@ export default function useArticleDetail({ articleId, apiClient, toast, initialT
     }
   };
 
-  const deleteVariant = async (variantIndex) => {
+  // Einen Artikel löschen - über seine ID (seit 2026-11-25), nicht mehr über
+  // die Stelle in der geladenen Liste und ein ganzes Array per PUT.
+  const deleteVariant = async (variantId) => {
+    if (!variantId) {
+      // Altbestand ohne ID: über den Server nicht einzeln ansprechbar.
+      toast({ title: 'Fehler', description: 'Dieser Artikel hat keine ID und lässt sich hier nicht löschen.', variant: 'destructive' });
+      return;
+    }
     if (!(await confirm('Artikel wirklich löschen?'))) return;
     try {
-      const updatedVariants = article.variants.filter((_, i) => i !== variantIndex);
-      const r = await apiClient.put(`/articles/${articleId}`, { ...article, variants: updatedVariants });
-      // PUT antwortet mit { article, duplicate_variants_removed, message } -
-      // die Hülle als Produkt abgelegt, stand im Reiter „Keine Artikel".
-      setArticle(r.data.article || r.data);
+      const r = await apiClient.delete(`/articles/${articleId}/variants/${encodeURIComponent(variantId)}`);
+      setArticle(r.data.article);
       toast({ title: 'Erfolg', description: 'Artikel erfolgreich gelöscht' });
     } catch (error) {
-      toast({ title: 'Fehler', description: error.response?.data?.detail || 'Artikel konnte nicht gelöscht werden', variant: 'destructive' });
+      const status = error.response?.status;
+      let msg = error.response?.data?.detail || 'Artikel konnte nicht gelöscht werden';
+      // 404: schon weg; 409: Verweise oder inzwischen geänderte Nummer. In
+      // beiden Fällen zeigt die Seite danach den Stand des Servers.
+      if (status === 404 || status === 409) {
+        await produktNachladen();
+        if (status === 404) msg += ' Das Produkt wurde neu geladen.';
+      }
+      toast({ title: 'Fehler', description: msg, variant: 'destructive' });
     }
   };
 

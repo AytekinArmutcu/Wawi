@@ -12,7 +12,7 @@
  * inaktiv ist – sonst ließe sich eine bestehende Position nicht mehr
  * bearbeiten. Vorbild: `kundenAuswahl.waehlbareKunden`.
  *
- * `matchArticles` (shared/articleSearch) bleibt unverändert; gefiltert wird
+ * `sucheProdukte` (shared/articleSearch) filtert selbst nicht; gefiltert wird
  * vor dem Aufruf.
  */
 export const waehlbareProdukte = (articles, gewaehlteId = null) =>

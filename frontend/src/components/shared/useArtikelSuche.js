@@ -23,7 +23,7 @@ export const ARTIKELSUCHE_PAUSE_MS = 275;
  *   sagt es selbst, der Hinweis „Liste unvollständig“ von `apiClient` bleibt
  *   aus (`seitenweise: true`).
  *
- * Die Antwort hat die Form von `matchArticles`, je Produkt nur die treffenden
+ * Die Antwort hat die Form `[{ article, variants }]`, je Produkt nur die treffenden
  * Artikel und nur deren Kurzangaben (`id`, `article_number_7`, `name`,
  * `material`, `material_thickness`, `width`, `length`). Wer einen Treffer
  * übernimmt, lädt den vollen Artikel über `utils/produktAuswahl.ladeArtikel`.
