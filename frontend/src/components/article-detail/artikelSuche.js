@@ -162,8 +162,8 @@ export const suchwoerter = (begriff) =>
 
 /**
  * Die passenden Artikel als `{ variant, index }`. `index` ist die Stelle in
- * `article.variants` - Löschen arbeitet darüber, nicht über die Stelle in der
- * gefilterten Liste.
+ * `article.variants` (Zeilenschlüssel für Artikel ohne ID). Gelöscht wird seit
+ * 2026-11-25 über `variant.id`, nicht über eine Stelle.
  */
 export const filterArtikel = (variants, begriff, { schemaFuer = () => null, resolveProperty } = {}) => {
   const alle = (variants || []).map((variant, index) => ({ variant, index }));

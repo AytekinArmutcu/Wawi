@@ -408,30 +408,108 @@ async def get_article_history(article_id: str, variant_id: str = "", jahr: str =
     }
 
 
+#: Antwort von ``PUT /articles/{id}`` mit ``variants``, wenn sich das Produkt
+#: seit dem Lesen geaendert hat (seit 2026-11-25).
+ARTIKEL_INZWISCHEN_GEAENDERT = ("Das Produkt wurde inzwischen geändert, die mitgeschickten "
+                                "Artikel sind nicht mehr aktuell. Bitte die Seite neu laden.")
+
+
+class ArticleUpdate(ArticleCreate):
+    """Rumpf von ``PUT /articles/{id}``: wie ``ArticleCreate``, dazu
+    ``updated_at`` - der Stand des Produkts, gegen den der Aufrufer die
+    mitgeschickten ``variants`` gelesen hat (``GET /articles/{id}`` liefert
+    ihn, die Detailseite schickte ihn bis 2026-11-25 mit). Geschrieben wird
+    er nie; der Server setzt ``updated_at`` selbst."""
+    updated_at: Optional[datetime] = None
+
+
+def _zeitpunkt(wert):
+    """Ein ``updated_at`` als naive UTC-Zeit auf Millisekunden (so speichert
+    MongoDB), ``None`` wenn nicht lesbar."""
+    if isinstance(wert, str):
+        try:
+            wert = datetime.fromisoformat(wert.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(wert, datetime):
+        return None
+    if wert.tzinfo is not None:
+        wert = wert.astimezone(timezone.utc).replace(tzinfo=None)
+    return wert.replace(microsecond=wert.microsecond // 1000 * 1000)
+
+
 @router.put("/articles/{article_id}", response_model=dict)
-async def update_article(article_id: str, article_data: ArticleCreate, current_user: User = Depends(get_current_user)):
-    """Update an article"""
+async def update_article(article_id: str, article_data: ArticleUpdate, current_user: User = Depends(get_current_user)):
+    """Stammdaten eines Produkts setzen; die Artikel nur, wenn sie mitkommen.
+
+    Seit 2026-11-25 (CLAUDE.md 5.1a, 5.10):
+
+    * **Ohne** den Schluessel ``variants`` im Rumpf bleiben die Artikel
+      unberuehrt - so speichert die Detailseite. Ein gleichzeitig
+      angehaengter Artikel (``artikel_anhaengen``) bleibt erhalten. Alle
+      anderen Felder des Modells gelten weiter als ganz gesetzt: was fehlt,
+      faellt auf seine Vorgabe zurueck (CLAUDE.md 5.15, Warennummer).
+    * **Mit** ``variants`` (auch ``[]`` = alle entfernen) wie bisher -
+      Nummern, Verweise, Dubletten -, aber nur auf den gelesenen Stand, sonst
+      409 (:data:`ARTIKEL_INZWISCHEN_GEAENDERT`) ohne zu schreiben:
+
+      1. Kommt ``updated_at`` mit, muss es dem gespeicherten entsprechen.
+         Das deckt die Zeit zwischen dem Lesen beim Aufrufer und dieser
+         Anfrage ab: ``add-variant``, das Aendern einer Artikelnummer, das
+         Loeschen eines Artikels und jedes ``PUT`` setzen ``updated_at``.
+         Ein von ``auto_link_articles`` angehaengter Artikel setzt es
+         **nicht** - der ist verknuepft, sobald sein Beleg steht, und dann
+         sperrt die Verweispruefung (409 „lässt sich nicht löschen“).
+      2. Das Update traegt im Filter das ganze gelesene Array. Das deckt die
+         Zeit zwischen Lesen und Schreiben in dieser Anfrage ab, fuer jeden
+         Schreiber.
+    """
     db = get_db()
-    
+
     existing_article = await db.articles.find_one({"id": article_id})
     if not existing_article:
         raise HTTPException(status_code=404, detail="Article not found")
-    
-    update_data = article_data.dict()
+
+    mit_artikeln = "variants" in article_data.model_fields_set
+    stand = article_data.updated_at
+    update_data = article_data.dict(exclude={"updated_at"})
     update_data["updated_at"] = datetime.now(timezone.utc)
-    # Die Nummer eines bestehenden Artikels aendert nur der eigene Endpunkt
-    # (Doppelpruefung, offene Belege); neue Artikel werden geprueft.
-    await nummern_absichern(db, update_data.get("variants") or [],
-                            existing_article.get("variants") or [])
+    duplicate_info, entfernt = [], []
+    filter_ = {"id": article_id}
+    if not mit_artikeln:
+        update_data.pop("variants", None)
+    else:
+        # 1. Der Stand des Aufrufers. Ohne gespeichertes oder lesbares
+        # `updated_at` wird nicht verglichen: das Lesemodell setzt dann beim
+        # Abruf jedes Mal "jetzt" ein, der Vergleich schluege immer fehl.
+        gespeichert_am = _zeitpunkt(existing_article.get("updated_at"))
+        if stand is not None and gespeichert_am is not None \
+                and _zeitpunkt(stand) != gespeichert_am:
+            raise HTTPException(status_code=409, detail=ARTIKEL_INZWISCHEN_GEAENDERT)
+        gelesen = existing_article.get("variants")
+        # Die Nummer eines bestehenden Artikels aendert nur der eigene Endpunkt
+        # (Doppelpruefung, offene Belege); neue Artikel werden geprueft.
+        await nummern_absichern(db, update_data.get("variants") or [], gelesen or [])
 
-    # Fehlende und doppelte Varianten: nur ohne Verweise (409 sonst, nichts
-    # wird geschrieben). Auch ein leeres `variants` laeuft hier durch - es
-    # entfernt alle.
-    update_data["variants"], duplicate_info, entfernt = await _varianten_absichern(
-        db, article_id, existing_article.get("variants") or [],
-        update_data.get("variants") or [])
+        # Fehlende und doppelte Varianten: nur ohne Verweise (409 sonst, nichts
+        # wird geschrieben). Auch ein leeres `variants` laeuft hier durch - es
+        # entfernt alle.
+        update_data["variants"], duplicate_info, entfernt = await _varianten_absichern(
+            db, article_id, gelesen or [], update_data.get("variants") or [])
 
-    await db.articles.update_one({"id": article_id}, {"$set": update_data})
+        # 2. Nur auf den gelesenen Stand: das ganze Array muss noch gleich sein
+        # (Gleichheit eines Arrays vergleicht in MongoDB jedes Element samt
+        # Feldern und Reihenfolge). Ein inzwischen angehaengter, entfernter
+        # oder umnummerierter Artikel bricht die Bedingung, ebenso ein neu
+        # berechneter Fingerprint. Ein fehlendes oder `null`-Feld trifft
+        # `None`. Die Pruefungen oben laufen gegen genau diesen Stand.
+        filter_["variants"] = gelesen
+
+    ergebnis = await db.articles.update_one(filter_, {"$set": update_data})
+    if not ergebnis.matched_count:
+        if not await db.articles.find_one({"id": article_id}, {"_id": 1}):
+            raise HTTPException(status_code=404, detail="Article not found")
+        raise HTTPException(status_code=409, detail=ARTIKEL_INZWISCHEN_GEAENDERT)
     if entfernt:
         await gemerkte_nummern_entfernen(db, article_id, entfernt)
 
@@ -768,6 +846,72 @@ async def change_variant_number(article_id: str, variant_id: str, data: dict = B
             {"variant_id": variant_id}, {"$set": {"variant_number": neu}})
         nachgezogen[sammlung] = r.modified_count
     return {"article_number_7": neu, "vorher": alt, "nachgezogen": nachgezogen}
+
+
+@router.delete("/articles/{article_id}/variants/{variant_id}")
+async def delete_variant(article_id: str, variant_id: str,
+                         current_user: User = Depends(get_current_user)):
+    """Einen Artikel loeschen - ueber seine ID (seit 2026-11-25, CLAUDE.md 5.1a).
+
+    Nur Admin, wie das Loeschen eines Produkts (``DELETE /articles/{id}``,
+    ``bulk-delete``); der Waechter am Router verlangt ausserdem
+    ``can_delete_master_data``. Vorher lief es ueber ``PUT /articles/{id}``
+    mit dem ganzen Array, also mit dem Bearbeiten-Recht, und ein
+    inzwischen angehaengter Artikel ging dabei verloren.
+
+    * 404, wenn Produkt oder Artikel fehlen.
+    * 409, wenn etwas auf den Artikel zeigt - dieselbe Pruefung und Meldung
+      wie beim Entfernen ueber ``PUT`` (``verweise_auf_varianten`` mit den
+      gespeicherten Artikeln, ``_nicht_loeschbar``). Nichts wird geschrieben.
+    * Entfernt wird per ``$pull`` ueber die ID, nur solange der Artikel noch
+      die gelesene Nummer traegt (gegen sie liefen die Verweise auf die
+      Artikelnummer); ein gleichzeitig angehaengter anderer Artikel bleibt.
+      Danach gehen die gemerkten Kunden-Artikelnummern dazu.
+
+    Antwort ``{article, message}``: das Produkt mit seinen Artikeln danach.
+
+    **Bekannte Luecke:** Zwischen Verweispruefung und ``$pull`` kann ein
+    gleichzeitig gespeicherter Beleg genau diesen Artikel verknuepfen
+    (``auto_link_articles`` liest das Produkt, findet den Artikel ueber den
+    Fingerprint und schreibt die Position danach). Die Verweise liegen in
+    anderen Sammlungen, ohne Transaktion laesst sich das nicht schliessen -
+    dasselbe gilt fuer ``DELETE /articles/{id}``.
+    """
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    db = get_db()
+
+    produkt = await db.articles.find_one({"id": article_id}, {"_id": 0, "variants": 1})
+    if not produkt:
+        raise HTTPException(status_code=404, detail="Article not found")
+    gespeichert = [v for v in (produkt.get("variants") or []) if isinstance(v, dict)]
+    variante = next((v for v in gespeichert if v.get("id") == variant_id), None)
+    if not variante:
+        raise HTTPException(status_code=404, detail="Artikel nicht gefunden")
+
+    verweise = (await verweise_auf_varianten(db, article_id, [variant_id], gespeichert)).get(variant_id)
+    if verweise:
+        raise HTTPException(status_code=409, detail=_nicht_loeschbar(variante, verweise))
+
+    ergebnis = await db.articles.update_one(
+        {"id": article_id, "variants": {"$elemMatch": {
+            "id": variant_id, "article_number_7": variante.get("article_number_7")}}},
+        {"$pull": {"variants": {"id": variant_id}},
+         "$set": {"updated_at": datetime.now(timezone.utc)}},
+    )
+    if not ergebnis.matched_count:
+        jetzt = await db.articles.find_one(
+            {"id": article_id}, {"_id": 0, "variants": {"$elemMatch": {"id": variant_id}}})
+        if not jetzt or not jetzt.get("variants"):
+            raise HTTPException(status_code=404, detail="Artikel nicht gefunden")
+        # Die Nummer wurde gerade geaendert - die Verweise liefen gegen die alte.
+        raise HTTPException(status_code=409, detail="Die Artikelnummer wurde gerade geändert. "
+                                                    "Bitte neu laden und erneut löschen.")
+    await gemerkte_nummern_entfernen(db, article_id, [variant_id])
+
+    article = await db.articles.find_one({"id": article_id}, {"_id": 0})
+    return {"article": article,
+            "message": f"Artikel {artikel_bezeichnung(variante)} gelöscht"}
 
 
 @router.post("/articles/{article_id}/check-variant-duplicate")

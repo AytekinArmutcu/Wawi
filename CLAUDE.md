@@ -329,8 +329,19 @@ Bis 2026-08-16 filterte `InquiryPositionForm` trotz des Platzhalters
   `sales._auto_link_articles`, sobald das Produkt in Anfrage oder Angebot
   vorkommt. Bis 2026-10-12 legte die Oberfläche einen leeren „Standard“ an
   (ohne Nummer, ohne Spezifikation) — nicht wieder einführen.
-- **Gelöscht wird über die Stelle in `article.variants`**, nicht über die in
-  der Trefferliste: `filterArtikel` liefert `{ variant, index }`.
+- **Gelöscht wird ein Artikel über seine ID** (seit 2026-11-25):
+  `DELETE /articles/{id}/variants/{variant_id}` (nur Admin, wie das Produkt;
+  der Wächter verlangt `can_delete_master_data`), auch aus der gefilterten
+  Liste. Vorher über die Stelle in `article.variants` und ein ganzes Array per
+  `PUT` – dabei ging ein inzwischen angehängter Artikel verloren, und es reichte
+  das Bearbeiten-Recht. Über `PUT` mit `variants` reicht es weiterhin; die
+  Oberfläche geht diesen Weg nicht mehr. `filterArtikel` liefert weiter
+  `{ variant, index }`, `index` ist nur noch Zeilenschlüssel für Artikel ohne ID.
+- **Stammdaten speichern lässt die Artikel stehen** (seit 2026-11-25):
+  `useArticleDetail.saveArticle` schickt alles außer `NICHT_STAMMDATEN`
+  (`variants`, `id`, `created_at`, `updated_at`); ein `PUT` ohne `variants`
+  schreibt die Artikel nicht (§5.10). Die Seite schreibt nie mehr die
+  Artikelliste.
 - **Reiter „Historie“:** Den Artikel wählt man über `article-detail/ArtikelAuswahl`,
   ein durchsuchbares Feld mit derselben Suche. Jede Option zeigt Nummer, Maße,
   Material, Druck und Merkmale. Pfeiltasten wählen vor, Enter übernimmt,
@@ -353,11 +364,17 @@ Warennummer beim Drucken aus dem Produkt).
   `article_number`). `verweise_auf_varianten` und `verweise_auf_produkte`
   fragen je Sammlung **einmal**. Die gemerkten Kunden-Artikelnummern (§5.15)
   sperren nicht, sie gehen mit (`gemerkte_nummern_entfernen`).
-- **Artikel:** `PUT /articles/{id}` ohne eine gespeicherte Variante (über
-  ihre `id`) gibt **409**, wenn etwas auf sie zeigt – „Artikel 1234567 lässt
+- **Artikel:** `DELETE /articles/{id}/variants/{variant_id}` und
+  `PUT /articles/{id}` mit `variants` ohne eine gespeicherte Variante (über
+  ihre `id`) geben **409**, wenn etwas auf sie zeigt – „Artikel 1234567 lässt
   sich nicht löschen – er kommt vor in: 3 Angeboten, 1 Bestellung,
   Pickliste/Lagerbestand (2 Positionen).“ Geschrieben wird dann nichts. Die
   Oberfläche (`useArticleDetail.deleteVariant`) zeigt die Meldung im Toast.
+  Das `DELETE` entfernt per `$pull` über die ID, nur solange der Artikel die
+  gelesene Nummer trägt (sonst 409); ein gleichzeitig angehängter Artikel
+  bleibt. **Lücke:** verknüpft ein gleichzeitig gespeicherter Beleg genau
+  diesen Artikel zwischen Prüfung und `$pull`, zeigt er danach ins Leere –
+  wie beim Produkt, ohne Transaktion nicht zu schließen.
 - **Doppelte Varianten** (gleicher Fingerprint) legt `PUT` weiter zusammen,
   aber es bleibt **die mit Verweisen** (vorher immer die erste); zeigen
   Verweise auf zwei, 409 („lassen sich nicht zusammenlegen“).
@@ -4454,8 +4471,16 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
     Dublette verknüpfen (Neuberechnung über `find_duplicate_variant`). Vorher
     blieben von 12 gleichzeitigen Anlagen zum selben Produkt 2 übrig, und
     Positionen zeigten auf Artikel, die es nicht gab. Eine mitgebrachte Nummer
-    prüft `add-variant` jetzt auch nach dem Schreiben. `PUT /articles/{id}`
-    und `migrate-article-numbers` schreiben weiter das ganze Array.
+    prüft `add-variant` jetzt auch nach dem Schreiben.
+  - **`PUT /articles/{id}` ohne `variants`** lässt die Artikel unberührt (seit
+    2026-11-25; so speichert die Detailseite). **Mit `variants`** (auch `[]`)
+    wie bisher, aber nur auf den gelesenen Stand, sonst 409 „Das Produkt wurde
+    inzwischen geändert …“ ohne zu schreiben: ein mitgeschicktes `updated_at`
+    muss dem gespeicherten entsprechen (`add-variant`, Nummer ändern, Artikel
+    löschen und `PUT` setzen es; `auto_link_articles` nicht – dessen Artikel
+    sperrt die Verweisprüfung, sobald der Beleg steht), und das Update trägt
+    das ganze gelesene Array im Filter. `migrate-article-numbers` schreibt
+    weiter das ganze Array.
   - **Gemessen** (1.000 × 100 Artikel): Lookup 35–47 ms, 274 KB; Suche
     ~75 ms, ein einzelnes Zeichen („2“, 102.000 Treffer) ~0,5 s; Artikel per
     ID 4–8 ms. Je Produkt bleiben Laden und Anlegen bis etwa 10.000 Artikel
@@ -5249,8 +5274,9 @@ die Lieferscheinliste (`DeliveryNoteTab`) zeigt es weiter.
 | `customer_article_number` „Kunden-Artikelnummer“ | Angebotsposition (`QuoteItem`, `SalesQuoteItemCreate`) | freier Text, höchstens 60 Zeichen, außen bereinigt, leer → `None` (`models/sales.kunden_artikelnummer`) |
 
 - `PUT /articles/{id}` setzt das ganze Produkt: die Oberfläche schickt das
-  geladene Produkt samt Feld mit (`useArticleDetail`), wer die API direkt
-  ruft, ebenfalls – sonst ist die Warennummer danach leer.
+  geladene Produkt samt Feld mit (`useArticleDetail`, ohne die Artikel), wer
+  die API direkt ruft, ebenfalls – sonst ist die Warennummer danach leer. Nur
+  ein fehlendes `variants` heißt „Artikel unberührt“ (§5.10).
 - Die Kunden-Artikelnummer läuft mit der Position durch:
   `build_quote_item` (`_QUOTE_ITEM_COPIED_FIELDS`), `convert-to-confirmation`
   und `resolve_confirmation_items` kopieren die Angebotsposition ganz,
