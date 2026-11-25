@@ -2056,6 +2056,18 @@ mit der Einkaufsanfrage-Mail (`email_service._rpt_zeile_mail`); den Preis
 schreibt das PDF in der Belegsprache, die Mail wie bisher „30.00 €/1000“.
 Gedruckt werden die Angaben des bestellten Lieferanten und die ohne
 `supplier_id` (`utils/rpt.rpt_fuer_lieferant`), nie die eines anderen.
+Die Mail der Einkaufsanfrage baut die Zeile ebenso nur aus RPT-Angaben,
+nie aus `date`/`quantity`/`sales_price_per_1000` der Position (§5.9c).
+**Der RPT-Preis ist immer ein Einkaufspreis, nie ein VK** (seit 2026-11-25).
+Der Bestellimport der Verkaufsanfrage nimmt nur `purchase_price_per_1000` der
+alten Bestellposition (`InquiryFormHelpers.rptPreisAusBestellung`); fehlt er,
+bleibt der Preis leer (gespeichert 0, die Zeile nennt dann nur Nummer, Datum
+und Menge). Vorher fiel er auf `price_per_1000` zurück – an jeder Bestellung
+der VK. Offen: die Verkaufsanfrage hat kein VK-Feld, ihr `price_per_1000`
+spiegelt den Preis der ersten RPT-Angabe (`useSalesInquiries.updateRptInfo`,
+Speichern) und landet über `convert-to-quote` als VK im Angebot. Altbestand
+mit Kundenbetrag an der Bestellposition findet
+`python -m scripts.pruefe_bestellbetraege` (liest nur).
 „RPT“ bleibt in allen Sprachen.
 
 - **Weg:** `rpt_infos: List[RptInfo]` an `QuoteItem` (und an
@@ -4337,6 +4349,16 @@ ederiz.“ / „İyi çalışmalar“.
 - **Einkaufsanfrage – geblieben:** die Positionsliste mit RPT-Zeilen, Staffeln,
   Druckdaten-Namen (nur die mitgeschickten), Positionsnotizen und den
   Anmerkungen der Anfrage, unverändert. Nur Rahmen, Texte und Signatur sind neu.
+- **Die RPT-Zeile entsteht nur aus RPT-Angaben** (seit 2026-11-25): aus
+  `rpt_infos`, ohne sie nur aus den `rpt_`-Einzelfeldern des Altbestands
+  (`email_service._rpt_altfelder`), nie aus Feldern der Kundenseite. Vorher
+  las der Rückfall `order_number`, `date`, `quantity` und
+  `sales_price_per_1000` der Position – Tagesdatum, Anfragemenge und
+  **Verkaufspreis** –, und jede Anfrage ohne RPT-Angabe (Nachbestellen mit
+  Festpreis, Verkaufsanfrage ohne RPT) zeigte dem Lieferanten „25.11.2026 –
+  10.000 – 100.00 €/1000“. Ebenso trägt eine Bestellposition ohne EK den
+  Betrag 0, nie VK × Menge (`convert-to-purchase-order` über
+  `bestellposition_betrag`). `tests/test_lieferantenmail_ohne_vk.py`.
 - **Die Materialzeile nennt den Verbund** (seit 2026-11-25): „LDPE 50 µ,
   glänzend + PET 12 µ“ in Hauptzeile und jeder Alternative, dieselbe
   Reihenfolge wie die PDFs (`pdf_service._material_text`: Optik am

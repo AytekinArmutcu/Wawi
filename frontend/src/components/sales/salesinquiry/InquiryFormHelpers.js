@@ -285,3 +285,19 @@ function computeWeight(pos, articleName, weightRules) {
     lengthAdjustmentName,
   };
 }
+
+/**
+ * Der Preis je 1.000 einer RPT-Angabe aus dem Bestellimport (seit 2026-11-25).
+ *
+ * **Nur der Einkaufspreis** der alten Bestellposition
+ * (`purchase_price_per_1000`). Die RPT-Angabe geht an den Lieferanten
+ * (Mail der Einkaufsanfrage, Bestell-PDF, CLAUDE.md §5.5g); `price_per_1000`
+ * ist an jeder Bestellung der **Verkaufspreis** (Angebot → Bestellung,
+ * Einkaufsanfrage → Bestellung, Schnellanlage). Vorher fiel der Import ohne
+ * EK auf ihn zurück, und der Lieferant las den Kundenpreis als „letzten
+ * Preis“. Ohne EK bleibt der Preis leer; Nummer, Datum und Menge bleiben.
+ */
+export function rptPreisAusBestellung(poItem) {
+  const ek = parseFloat(poItem?.purchase_price_per_1000);
+  return ek > 0 ? ek : '';
+}
