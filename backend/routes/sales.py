@@ -3,8 +3,8 @@ Sales Routes für das ERP-System
 Enthält: Sales Inquiries, Sales Quotes, Sales Folders, Quote Folders, Running Sheets, Order Confirmations
 """
 from fastapi import APIRouter, HTTPException, Depends, Body, Response
-from pydantic import ValidationError
-from typing import List
+from pydantic import BaseModel, Field, ValidationError
+from typing import Annotated, List, Optional
 from datetime import datetime, timezone
 import uuid
 
@@ -64,6 +64,7 @@ from utils.pricing import (bestellposition_betrag, bestellsumme, calculate_item_
                           frachtbetrag, klischee_fuer_bestellung, recalculate_totals)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 from utils.liefertermine import kopffelder_der_termine
+from utils.rpt import ohne_ek_preis
 # Laufzettel-PDF: HTML und Dateiname stehen dort, weil auch die Pickliste
 # (`routes/logistics.py`) den Laufzettel darueber baut (CLAUDE.md 5.13).
 from .helpers.laufzettel_pdf import (
@@ -2030,24 +2031,67 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
 # SALES INQUIRY CONVERSION ROUTES
 # ============================================================================
 
+class AngebotsPreis(BaseModel):
+    """Der Verkaufspreis je 1.000, den der Vorab-Dialog fuer eine Position
+    der Anfrage ausdruecklich mitschickt."""
+    position_number: int
+    price_per_1000: Annotated[float, Field(ge=0)]
+
+
+class AngebotAusAnfrage(BaseModel):
+    """Rumpf von ``convert-to-quote`` - optional, aeltere Aufrufer schicken
+    keinen."""
+    items: List[AngebotsPreis] = []
+
+
+def _ausdrueckliche_preise(anfragepositionen: list, rumpf) -> dict:
+    """``{Positionsnummer: VK}`` aus dem Rumpf. Eine Nummer, die es in der
+    Anfrage nicht oder mehrfach gibt, ist ein 422 - der Preis gehoerte sonst
+    zu keiner oder zur falschen Position."""
+    if rumpf is None or not rumpf.items:
+        return {}
+    nummern = [p.get("position_number") for p in anfragepositionen]
+    preise = {}
+    for eintrag in rumpf.items:
+        anzahl = nummern.count(eintrag.position_number)
+        if anzahl != 1:
+            raise HTTPException(status_code=422, detail=(
+                f"Position {eintrag.position_number} gibt es in der Anfrage "
+                + ("nicht." if anzahl == 0 else "mehrfach - der Preis laesst sich nicht zuordnen.")))
+        preise[eintrag.position_number] = float(eintrag.price_per_1000)
+    return preise
+
+
 @router.post("/sales-inquiries/{inquiry_id}/convert-to-quote")
-async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends(get_current_user)):
-    """Convert a sales inquiry to a sales quote"""
+async def convert_inquiry_to_quote(inquiry_id: str, rumpf: Optional[AngebotAusAnfrage] = Body(None),
+                                   current_user: User = Depends(get_current_user)):
+    """Convert a sales inquiry to a sales quote.
+
+    **Aus der Verkaufsanfrage kommt kein Einkaufspreis als VK** (seit
+    2026-11-25, CLAUDE.md 5.1b): Der Preis einer Position ist der, den der
+    Aufrufer im Rumpf ausdruecklich mitschickt (Vorab-Dialog). Ohne ihn gilt
+    der gespeicherte Positionspreis nur, wenn er keinem RPT-Preis der Position
+    gleicht (`utils.rpt.ohne_ek_preis`) - sonst bleibt der Angebotspreis 0.
+    """
     import uuid as uuid_module
-    
+
     db = get_db()
     inquiry = await db.sales_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
     if not inquiry:
         raise HTTPException(status_code=404, detail="Sales inquiry not found")
-    
+    ausdruecklich = _ausdrueckliche_preise(inquiry.get("items") or [], rumpf)
+
     quote_number = await generate_quote_number()
-    
+
     # Transform inquiry items to quote items (each position = 1 quote position)
     quote_items = []
     supplier_cache = {}
     for item in inquiry.get("items", []):
+        nummer = item.get("position_number")
+        preis = (ausdruecklich[nummer] if nummer in ausdruecklich
+                 else ohne_ek_preis(item.get("price_per_1000"), item))
         quote_items.append(await build_quote_item(
-            db, item,
+            db, {**item, "price_per_1000": preis},
             position_number=item.get("position_number", len(quote_items) + 1),
             supplier_cache=supplier_cache,
         ))
@@ -2112,7 +2156,10 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
             "order_number": item.get("order_number"),
             "date": item.get("date"),
             "quantity": item.get("quantity", 0),
-            "sales_price_per_1000": item.get("price_per_1000", 0) or 0,  # Map price_per_1000 to sales_price_per_1000
+            # Der VK der Anfrage - aber nie der Preis einer RPT-Angabe: der
+            # ist ein Einkaufspreis und bleibt in `rpt_infos` (CLAUDE.md
+            # 5.5g, seit 2026-11-25).
+            "sales_price_per_1000": ohne_ek_preis(item.get("price_per_1000"), item),
             "supplier_id": item.get("supplier_id"),
             "supplier_name": item.get("supplier_name"),
             "purchase_price_per_1000": None,

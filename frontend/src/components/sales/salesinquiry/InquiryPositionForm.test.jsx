@@ -55,7 +55,7 @@ const client = ({ produktA } = {}) => ({
   }),
 });
 
-const Formular = ({ apiClient, start = {} }) => {
+const Formular = ({ apiClient, start = {}, rpt = false }) => {
   const toast = vi.fn();
   const { produkte, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast);
   const [position, setPosition] = useState({ position_number: 1, article_id: '', staffed_prices: [], ...start });
@@ -73,7 +73,9 @@ const Formular = ({ apiClient, start = {} }) => {
         showArticleDropdown={produktListe} onShowArticleDropdown={setProduktListe}
         variantSearchTerm={artikelText} onVariantSearchTermChange={setArtikelText}
         showVariantDropdown={artikelListe} onShowVariantDropdown={setArtikelListe}
-        showOrderImport={false}
+        showOrderImport={rpt}
+        poSearch={{ term: '', results: [], onSearch: () => {}, onShowDropdown: () => {}, onSelect: () => {} }}
+        onUpdateRptInfo={() => {}} onAddRptInfo={() => {}} onRemoveRptInfo={() => {}}
         apiClient={apiClient} toast={toast}
         onUpdate={(feld, wert) => setPosition((p) => ({ ...p, [feld]: wert }))}
         onPatchPosition={(patch) => setPosition((p) => ({ ...p, ...patch }))}
@@ -151,5 +153,14 @@ describe('InquiryPositionForm – Produktauswahl ohne alle Artikel', () => {
     fireEvent.focus(artikel);
     expect(screen.getByText('1000002')).toBeInTheDocument();
     expect(pfade(apiClient).filter((p) => p === '/articles/a')).toHaveLength(1);
+  });
+});
+
+describe('InquiryPositionForm – RPT-Angabe', () => {
+  it('heißt „Letzter Einkaufspreis/1000 (€)“ und geht an den Lieferanten (seit 2026-11-25)', () => {
+    render(<Formular apiClient={client()} rpt start={{ rpt_infos: [{ id: 'r1', price_per_1000: 123.45 }] }} />);
+    expect(screen.getByText('Letzter Einkaufspreis/1000 (€)')).toBeInTheDocument();
+    expect(screen.getByText('Geht an den Lieferanten, nicht ins Angebot.')).toBeInTheDocument();
+    expect(screen.queryByText('Preis/1000 (€)')).toBeNull();
   });
 });

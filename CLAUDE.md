@@ -436,6 +436,19 @@ Vier Wege führen zu einem `sales_quote` — drei Konvertierungen und seit
 Das PDF des Angebots (Aufbau, Materialalternativen, Versandkosten je
 Stückzahl, Preisgültigkeit 10 Tage) steht in §5.5i.
 
+**Aus der Verkaufsanfrage kommt kein Einkaufspreis als VK** (seit
+2026-11-25, §5.5g). Der Vorab-Dialog „Angebot erstellen“
+(`QuotePreCheckModal`) lässt das Pflichtfeld „Preis/1000“ leer; daneben steht
+nur als Hinweis „Letzter Einkaufspreis: 123,45 €/1000 (BEST-…, TT.MM.JJJJ)“
+aus der **jüngsten** RPT-Angabe mit Preis (`salesinquiry/letzterEinkauf`,
+`data-testid="precheck-letzter-ek-{index}"`). Der eingegebene VK geht
+ausdrücklich im Rumpf mit (`{"items": [{"position_number", "price_per_1000"}]}`,
+eine unbekannte oder doppelte Nummer ist 422) und gilt immer. Ohne Rumpf nimmt
+`convert-to-quote` den gespeicherten Positionspreis nur, wenn er keinem
+RPT-Preis gleicht (`utils/rpt.ohne_ek_preis`), sonst 0. Vorher belegte der
+Dialog das Feld mit dem RPT-Preis vor, und wer ihn nicht überschrieb, bot
+zum Einkaufspreis an.
+
 Die Varianten der Einkaufsanfrage (je Material und Staffel, mit Lieferant und EK),
 die der Hauptweg ins Angebot mitbringt, folgen beim Speichern ihren Staffeln
 (`purchase/inquiry/variantenZuStaffeln`, seit 2026-10-13): eine gestrichene
@@ -2063,12 +2076,43 @@ Der Bestellimport der Verkaufsanfrage nimmt nur `purchase_price_per_1000` der
 alten Bestellposition (`InquiryFormHelpers.rptPreisAusBestellung`); fehlt er,
 bleibt der Preis leer (gespeichert 0, die Zeile nennt dann nur Nummer, Datum
 und Menge). Vorher fiel er auf `price_per_1000` zurück – an jeder Bestellung
-der VK. Offen: die Verkaufsanfrage hat kein VK-Feld, ihr `price_per_1000`
-spiegelt den Preis der ersten RPT-Angabe (`useSalesInquiries.updateRptInfo`,
-Speichern) und landet über `convert-to-quote` als VK im Angebot. Altbestand
-mit Kundenbetrag an der Bestellposition findet
+der VK. Altbestand mit Kundenbetrag an der Bestellposition findet
 `python -m scripts.pruefe_bestellbetraege` (liest nur).
 „RPT“ bleibt in allen Sprachen.
+
+**Der RPT-Preis wird auch nie zum Kundenpreis** (seit 2026-11-25). Die
+Verkaufsanfrage hat kein VK-Feld. Bis dahin spiegelte ihr Formular den Preis
+der ersten RPT-Angabe in `price_per_1000` der Position (`updateRptInfo`,
+Speichern; der Bestellimport setzte EK oder VK der alten Bestellung). Daraus
+wurde der VK des Angebots (`convert-to-quote`, der Vorab-Dialog belegte sein
+Pflichtfeld damit vor) und der `sales_price_per_1000` der Einkaufsanfrage
+(`convert-to-purchase`). Von dort ging er über „Einkaufsanfrage → Angebot“
+an die Angebotsposition und, weil `invoice_position_price` dieses Feld vor
+`price_per_1000` liest, auf die Rechnung (API-Nachweis:
+`test_ek_nicht_als_vk.py::test_kette_…`).
+- **Regel** `utils/rpt.ohne_ek_preis` (gespiegelt in
+  `frontend/src/utils/rptPreis.js`): ein Preis, der auf den Cent dem einer
+  RPT-Angabe der Position gleicht, ist kein VK (0). Altformat ohne
+  `rpt_infos`, aber mit `order_number` an der Position: dort *ist*
+  `price_per_1000` der RPT-Preis. Angewandt in `convert-to-quote` (ohne
+  ausdrücklichen Preis), `convert-to-purchase` und „Einkaufsanfrage →
+  Angebot“ (gegen die Angaben der Einkaufs- **und** der Verkaufsposition),
+  im Browser in `bearbeitungsPositionen` (VK der Einkaufsanfrage) und beim
+  Laden einer Verkaufsanfrage zum Bearbeiten.
+- **Eng, damit nichts verloren geht:** Ein Preis, der von jedem RPT-Preis
+  abweicht, bleibt VK – vor allem der, den der Vorab-Dialog an der Anfrage
+  ablegt. Fällt ein echter VK zufällig auf den Cent auf einen RPT-Preis, gilt
+  er nur noch, wo er ausdrücklich mitkommt (Rumpf von `convert-to-quote`).
+- **Das Formular** schreibt den RPT-Preis nicht mehr in die Position; der
+  Bestellimport setzt keinen Positionspreis. Das Preisfeld heißt „Letzter
+  Einkaufspreis/1000 (€)“ mit dem Hinweis „Geht an den Lieferanten, nicht ins
+  Angebot.“ (Formular, Detailseite, Einkaufsanfrage).
+- „Einkaufsanfrage → Bestellung“ (`convert-to-order`) ist unverändert: der Weg
+  gilt nur fürs eigene Lager, ein Kundenpreis entsteht dort nicht.
+- Altbestand: `python -m scripts.pruefe_ek_als_vk` (liest nur) listet Angebote,
+  deren VK einem RPT-Preis gleicht, mit AB, Rechnung und Versand. Tests:
+  `test_ek_nicht_als_vk.py` (samt Spiegel über Node),
+  `test_pruefe_ek_als_vk.py`, Vitest `salesinquiry/ekNichtAlsVk.test.jsx`.
 
 - **Weg:** `rpt_infos: List[RptInfo]` an `QuoteItem` (und an
   `SalesQuoteItemCreate`, damit Duplizieren und die Kopie für eine neue

@@ -54,6 +54,7 @@ from .helpers import (
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
 )
+from utils.rpt import ohne_ek_preis
 from utils.pricing import (bestellsumme, bestellsummen, sum_cliche, recalculate_totals,
                            effective_quantity)
 from utils.format import komma_text
@@ -2864,7 +2865,13 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
         quantity = item.get("quantity", 0)
         # Bestellungen: EK als Basis-Preis verwenden
         ek_price = item.get("purchase_price_per_1000") or 0
-        vk_price = item.get("sales_price_per_1000", 0) or 0
+        anfrage_pos = _anfrageposition(item, (sales_inquiry or {}).get("items") or [])
+        # Der VK der Einkaufsanfrage - nie der Preis einer RPT-Angabe. Bis
+        # 2026-11-25 schrieb `convert-to-purchase` den RPT-Preis der
+        # Verkaufsanfrage hierher, und `invoice_position_price` liest
+        # `sales_price_per_1000` vor `price_per_1000`: der Einkaufspreis der
+        # letzten Bestellung landete auf der Rechnung (CLAUDE.md 5.5g).
+        vk_price = ohne_ek_preis(item.get("sales_price_per_1000"), item, anfrage_pos)
         price_per_1000 = ek_price if ek_price else vk_price
         # Calculate unit_price (price per piece = price_per_1000 / 1000)
         unit_price = price_per_1000 / 1000 if price_per_1000 else 0
@@ -2907,7 +2914,7 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
             # kommen sie wie in der Anfrage-Mail aus der Verkaufsanfrage.
             "notes": item.get("notes"),
             "rpt_infos": item.get("rpt_infos") or (
-                _anfrageposition(item, (sales_inquiry or {}).get("items") or []) or {}
+                anfrage_pos or {}
             ).get("rpt_infos") or [],
             "purchase_price_per_1000": ek_price or item.get("purchase_price_per_1000"),
             "sales_price_per_1000": vk_price,

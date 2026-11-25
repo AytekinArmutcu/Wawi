@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { createEmptyPosition, calculateWeight, rptPreisAusBestellung } from './InquiryFormHelpers';
 import { findDuplicatePosition } from '../../../utils/itemFingerprint';
+import { ohneEkPreis } from '../../../utils/rptPreis';
 import { useCreatorFilters } from '../../shared/useCreatorFilters';
 
 import { useConfirm } from '../../../hooks/useConfirm';
@@ -139,6 +140,10 @@ export default function useSalesInquiries({ apiClient, toast }) {
       setSelectedFolderForNewInquiry(inquiry.folder_id || '');
       const transformedItems = (inquiry.items || []).map(item => ({
         ...item,
+        // Ein Positionspreis, der dem Preis einer RPT-Angabe gleicht, ist
+        // der alte Spiegel des Einkaufspreises (bis 2026-11-25) - weg damit,
+        // sonst bliebe er nach einer Korrektur der RPT-Angabe als VK stehen.
+        price_per_1000: ohneEkPreis(item.price_per_1000, item) || '',
         rpt_infos: item.rpt_infos && item.rpt_infos.length > 0
           ? item.rpt_infos.map(rpt => ({
               id: rpt.id || Date.now().toString() + Math.random(),
@@ -287,7 +292,9 @@ export default function useSalesInquiries({ apiClient, toast }) {
       if (field === 'order_number') updated[positionIndex].order_number = value;
       if (field === 'date') updated[positionIndex].date = value;
       if (field === 'quantity') updated[positionIndex].quantity = value;
-      if (field === 'price_per_1000') updated[positionIndex].price_per_1000 = value;
+      // Der Preis bleibt in der RPT-Angabe: er ist ein Einkaufspreis und
+      // wurde bis 2026-11-25 hier zum Positionspreis - daraus machten
+      // Angebot und Einkaufsanfrage den VK (CLAUDE.md §5.5g).
       if (field === 'supplier_id') updated[positionIndex].supplier_id = value;
       if (field === 'supplier_name') updated[positionIndex].supplier_name = value;
     }
@@ -438,7 +445,9 @@ export default function useSalesInquiries({ apiClient, toast }) {
         updatedPositions.push({
           position_number: updatedPositions.length + 1, rpt_infos: [newRptInfo],
           order_number: selectedPurchaseOrder.order_number, date: poDate,
-          quantity: poItem.quantity || '', price_per_1000: poItem.purchase_price_per_1000 || poItem.price_per_1000 || '',
+          // Kein Positionspreis aus der alten Bestellung: ihr EK steht in der
+          // RPT-Angabe, ihr VK galt für einen früheren Auftrag (seit 2026-11-25).
+          quantity: poItem.quantity || '', price_per_1000: '',
           article_id: poItem.article_id || '', article_name: poItem.article_name || '',
           variant_id: poItem.variant_id || '', variant_number: poItem.variant_number || '',
           supplier_id: poItem.supplier_id || '', supplier_name: poItem.supplier_name || '',
@@ -514,7 +523,9 @@ export default function useSalesInquiries({ apiClient, toast }) {
             order_number: firstRpt.order_number || pos.order_number || null,
             date: firstRpt.date || pos.date || null,
             quantity: parseInt(pos.staffed_prices?.[0]?.quantity) || parseInt(firstRpt.quantity || pos.quantity) || 0,
-            price_per_1000: parseFloat(firstRpt.price_per_1000 || pos.price_per_1000) || 0,
+            // Nur der Positionspreis, nie der der RPT-Angabe: der ist ein
+            // Einkaufspreis und bleibt in `rpt_infos` (seit 2026-11-25).
+            price_per_1000: parseFloat(pos.price_per_1000) || 0,
             rpt_infos: (pos.rpt_infos || []).map(rpt => ({ order_number: rpt.order_number || null, date: rpt.date || null, quantity: parseInt(rpt.quantity) || 0, price_per_1000: parseFloat(rpt.price_per_1000) || 0, supplier_id: rpt.supplier_id || null, supplier_name: rpt.supplier_name || null })),
             article_id: pos.article_id, article_name: pos.article_name || '',
             variant_id: pos.variant_id || null, variant_number: pos.variant_number || null,

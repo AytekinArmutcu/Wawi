@@ -171,8 +171,10 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         position_number: item.position_number, order_number: item.order_number, date: item.date,
         // `price_per_1000` ist hier der VK (`bearbeitungsPositionen`): der der
         // Verkaufsanfrage, ohne sie der der Einkaufsanfrage. Vorher las das nur
-        // die Verkaufsanfrage, ohne sie ging 0 an den Server.
-        quantity: item.quantity || 0, sales_price_per_1000: item.price_per_1000 || item.sales_price_per_1000 || 0,
+        // die Verkaufsanfrage, ohne sie ging 0 an den Server. Kein Rückfall
+        // auf `sales_price_per_1000`: `bearbeitungsPositionen` hat es schon
+        // geprüft, roh kann es der RPT-Preis sein (seit 2026-11-25).
+        quantity: item.quantity || 0, sales_price_per_1000: item.price_per_1000 || 0,
         purchase_price_per_1000: item.purchase_price_per_1000 ? parseFloat(item.purchase_price_per_1000) : null,
         article_id: item.article_id || "unknown", article_name: item.article_name || "Unbekannt",
         variant_id: item.variant_id, variant_number: item.variant_number,

@@ -63,6 +63,8 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Mail der Einkaufsanfrage zeigt dem Lieferanten nie den Verkaufspreis; Bestellposition ohne EK nicht mit VK-Betrag – 2026-11-25
 - Bestellimport in die Verkaufsanfrage: RPT-Preis nur aus dem Einkaufspreis – 2026-11-25
 - Prüfskript für Bestellbeträge: `pruefe_bestellbetraege` – 2026-11-25
+- Der Preis der letzten Bestellung wird nie zum Verkaufspreis – 2026-11-25
+- Prüfskript: Angebote zum Einkaufspreis – `pruefe_ek_als_vk` – 2026-11-25
 
 ## Oktober 2026
 
