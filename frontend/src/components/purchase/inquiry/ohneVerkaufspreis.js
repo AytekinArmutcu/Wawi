@@ -1,3 +1,5 @@
+import { hatRecht } from '../../../utils/sessionUser';
+
 /**
  * Meldung nach „Einkaufsanfrage → Angebot“, wenn Positionen keinen
  * Verkaufspreis haben (seit 2026-11-25, CLAUDE.md §5.1b).
@@ -19,4 +21,15 @@ export function meldungOhneVerkaufspreis(antwort) {
     variant: 'destructive',
     duration: 10000,
   };
+}
+
+/**
+ * Wohin es nach „Einkaufsanfrage → Angebot“ geht (seit 2026-11-26): in das
+ * neue Angebot, dort trägt man den Verkaufspreis ein. Ohne Leserecht auf den
+ * Verkauf (`can_view_sales`) leitete `ProtectedRoute` auf das Dashboard um –
+ * dann bleibt man bei der Einkaufsanfrage (`null`).
+ */
+export function zielNachUmwandlung(antwort, user) {
+  if (!antwort?.quote_id || !hatRecht(user, 'can_view_sales')) return null;
+  return `/sales/quotes/${antwort.quote_id}`;
 }

@@ -68,14 +68,16 @@ def test_positionsnummern():
     assert positionen_ohne_verkaufspreis(items) == [2, 3]
 
 
-def test_nur_angebote_aus_der_einkaufsanfrage_sind_gesperrt():
+def test_angebote_aus_der_einkaufsanfrage_sind_gesperrt():
+    """Seit 2026-11-26 gilt das fuer jedes Angebot
+    (`test_angebot_ohne_vk_gesperrt.py`); bis dahin nur fuer diese."""
     from fastapi import HTTPException
     from routes.sales import assert_verkaufspreise
     items = [{"position_number": 1, "price_per_1000": 0}]
-    assert_verkaufspreise({"items": items}, "Die Freigabe")   # anderer Weg: nur Warnung
-    with pytest.raises(HTTPException) as fehler:
-        assert_verkaufspreise({"purchase_inquiry_id": "ea", "items": items}, "Die Freigabe")
-    assert fehler.value.status_code == 409 and "Position 1" in fehler.value.detail
+    for angebot in ({"purchase_inquiry_id": "ea", "items": items}, {"items": items}):
+        with pytest.raises(HTTPException) as fehler:
+            assert_verkaufspreise(angebot, "Die Freigabe")
+        assert fehler.value.status_code == 409 and "Position 1" in fehler.value.detail
 
 
 def test_reihenfolge_in_den_endpunkten():

@@ -164,3 +164,46 @@ def test_funde_und_nichts_geschrieben():
     assert "geheim@alpha" not in text and "Maria" not in text, "nur Kundennummer und Firma"
     for legitim in ("ANG-1 ", "ANG-2 ", "ANG-3 ", "ANG-4 ", "AB-2026-00003"):
         assert legitim not in text, legitim
+
+
+def test_gruppe_c_ohne_verkaufspreis_alle_wege():
+    """Seit 2026-11-26: Angebote jedes Weges, die raus sind (oder eine AB
+    haben), und ABs mit einer Position ohne Verkaufspreis."""
+    angebote = [
+        {"id": "c1", "quote_number": "ANG-20", "status": "approved", "customer_id": "k1",
+         "items": [{"position_number": 1, "quantity": 1000, "price_per_1000": VK},
+                   {"position_number": 2, "quantity": 1000, "price_per_1000": 0}]},
+        # freigegebene Staffel ohne VK, die andere hat einen
+        {"id": "c2", "quote_number": "ANG-21", "status": "sent", "customer_id": "k1",
+         "items": [{"position_number": 1, "quantity": 10000, "selected_quantity": 20000,
+                    "price_per_1000": VK, "variants": [
+                        {"quantity": 10000, "is_base": True, "selected_vk_per_1000": VK},
+                        {"quantity": 20000}]}]},
+        # nicht gelistet: Entwurf, Lagerware, abgewaehlt, zusammengefuehrt
+        {"id": "c3", "quote_number": "ANG-22", "status": "draft", "customer_id": "k1",
+         "items": [{"position_number": 1, "quantity": 1000, "price_per_1000": 0}]},
+        {"id": "c4", "quote_number": "ANG-23", "status": "approved", "customer_id": "k1",
+         "items": [{"position_number": 1, "quantity": 1000, "price_per_1000": 0, "is_stock_item": True},
+                   {"position_number": 2, "quantity": 1000, "price_per_1000": 0, "approved": False}]},
+        {"id": "c5", "quote_number": "ANG-24", "status": "merged", "customer_id": "k1",
+         "items": [{"position_number": 1, "quantity": 1000, "price_per_1000": 0}]},
+    ]
+    abs_ = [{"id": "cab", "confirmation_number": "AB-2026-00030", "status": "confirmed",
+             "customer_id": "k1", "items": [{"position_number": 1, "quantity": 1000, "price_per_1000": 0}]}]
+
+    async def ablauf(db):
+        await db.customers.insert_many(copy.deepcopy(KUNDEN))
+        await db.sales_quotes.insert_many(copy.deepcopy(angebote))
+        await db.order_confirmations.insert_many(copy.deepcopy(abs_))
+        vorher = await _stand(db)
+        ergebnis = await pruefen(db, ausgabe=lambda *_: None)
+        assert await _stand(db) == vorher
+        return ergebnis
+
+    ergebnis = _mit_db(ablauf)
+    c = {z["beleg"]: z for z in ergebnis["C"]}
+    assert sorted(c) == ["AB-2026-00030", "ANG-20", "ANG-21"]
+    assert c["ANG-20"]["positionen"] == [2] and c["ANG-20"]["hinweise"] == ["freigegeben"]
+    assert c["ANG-21"]["positionen"] == [1] and c["ANG-21"]["hinweise"] == ["versendet"]
+    assert c["AB-2026-00030"]["art"] == "AB"
+    assert ergebnis["A"] == [] and ergebnis["B"] == []

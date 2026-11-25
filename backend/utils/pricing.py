@@ -266,31 +266,38 @@ def invoice_position_price(source: dict, quantity=None) -> tuple:
     return preis, 0.0
 
 
-def ohne_verkaufspreis(item: dict) -> bool:
-    """Hat die Angebotsposition **gar keinen** Verkaufspreis?
+def _vk(variante) -> float:
+    try:
+        return float((variante or {}).get("selected_vk_per_1000") or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
-    Kein VK aus der gewaehlten bzw. Basis-Variante, kein ``sales_price_per_1000``
-    (Altbestand), kein ``price_per_1000`` und keine Variante mit VK
-    (``approved_price_per_1000`` plus die uebrigen Varianten). Fehlt nur der
-    Preis einzelner Staffeln, ist das keine Position ohne VK - das meldet die
-    Detailseite (``staffelnOhnePreis``).
+
+def ohne_verkaufspreis(item: dict) -> bool:
+    """Fehlt der Angebotsposition der Verkaufspreis, zu dem sie berechnet wird?
+
+    * **Nach der Freigabe** (``selected_quantity`` gesetzt) bei einer Position
+      mit Varianten: die gewaehlte Variante (`selected_variant`) braucht einen
+      VK. Hat die freigegebene Staffel keinen, waere die Rechnung falsch - auch
+      wenn eine andere Staffel einen hat.
+    * **Sonst**: kein VK aus der Basis-Variante, kein ``sales_price_per_1000``
+      (Altbestand), kein ``price_per_1000`` und keine Variante mit VK
+      (``approved_price_per_1000`` plus die uebrigen Varianten). Fehlt vor der
+      Freigabe nur der Preis einzelner Staffeln, ist das keine Position ohne
+      VK - das meldet die Detailseite (``staffelnOhnePreis``).
 
     Lagerware (Festpreis, CLAUDE.md 5.5c) und abgewaehlte Positionen
-    (``approved is False``) zaehlen nicht.
+    (``approved is False``) zaehlen nicht. Gespiegelt in
+    ``frontend/src/components/sales/quote/verkaufspreis.js``.
     """
     if not isinstance(item, dict) or item.get("is_stock_item") or item.get("approved") is False:
         return False
+    varianten = [v for v in (item.get("variants") or []) if isinstance(v, dict)]
+    if varianten and item.get("selected_quantity") not in (None, ""):
+        return not _vk(selected_variant(item)) > 0
     if approved_price_per_1000(item) > 0:
         return False
-    for variante in item.get("variants") or []:
-        if not isinstance(variante, dict):
-            continue
-        try:
-            if float(variante.get("selected_vk_per_1000") or 0) > 0:
-                return False
-        except (TypeError, ValueError):
-            continue
-    return True
+    return not any(_vk(v) > 0 for v in varianten)
 
 
 def positionen_ohne_verkaufspreis(items: list) -> list:

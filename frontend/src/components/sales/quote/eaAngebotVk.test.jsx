@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 // Einkaufsanfrage → Angebot (seit 2026-11-25, CLAUDE.md §5.1b): eine Position
@@ -14,7 +14,8 @@ vi.mock('../../shared/ClicheCostsDisplay', () => ({ default: () => null }));
 vi.mock('../../shared/AttachmentUploader', () => ({ default: () => null }));
 
 import QuoteItemCard from './QuoteItemCard';
-import { meldungOhneVerkaufspreis } from '../../purchase/inquiry/ohneVerkaufspreis';
+import ApprovalModal from './ApprovalModal';
+import { meldungOhneVerkaufspreis, zielNachUmwandlung } from '../../purchase/inquiry/ohneVerkaufspreis';
 
 const POSITION = {
   id: 'i1', position_number: 1, article_id: 'p1', article_name: 'Flachbeutel',
@@ -65,5 +66,77 @@ describe('QuoteItemCard – Verkaufspreis', () => {
   it('Lagerware mit 0 bekommt keinen Hinweis', () => {
     zeigen({ item: { ...POSITION, is_stock_item: true }, editing: false });
     expect(screen.queryByTestId('quote-kein-vk-0')).toBeNull();
+  });
+});
+
+// Seit 2026-11-26: die Sperre gilt für jedes Angebot, auch ohne
+// `purchase_inquiry_id`; nach der Freigabe zählt die gewählte Staffel.
+describe('Sperre ohne Verkaufspreis – jedes Angebot', () => {
+  it('Direktangebot ohne VK: auf der Angebotsseite als Sperre gesagt', () => {
+    zeigen({ item: { ...POSITION, purchase_price_per_1000: null }, editing: false,
+      quote: { status: 'draft' }, pdfHinweis: true });
+    expect(screen.getByTestId('quote-kein-vk-0'))
+      .toHaveTextContent('Kein Verkaufspreis – Freigabe, Versand und AB gesperrt');
+  });
+
+  it('Position mit Varianten ganz ohne VK: ebenso', () => {
+    zeigen({ item: { ...POSITION, staffed_prices: [{ quantity: 10000 }, { quantity: 20000 }],
+      variants: [{ quantity: 10000, is_base: true }, { quantity: 20000 }] },
+    editing: false, pdfHinweis: true });
+    expect(screen.getByTestId('quote-kein-vk-0')).toHaveTextContent('gesperrt');
+  });
+
+  it('freigegebene Staffel ohne VK ist gesperrt, auch wenn eine andere einen hat', () => {
+    zeigen({ item: { ...POSITION, selected_quantity: 20000,
+      staffed_prices: [{ quantity: 10000 }, { quantity: 20000 }],
+      variants: [{ quantity: 10000, is_base: true, selected_vk_per_1000: 120 }, { quantity: 20000 }] },
+    editing: false, pdfHinweis: true });
+    expect(screen.getByTestId('quote-kein-vk-0')).toBeInTheDocument();
+  });
+
+  it('auf der AB nur festgestellt, nicht als Sperre', () => {
+    zeigen({ item: POSITION, editing: false });
+    expect(screen.getByTestId('quote-kein-vk-0')).toHaveTextContent(/^Kein Verkaufspreis$/);
+  });
+});
+
+describe('Freigabe-Dialog', () => {
+  const quote = {
+    items: [{ ...POSITION, staffed_prices: [{ quantity: 10000 }, { quantity: 20000 }],
+      variants: [{ quantity: 10000, is_base: true, selected_vk_per_1000: 120 }, { quantity: 20000 }] }],
+  };
+  const dialog = () => render(
+    <ApprovalModal show onClose={vi.fn()} quote={quote} quoteId="q1"
+      apiClient={{ get: vi.fn(() => Promise.resolve({ data: {} })), put: vi.fn(), post: vi.fn() }}
+      toast={vi.fn()} onDataRefresh={vi.fn()} productSettings={{}} />,
+  );
+
+  it('Staffel mit VK gewählt: frei', () => {
+    dialog();
+    expect(screen.queryByTestId('approval-ohne-vk')).toBeNull();
+    expect(screen.getByTestId('confirm-approval-btn')).not.toBeDisabled();
+  });
+
+  it('Staffel ohne VK gewählt: gesperrt mit Positionsnummer', () => {
+    dialog();
+    fireEvent.click(screen.getByText('20.000 Stk'));
+    expect(screen.getByTestId('approval-ohne-vk')).toHaveTextContent('Position 1');
+    expect(screen.getByTestId('confirm-approval-btn')).toBeDisabled();
+  });
+});
+
+// Seit 2026-11-26 führt „Einkaufsanfrage → Angebot“ ins neue Angebot – außer
+// ohne Leserecht auf den Verkauf (`ProtectedRoute` leitete aufs Dashboard um).
+describe('Ziel nach dem Umwandeln', () => {
+  const antwort = { quote_id: 'q-7', quote_number: 'ANG-7' };
+  it('mit Leserecht Verkauf ins Angebot', () => {
+    expect(zielNachUmwandlung(antwort, { role: 'employee', permissions: { can_view_sales: true } }))
+      .toBe('/sales/quotes/q-7');
+    expect(zielNachUmwandlung(antwort, { role: 'admin' })).toBe('/sales/quotes/q-7');
+  });
+  it('ohne Leserecht bleibt man bei der Einkaufsanfrage', () => {
+    expect(zielNachUmwandlung(antwort, { role: 'employee', permissions: { can_view_sales: false } })).toBeNull();
+    expect(zielNachUmwandlung(antwort, null)).toBeNull();
+    expect(zielNachUmwandlung({}, { role: 'admin' })).toBeNull();
   });
 });

@@ -3,6 +3,7 @@ import { Button } from '../../ui/button';
 import { CheckCircle } from 'lucide-react';
 import { taxFactorFromDocument } from '../../../utils/taxRate';
 import { frachtbetrag, recalcTotals } from './quoteTotals';
+import { ohneVerkaufspreis } from './verkaufspreis';
 
 const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolveProperty,
                         onDataRefresh, productSettings, freiHausSchwelle, onApproved }) => {
@@ -110,6 +111,15 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
     }
     return String(value);
   };
+
+  /* Positionen, die so ohne Verkaufspreis freigegeben würden – mit der hier
+     gewählten Staffel (seit 2026-11-26). Der Server lehnt die Freigabe dann
+     ab (`sales.assert_verkaufspreise`); der Dialog sagt es vorher. */
+  const ohneVk = approvalSelections
+    .map((sel, i) => ({ sel, item: (quote?.items || [])[i] }))
+    .filter(({ sel, item }) => item && sel.selected
+      && ohneVerkaufspreis({ ...item, approved: true, selected_quantity: sel.selected_quantity }))
+    .map(({ sel }) => sel.position_number);
 
   const saveApproval = async () => {
     const selectedCount = approvalSelections.filter(s => s.selected).length;
@@ -419,11 +429,18 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
           })}
         </div>
         <div className="px-6 py-3 border-t flex justify-between items-center flex-shrink-0">
-          <span className="text-sm text-gray-500">{approvalSelections.filter(s => s.selected).length} von {approvalSelections.length} Position(en) {readOnly ? 'freigegeben' : 'ausgewählt'}</span>
+          <div>
+            <span className="text-sm text-gray-500">{approvalSelections.filter(s => s.selected).length} von {approvalSelections.length} Position(en) {readOnly ? 'freigegeben' : 'ausgewählt'}</span>
+            {!readOnly && ohneVk.length > 0 && (
+              <p className="text-sm font-medium text-red-600" data-testid="approval-ohne-vk">
+                Freigabe gesperrt: Position {ohneVk.join(', ')} ohne Verkaufspreis für die gewählte Menge.
+              </p>
+            )}
+          </div>
           <div className="flex gap-2">
             <Button variant="ghost" onClick={onClose}>{readOnly ? 'Schließen' : 'Abbrechen'}</Button>
             {!readOnly && (
-              <Button onClick={saveApproval} className="bg-green-600 hover:bg-green-700" data-testid="confirm-approval-btn">
+              <Button onClick={saveApproval} disabled={ohneVk.length > 0} className="bg-green-600 hover:bg-green-700" data-testid="confirm-approval-btn">
                 <CheckCircle className="h-4 w-4 mr-2" />Freigeben
               </Button>
             )}

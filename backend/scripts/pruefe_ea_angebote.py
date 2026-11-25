@@ -35,6 +35,12 @@ This check:
     (``zum EK``, wenn eine Position der Rechnung den EK traegt; Storno-Belege
     nicht).
 
+    * Gruppe C (seit 2026-11-26, **alle Wege**): Angebote, die den Entwurf
+      verlassen haben oder eine AB haben, und ABs - jeweils mit einer Position
+      ohne Verkaufspreis (`utils.pricing.ohne_verkaufspreis`; nach der
+      Freigabe zaehlt die gewaehlte Staffel; Lagerware und abgewaehlte
+      Positionen nicht). Seitdem sperrt der Server Freigabe, Versand und AB.
+
     Am Ende die Zahlen je Gruppe. Exit-Code 0 ohne Fund, 1 mit Fund.
 
 Grenzen:
@@ -61,7 +67,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
-from utils.pricing import effective_quantity, invoice_position_price, selected_variant  # noqa: E402
+from utils.pricing import (effective_quantity, invoice_position_price,  # noqa: E402
+                           positionen_ohne_verkaufspreis, selected_variant)
 
 #: Betraege gelten auf den Cent als gleich (Rundung zugelassen).
 TOLERANZ = 0.011
@@ -115,7 +122,7 @@ async def pruefen(db, *, ausgabe=print) -> dict:
         {"document_type": {"$in": ["sales_quote", "quote", "order_confirmation", "confirmation"]}},
         {"_id": 0, "document_id": 1})}
     kunden: dict = {}
-    funde = {"A": [], "B": []}
+    funde = {"A": [], "B": [], "C": []}
     angebote = 0
 
     async def kunde_von(kunde_id):
@@ -193,7 +200,49 @@ async def pruefen(db, *, ausgabe=print) -> dict:
                                  "position": item.get("position_number"), "ek": ek,
                                  "gespeichert": gespeichert, "erwartet": erwartet,
                                  "hinweise": hinweise(ab, [ek])})
+    await _gruppe_c(db, funde["C"], kunde_von, versendet, ausgabe)
     return {**funde, "angebote": angebote}
+
+
+async def _gruppe_c(db, funde: list, kunde_von, versendet: set, ausgabe) -> None:
+    """Gruppe C (seit 2026-11-26): Angebote **aller Wege**, die den Entwurf
+    verlassen haben (versendet, freigegeben, bestellt) oder eine AB haben, und
+    ABs - jeweils mit einer Position ohne Verkaufspreis
+    (`utils.pricing.ohne_verkaufspreis`, nach der Freigabe die gewaehlte
+    Staffel). Seitdem sperrt der Server Freigabe, Versand und AB; was vorher
+    durchging, steht hier."""
+    async for ab in db.order_confirmations.find({}, {"_id": 0}).sort("confirmation_number", 1):
+        fehlend = positionen_ohne_verkaufspreis(ab.get("items") or [])
+        if fehlend:
+            kunde = await kunde_von(ab.get("customer_id"))
+            zeile = {"beleg": ab.get("confirmation_number"), "art": "AB", "status": ab.get("status"),
+                     "kundennummer": kunde.get("customer_number"), "firma": kunde.get("company"),
+                     "positionen": fehlend,
+                     "hinweise": ["versendet"] if (ab.get("sent_at") or ab.get("id") in versendet) else []}
+            funde.append(zeile)
+    mit_ab = {a.get("sales_quote_id") async for a in db.order_confirmations.find(
+        {}, {"_id": 0, "sales_quote_id": 1})}
+    async for angebot in db.sales_quotes.find({}, {"_id": 0}).sort("quote_number", 1):
+        raus = (angebot.get("status") in ("sent", "approved", "ordered") or angebot.get("sent_at")
+                or angebot.get("id") in versendet or angebot.get("id") in mit_ab)
+        if not raus or angebot.get("status") == "merged":
+            continue
+        fehlend = positionen_ohne_verkaufspreis(angebot.get("items") or [])
+        if fehlend:
+            kunde = await kunde_von(angebot.get("customer_id"))
+            hinweise = []
+            if angebot.get("sent_at") or angebot.get("status") == "sent" or angebot.get("id") in versendet:
+                hinweise.append("versendet")
+            if angebot.get("status") in FREIGEGEBEN or angebot.get("approved_at"):
+                hinweise.append("freigegeben")
+            funde.append({"beleg": angebot.get("quote_number"), "art": "Angebot",
+                          "status": angebot.get("status"), "kundennummer": kunde.get("customer_number"),
+                          "firma": kunde.get("company"), "positionen": fehlend, "hinweise": hinweise})
+    for zeile in sorted(funde, key=lambda z: (z["art"], str(z["beleg"]))):
+        ausgabe(f"  C {zeile['art']} {zeile['beleg']} [{zeile['status']}] "
+                f"{zeile['kundennummer'] or '-'} {zeile['firma'] or '-'} "
+                f"Pos. {', '.join(str(n) for n in zeile['positionen'])}: ohne Verkaufspreis"
+                + (f"  ({', '.join(zeile['hinweise'])})" if zeile["hinweise"] else ""))
 
 
 async def main() -> int:
@@ -210,7 +259,10 @@ async def main() -> int:
               f", mit Rechnung {sum(any(h.startswith('RG ') for h in z['hinweise']) for z in a)}")
         print(f"B Betrag Menge x EK (AB-PDF):   {len(b)} Position(en)"
               f", davon versendet {sum('versendet' in z['hinweise'] for z in b)}")
-        if not a and not b:
+        c = ergebnis["C"]
+        print(f"C ohne Verkaufspreis (alle Wege): {len(c)} Beleg(e)"
+              f", davon versendet {sum('versendet' in z['hinweise'] for z in c)}")
+        if not a and not b and not c:
             print("\nKein Fund.")
             return 0
         return 1

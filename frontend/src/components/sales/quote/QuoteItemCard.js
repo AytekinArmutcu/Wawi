@@ -13,6 +13,7 @@ import { calcItemTotalFromVariants, frachtbetrag, recalcTotals } from './quoteTo
 import { taxFactorFromDocument } from '../../../utils/taxRate';
 import { zusatzmasse, hatMaterial, hatDruck } from '../../shared/articleFields';
 import { staffelnOhnePreis } from './pdfStaffeln';
+import { ohneVerkaufspreis } from './verkaufspreis';
 
 const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories, freiHausSchwelle, articles = [], lieferantenNotiz = false, pdfHinweis = false }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -69,6 +70,20 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
     ? staffelnOhnePreis(editing && editItem ? editItem : item,
       (wert) => (resolveProperty ? resolveProperty(wert, 'material') : wert))
     : [];
+  /* Position ohne Verkaufspreis (seit 2026-11-26 für jedes Angebot): der
+     Server sperrt Freigabe, Versand und AB (`sales.assert_verkaufspreise`).
+     Auf der Angebotsseite (`pdfHinweis`) als Sperre gesagt, auf der AB nur
+     festgestellt. Nach der Freigabe zählt die freigegebene Staffel. */
+  const ohneVk = ohneVerkaufspreis(editing && editItem ? { ...item, ...editItem } : item);
+  const keinVkText = pdfHinweis
+    ? 'Kein Verkaufspreis – Freigabe, Versand und AB gesperrt'
+    : 'Kein Verkaufspreis';
+  const hatVarianten = (item.variants || []).length > 0;
+  const vkSperreBlock = ohneVk && hatVarianten ? (
+    <p className="mt-2 text-xs font-medium text-red-600" data-testid={`quote-kein-vk-${index}`}>
+      {keinVkText}
+    </p>
+  ) : null;
   const pdfHinweisBlock = ohnePreis.length > 0 ? (
     <div className="mt-2 space-y-0.5" data-testid={`quote-pdf-ohne-preis-${index}`}>
       {ohnePreis.map(({ menge, material }) => (
@@ -397,7 +412,8 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
           <div>
             {/* Der Verkaufspreis. Aus der Einkaufsanfrage kommt eine einfache
                 Position seit 2026-11-25 ohne ihn (0, nie der EK) - er wird hier
-                eingetragen; bis dahin sperrt der Server Freigabe, Versand und AB. */}
+                eingetragen. Ohne ihn sperrt der Server seit 2026-11-26 bei
+                jedem Angebot Freigabe, Versand und AB. */}
             <p className="text-xs text-gray-600">Verkaufspreis/1000</p>
             {editing ? (
               <Input
@@ -422,9 +438,9 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
             ) : (
               <p className="font-semibold text-primary">{(item.price_per_1000 || 0).toFixed(2)} € / 1.000</p>
             )}
-            {!item.is_stock_item && !(parseFloat((editing ? editItem : item)?.price_per_1000) > 0) && (
+            {ohneVk && !hatVarianten && (
               <p className="text-xs font-medium text-red-600 mt-1" data-testid={`quote-kein-vk-${index}`}>
-                Kein Verkaufspreis
+                {keinVkText}
               </p>
             )}
           </div>
@@ -627,6 +643,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                 selectedQuantity={releasedQty}
               />
             )}
+            {vkSperreBlock}
             {pdfHinweisBlock}
           </div>
         ) : (
@@ -676,6 +693,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                 selectedQuantity={releasedQty}
               />
             )}
+            {vkSperreBlock}
             {pdfHinweisBlock}
           </div>
         )}
