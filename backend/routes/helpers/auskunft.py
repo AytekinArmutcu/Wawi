@@ -128,7 +128,10 @@ KUNDE: tuple = (
     Fundstelle("customer_files", ("customer_id",), "Hinterlegte Dateien",
                ohne=("file_data",)),
 
-    Fundstelle("sales_inquiries", ("customer_id",), "Verkaufsanfragen"),
+    # Seit 2026-11-25 hat auch die Anfrage interne Notizen (CLAUDE.md 5.1d);
+    # die gehoeren dem Betreiber wie bei jedem anderen Beleg.
+    Fundstelle("sales_inquiries", ("customer_id",), "Verkaufsanfragen",
+               intern=("internal_notes",)),
     Fundstelle("order_confirmations", ("customer_id",), "Auftragsbestaetigungen",
                intern=INTERN_IM_KUNDENEXPORT),
     Fundstelle("purchase_inquiries", ("customer_id",), "Einkaufsanfragen zum Auftrag",

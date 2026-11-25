@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from utils.format import vertreter_kuerzel
 from utils.laufzettel import name_ohne_masse
 from utils.liefertermine import lieferzeit_spanne
 from utils.pricing import resolve_cliche_multiplier, selected_variant, sum_cliche
@@ -96,9 +97,10 @@ def mit_freigegebener_variante(position: dict) -> dict:
 
 
 def betreuer_kuerzel(nutzer: dict | None) -> str:
-    """"NF" aus Vor- und Nachname, leer ohne Namen."""
-    teile = [_text((nutzer or {}).get(feld))[:1] for feld in ("first_name", "last_name")]
-    return "".join(teile).upper()
+    """Das Kuerzel des Betreuers - dasselbe wie in den Beleguebersichten
+    („Torben Andreas" -> „TOA", `utils/format.vertreter_kuerzel`). Bis
+    2026-11-25 stand hier „TA" aus je einem Buchstaben."""
+    return vertreter_kuerzel(nutzer)
 
 
 def _zeitpunkt(wert) -> datetime | None:
@@ -225,7 +227,7 @@ async def laufzettel_pdf_kontext(db, sheet: dict) -> dict:
     nutzer = None
     angelegt_von = sheet.get("created_by")
     if angelegt_von:
-        projektion = {"_id": 0, "first_name": 1, "last_name": 1}
+        projektion = {"_id": 0, "first_name": 1, "last_name": 1, "email": 1}
         nutzer = (await db.users.find_one({"id": angelegt_von}, projektion)
                   # Altbestand: die E-Mail-Adresse statt der ID (CLAUDE.md 5.11)
                   or await db.users.find_one({"email": angelegt_von}, projektion))

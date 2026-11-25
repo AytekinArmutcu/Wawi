@@ -325,8 +325,11 @@ def test_lieferzeit_der_freigegebenen_variante():
 
 
 def test_betreuer_kuerzel():
-    assert lz.betreuer_kuerzel({"first_name": "nora", "last_name": "Fischer"}) == "NF"
-    assert lz.betreuer_kuerzel({"first_name": "Nora"}) == "N"
+    # Dieselbe Regel wie in den Beleguebersichten (`vertreterKuerzel.js`,
+    # seit 2026-11-25; vorher „NF" aus je einem Buchstaben).
+    assert lz.betreuer_kuerzel({"first_name": "nora", "last_name": "Fischer"}) == "NOF"
+    assert lz.betreuer_kuerzel({"first_name": "Nora"}) == "NOR"
+    assert lz.betreuer_kuerzel({"email": "n.fischer@firma.de"}) == "N.F"
     assert lz.betreuer_kuerzel({}) == ""
     assert lz.betreuer_kuerzel(None) == ""
 
@@ -438,7 +441,7 @@ def test_kontext():
     sheet = {"quote_id": "q1", "created_by": "u1", "created_at": JETZT,
              "articles": [{"article_name": "Beutel (100 x 200 mm)"}, {"article_name": "Tasche"}]}
     k = asyncio.run(lz.laufzettel_pdf_kontext(db, sheet))
-    assert k["betreuer"] == "NF"
+    assert k["betreuer"] == "NOF"
     assert k["neukunde"] is True
     assert k["kunden_nr"] == "K-2026-00001" and k["angebots_nr"] == "ANG-2026-00007"
     assert [p["article_name"] for p in k["positionen"]] == ["Beutel", "Tasche"]
@@ -464,7 +467,7 @@ def test_kontext_ohne_angebot_und_altbestand_mit_email():
                      "last_name": "Fischer"}])
     k = asyncio.run(lz.laufzettel_pdf_kontext(db, {"quote_id": "weg", "created_by": "nora@firma.example",
                                                    "articles": [{"article_name": "X"}]}))
-    assert k["betreuer"] == "NF"
+    assert k["betreuer"] == "NOF"
     assert k["neukunde"] is False
     assert k["positionen"] == [None]
     assert k["klischee_anzahl"] is None and k["fracht"] is None

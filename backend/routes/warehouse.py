@@ -1116,17 +1116,19 @@ async def shift_item_week(data: dict = Body(...), current_user: User = Depends(g
     if reason:
         note += f" - {reason}"
     
-    existing_notes = order.get("notes") or ""
-    if existing_notes:
-        updated_notes = f"{existing_notes}\n[{datetime.now(timezone.utc).strftime('%d.%m.%Y')}] {note}"
-    else:
-        updated_notes = f"[{datetime.now(timezone.utc).strftime('%d.%m.%Y')}] {note}"
-    
+    # Der Vermerk geht in die **internen** Notizen der Bestellung (seit
+    # 2026-11-25). Vorher stand er in `notes` - und damit auf dem Bestell-PDF
+    # und in der Mail an den Lieferanten, samt Grund. Das Format bleibt,
+    # `scripts/migrate_kw_verschiebung_notizen` erkennt Altbestand daran.
+    zeile = f"[{datetime.now(timezone.utc).strftime('%d.%m.%Y')}] {note}"
+    existing_notes = order.get("internal_notes") or ""
+    updated_notes = f"{existing_notes}\n{zeile}" if existing_notes else zeile
+
     await db.purchase_orders.update_one(
         {"id": order_id},
         {"$set": {
             **termine,
-            "notes": updated_notes,
+            "internal_notes": updated_notes,
             "updated_at": datetime.now(timezone.utc).isoformat()
         }}
     )

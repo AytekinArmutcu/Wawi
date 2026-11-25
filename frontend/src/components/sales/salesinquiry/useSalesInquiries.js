@@ -51,6 +51,8 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const [selectedFolderForNewInquiry, setSelectedFolderForNewInquiry] = useState('');
   const [positions, setPositions] = useState([createEmptyPosition(1)]);
   const [notes, setNotes] = useState('');
+  // Nur intern, nie in Mail oder PDF; läuft bei jeder Umwandlung mit (CLAUDE.md §5.1d).
+  const [internalNotes, setInternalNotes] = useState('');
   const [editingInquiryId, setEditingInquiryId] = useState(null);
 
   // Article search
@@ -148,6 +150,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
       }));
       setPositions(transformedItems.length > 0 ? transformedItems : [createEmptyPosition(1)]);
       setNotes(inquiry.notes || '');
+      setInternalNotes(inquiry.internal_notes || '');
       setShowForm(true);
       if (inquiry.customer_name) setCustomerSearchTerm(inquiry.customer_name);
       else { const customer = customers.find(c => c.id === inquiry.customer_id); if (customer) setCustomerSearchTerm(kundenName(customer)); }
@@ -558,7 +561,8 @@ export default function useSalesInquiries({ apiClient, toast }) {
             template_values: pos.template_values || {},
           };
         }),
-        notes: notes || null, folder_id: selectedFolderForNewInquiry || null, status: 'draft'
+        notes: notes || null, internal_notes: internalNotes || null,
+        folder_id: selectedFolderForNewInquiry || null, status: 'draft'
       };
 
       let response;
@@ -596,7 +600,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const resetForm = () => {
     setShowForm(false); setSelectedCustomer(''); setCustomerSearchTerm('');
     setSelectedFolderForNewInquiry(''); setPositions([createEmptyPosition(1)]);
-    setNotes(''); setEditingInquiryId(null); setCreateForPurchaseMode(false);
+    setNotes(''); setInternalNotes(''); setEditingInquiryId(null); setCreateForPurchaseMode(false);
     navigate('/sales/inquiries');
   };
 
@@ -642,7 +646,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
     creatorFilters, setCreatorFilters,
     // Form state
     selectedCustomer, selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
-    positions, notes, setNotes, editingInquiryId, createForPurchaseMode,
+    positions, notes, setNotes, internalNotes, setInternalNotes, editingInquiryId, createForPurchaseMode,
     articleSearchTerms, setArticleSearchTerms, variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown, showVariantDropdown, setShowVariantDropdown,
     customerSearchTerm, setCustomerSearchTerm, showCustomerDropdown, setShowCustomerDropdown,

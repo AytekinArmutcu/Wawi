@@ -138,7 +138,10 @@ class PurchaseInquiry(BaseModel):
     
     items: List[PurchaseInquiryItem] = []
     
+    # `notes` geht in die Mail an jeden angeschriebenen Lieferanten und ins
+    # Angebot; `internal_notes` bleibt intern (`helpers/notizen`, CLAUDE.md 5.1d).
     notes: Optional[str] = None
+    internal_notes: Optional[str] = None
     
     status: str = "pending"
     
@@ -157,6 +160,7 @@ class PurchaseInquiryCreate(BaseModel):
     folder_id: Optional[str] = None
     items: List[PurchaseInquiryItem] = []
     notes: Optional[str] = None
+    internal_notes: Optional[str] = None
     status: str = "pending"
 
 
@@ -266,6 +270,10 @@ class ProductionPlanEntry(BaseModel):
     delivery_year: Optional[int] = None
     
     notes: Optional[str] = None
+    # Interne Notizen der Bestellung - dort steht seit 2026-11-25 auch der
+    # Vermerk einer KW-Verschiebung aus dem Wareneingang (vorher in `notes`,
+    # also auf Bestell-PDF und -Mail).
+    internal_notes: Optional[str] = None
     
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: Optional[datetime] = None

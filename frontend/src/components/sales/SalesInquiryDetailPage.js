@@ -184,8 +184,19 @@ const SalesInquiryDetailPage = ({ apiClient }) => {
 
       {inquiry.notes && (
         <div className="card">
-          <div className="card-header"><h3 className="card-title">Notizen</h3></div>
-          <div className="card-body"><p className="text-gray-900 whitespace-pre-wrap">{inquiry.notes}</p></div>
+          <div className="card-header"><h3 className="card-title">Notizen (gehen an Lieferant und Angebot)</h3></div>
+          <div className="card-body"><p className="text-gray-900 whitespace-pre-wrap" data-testid="inquiry-notes-text">{inquiry.notes}</p></div>
+        </div>
+      )}
+
+      {/* Interne Notizen – laufen intern weiter, nie nach außen (CLAUDE.md §5.1d) */}
+      {inquiry.internal_notes && (
+        <div className="card border-l-4 border-l-amber-400" data-testid="inquiry-internal-notes-card">
+          <div className="card-header">
+            <h3 className="card-title text-sm font-semibold text-amber-700">Interne Notizen</h3>
+            <span className="text-xs text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">Nur intern – steht in keiner Mail und auf keinem Beleg.</span>
+          </div>
+          <div className="card-body"><p className="whitespace-pre-wrap text-sm text-gray-600">{inquiry.internal_notes}</p></div>
         </div>
       )}
 

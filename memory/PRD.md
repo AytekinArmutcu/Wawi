@@ -55,6 +55,8 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Produktliste seitenweise: Tabelle, 50 je Seite, Suche am Server, Prüfskript für Produktgrößen – 2026-11-25
 - Produkt speichern ohne Artikel, Artikel über die ID löschen – 2026-11-25
 - Vertreter-Kürzel aus einer Funktion, Verkaufsanfragen zeigen „TOA“ statt „AE“ – 2026-11-25
+- Interne Notizen an Verkaufs- und Einkaufsanfrage; Bestellung speichert interne Notizen; KW-Verschiebung nicht mehr auf dem Bestell-PDF – 2026-11-25
+- Laufzettel „Betreuer“ mit demselben Kürzel wie die Spalte „Vertreter“ – 2026-11-25
 
 ## Oktober 2026
 

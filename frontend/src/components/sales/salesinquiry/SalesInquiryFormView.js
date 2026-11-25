@@ -116,9 +116,20 @@ const SalesInquiryFormView = ({ si }) => (
     {/* Notes */}
     <div className="card">
       <div className="card-header"><h3 className="card-title">Notizen</h3></div>
-      <div className="card-body">
-        <textarea className="form-input w-full" rows="4" value={si.notes}
-          onChange={(e) => si.setNotes(e.target.value)} placeholder="Optionale Notizen zur Anfrage..." data-testid="inquiry-notes" />
+      <div className="card-body space-y-4">
+        {/* Geht weiter an die Einkaufsanfrage (Mail an jeden Lieferanten) und
+            ins Angebot (PDF für den Kunden) – CLAUDE.md §5.1d. */}
+        <div>
+          <label className="form-label">Notizen (gehen an Lieferant und Angebot)</label>
+          <textarea className="form-input w-full" rows="4" value={si.notes}
+            onChange={(e) => si.setNotes(e.target.value)} placeholder="Optionale Notizen zur Anfrage..." data-testid="inquiry-notes" />
+        </div>
+        <div className="border-l-4 border-l-amber-400 pl-3">
+          <label className="form-label text-amber-700">Interne Notizen</label>
+          <p className="text-xs text-amber-600 mb-1">Nur intern – steht in keiner Mail und auf keinem Beleg.</p>
+          <textarea className="form-input w-full" rows="3" value={si.internalNotes}
+            onChange={(e) => si.setInternalNotes(e.target.value)} placeholder="Interne Anmerkungen zur Anfrage..." data-testid="inquiry-internal-notes" />
+        </div>
       </div>
     </div>
 

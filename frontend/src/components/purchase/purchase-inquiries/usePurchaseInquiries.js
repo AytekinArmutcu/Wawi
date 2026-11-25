@@ -88,6 +88,8 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const [selectedFolderForNewInquiry, setSelectedFolderForNewInquiry] = useState('');
   const [positions, setPositions] = useState([createEmptyPosition(1)]);
   const [notes, setNotes] = useState('');
+  // Nur intern, nie in der Mail an den Lieferanten (CLAUDE.md §5.1d).
+  const [internalNotes, setInternalNotes] = useState('');
   const [editingInquiryId, setEditingInquiryId] = useState(null);
   // Gesetzt, wenn das Formular aus „Nachbestellen" heraus geöffnet wurde.
   // Der Empfänger steht dann fest (das eigene Lager) und ist nicht wählbar —
@@ -140,6 +142,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
       setSelectedCustomer(inquiry.customer_id);
       setSelectedFolderForNewInquiry(inquiry.folder_id || '');
       setNotes(inquiry.notes || '');
+      setInternalNotes(inquiry.internal_notes || '');
       const loaded = inquiry.items.map((item, i) => ({
         ...createEmptyPosition(i + 1), ...item, position_number: item.position_number || i + 1,
         staffed_prices: staffelnFuersFormular(item),
@@ -355,7 +358,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     // angeglichen (`positionenZumSpeichern`).
     const resolveProperty = productSettings ? createPropertyResolver(productSettings) : undefined;
     const items = positionenZumSpeichern(positions, resolveProperty);
-    const data = { customer_id: selectedCustomer, customer_name: customerLabel(customer) || reorderStockArticle?.customer_name || '', folder_id: selectedFolderForNewInquiry || null, items, notes, status: 'pending' };
+    const data = { customer_id: selectedCustomer, customer_name: customerLabel(customer) || reorderStockArticle?.customer_name || '', folder_id: selectedFolderForNewInquiry || null, items, notes, internal_notes: internalNotes || null, status: 'pending' };
     try {
       if (editingInquiryId) { await apiClient.put(`/purchase-inquiries/${editingInquiryId}`, data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage aktualisiert' }); }
       else { await apiClient.post('/purchase-inquiries', data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage erstellt' }); }
@@ -375,7 +378,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const resetForm = () => {
     setShowForm(false); setEditingInquiryId(null); setSelectedCustomer('');
     setSelectedFolderForNewInquiry(''); setPositions([createEmptyPosition(1)]);
-    setNotes(''); setArticleSearchTerms({}); setVariantSearchTerms({});
+    setNotes(''); setInternalNotes(''); setArticleSearchTerms({}); setVariantSearchTerms({});
     setReorderStockArticle(null);
     navigate('/purchase/inquiries', { replace: true });
   };
@@ -399,7 +402,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     creatorFilters, setCreatorFilters,
     selectedCustomer, setSelectedCustomer,
     selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
-    positions, notes, setNotes, editingInquiryId, reorderStockArticle,
+    positions, notes, setNotes, internalNotes, setInternalNotes, editingInquiryId, reorderStockArticle,
     articleSearchTerms, setArticleSearchTerms,
     variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown,

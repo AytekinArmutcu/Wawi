@@ -190,6 +190,8 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
       const response = await apiClient.put(`/purchase-orders/${orderId}`, {
         status: editForm.status,
         notes: editForm.notes,
+        // Fehlte bis 2026-11-25: das Feld „Interne Notizen“ speicherte nie.
+        internal_notes: editForm.internal_notes,
         items: items,
         total_amount: total_amount,
         delivery_method: editForm.delivery_method,

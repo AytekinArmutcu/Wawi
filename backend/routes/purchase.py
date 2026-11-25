@@ -22,6 +22,7 @@ from models import (
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers.versandschutz import Versandschutz, versandschutz
+from .helpers.notizen import interne_notiz, sammelnotiz
 from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
                                     merke_kunden_artikelnummern)
 from .helpers.artikel_verknuepfung import (auto_link_articles, ohne_produkt,
@@ -401,6 +402,8 @@ async def create_purchase_inquiry(inquiry_data: PurchaseInquiryCreate, current_u
         'folder_id': inquiry_data.folder_id,
         'items': [item.dict() if hasattr(item, 'dict') else item for item in inquiry_data.items],
         'notes': inquiry_data.notes,
+        # Nur intern, nie in der Mail an den Lieferanten (CLAUDE.md 5.1d).
+        'internal_notes': inquiry_data.internal_notes,
         'status': inquiry_data.status,
         'created_by': current_user.id,
         'created_at': datetime.now(timezone.utc)
@@ -666,6 +669,10 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
         update_data["status"] = order_update.status
     if order_update.notes is not None:
         update_data["notes"] = order_update.notes
+    # Bis 2026-11-25 fehlte das: das Modell nahm `internal_notes` an, der
+    # Endpunkt verwarf es still - das Feld auf der Detailseite speicherte nie.
+    if order_update.internal_notes is not None:
+        update_data["internal_notes"] = order_update.internal_notes
     if order_update.folder_id is not None:
         # Ordner sind privat (AUDIT.md #30): ein Beleg darf nur in einen Ordner,
         # den dieser Nutzer auch sieht - sonst verschwindet er fuer ihn aus der
@@ -1461,7 +1468,6 @@ async def combine_purchase_orders(data: dict, current_user: User = Depends(get_c
     # Combine all items, re-numbering positions
     combined_items = []
     pos = 1
-    combined_notes_parts = []
     source_quote_numbers = []
     source_customer_names = set()
     
@@ -1477,11 +1483,12 @@ async def combine_purchase_orders(data: dict, current_user: User = Depends(get_c
             item_copy["source_customer_name"] = order.get("customer_name", "")
             combined_items.append(item_copy)
             pos += 1
-        if order.get("notes"):
-            combined_notes_parts.append(f"[{order['order_number']}] {order['notes']}")
-    
+
     total_amount = bestellsumme(combined_items, await load_cliche_multipliers(db))
-    combined_notes = "\n".join(combined_notes_parts) if combined_notes_parts else None
+    # Beide Notizen der Quellen als „[BEST-Nr] Text" (CLAUDE.md 5.1d). Die
+    # interne wurde bis 2026-11-25 verworfen.
+    combined_notes = sammelnotiz(orders, "notes", "order_number")
+    combined_internal = sammelnotiz(orders, "internal_notes", "order_number")
     
     # Use first order's supplier info
     first_with_supplier = next((o for o in orders if o.get("supplier_id")), orders[0])
@@ -1501,6 +1508,7 @@ async def combine_purchase_orders(data: dict, current_user: User = Depends(get_c
         "items": combined_items,
         "total_amount": total_amount,
         "notes": combined_notes,
+        "internal_notes": combined_internal,
         "status": "pending",
         "merged_into": None,
         "merged_from": [o["order_number"] for o in orders],
@@ -1723,6 +1731,7 @@ async def get_production_plan(
                     delivery_week=dw,
                     delivery_year=dyr,
                     notes=order.get("notes"),
+                    internal_notes=order.get("internal_notes"),
                     created_at=order.get("created_at"),
                 )
 
@@ -1777,6 +1786,8 @@ async def search_production_plan(q: str, current_user: User = Depends(get_curren
                 {"order_number": search_regex},
                 {"customer_name": search_regex},
                 {"notes": search_regex},
+                # Dort steht seit 2026-11-25 der Vermerk einer KW-Verschiebung.
+                {"internal_notes": search_regex},
                 {"items.material": search_regex},
                 {"items.article_name": search_regex}
             ]}
@@ -1820,6 +1831,7 @@ async def search_production_plan(q: str, current_user: User = Depends(get_curren
             delivery_week=calc_week,
             delivery_year=calc_year,
             notes=order.get("notes"),
+            internal_notes=order.get("internal_notes"),
             created_at=order.get("created_at")
         )
         entries.append(entry)
@@ -2753,7 +2765,12 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
             "items": items_for_supplier,
             "total_amount": total,
             "notes": inquiry.get("notes"),
-            "internal_notes": f"Aus Einkaufsanfrage {inquiry.get('inquiry_number') or ''}".strip(),
+            # Der Herkunftsvermerk stand schon immer hier; der interne Text der
+            # Anfrage kommt dazu (CLAUDE.md 5.1d).
+            "internal_notes": interne_notiz(
+                inquiry.get("internal_notes"),
+                f"Aus Einkaufsanfrage {inquiry.get('inquiry_number') or ''}",
+                vermerk_ohne_text=True),
             "status": "draft",
             # Versanddatum, Liefertermin, KW und `*_auto` wie beim Angebot;
             # eine Wunsch-KW gibt es hier nicht (CLAUDE.md 5.5f).
@@ -2979,6 +2996,10 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
         "tax_amount": tax_amount,
         "total_amount": total_amount,
         "notes": inquiry.get("notes"),
+        # Intern bleibt intern und geht nicht verloren (CLAUDE.md 5.1d).
+        "internal_notes": interne_notiz(
+            inquiry.get("internal_notes"),
+            f"Aus Einkaufsanfrage {inquiry.get('inquiry_number') or ''}"),
         "status": "draft",
         "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id
