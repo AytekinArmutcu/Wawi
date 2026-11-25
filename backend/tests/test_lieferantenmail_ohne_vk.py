@@ -237,3 +237,39 @@ def test_bestellung_ohne_ek_traegt_nicht_den_vk(daten):
     best = _bestellung(daten, purchase_price_per_1000=None)
     assert best["items"][0]["total_price"] == 0
     _ohne_kundenseite(_pdf_text(daten, best["id"]), "Bestell-PDF ohne EK")
+
+
+# ---------------------------------------------------------------------------
+# RPT-Angabe ohne Preis (Bestellimport ohne EK, seit 2026-11-25)
+# ---------------------------------------------------------------------------
+#
+# Der Bestellimport der Verkaufsanfrage laesst den Preis leer, wenn die alte
+# Bestellung keinen Einkaufspreis hat (`rptPreisAusBestellung`); gespeichert
+# steht dann 0 (`RptInfo.price_per_1000`). Die Zeile nennt Nummer, Datum und
+# Menge - kein „0.00 €/1000“.
+
+RPT_OHNE_PREIS = {"order_number": "BEST-2025-00042", "date": "2025-03-04", "quantity": 20000,
+                  "price_per_1000": 0}
+
+
+@pytest.mark.parametrize("erzeuger", ERZEUGER)
+@pytest.mark.parametrize("preis", [0, None, ""])
+def test_rpt_ohne_preis_ohne_preisteil(erzeuger, preis):
+    html = ERZEUGER[erzeuger](_anfrage([_position(rpt_infos=[{**RPT_OHNE_PREIS, "price_per_1000": preis}])]),
+                              "de", None)
+    assert "BEST-2025-00042 – 04.03.2025 – 20.000" in html
+    assert "BEST-2025-00042 – 04.03.2025 – 20.000 –" not in html
+    assert "0.00 €/1000" not in html
+    _ohne_kundenseite(html, erzeuger)
+
+
+@api
+def test_bestell_pdf_rpt_ohne_preis(daten):
+    best = _bestellung(daten, purchase_price_per_1000=EK, rpt_infos=[RPT_OHNE_PREIS])
+    text = _pdf_text(daten, best["id"])
+    _ohne_kundenseite(text, "Bestell-PDF mit RPT ohne Preis")
+    flach = re.sub(r"\s+", " ", text)
+    assert "BEST-2025-00042 – 04.03.2025 – 20.000" in flach, flach[:600]
+    # Kein vierter Teil: hinter der Menge folgt kein „ – Preis“ (die
+    # naechste Spalte des PDFs ist der EK der Position).
+    assert not re.search(r"BEST-2025-00042 – 04\.03\.2025 – 20\.000\s*–", flach)

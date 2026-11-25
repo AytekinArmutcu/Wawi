@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { createEmptyPosition, calculateWeight } from './InquiryFormHelpers';
+import { createEmptyPosition, calculateWeight, rptPreisAusBestellung } from './InquiryFormHelpers';
 import { findDuplicatePosition } from '../../../utils/itemFingerprint';
 import { useCreatorFilters } from '../../shared/useCreatorFilters';
 
@@ -417,7 +417,8 @@ export default function useSalesInquiries({ apiClient, toast }) {
       const newRptInfo = {
         id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
         order_number: selectedPurchaseOrder.order_number, date: poDate,
-        quantity: poItem.quantity || '', price_per_1000: poItem.purchase_price_per_1000 || poItem.price_per_1000 || '',
+        // Nur der EK der alten Bestellung, nie ihr VK (`rptPreisAusBestellung`).
+        quantity: poItem.quantity || '', price_per_1000: rptPreisAusBestellung(poItem),
         supplier_id: poItem.supplier_id || '', supplier_name: poItem.supplier_name || ''
       };
       const existingPositionIndex = findDuplicatePosition(updatedPositions, poItem);

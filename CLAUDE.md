@@ -2058,6 +2058,16 @@ Gedruckt werden die Angaben des bestellten Lieferanten und die ohne
 `supplier_id` (`utils/rpt.rpt_fuer_lieferant`), nie die eines anderen.
 Die Mail der Einkaufsanfrage baut die Zeile ebenso nur aus RPT-Angaben,
 nie aus `date`/`quantity`/`sales_price_per_1000` der Position (§5.9c).
+**Der RPT-Preis ist immer ein Einkaufspreis, nie ein VK** (seit 2026-11-25).
+Der Bestellimport der Verkaufsanfrage nimmt nur `purchase_price_per_1000` der
+alten Bestellposition (`InquiryFormHelpers.rptPreisAusBestellung`); fehlt er,
+bleibt der Preis leer (gespeichert 0, die Zeile nennt dann nur Nummer, Datum
+und Menge). Vorher fiel er auf `price_per_1000` zurück – an jeder Bestellung
+der VK. Offen: die Verkaufsanfrage hat kein VK-Feld, ihr `price_per_1000`
+spiegelt den Preis der ersten RPT-Angabe (`useSalesInquiries.updateRptInfo`,
+Speichern) und landet über `convert-to-quote` als VK im Angebot. Altbestand
+mit Kundenbetrag an der Bestellposition findet
+`python -m scripts.pruefe_bestellbetraege` (liest nur).
 „RPT“ bleibt in allen Sprachen.
 
 - **Weg:** `rpt_infos: List[RptInfo]` an `QuoteItem` (und an
