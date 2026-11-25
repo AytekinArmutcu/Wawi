@@ -828,7 +828,16 @@ class EmailService:
         return dims
 
     def _format_material_chunk(self, src: dict, language: str, product_settings: dict) -> str:
-        """`LDPE 50 µ, glossy` – uses material / material_thickness / material_look."""
+        """`LDPE 50 µ, glossy + PET 12 µ` – Material, Staerke, Optik und Verbund.
+
+        Dieselbe Reihenfolge wie die PDFs (`pdf_service._material_text`): die
+        Optik gehoert zum Grundmaterial, der Verbund (``compound_materials``)
+        kommt dahinter, je Eintrag nur mit Material **und** Staerke. Bis
+        2026-11-25 fehlte der Verbund hier ganz - der Lieferant bekam fuer
+        „LDPE 50 µ + PET 12 µ“ nur „LDPE 50 µ“ und kalkulierte das falsche
+        Material. Eine Schmueckung (`_decorate`) bleibt am Grundmaterial,
+        dort, wo sie vorher stand: „LDPE 50 µ <Zusatz>, glossy + PET 12 µ“.
+        """
         parts = []
         mat = src.get("material")
         if mat:
@@ -840,7 +849,17 @@ class EmailService:
         look = src.get("material_look")
         if look:
             parts.append(self._tr_setting(look, "material_look_options", language, product_settings))
-        return ", ".join(p for p in parts if p)
+        text = ", ".join(p for p in parts if p)
+        for verbund in src.get("compound_materials") or []:
+            if not isinstance(verbund, dict):
+                continue
+            stoff = verbund.get("material")
+            if not stoff or not verbund.get("thickness"):
+                continue
+            label = (self._tr_setting(stoff, "material_types", language, product_settings)
+                     or _e(str(stoff).upper()))
+            text += f" + {label} {self._fmt_dim(verbund.get('thickness'))} µ"
+        return text.strip()
 
     def _format_print_chunk(self, src: dict, language: str, product_settings: dict) -> str:
         """`Two-sided / 4 colors / Motif: Abstract`."""
@@ -879,6 +898,23 @@ class EmailService:
         primary = self._format_material_chunk(item, language, product_settings)
         alts = [self._format_material_chunk(a, language, product_settings) for a in (item.get("material_alternatives") or [])]
         return self._with_alternatives_html(primary, alts, language)
+
+    def _gruppen_material(self, positionen: list, language: str, product_settings: dict):
+        """Materialzeile einer Gruppe „Weitere Maße“ (`group_id`):
+        ``(gemeinsam, je_position)``.
+
+        Die Positionen einer Gruppe sind einzeln bearbeitbar. Bis 2026-11-25
+        stand fuer alle die Zeile der ersten - zwei Positionen mit gleichem
+        Grundmaterial, aber anderem Verbund (oder ganz anderem Material) liefen
+        unter einem Material. Jetzt gilt die gemeinsame Zeile nur, wenn alle
+        Positionen dieselbe haben (Material, Staerke, Optik, Verbund,
+        Alternativen - wie `pdf_service._material_schluessel`, dazu Optik und
+        Alternativen); sonst nennt jede Position ihr Material selbst.
+        """
+        zeilen = [self._format_material_line(p, language, product_settings) for p in positionen]
+        if len(set(zeilen)) <= 1:
+            return (zeilen[0] if zeilen else ""), [""] * len(zeilen)
+        return "", zeilen
 
     def _format_print_line(self, item: dict, language: str, product_settings: dict) -> str:
         primary = self._format_print_chunk(item, language, product_settings)
@@ -1033,8 +1069,10 @@ class EmailService:
                 )
 
                 # Common Material / Print / Template lines (first_pos as reference – grouped
-                # items share the same product so these typically match).
-                shared_material = self._format_material_line(first_pos, language, product_settings or {})
+                # items share the same product so these typically match). Das
+                # Material nur, wenn alle dasselbe haben (`_gruppen_material`).
+                shared_material, eigenes_material = self._gruppen_material(
+                    items_only, language, product_settings or {})
                 shared_print = self._format_print_line(first_pos, language, product_settings or {})
                 shared_template = self._format_template_values_compact(first_pos, language)
 
@@ -1058,6 +1096,8 @@ class EmailService:
                         g_dims = f"{_e(g_pos.get('width','-'))} x {_e(g_pos.get('length','-'))} mm"
 
                     diff_parts = [val for lbl, val in per_pos_diff[di].items()]
+                    if eigenes_material[di]:
+                        diff_parts.insert(0, eigenes_material[di])
                     
                     # Staffed prices
                     g_staffed = self._format_staffed_prices(g_pos, language)
@@ -1276,7 +1316,9 @@ class EmailService:
                 )
 
                 # Shared Material / Print / Template lines (use first_pos as source).
-                shared_material = self._format_material_line(first_pos, language, product_settings or {})
+                # Das Material nur, wenn alle dasselbe haben (`_gruppen_material`).
+                shared_material, eigenes_material = self._gruppen_material(
+                    items_only, language, product_settings or {})
                 shared_print = self._format_print_line(first_pos, language, product_settings or {})
                 shared_template = self._format_template_values_compact(first_pos, language)
 
@@ -1287,6 +1329,8 @@ class EmailService:
                     if not g_dims:
                         g_dims = f"{_e(g_pos.get('width','-'))} x {_e(g_pos.get('length','-'))} mm"
                     diff_parts = [val for _lbl, val in per_pos_diff[di].items()]
+                    if eigenes_material[di]:
+                        diff_parts.insert(0, eigenes_material[di])
                     g_stf = self._format_staffed_prices(g_pos, language)
                     g_rpt = self._build_rpt_line(g_pos, rpt_selections, item_id=g_pos.get('id', str(g_idx)), filter_supplier_id=filter_supplier_id)
                     dim_line = f"<div style='margin:2px 0;'><strong>{di + 1}.</strong> {g_dims}"

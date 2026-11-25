@@ -4331,6 +4331,16 @@ ederiz.“ / „İyi çalışmalar“.
 - **Einkaufsanfrage – geblieben:** die Positionsliste mit RPT-Zeilen, Staffeln,
   Druckdaten-Namen (nur die mitgeschickten), Positionsnotizen und den
   Anmerkungen der Anfrage, unverändert. Nur Rahmen, Texte und Signatur sind neu.
+- **Die Materialzeile nennt den Verbund** (seit 2026-11-25): „LDPE 50 µ,
+  glänzend + PET 12 µ“ in Hauptzeile und jeder Alternative, dieselbe
+  Reihenfolge wie die PDFs (`pdf_service._material_text`: Optik am
+  Grundmaterial, Verbund dahinter, nur Einträge mit Material **und** Stärke,
+  Name übersetzt in der Mailsprache); eine Schmückung bleibt am Grundmaterial.
+  Vorher fehlte `compound_materials` in `_format_material_chunk`, und der
+  Lieferant kalkulierte das falsche Material. In einer Gruppe „Weitere Maße“
+  gilt die gemeinsame Materialzeile nur, wenn alle Positionen dieselbe haben,
+  sonst steht das Material an jeder Position (`_gruppen_material`).
+  `tests/test_lieferantenmail_verbund.py`.
 - **Freitext statt bearbeitbarer Einleitung (Nebenbefund).** Der Dialog der
   Einkaufsanfrage hatte zwei Textfelder „Einleitung“ und „Schluss“, vorbelegt
   mit den alten Texten und als `custom_text` mit einer Markierung „Position 1“
