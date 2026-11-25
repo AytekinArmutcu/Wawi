@@ -13,6 +13,7 @@ import JahrFilter from '../shared/JahrFilter';
 import { statusLabel, statusSortwert } from '../shared/belegStatus';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
+import { kuerzelZuNutzer } from '../../utils/vertreterKuerzel';
 const SalesQuotesPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -179,17 +180,6 @@ const SalesQuotesPage = ({ apiClient }) => {
     return <div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div></div>;
   }
 
-  const getUserShortName = (userId) => {
-    const user = users.find(u => u.id === userId);
-    if (!user) return '–';
-    const fn = (user.first_name || '').trim();
-    const ln = (user.last_name || '').trim();
-    if (fn && ln) return (fn.substring(0, 2) + ln.substring(0, 1)).toUpperCase();
-    if (fn) return fn.substring(0, 3).toUpperCase();
-    const prefix = (user.email || '').split('@')[0];
-    return prefix.substring(0, 3).toUpperCase();
-  };
-
   //: In diesen Status lässt sich ein Angebot kombinieren — gespiegelt aus
   //  `routes/sales.COMBINABLE_QUOTE_STATUS`. Der Server entscheidet, das hier
   //  ist nur die Vorab-Sperre in der Oberfläche.
@@ -350,7 +340,7 @@ const SalesQuotesPage = ({ apiClient }) => {
             className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary/10 text-primary text-xs font-bold"
             title={users.find(u => u.id === quote.created_by)?.email || ''}
           >
-            {getUserShortName(quote.created_by)}
+            {kuerzelZuNutzer(users, quote.created_by)}
           </span>
         </td>
         <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>

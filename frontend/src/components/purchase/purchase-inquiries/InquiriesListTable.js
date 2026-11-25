@@ -5,9 +5,10 @@ import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTable
 import { BelegStatus } from '../../shared/BelegStatusFeld';
 import { statusSortwert } from '../../shared/belegStatus';
 import { useVorgaenge } from '../../shared/useVorgaenge';
+import { kuerzelZuNutzer } from '../../../utils/vertreterKuerzel';
 
 
-const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder, getUserShortName, navigate }) => {
+const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder, navigate }) => {
   const vorgaenge = useVorgaenge(filteredInquiries.map((i) => i.project_number));
   const sort = useTableSort(filteredInquiries, {
     inquiry_number: (i) => i.inquiry_number,
@@ -60,7 +61,7 @@ const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder,
                   <td className="py-3 px-4">
                     <span className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary/10 text-primary text-xs font-bold"
                       title={users.find(u => u.id === inquiry.created_by)?.email || ''}>
-                      {getUserShortName(inquiry.created_by)}
+                      {kuerzelZuNutzer(users, inquiry.created_by)}
                     </span>
                   </td>
                 </tr>

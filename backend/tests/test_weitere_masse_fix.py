@@ -86,9 +86,19 @@ class TestEmailPreviewGrouping:
     def test_email_preview_shows_grouped_format(self, daten, gruppiert):
         html = self._vorschau(daten, gruppiert["ea"]["id"])["positions_html"]
         assert len(re.findall(r"Position\s+\d+", html)) == 1, "eine Gruppe, ein Positionskopf"
-        zeilen = re.findall(r"<strong>(\d+)\.</strong>\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)", html)
-        assert [(int(n), float(b), float(l)) for n, b, l in zeilen] == [
+        # Seit 2026-11-25 steht eine Artikelnummer, die nicht fuer alle
+        # Groessen gilt, an der jeweiligen Zeile: „1. (1234567) 100 x 200 mm“
+        # (`email_service._gruppen_produkt`). Jede Groesse ist hier ein
+        # eigener Artikel.
+        zeilen = re.findall(
+            r"<strong>(\d+)\.</strong>\s*(?:\(([^)]*)\)\s*)?(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)", html)
+        assert [(int(n), float(b), float(l)) for n, _nr, b, l in zeilen] == [
             (i + 1, float(b), float(l)) for i, (b, l) in enumerate(MASSE)]
+        nummern = [nr for _n, nr, _b, _l in zeilen]
+        ea = daten.lesen(f"/api/purchase-inquiries/{gruppiert['ea']['id']}")
+        erwartet = [i.get("variant_number") or "" for i in ea["items"]]
+        if len(set(erwartet)) > 1:
+            assert nummern == erwartet, "jede Groesse nennt ihre Artikelnummer"
 
     def test_full_email_html_has_grouped_format(self, daten, gruppiert):
         html = self._vorschau(daten, gruppiert["ea"]["id"])["html"]

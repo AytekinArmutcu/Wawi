@@ -208,7 +208,11 @@ class SalesInquiry(BaseModel):
     
     items: List[InquiryItem] = []
     
+    # `notes` geht weiter an Einkaufsanfrage (Mail an jeden Lieferanten) und
+    # Angebot (PDF fuer den Kunden). `internal_notes` bleibt intern und laeuft
+    # bei jeder Umwandlung mit (`helpers/notizen`, CLAUDE.md 5.1d).
     notes: Optional[str] = None
+    internal_notes: Optional[str] = None
     
     status: str = "draft"
     
@@ -222,6 +226,7 @@ class SalesInquiryCreate(BaseModel):
     folder_id: Optional[str] = None
     items: List[InquiryItem] = []
     notes: Optional[str] = None
+    internal_notes: Optional[str] = None
     status: str = "draft"
 
 

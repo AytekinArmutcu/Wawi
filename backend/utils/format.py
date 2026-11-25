@@ -87,3 +87,44 @@ def kunden_anzeige(kunde: dict | None, rueckfall: str = "") -> str:
         or " ".join(filter(None, [kunde.get("first_name"), kunde.get("last_name")])).strip()
         or rueckfall
     )
+
+
+#: Was JavaScripts ``String.prototype.trim`` als Leerraum entfernt
+#: (WhiteSpace und LineTerminator nach ECMA-262). Pythons ``str.strip`` nimmt
+#: mehr (``\x1c``-``\x1f``, ``\x85``) und kein ``﻿``; fuer ein Kuerzel,
+#: das in beiden Welten gleich aussehen soll, zaehlt dieselbe Menge.
+_JS_LEERRAUM = ("\t\n\v\f\r         "
+                "         　﻿")
+
+
+def _js_text(wert) -> str:
+    """``(wert || '')`` aus dem Browser: nur Text zaehlt, sonst leer."""
+    return wert if isinstance(wert, str) else ""
+
+
+def vertreter_kuerzel(nutzer: dict | None) -> str:
+    """Das Kuerzel eines Mitarbeiters - dieselbe Regel wie
+    ``frontend/src/utils/vertreterKuerzel.js`` (CLAUDE.md 5.1a, 7: gespiegelt).
+
+    * Vor- und Nachname: zwei Buchstaben des Vornamens und einer des
+      Nachnamens, gross („Torben Andreas" -> „TOA");
+    * nur Vorname: dessen erste drei Buchstaben;
+    * ohne Vornamen: die ersten drei Zeichen vor dem „@" der E-Mail-Adresse
+      (ein Nachname allein zaehlt nicht);
+    * gar nichts: leer.
+
+    Steht hier und nicht bei den Nutzer-Helfern unter ``routes/``, weil es
+    eine reine Textregel ohne Datenbank ist und so auch ``services/`` sie
+    nehmen kann (das darf nicht auf ``routes/`` zeigen). Bis 2026-11-25 bildete
+    der Laufzettel als einzige Stelle „TA" aus je einem Buchstaben.
+    ``tests/test_vertreter_kuerzel_gespiegelt.py`` ruft beide Seiten auf.
+    """
+    if not nutzer:
+        return ""
+    vorname = _js_text(nutzer.get("first_name")).strip(_JS_LEERRAUM)
+    nachname = _js_text(nutzer.get("last_name")).strip(_JS_LEERRAUM)
+    if vorname and nachname:
+        return (vorname[:2] + nachname[:1]).upper()
+    if vorname:
+        return vorname[:3].upper()
+    return _js_text(nutzer.get("email")).split("@")[0][:3].upper()

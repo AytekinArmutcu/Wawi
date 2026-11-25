@@ -88,6 +88,8 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const [selectedFolderForNewInquiry, setSelectedFolderForNewInquiry] = useState('');
   const [positions, setPositions] = useState([createEmptyPosition(1)]);
   const [notes, setNotes] = useState('');
+  // Nur intern, nie in der Mail an den Lieferanten (CLAUDE.md §5.1d).
+  const [internalNotes, setInternalNotes] = useState('');
   const [editingInquiryId, setEditingInquiryId] = useState(null);
   // Gesetzt, wenn das Formular aus „Nachbestellen" heraus geöffnet wurde.
   // Der Empfänger steht dann fest (das eigene Lager) und ist nicht wählbar —
@@ -140,6 +142,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
       setSelectedCustomer(inquiry.customer_id);
       setSelectedFolderForNewInquiry(inquiry.folder_id || '');
       setNotes(inquiry.notes || '');
+      setInternalNotes(inquiry.internal_notes || '');
       const loaded = inquiry.items.map((item, i) => ({
         ...createEmptyPosition(i + 1), ...item, position_number: item.position_number || i + 1,
         staffed_prices: staffelnFuersFormular(item),
@@ -305,6 +308,8 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
         article_name: article.name,
         variant_id: '',
         variant_number: '',
+        // Der Verbund gehört zum Artikel des alten Produkts (seit 2026-11-25).
+        compound_materials: [],
         template_id: tpl?.id || null,
         template_version: tpl?.version || null,
         template_values: defaults,
@@ -355,7 +360,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     // angeglichen (`positionenZumSpeichern`).
     const resolveProperty = productSettings ? createPropertyResolver(productSettings) : undefined;
     const items = positionenZumSpeichern(positions, resolveProperty);
-    const data = { customer_id: selectedCustomer, customer_name: customerLabel(customer) || reorderStockArticle?.customer_name || '', folder_id: selectedFolderForNewInquiry || null, items, notes, status: 'pending' };
+    const data = { customer_id: selectedCustomer, customer_name: customerLabel(customer) || reorderStockArticle?.customer_name || '', folder_id: selectedFolderForNewInquiry || null, items, notes, internal_notes: internalNotes || null, status: 'pending' };
     try {
       if (editingInquiryId) { await apiClient.put(`/purchase-inquiries/${editingInquiryId}`, data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage aktualisiert' }); }
       else { await apiClient.post('/purchase-inquiries', data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage erstellt' }); }
@@ -375,7 +380,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const resetForm = () => {
     setShowForm(false); setEditingInquiryId(null); setSelectedCustomer('');
     setSelectedFolderForNewInquiry(''); setPositions([createEmptyPosition(1)]);
-    setNotes(''); setArticleSearchTerms({}); setVariantSearchTerms({});
+    setNotes(''); setInternalNotes(''); setArticleSearchTerms({}); setVariantSearchTerms({});
     setReorderStockArticle(null);
     navigate('/purchase/inquiries', { replace: true });
   };
@@ -389,16 +394,6 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     return folderMatch && searchMatch && statusMatch && creatorMatch;
   });
 
-  const getUserShortName = (userId) => {
-    const user = users.find(u => u.id === userId);
-    if (!user) return '–';
-    const fn = (user.first_name || '').trim();
-    const ln = (user.last_name || '').trim();
-    if (fn && ln) return (fn.substring(0, 2) + ln.substring(0, 1)).toUpperCase();
-    if (fn) return fn.substring(0, 3).toUpperCase();
-    return (user.email || '').split('@')[0].substring(0, 3).toUpperCase();
-  };
-
   return {
     inquiries, customers, articles, mitArtikeln, laedtArtikel, suppliers, folders, users, loading,
     showForm, setShowForm, productSettings, productTemplates,
@@ -409,7 +404,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     creatorFilters, setCreatorFilters,
     selectedCustomer, setSelectedCustomer,
     selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
-    positions, notes, setNotes, editingInquiryId, reorderStockArticle,
+    positions, notes, setNotes, internalNotes, setInternalNotes, editingInquiryId, reorderStockArticle,
     articleSearchTerms, setArticleSearchTerms,
     variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown,
@@ -419,7 +414,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     addPosition, removePosition, updatePosition, updatePositionFields,
     selectArticle, selectVariant,
     setAttachments,
-    saveInquiry, resetForm, getUserShortName, navigate,
+    saveInquiry, resetForm, navigate,
     // für den Anhang-Upload in den Positionen
     apiClient, toast
   };

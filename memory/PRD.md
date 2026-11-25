@@ -54,6 +54,12 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Produktauswahl im Frontend: schlanke Liste, Artikel nur für das gewählte Produkt, Artikelsuche am Server – 2026-11-25
 - Produktliste seitenweise: Tabelle, 50 je Seite, Suche am Server, Prüfskript für Produktgrößen – 2026-11-25
 - Produkt speichern ohne Artikel, Artikel über die ID löschen – 2026-11-25
+- Vertreter-Kürzel aus einer Funktion, Verkaufsanfragen zeigen „TOA“ statt „AE“ – 2026-11-25
+- Interne Notizen an Verkaufs- und Einkaufsanfrage; Bestellung speichert interne Notizen; KW-Verschiebung nicht mehr auf dem Bestell-PDF – 2026-11-25
+- Laufzettel „Betreuer“ mit demselben Kürzel wie die Spalte „Vertreter“ – 2026-11-25
+- Mail der Einkaufsanfrage nennt die Verbundmaterialien – 2026-11-25
+- Mail der Einkaufsanfrage: gemeinsame Zeilen einer Gruppe „Weitere Maße“ nur, wenn sie für alle gelten – 2026-11-25
+- Einkaufsanfrage: Verbundmaterialien eingeben – 2026-11-25
 
 ## Oktober 2026
 

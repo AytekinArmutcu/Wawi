@@ -46,17 +46,6 @@ export function createEmptyPosition(positionNumber, groupId = null) {
   };
 }
 
-export function getUserShortName(userId, users = []) {
-  if (!userId) return '?';
-  const u = users.find((x) => x.id === userId);
-  if (!u) return '?';
-  const name = u.name || u.email || '';
-  if (!name) return '?';
-  const parts = name.split(/[\s@.]+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  return name.slice(0, 2).toUpperCase();
-}
-
 
 // ---------------------------------------------------------------------------
 // Weight calculation – mirrors the backend logic in /backend/utils/weight.py

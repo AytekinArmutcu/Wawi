@@ -18,6 +18,7 @@ import { variantenZuStaffeln } from './inquiry/variantenZuStaffeln';
 import Versandprotokoll from '../shared/Versandprotokoll';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { verbundBereinigt } from './purchase-inquiries/positionenZumSpeichern';
 const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const { inquiryId } = useParams();
   const confirm = useConfirm();
@@ -32,7 +33,7 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const [warehouseId, setWarehouseId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
-  const [editForm, setEditForm] = useState({ salesItems: [], notes: '', status: '' });
+  const [editForm, setEditForm] = useState({ salesItems: [], notes: '', internal_notes: '', status: '' });
   // Schlanke Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die
   // Positionen brauchen nur die Kennzeichen des Produkts (Material, Druck,
   // Zusatzmaße), nicht seine Artikel.
@@ -120,7 +121,10 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     // ergänzt nur (`bearbeitungsPositionen`). Vorher entstand die Liste aus der
     // Verkaufsanfrage und war ohne sie leer.
     const salesItems = bearbeitungsPositionen(purchaseInquiry, salesInquiry);
-    setEditForm({ salesItems, notes: purchaseInquiry.notes || '', status: purchaseInquiry.status || 'pending' });
+    setEditForm({
+      salesItems, notes: purchaseInquiry.notes || '',
+      internal_notes: purchaseInquiry.internal_notes || '', status: purchaseInquiry.status || 'pending',
+    });
   }, [purchaseInquiry, salesInquiry]);
 
   useEffect(() => { if (editing) initializeEditForm(); }, [editing, initializeEditForm]);
@@ -187,7 +191,8 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         bottom_width: item.bottom_width, bottom_fold: item.bottom_fold,
         header_size: item.header_size, side_pocket: item.side_pocket,
         folds: item.folds, flap: item.flap,
-        compound_materials: item.compound_materials || [], material_alternatives: item.material_alternatives || [],
+        // Stärke als Zahl, nur vollständige Einträge (`verbundBereinigt`).
+        compound_materials: verbundBereinigt(item.compound_materials), material_alternatives: item.material_alternatives || [],
         print_alternatives: item.print_alternatives || [],
         staffed_prices: item.staffed_prices || [],
         group_id: item.group_id ?? null,
@@ -206,7 +211,11 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         // Die Varianten folgen den Staffeln: gestrichene Mengen fallen weg,
         // neue bekommen Varianten ohne Preise (`variantenZuStaffeln`).
         .map((p) => variantenZuStaffeln(p, resolveProperty));
-      await apiClient.put(`/purchase-inquiries/${inquiryId}`, { items: purchaseItems, notes: editForm.notes, status: editForm.status });
+      await apiClient.put(`/purchase-inquiries/${inquiryId}`, {
+        items: purchaseItems, notes: editForm.notes,
+        // Nur intern, nie in der Mail an den Lieferanten (CLAUDE.md §5.1d).
+        internal_notes: editForm.internal_notes || null, status: editForm.status,
+      });
       toast({ title: "Erfolg", description: "Änderungen gespeichert" });
       setEditing(false);
       loadData();
@@ -430,12 +439,27 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
 
       {/* Notizen */}
       <div className="card">
-        <div className="card-header"><h3 className="card-title">Notizen</h3></div>
+        <div className="card-header"><h3 className="card-title">Notizen (gehen an Lieferant und Angebot)</h3></div>
         <div className="card-body">
           {editing ? (
             <textarea className="form-input w-full" rows="4" value={editForm.notes || ''} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} placeholder="Notizen zur Einkaufsanfrage..." data-testid="notes-textarea" />
           ) : (
             <p className="text-gray-900 whitespace-pre-wrap">{purchaseInquiry.notes || 'Keine Notizen'}</p>
+          )}
+        </div>
+      </div>
+
+      {/* Interne Notizen – laufen intern weiter, nie nach außen (CLAUDE.md §5.1d) */}
+      <div className="card border-l-4 border-l-amber-400">
+        <div className="card-header">
+          <h3 className="card-title text-sm font-semibold text-amber-700">Interne Notizen</h3>
+          <span className="text-xs text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">Nur intern – steht in keiner Mail und auf keinem Beleg.</span>
+        </div>
+        <div className="card-body">
+          {editing ? (
+            <textarea className="form-input w-full" rows="3" value={editForm.internal_notes || ''} onChange={(e) => setEditForm({ ...editForm, internal_notes: e.target.value })} placeholder="Interne Anmerkungen zur Einkaufsanfrage..." data-testid="internal-notes-textarea" />
+          ) : (
+            <p className="whitespace-pre-wrap text-sm text-gray-600">{purchaseInquiry.internal_notes || 'Keine internen Notizen'}</p>
           )}
         </div>
       </div>

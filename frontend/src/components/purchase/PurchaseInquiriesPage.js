@@ -66,7 +66,8 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
           customers={pi.customers} folders={pi.folders}
           selectedCustomer={pi.selectedCustomer} setSelectedCustomer={pi.setSelectedCustomer}
           selectedFolderForNewInquiry={pi.selectedFolderForNewInquiry} setSelectedFolderForNewInquiry={pi.setSelectedFolderForNewInquiry}
-          notes={pi.notes} setNotes={pi.setNotes} positions={pi.positions}
+          notes={pi.notes} setNotes={pi.setNotes}
+          internalNotes={pi.internalNotes} setInternalNotes={pi.setInternalNotes} positions={pi.positions}
           articles={pi.articles} mitArtikeln={pi.mitArtikeln} laedtArtikel={pi.laedtArtikel} suppliers={pi.suppliers} productSettings={pi.productSettings} productTemplates={pi.productTemplates}
           articleSearchTerms={pi.articleSearchTerms} setArticleSearchTerms={pi.setArticleSearchTerms}
           variantSearchTerms={pi.variantSearchTerms} setVariantSearchTerms={pi.setVariantSearchTerms}
@@ -84,7 +85,7 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
         <InquiriesListTable
           filteredInquiries={pi.filteredInquiries} folders={pi.folders}
           users={pi.users} assignToFolder={pi.assignToFolder}
-          getUserShortName={pi.getUserShortName} navigate={pi.navigate}
+          navigate={pi.navigate}
         />
       )}
 

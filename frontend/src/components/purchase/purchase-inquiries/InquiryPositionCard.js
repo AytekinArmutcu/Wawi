@@ -5,6 +5,8 @@ import { Input } from '../../ui/input';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import AttachmentUploader from '../../shared/AttachmentUploader';
 import StaffelmengenFeld from '../../shared/StaffelmengenFeld';
+import VerbundMaterialien from '../../shared/VerbundMaterialien';
+import { hatMaterial } from '../../shared/articleFields';
 import { waehlbareProdukte } from '../../../utils/produktAuswahl';
 
 /** Enthält `wert` den Suchbegriff? Ohne Begriff passt alles; ein fehlender
@@ -174,6 +176,19 @@ const InquiryPositionCard = ({
               </select></div>
           )}
         </div>
+        {/* Verbundmaterialien wie in der Verkaufsanfrage (seit 2026-11-25).
+            Vorher kam ein Verbund hier nur über die Verkaufsanfrage oder den
+            übernommenen Artikel herein und ließ sich nicht ändern. */}
+        {hatMaterial(gewaehlt) && (
+          <div className="mt-4">
+            <VerbundMaterialien
+              value={position.compound_materials}
+              materialTypes={(productSettings?.material_types || []).filter((m) => m.is_active)}
+              onChange={(cm) => updatePosition(index, 'compound_materials', cm)}
+              testIdPrefix={`inquiry-verbund-${index}`}
+            />
+          </div>
+        )}
       </div>
     )}
 

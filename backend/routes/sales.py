@@ -21,6 +21,7 @@ from models import (
 )
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
+from .helpers.notizen import interne_notiz, sammelnotiz
 from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
                                     merke_kunden_artikelnummern,
                                     nummern_nach_artikelwechsel)
@@ -405,6 +406,11 @@ async def update_sales_inquiry(inquiry_id: str, inquiry_data: SalesInquiryCreate
             folder_name = folder.get('name')
     
     update_data = inquiry_data.dict()
+    # Die interne Notiz (CLAUDE.md 5.1d) nur ueberschreiben, wenn der Aufrufer
+    # sie mitschickt. Das Formular tut es immer; ein aelterer Aufrufer ohne
+    # das Feld loeschte sie sonst mit dem Vorgabewert `None`.
+    if "internal_notes" not in inquiry_data.model_fields_set:
+        update_data.pop("internal_notes", None)
     update_data["customer_name"] = customer_name
     update_data["folder_name"] = folder_name
     update_data["updated_at"] = datetime.now(timezone.utc)
@@ -751,7 +757,6 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     await loeschen.assert_kunde_aktiv(db, kunde=customer)
 
     combined_items = []
-    notiz_teile = []
     position = 1
     for quote in quotes:
         for item in quote.get("items") or []:
@@ -770,8 +775,6 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
             item_copy["position_number"] = position
             combined_items.append(ensure_item_ids(item_copy))
             position += 1
-        if quote.get("notes"):
-            notiz_teile.append(f"[{quote['quote_number']}] {quote['notes']}")
 
     if not combined_items:
         raise HTTPException(status_code=400, detail="Die gewählten Angebote haben keine Positionen")
@@ -789,8 +792,10 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         "customer_name": erste.get("customer_name"),
         "folder_id": erste.get("folder_id"),
         "items": combined_items,
-        "notes": "\n".join(notiz_teile) if notiz_teile else None,
-        "internal_notes": None,
+        # Beide Notizen der Quellen als „[ANG-Nr] Text" (CLAUDE.md 5.1d). Die
+        # interne wurde bis 2026-11-25 verworfen - und mit ihr die der Anfrage.
+        "notes": sammelnotiz(quotes, "notes", "quote_number"),
+        "internal_notes": sammelnotiz(quotes, "internal_notes", "quote_number"),
         "valid_until": erste.get("valid_until"),
         "status": "draft",
         "approved": False,
@@ -1998,12 +2003,13 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
             "transport_provider": quote.get("transport_provider"),
             "transport_calculation_data": quote.get("transport_calculation_data"),
             "notes": quote.get("notes"),
-            "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
+            # „Aus Angebot: …", eine fruehere Herkunft bleibt (CLAUDE.md 5.1d).
+            "internal_notes": interne_notiz(quote.get("internal_notes"), "Aus Angebot"),
             "status": "draft",
             "created_at": datetime.now(timezone.utc),
             "created_by": current_user.id
         }
-    
+
         await db.order_confirmations.insert_one(confirmation)
     
     # Auto-upgrade: Interessent → Kunde bei Auftragsbestätigung
@@ -2068,11 +2074,15 @@ async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends
         "tax_amount": tax_amount,
         "total_amount": total_amount,
         "notes": inquiry.get("notes"),
+        # Intern bleibt intern und geht nicht verloren (CLAUDE.md 5.1d).
+        "internal_notes": interne_notiz(
+            inquiry.get("internal_notes"),
+            f"Aus Verkaufsanfrage {inquiry.get('inquiry_number') or ''}"),
         "status": "draft",
         "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id
     }
-    
+
     await db.sales_quotes.insert_one(quote)
     await merke_kunden_artikelnummern(db, quote.get("customer_id"), quote_items, current_user.id)
     await db.sales_inquiries.update_one({"id": inquiry_id}, {"$set": {"status": "converted", "updated_at": datetime.now(timezone.utc)}})
@@ -2159,7 +2169,12 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
         "folder_id": None,
         "folder_name": None,
         "items": purchase_items,
+        # `notes` geht in die Mail an jeden angeschriebenen Lieferanten,
+        # `internal_notes` bleibt intern (CLAUDE.md 5.1d).
         "notes": inquiry.get("notes"),
+        "internal_notes": interne_notiz(
+            inquiry.get("internal_notes"),
+            f"Aus Verkaufsanfrage {inquiry.get('inquiry_number') or ''}"),
         "status": "pending",
         "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id
@@ -2769,7 +2784,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             "items": processed_items,
             "total_amount": total_amount,
             "notes": quote.get("notes"),
-            "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
+            "internal_notes": interne_notiz(quote.get("internal_notes"), "Aus Angebot"),
             "status": "draft",
             **_termine(processed_items),
             "created_at": datetime.now(timezone.utc),
@@ -2804,7 +2819,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                 "items": items_for_supplier,
                 "total_amount": sub_total,
                 "notes": quote.get("notes"),
-                "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
+                "internal_notes": interne_notiz(quote.get("internal_notes"), "Aus Angebot"),
                 "status": "draft",
                 **_termine(items_for_supplier),
                 "created_at": datetime.now(timezone.utc),

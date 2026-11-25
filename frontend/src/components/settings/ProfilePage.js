@@ -6,7 +6,7 @@ import { useToast } from '../../hooks/use-toast';
 import { User, Mail, Lock, Save } from 'lucide-react';
 import AuskunftButton from '../shared/AuskunftButton';
 import { SALUTATIONS } from '../shared/contactLabels';
-import { initialen } from '../../utils/sessionUser';
+import { vertreterKuerzel } from '../../utils/vertreterKuerzel';
 
 const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
   const { toast } = useToast();
@@ -115,13 +115,9 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
     }
   };
 
-  const shortName = (() => {
-    const fn = (profileForm.first_name || '').trim();
-    const ln = (profileForm.last_name || '').trim();
-    if (fn && ln) return (fn.substring(0, 2) + ln.substring(0, 1)).toUpperCase();
-    if (fn) return fn.substring(0, 3).toUpperCase();
-    return initialen({ ...user, first_name: fn, last_name: ln });
-  })();
+  // Dasselbe Kürzel wie in der Spalte „Vertreter“ der Übersichten, aus dem
+  // Formular (also schon beim Tippen) und der geladenen Adresse.
+  const shortName = vertreterKuerzel({ ...profileForm, email }) || '–';
 
   return (
     <div className="space-y-6">

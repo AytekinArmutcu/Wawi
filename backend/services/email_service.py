@@ -828,7 +828,16 @@ class EmailService:
         return dims
 
     def _format_material_chunk(self, src: dict, language: str, product_settings: dict) -> str:
-        """`LDPE 50 µ, glossy` – uses material / material_thickness / material_look."""
+        """`LDPE 50 µ, glossy + PET 12 µ` – Material, Staerke, Optik und Verbund.
+
+        Dieselbe Reihenfolge wie die PDFs (`pdf_service._material_text`): die
+        Optik gehoert zum Grundmaterial, der Verbund (``compound_materials``)
+        kommt dahinter, je Eintrag nur mit Material **und** Staerke. Bis
+        2026-11-25 fehlte der Verbund hier ganz - der Lieferant bekam fuer
+        „LDPE 50 µ + PET 12 µ“ nur „LDPE 50 µ“ und kalkulierte das falsche
+        Material. Eine Schmueckung (`_decorate`) bleibt am Grundmaterial,
+        dort, wo sie vorher stand: „LDPE 50 µ <Zusatz>, glossy + PET 12 µ“.
+        """
         parts = []
         mat = src.get("material")
         if mat:
@@ -840,7 +849,17 @@ class EmailService:
         look = src.get("material_look")
         if look:
             parts.append(self._tr_setting(look, "material_look_options", language, product_settings))
-        return ", ".join(p for p in parts if p)
+        text = ", ".join(p for p in parts if p)
+        for verbund in src.get("compound_materials") or []:
+            if not isinstance(verbund, dict):
+                continue
+            stoff = verbund.get("material")
+            if not stoff or not verbund.get("thickness"):
+                continue
+            label = (self._tr_setting(stoff, "material_types", language, product_settings)
+                     or _e(str(stoff).upper()))
+            text += f" + {label} {self._fmt_dim(verbund.get('thickness'))} µ"
+        return text.strip()
 
     def _format_print_chunk(self, src: dict, language: str, product_settings: dict) -> str:
         """`Two-sided / 4 colors / Motif: Abstract`."""
@@ -879,6 +898,92 @@ class EmailService:
         primary = self._format_material_chunk(item, language, product_settings)
         alts = [self._format_material_chunk(a, language, product_settings) for a in (item.get("material_alternatives") or [])]
         return self._with_alternatives_html(primary, alts, language)
+
+    @staticmethod
+    def _gruppen_zeile(positionen: list, bilden) -> tuple:
+        """Eine Zeile einer Gruppe „Weitere Maße“ (`group_id`):
+        ``(gemeinsam, je_position)``.
+
+        ``bilden(position)`` liefert die fertige Zeile einer Position. Gilt sie
+        fuer alle gleich, steht sie einmal oben (``gemeinsam``, ``je_position``
+        leer) - so sah die Mail schon immer aus. Sonst ist ``gemeinsam`` leer und
+        jede Position traegt ihre eigene Zeile.
+
+        Die Positionen einer Gruppe sind einzeln bearbeitbar. Bis 2026-11-25
+        standen Material, Druck, Template-Werte, Positionsnotiz und Anhaenge
+        der **ersten** Position fuer alle - eine anders bedruckte zweite
+        Position, ein anderer Verbund, ihre Notiz und ihre Druckdaten kamen
+        beim Lieferanten nicht an.
+        """
+        zeilen = [bilden(p) or "" for p in positionen]
+        if len(set(zeilen)) <= 1:
+            return (zeilen[0] if zeilen else ""), [""] * len(zeilen)
+        return "", zeilen
+
+    @staticmethod
+    def _notiz_html(pos: dict) -> str:
+        """Die Positionsnotiz (sonst ``description``) als Text, kein Markup."""
+        notiz = pos.get('notes', '') or pos.get('description', '')
+        return f"<em>{clean_text_block(notiz)}</em>" if notiz else ""
+
+    @staticmethod
+    def _anhaenge_html(pos: dict, visible_file_ids, t: dict) -> str:
+        """„Anhänge: a.pdf, b.pdf“ - nur die mitgeschickten (CLAUDE.md 5.9)."""
+        anhaenge = filter_attachments_by_file_ids(pos.get('attachments', []), visible_file_ids)
+        namen = [attachment_label(a) for a in anhaenge if attachment_label(a)]
+        return f"<em>{t['attachments']}: {', '.join(_e(n) for n in namen)}</em>" if namen else ""
+
+    @staticmethod
+    def _produktname(pos: dict, language: str, article_translations) -> str:
+        name = pos.get('article_name', '')
+        if article_translations and language != "de":
+            uebersetzt = (article_translations.get(pos.get('article_id')) or {}).get('name')
+            if uebersetzt:
+                name = uebersetzt
+        return name or ""
+
+    def _gruppen_produkt(self, positionen: list, language: str, article_translations) -> tuple:
+        """Kopfzeile „<b>Produkt</b> (Artikelnummer)“ einer Gruppe und je
+        Position, was dort zusaetzlich stehen muss: die Artikelnummer, wenn sie
+        sich unterscheidet, Produkt samt Nummer, wenn schon das Produkt
+        verschieden ist. Bis 2026-11-25 stand nur die Nummer der ersten."""
+        namen, name_je = self._gruppen_zeile(
+            positionen, lambda p: _e(self._produktname(p, language, article_translations)))
+        nummer, nummer_je = self._gruppen_zeile(
+            positionen, lambda p: _e(p.get('variant_number') or ''))
+        if namen:
+            kopf = f"<strong>{namen}</strong>" + (f" ({nummer})" if nummer else "")
+            je = [f"({n})" if n else "" for n in nummer_je]
+            return kopf, je
+        je = []
+        for name, n, p in zip(name_je, nummer_je, positionen):
+            eigen_nummer = n or _e(p.get('variant_number') or '')
+            je.append(f"<strong>{name}</strong>" + (f" ({eigen_nummer})" if eigen_nummer else ""))
+        return "", je
+
+    def _gruppen_spezifikation(self, positionen: list, language: str, product_settings: dict):
+        """Material, Druck und Template-Werte einer Gruppe, je
+        ``(gemeinsam, je_position)``, dazu die beschrifteten Template-Werte
+        (``common``, ``per_pos_diff`` aus `template_renderer.split_group_specs`).
+
+        Unterscheiden sich die Template-Werte (auch nur in einer Alternative),
+        steht die kompakte Zeile je Position vollstaendig da und die
+        beschriftete Aufteilung entfaellt - sie kennt keine Alternativen
+        (``show_alternatives=False``) und nannte sonst dieselben Werte doppelt.
+        """
+        ps = product_settings or {}
+        material = self._gruppen_zeile(
+            positionen, lambda p: self._format_material_line(p, language, ps))
+        druck = self._gruppen_zeile(
+            positionen, lambda p: self._format_print_line(p, language, ps))
+        werte = self._gruppen_zeile(
+            positionen, lambda p: self._format_template_values_compact(p, language))
+        if any(werte[1]):
+            common, per_pos_diff = {}, [{} for _ in positionen]
+        else:
+            common, per_pos_diff = template_renderer.split_group_specs(
+                positionen, self._templates_map, language, show_alternatives=False)
+        return material, druck, werte, common, per_pos_diff
 
     def _format_print_line(self, item: dict, language: str, product_settings: dict) -> str:
         primary = self._format_print_chunk(item, language, product_settings)
@@ -1014,29 +1119,22 @@ class EmailService:
                 first_pos = group_items[0][1]
                 position_counter += 1
                 
-                # Shared article/variant from first position
-                first_article = first_pos.get('article_name', '')
-                if article_translations and language != "de":
-                    first_art_trans = article_translations.get(first_pos.get('article_id'), {})
-                    if first_art_trans.get('name'):
-                        first_article = first_art_trans['name']
-                first_variant = first_pos.get('variant_number', '')
-                product_line = f"<strong>{_e(first_article)}</strong>"
-                if first_variant:
-                    product_line += f" ({_e(first_variant)})"
+                # Produkt und Artikelnummer oben nur, wenn sie fuer alle gelten;
+                # sonst je Position (jede Groesse hat meist ihren eigenen Artikel).
+                product_line, eigenes_produkt = self._gruppen_produkt(
+                    [g_pos for _, g_pos in group_items], language, article_translations)
                 
-                # Compute dynamic template-specs for each position, then split
-                # into common specs (shown once on top) vs. differing per-pos.
+                # Material, Druck und Template-Werte oben nur, wenn sie fuer alle
+                # Positionen gelten; sonst je Position (`_gruppen_spezifikation`).
                 items_only = [g_pos for _, g_pos in group_items]
-                common, per_pos_diff = template_renderer.split_group_specs(
-                    items_only, self._templates_map, language, show_alternatives=False,
-                )
-
-                # Common Material / Print / Template lines (first_pos as reference – grouped
-                # items share the same product so these typically match).
-                shared_material = self._format_material_line(first_pos, language, product_settings or {})
-                shared_print = self._format_print_line(first_pos, language, product_settings or {})
-                shared_template = self._format_template_values_compact(first_pos, language)
+                ((shared_material, eigenes_material), (shared_print, eigener_druck),
+                 (shared_template, eigene_werte), common, per_pos_diff) = \
+                    self._gruppen_spezifikation(items_only, language, product_settings)
+                # Positionsnotiz und Druckdaten-Namen genauso.
+                shared_notes, eigene_notizen = self._gruppen_zeile(
+                    items_only, lambda p: self._notiz_html(p))
+                shared_attachments, eigene_anhaenge = self._gruppen_zeile(
+                    items_only, lambda p: self._anhaenge_html(p, visible_file_ids, t))
 
                 common_html = "".join(f'<div><b>{lbl}:</b> {val}</div>' for lbl, val in common.items())
 
@@ -1044,7 +1142,7 @@ class EmailService:
                 position_html = f"""
             <div style="margin-bottom: 15px; padding: 8px; border-left: 3px solid #86154B;">
                 <div style="color: #666; margin-bottom: 3px;">Position {position_counter}</div>
-                <div style="margin: 3px 0;">{product_line}</div>
+                {f'<div style="margin: 3px 0;">{product_line}</div>' if product_line else ''}
                 {f'<div>{shared_material}</div>' if shared_material else ''}
                 {f'<div>{shared_print}</div>' if shared_print else ''}
                 {f'<div>{shared_template}</div>' if shared_template else ''}
@@ -1057,7 +1155,9 @@ class EmailService:
                     if not g_dims:
                         g_dims = f"{_e(g_pos.get('width','-'))} x {_e(g_pos.get('length','-'))} mm"
 
-                    diff_parts = [val for lbl, val in per_pos_diff[di].items()]
+                    diff_parts = [z for z in (eigenes_material[di], eigener_druck[di],
+                                              eigene_werte[di]) if z]
+                    diff_parts += [val for lbl, val in per_pos_diff[di].items()]
                     
                     # Staffed prices
                     g_staffed = self._format_staffed_prices(g_pos, language)
@@ -1065,7 +1165,8 @@ class EmailService:
                     # RPT info
                     g_rpt = self._build_rpt_line(g_pos, rpt_selections, item_id=g_pos.get('id', str(g_idx)), filter_supplier_id=filter_supplier_id)
                     
-                    dim_line = f"<div style='margin: 2px 0;'><strong>{di + 1}.</strong> {g_dims}"
+                    dim_line = f"<div style='margin: 2px 0;'><strong>{di + 1}.</strong> "
+                    dim_line += f"{eigenes_produkt[di]} {g_dims}" if eigenes_produkt[di] else g_dims
                     if diff_parts:
                         dim_line += f" - {' | '.join(diff_parts)}"
                     if g_staffed:
@@ -1073,17 +1174,14 @@ class EmailService:
                     if g_rpt:
                         dim_line += f" <span style='color: #888;'>({g_rpt})</span>"
                     dim_line += "</div>"
+                    if eigene_notizen[di]:
+                        dim_line += f"<div style='margin: 0 0 2px 0; color: #666;'>{eigene_notizen[di]}</div>"
+                    if eigene_anhaenge[di]:
+                        dim_line += f"<div style='margin: 0 0 2px 0; color: #666;'>{eigene_anhaenge[di]}</div>"
                     position_html += dim_line
                 
-                item_notes = first_pos.get('notes', '') or first_pos.get('description', '')
-                notes_line = f"<em>{clean_text_block(item_notes)}</em>" if item_notes else ""
-                attachments = filter_attachments_by_file_ids(
-                    first_pos.get('attachments', []), visible_file_ids)
-                attachments_line = ""
-                if attachments:
-                    att_names = [attachment_label(att) for att in attachments if attachment_label(att)]
-                    if att_names:
-                        attachments_line = f"<em>{t['attachments']}: {', '.join(_e(n) for n in att_names)}</em>"
+                notes_line = shared_notes
+                attachments_line = shared_attachments
                 
                 position_html += f"""
                 </div>
@@ -1170,18 +1268,11 @@ class EmailService:
             template_compact = self._format_template_values_compact(pos, language)
 
             # Notes (italic)
-            item_notes = pos.get('notes', '') or pos.get('description', '')
-            notes_line = f"<em>{clean_text_block(item_notes)}</em>" if item_notes else ""
+            notes_line = self._notiz_html(pos)
             
             # Attachments (italic) — nur die tatsächlich mitgesendeten Dateien,
             # sonst nennt die Mail eine Datei, die der Absender abgewählt hat.
-            attachments = filter_attachments_by_file_ids(
-                pos.get('attachments', []), visible_file_ids)
-            attachments_line = ""
-            if attachments:
-                att_names = [attachment_label(att) for att in attachments if attachment_label(att)]
-                if att_names:
-                    attachments_line = f"<em>{t['attachments']}: {', '.join(_e(n) for n in att_names)}</em>"
+            attachments_line = self._anhaenge_html(pos, visible_file_ids, t)
             
             pos_number = pos.get('position_number', idx + 1)
 
@@ -1257,28 +1348,17 @@ class EmailService:
                 first_pos = group_items[0][1]
                 position_counter += 1
                 
-                # Shared article/variant from first position
-                first_article = first_pos.get('article_name', '')
-                if article_translations and language != "de":
-                    first_art_trans = article_translations.get(first_pos.get('article_id'), {})
-                    if first_art_trans.get('name'):
-                        first_article = first_art_trans['name']
-                first_variant = first_pos.get('variant_number', '')
-                product_line = f"<strong>{_e(first_article)}</strong>"
-                if first_variant:
-                    product_line += f" ({_e(first_variant)})"
+                # Produkt und Artikelnummer oben nur, wenn sie fuer alle gelten;
+                # sonst je Position (jede Groesse hat meist ihren eigenen Artikel).
+                product_line, eigenes_produkt = self._gruppen_produkt(
+                    [g_pos for _, g_pos in group_items], language, article_translations)
                 
-                # Compute dynamic template-specs for each position in the group,
-                # then split into common specs (shown once) vs. differing per-position.
+                # Material, Druck und Template-Werte oben nur, wenn sie fuer alle
+                # Positionen gelten; sonst je Position (`_gruppen_spezifikation`).
                 items_only = [g_pos for _, g_pos in group_items]
-                common, per_pos_diff = template_renderer.split_group_specs(
-                    items_only, self._templates_map, language, show_alternatives=False,
-                )
-
-                # Shared Material / Print / Template lines (use first_pos as source).
-                shared_material = self._format_material_line(first_pos, language, product_settings or {})
-                shared_print = self._format_print_line(first_pos, language, product_settings or {})
-                shared_template = self._format_template_values_compact(first_pos, language)
+                ((shared_material, eigenes_material), (shared_print, eigener_druck),
+                 (shared_template, eigene_werte), common, per_pos_diff) = \
+                    self._gruppen_spezifikation(items_only, language, product_settings)
 
                 # Build dimension lines with per-position differing specs
                 dim_lines = ""
@@ -1286,10 +1366,13 @@ class EmailService:
                     g_dims = self._format_dimensions_full(g_pos, language)
                     if not g_dims:
                         g_dims = f"{_e(g_pos.get('width','-'))} x {_e(g_pos.get('length','-'))} mm"
-                    diff_parts = [val for _lbl, val in per_pos_diff[di].items()]
+                    diff_parts = [z for z in (eigenes_material[di], eigener_druck[di],
+                                              eigene_werte[di]) if z]
+                    diff_parts += [val for _lbl, val in per_pos_diff[di].items()]
                     g_stf = self._format_staffed_prices(g_pos, language)
                     g_rpt = self._build_rpt_line(g_pos, rpt_selections, item_id=g_pos.get('id', str(g_idx)), filter_supplier_id=filter_supplier_id)
-                    dim_line = f"<div style='margin:2px 0;'><strong>{di + 1}.</strong> {g_dims}"
+                    dim_line = f"<div style='margin:2px 0;'><strong>{di + 1}.</strong> "
+                    dim_line += f"{eigenes_produkt[di]} {g_dims}" if eigenes_produkt[di] else g_dims
                     if diff_parts:
                         dim_line += f" - {' / '.join(diff_parts)}"
                     if g_stf:
@@ -1302,7 +1385,7 @@ class EmailService:
                 common_html = "".join(f'<div>{val}</div>' for _lbl, val in common.items())
                 positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left: 3px solid #86154B;">
 <div style="color:#666;margin-bottom:2px;">Position {position_counter}</div>
-<div style="margin:2px 0;">{product_line}</div>
+{f'<div style="margin:2px 0;">{product_line}</div>' if product_line else ''}
 {f'<div>{shared_material}</div>' if shared_material else ''}
 {f'<div>{shared_print}</div>' if shared_print else ''}
 {f'<div>{shared_template}</div>' if shared_template else ''}

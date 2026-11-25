@@ -4,6 +4,7 @@ import { Input } from '../../ui/input';
 import { Package, Calculator } from 'lucide-react';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
 import AlternativesDisplay from '../../shared/AlternativesDisplay';
+import VerbundMaterialien from '../../shared/VerbundMaterialien';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
 import VariantsTable, { generateVariants } from './VariantsTable';
@@ -359,6 +360,16 @@ const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, a
             <Input type="number" step="0.1" value={editItem.material_thickness || ''} onChange={(e) => updateItem(index, 'material_thickness', parseFloat(e.target.value) || null)} className="mt-1" />
           </div>
         </div>
+      )}
+      {/* Verbundmaterialien – dieselbe Eingabe wie in Verkaufsanfrage und
+          Direktanlage (seit 2026-11-25); vorher hier nicht änderbar. */}
+      {article?.has_material && (
+        <VerbundMaterialien
+          value={editItem.compound_materials}
+          materialTypes={(productSettings?.material_types || []).filter((m) => m.is_active)}
+          onChange={(cm) => updateItem(index, 'compound_materials', cm)}
+          testIdPrefix={`item-verbund-${index}`}
+        />
       )}
       {/* Format */}
       <div className="grid grid-cols-3 gap-4">

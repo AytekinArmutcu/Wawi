@@ -234,13 +234,22 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
 | `StaffelmengenFeld.jsx` | Staffelmengen einer Position: Eingabe in Tausend, gespeichert in Stück, erste Zeile = Menge (§5.1b) | `InquiryPositionForm` (Verkaufsanfrage), `purchase-inquiries/InquiryPositionCard` (Einkaufsanfrage) |
 | `useCreatorFilters.js` | Ersteller-Filter der Belegübersichten, gemeinsam und je Benutzer gemerkt (siehe unten) | Verkaufsanfragen, Angebote, AB, Einkaufsanfragen, Bestellungen |
+| `utils/vertreterKuerzel.js` (in `utils/`, weil es reine Nutzerlogik ohne Komponente ist, neben `sessionUser.js`) | `vertreterKuerzel(nutzer)`, `kuerzelZuNutzer(users, id)` — das Kürzel der Spalte „Vertreter“ (siehe unten) | Verkaufsanfragen, Angebote, AB, Einkaufsanfragen, Bestellungen, Profilseite |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
 nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
 „Ordner" zeigt ein Auswahlfeld, „Vertreter" ein Kürzel. Sortiert wird der
 angezeigte Wert (beim Ordner also sein Name, nicht die ID); einzige Ausnahme ist
 der Vertreter, wo `creatorSortName` nach dem Namen statt nach dem Kürzel
-sortiert. **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
+sortiert. Das Kürzel selbst bildet nur `utils/vertreterKuerzel` (seit
+2026-11-25): zwei Buchstaben des Vornamens + einer des Nachnamens, groß
+(„Torben Andreas“ → „TOA“), nur Vorname → drei Buchstaben, ohne Vornamen →
+drei Zeichen vor dem „@“, unbekannter Nutzer → „–“. Vorher stand die Regel
+sechsmal im Code, und die Verkaufsanfragen lasen `u.name` (gibt es nicht) und
+zeigten „AE“ aus der Adresse; `tests/test_vertreter_kuerzel_einmal.py` sucht
+nach eigenen Fassungen. Im Backend steht dieselbe Regel als
+`utils/format.vertreter_kuerzel` (Laufzettel „Betreuer“, §5.13), gespiegelt
+(§7, `tests/test_vertreter_kuerzel_gespiegelt.py`). **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
 ohne Ordner ist keine „kleinste" Sortierung, sondern eine fehlende Angabe.
 Vorbelegung ist jeweils die fachlich sinnvolle Reihenfolge — Belege „Erstellt,
 neueste zuerst", Rechnungen nach Rechnungsdatum, das Mahnwesen „am längsten
@@ -674,6 +683,69 @@ hingen die Positionsanhänge (Druckdaten, §5.9) zudem an fremden Kundenablagen.
   der Bestellung). Die Quellen erscheinen eingeklappt unter dem Sammelbeleg —
   ist der gerade weggefiltert, bleiben sie als eigene Zeile stehen, sonst
   verschwänden sie ganz.
+
+### 5.1d Notizen: was nach außen geht, was intern bleibt
+
+Seit 2026-11-25. Jeder Beleg der Kette hat zwei Kopf-Notizen:
+
+| Feld | wohin |
+|---|---|
+| `notes` | **nach außen**: Mail der Einkaufsanfrage an jeden angeschriebenen Lieferanten, „Bemerkungen“ auf Angebots- und AB-PDF für den Kunden, Bestell-PDF und -Mail für den Lieferanten |
+| `internal_notes` | **nur intern**: steht in keiner Mail, auf keinem Beleg, in keiner Auskunft (§5.12) und geht beim Pseudonymisieren (§5.12a) |
+
+Verkaufs- und Einkaufsanfrage hatten bis dahin nur `notes`; was dort stand,
+landete über die Umwandlungen beim Lieferanten und beim Kunden. Heute tragen
+beide `internal_notes` (Modell, Anlegen, Ändern). `PUT /sales-inquiries`
+überschreibt es nur, wenn der Rumpf es mitschickt (`model_fields_set`);
+`PUT /purchase-inquiries` filtert wie immer über `filter_update`, ein
+Teilrumpf lässt es stehen.
+
+**Intern läuft intern weiter – nie nach außen, nie verloren.** Die Regel steht
+einmal, in `routes/helpers/notizen.interne_notiz(quelle, herkunft, ziel)`:
+
+| Schritt | Zielfeld | Text |
+|---|---|---|
+| Verkaufsanfrage → Einkaufsanfrage | `internal_notes` | „Aus Verkaufsanfrage VA-…: <Text>“ |
+| Verkaufsanfrage → Angebot | `internal_notes` | „Aus Verkaufsanfrage VA-…: <Text>“ |
+| Einkaufsanfrage → Angebot | `internal_notes` | „Aus Einkaufsanfrage EA-…: <Text>“ |
+| Einkaufsanfrage → Bestellung (Lager) | `internal_notes` | „Aus Einkaufsanfrage EA-…“ wie bisher, mit Text „…: <Text>“ |
+| Angebot → Bestellung, Angebot → AB | `internal_notes` | „Aus Angebot: <Text>“ (Wortlaut wie bisher) |
+| Bestellung → AB („Bestellt“) | `internal_notes` | unverändert übernommen |
+
+- **Nicht doppelt einpacken:** ein Text, der schon mit „Aus Verkaufsanfrage/
+  Einkaufsanfrage/Angebot/Bestellung“ beginnt, bleibt, wie er ist. An der AB
+  steht also „Aus Verkaufsanfrage VA-1: …“, nicht „Aus Angebot: Aus
+  Einkaufsanfrage EA-1: Aus Verkaufsanfrage VA-1: …“. Wo ohnehin immer ein
+  Vermerk steht (Bestellung aus der Einkaufsanfrage), bleibt er als eigene
+  Zeile davor.
+- Leerer Text ergibt kein Feld mit bloßem Vorsatz; ein Ziel mit eigenem Text
+  bekommt eine neue Zeile, nichts wird überschrieben.
+- **Sammelangebot und Sammelbestellung** führen `internal_notes` wie `notes`
+  zusammen, „[ANG-Nr] Text“ bzw. „[BEST-Nr] Text“, nur Quellen mit Text
+  (`notizen.sammelnotiz`). Vorher verworfen – mit ihnen die Notiz der Anfrage.
+  Beim Auflösen behalten die Quellen ihre eigenen Notizen; Duplizieren und
+  „Als Kopie neu bestellen“ übernehmen sie wie bisher.
+- **Die KW-Verschiebung im Wareneingang** schreibt ihren Vermerk („[TT.MM.JJJJ]
+  Verschoben von KW … nach KW … - Grund“) seit 2026-11-25 in
+  `internal_notes` der Bestellung, vorher in `notes` – also samt Grund auf
+  Bestell-PDF und -Mail. Zu sehen ist er auf der Bestell-Detailseite in der
+  Karte „Interne Notizen“; der Produktionsplan liefert `internal_notes` je
+  Zeile mit, und seine Suche findet den Vermerk. Altbestand:
+  `python -m scripts.migrate_kw_verschiebung_notizen` (Probelauf, `--apply`
+  schreibt, idempotent; nur Zeilen im exakten Format).
+- `PUT /purchase-orders/{id}` übernimmt `internal_notes` seit 2026-11-25 –
+  vorher nahm das Modell es an und der Endpunkt verwarf es, das Feld auf der
+  Detailseite speicherte nie (die Seite schickte es auch nicht).
+- **Neue Ausgabe nach außen** (Vorlage, Mail, Webhook): nur `notes` lesen,
+  nie den ganzen Beleg durchreichen. Heute liest kein Service `internal_notes`.
+- Oberfläche: „Interne Notizen“ (amberfarben, „Nur intern – steht in keiner
+  Mail und auf keinem Beleg.“) im Formular und auf der Detailseite beider
+  Anfragen; das bisherige Feld heißt „Notizen (gehen an Lieferant und
+  Angebot)“. Keine Migration der alten `notes` der Anfragen.
+- Tests: `tests/test_interne_notizen_anfragen.py` (Kette mit einer Marke, die
+  in keiner Mail-Vorschau, keinem PDF und keiner Auskunft stehen darf, mit
+  Gegenprobe der normalen Notiz; Sammelbelege; Pseudonymisieren; KW-Vermerk;
+  der Helfer), `tests/test_migrate_kw_verschiebung_notizen.py`.
 
 ### 5.2 Duplikat-Erkennung (Fingerprint)
 
@@ -1376,6 +1448,12 @@ nachbestellt und oft direkt vom Lager zum Kunden geschickt wird. Seit
   ist die Menge, `positionenZumSpeichern`) und ist auch ohne Verkaufsanfrage
   bearbeitbar: die Detailseite baut ihre Positionen aus der Einkaufsanfrage,
   die Verkaufsanfrage ergänzt nur (`inquiry/bearbeitungsPositionen`).
+  **Verbundmaterialien** lassen sich seit 2026-11-25 im Formular der
+  Einkaufsanfrage (Nachbestellen, Bearbeiten über `?edit=`) und auf ihrer
+  Detailseite eingeben – dieselbe Komponente wie in der Verkaufsanfrage
+  (`shared/VerbundMaterialien.jsx`). Gespeichert wie dort (Stärke als Zahl,
+  nur vollständige Einträge, `positionenZumSpeichern.verbundBereinigt`), ein
+  übernommener Artikel füllt sie vor, ein anderes Produkt leert sie.
   - `status_target` ist zwingend **`draft`**: bei `"ordered"` legt der Endpunkt
     zusätzlich eine **Auftragsbestätigung** an — an das eigene Lager sinnlos.
   - Kein `create_sales_quote`: der Wareneingang liest das Angebot nur optional
@@ -4259,6 +4337,23 @@ ederiz.“ / „İyi çalışmalar“.
 - **Einkaufsanfrage – geblieben:** die Positionsliste mit RPT-Zeilen, Staffeln,
   Druckdaten-Namen (nur die mitgeschickten), Positionsnotizen und den
   Anmerkungen der Anfrage, unverändert. Nur Rahmen, Texte und Signatur sind neu.
+- **Die Materialzeile nennt den Verbund** (seit 2026-11-25): „LDPE 50 µ,
+  glänzend + PET 12 µ“ in Hauptzeile und jeder Alternative, dieselbe
+  Reihenfolge wie die PDFs (`pdf_service._material_text`: Optik am
+  Grundmaterial, Verbund dahinter, nur Einträge mit Material **und** Stärke,
+  Name übersetzt in der Mailsprache); eine Schmückung bleibt am Grundmaterial.
+  Vorher fehlte `compound_materials` in `_format_material_chunk`, und der
+  Lieferant kalkulierte das falsche Material. `tests/test_lieferantenmail_verbund.py`.
+- **Gruppen „Weitere Maße“ (`group_id`): eine gemeinsame Zeile nur, wenn sie
+  für alle Positionen gilt** (seit 2026-11-25, `email_service._gruppen_zeile`,
+  Mail und Positionsauswahl gleich). Das betrifft Produkt und Artikelnummer,
+  Material, Druck, die kompakten Template-Werte, Positionsnotiz und die Namen
+  der Druckdaten: ist eine Angabe überall gleich, steht sie einmal oben wie
+  bisher (die Mail ist dann Zeichen für Zeichen die alte); sonst steht sie an
+  jeder Position. Maße, Staffeln und RPT standen schon immer je Position.
+  Unterscheiden sich die Template-Werte, entfällt die beschriftete Aufteilung
+  (`split_group_specs`), weil sie keine Alternativen kennt. Vorher kam alles
+  aus der **ersten** Position. `tests/test_lieferantenmail_gruppe.py`.
 - **Freitext statt bearbeitbarer Einleitung (Nebenbefund).** Der Dialog der
   Einkaufsanfrage hatte zwei Textfelder „Einleitung“ und „Schluss“, vorbelegt
   mit den alten Texten und als `custom_text` mit einer Markierung „Position 1“
@@ -5023,7 +5118,7 @@ escaped nur.
 
 | Feld | Quelle |
 |---|---|
-| Betreuer | Initialen des Anlegenden (`created_by` → `users`, Vor- und Nachname; Altbestand über die E-Mail-Adresse), ohne Namen leer |
+| Betreuer | Kürzel des Anlegenden (`created_by` → `users`; Altbestand über die E-Mail-Adresse) nach derselben Regel wie die Spalte „Vertreter“ (`utils/format.vertreter_kuerzel`, §5.1a): „Torben Andreas“ → „TOA“, nur Vorname → drei Buchstaben, ohne Vornamen drei Zeichen vor dem „@“, sonst leer. Bis 2026-11-25 „TA“ aus je einem Buchstaben |
 | Kunde, Land, Ansprechpartner, Referenz Kunde | `customer_name`, `country`, `contact_person`, `customer_reference` |
 | Datum | `date` des Laufzettels als deutscher Kalendertag, `TT.MM.JJ` |
 | Kunden-Nr | Laufzettel, sonst Kunde; Umbruch nach dem Bindestrich |
@@ -5574,6 +5669,9 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   `sales/quote/transportKombinationen.js`, hier ist das **JS die Vorlage**)
   und der Liefertermin der Bestellung (`utils/liefertermine.liefertermin` ↔
   `frontend/src/utils/liefertermine.js`, §5.5f)
+  und das Mitarbeiter-Kürzel (`utils/format.vertreter_kuerzel` ↔
+  `frontend/src/utils/vertreterKuerzel.js`, §5.1a, §5.13; hier ist das **JS
+  die Vorlage**, `tests/test_vertreter_kuerzel_gespiegelt.py` über Node)
   existieren doppelt. Änderungen immer beidseitig.
 - **Zahlen an die Make-Webhooks gehen als Text mit Komma** (seit
   2026-09-28): „12,5“ statt 12.5. Preiskalkulation über
