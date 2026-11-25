@@ -186,7 +186,8 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
       onClose();
       onDataRefresh();
     } catch (error) {
-      toast({ title: "Fehler", description: "Freigabe fehlgeschlagen", variant: "destructive" });
+      // Der Server sagt, warum (z. B. Position ohne Verkaufspreis, 409).
+      toast({ title: "Fehler", description: error.response?.data?.detail || "Freigabe fehlgeschlagen", variant: "destructive" });
     }
   };
 

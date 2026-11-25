@@ -61,7 +61,8 @@ from .helpers import (
     user_has_permission,
 )
 from utils.pricing import (bestellposition_betrag, bestellsumme, calculate_item_total, effective_quantity,
-                          frachtbetrag, klischee_fuer_bestellung, recalculate_totals)
+                          frachtbetrag, klischee_fuer_bestellung, positionen_ohne_verkaufspreis,
+                          recalculate_totals)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 from utils.liefertermine import kopffelder_der_termine
 from utils.rpt import ohne_ek_preis
@@ -1194,6 +1195,29 @@ async def delete_sales_quote(quote_id: str, current_user: User = Depends(get_cur
 
 
 
+def assert_verkaufspreise(quote: dict, schritt: str) -> None:
+    """409, wenn eine Position eines Angebots **aus einer Einkaufsanfrage**
+    keinen Verkaufspreis hat (`utils.pricing.ohne_verkaufspreis`).
+
+    Seit 2026-11-25 steht dort 0 statt des Einkaufspreises (CLAUDE.md 5.1b);
+    der VK einer einfachen Position wird im Angebot von Hand eingetragen. Bis
+    dahin geht das Angebot nicht zum Kunden und nicht weiter: Freigabe,
+    Versand und AB pruefen hier. Angebote aus anderen Wegen bleiben frei -
+    eine Position zu 0 kann dort gewollt sein (Muster, Zugabe); die
+    Detailseite warnt sie nur.
+    """
+    if not quote.get("purchase_inquiry_id"):
+        return
+    fehlend = positionen_ohne_verkaufspreis(quote.get("items") or [])
+    if fehlend:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"{schritt} geht nicht: Position {', '.join(str(n) for n in fehlend)} "
+                    "hat noch keinen Verkaufspreis. Bitte im Angebot den Verkaufspreis/1000 "
+                    "eintragen."),
+        )
+
+
 @router.post("/sales-quotes/{quote_id}/approve")
 async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_current_user)):
     """Approve a sales quote"""
@@ -1234,6 +1258,7 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
             status_code=409,
             detail="Zu diesem Angebot gibt es schon eine Bestellung - es kann nicht erneut freigegeben werden.",
         )
+    assert_verkaufspreise(quote, "Die Freigabe")
 
     # Recalculate totals based on approved items
     items = quote.get("items", [])
@@ -1934,6 +1959,8 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
             detail=(f"Dieses Angebot wurde in {quote['merged_into']} zusammengeführt. "
                     "Die Auftragsbestätigung entsteht aus dem Sammelangebot."),
         )
+    # Die AB geht an den Kunden - nie mit einer Position ohne Verkaufspreis.
+    assert_verkaufspreise(quote, "Die Auftragsbestätigung")
 
     # Echter Doppelschutz statt einer Rückfrage im UI: dieser Weg legt die AB
     # über das **ganze** Angebot an. Eine zweite trüge dieselben Positionen mit
@@ -2398,6 +2425,10 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
+
+    # Kein Angebot ohne Verkaufspreis zum Kunden (seit 2026-11-25) - als
+    # erste Pruefung, vor Empfaenger, Bremse und Rendern.
+    assert_verkaufspreise(quote, "Der Versand")
 
     # Empfaenger pruefen (AUDIT.md #7): Adressformat, und danach die Frage,
     # ob die Adresse ueberhaupt zu diesem Beleg gehoert.

@@ -65,6 +65,8 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Prüfskript für Bestellbeträge: `pruefe_bestellbetraege` – 2026-11-25
 - Der Preis der letzten Bestellung wird nie zum Verkaufspreis – 2026-11-25
 - Prüfskript: Angebote zum Einkaufspreis – `pruefe_ek_als_vk` – 2026-11-25
+- Einkaufsanfrage → Angebot: Verkaufspreis statt Einkaufspreis, Sperre ohne VK, AB-PDF-Betrag – 2026-11-25
+- Prüfskript: Angebote aus der Einkaufsanfrage zum Einkaufspreis – `pruefe_ea_angebote` – 2026-11-25
 
 ## Oktober 2026
 

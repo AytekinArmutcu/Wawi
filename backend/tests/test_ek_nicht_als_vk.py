@@ -242,8 +242,12 @@ def test_echter_vk_geht_in_die_einkaufsanfrage(daten):
 def _kette(daten, sales_preis):
     """Einkaufsanfrage aus einer Verkaufsanfrage im alten Format; der Einkauf
     traegt EK und Lieferzeit nach, ``sales_preis`` steht als VK an der EA
-    (Altbestand: dort steht der RPT-Preis). Dann Angebot, AB und
-    Rechnungsvorbelegung, ohne das Angebot zwischendurch zu speichern."""
+    (Altbestand: dort steht der RPT-Preis). Dann das Angebot und der Versuch
+    einer AB, ohne das Angebot zwischendurch zu speichern.
+
+    Seit 2026-11-25 (``test_ea_angebot_vk.py``) traegt die Angebotsposition den
+    VK in ``price_per_1000`` (vorher den EK, den VK daneben in
+    ``sales_price_per_1000``); ohne VK steht dort 0, und die AB ist gesperrt."""
     from _testdaten import TIMEOUT
     va, _ = _anfrage(daten, alt=True)
     ea_id = _einkaufsanfrage(daten, va["id"])
@@ -256,19 +260,29 @@ def _kette(daten, sales_preis):
     q = _ok(daten.s.post(f"{BASE_URL}/api/purchase-inquiries/{ea_id}/convert-to-quote",
                          timeout=TIMEOUT))
     daten.merken(f"/api/sales-quotes/{q['quote_id']}")
-    ab = daten.auftragsbestaetigung(q["quote_id"])
-    vorbelegung = daten.lesen(f"/api/invoices/prefill-from-order-confirmation/{ab['id']}")
-    return ab, vorbelegung
+    angebot = daten.lesen(f"/api/sales-quotes/{q['quote_id']}")
+    r = daten.s.post(f"{BASE_URL}/api/sales-quotes/{q['quote_id']}/convert-to-confirmation",
+                     timeout=TIMEOUT)
+    if r.status_code != 200:
+        return angebot, r, None, None
+    ab_id = r.json()["confirmation_id"]
+    daten.merken(f"/api/order-confirmations/{ab_id}")
+    ab = daten.lesen(f"/api/order-confirmations/{ab_id}")
+    vorbelegung = daten.lesen(f"/api/invoices/prefill-from-order-confirmation/{ab_id}")
+    return angebot, r, ab, vorbelegung
 
 
 def test_kette_ueber_die_einkaufsanfrage_ohne_ek_als_vk(daten):
-    ab, vorbelegung = _kette(daten, MARKE)
-    assert not ab["items"][0].get("sales_price_per_1000"), "RPT-Preis als VK an der AB"
-    preis = vorbelegung["items"][0]["price_per_1000"]
-    assert abs(preis - MARKE) >= 0.005, "RPT-Preis auf der Rechnung an den Kunden"
+    angebot, antwort, ab, _ = _kette(daten, MARKE)
+    preis = angebot["items"][0]["price_per_1000"]
+    assert abs(preis - MARKE) >= 0.005, "RPT-Preis als VK im Angebot"
+    assert preis != EK_EA, "EK als VK im Angebot"
+    # Ohne VK keine AB an den Kunden - also auch keine Rechnung zum RPT-Preis.
+    assert antwort.status_code == 409 and ab is None, antwort.text[:200]
 
 
 def test_kette_mit_echtem_vk(daten):
-    ab, vorbelegung = _kette(daten, VK)
-    assert ab["items"][0]["sales_price_per_1000"] == VK
+    angebot, _, ab, vorbelegung = _kette(daten, VK)
+    assert angebot["items"][0]["price_per_1000"] == VK
+    assert ab["items"][0]["price_per_1000"] == VK
     assert vorbelegung["items"][0]["price_per_1000"] == VK

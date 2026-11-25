@@ -179,12 +179,14 @@ def approved_price_per_1000(source: dict) -> float:
     3. das flache ``price_per_1000`` der Position,
     4. zurueckgerechnet aus dem hinterlegten ``total_price``.
 
-    **Der Verkaufspreis steht vor dem flachen Feld**, und zwar aus einem
-    konkreten Grund: ``convert_purchase_inquiry_to_quote`` schreibt im
-    EA-Pfad den **Einkaufspreis** nach ``price_per_1000`` und legt den VK
-    daneben in ``sales_price_per_1000`` (CLAUDE.md §5.1b nennt das
-    ausdruecklich „kein Vorbild"). Wer diese Reihenfolge dreht, stellt dem
-    Kunden den Einkaufspreis in Rechnung — also die eigene Marge mit.
+    **Der Verkaufspreis steht vor dem flachen Feld** - wegen des Altbestands:
+    ``convert_purchase_inquiry_to_sales_quote`` schrieb bis 2026-11-25 den
+    **Einkaufspreis** nach ``price_per_1000`` und legte den VK daneben in
+    ``sales_price_per_1000``. Seitdem steht auch dort der VK in
+    ``price_per_1000`` (``build_quote_item``, CLAUDE.md §5.1b), und neue
+    Angebotspositionen tragen kein ``sales_price_per_1000`` mehr. Wer die
+    Reihenfolge dreht, stellt bei alten Belegen, die das Feld noch tragen,
+    den Einkaufspreis in Rechnung.
 
     ``unit_price`` ist dagegen bewusst **keine** Quelle: das ist der Preis je
     **Stueck** und war als Rueckfall ein Faktor 1.000 — eine Rechnung ueber ein
@@ -262,6 +264,41 @@ def invoice_position_price(source: dict, quantity=None) -> tuple:
     if gespeichert and menge and basis and menge == float(basis):
         return preis, round(gespeichert, 2)
     return preis, 0.0
+
+
+def ohne_verkaufspreis(item: dict) -> bool:
+    """Hat die Angebotsposition **gar keinen** Verkaufspreis?
+
+    Kein VK aus der gewaehlten bzw. Basis-Variante, kein ``sales_price_per_1000``
+    (Altbestand), kein ``price_per_1000`` und keine Variante mit VK
+    (``approved_price_per_1000`` plus die uebrigen Varianten). Fehlt nur der
+    Preis einzelner Staffeln, ist das keine Position ohne VK - das meldet die
+    Detailseite (``staffelnOhnePreis``).
+
+    Lagerware (Festpreis, CLAUDE.md 5.5c) und abgewaehlte Positionen
+    (``approved is False``) zaehlen nicht.
+    """
+    if not isinstance(item, dict) or item.get("is_stock_item") or item.get("approved") is False:
+        return False
+    if approved_price_per_1000(item) > 0:
+        return False
+    for variante in item.get("variants") or []:
+        if not isinstance(variante, dict):
+            continue
+        try:
+            if float(variante.get("selected_vk_per_1000") or 0) > 0:
+                return False
+        except (TypeError, ValueError):
+            continue
+    return True
+
+
+def positionen_ohne_verkaufspreis(items: list) -> list:
+    """Die Positionsnummern der Positionen ohne Verkaufspreis
+    (:func:`ohne_verkaufspreis`), in Belegreihenfolge."""
+    return [item.get("position_number") or nummer
+            for nummer, item in enumerate(items or [], start=1)
+            if ohne_verkaufspreis(item)]
 
 
 def positions_without_price(items: list) -> list:

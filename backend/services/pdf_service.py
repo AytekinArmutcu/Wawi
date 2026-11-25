@@ -17,7 +17,8 @@ from services.templates.artikelnummer import name_mit_nummer
 from services.templates.kopfblock import bearbeiter_name, kopfwerte
 from utils.format import betrag, masszahl, money_de
 from utils.pricing import (approved_price_per_1000, compute_position_total,
-                           effective_quantity, invoice_line_amounts, transport_lines)
+                           effective_quantity, invoice_line_amounts, invoice_position_price,
+                           transport_lines)
 from utils.tax import country_code
 
 
@@ -2153,8 +2154,15 @@ class PDFService:
             menge = effective_quantity(pos)
             # Preis je 1.000 wie Angebot und Rechnung (seit 2026-09-28): die
             # freigegebene Variante vor dem VK, nie EK oder `unit_price` (5.6b).
-            preis_je_1000 = approved_price_per_1000(pos)
-            total_price = _zahl(pos.get('total_price')) or 0.0
+            # Der Betrag kommt seit 2026-11-25 aus **derselben** Quelle
+            # (`invoice_position_price`), nicht aus dem gespeicherten
+            # `total_price`: ein Angebot aus der Einkaufsanfrage trug dort
+            # Menge x EK, und das PDF nannte bei 120 €/1000 einen Betrag zum
+            # Einkaufspreis und einen zu kleinen Gesamtbetrag. Eine abgewaehlte
+            # Position zaehlt wie in `calculate_item_total` nicht.
+            preis_je_1000, total_price = invoice_position_price(pos)
+            if pos.get("approved") is False:
+                total_price = 0.0
             net_total += total_price
             cliche_val, cliche_factor = self._cliche_for(pos)
 
