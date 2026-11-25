@@ -72,12 +72,13 @@ const SalesInquiryItemCard = ({ item, index, resolveProperty, apiClient, colorCo
 const RptInfoSection = ({ rptInfos }) => (
   <div className="space-y-2">
     <h4 className="font-semibold text-gray-900 text-sm">RPT-Info</h4>
+    <p className="text-xs text-gray-500">Letzte Bestellung &ndash; geht an den Lieferanten, nicht ins Angebot.</p>
     {rptInfos.map((rpt, rptIndex) => (
       <div key={`${rpt.order_number || 'rpt'}-${rpt.date || ''}-${rptIndex}`} className="grid grid-cols-5 gap-4 bg-gray-50 p-3 rounded-lg text-sm">
         <div><p className="text-xs text-gray-600">Bestellnummer</p><p className="font-medium">{rpt.order_number || '-'}</p></div>
         <div><p className="text-xs text-gray-600">Datum</p><p className="font-medium">{rpt.date ? new Date(rpt.date).toLocaleDateString('de-DE') : '-'}</p></div>
         <div><p className="text-xs text-gray-600">Menge</p><p className="font-medium">{rpt.quantity ? rpt.quantity.toLocaleString('de-DE') : '-'} St&uuml;ck</p></div>
-        <div><p className="text-xs text-gray-600">Preis/1000</p><p className="font-medium text-primary">{rpt.price_per_1000 ? `${rpt.price_per_1000.toFixed(2)} €` : '-'}</p></div>
+        <div><p className="text-xs text-gray-600" title="Geht an den Lieferanten, nicht ins Angebot">Letzter Einkaufspreis/1000</p><p className="font-medium text-primary">{rpt.price_per_1000 ? `${rpt.price_per_1000.toFixed(2)} €` : '-'}</p></div>
         <div><p className="text-xs text-gray-600">Lieferant</p><p className="font-medium">{rpt.supplier_name || '-'}</p></div>
       </div>
     ))}
@@ -89,7 +90,7 @@ const OrderInfoSection = ({ item }) => (
     <div><p className="text-xs text-gray-600">Bestellnummer</p><p className="font-medium">{item.order_number || '-'}</p></div>
     <div><p className="text-xs text-gray-600">Datum</p><p className="font-medium">{item.date ? new Date(item.date).toLocaleDateString('de-DE') : '-'}</p></div>
     <div><p className="text-xs text-gray-600">Menge</p><p className="font-medium text-lg">{item.quantity ? item.quantity.toLocaleString('de-DE') : '-'} St&uuml;ck</p></div>
-    <div><p className="text-xs text-gray-600">Preis/1000 St&uuml;ck</p><p className="font-medium text-lg text-primary">{item.price_per_1000 ? `${item.price_per_1000.toFixed(2)} €` : '-'}</p></div>
+    <div><p className="text-xs text-gray-600" title="Geht an den Lieferanten, nicht ins Angebot">Letzter Einkaufspreis/1000</p><p className="font-medium text-lg text-primary">{item.price_per_1000 ? `${item.price_per_1000.toFixed(2)} €` : '-'}</p></div>
   </div>
 );
 

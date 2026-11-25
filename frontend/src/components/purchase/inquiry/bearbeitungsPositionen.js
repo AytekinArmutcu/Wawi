@@ -19,7 +19,10 @@
  *   der Einkaufsposition als `sales_price_per_1000`. `price_per_1000` ist hier
  *   der VK, den Karte (Marge) und Speichern lesen: zuerst der der
  *   Verkaufsanfrage, sonst der der Einkaufsanfrage.
+ * - Ein VK, der dem Preis einer RPT-Angabe gleicht, ist keiner (`ohneEkPreis`).
  */
+import { ohneEkPreis } from '../../../utils/rptPreis';
+
 /** Nur gesetzte Felder: ein `null` der Einkaufsposition verdeckt sonst den
  *  Wert der Verkaufsposition (die Konvertierung schreibt etwa `notes: null`). */
 const gesetzt = (position) => Object.fromEntries(
@@ -35,7 +38,11 @@ export function bearbeitungsPositionen(purchaseInquiry, salesInquiry) {
     return {
       ...si,
       ...gesetzt(pi),
-      price_per_1000: si.price_per_1000 || pi.sales_price_per_1000 || 0,
+      // Nie der Preis einer RPT-Angabe: der ist ein Einkaufspreis (seit
+      // 2026-11-25, `utils/rptPreis`). Die Verkaufsanfrage trug ihn bis dahin
+      // in `price_per_1000`, die Einkaufsanfrage daraus als VK.
+      price_per_1000: ohneEkPreis(si.price_per_1000, si)
+        || ohneEkPreis(pi.sales_price_per_1000, pi, si) || 0,
       purchase_price_per_1000: pi.purchase_price_per_1000 || null,
       supplier_id: pi.supplier_id || si.supplier_id || null,
       supplier_name: pi.supplier_name || si.supplier_name || null,

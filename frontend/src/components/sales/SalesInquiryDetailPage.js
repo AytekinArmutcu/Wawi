@@ -8,6 +8,7 @@ import SalesInquiryHeader from './salesinquiry/SalesInquiryHeader';
 import SalesInquiryStatusCard from './salesinquiry/SalesInquiryStatusCard';
 import SalesInquiryItemCard from './salesinquiry/SalesInquiryItemCard';
 import QuotePreCheckModal from './salesinquiry/QuotePreCheckModal';
+import { letzterEinkaufText } from './salesinquiry/letzterEinkauf';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { ladefehler } from '../../utils/ladefehler';
@@ -98,7 +99,11 @@ const SalesInquiryDetailPage = ({ apiClient }) => {
     const items = (inquiry?.items || []).map((item, idx) => ({
       index: idx, position_number: item.position_number || idx + 1,
       article_name: item.article_name || item.variant_number || 'Unbekannt',
-      quantity: item.quantity || 0, price_per_1000: item.price_per_1000 || 0,
+      // Der VK wird hier bewusst eingegeben, nie vorbelegt: der gespeicherte
+      // Positionspreis war bis 2026-11-25 der Preis der letzten Bestellung,
+      // also ein Einkaufspreis. Der steht daneben nur als Hinweis.
+      quantity: item.quantity || 0, price_per_1000: '',
+      letzter_ek: letzterEinkaufText(item),
       cliche_costs: item.cliche_costs || '', delivery_time_min: item.delivery_time_min || '',
       delivery_time_max: item.delivery_time_max || '', missing: []
     }));
@@ -136,7 +141,14 @@ const SalesInquiryDetailPage = ({ apiClient }) => {
         };
       });
       await apiClient.put(`/sales-inquiries/${inquiryId}`, { ...inquiry, items: updatedItems });
-      const response = await apiClient.post(`/sales-inquiries/${inquiryId}/convert-to-quote`);
+      // Die Preise gehen ausdrücklich mit: ohne sie nimmt der Server keinen
+      // gespeicherten Preis, der einem RPT-Preis gleicht (CLAUDE.md §5.1b).
+      const response = await apiClient.post(`/sales-inquiries/${inquiryId}/convert-to-quote`, {
+        items: inquiry.items.map((item, idx) => ({
+          position_number: item.position_number,
+          price_per_1000: parseFloat(quotePreItems[idx].price_per_1000) || 0,
+        })),
+      });
       setShowQuotePreModal(false);
       toast({ title: "Erfolg", description: `Angebot ${response.data.quote_number} erstellt` });
       navigate(`/sales/quotes/${response.data.quote_id}`);

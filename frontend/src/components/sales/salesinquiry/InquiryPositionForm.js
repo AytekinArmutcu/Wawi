@@ -262,7 +262,7 @@ export const InquiryPositionForm = ({
                   />
                 </div>
                 <div className="flex-1">
-                  <label className="form-label text-xs">Preis/1000 (&euro;)</label>
+                  <label className="form-label text-xs">Letzter Einkaufspreis/1000 (&euro;)</label>
                   <Input
                     type="number"
                     step="0.01"
@@ -270,6 +270,8 @@ export const InquiryPositionForm = ({
                     onChange={(e) => onUpdateRptInfo(rptIndex, 'price_per_1000', e.target.value)}
                     className="text-sm"
                   />
+                  {/* Ein Einkaufspreis, kein VK (seit 2026-11-25, CLAUDE.md §5.5g). */}
+                  <p className="text-xs text-gray-500 mt-1">Geht an den Lieferanten, nicht ins Angebot.</p>
                 </div>
                 <div className="flex-1">
                   <label className="form-label text-xs">Lieferant</label>

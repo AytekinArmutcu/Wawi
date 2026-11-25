@@ -238,7 +238,7 @@ const RptSection = ({ item, index, editing, editForm, purchaseItem, purchasePric
           <p className="font-medium">{rpt.quantity ? rpt.quantity.toLocaleString('de-DE') : '-'} St&uuml;ck</p>
         </div>
         <div>
-          <p className="text-xs text-gray-600">Einkaufspreis/1000</p>
+          <p className="text-xs text-gray-600" title="Geht an den Lieferanten">Letzter Einkaufspreis/1000</p>
           {editing ? (
             <Input type="number" step="0.01" value={editForm.salesItems[index]?.rpt_purchase_prices?.[rptIndex] ?? rpt.price_per_1000 ?? ''} onChange={(e) => {
               const items = [...editForm.salesItems];
