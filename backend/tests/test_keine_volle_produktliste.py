@@ -13,6 +13,9 @@ das fuer eine Auswahl. Seitdem gilt (CLAUDE.md §5.10, „Produktauswahl“):
   (`GET /articles/variants/{id}`).
 * Die Nummernsuche laeuft am Server: `shared/useArtikelSuche`
   (`GET /articles/variant-search`).
+* Die Produktliste blaettert (seit 2026-11-25): `GET /articles/lookup` mit
+  `skip`/`limit` ueber `components/articles/useProduktliste`. Ausnahmen gibt
+  es seitdem keine mehr.
 
 Der Sucher meldet jedes `apiClient.get('/articles')` ohne Parameter - in
 einfachen, doppelten oder Backtick-Anfuehrungszeichen, auch mit Leerraum.
@@ -25,13 +28,10 @@ from pathlib import Path
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src"
 
 #: Datei -> Begruendung. Jede Ausnahme braucht einen Grund.
-AUSNAHMEN = {
-    "components/ArticlesPage.js": (
-        "Die Produktliste selbst zeigt und durchsucht die Artikel aller "
-        "Produkte (`matchArticles`); ihr Umbau auf seitenweises Laden ist ein "
-        "eigener Folgeauftrag. Danach gehoert die Ausnahme gestrichen."
-    ),
-}
+#: Leer: auch die Produktliste laedt seit 2026-11-25 seitenweise
+#: (`components/articles/useProduktliste`, `GET /articles/lookup` mit
+#: `skip`/`limit`, Artikelsuche am Server).
+AUSNAHMEN = {}
 
 #: `apiClient.get('/articles')` - der Pfad endet mit dem Anfuehrungszeichen,
 #: danach kommt nur noch die schliessende Klammer.
@@ -58,14 +58,11 @@ def test_keine_seite_laedt_alle_produkte_samt_artikeln():
         "`shared/useArtikelSuche`:\n  " + "\n  ".join(treffer))
 
 
-def test_ausnahmen_gibt_es_noch_und_sie_greifen():
-    """Eine Ausnahme fuer eine Datei, die es nicht mehr gibt oder die das
-    Muster nicht mehr enthaelt, gehoert gestrichen."""
-    gefunden = {datei for datei, _ in _fundstellen()}
-    for datei, grund in AUSNAHMEN.items():
-        assert grund.strip(), datei
+def test_ausnahmen_gibt_es_noch():
+    """Eine Ausnahme fuer eine Datei, die es nicht mehr gibt, gehoert
+    gestrichen."""
+    for datei in AUSNAHMEN:
         assert (FRONTEND / datei).exists(), datei
-        assert datei in gefunden, f"{datei} laedt nicht mehr alle Produkte - Ausnahme streichen"
 
 
 def test_selbsttest_der_sucher_sieht_das_muster():
@@ -94,4 +91,4 @@ def test_selbsttest_der_sucher_sieht_das_muster():
 def test_der_sucher_liest_ueberhaupt_dateien():
     """Ein Sucher ohne Dateien waere still gruen."""
     assert len(list(FRONTEND.rglob("*.js"))) >= 200
-    assert any(datei == "components/ArticlesPage.js" for datei, _ in _fundstellen())
+    assert (FRONTEND / "components" / "ArticlesPage.js").exists()

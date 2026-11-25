@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from typing import List
+from typing import List, Optional
 from datetime import datetime, timezone
 import uuid
 
@@ -240,7 +240,8 @@ async def get_articles(antwort: Response, q: str = "", skip: int = 0,
 # prueft die Reihenfolge.
 
 @router.get("/articles/lookup")
-async def lookup_articles(q: str = "", limit: int = MAX_LISTE,
+async def lookup_articles(q: str = "", limit: int = MAX_LISTE, skip: int = 0,
+                          beschreibung: bool = False, aktiv: Optional[bool] = None,
                           current_user: User = Depends(get_current_user)):
     """Die Produktauswahl: **alle** Produkte, je Produkt ohne Artikel.
 
@@ -262,16 +263,31 @@ async def lookup_articles(q: str = "", limit: int = MAX_LISTE,
     * `q` sucht im Namen; `limit` hat `MAX_LISTE` als Vorgabe und Deckel,
       `X-Total-Count` steht immer, `X-Truncated` bei einer Kappung.
     * Ohne Pydantic-Modell je Zeile, direkt als JSON.
+
+    Fuer die Produktliste (Stammdaten → Produkte, seit 2026-11-25), die
+    seitenweise blaettert wie die Kundenliste:
+
+    * `skip` (kleiner 0 gilt als 0): `X-Total-Count` bleibt die Zahl aller
+      Treffer, `X-Truncated` steht, wenn hinter `skip + limit` noch etwas
+      liegt. Die Reihenfolge ist stabil (bei gleichem Namen die ID), Seiten
+      ueberlappen also nicht.
+    * `beschreibung=true` legt je Zeile `description` dazu.
+    * `aktiv=true` nur aktive (Altbestand ohne Feld zaehlt als aktiv),
+      `aktiv=false` nur stillgelegte, ohne alle.
     """
     db = get_db()
-    filter_ = {"name": suchmuster(q)} if q.strip() else {}
+    filter_ = produkthilfe.auswahl_filter(q, aktiv)
     limit = max(1, min(limit, MAX_LISTE))
-    zeilen = [produkthilfe.auswahl_zeile(p) async for p in
-              db.articles.find(filter_, produkthilfe.AUSWAHL_PROJEKTION)]
+    skip = max(0, skip)
+    projektion = dict(produkthilfe.AUSWAHL_PROJEKTION)
+    if beschreibung:
+        projektion["description"] = 1
+    zeilen = [produkthilfe.auswahl_zeile(p, mit_beschreibung=beschreibung) async for p in
+              db.articles.find(filter_, projektion)]
     kopf = {"X-Total-Count": str(len(zeilen))}
-    if len(zeilen) > limit:
+    if len(zeilen) > skip + limit:
         kopf["X-Truncated"] = "true"
-    return JSONResponse(produkthilfe.auswahl_sortiert(zeilen)[:limit], headers=kopf)
+    return JSONResponse(produkthilfe.auswahl_sortiert(zeilen)[skip:skip + limit], headers=kopf)
 
 
 @router.get("/articles/variant-search")

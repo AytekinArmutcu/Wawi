@@ -225,8 +225,9 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `templateSchema.js` | Schema-Loader + Cache (`loadTemplateSchema`) | `TemplateValuesDisplay`, beide `DecorateArticleModal` |
 | `templateValueFormat.js` | `formatTemplateValueText`, `evaluateCondition`, `getPrimary/getAlternatives` | `DynamicFormRenderer`, `decorationFields` |
 | `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
-| `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer der geladenen Produkte; `sucheProdukte` — dasselbe Ergebnis aus schlanker Auswahl und Artikelsuche am Server (§5.10) | `matchArticles`: nur noch `ArticlesPage`; `sucheProdukte`: `InquiryPositionForm`, `logistics/stock/StockArticleModal`, `quote/AddPositionModal` |
-| `useProduktAuswahl.js`, `useArtikelSuche.js` | Produktauswahl ohne Artikel (`GET /articles/lookup`, `mitArtikeln`, `ladeFuer`) und entprellte Artikelsuche am Server (§5.10) | alle Positionsformulare und Detailseiten außer der Produktliste |
+| `articleSearch.js` | `sucheProdukte` — Produktsuche über Name **und** Artikelnummer aus schlanker Auswahl und Artikelsuche am Server (§5.10); `matchArticles` (Suche über alle geladenen Artikel) ist seit 2026-11-25 entfernt | `InquiryPositionForm`, `logistics/stock/StockArticleModal`, `quote/AddPositionModal` |
+| `useProduktAuswahl.js`, `useArtikelSuche.js` | Produktauswahl ohne Artikel (`GET /articles/lookup`, `mitArtikeln`, `ladeFuer`) und entprellte Artikelsuche am Server (§5.10) | alle Positionsformulare und Detailseiten; `useArtikelSuche` auch die Produktliste |
+| `useSeitenListe.js` | Übersicht seitenweise vom Server: Seite und Suche in der URL, Suche entprellt, veraltete Antworten verworfen, Rückfall auf die letzte Seite, Auswahl nur für die sichtbare Seite (§5.10) | Kundenliste (`customers/useKundenliste`), Produktliste (`articles/useProduktliste`) |
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel`, `SALUTATIONS`/`salutationLabel` (Anrede, §5.9c) | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection`, `CustomerBasicFields` |
 | `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition`, `staffelnBereinigt` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird, samt Staffelmengen | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
@@ -286,10 +287,11 @@ Ansprechpartnern der Bestellung der Fall. Für Kontakte gibt es dafür
 `shared/contactLabels`, für Kunden `customerLabel` in
 `purchase-inquiries/usePurchaseInquiries.js`.
 
-**Produktsuche:** `matchArticles(articles, term)` liefert `{ article, variants }`,
-wobei `variants` **nur die Treffer** über die `article_number_7` enthält. Seit
-2026-11-24 rechnen das die Formulare über `sucheProdukte` (Namen aus der
-schlanken Auswahl, Nummern vom Server, §5.10) – gleiche Form, gleiche Anzeige. Die
+**Produktsuche:** `sucheProdukte(produkte, begriff, treffer)` liefert
+`{ article, variants }`, wobei `variants` **nur die Treffer** über die
+`article_number_7` enthält (Namen aus der schlanken Auswahl, Nummern vom
+Server, §5.10). Bis 2026-11-24 rechnete das `matchArticles` im Browser über
+alle geladenen Artikel; seit 2026-11-25 ist es entfernt. Die
 Oberfläche zeigt sie als eigene, eingerückte Zeilen unter dem Produkt; ein Klick
 darauf setzt Produkt **und** Artikel in einem Patch. Wer eine Nummer eintippt,
 meint genau diesen Artikel und soll sie nicht im zweiten Feld erneut suchen.
@@ -297,10 +299,21 @@ Bis 2026-08-16 filterte `InquiryPositionForm` trotz des Platzhalters
 „Name, Nummer" ausschließlich über den Produktnamen.
 
 **Produktliste und Reiter „Artikel“** (seit 2026-10-12):
-- Die Produktliste (`ArticlesPage`) sucht ebenfalls über `matchArticles`.
-  Ein Nummerntreffer steht als „Artikel …“ unter dem Produkt und öffnet es mit
-  `?artikel=<nummer>`: Reiter „Artikel“, Nummer im Suchfeld, ein einzelner
-  Treffer aufgeklappt.
+- Die Produktliste (`ArticlesPage`, Logik in `articles/useProduktliste`) ist
+  seit 2026-11-25 eine **Tabelle zu 50 je Seite** wie die Kundenliste (§5.10):
+  Spalten Produkt (Name, darunter die Beschreibung gekürzt), Artikel
+  (`variant_count`, Tausenderpunkt) und Status („Aktiv“/„Stillgelegt“,
+  `produkt-inaktiv-{id}`). Seite, Suche und „Stillgelegte anzeigen“ stehen in
+  der URL (`?seite=&q=&stillgelegte=1`). Der Name wird am Server gesucht
+  (`GET /articles/lookup?q=`), die Artikelnummer über `shared/useArtikelSuche`
+  (ab 2 Zeichen). Artikel-Treffer stehen als eigener Block **über** der
+  Tabelle, je Produkt eine Gruppe `produkt-artikeltreffer-{Produkt-ID}`, je
+  Artikel eine Zeile `artikeltreffer-{Artikel-ID}` mit Nummer, Produktname und
+  Kurzangaben (`articles/produktAnzeige.kurzangaben`). Ein Klick öffnet das
+  Produkt mit `?artikel=<nummer>`: Reiter „Artikel“, Nummer im Suchfeld, ein
+  einzelner Treffer aufgeklappt. Artikel stillgelegter Produkte erscheinen nur
+  mit eingeschaltetem Schalter. Gelöscht wird nur im Löschmodus (eine Seite,
+  `POST /articles/bulk-delete`); den Löschknopf je Zeile gibt es nicht mehr.
 - Der Reiter „Artikel“ ist eine Tabelle, eine Zeile je Artikel, aufklappbar.
   Die Spalte „Merkmale“ zeigt die Template-Werte im Klartext, meist der
   einzige Unterschied zwischen zwei Artikeln mit gleichen Maßen (der
@@ -4409,8 +4422,14 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
     Positionsformulare `has_material`, `has_printing`, `has_bottom_width`,
     `has_bottom_fold`, `has_header`, `has_side_pocket`, `has_folds`, `has_flap`
     (Vorgaben wie im Modell). Sortiert wie die Kundenauswahl
-    (`helpers/suche.sortierschluessel`, dorthin gezogen); `q` im Namen,
-    `limit`, `X-Total-Count`/`X-Truncated` wie oben.
+    (`helpers/suche.sortierschluessel`, dorthin gezogen; bei gleichem Namen
+    die ID, also stabil); `q` im Namen, `limit`, `X-Total-Count`/`X-Truncated`
+    wie oben. Für die Produktliste (seit 2026-11-25, ohne die bisherigen
+    Antworten zu ändern): `skip` (kleiner 0 gilt als 0; `X-Truncated`, wenn
+    hinter `skip + limit` noch etwas liegt), `beschreibung=true` (je Zeile
+    zusätzlich `description`, Text oder leer) und `aktiv=true|false` (nur
+    aktive, Altbestand ohne Feld zählt als aktiv, bzw. nur stillgelegte;
+    `helpers/produkte.auswahl_filter`).
   - **`GET /articles/variant-search?q=`**: die Nummernsuche von
     `matchArticles` am Server – Artikel, deren `article_number_7` oder `name`
     den Begriff enthält (Teilstring, ohne Groß-/Kleinschreibung, Sonderzeichen
@@ -4447,8 +4466,8 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
   - `tests/test_produktauswahl.py` (Felder, Sortierung, Kappung, Routen,
     Suche, Indizes, Rechte, gleichzeitige Anlagen über `add-variant` und
     Angebot), `tests/test_id_index.py` (Indexliste).
-  - **Im Frontend lädt keine Seite außer der Produktliste mehr `GET
-    /articles`.** Bausteine:
+  - **Im Frontend lädt keine Seite mehr `GET /articles`** (die Produktliste
+    seit 2026-11-25, siehe unten). Bausteine:
     - **`shared/useProduktAuswahl(apiClient, toast, { aktiv })`** lädt den
       Lookup (Ladefehler über `ladefehler`, `aktiv: show` für Dialoge) und
       liefert `{ produkte, laedt, neuLaden, mitArtikeln, ladeFuer,
@@ -4476,9 +4495,9 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
       Gefragt wird nur, solange die Vorschlagsliste offen ist.
     - **`shared/articleSearch.sucheProdukte(produkte, begriff, treffer)`**
       verbindet Namenstreffer aus der Auswahl mit den Artikeltreffern des
-      Servers zur Form von `matchArticles`; ein Treffer eines Produkts, das
+      Servers zu `[{ article, variants }]`; ein Treffer eines Produkts, das
       nicht in der (per `waehlbareProdukte` gefilterten) Auswahl steht,
-      fällt heraus. `matchArticles` bleibt für die Produktliste.
+      fällt heraus. `matchArticles` gibt es seit 2026-11-25 nicht mehr.
     - Ein Klick auf einen Artikeltreffer lädt den vollen Artikel über
       `utils/produktAuswahl.ladeArtikel` (`GET /articles/variants/{id}`,
       `{ article, variant }`, 404 → `null`) und setzt Produkt und Artikel
@@ -4491,10 +4510,8 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
       und nehmen die schlanke Liste; Buchhaltung und Bestell-Detailseite
       luden die Produkte, ohne sie zu lesen – gestrichen.
     - `tests/test_keine_volle_produktliste.py` meldet jedes
-      `apiClient.get('/articles')` ohne Parameter unter `frontend/src`.
-      **Einzige Ausnahme ist `components/ArticlesPage.js`** (sie zeigt und
-      durchsucht die Artikel aller Produkte); ihr Umbau ist ein Folgeauftrag,
-      danach gehört die Ausnahme gestrichen. Vitest neben dem Code
+      `apiClient.get('/articles')` ohne Parameter unter `frontend/src`,
+      **ohne Ausnahme** (seit 2026-11-25). Vitest neben dem Code
       (`useProduktAuswahl`, `useArtikelSuche`, `articleSearch`,
       `produktAuswahl`, die Formulare und Dialoge) und
       `components/produktauswahlSeiten.test.jsx` (je Seite: Lookup, nie
@@ -4502,6 +4519,25 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
     - Gemessen im Browser mit 1.000 × 100 Artikeln: größte Antwort der
       Formulare ist der Lookup (270 KB, ~30 ms), ein gewähltes Produkt mit
       100 Artikeln 53 KB, eine Suche ~3 KB; die volle Liste waren 53 MB.
+  - **Die Produktliste blättert** (seit 2026-11-25, §5.1a). Vorher lud
+    Stammdaten → Produkte `GET /articles` – alle Produkte samt aller Artikel
+    (gemessen 66 MB, 2,5 s) – und suchte im Browser. Jetzt je Seite 50
+    Zeilen über `GET /articles/lookup?skip=&limit=50&beschreibung=true&aktiv=true`
+    (~22 KB, 30–40 ms, auch die letzte Seite; Suche ~15 ms) und die
+    Nummernsuche über `variant-search`. Blättern, URL, Entprellung, veraltete
+    Antworten und Auswahl teilen sich Kunden- und Produktliste in
+    **`shared/useSeitenListe`** (`useKundenliste` liegt seitdem darauf, ihre
+    Tests unverändert). Tests: `tests/test_produktliste.py` (Seiten ohne
+    Überlappung auch bei gleichen Namen, Kopfzeilen mit `skip`, negativer
+    `skip`, `beschreibung`, `aktiv`), `ArticlesPage.test.js`,
+    `shared/useSeitenListe.test.jsx`.
+  - **Wie groß sind die Produkte?** `python -m scripts.pruefe_produktgroessen`
+    (liest nur): Zahl der Produkte und Artikel, Gesamtgröße, die 20 größten
+    (`$bsonSize`, in MongoDB gerechnet), Warnzeilen mit `!` ab
+    `--warn-artikel` (5.000) Artikeln oder `--warn-mb` (8) MB je Produkt, ab
+    12 MB eine Zeile mit `!!` (nahe an den 16 MB je Datensatz). Exit-Code 1
+    mit Warnung. `tests/test_pruefe_produktgroessen.py`; Ablauf in
+    `deploy/README-Server.md`, Abschnitt 8b.
 - **Rechnungsdatum und Fälligkeit sind ebenfalls Daten** (seit 2026-11-10).
   Mahnwesen (Arbeitsliste, Zusammenfassung, Mahnlauf) und die Dashboard-Kachel
   filtern `due_date` per `$lt` gegen ein datetime; MongoDB vergleicht Text nie

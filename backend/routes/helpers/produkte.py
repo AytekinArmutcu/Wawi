@@ -20,7 +20,7 @@ MongoDB uebertraegt die Artikel dabei nicht: ``variant_count`` ist ein
 """
 from __future__ import annotations
 
-from .suche import sortierschluessel
+from .suche import sortierschluessel, suchmuster
 
 #: Die Kennzeichen, die Auswahl- und Positionsformulare am **Produkt** lesen,
 #: mit der Vorgabe des Modells (`models/article.py`) fuer Altbestand ohne
@@ -59,9 +59,13 @@ SUCHE_STANDARD = 20
 SUCHE_MAX = 100
 
 
-def auswahl_zeile(produkt: dict) -> dict:
+def auswahl_zeile(produkt: dict, mit_beschreibung: bool = False) -> dict:
     """Ein Produkt, wie die Auswahlfelder es brauchen - ohne Artikel,
-    Beschreibung und Uebersetzungen."""
+    Beschreibung und Uebersetzungen.
+
+    ``mit_beschreibung`` legt ``description`` dazu (Text, sonst leer): die
+    Produktliste zeigt sie unter dem Namen, die Auswahlfelder brauchen sie
+    nicht (seit 2026-11-25)."""
     zeile = {
         "id": produkt.get("id"),
         "name": produkt.get("name"),
@@ -72,7 +76,26 @@ def auswahl_zeile(produkt: dict) -> dict:
     for feld, vorgabe in AUSWAHL_KENNZEICHEN.items():
         wert = produkt.get(feld)
         zeile[feld] = vorgabe if wert is None else bool(wert)
+    if mit_beschreibung:
+        beschreibung = produkt.get("description")
+        zeile["description"] = beschreibung if isinstance(beschreibung, str) else ""
     return zeile
+
+
+def auswahl_filter(q: str = "", aktiv: bool | None = None) -> dict:
+    """Filter der Produktauswahl: ``q`` im Namen; ``aktiv`` True nur aktive
+    (Altbestand ohne Feld zaehlt als aktiv, wie in ``auswahl_zeile``), False
+    nur stillgelegte, None alle."""
+    teile = []
+    if q.strip():
+        teile.append({"name": suchmuster(q)})
+    if aktiv is True:
+        teile.append({"is_active": {"$ne": False}})
+    elif aktiv is False:
+        teile.append({"is_active": False})
+    if not teile:
+        return {}
+    return teile[0] if len(teile) == 1 else {"$and": teile}
 
 
 def auswahl_sortiert(zeilen: list) -> list:

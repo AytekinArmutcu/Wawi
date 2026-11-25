@@ -415,6 +415,7 @@ Die derzeit relevanten:
 | `migrate_kunden_artikelnummern` | Gemerkte Kunden-Artikelnummern (CLAUDE.md §5.15, 2026-11-11) aus bestehenden Angeboten und ABs vorbefüllen: je Kunde und Artikel (nur mit Variante) die Nummer des jüngsten Belegs; widersprüchliche Nummern werden gemeldet, schon gemerkte bleiben, Positionen ohne Produkt oder Variante werden nur gezählt („nicht übernommen“). **Ohne `--apply` wird nur aufgelistet** | niedrig — ohne sie füllt sich der Speicher erst beim nächsten Speichern eines Angebots oder einer AB mit Nummer |
 | `migrate_stammdaten_dates` | `created_at`/`updated_at` der Kunden und Lieferanten als echtes Datum statt als Text (CLAUDE.md §5.10, 2026-11-24). Unlesbare Werte bleiben stehen und werden gemeldet (Exit-Code 1). **Ohne `--apply` wird nur aufgelistet** | mittel — ohne sie stehen per „Als Interessent anlegen“ erfasste Kunden in der Kundenliste hinter allen anderen und fallen ab 2.000 Kunden aus der Liste |
 | `pruefe_artikelverknuepfung` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.1b, §5.5d, 2026-11-12): listet Belegpositionen, deren Artikel nicht (mehr) zu ihrer Spezifikation passt, Verpackungspositionen mit anderem Artikel als ihre Bestellposition und **gemischte Lagerzeilen**. Exit-Code 1, wenn etwas auffällt | mittel — vor dem Update konnte Ware unter dem Artikel einer alten Spezifikation ins Lager laufen; die Lagerzeilen im Regal prüfen |
+| `pruefe_produktgroessen` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.10, 2026-11-25): Zahl der Produkte und Artikel, Gesamtgröße, die 20 größten Produkte (Artikelzahl, MB je Datensatz). Exit-Code 1 bei einer Warnung | niedrig — nach einem Import aus dem Altsystem laufen lassen; ein Produkt nahe 16 MB lässt sich irgendwann nicht mehr speichern |
 
 > `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
 > ausdrücklich stehen und listet sie am Ende auf. Sie zu löschen wäre Sache des
@@ -511,6 +512,19 @@ Die derzeit relevanten:
 >
 > ```bash
 > docker exec wawi_backend python -m scripts.pruefe_artikelverknuepfung
+> ```
+
+> **`pruefe_produktgroessen` ändert nichts.** Ein Produkt trägt seine Artikel
+> im selben Datensatz, und MongoDB fasst höchstens 16 MB je Datensatz. Eine
+> Zeile mit `!` nennt ein Produkt ab 5.000 Artikeln oder 8 MB (Schwellen über
+> `--warn-artikel` und `--warn-mb`), eine mit `!!` eines ab 12 MB – nahe an
+> der Grenze. Gemessen bleiben Laden und Anlegen bis etwa 10.000 Artikel je
+> Produkt unter 0,3 s; rund 25.000 Artikel sind die harte Grenze. Ein solches
+> Produkt besser aufteilen, bevor neue Artikel daran scheitern.
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.pruefe_produktgroessen
+> docker exec wawi_backend python -m scripts.pruefe_produktgroessen --warn-artikel 2000 --warn-mb 4
 > ```
 
 Auf einem **frisch aufgesetzten** Server mit leerer Datenbank gibt es nichts zu

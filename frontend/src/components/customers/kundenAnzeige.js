@@ -6,6 +6,7 @@
  * deshalb nie Ort, Telefon oder Mail. Firma bzw. Vor-/Nachname stehen am
  * Kunden, PLZ und Ort in `billing_address`.
  */
+import { zahl } from '../shared/useSeitenListe';
 
 /** Kunden je Seite. */
 export const SEITENGROESSE = 50;
@@ -26,8 +27,8 @@ export const kundenOrt = (kunde) => {
   return [text(anschrift.postal_code), text(anschrift.city)].filter(Boolean).join(' ') || '–';
 };
 
-/** Ganze Zahl mit Tausenderpunkt: 2214 → „2.214“. */
-export const zahl = (wert) => Number(wert || 0).toLocaleString('de-DE');
+/** Ganze Zahl mit Tausenderpunkt: 2214 → „2.214“ (gemeinsam mit der Produktliste). */
+export { zahl };
 
 /** „2.214 Kunden“ ohne Suche, „37 Treffer“ mit. */
 export const trefferText = (gesamt, mitSuche) => {
