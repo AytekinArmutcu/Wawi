@@ -50,6 +50,33 @@ def _rpt_zeile_mail(rpt: dict) -> str:
     return RPT_TRENNER.join(_e(teil) for teil in rpt_teile(rpt, _rpt_preis_mail))
 
 
+#: Die Einzelfelder einer RPT-Angabe aus der Zeit vor ``rpt_infos`` (Altbestand,
+#: im heutigen Code schreibt sie niemand) -> Schluessel einer ``RptInfo``.
+RPT_ALTFELDER = {"rpt_order_number": "order_number", "rpt_date": "date",
+                 "rpt_quantity": "quantity", "rpt_price_per_1000": "price_per_1000"}
+
+
+def _rpt_altfelder(pos: dict) -> str:
+    """RPT-Zeile einer Position **ohne** ``rpt_infos`` - nur aus den
+    ``rpt_``-Einzelfeldern.
+
+    Bis 2026-11-25 las dieser Rueckfall ``order_number``, ``date``,
+    ``quantity`` und ``sales_price_per_1000`` der Position. Das sind keine
+    Angaben zur letzten Bestellung: Tagesdatum (Vorgabe beider Formulare),
+    Anfragemenge und **Verkaufspreis**. Jede Anfrage ohne RPT-Angabe - aus dem
+    Formular der Einkaufsanfrage („Nachbestellen“ mit dem Festpreis der
+    Lagerware) wie aus einer Verkaufsanfrage - zeigte dem Lieferanten so
+    „25.11.2026 – 10.000 – 100.00 €/1000“. ``order_number`` an der Position
+    ist nur ein Spiegel der ersten RPT-Angabe (`useSalesInquiries`), den es
+    ohne ``rpt_infos`` nicht geben sollte - nach dem Loeschen der Angabe
+    bliebe er veraltet stehen; er zaehlt deshalb ebenfalls nicht.
+    """
+    alt = {ziel: pos.get(quelle) for quelle, ziel in RPT_ALTFELDER.items()}
+    if not any(alt.values()):
+        return ""
+    return _rpt_zeile_mail(alt)
+
+
 # ============================================================================
 # KUNDENMAIL: ANREDE, TEXTE, SIGNATUR (CLAUDE.md 5.9c)
 # ============================================================================
@@ -1221,32 +1248,7 @@ class EmailService:
                 if rpt_lines:
                     rpt_line = "<br>".join(rpt_lines)
             elif not has_any_rpt_info:
-                # Fallback: Legacy single RPT info fields (only if no rpt_infos array exists)
-                rpt_order = pos.get('order_number', '') or pos.get('rpt_order_number', '')
-                rpt_date_raw = pos.get('date', '') or pos.get('rpt_date', '')
-                rpt_date = ''
-                if rpt_date_raw:
-                    if isinstance(rpt_date_raw, datetime):
-                        rpt_date = rpt_date_raw.strftime('%d.%m.%Y')
-                    elif isinstance(rpt_date_raw, str):
-                        try:
-                            rpt_date = datetime.fromisoformat(rpt_date_raw.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-                        except (ValueError, TypeError):
-                            rpt_date = rpt_date_raw
-                rpt_qty = pos.get('quantity', '') or pos.get('rpt_quantity', '')
-                rpt_price = pos.get('sales_price_per_1000', '') or pos.get('rpt_price_per_1000', '')
-                
-                if rpt_order or rpt_date or rpt_qty or rpt_price:
-                    rpt_parts = []
-                    if rpt_order:
-                        rpt_parts.append(rpt_order)
-                    if rpt_date:
-                        rpt_parts.append(rpt_date)
-                    if rpt_qty:
-                        rpt_parts.append(self._format_number(int(rpt_qty)))
-                    if rpt_price:
-                        rpt_parts.append(f"{float(rpt_price):.2f} €/1000")
-                    rpt_line = " – ".join(_e(p) for p in rpt_parts)
+                rpt_line = _rpt_altfelder(pos)
             
             # Product name (bold) with variant in parentheses
             article_name = pos.get('article_name', '')

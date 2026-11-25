@@ -60,7 +60,7 @@ from .helpers import (
     loese_sammelbeleg_auf, ANGEBOT_RUECKFALL,
     user_has_permission,
 )
-from utils.pricing import (bestellsumme, calculate_item_total, effective_quantity,
+from utils.pricing import (bestellposition_betrag, bestellsumme, calculate_item_total, effective_quantity,
                           frachtbetrag, klischee_fuer_bestellung, recalculate_totals)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 from utils.liefertermine import kopffelder_der_termine
@@ -2684,19 +2684,14 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                     processed_item["purchase_price_per_1000"] = best_variant["purchase_price_per_1000"]
                 if best_variant.get("price_calculation"):
                     processed_item["price_calculation"] = best_variant["price_calculation"]
-                # Gesamtpreis berechnen (EK-basiert für Bestellungen)
-                ek_price = processed_item.get("purchase_price_per_1000") or processed_item.get("price_per_1000") or 0
-                qty = processed_item.get("quantity") or 0
-                if ek_price and qty:
-                    processed_item["total_price"] = round(ek_price * qty / 1000, 2)
-        
-        # Sicherstellen: total_price immer EK-basiert für Bestellungen
-        ek = float(processed_item.get("purchase_price_per_1000") or 0)
-        qty = float(processed_item.get("quantity") or 0)
-        if ek and qty:
-            processed_item["total_price"] = round(ek * qty / 1000, 2)
-        elif not processed_item.get("total_price"):
-            processed_item["total_price"] = 0
+
+        # Der Positionsbetrag ist immer EK x Menge, ohne EK 0 - nie der VK
+        # (`bestellposition_betrag`). Bis 2026-11-25 fiel er ohne EK auf
+        # `price_per_1000` (den VK) bzw. den mitgebrachten `total_price` des
+        # Angebots zurueck, und das Bestell-PDF zeigte dem Lieferanten den
+        # Kundenbetrag als „Betrag“.
+        processed_item["total_price"] = bestellposition_betrag(
+            processed_item.get("quantity"), processed_item.get("purchase_price_per_1000"))
         
         # Varianten und Staffelmengen nicht in die Bestellung übernehmen
         processed_item.pop("variants", None)

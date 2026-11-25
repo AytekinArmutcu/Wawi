@@ -60,6 +60,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Mail der Einkaufsanfrage nennt die Verbundmaterialien – 2026-11-25
 - Mail der Einkaufsanfrage: gemeinsame Zeilen einer Gruppe „Weitere Maße“ nur, wenn sie für alle gelten – 2026-11-25
 - Einkaufsanfrage: Verbundmaterialien eingeben – 2026-11-25
+- Mail der Einkaufsanfrage zeigt dem Lieferanten nie den Verkaufspreis; Bestellposition ohne EK nicht mit VK-Betrag – 2026-11-25
 
 ## Oktober 2026
 
