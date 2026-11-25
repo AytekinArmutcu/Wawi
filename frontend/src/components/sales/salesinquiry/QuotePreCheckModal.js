@@ -31,7 +31,7 @@ const QuotePreCheckModal = ({ quotePreItems, updateQuotePreItem, onConfirm, onCl
                     className={!item.quantity ? 'border-amber-400' : ''} data-testid={`quote-pre-qty-${idx}`} />
                 </div>
                 <div>
-                  <label className="text-xs text-gray-600 font-medium">Preis/1000 (&euro;) *</label>
+                  <label className="text-xs text-gray-600 font-medium">Verkaufspreis/1000 (&euro;) *</label>
                   <Input type="number" min="0" step="0.01" value={item.price_per_1000 || ''} placeholder="z.B. 70.93"
                     onChange={e => updateQuotePreItem(idx, 'price_per_1000', parseFloat(e.target.value) || 0)}
                     className={!item.price_per_1000 ? 'border-amber-400' : ''} data-testid={`quote-pre-price-${idx}`} />
