@@ -61,7 +61,7 @@ const SalesInquiriesPage = ({ apiClient }) => {
 
       {/* PO Import Modal */}
       <InquiryPoImportModal show={si.showPoImportModal}
-        purchaseOrder={si.selectedPurchaseOrder} positions={si.positions} articles={si.articles}
+        purchaseOrder={si.selectedPurchaseOrder} positions={si.positions} artikelnummern={si.poArtikelnummern}
         selectedItems={si.selectedPoItems} onToggleItem={si.togglePoItemSelection}
         onSelectAll={() => si.setSelectedPoItems(si.selectedPurchaseOrder?.items?.map((_, idx) => idx) || [])}
         onSelectNone={() => si.setSelectedPoItems([])}

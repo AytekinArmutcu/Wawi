@@ -36,6 +36,31 @@ ID_INDEX_SAMMLUNGEN = (
 )
 
 
+#: Weitere Indizes (seit 2026-11-24, CLAUDE.md §5.10): ``(sammlung, feld,
+#: name)``. Die Artikel stecken eingebettet im Produkt; gesucht werden sie
+#: ueber ihre ID (`GET /articles/variants/{id}`, Verweise) und ihre Nummer
+#: (Zufallsnummer in `numbering`, `artikelnummer.vergeben_an`,
+#: `GET /articles/variant-search`). **Nicht eindeutig**: die Nummer steckt
+#: in einem Array, Altbestand traegt `null` (`helpers/artikelnummer`).
+FELD_INDIZES = (
+    ("articles", "variants.id", "articles_variants_id"),
+    ("articles", "variants.article_number_7", "articles_variants_article_number_7"),
+)
+
+
+async def feld_indizes_anlegen(db, protokoll) -> int:
+    """Die Indizes aus `FELD_INDIZES` anlegen - wie `id_indizes_anlegen`:
+    idempotent, ein Fehler ist eine Warnung."""
+    angelegt = 0
+    for sammlung, feld, name in FELD_INDIZES:
+        try:
+            await db[sammlung].create_index(feld, name=name)
+            angelegt += 1
+        except Exception as exc:  # ein fehlender Index bremst, er verfaelscht nichts
+            protokoll.warning("Index %s nicht angelegt: %s", name, exc)
+    return angelegt
+
+
 async def id_indizes_anlegen(db, protokoll) -> int:
     """Je Sammlung aus `ID_INDEX_SAMMLUNGEN` einen Index auf `id` anlegen.
 

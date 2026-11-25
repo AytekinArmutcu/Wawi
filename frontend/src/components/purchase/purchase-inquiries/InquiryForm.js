@@ -11,7 +11,7 @@ const InquiryForm = ({
   selectedCustomer, setSelectedCustomer,
   selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
   notes, setNotes, positions,
-  articles, suppliers, productSettings, productTemplates = [],
+  articles, mitArtikeln, laedtArtikel, suppliers, productSettings, productTemplates = [],
   articleSearchTerms, setArticleSearchTerms,
   variantSearchTerms, setVariantSearchTerms,
   showArticleDropdown, setShowArticleDropdown,
@@ -93,7 +93,7 @@ const InquiryForm = ({
         {positions.map((position, index) => (
           <InquiryPositionCard key={index}
             position={position} index={index} positionsCount={positions.length}
-            articles={articles} suppliers={suppliers} productSettings={productSettings} productTemplates={productTemplates}
+            articles={articles} mitArtikeln={mitArtikeln} laedtArtikel={laedtArtikel} suppliers={suppliers} productSettings={productSettings} productTemplates={productTemplates}
             articleSearchTerms={articleSearchTerms} setArticleSearchTerms={setArticleSearchTerms}
             variantSearchTerms={variantSearchTerms} setVariantSearchTerms={setVariantSearchTerms}
             showArticleDropdown={showArticleDropdown} setShowArticleDropdown={setShowArticleDropdown}

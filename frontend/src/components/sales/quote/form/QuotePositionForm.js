@@ -90,6 +90,8 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
         posIndex={posIndex}
         canRemove={qf.form.items.length > 1}
         articles={qf.articles}
+        mitArtikeln={qf.mitArtikeln}
+        laedtArtikel={qf.laedtArtikel}
         suppliers={qf.suppliers}
         productSettings={qf.productSettings}
         weightRules={qf.weightRules}

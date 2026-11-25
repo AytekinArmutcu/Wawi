@@ -11,6 +11,8 @@ import { positionenZumSpeichern, staffelnFuersFormular } from './positionenZumSp
 import { createPropertyResolver } from '../../../utils/propertyResolver';
 import { kundenName } from '../../../utils/kundenAuswahl';
 import { useKundenAuswahl } from '../../shared/useKundenAuswahl';
+import { useProduktAuswahl } from '../../shared/useProduktAuswahl';
+import { ladeArtikel } from '../../../utils/produktAuswahl';
 /**
  * Anzeigename eines Kunden.
  *
@@ -56,7 +58,9 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const [inquiries, setInquiries] = useState([]);
   // Schlanke, vollständige Kundenauswahl (seit 2026-11-24, CLAUDE.md §5.10).
   const { kunden: customers } = useKundenAuswahl(apiClient, toast);
-  const [articles, setArticles] = useState([]);
+  // Schlanke Produktauswahl ohne Artikel (seit 2026-11-24, CLAUDE.md §5.10);
+  // die Artikel eines gewählten Produkts lädt die Position über `mitArtikeln`.
+  const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
   const [folders, setFolders] = useState([]);
   const [users, setUsers] = useState([]);
@@ -110,9 +114,9 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
 
   const fetchData = async () => {
     try {
-      const [inquiriesRes, articlesRes, suppliersRes, foldersRes, settingsRes, usersRes, templatesRes] = await Promise.all([
+      const [inquiriesRes, suppliersRes, foldersRes, settingsRes, usersRes, templatesRes] = await Promise.all([
         apiClient.get('/purchase-inquiries'),
-        apiClient.get('/articles'), apiClient.get('/suppliers'),
+        apiClient.get('/suppliers'),
         apiClient.get('/purchase-folders'),
         apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
         apiClient.get('/users').catch(() => ({ data: [] })),
@@ -120,7 +124,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
       ]);
       setInquiries(inquiriesRes.data);
       meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
-      setArticles(articlesRes.data); setSuppliers(suppliersRes.data);
+      setSuppliers(suppliersRes.data);
       setFolders(foldersRes.data); setProductSettings(settingsRes.data);
       setUsers(usersRes.data);
       setProductTemplates(templatesRes.data || []);
@@ -160,13 +164,15 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
    * 2026-11-24). Vorher wurde er in `GET /customers` gesucht; die Liste
    * liefert höchstens 2.000 Kunden, neueste zuerst, und bei einem großen
    * Stamm fiel er heraus — der Knopf meldete dann „Kein Lager-Kunde".
+   *
+   * Der Artikel kommt seit 2026-11-24 über `ladeArtikel` (ein Artikel statt
+   * aller Produkte samt Artikel, CLAUDE.md §5.10).
    */
   const loadStockArticleForReorder = async (stockArticleId) => {
     try {
-      const [stockRes, warehouseRes, articlesRes] = await Promise.all([
+      const [stockRes, warehouseRes] = await Promise.all([
         apiClient.get('/stock-articles'),
         apiClient.get('/customers/internal-warehouse'),
-        apiClient.get('/articles'),
       ]);
       const stockArticle = (stockRes.data || []).find((sa) => sa.id === stockArticleId);
       if (!stockArticle) {
@@ -178,8 +184,10 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
         toast({ title: 'Kein Lager-Kunde', description: 'Der Lager-Kunde konnte nicht ermittelt werden.', variant: 'destructive' });
         return;
       }
-      const article = (articlesRes.data || []).find((a) => a.id === stockArticle.article_id);
-      const variant = (article?.variants || []).find((v) => v.id === stockArticle.variant_id);
+      // Ohne Variante oder gelöscht: `null`, die Position trägt dann nur den Stammsatz.
+      const artikel = await ladeArtikel(apiClient, stockArticle.variant_id);
+      const article = artikel?.article || null;
+      const variant = artikel?.variant || null;
 
       const position = {
         ...createEmptyPosition(1),
@@ -392,7 +400,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   };
 
   return {
-    inquiries, customers, articles, suppliers, folders, users, loading,
+    inquiries, customers, articles, mitArtikeln, laedtArtikel, suppliers, folders, users, loading,
     showForm, setShowForm, productSettings, productTemplates,
     folderName, setFolderName, folderColor, setFolderColor,
     folderIsPublic, setFolderIsPublic,

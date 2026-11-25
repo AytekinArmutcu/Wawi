@@ -302,8 +302,10 @@ async def startup_event():
     # gelesen wird fast ueberall ueber `id`, und ohne Index las jeder Zugriff
     # die ganze Sammlung. Nicht eindeutig, Fehler nur als Warnung
     # (`routes/helpers/indizes.py`).
-    from routes.helpers.indizes import id_indizes_anlegen
+    from routes.helpers.indizes import feld_indizes_anlegen, id_indizes_anlegen
     await id_indizes_anlegen(db, logger)
+    # Artikel-ID und Artikelnummer in den Produkten (seit 2026-11-24, §5.10).
+    await feld_indizes_anlegen(db, logger)
 
     # Aufbewahrungsfrist des Versandprotokolls (AUDIT.md #120). Die Zahl legt
     # der Betreiber in SENT_EMAILS_AUFBEWAHRUNG_TAGE fest; leer heisst, es

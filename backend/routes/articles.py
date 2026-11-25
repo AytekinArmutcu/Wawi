@@ -2,6 +2,9 @@
 Article Routes für das ERP-System
 """
 from fastapi import APIRouter, HTTPException, Depends, Body, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 from typing import List
 from datetime import datetime, timezone
 import uuid
@@ -19,6 +22,8 @@ from .helpers import (
     alle_dokumente, load_cliche_multipliers, user_has_permission,
 )
 from services.article_history import BELEGARTEN, FELDER, eintraege, kennzahlen, sortiert
+from .helpers import produkte as produkthilfe
+from .helpers.artikel_verknuepfung import artikel_anhaengen
 from .helpers.artikel_verweise import (
     artikel_bezeichnung, gemerkte_nummern_entfernen, verweise_auf_produkte,
     verweise_auf_varianten, verweise_text,
@@ -225,6 +230,107 @@ async def get_articles(antwort: Response, q: str = "", skip: int = 0,
     articles = await (db.articles.find(filter_, {"_id": 0})
                       .sort("name", 1).skip(max(0, skip)).limit(limit).to_list(limit))
     return [Article(**article) for article in articles]
+
+
+# ============================================================================
+# PRODUKTAUSWAHL UND ARTIKELSUCHE (seit 2026-11-24, CLAUDE.md §5.10)
+# ============================================================================
+# Die drei Pfade stehen **vor** `/articles/{article_id}`, sonst laesen sie
+# sich als Produkt-ID ("lookup", "variant-search") - `test_produktauswahl`
+# prueft die Reihenfolge.
+
+@router.get("/articles/lookup")
+async def lookup_articles(q: str = "", limit: int = MAX_LISTE,
+                          current_user: User = Depends(get_current_user)):
+    """Die Produktauswahl: **alle** Produkte, je Produkt ohne Artikel.
+
+    Vorher luden 14 Stellen im Frontend `GET /articles` - jedes Produkt samt
+    allen Artikeln (`variants`). Bei 1.000 Produkten mit zusammen 100.000
+    Artikeln ist das ein Vielfaches dessen, was eine Auswahl braucht. Hier
+    geht je Produkt nur die Zeile aus `helpers/produkte.auswahl_zeile`
+    hinaus: `id`, `name`, `is_active`, `variant_count` und die Kennzeichen
+    der Positionsformulare (`AUSWAHL_KENNZEICHEN`). Die Artikel eines
+    gewaehlten Produkts laedt eine Seite ueber `GET /articles/{id}`, eine
+    Nummernsuche ueber `GET /articles/variant-search`.
+
+    * **Inaktive bleiben drin** (`is_active: false`); das Frontend blendet sie
+      ueber `waehlbareProdukte` aus, ein schon gewaehltes bleibt sichtbar.
+    * `variant_count` rechnet MongoDB (`$size`), die Artikel werden nicht
+      uebertragen.
+    * Sortiert nach Name, deutsch und ohne Gross-/Kleinschreibung
+      (`helpers/suche.sortierschluessel`), wie die Kundenauswahl.
+    * `q` sucht im Namen; `limit` hat `MAX_LISTE` als Vorgabe und Deckel,
+      `X-Total-Count` steht immer, `X-Truncated` bei einer Kappung.
+    * Ohne Pydantic-Modell je Zeile, direkt als JSON.
+    """
+    db = get_db()
+    filter_ = {"name": suchmuster(q)} if q.strip() else {}
+    limit = max(1, min(limit, MAX_LISTE))
+    zeilen = [produkthilfe.auswahl_zeile(p) async for p in
+              db.articles.find(filter_, produkthilfe.AUSWAHL_PROJEKTION)]
+    kopf = {"X-Total-Count": str(len(zeilen))}
+    if len(zeilen) > limit:
+        kopf["X-Truncated"] = "true"
+    return JSONResponse(produkthilfe.auswahl_sortiert(zeilen)[:limit], headers=kopf)
+
+
+@router.get("/articles/variant-search")
+async def search_variants(q: str = "", limit: int = produkthilfe.SUCHE_STANDARD,
+                          current_user: User = Depends(get_current_user)):
+    """Artikelsuche ueber alle Produkte - die Nummernsuche, die
+    `shared/articleSearch.matchArticles` bisher im Browser ueber alle
+    geladenen Artikel machte.
+
+    Treffer ist ein Artikel, dessen Artikelnummer (`article_number_7`) oder
+    Name den Begriff enthaelt: Teilstring, ohne Gross-/Kleinschreibung,
+    Sonderzeichen als Text (`suchmuster`). Die Treffer ueber den
+    **Produktnamen** bildet das Frontend selbst aus `GET /articles/lookup`.
+
+    Antwort: ``[{"article": {id, name, is_active}, "variants": [{id,
+    article_number_7, name, material, material_thickness, width, length}]}]``
+    - je Produkt nur die treffenden Artikel, nach Produktname und
+    Artikelnummer. `limit` (Vorgabe 20, Deckel 100) zaehlt **Artikel**;
+    `X-Total-Count` ist die Zahl aller treffenden Artikel, `X-Truncated`
+    steht, wenn es mehr gibt als geliefert. Ein leerer Begriff liefert eine
+    leere Liste.
+    """
+    if not q.strip():
+        return JSONResponse([], headers={"X-Total-Count": "0"})
+    muster = suchmuster(q)
+    limit = max(1, min(limit, produkthilfe.SUCHE_MAX))
+    db = get_db()
+    ergebnis = await db.articles.aggregate(produkthilfe.suche_pipeline(muster, limit)).to_list(1)
+    facette = ergebnis[0] if ergebnis else {}
+    gesamt = (facette.get("gesamt") or [{}])[0].get("n", 0)
+    zeilen = facette.get("zeilen") or []
+    kopf = {"X-Total-Count": str(gesamt)}
+    if gesamt > len(zeilen):
+        kopf["X-Truncated"] = "true"
+    return JSONResponse(produkthilfe.suche_ergebnis(zeilen), headers=kopf)
+
+
+@router.get("/articles/variants/{variant_id}")
+async def get_variant(variant_id: str, current_user: User = Depends(get_current_user)):
+    """Ein Artikel ueber seine ID, ohne die uebrigen Artikel seines Produkts.
+
+    Fuer Stellen, die eine Variante bisher in der global geladenen
+    Produktliste suchten (Bestellimport, Lagerware, Nachbestellen). Antwort
+    ``{"article": <Zeile wie in /articles/lookup>, "variant": <der volle
+    Artikel>}``, 404 wenn es ihn nicht gibt. MongoDB sucht ueber den Index
+    `variants.id` und gibt nur diesen Artikel heraus (`$filter`).
+    """
+    db = get_db()
+    treffer = await db.articles.aggregate(produkthilfe.variante_pipeline(variant_id)).to_list(1)
+    if not treffer or not isinstance(treffer[0].get("variant"), dict):
+        raise HTTPException(status_code=404, detail="Artikel nicht gefunden")
+    variante = treffer[0]["variant"]
+    # Wie `GET /articles`: durch das Modell, also mit allen Feldern. Ein
+    # Altbestand, den das Modell nicht liest, geht so hinaus, wie er steht.
+    try:
+        variante = ArticleVariant(**variante).model_dump(mode="json")
+    except ValidationError:
+        variante = jsonable_encoder(variante)
+    return JSONResponse({"article": produkthilfe.auswahl_zeile(treffer[0]), "variant": variante})
 
 
 @router.get("/articles/{article_id}", response_model=Article)
@@ -509,49 +615,72 @@ async def add_variant_to_article(article_id: str, variant_data: dict, current_us
     Checks for duplicates and uses existing variant if found.
     """
     db = get_db()
-    
-    article = await db.articles.find_one({"id": article_id})
+
+    article = await db.articles.find_one({"id": article_id}, {"_id": 0, "id": 1, "variants": 1})
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
-    
+
     # Nur bekannte Variantenfelder (AUDIT.md #4). Vorher landete jedes
     # mitgeschickte Feld im Artikel-Dokument.
     variant_data = filter_update(variant_data, ArticleVariant, ())
 
-    existing_variants = article.get("variants", [])
+    gelesen = article.get("variants")
+    existing_variants = gelesen if isinstance(gelesen, list) else []
     await nummern_absichern(db, [variant_data], existing_variants)
+    mitgebracht = variant_data.get('article_number_7')
 
-    # Check for duplicate
-    duplicate = find_duplicate_variant(existing_variants, variant_data)
-    
-    if duplicate:
+    def _dublette(duplicate: dict) -> dict:
         return {
             "variant": duplicate,
             "is_duplicate": True,
             "message": f"Ein Artikel mit diesen Eigenschaften existiert bereits: '{duplicate.get('article_number_7', duplicate.get('name'))}'. Der existierende Artikel wird verwendet."
         }
-    
+
+    # Check for duplicate
+    duplicate = find_duplicate_variant(existing_variants, variant_data)
+
+    if duplicate:
+        return _dublette(duplicate)
+
     # No duplicate - create new variant
     variant_data['property_hash'] = generate_variant_property_hash(variant_data)
-    
+
     if not variant_data.get('id'):
         variant_data['id'] = str(uuid.uuid4())
-    
+
     # Auto-generate 7-digit article number if not present
     if not variant_data.get('article_number_7'):
         variant_data['article_number_7'] = await generate_variant_article_number()
-    
+
     # Use the 7-digit number as name if no name given
     if not variant_data.get('name'):
         variant_data['name'] = variant_data['article_number_7']
-    
-    existing_variants.append(variant_data)
-    
-    await db.articles.update_one(
-        {"id": article_id},
-        {"$set": {"variants": existing_variants, "updated_at": datetime.now(timezone.utc)}}
-    )
-    
+
+    # Angehaengt, nicht das ganze Array ueberschrieben (seit 2026-11-24,
+    # `artikel_anhaengen`): ein gleichzeitiges Speichern verliert keinen
+    # Artikel mehr, dieselbe Spezifikation entsteht nur einmal.
+    angelegt_oder_vorhanden, angelegt, _ = await artikel_anhaengen(
+        db, article_id, variant_data, gelesen,
+        setzen={"updated_at": datetime.now(timezone.utc)})
+    if angelegt_oder_vorhanden is None:
+        # Zwischen Lesen und Schreiben geloescht - ein verlorener Wettlauf
+        # (409, die Nummer war schon gezogen, CLAUDE.md 5.3).
+        raise HTTPException(status_code=409, detail="Das Produkt wurde gerade gelöscht.")
+    if not angelegt:
+        return _dublette(angelegt_oder_vorhanden)
+
+    # Eine mitgebrachte Nummer: vor dem Schreiben geprueft
+    # (`nummern_absichern`), hier noch einmal danach - wie beim Umbenennen.
+    # Zwei gleichzeitige Aufrufe mit derselben Nummer sahen sie beide frei;
+    # wer danach nicht allein ist, nimmt seinen Artikel zurueck.
+    if mitgebracht and await vergeben_an(db, mitgebracht, ausser_variante=variant_data['id']):
+        await db.articles.update_one({"id": article_id},
+                                     {"$pull": {"variants": {"id": variant_data['id']}}})
+        await assert_frei(db, mitgebracht, ausser_variante=variant_data['id'])
+        raise HTTPException(status_code=409,
+                            detail=f"Die Artikelnummer {mitgebracht} wurde gerade gleichzeitig "
+                                   "vergeben. Bitte erneut speichern.")
+
     return {
         "variant": variant_data,
         "is_duplicate": False,

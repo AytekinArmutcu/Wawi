@@ -8,6 +8,7 @@ import { ladefehler } from '../../utils/ladefehler';
 import { waehlbareProdukte } from '../../utils/produktAuswahl';
 import { kundenName, waehlbareKunden } from '../../utils/kundenAuswahl';
 import { useKundenAuswahl } from '../shared/useKundenAuswahl';
+import { useProduktAuswahl } from '../shared/useProduktAuswahl';
 
 /**
  * QuickPurchaseOrderModal – Schnellanlage einer Bestellung direkt aus dem
@@ -46,7 +47,9 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
   // Schlanke, vollständige Kundenauswahl, geladen beim Öffnen (seit 2026-11-24).
   const { kunden: customers } = useKundenAuswahl(apiClient, toast, { aktiv: show });
   const [suppliers, setSuppliers] = useState([]);
-  const [articles, setArticles] = useState([]);
+  // Schlanke Produktauswahl, geladen beim Öffnen (seit 2026-11-24, §5.10);
+  // die Artikel eines gewählten Produkts kommen über `mitArtikeln`.
+  const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast, { aktiv: show });
   const [templates, setTemplates] = useState([]);
   const [productSettings, setProductSettings] = useState(null);
 
@@ -66,14 +69,12 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
     let cancelled = false;
     Promise.all([
       apiClient.get('/suppliers'),
-      apiClient.get('/articles'),
       apiClient.get('/product-templates').catch(ladefehler(toast, 'Produkt-Templates', { data: [] })),
       apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
-    ]).then(([sR, aR, tR, psR]) => {
+    ]).then(([sR, tR, psR]) => {
       if (cancelled) return;
-      const ext = (d) => (Array.isArray(d) ? d : d?.items || d?.suppliers || d?.articles || []);
+      const ext = (d) => (Array.isArray(d) ? d : d?.items || d?.suppliers || []);
       setSuppliers(ext(sR.data));
-      setArticles(ext(aR.data));
       setTemplates(Array.isArray(tR.data) ? tR.data : tR.data?.items || []);
       setProductSettings(psR.data || null);
     }).catch(() => {
@@ -116,6 +117,7 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
       template_values: {},
     };
     updatePos(idx, patch);
+    if (articleId) mitArtikeln(articleId);
   };
 
   const onSelectVariant = (idx, variant) => {
@@ -289,6 +291,9 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
                       else updatePos(idx, { variant_id: '', variant_number: '' });
                     }} data-testid={`quick-po-variant-${idx}`}>
                       <option value="">– neu –</option>
+                      {laedtArtikel(pos.article_id) && !Array.isArray(article?.variants) && (
+                        <option value="" disabled>Artikel werden geladen…</option>
+                      )}
                       {variants.map((v) => (
                         <option key={v.id} value={v.id}>{v.article_number_7 || v.name}</option>
                       ))}

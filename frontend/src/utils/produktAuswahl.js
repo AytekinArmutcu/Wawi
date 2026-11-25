@@ -40,4 +40,48 @@ export const mehrfachLoeschenText = (data) => {
   return { text, teilweise: nicht.length > 0 };
 };
 
+
+/**
+ * Das **volle** Produkt samt allen seinen Artikeln laden
+ * (`GET /articles/{id}`, seit 2026-11-24, CLAUDE.md §5.10).
+ *
+ * Die Produktauswahl (`GET /articles/lookup`) trägt bewusst keine Artikel;
+ * wer die Artikel eines **gewählten** Produkts braucht (zweites Feld,
+ * Vorbelegen der Spezifikation), lädt nur dieses eine. Ohne ID und bei 404
+ * (gelöschtes Produkt) gibt es `null`; jeder andere Fehler geht an den
+ * Aufrufer, der ihn meldet (`utils/ladefehler`).
+ */
+export const ladeProdukt = async (apiClient, id) => {
+  if (!id) return null;
+  try {
+    const { data } = await apiClient.get(`/articles/${encodeURIComponent(id)}`);
+    return data || null;
+  } catch (fehler) {
+    if (fehler?.response?.status === 404) return null;
+    throw fehler;
+  }
+};
+
+/**
+ * Einen Artikel über seine ID laden, ohne die übrigen Artikel seines Produkts
+ * (`GET /articles/variants/{id}`): `{ article, variant }` – `article` ist die
+ * Zeile der Produktauswahl, `variant` der volle Artikel samt Spezifikation und
+ * `template_values`. Ohne ID und bei 404 `null`, andere Fehler gehen an den
+ * Aufrufer.
+ *
+ * Für Stellen, die eine Variante vorher in der global geladenen Produktliste
+ * suchten: Bestellimport, Lagerware, Nachbestellen, ein Treffer der
+ * Artikelsuche.
+ */
+export const ladeArtikel = async (apiClient, variantId) => {
+  if (!variantId) return null;
+  try {
+    const { data } = await apiClient.get(`/articles/variants/${encodeURIComponent(variantId)}`);
+    return data?.variant ? data : null;
+  } catch (fehler) {
+    if (fehler?.response?.status === 404) return null;
+    throw fehler;
+  }
+};
+
 export default waehlbareProdukte;

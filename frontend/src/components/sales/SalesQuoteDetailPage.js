@@ -27,6 +27,7 @@ import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
 import { ladefehler } from '../../utils/ladefehler';
+import { useProduktAuswahl } from '../shared/useProduktAuswahl';
 import { klischeeEkMeldung } from '../../utils/klischeeEk';
 const SalesQuoteDetailPage = ({ apiClient }) => {
   const { quoteId } = useParams();
@@ -50,7 +51,10 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
 
   const [quote, setQuote] = useState(null);
   const vorgaenge = useVorgaenge([quote?.project_number], quote?.status);
-  const [articles, setArticles] = useState([]);
+  // Schlanke Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die
+  // Positionen brauchen nur die Kennzeichen des Produkts; „Position
+  // hinzufügen“ lädt die Artikel des gewählten Produkts über `mitArtikeln`.
+  const { produkte: articles, mitArtikeln, laedtArtikel, neuLaden: produkteNeuLaden } = useProduktAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
   const [editing, setEditing] = useState(false);
@@ -110,9 +114,8 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [quoteRes, articlesRes, psRes, brRes] = await Promise.all([
+      const [quoteRes, psRes, brRes] = await Promise.all([
         apiClient.get(`/sales-quotes/${quoteId}`),
-        apiClient.get('/articles'),
         apiClient.get('/product-settings').catch(() => ({ data: null })),
         apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
       ]);
@@ -123,7 +126,6 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       setSuppliers(suppRes.data || []);
       setQuote(quoteRes.data);
       setEditForm(quoteRes.data);
-      setArticles(articlesRes.data);
       if (psRes.data) {
         setResolveProperty(() => createPropertyResolver(psRes.data));
         setProductSettings(psRes.data);
@@ -764,7 +766,8 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       <EmailModal show={showEmailModal} onClose={() => setShowEmailModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} onDataRefresh={loadData} />
       <TransportCalculatorModal show={showTransportModal} onClose={() => setShowTransportModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} editing={editing} editForm={editForm} onDataRefresh={loadData} />
       <DecorateArticleModal show={showDecorateModal} onClose={() => { setShowDecorateModal(false); setDecorateItemIndex(null); }} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} itemIndex={decorateItemIndex} onDataRefresh={loadData} />
-      <AddPositionModal show={showAddPositionModal} onClose={() => setShowAddPositionModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} articles={articles} productSettings={productSettings} weightRules={weightRules} editForm={editForm} onDataRefresh={loadData} />
+      <AddPositionModal show={showAddPositionModal} onClose={() => setShowAddPositionModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} articles={articles} mitArtikeln={mitArtikeln} laedtArtikel={laedtArtikel} productSettings={productSettings} weightRules={weightRules} editForm={editForm}
+        onDataRefresh={() => { loadData(); produkteNeuLaden(); }} />
       {showProjectModal && quote.project_number && (
         <ProjectModal projectNumber={quote.project_number} onClose={() => setShowProjectModal(false)} />
       )}

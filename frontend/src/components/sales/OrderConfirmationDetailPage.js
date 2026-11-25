@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { Button } from '../ui/button';
 import { useToast } from '../../hooks/use-toast';
+import { useProduktAuswahl } from '../shared/useProduktAuswahl';
 import { ArrowLeft, Save, Trash2, Edit, FileDown, Mail, Send, ChevronDown, Truck, GitBranch, Settings, FileText as Template, Warehouse } from 'lucide-react';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import ProjectModal from '../ProjectModal';
@@ -56,7 +57,10 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
 
   const [confirmation, setConfirmation] = useState(null);
   const vorgaenge = useVorgaenge([confirmation?.project_number], confirmation?.status);
-  const [articles, setArticles] = useState([]);
+  // Schlanke Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die
+  // Positionen brauchen nur die Kennzeichen des Produkts (Material, Druck,
+  // Zusatzmaße), nicht seine Artikel.
+  const { produkte: articles } = useProduktAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
   const [productSettings, setProductSettings] = useState(null);
@@ -102,9 +106,8 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [confRes, articlesRes, psRes, brRes] = await Promise.all([
+      const [confRes, psRes, brRes] = await Promise.all([
         apiClient.get(`/order-confirmations/${confirmationId}`),
-        apiClient.get('/articles'),
         apiClient.get('/product-settings').catch(() => ({ data: null })),
         apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
       ]);
@@ -119,7 +122,6 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       }
       setConfirmation(data);
       setEditForm(data);
-      setArticles(articlesRes.data);
       if (psRes.data) {
         setResolveProperty(() => createPropertyResolver(psRes.data));
         setProductSettings(psRes.data);

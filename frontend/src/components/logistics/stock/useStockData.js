@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import apiClient from '../../../utils/apiClient';
 import { useConfirm } from '../../../hooks/useConfirm';
 import { formatNum } from './stockFormat';
+import { ladeArtikel } from '../../../utils/produktAuswahl';
 
 /**
  * Daten und Mutationen des Lagerbestand-Tabs.
@@ -189,11 +190,12 @@ const useStockData = ({ toast, initialCriticalOnly = false }) => {
   const reorder = async (group, { quantity, week, year }) => {
     const master = group.stock_article || {};
     // Spezifikation aus der Artikel-Variante, damit auf der Bestellung steht,
-    // was bestellt wird (Material, Maße) und nicht nur eine Nummer.
+    // was bestellt wird (Material, Maße) und nicht nur eine Nummer. Geladen
+    // wird nur dieser eine Artikel (`ladeArtikel`, seit 2026-11-24), nicht
+    // das ganze Produkt samt aller Artikel.
     let variant = null;
     try {
-      const art = await apiClient.get(`/articles/${group.article_id}`);
-      variant = (art.data?.variants || []).find((v) => v.id === group.variant_id) || null;
+      variant = (await ladeArtikel(apiClient, group.variant_id))?.variant || null;
     } catch {
       // Ohne Variante geht es auch – dann eben ohne Spezifikation.
     }

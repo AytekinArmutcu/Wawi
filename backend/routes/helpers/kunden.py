@@ -10,9 +10,11 @@ Zwei Dinge, die vorher im Browser aus der vollen Kundenliste entstanden:
   Vorher suchte das Frontend ihn in der Kundenliste und las dabei
   ``company_name`` - das Feld hat nur die eigene Firma (§5.6b).
 """
-import unicodedata
-
 from utils.format import kunden_anzeige
+
+# Steht seit 2026-11-24 in `helpers/suche` (auch die Produktauswahl sortiert
+# damit); hier weiter importierbar.
+from .suche import sortierschluessel  # noqa: F401
 
 #: Felder der Kundenauswahl, als Projektion fuer `find`. Die Adressen werden
 #: nur gelesen, um `has_email` zu bilden - sie gehen nicht mit hinaus.
@@ -27,19 +29,6 @@ AUSWAHL_PROJEKTION = {
 
 #: Die Stammfelder mit einer Adresse, dazu die Ansprechpartner.
 ADRESS_FELDER = ("email_order_confirmation", "email_invoices")
-
-
-def sortierschluessel(text) -> str:
-    """Deutsch sortieren, ohne `locale` vorauszusetzen.
-
-    Gross-/Kleinschreibung zaehlt nicht (`casefold`, dabei wird „ß“ zu „ss“),
-    ein Umlaut oder Akzent steht bei seinem Grundbuchstaben: „Äpfel“ bei A,
-    „Élan“ bei E. Das ist die Regel des Telefonbuchs (DIN 5007-1), nicht die
-    der Duden-Variante 2 (ä = ae) - fuer eine Auswahlliste ist die erste die
-    erwartete.
-    """
-    zerlegt = unicodedata.normalize("NFKD", str(text or "").casefold())
-    return "".join(z for z in zerlegt if not unicodedata.combining(z)).strip()
 
 
 def hat_adresse(kunde: dict) -> bool:

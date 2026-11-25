@@ -76,7 +76,8 @@ const SalesInquiryFormView = ({ si }) => (
     {si.positions.map((position, posIndex) => (
       <InquiryPositionForm key={posIndex}
         position={position} posIndex={posIndex} canRemove={si.positions.length > 1}
-        articles={si.articles} suppliers={si.suppliers}
+        articles={si.articles} mitArtikeln={si.mitArtikeln} laedtArtikel={si.laedtArtikel}
+        suppliers={si.suppliers}
         productSettings={si.productSettings} weightRules={si.weightRules} productTemplates={si.productTemplates}
         articleSearchTerm={si.articleSearchTerms[posIndex] || ''}
         onArticleSearchTermChange={(val) => si.setArticleSearchTerms(prev => ({ ...prev, [posIndex]: val }))}

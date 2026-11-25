@@ -4,8 +4,11 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Loader2, Warehouse } from 'lucide-react';
 import apiClient from '../../../utils/apiClient';
-import { matchArticles } from '../../shared/articleSearch';
+import { sucheProdukte } from '../../shared/articleSearch';
+import { useArtikelSuche } from '../../shared/useArtikelSuche';
+import { useProduktAuswahl } from '../../shared/useProduktAuswahl';
 import { waehlbareProdukte } from '../../../utils/produktAuswahl';
+import { useToast } from '../../../hooks/use-toast';
 
 /**
  * Lagerware anlegen oder bearbeiten.
@@ -26,11 +29,18 @@ import { waehlbareProdukte } from '../../../utils/produktAuswahl';
  *  - presetGroup: Bestandszeile, aus der heraus angelegt wird (Produkt/Artikel vorbelegt)
  */
 const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, submitting = false }) => {
-  const [articles, setArticles] = useState([]);
+  const { toast } = useToast();
+  // Schlanke Produktauswahl, geladen beim Öffnen (seit 2026-11-24, §5.10).
+  // Die Artikel des gewählten Produkts kommen über `mitArtikeln`, die Suche
+  // nach Artikelnummern läuft am Server (`useArtikelSuche`).
+  const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast, { aktiv: open });
   const [suppliers, setSuppliers] = useState([]);
   const [articleSearch, setArticleSearch] = useState('');
   const [articleId, setArticleId] = useState('');
   const [variantId, setVariantId] = useState('');
+  // Ein über die Nummernsuche gewählter Artikel (Kurzangaben vom Server), bis
+  // die Artikel des Produkts geladen sind.
+  const [treffer, setTreffer] = useState(null);
   const [priceVk, setPriceVk] = useState('');
   const [priceEk, setPriceEk] = useState('');
   const [minStock, setMinStock] = useState('');
@@ -49,6 +59,7 @@ const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, su
     setArticleSearch('');
     setArticleId(existing?.article_id || presetGroup?.article_id || '');
     setVariantId(existing?.variant_id || presetGroup?.variant_id || '');
+    setTreffer(null);
     setPriceVk(existing?.price_per_1000 ?? '');
     setPriceEk(existing?.purchase_price_per_1000 ?? '');
     setMinStock(existing?.min_stock ?? '');
@@ -67,14 +78,9 @@ const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, su
     if (!open) return;
     (async () => {
       try {
-        const [artRes, supRes] = await Promise.all([
-          apiClient.get('/articles'),
-          apiClient.get('/suppliers'),
-        ]);
-        setArticles(artRes.data || []);
+        const supRes = await apiClient.get('/suppliers');
         setSuppliers(supRes.data || []);
       } catch {
-        setArticles([]);
         setSuppliers([]);
       }
     })();
@@ -94,19 +100,26 @@ const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, su
   }, [showArticleDropdown]);
 
   // Stillgelegte Produkte stehen nicht zur Wahl, das gewählte bleibt (CLAUDE.md §5.1a).
+  // Namen aus der Produktauswahl, Artikelnummern vom Server (ab 2 Zeichen).
+  const artikelSuche = useArtikelSuche(apiClient, showArticleDropdown ? articleSearch : '', { toast });
   const matches = useMemo(
-    () => matchArticles(waehlbareProdukte(articles, articleId), articleSearch),
-    [articles, articleId, articleSearch]);
+    () => sucheProdukte(waehlbareProdukte(articles, articleId), articleSearch, artikelSuche.treffer),
+    [articles, articleId, articleSearch, artikelSuche.treffer]);
 
   const selectedArticle = articles.find((a) => a.id === articleId);
   const variants = selectedArticle?.variants || [];
+  const artikelLaden = laedtArtikel(articleId) && !Array.isArray(selectedArticle?.variants);
+  const artikelZahl = selectedArticle?.variants?.length ?? selectedArticle?.variant_count ?? 0;
 
-  /** Produkt übernehmen — optional gleich mit der gesuchten Variante. */
+  /** Produkt übernehmen — optional gleich mit der gesuchten Variante. Die
+   *  Artikel des Produkts (zweites Feld) laden im Hintergrund nach. */
   const chooseArticle = (article, variant = null) => {
     setArticleId(article.id);
     setVariantId(variant?.id || '');
+    setTreffer(variant);
     setArticleSearch(article.name || '');
     setShowArticleDropdown(false);
+    mitArtikeln(article.id);
   };
 
   const handleConfirm = async () => {
@@ -131,7 +144,11 @@ const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, su
     setError('');
 
     const supplier = suppliers.find((s) => s.id === supplierId);
-    const variant = variants.find((v) => v.id === variantId);
+    // Die Artikelnummer steht am vollen Produkt; ist es noch nicht geladen
+    // (vorbelegte Bestandszeile, eben gewählter Treffer), jetzt laden.
+    const vollesProdukt = !isEdit && articleId && !Array.isArray(selectedArticle?.variants)
+      ? await mitArtikeln(articleId) : selectedArticle;
+    const variant = (vollesProdukt?.variants || []).find((v) => v.id === variantId);
     const payload = {
       price_per_1000: vk,
       purchase_price_per_1000: num(priceEk),
@@ -204,7 +221,7 @@ const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, su
                 />
                 {showArticleDropdown && (
                   <div className="absolute z-50 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-60 overflow-y-auto">
-                    {matches.length === 0 && (
+                    {matches.length === 0 && !artikelSuche.laedt && (
                       <p className="p-3 text-xs text-gray-400 italic" data-testid="stock-article-no-match">
                         Kein Produkt und keine Artikelnr. gefunden.
                       </p>
@@ -219,7 +236,7 @@ const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, su
                         >
                           <span className="block text-sm font-medium text-gray-900">{article.name}</span>
                           <span className="block text-[11px] text-gray-400">
-                            {(article.variants || []).length} Artikel
+                            {article.variant_count ?? (article.variants || []).length} Artikel
                           </span>
                         </button>
                         {/* Treffer über die Artikelnummer: direkt anwählbar,
@@ -241,6 +258,16 @@ const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, su
                         ))}
                       </div>
                     ))}
+                    {artikelSuche.laedt && (
+                      <p className="p-3 text-xs text-gray-400 italic" data-testid="stock-article-searching">
+                        Artikelnummern werden gesucht…
+                      </p>
+                    )}
+                    {!artikelSuche.laedt && artikelSuche.gekappt && (
+                      <p className="p-3 text-xs text-gray-400 italic">
+                        Weitere Artikel gefunden – bitte die Suche genauer fassen.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
@@ -255,6 +282,12 @@ const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, su
                   data-testid="stock-article-variant"
                 >
                   <option value="">Ohne Variante</option>
+                  {artikelLaden && <option value="" disabled>Artikel werden geladen…</option>}
+                  {/* Ein über die Nummernsuche gewählter Artikel steht schon
+                      fest, bevor die Artikel des Produkts geladen sind. */}
+                  {treffer && treffer.id === variantId && !variants.some((v) => v.id === variantId) && (
+                    <option value={treffer.id}>{treffer.article_number_7 || treffer.name || treffer.id}</option>
+                  )}
                   {variants.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.article_number_7 || v.name || v.id}
@@ -264,7 +297,7 @@ const StockArticleModal = ({ open, onClose, onConfirm, existing, presetGroup, su
                 </select>
                 <p className="text-[11px] text-gray-500 mt-1">
                   {articleId
-                    ? `Produkt hat ${variants.length} Artikel. „Ohne Variante" führt das Produkt als Ganzes als Lagerware.`
+                    ? `Produkt hat ${artikelZahl} Artikel. „Ohne Variante" führt das Produkt als Ganzes als Lagerware.`
                     : 'Erst ein Produkt wählen — die Suche oben findet auch Artikelnummern.'}
                 </p>
               </div>
