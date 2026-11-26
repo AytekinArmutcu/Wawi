@@ -30,7 +30,7 @@ from .helpers import (
     validiere_gegen,
     assert_keine_negativen_betraege,
     as_id, as_ids, optional_id,
-    belegfracht,
+    rechnungsfracht,
     get_db, get_current_user,
     generate_invoice_number, generate_credit_note_number, generate_dunning_number,
     generate_storno_number,
@@ -3276,6 +3276,10 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
 
     kunden_name = kunden_anzeige(customer)
 
+    # Fracht nur auf der ersten Rechnung des Auftrags (CLAUDE.md 5.6b); ein
+    # Vorschlag - das Formular nennt die Rechnung, die sie schon traegt.
+    fracht, fracht_schon = await rechnungsfracht(db, ab)
+
     return {
         "positions_without_price": ohne_preis,
         "customer_id": customer_id or "",
@@ -3308,8 +3312,10 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
         "customer_name": kunden_name,
         # **Nicht `ab["transport_costs"]`**: erreicht der Warenwert die
         # Freigrenze, liefert das Haus frei, und das Feld traegt trotzdem den
-        # Preis des Spediteurs (CLAUDE.md §5.6b).
-        "transport_costs": await belegfracht(db, ab),
+        # Preis des Spediteurs (CLAUDE.md §5.6b). Und nur auf der ersten
+        # Rechnung des Auftrags (`rechnungsfracht`, seit 2026-11-26).
+        "transport_costs": fracht,
+        "fracht_bereits_berechnet": fracht_schon,
         "transport_provider": (ab or {}).get("transport_provider"),
         # Das Zahlungsziel entscheidet ueber Faelligkeit **und** Skontofrist.
         # Ohne es galt im Formular immer `net_30` - bei einem Kunden mit 14
@@ -3439,6 +3445,8 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
 
     kunden_name = kunden_anzeige(customer) or ab.get("customer_name", "")
 
+    fracht, fracht_schon = await rechnungsfracht(db, ab)
+
     return {
         "positions_without_price": ohne_preis,
         "customer_id": customer_id or "",
@@ -3464,8 +3472,12 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
         # Referenz = Kundenreferenz des Laufzettels (`rechnungsangaben`, CLAUDE.md
         # 5.6f), nicht mehr Projekt- oder AB-Nummer; ohne Laufzettel leer.
         "internal_reference": angaben["internal_reference"],
-        # Frei Haus heisst: keine Fracht auf der Rechnung (CLAUDE.md §5.6b).
-        "transport_costs": await belegfracht(db, ab),
+        # Frei Haus heisst: keine Fracht auf der Rechnung (CLAUDE.md §5.6b) -
+        # und nur auf der ersten des Auftrags (`rechnungsfracht`, seit
+        # 2026-11-26). Ein Vorschlag; das Formular nennt die Rechnung, die
+        # sie schon traegt.
+        "transport_costs": fracht,
+        "fracht_bereits_berechnet": fracht_schon,
         "transport_provider": ab.get("transport_provider"),
         # Der Vorgangsbezug. Ohne ihn ist die Rechnung ein Beleg ohne
         # Vorgeschichte: der Laufzettel wird ueber `sales_quote_id` gefunden

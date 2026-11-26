@@ -9,6 +9,7 @@ import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
 import { kundenName, kundeTrifft, waehlbareKunden } from '../../../utils/kundenAuswahl';
 import { useKundenAuswahl } from '../../shared/useKundenAuswahl';
+import { useMitarbeiterAuswahl } from '../../shared/useMitarbeiterAuswahl';
 import { useProduktAuswahl } from '../../shared/useProduktAuswahl';
 import { ladeArtikel } from '../../../utils/produktAuswahl';
 import { ladefehler } from '../../../utils/ladefehler';
@@ -25,7 +26,9 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
   const [folders, setFolders] = useState([]);
-  const [users, setUsers] = useState([]);
+  // Schlanke Mitarbeiterliste fuer Kuerzel, Namen und Ersteller-Filter -
+  // fuer jeden Angemeldeten (GET /users/lookup, CLAUDE.md §5.11).
+  const { mitarbeiter: users } = useMitarbeiterAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [productSettings, setProductSettings] = useState(null);
@@ -107,12 +110,11 @@ export default function useSalesInquiries({ apiClient, toast }) {
 
   const fetchData = async () => {
     try {
-      const [inquiriesRes, suppliersRes, foldersRes, settingsRes, usersRes, rulesRes, templatesRes] = await Promise.all([
+      const [inquiriesRes, suppliersRes, foldersRes, settingsRes, rulesRes, templatesRes] = await Promise.all([
         apiClient.get('/sales-inquiries'),
         apiClient.get('/suppliers'),
         apiClient.get('/sales-folders'),
         apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
-        apiClient.get('/users').catch(() => ({ data: [] })),
         apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
       ]);
@@ -120,7 +122,6 @@ export default function useSalesInquiries({ apiClient, toast }) {
       meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
       setSuppliers(suppliersRes.data);
       setFolders(foldersRes.data); setProductSettings(settingsRes.data);
-      setUsers(usersRes.data);
       setProductTemplates(templatesRes.data || []);
       if (rulesRes.data?.weight_calculation) setWeightRules(rulesRes.data.weight_calculation);
     } catch (error) { console.error('Error loading data:', error); }

@@ -184,7 +184,8 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
         updatedItems, 'approved',
         productSettings?.color_count_options,
         taxFactorFromDocument(quote),
-        frachtbetrag(quote, freiHausSchwelle),
+        // Frei Haus nach den freigegebenen Mengen (CLAUDE.md §5.6b).
+        frachtbetrag({ ...quote, items: updatedItems }, freiHausSchwelle),
       );
 
       await apiClient.put(`/sales-quotes/${quoteId}`, { items: updatedItems, subtotal, tax_amount, total_amount });

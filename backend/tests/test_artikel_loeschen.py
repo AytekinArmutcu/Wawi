@@ -14,6 +14,7 @@ Teile:
 3. Die Endpunkte ueber die API mit eigenen Daten (`_testdaten`).
 """
 import asyncio
+import itertools
 import os
 import re
 import sys
@@ -236,10 +237,17 @@ def daten():
     d.aufraeumen()
 
 
+#: Fortlaufend, damit zwei Varianten eines Produkts nie dieselbe Laenge
+#: bekommen. Vorher war sie zufaellig aus 500 Werten: bei drei Varianten traf
+#: es gelegentlich zwei gleiche, das Backend legte sie als Dublette zusammen,
+#: und der Test bekam zwei statt drei Varianten (in der CI aufgefallen).
+_LAENGE = itertools.count(200)
+
+
 def _variante(**felder):
     v = {"id": str(uuid.uuid4()), "article_number_7": artikelnummer("6"),
          "material": "PE", "material_thickness": 50.0, "width": 100.0,
-         "length": float(200 + len(felder) + uuid.uuid4().int % 500)}
+         "length": float(next(_LAENGE))}
     v.update(felder)
     return v
 

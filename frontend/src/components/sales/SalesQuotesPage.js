@@ -9,6 +9,7 @@ import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSor
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { useToast } from '../../hooks/use-toast';
+import { useMitarbeiterAuswahl } from '../shared/useMitarbeiterAuswahl';
 import JahrFilter from '../shared/JahrFilter';
 import { statusLabel, statusSortwert } from '../shared/belegStatus';
 import { BelegStatus } from '../shared/BelegStatusFeld';
@@ -31,7 +32,9 @@ const SalesQuotesPage = ({ apiClient }) => {
   const [quotes, setQuotes] = useState([]);
   const vorgaenge = useVorgaenge(quotes.map((q) => q.project_number));
   const [folders, setFolders] = useState([]);
-  const [users, setUsers] = useState([]);
+  // Schlanke Mitarbeiterliste fuer Kuerzel, Namen und Ersteller-Filter -
+  // fuer jeden Angemeldeten (GET /users/lookup, CLAUDE.md §5.11).
+  const { mitarbeiter: users } = useMitarbeiterAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   const [selectedRunningSheet, setSelectedRunningSheet] = useState(null);
   const [showRunningSheetModal, setShowRunningSheetModal] = useState(false);
@@ -73,14 +76,12 @@ const SalesQuotesPage = ({ apiClient }) => {
 
   const fetchData = async () => {
     try {
-      const [quotesRes, foldersRes, usersRes] = await Promise.all([
+      const [quotesRes, foldersRes] = await Promise.all([
         apiClient.get('/sales-quotes', { params: jahr ? { jahr } : {} }),
         apiClient.get('/quote-folders'),
-        apiClient.get('/users').catch(() => ({ data: [] }))
       ]);
       setQuotes(quotesRes.data);
       setFolders(foldersRes.data);
-      setUsers(usersRes.data);
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {

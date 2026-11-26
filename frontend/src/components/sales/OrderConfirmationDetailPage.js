@@ -30,7 +30,10 @@ import { validierungstext } from '../../utils/apiClient';
  */
 const summenDerAb = (items, beleg, freiHausSchwelle) => {
   const waren = (items || []).reduce((s, it) => s + (parseFloat(it.total_price) || 0), 0);
-  const subtotal = Math.round((waren + frachtbetrag(beleg, freiHausSchwelle)) * 100) / 100;
+  // Frei Haus nach dem Warenwert der (geaenderten) Positionen mit der
+  // bestaetigten Menge - dieselbe Regel wie der Server (CLAUDE.md §5.6b).
+  const fracht = frachtbetrag({ ...beleg, items }, freiHausSchwelle, { bestaetigt: true });
+  const subtotal = Math.round((waren + fracht) * 100) / 100;
   const tax_amount = Math.round(subtotal * taxFactorFromDocument(beleg) * 100) / 100;
   return { subtotal, tax_amount, total_amount: Math.round((subtotal + tax_amount) * 100) / 100 };
 };
@@ -589,7 +592,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       {/* Modals */}
       <NoteTemplateManager show={showTemplateManager} onClose={() => setShowTemplateManager(false)} apiClient={apiClient} toast={toast} onTemplatesChanged={loadNoteTemplates} />
       <EmailModal show={showEmailModal} onClose={() => setShowEmailModal(false)} quote={confirmation} quoteId={confirmationId} apiClient={apiClient} toast={toast} onDataRefresh={loadData} documentType="confirmation" documentNumber={confirmation.confirmation_number} />
-      <TransportCalculatorModal show={showTransportModal} onClose={() => setShowTransportModal(false)} quote={confirmation} quoteId={confirmationId} apiClient={apiClient} toast={toast} editing={editing} editForm={editForm} onDataRefresh={loadData} saveEndpoint={saveEndpoint} />
+      <TransportCalculatorModal show={showTransportModal} onClose={() => setShowTransportModal(false)} quote={confirmation} quoteId={confirmationId} apiClient={apiClient} toast={toast} editing={editing} editForm={editForm} onDataRefresh={loadData} saveEndpoint={saveEndpoint} bestaetigt />
       <DecorateArticleModal show={showDecorateModal} onClose={() => { setShowDecorateModal(false); setDecorateItemIndex(null); }} quote={confirmation} quoteId={confirmationId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} itemIndex={decorateItemIndex} onDataRefresh={loadData} saveEndpoint={saveEndpoint} />
       <StockPickModal
         open={showStockPickModal}

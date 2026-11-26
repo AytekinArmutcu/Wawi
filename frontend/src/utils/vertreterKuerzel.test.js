@@ -50,7 +50,17 @@ describe('kuerzelZuNutzer', () => {
     expect(kuerzelZuNutzer(undefined, 'u1')).toBe('–');
   });
 
-  it('gibt für einen bekannten Nutzer ohne Namen und Adresse eine leere Zeichenkette', () => {
-    expect(kuerzelZuNutzer(users, 'u2')).toBe('');
+  // Bis 2026-11-26 eine leere Zeichenkette – ein leerer Kreis in der Liste.
+  it('gibt für einen bekannten Nutzer ohne Namen und Adresse „–“', () => {
+    expect(kuerzelZuNutzer(users, 'u2')).toBe('–');
+  });
+
+  it('nimmt das fertige Kürzel der schlanken Liste (GET /users/lookup)', () => {
+    const liste = [{ id: 'u1', first_name: 'Torben', last_name: 'Andreas', is_active: true, kuerzel: 'TOA' },
+      { id: 'u3', first_name: null, last_name: null, is_active: true, kuerzel: 'ADM' },
+      { id: 'u4', first_name: null, last_name: null, is_active: true, kuerzel: '' }];
+    expect(kuerzelZuNutzer(liste, 'u1')).toBe('TOA');
+    expect(kuerzelZuNutzer(liste, 'u3')).toBe('ADM');
+    expect(kuerzelZuNutzer(liste, 'u4')).toBe('–');
   });
 });

@@ -29,6 +29,7 @@ from utils.pricing import resolve_cliche_multiplier, selected_variant, sum_clich
 
 from .business import zahlungsart_text
 from .pricing import belegfracht, load_cliche_multipliers
+from .verkaeufer import verkaeufer_des_angebots
 
 #: Lieferzeit-Felder, die die freigegebene Variante ueber die Position legt -
 #: dieselben, die `convert-to-purchase-order` aus ihr uebernimmt.
@@ -193,9 +194,35 @@ async def bestellungen_zum_angebot(db, quote_id: str | None) -> list:
     return sorted(zeilen, key=lambda z: (z["nummern"][:1] or ["~"], z["lieferant"]))
 
 
+_NUTZER_FELDER = {"_id": 0, "first_name": 1, "last_name": 1, "email": 1, "geloescht_am": 1}
+
+
+async def _nutzer_zu(db, kennung):
+    """Der Zugang zu einer Nutzer-ID, Altbestand ueber die E-Mail-Adresse
+    (CLAUDE.md 5.11); nur Text, nie ein Operator in die Query."""
+    if not isinstance(kennung, str) or not kennung:
+        return None
+    return (await db.users.find_one({"id": kennung}, _NUTZER_FELDER)
+            or await db.users.find_one({"email": kennung}, _NUTZER_FELDER))
+
+
+async def _verkaeufer_als_nutzer(db, angebot: dict | None):
+    """Der wirksame Verkaeufer des Angebots als Zugang, ``None`` ohne Angebot,
+    ohne Verkaeufer oder fuer einen pseudonymisierten Zugang."""
+    if not angebot:
+        return None
+    nutzer = await _nutzer_zu(db, await verkaeufer_des_angebots(db, angebot))
+    if not nutzer or nutzer.get("geloescht_am"):
+        return None
+    return nutzer
+
+
 async def laufzettel_pdf_kontext(db, sheet: dict) -> dict:
     """Kontext fuer `PDFService.generate_running_sheet_html` (CLAUDE.md 5.13).
 
+    * ``betreuer``: Kuerzel des wirksamen Verkaeufers des Angebots
+      (`helpers.verkaeufer.verkaeufer_des_angebots`), sonst des Anlegers des
+      Laufzettels (seit 2026-11-26; vorher immer der Anleger);
     * ``positionen``: `zuordnen` ueber die freigegebenen Positionen des Angebots;
     * ``lieferzeit``: `utils.liefertermine.lieferzeit_spanne` ueber dieselben
       Positionen, mit den Werten der freigegebenen Variante - **nicht**
@@ -224,13 +251,16 @@ async def laufzettel_pdf_kontext(db, sheet: dict) -> dict:
             {"_id": 0, "id": 1, "customer_type": 1, "customer_number": 1, "frei_haus": 1,
              "delivery_times": 1, "payment_terms": 1})
 
-    nutzer = None
+    # Betreuer ist der **wirksame Verkaeufer des Angebots** (seit 2026-11-26,
+    # Entscheidung des Betreibers; dieselbe Regel wie Liste und Angebots-PDF,
+    # `helpers.verkaeufer`). Abgeleitet beim Drucken, nichts am Laufzettel
+    # gespeichert (CLAUDE.md 5.13). Laesst sich das Angebot oder sein
+    # Verkaeufer nicht aufloesen (Altbestand, pseudonymisierter Zugang), gilt
+    # wie bisher der Anleger des Laufzettels.
+    nutzer = await _verkaeufer_als_nutzer(db, angebot)
     angelegt_von = sheet.get("created_by")
-    if angelegt_von:
-        projektion = {"_id": 0, "first_name": 1, "last_name": 1, "email": 1}
-        nutzer = (await db.users.find_one({"id": angelegt_von}, projektion)
-                  # Altbestand: die E-Mail-Adresse statt der ID (CLAUDE.md 5.11)
-                  or await db.users.find_one({"email": angelegt_von}, projektion))
+    if nutzer is None and angelegt_von:
+        nutzer = await _nutzer_zu(db, angelegt_von)
 
     positionen = freigegebene_positionen(angebot)
     multiplikatoren = await load_cliche_multipliers(db)

@@ -20,9 +20,14 @@ import { ConfirmProvider } from '../../hooks/useConfirm';
 // die Spalte „Vertreter“, der Filter „Meine“ und die Sortierung richten sich
 // nach `seller_id`, nicht nach dem Anleger `created_by`.
 
-const V = { id: 'u-v', first_name: 'Vera', last_name: 'Verkauf', email: 'vera@x.example.com', is_active: true };
-const E = { id: 'u-e', first_name: 'Emil', last_name: 'Einkauf', email: 'emil@x.example.com', is_active: true };
-const ALT = { id: 'u-alt', first_name: 'Alf', last_name: 'Alt', email: 'alf@x.example.com', is_active: false };
+// Einträge der schlanken Mitarbeiterliste `GET /users/lookup` (seit
+// 2026-11-26): keine E-Mail-Adresse, das Kürzel kommt fertig vom Server.
+const V = { id: 'u-v', first_name: 'Vera', last_name: 'Verkauf', is_active: true, kuerzel: 'VEV' };
+const E = { id: 'u-e', first_name: 'Emil', last_name: 'Einkauf', is_active: true, kuerzel: 'EME' };
+const ALT = { id: 'u-alt', first_name: 'Alf', last_name: 'Alt', is_active: false, kuerzel: 'ALA' };
+
+// `GET /users` bekommt nur ein Admin - die Seiten dürfen es nicht brauchen.
+const nurAdmin = () => Promise.reject(Object.assign(new Error('403'), { response: { status: 403 } }));
 
 const anmelden = (nutzer) => localStorage.setItem('user', JSON.stringify({ id: nutzer.id, first_name: nutzer.first_name, last_name: nutzer.last_name }));
 
@@ -38,10 +43,10 @@ describe('verkaeuferId', () => {
 });
 
 const listenClient = (pfad, belege) => ({
-  get: vi.fn((p) => Promise.resolve({
-    data: p === pfad ? belege : (p === '/users' ? [V, E] : []),
+  get: vi.fn((p) => (p === '/users' ? nurAdmin() : Promise.resolve({
+    data: p === pfad ? belege : (p === '/users/lookup' ? [V, E] : []),
     headers: {},
-  })),
+  }))),
 });
 
 const zeigeListe = (Seite, apiClient) => render(
@@ -61,7 +66,8 @@ describe('Angebotsliste – Vertreter ist der Verkäufer', () => {
     zeigeListe(SalesQuotesPage, listenClient('/sales-quotes', ANGEBOTE));
     const kuerzel = await screen.findByTestId('vertreter-q1');
     expect(kuerzel).toHaveTextContent('VEV');
-    expect(kuerzel).toHaveAttribute('title', V.email);
+    // Bis 2026-11-26 die E-Mail-Adresse - die schlanke Liste führt keine.
+    expect(kuerzel).toHaveAttribute('title', 'Vera Verkauf');
     expect(screen.queryByText('ANG-2')).not.toBeInTheDocument();
   });
 
@@ -96,9 +102,9 @@ describe('Angebot Detailseite – Verkäufer', () => {
   it('zeigt den Namen und speichert einen anderen', async () => {
     anmelden(V);
     const apiClient = {
-      get: vi.fn((p) => Promise.resolve({
-        data: p === '/sales-quotes/q1' ? ANGEBOT : (p === '/users' ? [V, E, ALT] : (p.endsWith('s') ? [] : null)),
-      })),
+      get: vi.fn((p) => (p === '/users' ? nurAdmin() : Promise.resolve({
+        data: p === '/sales-quotes/q1' ? ANGEBOT : (p === '/users/lookup' ? [V, E, ALT] : (p.endsWith('s') ? [] : null)),
+      }))),
       put: vi.fn(() => Promise.resolve({ data: { ...ANGEBOT, seller_id: E.id } })),
     };
     render(
@@ -153,7 +159,7 @@ describe('Neues Angebot – Verkäufer', () => {
     get: vi.fn((p) => {
       if (p === '/customers/lookup') return Promise.resolve({ data: [{ id: 'k-1', company: 'Alpha GmbH', is_active: true }] });
       if (p === '/sales-quotes/q1') return Promise.resolve({ data: VORLAGE });
-      if (p === '/users') return Promise.resolve({ data: [V, E] });
+      if (p === '/users/lookup') return Promise.resolve({ data: [V, E] });
       return Promise.resolve({ data: [] });
     }),
     post: vi.fn(() => Promise.resolve({ data: { id: 'q-neu', quote_id: 'q-neu', quote_number: 'ANG-2' } })),

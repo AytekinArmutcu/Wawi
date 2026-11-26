@@ -5,8 +5,15 @@ import {
   DropdownMenuCheckboxItem, DropdownMenuSeparator,
 } from '../ui/dropdown-menu';
 
-/** Anzeigename eines Users für Dropdown-Einträge und Button-Beschriftung. */
-export const getUserLabel = (user) => user?.name || user?.email || user?.id || '';
+/**
+ * Anzeigename eines Users für Dropdown-Einträge und Button-Beschriftung: Vor-
+ * und Nachname, sonst das Kürzel. Die Liste kommt seit 2026-11-26 aus
+ * `GET /users/lookup` (ohne E-Mail-Adresse); vorher las die Funktion `name` –
+ * ein Feld, das es am Nutzer nie gab – und zeigte die Adresse.
+ */
+export const getUserLabel = (user) =>
+  `${user?.first_name || ''} ${user?.last_name || ''}`.trim()
+  || user?.kuerzel || user?.email || user?.id || '';
 
 /**
  * Standard-Vorbelegung des Ersteller-Filters: nur die eigenen Vorgänge.
@@ -32,7 +39,7 @@ export const matchesCreatorFilter = (creatorFilters, createdBy) => {
 /**
  * Mehrfachauswahl-Filter über die Ersteller (Vertreter) einer Belegliste.
  *
- * @param users     Liste aller User (aus GET /users)
+ * @param users     Liste aller User (aus GET /users/lookup, `useMitarbeiterAuswahl`)
  * @param value     Array der aktiven user_ids; leeres Array = alle anzeigen
  * @param onChange  Callback mit dem neuen Array
  * @param testId    data-testid des Trigger-Buttons; die Einträge erhalten

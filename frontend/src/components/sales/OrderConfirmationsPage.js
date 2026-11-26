@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../ui/button';
 import { useToast } from '../../hooks/use-toast';
+import { useMitarbeiterAuswahl } from '../shared/useMitarbeiterAuswahl';
 import { useConfirm } from '../../hooks/useConfirm';
 import { Search, FileText, Download, FolderPlus, X } from 'lucide-react';
 import { CreatorFilter, matchesCreatorFilter } from '../shared/CreatorFilter';
@@ -22,7 +23,9 @@ const OrderConfirmationsPage = ({ apiClient }) => {
   const [confirmations, setConfirmations] = useState([]);
   const vorgaenge = useVorgaenge(confirmations.map((c) => c.project_number));
   const [folders, setFolders] = useState([]);
-  const [users, setUsers] = useState([]);
+  // Schlanke Mitarbeiterliste fuer Kuerzel, Namen und Ersteller-Filter -
+  // fuer jeden Angemeldeten (GET /users/lookup, CLAUDE.md §5.11).
+  const { mitarbeiter: users } = useMitarbeiterAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -48,14 +51,12 @@ const OrderConfirmationsPage = ({ apiClient }) => {
 
   const loadConfirmations = async () => {
     try {
-      const [confirmationsRes, foldersRes, usersRes] = await Promise.all([
+      const [confirmationsRes, foldersRes] = await Promise.all([
         apiClient.get('/order-confirmations', { params: jahr ? { jahr } : {} }),
         apiClient.get('/confirmation-folders'),
-        apiClient.get('/users').catch(() => ({ data: [] }))
       ]);
       setConfirmations(confirmationsRes.data);
       setFolders(foldersRes.data);
-      setUsers(usersRes.data);
     } catch (error) {
       console.error('Error loading confirmations:', error);
     } finally {
