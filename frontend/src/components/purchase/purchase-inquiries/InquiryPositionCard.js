@@ -89,7 +89,8 @@ const InquiryPositionCard = ({
                 .map(variant => (
                   <div key={variant.id} className="px-3 py-2 hover:bg-gray-100 cursor-pointer" onClick={() => selectVariant(index, variant, art)}>
                     <div className="font-medium">{variant.name || variant.article_number_7 || variant.id}</div>
-                    <div className="text-xs text-gray-500">{[variant.material, masseText(variant.width, variant.length, { trenner: 'x', einheit: 'cm' })].filter(Boolean).join(' | ')}</div>
+                    {/* Maße in mm - bis 2026-11-26 stand hier „cm“ hinter Millimeterwerten. */}
+                    <div className="text-xs text-gray-500">{[variant.material, masseText(variant.width, variant.length)].filter(Boolean).join(' | ')}</div>
                   </div>
                 ));
             })()}
