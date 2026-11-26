@@ -3114,10 +3114,46 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
 >   | Rechnung | **die der AB** – der Wert des Auftrags, nicht der gelieferten Teilmenge |
 >
 > - **Die Rechnung rechnet nicht selbst**: beide Vorbelegungen und die
->   automatische Rechnung schreiben `transport_costs = belegfracht(db, ab,
->   bestaetigt=True)`; Summen, PDF, ZUGFeRD, DATEV, Rechnungsliste und
->   Gutschrift lesen danach den gespeicherten Betrag. Eine frei angelegte
->   Rechnung ohne AB behält den eingetippten Betrag (wie bisher).
+>   automatische Rechnung schreiben `transport_costs` aus
+>   `helpers/pricing.rechnungsfracht(db, ab)` (= `belegfracht(…,
+>   bestaetigt=True)`, siehe unten); Summen, PDF, ZUGFeRD, DATEV,
+>   Rechnungsliste und Gutschrift lesen danach den gespeicherten Betrag. Eine
+>   frei angelegte Rechnung ohne AB behält den eingetippten Betrag (wie
+>   bisher).
+> - **Fracht nur einmal je Auftrag** (seit 2026-11-26, Entscheidung des
+>   Betreibers). Wird ein Auftrag in mehreren Lieferungen berechnet, steht
+>   die Fracht nur auf der **ersten** Rechnung; vorher trug jede sie
+>   (600 € in zwei Lieferungen → zweimal 85 €). `rechnungsfracht` gibt
+>   `(betrag, schon_berechnet)`:
+>   - **derselbe Auftrag:** dieselbe AB (`order_confirmation_id`); eine
+>     Rechnung ganz **ohne** AB-Bezug zählt über dasselbe Angebot
+>     (`sales_quote_id`). Zwei ABs eines Angebots (mehrere Lieferanten) sind
+>     zwei Aufträge – offen, Bericht 2026-11-26 Teil B.
+>   - **schon berechnet** (`fracht_schon_berechnet`): eine andere
+>     Ausgangsrechnung mit `transport_costs > 0`, **auch ein Entwurf**. Nicht
+>     zählen `status: storniert` und der Stornobeleg (`is_storno`) – nach
+>     einem Storno trägt die nächste Rechnung die Fracht wieder. Eine
+>     Gutschrift (`credit_notes`) ändert nichts (eine Gutschrift über die
+>     Fracht ist ein Erlass). Vorkasse und Schlussrechnung: die
+>     Schlussrechnung übernimmt die Fracht der Vorkasse-Rechnung unverändert
+>     und zieht die Vorauszahlung ab (§5.6a) – das ist dieselbe Fracht, kein
+>     zweites Mal; eine spätere Lieferungsrechnung sieht die Vorkasse-Rechnung
+>     als „schon berechnet“.
+>   - **Vorbelegung** (beide Wege): ein Vorschlag – dann `transport_costs: 0`
+>     und `fracht_bereits_berechnet: {invoice_id, invoice_number, betrag}`;
+>     das Formular (`InvoiceFormModal`) zeigt „Fracht wurde bereits auf AR-…
+>     berechnet (… €).“, schickt den Hinweis aber nicht mit.
+>   - **Automatische Rechnung** (`warehouse._auto_create_outgoing_invoice`):
+>     schreibt 0. Prüfen und Anlegen laufen unter `fracht_sperre` je AB
+>     (`order_confirmations.fracht_rechnung_sperre`, kein Modellfeld, 30 s
+>     Verfall, wie `ab_anlage_sperre`); wer sie nach 5 s nicht bekommt,
+>     schreibt **keine** Fracht – lieber einmal zu wenig (der Entwurf lässt
+>     sich ergänzen) als zweimal beim Kunden. Zwei gleichzeitige
+>     Vorbelegungen sperren nicht: sie sind Vorschläge, das Anlegen
+>     (`POST /invoices`) prüft nichts.
+>   - `tests/test_fracht_einmal_je_auftrag.py` (zwei Lieferungen,
+>     gleichzeitig abgeholt, beide Vorbelegungen, Storno, über der Grenze,
+>     Rechnung ohne Auftragsbezug), Vitest `accounting/frachtHinweis.test.jsx`.
 > - **Leser** (alle über `frachtbetrag`): `recalculate_totals` an Anlage,
 >   Liste, Detail, neuer Position und Freigabe des Angebots (`sales.py`),
 >   Angebot → AB (`convert-to-confirmation`, über die Positionen der AB),

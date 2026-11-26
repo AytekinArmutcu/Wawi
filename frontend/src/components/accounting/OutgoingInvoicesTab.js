@@ -220,8 +220,10 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, productSe
     try {
       // Ein leeres Zahlenfeld ist `''` — der Server erwartet dort eine Zahl
       // oder nichts, und `''` liesse die Anlage mit 422 scheitern.
+      // Der Hinweis zur Fracht ist nur Anzeige, kein Rechnungsfeld.
+      const { fracht_bereits_berechnet: _hinweis, ...formularfelder } = formData;
       const nutzlast = {
-        ...formData,
+        ...formularfelder,
         transport_costs: formData.transport_costs === '' || formData.transport_costs === null
           ? null : Number(formData.transport_costs),
         transport_provider: formData.transport_provider || null,
@@ -346,6 +348,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, productSe
         payment_terms: d.payment_terms || EMPTY_FORM.payment_terms,
         transport_costs: d.transport_costs ?? '',
         transport_provider: d.transport_provider || '',
+        // Fracht nur auf der ersten Rechnung des Auftrags (CLAUDE.md §5.6b):
+        // trägt eine andere sie schon, nennt das Formular sie.
+        fracht_bereits_berechnet: d.fracht_bereits_berechnet || null,
         ...vorgangsbezug(d),
         items: (d.items || []).map(positionAusVorgang),
       });
@@ -370,6 +375,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, productSe
         payment_terms: d.payment_terms || EMPTY_FORM.payment_terms,
         transport_costs: d.transport_costs ?? '',
         transport_provider: d.transport_provider || '',
+        // Fracht nur auf der ersten Rechnung des Auftrags (CLAUDE.md §5.6b):
+        // trägt eine andere sie schon, nennt das Formular sie.
+        fracht_bereits_berechnet: d.fracht_bereits_berechnet || null,
         ...vorgangsbezug(d),
         items: (d.items || []).map(positionAusVorgang),
       });

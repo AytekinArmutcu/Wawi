@@ -205,6 +205,17 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
                   />
                 </div>
               </div>
+              {/* Fracht nur auf der ersten Rechnung des Auftrags (CLAUDE.md
+                  §5.6b): die Vorbelegung schlägt dann 0 vor und nennt die
+                  Rechnung, damit niemand sie für vergessen hält. */}
+              {formData.fracht_bereits_berechnet && (
+                <p className="mt-1 text-xs text-amber-700" data-testid="invoice-fracht-bereits-berechnet">
+                  Fracht wurde bereits auf {formData.fracht_bereits_berechnet.invoice_number || 'einer anderen Rechnung'} berechnet
+                  {formData.fracht_bereits_berechnet.betrag != null
+                    ? ` (${Number(formData.fracht_bereits_berechnet.betrag).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €)`
+                    : ''}.
+                </p>
+              )}
 
               <div className="mt-4 p-4 bg-gray-50 rounded-md">
                 {(() => { const t = calculateInvoiceTotal(formData.items); return (

@@ -79,6 +79,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Fracht nach dem Warenwert des Auftrags: eine Regel für Angebot, AB und Rechnung – 2026-11-26
 - Schlanke Mitarbeiterliste für alle Angemeldeten (`GET /users/lookup`) – 2026-11-26
 - Laufzettel: „Betreuer“ ist der Verkäufer des Angebots – 2026-11-26
+- Fracht nur auf der ersten Rechnung eines Auftrags – 2026-11-26
 
 ## Oktober 2026
 

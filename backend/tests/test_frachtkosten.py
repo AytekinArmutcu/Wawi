@@ -206,9 +206,10 @@ def test_die_fracht_kommt_aus_der_auftragsbestaetigung():
     """**Nicht** aus dem Frachtsatz. Dort steht, was der Spediteur kostet;
     berechnet wird, was mit dem Kunden vereinbart wurde — und auch das nur,
     wenn die Freigrenze nicht greift (`belegfracht`), gemessen an der
-    bestaetigten Menge der AB (seit 2026-11-26)."""
+    bestaetigten Menge der AB und nur auf der ersten Rechnung des Auftrags
+    (`rechnungsfracht`, beides seit 2026-11-26)."""
     quelle = (BACKEND / "routes" / "warehouse.py").read_text(encoding="utf-8")
-    assert "fracht_kosten = await belegfracht(db, oc, bestaetigt=True)" in quelle
+    assert "fracht_kosten, _schon = await rechnungsfracht(db, oc)" in quelle
 
 
 # ---------------------------------------------------------------------------

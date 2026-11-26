@@ -22,7 +22,7 @@ from .helpers import (
     as_ids, laufzettel_zu_angebot, rechnungsangaben, kundenreferenz,
     get_db, get_current_user, generate_invoice_number,
     find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
-    belegfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
+    fracht_sperre, rechnungsfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
     protokolliere, absender_des_nutzers, absender_anzeige, pruefe_empfaenger,
     quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
     lade_bestellpositionen, lade_abs_zur_verpackung, ab_zur_verpackung,
@@ -1830,77 +1830,83 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     # Frachtsatz.** Am Frachtsatz steht, was der Spediteur kostet; berechnet
     # wird dem Kunden, was mit ihm vereinbart wurde (CLAUDE.md 5.6b). Die
     # beiden auseinanderzuhalten ist der Unterschied zwischen Marge und
-    # Selbstkostenpreis.
-    fracht_kosten = await belegfracht(db, oc, bestaetigt=True)
+    # Selbstkostenpreis. Und **nur auf der ersten Rechnung des Auftrags**
+    # (`rechnungsfracht`, seit 2026-11-26): pruefen und anlegen geschehen
+    # unter der Sperre je AB, sonst berechneten zwei gleichzeitig abgeholte
+    # Lieferungen beide die Fracht. Wer die Sperre nicht bekommt, schreibt 0.
+    async with fracht_sperre(db, oc_id if oc else None) as gesperrt:
+        fracht_kosten, _schon = await rechnungsfracht(db, oc)
+        if not gesperrt:
+            fracht_kosten = 0.0
     
-    # Calculate totals
-    # Steuerfall aus dem Kunden, nicht pauschal 19 % (AUDIT.md #17) - sonst
-    # traegt die automatisch erzeugte Rechnung andere Summen als ihr eigenes
-    # PDF, das ueber `document_totals` rechnet.
-    subtotal, tax_amount, total, _gruppen = document_totals(
-        invoice_items, customer, await load_cliche_multipliers(db),
-        transport_costs=fracht_kosten)
+        # Calculate totals
+        # Steuerfall aus dem Kunden, nicht pauschal 19 % (AUDIT.md #17) - sonst
+        # traegt die automatisch erzeugte Rechnung andere Summen als ihr eigenes
+        # PDF, das ueber `document_totals` rechnet.
+        subtotal, tax_amount, total, _gruppen = document_totals(
+            invoice_items, customer, await load_cliche_multipliers(db),
+            transport_costs=fracht_kosten)
     
-    # Payment terms from customer. Die Tage aus derselben Tabelle wie
-    # `calculate_due_date` (`helpers.zahlungsziel_tage`, seit 2026-10-21 samt
-    # Vorkasse = 0 Tage); vorher stand hier eine eigene Liste.
-    zahlungsziel = (customer or {}).get("payment_terms") or "net_30"
-    payment_days = zahlungsziel_tage(zahlungsziel)
+        # Payment terms from customer. Die Tage aus derselben Tabelle wie
+        # `calculate_due_date` (`helpers.zahlungsziel_tage`, seit 2026-10-21 samt
+        # Vorkasse = 0 Tage); vorher stand hier eine eigene Liste.
+        zahlungsziel = (customer or {}).get("payment_terms") or "net_30"
+        payment_days = zahlungsziel_tage(zahlungsziel)
     
-    invoice_number = await generate_invoice_number(InvoiceType.OUTGOING)
-    invoice_id = str(uuid.uuid4())
-    # **Echte Daten, kein ISO-Text** (seit 2026-11-10, CLAUDE.md 5.10): das
-    # Mahnwesen und die Dashboard-Kachel filtern `due_date` per `$lt` gegen ein
-    # datetime, und MongoDB vergleicht Text nie mit einem Datum. Bis dahin
-    # tauchte keine automatische Rechnung je in Ueberfaelligenliste, Mahnlauf
-    # oder Kachel auf - alle anderen Erzeuger schreiben ueber `Invoice(...)`
-    # schon immer ein datetime. Altbestand: `scripts/migrate_rechnungsdaten`.
-    jetzt = datetime.now(timezone.utc)
+        invoice_number = await generate_invoice_number(InvoiceType.OUTGOING)
+        invoice_id = str(uuid.uuid4())
+        # **Echte Daten, kein ISO-Text** (seit 2026-11-10, CLAUDE.md 5.10): das
+        # Mahnwesen und die Dashboard-Kachel filtern `due_date` per `$lt` gegen ein
+        # datetime, und MongoDB vergleicht Text nie mit einem Datum. Bis dahin
+        # tauchte keine automatische Rechnung je in Ueberfaelligenliste, Mahnlauf
+        # oder Kachel auf - alle anderen Erzeuger schreiben ueber `Invoice(...)`
+        # schon immer ein datetime. Altbestand: `scripts/migrate_rechnungsdaten`.
+        jetzt = datetime.now(timezone.utc)
 
-    # Due date
-    from datetime import timedelta
-    due = jetzt + timedelta(days=payment_days)
+        # Due date
+        from datetime import timedelta
+        due = jetzt + timedelta(days=payment_days)
 
-    laufzettel = await laufzettel_zu_angebot(db, quote_id)
-    invoice_doc = {
-        "id": invoice_id,
-        "invoice_number": invoice_number,
-        "invoice_type": "outgoing",
-        "customer_id": customer_id,
-        "customer_name": customer_name,
-        "order_confirmation_id": oc_id,
-        "order_confirmation_number": oc.get("confirmation_number") if oc else None,
-        "sales_quote_id": quote_id,
-        "quote_number": oc.get("quote_number") if oc else None,
-        "order_number": oc.get("order_number") if oc else None,
-        "freight_id": freight.get("id"),
-        "delivery_note_id": freight.get("delivery_note_id"),
-        "items": invoice_items,
-        "status": "draft",
-        # Beides: `payment_terms_days` ist die gerechnete Frist, `payment_terms`
-        # der Wert, den `Invoice` fuehrt. Stand nur der erste im Dokument, gab
-        # das Modell beim Lesen die Vorgabe `net_30` zurueck - und die Rechnung
-        # behauptete ein anderes Zahlungsziel, als ihr Faelligkeitsdatum zeigt.
-        "payment_terms": zahlungsziel,
-        "payment_terms_days": payment_days,
-        "transport_costs": fracht_kosten,
-        "transport_provider": (oc or {}).get("transport_provider"),
-        # Lieferbedingung, Zahlungstext, "Bestellt von" - aus dem Laufzettel
-        # des Angebots, wie in beiden Vorbelegungen (seit 2026-09-28; vorher
-        # fehlten sie auf jeder automatischen Rechnung). Seit 2026-10-22 auch
-        # die Referenz (`internal_reference` = Kundenreferenz des Laufzettels,
-        # CLAUDE.md 5.6f).
-        # Referenz: Laufzettel, sonst Angebot (seit 2026-11-26).
-        **rechnungsangaben(laufzettel, customer, referenz=await kundenreferenz(
-            db, laufzettel, {"sales_quote_id": quote_id})),
-        "invoice_date": jetzt,
-        "due_date": due,
-        "notes": f"{AUTO_RECHNUNGS_NOTIZ} (Fracht: {freight.get('freight_number', '-')})",
-        "created_by": current_user.id,
-        "created_at": jetzt,
-        "updated_at": jetzt,
-    }
+        laufzettel = await laufzettel_zu_angebot(db, quote_id)
+        invoice_doc = {
+            "id": invoice_id,
+            "invoice_number": invoice_number,
+            "invoice_type": "outgoing",
+            "customer_id": customer_id,
+            "customer_name": customer_name,
+            "order_confirmation_id": oc_id,
+            "order_confirmation_number": oc.get("confirmation_number") if oc else None,
+            "sales_quote_id": quote_id,
+            "quote_number": oc.get("quote_number") if oc else None,
+            "order_number": oc.get("order_number") if oc else None,
+            "freight_id": freight.get("id"),
+            "delivery_note_id": freight.get("delivery_note_id"),
+            "items": invoice_items,
+            "status": "draft",
+            # Beides: `payment_terms_days` ist die gerechnete Frist, `payment_terms`
+            # der Wert, den `Invoice` fuehrt. Stand nur der erste im Dokument, gab
+            # das Modell beim Lesen die Vorgabe `net_30` zurueck - und die Rechnung
+            # behauptete ein anderes Zahlungsziel, als ihr Faelligkeitsdatum zeigt.
+            "payment_terms": zahlungsziel,
+            "payment_terms_days": payment_days,
+            "transport_costs": fracht_kosten,
+            "transport_provider": (oc or {}).get("transport_provider"),
+            # Lieferbedingung, Zahlungstext, "Bestellt von" - aus dem Laufzettel
+            # des Angebots, wie in beiden Vorbelegungen (seit 2026-09-28; vorher
+            # fehlten sie auf jeder automatischen Rechnung). Seit 2026-10-22 auch
+            # die Referenz (`internal_reference` = Kundenreferenz des Laufzettels,
+            # CLAUDE.md 5.6f).
+            # Referenz: Laufzettel, sonst Angebot (seit 2026-11-26).
+            **rechnungsangaben(laufzettel, customer, referenz=await kundenreferenz(
+                db, laufzettel, {"sales_quote_id": quote_id})),
+            "invoice_date": jetzt,
+            "due_date": due,
+            "notes": f"{AUTO_RECHNUNGS_NOTIZ} (Fracht: {freight.get('freight_number', '-')})",
+            "created_by": current_user.id,
+            "created_at": jetzt,
+            "updated_at": jetzt,
+        }
     
-    await db.invoices.insert_one(invoice_doc)
+        await db.invoices.insert_one(invoice_doc)
 
     return invoice_id, invoice_number, ohne_preis

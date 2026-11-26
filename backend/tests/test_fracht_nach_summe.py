@@ -157,14 +157,18 @@ def test_die_alte_kombinationsregel_gilt_nicht_mehr():
 
 def test_belegfracht_der_ab_zaehlt_die_bestaetigte_menge():
     """Jeder Aufruf von `belegfracht` mit einer AB uebergibt ``bestaetigt=True``
-    - auch die Rechnung, die ihre Fracht aus der AB holt."""
-    for datei, muster in (("routes/invoices.py", r"belegfracht\(db, ab\b[^)]*\)"),
-                          ("routes/logistics.py", r"belegfracht\(db, ab\b[^)]*\)"),
-                          ("routes/warehouse.py", r"belegfracht\(db, oc\b[^)]*\)")):
+    - auch die Rechnung, die ihre Fracht aus der AB holt: dort ueber
+    `rechnungsfracht` (seit 2026-11-26, Fracht einmal je Auftrag)."""
+    for datei, muster in (("routes/logistics.py", r"belegfracht\(db, ab\b[^)]*\)"),
+                          ("routes/helpers/pricing.py", r"belegfracht\(db, ab\b[^)]*\)")):
         quelle = (BACKEND / datei).read_text(encoding="utf-8")
         treffer = re.findall(muster, quelle)
         assert treffer, f"{datei}: kein Aufruf gefunden"
         assert all("bestaetigt=True" in t for t in treffer), (datei, treffer)
+    for datei, aufrufe in (("routes/invoices.py", 2), ("routes/warehouse.py", 1)):
+        quelle = (BACKEND / datei).read_text(encoding="utf-8")
+        assert quelle.count("await rechnungsfracht(db, ") == aufrufe, datei
+        assert "belegfracht(" not in quelle, f"{datei}: Rechnungsfracht an `rechnungsfracht` vorbei"
 
 
 def test_nur_eine_fassung_der_regel():
