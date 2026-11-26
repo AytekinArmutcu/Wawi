@@ -2,7 +2,7 @@
 Transportkombinationen: eine Regel fuer Dialog und automatische Kalkulation.
 
 Der Transport-Dialog (``sales/quote/transportKombinationen.js``) und die
-Automatik nach "Einkaufsanfrage -> Angebot" (``services/transport_kombinationen``)
+Automatik nach "Einkaufsanfrage -> Angebot" (``utils/transport_kombinationen``)
 bilden dieselben Gewichtskombinationen. Bis 2026-10-07 rechnete das Backend
 eigene - Gewicht 1.000-fach zu klein, eine Menge je Position, andere Labels.
 
@@ -24,7 +24,7 @@ MODUL = "components/sales/quote/transportKombinationen.js"
 
 
 def _py():
-    from services import transport_kombinationen
+    from utils import transport_kombinationen
     return transport_kombinationen
 
 

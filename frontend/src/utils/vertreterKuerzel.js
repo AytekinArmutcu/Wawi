@@ -38,12 +38,30 @@ export const vertreterKuerzel = (nutzer) => {
  */
 export const verkaeuferId = (beleg) => beleg?.seller_id || beleg?.created_by || null;
 
-/** `title` des Kürzels: E-Mail aus der Nutzerliste, sonst der Name vom Server. */
-export const verkaeuferTitel = (users, beleg) =>
-  (users || []).find((u) => u.id === verkaeuferId(beleg))?.email || beleg?.seller_name || '';
+/** Vor- und Nachname eines Eintrags der Mitarbeiterliste, sonst leer. */
+export const mitarbeiterName = (nutzer) =>
+  `${nutzer?.first_name || ''} ${nutzer?.last_name || ''}`.trim();
 
+/**
+ * `title` des Kürzels: der Name aus der Mitarbeiterliste, sonst der Name vom
+ * Server (`seller_name`). Bis 2026-11-26 die E-Mail-Adresse – die schlanke
+ * Liste (`GET /users/lookup`) führt keine mehr.
+ */
+export const verkaeuferTitel = (users, beleg) =>
+  mitarbeiterName((users || []).find((u) => u.id === verkaeuferId(beleg))) || beleg?.seller_name || '';
+
+/** `title` des Kürzels zur Nutzer-ID eines Belegs: der Name, sonst leer. */
+export const nutzerTitel = (users, userId) =>
+  mitarbeiterName((users || []).find((u) => u.id === userId));
+
+/**
+ * Das Kürzel zur Nutzer-ID: aus der Mitarbeiterliste. Die schlanke Liste
+ * bringt es fertig vom Server (`kuerzel`, dieselbe Regel); ein Eintrag ohne
+ * Feld wird hier gebildet. Unbekannt oder leer: „–“.
+ */
 export const kuerzelZuNutzer = (users, userId) => {
   const nutzer = (users || []).find((u) => u.id === userId);
   if (!nutzer) return '–';
-  return vertreterKuerzel(nutzer);
+  const kuerzel = typeof nutzer.kuerzel === 'string' ? nutzer.kuerzel : vertreterKuerzel(nutzer);
+  return kuerzel || '–';
 };

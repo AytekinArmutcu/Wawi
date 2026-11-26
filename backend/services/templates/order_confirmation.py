@@ -206,7 +206,7 @@ def render(*, confirmation, nummer, datum, kopf, absenderzeile, customer_name,
     # in der Tabelle (CLAUDE.md 5.6b). Bei Frei Haus (`utils.pricing.ist_frei_haus`)
     # berechnet die AB nichts - der Hinweis darauf bleibt bei den Summen.
     frei_haus_html = ""
-    if confirmation.get("transport_costs") and ist_frei_haus(confirmation, free_threshold):
+    if confirmation.get("transport_costs") and ist_frei_haus(confirmation, free_threshold, bestaetigt=True):
         frei_haus_html = (
             f'<tr><td>{fracht_woerter["transport"]}</td>'
             f'<td class="r">{betrag(0, language)} ({fracht_woerter["frei"]})</td></tr>'

@@ -9,13 +9,14 @@ const TransportResultCard = ({
   standalone, standaloneCountry,
   transportSelectedAddons, transportExpandedCombos,
   setTransportExpandedCombos, updateComboAddon, saveTransportCosts,
-  MK, ft, minThreshold, isDe, mxPW
+  MK, ft, minThreshold, isDe, mxPW, alleFrei = false
 }) => {
   const provData = kombi.daten?.[0] || {};
   const lc = combinations.find(c => c.label === kombi.titel);
   const cw = lc?.gewicht_kg || 0;
   const cv = lc?.wert_eur || 0;
-  const isFree = cv >= ft;
+  // `alleFrei`: der ganze Auftrag geht frei Haus (CLAUDE.md §5.6b).
+  const isFree = alleFrei || cv >= ft;
   const isExp = transportExpandedCombos[ki];
   const ad = transportSelectedAddons[ki] || {};
   const isValueInvalid = (v) => minThreshold > 0 && !isNaN(v) && v > 0 && v < minThreshold;

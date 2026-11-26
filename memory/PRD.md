@@ -76,6 +76,9 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Angebots-PDF: Liefertext nach der Summe des Angebots – 2026-11-26
 - Kundenreferenz auf Rechnung und Lieferschein ohne Laufzettel; Ansprechpartner in der Schnellanlage – 2026-11-26
 - Absender der Mails: der versendende Mitarbeiter – 2026-11-26
+- Fracht nach dem Warenwert des Auftrags: eine Regel für Angebot, AB und Rechnung – 2026-11-26
+- Schlanke Mitarbeiterliste für alle Angemeldeten (`GET /users/lookup`) – 2026-11-26
+- Laufzettel: „Betreuer“ ist der Verkäufer des Angebots – 2026-11-26
 
 ## Oktober 2026
 

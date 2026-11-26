@@ -130,7 +130,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
       const items = [...editForm.items];
       items[index] = { ...items[index], price_per_1000: pricePer1000, unit_price: unitPrice, total_price: totalPrice };
       const totals = recalcTotals(items, quote?.status, colorCountOptions, taxFactorFromDocument(quote),
-                             frachtbetrag(quote, freiHausSchwelle));
+                             frachtbetrag({ ...quote, items }, freiHausSchwelle));
       setEditForm({ ...editForm, items, ...totals });
       toast({ title: "Preis übernommen", description: `${label}: ${pricePer1000.toFixed(2)} €/1000` });
     } else {
@@ -138,7 +138,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
         const updatedItems = [...quote.items];
         updatedItems[index] = { ...updatedItems[index], price_per_1000: pricePer1000, unit_price: unitPrice, total_price: totalPrice };
         const totals = recalcTotals(updatedItems, quote?.status, colorCountOptions, taxFactorFromDocument(quote),
-                                     frachtbetrag(quote, freiHausSchwelle));
+                                     frachtbetrag({ ...quote, items: updatedItems }, freiHausSchwelle));
         await apiClient.put(endpoint, { ...quote, items: updatedItems, ...totals });
         toast({ title: "Preis übernommen", description: `${label}: ${pricePer1000.toFixed(2)} €/1000` });
         onLoadData();
@@ -737,9 +737,10 @@ export const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClien
   // (AUDIT.md #17).
   const satz = taxFactor != null ? taxFactor : taxFactorFromDocument(quote);
   // Die Fracht ist ein **Belegfeld**: eine Positionsaenderung darf sie nicht
-  // aus der Summe kippen (CLAUDE.md §5.6b).
+  // aus der Summe kippen (CLAUDE.md §5.6b). Ob sie berechnet wird, haengt am
+  // Warenwert der **neuen** Positionen (Frei Haus, seit 2026-11-26).
   const recalc = (items) => recalcTotals(items, quote?.status, colorCountOptions, satz,
-                                         frachtbetrag(quote, freiHausSchwelle));
+                                         frachtbetrag({ ...quote, items }, freiHausSchwelle));
 
   const selectVariantVk = async (vi, priceStr, label) => {
     const vkPer1000 = parsePrice(priceStr);

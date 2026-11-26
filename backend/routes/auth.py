@@ -495,6 +495,62 @@ async def get_users(current_user: User = Depends(get_current_user)):
     return [User(**user) for user in users]
 
 
+class MitarbeiterKurz(BaseModel):
+    """Ein Eintrag der schlanken Mitarbeiterliste - genau diese Felder, keine
+    E-Mail-Adresse, keine Rolle, keine Rechte (CLAUDE.md 5.8, 5.11)."""
+    id: str
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    is_active: bool
+    kuerzel: str
+
+
+@router.get("/users/lookup", response_model=List[MitarbeiterKurz])
+async def mitarbeiter_nachschlagen(current_user: User = Depends(get_current_user)):
+    """Die schlanke Mitarbeiterliste fuer **jeden Angemeldeten** (seit
+    2026-11-26, CLAUDE.md 5.8 Nachschlagedaten).
+
+    Die Belegübersichten zeigen in der Spalte „Vertreter“ ein Kuerzel, der
+    Ersteller-Filter Namen, das Feld „Verkaeufer“ die Kollegen. `GET /users`
+    ist Admins vorbehalten - ein Mitarbeiter sah dort bisher „–“, einen leeren
+    Filter und als Verkaeufer nur sich selbst.
+
+    * Je Zugang ``id``, ``first_name``, ``last_name``, ``is_active`` und das
+      fertige ``kuerzel`` nach `utils.format.vertreter_kuerzel` (die Regel
+      des Browsers, gespiegelt). Die Adresse geht nur in diese Regel ein
+      (ohne Vornamen ihre ersten drei Zeichen - wie auf dem Laufzettel),
+      die Antwort traegt sie nicht.
+    * Deaktivierte: ``is_active: false`` - sie stehen an alten Belegen
+      (Kuerzel ja), als Verkaeufer waehlbar sind sie nicht.
+    * Pseudonymisierte (``geloescht_am``, CLAUDE.md 5.12a) **fehlen**. Ihr
+      Name ist nur noch der Platzhalter „Geloeschter Nutzer“: als Kuerzel
+      sahe er aus wie eine Person, im Ersteller-Filter stuende er dutzendfach
+      gleich lautend. An einem alten Beleg steht dann „–“; den Platzhalter
+      dort liefert weiter `helpers.nutzer.mit_namen` (``created_by_name``).
+
+    Muss **vor** ``/users/{user_id}`` stehen, sonst faengt die Einzelabfrage
+    den Pfad ab (``tests/test_mitarbeiter_lookup.py``).
+    """
+    from utils.format import vertreter_kuerzel
+
+    db = get_db()
+    nutzer = await db.users.find(
+        {}, {"_id": 0, "id": 1, "first_name": 1, "last_name": 1, "email": 1,
+             "is_active": 1, "geloescht_am": 1}).to_list(5000)
+    liste = []
+    for n in nutzer:
+        if not n.get("id") or n.get("geloescht_am"):
+            continue
+        liste.append(MitarbeiterKurz(
+            id=n["id"],
+            first_name=n.get("first_name") if isinstance(n.get("first_name"), str) else None,
+            last_name=n.get("last_name") if isinstance(n.get("last_name"), str) else None,
+            is_active=bool(n.get("is_active", True)),
+            kuerzel=vertreter_kuerzel(n),
+        ))
+    return sorted(liste, key=lambda m: ((m.last_name or "").lower(), (m.first_name or "").lower(), m.id))
+
+
 @router.get("/users/{user_id}", response_model=User)
 async def get_user(user_id: str, current_user: User = Depends(get_current_user)):
     """Get a specific user"""

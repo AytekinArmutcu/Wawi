@@ -1116,9 +1116,11 @@ async def add_sales_quote_item(quote_id: str, item_data: SalesQuoteItemCreate,
         items = [*vorher, item]
         # 422 vor dem Schreiben statt 500 auf der Detailseite (AUDIT.md #76).
         validiere_gegen(SalesQuote, quote, {"items": items})
+        # Frei Haus haengt am Warenwert aller Positionen (CLAUDE.md 5.6b) -
+        # also mit der neuen.
         subtotal, tax_amount, total_amount = recalculate_quote_totals(
             items, quote.get("status"), multiplikatoren, customer=kunde,
-            transport_costs=await belegfracht(db, quote))
+            transport_costs=await belegfracht(db, {**quote, "items": items}))
         ergebnis = await db.sales_quotes.update_one(
             {"id": quote_id, "items": {"$size": len(vorher)}},
             {"$push": {"items": item},
@@ -2043,9 +2045,12 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
         # Fetch customer data for address and terms
         customer = await db.customers.find_one({"id": quote.get("customer_id")}, {"_id": 0}) if quote.get("customer_id") else None
 
+        # Frei Haus ueber die Positionen der AB mit ihrer bestaetigten Menge -
+        # dieselbe Frage, die spaeter Rechnung und Lieferschein der AB stellen
+        # (CLAUDE.md 5.6b).
         subtotal, tax_amount, total_amount = recalculate_quote_totals(
             items, quote_status, await load_cliche_multipliers(db), customer=customer,
-            transport_costs=await belegfracht(db, quote))
+            transport_costs=await belegfracht(db, {**quote, "items": items}, bestaetigt=True))
 
         # Use shared backfill on a temp copy to resolve delivery_address, payment_terms, delivery_terms
         resolved = {

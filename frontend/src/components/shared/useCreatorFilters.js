@@ -15,7 +15,7 @@ import { getDefaultCreatorFilters } from './CreatorFilter';
  *   Vorgabe wie bisher, nur die eigenen Vorgänge (`getDefaultCreatorFilters`).
  * - Ohne Speicher (privates Fenster, gesperrt) funktioniert die Seite weiter,
  *   nur ohne Gedächtnis.
- * - Mit `users` (aus `GET /users`): ist die Liste geladen und nicht leer,
+ * - Mit `users` (aus `GET /users/lookup`): ist die Liste geladen und nicht leer,
  *   fallen gemerkte IDs heraus, die es nicht mehr gibt (gelöschter Zugang).
  *   Bleibt nichts übrig, gilt „Alle Ersteller“ – sonst filterte eine tote ID
  *   die Liste dauerhaft leer.

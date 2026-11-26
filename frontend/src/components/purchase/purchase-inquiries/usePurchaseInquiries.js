@@ -7,6 +7,7 @@ import { validierungstext } from '../../../utils/apiClient';
 import { ladefehler } from '../../../utils/ladefehler';
 import { matchesCreatorFilter } from '../../shared/CreatorFilter';
 import { useCreatorFilters } from '../../shared/useCreatorFilters';
+import { useMitarbeiterAuswahl } from '../../shared/useMitarbeiterAuswahl';
 import { positionenZumSpeichern, staffelnFuersFormular } from './positionenZumSpeichern';
 import { createPropertyResolver } from '../../../utils/propertyResolver';
 import { kundenName } from '../../../utils/kundenAuswahl';
@@ -63,7 +64,9 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
   const [folders, setFolders] = useState([]);
-  const [users, setUsers] = useState([]);
+  // Schlanke Mitarbeiterliste fuer Kuerzel, Namen und Ersteller-Filter -
+  // fuer jeden Angemeldeten (GET /users/lookup, CLAUDE.md §5.11).
+  const { mitarbeiter: users } = useMitarbeiterAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [productSettings, setProductSettings] = useState(null);
@@ -116,19 +119,17 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
 
   const fetchData = async () => {
     try {
-      const [inquiriesRes, suppliersRes, foldersRes, settingsRes, usersRes, templatesRes] = await Promise.all([
+      const [inquiriesRes, suppliersRes, foldersRes, settingsRes, templatesRes] = await Promise.all([
         apiClient.get('/purchase-inquiries'),
         apiClient.get('/suppliers'),
         apiClient.get('/purchase-folders'),
         apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
-        apiClient.get('/users').catch(() => ({ data: [] })),
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
       ]);
       setInquiries(inquiriesRes.data);
       meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
       setSuppliers(suppliersRes.data);
       setFolders(foldersRes.data); setProductSettings(settingsRes.data);
-      setUsers(usersRes.data);
       setProductTemplates(templatesRes.data || []);
     } catch (error) { console.error('Error loading data:', error); }
     finally { setLoading(false); }

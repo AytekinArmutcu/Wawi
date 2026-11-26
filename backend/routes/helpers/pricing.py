@@ -42,8 +42,8 @@ async def load_frei_haus_schwelle(db=None) -> float:
 
     ``business_rules.parcel_shipping.free_shipping_threshold``; ohne gepflegten
     Wert gilt die Vorgabe aus ``utils/pricing.FREI_HAUS_SCHWELLE``. Erreicht der
-    Warenwert der gewaehlten Transportkombination diese Grenze, wird die Fracht
-    **nicht berechnet** (``utils.pricing.frachtbetrag``).
+    Warenwert des Auftrags diese Grenze, wird die Fracht **nicht berechnet**
+    (``utils.pricing.frachtbetrag``, CLAUDE.md 5.6b).
     """
     from utils.pricing import frei_haus_schwelle
 
@@ -52,11 +52,16 @@ async def load_frei_haus_schwelle(db=None) -> float:
     return frei_haus_schwelle(regeln)
 
 
-async def belegfracht(db, beleg: dict | None) -> float:
+async def belegfracht(db, beleg: dict | None, *, bestaetigt: bool = False) -> float:
     """Was einem Beleg an Fracht zu berechnen ist - Freigrenze eingerechnet.
 
     Der uebliche Einzeiler fuer Angebot, Auftragsbestaetigung und Rechnung.
+    ``beleg`` braucht seine Positionen (``items``) und die Rechnerdaten
+    (``transport_calculation_data``): entschieden wird ueber den Warenwert
+    des Auftrags (`utils.pricing.auftrag_frei_haus`). ``bestaetigt=True`` fuer
+    eine Auftragsbestaetigung (es zaehlt deren Menge) - auch dort, wo die
+    Rechnung ihre Fracht aus der AB holt.
     """
     from utils.pricing import frachtbetrag
 
-    return frachtbetrag(beleg, await load_frei_haus_schwelle(db))
+    return frachtbetrag(beleg, await load_frei_haus_schwelle(db), bestaetigt=bestaetigt)

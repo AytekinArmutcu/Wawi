@@ -234,7 +234,8 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
 | `StaffelmengenFeld.jsx` | Staffelmengen einer Position: Eingabe in Tausend, gespeichert in Stück, erste Zeile = Menge (§5.1b) | `InquiryPositionForm` (Verkaufsanfrage), `purchase-inquiries/InquiryPositionCard` (Einkaufsanfrage) |
 | `useCreatorFilters.js` | Ersteller-Filter der Belegübersichten, gemeinsam und je Benutzer gemerkt (siehe unten) | Verkaufsanfragen, Angebote, AB, Einkaufsanfragen, Bestellungen |
-| `utils/vertreterKuerzel.js` (in `utils/`, weil es reine Nutzerlogik ohne Komponente ist, neben `sessionUser.js`) | `vertreterKuerzel(nutzer)`, `kuerzelZuNutzer(users, id)` — das Kürzel der Spalte „Vertreter“ (siehe unten) | Verkaufsanfragen, Angebote, AB, Einkaufsanfragen, Bestellungen, Profilseite |
+| `utils/vertreterKuerzel.js` (in `utils/`, weil es reine Nutzerlogik ohne Komponente ist, neben `sessionUser.js`) | `vertreterKuerzel(nutzer)`, `kuerzelZuNutzer(users, id)` (nimmt das fertige `kuerzel` der schlanken Liste, leer → „–“), `nutzerTitel`/`verkaeuferTitel` (der Name als `title`) — das Kürzel der Spalte „Vertreter“ (siehe unten) | Verkaufsanfragen, Angebote, AB, Einkaufsanfragen, Bestellungen, Profilseite |
+| `useMitarbeiterAuswahl.js` | die schlanke Mitarbeiterliste `GET /users/lookup` (§5.11), einmal geladen, Ladefehler über `utils/ladefehler` | die fünf Belegübersichten (Kürzel, Ersteller-Filter), `VerkaeuferFeld` (`useMitarbeiter`) |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
 nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
@@ -254,7 +255,12 @@ Filter „Meine“ (im Browser, `matchesCreatorFilter`) laufen über
 Übersichten bleiben beim Anleger – in der Verkaufsanfrage ist er der
 Verkäufer. Im Backend steht dieselbe Regel als
 `utils/format.vertreter_kuerzel` (Laufzettel „Betreuer“, §5.13), gespiegelt
-(§7, `tests/test_vertreter_kuerzel_gespiegelt.py`). **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
+(§7, `tests/test_vertreter_kuerzel_gespiegelt.py`). **Die Listen bekommen
+das Kürzel seit 2026-11-26 fertig vom Server** (`GET /users/lookup`, §5.11)
+und laden die Nutzer über `shared/useMitarbeiterAuswahl`, nicht mehr über
+`GET /users` (nur Admins – für alle anderen stand „–“); `title` ist der
+Name, nicht mehr die E-Mail-Adresse. `tests/test_keine_volle_mitarbeiterliste.py`
+sucht nach `apiClient.get('/users')` (Ausnahme: Mitarbeiterverwaltung). **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
 ohne Ordner ist keine „kleinste" Sortierung, sondern eine fehlende Angabe.
 Vorbelegung ist jeweils die fachlich sinnvolle Reihenfolge — Belege „Erstellt,
 neueste zuerst", Rechnungen nach Rechnungsdatum, das Mahnwesen „am längsten
@@ -2549,8 +2555,9 @@ speichert; nicht als Text nachgebaut).
 
 | Fall | Zelle |
 |---|---|
+| **der Liefertext sagt „Frei“** (seit 2026-11-26, `angebot_frei_haus`) | „frei Haus“ in **jeder** Zelle, auch ohne Kombination |
 | keine Rechnerdaten, keine Kombination oder nicht in `selected_for_quote` | „–“ |
-| `wert_eur` ≥ Frei-Haus-Grenze | „frei Haus“ (grün, fett) |
+| `wert_eur` dieser Kombination ≥ Frei-Haus-Grenze | „frei Haus“ (grün, fett) |
 | `combo_selections[label].finalPrice` > 0 | „{baseName}: {Betrag}“, davor „n Paletten“ bei `palette` > 0 (Anzahl aus `paletteKey` „…-2xeuropalette“, sonst 1) |
 | Paketversand (`parcel_shipping.enabled` nicht `false`, 0 < `gewicht_kg` ≤ `max_total_weight`, je Anbieter aus `providers` mit Preis in `results[titel==label].daten[0][key]`) | „n Paket(e)“, je Anbieter „{Name}: {n × Einzelpreis}“, n = Gewicht / `max_per_parcel` aufgerundet (wie `TransportResultCard`); bei verschiedener Anzahl je Anbieter „{Name}: {Betrag} (n Pakete)“ |
 | sonst der günstigste Spediteur fürs Land (`_find_cheapest_transport`, Länderschlüssel aus dem Rechner, sonst der Rechnungsanschrift, auch als ISO-Code) | „ab {Betrag}“ |
@@ -2568,13 +2575,14 @@ speichert; nicht als Text nachgebaut).
   das Angebots-PDF zeigt sie nicht mehr.
 
 **Liefertext: frei oder unfrei** (seit 2026-11-26,
-`pdf_service.angebot_frei_haus`). Die Zeile „Lieferung“ auf Seite 2 sagt, ob
+`pdf_service.angebot_frei_haus` → `utils/pricing.auftrag_frei_haus`, **die**
+Frei-Haus-Regel, §5.6b). Die Zeile „Lieferung“ auf Seite 2 sagt, ob
 das Angebot frei Haus geht. Es zählt der **Warenwert des ganzen Angebots**
 (Nachtrag des Betreibers, 2026-11-26; die erste Fassung prüfte jede Menge
-für sich). Verglichen wird über **dieselbe** Funktion wie die Zelle
-„Versandkosten“, `pdf_service.frei_haus(wert, schwelle)` (Wert ≥ Grenze);
-der Warenwert je Position und Menge ist derselbe (`wert_eur` der
-Einzelkombination unter `einzel_label_der_menge`, sonst VK × Menge).
+für sich). Verglichen wird über `utils/pricing.frei_haus(wert, schwelle)`
+(Wert ≥ Grenze), wie in der Zelle; der Warenwert je Position und Menge ist
+derselbe (`wert_eur` der Einzelkombination unter `einzel_label_der_menge`,
+sonst VK × Menge).
 
 | Fall | Satz |
 |---|---|
@@ -2587,12 +2595,16 @@ Einzelkombination unter `einzel_label_der_menge`, sonst VK × Menge).
 | Lagerware | zählt wie jede Position |
 | eine Position ohne VK/Wert, keine Position oder keine Menge | unfrei |
 
-> **Zelle und Satz können sich jetzt widersprechen.** Die Zelle bleibt je
-> Position und Menge: drei Positionen zu je 400 € mit gewählten
-> Einzelkombinationen zeigen je „Spedition: 85,00 €“, der Satz sagt „Frei
-> Haus“, und die AB berechnet die Fracht (`utils/pricing.ist_frei_haus`
-> prüft die **gewählte** Kombination – nur „Alle: …“ mit der Summe ist frei).
-> Wie das aufgelöst wird, entscheidet der Betreiber (Bericht 2026-11-26).
+> **Satz, Zelle und Berechnung sagen dasselbe** (Entscheidung des
+> Betreibers, 2026-11-26). Vorher zeigten drei Positionen zu je 400 € mit
+> gewählten Einzelkombinationen den Satz „Frei Haus“, je Zelle „Spedition:
+> 85,00 €“, und die AB berechnete 255 €. Heute: Satz frei → jede Zelle „frei
+> Haus“ → keine Fracht auf Angebot, AB und Rechnung (§5.6b). Sagt der Satz
+> „Unfrei“, bleibt die Zelle je Menge: eine einzelne Staffel ab der Grenze
+> zeigt dort weiter „frei Haus“ – das ist nie falsch, denn wird sie
+> freigegeben, erreicht der Auftrag die Grenze. Umgekehrt kann eine Zelle mit
+> Preis am Ende frei sein, wenn andere Positionen mit größerer Menge
+> freigegeben werden (`test_fracht_nach_summe.test_html_unfrei_grosse_staffel_zeigt_frei`).
 
 - Das Kundenkennzeichen `frei_haus` zählt nicht (wie bei `frachtbetrag`,
   §5.6b).
@@ -2601,8 +2613,8 @@ Einzelkombination unter `einzel_label_der_menge`, sonst VK × Menge).
   forward** – free delivery to …“, tr „… adresine **ücretsiz teslimat**.“ /
   „**Navlun alıcıya ait** – … ücretsiz teslimat.“ (`sales_quote.T`).
 - Die „Lieferung:“-Zeile der AB (`delivery_terms`) ist davon unberührt.
-- `quoteTotals.istFreiHaus` im Browser ist die Frachtberechnung
-  (`utils/pricing.frachtbetrag`), keine Spiegelung dieser Regel.
+- `quoteTotals.istFreiHaus` im Browser fragt seit 2026-11-26 dieselbe Regel
+  (`transportKombinationen.auftragFreiHaus`, gespiegelt, §7).
 
 **Preisgültigkeit 10 Tage** (`utils/preisgueltigkeit`, Konstante `TAGE`):
 ohne `valid_until` am Angebot gilt Angebotsdatum + 10 Tage; ein gesetztes
@@ -3070,13 +3082,60 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
   bündelt seine drei Rechenstellen dafür in einer Funktion.
 
 > **Frei Haus: `transport_costs` ist nicht der berechenbare Betrag.** Erreicht
-> der Warenwert der gewählten Transportkombination die Freigrenze
+> der **Warenwert des Auftrags** die Freigrenze
 > (`business_rules.parcel_shipping.free_shipping_threshold`, Vorgabe 900 €),
 > liefert das Haus frei — das Feld bleibt trotzdem gesetzt, denn es ist, was der
 > Spediteur nimmt. Gefragt wird **immer** `utils/pricing.frachtbetrag` bzw.
 > `helpers.belegfracht` (lädt die Grenze dazu). Die Regel stand bis 2026-09-18
 > als einzige Fassung im AB-Template und wirkte damit nur auf die Anzeige eines
 > einzigen Dokuments.
+>
+> **Eine Regel für alles** (seit 2026-11-26, Entscheidung des Betreibers):
+> `utils/pricing.auftrag_warenwert` / `auftrag_frei_haus`. Dieselbe Regel
+> sagt den Liefertext und die Zellen „Versandkosten“ des Angebots-PDFs
+> (§5.5i) und den berechneten Betrag. Vorher prüfte die Berechnung nur die
+> **gewählte** Transportkombination: 3 × 400 € mit einzeln gewählten
+> Kombinationen hießen im Angebot „Frei Haus“, AB und Rechnung berechneten
+> 255 €. Die alte Kombinationsregel gibt es nicht mehr, auch nicht als
+> Rückfall – sie widerspräche dem Satz im Angebot.
+>
+> - **Warenwert:** Summe über alle Positionen, abgewählte (`approved: false`)
+>   nicht, Lagerware schon. Je Position eine Menge, ihr Wert aus der
+>   Einzelkombination des Rechners (`wert_eur`), sonst VK × Menge
+>   (`transport_kombinationen.virtuelle_positionen`). Ein Wert ≤ 0 oder nicht
+>   bestimmbar, keine Position, keine Menge: unfrei.
+> - **Welche Menge:**
+>
+>   | Beleg | Menge je Position |
+>   |---|---|
+>   | Angebot vor der Freigabe | die **kleinste** angebotene (Menge, Staffeln, Varianten) |
+>   | Angebot nach der Freigabe | `selected_quantity` |
+>   | AB (`bestaetigt=True`) | ihre `quantity` (= freigegebene Menge, §5.5e) |
+>   | Rechnung | **die der AB** – der Wert des Auftrags, nicht der gelieferten Teilmenge |
+>
+> - **Die Rechnung rechnet nicht selbst**: beide Vorbelegungen und die
+>   automatische Rechnung schreiben `transport_costs = belegfracht(db, ab,
+>   bestaetigt=True)`; Summen, PDF, ZUGFeRD, DATEV, Rechnungsliste und
+>   Gutschrift lesen danach den gespeicherten Betrag. Eine frei angelegte
+>   Rechnung ohne AB behält den eingetippten Betrag (wie bisher).
+> - **Leser** (alle über `frachtbetrag`): `recalculate_totals` an Anlage,
+>   Liste, Detail, neuer Position und Freigabe des Angebots (`sales.py`),
+>   Angebot → AB (`convert-to-confirmation`, über die Positionen der AB),
+>   „Bestellt“ → AB (`purchase.py`, über die Positionen der AB), AB-PDF
+>   (Frachtzeile und Hinweis „Frei Haus“), Lieferschein-PDF
+>   (`logistics.py`), Laufzettel (`laufzettel_pdf`), beide
+>   Rechnungs-Vorbelegungen (`invoices.py`), automatische Rechnung
+>   (`warehouse.py`). Im Browser `quoteTotals.frachtbetrag` (Detailseite,
+>   `QuoteItemCard`, Freigabe-Dialog, AB-Detailseite mit `{ bestaetigt: true }`)
+>   – immer **mit den geänderten Positionen**, und der Transportrechner
+>   zeigt bei freiem Auftrag „Frei Haus“ an jeder Kombination.
+> - **Bestand:** keine Migration. Das Angebot rechnet beim Lesen neu; die
+>   **AB nicht** – ihre gespeicherte Summe gilt, bis sie gespeichert wird,
+>   während neue Rechnungen zu ihr schon nach der neuen Regel entstehen.
+>   `python -m scripts.pruefe_frei_haus` (liest nur) nennt die Belege, bei
+>   denen alte und neue Regel verschieden entscheiden.
+> - `tests/test_fracht_nach_summe.py` (Regel, Spiegel über Node, HTML, API
+>   samt AB-PDF, Vorbelegungen, automatischer Rechnung und ZUGFeRD).
 >
 > **Das Kundenkennzeichen `frei_haus` zählt hier nicht.** Es ist ein Hinweis
 > fürs Lager (Laufzettel, Fracht-Badge) und war noch nie eine Preisregel.
@@ -3810,7 +3869,13 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   - aus `product_templates.py`: `/product-templates`, `/product-templates/{id}`,
     `/product-templates/{id}/versions/{v}` und `/articles/{id}/template`;
   - aus `settings.py`: `/product-settings`, `/note-templates`,
-    `/note-templates/all`, `/email-attachments/list` und `/business-rules/forms`.
+    `/note-templates/all`, `/email-attachments/list` und `/business-rules/forms`;
+  - aus `auth.py` (dort ohnehin kein Modul-Wächter, seit 2026-11-26):
+    **`GET /users/lookup`**, die schlanke Mitarbeiterliste – je Zugang genau
+    `id`, `first_name`, `last_name`, `is_active`, `kuerzel`; keine Adresse,
+    Rolle oder Rechte; pseudonymisierte fehlen (§5.11). Steht **vor**
+    `/users/{user_id}` (`tests/test_mitarbeiter_lookup.py`). `GET /users`
+    bleibt Admins.
 
   **Warum:** Am Beleg und am Artikel stehen nur Schlüssel
   (`stanzung: "euroloch_rund"`, `material: "ldpe"`). Feldnamen und Optionen
@@ -5037,8 +5102,27 @@ AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
   - **Ändern:** am Angebot (Detailseite, `can_edit_sales`); ein neuer Wert
     muss ein vorhandener, aktiver, nicht pseudonymisierter Nutzer sein
     (`pruefe_verkaeufer`, sonst 422, ID über `optional_id`). An der AB nur
-    Anzeige (`seller_id` gesperrt). Die Auswahl lädt `GET /users` (Admin);
-    ohne Liste stehen nur der bisherige und der angemeldete Nutzer zur Wahl.
+    Anzeige (`seller_id` gesperrt). Die Auswahl lädt seit 2026-11-26 die
+    schlanke Liste `GET /users/lookup` (siehe unten) – jeder mit
+    Bearbeitungsrecht sieht alle aktiven Kollegen; vorher `GET /users`
+    (Admin), ohne Liste nur der bisherige und der angemeldete Nutzer.
+  - **Die schlanke Mitarbeiterliste** `GET /users/lookup` (seit 2026-11-26,
+    `auth.mitarbeiter_nachschlagen`, jeder Angemeldete): je Zugang `id`,
+    `first_name`, `last_name`, `is_active` und `kuerzel` nach
+    `utils/format.vertreter_kuerzel`.
+    - **Keine E-Mail-Adresse.** Ohne Vornamen fällt die Regel weiter auf die
+      ersten drei Zeichen vor dem „@“ zurück – der Server bildet das Kürzel
+      und gibt nur das Kürzel heraus. Diese drei Zeichen standen schon immer
+      auf dem gedruckten Laufzettel und in der Liste der Admins; ein Kürzel
+      ohne Namen ist sonst „–“ für alle außer dem Admin.
+    - Deaktivierte stehen drin (`is_active: false`, Kürzel ja – sie stehen
+      an alten Belegen), als Verkäufer wählbar sind sie nicht.
+    - **Pseudonymisierte fehlen** (§5.12a): ihr Name ist nur noch
+      „Geloeschter Nutzer“, im Ersteller-Filter stand er dutzendfach. Am alten
+      Beleg steht „–“; den Platzhalter liefert dort weiter `mit_namen`.
+    - Frontend: `shared/useMitarbeiterAuswahl` (alle fünf Übersichten,
+      `VerkaeuferFeld.useMitarbeiter`). Mitarbeiterverwaltung und Profilseite
+      bleiben bei `GET /users` bzw. `GET /users/{id}`.
   - Am Beleg steht die gefundene ID auch dann, wenn die Person inzwischen
     deaktiviert ist – das ist, wer verkauft hat. Das PDF fällt nur bei einem
     pseudonymisierten Zugang auf die Firmendaten zurück.
@@ -5441,7 +5525,7 @@ escaped nur.
 
 | Feld | Quelle |
 |---|---|
-| Betreuer | Kürzel des Anlegenden (`created_by` → `users`; Altbestand über die E-Mail-Adresse) nach derselben Regel wie die Spalte „Vertreter“ (`utils/format.vertreter_kuerzel`, §5.1a): „Torben Andreas“ → „TOA“, nur Vorname → drei Buchstaben, ohne Vornamen drei Zeichen vor dem „@“, sonst leer. Bis 2026-11-25 „TA“ aus je einem Buchstaben |
+| Betreuer | Kürzel des **wirksamen Verkäufers des Angebots** (seit 2026-11-26, `helpers/verkaeufer.verkaeufer_des_angebots`, §5.11 – dieselbe Leseregel wie Liste und Angebots-PDF), abgeleitet beim Drucken, nichts am Laufzettel gespeichert; ohne auflösbares Angebot oder Verkäufer (Altbestand, pseudonymisierter Zugang) wie bisher des Anlegenden (`created_by` → `users`; Altbestand über die E-Mail-Adresse). Beide Druckwege (Verkauf, Pickliste) gehen über `laufzettel_pdf_kontext`. Regel wie die Spalte „Vertreter“ (`utils/format.vertreter_kuerzel`, §5.1a): „Torben Andreas“ → „TOA“, nur Vorname → drei Buchstaben, ohne Vornamen drei Zeichen vor dem „@“, sonst leer. Bis 2026-11-25 „TA“ aus je einem Buchstaben |
 | Kunde, Land, Ansprechpartner, Referenz Kunde | `customer_name`, `country`, `contact_person`, `customer_reference` |
 | Datum | `date` des Laufzettels als deutscher Kalendertag, `TT.MM.JJ` |
 | Kunden-Nr | Laufzettel, sonst Kunde; Umbruch nach dem Bindestrich |
@@ -5988,13 +6072,20 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`), der Steuersatz
   (`utils/tax.resolve_tax_case` ↔ `frontend/src/utils/taxRate.js`) und die
   DATEV-Kontenvorbelegung (`routes/helpers/datev.py` ↔ `settings/BusinessRulesPage.js`)
-  und die Transportkombinationen (`services/transport_kombinationen.py` ↔
-  `sales/quote/transportKombinationen.js`, hier ist das **JS die Vorlage**)
+  und die Transportkombinationen (`utils/transport_kombinationen.py` ↔
+  `sales/quote/transportKombinationen.js`, hier ist das **JS die Vorlage**;
+  bis 2026-11-26 unter `services/` – die Frei-Haus-Regel in `utils/pricing`
+  braucht das Modul, und ein Import aus `services/` zöge WeasyPrint nach)
   und der Liefertermin der Bestellung (`utils/liefertermine.liefertermin` ↔
   `frontend/src/utils/liefertermine.js`, §5.5f)
   und das Mitarbeiter-Kürzel (`utils/format.vertreter_kuerzel` ↔
   `frontend/src/utils/vertreterKuerzel.js`, §5.1a, §5.13; hier ist das **JS
   die Vorlage**, `tests/test_vertreter_kuerzel_gespiegelt.py` über Node)
+  und die Frei-Haus-Regel nach dem Warenwert des Auftrags
+  (`utils/pricing.auftrag_warenwert`/`auftrag_frei_haus`, `rechnerbetrag`,
+  `stueckzahl`, `angebotsmengen` ↔ `sales/quote/transportKombinationen.js`
+  `auftragWarenwert`/`auftragFreiHaus` …, §5.6b; hier ist **Python die
+  Vorlage**, `tests/test_fracht_nach_summe.py` über Node)
   existieren doppelt. Änderungen immer beidseitig.
 - **Zahlen an die Make-Webhooks gehen als Text mit Komma** (seit
   2026-09-28): „12,5“ statt 12.5. Preiskalkulation über
@@ -6010,7 +6101,7 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Kombinationen, Labels und Feldern (`gewicht_kg`, `warenwert_eur`) wie
   `useTransportCalculator`; die Regel steht in
   `sales/quote/transportKombinationen.js`, gespiegelt in
-  `services/transport_kombinationen.py`. Vorher war das Gewicht 1.000-fach
+  `utils/transport_kombinationen.py`. Vorher war das Gewicht 1.000-fach
   zu klein (`weight_per_1000` als Gramm gelesen), jede Position kam nur mit
   einer Menge, und der Dialog fand die Ergebnisse über `titel == label` nie
   wieder. Auch Kombinationen ab der Frei-Haus-Grenze gehen an Make (seit

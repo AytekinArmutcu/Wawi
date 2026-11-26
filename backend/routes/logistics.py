@@ -1345,7 +1345,7 @@ async def _lieferschein_kontext(db, note: dict, company: dict | None = None) -> 
     # vereinbart ist, Frei-Haus-Grenze eingerechnet (CLAUDE.md 5.6b).
     fracht = 0.0
     for ab in beteiligte_abs:
-        fracht = await belegfracht(db, ab)
+        fracht = await belegfracht(db, ab, bestaetigt=True)
         if fracht > 0:
             break
 

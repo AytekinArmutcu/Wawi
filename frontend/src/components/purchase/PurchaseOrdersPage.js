@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileCheck, FolderPlus, X, Search, ChevronDown, ChevronRight, Combine } from 'lucide-react';
 import { useToast } from '../../hooks/use-toast';
+import { useMitarbeiterAuswahl } from '../shared/useMitarbeiterAuswahl';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { CreatorFilter, matchesCreatorFilter } from '../shared/CreatorFilter';
@@ -11,7 +12,7 @@ import JahrFilter from '../shared/JahrFilter';
 import { statusLabel, statusSortwert } from '../shared/belegStatus';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
-import { kuerzelZuNutzer } from '../../utils/vertreterKuerzel';
+import { kuerzelZuNutzer, nutzerTitel } from '../../utils/vertreterKuerzel';
 const PurchaseOrdersPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -19,7 +20,9 @@ const PurchaseOrdersPage = ({ apiClient }) => {
   const [orders, setOrders] = useState([]);
   const vorgaenge = useVorgaenge(orders.map((o) => o.project_number));
   const [folders, setFolders] = useState([]);
-  const [users, setUsers] = useState([]);
+  // Schlanke Mitarbeiterliste fuer Kuerzel, Namen und Ersteller-Filter -
+  // fuer jeden Angemeldeten (GET /users/lookup, CLAUDE.md §5.11).
+  const { mitarbeiter: users } = useMitarbeiterAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   
   // Folder state
@@ -53,14 +56,12 @@ const PurchaseOrdersPage = ({ apiClient }) => {
 
   const fetchData = async () => {
     try {
-      const [ordersRes, foldersRes, usersRes] = await Promise.all([
+      const [ordersRes, foldersRes] = await Promise.all([
         apiClient.get('/purchase-orders', { params: jahr ? { jahr } : {} }),
         apiClient.get('/order-folders'),
-        apiClient.get('/users').catch(() => ({ data: [] }))
       ]);
       setOrders(ordersRes.data);
       setFolders(foldersRes.data);
-      setUsers(usersRes.data);
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
@@ -451,7 +452,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                         </td>
                         <td className="py-2 px-4 text-xs text-gray-500">
                           <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-0.5" title={users.find(u => u.id === order.created_by)?.email || ''}>{kuerzelZuNutzer(users, order.created_by)}</span>
+                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-0.5" title={nutzerTitel(users, order.created_by)}>{kuerzelZuNutzer(users, order.created_by)}</span>
                         </td>
                       </tr>
                     );
@@ -539,7 +540,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                             </td>
                             <td className="py-3 px-4 text-sm text-gray-600">
                               <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
-                              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={users.find(u => u.id === order.created_by)?.email || ''}>{kuerzelZuNutzer(users, order.created_by)}</span>
+                              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={nutzerTitel(users, order.created_by)}>{kuerzelZuNutzer(users, order.created_by)}</span>
                             </td>
                           </tr>
                         );
@@ -595,7 +596,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                               </td>
                               <td className="py-3 px-4 text-sm text-gray-600 cursor-pointer" onClick={() => navigate(`/purchase/orders/${order.id}`)}>
                                 <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
-                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={users.find(u => u.id === order.created_by)?.email || ''}>{kuerzelZuNutzer(users, order.created_by)}</span>
+                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={nutzerTitel(users, order.created_by)}>{kuerzelZuNutzer(users, order.created_by)}</span>
                               </td>
                             </tr>
                           );
@@ -659,7 +660,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
                               </td>
                               <td className="py-3 px-4 text-sm text-gray-600">
                                 <div>{new Date(order.created_at).toLocaleDateString('de-DE')}</div>
-                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={users.find(u => u.id === order.created_by)?.email || ''}>{kuerzelZuNutzer(users, order.created_by)}</span>
+                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-[10px] font-bold mt-1" title={nutzerTitel(users, order.created_by)}>{kuerzelZuNutzer(users, order.created_by)}</span>
                               </td>
                             </tr>
                           );

@@ -883,7 +883,11 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                     subtotal, tax_amount, total_amount = recalculate_totals(
                         items, quote_status="approved", cliche_multipliers=cliche_multipliers,
                         customer=ab_kunde,
-                        transport_costs=await belegfracht(db, ab_fracht_quelle))
+                        # Frei Haus ueber die Positionen dieser AB mit ihrer
+                        # bestaetigten Menge (CLAUDE.md 5.6b) - die Projektion
+                        # oben laedt die Positionen des Angebots nicht.
+                        transport_costs=await belegfracht(
+                            db, {**ab_fracht_quelle, "items": items}, bestaetigt=True))
                 else:
                     # Ohne Angebot traegt die AB die Positionen der
                     # Bestellung - netto also deren Summe.
@@ -3007,7 +3011,7 @@ async def _auto_calculate_transport(db, quote: dict):
     """Transportkalkulation direkt nach "Einkaufsanfrage -> Angebot".
 
     Dieselben Kombinationen und derselbe Payload wie der Transport-Dialog
-    (``services/transport_kombinationen``, gespiegelt aus dem Browser), damit
+    (``utils/transport_kombinationen``, gespiegelt aus dem Browser), damit
     der Dialog die Ergebnisse ueber ``titel == label`` wiederfindet. Bis
     2026-10-07 rechnete diese Stelle eigene Kombinationen: Gewicht als Gramm
     (1.000-fach zu klein), eine Menge je Position, ohne Warenwert. Fehlt das
@@ -3020,7 +3024,7 @@ async def _auto_calculate_transport(db, quote: dict):
     Dialog nur die Kombinationen unter der Grenze Preise.
     """
     import httpx
-    from services.transport_kombinationen import gewicht_aus_artikel, kombinationen
+    from utils.transport_kombinationen import gewicht_aus_artikel, kombinationen
 
     try:
         customer_id = quote.get("customer_id")

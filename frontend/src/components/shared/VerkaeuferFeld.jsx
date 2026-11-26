@@ -1,14 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { angemeldeterNutzer } from '../../utils/sessionUser';
+import { useMitarbeiterAuswahl } from './useMitarbeiterAuswahl';
 
 /**
  * Verkäufer eines Angebots (seit 2026-11-26, CLAUDE.md §5.11): eine Nutzer-ID
  * (`seller_id`), nicht der Anleger. Der Name kommt vom Server (`seller_name`).
  *
- * Die Auswahl zeigt die aktiven Mitarbeiter aus `GET /users` – demselben Weg,
- * über den die Belegübersichten ihre Kürzel laden. Der Endpunkt ist Admins
- * vorbehalten; ohne Liste stehen nur der bisherige Verkäufer und der
- * angemeldete Nutzer zur Wahl. Neue Rechte macht das Feld nicht auf.
+ * Die Auswahl zeigt die aktiven Mitarbeiter aus der schlanken Liste
+ * `GET /users/lookup` (`shared/useMitarbeiterAuswahl`) – demselben Weg, über
+ * den die Belegübersichten ihre Kürzel laden, und für jeden Angemeldeten.
+ * Bis 2026-11-26 kam sie aus `GET /users` (nur Admins): ein Mitarbeiter sah
+ * nur den bisherigen Verkäufer und sich selbst.
  */
 
 const nutzerName = (u) => {
@@ -16,18 +18,8 @@ const nutzerName = (u) => {
   return name || u?.email || u?.id || '';
 };
 
-/** Die aktiven Mitarbeiter; leer, wenn `GET /users` nicht erlaubt ist. */
-export const useMitarbeiter = (apiClient) => {
-  const [users, setUsers] = useState([]);
-  useEffect(() => {
-    let aktiv = true;
-    apiClient.get('/users')
-      .then((res) => { if (aktiv) setUsers(Array.isArray(res.data) ? res.data : []); })
-      .catch(() => { /* nur für Admins – dann bleibt die kurze Auswahl */ });
-    return () => { aktiv = false; };
-  }, [apiClient]);
-  return users;
-};
+/** Die Mitarbeiter der schlanken Liste (aktive und deaktivierte). */
+export const useMitarbeiter = (apiClient, toast) => useMitarbeiterAuswahl(apiClient, toast).mitarbeiter;
 
 /**
  * Auswahl: aktive, nicht gelöschte Mitarbeiter, dazu immer der bisherige

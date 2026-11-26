@@ -198,7 +198,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   // Verkäufer (CLAUDE.md §5.11): vorbelegt mit dem angemeldeten Nutzer, auch
   // beim Duplizieren – der Kopierende verkauft die Kopie.
   const [sellerId, setSellerId] = useState(() => angemeldeterNutzer()?.id || '');
-  const mitarbeiter = useMitarbeiter(apiClient);
+  const mitarbeiter = useMitarbeiter(apiClient, toast);
   const [schnellanlageOffen, setSchnellanlageOffen] = useState(false);
   // Beim Duplizieren: das Angebot, aus dem vorbefüllt wurde
   const [sourceQuote, setSourceQuote] = useState(null);

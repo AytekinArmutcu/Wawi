@@ -3309,7 +3309,7 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
         # **Nicht `ab["transport_costs"]`**: erreicht der Warenwert die
         # Freigrenze, liefert das Haus frei, und das Feld traegt trotzdem den
         # Preis des Spediteurs (CLAUDE.md §5.6b).
-        "transport_costs": await belegfracht(db, ab),
+        "transport_costs": await belegfracht(db, ab, bestaetigt=True),
         "transport_provider": (ab or {}).get("transport_provider"),
         # Das Zahlungsziel entscheidet ueber Faelligkeit **und** Skontofrist.
         # Ohne es galt im Formular immer `net_30` - bei einem Kunden mit 14
@@ -3465,7 +3465,7 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
         # 5.6f), nicht mehr Projekt- oder AB-Nummer; ohne Laufzettel leer.
         "internal_reference": angaben["internal_reference"],
         # Frei Haus heisst: keine Fracht auf der Rechnung (CLAUDE.md §5.6b).
-        "transport_costs": await belegfracht(db, ab),
+        "transport_costs": await belegfracht(db, ab, bestaetigt=True),
         "transport_provider": ab.get("transport_provider"),
         # Der Vorgangsbezug. Ohne ihn ist die Rechnung ein Beleg ohne
         # Vorgeschichte: der Laufzettel wird ueber `sales_quote_id` gefunden

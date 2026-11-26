@@ -12,13 +12,14 @@ from typing import Optional
 from services.pdf_security import (
     esc, esc_multiline, restricted_url_fetcher,
 )
-from services.transport_kombinationen import PAKETVERSAND_VORGABE
+from utils.transport_kombinationen import PAKETVERSAND_VORGABE
 from services.templates.artikelnummer import name_mit_nummer
 from services.templates.kopfblock import bearbeiter_name, kopfwerte
 from utils.format import betrag, masszahl, money_de
-from utils.pricing import (approved_price_per_1000, compute_position_total,
-                           effective_quantity, invoice_line_amounts, invoice_position_price,
-                           transport_lines)
+from utils.pricing import (angebotsmengen, approved_price_per_1000, auftrag_frei_haus,
+                           compute_position_total, effective_quantity, frei_haus,
+                           invoice_line_amounts, invoice_position_price, rechnerbetrag,
+                           stueckzahl, transport_lines)
 from utils.tax import country_code
 
 
@@ -121,22 +122,9 @@ TRANSPORT_LAENDER_ALIASE = {
     'swe': ['swe', 'swe_1palette'], 'cze': ['cze'],
 }
 
-_PREIS_ANFANG = re.compile(r"\d*\.?\d+")
-
-
-def _preis(wert) -> float:
-    """Ein Betrag aus dem Transportrechner wie ``pp`` im Browser
-    (`transportConstants.js`): alles ausser Ziffern, Punkt und Komma weg, das
-    erste Komma als Dezimalpunkt, dann die fuehrende Zahl. Unlesbar 0 - die
-    Daten sind ungeprueft (AUDIT.md #74)."""
-    if wert is None or isinstance(wert, bool) or wert == "":
-        return 0.0
-    if isinstance(wert, (int, float)):
-        zahl = float(wert)
-        return zahl if math.isfinite(zahl) else 0.0
-    text = re.sub(r"[^\d.,]", "", str(wert)).replace(",", ".", 1)
-    treffer = _PREIS_ANFANG.match(text)
-    return float(treffer.group(0)) if treffer else 0.0
+#: Betraege aus dem Transportrechner wie ``pp`` im Browser - die Regel steht in
+#: `utils.pricing.rechnerbetrag` (dort auch fuer die Frei-Haus-Regel).
+_preis = rechnerbetrag
 
 
 def _geld(wert, sprache: str) -> str:
@@ -146,10 +134,9 @@ def _geld(wert, sprache: str) -> str:
     return f'<span class="geld">{betrag(wert, sprache)}</span>'
 
 
-def _ganzzahl(wert) -> int:
-    """Eine Stueckzahl als ganze Zahl, unlesbar 0."""
-    zahl = _zahl(wert)
-    return int(zahl) if zahl is not None and math.isfinite(zahl) else 0
+#: Stueckzahl als ganze Zahl - dieselbe Lesart wie die Frei-Haus-Regel
+#: (`utils.pricing.stueckzahl`), damit Spalten und Regel dieselben Mengen sehen.
+_ganzzahl = stueckzahl
 
 
 def _dicke(wert):
@@ -174,74 +161,16 @@ def _material_schluessel(quelle: dict) -> tuple:
             _dicke(quelle.get("material_thickness")), verbund)
 
 
-def frei_haus(wert, schwelle) -> bool:
-    """Erreicht der Warenwert die Frei-Haus-Grenze? **Die** Entscheidung fuer
-    die Zelle „frei Haus“ der Versandkosten (`_angebot_versand`) und den
-    Liefertext des Angebots (`angebot_frei_haus`) - beide duerfen nie
-    auseinanderlaufen (CLAUDE.md 5.5i)."""
-    return _preis(wert) >= _preis(schwelle)
-
-
 def angebot_frei_haus(items: list, tcd: dict, schwelle) -> bool:
-    """Erreicht der **Warenwert des ganzen Angebots** die Frei-Haus-Grenze?
-    Dann steht im Angebot der Frei-Satz, sonst der Unfrei-Satz (CLAUDE.md
-    5.5i; seit 2026-11-26 die Summe, vorher jede Menge fuer sich).
-
-    * Summe ueber alle Positionen; abgewaehlte zaehlen nicht, Lagerware
-      zaehlt (sie wird ebenso verschickt).
-    * Je Position eine Menge: nach der Freigabe die freigegebene
-      (``selected_quantity``), davor die **kleinste** angebotene
-      (`_angebotsmengen`) - der unguenstigste Fall: „Frei“ steht nur, wenn
-      die Grenze auch dann erreicht ist.
-    * Warenwert je Position und Menge wie die Zelle: die Einzelkombination
-      des Transportrechners (``combinations``, ``wert_eur``); ohne Rechnerdaten
-      der Wert, den `transport_kombinationen` fuer diese Kombination bildet
-      (VK x Menge).
-    * Laesst sich ein Wert nicht bestimmen (auch: kein Verkaufspreis, Wert
-      0), gibt es keine Position oder keine Menge: unfrei - der vorsichtige
-      Satz, keine Zusage.
-    * Verglichen wird ueber `frei_haus` wie in der Zelle.
-    """
-    from services.transport_kombinationen import (einzel_label_der_menge, menge_de,
-                                                  virtuelle_positionen)
-    kombis = tcd.get("combinations") if isinstance(tcd, dict) else None
-    kombis = {k.get("label"): k for k in (kombis if isinstance(kombis, list) else [])
-              if isinstance(k, dict)}
-    positionen = [p if isinstance(p, dict) else {} for p in (items or [])]
-    # Die Daten sind ungeprueft (AUDIT.md #74): nur Eintraege, die Objekte sind.
-    bereinigt = [{**p, "variants": [v for v in p.get("variants") or [] if isinstance(v, dict)],
-                  "staffed_prices": [s for s in p.get("staffed_prices") or [] if isinstance(s, dict)]}
-                 for p in positionen]
-    berechnet = {(vp["posIndex"], vp["qtyLabel"]): vp["value"]
-                 for vp in virtuelle_positionen(bereinigt)}
-    summe, gezaehlt = 0.0, 0
-    for index, pos in enumerate(positionen):
-        if not pos or pos.get("approved") is False:
-            continue
-        gewaehlt = _ganzzahl(pos.get("selected_quantity"))
-        mengen = [gewaehlt] if gewaehlt > 0 else _angebotsmengen(pos)
-        if not mengen:
-            return False
-        menge = mengen[0]   # aufsteigend: die kleinste
-        label = einzel_label_der_menge(pos, index, menge)
-        if label in kombis:
-            wert = kombis[label].get("wert_eur")
-        else:
-            wert = berechnet.get((index, menge_de(float(menge))))
-        if wert is None or _preis(wert) <= 0:
-            return False
-        summe += _preis(wert)
-        gezaehlt += 1
-    return gezaehlt > 0 and frei_haus(summe, schwelle)
+    """Geht das Angebot frei Haus? Liefertext und Zellen „Versandkosten“ des
+    Angebots-PDFs fragen **dieselbe** Regel wie die berechnete Fracht
+    (`utils.pricing.auftrag_frei_haus`, CLAUDE.md 5.5i/5.6b) - hier steht
+    keine eigene Fassung mehr."""
+    return auftrag_frei_haus(items, tcd, schwelle)
 
 
-def _angebotsmengen(pos: dict) -> list:
-    """Die Stueckzahlen einer Angebotsposition: Menge, Staffeln und die Mengen
-    der Varianten, aufsteigend, ohne Doppelte."""
-    werte = [pos.get("quantity")]
-    werte += [s.get("quantity") for s in pos.get("staffed_prices") or [] if isinstance(s, dict)]
-    werte += [v.get("quantity") for v in pos.get("variants") or [] if isinstance(v, dict)]
-    return sorted({m for m in (_ganzzahl(w) for w in werte) if m > 0})
+#: Die Stueckzahlen einer Position (Spalten des Angebots) - `utils.pricing`.
+_angebotsmengen = angebotsmengen
 
 
 def _staffelpreis(pos: dict, menge: int) -> float:
@@ -1590,6 +1519,9 @@ class PDFService:
             "laender": self._transport_laender(tcd, kunde),
         }
         positionen = quote.get("items") or []
+        # Eine Regel fuer Liefertext, Zellen und berechnete Fracht (CLAUDE.md
+        # 5.5i/5.6b): geht das Angebot frei, steht in jeder Zelle „frei Haus“.
+        umgebung["angebot_frei"] = angebot_frei_haus(positionen, tcd, schwelle)
         bloecke = "".join(self._angebotsblock(pos, index, umgebung)
                           for index, pos in enumerate(positionen) if isinstance(pos, dict))
 
@@ -1639,7 +1571,7 @@ class PDFService:
             referenz=esc(kontext.get("referenz") or quote.get("customer_reference")) or "–",
             bloecke_html=bloecke,
             notes_html=esc_multiline(notes) if notes else "",
-            lieferung_html=t["lieferung_frei" if angebot_frei_haus(positionen, tcd, schwelle)
+            lieferung_html=t["lieferung_frei" if umgebung["angebot_frei"]
                              else "lieferung_unfrei"].format(
                 land=esc(self._angebot_land(kunde, t)), grenze=_geld(schwelle, sprache)),
             lieferzeit=lieferzeit,
@@ -1661,7 +1593,7 @@ class PDFService:
         ``items`` - darueber findet `_angebot_versand` die Kombination des
         Transportrechners. ``u``: Sprache, Uebersetzungen und Transportdaten
         aus `generate_sales_quote_html`."""
-        from services.transport_kombinationen import einzel_label_der_menge
+        from utils.transport_kombinationen import einzel_label_der_menge
         from .templates import sales_quote as tpl
         from .templates.order_confirmation import stueck
 
@@ -1847,9 +1779,12 @@ class PDFService:
         (CLAUDE.md 5.5i). ``label`` ist die Einzelkombination der Position und
         Menge (`transport_kombinationen.einzel_label_der_menge`).
 
+        * geht das ganze Angebot frei Haus (``u["angebot_frei"]``, dieselbe
+          Regel wie Liefertext und berechnete Fracht): "frei Haus" - in jeder
+          Zelle, auch ohne Kombination;
         * Kombination fehlt oder ist nicht fuers Angebot gewaehlt
           (``selected_for_quote``): "–";
-        * Warenwert ab der Frei-Haus-Grenze: "frei Haus";
+        * Warenwert dieser einen Kombination ab der Frei-Haus-Grenze: "frei Haus";
         * gewaehlter Anbieter (``combo_selections[label].finalPrice``):
           "Name: Betrag", mit "n Paletten" davor bei einem Paletten-Aufschlag;
         * sonst Paketdienste wie im Dialog (`TransportResultCard`): bis zum
@@ -1862,6 +1797,9 @@ class PDFService:
         tolerant gelesen.
         """
         t, sprache, tcd, paket = u["t"], u["sprache"], u["tcd"], u["paket"]
+        if u.get("angebot_frei"):
+            # Sagt der Liefertext „Frei“, sagt es jede Zelle (seit 2026-11-26).
+            return f'<span class="frei">{t["frei"]}</span>'
         kombis = tcd.get("combinations") if isinstance(tcd.get("combinations"), list) else []
         stelle = next((i for i, k in enumerate(kombis)
                        if isinstance(k, dict) and k.get("label") == label), None)
@@ -2279,7 +2217,7 @@ class PDFService:
         # wie auf dem Lieferschein, ohne Artikelnummer; der Spediteur darunter.
         parcel_shipping = (business_rules or {}).get("parcel_shipping") or {}
         free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
-        fracht = frachtbetrag(confirmation, free_threshold)
+        fracht = frachtbetrag(confirmation, free_threshold, bestaetigt=True)
         if fracht > 0:
             net_total += fracht
             pos_counter += 1

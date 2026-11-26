@@ -3,7 +3,7 @@ import { Button } from '../../ui/button';
 
 const CombinationsTable = ({
   combinations, selectedForQuote, setSelectedForQuote,
-  transportResults, transportSelectedAddons, standalone, ft, hideValue
+  transportResults, transportSelectedAddons, standalone, ft, hideValue, alleFrei = false
 }) => {
   if (combinations.length === 0) return null;
 
@@ -39,7 +39,8 @@ const CombinationsTable = ({
         <tbody className="divide-y divide-gray-100">
           {combinations.map((c, i) => {
             const isSelected = selectedForQuote.has(i);
-            const isFree = c.wert_eur >= ft;
+            // `alleFrei`: der ganze Auftrag geht frei Haus (CLAUDE.md §5.6b).
+            const isFree = alleFrei || c.wert_eur >= ft;
             const ri = transportResults?.findIndex(r => r.titel === c.label);
             const ad = ri >= 0 ? (transportSelectedAddons[ri] || {}) : {};
             const hasPal = (ad.palette || 0) > 0;

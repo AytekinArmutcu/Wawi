@@ -48,13 +48,14 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
     items, quoteStatus,
     productSettings?.color_count_options,
     taxFactorFromDocument(quote),
-    frachtbetrag(quote, freiHausSchwelle),
+    // Frei Haus haengt am Warenwert der neuen Positionen (CLAUDE.md §5.6b).
+    frachtbetrag({ ...quote, items }, freiHausSchwelle),
   );
 
   const [quote, setQuote] = useState(null);
   const vorgaenge = useVorgaenge([quote?.project_number], quote?.status);
   // Auswahl für den Verkäufer (CLAUDE.md §5.11); leer ohne Admin-Recht.
-  const mitarbeiter = useMitarbeiter(apiClient);
+  const mitarbeiter = useMitarbeiter(apiClient, toast);
   // Schlanke Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die
   // Positionen brauchen nur die Kennzeichen des Produkts; „Position
   // hinzufügen“ lädt die Artikel des gewählten Produkts über `mitArtikeln`.

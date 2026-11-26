@@ -2,6 +2,8 @@
 Shared pricing and total calculation utilities.
 Used by sales routes and PDF service to avoid duplicated pricing logic.
 """
+import math
+import re
 
 
 # ---------------------------------------------------------------------------
@@ -578,50 +580,174 @@ def frei_haus_schwelle(regeln: dict | None) -> float:
         return float(FREI_HAUS_SCHWELLE)
 
 
-def ist_frei_haus(beleg: dict | None, schwelle=FREI_HAUS_SCHWELLE) -> bool:
+_RECHNERBETRAG_ANFANG = re.compile(r"[0-9]*\.?[0-9]+")
+_DEZIMALZAHL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def rechnerbetrag(wert) -> float:
+    """Ein Betrag aus dem Transportrechner wie ``pp`` im Browser
+    (`transportConstants.js`): alles ausser Ziffern, Punkt und Komma weg, das
+    erste Komma als Dezimalpunkt, dann die fuehrende Zahl. Unlesbar 0 - die
+    Daten sind ungeprueft (AUDIT.md #74). Nur Zahl und Text werden gelesen,
+    alles andere (Liste, Objekt, Wahrheitswert) ist 0.
+
+    Gespiegelt in `transportKombinationen.rechnerBetrag` (CLAUDE.md §7)."""
+    if isinstance(wert, bool) or not isinstance(wert, (int, float, str)) or wert == "":
+        return 0.0
+    if isinstance(wert, (int, float)):
+        zahl = float(wert)
+        return zahl if math.isfinite(zahl) else 0.0
+    text = re.sub(r"[^0-9.,]", "", wert).replace(",", ".", 1)
+    treffer = _RECHNERBETRAG_ANFANG.match(text)
+    return float(treffer.group(0)) if treffer else 0.0
+
+
+def stueckzahl(wert) -> int:
+    """Eine Stueckzahl als ganze Zahl (abgeschnitten): Zahl oder Text mit
+    einer Dezimalzahl ("10000", " 2.5e4 "); Wahrheitswert, anderer Text,
+    nicht endlich oder sonst etwas: 0. Gespiegelt in
+    `transportKombinationen.stueckzahl` (CLAUDE.md §7)."""
+    if isinstance(wert, bool):
+        return 0
+    if isinstance(wert, (int, float)):
+        zahl = float(wert)
+    elif isinstance(wert, str) and _DEZIMALZAHL.fullmatch(wert.strip()):
+        zahl = float(wert.strip())
+    else:
+        return 0
+    return int(zahl) if math.isfinite(zahl) else 0
+
+
+def angebotsmengen(pos: dict) -> list:
+    """Die Stueckzahlen einer Angebotsposition: Menge, Staffeln und die Mengen
+    der Varianten, aufsteigend, ohne Doppelte (die Spalten des Angebots-PDFs,
+    CLAUDE.md 5.5i)."""
+    werte = [pos.get("quantity")]
+    werte += [s.get("quantity") for s in pos.get("staffed_prices") or [] if isinstance(s, dict)]
+    werte += [v.get("quantity") for v in pos.get("variants") or [] if isinstance(v, dict)]
+    return sorted({m for m in (stueckzahl(w) for w in werte) if m > 0})
+
+
+def _grenzwert(schwelle) -> float:
+    """Die Frei-Haus-Grenze als Zahl: Zahl oder Text mit einer Dezimalzahl;
+    unlesbar (auch Wahrheitswert) oder nicht endlich die Vorgabe."""
+    if isinstance(schwelle, bool):
+        return float(FREI_HAUS_SCHWELLE)
+    if isinstance(schwelle, (int, float)):
+        grenze = float(schwelle)
+    elif isinstance(schwelle, str) and _DEZIMALZAHL.fullmatch(schwelle.strip()):
+        grenze = float(schwelle.strip())
+    else:
+        return float(FREI_HAUS_SCHWELLE)
+    return grenze if math.isfinite(grenze) else float(FREI_HAUS_SCHWELLE)
+
+
+def frei_haus(wert, schwelle=FREI_HAUS_SCHWELLE) -> bool:
+    """Erreicht ein Warenwert die Frei-Haus-Grenze? **Der** Vergleich fuer
+    die Frachtregel (`auftrag_frei_haus`) und die Zellen „Versandkosten“ des
+    Angebots-PDFs."""
+    return rechnerbetrag(wert) >= _grenzwert(schwelle)
+
+
+def auftrag_warenwert(items: list, tcd: dict | None, *, bestaetigt: bool = False):
+    """Der **Warenwert des Auftrags** fuer die Frei-Haus-Regel, ``None``, wenn
+    er sich nicht bestimmen laesst (CLAUDE.md 5.6b).
+
+    * Summe ueber alle Positionen; abgewaehlte (``approved is False``)
+      zaehlen nicht, Lagerware zaehlt (sie wird ebenso verschickt).
+    * Je Position **eine** Menge:
+      - ``bestaetigt`` (Auftragsbestaetigung): die bestaetigte Menge
+        (``quantity``; die AB traegt dort die freigegebene, CLAUDE.md 5.5e);
+      - sonst (Angebot) nach der Freigabe die freigegebene
+        (``selected_quantity``), davor die **kleinste** angebotene
+        (`angebotsmengen`) - der unguenstigste Fall.
+    * Warenwert je Position und Menge: die Einzelkombination des
+      Transportrechners (``combinations[label].wert_eur``, Beschriftung aus
+      `transport_kombinationen.einzel_label_der_menge`), ohne sie der Wert, den
+      `transport_kombinationen.virtuelle_positionen` bildet (VK x Menge).
+    * Ein Wert <= 0 oder nicht bestimmbar, keine Position oder keine Menge:
+      ``None`` - damit gilt unfrei, keine Zusage.
+
+    Gespiegelt in `transportKombinationen.auftragWarenwert` (Browser);
+    `tests/test_fracht_nach_summe.py` schickt dieselben Faelle durch beide.
+    """
+    from .transport_kombinationen import einzel_label_der_menge, menge_de, virtuelle_positionen
+    kombis = tcd.get("combinations") if isinstance(tcd, dict) else None
+    kombis = {k.get("label"): k for k in (kombis if isinstance(kombis, list) else [])
+              if isinstance(k, dict)}
+    positionen = [p if isinstance(p, dict) else {} for p in (items if isinstance(items, list) else [])]
+    # Die Daten sind ungeprueft (AUDIT.md #74): nur Eintraege, die Objekte sind.
+    bereinigt = [{**p, "variants": [v for v in p.get("variants") or [] if isinstance(v, dict)],
+                  "staffed_prices": [s for s in p.get("staffed_prices") or [] if isinstance(s, dict)]}
+                 for p in positionen]
+    berechnet = {(vp["posIndex"], vp["qtyLabel"]): vp["value"]
+                 for vp in virtuelle_positionen(bereinigt)}
+    summe, gezaehlt = 0.0, 0
+    for index, pos in enumerate(bereinigt):
+        if not positionen[index] or pos.get("approved") is False:
+            continue
+        if bestaetigt:
+            menge = stueckzahl(pos.get("quantity"))
+        else:
+            menge = stueckzahl(pos.get("selected_quantity"))
+            if menge <= 0:
+                mengen = angebotsmengen(pos)
+                menge = mengen[0] if mengen else 0   # aufsteigend: die kleinste
+        if menge <= 0:
+            return None
+        label = einzel_label_der_menge(pos, index, menge)
+        if label in kombis:
+            wert = rechnerbetrag(kombis[label].get("wert_eur"))
+        else:
+            wert = rechnerbetrag(berechnet.get((index, menge_de(float(menge)))))
+        if wert <= 0:
+            return None
+        summe += wert
+        gezaehlt += 1
+    return summe if gezaehlt else None
+
+
+def auftrag_frei_haus(items: list, tcd: dict | None, schwelle=FREI_HAUS_SCHWELLE, *,
+                      bestaetigt: bool = False) -> bool:
+    """Erreicht der Warenwert des Auftrags (`auftrag_warenwert`) die
+    Frei-Haus-Grenze? **Die eine Regel** fuer den Liefertext des
+    Angebots-PDFs, die Zellen „Versandkosten“ und die berechnete Fracht
+    (`frachtbetrag`)."""
+    wert = auftrag_warenwert(items, tcd, bestaetigt=bestaetigt)
+    return wert is not None and frei_haus(wert, schwelle)
+
+
+def ist_frei_haus(beleg: dict | None, schwelle=FREI_HAUS_SCHWELLE, *,
+                  bestaetigt: bool = False) -> bool:
     """Wird die Fracht dem Kunden **erlassen**?
 
-    Erreicht der Warenwert der gewaehlten Transportkombination die Freigrenze
-    aus den Geschaeftsregeln, liefert das Haus frei. Das Feld
-    ``transport_costs`` bleibt dabei **gesetzt** — es ist der Betrag, den der
-    Spediteur nimmt, nicht der, den der Kunde zahlt. Wer die beiden
-    verwechselt, stellt eine zugesagte Gratislieferung in Rechnung.
+    Seit 2026-11-26 entscheidet der **Warenwert des Auftrags**
+    (`auftrag_frei_haus` ueber die Positionen des Belegs), nicht mehr die
+    gewaehlte Transportkombination (Entscheidung des Betreibers: Liefertext
+    des Angebots, Zellen und Berechnung sagen dasselbe). ``bestaetigt`` fuer
+    die Auftragsbestaetigung (deren Menge), sonst Angebotsregel.
 
-    Die Regel stand bis 2026-09-18 nur im AB-Template und wirkte damit
-    ausschliesslich auf die Anzeige eines einzigen Dokuments. Sie steht jetzt
-    hier, weil Angebot, Auftragsbestaetigung und Rechnung dieselbe Antwort
-    geben muessen.
+    Das Feld ``transport_costs`` bleibt dabei **gesetzt** — es ist der Betrag,
+    den der Spediteur nimmt, nicht der, den der Kunde zahlt. Wer die beiden
+    verwechselt, stellt eine zugesagte Gratislieferung in Rechnung.
 
     **Das Kundenkennzeichen `frei_haus` zaehlt hier bewusst nicht.** Es ist ein
     Hinweis fuers Lager (Laufzettel, Fracht-Badge) und war noch nie eine
     Preisregel; es dazu zu machen waere eine kaufmaennische Entscheidung.
     """
-    daten = (beleg or {}).get("transport_calculation_data") or {}
-    kombinationen = daten.get("combinations") or []
-    auswahl = daten.get("combo_selections") or {}
-    if not kombinationen or not auswahl:
-        return False
-    try:
-        grenze = float(schwelle)
-    except (TypeError, ValueError):
-        grenze = FREI_HAUS_SCHWELLE
-    for kombination in kombinationen:
-        bezeichnung = kombination.get("label") or kombination.get("titel") or ""
-        if bezeichnung in auswahl:
-            try:
-                wert = float(kombination.get("wert_eur") or 0)
-            except (TypeError, ValueError):
-                wert = 0.0
-            return wert >= grenze
-    return False
+    beleg = beleg if isinstance(beleg, dict) else {}
+    return auftrag_frei_haus(beleg.get("items"), beleg.get("transport_calculation_data"),
+                             schwelle, bestaetigt=bestaetigt)
 
 
-def frachtbetrag(beleg: dict | None, schwelle=FREI_HAUS_SCHWELLE) -> float:
+def frachtbetrag(beleg: dict | None, schwelle=FREI_HAUS_SCHWELLE, *,
+                 bestaetigt: bool = False) -> float:
     """Was dem Kunden an Fracht **berechnet** wird: ``0.0`` bei Frei Haus.
 
-    Die eine Stelle, die Angebot, Auftragsbestaetigung und Rechnung fragen.
+    Die eine Stelle, die Angebot, Auftragsbestaetigung und Rechnung fragen
+    (die Rechnung ueber ihre AB, `helpers.belegfracht`).
     """
-    if ist_frei_haus(beleg, schwelle):
+    if ist_frei_haus(beleg, schwelle, bestaetigt=bestaetigt):
         return 0.0
     try:
         return round(float((beleg or {}).get("transport_costs") or 0), 2)

@@ -205,30 +205,41 @@ def test_jede_summenstelle_reicht_die_fracht_durch():
 def test_die_fracht_kommt_aus_der_auftragsbestaetigung():
     """**Nicht** aus dem Frachtsatz. Dort steht, was der Spediteur kostet;
     berechnet wird, was mit dem Kunden vereinbart wurde — und auch das nur,
-    wenn die Freigrenze nicht greift (`belegfracht`)."""
+    wenn die Freigrenze nicht greift (`belegfracht`), gemessen an der
+    bestaetigten Menge der AB (seit 2026-11-26)."""
     quelle = (BACKEND / "routes" / "warehouse.py").read_text(encoding="utf-8")
-    assert "fracht_kosten = await belegfracht(db, oc)" in quelle
+    assert "fracht_kosten = await belegfracht(db, oc, bestaetigt=True)" in quelle
 
 
 # ---------------------------------------------------------------------------
 # Frei Haus
 # ---------------------------------------------------------------------------
 
-def kalkulation(wert):
-    return {"combinations": [{"label": "K1", "wert_eur": wert}],
-            "combo_selections": {"K1": {}}}
+def beleg_mit_warenwert(wert):
+    """Ein Beleg mit einer Position, deren Einzelkombination ``wert`` traegt.
+    Seit 2026-11-26 entscheidet der Warenwert des Auftrags ueber die
+    Positionen (`auftrag_frei_haus`, CLAUDE.md 5.6b), nicht mehr die
+    gewaehlte Kombination allein - ohne Positionen gilt unfrei."""
+    pos = {"position_number": 1, "article_name": "Beutel", "quantity": 10000,
+           "price_per_1000": 10}
+    return {"transport_costs": 80.0, "items": [pos], "transport_calculation_data": {
+        "combinations": [{"label": "Pos. 1 – Beutel (10.000 Stk)", "wert_eur": wert}],
+        "combo_selections": {"Pos. 1 – Beutel (10.000 Stk)": {}}}}
 
 
 @pytest.mark.parametrize("wert,frei", [(1200, True), (900, True), (899.99, False), (0, False)])
 def test_die_freigrenze_entscheidet(wert, frei):
     """Erreicht der Warenwert die Grenze, liefert das Haus frei."""
-    beleg = {"transport_costs": 80.0, "transport_calculation_data": kalkulation(wert)}
+    beleg = beleg_mit_warenwert(wert)
     assert ist_frei_haus(beleg, 900) is frei
     assert frachtbetrag(beleg, 900) == (0.0 if frei else 80.0)
 
 
-def test_ohne_kalkulation_wird_berechnet():
-    """Wer von Hand einen Betrag einträgt, meint ihn auch."""
+def test_ohne_positionen_wird_berechnet():
+    """Ohne Positionen laesst sich kein Warenwert bestimmen: der von Hand
+    eingetragene Betrag wird berechnet. (Bis 2026-11-26 hiess der Test
+    „ohne Kalkulation wird berechnet“; heute entscheidet auch ohne
+    Rechnerdaten der Warenwert VK x Menge, siehe test_fracht_nach_summe.)"""
     assert frachtbetrag({"transport_costs": 80.0}, 900) == 80.0
 
 

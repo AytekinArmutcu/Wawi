@@ -1831,7 +1831,7 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     # wird dem Kunden, was mit ihm vereinbart wurde (CLAUDE.md 5.6b). Die
     # beiden auseinanderzuhalten ist der Unterschied zwischen Marge und
     # Selbstkostenpreis.
-    fracht_kosten = await belegfracht(db, oc)
+    fracht_kosten = await belegfracht(db, oc, bestaetigt=True)
     
     # Calculate totals
     # Steuerfall aus dem Kunden, nicht pauschal 19 % (AUDIT.md #17) - sonst

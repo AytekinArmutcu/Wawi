@@ -490,7 +490,7 @@ def test_versand_findet_die_kombination_wie_der_rechner():
     """Die Beschriftung der Einzelkombination kommt aus
     `transport_kombinationen` - dieselbe, unter der der Dialog die Ergebnisse
     speichert."""
-    from services.transport_kombinationen import einzel_label_der_menge, kombinationen
+    from utils.transport_kombinationen import einzel_label_der_menge, kombinationen
     items = [{"position_number": 1, "article_name": "Beutel", "weight_per_1000": 5,
               "quantity": 10000, "price_per_1000": 18, "staffed_prices": [{"quantity": 25000}]},
              {"article_name": None, "weight_per_1000": 2, "quantity": 1500.5, "price_per_1000": 3}]

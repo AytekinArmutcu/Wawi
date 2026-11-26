@@ -7,8 +7,11 @@ import useTransportCalculator from './useTransportCalculator';
 import StandalonePositionsForm from './StandalonePositionsForm';
 import CombinationsTable from './CombinationsTable';
 import TransportResultCard from './TransportResultCard';
+import { auftragFreiHaus } from './transportKombinationen';
 
-const TransportCalculatorModal = ({ show, onClose, quote, quoteId, apiClient, toast, editing, editForm, onDataRefresh, standalone, prefillData, saveEndpoint: saveProp, onSelectTransport, hideValue }) => {
+// `bestaetigt`: der Beleg ist eine Auftragsbestätigung – für Frei Haus zählt
+// deren Menge (CLAUDE.md §5.6b).
+const TransportCalculatorModal = ({ show, onClose, quote, quoteId, apiClient, toast, editing, editForm, onDataRefresh, standalone, prefillData, saveEndpoint: saveProp, onSelectTransport, hideValue, bestaetigt = false }) => {
   const saveEndpoint = saveProp || `/sales-quotes/${quoteId}`;
 
   const tc = useTransportCalculator({
@@ -24,6 +27,13 @@ const TransportCalculatorModal = ({ show, onClose, quote, quoteId, apiClient, to
   const minThreshold = tc.parcelRules?.transport_min_threshold || 0;
   const isDe = activeCountry === 'de';
   const mxPW = tc.parcelRules?.max_total_weight || 100;
+  // Geht der ganze Auftrag frei Haus (Warenwert aller Positionen ab der
+  // Grenze, dieselbe Regel wie Liefertext des Angebots-PDFs und berechnete
+  // Fracht), zeigt der Rechner jede Kombination als „Frei Haus“ – sonst
+  // widerspräche er dem Beleg. Kombinationslogik und Webhook bleiben gleich.
+  const auftragFrei = !standalone && Boolean(quote) && auftragFreiHaus(
+    editing ? editForm?.items : quote?.items,
+    { combinations: tc.transportCombinations }, ft, { bestaetigt });
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50" onClick={onClose}>
@@ -85,11 +95,17 @@ const TransportCalculatorModal = ({ show, onClose, quote, quoteId, apiClient, to
             combinations={tc.transportCombinations}
             selectedForQuote={tc.selectedForQuote} setSelectedForQuote={tc.setSelectedForQuote}
             transportResults={tc.transportResults} transportSelectedAddons={tc.transportSelectedAddons}
-            standalone={standalone} ft={ft} hideValue={hideValue}
+            standalone={standalone} ft={ft} hideValue={hideValue} alleFrei={auftragFrei}
           />
 
           {/* Frei Haus global */}
-          {!hideValue && tc.transportCombinations.length > 0 && tc.transportCombinations.every(c => c.wert_eur >= ft) && (
+          {!hideValue && auftragFrei && (
+            <div className="p-3 bg-green-100 border border-green-400 rounded-lg text-sm text-green-800 font-medium text-center"
+              data-testid="transport-auftrag-frei-haus">
+              Warenwert des Auftrags ab {ft}&euro; &ndash; Frei Haus, es wird keine Fracht berechnet
+            </div>
+          )}
+          {!hideValue && !auftragFrei && tc.transportCombinations.length > 0 && tc.transportCombinations.every(c => c.wert_eur >= ft) && (
             <div className="p-3 bg-green-100 border border-green-400 rounded-lg text-sm text-green-800 font-medium text-center">
               Alle Positionen &uuml;ber {ft}&euro; &ndash; Frei Haus
             </div>
@@ -109,7 +125,7 @@ const TransportCalculatorModal = ({ show, onClose, quote, quoteId, apiClient, to
                   setTransportExpandedCombos={tc.setTransportExpandedCombos}
                   updateComboAddon={tc.updateComboAddon}
                   saveTransportCosts={tc.saveTransportCosts}
-                  MK={MK} ft={ft} minThreshold={minThreshold} isDe={isDe} mxPW={mxPW}
+                  MK={MK} ft={ft} minThreshold={minThreshold} isDe={isDe} mxPW={mxPW} alleFrei={auftragFrei}
                 />
               ))}
             </div>

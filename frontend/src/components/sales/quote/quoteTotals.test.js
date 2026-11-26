@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calcItemTotalFromVariants, istFreiHaus, recalcTotals } from './quoteTotals';
+import { calcItemTotalFromVariants, frachtbetrag, istFreiHaus, recalcTotals } from './quoteTotals';
 
 // Spiegel von backend/utils/pricing.py (CLAUDE.md 5.4, 5.6b). Die Werte hier
 // sind von Hand nachgerechnet - weicht die Formel ab, stimmt die
@@ -64,26 +64,40 @@ describe('recalcTotals', () => {
   });
 });
 
+// Seit 2026-11-26 entscheidet der Warenwert des Auftrags ueber die Positionen
+// (CLAUDE.md 5.6b), nicht mehr die gewaehlte Kombination. Die Faelle der
+// Regel selbst stehen im Spiegeltest `backend/tests/test_fracht_nach_summe.py`.
 describe('istFreiHaus', () => {
-  const beleg = (wert) => ({
-    transport_calculation_data: {
-      combinations: [{ label: 'Palette', wert_eur: wert }],
-      combo_selections: { Palette: 'dhl' },
-    },
+  const position = (nr, vk) => ({
+    position_number: nr, article_name: `Beutel ${nr}`, quantity: 10000, price_per_1000: vk,
+  });
+  const beleg = (...vks) => ({
+    transport_costs: 85,
+    items: vks.map((vk, i) => position(i + 1, vk)),
   });
 
-  it('ab der Freigrenze liefert das Haus frei', () => {
-    expect(istFreiHaus(beleg(900))).toBe(true);
-    expect(istFreiHaus(beleg(899.99))).toBe(false);
+  it('ab der Freigrenze liefert das Haus frei - ueber die Summe aller Positionen', () => {
+    expect(istFreiHaus(beleg(90))).toBe(true);                // 900 EUR
+    expect(istFreiHaus(beleg(89.999))).toBe(false);           // 899,99 EUR
+    expect(istFreiHaus(beleg(40, 40, 40))).toBe(true);        // 3 x 400 EUR
+    expect(frachtbetrag(beleg(40, 40, 40))).toBe(0);
+    expect(frachtbetrag(beleg(40))).toBe(85);
   });
 
   it('eine eigene Freigrenze gilt', () => {
-    expect(istFreiHaus(beleg(500), 400)).toBe(true);
+    expect(istFreiHaus(beleg(50), 400)).toBe(true);
+    expect(istFreiHaus(beleg(50), null)).toBe(false);         // Vorgabe 900
   });
 
-  it('ohne gewaehlte Kombination nie frei', () => {
-    expect(istFreiHaus({ transport_calculation_data: { combinations: [{ label: 'X', wert_eur: 5000 }] } }))
-      .toBe(false);
+  it('die AB zaehlt ihre bestaetigte Menge, das Angebot die kleinste', () => {
+    const pos = { ...position(1, 40), quantity: 30000, staffed_prices: [{ quantity: 10000 }, { quantity: 30000 }] };
+    expect(istFreiHaus({ items: [pos] })).toBe(false);                       // 10.000 -> 400 EUR
+    expect(istFreiHaus({ items: [pos] }, 900, { bestaetigt: true })).toBe(true); // 30.000 -> 1.200 EUR
+  });
+
+  it('ohne Positionen nie frei', () => {
+    expect(istFreiHaus({ transport_calculation_data: { combinations: [{ label: 'X', wert_eur: 5000 }],
+      combo_selections: { X: {} } } })).toBe(false);
     expect(istFreiHaus(null)).toBe(false);
   });
 });
