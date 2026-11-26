@@ -1,3 +1,5 @@
+import { masseText } from '../../shared/masse';
+import { hatLaenge } from '../../shared/articleFields';
 import React, { useRef, useEffect, useState } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
@@ -298,7 +300,7 @@ const ProductSection = ({ item }) => (
         <p className="font-medium">
           {(() => {
             const parts = [
-              (item.width || item.length) ? `${item.width || '-'} x ${item.length || '-'} mm` : null,
+              masseText(item.width, item.length) || null,
               item.bottom_width ? `Breite u.: ${item.bottom_width}` : null,
               item.bottom_fold ? `Bodenf.: ${item.bottom_fold}` : null,
               item.header_size ? `Header: ${item.header_size}` : null,
@@ -378,7 +380,10 @@ const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, a
       {/* Format */}
       <div className="grid grid-cols-3 gap-4">
         <div><label className="text-xs text-gray-600">Breite (mm)</label><Input type="number" step="0.1" value={editItem.width || ''} onChange={(e) => updateItem(index, 'width', parseFloat(e.target.value) || null)} className="mt-1" /></div>
-        <div><label className="text-xs text-gray-600">L&auml;nge (mm)</label><Input type="number" step="0.1" value={editItem.length || ''} onChange={(e) => updateItem(index, 'length', parseFloat(e.target.value) || null)} className="mt-1" /></div>
+        {/* Meterware ohne Länge blendet das Feld aus, ein Wert hält es (`hatLaenge`). */}
+        {hatLaenge(article, editItem) && (
+          <div><label className="text-xs text-gray-600">L&auml;nge (mm)</label><Input type="number" step="0.1" value={editItem.length || ''} onChange={(e) => updateItem(index, 'length', parseFloat(e.target.value) || null)} className="mt-1" /></div>
+        )}
         <div><label className="text-xs text-gray-600">Gewicht/1000 (kg)</label><Input type="number" step="0.1" value={editItem.weight_per_1000 || ''} onChange={(e) => updateItem(index, 'weight_per_1000', parseFloat(e.target.value) || null)} className="mt-1" /></div>
       </div>
       {/* Zus&auml;tzliche Ma&szlig;e */}

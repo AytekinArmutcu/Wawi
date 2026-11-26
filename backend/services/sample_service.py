@@ -20,6 +20,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from models import SampleArticle, SampleMovement, SampleMovementType
+from utils.format import masse_text
 
 
 def build_dimensions(spec: dict) -> str:
@@ -27,11 +28,15 @@ def build_dimensions(spec: dict) -> str:
 
     Gleiche Logik wie in ``routes/warehouse.py::get_incoming_items``, damit die
     Darstellung im Musterlager mit dem Wareneingang übereinstimmt.
+
+    Breite und Laenge ueber ``utils/format.masse_text``: ohne Laenge
+    (Meterware) "Breite 400 mm", kein Strich als Ersatz (seit 2026-11-26).
+    Die Zahlen bleiben roh (``str``) wie bisher - der Text wird beim Anlegen
+    gespeichert, und gleiche Muster sollen weiter gleich aussehen.
     """
-    width, length = spec.get("width"), spec.get("length")
-    if not width and not length:
+    dims = masse_text(spec.get("width"), spec.get("length"), zahl=str)
+    if not dims:
         return ""
-    dims = f"{width or '-'} x {length or '-'} mm"
     extras = []
     if spec.get("header_size"):
         extras.append(f"H {spec['header_size']}")

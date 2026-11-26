@@ -4,6 +4,7 @@ Supports: Anschreiben zu Angebot, Auftragsbestaetigung und Rechnung,
 Einkaufsanfrage und Bestellung an den Lieferanten (CLAUDE.md 5.9c),
 plain text mails
 """
+from utils.format import masse_text
 from utils.mail_guard import clean_text_block, nur_domain
 import base64
 import logging
@@ -856,11 +857,16 @@ class EmailService:
         return " + ".join(parts)
 
     def _format_dimensions_full(self, item: dict, language: str = "de") -> str:
-        """`100 x 200 mm + BF 30 + BU 50 mm`."""
-        w, l = item.get('width', ''), item.get('length', '')
-        if not (w or l):
+        """`100 x 200 + BF 30 + BU 50 mm`, ohne Laenge `Breite 400 + BF 30 mm`.
+
+        Breite und Laenge ueber `utils/format.masse_text` (dieselbe Regel wie
+        PDF und Oberflaeche, kein Strich als Ersatz, seit 2026-11-26), die
+        Zahlen aber ueber `_fmt_dim` - auch EN/TR, dort ohne Dezimalkomma.
+        `_fmt_dim` escaped Text, der keine Zahl ist, selbst."""
+        dims = masse_text(item.get('width'), item.get('length'), language,
+                          zahl=self._fmt_dim, einheit="")
+        if not dims:
             return ""
-        dims = f"{self._fmt_dim(w) or '-'} x {self._fmt_dim(l) or '-'}"
         extras = self._format_extra_dims(item, language)
         if extras:
             dims += " + " + extras
@@ -1191,9 +1197,8 @@ class EmailService:
 
                 for di, (g_idx, g_pos) in enumerate(group_items):
                     # Dimensions
-                    g_dims = self._format_dimensions_full(g_pos, language)
-                    if not g_dims:
-                        g_dims = f"{_e(g_pos.get('width','-'))} x {_e(g_pos.get('length','-'))} mm"
+                    # Ohne jedes Mass ein Strich als Platzhalter der Zeile.
+                    g_dims = self._format_dimensions_full(g_pos, language) or "-"
 
                     diff_parts = [z for z in (eigenes_material[di], eigener_druck[di],
                                               eigene_werte[di]) if z]
@@ -1378,9 +1383,8 @@ class EmailService:
                 # Build dimension lines with per-position differing specs
                 dim_lines = ""
                 for di, (g_idx, g_pos) in enumerate(group_items):
-                    g_dims = self._format_dimensions_full(g_pos, language)
-                    if not g_dims:
-                        g_dims = f"{_e(g_pos.get('width','-'))} x {_e(g_pos.get('length','-'))} mm"
+                    # Ohne jedes Mass ein Strich als Platzhalter der Zeile.
+                    g_dims = self._format_dimensions_full(g_pos, language) or "-"
                     diff_parts = [z for z in (eigenes_material[di], eigener_druck[di],
                                               eigene_werte[di]) if z]
                     diff_parts += [val for _lbl, val in per_pos_diff[di].items()]
@@ -1440,10 +1444,7 @@ class EmailService:
             variant_number = pos.get('variant_number', '')
             product_line = f"<strong>{_e(article_name)}</strong>"
             if variant_number: product_line += f" ({_e(variant_number)})"
-            w, l = pos.get('width',''), pos.get('length','')
             dims = self._format_dimensions_full(pos, language)
-            if not dims and (w or l):
-                dims = f"{_e(w or '-')} x {_e(l or '-')} mm"
             material_line = self._format_material_line(pos, language, product_settings or {})
             print_line = self._format_print_line(pos, language, product_settings or {})
             template_compact = self._format_template_values_compact(pos, language)

@@ -52,6 +52,61 @@ def masszahl(value) -> str:
     return f"{zahl:.3f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
+#: Die Woerter fuer ein einzelnes Mass, je Belegsprache. Tuerkisch wie die
+#: Formatzeile des Angebots ("En x Boy", `services/templates/sales_quote.py`).
+MASS_WOERTER = {
+    "de": ("Breite", "Länge"),
+    "en": ("Width", "Length"),
+    "tr": ("En", "Boy"),
+}
+
+
+def mass_fehlt(value) -> bool:
+    """Kein Mass: ``None``, leerer oder nur aus Leerraum bestehender Text, 0.
+
+    Text, der keine Zahl ist, gilt als Angabe (er wird wie bei `masszahl`
+    unveraendert gezeigt)."""
+    if value is None:
+        return True
+    if isinstance(value, str) and not value.strip():
+        return True
+    try:
+        return float(value) == 0
+    except (TypeError, ValueError):
+        return False
+
+
+def masse_text(breite, laenge, sprache: str = "de", zahl=masszahl,
+               einheit: str = "mm", trenner: str = " x ") -> str:
+    """Breite und Laenge eines Belegs, ohne Strich als Ersatz (seit 2026-11-26).
+
+    * beide da: ``400 x 300 mm``
+    * nur die Breite (Meterware, Folie auf Rolle): ``Breite 400 mm``
+    * nur die Laenge: ``Länge 300 mm``
+    * keins: leer
+
+    Vorher stand ``400 x - mm``. Gespiegelt in
+    ``frontend/src/components/shared/masse.js`` (CLAUDE.md §7);
+    ``tests/test_masse_text.py`` ruft beide Seiten mit denselben Faellen auf.
+
+    ``zahl`` formatiert jede Zahl (Vorgabe `masszahl`, deutsch; die Mails geben
+    ihr ``_fmt_dim`` mit). ``einheit=""`` laesst die Einheit weg - die Mail
+    haengt Zusatzmasse an und setzt sie einmal ans Ende. Das Ergebnis ist
+    **nicht** escaped: wer es in HTML einsetzt, escaped es (ausser ``zahl``
+    escaped schon selbst).
+    """
+    hat_breite, hat_laenge = not mass_fehlt(breite), not mass_fehlt(laenge)
+    if hat_breite and hat_laenge:
+        text = f"{zahl(breite)}{trenner}{zahl(laenge)}"
+    elif hat_breite or hat_laenge:
+        wort_breite, wort_laenge = MASS_WOERTER.get(sprache) or MASS_WOERTER["de"]
+        text = (f"{wort_breite} {zahl(breite)}" if hat_breite
+                else f"{wort_laenge} {zahl(laenge)}")
+    else:
+        return ""
+    return f"{text} {einheit}" if einheit else text
+
+
 
 def komma_text(value, decimals: int = 2) -> str:
     """12.5 → ``12,50`` - ohne Tausenderpunkt, wie der Transport-Dialog im

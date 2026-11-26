@@ -229,7 +229,8 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `useProduktAuswahl.js`, `useArtikelSuche.js` | Produktauswahl ohne Artikel (`GET /articles/lookup`, `mitArtikeln`, `ladeFuer`) und entprellte Artikelsuche am Server (§5.10) | alle Positionsformulare und Detailseiten; `useArtikelSuche` auch die Produktliste |
 | `useSeitenListe.js` | Übersicht seitenweise vom Server: Seite und Suche in der URL, Suche entprellt, veraltete Antworten verworfen, Rückfall auf die letzte Seite, Auswahl nur für die sichtbare Seite (§5.10) | Kundenliste (`customers/useKundenliste`), Produktliste (`articles/useProduktliste`) |
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel`, `SALUTATIONS`/`salutationLabel` (Anrede, §5.9c) | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection`, `CustomerBasicFields` |
-| `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition`, `staffelnBereinigt` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird, samt Staffelmengen | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
+| `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`/`hatLaenge` (Meterware ohne Länge, `has_length`; eine eingetragene Länge hält das Feld), `templateVorbelegung`, `neuePosition`, `staffelnBereinigt` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird, samt Staffelmengen | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
+| `masse.js` | `masseText`, `masszahl`, `massFehlt` — „400 x 300 mm“, ohne Länge „Breite 400 mm“, kein Strich als Ersatz; gespiegelt in `utils/format.masse_text` (§7), ohne Importe | alle Maßanzeigen der Positionen, Pickliste, Wareneingang, Produktionsplan, Produktliste, Reiter „Artikel“ |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
 | `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
 | `StaffelmengenFeld.jsx` | Staffelmengen einer Position: Eingabe in Tausend, gespeichert in Stück, erste Zeile = Menge (§5.1b) | `InquiryPositionForm` (Verkaufsanfrage), `purchase-inquiries/InquiryPositionCard` (Einkaufsanfrage) |
@@ -6275,6 +6276,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Rechnung, Angebot, AB und Bestellung. Die Mails behalten
   `email_service._fmt_dim` (auch EN/TR, dort wäre das Komma falsch).
   `tests/test_masszahlen.py`.
+- **Breite und Länge über `utils/format.masse_text` ↔ `shared/masse.js`**
+  (seit 2026-11-26): „400 x 300 mm“, ohne Länge (Meterware) „Breite 400 mm“,
+  ohne Breite „Länge 300 mm“ — **kein Strich als Ersatz** („400 x - mm“).
+  Mails geben `_fmt_dim` als `zahl` mit, EN/TR heißen die Wörter Width/Length
+  bzw. En/Boy. `tests/test_masse_text.py` vergleicht beide Seiten über Node
+  und sucht unter `services/` und `routes/` nach `'-'} x {`.
 - **Die Artikelnummer steht unter dem Produktnamen, nicht in einer Spalte**
   (seit 2026-10-22, Entscheidung des Betreibers). Rechnung, Gutschrift,
   Storno, Lieferschein, AB, Bestellung und Angebot haben keine Spalte

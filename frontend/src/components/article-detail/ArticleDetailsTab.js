@@ -14,7 +14,10 @@ const PropertyCheckbox = ({ editing, checked, onChange, label }) => (
   </div>
 );
 
+// `vorgabe`: Wert für ein Produkt ohne das Feld (Altbestand). Die Länge ist
+// an, bis man sie abschaltet (Meterware, seit 2026-11-26) - wie im Modell.
 const EXTRA_DIMENSIONS = [
+  { key: 'has_length', label: 'Länge', vorgabe: true },
   { key: 'has_bottom_width', label: 'Breite unten' },
   { key: 'has_bottom_fold', label: 'Bodenfalte' },
   { key: 'has_header', label: 'Header' },
@@ -119,12 +122,14 @@ const ArticleDetailsTab = ({
               </div>
             </div>
 
-            {/* Zusätzliche Maße (Material und Druck sind global immer aktiv) */}
+            {/* Maße des Produkts: Länge (Vorgabe an) und die Zusatzmaße
+                (Material und Druck sind global immer aktiv) */}
             <div className="border-t pt-4 mt-4">
-              <h4 className="text-sm font-semibold text-gray-700 mb-3">Zusätzliche Maße</h4>
+              <h4 className="text-sm font-semibold text-gray-700 mb-3">Maße</h4>
               <div className="grid grid-cols-2 gap-4">
                 {EXTRA_DIMENSIONS.map(d => (
-                  <PropertyCheckbox key={d.key} editing={editing} checked={displayData[d.key]} label={d.label}
+                  <PropertyCheckbox key={d.key} editing={editing} label={d.label}
+                    checked={displayData[d.key] ?? d.vorgabe ?? false}
                     onChange={(e) => setEditForm({ ...editForm, [d.key]: e.target.checked })} />
                 ))}
               </div>

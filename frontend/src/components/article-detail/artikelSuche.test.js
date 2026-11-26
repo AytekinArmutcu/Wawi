@@ -89,7 +89,10 @@ describe('Spalten', () => {
     expect(zahl(0)).toBe('');
     expect(zahl(null)).toBe('');
     expect(masseText(KLEIN)).toBe('12,5 × 80');
-    expect(masseText({ width: 100 })).toBe('100');
+    // Ein einzelnes Maß nennt seinen Namen (Meterware, seit 2026-11-26).
+    expect(masseText({ width: 100 })).toBe('Breite 100');
+    expect(masseText({ width: 0, length: 300 })).toBe('Länge 300');
+    expect(masseText({})).toBe('');
   });
 
   it('Material samt Verbund, Druck aufgelöst', () => {

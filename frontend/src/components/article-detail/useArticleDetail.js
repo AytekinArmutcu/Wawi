@@ -8,7 +8,7 @@ const EMPTY_ARTICLE = {
   name: '', product_group: '', article_type: 'stock_item', article_text: '',
   supplier_id: '', purchase_price: null, sales_price: null, invoice_price: null,
   weight: null, is_active: true,
-  has_material: true, has_printing: true,
+  has_material: true, has_printing: true, has_length: true,
   has_bottom_width: false, has_bottom_fold: false, has_header: false,
   has_side_pocket: false, has_folds: false, has_flap: false,
   variants: [],

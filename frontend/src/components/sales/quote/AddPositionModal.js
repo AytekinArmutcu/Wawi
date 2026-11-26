@@ -1,3 +1,4 @@
+import { masseText } from '../../shared/masse';
 import React, { useEffect, useState } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
@@ -9,7 +10,7 @@ import { ladefehler } from '../../../utils/ladefehler';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import { mitGewicht, gewichtGerechnet, describeWeightCalculation } from '../salesinquiry/InquiryFormHelpers';
 import {
-  zusatzmasse, hatMaterial, hatDruck, templateVorbelegung, neuePosition, formAusVariante,
+  zusatzmasse, hatMaterial, hatDruck, hatLaenge, templateVorbelegung, neuePosition, formAusVariante,
 } from '../../shared/articleFields';
 
 const neueStaffel = () => ({ _uid: crypto.randomUUID(), quantity: '', price_per_1000: '' });
@@ -180,6 +181,7 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
   const masse = zusatzmasse(selectedArticle);
   const mitMaterial = hatMaterial(selectedArticle);
   const mitDruck = hatDruck(selectedArticle);
+  const mitLaenge = hatLaenge(selectedArticle, form);
   const gewichtsHerleitung = describeWeightCalculation(form, selectedArticle?.name || '', weightRules);
 
   return (
@@ -211,7 +213,7 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
                         {variants.map((v) => (
                           <button key={v.id} type="button" onClick={() => selectTreffer(article, v)} className="w-full text-left pl-8 pr-3 py-1.5 hover:bg-gray-100 text-sm border-b">
                             <span className="text-gray-700">{variantLabel(v)}</span>
-                            {v.width && v.length && <span className="text-gray-400 ml-2 text-xs">{v.width} x {v.length} mm</span>}
+                            {masseText(v.width, v.length) && <span className="text-gray-400 ml-2 text-xs">{masseText(v.width, v.length)}</span>}
                           </button>
                         ))}
                       </React.Fragment>
@@ -250,7 +252,7 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
                 {produktArtikel.map((variant) => (
                   <button key={variant.id} type="button" onClick={() => selectArticle(selectedArticle, variant)} className="w-full text-left px-3 py-2 hover:bg-gray-100 text-sm border rounded">
                     <span className="font-medium">{variantLabel(variant)}</span>
-                    {variant.width && variant.length && <span className="text-gray-500 ml-2">{variant.width} x {variant.length} mm</span>}
+                    {masseText(variant.width, variant.length) && <span className="text-gray-500 ml-2">{masseText(variant.width, variant.length)}</span>}
                   </button>
                 ))}
               </div>
@@ -297,7 +299,8 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
                 </div>
               </div>
 
-              {/* Maße: Breite, Länge, Gewicht immer, Zusatzmaße nur die des Produkts */}
+              {/* Maße: Breite und Gewicht immer, Länge ohne Meterware (`hatLaenge`),
+                  Zusatzmaße nur die des Produkts */}
               <div data-testid="add-pos-dimensions">
                 <h4 className="text-sm font-semibold text-gray-800 mb-2">Maße & Gewicht</h4>
                 <div className="grid grid-cols-3 gap-3">
@@ -305,10 +308,12 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
                     <label className="text-xs text-gray-500">Breite (mm)</label>
                     <Input type="number" step="0.1" value={form.width} onChange={set('width')} />
                   </div>
-                  <div>
-                    <label className="text-xs text-gray-500">Länge (mm)</label>
-                    <Input type="number" step="0.1" value={form.length} onChange={set('length')} />
-                  </div>
+                  {mitLaenge && (
+                    <div>
+                      <label className="text-xs text-gray-500">Länge (mm)</label>
+                      <Input type="number" step="0.1" value={form.length} onChange={set('length')} />
+                    </div>
+                  )}
                   <div>
                     <label className="text-xs text-gray-500 flex items-center gap-1">
                       <span>Gewicht/1000 {weightRules?.enabled ? '(auto)' : '(kg)'}</span>

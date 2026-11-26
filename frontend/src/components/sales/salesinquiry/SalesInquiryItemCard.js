@@ -1,3 +1,4 @@
+import { masseText } from '../../shared/masse';
 import React from 'react';
 import { Package } from 'lucide-react';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
@@ -110,7 +111,7 @@ const ProductSection = ({ item }) => (
         <p className="font-medium">
           {(() => {
             const parts = [
-              (item.width || item.length) ? `${item.width || '-'} x ${item.length || '-'} mm` : null,
+              masseText(item.width, item.length) || null,
               item.bottom_width ? `Breite u.: ${item.bottom_width}` : null,
               item.bottom_fold ? `Bodenf.: ${item.bottom_fold}` : null,
               item.header_size ? `Header: ${item.header_size}` : null,

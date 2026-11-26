@@ -194,17 +194,24 @@ export function describeWeightCalculation(pos, articleName, weightRules) {
     // Diagnose why the calculation could not run, so the user understands
     // which input is missing instead of seeing an empty field.
     const missing = [];
+    const formulas = weightRules.formulas || [];
+    const articleLower = (articleName || '').toLowerCase();
+    // Dieselbe Formel wie `computeWeight`: die erste, deren Produkttyp im Namen steht.
+    const passend = formulas.find((f) => (f.product_types || []).some((t) => t && articleLower.includes(String(t).toLowerCase())));
+    // Die Länge fehlt nur, wenn die Formel sie benutzt - „Pro 1.000 Meter“
+    // (Meterware) rechnet nur mit der Breite (seit 2026-11-26). Ohne
+    // passende Formel bleibt sie im Hinweis, die Formel ist ja noch offen.
+    const formelText = String(passend?.formula || '').toLowerCase();
+    const brauchtLaenge = !passend || formelText.includes('länge') || formelText.includes('laenge');
     if (!pos.material) missing.push('Material');
     if (!pos.material_thickness) missing.push('Materialstärke (μm)');
     if (!pos.width) missing.push('Breite');
-    if (!pos.length) missing.push('Länge');
+    if (!pos.length && brauchtLaenge) missing.push('Länge');
     const densities = weightRules.material_densities || [];
     if (pos.material && !densities.find((d) => (d.material || '').toLowerCase() === String(pos.material).toLowerCase())) {
       missing.push(`Dichte für „${pos.material}" in Geschäftsregeln`);
     }
-    const formulas = weightRules.formulas || [];
-    const articleLower = (articleName || '').toLowerCase();
-    const hasMatch = formulas.some((f) => (f.product_types || []).some((t) => t && articleLower.includes(String(t).toLowerCase())));
+    const hasMatch = Boolean(passend);
     if (!hasMatch && articleName) {
       missing.push(`Formel-Zuordnung für Artikel „${articleName}"`);
     }

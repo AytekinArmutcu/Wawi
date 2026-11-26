@@ -15,7 +15,7 @@ from services.pdf_security import (
 from utils.transport_kombinationen import PAKETVERSAND_VORGABE
 from services.templates.artikelnummer import name_mit_nummer
 from services.templates.kopfblock import bearbeiter_name, kopfwerte
-from utils.format import betrag, masszahl, money_de
+from utils.format import betrag, masse_text, masszahl, money_de
 from utils.pricing import (angebotsmengen, approved_price_per_1000, auftrag_frei_haus,
                            compute_position_total, effective_quantity, frei_haus,
                            invoice_line_amounts, invoice_position_price, rechnerbetrag,
@@ -751,9 +751,11 @@ class PDFService:
         # 1. Format (dimensions)
         width = item.get('width')
         length_val = item.get('length')
-        if width or length_val:
-            # masszahl: das Modell fuehrt Masse als Kommazahl ("89.0").
-            specs.append(f"{esc(masszahl(width)) or '-'} x {esc(masszahl(length_val)) or '-'} mm")
+        # masse_text: "89 x 67 mm", ohne Laenge (Meterware) "Breite 400 mm" -
+        # kein Strich als Ersatz (seit 2026-11-26).
+        format_text = masse_text(width, length_val, language)
+        if format_text:
+            specs.append(esc(format_text))
 
         # Extra dimensions
         extra_dims = self._build_extra_dims(item, language)
@@ -1627,12 +1629,14 @@ class PDFService:
         material, bepreist = self._angebot_materialien(pos, tr, sprache)
 
         masse = []
-        if pos.get("width") or pos.get("length"):
-            masse.append(f"<b>{esc(masszahl(pos.get('width'))) or '-'} x "
-                         f"{esc(masszahl(pos.get('length'))) or '-'} mm</b>")
+        format_text = masse_text(pos.get("width"), pos.get("length"), sprache)
+        if format_text:
+            masse.append(f"<b>{esc(format_text)}</b>")
         masse += self._build_extra_dims(pos, sprache)
         format_html = " · ".join(masse) or "–"
-        if pos.get("width") or pos.get("length"):
+        # "Breite x Länge" nur unter zwei Zahlen; ein einzelnes Mass nennt
+        # seinen Namen selbst ("Breite 400 mm", seit 2026-11-26).
+        if format_text and " x " in format_text:
             format_html += f'<br><span class="k">{t["format_hinweis"]}</span>'
 
         mengen = _angebotsmengen(pos)
@@ -2399,9 +2403,9 @@ class PDFService:
         artnr = ""
         if position:
             teile = []
-            breite, laenge = position.get("width"), position.get("length")
-            if breite or laenge:
-                teile.append(f"{esc(masszahl(breite)) or '-'} x {esc(masszahl(laenge)) or '-'} mm")
+            format_text = masse_text(position.get("width"), position.get("length"))
+            if format_text:
+                teile.append(esc(format_text))
             teile.extend(self._build_extra_dims(position))
             masse = " | ".join(teile)
             if masse:

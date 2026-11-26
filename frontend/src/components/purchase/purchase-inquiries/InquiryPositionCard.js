@@ -1,3 +1,4 @@
+import { masseText } from '../../shared/masse';
 import React, { useEffect } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Button } from '../../ui/button';
@@ -88,7 +89,7 @@ const InquiryPositionCard = ({
                 .map(variant => (
                   <div key={variant.id} className="px-3 py-2 hover:bg-gray-100 cursor-pointer" onClick={() => selectVariant(index, variant, art)}>
                     <div className="font-medium">{variant.name || variant.article_number_7 || variant.id}</div>
-                    <div className="text-xs text-gray-500">{variant.material} | {variant.width}x{variant.length}cm</div>
+                    <div className="text-xs text-gray-500">{[variant.material, masseText(variant.width, variant.length, { trenner: 'x', einheit: 'cm' })].filter(Boolean).join(' | ')}</div>
                   </div>
                 ));
             })()}

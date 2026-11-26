@@ -13,6 +13,8 @@ import { useProduktAuswahl } from '../../shared/useProduktAuswahl';
 const ZEILEN = [
   { id: 'a', name: 'Bodenbeutel', is_active: true, variant_count: 2, has_material: true, has_printing: true },
   { id: 'b', name: 'Flachbeutel', is_active: true, variant_count: 1, has_material: true, has_printing: false },
+  { id: 'c', name: 'Folie auf Rolle', is_active: true, variant_count: 0, has_material: true, has_printing: false,
+    has_length: false },
 ];
 
 const client = () => ({
@@ -24,6 +26,7 @@ const client = () => ({
         { id: 'v2', article_number_7: '1000002' },
       ] } });
     }
+    if (pfad === '/articles/c') return Promise.resolve({ data: { ...ZEILEN[2], variants: [] } });
     if (pfad === '/articles/variants/vb1') {
       return Promise.resolve({ data: { article: { id: 'b', name: 'Flachbeutel' },
         variant: { id: 'vb1', article_number_7: '4711001', material: 'ldpe', width: 200, length: 300 } } });
@@ -77,5 +80,28 @@ describe('AddPositionModal – Produktauswahl', () => {
     expect(position).toMatchObject({ article_id: 'b', variant_id: 'vb1', variant_number: '4711001',
       material: 'ldpe', width: 200, length: 300, quantity: 5000 });
     expect(apiClient.get).toHaveBeenCalledWith('/articles/variants/vb1');
+  });
+});
+
+// Meterware (seit 2026-11-26): ein Produkt ohne Länge zeigt das Feld nicht.
+describe('AddPositionModal – Länge', () => {
+  it('blendet die Länge für ein Produkt mit has_length: false aus', async () => {
+    const apiClient = client();
+    render(<Seite apiClient={apiClient} />);
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith('/articles/lookup'));
+    fireEvent.change(screen.getByTestId('add-pos-article-search'), { target: { value: 'folie' } });
+    fireEvent.click(await screen.findByText('Folie auf Rolle'));
+    const masse = await screen.findByTestId('add-pos-dimensions');
+    expect(masse).toHaveTextContent('Breite (mm)');
+    expect(masse).not.toHaveTextContent('Länge (mm)');
+  });
+
+  it('zeigt die Länge für ein Produkt ohne Kennzeichen', async () => {
+    const apiClient = client();
+    render(<Seite apiClient={apiClient} />);
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith('/articles/lookup'));
+    fireEvent.change(screen.getByTestId('add-pos-article-search'), { target: { value: 'flach' } });
+    fireEvent.click(await screen.findByText('Flachbeutel'));
+    expect(await screen.findByTestId('add-pos-dimensions')).toHaveTextContent('Länge (mm)');
   });
 });

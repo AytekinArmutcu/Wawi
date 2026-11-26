@@ -12,6 +12,7 @@ import logging
 from pymongo import ReturnDocument
 
 from models import User
+from utils.format import masse_text
 from utils.laufzettel import etiketten_text
 from utils.liefertermine import termine_bei_kw_verschiebung
 from utils.mengentoleranz import toleranz as mengentoleranz
@@ -355,10 +356,10 @@ async def get_incoming_items(
             tolerance = check_tolerance(expected_qty, received_qty) if received_qty > 0 else None
             
             # Build dimension string
-            dims = ""
-            w, l = item.get("width"), item.get("length")
-            if w or l:
-                dims = f"{w or '-'} x {l or '-'} mm"
+            # Wie `sample_service.build_dimensions`: ohne Laenge "Breite 400 mm",
+            # kein Strich als Ersatz (seit 2026-11-26), Zahlen roh wie bisher.
+            dims = masse_text(item.get("width"), item.get("length"), zahl=str)
+            if dims:
                 extras = []
                 if item.get("header_size"): extras.append(f"H {item['header_size']}")
                 if item.get("bottom_fold"): extras.append(f"BF {item['bottom_fold']}")

@@ -32,7 +32,7 @@ LEGACY_VARIANT_FIELDS = {
 # ("Druckmotiv und Materialoptik gingen verloren") wieder ein Kernfeld
 # (CLAUDE.md §5.1, Legacy-Warnung) und gehoert nicht in diese Liste.
 ACTIVE_ARTICLE_FLAGS = {
-    "has_material", "has_printing", "has_bottom_width", "has_bottom_fold",
+    "has_material", "has_printing", "has_length", "has_bottom_width", "has_bottom_fold",
     "has_header", "has_side_pocket", "has_folds", "has_flap",
 }
 

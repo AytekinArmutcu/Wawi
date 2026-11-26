@@ -1,3 +1,4 @@
+import { masseText } from '../../shared/masse';
 import React, { useState, useEffect } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
@@ -11,7 +12,7 @@ import AttachmentUploader from '../../shared/AttachmentUploader';
 // Summenlogik liegt in quoteTotals.js, damit das Neuanlage-Formular dieselbe nutzt.
 import { calcItemTotalFromVariants, frachtbetrag, recalcTotals } from './quoteTotals';
 import { taxFactorFromDocument } from '../../../utils/taxRate';
-import { zusatzmasse, hatMaterial, hatDruck } from '../../shared/articleFields';
+import { zusatzmasse, hatMaterial, hatDruck, hatLaenge } from '../../shared/articleFields';
 import { staffelnOhnePreis } from './pdfStaffeln';
 import { ohneVerkaufspreis } from './verkaufspreis';
 
@@ -101,6 +102,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
   const editMasse = zusatzmasse(editArticle, editItem);
   const editMaterial = hatMaterial(editArticle) || Boolean(editItem?.material);
   const editDruck = hatDruck(editArticle) || Boolean(editItem?.print_sides && editItem.print_sides !== 'none');
+  const editLaenge = hatLaenge(editArticle, editItem);
 
   // Load product-template for dynamic form in edit mode
   const [template, setTemplate] = useState(null);
@@ -454,7 +456,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
             <p className="font-medium">
               {(() => {
                 const parts = [
-                  (item.width || item.length) ? `${item.width || '-'} x ${item.length || '-'} mm` : null,
+                  masseText(item.width, item.length) || null,
                   item.bottom_width ? `Breite u.: ${item.bottom_width}` : null,
                   item.bottom_fold ? `Bodenf.: ${item.bottom_fold}` : null,
                   item.header_size ? `Header: ${item.header_size}` : null,
@@ -580,10 +582,12 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                     <label className="text-xs text-gray-500">Breite (mm)</label>
                     <Input type="number" value={editItem?.width ?? ''} onChange={(e) => onUpdateItem(index, 'width', e.target.value ? parseFloat(e.target.value) : null)} data-testid={`quote-item-width-${index}`} />
                   </div>
-                  <div>
-                    <label className="text-xs text-gray-500">Länge (mm)</label>
-                    <Input type="number" value={editItem?.length ?? ''} onChange={(e) => onUpdateItem(index, 'length', e.target.value ? parseFloat(e.target.value) : null)} data-testid={`quote-item-length-${index}`} />
-                  </div>
+                  {editLaenge && (
+                    <div>
+                      <label className="text-xs text-gray-500">Länge (mm)</label>
+                      <Input type="number" value={editItem?.length ?? ''} onChange={(e) => onUpdateItem(index, 'length', e.target.value ? parseFloat(e.target.value) : null)} data-testid={`quote-item-length-${index}`} />
+                    </div>
+                  )}
                   <div>
                     <label className="text-xs text-gray-500">Gewicht/1000 (kg)</label>
                     <Input type="number" step="0.01" value={editItem?.weight_per_1000 ?? ''} onChange={(e) => onUpdateItem(index, 'weight_per_1000', e.target.value ? parseFloat(e.target.value) : null)} data-testid={`quote-item-weight-${index}`} />

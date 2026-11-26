@@ -15,7 +15,7 @@ import { Plus, X, Info } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { describeWeightCalculation } from './InquiryFormHelpers';
-import { zusatzmasse } from '../../shared/articleFields';
+import { hatLaenge, zusatzmasse } from '../../shared/articleFields';
 import VerbundMaterialien from '../../shared/VerbundMaterialien';
 
 export const PositionSpecifications = ({
@@ -171,10 +171,14 @@ export const PositionSpecifications = ({
             <label className="form-label text-xs">Breite (mm)</label>
             <Input type="number" step="0.1" value={position.width || ''} onChange={(e) => onUpdate('width', e.target.value)} />
           </div>
-          <div>
-            <label className="form-label text-xs">Länge (mm)</label>
-            <Input type="number" step="0.1" value={position.length || ''} onChange={(e) => onUpdate('length', e.target.value)} />
-          </div>
+          {/* Meterware ohne Länge (has_length: false) blendet das Feld aus; eine
+              schon eingetragene Länge bleibt sichtbar (`hatLaenge`). */}
+          {hatLaenge(article, position) && (
+            <div>
+              <label className="form-label text-xs">Länge (mm)</label>
+              <Input type="number" step="0.1" value={position.length || ''} onChange={(e) => onUpdate('length', e.target.value)} />
+            </div>
+          )}
           <div>
             <label className="form-label text-xs flex items-center gap-1">
               <span>Gewicht/1000 {weightRules ? '(auto)' : '(kg)'}</span>

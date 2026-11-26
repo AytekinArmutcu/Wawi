@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { hatLaenge } from '../shared/articleFields';
 import { X, Plus, Trash2, Info } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -321,10 +322,13 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
                     <label className="form-label text-xs">Breite (mm)</label>
                     <Input type="number" value={pos.width} onChange={(e) => updatePos(idx, { width: e.target.value })} />
                   </div>
-                  <div>
-                    <label className="form-label text-xs">Länge (mm)</label>
-                    <Input type="number" value={pos.length} onChange={(e) => updatePos(idx, { length: e.target.value })} />
-                  </div>
+                  {/* Meterware ohne Länge blendet das Feld aus, ein Wert hält es. */}
+                  {hatLaenge(article, pos) && (
+                    <div>
+                      <label className="form-label text-xs">Länge (mm)</label>
+                      <Input type="number" value={pos.length} onChange={(e) => updatePos(idx, { length: e.target.value })} />
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 gap-3">

@@ -1,3 +1,4 @@
+import { masseText } from '../../shared/masse';
 import React from 'react';
 import { X, Save } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
@@ -22,8 +23,8 @@ const InquirySaveVariantModal = ({ show, isOpen, onClose, onSave, position }) =>
           {position && (
             <div className="bg-gray-50 rounded-lg p-3 text-sm">
               <p className="font-medium text-gray-700">{position.article_name || 'Produkt'}</p>
-              {position.width && position.length && (
-                <p className="text-gray-500">{position.width} x {position.length} mm</p>
+              {masseText(position.width, position.length) && (
+                <p className="text-gray-500">{masseText(position.width, position.length)}</p>
               )}
             </div>
           )}

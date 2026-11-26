@@ -35,7 +35,7 @@ from _testdaten import BASE_URL, TIMEOUT, Testdaten, sitzung  # noqa: E402
 MARKE = "TEST_Produktauswahl"
 AUSWAHL_FELDER = {
     "id", "name", "is_active", "variant_count",
-    "has_material", "has_printing", "has_bottom_width", "has_bottom_fold",
+    "has_material", "has_printing", "has_length", "has_bottom_width", "has_bottom_fold",
     "has_header", "has_side_pocket", "has_folds", "has_flap",
 }
 TREFFER_FELDER = {"id", "article_number_7", "name", "material", "material_thickness",
@@ -58,8 +58,9 @@ def test_auswahl_zeile_vorgaben_wie_das_modell():
         "has_header": 1, "has_flap": None, "description": "geheim",
     })
     assert set(zeile) == AUSWAHL_FELDER
-    # Altbestand ohne Feld: wie `models/article.py` (Material/Druck an, Rest aus).
+    # Altbestand ohne Feld: wie `models/article.py` (Material/Druck/Laenge an, Rest aus).
     assert zeile["has_material"] is True and zeile["has_printing"] is True
+    assert zeile["has_length"] is True
     assert zeile["has_header"] is True and zeile["has_flap"] is False
     assert zeile["is_active"] is True and zeile["variant_count"] == 3
     assert _produkte().auswahl_zeile({"id": "x", "is_active": False})["is_active"] is False
