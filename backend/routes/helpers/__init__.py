@@ -192,6 +192,7 @@ from .confirmations import (  # noqa: F401
     bestellung_der_ab_filter,
     ab_zur_bestellposition,
     ab_deckt_bestellung,
+    ab_mit_den_positionen,
     adopt_orphan_confirmation,
     ab_anlage_sperre,
     confirmations_for_quote,

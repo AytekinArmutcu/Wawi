@@ -75,15 +75,25 @@ async def find_confirmation_for_order(db, order: dict, projection: dict | None =
     if herrenlos:
         return herrenlos
     # Bestand vor 2026-11-26: eine AB aus dem Angebot, die die **erste**
-    # Bestellung uebernommen hat - die zweite fand sie nie. Gibt es zum Angebot
-    # genau eine AB **und traegt sie die Positionen dieser Bestellung**
-    # (`ab_deckt_bestellung`), ist sie die gesuchte. Eine AB nur einer anderen
-    # Bestellung (je Bestellung eine, Bestand) ist es nicht; bei mehreren wird
-    # nicht geraten.
-    alle = await db.order_confirmations.find({"sales_quote_id": quote_id}, proj).to_list(2)
-    if len(alle) == 1 and ab_deckt_bestellung(alle[0], order):
-        return alle[0]
-    return None
+    # Bestellung uebernommen hat - die zweite fand sie nie; oder zwei Teil-ABs
+    # (je Bestellung eine) und eine weitere Bestellung zu einer ihrer
+    # Positionen (Nachproduktion). Gesucht wird die AB, die **die Positionen
+    # dieser Bestellung traegt** (`ab_deckt_bestellung`), bei mehreren die
+    # aelteste (`ab_mit_den_positionen`). Eine AB nur anderer Positionen ist
+    # nie die gesuchte.
+    return await ab_mit_den_positionen(db, quote_id, order, proj)
+
+
+async def ab_mit_den_positionen(db, quote_id: str, order: dict, projection: dict | None = None):
+    """Unter allen ABs des Angebots die aelteste, die die Angebotspositionen
+    der Bestellung traegt - oder ``None``. Fuer Lesen
+    (`find_confirmation_for_order`) und Schreiben (`ab_anlage`) dieselbe
+    Regel."""
+    proj = projection if projection is not None else {"_id": 0}
+    alle = await db.order_confirmations.find({"sales_quote_id": quote_id}, proj).to_list(100)
+    deckend = [a for a in alle if ab_deckt_bestellung(a, order)]
+    deckend.sort(key=lambda a: str(a.get("created_at") or ""))
+    return deckend[0] if deckend else None
 
 
 def ab_deckt_bestellung(ab: dict, order: dict) -> bool:
@@ -103,32 +113,34 @@ def bestellung_der_ab_filter(order_id: str) -> dict:
 async def ab_zur_bestellposition(db, order: dict, item: dict, cache: dict | None = None):
     """Die AB fuer **eine Position** einer Bestellung.
 
-    Eine Sammelbestellung (§5.1c) buendelt Positionen mehrerer Angebote;
-    seit 2026-11-26 hat jedes Angebot seine eigene AB (`helpers/ab_anlage`).
-    Die Position fuehrt ihre Quellbestellung (``source_order_number``), deren
-    Angebot ist das der Position. Fuer jede andere Bestellung gilt
-    `find_confirmation_for_order`. ``cache`` haelt Quellbestellungen und ABs
-    ueber eine Schleife.
+    Eine Sammelbestellung (§5.1c) buendelt Positionen mehrerer Quellen; seit
+    2026-11-26 hat jede Quelle ihre AB (je Angebot eine, eine Quelle ohne
+    Angebot ihre eigene, `purchase._abs_bei_bestellt`), und jede traegt die
+    Quellbestellung in ``purchase_order_id`` oder ``purchase_order_ids``. Die
+    Position fuehrt ihre Quelle (``source_order_number``); gesucht wird die AB
+    **dieser Quelle**. Gibt es keine, nur eine AB, die direkt an der
+    Sammelbestellung haengt (``purchase_order_id``, Bestand) - nie die eines
+    anderen Angebots, also eines anderen Kunden. Fuer jede andere Bestellung
+    gilt `find_confirmation_for_order`. ``cache`` haelt Quellbestellungen und
+    ABs ueber eine Schleife.
     """
     cache = {} if cache is None else cache
     quelle = (item or {}).get("source_order_number") if isinstance(item, dict) else None
     if quelle and order.get("merged_from"):
         if ("q", quelle) not in cache:
-            src = await db.purchase_orders.find_one(
-                {"order_number": quelle}, {"_id": 0, "id": 1, "sales_quote_id": 1, "quote_id": 1})
-            cache[("q", quelle)] = src
-        src = cache[("q", quelle)]
-        quote_id = quote_id_of(src)
-        if quote_id and quote_id != quote_id_of(order):
-            schluessel = ("ab", quote_id)
-            if schluessel not in cache:
-                ids = [i for i in (order.get("id"), (src or {}).get("id")) if i]
-                cache[schluessel] = await db.order_confirmations.find_one(
-                    {"sales_quote_id": quote_id,
-                     "$or": [{"purchase_order_id": {"$in": ids}},
-                             {"purchase_order_ids": {"$in": ids}}]}, {"_id": 0})
-            if cache[schluessel]:
-                return cache[schluessel]
+            src = await db.purchase_orders.find_one({"order_number": quelle}, {"_id": 0, "id": 1})
+            ab = None
+            if src and src.get("id"):
+                ab = await db.order_confirmations.find_one(
+                    {"$or": [{"purchase_order_id": src["id"]},
+                             {"purchase_order_ids": src["id"]}]}, {"_id": 0})
+            cache[("q", quelle)] = ab
+        if cache[("q", quelle)]:
+            return cache[("q", quelle)]
+        if ("sammel",) not in cache:
+            cache[("sammel",)] = await db.order_confirmations.find_one(
+                {"purchase_order_id": order.get("id")}, {"_id": 0}) if order.get("id") else None
+        return cache[("sammel",)]
     if ("bestellung",) not in cache:
         cache[("bestellung",)] = await find_confirmation_for_order(db, order)
     return cache[("bestellung",)]

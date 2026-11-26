@@ -1851,10 +1851,16 @@ Drei Stellen schreiben nach `order_confirmations`:
   Vorher trug die AB aus „Bestellt“ nur die Positionen dieser Bestellung,
   die Notizen **der Bestellung** und keine Kundendaten; die aus „Angebot →
   AB“ auch abgewählte Positionen.
-- **Anhängen** – `ab_anhaengen`: gibt es zum Angebot schon eine AB
-  (`vorhandene_ab_des_angebots`: die, an der die Bestellung hängt, sonst die
-  herrenlose, sonst die älteste), kommt die Bestellung in
-  `purchase_order_ids`/`order_numbers`; eine herrenlose AB bekommt sie
+- **Anhängen** – `ab_anhaengen`: `vorhandene_ab_des_angebots` liefert
+  `(ab, art)`, und „Bestellt“ behandelt jede Art ausdrücklich:
+  `eigene` (die Bestellung hängt schon an ihr), `herrenlos` (die AB aus
+  „Angebot → AB“, **ohne Deckungsprüfung** übernommen – sie trägt das ganze
+  Angebot), `deckend` (unter allen ABs des Angebots die älteste, die die
+  Angebotspositionen dieser Bestellung trägt, `ab_mit_den_positionen`) –
+  angehängt; `keine_deckt` (Bestand, nur Teil-ABs anderer Bestellungen) –
+  die Bestellung bekommt ihre eigene (`_ab_aus_bestellung`); keine AB –
+  anlegen. Angehängt heißt: die Bestellung kommt in
+  `purchase_order_ids`/`order_numbers`, eine herrenlose AB bekommt sie
   zusätzlich als `purchase_order_id` (bedingt). Danach „Bestätigt“
   (`ab_bestaetigen`).
 - **Die AB nennt Positionen, deren Bestellung noch Entwurf ist** (auf dem Weg
@@ -1868,20 +1874,31 @@ Drei Stellen schreiben nach `order_confirmations`:
   für dessen AB und hängt die Sammelbestellung an jede;
   `purchase_order_id` ist dort die Quellbestellung des Angebots (der
   Unique-Index lässt je Bestellung nur eine AB zu). Wareneingang und „an die
-  Logistik geben“ ordnen jede Position der AB **ihres** Angebots zu
-  (`helpers.ab_zur_bestellposition`, über `source_order_number`). Vorher
-  entstand **eine** AB über das erste Angebot mit den Positionen aller Kunden.
+  Logistik geben“ ordnen jede Position der AB **ihrer Quelle** zu
+  (`helpers.ab_zur_bestellposition`: über `source_order_number` die AB, die
+  die Quellbestellung in `purchase_order_id`/`purchase_order_ids` trägt;
+  ohne sie nur eine AB direkt an der Sammelbestellung, Bestand – nie die
+  eines anderen Angebots). Eine **Quelle ohne Angebot** (etwa eine
+  Nachbestellung fürs Lager neben einer Kundenbestellung) bekommt ihre eigene
+  AB aus ihren Positionen, mit ihrem Kunden, an die Quellbestellung gebunden,
+  die Sammelbestellung in den Listen (`_ab_aus_bestellung` mit
+  Teilpositionen). **Mehrere Quellen desselben Angebots** (zwei
+  Nachproduktionen, zusammengeführt) hängen alle an der einen AB – sonst
+  fände der Wareneingang für die zweite keine. Eine Sammelbestellung **nur** aus Quellen ohne Angebot:
+  eine AB an der Sammelbestellung, wie bisher. Vorher entstand **eine** AB
+  über das erste Angebot mit den Positionen aller Kunden.
   **Offen:** die Verpackungspositionen einer Sammelbestellung tragen weiter den
   Kunden des Kopfs (der ersten Quelle) – das ist älter und eine eigene Frage.
 - **Bestand** bleibt: Angebote, die schon zwei ABs haben (je Bestellung eine),
   werden nicht zusammengeführt – verschickte Belege ändern sich nicht. Jede
-  Bestellung findet ihre alte AB zuerst; ein weiteres „Bestellt“ hängt sich an
-  die älteste – aber nur, wenn sie die Angebotspositionen dieser Bestellung
-  trägt (`ab_deckt_bestellung`). Eine alte AB nur über die Positionen einer
-  **anderen** Bestellung bekommt nichts angehängt; die Bestellung erhält wie
-  damals ihre eigene (`_ab_aus_bestellung`), sonst stünden ihre Positionen
-  ohne AB da. Dieselbe Bedingung gilt für den Rückfall „die einzige AB des
-  Angebots“ in `find_confirmation_for_order`.
+  Bestellung findet ihre alte AB zuerst; ein weiteres „Bestellt“ (etwa eine
+  Nachproduktion) hängt sich an die AB, die seine Angebotspositionen trägt
+  (`ab_deckt_bestellung`, bei mehreren die älteste) – keine dritte AB. Trägt
+  keine sie, erhält die Bestellung wie damals ihre eigene
+  (`_ab_aus_bestellung`), sonst stünden ihre Positionen ohne AB da.
+  `find_confirmation_for_order` liest denselben Fall genauso
+  (`ab_mit_den_positionen`), damit der Wareneingang der Nachproduktion ihre
+  AB findet.
   `python -m scripts.pruefe_abs_je_angebot` (liest nur) nennt Angebote mit
   mehreren ABs samt Rechnungen mit Fracht.
 

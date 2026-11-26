@@ -155,23 +155,50 @@ async def ab_anhaengen(db, ab: dict, bindung: dict, weitere: list | None = None)
     return await db.order_confirmations.find_one({"id": ab["id"]}, {"_id": 0})
 
 
-async def vorhandene_ab_des_angebots(db, quote_id: str, order_ids) -> dict | None:
-    """Die AB, an die „Bestellt“ eine Bestellung dieses Angebots haengt:
-    die, an der sie schon haengt (``purchase_order_id`` oder in
-    ``purchase_order_ids``), sonst die herrenlose, sonst die aelteste AB des
-    Angebots (Bestand mit zwei ABs: die erste)."""
-    ids = [i for i in order_ids if isinstance(i, str) and i]
+async def vorhandene_ab_des_angebots(db, quote_id: str, order_ids, positionen) -> tuple:
+    """Woran „Bestellt“ eine Bestellung dieses Angebots haengt: ``(ab, art)``.
+
+    ``art`` sagt, warum - der Aufrufer behandelt die Faelle ausdruecklich:
+
+    * ``"eigene"`` - die AB, an der die Bestellung schon haengt
+      (``purchase_order_id`` oder in ``purchase_order_ids``);
+    * ``"herrenlos"`` - die AB aus „Angebot -> AB“ ohne Bestellbezug; sie wird
+      **ohne Deckungspruefung** uebernommen (sie traegt das ganze Angebot, wie
+      frueher `adopt_orphan_confirmation`);
+    * ``"deckend"`` - unter allen ABs des Angebots die aelteste, die die
+      Angebotspositionen dieser Bestellung traegt (`ab_mit_den_positionen`;
+      eine AB je Angebot, oder Bestand mit Teil-ABs und eine Nachproduktion
+      zu einer ihrer Positionen);
+    * ``"keine_deckt"`` - es gibt ABs, aber keine traegt diese Positionen
+      (Bestand: je Bestellung eine Teil-AB) - ``ab`` ist ``None``;
+    * ``None`` - das Angebot hat noch gar keine AB.
+
+    ``positionen`` sind die Positionen der Bestellung zu **diesem** Angebot
+    (bei einer Sammelbestellung die der Quelle); ohne Positionen gilt die
+    aelteste AB (Rueckfall wie bisher).
+    """
+    from .confirmations import ab_mit_den_positionen
+
+    ids = [i for i in order_ids or [] if isinstance(i, str) and i]
     if ids:
         eigene = await db.order_confirmations.find_one(
             {"sales_quote_id": quote_id,
              "$or": [{"purchase_order_id": {"$in": ids}}, {"purchase_order_ids": {"$in": ids}}]},
             {"_id": 0})
         if eigene:
-            return eigene
+            return eigene, "eigene"
     herrenlos = await db.order_confirmations.find_one(
         {"sales_quote_id": quote_id, "purchase_order_id": _ORPHAN}, {"_id": 0})
     if herrenlos:
-        return herrenlos
-    aelteste = await db.order_confirmations.find(
+        return herrenlos, "herrenlos"
+    if positionen:
+        deckend = await ab_mit_den_positionen(db, quote_id, {"items": positionen})
+        if deckend:
+            return deckend, "deckend"
+    alle = await db.order_confirmations.find(
         {"sales_quote_id": quote_id}, {"_id": 0}).sort("created_at", 1).to_list(1)
-    return aelteste[0] if aelteste else None
+    if not alle:
+        return None, None
+    if positionen:
+        return None, "keine_deckt"
+    return alle[0], "deckend"

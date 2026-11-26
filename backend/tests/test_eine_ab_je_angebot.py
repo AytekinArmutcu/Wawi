@@ -413,3 +413,116 @@ def test_find_confirmation_nimmt_die_einzige_ab_nur_wenn_sie_die_positionen_trae
     fremde = {"id": "po3", "sales_quote_id": "q1", "items": [{"quote_position_number": 3}]}
     assert asyncio.run(find_confirmation_for_order(db, zweite))["id"] == "ab1"
     assert asyncio.run(find_confirmation_for_order(db, fremde)) is None
+
+
+@api
+def test_bestand_zwei_teil_abs_und_nachproduktion(daten):
+    """Bestand: zwei Teil-ABs (je Bestellung eine). Eine Nachproduktion zu
+    Position 2 haengt sich an die AB, die Position 2 traegt - keine dritte AB
+    (vorher verhinderte das `order_positions_already_confirmed`, nach der
+    ersten Fassung von 2026-11-26 entstand eine dritte)."""
+    from pymongo import MongoClient
+    angebot = _angebot(daten)
+    ids = _bestellungen(daten, angebot)
+    client = MongoClient(os.environ["MONGO_URL"])
+    db = client[os.environ.get("DB_NAME", "business_central")]
+    alt = []
+    try:
+        for n, oid in enumerate(ids, start=1):
+            bestellung = db.purchase_orders.find_one({"id": oid}, {"_id": 0})
+            dok = {"id": str(uuid.uuid4()), "confirmation_number": f"AB-ALT-{_LAUF}-N{n}",
+                   "purchase_order_id": oid, "order_number": bestellung["order_number"],
+                   "sales_quote_id": angebot["id"], "customer_id": angebot["customer_id"],
+                   "items": [dict(bestellung["items"][0])], "status": "confirmed",
+                   "created_at": datetime.now(timezone.utc)}
+            db.order_confirmations.insert_one(dict(dok))
+            db.purchase_orders.update_one({"id": oid}, {"$set": {"status": "ordered"}})
+            alt.append(dok)
+            daten.merken(f"/api/order-confirmations/{dok['id']}")
+    finally:
+        client.close()
+    neu = _ok(daten.s.post(f"{BASE_URL}/api/warehouse/incoming/reorder", timeout=TIMEOUT,
+                           json={"order_id": ids[1], "item_index": 0, "reorder_quantity": 2000}))
+    nachproduktion = neu["order"]["id"]
+    daten.merken(f"/api/purchase-orders/{nachproduktion}")
+    _ok(_bestellt(daten, nachproduktion))
+    abs_ = _abs(daten, angebot)
+    assert sorted(a["id"] for a in abs_) == sorted(a["id"] for a in alt), \
+        [a["confirmation_number"] for a in abs_]
+    zweite = daten.lesen(f"/api/order-confirmations/{alt[1]['id']}")
+    assert nachproduktion in zweite["purchase_order_ids"]
+    verpackung, _ = _wareneingang_und_fracht(daten, nachproduktion, angebot["customer_id"])
+    assert verpackung and all(p.get("order_confirmation_id") == alt[1]["id"] for p in verpackung)
+
+
+@api
+def test_gemischte_sammelbestellung_quelle_ohne_angebot(daten):
+    """Sammelbestellung aus einer Bestellung mit Angebot (Kunde A) und einer
+    ohne (Kunde B, Schnellanlage ohne Angebot): zwei ABs mit den richtigen
+    Kunden und Positionen; der Wareneingang ordnet jede Position ihrer AB zu -
+    die von B nie der AB von A."""
+    lieferant = daten.lieferant()
+    angebot = _angebot(daten, vks=(30.0,), lieferanten=[lieferant])
+    mit_angebot = _bestellungen(daten, angebot)[0]
+    kunde_b = daten.kunde()
+    artikel = daten.artikel()
+    ohne = _ok(daten.s.post(f"{BASE_URL}/api/purchase-orders/quick-create", timeout=TIMEOUT, json={
+        "customer_id": kunde_b["id"], "supplier_id": lieferant["id"], "status_target": "draft",
+        "create_sales_quote": False,
+        "items": [{"article_id": artikel["id"], "article_name": artikel["name"], "quantity": 3000,
+                   "purchase_price_per_1000": 12.0, "width": 100, "length": 200}]}))
+    daten.merken(f"/api/purchase-orders/{ohne['order_id']}")
+    assert not ohne.get("sales_quote_id")
+    sammel = _ok(daten.s.post(f"{BASE_URL}/api/purchase-orders/combine", timeout=TIMEOUT,
+                              json={"order_ids": [mit_angebot, ohne["order_id"]]}))
+    sid = sammel.get("id") or sammel.get("order_id")
+    daten.merken(f"/api/purchase-orders/{sid}")
+    _ok(_bestellt(daten, sid))
+
+    alle = _ok(daten.s.get(f"{BASE_URL}/api/order-confirmations", params={"limit": 2000},
+                           timeout=TIMEOUT))
+    abs_ = [a for a in alle if sid in (a.get("purchase_order_ids") or [])]
+    for ab in abs_:
+        daten.merken(f"/api/order-confirmations/{ab['id']}")
+    je_kunde = {a["customer_id"]: daten.lesen(f"/api/order-confirmations/{a['id']}") for a in abs_}
+    assert set(je_kunde) == {angebot["customer_id"], kunde_b["id"]}, je_kunde.keys()
+    ab_a, ab_b = je_kunde[angebot["customer_id"]], je_kunde[kunde_b["id"]]
+    assert ab_a["sales_quote_id"] == angebot["id"] and ab_a["purchase_order_id"] == mit_angebot
+    assert not ab_b.get("sales_quote_id") and ab_b["purchase_order_id"] == ohne["order_id"]
+    assert [i.get("article_id") for i in ab_b["items"]] == [artikel["id"]]
+
+    verpackung, _ = _wareneingang_und_fracht(daten, sid, angebot["customer_id"])
+    zuordnung = {p.get("article_id"): p.get("order_confirmation_id") for p in verpackung}
+    assert zuordnung[artikel["id"]] == ab_b["id"]
+    assert set(zuordnung.values()) == {ab_a["id"], ab_b["id"]}
+
+
+@api
+def test_sammelbestellung_zwei_quellen_desselben_angebots(daten):
+    """Zwei Nachproduktionen desselben Angebots, zur Sammelbestellung
+    zusammengefuehrt, „Bestellt“: es bleibt bei der einen AB, **beide**
+    Quellen und die Sammelbestellung haengen an ihr, und der Wareneingang
+    ordnet beide Positionen dieser AB zu (die zweite Quelle blieb sonst ohne)."""
+    lieferant = daten.lieferant()
+    angebot = _angebot(daten, lieferanten=[lieferant, lieferant])
+    (bestellung,) = _bestellungen(daten, angebot)
+    _ok(_bestellt(daten, bestellung))
+    (ab,) = _abs(daten, angebot)
+    quellen = []
+    for index in (0, 1):
+        neu = _ok(daten.s.post(f"{BASE_URL}/api/warehouse/incoming/reorder", timeout=TIMEOUT,
+                               json={"order_id": bestellung, "item_index": index,
+                                     "reorder_quantity": 2000}))
+        quellen.append(neu["order"]["id"])
+        daten.merken(f"/api/purchase-orders/{neu['order']['id']}")
+    sammel = _ok(daten.s.post(f"{BASE_URL}/api/purchase-orders/combine", timeout=TIMEOUT,
+                              json={"order_ids": quellen}))
+    sid = sammel.get("id") or sammel.get("order_id")
+    daten.merken(f"/api/purchase-orders/{sid}")
+    _ok(_bestellt(daten, sid))
+    assert [a["id"] for a in _abs(daten, angebot)] == [ab["id"]]
+    danach = daten.lesen(f"/api/order-confirmations/{ab['id']}")
+    assert {sid, *quellen} <= set(danach["purchase_order_ids"])
+    verpackung, _ = _wareneingang_und_fracht(daten, sid, angebot["customer_id"])
+    assert len(verpackung) == 2
+    assert all(p.get("order_confirmation_id") == ab["id"] for p in verpackung)

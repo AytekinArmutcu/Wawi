@@ -43,7 +43,7 @@ from .helpers import (
     load_cliche_multipliers, belegfracht, adopt_inline_attachments,
     resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
-    inline_pdf, bestellung_der_ab_filter, ab_deckt_bestellung,
+    inline_pdf, bestellung_der_ab_filter,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
     loese_sammelbeleg_auf, BESTELLUNG_RUECKFALL,
     bewahre_serverfelder, positionsnotizen_pruefen,
@@ -300,20 +300,29 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
 async def _abs_bei_bestellt(db, order: dict, angebote: list, current_user) -> list:
     """Die AB(s) zu einer Bestellung, die eben "Bestellt" wurde (CLAUDE.md 5.5e).
 
-    **Eine AB je Angebot** (seit 2026-11-26, Entscheidung des Betreibers):
+    **Eine AB je Angebot** (seit 2026-11-26, Entscheidung des Betreibers).
+    Je Angebot hinter der Bestellung (`angebote_der_bestellung` - bei einer
+    Sammelbestellung alle, jeder Kunde behaelt seine eigene AB) entscheidet
+    `vorhandene_ab_des_angebots`:
 
-    * Je Angebot hinter der Bestellung (`angebote_der_bestellung` - bei einer
-      Sammelbestellung alle, jeder Kunde behaelt seine eigene AB): gibt es
-      schon eine AB (an dieser Bestellung, herrenlos aus "Angebot -> AB" oder
-      an einer anderen Bestellung desselben Angebots), wird die Bestellung
-      **angehaengt** (`ab_anhaengen`) und die AB "Bestaetigt"; sonst wird sie
-      **angelegt** - ueber alle freigegebenen Positionen des Angebots
-      (`ab_aus_angebot`, dieselbe Fassung wie `convert-to-confirmation`).
-    * Bei einer Sammelbestellung bindet ``purchase_order_id`` die AB an die
-      Quellbestellung ihres Angebots (der Unique-Index erlaubt je Bestellung
-      eine AB), die Sammelbestellung steht in ``purchase_order_ids``.
-    * Ohne Angebot (oder ohne auffindbares Angebotsdokument) wie bisher: je
-      Bestellung eine AB aus deren Positionen (`_ab_aus_bestellung`).
+    * ``eigene`` - die Bestellung haengt schon an einer AB: bleibt, "Bestaetigt";
+    * ``herrenlos`` - die AB aus "Angebot -> AB": **anhaengen ohne
+      Deckungspruefung** (sie traegt das ganze Angebot);
+    * ``deckend`` - eine AB des Angebots traegt die Positionen dieser
+      Bestellung (eine AB je Angebot; Bestand mit Teil-ABs und eine
+      Nachproduktion): anhaengen;
+    * ``keine_deckt`` - Bestand, nur Teil-ABs anderer Bestellungen: diese
+      Bestellung bekommt wie damals ihre eigene (`_ab_aus_bestellung`), sonst
+      stuenden ihre Positionen ohne AB da;
+    * noch keine AB: **anlegen** ueber alle freigegebenen Positionen des
+      Angebots (`ab_aus_angebot`, dieselbe Fassung wie `convert-to-confirmation`).
+
+    Bei einer Sammelbestellung bindet ``purchase_order_id`` die AB an die
+    Quellbestellung (der Unique-Index erlaubt je Bestellung eine AB), die
+    Sammelbestellung steht in ``purchase_order_ids``. Eine **Quelle ohne
+    Angebot** bekommt ihre eigene AB aus ihren Positionen, mit ihrem Kunden,
+    in derselben Form. Eine Bestellung ganz ohne Angebot: eine AB an ihr, wie
+    bisher.
 
     Laeuft unter `ab_anlage_sperre` je Angebot (der Aufrufer); vier
     gleichzeitige "Bestellt" - auch verschiedener Bestellungen desselben
@@ -324,96 +333,117 @@ async def _abs_bei_bestellt(db, order: dict, angebote: list, current_user) -> li
     quellen = []
     if order.get("merged_from"):
         quellen = await db.purchase_orders.find(
-            {"order_number": {"$in": list(order["merged_from"])}},
-            {"_id": 0, "id": 1, "order_number": 1, "sales_quote_id": 1, "quote_id": 1},
+            {"order_number": {"$in": list(order["merged_from"])}}, {"_id": 0},
         ).to_list(len(order["merged_from"]))
+
+    def teil(*teilquellen):
+        """Die Bestellung, soweit sie zu diesen Quellen gehoert - als die
+        erste Quelle mit den Positionen aller."""
+        nummern = {q.get("order_number") for q in teilquellen}
+        positionen = [it for it in order.get("items") or [] if isinstance(it, dict)
+                      and it.get("source_order_number") in nummern]
+        return {**teilquellen[0], "items": positionen}
+
     ergebnis = []
     for angebots_id in angebote:
-        quelle = next((q for q in quellen if quote_id_of(q) == angebots_id), None)
+        # Mehrere Quellen desselben Angebots (zwei Nachproduktionen, zur
+        # Sammelbestellung zusammengefuehrt): **alle** haengen an der einen AB,
+        # sonst faende der Wareneingang fuer die Positionen der zweiten keine
+        # (`ab_zur_bestellposition` sucht ueber die Quellbestellung).
+        eigene_quellen = [q for q in quellen if quote_id_of(q) == angebots_id]
+        quelle = eigene_quellen[0] if eigene_quellen else None
         bindung = quelle or order
-        weitere = [order] if quelle else []
-        eigene_ids = [order.get("id"), (quelle or {}).get("id")]
-        ab = await vorhandene_ab_des_angebots(db, angebots_id, eigene_ids)
-        haengt_schon = ab and (ab.get("purchase_order_id") in eigene_ids
-                               or set(ab.get("purchase_order_ids") or []) & set(eigene_ids))
-        if ab and not haengt_schon:
-            # Bestand vor 2026-11-26: eine AB nur ueber die Positionen einer
-            # **anderen** Bestellung (je Bestellung eine). Traegt sie die
-            # Positionen dieser nicht, bekommt diese wie damals ihre eigene -
-            # anhaengen liesse ihre Positionen ohne AB (Rechnung ohne Preis).
-            positionen = [it for it in order.get("items") or [] if isinstance(it, dict)
-                          and (not quelle
-                               or it.get("source_order_number") == quelle.get("order_number"))]
-            if positionen and not ab_deckt_bestellung(ab, {"items": positionen}):
-                ergebnis.append(await _ab_aus_bestellung(db, order, current_user))
-                continue
-        if ab:
+        weitere = [*eigene_quellen[1:], order] if quelle else []
+        basis = teil(*eigene_quellen) if quelle else order
+        eigene_ids = [i for i in (order.get("id"), *(q.get("id") for q in eigene_quellen)) if i]
+        ab, art = await vorhandene_ab_des_angebots(
+            db, angebots_id, eigene_ids,
+            [it for it in basis.get("items") or [] if isinstance(it, dict)])
+        if art == "keine_deckt":
+            ergebnis.append(await _ab_aus_bestellung(db, basis, current_user, weitere=weitere))
+            continue
+        if art in ("eigene", "herrenlos", "deckend"):
             ab = await ab_anhaengen(db, ab, bindung, weitere)
             await ab_bestaetigen(db, ab.get("id"))
-        else:
-            angebot = await db.sales_quotes.find_one({"id": angebots_id}, {"_id": 0})
-            if not angebot:
-                ergebnis.append(await _ab_aus_bestellung(db, order, current_user))
-                continue
-            ab = await ab_aus_angebot(db, angebot, current_user.id, status="confirmed",
-                                      bindung=bindung, weitere=weitere)
-        ergebnis.append(ab)
+            ergebnis.append(ab)
+            continue
+        angebot = await db.sales_quotes.find_one({"id": angebots_id}, {"_id": 0})
+        if not angebot:
+            ergebnis.append(await _ab_aus_bestellung(db, basis, current_user, weitere=weitere))
+            continue
+        ergebnis.append(await ab_aus_angebot(db, angebot, current_user.id, status="confirmed",
+                                             bindung=bindung, weitere=weitere))
+    # Quellen ohne Angebot (gemischte Sammelbestellung): je Quelle ihre AB.
+    for quelle in quellen:
+        if not quote_id_of(quelle):
+            ergebnis.append(await _ab_aus_bestellung(db, teil(quelle), current_user,
+                                                     weitere=[order]))
     return ergebnis
 
 
-async def _ab_aus_bestellung(db, order: dict, current_user):
-    """Die AB einer Bestellung **ohne** Angebot (Fassung bis 2026-11-26, fuer
-    diesen Fall unveraendert): die vorhandene der Bestellung, sonst eine neue
-    aus deren Positionen (Preise wenn moeglich aus dem Angebot,
-    `resolve_confirmation_items`)."""
-    order_id = order["id"]
+async def _ab_aus_bestellung(db, basis: dict, current_user, *, weitere=()):
+    """Die AB **einer Bestellung aus ihren Positionen** (Fassung bis
+    2026-11-26): fuer eine Bestellung ohne Angebot, eine Quelle ohne Angebot
+    in einer Sammelbestellung und Bestand mit Teil-ABs.
+
+    ``basis`` ist die Bestellung, an die die AB gebunden wird
+    (``purchase_order_id``), mit den Positionen, die sie traegt - bei einer
+    Quelle die Quellbestellung mit ihren Positionen der Sammelbestellung;
+    ``weitere`` (die Sammelbestellung) kommen in die Listen. Haengt an
+    ``basis`` schon eine AB, bleibt sie (bestaetigt, ``weitere`` angehaengt).
+    Preise wenn moeglich aus dem Angebot (`resolve_confirmation_items`)."""
+    order_id = basis["id"]
     vorhanden = await db.order_confirmations.find_one({"purchase_order_id": order_id}, {"_id": 0})
     if vorhanden:
+        if weitere:
+            vorhanden = await ab_anhaengen(db, vorhanden, basis, list(weitere))
         await ab_bestaetigen(db, vorhanden.get("id"))
         return vorhanden
     from .helpers import generate_confirmation_number
     conf_number = await generate_confirmation_number()
-    items, from_quote = await resolve_confirmation_items(db, order)
+    items, from_quote = await resolve_confirmation_items(db, basis)
     cliche_multipliers = await load_cliche_multipliers(db)
     # Die AB geht an den Kunden — der Steuerfall haengt an ihm (AUDIT.md #17).
-    ab_kunde = await steuer_kunde(db, order.get("customer_id"))
+    ab_kunde = await steuer_kunde(db, basis.get("customer_id"))
     if from_quote:
         subtotal, tax_amount, total_amount = recalculate_totals(
             items, quote_status="approved", cliche_multipliers=cliche_multipliers,
             customer=ab_kunde,
-            transport_costs=await belegfracht(db, {**order, "items": items}, bestaetigt=True))
+            transport_costs=await belegfracht(db, {**basis, "items": items}, bestaetigt=True))
     else:
         # Ohne Angebot traegt die AB die Positionen der Bestellung - netto
         # also deren Summe.
         subtotal = bestellsumme(items, cliche_multipliers)
         tax_amount = round(subtotal * steuersatz(ab_kunde), 2)
         total_amount = round(subtotal + tax_amount, 2)
+    bestellungen = [basis, *[w for w in weitere if isinstance(w, dict) and w.get("id")]]
     confirmation = {
         "id": str(uuid.uuid4()),
         "confirmation_number": conf_number,
         "purchase_order_id": order_id,
-        "order_number": order.get("order_number"),
-        "purchase_order_ids": [order_id],
-        "order_numbers": [n for n in [order.get("order_number")] if n],
-        "project_number": order.get("project_number"),
-        "sales_quote_id": quote_id_of(order),
-        "quote_number": order.get("quote_number"),
-        "customer_id": order.get("customer_id"),
-        "customer_name": order.get("customer_name"),
+        "order_number": basis.get("order_number"),
+        "purchase_order_ids": list(dict.fromkeys(b["id"] for b in bestellungen)),
+        "order_numbers": list(dict.fromkeys(b.get("order_number") for b in bestellungen
+                                            if b.get("order_number"))),
+        "project_number": basis.get("project_number"),
+        "sales_quote_id": quote_id_of(basis),
+        "quote_number": basis.get("quote_number"),
+        "customer_id": basis.get("customer_id"),
+        "customer_name": basis.get("customer_name"),
         "items": items,
         "subtotal": subtotal,
         "tax_amount": tax_amount,
         "total_amount": total_amount,
-        "transport_costs": order.get("transport_costs"),
-        "transport_provider": order.get("transport_provider"),
-        "transport_calculation_data": order.get("transport_calculation_data"),
-        "notes": order.get("notes"),
-        "internal_notes": order.get("internal_notes"),
+        "transport_costs": basis.get("transport_costs"),
+        "transport_provider": basis.get("transport_provider"),
+        "transport_calculation_data": basis.get("transport_calculation_data"),
+        "notes": basis.get("notes"),
+        "internal_notes": basis.get("internal_notes"),
         "status": "confirmed",
         "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id,
         # Ohne Angebot der Anlegende (CLAUDE.md 5.11).
-        "seller_id": await verkaeufer_fuer_ab(db, quote_id_of(order), current_user.id),
+        "seller_id": await verkaeufer_fuer_ab(db, quote_id_of(basis), current_user.id),
     }
     try:
         await db.order_confirmations.insert_one(confirmation)
