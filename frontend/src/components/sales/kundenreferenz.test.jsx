@@ -264,3 +264,33 @@ describe('Laufzettel – Vorbelegung aus dem Angebot', () => {
     await waitFor(() => expect(referenz()).toHaveValue('LZ 1'));
   });
 });
+
+describe('Schnellanlage – Ansprechpartner', () => {
+  it('Rumpf: Kontakt nur mit Name, Funktion vorbelegt', () => {
+    expect(schnellanlageRumpf('Neu', {}, { first_name: ' Petra ', email: 'p@x.de' })).toEqual({
+      rumpf: { company: 'Neu', contact: { first_name: 'Petra', last_name: '', function: 'buyer', email: 'p@x.de', phone: null } },
+    });
+    expect(schnellanlageRumpf('Neu', {}, { email: 'p@x.de' }).fehler).toMatch(/einen Namen/);
+    expect(schnellanlageRumpf('Neu', {}, { function: 'other' })).toEqual({ rumpf: { company: 'Neu' } });
+  });
+
+  it('der Dialog schickt Name, Funktion, E-Mail und Telefon', async () => {
+    const neu = { id: 'k-neu', company: 'Neu GmbH', customer_number: 'INT-2' };
+    const apiClient = { post: vi.fn(() => Promise.resolve({ data: neu })) };
+    const onCreated = vi.fn();
+    render(<InteressentSchnellanlage open firma="Neu GmbH" apiClient={apiClient} toast={vi.fn()}
+      onClose={vi.fn()} onCreated={onCreated} />);
+    expect(screen.getByTestId('schnellanlage-funktion')).toHaveValue('buyer');
+    fireEvent.change(screen.getByTestId('schnellanlage-vorname'), { target: { value: 'Petra' } });
+    fireEvent.change(screen.getByTestId('schnellanlage-nachname'), { target: { value: 'Probe' } });
+    fireEvent.change(screen.getByTestId('schnellanlage-email'), { target: { value: 'petra@x.de' } });
+    fireEvent.change(screen.getByTestId('schnellanlage-telefon'), { target: { value: '0221' } });
+    fireEvent.change(screen.getByTestId('schnellanlage-funktion'), { target: { value: 'managing_director' } });
+    fireEvent.click(screen.getByTestId('schnellanlage-anlegen'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(neu));
+    expect(apiClient.post).toHaveBeenCalledWith('/customers/quick-create', {
+      company: 'Neu GmbH',
+      contact: { first_name: 'Petra', last_name: 'Probe', function: 'managing_director', email: 'petra@x.de', phone: '0221' },
+    });
+  });
+});

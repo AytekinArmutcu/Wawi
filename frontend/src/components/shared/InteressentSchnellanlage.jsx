@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Loader2 } from 'lucide-react';
+import { CONTACT_FUNCTIONS } from './contactLabels';
 
 /**
  * Schnellanlage eines Interessenten aus der Kundensuche von Verkaufsanfrage
@@ -13,36 +14,59 @@ import { Loader2 } from 'lucide-react';
  * prüft dasselbe über `DeliveryAddressCreate` (422) und speichert sie als
  * `billing_address`. Ohne Anschrift geht der Aufruf wie bisher nur mit dem
  * Namen raus.
+ *
+ * Optional ein Ansprechpartner (seit 2026-11-26): Vorname, Nachname, E-Mail,
+ * Telefon, Funktion (Vorgabe „Einkäufer“ – wer bei einem Interessenten anfragt,
+ * kauft meist ein). Er entsteht nur mit mindestens einem Namen; der Server
+ * prüft ihn über `ContactPersonCreate` und schreibt den Namen zusätzlich an
+ * den Kunden („z.Hd.“ auf dem Angebot).
  */
 
 const LEER = { street: '', postal_code: '', city: '', country: 'Deutschland' };
+export const KONTAKT_LEER = { first_name: '', last_name: '', email: '', phone: '', function: 'buyer' };
 
-export function schnellanlageRumpf(firma, anschrift) {
+const getrimmt = (objekt) =>
+  Object.fromEntries(Object.entries(objekt).map(([k, v]) => [k, (v || '').trim()]));
+
+export function schnellanlageRumpf(firma, anschrift, kontakt = {}) {
   const company = (firma || '').trim();
   if (!company) return { fehler: 'Firmenname erforderlich' };
-  const a = Object.fromEntries(Object.entries({ ...LEER, ...anschrift }).map(([k, v]) => [k, (v || '').trim()]));
-  const angegeben = a.street || a.postal_code || a.city;
-  if (!angegeben) return { rumpf: { company } };
-  if (!a.street || !a.postal_code || !a.city) {
-    return { fehler: 'Für die Anschrift bitte Straße, PLZ und Ort angeben – oder alle drei leer lassen.' };
+  const rumpf = { company };
+  const a = getrimmt({ ...LEER, ...anschrift });
+  if (a.street || a.postal_code || a.city) {
+    if (!a.street || !a.postal_code || !a.city) {
+      return { fehler: 'Für die Anschrift bitte Straße, PLZ und Ort angeben – oder alle drei leer lassen.' };
+    }
+    rumpf.billing_address = { ...a, country: a.country || 'Deutschland' };
   }
-  return { rumpf: { company, billing_address: { ...a, country: a.country || 'Deutschland' } } };
+  const k = getrimmt({ ...KONTAKT_LEER, ...kontakt });
+  if (k.first_name || k.last_name) {
+    rumpf.contact = {
+      first_name: k.first_name, last_name: k.last_name, function: k.function || 'buyer',
+      email: k.email || null, phone: k.phone || null,
+    };
+  } else if (k.email || k.phone) {
+    return { fehler: 'Für den Ansprechpartner bitte einen Namen angeben – oder E-Mail und Telefon leer lassen.' };
+  }
+  return { rumpf };
 }
 
 export default function InteressentSchnellanlage({ open, firma, apiClient, toast, onClose, onCreated }) {
   const [name, setName] = useState(firma || '');
   const [anschrift, setAnschrift] = useState(LEER);
+  const [kontakt, setKontakt] = useState(KONTAKT_LEER);
   const [fehler, setFehler] = useState('');
   const [speichert, setSpeichert] = useState(false);
 
   useEffect(() => {
-    if (open) { setName(firma || ''); setAnschrift(LEER); setFehler(''); }
+    if (open) { setName(firma || ''); setAnschrift(LEER); setKontakt(KONTAKT_LEER); setFehler(''); }
   }, [open, firma]);
 
   const feld = (key) => (e) => setAnschrift(prev => ({ ...prev, [key]: e.target.value }));
+  const kontaktFeld = (key) => (e) => setKontakt(prev => ({ ...prev, [key]: e.target.value }));
 
   const anlegen = async () => {
-    const { rumpf, fehler: f } = schnellanlageRumpf(name, anschrift);
+    const { rumpf, fehler: f } = schnellanlageRumpf(name, anschrift, kontakt);
     if (f) { setFehler(f); return; }
     setSpeichert(true);
     try {
@@ -59,7 +83,7 @@ export default function InteressentSchnellanlage({ open, firma, apiClient, toast
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="sm:max-w-md" data-testid="interessent-schnellanlage">
+      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto" data-testid="interessent-schnellanlage">
         <DialogHeader>
           <DialogTitle>Interessent anlegen</DialogTitle>
           <DialogDescription>
@@ -93,6 +117,36 @@ export default function InteressentSchnellanlage({ open, firma, apiClient, toast
             <label className="form-label">Land</label>
             <Input className="form-input w-full" value={anschrift.country} onChange={feld('country')}
               data-testid="schnellanlage-land" />
+          </div>
+          <p className="text-sm font-medium text-gray-700 pt-1">Ansprechpartner (optional)</p>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="form-label">Vorname</label>
+              <Input className="form-input w-full" value={kontakt.first_name} onChange={kontaktFeld('first_name')}
+                data-testid="schnellanlage-vorname" />
+            </div>
+            <div>
+              <label className="form-label">Nachname</label>
+              <Input className="form-input w-full" value={kontakt.last_name} onChange={kontaktFeld('last_name')}
+                data-testid="schnellanlage-nachname" />
+            </div>
+            <div>
+              <label className="form-label">E-Mail</label>
+              <Input type="email" className="form-input w-full" value={kontakt.email} onChange={kontaktFeld('email')}
+                data-testid="schnellanlage-email" />
+            </div>
+            <div>
+              <label className="form-label">Telefon</label>
+              <Input className="form-input w-full" value={kontakt.phone} onChange={kontaktFeld('phone')}
+                data-testid="schnellanlage-telefon" />
+            </div>
+          </div>
+          <div>
+            <label className="form-label">Funktion</label>
+            <select className="form-input w-full" value={kontakt.function} onChange={kontaktFeld('function')}
+              data-testid="schnellanlage-funktion">
+              {CONTACT_FUNCTIONS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+            </select>
           </div>
           {fehler && <p className="text-sm text-red-600" data-testid="schnellanlage-fehler">{fehler}</p>}
         </div>

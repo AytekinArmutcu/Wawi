@@ -222,11 +222,12 @@ from .versand import (  # noqa: F401
     VERSAND_HEBT, domain_von, empfaenger_liste, erlaubte_adressen, herkunft_von,
     markiere_versendet, protokoll,
     protokolliere, protokolliere_viele, pruefe_empfaenger,
+    absender_des_nutzers, absender_anzeige,
     pruefe_empfaenger_liste, vorschau_empfaenger,
 )
 
 from .laufzettel import (  # noqa: F401
-    angebots_id, laufzettel_der_position, laufzettel_der_positionen,
+    angebots_id, kundenreferenz, laufzettel_der_position, laufzettel_der_positionen,
     laufzettel_zu_angebot, laufzettel_zu_beleg, rechnungsangaben,
 )
 

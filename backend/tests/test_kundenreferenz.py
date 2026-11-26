@@ -391,3 +391,101 @@ def test_schnellanlage_ohne_anschrift_wie_bisher(daten):
     assert kunde["billing_address"] is None
     assert kunde["customer_type"] == "interessent"
     assert _schnell(daten, company="   ").status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Rechnung und Lieferschein: Laufzettel, sonst Angebot (seit 2026-11-26)
+# ---------------------------------------------------------------------------
+
+FAELLE = {
+    "laufzettel": (_ref("RGANG"), _ref("RGLZ"), _ref("RGLZ")),   # Laufzettel gewinnt
+    "angebot": (_ref("RGNURANG"), None, _ref("RGNURANG")),       # ohne Laufzettel: Angebot
+    "keine": (None, None, ""),                                     # ohne beides: leer
+}
+
+
+@pytest.fixture(scope="module", params=list(FAELLE))
+def kette(request, daten):
+    angebot_ref, lz_ref, erwartet = FAELLE[request.param]
+    _, position = _lieferant_und_position(daten, purchase_price_per_1000=80.0)
+    angebot = daten.angebot(positionen=[position],
+                            **({"customer_reference": angebot_ref} if angebot_ref else {}))
+    laufzettel = {"customer_reference": lz_ref} if lz_ref else None
+    k = daten.lieferkette(angebot=daten.lesen(f"/api/sales-quotes/{angebot['id']}"),
+                          laufzettel=laufzettel)
+    k["erwartet"] = erwartet
+    return k
+
+
+@api
+@pytest.mark.parametrize("art", ["delivery-note", "order-confirmation"])
+def test_rechnungs_vorbelegung(daten, kette, art):
+    beleg_id = kette["lieferschein_id"] if art == "delivery-note" else kette["ab"]["id"]
+    data = daten.lesen(f"/api/invoices/prefill-from-{art}/{beleg_id}")
+    assert data["internal_reference"] == kette["erwartet"]
+
+
+@api
+def test_lieferschein(daten, kette):
+    text = _pdf_text(daten, f"/api/delivery-notes/{kette['lieferschein_id']}/pdf")
+    if kette["erwartet"]:
+        assert f"Referenz:{kette['erwartet']}" in text, text[:600]
+    else:
+        assert "RGANG" not in text and "RGLZ" not in text and "RGNURANG" not in text
+
+
+@api
+def test_automatische_rechnung(daten, kette):
+    fracht_id = kette["fracht"]["id"]
+    for status in ("packed", "labeled", "ready", "picked_up"):
+        r = daten.s.put(f"{BASE_URL}/api/warehouse/outgoing/update-status", timeout=TIMEOUT,
+                        json={"freight_id": fracht_id, "new_status": status})
+        assert r.status_code == 200, f"{status}: {r.text}"
+    r = daten.s.get(f"{BASE_URL}/api/invoices", params={"q": kette["kunde"]["company"]},
+                    timeout=TIMEOUT)
+    rechnung = next(i for i in r.json() if i.get("freight_id") == fracht_id)
+    daten.merken(f"/api/invoices/{rechnung['id']}")
+    assert (rechnung.get("internal_reference") or "") == kette["erwartet"]
+
+
+# ---------------------------------------------------------------------------
+# Schnellanlage mit Ansprechpartner (seit 2026-11-26)
+# ---------------------------------------------------------------------------
+
+@api
+def test_schnellanlage_mit_ansprechpartner_zhd_auf_dem_angebot(daten):
+    kunde = _ok(_schnell(daten, company=f"TEST_Kundenref Kontakt {_LAUF}", contact={
+        "first_name": " Petra ", "last_name": f"Probe{_LAUF}", "function": "buyer",
+        "email": "petra@kontakt-test.example.com", "phone": "0221 123"}))
+    daten.merken(f"/api/customers/{kunde['id']}")
+    gelesen = daten.lesen(f"/api/customers/{kunde['id']}")
+    assert (gelesen["first_name"], gelesen["last_name"]) == ("Petra", f"Probe{_LAUF}")
+    [kontakt] = gelesen["contacts"]
+    assert (kontakt["first_name"], kontakt["function"], kontakt["email"], kontakt["phone"],
+            kontakt["is_primary"]) == ("Petra", "buyer", "petra@kontakt-test.example.com",
+                                       "0221 123", True)
+    angebot = daten.angebot(kunde=gelesen)
+    text = _pdf_text(daten, f"/api/sales-quotes/{angebot['id']}/pdf")
+    assert f"z.Hd.PetraProbe{_LAUF}" in text, text[:500]
+
+
+@api
+def test_schnellanlage_nur_ein_name_reicht(daten):
+    kunde = _ok(_schnell(daten, company=f"TEST_Kundenref Nachname {uuid.uuid4().hex[:6]}",
+                         contact={"first_name": "", "last_name": "Nurnach", "function": "other"}))
+    daten.merken(f"/api/customers/{kunde['id']}")
+    assert [k["last_name"] for k in kunde["contacts"]] == ["Nurnach"]
+
+
+@api
+@pytest.mark.parametrize("kontakt", [
+    {"first_name": "", "last_name": "  ", "function": "buyer"},           # kein Name
+    {"first_name": "A", "last_name": "B", "function": "chef"},             # Funktion unbekannt
+    {"first_name": "A", "last_name": "B"},                                  # Funktion fehlt
+    {"first_name": "A", "last_name": "B", "function": "buyer", "email": "keine-adresse"},
+])
+def test_schnellanlage_ansprechpartner_unsinn_ist_422(daten, kontakt):
+    r = _schnell(daten, company=f"TEST_Kundenref Unsinn {uuid.uuid4().hex[:6]}", contact=kontakt)
+    if r.status_code in (200, 201):
+        daten.merken(f"/api/customers/{r.json()['id']}")
+    assert r.status_code == 422, r.text

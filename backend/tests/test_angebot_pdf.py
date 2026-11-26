@@ -520,9 +520,9 @@ def _kombis(*werte):
 
 
 @pytest.mark.parametrize("werte,frei", [
-    ((900, 1000), True),        # jede angebotene Menge erreicht die Grenze
+    ((900, 1000), True),        # auch die kleinste Menge erreicht die Grenze
     ((899.99, 899.99), False),  # keine
-    ((500, 1000), False),       # gemischt: unfrei
+    ((500, 1000), False),       # die kleinste nicht: unfrei (unguenstigster Fall)
 ])
 def test_liefertext_nach_den_angebotenen_mengen(werte, frei):
     text = _text(_html(_angebot(_pos(**STAFFELN), transport_calculation_data=_kombis(*werte))))
@@ -554,16 +554,44 @@ def test_liefertext_ohne_transportkalkulation_aus_den_positionen():
 
 
 def test_liefertext_mehrere_positionen_abgewaehlt_freigegeben():
-    gross = _pos(quantity=10000, price_per_1000=95.0)
-    klein = _pos(position_number=2, article_name="Klein", quantity=1000, price_per_1000=10.0)
-    assert UNFREI_DE in _text(_html(_angebot(gross, klein)))
-    assert FREI_DE in _text(_html(_angebot(gross, {**klein, "approved": False})))
+    """Es zaehlt die Summe des Angebots (seit 2026-11-26 nachgeschaerft)."""
+    gross = _pos(quantity=10000, price_per_1000=85.0)                                  # 850 €
+    klein = _pos(position_number=2, article_name="Klein", quantity=1000, price_per_1000=60.0)  # 60 €
+    assert FREI_DE in _text(_html(_angebot(gross, klein)))                    # 910 €
+    assert UNFREI_DE in _text(_html(_angebot(gross, {**klein, "approved": False})))  # 850 €
     # Nach der Freigabe zaehlt die freigegebene Menge: 10.000 frei, 5.000 nicht
     staffel = _pos(quantity=10000, price_per_1000=95.0, staffed_prices=[{"quantity": 5000}])
     assert FREI_DE in _text(_html(_angebot({**staffel, "selected_quantity": 10000})))
     assert UNFREI_DE in _text(_html(_angebot({**staffel, "selected_quantity": 5000})))
     # Lagerware zaehlt wie jede Position
-    assert UNFREI_DE in _text(_html(_angebot(gross, {**klein, "is_stock_item": True})))
+    assert FREI_DE in _text(_html(_angebot(gross, {**klein, "is_stock_item": True})))
+    # Ohne VK an einer Position ist die Summe nicht bestimmbar: unfrei
+    assert UNFREI_DE in _text(_html(_angebot(gross, {**klein, "price_per_1000": 0})))
+
+
+def _vierhundert(nummer, **felder):
+    """Eine Position zu 400 € (10.000 Stk zu 40 €/1.000)."""
+    return _pos(position_number=nummer, article_name=f"Pos {nummer}", quantity=10000,
+                price_per_1000=40.0, **felder)
+
+
+def test_liefertext_summe_des_angebots():
+    assert FREI_DE in _text(_html(_angebot(_vierhundert(1), _vierhundert(2), _vierhundert(3))))
+    assert UNFREI_DE in _text(_html(_angebot(_vierhundert(1))))
+
+
+def test_liefertext_staffeln_kleinste_vor_der_freigabe():
+    """Kleinste Mengen zusammen unter der Grenze, groesste darueber: unfrei.
+    Nach der Freigabe der grossen Mengen: frei."""
+    def staffel(nummer):
+        # 5.000 Stk = 200 €, 20.000 Stk = 800 €
+        return _pos(position_number=nummer, article_name=f"Pos {nummer}", quantity=5000,
+                    price_per_1000=40.0,
+                    staffed_prices=[{"quantity": 5000}, {"quantity": 20000, "price_per_1000": 40.0}])
+    a, b = staffel(1), staffel(2)
+    assert UNFREI_DE in _text(_html(_angebot(a, b)))                         # 400 € < 900 €
+    freigegeben = _angebot({**a, "selected_quantity": 20000}, {**b, "selected_quantity": 20000})
+    assert FREI_DE in _text(_html(freigegeben))                               # 1.600 €
 
 
 @pytest.mark.parametrize("sprache,frei,unfrei", [

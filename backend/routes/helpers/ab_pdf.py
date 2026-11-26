@@ -11,7 +11,7 @@ from __future__ import annotations
 from utils.kalenderwoche import liefer_kw
 
 from .business import zahlungsart_text
-from .laufzettel import laufzettel_zu_beleg, rechnungsangaben
+from .laufzettel import kundenreferenz, laufzettel_zu_beleg, rechnungsangaben
 
 #: Sprachen, in denen es die AB gibt (`services/templates/order_confirmation.LANG`).
 AB_SPRACHEN = ("de", "en", "tr")
@@ -68,17 +68,6 @@ def versand_kw(laufzettel: dict | None, bestellung: dict | None) -> int | None:
     return None
 
 
-async def _referenz_des_angebots(db, ab: dict) -> str:
-    """Die Kundenreferenz des Angebots hinter der AB (CLAUDE.md 5.5i), sonst
-    leer."""
-    angebots_id = ab.get("sales_quote_id")
-    if not angebots_id:
-        return ""
-    angebot = await db.sales_quotes.find_one(
-        {"id": angebots_id}, {"_id": 0, "customer_reference": 1})
-    return str((angebot or {}).get("customer_reference") or "").strip()
-
-
 async def ab_pdf_kontext(db, ab: dict, kunde: dict | None, sprache: str) -> dict:
     """Kontext fuer `PDFService.generate_order_confirmation_html`.
 
@@ -115,8 +104,7 @@ async def ab_pdf_kontext(db, ab: dict, kunde: dict | None, sprache: str) -> dict
         "bestellt_von": angaben["ordered_by"],
         # Laufzettel vor Angebot (seit 2026-11-26): die AB entsteht oft vor
         # dem Laufzettel, die Kundenreferenz steht dann nur am Angebot.
-        "referenz": (laufzettel or {}).get("customer_reference")
-                    or await _referenz_des_angebots(db, ab) or "",
+        "referenz": await kundenreferenz(db, laufzettel, ab),
         "lieferanschrift": lieferanschrift_der_ab(ab, kunde),
         "lieferung": angaben["delivery_terms"],
         "liefer_kw": versand_kw(laufzettel, bestellung),

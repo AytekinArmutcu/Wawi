@@ -15,8 +15,8 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
 
 from models import (
-    Address, Customer, CustomerCreate, CustomerHistory, CustomerHistoryCreate,
-    DeliveryAddressCreate, User, UserRole,
+    Address, ContactPerson, ContactPersonCreate, Customer, CustomerCreate, CustomerHistory,
+    CustomerHistoryCreate, DeliveryAddressCreate, User, UserRole,
 )
 from services.customer_analytics import (
     aggregate_products_from_invoices,
@@ -165,9 +165,17 @@ class InteressentSchnellanlage(BaseModel):
     als `Address` gespeichert - dasselbe Modell, mit dem der Kunde gelesen wird
     (CLAUDE.md 7). Vorher nahm der Endpunkt ein freies ``dict`` und kannte nur
     den Namen; auf dem Angebot stand dann keine Anschrift.
+
+    Ebenso optional ein **Ansprechpartner** (`contact`, seit 2026-11-26):
+    geprueft ueber `ContactPersonCreate` (Funktion Pflicht, E-Mail ueber
+    `EmailStr` - die Eingangspruefung des Kundenformulars), mindestens ein
+    Name. Sein Name steht zusaetzlich als Vor-/Nachname am Kunden - daraus
+    druckt das Angebot „z.Hd.“ (`pdf_service._format_customer`), wie bei
+    einem im Kundenformular erfassten Namen.
     """
     company: Optional[str] = None
     billing_address: Optional[DeliveryAddressCreate] = None
+    contact: Optional[ContactPersonCreate] = None
 
 
 @router.post("/customers/quick-create")
@@ -182,6 +190,17 @@ async def quick_create_customer(data: InteressentSchnellanlage, current_user: Us
     billing_address = (Address(address_type="billing", is_default=True,
                                **data.billing_address.model_dump()).model_dump()
                        if data.billing_address else None)
+    kontakte, vorname, nachname = [], "", ""
+    if data.contact is not None:
+        vorname = (data.contact.first_name or "").strip()
+        nachname = (data.contact.last_name or "").strip()
+        if not (vorname or nachname):
+            raise HTTPException(status_code=422,
+                                detail="contact: der Ansprechpartner braucht einen Namen")
+        felder = data.contact.model_dump()
+        felder.update(first_name=vorname, last_name=nachname, is_primary=True,
+                      email=str(data.contact.email) if data.contact.email else None)
+        kontakte = [ContactPerson(**felder).model_dump()]
 
     interessent_number = await generate_interessent_number()
     # Ein Datum, kein ISO-Text (seit 2026-11-24, CLAUDE.md 5.10): die Liste
@@ -196,13 +215,14 @@ async def quick_create_customer(data: InteressentSchnellanlage, current_user: Us
         "customer_number": interessent_number,
         "customer_type": "interessent",
         "company": company,
-        "first_name": "",
-        "last_name": "",
+        # Der Name des Ansprechpartners: „z.Hd.“ auf dem Angebot.
+        "first_name": vorname,
+        "last_name": nachname,
         "billing_address": billing_address,
         "delivery_addresses": [],
         "email_order_confirmation": None,
         "email_invoices": None,
-        "contacts": [],
+        "contacts": kontakte,
         "payment_terms": "net_30",
         "payment_method": "bank_transfer",
         "vat_id": None,

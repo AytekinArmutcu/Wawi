@@ -19,11 +19,11 @@ from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
-    as_ids, laufzettel_zu_angebot, rechnungsangaben,
+    as_ids, laufzettel_zu_angebot, rechnungsangaben, kundenreferenz,
     get_db, get_current_user, generate_invoice_number,
     find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
     belegfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
-    protokolliere, pruefe_empfaenger,
+    protokolliere, absender_des_nutzers, absender_anzeige, pruefe_empfaenger,
     quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
     lade_bestellpositionen, lade_abs_zur_verpackung, ab_zur_verpackung,
     projektnummer_der_anfrage, zahlungsziel_tage, ohne_wareneingang,
@@ -821,6 +821,8 @@ async def preview_deviation_email(data: dict = Body(...), current_user: User = D
         "sign_off": texts["sign_off"],
         "company_name": company_name,
         "language": language,
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
     }
 
 
@@ -958,7 +960,10 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     html = f"""<!DOCTYPE html><html><head><meta charset="UTF-8"></head>
     <body style="font-family:Arial,sans-serif;font-size:14px;color:#333;">{body}</body></html>"""
 
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=to_email,
         subject=subject,
         html_content=html
@@ -970,7 +975,7 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     # Steht im Versandprotokoll der **Bestellung**: dort sucht sie, wer
     # nachvollziehen will, was zu diesem Auftrag hinausgegangen ist.
     await protokolliere(
-        db, belegart="purchase_order", beleg_id=order_id,
+        db, absender=absender, belegart="purchase_order", beleg_id=order_id,
         belegnummer=order.get("order_number"), empfaenger=to_email,
         herkunft=herkunft, betreff=subject, anhaenge=None,
         nutzer_id=current_user.id, kunde_id=order.get("customer_id"))
@@ -1856,6 +1861,7 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     from datetime import timedelta
     due = jetzt + timedelta(days=payment_days)
 
+    laufzettel = await laufzettel_zu_angebot(db, quote_id)
     invoice_doc = {
         "id": invoice_id,
         "invoice_number": invoice_number,
@@ -1884,7 +1890,9 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
         # fehlten sie auf jeder automatischen Rechnung). Seit 2026-10-22 auch
         # die Referenz (`internal_reference` = Kundenreferenz des Laufzettels,
         # CLAUDE.md 5.6f).
-        **rechnungsangaben(await laufzettel_zu_angebot(db, quote_id), customer),
+        # Referenz: Laufzettel, sonst Angebot (seit 2026-11-26).
+        **rechnungsangaben(laufzettel, customer, referenz=await kundenreferenz(
+            db, laufzettel, {"sales_quote_id": quote_id})),
         "invoice_date": jetzt,
         "due_date": due,
         "notes": f"{AUTO_RECHNUNGS_NOTIZ} (Fracht: {freight.get('freight_number', '-')})",

@@ -639,8 +639,14 @@ optional. `POST /customers/quick-create` nimmt `InteressentSchnellanlage`
 (`company`, optional `billing_address` über `DeliveryAddressCreate`: Straße,
 PLZ, Ort nicht leer, sonst 422) und speichert die Anschrift als `Address`;
 so steht sie gleich auf dem Angebot. Ohne Anschrift wie bisher nur der Name.
-Ein Ansprechpartner gehört nicht dazu (`ContactPerson` verlangt eine
-Funktion). Die INT-Nummer wird nach den Prüfungen gezogen (§5.3).
+Optional dazu ein **Ansprechpartner** (Vorname, Nachname, E-Mail, Telefon,
+Funktion aus `shared/contactLabels.CONTACT_FUNCTIONS`, Vorgabe „Einkäufer“):
+er entsteht nur mit mindestens einem Namen, geprüft über
+`ContactPersonCreate` (E-Mail über `EmailStr` wie im Kundenformular, 422 bei
+Unsinn), als `is_primary`. Sein Name steht zusätzlich als Vor-/Nachname am
+Kunden – daraus druckt das Angebot „z.Hd. Vorname Nachname“
+(`pdf_service._format_customer`), wie bei einem im Kundenformular erfassten
+Namen. Die INT-Nummer wird nach den Prüfungen gezogen (§5.3).
 
 **Duplizieren** ist kein eigener Endpunkt, sondern dasselbe Formular mit
 Vorbefüllung: „Duplizieren" navigiert auf `/sales/quotes?duplicate=<id>`,
@@ -2563,20 +2569,30 @@ speichert; nicht als Text nachgebaut).
 
 **Liefertext: frei oder unfrei** (seit 2026-11-26,
 `pdf_service.angebot_frei_haus`). Die Zeile „Lieferung“ auf Seite 2 sagt, ob
-das Angebot frei Haus geht. Zelle „Versandkosten“ und Satz entscheiden über
-**dieselbe** Funktion `pdf_service.frei_haus(wert, schwelle)` (Wert ≥ Grenze)
-und denselben Wert (`wert_eur` der Kombination unter
-`einzel_label_der_menge`); sie können nicht auseinanderlaufen.
+das Angebot frei Haus geht. Es zählt der **Warenwert des ganzen Angebots**
+(Nachtrag des Betreibers, 2026-11-26; die erste Fassung prüfte jede Menge
+für sich). Verglichen wird über **dieselbe** Funktion wie die Zelle
+„Versandkosten“, `pdf_service.frei_haus(wert, schwelle)` (Wert ≥ Grenze);
+der Warenwert je Position und Menge ist derselbe (`wert_eur` der
+Einzelkombination unter `einzel_label_der_menge`, sonst VK × Menge).
 
 | Fall | Satz |
 |---|---|
-| jede angebotene Menge jeder Position erreicht die Grenze | frei |
-| mindestens eine Menge darunter (auch gemischt) | unfrei |
-| ohne Transportkalkulation | Warenwert aus den Positionen (`transport_kombinationen.virtuelle_positionen`, VK × Menge); ohne VK unfrei |
+| Summe über alle Positionen erreicht die Grenze | frei |
+| Summe darunter | unfrei |
+| Staffeln vor der Freigabe | je Position die **kleinste** angebotene Menge (der ungünstigste Fall) |
+| nach der Freigabe (`selected_quantity`) | die freigegebene Menge |
+| ohne Transportkalkulation | Warenwert aus den Positionen (`transport_kombinationen.virtuelle_positionen`, VK × Menge) |
 | Position abgewählt (`approved: false`) | zählt nicht mit |
-| nach der Freigabe (`selected_quantity`) | nur die freigegebene Menge |
 | Lagerware | zählt wie jede Position |
-| keine Position, keine Menge oder nichts bestimmbar | unfrei |
+| eine Position ohne VK/Wert, keine Position oder keine Menge | unfrei |
+
+> **Zelle und Satz können sich jetzt widersprechen.** Die Zelle bleibt je
+> Position und Menge: drei Positionen zu je 400 € mit gewählten
+> Einzelkombinationen zeigen je „Spedition: 85,00 €“, der Satz sagt „Frei
+> Haus“, und die AB berechnet die Fracht (`utils/pricing.ist_frei_haus`
+> prüft die **gewählte** Kombination – nur „Alle: …“ mit der Summe ist frei).
+> Wie das aufgelöst wird, entscheidet der Betreiber (Bericht 2026-11-26).
 
 - Das Kundenkennzeichen `frei_haus` zählt nicht (wie bei `frachtbetrag`,
   §5.6b).
@@ -4175,6 +4191,48 @@ await protokolliere(db, belegart="sales_quote", beleg_id=quote_id, ...)
 > `tests/test_mail_stammdaten_escaped.py` füllt jedes Textfeld mit Markup und
 > verlangt es in keiner Vorlage roh.
 
+**Absender: der versendende Mitarbeiter** (seit 2026-11-26,
+`services/absender.py`, Helfer `helpers/versand.absender_des_nutzers`).
+Vorher stand in jeder Mail „{Firmenname} <SENDER_EMAIL>“ ohne Reply-To, und
+der Firmenname war ein Zustand am Singleton (`EmailService.set_company_name`,
+von der Abweichungs-Mail nie gesetzt).
+
+| Fall | `from` | `reply_to` |
+|---|---|---|
+| Weg A (Vorgabe) | `"Vorname Nachname – Firma" <SENDER_EMAIL>` | Adresse des Mitarbeiters |
+| Weg B: Domain der Adresse in `MAIL_FROM_DOMAINS` | `"Vorname Nachname – Firma" <adresse.des.mitarbeiters>` | dieselbe |
+| ohne Namen | `"Firma" <…>` | wie oben |
+| ohne gültige Adresse | Weg A | keins |
+
+- **Kein Singleton-Zustand:** `send_email(…, absender=…)` bekommt den
+  Absender je Aufruf; der Firmenname kommt je Aufruf aus `company_settings`.
+  Alle sechs Versender rufen `absender_des_nutzers(db, current_user)` und
+  geben ihn an `send_email` und das Protokoll – `tests/test_mail_absender.py`
+  hält das per Sucher fest. `set_company_name` setzt keine Route mehr; die
+  Methode bleibt für `_format_sender` (Rückfall ohne `absender`) und das
+  ungenutzte `text_to_html_email`.
+- **Kopf-Sicherheit:** Steuerzeichen (auch Zeilenumbrüche) und `" \ < >`
+  fallen aus dem Anzeigenamen, der Rest steht in Anführungszeichen, höchstens
+  120 Zeichen – immer genau eine Adresse, kein zweiter Kopf. Kein HTML: `&`
+  bleibt `&`.
+- **Weg B nur mit bei Resend bestätigter Domain** – sonst lehnt Resend jede
+  Mail dieser Mitarbeiter ab. Vergleich ohne Groß-/Kleinschreibung, exakte
+  Domain (keine Subdomains).
+- **Protokoll:** `sender_address` (tatsächliche Absenderadresse) und
+  `reply_to` stehen am Eintrag; `shared/Versandprotokoll` zeigt „Antwort an …“
+  (nur eine Adresse mit „@“). Auskunft: beide in `MITARBEITERANGABEN` (nicht
+  in Kunden-/Lieferantenauskunft) und in der Mitarbeiterauskunft; beim
+  Löschen des Mitarbeiters ersetzt `adressen_durch_kennung` seine Adresse dort
+  durch seine Kennung, wie bei `sent_by`.
+- **Vorschau:** jede `*/email-preview` (und die Abweichungs-Vorschau) liefert
+  `absender: {from, reply_to}`; `shared/EmailPreviewPanel` (Angebot, AB,
+  Bestellung, Einkaufsanfrage, Rechnung) zeigt „Von: … · Antwort an: …“. Der
+  Abweichungs-Dialog zeigt es noch nicht.
+- **Signaturen bleiben**, wie sie sind (Angebot/AB: Signatur des Nutzers;
+  Rechnung: Firmensignatur; Einkaufsanfrage/Bestellung: feste
+  Einkaufssignatur) – bei Einkauf und Rechnung liegen Absender (Mitarbeiter)
+  und Signatur (Abteilung/Firma) damit auseinander.
+
 **Jeder gelungene Versand steht in `sent_emails`** — Empfänger, Herkunft,
 Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
 
@@ -5320,7 +5378,7 @@ die Anfrage:
 | Angebots-PDF | Angebot vor Laufzettel (`angebot_pdf.angebot_pdf_kontext`) |
 | Laufzettel | Vorbelegung aus dem Angebot, nur in ein leeres Feld – im Dialog und in `POST /running-sheets` |
 | AB-PDF „Referenz“ | Laufzettel vor Angebot (`helpers/ab_pdf._referenz_des_angebots`) |
-| Rechnung, Lieferschein | unverändert nur aus dem Laufzettel |
+| Rechnung (beide Vorbelegungen, automatische Rechnung), Lieferschein | Laufzettel, sonst Angebot (seit 2026-11-26) – `helpers/laufzettel.kundenreferenz(db, laufzettel, *belege)`, die eine Stelle, auch für das AB-PDF; die Rechnung speichert den Wert als `internal_reference` (über `rechnungsangaben(…, referenz=…)`) |
 | Suche | Übersichten von Anfragen und Angeboten suchen auch darin |
 | Auskunft / Löschen | steht in der Kundenauskunft; das Pseudonymisieren lässt sie am Beleg wie `notes` – sie ist gedruckter Belegtext |
 
@@ -6357,6 +6415,7 @@ cd frontend && yarn install && yarn start   # Vite-Dev-Server, Port 3000
 | `DB_NAME` | backend | Default `business_central` |
 | `JWT_SECRET` | backend | Pflicht, kein Fallback |
 | `RESEND_API_KEY`, `SENDER_EMAIL` | backend | E-Mail-Versand |
+| `MAIL_FROM_DOMAINS` | backend | Weg B des Absenders (§5.9a): kommagetrennte Domains, deren Mitarbeiter mit eigener Adresse versenden; muss bei Resend bestätigt sein; leer = aus (alle Mails von `SENDER_EMAIL`, Antwort an den Mitarbeiter). Dev-Stack leer |
 | `MAKE_TRANSPORT_WEBHOOK_URL` | backend | Make.com-Webhook der Transportkalkulation. **Kein Default mehr** — ohne ihn meldet der Endpunkt 503 |
 | `MAKE_PRICECALC_WEBHOOK_URL` | backend | Make.com-Webhook der Preiskalkulation. Lief bis 2026-09-09 direkt aus dem Browser, jetzt über `POST /price-calculations/webhook` |
 | `CORS_ORIGINS` | backend | kommagetrennt; leer ⇒ `localhost:3000` + `127.0.0.1:3000` (§7) |

@@ -183,19 +183,24 @@ def frei_haus(wert, schwelle) -> bool:
 
 
 def angebot_frei_haus(items: list, tcd: dict, schwelle) -> bool:
-    """Ist **jede** angebotene Menge frei Haus? Dann steht im Angebot der
-    Frei-Satz, sonst der Unfrei-Satz (seit 2026-11-26, CLAUDE.md 5.5i).
+    """Erreicht der **Warenwert des ganzen Angebots** die Frei-Haus-Grenze?
+    Dann steht im Angebot der Frei-Satz, sonst der Unfrei-Satz (CLAUDE.md
+    5.5i; seit 2026-11-26 die Summe, vorher jede Menge fuer sich).
 
-    * Mengen je Position wie im Block (`_angebotsmengen`: Menge, Staffeln,
-      Varianten); nach der Freigabe nur die freigegebene (``selected_quantity``)
-      - geliefert wird sie. Abgewaehlte Positionen zaehlen nicht, Lagerware
+    * Summe ueber alle Positionen; abgewaehlte zaehlen nicht, Lagerware
       zaehlt (sie wird ebenso verschickt).
-    * Warenwert je Menge wie die Zelle: die Einzelkombination des
-      Transportrechners (``combinations``, ``wert_eur``); ohne Rechnerdaten der
-      Wert, den `transport_kombinationen` fuer diese Kombination bildet (VK x
-      Menge, ohne VK 0).
-    * Laesst sich ein Wert nicht bestimmen, gibt es keine Position oder fehlt
-      ein Verkaufspreis: unfrei - das ist der vorsichtige Satz, keine Zusage.
+    * Je Position eine Menge: nach der Freigabe die freigegebene
+      (``selected_quantity``), davor die **kleinste** angebotene
+      (`_angebotsmengen`) - der unguenstigste Fall: „Frei“ steht nur, wenn
+      die Grenze auch dann erreicht ist.
+    * Warenwert je Position und Menge wie die Zelle: die Einzelkombination
+      des Transportrechners (``combinations``, ``wert_eur``); ohne Rechnerdaten
+      der Wert, den `transport_kombinationen` fuer diese Kombination bildet
+      (VK x Menge).
+    * Laesst sich ein Wert nicht bestimmen (auch: kein Verkaufspreis, Wert
+      0), gibt es keine Position oder keine Menge: unfrei - der vorsichtige
+      Satz, keine Zusage.
+    * Verglichen wird ueber `frei_haus` wie in der Zelle.
     """
     from services.transport_kombinationen import (einzel_label_der_menge, menge_de,
                                                   virtuelle_positionen)
@@ -209,7 +214,7 @@ def angebot_frei_haus(items: list, tcd: dict, schwelle) -> bool:
                  for p in positionen]
     berechnet = {(vp["posIndex"], vp["qtyLabel"]): vp["value"]
                  for vp in virtuelle_positionen(bereinigt)}
-    geprueft = 0
+    summe, gezaehlt = 0.0, 0
     for index, pos in enumerate(positionen):
         if not pos or pos.get("approved") is False:
             continue
@@ -217,16 +222,17 @@ def angebot_frei_haus(items: list, tcd: dict, schwelle) -> bool:
         mengen = [gewaehlt] if gewaehlt > 0 else _angebotsmengen(pos)
         if not mengen:
             return False
-        for menge in mengen:
-            label = einzel_label_der_menge(pos, index, menge)
-            if label in kombis:
-                wert = kombis[label].get("wert_eur")
-            else:
-                wert = berechnet.get((index, menge_de(float(menge))))
-            if wert is None or not frei_haus(wert, schwelle):
-                return False
-            geprueft += 1
-    return geprueft > 0
+        menge = mengen[0]   # aufsteigend: die kleinste
+        label = einzel_label_der_menge(pos, index, menge)
+        if label in kombis:
+            wert = kombis[label].get("wert_eur")
+        else:
+            wert = berechnet.get((index, menge_de(float(menge))))
+        if wert is None or _preis(wert) <= 0:
+            return False
+        summe += _preis(wert)
+        gezaehlt += 1
+    return gezaehlt > 0 and frei_haus(summe, schwelle)
 
 
 def _angebotsmengen(pos: dict) -> list:

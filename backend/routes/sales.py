@@ -50,7 +50,7 @@ from .helpers import (
     QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
-    markiere_versendet, protokoll, protokolliere, protokolliere_viele,
+    markiere_versendet, protokoll, protokolliere, absender_des_nutzers, absender_anzeige, protokolliere_viele,
     pruefe_empfaenger,
     laufzettel_zu_beleg,
     empfaenger_liste, erlaubte_adressen, pruefe_empfaenger_liste, vorschau_empfaenger,
@@ -2429,8 +2429,6 @@ async def render_quote_email(db, doc: dict, language: str, message: str, *,
         customer_data = await db.customers.find_one({"id": doc["customer_id"]}, {"_id": 0})
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
 
     templates_map = await load_templates_for_items(doc.get("items") or [])
 
@@ -2469,6 +2467,8 @@ async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(def
     return {
         "subject": preview_data.get("subject") or f"Angebot {quote.get('quote_number', '')}",
         "html": html,
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
         "attachment_name": f"Angebot_{quote.get('quote_number', '')}.pdf",
     }
@@ -2546,7 +2546,10 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     if geprueft:
         attachments.append(geprueft)
     
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=recipient_emails,
         subject=subject,
         html_content=html_content,
@@ -2558,7 +2561,7 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     assert_mail_versendet(result, "Das Angebot")
     # Erst jetzt ins Protokoll: ein Eintrag heisst "ist rausgegangen".
     await protokolliere_viele(
-        db, herkuenfte=herkuenfte, belegart="sales_quote", beleg_id=quote_id,
+        db, absender=absender, herkuenfte=herkuenfte, belegart="sales_quote", beleg_id=quote_id,
         belegnummer=quote.get("quote_number"),
         betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, kunde_id=quote.get("customer_id"))
@@ -3284,6 +3287,8 @@ async def preview_order_confirmation_email(confirmation_id: str, preview_data: d
     return {
         "subject": preview_data.get("subject") or f"Auftragsbestätigung {number}",
         "html": html,
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
         "attachment_name": f"Auftragsbestaetigung_{number}.pdf",
     }
@@ -3354,7 +3359,10 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     if geprueft:
         attachments.append(geprueft)
     
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=recipient_emails,
         subject=subject,
         html_content=html_content,
@@ -3363,7 +3371,7 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
 
     assert_mail_versendet(result, "Die Auftragsbestaetigung")
     await protokolliere_viele(
-        db, herkuenfte=herkuenfte,
+        db, absender=absender, herkuenfte=herkuenfte,
         belegart="order_confirmation", beleg_id=confirmation_id,
         belegnummer=confirmation.get("confirmation_number"),
         betreff=subject,

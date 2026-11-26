@@ -511,11 +511,15 @@ class EmailService:
         return f"{value:,}".replace(",", ".")
     
     def set_company_name(self, name: str):
-        """Set company name for email sender"""
+        """Firmenname fuer `text_to_html_email` und den Rueckfall-Absender.
+
+        Die Versender setzen ihn seit 2026-11-26 nicht mehr: der Absender kommt
+        je Aufruf ueber ``absender`` (`services/absender.py`), ein Zustand am
+        Singleton ist bei gleichzeitigen Anfragen nicht sicher."""
         self.company_name = name
     
     def _format_sender(self) -> str:
-        """Format sender email with company name"""
+        """Rueckfall ohne ``absender``: Firmenname und Versandadresse."""
         return f"{self.company_name} <{self.sender_email}>"
     
     async def send_email(
@@ -527,6 +531,7 @@ class EmailService:
         cc=None,                 # str | List[str]
         bcc=None,                # str | List[str]
         inline_attachments: List[dict] = None,
+        absender=None,           # services.absender.Absender
     ) -> dict:
         """
         Send email via Resend API
@@ -545,6 +550,11 @@ class EmailService:
                 ``attachments``, damit der Aufrufer sie nicht ins
                 Versandprotokoll schreibt - sie sind Teil der Mail, kein
                 gewaehlter Anhang. Resend bekommt beide in einer Liste.
+            absender: `services.absender.Absender` (seit 2026-11-26) - From-Kopf
+                und Antwortadresse des versendenden Mitarbeiters. Jeder
+                Versender unter ``routes/`` gibt ihn mit
+                (`helpers/versand.absender_des_nutzers`); ohne ihn gilt der
+                alte Kopf aus Firmenname und Versandadresse.
         
         Returns:
             dict with success status and message/error
@@ -569,11 +579,14 @@ class EmailService:
 
         try:
             params = {
-                "from": self._format_sender(),
+                "from": absender.from_kopf if absender else self._format_sender(),
                 "to": empfaenger,
                 "subject": subject,
                 "html": html_content
             }
+            # Antworten an den Mitarbeiter (CLAUDE.md 5.9a).
+            if absender and absender.reply_to:
+                params["reply_to"] = absender.reply_to
 
             if cc:
                 params["cc"] = [cc] if isinstance(cc, str) else list(cc)
