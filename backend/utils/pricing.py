@@ -656,8 +656,12 @@ def auftrag_warenwert(items: list, tcd: dict | None, *, bestaetigt: bool = False
     * Summe ueber alle Positionen; abgewaehlte (``approved is False``)
       zaehlen nicht, Lagerware zaehlt (sie wird ebenso verschickt).
     * Je Position **eine** Menge:
-      - ``bestaetigt`` (Auftragsbestaetigung): die bestaetigte Menge
-        (``quantity``; die AB traegt dort die freigegebene, CLAUDE.md 5.5e);
+      - ``bestaetigt`` (Auftragsbestaetigung): die bestaetigte Menge wie
+        `effective_quantity` - ``selected_quantity``, sonst ``quantity``. Eine
+        neue AB traegt die freigegebene Menge in ``quantity`` (CLAUDE.md 5.5e),
+        eine aeltere fuehrt daneben noch die angebotene Basismenge; wer dort
+        nur ``quantity`` laese, rechnete mit 10.000 statt der freigegebenen
+        3.000 und gaebe die Fracht faelschlich frei. Nie die kleinste Staffel;
       - sonst (Angebot) nach der Freigabe die freigegebene
         (``selected_quantity``), davor die **kleinste** angebotene
         (`angebotsmengen`) - der unguenstigste Fall.
@@ -687,7 +691,7 @@ def auftrag_warenwert(items: list, tcd: dict | None, *, bestaetigt: bool = False
         if not positionen[index] or pos.get("approved") is False:
             continue
         if bestaetigt:
-            menge = stueckzahl(pos.get("quantity"))
+            menge = stueckzahl(pos.get("selected_quantity")) or stueckzahl(pos.get("quantity"))
         else:
             menge = stueckzahl(pos.get("selected_quantity"))
             if menge <= 0:

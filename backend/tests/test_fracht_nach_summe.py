@@ -104,6 +104,19 @@ def test_ab_zaehlt_ihre_bestaetigte_menge():
     assert auftrag_frei_haus([pos], {}, 900, bestaetigt=True) is True
 
 
+def test_ab_mit_basismenge_zaehlt_die_freigegebene():
+    """Eine aeltere AB fuehrt in ``quantity`` noch die angebotene Basismenge
+    und die freigegebene in ``selected_quantity`` (`effective_quantity`). Es
+    zaehlt die freigegebene - sonst waere ein Auftrag ueber 3.000 Stueck frei
+    Haus, weil 10.000 angeboten waren (so fiel es in der CI auf:
+    `test_ab_pdf.py`, AB mit 53 EUR Fracht)."""
+    staffeln = [{"quantity": 3000}, {"quantity": 10000}]
+    pos = _pos(1, menge=10000, staffed_prices=staffeln, selected_quantity=3000)
+    voll = auftrag_warenwert([_pos(1, menge=10000, staffed_prices=staffeln)], {}, bestaetigt=True)
+    teil = auftrag_warenwert([pos], {}, bestaetigt=True)
+    assert voll == 400 and teil == 120, (voll, teil)
+
+
 def test_abgewaehlte_position_zaehlt_nicht_lagerware_schon():
     items = [_pos(1), _pos(2), _pos(3, approved=False)]
     assert auftrag_warenwert(items, {}) == 800

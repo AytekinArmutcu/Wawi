@@ -266,8 +266,14 @@ def test_frachtzeile_uebersetzt(sprache, wort):
 
 
 def test_frei_haus_ohne_frachtzeile():
-    daten = {"combinations": [{"label": "Pos 1", "wert_eur": 1000}],
-             "combo_selections": {"Pos 1": {"finalPrice": 53.0}}}
+    # Seit 2026-11-26 entscheidet der Warenwert des Auftrags
+    # (`utils.pricing.auftrag_frei_haus`), nicht mehr die gewaehlte
+    # Kombination: es zaehlt der Rechnerwert der Einzelkombination der
+    # bestaetigten Menge (3.000 Stueck), hier 1.000 EUR.
+    from utils.transport_kombinationen import einzel_label_der_menge
+    label = einzel_label_der_menge(_position(), 0, 3000)
+    daten = {"combinations": [{"label": label, "wert_eur": 1000}],
+             "combo_selections": {label: {"finalPrice": 53.0}}}
     html = _html(ab=_ab(transport_calculation_data=daten))
     text = _text(html)
     assert "Frachtkosten per" not in text

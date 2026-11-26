@@ -204,8 +204,9 @@ export function freiHaus(wert, schwelle = FREI_HAUS_VORGABE) {
 /**
  * Warenwert des Auftrags für die Frei-Haus-Regel, `null`, wenn er sich nicht
  * bestimmen lässt. Summe über alle nicht abgewählten Positionen; je Position
- * eine Menge – `bestaetigt` (AB): `quantity`, sonst `selected_quantity` und vor
- * der Freigabe die kleinste angebotene. Wert aus der Einzelkombination des
+ * eine Menge – `bestaetigt` (AB): `selected_quantity`, sonst `quantity` (wie
+ * `effective_quantity`); im Angebot `selected_quantity` und vor der Freigabe
+ * die kleinste angebotene. Wert aus der Einzelkombination des
  * Rechners, sonst VK × Menge (`virtuellePositionen`).
  */
 export function auftragWarenwert(items, tcd, { bestaetigt = false } = {}) {
@@ -227,7 +228,7 @@ export function auftragWarenwert(items, tcd, { bestaetigt = false } = {}) {
     if (Object.keys(positionen[index]).length === 0 || pos.approved === false) continue;
     let menge;
     if (bestaetigt) {
-      menge = stueckzahl(pos.quantity);
+      menge = stueckzahl(pos.selected_quantity) || stueckzahl(pos.quantity);
     } else {
       menge = stueckzahl(pos.selected_quantity);
       if (menge <= 0) {
