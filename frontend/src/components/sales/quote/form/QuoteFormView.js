@@ -5,6 +5,8 @@ import { Input } from '../../../ui/input';
 import QuotePositionForm from './QuotePositionForm';
 import useQuoteForm from './useQuoteForm';
 import { kundenName } from '../../../../utils/kundenAuswahl';
+import KundenreferenzFeld from '../../../shared/KundenreferenzFeld';
+import InteressentSchnellanlage from '../../../shared/InteressentSchnellanlage';
 
 /**
  * Formular „Neues Angebot" — Shell nach dem Muster von `SalesInquiryFormView`.
@@ -93,7 +95,7 @@ const QuoteFormView = ({ apiClient, toast, onClose, duplicateFrom, stockArticleI
               ) && (
                 <div className="p-3 hover:bg-amber-50 cursor-pointer border-t bg-amber-50/50" onClick={qf.quickCreateCustomer}>
                   <p className="font-medium text-sm text-amber-800">+ "{qf.customerSearchTerm.trim()}" als Interessent anlegen</p>
-                  <p className="text-xs text-amber-600">Wird ohne weitere Daten im Kundenstamm erstellt</p>
+                  <p className="text-xs text-amber-600">Anschrift optional – im nächsten Schritt</p>
                 </div>
               )}
             </div>
@@ -113,8 +115,13 @@ const QuoteFormView = ({ apiClient, toast, onClose, duplicateFrom, stockArticleI
             {qf.folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
           </select>
         </div>
+        <KundenreferenzFeld value={qf.customerReference} onChange={qf.setCustomerReference}
+          testId="quote-customer-reference" />
       </div>
     </div>
+    <InteressentSchnellanlage open={qf.schnellanlageOffen} firma={qf.customerSearchTerm.trim()}
+      apiClient={apiClient} toast={toast}
+      onClose={() => qf.setSchnellanlageOffen(false)} onCreated={qf.interessentAngelegt} />
 
     {/* Positionen */}
     {qf.form.items.map((position, posIndex) => (

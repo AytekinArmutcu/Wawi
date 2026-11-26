@@ -27,6 +27,11 @@ const SalesInquiryStatusCard = ({ inquiry }) => {
           </p>
         </div>
       </div>
+      {/* Geändert wird über „Bearbeiten“ (Formular), CLAUDE.md §5.13. */}
+      <div className="mt-4">
+        <p className="text-sm text-gray-600">Kundenreferenz</p>
+        <p className="font-medium" data-testid="inquiry-customer-reference-anzeige">{inquiry.customer_reference || '–'}</p>
+      </div>
     </div>
   </div>
   );

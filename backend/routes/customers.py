@@ -6,7 +6,9 @@ Pure CRUD + history + analytics endpoints. Heavy data-shaping helpers live in
 ``services.customer_analytics`` so this module stays focused on HTTP wiring.
 """
 from datetime import datetime, timezone
-from typing import List, Literal
+from typing import List, Literal, Optional
+
+from pydantic import BaseModel
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -154,14 +156,32 @@ async def create_customer(customer_data: CustomerCreate, current_user: User = De
     return Customer(**(await mit_vertreternamen(db, [customer.dict()]))[0])
 
 
+class InteressentSchnellanlage(BaseModel):
+    """Rumpf von `POST /customers/quick-create` (seit 2026-11-26).
+
+    Pflicht ist nur der Firmenname (fehlt er, wie bisher 400). Die
+    Rechnungsanschrift ist optional; kommt sie, laeuft sie durch
+    `DeliveryAddressCreate` (Strasse, PLZ, Ort Pflicht, nicht leer) und wird
+    als `Address` gespeichert - dasselbe Modell, mit dem der Kunde gelesen wird
+    (CLAUDE.md 7). Vorher nahm der Endpunkt ein freies ``dict`` und kannte nur
+    den Namen; auf dem Angebot stand dann keine Anschrift.
+    """
+    company: Optional[str] = None
+    billing_address: Optional[DeliveryAddressCreate] = None
+
+
 @router.post("/customers/quick-create")
-async def quick_create_customer(data: dict, current_user: User = Depends(get_current_user)):
-    """Quick-create a customer as Interessent (lead) with just a name"""
+async def quick_create_customer(data: InteressentSchnellanlage, current_user: User = Depends(get_current_user)):
+    """Quick-create a customer as Interessent (lead): Name, optional die
+    Rechnungsanschrift (CLAUDE.md 5.1b)."""
     db = get_db()
 
-    company = data.get("company", "").strip()
+    company = (data.company or "").strip()
     if not company:
         raise HTTPException(status_code=400, detail="Firmenname erforderlich")
+    billing_address = (Address(address_type="billing", is_default=True,
+                               **data.billing_address.model_dump()).model_dump()
+                       if data.billing_address else None)
 
     interessent_number = await generate_interessent_number()
     # Ein Datum, kein ISO-Text (seit 2026-11-24, CLAUDE.md 5.10): die Liste
@@ -178,7 +198,7 @@ async def quick_create_customer(data: dict, current_user: User = Depends(get_cur
         "company": company,
         "first_name": "",
         "last_name": "",
-        "billing_address": None,
+        "billing_address": billing_address,
         "delivery_addresses": [],
         "email_order_confirmation": None,
         "email_invoices": None,

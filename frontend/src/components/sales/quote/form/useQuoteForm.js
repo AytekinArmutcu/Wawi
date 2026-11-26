@@ -190,6 +190,10 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   const [selectedFolder, setSelectedFolder] = useState('');
   const [notes, setNotes] = useState('');
   const [internalNotes, setInternalNotes] = useState('');
+  // Steht im PDF bei „Ihre Anfrage“ (CLAUDE.md §5.13). Beim Duplizieren
+  // bewusst leer: die Kopie ist ein neuer Vorgang mit eigener Referenz.
+  const [customerReference, setCustomerReference] = useState('');
+  const [schnellanlageOffen, setSchnellanlageOffen] = useState(false);
   // Beim Duplizieren: das Angebot, aus dem vorbefüllt wurde
   const [sourceQuote, setSourceQuote] = useState(null);
 
@@ -524,19 +528,18 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     setShowCustomerDropdown(false);
   };
 
-  const quickCreateCustomer = async () => {
-    try {
-      const res = await apiClient.post('/customers/quick-create', { company: customerSearchTerm.trim() });
-      const newCustomer = res.data;
-      kundeAufnehmen(newCustomer);
-      kundenArtikelnummernFuer(newCustomer.id);
-      setSelectedCustomer(newCustomer.id);
-      setCustomerSearchTerm(newCustomer.company);
-      setShowCustomerDropdown(false);
-      toast({ title: `Interessent "${newCustomer.company}" angelegt`, description: newCustomer.customer_number });
-    } catch (err) {
-      toast({ title: 'Fehler beim Anlegen', description: err.response?.data?.detail || err.message, variant: 'destructive' });
-    }
+  // Öffnet den Dialog (`shared/InteressentSchnellanlage`); angelegt wird dort.
+  const quickCreateCustomer = () => {
+    setShowCustomerDropdown(false);
+    setSchnellanlageOffen(true);
+  };
+
+  const interessentAngelegt = (newCustomer) => {
+    kundeAufnehmen(newCustomer);
+    kundenArtikelnummernFuer(newCustomer.id);
+    setSelectedCustomer(newCustomer.id);
+    setCustomerSearchTerm(newCustomer.company);
+    setSchnellanlageOffen(false);
   };
 
   // ─── Speichern ────────────────────────────────────────────────
@@ -615,6 +618,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       folder_id: selectedFolder || null,
       notes: notes || null,
       internal_notes: internalNotes || null,
+      customer_reference: customerReference.trim() || null,
       copied_from_quote_id: sourceQuote?.id || null,
       items: positionsForSave.map((pos, index) => ({
         position_number: index + 1,
@@ -711,7 +715,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     variantSigRef.current = {}; orphanRef.current = {};
     setForm({ items: [newPosition(1)], subtotal: 0, tax_amount: 0, total_amount: 0 });
     setSelectedCustomer(''); setCustomerSearchTerm(''); setSelectedFolder('');
-    setNotes(''); setInternalNotes(''); setSourceQuote(null);
+    setNotes(''); setInternalNotes(''); setCustomerReference(''); setSourceQuote(null);
     setArticleSearchTerms({}); setVariantSearchTerms({});
     if (onClose) onClose();
   };
@@ -735,6 +739,8 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     // Formular-State
     form, setForm, selectedCustomer, selectedFolder, setSelectedFolder,
     notes, setNotes, internalNotes, setInternalNotes, sourceQuote,
+    customerReference, setCustomerReference,
+    schnellanlageOffen, setSchnellanlageOffen, interessentAngelegt,
     customerSearchTerm, setCustomerSearchTerm, showCustomerDropdown, setShowCustomerDropdown,
     articleSearchTerms, setArticleSearchTerms, variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown, showVariantDropdown, setShowVariantDropdown,

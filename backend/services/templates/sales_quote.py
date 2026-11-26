@@ -60,7 +60,12 @@ LANG = {
         "bemerkungen": "Bemerkungen:",
         "bedingungen": "Liefer- und Zahlungsbedingungen",
         "lieferung": "Lieferung:",
-        "lieferung_text": "<b>Unfrei</b> – Frei Haus {land} ab {grenze} netto Warenwert",
+        # Zwei Saetze (seit 2026-11-26, CLAUDE.md 5.5i): frei, wenn jede
+        # angebotene Menge die Frei-Haus-Grenze erreicht, sonst unfrei
+        # (`pdf_service.angebot_frei_haus`). Fett je das Wort, das den Fall
+        # sagt („Frei“/„Unfrei“).
+        "lieferung_frei": "<b>Frei</b> Haus {land} ab {grenze} netto Warenwert.",
+        "lieferung_unfrei": "<b>Unfrei</b> – Frei Haus {land} ab {grenze} netto Warenwert.",
         "lieferzeit": "Lieferzeit:",
         "lieferzeit_spanne": "ca. {von}–{bis} Wochen nach Auftragserhalt",
         "lieferzeit_wochen": "ca. {n} Wochen nach Auftragserhalt",
@@ -106,7 +111,8 @@ LANG = {
         "bemerkungen": "Notes:",
         "bedingungen": "Terms of delivery and payment",
         "lieferung": "Delivery:",
-        "lieferung_text": "<b>Carriage forward</b> – free delivery to {land} from {grenze} net goods value",
+        "lieferung_frei": "<b>Free</b> delivery to {land} from {grenze} net goods value.",
+        "lieferung_unfrei": "<b>Carriage forward</b> – free delivery to {land} from {grenze} net goods value.",
         "lieferzeit": "Delivery time:",
         "lieferzeit_spanne": "approx. {von}–{bis} weeks after receipt of order",
         "lieferzeit_wochen": "approx. {n} weeks after receipt of order",
@@ -151,8 +157,9 @@ LANG = {
         "bemerkungen": "Notlar:",
         "bedingungen": "Teslimat ve ödeme koşulları",
         "lieferung": "Teslimat:",
-        "lieferung_text": "<b>Navlun alıcıya ait</b> – {grenze} net mal bedelinden itibaren "
-                          "{land} adresine ücretsiz teslimat",
+        "lieferung_frei": "{grenze} net mal bedelinden itibaren {land} adresine <b>ücretsiz teslimat</b>.",
+        "lieferung_unfrei": "<b>Navlun alıcıya ait</b> – {grenze} net mal bedelinden itibaren "
+                            "{land} adresine ücretsiz teslimat.",
         "lieferzeit": "Teslim süresi:",
         "lieferzeit_spanne": "sipariş alındıktan sonra yakl. {von}–{bis} hafta",
         "lieferzeit_wochen": "sipariş alındıktan sonra yakl. {n} hafta",

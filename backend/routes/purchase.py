@@ -2952,6 +2952,10 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
         "tax_amount": tax_amount,
         "total_amount": total_amount,
         "notes": inquiry.get("notes"),
+        # Die Referenz des Kunden steht nur an der Verkaufsanfrage (CLAUDE.md
+        # 5.5i) - die Einkaufsanfrage traegt sie nicht, sie geht nie zum
+        # Lieferanten.
+        "customer_reference": (sales_inquiry or {}).get("customer_reference"),
         # Intern bleibt intern und geht nicht verloren (CLAUDE.md 5.1d).
         "internal_notes": interne_notiz(
             inquiry.get("internal_notes"),

@@ -4,6 +4,8 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { InquiryPositionForm } from './InquiryPositionForm';
 import { kundenName } from '../../../utils/kundenAuswahl';
+import KundenreferenzFeld from '../../shared/KundenreferenzFeld';
+import InteressentSchnellanlage from '../../shared/InteressentSchnellanlage';
 
 const SalesInquiryFormView = ({ si }) => (
   <form onSubmit={si.handleSubmit} className="space-y-6">
@@ -56,7 +58,7 @@ const SalesInquiryFormView = ({ si }) => (
               ) && (
                 <div className="p-3 hover:bg-amber-50 cursor-pointer border-t bg-amber-50/50" onClick={si.quickCreateCustomer}>
                   <p className="font-medium text-sm text-amber-800">+ "{si.customerSearchTerm.trim()}" als Interessent anlegen</p>
-                  <p className="text-xs text-amber-600">Wird ohne weitere Daten im Kundenstamm erstellt</p>
+                  <p className="text-xs text-amber-600">Anschrift optional – im nächsten Schritt</p>
                 </div>
               )}
             </div>
@@ -69,8 +71,13 @@ const SalesInquiryFormView = ({ si }) => (
             {si.folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
           </select>
         </div>
+        <KundenreferenzFeld value={si.customerReference} onChange={si.setCustomerReference}
+          testId="inquiry-customer-reference" />
       </div>
     </div>
+    <InteressentSchnellanlage open={si.schnellanlageOffen} firma={si.customerSearchTerm.trim()}
+      apiClient={si.apiClient} toast={si.toast}
+      onClose={() => si.setSchnellanlageOffen(false)} onCreated={si.interessentAngelegt} />
 
     {/* Positions */}
     {si.positions.map((position, posIndex) => (

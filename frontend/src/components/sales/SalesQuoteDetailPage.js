@@ -21,6 +21,7 @@ import QuoteItemCard from './quote/QuoteItemCard';
 import { artikelWechsel } from '../shared/artikelWechsel';
 import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
+import KundenreferenzFeld from '../shared/KundenreferenzFeld';
 import { recalcTotals as recalcQuoteTotals, frachtbetrag } from './quote/quoteTotals';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 
@@ -623,6 +624,19 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                 <p className="text-gray-400 mt-1">–</p>
               )}
             </div>
+          </div>
+          {/* Steht im PDF bei „Ihre Anfrage“ (CLAUDE.md §5.13). */}
+          <div className="mt-4 max-w-md">
+            {editing ? (
+              <KundenreferenzFeld value={editForm.customer_reference}
+                onChange={(v) => setEditForm(prev => ({ ...prev, customer_reference: v }))}
+                testId="quote-customer-reference" />
+            ) : (
+              <>
+                <p className="text-sm text-gray-600">Kundenreferenz</p>
+                <p className="font-medium mt-1" data-testid="quote-customer-reference-anzeige">{quote.customer_reference || '–'}</p>
+              </>
+            )}
           </div>
         </div>
       </div>

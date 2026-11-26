@@ -99,6 +99,7 @@ def _html(angebot=None, kunde=KUNDE, sprache="de", regeln=None, kontext=KONTEXT,
 def _text(html: str) -> str:
     """Sichtbarer Text ohne Markup, Leerraum zusammengefasst."""
     ohne_stil = re.sub(r"<style.*?</style>", "", html, flags=re.S)
+    ohne_stil = re.sub(r"</?(b|strong)>", "", ohne_stil)   # Inline-Auszeichnung trennt keine Woerter
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", ohne_stil)).replace("&amp;", "&")
 
 
@@ -498,6 +499,111 @@ def test_versand_findet_die_kombination_wie_der_rechner():
                        einzel_label_der_menge(items[0], 0, 25000),
                        einzel_label_der_menge(items[1], 1, 1500.5)}
     assert "Pos. 2 – Pos. 2 (1.500,5 Stk)" in einzeln
+
+
+# --- Liefertext: frei oder unfrei (seit 2026-11-26) ---------------------------
+
+FREI_DE = "Lieferung: Frei Haus Deutschland ab 900,00 € netto Warenwert."
+UNFREI_DE = "Lieferung: Unfrei – Frei Haus Deutschland ab 900,00 € netto Warenwert."
+
+
+def _lieferung(html: str) -> str:
+    treffer = re.search(r"(Lieferung:|Delivery:|Teslimat:)(.*?)</tr>", html, re.S)
+    assert treffer
+    inhalt = re.sub(r"</?(b|strong)>", "", treffer.group(2))
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", inhalt)).strip()
+
+
+def _kombis(*werte):
+    labels = (EINS, ZWEI)
+    return {"combinations": [{"label": l, "wert_eur": w} for l, w in zip(labels, werte)]}
+
+
+@pytest.mark.parametrize("werte,frei", [
+    ((900, 1000), True),        # jede angebotene Menge erreicht die Grenze
+    ((899.99, 899.99), False),  # keine
+    ((500, 1000), False),       # gemischt: unfrei
+])
+def test_liefertext_nach_den_angebotenen_mengen(werte, frei):
+    text = _text(_html(_angebot(_pos(**STAFFELN), transport_calculation_data=_kombis(*werte))))
+    assert (FREI_DE if frei else UNFREI_DE) in text
+    assert (UNFREI_DE if frei else FREI_DE) not in text
+
+
+def test_zelle_und_satz_entscheiden_gleich():
+    """Dieselbe Funktion (`pdf_service.frei_haus`): wo der Satz frei sagt,
+    steht in jeder Versandzelle „frei Haus“."""
+    html = _html(_angebot(_pos(**STAFFELN), transport_calculation_data=_kombis(900, 1000)))
+    assert _versand(html) == ['<span class="frei">frei Haus</span>'] * 2
+    assert FREI_DE in _text(html)
+    gemischt = _html(_angebot(_pos(**STAFFELN), transport_calculation_data=_kombis(899.99, 900)))
+    assert "frei Haus" not in _versand(gemischt)[0] and "frei Haus" in _versand(gemischt)[1]
+    assert UNFREI_DE in _text(gemischt)
+
+
+def test_liefertext_ohne_transportkalkulation_aus_den_positionen():
+    """Ohne Rechnerdaten der Warenwert, den `transport_kombinationen` je Menge
+    bildet (VK x Menge)."""
+    frei = _pos(quantity=10000, price_per_1000=95.0)          # 950 €
+    assert FREI_DE in _text(_html(_angebot(frei)))
+    staffel = _pos(quantity=10000, price_per_1000=95.0, staffed_prices=[{"quantity": 5000}])
+    assert UNFREI_DE in _text(_html(_angebot(staffel)))       # 5.000 Stk: 475 €
+    ohne_vk = _pos(quantity=100000, price_per_1000=0)
+    assert UNFREI_DE in _text(_html(_angebot(ohne_vk)))
+    assert UNFREI_DE in _text(_html(_angebot(items=[])))      # nichts bestimmbar
+
+
+def test_liefertext_mehrere_positionen_abgewaehlt_freigegeben():
+    gross = _pos(quantity=10000, price_per_1000=95.0)
+    klein = _pos(position_number=2, article_name="Klein", quantity=1000, price_per_1000=10.0)
+    assert UNFREI_DE in _text(_html(_angebot(gross, klein)))
+    assert FREI_DE in _text(_html(_angebot(gross, {**klein, "approved": False})))
+    # Nach der Freigabe zaehlt die freigegebene Menge: 10.000 frei, 5.000 nicht
+    staffel = _pos(quantity=10000, price_per_1000=95.0, staffed_prices=[{"quantity": 5000}])
+    assert FREI_DE in _text(_html(_angebot({**staffel, "selected_quantity": 10000})))
+    assert UNFREI_DE in _text(_html(_angebot({**staffel, "selected_quantity": 5000})))
+    # Lagerware zaehlt wie jede Position
+    assert UNFREI_DE in _text(_html(_angebot(gross, {**klein, "is_stock_item": True})))
+
+
+@pytest.mark.parametrize("sprache,frei,unfrei", [
+    ("en", "Delivery: Free delivery to Germany from 900.00 € net goods value.",
+     "Delivery: Carriage forward – free delivery to Germany from 900.00 € net goods value."),
+    ("tr", "Teslimat: 900,00 € net mal bedelinden itibaren Almanya adresine ücretsiz teslimat.",
+     "Teslimat: Navlun alıcıya ait – 900,00 € net mal bedelinden itibaren Almanya adresine "
+     "ücretsiz teslimat."),
+])
+def test_liefertext_englisch_und_tuerkisch(sprache, frei, unfrei):
+    a_frei = _angebot(_pos(**STAFFELN), transport_calculation_data=_kombis(900, 1000))
+    a_unfrei = _angebot(_pos(**STAFFELN), transport_calculation_data=_kombis(10, 1000))
+    assert _lieferung(_html(a_frei, sprache=sprache)) == frei.split(": ", 1)[1]
+    assert frei in _text(_html(a_frei, sprache=sprache))
+    assert unfrei in _text(_html(a_unfrei, sprache=sprache))
+
+
+def test_liefertext_auszeichnung():
+    """Fett ist je das Wort, das den Fall sagt - im Unfrei-Satz nur „Unfrei“."""
+    frei = _angebot(_pos(**STAFFELN), transport_calculation_data=_kombis(900, 1000))
+    unfrei = _angebot(_pos(**STAFFELN), transport_calculation_data=_kombis(10, 1000))
+    erwartet = {
+        "de": ("<b>Frei</b> Haus Deutschland ab", "<b>Unfrei</b> – Frei Haus Deutschland ab"),
+        "en": ("<b>Free</b> delivery to Germany from", "<b>Carriage forward</b> – free delivery"),
+        "tr": ("Almanya adresine <b>ücretsiz teslimat</b>.", "<b>Navlun alıcıya ait</b> – "),
+    }
+    for sprache, (f, u) in erwartet.items():
+        assert f in _html(frei, sprache=sprache), sprache
+        assert u in _html(unfrei, sprache=sprache), sprache
+        assert u not in _html(frei, sprache=sprache) and f not in _html(unfrei, sprache=sprache)
+
+
+def test_liefertext_anderes_land_und_andere_grenze():
+    tuerkei = {**KUNDE, "billing_address": {**KUNDE["billing_address"], "country": "Türkei"}}
+    regeln = {"parcel_shipping": {"free_shipping_threshold": 500}}
+    angebot = _angebot(_pos(**STAFFELN), transport_calculation_data=_kombis(500, 600))
+    assert "Lieferung: Frei Haus Türkei ab 500,00 € netto Warenwert." in _text(
+        _html(angebot, kunde=tuerkei, regeln=regeln))
+    assert "Lieferung: Unfrei – Frei Haus Türkei ab 900,00 € netto Warenwert." in _text(
+        _html(angebot, kunde=tuerkei))
 
 
 # --- Steuer, Bedingungen, Kopf, Unterschrift ---------------------------------

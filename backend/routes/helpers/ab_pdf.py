@@ -68,6 +68,17 @@ def versand_kw(laufzettel: dict | None, bestellung: dict | None) -> int | None:
     return None
 
 
+async def _referenz_des_angebots(db, ab: dict) -> str:
+    """Die Kundenreferenz des Angebots hinter der AB (CLAUDE.md 5.5i), sonst
+    leer."""
+    angebots_id = ab.get("sales_quote_id")
+    if not angebots_id:
+        return ""
+    angebot = await db.sales_quotes.find_one(
+        {"id": angebots_id}, {"_id": 0, "customer_reference": 1})
+    return str((angebot or {}).get("customer_reference") or "").strip()
+
+
 async def ab_pdf_kontext(db, ab: dict, kunde: dict | None, sprache: str) -> dict:
     """Kontext fuer `PDFService.generate_order_confirmation_html`.
 
@@ -102,7 +113,10 @@ async def ab_pdf_kontext(db, ab: dict, kunde: dict | None, sprache: str) -> dict
 
     return {
         "bestellt_von": angaben["ordered_by"],
-        "referenz": (laufzettel or {}).get("customer_reference") or "",
+        # Laufzettel vor Angebot (seit 2026-11-26): die AB entsteht oft vor
+        # dem Laufzettel, die Kundenreferenz steht dann nur am Angebot.
+        "referenz": (laufzettel or {}).get("customer_reference")
+                    or await _referenz_des_angebots(db, ab) or "",
         "lieferanschrift": lieferanschrift_der_ab(ab, kunde),
         "lieferung": angaben["delivery_terms"],
         "liefer_kw": versand_kw(laufzettel, bestellung),

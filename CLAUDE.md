@@ -627,6 +627,16 @@ Formular-State — deshalb ist der State ein Objekt
 `quote/quoteTotals.js`. Das Formular legt **nur an**; bestehende Angebote werden
 weiter auf der Detailseite bearbeitet.
 
+**Interessent aus der Kundensuche** (seit 2026-11-26): „+ … als Interessent
+anlegen“ in Anfrageformular und „Neues Angebot“ öffnet den Dialog
+`shared/InteressentSchnellanlage` – Firma Pflicht, Straße, PLZ, Ort, Land
+optional. `POST /customers/quick-create` nimmt `InteressentSchnellanlage`
+(`company`, optional `billing_address` über `DeliveryAddressCreate`: Straße,
+PLZ, Ort nicht leer, sonst 422) und speichert die Anschrift als `Address`;
+so steht sie gleich auf dem Angebot. Ohne Anschrift wie bisher nur der Name.
+Ein Ansprechpartner gehört nicht dazu (`ContactPerson` verlangt eine
+Funktion). Die INT-Nummer wird nach den Prüfungen gezogen (§5.3).
+
 **Duplizieren** ist kein eigener Endpunkt, sondern dasselbe Formular mit
 Vorbefüllung: „Duplizieren" navigiert auf `/sales/quotes?duplicate=<id>`,
 `useQuoteForm.loadTemplateQuote` lädt das Angebot und mappt es über
@@ -2428,8 +2438,8 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
    Knopf und Mailanhang sprechen deshalb gleich an.
 3. **Referenzzeile:** „Ihre KD-Nr“ (`customer_number`) und „Ihre Anfrage“:
    `customer_reference` am Angebot, sonst die Referenz des Laufzettels zum
-   Angebot (§5.13), sonst „–“. Das Angebot hat das Feld im Modell nicht und
-   keine Eingabe dafür – heute greift praktisch nur der Laufzettel.
+   Angebot (§5.13), sonst „–“. Seit 2026-11-26 hat das Angebot das Feld samt
+   Eingabe („Kundenreferenz“, §5.13).
 4. **Je Position ein Block** „Angebot für {Produktname}“ (grauer Titel, Name
    übersetzt wie bisher), darunter die Tabelle mit grauer Beschriftungsspalte;
    Titel und Block bleiben zusammen auf einer Seite (`page-break-inside:
@@ -2474,7 +2484,7 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
 
    | Zeile | Quelle |
    |---|---|
-   | Lieferung | „**Unfrei** – Frei Haus {Land} ab {Grenze} netto Warenwert“; Land der Rechnungsanschrift wie eingetragen, Deutschland (auch „DE“ oder leer) im Wortlaut der Sprache; Grenze `utils/pricing.frei_haus_schwelle` (die Regel von `load_frei_haus_schwelle`) |
+   | Lieferung | frei: „**Frei** Haus {Land} ab {Grenze} netto Warenwert.“, sonst „**Unfrei** – Frei Haus {Land} ab {Grenze} netto Warenwert.“ (Regel unten); Land der Rechnungsanschrift wie eingetragen, Deutschland (auch „DE“ oder leer) im Wortlaut der Sprache; Grenze `utils/pricing.frei_haus_schwelle` (die Regel von `load_frei_haus_schwelle`), Betrag über `betrag(…)` |
    | Lieferzeit | „ca. {von}–{bis} Wochen nach Auftragserhalt“ über `utils/liefertermine.lieferzeit_spanne` (Positionen); nur ein Wert „ca. n Wochen …“, ohne Angabe „nach Vereinbarung“ |
    | Preisgültigkeit | „aktuell {N} Tage (bis {Datum})“, siehe unten |
    | Zahlungsbedingung | `helpers/business.zahlungsart_text` aus `payment_terms` des Angebots, sonst des Kunden (die Regel der AB), leer „–“ |
@@ -2540,6 +2550,33 @@ speichert; nicht als Text nachgebaut).
 - `transport_costs` am Angebot und die Summen am Beleg (`recalculate_totals`,
   Fracht, Klischee) bleiben unverändert und laufen in die Folgebelege; nur
   das Angebots-PDF zeigt sie nicht mehr.
+
+**Liefertext: frei oder unfrei** (seit 2026-11-26,
+`pdf_service.angebot_frei_haus`). Die Zeile „Lieferung“ auf Seite 2 sagt, ob
+das Angebot frei Haus geht. Zelle „Versandkosten“ und Satz entscheiden über
+**dieselbe** Funktion `pdf_service.frei_haus(wert, schwelle)` (Wert ≥ Grenze)
+und denselben Wert (`wert_eur` der Kombination unter
+`einzel_label_der_menge`); sie können nicht auseinanderlaufen.
+
+| Fall | Satz |
+|---|---|
+| jede angebotene Menge jeder Position erreicht die Grenze | frei |
+| mindestens eine Menge darunter (auch gemischt) | unfrei |
+| ohne Transportkalkulation | Warenwert aus den Positionen (`transport_kombinationen.virtuelle_positionen`, VK × Menge); ohne VK unfrei |
+| Position abgewählt (`approved: false`) | zählt nicht mit |
+| nach der Freigabe (`selected_quantity`) | nur die freigegebene Menge |
+| Lagerware | zählt wie jede Position |
+| keine Position, keine Menge oder nichts bestimmbar | unfrei |
+
+- Das Kundenkennzeichen `frei_haus` zählt nicht (wie bei `frachtbetrag`,
+  §5.6b).
+- Fett ist je das Wort, das den Fall sagt: de „**Frei** Haus …“ /
+  „**Unfrei** – Frei Haus …“, en „**Free** delivery to …“ / „**Carriage
+  forward** – free delivery to …“, tr „… adresine **ücretsiz teslimat**.“ /
+  „**Navlun alıcıya ait** – … ücretsiz teslimat.“ (`sales_quote.T`).
+- Die „Lieferung:“-Zeile der AB (`delivery_terms`) ist davon unberührt.
+- `quoteTotals.istFreiHaus` im Browser ist die Frachtberechnung
+  (`utils/pricing.frachtbetrag`), keine Spiegelung dieser Regel.
 
 **Preisgültigkeit 10 Tage** (`utils/preisgueltigkeit`, Konstante `TAGE`):
 ohne `valid_until` am Angebot gilt Angebotsdatum + 10 Tage; ein gesetztes
@@ -5221,6 +5258,28 @@ der Mail.
 - Übergeben werden sie als **Parameter** (`laufzettel_hinweise`), nicht über das
   `order`-dict: ein Feld im Beleg lüde dazu ein, sie versehentlich
   mitzuschreiben, und damit wäre die Ableitung wieder eine Kopie.
+
+**Kundenreferenz** (seit 2026-11-26). Die Bestell- oder Vorgangsnummer des
+Kunden stand vorher nur am Laufzettel, der erst nach der Freigabe entsteht;
+„Ihre Anfrage“ im Angebots-PDF blieb fast immer „–“. Heute trägt sie schon
+die Anfrage:
+
+| Schritt | Verhalten |
+|---|---|
+| Verkaufsanfrage, Angebot | Feld `customer_reference` (`models/sales.Kundenreferenz`: gekürzt, höchstens 200 Zeichen, leer = `None`); Eingabe „Kundenreferenz“ (`shared/KundenreferenzFeld`, `data-testid` `inquiry-customer-reference` / `quote-customer-reference`) im Anfrageformular, in „Neues Angebot“ und im Bearbeiten der Angebots-Detailseite; die Anfrage-Detailseite zeigt sie, geändert wird über „Bearbeiten“ (Formular) |
+| `PUT` | ein Rumpf ohne das Feld lässt es stehen (VA über `model_fields_set`, Angebot über `filter_update`), `""` entfernt es |
+| VA → Angebot | übernommen |
+| VA → EA → Angebot | die EA trägt sie nicht; `convert-to-quote` liest sie aus der Verkaufsanfrage. Nie in Mail oder PDF an den Lieferanten |
+| Duplizieren, „Als Kopie neu bestellen“ | **nicht** übernommen – neuer Vorgang |
+| Sammelangebot | die Referenzen der Quellen, jede einmal, mit „ / “ (`sales._sammelreferenz`) |
+| Angebots-PDF | Angebot vor Laufzettel (`angebot_pdf.angebot_pdf_kontext`) |
+| Laufzettel | Vorbelegung aus dem Angebot, nur in ein leeres Feld – im Dialog und in `POST /running-sheets` |
+| AB-PDF „Referenz“ | Laufzettel vor Angebot (`helpers/ab_pdf._referenz_des_angebots`) |
+| Rechnung, Lieferschein | unverändert nur aus dem Laufzettel |
+| Suche | Übersichten von Anfragen und Angeboten suchen auch darin |
+| Auskunft / Löschen | steht in der Kundenauskunft; das Pseudonymisieren lässt sie am Beleg wie `notes` – sie ist gedruckter Belegtext |
+
+`tests/test_kundenreferenz.py`, `frontend/src/components/sales/kundenreferenz.test.jsx`.
 
 **Was der Laufzettel aus dem Kundenstamm zieht** (Vorbelegung, nur in leere
 Felder — gefüllte bleiben stehen):
