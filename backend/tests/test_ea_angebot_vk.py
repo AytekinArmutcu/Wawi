@@ -50,7 +50,7 @@ EK_TEXT = r"(?<![\d.])80,00"   # "80,00", nicht "1.280,00"
     ({"quantity": 1000, "price_per_1000": 0}, True),
     ({"quantity": 1000, "price_per_1000": VK}, False),
     ({"quantity": 1000, "price_per_1000": 0, "sales_price_per_1000": VK}, False),   # Altbestand
-    ({"quantity": 1000, "price_per_1000": 0, "is_stock_item": True}, False),        # Lagerware
+    ({"quantity": 1000, "price_per_1000": 0, "is_stock_item": True}, True),         # Lagerware (seit 2026-11-26)
     ({"quantity": 1000, "price_per_1000": 0, "approved": False}, False),            # abgewaehlt
     ({"quantity": 1000, "price_per_1000": 0,                                        # VK nur an
       "variants": [{"quantity": 1000, "is_base": True},                              # einer Staffel:

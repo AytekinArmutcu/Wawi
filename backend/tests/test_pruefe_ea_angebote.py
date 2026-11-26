@@ -179,7 +179,8 @@ def test_gruppe_c_ohne_verkaufspreis_alle_wege():
                     "price_per_1000": VK, "variants": [
                         {"quantity": 10000, "is_base": True, "selected_vk_per_1000": VK},
                         {"quantity": 20000}]}]},
-        # nicht gelistet: Entwurf, Lagerware, abgewaehlt, zusammengefuehrt
+        # Lagerware ohne Festpreis zaehlt mit (seit 2026-11-26); nicht gelistet:
+        # Entwurf, abgewaehlt, zusammengefuehrt
         {"id": "c3", "quote_number": "ANG-22", "status": "draft", "customer_id": "k1",
          "items": [{"position_number": 1, "quantity": 1000, "price_per_1000": 0}]},
         {"id": "c4", "quote_number": "ANG-23", "status": "approved", "customer_id": "k1",
@@ -202,7 +203,8 @@ def test_gruppe_c_ohne_verkaufspreis_alle_wege():
 
     ergebnis = _mit_db(ablauf)
     c = {z["beleg"]: z for z in ergebnis["C"]}
-    assert sorted(c) == ["AB-2026-00030", "ANG-20", "ANG-21"]
+    assert sorted(c) == ["AB-2026-00030", "ANG-20", "ANG-21", "ANG-23"]
+    assert c["ANG-23"]["positionen"] == [1], "die abgewaehlte Position 2 zaehlt nicht"
     assert c["ANG-20"]["positionen"] == [2] and c["ANG-20"]["hinweise"] == ["freigegeben"]
     assert c["ANG-21"]["positionen"] == [1] and c["ANG-21"]["hinweise"] == ["versendet"]
     assert c["AB-2026-00030"]["art"] == "AB"

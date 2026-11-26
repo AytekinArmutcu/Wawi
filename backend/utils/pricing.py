@@ -286,11 +286,13 @@ def ohne_verkaufspreis(item: dict) -> bool:
       Freigabe nur der Preis einzelner Staffeln, ist das keine Position ohne
       VK - das meldet die Detailseite (``staffelnOhnePreis``).
 
-    Lagerware (Festpreis, CLAUDE.md 5.5c) und abgewaehlte Positionen
-    (``approved is False``) zaehlen nicht. Gespiegelt in
-    ``frontend/src/components/sales/quote/verkaufspreis.js``.
+    Abgewaehlte Positionen (``approved is False``) zaehlen nicht. Lagerware
+    zaehlt seit 2026-11-26 wie jede Position: ihr Festpreis steht in
+    ``price_per_1000`` (Varianten hat sie keine, CLAUDE.md 5.5c), und ein
+    Stammsatz ohne Preis gab bis dahin eine Lagerware-Position zu 0 frei.
+    Gespiegelt in ``frontend/src/components/sales/quote/verkaufspreis.js``.
     """
-    if not isinstance(item, dict) or item.get("is_stock_item") or item.get("approved") is False:
+    if not isinstance(item, dict) or item.get("approved") is False:
         return False
     varianten = [v for v in (item.get("variants") or []) if isinstance(v, dict)]
     if varianten and item.get("selected_quantity") not in (None, ""):

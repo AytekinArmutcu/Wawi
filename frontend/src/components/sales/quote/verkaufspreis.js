@@ -11,7 +11,8 @@
  * - Sonst: kein VK der Basis-Variante, kein `sales_price_per_1000`, kein
  *   `price_per_1000` (und kein aus `total_price` rückrechenbarer) und keine
  *   Variante mit VK.
- * - Lagerware und abgewählte Positionen zählen nicht.
+ * - Abgewählte Positionen zählen nicht. Lagerware zählt wie jede Position
+ *   (seit 2026-11-26): ihr Festpreis steht in `price_per_1000`.
  *
  * Keine Importe: der Spiegeltest lädt nur diese eine Datei.
  */
@@ -67,7 +68,7 @@ export function verkaufspreisJe1000(item) {
 }
 
 export function ohneVerkaufspreis(item) {
-  if (!item || typeof item !== 'object' || item.is_stock_item || item.approved === false) return false;
+  if (!item || typeof item !== 'object' || item.approved === false) return false;
   const varianten = (item.variants || []).filter((v) => v && typeof v === 'object');
   const sel = item.selected_quantity;
   if (varianten.length && sel !== null && sel !== undefined && sel !== '') {

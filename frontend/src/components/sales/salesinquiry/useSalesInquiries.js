@@ -581,21 +581,30 @@ export default function useSalesInquiries({ apiClient, toast }) {
       if (editingInquiryId) {
         response = await apiClient.put(`/sales-inquiries/${editingInquiryId}`, inquiryData);
         toast({ title: "Erfolg", description: `Verkaufsanfrage ${response.data.inquiry_number} erfolgreich aktualisiert` });
+        // Auf die bearbeitete Anfrage (seit 2026-11-26). Vorher lief danach
+        // noch `resetForm()`, das auf die Liste navigierte - die zweite
+        // Navigation gewann. Die Detailseite laedt beim Betreten neu.
+        formularLeeren();
         navigate(`/sales/inquiries/${editingInquiryId}`);
-      } else {
-        response = await apiClient.post('/sales-inquiries', inquiryData);
-        if (createForPurchaseMode) {
-          try {
-            const convertResponse = await apiClient.post(`/sales-inquiries/${response.data.id}/convert-to-purchase`);
-            toast({ title: "Erfolg", description: `Einkaufsanfrage ${convertResponse.data.purchase_inquiry_number} erfolgreich erstellt` });
-            setCreateForPurchaseMode(false); navigate(`/purchase/inquiries/${convertResponse.data.id}`); return;
-          } catch { toast({ title: "Warnung", description: `Verkaufsanfrage erstellt, aber Konvertierung fehlgeschlagen`, variant: "destructive" }); }
-        } else {
-          toast({ title: "Erfolg", description: `Verkaufsanfrage ${response.data.inquiry_number} erfolgreich erstellt` });
-          navigate(`/sales/inquiries/${response.data.id}`); return;
+        return;
+      }
+      response = await apiClient.post('/sales-inquiries', inquiryData);
+      if (createForPurchaseMode) {
+        try {
+          const convertResponse = await apiClient.post(`/sales-inquiries/${response.data.id}/convert-to-purchase`);
+          toast({ title: "Erfolg", description: `Einkaufsanfrage ${convertResponse.data.purchase_inquiry_number} erfolgreich erstellt` });
+          setCreateForPurchaseMode(false); navigate(`/purchase/inquiries/${convertResponse.data.id}`); return;
+        } catch {
+          // Die Anfrage gibt es - also auf sie, mit einer Meldung (vorher
+          // fiel das auf die Liste durch).
+          toast({ title: "Warnung", description: `Verkaufsanfrage ${response.data.inquiry_number} erstellt, aber die Umwandlung in eine Einkaufsanfrage ist fehlgeschlagen`, variant: "destructive" });
+          formularLeeren();
+          navigate(`/sales/inquiries/${response.data.id}`);
+          return;
         }
       }
-      resetForm(); fetchData();
+      toast({ title: "Erfolg", description: `Verkaufsanfrage ${response.data.inquiry_number} erfolgreich erstellt` });
+      navigate(`/sales/inquiries/${response.data.id}`);
     } catch (error) {
       let errorMessage = "Anfrage konnte nicht erstellt werden";
       if (error.response?.data?.detail) {
@@ -605,14 +614,19 @@ export default function useSalesInquiries({ apiClient, toast }) {
         else errorMessage = JSON.stringify(d);
       } else if (error.message) errorMessage = error.message;
       toast({ title: "Fehler", description: errorMessage, variant: "destructive" });
-      toast({ title: "Fehler", description: errorMessage, variant: "destructive" });
     }
   };
 
-  const resetForm = () => {
+  // Formular leeren, ohne wegzunavigieren - das Speichern navigiert selbst.
+  const formularLeeren = () => {
     setShowForm(false); setSelectedCustomer(''); setCustomerSearchTerm('');
     setSelectedFolderForNewInquiry(''); setPositions([createEmptyPosition(1)]);
     setNotes(''); setInternalNotes(''); setEditingInquiryId(null); setCreateForPurchaseMode(false);
+  };
+
+  // „Abbrechen“: Formular leeren und zurück auf die Liste.
+  const resetForm = () => {
+    formularLeeren();
     navigate('/sales/inquiries');
   };
 

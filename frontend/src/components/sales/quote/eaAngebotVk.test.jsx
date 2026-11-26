@@ -63,9 +63,27 @@ describe('QuoteItemCard – Verkaufspreis', () => {
     expect(screen.queryByTestId('quote-kein-vk-0')).toBeNull();
   });
 
-  it('Lagerware mit 0 bekommt keinen Hinweis', () => {
-    zeigen({ item: { ...POSITION, is_stock_item: true }, editing: false });
+  // Seit 2026-11-26 zählt Lagerware wie jede Position (Stammsatz ohne Festpreis).
+  it('Lagerware mit 0 bekommt den Hinweis, mit Festpreis nicht', () => {
+    const { unmount } = zeigen({ item: { ...POSITION, is_stock_item: true }, editing: false, pdfHinweis: true });
+    expect(screen.getByTestId('quote-kein-vk-0'))
+      .toHaveTextContent('Kein Verkaufspreis – Freigabe, Versand und AB gesperrt');
+    unmount();
+    zeigen({ item: { ...POSITION, is_stock_item: true, price_per_1000: 45.5 }, editing: false, pdfHinweis: true });
     expect(screen.queryByTestId('quote-kein-vk-0')).toBeNull();
+  });
+
+  it('Lagerware: der Preis ist im Bearbeiten-Modus eintragbar, der Hinweis folgt ihm', () => {
+    const onUpdateItem = vi.fn();
+    const setEditForm = vi.fn();
+    zeigen({ item: { ...POSITION, is_stock_item: true }, editItem: { ...POSITION, is_stock_item: true },
+      editing: true, pdfHinweis: true, onUpdateItem, setEditForm });
+    const feld = screen.getByTestId('edit-price-per-1000-0');
+    expect(screen.getByTestId('quote-kein-vk-0')).toBeInTheDocument();
+    fireEvent.change(feld, { target: { value: '45.5' } });
+    expect(setEditForm).toHaveBeenCalled();
+    const neu = setEditForm.mock.calls.at(-1)[0];
+    expect(neu.items[0].price_per_1000).toBe(45.5);
   });
 });
 

@@ -587,9 +587,14 @@ Freigabe, PDF, E-Mail, AB und Bestellung kommen ohne Anfrage aus. Zu beachten:
     hat die Variante zu `selected_quantity` keinen VK, ist das gesperrt, auch
     wenn eine andere Staffel einen hat – vorher fiel die Rechnung dann auf den
     Preis der Basis-Staffel oder auf 0.
-  - **Ausgenommen:** Lagerware (`is_stock_item`, Festpreis – der Stammsatz
-    kann aber ohne Preis sein, siehe Bericht 2026-11-26) und abgewählte
-    Positionen (`approved: false`). Das Schatten-Angebot der Schnellanlage
+  - **Ausgenommen:** nur abgewählte Positionen (`approved: false`).
+    **Lagerware zählt wie jede Position** (seit 2026-11-26): ihr Festpreis
+    steht in `price_per_1000` (Varianten hat sie keine, §5.5c). Der
+    Stammsatz kann ohne Preis sein (`stock_articles.price_per_1000` ist
+    optional, die Migration legt Stammsätze ohne Preis an); Picker und
+    Deep-Link belegen dann 0 vor, das Formular speichert die Position ohne
+    Rückfrage, und erst die Freigabe sperrt. Der Preis bleibt im Angebot auch
+    bei Lagerware bearbeitbar. Das Schatten-Angebot der Schnellanlage
     (`quick-create`) entsteht schon freigegeben und läuft an der Sperre vorbei.
   - Oberfläche: an der Position „Kein Verkaufspreis – Freigabe, Versand und
     AB gesperrt“ (`quote-kein-vk-{index}`, auf der AB nur „Kein
@@ -1643,6 +1648,12 @@ aus der URL genommen, sonst käme der Dialog bei jedem Reload wieder.
   Preis und Anhänge bleiben bearbeitbar: die gehören zum Kundenauftrag, nicht
   zum Produkt. Gepflegt wird die Spezifikation über den Artikel
   (Stammdaten → Produkte) bzw. den Lagerware-Stammsatz.
+- **Lagerware ohne Preis ist gesperrt wie jede Position** (seit 2026-11-26,
+  §5.1b „Kein Angebot ohne Verkaufspreis“): Freigabe, Versand und AB
+  antworten mit 409, bis der Preis im Angebot steht. Weil `pick-stock` erst an
+  der AB hängt und `convert-to-purchase-order` Lagerware überspringt, kommt
+  eine Lagerware-Position zu 0 auf keinem regulären Weg mehr bis zur
+  Rechnung.
 - **An der Bestellung ebenso** (seit 2026-11-12): eine Position mit
   `is_stock_item` oder `is_stock_shortfall` zeigt auf der Bestell-Detailseite
   (`OrderItemCard`) die Spezifikation auch im Bearbeiten-Modus nur an, mit dem

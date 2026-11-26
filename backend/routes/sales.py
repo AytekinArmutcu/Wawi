@@ -1204,7 +1204,8 @@ def assert_verkaufspreise(quote: dict, schritt: str) -> None:
     2026-11-26, vorher nur aus der Einkaufsanfrage): Gratis-Positionen gibt es
     nicht, eine Position zu 0 ist ein vergessener Preis. Freigabe, Versand und
     AB pruefen hier; Bestellung, Kopie und Sammelangebot laufen ueber die
-    Freigabe. Ausgenommen sind Lagerware und abgewaehlte Positionen.
+    Freigabe. Ausgenommen sind nur abgewaehlte Positionen - seit 2026-11-26
+    auch nicht mehr Lagerware (Stammsatz ohne Festpreis).
     """
     fehlend = positionen_ohne_verkaufspreis(quote.get("items") or [])
     if fehlend:

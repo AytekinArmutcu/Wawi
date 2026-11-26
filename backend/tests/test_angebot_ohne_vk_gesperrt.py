@@ -12,8 +12,9 @@ Dazu die Luecke der freigegebenen Staffel: hatte die gewaehlte Variante keinen
 VK, galt bisher, dass *irgendeine* Variante einen hat - die Rechnung fiel dann
 auf den flachen Preis zurueck (die Basis-Staffel) oder auf 0.
 
-Ausgenommen: Lagerware und abgewaehlte Positionen; vor der Freigabe eine
-Position, der nur einzelne Staffeln ohne Preis fehlen.
+Ausgenommen: abgewaehlte Positionen; vor der Freigabe eine Position, der nur
+einzelne Staffeln ohne Preis fehlen. Lagerware ist seit 2026-11-26 nicht mehr
+ausgenommen - ein Stammsatz ohne Festpreis gab sie sonst zu 0 frei.
 
 Nie `send-email` mit Empfaenger (CLAUDE.md 5.9): ohne Empfaenger kommt die
 Sperre als erste Pruefung (409), danach erst die fehlende Adresse (400).
@@ -45,7 +46,10 @@ FAELLE = [
     ({"quantity": 1000, "price_per_1000": VK}, False),
     ({"quantity": 1000, "price_per_1000": 0, "sales_price_per_1000": VK}, False),
     ({"quantity": 1000, "price_per_1000": 0, "total_price": 120}, False),       # rueckrechenbar
-    ({"quantity": 1000, "price_per_1000": 0, "is_stock_item": True}, False),
+    # Lagerware zaehlt seit 2026-11-26 wie jede Position: ihr Festpreis
+    ({"quantity": 1000, "price_per_1000": 0, "is_stock_item": True}, True),
+    ({"quantity": 1000, "price_per_1000": 45.5, "is_stock_item": True}, False),
+    ({"quantity": 1000, "price_per_1000": 0, "is_stock_item": True, "approved": False}, False),
     ({"quantity": 1000, "price_per_1000": 0, "approved": False}, False),
     # vor der Freigabe: eine Staffel ohne VK ist keine Position ohne VK
     ({"quantity": 10000, "price_per_1000": 0, "variants": _varianten()}, False),
@@ -161,16 +165,33 @@ def test_direktangebot_ohne_vk_gesperrt_nach_eintragen_frei(daten):
     daten.merken(f"/api/order-confirmations/{ab['confirmation_id']}")
 
 
-def test_lagerware_und_abgewaehlte_position_sperren_nicht(daten):
+def test_abgewaehlte_position_sperrt_nicht(daten):
     artikel = daten.artikel()
     ang = daten.angebot(positionen=[
         daten.position(artikel, position_number=1, price_per_1000=VK),
-        daten.position(artikel, position_number=2, price_per_1000=0, width=300),
-        daten.position(artikel, position_number=3, price_per_1000=0, width=400,
-                       is_stock_item=True)])
+        daten.position(artikel, position_number=2, price_per_1000=0, width=300)])
     _gesperrt(daten, ang["id"], position="2")
     r = _freigabe_wie_dialog(daten, ang["id"], {2: {"approved": False}})
     assert r.status_code == 200, r.text[:300]
+
+
+def test_lagerware_ohne_preis_gesperrt_mit_preis_frei(daten):
+    """Lagerware ohne Festpreis (Stammsatz ohne Preis): gesperrt wie jede
+    Position. Den Preis traegt man im Angebot ein (er bleibt dort bearbeitbar,
+    nur die Spezifikation ist gesperrt, CLAUDE.md 5.5c)."""
+    artikel = daten.artikel()
+    ang = daten.angebot(positionen=[
+        daten.position(artikel, position_number=1, price_per_1000=VK),
+        daten.position(artikel, position_number=2, price_per_1000=0, width=400,
+                       is_stock_item=True)])
+    gelesen = daten.lesen(f"/api/sales-quotes/{ang['id']}")["items"]
+    assert gelesen[1]["is_stock_item"] is True and gelesen[1]["variants"] == []
+    _gesperrt(daten, ang["id"], position="2")
+    gelesen[1].update(price_per_1000=45.5, unit_price=0.0455, total_price=227.5)
+    _speichern(daten, ang["id"], gelesen)
+    _frei(daten, ang["id"])
+    ab = _ok(_post(daten, f"/api/sales-quotes/{ang['id']}/convert-to-confirmation"))
+    daten.merken(f"/api/order-confirmations/{ab['confirmation_id']}")
 
 
 def test_freigabe_zaehlt_die_gewaehlte_staffel(daten):
