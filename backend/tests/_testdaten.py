@@ -168,12 +168,15 @@ class Testdaten:
     @staticmethod
     def varianten(lieferant: dict, mengen=(10000, 25000, 50000), ek=(90.0, 80.0, 70.0)) -> list:
         """Varianten, wie `convert-to-quote` sie aus der Einkaufsanfrage
-        verlangt: je EK, Lieferant und Lieferzeit (routes/purchase.py)."""
+        verlangt: je EK, Lieferant und Lieferzeit (routes/purchase.py) - und
+        je ein VK (EK x 1,3, wie die Kalkulation). Ohne VK liesse sich seit
+        2026-11-26 keine Staffel freigeben (`sales.assert_verkaufspreise`)."""
         return [{
             "label": f"Staffel {menge}", "quantity": menge, "is_base": i == 0,
             "material": "pe", "material_thickness": 50,
             "supplier_id": lieferant["id"], "supplier_name": lieferant["name"],
             "purchase_price_per_1000": preis, "delivery_time_min": 3, "delivery_time_max": 4,
+            "selected_vk_per_1000": round(preis * 1.3, 2),
             "price_calculation": {"result": {"preise": [{"k": "VK", "v": round(preis * 1.3, 2)}]}},
         } for i, (menge, preis) in enumerate(zip(mengen, ek))]
 

@@ -14,7 +14,8 @@ import AllCalcModal from './inquiry/AllCalcModal';
 import { loadCalcMappings, buildItemCalcDefaults } from './inquiry/calcUtils';
 import { generateVariants } from './inquiry/VariantsTable';
 import { bearbeitungsPositionen } from './inquiry/bearbeitungsPositionen';
-import { meldungOhneVerkaufspreis } from './inquiry/ohneVerkaufspreis';
+import { meldungOhneVerkaufspreis, zielNachUmwandlung } from './inquiry/ohneVerkaufspreis';
+import { angemeldeterNutzer } from '../../utils/sessionUser';
 import { variantenZuStaffeln } from './inquiry/variantenZuStaffeln';
 import Versandprotokoll from '../shared/Versandprotokoll';
 
@@ -313,7 +314,12 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
       // freigeben und versenden geht erst, wenn er eingetragen ist.
       const ohneVk = meldungOhneVerkaufspreis(response.data);
       if (ohneVk) toast(ohneVk);
-      navigate('/purchase/inquiries');
+      // Ins neue Angebot (seit 2026-11-26) - dort wird der Verkaufspreis
+      // eingetragen; der Toast bleibt beim Seitenwechsel stehen. Ohne
+      // Leserecht auf den Verkauf bleibt man hier.
+      const ziel = zielNachUmwandlung(response.data, angemeldeterNutzer());
+      if (ziel) navigate(ziel);
+      else loadData();
     } catch (error) {
       toast({ title: "Fehler", description: error.response?.data?.detail || "Angebot konnte nicht erstellt werden", variant: "destructive" });
     }

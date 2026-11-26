@@ -1196,24 +1196,23 @@ async def delete_sales_quote(quote_id: str, current_user: User = Depends(get_cur
 
 
 def assert_verkaufspreise(quote: dict, schritt: str) -> None:
-    """409, wenn eine Position eines Angebots **aus einer Einkaufsanfrage**
-    keinen Verkaufspreis hat (`utils.pricing.ohne_verkaufspreis`).
+    """409, wenn eine Position des Angebots keinen Verkaufspreis hat
+    (`utils.pricing.ohne_verkaufspreis`; nach der Freigabe zaehlt die
+    freigegebene Staffel).
 
-    Seit 2026-11-25 steht dort 0 statt des Einkaufspreises (CLAUDE.md 5.1b);
-    der VK einer einfachen Position wird im Angebot von Hand eingetragen. Bis
-    dahin geht das Angebot nicht zum Kunden und nicht weiter: Freigabe,
-    Versand und AB pruefen hier. Angebote aus anderen Wegen bleiben frei -
-    eine Position zu 0 kann dort gewollt sein (Muster, Zugabe); die
-    Detailseite warnt sie nur.
+    Fuer **jedes** Angebot, gleich auf welchem Weg es entstand (seit
+    2026-11-26, vorher nur aus der Einkaufsanfrage): Gratis-Positionen gibt es
+    nicht, eine Position zu 0 ist ein vergessener Preis. Freigabe, Versand und
+    AB pruefen hier; Bestellung, Kopie und Sammelangebot laufen ueber die
+    Freigabe. Ausgenommen sind nur abgewaehlte Positionen - seit 2026-11-26
+    auch nicht mehr Lagerware (Stammsatz ohne Festpreis).
     """
-    if not quote.get("purchase_inquiry_id"):
-        return
     fehlend = positionen_ohne_verkaufspreis(quote.get("items") or [])
     if fehlend:
         raise HTTPException(
             status_code=409,
             detail=(f"{schritt} geht nicht: Position {', '.join(str(n) for n in fehlend)} "
-                    "hat noch keinen Verkaufspreis. Bitte im Angebot den Verkaufspreis/1000 "
+                    "hat keinen Verkaufspreis. Bitte im Angebot den Verkaufspreis/1000 "
                     "eintragen."),
         )
 

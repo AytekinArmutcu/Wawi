@@ -560,20 +560,47 @@ Freigabe, PDF, E-Mail, AB und Bestellung kommen ohne Anfrage aus. Zu beachten:
     sonst **0** – nie der EK. Neue Positionen tragen kein
     `sales_price_per_1000` mehr.
   - Die Antwort nennt `positions_without_price`, die Einkaufsanfrage meldet
-    sie per Toast. Den VK einer einfachen Position trägt man im Angebot ein
-    („Verkaufspreis/1000“, an der Position „Kein Verkaufspreis“); die
-    Einkaufsanfrage hat bewusst kein VK-Feld.
-  - **Bis dahin gesperrt** (409 mit den Positionsnummern,
-    `sales.assert_verkaufspreise`): Freigabe, Versand (erste Prüfung, vor
-    Empfänger und Rendern) und Angebot → AB. Gesperrt wird nur ein Angebot
-    **aus einer Einkaufsanfrage** (`purchase_inquiry_id`), und nur eine
-    Position ganz ohne VK (`utils/pricing.ohne_verkaufspreis`: keine Variante
-    mit VK, kein flacher Preis; Lagerware und abgewählte Positionen zählen
-    nicht). Andere Wege bleiben frei – eine Position zu 0 kann dort gewollt
-    sein; die Detailseite warnt nur.
+    sie per Toast und **springt ins neue Angebot** (seit 2026-11-26,
+    `purchase/inquiry/ohneVerkaufspreis.zielNachUmwandlung`; der Toast bleibt
+    beim Seitenwechsel stehen). Ohne Leserecht auf den Verkauf
+    (`can_view_sales`) leitete `ProtectedRoute` aufs Dashboard um – dann
+    bleibt man bei der Einkaufsanfrage. „Verkaufsanfrage → Angebot“ sprang
+    schon immer ins Angebot. Den VK einer einfachen Position trägt man im
+    Angebot ein („Verkaufspreis/1000“); die Einkaufsanfrage hat bewusst kein
+    VK-Feld.
   - Altbestand: `python -m scripts.pruefe_ea_angebote` (liest nur).
     Tests: `test_ea_angebot_vk.py`, `test_pruefe_ea_angebote.py`, Vitest
     `quote/eaAngebotVk.test.jsx`.
+- **Kein Angebot ohne Verkaufspreis** – für **jedes** Angebot, gleich auf
+  welchem Weg es entstand (seit 2026-11-26; vom 2026-11-25 an zuerst nur aus
+  der Einkaufsanfrage). Gratis-Positionen gibt es nicht; eine Position zu 0
+  ist ein vergessener Preis und endete in einer Rechnung über 0.
+  - **Gesperrt** (409 mit den Positionsnummern, `sales.assert_verkaufspreise`):
+    Freigabe, Versand (erste Prüfung, vor Empfänger, Bremse und Rendern) und
+    Angebot → AB. Bestellung, „Als Kopie neu bestellen“ und Sammelangebot
+    laufen über die Freigabe.
+  - **Regel** `utils/pricing.ohne_verkaufspreis` (gespiegelt in
+    `sales/quote/verkaufspreis.js`): vor der Freigabe eine Position ganz ohne
+    VK (keine Variante mit VK, kein `price_per_1000`/`sales_price_per_1000`);
+    fehlt nur einzelnen Staffeln der Preis, warnt die Detailseite
+    (`staffelnOhnePreis`). **Nach der Freigabe zählt die gewählte Staffel**:
+    hat die Variante zu `selected_quantity` keinen VK, ist das gesperrt, auch
+    wenn eine andere Staffel einen hat – vorher fiel die Rechnung dann auf den
+    Preis der Basis-Staffel oder auf 0.
+  - **Ausgenommen:** nur abgewählte Positionen (`approved: false`).
+    **Lagerware zählt wie jede Position** (seit 2026-11-26): ihr Festpreis
+    steht in `price_per_1000` (Varianten hat sie keine, §5.5c). Der
+    Stammsatz kann ohne Preis sein (`stock_articles.price_per_1000` ist
+    optional, die Migration legt Stammsätze ohne Preis an); Picker und
+    Deep-Link belegen dann 0 vor, das Formular speichert die Position ohne
+    Rückfrage, und erst die Freigabe sperrt. Der Preis bleibt im Angebot auch
+    bei Lagerware bearbeitbar. Das Schatten-Angebot der Schnellanlage
+    (`quick-create`) entsteht schon freigegeben und läuft an der Sperre vorbei.
+  - Oberfläche: an der Position „Kein Verkaufspreis – Freigabe, Versand und
+    AB gesperrt“ (`quote-kein-vk-{index}`, auf der AB nur „Kein
+    Verkaufspreis“); der Freigabe-Dialog sperrt den Knopf für eine gewählte
+    Staffel ohne VK (`approval-ohne-vk`).
+  - Tests: `test_angebot_ohne_vk_gesperrt.py` (samt Spiegel über Node).
 - **`prepare_inquiry_for_mongo` nie für Angebote**: es dedupliziert Positionen
   (`deduplicate_inquiry_items`). Im Angebot sind zwei Positionen mit gleicher
   Spezifikation, aber anderer Menge oder anderem Lieferanten legitim. Für die
@@ -1621,6 +1648,12 @@ aus der URL genommen, sonst käme der Dialog bei jedem Reload wieder.
   Preis und Anhänge bleiben bearbeitbar: die gehören zum Kundenauftrag, nicht
   zum Produkt. Gepflegt wird die Spezifikation über den Artikel
   (Stammdaten → Produkte) bzw. den Lagerware-Stammsatz.
+- **Lagerware ohne Preis ist gesperrt wie jede Position** (seit 2026-11-26,
+  §5.1b „Kein Angebot ohne Verkaufspreis“): Freigabe, Versand und AB
+  antworten mit 409, bis der Preis im Angebot steht. Weil `pick-stock` erst an
+  der AB hängt und `convert-to-purchase-order` Lagerware überspringt, kommt
+  eine Lagerware-Position zu 0 auf keinem regulären Weg mehr bis zur
+  Rechnung.
 - **An der Bestellung ebenso** (seit 2026-11-12): eine Position mit
   `is_stock_item` oder `is_stock_shortfall` zeigt auf der Bestell-Detailseite
   (`OrderItemCard`) die Spezifikation auch im Bearbeiten-Modus nur an, mit dem
