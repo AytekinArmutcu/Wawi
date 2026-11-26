@@ -11,6 +11,8 @@ import { useProduktAuswahl } from '../../../shared/useProduktAuswahl';
 import { ladeArtikel } from '../../../../utils/produktAuswahl';
 import { ladefehler } from '../../../../utils/ladefehler';
 import { mitVorlagenNummer, ohneVorlagenNummern } from './kundenArtikelnummer';
+import { useMitarbeiter } from '../../../shared/VerkaeuferFeld';
+import { angemeldeterNutzer } from '../../../../utils/sessionUser';
 
 /**
  * Angebot direkt anlegen — ohne vorherige Verkaufs- oder Einkaufsanfrage.
@@ -193,6 +195,10 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   // Steht im PDF bei „Ihre Anfrage“ (CLAUDE.md §5.13). Beim Duplizieren
   // bewusst leer: die Kopie ist ein neuer Vorgang mit eigener Referenz.
   const [customerReference, setCustomerReference] = useState('');
+  // Verkäufer (CLAUDE.md §5.11): vorbelegt mit dem angemeldeten Nutzer, auch
+  // beim Duplizieren – der Kopierende verkauft die Kopie.
+  const [sellerId, setSellerId] = useState(() => angemeldeterNutzer()?.id || '');
+  const mitarbeiter = useMitarbeiter(apiClient);
   const [schnellanlageOffen, setSchnellanlageOffen] = useState(false);
   // Beim Duplizieren: das Angebot, aus dem vorbefüllt wurde
   const [sourceQuote, setSourceQuote] = useState(null);
@@ -619,6 +625,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       notes: notes || null,
       internal_notes: internalNotes || null,
       customer_reference: customerReference.trim() || null,
+      seller_id: sellerId || null,
       copied_from_quote_id: sourceQuote?.id || null,
       items: positionsForSave.map((pos, index) => ({
         position_number: index + 1,
@@ -740,6 +747,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     form, setForm, selectedCustomer, selectedFolder, setSelectedFolder,
     notes, setNotes, internalNotes, setInternalNotes, sourceQuote,
     customerReference, setCustomerReference,
+    sellerId, setSellerId, mitarbeiter,
     schnellanlageOffen, setSchnellanlageOffen, interessentAngelegt,
     customerSearchTerm, setCustomerSearchTerm, showCustomerDropdown, setShowCustomerDropdown,
     articleSearchTerms, setArticleSearchTerms, variantSearchTerms, setVariantSearchTerms,

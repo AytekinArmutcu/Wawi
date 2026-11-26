@@ -45,6 +45,7 @@ QUOTE_GESPERRT = GEMEINSAM_GESPERRT | {
     "copied_from_quote_id", "copied_from_quote_number", "vorherige_bestellungen",
     "merged_into", "merged_from", "status_vor_zusammenfuehrung",
     "approved", "approved_by", "approved_at",
+    "seller_name",            # beim Lesen ergaenzt, nie gespeichert
 }
 
 CONFIRMATION_GESPERRT = GEMEINSAM_GESPERRT | {
@@ -53,6 +54,9 @@ CONFIRMATION_GESPERRT = GEMEINSAM_GESPERRT | {
     "sales_quote_id", "quote_number",
     "audit_log",              # schreibt der Endpunkt selbst
     "vorkasse_paid", "vorkasse_paid_date",
+    # Der Verkaeufer der AB folgt dem Angebot und wird hier nicht geaendert
+    # (2026-11-26, CLAUDE.md 5.11); der Name ist ohnehin nur Anzeige.
+    "seller_id", "seller_name",
 }
 
 #: Bei der Rechnung ist die Liste am laengsten, weil fast jeder Zustand einen

@@ -247,7 +247,12 @@ sortiert. Das Kürzel selbst bildet nur `utils/vertreterKuerzel` (seit
 drei Zeichen vor dem „@“, unbekannter Nutzer → „–“. Vorher stand die Regel
 sechsmal im Code, und die Verkaufsanfragen lasen `u.name` (gibt es nicht) und
 zeigten „AE“ aus der Adresse; `tests/test_vertreter_kuerzel_einmal.py` sucht
-nach eigenen Fassungen. Im Backend steht dieselbe Regel als
+nach eigenen Fassungen. **In Angebots- und AB-Liste ist der Vertreter der
+Verkäufer** (seit 2026-11-26, §5.11): Kürzel, `title`, Sortierung und der
+Filter „Meine“ (im Browser, `matchesCreatorFilter`) laufen über
+`verkaeuferId(beleg)` = `seller_id`, sonst `created_by`. Die anderen
+Übersichten bleiben beim Anleger – in der Verkaufsanfrage ist er der
+Verkäufer. Im Backend steht dieselbe Regel als
 `utils/format.vertreter_kuerzel` (Laufzettel „Betreuer“, §5.13), gespiegelt
 (§7, `tests/test_vertreter_kuerzel_gespiegelt.py`). **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
 ohne Ordner ist keine „kleinste" Sortierung, sondern eine fehlende Angabe.
@@ -2401,10 +2406,15 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
    unterstrichene Absenderzeile, Rechnungsanschrift (`_format_customer`).
    Rechts daneben mit senkrechter Linie „Bearbeiter“, „Angebots-Nr.“
    (Markenfarbe, fett), „Angebotsdatum“, dann „Tel.“ (Durchwahl des
-   Anlegers, sonst Firmentelefon), „Fax“ (Firma), „E-Mail“ (des Anlegers,
-   sonst der Firma). Der Anleger kommt über `created_by` (ID, Altbestand
-   über die E-Mail-Adresse, wie die Unterschrift im Mahnbrief §5.6c); ein
-   pseudonymisierter Zugang zählt nicht (dann stehen die Firmendaten).
+   Verkäufers, sonst Firmentelefon), „Fax“ (Firma), „E-Mail“ (des
+   Verkäufers, sonst der Firma). **Bearbeiter ist seit 2026-11-26 der
+   wirksame Verkäufer** (`seller_id`, §5.11 „Verkäufer“), nicht mehr der
+   Anleger – nach „Einkaufsanfrage → Angebot“ stand dort der Einkäufer. Dieselbe
+   Person unterschreibt auf Seite 2. Aufgelöst über
+   `bearbeiter_des_belegs` (ID, Altbestand über die E-Mail-Adresse, wie die
+   Unterschrift im Mahnbrief §5.6c); ein pseudonymisierter Zugang zählt nicht
+   (dann stehen die Firmendaten). Bestellung und Rechnung zeigen weiter ihren
+   Anleger.
 
    **Kopfblock, gemeinsam mit Bestellung (§5.5g) und Rechnung (§5.6f)**,
    seit 2026-10-25 (Entscheidung des Betreibers):
@@ -4942,6 +4952,41 @@ AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
 | in der Anzeige | der Name, aufgelöst beim Lesen über `mit_namen(db, dokumente)` |
 | in einem **Freitext** („abgespalten durch …") | `nutzer_label(current_user)`, also der Name |
 
+- **Verkäufer ≠ Anleger** (seit 2026-11-26, `routes/helpers/verkaeufer.py`).
+  `created_by` bleibt der Anleger (Historie, Auskunft, `mit_namen`); wer
+  verkauft, steht in `seller_id` an `sales_quotes` und `order_confirmations`,
+  der Name kommt beim Lesen als `seller_name` daneben (nie gespeichert,
+  gesperrt im `PUT`).
+
+  | Weg | Verkäufer |
+  |---|---|
+  | Verkaufsanfrage → Angebot | Anleger der Verkaufsanfrage |
+  | Einkaufsanfrage → Angebot | Anleger der Verkaufsanfrage dahinter (`sales_inquiry_id`), ohne sie der Umwandelnde |
+  | Direktanlage `POST /sales-quotes` | `seller_id` aus dem Rumpf (geprüft), sonst der Anlegende |
+  | Duplizieren, „Als Kopie neu bestellen“ | der Kopierende (das Formular belegt den angemeldeten Nutzer vor) |
+  | Sammelangebot | gemeinsamer Verkäufer der Quellen, sonst der Zusammenführende |
+  | Schatten-Angebot der Schnellanlage | der Anlegende |
+  | AB (alle drei Wege) | Verkäufer des Angebots, ohne Angebot der Anlegende |
+
+  - **Bestand ohne Feld wird nicht migriert.** Beim Lesen gilt dieselbe
+    Regel rückwärts: Feld, sonst Anleger der Verkaufsanfrage (`inquiry_id`
+    roh in der DB bzw. `purchase_inquiry_id → sales_inquiry_id`), sonst
+    `created_by`; bei der AB über `sales_quote_id`. `mit_verkaeufer` füllt
+    Liste und Detail in festen Zugriffen (EA, VA, Namen; bei der AB dazu die
+    Angebote), nicht je Beleg. Erst ein bewusstes Ändern schreibt:
+    `verkaeufer_im_update` lässt einen unveränderten (auch nur abgeleiteten)
+    Wert aus dem `PUT` fallen.
+  - **Ändern:** am Angebot (Detailseite, `can_edit_sales`); ein neuer Wert
+    muss ein vorhandener, aktiver, nicht pseudonymisierter Nutzer sein
+    (`pruefe_verkaeufer`, sonst 422, ID über `optional_id`). An der AB nur
+    Anzeige (`seller_id` gesperrt). Die Auswahl lädt `GET /users` (Admin);
+    ohne Liste stehen nur der bisherige und der angemeldete Nutzer zur Wahl.
+  - Am Beleg steht die gefundene ID auch dann, wenn die Person inzwischen
+    deaktiviert ist – das ist, wer verkauft hat. Das PDF fällt nur bei einem
+    pseudonymisierten Zugang auf die Firmendaten zurück.
+  - Auskunft: `seller_id` in `auskunft.MITARBEITER` (Angebote, ABs) und in
+    `NUR_BELEGKOPF`; beim Pseudonymisieren bleibt die ID wie `created_by`.
+  - `tests/test_verkaeufer_am_angebot.py`, Vitest `sales/verkaeufer.test.jsx`.
 - **Auch im Lager** (seit 2026-09-25, AUDIT.md #141): `packing_items.created_by`,
   `stock_movements[].user` und `order_confirmations.items[].stock_picks[].picked_by`
   tragen die ID. Bis dahin schrieben Abspalten, Auslagern, Zugangsbuchung und

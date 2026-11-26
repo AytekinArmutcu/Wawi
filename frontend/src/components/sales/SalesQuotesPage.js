@@ -13,7 +13,7 @@ import JahrFilter from '../shared/JahrFilter';
 import { statusLabel, statusSortwert } from '../shared/belegStatus';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
-import { kuerzelZuNutzer } from '../../utils/vertreterKuerzel';
+import { kuerzelZuNutzer, verkaeuferId, verkaeuferTitel } from '../../utils/vertreterKuerzel';
 const SalesQuotesPage = ({ apiClient }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -156,7 +156,8 @@ const SalesQuotesPage = ({ apiClient }) => {
     
     const statusMatch = statusFilter === 'all' || quote.status === statusFilter;
 
-    const creatorMatch = matchesCreatorFilter(creatorFilters, quote.created_by);
+    // „Meine“ = ich bin Verkäufer (CLAUDE.md §5.11), nicht Anleger.
+    const creatorMatch = matchesCreatorFilter(creatorFilters, verkaeuferId(quote));
 
     return searchMatch && folderMatch && statusMatch && creatorMatch;
   });
@@ -171,7 +172,7 @@ const SalesQuotesPage = ({ apiClient }) => {
     positions: (q) => q.items?.length || 0,
     total: (q) => q.total_amount || 0,
     status: (q) => statusSortwert(vorgaenge, q),
-    creator: (q) => creatorSortName(users, q.created_by),
+    creator: (q) => creatorSortName(users, verkaeuferId(q)) || q.seller_name || '',
     running_sheet: (q) => (q.has_running_sheet ? 0 : 1),
     created: (q) => q.created_at,
   }, 'created', 'desc');
@@ -338,9 +339,10 @@ const SalesQuotesPage = ({ apiClient }) => {
         <td className="py-3 px-4">
           <span
             className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary/10 text-primary text-xs font-bold"
-            title={users.find(u => u.id === quote.created_by)?.email || ''}
+            title={verkaeuferTitel(users, quote)}
+            data-testid={`vertreter-${quote.id}`}
           >
-            {kuerzelZuNutzer(users, quote.created_by)}
+            {kuerzelZuNutzer(users, verkaeuferId(quote))}
           </span>
         </td>
         <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>

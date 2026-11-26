@@ -23,6 +23,7 @@ from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers.notizen import interne_notiz, sammelnotiz
+from .helpers.verkaeufer import verkaeufer_aus_einkaufsanfrage, verkaeufer_fuer_ab
 from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
                                     merke_kunden_artikelnummern)
 from .helpers.artikel_verknuepfung import (auto_link_articles, ohne_produkt,
@@ -913,7 +914,12 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                     "internal_notes": existing.get("internal_notes"),
                     "status": "confirmed",
                     "created_at": datetime.now(timezone.utc),
-                    "created_by": current_user.id
+                    "created_by": current_user.id,
+                    # Der Verkaeufer des Angebots der Bestellung, ohne Angebot
+                    # der Anlegende (CLAUDE.md 5.11).
+                    "seller_id": await verkaeufer_fuer_ab(
+                        db, existing.get("sales_quote_id") or existing.get("quote_id"),
+                        current_user.id),
                 }
                 try:
                     await db.order_confirmations.insert_one(confirmation)
@@ -1371,6 +1377,8 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
             "created_at": now,
             "updated_at": now,
             "created_by": current_user.id,
+            # Schatten-Angebot: der Anlegende ist der Verkaeufer (CLAUDE.md 5.11).
+            "seller_id": current_user.id,
             "source": "quick_create_from_production_plan",
         }
         await db.sales_quotes.insert_one(quote_doc)
@@ -1423,6 +1431,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
             "created_at": now,
             "updated_at": now,
             "created_by": current_user.id,
+            "seller_id": await verkaeufer_fuer_ab(db, quote_id, current_user.id),
         })
 
     return {"order_id": po_id, "order_number": order_number, "sales_quote_id": quote_id}
@@ -2962,7 +2971,10 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
             f"Aus Einkaufsanfrage {inquiry.get('inquiry_number') or ''}"),
         "status": "draft",
         "created_at": datetime.now(timezone.utc),
-        "created_by": current_user.id
+        "created_by": current_user.id,
+        # Verkaeufer ist, wer die Verkaufsanfrage dahinter angelegt hat - nicht
+        # der Einkaeufer, der umwandelt (CLAUDE.md 5.11).
+        "seller_id": await verkaeufer_aus_einkaufsanfrage(db, inquiry, current_user.id),
     }
     
     await db.sales_quotes.insert_one(quote)

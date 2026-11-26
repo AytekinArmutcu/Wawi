@@ -72,6 +72,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Einkaufsanfrage: geänderter „Letzter Einkaufspreis“ bleibt und gilt für Mail und Bestellung – 2026-11-26
 - Angebots-PDF: Liefertext frei oder unfrei nach den angebotenen Mengen – 2026-11-26
 - Kundenreferenz an Verkaufsanfrage und Angebot; Interessent mit Anschrift – 2026-11-26
+- Verkäufer am Angebot und an der AB (nicht mehr der Anleger) – 2026-11-26
 
 ## Oktober 2026
 

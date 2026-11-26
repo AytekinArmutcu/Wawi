@@ -7,6 +7,7 @@ import useQuoteForm from './useQuoteForm';
 import { kundenName } from '../../../../utils/kundenAuswahl';
 import KundenreferenzFeld from '../../../shared/KundenreferenzFeld';
 import InteressentSchnellanlage from '../../../shared/InteressentSchnellanlage';
+import VerkaeuferFeld from '../../../shared/VerkaeuferFeld';
 
 /**
  * Formular „Neues Angebot" — Shell nach dem Muster von `SalesInquiryFormView`.
@@ -117,6 +118,8 @@ const QuoteFormView = ({ apiClient, toast, onClose, duplicateFrom, stockArticleI
         </div>
         <KundenreferenzFeld value={qf.customerReference} onChange={qf.setCustomerReference}
           testId="quote-customer-reference" />
+        <VerkaeuferFeld editing value={qf.sellerId} users={qf.mitarbeiter}
+          onChange={qf.setSellerId} testId="quote-form-seller" />
       </div>
     </div>
     <InteressentSchnellanlage open={qf.schnellanlageOffen} firma={qf.customerSearchTerm.trim()}

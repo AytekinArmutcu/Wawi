@@ -460,6 +460,11 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
               )}
             </div>
           </div>
+          {/* Verkäufer: folgt dem Angebot, hier nur Anzeige (CLAUDE.md §5.11). */}
+          <div className="mt-4">
+            <p className="text-sm text-gray-600">Verkäufer</p>
+            <p className="font-medium mt-1" data-testid="confirmation-seller">{confirmation.seller_name || '–'}</p>
+          </div>
         </div>
       </div>
 

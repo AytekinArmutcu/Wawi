@@ -268,6 +268,8 @@ NUR_BELEGKOPF = (
     "id", "created_at", "updated_at", "status",
     "created_by", "updated_by", "approved_by", "approved_at",
     "uploaded_by", "picked_by", "created_by_email",
+    # Verkaeufer an Angebot und AB (seit 2026-11-26, CLAUDE.md 5.11).
+    "seller_id",
     # die fachliche Nummer, je nach Beleg anders benannt
     "inquiry_number", "quote_number", "confirmation_number", "order_number",
     "invoice_number", "credit_note_number", "dunning_number",
@@ -279,16 +281,18 @@ MITARBEITER: tuple = (
 
     Fundstelle("sales_inquiries", ("created_by",), "Von dieser Person angelegt: Verkaufsanfragen",
                nur=NUR_BELEGKOPF),
-    Fundstelle("sales_quotes", ("created_by", "approved_by"),
-               "Von dieser Person angelegt oder freigegeben: Angebote",
+    # `seller_id`: Verkaeufer, seit 2026-11-26 (CLAUDE.md 5.11).
+    Fundstelle("sales_quotes", ("created_by", "approved_by", "seller_id"),
+               "Von dieser Person angelegt, freigegeben oder verkauft: Angebote",
                nur=NUR_BELEGKOPF),
     # `audit_log.user_id` schreibt der Code seit AUDIT.md #35, `user_email`
     # steht nur noch in Altbelegen (#90). Beide gehoeren gesucht.
     # `items.stock_picks.picked_by`: wer ausgelagert hat, seit AUDIT.md #141
     # als ID (vorher der Klarname, den niemand fand).
     Fundstelle("order_confirmations", ("created_by", "audit_log.user_email",
-                                       "audit_log.user_id", "items.stock_picks.picked_by"),
-               "Von dieser Person angelegt oder geaendert: Auftragsbestaetigungen",
+                                       "audit_log.user_id", "items.stock_picks.picked_by",
+                                       "seller_id"),
+               "Von dieser Person angelegt, geaendert oder verkauft: Auftragsbestaetigungen",
                nur=NUR_BELEGKOPF),
     Fundstelle("purchase_inquiries", ("created_by",), "Von dieser Person angelegt: Einkaufsanfragen",
                nur=NUR_BELEGKOPF),

@@ -508,6 +508,12 @@ class SalesQuote(BaseModel):
     delivery_address: Optional[dict] = None  # {id, name, company, street, postal_code, city, country, additional_info}
     payment_terms: Optional[str] = None    # Zahlungsbedingungen
     delivery_terms: Optional[str] = None   # Lieferbedingungen
+    # Verkaeufer (seit 2026-11-26, CLAUDE.md 5.11): Nutzer-ID, nicht der
+    # Anleger. Belegt `helpers/verkaeufer`; beim Lesen steht hier der
+    # wirksame Verkaeufer, auch fuer Altbestand ohne Feld, und der Name
+    # daneben (nie gespeichert, gesperrt im PUT).
+    seller_id: Optional[str] = None
+    seller_name: Optional[str] = None
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: Optional[datetime] = None
@@ -604,6 +610,8 @@ class SalesQuoteCreate(BaseModel):
     copied_from_quote_id: Optional[str] = None
     folder_id: Optional[str] = None
     customer_reference: Kundenreferenz = None
+    # Verkaeufer; ohne Angabe der Anlegende (`helpers/verkaeufer`).
+    seller_id: Optional[str] = None
     items: List[SalesQuoteItemCreate] = []
     notes: Optional[str] = None
     internal_notes: Optional[str] = None
@@ -790,6 +798,12 @@ class OrderConfirmation(BaseModel):
     vorkasse_amount: Optional[float] = None          # Vorauszahlungs-Betrag
     vorkasse_paid: bool = False                      # Vorkasse bezahlt?
     vorkasse_paid_date: Optional[str] = None         # Datum der Vorkasse-Zahlung
+    # Verkaeufer (seit 2026-11-26, CLAUDE.md 5.11): Nutzer-ID, nicht der
+    # Anleger. Belegt `helpers/verkaeufer`; beim Lesen steht hier der
+    # wirksame Verkaeufer, auch fuer Altbestand ohne Feld, und der Name
+    # daneben (nie gespeichert, gesperrt im PUT).
+    seller_id: Optional[str] = None
+    seller_name: Optional[str] = None
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: Optional[datetime] = None

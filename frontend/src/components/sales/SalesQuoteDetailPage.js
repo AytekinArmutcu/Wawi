@@ -22,6 +22,7 @@ import { artikelWechsel } from '../shared/artikelWechsel';
 import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import KundenreferenzFeld from '../shared/KundenreferenzFeld';
+import VerkaeuferFeld, { useMitarbeiter } from '../shared/VerkaeuferFeld';
 import { recalcTotals as recalcQuoteTotals, frachtbetrag } from './quote/quoteTotals';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 
@@ -52,6 +53,8 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
 
   const [quote, setQuote] = useState(null);
   const vorgaenge = useVorgaenge([quote?.project_number], quote?.status);
+  // Auswahl für den Verkäufer (CLAUDE.md §5.11); leer ohne Admin-Recht.
+  const mitarbeiter = useMitarbeiter(apiClient);
   // Schlanke Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die
   // Positionen brauchen nur die Kennzeichen des Produkts; „Position
   // hinzufügen“ lädt die Artikel des gewählten Produkts über `mitArtikeln`.
@@ -624,6 +627,13 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                 <p className="text-gray-400 mt-1">–</p>
               )}
             </div>
+          </div>
+          {/* Verkäufer ≠ Anleger (CLAUDE.md §5.11): steht als Bearbeiter im PDF. */}
+          <div className="mt-4 max-w-md">
+            <VerkaeuferFeld value={editing ? editForm.seller_id : quote.seller_id}
+              name={quote.seller_name} users={mitarbeiter} editing={editing}
+              onChange={(v) => setEditForm(prev => ({ ...prev, seller_id: v }))}
+              testId="quote-seller" />
           </div>
           {/* Steht im PDF bei „Ihre Anfrage“ (CLAUDE.md §5.13). */}
           <div className="mt-4 max-w-md">

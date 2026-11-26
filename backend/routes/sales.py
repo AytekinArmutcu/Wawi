@@ -23,6 +23,7 @@ from models.sales import KUNDENREFERENZ_MAX, kundenreferenz
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers.notizen import interne_notiz, sammelnotiz
+from .helpers import verkaeufer as verkaeuferhilfe
 from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
                                     merke_kunden_artikelnummern,
                                     nummern_nach_artikelwechsel)
@@ -495,6 +496,10 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
     await loeschen.assert_kunde_aktiv(db, kunde=customer)
     if not quote_data.items:
         raise HTTPException(status_code=400, detail="Ein Angebot braucht mindestens eine Position")
+    # Verkaeufer (CLAUDE.md 5.11): der genannte, sonst der Anlegende - auch
+    # beim Duplizieren und bei `copy-for-new-order` (der Kopierende).
+    seller_id = (await verkaeuferhilfe.pruefe_verkaeufer(db, quote_data.seller_id)
+                 if quote_data.seller_id else current_user.id)
 
     customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}"
 
@@ -542,6 +547,7 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
         "approved": False,
         "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id,
+        "seller_id": seller_id,
     }
 
     # Artikel-Variante je Position anlegen bzw. verknüpfen (Fingerprint). Die
@@ -830,6 +836,8 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         "delivery_terms": erste.get("delivery_terms"),
         "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id,
+        # Gemeinsamer Verkaeufer der Quellen, sonst der Zusammenfuehrende.
+        "seller_id": await verkaeuferhilfe.sammel_verkaeufer(quotes, current_user.id, db),
     }
     backfill_customer_data(combined, customer)
 
@@ -922,7 +930,9 @@ async def get_sales_quotes(antwort: Response, q: str = "", jahr: int = 0,
         q["tax_amount"] = tax_amount
         q["total_amount"] = total_amount
         q["has_running_sheet"] = q.get("id") in running_sheet_quote_ids
-    return quotes
+    # Der wirksame Verkaeufer samt Namen, auch fuer Altbestand ohne Feld -
+    # in festen Zugriffen fuer die ganze Seite (CLAUDE.md 5.11).
+    return await verkaeuferhilfe.mit_verkaeufer(db, quotes)
 
 
 @router.get("/sales-quotes/{quote_id}", response_model=SalesQuote)
@@ -964,7 +974,8 @@ async def get_sales_quote(quote_id: str, current_user: User = Depends(get_curren
         if customer_id:
             customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
             backfill_customer_data(quote, customer)
-    
+
+    await verkaeuferhilfe.mit_verkaeufer(db, quote)
     return SalesQuote(**quote)
 
 
@@ -980,6 +991,8 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     # Nur bearbeitbare Felder (AUDIT.md #4). Vorher war jedes Feld
     # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
     quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
+    # Nur ein geaenderter Verkaeufer wird geprueft und geschrieben (CLAUDE.md 5.11).
+    quote_data = await verkaeuferhilfe.verkaeufer_im_update(db, quote_data, existing)
     if "customer_reference" in quote_data:
         # Bereinigt wie beim Anlegen; ein ungueltiger Wert ist ein 422.
         try:
@@ -1401,6 +1414,7 @@ async def get_order_confirmations(antwort: Response, q: str = "", jahr: int = 0,
 
     # Die Auswahl „Aus AB“ im Rechnungsformular zeigt den Namen vom Beleg;
     # Altbelege ohne bekommen ihn beim Lesen (seit 2026-11-24, CLAUDE.md 5.10).
+    result = await verkaeuferhilfe.mit_verkaeufer(db, result, art="ab")
     return await kundenhilfe.mit_kundennamen(db, result)
 
 
@@ -1423,6 +1437,8 @@ async def get_order_confirmation(confirmation_id: str, current_user: User = Depe
             customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
             backfill_customer_data(confirmation, customer)
 
+    # Der wirksame Verkaeufer (CLAUDE.md 5.11).
+    await verkaeuferhilfe.mit_verkaeufer(db, confirmation, art="ab")
     # Namen zu `created_by` und zu jedem Audit-Log-Eintrag (AUDIT.md #35).
     return await mit_namen(db, confirmation)
 
@@ -2067,7 +2083,10 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
             "internal_notes": interne_notiz(quote.get("internal_notes"), "Aus Angebot"),
             "status": "draft",
             "created_at": datetime.now(timezone.utc),
-            "created_by": current_user.id
+            "created_by": current_user.id,
+            # Der Verkaeufer des Angebots (CLAUDE.md 5.11).
+            "seller_id": await verkaeuferhilfe.verkaeufer_fuer_ab(
+                db, quote.get("id"), current_user.id),
         }
 
         await db.order_confirmations.insert_one(confirmation)
@@ -2185,7 +2204,9 @@ async def convert_inquiry_to_quote(inquiry_id: str, rumpf: Optional[AngebotAusAn
             f"Aus Verkaufsanfrage {inquiry.get('inquiry_number') or ''}"),
         "status": "draft",
         "created_at": datetime.now(timezone.utc),
-        "created_by": current_user.id
+        "created_by": current_user.id,
+        # Verkaeufer ist, wer die Anfrage angelegt hat (CLAUDE.md 5.11).
+        "seller_id": inquiry.get("created_by") or current_user.id,
     }
 
     await db.sales_quotes.insert_one(quote)
