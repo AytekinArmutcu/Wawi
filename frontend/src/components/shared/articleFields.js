@@ -2,8 +2,8 @@
  * Welche Felder ein Produkt hat, und wie daraus eine Angebotsposition wird.
  *
  * Das Produkt (`articles`) legt fest, welche Zusatzmaße es kennt
- * (`has_bottom_width`, `has_header` …) und ob Material und Druck überhaupt
- * erfasst werden (`has_material`, `has_printing`). Alles Weitere steht im
+ * (`has_bottom_width`, `has_header` …) und ob Material, Druck und Länge überhaupt
+ * erfasst werden (`has_material`, `has_printing`, `has_length`). Alles Weitere steht im
  * Produkt-Template (CLAUDE.md §5.1).
  *
  * Bis 2026-10-07 zeigte „Position hinzufügen" auf der Angebotsseite alle
@@ -48,6 +48,16 @@ export const hatMaterial = (article) => !article || article.has_material !== fal
 
 /** Druck erfassen? Am Produkt standardmäßig an. */
 export const hatDruck = (article) => !article || article.has_printing !== false;
+
+/**
+ * Länge erfassen? Am Produkt standardmäßig an (`has_length`, seit 2026-11-26);
+ * Meterware (Folie auf Rolle) schaltet sie ab, dort zählt nur die Breite.
+ * Ohne Produkt an. Trägt die Position schon eine Länge, bleibt das Feld
+ * sichtbar — dieselbe Regel wie bei `zusatzmasse`: der Wert wird weiter
+ * gedruckt, also muss er sichtbar und änderbar bleiben. Nichts wird geleert.
+ */
+export const hatLaenge = (article, position = null) =>
+  !article || article.has_length !== false || Boolean(position && gesetzt(position.length));
 
 /**
  * Template-Felder einer neuen Position.

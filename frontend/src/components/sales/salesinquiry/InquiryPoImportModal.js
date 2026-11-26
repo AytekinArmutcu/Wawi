@@ -1,3 +1,4 @@
+import { masseText } from '../../shared/masse';
 import React from 'react';
 import { Paperclip } from 'lucide-react';
 import { Button } from '../../ui/button';
@@ -145,7 +146,7 @@ export const InquiryPoImportModal = ({
                       </div>
                       <div>
                         <span className="text-gray-400">Ma&szlig;e:</span>{' '}
-                        {item.width && item.length ? `${item.width}x${item.length} mm` : '-'}
+                        {masseText(item.width, item.length, { trenner: 'x' }) || '-'}
                         {item.bottom_width ? ` | B.u.: ${item.bottom_width}` : ''}
                         {item.bottom_fold ? ` | Bodenf.: ${item.bottom_fold}` : ''}
                         {item.header_size ? ` | Header: ${item.header_size}` : ''}

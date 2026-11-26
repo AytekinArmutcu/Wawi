@@ -83,6 +83,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Eine Auftragsbestätigung je Angebot – 2026-11-26
 - Sammelbestellung: jede Position bekommt ihren Kunden – 2026-11-26
 - Mehrfachauswahl: Klick auf den Text schaltet die eigene Position – 2026-11-26
+- Meterware: Breite ohne Länge – 2026-11-26
 
 ## Oktober 2026
 

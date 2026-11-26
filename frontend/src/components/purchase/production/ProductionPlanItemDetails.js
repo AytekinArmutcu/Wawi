@@ -1,3 +1,4 @@
+import { masseText } from '../../shared/masse';
 import React from 'react';
 import { Package, Layers } from 'lucide-react';
 import AttachmentList from '../../shared/AttachmentList';
@@ -130,7 +131,7 @@ const ItemCard = ({ item, idx, entryId, resolveProperty, formatDimensions, apiCl
           order_number: item.order_number || orderContext?.order_number,
           article_name: item.article_name,
           article_id: item.article_id,
-          dimensions: `${item.width || '-'} x ${item.length || '-'} mm`,
+          dimensions: masseText(item.width, item.length),
           customer_email: customer?.email || '',
           customer_name: customer?.name || '',
           deviation_email_sent: item.deviation_email_sent,

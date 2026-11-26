@@ -1,3 +1,4 @@
+import { masseText } from '../shared/masse';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useToast } from '../../hooks/use-toast';
 import { ladefehler } from '../../utils/ladefehler';
@@ -15,10 +16,8 @@ const getWeekNumber = (date) => {
 };
 
 const formatDimensions = (item) => {
-  const parts = [];
-  if (item.width) parts.push(item.width);
-  if (item.length) parts.push(item.length);
-  let result = parts.length > 0 ? parts.join(' × ') + ' mm' : '-';
+  // Ohne Länge (Meterware) „Breite 400 mm“, kein Strich als Ersatz (shared/masse).
+  let result = masseText(item.width, item.length, { trenner: ' × ' }) || '-';
   const extras = [];
   if (item.bottom_width) extras.push(`Breite unten: ${item.bottom_width}`);
   if (item.bottom_fold) extras.push(`Bodenfalte: ${item.bottom_fold}`);

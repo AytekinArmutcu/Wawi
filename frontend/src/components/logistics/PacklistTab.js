@@ -1,3 +1,4 @@
+import { masseText } from '../shared/masse';
 import React, { useState, useEffect, useMemo } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -180,7 +181,7 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
         </div>
         <div>
           <label className="text-xs text-gray-500">Maße (B x L)</label>
-          <p className="text-sm font-medium mt-1">{item.width ? `${item.width} x ${item.length || '-'} mm` : '-'}</p>
+          <p className="text-sm font-medium mt-1">{masseText(item.width, item.length) || '-'}</p>
         </div>
         <div>
           <label className="text-xs text-gray-500">Interne Notizen</label>

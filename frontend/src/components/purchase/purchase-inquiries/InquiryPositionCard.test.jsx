@@ -81,4 +81,18 @@ describe('InquiryPositionCard – Artikel des gewählten Produkts', () => {
     expect(screen.getByText('1234567')).toBeInTheDocument();
     expect(screen.queryByText('groß')).not.toBeInTheDocument();
   });
+
+  // Die Maße eines Artikels sind Millimeter. Bis 2026-11-26 stand „200x300cm“
+  // in der Auswahl; ohne Länge (Meterware) steht die Breite mit Namen da.
+  it('zeigt die Maße der Artikel in mm', () => {
+    karte({
+      articles: [{ id: 'a', name: 'Beutel', variants: [
+        { id: 'v1', article_number_7: '1111111', material: 'LDPE', width: 200, length: 300 },
+        { id: 'v2', article_number_7: '2222222', width: 400 },
+      ] }],
+    });
+    expect(screen.getByText('LDPE | 200 x 300 mm')).toBeInTheDocument();
+    expect(screen.getByText('Breite 400 mm')).toBeInTheDocument();
+    expect(screen.queryByText(/cm/)).not.toBeInTheDocument();
+  });
 });

@@ -31,7 +31,7 @@ MARKE = "TEST_Produktliste"
 #: Die Zeile der Auswahl ohne Schalter (wie `test_produktauswahl.AUSWAHL_FELDER`).
 AUSWAHL_FELDER = {
     "id", "name", "is_active", "variant_count",
-    "has_material", "has_printing", "has_bottom_width", "has_bottom_fold",
+    "has_material", "has_printing", "has_length", "has_bottom_width", "has_bottom_fold",
     "has_header", "has_side_pocket", "has_folds", "has_flap",
 }
 

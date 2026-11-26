@@ -2,6 +2,7 @@
  * Anzeige der Produktliste (Stammdaten → Produkte, seit 2026-11-25,
  * CLAUDE.md §5.1a, §5.10).
  */
+import { masseText } from '../shared/masse';
 import { SEITENGROESSE, zahl } from '../shared/useSeitenListe';
 
 export { SEITENGROESSE, zahl };
@@ -24,11 +25,10 @@ export const kurzangaben = (artikel) => {
   const teile = [];
   if (typeof artikel?.material === 'string' && artikel.material.trim()) teile.push(artikel.material.trim());
   if (gesetzt(artikel?.material_thickness)) teile.push(`${masszahl(artikel.material_thickness)} µm`);
-  const breite = gesetzt(artikel?.width);
-  const laenge = gesetzt(artikel?.length);
-  if (breite && laenge) teile.push(`${masszahl(artikel.width)} × ${masszahl(artikel.length)} mm`);
-  else if (breite) teile.push(`Breite ${masszahl(artikel.width)} mm`);
-  else if (laenge) teile.push(`Länge ${masszahl(artikel.length)} mm`);
+  // Ohne Länge „Breite 400 mm“ - die Regel steht in `shared/masse`.
+  const masse = masseText(gesetzt(artikel?.width) ? artikel.width : null,
+    gesetzt(artikel?.length) ? artikel.length : null, { trenner: ' × ', zahl: masszahl });
+  if (masse) teile.push(masse);
   return teile.join(' · ');
 };
 

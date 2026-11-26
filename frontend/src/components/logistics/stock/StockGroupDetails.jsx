@@ -1,3 +1,4 @@
+import { masseText } from '../../shared/masse';
 import React, { useState } from 'react';
 import {
   Truck, History, Layers, PackagePlus, FileText, ShoppingCart, Pencil,
@@ -57,8 +58,10 @@ const StockGroupDetails = ({
   onBookIn, onEditMaster, onDeleteMaster, onCreateMaster, onCreateQuote, onReorder,
 }) => {
   const ref = group.reference || {};
-  const dims = [ref.width, ref.length, ref.height].filter(Boolean);
-  const dimStr = dims.length ? dims.join(' × ') + ' mm' : '—';
+  // Mit Höhe drei Zahlen, sonst Breite × Länge - ohne Länge „Breite 400 mm“.
+  const dimStr = (ref.height
+    ? [ref.width, ref.length, ref.height].filter(Boolean).join(' × ') + ' mm'
+    : masseText(ref.width, ref.length, { trenner: ' × ' })) || '—';
   const master = group.stock_article;
 
   const auditEntries = group.history || [];

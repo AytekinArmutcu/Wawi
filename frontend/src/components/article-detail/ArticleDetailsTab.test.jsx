@@ -72,3 +72,31 @@ describe('ArticleDetailsTab – Aktiv', () => {
     expect(screen.getByText('Nein')).toBeInTheDocument();
   });
 });
+
+// Schalter „Länge“ (Meterware, seit 2026-11-26): Vorgabe an, auch für ein
+// Produkt ohne das Feld; abgeschaltet wird ausdrücklich `false` gespeichert.
+describe('ArticleDetailsTab – Länge', () => {
+  const kasten = () => screen.getByText('Länge').parentElement.querySelector('input[type="checkbox"]');
+
+  it('ist für Altbestand ohne Feld angehakt', () => {
+    render(<ArticleDetailsTab editing editForm={{ name: 'Flachbeutel' }} setEditForm={vi.fn()} article={PRODUKT} />);
+    expect(kasten()).toBeChecked();
+  });
+
+  it('schaltet die Länge ab', () => {
+    const setEditForm = vi.fn();
+    render(<ArticleDetailsTab editing editForm={{ name: 'Folie' }} setEditForm={setEditForm} article={PRODUKT} />);
+    fireEvent.click(kasten());
+    expect(setEditForm).toHaveBeenCalledWith({ name: 'Folie', has_length: false });
+  });
+
+  it('zeigt eine abgeschaltete Länge als nicht angehakt', () => {
+    render(<ArticleDetailsTab editing editForm={{ name: 'Folie', has_length: false }} setEditForm={vi.fn()} article={PRODUKT} />);
+    expect(kasten()).not.toBeChecked();
+  });
+
+  it('die übrigen Zusatzmaße bleiben ohne Feld aus', () => {
+    render(<ArticleDetailsTab editing editForm={{ name: 'Flachbeutel' }} setEditForm={vi.fn()} article={PRODUKT} />);
+    expect(screen.getByText('Klappe').parentElement.querySelector('input')).not.toBeChecked();
+  });
+});

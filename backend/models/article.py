@@ -133,6 +133,10 @@ class Article(BaseModel):
     # Produkteigenschaften (ja/nein) - Material und Druck sind global immer aktiv
     has_material: bool = True
     has_printing: bool = True
+    # Hat das Produkt eine Laenge? Meterware (Folie auf Rolle) hat nur eine
+    # Breite. Steuert nur, ob die Formulare das Feld zeigen; Altbestand ohne
+    # Feld hat eine (seit 2026-11-26).
+    has_length: bool = True
     
     # Zusätzliche Maße (ja/nein) - pro Artikel konfigurierbar
     has_bottom_width: bool = False
@@ -165,6 +169,7 @@ class ArticleCreate(BaseModel):
     invoice_price: Optional[float] = None
     has_material: bool = True
     has_printing: bool = True
+    has_length: bool = True
     has_bottom_width: bool = False
     has_bottom_fold: bool = False
     has_header: bool = False

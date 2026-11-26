@@ -51,7 +51,7 @@ from .helpers import (
 from utils.pricing import (calculate_item_cliche, document_lines, effective_quantity, getilgt,
                           invoice_position_price, positions_without_price,
                           resolve_cliche_multiplier, skonto_gilt, skontobetrag)
-from utils.format import kunden_anzeige, masszahl
+from utils.format import kunden_anzeige, masse_text, masszahl
 from utils.liefertermine import als_speicherdatum, deutsche_zeit
 
 import logging
@@ -2946,11 +2946,11 @@ async def build_article_description(item: dict, db=None) -> str:
     lines = []
 
     # 1. Dimensions
-    w, ln = item.get('width'), item.get('length')
-    if w or ln:
-        # masszahl: das Modell fuehrt Masse als Kommazahl - roh stand hier
-        # "89.0 x 67.0 mm" auf der Rechnung (bis 2026-09-28).
-        lines.append(f"{masszahl(w) or '-'} x {masszahl(ln) or '-'} mm")
+    # masse_text (mit masszahl): roh stand hier "89.0 x 67.0 mm" auf der
+    # Rechnung (bis 2026-09-28), ohne Laenge "400 x - mm" (bis 2026-11-26).
+    format_text = masse_text(item.get('width'), item.get('length'))
+    if format_text:
+        lines.append(format_text)
 
     # Extra dimensions
     extras = []

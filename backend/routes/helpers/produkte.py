@@ -26,10 +26,12 @@ from .suche import sortierschluessel, suchmuster
 #: mit der Vorgabe des Modells (`models/article.py`) fuer Altbestand ohne
 #: Feld: Material und Druck (`articleFields.hatMaterial/hatDruck`,
 #: `PositionSpecifications`, `PurchaseInquiryItemCard`) und die
-#: Zusatzmasse (`articleFields.ZUSATZMASSE`, auch in `QuoteItemCard`).
+#: Zusatzmasse (`articleFields.ZUSATZMASSE`, auch in `QuoteItemCard`) und
+#: die Laenge (`articleFields.hatLaenge`, Meterware hat keine; seit 2026-11-26).
 AUSWAHL_KENNZEICHEN = {
     "has_material": True,
     "has_printing": True,
+    "has_length": True,
     "has_bottom_width": False,
     "has_bottom_fold": False,
     "has_header": False,

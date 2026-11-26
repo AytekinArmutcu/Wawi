@@ -59,7 +59,7 @@ from .helpers import (
 from utils.rpt import ohne_ek_preis, rpt_der_einkaufsposition
 from utils.pricing import (ohne_verkaufspreis, bestellsumme, bestellsummen, sum_cliche, recalculate_totals,
                            effective_quantity)
-from utils.format import komma_text
+from utils.format import komma_text, masse_text
 from utils.boxen import BoxenFehler, boxen_pruefen, boxen_summe, stueck_text
 from utils.kalenderwoche import liefer_kw
 from utils.liefertermine import (kopffelder_der_termine, lieferzeit_der_variante,
@@ -1810,7 +1810,7 @@ async def get_production_plan(
                     is_printed=first_item.get("print_sides") not in [None, "none", ""],
                     anonymous_labels=anonymous or False,
                     is_repeat_order=has_rpt or False,
-                    format=f"{int(float(first_item.get('width', 0) or 0))} x {int(float(first_item.get('length', 0) or 0))} mm",
+                    format=masse_text(first_item.get('width'), first_item.get('length')),
                     material=first_item.get("material"),
                     specifications=None,
                     quantity=total_quantity,
@@ -1912,7 +1912,7 @@ async def search_production_plan(q: str, current_user: User = Depends(get_curren
             is_printed=first_item.get("print_sides") not in [None, "none", ""],
             anonymous_labels=anonymous or False,
             is_repeat_order=has_rpt,
-            format=f"{int(float(first_item.get('width', 0) or 0))} x {int(float(first_item.get('length', 0) or 0))} mm",
+            format=masse_text(first_item.get('width'), first_item.get('length')),
             material=first_item.get("material"),
             specifications=None,
             quantity=total_quantity,
