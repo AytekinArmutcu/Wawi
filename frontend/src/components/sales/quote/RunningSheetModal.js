@@ -211,7 +211,8 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
         country: sheet.country || custCountry,
         contact_person: sheet.contact_person || custContact,
         customer_number: sheet.customer_number || customerData?.customer_number || '',
-        customer_reference: sheet.customer_reference || '',
+        // Vorbelegung aus dem Angebot, nur in ein leeres Feld (CLAUDE.md §5.13).
+        customer_reference: sheet.customer_reference || quote.customer_reference || '',
         articles: sheetArticles,
         print_approval: sheet.print_approval || '',
         delivery_address: sheet.delivery_address || custAddr,
@@ -260,7 +261,7 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
         country: customerData.billing_address?.country || 'Deutschland',
         contact_person: customerData.contacts?.[0] ? `${customerData.contacts[0].first_name} ${customerData.contacts[0].last_name}` : '',
         customer_number: customerData.customer_number || '',
-        customer_reference: '',
+        customer_reference: quote.customer_reference || '',
         articles: approvedItems.map(item => ({
           article_name: formatArticleWithDimensions(item),
           material: formatItemMaterial(item),

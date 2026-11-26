@@ -36,12 +36,12 @@ from .helpers import (
     generate_storno_number,
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers, inline_pdf,
-    laufzettel_zu_beleg, rechnungsangaben, zahlungsart_text,
+    laufzettel_zu_beleg, rechnungsangaben, zahlungsart_text, kundenreferenz,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     kunden_artikelnummern_pruefen, bestellmengen_der_rechnung,
     invoice_gross, invoice_totals,
     auskunft, kunden as kundenhilfe, loeschen, mit_namen,
-    markiere_versendet, protokoll, protokolliere, pruefe_empfaenger,
+    markiere_versendet, protokoll, protokolliere, absender_des_nutzers, absender_anzeige, pruefe_empfaenger,
     erlaubte_adressen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
@@ -3251,8 +3251,10 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     da_city = f'{dn.get("recipient_zip", "")} {dn.get("recipient_city", "")}'.strip()
     da_country = dn.get("recipient_country", "")
 
-    # Payment terms from running sheet or customer
-    angaben = rechnungsangaben(running_sheet, customer)
+    # Payment terms from running sheet or customer. Referenz: Laufzettel,
+    # sonst Angebot (seit 2026-11-26, CLAUDE.md 5.13).
+    angaben = rechnungsangaben(running_sheet, customer, referenz=await kundenreferenz(
+        db, running_sheet, ab, packing_items[0] if packing_items else None))
     payment_text = angaben["payment_method_text"]
     delivery_terms = angaben["delivery_terms"]
     ordered_by = angaben["ordered_by"]
@@ -3412,7 +3414,9 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
     quote_id = ab.get("sales_quote_id")
     if quote_id:
         running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
-    angaben = rechnungsangaben(running_sheet, customer)
+    # Referenz: Laufzettel, sonst Angebot (seit 2026-11-26, CLAUDE.md 5.13).
+    angaben = rechnungsangaben(running_sheet, customer,
+                               referenz=await kundenreferenz(db, running_sheet, ab))
     payment_text = angaben["payment_method_text"]
     delivery_terms = angaben["delivery_terms"]
     ordered_by = angaben["ordered_by"]
@@ -3506,8 +3510,6 @@ async def render_invoice_email(db, invoice: dict, language: str, message, empfae
         customer_data = await db.customers.find_one({"id": invoice["customer_id"]}, {"_id": 0})
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0}) or {}
-    if company_settings:
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
 
     interne = ()
     if len(empfaenger) > 1:
@@ -3549,6 +3551,8 @@ async def preview_invoice_email(invoice_id: str, preview_data: dict = Body(defau
     return {
         "subject": preview_data.get("subject") or f"Rechnung {number}",
         "html": html,
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
         "attachment_name": f"Rechnung_{number}.pdf",
     }
@@ -3614,7 +3618,10 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     if geprueft:
         attachments.append(geprueft)
 
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=recipient_email,
         subject=subject,
         html_content=email_html,
@@ -3626,7 +3633,7 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     # nichts passiert ist (AUDIT.md #16).
     assert_mail_versendet(result, "Die Rechnung")
     await protokolliere(
-        db, belegart="invoice", beleg_id=invoice_id,
+        db, absender=absender, belegart="invoice", beleg_id=invoice_id,
         belegnummer=invoice.get("invoice_number"), empfaenger=recipient_email,
         herkunft=herkunft, betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, kunde_id=invoice.get("customer_id"))

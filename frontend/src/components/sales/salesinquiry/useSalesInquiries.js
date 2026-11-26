@@ -54,6 +54,10 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const [notes, setNotes] = useState('');
   // Nur intern, nie in Mail oder PDF; läuft bei jeder Umwandlung mit (CLAUDE.md §5.1d).
   const [internalNotes, setInternalNotes] = useState('');
+  // Bestellnummer o. Ä. des Kunden; steht im Angebot bei „Ihre Anfrage“ (CLAUDE.md §5.13).
+  const [customerReference, setCustomerReference] = useState('');
+  // Schnellanlage eines Interessenten mit optionaler Anschrift (§5.1b).
+  const [schnellanlageOffen, setSchnellanlageOffen] = useState(false);
   const [editingInquiryId, setEditingInquiryId] = useState(null);
 
   // Article search
@@ -156,6 +160,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
       setPositions(transformedItems.length > 0 ? transformedItems : [createEmptyPosition(1)]);
       setNotes(inquiry.notes || '');
       setInternalNotes(inquiry.internal_notes || '');
+      setCustomerReference(inquiry.customer_reference || '');
       setShowForm(true);
       if (inquiry.customer_name) setCustomerSearchTerm(inquiry.customer_name);
       else { const customer = customers.find(c => c.id === inquiry.customer_id); if (customer) setCustomerSearchTerm(kundenName(customer)); }
@@ -574,6 +579,8 @@ export default function useSalesInquiries({ apiClient, toast }) {
           };
         }),
         notes: notes || null, internal_notes: internalNotes || null,
+        // Leer heißt beim Bearbeiten: entfernen. Der Server macht aus "" None.
+        customer_reference: customerReference.trim() || null,
         folder_id: selectedFolderForNewInquiry || null, status: 'draft'
       };
 
@@ -621,7 +628,8 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const formularLeeren = () => {
     setShowForm(false); setSelectedCustomer(''); setCustomerSearchTerm('');
     setSelectedFolderForNewInquiry(''); setPositions([createEmptyPosition(1)]);
-    setNotes(''); setInternalNotes(''); setEditingInquiryId(null); setCreateForPurchaseMode(false);
+    setNotes(''); setInternalNotes(''); setCustomerReference('');
+    setEditingInquiryId(null); setCreateForPurchaseMode(false);
   };
 
   // „Abbrechen“: Formular leeren und zurück auf die Liste.
@@ -645,18 +653,17 @@ export default function useSalesInquiries({ apiClient, toast }) {
     setShowCustomerDropdown(false);
   };
 
-  const quickCreateCustomer = async () => {
-    try {
-      const res = await apiClient.post('/customers/quick-create', { company: customerSearchTerm.trim() });
-      const newCustomer = res.data;
-      kundeAufnehmen(newCustomer);
-      setSelectedCustomer(newCustomer.id);
-      setCustomerSearchTerm(newCustomer.company);
-      setShowCustomerDropdown(false);
-      toast({ title: `Interessent "${newCustomer.company}" angelegt`, description: newCustomer.customer_number });
-    } catch (err) {
-      toast({ title: 'Fehler beim Anlegen', description: err.response?.data?.detail || err.message, variant: 'destructive' });
-    }
+  // Öffnet den Dialog (`shared/InteressentSchnellanlage`); angelegt wird dort.
+  const quickCreateCustomer = () => {
+    setShowCustomerDropdown(false);
+    setSchnellanlageOffen(true);
+  };
+
+  const interessentAngelegt = (newCustomer) => {
+    kundeAufnehmen(newCustomer);
+    setSelectedCustomer(newCustomer.id);
+    setCustomerSearchTerm(newCustomer.company);
+    setSchnellanlageOffen(false);
   };
 
   return {
@@ -673,6 +680,8 @@ export default function useSalesInquiries({ apiClient, toast }) {
     // Form state
     selectedCustomer, selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
     positions, notes, setNotes, internalNotes, setInternalNotes, editingInquiryId, createForPurchaseMode,
+    customerReference, setCustomerReference,
+    schnellanlageOffen, setSchnellanlageOffen, interessentAngelegt,
     articleSearchTerms, setArticleSearchTerms, variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown, showVariantDropdown, setShowVariantDropdown,
     customerSearchTerm, setCustomerSearchTerm, showCustomerDropdown, setShowCustomerDropdown,

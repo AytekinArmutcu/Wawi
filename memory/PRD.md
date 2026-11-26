@@ -70,6 +70,12 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Kein Angebot ohne Verkaufspreis – für jedes Angebot; Einkaufsanfrage springt ins neue Angebot – 2026-11-26
 - Lagerware ohne Preis gesperrt wie jede Position; Verkaufsanfrage nach dem Bearbeiten auf die Anfrage – 2026-11-26
 - Einkaufsanfrage: geänderter „Letzter Einkaufspreis“ bleibt und gilt für Mail und Bestellung – 2026-11-26
+- Angebots-PDF: Liefertext frei oder unfrei nach den angebotenen Mengen – 2026-11-26
+- Kundenreferenz an Verkaufsanfrage und Angebot; Interessent mit Anschrift – 2026-11-26
+- Verkäufer am Angebot und an der AB (nicht mehr der Anleger) – 2026-11-26
+- Angebots-PDF: Liefertext nach der Summe des Angebots – 2026-11-26
+- Kundenreferenz auf Rechnung und Lieferschein ohne Laufzettel; Ansprechpartner in der Schnellanlage – 2026-11-26
+- Absender der Mails: der versendende Mitarbeiter – 2026-11-26
 
 ## Oktober 2026
 

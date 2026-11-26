@@ -37,7 +37,7 @@ from .helpers import (
     ab_position_zur_verpackung, ab_zur_verpackung, belegfracht, inline_pdf,
     lade_abs_zur_verpackung, lade_bestellpositionen, laufzettel_zu_beleg,
     laufzettel_der_position, laufzettel_der_positionen,
-    load_templates_for_items, rechnungsangaben,
+    load_templates_for_items, rechnungsangaben, kundenreferenz,
 )
 from services.logistics_service import (
     ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
@@ -1357,7 +1357,8 @@ async def _lieferschein_kontext(db, note: dict, company: dict | None = None) -> 
             "ust_nr": angaben["customer_vat_id"],
             "bestellt_von": angaben["ordered_by"],
             "bestellt_am": (kopf_ab or {}).get("confirmation_date") or (kopf_ab or {}).get("created_at"),
-            "referenz": (laufzettel or {}).get("customer_reference"),
+            # Laufzettel, sonst Angebot (seit 2026-11-26, CLAUDE.md 5.13).
+            "referenz": await kundenreferenz(db, laufzettel, kopf_ab, erste),
         },
         "positionen": positionen,
         "verpackung": verpackung,

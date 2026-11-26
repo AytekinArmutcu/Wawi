@@ -174,6 +174,67 @@ def _material_schluessel(quelle: dict) -> tuple:
             _dicke(quelle.get("material_thickness")), verbund)
 
 
+def frei_haus(wert, schwelle) -> bool:
+    """Erreicht der Warenwert die Frei-Haus-Grenze? **Die** Entscheidung fuer
+    die Zelle „frei Haus“ der Versandkosten (`_angebot_versand`) und den
+    Liefertext des Angebots (`angebot_frei_haus`) - beide duerfen nie
+    auseinanderlaufen (CLAUDE.md 5.5i)."""
+    return _preis(wert) >= _preis(schwelle)
+
+
+def angebot_frei_haus(items: list, tcd: dict, schwelle) -> bool:
+    """Erreicht der **Warenwert des ganzen Angebots** die Frei-Haus-Grenze?
+    Dann steht im Angebot der Frei-Satz, sonst der Unfrei-Satz (CLAUDE.md
+    5.5i; seit 2026-11-26 die Summe, vorher jede Menge fuer sich).
+
+    * Summe ueber alle Positionen; abgewaehlte zaehlen nicht, Lagerware
+      zaehlt (sie wird ebenso verschickt).
+    * Je Position eine Menge: nach der Freigabe die freigegebene
+      (``selected_quantity``), davor die **kleinste** angebotene
+      (`_angebotsmengen`) - der unguenstigste Fall: „Frei“ steht nur, wenn
+      die Grenze auch dann erreicht ist.
+    * Warenwert je Position und Menge wie die Zelle: die Einzelkombination
+      des Transportrechners (``combinations``, ``wert_eur``); ohne Rechnerdaten
+      der Wert, den `transport_kombinationen` fuer diese Kombination bildet
+      (VK x Menge).
+    * Laesst sich ein Wert nicht bestimmen (auch: kein Verkaufspreis, Wert
+      0), gibt es keine Position oder keine Menge: unfrei - der vorsichtige
+      Satz, keine Zusage.
+    * Verglichen wird ueber `frei_haus` wie in der Zelle.
+    """
+    from services.transport_kombinationen import (einzel_label_der_menge, menge_de,
+                                                  virtuelle_positionen)
+    kombis = tcd.get("combinations") if isinstance(tcd, dict) else None
+    kombis = {k.get("label"): k for k in (kombis if isinstance(kombis, list) else [])
+              if isinstance(k, dict)}
+    positionen = [p if isinstance(p, dict) else {} for p in (items or [])]
+    # Die Daten sind ungeprueft (AUDIT.md #74): nur Eintraege, die Objekte sind.
+    bereinigt = [{**p, "variants": [v for v in p.get("variants") or [] if isinstance(v, dict)],
+                  "staffed_prices": [s for s in p.get("staffed_prices") or [] if isinstance(s, dict)]}
+                 for p in positionen]
+    berechnet = {(vp["posIndex"], vp["qtyLabel"]): vp["value"]
+                 for vp in virtuelle_positionen(bereinigt)}
+    summe, gezaehlt = 0.0, 0
+    for index, pos in enumerate(positionen):
+        if not pos or pos.get("approved") is False:
+            continue
+        gewaehlt = _ganzzahl(pos.get("selected_quantity"))
+        mengen = [gewaehlt] if gewaehlt > 0 else _angebotsmengen(pos)
+        if not mengen:
+            return False
+        menge = mengen[0]   # aufsteigend: die kleinste
+        label = einzel_label_der_menge(pos, index, menge)
+        if label in kombis:
+            wert = kombis[label].get("wert_eur")
+        else:
+            wert = berechnet.get((index, menge_de(float(menge))))
+        if wert is None or _preis(wert) <= 0:
+            return False
+        summe += _preis(wert)
+        gezaehlt += 1
+    return gezaehlt > 0 and frei_haus(summe, schwelle)
+
+
 def _angebotsmengen(pos: dict) -> list:
     """Die Stueckzahlen einer Angebotsposition: Menge, Staffeln und die Mengen
     der Varianten, aufsteigend, ohne Doppelte."""
@@ -1578,7 +1639,8 @@ class PDFService:
             referenz=esc(kontext.get("referenz") or quote.get("customer_reference")) or "–",
             bloecke_html=bloecke,
             notes_html=esc_multiline(notes) if notes else "",
-            lieferung_html=t["lieferung_text"].format(
+            lieferung_html=t["lieferung_frei" if angebot_frei_haus(positionen, tcd, schwelle)
+                             else "lieferung_unfrei"].format(
                 land=esc(self._angebot_land(kunde, t)), grenze=_geld(schwelle, sprache)),
             lieferzeit=lieferzeit,
             gueltigkeit=gueltigkeit,
@@ -1810,7 +1872,7 @@ class PDFService:
                 g for g in gewaehlt if isinstance(g, int) and not isinstance(g, bool)}:
             return "–"
         kombi = kombis[stelle]
-        if _preis(kombi.get("wert_eur")) >= u["schwelle"]:
+        if frei_haus(kombi.get("wert_eur"), u["schwelle"]):
             return f'<span class="frei">{t["frei"]}</span>'
 
         auswahl = (tcd.get("combo_selections") or {}).get(label) \

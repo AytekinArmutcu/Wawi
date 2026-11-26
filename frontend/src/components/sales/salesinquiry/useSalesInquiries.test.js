@@ -47,7 +47,12 @@ describe('useSalesInquiries – Kundenauswahl', () => {
   it('nimmt einen angelegten Interessenten in die Auswahl', async () => {
     const { result } = await aufbauen(client());
     act(() => result.current.setCustomerSearchTerm('Neu KG'));
-    await act(() => result.current.quickCreateCustomer());
+    // Seit 2026-11-26 legt der Dialog an (`shared/InteressentSchnellanlage`,
+    // optional mit Anschrift) und meldet den Kunden über `interessentAngelegt`.
+    act(() => result.current.quickCreateCustomer());
+    expect(result.current.schnellanlageOffen).toBe(true);
+    act(() => result.current.interessentAngelegt(
+      { id: 'k-neu', company: 'Neu KG', customer_number: 'INT-1', customer_type: 'interessent' }));
     expect(result.current.selectedCustomer).toBe('k-neu');
     expect(result.current.customers[0]).toMatchObject({ id: 'k-neu', name: 'Neu KG' });
   });

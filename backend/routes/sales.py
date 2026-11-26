@@ -19,9 +19,11 @@ from models import (
     OrderConfirmation,
     DecoratedArticle, DecoratedArticleCreate
 )
+from models.sales import KUNDENREFERENZ_MAX, kundenreferenz
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers.notizen import interne_notiz, sammelnotiz
+from .helpers import verkaeufer as verkaeuferhilfe
 from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
                                     merke_kunden_artikelnummern,
                                     nummern_nach_artikelwechsel)
@@ -48,7 +50,7 @@ from .helpers import (
     QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
-    markiere_versendet, protokoll, protokolliere, protokolliere_viele,
+    markiere_versendet, protokoll, protokolliere, absender_des_nutzers, absender_anzeige, protokolliere_viele,
     pruefe_empfaenger,
     laufzettel_zu_beleg,
     empfaenger_liste, erlaubte_adressen, pruefe_empfaenger_liste, vorschau_empfaenger,
@@ -307,7 +309,7 @@ async def get_sales_inquiries(antwort: Response, q: str = "", jahr: int = 0,
     """
     db = get_db()
     filter_ = uebersicht_filter(
-        such_filter(q, ("inquiry_number", "customer_name", "project_number")),
+        such_filter(q, ("inquiry_number", "customer_name", "project_number", "customer_reference")),
         jahr_filter(jahr, "inquiry_number"),
     )
     inquiries = await uebersicht(db, "sales_inquiries", filter_, antwort=antwort,
@@ -413,6 +415,9 @@ async def update_sales_inquiry(inquiry_id: str, inquiry_data: SalesInquiryCreate
     # das Feld loeschte sie sonst mit dem Vorgabewert `None`.
     if "internal_notes" not in inquiry_data.model_fields_set:
         update_data.pop("internal_notes", None)
+    # Die Kundenreferenz ebenso (seit 2026-11-26).
+    if "customer_reference" not in inquiry_data.model_fields_set:
+        update_data.pop("customer_reference", None)
     update_data["customer_name"] = customer_name
     update_data["folder_name"] = folder_name
     update_data["updated_at"] = datetime.now(timezone.utc)
@@ -491,6 +496,10 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
     await loeschen.assert_kunde_aktiv(db, kunde=customer)
     if not quote_data.items:
         raise HTTPException(status_code=400, detail="Ein Angebot braucht mindestens eine Position")
+    # Verkaeufer (CLAUDE.md 5.11): der genannte, sonst der Anlegende - auch
+    # beim Duplizieren und bei `copy-for-new-order` (der Kopierende).
+    seller_id = (await verkaeuferhilfe.pruefe_verkaeufer(db, quote_data.seller_id)
+                 if quote_data.seller_id else current_user.id)
 
     customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}"
 
@@ -525,6 +534,11 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
         "folder_id": quote_data.folder_id,
         "customer_id": quote_data.customer_id,
         "customer_name": customer_name,
+        # Die Referenz des Kunden (CLAUDE.md 5.5i). Beim Duplizieren und bei
+        # der Kopie fuer eine neue Bestellung schickt die Oberflaeche bzw.
+        # `copy-for-new-order` sie bewusst nicht mit: sie gehoert zur Anfrage
+        # des Kunden, die Kopie ist ein neuer Vorgang.
+        "customer_reference": quote_data.customer_reference,
         "items": quote_items,
         "notes": quote_data.notes,
         "internal_notes": quote_data.internal_notes,
@@ -533,6 +547,7 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
         "approved": False,
         "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id,
+        "seller_id": seller_id,
     }
 
     # Artikel-Variante je Position anlegen bzw. verknüpfen (Fingerprint). Die
@@ -692,6 +707,17 @@ async def list_quote_copies(quote_id: str, current_user: User = Depends(get_curr
 COMBINABLE_QUOTE_STATUS = ("draft", "sent")
 
 
+def _sammelreferenz(angebote: list):
+    """Die Kundenreferenzen der Quellen eines Sammelangebots, jede einmal, mit
+    „ / “ verbunden und auf ``KUNDENREFERENZ_MAX`` gekuerzt - oder ``None``."""
+    gesehen = []
+    for angebot in angebote:
+        wert = str(angebot.get("customer_reference") or "").strip()
+        if wert and wert not in gesehen:
+            gesehen.append(wert)
+    return " / ".join(gesehen)[:KUNDENREFERENZ_MAX].strip() or None
+
+
 @router.post("/sales-quotes/combine")
 async def combine_sales_quotes(data: dict, current_user: User = Depends(get_current_user)):
     """Mehrere Angebote zu einem Sammelangebot zusammenführen.
@@ -798,6 +824,8 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         # interne wurde bis 2026-11-25 verworfen - und mit ihr die der Anfrage.
         "notes": sammelnotiz(quotes, "notes", "quote_number"),
         "internal_notes": sammelnotiz(quotes, "internal_notes", "quote_number"),
+        # Die Referenzen der Quellen, jede einmal (seit 2026-11-26).
+        "customer_reference": _sammelreferenz(quotes),
         "valid_until": erste.get("valid_until"),
         "status": "draft",
         "approved": False,
@@ -808,6 +836,8 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         "delivery_terms": erste.get("delivery_terms"),
         "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id,
+        # Gemeinsamer Verkaeufer der Quellen, sonst der Zusammenfuehrende.
+        "seller_id": await verkaeuferhilfe.sammel_verkaeufer(quotes, current_user.id, db),
     }
     backfill_customer_data(combined, customer)
 
@@ -871,7 +901,7 @@ async def get_sales_quotes(antwort: Response, q: str = "", jahr: int = 0,
     """Angebote - siehe `get_sales_inquiries` zur Kappung (AUDIT.md #41)."""
     db = get_db()
     filter_ = uebersicht_filter(
-        such_filter(q, ("quote_number", "customer_name", "project_number")),
+        such_filter(q, ("quote_number", "customer_name", "project_number", "customer_reference")),
         jahr_filter(jahr, "quote_number"),
     )
     quotes = await uebersicht(db, "sales_quotes", filter_, antwort=antwort,
@@ -900,7 +930,9 @@ async def get_sales_quotes(antwort: Response, q: str = "", jahr: int = 0,
         q["tax_amount"] = tax_amount
         q["total_amount"] = total_amount
         q["has_running_sheet"] = q.get("id") in running_sheet_quote_ids
-    return quotes
+    # Der wirksame Verkaeufer samt Namen, auch fuer Altbestand ohne Feld -
+    # in festen Zugriffen fuer die ganze Seite (CLAUDE.md 5.11).
+    return await verkaeuferhilfe.mit_verkaeufer(db, quotes)
 
 
 @router.get("/sales-quotes/{quote_id}", response_model=SalesQuote)
@@ -942,7 +974,8 @@ async def get_sales_quote(quote_id: str, current_user: User = Depends(get_curren
         if customer_id:
             customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
             backfill_customer_data(quote, customer)
-    
+
+    await verkaeuferhilfe.mit_verkaeufer(db, quote)
     return SalesQuote(**quote)
 
 
@@ -958,6 +991,14 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     # Nur bearbeitbare Felder (AUDIT.md #4). Vorher war jedes Feld
     # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
     quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
+    # Nur ein geaenderter Verkaeufer wird geprueft und geschrieben (CLAUDE.md 5.11).
+    quote_data = await verkaeuferhilfe.verkaeufer_im_update(db, quote_data, existing)
+    if "customer_reference" in quote_data:
+        # Bereinigt wie beim Anlegen; ein ungueltiger Wert ist ein 422.
+        try:
+            quote_data["customer_reference"] = kundenreferenz(quote_data["customer_reference"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     kunden_artikelnummern_pruefen(quote_data.get("items"))
     positionsnotizen_pruefen(quote_data.get("items"), existing.get("items"))
     # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): sonst faellt der
@@ -1302,8 +1343,13 @@ async def create_running_sheet(sheet_data: RunningSheetCreate, current_user: Use
     if not quote:
         raise HTTPException(status_code=404, detail="Quote not found")
     
+    daten = sheet_data.dict()
+    # Die Kundenreferenz kommt aus dem Angebot, wenn der Laufzettel keine
+    # mitbringt - nur in ein leeres Feld (CLAUDE.md 5.13).
+    if not str(daten.get("customer_reference") or "").strip():
+        daten["customer_reference"] = quote.get("customer_reference")
     sheet = RunningSheet(
-        **sheet_data.dict(),
+        **daten,
         quote_number=quote.get("quote_number", ""),
         created_by=current_user.id
     )
@@ -1368,6 +1414,7 @@ async def get_order_confirmations(antwort: Response, q: str = "", jahr: int = 0,
 
     # Die Auswahl „Aus AB“ im Rechnungsformular zeigt den Namen vom Beleg;
     # Altbelege ohne bekommen ihn beim Lesen (seit 2026-11-24, CLAUDE.md 5.10).
+    result = await verkaeuferhilfe.mit_verkaeufer(db, result, art="ab")
     return await kundenhilfe.mit_kundennamen(db, result)
 
 
@@ -1390,6 +1437,8 @@ async def get_order_confirmation(confirmation_id: str, current_user: User = Depe
             customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
             backfill_customer_data(confirmation, customer)
 
+    # Der wirksame Verkaeufer (CLAUDE.md 5.11).
+    await verkaeuferhilfe.mit_verkaeufer(db, confirmation, art="ab")
     # Namen zu `created_by` und zu jedem Audit-Log-Eintrag (AUDIT.md #35).
     return await mit_namen(db, confirmation)
 
@@ -2034,7 +2083,10 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
             "internal_notes": interne_notiz(quote.get("internal_notes"), "Aus Angebot"),
             "status": "draft",
             "created_at": datetime.now(timezone.utc),
-            "created_by": current_user.id
+            "created_by": current_user.id,
+            # Der Verkaeufer des Angebots (CLAUDE.md 5.11).
+            "seller_id": await verkaeuferhilfe.verkaeufer_fuer_ab(
+                db, quote.get("id"), current_user.id),
         }
 
         await db.order_confirmations.insert_one(confirmation)
@@ -2144,13 +2196,17 @@ async def convert_inquiry_to_quote(inquiry_id: str, rumpf: Optional[AngebotAusAn
         "tax_amount": tax_amount,
         "total_amount": total_amount,
         "notes": inquiry.get("notes"),
+        # Die Referenz des Kunden aus seiner Anfrage (CLAUDE.md 5.5i).
+        "customer_reference": inquiry.get("customer_reference"),
         # Intern bleibt intern und geht nicht verloren (CLAUDE.md 5.1d).
         "internal_notes": interne_notiz(
             inquiry.get("internal_notes"),
             f"Aus Verkaufsanfrage {inquiry.get('inquiry_number') or ''}"),
         "status": "draft",
         "created_at": datetime.now(timezone.utc),
-        "created_by": current_user.id
+        "created_by": current_user.id,
+        # Verkaeufer ist, wer die Anfrage angelegt hat (CLAUDE.md 5.11).
+        "seller_id": inquiry.get("created_by") or current_user.id,
     }
 
     await db.sales_quotes.insert_one(quote)
@@ -2373,8 +2429,6 @@ async def render_quote_email(db, doc: dict, language: str, message: str, *,
         customer_data = await db.customers.find_one({"id": doc["customer_id"]}, {"_id": 0})
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
 
     templates_map = await load_templates_for_items(doc.get("items") or [])
 
@@ -2413,6 +2467,8 @@ async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(def
     return {
         "subject": preview_data.get("subject") or f"Angebot {quote.get('quote_number', '')}",
         "html": html,
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
         "attachment_name": f"Angebot_{quote.get('quote_number', '')}.pdf",
     }
@@ -2490,7 +2546,10 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     if geprueft:
         attachments.append(geprueft)
     
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=recipient_emails,
         subject=subject,
         html_content=html_content,
@@ -2502,7 +2561,7 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     assert_mail_versendet(result, "Das Angebot")
     # Erst jetzt ins Protokoll: ein Eintrag heisst "ist rausgegangen".
     await protokolliere_viele(
-        db, herkuenfte=herkuenfte, belegart="sales_quote", beleg_id=quote_id,
+        db, absender=absender, herkuenfte=herkuenfte, belegart="sales_quote", beleg_id=quote_id,
         belegnummer=quote.get("quote_number"),
         betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, kunde_id=quote.get("customer_id"))
@@ -3228,6 +3287,8 @@ async def preview_order_confirmation_email(confirmation_id: str, preview_data: d
     return {
         "subject": preview_data.get("subject") or f"Auftragsbestätigung {number}",
         "html": html,
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
         "attachment_name": f"Auftragsbestaetigung_{number}.pdf",
     }
@@ -3298,7 +3359,10 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     if geprueft:
         attachments.append(geprueft)
     
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=recipient_emails,
         subject=subject,
         html_content=html_content,
@@ -3307,7 +3371,7 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
 
     assert_mail_versendet(result, "Die Auftragsbestaetigung")
     await protokolliere_viele(
-        db, herkuenfte=herkuenfte,
+        db, absender=absender, herkuenfte=herkuenfte,
         belegart="order_confirmation", beleg_id=confirmation_id,
         belegnummer=confirmation.get("confirmation_number"),
         betreff=subject,

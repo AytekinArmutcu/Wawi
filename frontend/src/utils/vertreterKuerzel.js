@@ -31,6 +31,17 @@ export const vertreterKuerzel = (nutzer) => {
  * Das Kürzel zur Nutzer-ID eines Belegs (`created_by`, §5.11). Unbekannte
  * oder fehlende ID: „–“.
  */
+/**
+ * Der Verkäufer eines Angebots oder einer AB (seit 2026-11-26, CLAUDE.md
+ * §5.11): `seller_id`, den der Server beim Lesen auch für Altbestand ohne
+ * Feld füllt; fehlt er doch, der Anleger.
+ */
+export const verkaeuferId = (beleg) => beleg?.seller_id || beleg?.created_by || null;
+
+/** `title` des Kürzels: E-Mail aus der Nutzerliste, sonst der Name vom Server. */
+export const verkaeuferTitel = (users, beleg) =>
+  (users || []).find((u) => u.id === verkaeuferId(beleg))?.email || beleg?.seller_name || '';
+
 export const kuerzelZuNutzer = (users, userId) => {
   const nutzer = (users || []).find((u) => u.id === userId);
   if (!nutzer) return '–';

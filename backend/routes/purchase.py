@@ -23,6 +23,7 @@ from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers.notizen import interne_notiz, sammelnotiz
+from .helpers.verkaeufer import verkaeufer_aus_einkaufsanfrage, verkaeufer_fuer_ab
 from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
                                     merke_kunden_artikelnummern)
 from .helpers.artikel_verknuepfung import (auto_link_articles, ohne_produkt,
@@ -45,7 +46,7 @@ from .helpers import (
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
     loese_sammelbeleg_auf, BESTELLUNG_RUECKFALL,
     bewahre_serverfelder, positionsnotizen_pruefen,
-    markiere_versendet, protokoll, protokolliere, protokolliere_viele,
+    markiere_versendet, protokoll, protokolliere, absender_des_nutzers, absender_anzeige, protokolliere_viele,
     pruefe_empfaenger,
     laufzettel_zu_beleg,
     empfaenger_liste, erlaubte_adressen, pruefe_empfaenger_liste, vorschau_empfaenger,
@@ -913,7 +914,12 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
                     "internal_notes": existing.get("internal_notes"),
                     "status": "confirmed",
                     "created_at": datetime.now(timezone.utc),
-                    "created_by": current_user.id
+                    "created_by": current_user.id,
+                    # Der Verkaeufer des Angebots der Bestellung, ohne Angebot
+                    # der Anlegende (CLAUDE.md 5.11).
+                    "seller_id": await verkaeufer_fuer_ab(
+                        db, existing.get("sales_quote_id") or existing.get("quote_id"),
+                        current_user.id),
                 }
                 try:
                     await db.order_confirmations.insert_one(confirmation)
@@ -1371,6 +1377,8 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
             "created_at": now,
             "updated_at": now,
             "created_by": current_user.id,
+            # Schatten-Angebot: der Anlegende ist der Verkaeufer (CLAUDE.md 5.11).
+            "seller_id": current_user.id,
             "source": "quick_create_from_production_plan",
         }
         await db.sales_quotes.insert_one(quote_doc)
@@ -1423,6 +1431,7 @@ async def quick_create_purchase_order(payload: dict = Body(...), current_user: U
             "created_at": now,
             "updated_at": now,
             "created_by": current_user.id,
+            "seller_id": await verkaeufer_fuer_ab(db, quote_id, current_user.id),
         })
 
     return {"order_id": po_id, "order_number": order_number, "sales_quote_id": quote_id}
@@ -2305,8 +2314,6 @@ async def render_purchase_inquiry_email(db, inquiry: dict, language: str, messag
         supplier_data = await db.suppliers.find_one({"id": lieferant_id}, {"_id": 0})
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
 
     product_settings = await db.product_settings.find_one({}, {"_id": 0}) or {}
 
@@ -2363,6 +2370,8 @@ async def get_purchase_inquiry_email_preview(inquiry_id: str, language: str = "d
         # Das Logo der Signatur als data:-URI - ein cid: kann der Browser
         # nicht aufloesen (CLAUDE.md 5.9c). Nur in der Vorschau.
         "html": vorschau_mit_logo(html_content),
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "positions_html": positions_html,
         "language": language,
         "filter_supplier_id": filter_supplier_id
@@ -2398,6 +2407,8 @@ async def preview_purchase_inquiry_email(inquiry_id: str, preview_data: dict, cu
     return {
         "subject": f"Anfrage {inquiry.get('inquiry_number', '')}",
         "html": vorschau_mit_logo(html_content),
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "positions_html": positions_html,
         "language": language
     }
@@ -2513,7 +2524,10 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     # Das Logo der Einkaufssignatur geht als Inline-Anhang mit (cid:) und
     # bewusst **nicht** in `attachments`: es ist Teil der Mail, kein
     # gewaehlter Anhang, und gehoert nicht ins Versandprotokoll.
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=recipient_emails,
         subject=betreff,
         html_content=html_content,
@@ -2527,7 +2541,7 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     # haette die Adresse genau die Bezugsquelle offengelegt, die
     # `INTERN_IM_KUNDENEXPORT` sonst herausnimmt.
     await protokolliere_viele(
-        db, herkuenfte=herkuenfte, belegart="purchase_inquiry",
+        db, absender=absender, herkuenfte=herkuenfte, belegart="purchase_inquiry",
         beleg_id=inquiry_id,
         belegnummer=inquiry.get("inquiry_number"),
         betreff=betreff, anhaenge=attachments,
@@ -2952,13 +2966,20 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
         "tax_amount": tax_amount,
         "total_amount": total_amount,
         "notes": inquiry.get("notes"),
+        # Die Referenz des Kunden steht nur an der Verkaufsanfrage (CLAUDE.md
+        # 5.5i) - die Einkaufsanfrage traegt sie nicht, sie geht nie zum
+        # Lieferanten.
+        "customer_reference": (sales_inquiry or {}).get("customer_reference"),
         # Intern bleibt intern und geht nicht verloren (CLAUDE.md 5.1d).
         "internal_notes": interne_notiz(
             inquiry.get("internal_notes"),
             f"Aus Einkaufsanfrage {inquiry.get('inquiry_number') or ''}"),
         "status": "draft",
         "created_at": datetime.now(timezone.utc),
-        "created_by": current_user.id
+        "created_by": current_user.id,
+        # Verkaeufer ist, wer die Verkaufsanfrage dahinter angelegt hat - nicht
+        # der Einkaeufer, der umwandelt (CLAUDE.md 5.11).
+        "seller_id": await verkaeufer_aus_einkaufsanfrage(db, inquiry, current_user.id),
     }
     
     await db.sales_quotes.insert_one(quote)
@@ -3277,8 +3298,6 @@ async def render_purchase_order_email(db, order: dict, language: str, message: s
         supplier_data = await db.suppliers.find_one({"id": order["supplier_id"]}, {"_id": 0})
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
 
     templates_map = await load_templates_for_items(order.get("items") or [])
 
@@ -3325,6 +3344,8 @@ async def preview_purchase_order_email(order_id: str, preview_data: dict = Body(
     return {
         "subject": preview_data.get("subject") or f"Bestellung {number}",
         "html": vorschau_mit_logo(html),
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
         "attachment_name": f"Bestellung_{number}.pdf",
     }
@@ -3390,7 +3411,10 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     
     # Logo der Einkaufssignatur inline (cid:), nicht in `attachments` - es
     # gehoert nicht ins Versandprotokoll (CLAUDE.md 5.9c).
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=recipient_emails,
         subject=subject,
         html_content=html_content,
@@ -3400,7 +3424,7 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
 
     assert_mail_versendet(result, "Die Bestellung")
     await protokolliere_viele(
-        db, herkuenfte=herkuenfte, belegart="purchase_order", beleg_id=order_id,
+        db, absender=absender, herkuenfte=herkuenfte, belegart="purchase_order", beleg_id=order_id,
         belegnummer=order.get("order_number"),
         betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, lieferant_id=order.get("supplier_id"))

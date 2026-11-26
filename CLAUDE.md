@@ -247,7 +247,12 @@ sortiert. Das Kürzel selbst bildet nur `utils/vertreterKuerzel` (seit
 drei Zeichen vor dem „@“, unbekannter Nutzer → „–“. Vorher stand die Regel
 sechsmal im Code, und die Verkaufsanfragen lasen `u.name` (gibt es nicht) und
 zeigten „AE“ aus der Adresse; `tests/test_vertreter_kuerzel_einmal.py` sucht
-nach eigenen Fassungen. Im Backend steht dieselbe Regel als
+nach eigenen Fassungen. **In Angebots- und AB-Liste ist der Vertreter der
+Verkäufer** (seit 2026-11-26, §5.11): Kürzel, `title`, Sortierung und der
+Filter „Meine“ (im Browser, `matchesCreatorFilter`) laufen über
+`verkaeuferId(beleg)` = `seller_id`, sonst `created_by`. Die anderen
+Übersichten bleiben beim Anleger – in der Verkaufsanfrage ist er der
+Verkäufer. Im Backend steht dieselbe Regel als
 `utils/format.vertreter_kuerzel` (Laufzettel „Betreuer“, §5.13), gespiegelt
 (§7, `tests/test_vertreter_kuerzel_gespiegelt.py`). **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
 ohne Ordner ist keine „kleinste" Sortierung, sondern eine fehlende Angabe.
@@ -626,6 +631,22 @@ Formular-State — deshalb ist der State ein Objekt
 `{ items, subtotal, tax_amount, total_amount }`). Summenlogik einmalig in
 `quote/quoteTotals.js`. Das Formular legt **nur an**; bestehende Angebote werden
 weiter auf der Detailseite bearbeitet.
+
+**Interessent aus der Kundensuche** (seit 2026-11-26): „+ … als Interessent
+anlegen“ in Anfrageformular und „Neues Angebot“ öffnet den Dialog
+`shared/InteressentSchnellanlage` – Firma Pflicht, Straße, PLZ, Ort, Land
+optional. `POST /customers/quick-create` nimmt `InteressentSchnellanlage`
+(`company`, optional `billing_address` über `DeliveryAddressCreate`: Straße,
+PLZ, Ort nicht leer, sonst 422) und speichert die Anschrift als `Address`;
+so steht sie gleich auf dem Angebot. Ohne Anschrift wie bisher nur der Name.
+Optional dazu ein **Ansprechpartner** (Vorname, Nachname, E-Mail, Telefon,
+Funktion aus `shared/contactLabels.CONTACT_FUNCTIONS`, Vorgabe „Einkäufer“):
+er entsteht nur mit mindestens einem Namen, geprüft über
+`ContactPersonCreate` (E-Mail über `EmailStr` wie im Kundenformular, 422 bei
+Unsinn), als `is_primary`. Sein Name steht zusätzlich als Vor-/Nachname am
+Kunden – daraus druckt das Angebot „z.Hd. Vorname Nachname“
+(`pdf_service._format_customer`), wie bei einem im Kundenformular erfassten
+Namen. Die INT-Nummer wird nach den Prüfungen gezogen (§5.3).
 
 **Duplizieren** ist kein eigener Endpunkt, sondern dasselbe Formular mit
 Vorbefüllung: „Duplizieren" navigiert auf `/sales/quotes?duplicate=<id>`,
@@ -2391,10 +2412,15 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
    unterstrichene Absenderzeile, Rechnungsanschrift (`_format_customer`).
    Rechts daneben mit senkrechter Linie „Bearbeiter“, „Angebots-Nr.“
    (Markenfarbe, fett), „Angebotsdatum“, dann „Tel.“ (Durchwahl des
-   Anlegers, sonst Firmentelefon), „Fax“ (Firma), „E-Mail“ (des Anlegers,
-   sonst der Firma). Der Anleger kommt über `created_by` (ID, Altbestand
-   über die E-Mail-Adresse, wie die Unterschrift im Mahnbrief §5.6c); ein
-   pseudonymisierter Zugang zählt nicht (dann stehen die Firmendaten).
+   Verkäufers, sonst Firmentelefon), „Fax“ (Firma), „E-Mail“ (des
+   Verkäufers, sonst der Firma). **Bearbeiter ist seit 2026-11-26 der
+   wirksame Verkäufer** (`seller_id`, §5.11 „Verkäufer“), nicht mehr der
+   Anleger – nach „Einkaufsanfrage → Angebot“ stand dort der Einkäufer. Dieselbe
+   Person unterschreibt auf Seite 2. Aufgelöst über
+   `bearbeiter_des_belegs` (ID, Altbestand über die E-Mail-Adresse, wie die
+   Unterschrift im Mahnbrief §5.6c); ein pseudonymisierter Zugang zählt nicht
+   (dann stehen die Firmendaten). Bestellung und Rechnung zeigen weiter ihren
+   Anleger.
 
    **Kopfblock, gemeinsam mit Bestellung (§5.5g) und Rechnung (§5.6f)**,
    seit 2026-10-25 (Entscheidung des Betreibers):
@@ -2428,8 +2454,8 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
    Knopf und Mailanhang sprechen deshalb gleich an.
 3. **Referenzzeile:** „Ihre KD-Nr“ (`customer_number`) und „Ihre Anfrage“:
    `customer_reference` am Angebot, sonst die Referenz des Laufzettels zum
-   Angebot (§5.13), sonst „–“. Das Angebot hat das Feld im Modell nicht und
-   keine Eingabe dafür – heute greift praktisch nur der Laufzettel.
+   Angebot (§5.13), sonst „–“. Seit 2026-11-26 hat das Angebot das Feld samt
+   Eingabe („Kundenreferenz“, §5.13).
 4. **Je Position ein Block** „Angebot für {Produktname}“ (grauer Titel, Name
    übersetzt wie bisher), darunter die Tabelle mit grauer Beschriftungsspalte;
    Titel und Block bleiben zusammen auf einer Seite (`page-break-inside:
@@ -2474,7 +2500,7 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
 
    | Zeile | Quelle |
    |---|---|
-   | Lieferung | „**Unfrei** – Frei Haus {Land} ab {Grenze} netto Warenwert“; Land der Rechnungsanschrift wie eingetragen, Deutschland (auch „DE“ oder leer) im Wortlaut der Sprache; Grenze `utils/pricing.frei_haus_schwelle` (die Regel von `load_frei_haus_schwelle`) |
+   | Lieferung | frei: „**Frei** Haus {Land} ab {Grenze} netto Warenwert.“, sonst „**Unfrei** – Frei Haus {Land} ab {Grenze} netto Warenwert.“ (Regel unten); Land der Rechnungsanschrift wie eingetragen, Deutschland (auch „DE“ oder leer) im Wortlaut der Sprache; Grenze `utils/pricing.frei_haus_schwelle` (die Regel von `load_frei_haus_schwelle`), Betrag über `betrag(…)` |
    | Lieferzeit | „ca. {von}–{bis} Wochen nach Auftragserhalt“ über `utils/liefertermine.lieferzeit_spanne` (Positionen); nur ein Wert „ca. n Wochen …“, ohne Angabe „nach Vereinbarung“ |
    | Preisgültigkeit | „aktuell {N} Tage (bis {Datum})“, siehe unten |
    | Zahlungsbedingung | `helpers/business.zahlungsart_text` aus `payment_terms` des Angebots, sonst des Kunden (die Regel der AB), leer „–“ |
@@ -2540,6 +2566,43 @@ speichert; nicht als Text nachgebaut).
 - `transport_costs` am Angebot und die Summen am Beleg (`recalculate_totals`,
   Fracht, Klischee) bleiben unverändert und laufen in die Folgebelege; nur
   das Angebots-PDF zeigt sie nicht mehr.
+
+**Liefertext: frei oder unfrei** (seit 2026-11-26,
+`pdf_service.angebot_frei_haus`). Die Zeile „Lieferung“ auf Seite 2 sagt, ob
+das Angebot frei Haus geht. Es zählt der **Warenwert des ganzen Angebots**
+(Nachtrag des Betreibers, 2026-11-26; die erste Fassung prüfte jede Menge
+für sich). Verglichen wird über **dieselbe** Funktion wie die Zelle
+„Versandkosten“, `pdf_service.frei_haus(wert, schwelle)` (Wert ≥ Grenze);
+der Warenwert je Position und Menge ist derselbe (`wert_eur` der
+Einzelkombination unter `einzel_label_der_menge`, sonst VK × Menge).
+
+| Fall | Satz |
+|---|---|
+| Summe über alle Positionen erreicht die Grenze | frei |
+| Summe darunter | unfrei |
+| Staffeln vor der Freigabe | je Position die **kleinste** angebotene Menge (der ungünstigste Fall) |
+| nach der Freigabe (`selected_quantity`) | die freigegebene Menge |
+| ohne Transportkalkulation | Warenwert aus den Positionen (`transport_kombinationen.virtuelle_positionen`, VK × Menge) |
+| Position abgewählt (`approved: false`) | zählt nicht mit |
+| Lagerware | zählt wie jede Position |
+| eine Position ohne VK/Wert, keine Position oder keine Menge | unfrei |
+
+> **Zelle und Satz können sich jetzt widersprechen.** Die Zelle bleibt je
+> Position und Menge: drei Positionen zu je 400 € mit gewählten
+> Einzelkombinationen zeigen je „Spedition: 85,00 €“, der Satz sagt „Frei
+> Haus“, und die AB berechnet die Fracht (`utils/pricing.ist_frei_haus`
+> prüft die **gewählte** Kombination – nur „Alle: …“ mit der Summe ist frei).
+> Wie das aufgelöst wird, entscheidet der Betreiber (Bericht 2026-11-26).
+
+- Das Kundenkennzeichen `frei_haus` zählt nicht (wie bei `frachtbetrag`,
+  §5.6b).
+- Fett ist je das Wort, das den Fall sagt: de „**Frei** Haus …“ /
+  „**Unfrei** – Frei Haus …“, en „**Free** delivery to …“ / „**Carriage
+  forward** – free delivery to …“, tr „… adresine **ücretsiz teslimat**.“ /
+  „**Navlun alıcıya ait** – … ücretsiz teslimat.“ (`sales_quote.T`).
+- Die „Lieferung:“-Zeile der AB (`delivery_terms`) ist davon unberührt.
+- `quoteTotals.istFreiHaus` im Browser ist die Frachtberechnung
+  (`utils/pricing.frachtbetrag`), keine Spiegelung dieser Regel.
 
 **Preisgültigkeit 10 Tage** (`utils/preisgueltigkeit`, Konstante `TAGE`):
 ohne `valid_until` am Angebot gilt Angebotsdatum + 10 Tage; ein gesetztes
@@ -4128,6 +4191,48 @@ await protokolliere(db, belegart="sales_quote", beleg_id=quote_id, ...)
 > `tests/test_mail_stammdaten_escaped.py` füllt jedes Textfeld mit Markup und
 > verlangt es in keiner Vorlage roh.
 
+**Absender: der versendende Mitarbeiter** (seit 2026-11-26,
+`services/absender.py`, Helfer `helpers/versand.absender_des_nutzers`).
+Vorher stand in jeder Mail „{Firmenname} <SENDER_EMAIL>“ ohne Reply-To, und
+der Firmenname war ein Zustand am Singleton (`EmailService.set_company_name`,
+von der Abweichungs-Mail nie gesetzt).
+
+| Fall | `from` | `reply_to` |
+|---|---|---|
+| Weg A (Vorgabe) | `"Vorname Nachname – Firma" <SENDER_EMAIL>` | Adresse des Mitarbeiters |
+| Weg B: Domain der Adresse in `MAIL_FROM_DOMAINS` | `"Vorname Nachname – Firma" <adresse.des.mitarbeiters>` | dieselbe |
+| ohne Namen | `"Firma" <…>` | wie oben |
+| ohne gültige Adresse | Weg A | keins |
+
+- **Kein Singleton-Zustand:** `send_email(…, absender=…)` bekommt den
+  Absender je Aufruf; der Firmenname kommt je Aufruf aus `company_settings`.
+  Alle sechs Versender rufen `absender_des_nutzers(db, current_user)` und
+  geben ihn an `send_email` und das Protokoll – `tests/test_mail_absender.py`
+  hält das per Sucher fest. `set_company_name` setzt keine Route mehr; die
+  Methode bleibt für `_format_sender` (Rückfall ohne `absender`) und das
+  ungenutzte `text_to_html_email`.
+- **Kopf-Sicherheit:** Steuerzeichen (auch Zeilenumbrüche) und `" \ < >`
+  fallen aus dem Anzeigenamen, der Rest steht in Anführungszeichen, höchstens
+  120 Zeichen – immer genau eine Adresse, kein zweiter Kopf. Kein HTML: `&`
+  bleibt `&`.
+- **Weg B nur mit bei Resend bestätigter Domain** – sonst lehnt Resend jede
+  Mail dieser Mitarbeiter ab. Vergleich ohne Groß-/Kleinschreibung, exakte
+  Domain (keine Subdomains).
+- **Protokoll:** `sender_address` (tatsächliche Absenderadresse) und
+  `reply_to` stehen am Eintrag; `shared/Versandprotokoll` zeigt „Antwort an …“
+  (nur eine Adresse mit „@“). Auskunft: beide in `MITARBEITERANGABEN` (nicht
+  in Kunden-/Lieferantenauskunft) und in der Mitarbeiterauskunft; beim
+  Löschen des Mitarbeiters ersetzt `adressen_durch_kennung` seine Adresse dort
+  durch seine Kennung, wie bei `sent_by`.
+- **Vorschau:** jede `*/email-preview` (und die Abweichungs-Vorschau) liefert
+  `absender: {from, reply_to}`; `shared/EmailPreviewPanel` (Angebot, AB,
+  Bestellung, Einkaufsanfrage, Rechnung) zeigt „Von: … · Antwort an: …“. Der
+  Abweichungs-Dialog zeigt es noch nicht.
+- **Signaturen bleiben**, wie sie sind (Angebot/AB: Signatur des Nutzers;
+  Rechnung: Firmensignatur; Einkaufsanfrage/Bestellung: feste
+  Einkaufssignatur) – bei Einkauf und Rechnung liegen Absender (Mitarbeiter)
+  und Signatur (Abteilung/Firma) damit auseinander.
+
 **Jeder gelungene Versand steht in `sent_emails`** — Empfänger, Herkunft,
 Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
 
@@ -4905,6 +5010,41 @@ AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
 | in der Anzeige | der Name, aufgelöst beim Lesen über `mit_namen(db, dokumente)` |
 | in einem **Freitext** („abgespalten durch …") | `nutzer_label(current_user)`, also der Name |
 
+- **Verkäufer ≠ Anleger** (seit 2026-11-26, `routes/helpers/verkaeufer.py`).
+  `created_by` bleibt der Anleger (Historie, Auskunft, `mit_namen`); wer
+  verkauft, steht in `seller_id` an `sales_quotes` und `order_confirmations`,
+  der Name kommt beim Lesen als `seller_name` daneben (nie gespeichert,
+  gesperrt im `PUT`).
+
+  | Weg | Verkäufer |
+  |---|---|
+  | Verkaufsanfrage → Angebot | Anleger der Verkaufsanfrage |
+  | Einkaufsanfrage → Angebot | Anleger der Verkaufsanfrage dahinter (`sales_inquiry_id`), ohne sie der Umwandelnde |
+  | Direktanlage `POST /sales-quotes` | `seller_id` aus dem Rumpf (geprüft), sonst der Anlegende |
+  | Duplizieren, „Als Kopie neu bestellen“ | der Kopierende (das Formular belegt den angemeldeten Nutzer vor) |
+  | Sammelangebot | gemeinsamer Verkäufer der Quellen, sonst der Zusammenführende |
+  | Schatten-Angebot der Schnellanlage | der Anlegende |
+  | AB (alle drei Wege) | Verkäufer des Angebots, ohne Angebot der Anlegende |
+
+  - **Bestand ohne Feld wird nicht migriert.** Beim Lesen gilt dieselbe
+    Regel rückwärts: Feld, sonst Anleger der Verkaufsanfrage (`inquiry_id`
+    roh in der DB bzw. `purchase_inquiry_id → sales_inquiry_id`), sonst
+    `created_by`; bei der AB über `sales_quote_id`. `mit_verkaeufer` füllt
+    Liste und Detail in festen Zugriffen (EA, VA, Namen; bei der AB dazu die
+    Angebote), nicht je Beleg. Erst ein bewusstes Ändern schreibt:
+    `verkaeufer_im_update` lässt einen unveränderten (auch nur abgeleiteten)
+    Wert aus dem `PUT` fallen.
+  - **Ändern:** am Angebot (Detailseite, `can_edit_sales`); ein neuer Wert
+    muss ein vorhandener, aktiver, nicht pseudonymisierter Nutzer sein
+    (`pruefe_verkaeufer`, sonst 422, ID über `optional_id`). An der AB nur
+    Anzeige (`seller_id` gesperrt). Die Auswahl lädt `GET /users` (Admin);
+    ohne Liste stehen nur der bisherige und der angemeldete Nutzer zur Wahl.
+  - Am Beleg steht die gefundene ID auch dann, wenn die Person inzwischen
+    deaktiviert ist – das ist, wer verkauft hat. Das PDF fällt nur bei einem
+    pseudonymisierten Zugang auf die Firmendaten zurück.
+  - Auskunft: `seller_id` in `auskunft.MITARBEITER` (Angebote, ABs) und in
+    `NUR_BELEGKOPF`; beim Pseudonymisieren bleibt die ID wie `created_by`.
+  - `tests/test_verkaeufer_am_angebot.py`, Vitest `sales/verkaeufer.test.jsx`.
 - **Auch im Lager** (seit 2026-09-25, AUDIT.md #141): `packing_items.created_by`,
   `stock_movements[].user` und `order_confirmations.items[].stock_picks[].picked_by`
   tragen die ID. Bis dahin schrieben Abspalten, Auslagern, Zugangsbuchung und
@@ -5221,6 +5361,28 @@ der Mail.
 - Übergeben werden sie als **Parameter** (`laufzettel_hinweise`), nicht über das
   `order`-dict: ein Feld im Beleg lüde dazu ein, sie versehentlich
   mitzuschreiben, und damit wäre die Ableitung wieder eine Kopie.
+
+**Kundenreferenz** (seit 2026-11-26). Die Bestell- oder Vorgangsnummer des
+Kunden stand vorher nur am Laufzettel, der erst nach der Freigabe entsteht;
+„Ihre Anfrage“ im Angebots-PDF blieb fast immer „–“. Heute trägt sie schon
+die Anfrage:
+
+| Schritt | Verhalten |
+|---|---|
+| Verkaufsanfrage, Angebot | Feld `customer_reference` (`models/sales.Kundenreferenz`: gekürzt, höchstens 200 Zeichen, leer = `None`); Eingabe „Kundenreferenz“ (`shared/KundenreferenzFeld`, `data-testid` `inquiry-customer-reference` / `quote-customer-reference`) im Anfrageformular, in „Neues Angebot“ und im Bearbeiten der Angebots-Detailseite; die Anfrage-Detailseite zeigt sie, geändert wird über „Bearbeiten“ (Formular) |
+| `PUT` | ein Rumpf ohne das Feld lässt es stehen (VA über `model_fields_set`, Angebot über `filter_update`), `""` entfernt es |
+| VA → Angebot | übernommen |
+| VA → EA → Angebot | die EA trägt sie nicht; `convert-to-quote` liest sie aus der Verkaufsanfrage. Nie in Mail oder PDF an den Lieferanten |
+| Duplizieren, „Als Kopie neu bestellen“ | **nicht** übernommen – neuer Vorgang |
+| Sammelangebot | die Referenzen der Quellen, jede einmal, mit „ / “ (`sales._sammelreferenz`) |
+| Angebots-PDF | Angebot vor Laufzettel (`angebot_pdf.angebot_pdf_kontext`) |
+| Laufzettel | Vorbelegung aus dem Angebot, nur in ein leeres Feld – im Dialog und in `POST /running-sheets` |
+| AB-PDF „Referenz“ | Laufzettel vor Angebot (`helpers/ab_pdf._referenz_des_angebots`) |
+| Rechnung (beide Vorbelegungen, automatische Rechnung), Lieferschein | Laufzettel, sonst Angebot (seit 2026-11-26) – `helpers/laufzettel.kundenreferenz(db, laufzettel, *belege)`, die eine Stelle, auch für das AB-PDF; die Rechnung speichert den Wert als `internal_reference` (über `rechnungsangaben(…, referenz=…)`) |
+| Suche | Übersichten von Anfragen und Angeboten suchen auch darin |
+| Auskunft / Löschen | steht in der Kundenauskunft; das Pseudonymisieren lässt sie am Beleg wie `notes` – sie ist gedruckter Belegtext |
+
+`tests/test_kundenreferenz.py`, `frontend/src/components/sales/kundenreferenz.test.jsx`.
 
 **Was der Laufzettel aus dem Kundenstamm zieht** (Vorbelegung, nur in leere
 Felder — gefüllte bleiben stehen):
@@ -6253,6 +6415,7 @@ cd frontend && yarn install && yarn start   # Vite-Dev-Server, Port 3000
 | `DB_NAME` | backend | Default `business_central` |
 | `JWT_SECRET` | backend | Pflicht, kein Fallback |
 | `RESEND_API_KEY`, `SENDER_EMAIL` | backend | E-Mail-Versand |
+| `MAIL_FROM_DOMAINS` | backend | Weg B des Absenders (§5.9a): kommagetrennte Domains, deren Mitarbeiter mit eigener Adresse versenden; muss bei Resend bestätigt sein; leer = aus (alle Mails von `SENDER_EMAIL`, Antwort an den Mitarbeiter). Dev-Stack leer |
 | `MAKE_TRANSPORT_WEBHOOK_URL` | backend | Make.com-Webhook der Transportkalkulation. **Kein Default mehr** — ohne ihn meldet der Endpunkt 503 |
 | `MAKE_PRICECALC_WEBHOOK_URL` | backend | Make.com-Webhook der Preiskalkulation. Lief bis 2026-09-09 direkt aus dem Browser, jetzt über `POST /price-calculations/webhook` |
 | `CORS_ORIGINS` | backend | kommagetrennt; leer ⇒ `localhost:3000` + `127.0.0.1:3000` (§7) |

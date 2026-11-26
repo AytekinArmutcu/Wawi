@@ -147,6 +147,12 @@ geht ein versehentlicher Klick auf „Angebot senden" an die echte
 Kundenadresse aus dem Datensatz. Ohne Key meldet die App sauber
 „RESEND_API_KEY not configured" und schickt nichts.
 
+`MAIL_FROM_DOMAINS` (leer = aus) lässt Mitarbeiter mit einer Adresse dieser
+Domains unter ihrer eigenen Adresse versenden; sonst kommt jede Mail von
+`SENDER_EMAIL` mit dem Namen des Mitarbeiters und seiner Adresse als
+Antwortadresse. **Die Domain muss bei Resend bestätigt sein**, sonst lehnt
+Resend jede Mail dieser Mitarbeiter ab (CLAUDE.md §5.9a).
+
 `SENT_EMAILS_AUFBEWAHRUNG_TAGE` legt fest, wie lange das Versandprotokoll
 (Empfängeradressen) aufgehoben wird (AUDIT.md #120). Leer heißt unbegrenzt.
 Die Zahl ist deine Entscheidung, am besten mit dem Steuerberater abgestimmt;

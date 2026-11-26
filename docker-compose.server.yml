@@ -91,6 +91,8 @@ services:
       # schicken. Erst setzen, wenn der Versand wirklich gezeigt werden soll.
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       SENDER_EMAIL: ${SENDER_EMAIL:-}
+      # Weg B des Absenders (CLAUDE.md 5.9a); leer = alle Mails von SENDER_EMAIL.
+      MAIL_FROM_DOMAINS: ${MAIL_FROM_DOMAINS:-}
       MAKE_TRANSPORT_WEBHOOK_URL: ${MAKE_TRANSPORT_WEBHOOK_URL:-}
       MAKE_PRICECALC_WEBHOOK_URL: ${MAKE_PRICECALC_WEBHOOK_URL:-}
       # Nur noetig, wenn das Frontend auf einem anderen Origin laeuft. Im

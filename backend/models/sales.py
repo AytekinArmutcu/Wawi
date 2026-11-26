@@ -1,8 +1,8 @@
 """
 Sales Models für das ERP-System (Verkaufsanfragen, Angebote)
 """
-from pydantic import BaseModel, Field, field_validator
-from typing import List, Optional, Dict, Any
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
+from typing import Annotated, List, Optional, Dict, Any
 from datetime import datetime, timezone
 import uuid
 
@@ -11,6 +11,32 @@ from .common import Attachment, ItemVariant, OrdnerAendern, OrdnerAnlegen, Ordne
 
 #: Hoechstlaenge der Kunden-Artikelnummer an einer Angebotsposition.
 KUNDEN_ARTIKELNUMMER_MAX = 60
+
+#: Hoechstlaenge der Kundenreferenz an Anfrage und Angebot.
+KUNDENREFERENZ_MAX = 200
+
+
+def kundenreferenz(wert) -> Optional[str]:
+    """Die Referenz des Kunden („Ihre Anfrage“ auf dem Angebot, seit
+    2026-11-26, CLAUDE.md 5.5i) - bereinigt oder ``None``.
+
+    Freier Text (die Anfragenummer des Kunden, „Mail vom 08.01.“), aussen
+    bereinigt, hoechstens ``KUNDENREFERENZ_MAX`` Zeichen; leer heisst
+    „keine“."""
+    if wert is None:
+        return None
+    if not isinstance(wert, str):
+        raise ValueError("Die Kundenreferenz ist ein Text.")
+    text = wert.strip()
+    if not text:
+        return None
+    if len(text) > KUNDENREFERENZ_MAX:
+        raise ValueError(f"Die Kundenreferenz ist höchstens {KUNDENREFERENZ_MAX} Zeichen lang.")
+    return text
+
+
+#: Feldtyp der Kundenreferenz (`kundenreferenz`).
+Kundenreferenz = Annotated[Optional[str], BeforeValidator(kundenreferenz)]
 
 
 def kunden_artikelnummer(wert) -> Optional[str]:
@@ -213,6 +239,9 @@ class SalesInquiry(BaseModel):
     # bei jeder Umwandlung mit (`helpers/notizen`, CLAUDE.md 5.1d).
     notes: Optional[str] = None
     internal_notes: Optional[str] = None
+    # Referenz des Kunden (seit 2026-11-26): laeuft ins Angebot („Ihre
+    # Anfrage“), nie zum Lieferanten.
+    customer_reference: Kundenreferenz = None
     
     status: str = "draft"
     
@@ -227,6 +256,7 @@ class SalesInquiryCreate(BaseModel):
     items: List[InquiryItem] = []
     notes: Optional[str] = None
     internal_notes: Optional[str] = None
+    customer_reference: Kundenreferenz = None
     status: str = "draft"
 
 
@@ -458,6 +488,8 @@ class SalesQuote(BaseModel):
     merged_into: Optional[str] = None
     merged_from: List[str] = []
     folder_id: Optional[str] = None
+    # „Ihre Anfrage“ auf dem Angebots-PDF (seit 2026-11-26, CLAUDE.md 5.5i).
+    customer_reference: Kundenreferenz = None
     items: List[QuoteItem] = []
     subtotal: float = 0.0
     tax_rate: float = 19.0
@@ -476,6 +508,12 @@ class SalesQuote(BaseModel):
     delivery_address: Optional[dict] = None  # {id, name, company, street, postal_code, city, country, additional_info}
     payment_terms: Optional[str] = None    # Zahlungsbedingungen
     delivery_terms: Optional[str] = None   # Lieferbedingungen
+    # Verkaeufer (seit 2026-11-26, CLAUDE.md 5.11): Nutzer-ID, nicht der
+    # Anleger. Belegt `helpers/verkaeufer`; beim Lesen steht hier der
+    # wirksame Verkaeufer, auch fuer Altbestand ohne Feld, und der Name
+    # daneben (nie gespeichert, gesperrt im PUT).
+    seller_id: Optional[str] = None
+    seller_name: Optional[str] = None
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: Optional[datetime] = None
@@ -571,6 +609,9 @@ class SalesQuoteCreate(BaseModel):
     # Projekt, Freigabe von vorn).
     copied_from_quote_id: Optional[str] = None
     folder_id: Optional[str] = None
+    customer_reference: Kundenreferenz = None
+    # Verkaeufer; ohne Angabe der Anlegende (`helpers/verkaeufer`).
+    seller_id: Optional[str] = None
     items: List[SalesQuoteItemCreate] = []
     notes: Optional[str] = None
     internal_notes: Optional[str] = None
@@ -757,6 +798,12 @@ class OrderConfirmation(BaseModel):
     vorkasse_amount: Optional[float] = None          # Vorauszahlungs-Betrag
     vorkasse_paid: bool = False                      # Vorkasse bezahlt?
     vorkasse_paid_date: Optional[str] = None         # Datum der Vorkasse-Zahlung
+    # Verkaeufer (seit 2026-11-26, CLAUDE.md 5.11): Nutzer-ID, nicht der
+    # Anleger. Belegt `helpers/verkaeufer`; beim Lesen steht hier der
+    # wirksame Verkaeufer, auch fuer Altbestand ohne Feld, und der Name
+    # daneben (nie gespeichert, gesperrt im PUT).
+    seller_id: Optional[str] = None
+    seller_name: Optional[str] = None
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: Optional[datetime] = None

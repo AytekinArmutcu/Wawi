@@ -8,7 +8,7 @@ import { CreatorFilter, matchesCreatorFilter } from '../shared/CreatorFilter';
 import { useCreatorFilters } from '../shared/useCreatorFilters';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import { openPdfInNewTab } from '../../utils/downloadFile';
-import { kuerzelZuNutzer } from '../../utils/vertreterKuerzel';
+import { kuerzelZuNutzer, verkaeuferId, verkaeuferTitel } from '../../utils/vertreterKuerzel';
 import JahrFilter from '../shared/JahrFilter';
 import { statusLabel, statusSortwert } from '../shared/belegStatus';
 import { BelegStatus } from '../shared/BelegStatusFeld';
@@ -154,7 +154,8 @@ const OrderConfirmationsPage = ({ apiClient }) => {
       || (selectedFolder === 'none' && !c.folder_id)
       || c.folder_id === selectedFolder;
     const statusMatch = statusFilter === 'all' || c.status === statusFilter;
-    const creatorMatch = matchesCreatorFilter(creatorFilters, c.created_by);
+    // „Meine“ = ich bin Verkäufer (CLAUDE.md §5.11), nicht Anleger.
+    const creatorMatch = matchesCreatorFilter(creatorFilters, verkaeuferId(c));
     return searchMatch && folderMatch && statusMatch && creatorMatch;
   });
 
@@ -165,7 +166,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     folder: (c) => folders.find((f) => f.id === c.folder_id)?.name,
     total: (c) => c.total_amount || 0,
     status: (c) => statusSortwert(vorgaenge, c),
-    creator: (c) => creatorSortName(users, c.created_by),
+    creator: (c) => creatorSortName(users, verkaeuferId(c)) || c.seller_name || '',
     created: (c) => c.created_at,
   }, 'created', 'desc');
 
@@ -337,10 +338,10 @@ const OrderConfirmationsPage = ({ apiClient }) => {
                       <td className="py-3 px-4">
                         <span
                           className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary/10 text-primary text-xs font-bold"
-                          title={users.find(u => u.id === confirmation.created_by)?.email || ''}
+                          title={verkaeuferTitel(users, confirmation)}
                           data-testid={`vertreter-${confirmation.id}`}
                         >
-                          {kuerzelZuNutzer(users, confirmation.created_by)}
+                          {kuerzelZuNutzer(users, verkaeuferId(confirmation))}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-gray-500">
