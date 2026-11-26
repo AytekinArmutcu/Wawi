@@ -12,7 +12,7 @@
  *  - onChange(newValues)
  *  - readOnly (bool)
  */
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useId, useMemo } from 'react';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
@@ -34,6 +34,8 @@ const supportsAlternatives = (fieldType) =>
 // TemplateValuesDisplay doppelt.
 
 const DynamicFormRenderer = ({ template, values = {}, onChange, readOnly = false }) => {
+  // Eigener ID-Raum je Formular - mehrere Positionen zeigen dasselbe Template.
+  const formId = useId();
   // ---------- Hooks (MUST be called before any early return – Rules of Hooks) ----------
   const sortedFields = useMemo(
     () => {
@@ -474,7 +476,11 @@ const DynamicFormRenderer = ({ template, values = {}, onChange, readOnly = false
                 {(f.options || []).map((o) => {
                   const arr = Array.isArray(primary) ? primary : [];
                   const checked = arr.includes(o.value);
-                  const id = `dyn-field-${f.key}-${o.value}`;
+                  // Eindeutig je Formular (`formId`): dasselbe Template steht in
+                  // jeder Position einer Anfrage. Mit einer festen ID schaltete
+                  // ein Klick auf den Text die Option der **ersten** Position
+                  // und sprang dorthin (bis 2026-11-26).
+                  const id = `${formId}-dyn-field-${f.key}-${o.value}`;
                   return (
                     <div key={o.value} className="flex items-center gap-2 text-sm">
                       <Checkbox
