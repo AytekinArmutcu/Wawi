@@ -1,13 +1,13 @@
 """
 Purchase Models für das ERP-System (Einkaufsanfragen, Bestellungen)
 """
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime, timezone
 import uuid
 
 from .common import Attachment, ItemVariant, OrdnerAendern, OrdnerAnlegen, OrdnerBasis
-from .sales import MaterialAlternative, PrintAlternative, StaffedPrice, QuoteItem
+from .sales import MaterialAlternative, PrintAlternative, RptInfo, StaffedPrice, QuoteItem
 
 
 # ============================================================================
@@ -108,6 +108,25 @@ class PurchaseInquiryItem(BaseModel):
     
     # Anhänge
     attachments: List[Attachment] = []
+
+    # RPT-Angaben (frühere Bestellungen) - die **eigene Kopie** der
+    # Einkaufsanfrage (seit 2026-11-26 im Modell, CLAUDE.md 5.5g). Die
+    # Umwandlung aus der Verkaufsanfrage kopiert sie; ein auf der Detailseite
+    # geänderter „Letzter Einkaufspreis“ steht in `price_per_1000` der Angabe
+    # und gilt für Mail und Bestellung. Vorher kannte das Modell das Feld
+    # nicht: Anlegen verwarf es, Lesen blendete es aus.
+    rpt_infos: List[RptInfo] = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def _rpt_aus_altbestand(cls, daten):
+        """Altbestand: ``rpt_purchase_prices`` (paralleler Index) in die
+        Angaben uebernehmen (`utils.rpt.rpt_der_einkaufsposition`)."""
+        if isinstance(daten, dict) and daten.get("rpt_purchase_prices"):
+            from utils.rpt import rpt_der_einkaufsposition
+            daten = {**daten, "rpt_infos": rpt_der_einkaufsposition(daten)}
+            daten.pop("rpt_purchase_prices", None)
+        return daten
     
     # Preiskalkulation (gespeicherte Daten vom Kalkulations-Modal)
     price_calculation: Optional[dict] = None

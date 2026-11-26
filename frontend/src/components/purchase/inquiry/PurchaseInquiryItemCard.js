@@ -239,16 +239,20 @@ const RptSection = ({ item, index, editing, editForm, purchaseItem, purchasePric
         </div>
         <div>
           <p className="text-xs text-gray-600" title="Geht an den Lieferanten">Letzter Einkaufspreis/1000</p>
+          {/* Der Preis steht in der eigenen Kopie der RPT-Angabe an der
+              Einkaufsanfrage (seit 2026-11-26, CLAUDE.md §5.5g) und gilt für
+              Mail und Bestellung; die Verkaufsanfrage bleibt unberührt. Leer
+              = die Angabe hat keinen Preis. Vorher landete er in der
+              parallelen Liste `rpt_purchase_prices`, die niemand las. */}
           {editing ? (
-            <Input type="number" step="0.01" value={editForm.salesItems[index]?.rpt_purchase_prices?.[rptIndex] ?? rpt.price_per_1000 ?? ''} onChange={(e) => {
-              const items = [...editForm.salesItems];
-              if (!items[index].rpt_purchase_prices) items[index].rpt_purchase_prices = [];
-              items[index].rpt_purchase_prices[rptIndex] = parseFloat(e.target.value) || null;
-              // use direct form update via parent
+            <Input type="number" step="0.01" value={rpt.price_per_1000 || ''} onChange={(e) => {
+              const wert = e.target.value === '' ? null : (parseFloat(e.target.value) || null);
+              updateItem(index, 'rpt_infos', item.rpt_infos.map((r, i) => (
+                i === rptIndex ? { ...r, price_per_1000: wert } : r)));
             }} placeholder="Preis" className="text-sm" data-testid={`rpt-purchase-price-${index}-${rptIndex}`} />
           ) : (
             <p className="font-medium">
-              {(() => { const price = item.rpt_purchase_prices?.[rptIndex] || rpt.price_per_1000; return price ? `${parseFloat(price).toFixed(2)} €` : '-'; })()}
+              {parseFloat(rpt.price_per_1000) > 0 ? `${parseFloat(rpt.price_per_1000).toFixed(2)} €` : '-'}
             </p>
           )}
         </div>

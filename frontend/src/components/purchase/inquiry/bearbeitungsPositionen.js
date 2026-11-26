@@ -51,7 +51,10 @@ export function bearbeitungsPositionen(purchaseInquiry, salesInquiry) {
       delivery_time_max: pi.delivery_time_max ?? si.delivery_time_max ?? null,
       quantity: pi.quantity || si.quantity || 0,
       staffed_prices: (pi.staffed_prices?.length ? pi.staffed_prices : si.staffed_prices) || [],
-      rpt_purchase_prices: pi.rpt_purchase_prices || si.rpt_purchase_prices || [],
+      // RPT-Angaben: die eigene Kopie der Einkaufsanfrage (dort steht ein
+      // geänderter Preis, seit 2026-11-26), ohne sie die der Verkaufsanfrage
+      // – dieselbe Regel wie Mail und Bestellung im Server.
+      rpt_infos: (pi.rpt_infos?.length ? pi.rpt_infos : si.rpt_infos) || [],
       variants: pi.variants || [],
       template_id: pi.template_id ?? si.template_id ?? null,
       template_version: pi.template_version ?? si.template_version ?? null,

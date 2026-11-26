@@ -69,6 +69,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Prüfskript: Angebote aus der Einkaufsanfrage zum Einkaufspreis – `pruefe_ea_angebote` – 2026-11-25
 - Kein Angebot ohne Verkaufspreis – für jedes Angebot; Einkaufsanfrage springt ins neue Angebot – 2026-11-26
 - Lagerware ohne Preis gesperrt wie jede Position; Verkaufsanfrage nach dem Bearbeiten auf die Anfrage – 2026-11-26
+- Einkaufsanfrage: geänderter „Letzter Einkaufspreis“ bleibt und gilt für Mail und Bestellung – 2026-11-26
 
 ## Oktober 2026
 

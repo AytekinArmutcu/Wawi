@@ -54,7 +54,7 @@ from .helpers import (
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
 )
-from utils.rpt import ohne_ek_preis
+from utils.rpt import ohne_ek_preis, rpt_der_einkaufsposition
 from utils.pricing import (ohne_verkaufspreis, bestellsumme, bestellsummen, sum_cliche, recalculate_totals,
                            effective_quantity)
 from utils.format import komma_text
@@ -110,6 +110,10 @@ PRESERVED_ITEM_SPEC_FIELDS = (
     "bottom_width", "bottom_fold", "header_size", "side_pocket", "folds", "flap",
     "compound_materials", "staffed_prices",
     "template_id", "template_version", "template_values",
+    # Die eigene Kopie der RPT-Angaben (CLAUDE.md 5.5g, seit 2026-11-26):
+    # das Anlege-Formular schickt keine - ein Speichern ohne sie loescht sie
+    # nicht.
+    "rpt_infos",
 )
 
 
@@ -2265,26 +2269,35 @@ async def render_purchase_inquiry_email(db, inquiry: dict, language: str, messag
     from services import email_service
     from .helpers import load_templates_for_items
 
-    # RPT-Angaben aus der verknuepften Verkaufsanfrage, je Position ueber
-    # Variante bzw. Artikel zugeordnet.
+    # RPT-Angaben: die **eigene Kopie** der Einkaufsposition hat Vorrang -
+    # dort steht ein auf der Detailseite geaenderter Preis (seit 2026-11-26,
+    # CLAUDE.md 5.5g; Altbestand aus `rpt_purchase_prices` uebernommen).
+    # Vorher ersetzte die Mail sie immer durch die der Verkaufsanfrage, und
+    # der geaenderte Preis kam nie beim Lieferanten an. Die Verkaufsanfrage
+    # fuellt nur noch Positionen ohne eigene Angaben (je Position ueber
+    # Variante bzw. Artikel zugeordnet, wie bisher).
+    inquiry_items = inquiry.get("items", [])
+    for pi_item in inquiry_items:
+        pi_item["rpt_infos"] = rpt_der_einkaufsposition(pi_item)
     sales_inquiry_id = inquiry.get("sales_inquiry_id")
-    if sales_inquiry_id:
+    if sales_inquiry_id and any(not pi.get("rpt_infos") for pi in inquiry_items):
         sales_inquiry = await db.sales_inquiries.find_one({"id": sales_inquiry_id}, {"_id": 0})
         if sales_inquiry:
             sales_items = sales_inquiry.get("items", [])
-            inquiry_items = inquiry.get("items", [])
             for pi_item in inquiry_items:
+                if pi_item.get("rpt_infos"):
+                    continue
                 pi_variant_id = pi_item.get("variant_id")
                 pi_article_id = pi_item.get("article_id")
                 for si_item in sales_items:
                     si_variant_id = si_item.get("variant_id")
                     si_article_id = si_item.get("article_id")
-                    if (pi_variant_id and pi_variant_id == si_variant_id) or \
-                       (not pi_variant_id and pi_article_id and pi_article_id == si_article_id):
+                    if (pi_variant_id and pi_variant_id == si_variant_id) or (
+                            not pi_variant_id and pi_article_id and pi_article_id == si_article_id):
                         if si_item.get("rpt_infos"):
                             pi_item["rpt_infos"] = si_item["rpt_infos"]
                         break
-            inquiry["items"] = inquiry_items
+    inquiry["items"] = inquiry_items
 
     supplier_data = None
     lieferant_id = filter_supplier_id or inquiry.get("supplier_id")
@@ -2694,7 +2707,11 @@ async def convert_purchase_inquiry_to_order(inquiry_id: str, current_user: User 
                                 detail=f"Position {raw.get('position_number') or idx + 1}: Menge fehlt")
         ek = float(raw.get("purchase_price_per_1000") or 0)
         vk = float(raw.get("sales_price_per_1000") or raw.get("price_per_1000") or 0)
-        item = {k: v for k, v in raw.items() if k not in ("staffed_prices", "variants")}
+        item = {k: v for k, v in raw.items()
+                if k not in ("staffed_prices", "variants", "rpt_purchase_prices")}
+        # RPT: die eigene Kopie der Einkaufsanfrage samt geaendertem Preis
+        # (CLAUDE.md 5.5g), Altbestand aus `rpt_purchase_prices`.
+        item["rpt_infos"] = rpt_der_einkaufsposition(raw)
         item.update({
             "id": str(uuid_module.uuid4()),
             "position_number": raw.get("position_number") or (idx + 1),
@@ -2877,7 +2894,12 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
         # Formular, Verkaufsanfrage) - nie der Preis einer RPT-Angabe
         # (CLAUDE.md 5.5g). Ohne ihn nimmt `build_quote_item` den VK der
         # Basis-Variante, sonst bleibt der Preis 0 - nie der EK.
-        vk_price = ohne_ek_preis(item.get("sales_price_per_1000"), item, anfrage_pos)
+        # Die eigene Kopie der RPT-Angaben (mit einem auf der Detailseite
+        # geaenderten Preis, CLAUDE.md 5.5g); der VK darf keinem Preis der
+        # Kopie, der rohen Angaben und der Verkaufsposition gleichen.
+        eigene_rpt = rpt_der_einkaufsposition(item)
+        vk_price = ohne_ek_preis(item.get("sales_price_per_1000"), item,
+                                 {"rpt_infos": eigene_rpt}, anfrage_pos)
 
         # Apply cliche cost rounding if enabled
         cliche_costs = item.get("cliche_costs") if item.get("cliche_costs") is not None else 0.0
@@ -2891,11 +2913,9 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
             "cliche_costs": cliche_costs,
             "description": item.get("notes"),
             # Notiz und RPT-Angaben fuer den Lieferanten laufen weiter bis
-            # aufs Bestell-PDF (CLAUDE.md 5.5g). Die RPT-Angaben stehen nur
-            # roh an der Einkaufsposition und gehen beim ersten Speichern der
-            # Anfrage verloren (`PurchaseInquiryItem` kennt sie nicht) - dann
-            # kommen sie wie in der Anfrage-Mail aus der Verkaufsanfrage.
-            "rpt_infos": item.get("rpt_infos") or (anfrage_pos or {}).get("rpt_infos") or [],
+            # aufs Bestell-PDF (CLAUDE.md 5.5g): die eigene Kopie der
+            # Einkaufsanfrage, ohne sie (Altbestand) die der Verkaufsanfrage.
+            "rpt_infos": eigene_rpt or (anfrage_pos or {}).get("rpt_infos") or [],
         }, position_number=item.get("position_number", 1), supplier_cache=supplier_cache)
         quote_item["cliche_costs_original"] = item.get("cliche_costs")  # Store original for reference
         quote_item["price_calculation"] = item.get("price_calculation")
@@ -3121,10 +3141,28 @@ def _anfrageposition(item: dict, anfragepositionen: list) -> dict | None:
     return None
 
 
+async def _einkaufspositionen_der_bestellung(db, order: dict) -> list:
+    """Die Positionen der Einkaufsanfrage hinter einer Bestellung - ueber die
+    Bestellung selbst (`convert-to-order`) oder ihr Angebot (Einkaufsanfrage
+    -> Angebot). Leer ohne Einkaufsanfrage."""
+    ea_id = order.get("purchase_inquiry_id")
+    angebots_id = order.get("sales_quote_id") or order.get("quote_id")
+    if not ea_id and angebots_id:
+        angebot = await db.sales_quotes.find_one(
+            {"id": angebots_id}, {"_id": 0, "purchase_inquiry_id": 1})
+        ea_id = (angebot or {}).get("purchase_inquiry_id")
+    if not ea_id:
+        return []
+    ea = await db.purchase_inquiries.find_one({"id": ea_id}, {"_id": 0, "items": 1})
+    return [p for p in ((ea or {}).get("items") or []) if isinstance(p, dict)]
+
+
 async def _rpt_aus_der_anfrage(db, order: dict) -> dict:
     """RPT-Angaben fuer Bestellpositionen **ohne** eigene ``rpt_infos``
     (Altbestand von vor dem 2026-10-21, CLAUDE.md 5.5g): ``{Index der
-    Position: rpt_infos}`` aus der Verkaufsanfrage.
+    Position: rpt_infos}`` - aus der Einkaufsanfrage, wenn sie eigene traegt
+    (dort steht ein geaenderter Preis, seit 2026-11-26), sonst aus der
+    Verkaufsanfrage.
 
     Positionen einer Sammelbestellung (``source_order_number``) bleiben
     aussen vor: sie stammen aus verschiedenen Vorgaengen, eine Zuordnung
@@ -3135,13 +3173,20 @@ async def _rpt_aus_der_anfrage(db, order: dict) -> dict:
              and not item.get("source_order_number")]
     if not offen:
         return {}
+    ergebnis = {}
+    einkauf = await _einkaufspositionen_der_bestellung(db, order)
+    for index, item in offen:
+        position = _anfrageposition(item, einkauf) if einkauf else None
+        eigene = rpt_der_einkaufsposition(position) if position else []
+        if eigene:
+            ergebnis[index] = eigene
+    offen = [(index, item) for index, item in offen if index not in ergebnis]
+    if not offen:
+        return ergebnis
     anfrage = await _verkaufsanfrage_der_bestellung(db, order)
     positionen = [p for p in ((anfrage or {}).get("items") or []) if isinstance(p, dict)]
-    if not positionen:
-        return {}
-    ergebnis = {}
     for index, item in offen:
-        position = _anfrageposition(item, positionen)
+        position = _anfrageposition(item, positionen) if positionen else None
         if position and position.get("rpt_infos"):
             ergebnis[index] = position["rpt_infos"]
     return ergebnis

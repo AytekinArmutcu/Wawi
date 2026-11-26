@@ -2175,11 +2175,40 @@ an die Angebotsposition und, weil `invoice_position_price` dieses Feld vor
   `SalesQuoteItemCreate`, damit Duplizieren und die Kopie für eine neue
   Bestellung sie mitnehmen). `build_quote_item` übernimmt sie aus der
   Verkaufsanfrage (`convert-to-quote`). Einkaufsanfrage → Angebot nimmt die
-  der Einkaufsposition, sonst die der Verkaufsanfrage: die Einkaufsposition
-  verliert sie beim ersten Speichern, `PurchaseInquiryItem` kennt sie nicht
-  (deshalb liest auch die Anfrage-Mail aus der Verkaufsanfrage).
+  der Einkaufsposition, sonst die der Verkaufsanfrage.
   `convert-to-purchase-order` kopiert die Angebotsposition ganz,
   `convert-to-order` (Lager) die Einkaufsposition.
+- **Die Einkaufsanfrage trägt ihre eigene Kopie** (seit 2026-11-26):
+  `rpt_infos: List[RptInfo]` an `PurchaseInquiryItem`; `convert-to-purchase`
+  kopiert die Angaben der Verkaufsanfrage, Anlegen, Lesen und Bearbeiten
+  behalten sie (`PRESERVED_ITEM_SPEC_FIELDS`: ein Speichern ohne sie löscht
+  sie nicht). Den „Letzten Einkaufspreis/1000“ ändert man auf der
+  Detailseite der Einkaufsanfrage; er steht in `price_per_1000` der Angabe
+  dieser Kopie (leer = Angabe ohne Preis).
+  - **Vorrang:** die eigene Kopie, ohne sie (Altbestand) die Verkaufsanfrage –
+    in Mail samt Vorschau und Positionsauswahl, Einkaufsanfrage → Angebot,
+    `convert-to-order` und `_rpt_aus_der_anfrage` (Einkaufsanfrage vor
+    Verkaufsanfrage); im Browser `bearbeitungsPositionen` und der
+    Versand-Dialog (gleiche Reihenfolge, sonst träfe die Auswahl je Index
+    eine andere Angabe). **Nichts läuft nach**: eine spätere Änderung an der
+    Verkaufsanfrage erreicht eine Einkaufsanfrage mit eigener Kopie nicht, und
+    nichts geht zurück (`SYNC_PURCHASE_TO_SALES_FIELDS` kennt `rpt_infos`
+    nicht). So wird ein an der Einkaufsanfrage geänderter Preis nie still
+    überschrieben.
+  - Vorher kannte `PurchaseInquiryItem` die Angaben nicht: Anlegen verwarf
+    sie, `GET` blendete sie aus, die Detailseite schrieb einen geänderten
+    Preis in die parallele Liste `rpt_purchase_prices`, die niemand las, und
+    die Mail ersetzte die Angaben immer durch die der Verkaufsanfrage.
+    **Altbestand:** ein Wert in `rpt_purchase_prices` wird beim Lesen in die
+    Angabe mit demselben Index übernommen (`utils/rpt.rpt_der_einkaufsposition`,
+    Modell-Validator); `None` hieß „nicht geändert“.
+  - `ohne_ek_preis` kennt die Preise der Kopie **und** der
+    Verkaufsposition – nach einer Änderung weichen sie ab, beide sind
+    Einkaufspreise.
+  - Aus der Kundenauskunft gehen `rpt_infos` nicht mehr mit
+    (`INTERN_IM_KUNDENEXPORT`, wie vorher `rpt_purchase_prices`).
+  - Tests: `test_ea_letzter_einkaufspreis.py`, Vitest
+    `purchase/inquiry/letzterEinkaufspreis.test.jsx`.
 - **Altbestand** (Bestellposition ohne `rpt_infos`):
   `purchase._rpt_aus_der_anfrage` holt sie beim Rendern aus der
   Verkaufsanfrage – über das Angebot (`inquiry_id`, sonst
