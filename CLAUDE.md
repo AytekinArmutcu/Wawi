@@ -1697,10 +1697,12 @@ Aufbau, Sprache und Inhalt des PDFs: §5.5g.
 
 - Bei `merged` (in einer Sammelbestellung aufgegangen) und `cancelled` gibt es
   keinen der beiden Knöpfe.
-- Der Statuswechsel legt zusätzlich die **Auftragsbestätigung** an; die Rückfrage
-  im UI sagt das, sonst käme sie unangekündigt. Er setzt außerdem das Angebot
-  auf „Bestellt" und eine übernommene AB auf „Bestätigt" (§5.14) — beim
-  Anlegen des Bestellentwurfs bleibt das Angebot „Freigegeben".
+- Der Statuswechsel legt zusätzlich die **Auftragsbestätigung** an – oder
+  hängt die Bestellung an die vorhandene AB des Angebots (eine AB je Angebot,
+  seit 2026-11-26, §5.5e); die Rückfrage im UI sagt beides, sonst käme sie
+  unangekündigt. Er setzt außerdem das Angebot auf „Bestellt" und die AB auf
+  „Bestätigt" (§5.14) — beim Anlegen des Bestellentwurfs bleibt das Angebot
+  „Freigegeben".
 - Er rechnet außerdem **Versanddatum und Liefertermin** mit dem jetzigen
   Zeitpunkt neu, soweit sie noch automatisch sind (§5.5f).
 - **Die Vorbedingung „Angebot muss freigegeben sein" wird vor dem Schreiben
@@ -1720,16 +1722,19 @@ verloren ihre Bestellung, `find_confirmation_for_order` und
 
 | Folgebeleg | woran erkannt |
 |---|---|
-| AB | `order_confirmations.purchase_order_id` |
+| AB | `order_confirmations.purchase_order_id` oder `purchase_order_ids` (`bestellung_der_ab_filter`) |
 | Verpackungspositionen | `packing_items.purchase_order_id` |
 | Lieferschein | `delivery_notes.purchase_order_id` |
 | Lieferungen im Produktionsplan | `items[].deliveries`, `delivered_quantity`, `total_delivered` |
 | Wareneingang | `received_quantity`, `sent_to_logistics`, `total_received`; dazu `sample_quantity` |
 
-- **Die AB nur über `purchase_order_id`**, nicht über
-  `find_confirmation_for_order`: dessen Rückfall findet eine herrenlose AB des
-  Angebots. Die hängt am Angebot, bleibt gültig und wird vom nächsten
-  „Bestellt" übernommen.
+- **Die AB nur über den Bestellbezug** (`purchase_order_id` oder, seit
+  2026-11-26, `purchase_order_ids`), nicht über
+  `find_confirmation_for_order`: dessen Rückfall findet eine AB des
+  Angebots. Die hängt am Angebot, bleibt gültig und nimmt das nächste
+  „Bestellt" auf. Ein Entwurf hängt nie an einer AB (angehängt wird erst bei
+  „Bestellt“) und bleibt löschbar; zurück auf „Entwurf“ gesetzt, sperrt die
+  AB.
 - **Der Status allein genügt nicht.** `PUT` lässt „Bestellt" zurück auf
   „Entwurf" zu; die AB und alles danach bleiben dabei stehen.
 - **Bedingt gelöscht** (`purchase._loeschfilter`): nur solange Status und
@@ -1819,14 +1824,83 @@ Die AB entstand ursprünglich **nur** aus der Bestellung — das Modell führte
 „Angebot → Auftragsbestätigung" gibt, stimmt das nicht mehr. Merksatz:
 
 > **Die Verknüpfung hängt an der Bestellung, der Inhalt kommt aus dem Angebot.**
+>
+> **Eine AB je Angebot** (seit 2026-11-26, Entscheidung des Betreibers): aus
+> einem Angebot entsteht für den Kunden genau eine AB, gleich auf wie viele
+> Lieferanten und Bestellungen es sich verteilt und über welchen Weg.
 
 Drei Stellen schreiben nach `order_confirmations`:
 
-| Weg | `purchase_order_id` | `sales_quote_id` | Status |
-|---|---|---|---|
-| Bestellung → „Bestellt" (`purchase.py`) | gesetzt | vom Auftrag kopiert | `confirmed` |
-| Quick-Create mit `status_target: ordered` | gesetzt | nur mit Schatten-Angebot | `confirmed` |
-| Angebot → AB (`sales.py::convert-to-confirmation`) | **leer** | gesetzt | `draft` |
+| Weg | `purchase_order_id` | `purchase_order_ids` | `sales_quote_id` | Status |
+|---|---|---|---|---|
+| Bestellung mit Angebot → „Bestellt" (`purchase._abs_bei_bestellt`) | die erste Bestellung (bei einer Sammelbestellung die Quellbestellung dieses Angebots) | alle Bestellungen des Angebots | gesetzt | `confirmed` |
+| Bestellung ohne Angebot → „Bestellt" (`purchase._ab_aus_bestellung`) | gesetzt | `[diese]` | leer | `confirmed` |
+| Quick-Create mit `status_target: ordered` | gesetzt | – (unverändert) | nur mit Schatten-Angebot | `confirmed` |
+| Angebot → AB (`sales.py::convert-to-confirmation`) | **leer**, bis „Bestellt“ | `[]` | gesetzt | `draft` |
+
+**Anlegen oder anhängen** (`routes/helpers/ab_anlage.py`):
+
+- **Anlegen** – `ab_aus_angebot`, die **eine** Fassung für „Angebot → AB“ und
+  „Bestellt“: alle **freigegebenen** Positionen des Angebots (`approved` nicht
+  `False`, Lagerware eingeschlossen) mit `effective_quantity`,
+  `quote_position_number` und der Positionsnummer des Angebots; Summen samt
+  Fracht nach dem Warenwert (`belegfracht(…, bestaetigt=True)`, §5.6b);
+  Lieferadresse, Zahlungs- und Lieferbedingungen aus Angebot bzw.
+  Kundenstamm; Notizen des Angebots, interne mit „Aus Angebot: …“; Verkäufer
+  (`verkaeufer_fuer_ab`); die Nummer zieht sie, der Aufrufer prüft vorher.
+  Vorher trug die AB aus „Bestellt“ nur die Positionen dieser Bestellung,
+  die Notizen **der Bestellung** und keine Kundendaten; die aus „Angebot →
+  AB“ auch abgewählte Positionen.
+- **Anhängen** – `ab_anhaengen`: `vorhandene_ab_des_angebots` liefert
+  `(ab, art)`, und „Bestellt“ behandelt jede Art ausdrücklich:
+  `eigene` (die Bestellung hängt schon an ihr), `herrenlos` (die AB aus
+  „Angebot → AB“, **ohne Deckungsprüfung** übernommen – sie trägt das ganze
+  Angebot), `deckend` (unter allen ABs des Angebots die älteste, die die
+  Angebotspositionen dieser Bestellung trägt, `ab_mit_den_positionen`) –
+  angehängt; `keine_deckt` (Bestand, nur Teil-ABs anderer Bestellungen) –
+  die Bestellung bekommt ihre eigene (`_ab_aus_bestellung`); keine AB –
+  anlegen. Angehängt heißt: die Bestellung kommt in
+  `purchase_order_ids`/`order_numbers`, eine herrenlose AB bekommt sie
+  zusätzlich als `purchase_order_id` (bedingt). Danach „Bestätigt“
+  (`ab_bestaetigen`).
+- **Die AB nennt Positionen, deren Bestellung noch Entwurf ist** (auf dem Weg
+  „Angebot → AB“ war das schon immer so): sie bestätigt dem Kunden den
+  Auftrag, nicht die einzelne Bestellung.
+- **Gleichzeitig:** unter `ab_anlage_sperre` je Angebot; vier gleichzeitige
+  „Bestellt“ – auch verschiedener Bestellungen desselben Angebots – ergeben
+  eine AB (`tests/test_eine_ab_je_angebot.py`).
+- **Sammelbestellung** (§5.1c): jeder Kunde behält seine eigene AB aus seinem
+  Angebot. „Bestellt“ sorgt je Angebot dahinter (`angebote_der_bestellung`)
+  für dessen AB und hängt die Sammelbestellung an jede;
+  `purchase_order_id` ist dort die Quellbestellung des Angebots (der
+  Unique-Index lässt je Bestellung nur eine AB zu). Wareneingang und „an die
+  Logistik geben“ ordnen jede Position der AB **ihrer Quelle** zu
+  (`helpers.ab_zur_bestellposition`: über `source_order_number` die AB, die
+  die Quellbestellung in `purchase_order_id`/`purchase_order_ids` trägt;
+  ohne sie nur eine AB direkt an der Sammelbestellung, Bestand – nie die
+  eines anderen Angebots). Eine **Quelle ohne Angebot** (etwa eine
+  Nachbestellung fürs Lager neben einer Kundenbestellung) bekommt ihre eigene
+  AB aus ihren Positionen, mit ihrem Kunden, an die Quellbestellung gebunden,
+  die Sammelbestellung in den Listen (`_ab_aus_bestellung` mit
+  Teilpositionen). **Mehrere Quellen desselben Angebots** (zwei
+  Nachproduktionen, zusammengeführt) hängen alle an der einen AB – sonst
+  fände der Wareneingang für die zweite keine. Eine Sammelbestellung **nur** aus Quellen ohne Angebot:
+  eine AB an der Sammelbestellung, wie bisher. Vorher entstand **eine** AB
+  über das erste Angebot mit den Positionen aller Kunden.
+  **Offen:** die Verpackungspositionen einer Sammelbestellung tragen weiter den
+  Kunden des Kopfs (der ersten Quelle) – das ist älter und eine eigene Frage.
+- **Bestand** bleibt: Angebote, die schon zwei ABs haben (je Bestellung eine),
+  werden nicht zusammengeführt – verschickte Belege ändern sich nicht. Jede
+  Bestellung findet ihre alte AB zuerst; ein weiteres „Bestellt“ (etwa eine
+  Nachproduktion) hängt sich an die AB, die seine Angebotspositionen trägt
+  (`ab_deckt_bestellung`, bei mehreren die älteste) – keine dritte AB. Trägt
+  keine sie, erhält die Bestellung wie damals ihre eigene
+  (`_ab_aus_bestellung`), sonst stünden ihre Positionen ohne AB da.
+  `find_confirmation_for_order` liest denselben Fall genauso
+  (`ab_mit_den_positionen`), damit der Wareneingang der Nachproduktion ihre
+  AB findet.
+  `python -m scripts.pruefe_abs_je_angebot` (liest nur) nennt Angebote mit
+  mehreren ABs samt Rechnungen mit Fracht.
 
 - **Mindestens einer der beiden Bezüge ist gesetzt, nie zwingend beide.** Im
   Modell sind deshalb `purchase_order_id`/`order_number` **optional**, und
@@ -1836,19 +1910,20 @@ Drei Stellen schreiben nach `order_confirmations`:
   durchlaufen.
 - **Wer eine AB zu einer Bestellung sucht, nimmt
   `helpers.find_confirmation_for_order(db, order)`** — nie `purchase_order_id`
-  allein. Der Helfer prüft erst die Bestellung und fällt dann aufs Angebot
-  zurück, dort aber **nur auf herrenlose ABs** (ohne Bestellbezug): eine AB, die
-  bereits zu einer *anderen* Bestellung desselben Angebots gehört, ist nicht die
-  gesuchte — bei mehreren Lieferanten entsteht je Bestellung eine eigene.
-  Betroffen sind der Wareneingang (`warehouse.py`) und „an die Logistik geben"
-  (`logistics.py`); vorher trugen deren Verpackungspositionen weder
-  `order_confirmation_id` noch `confirmation_number`, wenn die AB aus dem
-  Angebot kam.
-- **Der Inhalt kommt in jedem Fall aus dem Angebot.**
-  `purchase.resolve_confirmation_items` lehnt die Bestellung als Preisquelle
-  ausdrücklich ab (sie führt EK-Preise) und löst jede Position über
-  `sales_quote_id` + `quote_position_number` zurück ins Angebot auf — samt
-  `effective_quantity` und der Lagerware, die in der Bestellung gar nicht steht.
+  allein: erst `purchase_order_id`, dann `purchase_order_ids` (bei einer
+  Sammelbestellung die AB des Angebots im Kopf), dann die herrenlose AB des
+  Angebots, dann – nur wenn es genau eine gibt – die eine AB des Angebots
+  (Bestand: die zweite Bestellung von „Angebot → AB, dann Bestellt“ fand ihre
+  AB bis 2026-11-26 nie; ihre Verpackungspositionen trugen keine AB, die
+  Rechnung aus ihrem Lieferschein kam ohne Preis). Für **eine Position**
+  `helpers.ab_zur_bestellposition` (Sammelbestellung), für „alle ABs dieser
+  Bestellung“ `helpers.bestellung_der_ab_filter`. Ein Sucher in
+  `tests/test_eine_ab_je_angebot.py` meldet direkte Filter auf
+  `purchase_order_id` außerhalb der Helfer (Ausnahme: `_ab_aus_bestellung`).
+- **Der Inhalt kommt in jedem Fall aus dem Angebot** (`ab_aus_angebot`). Nur
+  ohne Angebot(sdokument) baut `_ab_aus_bestellung` die AB wie bisher aus
+  der Bestellung: `purchase.resolve_confirmation_items` löst Positionen, wo
+  möglich, über `sales_quote_id` + `quote_position_number` ins Angebot auf.
 
 **Doppelschutz** (seit 2026-08-19 hart, vorher nur eine Rückfrage im UI):
 
@@ -1856,16 +1931,12 @@ Drei Stellen schreiben nach `order_confirmations`:
   gibt, und nennt deren Nummer. Dieser Weg legt die AB über das *ganze* Angebot
   an; eine zweite bestätigte dem Kunden denselben Auftrag erneut und ließe
   `pick-stock` die Lagerware ein zweites Mal entnehmen.
-- Die Gegenrichtung legt deshalb auch keine zweite an: „Bestellt" **übernimmt**
-  eine herrenlose AB des Angebots (`helpers.adopt_orphan_confirmation` trägt
-  `purchase_order_id` + `order_number` nach). Die Positionen bleiben unberührt —
-  die aus dem Angebot sind vollständiger als die der Bestellung.
-- Bei **mehreren Lieferanten** hätte die zweite Bestellung keine herrenlose AB
-  mehr gefunden und eine mit bereits bestätigten Positionen angelegt. Dagegen
-  prüft `helpers.order_positions_already_confirmed`, ob eine AB desselben
-  Angebots die Angebotspositionen dieser Bestellung schon abdeckt. Im Normalfall
-  — je Bestellung eine eigene AB — greift das nicht, weil die ABs disjunkte
-  Positionen tragen.
+- Die Gegenrichtung legt deshalb auch keine zweite an: „Bestellt" **hängt**
+  die Bestellung an die AB des Angebots (`ab_anhaengen`, siehe oben). Die
+  Positionen bleiben unberührt. `adopt_orphan_confirmation` und
+  `order_positions_already_confirmed` (bis 2026-11-26 der Schutz für den
+  zweiten Lieferanten) nutzt keine Route mehr; das zweite liest noch
+  `scripts/repair_versandstatus.py`.
 - **Gleichzeitig hält der Schutz auch** (seit 2026-09-24, AUDIT.md #87).
   Beide Wege prüfen und legen unter `helpers.ab_anlage_sperre(db, quote_id)`
   an: eine kurze Sperre am Angebot (`ab_anlage_sperre` mit Token, 30 s
@@ -1887,7 +1958,7 @@ hatte keine AB mehr.
 
 | sperrt | woran erkannt |
 |---|---|
-| bestellte Bestellung | `purchase_order_id` mit Status in `vorgang.BESTELLT`, eine Quelle über den Status ihrer Sammelbestellung (wie `angebot_ist_bestellt`); Entwurf, storniert oder gelöscht sperrt nicht |
+| bestellte Bestellung | **eine** ihrer Bestellungen (`purchase_order_id` und `purchase_order_ids`, seit 2026-11-26) mit Status in `vorgang.BESTELLT`, eine Quelle über den Status ihrer Sammelbestellung (wie `angebot_ist_bestellt`); Entwurf, storniert oder gelöscht sperrt nicht |
 | Verpackungspositionen | `packing_items.order_confirmation_id` (Wareneingang, `pick-stock`) |
 | Lieferschein | `delivery_notes.order_confirmation_id` oder seine `packing_item_ids` (der aus der Fracht trägt keine AB) |
 | Rechnung | `invoices.order_confirmation_id`; eine Gutschrift hängt an ihrer Rechnung |
@@ -1898,7 +1969,7 @@ hatte keine AB mehr.
   Ordnerzuordnung (steht an der AB), Laufzettel und AB-Anlage-Sperre (hängen
   am Angebot), der Vorgangsstand (berechnet beim Lesen).
 - **Bedingt gelöscht** (`sales._ab_loeschfilter`): nur solange
-  `purchase_order_id` steht wie gelesen und keine Position eine Entnahme trägt
+  `purchase_order_id` und `purchase_order_ids` stehen wie gelesen und keine Position eine Entnahme trägt
   (`_AB_POSITION_MIT_ENTNAHME`); Prüfen und Löschen laufen unter der
   `ab_anlage_sperre` des Angebots, damit „Bestellt“ die AB nicht in derselben
   Zeit übernimmt.
@@ -3127,8 +3198,10 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
 >   `(betrag, schon_berechnet)`:
 >   - **derselbe Auftrag:** dieselbe AB (`order_confirmation_id`); eine
 >     Rechnung ganz **ohne** AB-Bezug zählt über dasselbe Angebot
->     (`sales_quote_id`). Zwei ABs eines Angebots (mehrere Lieferanten) sind
->     zwei Aufträge – offen, Bericht 2026-11-26 Teil B.
+>     (`sales_quote_id`). Seit 2026-11-26 gibt es eine AB je Angebot (§5.5e)
+>     – mehrere Lieferanten sind ein Auftrag, Frei Haus entscheidet die
+>     Summe des Angebots, `transport_costs` steht einmal. Nur Bestand mit
+>     zwei ABs je Angebot bleibt zwei Aufträge (`pruefe_abs_je_angebot`).
 >   - **schon berechnet** (`fracht_schon_berechnet`): eine andere
 >     Ausgangsrechnung mit `transport_costs > 0`, **auch ein Entwurf**. Nicht
 >     zählen `status: storniert` und der Stornobeleg (`is_storno`) – nach
@@ -5701,10 +5774,13 @@ Falsches behauptet:
   gesperrt, sobald es irgendeine Bestellung gibt: die Sperre fragt die
   Bestellungen (`vorgang.hat_bestellung`), nicht mehr den Status.
 - **Eine AB zu einer bestellten Bestellung ist „Bestätigt"**
-  (`vorgang.ab_bestaetigen`), auch eine, die „Bestellt" übernimmt
-  (`adopt_orphan_confirmation`) — die blieb vorher „Entwurf" — und die der
+  (`vorgang.ab_bestaetigen`), auch eine, an die „Bestellt" die Bestellung
+  hängt (`ab_anhaengen`, §5.5e) — die blieb vorher „Entwurf" — und die der
   Schnellanlage, die „pending" anlegte. Aus `sent` heraus ebenfalls:
-  „Bestätigt" ist der weitere Stand (§5.9a).
+  „Bestätigt" ist der weitere Stand (§5.9a). Seit 2026-11-26 eine AB je
+  Angebot: „Bestätigt“, sobald die **erste** ihrer Bestellungen bestellt ist.
+  Der Vorgangsstand (je Projektnummer) und die Sperren (`hat_bestellung`)
+  fragen weiter die Bestellungen und bleiben unberührt.
 - Altbestand: `python -m scripts.repair_bestellstatus` (Probelauf ohne `--apply`).
 
 ### 5.15 Lieferschein-PDF
@@ -5921,7 +5997,7 @@ Felder, Weg durch die API mit PDF-Text über PyPDF2),
 `stock_articles` (Lagerware-Stammsätze, §5.5c) ·
 `number_counters` (laufende Belegnummern, §5.3) ·
 `sample_articles` · `sample_movements` ·
-`sales_inquiries` · `sales_quotes` · `order_confirmations` ·
+`sales_inquiries` · `sales_quotes` · `order_confirmations` (eine je Angebot, Bestellungen in `purchase_order_ids`/`order_numbers`, §5.5e) ·
 `purchase_inquiries` · `purchase_orders` · `production_plan` · `running_sheets` ·
 `decorated_articles` · `customer_article_numbers` (gemerkte Kunden-Artikelnummern, §5.15) ·
 `packing_items` · `registered_freight` · `delivery_notes` ·

@@ -277,7 +277,8 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
    *
    * Das ist der Schritt, mit dem die Bestellung beim Lieferanten als raus gilt;
    * erst danach gibt es das Bestell-PDF. Der Server legt bei diesem Statuswechsel
-   * zusätzlich die Auftragsbestätigung an (`PUT /purchase-orders/{id}`) — das
+   * zusätzlich die Auftragsbestätigung an oder hängt die Bestellung an die
+   * vorhandene AB des Angebots (eine AB je Angebot, seit 2026-11-26) — das
    * steht deshalb auch in der Rückfrage, sonst käme die AB unangekündigt.
    */
   const markAsOrdered = async () => {
@@ -285,7 +286,8 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
     const klischeeHinweis = klischeeEkRueckfrage(order.items);
     if (!(await confirm(
       `Bestellung ${order.order_number} als bestellt markieren? `
-      + 'Dazu wird die Auftragsbestätigung für den Kunden erzeugt.'
+      + 'Gibt es zum Angebot schon eine Auftragsbestätigung, wird die Bestellung dort angehängt; '
+      + 'sonst wird sie für den Kunden über alle freigegebenen Positionen des Angebots erzeugt.'
       + (klischeeHinweis ? `\n\n${klischeeHinweis}` : '')
     ))) return;
     setMarkingOrdered(true);

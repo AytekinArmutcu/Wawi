@@ -42,15 +42,17 @@ def headers():
 
 @pytest.fixture
 def scenario(headers, request):
-    """Produkt, Kunde und ein vorhandener Lieferant — plus Aufräumer.
+    """Produkt, Kunde und Lieferant - selbst angelegt (`_testdaten`, CLAUDE.md
+    §8), plus Aufraeumer.
 
-    Die Kundennummer wird explizit gesetzt: eine gezogene `K-`-Nummer risse beim
-    Löschen eine Lücke im Nummernkreis und ließe nachfolgende Tests an einem
-    Duplicate-Key scheitern. Der Lieferant wird **nicht** angelegt, sondern der
-    erste vorhandene benutzt — aus demselben Grund.
+    Bis 2026-11-26 nahm die Datei den ersten vorhandenen Lieferanten und
+    sprang ohne ihn aus - in der CI (leere Datenbank) also immer. Dass dort
+    ein Test seit Langem rot war, fiel deshalb nicht auf.
     """
+    from _testdaten import Testdaten, sitzung
     tag = uuid.uuid4().hex[:8]
-    bag = {"confirmations": [], "orders": [], "quotes": [], "articles": [], "customers": []}
+    daten = Testdaten(sitzung(), f"TEST_Bestellt_{tag}")
+    bag = {"confirmations": [], "orders": [], "quotes": []}
 
     def _cleanup():
         for cid in bag["confirmations"]:
@@ -60,33 +62,10 @@ def scenario(headers, request):
         bestellungen_direkt_entfernen(bag["orders"])
         for qid in bag["quotes"]:
             requests.delete(f"{BASE_URL}/api/sales-quotes/{qid}", headers=headers, timeout=TIMEOUT)
-        for cid in bag["customers"]:
-            requests.delete(f"{BASE_URL}/api/customers/{cid}", headers=headers, timeout=TIMEOUT)
-        for aid in bag["articles"]:
-            api_oder_direkt(requests.delete(f"{BASE_URL}/api/articles/{aid}", headers=headers, timeout=TIMEOUT), "articles", aid)
+        daten.aufraeumen()
 
     request.addfinalizer(_cleanup)
-
-    suppliers = requests.get(f"{BASE_URL}/api/suppliers", headers=headers, timeout=TIMEOUT).json()
-    if not suppliers:
-        pytest.skip("Kein Lieferant vorhanden")
-
-    r = requests.post(f"{BASE_URL}/api/articles",
-                      json={"name": f"ZZ-Test Bestellt {tag}", "variants": []},
-                      headers=headers, timeout=TIMEOUT)
-    assert r.status_code == 200, r.text
-    article = r.json()["article"]
-    bag["articles"].append(article["id"])
-
-    r = requests.post(f"{BASE_URL}/api/customers",
-                      json={"company": f"ZZ-Test Kunde {tag}", "customer_number": f"TMP-{tag}",
-                            "customer_type": "kunde", "first_name": "Test", "last_name": f"Kunde {tag}"},
-                      headers=headers, timeout=TIMEOUT)
-    assert r.status_code == 200, r.text
-    customer = r.json()
-    bag["customers"].append(customer["id"])
-
-    return {"article": article, "customer": customer, "supplier": suppliers[0],
+    return {"article": daten.artikel(), "customer": daten.kunde(), "supplier": daten.lieferant(),
             "bag": bag, "tag": tag}
 
 
@@ -171,23 +150,48 @@ def test_nicht_freigegebenes_angebot_laesst_den_status_stehen(scenario, headers)
 
 
 def test_nach_der_freigabe_greift_bestellt_doch(scenario, headers):
-    """Gegenprobe: derselbe Aufruf gelingt, sobald das Angebot freigegeben ist."""
+    """Gegenprobe: "Bestellt" gelingt, sobald das Angebot freigegeben ist.
+
+    Seit 2026-10-12 (CLAUDE.md 5.14) laesst sich ein Angebot **nicht erneut
+    freigeben, solange es eine Bestellung gibt** (`hat_bestellung`, 409). Bis
+    2026-11-26 setzte dieser Test das Angebot per `PUT` zurueck und gab es
+    danach mit bestehender Bestellung wieder frei - ohne die Antwort der
+    Freigabe zu pruefen; er war seitdem rot (in der CI unsichtbar, die Datei
+    sprang ohne Lieferanten aus). Der Weg, den die Regel laesst: den
+    Bestellentwurf loeschen, freigeben, neu bestellen.
+    """
     res = _quick_create(scenario, headers, with_quote=True)
     quote_id = res["sales_quote_id"]
 
-    requests.put(f"{BASE_URL}/api/sales-quotes/{quote_id}",
-                 json={"status": "draft", "approved": False}, headers=headers, timeout=TIMEOUT)
+    r = requests.put(f"{BASE_URL}/api/sales-quotes/{quote_id}",
+                     json={"status": "draft", "approved": False}, headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
     assert _set_ordered(res["order_id"], headers).status_code == 400
 
-    # Freigabe nur noch ueber den eigenen Endpunkt (AUDIT.md #4).
-    requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/approve",
-                  headers=headers, timeout=TIMEOUT)
-    r = _set_ordered(res["order_id"], headers)
-    assert r.status_code == 200, r.text
-    assert _order(res["order_id"], headers)["status"] == "ordered"
+    # Mit Bestellung keine erneute Freigabe (5.14).
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/approve",
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 409 and "Bestellung" in r.text, r.text
 
-    confirmations = requests.get(f"{BASE_URL}/api/order-confirmations",
+    # Den Entwurf loeschen, freigeben, neu bestellen.
+    r = requests.delete(f"{BASE_URL}/api/purchase-orders/{res['order_id']}",
+                        headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/approve",
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    r = requests.post(f"{BASE_URL}/api/sales-quotes/{quote_id}/convert-to-purchase-order",
+                      headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    order_id = r.json().get("order_id") or r.json()["orders"][0]["order_id"]
+    scenario["bag"]["orders"].append(order_id)
+
+    r = _set_ordered(order_id, headers)
+    assert r.status_code == 200, r.text
+    assert _order(order_id, headers)["status"] == "ordered"
+
+    confirmations = requests.get(f"{BASE_URL}/api/order-confirmations", params={"limit": 2000},
                                  headers=headers, timeout=TIMEOUT).json()
-    passend = [c for c in confirmations if c.get("purchase_order_id") == res["order_id"]]
+    passend = [c for c in confirmations if c.get("purchase_order_id") == order_id]
     assert passend, "Auftragsbestätigung fehlt nach der Freigabe"
     scenario["bag"]["confirmations"].append(passend[0]["id"])

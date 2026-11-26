@@ -2,7 +2,7 @@
 Purchase Routes für das ERP-System
 Enthält: Purchase Inquiries, Purchase Orders, Purchase Folders, Order Folders, Production Plan
 """
-from contextlib import nullcontext
+from contextlib import AsyncExitStack
 from fastapi import APIRouter, HTTPException, Depends, Body, Response
 from typing import List, Dict, Any
 from datetime import date, datetime, timezone
@@ -26,6 +26,7 @@ from .helpers.notizen import interne_notiz, sammelnotiz
 from .helpers.verkaeufer import verkaeufer_aus_einkaufsanfrage, verkaeufer_fuer_ab
 from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
                                     merke_kunden_artikelnummern)
+from .helpers.ab_anlage import ab_aus_angebot, ab_anhaengen, vorhandene_ab_des_angebots
 from .helpers.artikel_verknuepfung import (auto_link_articles, ohne_produkt,
                                            spez_geaendert, verknuepfung_uebernehmen)
 from .helpers import (
@@ -42,7 +43,7 @@ from .helpers import (
     load_cliche_multipliers, belegfracht, adopt_inline_attachments,
     resolve_attachment_contents,
     filter_attachments_by_file_ids, resolve_selected_print_files,
-    inline_pdf, adopt_orphan_confirmation, order_positions_already_confirmed,
+    inline_pdf, bestellung_der_ab_filter,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
     loese_sammelbeleg_auf, BESTELLUNG_RUECKFALL,
     bewahre_serverfelder, positionsnotizen_pruefen,
@@ -294,6 +295,164 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
             entry.pop("_sort", None)
             entry["position_number"] = nummer
     return resolved_items, any_resolved
+
+
+async def _abs_bei_bestellt(db, order: dict, angebote: list, current_user) -> list:
+    """Die AB(s) zu einer Bestellung, die eben "Bestellt" wurde (CLAUDE.md 5.5e).
+
+    **Eine AB je Angebot** (seit 2026-11-26, Entscheidung des Betreibers).
+    Je Angebot hinter der Bestellung (`angebote_der_bestellung` - bei einer
+    Sammelbestellung alle, jeder Kunde behaelt seine eigene AB) entscheidet
+    `vorhandene_ab_des_angebots`:
+
+    * ``eigene`` - die Bestellung haengt schon an einer AB: bleibt, "Bestaetigt";
+    * ``herrenlos`` - die AB aus "Angebot -> AB": **anhaengen ohne
+      Deckungspruefung** (sie traegt das ganze Angebot);
+    * ``deckend`` - eine AB des Angebots traegt die Positionen dieser
+      Bestellung (eine AB je Angebot; Bestand mit Teil-ABs und eine
+      Nachproduktion): anhaengen;
+    * ``keine_deckt`` - Bestand, nur Teil-ABs anderer Bestellungen: diese
+      Bestellung bekommt wie damals ihre eigene (`_ab_aus_bestellung`), sonst
+      stuenden ihre Positionen ohne AB da;
+    * noch keine AB: **anlegen** ueber alle freigegebenen Positionen des
+      Angebots (`ab_aus_angebot`, dieselbe Fassung wie `convert-to-confirmation`).
+
+    Bei einer Sammelbestellung bindet ``purchase_order_id`` die AB an die
+    Quellbestellung (der Unique-Index erlaubt je Bestellung eine AB), die
+    Sammelbestellung steht in ``purchase_order_ids``. Eine **Quelle ohne
+    Angebot** bekommt ihre eigene AB aus ihren Positionen, mit ihrem Kunden,
+    in derselben Form. Eine Bestellung ganz ohne Angebot: eine AB an ihr, wie
+    bisher.
+
+    Laeuft unter `ab_anlage_sperre` je Angebot (der Aufrufer); vier
+    gleichzeitige "Bestellt" - auch verschiedener Bestellungen desselben
+    Angebots - ergeben eine AB.
+    """
+    if not angebote:
+        return [await _ab_aus_bestellung(db, order, current_user)]
+    quellen = []
+    if order.get("merged_from"):
+        quellen = await db.purchase_orders.find(
+            {"order_number": {"$in": list(order["merged_from"])}}, {"_id": 0},
+        ).to_list(len(order["merged_from"]))
+
+    def teil(*teilquellen):
+        """Die Bestellung, soweit sie zu diesen Quellen gehoert - als die
+        erste Quelle mit den Positionen aller."""
+        nummern = {q.get("order_number") for q in teilquellen}
+        positionen = [it for it in order.get("items") or [] if isinstance(it, dict)
+                      and it.get("source_order_number") in nummern]
+        return {**teilquellen[0], "items": positionen}
+
+    ergebnis = []
+    for angebots_id in angebote:
+        # Mehrere Quellen desselben Angebots (zwei Nachproduktionen, zur
+        # Sammelbestellung zusammengefuehrt): **alle** haengen an der einen AB,
+        # sonst faende der Wareneingang fuer die Positionen der zweiten keine
+        # (`ab_zur_bestellposition` sucht ueber die Quellbestellung).
+        eigene_quellen = [q for q in quellen if quote_id_of(q) == angebots_id]
+        quelle = eigene_quellen[0] if eigene_quellen else None
+        bindung = quelle or order
+        weitere = [*eigene_quellen[1:], order] if quelle else []
+        basis = teil(*eigene_quellen) if quelle else order
+        eigene_ids = [i for i in (order.get("id"), *(q.get("id") for q in eigene_quellen)) if i]
+        ab, art = await vorhandene_ab_des_angebots(
+            db, angebots_id, eigene_ids,
+            [it for it in basis.get("items") or [] if isinstance(it, dict)])
+        if art == "keine_deckt":
+            ergebnis.append(await _ab_aus_bestellung(db, basis, current_user, weitere=weitere))
+            continue
+        if art in ("eigene", "herrenlos", "deckend"):
+            ab = await ab_anhaengen(db, ab, bindung, weitere)
+            await ab_bestaetigen(db, ab.get("id"))
+            ergebnis.append(ab)
+            continue
+        angebot = await db.sales_quotes.find_one({"id": angebots_id}, {"_id": 0})
+        if not angebot:
+            ergebnis.append(await _ab_aus_bestellung(db, basis, current_user, weitere=weitere))
+            continue
+        ergebnis.append(await ab_aus_angebot(db, angebot, current_user.id, status="confirmed",
+                                             bindung=bindung, weitere=weitere))
+    # Quellen ohne Angebot (gemischte Sammelbestellung): je Quelle ihre AB.
+    for quelle in quellen:
+        if not quote_id_of(quelle):
+            ergebnis.append(await _ab_aus_bestellung(db, teil(quelle), current_user,
+                                                     weitere=[order]))
+    return ergebnis
+
+
+async def _ab_aus_bestellung(db, basis: dict, current_user, *, weitere=()):
+    """Die AB **einer Bestellung aus ihren Positionen** (Fassung bis
+    2026-11-26): fuer eine Bestellung ohne Angebot, eine Quelle ohne Angebot
+    in einer Sammelbestellung und Bestand mit Teil-ABs.
+
+    ``basis`` ist die Bestellung, an die die AB gebunden wird
+    (``purchase_order_id``), mit den Positionen, die sie traegt - bei einer
+    Quelle die Quellbestellung mit ihren Positionen der Sammelbestellung;
+    ``weitere`` (die Sammelbestellung) kommen in die Listen. Haengt an
+    ``basis`` schon eine AB, bleibt sie (bestaetigt, ``weitere`` angehaengt).
+    Preise wenn moeglich aus dem Angebot (`resolve_confirmation_items`)."""
+    order_id = basis["id"]
+    vorhanden = await db.order_confirmations.find_one({"purchase_order_id": order_id}, {"_id": 0})
+    if vorhanden:
+        if weitere:
+            vorhanden = await ab_anhaengen(db, vorhanden, basis, list(weitere))
+        await ab_bestaetigen(db, vorhanden.get("id"))
+        return vorhanden
+    from .helpers import generate_confirmation_number
+    conf_number = await generate_confirmation_number()
+    items, from_quote = await resolve_confirmation_items(db, basis)
+    cliche_multipliers = await load_cliche_multipliers(db)
+    # Die AB geht an den Kunden — der Steuerfall haengt an ihm (AUDIT.md #17).
+    ab_kunde = await steuer_kunde(db, basis.get("customer_id"))
+    if from_quote:
+        subtotal, tax_amount, total_amount = recalculate_totals(
+            items, quote_status="approved", cliche_multipliers=cliche_multipliers,
+            customer=ab_kunde,
+            transport_costs=await belegfracht(db, {**basis, "items": items}, bestaetigt=True))
+    else:
+        # Ohne Angebot traegt die AB die Positionen der Bestellung - netto
+        # also deren Summe.
+        subtotal = bestellsumme(items, cliche_multipliers)
+        tax_amount = round(subtotal * steuersatz(ab_kunde), 2)
+        total_amount = round(subtotal + tax_amount, 2)
+    bestellungen = [basis, *[w for w in weitere if isinstance(w, dict) and w.get("id")]]
+    confirmation = {
+        "id": str(uuid.uuid4()),
+        "confirmation_number": conf_number,
+        "purchase_order_id": order_id,
+        "order_number": basis.get("order_number"),
+        "purchase_order_ids": list(dict.fromkeys(b["id"] for b in bestellungen)),
+        "order_numbers": list(dict.fromkeys(b.get("order_number") for b in bestellungen
+                                            if b.get("order_number"))),
+        "project_number": basis.get("project_number"),
+        "sales_quote_id": quote_id_of(basis),
+        "quote_number": basis.get("quote_number"),
+        "customer_id": basis.get("customer_id"),
+        "customer_name": basis.get("customer_name"),
+        "items": items,
+        "subtotal": subtotal,
+        "tax_amount": tax_amount,
+        "total_amount": total_amount,
+        "transport_costs": basis.get("transport_costs"),
+        "transport_provider": basis.get("transport_provider"),
+        "transport_calculation_data": basis.get("transport_calculation_data"),
+        "notes": basis.get("notes"),
+        "internal_notes": basis.get("internal_notes"),
+        "status": "confirmed",
+        "created_at": datetime.now(timezone.utc),
+        "created_by": current_user.id,
+        # Ohne Angebot der Anlegende (CLAUDE.md 5.11).
+        "seller_id": await verkaeufer_fuer_ab(db, quote_id_of(basis), current_user.id),
+    }
+    try:
+        await db.order_confirmations.insert_one(confirmation)
+    except DuplicateKeyError:
+        # Unique-Index `confirmation_purchase_order` (server.py): ein paralleler
+        # Aufruf ohne Angebot war schneller. Seine AB gilt; die gezogene Nummer
+        # bleibt als Luecke (5.3).
+        return await db.order_confirmations.find_one({"purchase_order_id": order_id}, {"_id": 0})
+    return confirmation
 
 
 # ============================================================================
@@ -820,10 +979,13 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
 
     # Pruefen und Anlegen der AB je Angebot nacheinander (AUDIT.md #87) -
     # und die Sperre **vor** dem Statuswechsel: ein 409 laesst sonst eine
-    # Bestellung auf "bestellt" ohne AB zurueck (CLAUDE.md 5.5d).
-    ab_sperre = (ab_anlage_sperre(db, quote_id_of(existing))
-                 if order_update.status == "ordered" else nullcontext())
-    async with ab_sperre:
+    # Bestellung auf "bestellt" ohne AB zurueck (CLAUDE.md 5.5d). Bei einer
+    # Sammelbestellung je Angebot dahinter eine Sperre, in fester Reihenfolge.
+    angebote_dahinter = (await angebote_der_bestellung(db, existing)
+                         if order_update.status == "ordered" else [])
+    async with AsyncExitStack() as sperren:
+        for angebots_id in sorted(angebote_dahinter):
+            await sperren.enter_async_context(ab_anlage_sperre(db, angebots_id))
         # Erst hier, nach allen Pruefungen (auch der AB-Sperre): der Schritt
         # legt Artikel im Produktstamm an, ein abgelehntes Speichern soll
         # keinen hinterlassen. Die Summe haengt nicht am Artikel.
@@ -831,108 +993,16 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
             await auto_link_articles(db, {"items": zu_verknuepfen})
         await db.purchase_orders.update_one({"id": order_id}, {"$set": update_data})
     
-        # Auto-create order confirmation when status changes to "ordered"
+        # "Bestellt": die AB anlegen oder die Bestellung an die AB des Angebots
+        # haengen - eine AB je Angebot (seit 2026-11-26, `_abs_bei_bestellt`).
         # (Die Freigabe des Angebots ist oben schon geprüft.)
         if order_update.status == "ordered":
-            existing_conf = await db.order_confirmations.find_one({"purchase_order_id": order_id})
-            if not existing_conf:
-                # Hat jemand die AB vorher direkt aus dem Angebot erzeugt, trägt sie
-                # keinen Bestellbezug. Sie wird übernommen statt eine zweite mit
-                # denselben Positionen und eigener Nummer anzulegen.
-                existing_conf = await adopt_orphan_confirmation(db, existing)
-            # Eine übernommene AB ist jetzt genauso bestätigt wie eine neu
-            # angelegte - vorher blieb sie "Entwurf".
-            if existing_conf:
-                await ab_bestaetigen(db, existing_conf.get("id"))
+            await _abs_bei_bestellt(db, existing, angebote_dahinter, current_user)
             # Erst jetzt ist das Angebot bestellt, nicht schon beim Anlegen
             # des Bestellentwurfs - bei einer Sammelbestellung jedes dahinter.
-            for angebots_id in await angebote_der_bestellung(db, existing):
+            for angebots_id in angebote_dahinter:
                 await angebot_bestellt(db, angebots_id)
-            # Bei mehreren Lieferanten hat die erste Bestellung die herrenlose AB
-            # bereits übernommen — die zweite fände keine mehr und bestätigte
-            # Positionen ein zweites Mal. Deshalb zusätzlich prüfen, ob sie
-            # anderswo längst bestätigt sind.
-            bereits_bestaetigt = (
-                existing_conf is not None
-                or await order_positions_already_confirmed(db, existing)
-            )
-            if not bereits_bestaetigt:
-                from .helpers import generate_confirmation_number
-                import uuid as uuid_module
-                conf_number = await generate_confirmation_number()
-            
-                # Preise aus dem Angebot holen — die Bestellung führt EK-Preise.
-                items, from_quote = await resolve_confirmation_items(db, existing)
-                # **Die Frei-Haus-Regel braucht die Transportkalkulation** und die
-                # steht am Angebot, nicht an der Bestellung. Ohne sie berechnete
-                # diese AB Fracht, die dem Kunden erlassen wurde (§5.6b).
-                ab_angebots_id = existing.get("sales_quote_id") or existing.get("quote_id")
-                ab_angebot = await db.sales_quotes.find_one(
-                    {"id": ab_angebots_id},
-                    {"_id": 0, "transport_costs": 1, "transport_provider": 1,
-                     "transport_calculation_data": 1},
-                ) if ab_angebots_id else None
-                ab_fracht_quelle = ab_angebot or existing
-                cliche_multipliers = await load_cliche_multipliers(db)
-                # Die AB geht an den Kunden — der Steuerfall haengt an ihm
-                # (AUDIT.md #17), nicht am Regelsatz.
-                ab_kunde = await steuer_kunde(db, existing.get("customer_id"))
-                if from_quote:
-                    # Gleiche Logik wie `convert-to-confirmation`: nach der Freigabe
-                    # zählt die über `selected_quantity` gewählte Variante.
-                    subtotal, tax_amount, total_amount = recalculate_totals(
-                        items, quote_status="approved", cliche_multipliers=cliche_multipliers,
-                        customer=ab_kunde,
-                        # Frei Haus ueber die Positionen dieser AB mit ihrer
-                        # bestaetigten Menge (CLAUDE.md 5.6b) - die Projektion
-                        # oben laedt die Positionen des Angebots nicht.
-                        transport_costs=await belegfracht(
-                            db, {**ab_fracht_quelle, "items": items}, bestaetigt=True))
-                else:
-                    # Ohne Angebot traegt die AB die Positionen der
-                    # Bestellung - netto also deren Summe.
-                    subtotal = bestellsumme(items, cliche_multipliers)
-                    tax_amount = round(subtotal * steuersatz(ab_kunde), 2)
-                    total_amount = round(subtotal + tax_amount, 2)
-            
-                confirmation = {
-                    "id": str(uuid_module.uuid4()),
-                    "confirmation_number": conf_number,
-                    "purchase_order_id": order_id,
-                    "order_number": existing.get("order_number"),
-                    "project_number": existing.get("project_number"),
-                    "sales_quote_id": existing.get("sales_quote_id") or existing.get("quote_id"),
-                    "quote_number": existing.get("quote_number"),
-                    "customer_id": existing.get("customer_id"),
-                    "customer_name": existing.get("customer_name"),
-                    "items": items,
-                    "subtotal": subtotal,
-                    "tax_amount": tax_amount,
-                    "total_amount": total_amount,
-                    "transport_costs": ab_fracht_quelle.get("transport_costs"),
-                    "transport_provider": ab_fracht_quelle.get("transport_provider"),
-                    # Ohne die Kalkulationsdaten liesse sich am Folgebeleg nicht
-                    # mehr entscheiden, ob Frei Haus gilt.
-                    "transport_calculation_data": ab_fracht_quelle.get("transport_calculation_data"),
-                    "notes": existing.get("notes"),
-                    "internal_notes": existing.get("internal_notes"),
-                    "status": "confirmed",
-                    "created_at": datetime.now(timezone.utc),
-                    "created_by": current_user.id,
-                    # Der Verkaeufer des Angebots der Bestellung, ohne Angebot
-                    # der Anlegende (CLAUDE.md 5.11).
-                    "seller_id": await verkaeufer_fuer_ab(
-                        db, existing.get("sales_quote_id") or existing.get("quote_id"),
-                        current_user.id),
-                }
-                try:
-                    await db.order_confirmations.insert_one(confirmation)
-                except DuplicateKeyError:
-                    # Unique-Index `confirmation_purchase_order` (server.py):
-                    # ein paralleler Aufruf ohne Angebot war schneller. Seine
-                    # AB gilt; die gezogene Nummer bleibt als Luecke (5.3).
-                    pass
-        
+
             # Auto-upgrade: Interessent → Kunde bei Auftragsbestätigung
             from .helpers import generate_customer_number
         
@@ -1109,16 +1179,17 @@ async def _spezifikation_der_bestellung(db, existing: dict, items: list,
 async def _folgebelege_der_bestellung(db, order: dict) -> list[str]:
     """Was an dieser Bestellung haengt - kurz benannt fuer die Meldung.
 
-    Die AB nur ueber `purchase_order_id`, nicht ueber
-    `find_confirmation_for_order`: dessen Rueckfall auf eine herrenlose AB des
-    Angebots findet eine AB, die am **Angebot** haengt. Die bleibt gueltig,
-    wenn der Bestellentwurf geht, und uebernimmt das naechste "Bestellt".
+    Die AB nur ueber den Bestellbezug - als erste (`purchase_order_id`) oder
+    angehaengt (`purchase_order_ids`, seit 2026-11-26), `bestellung_der_ab_filter`
+    -, nicht ueber `find_confirmation_for_order`: dessen Rueckfall auf das
+    Angebot findet eine AB, die am **Angebot** haengt. Die bleibt gueltig,
+    wenn der Bestellentwurf geht, und nimmt das naechste "Bestellt" auf.
     """
     oid = order["id"]
     treffer = [
         f"AB {ab.get('confirmation_number') or '?'}"
         for ab in await db.order_confirmations.find(
-            {"purchase_order_id": oid}, {"_id": 0, "confirmation_number": 1}).to_list(50)
+            bestellung_der_ab_filter(oid), {"_id": 0, "confirmation_number": 1}).to_list(50)
     ]
     anzahl = await db.packing_items.count_documents({"purchase_order_id": oid})
     if anzahl:

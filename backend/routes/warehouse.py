@@ -21,7 +21,7 @@ from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers import (
     as_ids, laufzettel_zu_angebot, rechnungsangaben, kundenreferenz,
     get_db, get_current_user, generate_invoice_number,
-    find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
+    ab_zur_bestellposition, assert_mail_versendet, as_id, optional_id,
     fracht_sperre, rechnungsfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
     protokolliere, absender_des_nutzers, absender_anzeige, pruefe_empfaenger,
     quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
@@ -579,8 +579,10 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
             customer = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})
             # Über die Bestellung, sonst über das Angebot: eine direkt aus dem
             # Angebot erzeugte AB trägt keine `purchase_order_id` und bliebe
-            # sonst unsichtbar (`helpers/confirmations.py`).
-            confirmation = await find_confirmation_for_order(db, order)
+            # sonst unsichtbar (`helpers/confirmations.py`). Je Position: in
+            # einer Sammelbestellung hat jedes Angebot seine eigene AB
+            # (seit 2026-11-26, `ab_zur_bestellposition`).
+            confirmation = await ab_zur_bestellposition(db, order, item)
 
             # Determine anonymous flag from customer or running sheet
             is_anonymous = False

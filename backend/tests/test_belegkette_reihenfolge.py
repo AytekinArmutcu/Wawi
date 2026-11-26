@@ -173,10 +173,12 @@ def test_bestellung_hat_ihren_doppelschutz_woanders():
     """`purchase.py` legt die AB **nach** dem Statuswechsel an.
 
     Bricht sie ab, steht die Bestellung auf `ordered` ohne AB - **und ein
-    zweiter Klick heilt das**: der AB-Block laeuft erneut und findet ueber
-    `existing_conf`, `adopt_orphan_confirmation` und
-    `order_positions_already_confirmed` (CLAUDE.md 5.5e) heraus, ob es sie
-    schon gibt. Eine zweite AB entsteht also nicht.
+    zweiter Klick heilt das**: der AB-Schritt (`_abs_bei_bestellt`, eine AB je
+    Angebot, CLAUDE.md 5.5e) laeuft erneut und findet ueber
+    `vorhandene_ab_des_angebots` heraus, ob es die AB schon gibt - dann haengt
+    er nur an (`ab_anhaengen`, idempotent); ohne Angebot schaut
+    `_ab_aus_bestellung` zuerst nach der vorhandenen. Eine zweite AB entsteht
+    also nicht (`test_eine_ab_je_angebot.test_zweiter_klick_keine_zweite_ab`).
 
     Deshalb bleibt die Reihenfolge dort, wie sie ist: sie umzudrehen braechte
     das spiegelbildliche Risiko (eine AB ohne bestellte Bestellung) ohne
@@ -184,7 +186,9 @@ def test_bestellung_hat_ihren_doppelschutz_woanders():
     Schreiboperation auch Lieferantenwechsel und Lieferdetails erledigt.
 
     Der Test haelt fest, woran das haengt: fallen diese Waechter weg, traegt
-    die Reihenfolge nicht mehr.
+    die Reihenfolge nicht mehr. Bis 2026-11-26 hiessen sie `existing_conf`,
+    `adopt_orphan_confirmation` und `order_positions_already_confirmed` und
+    standen im Endpunkt selbst.
     """
     import inspect
     import sys
@@ -193,9 +197,11 @@ def test_bestellung_hat_ihren_doppelschutz_woanders():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     os.environ.setdefault("JWT_SECRET", "test-secret")
     os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
-    from routes.purchase import update_purchase_order
+    from routes import purchase
 
-    quelle = inspect.getsource(update_purchase_order)
-    for wache in ("existing_conf", "adopt_orphan_confirmation",
-                  "order_positions_already_confirmed"):
-        assert wache in quelle, f"{wache} fehlt - dann traegt die Reihenfolge nicht mehr"
+    assert "_abs_bei_bestellt(" in inspect.getsource(purchase.update_purchase_order)
+    schritt = inspect.getsource(purchase._abs_bei_bestellt)
+    for wache in ("vorhandene_ab_des_angebots(", "ab_anhaengen(", "_ab_aus_bestellung("):
+        assert wache in schritt, f"{wache} fehlt - dann traegt die Reihenfolge nicht mehr"
+    ohne_angebot = inspect.getsource(purchase._ab_aus_bestellung)
+    assert "vorhanden" in ohne_angebot and "DuplicateKeyError" in ohne_angebot

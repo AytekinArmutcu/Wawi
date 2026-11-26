@@ -404,6 +404,9 @@ def bestellungen_direkt_entfernen(order_ids) -> None:
             if ids:
                 for sammlung in ("order_confirmations", "packing_items", "delivery_notes"):
                     db[sammlung].delete_many({"purchase_order_id": {"$in": ids}})
+                # Seit 2026-11-26 haengen weitere Bestellungen in der Liste der
+                # AB (eine AB je Angebot, CLAUDE.md 5.5e).
+                db.order_confirmations.delete_many({"purchase_order_ids": {"$in": ids}})
                 db.purchase_orders.delete_many({"id": {"$in": ids}})
         finally:
             client.close()

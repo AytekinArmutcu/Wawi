@@ -14,6 +14,7 @@ import QuoteItemCard from './quote/QuoteItemCard';
 import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 import { frachtbetrag } from './quote/quoteTotals';
+import { bestellnummern, bestellnummernText } from './confirmation/bestellnummern';
 import { validierungstext } from '../../utils/apiClient';
 
 /**
@@ -327,8 +328,11 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
                 {confirmation.quote_number && (
                   <> | Angebot: <Link to={`/sales/quotes/${confirmation.sales_quote_id}`} className="text-primary hover:underline">{confirmation.quote_number}</Link></>
                 )}
-                {confirmation.order_number && (
-                  <> | Bestellung: {confirmation.order_number}</>
+                {/* Alle Bestellungen der AB (eine AB je Angebot, CLAUDE.md §5.5e). */}
+                {bestellnummern(confirmation).length > 0 && (
+                  <span data-testid="ab-bestellungen">
+                    {' | '}{bestellnummern(confirmation).length > 1 ? 'Bestellungen' : 'Bestellung'}: {bestellnummernText(confirmation)}
+                  </span>
                 )}
               </p>
               {confirmation.project_number && (
