@@ -58,11 +58,20 @@ def test_combined_order_items_have_source_fields(ablauf):
 
 
 def test_ordered_order_triggers_confirmation(ablauf):
+    """"Bestellt" der Sammelbestellung legt die ABs an. Seit 2026-11-26 je
+    Angebot dahinter eine (jeder Kunde seine, CLAUDE.md 5.5e), die
+    Sammelbestellung steht in ``purchase_order_ids``; vorher eine AB mit
+    ``purchase_order_id`` = Sammelbestellung ueber die Positionen aller."""
     d = ablauf["d"]
-    r = d.s.get(f"{BASE_URL}/api/order-confirmations",
-                params={"purchase_order_id": ablauf["sammel"]["id"]}, timeout=TIMEOUT)
+    r = d.s.get(f"{BASE_URL}/api/order-confirmations", params={"limit": 2000}, timeout=TIMEOUT)
     assert r.status_code == 200, r.text
-    assert [ab for ab in r.json() if ab.get("purchase_order_id") == ablauf["sammel"]["id"]]
+    sid = ablauf["sammel"]["id"]
+    abs_ = [ab for ab in r.json() if sid in (ab.get("purchase_order_ids") or [])]
+    for ab in abs_:
+        d.merken(f"/api/order-confirmations/{ab['id']}")
+    assert {ab.get("customer_id") for ab in abs_} == {ablauf["interessent"]["id"],
+                                                      ablauf["kunde"]["id"]}
+    assert len(abs_) == 2
 
 
 def test_verify_prospect_was_converted_via_combined_order(ablauf):

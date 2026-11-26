@@ -172,10 +172,14 @@ def test_nur_der_helfer_setzt_das_angebot_auf_bestellt():
 
 
 def test_bestellt_nimmt_angebot_und_ab_mit():
+    """Seit 2026-11-26 (eine AB je Angebot) bestaetigt `_abs_bei_bestellt` die
+    AB - der Endpunkt ruft ihn; vorher stand `ab_bestaetigen(` im Endpunkt."""
     quelle = (BACKEND / "routes/purchase.py").read_text(encoding="utf-8")
     rumpf = quelle.split("async def update_purchase_order")[1].split("\n@router")[0]
-    for aufruf in ("angebot_bestellt(", "angebote_der_bestellung(", "ab_bestaetigen("):
+    for aufruf in ("angebot_bestellt(", "angebote_der_bestellung(", "_abs_bei_bestellt("):
         assert aufruf in rumpf, aufruf
+    helfer = quelle.split("async def _abs_bei_bestellt")[1].split("\nasync def ")[0]
+    assert "ab_bestaetigen(" in helfer
 
 
 def test_freigabe_und_neue_position_fragen_die_bestellungen():

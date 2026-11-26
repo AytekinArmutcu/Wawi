@@ -80,6 +80,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Schlanke Mitarbeiterliste für alle Angemeldeten (`GET /users/lookup`) – 2026-11-26
 - Laufzettel: „Betreuer“ ist der Verkäufer des Angebots – 2026-11-26
 - Fracht nur auf der ersten Rechnung eines Auftrags – 2026-11-26
+- Eine Auftragsbestätigung je Angebot – 2026-11-26
 
 ## Oktober 2026
 

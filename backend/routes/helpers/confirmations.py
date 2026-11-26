@@ -7,10 +7,13 @@ kann an der Bestellung hängen, am Angebot, oder an beidem.
 
 Wer eine AB zu einer Bestellung sucht, darf sich deshalb nicht auf
 `purchase_order_id` allein verlassen. `find_confirmation_for_order` prüft
-zuerst die Bestellung und fällt dann auf das Angebot zurück — dort aber
-**nur auf herrenlose ABs** (ohne `purchase_order_id`). Eine AB, die bereits zu
-einer *anderen* Bestellung desselben Angebots gehört, ist nicht die gesuchte:
-bei mehreren Lieferanten entsteht je Bestellung eine eigene.
+zuerst die Bestellung (`purchase_order_id`, dann `purchase_order_ids`) und
+fällt dann auf das Angebot zurück: die herrenlose AB, sonst die einzige.
+
+Seit 2026-11-26 gibt es **eine AB je Angebot** (`helpers/ab_anlage`): weitere
+Bestellungen desselben Angebots hängen in `purchase_order_ids`. Bestand mit
+zwei ABs (je Bestellung eine) bleibt lesbar: jede Bestellung findet ihre
+eigene zuerst.
 """
 import asyncio
 import time
@@ -49,17 +52,86 @@ async def find_confirmation_for_order(db, order: dict, projection: dict | None =
     """
     proj = projection if projection is not None else {"_id": 0}
     order_id = (order or {}).get("id")
+    quote_id = quote_id_of(order)
     if order_id:
         found = await db.order_confirmations.find_one({"purchase_order_id": order_id}, proj)
         if found:
             return found
+        # Seit 2026-11-26 eine AB je Angebot (`helpers/ab_anlage`): weitere
+        # Bestellungen stehen in `purchase_order_ids`. Bei einer
+        # Sammelbestellung haengt sie an mehreren ABs (je Angebot eine) - zuerst
+        # die des Angebots im Kopf; die der einzelnen Positionen liefert
+        # `ab_zur_bestellposition`.
+        angehaengt = await db.order_confirmations.find(
+            {"purchase_order_ids": order_id}, proj).to_list(50)
+        if angehaengt:
+            return next((a for a in angehaengt if quote_id_of(a) == quote_id), angehaengt[0])
 
-    quote_id = quote_id_of(order)
     if not quote_id:
         return None
-    return await db.order_confirmations.find_one(
+    herrenlos = await db.order_confirmations.find_one(
         {"sales_quote_id": quote_id, "purchase_order_id": _ORPHAN}, proj
     )
+    if herrenlos:
+        return herrenlos
+    # Bestand vor 2026-11-26: eine AB aus dem Angebot, die die **erste**
+    # Bestellung uebernommen hat - die zweite fand sie nie. Gibt es zum Angebot
+    # genau eine AB **und traegt sie die Positionen dieser Bestellung**
+    # (`ab_deckt_bestellung`), ist sie die gesuchte. Eine AB nur einer anderen
+    # Bestellung (je Bestellung eine, Bestand) ist es nicht; bei mehreren wird
+    # nicht geraten.
+    alle = await db.order_confirmations.find({"sales_quote_id": quote_id}, proj).to_list(2)
+    if len(alle) == 1 and ab_deckt_bestellung(alle[0], order):
+        return alle[0]
+    return None
+
+
+def ab_deckt_bestellung(ab: dict, order: dict) -> bool:
+    """Traegt die AB die Angebotspositionen dieser Bestellung? Ohne
+    Positionen an der Bestellung laesst sich das nicht sagen: nein."""
+    eigene = quote_position_numbers((order or {}).get("items"))
+    return bool(eigene) and eigene <= quote_position_numbers((ab or {}).get("items"))
+
+
+def bestellung_der_ab_filter(order_id: str) -> dict:
+    """Filter auf die ABs, an denen eine Bestellung haengt - als erste
+    (``purchase_order_id``) oder angehaengt (``purchase_order_ids``).
+    Fuer Zugriffe, die **alle** wissen muessen (Loeschen der Bestellung)."""
+    return {"$or": [{"purchase_order_id": order_id}, {"purchase_order_ids": order_id}]}
+
+
+async def ab_zur_bestellposition(db, order: dict, item: dict, cache: dict | None = None):
+    """Die AB fuer **eine Position** einer Bestellung.
+
+    Eine Sammelbestellung (§5.1c) buendelt Positionen mehrerer Angebote;
+    seit 2026-11-26 hat jedes Angebot seine eigene AB (`helpers/ab_anlage`).
+    Die Position fuehrt ihre Quellbestellung (``source_order_number``), deren
+    Angebot ist das der Position. Fuer jede andere Bestellung gilt
+    `find_confirmation_for_order`. ``cache`` haelt Quellbestellungen und ABs
+    ueber eine Schleife.
+    """
+    cache = {} if cache is None else cache
+    quelle = (item or {}).get("source_order_number") if isinstance(item, dict) else None
+    if quelle and order.get("merged_from"):
+        if ("q", quelle) not in cache:
+            src = await db.purchase_orders.find_one(
+                {"order_number": quelle}, {"_id": 0, "id": 1, "sales_quote_id": 1, "quote_id": 1})
+            cache[("q", quelle)] = src
+        src = cache[("q", quelle)]
+        quote_id = quote_id_of(src)
+        if quote_id and quote_id != quote_id_of(order):
+            schluessel = ("ab", quote_id)
+            if schluessel not in cache:
+                ids = [i for i in (order.get("id"), (src or {}).get("id")) if i]
+                cache[schluessel] = await db.order_confirmations.find_one(
+                    {"sales_quote_id": quote_id,
+                     "$or": [{"purchase_order_id": {"$in": ids}},
+                             {"purchase_order_ids": {"$in": ids}}]}, {"_id": 0})
+            if cache[schluessel]:
+                return cache[schluessel]
+    if ("bestellung",) not in cache:
+        cache[("bestellung",)] = await find_confirmation_for_order(db, order)
+    return cache[("bestellung",)]
 
 
 async def adopt_orphan_confirmation(db, order: dict):

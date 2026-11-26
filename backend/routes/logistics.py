@@ -31,7 +31,7 @@ from .helpers import (
     kunden as kundenhilfe,
     as_ids, optional_id,
     get_db, get_current_user, get_transport_webhook_url,
-    find_confirmation_for_order, nutzer_label, mit_namen,
+    find_confirmation_for_order, ab_zur_bestellposition, nutzer_label, mit_namen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
     ab_position_zur_verpackung, ab_zur_verpackung, belegfracht, inline_pdf,
@@ -407,8 +407,10 @@ async def create_packing_items_from_order(order_id: str, current_user: User = De
 
     # Get order confirmation — über die Bestellung, sonst über das Angebot:
     # eine direkt aus dem Angebot erzeugte AB trägt keine `purchase_order_id`
-    # und bliebe sonst unsichtbar (`helpers/confirmations.py`).
-    confirmation = await find_confirmation_for_order(db, order)
+    # und bliebe sonst unsichtbar (`helpers/confirmations.py`). Je Position
+    # (unten): in einer Sammelbestellung hat jedes Angebot seine eigene AB
+    # (seit 2026-11-26, `ab_zur_bestellposition`).
+    ab_cache: dict = {}
 
     # Get customer info
     customer = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})
@@ -423,6 +425,7 @@ async def create_packing_items_from_order(order_id: str, current_user: User = De
         if existing:
             continue
 
+        confirmation = await ab_zur_bestellposition(db, order, item, ab_cache)
         packing = PackingItem(
             purchase_order_id=order_id,
             order_number=order.get("order_number"),

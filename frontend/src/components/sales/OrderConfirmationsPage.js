@@ -9,6 +9,7 @@ import { CreatorFilter, matchesCreatorFilter } from '../shared/CreatorFilter';
 import { useCreatorFilters } from '../shared/useCreatorFilters';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import { openPdfInNewTab } from '../../utils/downloadFile';
+import { bestellnummernText } from './confirmation/bestellnummern';
 import { kuerzelZuNutzer, verkaeuferId, verkaeuferTitel } from '../../utils/vertreterKuerzel';
 import JahrFilter from '../shared/JahrFilter';
 import { statusLabel, statusSortwert } from '../shared/belegStatus';
@@ -149,8 +150,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     const searchMatch = !searchTerm ||
       c.confirmation_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       c.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.order_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.purchase_order_number?.toLowerCase().includes(searchTerm.toLowerCase());
+      bestellnummernText(c).toLowerCase().includes(searchTerm.toLowerCase());
     const folderMatch = selectedFolder === 'all'
       || (selectedFolder === 'none' && !c.folder_id)
       || c.folder_id === selectedFolder;
@@ -162,7 +162,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
 
   const sort = useTableSort(filteredConfirmations, {
     confirmation_number: (c) => c.confirmation_number,
-    order: (c) => c.order_number || c.purchase_order_number,
+    order: (c) => bestellnummernText(c),
     customer: (c) => c.customer_name,
     folder: (c) => folders.find((f) => f.id === c.folder_id)?.name,
     total: (c) => c.total_amount || 0,
@@ -311,7 +311,8 @@ const OrderConfirmationsPage = ({ apiClient }) => {
                         <span className="font-medium text-green-600">{confirmation.confirmation_number}</span>
                       </td>
                       <td className="py-3 px-4">
-                        <span className="text-[#86154B]">{confirmation.order_number || confirmation.purchase_order_number}</span>
+                        {/* Alle Bestellungen der AB (eine AB je Angebot, CLAUDE.md §5.5e). */}
+                        <span className="text-[#86154B]" data-testid={`ab-bestellungen-${confirmation.id}`}>{bestellnummernText(confirmation)}</span>
                         {confirmation.sales_quote_number && (
                           <span className="text-gray-400 text-sm block">
                             Angebot: {confirmation.sales_quote_number}

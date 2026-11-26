@@ -24,6 +24,7 @@ from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers.notizen import interne_notiz, sammelnotiz
 from .helpers import verkaeufer as verkaeuferhilfe
+from .helpers.ab_anlage import ab_aus_angebot
 from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
                                     merke_kunden_artikelnummern,
                                     nummern_nach_artikelwechsel)
@@ -1591,7 +1592,11 @@ def _entnahmen_der_ab(ab: dict) -> list[str]:
 
 
 async def _bestellung_der_ab_bestellt(db, ab: dict) -> str | None:
-    """Liegt die Bestellung der AB beim Lieferanten? Dann ihre Benennung.
+    """Liegt eine Bestellung der AB beim Lieferanten? Dann ihre Benennung.
+
+    Seit 2026-11-26 haengt eine AB an allen Bestellungen ihres Angebots
+    (``purchase_order_id`` und ``purchase_order_ids``); gesperrt ist, sobald
+    **eine** davon bestellt ist - wie vorher fuer die eine.
 
     Bestellt heisst wie im Vorgangsstand (`vorgang.BESTELLT`): `ordered`,
     `delivered`, `completed`; eine in eine Sammelbestellung aufgegangene
@@ -1600,23 +1605,24 @@ async def _bestellung_der_ab_bestellt(db, ab: dict) -> str | None:
     """
     from .helpers.vorgang import BESTELLT
 
-    oid = ab.get("purchase_order_id")
-    if not oid:
+    ids = list(dict.fromkeys(i for i in [ab.get("purchase_order_id"),
+                                          *(ab.get("purchase_order_ids") or [])]
+                             if isinstance(i, str) and i))
+    if not ids:
         return None
-    order = await db.purchase_orders.find_one(
-        {"id": oid}, {"_id": 0, "order_number": 1, "status": 1, "merged_into": 1})
-    if not order:
-        return None
-    nummer = order.get("order_number") or "?"
-    if order.get("status") in BESTELLT:
-        return f"Bestellung {nummer} (bestellt)"
-    if order.get("merged_into"):
-        sammel = await db.purchase_orders.find_one(
-            {"order_number": order["merged_into"], "status": {"$in": list(BESTELLT)}},
-            {"_id": 0, "order_number": 1})
-        if sammel:
-            return (f"Bestellung {nummer} (bestellt in der Sammelbestellung "
-                    f"{sammel.get('order_number') or '?'})")
+    for order in await db.purchase_orders.find(
+            {"id": {"$in": ids}}, {"_id": 0, "order_number": 1, "status": 1,
+                                   "merged_into": 1}).to_list(len(ids)):
+        nummer = order.get("order_number") or "?"
+        if order.get("status") in BESTELLT:
+            return f"Bestellung {nummer} (bestellt)"
+        if order.get("merged_into"):
+            sammel = await db.purchase_orders.find_one(
+                {"order_number": order["merged_into"], "status": {"$in": list(BESTELLT)}},
+                {"_id": 0, "order_number": 1})
+            if sammel:
+                return (f"Bestellung {nummer} (bestellt in der Sammelbestellung "
+                        f"{sammel.get('order_number') or '?'})")
     return None
 
 
@@ -1668,6 +1674,10 @@ def _ab_loeschfilter(ab: dict) -> dict:
     return {
         "id": ab["id"],
         "purchase_order_id": ab.get("purchase_order_id"),
+        # Seit 2026-11-26 auch die angehaengten Bestellungen (eine AB je
+        # Angebot): ein gleichzeitiges "Bestellt" haengt sich sonst an eine AB,
+        # die gerade geht. Fehlt das Feld (Bestand), passt `None`.
+        "purchase_order_ids": ab.get("purchase_order_ids"),
         "items": {"$not": {"$elemMatch": _AB_POSITION_MIT_ENTNAHME}},
     }
 
@@ -1992,9 +2002,6 @@ async def pick_confirmation_stock(
 @router.post("/sales-quotes/{quote_id}/convert-to-confirmation")
 async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depends(get_current_user)):
     """Convert a sales quote to an order confirmation"""
-    from .helpers import generate_confirmation_number
-    import uuid as uuid_module
-    
     db = get_db()
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
@@ -2018,8 +2025,8 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
     # `pick-stock` könnte die Lagerware doppelt entnehmen.
     #
     # Die Gegenrichtung (Bestellung auf „bestellt") legt deshalb auch keine
-    # zweite an, sondern übernimmt eine herrenlose AB dieses Angebots
-    # (`helpers.adopt_orphan_confirmation`).
+    # zweite an, sondern hängt die Bestellung an die AB dieses Angebots
+    # (`helpers/ab_anlage.ab_anhaengen`, eine AB je Angebot).
     # Pruefen und Anlegen je Angebot nacheinander (AUDIT.md #87): zwei
     # gleichzeitige Klicks bestanden sonst beide die Pruefung.
     async with ab_anlage_sperre(db, quote_id):
@@ -2032,69 +2039,12 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
                         "Eine zweite würde dieselben Positionen ein weiteres Mal bestätigen."),
             )
 
-        confirmation_number = await generate_confirmation_number()
-
-        # Recalculate totals
-        # Die Auftragsbestätigung bestätigt dem Kunden die **freigegebene** Menge —
-        # `quantity` trägt aber noch die angebotene Basismenge, die Freigabe steht in
-        # `selected_quantity`. Ohne diese Übernahme bestätigte die AB eine andere
-        # Menge als freigegeben (und der Auslager-Dialog rechnete mit der falschen).
-        items = [{**i, "quantity": effective_quantity(i)} for i in quote.get("items", [])]
-        quote_status = quote.get("status")
-
-        # Fetch customer data for address and terms
-        customer = await db.customers.find_one({"id": quote.get("customer_id")}, {"_id": 0}) if quote.get("customer_id") else None
-
-        # Frei Haus ueber die Positionen der AB mit ihrer bestaetigten Menge -
-        # dieselbe Frage, die spaeter Rechnung und Lieferschein der AB stellen
-        # (CLAUDE.md 5.6b).
-        subtotal, tax_amount, total_amount = recalculate_quote_totals(
-            items, quote_status, await load_cliche_multipliers(db), customer=customer,
-            transport_costs=await belegfracht(db, {**quote, "items": items}, bestaetigt=True))
-
-        # Use shared backfill on a temp copy to resolve delivery_address, payment_terms, delivery_terms
-        resolved = {
-            "delivery_address": quote.get("delivery_address"),
-            "payment_terms": quote.get("payment_terms"),
-            "delivery_terms": quote.get("delivery_terms"),
-        }
-        backfill_customer_data(resolved, customer)
-        delivery_address = resolved["delivery_address"]
-        payment_terms = resolved.get("payment_terms")
-        delivery_terms = resolved.get("delivery_terms")
-    
-        confirmation = {
-            "id": str(uuid_module.uuid4()),
-            "confirmation_number": confirmation_number,
-            "project_number": quote.get("project_number"),
-            "sales_quote_id": quote_id,
-            "quote_number": quote.get("quote_number"),
-            "purchase_order_id": None,
-            "order_number": None,
-            "customer_id": quote.get("customer_id"),
-            "customer_name": quote.get("customer_name"),
-            "items": items,
-            "subtotal": subtotal,
-            "tax_amount": tax_amount,
-            "total_amount": total_amount,
-            "delivery_address": delivery_address,
-            "payment_terms": payment_terms,
-            "delivery_terms": delivery_terms,
-            "transport_costs": quote.get("transport_costs"),
-            "transport_provider": quote.get("transport_provider"),
-            "transport_calculation_data": quote.get("transport_calculation_data"),
-            "notes": quote.get("notes"),
-            # „Aus Angebot: …", eine fruehere Herkunft bleibt (CLAUDE.md 5.1d).
-            "internal_notes": interne_notiz(quote.get("internal_notes"), "Aus Angebot"),
-            "status": "draft",
-            "created_at": datetime.now(timezone.utc),
-            "created_by": current_user.id,
-            # Der Verkaeufer des Angebots (CLAUDE.md 5.11).
-            "seller_id": await verkaeuferhilfe.verkaeufer_fuer_ab(
-                db, quote.get("id"), current_user.id),
-        }
-
-        await db.order_confirmations.insert_one(confirmation)
+        # Dieselbe Fassung wie "Bestellt" (`helpers/ab_anlage.ab_aus_angebot`,
+        # eine AB je Angebot, seit 2026-11-26): alle freigegebenen Positionen
+        # mit der freigegebenen Menge, Fracht nach dem Warenwert, Kundendaten,
+        # Notizen, Verkaeufer. Die Nummer zieht sie - nach den Pruefungen oben.
+        confirmation = await ab_aus_angebot(db, quote, current_user.id, status="draft")
+        confirmation_number = confirmation["confirmation_number"]
     
     # Auto-upgrade: Interessent → Kunde bei Auftragsbestätigung
     customer_id = quote.get("customer_id")
