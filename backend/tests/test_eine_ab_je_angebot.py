@@ -243,6 +243,37 @@ def test_weg_a_ab_aus_dem_angebot_die_zweite_bestellung_findet_sie(daten):
 
 
 @api
+def test_zweiter_klick_keine_zweite_ab(daten):
+    """„Bestellt“ noch einmal auf eine bestellte Bestellung: der AB-Schritt
+    laeuft erneut und legt keine zweite an - mit und ohne Angebot. Daran
+    haengt, dass die AB **nach** dem Statuswechsel entstehen darf
+    (`test_belegkette_reihenfolge`)."""
+    angebot = _angebot(daten)
+    ids = _bestellungen(daten, angebot)
+    for _ in range(2):
+        _ok(_bestellt(daten, ids[0]))
+    (ab,) = _abs(daten, angebot)
+    assert daten.lesen(f"/api/order-confirmations/{ab['id']}")["purchase_order_ids"] == [ids[0]]
+
+    kunde, lieferant, artikel = daten.kunde(), daten.lieferant(), daten.artikel()
+    ohne = _ok(daten.s.post(f"{BASE_URL}/api/purchase-orders/quick-create", timeout=TIMEOUT, json={
+        "customer_id": kunde["id"], "supplier_id": lieferant["id"], "status_target": "draft",
+        "create_sales_quote": False,
+        "items": [{"article_id": artikel["id"], "article_name": artikel["name"], "quantity": 3000,
+                   "purchase_price_per_1000": 12.0, "width": 100, "length": 200}]}))
+    oid = ohne["order_id"]
+    daten.merken(f"/api/purchase-orders/{oid}")
+    for _ in range(2):
+        _ok(_bestellt(daten, oid))
+    alle = _ok(daten.s.get(f"{BASE_URL}/api/order-confirmations", params={"limit": 2000},
+                           timeout=TIMEOUT))
+    eigene = [a for a in alle if a.get("purchase_order_id") == oid]
+    for a in eigene:
+        daten.merken(f"/api/order-confirmations/{a['id']}")
+    assert len(eigene) == 1
+
+
+@api
 def test_gleichzeitig_bestellt_eine_ab(daten):
     angebot = _angebot(daten)
     ids = _bestellungen(daten, angebot)
