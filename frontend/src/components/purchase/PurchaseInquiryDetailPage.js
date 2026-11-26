@@ -206,7 +206,8 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         template_version: item.template_version || null,
         template_values: item.template_values || {},
         attachments: item.attachments || [], notes: item.notes,
-        rpt_infos: item.rpt_infos || [], rpt_purchase_prices: item.rpt_purchase_prices || [],
+        // Die eigene Kopie der RPT-Angaben samt geändertem Preis (§5.5g).
+        rpt_infos: item.rpt_infos || [],
         variants: item.variants || [],
         // Die gespeicherte Preiskalkulation (Häkchen am Knopf „Kalkulation")
         // fehlte in der Liste und ging mit jedem Speichern verloren.

@@ -2222,8 +2222,11 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
             # 2026-10-21 hatte die Anfrageposition keine.
             "notes": item.get("notes"),
             "attachments": item.get("attachments", []),
+            # Die eigene Kopie der Einkaufsanfrage (CLAUDE.md 5.5g): ein dort
+            # geaenderter Preis gilt fuer Mail und Bestellung; zurueck in die
+            # Verkaufsanfrage geht nichts. Die parallele Liste
+            # `rpt_purchase_prices` gibt es seit 2026-11-26 nicht mehr.
             "rpt_infos": item.get("rpt_infos", []),
-            "rpt_purchase_prices": [],
             # Propagate dynamic product template values
             "template_id": item.get("template_id"),
             "template_version": item.get("template_version"),

@@ -149,8 +149,12 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
   // hat, will sie beim Lieferanten haben.
   const dateienDerGruppe = (emails) => [...new Set(emails.flatMap(e => filesByRecipient[e] || []))];
 
-  // Get RPT infos for a purchase inquiry item from the linked sales inquiry
+  // RPT-Angaben einer Position: die eigene Kopie der Einkaufsanfrage (dort
+  // steht ein geänderter Preis, seit 2026-11-26, §5.5g), ohne sie die der
+  // Verkaufsanfrage – dieselbe Regel und Reihenfolge wie der Server, sonst
+  // träfe die Auswahl je Index eine andere Angabe.
   const getItemRptInfos = useCallback((piItem) => {
+    if (piItem?.rpt_infos?.length) return piItem.rpt_infos;
     if (!salesInquiry?.items) return [];
     const siItem = salesInquiry.items.find(si =>
       (piItem.variant_id && piItem.variant_id === si.variant_id) ||

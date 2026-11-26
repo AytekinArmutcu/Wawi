@@ -96,7 +96,11 @@ class Fundstelle:
 #: aus; Art. 15 Abs. 4 nimmt die Rechte anderer ausdruecklich aus.
 INTERN_IM_KUNDENEXPORT = (
     "purchase_price_per_1000", "purchase_price", "calculated_price",
-    "rpt_purchase_prices", "supplier_id", "supplier_name",
+    # RPT-Angaben: fruehere Bestellungen beim Lieferanten samt Einkaufspreis
+    # (CLAUDE.md 5.5g). Bis 2026-11-26 stand ein an der Einkaufsanfrage
+    # geaenderter Preis in `rpt_purchase_prices` (schon hier ausgenommen),
+    # seitdem in `rpt_infos` - deshalb gehen auch die nicht mehr mit.
+    "rpt_purchase_prices", "rpt_infos", "supplier_id", "supplier_name",
     "supplier_delivery_time_min", "supplier_delivery_time_max",
     "internal_notes",
 )

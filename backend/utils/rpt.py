@@ -99,6 +99,32 @@ def ohne_ek_preis(preis, *positionen) -> float:
     return p
 
 
+def rpt_der_einkaufsposition(item: dict) -> list:
+    """Die RPT-Angaben einer **Einkaufsposition** - ihre eigene Kopie.
+
+    Die Einkaufsanfrage traegt seit der Umwandlung (`convert-to-purchase`)
+    eine Kopie der Angaben der Verkaufsanfrage. Ein auf ihrer Detailseite
+    geaenderter „Letzter Einkaufspreis“ steht seit 2026-11-26 in
+    ``rpt_infos[i].price_per_1000`` dieser Kopie (CLAUDE.md 5.5g). Bis dahin
+    schrieb die Detailseite ihn in die parallele Liste ``rpt_purchase_prices``
+    (Index = Angabe), die niemand las; ein Wert dort wird hier uebernommen,
+    wenn sein Index eine Angabe der Kopie trifft und er gesetzt ist
+    (``None`` hiess „nicht geaendert“ - die alte Maske schrieb beim Leeren
+    ebenfalls ``None``, das bleibt also beim Preis der Angabe).
+    """
+    infos = [dict(r) for r in ((item or {}).get("rpt_infos") or []) if isinstance(r, dict)]
+    preise = (item or {}).get("rpt_purchase_prices")
+    if isinstance(preise, list):
+        for index, preis in enumerate(preise):
+            if index >= len(infos) or preis in (None, ""):
+                continue
+            try:
+                infos[index]["price_per_1000"] = float(preis)
+            except (TypeError, ValueError):
+                continue
+    return infos
+
+
 def rpt_teile(rpt: dict, preis_text: Callable[[object], str]) -> list:
     """Die Teile einer Angabe in fester Reihenfolge: Bestellnummer, Datum,
     Menge, Preis. Leere Teile fallen weg. ``preis_text`` macht aus dem Preis
