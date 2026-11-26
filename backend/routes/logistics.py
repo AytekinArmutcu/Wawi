@@ -32,6 +32,7 @@ from .helpers import (
     as_ids, optional_id,
     get_db, get_current_user, get_transport_webhook_url,
     find_confirmation_for_order, ab_zur_bestellposition, nutzer_label, mit_namen,
+    quelle_der_bestellposition,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
     ab_position_zur_verpackung, ab_zur_verpackung, belegfracht, inline_pdf,
@@ -400,20 +401,17 @@ async def create_packing_items_from_order(order_id: str, current_user: User = De
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    # Get running sheet for customer wish KW
-    running_sheet = None
-    if order.get("sales_quote_id"):
-        running_sheet = await db.running_sheets.find_one({"quote_id": order["sales_quote_id"]}, {"_id": 0})
-
     # Get order confirmation — über die Bestellung, sonst über das Angebot:
     # eine direkt aus dem Angebot erzeugte AB trägt keine `purchase_order_id`
     # und bliebe sonst unsichtbar (`helpers/confirmations.py`). Je Position
     # (unten): in einer Sammelbestellung hat jedes Angebot seine eigene AB
     # (seit 2026-11-26, `ab_zur_bestellposition`).
     ab_cache: dict = {}
-
-    # Get customer info
-    customer = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})
+    # Kunde, Angebot und Laufzettel **je Position** - in einer
+    # Sammelbestellung die ihrer Quelle (seit 2026-11-26, CLAUDE.md 5.1c).
+    quellen_cache: dict = {}
+    laufzettel: dict = {}
+    kunden: dict = {}
 
     created = []
     for item in order.get("items", []):
@@ -426,16 +424,27 @@ async def create_packing_items_from_order(order_id: str, current_user: User = De
             continue
 
         confirmation = await ab_zur_bestellposition(db, order, item, ab_cache)
+        herkunft = await quelle_der_bestellposition(db, order, item, quellen_cache)
+        quote_id = herkunft["quote_id"]
+        if quote_id not in laufzettel:
+            laufzettel[quote_id] = (await db.running_sheets.find_one(
+                {"quote_id": quote_id}, {"_id": 0}) if quote_id else None)
+        running_sheet = laufzettel[quote_id]
+        kunde_id = herkunft["customer_id"]
+        if kunde_id not in kunden:
+            kunden[kunde_id] = (await db.customers.find_one({"id": kunde_id}, {"_id": 0})
+                                if kunde_id else None)
+        customer = kunden[kunde_id]
         packing = PackingItem(
             purchase_order_id=order_id,
             order_number=order.get("order_number"),
             order_confirmation_id=confirmation.get("id") if confirmation else None,
             confirmation_number=confirmation.get("confirmation_number") if confirmation else None,
             running_sheet_id=running_sheet.get("id") if running_sheet else None,
-            quote_id=order.get("sales_quote_id"),
-            customer_id=order.get("customer_id"),
+            quote_id=quote_id,
+            customer_id=kunde_id,
             customer_number=customer.get("customer_number") if customer else None,
-            customer_name=order.get("customer_name"),
+            customer_name=herkunft["customer_name"],
             article_id=item.get("article_id"),
             article_name=item.get("article_name"),
             variant_id=item.get("variant_id"),
@@ -884,6 +893,10 @@ async def _positionen_zuruecksetzen(db, vorher: dict) -> None:
 async def create_registered_freight(data: RegisteredFreightCreate, current_user: User = Depends(get_current_user)):
     db = get_db()
     freight = RegisteredFreight(**data.dict(), created_by=current_user.id)
+    # Ware mehrerer Kunden: keine Sperre, ein Hinweis (Entscheidung des
+    # Betreibers, 2026-11-26, CLAUDE.md 5.1c).
+    freight.mixed_customers = await _gemischte_kunden(
+        db, data.packing_item_ids or [], data.customer_id)
 
     # Erst die Positionen bedingt reservieren (AUDIT.md #64). Scheitert danach
     # Lieferschein oder Fracht, geht alles zurueck - vorher standen die
@@ -924,6 +937,25 @@ async def create_registered_freight(data: RegisteredFreightCreate, current_user:
 
     return freight
 
+
+
+async def _gemischte_kunden(db, packing_item_ids, fracht_kunde) -> list | None:
+    """Die Kunden einer Fracht, wenn es mehr als einer ist: alle Kunden ihrer
+    Positionen und der Kunde der Fracht, als Klartextnamen
+    (`utils/format.kunden_anzeige`; der Lager-Kunde zaehlt mit). Ein Kunde -
+    ``None``."""
+    ids = [i for i in packing_item_ids if isinstance(i, str) and i]
+    kunden = {p.get("customer_id") for p in await db.packing_items.find(
+        {"id": {"$in": ids}}, {"_id": 0, "customer_id": 1}).to_list(len(ids) or 1)
+        if p.get("customer_id")} if ids else set()
+    if isinstance(fracht_kunde, str) and fracht_kunde:
+        kunden.add(fracht_kunde)
+    if len(kunden) <= 1:
+        return None
+    namen = {k["id"]: kunden_anzeige(k, k["id"]) for k in await db.customers.find(
+        {"id": {"$in": sorted(kunden)}},
+        {"_id": 0, "id": 1, "company": 1, "first_name": 1, "last_name": 1}).to_list(len(kunden))}
+    return sorted(namen.get(k, k) for k in kunden)
 
 
 @router.put("/registered-freight/{freight_id}", response_model=RegisteredFreight)

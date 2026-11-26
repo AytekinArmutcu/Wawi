@@ -18,6 +18,7 @@ from utils.mengentoleranz import toleranz as mengentoleranz
 from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers.versandschutz import Versandschutz, versandschutz
+from .helpers.sammelbestellung import quelle_der_bestellposition
 from .helpers import (
     as_ids, laufzettel_zu_angebot, rechnungsangaben, kundenreferenz,
     get_db, get_current_user, generate_invoice_number,
@@ -244,6 +245,40 @@ async def get_incoming_weeks(
     return result
 
 
+async def _kw_wunsch(db, quote_id, cache: dict):
+    """Der KW-Wunsch aus dem Laufzettel eines Angebots (``None`` ohne)."""
+    if not quote_id:
+        return None
+    if ("kw", quote_id) not in cache:
+        sheet = await db.running_sheets.find_one(
+            {"quote_id": quote_id}, {"_id": 0, "calendar_week_request": 1})
+        cache[("kw", quote_id)] = (sheet or {}).get("calendar_week_request")
+    return cache[("kw", quote_id)]
+
+
+async def _kunden_kontakt(db, customer_id, cache: dict) -> tuple:
+    """``(E-Mail, Kontakt)`` fuer die Abweichungs-Mail an einen Kunden: der
+    Hauptansprechpartner mit Adresse, sonst die AB-Adresse und der
+    Ansprechpartner des Stamms."""
+    if not customer_id:
+        return None, None
+    if ("kunde", customer_id) not in cache:
+        customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+        customer_email = customer_contact = None
+        if customer:
+            for c in customer.get("contacts", []):
+                if c.get("is_primary") and c.get("email"):
+                    customer_email = c["email"]
+                    customer_contact = f"{c.get('first_name', '')} {c.get('last_name', '')}".strip()
+                    break
+            if not customer_email:
+                customer_email = customer.get("email_order_confirmation")
+            if not customer_contact:
+                customer_contact = customer.get("contact_person")
+        cache[("kunde", customer_id)] = (customer_email, customer_contact)
+    return cache[("kunde", customer_id)]
+
+
 @router.get("/warehouse/incoming/items")
 async def get_incoming_items(
     supplier_id: Optional[str] = None,
@@ -271,6 +306,8 @@ async def get_incoming_items(
                                   zweck="Der Wareneingang")
 
     items = []
+    quellen_cache: dict = {}
+    kunden_cache: dict = {}
     for order in orders:
         o_week = order.get("delivery_week")
         o_year = order.get("delivery_year")
@@ -296,33 +333,18 @@ async def get_incoming_items(
                 if o_week is not None and o_year is not None:
                     continue
         
-        # Look up running sheet KW-Wunsch via quote_id
-        quote_id = order.get("sales_quote_id") or order.get("quote_id")
-        kw_wish = None
-        if quote_id:
-            running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0, "calendar_week_request": 1})
-            if running_sheet:
-                kw_wish = running_sheet.get("calendar_week_request")
-        
-        # Get customer contact for emails
-        customer = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})
-        customer_email = None
-        customer_contact = None
-        if customer:
-            for c in customer.get("contacts", []):
-                if c.get("is_primary") and c.get("email"):
-                    customer_email = c["email"]
-                    customer_contact = f"{c.get('first_name', '')} {c.get('last_name', '')}".strip()
-                    break
-            if not customer_email:
-                customer_email = customer.get("email_order_confirmation")
-            if not customer_contact:
-                customer_contact = customer.get("contact_person")
-        
         for idx, item in enumerate(order.get("items", [])):
             # Only show items that were sent from Produktionsplan
             if not item.get("ready_for_incoming"):
                 continue
+
+            # Kunde, Kontakt fuer die Abweichungs-Mail und KW-Wunsch **der
+            # Position**: in einer Sammelbestellung die ihrer Quelle, nicht
+            # der des Kopfes (seit 2026-11-26, CLAUDE.md 5.1c).
+            herkunft = await quelle_der_bestellposition(db, order, item, quellen_cache)
+            kw_wish = await _kw_wunsch(db, herkunft["quote_id"], kunden_cache)
+            customer_email, customer_contact = await _kunden_kontakt(
+                db, herkunft["customer_id"], kunden_cache)
             
             # Soll-Menge = delivered_quantity from Produktionsplan
             # (Fallback auf Bestellmenge, falls im Produktionsplan noch nichts eingetragen wurde)
@@ -361,8 +383,8 @@ async def get_incoming_items(
                 "sample_quantity": item.get("sample_quantity", 0) or 0,
                 "original_order_quantity": item.get("quantity", 0),
                 "tolerance": tolerance,
-                "customer_id": order.get("customer_id"),
-                "customer_name": order.get("customer_name"),
+                "customer_id": herkunft["customer_id"],
+                "customer_name": herkunft["customer_name"],
                 "customer_email": customer_email,
                 "customer_contact": customer_contact,
                 "delivery_week": o_week,
@@ -571,12 +593,18 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
         })
 
         if not existing_packing:
-            quote_id = order.get("sales_quote_id") or order.get("quote_id")
+            # Kunde, Angebot und Laufzettel **der Position** - in einer
+            # Sammelbestellung die ihrer Quelle (seit 2026-11-26, CLAUDE.md
+            # 5.1c). Vorher lief die Ware aller Kunden unter dem ersten, mit
+            # dessen Etiketten und Palette; eine Lager-Nachbestellung kam nie
+            # im Lagerbestand an.
+            herkunft = await quelle_der_bestellposition(db, order, item)
+            quote_id = herkunft["quote_id"]
             running_sheet = None
             if quote_id:
                 running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
 
-            customer = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})
+            customer = await db.customers.find_one({"id": herkunft["customer_id"]}, {"_id": 0})
             # Über die Bestellung, sonst über das Angebot: eine direkt aus dem
             # Angebot erzeugte AB trägt keine `purchase_order_id` und bliebe
             # sonst unsichtbar (`helpers/confirmations.py`). Je Position: in
@@ -608,9 +636,9 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
                 "confirmation_number": confirmation.get("confirmation_number") if confirmation else None,
                 "running_sheet_id": running_sheet.get("id") if running_sheet else None,
                 "quote_id": quote_id,
-                "customer_id": order.get("customer_id"),
+                "customer_id": herkunft["customer_id"],
                 "customer_number": customer.get("customer_number") if customer else None,
-                "customer_name": order.get("customer_name"),
+                "customer_name": herkunft["customer_name"],
                 "article_id": item.get("article_id"),
                 "article_name": item.get("article_name"),
                 "variant_id": item.get("variant_id"),
@@ -940,9 +968,13 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     # belegt das Feld mit `customer_email` vor (CLAUDE.md 5.5). Der Lieferant
     # steht deshalb bewusst nicht in der Positivliste: was er von einer
     # Unterlieferung erfaehrt, entscheidet der Einkauf ueber die Bestellung,
-    # nicht der Wareneingang ueber diesen Endpunkt.
+    # nicht der Wareneingang ueber diesen Endpunkt. Der Kunde ist der **der
+    # Position** - in einer Sammelbestellung der ihrer Quelle (seit
+    # 2026-11-26, CLAUDE.md 5.5): jeder betroffene Kunde bekommt seine Mail.
+    kunde_der_position = (await quelle_der_bestellposition(
+        db, order, (order.get("items") or [])[idx]))["customer_id"]
     herkunft = await pruefe_empfaenger(
-        db, to_email, current_user, kunden_ids=(order.get("customer_id"),))
+        db, to_email, current_user, kunden_ids=(kunde_der_position,))
 
     # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94). Der
     # Schluessel traegt die Position: zwei Abweichungen derselben Bestellung
@@ -980,7 +1012,7 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
         db, absender=absender, belegart="purchase_order", beleg_id=order_id,
         belegnummer=order.get("order_number"), empfaenger=to_email,
         herkunft=herkunft, betreff=subject, anhaenge=None,
-        nutzer_id=current_user.id, kunde_id=order.get("customer_id"))
+        nutzer_id=current_user.id, kunde_id=kunde_der_position)
     await db.purchase_orders.update_one(
         {"id": order_id},
         {"$set": {
@@ -1036,7 +1068,13 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
     # Altbestand ohne Nummer zieht hier eine - nach allen Pruefungen, damit
     # eine Absage keine Luecke hinterlaesst - und traegt sie bedingt an der
     # Ursprungsbestellung nach.
-    project_number = await projektnummer_der_anfrage(db, order, sammlung="purchase_orders")
+    # **Kunde und Auftrag der Position** (seit 2026-11-26, Entscheidung des
+    # Betreibers): in einer Sammelbestellung die ihrer Quelle. Vorher wurde
+    # die Nachproduktion einer B-Position eine Bestellung von A mit A's
+    # Angebot - und haengte sich beim "Bestellt" an A's AB.
+    herkunft = await quelle_der_bestellposition(db, order, original_item)
+    project_number = await projektnummer_der_anfrage(db, herkunft["bestellung"],
+                                                     sammlung="purchase_orders")
 
     # Die Ursprungsposition ohne ihren Wareneingang (Teillieferungen,
     # Ist-Menge, Muster, an die Logistik, Abweichungsmail): bis 2026-10-21
@@ -1049,6 +1087,10 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
     reorder_item = {**ohne_wareneingang(original_item), "id": str(uuid.uuid4()),
                     "quantity": reorder_qty, "cliche_costs": None,
                     "cliche_ek_pruefen": None}
+    # Keine Sammelposition mehr: die Nachproduktion ist eine Bestellung ihres
+    # Kunden, ohne Quellverweis.
+    for feld in ("source_order_number", "source_customer_id", "source_customer_name"):
+        reorder_item.pop(feld, None)
     # Betrag aus dem **Einkaufspreis** je 1.000 wie bei jedem Erzeuger einer
     # Bestellung (CLAUDE.md 5.5, 5.5g). Bis 2026-10-21 stand hier
     # `unit_price` - der VK je Stueck.
@@ -1060,10 +1102,11 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
         "order_number": new_order_number,
         "parent_order_number": original_order_number,
         "project_number": project_number,
-        "sales_quote_id": order.get("sales_quote_id"),
-        "quote_number": order.get("quote_number"),
-        "customer_id": order.get("customer_id"),
-        "customer_name": order.get("customer_name"),
+        "sales_quote_id": herkunft["quote_id"],
+        "quote_number": (herkunft["bestellung"].get("quote_number")
+                         if herkunft["quote_id"] else None),
+        "customer_id": herkunft["customer_id"],
+        "customer_name": herkunft["customer_name"],
         "supplier_id": order.get("supplier_id"),
         "supplier_name": order.get("supplier_name"),
         "folder_id": order.get("folder_id"),

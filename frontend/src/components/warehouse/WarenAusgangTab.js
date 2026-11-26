@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { useToast } from '../../hooks/use-toast';
 import { openPdfInNewTab } from '../../utils/downloadFile';
+import GemischteKunden from '../logistics/freight/GemischteKundenBadge';
 
 const STATUS_FLOW = ['packed', 'labeled', 'ready', 'picked_up'];
 
@@ -338,7 +339,7 @@ const WarenAusgangTab = ({ apiClient }) => {
                       <p className="text-xs text-gray-400">{item.order_number || '-'}</p>
                     </div>
                     <div>
-                      <p className="font-medium text-gray-800">{item.customer_name || '-'}</p>
+                      <p className="font-medium text-gray-800">{item.customer_name || '-'}<GemischteKunden fracht={item} /></p>
                       <p className="text-xs text-gray-400">{item.carrier || '-'}</p>
                     </div>
                     <div className="text-xs text-gray-600">
