@@ -190,10 +190,20 @@ def test_gruppe_c_ohne_verkaufspreis_alle_wege():
          "items": [{"position_number": 1, "quantity": 1000, "price_per_1000": 0}]},
     ]
     abs_ = [{"id": "cab", "confirmation_number": "AB-2026-00030", "status": "confirmed",
-             "customer_id": "k1", "items": [{"position_number": 1, "quantity": 1000, "price_per_1000": 0}]}]
+             "customer_id": "k1", "items": [{"position_number": 1, "quantity": 1000, "price_per_1000": 0}]},
+            # Ans eigene Lager (Nachbestellung, "Bestellt"): ohne Verkaufspreis
+            # ist dort richtig und kein Fund (seit 2026-12-03).
+            {"id": "clager", "confirmation_number": "AB-2026-00031", "status": "confirmed",
+             "customer_id": "lager", "sales_quote_id": "c6",
+             "items": [{"position_number": 1, "quantity": 1000, "price_per_1000": 0}]}]
+    angebote.append(
+        {"id": "c6", "quote_number": "ANG-25", "status": "ordered", "customer_id": "lager",
+         "items": [{"position_number": 1, "quantity": 1000, "price_per_1000": 0}]})
 
     async def ablauf(db):
         await db.customers.insert_many(copy.deepcopy(KUNDEN))
+        await db.customers.insert_one({"id": "lager", "customer_number": "LAGER",
+                                       "company": "Eigenes Lager", "is_internal_warehouse": True})
         await db.sales_quotes.insert_many(copy.deepcopy(angebote))
         await db.order_confirmations.insert_many(copy.deepcopy(abs_))
         vorher = await _stand(db)

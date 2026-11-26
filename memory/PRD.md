@@ -52,6 +52,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Overlays der Dialoge beginnen nicht mehr 24 px zu tief – 2026-12-03
 - Dashboards je Bereich: Überblick, Verkauf, Einkauf, Buchhaltung, Lager & Logistik – 2026-12-02
 - Demodaten: vorführbarer Bestand über Skript und DB-Reset, an main angeglichen (Preis je Kombination, Freigabe, Klischee-EK, AB je Angebot) – 2026-12-03
+- Prüfskripte: Lager-Belege ohne Fund, Frei Haus in der Anleitung – 2026-12-03
 
 ## November 2026
 
