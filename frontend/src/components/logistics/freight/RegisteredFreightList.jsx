@@ -2,6 +2,7 @@ import React from 'react';
 import { ChevronDown, ChevronRight, FileUp, CheckCircle2, FileText, Edit2, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { STATUS_COLORS } from './constants';
+import GemischteKunden from './GemischteKundenBadge';
 
 export const RegisteredFreightList = ({
   items, expandedIds, onToggleExpand,
@@ -16,7 +17,10 @@ export const RegisteredFreightList = ({
           <div className="flex-1 grid grid-cols-10 gap-2 text-sm items-center">
             <span className="font-mono text-xs font-medium">{f.freight_number || '-'}</span>
             <span className="truncate">{f.carrier || '-'}</span>
-            <span className="truncate">{f.customer_name || '-'}</span>
+            <span className="min-w-0">
+              <span className="block truncate">{f.customer_name || '-'}</span>
+              <GemischteKunden fracht={f} className="inline-block mt-0.5" />
+            </span>
             <span>{f.pickup_date ? new Date(f.pickup_date).toLocaleDateString('de-DE') : '-'}</span>
             <span className="truncate text-xs">{[f.delivery_zip, f.delivery_city].filter(Boolean).join(' ') || '-'}</span>
             <span className="text-center text-xs">

@@ -290,7 +290,12 @@ class RegisteredFreight(BaseModel):
     customer_id: Optional[str] = None
     customer_name: Optional[str] = None
     order_number: Optional[str] = None
-    
+    #: Ware mehrerer Kunden in dieser Fracht (seit 2026-11-26, CLAUDE.md
+    #: 5.1c): die Klartextnamen aller Kunden der Positionen und der Fracht,
+    #: sonst ``None``. Nur ein Hinweis - Lieferschein und Rechnung gehen an
+    #: den Kunden der Fracht.
+    mixed_customers: Optional[List[str]] = None
+
     # Dokumente
     documents: List[FreightDocument] = []
     

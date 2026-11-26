@@ -206,6 +206,8 @@ from .confirmations import (  # noqa: F401
     ab_zur_verpackung,
 )
 
+from .sammelbestellung import quelle_der_bestellposition  # noqa: F401
+
 from .mail_result import assert_mail_versendet  # noqa: F401
 
 from .suche import MAX_SUCHLAENGE, praefix_muster, suchmuster  # noqa: F401

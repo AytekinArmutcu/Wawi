@@ -623,7 +623,10 @@ const WarenEingangTab = ({ apiClient }) => {
                 {sort.sorted.map((group) => {
                   const isMulti = group.length > 1;
                   const orderNum = group[0].order_number;
-                  const custName = group[0].customer_name;
+                  // Eine Sammelbestellung kann Ware mehrerer Kunden tragen
+                  // (CLAUDE.md §5.1c): dann alle im Gruppenkopf, je Zeile der
+                  // eigene darunter.
+                  const custName = [...new Set(group.map((i) => i.customer_name).filter(Boolean))].join(', ');
                   const eligibleForSend = group.filter(i => !i.sent_to_logistics && i.delivered_quantity > 0);
                   const allSent = group.every(i => i.sent_to_logistics);
                   return (

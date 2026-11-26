@@ -3,6 +3,7 @@ import { Truck } from 'lucide-react';
 import apiClient from '../../utils/apiClient';
 import TransportCalculatorModal from '../sales/quote/TransportCalculatorModal';
 import { useConfirm } from '../../hooks/useConfirm';
+import { gemischteFrachtFrage } from './freight/gemischteKunden';
 
 import {
   EURO_PALLET_HEIGHT,
@@ -223,6 +224,13 @@ const FreightTab = ({ toast }) => {
   };
 
   const saveFreight = async () => {
+    // Ware mehrerer Kunden: eine Rückfrage, keine Sperre (CLAUDE.md §5.1c).
+    if (!editingId) {
+      const positionen = pendingItems.filter((i) => prefillItemIds.includes(i.id));
+      const frage = gemischteFrachtFrage(positionen,
+        { customer_id: form.customer_id, customer_name: form.customer_name });
+      if (frage && !(await confirm(frage))) return;
+    }
     const payload = {
       ...form,
       palette_width: form.palette_width ? parseFloat(form.palette_width) : null,

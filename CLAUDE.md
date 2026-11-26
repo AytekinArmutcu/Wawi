@@ -703,6 +703,49 @@ Sammelbestellung darf bewusst die Ware mehrerer Kunden bündeln), hier der
 **Kunde**. Ein Angebot geht an genau eine Adresse; wären mehrere Kunden erlaubt,
 hingen die Positionsanhänge (Druckdaten, §5.9) zudem an fremden Kundenablagen.
 
+**Sammelbestellung: Kunde je Position** (seit 2026-11-26, Entscheidung des
+Betreibers). Der Kopf einer Sammelbestellung trägt Kunde, Angebot und
+Projektnummer der **ersten** Quelle (`combine_purchase_orders`). Bis dahin
+lasen Wareneingang, „an die Logistik geben“, Muster, Abweichungs-Mail und
+Nachproduktion daraus: die Ware aller Kunden lief unter dem ersten – auf
+Pickliste, Lieferschein und Rechnung, mit dessen Etiketten, Palettentyp und
+KW-Wunsch –, und eine Lager-Nachbestellung kam nie im Lagerbestand an.
+
+- **Die eine Stelle:** `helpers/sammelbestellung.quelle_der_bestellposition(db,
+  order, item, cache)` liefert Kunde, Angebot, Projektnummer und die
+  Quellbestellung einer Position (über `source_order_number`); ohne
+  Sammelbestellung den Kopf. Fehlt die Quellbestellung (Bestand), gilt
+  `source_customer_id`/`_name` der Position, sonst der Kopf – nie ein Abbruch.
+- **Genutzt von:** `warehouse.get_incoming_items` (Kunde, Kontakt und
+  E-Mail der Abweichungs-Mail, KW-Wunsch je Zeile; der Gruppenkopf nennt alle
+  Kunden der Bestellung), `warehouse.send_to_logistics` und
+  `logistics.create_packing_items_from_order` (Kunde, Angebot, Laufzettel,
+  neutrale Etiketten, Palettentyp, KW-Wunsch der Verpackungsposition – eine
+  Position der Lager-Quelle steht damit im Lagerbestand, §5.5a), Muster aus
+  dem Wareneingang (`samples.create_sample_from_incoming`; aus der
+  Kommissionierung zählt der Kunde der Verpackungsposition),
+  Abweichungs-Mail (§5.5) und Nachproduktion (`warehouse.create_reorder`:
+  Kunde, Angebot und Projektnummer der Quelle, die Position ohne `source_*` –
+  „Bestellt“ hängt sie an die AB ihres Angebots).
+- **Unverändert:** Produktionsplan (eine Zeile je Sammelbestellung),
+  Projektnummer und Kopf der Sammelbestellung.
+- **Folge für die Bedienung:** „Palette gruppieren“ in Pickliste und
+  Kommissionierung lässt nur Positionen **eines** Kunden zu (die Regel gab es
+  schon, sie griff bei Sammelbestellungen bisher nie). Eine Fracht braucht keine
+  Gruppe – einzelne Positionen lassen sich anmelden.
+- **Gemischte Fracht: Hinweis, keine Sperre.** `POST /registered-freight`
+  nimmt Positionen mehrerer Kunden an; die Fracht trägt dann
+  `mixed_customers` (Klartextnamen, Lager-Kunde zählt mit; gespeichert und in
+  der Antwort). Lieferschein und Rechnungen gehen an den Kunden der
+  Fracht. „Fracht anmelden“ fragt vorher nach
+  (`logistics/freight/gemischteKunden.gemischteFrachtFrage` über `useConfirm`);
+  Frachtliste und Warenausgang zeigen „Mehrere Kunden“ (`GemischteKundenBadge`).
+- **Bestand:** keine Reparatur. `python -m scripts.pruefe_sammelbestellung_kunden`
+  (liest nur) nennt Verpackungspositionen mit falschem Kunden samt Fracht,
+  Lieferschein und Rechnung.
+- Tests: `tests/test_sammelbestellung_kunde_je_position.py`, Vitest
+  `logistics/freight/gemischteKunden.test.js`.
+
 | | Sammelbestellung | Sammelangebot |
 |---|---|---|
 | gemeinsamer Nenner | Lieferant | **Kunde** |
@@ -1085,6 +1128,11 @@ Grenze und Prozente stehen seit 2026-10-21 in `utils/mengentoleranz`
 (`GRENZE`, `UNTER_GRENZE`, `AB_GRENZE`): dieselben Zahlen sagt die AB dem
 Kunden als „Mengentoleranzen“ zu (§5.5h). Gespiegelt, nicht daran
 angebunden, ist die Anzeige im Wareneingang (`WarenEingangTab.js`).
+
+**Jeder Kunde seine Abweichungs-Mail** (seit 2026-11-26, §5.1c): die
+Empfängerprüfung und das Protokoll nehmen den Kunden **der Position** – in
+einer Sammelbestellung den ihrer Quelle, nicht den des Kopfes; die
+Wareneingangsliste belegt Kontakt und E-Mail je Zeile damit vor.
 
 **Die Kunden-Mail baut der Server** (seit 2026-09-24, AUDIT.md #73). Der
 Dialog (`warehouse/deviation/DeviationEmailModal`) schickt nur Textteile —
@@ -1887,8 +1935,8 @@ Drei Stellen schreiben nach `order_confirmations`:
   fände der Wareneingang für die zweite keine. Eine Sammelbestellung **nur** aus Quellen ohne Angebot:
   eine AB an der Sammelbestellung, wie bisher. Vorher entstand **eine** AB
   über das erste Angebot mit den Positionen aller Kunden.
-  **Offen:** die Verpackungspositionen einer Sammelbestellung tragen weiter den
-  Kunden des Kopfs (der ersten Quelle) – das ist älter und eine eigene Frage.
+  **Jede Position bekommt ihren Kunden** (seit 2026-11-26, Entscheidung des
+  Betreibers): siehe §5.1c „Sammelbestellung: Kunde je Position“.
 - **Bestand** bleibt: Angebote, die schon zwei ABs haben (je Bestellung eine),
   werden nicht zusammengeführt – verschickte Belege ändern sich nicht. Jede
   Bestellung findet ihre alte AB zuerst; ein weiteres „Bestellt“ (etwa eine
