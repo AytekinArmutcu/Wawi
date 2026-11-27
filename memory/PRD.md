@@ -86,6 +86,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Meterware: Breite ohne Länge – 2026-11-26
 - Alternativen in der Zeile der Hauptauswahl – 2026-11-27
 - Freigabe einer Alternative: eine Regel für die Preiszeile – 2026-11-27
+- Verkaufsanfrage: Kopfblock fünfspaltig mit Kundenreferenz – 2026-11-27
 
 ## Oktober 2026
 
