@@ -1062,8 +1062,38 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
 - `utils/weight.py` — Formel-Parser mit **AST-basiertem Safe-Evaluator** (kein `eval`!),
   Variablen-Mapping DE→Feldname, Materialdichte aus Geschäftsregeln, µm→mm-Umrechnung.
   Die Logik ist in `InquiryFormHelpers.js::calculateWeight` gespiegelt.
-- `utils/pricing.py` — `calculate_item_total`: vor Freigabe Basis-Variante,
-  nach Freigabe die per `selected_quantity` gewählte Variante.
+- `utils/pricing.py` — `calculate_item_total`: vor Freigabe die Basiszeile,
+  nach Freigabe die gewählte Preiszeile (nächster Punkt).
+- **Welche Preiszeile gilt, steht in `utils/preiszeilen.gewaehlte_zeile`**
+  (seit 2026-11-27, Spiegel `frontend/src/utils/preiszeilen.js`).
+  Preiszeilen sind die `variants` einer Position (je Material und Menge).
+  - Ohne Freigabe die Basiszeile (`is_base`, sonst die erste).
+  - Mit Freigabe unter den Zeilen der Menge `selected_quantity` (als Zahl
+    verglichen, `"20000"` = 20000) zuerst die mit dem `material_schluessel`
+    der Position (Name, Stärke als Zahl, Verbund; ohne Optik), sonst die mit
+    gleichem Materialnamen, sonst die erste der Menge. Darin zählt passender
+    Druck vor anderem; eine Zeile ohne Druckfelder passt immer (heute tragen
+    Zeilen keinen Druck). Keine Zeile der Menge: `None`.
+  - Das geht, weil `ApprovalModal` die gewählte Alternative in die
+    Hauptfelder der Position schreibt.
+  - Daran hängen `calculate_item_total` (Rückfall wie bisher: ohne Zeile der
+    Menge die erste), `selected_variant` (nur noch Name, damit AB-PDF,
+    Rechnung, Laufzettel, `ohne_verkaufspreis`), die Zeile in
+    `convert-to-purchase-order` (Lieferant, EK, Lieferzeit), `total_price`
+    der AB-Position (`ab_anlage.ab_positionen` über `invoice_position_price`),
+    `lieferzeit_der_variante` (nur der Schlüssel), im Browser
+    `calcItemTotalFromVariants`, `gewaehlteVariante`, `getApprovedPrice` im
+    Laufzettel-Dialog (ohne EK-Rückfall) und die grüne Markierung in
+    `QuoteVariantsSection` (nur noch an dieser einen Zeile).
+  - **Nicht** daran: Frei-Haus-Warenwert und Transportkombinationen
+    (`virtuelle_positionen`, erste Zeile je Menge).
+  - Anlass: nach Freigabe einer Material-Alternative rechneten Angebots- und
+    AB-Summe mit der ersten Zeile der Menge (1.800 statt 1.400 €), bei
+    gleichem Material mit anderer Stärke gingen auch Rechnung und Bestellung
+    an Lieferant und EK der Hauptzeile. Altbestand (gespeicherte AB-Summen,
+    Rechnungen, Bestellungen) listet `scripts/pruefe_freigabe_zeilen.py`.
+  - Tests: `tests/test_preiszeilen_gespiegelt.py` (beide Seiten über Node),
+    `tests/test_freigabe_preiszeile.py` (Kette über die API).
 - **`utils/pricing.effective_quantity` ist die einzige Wahrheit zur Menge**:
   `selected_quantity`, sonst `quantity`. Die Freigabe legt die gewählte
   Staffelmenge in `selected_quantity`; `quantity` bleibt die **angebotene**
@@ -1073,7 +1103,8 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
   Menge (die angebotene klein darunter, wenn sie abweicht). **Markiert** wird
   die Freigabe genau an *einer* Stelle: grün bei den Staffelmengen-Chips bzw.
   in der Spalte „Menge" der Artikeltabelle (`QuoteVariantsSection`, Prop
-  `selectedQuantity`) — zweimal dasselbe Badge las sich wie zwei Aussagen.
+  `selectedQuantity`, seit 2026-11-27 nur an der gewählten Zeile) — zweimal
+  dasselbe Badge las sich wie zwei Aussagen.
   Ohne diese Markierung stand die Auswahl nirgends am Beleg, während Bestellung
   und AB längst mit der anderen Zahl rechneten.
 - **Klischeekosten** (`cliche_costs` je Position) sind der Grundbetrag **je Klischee**.
@@ -6247,6 +6278,9 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   `stueckzahl`, `angebotsmengen` ↔ `sales/quote/transportKombinationen.js`
   `auftragWarenwert`/`auftragFreiHaus` …, §5.6b; hier ist **Python die
   Vorlage**, `tests/test_fracht_nach_summe.py` über Node)
+  und die Wahl der Preiszeile (`utils/preiszeilen.py` ↔
+  `frontend/src/utils/preiszeilen.js`, §5.4; **Python die Vorlage**,
+  `tests/test_preiszeilen_gespiegelt.py` über Node)
   existieren doppelt. Änderungen immer beidseitig.
 - **Zahlen an die Make-Webhooks gehen als Text mit Komma** (seit
   2026-09-28): „12,5“ statt 12.5. Preiskalkulation über

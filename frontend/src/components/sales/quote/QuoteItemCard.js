@@ -15,6 +15,7 @@ import { taxFactorFromDocument } from '../../../utils/taxRate';
 import { zusatzmasse, hatMaterial, hatDruck, hatLaenge } from '../../shared/articleFields';
 import { staffelnOhnePreis } from './pdfStaffeln';
 import { ohneVerkaufspreis } from './verkaufspreis';
+import { gewaehlteZeile } from '../../../utils/preiszeilen';
 
 const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories, freiHausSchwelle, articles = [], lieferantenNotiz = false, pdfHinweis = false }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -632,6 +633,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
               <QuoteVariantsSection
                 freiHausSchwelle={freiHausSchwelle}
                 variants={editForm.items?.[index]?.variants || item.variants}
+                position={editForm.items?.[index] || item}
                 index={index}
                 quote={quote}
                 quoteId={quoteId}
@@ -682,6 +684,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
               <QuoteVariantsSection
                 freiHausSchwelle={freiHausSchwelle}
                 variants={item.variants}
+                position={item}
                 index={index}
                 quote={quote}
                 quoteId={quoteId}
@@ -728,7 +731,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
  * nie erreicht wird und alle Änderungen über `setEditForm` in den Formular-State
  * laufen.
  */
-export const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint, colorCountOptions, selectedQuantity = null, taxFactor = null, freiHausSchwelle }) => {
+export const QuoteVariantsSection = ({ variants, position = null, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint, colorCountOptions, selectedQuantity = null, taxFactor = null, freiHausSchwelle }) => {
   const [expandedVariant, setExpandedVariant] = useState(null);
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
 
@@ -804,6 +807,14 @@ export const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClien
 
   const hasSupplierTimes = variants.some(v => v.supplier_delivery_time_min || v.supplier_delivery_time_max);
 
+  // Nach der Freigabe gilt genau **eine** Zeile – dieselbe wie Summe, AB und
+  // Rechnung (`utils/preiszeilen.gewaehlteZeile`: Menge, dann Material der
+  // Position mit Stärke und Verbund). Bis 2026-11-27 war jede Zeile mit der
+  // Menge grün, bei einer Material-Alternative also zwei.
+  const freigegebeneZeile = selectedQuantity != null
+    ? gewaehlteZeile({ ...(position || {}), variants, selected_quantity: selectedQuantity })
+    : null;
+
   return (
     <div className="mt-3 border-t pt-3" data-testid={`quote-variants-section-${index}`}>
       <h5 className="font-semibold text-gray-900 mb-3 text-sm">Artikel ({variants.length})</h5>
@@ -840,7 +851,7 @@ export const QuoteVariantsSection = ({ variants, index, quote, quoteId, apiClien
                     {/* Nach der Freigabe zählt genau diese Menge — sie steht in
                         `selected_quantity` der Position, nicht am Artikel. */}
                     <td className="px-3 py-2 font-medium">
-                      {selectedQuantity != null && Number(v.quantity) === Number(selectedQuantity) ? (
+                      {freigegebeneZeile && v === freigegebeneZeile ? (
                         <span
                           className="bg-green-100 border border-green-400 text-green-800 rounded px-2 py-0.5 inline-flex items-center gap-1.5"
                           data-testid={`quote-variant-selected-${index}-${vi}`}

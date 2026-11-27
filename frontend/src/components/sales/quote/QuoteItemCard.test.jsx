@@ -110,3 +110,36 @@ describe('QuoteItemCard – Hinweis auf Staffeln ohne VK', () => {
     expect(screen.queryByTestId('quote-pdf-ohne-preis-0')).toBeNull();
   });
 });
+
+// Freigabe einer Material-Alternative (2026-11-27, CLAUDE.md §5.4): grün ist
+// nur die Zeile, die gilt (`utils/preiszeilen.gewaehlteZeile`), nicht jede
+// Zeile mit der freigegebenen Menge.
+describe('QuoteItemCard – freigegebene Preiszeile', () => {
+  const zeile = (material_thickness, quantity, vk, is_base = false) => ({
+    material: 'ldpe', material_thickness, quantity, selected_vk_per_1000: vk, is_base,
+    label: `LDPE ${material_thickness} – ${quantity}`,
+  });
+  const ZEILEN = [zeile(50, 10000, 100, true), zeile(50, 20000, 90), zeile(30, 10000, 85), zeile(30, 20000, 75)];
+  // So steht die Position nach der Freigabe: die Alternative LDPE 30 in den Hauptfeldern.
+  const FREIGEGEBEN = { ...POSITION, material: 'ldpe', material_thickness: 30,
+    selected_quantity: 20000, approved: true, variants: ZEILEN };
+
+  it('markiert nur die Zeile der gewählten Stärke', () => {
+    zeigen({ item: FREIGEGEBEN, editing: false, quote: { status: 'approved' } });
+    expect(screen.getByTestId('quote-variant-selected-0-3')).toHaveTextContent('freigegeben');
+    expect(screen.queryByTestId('quote-variant-selected-0-1')).toBeNull();
+    expect(screen.queryByTestId('quote-variant-selected-0-0')).toBeNull();
+  });
+
+  it('auch im Bearbeiten-Modus nach dem Formular', () => {
+    zeigen({ item: FREIGEGEBEN, editItem: FREIGEGEBEN, editing: true, quote: { status: 'approved' },
+      editForm: { items: [FREIGEGEBEN] } });
+    expect(screen.getByTestId('quote-variant-selected-0-3')).toBeInTheDocument();
+    expect(screen.queryByTestId('quote-variant-selected-0-1')).toBeNull();
+  });
+
+  it('ohne Freigabe ist keine Zeile markiert', () => {
+    zeigen({ item: { ...FREIGEGEBEN, selected_quantity: null }, editing: false });
+    expect(screen.queryByText('freigegeben')).toBeNull();
+  });
+});

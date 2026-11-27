@@ -5,6 +5,8 @@ Used by sales routes and PDF service to avoid duplicated pricing logic.
 import math
 import re
 
+from .preiszeilen import basiszeile, gewaehlte_zeile
+
 
 # ---------------------------------------------------------------------------
 # Klischeekosten
@@ -73,10 +75,15 @@ def effective_quantity(item: dict) -> int:
 
 def calculate_item_total(item: dict, quote_status: str = None) -> float:
     """Calculate total_price for a quote/order item, considering variants and approval status.
-    
+
     For quotes with variants:
-    - Before approval (draft/sent): Use Basis variant (first) only
-    - After approval (approved/ordered): Use selected variant only (by selected_quantity)
+    - Before approval (draft/sent): die Basiszeile (``is_base``, sonst die erste)
+    - After approval (approved/ordered): die gewaehlte Zeile
+      (`utils.preiszeilen.gewaehlte_zeile`: Menge, dann Material mit Staerke
+      und Verbund). Bis 2026-11-27 galt die **erste** Zeile der Menge - nach
+      der Freigabe einer Material-Alternative also das Hauptmaterial.
+      Gibt es zur freigegebenen Menge keine Zeile, rechnet die Summe wie
+      bisher mit der ersten Zeile weiter.
     """
     if item.get("approved") is False:
         return 0.0
@@ -86,14 +93,14 @@ def calculate_item_total(item: dict, quote_status: str = None) -> float:
     variants = item.get("variants", [])
     if variants:
         is_approved = quote_status in ("approved", "ordered")
-        
+
         if is_approved and selected_qty:
-            # Nach Freigabe: nur ausgewählte Variante (selected_quantity)
-            target_variant = next((v for v in variants if v.get("quantity") == selected_qty), variants[0])
+            # Nach Freigabe: die gewaehlte Zeile (Rueckfall: erste Zeile)
+            target_variant = gewaehlte_zeile(item) or variants[0]
         else:
-            # Vor Freigabe: Basis-Variante (erste)
-            target_variant = variants[0]
-        
+            # Vor Freigabe: Basiszeile
+            target_variant = basiszeile(variants) or variants[0]
+
         vk = float(target_variant.get("selected_vk_per_1000") or 0)
         qty = float(target_variant.get("quantity") or 0)
         if vk and qty:
@@ -135,42 +142,15 @@ def calculate_item_total(item: dict, quote_status: str = None) -> float:
 def selected_variant(item: dict) -> dict | None:
     """Die Variante, die verkauft wurde — oder ``None`` ohne Varianten.
 
-    Gesucht wird ueber ``selected_quantity`` (die Freigabe). Tragen mehrere
-    Varianten dieselbe Menge, gewinnt die, deren Spezifikation zur Position
-    passt — dieselbe Auswahl wie in ``sales.py::convert-to-purchase-order``,
-    damit Bestellung und Rechnung nicht verschiedene Varianten meinen.
-
-    Ohne Freigabe gilt die Basisvariante. Das ist derselbe Wert, den
-    ``build_quote_item`` ins flache ``price_per_1000`` spiegelt — hier hilft er
-    nur dort, wo die Spiegelung leer geblieben ist.
+    Seit 2026-11-27 nur noch der alte Name fuer
+    `utils.preiszeilen.gewaehlte_zeile` - die eine Regel, nach der auch
+    Summe (:func:`calculate_item_total`), Bestellung
+    (``sales.py::convert-to-purchase-order``) und Laufzettel die Zeile
+    waehlen: ohne Freigabe die Basiszeile, sonst die Zeile der freigegebenen
+    Menge mit dem Material der Position (Staerke und Verbund eingeschlossen),
+    ``None``, wenn es zur Menge keine Zeile gibt.
     """
-    variants = [v for v in (item.get("variants") or []) if isinstance(v, dict)]
-    if not variants:
-        return None
-
-    selected = item.get("selected_quantity")
-    if selected in (None, ""):
-        return next((v for v in variants if v.get("is_base")), variants[0])
-    try:
-        selected = int(selected)
-    except (TypeError, ValueError):
-        return next((v for v in variants if v.get("is_base")), variants[0])
-
-    passend = [v for v in variants if v.get("quantity") == selected]
-    if not passend:
-        return None
-    if len(passend) == 1:
-        return passend[0]
-
-    def punkte(variant: dict) -> int:
-        treffer = 0
-        for feld in ("material", "print_sides", "color_count"):
-            wert = item.get(feld)
-            if wert and variant.get(feld) == wert:
-                treffer += 1
-        return treffer
-
-    return max(passend, key=punkte)
+    return gewaehlte_zeile(item)
 
 
 def approved_price_per_1000(source: dict) -> float:
