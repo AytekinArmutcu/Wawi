@@ -2,7 +2,6 @@ import { masseText } from '../../shared/masse';
 import React from 'react';
 import { Package } from 'lucide-react';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
-import AlternativesDisplay from '../../shared/AlternativesDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import { generateVariants } from '../../purchase/inquiry/VariantsTable';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
@@ -142,7 +141,7 @@ const SpecSection = ({ item, resolveProperty, apiClient }) => {
     <div className="border-t pt-4">
       <h4 className="font-semibold text-gray-900 mb-3">Produktspezifikation</h4>
       <div className="bg-gray-50 rounded-lg p-3">
-        <ProductSpecDisplay item={item} resolveProperty={resolveProperty}  emptyMessage="Keine Spezifikationen" />
+        <ProductSpecDisplay item={item} resolveProperty={resolveProperty} mitAlternativen emptyMessage="Keine Spezifikationen" />
       </div>
 
       <TemplateValuesDisplay
@@ -151,9 +150,6 @@ const SpecSection = ({ item, resolveProperty, apiClient }) => {
         templateValues={item.template_values}
         apiClient={apiClient}
       />
-
-      {/* Alternativen */}
-      <AlternativesDisplay item={item} resolveProperty={resolveProperty} />
     </div>
   );
 };

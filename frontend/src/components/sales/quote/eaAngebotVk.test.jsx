@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from 'vitest';
 // „Verkaufspreis/1000“.
 
 vi.mock('../../shared/ProductSpecDisplay', () => ({ default: () => null }));
-vi.mock('../../shared/AlternativesDisplay', () => ({ default: () => null }));
 vi.mock('../../shared/TemplateValuesDisplay', () => ({ default: () => null }));
 vi.mock('../../shared/DynamicFormRenderer', () => ({ default: () => null }));
 vi.mock('../../shared/ClicheCostsDisplay', () => ({ default: () => null }));
