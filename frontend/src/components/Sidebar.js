@@ -18,7 +18,7 @@ import {
   Factory
 } from 'lucide-react';
 import { initialen, nutzerName } from '../utils/sessionUser';
-import { Firmenlogo, useFirmenauftritt } from './shared/firmenauftritt';
+import { Firmenlogo, Markenzeichen, useFirmenauftritt } from './shared/firmenauftritt';
 
 const Sidebar = ({ user, onLogout }) => {
   const location = useLocation();
@@ -26,6 +26,15 @@ const Sidebar = ({ user, onLogout }) => {
   // Name und Logo aus Einstellungen → Unternehmen, sonst das Standardzeichen.
   const { name: firmenname, logo: firmenlogo } = useFirmenauftritt();
   const anzeigename = firmenname || 'Business Central';
+  const einklappKnopf = (
+    <button
+      onClick={() => setCollapsed(!collapsed)}
+      className="p-1.5 rounded-md hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors flex-shrink-0"
+      data-testid="sidebar-toggle"
+    >
+      {collapsed ? <PanelLeft className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
+    </button>
+  );
   const [expandedMenus, setExpandedMenus] = useState({
     verkauf: false,
     einkauf: false,
@@ -115,36 +124,50 @@ const Sidebar = ({ user, onLogout }) => {
   return (
     <div className={`bg-white min-h-screen border-r border-gray-200 flex flex-col transition-all duration-200 ${collapsed ? 'w-16' : 'w-64'}`}>
       {/* Logo */}
-      <div className="p-4 border-b border-gray-200 flex items-center justify-between">
-        {!collapsed && (
-          <div className="flex items-center min-w-0">
+      {!collapsed && firmenlogo ? (
+        // Mit Logo: Logo oben (breite Logos haben Platz), Name darunter.
+        <div className="p-4 border-b border-gray-200">
+          <div className="flex items-start justify-between">
             <Firmenlogo
               logo={firmenlogo}
               alt="Firmenlogo"
-              className="h-8 w-auto max-w-[3rem] flex-shrink-0"
+              className="h-8 w-auto max-w-[180px]"
               fallbackClassName="h-8 w-8 flex-shrink-0"
               data-testid="sidebar-firmenlogo"
             />
-            <div className="ml-2 min-w-0">
-              <h1
-                className="text-base font-semibold text-gray-900 leading-tight truncate"
-                title={anzeigename}
-                data-testid="sidebar-firmenname"
-              >
-                {anzeigename}
-              </h1>
-              <p className="text-xs text-gray-500">Warenwirtschaft</p>
-            </div>
+            {einklappKnopf}
           </div>
-        )}
-        <button
-          onClick={() => setCollapsed(!collapsed)}
-          className="p-1.5 rounded-md hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors flex-shrink-0"
-          data-testid="sidebar-toggle"
-        >
-          {collapsed ? <PanelLeft className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
-        </button>
-      </div>
+          <div className="mt-2 min-w-0">
+            <h1
+              className="text-sm font-semibold text-gray-900 leading-tight line-clamp-2 break-words"
+              title={anzeigename}
+              data-testid="sidebar-firmenname"
+            >
+              {anzeigename}
+            </h1>
+            <p className="text-xs text-gray-500">Warenwirtschaft</p>
+          </div>
+        </div>
+      ) : (
+        <div className="p-4 border-b border-gray-200 flex items-center justify-between">
+          {!collapsed && (
+            <div className="flex items-center min-w-0">
+              <Markenzeichen className="h-8 w-8 flex-shrink-0" data-testid="sidebar-firmenlogo" />
+              <div className="ml-2 min-w-0">
+                <h1
+                  className="text-base font-semibold text-gray-900 leading-tight line-clamp-2 break-words"
+                  title={anzeigename}
+                  data-testid="sidebar-firmenname"
+                >
+                  {anzeigename}
+                </h1>
+                <p className="text-xs text-gray-500">Warenwirtschaft</p>
+              </div>
+            </div>
+          )}
+          {einklappKnopf}
+        </div>
+      )}
 
       {/* Navigation */}
       <nav className="flex-1 px-2 py-4 space-y-0.5 overflow-y-auto">
