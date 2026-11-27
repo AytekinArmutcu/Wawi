@@ -40,6 +40,16 @@ describe('PreiszeilenTabelle', () => {
     expect(block.getByTestId('preiszeile-material-0-1')).toHaveTextContent('hdpe 30 µ');
   });
 
+  // „je 1.000 Stück“ steht einmal in der Überschrift, nicht unter jeder
+  // Mengenspalte (bis 2026-11-27 zweizeilige Spaltenköpfe „10.000 Stk / EK / 1.000“).
+  it('nennt die Preisbasis einmal in der Überschrift, die Spaltenköpfe sind einzeilig', () => {
+    bearbeiten(position());
+    expect(screen.getByTestId('preiszeilen-ueberschrift')).toHaveTextContent('Preise · EK je 1.000 Stück');
+    const koepfe = [...screen.getByTestId('preiszeilen-block-0-0').querySelectorAll('thead th')].map((th) => th.textContent);
+    expect(koepfe.some((t) => t.includes('/ 1.000'))).toBe(false);
+    expect(koepfe).toContain('10.000 Stk');
+  });
+
   it('ein Druck: der Block heißt „Preise“', () => {
     bearbeiten(position({ print_alternatives: [] }));
     expect(screen.getByTestId('preiszeilen-block-kopf-0-0')).toHaveTextContent('Material und Mengen');
@@ -144,7 +154,7 @@ describe('PreiszeilenTabelle – Darstellung und nicht zugeordnete Zeilen', () =
 
   it('Überschrift „Preise“ ohne Zahl, gemeinsame feste Spaltenbreiten in allen Blöcken', () => {
     const { container } = render(<PreiszeilenTabelle position={position()} zeilen={preiszeilenDerPosition(position(), [])} />);
-    expect(screen.getByTestId('variants-section').querySelector('h4')).toHaveTextContent(/^Preise$/);
+    expect(screen.getByTestId('variants-section').querySelector('h4')).toHaveTextContent(/^Preise · EK je 1\.000 Stück$/);
     const tabellen = container.querySelectorAll('table');
     expect(tabellen).toHaveLength(2);
     const breiten = [...tabellen].map((t) => [...t.querySelectorAll('col')].map((c) => c.style.width));

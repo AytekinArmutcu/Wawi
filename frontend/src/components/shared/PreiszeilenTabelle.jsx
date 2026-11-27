@@ -207,7 +207,12 @@ const PreiszeilenTabelle = ({
 
   return (
     <div className="border-t pt-4" data-testid="variants-section">
-      <h4 className="font-semibold text-gray-900 mb-3 text-sm">Preise</h4>
+      {/* Die Angabe „je 1.000 Stück“ steht einmal hier statt unter jeder
+          Mengenspalte (seit 2026-11-27) - die Spaltenköpfe sind einzeilig. */}
+      <h4 className="font-semibold text-gray-900 mb-3 text-sm" data-testid="preiszeilen-ueberschrift">
+        Preise
+        {!vorschau && <span className="font-normal text-gray-500"> · {preisBeschriftung} je 1.000 Stück</span>}
+      </h4>
       <div className="space-y-3">
         {druckBloecke.map((block, b) => {
           const offen = !zu.has(block.schluessel);
@@ -242,7 +247,6 @@ const PreiszeilenTabelle = ({
                         {mengen.map((m) => (
                           <th key={spaltenSchluessel(m)} className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">
                             {mengenText(m)}
-                            {!vorschau && <span className="block font-normal text-gray-400">{preisBeschriftung} / 1.000</span>}
                           </th>
                         ))}
                         {!nurMengen && <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Lieferant</th>}
@@ -430,7 +434,7 @@ const PreiszeilenTabelle = ({
                 <thead>
                   <tr className="bg-white text-left">
                     <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Preiszeile</th>
-                    <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">{preisBeschriftung} / 1.000</th>
+                    <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">{preisBeschriftung}</th>
                     <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Lieferant</th>
                     <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Wochen</th>
                     <th className="px-3 py-2 border-b" />

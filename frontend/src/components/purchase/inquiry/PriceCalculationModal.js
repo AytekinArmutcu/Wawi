@@ -61,9 +61,10 @@ const PriceCalculationModal = ({ selectedItem, initialForm, initialResult, varia
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" style={{maxWidth: '900px', maxHeight: '90vh', overflowY: 'auto'}} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
+        {/* Schließen-Knopf rechts oben: `modal-header` allein setzt ihn unter den Titel. */}
+        <div className="modal-header flex justify-between items-center">
           <h3 className="modal-title flex items-center"><Eye className="h-5 w-5 mr-2 text-blue-600" />Kalkulation - Position {selectedItem?.position_number}</h3>
-          <Button variant="ghost" size="sm" onClick={onClose}><X className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Schließen" data-testid="price-calc-close"><X className="h-4 w-4" /></Button>
         </div>
         <div className="modal-body space-y-4">
           {!hasAnyData && (
