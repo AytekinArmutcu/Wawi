@@ -1,10 +1,11 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Kopf der Seitenleiste (seit 2026-11-27): mit Logo steht das Logo oben und
-// der Firmenname darunter, ohne Logo Zeichen und Name nebeneinander. Ein
-// langer Name wird auf zwei Zeilen begrenzt, nicht auf eine gekürzt.
+// Kopf der Seitenleiste (seit 2026-11-27): mit Logo steht nur das Logo da
+// (Name nur fuer Screenreader und beim Draufzeigen), ohne Logo Zeichen und
+// Name nebeneinander. Ein langer Name wird auf zwei Zeilen begrenzt, nicht
+// auf eine gekürzt.
 
 vi.mock('../utils/apiClient', () => ({ default: { get: vi.fn() } }));
 
@@ -29,19 +30,21 @@ describe('Sidebar – Firmenkopf', () => {
     expect(screen.getByTestId('sidebar-firmenlogo').tagName.toLowerCase()).toBe('svg');
   });
 
-  it('mit Logo: Bild oben, Name darunter auf höchstens zwei Zeilen', async () => {
+  it('mit Logo: nur das Bild, der Name steht nicht sichtbar daneben', async () => {
     const lang = 'Musterfolien Verpackungen und Folienhandel GmbH & Co. KG';
     await zeigen({ company_name: lang, logo_data: LOGO });
-    const name = await screen.findByText(lang);
-    expect(name).toHaveAttribute('title', lang);
-    expect(name.className).toContain('line-clamp-2');
-    expect(name.className).not.toContain('truncate');
+    // Erst nach dem Laden steht das Bild da, vorher das Zeichen.
+    await waitFor(() => expect(screen.getByTestId('sidebar-firmenlogo').tagName.toLowerCase()).toBe('img'));
     const bild = screen.getByTestId('sidebar-firmenlogo');
-    expect(bild.tagName.toLowerCase()).toBe('img');
     expect(bild).toHaveAttribute('src', LOGO);
-    // Das Logo steht in einer eigenen Zeile mit dem Einklapp-Knopf, nicht neben dem Namen.
+    expect(bild).toHaveAttribute('alt', lang);
+    expect(bild).toHaveAttribute('title', lang);
+    const name = screen.getByTestId('sidebar-firmenname');
+    expect(name).toHaveTextContent(lang);
+    expect(name.className).toContain('sr-only');
+    expect(screen.getByText('Warenwirtschaft')).toBeInTheDocument();
+    // Logo und Einklapp-Knopf stehen in einer Zeile.
     expect(bild.parentElement).toContainElement(screen.getByTestId('sidebar-toggle'));
-    expect(bild.parentElement).not.toContainElement(name);
   });
 
   it('ohne Logo, langer Name: zwei Zeilen statt gekürzt', async () => {

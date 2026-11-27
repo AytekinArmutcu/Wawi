@@ -125,28 +125,23 @@ const Sidebar = ({ user, onLogout }) => {
     <div className={`bg-white min-h-screen border-r border-gray-200 flex flex-col transition-all duration-200 ${collapsed ? 'w-16' : 'w-64'}`}>
       {/* Logo */}
       {!collapsed && firmenlogo ? (
-        // Mit Logo: Logo oben (breite Logos haben Platz), Name darunter.
+        // Mit Logo nur das Logo: es traegt den Namen meist selbst, daneben
+        // stuende er doppelt. Der Name bleibt fuer Screenreader (sr-only) und
+        // erscheint beim Draufzeigen.
         <div className="p-4 border-b border-gray-200">
+          <h1 className="sr-only" data-testid="sidebar-firmenname">{anzeigename}</h1>
           <div className="flex items-start justify-between">
             <Firmenlogo
               logo={firmenlogo}
-              alt="Firmenlogo"
-              className="h-8 w-auto max-w-[180px]"
-              fallbackClassName="h-8 w-8 flex-shrink-0"
+              alt={anzeigename}
+              title={anzeigename}
+              className="h-10 w-auto max-w-[180px]"
+              fallbackClassName="h-10 w-10 flex-shrink-0"
               data-testid="sidebar-firmenlogo"
             />
             {einklappKnopf}
           </div>
-          <div className="mt-2 min-w-0">
-            <h1
-              className="text-sm font-semibold text-gray-900 leading-tight line-clamp-2 break-words"
-              title={anzeigename}
-              data-testid="sidebar-firmenname"
-            >
-              {anzeigename}
-            </h1>
-            <p className="text-xs text-gray-500">Warenwirtschaft</p>
-          </div>
+          <p className="mt-1.5 text-xs text-gray-500">Warenwirtschaft</p>
         </div>
       ) : (
         <div className="p-4 border-b border-gray-200 flex items-center justify-between">
