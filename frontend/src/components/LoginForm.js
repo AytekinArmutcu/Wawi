@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { AlertCircle, Lock, Mail, Building2 } from 'lucide-react';
+import { AlertCircle, Lock, Mail } from 'lucide-react';
+import { Firmenlogo, useFirmenauftritt } from './shared/firmenauftritt';
 
 /**
  * Anmeldung.
@@ -15,6 +16,7 @@ import { AlertCircle, Lock, Mail, Building2 } from 'lucide-react';
 const LoginForm = ({ onLogin, apiClient }) => {
   const [formData, setFormData] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
+  const { name: firmenname, logo: firmenlogo } = useFirmenauftritt();
 
   // Der Response-Interceptor meldet bei einem abgelaufenen Token ab und
   // schickt hierher zurueck (AUDIT.md #36). Ohne diesen Hinweis staende der
@@ -50,7 +52,12 @@ const LoginForm = ({ onLogin, apiClient }) => {
     <div className="min-h-screen bg-gray-50 flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-md w-full space-y-8">
         <div className="text-center">
-          <Building2 className="mx-auto h-16 w-16 text-primary" />
+          <Firmenlogo
+            logo={firmenlogo}
+            alt={firmenname || 'Firmenlogo'}
+            className="mx-auto h-16 max-w-[240px]"
+            fallbackClassName="mx-auto h-16 w-16"
+          />
           <h2 className="mt-6 text-3xl font-bold text-gray-900">
             Business Central
           </h2>

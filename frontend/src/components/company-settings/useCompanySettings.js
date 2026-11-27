@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useToast } from '../../hooks/use-toast';
+import { firmenauftrittNeuLaden } from '../shared/firmenauftritt';
 
 const INITIAL_FORM = {
   company_name: '',
@@ -65,6 +66,8 @@ export function useCompanySettings(apiClient) {
     try {
       const res = await apiClient.put('/company-settings', formData);
       setFormData({ ...INITIAL_FORM, ...(res.data || {}) });
+      // Name und Logo in Seitenleiste & Co. sofort nachziehen.
+      firmenauftrittNeuLaden();
       toast({ title: 'Erfolg', description: 'Unternehmenseinstellungen erfolgreich gespeichert' });
     } catch (err) {
       // Die Logo-Prüfung (AUDIT.md #111) antwortet mit 422 und einer Liste;

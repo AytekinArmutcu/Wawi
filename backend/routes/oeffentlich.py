@@ -17,10 +17,16 @@ dem Login lesbar sein muessen. Herausgegeben wird deshalb nur, was ins
 Impressum gehoert (``OEFFENTLICHE_FELDER``) - keine Bankverbindung, keine
 Steuernummer, kein Logo. Die Felder stehen als Positivliste: ein neues Feld in
 den Firmendaten wird nicht von selbst oeffentlich.
+
+**Firmenauftritt** (seit 2026-11-27): ``GET /public/branding`` liefert
+Firmenname und hochgeladenes Logo (``logo_data``) fuer Anmeldeseite,
+Startseite und Seitenleiste. Das Logo ist damit bewusst oeffentlich - nur
+dieses Bild, die Positivliste des Impressums bleibt unveraendert und nennt es
+weiterhin nicht.
 """
 import os
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from .helpers import get_db
 from .helpers.auskunft import EMPFAENGER, EMPFAENGER_SCHALTER
@@ -71,3 +77,28 @@ async def oeffentliche_angaben():
         "empfaenger": empfaenger_im_betrieb(),
         "versandprotokoll_tage": frist,
     }
+
+
+@router.get("/public/branding")
+async def firmenauftritt(antwort: Response):
+    """Firmenname und Logo fuer den Rahmen der Anwendung - ohne Anmeldung.
+
+    Das Logo geht absichtlich als data-URL im JSON hinaus und **nicht** als
+    eigene Bild-Antwort: ein SVG-Logo unter einer eigenen Adresse in unserem
+    Origin koennte beim direkten Aufruf Skript ausfuehren; in
+    ``<img src="data:...">`` laeuft keines. ``logo_url`` wird nicht
+    ausgeliefert: ein fremdes Bild blockiert die CSP (``img-src 'self' data:
+    blob:``) ohnehin, und eine fremde Adresse soll nicht oeffentlich werden.
+
+    ``no-cache``: der Browser darf zwischenspeichern, fragt aber jedes Mal
+    nach - ein neues Logo wirkt sofort.
+    """
+    db = get_db()
+    firma = await db.company_settings.find_one(
+        {}, {"_id": 0, "company_name": 1, "logo_data": 1}) or {}
+    name = str(firma.get("company_name") or "").strip() or None
+    logo = firma.get("logo_data")
+    if not (isinstance(logo, str) and logo.startswith("data:image/")):
+        logo = None
+    antwort.headers["Cache-Control"] = "no-cache"
+    return {"company_name": name, "logo_data": logo}

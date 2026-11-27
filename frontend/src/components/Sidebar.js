@@ -4,7 +4,6 @@ import {
   LayoutDashboard, 
   Package, 
   LogOut,
-  Building2,
   UserCheck,
   Settings,
   ShoppingCart,
@@ -19,10 +18,14 @@ import {
   Factory
 } from 'lucide-react';
 import { initialen, nutzerName } from '../utils/sessionUser';
+import { Firmenlogo, useFirmenauftritt } from './shared/firmenauftritt';
 
 const Sidebar = ({ user, onLogout }) => {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  // Name und Logo aus Einstellungen → Unternehmen, sonst das Standardzeichen.
+  const { name: firmenname, logo: firmenlogo } = useFirmenauftritt();
+  const anzeigename = firmenname || 'Business Central';
   const [expandedMenus, setExpandedMenus] = useState({
     verkauf: false,
     einkauf: false,
@@ -114,17 +117,29 @@ const Sidebar = ({ user, onLogout }) => {
       {/* Logo */}
       <div className="p-4 border-b border-gray-200 flex items-center justify-between">
         {!collapsed && (
-          <div className="flex items-center">
-            <Building2 className="h-7 w-7 text-primary flex-shrink-0" />
-            <div className="ml-2">
-              <h1 className="text-base font-semibold text-gray-900 leading-tight">Business Central</h1>
+          <div className="flex items-center min-w-0">
+            <Firmenlogo
+              logo={firmenlogo}
+              alt="Firmenlogo"
+              className="h-8 w-auto max-w-[3rem] flex-shrink-0"
+              fallbackClassName="h-8 w-8 flex-shrink-0"
+              data-testid="sidebar-firmenlogo"
+            />
+            <div className="ml-2 min-w-0">
+              <h1
+                className="text-base font-semibold text-gray-900 leading-tight truncate"
+                title={anzeigename}
+                data-testid="sidebar-firmenname"
+              >
+                {anzeigename}
+              </h1>
               <p className="text-xs text-gray-500">Warenwirtschaft</p>
             </div>
           </div>
         )}
         <button
           onClick={() => setCollapsed(!collapsed)}
-          className="p-1.5 rounded-md hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors"
+          className="p-1.5 rounded-md hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors flex-shrink-0"
           data-testid="sidebar-toggle"
         >
           {collapsed ? <PanelLeft className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
