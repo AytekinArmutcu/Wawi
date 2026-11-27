@@ -29,7 +29,9 @@ const POSITION = {
   print_alternatives: [{ print_sides: 'beidseitig', color_count: 'fz4', print_motif: 'logo' }],
 };
 
-const zeilenText = (el) => el.parentElement.textContent;
+// Die Zeile (Label, Hauptwert, Etiketten) um den Behälter der Etiketten.
+const zeile = (el) => el.closest('div');
+const zeilenText = (el) => zeile(el).textContent;
 
 describe('ProductSpecDisplay – Alternativen in der Zeile', () => {
   it('zeigt ohne mitAlternativen keine Alternativen (Bestellung, AB)', () => {
@@ -59,6 +61,18 @@ describe('ProductSpecDisplay – Alternativen in der Zeile', () => {
     expect(within(druck).getByText(/^Alt\. 1:/).textContent)
       .toBe('Alt. 1:\u00a0beidseitig / 4-farbig / Motiv: Logo');
     expect(druck.textContent).not.toContain('Farben');
+  });
+
+  // Der Block bleibt zweispaltig (Material links, Druck rechts) - eine Fassung
+  // mit Zeilen über die volle Breite stand untereinander (bis 2026-11-27).
+  it('bleibt zweispaltig: Material und Druck stehen nebeneinander', () => {
+    render(<ProductSpecDisplay item={POSITION} resolveProperty={resolveProperty} mitAlternativen />);
+    const raster = screen.getByTestId('product-spec-display');
+    expect(raster.className).toContain('grid-cols-2');
+    const [links, rechts] = raster.children;
+    expect(raster.children).toHaveLength(2);
+    expect(links).toContainElement(screen.getByTestId('spec-material-alternativen'));
+    expect(rechts).toContainElement(screen.getByTestId('spec-druck-alternativen'));
   });
 
   it('zeigt Alternativen ohne Hauptwert mit „–“ und überspringt leere', () => {

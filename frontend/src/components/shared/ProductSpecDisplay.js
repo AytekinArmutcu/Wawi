@@ -55,7 +55,7 @@ const druckText = (src, resolveProperty) => {
 export const druckAlternativeText = druckText;
 
 const Etiketten = ({ texte, testId }) => (
-  <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid={testId}>
+  <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1" data-testid={testId}>
     {texte.map((text, i) => (
       <span key={`${i}-${text}`} className="inline-flex items-center rounded bg-gray-200 text-gray-700 text-xs px-1.5 py-0.5">
         Alt. {i + 1}:&nbsp;<span className="font-medium">{text}</span>
@@ -150,39 +150,29 @@ const ProductSpecDisplay = ({
     return <p className="text-sm text-gray-400 text-center py-2" data-testid="spec-empty">{emptyMessage}</p>;
   }
 
-  // Zeilen mit Alternativen gehen über die volle Breite, oberhalb der zweispaltigen Liste.
-  const breit = specs.filter(s => s.alternativen);
-  const spalten = specs.filter(s => !s.alternativen);
-  const mid = Math.ceil(spalten.length / 2);
-  return (
-    <div className="text-sm" data-testid="product-spec-display">
-      {breit.map((s, i) => (
-        <div key={`${s.label}-w-${i}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1 border-b border-gray-200">
-          <span className="text-gray-600">{s.label}:</span>
+  // Zweispaltig wie vor 2026-11-27 (Material links, Druck rechts). Die
+  // Alternativen stehen als Etiketten in der Zeile ihres Hauptwerts und
+  // brechen innerhalb der Spalte um. Eine Fassung mit Zeilen über die volle
+  // Breite stand untereinander und war unübersichtlicher.
+  const zeile = (s, key) => (
+    <div key={key} className="flex justify-between gap-3 py-1 border-b border-gray-200">
+      <span className="text-gray-600">{s.label}:</span>
+      {s.alternativen ? (
+        <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
           <span className="font-medium">{s.value}</span>
           <Etiketten texte={s.alternativen.texte} testId={s.alternativen.testId} />
-        </div>
-      ))}
-      {spalten.length > 0 && (
-        <div className="grid grid-cols-2 gap-x-6">
-          <div>
-            {spalten.slice(0, mid).map((s, i) => (
-              <div key={`${s.label}-${i}`} className="flex justify-between py-1 border-b border-gray-200">
-                <span className="text-gray-600">{s.label}:</span>
-                <span className="font-medium">{s.value}</span>
-              </div>
-            ))}
-          </div>
-          <div>
-            {spalten.slice(mid).map((s, i) => (
-              <div key={`${s.label}-b-${i}`} className="flex justify-between py-1 border-b border-gray-200">
-                <span className="text-gray-600">{s.label}:</span>
-                <span className="font-medium">{s.value}</span>
-              </div>
-            ))}
-          </div>
-        </div>
+        </span>
+      ) : (
+        <span className="font-medium">{s.value}</span>
       )}
+    </div>
+  );
+
+  const mid = Math.ceil(specs.length / 2);
+  return (
+    <div className="grid grid-cols-2 gap-x-6 text-sm" data-testid="product-spec-display">
+      <div>{specs.slice(0, mid).map((s, i) => zeile(s, `${s.label}-${i}`))}</div>
+      <div>{specs.slice(mid).map((s, i) => zeile(s, `${s.label}-b-${i}`))}</div>
     </div>
   );
 };

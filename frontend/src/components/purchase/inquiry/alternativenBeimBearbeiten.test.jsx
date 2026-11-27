@@ -37,7 +37,7 @@ const zeigen = (editing) => render(
 describe('Einkaufsanfrage – Alternativen an der Position', () => {
   it('Anzeige: in der Zeile der Hauptauswahl', () => {
     zeigen(false);
-    expect(screen.getByTestId('spec-material-alternativen').parentElement.textContent)
+    expect(screen.getByTestId('spec-material-alternativen').closest('div').textContent)
       .toContain('ldpe 40 µ');
     expect(screen.getByTestId('spec-material-alternativen').textContent).toContain('pp 78 µ');
     expect(screen.getByTestId('spec-druck-alternativen').textContent).toContain('beidseitig');
