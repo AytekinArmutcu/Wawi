@@ -14,8 +14,12 @@
  * - Abgewählte Positionen zählen nicht. Lagerware zählt wie jede Position
  *   (seit 2026-11-26): ihr Festpreis steht in `price_per_1000`.
  *
- * Keine Importe: der Spiegeltest lädt nur diese eine Datei.
+ * Welche Zeile gilt, entscheidet `utils/preiszeilen.gewaehlteZeile` (seit
+ * 2026-11-27); der Spiegeltest lädt die Datei samt diesem einen Import
+ * (`tests/_node.js_aufrufen` bündelt relative Importe ohne eigene Pakete).
  */
+
+import { gewaehlteZeile } from '../../../utils/preiszeilen';
 
 // Wie Pythons `float(wert or 0)` mit Rückfall 0.
 const zahl = (wert) => {
@@ -25,24 +29,9 @@ const zahl = (wert) => {
 
 const vk = (variante) => zahl(variante?.selected_vk_per_1000);
 
-const basisVariante = (varianten) => varianten.find((v) => v.is_base) || varianten[0];
-
-/** Wie `utils/pricing.selected_variant`. */
+/** Wie `utils/pricing.selected_variant` (= `utils/preiszeilen.gewaehlte_zeile`). */
 export function gewaehlteVariante(item) {
-  const varianten = (item?.variants || []).filter((v) => v && typeof v === 'object');
-  if (!varianten.length) return null;
-  const roh = item.selected_quantity;
-  if (roh === null || roh === undefined || roh === '') return basisVariante(varianten);
-  const n = Number(roh);
-  if (!Number.isFinite(n)) return basisVariante(varianten);
-  const menge = Math.trunc(n);
-  const passend = varianten.filter((v) => v.quantity === menge);
-  if (!passend.length) return null;
-  if (passend.length === 1) return passend[0];
-  const punkte = (v) => ['material', 'print_sides', 'color_count']
-    .filter((f) => item[f] && v[f] === item[f]).length;
-  // Wie Pythons max(): bei Gleichstand die erste.
-  return passend.reduce((best, v) => (punkte(v) > punkte(best) ? v : best));
+  return gewaehlteZeile(item);
 }
 
 // Wie `utils/pricing.effective_quantity`.

@@ -20,6 +20,10 @@ from utils.pricing import (angebotsmengen, approved_price_per_1000, auftrag_frei
                            compute_position_total, effective_quantity, frei_haus,
                            invoice_line_amounts, invoice_position_price, rechnerbetrag,
                            stueckzahl, transport_lines)
+# Material + Staerke + Verbund - der Schluessel, unter dem Varianten desselben
+# Materials zusammengehoeren. Die Regel steht seit 2026-11-27 in
+# `utils.preiszeilen` (dort waehlt sie auch die freigegebene Zeile).
+from utils.preiszeilen import material_schluessel
 from utils.tax import country_code
 
 
@@ -139,28 +143,6 @@ def _geld(wert, sprache: str) -> str:
 _ganzzahl = stueckzahl
 
 
-def _dicke(wert):
-    """Eine Staerke fuer den Materialschluessel: Zahl, sonst Text, leer/0 -> None."""
-    zahl = _zahl(wert)
-    if zahl is not None:
-        return zahl or None
-    if wert is None:
-        return None
-    return str(wert).strip() or None
-
-
-def _material_schluessel(quelle: dict) -> tuple:
-    """Material + Staerke + Verbund - der Schluessel, unter dem Varianten
-    desselben Materials zusammengehoeren (wie ``variantenLabel`` in
-    `purchase/inquiry/VariantsTable.js`; die Optik gehoert nicht dazu)."""
-    verbund = tuple(
-        (str(v.get("material") or "").strip().lower(), _dicke(v.get("thickness")))
-        for v in quelle.get("compound_materials") or []
-        if isinstance(v, dict) and v.get("material") and v.get("thickness"))
-    return (str(quelle.get("material") or "").strip().lower(),
-            _dicke(quelle.get("material_thickness")), verbund)
-
-
 def angebot_frei_haus(items: list, tcd: dict, schwelle) -> bool:
     """Geht das Angebot frei Haus? Liefertext und Zellen „Versandkosten“ des
     Angebots-PDFs fragen **dieselbe** Regel wie die berechnete Fracht
@@ -193,7 +175,7 @@ def _variantenpreis(varianten: list, schluessel: tuple, menge: int) -> float:
     dieser Menge, die einen VK traegt (mehrere Lieferanten je Material und
     Menge sind moeglich); 0 ohne."""
     for variante in varianten:
-        if (_material_schluessel(variante) == schluessel
+        if (material_schluessel(variante) == schluessel
                 and _ganzzahl(variante.get("quantity")) == menge):
             preis = _zahl(variante.get("selected_vk_per_1000")) or 0.0
             if preis > 0:
@@ -1740,7 +1722,7 @@ class PDFService:
 
         deko = pos.get("decorations") if isinstance(pos.get("decorations"), dict) else {}
         varianten = [v for v in pos.get("variants") or [] if isinstance(v, dict)]
-        mit_vk = {_material_schluessel(v) for v in varianten
+        mit_vk = {material_schluessel(v) for v in varianten
                   if (_zahl(v.get("selected_vk_per_1000")) or 0) > 0}
         haupt = self._material_text(pos, translations)
         if haupt or deko.get("material"):
@@ -1752,14 +1734,14 @@ class PDFService:
                 haupt or "–", [self._material_text(a, translations) for a in alternativen],
                 sprache), []
 
-        schluessel = _material_schluessel(pos)
+        schluessel = material_schluessel(pos)
         zeilen = [haupt or "–"]
         bepreist = [(self._material_text(pos, translations, mit_optik=False), schluessel,
                      schluessel in mit_vk)]
         gezeigt = {schluessel}
         als_text = []
         for alternative in alternativen:
-            k = _material_schluessel(alternative)
+            k = material_schluessel(alternative)
             text = self._material_text(alternative, translations)
             if k in mit_vk and k not in gezeigt:
                 zeilen.append(text or "–")
@@ -1770,7 +1752,7 @@ class PDFService:
                 als_text.append(text)
         # Bepreiste Materialien, die nur noch in den Varianten stehen.
         for variante in varianten:
-            k = _material_schluessel(variante)
+            k = material_schluessel(variante)
             if k in mit_vk and k not in gezeigt:
                 text = self._material_text(variante, translations)
                 zeilen.append(text or "–")

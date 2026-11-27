@@ -68,6 +68,7 @@ from utils.pricing import (bestellposition_betrag, bestellsumme, calculate_item_
                           recalculate_totals)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 from utils.liefertermine import kopffelder_der_termine
+from utils.preiszeilen import gewaehlte_zeile, menge as zeilenmenge
 from utils.rpt import ohne_ek_preis
 # Laufzettel-PDF: HTML und Dateiname stehen dort, weil auch die Pickliste
 # (`routes/logistics.py`) den Laufzettel darueber baut (CLAUDE.md 5.13).
@@ -2736,28 +2737,17 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         variants = processed_item.get("variants", [])
         selected_qty = item.get("selected_quantity")
         if variants and selected_qty:
-            # Effektive Werte nach Anwendung der selected_ Overrides
-            eff_mat = processed_item.get("material")
-            eff_ps = processed_item.get("print_sides")
-            eff_cc = processed_item.get("color_count")
-            
-            # Finde passende Variante: Menge + Eigenschaften
-            best_variant = None
-            best_score = -1
-            for v in variants:
-                if v.get("quantity") != selected_qty:
-                    continue
-                score = 0
-                if eff_mat and v.get("material") == eff_mat:
-                    score += 1
-                if eff_ps and v.get("print_sides") == eff_ps:
-                    score += 1
-                if eff_cc and v.get("color_count") == eff_cc:
-                    score += 1
-                if score > best_score:
-                    best_score = score
-                    best_variant = v
-            
+            # Die Zeile waehlt dieselbe Regel wie Summe, AB und Rechnung
+            # (`utils.preiszeilen.gewaehlte_zeile`, seit 2026-11-27): die
+            # Position mit den wirksamen Werten nach den `selected_*`-
+            # Uebernahmen oben (dort sind die `selected_*`-Felder schon
+            # entfernt, deshalb die Menge ausdruecklich). Bis dahin zaehlte hier
+            # nur der Materialname - bei gleichem Material mit anderer Staerke
+            # ging die Bestellung an Lieferant und EK der Hauptzeile.
+            # Eine unlesbare Menge ist keine Freigabe (dann gaelte die Basiszeile).
+            best_variant = (gewaehlte_zeile({**processed_item, "selected_quantity": selected_qty})
+                            if zeilenmenge(selected_qty) is not None else None)
+
             if best_variant:
                 # Varianten-Daten in die Position übernehmen
                 processed_item["quantity"] = selected_qty
