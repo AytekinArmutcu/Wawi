@@ -8,8 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 // parallelen Liste `rpt_purchase_prices`, die niemand las und die nach dem
 // Neuladen fehlte.
 
-vi.mock('../../shared/ProductSpecDisplay', () => ({ default: () => null }));
-vi.mock('../../shared/AlternativesDisplay', () => ({ default: () => null }));
+vi.mock('../../shared/ProductSpecDisplay', () => ({ default: () => null, AlternativenZeile: () => null }));
 vi.mock('../../shared/VerbundMaterialien', () => ({ default: () => null }));
 vi.mock('../../shared/TemplateValuesDisplay', () => ({ default: () => null }));
 vi.mock('../../shared/DynamicFormRenderer', () => ({ default: () => null }));

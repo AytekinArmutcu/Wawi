@@ -4,8 +4,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Package, Calculator } from 'lucide-react';
-import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
-import AlternativesDisplay from '../../shared/AlternativesDisplay';
+import ProductSpecDisplay, { AlternativenZeile } from '../../shared/ProductSpecDisplay';
 import VerbundMaterialien from '../../shared/VerbundMaterialien';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
@@ -326,7 +325,7 @@ const ProductSection = ({ item }) => (
   </div>
 );
 
-const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, apiClient }) => {
+const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, apiClient, item, resolveProperty }) => {
   const [template, setTemplate] = useState(null);
 
   useEffect(() => {
@@ -377,6 +376,9 @@ const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, a
           testIdPrefix={`item-verbund-${index}`}
         />
       )}
+      {/* Alternativen bleiben beim Bearbeiten sichtbar (nur Anzeige): geändert
+          werden sie in der Verkaufsanfrage bzw. beim Anlegen. */}
+      {article?.has_material && <AlternativenZeile item={item} resolveProperty={resolveProperty} art="material" />}
       {/* Format */}
       <div className="grid grid-cols-3 gap-4">
         <div><label className="text-xs text-gray-600">Breite (mm)</label><Input type="number" step="0.1" value={editItem.width || ''} onChange={(e) => updateItem(index, 'width', parseFloat(e.target.value) || null)} className="mt-1" /></div>
@@ -429,6 +431,8 @@ const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, a
         </div>
       )}
 
+      {article?.has_printing && <AlternativenZeile item={item} resolveProperty={resolveProperty} art="druck" />}
+
       {/* Produkt-Template (editierbar) */}
       {template ? (
         <div className="border-t pt-4 mt-2">
@@ -456,14 +460,14 @@ const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, a
 };
 
 const SpecReadOnly = ({ item, resolveProperty }) => {
-  return <ProductSpecDisplay item={item} resolveProperty={resolveProperty}  emptyMessage="Keine Spezifikationen" />;
+  return <ProductSpecDisplay item={item} resolveProperty={resolveProperty} mitAlternativen emptyMessage="Keine Spezifikationen" />;
 };
 
 const SpecSection = ({ item, index, editing, editItem, article, resolveProperty, productSettings, updateItem, apiClient }) => (
   <div className="border-t pt-4">
     <h4 className="font-semibold text-gray-900 mb-3">Produktspezifikation</h4>
     {editing ? (
-      <SpecEditForm editItem={editItem} index={index} article={article} productSettings={productSettings} updateItem={updateItem} apiClient={apiClient} />
+      <SpecEditForm editItem={editItem} index={index} article={article} productSettings={productSettings} updateItem={updateItem} apiClient={apiClient} item={item} resolveProperty={resolveProperty} />
     ) : (
       <div className="bg-gray-50 rounded-lg p-3">
         <SpecReadOnly item={item} resolveProperty={resolveProperty} />
@@ -475,11 +479,8 @@ const SpecSection = ({ item, index, editing, editItem, article, resolveProperty,
       templateValues={item.template_values}
       apiClient={apiClient}
     />
-    <AlternativesSection item={item} resolveProperty={resolveProperty} />
   </div>
 );
-
-const AlternativesSection = AlternativesDisplay;
 
 const AttachmentsSection = ({
   item, purchaseItem, index, editing, editForm,
