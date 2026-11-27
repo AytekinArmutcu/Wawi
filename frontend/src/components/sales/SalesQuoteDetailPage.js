@@ -598,7 +598,10 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       {/* Status */}
       <div className="card">
         <div className="card-body">
-          <div className="grid grid-cols-5 gap-4">
+          {/* Eine Reihe mit sieben Spalten: Verkäufer und Kundenreferenz stehen mit
+              in der Reihe (seit 2026-11-27, vorher je in einer eigenen Zeile
+              darunter). Auf schmalen Bildschirmen bricht die Reihe um. */}
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-4">
             <div>
               <p className="text-sm text-gray-600">Status</p>
               {editing ? (
@@ -639,26 +642,26 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                 <p className="text-gray-400 mt-1">–</p>
               )}
             </div>
-          </div>
-          {/* Verkäufer ≠ Anleger (CLAUDE.md §5.11): steht als Bearbeiter im PDF. */}
-          <div className="mt-4 max-w-md">
-            <VerkaeuferFeld value={editing ? editForm.seller_id : quote.seller_id}
-              name={quote.seller_name} users={mitarbeiter} editing={editing}
-              onChange={(v) => setEditForm(prev => ({ ...prev, seller_id: v }))}
-              testId="quote-seller" />
-          </div>
-          {/* Steht im PDF bei „Ihre Anfrage“ (CLAUDE.md §5.13). */}
-          <div className="mt-4 max-w-md">
-            {editing ? (
-              <KundenreferenzFeld value={editForm.customer_reference}
-                onChange={(v) => setEditForm(prev => ({ ...prev, customer_reference: v }))}
-                testId="quote-customer-reference" />
-            ) : (
-              <>
-                <p className="text-sm text-gray-600">Kundenreferenz</p>
-                <p className="font-medium mt-1" data-testid="quote-customer-reference-anzeige">{quote.customer_reference || '–'}</p>
-              </>
-            )}
+            {/* Verkäufer ≠ Anleger (CLAUDE.md §5.11): steht als Bearbeiter im PDF. */}
+            <div className="min-w-0">
+              <VerkaeuferFeld value={editing ? editForm.seller_id : quote.seller_id}
+                name={quote.seller_name} users={mitarbeiter} editing={editing}
+                onChange={(v) => setEditForm(prev => ({ ...prev, seller_id: v }))}
+                testId="quote-seller" />
+            </div>
+            {/* Steht im PDF bei „Ihre Anfrage“ (CLAUDE.md §5.13). */}
+            <div className="min-w-0">
+              {editing ? (
+                <KundenreferenzFeld value={editForm.customer_reference}
+                  onChange={(v) => setEditForm(prev => ({ ...prev, customer_reference: v }))}
+                  testId="quote-customer-reference" />
+              ) : (
+                <>
+                  <p className="text-sm text-gray-600">Kundenreferenz</p>
+                  <p className="font-medium mt-1 break-words" data-testid="quote-customer-reference-anzeige">{quote.customer_reference || '–'}</p>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>
