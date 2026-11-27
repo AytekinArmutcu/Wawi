@@ -76,10 +76,13 @@ const LandingPage = () => {
                 className="h-10 max-w-[160px]"
                 fallbackClassName="h-10 w-10"
               />
-              <div>
-                <span className="text-xl font-bold text-gray-900">Business Central</span>
-                <span className="hidden sm:inline text-sm text-gray-500 ml-2">Warenwirtschaft</span>
-              </div>
+              {/* Mit Firmenlogo steht es allein, wie in der Seitenleiste. */}
+              {!firmenlogo && (
+                <div>
+                  <span className="text-xl font-bold text-gray-900">Business Central</span>
+                  <span className="hidden sm:inline text-sm text-gray-500 ml-2">Warenwirtschaft</span>
+                </div>
+              )}
             </div>
             <div className="flex items-center space-x-4">
               <Link to="/impressum" className="text-sm text-gray-600 hover:text-gray-900 hidden sm:block">
@@ -264,7 +267,7 @@ const LandingPage = () => {
                   className="h-10 max-w-[160px]"
                   fallbackClassName="h-10 w-10"
                 />
-                <span className="text-xl font-bold text-white">Business Central</span>
+                {!firmenlogo && <span className="text-xl font-bold text-white">Business Central</span>}
               </div>
               <p className="text-sm">
                 Moderne Warenwirtschaft für den deutschen Mittelstand.

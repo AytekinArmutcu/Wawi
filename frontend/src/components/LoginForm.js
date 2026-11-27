@@ -58,10 +58,13 @@ const LoginForm = ({ onLogin, apiClient }) => {
             className="mx-auto h-16 max-w-[240px]"
             fallbackClassName="mx-auto h-16 w-16"
           />
-          <h2 className="mt-6 text-3xl font-bold text-gray-900">
-            Business Central
-          </h2>
-          <p className="mt-2 text-sm text-gray-600">
+          {/* Mit Firmenlogo steht kein Produktname daneben (Entscheidung 2026-11-27). */}
+          {!firmenlogo && (
+            <h2 className="mt-6 text-3xl font-bold text-gray-900">
+              Business Central
+            </h2>
+          )}
+          <p className={`${firmenlogo ? 'mt-6' : 'mt-2'} text-sm text-gray-600`}>
             Warenwirtschaftssystem für deutsche Unternehmen
           </p>
         </div>
