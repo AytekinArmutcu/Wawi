@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from 'vitest';
 // Bearbeiten-Modus eine Eingabe, sonst nur angezeigt, wenn gesetzt.
 
 vi.mock('../../shared/ProductSpecDisplay', () => ({ default: () => null }));
-vi.mock('../../shared/AlternativesDisplay', () => ({ default: () => null }));
 vi.mock('../../shared/TemplateValuesDisplay', () => ({ default: () => null }));
 vi.mock('../../shared/DynamicFormRenderer', () => ({ default: () => null }));
 vi.mock('../../shared/ClicheCostsDisplay', () => ({ default: () => null }));

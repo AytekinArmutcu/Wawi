@@ -4,7 +4,6 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Package, Sparkles, Trash2, Calculator, ChevronDown, ChevronUp, Warehouse } from 'lucide-react';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
-import AlternativesDisplay from '../../shared/AlternativesDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
@@ -234,11 +233,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
   };
 
   const renderProductSpec = () => {
-    return <ProductSpecDisplay item={item} resolveProperty={resolveProperty} decorations={item.decorations} />;
-  };
-
-  const renderAlternatives = () => {
-    return <AlternativesDisplay item={item} resolveProperty={resolveProperty} />;
+    return <ProductSpecDisplay item={item} resolveProperty={resolveProperty} decorations={item.decorations} mitAlternativen />;
   };
 
   return (
@@ -671,8 +666,6 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
               apiClient={apiClient}
               decorations={item.decorations}
             />
-
-            {renderAlternatives()}
 
             {/* Staffelmengen */}
             {staffedPricesBlock}

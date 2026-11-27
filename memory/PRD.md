@@ -84,6 +84,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Sammelbestellung: jede Position bekommt ihren Kunden – 2026-11-26
 - Mehrfachauswahl: Klick auf den Text schaltet die eigene Position – 2026-11-26
 - Meterware: Breite ohne Länge – 2026-11-26
+- Alternativen in der Zeile der Hauptauswahl – 2026-11-27
 
 ## Oktober 2026
 
