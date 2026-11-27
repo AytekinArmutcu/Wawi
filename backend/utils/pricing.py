@@ -292,6 +292,33 @@ def positionen_ohne_verkaufspreis(items: list) -> list:
             if ohne_verkaufspreis(item)]
 
 
+def ohne_menge(item: dict) -> bool:
+    """Fehlt der Angebotsposition die Menge, zu der sie berechnet wird?
+
+    Ja, wenn die wirksame Menge (:func:`effective_quantity`: freigegebene,
+    sonst angebotene) nicht ueber 0 liegt. Abgewaehlte Positionen
+    (``approved is False``) zaehlen nicht; Lagerware zaehlt wie jede Position.
+
+    Fundament fuer „Preis je Kombination“ (CLAUDE.md 5.4): Preiszeilen gibt es
+    kuenftig auch ohne Menge, und ein Angebot ohne Menge soll nicht freigegeben,
+    versendet oder bestaetigt werden - an denselben Stellen wie
+    :func:`ohne_verkaufspreis`. Die Sperren selbst sind noch nicht
+    angeschlossen. Gespiegelt in
+    ``frontend/src/components/sales/quote/verkaufspreis.js`` (``ohneMenge``).
+    """
+    if not isinstance(item, dict) or item.get("approved") is False:
+        return False
+    return effective_quantity(item) <= 0
+
+
+def positionen_ohne_menge(items: list) -> list:
+    """Die Positionsnummern der Positionen ohne Menge (:func:`ohne_menge`),
+    in Belegreihenfolge."""
+    return [item.get("position_number") or nummer
+            for nummer, item in enumerate(items or [], start=1)
+            if ohne_menge(item)]
+
+
 def positions_without_price(items: list) -> list:
     """Die Positionen ohne auffindbaren Preis, als Klartext fuer die Meldung.
 

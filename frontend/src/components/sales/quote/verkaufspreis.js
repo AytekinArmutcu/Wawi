@@ -66,3 +66,35 @@ export function ohneVerkaufspreis(item) {
   if (verkaufspreisJe1000(item) > 0) return false;
   return !varianten.some((v) => vk(v) > 0);
 }
+
+// Wie Pythons `int(wert)`: Zahl abgeschnitten, Wahrheitswert 0/1, Text nur
+// mit einer ganzen Zahl (auch "1_000"); sonst `undefined` (= Fehler).
+const pyInt = (wert) => {
+  if (typeof wert === 'boolean') return Number(wert);
+  if (typeof wert === 'number') return Number.isFinite(wert) ? (Math.trunc(wert) || 0) : undefined;
+  if (typeof wert === 'string' && /^[+-]?\d+(?:_\d+)*$/.test(wert.trim())) {
+    return Number.parseInt(wert.trim().replace(/_/g, ''), 10) || 0;
+  }
+  return undefined;
+};
+
+/** Genau wie `utils/pricing.effective_quantity`: freigegebene, sonst angebotene Menge. */
+export function effektiveMenge(item) {
+  const sel = item.selected_quantity;
+  if (sel !== null && sel !== undefined && sel !== '') {
+    const n = pyInt(sel);
+    if (n !== undefined) return n;
+  }
+  const n = pyInt(item.quantity || 0);
+  return n === undefined ? 0 : n;
+}
+
+/**
+ * Fehlt der Position die Menge? Wie `utils/pricing.ohne_menge`: wirksame Menge
+ * nicht über 0, abgewählte Positionen zählen nicht. Die Sperren (Freigabe,
+ * Versand, AB) kommen erst mit dem Angebot ohne Menge (CLAUDE.md §5.4).
+ */
+export function ohneMenge(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item) || item.approved === false) return false;
+  return effektiveMenge(item) <= 0;
+}

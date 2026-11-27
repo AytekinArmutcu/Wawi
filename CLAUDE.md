@@ -1094,6 +1094,35 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
     Rechnungen, Bestellungen) listet `scripts/pruefe_freigabe_zeilen.py`.
   - Tests: `tests/test_preiszeilen_gespiegelt.py` (beide Seiten über Node),
     `tests/test_freigabe_preiszeile.py` (Kette über die API).
+  - **Preis je Kombination: Fundament gelegt, Oberfläche folgt** (Stand
+    2026-11-27). Künftig gibt es je **Material × Druck × Menge** eine Zeile.
+    Gebaut sind bisher nur Modellfelder und Regeln; Erzeugung, Maske, PDF,
+    Freigabe und die Sperre „ohne Menge“ nutzen sie noch nicht.
+    - Eine **Kombination** ist Material (Name, Stärke, Verbund, **Optik**) ×
+      Druck (Seiten, Farbanzahl, Motiv), ohne Menge.
+      `preiszeilen.kombinationen(position)` liefert sie in Anzeigereihenfolge
+      (Hauptmaterial, dann Alternativen; je Material Hauptdruck zuerst), ohne
+      Dubletten. Template-Alternativen erzeugen keine Kombination.
+    - An der Zeile (`ItemVariant`): `material_look`, `print_motif`;
+      `quantity` darf fehlen (`None` und 0 = „ohne Menge“); `is_offered`
+      (nur `False` = nicht angeboten, zählt bei der Auswahl nicht);
+      `key_version` – **2** heißt Optik und Druck sind verbindlich (leer =
+      keine Optik / unbedruckt), **1** (Vorgabe, aller Altbestand) heißt
+      Joker für Optik und Druck.
+    - An der Angebotsposition `offered_spec`: die ursprüngliche Hauptauswahl,
+      die die Freigabe künftig vor dem Überschreiben sichert.
+      `angebotene_spezifikation` liest `offered_spec`, sonst die Hauptfelder.
+    - Schlüssel (`optik_schluessel`, `druck_schluessel`, `kombi_schluessel`,
+      `zeilen_schluessel`): Textteile getrimmt und klein, Druckseiten leer =
+      „none“, Farbanzahl leer = „0“. `zeile_passt` vergleicht Material, bei
+      `key_version` 2 auch Optik und Druck, und die Menge.
+    - `gewaehlte_zeile` nutzt das schon, mit dem Ergebnis von vorher für
+      Altbestand (Spiegeltest gegen die alte Fassung).
+      `hauptzeile_je_menge` (für Frei Haus/Transport) und
+      `pricing.ohne_menge` (Spiegel `verkaufspreis.ohneMenge`) sind noch
+      nicht angeschlossen.
+    - Tests: `tests/test_preiszeilen_gespiegelt.py`,
+      `tests/test_preiszeile_modell.py` (GET → PUT → GET).
 - **Die Kalkulation ändert die Preiszeile nicht** (seit 2026-11-27).
   Material, Stärke, Verbund und Menge sind die Identität der Zeile.
   - Was der Dialog „Alle kalkulieren“ (`AllCalcModal`) je Zeile schickt

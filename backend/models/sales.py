@@ -418,6 +418,12 @@ class QuoteItem(BaseModel):
     # Position approval status
     approved: Optional[bool] = None
     selected_quantity: Optional[int] = None
+    # Die urspruengliche Hauptauswahl, bevor die Freigabe die gewaehlte
+    # Alternative in die Hauptfelder schreibt (Material, Staerke, Optik,
+    # Verbund, Druckseiten, Farbanzahl, Motiv). Gelesen ueber
+    # `utils/preiszeilen.angebotene_spezifikation` (CLAUDE.md 5.4). Steht im
+    # Modell, sonst strippt das `response_model` es weg.
+    offered_spec: Optional[Dict[str, Any]] = None
 
     # Teillieferungen (Etappe 2). Jede Teillieferung = angekündigte Menge + Datum
     # (+ optional Notiz). delivered_quantity ist die Summe aller quantity-Werte

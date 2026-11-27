@@ -2758,7 +2758,7 @@ def _preiszeilen_zum_speichern(variants: list, bestand: list) -> list:
     for nr, zeile in enumerate(zeilen, start=1):
         zeile = dict(zeile)
         # Pflichtfelder ohne None im Modell: fehlt der Wert, gilt die Vorgabe
-        # (``id`` neu, Menge 0, kein Verbund, keine Basis).
+        # (``id`` neu, keine Menge, kein Verbund, keine Basis).
         for feld in ("id", "quantity", "compound_materials", "is_base"):
             if zeile.get(feld) in (None, ""):
                 zeile.pop(feld, None)

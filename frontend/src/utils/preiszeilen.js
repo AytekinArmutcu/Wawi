@@ -1,20 +1,31 @@
 /**
  * Welche Preiszeile gilt (seit 2026-11-27, CLAUDE.md §5.4).
  *
- * Spiegel von `backend/utils/preiszeilen.py` – die Regel steht dort im
+ * Spiegel von `backend/utils/preiszeilen.py` – die Regeln stehen dort im
  * Modul-Docstring, `backend/tests/test_preiszeilen_gespiegelt.py` schickt
  * dieselben Fälle durch beide Seiten. Änderungen immer beidseitig.
  *
  * Kurz:
- * - `materialSchluessel`: Material (klein, getrimmt) + Stärke als Zahl
- *   (Text nur, wenn keine Zahl; leer/0 = keine) + Verbund in Reihenfolge,
- *   ohne Optik. Als JSON-Text, damit er sich vergleichen lässt.
- * - `gewaehlteZeile`: ohne Freigabe die Basiszeile (`is_base`, sonst die
- *   erste); mit Freigabe unter den Zeilen der Menge `selected_quantity`
- *   (als Zahl verglichen) zuerst die mit dem Materialschlüssel der Position,
- *   sonst die mit gleichem Materialnamen, sonst alle; darin die erste mit
- *   passendem Druck (Zeile ohne Druckfelder passt immer), sonst die erste.
- *   Keine Zeile der Menge: `null`.
+ * - Schlüssel als JSON-Text (vergleichbar), Textteile getrimmt und klein,
+ *   eine ganze Zahl als Zahl wie ihr Text ("2"):
+ *   `materialSchluessel` (Material + Stärke als Zahl + Verbund, ohne Optik),
+ *   `optikSchluessel` (reiner Text), `druckSchluessel` (Seiten – leer =
+ *   "none" –, Farbanzahl – leer = "0" –, Motiv), `kombiSchluessel`
+ *   (Material + Optik + Druck), `zeilenSchluessel` (dazu die Menge,
+ *   `mengenSchluessel`: null, 0 und Unlesbares = „ohne Menge“ = null).
+ * - `zeilePasst`: Material gleich; Optik und Druck gleich oder die Zeile ist
+ *   `key_version` 1 (Joker); Menge gleich.
+ * - `angeboteneSpezifikation`: `offered_spec` über den Hauptfeldern.
+ * - `kombinationen`: Material × Druck in Anzeigereihenfolge aus der
+ *   angebotenen Spezifikation, ohne Dubletten.
+ * - `gewaehlteZeile`: nur angebotene Zeilen (`is_offered` nicht false); ohne
+ *   Freigabe die Basiszeile (`is_base`, sonst die erste); mit Freigabe unter
+ *   den Zeilen der Menge `selected_quantity` zuerst die nach `zeilePasst`
+ *   passenden, sonst die mit gleichem Materialnamen, sonst alle; darin die
+ *   erste mit passendem Druck (`key_version` 2: Optik und Druck gleich,
+ *   Altzeile: `druckPasst`), sonst die erste. Keine Zeile der Menge: `null`.
+ * - `hauptzeileJeMenge`: `[[menge, zeile], …]`, je Menge die Zeile der
+ *   Hauptauswahl, sonst die erste angebotene der Menge.
  *
  * Keine Importe: die Spiegeltests laden die Datei direkt in Node.
  */
@@ -22,8 +33,13 @@
 // Eine Dezimalzahl als Text – dieselbe Lesart wie `utils/pricing.stueckzahl`.
 const DEZIMALZAHL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
-/** Die Druckfelder einer Zeile, die die Auswahl kennt. */
+/** Die Druckfelder, die die **alte** Rangfolge (`druckPasst`) kennt. */
 export const DRUCKFELDER = ['print_sides', 'color_count'];
+
+/** Materialteil, Druckteil und alle sieben Spezifikationsfelder. */
+export const MATERIALFELDER = ['material', 'material_thickness', 'material_look', 'compound_materials'];
+export const DRUCKTEIL = ['print_sides', 'color_count', 'print_motif'];
+export const SPEZ_FELDER = [...MATERIALFELDER, ...DRUCKTEIL];
 
 const zahl = (wert) => {
   let n;
@@ -43,17 +59,53 @@ const name = (wert) => String(wert || '').trim().toLowerCase();
 
 const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/** Material + Stärke + Verbund als vergleichbarer Text. */
-export const materialSchluessel = (quelle) => {
-  const q = istObjekt(quelle) ? quelle : {};
-  return JSON.stringify([
+const objekt = (v) => (istObjekt(v) ? v : {});
+
+const leer = (wert) => wert === null || wert === undefined
+  || (typeof wert === 'string' && !wert.trim());
+
+const hat = (o, feld) => Object.prototype.hasOwnProperty.call(o, feld);
+
+// Ein Teil von Optik- oder Druckschlüssel: getrimmt, klein, null -> "".
+const schluesseltext = (wert) => {
+  if (wert === null || wert === undefined) return '';
+  return String(wert).trim().toLowerCase();
+};
+
+const materialTeile = (quelle) => {
+  const q = objekt(quelle);
+  return [
     name(q.material),
     dicke(q.material_thickness),
     (Array.isArray(q.compound_materials) ? q.compound_materials : [])
       .filter((v) => istObjekt(v) && v.material && v.thickness)
       .map((v) => [name(v.material), dicke(v.thickness)]),
-  ]);
+  ];
 };
+
+const druckTeile = (quelle) => {
+  const q = objekt(quelle);
+  const seiten = schluesseltext(q.print_sides);
+  // Ausdrücklich „kein Druck“ ist ein Druck: stehengebliebene Farbanzahl und
+  // Motiv zählen dann nicht (wie `druck_schluessel` im Backend).
+  if (seiten === 'none') return ['', '', ''];
+  const farben = schluesseltext(q.color_count);
+  return [seiten, farben === '0' ? '' : farben, schluesseltext(q.print_motif)];
+};
+
+/** Material + Stärke + Verbund als vergleichbarer Text. */
+export const materialSchluessel = (quelle) => JSON.stringify(materialTeile(quelle));
+
+/** Die Optik (`material_look`) als Text, leer = "". */
+export const optikSchluessel = (quelle) => schluesseltext(objekt(quelle).material_look);
+
+/** `[druckseiten, farbanzahl, motiv]` als Text; "none" und "0" wie leer. */
+export const druckSchluessel = (quelle) => JSON.stringify(druckTeile(quelle));
+
+const kombiTeile = (quelle) => [materialTeile(quelle), optikSchluessel(quelle), druckTeile(quelle)];
+
+/** Material + Optik + Druck, ohne Menge. */
+export const kombiSchluessel = (quelle) => JSON.stringify(kombiTeile(quelle));
 
 /** Eine Menge als ganze Zahl (abgeschnitten); unlesbar: `null`, 0 bleibt 0. */
 export const menge = (wert) => {
@@ -61,11 +113,78 @@ export const menge = (wert) => {
   return n == null ? null : (Math.trunc(n) || 0);
 };
 
+/** Menge für den Zeilenschlüssel: null, 0 und Unlesbares = „ohne Menge“ (null). */
+export const mengenSchluessel = (wert) => menge(wert) || null;
+
+/** Kombination + Menge. */
+export const zeilenSchluessel = (zeile) => JSON.stringify(
+  [...kombiTeile(zeile), mengenSchluessel(objekt(zeile).quantity)],
+);
+
+/** `key_version` 2 und mehr: Optik und Druck sind verbindlich, sonst Joker. */
+export const volleIdentitaet = (zeile) => (zahl(objekt(zeile).key_version) || 0) >= 2;
+
+/** Nur ausdrücklich `is_offered: false` heißt „nicht angeboten“. */
+export const istAngeboten = (zeile) => objekt(zeile).is_offered !== false;
+
+/** Passt die Zeile zu Spezifikation und Menge? */
+export const zeilePasst = (zeile, spezifikation, stueckzahl = null) => {
+  if (!istObjekt(zeile)) return false;
+  const spez = objekt(spezifikation);
+  if (materialSchluessel(zeile) !== materialSchluessel(spez)) return false;
+  if (volleIdentitaet(zeile) && (optikSchluessel(zeile) !== optikSchluessel(spez)
+      || druckSchluessel(zeile) !== druckSchluessel(spez))) return false;
+  return mengenSchluessel(zeile.quantity) === mengenSchluessel(stueckzahl);
+};
+
+/** Die sieben Spezifikationsfelder, wie angeboten: `offered_spec` über den Hauptfeldern. */
+export const angeboteneSpezifikation = (position) => {
+  const p = objekt(position);
+  const angebot = objekt(p.offered_spec);
+  return Object.fromEntries(SPEZ_FELDER.map((feld) => [
+    feld, hat(angebot, feld) ? (angebot[feld] ?? null) : (p[feld] ?? null),
+  ]));
+};
+
+const auswahl = (quelle, felder) => Object.fromEntries(felder.map((f) => [f, quelle[f] ?? null]));
+
+/** Material × Druck der Position in Anzeigereihenfolge (Regel oben). */
+export const kombinationen = (position) => {
+  const p = objekt(position);
+  const spez = angeboteneSpezifikation(p);
+
+  const materialien = [[auswahl(spez, MATERIALFELDER), true]];
+  (Array.isArray(p.material_alternatives) ? p.material_alternatives : []).forEach((alt) => {
+    if (istObjekt(alt) && !leer(alt.material)) materialien.push([auswahl(alt, MATERIALFELDER), false]);
+  });
+
+  const drucke = [[auswahl(spez, DRUCKTEIL), true]];
+  (Array.isArray(p.print_alternatives) ? p.print_alternatives : []).forEach((alt) => {
+    if (istObjekt(alt) && !DRUCKTEIL.every((f) => leer(alt[f]))) drucke.push([auswahl(alt, DRUCKTEIL), false]);
+  });
+
+  const aus = [];
+  const gesehen = new Set();
+  materialien.forEach(([material, istHauptmaterial]) => {
+    drucke.forEach(([druck, istHauptdruck]) => {
+      const kombi = { ...material, ...druck };
+      const schluessel = kombiSchluessel(kombi);
+      if (gesehen.has(schluessel)) return;
+      gesehen.add(schluessel);
+      aus.push({ ...kombi, ist_hauptmaterial: istHauptmaterial, ist_hauptdruck: istHauptdruck });
+    });
+  });
+  return aus;
+};
+
 /** Die Preiszeilen einer Position (nur Objekte). */
 export const zeilen = (position) => (
   istObjekt(position) && Array.isArray(position.variants)
     ? position.variants.filter(istObjekt) : []
 );
+
+/** Die Preiszeilen ohne die ausdrücklich nicht angebotenen. */
+export const angeboteneZeilen = (position) => zeilen(position).filter(istAngeboten);
 
 /** Die Basiszeile (`is_base`), sonst die erste; `null` ohne Zeilen. */
 export const basiszeile = (varianten) => {
@@ -88,15 +207,20 @@ const druckText = (wert) => {
   return text || null;
 };
 
-/** Passt der Druck der Zeile zur Position? Ohne Druckfelder immer. */
+/** Die alte Druckregel (nur noch Altzeilen): ohne Druckfelder passt immer. */
 export const druckPasst = (zeile, position) => DRUCKFELDER.every((feld) => {
   const wert = druckText(zeile[feld]);
   return wert === null || wert === druckText(position[feld]);
 });
 
+const passtBesser = (zeile, position) => (volleIdentitaet(zeile)
+  ? optikSchluessel(zeile) === optikSchluessel(position)
+    && druckSchluessel(zeile) === druckSchluessel(position)
+  : druckPasst(zeile, position));
+
 /** Die geltende Preiszeile der Position (Regel oben), sonst `null`. */
 export const gewaehlteZeile = (position) => {
-  const vs = zeilen(position);
+  const vs = angeboteneZeilen(position);
   if (!vs.length) return null;
   const ziel = freigegebeneMenge(position);
   if (ziel === null) return basiszeile(vs);
@@ -104,12 +228,26 @@ export const gewaehlteZeile = (position) => {
   const passend = vs.filter((v) => menge(v.quantity) === ziel);
   if (!passend.length) return null;
 
-  const schluessel = materialSchluessel(position);
-  let stufe = passend.filter((v) => materialSchluessel(v) === schluessel);
+  let stufe = passend.filter((v) => zeilePasst(v, position, ziel));
   if (!stufe.length) {
     const n = name(position.material);
     stufe = passend.filter((v) => n && name(v.material) === n);
   }
   if (!stufe.length) stufe = passend;
-  return stufe.find((v) => druckPasst(v, position)) || stufe[0];
+  return stufe.find((v) => passtBesser(v, position)) || stufe[0];
+};
+
+/** `[[menge, zeile], …]` – je Menge die Zeile der Hauptauswahl, sonst die erste der Menge. */
+export const hauptzeileJeMenge = (position) => {
+  const vs = angeboteneZeilen(position);
+  const spez = angeboteneSpezifikation(position);
+  const mengen = [];
+  vs.forEach((v) => {
+    const m = mengenSchluessel(v.quantity);
+    if (!mengen.includes(m)) mengen.push(m);
+  });
+  return mengen.map((m) => {
+    const derMenge = vs.filter((v) => mengenSchluessel(v.quantity) === m);
+    return [m, derMenge.find((v) => zeilePasst(v, spez, m)) || derMenge[0]];
+  });
 };
