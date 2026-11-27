@@ -149,7 +149,6 @@ const Sidebar = ({ user, onLogout }) => {
             />
             {einklappKnopf}
           </div>
-          <p className="mt-1.5 text-xs text-gray-500">Warenwirtschaft</p>
         </div>
       ) : (
         <div className="p-4 border-b border-gray-200 flex items-center justify-between">

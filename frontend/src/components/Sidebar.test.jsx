@@ -55,7 +55,8 @@ describe('Sidebar – Firmenkopf', () => {
     const name = screen.getByTestId('sidebar-firmenname');
     expect(name).toHaveTextContent(lang);
     expect(name.className).toContain('sr-only');
-    expect(screen.getByText('Warenwirtschaft')).toBeInTheDocument();
+    // Unter einem breiten Logo steht nichts mehr (Entscheidung 2026-11-27).
+    expect(screen.queryByText('Warenwirtschaft')).not.toBeInTheDocument();
     // Logo und Einklapp-Knopf stehen in einer Zeile.
     expect(bild.parentElement).toContainElement(screen.getByTestId('sidebar-toggle'));
   });
