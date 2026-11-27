@@ -14,10 +14,12 @@ Hier steht die Regel **einmal**; gespiegelt in
 ``frontend/src/utils/preiszeilen.js`` (ohne Importe, die Spiegeltests laden
 die Datei direkt), geprueft von ``tests/test_preiszeilen_gespiegelt.py``.
 
-Preis je Kombination (Fundament, Stand 2026-11-27)
---------------------------------------------------
-Kuenftig gibt es je **Material x Druck x Menge** eine Zeile. Die Bausteine
-dafuer stehen hier schon; Erzeugung, Maske, PDF und Freigabe folgen.
+Preis je Kombination (seit 2026-11-27)
+-------------------------------------
+Es gibt je **Material x Druck x Menge** eine Zeile. Erzeugung und Maske
+(`shared/preiszeilenErzeugen`, `shared/PreiszeilenTabelle`), Angebots-PDF
+(`utils/angebotstabelle`) und Freigabe (`sales/quote/freigabeAuswahl`,
+`sales.approve`) benutzen die Bausteine hier.
 
 * Eine **Kombination** ist Material (Name, Staerke, Verbund, Optik) x Druck
   (Druckseiten, Farbanzahl, Motiv), ohne Menge.
@@ -28,8 +30,11 @@ dafuer stehen hier schon; Erzeugung, Maske, PDF und Freigabe folgen.
 * ``is_offered`` an der Zeile: nur ausdruecklich ``False`` heisst „nicht
   angeboten“; solche Zeilen zaehlen bei der Auswahl nicht.
 * ``offered_spec`` an der Position: die urspruengliche Hauptauswahl, die die
-  Freigabe vor dem Ueberschreiben der Hauptfelder sichert (wird erst mit der
-  neuen Freigabe geschrieben). ``angebotene_spezifikation`` liest sie.
+  Freigabe (`ApprovalModal`) vor dem Ueberschreiben der Hauptfelder einmalig
+  sichert; ``PUT /sales-quotes`` haelt sie danach fest.
+  ``angebotene_spezifikation`` liest sie, :func:`wie_angeboten` stellt sie
+  fuer Kopien zurueck, :func:`fuer_folgebeleg` laesst sie in AB und
+  Bestellung weg.
 
 Schluessel
 ----------
@@ -101,6 +106,10 @@ Regeln
        (:func:`druck_passt`). Bei Gleichstand die erste (mehrere Lieferanten
        je Material und Menge sind moeglich, dort bleibt es bei der ersten).
     3. Keine Zeile mit der freigegebenen Menge: ``None``.
+
+    ``gewaehlte_zeile_mit_stufe`` sagt zusaetzlich, aus welcher Stufe die
+    Zeile kam (``"basis"``, ``"genau"`` = 2a, ``"material"`` = 2b,
+    ``"menge"`` = 2c).
 
     Fuer Positionen, deren Zeilen alle ``key_version`` 1 und angeboten sind,
     ist das genau die Regel vor dem Fundament (Spiegeltest mit der alten
@@ -374,26 +383,76 @@ def _passt_besser(zeile: dict, position: dict) -> bool:
     return druck_passt(zeile, position)
 
 
-def gewaehlte_zeile(position: dict) -> dict | None:
-    """Die geltende Preiszeile der Position - Regel im Modul-Docstring."""
+#: Wie :func:`gewaehlte_zeile_mit_stufe` die Zeile gefunden hat.
+STUFE_BASIS = "basis"        # ohne Freigabe: Basiszeile
+STUFE_GENAU = "genau"        # 2a: passt nach `zeile_passt` zu den Hauptfeldern
+STUFE_MATERIAL = "material"  # 2b: Rueckfall gleicher Materialname
+STUFE_MENGE = "menge"        # 2c: Rueckfall irgendeine Zeile der Menge
+
+
+def gewaehlte_zeile_mit_stufe(position: dict) -> tuple:
+    """``(stufe, zeile)`` - die Zeile wie :func:`gewaehlte_zeile`, dazu
+    **wie** sie gefunden wurde: ``"basis"`` (ohne Freigabe), ``"genau"``
+    (Stufe 2a), ``"material"`` (2b), ``"menge"`` (2c); ``(None, None)`` ohne
+    Zeile. Die Freigabe (`sales.approve`) verlangt bei Zeilen voller
+    Identitaet ``"genau"`` - ein Rueckfall hiesse, die gewaehlte Kombination
+    wurde nicht angeboten."""
     varianten = angebotene_zeilen(position)
     if not varianten:
-        return None
+        return None, None
     ziel = freigegebene_menge(position)
     if ziel is None:
-        return basiszeile(varianten)
+        return STUFE_BASIS, basiszeile(varianten)
 
     passend = [v for v in varianten if menge(v.get("quantity")) == ziel]
     if not passend:
-        return None
+        return None, None
 
+    art = STUFE_GENAU
     stufe = [v for v in passend if zeile_passt(v, position, ziel)]
     if not stufe:
+        art = STUFE_MATERIAL
         name = _name(position.get("material"))
         stufe = [v for v in passend if name and _name(v.get("material")) == name]
     if not stufe:
+        art = STUFE_MENGE
         stufe = passend
-    return next((v for v in stufe if _passt_besser(v, position)), stufe[0])
+    return art, next((v for v in stufe if _passt_besser(v, position)), stufe[0])
+
+
+def gewaehlte_zeile(position: dict) -> dict | None:
+    """Die geltende Preiszeile der Position - Regel im Modul-Docstring."""
+    return gewaehlte_zeile_mit_stufe(position)[1]
+
+
+#: Felder der Freigabe an einer Angebotsposition. Eine Kopie (Duplizieren,
+#: Kopie fuer eine neue Bestellung, Sammelangebot) traegt keines davon.
+FREIGABE_FELDER = ("offered_spec", "approved", "selected_quantity",
+                   "selected_material_alt", "selected_print_alt")
+
+#: Was nur am Angebot steht, nie an AB oder Bestellung (dort gilt die
+#: gewaehlte Spezifikation in den Hauptfeldern).
+NUR_IM_ANGEBOT = ("offered_spec",)
+
+
+def wie_angeboten(position: dict) -> dict:
+    """Kopie der Position, wie sie angeboten wurde: die angebotene
+    Spezifikation (``offered_spec``) zurueck in den Hauptfeldern, ohne die
+    Felder der Freigabe (:data:`FREIGABE_FELDER`). Ohne ``offered_spec``
+    bleiben die Hauptfelder, wie sie sind."""
+    position = _dict(position)
+    kopie = {k: v for k, v in position.items() if k not in FREIGABE_FELDER}
+    if isinstance(position.get("offered_spec"), dict):
+        kopie.update(angebotene_spezifikation(position))
+        if not isinstance(kopie.get("compound_materials"), list):
+            kopie["compound_materials"] = []
+    return kopie
+
+
+def fuer_folgebeleg(position: dict) -> dict:
+    """Kopie einer Angebotsposition fuer AB oder Bestellung - ohne
+    :data:`NUR_IM_ANGEBOT`."""
+    return {k: v for k, v in _dict(position).items() if k not in NUR_IM_ANGEBOT}
 
 
 def kombi_der_zeile(zeile: dict, kombis: list) -> int:

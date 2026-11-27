@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { createEmptyPosition, calculateWeight } from '../../salesinquiry/InquiryFormHelpers';
 import { generateVariants } from '../../../purchase/inquiry/VariantsTable';
 import {
-  kombiDerZeile, kombiSchluessel, kombinationen, volleIdentitaet, zeilenSchluessel,
+  angeboteneSpezifikation, kombiDerZeile, kombiSchluessel, kombinationen, volleIdentitaet,
+  zeilenSchluessel,
 } from '../../../../utils/preiszeilen';
 import { createPropertyResolver } from '../../../../utils/propertyResolver';
 import { recalcTotals, calcItemTotalFromVariants } from '../quoteTotals';
@@ -156,8 +157,14 @@ const positionFromStockArticle = (stockArticle, artikel, positionNumber) => {
   };
 };
 
-const positionFromQuoteItem = (item, index) => {
+export const positionFromQuoteItem = (item, index) => {
   const base = createEmptyPosition(index + 1);
+  // Die Kopie startet vom **Angebotenen** (seit 2026-11-27, CLAUDE.md §5.1b):
+  // nach einer Freigabe tragen die Hauptfelder die gewählte Alternative, die
+  // angebotene Hauptauswahl steht in `offered_spec`. Sie kommt zurück in die
+  // Hauptfelder; `offered_spec` und die `selected_*`-Auswahl gehen nicht mit.
+  const angeboten = item.offered_spec && typeof item.offered_spec === 'object'
+    ? angeboteneSpezifikation(item) : null;
   // Die Mengen: Basismenge zuerst, danach die weiteren Staffelmengen. Erste
   // Staffelmenge = Menge der Position (siehe positionQuantity).
   const quantities = [];
@@ -168,7 +175,8 @@ const positionFromQuoteItem = (item, index) => {
   // Der geschmückte Artikel bleibt dagegen erhalten — gleiches Produkt, gleicher Text.
   const {
     id: _id, approved: _approved, selected_quantity: _sq, deliveries: _deliveries,
-    unit_price: _up, total_price: _tp, ...rest
+    unit_price: _up, total_price: _tp, offered_spec: _os,
+    selected_material_alt: _sma, selected_print_alt: _spa, ...rest
   } = item;
 
   // Die übernommene Kunden-Artikelnummer gehört dem Kunden der Vorlage –
@@ -176,6 +184,7 @@ const positionFromQuoteItem = (item, index) => {
   return mitVorlagenNummer({
     ...base,
     ...rest,
+    ...(angeboten ? { ...angeboten, compound_materials: angeboten.compound_materials || [] } : {}),
     _uid: crypto.randomUUID(),
     position_number: index + 1,
     quantity: quantities[0] || 0,

@@ -20,7 +20,8 @@
  *   gewählte Alternative in die Hauptfelder geschrieben, die angebotene
  *   Hauptauswahl steht dann nirgends mehr. Ein Abgleich ordnete die Zeilen
  *   des ursprünglichen Hauptmaterials keiner Kombination mehr zu und nähme
- *   sie aus dem Angebot. `offered_spec` schreibt die Freigabe ab Schritt D.
+ *   sie aus dem Angebot. `offered_spec` schreibt die Freigabe seit Schritt D
+ *   (`quote/freigabeAuswahl`); mit ihm wird gegen das Angebotene abgeglichen.
  */
 import {
   DRUCKTEIL, MATERIALFELDER, druckSchluessel, freigegebeneMenge, istAngeboten, kombiDerZeile,

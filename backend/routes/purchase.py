@@ -21,6 +21,7 @@ from models import (
 )
 from models.common import ItemVariant
 from pydantic import ValidationError
+from utils.preiszeilen import fuer_folgebeleg
 from utils.preiszeilen_pflicht import fehlende_angaben as fehlende_preisangaben
 from utils.kalkulationszeilen import (FELDNAMEN, GANZZAHLEN, identitaet_schuetzen,
                                       ohne_verschachtelung, zahlen_der_zeile)
@@ -239,7 +240,8 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
         if quote_item:
             # Angebotsposition übernehmen, aber die Nummerierung der Bestellung
             # behalten — bei Sammelbestellungen ist sie durchnummeriert.
-            merged = dict(quote_item)
+            # Ohne `offered_spec`: die AB traegt die gewaehlte Spezifikation.
+            merged = fuer_folgebeleg(quote_item)
             # Nach der Angebotsposition sortieren, damit die AB dieselbe
             # Reihenfolge hat wie das Angebot, das der Kunde kennt. Die
             # endgültige Nummerierung passiert unten in einem Rutsch.
@@ -284,7 +286,7 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
                 if qi.get("position_number") in schon_vergeben:
                     continue
                 resolved_items.append({
-                    **qi,
+                    **fuer_folgebeleg(qi),
                     "quantity": effective_quantity(qi),
                     "quote_position_number": qi.get("position_number"),
                     "_sort": (qi.get("position_number") or 0, 0),

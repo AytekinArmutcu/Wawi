@@ -53,6 +53,15 @@ import { druckText, materialText, mengenText } from './preiszeilenErzeugen';
  * @param {Function} lieferantFelder  `(lieferant) => object` – was mit der Wahl eines
  *   Lieferanten zusätzlich in die Preiszeilen geht (im Angebot seine Transportzeiten)
  * @param {object}   hinweisOptionen  an `fehlendHinweis` (`preisName`, `mitLieferant`)
+ *
+ * Freigabe (Schritt D, optional):
+ * @param {object}   auswahl          `{ gewaehlt, onWaehlen, waehlbar, gesperrt }` –
+ *   Auswahl-Modus des Freigabe-Dialogs: nur Material und Mengen (ohne
+ *   Lieferant, Lieferzeit, „Anbieten“ und Hinweis), jede Zelle mit
+ *   `waehlbar(index)` ist eine Schaltfläche (eine je Position, wie ein
+ *   Radio) mit dem Preis und darunter klein dem Positionsbetrag (Menge ×
+ *   Preis ÷ 1.000); die übrigen sind grau. Die gewählte Zelle (`gewaehlt`,
+ *   Stelle in `zeilen`) ist grün hervorgehoben. `gesperrt`: nur anzeigen.
  */
 
 const preisText = (wert) => (hatPreis(wert)
@@ -102,8 +111,16 @@ const ganzzahl = (text) => {
   return ziffern === '' ? null : (parseInt(ziffern, 10) || null);
 };
 
+/** Positionsbetrag einer Zelle: Menge × Preis je 1.000 ÷ 1.000. */
+const betragText = (zeile, preisFeld) => {
+  const m = Number(zeile?.quantity) || 0;
+  const p = Number(zeile?.[preisFeld]) || 0;
+  return `${(m * p / 1000).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+};
+
 /** Gemeinsame Spaltenbreiten aller Druck-Blöcke einer Position: Material 26 %,
- *  die Mengen teilen sich den Rest, Lieferant 20 %, Wochen 13 %, Anbieten 8 %. */
+ *  die Mengen teilen sich den Rest, Lieferant 20 %, Wochen 13 %, Anbieten 8 %.
+ *  `vorschau` (auch der Auswahl-Modus): nur Material und Mengen. */
 const Spalten = ({ mengen, vorschau }) => {
   const je = (vorschau ? 74 : 33) / Math.max(mengen.length, 1);
   return (
@@ -139,6 +156,7 @@ const PreiszeilenTabelle = ({
   wochenZusatz = null,
   lieferantFelder = () => ({}),
   hinweisOptionen = {},
+  auswahl = null,
 }) => {
   const liste = useMemo(() => (Array.isArray(zeilen) ? zeilen : []), [zeilen]);
   const { mengen, bloecke } = useMemo(
@@ -149,7 +167,9 @@ const PreiszeilenTabelle = ({
 
   const druckBloecke = bloecke.filter((bl) => !bl.ohneZuordnung);
   const ohneBlock = bloecke.find((bl) => bl.ohneZuordnung) || null;
-  const bearbeiten = editing && !vorschau;
+  const bearbeiten = editing && !vorschau && !auswahl;
+  // Nur Material und Mengen: Vorschau der Verkaufsanfrage und Auswahl der Freigabe.
+  const nurMengen = vorschau || Boolean(auswahl);
   const mehrereDrucke = druckBloecke.length > 1;
   const p = testIdPrefix;
   const alleZu = druckBloecke.every((bl) => zu.has(bl.schluessel));
@@ -191,7 +211,7 @@ const PreiszeilenTabelle = ({
       <div className="space-y-3">
         {druckBloecke.map((block, b) => {
           const offen = !zu.has(block.schluessel);
-          const hinweis = vorschau ? null
+          const hinweis = nurMengen ? null
             : fehlendHinweis(block, liste, resolveProperty, { preisFeld, ...hinweisOptionen });
           return (
             <div key={block.schluessel} className="border rounded-lg overflow-hidden" data-testid={`preiszeilen-block-${p}-${b}`}>
@@ -214,8 +234,8 @@ const PreiszeilenTabelle = ({
               </button>
               {offen && (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[640px] table-fixed text-sm border-collapse">
-                    <Spalten mengen={mengen} vorschau={vorschau} />
+                  <table className={`w-full ${auswahl ? '' : 'min-w-[640px]'} table-fixed text-sm border-collapse`}>
+                    <Spalten mengen={mengen} vorschau={nurMengen} />
                     <thead>
                       <tr className="bg-white text-left">
                         <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Material</th>
@@ -225,9 +245,9 @@ const PreiszeilenTabelle = ({
                             {!vorschau && <span className="block font-normal text-gray-400">{preisBeschriftung} / 1.000</span>}
                           </th>
                         ))}
-                        {!vorschau && <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Lieferant</th>}
-                        {!vorschau && <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Wochen</th>}
-                        {!vorschau && <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b text-center">Anbieten</th>}
+                        {!nurMengen && <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Lieferant</th>}
+                        {!nurMengen && <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Wochen</th>}
+                        {!nurMengen && <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b text-center">Anbieten</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -255,6 +275,38 @@ const PreiszeilenTabelle = ({
                               if (index === undefined || aus || vorschau) {
                                 return <td key={spalte} className="px-3 py-2 text-gray-400" data-testid={tid}>–</td>;
                               }
+                              if (auswahl) {
+                                const zeile = liste[index];
+                                const gewaehlt = auswahl.gewaehlt === index;
+                                const atid = `approval-zelle-${p}-${index}`;
+                                if (!auswahl.waehlbar(index)) {
+                                  return (
+                                    <td key={spalte} className="px-3 py-2 text-gray-400" data-testid={atid} data-waehlbar="false">
+                                      {preisText(zeile?.[preisFeld])}
+                                    </td>
+                                  );
+                                }
+                                return (
+                                  <td key={spalte} className={`px-1.5 py-1.5 ${gewaehlt ? 'bg-green-50 ring-1 ring-inset ring-green-400' : ''}`}>
+                                    <button
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={gewaehlt}
+                                      disabled={auswahl.gesperrt}
+                                      onClick={() => !auswahl.gesperrt && auswahl.onWaehlen(index)}
+                                      className={`w-full text-left rounded px-1.5 py-1 ${gewaehlt ? 'font-semibold text-green-800' : 'text-gray-900'} ${auswahl.gesperrt ? 'cursor-default' : 'hover:bg-green-50 cursor-pointer'}`}
+                                      data-testid={atid}
+                                      data-waehlbar="true"
+                                      data-gewaehlt={gewaehlt ? 'true' : 'false'}
+                                    >
+                                      <span className="block">{preisText(zeile?.[preisFeld])}</span>
+                                      <span className="block text-[11px] font-normal text-gray-500" data-testid={`approval-betrag-${p}-${index}`}>
+                                        {betragText(zeile, preisFeld)}
+                                      </span>
+                                    </button>
+                                  </td>
+                                );
+                              }
                               const wert = liste[index]?.[preisFeld];
                               const fehlt = !hatPreis(wert);
                               const preisTid = preisTestId(index, tid);
@@ -272,7 +324,7 @@ const PreiszeilenTabelle = ({
                                 </td>
                               );
                             })}
-                            {!vorschau && (<>
+                            {!nurMengen && (<>
                             <td className="px-3 py-2">
                               {aus ? (
                                 <span className="italic" data-testid={`preiszeile-lieferant-${p}-${r}`}>nicht angeboten</span>
@@ -334,7 +386,7 @@ const PreiszeilenTabelle = ({
                           </tr>
                           {nachher && (
                             <tr className="border-b">
-                              <td colSpan={mengen.length + (vorschau ? 1 : 4)} className="px-3 py-2">{nachher}</td>
+                              <td colSpan={mengen.length + (nurMengen ? 1 : 4)} className="px-3 py-2">{nachher}</td>
                             </tr>
                           )}
                           </React.Fragment>
@@ -352,7 +404,9 @@ const PreiszeilenTabelle = ({
             </div>
           );
         })}
-        {ohneBlock && (
+        {/* Im Auswahl-Modus nicht: nicht zugeordnete Zeilen sind nie wählbar,
+            und Lieferant/Lieferzeit zeigt der Freigabe-Dialog nicht. */}
+        {ohneBlock && !auswahl && (
           <div className="border border-dashed border-gray-300 rounded-lg overflow-hidden" data-testid={`preiszeilen-ohne-zuordnung-${p}`}>
             <div className="flex items-center justify-between gap-3 px-3 py-2 bg-gray-50">
               <div>

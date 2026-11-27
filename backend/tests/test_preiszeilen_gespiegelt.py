@@ -448,6 +448,56 @@ def test_gewaehlte_zeile_neu_browser():
     assert [_nr(z) for z in js] == [e for _, e in FAELLE_NEU]
 
 
+#: Wie die Zeile gefunden wurde (Schritt D: die Freigabe verlangt "genau").
+STUFEN = [
+    (FAELLE_NEU[0][0], ("genau", 1)),
+    (FAELLE_NEU[1][0], ("genau", 3)),
+    (FAELLE_NEU[3][0], ("material", 0)),                     # Druck ohne Zeile
+    (DRUCK_POS, ("basis", 0)),                               # ohne Freigabe
+    ({**DRUCK_POS, "material": "pp", "selected_quantity": 10000}, ("menge", 0)),
+    ({**DRUCK_POS, "selected_quantity": 30000}, (None, None)),
+    ({"variants": []}, (None, None)),
+    # Nicht angebotene Zeile der gewaehlten Kombination: Rueckfall
+    ({**DRUCK_POS, "print_sides": "two_sided", "color_count": "4", "selected_quantity": 10000,
+      "variants": [{**z, "is_offered": False} if z["_nr"] == 1 else z for z in DRUCK_POS["variants"]]},
+     ("material", 0)),
+]
+
+
+@pytest.mark.parametrize("position,erwartet", STUFEN)
+def test_gewaehlte_zeile_mit_stufe_python(position, erwartet):
+    from utils.preiszeilen import gewaehlte_zeile_mit_stufe
+    stufe, zeile = gewaehlte_zeile_mit_stufe(position)
+    assert (stufe, _nr(zeile)) == erwartet
+    assert zeile is gewaehlte_zeile(position)
+
+
+def test_gewaehlte_zeile_mit_stufe_browser():
+    js = js_aufrufen(MODUL, "gewaehlteZeileMitStufe", [[p] for p, _ in STUFEN])
+    assert [(s, _nr(z)) for s, z in js] == [e for _, e in STUFEN]
+
+
+def test_wie_angeboten_und_fuer_folgebeleg():
+    from utils.preiszeilen import fuer_folgebeleg, wie_angeboten
+    angebot = {"material": "ldpe", "material_thickness": 50, "print_sides": "one_sided",
+               "color_count": "2", "compound_materials": []}
+    freigegeben = {**DRUCK_POS, "material": "hdpe", "material_thickness": 30,
+                   "print_sides": "two_sided", "color_count": "4", "approved": True,
+                   "selected_quantity": 10000, "selected_material_alt": 0, "selected_print_alt": 0,
+                   "offered_spec": {**angebot, "material_look": None, "print_motif": None}}
+    kopie = wie_angeboten(freigegeben)
+    assert {k: kopie[k] for k in angebot} == angebot
+    for feld in ("offered_spec", "approved", "selected_quantity", "selected_material_alt",
+                 "selected_print_alt"):
+        assert feld not in kopie
+    assert kopie["variants"] == DRUCK_POS["variants"]
+    assert freigegeben["material"] == "hdpe"                        # Original unberuehrt
+    # Ohne offered_spec bleiben die Hauptfelder
+    assert wie_angeboten({"material": "pp", "approved": True})["material"] == "pp"
+    folge = fuer_folgebeleg(freigegeben)
+    assert "offered_spec" not in folge and folge["material"] == "hdpe"
+
+
 def test_schluessel_feste_faelle():
     assert optik_schluessel({"material_look": " Matt "}) == "matt"
     assert optik_schluessel({}) == "" == optik_schluessel({"material_look": None})

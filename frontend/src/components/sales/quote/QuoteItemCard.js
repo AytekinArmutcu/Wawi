@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Package, Sparkles, Trash2, Calculator, ChevronDown, ChevronUp, Warehouse } from 'lucide-react';
-import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
+import ProductSpecDisplay, { druckAlternativeText, materialAlternativeText } from '../../shared/ProductSpecDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
@@ -14,7 +14,7 @@ import { taxFactorFromDocument } from '../../../utils/taxRate';
 import { zusatzmasse, hatMaterial, hatDruck, hatLaenge } from '../../shared/articleFields';
 import { staffelnOhnePreis } from './pdfStaffeln';
 import { ohneMenge, ohneVerkaufspreis } from './verkaufspreis';
-import { gewaehlteZeile } from '../../../utils/preiszeilen';
+import { angeboteneSpezifikation, gewaehlteZeile, kombiSchluessel } from '../../../utils/preiszeilen';
 import PreiszeilenTabelle, { PreisFeld } from '../../shared/PreiszeilenTabelle';
 import { maskenPosition } from './zeilenAbgleich';
 
@@ -258,9 +258,41 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
     );
   };
 
-  const renderProductSpec = () => {
-    return <ProductSpecDisplay item={item} resolveProperty={resolveProperty} decorations={item.decorations} mitAlternativen />;
-  };
+  /* Nach der Freigabe zeigt das **Angebot** weiter das Angebotene (Preis je
+     Kombination, Schritt D): Hauptauswahl aus `offered_spec`, Alternativen
+     als „(Alt: …)“ – die gewählte Alternative steht dort, nicht noch einmal
+     als Hauptauswahl. Darunter eine Zeile „Freigegeben: …“ mit der gewählten
+     Spezifikation (Hauptfelder) und Menge. Nur auf der Angebotsseite
+     (`pdfHinweis`); die AB trägt kein `offered_spec` und zeigt die gewählte.
+     Ohne `offered_spec` (Altbestand) bleibt es, wie es war. */
+  const angebotsAnsicht = pdfHinweis && item.offered_spec && typeof item.offered_spec === 'object';
+  const angeboten = angebotsAnsicht ? angeboteneSpezifikation(item) : null;
+  const specItem = angebotsAnsicht
+    ? { ...item, ...angeboten, compound_materials: angeboten.compound_materials || [] }
+    : item;
+  const freigabeZeile = angebotsAnsicht && item.approved === true && releasedQty != null
+    && (hatVarianten || kombiSchluessel(item) !== kombiSchluessel(angeboten));
+
+  const renderProductSpec = () => (
+    <>
+      <ProductSpecDisplay item={specItem} resolveProperty={resolveProperty} decorations={item.decorations} mitAlternativen />
+      {freigabeZeile && (
+        <p
+          className="mt-2 inline-flex flex-wrap items-center gap-1.5 bg-green-100 border border-green-400 text-green-800 rounded px-2 py-1 text-sm"
+          data-testid={`quote-freigegeben-${index}`}
+        >
+          <span className="text-[10px] uppercase tracking-wide font-semibold">Freigegeben:</span>
+          <span className="font-medium">
+            {[
+              materialAlternativeText(item, aufloesen) || 'ohne Material',
+              druckAlternativeText(item, aufloesen) || 'unbedruckt',
+              `${Number(effectiveQty || 0).toLocaleString('de-DE')} Stk`,
+            ].join(' · ')}
+          </span>
+        </p>
+      )}
+    </>
+  );
 
   return (
     <div className="card">

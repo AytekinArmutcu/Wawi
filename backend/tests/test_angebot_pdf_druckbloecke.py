@@ -351,3 +351,44 @@ def test_api_einkaufsanfrage_angebot_pdf_mit_druckbloecken(daten):
     assert "preis/1.000hdpe30µ:100,00€90,00€klischeekosten" in text, text   # nur im angebotenen Druck
     assert text.count("preis/1.000hdpe30µ") == 1, text
     assert text.count("preis/1.000ldpe50µ") == 2, text
+
+
+# ---------------------------------------------------------------------------
+# Nach der Freigabe (Schritt D): das Angebots-PDF zeigt weiter das Angebotene
+# ---------------------------------------------------------------------------
+
+def _freigegeben(pos, **gewaehlt):
+    """Wie `freigabeAuswahl.freigabePosition`: die gewaehlte Spezifikation in
+    den Hauptfeldern, die angebotene in `offered_spec`."""
+    from utils.preiszeilen import SPEZ_FELDER
+    return {**pos, "offered_spec": {f: pos.get(f) for f in SPEZ_FELDER}, **gewaehlt,
+            "approved": True}
+
+
+def test_nach_freigabe_der_druck_alternative_wie_angeboten():
+    """Freigabe HDPE 35 x 1-farbig x 25.000: Druckeigenschaften,
+    Materialeigenschaften und beide Druck-Bloecke stehen wie vor der Freigabe."""
+    t = _t()
+    pos = _zwei_drucke()
+    vorher = _block(t._html(t._angebot(pos)))
+    nachher = _block(t._html(t._angebot(_freigegeben(
+        pos, material="hdpe", material_thickness=35, color_count="fz1", selected_quantity=25000,
+        selected_material_alt=0, selected_print_alt=0))))
+    assert nachher == vorher
+    assert "Druck: 1-seitig / 2 Farben" in nachher and "Druck: 1-seitig / 1 Farbe" in nachher
+    assert "Materialeigenschaften: LDPE 40 µ HDPE 35 µ Format" in nachher
+
+
+def test_nach_freigabe_altbestand_ohne_zeilen_ohne_dublette():
+    """Ohne Preiszeilen (bisheriger Weg): mit `offered_spec` steht der
+    angebotene Druck als Hauptauswahl, die gewaehlte Alternative nur unter
+    „alternativ“ - vorher stand sie zweimal da."""
+    t = _t()
+    pos = t._pos(material="ldpe", material_thickness=40, print_sides="ds1", color_count="fz2",
+                 cliche_costs=150, quantity=10000, price_per_1000=98.0,
+                 print_alternatives=[{"print_sides": "ds1", "color_count": "fz1"}], variants=[])
+    vorher = _block(t._html(t._angebot(pos)))
+    nachher = _block(t._html(t._angebot(_freigegeben(
+        pos, color_count="fz1", selected_quantity=10000, selected_print_alt=0))))
+    assert "Druckeigenschaften: 1-seitig / 2 Farben alternativ 1-seitig / 1 Farbe" in nachher, nachher
+    assert nachher == vorher

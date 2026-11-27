@@ -24,7 +24,7 @@ from utils.pricing import (angebotsmengen, approved_price_per_1000, auftrag_frei
 # Materials zusammengehoeren. Die Regel steht seit 2026-11-27 in
 # `utils.preiszeilen` (dort waehlt sie auch die freigegebene Zeile).
 from utils.angebotstabelle import angebotstabelle
-from utils.preiszeilen import angebotene_zeilen, material_schluessel
+from utils.preiszeilen import angebotene_spezifikation, angebotene_zeilen, material_schluessel
 from utils.tax import country_code
 
 
@@ -1599,6 +1599,14 @@ class PDFService:
             tabelle = None
         if tabelle is not None:
             return self._angebotsblock_tabelle(pos, index, u, tabelle)
+
+        # Nach der Freigabe stehen in den Hauptfeldern die gewaehlten Werte;
+        # das Angebot zeigt weiter das Angebotene (`offered_spec`, seit
+        # 2026-11-27) - sonst stuende die gewaehlte Alternative als
+        # Hauptauswahl **und** unter „alternativ“. Ohne `offered_spec`
+        # (Altbestand) bleibt es, wie es war.
+        if isinstance(pos.get("offered_spec"), dict):
+            pos = {**pos, **angebotene_spezifikation(pos)}
 
         # Druck: Hauptwert samt Schmueckung, Alternativen immer als Text.
         haupt = self._druck_text(pos, tr, sprache, u["sides_map"]) or t["unbedruckt"]

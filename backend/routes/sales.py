@@ -35,6 +35,7 @@ from .helpers import (
     hat_bestellung,
     kunden_artikelnummern_pruefen,
     positionsnotizen_pruefen,
+    angebotene_spezifikation_bewahren,
     loeschen,
     lesbare, validiere_gegen,
     assert_keine_negativen_betraege,
@@ -68,7 +69,10 @@ from utils.pricing import (bestellposition_betrag, bestellsumme, calculate_item_
                           positionen_ohne_verkaufspreis, recalculate_totals)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 from utils.liefertermine import kopffelder_der_termine
-from utils.preiszeilen import angebotsbasis, gewaehlte_zeile, mengen_schluessel, menge as zeilenmenge
+from utils.preiszeilen import (angebotsbasis, fuer_folgebeleg, gewaehlte_zeile,
+                               gewaehlte_zeile_mit_stufe, mengen_schluessel,
+                               menge as zeilenmenge, STUFE_GENAU, STUFE_MATERIAL, STUFE_MENGE,
+                               volle_identitaet, wie_angeboten, zeilen as preiszeilen_der)
 from utils.rpt import ohne_ek_preis
 # Laufzettel-PDF: HTML und Dateiname stehen dort, weil auch die Pickliste
 # (`routes/logistics.py`) den Laufzettel darueber baut (CLAUDE.md 5.13).
@@ -604,11 +608,16 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
 #: „Duplizieren" (§5.1b): Freigabe, Teillieferungen und IDs gehören zum
 #: Original. Was `SalesQuoteItemCreate` gar nicht kennt (`selected_*`,
 #: Entnahmen, Herkunft aus einem Sammelangebot), fällt beim Bauen ohnehin weg.
-KOPIE_OHNE = ("id", "approved", "selected_quantity", "deliveries", "unit_price", "total_price")
+#: Die Kopie startet vom **Angebotenen** (seit 2026-11-27,
+#: `utils.preiszeilen.wie_angeboten`): eine freigegebene Position bekommt ihre
+#: urspruengliche Hauptauswahl (`offered_spec`) zurueck in die Hauptfelder,
+#: `offered_spec` und die `selected_*`-Auswahl gehen nicht mit.
+KOPIE_OHNE = ("id", "approved", "selected_quantity", "deliveries", "unit_price", "total_price",
+              "offered_spec", "selected_material_alt", "selected_print_alt")
 
 
 def _kopierte_position(item: dict) -> dict:
-    position = {k: v for k, v in item.items() if k not in KOPIE_OHNE}
+    position = {k: v for k, v in wie_angeboten(item).items() if k not in KOPIE_OHNE}
     # Varianten-IDs neu, sonst trügen zwei Belege dieselben.
     position["variants"] = [
         {k: v for k, v in (variante or {}).items() if k != "id"}
@@ -794,7 +803,12 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     position = 1
     for quote in quotes:
         for item in quote.get("items") or []:
-            item_copy = dict(item)
+            # Kombinierbar sind nur Entwurf und Versendet; ein freigegebenes
+            # und zurueck auf Entwurf gesetztes Angebot traegt aber noch seine
+            # Freigabe. Dann startet die Position vom Angebotenen wie jede
+            # Kopie (`wie_angeboten`, CLAUDE.md 5.1b) - sonst wanderte die
+            # alte Auswahl ungeprueft mit.
+            item_copy = wie_angeboten(item) if isinstance(item.get("offered_spec"), dict) else dict(item)
             # Positions- und Varianten-IDs neu vergeben: die Quellangebote
             # bleiben als Dokumente bestehen, und zwei Belege dürfen nicht
             # dieselben IDs tragen (gleiche Regel wie beim Duplizieren, §5.1b).
@@ -1007,6 +1021,9 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     kunden_artikelnummern_pruefen(quote_data.get("items"))
     positionsnotizen_pruefen(quote_data.get("items"), existing.get("items"))
+    # Die angebotene Hauptauswahl schreibt die Freigabe einmal; danach bleibt
+    # die gespeicherte (Preis je Kombination, CLAUDE.md 5.1).
+    angebotene_spezifikation_bewahren(quote_data.get("items"), existing.get("items"))
     # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): sonst faellt der
     # Beleg erst auf der Detailseite mit 500 (`response_model=SalesQuote`).
     validiere_gegen(SalesQuote, existing, quote_data)
@@ -1287,6 +1304,65 @@ def assert_mengen(quote: dict, schritt: str) -> None:
         )
 
 
+def _kombi_text(item: dict) -> str:
+    """„HDPE 30 µ, transparent · Druck: two_sided / 4 · 20.000 Stk“ - die
+    gewaehlte Kombination einer Position fuer Meldungen (Rohwerte, ohne
+    Uebersetzung der Optionen)."""
+    from utils.format import masszahl
+
+    material = str(item.get("material") or "").strip().upper() or "ohne Material"
+    if item.get("material_thickness"):
+        material += f" {masszahl(item.get('material_thickness'))} µ"
+    if item.get("material_look"):
+        material += f", {item.get('material_look')}"
+    seiten = str(item.get("print_sides") or "").strip()
+    farben = str(item.get("color_count") or "").strip()
+    teile = [t for t in (seiten if seiten.lower() != "none" else "",
+                         farben if farben != "0" else "",
+                         str(item.get("print_motif") or "").strip()) if t]
+    druck = f"Druck: {' / '.join(teile)}" if teile else "unbedruckt"
+    menge = zeilenmenge(item.get("selected_quantity"))
+    stueck = f"{menge:,} Stk".replace(",", ".") if menge else "ohne Menge"
+    return f"{material} · {druck} · {stueck}"
+
+
+def assert_kombination_angeboten(quote: dict) -> None:
+    """409, wenn eine freigegebene Position mit Preiszeilen **voller
+    Identitaet** (``key_version`` 2) eine Kombination freigibt, fuer die es
+    keine angebotene Zeile gibt (Preis je Kombination, CLAUDE.md 5.4).
+
+    Die Freigabe schreibt die gewaehlte Material-/Druck-Alternative in die
+    Hauptfelder und die Menge nach ``selected_quantity``. Die geltende Zeile
+    muss dann nach `utils.preiszeilen.zeile_passt` genau dazu passen
+    (`gewaehlte_zeile_mit_stufe` -> ``"genau"``). Ein Rueckfall auf eine
+    Zeile mit gleichem Materialnamen oder irgendeine der Menge hiesse:
+    gewaehlt wurde etwas, das nie angeboten (oder ausgeschaltet) war -
+    Summe, AB und Bestellung rechneten mit dem Preis einer anderen Zeile.
+
+    Laeuft **nach** `assert_verkaufspreise`/`assert_mengen`: eine genau
+    passende Zeile ohne VK meldet schon die VK-Sperre. Positionen, deren
+    Zeilen alle Altbestand sind (``key_version`` 1, Optik und Druck als
+    Joker), prueft sie nicht - dort genuegt wie bisher eine Zeile der Menge
+    mit VK (das prueft `assert_verkaufspreise`). Abgewaehlte Positionen und
+    Lagerware zaehlen nicht.
+    """
+    meldungen = []
+    for nr, item in enumerate(quote.get("items") or [], start=1):
+        if not isinstance(item, dict) or item.get("approved") is False or item.get("is_stock_item"):
+            continue
+        zeilen_ = preiszeilen_der(item)
+        if not any(volle_identitaet(z) for z in zeilen_):
+            continue
+        stufe, zeile = gewaehlte_zeile_mit_stufe(item)
+        vk = float((zeile or {}).get("selected_vk_per_1000") or 0)
+        if stufe in (STUFE_MATERIAL, STUFE_MENGE) or (stufe == STUFE_GENAU and vk <= 0):
+            meldungen.append(
+                f"Position {item.get('position_number') or nr}: Für die gewählte Kombination "
+                f"({_kombi_text(item)}) gibt es keine angebotene Preiszeile mit Verkaufspreis.")
+    if meldungen:
+        raise HTTPException(status_code=409, detail=" ".join(meldungen))
+
+
 @router.post("/sales-quotes/{quote_id}/approve")
 async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_current_user)):
     """Approve a sales quote"""
@@ -1329,6 +1405,7 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
         )
     assert_verkaufspreise(quote, "Die Freigabe")
     assert_mengen(quote, "Die Freigabe")
+    assert_kombination_angeboten(quote)
 
     # Recalculate totals based on approved items
     items = quote.get("items", [])
@@ -2739,7 +2816,10 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         keys_to_remove = [
             'material_alternatives', 'processing_alternatives', 'print_alternatives', 'packaging_alternatives',
             'selected_material_alt', 'selected_processing_alt', 'selected_print_alt', 'selected_packaging_alt',
-            'approved'
+            'approved',
+            # Die angebotene Hauptauswahl gehoert nur ans Angebot; die
+            # Bestellung traegt die gewaehlte (`utils.preiszeilen.NUR_IM_ANGEBOT`).
+            'offered_spec',
         ]
         keys_to_remove.extend([f"selected_{p}" for p in individual_properties])
         keys_to_remove.extend([f"selected_{p}_source" for p in individual_properties])

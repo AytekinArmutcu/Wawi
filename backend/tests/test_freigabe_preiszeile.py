@@ -161,3 +161,40 @@ def test_1b_bestellung_an_den_lieferanten_der_staerke(fall_1b):
     assert (bp["material"], bp["material_thickness"], bp["quantity"]) == ("ldpe", 30, 20000)
     assert bp["supplier_id"] == fall_1b["lieferant_alt"]["id"]            # vorher Lieferant A
     assert bp["purchase_price_per_1000"] == 45.0                          # vorher 60
+
+
+# ---------------------------------------------------------------------------
+# Altbestand: Druck-Alternative, Zeilen ohne Druck (Preis je Kombination, D)
+# ---------------------------------------------------------------------------
+
+def test_altangebot_druck_alternative_mit_zeilen_ohne_druck(daten):
+    """Ein Angebot von vor 2026-11-27: Druck-Alternative, die Zeilen kennen
+    nur Material und Menge (kein ``key_version``). Die Freigabe der
+    Druck-Alternative geht wie bisher durch (`approve` prueft Altzeilen nicht
+    auf die Kombination) und rechnet mit der Zeile von Material und Menge;
+    die Klischeekosten folgen der Farbanzahl der Hauptfelder."""
+    la = daten.lieferant()
+    zeilen = [_zeile("ldpe", 50, 10000, 100.0, 70.0, la, base=True),
+              _zeile("ldpe", 50, 20000, 90.0, 60.0, la)]
+    pos = daten.position(
+        daten.artikel(), material="ldpe", material_thickness=50, quantity=10000,
+        print_sides="one_sided", color_count="1",
+        print_alternatives=[{"print_sides": "two_sided", "color_count": "2"}],
+        price_per_1000=100.0, staffed_prices=[{"quantity": 10000}, {"quantity": 20000}],
+        cliche_costs=0, supplier_id=la["id"], supplier_name=la["name"],
+        purchase_price_per_1000=70.0, variants=zeilen)
+    qid = daten.angebot(positionen=[pos])["id"]
+    q = daten.lesen(f"/api/sales-quotes/{qid}")
+    assert all(not z.get("key_version") or z["key_version"] == 1 for z in q["items"][0]["variants"])
+    item = dict(q["items"][0])
+    item.update({"print_sides": "two_sided", "color_count": "2", "approved": True,
+                 "selected_quantity": 20000, "selected_material_alt": -1, "selected_print_alt": 0})
+    r = daten.s.put(f"{BASE_URL}/api/sales-quotes/{qid}", json={"items": [item]}, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    r = daten.s.post(f"{BASE_URL}/api/sales-quotes/{qid}/approve", timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    angebot = daten.lesen(f"/api/sales-quotes/{qid}")
+    assert angebot["subtotal"] == pytest.approx(1800.0)                  # 20.000 x 90
+    ab = daten.auftragsbestaetigung(qid)
+    assert ab["items"][0]["total_price"] == pytest.approx(1800.0)
+    assert ab["items"][0]["color_count"] == "2"

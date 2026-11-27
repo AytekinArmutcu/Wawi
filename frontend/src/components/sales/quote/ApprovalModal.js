@@ -2,9 +2,32 @@ import React, { useState, useEffect } from 'react';
 import { Button } from '../../ui/button';
 import { CheckCircle } from 'lucide-react';
 import { taxFactorFromDocument } from '../../../utils/taxRate';
+import { angeboteneSpezifikation } from '../../../utils/preiszeilen';
+import PreiszeilenTabelle from '../../shared/PreiszeilenTabelle';
 import { frachtbetrag, recalcTotals } from './quoteTotals';
 import { ohneMenge, ohneVerkaufspreis } from './verkaufspreis';
+import { freigabePosition, vorbelegteZeile, waehlbar, zellenwahl } from './freigabeAuswahl';
 
+/**
+ * Freigabe eines Angebots (CLAUDE.md §5.1).
+ *
+ * Je Position wird gewählt, was der Kunde bestätigt hat. Ausgangspunkt ist
+ * immer das **Angebotene** (`angeboteneSpezifikation`: `offered_spec`, sonst
+ * die Hauptfelder) – auch bei einer erneuten Freigabe; die bisherige Wahl ist
+ * vorbelegt.
+ *
+ * - **Position mit Preiszeilen voller Identität** (`freigabeAuswahl.zellenwahl`):
+ *   die Wahl geschieht in der Maske (`shared/PreiszeilenTabelle` im
+ *   Auswahl-Modus) – eine Zelle Material × Druck × Menge unter den angebotenen
+ *   Zeilen mit VK.
+ * - **Sonst** (keine Zeilen, Altbestand): Staffelmenge und Material-/Druck-
+ *   Alternative über Auswahllisten, wie bisher.
+ *
+ * Was gespeichert wird, baut `freigabeAuswahl.freigabePosition`; danach
+ * `PUT /sales-quotes/{id}` (Server hält `offered_spec` fest) und
+ * `POST /sales-quotes/{id}/approve` (prüft VK, Menge und dass die gewählte
+ * Kombination angeboten ist).
+ */
 const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolveProperty,
                         onDataRefresh, productSettings, freiHausSchwelle, onApproved }) => {
   const [approvalSelections, setApprovalSelections] = useState([]);
@@ -13,6 +36,8 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
   const [resolvedTemplateValues, setResolvedTemplateValues] = useState({});
   // Map: { [itemIndex]: { material: -1|0|1.., print: -1|0|1.. } } (-1 = Original/primary)
   const [resolvedFixedAlts, setResolvedFixedAlts] = useState({});
+  // Map: { [itemIndex]: Stelle der gewählten Preiszeile } (Zellenwahl)
+  const [gewaehlteZellen, setGewaehlteZellen] = useState({});
   const readOnly = !!quote?.approved;
   const safeResolve = resolveProperty || ((v) => v);
 
@@ -54,7 +79,13 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
 
       // Initialise fixed-alternative selections (Material / Druck) with -1 = Original
       const fixed = {};
+      const zellen = {};
       (quote.items || []).forEach((item, i) => {
+        if (zellenwahl(item)) {
+          // Vorbelegt: bisher gewählte Zelle, sonst die Basiszeile des Angebots.
+          zellen[i] = vorbelegteZeile(item);
+          return;
+        }
         const matAlts = item.material_alternatives || [];
         const printAlts = item.print_alternatives || [];
         if (matAlts.length > 0 || printAlts.length > 0) {
@@ -65,6 +96,7 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
         }
       });
       setResolvedFixedAlts(fixed);
+      setGewaehlteZellen(zellen);
     }
   }, [show]);
 
@@ -112,20 +144,38 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
     return String(value);
   };
 
+  /* Die Positionen, wie sie mit der aktuellen Wahl gespeichert würden – eine
+     Stelle (`freigabeAuswahl.freigabePosition`) für Sperren, Summen und das
+     Speichern. Mit Zellenwahl zählen Zeile und Menge der gewählten Zelle. */
+  const items = quote?.items || [];
+  const auswahlFuer = (i) => {
+    const sel = approvalSelections[i] || {};
+    const fixed = resolvedFixedAlts[i] || {};
+    return {
+      freigeben: sel.selected !== false,
+      zeilenIndex: zellenwahl(items[i]) ? (gewaehlteZellen[i] ?? null) : null,
+      materialAlt: fixed.material ?? -1,
+      druckAlt: fixed.print ?? -1,
+      menge: sel.selected_quantity,
+      templateWerte: resolvedTemplateValues[i] || {},
+    };
+  };
+  const vorschau = approvalSelections.length === items.length
+    ? items.map((item, i) => freigabePosition(item, auswahlFuer(i)))
+    : [];
+
   /* Positionen, die so ohne Verkaufspreis freigegeben würden – mit der hier
-     gewählten Staffel (seit 2026-11-26). Der Server lehnt die Freigabe dann
-     ab (`sales.assert_verkaufspreise`); der Dialog sagt es vorher. */
-  const ohneVk = approvalSelections
-    .map((sel, i) => ({ sel, item: (quote?.items || [])[i] }))
-    .filter(({ sel, item }) => item && sel.selected
-      && ohneVerkaufspreis({ ...item, approved: true, selected_quantity: sel.selected_quantity }))
+     gewählten Staffel bzw. Zelle (seit 2026-11-26). Der Server lehnt die
+     Freigabe dann ab (`sales.assert_verkaufspreise`); der Dialog sagt es vorher. */
+  const ohneVk = vorschau
+    .map((pos, i) => ({ pos, sel: approvalSelections[i] }))
+    .filter(({ pos, sel }) => sel.selected && ohneVerkaufspreis(pos))
     .map(({ sel }) => sel.position_number);
   /* Positionen ohne Menge (seit 2026-11-27): der Server lehnt die Freigabe
      ab (`sales.assert_mengen`), der Dialog sagt es vorher. */
-  const ohneMengeListe = approvalSelections
-    .map((sel, i) => ({ sel, item: (quote?.items || [])[i] }))
-    .filter(({ sel, item }) => item && sel.selected
-      && ohneMenge({ ...item, approved: true, selected_quantity: sel.selected_quantity }))
+  const ohneMengeListe = vorschau
+    .map((pos, i) => ({ pos, sel: approvalSelections[i] }))
+    .filter(({ pos, sel }) => sel.selected && ohneMenge(pos))
     .map(({ sel }) => sel.position_number);
   const gesperrt = ohneVk.length > 0 || ohneMengeListe.length > 0;
 
@@ -136,52 +186,9 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
       return;
     }
     try {
-      const updatedItems = (quote.items || []).map((item, i) => {
-        const sel = approvalSelections[i];
-        const resolved = resolvedTemplateValues[i] || {};
-        const newTemplateValues = {};
-        Object.entries(item.template_values || {}).forEach(([k, v]) => {
-          if (v && typeof v === 'object' && !Array.isArray(v) && 'primary' in v) {
-            newTemplateValues[k] = resolved[k] !== undefined ? resolved[k] : v.primary;
-          } else {
-            newTemplateValues[k] = v;
-          }
-        });
-
-        // Apply fixed-alternative selections (Material + Druck): write chosen values
-        // directly into primary fields so Folgebelege (PO/AB/Invoice) receive them.
-        const fixed = resolvedFixedAlts[i] || {};
-        const matAltIdx = (fixed.material !== undefined) ? fixed.material : -1;
-        const printAltIdx = (fixed.print !== undefined) ? fixed.print : -1;
-
-        const overrides = {};
-        const matAlts = item.material_alternatives || [];
-        if (matAltIdx >= 0 && matAlts[matAltIdx]) {
-          const alt = matAlts[matAltIdx];
-          if (alt.material !== undefined) overrides.material = alt.material;
-          if (alt.material_thickness !== undefined) overrides.material_thickness = alt.material_thickness;
-          if (alt.material_look !== undefined) overrides.material_look = alt.material_look;
-          if (Array.isArray(alt.compound_materials)) overrides.compound_materials = alt.compound_materials;
-        }
-
-        const printAlts = item.print_alternatives || [];
-        if (printAltIdx >= 0 && printAlts[printAltIdx]) {
-          const alt = printAlts[printAltIdx];
-          if (alt.print_sides !== undefined) overrides.print_sides = alt.print_sides;
-          if (alt.color_count !== undefined) overrides.color_count = alt.color_count;
-          if (alt.print_motif !== undefined) overrides.print_motif = alt.print_motif;
-        }
-
-        return {
-          ...item,
-          ...overrides,
-          approved: sel.selected,
-          selected_quantity: sel.selected_quantity,
-          selected_material_alt: matAltIdx,
-          selected_print_alt: printAltIdx,
-          template_values: newTemplateValues,
-        };
-      });
+      // Die gewählte Spezifikation geht in die Hauptfelder (Folgebelege lesen
+      // sie dort), die angebotene einmalig nach `offered_spec`.
+      const updatedItems = vorschau;
 
       // Summen über `quoteTotals` — dieselbe Stelle wie Detailseite und
       // Formular. Hier stand eine eigene Fassung, die **alle** Varianten
@@ -256,6 +263,9 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
     if (!matAlts.length && !printAlts.length) return null;
 
     const sel = resolvedFixedAlts[idx] || { material: -1, print: -1 };
+    // „Original“ ist die angebotene Hauptauswahl (`offered_spec`), auch bei
+    // einer erneuten Freigabe.
+    const original = angeboteneSpezifikation(item);
 
     return (
       <div>
@@ -278,7 +288,7 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
                 }}
                 data-testid={`approval-material-alt-${idx}`}
               >
-                <option value={-1}>{formatMaterialPrimary(item)} — Original</option>
+                <option value={-1}>{formatMaterialPrimary(original)} — Original</option>
                 {matAlts.map((alt, ai) => (
                   <option key={ai} value={ai}>{formatMaterialAltLine(alt)} — Alt. {ai + 1}</option>
                 ))}
@@ -302,7 +312,7 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
                 }}
                 data-testid={`approval-print-alt-${idx}`}
               >
-                <option value={-1}>{formatPrintPrimary(item)} — Original</option>
+                <option value={-1}>{formatPrintPrimary(original)} — Original</option>
                 {printAlts.map((alt, ai) => (
                   <option key={ai} value={ai}>{formatPrintAltLine(alt)} — Alt. {ai + 1}</option>
                 ))}
@@ -313,6 +323,31 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
       </div>
     );
   };
+
+  /* Zellenwahl: die Maske des Angebots, jede angebotene Zelle mit VK ist
+     wählbar (eine je Position). Ohne EK, Lieferant und Lieferzeit – die zeigt
+     der Dialog auch sonst nicht. */
+  const renderZellenwahl = (item, idx) => (
+    <div data-testid={`approval-zellenwahl-${idx}`}>
+      <PreiszeilenTabelle
+        position={item}
+        zeilen={item.variants}
+        resolveProperty={safeResolve}
+        testIdPrefix={idx}
+        preisFeld="selected_vk_per_1000"
+        preisBeschriftung="VK"
+        auswahl={{
+          gewaehlt: gewaehlteZellen[idx] ?? null,
+          waehlbar: (zi) => waehlbar(item, zi),
+          gesperrt: readOnly,
+          onWaehlen: (zi) => {
+            if (readOnly) return;
+            setGewaehlteZellen((prev) => ({ ...prev, [idx]: zi }));
+          },
+        }}
+      />
+    </div>
+  );
 
   const renderTemplateAlternatives = (item, idx) => {
     const tv = item.template_values || {};
@@ -380,6 +415,7 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
           {(quote.items || []).map((item, idx) => {
             const sel = approvalSelections[idx];
             if (!sel) return null;
+            const mitZellen = zellenwahl(item);
 
             return (
               <div key={idx} className={`border rounded-lg overflow-hidden ${sel.selected ? 'border-green-300' : 'border-gray-200 opacity-60'}`}>
@@ -398,8 +434,11 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
 
                 {sel.selected && (
                   <div className="px-4 py-3 border-t space-y-3">
+                    {/* Preiszeilen voller Identität: Wahl in der Maske */}
+                    {mitZellen && renderZellenwahl(item, idx)}
+
                     {/* Staffelmenge Auswahl */}
-                    {sel.available_quantities.length > 1 && (
+                    {!mitZellen && sel.available_quantities.length > 1 && (
                       <div>
                         <div className="text-xs font-semibold text-gray-500 uppercase mb-1">Staffelmenge</div>
                         <div className="flex flex-wrap gap-2">
@@ -427,7 +466,7 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
                     )}
 
                     {/* Fixe Alternativen (Material + Druck) */}
-                    {renderFixedAlternatives(item, idx)}
+                    {!mitZellen && renderFixedAlternatives(item, idx)}
 
                     {/* Template-Alternativen */}
                     {renderTemplateAlternatives(item, idx)}

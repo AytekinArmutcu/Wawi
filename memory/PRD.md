@@ -88,6 +88,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Freigabe einer Alternative: eine Regel für die Preiszeile – 2026-11-27
 - Kalkulationsdialog: Kalkulationswerte getrennt von der Preiszeile – 2026-11-27
 - Verkaufsanfrage: Kopfblock fünfspaltig mit Kundenreferenz – 2026-11-27
+- Preis je Kombination: Material × Druck × Menge – 2026-11-27
 
 ## Oktober 2026
 

@@ -194,6 +194,16 @@ dynamisches Formular-Template** (1:1-Bindung, Unique-Constraint).
 - **Alternativen** (`allow_alternatives`): Wert wird als `{primary, alternatives: []}`
   gespeichert. Werden bei der **Angebotsfreigabe** (`ApprovalModal`) auf einen Einzelwert
   aufgelöst und propagieren dann in AB/Bestellung/Produktionsplan/Rechnung.
+- **Material- und Druck-Alternativen** (Kernfelder, `material_alternatives`/
+  `print_alternatives`) wählt dieselbe Freigabe (seit 2026-11-27, Schritt D):
+  bei einer Position mit Preiszeilen voller Identität als **Zelle der Maske**
+  (Material × Druck × Menge), sonst über Auswahllisten wie bisher.
+  `sales/quote/freigabeAuswahl.freigabePosition` schreibt die gewählte
+  Spezifikation in die **Hauptfelder** (daran hängen AB, Bestellung,
+  Rechnung, Laufzettel, Artikel und Klischee-Faktor, unverändert) und sichert
+  die angebotene Hauptauswahl **einmalig** in `offered_spec`. Das Angebot
+  zeigt danach weiter das Angebotene; AB und Bestellung tragen kein
+  `offered_spec`. Regeln in §5.4 („Freigabe“).
 - **Bedingte Felder** (`condition: {field_key, values[]}`): Feld nur sichtbar, wenn
   Elternfeld passenden Wert hat. Logik ist in Frontend (`shared/templateValueFormat.evaluateCondition`,
   von `DynamicFormRenderer` und `decorationFields` importiert)
@@ -486,8 +496,8 @@ weitere Mengen erben nur Lieferant, Lieferzeit und „Anbieten“ – dieselbe R
 gilt in der Einkaufsanfrage. Ausgenommen sind Lagerware und **freigegebene
 Positionen ohne `offered_spec`**: dort stehen in den Hauptfeldern schon die
 gewählten Werte, ein Abgleich nähme die Zeilen des ursprünglichen
-Hauptmaterials aus dem Angebot (`offered_spec` schreibt die Freigabe ab
-Schritt D).
+Hauptmaterials aus dem Angebot. Seit Schritt D schreibt die Freigabe
+`offered_spec` (§5.4), danach wird wieder abgeglichen – gegen das Angebotene.
 
 **Eine Position an ein bestehendes Angebot** hängt `POST /sales-quotes/{id}/items`
 an (UI: Detailseite → „Position hinzufügen", seit 2026-10-07). Derselbe Weg wie
@@ -692,6 +702,14 @@ ein Abbruch hinterlässt keinen Beleg und keine Lücke im Nummernkreis. Details:
   Freigabe von vorn — würde man `selected_material` & Co. mitnehmen, überschriebe
   eine alte Auswahl in `convert-to-purchase-order` still die im Formular
   geänderte Spezifikation.
+- **Die Kopie startet vom Angebotenen** (seit 2026-11-27): trägt die Position
+  `offered_spec`, kommen dessen Werte zurück in die Hauptfelder, `offered_spec`
+  und `selected_*` gehen nicht mit – beim Duplizieren
+  (`useQuoteForm.positionFromQuoteItem`), bei der Kopie für eine neue
+  Bestellung (`_kopierte_position` über `utils/preiszeilen.wie_angeboten`)
+  und im Sammelangebot (§5.1c, nur bei einem freigegebenen und zurück auf
+  Entwurf gesetzten Angebot von Belang). Preiszeilen kommen wie bisher mit
+  neuen IDs mit.
 - **Positions- und Varianten-IDs werden neu vergeben**, sonst trügen zwei Belege
   dieselben.
 - **Kundenwechsel ist erlaubt.** Dann kopiert `adoptAttachmentsForCustomer` die
@@ -1094,8 +1112,11 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
     verglichen, `"20000"` = 20000) zuerst die mit dem `material_schluessel`
     der Position (Name, Stärke als Zahl, Verbund; ohne Optik), sonst die mit
     gleichem Materialnamen, sonst die erste der Menge. Darin zählt passender
-    Druck vor anderem; eine Zeile ohne Druckfelder passt immer (heute tragen
-    Zeilen keinen Druck). Keine Zeile der Menge: `None`.
+    Druck vor anderem; eine Altzeile ohne Druckfelder passt immer, eine Zeile
+    mit `key_version` 2 nur mit gleicher Optik und gleichem Druck
+    (`zeile_passt`, unten). Keine Zeile der Menge: `None`.
+    `gewaehlte_zeile_mit_stufe` nennt dazu die Stufe (`basis`, `genau`,
+    `material`, `menge`).
   - Das geht, weil `ApprovalModal` die gewählte Alternative in die
     Hauptfelder der Position schreibt.
   - Daran hängen `calculate_item_total` (Rückfall wie bisher: ohne Zeile der
@@ -1117,14 +1138,19 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
     Rechnungen, Bestellungen) listet `scripts/pruefe_freigabe_zeilen.py`.
   - Tests: `tests/test_preiszeilen_gespiegelt.py` (beide Seiten über Node),
     `tests/test_freigabe_preiszeile.py` (Kette über die API).
-  - **Preis je Kombination: Einkaufsanfrage, Angebot und PDF gebaut,
-    Freigabe folgt** (Stand 2026-11-27). Es gibt je **Material × Druck ×
-    Menge** eine Zeile. Gebaut sind Modellfelder und Regeln (Fundament,
-    unten), die Einkaufsanfrage samt Kalkulation (Schritt B) und Angebot,
-    Angebots-PDF, Summen, Frei Haus/Transport und die Sperre „ohne Menge“
-    (Schritt C, Punkte darunter). Die Freigabe (`ApprovalModal`,
-    `offered_spec`) läuft noch wie bisher: sie schreibt die gewählte
-    Material-/Druck-Alternative in die Hauptfelder.
+  - **Preis je Kombination** (2026-11-27, Schritte A–D). Es gibt je
+    **Material × Druck × Menge** eine Zeile – aus Hauptauswahl und
+    `material_alternatives` × Hauptdruck und `print_alternatives`;
+    Template-Alternativen erzeugen keine. Eine Regel für alle
+    (`utils/preiszeilen` ↔ `utils/preiszeilen.js`): Erzeugung und Maske in
+    Einkaufsanfrage und Angebot (Schritt B/C), Summen, Frei Haus/Transport,
+    Angebots-PDF (C), Freigabe bis Rechnung (D). Je Zeile der Maske ein
+    Schalter „Anbieten“ (`is_offered`); nicht angebotene und **nicht
+    zugeordnete** Zeilen (passen zu keiner Kombination mehr) bleiben
+    gespeichert, zählen aber nirgends. Sperren: „Angebot erstellen“ braucht
+    an jeder angebotenen Zeile EK, Lieferant und Lieferzeit; Freigabe,
+    Versand und AB brauchen VK und Menge; die Freigabe dazu eine angebotene
+    Zeile genau der gewählten Kombination. Die Punkte darunter:
     - Eine **Kombination** ist Material (Name, Stärke, Verbund, **Optik**) ×
       Druck (Seiten, Farbanzahl, Motiv), ohne Menge.
       `preiszeilen.kombinationen(position)` liefert sie in Anzeigereihenfolge
@@ -1137,7 +1163,7 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
       keine Optik / unbedruckt), **1** (Vorgabe, aller Altbestand) heißt
       Joker für Optik und Druck.
     - An der Angebotsposition `offered_spec`: die ursprüngliche Hauptauswahl,
-      die die Freigabe künftig vor dem Überschreiben sichert.
+      die die Freigabe vor dem Überschreiben sichert (Schritt D, unten).
       `angebotene_spezifikation` liest `offered_spec`, sonst die Hauptfelder.
     - Schlüssel (`optik_schluessel`, `druck_schluessel`, `kombi_schluessel`,
       `zeilen_schluessel`): Textteile getrimmt und klein, Druckseiten leer =
@@ -1234,7 +1260,7 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
       Optik, Druck und `key_version`.
     - `lieferzeit_der_variante` (Einkaufsanfrage → Bestellung) nimmt die
       angebotene Zeile, die nach `zeile_passt` zur Position passt (mit Druck).
-    - Tests: Vitest `shared/preiszeilenErzeugen.test.js`,
+    - Tests (Schritt B): Vitest `shared/preiszeilenErzeugen.test.js`,
       `preiszeilenGruppen.test.js`, `PreiszeilenTabelle.test.jsx`,
       `purchase/inquiry/AllCalcModal.test.jsx`,
       `alternativenBeimBearbeiten.test.jsx`; `tests/test_preiszeilen_pflicht.py`,
@@ -1300,6 +1326,63 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
       `tests/test_angebot_ohne_menge_gesperrt.py`; Vitest
       `QuoteItemCard.test.jsx`, `zeilenAbgleich.test.js`,
       `form/useQuoteForm.zeilen.test.jsx`, `pdfStaffeln.test.js`.
+  - **Freigabe bis Rechnung** (Schritt D, 2026-11-27):
+    - **Dialog** (`ApprovalModal`): Ausgangspunkt ist das Angebotene
+      (`angebotene_spezifikation`), auch bei einer erneuten Freigabe; die
+      bisherige Wahl ist vorbelegt. Eine Position mit Zeilen, **alle** mit
+      `key_version` 2, wählt in der Maske (`PreiszeilenTabelle` mit
+      `auswahl`): jede angebotene Zelle mit Menge und VK ist eine
+      Schaltfläche (VK, darunter Menge × VK ÷ 1.000), die übrigen grau,
+      die gewählte grün; vorbelegt die Basiszeile (`angebotsbasis`). Ohne
+      Lieferant, Lieferzeit, EK und den Block nicht zugeordneter Zeilen –
+      die zeigte der Dialog nie. Alle anderen Positionen (keine Zeilen,
+      Altzeilen, Freigabe vor D mit Alternative ohne `offered_spec`) wählen
+      wie bisher über Staffelmenge und Auswahllisten, „Original“ ist das
+      Angebotene.
+    - **Gespeichert** (`freigabeAuswahl.freigabePosition`, eine reine
+      Funktion): gewählte Spezifikation (alle sieben Felder der Kombination)
+      in die Hauptfelder, `selected_quantity`, `selected_material_alt`/
+      `selected_print_alt` (Stelle der Alternative über die Schlüssel, -1 =
+      Original) und einmalig `offered_spec`. Nicht geschrieben bei
+      Altzeilen – ein späterer Abgleich legte für die gewählte Alternative
+      Zeilen ohne Preis an, und die Summe fiele auf 0 – und bei einer
+      Freigabe vor D mit Alternative (das Angebotene ist unbekannt). Eine
+      abgewählte Position bekommt weder `offered_spec` noch überschriebene
+      Hauptfelder.
+    - **Server**: `PUT /sales-quotes` hält `offered_spec` fest
+      (`helpers/updates.angebotene_spezifikation_bewahren`): steht eines an
+      der gespeicherten Position (gleiche `id`), bleibt es, auch bei `null`
+      oder fehlendem Schlüssel; sonst nur ein Objekt mit den sieben Feldern
+      und deren Typen (`models.sales.AngeboteneSpezifikation`), sonst 422.
+      `approve` prüft hinter VK und Menge
+      (`sales.assert_kombination_angeboten`): bei Zeilen voller Identität muss
+      `gewaehlte_zeile_mit_stufe` „genau“ liefern, sonst 409 „Position n: Für
+      die gewählte Kombination (…) gibt es keine angebotene Preiszeile mit
+      Verkaufspreis.“ Altzeilen (`key_version` 1) prüft sie nicht – dort
+      genügt wie bisher eine Zeile der Menge mit VK.
+    - **Folgebelege** tragen die gewählte Spezifikation und kein
+      `offered_spec` (`preiszeilen.fuer_folgebeleg` in `ab_positionen` und
+      `resolve_confirmation_items`, entfernt in `convert-to-purchase-order`);
+      Preis, Lieferant und EK kommen aus `gewaehlte_zeile`, der
+      Klischee-Faktor aus der gewählten Farbanzahl.
+    - **Anzeige**: die Angebotsseite zeigt in der Produktspezifikation das
+      Angebotene (Alternativen als „(Alt: …)“, keine Dublette mehr) und
+      darunter „Freigegeben: <Material> · <Druck> · <Menge> Stk“
+      (`quote-freigegeben-<i>`); Angebots-PDF auch auf dem bisherigen Weg
+      ohne Zeilen über `offered_spec`. AB-Seite, AB-PDF, Bestellung,
+      Rechnung und Laufzettel zeigen die gewählte. Die Angebots-Mail führt
+      keine Positionen.
+    - Tests: `tests/test_freigabe_kombination.py` (Kette über die API, Zeilen
+      und Freigabe über Node aus den echten Dateien, PDF-Text),
+      `tests/test_freigabe_preiszeile.py` (Altbestand),
+      `tests/test_angebot_pdf_druckbloecke.py` (nach der Freigabe); Vitest
+      `freigabeAuswahl.test.js`, `ApprovalModal.test.jsx`,
+      `QuoteItemCard.freigabe.test.jsx`, `form/useQuoteForm.kopie.test.js`.
+    - **Prüf- und Reparaturskripte**: `pruefe_freigabe_zeilen` übergeht
+      Positionen der neuen Regel (`key_version` 2, `is_offered: false`,
+      `offered_spec`); `repair_preiszeilen_kalkulation` führt nicht
+      angebotene und volle Zeilen nie zurück und nimmt mit `offered_spec`
+      das angebotene Hauptmaterial als Kandidaten.
 - **Die Kalkulation ändert die Preiszeile nicht** (seit 2026-11-27).
   Material, Stärke, Optik, Verbund, Druck, `key_version` und Menge sind die
   Identität der Zeile.
@@ -6515,9 +6598,13 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   `stueckzahl`, `angebotsmengen` ↔ `sales/quote/transportKombinationen.js`
   `auftragWarenwert`/`auftragFreiHaus` …, §5.6b; hier ist **Python die
   Vorlage**, `tests/test_fracht_nach_summe.py` über Node)
-  und die Wahl der Preiszeile (`utils/preiszeilen.py` ↔
-  `frontend/src/utils/preiszeilen.js`, §5.4; **Python die Vorlage**,
-  `tests/test_preiszeilen_gespiegelt.py` über Node)
+  und die Regeln der Preiszeilen – Schlüssel, `zeile_passt`, Kombinationen,
+  angebotene Spezifikation, Wahl samt Stufe, Angebotsbasis, Hauptzeile je
+  Menge (`utils/preiszeilen.py` ↔ `frontend/src/utils/preiszeilen.js`, §5.4;
+  **Python die Vorlage**, `tests/test_preiszeilen_gespiegelt.py` über Node),
+  die Angebotstabelle (`utils/angebotstabelle.py` ↔
+  `pdfStaffeln.angebotsTabelle`) und die Sperren ohne VK/ohne Menge
+  (`utils/pricing` ↔ `sales/quote/verkaufspreis.js`)
   existieren doppelt. Änderungen immer beidseitig.
 - **Zahlen an die Make-Webhooks gehen als Text mit Komma** (seit
   2026-09-28): „12,5“ statt 12.5. Preiskalkulation über

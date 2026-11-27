@@ -24,6 +24,8 @@
  *   passenden, sonst die mit gleichem Materialnamen, sonst alle; darin die
  *   erste mit passendem Druck (`key_version` 2: Optik und Druck gleich,
  *   Altzeile: `druckPasst`), sonst die erste. Keine Zeile der Menge: `null`.
+ *   `gewaehlteZeileMitStufe` nennt dazu die Stufe ('basis', 'genau',
+ *   'material', 'menge').
  * - `hauptzeileJeMenge`: `[[menge, zeile], …]`, je Menge die Zeile der
  *   Hauptauswahl, sonst die erste angebotene der Menge.
  * - `kombiDerZeile`: Stelle der Kombination einer Zeile (volle Identität:
@@ -223,24 +225,38 @@ const passtBesser = (zeile, position) => (volleIdentitaet(zeile)
     && druckSchluessel(zeile) === druckSchluessel(position)
   : druckPasst(zeile, position));
 
-/** Die geltende Preiszeile der Position (Regel oben), sonst `null`. */
-export const gewaehlteZeile = (position) => {
+/**
+ * `[stufe, zeile]` – die Zeile wie `gewaehlteZeile`, dazu, wie sie gefunden
+ * wurde: 'basis' (ohne Freigabe), 'genau' (passt zu den Hauptfeldern),
+ * 'material' (Rückfall gleicher Materialname), 'menge' (Rückfall irgendeine
+ * Zeile der Menge); `[null, null]` ohne Zeile. Die Freigabe verlangt bei
+ * Zeilen voller Identität 'genau'.
+ */
+export const gewaehlteZeileMitStufe = (position) => {
   const vs = angeboteneZeilen(position);
-  if (!vs.length) return null;
+  if (!vs.length) return [null, null];
   const ziel = freigegebeneMenge(position);
-  if (ziel === null) return basiszeile(vs);
+  if (ziel === null) return ['basis', basiszeile(vs)];
 
   const passend = vs.filter((v) => menge(v.quantity) === ziel);
-  if (!passend.length) return null;
+  if (!passend.length) return [null, null];
 
+  let art = 'genau';
   let stufe = passend.filter((v) => zeilePasst(v, position, ziel));
   if (!stufe.length) {
+    art = 'material';
     const n = name(position.material);
     stufe = passend.filter((v) => n && name(v.material) === n);
   }
-  if (!stufe.length) stufe = passend;
-  return stufe.find((v) => passtBesser(v, position)) || stufe[0];
+  if (!stufe.length) {
+    art = 'menge';
+    stufe = passend;
+  }
+  return [art, stufe.find((v) => passtBesser(v, position)) || stufe[0]];
 };
+
+/** Die geltende Preiszeile der Position (Regel oben), sonst `null`. */
+export const gewaehlteZeile = (position) => gewaehlteZeileMitStufe(position)[1];
 
 /** `[[menge, zeile], …]` – je Menge die Zeile der Hauptauswahl, sonst die erste der Menge. */
 export const hauptzeileJeMenge = (position) => {

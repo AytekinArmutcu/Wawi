@@ -1,7 +1,7 @@
 """
 Sales Models für das ERP-System (Verkaufsanfragen, Angebote)
 """
-from pydantic import BaseModel, BeforeValidator, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 from typing import Annotated, List, Optional, Dict, Any
 from datetime import datetime, timezone
 import uuid
@@ -303,6 +303,23 @@ class ConfirmationFolderUpdate(OrdnerAendern):
 # ============================================================================
 # SALES QUOTE MODELS
 # ============================================================================
+
+class AngeboteneSpezifikation(BaseModel):
+    """``offered_spec`` einer Angebotsposition: die sieben Spezifikationsfelder
+    der urspruenglichen Hauptauswahl (`utils.preiszeilen.SPEZ_FELDER`), mit
+    denselben Typen wie die Hauptfelder von ``QuoteItem``. Nur zum Pruefen
+    beim ``PUT`` (`helpers.updates.angebotene_spezifikation_bewahren`);
+    gespeichert wird ein dict mit den geschickten Schluesseln."""
+    model_config = ConfigDict(extra="forbid")
+
+    material: Optional[str] = None
+    material_thickness: Optional[float] = None
+    material_look: Optional[str] = None
+    compound_materials: Optional[List[Dict[str, Any]]] = None
+    print_sides: Optional[str] = None
+    color_count: Optional[str] = None
+    print_motif: Optional[str] = None
+
 
 class QuoteItem(BaseModel):
     """Position in einem Angebot"""

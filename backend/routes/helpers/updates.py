@@ -350,6 +350,49 @@ def kunden_artikelnummern_pruefen(items) -> None:
                 {"loc": ["items", nr, "customer_article_number"], "msg": str(fehler)}])
 
 
+def angebotene_spezifikation_bewahren(items, bestand=None) -> None:
+    """``offered_spec`` jeder Angebotsposition festhalten, in-place
+    (Preis je Kombination, CLAUDE.md 5.1/5.4).
+
+    Die Freigabe (`ApprovalModal`) sichert die urspruengliche Hauptauswahl
+    **einmal** in ``offered_spec``, bevor sie die gewaehlte Alternative in die
+    Hauptfelder schreibt. Danach gilt die gespeicherte:
+
+    * Traegt die gespeicherte Position (gleiche ``id``) schon ein
+      ``offered_spec``, bleibt es - egal, was der Rumpf schickt, auch ``null``
+      oder gar nichts (die Detailseite schickt das ganze Angebot zurueck).
+    * Sonst wird ein mitgeschicktes ``offered_spec`` geprueft: nur ein Objekt
+      mit den sieben Spezifikationsfeldern, Werte mit den Typen der
+      Hauptfelder (`models.sales.AngeboteneSpezifikation`), sonst 422 mit dem
+      Feldpfad. Gespeichert werden die geschickten Schluessel.
+    """
+    from models.sales import AngeboteneSpezifikation
+
+    alt = {a["id"]: a.get("offered_spec") for a in (bestand or [])
+           if isinstance(a, Mapping) and a.get("id")}
+    for nr, item in enumerate(items or []):
+        if not isinstance(item, dict):
+            continue
+        gespeichert = alt.get(item.get("id"))
+        if isinstance(gespeichert, Mapping):
+            item["offered_spec"] = dict(gespeichert)
+            continue
+        wert = item.get("offered_spec")
+        if wert is None:
+            continue
+        if not isinstance(wert, Mapping):
+            raise HTTPException(status_code=422, detail=[
+                {"loc": ["items", nr, "offered_spec"],
+                 "msg": "offered_spec muss ein Objekt mit den Spezifikationsfeldern sein"}])
+        try:
+            item["offered_spec"] = AngeboteneSpezifikation.model_validate(dict(wert)).model_dump(
+                exclude_unset=True)
+        except ValidationError as fehler:
+            raise HTTPException(status_code=422, detail=[
+                {"loc": ["items", nr, "offered_spec", *f.get("loc", ())], "msg": f["msg"]}
+                for f in fehler.errors()[:5]]) from fehler
+
+
 def positionsnotizen_pruefen(items, bestand=None) -> None:
     """Die Notiz fuer den Lieferanten jeder Position bereinigen, in-place
     (CLAUDE.md 5.5g).
