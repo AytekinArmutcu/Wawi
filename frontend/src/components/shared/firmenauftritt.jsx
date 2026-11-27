@@ -67,6 +67,33 @@ export function useFirmenauftritt() {
   return wert;
 }
 
+/**
+ * Seitenverhältnis (Breite / Höhe) eines Logos, `null` solange unbekannt oder
+ * ohne Eigengröße (etwa ein SVG ohne width/height). Die Seitenleiste stellt
+ * danach um: ein breites Logo trägt den Namen meist selbst, ein etwa
+ * quadratisches Bildzeichen bekommt den Namen daneben.
+ */
+export function useLogoSeitenverhaeltnis(logo) {
+  const [verhaeltnis, setVerhaeltnis] = useState(null);
+  useEffect(() => {
+    setVerhaeltnis(null);
+    if (!logo) return undefined;
+    let aktiv = true;
+    const bild = new Image();
+    bild.onload = () => {
+      if (aktiv && bild.naturalWidth > 0 && bild.naturalHeight > 0) {
+        setVerhaeltnis(bild.naturalWidth / bild.naturalHeight);
+      }
+    };
+    bild.src = logo;
+    return () => { aktiv = false; };
+  }, [logo]);
+  return verhaeltnis;
+}
+
+/** Bis zu diesem Seitenverhältnis gilt ein Logo als Bildzeichen (Name daneben). */
+export const BILDZEICHEN_BIS = 1.5;
+
 /** Das Standardzeichen „Folienlagen“ in der Markenfarbe, wie das Favicon. */
 export function Markenzeichen({ className = '', ...rest }) {
   return (

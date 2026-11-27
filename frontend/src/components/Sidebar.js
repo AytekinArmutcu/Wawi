@@ -18,7 +18,9 @@ import {
   Factory
 } from 'lucide-react';
 import { initialen, nutzerName } from '../utils/sessionUser';
-import { Firmenlogo, Markenzeichen, useFirmenauftritt } from './shared/firmenauftritt';
+import {
+  BILDZEICHEN_BIS, Firmenlogo, Markenzeichen, useFirmenauftritt, useLogoSeitenverhaeltnis,
+} from './shared/firmenauftritt';
 
 const Sidebar = ({ user, onLogout }) => {
   const location = useLocation();
@@ -26,6 +28,12 @@ const Sidebar = ({ user, onLogout }) => {
   // Name und Logo aus Einstellungen → Unternehmen, sonst das Standardzeichen.
   const { name: firmenname, logo: firmenlogo } = useFirmenauftritt();
   const anzeigename = firmenname || 'Business Central';
+  // Ein etwa quadratisches Logo ist ein Bildzeichen ohne Schriftzug: dann
+  // steht der Name daneben. Ein breites Logo steht allein (Entscheidung des
+  // Nutzers 2026-11-27). Solange das Verhaeltnis unbekannt ist: allein.
+  const seitenverhaeltnis = useLogoSeitenverhaeltnis(firmenlogo);
+  const bildzeichen = Boolean(firmenlogo) && seitenverhaeltnis !== null
+    && seitenverhaeltnis <= BILDZEICHEN_BIS;
   const einklappKnopf = (
     <button
       onClick={() => setCollapsed(!collapsed)}
@@ -124,7 +132,7 @@ const Sidebar = ({ user, onLogout }) => {
   return (
     <div className={`bg-white min-h-screen border-r border-gray-200 flex flex-col transition-all duration-200 ${collapsed ? 'w-16' : 'w-64'}`}>
       {/* Logo */}
-      {!collapsed && firmenlogo ? (
+      {!collapsed && firmenlogo && !bildzeichen ? (
         // Mit Logo nur das Logo: es traegt den Namen meist selbst, daneben
         // stuende er doppelt. Der Name bleibt fuer Screenreader (sr-only) und
         // erscheint beim Draufzeigen.
@@ -147,7 +155,17 @@ const Sidebar = ({ user, onLogout }) => {
         <div className="p-4 border-b border-gray-200 flex items-center justify-between">
           {!collapsed && (
             <div className="flex items-center min-w-0">
-              <Markenzeichen className="h-8 w-8 flex-shrink-0" data-testid="sidebar-firmenlogo" />
+              {bildzeichen ? (
+                <Firmenlogo
+                  logo={firmenlogo}
+                  alt=""
+                  className="h-10 w-10 flex-shrink-0"
+                  fallbackClassName="h-8 w-8 flex-shrink-0"
+                  data-testid="sidebar-firmenlogo"
+                />
+              ) : (
+                <Markenzeichen className="h-8 w-8 flex-shrink-0" data-testid="sidebar-firmenlogo" />
+              )}
               <div className="ml-2 min-w-0">
                 <h1
                   className="text-base font-semibold text-gray-900 leading-tight line-clamp-2 break-words"
