@@ -3,11 +3,31 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Calculator, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { useToast } from '../../../hooks/use-toast';
-import { priceCalcOptions, buildCalcPayload, PRICE_CALC_ENDPOINT, loadCalcMappings, applyExtraBeutelRule, kommaText } from './calcUtils';
+import { priceCalcOptions, buildCalcPayload, PRICE_CALC_ENDPOINT, loadCalcMappings, zeilenEingaben, zeilenEingabenVollstaendig, zeilenPayload, kalkulierteZeile } from './calcUtils';
+import { basiszeile, materialSchluessel } from '../../../utils/preiszeilen';
 
-const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) => {
+/** Die Kalkulationseingaben aller Zeilen aller Positionen, je Position ein
+ *  Array in der Reihenfolge von `form._variants` (CLAUDE.md §5.4). */
+const startEingaben = (forms, materialMappings) => forms.map((form) => {
+  const zeilen = form._variants || [];
+  const basis = basiszeile(zeilen);
+  const basisSchluessel = basis ? materialSchluessel(basis) : null;
+  return zeilen.map((v) => zeilenEingaben(v, form, materialMappings,
+    basisSchluessel !== null && materialSchluessel(v) === basisSchluessel));
+});
+
+/** „LDPE 50 µ – 10.000 Stk“ aus der Zeile, wenn sie kein `label` trägt. */
+const zeilenText = (v) => v.label || [
+  v.material, v.material_thickness ? `${v.material_thickness} µ` : '',
+  v.quantity ? `${Number(v.quantity).toLocaleString('de-DE')} Stk` : '',
+].filter(Boolean).join(' ');
+
+const AllCalcModal = ({ apiClient, inquiryId, initialForms, materialMappings = [], onClose, onSaved }) => {
   const { toast } = useToast();
   const [forms, setForms] = useState(initialForms);
+  // Die Kalkulationswerte je Zeile stehen getrennt von der Zeile: der Dialog
+  // ändert Material, Stärke, Verbund und Menge der Preiszeile nie.
+  const [eingaben, setEingaben] = useState(() => startEingaben(initialForms, materialMappings));
   const [phase, setPhase] = useState('review');
   const [results, setResults] = useState(null);
   const [extraBeutelThresholds, setExtraBeutelThresholds] = useState([]);
@@ -28,6 +48,11 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) 
     setForms(updated);
   };
 
+  const setzeEingabe = (idx, vi, aenderung) => {
+    setEingaben((alt) => alt.map((pos, i) => (i !== idx ? pos : pos.map((e, j) => (
+      j !== vi ? e : { ...e, ...(typeof aenderung === 'function' ? aenderung(e) : aenderung) })))));
+  };
+
   const parseWebhookResponse = (rawResult) => {
     if (Array.isArray(rawResult) && rawResult[0]?.body) return rawResult[0].body;
     return rawResult;
@@ -37,12 +62,6 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) 
     if (Array.isArray(rawResult) && rawResult[0]?.body) return rawResult[0].body[0] || rawResult[0].body;
     if (rawResult?.body) return Array.isArray(rawResult.body) ? rawResult.body[0] : rawResult.body;
     return Array.isArray(rawResult) ? rawResult[0] : rawResult;
-  };
-
-  const resolveVariantMaterial = (materialKey) => {
-    const upper = (materialKey || '').toUpperCase();
-    const match = priceCalcOptions.material.find(m => m.toUpperCase() === upper);
-    return match || upper;
   };
 
   const calculateAll = async () => {
@@ -80,25 +99,9 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) 
           if (variants.length > 0) {
             // Calculate each variant separately
             const variantResults = [];
-            for (const v of variants) {
-              const overrides = {
-                material: resolveVariantMaterial(v.material),
-                material_staerke: v.material_thickness || form.material_staerke,
-                verbund_materialien: (v.compound_materials || []).map(cm => ({
-                  material: resolveVariantMaterial(cm.material),
-                  staerke: cm.thickness || ''
-                })),
-                menge: v.quantity,
-                quotation: v.purchase_price_per_1000 || form.quotation,
-              };
-              const payload = {
-                ...buildCalcPayload(form, form, extraBeutelThresholds),
-                material: overrides.material,
-                material_staerke: kommaText(overrides.material_staerke),
-                verbund_materialien: overrides.verbund_materialien.map(vm => ({ material: vm.material, staerke: kommaText(vm.staerke) })),
-                menge: String(parseInt(overrides.menge) || 0),
-                quotation: kommaText(overrides.quotation),
-              };
+            const zeilenWerte = eingaben[idx] || [];
+            for (const [vi, v] of variants.entries()) {
+              const payload = zeilenPayload(form, zeilenWerte[vi] || {}, extraBeutelThresholds);
               try {
                 const resp = await apiClient.post(PRICE_CALC_ENDPOINT, { positions: [payload] });
                 variantResults.push({ variant: v, result: parseSingleResponse(resp.data) });
@@ -108,11 +111,13 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) 
             }
             positionResults.push({ form, itemIndex, hasVariants: true, variantResults });
 
-            // Save variant results to backend
-            const updatedVariants = variants.map((v, vi) => ({
-              ...v,
-              price_calculation: variantResults[vi]?.result?.error ? v.price_calculation : { ...form, result: variantResults[vi]?.result }
-            }));
+            // Gespeichert wird je Zeile nur, was dazugehört: EK aus der
+            // Quotation, Kalkulationswerte und Ergebnis - nie `form._variants`
+            // (das verschachtelte sich bis 2026-11-27 mit jedem Lauf) und nie
+            // die Kalkulationswerte in Material, Stärke, Verbund oder Menge.
+            const updatedVariants = variants.map((v, vi) => (
+              kalkulierteZeile(v, form, zeilenWerte[vi] || {}, variantResults[vi]?.result)
+            ));
             await apiClient.put(`/purchase-inquiries/${inquiryId}/items/${itemIndex}/variants`, updatedVariants);
           } else {
             // Single position calculation
@@ -217,70 +222,63 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) 
                       {/* Editable Variant info */}
                       {hasVariants && (
                         <div className="bg-purple-50 border border-purple-200 rounded p-2">
-                          <p className="text-xs text-purple-700 font-medium mb-2">{form._variants.length} Artikel – einzeln kalkuliert (Werte anpassbar):</p>
+                          <p className="text-xs text-purple-700 font-medium mb-2">{form._variants.length} Artikel – einzeln kalkuliert. Die Kalkulationswerte gelten nur für die Kalkulation und ändern die angefragte Zeile nicht; die Quotation wird als EK der Zeile übernommen.</p>
                           <div className="space-y-2">
-                            {form._variants.map((v, vi) => (
-                              <div key={vi} className="bg-white border border-purple-100 rounded p-2">
+                            {form._variants.map((v, vi) => {
+                              const e = eingaben[idx]?.[vi] || {};
+                              const verbund = e.verbund_materialien || [];
+                              const tid = `all-calc-zeile-${idx}-${vi}`;
+                              const setzeVerbund = (neuerVerbund) => setzeEingabe(idx, vi, { verbund_materialien: neuerVerbund });
+                              return (
+                              <div key={v.id || vi} className="bg-white border border-purple-100 rounded p-2" data-testid={tid}>
                                 <div className="flex items-center gap-2 mb-1.5">
                                   {v.is_base && <span className="bg-blue-100 text-blue-700 px-1 py-0.5 rounded text-[10px]">Basis</span>}
-                                  <span className="text-xs font-medium text-purple-700">{v.label}</span>
+                                  <span className="text-xs text-gray-500">Angefragte Zeile:</span>
+                                  <span className="text-xs font-medium text-purple-700" data-testid={`${tid}-angefragt`}>{zeilenText(v)}</span>
                                 </div>
                                 <div className="grid grid-cols-4 gap-3">
                                   <div>
-                                    <label className="text-xs text-gray-500">Material</label>
-                                    <select className="form-input text-sm w-full" value={resolveVariantMaterial(v.material)} onChange={e => { const u = [...forms]; const vs = [...form._variants]; vs[vi] = { ...v, material: e.target.value }; u[idx] = { ...form, _variants: vs }; setForms(u); }}>
+                                    <label className="text-xs text-gray-500">Kalkulation: Material *</label>
+                                    <select className="form-input text-sm w-full" data-testid={`${tid}-material`} value={e.material || ''} onChange={ev => setzeEingabe(idx, vi, { material: ev.target.value })}>
                                       <option value="">--</option>{priceCalcOptions.material.map(o => <option key={o} value={o}>{o}</option>)}
                                     </select>
                                   </div>
                                   <div>
-                                    <label className="text-xs text-gray-500">Stärke (µ)</label>
-                                    <Input type="number" className="text-sm" value={v.material_thickness || ''} onChange={e => { const u = [...forms]; const vs = [...form._variants]; vs[vi] = { ...v, material_thickness: e.target.value }; u[idx] = { ...form, _variants: vs }; setForms(u); }} />
+                                    <label className="text-xs text-gray-500">Kalkulation: Stärke (µ)</label>
+                                    <Input type="number" className="text-sm" data-testid={`${tid}-staerke`} value={e.material_staerke ?? ''} onChange={ev => setzeEingabe(idx, vi, { material_staerke: ev.target.value })} />
                                   </div>
                                   <div>
-                                    <label className="text-xs text-gray-500">Menge</label>
-                                    <Input type="number" className="text-sm" value={v.quantity || ''} onChange={e => { const u = [...forms]; const vs = [...form._variants]; vs[vi] = { ...v, quantity: e.target.value }; u[idx] = { ...form, _variants: vs }; setForms(u); }} />
+                                    <label className="text-xs text-gray-500">Kalkulation: Menge *</label>
+                                    <Input type="number" className="text-sm" data-testid={`${tid}-menge`} value={e.menge ?? ''} onChange={ev => setzeEingabe(idx, vi, { menge: ev.target.value })} />
                                   </div>
                                   <div>
-                                    <label className="text-xs text-gray-500">Quotation</label>
-                                    <Input type="number" step="0.01" className="text-sm" value={v.purchase_price_per_1000 || ''} onChange={e => { const u = [...forms]; const vs = [...form._variants]; vs[vi] = { ...v, purchase_price_per_1000: e.target.value }; u[idx] = { ...form, _variants: vs }; setForms(u); }} />
+                                    <label className="text-xs text-gray-500">Quotation (= EK der Zeile) *</label>
+                                    <Input type="number" step="0.01" className="text-sm" data-testid={`${tid}-quotation`} value={e.quotation ?? ''} onChange={ev => setzeEingabe(idx, vi, { quotation: ev.target.value })} />
                                   </div>
                                 </div>
-                                {/* Verbundmaterialien pro Artikel */}
+                                {/* Verbundmaterialien der Kalkulation */}
                                 <div className="mt-2 bg-gray-50 rounded p-2">
                                   <div className="flex justify-between items-center">
-                                    <span className="text-xs text-gray-500 font-medium">Verbundmaterialien</span>
-                                    {(v.compound_materials || []).length < 3 && (
-                                      <button type="button" className="text-xs text-primary hover:underline" onClick={() => {
-                                        const u = [...forms]; const vs = [...form._variants];
-                                        vs[vi] = { ...v, compound_materials: [...(v.compound_materials || []), { material: '', thickness: '' }] };
-                                        u[idx] = { ...form, _variants: vs }; setForms(u);
-                                      }}>+ Hinzufügen</button>
+                                    <span className="text-xs text-gray-500 font-medium">Kalkulation: Verbundmaterialien</span>
+                                    {verbund.length < 3 && (
+                                      <button type="button" className="text-xs text-primary hover:underline" data-testid={`${tid}-verbund-neu`} onClick={() => setzeVerbund([...verbund, { material: '', staerke: '' }])}>+ Hinzufügen</button>
                                     )}
                                   </div>
-                                  {(v.compound_materials || []).length === 0 ? <p className="text-xs text-gray-400 italic">Keine</p> : (
-                                    <div className="space-y-1.5 mt-1">{(v.compound_materials || []).map((cm, ci) => (
+                                  {verbund.length === 0 ? <p className="text-xs text-gray-400 italic">Keine</p> : (
+                                    <div className="space-y-1.5 mt-1">{verbund.map((vm, ci) => (
                                       <div key={ci} className="flex gap-2 items-center">
-                                        <select className="form-input text-sm flex-1" value={resolveVariantMaterial(cm.material)} onChange={e => {
-                                          const u = [...forms]; const vs = [...form._variants];
-                                          const cms = [...(v.compound_materials || [])]; cms[ci] = { ...cm, material: e.target.value };
-                                          vs[vi] = { ...v, compound_materials: cms }; u[idx] = { ...form, _variants: vs }; setForms(u);
-                                        }}><option value="">Material</option>{priceCalcOptions.material.map(o => <option key={o} value={o}>{o}</option>)}</select>
-                                        <Input type="number" className="w-24 text-sm" placeholder="µ" value={cm.thickness || ''} onChange={e => {
-                                          const u = [...forms]; const vs = [...form._variants];
-                                          const cms = [...(v.compound_materials || [])]; cms[ci] = { ...cm, thickness: e.target.value };
-                                          vs[vi] = { ...v, compound_materials: cms }; u[idx] = { ...form, _variants: vs }; setForms(u);
-                                        }} />
-                                        <button type="button" className="text-red-400 hover:text-red-600" onClick={() => {
-                                          const u = [...forms]; const vs = [...form._variants];
-                                          vs[vi] = { ...v, compound_materials: (v.compound_materials || []).filter((_, i) => i !== ci) };
-                                          u[idx] = { ...form, _variants: vs }; setForms(u);
-                                        }}><X className="h-3.5 w-3.5" /></button>
+                                        <select className="form-input text-sm flex-1" data-testid={`${tid}-verbund-${ci}-material`} value={vm.material || ''} onChange={ev => setzeVerbund(verbund.map((x, i) => (i === ci ? { ...x, material: ev.target.value } : x)))}>
+                                          <option value="">Material</option>{priceCalcOptions.material.map(o => <option key={o} value={o}>{o}</option>)}
+                                        </select>
+                                        <Input type="number" className="w-24 text-sm" placeholder="µ" data-testid={`${tid}-verbund-${ci}-staerke`} value={vm.staerke ?? ''} onChange={ev => setzeVerbund(verbund.map((x, i) => (i === ci ? { ...x, staerke: ev.target.value } : x)))} />
+                                        <button type="button" className="text-red-400 hover:text-red-600" onClick={() => setzeVerbund(verbund.filter((_, i) => i !== ci))}><X className="h-3.5 w-3.5" /></button>
                                       </div>
                                     ))}</div>
                                   )}
                                 </div>
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         </div>
                       )}
@@ -364,12 +362,14 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, onClose, onSaved }) 
                 );
               })}
               <div className="flex justify-center pt-2">
-                <Button onClick={calculateAll} disabled={forms.some(f => {
+                <Button onClick={calculateAll} disabled={forms.some((f, fi) => {
                   const hasVariants = f._variants && f._variants.length > 0;
                   if (hasVariants) {
-                    // When variants exist, each variant must have quantity & quotation; base folientyp & material still required
-                    const variantsValid = f._variants.every(v => v.quantity && v.purchase_price_per_1000);
-                    return !f.folientyp || !f.material || !variantsValid;
+                    // Mit Zeilen: Folientyp der Position, je Zeile Kalkulationsmaterial,
+                    // Menge und Quotation. Das Material der Position wird dann nicht
+                    // geschickt (jede Zeile hat ihr eigenes) und steht nicht im Dialog.
+                    const zeilenWerte = eingaben[fi] || [];
+                    return !f.folientyp || !f._variants.every((_, vi) => zeilenEingabenVollstaendig(zeilenWerte[vi]));
                   }
                   return !f.folientyp || !f.material || !f.menge || !f.quotation;
                 })} className="px-8 bg-green-600 hover:bg-green-700" data-testid="all-calc-submit-btn">

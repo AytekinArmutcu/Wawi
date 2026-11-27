@@ -19,6 +19,10 @@ from models import (
     OrderFolder, OrderFolderCreate, OrderFolderUpdate,
     ProductionPlanEntry, ProductionPlanEntryUpdate
 )
+from models.common import ItemVariant
+from pydantic import ValidationError
+from utils.kalkulationszeilen import (FELDNAMEN, GANZZAHLEN, identitaet_schuetzen,
+                                      ohne_verschachtelung, zahlen_der_zeile)
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers.versandschutz import Versandschutz, versandschutz
@@ -2691,7 +2695,22 @@ async def save_price_calculation(inquiry_id: str, item_index: int, calc_data: di
 
 @router.put("/purchase-inquiries/{inquiry_id}/items/{item_index}/variants")
 async def save_item_variants(inquiry_id: str, item_index: int, variants: list = Body(...), current_user: User = Depends(get_current_user)):
-    """Save variants (with optional price_calculation) for a specific item in a purchase inquiry"""
+    """Preiszeilen einer Position speichern, mit ihrer Kalkulation.
+
+    Einziger Aufrufer ist der Dialog „Alle kalkulieren“ (``AllCalcModal``).
+    Seit 2026-11-27 (CLAUDE.md 5.4, ``utils/kalkulationszeilen``):
+
+    * jede Zeile wird gegen ``ItemVariant`` geprueft und **typisiert**
+      gespeichert - Zahlen als Zahl (auch „12,5“), Unlesbares ist ein 422;
+      eine Zeile ohne ``id`` bekommt hier ihre feste;
+    * ``_variants``/``_itemIndex`` fliegen aus ``price_calculation``, auch
+      verschachtelt (bis dahin wuchs jede Zeile je Lauf um den Faktor 4);
+    * hat die Position schon Zeilen, bleiben deren Material, Staerke, Verbund
+      und Menge, wie sie gespeichert sind (Zuordnung ueber die ``id``, sonst
+      bei gleicher Zeilenzahl ueber die Stelle). Ein alter Tab, der dort noch
+      Kalkulationsnamen hineinschreibt, speichert seine Kalkulation, ohne die
+      Zeile zu veraendern. Eine Zeile ohne Gegenstueck ist neu.
+    """
     db = get_db()
     # Geld und Mengen nie negativ (AUDIT.md #77).
     assert_keine_negativen_betraege(variants)
@@ -2704,15 +2723,55 @@ async def save_item_variants(inquiry_id: str, item_index: int, variants: list = 
     if item_index < 0 or item_index >= len(items):
         raise HTTPException(status_code=404, detail="Item not found")
 
-    items[item_index]["variants"] = variants
+    zeilen = _preiszeilen_zum_speichern(variants, items[item_index].get("variants") or [])
+    assert_keine_negativen_betraege(zeilen)
 
-    await db.purchase_inquiries.update_one(
-        {"id": inquiry_id},
-        {"$set": {"items": items, "updated_at": datetime.now(timezone.utc)}}
+    ergebnis = await db.purchase_inquiries.update_one(
+        {"id": inquiry_id, f"items.{item_index}.position_number": items[item_index].get("position_number")},
+        {"$set": {f"items.{item_index}.variants": zeilen, "updated_at": datetime.now(timezone.utc)}}
     )
+    if not ergebnis.matched_count:
+        raise HTTPException(status_code=409, detail="Die Positionen der Anfrage wurden inzwischen geändert. Bitte neu laden.")
 
     return {"success": True, "message": "Variants saved"}
 
+
+def _preiszeilen_zum_speichern(variants: list, bestand: list) -> list:
+    """Die Zeilen, wie ``save_item_variants`` sie speichert - oder 422."""
+    fehler, gelesen = [], []
+    for nr, zeile in enumerate(variants, start=1):
+        if not isinstance(zeile, dict):
+            fehler.append(f"Preiszeile {nr}: keine Zeile")
+            continue
+        zeile, unlesbar = zahlen_der_zeile(zeile)
+        for feld, wert in unlesbar:
+            fehler.append(f"Preiszeile {nr}: {FELDNAMEN.get(feld, feld)} „{wert}“ ist keine "
+                          f"{'ganze ' if feld in GANZZAHLEN else ''}Zahl")
+        gelesen.append(zeile)
+    if fehler:
+        raise HTTPException(status_code=422, detail="; ".join(fehler))
+
+    bestand = [v for v in bestand if isinstance(v, dict)]
+    zeilen, _ = identitaet_schuetzen(gelesen, bestand)
+
+    aus = []
+    for nr, zeile in enumerate(zeilen, start=1):
+        zeile = dict(zeile)
+        # Pflichtfelder ohne None im Modell: fehlt der Wert, gilt die Vorgabe
+        # (``id`` neu, Menge 0, kein Verbund, keine Basis).
+        for feld in ("id", "quantity", "compound_materials", "is_base"):
+            if zeile.get(feld) in (None, ""):
+                zeile.pop(feld, None)
+        if isinstance(zeile.get("price_calculation"), dict):
+            zeile["price_calculation"] = ohne_verschachtelung(zeile["price_calculation"])
+        try:
+            aus.append(ItemVariant(**zeile).model_dump())
+        except ValidationError as exc:
+            fehler += [f"Preiszeile {nr}: {'.'.join(str(t) for t in e['loc'])}: {e['msg']}"
+                       for e in exc.errors()]
+    if fehler:
+        raise HTTPException(status_code=422, detail="; ".join(fehler))
+    return aus
 
 
 async def _lagerware_positionen(db, items: list) -> set:

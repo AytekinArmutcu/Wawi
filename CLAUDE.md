@@ -1094,6 +1094,29 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
     Rechnungen, Bestellungen) listet `scripts/pruefe_freigabe_zeilen.py`.
   - Tests: `tests/test_preiszeilen_gespiegelt.py` (beide Seiten über Node),
     `tests/test_freigabe_preiszeile.py` (Kette über die API).
+- **Die Kalkulation ändert die Preiszeile nicht** (seit 2026-11-27).
+  Material, Stärke, Verbund und Menge sind die Identität der Zeile.
+  - Was der Dialog „Alle kalkulieren“ (`AllCalcModal`) je Zeile schickt
+    (Kalkulationsmaterial wie „PE Reg.“, Stärke, Verbund, Menge, Quotation),
+    steht in `price_calculation.eingaben` der Zeile; daneben die gemeinsamen
+    Werte der Position und `result`. Die Quotation geht zusätzlich als Zahl
+    in `purchase_price_per_1000`. Vorbelegung über die Material-Zuordnung
+    der Geschäftsregeln (`calcUtils.zeilenEingaben`), beim erneuten Öffnen
+    die gespeicherten Eingaben.
+  - `save_item_variants` prüft gegen `ItemVariant` und speichert typisiert
+    („12,5“ wird 12.5, Unlesbares 422), entfernt `_variants`/`_itemIndex`
+    aus jeder Kalkulation und behält Material, Stärke, Verbund und Menge
+    einer gespeicherten Zeile (über die `id`, sonst bei gleicher Zeilenzahl
+    über die Stelle; `utils/kalkulationszeilen`). Einziger Aufrufer ist der
+    Dialog.
+  - Anlass: der Dialog schrieb Kalkulationsnamen und Text in die Zeile und
+    legte mit jedem Lauf alle Zeilen in jede Kalkulation (Lauf 6 = 12 MB).
+    Das Angebots-PDF zeigte das Hauptmaterial ohne Preis, die Freigabe traf
+    die falsche Zeile samt Lieferant. Altbestand richtet
+    `scripts/repair_preiszeilen_kalkulation.py`.
+  - Tests: `frontend/…/inquiry/AllCalcModal.test.jsx`,
+    `tests/test_preiszeilen_speichern.py`,
+    `tests/test_repair_preiszeilen_kalkulation.py`.
 - **`utils/pricing.effective_quantity` ist die einzige Wahrheit zur Menge**:
   `selected_quantity`, sonst `quantity`. Die Freigabe legt die gewählte
   Staffelmenge in `selected_quantity`; `quantity` bleibt die **angebotene**
