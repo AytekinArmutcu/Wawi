@@ -153,3 +153,82 @@ describe('AllCalcModal – Kalkulationswerte getrennt von der Preiszeile', () =>
     expect(screen.getByTestId('all-calc-zeile-0-1-angefragt')).toHaveTextContent('Papier 80 µ – 10.000 Stk');
   });
 });
+
+// Preis je Kombination (Schritt B, 2026-11-27): Zeilen je Material × Druck ×
+// Menge. Der Druck im Payload kommt je Zeile aus der Zeile; nicht angebotene
+// Zeilen werden nicht gerechnet; eine Zeile ohne Menge bleibt ohne Menge.
+describe('AllCalcModal – Druck je Zeile, ohne Menge, nicht angeboten', () => {
+  const DRUCK_ZUORDNUNG = [{ calc_type: 'GP-05PP', product_types: ['1'] }];
+  const DRUCKKOSTEN = [{ print_type: 'AB 2 FARBE', cost: 120 }, { print_type: 'GP-05PP', cost: 40 }];
+  const position = {
+    material: 'pe_recycled', material_thickness: 50, print_sides: 'one_sided', color_count: '1',
+    print_alternatives: [{ print_sides: 'two_sided', color_count: '4' }, { print_sides: 'none' }],
+  };
+  const zeile = (id, druck, extra = {}) => ({
+    id, label: id, material: 'pe_recycled', material_thickness: 50, compound_materials: [],
+    quantity: 10000, key_version: 2, is_offered: true, purchase_price_per_1000: 40, supplier_id: 'a',
+    print_motif: null, ...druck, ...extra,
+  });
+  const drei = () => [
+    zeile('haupt', { print_sides: 'one_sided', color_count: '1' }, { is_base: true }),
+    zeile('vier', { print_sides: 'two_sided', color_count: '4' }),
+    zeile('ohne', { print_sides: 'none', color_count: null }),
+  ];
+  const mitDruck = (apiClient, varianten, form = {}) => render(
+    <AllCalcModal apiClient={apiClient} inquiryId="ea1"
+      initialForms={[{ ...formular(varianten), druck: 'GP-05PP', druckkosten: 33, rpt_druck: 'Ja', ...form }]}
+      materialMappings={ZUORDNUNG} druckMappings={DRUCK_ZUORDNUNG} printCosts={DRUCKKOSTEN}
+      positionen={[position]} onClose={() => {}} onSaved={() => {}} />);
+
+  it('schickt je Zeile ihren Druck: Hauptdruck wie die Position, sonst der der Zeile', async () => {
+    const apiClient = apiClientAttrappe();
+    mitDruck(apiClient, drei());
+    expect(screen.getByTestId('all-calc-zeile-0-1-druck')).toHaveTextContent('AB 2 FARBE');
+    expect(screen.getByTestId('all-calc-zeile-0-0-druck')).toHaveTextContent('GP-05PP');
+    const rumpf = await berechnen(apiClient);
+    const payloads = apiClient.post.mock.calls.map((c) => c[1].positions[0]);
+    expect(payloads.map((pl) => [pl.druck, pl.druckkosten, pl.rpt_druck])).toEqual([
+      ['GP-05PP', '33', 'Ja'],        // Hauptdruck: die Werte der Position im Dialog
+      ['AB 2 FARBE', '120', 'Ja'],    // 4 Farben: Zuordnung ohne Treffer -> AB 2 FARBE
+      ['OHNE', '0', 'Nein'],          // unbedruckt
+    ]);
+    // gespeichert steht in der Kalkulation der Druck der Zeile
+    expect(rumpf.map((z) => z.price_calculation.druck)).toEqual(['GP-05PP', 'AB 2 FARBE', 'OHNE']);
+    expect(rumpf.map((z) => [z.print_sides, z.color_count])).toEqual([
+      ['one_sided', '1'], ['two_sided', '4'], ['none', null]]);
+  });
+
+  it('eine Altzeile (Joker) rechnet mit dem Druck der Position', async () => {
+    const apiClient = apiClientAttrappe();
+    const alt = { ...zeile('alt', {}), key_version: 1 };
+    delete alt.print_sides;
+    mitDruck(apiClient, [alt]);
+    await berechnen(apiClient);
+    expect(apiClient.post.mock.calls[0][1].positions[0].druck).toBe('GP-05PP');
+  });
+
+  it('nicht angebotene Zeilen erscheinen nicht, werden nicht gerechnet, aber unverändert gespeichert', async () => {
+    const apiClient = apiClientAttrappe();
+    const zeilenSatz = drei();
+    zeilenSatz[1] = { ...zeilenSatz[1], is_offered: false, purchase_price_per_1000: null };
+    mitDruck(apiClient, zeilenSatz);
+    expect(screen.queryByTestId('all-calc-zeile-0-1')).toBeNull();
+    // ohne EK sperrte die Zeile den Knopf - nicht angeboten sperrt sie nicht
+    expect(screen.getByTestId('all-calc-submit-btn')).not.toBeDisabled();
+    const rumpf = await berechnen(apiClient);
+    expect(apiClient.post.mock.calls.length).toBe(2);   // nur die zwei angebotenen Zeilen
+    expect(rumpf[1]).toEqual(zeilenSatz[1]);
+  });
+
+  it('eine Zeile ohne Menge: die Menge ist Kalkulationswert, die Zeile bleibt ohne Menge', async () => {
+    const apiClient = apiClientAttrappe();
+    mitDruck(apiClient, [zeile('haupt', { print_sides: 'one_sided', color_count: '1' }, { quantity: null })]);
+    expect(screen.getByTestId('all-calc-zeile-0-0-menge')).toHaveValue(null);
+    expect(screen.getByTestId('all-calc-submit-btn')).toBeDisabled();
+    aendern('all-calc-zeile-0-0-menge', '15000');
+    const [z] = await berechnen(apiClient);
+    expect(apiClient.post.mock.calls[0][1].positions[0].menge).toBe('15000');
+    expect(z.quantity).toBeNull();
+    expect(z.price_calculation.eingaben.menge).toBe(15000);
+  });
+});

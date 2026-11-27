@@ -163,3 +163,51 @@ def test_sauberer_bestand():
 
     ergebnis = _mit_db(ablauf)
     assert ergebnis["funde"] == [] and ergebnis["positionen"] == 1
+
+
+#: Preis je Kombination (Schritt D): Freigabe HDPE 30 x 2-farbig x 20.000,
+#: Zeilen voller Identitaet, eine ohne Menge, eine nicht angeboten,
+#: `offered_spec` gesetzt. Die alten Regeln haetten eine andere Zeile genommen
+#: (erste der Menge) - ueber diese Position entschieden sie aber nie.
+def _kz(mat, dicke, farben, menge, vk, **extra):
+    return {**_z(mat, dicke, menge, vk, vk - 30, "B" if mat == "hdpe" else "A"),
+            "key_version": 2, "print_sides": "one_sided", "color_count": farben, **extra}
+
+
+POS_KOMBI = {
+    "position_number": 1, "quantity": 10000, "selected_quantity": 20000, "approved": True,
+    "material": "hdpe", "material_thickness": 30, "print_sides": "one_sided", "color_count": "2",
+    "selected_material_alt": 0, "selected_print_alt": 0,
+    "offered_spec": {"material": "ldpe", "material_thickness": 50, "print_sides": "one_sided",
+                     "color_count": "1", "material_look": None, "print_motif": None,
+                     "compound_materials": []},
+    "variants": [_kz("ldpe", 50, "1", 10000, 100.0, is_base=True), _kz("ldpe", 50, "1", 20000, 90.0),
+                 _kz("ldpe", 50, "2", 20000, 110.0, is_offered=False),
+                 _kz("hdpe", 30, "1", 20000, 70.0), _kz("hdpe", 30, "2", 20000, 85.0),
+                 _kz("hdpe", 30, "2", None, 99.0)],
+}
+
+
+def test_preis_je_kombination_kein_falscher_fund():
+    from scripts.pruefe_freigabe_zeilen import alte_summenzeile, nur_neue_regel
+    from utils.preiszeilen import gewaehlte_zeile
+    assert alte_summenzeile(POS_KOMBI) is not gewaehlte_zeile(POS_KOMBI)   # alte Regel: andere Zeile
+    assert nur_neue_regel(POS_KOMBI)
+    assert abweichung(POS_KOMBI) == []
+    # auch nur eines der Merkmale genuegt
+    ohne = {k: v for k, v in POS_KOMBI.items() if k != "offered_spec"}
+    assert abweichung(ohne) == []
+    nur_aus = {**POS_1A, "variants": [*POS_1A["variants"], {**POS_1A["variants"][0], "is_offered": False}]}
+    assert abweichung(nur_aus) == []
+    # Altbestand unveraendert
+    assert abweichung(POS_1B) == ["Summe", "Preis/Bestellung"]
+
+
+def test_preis_je_kombination_mit_datenbank():
+    async def ablauf(db):
+        await db.sales_quotes.insert_one({"id": "qk", "quote_number": "ANG-K", "status": "approved",
+                                          "customer_id": "k1", "items": [copy.deepcopy(POS_KOMBI)]})
+        return await pruefen(db, ausgabe=lambda *_: None)
+
+    ergebnis = _mit_db(ablauf)
+    assert ergebnis["funde"] == [] and ergebnis["positionen"] == 1

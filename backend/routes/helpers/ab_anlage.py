@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 from pymongo.errors import DuplicateKeyError
 
 from utils.address import backfill_customer_data
+from utils.preiszeilen import fuer_folgebeleg
 from utils.pricing import effective_quantity, invoice_position_price, recalculate_totals
 
 from .notizen import interne_notiz
@@ -63,8 +64,13 @@ def ab_positionen(quote: dict) -> list:
     AB-PDF und Rechnung, CLAUDE.md 5.6b). Bis 2026-11-27 wurde er vom Angebot
     kopiert - dort steht Basismenge x Basispreis, und die AB-Detailseite
     summierte beim Bearbeiten diesen Betrag (20.000 Stueck zu 70 EUR
-    freigegeben, auf der Seite 1.000 EUR statt 1.400 EUR)."""
-    return [{**qi, "quantity": effective_quantity(qi),
+    freigegeben, auf der Seite 1.000 EUR statt 1.400 EUR).
+
+    ``offered_spec`` (die angebotene Hauptauswahl) bleibt am Angebot: die AB
+    traegt die **gewaehlte** Spezifikation in den Hauptfeldern
+    (`utils.preiszeilen.fuer_folgebeleg`), sonst zeigte die gemeinsame
+    Positionskarte dort das Angebotene."""
+    return [{**fuer_folgebeleg(qi), "quantity": effective_quantity(qi),
              "total_price": invoice_position_price(qi)[1],
              "quote_position_number": qi.get("position_number")}
             for qi in quote.get("items") or []

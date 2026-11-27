@@ -41,3 +41,24 @@ describe('gewichtAusArtikel', () => {
     expect(gewichtAusArtikel({ weight_per_1000: 3 }, artikel)).toBe(3);
   });
 });
+
+// Preis je Kombination (Schritt C): je Menge die Zeile der Hauptauswahl, nur angebotene.
+describe('kombinationen – Hauptauswahl je Menge', () => {
+  const z = (material, druck, quantity, vk, extra = {}) => ({
+    material, material_thickness: 50, print_sides: druck, color_count: '2', quantity,
+    selected_vk_per_1000: vk, key_version: 2, ...extra,
+  });
+  it('nimmt die Zeile der Hauptauswahl, auch wenn sie nicht vorn steht', () => {
+    const pos = {
+      position_number: 1, article_name: 'Beutel', weight_per_1000: 0,
+      material: 'ldpe', material_thickness: 50, print_sides: 'one_sided', color_count: '2', quantity: 10000,
+      print_alternatives: [{ print_sides: 'two_sided', color_count: '2' }],
+      variants: [z('ldpe', 'two_sided', 10000, 120), z('ldpe', 'one_sided', 10000, 100),
+        z('ldpe', 'one_sided', 20000, 90, { is_offered: false }), z('ldpe', 'two_sided', 20000, 80)],
+    };
+    expect(kombinationen([pos]).map((c) => [c.label, c.wert_eur])).toEqual([
+      ['Pos. 1 – Beutel (10.000 Stk)', 1000],
+      ['Pos. 1 – Beutel (20.000 Stk)', 1600],          // Hauptauswahl nicht angeboten: erste angebotene
+    ]);
+  });
+});

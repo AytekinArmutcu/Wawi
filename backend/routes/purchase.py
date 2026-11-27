@@ -21,6 +21,8 @@ from models import (
 )
 from models.common import ItemVariant
 from pydantic import ValidationError
+from utils.preiszeilen import fuer_folgebeleg
+from utils.preiszeilen_pflicht import fehlende_angaben as fehlende_preisangaben
 from utils.kalkulationszeilen import (FELDNAMEN, GANZZAHLEN, identitaet_schuetzen,
                                       ohne_verschachtelung, zahlen_der_zeile)
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
@@ -238,7 +240,8 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
         if quote_item:
             # Angebotsposition übernehmen, aber die Nummerierung der Bestellung
             # behalten — bei Sammelbestellungen ist sie durchnummeriert.
-            merged = dict(quote_item)
+            # Ohne `offered_spec`: die AB traegt die gewaehlte Spezifikation.
+            merged = fuer_folgebeleg(quote_item)
             # Nach der Angebotsposition sortieren, damit die AB dieselbe
             # Reihenfolge hat wie das Angebot, das der Kunde kennt. Die
             # endgültige Nummerierung passiert unten in einem Rutsch.
@@ -283,7 +286,7 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
                 if qi.get("position_number") in schon_vergeben:
                     continue
                 resolved_items.append({
-                    **qi,
+                    **fuer_folgebeleg(qi),
                     "quantity": effective_quantity(qi),
                     "quote_position_number": qi.get("position_number"),
                     "_sort": (qi.get("position_number") or 0, 0),
@@ -2758,7 +2761,7 @@ def _preiszeilen_zum_speichern(variants: list, bestand: list) -> list:
     for nr, zeile in enumerate(zeilen, start=1):
         zeile = dict(zeile)
         # Pflichtfelder ohne None im Modell: fehlt der Wert, gilt die Vorgabe
-        # (``id`` neu, Menge 0, kein Verbund, keine Basis).
+        # (``id`` neu, keine Menge, kein Verbund, keine Basis).
         for feld in ("id", "quantity", "compound_materials", "is_base"):
             if zeile.get(feld) in (None, ""):
                 zeile.pop(feld, None)
@@ -2973,33 +2976,16 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     if not inquiry:
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
     
-    # Validate required fields per position
+    # Pflichtangaben je Position (Preis je Kombination, CLAUDE.md 5.4,
+    # ``utils/preiszeilen_pflicht``): jede **angebotene** Preiszeile braucht
+    # EK, Lieferant und Lieferzeit, nicht angebotene werden uebersprungen;
+    # eine Position mit Zeilen braucht mindestens eine angebotene, und bei
+    # Alternativen steht zu jeder Kombination aus Material x Druck eine
+    # gespeicherte Zeile. Ohne Zeilen gelten die Felder der Position.
     missing = []
     for item in inquiry.get("items", []):
         pos = item.get("position_number", 1)
-        item_variants = item.get("variants", [])
-        fields = []
-        
-        if item_variants:
-            # Varianten vorhanden: Jede Variante muss EK, Lieferant und Lieferzeit haben
-            for vi, v in enumerate(item_variants):
-                vf = []
-                if not v.get("purchase_price_per_1000"):
-                    vf.append("EK/1.000")
-                if not v.get("supplier_id"):
-                    vf.append("Lieferant")
-                if not v.get("delivery_time_min") and not v.get("delivery_time_max"):
-                    vf.append("Lieferzeit")
-                if vf:
-                    label = v.get("label", f"Artikel {vi+1}")
-                    fields.append(f"{label}: {', '.join(vf)}")
-        else:
-            # Keine Varianten: Item-level Felder prüfen
-            if not item.get("delivery_time_min") and not item.get("delivery_time_max"):
-                fields.append("Lieferzeit")
-            if not item.get("purchase_price_per_1000"):
-                fields.append("Einkaufspreis")
-        
+        fields = fehlende_preisangaben(item)
         if fields:
             missing.append(f"Position {pos}: {' | '.join(fields)}")
     if missing:

@@ -27,6 +27,10 @@ from .invoice import fusszeile
 from .kopfblock import anschriften, kopfblock_css
 from .order_confirmation import stueck
 
+#: Stil der Ueberschrift „Druck: …“ eines Druck-Blocks (inline, siehe
+#: `positionsblock`): grau wie die Beschriftungsspalte, fett.
+DRUCKKOPF_STIL = "background: #eceef1; font-weight: 700; font-size: 9.5px;"
+
 #: Stueckzahlen je Spaltenblock: mehr Staffeln stehen in einem weiteren Block
 #: (Stueckzahl, Preise und Versand wiederholt).
 SPALTEN_JE_BLOCK = 4
@@ -51,6 +55,9 @@ LANG = {
         "farben": "Farben",
         "klischee": "Klischeekosten pro Farbe: {preis} × {n} {klischees} = <b>{gesamt}</b> (einmalig)",
         "klischee_1": "Klischee", "klischee_n": "Klischees",
+        # Block je Druck (Preis je Kombination, seit 2026-11-27).
+        "druck_block": "Druck: {druck}", "klischee_zeile": "Klischeekosten:",
+        "klischee_block": "{preis} pro Farbe × {n} {klischees} = <b>{gesamt}</b> (einmalig)",
         "frei": "frei Haus", "palette_1": "1 Palette", "palette_n": "{n} Paletten",
         "paket_1": "1 Paket", "paket_n": "{n} Pakete",
         "ab": "ab {betrag}", "auf_anfrage": "auf Anfrage",
@@ -102,6 +109,8 @@ LANG = {
         "farben": "colors",
         "klischee": "Cliché costs per color: {preis} × {n} {klischees} = <b>{gesamt}</b> (one-off)",
         "klischee_1": "cliché", "klischee_n": "clichés",
+        "druck_block": "Print: {druck}", "klischee_zeile": "Cliché costs:",
+        "klischee_block": "{preis} per color × {n} {klischees} = <b>{gesamt}</b> (one-off)",
         "frei": "free delivery", "palette_1": "1 pallet", "palette_n": "{n} pallets",
         "paket_1": "1 parcel", "paket_n": "{n} parcels",
         "ab": "from {betrag}", "auf_anfrage": "on request",
@@ -148,6 +157,8 @@ LANG = {
         "farben": "renk",
         "klischee": "Renk başına klişe bedeli: {preis} × {n} {klischees} = <b>{gesamt}</b> (tek seferlik)",
         "klischee_1": "klişe", "klischee_n": "klişe",
+        "druck_block": "Baskı: {druck}", "klischee_zeile": "Klişe bedeli:",
+        "klischee_block": "Renk başına {preis} × {n} {klischees} = <b>{gesamt}</b> (tek seferlik)",
         "frei": "ücretsiz teslimat", "palette_1": "1 palet", "palette_n": "{n} palet",
         "paket_1": "1 koli", "paket_n": "{n} koli",
         "ab": "min. {betrag}", "auf_anfrage": "talep üzerine",
@@ -225,7 +236,7 @@ def steuerhinweis(sprache: str, tax_exempt: bool, grund=None) -> str:
 
 
 def positionsblock(*, titel, posnr, kopfzeile, eigenschaften, mengen, preiszeilen,
-                   versand, hinweis="", sprache="de") -> str:
+                   versand, hinweis="", sprache="de", druckbloecke=None) -> str:
     """Ein Block "Angebot fuer ..." mit grauer Beschriftungsspalte links.
 
     ``eigenschaften``: ``[(beschriftung, html)]`` ueber die ganze Breite.
@@ -234,6 +245,15 @@ def positionsblock(*, titel, posnr, kopfzeile, eigenschaften, mengen, preiszeile
     Zelle je Menge. Mehr als `SPALTEN_JE_BLOCK` Stueckzahlen stehen in einem
     weiteren Spaltenblock darunter, Stueckzahl, Preise und Versand wiederholt.
     Titel und Block bleiben zusammen auf einer Seite (``.block``).
+
+    ``druckbloecke`` (Preis je Kombination, seit 2026-11-27): bei mehr als
+    einem angebotenen Druck statt ``preiszeilen`` eine Liste
+    ``[(kopf, preiszeilen, klischee)]`` - je Druck eine Zeile ``kopf`` ueber
+    die ganze Breite (grau, fett, Stil inline, damit das Stylesheet aller
+    uebrigen Angebote gleich bleibt), seine Preiszeilen und, wenn
+    ``klischee`` nicht leer ist, die Zeile „Klischeekosten:“ - die nur im
+    ersten Spaltenblock, sie gilt einmalig je Druck. Stueckzahl steht einmal
+    darueber, Versandkosten einmal darunter.
     """
     t = texte(sprache)
     breite = max(1, min(len(mengen), SPALTEN_JE_BLOCK))
@@ -251,10 +271,22 @@ def positionsblock(*, titel, posnr, kopfzeile, eigenschaften, mengen, preiszeile
         zeilen.append(f'<tr{weiter}><td class="l">{t["stueckzahl"]}</td>'
                       + "".join(f'<td class="m">{m}</td>' for m in auffuellen(mengen[start:ende]))
                       + "</tr>")
-        for beschriftung, zellen in preiszeilen:
-            zeilen.append(f'<tr><td class="l">{beschriftung}</td>'
-                          + "".join(f'<td class="p">{z}</td>' for z in auffuellen(zellen[start:ende]))
-                          + "</tr>")
+        def preis_tr(beschriftung, zellen):
+            return (f'<tr><td class="l">{beschriftung}</td>'
+                    + "".join(f'<td class="p">{z}</td>' for z in auffuellen(zellen[start:ende]))
+                    + "</tr>")
+
+        if druckbloecke:
+            for kopf, druck_preise, klischee in druckbloecke:
+                zeilen.append(f'<tr class="druck"><td colspan="{breite + 1}" style="'
+                              f'{DRUCKKOPF_STIL}">{kopf}</td></tr>')
+                zeilen += [preis_tr(beschriftung, zellen) for beschriftung, zellen in druck_preise]
+                if klischee and not start:
+                    zeilen.append(f'<tr><td class="l">{t["klischee_zeile"]}</td>'
+                                  f'<td colspan="{breite}">{klischee}</td></tr>')
+        else:
+            for beschriftung, zellen in preiszeilen:
+                zeilen.append(preis_tr(beschriftung, zellen))
         zeilen.append(f'<tr><td class="l">{t["versand"]}</td>'
                       + "".join(f'<td class="v">{z}</td>' for z in auffuellen(versand[start:ende]))
                       + "</tr>")

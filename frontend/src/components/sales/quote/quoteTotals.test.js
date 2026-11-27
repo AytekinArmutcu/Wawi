@@ -122,3 +122,19 @@ describe('istFreiHaus', () => {
     expect(istFreiHaus(null)).toBe(false);
   });
 });
+
+// Preis je Kombination (Schritt C): nur angebotene Zeilen zählen.
+describe('calcItemTotalFromVariants – nur angebotene Zeilen', () => {
+  const zeilen = [
+    { material: 'ldpe', quantity: 10000, selected_vk_per_1000: 50, is_base: true, is_offered: false },
+    { material: 'ldpe', quantity: 20000, selected_vk_per_1000: 45 },
+  ];
+  it('vor der Freigabe: die Basis unter den angebotenen', () => {
+    expect(calcItemTotalFromVariants({ material: 'ldpe', quantity: 10000, variants: zeilen }, 'draft')).toBe(900);
+  });
+  it('nichts angeboten: 0', () => {
+    const aus = zeilen.map((z) => ({ ...z, is_offered: false }));
+    expect(calcItemTotalFromVariants({ quantity: 10000, variants: aus }, 'draft')).toBe(0);
+    expect(calcItemTotalFromVariants({ quantity: 10000, variants: aus, selected_quantity: 20000 }, 'approved')).toBe(0);
+  });
+});

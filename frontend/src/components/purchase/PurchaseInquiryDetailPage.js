@@ -12,7 +12,8 @@ import PurchaseInquiryEmailModal from './inquiry/PurchaseInquiryEmailModal';
 import PriceCalculationModal from './inquiry/PriceCalculationModal';
 import AllCalcModal from './inquiry/AllCalcModal';
 import { loadCalcMappings, buildItemCalcDefaults } from './inquiry/calcUtils';
-import { generateVariants } from './inquiry/VariantsTable';
+import { preiszeilenDerPosition } from '../shared/preiszeilenErzeugen';
+import { fehlendeAngaben, keineAngeboten, mehrereDrucke, zeilenText } from '../shared/preiszeilenGruppen';
 import { bearbeitungsPositionen } from './inquiry/bearbeitungsPositionen';
 import { meldungOhneVerkaufspreis, zielNachUmwandlung } from './inquiry/ohneVerkaufspreis';
 import { angemeldeterNutzer } from '../../utils/sessionUser';
@@ -61,6 +62,7 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const [extraBeutelThresholds, setExtraBeutelThresholds] = useState([]);
   const [calcMappings, setCalcMappings] = useState({ materialMappings: [], dieCutMappings: [], druckMappings: [], klebverschlussMappings: [], folientypMappings: [] });
   const [allCalcForms, setAllCalcForms] = useState([]);
+  const [allCalcPositionen, setAllCalcPositionen] = useState([]);
   const [selectedItemVariants, setSelectedItemVariants] = useState([]);
 
   // Close forward menu on outside click
@@ -276,24 +278,32 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     }
   };
 
+  /** Die Preiszeilen einer Einkaufsposition, wie die Karte sie zeigt: die
+   *  gespeicherten samt fehlender Kombinationen (Material × Druck × Menge). */
+  const abgeglicheneZeilen = (position) => preiszeilenDerPosition(
+    position, position?.variants || [], resolveProperty);
+
   const createQuote = async () => {
     const items = purchaseInquiry?.items || [];
+    // Geprüft wird der abgeglichene Satz (CLAUDE.md §5.4): eine neue
+    // Alternative ohne gespeicherte Zeile rutscht so nicht ungeprüft durch.
+    // Nicht angebotene Zeilen brauchen nichts; eine Position mit Zeilen
+    // braucht mindestens eine angebotene. Gespiegelt im Server
+    // (`utils/preiszeilen_pflicht`).
+    const positionen = bearbeitungsPositionen(purchaseInquiry, salesInquiry);
     const missing = [];
     items.forEach((item, i) => {
       const pos = item.position_number || (i + 1);
-      const itemVariants = item.variants || [];
+      const position = positionen[i] || item;
+      const itemVariants = abgeglicheneZeilen(position);
       const fields = [];
       if (itemVariants.length > 0) {
-        // Artikel vorhanden: Artikel-Felder prüfen
-        itemVariants.forEach((v, vi) => {
-          const vf = [];
-          if (!v.purchase_price_per_1000) vf.push('EK/1.000');
-          if (!v.supplier_id) vf.push('Lieferant');
-          if (!v.delivery_time_min && !v.delivery_time_max) vf.push('Lieferzeit');
-          if (vf.length > 0) {
-            const label = v.label || `Artikel ${vi + 1}`;
-            fields.push(`${label}: ${vf.join(', ')}`);
-          }
+        const mitZeilen = { ...position, variants: itemVariants };
+        if (keineAngeboten(mitZeilen)) fields.push('keine Zeile angeboten');
+        const mitDruck = mehrereDrucke(position);
+        fehlendeAngaben(mitZeilen).forEach(({ zeile, felder }) => {
+          const vf = felder.map((f) => (f === 'EK' ? 'EK/1.000' : f));
+          fields.push(`${zeilenText(zeile, { mitDruck }, resolveProperty)}: ${vf.join(', ')}`);
         });
       } else {
         // Keine Artikel: Item-Level-Felder prüfen
@@ -341,13 +351,9 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     setPriceCalcForm(defaults);
     setSelectedItemForCalc({ ...item, index });
 
-    // Collect variants for this item
-    const purchaseItem = purchaseInquiry.items?.find(p => p.position_number === item.position_number) || {};
-    const savedVariants = purchaseItem.variants || [];
-    const itemVariants = savedVariants.length > 0
-      ? savedVariants
-      : generateVariants(salesItem || item, resolveProperty, []);
-    setSelectedItemVariants(itemVariants);
+    // Die Preiszeilen der Position, wie die Karte sie zeigt (`item` ist die
+    // Position der Karte: Einkaufsanfrage, ergänzt um die Verkaufsanfrage).
+    setSelectedItemVariants(abgeglicheneZeilen(item));
 
     setShowPriceCalcModal(true);
   };
@@ -359,19 +365,19 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     setCalcMappings(mappings);
     const items = purchaseInquiry.items || [];
     const salesItems = salesInquiry?.items || [];
-    const forms = items.map(item => {
+    const positionen = bearbeitungsPositionen(purchaseInquiry, salesInquiry);
+    const forms = items.map((item, i) => {
       const salesItem = salesItems.find(si => si.position_number === item.position_number);
       const existingCalc = item.price_calculation || null;
       const supplier = suppliers.find(s => s.id === (item.supplier_id || salesItem?.supplier_id));
       const defaults = buildItemCalcDefaults(item, salesItem, existingCalc, mappings, printCosts, supplier?.fob_to_dap ?? false, templatesMap);
-      // Attach variants to each form
-      const savedVariants = item.variants || [];
-      defaults._variants = savedVariants.length > 0
-        ? savedVariants
-        : generateVariants(salesItem || item, resolveProperty, []);
-      defaults._itemIndex = items.indexOf(item);
+      // Die Preiszeilen wie auf der Karte (abgeglichen). Der Dialog speichert
+      // den ganzen Satz zurück, auch die nicht angebotenen Zeilen.
+      defaults._variants = abgeglicheneZeilen(positionen[i] || item);
+      defaults._itemIndex = i;
       return defaults;
     });
+    setAllCalcPositionen(positionen);
     setAllCalcForms(forms);
     setShowAllCalcModal(true);
   };
@@ -496,6 +502,7 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
           initialForm={priceCalcForm}
           initialResult={priceCalcResult}
           variants={selectedItemVariants}
+          resolveProperty={resolveProperty}
           onClose={() => setShowPriceCalcModal(false)}
         />
       )}
@@ -506,6 +513,9 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
           inquiryId={inquiryId}
           initialForms={allCalcForms}
           materialMappings={calcMappings.materialMappings}
+          druckMappings={calcMappings.druckMappings}
+          printCosts={printCostDefaults}
+          positionen={allCalcPositionen}
           onClose={() => setShowAllCalcModal(false)}
           onSaved={loadData}
         />

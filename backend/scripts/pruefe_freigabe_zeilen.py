@@ -50,6 +50,10 @@ This check:
 Grenzen:
     * Eine **Kopie** oder ein Sammelangebot traegt keine Freigabe und wird
       nicht gelistet; eine AB ohne ``sales_quote_id`` wird nicht gefunden.
+    * Positionen aus der Zeit von „Preis je Kombination“ (seit 2026-11-27:
+      Zeilen mit ``key_version`` 2 oder ``is_offered: False``, ``offered_spec``
+      aus der Freigabe) zaehlen nicht: ueber sie hat nie eine alte Regel
+      entschieden.
     * Positionen in AB, Bestellung und Rechnung werden ueber die
       Angebots-Positionsnummer (``quote_position_number``, sonst
       ``position_number``) zugeordnet.
@@ -74,7 +78,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
-from utils.preiszeilen import gewaehlte_zeile  # noqa: E402
+from utils.preiszeilen import gewaehlte_zeile, ist_angeboten, volle_identitaet  # noqa: E402
 from utils.pricing import invoice_position_price  # noqa: E402
 
 #: Betraege gelten auf den Cent als gleich (Rundung zugelassen).
@@ -157,9 +161,24 @@ def zeile_text(info: dict | None) -> str:
     return f"{info.get('material') or '-'}{staerke} VK {vk} EK {ek} {info.get('lieferant') or '-'}"
 
 
+def nur_neue_regel(item: dict) -> bool:
+    """Entstand die Position erst mit „Preis je Kombination“ (Zeilen mit
+    ``key_version`` 2 oder ``is_offered: False``, ``offered_spec`` aus der
+    Freigabe)? Dann hat nie eine alte Regel ueber sie entschieden - alles
+    daran wurde schon mit `gewaehlte_zeile` gerechnet und gespeichert, ein
+    Vergleich mit den alten Regeln waere ein falscher Fund."""
+    if isinstance(item.get("offered_spec"), dict):
+        return True
+    return any(volle_identitaet(v) or not ist_angeboten(v)
+               for v in item.get("variants") or [] if isinstance(v, dict))
+
+
 def abweichung(item: dict) -> list:
     """Welche alten Auswahlen eine andere Zeile trafen: ``["Summe",
-    "Preis/Bestellung"]`` oder leer."""
+    "Preis/Bestellung"]`` oder leer. Positionen nach der neuen Regel
+    (:func:`nur_neue_regel`) nie."""
+    if nur_neue_regel(item):
+        return []
     art = []
     if alte_summenzeile(item) is not neue_summenzeile(item):
         art.append("Summe")

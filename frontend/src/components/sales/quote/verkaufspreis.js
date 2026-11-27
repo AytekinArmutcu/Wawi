@@ -11,6 +11,7 @@
  * - Sonst: kein VK der Basis-Variante, kein `sales_price_per_1000`, kein
  *   `price_per_1000` (und kein aus `total_price` rückrechenbarer) und keine
  *   Variante mit VK.
+ * - Nicht angebotene Preiszeilen (`is_offered: false`) zählen nirgends.
  * - Abgewählte Positionen zählen nicht. Lagerware zählt wie jede Position
  *   (seit 2026-11-26): ihr Festpreis steht in `price_per_1000`.
  *
@@ -64,5 +65,39 @@ export function ohneVerkaufspreis(item) {
     return !(vk(gewaehlteVariante(item)) > 0);
   }
   if (verkaufspreisJe1000(item) > 0) return false;
-  return !varianten.some((v) => vk(v) > 0);
+  // Nur angebotene Zeilen (seit 2026-11-27, Preis je Kombination).
+  return !varianten.some((v) => v.is_offered !== false && vk(v) > 0);
+}
+
+// Wie Pythons `int(wert)`: Zahl abgeschnitten, Wahrheitswert 0/1, Text nur
+// mit einer ganzen Zahl (auch "1_000"); sonst `undefined` (= Fehler).
+const pyInt = (wert) => {
+  if (typeof wert === 'boolean') return Number(wert);
+  if (typeof wert === 'number') return Number.isFinite(wert) ? (Math.trunc(wert) || 0) : undefined;
+  if (typeof wert === 'string' && /^[+-]?\d+(?:_\d+)*$/.test(wert.trim())) {
+    return Number.parseInt(wert.trim().replace(/_/g, ''), 10) || 0;
+  }
+  return undefined;
+};
+
+/** Genau wie `utils/pricing.effective_quantity`: freigegebene, sonst angebotene Menge. */
+export function effektiveMenge(item) {
+  const sel = item.selected_quantity;
+  if (sel !== null && sel !== undefined && sel !== '') {
+    const n = pyInt(sel);
+    if (n !== undefined) return n;
+  }
+  const n = pyInt(item.quantity || 0);
+  return n === undefined ? 0 : n;
+}
+
+/**
+ * Fehlt der Position die Menge? Wie `utils/pricing.ohne_menge`: wirksame Menge
+ * nicht über 0, abgewählte Positionen zählen nicht. Der Server sperrt damit
+ * Freigabe, Versand und AB (`sales.assert_mengen`, CLAUDE.md §5.4); die
+ * Oberfläche sagt es vorher (`QuoteItemCard`, `ApprovalModal`).
+ */
+export function ohneMenge(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item) || item.approved === false) return false;
+  return effektiveMenge(item) <= 0;
 }

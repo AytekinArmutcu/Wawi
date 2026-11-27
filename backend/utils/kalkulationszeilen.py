@@ -22,7 +22,8 @@ Hier stehen die Regeln, nach denen der Endpunkt speichert und
 ``ohne_verschachtelung(wert)``
     ``_variants`` und ``_itemIndex`` raus, rekursiv.
 ``identitaet_schuetzen(zeilen, bestand)``
-    Material, Staerke, Verbund und Menge (:data:`IDENTITAET`) einer schon
+    Material, Staerke, Optik, Verbund, Druck, ``key_version`` und Menge
+    (:data:`IDENTITAET`) einer schon
     gespeicherten Zeile bleiben, wie sie gespeichert sind. Zugeordnet wird
     ueber die ``id``, sonst - bei gleicher Zeilenzahl - ueber die Stelle (die
     ``GET``-Antwort vergibt Zeilen ohne gespeicherte ``id`` je Abruf eine
@@ -37,8 +38,11 @@ import math
 import re
 
 #: Woran Angebots-PDF, Freigabe, Bestellung und ``variantenZuStaffeln`` eine
-#: Preiszeile erkennen. Der Kalkulationsdialog aendert sie nicht.
-IDENTITAET = ("material", "material_thickness", "compound_materials", "quantity")
+#: Preiszeile erkennen. Der Kalkulationsdialog aendert sie nicht. Seit
+#: 2026-11-27 (Preis je Kombination) auch Optik, Druck und ``key_version``:
+#: Zeilen gibt es je Material x Druck x Menge.
+IDENTITAET = ("material", "material_thickness", "material_look", "compound_materials",
+              "print_sides", "color_count", "print_motif", "key_version", "quantity")
 
 #: Diese Schluessel gehoeren nie in eine gespeicherte Kalkulation.
 VERSCHACHTELUNG = frozenset({"_variants", "_itemIndex"})

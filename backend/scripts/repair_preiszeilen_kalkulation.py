@@ -41,7 +41,14 @@ This repair:
        **Nach einer Freigabe mit Material-Alternative** (Angebot oder AB,
        ``selected_material_alt`` >= 0) traegt die Position die gewaehlte
        Alternative in den Hauptfeldern; das urspruengliche Hauptmaterial steht
-       nicht mehr an ihr. Dort wird nicht geraten - nur gemeldet.
+       nicht mehr an ihr. Dort wird nicht geraten - nur gemeldet. Ausnahme
+       (seit 2026-11-27): traegt die Position ``offered_spec``, ist das
+       angebotene Hauptmaterial bekannt und zaehlt als Kandidat.
+
+       Nie zurueckgefuehrt werden nicht angebotene Zeilen (``is_offered:
+       False`` - auch die „nicht zugeordneten“, die die Maske so ablegt) und
+       Zeilen voller Identitaet (``key_version`` 2); Optik und Druck einer
+       Zeile aendert das Skript nie.
     d. Je geaendertem Beleg eine ``~``-Zeile (Sammlung, Nummer, Status, je
        Position, was sich aendert). Bei **freigegebenen** Angeboten und bei
        ABs zusaetzlich eine ``!``-Zeile, wenn sich dadurch die geltende Zeile
@@ -77,7 +84,8 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 from constants.price_calc import PRICE_CALC_MAPPING_OPTIONS  # noqa: E402
 from utils.kalkulationszeilen import (  # noqa: E402
     FELDNAMEN, ohne_verschachtelung, zahl_lesen, ist_unlesbar, zahlen_der_zeile)
-from utils.preiszeilen import gewaehlte_zeile, material_schluessel  # noqa: E402
+from utils.preiszeilen import (angebotene_spezifikation, gewaehlte_zeile,  # noqa: E402
+                               ist_angeboten, material_schluessel, volle_identitaet)
 from utils.pricing import calculate_item_total  # noqa: E402
 
 #: (Sammlung, Nummernfeld)
@@ -259,8 +267,13 @@ def position_reparieren(sammlung: str, doc: dict, position: dict, zurueck: dict)
         neu["price_calculation"] = ohne_verschachtelung(neu["price_calculation"])
         if neu["price_calculation"] != position.get("price_calculation"):
             aenderungen.append("Kalkulation der Position ohne _variants")
-    kandidaten = materialien_der_position(position)
-    gesperrt = _freigegeben(sammlung, doc, position) and _mit_alternative_freigegeben(position)
+    # Seit der Freigabe mit `offered_spec` (2026-11-27) ist das angebotene
+    # Hauptmaterial bekannt: dann gilt es als Kandidat, und nichts ist gesperrt.
+    angeboten = isinstance(position.get("offered_spec"), dict)
+    kandidaten = materialien_der_position(
+        {**position, **angebotene_spezifikation(position)} if angeboten else position)
+    gesperrt = (not angeboten and _freigegeben(sammlung, doc, position)
+                and _mit_alternative_freigegeben(position))
 
     neue_zeilen = []
     for nr, zeile in enumerate(zeilen, start=1):
@@ -279,8 +292,15 @@ def position_reparieren(sammlung: str, doc: dict, position: dict, zurueck: dict)
             aenderungen.append(f"Zeile {nr}: Zahl statt Text bei {', '.join(geaendert)}")
         for feld, wert in unlesbar:
             meldungen.append(f"Zeile {nr}: {feld} {_text(wert)} unlesbar - bleibt")
-        # c. Kalkulationsnamen
-        ziel, grund = rueckfuehrung(z, kandidaten, zurueck)
+        # c. Kalkulationsnamen - nie an einer nicht angebotenen bzw. nicht
+        # zugeordneten Zeile (die Maske legt sie mit `is_offered: false` ab;
+        # zurueckgefuehrt doppelte sie eine Zeile der Kombination) und nie an
+        # einer Zeile voller Identitaet (Preis je Kombination: entsteht erst
+        # nach dem Kalkulationsdialog, Optik und Druck bleiben unberuehrt).
+        if not ist_angeboten(z) or volle_identitaet(z):
+            ziel, grund = None, None
+        else:
+            ziel, grund = rueckfuehrung(z, kandidaten, zurueck)
         if ziel is not None and gesperrt:
             ziel, grund = None, ("freigegeben mit Material-Alternative, das urspruengliche "
                                  f"Hauptmaterial ist nicht mehr bekannt - {_text(z.get('material'))} bleibt")

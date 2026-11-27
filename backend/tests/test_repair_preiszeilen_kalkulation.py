@@ -239,3 +239,53 @@ def test_rueckfuehrung_ohne_datenbank():
     # ohne Zuordnung
     ziel, grund = rueckfuehrung({"material": "HDPE", "material_thickness": 50}, k, zurueck)
     assert ziel is None and "keine Zuordnung" in grund
+
+
+def test_preis_je_kombination_bleibt_unberuehrt():
+    """Zeilen aus „Preis je Kombination“ (Schritt D): ``key_version`` 2, ohne
+    Menge, nicht angeboten/nicht zugeordnet und eine Position mit
+    ``offered_spec`` - kein Absturz, keine falschen Meldungen, Optik und Druck
+    nie veraendert, nicht angebotene Zeilen nie „zurueckgefuehrt“."""
+    from scripts.repair_preiszeilen_kalkulation import position_reparieren, umkehrung
+    zurueck = umkehrung(ZUORDNUNG)
+    voll = dict(key_version=2, material_look="matt", print_sides="one_sided", color_count="2",
+                print_motif="logo", selected_vk_per_1000=90.0)
+    position = {
+        "position_number": 1, "material": "paper", "material_thickness": 80,
+        "print_sides": "two_sided", "color_count": "4",
+        "material_alternatives": [{"material": "paper", "material_thickness": 80}],
+        "approved": True, "selected_quantity": 10000, "selected_material_alt": 0,
+        "offered_spec": {"material": "pe_recycled", "material_thickness": 50, "material_look": "matt",
+                         "compound_materials": [], "print_sides": "one_sided", "color_count": "2",
+                         "print_motif": "logo"},
+        "variants": [
+            _zeile("pe_recycled", 50, 10000, 40.0, **voll),
+            _zeile("pe_recycled", 50, None, 40.0, **voll),                   # ohne Menge
+            _zeile("paper", 80, 10000, 55.0, **{**voll, "is_offered": False}),
+            # nicht zugeordnet (Kalkulationsname aus Altdaten, von der Maske abgelegt)
+            _zeile("PE Reg.", 50, 10000, 40.0, is_offered=False),
+        ]}
+    for sammlung, doc in (("sales_quotes", {"status": "approved"}),
+                          ("order_confirmations", {"status": "draft"}),
+                          ("purchase_inquiries", {"status": "draft"})):
+        neu, aenderungen, meldungen = position_reparieren(sammlung, doc, copy.deepcopy(position), zurueck)
+        assert neu is None and aenderungen == [] and meldungen == [], (sammlung, aenderungen, meldungen)
+
+
+def test_offered_spec_macht_das_angebotene_hauptmaterial_bekannt():
+    """Freigegeben mit Alternative, aber mit ``offered_spec``: die Altzeile
+    mit Kalkulationsnamen des angebotenen Hauptmaterials wird zurueckgefuehrt,
+    statt „urspruengliches Hauptmaterial nicht mehr bekannt“ zu melden."""
+    from scripts.repair_preiszeilen_kalkulation import position_reparieren, umkehrung
+    position = {
+        "position_number": 1, "material": "paper", "material_thickness": 80,
+        "material_alternatives": [{"material": "paper", "material_thickness": 80}],
+        "approved": True, "selected_quantity": 10000, "selected_material_alt": 0,
+        "offered_spec": {"material": "pe_recycled", "material_thickness": 50},
+        "variants": [_zeile("PE Reg.", 50, 10000, 40.0, print_sides="x"),
+                     _zeile("paper", 80, 10000, 55.0)]}
+    neu, aenderungen, meldungen = position_reparieren(
+        "sales_quotes", {"status": "approved"}, position, umkehrung(ZUORDNUNG))
+    assert meldungen == []
+    assert neu["variants"][0]["material"] == "pe_recycled"
+    assert neu["variants"][0]["print_sides"] == "x"                      # Druck unberuehrt
