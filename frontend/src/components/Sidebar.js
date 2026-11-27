@@ -158,7 +158,7 @@ const Sidebar = ({ user, onLogout }) => {
                 <Firmenlogo
                   logo={firmenlogo}
                   alt=""
-                  className="h-10 w-10 flex-shrink-0"
+                  className="h-8 w-8 flex-shrink-0"
                   fallbackClassName="h-8 w-8 flex-shrink-0"
                   data-testid="sidebar-firmenlogo"
                 />
@@ -167,7 +167,7 @@ const Sidebar = ({ user, onLogout }) => {
               )}
               <div className="ml-2 min-w-0">
                 <h1
-                  className="text-base font-semibold text-gray-900 leading-tight line-clamp-2 break-words"
+                  className="text-sm font-semibold text-gray-900 leading-tight line-clamp-2 break-words"
                   title={anzeigename}
                   data-testid="sidebar-firmenname"
                 >
