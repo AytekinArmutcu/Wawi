@@ -13,11 +13,13 @@ import {
   ArrowRight
 } from 'lucide-react';
 import useBetreiber, { firmierung } from './legal/useBetreiber';
+import { Firmenlogo, useFirmenauftritt } from './shared/firmenauftritt';
 
 const LandingPage = () => {
   const navigate = useNavigate();
   // Kontakt ist der Betreiber, nicht der Entwickler (AUDIT.md #121).
   const { betreiber } = useBetreiber();
+  const { name: firmenname, logo: firmenlogo } = useFirmenauftritt();
 
   const features = [
     {
@@ -68,13 +70,19 @@ const LandingPage = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-16">
             <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 bg-[#86154B] rounded-lg flex items-center justify-center">
-                <Package className="h-6 w-6 text-white" />
-              </div>
-              <div>
-                <span className="text-xl font-bold text-gray-900">Business Central</span>
-                <span className="hidden sm:inline text-sm text-gray-500 ml-2">Warenwirtschaft</span>
-              </div>
+              <Firmenlogo
+                logo={firmenlogo}
+                alt={firmenname || 'Firmenlogo'}
+                className="h-10 max-w-[160px]"
+                fallbackClassName="h-10 w-10"
+              />
+              {/* Mit Firmenlogo steht es allein, wie in der Seitenleiste. */}
+              {!firmenlogo && (
+                <div>
+                  <span className="text-xl font-bold text-gray-900">Business Central</span>
+                  <span className="hidden sm:inline text-sm text-gray-500 ml-2">Warenwirtschaft</span>
+                </div>
+              )}
             </div>
             <div className="flex items-center space-x-4">
               <Link to="/impressum" className="text-sm text-gray-600 hover:text-gray-900 hidden sm:block">
@@ -253,10 +261,13 @@ const LandingPage = () => {
           <div className="grid md:grid-cols-3 gap-8 mb-8">
             <div>
               <div className="flex items-center space-x-3 mb-4">
-                <div className="w-10 h-10 bg-[#86154B] rounded-lg flex items-center justify-center">
-                  <Package className="h-6 w-6 text-white" />
-                </div>
-                <span className="text-xl font-bold text-white">Business Central</span>
+                <Firmenlogo
+                  logo={firmenlogo}
+                  alt={firmenname || 'Firmenlogo'}
+                  className="h-10 max-w-[160px]"
+                  fallbackClassName="h-10 w-10"
+                />
+                {!firmenlogo && <span className="text-xl font-bold text-white">Business Central</span>}
               </div>
               <p className="text-sm">
                 Moderne Warenwirtschaft für den deutschen Mittelstand.

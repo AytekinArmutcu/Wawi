@@ -128,7 +128,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 |-------|----------------|--------|
 | `auth.py` | keiner | Login/Register, User-CRUD, Passwortwechsel, Download-Token |
 | `dashboard.py` | keiner (nur angemeldet) | Kennzahlen |
-| `oeffentlich.py` | keiner, **ohne Anmeldung** | `GET /public/imprint`: Betreiber, Empfänger und Protokollfrist für Impressum und Datenschutzerklärung (§5.8) |
+| `oeffentlich.py` | keiner, **ohne Anmeldung** | `GET /public/imprint`: Betreiber, Empfänger und Protokollfrist für Impressum und Datenschutzerklärung; `GET /public/branding`: Firmenname und Logo (§5.8) |
 | `customers.py` | `master_data` | Kunden, Interessenten, Historie, Analytics (Sales/Products/Documents), DSGVO-Auskunft |
 | `customer_files.py` | `master_data` | Kundendateien/Druckdaten, Auswahlliste `GET /print-files/…` (§5.9) |
 | `suppliers.py` | `master_data` | Lieferanten |
@@ -4419,8 +4419,8 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
     `tests/test_nachschlagedaten_lesen.py` halten beide Listen fest und prüfen
     mit einem Mitarbeiter ohne Einstellungsrecht beide Richtungen.
 - **Impressum und Datenschutzerklärung kommen vom Server** (seit 2026-09-25,
-  AUDIT.md #121). `GET /api/public/imprint` antwortet ohne Anmeldung, als
-  einziger Endpunkt neben dem Login. Er liefert:
+  AUDIT.md #121). `GET /api/public/imprint` antwortet ohne Anmeldung, wie
+  sonst nur der Login und `/public/branding` (unten). Er liefert:
   - den Betreiber aus den Firmendaten, **nur** die Felder aus
     `oeffentlich.OEFFENTLICHE_FELDER` (keine Bankverbindung, keine
     Steuernummer, kein Logo),
@@ -4432,7 +4432,19 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   Kontaktspalte der Startseite. Vorher stand in allen drei der Entwickler.
   **Wer ein Feld öffentlich machen will, trägt es in die Positivliste ein**;
   `tests/test_oeffentliche_angaben.py` hält Frontend und Liste aneinander.
-  Den Wortlaut der Erklärung prüft der Betreiber. **Das Dashboard prüft je Kennzahl selbst** (seit 2026-09-25,
+  Den Wortlaut der Erklärung prüft der Betreiber.
+  **Firmenname und Logo** liefert seit 2026-11-27 `GET /api/public/branding`
+  ohne Anmeldung (`company_name`, `logo_data` nur als `data:image/…`, nie
+  `logo_url`); Seitenleiste, Anmeldung und Startseite zeigen sie über
+  `shared/firmenauftritt` (sonst das Zeichen „Folienlagen“ und „Business
+  Central“). Das Logo geht als data-URL im JSON statt als eigene
+  Bild-Antwort: ein SVG unter einer Adresse in unserem Origin könnte beim
+  direkten Aufruf Skript ausführen, in `<img src="data:…">` nicht. Die
+  Positivliste des Impressums bleibt ohne Logo (`tests/test_firmenauftritt.py`).
+  Favicon, App-Symbole, `site.webmanifest` und `og-image.png` liegen fest in
+  `frontend/public/`.
+
+- **Das Dashboard prüft je Kennzahl selbst** (seit 2026-09-25,
   AUDIT.md #131): `dashboard.KENNZAHLEN` ordnet jedem Feld ein Leserecht zu
   (Stammdaten, Buchhaltung, Provisionen, Logistik). Ohne das Recht wird die Zahl
   nicht ausgerechnet und fehlt in der Antwort (`response_model_exclude_none`),

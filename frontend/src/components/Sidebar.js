@@ -4,7 +4,6 @@ import {
   LayoutDashboard, 
   Package, 
   LogOut,
-  Building2,
   UserCheck,
   Settings,
   ShoppingCart,
@@ -19,10 +18,31 @@ import {
   Factory
 } from 'lucide-react';
 import { initialen, nutzerName } from '../utils/sessionUser';
+import {
+  BILDZEICHEN_BIS, Firmenlogo, Markenzeichen, useFirmenauftritt, useLogoSeitenverhaeltnis,
+} from './shared/firmenauftritt';
 
 const Sidebar = ({ user, onLogout }) => {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  // Name und Logo aus Einstellungen → Unternehmen, sonst das Standardzeichen.
+  const { name: firmenname, logo: firmenlogo } = useFirmenauftritt();
+  const anzeigename = firmenname || 'Business Central';
+  // Ein etwa quadratisches Logo ist ein Bildzeichen ohne Schriftzug: dann
+  // steht der Name daneben. Ein breites Logo steht allein (Entscheidung des
+  // Nutzers 2026-11-27). Solange das Verhaeltnis unbekannt ist: allein.
+  const seitenverhaeltnis = useLogoSeitenverhaeltnis(firmenlogo);
+  const bildzeichen = Boolean(firmenlogo) && seitenverhaeltnis !== null
+    && seitenverhaeltnis <= BILDZEICHEN_BIS;
+  const einklappKnopf = (
+    <button
+      onClick={() => setCollapsed(!collapsed)}
+      className="p-1.5 rounded-md hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors flex-shrink-0"
+      data-testid="sidebar-toggle"
+    >
+      {collapsed ? <PanelLeft className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
+    </button>
+  );
   const [expandedMenus, setExpandedMenus] = useState({
     verkauf: false,
     einkauf: false,
@@ -112,24 +132,54 @@ const Sidebar = ({ user, onLogout }) => {
   return (
     <div className={`bg-white min-h-screen border-r border-gray-200 flex flex-col transition-all duration-200 ${collapsed ? 'w-16' : 'w-64'}`}>
       {/* Logo */}
-      <div className="p-4 border-b border-gray-200 flex items-center justify-between">
-        {!collapsed && (
-          <div className="flex items-center">
-            <Building2 className="h-7 w-7 text-primary flex-shrink-0" />
-            <div className="ml-2">
-              <h1 className="text-base font-semibold text-gray-900 leading-tight">Business Central</h1>
-              <p className="text-xs text-gray-500">Warenwirtschaft</p>
-            </div>
+      {!collapsed && firmenlogo && !bildzeichen ? (
+        // Mit Logo nur das Logo: es traegt den Namen meist selbst, daneben
+        // stuende er doppelt. Der Name bleibt fuer Screenreader (sr-only) und
+        // erscheint beim Draufzeigen.
+        <div className="p-4 border-b border-gray-200">
+          <h1 className="sr-only" data-testid="sidebar-firmenname">{anzeigename}</h1>
+          <div className="flex items-center justify-between">
+            <Firmenlogo
+              logo={firmenlogo}
+              alt={anzeigename}
+              title={anzeigename}
+              className="h-10 w-auto max-w-[180px]"
+              fallbackClassName="h-10 w-10 flex-shrink-0"
+              data-testid="sidebar-firmenlogo"
+            />
+            {einklappKnopf}
           </div>
-        )}
-        <button
-          onClick={() => setCollapsed(!collapsed)}
-          className="p-1.5 rounded-md hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors"
-          data-testid="sidebar-toggle"
-        >
-          {collapsed ? <PanelLeft className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
-        </button>
-      </div>
+        </div>
+      ) : (
+        <div className="p-4 border-b border-gray-200 flex items-center justify-between">
+          {!collapsed && (
+            <div className="flex items-center min-w-0">
+              {bildzeichen ? (
+                <Firmenlogo
+                  logo={firmenlogo}
+                  alt=""
+                  className="h-8 w-8 flex-shrink-0"
+                  fallbackClassName="h-8 w-8 flex-shrink-0"
+                  data-testid="sidebar-firmenlogo"
+                />
+              ) : (
+                <Markenzeichen className="h-8 w-8 flex-shrink-0" data-testid="sidebar-firmenlogo" />
+              )}
+              <div className="ml-2 min-w-0">
+                <h1
+                  className="text-sm font-semibold text-gray-900 leading-tight line-clamp-2 break-words"
+                  title={anzeigename}
+                  data-testid="sidebar-firmenname"
+                >
+                  {anzeigename}
+                </h1>
+                <p className="text-xs text-gray-500">Warenwirtschaft</p>
+              </div>
+            </div>
+          )}
+          {einklappKnopf}
+        </div>
+      )}
 
       {/* Navigation */}
       <nav className="flex-1 px-2 py-4 space-y-0.5 overflow-y-auto">

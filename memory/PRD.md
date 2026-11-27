@@ -90,6 +90,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Verkaufsanfrage: Kopfblock fünfspaltig mit Kundenreferenz – 2026-11-27
 - Preis je Kombination: Material × Druck × Menge – 2026-11-27
 - Preise: Preisbasis in der Überschrift, Schließen-Knopf der Kalkulation – 2026-11-27
+- Firmenlogo und Firmenname in der App, Favicon – 2026-11-27
 
 ## Oktober 2026
 
