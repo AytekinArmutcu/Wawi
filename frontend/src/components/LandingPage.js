@@ -258,9 +258,12 @@ const LandingPage = () => {
           <div className="grid md:grid-cols-3 gap-8 mb-8">
             <div>
               <div className="flex items-center space-x-3 mb-4">
-                <div className="w-10 h-10 bg-[#86154B] rounded-lg flex items-center justify-center">
-                  <Package className="h-6 w-6 text-white" />
-                </div>
+                <Firmenlogo
+                  logo={firmenlogo}
+                  alt={firmenname || 'Firmenlogo'}
+                  className="h-10 max-w-[160px]"
+                  fallbackClassName="h-10 w-10"
+                />
                 <span className="text-xl font-bold text-white">Business Central</span>
               </div>
               <p className="text-sm">
