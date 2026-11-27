@@ -35,6 +35,8 @@ from __future__ import annotations
 import math
 from datetime import date, datetime, timedelta, timezone
 
+from .preiszeilen import material_schluessel
+
 try:
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 except ImportError:  # pragma: no cover - Python 3.11 bringt zoneinfo immer mit
@@ -313,21 +315,15 @@ def _menge(wert) -> float | None:
     return zahl if zahl > 0 and not math.isnan(zahl) else None
 
 
-def _staerke(wert) -> float:
-    try:
-        return float(wert or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def lieferzeit_der_variante(position: dict, supplier_id, quantity) -> dict | None:
     """Lieferzeit der Variante einer Einkaufsposition, die bestellt wird.
 
     Varianten entstehen je Material und Staffelmenge und tragen Lieferant und
     Lieferzeit (`purchase/inquiry/variantenZuStaffeln.js`). Bestellt wird die
-    Variante mit demselben Schlüssel: Material und Stärke der Position,
-    ``supplier_id`` der Position und die bestellte Menge. Die Stärke wird als
-    Zahl verglichen (50 = 50.0), wie dort.
+    Variante mit demselben Schlüssel: Material, Stärke und Verbund der
+    Position (`utils.preiszeilen.material_schluessel`, seit 2026-11-27 - die
+    Stärke als Zahl, 50 = 50.0, der Name ohne Groß-/Kleinschreibung),
+    ``supplier_id`` der Position und die bestellte Menge.
 
     ``{"delivery_time_min": …, "delivery_time_max": …}`` der passenden
     Variante; ``None``, wenn keine passt oder die passende keine Lieferzeit
@@ -343,9 +339,7 @@ def lieferzeit_der_variante(position: dict, supplier_id, quantity) -> dict | Non
             continue
         if menge is None or _menge(variante.get("quantity")) != menge:
             continue
-        if variante.get("material") != position.get("material"):
-            continue
-        if _staerke(variante.get("material_thickness")) != _staerke(position.get("material_thickness")):
+        if material_schluessel(variante) != material_schluessel(position):
             continue
         zeiten = {"delivery_time_min": variante.get("delivery_time_min"),
                   "delivery_time_max": variante.get("delivery_time_max")}

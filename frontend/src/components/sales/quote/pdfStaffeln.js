@@ -16,6 +16,8 @@
  * Liefert `[{ menge, material }]`; `material` nur bei einer Materialzeile.
  */
 
+import { materialSchluessel } from '../../../utils/preiszeilen';
+
 // Wie `float()` im Server: Zahl oder Ziffern als Text, sonst keine Zahl.
 const zahl = (wert) => {
   let n = NaN;
@@ -29,19 +31,9 @@ const ganzzahl = (wert) => {
   return n == null ? 0 : Math.trunc(n);
 };
 
-const dicke = (wert) => {
-  const n = zahl(wert);
-  if (n != null) return n || null;
-  return wert == null ? null : (String(wert).trim() || null);
-};
-
-export const materialSchluessel = (quelle = {}) => JSON.stringify([
-  String(quelle.material || '').trim().toLowerCase(),
-  dicke(quelle.material_thickness),
-  (quelle.compound_materials || [])
-    .filter((v) => v && v.material && v.thickness)
-    .map((v) => [String(v.material).trim().toLowerCase(), dicke(v.thickness)]),
-]);
+// Material + Stärke + Verbund: eine Regel für PDF, Hinweis und die Auswahl
+// der freigegebenen Zeile (`utils/preiszeilen`, seit 2026-11-27).
+export { materialSchluessel };
 
 export const angebotsMengen = (item = {}) => {
   const werte = [item.quantity,
