@@ -85,6 +85,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Mehrfachauswahl: Klick auf den Text schaltet die eigene Position – 2026-11-26
 - Meterware: Breite ohne Länge – 2026-11-26
 - Freigabe einer Alternative: eine Regel für die Preiszeile – 2026-11-27
+- Kalkulationsdialog: Kalkulationswerte getrennt von der Preiszeile – 2026-11-27
 
 ## Oktober 2026
 

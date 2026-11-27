@@ -505,6 +505,7 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
           apiClient={apiClient}
           inquiryId={inquiryId}
           initialForms={allCalcForms}
+          materialMappings={calcMappings.materialMappings}
           onClose={() => setShowAllCalcModal(false)}
           onSaved={loadData}
         />

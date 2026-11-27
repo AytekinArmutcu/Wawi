@@ -258,6 +258,153 @@ export const applyExtraBeutelRule = (inputValue, thresholds) => {
   return val.toString().replace('.', ',');
 };
 
+// ── Kalkulationswerte je Preiszeile (seit 2026-11-27, CLAUDE.md §5.4) ──
+//
+// Eine Preiszeile (`item.variants[i]`) ist über Material, Stärke, Verbund und
+// Menge bestimmt - daran finden PDF, Freigabe, Bestellung und
+// `variantenZuStaffeln` sie wieder. Der Dialog „Alle kalkulieren“ schrieb bis
+// 2026-11-27 seine Eingaben (Kalkulationsnamen wie „PE Reg.“, Stärke und Menge
+// als Text) in genau diese Felder. Seitdem stehen sie getrennt unter
+// `price_calculation.eingaben` der Zeile; die Zeile selbst bekommt aus dem
+// Dialog nur die Quotation als EK (`purchase_price_per_1000`, als Zahl) und
+// das Ergebnis.
+
+/** Die Kalkulationseingaben einer Zeile, in dieser Form gespeichert. */
+export const ZEILEN_EINGABEN = ['material', 'material_staerke', 'verbund_materialien', 'menge', 'quotation'];
+
+const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** Kalkulationsmaterial über die Material-Zuordnung der Geschäftsregeln
+ *  (dieselbe wie `buildItemCalcDefaults`). Ohne Zuordnung der gleichnamige
+ *  Kalkulationswert („ldpe“ → „LDPE“) - so belegte der Dialog bis 2026-11-27
+ *  vor, und ohne das müsste man ohne gepflegte Zuordnung jede Zeile von Hand
+ *  wählen. Sonst leer. Das ist nur eine Vorbelegung der Kalkulation; an der
+ *  Preiszeile ändert sie nichts. */
+export const kalkulationsMaterial = (materialMappings, material) => {
+  if (!material) return '';
+  const treffer = (materialMappings || []).find((m) => (m.product_types || []).includes(material));
+  if (treffer && priceCalcOptions.material.includes(treffer.calc_type)) return treffer.calc_type;
+  const gross = String(material).trim().toUpperCase();
+  return priceCalcOptions.material.find((m) => m.toUpperCase() === gross) || '';
+};
+
+/** Zahl aus einer Eingabe („12,5“ und „12.5“); leer oder unlesbar: `null`. */
+export const eingabeZahl = (wert) => {
+  if (typeof wert === 'number') return Number.isFinite(wert) ? wert : null;
+  const text = String(wert ?? '').trim().replace(',', '.');
+  if (!text) return null;
+  const n = Number(text);
+  return Number.isFinite(n) ? n : null;
+};
+
+const leerWenn = (wert) => (wert === null || wert === undefined ? '' : wert);
+
+/**
+ * Die Kalkulationseingaben einer Preiszeile für den Dialog.
+ *
+ * Gespeicherte Eingaben (`price_calculation.eingaben`) gehen vor; die
+ * Quotation kommt trotzdem aus dem EK der Zeile, wenn er gesetzt ist - er ist
+ * der Preis des Lieferanten und kann seit der letzten Kalkulation in der
+ * Tabelle geändert worden sein. Ohne gespeicherte Eingaben: Material und
+ * Verbund über die Zuordnung, für Zeilen des Hauptmaterials (Schlüssel wie die
+ * Basiszeile) ersatzweise das Kalkulationsmaterial der Position; Stärke, Menge
+ * und EK aus der Zeile.
+ *
+ * @param {object} zeile  die Preiszeile
+ * @param {object} form   die Kalkulationswerte der Position (`buildItemCalcDefaults`)
+ * @param {Array} materialMappings  `business_rules.material_mapping.mappings`
+ * @param {boolean} istHauptmaterial  Zeile gehört zum Hauptmaterial der Position
+ */
+export const zeilenEingaben = (zeile, form, materialMappings, istHauptmaterial = false) => {
+  const ek = zeile?.purchase_price_per_1000;
+  const gespeichert = zeile?.price_calculation?.eingaben;
+  if (istObjekt(gespeichert)) {
+    return {
+      material: gespeichert.material || '',
+      material_staerke: leerWenn(gespeichert.material_staerke),
+      verbund_materialien: (Array.isArray(gespeichert.verbund_materialien) ? gespeichert.verbund_materialien : [])
+        .filter(istObjekt)
+        .map((vm) => ({ material: vm.material || '', staerke: leerWenn(vm.staerke) })),
+      menge: leerWenn(gespeichert.menge),
+      quotation: leerWenn(ek ?? gespeichert.quotation),
+    };
+  }
+  const gueltig = (wert) => (priceCalcOptions.material.includes(wert) ? wert : '');
+  const hauptVerbund = istHauptmaterial ? (form?.verbund_materialien || []) : [];
+  return {
+    material: kalkulationsMaterial(materialMappings, zeile?.material)
+      || (istHauptmaterial ? gueltig(form?.material) : ''),
+    material_staerke: leerWenn(zeile?.material_thickness),
+    verbund_materialien: (zeile?.compound_materials || []).filter(istObjekt).map((cm, ci) => ({
+      material: kalkulationsMaterial(materialMappings, cm.material) || gueltig(hauptVerbund[ci]?.material),
+      staerke: leerWenn(cm.thickness),
+    })),
+    menge: leerWenn(zeile?.quantity),
+    quotation: leerWenn(ek),
+  };
+};
+
+/** Ist die Zeile kalkulierbar? Kalkulationsmaterial, Menge und Quotation. */
+export const zeilenEingabenVollstaendig = (eingaben) => (
+  !!eingaben?.material && !!eingabeZahl(eingaben.menge) && !!eingabeZahl(eingaben.quotation)
+);
+
+/** Payload an den Webhook für eine Zeile: die Werte der Position, Material,
+ *  Stärke, Verbund, Menge und Quotation aus den Kalkulationseingaben. Format
+ *  wie bisher (Komma-Text, CLAUDE.md §7). */
+export const zeilenPayload = (form, eingaben, extraBeutelThresholds = []) => ({
+  ...buildCalcPayload(form, form, extraBeutelThresholds),
+  material: eingaben.material || '',
+  material_staerke: kommaText(eingaben.material_staerke || form.material_staerke),
+  verbund_materialien: (eingaben.verbund_materialien || []).map((vm) => ({ material: vm.material, staerke: kommaText(vm.staerke) })),
+  menge: String(parseInt(eingaben.menge) || 0),
+  quotation: kommaText(eingaben.quotation || form.quotation),
+});
+
+/** Entfernt `_variants` und `_itemIndex` - auch verschachtelt. Bis 2026-11-27
+ *  legte jeder Lauf eine Kopie aller Zeilen in jede Zeile (Faktor 4 je Lauf). */
+export const ohneVerschachtelung = (wert) => {
+  if (Array.isArray(wert)) return wert.map(ohneVerschachtelung);
+  if (!istObjekt(wert)) return wert;
+  const aus = {};
+  Object.entries(wert).forEach(([k, v]) => {
+    if (k === '_variants' || k === '_itemIndex') return;
+    aus[k] = ohneVerschachtelung(v);
+  });
+  return aus;
+};
+
+/** Die gespeicherte Form der Eingaben: Zahlen als Zahlen, leer als `null`. */
+const eingabenZumSpeichern = (eingaben) => ({
+  material: eingaben.material || null,
+  material_staerke: eingabeZahl(eingaben.material_staerke),
+  verbund_materialien: (eingaben.verbund_materialien || []).map((vm) => ({
+    material: vm.material || null, staerke: eingabeZahl(vm.staerke),
+  })),
+  menge: eingabeZahl(eingaben.menge) === null ? null : Math.trunc(eingabeZahl(eingaben.menge)),
+  quotation: eingabeZahl(eingaben.quotation),
+});
+
+/**
+ * Die Zeile, wie sie nach einem Lauf gespeichert wird: Identität unverändert,
+ * EK = Quotation (als Zahl), bei Erfolg `price_calculation` = gemeinsame
+ * Kalkulationswerte der Position (ohne die fünf Zeilenfelder) + `eingaben` +
+ * `result`. Bei einem Fehler bleibt die bisherige Kalkulation stehen.
+ */
+export const kalkulierteZeile = (zeile, form, eingaben, ergebnis) => {
+  const ek = eingabeZahl(eingaben?.quotation);
+  const gemeinsam = ohneVerschachtelung(form || {});
+  ZEILEN_EINGABEN.forEach((k) => { delete gemeinsam[k]; });
+  const erfolgreich = ergebnis && !ergebnis.error;
+  return {
+    ...zeile,
+    purchase_price_per_1000: ek ?? zeile.purchase_price_per_1000 ?? null,
+    price_calculation: erfolgreich
+      ? { ...gemeinsam, eingaben: eingabenZumSpeichern(eingaben), result: ergebnis }
+      : ohneVerschachtelung(zeile.price_calculation ?? null),
+  };
+};
+
 // Die Make.com-URL stand bis 2026-09-09 hier — und damit im Browser-Bundle,
 // also bei jedem, der die Seite je geladen hat. Eine Webhook-URL ist ein
 // Zugangsdatum: wer sie kennt, loest das Szenario aus und verbraucht das
