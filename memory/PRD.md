@@ -92,6 +92,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Preise: Preisbasis in der Überschrift, Schließen-Knopf der Kalkulation – 2026-11-27
 - Firmenlogo und Firmenname in der App, Favicon – 2026-11-27
 - Angebot: Kopfblock in einer Reihe mit Verkäufer und Kundenreferenz – 2026-11-27
+- Notizvorlagen-Dialog: Schließen-Knopf rechts oben – 2026-11-27
 
 ## Oktober 2026
 
