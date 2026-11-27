@@ -130,7 +130,7 @@ const Sidebar = ({ user, onLogout }) => {
         // erscheint beim Draufzeigen.
         <div className="p-4 border-b border-gray-200">
           <h1 className="sr-only" data-testid="sidebar-firmenname">{anzeigename}</h1>
-          <div className="flex items-start justify-between">
+          <div className="flex items-center justify-between">
             <Firmenlogo
               logo={firmenlogo}
               alt={anzeigename}
