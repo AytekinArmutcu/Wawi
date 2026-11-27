@@ -1,11 +1,11 @@
 import React from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import ProductSpecDisplay, { AlternativenZeile } from './ProductSpecDisplay';
 
 // Material- und Druck-Alternativen stehen seit 2026-11-27 in der Zeile ihrer
-// Hauptauswahl („Alt. 1: …“), nicht mehr als eigene Zeilen unter den
+// Hauptauswahl („(Alt: A, B)“ wie bei den Template-Feldern), nicht mehr als eigene Zeilen unter den
 // Template-Feldern. Nur mit `mitAlternativen` (Anfragen, Angebot) –
 // Bestellung und AB bleiben unverändert.
 
@@ -38,28 +38,25 @@ describe('ProductSpecDisplay – Alternativen in der Zeile', () => {
     render(<ProductSpecDisplay item={POSITION} resolveProperty={resolveProperty} />);
     expect(screen.queryByTestId('spec-material-alternativen')).toBeNull();
     expect(screen.queryByTestId('spec-druck-alternativen')).toBeNull();
-    expect(screen.queryByText(/Alt\. 1/)).toBeNull();
+    expect(screen.queryByText(/Alt:/)).toBeNull();
     expect(screen.queryByText(/HDPE/)).toBeNull();
     expect(screen.getByText('LDPE 50 µ / transparent')).toBeInTheDocument();
   });
 
-  it('setzt Material- und Druck-Alternativen nummeriert in die Zeile der Hauptauswahl', () => {
+  it('setzt Material- und Druck-Alternativen in die Zeile der Hauptauswahl', () => {
     render(<ProductSpecDisplay item={POSITION} resolveProperty={resolveProperty} mitAlternativen />);
 
     const mat = screen.getByTestId('spec-material-alternativen');
     expect(zeilenText(mat)).toContain('Material:');
     expect(zeilenText(mat)).toContain('LDPE 50 µ / transparent');
-    const matEtiketten = within(mat).getAllByText(/^Alt\. \d:/);
-    expect(matEtiketten.map(e => e.textContent)).toEqual([
-      'Alt. 1:\u00a0HDPE 40 µ',
-      'Alt. 2:\u00a0PP 30 µ / matt / PET 12 µ',
-    ]);
+    expect(mat.textContent).toBe('(Alt: HDPE 40 µ, PP 30 µ / matt / PET 12 µ)');
+    // Schlicht wie die Template-Alternativen: klein, grau, kursiv - keine Etiketten.
+    expect(mat.className).toBe('text-xs text-gray-500 italic');
 
     const druck = screen.getByTestId('spec-druck-alternativen');
     expect(zeilenText(druck)).toContain('Druck:');
     expect(zeilenText(druck)).toContain('einseitig / 2-farbig');
-    expect(within(druck).getByText(/^Alt\. 1:/).textContent)
-      .toBe('Alt. 1:\u00a0beidseitig / 4-farbig / Motiv: Logo');
+    expect(druck.textContent).toBe('(Alt: beidseitig / 4-farbig / Motiv: Logo)');
     expect(druck.textContent).not.toContain('Farben');
   });
 
@@ -83,11 +80,10 @@ describe('ProductSpecDisplay – Alternativen in der Zeile', () => {
     render(<ProductSpecDisplay item={item} resolveProperty={resolveProperty} mitAlternativen />);
 
     const mat = screen.getByTestId('spec-material-alternativen');
-    expect(zeilenText(mat)).toMatch(/Material:–Alt\. 1:\u00a0HDPE 40 µ$/);
-    expect(within(mat).queryByText(/^Alt\. 2:/)).toBeNull();
+    expect(zeilenText(mat)).toMatch(/Material:– \(Alt: HDPE 40 µ\)$/);
 
     const druck = screen.getByTestId('spec-druck-alternativen');
-    expect(zeilenText(druck)).toMatch(/Druck:–Alt\. 1:\u00a0beidseitig$/);
+    expect(zeilenText(druck)).toMatch(/Druck:– \(Alt: beidseitig\)$/);
   });
 
   it('zeigt bei nur Alternativen keinen Leerzustand, ohne alles schon', () => {
@@ -111,7 +107,7 @@ describe('AlternativenZeile – nur die Alternativen einer Art', () => {
     render(<AlternativenZeile item={POSITION} resolveProperty={resolveProperty} art="material" />);
     const mat = screen.getByTestId('spec-material-alternativen');
     expect(zeilenText(mat)).toContain('Material-Alternativen:');
-    expect(within(mat).getAllByText(/^Alt\. \d:/)).toHaveLength(2);
+    expect(mat.textContent).toBe('HDPE 40 µ, PP 30 µ / matt / PET 12 µ');
     expect(screen.queryByTestId('spec-druck-alternativen')).toBeNull();
   });
 

@@ -10,7 +10,7 @@ import React from 'react';
  * @param {Object}   [decorations]    - Optional decoration overrides (purple text)
  * @param {boolean}  [compoundAsVerbund] - Show compound materials as separate "Verbund X" rows
  * @param {boolean}  [mitAlternativen] - Material- und Druck-Alternativen als
- *   Etiketten „Alt. n: …“ in der Zeile ihrer Hauptauswahl zeigen (Anfragen und
+ *   „(Alt: A, B)“ in der Zeile ihrer Hauptauswahl zeigen, wie bei den Template-Feldern (Anfragen und
  *   Angebot). Bestellung und AB lassen es aus – dort ist entschieden.
  * @param {string}   [emptyMessage]   - Custom empty message
  */
@@ -54,18 +54,17 @@ const druckText = (src, resolveProperty) => {
 /** Text einer Druck-Alternative; leer = nichts zu zeigen. */
 export const druckAlternativeText = druckText;
 
-const Etiketten = ({ texte, testId }) => (
-  <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1" data-testid={testId}>
-    {texte.map((text, i) => (
-      <span key={`${i}-${text}`} className="inline-flex items-center rounded bg-gray-200 text-gray-700 text-xs px-1.5 py-0.5">
-        Alt. {i + 1}:&nbsp;<span className="font-medium">{text}</span>
-      </span>
-    ))}
+// Dieselbe Schreibweise wie die Alternativen der Template-Felder
+// (`TemplateValuesDisplay`): klein, grau, kursiv „(Alt: A, B)“. Graue
+// Etiketten je Alternative waren daneben zu viel (bis 2026-11-27).
+const Alternativen = ({ texte, testId, klammer = true }) => (
+  <span className="text-xs text-gray-500 italic" data-testid={testId}>
+    {klammer ? `(Alt: ${texte.join(', ')})` : texte.join(', ')}
   </span>
 );
 
 /**
- * Nur die Alternativen einer Art, als Etiketten mit Vorspann – für Formulare,
+ * Nur die Alternativen einer Art, mit Vorspann – für Formulare,
  * in denen die Hauptauswahl als Eingabefeld darüber steht (Einkaufsanfrage im
  * Bearbeiten-Modus). Ohne Alternativen nichts.
  */
@@ -78,7 +77,7 @@ export const AlternativenZeile = ({ item, resolveProperty, art }) => {
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
       <span className="text-gray-600">{druck ? 'Druck-Alternativen' : 'Material-Alternativen'}:</span>
-      <Etiketten texte={texte} testId={druck ? 'spec-druck-alternativen' : 'spec-material-alternativen'} />
+      <Alternativen texte={texte} klammer={false} testId={druck ? 'spec-druck-alternativen' : 'spec-material-alternativen'} />
     </div>
   );
 };
@@ -151,16 +150,16 @@ const ProductSpecDisplay = ({
   }
 
   // Zweispaltig wie vor 2026-11-27 (Material links, Druck rechts). Die
-  // Alternativen stehen als Etiketten in der Zeile ihres Hauptwerts und
+  // Alternativen stehen als „(Alt: …)“ in der Zeile ihres Hauptwerts und
   // brechen innerhalb der Spalte um. Eine Fassung mit Zeilen über die volle
   // Breite stand untereinander und war unübersichtlicher.
   const zeile = (s, key) => (
     <div key={key} className="flex justify-between gap-3 py-1 border-b border-gray-200">
       <span className="text-gray-600">{s.label}:</span>
       {s.alternativen ? (
-        <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
-          <span className="font-medium">{s.value}</span>
-          <Etiketten texte={s.alternativen.texte} testId={s.alternativen.testId} />
+        <span className="text-right">
+          <span className="font-medium">{s.value}</span>{' '}
+          <Alternativen texte={s.alternativen.texte} testId={s.alternativen.testId} />
         </span>
       ) : (
         <span className="font-medium">{s.value}</span>
