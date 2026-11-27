@@ -10,8 +10,10 @@
  * nie wieder. `tests/test_transport_kombinationen.py` ruft beide Seiten mit
  * denselben Fällen auf.
  *
- * Ohne Importe: der Spiegeltest lädt genau diese Datei in Node.
+ * Einziger Import ist `utils/preiszeilen` (selbst ohne Importe); der
+ * Spiegeltest lädt beide Dateien in Node (`tests/_node.js_aufrufen`).
  */
+import { hauptzeileJeMenge } from '../../../utils/preiszeilen';
 
 // Wie JavaScripts Math.round, auf Cent.
 const cent = (x) => Math.round(x * 100) / 100;
@@ -32,7 +34,13 @@ export function gewichtAusArtikel(item, article) {
   return item.weight_per_1000;
 }
 
-/** Je Position und angebotener Menge eine „virtuelle Position“ mit Gewicht und Warenwert. */
+/**
+ * Je Position und angebotener Menge eine „virtuelle Position“ mit Gewicht und
+ * Warenwert. Mit Preiszeilen gilt je Menge die Zeile der **Hauptauswahl**
+ * (`utils/preiszeilen.hauptzeileJeMenge`: nur angebotene, die zur
+ * angebotenen Spezifikation passende, sonst die erste angebotene der Menge;
+ * seit 2026-11-27, vorher die erste Zeile der Menge).
+ */
 export function virtuellePositionen(items) {
   const virtual = [];
   (items || []).forEach((item, i) => {
@@ -42,7 +50,7 @@ export function virtuellePositionen(items) {
 
     if (item.variants && item.variants.length > 0) {
       const quantityMap = new Map();
-      item.variants.forEach((v) => {
+      hauptzeileJeMenge(item).forEach(([, v]) => {
         const qty = zahl(v.quantity);
         if (qty > 0 && !quantityMap.has(qty)) {
           const vk = zahl(v.selected_vk_per_1000);

@@ -11,11 +11,16 @@
  * - Sonst: kein VK der Basis-Variante, kein `sales_price_per_1000`, kein
  *   `price_per_1000` (und kein aus `total_price` rückrechenbarer) und keine
  *   Variante mit VK.
+ * - Nicht angebotene Preiszeilen (`is_offered: false`) zählen nirgends.
  * - Abgewählte Positionen zählen nicht. Lagerware zählt wie jede Position
  *   (seit 2026-11-26): ihr Festpreis steht in `price_per_1000`.
  *
- * Keine Importe: der Spiegeltest lädt nur diese eine Datei.
+ * Welche Zeile gilt, entscheidet `utils/preiszeilen.gewaehlteZeile` (seit
+ * 2026-11-27); der Spiegeltest lädt die Datei samt diesem einen Import
+ * (`tests/_node.js_aufrufen` bündelt relative Importe ohne eigene Pakete).
  */
+
+import { gewaehlteZeile } from '../../../utils/preiszeilen';
 
 // Wie Pythons `float(wert or 0)` mit Rückfall 0.
 const zahl = (wert) => {
@@ -25,24 +30,9 @@ const zahl = (wert) => {
 
 const vk = (variante) => zahl(variante?.selected_vk_per_1000);
 
-const basisVariante = (varianten) => varianten.find((v) => v.is_base) || varianten[0];
-
-/** Wie `utils/pricing.selected_variant`. */
+/** Wie `utils/pricing.selected_variant` (= `utils/preiszeilen.gewaehlte_zeile`). */
 export function gewaehlteVariante(item) {
-  const varianten = (item?.variants || []).filter((v) => v && typeof v === 'object');
-  if (!varianten.length) return null;
-  const roh = item.selected_quantity;
-  if (roh === null || roh === undefined || roh === '') return basisVariante(varianten);
-  const n = Number(roh);
-  if (!Number.isFinite(n)) return basisVariante(varianten);
-  const menge = Math.trunc(n);
-  const passend = varianten.filter((v) => v.quantity === menge);
-  if (!passend.length) return null;
-  if (passend.length === 1) return passend[0];
-  const punkte = (v) => ['material', 'print_sides', 'color_count']
-    .filter((f) => item[f] && v[f] === item[f]).length;
-  // Wie Pythons max(): bei Gleichstand die erste.
-  return passend.reduce((best, v) => (punkte(v) > punkte(best) ? v : best));
+  return gewaehlteZeile(item);
 }
 
 // Wie `utils/pricing.effective_quantity`.
@@ -75,5 +65,39 @@ export function ohneVerkaufspreis(item) {
     return !(vk(gewaehlteVariante(item)) > 0);
   }
   if (verkaufspreisJe1000(item) > 0) return false;
-  return !varianten.some((v) => vk(v) > 0);
+  // Nur angebotene Zeilen (seit 2026-11-27, Preis je Kombination).
+  return !varianten.some((v) => v.is_offered !== false && vk(v) > 0);
+}
+
+// Wie Pythons `int(wert)`: Zahl abgeschnitten, Wahrheitswert 0/1, Text nur
+// mit einer ganzen Zahl (auch "1_000"); sonst `undefined` (= Fehler).
+const pyInt = (wert) => {
+  if (typeof wert === 'boolean') return Number(wert);
+  if (typeof wert === 'number') return Number.isFinite(wert) ? (Math.trunc(wert) || 0) : undefined;
+  if (typeof wert === 'string' && /^[+-]?\d+(?:_\d+)*$/.test(wert.trim())) {
+    return Number.parseInt(wert.trim().replace(/_/g, ''), 10) || 0;
+  }
+  return undefined;
+};
+
+/** Genau wie `utils/pricing.effective_quantity`: freigegebene, sonst angebotene Menge. */
+export function effektiveMenge(item) {
+  const sel = item.selected_quantity;
+  if (sel !== null && sel !== undefined && sel !== '') {
+    const n = pyInt(sel);
+    if (n !== undefined) return n;
+  }
+  const n = pyInt(item.quantity || 0);
+  return n === undefined ? 0 : n;
+}
+
+/**
+ * Fehlt der Position die Menge? Wie `utils/pricing.ohne_menge`: wirksame Menge
+ * nicht über 0, abgewählte Positionen zählen nicht. Der Server sperrt damit
+ * Freigabe, Versand und AB (`sales.assert_mengen`, CLAUDE.md §5.4); die
+ * Oberfläche sagt es vorher (`QuoteItemCard`, `ApprovalModal`).
+ */
+export function ohneMenge(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item) || item.approved === false) return false;
+  return effektiveMenge(item) <= 0;
 }

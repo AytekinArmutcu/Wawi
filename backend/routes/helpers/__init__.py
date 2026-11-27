@@ -43,6 +43,7 @@ from .updates import (  # noqa: F401
     filter_update,
     kunden_artikelnummern_pruefen,
     positionsnotizen_pruefen,
+    angebotene_spezifikation_bewahren,
     WARENEINGANG_FELDER,
     ohne_wareneingang,
 )

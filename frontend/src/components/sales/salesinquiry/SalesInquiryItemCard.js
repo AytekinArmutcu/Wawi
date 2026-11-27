@@ -2,9 +2,9 @@ import { masseText } from '../../shared/masse';
 import React from 'react';
 import { Package } from 'lucide-react';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
-import AlternativesDisplay from '../../shared/AlternativesDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import { generateVariants } from '../../purchase/inquiry/VariantsTable';
+import PreiszeilenTabelle from '../../shared/PreiszeilenTabelle';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
 import AttachmentList from '../../shared/AttachmentList';
 
@@ -142,7 +142,7 @@ const SpecSection = ({ item, resolveProperty, apiClient }) => {
     <div className="border-t pt-4">
       <h4 className="font-semibold text-gray-900 mb-3">Produktspezifikation</h4>
       <div className="bg-gray-50 rounded-lg p-3">
-        <ProductSpecDisplay item={item} resolveProperty={resolveProperty}  emptyMessage="Keine Spezifikationen" />
+        <ProductSpecDisplay item={item} resolveProperty={resolveProperty} mitAlternativen emptyMessage="Keine Spezifikationen" />
       </div>
 
       <TemplateValuesDisplay
@@ -151,43 +151,29 @@ const SpecSection = ({ item, resolveProperty, apiClient }) => {
         templateValues={item.template_values}
         apiClient={apiClient}
       />
-
-      {/* Alternativen */}
-      <AlternativesDisplay item={item} resolveProperty={resolveProperty} />
     </div>
   );
 };
 
+/**
+ * Vorschau der Preiszeilen, die die Einkaufsanfrage aus dieser Position baut
+ * (Material × Druck × Menge, CLAUDE.md §5.4) - dieselbe Maske wie dort, nur
+ * der Aufbau: ohne Preise, Lieferant, Lieferzeit und „Anbieten“. Gespeichert
+ * wird hier nichts (`InquiryItem` hat keine Preiszeilen).
+ */
 const VariantsPreview = ({ item, resolveProperty }) => {
   const variants = generateVariants(item, resolveProperty, []);
   if (variants.length <= 1) return null;
 
   return (
-    <div className="border-t pt-4" data-testid="va-variants-preview">
-      <h4 className="font-semibold text-gray-900 mb-2 text-sm">Artikel ({variants.length})</h4>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm border-collapse">
-          <thead>
-            <tr className="bg-gray-50 text-left">
-              <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Artikel</th>
-              <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Menge</th>
-            </tr>
-          </thead>
-          <tbody>
-            {variants.map((v, vi) => (
-              <tr key={`${v.label || 'v'}-${vi}`} className={`border-b ${v.is_base ? 'bg-blue-50/50' : 'hover:bg-gray-50'}`}>
-                <td className="px-3 py-2">
-                  <div className="flex items-center gap-2">
-                    {v.is_base && <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded font-medium">Basis</span>}
-                    <span className="font-medium">{v.label}</span>
-                  </div>
-                </td>
-                <td className="px-3 py-2 font-medium">{v.quantity?.toLocaleString('de-DE')}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+    <div data-testid="va-variants-preview">
+      <PreiszeilenTabelle
+        position={item}
+        zeilen={variants}
+        resolveProperty={resolveProperty}
+        testIdPrefix={`va-${item.position_number ?? 0}`}
+        vorschau
+      />
     </div>
   );
 };

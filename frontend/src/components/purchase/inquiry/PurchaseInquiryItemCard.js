@@ -4,12 +4,12 @@ import React, { useRef, useEffect, useState } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Package, Calculator } from 'lucide-react';
-import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
-import AlternativesDisplay from '../../shared/AlternativesDisplay';
+import ProductSpecDisplay, { AlternativenZeile } from '../../shared/ProductSpecDisplay';
 import VerbundMaterialien from '../../shared/VerbundMaterialien';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
-import VariantsTable, { generateVariants } from './VariantsTable';
+import PreiszeilenTabelle from '../../shared/PreiszeilenTabelle';
+import { preiszeilenDerPosition } from '../../shared/preiszeilenErzeugen';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
 import AttachmentUploader from '../../shared/AttachmentUploader';
 
@@ -35,13 +35,16 @@ const PurchaseInquiryItemCard = ({
 }) => {
   const purchaseItem = purchaseInquiry.items?.find(p => p.position_number === item.position_number) || {};
   const editItem = editing ? editForm.salesItems[index] : item;
-  
-  // Generate variants if material_alternatives or staffed_prices exist
-  // Use saved variants if available (from purchase inquiry item), otherwise generate fresh
-  const savedVariants = purchaseItem.variants || [];
-  const variants = savedVariants.length > 0 
-    ? savedVariants 
-    : generateVariants(item, resolveProperty, []);
+
+  // Preiszeilen: immer der abgeglichene Satz (CLAUDE.md §5.4) - gespeicherte
+  // Zeilen samt fehlender Kombinationen aus Material × Druck × Menge. Bis
+  // 2026-11-27 zeigte die Karte gespeicherte Zeilen, sonst frisch erzeugte;
+  // eine neue Alternative erschien so nie. Im Bearbeiten gilt der Stand des
+  // Formulars, gespeichert wird beim Speichern der Anfrage.
+  const formZeilen = editing ? editForm.salesItems[index]?.variants : null;
+  const bestand = formZeilen?.length > 0 ? formZeilen : (purchaseItem.variants || []);
+  const spezifikation = editing ? (editItem || item) : item;
+  const variants = preiszeilenDerPosition(spezifikation, bestand, resolveProperty);
   
   const salesPrice = item.price_per_1000 || 0;
   const purchasePrice = editing 
@@ -118,31 +121,16 @@ const PurchaseInquiryItemCard = ({
           </div>
         )}
 
-        {/* Artikel (Material × Staffelmenge) */}
+        {/* Artikel (Material × Druck × Staffelmenge) */}
         {variants.length > 0 && (
-          <VariantsTable
-            variants={editing ? (editForm.salesItems[index]?.variants?.length > 0 ? editForm.salesItems[index].variants : variants) : variants}
+          <PreiszeilenTabelle
+            position={spezifikation}
+            zeilen={variants}
             editing={editing}
             suppliers={suppliers}
             resolveProperty={resolveProperty}
-            onUpdateVariant={(vi, fieldOrUpdates, value) => {
-              const currentVariants = [...(editForm.salesItems[index]?.variants?.length > 0 ? editForm.salesItems[index].variants : variants)];
-              const updates = typeof fieldOrUpdates === 'object' ? fieldOrUpdates : { [fieldOrUpdates]: value };
-              currentVariants[vi] = { ...currentVariants[vi], ...updates };
-              updateItem(index, 'variants', currentVariants);
-            }}
-            onApplyToAll={(vi) => {
-              const currentVariants = [...(editForm.salesItems[index]?.variants?.length > 0 ? editForm.salesItems[index].variants : variants)];
-              const source = currentVariants[vi];
-              const updated = currentVariants.map((v, i) => i === vi ? v : {
-                ...v,
-                supplier_id: source.supplier_id,
-                supplier_name: source.supplier_name,
-                delivery_time_min: source.delivery_time_min,
-                delivery_time_max: source.delivery_time_max,
-              });
-              updateItem(index, 'variants', updated);
-            }}
+            onChange={(neu) => updateItem(index, 'variants', neu)}
+            testIdPrefix={index}
           />
         )}
 
@@ -326,7 +314,7 @@ const ProductSection = ({ item }) => (
   </div>
 );
 
-const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, apiClient }) => {
+const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, apiClient, item, resolveProperty }) => {
   const [template, setTemplate] = useState(null);
 
   useEffect(() => {
@@ -377,6 +365,9 @@ const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, a
           testIdPrefix={`item-verbund-${index}`}
         />
       )}
+      {/* Alternativen bleiben beim Bearbeiten sichtbar (nur Anzeige): geändert
+          werden sie in der Verkaufsanfrage bzw. beim Anlegen. */}
+      {article?.has_material && <AlternativenZeile item={item} resolveProperty={resolveProperty} art="material" />}
       {/* Format */}
       <div className="grid grid-cols-3 gap-4">
         <div><label className="text-xs text-gray-600">Breite (mm)</label><Input type="number" step="0.1" value={editItem.width || ''} onChange={(e) => updateItem(index, 'width', parseFloat(e.target.value) || null)} className="mt-1" /></div>
@@ -429,6 +420,8 @@ const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, a
         </div>
       )}
 
+      {article?.has_printing && <AlternativenZeile item={item} resolveProperty={resolveProperty} art="druck" />}
+
       {/* Produkt-Template (editierbar) */}
       {template ? (
         <div className="border-t pt-4 mt-2">
@@ -456,14 +449,14 @@ const SpecEditForm = ({ editItem, index, article, productSettings, updateItem, a
 };
 
 const SpecReadOnly = ({ item, resolveProperty }) => {
-  return <ProductSpecDisplay item={item} resolveProperty={resolveProperty}  emptyMessage="Keine Spezifikationen" />;
+  return <ProductSpecDisplay item={item} resolveProperty={resolveProperty} mitAlternativen emptyMessage="Keine Spezifikationen" />;
 };
 
 const SpecSection = ({ item, index, editing, editItem, article, resolveProperty, productSettings, updateItem, apiClient }) => (
   <div className="border-t pt-4">
     <h4 className="font-semibold text-gray-900 mb-3">Produktspezifikation</h4>
     {editing ? (
-      <SpecEditForm editItem={editItem} index={index} article={article} productSettings={productSettings} updateItem={updateItem} apiClient={apiClient} />
+      <SpecEditForm editItem={editItem} index={index} article={article} productSettings={productSettings} updateItem={updateItem} apiClient={apiClient} item={item} resolveProperty={resolveProperty} />
     ) : (
       <div className="bg-gray-50 rounded-lg p-3">
         <SpecReadOnly item={item} resolveProperty={resolveProperty} />
@@ -475,11 +468,8 @@ const SpecSection = ({ item, index, editing, editItem, article, resolveProperty,
       templateValues={item.template_values}
       apiClient={apiClient}
     />
-    <AlternativesSection item={item} resolveProperty={resolveProperty} />
   </div>
 );
-
-const AlternativesSection = AlternativesDisplay;
 
 const AttachmentsSection = ({
   item, purchaseItem, index, editing, editForm,

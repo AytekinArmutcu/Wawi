@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Loader2 } from 'lucide-react';
+import { gewaehlteZeile } from '../../../utils/preiszeilen';
 
 /**
  * Die Anschrift, an die geliefert wird.
@@ -130,11 +131,12 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
 
   const getApprovedPrice = (item) => {
     const qty = getApprovedQuantity(item);
-    // 1. Check variants for selected_vk_per_1000 matching selected quantity
+    // 1. Der VK der gewählten Preiszeile – dieselbe Zeile wie AB und Rechnung
+    //    (`utils/preiszeilen.gewaehlteZeile`, seit 2026-11-27). Ohne VK kein
+    //    Preis aus der Zeile: bis dahin stand hier ersatzweise der **EK**.
     if (item.variants?.length > 0) {
-      const match = item.variants.find(v => v.quantity === qty);
-      if (match?.selected_vk_per_1000 != null) return parseFloat(match.selected_vk_per_1000);
-      if (match?.purchase_price_per_1000 != null) return parseFloat(match.purchase_price_per_1000);
+      const zeile = gewaehlteZeile(item);
+      if (zeile?.selected_vk_per_1000 != null) return parseFloat(zeile.selected_vk_per_1000);
     }
     // 2. Check staffed_prices
     if (item.staffed_prices?.length > 0) {

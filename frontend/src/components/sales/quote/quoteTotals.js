@@ -1,5 +1,6 @@
 import { sumCliche } from '../../../utils/clicheCosts';
 import { REGELSATZ } from '../../../utils/taxRate';
+import { angebotsbasis, angeboteneZeilen, gewaehlteZeile } from '../../../utils/preiszeilen';
 import { auftragFreiHaus, FREI_HAUS_VORGABE } from './transportKombinationen';
 
 /** Vorgabe der Frei-Haus-Freigrenze; Spiegel von `utils/pricing.FREI_HAUS_SCHWELLE`. */
@@ -14,23 +15,27 @@ export const FREI_HAUS_SCHWELLE = FREI_HAUS_VORGABE;
  * Neuanlage-Formular unter `quote/form/`.
  */
 
-/** Positionswert: vor der Freigabe die Basis-Variante, danach die gewählte. */
+/**
+ * Positionswert: vor der Freigabe die Basiszeile unter den angebotenen
+ * (`utils/preiszeilen.angebotsbasis`), danach die gewählte Zeile
+ * (`utils/preiszeilen.gewaehlteZeile`: Menge, dann Material mit Stärke und
+ * Verbund, Optik und Druck – seit 2026-11-27, vorher die erste Zeile der
+ * Menge). Gibt es zur freigegebenen Menge keine Zeile, rechnet sie wie bisher
+ * mit der ersten (angebotenen). Nicht angebotene Zeilen zählen nie; ohne
+ * angebotene Zeile ist der Wert 0.
+ */
 export const calcItemTotalFromVariants = (item, quoteStatus) => {
   // Eine abgewählte Position zählt nicht — wie `calculate_item_total` im
   // Backend. Ohne diese Zeile wich die Vorschau der Freigabe vom Server ab.
   if (item?.approved === false) return 0;
   const vars = item.variants || [];
   if (vars.length === 0) return item.total_price || 0;
+  const angeboten = angeboteneZeilen(item);
+  if (angeboten.length === 0) return 0;
   const isApproved = quoteStatus === 'approved' || quoteStatus === 'ordered';
-  let targetVariant;
-  if (isApproved) {
-    const selectedQty = item.selected_quantity;
-    targetVariant = selectedQty
-      ? vars.find(v => v.quantity === selectedQty) || vars[0]
-      : vars[0];
-  } else {
-    targetVariant = vars[0];
-  }
+  const targetVariant = isApproved && item.selected_quantity
+    ? gewaehlteZeile(item) || angeboten[0]
+    : angebotsbasis(item) || angeboten[0];
   const vk = parseFloat(targetVariant.selected_vk_per_1000) || 0;
   const qty = parseFloat(targetVariant.quantity) || 0;
   return vk * qty / 1000;

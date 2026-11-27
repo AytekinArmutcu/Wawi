@@ -209,3 +209,41 @@ def test_gruppe_c_ohne_verkaufspreis_alle_wege():
     assert c["ANG-21"]["positionen"] == [1] and c["ANG-21"]["hinweise"] == ["versendet"]
     assert c["AB-2026-00030"]["art"] == "AB"
     assert ergebnis["A"] == [] and ergebnis["B"] == []
+
+
+def _kz(mat, dicke, farben, menge, vk, **extra):
+    return {"material": mat, "material_thickness": dicke, "print_sides": "one_sided",
+            "color_count": farben, "quantity": menge, "selected_vk_per_1000": vk,
+            "purchase_price_per_1000": vk - 30, "supplier_id": "s1", "key_version": 2, **extra}
+
+
+#: Preis je Kombination (Schritt D): Angebot aus der Einkaufsanfrage, freigegeben
+#: HDPE 30 x 2-farbig x 20.000 mit `offered_spec`, Zeilen ohne Menge und nicht
+#: angebotene; die AB mit dem richtigen Betrag.
+KOMBI_POSITION = {
+    "position_number": 1, "quantity": 10000, "selected_quantity": 20000, "approved": True,
+    "price_per_1000": 100.0, "purchase_price_per_1000": 70.0, "total_price": 1000.0,
+    "material": "hdpe", "material_thickness": 30, "print_sides": "one_sided", "color_count": "2",
+    "offered_spec": {"material": "ldpe", "material_thickness": 50, "print_sides": "one_sided",
+                     "color_count": "1"},
+    "variants": [_kz("ldpe", 50, "1", 10000, 100.0, is_base=True), _kz("ldpe", 50, "1", 20000, 90.0),
+                 _kz("ldpe", 50, "2", 20000, 110.0, is_offered=False),
+                 _kz("hdpe", 30, "2", 20000, 85.0), _kz("hdpe", 30, "2", None, 99.0)],
+}
+
+
+def test_preis_je_kombination_kein_falscher_fund():
+    async def ablauf(db):
+        await db.customers.insert_many(copy.deepcopy(KUNDEN))
+        await db.sales_quotes.insert_one({"id": "qk", "quote_number": "ANG-K", "status": "approved",
+                                          "purchase_inquiry_id": "eak", "customer_id": "k1",
+                                          "items": [copy.deepcopy(KOMBI_POSITION)]})
+        ab_pos = {k: v for k, v in KOMBI_POSITION.items() if k != "offered_spec"}
+        await db.order_confirmations.insert_one({
+            "id": "abk", "confirmation_number": "AB-K", "sales_quote_id": "qk", "status": "draft",
+            "items": [{**ab_pos, "quantity": 20000, "total_price": 1700.0}]})
+        return await pruefen(db, ausgabe=lambda *_: None)
+
+    ergebnis = _mit_db(ablauf)
+    assert (ergebnis["A"], ergebnis["B"], ergebnis["C"]) == ([], [], [])
+    assert ergebnis["angebote"] == 1

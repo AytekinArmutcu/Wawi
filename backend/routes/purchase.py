@@ -19,6 +19,12 @@ from models import (
     OrderFolder, OrderFolderCreate, OrderFolderUpdate,
     ProductionPlanEntry, ProductionPlanEntryUpdate
 )
+from models.common import ItemVariant
+from pydantic import ValidationError
+from utils.preiszeilen import fuer_folgebeleg
+from utils.preiszeilen_pflicht import fehlende_angaben as fehlende_preisangaben
+from utils.kalkulationszeilen import (FELDNAMEN, GANZZAHLEN, identitaet_schuetzen,
+                                      ohne_verschachtelung, zahlen_der_zeile)
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from utils.laufzettel import lieferanten_hinweise, sprache_des_lieferanten
 from .helpers.versandschutz import Versandschutz, versandschutz
@@ -234,7 +240,8 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
         if quote_item:
             # Angebotsposition übernehmen, aber die Nummerierung der Bestellung
             # behalten — bei Sammelbestellungen ist sie durchnummeriert.
-            merged = dict(quote_item)
+            # Ohne `offered_spec`: die AB traegt die gewaehlte Spezifikation.
+            merged = fuer_folgebeleg(quote_item)
             # Nach der Angebotsposition sortieren, damit die AB dieselbe
             # Reihenfolge hat wie das Angebot, das der Kunde kennt. Die
             # endgültige Nummerierung passiert unten in einem Rutsch.
@@ -279,7 +286,7 @@ async def resolve_confirmation_items(db, order: dict) -> tuple[list, bool]:
                 if qi.get("position_number") in schon_vergeben:
                     continue
                 resolved_items.append({
-                    **qi,
+                    **fuer_folgebeleg(qi),
                     "quantity": effective_quantity(qi),
                     "quote_position_number": qi.get("position_number"),
                     "_sort": (qi.get("position_number") or 0, 0),
@@ -2691,7 +2698,22 @@ async def save_price_calculation(inquiry_id: str, item_index: int, calc_data: di
 
 @router.put("/purchase-inquiries/{inquiry_id}/items/{item_index}/variants")
 async def save_item_variants(inquiry_id: str, item_index: int, variants: list = Body(...), current_user: User = Depends(get_current_user)):
-    """Save variants (with optional price_calculation) for a specific item in a purchase inquiry"""
+    """Preiszeilen einer Position speichern, mit ihrer Kalkulation.
+
+    Einziger Aufrufer ist der Dialog „Alle kalkulieren“ (``AllCalcModal``).
+    Seit 2026-11-27 (CLAUDE.md 5.4, ``utils/kalkulationszeilen``):
+
+    * jede Zeile wird gegen ``ItemVariant`` geprueft und **typisiert**
+      gespeichert - Zahlen als Zahl (auch „12,5“), Unlesbares ist ein 422;
+      eine Zeile ohne ``id`` bekommt hier ihre feste;
+    * ``_variants``/``_itemIndex`` fliegen aus ``price_calculation``, auch
+      verschachtelt (bis dahin wuchs jede Zeile je Lauf um den Faktor 4);
+    * hat die Position schon Zeilen, bleiben deren Material, Staerke, Verbund
+      und Menge, wie sie gespeichert sind (Zuordnung ueber die ``id``, sonst
+      bei gleicher Zeilenzahl ueber die Stelle). Ein alter Tab, der dort noch
+      Kalkulationsnamen hineinschreibt, speichert seine Kalkulation, ohne die
+      Zeile zu veraendern. Eine Zeile ohne Gegenstueck ist neu.
+    """
     db = get_db()
     # Geld und Mengen nie negativ (AUDIT.md #77).
     assert_keine_negativen_betraege(variants)
@@ -2704,15 +2726,55 @@ async def save_item_variants(inquiry_id: str, item_index: int, variants: list = 
     if item_index < 0 or item_index >= len(items):
         raise HTTPException(status_code=404, detail="Item not found")
 
-    items[item_index]["variants"] = variants
+    zeilen = _preiszeilen_zum_speichern(variants, items[item_index].get("variants") or [])
+    assert_keine_negativen_betraege(zeilen)
 
-    await db.purchase_inquiries.update_one(
-        {"id": inquiry_id},
-        {"$set": {"items": items, "updated_at": datetime.now(timezone.utc)}}
+    ergebnis = await db.purchase_inquiries.update_one(
+        {"id": inquiry_id, f"items.{item_index}.position_number": items[item_index].get("position_number")},
+        {"$set": {f"items.{item_index}.variants": zeilen, "updated_at": datetime.now(timezone.utc)}}
     )
+    if not ergebnis.matched_count:
+        raise HTTPException(status_code=409, detail="Die Positionen der Anfrage wurden inzwischen geändert. Bitte neu laden.")
 
     return {"success": True, "message": "Variants saved"}
 
+
+def _preiszeilen_zum_speichern(variants: list, bestand: list) -> list:
+    """Die Zeilen, wie ``save_item_variants`` sie speichert - oder 422."""
+    fehler, gelesen = [], []
+    for nr, zeile in enumerate(variants, start=1):
+        if not isinstance(zeile, dict):
+            fehler.append(f"Preiszeile {nr}: keine Zeile")
+            continue
+        zeile, unlesbar = zahlen_der_zeile(zeile)
+        for feld, wert in unlesbar:
+            fehler.append(f"Preiszeile {nr}: {FELDNAMEN.get(feld, feld)} „{wert}“ ist keine "
+                          f"{'ganze ' if feld in GANZZAHLEN else ''}Zahl")
+        gelesen.append(zeile)
+    if fehler:
+        raise HTTPException(status_code=422, detail="; ".join(fehler))
+
+    bestand = [v for v in bestand if isinstance(v, dict)]
+    zeilen, _ = identitaet_schuetzen(gelesen, bestand)
+
+    aus = []
+    for nr, zeile in enumerate(zeilen, start=1):
+        zeile = dict(zeile)
+        # Pflichtfelder ohne None im Modell: fehlt der Wert, gilt die Vorgabe
+        # (``id`` neu, keine Menge, kein Verbund, keine Basis).
+        for feld in ("id", "quantity", "compound_materials", "is_base"):
+            if zeile.get(feld) in (None, ""):
+                zeile.pop(feld, None)
+        if isinstance(zeile.get("price_calculation"), dict):
+            zeile["price_calculation"] = ohne_verschachtelung(zeile["price_calculation"])
+        try:
+            aus.append(ItemVariant(**zeile).model_dump())
+        except ValidationError as exc:
+            fehler += [f"Preiszeile {nr}: {'.'.join(str(t) for t in e['loc'])}: {e['msg']}"
+                       for e in exc.errors()]
+    if fehler:
+        raise HTTPException(status_code=422, detail="; ".join(fehler))
+    return aus
 
 
 async def _lagerware_positionen(db, items: list) -> set:
@@ -2914,33 +2976,16 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     if not inquiry:
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
     
-    # Validate required fields per position
+    # Pflichtangaben je Position (Preis je Kombination, CLAUDE.md 5.4,
+    # ``utils/preiszeilen_pflicht``): jede **angebotene** Preiszeile braucht
+    # EK, Lieferant und Lieferzeit, nicht angebotene werden uebersprungen;
+    # eine Position mit Zeilen braucht mindestens eine angebotene, und bei
+    # Alternativen steht zu jeder Kombination aus Material x Druck eine
+    # gespeicherte Zeile. Ohne Zeilen gelten die Felder der Position.
     missing = []
     for item in inquiry.get("items", []):
         pos = item.get("position_number", 1)
-        item_variants = item.get("variants", [])
-        fields = []
-        
-        if item_variants:
-            # Varianten vorhanden: Jede Variante muss EK, Lieferant und Lieferzeit haben
-            for vi, v in enumerate(item_variants):
-                vf = []
-                if not v.get("purchase_price_per_1000"):
-                    vf.append("EK/1.000")
-                if not v.get("supplier_id"):
-                    vf.append("Lieferant")
-                if not v.get("delivery_time_min") and not v.get("delivery_time_max"):
-                    vf.append("Lieferzeit")
-                if vf:
-                    label = v.get("label", f"Artikel {vi+1}")
-                    fields.append(f"{label}: {', '.join(vf)}")
-        else:
-            # Keine Varianten: Item-level Felder prüfen
-            if not item.get("delivery_time_min") and not item.get("delivery_time_max"):
-                fields.append("Lieferzeit")
-            if not item.get("purchase_price_per_1000"):
-                fields.append("Einkaufspreis")
-        
+        fields = fehlende_preisangaben(item)
         if fields:
             missing.append(f"Position {pos}: {' | '.join(fields)}")
     if missing:

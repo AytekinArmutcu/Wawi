@@ -287,6 +287,8 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
           {hasVariants && (
           <QuoteVariantsSection
             variants={position.variants}
+            position={position}
+            resolveProperty={qf.resolveProperty}
             index={posIndex}
             quote={{ status: 'draft' }}
             taxFactor={qf.steuerFaktor}

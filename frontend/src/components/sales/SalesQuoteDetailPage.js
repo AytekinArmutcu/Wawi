@@ -23,7 +23,8 @@ import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
 import KundenreferenzFeld from '../shared/KundenreferenzFeld';
 import VerkaeuferFeld, { useMitarbeiter } from '../shared/VerkaeuferFeld';
-import { recalcTotals as recalcQuoteTotals, frachtbetrag } from './quote/quoteTotals';
+import { recalcTotals as recalcQuoteTotals, frachtbetrag, calcItemTotalFromVariants } from './quote/quoteTotals';
+import { positionenAbgleichen } from './quote/zeilenAbgleich';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 
 import { useConfirm } from '../../hooks/useConfirm';
@@ -196,7 +197,17 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
 
   const saveQuote = async () => {
     try {
-      const { data } = await apiClient.put(`/sales-quotes/${quoteId}`, editForm);
+      // Preiszeilen folgen der Position (Preis je Kombination, CLAUDE.md
+      // §5.1b): bekommt eine Position ihre ersten Mengen, wird die Zeile
+      // ohne Menge zur Zeile der Basismenge (`quote/zeilenAbgleich`).
+      const abgleich = positionenAbgleichen(editForm.items, resolveProperty);
+      let zuSpeichern = editForm;
+      if (abgleich.geaendert) {
+        const items = abgleich.items.map((it) => (it.variants?.length
+          ? { ...it, total_price: calcItemTotalFromVariants(it, quote?.status) } : it));
+        zuSpeichern = { ...editForm, items, ...recalcTotals(items, quote?.status) };
+      }
+      const { data } = await apiClient.put(`/sales-quotes/${quoteId}`, zuSpeichern);
       // Der Artikel folgt einer geänderten Spezifikation (CLAUDE.md §5.1b);
       // `loadData` übernimmt danach den Stand des Servers samt neuer
       // `variant_id`, sonst schickte ein zweites Speichern den alten Artikel.

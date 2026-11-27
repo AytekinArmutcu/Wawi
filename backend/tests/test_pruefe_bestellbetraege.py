@@ -142,3 +142,25 @@ def test_nachproduktion_altbestand_wird_gekennzeichnet():
         assert "Nachproduktion" in ergebnis["B"][0]["hinweise"]
 
     _mit_db(ablauf)
+
+
+def test_preis_je_kombination_kein_falscher_fund():
+    """Bestellung aus einer Freigabe Material x Druck x Menge (Schritt D):
+    EK der gewaehlten Zeile, kein `offered_spec`; das Angebot traegt Zeilen
+    voller Identitaet, eine ohne Menge, eine nicht angebotene."""
+    angebot = {"id": "qk", "quote_number": "ANG-K", "items": [{
+        "position_number": 1, "quantity": 10000, "selected_quantity": 20000, "total_price": 1000.0,
+        "price_per_1000": 100.0, "offered_spec": {"material": "ldpe", "color_count": "1"},
+        "variants": [{"material": "hdpe", "quantity": 20000, "selected_vk_per_1000": 85.0,
+                      "purchase_price_per_1000": 55.0, "key_version": 2, "color_count": "2"},
+                     {"material": "ldpe", "quantity": None, "key_version": 2, "is_offered": False}]}]}
+    bestellung = {"id": "ok", "order_number": "BEST-K", "status": "ordered", "sales_quote_id": "qk",
+                  "items": [_pos(1, 20000, 55.0, 1100.0, quote_position_number=1, color_count="2")]}
+
+    async def ablauf(db):
+        await db.purchase_orders.insert_one(copy.deepcopy(bestellung))
+        await db.sales_quotes.insert_one(copy.deepcopy(angebot))
+        ergebnis = await pruefen(db, ausgabe=lambda _: None)
+        assert ergebnis["A"] == [] and ergebnis["B"] == []
+
+    _mit_db(ablauf)

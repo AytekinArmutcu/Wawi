@@ -26,6 +26,27 @@ describe('calcItemTotalFromVariants', () => {
       .toBe(500);
   });
 
+  it('nach Freigabe einer Alternative die Zeile ihres Materials (2026-11-27)', () => {
+    // Die Freigabe schreibt die Alternative in die Hauptfelder der Position.
+    const zeilen = [
+      { material: 'ldpe', material_thickness: 50, quantity: 10000, selected_vk_per_1000: 100, is_base: true },
+      { material: 'ldpe', material_thickness: 50, quantity: 20000, selected_vk_per_1000: 90 },
+      { material: 'hdpe', material_thickness: 30, quantity: 10000, selected_vk_per_1000: 80 },
+      { material: 'hdpe', material_thickness: 30, quantity: 20000, selected_vk_per_1000: 70 },
+    ];
+    const anderesMaterial = { material: 'hdpe', material_thickness: 30, selected_quantity: 20000, variants: zeilen };
+    expect(calcItemTotalFromVariants(anderesMaterial, 'approved')).toBe(1400);
+    const andereStaerke = { material: 'ldpe', material_thickness: 30, selected_quantity: 20000,
+      variants: zeilen.map((v) => (v.material === 'hdpe' ? { ...v, material: 'ldpe' } : v)) };
+    expect(calcItemTotalFromVariants(andereStaerke, 'approved')).toBe(1400);
+  });
+
+  it('vor der Freigabe die Basiszeile, auch wenn sie nicht vorn steht', () => {
+    const zeilen = [{ quantity: 20000, selected_vk_per_1000: 45 },
+      { quantity: 10000, selected_vk_per_1000: 50, is_base: true }];
+    expect(calcItemTotalFromVariants({ variants: zeilen }, 'draft')).toBe(500);
+  });
+
   it('eine abgewaehlte Position zaehlt nicht', () => {
     expect(calcItemTotalFromVariants({ variants: VARIANTEN, approved: false }, 'draft')).toBe(0);
   });
@@ -99,5 +120,21 @@ describe('istFreiHaus', () => {
     expect(istFreiHaus({ transport_calculation_data: { combinations: [{ label: 'X', wert_eur: 5000 }],
       combo_selections: { X: {} } } })).toBe(false);
     expect(istFreiHaus(null)).toBe(false);
+  });
+});
+
+// Preis je Kombination (Schritt C): nur angebotene Zeilen zählen.
+describe('calcItemTotalFromVariants – nur angebotene Zeilen', () => {
+  const zeilen = [
+    { material: 'ldpe', quantity: 10000, selected_vk_per_1000: 50, is_base: true, is_offered: false },
+    { material: 'ldpe', quantity: 20000, selected_vk_per_1000: 45 },
+  ];
+  it('vor der Freigabe: die Basis unter den angebotenen', () => {
+    expect(calcItemTotalFromVariants({ material: 'ldpe', quantity: 10000, variants: zeilen }, 'draft')).toBe(900);
+  });
+  it('nichts angeboten: 0', () => {
+    const aus = zeilen.map((z) => ({ ...z, is_offered: false }));
+    expect(calcItemTotalFromVariants({ quantity: 10000, variants: aus }, 'draft')).toBe(0);
+    expect(calcItemTotalFromVariants({ quantity: 10000, variants: aus, selected_quantity: 20000 }, 'approved')).toBe(0);
   });
 });

@@ -40,7 +40,8 @@ from datetime import datetime, timezone
 from pymongo.errors import DuplicateKeyError
 
 from utils.address import backfill_customer_data
-from utils.pricing import effective_quantity, recalculate_totals
+from utils.preiszeilen import fuer_folgebeleg
+from utils.pricing import effective_quantity, invoice_position_price, recalculate_totals
 
 from .notizen import interne_notiz
 from .numbering import generate_confirmation_number
@@ -56,8 +57,21 @@ def ab_positionen(quote: dict) -> list:
     freigegebenen Menge (`effective_quantity`) und ihrer
     Angebots-Positionsnummer (``quote_position_number``) - darueber finden
     Wareneingang und Rechnung die Position wieder (`ab_position_zur_verpackung`).
-    Die Positionsnummer bleibt die des Angebots, das der Kunde kennt."""
-    return [{**qi, "quantity": effective_quantity(qi),
+    Die Positionsnummer bleibt die des Angebots, das der Kunde kennt.
+
+    ``total_price`` ist der Betrag der freigegebenen Menge zum Preis der
+    gewaehlten Preiszeile (`invoice_position_price`, dieselbe Quelle wie
+    AB-PDF und Rechnung, CLAUDE.md 5.6b). Bis 2026-11-27 wurde er vom Angebot
+    kopiert - dort steht Basismenge x Basispreis, und die AB-Detailseite
+    summierte beim Bearbeiten diesen Betrag (20.000 Stueck zu 70 EUR
+    freigegeben, auf der Seite 1.000 EUR statt 1.400 EUR).
+
+    ``offered_spec`` (die angebotene Hauptauswahl) bleibt am Angebot: die AB
+    traegt die **gewaehlte** Spezifikation in den Hauptfeldern
+    (`utils.preiszeilen.fuer_folgebeleg`), sonst zeigte die gemeinsame
+    Positionskarte dort das Angebotene."""
+    return [{**fuer_folgebeleg(qi), "quantity": effective_quantity(qi),
+             "total_price": invoice_position_price(qi)[1],
              "quote_position_number": qi.get("position_number")}
             for qi in quote.get("items") or []
             if isinstance(qi, dict) and qi.get("approved") is not False]

@@ -2,6 +2,10 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createEmptyPosition, calculateWeight } from '../../salesinquiry/InquiryFormHelpers';
 import { generateVariants } from '../../../purchase/inquiry/VariantsTable';
+import {
+  angeboteneSpezifikation, kombiDerZeile, kombiSchluessel, kombinationen, volleIdentitaet,
+  zeilenSchluessel,
+} from '../../../../utils/preiszeilen';
 import { createPropertyResolver } from '../../../../utils/propertyResolver';
 import { recalcTotals, calcItemTotalFromVariants } from '../quoteTotals';
 import { taxFactorForCustomer, taxLabelForCustomer } from '../../../../utils/taxRate';
@@ -26,22 +30,44 @@ import { angemeldeterNutzer } from '../../../../utils/sessionUser';
  * bearbeitet.
  */
 
-// Felder, aus denen sich die Varianten ergeben (Material × Menge). Nur ihre
-// Änderung darf die Tabelle neu bauen — sonst zerstörte jeder Tastendruck im
-// EK-Feld die bereits eingegebenen Preise.
-const variantSignature = (pos) => JSON.stringify({
-  m: pos.material || '',
-  t: pos.material_thickness || '',
-  cm: (pos.compound_materials || []).map((c) => [c.material || '', c.thickness || '']),
-  alts: (pos.material_alternatives || []).map((a) => [
-    a.material || '', a.material_thickness || '',
-    (a.compound_materials || []).map((c) => [c.material || '', c.thickness || '']),
-  ]),
+// Felder, aus denen sich die Varianten ergeben (Material × Druck × Menge).
+// Nur ihre Änderung darf die Tabelle neu bauen — sonst zerstörte jeder
+// Tastendruck im EK-Feld die bereits eingegebenen Preise. Seit 2026-11-27
+// (Preis je Kombination, Schritt C) aus den Kombinationen der Position
+// (`utils/preiszeilen.kombinationen` + `kombiSchluessel`): Material, Stärke,
+// Optik, Verbund, Druck **und** Druck-Alternativen. Vorher kannte die
+// Signatur weder Optik noch Druck – ein geänderter Druck baute nichts neu.
+export const variantSignature = (pos) => JSON.stringify({
+  k: kombinationen(pos).map(kombiSchluessel),
   q: Number(pos.quantity) || 0,
   st: (pos.staffed_prices || []).map((s) => Number(s.quantity) || 0),
 });
 
-const variantKey = (v) => `${v.material}_${v.material_thickness}_${v.quantity}`;
+// Schlüssel des Orphan-Caches: Material × Optik × Druck × Menge
+// (`utils/preiszeilen.zeilenSchluessel`) und Lieferant. Seit 2026-11-27
+// erzeugt `generateVariants` auch Zeilen je Druck; mit dem alten Schlüssel aus
+// Material, Stärke und Menge verdrängte die Zeile des einen Drucks die des
+// anderen im Cache, und deren Preise gingen beim nächsten Neuaufbau verloren.
+// Der Lieferant gehört dazu, weil eine Kombination und Menge mehrere
+// Lieferanten haben kann (Duplizieren eines solchen Angebots).
+const variantKey = (v) => JSON.stringify([zeilenSchluessel(v), v.supplier_id || null]);
+
+/**
+ * Den Orphan-Cache nach einem Neuaufbau nachführen: die neuen Zeilen rein,
+ * und Altzeilen (Joker, `key_version` 1), die dabei zu einer Kombination der
+ * Position gehoben wurden, raus – sie stehen jetzt mit voller Identität in
+ * `next`. Blieben sie, ordnete der nächste Abgleich beide derselben
+ * Kombination und Menge zu, und die Zeile stünde doppelt da.
+ */
+export const cacheNachfuehren = (cache, pos, next) => {
+  if (!next.length) return cache;
+  const kombis = kombinationen(pos);
+  Object.keys(cache).forEach((k) => {
+    if (!volleIdentitaet(cache[k]) && kombiDerZeile(cache[k], kombis) >= 0) delete cache[k];
+  });
+  next.forEach((v) => { cache[variantKey(v)] = v; });
+  return cache;
+};
 
 // generateVariants vergleicht Mengen mit `===`. `staffed_prices[].quantity` ist
 // eine Zahl, `position.quantity` startet als String — ohne Normalisierung
@@ -131,8 +157,14 @@ const positionFromStockArticle = (stockArticle, artikel, positionNumber) => {
   };
 };
 
-const positionFromQuoteItem = (item, index) => {
+export const positionFromQuoteItem = (item, index) => {
   const base = createEmptyPosition(index + 1);
+  // Die Kopie startet vom **Angebotenen** (seit 2026-11-27, CLAUDE.md §5.1b):
+  // nach einer Freigabe tragen die Hauptfelder die gewählte Alternative, die
+  // angebotene Hauptauswahl steht in `offered_spec`. Sie kommt zurück in die
+  // Hauptfelder; `offered_spec` und die `selected_*`-Auswahl gehen nicht mit.
+  const angeboten = item.offered_spec && typeof item.offered_spec === 'object'
+    ? angeboteneSpezifikation(item) : null;
   // Die Mengen: Basismenge zuerst, danach die weiteren Staffelmengen. Erste
   // Staffelmenge = Menge der Position (siehe positionQuantity).
   const quantities = [];
@@ -143,7 +175,8 @@ const positionFromQuoteItem = (item, index) => {
   // Der geschmückte Artikel bleibt dagegen erhalten — gleiches Produkt, gleicher Text.
   const {
     id: _id, approved: _approved, selected_quantity: _sq, deliveries: _deliveries,
-    unit_price: _up, total_price: _tp, ...rest
+    unit_price: _up, total_price: _tp, offered_spec: _os,
+    selected_material_alt: _sma, selected_print_alt: _spa, ...rest
   } = item;
 
   // Die übernommene Kunden-Artikelnummer gehört dem Kunden der Vorlage –
@@ -151,6 +184,7 @@ const positionFromQuoteItem = (item, index) => {
   return mitVorlagenNummer({
     ...base,
     ...rest,
+    ...(angeboten ? { ...angeboten, compound_materials: angeboten.compound_materials || [] } : {}),
     _uid: crypto.randomUUID(),
     position_number: index + 1,
     quantity: quantities[0] || 0,
@@ -472,7 +506,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   const setAttachments = (index, next) => patchItems((items) =>
     items.map((pos, i) => (i === index ? { ...pos, attachments: next } : pos)));
 
-  // ─── Varianten (Material × Staffelmenge) ──────────────────────
+  // ─── Varianten (Material × Druck × Staffelmenge) ──────────────
   // Ein Orphan-Cache je Position hält EK/VK/Lieferant zu bereits gesehenen
   // Kombinationen fest: beim Tippen einer Menge durchläuft `quantity` die
   // Zwischenwerte 2, 25, 250 … und ohne Cache wären die Eingaben danach weg.
@@ -497,7 +531,9 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
           const cache = orphanRef.current[pos._uid] || (orphanRef.current[pos._uid] = {});
           (pos.variants || []).forEach((v) => { cache[variantKey(v)] = v; });
 
-          const next = generateVariants(normalizeForVariants(pos), resolveProperty, Object.values(cache));
+          const normal = normalizeForVariants(pos);
+          const next = generateVariants(normal, resolveProperty, Object.values(cache));
+          cacheNachfuehren(cache, normal, next);
           if (JSON.stringify(next) === JSON.stringify(pos.variants || [])) return pos;
           changed = true;
           return { ...pos, variants: next };
@@ -760,7 +796,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     handleSubmit, resetForm,
     // Steuerfall des ausgewaehlten Kunden (AUDIT.md #17)
     steuerFaktor, steuerLabel,
-    // für Anhang-Upload und Varianten-Tabelle
-    apiClient, toast,
+    // für Anhang-Upload und Varianten-Tabelle (Beschriftung der Maske)
+    apiClient, toast, resolveProperty,
   };
 }

@@ -241,18 +241,31 @@ class OrdnerAendern(BaseModel):
 # ============================================================================
 
 class ItemVariant(BaseModel):
-    """Eine kalkulierbare Variante einer Position (Material x Staffelmenge x Verarbeitung x Druck x Verpackung)"""
+    """Eine Preiszeile einer Position: Material x Druck x Menge mit EK,
+    Lieferant, Lieferzeit, Kalkulation und VK (CLAUDE.md 5.4,
+    ``utils/preiszeilen``)."""
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     material: Optional[str] = None
     material_thickness: Optional[float] = None
+    material_look: Optional[str] = None
     compound_materials: List[Dict[str, Any]] = []
-    quantity: int = 0
+    # ``None`` und ``0`` heissen „ohne Menge“ (Preis je Kombination, seit
+    # 2026-11-27); bis dahin Pflicht mit Vorgabe 0.
+    quantity: Optional[int] = None
     is_base: bool = False
     label: Optional[str] = None
 
     # Druck
     print_sides: Optional[str] = None
     color_count: Optional[str] = None
+    print_motif: Optional[str] = None
+
+    # Nur ausdruecklich False: die Kombination wird nicht angeboten (keine
+    # Pflichtfelder, nicht im Angebot, nicht waehlbar).
+    is_offered: bool = True
+    # 2 = Optik und Druck der Zeile sind verbindlich (auch leer = keine Optik /
+    # unbedruckt); 1 = Altbestand, Optik und Druck sind Joker.
+    key_version: int = 1
 
     # Einkaufsdaten pro Variante
     supplier_id: Optional[str] = None

@@ -426,8 +426,28 @@ Die derzeit relevanten:
 | `pruefe_bestellbetraege` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.5g, 2026-11-25): listet Bestellpositionen, deren Betrag nicht Menge × EK ist. Gruppe „A ohne EK, mit Betrag“ ist der Verdachtsfall: bis 2026-11-25 gab „Bestellung erzeugen“ einer Position ohne EK den **Kundenbetrag** mit, der dann als „Betrag“ auf dem Bestell-PDF stand; „B EK da, Betrag weicht ab“ der Rest. Je Zeile Bestellung, Status, Lieferant, Position, Menge, EK, gespeicherter und erwarteter Betrag; „=Angebot“ heißt: genau der Betrag der Angebotsposition, „BEIM LIEFERANTEN“: bestellt, `sent_at` oder im Versandprotokoll. Quellen von Sammelbestellungen werden übersprungen (ihre Positionen prüft die Sammelbestellung), alte Nachproduktionen sind gekennzeichnet (`repair_bestellsummen`). Exit-Code 1 mit Fund | mittel – beantwortet, bei welchen Bestellungen ein Lieferant unseren Verkaufspreis gesehen hat; korrigieren lässt sich eine offene Bestellung über die Detailseite (EK eintragen) |
 | `pruefe_ek_als_vk` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.5g, 2026-11-25): listet Angebotspositionen, deren VK genau dem Preis einer RPT-Angabe (Preis der letzten Bestellung, ein **Einkaufspreis**) gleicht. Bis 2026-11-25 wurde der RPT-Preis der Verkaufsanfrage beim Umwandeln zum Angebotspreis bzw. über die Einkaufsanfrage zum `sales_price_per_1000` des Angebots, den die Rechnung zuerst liest. Verglichen wird mit den RPT-Angaben der Angebotsposition und der Verkaufsanfrage-Position (über `inquiry_id` und Positionsnummer). Je Zeile Angebot, Status, Kundennummer und Firma, Position, Preis, die RPT-Angabe; dazu „versendet“, „freigegeben“, „AB …“ und „RG …“ (mit „zum EK“, wenn auch die Rechnung den Preis trägt). Ohne RPT-Angabe an Angebot und Anfrage erkennt es nichts; ein bewusst so gewählter VK erscheint trotzdem. Exit-Code 1 mit Fund | mittel – beantwortet, welchen Kunden zum Einkaufspreis angeboten oder berechnet wurde; korrigiert wird von Hand (offenes Angebot: Preis ändern, Rechnung: Storno/Gutschrift) |
 | `pruefe_ea_angebote` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.1b, 2026-11-25): Angebote **aus einer Einkaufsanfrage** (`purchase_inquiry_id`). Gruppe „A“: Position ohne Varianten, deren Preis gleich dem Einkaufspreis ist – bis 2026-11-25 schrieb die Umwandlung den EK nach `price_per_1000`, nach der Freigabe standen Detailseite, Summen, AB und Rechnung zum Einkaufspreis. Gruppe „B“: Position mit Varianten (am Angebot und an seinen ABs), deren gespeicherter Betrag Menge × EK statt Menge × VK ist – das AB-PDF nannte bis 2026-11-25 einen zu kleinen Betrag und Gesamtbetrag. Gruppe „C“ (seit 2026-11-26, **alle Wege**): Angebote, die den Entwurf verlassen haben oder eine AB haben, und ABs mit einer Position ohne Verkaufspreis (nach der Freigabe zählt die gewählte Staffel; Lagerware und abgewählte Positionen nicht) – seitdem sperrt der Server Freigabe, Versand und AB. Je Zeile Beleg, Status, Kundennummer und Firma, Position, EK, Preis bzw. gespeicherter und erwarteter Betrag; dazu „versendet“, „freigegeben“, „AB …“, „RG …“ („zum EK“, wenn die Rechnung den EK trägt). Kopien und Sammelangebote ohne `purchase_inquiry_id` erkennt es nicht; ein bewusst zum EK angebotenes Angebot erscheint trotzdem. Exit-Code 1 mit Fund | mittel – beantwortet, welche Kunden ein Angebot, eine AB oder eine Rechnung zum Einkaufspreis bekommen haben; korrigiert wird von Hand (offenes Angebot: Verkaufspreis eintragen, Rechnung: Storno/Gutschrift) |
+| `pruefe_freigabe_zeilen` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.4, 2026-11-27): freigegebene Angebotspositionen mit Preiszeilen, bei denen die **alte** Auswahl eine andere Zeile traf als heute (`utils/preiszeilen.gewaehlte_zeile`). „Summe“: bis 2026-11-27 rechneten Angebots- und AB-Summe nach der Freigabe einer Material-Alternative mit der ersten Zeile der Menge (dem Hauptmaterial); „Preis/Bestellung“: bei gleichem Material mit anderer Stärke gingen auch AB-PDF, Rechnung und Bestellung (Lieferant, EK) an die Zeile des Hauptmaterials. Je Position Angebot, Status, Kundennummer und Firma, alte und neue Zeile (Material, Stärke, VK, EK, Lieferant); dazu je AB Nummer, gespeicherte Nettosumme, `total_price` der Position und erwarteter Betrag, je Bestellung Lieferant und EK („ABWEICHEND“, „BEIM LIEFERANTEN“, wenn bestellt, `sent_at` oder im Versandprotokoll) und je Rechnung der Preis je 1.000 gegen den erwarteten. Angebote selbst rechnen beim Lesen neu und stimmen sofort. Positionen aus „Preis je Kombination“ (Zeilen mit `key_version` 2 oder „nicht angeboten“, Freigabe mit `offered_spec`) übergeht es – über sie hat nie eine alte Regel entschieden. Exit-Code 1 mit Fund | mittel – beantwortet, welche AB eine falsche Summe gespeichert hat und wo Rechnung oder Bestellung mit der falschen Zeile entstanden; korrigiert wird von Hand (AB: Positionsbetrag auf der Detailseite berichtigen, Rechnung über Storno/Gutschrift, Bestellung beim Lieferanten klären) |
+| `repair_preiszeilen_kalkulation` | Preiszeilen, die der Dialog „Alle kalkulieren“ bis 2026-11-27 verändert hat (CLAUDE.md §5.4), in Einkaufsanfragen, Angeboten und ABs richten: verschachtelte Kopien aller Zeilen (`_variants`) aus den Kalkulationen entfernen, Stärke, Menge, EK, VK und Lieferzeit als Zahl statt Text, Kalkulationsnamen („PE Reg.“, „Kraft Pap.“) in Material und Verbund über die Material-Zuordnung der Geschäftsregeln auf das Hauptmaterial oder eine Alternative der Position zurückführen – nur eindeutig, sonst gemeldet; der Kalkulationsname bleibt in den Kalkulationswerten der Zeile. Nicht angebotene bzw. nicht zugeordnete Zeilen und Zeilen mit `key_version` 2 führt es nie zurück, Optik und Druck ändert es nie; trägt eine freigegebene Position `offered_spec`, zählt deren Hauptmaterial als Kandidat. Bei freigegebenen Angeboten und ABs steht dabei, ob sich die geltende Zeile und die Summe ändern. Exit-Code 1 mit Meldungen. **Ohne `--apply` wird nur aufgelistet**, vorher sichern | **hoch** — ohne den Lauf stehen Kalkulationsnamen auf Angebots-PDFs, das Hauptmaterial ohne Preis, und die Freigabe trifft die falsche Zeile samt Lieferant und EK |
 | `pruefe_abs_je_angebot` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.5e, 2026-11-26): Angebote mit **mehr als einer** Auftragsbestätigung. Bis 2026-11-26 legte „Bestellt“ je Bestellung eine AB an – ein Angebot mit zwei Lieferanten bekam zwei ABs, jede mit der vollen Fracht. Seitdem gibt es eine AB je Angebot; der Bestand bleibt unverändert und funktioniert weiter. Je Angebot Kundennummer und Firma, je AB Nummer, Status, Bestellung, Fracht am Beleg und die Rechnungen dazu mit Fracht. Exit-Code 1 mit Fund | niedrig – beantwortet, wo die Fracht womöglich mehrfach berechnet wurde; korrigiert wird von Hand (Gutschrift über die Fracht) |
 | `pruefe_sammelbestellung_kunden` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.1c, 2026-11-26): Sammelbestellungen mit **mehreren Quellkunden**. Bis 2026-11-26 bekam jede Verpackungsposition einer Sammelbestellung den Kunden der ersten Quelle – Ware weiterer Kunden lief unter ihm auf Pickliste, Lieferschein und Rechnung, eine Lager-Nachbestellung kam nie im Lagerbestand an. Je Verpackungsposition mit falschem Kunden: Sammelbestellung, Position, Kunde an der Position und richtiger Kunde, Status, Fracht, Lieferschein, Rechnung. Exit-Code 1 mit Fund | mittel – beantwortet, wo Ware dem falschen Kunden zugeordnet, geliefert oder berechnet wurde; korrigiert wird von Hand (noch offene Positionen in der Pickliste, berechnete über Storno/Gutschrift) |
+
+> **Update auf „Preis je Kombination“ (2026-11-27, CLAUDE.md §5.4).** Keine
+> Migration, aber zwei Dinge fallen nach dem Update auf:
+>
+> - **Einkaufsanfragen mit Druck-Alternative** bekommen beim nächsten
+>   Bearbeiten neue, leere Preiszeilen (je Material × Druck × Menge). Vor
+>   „Angebot erstellen“ dort EK, Lieferant und Lieferzeit eintragen oder den
+>   Schalter „Anbieten“ der Zeile ausschalten.
+> - **Beim Speichern alter Angebote und Anfragen** werden Zeilen, die zu keiner
+>   Kombination der Position passen (entfernte Alternative, geänderte Stärke,
+>   Kalkulationsnamen), zu „nicht zugeordneten“ Zeilen: sie bleiben sichtbar
+>   und gespeichert, zählen aber nirgends (nicht angeboten). Deshalb
+>   `repair_preiszeilen_kalkulation` gleich nach dem Update laufen lassen,
+>   bevor alte Belege bearbeitet werden – es führt nicht angebotene Zeilen
+>   nicht mehr zurück.
+>
+> Reihenfolge der Skripte unverändert: `repair_preiszeilen_kalkulation`, dann
+> `pruefe_freigabe_zeilen`.
 
 > `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
 > ausdrücklich stehen und listet sie am Ende auf. Sie zu löschen wäre Sache des
@@ -474,6 +494,26 @@ Die derzeit relevanten:
 > ```bash
 > docker exec wawi_backend python -m scripts.repair_klischee_bestellungen
 > docker exec wawi_backend python -m scripts.repair_klischee_bestellungen --apply
+> ```
+
+> `repair_preiszeilen_kalkulation` ändert nur Preiszeilen. Zeilen mit `~`
+> setzt `--apply` um (verschachtelte Kalkulation weg, Zahlen statt Text,
+> Kalkulationsname zurück auf das Material der Position). Zeilen mit `!`
+> betreffen freigegebene Angebote oder ABs, bei denen sich dadurch die
+> geltende Zeile und die Summe ändern – vor dem `--apply` mit dem Verkauf
+> durchgehen. Zeilen mit `?` gehen nicht automatisch: kein oder mehr als ein
+> passendes Material, eine Stärke, die zu keinem Material der Position passt,
+> ein unlesbarer Wert, oder eine Freigabe mit Material-Alternative (dort steht
+> das ursprüngliche Hauptmaterial nicht mehr an der Position, das Skript rät
+> nicht). Die Zeile dann in der Einkaufsanfrage bzw. am Angebot von Hand
+> prüfen. Erst nach dem Update laufen lassen – vorher schreibt der alte
+> Dialog wieder Kalkulationsnamen in die Zeilen –, danach
+> `pruefe_freigabe_zeilen`.
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.repair_preiszeilen_kalkulation
+> docker exec wawi_backend python -m scripts.repair_preiszeilen_kalkulation --apply
+> docker exec wawi_backend python -m scripts.pruefe_freigabe_zeilen
 > ```
 
 > **`migrate_rechnungsdaten` holt bisher unsichtbare Rechnungen ins
