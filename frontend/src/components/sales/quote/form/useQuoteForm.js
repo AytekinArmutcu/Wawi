@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createEmptyPosition, calculateWeight } from '../../salesinquiry/InquiryFormHelpers';
 import { generateVariants } from '../../../purchase/inquiry/VariantsTable';
+import { zeilenSchluessel } from '../../../../utils/preiszeilen';
 import { createPropertyResolver } from '../../../../utils/propertyResolver';
 import { recalcTotals, calcItemTotalFromVariants } from '../quoteTotals';
 import { taxFactorForCustomer, taxLabelForCustomer } from '../../../../utils/taxRate';
@@ -41,7 +42,12 @@ const variantSignature = (pos) => JSON.stringify({
   st: (pos.staffed_prices || []).map((s) => Number(s.quantity) || 0),
 });
 
-const variantKey = (v) => `${v.material}_${v.material_thickness}_${v.quantity}`;
+// Schlüssel des Orphan-Caches: Material × Optik × Druck × Menge
+// (`utils/preiszeilen.zeilenSchluessel`). Seit 2026-11-27 erzeugt
+// `generateVariants` auch Zeilen je Druck; mit dem alten Schlüssel aus
+// Material, Stärke und Menge verdrängte die Zeile des einen Drucks die des
+// anderen im Cache, und deren Preise gingen beim nächsten Neuaufbau verloren.
+const variantKey = (v) => zeilenSchluessel(v);
 
 // generateVariants vergleicht Mengen mit `===`. `staffed_prices[].quantity` ist
 // eine Zahl, `position.quantity` startet als String — ohne Normalisierung

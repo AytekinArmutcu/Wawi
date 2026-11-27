@@ -112,14 +112,24 @@ export const staffelnBereinigt = (staffeln) => {
  * Artikeltabelle, dort kommen EK und Lieferant dazu. Anders als dort auch
  * ohne Material: sonst gäbe es für ein Produkt ohne Material keinen VK je
  * Menge. Der eingegebene VK steht in `selected_vk_per_1000`.
+ *
+ * Seit 2026-11-27 trägt jede Zeile ihre volle Identität wie die aus
+ * `generateVariants` (`key_version` 2: Optik und Druck der Position,
+ * „Anbieten“ an, CLAUDE.md §5.4).
  */
 const staffelVarianten = (position, staffeln) => staffeln.map((s) => ({
   material: position.material,
   material_thickness: position.material_thickness,
+  material_look: position.material_look ?? null,
   compound_materials: position.compound_materials,
+  print_sides: position.print_sides ?? null,
+  color_count: position.color_count == null ? null : String(position.color_count),
+  print_motif: position.print_motif ?? null,
   quantity: s.quantity,
   is_base: s.quantity === position.quantity,
   label: `${s.quantity.toLocaleString('de-DE')} Stk`,
+  is_offered: true,
+  key_version: 2,
   supplier_id: null,
   supplier_name: null,
   purchase_price_per_1000: null,

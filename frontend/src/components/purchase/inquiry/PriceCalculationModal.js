@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { Button } from '../../ui/button';
 import { Calculator, X, ChevronDown, ChevronUp, Eye } from 'lucide-react';
+import { druckText } from '../../shared/preiszeilenErzeugen';
+import { volleIdentitaet } from '../../../utils/preiszeilen';
 
-const PriceCalculationModal = ({ selectedItem, initialForm, initialResult, variants, onClose }) => {
+const PriceCalculationModal = ({ selectedItem, initialForm, initialResult, variants, onClose, resolveProperty = (v) => v }) => {
   const form = initialForm;
   const result = initialResult;
   const [expandedVariant, setExpandedVariant] = useState(null);
@@ -145,9 +147,11 @@ const PriceCalculationModal = ({ selectedItem, initialForm, initialResult, varia
                               <div className="grid grid-cols-4 gap-x-4 gap-y-1">
                                 <div><span className="text-xs text-gray-500">Material</span><p className="font-medium">{renderValue(v.material)}</p></div>
                                 <div><span className="text-xs text-gray-500">Stärke (µ)</span><p className="font-medium">{renderValue(v.material_thickness)}</p></div>
-                                <div><span className="text-xs text-gray-500">Menge</span><p className="font-medium">{renderValue(v.quantity)}</p></div>
+                                <div><span className="text-xs text-gray-500">Menge</span><p className="font-medium">{v.quantity ? v.quantity : 'ohne Menge'}</p></div>
                                 <div><span className="text-xs text-gray-500">EK / 1.000</span><p className="font-medium">{renderValue(v.purchase_price_per_1000)}</p></div>
                               </div>
+                              {/* Druck der Zeile (Preis je Kombination); eine Altzeile gilt für jeden Druck. */}
+                              <p className="mt-1" data-testid={`variant-druck-${i}`}><span className="text-xs text-gray-500">Druck: </span>{volleIdentitaet(v) ? druckText(v, resolveProperty) : 'wie Position'}</p>
                               {v.compound_materials?.length > 0 && (
                                 <p className="mt-1"><span className="text-xs text-gray-500">Verbund: </span>{verbundText(v.compound_materials, 'material', 'thickness').join(', ')}</p>
                               )}
@@ -163,6 +167,7 @@ const PriceCalculationModal = ({ selectedItem, initialForm, initialResult, varia
                                     <div><span className="text-xs text-gray-500">Menge</span><p className="font-medium">{renderValue(vCalc.eingaben.menge)}</p></div>
                                     <div><span className="text-xs text-gray-500">Quotation</span><p className="font-medium">{renderValue(vCalc.eingaben.quotation)}</p></div>
                                   </div>
+                                  {vCalc.druck && <p className="mt-1"><span className="text-xs text-gray-500">Druck: </span>{vCalc.druck}</p>}
                                   {vCalc.eingaben.verbund_materialien?.length > 0 && (
                                     <p className="mt-1"><span className="text-xs text-gray-500">Verbund: </span>{verbundText(vCalc.eingaben.verbund_materialien, 'material', 'staerke').join(', ')}</p>
                                   )}

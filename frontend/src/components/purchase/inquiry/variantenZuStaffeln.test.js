@@ -59,7 +59,7 @@ describe('variantenZuStaffeln', () => {
     });
   });
 
-  it('eine neue Staffel bekommt Varianten je Kombination, mit Lieferant und ohne Preis', () => {
+  it('eine neue Staffel bekommt Varianten je Kombination, mit Lieferant und Lieferzeit, ohne Preis', () => {
     const alt = position([1000, 5000]);
     const pos = { ...position([1000, 5000, 20000]), variants: mitPreisen(alt) };
     const { variants } = variantenZuStaffeln(pos, aufloesen);
@@ -71,9 +71,12 @@ describe('variantenZuStaffeln', () => {
       expect(v.id).toBeUndefined();
       expect(v.purchase_price_per_1000).toBeNull();
       expect(v.selected_vk_per_1000).toBeNull();
-      expect(v.delivery_time_min).toBeNull();
-      expect(v.delivery_time_max).toBeNull();
+      // Lieferzeit gilt seit 2026-11-27 je Zeile der Maske (Material × Druck),
+      // also für alle Mengen: die neue Menge übernimmt sie.
+      expect(v.delivery_time_min).toBe(4);
+      expect(v.delivery_time_max).toBe(6);
       expect(v.price_calculation).toBeNull();
+      expect(v.key_version).toBe(2);
     });
     expect(neu.map((v) => [v.material, v.material_thickness, v.supplier_id]))
       .toEqual([['ldpe', 50, 'lief-a'], ['hdpe', 30, 'lief-b']]);
@@ -115,11 +118,13 @@ describe('variantenZuStaffeln', () => {
     expect(ergebnis).toBe(pos);
   });
 
-  it('Mengen als Text (aus der Kalkulation) werden wiedererkannt', () => {
+  it('Mengen als Text (aus der Kalkulation) werden wiedererkannt und als Zahl gespeichert', () => {
     const alt = position([1000, 5000]);
     const variants = mitPreisen(alt).map((v) => ({ ...v, quantity: String(v.quantity) }));
     const pos = { ...alt, variants };
-    expect(variantenZuStaffeln(pos, aufloesen)).toBe(pos);
+    const ergebnis = variantenZuStaffeln(pos, aufloesen);
+    expect(ergebnis.variants.map((v) => [v.id, v.quantity, v.purchase_price_per_1000]))
+      .toEqual(mitPreisen(alt).map((v) => [v.id, v.quantity, v.purchase_price_per_1000]));
   });
 
   it('eine komplett ersetzte Staffelliste bekommt Varianten für dieselben Kombinationen', () => {

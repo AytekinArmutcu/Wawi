@@ -21,6 +21,7 @@ from models import (
 )
 from models.common import ItemVariant
 from pydantic import ValidationError
+from utils.preiszeilen_pflicht import fehlende_angaben as fehlende_preisangaben
 from utils.kalkulationszeilen import (FELDNAMEN, GANZZAHLEN, identitaet_schuetzen,
                                       ohne_verschachtelung, zahlen_der_zeile)
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
@@ -2973,33 +2974,16 @@ async def convert_purchase_inquiry_to_sales_quote(inquiry_id: str, current_user:
     if not inquiry:
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
     
-    # Validate required fields per position
+    # Pflichtangaben je Position (Preis je Kombination, CLAUDE.md 5.4,
+    # ``utils/preiszeilen_pflicht``): jede **angebotene** Preiszeile braucht
+    # EK, Lieferant und Lieferzeit, nicht angebotene werden uebersprungen;
+    # eine Position mit Zeilen braucht mindestens eine angebotene, und bei
+    # Alternativen steht zu jeder Kombination aus Material x Druck eine
+    # gespeicherte Zeile. Ohne Zeilen gelten die Felder der Position.
     missing = []
     for item in inquiry.get("items", []):
         pos = item.get("position_number", 1)
-        item_variants = item.get("variants", [])
-        fields = []
-        
-        if item_variants:
-            # Varianten vorhanden: Jede Variante muss EK, Lieferant und Lieferzeit haben
-            for vi, v in enumerate(item_variants):
-                vf = []
-                if not v.get("purchase_price_per_1000"):
-                    vf.append("EK/1.000")
-                if not v.get("supplier_id"):
-                    vf.append("Lieferant")
-                if not v.get("delivery_time_min") and not v.get("delivery_time_max"):
-                    vf.append("Lieferzeit")
-                if vf:
-                    label = v.get("label", f"Artikel {vi+1}")
-                    fields.append(f"{label}: {', '.join(vf)}")
-        else:
-            # Keine Varianten: Item-level Felder prüfen
-            if not item.get("delivery_time_min") and not item.get("delivery_time_max"):
-                fields.append("Lieferzeit")
-            if not item.get("purchase_price_per_1000"):
-                fields.append("Einkaufspreis")
-        
+        fields = fehlende_preisangaben(item)
         if fields:
             missing.append(f"Position {pos}: {' | '.join(fields)}")
     if missing:

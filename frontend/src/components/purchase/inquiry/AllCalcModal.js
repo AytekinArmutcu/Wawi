@@ -3,8 +3,8 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Calculator, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { useToast } from '../../../hooks/use-toast';
-import { priceCalcOptions, buildCalcPayload, PRICE_CALC_ENDPOINT, loadCalcMappings, zeilenEingaben, zeilenEingabenVollstaendig, zeilenPayload, kalkulierteZeile } from './calcUtils';
-import { basiszeile, materialSchluessel } from '../../../utils/preiszeilen';
+import { priceCalcOptions, buildCalcPayload, PRICE_CALC_ENDPOINT, loadCalcMappings, zeilenEingaben, zeilenEingabenVollstaendig, zeilenPayload, kalkulierteZeile, zeilenDruck } from './calcUtils';
+import { basiszeile, istAngeboten, materialSchluessel } from '../../../utils/preiszeilen';
 
 /** Die Kalkulationseingaben aller Zeilen aller Positionen, je Position ein
  *  Array in der Reihenfolge von `form._variants` (CLAUDE.md §5.4). */
@@ -22,9 +22,21 @@ const zeilenText = (v) => v.label || [
   v.quantity ? `${Number(v.quantity).toLocaleString('de-DE')} Stk` : '',
 ].filter(Boolean).join(' ');
 
-const AllCalcModal = ({ apiClient, inquiryId, initialForms, materialMappings = [], onClose, onSaved }) => {
+/** Je Position die Zeilen, die gerechnet werden: nicht angebotene Zeilen
+ *  (`is_offered: false`) erscheinen nicht, werden nicht gerechnet und sperren
+ *  den Knopf nicht - gespeichert werden sie trotzdem mit (unverändert). */
+const angeboteneStellen = (form) => (form._variants || [])
+  .map((v, vi) => (istAngeboten(v) ? vi : null)).filter((vi) => vi !== null);
+
+const AllCalcModal = ({
+  apiClient, inquiryId, initialForms, materialMappings = [], druckMappings = [], printCosts = [],
+  positionen = [], onClose, onSaved,
+}) => {
   const { toast } = useToast();
   const [forms, setForms] = useState(initialForms);
+  // Druck je Zeile (Preis je Kombination): eigener Kalkulationsdruck für
+  // Zeilen mit anderem Druck als die Position, sonst `null` = der der Position.
+  const druckDerZeile = (idx, v) => zeilenDruck(v, positionen[idx] || {}, druckMappings, printCosts);
   // Die Kalkulationswerte je Zeile stehen getrennt von der Zeile: der Dialog
   // ändert Material, Stärke, Verbund und Menge der Preiszeile nie.
   const [eingaben, setEingaben] = useState(() => startEingaben(initialForms, materialMappings));
@@ -101,7 +113,12 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, materialMappings = [
             const variantResults = [];
             const zeilenWerte = eingaben[idx] || [];
             for (const [vi, v] of variants.entries()) {
-              const payload = zeilenPayload(form, zeilenWerte[vi] || {}, extraBeutelThresholds);
+              // Nicht angeboten: nicht rechnen, Zeile unverändert lassen.
+              if (!istAngeboten(v)) {
+                variantResults.push({ variant: v, result: null, uebersprungen: true });
+                continue;
+              }
+              const payload = zeilenPayload(form, zeilenWerte[vi] || {}, extraBeutelThresholds, druckDerZeile(idx, v));
               try {
                 const resp = await apiClient.post(PRICE_CALC_ENDPOINT, { positions: [payload] });
                 variantResults.push({ variant: v, result: parseSingleResponse(resp.data) });
@@ -109,14 +126,15 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, materialMappings = [
                 variantResults.push({ variant: v, result: { error: err.message } });
               }
             }
-            positionResults.push({ form, itemIndex, hasVariants: true, variantResults });
+            positionResults.push({ form, itemIndex, hasVariants: true, variantResults: variantResults.filter((r) => !r.uebersprungen) });
 
             // Gespeichert wird je Zeile nur, was dazugehört: EK aus der
             // Quotation, Kalkulationswerte und Ergebnis - nie `form._variants`
             // (das verschachtelte sich bis 2026-11-27 mit jedem Lauf) und nie
             // die Kalkulationswerte in Material, Stärke, Verbund oder Menge.
             const updatedVariants = variants.map((v, vi) => (
-              kalkulierteZeile(v, form, zeilenWerte[vi] || {}, variantResults[vi]?.result)
+              variantResults[vi]?.uebersprungen ? v
+                : kalkulierteZeile(v, form, zeilenWerte[vi] || {}, variantResults[vi]?.result, druckDerZeile(idx, v))
             ));
             await apiClient.put(`/purchase-inquiries/${inquiryId}/items/${itemIndex}/variants`, updatedVariants);
           } else {
@@ -202,11 +220,12 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, materialMappings = [
             <div className="space-y-4">
               {forms.map((form, idx) => {
                 const hasVariants = form._variants && form._variants.length > 0;
+                const stellen = angeboteneStellen(form);
                 return (
                   <div key={idx} className="border rounded-lg overflow-hidden">
                     <div className="bg-blue-50 px-4 py-2 font-semibold text-sm text-blue-800 flex items-center justify-between">
                       <span>Position {form.position_number} – {form.article_name}</span>
-                      {hasVariants && <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded">{form._variants.length} Artikel</span>}
+                      {hasVariants && <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded">{stellen.length} Artikel</span>}
                     </div>
                     <div className="p-4 space-y-3">
                       {/* Quotation & Menge – nur ohne Artikel */}
@@ -222,10 +241,12 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, materialMappings = [
                       {/* Editable Variant info */}
                       {hasVariants && (
                         <div className="bg-purple-50 border border-purple-200 rounded p-2">
-                          <p className="text-xs text-purple-700 font-medium mb-2">{form._variants.length} Artikel – einzeln kalkuliert. Die Kalkulationswerte gelten nur für die Kalkulation und ändern die angefragte Zeile nicht; die Quotation wird als EK der Zeile übernommen.</p>
+                          <p className="text-xs text-purple-700 font-medium mb-2">{stellen.length} Artikel – einzeln kalkuliert. Die Kalkulationswerte gelten nur für die Kalkulation und ändern die angefragte Zeile nicht; die Quotation wird als EK der Zeile übernommen.{stellen.length < form._variants.length ? ` Nicht angebotene Artikel (${form._variants.length - stellen.length}) werden nicht kalkuliert.` : ''}</p>
                           <div className="space-y-2">
-                            {form._variants.map((v, vi) => {
+                            {stellen.map((vi) => {
+                              const v = form._variants[vi];
                               const e = eingaben[idx]?.[vi] || {};
+                              const zd = druckDerZeile(idx, v);
                               const verbund = e.verbund_materialien || [];
                               const tid = `all-calc-zeile-${idx}-${vi}`;
                               const setzeVerbund = (neuerVerbund) => setzeEingabe(idx, vi, { verbund_materialien: neuerVerbund });
@@ -235,6 +256,7 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, materialMappings = [
                                   {v.is_base && <span className="bg-blue-100 text-blue-700 px-1 py-0.5 rounded text-[10px]">Basis</span>}
                                   <span className="text-xs text-gray-500">Angefragte Zeile:</span>
                                   <span className="text-xs font-medium text-purple-700" data-testid={`${tid}-angefragt`}>{zeilenText(v)}</span>
+                                  <span className="text-xs text-gray-500" data-testid={`${tid}-druck`}>· Druck (Kalkulation): {zd ? zd.druck : (form.druck || '–')}{zd ? ' (Druck der Zeile)' : ''}</span>
                                 </div>
                                 <div className="grid grid-cols-4 gap-3">
                                   <div>
@@ -369,7 +391,7 @@ const AllCalcModal = ({ apiClient, inquiryId, initialForms, materialMappings = [
                     // Menge und Quotation. Das Material der Position wird dann nicht
                     // geschickt (jede Zeile hat ihr eigenes) und steht nicht im Dialog.
                     const zeilenWerte = eingaben[fi] || [];
-                    return !f.folientyp || !f._variants.every((_, vi) => zeilenEingabenVollstaendig(zeilenWerte[vi]));
+                    return !f.folientyp || !angeboteneStellen(f).every((vi) => zeilenEingabenVollstaendig(zeilenWerte[vi]));
                   }
                   return !f.folientyp || !f.material || !f.menge || !f.quotation;
                 })} className="px-8 bg-green-600 hover:bg-green-700" data-testid="all-calc-submit-btn">

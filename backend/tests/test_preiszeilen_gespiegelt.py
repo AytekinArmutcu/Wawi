@@ -293,7 +293,8 @@ FRONTEND = BACKEND.parent / "frontend" / "src"
 @pytest.mark.parametrize("datei,aufruf", [
     (BACKEND / "utils" / "pricing.py", "gewaehlte_zeile("),
     (BACKEND / "routes" / "sales.py", "gewaehlte_zeile("),
-    (BACKEND / "utils" / "liefertermine.py", "material_schluessel("),
+    # seit Schritt B (Preis je Kombination) ueber `zeile_passt` samt Druck
+    (BACKEND / "utils" / "liefertermine.py", "zeile_passt("),
     (BACKEND / "services" / "pdf_service.py", "material_schluessel("),
     (BACKEND / "routes" / "helpers" / "ab_anlage.py", "invoice_position_price("),
     (FRONTEND / "components" / "sales" / "quote" / "quoteTotals.js", "gewaehlteZeile("),

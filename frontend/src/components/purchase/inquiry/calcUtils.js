@@ -1,4 +1,5 @@
 // Shared price calculation utilities for PurchaseInquiry components
+import { angeboteneSpezifikation, druckSchluessel, volleIdentitaet } from '../../../utils/preiszeilen';
 
 export const priceCalcOptions = {
   folientyp: [
@@ -349,16 +350,65 @@ export const zeilenEingabenVollstaendig = (eingaben) => (
   !!eingaben?.material && !!eingabeZahl(eingaben.menge) && !!eingabeZahl(eingaben.quotation)
 );
 
+// ── Druck je Preiszeile (seit 2026-11-27, Preis je Kombination) ──
+//
+// Preiszeilen gibt es je Material × Druck × Menge. Vom Druck hängen im
+// Payload `druck` (Kalkulationswert aus der Druck-Zuordnung der
+// Geschäftsregeln), `druckkosten` (Vorgabe je Kalkulationsdruck) und
+// `rpt_druck` (Ja/Nein) ab. Bis 2026-11-27 kamen alle drei für jede Zeile aus
+// der Position.
+
+/** Kalkulationsdruck zu Druckseiten und Farbanzahl - dieselbe Zuordnung wie
+ *  `buildItemCalcDefaults` (über die Farbanzahl; „kein Druck“ = OHNE). */
+export const kalkulationsDruck = (druckMappings, quelle) => {
+  const ohne = !quelle?.print_sides || quelle.print_sides === 'none';
+  const cc = ohne && quelle?.print_sides === 'none' ? null : quelle?.color_count;
+  if (!cc) return 'OHNE';
+  const treffer = (druckMappings || []).find((m) => (m.product_types || []).includes(cc));
+  if (treffer) return treffer.calc_type;
+  return cc > 0 ? 'AB 2 FARBE' : 'OHNE';
+};
+
+/**
+ * Die Druckwerte des Payloads für eine Preiszeile, oder `null`, wenn die
+ * Werte der Position gelten: bei einer Altzeile (Druck als Joker, rechnet wie
+ * bisher) und bei einer Zeile mit dem Hauptdruck der Position (dort gelten
+ * die im Dialog eingestellten Werte der Position). Sonst Kalkulationsdruck
+ * der Zeile, seine Druckkosten-Vorgabe und `rpt_druck`.
+ *
+ * @param {object} zeile           die Preiszeile
+ * @param {object} position        die Position (Hauptdruck)
+ * @param {Array}  druckMappings   `business_rules.druck_mapping.mappings`
+ * @param {Array}  printCosts      `business_rules.print_cost_defaults.costs`
+ */
+export const zeilenDruck = (zeile, position, druckMappings = [], printCosts = []) => {
+  if (!istObjekt(zeile) || !volleIdentitaet(zeile)) return null;
+  if (druckSchluessel(zeile) === druckSchluessel(angeboteneSpezifikation(position))) return null;
+  const druck = kalkulationsDruck(druckMappings, zeile);
+  const kosten = (printCosts || []).find((d) => d.print_type === druck);
+  return {
+    druck,
+    druckkosten: kosten?.cost > 0 ? kosten.cost : '',
+    rpt_druck: druck && druck !== 'OHNE' ? 'Ja' : 'Nein',
+  };
+};
+
 /** Payload an den Webhook für eine Zeile: die Werte der Position, Material,
- *  Stärke, Verbund, Menge und Quotation aus den Kalkulationseingaben. Format
- *  wie bisher (Komma-Text, CLAUDE.md §7). */
-export const zeilenPayload = (form, eingaben, extraBeutelThresholds = []) => ({
+ *  Stärke, Verbund, Menge und Quotation aus den Kalkulationseingaben, der
+ *  Druck aus `druck` (`zeilenDruck`, sonst der der Position). Format wie
+ *  bisher (Komma-Text, CLAUDE.md §7). */
+export const zeilenPayload = (form, eingaben, extraBeutelThresholds = [], druck = null) => ({
   ...buildCalcPayload(form, form, extraBeutelThresholds),
   material: eingaben.material || '',
   material_staerke: kommaText(eingaben.material_staerke || form.material_staerke),
   verbund_materialien: (eingaben.verbund_materialien || []).map((vm) => ({ material: vm.material, staerke: kommaText(vm.staerke) })),
   menge: String(parseInt(eingaben.menge) || 0),
   quotation: kommaText(eingaben.quotation || form.quotation),
+  ...(druck ? {
+    druck: druck.druck || '',
+    druckkosten: kommaText(druck.druckkosten),
+    rpt_druck: druck.rpt_druck || '',
+  } : {}),
 });
 
 /** Entfernt `_variants` und `_itemIndex` - auch verschachtelt. Bis 2026-11-27
@@ -386,15 +436,19 @@ const eingabenZumSpeichern = (eingaben) => ({
 });
 
 /**
- * Die Zeile, wie sie nach einem Lauf gespeichert wird: Identität unverändert,
- * EK = Quotation (als Zahl), bei Erfolg `price_calculation` = gemeinsame
- * Kalkulationswerte der Position (ohne die fünf Zeilenfelder) + `eingaben` +
+ * Die Zeile, wie sie nach einem Lauf gespeichert wird: Identität unverändert
+ * (auch eine Zeile ohne Menge bleibt ohne Menge - die Menge der Kalkulation
+ * steht in `eingaben.menge`), EK = Quotation (als Zahl), bei Erfolg
+ * `price_calculation` = gemeinsame Kalkulationswerte der Position (ohne die
+ * fünf Zeilenfelder, mit dem Druck der Zeile aus `druck`) + `eingaben` +
  * `result`. Bei einem Fehler bleibt die bisherige Kalkulation stehen.
  */
-export const kalkulierteZeile = (zeile, form, eingaben, ergebnis) => {
+export const kalkulierteZeile = (zeile, form, eingaben, ergebnis, druck = null) => {
   const ek = eingabeZahl(eingaben?.quotation);
   const gemeinsam = ohneVerschachtelung(form || {});
   ZEILEN_EINGABEN.forEach((k) => { delete gemeinsam[k]; });
+  // Mit eigenem Druck (`zeilenDruck`) steht der der Zeile in der Kalkulation.
+  if (druck) Object.assign(gemeinsam, druck);
   const erfolgreich = ergebnis && !ergebnis.error;
   return {
     ...zeile,

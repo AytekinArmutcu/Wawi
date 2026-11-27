@@ -8,7 +8,8 @@ import ProductSpecDisplay, { AlternativenZeile } from '../../shared/ProductSpecD
 import VerbundMaterialien from '../../shared/VerbundMaterialien';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
-import VariantsTable, { generateVariants } from './VariantsTable';
+import PreiszeilenTabelle from '../../shared/PreiszeilenTabelle';
+import { preiszeilenDerPosition } from '../../shared/preiszeilenErzeugen';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
 import AttachmentUploader from '../../shared/AttachmentUploader';
 
@@ -34,13 +35,16 @@ const PurchaseInquiryItemCard = ({
 }) => {
   const purchaseItem = purchaseInquiry.items?.find(p => p.position_number === item.position_number) || {};
   const editItem = editing ? editForm.salesItems[index] : item;
-  
-  // Generate variants if material_alternatives or staffed_prices exist
-  // Use saved variants if available (from purchase inquiry item), otherwise generate fresh
-  const savedVariants = purchaseItem.variants || [];
-  const variants = savedVariants.length > 0 
-    ? savedVariants 
-    : generateVariants(item, resolveProperty, []);
+
+  // Preiszeilen: immer der abgeglichene Satz (CLAUDE.md §5.4) - gespeicherte
+  // Zeilen samt fehlender Kombinationen aus Material × Druck × Menge. Bis
+  // 2026-11-27 zeigte die Karte gespeicherte Zeilen, sonst frisch erzeugte;
+  // eine neue Alternative erschien so nie. Im Bearbeiten gilt der Stand des
+  // Formulars, gespeichert wird beim Speichern der Anfrage.
+  const formZeilen = editing ? editForm.salesItems[index]?.variants : null;
+  const bestand = formZeilen?.length > 0 ? formZeilen : (purchaseItem.variants || []);
+  const spezifikation = editing ? (editItem || item) : item;
+  const variants = preiszeilenDerPosition(spezifikation, bestand, resolveProperty);
   
   const salesPrice = item.price_per_1000 || 0;
   const purchasePrice = editing 
@@ -117,31 +121,16 @@ const PurchaseInquiryItemCard = ({
           </div>
         )}
 
-        {/* Artikel (Material × Staffelmenge) */}
+        {/* Artikel (Material × Druck × Staffelmenge) */}
         {variants.length > 0 && (
-          <VariantsTable
-            variants={editing ? (editForm.salesItems[index]?.variants?.length > 0 ? editForm.salesItems[index].variants : variants) : variants}
+          <PreiszeilenTabelle
+            position={spezifikation}
+            zeilen={variants}
             editing={editing}
             suppliers={suppliers}
             resolveProperty={resolveProperty}
-            onUpdateVariant={(vi, fieldOrUpdates, value) => {
-              const currentVariants = [...(editForm.salesItems[index]?.variants?.length > 0 ? editForm.salesItems[index].variants : variants)];
-              const updates = typeof fieldOrUpdates === 'object' ? fieldOrUpdates : { [fieldOrUpdates]: value };
-              currentVariants[vi] = { ...currentVariants[vi], ...updates };
-              updateItem(index, 'variants', currentVariants);
-            }}
-            onApplyToAll={(vi) => {
-              const currentVariants = [...(editForm.salesItems[index]?.variants?.length > 0 ? editForm.salesItems[index].variants : variants)];
-              const source = currentVariants[vi];
-              const updated = currentVariants.map((v, i) => i === vi ? v : {
-                ...v,
-                supplier_id: source.supplier_id,
-                supplier_name: source.supplier_name,
-                delivery_time_min: source.delivery_time_min,
-                delivery_time_max: source.delivery_time_max,
-              });
-              updateItem(index, 'variants', updated);
-            }}
+            onChange={(neu) => updateItem(index, 'variants', neu)}
+            testIdPrefix={index}
           />
         )}
 

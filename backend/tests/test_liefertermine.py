@@ -291,6 +291,28 @@ def test_passende_variante_ohne_lieferzeit_zaehlt_nicht():
     assert lieferzeit_der_variante(position, "L1", 25000) is None
 
 
+def test_variante_je_druck_und_nur_angeboten():
+    """Preis je Kombination (Schritt B): Zeilen je Material x Druck x Menge.
+    Die passende Zeile folgt dem Druck der Position (``zeile_passt``), eine
+    nicht angebotene zaehlt nicht, eine Altzeile gilt fuer jeden Druck."""
+    zeile = lambda druck, farben, dt, **x: {
+        "supplier_id": "L1", "quantity": 25000, "material": "pe", "material_thickness": 50,
+        "print_sides": druck, "color_count": farben, "key_version": 2,
+        "delivery_time_min": dt, "delivery_time_max": dt + 1, **x}
+    position = _ea_position(print_sides="one_sided", color_count="2", variants=[
+        zeile("two_sided", "4", 8), zeile("one_sided", "2", 5)])
+    assert lieferzeit_der_variante(position, "L1", 25000) == {"delivery_time_min": 5, "delivery_time_max": 6}
+    position.update(print_sides="two_sided", color_count="4")
+    assert lieferzeit_der_variante(position, "L1", 25000) == {"delivery_time_min": 8, "delivery_time_max": 9}
+    # nicht angeboten: zaehlt nicht
+    position["variants"][0]["is_offered"] = False
+    assert lieferzeit_der_variante(position, "L1", 25000) is None
+    # Altzeile (key_version 1) ohne Druck: Joker
+    position["variants"] = [{"supplier_id": "L1", "quantity": 25000, "material": "pe",
+                             "material_thickness": 50, "delivery_time_min": 2, "delivery_time_max": 3}]
+    assert lieferzeit_der_variante(position, "L1", 25000) == {"delivery_time_min": 2, "delivery_time_max": 3}
+
+
 # ------------------------------------------- Aenderung ueber das Formular
 
 def _bestand(**felder):
