@@ -26,6 +26,11 @@
  *   Altzeile: `druckPasst`), sonst die erste. Keine Zeile der Menge: `null`.
  * - `hauptzeileJeMenge`: `[[menge, zeile], …]`, je Menge die Zeile der
  *   Hauptauswahl, sonst die erste angebotene der Menge.
+ * - `kombiDerZeile`: Stelle der Kombination einer Zeile (volle Identität:
+ *   gleicher Kombischlüssel; Altzeile: erste Kombination ihres Materials),
+ *   sonst -1.
+ * - `angebotsbasis`: vor der Freigabe – unter den angebotenen Zeilen die mit
+ *   `is_base`, sonst die der Hauptauswahl mit der Basismenge, sonst die erste.
  *
  * Keine Importe: die Spiegeltests laden die Datei direkt in Node.
  */
@@ -250,4 +255,27 @@ export const hauptzeileJeMenge = (position) => {
     const derMenge = vs.filter((v) => mengenSchluessel(v.quantity) === m);
     return [m, derMenge.find((v) => zeilePasst(v, spez, m)) || derMenge[0]];
   });
+};
+
+/** Stelle der Kombination, zu der die Zeile gehört, sonst -1. */
+export const kombiDerZeile = (zeile, kombis) => {
+  if (!istObjekt(zeile)) return -1;
+  const liste = Array.isArray(kombis) ? kombis : [];
+  if (volleIdentitaet(zeile)) {
+    const k = kombiSchluessel(zeile);
+    return liste.findIndex((kombi) => kombiSchluessel(kombi) === k);
+  }
+  const m = materialSchluessel(zeile);
+  return liste.findIndex((kombi) => materialSchluessel(kombi) === m);
+};
+
+/** Die Basiszeile unter den angebotenen Zeilen (Regel oben), sonst `null`. */
+export const angebotsbasis = (position) => {
+  const vs = angeboteneZeilen(position);
+  if (!vs.length) return null;
+  const markiert = vs.find((v) => v.is_base);
+  if (markiert) return markiert;
+  const spez = angeboteneSpezifikation(position);
+  const basismenge = mengenSchluessel(objekt(position).quantity);
+  return vs.find((v) => zeilePasst(v, spez, basismenge)) || vs[0];
 };

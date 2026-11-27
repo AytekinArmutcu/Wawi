@@ -222,10 +222,13 @@ const mengenListe = (mengen) => mengen
  * `fehlendeAngaben` (Pflichtprüfung) bleibt die vollständige Liste je
  * Preiszeile.
  *
+ * Im Angebot (`preisName: 'VK'`, `mitLieferant: false`) zählt nur der fehlende
+ * Verkaufspreis: Lieferant und Lieferzeit sind dort keine Pflicht.
+ *
  * @returns {{ anzahl: number, text: string } | null} `null`, wenn nichts fehlt
  */
 export const fehlendHinweis = (block, zeilen, resolveProperty = (v) => v,
-  { max = 3, preisFeld = 'purchase_price_per_1000' } = {}) => {
+  { max = 3, preisFeld = 'purchase_price_per_1000', preisName = 'EK', mitLieferant = true } = {}) => {
   if (!block || block.ohneZuordnung) return null;
   const liste = Array.isArray(zeilen) ? zeilen : [];
   let anzahl = 0;
@@ -237,9 +240,9 @@ export const fehlendHinweis = (block, zeilen, resolveProperty = (v) => v,
       .map((i) => mengenSchluessel(liste[i].quantity))
       .sort((a, b) => (a === null) - (b === null) || (a || 0) - (b || 0));
     const felder = [];
-    if (ohneEk.length) felder.push(`EK (${mengenListe(ohneEk)})`);
-    if (!tz.supplier_id) felder.push('Lieferant');
-    if (!tz.delivery_time_min && !tz.delivery_time_max) felder.push('Lieferzeit');
+    if (ohneEk.length) felder.push(`${preisName} (${mengenListe(ohneEk)})`);
+    if (mitLieferant && !tz.supplier_id) felder.push('Lieferant');
+    if (mitLieferant && !tz.delivery_time_min && !tz.delivery_time_max) felder.push('Lieferzeit');
     if (!felder.length) return;
     anzahl += ohneEk.length + felder.length - (ohneEk.length ? 1 : 0);
     teile.push(`${materialText(tz.material, resolveProperty) || 'ohne Material'}: ${felder.join(', ')}`);

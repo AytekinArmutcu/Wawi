@@ -69,3 +69,36 @@ describe('staffelnOhnePreis', () => {
     expect(staffelnOhnePreis({})).toEqual([]);
   });
 });
+
+// Preis je Kombination (Schritt C): Block je Druck wie im PDF, nur angebotene Zeilen.
+describe('staffelnOhnePreis – Zeilen mit voller Identität', () => {
+  const z = (material, druck, quantity, vk, extra = {}) => ({
+    material, material_thickness: 50, print_sides: druck, color_count: druck === 'none' ? null : '2',
+    quantity, selected_vk_per_1000: vk, key_version: 2, ...extra,
+  });
+  const position = (zeilen) => ({
+    material: 'ldpe', material_thickness: 50, print_sides: 'one_sided', color_count: '2', quantity: 10000,
+    staffed_prices: [{ quantity: 10000 }, { quantity: 20000 }],
+    material_alternatives: [{ material: 'hdpe', material_thickness: 50 }],
+    print_alternatives: [{ print_sides: 'none' }], variants: zeilen,
+  });
+
+  it('mehrere Drucke: je Block und Material die Mengen ohne VK, mit Druck', () => {
+    const zeilen = [z('ldpe', 'one_sided', 10000, 100), z('ldpe', 'one_sided', 20000, 90),
+      z('ldpe', 'none', 10000, 80), z('ldpe', 'none', 20000, null),
+      z('hdpe', 'one_sided', 10000, null, { is_offered: false }), z('hdpe', 'one_sided', 20000, null, { is_offered: false }),
+      z('hdpe', 'none', 10000, 70), z('hdpe', 'none', 20000, 60)];
+    expect(staffelnOhnePreis(position(zeilen), (v) => v.toUpperCase(),
+      (v, feld) => (feld === 'print_sides' ? '1-seitig' : v)))
+      .toEqual([{ menge: 20000, material: 'LDPE 50 µ', druck: 'unbedruckt' }]);
+  });
+
+  it('ein Druck angeboten: Aufbau wie bisher, nicht angebotene Materialien zählen nicht', () => {
+    const zeilen = [z('ldpe', 'one_sided', 10000, 100), z('ldpe', 'one_sided', 20000, null),
+      z('ldpe', 'none', 10000, null, { is_offered: false }), z('ldpe', 'none', 20000, null, { is_offered: false }),
+      z('hdpe', 'one_sided', 10000, null, { is_offered: false }), z('hdpe', 'one_sided', 20000, null, { is_offered: false }),
+      z('hdpe', 'none', 10000, null, { is_offered: false }), z('hdpe', 'none', 20000, null, { is_offered: false })];
+    expect(staffelnOhnePreis(position(zeilen), (v) => v.toUpperCase()))
+      .toEqual([{ menge: 20000, material: 'LDPE 50 µ' }]);
+  });
+});

@@ -23,3 +23,14 @@ describe('ohneMenge', () => {
     expect(effektiveMenge({ quantity: 5000, selected_quantity: 'abc' })).toBe(5000);
   });
 });
+
+describe('ohneVerkaufspreis – nur angebotene Zeilen', () => {
+  it('der VK einer nicht angebotenen Zeile zählt nicht', async () => {
+    const { ohneVerkaufspreis } = await import('./verkaufspreis');
+    const position = (aus) => ({ quantity: 10000, price_per_1000: 0, variants: [
+      { quantity: 10000, is_base: true, selected_vk_per_1000: null },
+      { quantity: 20000, selected_vk_per_1000: 90, is_offered: !aus }] });
+    expect(ohneVerkaufspreis(position(true))).toBe(true);
+    expect(ohneVerkaufspreis(position(false))).toBe(false);
+  });
+});

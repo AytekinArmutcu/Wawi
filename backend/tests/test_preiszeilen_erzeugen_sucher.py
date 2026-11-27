@@ -28,6 +28,11 @@ DATEIEN = [
     FRONTEND / "components" / "purchase" / "purchase-inquiries" / "positionenZumSpeichern.js",
     FRONTEND / "components" / "shared" / "preiszeilenErzeugen.js",
     FRONTEND / "components" / "shared" / "preiszeilenGruppen.js",
+    # Schritt C: Angebotsformular, Abgleich der Detailseite, Hinweis des PDFs
+    FRONTEND / "components" / "sales" / "quote" / "form" / "useQuoteForm.js",
+    FRONTEND / "components" / "sales" / "quote" / "zeilenAbgleich.js",
+    FRONTEND / "components" / "sales" / "quote" / "pdfStaffeln.js",
+    FRONTEND / "components" / "sales" / "quote" / "QuoteItemCard.js",
 ]
 
 #: `${…material…}_${`, `${…quantity…}|${` usw.

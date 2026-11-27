@@ -11,6 +11,7 @@
  * - Sonst: kein VK der Basis-Variante, kein `sales_price_per_1000`, kein
  *   `price_per_1000` (und kein aus `total_price` rückrechenbarer) und keine
  *   Variante mit VK.
+ * - Nicht angebotene Preiszeilen (`is_offered: false`) zählen nirgends.
  * - Abgewählte Positionen zählen nicht. Lagerware zählt wie jede Position
  *   (seit 2026-11-26): ihr Festpreis steht in `price_per_1000`.
  *
@@ -64,7 +65,8 @@ export function ohneVerkaufspreis(item) {
     return !(vk(gewaehlteVariante(item)) > 0);
   }
   if (verkaufspreisJe1000(item) > 0) return false;
-  return !varianten.some((v) => vk(v) > 0);
+  // Nur angebotene Zeilen (seit 2026-11-27, Preis je Kombination).
+  return !varianten.some((v) => v.is_offered !== false && vk(v) > 0);
 }
 
 // Wie Pythons `int(wert)`: Zahl abgeschnitten, Wahrheitswert 0/1, Text nur
@@ -91,8 +93,9 @@ export function effektiveMenge(item) {
 
 /**
  * Fehlt der Position die Menge? Wie `utils/pricing.ohne_menge`: wirksame Menge
- * nicht über 0, abgewählte Positionen zählen nicht. Die Sperren (Freigabe,
- * Versand, AB) kommen erst mit dem Angebot ohne Menge (CLAUDE.md §5.4).
+ * nicht über 0, abgewählte Positionen zählen nicht. Der Server sperrt damit
+ * Freigabe, Versand und AB (`sales.assert_mengen`, CLAUDE.md §5.4); die
+ * Oberfläche sagt es vorher (`QuoteItemCard`, `ApprovalModal`).
  */
 export function ohneMenge(item) {
   if (!item || typeof item !== 'object' || Array.isArray(item) || item.approved === false) return false;

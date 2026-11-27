@@ -37,6 +37,22 @@ import { druckText, materialText, mengenText } from './preiszeilenErzeugen';
  * @param {string}   preisBeschriftung  Kurzname des Preises („EK“)
  * @param {boolean}  vorschau         nur der Aufbau (Verkaufsanfrage): ohne
  *   Preise, Lieferant, Lieferzeit und „Anbieten“; der Kopf zählt die Artikel
+ *
+ * Erweiterungen fürs Angebot (Schritt C, alle optional – ohne sie bleibt die
+ * Maske der Einkaufsanfrage, wie sie ist):
+ * @param {Function} zelleZusatz      `({ index, zeile, bearbeiten, setzeFelder }) => node` –
+ *   unter dem Preis einer angebotenen Zelle (im Angebot: EK, Kalkulation,
+ *   Markierung „freigegeben“); `setzeFelder(felder)` schreibt in genau diese
+ *   Preiszeile
+ * @param {Function} zelleKlasse      `(index) => string` – zusätzliche Klassen der Zelle
+ * @param {Function} preisTestId      `(index, standard) => string` – `data-testid` des Preises
+ * @param {Function} zeileNachher     `(tabellenzeile) => node|null` – eine Zeile über
+ *   die ganze Breite unter der Tabellenzeile (im Angebot: die aufgeklappte Kalkulation)
+ * @param {Function} wochenZusatz     `(tabellenzeile) => node|null` – unter der Lieferzeit
+ *   (im Angebot: Transportzeit des Lieferanten und Gesamt-Lieferzeit)
+ * @param {Function} lieferantFelder  `(lieferant) => object` – was mit der Wahl eines
+ *   Lieferanten zusätzlich in die Preiszeilen geht (im Angebot seine Transportzeiten)
+ * @param {object}   hinweisOptionen  an `fehlendHinweis` (`preisName`, `mitLieferant`)
  */
 
 const preisText = (wert) => (hatPreis(wert)
@@ -63,18 +79,18 @@ const formatiert = (wert) => (wert === null || wert === undefined || wert === ''
   ? '' : String(wert).replace('.', ','));
 
 /** Preisfeld mit eigenem Text, damit „12,“ beim Tippen stehen bleibt. */
-const PreisFeld = ({ wert, onWert, fehlt, testId }) => {
+export const PreisFeld = ({ wert, onWert, fehlt, testId, className = '', placeholder = '–' }) => {
   const [text, setText] = useState(formatiert(wert));
   const [fokus, setFokus] = useState(false);
   useEffect(() => { if (!fokus) setText(formatiert(wert)); }, [wert, fokus]);
   return (
     <Input
-      type="text" inputMode="decimal" placeholder="–"
+      type="text" inputMode="decimal" placeholder={placeholder}
       value={text}
       onFocus={() => setFokus(true)}
       onBlur={() => setFokus(false)}
       onChange={(e) => { setText(e.target.value); onWert(preisEingabe(e.target.value)); }}
-      className={`w-full max-w-[6rem] h-8 px-2 text-sm ${fehlt ? 'border-amber-400 bg-amber-50' : ''}`}
+      className={`w-full max-w-[6rem] h-8 px-2 text-sm ${fehlt ? 'border-amber-400 bg-amber-50' : ''} ${className}`}
       data-testid={testId}
       data-fehlt={fehlt ? 'true' : undefined}
     />
@@ -116,6 +132,13 @@ const PreiszeilenTabelle = ({
   preisFeld = 'purchase_price_per_1000',
   preisBeschriftung = 'EK',
   vorschau = false,
+  zelleZusatz = null,
+  zelleKlasse = () => '',
+  preisTestId = (index, standard) => standard,
+  zeileNachher = null,
+  wochenZusatz = null,
+  lieferantFelder = () => ({}),
+  hinweisOptionen = {},
 }) => {
   const liste = useMemo(() => (Array.isArray(zeilen) ? zeilen : []), [zeilen]);
   const { mengen, bloecke } = useMemo(
@@ -138,20 +161,23 @@ const PreiszeilenTabelle = ({
     return neu;
   });
 
-  const setzePreis = (index, wert) => onChange(liste.map((z, i) => (
-    i === index ? { ...z, [preisFeld]: wert } : z)));
+  const setzeFelder = (index, felder) => onChange(liste.map((z, i) => (
+    i === index ? { ...z, ...felder } : z)));
+  const setzePreis = (index, wert) => setzeFelder(index, { [preisFeld]: wert });
 
   // „Lieferant und Lieferzeit auf alle übernehmen“: die erste angebotene
   // Tabellenzeile mit Lieferant gibt vor.
   const vorgabe = druckBloecke.flatMap((bl) => bl.zeilen).find((t) => t.angeboten && t.supplier_id) || null;
   const aufAlleUebernehmen = () => {
     if (!vorgabe) return;
+    const zusatz = lieferantFelder(suppliers.find((x) => x.id === vorgabe.supplier_id) || null);
     onChange(liste.map((z, i) => (ohneBlock?.zeilen.some((o) => o.index === i) ? z : {
       ...z,
       supplier_id: vorgabe.supplier_id,
       supplier_name: vorgabe.supplier_name,
       delivery_time_min: vorgabe.delivery_time_min,
       delivery_time_max: vorgabe.delivery_time_max,
+      ...zusatz,
     })));
   };
 
@@ -165,7 +191,8 @@ const PreiszeilenTabelle = ({
       <div className="space-y-3">
         {druckBloecke.map((block, b) => {
           const offen = !zu.has(block.schluessel);
-          const hinweis = vorschau ? null : fehlendHinweis(block, liste, resolveProperty, { preisFeld });
+          const hinweis = vorschau ? null
+            : fehlendHinweis(block, liste, resolveProperty, { preisFeld, ...hinweisOptionen });
           return (
             <div key={block.schluessel} className="border rounded-lg overflow-hidden" data-testid={`preiszeilen-block-${p}-${b}`}>
               <button
@@ -207,9 +234,10 @@ const PreiszeilenTabelle = ({
                       {block.zeilen.map((tz, zi) => {
                         const r = versatz[b] + zi;
                         const aus = !tz.angeboten;
+                        const nachher = zeileNachher ? zeileNachher(tz) : null;
                         return (
+                          <React.Fragment key={`${block.schluessel}-${tz.indizes[0]}`}>
                           <tr
-                            key={`${block.schluessel}-${tz.indizes[0]}`}
                             className={`border-b ${aus ? 'bg-gray-50 text-gray-400' : 'hover:bg-gray-50'}`}
                             data-testid={`preiszeile-${p}-${r}`}
                             data-angeboten={aus ? 'false' : 'true'}
@@ -229,13 +257,18 @@ const PreiszeilenTabelle = ({
                               }
                               const wert = liste[index]?.[preisFeld];
                               const fehlt = !hatPreis(wert);
+                              const preisTid = preisTestId(index, tid);
                               return (
-                                <td key={spalte} className="px-3 py-2">
+                                <td key={spalte} className={`px-3 py-2 ${zelleKlasse(index)}`}>
                                   {bearbeiten ? (
-                                    <PreisFeld wert={wert} fehlt={fehlt} testId={tid} onWert={(w) => setzePreis(index, w)} />
+                                    <PreisFeld wert={wert} fehlt={fehlt} testId={preisTid} onWert={(w) => setzePreis(index, w)} />
                                   ) : (
-                                    <span className={fehlt ? 'text-amber-700' : ''} data-testid={tid}>{preisText(wert)}</span>
+                                    <span className={fehlt ? 'text-amber-700' : ''} data-testid={preisTid}>{preisText(wert)}</span>
                                   )}
+                                  {zelleZusatz && zelleZusatz({
+                                    index, zeile: liste[index], bearbeiten,
+                                    setzeFelder: (felder) => setzeFelder(index, felder),
+                                  })}
                                 </td>
                               );
                             })}
@@ -249,7 +282,10 @@ const PreiszeilenTabelle = ({
                                   value={tz.supplier_id || ''}
                                   onChange={(e) => {
                                     const s = suppliers.find((x) => x.id === e.target.value);
-                                    onChange(aufTabellenzeile(liste, tz, { supplier_id: e.target.value || null, supplier_name: s?.name || null }));
+                                    onChange(aufTabellenzeile(liste, tz, {
+                                      supplier_id: e.target.value || null, supplier_name: s?.name || null,
+                                      ...lieferantFelder(s || null),
+                                    }));
                                   }}
                                   data-testid={`preiszeile-lieferant-${p}-${r}`}
                                 >
@@ -280,6 +316,7 @@ const PreiszeilenTabelle = ({
                               ) : (
                                 <span data-testid={`preiszeile-wochen-${p}-${r}`}>{wochenText(tz.delivery_time_min, tz.delivery_time_max)}</span>
                               )}
+                              {!aus && wochenZusatz && wochenZusatz(tz)}
                             </td>
                             <td className="px-3 py-2 text-center">
                               {bearbeiten ? (
@@ -295,6 +332,12 @@ const PreiszeilenTabelle = ({
                             </td>
                             </>)}
                           </tr>
+                          {nachher && (
+                            <tr className="border-b">
+                              <td colSpan={mengen.length + (vorschau ? 1 : 4)} className="px-3 py-2">{nachher}</td>
+                            </tr>
+                          )}
+                          </React.Fragment>
                         );
                       })}
                     </tbody>

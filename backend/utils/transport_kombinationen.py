@@ -19,6 +19,8 @@ import itertools
 import math
 import re
 
+from .preiszeilen import hauptzeile_je_menge
+
 _ZAHL = re.compile(r"\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
 
 
@@ -118,7 +120,13 @@ def einzel_label_der_menge(item: dict, index: int, menge) -> str:
 
 
 def virtuelle_positionen(items) -> list:
-    """Je Position und angebotener Menge eine Zeile mit Gewicht und Warenwert."""
+    """Je Position und angebotener Menge eine Zeile mit Gewicht und Warenwert.
+
+    Mit Preiszeilen gilt je Menge die Zeile der **Hauptauswahl**
+    (`utils.preiszeilen.hauptzeile_je_menge`: nur angebotene Zeilen, die zur
+    angebotenen Spezifikation passende, sonst die erste angebotene der Menge;
+    seit 2026-11-27). Vorher die erste Zeile der Menge - bei Altbestand,
+    dessen Hauptmaterial vorn steht, dieselbe."""
     aus = []
     for i, item in enumerate(items or []):
         pos, name = _kopf(item, i)
@@ -127,7 +135,7 @@ def virtuelle_positionen(items) -> list:
         varianten = item.get("variants") or []
         if varianten:
             mengen = {}
-            for v in varianten:
+            for _menge, v in hauptzeile_je_menge(item):
                 qty = _zahl(v.get("quantity"))
                 if qty > 0 and qty not in mengen:
                     vk = _zahl(v.get("selected_vk_per_1000"))

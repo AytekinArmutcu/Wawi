@@ -13,8 +13,10 @@ import { calcItemTotalFromVariants, frachtbetrag, recalcTotals } from './quoteTo
 import { taxFactorFromDocument } from '../../../utils/taxRate';
 import { zusatzmasse, hatMaterial, hatDruck, hatLaenge } from '../../shared/articleFields';
 import { staffelnOhnePreis } from './pdfStaffeln';
-import { ohneVerkaufspreis } from './verkaufspreis';
+import { ohneMenge, ohneVerkaufspreis } from './verkaufspreis';
 import { gewaehlteZeile } from '../../../utils/preiszeilen';
+import PreiszeilenTabelle, { PreisFeld } from '../../shared/PreiszeilenTabelle';
+import { maskenPosition } from './zeilenAbgleich';
 
 const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, productSettings, quote, quoteId, apiClient, toast, onUpdateItem, onRemovePosition, onOpenDecorate, onLoadData, editForm, setEditForm, suppliers, saveEndpoint, hidePriceCategories, freiHausSchwelle, articles = [], lieferantenNotiz = false, pdfHinweis = false }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -67,9 +69,10 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
      die im Angebots-PDF ohne VK stünden – dort steht dann ein Strich. Beim
      Bearbeiten mit den Werten des Formulars, damit der Hinweis beim Eintragen
      des VK verschwindet. */
+  const aufloesen = (wert, feld) => (resolveProperty ? resolveProperty(wert, feld) : wert);
   const ohnePreis = pdfHinweis
     ? staffelnOhnePreis(editing && editItem ? editItem : item,
-      (wert) => (resolveProperty ? resolveProperty(wert, 'material') : wert))
+      (wert) => aufloesen(wert, 'material'), aufloesen)
     : [];
   /* Position ohne Verkaufspreis (seit 2026-11-26 für jedes Angebot): der
      Server sperrt Freigabe, Versand und AB (`sales.assert_verkaufspreise`).
@@ -85,11 +88,33 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
       {keinVkText}
     </p>
   ) : null;
+  /* Position ohne Menge (Preis je Kombination, seit 2026-11-27): dieselbe
+     Sperre wie ohne Verkaufspreis (`sales.assert_mengen`) – ein Angebot aus
+     einer Einkaufsanfrage ohne Menge bekommt die Menge erst hier. */
+  const keineMenge = ohneMenge(editing && editItem ? { ...item, ...editItem } : item);
+  const keineMengeBlock = keineMenge ? (
+    <p className="mt-2 text-xs font-medium text-red-600" data-testid={`quote-keine-menge-${index}`}>
+      {pdfHinweis ? 'Keine Menge – Freigabe, Versand und AB gesperrt' : 'Keine Menge'}
+      {pdfHinweis && !editing ? ' – Menge über „Bearbeiten“ eintragen' : ''}
+    </p>
+  ) : null;
+  /* Menge für eine Position mit Preiszeilen, die noch keine trägt (Angebot
+     aus einer Einkaufsanfrage ohne Menge, seit 2026-11-27): nur auf der
+     Angebotsseite (`pdfHinweis`) – dort gleicht das Speichern die Zeilen ab
+     (`quote/zeilenAbgleich`), und die Zeile ohne Menge wird mit allen Werten
+     die Zeile der Basismenge. Entschieden wird am **gespeicherten** Stand,
+     damit das Feld beim Tippen stehen bleibt. Positionen mit Mengen oder
+     Staffeln bekommen es nicht – deren Staffeln bleiben unveränderlich. */
+  const mengeNachtragen = pdfHinweis && hatVarianten
+    && !(Number(item.quantity) > 0) && !(item.staffed_prices || []).length;
   const pdfHinweisBlock = ohnePreis.length > 0 ? (
     <div className="mt-2 space-y-0.5" data-testid={`quote-pdf-ohne-preis-${index}`}>
-      {ohnePreis.map(({ menge, material }) => (
-        <p key={`${material || ''}-${menge}`} className="text-[11px] text-amber-700">
-          Staffel {menge.toLocaleString('de-DE')} Stk{material ? ` (${material})` : ''} ohne VK – erscheint im PDF mit Strich
+      {ohnePreis.map(({ menge, material, druck }) => (
+        <p key={JSON.stringify([material || '', druck || '', menge])} className="text-[11px] text-amber-700">
+          Staffel {menge.toLocaleString('de-DE')} Stk
+          {[material, druck ? `Druck: ${druck}` : null].filter(Boolean).length
+            ? ` (${[material, druck ? `Druck: ${druck}` : null].filter(Boolean).join(', ')})` : ''}
+          {' '}ohne VK – erscheint im PDF mit Strich
         </p>
       ))}
     </div>
@@ -382,6 +407,22 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
         {/* Preiskategorien */}
         {!hidePriceCategories && renderPriceCategories()}
 
+        {editing && mengeNachtragen && (
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <p className="text-xs text-gray-600">Menge</p>
+              <Input
+                type="number"
+                min="1"
+                step="1"
+                value={editItem?.quantity || ''}
+                onChange={(e) => onUpdateItem(index, 'quantity', Math.max(parseInt(e.target.value, 10) || 0, 0))}
+                data-testid={`quote-item-menge-ohne-${index}`}
+              />
+            </div>
+          </div>
+        )}
+
         {/* Menge & Preis – nur anzeigen wenn KEINE Artikeltabelle vorhanden */}
         {!(item.variants && item.variants.length > 0) && (
         <div className="grid grid-cols-2 gap-4">
@@ -642,9 +683,11 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                 saveEndpoint={endpoint}
                 colorCountOptions={colorCountOptions}
                 selectedQuantity={releasedQty}
+                resolveProperty={resolveProperty}
               />
             )}
             {vkSperreBlock}
+            {keineMengeBlock}
             {pdfHinweisBlock}
           </div>
         ) : (
@@ -691,9 +734,11 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
                 saveEndpoint={endpoint}
                 colorCountOptions={colorCountOptions}
                 selectedQuantity={releasedQty}
+                resolveProperty={resolveProperty}
               />
             )}
             {vkSperreBlock}
+            {keineMengeBlock}
             {pdfHinweisBlock}
           </div>
         )}
@@ -717,14 +762,26 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
   );
 };
 
-/** Variants table with VK price selection for quotes.
+/**
+ * Die Preiszeilen einer Angebotsposition in der gemeinsamen Maske
+ * `shared/PreiszeilenTabelle` (Preis je Kombination, Schritt C, CLAUDE.md
+ * §5.1a/§5.4): ein Block je Druck, eine Zeile je Material, die Mengen als
+ * Spalten. Je Zelle steht der **VK** (`selected_vk_per_1000`) als Hauptwert,
+ * darunter klein der **EK**, die aufklappbare Kalkulation und nach der
+ * Freigabe die Markierung der gewählten Zelle.
  *
  * Auch vom Neuanlage-Formular (`quote/form/QuotePositionForm`) genutzt: dort mit
  * `editing={true}` und `quote={{ status: 'draft' }}`, sodass der Direkt-PUT-Zweig
  * nie erreicht wird und alle Änderungen über `setEditForm` in den Formular-State
  * laufen.
+ *
+ * Zwei Wege zu schreiben, wie bisher:
+ * - **Bearbeiten** (`editing`): VK, EK, Lieferant, Lieferzeit und „Anbieten“
+ *   sind Felder; jede Änderung geht in `editForm` samt neuer Summen.
+ * - **Anzeige**: nur der Klick auf einen Preis der Kalkulation übernimmt einen
+ *   VK – sofort per `PUT` des ganzen Angebots (`selectVariantVk`).
  */
-export const QuoteVariantsSection = ({ variants, position = null, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint, colorCountOptions, selectedQuantity = null, taxFactor = null, freiHausSchwelle }) => {
+export const QuoteVariantsSection = ({ variants, position = null, index, quote, quoteId, apiClient, toast, onLoadData, editing, editForm, setEditForm, suppliers, saveEndpoint, colorCountOptions, selectedQuantity = null, taxFactor = null, freiHausSchwelle, resolveProperty = (v) => v }) => {
   const [expandedVariant, setExpandedVariant] = useState(null);
   const endpoint = saveEndpoint || `/sales-quotes/${quoteId}`;
 
@@ -772,235 +829,185 @@ export const QuoteVariantsSection = ({ variants, position = null, index, quote, 
     }
   };
 
-  const updateVariantField = (vi, fieldOrUpdates, value) => {
+  // Der neue Zeilensatz aus der Maske (nur im Bearbeiten-Modus): Summen neu,
+  // denn VK und „Anbieten“ ändern den Positionswert.
+  const zeilenUebernehmen = (neu) => {
+    if (!editing) return;
     const items = [...editForm.items];
-    const updatedVariants = [...(items[index].variants || [])];
-    const updates = typeof fieldOrUpdates === 'object' ? fieldOrUpdates : { [fieldOrUpdates]: value };
-    updatedVariants[vi] = { ...updatedVariants[vi], ...updates };
-    items[index] = { ...items[index], variants: updatedVariants };
-    // Recalculate totals if VK changed
-    if ('selected_vk_per_1000' in updates) {
-      items[index].total_price = calcItemTotal(items[index]);
-      const totals = recalc(items);
-      setEditForm({ ...editForm, items, ...totals });
-    } else {
-      setEditForm({ ...editForm, items });
-    }
+    items[index] = { ...items[index], variants: neu };
+    items[index].total_price = calcItemTotal(items[index]);
+    setEditForm({ ...editForm, items, ...recalc(items) });
   };
 
-  // Combined delivery time: variant production time + supplier transport time
-  const getCombinedDelivery = (v) => {
+  // Lieferzeit samt Transportzeit des Lieferanten (aus dem Stamm).
+  const transportText = (v) => {
+    if (!(v?.supplier_delivery_time_min || v?.supplier_delivery_time_max)) return null;
     const dtMin = (v.delivery_time_min || 0) + (v.supplier_delivery_time_min || 0);
     const dtMax = (v.delivery_time_max || 0) + (v.supplier_delivery_time_max || 0);
-    if (dtMin && dtMax) return `${dtMin}–${dtMax} Wo.`;
-    if (dtMin) return `ab ${dtMin} Wo.`;
-    if (dtMax) return `bis ${dtMax} Wo.`;
-    return '-';
+    let gesamt = '-';
+    if (dtMin && dtMax) gesamt = `${dtMin}–${dtMax} Wo.`;
+    else if (dtMin) gesamt = `ab ${dtMin} Wo.`;
+    else if (dtMax) gesamt = `bis ${dtMax} Wo.`;
+    return { transport: `${v.supplier_delivery_time_min || 0}–${v.supplier_delivery_time_max || 0} Wo.`, gesamt };
   };
-
-  const hasSupplierTimes = variants.some(v => v.supplier_delivery_time_min || v.supplier_delivery_time_max);
 
   // Nach der Freigabe gilt genau **eine** Zeile – dieselbe wie Summe, AB und
   // Rechnung (`utils/preiszeilen.gewaehlteZeile`: Menge, dann Material der
-  // Position mit Stärke und Verbund). Bis 2026-11-27 war jede Zeile mit der
-  // Menge grün, bei einer Material-Alternative also zwei.
+  // Position mit Stärke und Verbund, Optik und Druck). Markiert wird ihre
+  // **Zelle** (Menge × Material × Druck).
   const freigegebeneZeile = selectedQuantity != null
     ? gewaehlteZeile({ ...(position || {}), variants, selected_quantity: selectedQuantity })
     : null;
+  const freigegebenIndex = freigegebeneZeile ? variants.indexOf(freigegebeneZeile) : -1;
+
+  const kalkulation = (v) => {
+    const calcResult = v?.price_calculation?.result;
+    const hasCalcPrices = calcResult?.preise?.some((p) => p?.v);
+    const hasRptPrices = calcResult?.rpt?.some((rr) => rr?.vk || rr?.vk_3_rabatt || rr?.vk_5_rabatt);
+    return { calcResult, hasCalcPrices, hasRptPrices, hasAnyPrices: hasCalcPrices || hasRptPrices };
+  };
+
+  const euro = (wert) => `${Number(wert).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  // Unter dem VK einer Zelle: EK (Anzeige oder Feld), Kalkulation, Freigabe.
+  const zelleZusatz = ({ index: vi, zeile: v, bearbeiten, setzeFelder }) => {
+    const { hasAnyPrices } = kalkulation(v);
+    const ek = v?.purchase_price_per_1000;
+    const hatEk = ek !== null && ek !== undefined && ek !== '' && Number.isFinite(Number(ek));
+    return (
+      <div className="mt-1 space-y-1">
+        {bearbeiten ? (
+          <label className="flex items-center gap-1 text-[11px] text-gray-500">
+            EK
+            <PreisFeld wert={ek} placeholder="EK" className="h-6 text-xs max-w-[5rem]"
+              testId={`quote-variant-ek-input-${vi}`}
+              onWert={(w) => setzeFelder({ purchase_price_per_1000: w })} />
+          </label>
+        ) : (
+          <span className="block text-[11px] text-gray-500" data-testid={`quote-variant-ek-${vi}`}>
+            EK {hatEk ? euro(ek) : '–'}
+          </span>
+        )}
+        {hasAnyPrices && (
+          <button
+            type="button"
+            onClick={() => setExpandedVariant(expandedVariant === vi ? null : vi)}
+            className="inline-flex items-center gap-0.5 text-[11px] text-green-600 hover:text-green-800"
+            title="VK-Preise anzeigen"
+            data-testid={`quote-variant-vk-toggle-${vi}`}
+          >
+            {expandedVariant === vi ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            Kalkulation
+          </button>
+        )}
+        {vi === freigegebenIndex && (
+          <span
+            className="bg-green-100 border border-green-400 text-green-800 rounded px-1.5 py-0.5 inline-flex items-center text-[10px] uppercase tracking-wide"
+            data-testid={`quote-variant-selected-${index}-${vi}`}
+          >
+            freigegeben
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  // Die aufgeklappte Kalkulation einer Zelle, über die ganze Breite unter
+  // ihrer Tabellenzeile.
+  const zeileNachher = (tz) => {
+    if (expandedVariant === null || !tz.indizes.includes(expandedVariant)) return null;
+    const vi = expandedVariant;
+    const v = variants[vi];
+    const { calcResult, hasCalcPrices, hasRptPrices, hasAnyPrices } = kalkulation(v);
+    if (!hasAnyPrices) return null;
+    return (
+      <div className="space-y-2" data-testid={`quote-variant-calc-${vi}`}>
+        <p className="text-xs font-medium text-gray-600">
+          Kalkulation {v.label || ''}{v.quantity ? ` · ${Number(v.quantity).toLocaleString('de-DE')} Stk` : ''}
+        </p>
+        {hasCalcPrices && (
+          <div className="bg-green-50 rounded-lg p-2">
+            <p className="text-xs text-green-700 font-medium mb-2">VK auswählen (Klick = übernehmen)</p>
+            <div className="grid grid-cols-3 gap-2">
+              {calcResult.preise.filter(p => p?.v).map((p, pi) => (
+                <div key={pi} className="bg-white rounded p-2 border border-green-100 text-sm" data-testid={`quote-variant-vk-cat-${vi}-${pi}`}>
+                  <p className="text-xs text-gray-500 font-medium mb-1">Kategorie {pi + 1}</p>
+                  {[{l:'VK', v: p.v}, {l:'VK -3%', v: p.vk_3_rabatt}, {l:'VK -5%', v: p.vk_5_rabatt}].map(({l, v: val}) => (
+                    <div key={l}
+                      className={`flex justify-between ${val ? 'cursor-pointer hover:bg-green-100 rounded px-1 -mx-1 transition-colors' : ''}`}
+                      onClick={() => val && selectVariantVk(vi, val, l)}
+                      data-testid={`quote-variant-vk-select-${vi}-${pi}-${l.replace(/\s+/g, '')}`}
+                    >
+                      <span className="text-xs text-gray-500">{l}:</span>
+                      <span className="font-semibold text-xs">{val || '-'}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {hasRptPrices && (
+          <div className="bg-amber-50 rounded-lg p-2">
+            <p className="text-xs text-amber-700 font-medium mb-2">RPT-Preise (Orientierung)</p>
+            <div className="grid grid-cols-3 gap-2">
+              {calcResult.rpt.filter(rr => rr?.vk || rr?.vk_3_rabatt || rr?.vk_5_rabatt).map((rr, ri) => (
+                <div key={ri} className="bg-white rounded p-2 border border-amber-100 text-sm" data-testid={`quote-variant-rpt-cat-${vi}-${ri}`}>
+                  {rr.art && <p className="text-xs font-semibold text-amber-800 mb-1">{rr.art}</p>}
+                  {[{l:'VK', v: rr.vk}, {l:'VK -3%', v: rr.vk_3_rabatt}, {l:'VK -5%', v: rr.vk_5_rabatt}].map(({l, v: val}) => (
+                    <div key={l}
+                      className="flex justify-between px-1 -mx-1"
+                      data-testid={`quote-variant-rpt-select-${vi}-${ri}-${l.replace(/\s+/g, '')}`}
+                    >
+                      <span className="text-xs text-gray-500">{l}:</span>
+                      <span className="font-semibold text-xs">{val || '-'}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Unter der Lieferzeit einer Tabellenzeile: Transportzeit des Lieferanten
+  // und die Gesamt-Lieferzeit (Produktion + Transport).
+  const wochenZusatz = (tz) => {
+    const t = transportText(variants[tz.indizes[0]]);
+    if (!t) return null;
+    return (
+      <div className="mt-0.5" data-testid={`quote-variant-transport-${tz.indizes[0]}`}>
+        <div className="text-[10px] text-gray-400">+ Transport: {t.transport}</div>
+        <div className="text-[10px] text-green-600 font-medium">= {t.gesamt}</div>
+      </div>
+    );
+  };
 
   return (
-    <div className="mt-3 border-t pt-3" data-testid={`quote-variants-section-${index}`}>
-      <h5 className="font-semibold text-gray-900 mb-3 text-sm">Artikel ({variants.length})</h5>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm border-collapse">
-          <thead>
-            <tr className="bg-gray-50 text-left">
-              <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Artikel</th>
-              <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Menge</th>
-              <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">EK/1.000</th>
-              <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">VK/1.000</th>
-              <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">Lieferant</th>
-              <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b">{hasSupplierTimes ? 'Gesamt-Lieferzeit' : 'Lieferzeit'}</th>
-              <th className="px-3 py-2 text-xs font-semibold text-gray-600 border-b w-8"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {variants.map((v, vi) => {
-              const calcResult = v.price_calculation?.result;
-              const hasCalcPrices = calcResult?.preise?.some(p => p?.v);
-              const hasRptPrices = calcResult?.rpt?.some(rr => rr?.vk || rr?.vk_3_rabatt || rr?.vk_5_rabatt);
-              const hasAnyPrices = hasCalcPrices || hasRptPrices;
-              const isExpanded = expandedVariant === vi;
-
-              return (
-                <React.Fragment key={vi}>
-                  <tr className={`border-b ${v.is_base ? 'bg-blue-50/50' : 'hover:bg-gray-50'}`} data-testid={`quote-variant-row-${vi}`}>
-                    <td className="px-3 py-2">
-                      <div className="flex items-center gap-2">
-                        {v.is_base && <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded font-medium">Basis</span>}
-                        <span className="font-medium">{v.label}</span>
-                      </div>
-                    </td>
-                    {/* Nach der Freigabe zählt genau diese Menge — sie steht in
-                        `selected_quantity` der Position, nicht am Artikel. */}
-                    <td className="px-3 py-2 font-medium">
-                      {freigegebeneZeile && v === freigegebeneZeile ? (
-                        <span
-                          className="bg-green-100 border border-green-400 text-green-800 rounded px-2 py-0.5 inline-flex items-center gap-1.5"
-                          data-testid={`quote-variant-selected-${index}-${vi}`}
-                        >
-                          {v.quantity?.toLocaleString('de-DE')}
-                          <span className="text-[10px] uppercase tracking-wide">freigegeben</span>
-                        </span>
-                      ) : (
-                        v.quantity?.toLocaleString('de-DE')
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      {v.purchase_price_per_1000 != null ? `${v.purchase_price_per_1000.toFixed(2)} €` : '-'}
-                    </td>
-                    <td className="px-3 py-2">
-                      {editing ? (
-                        <Input
-                          type="number"
-                          step="0.01"
-                          placeholder="VK"
-                          value={v.selected_vk_per_1000 ?? ''}
-                          onChange={(e) => updateVariantField(vi, 'selected_vk_per_1000', e.target.value !== '' ? parseFloat(e.target.value) : null)}
-                          className="w-24 h-8 text-sm"
-                          data-testid={`quote-variant-vk-input-${vi}`}
-                        />
-                      ) : v.selected_vk_per_1000 != null ? (
-                        <span className="font-semibold text-green-700">{v.selected_vk_per_1000.toFixed(2)} €</span>
-                      ) : (
-                        <span className="text-gray-400">-</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      {editing ? (
-                        <select
-                          className="form-input text-sm w-full min-w-[180px]"
-                          value={v.supplier_id || ''}
-                          onChange={(e) => {
-                            const s = (suppliers || []).find(x => x.id === e.target.value);
-                            updateVariantField(vi, {
-                              supplier_id: e.target.value || null,
-                              supplier_name: s?.name || null,
-                              supplier_delivery_time_min: s?.delivery_time_min || null,
-                              supplier_delivery_time_max: s?.delivery_time_max || null,
-                            });
-                          }}
-                          data-testid={`quote-variant-supplier-${vi}`}
-                        >
-                          <option value="">--</option>
-                          {(suppliers || []).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                        </select>
-                      ) : (
-                        <span>{v.supplier_name || '-'}</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      {editing ? (
-                        <div>
-                          <div className="flex items-center gap-1">
-                            <Input type="number" min="0" placeholder="von" className="w-14 h-8 text-sm"
-                              value={v.delivery_time_min ?? ''}
-                              onChange={(e) => updateVariantField(vi, 'delivery_time_min', e.target.value ? parseInt(e.target.value) : null)}
-                              data-testid={`quote-variant-dt-min-${vi}`}
-                            />
-                            <span className="text-gray-400 text-xs">&ndash;</span>
-                            <Input type="number" min="0" placeholder="bis" className="w-14 h-8 text-sm"
-                              value={v.delivery_time_max ?? ''}
-                              onChange={(e) => updateVariantField(vi, 'delivery_time_max', e.target.value ? parseInt(e.target.value) : null)}
-                              data-testid={`quote-variant-dt-max-${vi}`}
-                            />
-                          </div>
-                          {(v.supplier_delivery_time_min || v.supplier_delivery_time_max) && (
-                            <div className="text-[10px] text-gray-400 mt-0.5">+ Transport: {v.supplier_delivery_time_min || 0}–{v.supplier_delivery_time_max || 0} Wo.</div>
-                          )}
-                          <div className="text-[10px] text-green-600 font-medium mt-0.5">= {getCombinedDelivery(v)}</div>
-                        </div>
-                      ) : (
-                        <>
-                          <span>{getCombinedDelivery(v)}</span>
-                          {hasSupplierTimes && (v.delivery_time_min || v.delivery_time_max) && (v.supplier_delivery_time_min || v.supplier_delivery_time_max) && (
-                            <div className="text-[10px] text-gray-400">
-                              {v.delivery_time_min}–{v.delivery_time_max} + {v.supplier_delivery_time_min || 0}–{v.supplier_delivery_time_max || 0}
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      {hasAnyPrices && (
-                        <button
-                          onClick={() => setExpandedVariant(isExpanded ? null : vi)}
-                          className="text-green-600 hover:text-green-800"
-                          title="VK-Preise anzeigen"
-                          data-testid={`quote-variant-vk-toggle-${vi}`}
-                        >
-                          {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                  {isExpanded && hasAnyPrices && (
-                    <tr>
-                      <td colSpan="7" className="px-3 py-2 border-b">
-                        <div className="space-y-2">
-                          {hasCalcPrices && (
-                            <div className="bg-green-50 rounded-lg p-2">
-                              <p className="text-xs text-green-700 font-medium mb-2">VK auswählen (Klick = übernehmen)</p>
-                              <div className="grid grid-cols-3 gap-2">
-                                {calcResult.preise.filter(p => p?.v).map((p, pi) => (
-                                  <div key={pi} className="bg-white rounded p-2 border border-green-100 text-sm" data-testid={`quote-variant-vk-cat-${vi}-${pi}`}>
-                                    <p className="text-xs text-gray-500 font-medium mb-1">Kategorie {pi + 1}</p>
-                                    {[{l:'VK', v: p.v}, {l:'VK -3%', v: p.vk_3_rabatt}, {l:'VK -5%', v: p.vk_5_rabatt}].map(({l, v: val}) => (
-                                      <div key={l}
-                                        className={`flex justify-between ${val ? 'cursor-pointer hover:bg-green-100 rounded px-1 -mx-1 transition-colors' : ''}`}
-                                        onClick={() => val && selectVariantVk(vi, val, l)}
-                                        data-testid={`quote-variant-vk-select-${vi}-${pi}-${l.replace(/\s+/g, '')}`}
-                                      >
-                                        <span className="text-xs text-gray-500">{l}:</span>
-                                        <span className="font-semibold text-xs">{val || '-'}</span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                          {hasRptPrices && (
-                            <div className="bg-amber-50 rounded-lg p-2">
-                              <p className="text-xs text-amber-700 font-medium mb-2">RPT-Preise (Orientierung)</p>
-                              <div className="grid grid-cols-3 gap-2">
-                                {calcResult.rpt.filter(rr => rr?.vk || rr?.vk_3_rabatt || rr?.vk_5_rabatt).map((rr, ri) => (
-                                  <div key={ri} className="bg-white rounded p-2 border border-amber-100 text-sm" data-testid={`quote-variant-rpt-cat-${vi}-${ri}`}>
-                                    {rr.art && <p className="text-xs font-semibold text-amber-800 mb-1">{rr.art}</p>}
-                                    {[{l:'VK', v: rr.vk}, {l:'VK -3%', v: rr.vk_3_rabatt}, {l:'VK -5%', v: rr.vk_5_rabatt}].map(({l, v: val}) => (
-                                      <div key={l}
-                                        className="flex justify-between px-1 -mx-1"
-                                        data-testid={`quote-variant-rpt-select-${vi}-${ri}-${l.replace(/\s+/g, '')}`}
-                                      >
-                                        <span className="text-xs text-gray-500">{l}:</span>
-                                        <span className="font-semibold text-xs">{val || '-'}</span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+    <div className="mt-3" data-testid={`quote-variants-section-${index}`}>
+      <PreiszeilenTabelle
+        position={maskenPosition(position, variants)}
+        zeilen={variants}
+        editing={editing}
+        suppliers={suppliers || []}
+        resolveProperty={resolveProperty}
+        onChange={zeilenUebernehmen}
+        testIdPrefix={index}
+        preisFeld="selected_vk_per_1000"
+        preisBeschriftung="VK"
+        hinweisOptionen={{ preisName: 'VK', mitLieferant: false }}
+        preisTestId={(vi) => (editing ? `quote-variant-vk-input-${vi}` : `quote-variant-vk-${vi}`)}
+        zelleZusatz={zelleZusatz}
+        zelleKlasse={(vi) => (vi === freigegebenIndex ? 'bg-green-50 ring-1 ring-inset ring-green-400' : '')}
+        zeileNachher={zeileNachher}
+        wochenZusatz={wochenZusatz}
+        lieferantFelder={(s) => ({
+          supplier_delivery_time_min: s?.delivery_time_min || null,
+          supplier_delivery_time_max: s?.delivery_time_max || null,
+        })}
+      />
     </div>
   );
 };

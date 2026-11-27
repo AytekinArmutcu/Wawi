@@ -64,11 +64,11 @@ from .helpers import (
     user_has_permission,
 )
 from utils.pricing import (bestellposition_betrag, bestellsumme, calculate_item_total, effective_quantity,
-                          frachtbetrag, klischee_fuer_bestellung, positionen_ohne_verkaufspreis,
-                          recalculate_totals)
+                          frachtbetrag, klischee_fuer_bestellung, positionen_ohne_menge,
+                          positionen_ohne_verkaufspreis, recalculate_totals)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 from utils.liefertermine import kopffelder_der_termine
-from utils.preiszeilen import gewaehlte_zeile, menge as zeilenmenge
+from utils.preiszeilen import angebotsbasis, gewaehlte_zeile, mengen_schluessel, menge as zeilenmenge
 from utils.rpt import ohne_ek_preis
 # Laufzettel-PDF: HTML und Dateiname stehen dort, weil auch die Pickliste
 # (`routes/logistics.py`) den Laufzettel darueber baut (CLAUDE.md 5.13).
@@ -206,13 +206,17 @@ async def build_quote_item(db, src: dict, position_number: int = None,
     # convert-to-purchase-order fällt auf die Item-Felder zurück, wenn die
     # Varianten-Auflösung nicht greift, und gruppiert die Bestellungen über
     # item.supplier_id.
-    base_variant = next(
-        (v for v in item["variants"] if v.get("is_base")),
-        item["variants"][0] if item["variants"] else None,
-    )
+    #
+    # Seit 2026-11-27 (Preis je Kombination) die Basiszeile **unter den
+    # angebotenen** (`utils.preiszeilen.angebotsbasis`: `is_base`, sonst
+    # Hauptmaterial x Hauptdruck x Basismenge, sonst die erste angebotene) -
+    # eine nicht angebotene Zeile kommt mit ins Angebot, wird aber nie Basis.
+    # Eine Zeile **ohne Menge** setzt keine Menge, spiegelt EK, Lieferant,
+    # Lieferzeit und VK aber trotzdem.
+    base_variant = angebotsbasis(item)
     if base_variant:
         if not item["quantity"]:
-            item["quantity"] = int(base_variant.get("quantity") or 0)
+            item["quantity"] = mengen_schluessel(base_variant.get("quantity")) or 0
         if not item.get("purchase_price_per_1000"):
             item["purchase_price_per_1000"] = base_variant.get("purchase_price_per_1000")
         if not item.get("supplier_id"):
@@ -1262,6 +1266,27 @@ def assert_verkaufspreise(quote: dict, schritt: str) -> None:
         )
 
 
+def assert_mengen(quote: dict, schritt: str) -> None:
+    """409, wenn eine Position des Angebots keine Menge hat
+    (`utils.pricing.ohne_menge`: wirksame Menge nicht ueber 0; abgewaehlte
+    Positionen zaehlen nicht).
+
+    Seit 2026-11-27 (Preis je Kombination, CLAUDE.md 5.4): Preiszeilen gibt es
+    auch ohne Menge, und aus einer Einkaufsanfrage ohne Menge entsteht ein
+    Angebot ohne Menge - die Menge wird erst im Angebot eingetragen. Ohne sie
+    gaebe die Freigabe die Position zu 0 Stueck frei, das PDF zeigte keine
+    Spalte, die AB bestaetigte nichts. Dieselben drei Stellen wie
+    :func:`assert_verkaufspreise`, jeweils direkt dahinter.
+    """
+    fehlend = positionen_ohne_menge(quote.get("items") or [])
+    if fehlend:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"{schritt} geht nicht: Position {', '.join(str(n) for n in fehlend)} "
+                    "hat keine Menge. Bitte im Angebot die Menge eintragen."),
+        )
+
+
 @router.post("/sales-quotes/{quote_id}/approve")
 async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_current_user)):
     """Approve a sales quote"""
@@ -1303,6 +1328,7 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
             detail="Zu diesem Angebot gibt es schon eine Bestellung - es kann nicht erneut freigegeben werden.",
         )
     assert_verkaufspreise(quote, "Die Freigabe")
+    assert_mengen(quote, "Die Freigabe")
 
     # Recalculate totals based on approved items
     items = quote.get("items", [])
@@ -2019,6 +2045,7 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
         )
     # Die AB geht an den Kunden - nie mit einer Position ohne Verkaufspreis.
     assert_verkaufspreise(quote, "Die Auftragsbestätigung")
+    assert_mengen(quote, "Die Auftragsbestätigung")
 
     # Echter Doppelschutz statt einer Rückfrage im UI: dieser Weg legt die AB
     # über das **ganze** Angebot an. Eine zweite trüge dieselben Positionen mit
@@ -2443,6 +2470,7 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     # Kein Angebot ohne Verkaufspreis zum Kunden (seit 2026-11-25) - als
     # erste Pruefung, vor Empfaenger, Bremse und Rendern.
     assert_verkaufspreise(quote, "Der Versand")
+    assert_mengen(quote, "Der Versand")
 
     # Empfaenger pruefen (AUDIT.md #7): Adressformat, und danach die Frage,
     # ob die Adresse ueberhaupt zu diesem Beleg gehoert.

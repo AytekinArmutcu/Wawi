@@ -5,6 +5,14 @@
  * (`pdf_service._angebot_materialien`, `_staffelpreis`, `_variantenpreis`),
  * die Regel steht dort.
  *
+ * **Preis je Kombination** (seit 2026-11-27): Trägt eine Preiszeile ihre volle
+ * Identität (`key_version` 2), baut `angebotsTabelle` – Spiegel von
+ * `backend/utils/angebotstabelle.py`, Spiegeltest
+ * `tests/test_angebot_pdf_druckbloecke.py` – die Tabelle aus den
+ * **angebotenen** Zeilen: bei mehreren Drucken ein Block je Druck, darin je
+ * Material eine Preiszeile; die Einträge tragen dann `druck`. Ohne solche
+ * Zeilen (Altbestand) gilt die Regel unten unverändert.
+ *
  * - Spalten sind Menge, Staffeln und die Mengen der Varianten.
  * - Trägt eine Variante einen VK, hat ihr Material (Material + Stärke +
  *   Verbund) eine eigene Preiszeile mit den VK der Varianten je Menge; das
@@ -13,10 +21,15 @@
  * - Sonst eine Zeile aus den Staffelpreisen, für die Basismenge der Preis
  *   der Position (Verkaufspreis vor `price_per_1000`).
  *
- * Liefert `[{ menge, material }]`; `material` nur bei einer Materialzeile.
+ * Liefert `[{ menge, material, druck }]`; `material` nur bei einer
+ * Materialzeile, `druck` nur bei mehreren Drucken.
  */
 
-import { materialSchluessel } from '../../../utils/preiszeilen';
+import {
+  angeboteneZeilen, druckSchluessel, kombiDerZeile, kombinationen, materialSchluessel,
+  optikSchluessel, volleIdentitaet, zeilen as zeilenDer,
+} from '../../../utils/preiszeilen';
+import { druckText } from '../../shared/preiszeilenErzeugen';
 
 // Wie `float()` im Server: Zahl oder Ziffern als Text, sonst keine Zahl.
 const zahl = (wert) => {
@@ -69,9 +82,107 @@ const materialText = (quelle, resolve) => {
   return text.trim();
 };
 
-export const staffelnOhnePreis = (item = {}, resolveMaterial = (v) => v) => {
-  const mengen = angebotsMengen(item);
-  const varianten = (item.variants || []).filter(Boolean);
+// VK einer Zeile wie `float()` im Server, ohne Wahrheitswerte; nicht über 0: 0.
+const vkDer = (zeile) => {
+  const n = typeof zeile?.selected_vk_per_1000 === 'boolean' ? null : zahl(zeile?.selected_vk_per_1000);
+  return n !== null && n > 0 ? n : 0;
+};
+
+const MATERIALFELDER = ['material', 'material_thickness', 'material_look', 'compound_materials'];
+const DRUCKFELDER = ['print_sides', 'color_count', 'print_motif'];
+const felder = (quelle, liste) => Object.fromEntries(liste.map((f) => [f, quelle[f] ?? null]));
+
+/**
+ * Die Preistabelle der Position im Angebots-PDF – Spiegel von
+ * `utils/angebotstabelle.angebotstabelle` (Regel dort). `null` für
+ * Altbestand (keine Zeile mit `key_version` 2).
+ *
+ * @returns {{ mengen: number[], materialien: object[], mit_optik: boolean,
+ *   drucke: object[], zellen: Array<[number, number, number[]]> } | null}
+ */
+export const angebotsTabelle = (item = {}) => {
+  if (!item || typeof item !== 'object') return null;
+  if (!zeilenDer(item).some(volleIdentitaet)) return null;
+  const kombis = kombinationen(item);
+  const angeboten = angeboteneZeilen(item);
+  const jeKombi = kombis.map(() => []);
+  angeboten.forEach((zeile) => {
+    const k = kombiDerZeile(zeile, kombis);
+    if (k >= 0) jeKombi[k].push(zeile);
+  });
+
+  const materialien = [];
+  const materialStelle = new Map();
+  const drucke = [];
+  const druckStelle = new Map();
+  const paare = [];
+  kombis.forEach((kombi, k) => {
+    if (!jeKombi[k].length) return;
+    const ms = JSON.stringify([materialSchluessel(kombi), optikSchluessel(kombi)]);
+    if (!materialStelle.has(ms)) {
+      materialStelle.set(ms, materialien.length);
+      materialien.push({ ...felder(kombi, MATERIALFELDER), haupt: !!kombi.ist_hauptmaterial, mit_vk: false });
+    }
+    const ds = druckSchluessel(kombi);
+    if (!druckStelle.has(ds)) {
+      druckStelle.set(ds, drucke.length);
+      drucke.push({ ...felder(kombi, DRUCKFELDER), haupt: !!kombi.ist_hauptdruck });
+    }
+    paare.push([druckStelle.get(ds), materialStelle.get(ms), k]);
+    if (jeKombi[k].some((z) => vkDer(z) > 0)) materialien[materialStelle.get(ms)].mit_vk = true;
+  });
+
+  const mengen = angebotsMengen({ ...item, variants: angeboten });
+  const zellen = paare
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    .map(([d, m, k]) => [m, d, mengen.map((menge) => {
+      const treffer = jeKombi[k].find((z) => ganzzahl(z.quantity) === menge && vkDer(z) > 0);
+      return treffer ? vkDer(treffer) : 0;
+    })]);
+  const namen = materialien.map(materialSchluessel);
+  return { mengen, materialien, mit_optik: new Set(namen).size < namen.length, drucke, zellen };
+};
+
+/** Die fehlenden Preise nach `angebotsTabelle` (Aufbau wie `pdf_service._angebotsblock_tabelle`). */
+const ohnePreisNachTabelle = (item, tabelle, resolveMaterial, resolveProperty) => {
+  const { mengen, materialien, drucke, zellen, mit_optik: mitOptik } = tabelle;
+  const name = (mat) => {
+    const basis = materialText(mat, resolveMaterial);
+    const optik = mitOptik && mat.material_look ? resolveProperty(mat.material_look, 'material_look') : '';
+    return [basis, optik].filter(Boolean).join(', ') || null;
+  };
+  const fehlend = [];
+  if (drucke.length > 1) {
+    zellen.forEach(([m, d, preise]) => preise.forEach((preis, i) => {
+      if (!(preis > 0)) {
+        fehlend.push({ menge: mengen[i], material: name(materialien[m]),
+          druck: druckText(drucke[d], resolveProperty) });
+      }
+    }));
+    return fehlend;
+  }
+  if (!materialien.some((mat) => mat.mit_vk)) {
+    return mengen.filter((m) => !(staffelPreis(item, m) > 0)).map((menge) => ({ menge, material: null }));
+  }
+  materialien.forEach((mat, m) => {
+    if (!mat.haupt && !mat.mit_vk) return;
+    const eintrag = zellen.find(([mm]) => mm === m);
+    mengen.forEach((menge, i) => {
+      const preis = mat.mit_vk ? (eintrag ? eintrag[2][i] : 0) : staffelPreis(item, menge);
+      if (!(preis > 0)) fehlend.push({ menge, material: name(mat) });
+    });
+  });
+  return fehlend;
+};
+
+export const staffelnOhnePreis = (item = {}, resolveMaterial = (v) => v, resolveProperty = (v) => v) => {
+  const tabelle = angebotsTabelle(item);
+  if (tabelle && tabelle.materialien.length) {
+    return ohnePreisNachTabelle(item, tabelle, resolveMaterial, resolveProperty);
+  }
+  // Nur angebotene Zeilen, wie das PDF (Altbestand: alle).
+  const varianten = angeboteneZeilen(item);
+  const mengen = angebotsMengen({ ...item, variants: varianten });
   const mitVk = new Set(varianten
     .filter((v) => (zahl(v.selected_vk_per_1000) || 0) > 0)
     .map(materialSchluessel));

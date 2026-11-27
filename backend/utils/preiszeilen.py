@@ -110,8 +110,21 @@ Regeln
     angebotenen Zeilen, „ohne Menge“ als ``None``) die Zeile der
     Hauptauswahl - ``zeile_passt`` gegen die angebotene Spezifikation -,
     sonst die erste angebotene Zeile der Menge. Liste von
-    ``(menge, zeile)``. Fuer Frei-Haus-Warenwert und Transport (noch nicht
-    angeschlossen).
+    ``(menge, zeile)``. Fuer Frei-Haus-Warenwert und Transport
+    (`utils.transport_kombinationen.virtuelle_positionen`, seit Schritt C).
+``kombi_der_zeile(zeile, kombis)``
+    Zu welcher Kombination (Stelle in ``kombis``) eine Zeile gehoert: eine
+    Zeile mit voller Identitaet zur Kombination mit gleichem
+    ``kombi_schluessel``, eine Altzeile (Joker) zur **ersten** Kombination mit
+    ihrem Materialschluessel (= Hauptauswahl fuer Optik und Druck); ``-1``,
+    wenn keine passt.
+``angebotsbasis(position)``
+    Die Zeile, nach der ein Angebot **vor der Freigabe** rechnet - unter den
+    angebotenen Zeilen: die mit ``is_base``; sonst die der Hauptauswahl
+    (``zeile_passt`` gegen die angebotene Spezifikation) mit der Basismenge
+    (``quantity`` der Position); sonst die erste angebotene. ``None`` ohne
+    angebotene Zeile. Fuer Altbestand (alle angeboten, eine Zeile mit
+    ``is_base``) dieselbe Zeile wie bisher ``basiszeile``.
 
 Anknuepfungspunkt fuer spaeter: ein gespeicherter Zeilenschluessel aus der
 Freigabe gehoert als Regel **vor** 2a.
@@ -381,6 +394,30 @@ def gewaehlte_zeile(position: dict) -> dict | None:
     if not stufe:
         stufe = passend
     return next((v for v in stufe if _passt_besser(v, position)), stufe[0])
+
+
+def kombi_der_zeile(zeile: dict, kombis: list) -> int:
+    """Stelle der Kombination, zu der die Zeile gehoert, sonst ``-1``."""
+    if not isinstance(zeile, dict):
+        return -1
+    if volle_identitaet(zeile):
+        schluessel = kombi_schluessel(zeile)
+        return next((i for i, k in enumerate(kombis or []) if kombi_schluessel(k) == schluessel), -1)
+    schluessel = material_schluessel(zeile)
+    return next((i for i, k in enumerate(kombis or []) if material_schluessel(k) == schluessel), -1)
+
+
+def angebotsbasis(position: dict) -> dict | None:
+    """Die Basiszeile unter den angebotenen Zeilen - Regel im Modul-Docstring."""
+    varianten = angebotene_zeilen(position)
+    if not varianten:
+        return None
+    markiert = next((v for v in varianten if v.get("is_base")), None)
+    if markiert is not None:
+        return markiert
+    spez = angebotene_spezifikation(position)
+    basismenge = mengen_schluessel(_dict(position).get("quantity"))
+    return next((v for v in varianten if zeile_passt(v, spez, basismenge)), varianten[0])
 
 
 def hauptzeile_je_menge(position: dict) -> list:

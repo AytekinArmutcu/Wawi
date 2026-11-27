@@ -3,7 +3,7 @@ import { Button } from '../../ui/button';
 import { CheckCircle } from 'lucide-react';
 import { taxFactorFromDocument } from '../../../utils/taxRate';
 import { frachtbetrag, recalcTotals } from './quoteTotals';
-import { ohneVerkaufspreis } from './verkaufspreis';
+import { ohneMenge, ohneVerkaufspreis } from './verkaufspreis';
 
 const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolveProperty,
                         onDataRefresh, productSettings, freiHausSchwelle, onApproved }) => {
@@ -120,6 +120,14 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
     .filter(({ sel, item }) => item && sel.selected
       && ohneVerkaufspreis({ ...item, approved: true, selected_quantity: sel.selected_quantity }))
     .map(({ sel }) => sel.position_number);
+  /* Positionen ohne Menge (seit 2026-11-27): der Server lehnt die Freigabe
+     ab (`sales.assert_mengen`), der Dialog sagt es vorher. */
+  const ohneMengeListe = approvalSelections
+    .map((sel, i) => ({ sel, item: (quote?.items || [])[i] }))
+    .filter(({ sel, item }) => item && sel.selected
+      && ohneMenge({ ...item, approved: true, selected_quantity: sel.selected_quantity }))
+    .map(({ sel }) => sel.position_number);
+  const gesperrt = ohneVk.length > 0 || ohneMengeListe.length > 0;
 
   const saveApproval = async () => {
     const selectedCount = approvalSelections.filter(s => s.selected).length;
@@ -437,11 +445,16 @@ const ApprovalModal = ({ show, onClose, quote, quoteId, apiClient, toast, resolv
                 Freigabe gesperrt: Position {ohneVk.join(', ')} ohne Verkaufspreis für die gewählte Menge.
               </p>
             )}
+            {!readOnly && ohneMengeListe.length > 0 && (
+              <p className="text-sm font-medium text-red-600" data-testid="approval-ohne-menge">
+                Freigabe gesperrt: Position {ohneMengeListe.join(', ')} ohne Menge.
+              </p>
+            )}
           </div>
           <div className="flex gap-2">
             <Button variant="ghost" onClick={onClose}>{readOnly ? 'Schließen' : 'Abbrechen'}</Button>
             {!readOnly && (
-              <Button onClick={saveApproval} disabled={ohneVk.length > 0} className="bg-green-600 hover:bg-green-700" data-testid="confirm-approval-btn">
+              <Button onClick={saveApproval} disabled={gesperrt} className="bg-green-600 hover:bg-green-700" data-testid="confirm-approval-btn">
                 <CheckCircle className="h-4 w-4 mr-2" />Freigeben
               </Button>
             )}

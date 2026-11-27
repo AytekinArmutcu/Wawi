@@ -5,7 +5,7 @@ Used by sales routes and PDF service to avoid duplicated pricing logic.
 import math
 import re
 
-from .preiszeilen import basiszeile, gewaehlte_zeile
+from .preiszeilen import angebotene_zeilen, angebotsbasis, gewaehlte_zeile
 
 
 # ---------------------------------------------------------------------------
@@ -76,14 +76,19 @@ def effective_quantity(item: dict) -> int:
 def calculate_item_total(item: dict, quote_status: str = None) -> float:
     """Calculate total_price for a quote/order item, considering variants and approval status.
 
-    For quotes with variants:
-    - Before approval (draft/sent): die Basiszeile (``is_base``, sonst die erste)
+    For quotes with variants (nur **angebotene** Zeilen zaehlen, ``is_offered``
+    nicht ``False`` - seit 2026-11-27, Preis je Kombination):
+    - Before approval (draft/sent): die Basiszeile unter den angebotenen
+      (`utils.preiszeilen.angebotsbasis`: ``is_base``, sonst Hauptauswahl mit
+      der Basismenge, sonst die erste angebotene)
     - After approval (approved/ordered): die gewaehlte Zeile
       (`utils.preiszeilen.gewaehlte_zeile`: Menge, dann Material mit Staerke
-      und Verbund). Bis 2026-11-27 galt die **erste** Zeile der Menge - nach
-      der Freigabe einer Material-Alternative also das Hauptmaterial.
-      Gibt es zur freigegebenen Menge keine Zeile, rechnet die Summe wie
-      bisher mit der ersten Zeile weiter.
+      und Verbund, Optik und Druck). Bis 2026-11-27 galt die **erste** Zeile
+      der Menge - nach der Freigabe einer Material-Alternative also das
+      Hauptmaterial. Gibt es zur freigegebenen Menge keine Zeile, rechnet die
+      Summe wie bisher mit der ersten (angebotenen) Zeile weiter.
+    Fuer Altbestand (alle Zeilen angeboten, eine mit ``is_base``) dieselbe
+    Zeile wie vorher (`tests/test_angebot_summe_angeboten.py`).
     """
     if item.get("approved") is False:
         return 0.0
@@ -93,13 +98,17 @@ def calculate_item_total(item: dict, quote_status: str = None) -> float:
     variants = item.get("variants", [])
     if variants:
         is_approved = quote_status in ("approved", "ordered")
+        angeboten = angebotene_zeilen(item)
+        if not angeboten:
+            # Keine Zeile angeboten: nichts, das zaehlt.
+            return 0.0
 
         if is_approved and selected_qty:
-            # Nach Freigabe: die gewaehlte Zeile (Rueckfall: erste Zeile)
-            target_variant = gewaehlte_zeile(item) or variants[0]
+            # Nach Freigabe: die gewaehlte Zeile (Rueckfall: erste angebotene)
+            target_variant = gewaehlte_zeile(item) or angeboten[0]
         else:
-            # Vor Freigabe: Basiszeile
-            target_variant = basiszeile(variants) or variants[0]
+            # Vor Freigabe: Basiszeile unter den angebotenen
+            target_variant = angebotsbasis(item) or angeboten[0]
 
         vk = float(target_variant.get("selected_vk_per_1000") or 0)
         qty = float(target_variant.get("quantity") or 0)
@@ -268,6 +277,9 @@ def ohne_verkaufspreis(item: dict) -> bool:
       Freigabe nur der Preis einzelner Staffeln, ist das keine Position ohne
       VK - das meldet die Detailseite (``staffelnOhnePreis``).
 
+    Nicht angebotene Preiszeilen (``is_offered: False``) zaehlen nirgends -
+    sie verlangen keinen VK und geben keinen.
+
     Abgewaehlte Positionen (``approved is False``) zaehlen nicht. Lagerware
     zaehlt seit 2026-11-26 wie jede Position: ihr Festpreis steht in
     ``price_per_1000`` (Varianten hat sie keine, CLAUDE.md 5.5c), und ein
@@ -281,7 +293,9 @@ def ohne_verkaufspreis(item: dict) -> bool:
         return not _vk(selected_variant(item)) > 0
     if approved_price_per_1000(item) > 0:
         return False
-    return not any(_vk(v) > 0 for v in varianten)
+    # Nur angebotene Zeilen: eine nicht angebotene verlangt keinen VK und
+    # gibt auch keinen (seit 2026-11-27, Preis je Kombination).
+    return not any(_vk(v) > 0 for v in varianten if v.get("is_offered") is not False)
 
 
 def positionen_ohne_verkaufspreis(items: list) -> list:
@@ -302,8 +316,8 @@ def ohne_menge(item: dict) -> bool:
     Fundament fuer „Preis je Kombination“ (CLAUDE.md 5.4): Preiszeilen gibt es
     kuenftig auch ohne Menge, und ein Angebot ohne Menge soll nicht freigegeben,
     versendet oder bestaetigt werden - an denselben Stellen wie
-    :func:`ohne_verkaufspreis`. Die Sperren selbst sind noch nicht
-    angeschlossen. Gespiegelt in
+    :func:`ohne_verkaufspreis` (`routes/sales.assert_mengen`, seit Schritt C:
+    Freigabe, Versand, ``convert-to-confirmation``). Gespiegelt in
     ``frontend/src/components/sales/quote/verkaufspreis.js`` (``ohneMenge``).
     """
     if not isinstance(item, dict) or item.get("approved") is False:

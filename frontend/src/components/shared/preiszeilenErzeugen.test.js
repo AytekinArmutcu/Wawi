@@ -181,19 +181,49 @@ describe('preiszeilenDerPosition: Abgleich mit dem Bestand', () => {
     expect(zeilen.filter((z) => z.is_base).map((z) => z.id)).toEqual(['a']);
   });
 
-  it('eine Zeile ohne Menge vererbt Lieferant, Lieferzeit und Anbieten an neue Mengen (EK nicht)', () => {
+  // Seit Schritt C: die Zeile ohne Menge geht mit **allen** Werten auf die
+  // Basismenge über; weitere Mengen erben nur Lieferant, Lieferzeit, Anbieten.
+  it('erste Mengen: die Zeile ohne Menge wird mit allen Werten die Zeile der Basismenge', () => {
     const ohne = position({ quantity: 0, staffed_prices: [], material_alternatives: [HDPE] });
     const bestand = preiszeilenDerPosition(ohne, []).map((z, i) => ({
-      ...z, supplier_id: `l${i}`, supplier_name: `L${i}`, delivery_time_min: 3, delivery_time_max: 4,
-      purchase_price_per_1000: 50, is_offered: i === 0,
+      ...z, id: `z${i}`, supplier_id: `l${i}`, supplier_name: `L${i}`, delivery_time_min: 3, delivery_time_max: 4,
+      purchase_price_per_1000: 50, selected_vk_per_1000: 70 + i, price_calculation: { eingaben: { menge: 5000 } },
+      supplier_delivery_time_min: 1, supplier_delivery_time_max: 2, is_offered: i === 0,
     }));
     const zeilen = preiszeilenDerPosition({ ...ohne, quantity: 10000, staffed_prices: [{ quantity: 10000 }, { quantity: 20000 }] }, bestand);
     expect(zeilen.map((z) => [z.material, z.quantity, z.supplier_id, z.delivery_time_min,
-      z.delivery_time_max, z.is_offered, z.purchase_price_per_1000])).toEqual([
-      ['ldpe', 10000, 'l0', 3, 4, true, null], ['ldpe', 20000, 'l0', 3, 4, true, null],
-      ['hdpe', 10000, 'l1', 3, 4, false, null], ['hdpe', 20000, 'l1', 3, 4, false, null],
+      z.delivery_time_max, z.is_offered, z.purchase_price_per_1000, z.selected_vk_per_1000, z.id])).toEqual([
+      ['ldpe', 10000, 'l0', 3, 4, true, 50, 70, 'z0'], ['ldpe', 20000, 'l0', 3, 4, true, null, null, undefined],
+      ['hdpe', 10000, 'l1', 3, 4, false, 50, 71, 'z1'], ['hdpe', 20000, 'l1', 3, 4, false, null, null, undefined],
     ]);
+    expect(zeilen[0].price_calculation).toEqual({ eingaben: { menge: 5000 } });
+    expect(zeilen[0].supplier_delivery_time_min).toBe(1);
+    expect(zeilen[1].price_calculation).toBeNull();
+    expect(zeilen[1].supplier_delivery_time_min).toBeNull();
+    expect(zeilen.filter((z) => z.is_base).map((z) => z.id)).toEqual(['z0']);
     expect(zeilen.some((z) => z.quantity === null)).toBe(false);
+  });
+
+  it('erste Mengen: Basismenge ist die erste Staffel, wenn quantity fehlt', () => {
+    const ohne = position({ quantity: 0, staffed_prices: [], material_alternatives: [HDPE] });
+    const bestand = preiszeilenDerPosition(ohne, []).map((z) => ({ ...z, selected_vk_per_1000: 80 }));
+    const zeilen = preiszeilenDerPosition({ ...ohne, quantity: 0, staffed_prices: [{ quantity: 30000 }, { quantity: 50000 }] }, bestand);
+    expect(zeilen.map((z) => [z.quantity, z.selected_vk_per_1000])).toEqual([
+      [30000, 80], [50000, null], [30000, 80], [50000, null],
+    ]);
+  });
+
+  it('erste Mengen: steht die Basismenge schon da, bleibt ihre Zeile', () => {
+    const ohne = position({ quantity: 0, staffed_prices: [], material_alternatives: [HDPE] });
+    const bestand = [
+      ...preiszeilenDerPosition(ohne, []).map((z) => ({ ...z, selected_vk_per_1000: 80 })),
+      ...preiszeilenDerPosition({ ...ohne, quantity: 10000, staffed_prices: [{ quantity: 10000 }, { quantity: 20000 }] }, [])
+        .filter((z) => z.quantity === 10000).map((z) => ({ ...z, selected_vk_per_1000: 99 })),
+    ];
+    const zeilen = preiszeilenDerPosition({ ...ohne, quantity: 10000, staffed_prices: [{ quantity: 10000 }, { quantity: 20000 }] }, bestand);
+    expect(zeilen.map((z) => [z.quantity, z.selected_vk_per_1000])).toEqual([
+      [10000, 99], [20000, null], [10000, 99], [20000, null],
+    ]);
   });
 
   it('ohne Menge bleibt die Zeile ohne Menge stehen (wird nicht gelöscht)', () => {

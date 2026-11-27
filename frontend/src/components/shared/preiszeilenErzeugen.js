@@ -35,9 +35,18 @@
  *   Kalkulation, `is_offered`, `id`, Transportzeiten. Fehlt die Menge, entsteht
  *   eine Zeile **ohne Preis**, die Lieferant, Lieferzeit und `is_offered` der
  *   Gruppe übernimmt (die Maske führt sie je Tabellenzeile einmal, §1 Punkt 6
- *   des Plans); EK, VK, Kalkulation und Transportzeiten nie. So gehen die
- *   Werte einer Zeile **ohne Menge** auf neue Mengenzeilen über, und die Zeile
- *   ohne Menge entfällt.
+ *   des Plans); EK, VK, Kalkulation und Transportzeiten nie.
+ * - **Erste Mengen** (seit Schritt C, gilt für Einkaufsanfrage und Angebot):
+ *   Hat eine Gruppe eine Zeile **ohne Menge** und bekommt die Position
+ *   Mengen, geht diese Zeile mit **allen** Werten (EK, VK, Kalkulation,
+ *   Lieferant, Lieferzeit, Transportzeiten, `is_offered`, `id`) auf die Zeile
+ *   der **Basismenge** (`quantity` der Position, sonst die erste Staffel)
+ *   derselben Kombination über – sofern es dort noch keine Zeile gibt. Die
+ *   übrigen Mengen erben wie oben nur Lieferant, Lieferzeit und
+ *   `is_offered`. Die Zeile ohne Menge entfällt. Anlass: ein Angebot aus
+ *   einer Einkaufsanfrage ohne Menge trägt Zeilen ohne Menge mit EK und VK;
+ *   die Menge wird erst im Angebot eingetragen, und dabei durfte der Preis
+ *   nicht verloren gehen.
  * - Behaltene Zeilen werden auf `key_version: 2` gehoben: Material, Stärke,
  *   Optik, Verbund und Druck der Kombination stehen an der Zeile.
  * - `is_base` genau an der ersten Zeile Hauptmaterial × Hauptdruck ×
@@ -55,8 +64,8 @@
  * Schlüsselbildung (Sucher `tests/test_preiszeilen_erzeugen_sucher.py`).
  */
 import {
-  kombiSchluessel, kombinationen, materialSchluessel, mengenSchluessel, optikSchluessel,
-  druckSchluessel, volleIdentitaet,
+  kombiDerZeile, kombinationen, materialSchluessel, mengenSchluessel, optikSchluessel,
+  druckSchluessel,
 } from '../../utils/preiszeilen';
 
 const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -178,17 +187,11 @@ export const variantenLabel = (zeile, menge, unterschiede, resolveProperty = ohn
 
 // ── Abgleich ──────────────────────────────────────────────────────────────
 
-/** Zu welcher Kombination gehört eine Bestandszeile? Stelle oder -1. */
-export const kombiDerZeile = (zeile, kombis) => {
-  if (volleIdentitaet(zeile)) {
-    const k = kombiSchluessel(zeile);
-    return kombis.findIndex((kombi) => kombiSchluessel(kombi) === k);
-  }
-  // Altzeile: Optik und Druck sind Joker - sie gehört zur Hauptauswahl ihres
-  // Materials, also zur ersten Kombination mit ihrem Materialschlüssel.
-  const m = materialSchluessel(zeile);
-  return kombis.findIndex((kombi) => materialSchluessel(kombi) === m);
-};
+/** Zu welcher Kombination gehört eine Bestandszeile? Stelle oder -1.
+ *  Eine Altzeile (Joker) gehört zur Hauptauswahl ihres Materials, also zur
+ *  ersten Kombination mit ihrem Materialschlüssel – die Regel steht in
+ *  `utils/preiszeilen.kombiDerZeile` (Spiegel von `kombi_der_zeile`). */
+export { kombiDerZeile };
 
 /** Passt die Zeile zu einer Kombination der Position? */
 export const istZugeordnet = (zeile, position) => kombiDerZeile(zeile, kombinationen(position)) >= 0;
@@ -282,12 +285,15 @@ export const preiszeilenDerPosition = (position, bestand = [], resolveProperty =
     const gruppen = gruppenJeKombi[k].length ? gruppenJeKombi[k] : [{ lieferant: '', zeilen: [] }];
     gruppen.forEach(({ zeilen }) => {
       // Vorlage für neue Mengen: eine Zeile ohne Menge, sonst die erste.
-      const vorlage = zeilen.find((z) => mengenSchluessel(z.quantity) === null) || zeilen[0] || null;
+      const ohneMenge = zeilen.find((z) => mengenSchluessel(z.quantity) === null) || null;
+      const vorlage = ohneMenge || zeilen[0] || null;
       spalten.forEach((menge) => {
         const passend = zeilen.filter((z) => mengenSchluessel(z.quantity) === menge);
-        const neue = passend.length
-          ? passend.map((z) => behalteneZeile(z, kombi, menge))
-          : [neueZeile(kombi, menge, vorlage)];
+        let neue;
+        if (passend.length) neue = passend.map((z) => behalteneZeile(z, kombi, menge));
+        // Erste Mengen: die Zeile ohne Menge wird die Zeile der Basismenge.
+        else if (ohneMenge && menge !== null && menge === basisMenge) neue = [behalteneZeile(ohneMenge, kombi, menge)];
+        else neue = [neueZeile(kombi, menge, vorlage)];
         neue.forEach((zeile) => {
           const istBasis = !basisGesetzt && kombi.ist_hauptmaterial && kombi.ist_hauptdruck
             && menge === basisMenge;
