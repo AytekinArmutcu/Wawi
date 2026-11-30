@@ -7,7 +7,7 @@ import React from 'react';
  *
  * @param {Object}   item             - The item/position data object
  * @param {Function} resolveProperty  - Resolves property keys to labels
- * @param {Object}   [decorations]    - Optional decoration overrides (purple text)
+ * @param {Object}   [decorations]    - Optional decoration overrides (accent text)
  * @param {boolean}  [compoundAsVerbund] - Show compound materials as separate "Verbund X" rows
  * @param {boolean}  [mitAlternativen] - Material- und Druck-Alternativen als
  *   „(Alt: A, B)“ in der Zeile ihrer Hauptauswahl zeigen, wie bei den Template-Feldern (Anfragen und
@@ -93,7 +93,7 @@ const ProductSpecDisplay = ({
   const d = decorations || {};
   const hasDecorations = Object.keys(d).length > 0;
   const decorate = (key, val) =>
-    hasDecorations && d[key] ? <>{val} <span className="text-purple-600">{d[key]}</span></> : val;
+    hasDecorations && d[key] ? <>{val} <span className="text-[#86154B]">{d[key]}</span></> : val;
 
   const matAlts = mitAlternativen
     ? (item.material_alternatives || []).map(a => materialAlternativeText(a, resolveProperty)).filter(Boolean)

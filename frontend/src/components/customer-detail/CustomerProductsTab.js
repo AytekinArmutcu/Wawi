@@ -4,7 +4,7 @@ import { Sparkles } from 'lucide-react';
 const CustomerProductsTab = ({ decoratedArticles }) => (
   <div className="bg-white shadow rounded-lg p-6">
     <h3 className="text-lg font-medium mb-4 flex items-center gap-2">
-      <Sparkles className="h-5 w-5 text-purple-600" />
+      <Sparkles className="h-5 w-5 text-[#86154B]" />
       Geschmückte Produkte
     </h3>
     {decoratedArticles.length > 0 ? (
@@ -30,7 +30,7 @@ const CustomerProductsTab = ({ decoratedArticles }) => (
                     <tr key={da.id}>
                       <td className="px-4 py-2 text-sm whitespace-nowrap">
                         <span className="text-gray-400 text-xs">{da.variant_number || '-'}</span>{' '}
-                        <span className="font-semibold text-purple-700">{da.decoration_name || '-'}</span>
+                        <span className="font-semibold text-[#86154B]">{da.decoration_name || '-'}</span>
                       </td>
                       <td className="px-4 py-2 text-sm text-gray-900">{da.article_name || '-'}</td>
                       <td className="px-4 py-2 text-sm">
