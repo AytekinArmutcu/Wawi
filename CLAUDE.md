@@ -6839,6 +6839,15 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   zuerst auflöst (CRA damals, Vite heute genauso). Sie sind entfernt. Wer `asChild` braucht, baut es in die
   `.js`-Datei ein, statt die `.jsx` wiederzubeleben. (`asChild` an einem
   Radix-Trigger wie `DropdownMenuTrigger` ist etwas anderes und funktioniert.)
+- **`App.css` steht hinter Tailwind.** Eine Regel dort mit dem Namen einer
+  Tailwind-Klasse gewinnt gegen jede gleichrangige Tailwind-Klasse. Bis
+  2026-11-30 setzten `.border`, `.border-t` und `.border-b` dort jeden Rand auf
+  1 px, durchgezogen, hellgrau: rund 160 farbige Ränder waren grau,
+  `border-dashed` durchgezogen und der Streifen der Frachtgruppe in der
+  Pickliste (`border-l-4`) unsichtbar. Die drei Regeln sind entfernt. **Der
+  übrige Block alter Hilfsklassen** (`.flex`, `.hidden`, `.p-4`, `.w-full`,
+  `.text-sm` …) steht noch und überschreibt ebenso, z. B. Varianten wie
+  `md:p-6`; keine weiteren Tailwind-Namen dort ergänzen.
 - **Kein leerer `catch` im Frontend** (seit 2026-09-25, AUDIT.md #138). Wer eine
   Liste lädt, meldet den Fehler mit `.catch(ladefehler(toast, 'Lieferanten'))`
   (`utils/ladefehler.js`). Ein bewusster Rückfall schreibt seinen Grund als
