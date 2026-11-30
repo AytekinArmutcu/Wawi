@@ -94,6 +94,7 @@ Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 - Angebot: Kopfblock in einer Reihe mit Verkäufer und Kundenreferenz – 2026-11-27
 - Notizvorlagen-Dialog: Schließen-Knopf rechts oben – 2026-11-27
 - Schmücken in der Akzentfarbe – 2026-11-30
+- Farbige Ränder: alte Randregeln aus App.css entfernt – 2026-11-30
 
 ## Oktober 2026
 

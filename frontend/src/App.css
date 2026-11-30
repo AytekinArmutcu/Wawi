@@ -383,9 +383,11 @@ body {
 .shadow { box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06); }
 .shadow-lg { box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05); }
 
-.border { border: 1px solid var(--gray-200); }
-.border-t { border-top: 1px solid var(--gray-200); }
-.border-b { border-bottom: 1px solid var(--gray-200); }
+/* Keine eigenen Regeln fuer .border, .border-t und .border-b: diese Datei steht
+   im fertigen Stylesheet hinter Tailwind. Die drei Regeln setzten bis 2026-11-30
+   jeden Rand auf 1px, durchgezogen, hellgrau und ueberschrieben damit jede
+   Randfarbe (border-amber-200, border-[#86154B]/30 ...), border-dashed und
+   border-l-4. Breite, Stil und Farbe kommen aus Tailwind. */
 
 .bg-white { background-color: white; }
 .bg-gray-50 { background-color: var(--gray-50); }
