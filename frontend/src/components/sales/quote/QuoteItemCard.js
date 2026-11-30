@@ -318,7 +318,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
               <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">Freigegeben</span>
             )}
             {item.decorated_number && (
-              <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">{item.decoration_name || item.decorated_number}</span>
+              <span className="text-xs bg-[#86154B]/10 text-[#86154B] px-2 py-0.5 rounded-full">{item.decoration_name || item.decorated_number}</span>
             )}
           </h3>
           {/* Artikelnummer wie auf dem Beleg (pdf_service._render_position_row):
@@ -336,12 +336,12 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
         <div className="flex gap-2 flex-shrink-0">
           {!editing && (
             <Button variant="outline" size="sm" onClick={() => onOpenDecorate(item, index)}
-              className={`${item.decorations && Object.keys(item.decorations).length > 0 ? 'bg-purple-50 border-purple-300 text-purple-700' : ''}`}
+              className={`${item.decorations && Object.keys(item.decorations).length > 0 ? 'bg-[#86154B]/5 border-[#86154B]/30 text-[#86154B]' : ''}`}
               data-testid={`decorate-btn-${index}`}>
               <Sparkles className="h-3 w-3 mr-1" />
               Schmücken
               {item.decorations && Object.keys(item.decorations).length > 0 && (
-                <span className="ml-1 text-xs bg-purple-200 px-1 rounded">✓</span>
+                <span className="ml-1 text-xs bg-[#86154B]/20 px-1 rounded">✓</span>
               )}
             </Button>
           )}
@@ -727,7 +727,7 @@ const QuoteItemCard = ({ item, index, editing, editItem, resolveProperty, produc
             <div className="flex items-center justify-between mb-3">
               <h4 className="font-semibold text-gray-900 text-sm">Produktspezifikation</h4>
               {item.decorated_number && (
-                <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full flex items-center gap-1">
+                <span className="text-xs bg-[#86154B]/10 text-[#86154B] px-2 py-0.5 rounded-full flex items-center gap-1">
                   <Sparkles className="h-3 w-3" />{item.decoration_name || item.decorated_number}
                 </span>
               )}

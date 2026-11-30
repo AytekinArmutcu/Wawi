@@ -165,7 +165,7 @@ const OrderItemCard = ({
               </span>
             )}
             {item.decorated_number && (
-              <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">{item.decoration_name || item.decorated_number}</span>
+              <span className="text-xs bg-[#86154B]/10 text-[#86154B] px-2 py-0.5 rounded-full">{item.decoration_name || item.decorated_number}</span>
             )}
             {item.source_order_number && (
               <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full" title={`Ursprung: ${item.source_order_number}`}>
@@ -185,10 +185,10 @@ const OrderItemCard = ({
         </div>
         {!editing && (
           <Button variant="outline" size="sm" onClick={() => openDecorateModal(item, index)}
-            className={`${item.decorations && Object.keys(item.decorations).length > 0 ? 'bg-purple-50 border-purple-300 text-purple-700' : ''}`}
+            className={`${item.decorations && Object.keys(item.decorations).length > 0 ? 'bg-[#86154B]/5 border-[#86154B]/30 text-[#86154B]' : ''}`}
             data-testid={`decorate-btn-${index}`}>
             <Sparkles className="h-3 w-3 mr-1" />Schmücken
-            {item.decorations && Object.keys(item.decorations).length > 0 && <span className="ml-1 text-xs bg-purple-200 px-1 rounded">✓</span>}
+            {item.decorations && Object.keys(item.decorations).length > 0 && <span className="ml-1 text-xs bg-[#86154B]/20 px-1 rounded">✓</span>}
           </Button>
         )}
       </div>
@@ -352,7 +352,7 @@ const OrderItemCard = ({
             <div className="flex items-center justify-between mb-3">
               <h4 className="font-semibold text-gray-900 text-sm">Produktspezifikation</h4>
               {item.decorated_number && (
-                <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full flex items-center gap-1">
+                <span className="text-xs bg-[#86154B]/10 text-[#86154B] px-2 py-0.5 rounded-full flex items-center gap-1">
                   <Sparkles className="h-3 w-3" />{item.decoration_name || item.decorated_number}
                 </span>
               )}
