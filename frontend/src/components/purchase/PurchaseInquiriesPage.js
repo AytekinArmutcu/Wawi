@@ -55,6 +55,7 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
           searchTerm={pi.searchTerm} setSearchTerm={pi.setSearchTerm}
           statusFilter={pi.statusFilter} setStatusFilter={pi.setStatusFilter}
           users={pi.users} creatorFilters={pi.creatorFilters} setCreatorFilters={pi.setCreatorFilters}
+          vorgaenge={pi.vorgaenge}
         />
       )}
 
@@ -83,7 +84,7 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
       {/* List */}
       {!pi.showForm && (
         <InquiriesListTable
-          filteredInquiries={pi.filteredInquiries} folders={pi.folders}
+          filteredInquiries={pi.filteredInquiries} vorgaenge={pi.vorgaenge} folders={pi.folders}
           users={pi.users} assignToFolder={pi.assignToFolder}
           navigate={pi.navigate}
         />

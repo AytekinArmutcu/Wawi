@@ -9,7 +9,9 @@ zwei Dinge:
 * **Wann ein Schritt den Vorgaenger mitnimmt.** Nur dort, wo der Vorgaenger
   sonst etwas Falsches behauptet - das Angebot "Bestellt", die AB "Bestaetigt".
 * **Den Vorgangsstand** (Abschnitt unten): wie weit der ganze Vorgang ist,
-  berechnet aus allen Belegen und nirgends gespeichert.
+  berechnet aus allen Belegen und nirgends gespeichert. Die Oberflaeche zeigt
+  ihn an den Belegen, hinter denen es schon weitergegangen ist; der vorderste
+  zeigt seinen eigenen Status (seit 2026-12-01).
 """
 from __future__ import annotations
 
@@ -133,20 +135,18 @@ async def angebote_der_bestellung(db, order: dict) -> list[str]:
 
 #: Die Stufen in ihrer Reihenfolge, mit Anzeigetext. **Die Reihenfolge der
 #: Schluessel ist die Treppe** - die Oberflaeche sortiert danach und faerbt die
-#: Stufen ueber `shared/belegStatus.js` (`VORGANG`). Seit 2026-10-13 ist der
-#: Vorgang dort die Statuspille jedes Belegs; deshalb ist die Treppe vorne feiner
-#: ("Im Einkauf" zwischen den beiden Entwurfsstufen) - eine Anfrage, die seit
-#: zwei Wochen beim Lieferanten liegt, hiess vorher weiter "Angefragt".
-#: "angefragt" und "angebot_in_arbeit" heissen beide "Entwurf" (seit
-#: 2026-10-13): noch nichts ist beim Kunden. Welcher Beleg im Entwurf steht,
-#: sagt die Zeile unter der Pille; sortiert wird weiter ueber den Schluessel.
+#: Stufen ueber `shared/belegStatus.js` (`VORGANG`).
+#:
+#: Seit 2026-12-01 traegt jeder Beleg **eine** Pille: der vorderste Beleg eines
+#: Vorgangs zeigt seinen eigenen Status, die Belege davor zeigen, wohin der
+#: Vorgang weitergegangen ist ("Im Einkauf", "Im Angebot", "In Bestellung" ...).
+#: Die Stufen vorne sagen deshalb nur, **welcher Beleg** der vorderste ist - wie
+#: weit er selbst ist (Entwurf, Versendet, Freigegeben), zeigt sein Status.
 STUFEN = {
     "angefragt": "Entwurf",
     "im_einkauf": "Im Einkauf",
-    "angebot_in_arbeit": "Entwurf",
-    "angeboten": "Angeboten",
-    "freigegeben": "Freigegeben",
-    "bestellt": "Bestellt",
+    "im_angebot": "Im Angebot",
+    "in_bestellung": "In Bestellung",
     "teilgeliefert": "Teilgeliefert",
     "geliefert": "Geliefert",
     "berechnet": "Berechnet",
@@ -160,13 +160,6 @@ STUFEN = {
 #: Ohne Leserecht auf die Buchhaltung endet der Stand vor der Rechnung - dieselbe
 #: Grenze wie beim Reiter "Umsätze" am Kunden.
 NUR_BUCHHALTUNG = ("berechnet", "ueberfaellig", "bezahlt")
-
-#: Einkaufsanfragen, die beim Lieferanten liegen oder schon beantwortet sind:
-#: ``sent`` (der Versand hebt ``draft``/``pending`` darauf, `versand.VERSAND_HEBT`),
-#: ``quoted`` (daraus wurde ein Angebot, `convert-to-quote`) und ``ordered``
-#: (daraus wurden Bestellungen). ``draft`` und ``pending`` (die Vorgabe beim
-#: Anlegen) zaehlen nicht - die Anfrage ist noch nicht raus.
-EINKAUF_UNTERWEGS = ("sent", "quoted", "ordered")
 
 _ANGEBOT_RAUS = ("merged", "rejected", "cancelled")
 _RECHNUNG_RAUS = ("draft", "storniert", "cancelled")
@@ -186,10 +179,12 @@ def vorgangsstand(belege: dict, *, mit_buchhaltung: bool = True) -> str | None:
     * ``positionen``   - Status der Ware fuer den Kunden (`packing_items`)
     * ``rechnungen``   - ``{status, is_storno}``
 
-    Vorne entscheiden die Angebote, der Einkauf nur ohne jedes Angebot: ein
-    Angebot ``sent`` ist "angeboten", auch neben einem Entwurf; nur Entwuerfe
-    sind "angebot_in_arbeit"; sind alle Angebote raus, bleibt es "abgelehnt"
-    bzw. "zusammengefuehrt", auch wenn daneben eine Einkaufsanfrage laeuft.
+    Vorne zaehlt, **welcher Beleg** der vorderste ist, nicht wie weit er ist:
+    eine Bestellung (auch ein Entwurf, nur keine stornierte) ist "in_bestellung";
+    ein aktives Angebot (auch ein Entwurf) oder eine AB "im_angebot"; sind alle
+    Angebote raus, bleibt es "abgelehnt" bzw. "zusammengefuehrt", auch neben
+    einer laufenden Einkaufsanfrage; eine Einkaufsanfrage (auch ein Entwurf,
+    nur keine stornierte) "im_einkauf"; sonst "angefragt".
     """
     if mit_buchhaltung:
         rechnungen = [r for r in belege.get("rechnungen") or []
@@ -208,25 +203,20 @@ def vorgangsstand(belege: dict, *, mit_buchhaltung: bool = True) -> str | None:
     if versendet:
         return "teilgeliefert"
 
-    if any(s in BESTELLT for s in belege.get("bestellungen") or []):
-        return "bestellt"
+    if any(s != "cancelled" for s in belege.get("bestellungen") or []):
+        return "in_bestellung"
 
     angebote = belege.get("angebote") or []
     aktiv = [q for q in angebote
              if q.get("status") not in _ANGEBOT_RAUS and not q.get("merged_into")]
-    if belege.get("abs") or any(q.get("approved") or q.get("status") in ("approved", "ordered")
-                                for q in aktiv):
-        return "freigegeben"
-    if any(q.get("status") == "sent" for q in aktiv):
-        return "angeboten"
-    if aktiv:
-        return "angebot_in_arbeit"
+    if aktiv or belege.get("abs"):
+        return "im_angebot"
     if angebote:
         if all(q.get("merged_into") or q.get("status") == "merged" for q in angebote):
             return "zusammengefuehrt"
         return "abgelehnt"
     einkauf = belege.get("einkaufsanfragen") or []
-    if any(e.get("status") in EINKAUF_UNTERWEGS for e in einkauf):
+    if any(e.get("status") != "cancelled" for e in einkauf):
         return "im_einkauf"
     if belege.get("verkaufsanfragen") or einkauf:
         return "angefragt"
@@ -249,7 +239,7 @@ async def vorgangsstaende(db, projekte, *, mit_buchhaltung: bool = True) -> dict
 
     async for d in db.sales_inquiries.find(filter_, {"_id": 0, "project_number": 1}):
         belege[d["project_number"]]["verkaufsanfragen"].append(1)
-    # Die Einkaufsanfrage mit Status: ob sie schon beim Lieferanten liegt.
+    # Die Einkaufsanfrage mit Status: eine stornierte zaehlt nicht als Einkauf.
     async for d in db.purchase_inquiries.find(filter_, {"_id": 0, "project_number": 1,
                                                         "status": 1}):
         belege[d["project_number"]]["einkaufsanfragen"].append({"status": d.get("status")})

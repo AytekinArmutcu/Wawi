@@ -11,7 +11,9 @@ import { useConfirm } from '../../hooks/useConfirm';
 import { useToast } from '../../hooks/use-toast';
 import { useMitarbeiterAuswahl } from '../shared/useMitarbeiterAuswahl';
 import JahrFilter from '../shared/JahrFilter';
-import { statusLabel, statusSortwert } from '../shared/belegStatus';
+import {
+  anzeigeOptionen, anzeigeWort, statusLabel, statusSortwert,
+} from '../shared/belegStatus';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 import { kuerzelZuNutzer, verkaeuferId, verkaeuferTitel } from '../../utils/vertreterKuerzel';
@@ -155,7 +157,9 @@ const SalesQuotesPage = ({ apiClient }) => {
       || (selectedFolder === 'none' && !quote.folder_id)
       || quote.folder_id === selectedFolder;
     
-    const statusMatch = statusFilter === 'all' || quote.status === statusFilter;
+    // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
+    const statusMatch = statusFilter === 'all'
+      || anzeigeWort(vorgaenge, quote, 'Angebot') === statusFilter;
 
     // „Meine“ = ich bin Verkäufer (CLAUDE.md §5.11), nicht Anleger.
     const creatorMatch = matchesCreatorFilter(creatorFilters, verkaeuferId(quote));
@@ -172,7 +176,7 @@ const SalesQuotesPage = ({ apiClient }) => {
     folder: (q) => folders.find((f) => f.id === q.folder_id)?.name,
     positions: (q) => q.items?.length || 0,
     total: (q) => q.total_amount || 0,
-    status: (q) => statusSortwert(vorgaenge, q),
+    status: (q) => statusSortwert(vorgaenge, q, 'Angebot'),
     creator: (q) => creatorSortName(users, verkaeuferId(q)) || q.seller_name || '',
     running_sheet: (q) => (q.has_running_sheet ? 0 : 1),
     created: (q) => q.created_at,
@@ -527,14 +531,10 @@ const SalesQuotesPage = ({ apiClient }) => {
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
-          <option value="all">Alle Belegstatus</option>
-          <option value="draft">Entwurf</option>
-          <option value="sent">Versendet</option>
-          <option value="accepted">Angenommen</option>
-          <option value="approved">Freigegeben</option>
-          <option value="ordered">Bestellt</option>
-          <option value="rejected">Abgelehnt</option>
-          <option value="merged">Zusammengeführt</option>
+          <option value="all">Alle Status</option>
+          {anzeigeOptionen(quotes, 'Angebot', vorgaenge, statusFilter).map((wort) => (
+            <option key={wort} value={wort}>{wort}</option>
+          ))}
         </select>
         <CreatorFilter
           users={users}

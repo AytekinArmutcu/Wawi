@@ -612,9 +612,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                   <option value="rejected">Abgelehnt</option>
                 </select>
               ) : (
-                <>
-                  <BelegStatus status={quote.status} stufe={vorgaenge[quote.project_number]} projekt={quote.project_number} belegart="Angebot" form="detail" />
-                </>
+                <BelegStatus status={quote.status} stufe={vorgaenge[quote.project_number]} projekt={quote.project_number} belegart="Angebot" form="detail" />
               )}
             </div>
             <div>
