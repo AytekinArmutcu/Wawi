@@ -7,7 +7,7 @@ import { CreatorFilter, matchesCreatorFilter } from '../../shared/CreatorFilter'
 import { kuerzelZuNutzer } from '../../../utils/vertreterKuerzel';
 import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTableSort';
 import { BelegStatus } from '../../shared/BelegStatusFeld';
-import { statusSortwert } from '../../shared/belegStatus';
+import { anzeigeOptionen, anzeigeWort, statusSortwert } from '../../shared/belegStatus';
 import { useVorgaenge } from '../../shared/useVorgaenge';
 
 export const InquiryListView = ({
@@ -29,7 +29,9 @@ export const InquiryListView = ({
     const searchMatch = !searchTerm ||
       inquiry.inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       inquiry.customer_name?.toLowerCase().includes(searchTerm.toLowerCase());
-    const statusMatch = statusFilter === 'all' || inquiry.status === statusFilter;
+    // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
+    const statusMatch = statusFilter === 'all'
+      || anzeigeWort(vorgaenge, inquiry, 'Anfrage') === statusFilter;
     const creatorMatch = matchesCreatorFilter(creatorFilters, inquiry.created_by);
     const folderMatch = selectedFolder === 'all'
       || (selectedFolder === 'none' && !inquiry.folder_id)
@@ -42,7 +44,7 @@ export const InquiryListView = ({
     customer: (i) => i.customer_name,
     folder: (i) => folders.find((f) => f.id === i.folder_id)?.name,
     positions: (i) => i.items?.length || 0,
-    status: (i) => statusSortwert(vorgaenge, i),
+    status: (i) => statusSortwert(vorgaenge, i, 'Anfrage'),
     created: (i) => i.created_at,
     creator: (i) => creatorSortName(users, i.created_by),
   }, 'created', 'desc');
@@ -113,12 +115,10 @@ export const InquiryListView = ({
             data-testid="inquiry-status-filter"
           >
             <option value="all">Alle</option>
-            <option value="draft">Entwurf</option>
-            <option value="sent">Versendet</option>
-            <option value="accepted">Angenommen</option>
-            <option value="rejected">Abgelehnt</option>
-            <option value="in_purchase">Im Einkauf</option>
-            <option value="converted">Konvertiert</option>
+            {/* Die Wörter der Pillen, die in der Liste vorkommen (`belegStatus.anzeigeOptionen`). */}
+            {anzeigeOptionen(inquiries, 'Anfrage', vorgaenge, statusFilter).map((wort) => (
+              <option key={wort} value={wort}>{wort}</option>
+            ))}
           </select>
           <CreatorFilter
             users={users}

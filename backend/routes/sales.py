@@ -1702,7 +1702,7 @@ async def _bestellung_der_ab_bestellt(db, ab: dict) -> str | None:
     (``purchase_order_id`` und ``purchase_order_ids``); gesperrt ist, sobald
     **eine** davon bestellt ist - wie vorher fuer die eine.
 
-    Bestellt heisst wie im Vorgangsstand (`vorgang.BESTELLT`): `ordered`,
+    Bestellt heisst wie beim Angebot (`vorgang.BESTELLT`): `ordered`,
     `delivered`, `completed`; eine in eine Sammelbestellung aufgegangene
     zaehlt mit dem Status der Sammelbestellung (`vorgang.angebot_ist_bestellt`).
     Ein Entwurf, eine stornierte oder eine geloeschte Bestellung sperrt nicht.

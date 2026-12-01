@@ -242,7 +242,7 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`/`hatLaenge` (Meterware ohne Länge, `has_length`; eine eingetragene Länge hält das Feld), `templateVorbelegung`, `neuePosition`, `staffelnBereinigt` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird, samt Staffelmengen | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
 | `masse.js` | `masseText`, `masszahl`, `massFehlt` — „400 x 300 mm“, ohne Länge „Breite 400 mm“, kein Strich als Ersatz; gespiegelt in `utils/format.masse_text` (§7), ohne Importe | alle Maßanzeigen der Positionen, Pickliste, Wareneingang, Produktionsplan, Produktliste, Reiter „Artikel“ |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
-| `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
+| `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` und `belegAnzeige` (eine Pille: eigener Status oder Vorgangsstand), `statusSortwert`, `anzeigeOptionen`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
 | `StaffelmengenFeld.jsx` | Staffelmengen einer Position: Eingabe in Tausend, gespeichert in Stück, erste Zeile = Menge (§5.1b) | `InquiryPositionForm` (Verkaufsanfrage), `purchase-inquiries/InquiryPositionCard` (Einkaufsanfrage) |
 | `preiszeilenErzeugen.js` | `preiszeilenDerPosition` — **die einzige Erzeugung** der Preiszeilen (Material × Druck × Menge) samt Abgleich mit dem Bestand, `variantenLabel`, `staffelMengen`, Texte (`materialText`, `druckText`, `mengenText`); ohne React (§5.4) | `purchase/inquiry/VariantsTable.generateVariants` (Angebotsformular, VA-Vorschau), `variantenZuStaffeln`, Einkaufsanfrage-Karte und -Detailseite |
 | `preiszeilenGruppen.js`, `PreiszeilenTabelle.jsx` | Maske der Preiszeilen: Block je Druck, Zeile je Material (+ Lieferant/Lieferzeit), Mengen als Spalten (`preiszeilenGruppen`), `fehlendeAngaben`/`keineAngeboten` (auch die Pflichtprüfung „Angebot erstellen“), `fehlendHinweis` (Hinweis je Tabellenzeile), Schalter „Anbieten“, Block „Nicht zugeordnete Preiszeilen“; Preisfeld als Prop, dazu Erweiterungen fürs Angebot (`zelleZusatz`, `zeileNachher`, `wochenZusatz`, `lieferantFelder`, `preisTestId`, `hinweisOptionen`, §5.4) | `purchase/inquiry/PurchaseInquiryItemCard` (Anzeige und Bearbeiten), `salesinquiry/SalesInquiryItemCard` (Vorschau, `vorschau`), `sales/quote/QuoteItemCard.QuoteVariantsSection` (Angebot, VK je Zelle) |
@@ -6109,12 +6109,12 @@ Die Farbe sagt, **wie weit** der Vorgang ist, nicht welche Belegart:
 
 | Ton | Farbe | Status |
 |---|---|---|
-| entwurf | grau | Entwurf |
-| offen | gelb | Offen (`pending` heißt **überall** „Offen"), In Prüfung |
+| entwurf | grau | Entwurf (`draft` und `pending` — `pending` heißt **überall** „Entwurf") |
+| offen | gelb | In Prüfung |
 | unterwegs | blau | Versendet, Im Einkauf, Angeboten |
 | zugesagt | hellgrün | Freigegeben, Bestätigt, Angenommen |
 | bestellt | petrol | Bestellt |
-| geliefert | lila | Geliefert, Teilgeliefert |
+| geliefert | lila | Angeliefert (Bestellung `delivered`), Teilgeliefert |
 | erledigt | kräftig grün | Abgeschlossen, Bezahlt, Konvertiert, Geschlossen |
 | zusammengefuehrt | orange | Zusammengeführt |
 | abgebrochen | rot | Abgelehnt, Storniert, Überfällig |
@@ -6128,28 +6128,58 @@ Schnellanlage. Logistik-Status (`offen`, `in_verpackung`, `versendet` der
 Verpackungspositionen, Fracht, Lieferschein) und die Verrechnung der
 Gutschrift haben eigene Schlüssel und sind **nicht** Teil davon.
 
-**Der Vorgangsstand ist seit 2026-10-13 die Pille** in jeder Liste und auf
-jeder Detailseite von Verkaufsanfrage, Angebot, AB, Einkaufsanfrage und
-Bestellung sowie im Projektfenster; der Belegstatus steht klein darunter
-(`shared/BelegStatus.jsx`). Jeder Beleg behält seinen **eigenen** Status; der
-Stand sagt, wie weit der ganze Vorgang unter der Projektnummer ist:
+**Eine Pille je Beleg** (seit 2026-12-01) in jeder Liste und auf jeder
+Detailseite von Verkaufsanfrage, Einkaufsanfrage, Angebot, Bestellung und AB
+(`shared/BelegStatusFeld.jsx`, keine Zeile mehr darunter). Der **vorderste**
+Beleg eines Vorgangs zeigt seinen eigenen Status, die Belege davor zeigen,
+wohin der Vorgang weitergegangen ist. Gespeicherte Status und Statuswechsel
+ändern sich dadurch nicht, nur die Anzeige:
 
-`angefragt` → `im_einkauf` → `angebot_in_arbeit` → angeboten → freigegeben →
-bestellt → teilgeliefert/geliefert → berechnet/überfällig → bezahlt, dazu
-abgelehnt und zusammengeführt. Die Reihenfolge der Schlüssel in
-`vorgang.STUFEN` ist die Treppe, das Frontend sortiert danach.
+| Beleg | solange er der vorderste ist | sobald es weitergeht |
+|---|---|---|
+| Verkaufsanfrage | Entwurf | Im Einkauf → Im Angebot → In Bestellung → … |
+| Einkaufsanfrage | Entwurf, Versendet | Im Angebot → In Bestellung → … |
+| Angebot | Entwurf, Versendet, Freigegeben | In Bestellung → … |
+| Bestellung | Entwurf, Bestellt | Teilgeliefert/Geliefert → … |
+| AB | Entwurf, Versendet, Bestätigt | Teilgeliefert/Geliefert → … |
 
-- **Beide Entwurfsstufen heißen „Entwurf“** (`angefragt` und
-  `angebot_in_arbeit`, gelb; seit 2026-10-13, vorher „Angefragt“ und
-  „Angebot in Arbeit“): noch nichts ist beim Kunden. Welcher Beleg im
-  Entwurf steht, sagt die Zeile unter der Pille; sortiert wird über den
-  Schlüssel, die Stufen bleiben getrennt.
-- **Vorne entscheiden die Angebote.** Ein aktives Angebot `sent` ist
-  „angeboten“, auch neben einem Entwurf; nur Entwürfe sind
-  `angebot_in_arbeit`; sind alle raus, bleibt es „abgelehnt“/„zusammengeführt“.
-- **Der Einkauf zählt nur ohne jedes Angebot:** „Im Einkauf“, sobald eine
-  Einkaufsanfrage `sent`, `quoted` oder `ordered` ist
-  (`vorgang.EINKAUF_UNTERWEGS`); `draft`/`pending` bleiben `angefragt`.
+„…“ = Teilgeliefert/Geliefert → Berechnet/Überfällig → Bezahlt. Die Stufen
+(`vorgang.STUFEN`, Reihenfolge = Treppe): `angefragt` („Entwurf“, grau) →
+`im_einkauf` (gelb) → `im_angebot` (blau) → `in_bestellung` (petrol) →
+teilgeliefert/geliefert → berechnet/überfällig → bezahlt, dazu abgelehnt und
+zusammengeführt.
+
+- **Die Regel steht einmal:** `belegStatus.belegAnzeige(belegart, status, stufe)`.
+  Ein eigener Endstand (abgelehnt, storniert, zusammengeführt) gewinnt immer.
+  Sonst zeigt die Pille die Stufe, wenn deren Ebene (`STUFEN_EBENE`) über dem
+  Rang der Belegart liegt (`BELEGART_RANG`: Anfrage 0, Einkaufsanfrage 1,
+  Angebot 2, Bestellung und AB 3), sonst den eigenen Status. Ohne Status
+  (Projektfenster) die Stufe. Zeigt sie die Stufe, nennt der Tooltip den
+  eigenen Status.
+- **`pending` heißt überall „Entwurf“** (grau, `STATUS.pending`): es kommt
+  nur bei Einkaufsanfrage, Bestellung und AB vor und heißt dort „angelegt,
+  noch nicht raus“ – dasselbe wie `draft`. Pille, Auswahlfelder, Suche,
+  Kundenverlauf und Produkthistorie sagen dasselbe Wort.
+- **Bestellstatus `delivered` heißt „Angeliefert“**: die Ware ist vom
+  Lieferanten bei uns (`purchase._persist_items`). „Geliefert“ ist nur noch
+  die Vorgangsstufe `geliefert` – die Ware ist beim Kunden.
+- Die Status-Auswahlfelder von Einkaufsanfrage und Bestellung ziehen ihre
+  Wörter über `statusOptionen(...)` aus `belegStatus.js`.
+- **Ab wann eine Stufe gilt:** `in_bestellung`, sobald es eine Bestellung gibt,
+  die nicht storniert ist, **auch ein Entwurf** (eine zusammengeführte mit dem
+  Status ihrer Sammelbestellung). `im_angebot`, sobald es ein aktives Angebot
+  (auch ein Entwurf) oder eine AB gibt. Sind alle Angebote raus, bleibt es
+  „abgelehnt“/„zusammengeführt“, auch neben einer laufenden Einkaufsanfrage.
+  `im_einkauf`, sobald es eine nicht stornierte Einkaufsanfrage gibt, **auch
+  `draft`/`pending`**. Sonst `angefragt`.
+- **Filter und Sortierung gehen über das Wort der Pille.** Die Statusfilter der
+  fünf Übersichten bieten „Alle“ plus die Wörter an, die in der geladenen
+  Liste vorkommen (`anzeigeOptionen`); ein gewählter Wert, der nach dem
+  Neuladen fehlt, bleibt als Option stehen. `statusSortwert(vorgaenge, beleg,
+  belegart)` sortiert erst die eigenen Status (Reihenfolge von `STATUS`), dann
+  die Stufen (Treppe), am Ende die Endstände; ohne Pille unten.
+  Die Vorgänge holt je Übersicht **ein** `useVorgaenge` für die ungefilterte
+  Liste (bei den Einkaufsanfragen in `usePurchaseInquiries`).
 
 - **Berechnet, nie gespeichert** (`routes/helpers/vorgang.vorgangsstand`,
   `GET /api/vorgaenge?projekte=…`). Den Stand in jeden Beleg zu schreiben hieße,
@@ -6162,9 +6192,9 @@ abgelehnt und zusammengeführt. Die Reihenfolge der Schlüssel in
   Einkaufsanfrage und Schnellanlage samt Nachbestellen vergeben sie selbst
   (§5.3, „Projektnummer im Einkauf“). Vorher fehlte dort der Vorgangsstand,
   und die Statuspille zeigte nur den Belegstatus.
-- **Woraus:** Anfragen und Angebot über `project_number`; bestellt heißt eine
-  Bestellung in `ordered`/`delivered`/`completed` (eine zusammengeführte zählt
-  mit dem Status ihrer Sammelbestellung); geliefert über die
+- **Woraus:** Anfragen, Angebote, Bestellungen und AB über `project_number`
+  (eine zusammengeführte Bestellung zählt mit dem Status ihrer
+  Sammelbestellung); geliefert über die
   Verpackungspositionen der AB und Bestellungen — Lagerware und leere Hüllen
   eines Splits zählen nicht; Rechnungen über `sales_quote_id`/`order_confirmation_id`,
   ohne Entwurf, Storno und Stornobeleg.

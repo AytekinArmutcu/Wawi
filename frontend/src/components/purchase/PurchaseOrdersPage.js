@@ -9,7 +9,9 @@ import { CreatorFilter, matchesCreatorFilter } from '../shared/CreatorFilter';
 import { useCreatorFilters } from '../shared/useCreatorFilters';
 import { useTableSort, SortableTh, creatorSortName } from '../shared/useTableSort';
 import JahrFilter from '../shared/JahrFilter';
-import { statusLabel, statusSortwert } from '../shared/belegStatus';
+import {
+  anzeigeOptionen, anzeigeWort, statusLabel, statusSortwert,
+} from '../shared/belegStatus';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 import { kuerzelZuNutzer, nutzerTitel } from '../../utils/vertreterKuerzel';
@@ -168,7 +170,9 @@ const PurchaseOrdersPage = ({ apiClient }) => {
       || (selectedFolder === 'none' && !order.folder_id)
       || order.folder_id === selectedFolder;
     
-    const statusMatch = statusFilter === 'all' || order.status === statusFilter;
+    // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
+    const statusMatch = statusFilter === 'all'
+      || anzeigeWort(vorgaenge, order, 'Bestellung') === statusFilter;
 
     const creatorMatch = matchesCreatorFilter(creatorFilters, order.created_by);
 
@@ -184,7 +188,7 @@ const PurchaseOrdersPage = ({ apiClient }) => {
     folder: (o) => folders.find((f) => f.id === o.folder_id)?.name,
     positions: (o) => o.items?.length || 0,
     total: (o) => o.total_amount || 0,
-    status: (o) => statusSortwert(vorgaenge, o),
+    status: (o) => statusSortwert(vorgaenge, o, 'Bestellung'),
     created: (o) => o.created_at,
     creator: (o) => creatorSortName(users, o.created_by),
   }, 'created', 'desc');
@@ -303,12 +307,10 @@ const PurchaseOrdersPage = ({ apiClient }) => {
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
-          <option value="all">Alle Belegstatus</option>
-          <option value="pending">Offen</option>
-          <option value="ordered">Bestellt</option>
-          <option value="delivered">Geliefert</option>
-          <option value="completed">Abgeschlossen</option>
-          <option value="merged">Zusammengeführt</option>
+          <option value="all">Alle Status</option>
+          {anzeigeOptionen(orders, 'Bestellung', vorgaenge, statusFilter).map((wort) => (
+            <option key={wort} value={wort}>{wort}</option>
+          ))}
         </select>
         <CreatorFilter
           users={users}

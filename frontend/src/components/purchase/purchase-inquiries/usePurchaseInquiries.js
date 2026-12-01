@@ -6,6 +6,8 @@ import { meldeUnlesbare } from '../../../utils/unreadableNotice';
 import { validierungstext } from '../../../utils/apiClient';
 import { ladefehler } from '../../../utils/ladefehler';
 import { matchesCreatorFilter } from '../../shared/CreatorFilter';
+import { anzeigeWort } from '../../shared/belegStatus';
+import { useVorgaenge } from '../../shared/useVorgaenge';
 import { useCreatorFilters } from '../../shared/useCreatorFilters';
 import { useMitarbeiterAuswahl } from '../../shared/useMitarbeiterAuswahl';
 import { positionenZumSpeichern, staffelnFuersFormular } from './positionenZumSpeichern';
@@ -390,10 +392,15 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   };
 
   // Derived
+  // Vorgangsstand für die **ungefilterte** Liste - ein Aufruf je Übersicht;
+  // Filter, Optionen und Tabelle nehmen dieselbe Karte.
+  const vorgaenge = useVorgaenge(inquiries.map((i) => i.project_number));
   const filteredInquiries = inquiries.filter(i => {
     const folderMatch = selectedFolder === 'all' ? true : selectedFolder === 'none' ? !i.folder_id : i.folder_id === selectedFolder;
     const searchMatch = !searchTerm || i.inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase()) || i.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) || i.sales_inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase());
-    const statusMatch = statusFilter === 'all' || i.status === statusFilter;
+    // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
+    const statusMatch = statusFilter === 'all'
+      || anzeigeWort(vorgaenge, i, 'Einkaufsanfrage') === statusFilter;
     const creatorMatch = matchesCreatorFilter(creatorFilters, i.created_by);
     return folderMatch && searchMatch && statusMatch && creatorMatch;
   });
@@ -414,7 +421,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     showArticleDropdown, setShowArticleDropdown,
     showVariantDropdown, setShowVariantDropdown,
     schliesseAlleListen,
-    filteredInquiries,
+    filteredInquiries, vorgaenge,
     createFolder, deleteFolder, assignToFolder,
     addPosition, removePosition, updatePosition, updatePositionFields,
     selectArticle, selectVariant,

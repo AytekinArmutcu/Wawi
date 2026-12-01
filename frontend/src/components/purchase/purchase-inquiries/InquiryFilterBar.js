@@ -2,11 +2,12 @@ import React from 'react';
 import { X } from 'lucide-react';
 import { Input } from '../../ui/input';
 import { CreatorFilter } from '../../shared/CreatorFilter';
+import { anzeigeOptionen } from '../../shared/belegStatus';
 
 const InquiryFilterBar = ({
   inquiries, folders, selectedFolder, setSelectedFolder, deleteFolder,
   searchTerm, setSearchTerm, statusFilter, setStatusFilter,
-  users, creatorFilters, setCreatorFilters
+  users, creatorFilters, setCreatorFilters, vorgaenge = {},
 }) => (
   <>
     {/* Folder Filter */}
@@ -38,12 +39,10 @@ const InquiryFilterBar = ({
       </div>
       <select className="border rounded px-3 py-2 w-40" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
         <option value="all">Alle</option>
-        <option value="pending">Offen</option>
-        <option value="sent">Versendet</option>
-        <option value="quoted">Angeboten</option>
-        <option value="ordered">Bestellt</option>
-        <option value="completed">Abgeschlossen</option>
-        <option value="cancelled">Storniert</option>
+        {/* Die Wörter der Pillen, die in der Liste vorkommen (`belegStatus.anzeigeOptionen`). */}
+        {anzeigeOptionen(inquiries, 'Einkaufsanfrage', vorgaenge, statusFilter).map((wort) => (
+          <option key={wort} value={wort}>{wort}</option>
+        ))}
       </select>
       <CreatorFilter
         users={users}
