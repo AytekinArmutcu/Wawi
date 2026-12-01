@@ -207,6 +207,15 @@ def login_sperren_aufheben(account: str) -> None:
 #: Konto.
 password_change_limiter = SlidingWindowLimiter(LOGIN_MAX_FAILURES_ACCOUNT, LOGIN_WINDOW_SECONDS)
 
+#: **Testmail ueber das eigene Postfach** (``POST /auth/smtp/test``, seit
+#: 2026-12-01), je Nutzer-ID: 5 Versuche in 10 Minuten. Jeder Versuch meldet
+#: sich am fremden Mailserver an - ungebremst liesse sich darueber ein
+#: Passwort durchprobieren oder das Postfach sperren. Gezaehlt wird jeder
+#: Versuch, auch ein gelungener.
+SMTP_TEST_MAX = 5
+SMTP_TEST_FENSTER_SEKUNDEN = 10 * 60
+smtp_test_limiter = SlidingWindowLimiter(SMTP_TEST_MAX, SMTP_TEST_FENSTER_SEKUNDEN)
+
 
 def _vertraue_forwarded() -> bool:
     return (os.environ.get("TRUST_FORWARDED_FOR") or "").strip().lower() in ("1", "true", "ja", "yes")

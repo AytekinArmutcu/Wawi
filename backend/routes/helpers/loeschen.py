@@ -545,7 +545,10 @@ async def loesche_mitarbeiter(db, user: dict) -> dict:
     # kennt der Satz den Namen nicht mehr.
     for sammlung, anzahl in (await namen_im_freitext(db, user)).items():
         bereinigt[sammlung] = bereinigt.get(sammlung, 0) + anzahl
-    await db.users.update_one({"id": user["id"]}, {"$set": mitarbeiter_pseudonym(user)})
+    # Die Zugangsdaten seines eigenen Postfachs gehen ganz (CLAUDE.md 5.9a):
+    # Benutzername, Absenderadresse und das verschluesselte Passwort.
+    await db.users.update_one({"id": user["id"]}, {"$set": mitarbeiter_pseudonym(user),
+                                                   "$unset": {"smtp": ""}})
     return {
         "bereinigt": bereinigt,
         "art": "pseudonymisiert",

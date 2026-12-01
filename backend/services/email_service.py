@@ -555,11 +555,23 @@ class EmailService:
                 und Antwortadresse des versendenden Mitarbeiters. Jeder
                 Versender unter ``routes/`` gibt ihn mit
                 (`helpers/versand.absender_des_nutzers`); ohne ihn gilt der
-                alte Kopf aus Firmenname und Versandadresse.
-        
+                alte Kopf aus Firmenname und Versandadresse. Traegt er einen
+                SMTP-Zugang (``absender.smtp``), geht die Mail ueber
+                `services.smtp_versand` statt ueber Resend.
+
         Returns:
             dict with success status and message/error
         """
+        # Eigenes Postfach (Weg SMTP, seit 2026-12-01, CLAUDE.md 5.9a): traegt
+        # der Absender einen Zugang, geht die Mail **nur** dort hinaus. Kein
+        # stiller Rueckfall auf Resend - auch nicht, wenn SMTP scheitert.
+        if absender is not None and getattr(absender, "smtp", None) is not None:
+            from services import smtp_versand
+            return await smtp_versand.senden(
+                absender=absender, to=to, subject=subject, html_content=html_content,
+                attachments=attachments, cc=cc, bcc=bcc,
+                inline_attachments=inline_attachments)
+
         if not self.api_key:
             # `reason` ist die maschinenlesbare Unterscheidung fuer den
             # Aufrufer (AUDIT.md #16): fehlende Einrichtung ist etwas anderes

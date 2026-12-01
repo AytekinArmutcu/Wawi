@@ -93,6 +93,9 @@ services:
       # Weg B des Absenders (CLAUDE.md 5.9a): Domains, von denen Mitarbeiter
       # mit eigener Adresse versenden. Im Dev-Stack leer.
       - MAIL_FROM_DOMAINS=${MAIL_FROM_DOMAINS:-}
+      # Eigenes Postfach der Mitarbeiter (SMTP, CLAUDE.md 5.9a): Schluessel fuer
+      # die gespeicherten Postfach-Passwoerter. Leer = Funktion aus.
+      - SMTP_SECRET_KEY=${SMTP_SECRET_KEY:-}
       - PYTHONPATH=/app
     volumes:
       - ./backend:/app

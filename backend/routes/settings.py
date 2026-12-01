@@ -74,6 +74,12 @@ async def update_company_settings(settings_data: CompanySettingsCreate, current_
     
     if existing:
         update_data = settings_data.dict()
+        # Der Mailserver fuer das eigene Postfach (CLAUDE.md 5.9a) bleibt
+        # stehen, wenn der Rumpf ``smtp_host`` gar nicht nennt - sonst loeschte
+        # jeder aeltere Aufrufer ihn beim Speichern der uebrigen Firmendaten.
+        if "smtp_host" not in settings_data.model_fields_set:
+            update_data.pop("smtp_host", None)
+            update_data.pop("smtp_port", None)
         update_data["updated_at"] = datetime.now(timezone.utc)
         
         await db.company_settings.update_one({"id": existing["id"]}, {"$set": update_data})

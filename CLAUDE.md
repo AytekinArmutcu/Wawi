@@ -33,7 +33,7 @@ Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
 | Frontend     | React 19, React Router 7, **Vite 8** (seit 2026-09-25, vorher CRA + CRACO), Tailwind CSS 3, **shadcn/ui** (Radix), lucide-react, axios, sonner (Toasts), DOMPurify |
 | Backend      | **FastAPI** 0.141 / Starlette 1.7 (Python 3.11), Pydantic v2, uvicorn |
 | Datenbank    | **MongoDB 8** via `motor` 3.7 / `pymongo` 4.18 (async) — kein ODM, rohe Collections |
-| Auth         | JWT (PyJWT, **HS256**) + bcrypt — deshalb braucht es kein `cryptography` |
+| Auth         | JWT (PyJWT, **HS256**) + bcrypt (dafür kein `cryptography`); `cryptography` (Fernet) nur für das Passwort des eigenen Postfachs (§5.9a) |
 | PDF          | **WeasyPrint** 70 (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML) |
 | E-Mail       | **Resend** API |
 | E-Rechnung   | **ZUGFeRD 2.0 BASIC** (Factur-X 1.0) via `lxml` — XRechnung entfernt (reiner B2B-Betrieb; `EInvoiceFormat.XRECHNUNG` in `models/enums.py` ist ein toter Rest) |
@@ -4819,6 +4819,54 @@ von der Abweichungs-Mail nie gesetzt).
   Einkaufssignatur) – bei Einkauf und Rechnung liegen Absender (Mitarbeiter)
   und Signatur (Abteilung/Firma) damit auseinander.
 
+**Eigenes Postfach (SMTP)** (seit 2026-12-01, `services/smtp_versand.py`,
+`routes/helpers/postfach.py`, Endpunkte `/auth/smtp` in `routes/auth.py`).
+Ein Mitarbeiter hinterlegt im Profil die Zugangsdaten seines Postfachs; dann
+gehen **alle** seine Belegmails (die sechs Versender) per SMTP von dort statt
+über Resend.
+
+- **Drei Teile müssen zusammenkommen**, sonst gilt Weg A/B wie bisher:
+  Schlüssel `SMTP_SECRET_KEY` (§8), Mailserver in den Firmendaten
+  (`smtp_host`, `smtp_port`, setzt der Admin) und vollständige Zugangsdaten am
+  Nutzer. Entschieden wird allein in `versand.absender_des_nutzers`: dann
+  `weg = "SMTP"`, `from` und `reply_to` = Absenderadresse des Postfachs,
+  Anzeigename wie bei Weg A/B, `absender.smtp` trägt den Zugang
+  (`services.absender.SmtpZugang`, Passwortfeld ohne `repr`).
+- **Port nur 465 (SSL/TLS) oder 587 (STARTTLS, Pflicht)**, Vorgabe 587;
+  Host nur als Hostname (`models/settings.pruefe_smtp_host`). Zertifikat wird
+  geprüft, 30 s Zeitlimit. Ein `PUT /company-settings` ohne `smtp_host` im
+  Rumpf lässt den Mailserver stehen.
+- **Am Nutzer unter `smtp`**: `username`, `password_enc` (Fernet,
+  `utils/geheimnis.py`, Schlüssel = SHA-256 aus `SMTP_SECRET_KEY`),
+  `from_address` (leer = Adresse des Zugangs), `bcc_self`, `updated_at`,
+  `verified_at`. **In keinem Modell** (`User`, `UserUpdate`): kein
+  `response_model` gibt es aus, `PUT /users/{id}` setzt es nicht. Auskunft
+  ohne `password_enc` (`IMMER_OHNE`, Projektion am Zugang), Pseudonymisieren
+  entfernt `smtp` ganz.
+- **Endpunkte, nur der eigene Zugang:** `GET /auth/smtp` (Stand, nie ein
+  Passwort), `PUT /auth/smtp` (Passwort beim ersten Mal Pflicht, danach leer =
+  unverändert; Änderung an Benutzer, Passwort oder Absender leert
+  `verified_at`; 503 ohne Schlüssel oder Mailserver), `DELETE /auth/smtp`,
+  `POST /auth/smtp/test` (eine Testmail **nur an die eigene Absenderadresse**,
+  setzt `verified_at`; 502 mit Meldung; 5 Versuche in 10 Minuten,
+  `rate_limit.smtp_test_limiter`).
+- **Kein Rückfall auf Resend**, wenn SMTP scheitert: die Meldung
+  (`smtp_versand.meldung_fuer`, z. B. „Anmeldung abgelehnt … App-Passwort“)
+  kommt über `assert_mail_versendet` als 502 beim Nutzer an.
+  `Versandschutz` lässt einen SMTP-Nutzer ohne `RESEND_API_KEY` durch, die
+  Bremse je Nutzer gilt für beide Wege.
+- **Teilablehnung = keine Mail**: Umschlag einzeln (`MAIL FROM`/`RCPT TO`),
+  lehnt der Server einen Empfänger ab, folgt `RSET` statt `DATA`. Bcc und
+  „Kopie an mich“ nur im Umschlag, nie im Kopf.
+- **Protokoll:** `versandweg` (`"smtp"`/`"resend"`) am Eintrag, vom Zugang
+  sonst nur die Adresse (`sender_address`). Ins Log nie Passwort, nie volle
+  Adressen.
+- **Schlüssel weg oder gewechselt** ⇒ gespeicherte Passwörter unlesbar;
+  `GET` meldet `passwort_lesbar: false`, Versand und Test sagen „Passwort im
+  Profil neu eintragen“. Kein 500.
+- Tests: `tests/test_eigenes_postfach.py` (smtplib und Resend als Attrappe,
+  Endpunkte in-process und gegen die API, keine Verbindung).
+
 **Jeder gelungene Versand steht in `sent_emails`** — Empfänger, Herkunft,
 Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
 
@@ -7101,6 +7149,7 @@ cd frontend && yarn install && yarn start   # Vite-Dev-Server, Port 3000
 | `LOGIN_MAX_FAILURES_ACCOUNT`, `LOGIN_MAX_FAILURES_IP`, `LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL`, `LOGIN_FAILURE_WINDOW_SECONDS` | backend | Login-Bremse, Defaults 10 (Konto+IP) / 50 (IP) / 100 (Konto) / 900 (§5.8) |
 | `MAIL_MAX_PER_USER`, `MAIL_WINDOW_SECONDS` | backend | Versandbremse je Nutzer, Defaults 30 / 600 (§5.9a) |
 | `SENT_EMAILS_AUFBEWAHRUNG_TAGE` | backend | Aufbewahrung des Versandprotokolls in Tagen; leer = unbegrenzt (§5.9a) |
+| `SMTP_SECRET_KEY` | backend | Schlüssel für die Passwörter des eigenen Postfachs (§5.9a), mindestens 32 Zeichen (`openssl rand -hex 32`); leer = Versand über das eigene Postfach aus. Gewechselt oder verloren: alle tragen ihr Postfach-Passwort neu ein |
 | `API_DOCS` | backend | `1` schaltet `/docs`, `/redoc`, `/openapi.json` ein; ohne sind sie aus (AUDIT.md #105). Der Dev-Stack setzt es, der Server-Stack nicht, ein nativer Start braucht es selbst |
 | `TRUST_FORWARDED_FOR` | backend | nur für einen Proxy vor einem uvicorn **ohne** `--proxy-headers`; sonst leer lassen (§5.8) |
 | `REACT_APP_BACKEND_URL` | frontend (Build-Arg) | leer ⇒ relatives `/api`; nur in `utils/apiClient.js` und `utils/downloadFile.js` gelesen |
