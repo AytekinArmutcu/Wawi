@@ -104,6 +104,9 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const [variantSearchTerms, setVariantSearchTerms] = useState({});
   const [showArticleDropdown, setShowArticleDropdown] = useState({});
   const [showVariantDropdown, setShowVariantDropdown] = useState({});
+  // Höchstens eine Suchliste offen, über alle Positionen: wer ein Suchfeld
+  // betritt, schließt zuerst alle (wie useSalesInquiries.schliesseAlleListen).
+  const schliesseAlleListen = () => { setShowArticleDropdown({}); setShowVariantDropdown({}); };
 
   useEffect(() => {
     fetchData();
@@ -112,7 +115,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     if (editId) loadInquiryForEdit(editId);
     const stockArticleId = params.get('stock_article');
     if (stockArticleId) loadStockArticleForReorder(stockArticleId);
-    const handleClickOutside = () => { setShowArticleDropdown({}); setShowVariantDropdown({}); };
+    const handleClickOutside = () => schliesseAlleListen();
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
   }, [location.search]);
@@ -410,6 +413,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown,
     showVariantDropdown, setShowVariantDropdown,
+    schliesseAlleListen,
     filteredInquiries,
     createFolder, deleteFolder, assignToFolder,
     addPosition, removePosition, updatePosition, updatePositionFields,
