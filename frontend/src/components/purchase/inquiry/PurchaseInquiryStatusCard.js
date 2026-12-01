@@ -1,6 +1,10 @@
 import React from 'react';
 import { BelegStatus } from '../../shared/BelegStatusFeld';
 import { useVorgaenge } from '../../shared/useVorgaenge';
+import { statusOptionen } from '../../shared/belegStatus';
+
+// Wörter aus `shared/belegStatus.js`, damit das Auswahlfeld wie die Pille spricht.
+const STATUS_AUSWAHL = statusOptionen(['pending', 'ordered', 'completed', 'cancelled']);
 
 const PurchaseInquiryStatusCard = ({ purchaseInquiry, editing, editForm, setEditForm, displayItemsCount }) => {
   const vorgaenge = useVorgaenge([purchaseInquiry.project_number], purchaseInquiry.status);
@@ -17,10 +21,9 @@ const PurchaseInquiryStatusCard = ({ purchaseInquiry, editing, editForm, setEdit
               onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
               data-testid="status-select"
             >
-              <option value="pending">Offen</option>
-              <option value="ordered">Bestellt</option>
-              <option value="completed">Abgeschlossen</option>
-              <option value="cancelled">Storniert</option>
+              {STATUS_AUSWAHL.map(({ value, label }) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
             </select>
           ) : (
             <BelegStatus status={purchaseInquiry.status} stufe={vorgaenge[purchaseInquiry.project_number]} projekt={purchaseInquiry.project_number} belegart="Einkaufsanfrage" form="detail" />

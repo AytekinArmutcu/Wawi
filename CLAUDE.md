@@ -6109,12 +6109,12 @@ Die Farbe sagt, **wie weit** der Vorgang ist, nicht welche Belegart:
 
 | Ton | Farbe | Status |
 |---|---|---|
-| entwurf | grau | Entwurf |
-| offen | gelb | Offen (`pending` heißt **überall** „Offen"), In Prüfung |
+| entwurf | grau | Entwurf (`draft` und `pending` — `pending` heißt **überall** „Entwurf") |
+| offen | gelb | In Prüfung |
 | unterwegs | blau | Versendet, Im Einkauf, Angeboten |
 | zugesagt | hellgrün | Freigegeben, Bestätigt, Angenommen |
 | bestellt | petrol | Bestellt |
-| geliefert | lila | Geliefert, Teilgeliefert |
+| geliefert | lila | Angeliefert (Bestellung `delivered`), Teilgeliefert |
 | erledigt | kräftig grün | Abgeschlossen, Bezahlt, Konvertiert, Geschlossen |
 | zusammengefuehrt | orange | Zusammengeführt |
 | abgebrochen | rot | Abgelehnt, Storniert, Überfällig |
@@ -6156,9 +6156,15 @@ zusammengeführt.
   Angebot 2, Bestellung und AB 3), sonst den eigenen Status. Ohne Status
   (Projektfenster) die Stufe. Zeigt sie die Stufe, nennt der Tooltip den
   eigenen Status.
-- **`pending` heißt in der Pille „Entwurf“** (grau): eine frisch angelegte
-  Einkaufsanfrage steht auf `pending`. `STATUS.pending` bleibt „Offen“, alle
-  anderen Anzeigen (StatusBadge, Rechnungen …) ändern sich nicht.
+- **`pending` heißt überall „Entwurf“** (grau, `STATUS.pending`): es kommt
+  nur bei Einkaufsanfrage, Bestellung und AB vor und heißt dort „angelegt,
+  noch nicht raus“ – dasselbe wie `draft`. Pille, Auswahlfelder, Suche,
+  Kundenverlauf und Produkthistorie sagen dasselbe Wort.
+- **Bestellstatus `delivered` heißt „Angeliefert“**: die Ware ist vom
+  Lieferanten bei uns (`purchase._persist_items`). „Geliefert“ ist nur noch
+  die Vorgangsstufe `geliefert` – die Ware ist beim Kunden.
+- Die Status-Auswahlfelder von Einkaufsanfrage und Bestellung ziehen ihre
+  Wörter über `statusOptionen(...)` aus `belegStatus.js`.
 - **Ab wann eine Stufe gilt:** `in_bestellung`, sobald es eine Bestellung gibt,
   die nicht storniert ist, **auch ein Entwurf** (eine zusammengeführte mit dem
   Status ihrer Sammelbestellung). `im_angebot`, sobald es ein aktives Angebot

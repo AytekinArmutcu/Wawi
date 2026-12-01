@@ -1,5 +1,9 @@
 import React from 'react';
 import { BelegStatus } from '../../shared/BelegStatusFeld';
+import { statusOptionen } from '../../shared/belegStatus';
+
+// Wörter aus `shared/belegStatus.js`, damit das Auswahlfeld wie die Pille spricht.
+const STATUS_AUSWAHL = statusOptionen(['pending', 'ordered', 'delivered', 'completed']);
 
 const euro = (wert) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(wert || 0);
 
@@ -20,10 +24,9 @@ const OrderDetailsCard = ({ order, editing, editForm, setEditForm, vorgang }) =>
                   value={editForm.status}
                   onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
                 >
-                  <option value="pending">Offen</option>
-                  <option value="ordered">Bestellt</option>
-                  <option value="delivered">Geliefert</option>
-                  <option value="completed">Abgeschlossen</option>
+                  {STATUS_AUSWAHL.map(({ value, label }) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
                 </select>
               ) : (
                 <BelegStatus status={order.status} stufe={vorgang} projekt={order.project_number} belegart="Bestellung" form="detail" />

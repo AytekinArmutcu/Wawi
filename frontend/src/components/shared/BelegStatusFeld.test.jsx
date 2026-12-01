@@ -38,6 +38,18 @@ describe('BelegStatus', () => {
     expect(pille.className).toContain(TON.entwurf);
   });
 
+  it('Bestellung delivered: „Angeliefert", beim Kunden die Stufe „Geliefert"', () => {
+    const { unmount } = render(
+      <BelegStatus status="delivered" stufe="in_bestellung" belegart="Bestellung" />,
+    );
+    expect(screen.getByTestId('status-badge').textContent).toBe('Angeliefert');
+    unmount();
+    render(<BelegStatus status="delivered" stufe="geliefert" belegart="Bestellung" projekt="PRJ-3" />);
+    const pille = screen.getByTestId('vorgang-badge');
+    expect(pille.textContent).toBe('Geliefert');
+    expect(pille.title).toContain('dieser Beleg: Bestellung Angeliefert');
+  });
+
   it('ohne Stufe: Pille zeigt den Belegstatus, ohne Projekt kein Tooltip', () => {
     render(<BelegStatus status="approved" belegart="Angebot" />);
     const pille = screen.getByTestId('status-badge');

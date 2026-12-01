@@ -38,11 +38,13 @@ export const TON = {
 
 /**
  * Status -> [Wort, Ton]. Die Schlüssel sind die Werte aus der Datenbank;
- * dieselben gelten für alle Belegarten. „pending" heißt überall „Offen".
+ * dieselben gelten für alle Belegarten. „pending" heißt überall „Entwurf":
+ * es kommt nur bei Einkaufsanfrage, Bestellung und AB vor und heißt dort
+ * „angelegt, noch nicht raus" - dasselbe wie `draft` (seit 2026-12-01).
  */
 export const STATUS = {
   draft: ['Entwurf', 'entwurf'],
-  pending: ['Offen', 'offen'],
+  pending: ['Entwurf', 'entwurf'],
   in_review: ['In Prüfung', 'offen'],
   sent: ['Versendet', 'unterwegs'],
   // Gelb wie die Vorgangsstufe „Im Einkauf": wartet bei uns im Einkauf.
@@ -53,7 +55,9 @@ export const STATUS = {
   confirmed: ['Bestätigt', 'zugesagt'],
   ordered: ['Bestellt', 'bestellt'],
   partially_delivered: ['Teilgeliefert', 'geliefert'],
-  delivered: ['Geliefert', 'geliefert'],
+  // Nur bei der Bestellung: die Ware ist vom Lieferanten bei uns angekommen.
+  // „Geliefert" ist die Vorgangsstufe - die Ware ist beim Kunden.
+  delivered: ['Angeliefert', 'geliefert'],
   completed: ['Abgeschlossen', 'erledigt'],
   converted: ['Konvertiert', 'erledigt'],
   closed: ['Geschlossen', 'erledigt'],
@@ -152,9 +156,6 @@ export const STUFEN_EBENE = {
 /** Eigene Endstände: sie gewinnen immer, auch gegen einen weiteren Vorgang. */
 const ENDSTAENDE = ['rejected', 'cancelled', 'storniert', 'merged'];
 
-/** Der eigene Status in der Pille: `pending` steht dort wie `draft` als „Entwurf". */
-const pillenStatus = (status) => (status === 'pending' ? 'draft' : status);
-
 /**
  * Was die Pille eines Belegs zeigt - **die einzige Stelle der Regel**.
  *
@@ -162,9 +163,8 @@ const pillenStatus = (status) => (status === 'pending' ? 'draft' : status);
  * 2. Ein eigener Endstand (abgelehnt, storniert, zusammengeführt) gewinnt immer.
  * 3. Liegt die Stufe über der Belegart (`STUFEN_EBENE` > `BELEGART_RANG`), ist
  *    der Vorgang weiter als dieser Beleg: Wort und Farbe der Stufe.
- * 4. Sonst der eigene Status; `pending` dabei als „Entwurf" (eine frisch
- *    angelegte Einkaufsanfrage steht auf `pending`). `STATUS.pending` bleibt
- *    „Offen" - nur diese Pille sagt „Entwurf".
+ * 4. Sonst der eigene Status (`pending` heißt wie `draft` „Entwurf", siehe
+ *    `STATUS`).
  * 5. Ohne Status (Projektfenster): die Stufe.
  *
  * Eine unbekannte Belegart oder Stufe zeigt den eigenen Status.
@@ -178,9 +178,8 @@ export function belegAnzeige(belegart, status, stufe) {
     label: vorgangLabel(stufe), klasse: vorgangKlasse(stufe), vomVorgang: true, schluessel: stufe,
   });
   if (!status) return vomVorgang();
-  const eigen = pillenStatus(status);
   const eigener = {
-    label: statusLabel(eigen), klasse: statusKlasse(eigen), vomVorgang: false, schluessel: eigen,
+    label: statusLabel(status), klasse: statusKlasse(status), vomVorgang: false, schluessel: status,
   };
   if (ENDSTAENDE.includes(status) || !stufe) return eigener;
   const rang = BELEGART_RANG[belegart];

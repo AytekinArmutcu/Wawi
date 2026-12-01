@@ -21,8 +21,15 @@ describe('belegStatus', () => {
     }
   });
 
-  it('pending heißt überall „Offen"', () => {
-    expect(statusLabel('pending')).toBe('Offen');
+  it('pending heißt überall „Entwurf" (grau wie draft)', () => {
+    expect(statusLabel('pending')).toBe('Entwurf');
+    expect(statusKlasse('pending')).toBe(statusKlasse('draft'));
+  });
+
+  it('delivered (Bestellung) heißt „Angeliefert", „Geliefert" bleibt die Vorgangsstufe', () => {
+    expect(statusLabel('delivered')).toBe('Angeliefert');
+    expect(statusKlasse('delivered')).toBe(TON.geliefert);
+    expect(vorgangLabel('geliefert')).toBe('Geliefert');
   });
 
   it('derselbe Fortschritt hat dieselbe Farbe', () => {
@@ -42,7 +49,7 @@ describe('belegStatus', () => {
 
   it('Auswahllisten nehmen dieselben Wörter', () => {
     expect(statusOptionen(['pending', 'ordered'])).toEqual([
-      { value: 'pending', label: 'Offen' }, { value: 'ordered', label: 'Bestellt' },
+      { value: 'pending', label: 'Entwurf' }, { value: 'ordered', label: 'Bestellt' },
     ]);
   });
 });
@@ -111,6 +118,9 @@ describe('belegAnzeige', () => {
     ['Bestellung', 'ordered', 'in_bestellung', 'Bestellt', false],
     ['Bestellung', 'ordered', 'geliefert', 'Geliefert', true],
     ['Bestellung', 'ordered', 'teilgeliefert', 'Teilgeliefert', true],
+    // Angeliefert = vom Lieferanten bei uns; Geliefert = beim Kunden (Stufe).
+    ['Bestellung', 'delivered', 'in_bestellung', 'Angeliefert', false],
+    ['Bestellung', 'delivered', 'geliefert', 'Geliefert', true],
     ['AB', 'confirmed', 'in_bestellung', 'Bestätigt', false],
     ['AB', 'sent', 'im_angebot', 'Versendet', false],
     ['AB', 'confirmed', 'bezahlt', 'Bezahlt', true],
@@ -134,13 +144,12 @@ describe('belegAnzeige', () => {
     const anzeige = belegAnzeige(belegart, status, stufe);
     expect(anzeige.label).toBe(wort);
     expect(anzeige.vomVorgang).toBe(vomVorgang);
-    expect(anzeige.klasse).toBe(vomVorgang ? vorgangKlasse(stufe) : statusKlasse(
-      status === 'pending' ? 'draft' : status));
+    expect(anzeige.klasse).toBe(vomVorgang ? vorgangKlasse(stufe) : statusKlasse(status));
   });
 
-  it('pending ist nur in der Pille „Entwurf" (grau), sonst weiter „Offen"', () => {
+  it('pending steht in der Pille wie überall als „Entwurf" (grau)', () => {
     expect(belegAnzeige('Einkaufsanfrage', 'pending', null).klasse).toBe(TON.entwurf);
-    expect(statusLabel('pending')).toBe('Offen');
+    expect(belegAnzeige('Einkaufsanfrage', 'pending', null).label).toBe(statusLabel('pending'));
   });
 
   it('ohne Status zeigt sie die Stufe (Projektfenster), ohne beides nichts', () => {
@@ -218,6 +227,17 @@ describe('anzeigeOptionen', () => {
     expect(anzeigeOptionen(BELEGE, 'Angebot', VORGAENGE)).toEqual(
       ['Entwurf', 'Versendet', 'In Bestellung', 'Abgelehnt'],
     );
+  });
+
+  it('draft und pending ergeben ein „Entwurf" und stehen nebeneinander', () => {
+    const belege = [
+      { status: 'ordered' }, { status: 'pending' }, { status: 'delivered' }, { status: 'draft' },
+    ];
+    expect(anzeigeOptionen(belege, 'Bestellung', {})).toEqual(['Entwurf', 'Bestellt', 'Angeliefert']);
+    const [draft, pending, ordered] = ['draft', 'pending', 'ordered']
+      .map((status) => statusSortwert({}, { status }, 'Bestellung')[0]);
+    expect(pending - draft).toBe(1);
+    expect(ordered).toBeGreaterThan(pending);
   });
 
   it('ein gewählter Wert, der nicht mehr vorkommt, bleibt stehen', () => {
