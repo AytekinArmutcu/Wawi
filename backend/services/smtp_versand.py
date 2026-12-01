@@ -62,8 +62,8 @@ _POLICY = policy.SMTP.clone(cte_type="7bit")
 
 ANMELDUNG_ABGELEHNT = (
     "Das Postfach hat die Anmeldung abgelehnt. Bitte Benutzername und Passwort im "
-    "Profil pruefen (bei Microsoft 365 und Gmail ist oft ein App-Passwort bzw. die "
-    "Freischaltung von SMTP noetig).")
+    "Profil prüfen (bei Microsoft 365 und Gmail ist oft ein App-Passwort bzw. die "
+    "Freischaltung von SMTP nötig).")
 
 
 class SmtpFehler(Exception):
@@ -116,7 +116,7 @@ def inhalt_als_bytes(inhalt) -> bytes:
         try:
             return base64.b64decode(re.sub(r"\s+", "", text), validate=True)
         except (binascii.Error, ValueError) as fehler:
-            raise SmtpFehler("Ein Anhang ist nicht lesbar (ungueltige Base64-Daten).") from fehler
+            raise SmtpFehler("Ein Anhang ist nicht lesbar (ungültige Base64-Daten).") from fehler
     raise SmtpFehler("Ein Anhang hat ein unbekanntes Format.")
 
 
@@ -172,8 +172,8 @@ def baue_nachricht(*, absender, to, subject: str, html_content: str, cc=None,
         raise
     except (ValueError, TypeError, UnicodeError, MessageError) as fehler:
         raise SmtpFehler(
-            "Die Mail laesst sich nicht aufbauen: Betreff, Absender- oder Empfaengerangaben "
-            "enthalten unzulaessige Zeichen (etwa einen Zeilenumbruch).") from fehler
+            "Die Mail lässt sich nicht aufbauen: Betreff, Absender- oder Empfängerangaben "
+            "enthalten unzulässige Zeichen (etwa einen Zeilenumbruch).") from fehler
 
 
 def umschlag_empfaenger(to, cc=None, bcc=None, kopie_an=None) -> list:
@@ -200,9 +200,9 @@ def _verbinden(zugang, kontext):
             verbindung.ehlo()
             if not verbindung.has_extn("starttls"):
                 raise SmtpFehler(
-                    "Der Mailserver bietet keine verschluesselte Verbindung (STARTTLS) an - "
-                    "ohne Verschluesselung wird nicht gesendet. Bitte den Administrator, den "
-                    "Mailserver in den Firmendaten zu pruefen (Port 465 statt 587?).")
+                    "Der Mailserver bietet keine verschlüsselte Verbindung (STARTTLS) an - "
+                    "ohne Verschlüsselung wird nicht gesendet. Bitte den Administrator, den "
+                    "Mailserver in den Firmendaten zu prüfen (Port 465 statt 587?).")
             verbindung.starttls(context=kontext)
             verbindung.ehlo()
         except BaseException:
@@ -268,36 +268,36 @@ def meldung_fuer(fehler: BaseException, zugang=None) -> str:
                 "Absenderadresse eintragen, mit der dieses Postfach senden darf.")
     if isinstance(fehler, _TeilweiseAbgelehnt):
         anzahl = len(fehler.abgelehnt)
-        return (f"Der Mailserver hat {anzahl} von {fehler.gesamt} Empfaenger"
+        return (f"Der Mailserver hat {anzahl} von {fehler.gesamt} Empfänger"
                 f"{'n' if fehler.gesamt != 1 else ''} abgelehnt "
                 f"({', '.join(sorted(fehler.abgelehnt))}). Die Mail wurde an niemanden "
                 "verschickt.")
     if isinstance(fehler, smtplib.SMTPRecipientsRefused):
-        return "Der Mailserver hat die Empfaenger abgelehnt. Die Mail wurde nicht verschickt."
+        return "Der Mailserver hat die Empfänger abgelehnt. Die Mail wurde nicht verschickt."
     if isinstance(fehler, smtplib.SMTPNotSupportedError):
-        return ("Der Mailserver unterstuetzt einen noetigen Schritt nicht (Anmeldung oder "
-                "STARTTLS). Bitte den Administrator, den Mailserver in den Firmendaten zu pruefen.")
+        return ("Der Mailserver unterstützt einen nötigen Schritt nicht (Anmeldung oder "
+                "STARTTLS). Bitte den Administrator, den Mailserver in den Firmendaten zu prüfen.")
     if isinstance(fehler, ssl.SSLCertVerificationError):
-        return (f"Das Zertifikat von {server} ist nicht gueltig. Bitte den Administrator, den "
-                "Servernamen in den Firmendaten zu pruefen.")
+        return (f"Das Zertifikat von {server} ist nicht gültig. Bitte den Administrator, den "
+                "Servernamen in den Firmendaten zu prüfen.")
     if isinstance(fehler, ssl.SSLError):
-        return (f"Die verschluesselte Verbindung zu {server} ist gescheitert. Passt der Port "
+        return (f"Die verschlüsselte Verbindung zu {server} ist gescheitert. Passt der Port "
                 "(465 = SSL/TLS, 587 = STARTTLS)?")
     if isinstance(fehler, (socket.timeout, TimeoutError)):
-        return (f"{server} antwortet nicht (Zeitueberschreitung). Ist der ausgehende Port "
+        return (f"{server} antwortet nicht (Zeitüberschreitung). Ist der ausgehende Port "
                 "vom Server aus offen?")
     if isinstance(fehler, socket.gaierror):
         return (f"Den Mailserver {zugang.host if zugang else ''} gibt es nicht (Name unbekannt). "
-                "Bitte den Servernamen in den Firmendaten pruefen.")
+                "Bitte den Servernamen in den Firmendaten prüfen.")
     if isinstance(fehler, smtplib.SMTPServerDisconnected):
         return f"{server} hat die Verbindung unerwartet beendet."
     if isinstance(fehler, smtplib.SMTPResponseException):
         return f"Der Mailserver hat die Mail abgelehnt (Code {fehler.smtp_code})."
     if isinstance(fehler, smtplib.SMTPException):
-        return "Der Versand ueber das Postfach ist gescheitert."
+        return "Der Versand über das Postfach ist gescheitert."
     if isinstance(fehler, OSError):
         return f"{server} ist nicht erreichbar."
-    return "Der Versand ueber das Postfach ist gescheitert."
+    return "Der Versand über das Postfach ist gescheitert."
 
 
 async def senden(*, absender, to, subject: str, html_content: str, attachments=None,
@@ -311,7 +311,7 @@ async def senden(*, absender, to, subject: str, html_content: str, attachments=N
     zugang = absender.smtp
     empfaenger = _liste(to)
     if not empfaenger:
-        return {"success": False, "reason": "send_failed", "error": "Kein Empfaenger angegeben"}
+        return {"success": False, "reason": "send_failed", "error": "Kein Empfänger angegeben"}
     anzeige = ", ".join(empfaenger)
     try:
         nachricht = baue_nachricht(absender=absender, to=empfaenger, subject=subject,

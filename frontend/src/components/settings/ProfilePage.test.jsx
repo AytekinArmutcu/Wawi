@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import ProfilePage from './ProfilePage';
 
 vi.mock('../shared/AuskunftButton', () => ({ default: () => null }));
+// Eigener Test daneben (EigenesPostfachKarte.test.jsx).
+vi.mock('./EigenesPostfachKarte', () => ({ default: () => null }));
 
 // Profilseite: die eigene Anrede für die Unterschrift im Mahnbrief
 // (CLAUDE.md §5.6c), gespeichert über `PATCH /users/me`.

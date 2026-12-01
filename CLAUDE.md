@@ -4866,6 +4866,9 @@ gehen **alle** seine Belegmails (die sechs Versender) per SMTP von dort statt
   Profil neu eintragen“. Kein 500.
 - Tests: `tests/test_eigenes_postfach.py` (smtplib und Resend als Attrappe,
   Endpunkte in-process und gegen die API, keine Verbindung).
+- Frontend: `settings/EigenesPostfachKarte.jsx` (Profil), `company-settings/MailServerSection.jsx`
+  (Firmendaten; `useCompanySettings.speicherRumpf` schickt `smtp_host`/`smtp_port`
+  immer mit), Markierung „über eigenes Postfach“ in `shared/Versandprotokoll.jsx`.
 
 **Jeder gelungene Versand steht in `sent_emails`** — Empfänger, Herkunft,
 Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).

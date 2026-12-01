@@ -146,6 +146,14 @@ const Versandprotokoll = ({ apiClient, pfad, id, reloadKey }) => {
                         (CLAUDE.md 5.11). */}
                     <td className="px-3 py-2 text-gray-700 align-top">
                       {erster.sent_by_name || '—'}
+                      {/* Versandweg (seit 2026-12-01, §5.9a): nur das eigene
+                          Postfach wird markiert; Resend und Altbestand ohne
+                          Feld sind der Normalfall. */}
+                      {erster.versandweg === 'smtp' && (
+                        <div className="text-[10px] text-gray-500" data-testid={`versandprotokoll-weg-${i}`}>
+                          über eigenes Postfach
+                        </div>
+                      )}
                       {/* Antwortadresse des Absenders (seit 2026-11-26, §5.9a);
                           nach dem Löschen des Mitarbeiters steht dort seine
                           Kennung – dann keine Zeile. */}

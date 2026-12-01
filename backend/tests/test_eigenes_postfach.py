@@ -314,7 +314,7 @@ def test_fehler_beim_login_werden_uebersetzt(attrappe, caplog, fehler, erwartet)
 
 
 @pytest.mark.parametrize("fehler, erwartet", [
-    (socket.timeout("timed out"), "Zeitueberschreitung"),
+    (socket.timeout("timed out"), "Zeitüberschreitung"),
     (socket.gaierror(-2, "Name unbekannt"), "Servernamen"),
     (ConnectionRefusedError(111, "refused"), "nicht erreichbar"),
     (ssl.SSLCertVerificationError(1, "certificate verify failed"), "Zertifikat"),

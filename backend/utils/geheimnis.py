@@ -56,14 +56,14 @@ def grund() -> str | None:
     schluessel = os.environ.get(SCHLUESSEL_VARIABLE) or ""
     if not schluessel.strip():
         return (f"{SCHLUESSEL_VARIABLE} ist auf dem Server nicht gesetzt - der Versand "
-                "ueber das eigene Postfach ist deshalb abgeschaltet.")
+                "über das eigene Postfach ist deshalb abgeschaltet.")
     if len(schluessel.strip()) < MIN_LAENGE:
-        return (f"{SCHLUESSEL_VARIABLE} ist kuerzer als {MIN_LAENGE} Zeichen - der Versand "
-                "ueber das eigene Postfach ist deshalb abgeschaltet.")
+        return (f"{SCHLUESSEL_VARIABLE} ist kürzer als {MIN_LAENGE} Zeichen - der Versand "
+                "über das eigene Postfach ist deshalb abgeschaltet.")
     try:
         import cryptography.fernet  # noqa: F401
     except ImportError:
-        return ("Die Bibliothek 'cryptography' fehlt auf dem Server - der Versand ueber "
+        return ("Die Bibliothek 'cryptography' fehlt auf dem Server - der Versand über "
                 "das eigene Postfach ist deshalb abgeschaltet.")
     return None
 
@@ -104,6 +104,6 @@ def entschluesseln(token: str) -> str:
         return fernet.decrypt(str(token or "").encode("ascii")).decode("utf-8")
     except (InvalidToken, UnicodeError, ValueError, TypeError) as fehler:
         raise NichtEntschluesselbar(
-            "Das gespeicherte Postfach-Passwort laesst sich nicht mehr lesen "
-            "(der Schluessel auf dem Server wurde geaendert). Bitte das Passwort "
+            "Das gespeicherte Postfach-Passwort lässt sich nicht mehr lesen "
+            "(der Schlüssel auf dem Server wurde geändert). Bitte das Passwort "
             "im Profil neu eintragen.") from fehler
