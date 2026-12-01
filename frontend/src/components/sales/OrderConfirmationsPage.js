@@ -12,7 +12,9 @@ import { openPdfInNewTab } from '../../utils/downloadFile';
 import { bestellnummernText } from './confirmation/bestellnummern';
 import { kuerzelZuNutzer, verkaeuferId, verkaeuferTitel } from '../../utils/vertreterKuerzel';
 import JahrFilter from '../shared/JahrFilter';
-import { statusLabel, statusSortwert } from '../shared/belegStatus';
+import {
+  anzeigeOptionen, anzeigeWort, statusLabel, statusSortwert,
+} from '../shared/belegStatus';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 
@@ -139,11 +141,9 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     }
   };
 
-  // Pille = Vorgangsstand, darunter klein der Belegstatus (`shared/BelegStatusFeld.jsx`).
+  // Eine Pille: eigener Status oder Vorgangsstand (`shared/BelegStatusFeld.jsx`).
   const getStatusBadge = (confirmation) => (
-    <>
-      <BelegStatus status={confirmation.status} stufe={vorgaenge[confirmation.project_number]} projekt={confirmation.project_number} belegart="AB" />
-    </>
+    <BelegStatus status={confirmation.status} stufe={vorgaenge[confirmation.project_number]} projekt={confirmation.project_number} belegart="AB" />
   );
 
   const filteredConfirmations = confirmations.filter(c => {
@@ -154,7 +154,8 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     const folderMatch = selectedFolder === 'all'
       || (selectedFolder === 'none' && !c.folder_id)
       || c.folder_id === selectedFolder;
-    const statusMatch = statusFilter === 'all' || c.status === statusFilter;
+    // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
+    const statusMatch = statusFilter === 'all' || anzeigeWort(vorgaenge, c, 'AB') === statusFilter;
     // „Meine“ = ich bin Verkäufer (CLAUDE.md §5.11), nicht Anleger.
     const creatorMatch = matchesCreatorFilter(creatorFilters, verkaeuferId(c));
     return searchMatch && folderMatch && statusMatch && creatorMatch;
@@ -166,7 +167,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     customer: (c) => c.customer_name,
     folder: (c) => folders.find((f) => f.id === c.folder_id)?.name,
     total: (c) => c.total_amount || 0,
-    status: (c) => statusSortwert(vorgaenge, c),
+    status: (c) => statusSortwert(vorgaenge, c, 'AB'),
     creator: (c) => creatorSortName(users, verkaeuferId(c)) || c.seller_name || '',
     created: (c) => c.created_at,
   }, 'created', 'desc');
@@ -253,11 +254,10 @@ const OrderConfirmationsPage = ({ apiClient }) => {
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
-          <option value="all">Alle Belegstatus</option>
-          <option value="draft">Entwurf</option>
-          <option value="sent">Versendet</option>
-          <option value="confirmed">Bestätigt</option>
-          <option value="cancelled">Storniert</option>
+          <option value="all">Alle Status</option>
+          {anzeigeOptionen(confirmations, 'AB', vorgaenge, statusFilter).map((wort) => (
+            <option key={wort} value={wort}>{wort}</option>
+          ))}
         </select>
         <CreatorFilter
           users={users}

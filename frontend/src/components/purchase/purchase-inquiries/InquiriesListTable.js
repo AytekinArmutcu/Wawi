@@ -4,19 +4,21 @@ import { Button } from '../../ui/button';
 import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTableSort';
 import { BelegStatus } from '../../shared/BelegStatusFeld';
 import { statusSortwert } from '../../shared/belegStatus';
-import { useVorgaenge } from '../../shared/useVorgaenge';
 import { kuerzelZuNutzer } from '../../../utils/vertreterKuerzel';
 
 
-const InquiriesListTable = ({ filteredInquiries, folders, users, assignToFolder, navigate }) => {
-  const vorgaenge = useVorgaenge(filteredInquiries.map((i) => i.project_number));
+// `vorgaenge` kommt aus `usePurchaseInquiries` (ein Aufruf je Übersicht, auch
+// für den Statusfilter).
+const InquiriesListTable = ({
+  filteredInquiries, vorgaenge = {}, folders, users, assignToFolder, navigate,
+}) => {
   const sort = useTableSort(filteredInquiries, {
     inquiry_number: (i) => i.inquiry_number,
     sales_inquiry: (i) => i.sales_inquiry_number,
     customer: (i) => i.customer_name,
     folder: (i) => folders.find((f) => f.id === i.folder_id)?.name,
     positions: (i) => i.items?.length || 0,
-    status: (i) => statusSortwert(vorgaenge, i),
+    status: (i) => statusSortwert(vorgaenge, i, 'Einkaufsanfrage'),
     created: (i) => i.created_at,
     creator: (i) => creatorSortName(users, i.created_by),
   }, 'created', 'desc');

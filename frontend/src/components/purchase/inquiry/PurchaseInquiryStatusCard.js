@@ -23,9 +23,7 @@ const PurchaseInquiryStatusCard = ({ purchaseInquiry, editing, editForm, setEdit
               <option value="cancelled">Storniert</option>
             </select>
           ) : (
-            <>
-              <BelegStatus status={purchaseInquiry.status} stufe={vorgaenge[purchaseInquiry.project_number]} projekt={purchaseInquiry.project_number} belegart="Einkaufsanfrage" form="detail" />
-            </>
+            <BelegStatus status={purchaseInquiry.status} stufe={vorgaenge[purchaseInquiry.project_number]} projekt={purchaseInquiry.project_number} belegart="Einkaufsanfrage" form="detail" />
           )}
         </div>
         <div>

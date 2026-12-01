@@ -438,9 +438,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
                   <option value="cancelled">Storniert</option>
                 </select>
               ) : (
-                <>
-                  <BelegStatus status={confirmation.status} stufe={vorgaenge[confirmation.project_number]} projekt={confirmation.project_number} belegart="AB" form="detail" />
-                </>
+                <BelegStatus status={confirmation.status} stufe={vorgaenge[confirmation.project_number]} projekt={confirmation.project_number} belegart="AB" form="detail" />
               )}
             </div>
             <div>
