@@ -26,6 +26,10 @@ export const InquiryPositionForm = ({
   variantSearchTerm, onVariantSearchTermChange,
   showVariantDropdown, onShowVariantDropdown,
   poSearch,
+  // Beim Betreten eines Suchfelds (Produkt, Artikel, Bestellimport): schließt
+  // alle offenen Suchlisten, danach öffnet das Feld seine eigene. So ist immer
+  // höchstens eine Liste offen, auch beim Wechsel per Tab. Optional.
+  onSearchFocus,
   customerId, apiClient, toast,
   onUpdate, onRemove,
   onPatchPosition,
@@ -196,7 +200,10 @@ export const InquiryPositionForm = ({
               <Input
                 value={poSearch.term}
                 onChange={(e) => poSearch.onSearch(e.target.value)}
-                onFocus={() => poSearch.results.length > 0 && poSearch.onShowDropdown(true)}
+                onFocus={() => {
+                  onSearchFocus?.();
+                  if (poSearch.results.length > 0) poSearch.onShowDropdown(true);
+                }}
                 placeholder="Bestellnummer suchen (z.B. BEST-...)"
                 className="text-sm pr-8"
               />
@@ -337,6 +344,7 @@ export const InquiryPositionForm = ({
               }}
               onFocus={(e) => {
                 e.stopPropagation();
+                onSearchFocus?.();
                 onShowArticleDropdown(true);
               }}
               onClick={(e) => e.stopPropagation()}
@@ -411,6 +419,7 @@ export const InquiryPositionForm = ({
               }}
               onFocus={(e) => {
                 e.stopPropagation();
+                onSearchFocus?.();
                 if (selectedArticle?.variants?.length > 0) {
                   onShowVariantDropdown(true);
                 }

@@ -37,7 +37,7 @@ const SalesInquiryFormView = ({ si }) => (
           <Input type="text" className="form-input w-full"
             value={si.customerSearchTerm}
             onChange={(e) => { si.setCustomerSearchTerm(e.target.value); si.setShowCustomerDropdown(true); if (!e.target.value) si.selectCustomer({ id: '' }); }}
-            onFocus={() => si.setShowCustomerDropdown(true)}
+            onFocus={() => { si.schliesseAlleListen(); si.setShowCustomerDropdown(true); }}
             placeholder="Kunde suchen (Name, Firma, Nummer)..." required data-testid="customer-search-input" />
           {si.showCustomerDropdown && (
             <div className="absolute z-50 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-60 overflow-y-auto" onClick={(e) => e.stopPropagation()}>
@@ -99,6 +99,7 @@ const SalesInquiryFormView = ({ si }) => (
           loading: si.loadingPoSearch, onSearch: si.searchPurchaseOrders,
           onSelect: si.selectPurchaseOrderForImport, onShowDropdown: si.setShowPoSearchDropdown
         }}
+        onSearchFocus={si.schliesseAlleListen}
         customerId={si.selectedCustomer}
         apiClient={si.apiClient}
         toast={si.toast}

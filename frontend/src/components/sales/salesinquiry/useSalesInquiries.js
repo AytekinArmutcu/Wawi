@@ -94,6 +94,15 @@ export default function useSalesInquiries({ apiClient, toast }) {
   // Mode: Create for Purchase Inquiry
   const [createForPurchaseMode, setCreateForPurchaseMode] = useState(false);
 
+  // Schließt alle Suchlisten (Kunde, Produkt, Artikel, Bestellimport). Beim
+  // Klick ins Leere und beim Betreten eines Suchfelds (`onFocus`, auch per
+  // Tab) – das Feld öffnet danach nur seine eigene Liste. Die Listen-Hüllen
+  // stoppen den Klick, deshalb reichte der Dokument-Handler allein nicht.
+  const schliesseAlleListen = () => {
+    setShowArticleDropdown({}); setShowVariantDropdown({});
+    setShowCustomerDropdown(false); setShowPoSearchDropdown(false);
+  };
+
   useEffect(() => {
     fetchData();
     const params = new URLSearchParams(location.search);
@@ -101,7 +110,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
     if (editId) loadInquiryForEdit(editId);
     const createForPurchase = params.get('createForPurchase');
     if (createForPurchase === 'true') { setShowForm(true); setCreateForPurchaseMode(true); }
-    const handleClickOutside = () => { setShowArticleDropdown({}); setShowVariantDropdown({}); setShowCustomerDropdown(false); setShowPoSearchDropdown(false); };
+    const handleClickOutside = () => schliesseAlleListen();
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
   }, [location.search]);
@@ -686,6 +695,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
     articleSearchTerms, setArticleSearchTerms, variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown, showVariantDropdown, setShowVariantDropdown,
     customerSearchTerm, setCustomerSearchTerm, showCustomerDropdown, setShowCustomerDropdown,
+    schliesseAlleListen,
     // PO import
     poSearchTerm, poSearchResults, showPoSearchDropdown, loadingPoSearch, showPoImportModal,
     selectedPurchaseOrder, selectedPoItems, poImportMode, setPoImportMode,

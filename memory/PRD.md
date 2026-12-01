@@ -34,6 +34,13 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 ---
 
+## Dezember 2026
+
+Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
+
+- Zwei Scrollbalken bei langen Produkt-Templates – 2026-12-01
+- Suchlisten der Anfrage: nur eine offen – 2026-12-01
+
 ## November 2026
 
 Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
