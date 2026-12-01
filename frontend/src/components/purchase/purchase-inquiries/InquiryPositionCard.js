@@ -57,8 +57,8 @@ const InquiryPositionCard = ({
       <div className="relative" onClick={(e) => e.stopPropagation()}>
         <label className="form-label">Produkt</label>
         <Input value={articleSearchTerms[index] || position.article_name || ''}
-          onChange={(e) => { setArticleSearchTerms({ ...articleSearchTerms, [index]: e.target.value }); setShowArticleDropdown({ ...showArticleDropdown, [index]: true }); }}
-          onFocus={() => setShowArticleDropdown({ ...showArticleDropdown, [index]: true })}
+          onChange={(e) => { setArticleSearchTerms({ ...articleSearchTerms, [index]: e.target.value }); setShowArticleDropdown({ [index]: true }); setShowVariantDropdown({}); }}
+          onFocus={() => { /* nur die eigene Liste offen, alle anderen zu */ setShowArticleDropdown({ [index]: true }); setShowVariantDropdown({}); }}
           placeholder="Produkt suchen..." />
         {showArticleDropdown[index] && (
           <div className="absolute z-10 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-48 overflow-y-auto">
@@ -75,8 +75,8 @@ const InquiryPositionCard = ({
       <div className="relative" onClick={(e) => e.stopPropagation()}>
         <label className="form-label">Artikel</label>
         <Input value={variantSearchTerms[index] || position.variant_number || ''}
-          onChange={(e) => { setVariantSearchTerms({ ...variantSearchTerms, [index]: e.target.value }); setShowVariantDropdown({ ...showVariantDropdown, [index]: true }); }}
-          onFocus={() => setShowVariantDropdown({ ...showVariantDropdown, [index]: true })}
+          onChange={(e) => { setVariantSearchTerms({ ...variantSearchTerms, [index]: e.target.value }); setShowVariantDropdown({ [index]: true }); setShowArticleDropdown({}); }}
+          onFocus={() => { setShowVariantDropdown({ [index]: true }); setShowArticleDropdown({}); }}
           placeholder={artikelLaden ? 'Artikel werden geladen…' : 'Artikel suchen...'} disabled={!position.article_id} />
         {showVariantDropdown[index] && position.article_id && (
           <div className="absolute z-10 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-48 overflow-y-auto">

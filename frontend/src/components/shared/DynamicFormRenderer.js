@@ -278,8 +278,11 @@ const DynamicFormRenderer = ({ template, values = {}, onChange, readOnly = false
     );
   };
 
+  // relative: die unsichtbaren Radix-Hilfsfelder (Checkbox, Switch, Select)
+  // sind position:absolute. Positioniert haengen sie am Formular statt an der
+  // Seite bzw. am Overlay eines Dialogs und verlaengern dort nichts.
   return (
-    <div className="flex flex-col gap-4" data-testid="dynamic-form-renderer">
+    <div className="relative flex flex-col gap-4" data-testid="dynamic-form-renderer">
       {visibleFields.map((f) => {
         // ----- MULTI-INSTANCE FELD -----
         if (f.allow_multiple) {

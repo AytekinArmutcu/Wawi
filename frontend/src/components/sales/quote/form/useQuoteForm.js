@@ -247,11 +247,17 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   const colorCountOptions = productSettings?.color_count_options || [];
   const resolveProperty = useMemo(() => createPropertyResolver(productSettings), [productSettings]);
 
+  // Schließt alle Suchlisten (Kunde, Produkt, Artikel). Aufgerufen beim Klick
+  // ins Leere und beim Betreten eines Suchfelds (`onFocus`, auch per Tab) –
+  // das Feld öffnet danach nur seine eigene Liste. Die Listen-Hüllen stoppen
+  // den Klick, deshalb reichte der Dokument-Handler allein nicht.
+  const schliesseAlleListen = () => {
+    setShowArticleDropdown({}); setShowVariantDropdown({}); setShowCustomerDropdown(false);
+  };
+
   useEffect(() => {
     fetchData();
-    const handleClickOutside = () => {
-      setShowArticleDropdown({}); setShowVariantDropdown({}); setShowCustomerDropdown(false);
-    };
+    const handleClickOutside = () => schliesseAlleListen();
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
   }, [duplicateFrom, stockArticleId]);
@@ -788,6 +794,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     customerSearchTerm, setCustomerSearchTerm, showCustomerDropdown, setShowCustomerDropdown,
     articleSearchTerms, setArticleSearchTerms, variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown, showVariantDropdown, setShowVariantDropdown,
+    schliesseAlleListen,
     // Aktionen
     addPosition, removePosition, updatePosition, updatePositionFields,
     duplicatePositionForDimensions, setAttachments,

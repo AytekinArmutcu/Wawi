@@ -104,6 +104,7 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
         onVariantSearchTermChange={(val) => qf.setVariantSearchTerms((prev) => ({ ...prev, [posIndex]: val }))}
         showVariantDropdown={qf.showVariantDropdown[posIndex] || false}
         onShowVariantDropdown={(val) => qf.setShowVariantDropdown((prev) => ({ ...prev, [posIndex]: val }))}
+        onSearchFocus={qf.schliesseAlleListen}
         customerId={qf.selectedCustomer}
         apiClient={qf.apiClient}
         toast={qf.toast}

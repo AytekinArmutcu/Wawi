@@ -72,7 +72,7 @@ const QuoteFormView = ({ apiClient, toast, onClose, duplicateFrom, stockArticleI
               qf.setShowCustomerDropdown(true);
               if (!e.target.value) qf.selectCustomer({ id: '' });
             }}
-            onFocus={() => qf.setShowCustomerDropdown(true)}
+            onFocus={() => { qf.schliesseAlleListen(); qf.setShowCustomerDropdown(true); }}
             placeholder="Kunde suchen (Name, Firma, Nummer)..."
             required
             data-testid="quote-customer-search-input"

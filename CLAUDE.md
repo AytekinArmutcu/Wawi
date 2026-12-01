@@ -6621,6 +6621,16 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (`shared/EmailPreviewPanel`) genügt die Standardeinstellung.
 - **Keine Index-as-Key** in React-Listen — es wurde bereits systematisch bereinigt
   (composite Keys / `crypto.randomUUID()`-`_uid`).
+- **`<main>` ist positioniert** (seit 2026-12-01). Radix legt zu Checkbox,
+  Switch und Select ein unsichtbares Hilfsfeld mit `position: absolute` an.
+  Ohne positionierten Vorfahren hängt es an der ganzen Seite, verlängert sie,
+  und es stehen zwei Scrollbalken da (Seite und `<main>`); bei einem langen
+  Produkt-Template scrollten Menü und Kopfzeile mit. Deshalb trägt `<main>` in
+  `App.js` und der Wurzel-Container von `DynamicFormRenderer` `relative`. **Wer
+  einen eigenen Scroll-Kasten mit solchen Feldern baut (Dialog), macht ihn
+  `relative`.** Keine globale Regel auf `.overflow-y-auto`: die verschöbe die
+  `absolute` positionierten Auswahllisten. `src/AppLayout.test.js`,
+  `shared/DynamicFormRenderer.test.jsx`.
 - **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,
   Gewichtsformel, Preis-Kalk-Listen, der Klischee-Faktor
   (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`), der Steuersatz

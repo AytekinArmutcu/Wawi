@@ -66,7 +66,11 @@ const AppLayout = ({ children, user, onLogout }) => (
     <Sidebar user={user} onLogout={onLogout} />
     <div className="flex-1 flex flex-col overflow-hidden">
       <Header user={user} />
-      <main className="flex-1 overflow-x-hidden overflow-y-auto bg-gray-50 p-6">
+      {/* relative: Radix legt zu Checkbox, Switch und Select ein unsichtbares
+          Hilfsfeld mit position:absolute an. Ohne positionierten Vorfahren
+          haengt es an der ganzen Seite, verlaengert sie, und es entstehen
+          zwei Scrollbalken (Seite und <main>). */}
+      <main className="relative flex-1 overflow-x-hidden overflow-y-auto bg-gray-50 p-6">
         {children}
       </main>
     </div>

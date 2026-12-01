@@ -39,6 +39,8 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 
 - Status: eine Pille je Beleg – 2026-12-01
+- Zwei Scrollbalken bei langen Produkt-Templates – 2026-12-01
+- Suchlisten der Anfrage: nur eine offen – 2026-12-01
 
 ## November 2026
 
