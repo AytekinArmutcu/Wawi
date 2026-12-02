@@ -45,6 +45,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Mail-Signaturen pflegbar – 2026-12-02
 - Signaturen: eigenes HTML – 2026-12-02
 - Ordner: mehrere Belege verschieben, Regel nach Status/Vorgang, ausblenden – 2026-12-02
+- Kürzel-Kreis unsichtbar: App.css überschrieb Tailwind-Farbvariablen – 2026-12-03
 
 ## November 2026
 
