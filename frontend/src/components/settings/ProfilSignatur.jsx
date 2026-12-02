@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Save } from 'lucide-react';
+import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
+import { useToast } from '../../hooks/use-toast';
 import HtmlSignaturFeld, { EntferntHinweis, PLATZHALTER_PROFIL } from './mail-signaturen/HtmlSignaturFeld';
 
 /**
  * Persönliche E-Mail-Signatur im Profil (CLAUDE.md §5.9c): Text oder – wenn
  * der Admin es freigegeben hat (`signatur_html_erlaubt`) – eigenes HTML.
- * Gespeichert wird mit „Profil speichern“ über `PATCH /users/me`; die Seite
- * holt den Rumpf über `rumpf()` und gibt die Antwort an `ausAntwort()`.
+ * Steht in der Karte „Eigener Mailversand“ und speichert eigenständig über
+ * „Signatur speichern“ (`PATCH /users/me` nur mit den Signaturfeldern aus
+ * `rumpf()`, Antwort an `ausAntwort()`). „Profil speichern“ schickt sie nicht
+ * mit – sonst überschriebe es eine inzwischen gespeicherte Signatur mit dem
+ * beim Laden gelesenen Stand.
  */
 
 const HTML_HILFE = 'HTML aus einem Signatur-Generator einfügen. Erlaubt sind Tabellen, Text, Formatierung und Links (https, mailto, tel). Bilder nur über {{logo}} – externe Bilder werden entfernt.';
@@ -25,6 +31,8 @@ export function useProfilSignatur() {
   const [entfernt, setEntfernt] = useState([]);
   // Zählt gespeicherte Stände – die Vorschau zeigt nur den gespeicherten.
   const [stand, setStand] = useState(0);
+  // Gespeicherter Text und gespeichertes HTML – daran misst „geändert“.
+  const [gespeichert, setGespeichert] = useState({ text: '', html: '' });
 
   /** Stand aus `GET /users/{id}` oder der Antwort von `PATCH /users/me`. */
   const ausAntwort = useCallback((daten) => {
@@ -33,6 +41,7 @@ export function useProfilSignatur() {
     setModus(m);
     setGespeicherterModus(m);
     setHtml(daten?.email_signature_html || '');
+    setGespeichert({ text: daten?.email_signature || '', html: daten?.email_signature_html || '' });
     setErlaubt(daten?.signatur_html_erlaubt === true);
     setEntfernt(Array.isArray(daten?.email_signature_html_entfernt) ? daten.email_signature_html_entfernt : []);
     setStand((n) => n + 1);
@@ -56,9 +65,13 @@ export function useProfilSignatur() {
     setEntfernt([]);
   }, []);
 
+  // Modus und HTML zählen nur mit Freigabe – ohne gehen sie nicht in den Rumpf.
+  const geaendert = text !== gespeichert.text
+    || (erlaubt && (modus !== gespeicherterModus || html !== gespeichert.html));
+
   return {
     text, setText, modus, setModus, gespeicherterModus, html, setHtml: htmlAendern,
-    erlaubt, entfernt, stand, ausAntwort, rumpf,
+    erlaubt, entfernt, stand, geaendert, ausAntwort, rumpf,
   };
 }
 
@@ -108,7 +121,9 @@ const ProfilSignatur = ({ sig, apiClient, darfVorschau }) => {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="form-label" htmlFor={htmlModus ? 'profile-email-signature-html' : 'profile-email-signature'}>
+        {/* Sichtbar steht „E-Mail-Signatur“ schon als Zwischenüberschrift
+            der Karte; die Beschriftung bleibt fürs Feld (Screenreader). */}
+        <label className="sr-only" htmlFor={htmlModus ? 'profile-email-signature-html' : 'profile-email-signature'}>
           E-Mail-Signatur
         </label>
         {sig.erlaubt ? (
@@ -177,6 +192,51 @@ const ProfilSignatur = ({ sig, apiClient, darfVorschau }) => {
         </div>
       )}
     </div>
+  );
+};
+
+/**
+ * Abschnitt „E-Mail-Signatur“ der Karte „Eigener Mailversand“: eigener
+ * Zustand, eigener Knopf. `daten` ist die Antwort von `GET /users/{id}`, die
+ * die Profilseite ohnehin lädt – so gibt es keinen zweiten Abruf.
+ */
+export const ProfilSignaturAbschnitt = ({ apiClient, daten, darfVorschau }) => {
+  const { toast } = useToast();
+  const sig = useProfilSignatur();
+  const { ausAntwort } = sig;
+  const [speichert, setSpeichert] = useState(false);
+
+  useEffect(() => {
+    if (daten) ausAntwort(daten);
+  }, [daten, ausAntwort]);
+
+  const speichern = async (e) => {
+    e.preventDefault();
+    setSpeichert(true);
+    try {
+      const res = await apiClient.patch('/users/me', sig.rumpf());
+      ausAntwort(res.data);
+      toast({ title: 'Erfolg', description: 'Signatur gespeichert' });
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      toast({
+        title: 'Fehler',
+        description: typeof detail === 'string' && detail ? detail : 'Signatur konnte nicht gespeichert werden',
+        variant: 'destructive',
+      });
+    } finally {
+      setSpeichert(false);
+    }
+  };
+
+  return (
+    <form onSubmit={speichern} className="space-y-3">
+      <ProfilSignatur sig={sig} apiClient={apiClient} darfVorschau={darfVorschau} />
+      <Button type="submit" disabled={!sig.geaendert || speichert} data-testid="profil-signatur-speichern">
+        <Save className="h-4 w-4 mr-2" />
+        Signatur speichern
+      </Button>
+    </form>
   );
 };
 

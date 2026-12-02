@@ -4879,7 +4879,9 @@ gehen **alle** seine Belegmails (die sechs Versender) per SMTP von dort statt
   Profil neu eintragen“. Kein 500.
 - Tests: `tests/test_eigenes_postfach.py` (smtplib und Resend als Attrappe,
   Endpunkte in-process und gegen die API, keine Verbindung).
-- Frontend: `settings/EigenesPostfachKarte.jsx` (Profil), `settings/mail-server/`
+- Frontend: `settings/EigenesPostfachKarte.jsx` (Profil; Abschnitt
+  „Postfach“ unter dem Abschnitt „E-Mail-Signatur“, der über die Prop
+  `signatur` hineinkommt und selbst speichert, §5.9c „Eigenes HTML“), `settings/mail-server/`
   (`MailServerReiter` + `useMailServer` + `MailServerSection`, Reiter
   „Mailserver“ in `settings/EmailEinstellungenPage.js`, `?tab=mailserver`;
   Nicht-Admins sehen die Werte schreibgeschützt), Markierung „über eigenes
@@ -5541,7 +5543,13 @@ Lieferanten.
   Meldung des Speicherns bleibt bis zur nächsten Änderung. Schalter für
   Mitarbeiter-HTML `settings/mail-signaturen/SignaturOptionen.jsx` (speichert
   sofort, springt bei Fehler zurück, nur Admin). Profil:
-  `settings/ProfilSignatur.jsx` (`useProfilSignatur`): Umschalter Text/HTML
+  `settings/ProfilSignatur.jsx` (`useProfilSignatur`, `ProfilSignaturAbschnitt`)
+  steht seit 2026-12-02 als Abschnitt „E-Mail-Signatur“ oben in der Karte
+  „Eigener Mailversand“, immer sichtbar, mit eigenem Knopf „Signatur
+  speichern“ (`PATCH /users/me` nur mit den Signaturfeldern; die Daten reicht
+  die Profilseite aus ihrem `GET /users/{id}` herunter). „Profil speichern“
+  schickt die Signatur nicht mehr mit – sonst überschriebe der beim Laden
+  gelesene Stand eine inzwischen gespeicherte. Umschalter Text/HTML
   nur mit `signatur_html_erlaubt`, Modus und HTML gehen nur dann in den
   PATCH; Vorschau des **gespeicherten** Stands über
   `POST /mail-signatures/verkauf/preview` nur für Admins bzw. mit

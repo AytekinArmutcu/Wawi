@@ -58,7 +58,12 @@ export const postfachStatus = (stand) => {
   };
 };
 
-const EigenesPostfachKarte = ({ apiClient }) => {
+/**
+ * `signatur` (optional): der Abschnitt „E-Mail-Signatur“ aus dem Profil. Er
+ * steht oben in der Karte, immer – auch wenn der Postfach-Versand nicht
+ * verfügbar ist oder sein Stand nicht geladen werden konnte.
+ */
+const EigenesPostfachKarte = ({ apiClient, signatur = null }) => {
   const { toast } = useToast();
   const confirm = useConfirm();
   const [stand, setStand] = useState(null);
@@ -79,15 +84,7 @@ const EigenesPostfachKarte = ({ apiClient }) => {
     return () => { abgebrochen = true; };
   }, [apiClient, toast, uebernehmen]);
 
-  if (!stand) return null;
-
-  const verfuegbar = stand.verfuegbar !== false;
-  const eingerichtet = !!stand.eingerichtet;
-  const geaendert = form.password !== ''
-    || form.username !== (stand.username || '')
-    || form.from_address !== (stand.from_address || '')
-    || form.bcc_self !== !!stand.bcc_self;
-  const status = postfachStatus(stand);
+  if (!stand && !signatur) return null;
 
   const fehlermeldung = (err, rueckfall) => err?.response?.data?.detail || rueckfall;
 
@@ -162,22 +159,26 @@ const EigenesPostfachKarte = ({ apiClient }) => {
     }
   };
 
-  const entfernenKnopf = eingerichtet && (
-    <Button type="button" variant="outline" onClick={entfernen} data-testid="smtp-remove-btn">
-      <Trash2 className="h-4 w-4 mr-2" />
-      Entfernen
-    </Button>
-  );
+  // Abschnitt „Postfach“: der bisherige Inhalt der Karte, nur mit geladenem Stand.
+  let postfach = null;
+  if (stand) {
+    const verfuegbar = stand.verfuegbar !== false;
+    const eingerichtet = !!stand.eingerichtet;
+    const geaendert = form.password !== ''
+      || form.username !== (stand.username || '')
+      || form.from_address !== (stand.from_address || '')
+      || form.bcc_self !== !!stand.bcc_self;
+    const status = postfachStatus(stand);
 
-  return (
-    <div className="card" data-testid="smtp-card">
-      <div className="card-header">
-        <h3 className="card-title flex items-center">
-          <Send className="h-5 w-5 mr-2" />
-          Eigener Mailversand
-        </h3>
-      </div>
-      <div className="card-body space-y-4">
+    const entfernenKnopf = eingerichtet && (
+      <Button type="button" variant="outline" onClick={entfernen} data-testid="smtp-remove-btn">
+        <Trash2 className="h-4 w-4 mr-2" />
+        Entfernen
+      </Button>
+    );
+
+    postfach = (
+      <>
         <p className="text-sm text-gray-600">
           Hinterlegen Sie Ihr Postfach, dann gehen Ihre Angebote, Auftragsbestätigungen,
           Bestellungen, Anfragen und Rechnungen von Ihrer eigenen Adresse hinaus. Ohne
@@ -276,6 +277,33 @@ const EigenesPostfachKarte = ({ apiClient }) => {
             </div>
           </form>
         )}
+      </>
+    );
+  }
+
+  return (
+    <div className="card" data-testid="smtp-card">
+      <div className="card-header">
+        <h3 className="card-title flex items-center">
+          <Send className="h-5 w-5 mr-2" />
+          Eigener Mailversand
+        </h3>
+      </div>
+      <div className="card-body space-y-4">
+        {signatur ? (
+          <section className="space-y-3" data-testid="smtp-abschnitt-signatur">
+            <h4 className="text-sm font-semibold text-gray-900">E-Mail-Signatur</h4>
+            {signatur}
+          </section>
+        ) : null}
+        {stand ? (
+          signatur ? (
+            <section className="border-t border-gray-200 pt-4 space-y-4" data-testid="smtp-abschnitt-postfach">
+              <h4 className="text-sm font-semibold text-gray-900">Postfach</h4>
+              {postfach}
+            </section>
+          ) : postfach
+        ) : null}
       </div>
     </div>
   );
