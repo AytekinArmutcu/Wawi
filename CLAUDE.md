@@ -6932,12 +6932,35 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Switch und Select ein unsichtbares Hilfsfeld mit `position: absolute` an.
   Ohne positionierten Vorfahren hängt es an der ganzen Seite, verlängert sie,
   und es stehen zwei Scrollbalken da (Seite und `<main>`); bei einem langen
-  Produkt-Template scrollten Menü und Kopfzeile mit. Deshalb trägt `<main>` in
-  `App.js` und der Wurzel-Container von `DynamicFormRenderer` `relative`. **Wer
+  Produkt-Template scrollten Menü und Kopfzeile mit. Deshalb trägt `<main>` im
+  Seitenrahmen (`components/AppLayout.jsx`, bis 2026-12-02 in `App.js`) und der
+  Wurzel-Container von `DynamicFormRenderer` `relative`. **Wer
   einen eigenen Scroll-Kasten mit solchen Feldern baut (Dialog), macht ihn
   `relative`.** Keine globale Regel auf `.overflow-y-auto`: die verschöbe die
-  `absolute` positionierten Auswahllisten. `src/AppLayout.test.js`,
+  `absolute` positionierten Auswahllisten. `components/AppLayout.test.jsx`,
   `shared/DynamicFormRenderer.test.jsx`.
+- **Schmale Bildschirme** (seit 2026-12-02). Unter 768 px (Tailwinds `md`)
+  ist die Seitenleiste ein Overlay: beim Start geschlossen, geöffnet über den
+  Menüknopf links im Kopf (`menue-knopf`), geschlossen über X
+  (`sidebar-schliessen`), Escape, einen Klick daneben, einen Link oder jeden
+  Seitenwechsel. Der Kopf stellt dort das Suchfeld über die ganze Breite in
+  eine zweite Zeile, `<main>` hat `p-4` statt `p-6`. Ab 768 px bleibt alles
+  wie vorher, samt Einklappen. Vorher blieb die Leiste auf einem Handy offen
+  und belegte 256 von 390 px.
+  - **Eine Stelle entscheidet:** `hooks/useIstDesktop` (`matchMedia('(min-width:
+    768px)')`, ohne `matchMedia` Desktop). Der Seitenrahmen
+    (`components/AppLayout.jsx`) hält den Zustand und gibt `mobil` an
+    `Sidebar` und `Header` weiter.
+  - **Bewusst über JavaScript, nicht `hidden md:flex`:** App.css steht hinter
+    Tailwind (siehe unten) und überschreibt `.hidden`, `.flex`, `.p-4` …; eine
+    Variante wie `md:flex` verlöre gegen `.hidden`. Wer im Rahmen trotzdem
+    eine Breakpoint-Klasse setzt, nimmt als Grundwert keine Klasse aus App.css.
+  - Ein auf dem Desktop eingeklapptes Menü zeigt im Overlay trotzdem die Namen.
+    Nach X, Escape oder Klick daneben geht der Fokus zurück an den Menüknopf.
+  - **Nur der Rahmen.** Die Seiten selbst sind nicht durchgehend für schmale
+    Breiten gebaut (Knopfleisten im Seitenkopf, breite Tabellen); `<main>`
+    schneidet seitlich ab (`overflow-x-hidden`).
+  - Tests: `components/AppLayout.test.jsx`, `hooks/useIstDesktop.test.js`.
 - **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,
   Gewichtsformel, Preis-Kalk-Listen, der Klischee-Faktor
   (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`), der Steuersatz
