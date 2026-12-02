@@ -3,15 +3,16 @@ import { useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
-import { CreatorFilter, matchesCreatorFilter } from '../../shared/CreatorFilter';
+import { CreatorFilter } from '../../shared/CreatorFilter';
 import { kuerzelZuNutzer } from '../../../utils/vertreterKuerzel';
 import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTableSort';
 import { BelegStatus } from '../../shared/BelegStatusFeld';
-import { anzeigeOptionen, anzeigeWort, statusSortwert } from '../../shared/belegStatus';
+import { anzeigeOptionen, statusSortwert } from '../../shared/belegStatus';
 import { OrdnerLeiste } from '../../shared/ordner/OrdnerLeiste';
 import { OrdnerAuswahlLeiste } from '../../shared/ordner/OrdnerAuswahlLeiste';
 import { AuswahlKopf, AuswahlZelle, OrdnerFeld } from '../../shared/ordner/OrdnerZellen';
 import { useBelegAuswahl } from '../../shared/ordner/useBelegAuswahl';
+import { anfrageImFilter, anfrageTrifftSuche } from './anfrageFilter';
 
 // `ordner` (Leiste, Regeln, Zuordnung) und `vorgaenge` kommen aus
 // `useSalesInquiries` - ein Aufruf je Übersicht (`shared/ordner`).
@@ -27,16 +28,10 @@ export const InquiryListView = ({
   // Leere Liste = kein Ersteller-Filter (alle anzeigen)
   const hasCreatorFilter = (creatorFilters || []).length > 0;
 
-  const vorgefiltert = inquiries.filter(inquiry => {
-    const searchMatch = !searchTerm ||
-      inquiry.inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      inquiry.customer_name?.toLowerCase().includes(searchTerm.toLowerCase());
-    // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
-    const statusMatch = statusFilter === 'all'
-      || anzeigeWort(vorgaenge, inquiry, 'Anfrage') === statusFilter;
-    const creatorMatch = matchesCreatorFilter(creatorFilters, inquiry.created_by);
-    return searchMatch && statusMatch && creatorMatch;
-  });
+  // Dieselben Filter, über die `useSalesInquiries` die Ordner-Chips zählt
+  // (dort ohne Suche) - `anfrageFilter.js`.
+  const vorgefiltert = inquiries.filter(inquiry => anfrageTrifftSuche(inquiry, searchTerm)
+    && anfrageImFilter(inquiry, { statusFilter, creatorFilters, vorgaenge }));
   // Der Ordner zuletzt: nach dem wirksamen Ordner, mit Ausblenden (`ordnerRegel`).
   const { sichtbar: filteredInquiries, ausgeblendet } = ordner.filtern(vorgefiltert);
 
@@ -96,7 +91,7 @@ export const InquiryListView = ({
           <table className="min-w-full">
             <thead className="bg-gray-50 border-b">
               <tr>
-                <AuswahlKopf auswahl={auswahl} className="py-3 pl-6 pr-2 w-10" />
+                <AuswahlKopf auswahl={auswahl} className="py-3 pl-6 pr-1 w-8" />
                 <SortableTh sort={sort} columnKey="inquiry_number" className="text-left py-3 px-6 font-semibold text-gray-700">Anfrage-Nr.</SortableTh>
                 <SortableTh sort={sort} columnKey="customer" className="text-left py-3 px-6 font-semibold text-gray-700">Kunde</SortableTh>
                 <SortableTh sort={sort} columnKey="folder" className="text-left py-3 px-6 font-semibold text-gray-700">Ordner</SortableTh>
@@ -109,7 +104,7 @@ export const InquiryListView = ({
             <tbody className="divide-y divide-gray-200">
               {sort.sorted.map(inquiry => (
                 <tr key={inquiry.id} className={`hover:bg-gray-50 ${auswahl.istGewaehlt(inquiry.id) ? 'bg-[#86154B]/5' : ''}`}>
-                  <AuswahlZelle auswahl={auswahl} id={inquiry.id} className="py-4 pl-6 pr-2 text-center" />
+                  <AuswahlZelle auswahl={auswahl} id={inquiry.id} className="py-4 pl-6 pr-1 w-8 text-center" />
                   <td
                     className="py-4 px-6 font-mono cursor-pointer"
                     onClick={() => navigate(`/sales/inquiries/${inquiry.id}`)}

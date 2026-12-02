@@ -74,8 +74,11 @@ export function imFilter(eintrag, filter, { ausgeblendeteZeigen = false, suche =
 }
 
 /**
- * Zähler der Leiste über die **ganze** geladene Liste (wie bisher: Suche,
- * Status- und Erstellerfilter zählen nicht mit).
+ * Zähler der Leiste über `belege` - die Seite reicht dafür ihre Liste nach
+ * **allen** Filtern außer der Suche und außer dem Ordnerfilter (Status,
+ * Ersteller …; `useOrdner` → `zaehlBelege`). So passt die Zahl am Chip zur
+ * Liste darunter; die Suche zählt bewusst nicht mit. `zuordnung` stammt
+ * dabei aus der ganzen geladenen Liste.
  *
  * `all` ist, was „Alle" ohne Suche zeigt - ohne die ausgeblendeten, solange
  * sie nicht eingeblendet sind. `je[id]` zählt nach dem wirksamen Ordner.

@@ -93,23 +93,25 @@ const OrderConfirmationsPage = ({ apiClient }) => {
     <BelegStatus status={confirmation.status} stufe={vorgaenge[confirmation.project_number]} projekt={confirmation.project_number} belegart="AB" />
   );
 
-  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
-  const ordner = useOrdner({
-    pfad: 'confirmation-folders', apiClient, toast, belege: confirmations, vorgaenge,
-    suchbegriff: searchTerm, nachLaden: loadConfirmations,
-  });
-
-  const vorgefiltert = confirmations.filter(c => {
-    const searchMatch = !searchTerm ||
-      c.confirmation_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      bestellnummernText(c).toLowerCase().includes(searchTerm.toLowerCase());
+  // Alle Filter außer Suche und Ordner - darüber zählen die Ordner-Chips.
+  const ohneSuche = confirmations.filter(c => {
     // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
     const statusMatch = statusFilter === 'all' || anzeigeWort(vorgaenge, c, 'AB') === statusFilter;
     // „Meine“ = ich bin Verkäufer (CLAUDE.md §5.11), nicht Anleger.
     const creatorMatch = matchesCreatorFilter(creatorFilters, verkaeuferId(c));
-    return searchMatch && statusMatch && creatorMatch;
+    return statusMatch && creatorMatch;
   });
+
+  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
+  const ordner = useOrdner({
+    pfad: 'confirmation-folders', apiClient, toast, belege: confirmations, zaehlBelege: ohneSuche,
+    vorgaenge, suchbegriff: searchTerm, nachLaden: loadConfirmations,
+  });
+
+  const vorgefiltert = ohneSuche.filter(c => !searchTerm ||
+    c.confirmation_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    c.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    bestellnummernText(c).toLowerCase().includes(searchTerm.toLowerCase()));
   // Der Ordner zuletzt: nach dem wirksamen Ordner, mit Ausblenden (`ordnerRegel`).
   const { sichtbar: filteredConfirmations, ausgeblendet } = ordner.filtern(vorgefiltert);
 
@@ -203,7 +205,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
               <table className="w-full">
                 <thead>
                   <tr className="border-b">
-                    <AuswahlKopf auswahl={auswahl} className="py-3 px-2 w-10" />
+                    <AuswahlKopf auswahl={auswahl} className="py-3 px-1 w-8" />
                     <SortableTh sort={sort} columnKey="confirmation_number" className="text-left py-3 px-4">AB-Nr.</SortableTh>
                     <SortableTh sort={sort} columnKey="order" className="text-left py-3 px-4">Bestellung</SortableTh>
                     <SortableTh sort={sort} columnKey="customer" className="text-left py-3 px-4">Kunde</SortableTh>
@@ -222,7 +224,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
                       className={`border-b hover:bg-gray-50 cursor-pointer ${auswahl.istGewaehlt(confirmation.id) ? 'bg-[#86154B]/5' : ''}`}
                       onClick={() => navigate(`/sales/order-confirmations/${confirmation.id}`)}
                     >
-                      <AuswahlZelle auswahl={auswahl} id={confirmation.id} className="py-3 px-2 text-center" />
+                      <AuswahlZelle auswahl={auswahl} id={confirmation.id} className="py-3 px-1 w-8 text-center" />
                       <td className="py-3 px-4">
                         <span className="font-medium text-green-600">{confirmation.confirmation_number}</span>
                       </td>

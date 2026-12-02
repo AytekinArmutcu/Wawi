@@ -7,9 +7,12 @@ import React, { useEffect, useRef } from 'react';
  *   wenn nur ein Teil gewählt ist).
  * - `AuswahlZelle`: Häkchen einer Zeile; der Klick öffnet nicht den Beleg.
  * - `OrdnerFeld`: Auswahlfeld der manuellen Zuordnung, darunter klein der
- *   automatische Ordner, wenn der Beleg keinen eigenen hat.
+ *   automatische Ordner, wenn der Beleg keinen eigenen hat. Das Feld ist
+ *   höchstens 9rem breit, der Zusatz einzeilig abgeschnitten (voller Text im
+ *   `title`) und so breit wie die Spalte (`w-0 min-w-full`): er verbreitert
+ *   sie nicht.
  */
-export function AuswahlKopf({ auswahl, className = 'py-2 px-2 w-10' }) {
+export function AuswahlKopf({ auswahl, className = 'py-2 px-1 w-8' }) {
   const ref = useRef(null);
   useEffect(() => {
     if (ref.current) ref.current.indeterminate = auswahl.teilweise;
@@ -29,7 +32,7 @@ export function AuswahlKopf({ auswahl, className = 'py-2 px-2 w-10' }) {
   );
 }
 
-export function AuswahlZelle({ auswahl, id, className = 'py-2 px-2 text-center' }) {
+export function AuswahlZelle({ auswahl, id, className = 'py-2 px-1 w-8 text-center' }) {
   return (
     <td className={className} onClick={(e) => e.stopPropagation()}>
       <input
@@ -45,7 +48,7 @@ export function AuswahlZelle({ auswahl, id, className = 'py-2 px-2 text-center' 
 }
 
 /** Leere Zelle in der Häkchenspalte (Gruppenköpfe, Zeilen ohne Ordner). */
-export function AuswahlLeer({ className = 'py-2 px-2' }) {
+export function AuswahlLeer({ className = 'py-2 px-1 w-8' }) {
   return <td className={className} />;
 }
 
@@ -55,9 +58,9 @@ export function OrdnerFeld({
   const eintrag = ordner.eintrag(beleg);
   const manuell = eintrag && !eintrag.automatisch ? eintrag.ordner.id : '';
   return (
-    <div onClick={(e) => e.stopPropagation()}>
+    <div className="max-w-[9rem]" onClick={(e) => e.stopPropagation()}>
       <select
-        className={className}
+        className={`${className} max-w-[9rem] truncate`}
         value={manuell}
         onChange={(e) => ordner.zuordnen([beleg.id], e.target.value || null, { still: true })}
         data-testid={`folder-select-${beleg.id}`}
@@ -66,7 +69,11 @@ export function OrdnerFeld({
         {ordner.ordner.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select>
       {eintrag?.automatisch && (
-        <div className="text-xs text-gray-400 italic mt-0.5" data-testid={`folder-auto-${beleg.id}`}>
+        <div
+          className="text-xs text-gray-400 italic mt-0.5 truncate w-0 min-w-full max-w-[9rem]"
+          title={`${eintrag.ordner.name} (automatisch)`}
+          data-testid={`folder-auto-${beleg.id}`}
+        >
           {eintrag.ordner.name} (automatisch)
         </div>
       )}

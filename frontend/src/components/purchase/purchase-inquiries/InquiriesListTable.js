@@ -37,7 +37,7 @@ const InquiriesListTable = ({
           <table className="min-w-full">
             <thead>
               <tr className="border-b">
-                <AuswahlKopf auswahl={auswahl} className="py-3 px-2 w-10" />
+                <AuswahlKopf auswahl={auswahl} className="py-3 px-1 w-8" />
                 <SortableTh sort={sort} columnKey="inquiry_number" className="text-left py-3 px-4">Anfrage-Nr.</SortableTh>
                 <SortableTh sort={sort} columnKey="sales_inquiry" className="text-left py-3 px-4">Von Verkauf</SortableTh>
                 <SortableTh sort={sort} columnKey="customer" className="text-left py-3 px-4">Kunde</SortableTh>
@@ -52,7 +52,7 @@ const InquiriesListTable = ({
               {sort.sorted.map(inquiry => (
                 <tr key={inquiry.id} className={`border-b hover:bg-gray-50 cursor-pointer ${auswahl.istGewaehlt(inquiry.id) ? 'bg-[#86154B]/5' : ''}`}
                   onClick={() => navigate(`/purchase/inquiries/${inquiry.id}`)}>
-                  <AuswahlZelle auswahl={auswahl} id={inquiry.id} className="py-3 px-2 text-center" />
+                  <AuswahlZelle auswahl={auswahl} id={inquiry.id} className="py-3 px-1 w-8 text-center" />
                   <td className="py-3 px-4 font-mono">{inquiry.inquiry_number}</td>
                   <td className="py-3 px-4 text-sm text-gray-600">{inquiry.sales_inquiry_number || '-'}</td>
                   <td className="py-3 px-4">{inquiry.customer_name}</td>

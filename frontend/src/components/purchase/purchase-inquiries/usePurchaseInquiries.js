@@ -360,19 +360,20 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   // Vorgangsstand für die **ungefilterte** Liste - ein Aufruf je Übersicht;
   // Filter, Optionen und Tabelle nehmen dieselbe Karte.
   const vorgaenge = useVorgaenge(inquiries.map((i) => i.project_number));
-  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
-  const ordner = useOrdner({
-    pfad: 'purchase-folders', apiClient, toast, belege: inquiries, vorgaenge,
-    suchbegriff: searchTerm, nachLaden: fetchData,
-  });
-  const vorgefiltert = inquiries.filter(i => {
-    const searchMatch = !searchTerm || i.inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase()) || i.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) || i.sales_inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase());
+  // Alle Filter außer Suche und Ordner - darüber zählen die Ordner-Chips.
+  const ohneSuche = inquiries.filter(i => {
     // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
     const statusMatch = statusFilter === 'all'
       || anzeigeWort(vorgaenge, i, 'Einkaufsanfrage') === statusFilter;
     const creatorMatch = matchesCreatorFilter(creatorFilters, i.created_by);
-    return searchMatch && statusMatch && creatorMatch;
+    return statusMatch && creatorMatch;
   });
+  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
+  const ordner = useOrdner({
+    pfad: 'purchase-folders', apiClient, toast, belege: inquiries, zaehlBelege: ohneSuche, vorgaenge,
+    suchbegriff: searchTerm, nachLaden: fetchData,
+  });
+  const vorgefiltert = ohneSuche.filter(i => !searchTerm || i.inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase()) || i.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) || i.sales_inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase()));
   // Der Ordner zuletzt: nach dem wirksamen Ordner, mit Ausblenden (`ordnerRegel`).
   const { sichtbar: filteredInquiries, ausgeblendet } = ordner.filtern(vorgefiltert);
 

@@ -98,18 +98,9 @@ const SalesQuotesPage = ({ apiClient }) => {
     }
   };
 
-  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
-  const ordner = useOrdner({
-    pfad: 'quote-folders', apiClient, toast, belege: quotes, vorgaenge,
-    suchbegriff: searchTerm, nachLaden: fetchData,
-  });
-
-  // Filter quotes
-  const vorgefiltert = quotes.filter(quote => {
-    const searchMatch = !searchTerm || 
-      quote.quote_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      quote.customer_name?.toLowerCase().includes(searchTerm.toLowerCase());
-    
+  // Filter quotes - erst alles außer Suche und Ordner: darüber zählen die
+  // Ordner-Chips, damit ihre Zahl zur Liste passt.
+  const ohneSuche = quotes.filter(quote => {
     // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
     const statusMatch = statusFilter === 'all'
       || anzeigeWort(vorgaenge, quote, 'Angebot') === statusFilter;
@@ -117,8 +108,18 @@ const SalesQuotesPage = ({ apiClient }) => {
     // „Meine“ = ich bin Verkäufer (CLAUDE.md §5.11), nicht Anleger.
     const creatorMatch = matchesCreatorFilter(creatorFilters, verkaeuferId(quote));
 
-    return searchMatch && statusMatch && creatorMatch;
+    return statusMatch && creatorMatch;
   });
+
+  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
+  const ordner = useOrdner({
+    pfad: 'quote-folders', apiClient, toast, belege: quotes, zaehlBelege: ohneSuche, vorgaenge,
+    suchbegriff: searchTerm, nachLaden: fetchData,
+  });
+
+  const vorgefiltert = ohneSuche.filter(quote => !searchTerm ||
+    quote.quote_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    quote.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()));
   // Der Ordner zuletzt: nach dem wirksamen Ordner, mit Ausblenden (`ordnerRegel`).
   const { sichtbar: filteredQuotes, ausgeblendet } = ordner.filtern(vorgefiltert);
 

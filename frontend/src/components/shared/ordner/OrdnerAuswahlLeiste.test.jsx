@@ -164,3 +164,32 @@ describe('OrdnerLeiste', () => {
     expect(screen.getByTestId('folder-settings-o1')).toBeInTheDocument();
   });
 });
+
+// Zähler folgen den Filtern der Seite (2026-12-02): `zaehlBelege` ist die
+// Liste nach allen Filtern außer Suche und Ordner; die Zuordnung (Regeln)
+// bleibt über die ganze Liste.
+describe('useOrdner – Zähler über die Filterbasis', () => {
+  const BELEGE = [
+    { id: 'a', status: 'rejected' }, { id: 'b', status: 'draft', folder_id: 'o1' },
+    { id: 'c', status: 'draft' }, { id: 'd', status: 'sent', folder_id: 'o1' },
+  ];
+
+  it('ohne `zaehlBelege` zählt die ganze Liste', async () => {
+    const { result } = renderHook(() => useOrdner({ pfad: 'quote-folders', apiClient: api(), toast: vi.fn(), belege: BELEGE }));
+    await waitFor(() => expect(result.current.ordner).toHaveLength(2));
+    expect(result.current.zaehler).toEqual({ all: 3, none: 1, je: { o1: 2, o2: 1 }, ausgeblendet: 1 });
+  });
+
+  it('mit `zaehlBelege` zählen die Chips nur die gefilterte Liste', async () => {
+    const nurEntwurf = BELEGE.filter((b) => b.status === 'draft');
+    const { result } = renderHook(() => useOrdner({
+      pfad: 'quote-folders', apiClient: api(), toast: vi.fn(), belege: BELEGE, zaehlBelege: nurEntwurf,
+    }));
+    await waitFor(() => expect(result.current.ordner).toHaveLength(2));
+    expect(result.current.zaehler).toEqual({ all: 2, none: 1, je: { o1: 1, o2: 0 }, ausgeblendet: 0 });
+    // Die Zuordnung bleibt über die ganze Liste: auch der abgelehnte hat seinen Ordner.
+    expect(result.current.eintrag(BELEGE[0])?.ordner.id).toBe('o2');
+    // Ein Zähler je Chip passt zur Liste unter dem Chip.
+    expect(result.current.filtern(nurEntwurf).sichtbar).toHaveLength(result.current.zaehler.all);
+  });
+});

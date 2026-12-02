@@ -21,15 +21,20 @@ const detail = (fehler, ersatz) => {
  *
  * - `pfad`: `sales-folders`, `quote-folders`, `confirmation-folders`,
  *   `purchase-folders` oder `order-folders` (`ordnerArten.ORDNERARTEN`).
- * - `belege`: die **ganze** geladene Liste (für Zähler und Regeln).
+ * - `belege`: die **ganze** geladene Liste (für die Regeln und die
+ *   Zuordnung).
+ * - `zaehlBelege`: die Liste, über die die Chips der Leiste zählen - die
+ *   Seite filtert sie mit **allen** ihren Filtern außer der Suche (und außer
+ *   dem Ordnerfilter selbst), damit die Zahl zur Liste passt. Fehlt sie,
+ *   zählt `belege`.
  * - `vorgaenge`: `{ [projekt]: stufe }` aus `shared/useVorgaenge`.
  * - `suchbegriff`: bei nicht leerer Suche sind ausgeblendete immer dabei.
  * - `nachLaden`: lädt die Belege neu - nach Zuordnen und Löschen (das
  *   Löschen nimmt die Belege serverseitig aus dem Ordner).
  */
 export function useOrdner({
-  pfad, apiClient: apiClientProp, toast: toastProp, belege = [], vorgaenge = {}, suchbegriff = '',
-  nachLaden: nachLadenProp,
+  pfad, apiClient: apiClientProp, toast: toastProp, belege = [], zaehlBelege, vorgaenge = {},
+  suchbegriff = '', nachLaden: nachLadenProp,
 }) {
   const confirm = useConfirm();
   // Über Refs: Aufrufer reichen `toast` und `nachLaden` oft als neue Funktion
@@ -73,9 +78,10 @@ export function useOrdner({
   const zuordnung = useMemo(
     () => ordnerZuordnung(belege, ordner, vorgaenge), [belege, ordner, vorgaenge],
   );
+  const zaehlBasis = zaehlBelege || belege;
   const zaehler = useMemo(
-    () => ordnerZaehler(belege, zuordnung, ordner, { ausgeblendeteZeigen }),
-    [belege, zuordnung, ordner, ausgeblendeteZeigen],
+    () => ordnerZaehler(zaehlBasis, zuordnung, ordner, { ausgeblendeteZeigen }),
+    [zaehlBasis, zuordnung, ordner, ausgeblendeteZeigen],
   );
 
   const eintrag = useCallback((beleg) => zuordnung.get(beleg?.id) || null, [zuordnung]);

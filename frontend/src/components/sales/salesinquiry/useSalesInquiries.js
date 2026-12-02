@@ -14,6 +14,7 @@ import { ladeArtikel } from '../../../utils/produktAuswahl';
 import { ladefehler } from '../../../utils/ladefehler';
 import { useVorgaenge } from '../../shared/useVorgaenge';
 import { useOrdner } from '../../shared/ordner/useOrdner';
+import { anfrageImFilter } from './anfrageFilter';
 export default function useSalesInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -132,9 +133,12 @@ export default function useSalesInquiries({ apiClient, toast }) {
   // Statusfilter und die Ordnerregeln.
   const vorgaenge = useVorgaenge(inquiries.map((i) => i.project_number));
   // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
+  // Die Chips zählen über die Liste nach allen Filtern außer der Suche -
+  // dieselben Bedingungen wie die Tabelle (`anfrageFilter.js`).
   const ordner = useOrdner({
-    pfad: 'sales-folders', apiClient, toast, belege: inquiries, vorgaenge,
-    suchbegriff: searchTerm, nachLaden: fetchData,
+    pfad: 'sales-folders', apiClient, toast, belege: inquiries,
+    zaehlBelege: inquiries.filter((i) => anfrageImFilter(i, { statusFilter, creatorFilters, vorgaenge })),
+    vorgaenge, suchbegriff: searchTerm, nachLaden: fetchData,
   });
 
   // Lookup: active template for a given article_id (from loaded list)

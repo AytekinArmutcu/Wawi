@@ -110,27 +110,28 @@ const PurchaseOrdersPage = ({ apiClient }) => {
     }
   };
 
-  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
-  const ordner = useOrdner({
-    pfad: 'order-folders', apiClient, toast, belege: orders, vorgaenge,
-    suchbegriff: searchTerm, nachLaden: fetchData,
-  });
-
-  // Filter orders
-  const vorgefiltert = orders.filter(order => {
-    const searchMatch = !searchTerm || 
-      order.order_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      order.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      order.quote_number?.toLowerCase().includes(searchTerm.toLowerCase());
-    
+  // Filter orders - erst alles außer Suche und Ordner: darüber zählen die
+  // Ordner-Chips, damit ihre Zahl zur Liste passt.
+  const ohneSuche = orders.filter(order => {
     // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
     const statusMatch = statusFilter === 'all'
       || anzeigeWort(vorgaenge, order, 'Bestellung') === statusFilter;
 
     const creatorMatch = matchesCreatorFilter(creatorFilters, order.created_by);
 
-    return searchMatch && statusMatch && creatorMatch;
+    return statusMatch && creatorMatch;
   });
+
+  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
+  const ordner = useOrdner({
+    pfad: 'order-folders', apiClient, toast, belege: orders, zaehlBelege: ohneSuche, vorgaenge,
+    suchbegriff: searchTerm, nachLaden: fetchData,
+  });
+
+  const vorgefiltert = ohneSuche.filter(order => !searchTerm ||
+    order.order_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    order.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    order.quote_number?.toLowerCase().includes(searchTerm.toLowerCase()));
   // Der Ordner zuletzt: nach dem wirksamen Ordner, mit Ausblenden (`ordnerRegel`).
   const { sichtbar: filteredOrders, ausgeblendet } = ordner.filtern(vorgefiltert);
 
