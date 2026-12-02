@@ -974,6 +974,10 @@ async def update_purchase_order(order_id: str, order_update: PurchaseOrderUpdate
             and existing.get("status") in TERMINE_NEU_BEI_BESTELLT_AUS):
         update_data.update(termine_bei_bestellt(
             {**existing, **update_data}, datetime.now(timezone.utc)))
+        # Wann bestellt wurde - das Bestellvolumen im Dashboard zaehlt danach
+        # (seit 2026-12-02, `services/dashboard_bereiche._bestellvolumen`);
+        # ohne das Feld (Altbestand, Schnellanlage) gilt `created_at`.
+        update_data["ordered_at"] = datetime.now(timezone.utc)
 
     update_data["updated_at"] = datetime.now(timezone.utc)
 

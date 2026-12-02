@@ -4453,6 +4453,30 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   eigens. Vorher sahen beide Fälle gleich aus: eine leere Seite
   (`tests/test_dashboard_ladefehler.py`). Vorher sah ein Mitarbeiter ohne
   jedes Recht Rechnungszahlen, Überfällige und die Provisionssumme.
+  **Dashboards je Bereich** (seit 2026-12-02, `services/dashboard_bereiche.py`):
+  `GET /dashboard/bereiche` nennt die erlaubten Reiter (`ueberblick` nur
+  Admin, `verkauf`, `einkauf`, `buchhaltung`, `lager` mit Lager **oder**
+  Logistik), `GET /dashboard/bereich/{name}` liefert „Zu erledigen“ und
+  Kennzahlen (404 unbekannt, 403 ohne Recht, beides vor dem Rechnen).
+  - Jede Zahl steht in `BEREICHE` mit ihren Rechten (eines genügt) und fehlt
+    ohne; im Lager trennt das den Lager- vom Logistikblock, Provisionen
+    brauchen zusätzlich `can_view_commissions`. `GET /dashboard` bleibt.
+  - Eine Zahl, die scheitert, wird protokolliert und fehlt, der Rest kommt.
+  - Datumsgrenzen nach deutscher Zeit über `zeitrahmen`
+    (`utils.liefertermine.deutsche_zeit`, ohne `tzdata`; „UTC + 1 h“ wie bei
+    `belegjahr` läge am Monatswechsel im Sommer daneben). Gespeicherte Daten
+    werden in Python verglichen (`deutsches_datum`), nie in MongoDB.
+  - Umsatz wie DATEV (Storno und Gutschrift mindern), offene Posten brutto.
+    Die Abbildung je Schlüssel steht im Docstring der Funktion.
+  - „Nur meine“ (`nur_meine`, nur Verkauf) ist der **wirksame Verkäufer** wie
+    in der Spalte „Vertreter“ (§5.11), nicht der Anleger: Angebote über
+    `verkaeufer.wirksame_verkaeufer`, ABs über `wirksame_ab_verkaeufer`, je
+    einmal für alle Belege; Verkaufsanfragen über `created_by`. Ein Angebot,
+    das der Einkauf aus der Einkaufsanfrage umwandelt, zählt also beim
+    Verkäufer der Verkaufsanfrage.
+  - „Bestellt“ schreibt dafür `ordered_at` an die Bestellung; ohne das Feld
+    zählt das Bestellvolumen nach `created_at`.
+  - `tests/test_dashboard_bereiche.py`.
 - **Kundenumsatz verlangt Buchhaltung** (seit 2026-10-07):
   `GET /customers/{id}/sales` und `/products` prüfen zusätzlich
   `can_view_accounting` (`customers.UMSATZ_RECHT`). Der Kunden-Router hängt am

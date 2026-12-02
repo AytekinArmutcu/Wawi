@@ -8,45 +8,43 @@ zu sehen gibt oder ob das Laden gescheitert ist.
 
 Jetzt: Toast ueber `utils/ladefehler`, ein Hinweis auf der Seite mit
 „Erneut laden", und ohne Fehler, aber ohne Kennzahlen ein eigener Satz.
-Frontend-Tests gibt es keine (CLAUDE.md 8), deshalb ein Sucher ueber die Datei;
-den Helfer selbst prueft `test_ladefehler.py` in Node.
+
+Seit den Dashboards je Bereich (2026-12-02) laedt `dashboard/useDashboard.js`,
+`Dashboard.js` ist nur noch die Huelle. Das Verhalten pruefen die Vitest-Tests
+in `Dashboard.test.js`; dieser Sucher haelt die Bausteine im Quelltext fest,
+damit sie auch ohne Frontend-Lauf nicht verschwinden.
 """
 import re
 from pathlib import Path
 
-DASHBOARD = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "Dashboard.js"
+KOMPONENTEN = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components"
+DASHBOARD = KOMPONENTEN / "Dashboard.js"
+HOOK = KOMPONENTEN / "dashboard" / "useDashboard.js"
 
 
-def _quelle():
-    return DASHBOARD.read_text(encoding="utf-8")
-
-
-def _catch_block(quelle):
-    treffer = re.search(r"catch \(error\) \{(.*?)\n    \}", quelle, re.S)
-    assert treffer, "catch-Zweig beim Laden nicht gefunden"
-    return treffer.group(1)
+def _catch_bloecke(quelle):
+    bloecke = re.findall(r"catch \(error\) \{(.*?)\n    \}", quelle, re.S)
+    assert bloecke, "catch-Zweig beim Laden nicht gefunden"
+    return bloecke
 
 
 def test_der_fehler_wird_gemeldet_nicht_nur_geloggt():
-    block = _catch_block(_quelle())
-    assert "ladefehler(toast" in block, "kein Toast"
-    assert "setLadeFehler(true)" in block, "die Seite erfaehrt nichts vom Fehler"
-    assert "console.error" not in block
+    for block in _catch_bloecke(HOOK.read_text(encoding="utf-8")):
+        assert "ladefehler(toast" in block, "kein Toast"
+        assert "setLadeFehler(true)" in block, "die Seite erfaehrt nichts vom Fehler"
+        assert "console.error" not in block
 
 
 def test_die_seite_zeigt_den_fehler_und_laesst_neu_laden():
-    quelle = _quelle()
+    quelle = DASHBOARD.read_text(encoding="utf-8")
     assert 'data-testid="dashboard-ladefehler"' in quelle
-    assert re.search(r"ladeFehler && \(.*?onClick=\{fetchDashboardStats\}", quelle, re.S), \
+    assert re.search(r"ladeFehler && \(.*?onClick=\{d\.erneutLaden\}", quelle, re.S), \
         "kein Knopf zum erneuten Laden"
-    assert "setLadeFehler(false)" in quelle, "ein erfolgreicher zweiter Versuch muss den Hinweis raeumen"
+    assert "setLadeFehler(false)" in HOOK.read_text(encoding="utf-8"), \
+        "ein erfolgreicher zweiter Versuch muss den Hinweis raeumen"
 
 
 def test_keine_kennzahlen_ist_etwas_anderes_als_ein_fehler():
-    quelle = _quelle()
-    assert re.search(r"!ladeFehler && statCards\.length === 0", quelle)
+    quelle = DASHBOARD.read_text(encoding="utf-8")
+    assert re.search(r"!d\.ladeFehler && d\.bereiche !== null && reiter\.length === 0", quelle)
     assert 'data-testid="dashboard-ohne-kennzahlen"' in quelle
-
-
-def test_die_kacheln_behalten_ihre_testids():
-    assert "data-testid={stat.onClick ? `dashboard-card-${stat.index}` : undefined}" in _quelle()

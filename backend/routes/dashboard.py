@@ -13,7 +13,8 @@ die Oberfläche zeigt nur Kacheln, deren Wert ankommt.
 from fastapi import APIRouter, Depends, HTTPException
 from datetime import datetime, timezone
 
-from models import User, DashboardStats
+from models import User, DashboardStats, UserRole
+from services import dashboard_bereiche
 from .helpers import get_db, get_current_user
 from .helpers.permissions import user_has_permission
 from .helpers.vorgang import STUFEN, vorgangsstaende
@@ -161,3 +162,41 @@ async def get_vorgaenge(projekte: str = "", current_user: User = Depends(get_cur
         get_db(), liste,
         mit_buchhaltung=user_has_permission(current_user, "can_view_accounting"))
     return {"stufen": STUFEN, "vorgaenge": staende}
+
+
+# ---------------------------------------------------------------------------
+# Dashboards je Bereich (seit 2026-12-02)
+# ---------------------------------------------------------------------------
+# Die Rechnung steht in `services/dashboard_bereiche.py`. `GET /dashboard`
+# oben bleibt unveraendert - die Kacheln der Startseite und ihre Tests haengen
+# daran.
+
+def _rechte_des(current_user: User):
+    """``(ist_admin, darf)`` - ``darf(recht)`` ist `user_has_permission`."""
+    return (current_user.role == UserRole.ADMIN,
+            lambda recht: user_has_permission(current_user, recht))
+
+
+@router.get("/dashboard/bereiche")
+async def get_dashboard_bereiche(current_user: User = Depends(get_current_user)):
+    """Die Reiter, die dieser Nutzer sehen darf, in fester Reihenfolge:
+    ``ueberblick`` (nur Admin), ``verkauf``, ``einkauf``, ``buchhaltung``,
+    ``lager`` (Lager **oder** Logistik)."""
+    ist_admin, darf = _rechte_des(current_user)
+    return {"bereiche": dashboard_bereiche.erlaubte_bereiche(ist_admin, darf)}
+
+
+@router.get("/dashboard/bereich/{name}")
+async def get_dashboard_bereich(name: str, nur_meine: bool = False,
+                                current_user: User = Depends(get_current_user)):
+    """Ein Dashboard: „Zu erledigen“ und Kennzahlen, jede Zahl nur mit ihrem
+    Leserecht (`dashboard_bereiche.BEREICHE`). 404 fuer einen unbekannten
+    Bereich, 403 ohne Recht auf ihn - **vor** jeder Rechnung.
+    ``nur_meine`` wirkt nur im Verkauf (Belege des Nutzers)."""
+    if name not in dashboard_bereiche.BEREICHE:
+        raise HTTPException(status_code=404, detail="Unbekannter Bereich")
+    ist_admin, darf = _rechte_des(current_user)
+    if not dashboard_bereiche.bereich_erlaubt(name, ist_admin, darf):
+        raise HTTPException(status_code=403, detail="Keine Berechtigung für diesen Bereich")
+    return await dashboard_bereiche.bereich(
+        get_db(), name, nutzer_id=current_user.id, darf=darf, nur_meine=nur_meine)
