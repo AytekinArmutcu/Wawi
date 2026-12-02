@@ -282,6 +282,10 @@ def mitarbeiter_pseudonym(user: dict) -> dict:
         "phone": None,
         # Die Signatur der Kundenmails traegt Name und Durchwahl (CLAUDE.md 5.9c).
         "email_signature": None,
+        # Die eigene HTML-Signatur traegt Name, Adresse und Durchwahl ebenso
+        # (CLAUDE.md 5.9c „Eigenes HTML“).
+        "email_signature_html": None,
+        "email_signature_modus": "text",
         # Steht in der Unterschrift des Mahnbriefs (CLAUDE.md 5.6c).
         "salutation": None,
         # Durchwahl und Funktion stehen im Angebots-PDF (CLAUDE.md 5.5i).
