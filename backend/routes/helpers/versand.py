@@ -40,7 +40,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 
 from models import User, UserRole
-from services.absender import Absender, absender_fuer
+from services.absender import Absender, absender_fuer, absender_smtp
 from utils.mail_guard import clean_recipient
 
 from .listen import alle_dokumente
@@ -362,10 +362,27 @@ async def absender_des_nutzers(db, nutzer) -> Absender:
     oder die eigene Adresse, wenn ihre Domain in ``MAIL_FROM_DOMAINS`` steht
     (Weg B), Antwortadresse = der Mitarbeiter. Der Firmenname kommt je Aufruf
     aus den Firmendaten - nicht mehr aus `EmailService.set_company_name`.
+
+    **Weg SMTP** (seit 2026-12-01): ist der Schluessel ``SMTP_SECRET_KEY``
+    eingerichtet, hat der Admin einen Mailserver in den Firmendaten
+    hinterlegt **und** der Nutzer vollstaendige Zugangsdaten im Profil, traegt
+    der Absender den Zugang (``absender.smtp``), und `send_email` versendet
+    ueber dieses Postfach. Die Zugangsdaten kommen aus der Datenbank (ueber
+    die ID) - ``current_user`` traegt sie nicht. Sonst Weg A/B wie bisher.
     """
     from services.email_service import email_service
-    firma = await db.company_settings.find_one({}, {"_id": 0, "company_name": 1})
-    return absender_fuer(nutzer, (firma or {}).get("company_name"), email_service.sender_email)
+    from .postfach import server_aus, zugang_des_nutzers
+    firma = await db.company_settings.find_one(
+        {}, {"_id": 0, "company_name": 1, "smtp_host": 1, "smtp_port": 1}) or {}
+    nutzer_id = nutzer.get("id") if isinstance(nutzer, dict) else getattr(nutzer, "id", None)
+    server = server_aus(firma)
+    zugang, adresse = (await zugang_des_nutzers(db, nutzer_id, server)
+                       if server is not None else (None, None))
+    if zugang is not None:
+        smtp = absender_smtp(nutzer, firma.get("company_name"), zugang, adresse)
+        if smtp is not None:
+            return smtp
+    return absender_fuer(nutzer, firma.get("company_name"), email_service.sender_email)
 
 
 def absender_anzeige(absender: Absender | None) -> dict | None:
@@ -417,6 +434,10 @@ async def protokolliere(db, *, belegart: str, beleg_id: str, belegnummer: str,
         # 5.9a): technische Adresse und Antwortadresse des Mitarbeiters.
         "sender_address": absender.adresse if absender else None,
         "reply_to": absender.reply_to if absender else None,
+        # Der Versandweg (seit 2026-12-01): "smtp" = ueber das eigene Postfach
+        # des Mitarbeiters, sonst "resend". Vom Zugang selbst steht nichts
+        # im Protokoll ausser der Adresse oben.
+        "versandweg": "smtp" if absender is not None and absender.smtp is not None else "resend",
         "sent_at": datetime.now(timezone.utc),
         "customer_id": kunde_id,
         "supplier_id": lieferant_id,

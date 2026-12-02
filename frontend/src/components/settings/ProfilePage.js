@@ -5,6 +5,7 @@ import { Textarea } from '../ui/textarea';
 import { useToast } from '../../hooks/use-toast';
 import { User, Mail, Lock, Save } from 'lucide-react';
 import AuskunftButton from '../shared/AuskunftButton';
+import EigenesPostfachKarte from './EigenesPostfachKarte';
 import { SALUTATIONS } from '../shared/contactLabels';
 import { vertreterKuerzel } from '../../utils/vertreterKuerzel';
 
@@ -245,6 +246,10 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
           </form>
         </div>
       </div>
+
+      {/* Versand über das eigene Postfach (CLAUDE.md §5.9a) – lädt und
+          speichert selbst, die Profilseite bleibt schlank. */}
+      <EigenesPostfachKarte apiClient={apiClient} />
 
       <div className="card">
         <div className="card-header">

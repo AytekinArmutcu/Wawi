@@ -27,9 +27,23 @@ const INITIAL_FORM = {
   commercial_register_number: '',
   logo_url: '',
   logo_data: '',
+  smtp_host: '',
+  smtp_port: 587,
 };
 
 const MAX_LOGO_SIZE = 2 * 1024 * 1024; // 2MB
+
+/**
+ * Rumpf für `PUT /company-settings`. Der Mailserver (CLAUDE.md §5.9a) geht
+ * **immer** mit: fehlt `smtp_host` im Rumpf, behält der Server den
+ * gespeicherten – ein geleertes Feld muss also als `""` ankommen. Der Port
+ * geht als Zahl; ohne Host verwirft ihn der Server ohnehin.
+ */
+export const speicherRumpf = (formData) => ({
+  ...formData,
+  smtp_host: (formData.smtp_host || '').trim(),
+  smtp_port: Number(formData.smtp_port) || 587,
+});
 
 export function useCompanySettings(apiClient) {
   const { toast } = useToast();
@@ -64,7 +78,7 @@ export function useCompanySettings(apiClient) {
   const save = async () => {
     setSaving(true);
     try {
-      const res = await apiClient.put('/company-settings', formData);
+      const res = await apiClient.put('/company-settings', speicherRumpf(formData));
       setFormData({ ...INITIAL_FORM, ...(res.data || {}) });
       // Name und Logo in Seitenleiste & Co. sofort nachziehen.
       firmenauftrittNeuLaden();

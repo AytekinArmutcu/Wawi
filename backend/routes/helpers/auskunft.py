@@ -42,7 +42,10 @@ from typing import Any
 #: (``helpers/attachments.adopt_inline_attachments`` schreibt sie erst beim
 #: naechsten Speichern in die zentrale Ablage um). Eine Auskunft von hundert
 #: Megabyte ist keine.
-IMMER_OHNE = ("file_data", "password_hash", "password")
+#: ``password_enc``: das verschluesselte Passwort des eigenen Postfachs
+#: (``users.smtp.password_enc``, CLAUDE.md 5.9a) - geht nie mit, auch nicht
+#: verschluesselt. Benutzername und Absenderadresse duerfen mit.
+IMMER_OHNE = ("file_data", "password_hash", "password", "password_enc")
 
 #: Obergrenze je Fundstelle. Hoch genug, dass sie im Alltag nicht greift; wird
 #: sie doch erreicht, steht das in der Auskunft (``unvollstaendig``) - eine
@@ -279,7 +282,8 @@ NUR_BELEGKOPF = (
 )
 
 MITARBEITER: tuple = (
-    Fundstelle("users", ("id",), "Zugang", ohne=("password_hash", "password")),
+    Fundstelle("users", ("id",), "Zugang",
+               ohne=("password_hash", "password", "smtp.password_enc")),
 
     Fundstelle("sales_inquiries", ("created_by",), "Von dieser Person angelegt: Verkaufsanfragen",
                nur=NUR_BELEGKOPF),

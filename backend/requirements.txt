@@ -1,16 +1,21 @@
 # Laufzeit-Abhaengigkeiten des Backends.
 #
-# Die Liste ist die **aufgeloeste Abhaengigkeitskette** von 15 direkt
+# Die Liste ist die **aufgeloeste Abhaengigkeitskette** von 16 direkt
 # benutzten Paketen, nicht mehr ein `pip freeze` der Entwicklungsumgebung.
 # Am 2026-09-16 sind dabei 38 Pakete entfallen, die nichts im Image zu
 # suchen hatten - darunter pandas, numpy, boto3, zeep, reportlab, qrcode,
-# passlib, python-jose und cryptography. Keines davon wird importiert;
+# passlib, python-jose und cryptography. Keines davon wurde importiert;
 # gehasht wird mit `bcrypt`, signiert mit `PyJWT` und HS256 (dafuer braucht
 # es kein `cryptography`).
 #
+# `cryptography` ist seit 2026-12-01 wieder da, aus einem anderen Grund: es
+# verschluesselt das Passwort des eigenen Postfachs der Mitarbeiter (Fernet,
+# `utils/geheimnis.py`, CLAUDE.md 5.9a). Seine Abhaengigkeiten cffi und
+# pycparser standen schon fuer WeasyPrint in der Liste.
+#
 # Direkt benutzt werden: fastapi, uvicorn, starlette, pydantic, motor,
 # pymongo, PyJWT, bcrypt, httpx, lxml, weasyprint, resend, python-dotenv,
-# python-multipart (Uploads) und email-validator (`EmailStr`).
+# python-multipart (Uploads), email-validator (`EmailStr`) und cryptography.
 #
 # Werkzeuge fuer Entwicklung und Tests stehen in `requirements-dev.txt` und
 # gehoeren bewusst nicht ins Image.
@@ -28,6 +33,7 @@ certifi==2025.8.3
 cffi==2.0.0
 charset-normalizer==3.4.3
 click==8.3.3
+cryptography==50.0.2
 cssselect2==0.10.1
 dnspython==2.8.0
 email-validator==2.3.0

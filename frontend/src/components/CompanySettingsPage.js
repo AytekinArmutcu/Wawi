@@ -9,6 +9,7 @@ import { BankingSection } from './company-settings/BankingSection';
 import { TaxSection } from './company-settings/TaxSection';
 import { RegisterSection } from './company-settings/RegisterSection';
 import { LogoSection } from './company-settings/LogoSection';
+import { MailServerSection } from './company-settings/MailServerSection';
 
 const CompanySettingsPage = ({ apiClient }) => {
   const state = useCompanySettings(apiClient);
@@ -41,6 +42,7 @@ const CompanySettingsPage = ({ apiClient }) => {
           <AddressSection formData={formData} updateField={updateField} />
           <ContactSection formData={formData} updateField={updateField} />
           <BankingSection formData={formData} updateField={updateField} />
+          <MailServerSection formData={formData} updateField={updateField} />
         </div>
 
         <div className="space-y-6">

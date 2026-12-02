@@ -153,6 +153,34 @@ Domains unter ihrer eigenen Adresse versenden; sonst kommt jede Mail von
 Antwortadresse. **Die Domain muss bei Resend bestätigt sein**, sonst lehnt
 Resend jede Mail dieser Mitarbeiter ab (CLAUDE.md §5.9a).
 
+`SMTP_SECRET_KEY` schaltet den **Versand über das eigene Postfach** ein
+(CLAUDE.md §5.9a): Mitarbeiter hinterlegen im Profil Benutzername, Passwort
+und Absenderadresse ihres Postfachs, ihre Belegmails gehen dann per SMTP von
+dort statt über Resend. Ohne den Schlüssel ist die Funktion aus.
+
+1. Schlüssel erzeugen und eintragen:
+
+   ```bash
+   openssl rand -hex 32        # -> SMTP_SECRET_KEY (mindestens 32 Zeichen)
+   ```
+
+2. Stack neu erstellen, nicht nur neu starten — erst dann steht die Variable
+   im Container:
+
+   ```bash
+   docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d
+   ```
+
+3. Als Admin unter Einstellungen → Unternehmen den Mailserver eintragen
+   (Hostname, Port 465 = SSL/TLS oder 587 = STARTTLS).
+
+- Der **ausgehende** Port 465 bzw. 587 muss vom Server aus offen sein (Firewall
+  des Hosters prüfen; manche sperren ausgehendes SMTP).
+- Die Postfach-Passwörter stehen verschlüsselt in der Datenbank, also auch in
+  jeder Sicherung — der Schlüssel steht nur in `server.env`. **Geht er
+  verloren oder wird er geändert, tragen alle ihr Passwort im Profil neu
+  ein**; eine Mail geht bis dahin nicht hinaus (kein Rückfall auf Resend).
+
 `SENT_EMAILS_AUFBEWAHRUNG_TAGE` legt fest, wie lange das Versandprotokoll
 (Empfängeradressen) aufgehoben wird (AUDIT.md #120). Leer heißt unbegrenzt.
 Die Zahl ist deine Entscheidung, am besten mit dem Steuerberater abgestimmt;

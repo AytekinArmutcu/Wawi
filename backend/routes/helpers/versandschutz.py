@@ -14,7 +14,9 @@ beschaeftigen.
 **nach** der Empfaengerpruefung und **vor** dem Rendern gerufen:
 
 1. **Eingerichtet?** Ohne ``RESEND_API_KEY`` gleich 503 - dieselbe Meldung wie
-   in ``mail_result`` nach dem Versuch, nur ohne PDF davor.
+   in ``mail_result`` nach dem Versuch, nur ohne PDF davor. Ausnahme (seit
+   2026-12-01): der Nutzer versendet ueber sein eigenes Postfach (SMTP,
+   CLAUDE.md 5.9a). Die Bremse je Nutzer gilt fuer beide Wege.
 2. **Bremse je Nutzer:** ``MAIL_MAX_PER_USER`` Versandvorgaenge (Vorgabe 30) in
    ``MAIL_WINDOW_SECONDS`` (Vorgabe 600), darueber 429 mit ``Retry-After``.
    Gezaehlt wird jeder Vorgang, der bis zum Rendern kommt, auch ein
@@ -71,6 +73,17 @@ def _mail_eingerichtet() -> bool:
     return bool(email_service.api_key)
 
 
+async def _smtp_eingerichtet(db, current_user) -> bool:
+    """Versendet dieser Nutzer ueber sein eigenes Postfach (CLAUDE.md 5.9a)?
+
+    Dann braucht er kein ``RESEND_API_KEY`` - das 503 traefe ihn zu Unrecht.
+    Ohne Schluessel ``SMTP_SECRET_KEY`` fragt `zugang_des_nutzers` die
+    Datenbank gar nicht erst."""
+    from .postfach import zugang_des_nutzers
+    zugang, _ = await zugang_des_nutzers(db, str(getattr(current_user, "id", "") or ""))
+    return zugang is not None
+
+
 class Versandschutz:
     """Je Anfrage eine Instanz; gibt ihren laufenden Vorgang beim Abbau frei."""
 
@@ -91,7 +104,7 @@ class Versandschutz:
         adressen = [str(a).strip() for a in ([empfaenger] if isinstance(empfaenger, str)
                                              else (empfaenger or [])) if a]
 
-        if not _mail_eingerichtet():
+        if not _mail_eingerichtet() and not await _smtp_eingerichtet(db, current_user):
             raise HTTPException(
                 status_code=503,
                 detail=("E-Mail-Versand ist nicht eingerichtet (RESEND_API_KEY fehlt). "

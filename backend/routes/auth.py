@@ -344,6 +344,214 @@ async def set_user_password(user_id: str, data: PasswordReset,
 
 
 # ============================================================================
+# EIGENES POSTFACH (SMTP, seit 2026-12-01, CLAUDE.md 5.9a)
+# ============================================================================
+#
+# Ein Mitarbeiter hinterlegt die Zugangsdaten seines eigenen Postfachs; seine
+# Belegmails gehen dann per SMTP von dort statt ueber Resend. Server und Port
+# legt der Admin in den Firmendaten fest. Die Endpunkte wirken **immer auf
+# den eigenen Zugang** - es gibt keinen Weg, fremde Zugangsdaten zu lesen
+# oder zu setzen, und keiner gibt je ein Passwort heraus.
+
+#: Hoechstlaengen der Eingaben.
+SMTP_MAX_BENUTZER = 320
+SMTP_MAX_PASSWORT = 1024
+
+
+class SmtpZugangEingabe(BaseModel):
+    username: Optional[str] = None
+    #: Pflicht beim ersten Speichern; danach leer/fehlend = unveraendert.
+    password: Optional[str] = None
+    #: Leer = die Adresse des Zugangs.
+    from_address: Optional[str] = None
+    #: Kopie jeder Mail an sich selbst (nur im Umschlag, nie im Kopf).
+    bcc_self: Optional[bool] = None
+
+
+def _ohne_steuerzeichen(wert: str, bezeichnung: str) -> None:
+    import unicodedata
+    if any(unicodedata.category(z) in ("Cc", "Cf", "Zl", "Zp") for z in wert):
+        raise HTTPException(status_code=422,
+                            detail=f"{bezeichnung} darf keine Steuerzeichen enthalten")
+
+
+def _zeitpunkt(wert):
+    return wert.isoformat() if isinstance(wert, datetime) else wert
+
+
+async def _smtp_stand(db, user_id: str) -> dict:
+    """Die Antwort von ``GET /auth/smtp`` - **nie** mit Passwort oder Token."""
+    from utils import geheimnis
+    from .helpers import postfach
+
+    server = await postfach.server_der_firma(db)
+    verfuegbar, grund = postfach.verfuegbarkeit(server)
+    satz = await db.users.find_one({"id": user_id}, {"_id": 0, "email": 1, postfach.FELD: 1}) or {}
+    daten = satz.get(postfach.FELD) if isinstance(satz.get(postfach.FELD), dict) else {}
+    eingerichtet = bool(daten.get("username") and daten.get("password_enc"))
+    passwort_lesbar = None
+    if eingerichtet and geheimnis.eingerichtet():
+        try:
+            geheimnis.entschluesseln(daten["password_enc"])
+            passwort_lesbar = True
+        except geheimnis.NichtEntschluesselbar:
+            passwort_lesbar = False
+    return {
+        "verfuegbar": verfuegbar,
+        "grund": grund,
+        "server": server,
+        "eingerichtet": eingerichtet,
+        "username": daten.get("username"),
+        "from_address": daten.get("from_address"),
+        "from_address_vorgabe": satz.get("email"),
+        "bcc_self": bool(daten.get("bcc_self")),
+        "passwort_lesbar": passwort_lesbar,
+        "verified_at": _zeitpunkt(daten.get("verified_at")),
+        "updated_at": _zeitpunkt(daten.get("updated_at")),
+    }
+
+
+def _nicht_verfuegbar(stand: dict) -> HTTPException:
+    return HTTPException(status_code=503, detail=stand["grund"]
+                         or "Der Versand über das eigene Postfach ist nicht eingerichtet.")
+
+
+@router.get("/auth/smtp")
+async def smtp_lesen(current_user: User = Depends(get_current_user)):
+    """Stand des eigenen Postfachs: verfuegbar, Server, Benutzername,
+    Absenderadresse, Kopie an mich, zuletzt erfolgreich getestet."""
+    return await _smtp_stand(get_db(), current_user.id)
+
+
+@router.put("/auth/smtp")
+async def smtp_speichern(data: SmtpZugangEingabe, current_user: User = Depends(get_current_user)):
+    """Zugangsdaten des eigenen Postfachs speichern.
+
+    ``username`` Pflicht, ``password`` beim ersten Speichern Pflicht (danach
+    leer = unveraendert), ``from_address`` leer = die Adresse des Zugangs.
+    Aendert sich Benutzername, Passwort oder Absenderadresse, gilt das
+    Postfach als nicht mehr getestet (``verified_at`` leer).
+    """
+    from services.absender import gueltige_adresse
+    from utils import geheimnis
+    from .helpers import postfach
+
+    db = get_db()
+    stand = await _smtp_stand(db, current_user.id)
+    if not stand["verfuegbar"]:
+        raise _nicht_verfuegbar(stand)
+
+    username = (data.username or "").strip()
+    if not username:
+        raise HTTPException(status_code=422, detail="Benutzername fehlt")
+    if len(username) > SMTP_MAX_BENUTZER:
+        raise HTTPException(status_code=422,
+                            detail=f"Benutzername darf höchstens {SMTP_MAX_BENUTZER} Zeichen haben")
+    _ohne_steuerzeichen(username, "Der Benutzername")
+
+    passwort = data.password or ""
+    if len(passwort) > SMTP_MAX_PASSWORT:
+        raise HTTPException(status_code=422,
+                            detail=f"Passwort darf höchstens {SMTP_MAX_PASSWORT} Zeichen haben")
+    if passwort:
+        _ohne_steuerzeichen(passwort, "Das Passwort")
+
+    absender = (data.from_address or "").strip()
+    if absender and not gueltige_adresse(absender):
+        raise HTTPException(status_code=422, detail="Keine gültige Absenderadresse")
+
+    satz = await db.users.find_one({"id": current_user.id}, {"_id": 0, postfach.FELD: 1}) or {}
+    alt = satz.get(postfach.FELD) if isinstance(satz.get(postfach.FELD), dict) else {}
+    if not passwort and not alt.get("password_enc"):
+        raise HTTPException(status_code=422, detail="Passwort fehlt")
+
+    jetzt = datetime.now(timezone.utc)
+    neu = {
+        "username": username,
+        "password_enc": geheimnis.verschluesseln(passwort) if passwort else alt["password_enc"],
+        "from_address": absender or None,
+        "bcc_self": bool(alt.get("bcc_self")) if data.bcc_self is None else bool(data.bcc_self),
+        "updated_at": jetzt,
+        "verified_at": alt.get("verified_at"),
+    }
+    if passwort or username != alt.get("username") or neu["from_address"] != alt.get("from_address"):
+        neu["verified_at"] = None
+    await db.users.update_one({"id": current_user.id}, {"$set": {postfach.FELD: neu}})
+    anmeldelog.info("Postfach gespeichert nutzer=%s", current_user.id)
+    return await _smtp_stand(db, current_user.id)
+
+
+@router.delete("/auth/smtp")
+async def smtp_entfernen(current_user: User = Depends(get_current_user)):
+    """Die Zugangsdaten entfernen - danach wieder Versand ueber Resend."""
+    from .helpers import postfach
+
+    db = get_db()
+    await db.users.update_one({"id": current_user.id}, {"$unset": {postfach.FELD: ""}})
+    anmeldelog.info("Postfach entfernt nutzer=%s", current_user.id)
+    return await _smtp_stand(db, current_user.id)
+
+
+@router.post("/auth/smtp/test")
+async def smtp_testen(current_user: User = Depends(get_current_user)):
+    """Eine Testmail ueber das gespeicherte Postfach - **nur an die eigene
+    Absenderadresse**, einen Empfaenger nimmt der Endpunkt nicht an.
+
+    Bei Erfolg steht ``verified_at`` am Postfach. Scheitert der Versand, 502
+    mit einer Meldung, was zu tun ist, und ``verified_at`` wird geleert.
+    Gebremst: 5 Versuche in 10 Minuten je Nutzer (`smtp_test_limiter`), jeder
+    Versuch meldet sich am Mailserver an.
+    """
+    from services import smtp_versand
+    from .helpers import absender_des_nutzers, postfach, smtp_test_limiter
+
+    db = get_db()
+    stand = await _smtp_stand(db, current_user.id)
+    if not stand["verfuegbar"]:
+        raise _nicht_verfuegbar(stand)
+    if not stand["eingerichtet"]:
+        raise HTTPException(status_code=409, detail="Es ist noch kein Postfach hinterlegt.")
+    if stand["passwort_lesbar"] is False:
+        # Vor jeder Verbindung: mit diesem Token kaeme keine Anmeldung zustande.
+        raise HTTPException(status_code=409, detail=(
+            "Das gespeicherte Postfach-Passwort lässt sich nicht mehr lesen (der "
+            "Schlüssel auf dem Server wurde geändert). Bitte das Passwort im Profil "
+            "neu eintragen."))
+
+    wait = smtp_test_limiter.retry_after(current_user.id)
+    if wait is not None:
+        raise _too_many_attempts(wait, "Testmails")
+
+    absender = await absender_des_nutzers(db, current_user)
+    if absender.smtp is None:
+        raise HTTPException(status_code=409, detail=(
+            "Das Postfach ist unvollständig - es fehlt eine gültige Absenderadresse."))
+    smtp_test_limiter.record_failure(current_user.id)
+
+    ergebnis = await smtp_versand.senden(
+        absender=absender, to=[absender.adresse],
+        subject="Testmail aus der Warenwirtschaft",
+        html_content=(
+            '<!DOCTYPE html><html><head><meta charset="UTF-8"></head>'
+            '<body style="font-family:Arial,sans-serif;font-size:10pt;">'
+            "<p>Diese Testmail kommt aus der Warenwirtschaft.</p>"
+            "<p>Der Versand über Ihr eigenes Postfach funktioniert. Angebote, "
+            "Auftragsbestätigungen, Bestellungen, Anfragen und Rechnungen, die Sie "
+            "verschicken, gehen ab jetzt von dieser Adresse hinaus.</p></body></html>"))
+    if not ergebnis.get("success"):
+        await db.users.update_one({"id": current_user.id, postfach.FELD: {"$type": "object"}},
+                                  {"$set": {f"{postfach.FELD}.verified_at": None}})
+        raise HTTPException(status_code=502, detail=ergebnis.get("error")
+                            or "Die Testmail konnte nicht verschickt werden.")
+
+    await db.users.update_one({"id": current_user.id, postfach.FELD: {"$type": "object"}},
+                              {"$set": {f"{postfach.FELD}.verified_at": datetime.now(timezone.utc)}})
+    antwort = await _smtp_stand(db, current_user.id)
+    antwort["message"] = f"Testmail an {absender.adresse} verschickt."
+    return antwort
+
+
+# ============================================================================
 # USER MANAGEMENT ROUTES
 # ============================================================================
 

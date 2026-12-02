@@ -5,7 +5,7 @@ import base64
 import binascii
 import re
 
-from pydantic import BaseModel, Field, EmailStr, field_validator
+from pydantic import BaseModel, Field, EmailStr, field_validator, model_validator
 from typing import List, Optional, Dict
 from datetime import datetime, timezone
 import uuid
@@ -90,10 +90,43 @@ class CompanySettings(BaseModel):
     # Logo
     logo_url: Optional[str] = None
     logo_data: Optional[str] = None  # Base64 encoded logo image
+
+    #: Mailserver fuer den Versand ueber das eigene Postfach der Mitarbeiter
+    #: (CLAUDE.md 5.9a): Hostname und Port (465 = SSL/TLS, 587 = STARTTLS).
+    #: Legt der Admin einmal fest; leer = Funktion aus. Nicht im Impressum.
+    smtp_host: Optional[str] = None
+    smtp_port: Optional[int] = None
     
     # System-Felder
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+#: Erlaubte SMTP-Ports: 465 (SSL/TLS direkt) und 587 (STARTTLS). Port 25
+#: (unverschluesselt) und alles andere nicht - das Passwort ginge sonst im
+#: Klartext durchs Netz oder an einen unbekannten Dienst.
+SMTP_PORTS = (465, 587)
+SMTP_PORT_VORGABE = 587
+
+#: Ein Hostname: Labels aus Buchstaben, Ziffern und Bindestrich, durch Punkte
+#: getrennt. Kein Schema, kein Pfad, kein Port, kein Leerzeichen.
+_SMTP_HOST = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+                        r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$")
+
+
+def pruefe_smtp_host(wert) -> Optional[str]:
+    """Den Mailserver als Hostnamen pruefen; leer heisst keiner."""
+    if wert is None:
+        return None
+    if not isinstance(wert, str):
+        raise ValueError("Mailserver muss ein Hostname sein")
+    wert = wert.strip()
+    if not wert:
+        return None
+    if not _SMTP_HOST.match(wert):
+        raise ValueError("Mailserver: nur ein Hostname wie smtp.firma.de - ohne "
+                         "Schema (smtp://), Pfad, Port oder Leerzeichen")
+    return wert.rstrip(".").lower()
 
 
 #: Hoechstgroesse des Firmenlogos - dieselbe wie im Formular
@@ -209,7 +242,28 @@ class CompanySettingsCreate(BaseModel):
     commercial_register_number: Optional[str] = None
     logo_url: Optional[str] = None
     logo_data: Optional[str] = None  # Base64 encoded logo image
+    #: Mailserver fuer das eigene Postfach (CLAUDE.md 5.9a). Fehlen beide im
+    #: Rumpf, bleibt der gespeicherte Wert (`update_company_settings`).
+    smtp_host: Optional[str] = None
+    smtp_port: Optional[int] = None
 
+
+    @field_validator("smtp_host", mode="before")
+    @classmethod
+    def _smtp_host_pruefen(cls, v):
+        return pruefe_smtp_host(v)
+
+    @model_validator(mode="after")
+    def _smtp_port_pruefen(self):
+        """Ohne Host kein Port; mit Host nur 465 oder 587, Vorgabe 587."""
+        if not self.smtp_host:
+            self.smtp_port = None
+            return self
+        if self.smtp_port is None:
+            self.smtp_port = SMTP_PORT_VORGABE
+        if self.smtp_port not in SMTP_PORTS:
+            raise ValueError("Mailserver-Port: nur 465 (SSL/TLS) oder 587 (STARTTLS)")
+        return self
 
     @field_validator("brand_name", "invoice_email", mode="before")
     @classmethod

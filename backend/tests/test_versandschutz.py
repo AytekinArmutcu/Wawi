@@ -54,6 +54,12 @@ def _db(eintraege=()):
 @pytest.fixture(autouse=True)
 def sauber(monkeypatch):
     monkeypatch.setattr(vs, "_mail_eingerichtet", lambda: True)
+
+    async def _ohne_postfach(_db, _nutzer):
+        return False
+    # Eigenes Postfach (CLAUDE.md 5.9a) ist hier nie eingerichtet - eigene
+    # Tests in test_eigenes_postfach.py.
+    monkeypatch.setattr(vs, "_smtp_eingerichtet", _ohne_postfach)
     monkeypatch.setattr(vs, "mail_limiter", SlidingWindowLimiter(3, 600))
     vs._laufend.clear()
     yield

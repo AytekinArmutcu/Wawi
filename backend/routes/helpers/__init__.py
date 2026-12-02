@@ -73,6 +73,7 @@ from .rate_limit import (  # noqa: F401
     login_ip_limiter,
     login_sperren_aufheben,
     password_change_limiter,
+    smtp_test_limiter,
 )
 
 from .business import (  # noqa: F401
