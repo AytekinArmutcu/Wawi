@@ -68,10 +68,28 @@ def _unbekannt(tabelle, methode, pfad):
     return not any(methode in methoden and muster.match(ziel) for methoden, muster in tabelle)
 
 
+#: Der gemeinsame Ordner-Baustein (2026-12-02) setzt den ersten Abschnitt aus
+#: der Ordnerart zusammen (`/${pfad}/zuordnung`). Solche Aufrufe werden fuer
+#: jede Ordnerart aus `shared/ordner/ordnerArten.js` einzeln geprueft.
+ORDNERARTEN = FRONTEND / "components" / "shared" / "ordner" / "ordnerArten.js"
+ORDNERPFAD = "/${pfad}"
+
+
+def _ordnerpfade():
+    return re.findall(r"^\s*'([a-z-]+-folders)':", ORDNERARTEN.read_text(encoding="utf-8"), re.M)
+
+
+def _ausgeschrieben(pfad: str):
+    if not pfad.startswith(ORDNERPFAD):
+        return [pfad]
+    return ["/" + art + pfad[len(ORDNERPFAD):] for art in _ordnerpfade()]
+
+
 def test_jeder_feste_pfad_hat_eine_route():
     tabelle = _routen()
-    tot = [f"{ort}  {methode} {pfad}" for ort, methode, pfad in _aufrufe()
-           if _unbekannt(tabelle, methode, pfad)]
+    tot = [f"{ort}  {methode} {ziel}" for ort, methode, pfad in _aufrufe()
+           for ziel in _ausgeschrieben(pfad)
+           if _unbekannt(tabelle, methode, ziel)]
     assert not tot, "Aufrufe ohne Route im Backend:\n  " + "\n  ".join(tot)
 
 
@@ -88,3 +106,11 @@ def test_der_sucher_sieht_den_alten_fall():
     # Angehaengte Abfrage, auch als verschachteltes Template-Literal.
     assert _normalisiert("/customers/${customerId}/files${qs ? ") == "/customers/X/files"
     assert _normalisiert("/vorgaenge?projekte=${p}") == "/vorgaenge"
+
+
+def test_die_ordnerarten_werden_gefunden():
+    """Ohne die fuenf Ordnerarten pruefte der Ordner-Baustein nichts."""
+    assert sorted(_ordnerpfade()) == sorted([
+        "sales-folders", "quote-folders", "confirmation-folders",
+        "purchase-folders", "order-folders"])
+    assert any(p.startswith(ORDNERPFAD) for _, _, p in _aufrufe())

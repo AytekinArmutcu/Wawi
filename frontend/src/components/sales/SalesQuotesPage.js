@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { FileText, CheckCircle, FolderPlus, Plus, X, Search, Combine, ChevronDown, ChevronRight } from 'lucide-react';
+import { FileText, FolderPlus, Plus, X, Search, Combine, ChevronDown, ChevronRight } from 'lucide-react';
 import ViewRunningSheetModal from './quote/ViewRunningSheetModal';
 import QuoteFormView from './quote/form/QuoteFormView';
 import { CreatorFilter, matchesCreatorFilter } from '../shared/CreatorFilter';
@@ -16,6 +16,12 @@ import {
 } from '../shared/belegStatus';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
+import { useOrdner } from '../shared/ordner/useOrdner';
+import { useBelegAuswahl } from '../shared/ordner/useBelegAuswahl';
+import { OrdnerLeiste } from '../shared/ordner/OrdnerLeiste';
+import { OrdnerDialog } from '../shared/ordner/OrdnerDialog';
+import { OrdnerAuswahlLeiste } from '../shared/ordner/OrdnerAuswahlLeiste';
+import { AuswahlKopf, AuswahlZelle, OrdnerFeld } from '../shared/ordner/OrdnerZellen';
 import { kuerzelZuNutzer, verkaeuferId, verkaeuferTitel } from '../../utils/vertreterKuerzel';
 const SalesQuotesPage = ({ apiClient }) => {
   const navigate = useNavigate();
@@ -33,20 +39,12 @@ const SalesQuotesPage = ({ apiClient }) => {
   const stockArticleId = searchParams.get('stock_article');
   const [quotes, setQuotes] = useState([]);
   const vorgaenge = useVorgaenge(quotes.map((q) => q.project_number));
-  const [folders, setFolders] = useState([]);
   // Schlanke Mitarbeiterliste fuer Kuerzel, Namen und Ersteller-Filter -
   // fuer jeden Angemeldeten (GET /users/lookup, CLAUDE.md §5.11).
   const { mitarbeiter: users } = useMitarbeiterAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   const [selectedRunningSheet, setSelectedRunningSheet] = useState(null);
   const [showRunningSheetModal, setShowRunningSheetModal] = useState(false);
-  
-  // Folder state
-  const [selectedFolder, setSelectedFolder] = useState('all');
-  const [showFolderModal, setShowFolderModal] = useState(false);
-  const [folderName, setFolderName] = useState('');
-  const [folderColor, setFolderColor] = useState('#3B82F6');
-  const [folderIsPublic, setFolderIsPublic] = useState(false);
   
   // Search state
   const [searchTerm, setSearchTerm] = useState('');
@@ -78,59 +76,12 @@ const SalesQuotesPage = ({ apiClient }) => {
 
   const fetchData = async () => {
     try {
-      const [quotesRes, foldersRes] = await Promise.all([
-        apiClient.get('/sales-quotes', { params: jahr ? { jahr } : {} }),
-        apiClient.get('/quote-folders'),
-      ]);
+      const quotesRes = await apiClient.get('/sales-quotes', { params: jahr ? { jahr } : {} });
       setQuotes(quotesRes.data);
-      setFolders(foldersRes.data);
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const createFolder = async () => {
-    if (!folderName.trim()) {
-      toast({ title: 'Name fehlt', description: 'Bitte einen Ordner-Namen eingeben', variant: 'destructive' });
-      return;
-    }
-    try {
-      await apiClient.post('/quote-folders', {
-        name: folderName,
-        color: folderColor,
-        is_public: folderIsPublic
-      });
-      setFolderName('');
-      setFolderColor('#3B82F6');
-      setFolderIsPublic(false);
-      setShowFolderModal(false);
-      fetchData();
-    } catch (error) {
-      console.error('Error creating folder:', error);
-    }
-  };
-
-  const deleteFolder = async (folderId) => {
-    if (!(await confirm('Ordner wirklich löschen?'))) return;
-    try {
-      await apiClient.delete(`/quote-folders/${folderId}`);
-      setSelectedFolder('all');
-      fetchData();
-    } catch (error) {
-      console.error('Error deleting folder:', error);
-    }
-  };
-
-  const assignToFolder = async (quoteId, folderId) => {
-    try {
-      await apiClient.put(`/sales-quotes/${quoteId}`, {
-        folder_id: folderId || null
-      });
-      fetchData();
-    } catch (error) {
-      console.error('Error assigning to folder:', error);
     }
   };
 
@@ -147,15 +98,17 @@ const SalesQuotesPage = ({ apiClient }) => {
     }
   };
 
+  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
+  const ordner = useOrdner({
+    pfad: 'quote-folders', apiClient, toast, belege: quotes, vorgaenge,
+    suchbegriff: searchTerm, nachLaden: fetchData,
+  });
+
   // Filter quotes
-  const filteredQuotes = quotes.filter(quote => {
+  const vorgefiltert = quotes.filter(quote => {
     const searchMatch = !searchTerm || 
       quote.quote_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       quote.customer_name?.toLowerCase().includes(searchTerm.toLowerCase());
-    
-    const folderMatch = selectedFolder === 'all' 
-      || (selectedFolder === 'none' && !quote.folder_id)
-      || quote.folder_id === selectedFolder;
     
     // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
     const statusMatch = statusFilter === 'all'
@@ -164,8 +117,10 @@ const SalesQuotesPage = ({ apiClient }) => {
     // „Meine“ = ich bin Verkäufer (CLAUDE.md §5.11), nicht Anleger.
     const creatorMatch = matchesCreatorFilter(creatorFilters, verkaeuferId(quote));
 
-    return searchMatch && folderMatch && statusMatch && creatorMatch;
+    return searchMatch && statusMatch && creatorMatch;
   });
+  // Der Ordner zuletzt: nach dem wirksamen Ordner, mit Ausblenden (`ordnerRegel`).
+  const { sichtbar: filteredQuotes, ausgeblendet } = ordner.filtern(vorgefiltert);
 
   // Sortiert wird das, was in der Spalte steht — beim Ordner also sein Name,
   // nicht die ID. Beim Vertreter ist es der Name statt des Kürzels: nach „ABC"
@@ -173,7 +128,7 @@ const SalesQuotesPage = ({ apiClient }) => {
   const sort = useTableSort(filteredQuotes, {
     quote_number: (q) => q.quote_number,
     customer: (q) => q.customer_name,
-    folder: (q) => folders.find((f) => f.id === q.folder_id)?.name,
+    folder: (q) => ordner.ordnerName(q),
     positions: (q) => q.items?.length || 0,
     total: (q) => q.total_amount || 0,
     status: (q) => statusSortwert(vorgaenge, q, 'Angebot'),
@@ -181,6 +136,31 @@ const SalesQuotesPage = ({ apiClient }) => {
     running_sheet: (q) => (q.has_running_sheet ? 0 : 1),
     created: (q) => q.created_at,
   }, 'created', 'desc');
+
+  // Die Zeilen, wie sie dastehen: Quellen unter ihrem Sammelangebot
+  // eingeklappt. Ist der Sammelbeleg gerade weggefiltert, bleibt die Quelle
+  // als eigene Zeile stehen — sonst verschwände sie ganz.
+  const zeilen = (() => {
+    const mergeMap = {};
+    sort.sorted.forEach((q) => {
+      if (!q.merged_into) return;
+      if (!mergeMap[q.merged_into]) mergeMap[q.merged_into] = [];
+      mergeMap[q.merged_into].push(q);
+    });
+    const sichtbareNummern = new Set(sort.sorted.map((q) => q.quote_number));
+    const liste = [];
+    sort.sorted.forEach((quote) => {
+      if (quote.merged_into && sichtbareNummern.has(quote.merged_into)) return;
+      const quellen = mergeMap[quote.quote_number] || [];
+      liste.push({ quote, quellen });
+      if (quellen.length > 0 && expandedGroups[quote.quote_number]) {
+        quellen.forEach((q) => liste.push({ quote: q, indent: true }));
+      }
+    });
+    return liste;
+  })();
+  // Ordner-Häkchen nur außerhalb des Kombinier-Modus; dort gilt dessen Auswahl.
+  const auswahl = useBelegAuswahl(combineMode ? [] : zeilen.map((z) => z.quote.id));
 
   if (loading) {
     return <div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div></div>;
@@ -279,13 +259,14 @@ const SalesQuotesPage = ({ apiClient }) => {
     return (
       <tr
         key={quote.id}
-        className={`border-b ${gesperrt ? 'opacity-40 cursor-not-allowed bg-gray-50' : 'hover:bg-gray-50 cursor-pointer'} ${indent ? 'bg-gray-50' : ''} ${selectedQuotes.has(quote.id) ? 'bg-blue-50' : ''}`}
+        className={`border-b ${gesperrt ? 'opacity-40 cursor-not-allowed bg-gray-50' : 'hover:bg-gray-50 cursor-pointer'} ${indent ? 'bg-gray-50' : ''} ${selectedQuotes.has(quote.id) ? 'bg-blue-50' : ''} ${auswahl.istGewaehlt(quote.id) ? 'bg-[#86154B]/5' : ''}`}
         title={sperrgrund || undefined}
         onClick={() => (combineMode
           ? (auswaehlbar && toggleQuoteSelection(quote.id))
           : navigate(`/sales/quotes/${quote.id}`))}
         data-testid={`quote-row-${quote.quote_number}`}
       >
+        {!combineMode && <AuswahlZelle auswahl={auswahl} id={quote.id} />}
         {combineMode && (
           <td className="py-2 px-2 text-center" onClick={(e) => e.stopPropagation()}>
             {auswaehlbar && (
@@ -325,16 +306,7 @@ const SalesQuotesPage = ({ apiClient }) => {
         </td>
         <td className="py-3 px-4">{quote.customer_name}</td>
         <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
-          <select
-            value={quote.folder_id || ''}
-            onChange={(e) => assignToFolder(quote.id, e.target.value)}
-            className="text-sm border rounded px-2 py-1"
-          >
-            <option value="">Kein Ordner</option>
-            {folders.map(folder => (
-              <option key={folder.id} value={folder.id}>{folder.name}</option>
-            ))}
-          </select>
+          <OrdnerFeld ordner={ordner} beleg={quote} />
         </td>
         <td className="py-3 px-4">{quote.items?.length || 0}</td>
         <td className="py-3 px-4 font-semibold">{quote.total_amount?.toFixed(2)} €</td>
@@ -437,7 +409,8 @@ const SalesQuotesPage = ({ apiClient }) => {
                 Angebote kombinieren
               </button>
               <button
-                onClick={() => setShowFolderModal(true)}
+                onClick={() => ordner.dialogOeffnen()}
+                data-testid="new-folder-btn"
                 className="btn btn-secondary flex items-center gap-2"
               >
                 <FolderPlus className="h-4 w-4" />
@@ -476,43 +449,8 @@ const SalesQuotesPage = ({ apiClient }) => {
         </div>
       )}
 
-      {/* Folder Filter Buttons */}
-      <div className="flex flex-wrap gap-2">
-        <button
-          onClick={() => setSelectedFolder('all')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFolder === 'all' ? 'bg-[#86154B] text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-          }`}
-        >
-          Alle ({quotes.length})
-        </button>
-        <button
-          onClick={() => setSelectedFolder('none')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFolder === 'none' ? 'bg-[#86154B] text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-          }`}
-        >
-          Ohne Ordner ({quotes.filter(q => !q.folder_id).length})
-        </button>
-        {folders.map(folder => (
-          <button
-            key={folder.id}
-            onClick={() => setSelectedFolder(folder.id)}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2 ${
-              selectedFolder === folder.id ? 'bg-[#86154B] text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-            }`}
-            style={selectedFolder === folder.id ? {} : { borderLeft: `4px solid ${folder.color || '#3B82F6'}` }}
-          >
-            {folder.name} ({quotes.filter(q => q.folder_id === folder.id).length})
-            {selectedFolder === folder.id && (
-              <X 
-                className="h-4 w-4 hover:text-red-200" 
-                onClick={(e) => { e.stopPropagation(); deleteFolder(folder.id); }}
-              />
-            )}
-          </button>
-        ))}
-      </div>
+      {/* Ordnerleiste (`shared/ordner`) */}
+      <OrdnerLeiste ordner={ordner} ausgeblendet={ausgeblendet} />
 
       {/* Search Box and Status Filter */}
       <div className="flex gap-4 items-center">
@@ -546,6 +484,8 @@ const SalesQuotesPage = ({ apiClient }) => {
         <JahrFilter jahr={jahr} onChange={setJahr} />
       </div>
 
+      {!combineMode && <OrdnerAuswahlLeiste ordner={ordner} auswahl={auswahl} />}
+
       <div className="card">
         <div className="card-body">
           {filteredQuotes.length > 0 ? (
@@ -553,7 +493,7 @@ const SalesQuotesPage = ({ apiClient }) => {
               <table className="min-w-full">
                 <thead>
                   <tr className="border-b">
-                    {combineMode && <th className="py-2 px-2 w-10"></th>}
+                    {combineMode ? <th className="py-2 px-2 w-10"></th> : <AuswahlKopf auswahl={auswahl} />}
                     <SortableTh sort={sort} columnKey="quote_number" className="text-left py-2 px-4">Angebots-Nr.</SortableTh>
                     <SortableTh sort={sort} columnKey="customer" className="text-left py-2 px-4">Kunde</SortableTh>
                     <SortableTh sort={sort} columnKey="folder" className="text-left py-2 px-4">Ordner</SortableTh>
@@ -566,29 +506,7 @@ const SalesQuotesPage = ({ apiClient }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {(() => {
-                    // Quellen unter ihrem Sammelangebot einklappen. Ist der
-                    // Sammelbeleg gerade weggefiltert, bleibt die Quelle als
-                    // eigene Zeile stehen — sonst verschwände sie ganz.
-                    const mergeMap = {};
-                    sort.sorted.forEach((q) => {
-                      if (!q.merged_into) return;
-                      if (!mergeMap[q.merged_into]) mergeMap[q.merged_into] = [];
-                      mergeMap[q.merged_into].push(q);
-                    });
-                    const sichtbareNummern = new Set(sort.sorted.map((q) => q.quote_number));
-
-                    const rows = [];
-                    sort.sorted.forEach((quote) => {
-                      if (quote.merged_into && sichtbareNummern.has(quote.merged_into)) return;
-                      const quellen = mergeMap[quote.quote_number] || [];
-                      rows.push(renderQuoteRow(quote, { quellen }));
-                      if (quellen.length > 0 && expandedGroups[quote.quote_number]) {
-                        quellen.forEach((q) => rows.push(renderQuoteRow(q, { indent: true })));
-                      }
-                    });
-                    return rows;
-                  })()}
+                  {zeilen.map(({ quote, quellen, indent }) => renderQuoteRow(quote, { quellen, indent }))}
                 </tbody>
               </table>
             </div>
@@ -612,51 +530,8 @@ const SalesQuotesPage = ({ apiClient }) => {
         />
       )}
 
-      {/* New Folder Modal */}
-      {showFolderModal && (
-        <div className="modal-overlay" onClick={() => setShowFolderModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3 className="modal-title">Neuer Ordner</h3>
-            </div>
-            <div className="modal-body space-y-4">
-              <div>
-                <label className="form-label">Ordner-Name</label>
-                <input
-                  type="text"
-                  value={folderName}
-                  onChange={(e) => setFolderName(e.target.value)}
-                  className="form-input"
-                  placeholder="z.B. Wichtige Angebote"
-                />
-              </div>
-              <div>
-                <label className="form-label">Farbe</label>
-                <input
-                  type="color"
-                  value={folderColor}
-                  onChange={(e) => setFolderColor(e.target.value)}
-                  className="w-full h-10 cursor-pointer"
-                />
-              </div>
-              <label className="flex items-center gap-2 cursor-pointer select-none text-sm">
-                <input
-                  type="checkbox"
-                  checked={folderIsPublic}
-                  onChange={(e) => setFolderIsPublic(e.target.checked)}
-                  className="h-4 w-4 accent-[#86154B]"
-                  data-testid="folder-is-public-input"
-                />
-                <span>Ordner öffentlich (für alle User sichtbar)</span>
-              </label>
-            </div>
-            <div className="modal-footer">
-              <button className="btn btn-secondary" onClick={() => setShowFolderModal(false)}>Abbrechen</button>
-              <button className="btn btn-primary" onClick={createFolder}>Erstellen</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Ordner anlegen und bearbeiten (`shared/ordner`) */}
+      <OrdnerDialog ordner={ordner} />
     </div>
   );
 };

@@ -58,6 +58,8 @@ ALTBESTAND = User(id="l1", email="l@test.de", role=UserRole.EMPLOYEE, permission
     ("DELETE", "/api/sales-quotes/{quote_id}", "delete"),
     ("POST", "/api/customers/bulk-delete", "delete"),        # AUDIT.md #100
     ("POST", "/api/sales-quotes/{id}/delete", "delete"),
+    ("PUT", "/api/quote-folders/zuordnung", "edit"),          # Sammelzuordnung
+    ("PUT", "/api/order-folders/zuordnung", "edit"),
 ])
 def test_action_for(method, path, erwartet):
     assert action_for(method, path) == erwartet
