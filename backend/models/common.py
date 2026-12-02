@@ -211,6 +211,16 @@ class CustomerFileMeta(BaseModel):
 # von hier. Verwaltet werden sie in `routes/helpers/folders.ordner_routen`.
 # Bewusst ohne Docstring: Pydantic uebernaehme ihn sonst als Beschreibung in
 # die Schemas der Unterklassen.
+#
+# Regel und Ausblenden (seit 2026-12-02): `regel_art` + `regel_werte` sagen,
+# welche Belege der Ordner von selbst zeigt (nach Belegstatus oder nach
+# Vorgangsstand), `ausblenden` nimmt seine Belege aus der Hauptliste. Beides
+# wertet das Frontend beim Anzeigen aus; hier wird nur gespeichert. Geprueft
+# wird in `folders.regel_normalisieren`. Altbestand ohne die Felder liest sich
+# ueber die Vorgaben als "keine Regel, nicht ausgeblendet".
+
+OrdnerRegelArt = Literal["status", "vorgang"]
+
 
 class OrdnerBasis(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -218,6 +228,9 @@ class OrdnerBasis(BaseModel):
     description: Optional[str] = None
     color: Optional[str] = None
     is_public: bool = False
+    regel_art: Optional[OrdnerRegelArt] = None
+    regel_werte: List[str] = []
+    ausblenden: bool = False
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -227,6 +240,9 @@ class OrdnerAnlegen(BaseModel):
     description: Optional[str] = None
     color: Optional[str] = None
     is_public: bool = False
+    regel_art: Optional[OrdnerRegelArt] = None
+    regel_werte: List[str] = []
+    ausblenden: bool = False
 
 
 class OrdnerAendern(BaseModel):
@@ -234,6 +250,17 @@ class OrdnerAendern(BaseModel):
     description: Optional[str] = None
     color: Optional[str] = None
     is_public: Optional[bool] = None
+    # Fuer diese drei zaehlt "mitgeschickt", nicht "nicht None": `null` nimmt
+    # die Regel weg (`folders.ordner_routen.aendern`).
+    regel_art: Optional[OrdnerRegelArt] = None
+    regel_werte: Optional[List[str]] = None
+    ausblenden: Optional[bool] = None
+
+
+class OrdnerZuordnung(BaseModel):
+    beleg_ids: List[str] = Field(..., min_length=1, max_length=500)
+    # `None` nimmt die Belege aus ihrem Ordner.
+    folder_id: Optional[str] = None
 
 
 # ============================================================================

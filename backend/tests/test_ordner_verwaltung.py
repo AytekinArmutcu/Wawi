@@ -67,7 +67,9 @@ def test_jede_art_kommt_aus_der_fabrik():
         assert f'sammlung="{sammlung}"' in quelle and f'belege="{belege}"' in quelle, pfad
 
 
-def test_die_zwanzig_routen_haengen_am_richtigen_waechter():
+def test_die_ordnerrouten_haengen_am_richtigen_waechter():
+    """Je Art fuenf: anlegen, auflisten, aendern, loeschen und seit 2026-12-02
+    die Sammelzuordnung `PUT /<pfad>/zuordnung`."""
     from server import app
     from _routen import abhaengigkeiten, api_routen
 
@@ -76,7 +78,7 @@ def test_die_zwanzig_routen_haengen_am_richtigen_waechter():
         if route.path.endswith("-folders") or "-folders/" in route.path:
             for methode in route.methods:
                 gefunden[(methode, route.path)] = abhaengigkeiten(route)
-    assert len(gefunden) == 20, sorted(gefunden)
+    assert len(gefunden) == 25, sorted(gefunden)
     assert all("_dep" in namen for namen in gefunden.values()), "Ordnerroute ohne Modul-Waechter"
 
 

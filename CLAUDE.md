@@ -6754,6 +6754,28 @@ Löschen darf der Ersteller oder ein Admin (sonst 403, AUDIT.md #30).
   Hand. `tests/test_ordner_verwaltung.py` prüft Verhalten und Wächter für
   alle fünf und sucht nach handgeschriebenen Ordnerrouten.
 
+**Regel, Ausblenden und Sammelzuordnung** (seit 2026-12-02):
+- **Regel:** `regel_art` (`"status"` = Belegstatus, `"vorgang"` = Vorgangsstand,
+  §5.14) und `regel_werte` sagen, welche Belege der Ordner von selbst zeigt.
+  Ausgewertet wird **im Frontend beim Anzeigen**; von Hand gewählt
+  (`folder_id`) geht vor. Der Server speichert nur und prüft in
+  `folders.regel_normalisieren`: entdoppelt, höchstens 20 Werte, eine
+  Vorgangsstufe muss in `vorgang.STUFEN` stehen, ein Status ein schlichter
+  Schlüssel sein (sonst 422). Ohne Art oder ohne Werte gibt es keine Regel.
+- **Buchhaltungsstufen** (`vorgang.NUR_BUCHHALTUNG`) setzt nur, wer
+  `can_view_accounting` hat (sonst 403). Stehen sie schon am Ordner, darf
+  sie jeder Verwalter unverändert mitschicken.
+- **`ausblenden`** nimmt die Belege des Ordners aus der Hauptliste, ebenfalls
+  nur im Frontend.
+- Beim Ändern zählt für diese drei Felder „mitgeschickt“, auch `null`: so
+  lässt sich eine Regel entfernen. Die alten Felder übernehmen weiter nur
+  Werte ungleich `null`.
+- **Sammelzuordnung** `PUT /<ordner>/zuordnung` mit
+  `{beleg_ids: [1–500], folder_id | null}`, Antwort
+  `{verschoben, nicht_gefunden}`. Sichtbarer Ordner oder 404 wie bei der
+  Einzelzuordnung, `folder_name` nur wo die Art ihn führt. Die Route steht
+  **vor** `PUT /<ordner>/{folder_id}`; `tests/test_ordner_regel.py`.
+
 > **Wer eine Sammlung ergänzt, trägt sie an zwei Stellen ein.** Erstens in
 > `routes/helpers/auskunft.py` (Personenbezug, siehe unten), zweitens in
 > `routes/settings.py::reset_database` — entweder in `collections_to_clear`

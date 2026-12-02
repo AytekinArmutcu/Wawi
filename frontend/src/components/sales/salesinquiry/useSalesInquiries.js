@@ -5,7 +5,6 @@ import { findDuplicatePosition } from '../../../utils/itemFingerprint';
 import { ohneEkPreis } from '../../../utils/rptPreis';
 import { useCreatorFilters } from '../../shared/useCreatorFilters';
 
-import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
 import { kundenName, kundeTrifft, waehlbareKunden } from '../../../utils/kundenAuswahl';
 import { useKundenAuswahl } from '../../shared/useKundenAuswahl';
@@ -13,9 +12,11 @@ import { useMitarbeiterAuswahl } from '../../shared/useMitarbeiterAuswahl';
 import { useProduktAuswahl } from '../../shared/useProduktAuswahl';
 import { ladeArtikel } from '../../../utils/produktAuswahl';
 import { ladefehler } from '../../../utils/ladefehler';
+import { useVorgaenge } from '../../shared/useVorgaenge';
+import { useOrdner } from '../../shared/ordner/useOrdner';
+import { anfrageImFilter } from './anfrageFilter';
 export default function useSalesInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
-  const confirm = useConfirm();
   const location = useLocation();
 
   const [inquiries, setInquiries] = useState([]);
@@ -25,7 +26,6 @@ export default function useSalesInquiries({ apiClient, toast }) {
   // die Artikel eines gewählten Produkts lädt die Position über `mitArtikeln`.
   const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
-  const [folders, setFolders] = useState([]);
   // Schlanke Mitarbeiterliste fuer Kuerzel, Namen und Ersteller-Filter -
   // fuer jeden Angemeldeten (GET /users/lookup, CLAUDE.md §5.11).
   const { mitarbeiter: users } = useMitarbeiterAuswahl(apiClient, toast);
@@ -34,13 +34,6 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const [productSettings, setProductSettings] = useState(null);
   const [weightRules, setWeightRules] = useState(null);
   const [productTemplates, setProductTemplates] = useState([]);
-
-  // Folder
-  const [folderName, setFolderName] = useState('');
-  const [folderColor, setFolderColor] = useState('#3B82F6');
-  const [folderIsPublic, setFolderIsPublic] = useState(false);
-  const [showFolderModal, setShowFolderModal] = useState(false);
-  const [selectedFolder, setSelectedFolder] = useState('all');
 
   // Search & Filter
   const [searchTerm, setSearchTerm] = useState('');
@@ -119,10 +112,9 @@ export default function useSalesInquiries({ apiClient, toast }) {
 
   const fetchData = async () => {
     try {
-      const [inquiriesRes, suppliersRes, foldersRes, settingsRes, rulesRes, templatesRes] = await Promise.all([
+      const [inquiriesRes, suppliersRes, settingsRes, rulesRes, templatesRes] = await Promise.all([
         apiClient.get('/sales-inquiries'),
         apiClient.get('/suppliers'),
-        apiClient.get('/sales-folders'),
         apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
         apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
@@ -130,12 +122,24 @@ export default function useSalesInquiries({ apiClient, toast }) {
       setInquiries(inquiriesRes.data);
       meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
       setSuppliers(suppliersRes.data);
-      setFolders(foldersRes.data); setProductSettings(settingsRes.data);
+      setProductSettings(settingsRes.data);
       setProductTemplates(templatesRes.data || []);
       if (rulesRes.data?.weight_calculation) setWeightRules(rulesRes.data.weight_calculation);
     } catch (error) { console.error('Error loading data:', error); }
     finally { setLoading(false); }
   };
+
+  // Vorgangsstand der ganzen Liste (ein Aufruf je Übersicht) - für Pille,
+  // Statusfilter und die Ordnerregeln.
+  const vorgaenge = useVorgaenge(inquiries.map((i) => i.project_number));
+  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
+  // Die Chips zählen über die Liste nach allen Filtern außer der Suche -
+  // dieselben Bedingungen wie die Tabelle (`anfrageFilter.js`).
+  const ordner = useOrdner({
+    pfad: 'sales-folders', apiClient, toast, belege: inquiries,
+    zaehlBelege: inquiries.filter((i) => anfrageImFilter(i, { statusFilter, creatorFilters, vorgaenge })),
+    vorgaenge, suchbegriff: searchTerm, nachLaden: fetchData,
+  });
 
   // Lookup: active template for a given article_id (from loaded list)
   const templateForArticle = (articleId) => {
@@ -180,40 +184,6 @@ export default function useSalesInquiries({ apiClient, toast }) {
       toast({ title: "Bearbeitungs-Modus", description: `Anfrage ${inquiry.inquiry_number} wird bearbeitet` });
     } catch {
       toast({ title: "Fehler", description: "Anfrage konnte nicht geladen werden", variant: "destructive" });
-    }
-  };
-
-  // ─── Folder Operations ────────────────────────────────────────
-
-  const createFolder = async () => {
-    if (!folderName.trim()) {
-      toast({ title: "Name fehlt", description: "Bitte einen Ordner-Namen eingeben", variant: "destructive" });
-      return;
-    }
-    try {
-      await apiClient.post('/sales-folders', { name: folderName, color: folderColor, is_public: folderIsPublic });
-      toast({ title: "Erfolg", description: "Ordner erfolgreich erstellt" });
-      setFolderName(''); setFolderColor('#3B82F6'); setFolderIsPublic(false); setShowFolderModal(false); fetchData();
-    } catch { toast({ title: "Fehler", description: "Ordner konnte nicht erstellt werden", variant: "destructive" }); }
-  };
-
-  const deleteFolder = async (folderId) => {
-    if (!(await confirm('Ordner wirklich löschen?'))) return;
-    try { await apiClient.delete(`/sales-folders/${folderId}`); toast({ title: "Erfolg", description: "Ordner erfolgreich gelöscht" }); fetchData(); }
-    catch { toast({ title: "Fehler", description: "Ordner konnte nicht gelöscht werden", variant: "destructive" }); }
-  };
-
-  const assignToFolder = async (inquiryId, folderId) => {
-    // Nur das eine Feld (AUDIT.md #38). Vorher ging das komplette, lokal
-    // zwischengespeicherte Objekt als PUT zurueck: hatte ein Kollege die
-    // Anfrage inzwischen geaendert, ueberschrieb der Ordner-Klick seine
-    // Positionen mit dem alten Stand - und der leere `catch` verschwieg es.
-    try {
-      await apiClient.patch(`/sales-inquiries/${inquiryId}/folder`, { folder_id: folderId });
-      fetchData();
-    } catch (e) {
-      console.error('Ordner-Zuweisung fehlgeschlagen:', e);
-      toast({ title: "Fehler", description: e.response?.data?.detail || "Ordner konnte nicht zugewiesen werden", variant: "destructive" });
     }
   };
 
@@ -678,13 +648,12 @@ export default function useSalesInquiries({ apiClient, toast }) {
 
   return {
     // Data
-    inquiries, customers, articles, mitArtikeln, laedtArtikel, suppliers, folders, users, loading,
+    inquiries, customers, articles, mitArtikeln, laedtArtikel, suppliers, users, loading,
+    // Die Ordner lädt `useOrdner`; `folders` bleibt für das Ordnerfeld des Formulars.
+    folders: ordner.ordner, ordner, vorgaenge, fetchData,
     productSettings, weightRules, productTemplates, templateForArticle,
     // UI state
     showForm, setShowForm,
-    folderName, setFolderName, folderColor, setFolderColor,
-    folderIsPublic, setFolderIsPublic,
-    showFolderModal, setShowFolderModal, selectedFolder, setSelectedFolder,
     searchTerm, setSearchTerm, statusFilter, setStatusFilter,
     creatorFilters, setCreatorFilters,
     // Form state
@@ -702,7 +671,6 @@ export default function useSalesInquiries({ apiClient, toast }) {
     poAttachmentSelection, togglePoAttachmentSelection, poImporting, poArtikelnummern,
     setShowPoSearchDropdown, setSelectedPoItems,
     // Actions
-    createFolder, deleteFolder, assignToFolder,
     addPosition, removePosition, updatePosition, updatePositionFields, duplicatePositionForDimensions,
     addRptInfo, updateRptInfo, removeRptInfo,
     searchPurchaseOrders, selectPurchaseOrderForImport, togglePoItemSelection, importSelectedPoItems,

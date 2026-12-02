@@ -6,7 +6,7 @@ import usePurchaseInquiries from './purchase-inquiries/usePurchaseInquiries';
 import InquiryFilterBar from './purchase-inquiries/InquiryFilterBar';
 import InquiryForm from './purchase-inquiries/InquiryForm';
 import InquiriesListTable from './purchase-inquiries/InquiriesListTable';
-import FolderModal from './purchase-inquiries/FolderModal';
+import { OrdnerDialog } from '../shared/ordner/OrdnerDialog';
 
 const PurchaseInquiriesPage = ({ apiClient }) => {
   const { toast } = useToast();
@@ -31,8 +31,8 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
         <div className="flex gap-2">
           {/* „Neuer Ordner" bleibt: der Dialog legt sich nur darüber, und das
               Formular hat ein Ordner-Feld — einen Ordner mittendrin anzulegen
-              ist ein sinnvoller Griff (createFolder lädt die Liste neu). */}
-          <Button variant="outline" onClick={() => pi.setShowFolderModal(true)}>
+              ist ein sinnvoller Griff (`useOrdner` lädt die Ordner neu). */}
+          <Button variant="outline" onClick={() => pi.ordner.dialogOeffnen()} data-testid="new-folder-btn">
             <Folder className="h-4 w-4 mr-2" />Neuer Ordner
           </Button>
           {/* „Neue Anfrage" dagegen navigiert weg und verwürfe eine halb
@@ -49,9 +49,7 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
           Tabelle, die gar nicht sichtbar ist. */}
       {!pi.showForm && (
         <InquiryFilterBar
-          inquiries={pi.inquiries} folders={pi.folders}
-          selectedFolder={pi.selectedFolder} setSelectedFolder={pi.setSelectedFolder}
-          deleteFolder={pi.deleteFolder}
+          inquiries={pi.inquiries} ordner={pi.ordner} ausgeblendet={pi.ausgeblendet}
           searchTerm={pi.searchTerm} setSearchTerm={pi.setSearchTerm}
           statusFilter={pi.statusFilter} setStatusFilter={pi.setStatusFilter}
           users={pi.users} creatorFilters={pi.creatorFilters} setCreatorFilters={pi.setCreatorFilters}
@@ -84,21 +82,14 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
       {/* List */}
       {!pi.showForm && (
         <InquiriesListTable
-          filteredInquiries={pi.filteredInquiries} vorgaenge={pi.vorgaenge} folders={pi.folders}
-          users={pi.users} assignToFolder={pi.assignToFolder}
+          filteredInquiries={pi.filteredInquiries} vorgaenge={pi.vorgaenge} ordner={pi.ordner}
+          users={pi.users}
           navigate={pi.navigate}
         />
       )}
 
-      {/* Folder Modal */}
-      {pi.showFolderModal && (
-        <FolderModal
-          folderName={pi.folderName} setFolderName={pi.setFolderName}
-          folderColor={pi.folderColor} setFolderColor={pi.setFolderColor}
-          folderIsPublic={pi.folderIsPublic} setFolderIsPublic={pi.setFolderIsPublic}
-          onCreate={pi.createFolder} onClose={() => pi.setShowFolderModal(false)}
-        />
-      )}
+      {/* Ordner anlegen und bearbeiten (`shared/ordner`) */}
+      <OrdnerDialog ordner={pi.ordner} />
     </div>
   );
 };

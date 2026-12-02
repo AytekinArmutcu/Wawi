@@ -5,25 +5,31 @@ import { useTableSort, SortableTh, creatorSortName } from '../../shared/useTable
 import { BelegStatus } from '../../shared/BelegStatusFeld';
 import { statusSortwert } from '../../shared/belegStatus';
 import { kuerzelZuNutzer } from '../../../utils/vertreterKuerzel';
+import { OrdnerAuswahlLeiste } from '../../shared/ordner/OrdnerAuswahlLeiste';
+import { AuswahlKopf, AuswahlZelle, OrdnerFeld } from '../../shared/ordner/OrdnerZellen';
+import { useBelegAuswahl } from '../../shared/ordner/useBelegAuswahl';
 
 
-// `vorgaenge` kommt aus `usePurchaseInquiries` (ein Aufruf je Übersicht, auch
-// für den Statusfilter).
+// `vorgaenge` und `ordner` kommen aus `usePurchaseInquiries` (ein Aufruf je
+// Übersicht, auch für den Statusfilter und die Ordnerregeln).
 const InquiriesListTable = ({
-  filteredInquiries, vorgaenge = {}, folders, users, assignToFolder, navigate,
+  filteredInquiries, vorgaenge = {}, ordner, users, navigate,
 }) => {
   const sort = useTableSort(filteredInquiries, {
     inquiry_number: (i) => i.inquiry_number,
     sales_inquiry: (i) => i.sales_inquiry_number,
     customer: (i) => i.customer_name,
-    folder: (i) => folders.find((f) => f.id === i.folder_id)?.name,
+    folder: (i) => ordner.ordnerName(i),
     positions: (i) => i.items?.length || 0,
     status: (i) => statusSortwert(vorgaenge, i, 'Einkaufsanfrage'),
     created: (i) => i.created_at,
     creator: (i) => creatorSortName(users, i.created_by),
   }, 'created', 'desc');
+  const auswahl = useBelegAuswahl(sort.sorted.map((i) => i.id));
 
   return (
+  <>
+  <OrdnerAuswahlLeiste ordner={ordner} auswahl={auswahl} />
   <div className="card">
     <div className="card-body">
       {filteredInquiries.length > 0 ? (
@@ -31,6 +37,7 @@ const InquiriesListTable = ({
           <table className="min-w-full">
             <thead>
               <tr className="border-b">
+                <AuswahlKopf auswahl={auswahl} className="py-3 px-1 w-8" />
                 <SortableTh sort={sort} columnKey="inquiry_number" className="text-left py-3 px-4">Anfrage-Nr.</SortableTh>
                 <SortableTh sort={sort} columnKey="sales_inquiry" className="text-left py-3 px-4">Von Verkauf</SortableTh>
                 <SortableTh sort={sort} columnKey="customer" className="text-left py-3 px-4">Kunde</SortableTh>
@@ -43,17 +50,14 @@ const InquiriesListTable = ({
             </thead>
             <tbody>
               {sort.sorted.map(inquiry => (
-                <tr key={inquiry.id} className="border-b hover:bg-gray-50 cursor-pointer"
+                <tr key={inquiry.id} className={`border-b hover:bg-gray-50 cursor-pointer ${auswahl.istGewaehlt(inquiry.id) ? 'bg-[#86154B]/5' : ''}`}
                   onClick={() => navigate(`/purchase/inquiries/${inquiry.id}`)}>
+                  <AuswahlZelle auswahl={auswahl} id={inquiry.id} className="py-3 px-1 w-8 text-center" />
                   <td className="py-3 px-4 font-mono">{inquiry.inquiry_number}</td>
                   <td className="py-3 px-4 text-sm text-gray-600">{inquiry.sales_inquiry_number || '-'}</td>
                   <td className="py-3 px-4">{inquiry.customer_name}</td>
                   <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
-                    <select className="text-sm border rounded px-2 py-1" value={inquiry.folder_id || ''}
-                      onChange={(e) => assignToFolder(inquiry.id, e.target.value || null)}>
-                      <option value="">Kein Ordner</option>
-                      {folders.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-                    </select>
+                    <OrdnerFeld ordner={ordner} beleg={inquiry} />
                   </td>
                   <td className="py-3 px-4">{inquiry.items?.length || 0}</td>
                   <td className="py-3 px-4">
@@ -81,6 +85,7 @@ const InquiriesListTable = ({
       )}
     </div>
   </div>
+  </>
   );
 };
 

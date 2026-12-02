@@ -7,11 +7,24 @@ import { describe, expect, it, vi } from 'vitest';
 // E-Mail-Adresse zurück: „AE“ statt „TOA“. Seitdem rechnet sie wie alle
 // anderen Übersichten über `utils/vertreterKuerzel` (CLAUDE.md §5.1a).
 
-// Vorgangsstand je Projekt; die Tests unten setzen ihn bei Bedarf.
+// Vorgangsstand je Projekt; die Tests unten setzen ihn bei Bedarf. Seit
+// 2026-12-02 kommt er (wie die Ordner) als Prop aus `useSalesInquiries`.
 const VORGAENGE = {};
-vi.mock('../../shared/useVorgaenge', () => ({ useVorgaenge: () => VORGAENGE }));
+vi.mock('../../../hooks/useConfirm', () => ({ useConfirm: () => vi.fn(() => Promise.resolve(true)) }));
 
 import { InquiryListView } from './InquiryListView';
+import { useOrdner } from '../../shared/ordner/useOrdner';
+
+const API = { get: vi.fn(() => Promise.resolve({ data: [] })), put: vi.fn(), post: vi.fn(), delete: vi.fn() };
+
+// Die Liste bekommt ihre Ordner aus `useOrdner` - hier ohne Ordner.
+const MitOrdnern = (props) => {
+  const ordner = useOrdner({
+    pfad: 'sales-folders', apiClient: API, toast: () => {}, belege: props.inquiries,
+    vorgaenge: VORGAENGE, suchbegriff: props.searchTerm,
+  });
+  return <InquiryListView {...props} ordner={ordner} vorgaenge={VORGAENGE} />;
+};
 
 const NUTZER = [
   // Die Anfangsbuchstaben der Adresse ergäben „AE“, der Name „TOA“.
@@ -25,13 +38,11 @@ const anfrage = (id, nummer, createdBy) => ({
 
 const zeige = (anfragen, statusFilter = 'all') => render(
   <MemoryRouter>
-    <InquiryListView
-      inquiries={anfragen} folders={[]} users={NUTZER}
+    <MitOrdnern
+      inquiries={anfragen} users={NUTZER}
       searchTerm="" onSearchTermChange={() => {}}
       statusFilter={statusFilter} onStatusFilterChange={() => {}}
       creatorFilters={[]} onCreatorFiltersChange={() => {}}
-      selectedFolder="all" onSelectedFolderChange={() => {}}
-      onDeleteFolder={() => {}} onAssignToFolder={() => {}}
       onNewInquiry={() => {}}
     />
   </MemoryRouter>,
