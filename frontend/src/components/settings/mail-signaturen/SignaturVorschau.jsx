@@ -11,9 +11,14 @@ const SPRACHWAHL = [
  * Vorschau der Signatur in der Mail. Das HTML kommt fertig vom Server und
  * steht in einem `<iframe sandbox>` (CLAUDE.md §7): kein Skript, kein
  * Zugriff auf die App, und das CSS der Mail bleibt unter sich.
+ *
+ * Zweispaltig (ab `xl`) bleibt die Vorschau beim Scrollen durch das lange
+ * Formular stehen: `sticky` gegenüber `<main>`, dem Scroll-Container der
+ * App; `top-6` entspricht dessen Innenabstand `p-6`. Einspaltig steht sie
+ * unter dem Formular und scrollt normal mit.
  */
 const SignaturVorschau = ({ html, fehler, laedt, sprache, onSprache }) => (
-  <div className="card">
+  <div className="card xl:sticky xl:top-6" data-testid="signatur-vorschau-karte">
     <div className="card-header">
       <div className="flex items-center justify-between">
         <h3 className="card-title flex items-center">
