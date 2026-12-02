@@ -42,6 +42,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Zwei Scrollbalken bei langen Produkt-Templates – 2026-12-01
 - Suchlisten der Anfrage: nur eine offen – 2026-12-01
 - Eigenes Postfach: Versand per SMTP – 2026-12-01
+- Mail-Signaturen pflegbar – 2026-12-02
 
 ## November 2026
 

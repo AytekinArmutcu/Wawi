@@ -48,7 +48,7 @@ def verfuegbarkeit(server: dict | None) -> tuple:
         return False, fehler
     if server is None:
         return False, ("Der Administrator hat noch keinen Mailserver hinterlegt "
-                       "(Einstellungen - Unternehmen).")
+                       "(Einstellungen → E-Mail → Mailserver).")
     return True, None
 
 

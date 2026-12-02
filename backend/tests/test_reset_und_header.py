@@ -232,6 +232,8 @@ BLEIBT_STEHEN = {
     "note_templates", "email_attachments",
     "field_library", "product_templates", "product_template_versions",
     "number_counters",
+    # Die Mail-Signaturen sind Firmenangaben wie die Firmendaten (CLAUDE.md 5.9c).
+    "mail_signaturen",
 }
 
 

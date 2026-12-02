@@ -64,6 +64,7 @@ OHNE_ARTIKELBEZUG = {
     "confirmation_folders": "-", "customer_files": "-", "customer_history": "-",
     "customers": "-", "dunning_processes": "-", "dunning_runs": "-",
     "email_attachments": "-", "field_library": "-", "incoming_invoices": "-",
+    "mail_signaturen": "-",
     "note_templates": "-", "number_counters": "-", "order_folders": "-",
     "product_settings": "-", "purchase_folders": "-", "quote_folders": "-",
     "sales_folders": "-", "sent_emails": "-", "settings": "-", "suppliers": "-",

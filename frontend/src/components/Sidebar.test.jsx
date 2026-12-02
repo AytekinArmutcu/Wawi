@@ -86,3 +86,40 @@ describe('Sidebar – Firmenkopf', () => {
     expect(screen.getByTestId('sidebar-firmenlogo').tagName.toLowerCase()).toBe('svg');
   });
 });
+
+// Einstellungen → E-Mail (CLAUDE.md §5.9c): ein Eintrag für Anlagen und
+// Signaturen (Reiter), direkt nach „Produkt“, sichtbar wie „Unternehmen“
+// (die Route prüft das Modul).
+describe('Sidebar – Einstellungen', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  async function einstellungen(pfad) {
+    vi.resetModules();
+    const apiClient = (await import('../utils/apiClient')).default;
+    apiClient.get.mockResolvedValue({ data: {} });
+    const Sidebar = (await import('./Sidebar')).default;
+    const mitarbeiter = { id: 'm1', role: 'employee', permissions: {} };
+    render(
+      <MemoryRouter initialEntries={[pfad]}>
+        <Sidebar user={mitarbeiter} onLogout={() => {}} />
+      </MemoryRouter>,
+    );
+  }
+
+  it('ein Eintrag „E-Mail“ direkt nach „Produkt“', async () => {
+    await einstellungen('/settings/profile');
+    const link = await screen.findByRole('link', { name: 'E-Mail' });
+    expect(link).toHaveAttribute('href', '/settings/email');
+    const namen = screen.getAllByRole('link').map((a) => a.textContent.trim());
+    expect(namen[namen.indexOf('Produkt') + 1]).toBe('E-Mail');
+    expect(namen).not.toContain('E-Mail-Anlagen');
+    expect(namen).not.toContain('E-Mail-Signaturen');
+  });
+
+  it('„E-Mail“ ist auch mit ?tab=… aktiv', async () => {
+    await einstellungen('/settings/email?tab=signaturen');
+    const link = await screen.findByRole('link', { name: 'E-Mail' });
+    expect(link.className).toContain('bg-[#86154B] text-white');
+    expect(screen.getByRole('link', { name: 'Produkt' }).className).not.toContain('bg-[#86154B] text-white');
+  });
+});

@@ -13,9 +13,12 @@ from models import (
     ProductSettings,
     Article, Customer, Supplier
 )
+from models.settings import MailServerEingabe
+from models.mail_signatur import MailSignaturEingabe, SignaturVorschauEingabe
 import base64
 import binascii
 import re
+import uuid
 
 from .helpers import (
     get_db, get_current_user, filter_update, require_admin, suchmuster, user_has_permission,
@@ -89,6 +92,106 @@ async def update_company_settings(settings_data: CompanySettingsCreate, current_
         new_settings = CompanySettings(**settings_data.dict())
         await db.company_settings.insert_one(new_settings.dict())
         return new_settings
+
+
+@router.put("/company-settings/mail-server")
+async def update_mail_server(daten: MailServerEingabe, current_user: User = Depends(get_current_user)):
+    """Nur den Mailserver fuer das eigene Postfach speichern (CLAUDE.md 5.9a).
+
+    Gepflegt unter Einstellungen → E-Mail → Mailserver, getrennt von den
+    Firmendaten: so ueberschreibt das Speichern des einen Formulars nie den
+    inzwischen geaenderten Stand des anderen. Admin wie die Firmendaten.
+    """
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    db = get_db()
+    existing = await db.company_settings.find_one({}, {"id": 1})
+    if not existing:
+        raise HTTPException(
+            status_code=409,
+            detail="Bitte zuerst die Firmendaten unter Einstellungen → Unternehmen anlegen.")
+    await db.company_settings.update_one(
+        {"id": existing["id"]},
+        {"$set": {"smtp_host": daten.smtp_host, "smtp_port": daten.smtp_port,
+                  "updated_at": datetime.now(timezone.utc)}})
+    return {"smtp_host": daten.smtp_host, "smtp_port": daten.smtp_port}
+
+
+# ============================================================================
+# MAIL-SIGNATUREN (CLAUDE.md 5.9c, „Mail-Signaturen“)
+# ============================================================================
+#
+# Drei Firmensignaturen (Einkauf, Verkauf, Buchhaltung), je ein Dokument in
+# `mail_signaturen`. Lesen und Vorschau mit dem Modul-Waechter `settings`,
+# Speichern wie die Firmendaten nur fuer Admins. Gerendert wird in
+# `services/mail_signatur.py`.
+
+def _signatur_art(key: str) -> str:
+    """Der Schluessel aus dem Pfad, nur einer der drei - sonst 404."""
+    from services.mail_signatur import ARTEN
+
+    if key not in ARTEN:
+        raise HTTPException(status_code=404, detail="Unbekannte Mail-Signatur")
+    return key
+
+
+@router.get("/mail-signatures")
+async def list_mail_signatures(current_user: User = Depends(get_current_user)):
+    """Die drei Signaturen samt Vorgaben (``vorgaben``: was bei leerem Feld
+    aus den Firmendaten gilt) und Herkunft des Logos (``logo_quelle``)."""
+    from services import mail_signatur
+    from .helpers.signaturen import firmendaten
+
+    db = get_db()
+    firma = await firmendaten(db)
+    dokumente = {d.get("key"): d async for d in db.mail_signaturen.find(
+        {"key": {"$in": list(mail_signatur.ARTEN)}}, {"_id": 0})}
+    return [mail_signatur.antwort(art, mail_signatur.eintrag(art, dokumente.get(art)), firma)
+            for art in mail_signatur.ARTEN]
+
+
+@router.put("/mail-signatures/{key}")
+async def update_mail_signature(key: str, daten: MailSignaturEingabe,
+                                current_user: User = Depends(get_current_user)):
+    """Eine Signatur speichern - wie die Firmendaten nur fuer Admins. Ein
+    weggelassenes Feld bleibt, ``logo_data: null``/``""`` entfernt das eigene
+    Logo. Das erste Speichern legt das Dokument an."""
+    from services import mail_signatur
+    from .helpers.signaturen import firmendaten, signatur_eintrag
+
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    art = _signatur_art(key)
+
+    db = get_db()
+    neu = mail_signatur.mit_aenderungen(await signatur_eintrag(db, art), daten)
+    neu["updated_at"] = datetime.now(timezone.utc)
+    await db.mail_signaturen.update_one(
+        {"key": art},
+        {"$set": {schluessel: neu[schluessel]
+                  for schluessel in (*mail_signatur.SCHLUESSEL, "updated_at")},
+         "$setOnInsert": {"id": str(uuid.uuid4())}},
+        upsert=True)
+    return mail_signatur.antwort(art, await signatur_eintrag(db, art), await firmendaten(db))
+
+
+@router.post("/mail-signatures/{key}/preview")
+async def preview_mail_signature(key: str, daten: SignaturVorschauEingabe,
+                                 current_user: User = Depends(get_current_user)):
+    """Vorschau des **ungespeicherten** Stands: eine Grusszeile und die
+    Signatur als kleines HTML-Dokument, das Logo schon als ``data:``-URI, der
+    persoenliche Teil mit dem aufrufenden Nutzer. Schreibt nichts."""
+    from services import mail_signatur
+    from .helpers.signaturen import firmendaten, signatur_eintrag
+
+    art = _signatur_art(key)
+    db = get_db()
+    eintrag = mail_signatur.mit_aenderungen(await signatur_eintrag(db, art), daten)
+    html = mail_signatur.vorschau_dokument(
+        art, eintrag=eintrag, firma=await firmendaten(db), nutzer=current_user,
+        sprache=daten.language or "de")
+    return {"html": html}
 
 
 # ============================================================================
@@ -757,7 +860,8 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
     ]
     
     # Collections to KEEP: users, company_settings, product_settings, 
-    # business_rules, note_templates, email_attachments
+    # business_rules, note_templates, email_attachments, mail_signaturen
+    # (die Mail-Signaturen sind Firmenangaben wie die Firmendaten)
     
     deleted = {}
     nicht_geleert = {}

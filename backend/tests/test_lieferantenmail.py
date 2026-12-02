@@ -4,7 +4,9 @@ Einkaufsanfrage und Bestellung an den Lieferanten (CLAUDE.md 5.9c,
 
 Seit 2026-10-13: abgestimmte Texte in DE/EN/TR, eine persoenliche Anrede aus
 den Ansprechpartnern des Lieferanten (Tuerkisch mit dem Vornamen) und die
-Signatur der Einkaufsabteilung mit Logo als Inline-Anhang (``cid:``). Die
+Signatur der Einkaufsabteilung mit Logo als Inline-Anhang (``cid:``) - seit
+2026-12-02 die pflegbare Signatur „Einkauf“ (`services/mail_signatur.py`,
+mit ihren Vorgaben wie die fruehere feste Vorlage). Die
 Bestellmail verliert grauen Kasten, Positionsliste und Nettobetrag; die
 Anfrage behaelt ihre Positionsliste und bekommt den Freitext des Dialogs als
 Absatz danach.
@@ -16,6 +18,8 @@ Teil 3 den Versand **in-process** mit `send_email` als Attrappe - nie
 import asyncio
 import base64
 import os
+from html import escape as html_escape
+
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -27,16 +31,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 
+from services import mail_signatur  # noqa: E402
 from services.email_service import (  # noqa: E402
-    EINKAUF_LOGO_CID, LIEFERANTEN_ANREDEN, LIEFERANTENMAIL, SIGNATUREN, EmailService,
-    anrede_lieferant, einkauf_logo_anhang, einkaufssignatur, vorschau_mit_logo,
+    LIEFERANTEN_ANREDEN, LIEFERANTENMAIL, EmailService,
+    anrede_lieferant, vorschau_mit_logo,
 )
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 braucht_api = pytest.mark.skipif(not BASE_URL, reason="REACT_APP_BACKEND_URL fehlt")
 TIMEOUT = 30
 STREIFEN = "3px solid #86154B"
-LOGO_BYTES = (SIGNATUREN / "einkauf-logo.png").read_bytes()
+LOGO_BYTES = (mail_signatur.SIGNATUREN / "einkauf-logo.png").read_bytes()
+LOGO_CID = "signatur-logo-einkauf"
+
+
+def _einkaufssignatur(sprache="de", nutzer=None):
+    """Die Signatur „Einkauf“ mit ihren Vorgaben: ``(html, inline_anhaenge)``."""
+    return mail_signatur.signatur_html(
+        "einkauf", eintrag=mail_signatur.eintrag("einkauf"), firma={}, nutzer=nutzer,
+        sprache=sprache)
+
+
+def _einkaufs_logo():
+    return _einkaufssignatur()[1][0]
 
 
 # ---------------------------------------------------------------------------
@@ -183,10 +200,11 @@ BESTELLUNG = {"order_number": "BEST-2026-00042", "shipping_date": datetime(2026,
             "<p>Şimdiden teşekkür ederiz.</p>", "<p>İyi çalışmalar</p>"]),
 ])
 def test_bestellung_texte_und_reihenfolge(sprache, saetze):
+    signatur = _einkaufssignatur(sprache)[0]
     html = EmailService().generate_purchase_order_email_html(
         {**BESTELLUNG, "notes": "Palette 1,20 m"}, _lieferant(), sprache, "Bitte schnell.",
-        ["Neutrale Etiketten."], empfaenger=["ayse@folien.com.tr"])
-    stellen = [html.find(s) for s in saetze] + [html.find(einkaufssignatur())]
+        ["Neutrale Etiketten."], empfaenger=["ayse@folien.com.tr"], signatur_html=signatur)
+    stellen = [html.find(s) for s in saetze] + [html.find(signatur)]
     assert all(s >= 0 for s in stellen), list(zip(saetze, stellen))
     assert stellen == sorted(stellen), "Anrede, Einleitung, Hinweise, Freitext, Schluss, Gruss, Signatur"
     for wort in WEGGEFALLEN:
@@ -274,10 +292,11 @@ ANFRAGE = {
             "<p>Şimdiden teşekkür ederiz.</p>", "<p>İyi çalışmalar</p>"]),
 ])
 def test_anfrage_texte_und_reihenfolge(sprache, saetze):
+    signatur = _einkaufssignatur(sprache)[0]
     html = EmailService().generate_purchase_inquiry_email_html(
         ANFRAGE, _lieferant(), sprache, custom_message="Bitte bis Freitag.",
-        empfaenger=["mehmet@folien.com.tr"])
-    stellen = [html.find(s) for s in saetze] + [html.find(einkaufssignatur())]
+        empfaenger=["mehmet@folien.com.tr"], signatur_html=signatur)
+    stellen = [html.find(s) for s in saetze] + [html.find(signatur)]
     assert all(s >= 0 for s in stellen), list(zip(saetze, stellen))
     assert stellen == sorted(stellen), \
         "Anrede, Einleitung, Positionen, Anmerkungen, Freitext, Schluss, Gruss, Signatur"
@@ -318,39 +337,57 @@ def test_unbekannte_belegart():
 # Teil 1: Signatur und Logo
 # ---------------------------------------------------------------------------
 
-def test_signatur_ist_die_vorlage_aus_dem_repo():
-    vorlage = (SIGNATUREN / "einkauf.html").read_text(encoding="utf-8").strip()
-    assert einkaufssignatur() == vorlage
-    assert einkaufssignatur() is einkaufssignatur(), "einmal gelesen, danach aus dem Speicher"
-    assert f'src="cid:{EINKAUF_LOGO_CID}"' in vorlage
+@pytest.mark.parametrize("sprache, abteilung", [
+    ("de", "Einkaufsabteilung"), ("en", "Purchasing department"), ("tr", "Satın alma departmanı")])
+def test_vorgaben_wie_die_fruehere_feste_vorlage(sprache, abteilung):
+    """Ohne gespeichertes Dokument sieht die Signatur „Einkauf“ aus wie die
+    fruehere feste `einkauf.html`: dieselben Angaben, Links und Logo."""
+    html, _ = _einkaufssignatur(sprache)
+    for teil in (f">{abteilung}</td>", ">Enol Folien &amp; Verpackungen GmbH</td>",
+                 '<a href="tel:+4904518805230"', ">+49 (0)451 880 523 0</a>",
+                 '<a href="mailto:einkauf@enolfolien.de"',
+                 '<a href="https://www.enolfolien.de"', ">www.enolfolien.de</a>",
+                 ">Rapsacker 13 23556 Lübeck</td>", f'src="cid:{LOGO_CID}"', 'width="78"',
+                 "#ddaec1", "#8a1444"):
+        assert teil in html, teil
 
 
 @pytest.mark.parametrize("sprache", ["de", "en", "tr"])
 def test_signatur_steht_am_ende_beider_mails(sprache):
     dienst = EmailService()
-    for html in (dienst.generate_purchase_order_email_html(BESTELLUNG, None, sprache),
-                 dienst.generate_purchase_inquiry_email_html(ANFRAGE, None, sprache)):
-        assert html.rstrip().endswith(f"{einkaufssignatur()}\n</body>\n</html>")
-        assert f"cid:{EINKAUF_LOGO_CID}" in html
+    signatur = _einkaufssignatur(sprache)[0]
+    for html in (dienst.generate_purchase_order_email_html(BESTELLUNG, None, sprache,
+                                                           signatur_html=signatur),
+                 dienst.generate_purchase_inquiry_email_html(ANFRAGE, None, sprache,
+                                                             signatur_html=signatur)):
+        assert html.rstrip().endswith(f"{signatur}\n</body>\n</html>")
+        assert f"cid:{LOGO_CID}" in html
         assert "data:image/png" not in html, "die Mail selbst behaelt den cid:-Verweis"
+    ohne = dienst.generate_purchase_order_email_html(BESTELLUNG, None, sprache)
+    assert "<table" not in ohne and "cid:" not in ohne, "ohne Signatur keine"
 
 
 def test_logo_als_inline_anhang():
-    anhang = einkauf_logo_anhang()
-    assert anhang == {"filename": "einkauf-logo.png", "content": anhang["content"],
-                      "content_type": "image/png", "content_id": "einkauf-logo"}
+    anhang = _einkaufs_logo()
+    assert anhang == {"filename": "signatur-logo-einkauf.png", "content": anhang["content"],
+                      "content_type": "image/png", "content_id": LOGO_CID}
     assert base64.b64decode(anhang["content"]) == LOGO_BYTES
     anhang["content_id"] = "veraendert"
-    assert einkauf_logo_anhang()["content_id"] == "einkauf-logo", "jedes Mal ein neues dict"
+    assert _einkaufs_logo()["content_id"] == LOGO_CID, "jedes Mal ein neues dict"
 
 
 def test_vorschau_setzt_das_logo_als_data_uri_ein():
-    html = vorschau_mit_logo(EmailService().generate_purchase_order_email_html(BESTELLUNG))
+    signatur, anhaenge = _einkaufssignatur()
+    html = vorschau_mit_logo(
+        EmailService().generate_purchase_order_email_html(BESTELLUNG, signatur_html=signatur),
+        anhaenge)
     assert "cid:" not in html
     praefix = 'src="data:image/png;base64,'
     start = html.index(praefix) + len(praefix)
     assert base64.b64decode(html[start:html.index('"', start)]) == LOGO_BYTES
     assert vorschau_mit_logo(None) == ""
+    assert vorschau_mit_logo("<img src=\"cid:x\">") == "<img src=\"cid:x\">", \
+        "ohne Anhaenge bleibt das HTML"
 
 
 def test_send_email_haengt_inline_bilder_an(monkeypatch):
@@ -365,11 +402,11 @@ def test_send_email_haengt_inline_bilder_an(monkeypatch):
     pdf = {"filename": "Bestellung.pdf", "content": "UERG"}
     ergebnis = asyncio.run(dienst.send_email(
         to=["a@b.de"], subject="S", html_content="<p>x</p>", attachments=[pdf],
-        inline_attachments=[einkauf_logo_anhang()]))
+        inline_attachments=[_einkaufs_logo()]))
     assert ergebnis["success"] is True
     anhaenge = gesendet[0]["attachments"]
-    assert [a["filename"] for a in anhaenge] == ["Bestellung.pdf", "einkauf-logo.png"]
-    assert anhaenge[1]["content_id"] == "einkauf-logo"
+    assert [a["filename"] for a in anhaenge] == ["Bestellung.pdf", "signatur-logo-einkauf.png"]
+    assert anhaenge[1]["content_id"] == LOGO_CID
     assert "content_id" not in anhaenge[0]
 
     gesendet.clear()
@@ -424,9 +461,18 @@ def _vorschau(s, pfad, **rumpf):
     return r.json()["html"]
 
 
+def _einkauf(s):
+    """Der gespeicherte Stand der Signatur „Einkauf“ (CLAUDE.md 5.9c,
+    „Mail-Signaturen“) - die Erwartungen richten sich danach, statt ihn zu
+    aendern."""
+    r = s.get(f"{BASE_URL}/api/mail-signatures", timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    return next(e for e in r.json() if e["key"] == "einkauf")
+
+
 def _mit_logo_als_data_uri(html):
-    assert "cid:einkauf-logo" not in html
-    assert 'src="data:image/png;base64,' in html
+    assert f"cid:{LOGO_CID}" not in html
+    assert 'src="data:image/' in html
 
 
 @braucht_api
@@ -449,8 +495,12 @@ def test_anfrage_vorschau(api):
     assert "aşağıdaki torbalar için fiyat teklifinizi" in html
     assert html.index(STREIFEN) < html.index("<p>Teşekkürler &amp; selam</p>") \
         < html.index("<p>Şimdiden teşekkür ederiz.</p>")
-    assert "Satın alma departmanı" in html
-    _mit_logo_als_data_uri(html)
+    einkauf = _einkauf(s)
+    if einkauf["aktiv"]:
+        abteilung = einkauf["bezeichnung"]["tr"] or einkauf["bezeichnung"]["de"]
+        if abteilung:
+            assert html_escape(abteilung) in html
+        _mit_logo_als_data_uri(html)
 
     html = _vorschau(s, pfad, recipient_emails=[api["mehmet"]], filter_supplier_id=lid)
     assert "<p>Guten Tag Herr Kaya,</p>" in html
@@ -474,9 +524,10 @@ def test_anfrage_vorschau(api):
 
     r = s.get(f"{BASE_URL}/api{pfad}", params={"language": "de"}, timeout=TIMEOUT)
     assert r.status_code == 200, r.text
-    _mit_logo_als_data_uri(r.json()["html"])
+    if einkauf["aktiv"]:
+        _mit_logo_als_data_uri(r.json()["html"])
     assert STREIFEN in r.json()["positions_html"]
-    assert "Satın alma" not in r.json()["positions_html"], "der Positionsblock bleibt ohne Rahmen"
+    assert "<table" not in r.json()["positions_html"], "der Positionsblock bleibt ohne Signatur"
 
 
 @braucht_api
@@ -491,7 +542,8 @@ def test_bestell_vorschau(api):
     assert f"<p>anbei unsere Bestellung {nummer}.</p>" in html
     assert "<p>Danke</p>" in html
     assert "TEST_Lieferantenbeutel" not in html and "Nettobetrag" not in html
-    _mit_logo_als_data_uri(html)
+    if _einkauf(s)["aktiv"]:
+        _mit_logo_als_data_uri(html)
 
     r = s.put(f"{BASE_URL}/api/purchase-orders/{bestellung['id']}",
               json={"shipping_date": "2026-11-23T00:00:00"}, timeout=TIMEOUT)
@@ -555,6 +607,20 @@ braucht_db = pytest.mark.skipif(not (BASE_URL and os.environ.get("DB_NAME")),
                                 reason="braucht Backend und dessen Datenbank (DB_NAME)")
 
 
+def _inline_logo_wie_gespeichert(api, aufruf):
+    """Das Logo der Signatur „Einkauf“ geht als Inline-Anhang mit und steht
+    als ``cid:`` in der Mail - solange die Signatur aktiv ist (mit den
+    Vorgaben immer: ohne eigenes Logo das mitgelieferte)."""
+    if not _einkauf(api["s"])["aktiv"]:
+        assert aufruf["inline_attachments"] == []
+        return
+    assert f'src="cid:{LOGO_CID}"' in aufruf["html_content"]
+    [logo] = aufruf["inline_attachments"]
+    assert logo["content_id"] == LOGO_CID and logo["content_type"].startswith("image/")
+    assert base64.b64decode(logo["content"]), "Base64 des Logos"
+
+
+
 @braucht_db
 def test_bestellung_versand_mit_inline_logo_ohne_protokoll(api, monkeypatch):
     from routes.purchase import send_purchase_order_email
@@ -568,9 +634,8 @@ def test_bestellung_versand_mit_inline_logo_ohne_protokoll(api, monkeypatch):
     assert aufruf["to"] == [api["ayse"]]
     assert "<p>Guten Tag Frau Demir,</p>" in aufruf["html_content"]
     assert "<p>Bitte bestaetigen</p>" in aufruf["html_content"]
-    assert 'src="cid:einkauf-logo"' in aufruf["html_content"]
-    assert "data:image/png" not in aufruf["html_content"]
-    assert aufruf["inline_attachments"] == [einkauf_logo_anhang()]
+    _inline_logo_wie_gespeichert(api, aufruf)
+    assert "data:image/" not in aufruf["html_content"]
     namen = [a["filename"] for a in aufruf["attachments"]]
     assert namen == [f"Bestellung_{bestellung['order_number']}.pdf"]
     assert [e["attachments"] for e in protokoll] == [namen], "das Logo zaehlt nicht als Anhang"
@@ -590,8 +655,7 @@ def test_anfrage_versand_mit_freitext_und_inline_logo(api, monkeypatch):
     assert "<p>Mehmet Bey, merhaba,</p>" in html
     assert html.index(STREIFEN) < html.index("<p>Acil lütfen</p>")
     assert "TEST_Lieferantenbeutel" in html, "die Anfrage behaelt ihre Positionen"
-    assert 'src="cid:einkauf-logo"' in html
-    assert aufrufe[0]["inline_attachments"] == [einkauf_logo_anhang()]
+    _inline_logo_wie_gespeichert(api, aufrufe[0])
     assert aufrufe[0]["attachments"] is None, "keine Druckdaten gewaehlt"
     assert [e["attachments"] for e in protokoll] == [[]]
     assert protokoll[0]["supplier_id"] == api["lieferant"]["id"]

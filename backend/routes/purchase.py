@@ -2333,7 +2333,7 @@ async def delete_delivery(entry_id: str, item_index: int, delivery_id: str, curr
 # ============================================================================
 
 async def render_purchase_inquiry_email(db, inquiry: dict, language: str, message: str, *,
-                                        empfaenger, filter_supplier_id=None,
+                                        empfaenger, current_user, filter_supplier_id=None,
                                         selected_item_ids=None, rpt_selections=None,
                                         visible_file_ids=None):
     """E-Mail-HTML einer Einkaufsanfrage aufbauen (CLAUDE.md 5.9c).
@@ -2354,11 +2354,17 @@ async def render_purchase_inquiry_email(db, inquiry: dict, language: str, messag
     Ergaenzt die Positionen um die RPT-Angaben der verknuepften
     Verkaufsanfrage (veraendert ``inquiry["items"]``).
 
-    Liefert ``(html, positions_html)``; ``positions_html`` ist der
-    Positionsblock fuer die Auswahlansicht im Dialog.
+    ``current_user`` ist der Absender: sein persoenlicher Teil steht ueber dem
+    Firmenblock der Signatur „Einkauf“ (CLAUDE.md 5.9c, „Mail-Signaturen“).
+
+    Liefert ``(html, positions_html, inline_anhaenge)``; ``positions_html``
+    ist der Positionsblock fuer die Auswahlansicht im Dialog,
+    ``inline_anhaenge`` das Logo der Signatur (Versand: an ``send_email``,
+    Vorschau: als ``data:`` eingesetzt).
     """
     from services import email_service
     from .helpers import load_templates_for_items
+    from .helpers.signaturen import signatur_fuer_mail
 
     # RPT-Angaben: die **eigene Kopie** der Einkaufsposition hat Vorrang -
     # dort steht ein auf der Detailseite geaenderter Preis (seit 2026-11-26,
@@ -2416,6 +2422,8 @@ async def render_purchase_inquiry_email(db, inquiry: dict, language: str, messag
     if len(empfaenger) > 1:
         _, _, interne = await erlaubte_adressen(db)
 
+    signatur_html, inline_anhaenge = await signatur_fuer_mail(
+        db, "inquiry", current_user, language, company_settings=company_settings or {})
     html = email_service.generate_purchase_inquiry_email_html(
         inquiry, supplier_data, language, filter_supplier_id,
         custom_message=message,
@@ -2424,13 +2432,13 @@ async def render_purchase_inquiry_email(db, inquiry: dict, language: str, messag
         selected_item_ids=selected_item_ids,
         rpt_selections=rpt_selections,
         visible_file_ids=visible_file_ids,
-        empfaenger=empfaenger, interne=interne,
+        empfaenger=empfaenger, interne=interne, signatur_html=signatur_html,
     )
     positions_html = email_service.generate_purchase_inquiry_positions_html(
         inquiry, language, filter_supplier_id, product_settings=product_settings,
         article_translations=article_translations, selected_item_ids=selected_item_ids,
         rpt_selections=rpt_selections)
-    return html, positions_html
+    return html, positions_html, inline_anhaenge
 
 
 @router.get("/purchase-inquiries/{inquiry_id}/email-preview")
@@ -2443,15 +2451,15 @@ async def get_purchase_inquiry_email_preview(inquiry_id: str, language: str = "d
     if not inquiry:
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
 
-    html_content, positions_html = await render_purchase_inquiry_email(
-        db, inquiry, language, "", empfaenger=[],
+    html_content, positions_html, inline_anhaenge = await render_purchase_inquiry_email(
+        db, inquiry, language, "", empfaenger=[], current_user=current_user,
         filter_supplier_id=optional_id(filter_supplier_id, "filter_supplier_id"))
 
     return {
         "subject": f"Anfrage {inquiry.get('inquiry_number', '')}",
         # Das Logo der Signatur als data:-URI - ein cid: kann der Browser
         # nicht aufloesen (CLAUDE.md 5.9c). Nur in der Vorschau.
-        "html": vorschau_mit_logo(html_content),
+        "html": vorschau_mit_logo(html_content, inline_anhaenge),
         # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
         "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "positions_html": positions_html,
@@ -2477,9 +2485,9 @@ async def preview_purchase_inquiry_email(inquiry_id: str, preview_data: dict, cu
         raise HTTPException(status_code=404, detail="Purchase inquiry not found")
 
     language = preview_data.get("language", "de")
-    html_content, positions_html = await render_purchase_inquiry_email(
+    html_content, positions_html, inline_anhaenge = await render_purchase_inquiry_email(
         db, inquiry, language, preview_data.get("message", ""),
-        empfaenger=vorschau_empfaenger(preview_data),
+        empfaenger=vorschau_empfaenger(preview_data), current_user=current_user,
         filter_supplier_id=optional_id(preview_data.get("filter_supplier_id"), "filter_supplier_id"),
         selected_item_ids=preview_data.get("selected_item_ids"),
         rpt_selections=preview_data.get("rpt_selections"),
@@ -2488,7 +2496,7 @@ async def preview_purchase_inquiry_email(inquiry_id: str, preview_data: dict, cu
 
     return {
         "subject": f"Anfrage {inquiry.get('inquiry_number', '')}",
-        "html": vorschau_mit_logo(html_content),
+        "html": vorschau_mit_logo(html_content, inline_anhaenge),
         # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
         "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "positions_html": positions_html,
@@ -2500,7 +2508,6 @@ async def preview_purchase_inquiry_email(inquiry_id: str, preview_data: dict, cu
 async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send purchase inquiry via email with RPT info filtered by supplier"""
     from services import email_service
-    from services.email_service import einkauf_logo_anhang
 
     db = get_db()
     inquiry = await db.purchase_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
@@ -2538,9 +2545,10 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
     selected_file_ids = email_data.get("selected_file_ids")
 
     # E-Mail-HTML über denselben Helper wie die Vorschau
-    html_content, _ = await render_purchase_inquiry_email(
+    html_content, _, inline_anhaenge = await render_purchase_inquiry_email(
         db, inquiry, language, email_data.get("message", ""),
-        empfaenger=recipient_emails, filter_supplier_id=filter_supplier_id,
+        empfaenger=recipient_emails, current_user=current_user,
+        filter_supplier_id=filter_supplier_id,
         selected_item_ids=email_data.get("selected_item_ids"),
         rpt_selections=email_data.get("rpt_selections"),
         visible_file_ids=selected_file_ids)
@@ -2603,7 +2611,7 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
         attachments.append(geprueft)
     
     betreff = f"Anfrage {inquiry.get('inquiry_number', '')}"
-    # Das Logo der Einkaufssignatur geht als Inline-Anhang mit (cid:) und
+    # Das Logo der Signatur geht als Inline-Anhang mit (cid:) und
     # bewusst **nicht** in `attachments`: es ist Teil der Mail, kein
     # gewaehlter Anhang, und gehoert nicht ins Versandprotokoll.
     # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
@@ -2614,7 +2622,7 @@ async def send_purchase_inquiry_email(inquiry_id: str, email_data: dict, current
         subject=betreff,
         html_content=html_content,
         attachments=attachments if attachments else None,
-        inline_attachments=[einkauf_logo_anhang()],
+        inline_attachments=inline_anhaenge,
     )
 
     assert_mail_versendet(result, "Die Einkaufsanfrage")
@@ -3400,18 +3408,24 @@ async def get_purchase_order_pdf(order_id: str, current_user: User = Depends(get
 
 
 async def render_purchase_order_email(db, order: dict, language: str, message: str, *,
-                                      empfaenger):
+                                      empfaenger, current_user):
     """E-Mail-HTML einer Bestellung aufbauen (CLAUDE.md 5.9c).
 
     Wird von **Versand und Vorschau** genutzt – sonst zeigt die Vorschau
     irgendwann etwas anderes, als tatsächlich rausgeht. Beide geben die
     Empfänger mit: sie bestimmen die Anrede (Ansprechpartner des Lieferanten).
 
-    Liefert ``(html, templates_map, supplier_data)``. Die Mail selbst führt
-    keine Positionen mehr; ``templates_map`` braucht der Versand fürs PDF.
+    ``current_user`` ist der Absender (persönlicher Teil über dem Firmenblock
+    der Signatur „Einkauf“, CLAUDE.md 5.9c, „Mail-Signaturen“).
+
+    Liefert ``(html, templates_map, supplier_data, inline_anhaenge)``. Die
+    Mail selbst führt keine Positionen mehr; ``templates_map`` braucht der
+    Versand fürs PDF, ``inline_anhaenge`` (das Logo der Signatur) geht an
+    ``send_email`` bzw. wird in der Vorschau als ``data:`` eingesetzt.
     """
     from services import email_service
     from .helpers import load_templates_for_items
+    from .helpers.signaturen import signatur_fuer_mail
 
     supplier_data = None
     if order.get("supplier_id"):
@@ -3434,11 +3448,14 @@ async def render_purchase_order_email(db, order: dict, language: str, message: s
     if len(empfaenger) > 1:
         _, _, interne = await erlaubte_adressen(db)
 
+    signatur_html, inline_anhaenge = await signatur_fuer_mail(
+        db, "order", current_user, language, company_settings=company_settings or {})
     html = email_service.generate_purchase_order_email_html(
         order, supplier_data, language=language, custom_message=message,
         laufzettel_hinweise=hinweise, empfaenger=empfaenger, interne=interne,
+        signatur_html=signatur_html,
     )
-    return html, templates_map, supplier_data
+    return html, templates_map, supplier_data, inline_anhaenge
 
 
 @router.post("/purchase-orders/{order_id}/email-preview")
@@ -3458,12 +3475,13 @@ async def preview_purchase_order_email(order_id: str, preview_data: dict = Body(
 
     language = preview_data.get("language", "de")
     message = preview_data.get("message", "")
-    html, _, _ = await render_purchase_order_email(
-        db, order, language, message, empfaenger=vorschau_empfaenger(preview_data))
+    html, _, _, inline_anhaenge = await render_purchase_order_email(
+        db, order, language, message, empfaenger=vorschau_empfaenger(preview_data),
+        current_user=current_user)
     number = order.get("order_number", "")
     return {
         "subject": preview_data.get("subject") or f"Bestellung {number}",
-        "html": vorschau_mit_logo(html),
+        "html": vorschau_mit_logo(html, inline_anhaenge),
         # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
         "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
@@ -3475,7 +3493,6 @@ async def preview_purchase_order_email(order_id: str, preview_data: dict = Body(
 async def send_purchase_order_email(order_id: str, email_data: dict, current_user: User = Depends(get_current_user), schutz: Versandschutz = Depends(versandschutz)):
     """Send purchase order via email"""
     from services import email_service, pdf_service
-    from services.email_service import einkauf_logo_anhang
 
     db = get_db()
     order = await db.purchase_orders.find_one({"id": order_id}, {"_id": 0})
@@ -3499,8 +3516,8 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
 
     # E-Mail-HTML über denselben Helper wie die Vorschau. Die Mailsprache
     # gilt nur fuer den Mailtext.
-    html_content, _templates_map, _supplier_data = await render_purchase_order_email(
-        db, order, language, message, empfaenger=recipient_emails)
+    html_content, _templates_map, _supplier_data, inline_anhaenge = await render_purchase_order_email(
+        db, order, language, message, empfaenger=recipient_emails, current_user=current_user)
 
     # Das angehaengte PDF entsteht wie beim Abruf - in der Sprache des
     # Lieferanten, mit Laufzettel-Hinweisen und RPT (CLAUDE.md 5.5g, 5.13).
@@ -3529,7 +3546,7 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
     if geprueft:
         attachments.append(geprueft)
     
-    # Logo der Einkaufssignatur inline (cid:), nicht in `attachments` - es
+    # Logo der Signatur inline (cid:), nicht in `attachments` - es
     # gehoert nicht ins Versandprotokoll (CLAUDE.md 5.9c).
     # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
     absender = await absender_des_nutzers(db, current_user)
@@ -3539,7 +3556,7 @@ async def send_purchase_order_email(order_id: str, email_data: dict, current_use
         subject=subject,
         html_content=html_content,
         attachments=attachments,
-        inline_attachments=[einkauf_logo_anhang()],
+        inline_attachments=inline_anhaenge,
     )
 
     assert_mail_versendet(result, "Die Bestellung")
