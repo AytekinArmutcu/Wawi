@@ -30,9 +30,10 @@ os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 from datetime import datetime, timezone  # noqa: E402
 
 from services.email_service import (  # noqa: E402
-    ANREDEN, KUNDENMAIL, EmailService, anrede, belegdatum, firmensignatur,
+    ANREDEN, KUNDENMAIL, EmailService, anrede, belegdatum,
     rechnungsfelder, signatur,
 )
+from services import mail_signatur  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[1]
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
@@ -214,7 +215,8 @@ def test_texte_je_belegart_und_sprache(belegart, sprache):
     t = KUNDENMAIL[belegart][sprache]
     html = EmailService().generate_customer_email_html(
         belegart, _kunde(), language=sprache, custom_message="Bitte beachten: Lieferung KW 12.",
-        empfaenger=["erika@muster.de"], signatur_html="Max Muster<br>Firma")
+        empfaenger=["erika@muster.de"], signatur_html="<p>Max Muster<br>Firma</p>")
+
     anrede_text = ANREDEN[sprache]["frau"].format(name="Musterfrau")
     teile = [f"<p>{anrede_text},</p>", f"<p>{t['einleitung']}</p>",
              "<p>Bitte beachten: Lieferung KW 12.</p>", f"<p>{t['schluss']}</p>",
@@ -455,11 +457,20 @@ FIRMENDATEN = {"company_name": "Muster Verpackung GmbH", "brand_name": "Muster P
                "phone": "+49 234 1", "website": "muster.de", "iban": "DE00"}
 
 
-def _rechnungsmail(firma=FIRMENDATEN, sprache="de", rechnung=RECHNUNG, **extra):
+def _buchhaltungssignatur(firma, sprache="de", nutzer=None):
+    """Die Signatur „Buchhaltung“ mit ihren Vorgaben (CLAUDE.md 5.9c,
+    „Mail-Signaturen“): Firmenblock aus den Firmendaten, ohne Person."""
+    html, _ = mail_signatur.signatur_html(
+        "buchhaltung", eintrag=mail_signatur.eintrag("buchhaltung"), firma=firma,
+        nutzer=nutzer, sprache=sprache)
+    return html
+
+
+def _rechnungsmail(firma=FIRMENDATEN, sprache="de", rechnung=RECHNUNG, nutzer=None, **extra):
     return EmailService().generate_customer_email_html(
         "invoice", _kunde(), language=sprache, empfaenger=["erika@muster.de"],
         felder=rechnungsfelder(rechnung, firma, sprache),
-        signatur_html=firmensignatur(firma), **extra)
+        signatur_html=_buchhaltungssignatur(firma, sprache, nutzer), **extra)
 
 
 @pytest.mark.parametrize("sprache, saetze", [
@@ -470,7 +481,7 @@ def _rechnungsmail(firma=FIRMENDATEN, sprache="de", rechnung=RECHNUNG, **extra):
             "<p>Bei Rückfragen stehen wir Ihnen gerne unter rechnung@muster.de oder unter "
             "+49 234 1 zur Verfügung.</p>",
             "<p>Mit freundlichen Grüßen</p>",
-            "<p>Muster Verpackung GmbH<br>Hauptstr. 1<br>44787 Bochum</p>"]),
+            ">Muster Verpackung GmbH</td>", ">Hauptstr. 1, 44787 Bochum</td>"]),
     ("en", ["<p>Dear Ms Musterfrau,</p>",
             "<p>thank you very much for your order with Muster Pack!</p>",
             "<p>Please find attached your invoice AR-2026-00042 dated 13/10/2026.</p>",
@@ -478,7 +489,7 @@ def _rechnungsmail(firma=FIRMENDATEN, sprache="de", rechnung=RECHNUNG, **extra):
             "<p>Should you have any questions, please contact us at rechnung@muster.de or on "
             "+49 234 1.</p>",
             "<p>Kind regards</p>",
-            "<p>Muster Verpackung GmbH<br>Hauptstr. 1<br>44787 Bochum</p>"]),
+            ">Muster Verpackung GmbH</td>", ">Hauptstr. 1, 44787 Bochum</td>"]),
     ("tr", ["<p>Sayın Musterfrau Hanım,</p>",
             "<p>Muster Pack'e verdiğiniz sipariş için çok teşekkür ederiz!</p>",
             "<p>13.10.2026 tarihli AR-2026-00042 numaralı faturanız ektedir.</p>",
@@ -486,7 +497,7 @@ def _rechnungsmail(firma=FIRMENDATEN, sprache="de", rechnung=RECHNUNG, **extra):
             "<p>Sorularınız için rechnung@muster.de adresinden veya +49 234 1 numarasından "
             "bize ulaşabilirsiniz.</p>",
             "<p>Saygılarımızla</p>",
-            "<p>Muster Verpackung GmbH<br>Hauptstr. 1<br>44787 Bochum</p>"]),
+            ">Muster Verpackung GmbH</td>", ">Hauptstr. 1, 44787 Bochum</td>"]),
 ])
 def test_rechnung_texte_und_reihenfolge(sprache, saetze):
     html = _rechnungsmail(sprache=sprache, custom_message="Bitte bis Freitag.")
@@ -563,18 +574,14 @@ def test_rueckfaelle_markenname_und_rechnungsmail():
     assert "unter info@muster.de oder" in html
 
 
-def test_firmensignatur_nur_gesetzte_zeilen():
-    assert firmensignatur(FIRMENDATEN) == "Muster Verpackung GmbH<br>Hauptstr. 1<br>44787 Bochum"
-    assert firmensignatur({"company_name": "F", "city": "Bochum"}) == "F<br>Bochum"
-    assert firmensignatur({"company_name": "F", "postal_code": "44787"}) == "F<br>44787"
-    assert firmensignatur({}) == "" and firmensignatur(None) == ""
-
-
 def test_rechnung_signatur_ist_die_firma_nicht_der_absender():
-    """Ohne `signatur_html` steht nichts Persoenliches in der Mail."""
-    html = _rechnungsmail()
-    assert "Max" not in html and "Muster Pack<br>" not in html
-    assert html.rstrip().endswith("<p>Muster Verpackung GmbH<br>Hauptstr. 1<br>44787 Bochum</p>\n</body>\n</html>")
+    """Die Signatur „Buchhaltung“ zeigt mit ihren Vorgaben keine Person
+    (`mit_person: false`), nur den Firmenblock am Ende der Mail."""
+    html = _rechnungsmail(nutzer={"first_name": "Max", "last_name": "Absender",
+                                  "email_signature": "Max Absender\nVertrieb"})
+    assert "Max" not in html and "Absender" not in html and "Muster Pack<br>" not in html
+    assert html.rstrip().endswith("</table>\n</body>\n</html>")
+    assert html.index("<p>Mit freundlichen Grüßen</p>") < html.index(">Muster Verpackung GmbH</td>")
 
 
 @pytest.mark.parametrize("sprache", ["de", "en", "tr"])
@@ -586,10 +593,13 @@ def test_markup_in_firmendaten_nirgends_roh(sprache):
     html = EmailService().generate_customer_email_html(
         "invoice", None, language=sprache, custom_message=x,
         felder=rechnungsfelder({"invoice_number": x, "invoice_date": x}, firma, sprache),
-        signatur_html=firmensignatur(firma))
+        signatur_html=_buchhaltungssignatur(firma, sprache))
     assert "<img" not in html
-    # Marke, Nummer, Datum, Mail, Telefon, Freitext, Firma, Strasse, PLZ, Ort
-    assert html.count("&lt;img") == 10
+    # Marke, Nummer, Datum, Mail, Telefon, Freitext - und im Firmenblock
+    # Firma, Telefon, E-Mail, Website und die Anschrift (Strasse, PLZ, Ort).
+    assert html.count("&lt;img") == 13
+    assert 'href="tel:1"' in html, "nur die Ziffern des Telefons im Link"
+    assert "mailto:" not in html and "https://" not in html, "kein Link aus Markup"
 
 
 def test_rechnungstexte_vollstaendig():
@@ -666,7 +676,14 @@ def test_rechnungsvorschau(rechnung_api):
     assert "<p>Danke &amp; Gruss</p>" in html
     assert ("unter rechnung@kundenmail-test.example.com oder unter 030 999 zur Verfügung."
             in html)
-    assert "<p>Kundenmail Test GmbH<br>Teststr. 9<br>10115 Berlin</p>" in html
+    # Signatur „Buchhaltung“ (CLAUDE.md 5.9c, „Mail-Signaturen“): mit leeren
+    # Feldern gelten die Firmendaten.
+    buchhaltung = next(e for e in s.get(f"{BASE_URL}/api/mail-signatures", timeout=TIMEOUT).json()
+                       if e["key"] == "buchhaltung")
+    if buchhaltung["aktiv"] and not buchhaltung["firma"] and not buchhaltung["anschrift"]:
+        assert ">Kundenmail Test GmbH</" in html
+        assert ">Teststr. 9, 10115 Berlin</td>" in html
+
     assert body["subject"] == f"Rechnung {rechnung['invoice_number']}"
     assert body["attachment_name"] == f"Rechnung_{rechnung['invoice_number']}.pdf"
     assert body["language"] == "de"

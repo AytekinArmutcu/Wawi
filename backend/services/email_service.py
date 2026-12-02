@@ -6,15 +6,12 @@ plain text mails
 """
 from utils.format import masse_text
 from utils.mail_guard import clean_text_block, nur_domain
-import base64
 import logging
 import os
 import asyncio
 import html as _html
 import string
 import resend
-from functools import lru_cache
-from pathlib import Path
 from typing import Optional, List
 from datetime import datetime
 
@@ -209,13 +206,6 @@ LIEFERANTENMAIL = {
 #: Bemerkungen, CLAUDE.md 5.13) - wie vor 2026-10-13.
 HINWEIS_TITEL = {"de": "Anmerkungen", "en": "Notes", "tr": "Notlar"}
 
-#: Signaturen der Abteilungen liegen als Firmenvorlage im Repo.
-SIGNATUREN = Path(__file__).resolve().parent / "templates" / "signaturen"
-
-#: Content-ID des Logos in der Einkaufssignatur (``<img src="cid:einkauf-logo">``).
-EINKAUF_LOGO_CID = "einkauf-logo"
-
-
 class _LeerWennFehlt(dict):
     def __missing__(self, schluessel):
         return ""
@@ -398,62 +388,21 @@ def rechnungsfelder(invoice: dict, company_settings=None, language: str = "de") 
     }
 
 
-def firmensignatur(company_settings=None) -> str:
-    """Die Signatur der Rechnungs-Mail: die Firma, nicht der Absender.
-
-    Firmenname, Strasse, PLZ und Ort - nur gesetzte Zeilen, escaped, je
-    Zeile ein ``<br>``. Leer ohne Firmendaten.
-    """
-    firma = company_settings or {}
-
-    def text(feld):
-        return str(firma.get(feld) or "").strip()
-
-    ort = " ".join(filter(None, (text("postal_code"), text("city"))))
-    zeilen = (text("company_name"), text("street"), ort)
-    return "<br>".join(_e(z) for z in zeilen if z)
-
-
-@lru_cache(maxsize=None)
-def einkaufssignatur() -> str:
-    """Die Signatur der Einkaufsabteilung als HTML (Einkaufsanfrage, Bestellung).
-
-    Eine Firmenvorlage aus dem Repo (`templates/signaturen/einkauf.html`), kein
-    Nutzertext und kein Wert aus der Datenbank - deshalb **nicht** escaped;
-    sie ist selbst Markup (Tabelle, Links, Logo). Sprachunabhaengig. Das Logo
-    steht dort als ``cid:einkauf-logo`` und geht als Inline-Anhang mit
-    (:func:`einkauf_logo_anhang`); die Vorschau setzt es als ``data:``-URI
-    ein (:func:`vorschau_mit_logo`). Einmal gelesen, danach aus dem Speicher.
-    """
-    return (SIGNATUREN / "einkauf.html").read_text(encoding="utf-8").strip()
-
-
-@lru_cache(maxsize=None)
-def _einkauf_logo_base64() -> str:
-    return base64.b64encode((SIGNATUREN / "einkauf-logo.png").read_bytes()).decode("ascii")
-
-
-def einkauf_logo_anhang() -> dict:
-    """Das Logo der Einkaufssignatur als Inline-Anhang fuer Resend.
-
-    ``content_id`` ist der Schluessel, den das Resend-SDK (2.19,
-    ``resend.emails._attachment.Attachment``) fuer ``cid:``-Verweise im HTML
-    vorsieht. Kein Eintrag im Versandprotokoll: es ist Teil der Signatur, kein
-    Anhang, den jemand ausgewaehlt hat. Jedes Mal ein neues dict.
-    """
-    return {"filename": "einkauf-logo.png", "content": _einkauf_logo_base64(),
-            "content_type": "image/png", "content_id": EINKAUF_LOGO_CID}
-
-
-def vorschau_mit_logo(html: str) -> str:
-    """Fuer die Vorschau im Dialog: ``cid:einkauf-logo`` als ``data:``-URI.
+def vorschau_mit_logo(html: str, inline_anhaenge=()) -> str:
+    """Fuer eine Vorschau: jedes ``cid:`` der mitgegebenen Inline-Anhaenge als
+    ``data:``-URI (CLAUDE.md 5.9c, „Mail-Signaturen“).
 
     Ein ``cid:`` kann der Browser nicht aufloesen, der Dialog zeigte sonst ein
     leeres Bild. Nur fuer die Vorschau-Antwort - die Mail selbst behaelt den
-    ``cid:``-Verweis und das Logo als Inline-Anhang.
+    ``cid:``-Verweis und das Bild als Inline-Anhang.
     """
-    return (html or "").replace(f"cid:{EINKAUF_LOGO_CID}",
-                                f"data:image/png;base64,{_einkauf_logo_base64()}")
+    html = html or ""
+    for anhang in inline_anhaenge or ():
+        cid, inhalt = anhang.get("content_id"), anhang.get("content")
+        if cid and inhalt:
+            typ = anhang.get("content_type") or "image/png"
+            html = html.replace(f"cid:{cid}", f"data:{typ};base64,{inhalt}")
+    return html
 
 
 def _mail_dokument(rumpf: str) -> str:
@@ -547,7 +496,7 @@ class EmailService:
             bcc: BCC recipient
             inline_attachments: Bilder, auf die das HTML per ``cid:`` zeigt
                 (``{filename, content (Base64), content_type, content_id}``),
-                etwa das Logo der Einkaufssignatur. Getrennt von
+                etwa das Logo der Mail-Signatur. Getrennt von
                 ``attachments``, damit der Aufrufer sie nicht ins
                 Versandprotokoll schreibt - sie sind Teil der Mail, kein
                 gewaehlter Anhang. Resend bekommt beide in einer Liste.
@@ -655,9 +604,10 @@ class EmailService:
 
         ``empfaenger`` entscheidet ueber die Anrede (:func:`anrede`),
         ``interne`` sind Adressen, die dabei nicht mitzaehlen.
-        ``signatur_html`` kommt fertig escaped (:func:`signatur` bzw. bei der
-        Rechnung :func:`firmensignatur`). ``felder`` sind die Platzhalter der
-        Rechnung (:func:`rechnungsfelder`); escaped wird hier.
+        ``signatur_html`` ist ein fertiger, escapter Block (``<p>`` bzw.
+        Tabelle, `services/mail_signatur.signatur_html`) und steht ungeklammert
+        am Ende. ``felder`` sind die Platzhalter der Rechnung
+        (:func:`rechnungsfelder`); escaped wird hier.
         """
         if belegart not in KUNDENMAIL:
             raise ValueError(f"Unbekannte Belegart fuer die Kundenmail: {belegart}")
@@ -684,8 +634,12 @@ class EmailService:
         freitext = clean_text_block(str(custom_message or "").strip())
 
         absaetze = [f"{anrede_text},", einsetzen(t["einleitung"]), einsetzen(t.get("beleg")),
-                    freitext, einsetzen(schluss), t["gruss"], signatur_html]
-        rumpf = "\n\n".join(f"<p>{absatz}</p>" for absatz in absaetze if absatz)
+                    freitext, einsetzen(schluss), t["gruss"]]
+        teile = [f"<p>{absatz}</p>" for absatz in absaetze if absatz]
+        # Die Signatur ist ein Block (Absatz und Tabelle) - kein <p> darum.
+        if signatur_html and signatur_html.strip():
+            teile.append(signatur_html.strip())
+        rumpf = "\n\n".join(teile)
 
         return _mail_dokument(rumpf)
 
@@ -704,14 +658,16 @@ class EmailService:
         interne=(),
         felder: dict = None,
         mitte_html: str = "",
+        signatur_html: str = "",
     ) -> str:
         """Mail an den Lieferanten: Einkaufsanfrage (``belegart="inquiry"``)
         oder Bestellung (``"order"``).
 
         Aufbau: Anrede, Einleitung, ``mitte_html`` (Positionsliste der Anfrage
         bzw. Hinweisblock der Bestellung, fertiges HTML), Freitext aus dem
-        Versand-Dialog, Schlusssatz, Grussformel, Signatur der Einkaufsabteilung
-        (:func:`einkaufssignatur`, mit ``cid:``-Logo).
+        Versand-Dialog, Schlusssatz, Grussformel, ``signatur_html`` (ein
+        fertiger Block aus `services/mail_signatur.signatur_html`, das Logo
+        als ``cid:``).
 
         ``empfaenger`` entscheidet ueber die Anrede (:func:`anrede_lieferant`),
         ``interne`` zaehlen dabei nicht mit. ``felder`` sind die Platzhalter
@@ -741,14 +697,14 @@ class EmailService:
                  f"<p>{freitext}</p>" if freitext else "",
                  f"<p>{t['schluss']}</p>",
                  f"<p>{t['gruss']}</p>",
-                 einkaufssignatur()]
+                 (signatur_html or "").strip()]
         return _mail_dokument("\n\n".join(teil for teil in teile if teil))
 
     # =========================================================================
     # PURCHASE ORDER EMAIL
     # =========================================================================
 
-    def generate_purchase_order_email_html(self, order: dict, supplier_data: dict = None, language: str = "de", custom_message: str = "", laufzettel_hinweise=(), *, empfaenger=(), interne=()) -> str:
+    def generate_purchase_order_email_html(self, order: dict, supplier_data: dict = None, language: str = "de", custom_message: str = "", laufzettel_hinweise=(), *, empfaenger=(), interne=(), signatur_html: str = "") -> str:
         """Anschreiben zur Bestellung (CLAUDE.md 5.9c).
 
         Seit 2026-10-13 ohne grauen Kasten (Nummer, Datum, Lieferart, Termine,
@@ -775,6 +731,7 @@ class EmailService:
         return self.generate_supplier_email_html(
             "order", supplier_data, language, custom_message,
             empfaenger=empfaenger, interne=interne, mitte_html=hinweise_html,
+            signatur_html=signatur_html,
             felder={"nummer": order.get("order_number"),
                     "datum": belegdatum(order.get("shipping_date"), language)},
         )
@@ -1107,6 +1064,7 @@ class EmailService:
         *,
         empfaenger=(),
         interne=(),
+        signatur_html: str = "",
     ) -> str:
         """Mail zur Einkaufsanfrage (CLAUDE.md 5.9c).
 
@@ -1125,7 +1083,8 @@ class EmailService:
                 der Positionsliste (escaped)
             selected_item_ids: list of item IDs to include (None = all)
             rpt_selections: dict mapping item_id to list of RPT indices to include (None = all)
-            empfaenger, interne: wie bei :meth:`generate_supplier_email_html`
+            empfaenger, interne, signatur_html: wie bei
+                :meth:`generate_supplier_email_html`
         """
 
         # Seit 2026-10-13 nur noch das Wort fuer die Druckdaten-Zeile der
@@ -1336,7 +1295,7 @@ class EmailService:
         
         return self.generate_supplier_email_html(
             "inquiry", supplier_data, language, custom_message,
-            empfaenger=empfaenger, interne=interne,
+            empfaenger=empfaenger, interne=interne, signatur_html=signatur_html,
             mitte_html=f"{positions_html}\n{notes_section}",
         )
 

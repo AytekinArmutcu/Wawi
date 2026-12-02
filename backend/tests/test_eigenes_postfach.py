@@ -36,7 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.setdefault("JWT_SECRET", "test-secret")
 
 from models import User  # noqa: E402
-from models.settings import CompanySettingsCreate  # noqa: E402
+from models.settings import CompanySettingsCreate, MailServerEingabe  # noqa: E402
 from routes import auth as auth_routes  # noqa: E402
 from routes import settings as settings_routes  # noqa: E402
 from routes.helpers import auskunft, loeschen, mail_result, postfach, versand  # noqa: E402
@@ -666,6 +666,61 @@ def test_firmendaten_ohne_mailserver_im_rumpf_bleibt_er(monkeypatch):
     assert db.company_settings.docs[0]["smtp_host"] is None
 
 
+# Eigener Endpunkt fuer den Reiter Einstellungen → E-Mail → Mailserver.
+
+@pytest.mark.parametrize("host, port, erwartet", [
+    ("smtp.firma.de", None, ("smtp.firma.de", 587)),
+    (" SMTP.Firma.de. ", 465, ("smtp.firma.de", 465)),
+    ("", 465, (None, None)),
+])
+def test_mailserver_eingabe_gleiche_regeln(host, port, erwartet):
+    m = MailServerEingabe(smtp_host=host, smtp_port=port)
+    assert (m.smtp_host, m.smtp_port) == erwartet
+    assert issubclass(CompanySettingsCreate, MailServerEingabe), "eine Regel, nicht zwei"
+    with pytest.raises(ValueError):
+        MailServerEingabe(smtp_host="smtp.firma.de", smtp_port=25)
+    with pytest.raises(ValueError):
+        MailServerEingabe(smtp_host="smtp://smtp.firma.de", smtp_port=587)
+
+
+def test_mailserver_endpunkt_schreibt_nur_den_server(monkeypatch):
+    firma = dict(_FIRMA, id="f1", iban="DE00", smtp_host=None, smtp_port=None)
+    db = SimpleNamespace(company_settings=_Sammlung([firma]))
+    monkeypatch.setattr(settings_routes, "get_db", lambda: db)
+    admin = User(id="a1", email="admin@firma.example.com", role="admin")
+    antwort = _lauf(settings_routes.update_mail_server(
+        MailServerEingabe(smtp_host="smtp.firma.de"), admin))
+    assert antwort == {"smtp_host": "smtp.firma.de", "smtp_port": 587}
+    dok = db.company_settings.docs[0]
+    assert (dok["smtp_host"], dok["smtp_port"], dok["iban"]) == ("smtp.firma.de", 587, "DE00")
+    assert "updated_at" in dok
+    # Leer schaltet ab
+    antwort = _lauf(settings_routes.update_mail_server(MailServerEingabe(smtp_host=""), admin))
+    assert antwort == {"smtp_host": None, "smtp_port": None}
+    assert db.company_settings.docs[0]["smtp_host"] is None
+
+
+def test_mailserver_endpunkt_admin_und_firmendaten_noetig(monkeypatch):
+    db = SimpleNamespace(company_settings=_Sammlung([]))
+    monkeypatch.setattr(settings_routes, "get_db", lambda: db)
+    mitarbeiter = User(id="m1", email="ma@firma.example.com", role="employee")
+    with pytest.raises(HTTPException) as e:
+        _lauf(settings_routes.update_mail_server(MailServerEingabe(smtp_host="smtp.firma.de"),
+                                                 mitarbeiter))
+    assert e.value.status_code == 403
+    admin = User(id="a1", email="admin@firma.example.com", role="admin")
+    with pytest.raises(HTTPException) as e:
+        _lauf(settings_routes.update_mail_server(MailServerEingabe(smtp_host="smtp.firma.de"), admin))
+    assert e.value.status_code == 409 and "Einstellungen → Unternehmen" in e.value.detail
+    assert db.company_settings.docs == []
+
+
+def test_hinweis_ohne_server_nennt_den_reiter(monkeypatch):
+    monkeypatch.setattr(postfach.geheimnis, "grund", lambda: None)
+    verfuegbar, grund = postfach.verfuegbarkeit(None)
+    assert not verfuegbar and "Einstellungen → E-Mail → Mailserver" in grund
+
+
 def test_auskunft_und_loeschen_ohne_passwort():
     zugang = next(f for f in auskunft.MITARBEITER if f.sammlung == "users")
     assert "smtp.password_enc" in zugang.ohne
@@ -767,6 +822,43 @@ def test_api_firmendaten_nehmen_nur_465_und_587(konten):
         r = konten.admin.put(f"{BASE_URL}/api/company-settings", timeout=TIMEOUT,
                              json={**rumpf, "smtp_host": host, "smtp_port": port})
         assert r.status_code == 422, r.text
+
+
+@api
+def test_api_mailserver_endpunkt(konten):
+    """PUT /company-settings/mail-server: Rundlauf, 422, 403 - und die
+    Firmendaten ohne smtp_* lassen den Mailserver stehen. Danach exakt der
+    vorgefundene Stand."""
+    url = f"{BASE_URL}/api/company-settings/mail-server"
+    vorher = konten.admin.get(f"{BASE_URL}/api/company-settings", timeout=TIMEOUT).json()
+    alt = {"smtp_host": vorher.get("smtp_host") or "", "smtp_port": vorher.get("smtp_port")}
+    try:
+        r = konten.admin.put(url, timeout=TIMEOUT,
+                             json={"smtp_host": "SMTP.Mailserver-Test.example.com", "smtp_port": 465})
+        assert r.status_code == 200, r.text
+        assert r.json() == {"smtp_host": "smtp.mailserver-test.example.com", "smtp_port": 465}
+        firma = konten.admin.get(f"{BASE_URL}/api/company-settings", timeout=TIMEOUT).json()
+        assert (firma["smtp_host"], firma["smtp_port"]) == ("smtp.mailserver-test.example.com", 465)
+        assert firma["company_name"] == vorher["company_name"]
+
+        # Firmendaten ohne smtp_* speichern -> Mailserver bleibt
+        rumpf = {k: firma.get(k) for k in ("company_name", "street", "postal_code", "city")}
+        r = konten.admin.put(f"{BASE_URL}/api/company-settings", timeout=TIMEOUT, json=rumpf)
+        assert r.status_code == 200, r.text
+        assert r.json()["smtp_host"] == "smtp.mailserver-test.example.com"
+
+        for rumpf in ({"smtp_host": "smtp.mailserver-test.example.com", "smtp_port": 25},
+                      {"smtp_host": "smtp://x.example.com", "smtp_port": 587}):
+            r = konten.admin.put(url, timeout=TIMEOUT, json=rumpf)
+            assert r.status_code == 422, r.text
+
+        r = konten.ma.put(url, timeout=TIMEOUT, json={"smtp_host": "", "smtp_port": None})
+        assert r.status_code == 403, r.text
+        firma = konten.admin.get(f"{BASE_URL}/api/company-settings", timeout=TIMEOUT).json()
+        assert firma["smtp_host"] == "smtp.mailserver-test.example.com"
+    finally:
+        r = konten.admin.put(url, timeout=TIMEOUT, json=alt)
+        assert r.status_code == 200, r.text
 
 
 @api

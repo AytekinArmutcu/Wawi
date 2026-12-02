@@ -27,7 +27,7 @@ import EmployeesPage from './components/settings/EmployeesPage';
 import ProfilePage from './components/settings/ProfilePage';
 import ProductSettingsPage from './components/settings/ProductSettingsPage';
 import ProductTemplatesPage from './components/settings/ProductTemplatesPage';
-import EmailAttachmentsPage from './components/settings/EmailAttachmentsPage';
+import EmailEinstellungenPage from './components/settings/EmailEinstellungenPage';
 import BusinessRulesPage from './components/settings/BusinessRulesPage';
 import DatabaseSettingsPage from './components/settings/DatabaseSettingsPage';
 
@@ -421,13 +421,17 @@ function App() {
                   </ProtectedRoute>
                 </AppLayout>
               } />
-              <Route path="/settings/email-attachments" element={
+              {/* Einstellungen → E-Mail: Anlagen, Signaturen und Mailserver als
+                  Reiter (?tab=anlagen|signaturen|mailserver). Die alten Adressen leiten um. */}
+              <Route path="/settings/email" element={
                 <AppLayout user={user} onLogout={handleLogout}>
                   <ProtectedRoute requiredModule="settings" user={user} hasPermission={hasPermission} canViewModule={canViewModule}>
-                    <EmailAttachmentsPage apiClient={apiClient} />
+                    <EmailEinstellungenPage apiClient={apiClient} user={user} />
                   </ProtectedRoute>
                 </AppLayout>
               } />
+              <Route path="/settings/email-attachments" element={<Navigate to="/settings/email?tab=anlagen" replace />} />
+              <Route path="/settings/mail-signatures" element={<Navigate to="/settings/email?tab=signaturen" replace />} />
               {/* Admin-only, passend zum Backend (AUDIT.md #11): Geschaeftsregeln und
                   Datenbank-Reset sind dort Admins vorbehalten. Ohne diese Zeile
                   saehe ein Mitarbeiter mit `can_view_settings` die Seite und

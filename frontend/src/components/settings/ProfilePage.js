@@ -58,8 +58,8 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
       // `PUT /users/{id}` ist Admin-only — für einen Mitarbeiter endete das
       // Speichern hier immer in einem 403 (AUDIT.md #22). Der eigene Name
       // läuft über `PATCH /users/me`, Rolle und Rechte bleiben dort außen vor.
-      // Die Signatur steht unter Angebots- und AB-Mails; leer heißt: Name
-      // und Firmendaten (Rückfall im Server, CLAUDE.md §5.9c).
+      // Die Signatur ist der persönliche Teil über dem Firmenblock der Mails;
+      // leer heißt: Name, Funktion und Durchwahl (Server, CLAUDE.md §5.9c).
       const res = await apiClient.patch('/users/me', {
         first_name: profileForm.first_name,
         last_name: profileForm.last_name,
@@ -230,7 +230,7 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
                 data-testid="profile-email-signature"
               />
               <p className="text-xs text-gray-500 mt-1">
-                Steht unter Angebots- und AB-Mails; leer = Name, Firma, Telefon, E-Mail, Website aus den Firmendaten.
+                Ihr persönlicher Teil über dem Firmenblock der Mails (Angebot, Auftragsbestätigung, Einkauf); leer = Name, Funktion und Durchwahl.
               </p>
             </div>
             <div className="flex items-center gap-4">
