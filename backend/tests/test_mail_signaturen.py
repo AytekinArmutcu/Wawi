@@ -459,7 +459,9 @@ def test_liste_der_drei(admin, gesichert):
     for art, e in eintraege.items():
         assert set(e) == {"key", "titel", "belege", "aktiv", "mit_person", "bezeichnung",
                           "firma", "telefon", "email", "website", "anschrift", "zusatz",
-                          "logo_data", "logo_quelle", "vorgaben", "updated_at"}, art
+                          "logo_data", "logo_quelle", "vorgaben", "updated_at",
+                          "modus", "html"}, art
+        assert e["modus"] == "felder" and e["html"] == "", art
         assert e["vorgaben"] == ms.feld_vorgaben(firma)
         assert e["updated_at"] is None and e["logo_data"] is None, "nichts geseedet"
     assert eintraege["einkauf"]["titel"] == "Einkauf"
@@ -485,6 +487,8 @@ def test_speichern_und_lesen(admin, gesichert):
     assert gespeichert["logo_quelle"] == "eigen" and gespeichert["logo_data"] == logo
     assert gespeichert["firma"] == "F & Co" and gespeichert["mit_person"] is False
     assert gespeichert["updated_at"]
+    # `html_entfernt` gibt es nur in der Antwort des Speicherns.
+    assert gespeichert.pop("html_entfernt") == []
     assert _liste(s)["verkauf"] == gespeichert
 
     dok = gesichert.mail_signaturen.find_one({"key": "verkauf"})

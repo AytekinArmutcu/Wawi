@@ -14,6 +14,12 @@ Logo links, Text rechts), darueber optional den persoenlichen Teil des
 versendenden Mitarbeiters. **Hier gibt es keine Datenbank**: die Daten fuehrt
 `routes/helpers/signaturen.py` zusammen. Jeder eingesetzte Wert ist escaped -
 das sind Datenbankwerte, kein Repo-Inhalt.
+
+Statt der festen Felder kann eine Signatur **eigenes HTML** tragen
+(``modus: "html"``), ebenso - wenn der Admin es freigibt - die persoenliche
+Signatur eines Mitarbeiters (``email_signature_modus: "html"``). Bereinigt
+wird in `services/signatur_html.py`, die Platzhalter (``{{name}}`` …)
+liefert :func:`platzhalter`.
 """
 import base64
 import copy
@@ -22,6 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from models.settings import pruefe_signatur_logo
+from services import signatur_html as eigenes_html
 from services.absender import gueltige_adresse
 from services.email_service import (
     KUNDENMAIL, LIEFERANTENMAIL, _e, _mail_dokument, signatur as persoenliche_signatur,
@@ -88,8 +95,16 @@ VORGABEN = {
     },
 }
 
+#: Die Arten einer Signatur: feste Felder oder eigenes HTML.
+MODI = ("felder", "html")
+
+# Alle drei beginnen mit den festen Feldern und ohne eigenes HTML.
+for _vorgabe in VORGABEN.values():
+    _vorgabe.update(modus="felder", html="")
+
 #: Was ein Eintrag fuehrt (und ein Dokument speichert, ausser ``id``/``key``).
-SCHLUESSEL = ("aktiv", "mit_person", "bezeichnung", *FELDER, "zusatz", "logo_data")
+SCHLUESSEL = ("aktiv", "mit_person", "bezeichnung", *FELDER, "zusatz", "logo_data",
+              "modus", "html")
 
 
 def eintrag(art: str, dokument=None) -> dict:
@@ -111,19 +126,33 @@ def eintrag(art: str, dokument=None) -> dict:
             ergebnis[schluessel] = wert
         elif schluessel == "logo_data":
             ergebnis["logo_data"] = wert if isinstance(wert, str) and wert else None
+        elif schluessel == "modus" and wert in MODI:
+            ergebnis["modus"] = wert
+        elif schluessel == "html" and isinstance(wert, str):
+            ergebnis["html"] = wert
         elif schluessel == "updated_at":
             ergebnis["updated_at"] = wert
     return ergebnis
 
 
-def mit_aenderungen(basis: dict, eingabe) -> dict:
+def mit_aenderungen(basis: dict, eingabe, *, bericht: list | None = None) -> dict:
     """``basis`` (ein :func:`eintrag`) mit den Feldern, die ``eingabe``
     (`models.mail_signatur.MailSignaturEingabe`) **nennt**. Weggelassene
-    Felder bleiben, ``aktiv``/``mit_person``/``bezeichnung`` mit ``null``
-    ebenso; ``logo_data: null`` entfernt das eigene Logo. Die Bezeichnung
-    nur in den genannten Sprachen."""
+    Felder bleiben, ``aktiv``/``mit_person``/``bezeichnung``/``modus`` mit
+    ``null`` ebenso; ``logo_data: null`` entfernt das eigene Logo. Die
+    Bezeichnung nur in den genannten Sprachen.
+
+    ``html`` wird **bereinigt** uebernommen (`signatur_html.bereinigen`);
+    was dabei wegfiel, haengt an ``bericht`` an, wenn eine Liste kommt."""
     ergebnis = copy.deepcopy(basis)
     gesetzt = eingabe.model_fields_set
+    if "modus" in gesetzt and eingabe.modus is not None:
+        ergebnis["modus"] = eingabe.modus
+    if "html" in gesetzt:
+        sauber, entfernt = eigenes_html.bereinigen(eingabe.html or "")
+        ergebnis["html"] = sauber
+        if bericht is not None:
+            bericht.extend(entfernt)
     for name in ("aktiv", "mit_person"):
         if name in gesetzt and getattr(eingabe, name) is not None:
             ergebnis[name] = getattr(eingabe, name)
@@ -360,30 +389,147 @@ def firmenblock(art: str, eintrag_: dict, firma, sprache: str) -> tuple:
     return html, anhaenge
 
 
-def signatur_html(art: str, *, eintrag, firma, nutzer, sprache: str = "de") -> tuple:
+# ---------------------------------------------------------------------------
+# Eigenes HTML (Abteilung und Profil)
+# ---------------------------------------------------------------------------
+
+#: Die Platzhalter im eigenen HTML, in der Reihenfolge der Doku.
+PLATZHALTER = ("name", "vorname", "nachname", "funktion", "durchwahl", "email",
+               "bezeichnung", "firma", "telefon", "website", "anschrift", "logo")
+
+
+def _nutzerfeld(nutzer, name: str) -> str:
+    if nutzer is None:
+        return ""
+    wert = nutzer.get(name) if isinstance(nutzer, dict) else getattr(nutzer, name, None)
+    return _text(wert)
+
+
+def platzhalter(art: str, eintrag_: dict, firma, nutzer, sprache: str,
+                absender_email=None) -> tuple:
+    """``(werte, links)`` fuer :func:`signatur_html.rendern`.
+
+    ``werte``: Name und Funktion (``job_title``), Durchwahl (``phone``) und
+    Adresse des versendenden Nutzers - ``absender_email``, sonst seine
+    Login-Adresse -, die Abteilungszeile in der Mailsprache und die
+    **wirksamen** Felder der Signatur (leer = Firmendaten). ``{{logo}}``
+    setzt der Aufrufer selbst. ``links``: die Linkform, wenn ein Platzhalter
+    das ganze ``href`` ist - dieselben Regeln wie im Firmenblock.
+    """
+    felder = wirksame_felder(eintrag_, firma)
+    vorname, nachname = _nutzerfeld(nutzer, "first_name"), _nutzerfeld(nutzer, "last_name")
+    email = _text(absender_email) or _nutzerfeld(nutzer, "email")
+    werte = {
+        "name": " ".join(filter(None, (vorname, nachname))),
+        "vorname": vorname,
+        "nachname": nachname,
+        "funktion": _nutzerfeld(nutzer, "job_title"),
+        "durchwahl": _nutzerfeld(nutzer, "phone"),
+        "email": email,
+        "bezeichnung": bezeichnung_fuer(eintrag_, sprache),
+        "firma": felder["firma"],
+        "telefon": felder["telefon"],
+        "website": felder["website"],
+        "anschrift": felder["anschrift"],
+    }
+    links = {
+        "website": website_link(werte["website"]),
+        "email": mail_link(email),
+        "telefon": tel_link(werte["telefon"]),
+        "durchwahl": tel_link(werte["durchwahl"]),
+    }
+    return werte, links
+
+
+def profil_html(nutzer, html_erlaubt: bool) -> str:
+    """Das eigene HTML des Nutzers, wenn es gilt: Schalter des Admins an,
+    ``email_signature_modus == "html"`` und nicht leer. Sonst ``""`` - ein
+    gespeichertes HTML bleibt bei ausgeschaltetem Schalter liegen, wird aber
+    nicht verwendet."""
+    if not html_erlaubt or _nutzerfeld(nutzer, "email_signature_modus") != "html":
+        return ""
+    return _nutzerfeld(nutzer, "email_signature_html")
+
+
+def abteilungs_html(eintrag_: dict) -> str:
+    """Das eigene HTML der Signatur, wenn es gilt (``modus == "html"``, nicht
+    leer); sonst ``""`` - dann gelten die festen Felder."""
+    if eintrag_.get("modus") != "html":
+        return ""
+    return _text(eintrag_.get("html"))
+
+
+def braucht_absender_email(eintrag_: dict, nutzer, html_erlaubt: bool) -> bool:
+    """Steht ``{{email}}`` in einem HTML, das diese Signatur rendert? Nur dann
+    muss der Aufrufer die Absenderadresse ermitteln."""
+    return any(eigenes_html.verwendet(html, "email")
+               for html in (abteilungs_html(eintrag_), profil_html(nutzer, html_erlaubt)))
+
+
+def eigenes_html_rendern(gespeichert: str, art: str, eintrag_: dict, firma, werte: dict,
+                         links: dict) -> tuple:
+    """``(html, inline_anhaenge)`` fuer gespeichertes eigenes HTML.
+    ``{{logo}}`` bekommt das Logo dieser Signatur (:func:`logo_wahl`) als
+    ``cid:``; der Inline-Anhang geht nur mit, wenn es danach im HTML steht."""
+    logo_src = anhang = None
+    if eigenes_html.verwendet(gespeichert, "logo"):
+        quelle, typ, daten = logo_wahl(art, eintrag_, firma)
+        if quelle != "kein":
+            logo_src = f"cid:{logo_cid(art)}"
+            anhang = logo_anhang(art, typ, daten)
+    html = eigenes_html.rendern(gespeichert, werte, links=links, logo_src=logo_src)
+    return html, ([anhang] if anhang and f"cid:{logo_cid(art)}" in html else [])
+
+
+def signatur_html(art: str, *, eintrag, firma, nutzer, sprache: str = "de",
+                  html_erlaubt: bool = False, absender_email=None) -> tuple:
     """``(html, inline_anhaenge)`` der Signatur unter einer Mail.
 
-    - ``aktiv``: [persoenlicher Teil, wenn ``mit_person``] + Firmenblock;
+    - ``aktiv``: [persoenlicher Teil, wenn ``mit_person``] + Firmenblock bzw.
+      das eigene HTML der Signatur (``modus == "html"`` und nicht leer);
     - nicht ``aktiv``: nur der persoenliche Teil in der frueheren Form
       (`email_service.signatur`, samt Rueckfall auf die Firmendaten).
 
-    Das HTML ist ein Block (``<p>`` bzw. Tabelle) und steht ungeklammert am
-    Ende der Mail. Das Logo steht als ``cid:`` darin und kommt als
-    Inline-Anhang zurueck.
+    Der persoenliche Teil ist in beiden Faellen das eigene HTML des Nutzers,
+    wenn ``html_erlaubt`` (Schalter des Admins) und er es gewaehlt hat
+    (:func:`profil_html`). ``absender_email`` fuellt ``{{email}}``, sonst die
+    Login-Adresse.
+
+    Das HTML ist ein Block (``<p>``, Tabelle bzw. eigenes HTML) und steht
+    ungeklammert am Ende der Mail. Das Logo steht als ``cid:`` darin und
+    kommt als Inline-Anhang zurueck.
     """
     firma = firma or {}
+    werte, links = platzhalter(art, eintrag, firma, nutzer, sprache, absender_email)
+    anhaenge = []
+
+    def person(rueckfall: str) -> str:
+        eigenes = profil_html(nutzer, html_erlaubt)
+        if eigenes:
+            html, logo = eigenes_html_rendern(eigenes, art, eintrag, firma, werte, links)
+            if html:
+                anhaenge.extend(logo)
+                return html
+        return f"<p>{rueckfall}</p>" if rueckfall else ""
+
     if not eintrag.get("aktiv"):
-        text = persoenliche_signatur(nutzer, firma)
-        return (f"<p>{text}</p>" if text else ""), []
+        return person(persoenliche_signatur(nutzer, firma)), anhaenge
     teile = []
     if eintrag.get("mit_person"):
-        person = persoenlicher_teil(nutzer)
-        if person:
-            teile.append(f"<p>{person}</p>")
-    block, anhaenge = firmenblock(art, eintrag, firma, sprache)
+        teil = person(persoenlicher_teil(nutzer))
+        if teil:
+            teile.append(teil)
+    eigenes = abteilungs_html(eintrag)
+    if eigenes:
+        block, logo = eigenes_html_rendern(eigenes, art, eintrag, firma, werte, links)
+    else:
+        block, logo = firmenblock(art, eintrag, firma, sprache)
     if block:
         teile.append(block)
-    return "\n".join(teile), anhaenge
+    anhaenge.extend(logo)
+    # Dasselbe Logo kann im Profil und im Block stehen - ein Anhang genuegt.
+    einmal = list({a["content_id"]: a for a in anhaenge}.values())
+    return "\n".join(teile), einmal
 
 
 def gruss(art: str, sprache: str) -> str:
@@ -392,11 +538,13 @@ def gruss(art: str, sprache: str) -> str:
     return (texte.get(sprache) or texte["de"])["gruss"]
 
 
-def vorschau_dokument(art: str, *, eintrag, firma, nutzer, sprache: str = "de") -> str:
+def vorschau_dokument(art: str, *, eintrag, firma, nutzer, sprache: str = "de",
+                      html_erlaubt: bool = False, absender_email=None) -> str:
     """Ein kleines, vollstaendiges Mail-Dokument: Grusszeile und Signatur,
     das Logo schon als ``data:``-URI (die Vorschau im Formular)."""
     html, anhaenge = signatur_html(art, eintrag=eintrag, firma=firma, nutzer=nutzer,
-                                   sprache=sprache)
+                                   sprache=sprache, html_erlaubt=html_erlaubt,
+                                   absender_email=absender_email)
     rumpf = "\n\n".join(filter(None, (f"<p>{gruss(art, sprache)}</p>", html)))
     return vorschau_mit_logo(_mail_dokument(rumpf), anhaenge)
 
@@ -416,6 +564,8 @@ def antwort(art: str, eintrag_: dict, firma) -> dict:
         "zusatz": eintrag_.get("zusatz") or "",
         "logo_data": eintrag_.get("logo_data") or None,
         "logo_quelle": quelle,
+        "modus": eintrag_.get("modus") if eintrag_.get("modus") in MODI else "felder",
+        "html": eintrag_.get("html") or "",
         "vorgaben": feld_vorgaben(firma),
         "updated_at": eintrag_.get("updated_at"),
     }

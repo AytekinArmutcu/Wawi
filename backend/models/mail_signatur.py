@@ -7,9 +7,9 @@ Eingabe fuer ``PUT /mail-signatures/{key}`` und die Vorschau
 Vorgaben (`services/mail_signatur.VORGABEN`).
 """
 import unicodedata
-from typing import Optional
+from typing import Literal, Optional
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, StrictBool, field_validator
 
 from .settings import pruefe_signatur_logo
 
@@ -83,6 +83,19 @@ class MailSignaturEingabe(BaseModel):
     anschrift: Optional[str] = None
     zusatz: Optional[str] = None
     logo_data: Optional[str] = None
+    #: ``felder`` (Firmenblock aus den Feldern) oder ``html`` (eigenes HTML).
+    modus: Optional[Literal["felder", "html"]] = None
+    #: Eigenes HTML, hoechstens 20.000 Zeichen; gespeichert wird es bereinigt
+    #: (`services/signatur_html.bereinigen`, CLAUDE.md 5.9c „Eigenes HTML“).
+    html: Optional[str] = None
+
+    @field_validator("html", mode="before")
+    @classmethod
+    def _html(cls, v):
+        # Spaet importiert: `services/__init__` laedt den PDF-Dienst.
+        from services.signatur_html import pruefe_laenge
+
+        return pruefe_laenge(v)
 
     @field_validator("firma", "telefon", "website", "anschrift", mode="before")
     @classmethod
@@ -109,6 +122,12 @@ class MailSignaturEingabe(BaseModel):
     @classmethod
     def _logo(cls, v):
         return pruefe_signatur_logo(v)
+
+
+class SignaturOptionenEingabe(BaseModel):
+    """``PUT /mail-signature-options``: duerfen Mitarbeiter eigenes HTML als
+    Signatur verwenden?"""
+    mitarbeiter_html: StrictBool
 
 
 class SignaturVorschauEingabe(MailSignaturEingabe):

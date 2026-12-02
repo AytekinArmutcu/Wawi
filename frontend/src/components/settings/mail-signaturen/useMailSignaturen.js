@@ -49,6 +49,11 @@ export const formAus = (eintrag) => ({
   anschrift: eintrag?.anschrift || '',
   zusatz: eintrag?.zusatz || '',
   logo_data: eintrag?.logo_data || null,
+  // Eigenes HTML (CLAUDE.md §5.9c, „Eigenes HTML“): Modus und gespeichertes,
+  // bereinigtes HTML. Die Felder oben bleiben auch im Modus `html` erhalten –
+  // sie liefern die Werte der Platzhalter.
+  modus: eintrag?.modus === 'html' ? 'html' : 'felder',
+  html: eintrag?.html || '',
 });
 
 /** Rumpf für PUT und Vorschau; `logo_data` nur bei geändertem Logo. */
@@ -57,6 +62,8 @@ export const rumpfAus = (form, logoGeaendert) => {
     aktiv: form.aktiv,
     mit_person: form.mit_person,
     bezeichnung: { ...form.bezeichnung },
+    modus: form.modus,
+    html: form.html,
   };
   TEXTFELDER.forEach((feld) => { rumpf[feld] = form[feld]; });
   if (logoGeaendert) rumpf.logo_data = form.logo_data || null;
@@ -87,6 +94,12 @@ export function useMailSignaturen({ apiClient, istAdmin }) {
   const [vorschauHtml, setVorschauHtml] = useState('');
   const [vorschauFehler, setVorschauFehler] = useState('');
   const [vorschauLaedt, setVorschauLaedt] = useState(false);
+  // Was die Bereinigung entfernt hat – aus der letzten Vorschau bzw. dem
+  // letzten Speichern. Die Meldung des Speicherns bleibt stehen, bis der
+  // Nutzer wieder etwas ändert (die Vorschau danach meldet für das schon
+  // bereinigte HTML nichts mehr).
+  const [entferntVorschau, setEntferntVorschau] = useState([]);
+  const [entferntGespeichert, setEntferntGespeichert] = useState([]);
   const vorschauZaehler = useRef(0);
 
   const eintrag = useMemo(
@@ -136,14 +149,18 @@ export function useMailSignaturen({ apiClient, istAdmin }) {
     setGewaehlt(key);
     setForm(formAus(neu));
     setLogoGeaendert(false);
+    setEntferntVorschau([]);
+    setEntferntGespeichert([]);
   }, [gewaehlt, geaendert, confirm, liste]);
 
   const setFeld = useCallback((feld, wert) => {
     setForm((f) => (f ? { ...f, [feld]: wert } : f));
+    setEntferntGespeichert([]);
   }, []);
 
   const setBezeichnung = useCallback((code, wert) => {
     setForm((f) => (f ? { ...f, bezeichnung: { ...f.bezeichnung, [code]: wert } } : f));
+    setEntferntGespeichert([]);
   }, []);
 
   const logoWaehlen = useCallback(async (datei) => {
@@ -174,10 +191,12 @@ export function useMailSignaturen({ apiClient, istAdmin }) {
     setSpeichern(true);
     try {
       const res = await apiClient.put(`/mail-signatures/${gewaehlt}`, rumpfAus(form, logoGeaendert));
-      const neu = res.data;
+      const { html_entfernt: htmlEntfernt, ...neu } = res.data || {};
       setListe((l) => l.map((s) => (s.key === neu.key ? neu : s)));
+      // Die Textarea zeigt danach das gespeicherte, bereinigte HTML.
       setForm(formAus(neu));
       setLogoGeaendert(false);
+      setEntferntGespeichert(Array.isArray(htmlEntfernt) ? htmlEntfernt : []);
       toast({ title: 'Signatur gespeichert' });
     } catch (err) {
       const detail = err?.response?.data?.detail;
@@ -205,6 +224,7 @@ export function useMailSignaturen({ apiClient, istAdmin }) {
         });
         if (nummer !== vorschauZaehler.current) return;
         setVorschauHtml(res.data?.html || '');
+        setEntferntVorschau(Array.isArray(res.data?.entfernt) ? res.data.entfernt : []);
         setVorschauFehler('');
       } catch (err) {
         if (nummer !== vorschauZaehler.current) return;
@@ -217,8 +237,11 @@ export function useMailSignaturen({ apiClient, istAdmin }) {
     return () => clearTimeout(zeitgeber);
   }, [apiClient, form, gewaehlt, logoGeaendert, sprache]);
 
+  const entfernt = entferntGespeichert.length ? entferntGespeichert : entferntVorschau;
+
   return {
     liste,
+    entfernt,
     laden,
     gewaehlt,
     eintrag,

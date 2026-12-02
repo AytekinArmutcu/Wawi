@@ -2,7 +2,7 @@
 User Models für das ERP-System
 """
 from pydantic import BaseModel, Field, EmailStr
-from typing import Optional
+from typing import List, Literal, Optional
 from datetime import datetime, timezone
 import uuid
 
@@ -82,6 +82,12 @@ class User(BaseModel):
     #: Signatur unter Angebots- und AB-Mails (CLAUDE.md 5.9c). Leer: Name
     #: plus Firmendaten. Setzt nur der Nutzer selbst (`PATCH /users/me`).
     email_signature: Optional[str] = None
+    #: Eigene HTML-Signatur (CLAUDE.md 5.9c „Eigenes HTML“), bereinigt
+    #: gespeichert. Gilt nur mit ``email_signature_modus == "html"`` **und**
+    #: dem Schalter des Admins (`mail_signaturen`, ``key: "optionen"``).
+    #: Setzt nur der Nutzer selbst (`PATCH /users/me`), nicht `UserUpdate`.
+    email_signature_html: Optional[str] = None
+    email_signature_modus: Optional[Literal["text", "html"]] = "text"
     #: Anrede fuer die Unterschrift im Mahnbrief ("Frau N. Okuslu",
     #: CLAUDE.md 5.6c). Setzt nur der Nutzer selbst (`PATCH /users/me`).
     salutation: Anrede = None
@@ -112,6 +118,15 @@ class User(BaseModel):
         """
         name = " ".join(filter(None, [self.first_name, self.last_name])).strip()
         return name or self.email
+
+
+class ProfilAntwort(User):
+    """`GET /users/{id}` und `PATCH /users/me`: der Zugang, dazu fuer den
+    eigenen Zugang ``signatur_html_erlaubt`` (der Schalter des Admins) und
+    nach einem ``PATCH`` mit ``email_signature_html`` die Liste dessen, was
+    die Bereinigung entfernt hat (``email_signature_html_entfernt``)."""
+    signatur_html_erlaubt: Optional[bool] = None
+    email_signature_html_entfernt: Optional[List[str]] = None
 
 
 class UserUpdate(BaseModel):

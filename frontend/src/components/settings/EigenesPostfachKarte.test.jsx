@@ -51,6 +51,23 @@ describe('EigenesPostfachKarte – Verfügbarkeit', () => {
   });
 });
 
+describe('EigenesPostfachKarte – Abschnitt Signatur', () => {
+  it('steht oben, mit Trennlinie zum Abschnitt „Postfach“', async () => {
+    render(<ConfirmProvider><EigenesPostfachKarte apiClient={apiAttrappe(stand())} signatur={<p>SIG</p>} /></ConfirmProvider>);
+    await screen.findByTestId('smtp-username');
+    expect(screen.getByTestId('smtp-abschnitt-signatur')).toHaveTextContent('E-Mail-Signatur');
+    expect(screen.getByTestId('smtp-abschnitt-postfach').className).toContain('border-t');
+  });
+
+  it('bleibt, wenn der Postfach-Stand nicht geladen werden kann', async () => {
+    const apiClient = apiAttrappe(null, { get: vi.fn().mockRejectedValue({ response: { status: 500 } }) });
+    render(<ConfirmProvider><EigenesPostfachKarte apiClient={apiClient} signatur={<p>SIG</p>} /></ConfirmProvider>);
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
+    expect(screen.getByTestId('smtp-card')).toHaveTextContent('SIG');
+    expect(screen.queryByTestId('smtp-abschnitt-postfach')).not.toBeInTheDocument();
+  });
+});
+
 describe('EigenesPostfachKarte – Statuszeile', () => {
   it('nicht hinterlegt', async () => {
     zeigen(apiAttrappe(stand()));

@@ -5,6 +5,7 @@ import { useMailSignaturen } from './mail-signaturen/useMailSignaturen';
 import SignaturKarten from './mail-signaturen/SignaturKarten';
 import SignaturFormular from './mail-signaturen/SignaturFormular';
 import SignaturVorschau from './mail-signaturen/SignaturVorschau';
+import SignaturOptionen from './mail-signaturen/SignaturOptionen';
 
 /**
  * Einstellungen → E-Mail-Signaturen (CLAUDE.md §5.9c, „Mail-Signaturen“).
@@ -50,6 +51,7 @@ const MailSignaturenPage = ({ apiClient, user, eingebettet = false }) => {
             logoWaehlen={s.logoWaehlen}
             logoEntfernen={s.logoEntfernen}
             onSpeichern={s.speichernAusfuehren}
+            entfernt={s.entfernt}
           />
           <SignaturVorschau
             html={s.vorschauHtml}
@@ -60,6 +62,9 @@ const MailSignaturenPage = ({ apiClient, user, eingebettet = false }) => {
           />
         </div>
       ) : null}
+
+      {/* Eigenes HTML der Mitarbeiter im Profil (CLAUDE.md §5.9c, „Eigenes HTML“). */}
+      <SignaturOptionen apiClient={apiClient} istAdmin={istAdmin} />
     </div>
   );
 };

@@ -14,7 +14,9 @@ from models import (
     Article, Customer, Supplier
 )
 from models.settings import MailServerEingabe
-from models.mail_signatur import MailSignaturEingabe, SignaturVorschauEingabe
+from models.mail_signatur import (
+    MailSignaturEingabe, SignaturOptionenEingabe, SignaturVorschauEingabe,
+)
 import base64
 import binascii
 import re
@@ -156,7 +158,10 @@ async def update_mail_signature(key: str, daten: MailSignaturEingabe,
                                 current_user: User = Depends(get_current_user)):
     """Eine Signatur speichern - wie die Firmendaten nur fuer Admins. Ein
     weggelassenes Feld bleibt, ``logo_data: null``/``""`` entfernt das eigene
-    Logo. Das erste Speichern legt das Dokument an."""
+    Logo. Das erste Speichern legt das Dokument an.
+
+    ``html`` wird bereinigt gespeichert; was dabei wegfiel, steht nur in
+    dieser Antwort als ``html_entfernt`` (gespeichert wird es nicht)."""
     from services import mail_signatur
     from .helpers.signaturen import firmendaten, signatur_eintrag
 
@@ -165,7 +170,8 @@ async def update_mail_signature(key: str, daten: MailSignaturEingabe,
     art = _signatur_art(key)
 
     db = get_db()
-    neu = mail_signatur.mit_aenderungen(await signatur_eintrag(db, art), daten)
+    entfernt: list = []
+    neu = mail_signatur.mit_aenderungen(await signatur_eintrag(db, art), daten, bericht=entfernt)
     neu["updated_at"] = datetime.now(timezone.utc)
     await db.mail_signaturen.update_one(
         {"key": art},
@@ -173,7 +179,9 @@ async def update_mail_signature(key: str, daten: MailSignaturEingabe,
                   for schluessel in (*mail_signatur.SCHLUESSEL, "updated_at")},
          "$setOnInsert": {"id": str(uuid.uuid4())}},
         upsert=True)
-    return mail_signatur.antwort(art, await signatur_eintrag(db, art), await firmendaten(db))
+    antwort = mail_signatur.antwort(art, await signatur_eintrag(db, art), await firmendaten(db))
+    antwort["html_entfernt"] = entfernt
+    return antwort
 
 
 @router.post("/mail-signatures/{key}/preview")
@@ -181,17 +189,54 @@ async def preview_mail_signature(key: str, daten: SignaturVorschauEingabe,
                                  current_user: User = Depends(get_current_user)):
     """Vorschau des **ungespeicherten** Stands: eine Grusszeile und die
     Signatur als kleines HTML-Dokument, das Logo schon als ``data:``-URI, der
-    persoenliche Teil mit dem aufrufenden Nutzer. Schreibt nichts."""
+    persoenliche Teil mit dem aufrufenden Nutzer (samt seinem eigenen HTML,
+    wenn freigegeben). Schreibt nichts. ``entfernt``: was die Bereinigung
+    eines mitgeschickten ``html`` entfernt hat."""
     from services import mail_signatur
-    from .helpers.signaturen import firmendaten, signatur_eintrag
+    from .helpers.signaturen import firmendaten, render_kontext, signatur_eintrag
 
     art = _signatur_art(key)
     db = get_db()
-    eintrag = mail_signatur.mit_aenderungen(await signatur_eintrag(db, art), daten)
+    entfernt: list = []
+    eintrag = mail_signatur.mit_aenderungen(await signatur_eintrag(db, art), daten,
+                                            bericht=entfernt)
     html = mail_signatur.vorschau_dokument(
         art, eintrag=eintrag, firma=await firmendaten(db), nutzer=current_user,
-        sprache=daten.language or "de")
-    return {"html": html}
+        sprache=daten.language or "de",
+        **await render_kontext(db, art, eintrag, current_user))
+    return {"html": html, "entfernt": entfernt}
+
+
+# Eigener Pfad, nicht `/mail-signatures/{key}`: dort finge die Platzhalterroute
+# ihn ab. Der Schalter gilt fuer das eigene HTML der Mitarbeiter (Profil);
+# die Profilseite erfaehrt ihn ueber `GET /users/{id}` (`signatur_html_erlaubt`).
+
+@router.get("/mail-signature-options")
+async def get_mail_signature_options(current_user: User = Depends(get_current_user)):
+    """``{mitarbeiter_html}``: duerfen Mitarbeiter im Profil eine eigene
+    HTML-Signatur verwenden? Vorgabe nein."""
+    from .helpers.signaturen import signatur_optionen
+
+    return await signatur_optionen(get_db())
+
+
+@router.put("/mail-signature-options")
+async def update_mail_signature_options(daten: SignaturOptionenEingabe,
+                                        current_user: User = Depends(get_current_user)):
+    """Den Schalter setzen - nur Admins. Ein gespeichertes HTML der
+    Mitarbeiter bleibt beim Ausschalten liegen, wird aber nicht verwendet."""
+    from .helpers.signaturen import OPTIONEN, signatur_optionen
+
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    db = get_db()
+    await db.mail_signaturen.update_one(
+        {"key": OPTIONEN},
+        {"$set": {"mitarbeiter_html": daten.mitarbeiter_html,
+                  "updated_at": datetime.now(timezone.utc)},
+         "$setOnInsert": {"id": str(uuid.uuid4())}},
+        upsert=True)
+    return await signatur_optionen(db)
 
 
 # ============================================================================

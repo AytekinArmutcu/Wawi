@@ -7,6 +7,7 @@ import hashlib
 import logging
 
 from models import User, UserCreate, UserLogin, UserUpdate, UserRole, UserPermissions
+from models.user import ProfilAntwort
 from datetime import datetime, timezone
 
 from pydantic import BaseModel
@@ -610,6 +611,49 @@ def _signatur_eingabe(wert):
     return wert or None
 
 
+#: Die Arten der persoenlichen Signatur (CLAUDE.md 5.9c „Eigenes HTML“).
+SIGNATUR_MODI = ("text", "html")
+
+#: Meldung, wenn der Admin eigene HTML-Signaturen nicht freigegeben hat.
+HTML_NICHT_FREIGEGEBEN = ("Eigene HTML-Signaturen sind nicht freigegeben – bitte den "
+                          "Administrator fragen.")
+
+
+def _signatur_modus_eingabe(wert) -> str:
+    """``email_signature_modus``: ``text``/``html``; ``null`` oder leer = ``text``."""
+    if wert is None or wert == "":
+        return "text"
+    if wert not in SIGNATUR_MODI:
+        raise HTTPException(status_code=422, detail="Signatur-Modus: erlaubt sind text oder html")
+    return wert
+
+
+def _signatur_html_eingabe(wert) -> tuple:
+    """``email_signature_html``: ``(bereinigt oder None, entfernt)``; leer
+    heisst ``None``. Laenger als 20.000 Zeichen oder kein Text: 422."""
+    from services.signatur_html import bereinigen
+
+    try:
+        sauber, entfernt = bereinigen(wert)
+    except ValueError as fehler:
+        raise HTTPException(status_code=422, detail=str(fehler).replace(
+            "Das HTML", "Die HTML-Signatur"))
+    return (sauber or None), entfernt
+
+
+async def profil_antwort(db, user: dict, current_user, *, entfernt=None) -> ProfilAntwort:
+    """Der Zugang als `ProfilAntwort`; fuer den eigenen Zugang mit dem
+    Schalter ``signatur_html_erlaubt``."""
+    from .helpers.signaturen import html_erlaubt
+
+    antwort = ProfilAntwort(**user)
+    if user.get("id") == current_user.id:
+        antwort.signatur_html_erlaubt = await html_erlaubt(db)
+    if entfernt is not None:
+        antwort.email_signature_html_entfernt = entfernt
+    return antwort
+
+
 #: Erlaubte Anreden eines Zugangs - dieselben Schluessel wie am
 #: Ansprechpartner (`models/common.Anrede`).
 ANREDEN = ("frau", "herr", "keine")
@@ -650,7 +694,7 @@ def _profiltext_eingabe(wert, bezeichnung: str, hoechstens: int):
     return wert or None
 
 
-@router.patch("/users/me", response_model=User)
+@router.patch("/users/me", response_model=ProfilAntwort)
 async def update_own_profile(data: dict = Body(...), current_user: User = Depends(get_current_user)):
     """Den eigenen Namen, die Anrede, Durchwahl, Funktion und die E-Mail-Signatur
     aendern - ohne Admin-Recht.
@@ -671,12 +715,31 @@ async def update_own_profile(data: dict = Body(...), current_user: User = Depend
     stehen im Kopf und in der Unterschrift des Angebots-PDFs (CLAUDE.md
     5.5i); ``null`` oder leer loescht sie, dann gilt das Firmentelefon bzw.
     nur der Name.
+
+    ``email_signature_html`` (eigenes HTML, bereinigt gespeichert, die
+    Antwort nennt in ``email_signature_html_entfernt``, was wegfiel) und
+    ``email_signature_modus`` (``text``/``html``): ein nicht-leeres HTML
+    oder ``html`` nur, wenn der Admin eigene HTML-Signaturen freigegeben hat
+    (sonst 409). Leeren und ``text`` gehen immer.
     """
+    from .helpers.signaturen import html_erlaubt
+
     db = get_db()
     erlaubt = {"first_name", "last_name"}
     update = {k: v for k, v in data.items() if k in erlaubt and isinstance(v, str)}
     if "email_signature" in data:
         update["email_signature"] = _signatur_eingabe(data["email_signature"])
+    entfernt = None
+    if "email_signature_modus" in data:
+        update["email_signature_modus"] = _signatur_modus_eingabe(data["email_signature_modus"])
+    if "email_signature_html" in data:
+        update["email_signature_html"], entfernt = _signatur_html_eingabe(
+            data["email_signature_html"])
+    will_html = (update.get("email_signature_modus") == "html"
+                 or (isinstance(data.get("email_signature_html"), str)
+                     and data["email_signature_html"].strip()))
+    if will_html and not await html_erlaubt(db):
+        raise HTTPException(status_code=409, detail=HTML_NICHT_FREIGEGEBEN)
     if "salutation" in data:
         update["salutation"] = _anrede_eingabe(data["salutation"])
     if "phone" in data:
@@ -688,7 +751,7 @@ async def update_own_profile(data: dict = Body(...), current_user: User = Depend
 
     await db.users.update_one({"id": current_user.id}, {"$set": update})
     user = await db.users.find_one({"id": current_user.id})
-    return User(**user)
+    return await profil_antwort(db, user, current_user, entfernt=entfernt)
 
 
 @router.get("/users", response_model=List[User])
@@ -759,9 +822,10 @@ async def mitarbeiter_nachschlagen(current_user: User = Depends(get_current_user
     return sorted(liste, key=lambda m: ((m.last_name or "").lower(), (m.first_name or "").lower(), m.id))
 
 
-@router.get("/users/{user_id}", response_model=User)
+@router.get("/users/{user_id}", response_model=ProfilAntwort)
 async def get_user(user_id: str, current_user: User = Depends(get_current_user)):
-    """Get a specific user"""
+    """Ein Zugang - fuer Admins jeder, sonst nur der eigene. Fuer den eigenen
+    Zugang steht ``signatur_html_erlaubt`` dabei (die Profilseite)."""
     db = get_db()
     
     if current_user.role != UserRole.ADMIN and current_user.id != user_id:
@@ -770,7 +834,7 @@ async def get_user(user_id: str, current_user: User = Depends(get_current_user))
     user = await db.users.find_one({"id": user_id})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    return User(**user)
+    return await profil_antwort(db, user, current_user)
 
 
 @router.get("/users/{user_id}/export")
