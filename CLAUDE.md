@@ -4828,15 +4828,27 @@ gehen **alle** seine Belegmails (die sechs Versender) per SMTP von dort statt
 
 - **Drei Teile müssen zusammenkommen**, sonst gilt Weg A/B wie bisher:
   Schlüssel `SMTP_SECRET_KEY` (§8), Mailserver in den Firmendaten
-  (`smtp_host`, `smtp_port`, setzt der Admin) und vollständige Zugangsdaten am
+  (`smtp_host`, `smtp_port`, setzt der Admin unter Einstellungen → E-Mail →
+  Mailserver) und vollständige Zugangsdaten am
   Nutzer. Entschieden wird allein in `versand.absender_des_nutzers`: dann
   `weg = "SMTP"`, `from` und `reply_to` = Absenderadresse des Postfachs,
   Anzeigename wie bei Weg A/B, `absender.smtp` trägt den Zugang
   (`services.absender.SmtpZugang`, Passwortfeld ohne `repr`).
 - **Port nur 465 (SSL/TLS) oder 587 (STARTTLS, Pflicht)**, Vorgabe 587;
   Host nur als Hostname (`models/settings.pruefe_smtp_host`). Zertifikat wird
-  geprüft, 30 s Zeitlimit. Ein `PUT /company-settings` ohne `smtp_host` im
-  Rumpf lässt den Mailserver stehen.
+  geprüft, 30 s Zeitlimit.
+- **Der Admin pflegt den Server unter Einstellungen → E-Mail → Mailserver**
+  (seit 2026-12-02, vorher im Formular „Unternehmen“), gespeichert über den
+  eigenen Endpunkt `PUT /company-settings/mail-server` (Rumpf
+  `{smtp_host, smtp_port}`, Antwort dasselbe; nur Admin, sonst 403; 422 bei
+  ungültigem Host/Port; 409, solange es noch keine Firmendaten gibt). Er
+  schreibt nur `smtp_host`, `smtp_port`, `updated_at`; die Regeln stehen
+  einmal in `models/settings.MailServerEingabe`, von der
+  `CompanySettingsCreate` erbt. `PUT /company-settings` nimmt `smtp_*` weiter
+  an, lässt den Mailserver aber stehen, wenn `smtp_host` im Rumpf fehlt – und
+  das Firmendaten-Formular schickt ihn **nicht** mehr mit
+  (`useCompanySettings.speicherRumpf`), sonst überschriebe es einen
+  inzwischen im E-Mail-Reiter geänderten Server mit dem beim Laden gelesenen.
 - **Am Nutzer unter `smtp`**: `username`, `password_enc` (Fernet,
   `utils/geheimnis.py`, Schlüssel = SHA-256 aus `SMTP_SECRET_KEY`),
   `from_address` (leer = Adresse des Zugangs), `bcc_self`, `updated_at`,
@@ -4867,9 +4879,11 @@ gehen **alle** seine Belegmails (die sechs Versender) per SMTP von dort statt
   Profil neu eintragen“. Kein 500.
 - Tests: `tests/test_eigenes_postfach.py` (smtplib und Resend als Attrappe,
   Endpunkte in-process und gegen die API, keine Verbindung).
-- Frontend: `settings/EigenesPostfachKarte.jsx` (Profil), `company-settings/MailServerSection.jsx`
-  (Firmendaten; `useCompanySettings.speicherRumpf` schickt `smtp_host`/`smtp_port`
-  immer mit), Markierung „über eigenes Postfach“ in `shared/Versandprotokoll.jsx`.
+- Frontend: `settings/EigenesPostfachKarte.jsx` (Profil), `settings/mail-server/`
+  (`MailServerReiter` + `useMailServer` + `MailServerSection`, Reiter
+  „Mailserver“ in `settings/EmailEinstellungenPage.js`, `?tab=mailserver`;
+  Nicht-Admins sehen die Werte schreibgeschützt), Markierung „über eigenes
+  Postfach“ in `shared/Versandprotokoll.jsx`.
 
 **Jeder gelungene Versand steht in `sent_emails`** — Empfänger, Herkunft,
 Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
@@ -7509,7 +7523,7 @@ Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
 - Buchhaltung: Ausgangsrechnungen · Eingangsrechnungen · Rechnungskorrekturen · Mahnwesen · DATEV-Export
 - Geschäftsregeln: Preiskalkulation · Gewichtsberechnung · Einkauf · Transport · Einheiten ·
   Nummernkreise · DATEV
-- Einstellungen: Profil · Unternehmen · Produkt · E-Mail (Anlagen · Signaturen) · Geschäftsregeln ·
+- Einstellungen: Profil · Unternehmen · Produkt · E-Mail (Anlagen · Signaturen · Mailserver) · Geschäftsregeln ·
   Mitarbeiter* · Datenbank* · Produkt-Templates* (*= admin-only)
 
 **Markenfarbe:** `#86154B` (Bordeaux/Violett) — für aktive Nav-Zustände und Akzente.

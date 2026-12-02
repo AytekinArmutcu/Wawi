@@ -119,7 +119,7 @@ const Sidebar = ({ user, onLogout }) => {
         { name: 'Profil', href: '/settings/profile' },
         { name: 'Unternehmen', href: '/settings/company' },
         { name: 'Produkt', href: '/settings/product' },
-        // Anlagen und Signaturen als Reiter einer Seite (?tab=…); aktiv bleibt
+        // Anlagen, Signaturen und Mailserver als Reiter einer Seite (?tab=…); aktiv bleibt
         // der Eintrag trotzdem, isActive vergleicht nur den Pfad.
         { name: 'E-Mail', href: '/settings/email' },
         // Admin-only wie im Backend (AUDIT.md #11): daran haengen Nummernkreise,

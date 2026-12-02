@@ -27,23 +27,22 @@ const INITIAL_FORM = {
   commercial_register_number: '',
   logo_url: '',
   logo_data: '',
-  smtp_host: '',
-  smtp_port: 587,
 };
 
 const MAX_LOGO_SIZE = 2 * 1024 * 1024; // 2MB
 
 /**
- * Rumpf für `PUT /company-settings`. Der Mailserver (CLAUDE.md §5.9a) geht
- * **immer** mit: fehlt `smtp_host` im Rumpf, behält der Server den
- * gespeicherten – ein geleertes Feld muss also als `""` ankommen. Der Port
- * geht als Zahl; ohne Host verwirft ihn der Server ohnehin.
+ * Rumpf für `PUT /company-settings` – **ohne** Mailserver. Den pflegt
+ * Einstellungen → E-Mail → Mailserver über einen eigenen Endpunkt
+ * (CLAUDE.md §5.9a). Fehlt `smtp_host` im Rumpf, behält der Server den
+ * gespeicherten; ginge er mit, überschriebe das Speichern der Firmendaten
+ * einen inzwischen dort geänderten Server mit dem beim Laden gelesenen Stand.
  */
-export const speicherRumpf = (formData) => ({
-  ...formData,
-  smtp_host: (formData.smtp_host || '').trim(),
-  smtp_port: Number(formData.smtp_port) || 587,
-});
+const MAILSERVER_FELDER = ['smtp_host', 'smtp_port'];
+
+export const speicherRumpf = (formData) => Object.fromEntries(
+  Object.entries(formData).filter(([feld]) => !MAILSERVER_FELDER.includes(feld)),
+);
 
 export function useCompanySettings(apiClient) {
   const { toast } = useToast();

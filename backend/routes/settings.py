@@ -13,6 +13,7 @@ from models import (
     ProductSettings,
     Article, Customer, Supplier
 )
+from models.settings import MailServerEingabe
 from models.mail_signatur import MailSignaturEingabe, SignaturVorschauEingabe
 import base64
 import binascii
@@ -91,6 +92,30 @@ async def update_company_settings(settings_data: CompanySettingsCreate, current_
         new_settings = CompanySettings(**settings_data.dict())
         await db.company_settings.insert_one(new_settings.dict())
         return new_settings
+
+
+@router.put("/company-settings/mail-server")
+async def update_mail_server(daten: MailServerEingabe, current_user: User = Depends(get_current_user)):
+    """Nur den Mailserver fuer das eigene Postfach speichern (CLAUDE.md 5.9a).
+
+    Gepflegt unter Einstellungen → E-Mail → Mailserver, getrennt von den
+    Firmendaten: so ueberschreibt das Speichern des einen Formulars nie den
+    inzwischen geaenderten Stand des anderen. Admin wie die Firmendaten.
+    """
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    db = get_db()
+    existing = await db.company_settings.find_one({}, {"id": 1})
+    if not existing:
+        raise HTTPException(
+            status_code=409,
+            detail="Bitte zuerst die Firmendaten unter Einstellungen → Unternehmen anlegen.")
+    await db.company_settings.update_one(
+        {"id": existing["id"]},
+        {"$set": {"smtp_host": daten.smtp_host, "smtp_port": daten.smtp_port,
+                  "updated_at": datetime.now(timezone.utc)}})
+    return {"smtp_host": daten.smtp_host, "smtp_port": daten.smtp_port}
 
 
 # ============================================================================

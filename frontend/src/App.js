@@ -421,8 +421,8 @@ function App() {
                   </ProtectedRoute>
                 </AppLayout>
               } />
-              {/* Einstellungen → E-Mail: Anlagen und Signaturen als Reiter
-                  (?tab=anlagen|signaturen). Die alten Adressen leiten um. */}
+              {/* Einstellungen → E-Mail: Anlagen, Signaturen und Mailserver als
+                  Reiter (?tab=anlagen|signaturen|mailserver). Die alten Adressen leiten um. */}
               <Route path="/settings/email" element={
                 <AppLayout user={user} onLogout={handleLogout}>
                   <ProtectedRoute requiredModule="settings" user={user} hasPermission={hasPermission} canViewModule={canViewModule}>

@@ -171,7 +171,7 @@ dort statt über Resend. Ohne den Schlüssel ist die Funktion aus.
    docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d
    ```
 
-3. Als Admin unter Einstellungen → Unternehmen den Mailserver eintragen
+3. Als Admin unter Einstellungen → E-Mail → Mailserver den Mailserver eintragen
    (Hostname, Port 465 = SSL/TLS oder 587 = STARTTLS).
 
 - Der **ausgehende** Port 465 bzw. 587 muss vom Server aus offen sein (Firewall

@@ -3,11 +3,11 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import EmailEinstellungenPage from './EmailEinstellungenPage';
 
-// Einstellungen → E-Mail: Anlagen und Signaturen als Reiter, der Reiter steht
+// Einstellungen → E-Mail: Anlagen, Signaturen und Mailserver als Reiter, der Reiter steht
 // in der URL, ein besuchter Reiter bleibt eingehängt (ungespeicherte
 // Änderungen überleben den Wechsel).
 
-const eingehaengt = { anlagen: 0, signaturen: 0 };
+const eingehaengt = { anlagen: 0, signaturen: 0, mailserver: 0 };
 
 vi.mock('./EmailAttachmentsPage', async () => {
   const { useEffect } = await import('react');
@@ -30,6 +30,16 @@ vi.mock('./MailSignaturenPage', async () => {
           data-user={user?.id || ''}
         />
       );
+    },
+  };
+});
+
+vi.mock('./mail-server/MailServerReiter', async () => {
+  const { useEffect } = await import('react');
+  return {
+    default: function MailServerAttrappe({ user }) {
+      useEffect(() => { eingehaengt.mailserver += 1; }, []);
+      return <input aria-label="Mailserver-Feld" data-user={user?.id || ''} />;
     },
   };
 });
@@ -57,15 +67,16 @@ const reiter = (key) => screen.getByTestId(`email-tab-${key}`);
 beforeEach(() => {
   eingehaengt.anlagen = 0;
   eingehaengt.signaturen = 0;
+  eingehaengt.mailserver = 0;
 });
 
 describe('EmailEinstellungenPage', () => {
   it('Überschrift und Vorgabe-Reiter „Anlagen“; Signaturen noch nicht eingehängt', () => {
     zeigen();
     expect(screen.getByRole('heading', { level: 1, name: 'E-Mail' })).toBeInTheDocument();
-    expect(screen.getByText('Anlagen und Signaturen für den Mailversand.')).toBeInTheDocument();
+    expect(screen.getByText('Anlagen, Signaturen und Mailserver für den Mailversand.')).toBeInTheDocument();
     expect(screen.getByRole('tablist')).toBeInTheDocument();
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Anlagen', 'Signaturen']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Anlagen', 'Signaturen', 'Mailserver']);
     expect(reiter('anlagen')).toHaveAttribute('aria-selected', 'true');
     expect(reiter('signaturen')).toHaveAttribute('aria-selected', 'false');
     expect(screen.getByLabelText('Anlagen-Feld')).toHaveAttribute('data-eingebettet', 'true');
@@ -80,6 +91,28 @@ describe('EmailEinstellungenPage', () => {
     expect(feld).toHaveAttribute('data-eingebettet', 'true');
     expect(feld).toHaveAttribute('data-user', 'u1');
     expect(screen.queryByLabelText('Anlagen-Feld')).not.toBeInTheDocument();
+  });
+
+  it('?tab=mailserver öffnet den dritten Reiter „Mailserver“', () => {
+    zeigen('/settings/email?tab=mailserver');
+    expect(reiter('mailserver')).toHaveAttribute('aria-selected', 'true');
+    expect(reiter('mailserver')).toHaveTextContent('Mailserver');
+    expect(screen.getByLabelText('Mailserver-Feld')).toHaveAttribute('data-user', 'u1');
+    expect(screen.queryByLabelText('Anlagen-Feld')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Signaturen-Feld')).not.toBeInTheDocument();
+  });
+
+  it('Mailserver bleibt nach dem Besuch eingehängt', () => {
+    zeigen();
+    expect(eingehaengt.mailserver).toBe(0);
+    fireEvent.click(reiter('mailserver'));
+    expect(screen.getByTestId('adresse')).toHaveTextContent('/settings/email?tab=mailserver');
+    fireEvent.change(screen.getByLabelText('Mailserver-Feld'), { target: { value: 'smtp.firma.de' } });
+    fireEvent.click(reiter('anlagen'));
+    expect(screen.getByLabelText('Mailserver-Feld')).not.toBeVisible();
+    fireEvent.click(reiter('mailserver'));
+    expect(screen.getByLabelText('Mailserver-Feld')).toHaveValue('smtp.firma.de');
+    expect(eingehaengt.mailserver).toBe(1);
   });
 
   it('unbekannter tab-Wert fällt auf „Anlagen“', () => {

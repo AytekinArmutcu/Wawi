@@ -259,7 +259,36 @@ def pruefe_agb_adresse(wert):
     return wert
 
 
-class CompanySettingsCreate(BaseModel):
+class MailServerEingabe(BaseModel):
+    """Mailserver fuer das eigene Postfach (CLAUDE.md 5.9a).
+
+    Eigener Rumpf von ``PUT /company-settings/mail-server`` (Einstellungen →
+    E-Mail → Mailserver) und Basis von :class:`CompanySettingsCreate`, damit
+    beide Wege dieselben Regeln haben: Host ueber :func:`pruefe_smtp_host`,
+    ohne Host kein Port, mit Host nur 465 oder 587, Vorgabe 587.
+    """
+    smtp_host: Optional[str] = None
+    smtp_port: Optional[int] = None
+
+    @field_validator("smtp_host", mode="before")
+    @classmethod
+    def _smtp_host_pruefen(cls, v):
+        return pruefe_smtp_host(v)
+
+    @model_validator(mode="after")
+    def _smtp_port_pruefen(self):
+        """Ohne Host kein Port; mit Host nur 465 oder 587, Vorgabe 587."""
+        if not self.smtp_host:
+            self.smtp_port = None
+            return self
+        if self.smtp_port is None:
+            self.smtp_port = SMTP_PORT_VORGABE
+        if self.smtp_port not in SMTP_PORTS:
+            raise ValueError("Mailserver-Port: nur 465 (SSL/TLS) oder 587 (STARTTLS)")
+        return self
+
+
+class CompanySettingsCreate(MailServerEingabe):
     company_name: str
     legal_form: Optional[str] = None
     brand_name: Optional[str] = None
@@ -284,28 +313,8 @@ class CompanySettingsCreate(BaseModel):
     commercial_register_number: Optional[str] = None
     logo_url: Optional[str] = None
     logo_data: Optional[str] = None  # Base64 encoded logo image
-    #: Mailserver fuer das eigene Postfach (CLAUDE.md 5.9a). Fehlen beide im
-    #: Rumpf, bleibt der gespeicherte Wert (`update_company_settings`).
-    smtp_host: Optional[str] = None
-    smtp_port: Optional[int] = None
-
-
-    @field_validator("smtp_host", mode="before")
-    @classmethod
-    def _smtp_host_pruefen(cls, v):
-        return pruefe_smtp_host(v)
-
-    @model_validator(mode="after")
-    def _smtp_port_pruefen(self):
-        """Ohne Host kein Port; mit Host nur 465 oder 587, Vorgabe 587."""
-        if not self.smtp_host:
-            self.smtp_port = None
-            return self
-        if self.smtp_port is None:
-            self.smtp_port = SMTP_PORT_VORGABE
-        if self.smtp_port not in SMTP_PORTS:
-            raise ValueError("Mailserver-Port: nur 465 (SSL/TLS) oder 587 (STARTTLS)")
-        return self
+    # smtp_host/smtp_port erbt das Modell von `MailServerEingabe`. Fehlen
+    # beide im Rumpf, bleibt der gespeicherte Wert (`update_company_settings`).
 
     @field_validator("brand_name", "invoice_email", mode="before")
     @classmethod

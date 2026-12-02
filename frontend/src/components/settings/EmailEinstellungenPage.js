@@ -2,16 +2,18 @@ import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import EmailAttachmentsPage from './EmailAttachmentsPage';
 import MailSignaturenPage from './MailSignaturenPage';
+import MailServerReiter from './mail-server/MailServerReiter';
 
 /**
- * Einstellungen → E-Mail: Anlagen und Signaturen als zwei Reiter einer Seite.
- * Der Reiter steht in der URL (`?tab=anlagen|signaturen`). Ein einmal
+ * Einstellungen → E-Mail: Anlagen, Signaturen und Mailserver als Reiter einer
+ * Seite. Der Reiter steht in der URL (`?tab=anlagen|signaturen|mailserver`). Ein einmal
  * besuchter Reiter bleibt eingehängt und wird nur versteckt – sonst gingen
  * ungespeicherte Änderungen im Signatur-Formular beim Wechsel verloren.
  */
 export const REITER = [
   { key: 'anlagen', label: 'Anlagen' },
   { key: 'signaturen', label: 'Signaturen' },
+  { key: 'mailserver', label: 'Mailserver' },
 ];
 
 const VORGABE = 'anlagen';
@@ -40,7 +42,7 @@ const EmailEinstellungenPage = ({ apiClient, user }) => {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900">E-Mail</h1>
-        <p className="text-gray-600">Anlagen und Signaturen für den Mailversand.</p>
+        <p className="text-gray-600">Anlagen, Signaturen und Mailserver für den Mailversand.</p>
       </div>
 
       <div className="flex border-b" role="tablist">
@@ -80,6 +82,17 @@ const EmailEinstellungenPage = ({ apiClient, user }) => {
           hidden={aktiv !== 'signaturen'}
         >
           <MailSignaturenPage apiClient={apiClient} user={user} eingebettet />
+        </div>
+      ) : null}
+
+      {besucht.has('mailserver') || aktiv === 'mailserver' ? (
+        <div
+          role="tabpanel"
+          id="email-panel-mailserver"
+          aria-labelledby="email-tab-mailserver"
+          hidden={aktiv !== 'mailserver'}
+        >
+          <MailServerReiter apiClient={apiClient} user={user} />
         </div>
       ) : null}
     </div>
