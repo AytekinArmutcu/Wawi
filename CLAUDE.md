@@ -35,7 +35,7 @@ Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
 | Datenbank    | **MongoDB 8** via `motor` 3.7 / `pymongo` 4.18 (async) — kein ODM, rohe Collections |
 | Auth         | JWT (PyJWT, **HS256**) + bcrypt (dafür kein `cryptography`); `cryptography` (Fernet) nur für das Passwort des eigenen Postfachs (§5.9a) |
 | PDF          | **WeasyPrint** 70 (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML) |
-| E-Mail       | **Resend** API |
+| E-Mail       | **Resend** API; eigenes HTML in Mail-Signaturen bereinigt **nh3** (Rust-„ammonia“, §5.9c) |
 | E-Rechnung   | **ZUGFeRD 2.0 BASIC** (Factur-X 1.0) via `lxml` — XRechnung entfernt (reiner B2B-Betrieb; `EInvoiceFormat.XRECHNUNG` in `models/enums.py` ist ein toter Rest) |
 | Deployment   | Lokal `docker-compose.yml` (mongodb, backend:8001, frontend:3000, alles auf `127.0.0.1`); Server `docker-compose.server.yml` mit **Caddy** als einzigem Einstieg (80/443). Kein nginx-Proxy mehr (§8) |
 | Sonstiges    | Make.com-Webhooks für Transport- **und** Preiskalkulation, beide nur über das Backend |
@@ -4879,7 +4879,9 @@ gehen **alle** seine Belegmails (die sechs Versender) per SMTP von dort statt
   Profil neu eintragen“. Kein 500.
 - Tests: `tests/test_eigenes_postfach.py` (smtplib und Resend als Attrappe,
   Endpunkte in-process und gegen die API, keine Verbindung).
-- Frontend: `settings/EigenesPostfachKarte.jsx` (Profil), `settings/mail-server/`
+- Frontend: `settings/EigenesPostfachKarte.jsx` (Profil; Abschnitt
+  „Postfach“ unter dem Abschnitt „E-Mail-Signatur“, der über die Prop
+  `signatur` hineinkommt und selbst speichert, §5.9c „Eigenes HTML“), `settings/mail-server/`
   (`MailServerReiter` + `useMailServer` + `MailServerSection`, Reiter
   „Mailserver“ in `settings/EmailEinstellungenPage.js`, `?tab=mailserver`;
   Nicht-Admins sehen die Werte schreibgeschützt), Markierung „über eigenes
@@ -5435,6 +5437,130 @@ eine Stelle für die Signatur aller fünf Belegmails; die Abweichungs-Mail
   `tests/test_mail_stammdaten_escaped.py` (jedes Signaturfeld mit Markup),
   `tests/test_kundenmail.py`, `tests/test_lieferantenmail.py`,
   `tests/test_rechnungs_mail_escaped.py`.
+
+**Eigenes HTML** (seit 2026-12-02). Statt der festen Felder kann jede der
+drei Signaturen eigenes HTML tragen, typischerweise aus einem
+Signatur-Generator eingefügt; ebenso – nur wenn der Admin es freigibt – ein
+Mitarbeiter im Profil. Das HTML ist fremder Inhalt und geht an Kunden und
+Lieferanten.
+
+- **Abteilung:** Felder `modus` (`"felder"`, Vorgabe, oder `"html"`) und
+  `html` (Vorgabe `""`) im Dokument. Regel in `signatur_html`: `aktiv` und
+  `modus == "html"` und `html` nicht leer → [persönlicher Teil, wenn
+  `mit_person`] + gerendertes HTML statt des Firmenblocks. Leeres `html` →
+  wie `felder`; ein gespeichertes HTML bleibt im Modus `felder` liegen.
+  Nicht `aktiv` → wie oben.
+- **Bereinigung an einer Stelle:** `services/signatur_html.py` (ohne DB),
+  Bibliothek `nh3`, beim Speichern **und** beim Rendern.
+  - Tags (`ERLAUBTE_TAGS`): `table thead tbody tfoot tr td th p br div span
+    a img b strong i em u s small sup sub hr h1 h2 h3 h4 ul ol li font
+    center blockquote`; alle anderen fallen weg, der Text bleibt.
+  - Attribute: überall `style title align valign width height`; `table`
+    `border cellpadding cellspacing bgcolor role`; `td`/`th` `colspan
+    rowspan bgcolor nowrap`; `a` `href`; `img` `src alt`; `font` `color face
+    size`. Kein `on*`, kein `class`, kein `id`. An Links setzt nh3
+    `rel="noopener noreferrer"`.
+  - CSS (`ERLAUBTE_STILE`): `color background-color font font-family
+    font-size font-weight font-style line-height letter-spacing text-align
+    text-decoration text-transform vertical-align white-space`, `padding*`,
+    `margin*`, `border border-top/-right/-bottom/-left border-color
+    border-style border-width border-radius border-collapse border-spacing`,
+    `width height max-width min-width max-height display`. Kein
+    `background`, kein `position`; eine Deklaration mit `url(`,
+    `expression(`, `javascript:`, `@import`, `\`, `<`, `>` oder `/*` fällt
+    auch bei erlaubter Eigenschaft weg.
+  - Links nur `https:`, `http:`, `mailto:`, `tel:` (Groß-/Kleinschreibung,
+    Leerraum und Tabs davor helfen nicht); relativ, `javascript:`, `data:`,
+    `cid:` fallen weg.
+  - **Bilder nur `cid:`**, also nur `{{logo}}`. Externe Bilder blockieren
+    viele Mailprogramme, und jedes Laden verrät dem Absender, wer wann
+    öffnet; `data:` zeigen viele nicht an. Ein `img` ohne erlaubte Quelle
+    fällt ganz weg.
+  - Kommentare (auch `<!--[if mso]>`) fallen weg; `script style form iframe
+    object embed applet svg math link meta base title noscript template
+    textarea select button audio video canvas frame frameset noframes`
+    samt Inhalt (`MIT_INHALT_WEG`). `html`/`head`/`body` fallen still weg.
+  - Eingabe höchstens 20.000 Zeichen (422), wie `MAX_TEXT` der Rumpfgrenzen.
+  - `bereinigen(html) → (sauber, entfernt)`; `entfernt` ist eine kurze Liste
+    wie `["script (1)", "Attribut onclick (2)", "externes Bild (1)",
+    "Stil position (1)", "unsicherer Link (1)", "Kommentar (1)"]`, ermittelt
+    über `html.parser` (grob, nennt das Typische).
+- **Platzhalter** (`{{name}}`, Kleinbuchstaben, Leerzeichen innen erlaubt),
+  Werte aus `mail_signatur.platzhalter`: `name`, `vorname`, `nachname`,
+  `funktion` (`job_title`), `durchwahl` (`phone`), `email`, `bezeichnung`
+  (Abteilungszeile in der Mailsprache), `firma`, `telefon`, `website`,
+  `anschrift` (wirksame Felder der Signatur, leer = Firmendaten), `logo`.
+  Unbekannte bleiben als Text stehen.
+  - `{{email}}` ist die **Antwortadresse** des Absenders
+    (`versand.absender_des_nutzers(...).reply_to`): beim eigenen Postfach
+    dessen Absenderadresse, sonst die Login-Adresse. Ermittelt nur, wenn
+    `{{email}}` vorkommt (`signaturen.render_kontext`). Die Adresse der
+    Abteilung (Feld `email`) hat keinen Platzhalter.
+  - Ist ein Platzhalter das **ganze** `href` (`href="{{website}}"`), kommt
+    die Linkform wie im Firmenblock: `website` → `https://…`, `email` →
+    `mailto:…`, `telefon`/`durchwahl` → `tel:…`. Sonst der escapte Wert.
+- **Reihenfolge beim Rendern** (`signatur_html.rendern`): gespeichertes
+  (bereinigtes) HTML → Platzhalter durch **escapte** Werte ersetzen
+  (`{{logo}}` als `img src` durch `cid:signatur-logo-<art>`) → **noch
+  einmal bereinigen**, diesmal ohne Platzhalter als Ziel. So fällt ein
+  `href="{{website}}"` mit dem Wert `javascript:…` heraus, und auch ein an
+  der Prüfung vorbei gespeichertes HTML wird sauber. Beim Speichern dürfen
+  Platzhalter als ganzes Link- bzw. Bildziel stehen bleiben.
+- **`{{logo}}`** bekommt das Logo dieser Signatur (`logo_wahl`). Der
+  Inline-Anhang geht nur mit, wenn danach `cid:` im HTML steht; ohne Logo
+  fällt das `img` weg. Profil und Block teilen sich einen Anhang.
+- **Profil-HTML:** am Nutzer `email_signature_html` (bereinigt) und
+  `email_signature_modus` (`"text"`/`"html"`, Vorgabe `"text"`), gesetzt nur
+  über `PATCH /users/me`, **nicht** über `PUT /users/{id}` (`UserUpdate`
+  kennt sie nicht). Gilt als persönlicher Teil – bei aktivem Block mit
+  `mit_person` **und** im Rückfall bei inaktivem Block –, wenn der Schalter
+  an ist **und** `modus == "html"` **und** das HTML nicht leer ist
+  (`mail_signatur.profil_html`); sonst Text bzw. Name/Funktion/Durchwahl.
+  Bei ausgeschaltetem Schalter bleibt es liegen. `{{logo}}` nimmt das Logo
+  der Abteilungssignatur der jeweiligen Mail.
+- **Schalter** „Mitarbeiter dürfen eigene HTML-Signaturen verwenden“: Dokument
+  `{key: "optionen", mitarbeiter_html}` in `mail_signaturen`, Vorgabe aus.
+  `GET /mail-signatures` liefert weiter nur die drei.
+- **Pseudonymisieren** leert `email_signature_html` und setzt den Modus auf
+  `text`; die Auskunft gibt beides mit dem Zugang aus.
+
+| Endpunkt | Recht | Rumpf / Antwort |
+|---|---|---|
+| `GET /api/mail-signatures`, `PUT /api/mail-signatures/{key}` | wie oben | zusätzlich `modus`, `html`; `PUT` nimmt beide (weggelassen = unverändert, `modus: null` ebenso, `html: null` leert), 422 bei unbekanntem Modus oder `html` über 20.000 Zeichen. Die `PUT`-Antwort trägt zusätzlich `html_entfernt: [...]` (nur aus diesem Speichern, nicht gespeichert; ohne `html` im Rumpf `[]`) |
+| `POST /api/mail-signatures/{key}/preview` | wie oben | dieselben Felder; Antwort `{html, entfernt}` – das Profil-HTML des Aufrufenden gilt wie im Versand |
+| `GET /api/mail-signature-options` | `can_view_settings` | `{mitarbeiter_html: bool}` |
+| `PUT /api/mail-signature-options` | nur **Admin**, sonst 403 | `{mitarbeiter_html: true\|false}` (nur echte Booleans, sonst 422); Antwort wie `GET` |
+| `PATCH /api/users/me` | angemeldet | zusätzlich `email_signature_html` (Text oder `null`/leer = löschen; 422 über 20.000 Zeichen) und `email_signature_modus` (`text`/`html`, `null`/leer = `text`). Schalter aus: `modus: "html"` oder nicht-leeres HTML → **409** „Eigene HTML-Signaturen sind nicht freigegeben – bitte den Administrator fragen.“ Antwort `ProfilAntwort`: der Zugang samt `email_signature_html`, `email_signature_modus`, `signatur_html_erlaubt` und `email_signature_html_entfernt` (nur mit `email_signature_html` im Rumpf, sonst `null`) |
+| `GET /api/users/{id}` | Admin oder selbst | `ProfilAntwort`; `signatur_html_erlaubt` nur für den eigenen Zugang, sonst `null` |
+
+- Frontend: Reiter „Signaturen“ mit Umschalter „Gestaltung“ (Felder / Eigenes HTML)
+  in `settings/mail-signaturen/SignaturFormular.jsx`; im HTML-Modus Textarea,
+  Platzhalter-Liste (Klick fügt an der Cursorposition ein, `{{logo}}` als
+  `<img src="{{logo}}">`) und Hinweis „Beim Bereinigen entfernt“ aus
+  `settings/mail-signaturen/HtmlSignaturFeld.jsx` (auch fürs Profil); die
+  Felder bleiben eingeklappt als „Werte für die Platzhalter“. Nach dem
+  Speichern steht das bereinigte HTML aus der Antwort in der Textarea; die
+  Meldung des Speicherns bleibt bis zur nächsten Änderung. Schalter für
+  Mitarbeiter-HTML `settings/mail-signaturen/SignaturOptionen.jsx` (speichert
+  sofort, springt bei Fehler zurück, nur Admin). Profil:
+  `settings/ProfilSignatur.jsx` (`useProfilSignatur`, `ProfilSignaturAbschnitt`)
+  steht seit 2026-12-02 als Abschnitt „E-Mail-Signatur“ oben in der Karte
+  „Eigener Mailversand“, immer sichtbar, mit eigenem Knopf „Signatur
+  speichern“ (`PATCH /users/me` nur mit den Signaturfeldern; die Daten reicht
+  die Profilseite aus ihrem `GET /users/{id}` herunter). „Profil speichern“
+  schickt die Signatur nicht mehr mit – sonst überschriebe der beim Laden
+  gelesene Stand eine inzwischen gespeicherte. Umschalter Text/HTML
+  nur mit `signatur_html_erlaubt`, Modus und HTML gehen nur dann in den
+  PATCH; Vorschau des **gespeicherten** Stands über
+  `POST /mail-signatures/verkauf/preview` nur für Admins bzw. mit
+  `can_edit_settings` (die Vorschau ist ein POST im Modul `settings`), sonst
+  ein Hinweis. Tests `settings/MailSignaturenPage.test.jsx`,
+  `settings/ProfilePage.test.jsx`.
+- Tests: `tests/test_signatur_html.py` (XSS-Sammlung durch Speichern und
+  Rendern, Generator-Signatur, Bericht, Platzhalter samt bösartiger Werte,
+  `{{logo}}` mit/ohne Logo, Regel, Profil-HTML mit/ohne Schalter, API samt
+  Rechten, 409, Admin-`PUT`, Belegvorschauen; stellt Sammlung, Schalter und
+  die Signaturfelder des Admins wieder her).
 
 ---
 
@@ -7439,6 +7565,13 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
 > die 38 Pakete, die am 2026-09-16 entfallen sind (pandas, numpy, boto3, zeep,
 > reportlab, qrcode, passlib, python-jose, cryptography …) — keines davon wurde
 > importiert.
+>
+> **`nh3`** (seit 2026-12-02, `nh3==0.3.8`) bereinigt das eigene HTML der
+> Mail-Signaturen (§5.9c, „Eigenes HTML“). Eine Rust-Bindung ohne
+> Python-Abhängigkeiten, also ein einziger Eintrag. Die Parameter
+> (`attribute_filter`, `filter_style_properties`, `url_relative` als
+> Funktion) sind die der 0.3.x; bei einem Versionssprung zuerst
+> `tests/test_signatur_html.py` laufen lassen.
 
 > **Eine behobene Lücke kommt nicht zurück** (seit 2026-09-28). Am
 > 2026-09-25 meldete `pip-audit` 13 Einträge in sieben Paketen; seit den

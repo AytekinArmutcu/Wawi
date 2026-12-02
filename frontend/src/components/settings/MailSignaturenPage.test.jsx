@@ -56,17 +56,23 @@ const LISTE = [
 const ADMIN = { id: 'a1', role: 'admin' };
 const MITARBEITER = { id: 'm1', role: 'employee', permissions: { can_view_settings: true } };
 
-const apiAttrappe = () => ({
-  get: vi.fn().mockResolvedValue({ data: LISTE }),
+const apiAttrappe = ({ mitarbeiterHtml = false } = {}) => ({
+  get: vi.fn((pfad) => Promise.resolve({
+    data: pfad === '/mail-signature-options' ? { mitarbeiter_html: mitarbeiterHtml } : LISTE,
+  })),
   put: vi.fn((pfad, rumpf) => {
+    if (pfad === '/mail-signature-options') return Promise.resolve({ data: { ...rumpf } });
     const key = pfad.split('/').pop();
     const alt = LISTE.find((s) => s.key === key);
-    const neu = { ...alt, ...rumpf };
+    const neu = { ...alt, ...rumpf, html_entfernt: [] };
     if ('logo_data' in rumpf) neu.logo_quelle = rumpf.logo_data ? 'eigen' : 'firma';
     return Promise.resolve({ data: neu });
   }),
-  post: vi.fn().mockResolvedValue({ data: { html: '<p>Vorschau</p>' } }),
+  post: vi.fn().mockResolvedValue({ data: { html: '<p>Vorschau</p>', entfernt: [] } }),
 });
+
+/** Die PUT-Aufrufe auf eine Signatur (ohne den Optionen-Schalter). */
+const signaturPuts = (apiClient) => apiClient.put.mock.calls.filter(([pfad]) => pfad.startsWith('/mail-signatures/'));
 
 async function zeigen(user = ADMIN, apiClient = apiAttrappe()) {
   render(<MailSignaturenPage apiClient={apiClient} user={user} />);
@@ -152,6 +158,8 @@ describe('MailSignaturenPage – Speichern', () => {
       website: '',
       anschrift: '',
       zusatz: 'GF: Max Muster',
+      modus: 'felder',
+      html: '',
     });
     expect('logo_data' in rumpf).toBe(false);
     await waitFor(() => expect(TOAST).toHaveBeenCalledWith(expect.objectContaining({ title: 'Signatur gespeichert' })));
@@ -282,5 +290,134 @@ describe('MailSignaturenPage – eingebettet', () => {
     await waitFor(() => expect(screen.getByTestId('signatur-karte-einkauf')).toBeInTheDocument());
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText(/Der Firmenblock unter Ihren Mails/)).toBeInTheDocument();
+  });
+});
+
+// Eigenes HTML (CLAUDE.md §5.9c, „Eigenes HTML“): Umschalter „Gestaltung“,
+// Textarea statt Felder, Platzhalter an der Cursorposition, Hinweis auf das
+// beim Bereinigen Entfernte, Schalter für das HTML der Mitarbeiter.
+describe('MailSignaturenPage – eigenes HTML', () => {
+  it('Moduswechsel zeigt die Textarea statt der Felder; die Werte bleiben eingeklappt erhalten', async () => {
+    await zeigen();
+    expect(screen.getByTestId('signatur-modus-felder')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId('signatur-html')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('signatur-modus-html'));
+    expect(screen.getByTestId('signatur-modus-html')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('signatur-html')).toBeInTheDocument();
+    expect(screen.queryByTestId('signatur-zusatz')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('signatur-email')).not.toBeInTheDocument();
+    // Werte für die Platzhalter: eingeklappt, aber mit dem bisherigen Stand.
+    const werte = screen.getByTestId('signatur-platzhalter-werte');
+    expect(werte.tagName).toBe('DETAILS');
+    expect(werte).not.toHaveAttribute('open');
+    expect(screen.getByTestId('signatur-telefon')).toHaveValue('+49 451 880523-0');
+    expect(screen.getByTestId('signatur-bezeichnung-de')).toHaveValue('Einkaufsabteilung');
+    // Logo bleibt in beiden Modi.
+    expect(screen.getByTestId('signatur-logo-quelle')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('signatur-html'), { target: { value: '<b>Hallo</b>' } });
+    expect(screen.getByTestId('signatur-html-zaehler')).toHaveTextContent('12 / 20.000');
+  });
+
+  it('Umschalter ist gesperrt, solange „Firmenblock verwenden“ aus ist', async () => {
+    await zeigen();
+    fireEvent.click(screen.getByTestId('signatur-aktiv'));
+    expect(screen.getByTestId('signatur-modus-html')).toBeDisabled();
+  });
+
+  it('PUT- und Vorschau-Rumpf enthalten modus und html', async () => {
+    vi.useFakeTimers();
+    const apiClient = apiAttrappe();
+    render(<MailSignaturenPage apiClient={apiClient} user={ADMIN} />);
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(apiClient.post.mock.calls[0][1]).toEqual(expect.objectContaining({ modus: 'felder', html: '' }));
+
+    fireEvent.click(screen.getByTestId('signatur-modus-html'));
+    fireEvent.change(screen.getByTestId('signatur-html'), { target: { value: '<p>{{name}}</p>' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    const letzte = apiClient.post.mock.calls.at(-1)[1];
+    expect(letzte).toEqual(expect.objectContaining({ modus: 'html', html: '<p>{{name}}</p>', language: 'de' }));
+
+    fireEvent.click(screen.getByTestId('signatur-speichern'));
+    await act(async () => { await Promise.resolve(); });
+    const puts = signaturPuts(apiClient);
+    expect(puts).toHaveLength(1);
+    expect(puts[0][1]).toEqual(expect.objectContaining({ modus: 'html', html: '<p>{{name}}</p>' }));
+  });
+
+  it('Platzhalter-Klick fügt an der Cursorposition ein', async () => {
+    await zeigen();
+    fireEvent.click(screen.getByTestId('signatur-modus-html'));
+    const feld = screen.getByTestId('signatur-html');
+    fireEvent.change(feld, { target: { value: '<p></p>' } });
+    feld.setSelectionRange(3, 3);
+    fireEvent.click(screen.getByTestId('platzhalter-funktion'));
+    expect(screen.getByTestId('signatur-html')).toHaveValue('<p>{{funktion}}</p>');
+    // Markierter Text wird ersetzt; {{logo}} kommt gleich als Bild.
+    const feld2 = screen.getByTestId('signatur-html');
+    feld2.setSelectionRange(3, 15);
+    fireEvent.click(screen.getByTestId('platzhalter-logo'));
+    expect(screen.getByTestId('signatur-html')).toHaveValue('<p><img src="{{logo}}"></p>');
+  });
+
+  it('`entfernt` aus der Vorschau wird angezeigt', async () => {
+    const apiClient = apiAttrappe();
+    apiClient.post.mockResolvedValue({ data: { html: '<p>x</p>', entfernt: ['script (1)', 'externes Bild (2)'] } });
+    await zeigen(ADMIN, apiClient);
+    fireEvent.click(screen.getByTestId('signatur-modus-html'));
+    await waitFor(() => expect(screen.getByTestId('signatur-html-entfernt'))
+      .toHaveTextContent('Beim Bereinigen entfernt: script (1), externes Bild (2)'), { timeout: 2000 });
+  });
+
+  it('nach dem Speichern: bereinigtes HTML aus der Antwort und `html_entfernt` als Hinweis', async () => {
+    const apiClient = apiAttrappe();
+    apiClient.put.mockImplementation((pfad, rumpf) => Promise.resolve({
+      data: { ...LISTE[0], ...rumpf, html: '<b>sauber</b>', html_entfernt: ['script (1)'] },
+    }));
+    await zeigen(ADMIN, apiClient);
+    fireEvent.click(screen.getByTestId('signatur-modus-html'));
+    fireEvent.change(screen.getByTestId('signatur-html'), {
+      target: { value: '<b>sauber</b><script>alert(1)</script>' },
+    });
+    fireEvent.click(screen.getByTestId('signatur-speichern'));
+    await waitFor(() => expect(screen.getByTestId('signatur-html')).toHaveValue('<b>sauber</b>'));
+    expect(screen.getByTestId('signatur-html-entfernt')).toHaveTextContent('script (1)');
+    expect(screen.getByTestId('signatur-speichern')).toBeDisabled();
+    // Die folgende Vorschau (ohne Fund) löscht die Meldung des Speicherns nicht.
+    await waitFor(() => expect(apiClient.post.mock.calls.at(-1)[1].html).toBe('<b>sauber</b>'), { timeout: 2000 });
+    expect(screen.getByTestId('signatur-html-entfernt')).toHaveTextContent('script (1)');
+  });
+});
+
+describe('MailSignaturenPage – Schalter für Mitarbeiter-HTML', () => {
+  it('lädt den Stand und speichert beim Umschalten sofort', async () => {
+    const apiClient = await zeigen();
+    const schalter = screen.getByTestId('signatur-option-mitarbeiter-html');
+    await waitFor(() => expect(schalter).not.toBeDisabled());
+    expect(schalter).not.toBeChecked();
+    fireEvent.click(schalter);
+    await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith('/mail-signature-options', { mitarbeiter_html: true }));
+    await waitFor(() => expect(TOAST).toHaveBeenCalledWith(expect.objectContaining({ title: 'Gespeichert' })));
+    expect(screen.getByTestId('signatur-option-mitarbeiter-html')).toBeChecked();
+  });
+
+  it('bei Fehler zurück und Fehlertoast', async () => {
+    const apiClient = apiAttrappe({ mitarbeiterHtml: true });
+    apiClient.put.mockRejectedValue({ response: { status: 500 } });
+    await zeigen(ADMIN, apiClient);
+    const schalter = screen.getByTestId('signatur-option-mitarbeiter-html');
+    await waitFor(() => expect(schalter).toBeChecked());
+    fireEvent.click(schalter);
+    await waitFor(() => expect(TOAST).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' })));
+    expect(screen.getByTestId('signatur-option-mitarbeiter-html')).toBeChecked();
+  });
+
+  it('Nicht-Admin kann ihn nicht ändern', async () => {
+    const apiClient = apiAttrappe({ mitarbeiterHtml: true });
+    await zeigen(MITARBEITER, apiClient);
+    await waitFor(() => expect(screen.getByTestId('signatur-option-mitarbeiter-html')).toBeChecked());
+    expect(screen.getByTestId('signatur-option-mitarbeiter-html')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('signatur-option-mitarbeiter-html'));
+    expect(apiClient.put).not.toHaveBeenCalled();
   });
 });

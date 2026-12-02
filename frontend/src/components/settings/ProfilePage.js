@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { Textarea } from '../ui/textarea';
 import { useToast } from '../../hooks/use-toast';
 import { User, Mail, Lock, Save } from 'lucide-react';
 import AuskunftButton from '../shared/AuskunftButton';
 import EigenesPostfachKarte from './EigenesPostfachKarte';
+import { ProfilSignaturAbschnitt } from './ProfilSignatur';
 import { SALUTATIONS } from '../shared/contactLabels';
 import { vertreterKuerzel } from '../../utils/vertreterKuerzel';
 
@@ -27,8 +27,11 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
   // also wird sie hier geholt. `GET /users/{id}` ist fuer den eigenen Zugang
   // erlaubt.
   const [email, setEmail] = useState('');
-  // Die E-Mail-Signatur (CLAUDE.md §5.9c) kommt aus demselben Abruf.
-  const [signatur, setSignatur] = useState('');
+  // Die E-Mail-Signatur (CLAUDE.md §5.9c) kommt aus demselben Abruf. Die
+  // Antwort geht unverändert an den Abschnitt in der Karte „Eigener
+  // Mailversand“, der eigenen Zustand führt und selbst speichert
+  // (`ProfilSignatur.jsx`) – kein zweiter Abruf, kein geteilter Zustand.
+  const [signaturDaten, setSignaturDaten] = useState(null);
   // Die Anrede steht in der Unterschrift des Mahnbriefs (CLAUDE.md §5.6c).
   const [anrede, setAnrede] = useState('');
   // Durchwahl und Funktion stehen im Kopf und in der Unterschrift des
@@ -42,7 +45,7 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
       .then((res) => {
         if (abgebrochen) return;
         setEmail(res.data?.email || '');
-        setSignatur(res.data?.email_signature || '');
+        setSignaturDaten(res.data || {});
         setAnrede(res.data?.salutation || '');
         setDurchwahl(res.data?.phone || '');
         setFunktion(res.data?.job_title || '');
@@ -58,17 +61,16 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
       // `PUT /users/{id}` ist Admin-only — für einen Mitarbeiter endete das
       // Speichern hier immer in einem 403 (AUDIT.md #22). Der eigene Name
       // läuft über `PATCH /users/me`, Rolle und Rechte bleiben dort außen vor.
-      // Die Signatur ist der persönliche Teil über dem Firmenblock der Mails;
-      // leer heißt: Name, Funktion und Durchwahl (Server, CLAUDE.md §5.9c).
+      // Die Signatur geht hier bewusst nicht mit: sie speichert in der Karte
+      // „Eigener Mailversand“ selbst, und der beim Laden gelesene Stand
+      // überschriebe sonst eine inzwischen gespeicherte.
       const res = await apiClient.patch('/users/me', {
         first_name: profileForm.first_name,
         last_name: profileForm.last_name,
-        email_signature: signatur.trim() ? signatur : null,
         salutation: anrede || null,
         phone: durchwahl.trim() || null,
         job_title: funktion.trim() || null
       });
-      setSignatur(res.data?.email_signature || '');
       setAnrede(res.data?.salutation || '');
       setDurchwahl(res.data?.phone || '');
       setFunktion(res.data?.job_title || '');
@@ -118,6 +120,10 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
 
   // Dasselbe Kürzel wie in der Spalte „Vertreter“ der Übersichten, aus dem
   // Formular (also schon beim Tippen) und der geladenen Adresse.
+  // Die Server-Vorschau einer Signatur ist ein POST im Modul `settings`
+  // (CLAUDE.md §5.8: bearbeiten) – ohne dieses Recht nur der Hinweis.
+  const darfSignaturVorschau = user?.role === 'admin' || user?.permissions?.can_edit_settings === true;
+
   const shortName = vertreterKuerzel({ ...profileForm, email }) || '–';
 
   return (
@@ -219,20 +225,6 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
                 </p>
               </div>
             </div>
-            <div>
-              <label className="form-label" htmlFor="profile-email-signature">E-Mail-Signatur</label>
-              <Textarea
-                id="profile-email-signature"
-                value={signatur}
-                onChange={(e) => setSignatur(e.target.value)}
-                rows={5}
-                maxLength={2000}
-                data-testid="profile-email-signature"
-              />
-              <p className="text-xs text-gray-500 mt-1">
-                Ihr persönlicher Teil über dem Firmenblock der Mails (Angebot, Auftragsbestätigung, Einkauf); leer = Name, Funktion und Durchwahl.
-              </p>
-            </div>
             <div className="flex items-center gap-4">
               <Button type="submit" disabled={loading} data-testid="save-profile-btn">
                 <Save className="h-4 w-4 mr-2" />
@@ -248,8 +240,18 @@ const ProfilePage = ({ apiClient, user, onUserUpdate }) => {
       </div>
 
       {/* Versand über das eigene Postfach (CLAUDE.md §5.9a) – lädt und
-          speichert selbst, die Profilseite bleibt schlank. */}
-      <EigenesPostfachKarte apiClient={apiClient} />
+          speichert selbst, die Profilseite bleibt schlank. Oben darin die
+          E-Mail-Signatur mit eigenem Knopf „Signatur speichern“. */}
+      <EigenesPostfachKarte
+        apiClient={apiClient}
+        signatur={signaturDaten ? (
+          <ProfilSignaturAbschnitt
+            apiClient={apiClient}
+            daten={signaturDaten}
+            darfVorschau={darfSignaturVorschau}
+          />
+        ) : null}
+      />
 
       <div className="card">
         <div className="card-header">
