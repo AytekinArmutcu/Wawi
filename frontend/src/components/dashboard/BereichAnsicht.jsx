@@ -29,7 +29,8 @@ const BereichAnsicht = ({ name, daten, reiter, onWaehle }) => {
   return (
     <div className="space-y-6" data-testid={`dashboard-bereich-${name}`}>
       {aufgaben && <AufgabenUeberblick eintraege={aufgaben} reiter={reiter} onWaehle={onWaehle} />}
-      {zuErledigen && <ZuErledigen eintraege={zuErledigen} />}
+      {/* Der Überblick zeigt seine Aufgaben je Bereich, keine eigene Liste. */}
+      {zuErledigen && !aufgaben && <ZuErledigen eintraege={zuErledigen} />}
       {kennzahlen && kennzahlen.length > 0 && <Kennzahlen kennzahlen={kennzahlen} />}
       {(umsatz || topKunden) && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

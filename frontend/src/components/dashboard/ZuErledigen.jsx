@@ -63,7 +63,7 @@ const ZuErledigen = ({ eintraege }) => {
         <h3 className="card-title">Zu erledigen</h3>
       </div>
       {nichtsOffen && (
-        <p className="px-4 pt-3 text-sm text-gray-500" data-testid="dashboard-nichts-zu-erledigen">
+        <p className="px-4 py-3 text-sm text-gray-500" data-testid="dashboard-nichts-zu-erledigen">
           Nichts zu erledigen
         </p>
       )}

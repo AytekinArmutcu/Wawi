@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Awaitable, Callable
 
-from utils.format import betrag as euro, kunden_anzeige, number_de
+from utils.format import kunden_anzeige, number_de
 from utils.kalenderwoche import liefer_kw
 from utils.liefertermine import deutsche_zeit
 from utils.pricing import (bestellsumme, effective_quantity, frachtbetrag, getilgt,
@@ -1154,7 +1154,8 @@ async def offene_posten(k: Kontext) -> dict:
     gesamt = round(sum(b for _r, b in offen), 2)
     faellig = round(sum(b for r, b in offen
                         if (zeitpunkt(r.get("due_date")) or k.zeit.jetzt) < k.zeit.jetzt), 2)
-    return {"wert": gesamt, "hinweis": f"davon {euro(faellig)} überfällig"}
+    # Ganze Euro wie der Wert der Kachel darueber (die Oberflaeche rundet ihn).
+    return {"wert": gesamt, "hinweis": f"davon {number_de(faellig, 0)} € überfällig"}
 
 
 async def _rohertrag(k: Kontext, zeitraum: Zeitraum) -> tuple:

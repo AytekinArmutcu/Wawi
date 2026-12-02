@@ -239,6 +239,9 @@ describe('Dashboard: Ueberblick und Buchhaltung', () => {
     bereich: 'ueberblick',
     stand: '2026-12-02T08:00:00',
     aufgaben_je_bereich: [{ bereich: 'verkauf', anzahl: 7 }, { bereich: 'lager', anzahl: 1 }],
+    // Der Server schickt im Überblick eine leere Liste - sie darf keinen
+    // zweiten Kasten „Zu erledigen" erzeugen.
+    zu_erledigen: [],
     kennzahlen: [],
     umsatz_12_monate: Array.from({ length: 12 }, (_, i) => ({
       monat: `2026-${String(i + 1).padStart(2, '0')}`, netto: (i + 1) * 10000,
@@ -257,6 +260,7 @@ describe('Dashboard: Ueberblick und Buchhaltung', () => {
     const zeile = await screen.findByTestId('dashboard-aufgaben-verkauf');
     expect(zeile).toHaveTextContent('Verkauf · 7 Aufgaben');
     expect(screen.getByTestId('dashboard-aufgaben-lager')).toHaveTextContent('Lager & Logistik · 1 Aufgabe');
+    expect(screen.queryByTestId('dashboard-nichts-zu-erledigen')).not.toBeInTheDocument();
     expect(screen.getByText('Umsatz netto, letzte 12 Monate')).toBeInTheDocument();
     expect(screen.getByTestId('dashboard-umsatz-2026-03')).toHaveTextContent('Mär');
     expect(screen.getByTestId('dashboard-umsatz-2026-03')).toHaveTextContent('30');
