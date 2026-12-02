@@ -14,6 +14,7 @@ in keiner Vorlage roh auftaucht, wohl aber escaped (sonst waere er leer
 bestanden). Kein Versand - nur die Vorlagen (CLAUDE.md 5.9).
 """
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -23,8 +24,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 
+from services import mail_signatur  # noqa: E402
 from services.email_service import (  # noqa: E402
-    EmailService, einkaufssignatur, signatur, vorschau_mit_logo,
+    EmailService, signatur,
 )
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -69,13 +71,67 @@ def dienst():
     return d
 
 
+#: Das Logo der Mail-Signatur ist das einzige erlaubte <img> - genau in
+#: dieser Form, mit dem Server als Urheber von Quelle und Attributen.
+LOGO_IMG = re.compile(
+    r'<img src="(?:cid:signatur-logo-[a-z]+|data:image/(?:png|jpeg|gif);base64,[A-Za-z0-9+/=]+)"'
+    r' alt="Logo" width="78" style="[^"<>]*" />')
+
+
 def _pruefen(html):
-    # Die Einkaufssignatur ist Firmenvorlage aus dem Repo und traegt das Logo
-    # als <img> (CLAUDE.md 5.9c) - sie zaehlt nicht, alles andere schon.
-    for sig in (einkaufssignatur(), vorschau_mit_logo(einkaufssignatur())):
-        html = html.replace(sig, "")
+    html = LOGO_IMG.sub("", html)
     assert "<img" not in html, html[max(0, html.find("<img") - 200):html.find("<img") + 80]
     assert "&lt;img" in html, "die Markierung kommt gar nicht vor - Test waere leer"
+
+
+#: Eine Mail-Signatur (CLAUDE.md 5.9c, „Mail-Signaturen“), in der jedes
+#: Textfeld Markup traegt, dazu Nutzer und Firmendaten.
+SIGNATUR_MIT_MARKUP = {
+    "aktiv": True, "mit_person": True, "bezeichnung": {"de": X, "en": X, "tr": X},
+    "firma": X, "telefon": X, "email": X, "website": X, "anschrift": X,
+    "zusatz": f"{X}\n{X}", "logo_data": None,
+}
+NUTZER_MIT_MARKUP = {"first_name": X, "last_name": X, "job_title": X, "phone": X}
+FIRMA_MIT_MARKUP = {k: X for k in ("company_name", "phone", "email", "website", "street",
+                                   "postal_code", "city")}
+
+
+def _signatur(art, sprache="de"):
+    return mail_signatur.signatur_html(
+        art, eintrag=SIGNATUR_MIT_MARKUP, firma=FIRMA_MIT_MARKUP, nutzer=NUTZER_MIT_MARKUP,
+        sprache=sprache)[0]
+
+
+@pytest.mark.parametrize("art", ["einkauf", "verkauf", "buchhaltung"])
+@pytest.mark.parametrize("sprache", ["de", "en", "tr"])
+def test_mail_signatur_jedes_feld_escaped(art, sprache):
+    html = _signatur(art, sprache)
+    _pruefen(html)
+    # Person: Name (Vor- und Nachname), Funktion, Durchwahl = 4; Block:
+    # Bezeichnung, Firma, Telefon, E-Mail, Website, Anschrift = 6; Zusatz = 2.
+    assert html.count("&lt;img") == 12, html
+    assert "mailto:" not in html and "https://" not in html and "javascript" not in html
+    assert 'href="tel:1"' in html, "nur die Ziffern des Telefons im Link"
+
+
+def test_mail_signatur_leere_felder_aus_markup_firmendaten_escaped():
+    """Leere Felder fallen auf die Firmendaten zurueck - auch die escaped."""
+    eintrag = mail_signatur.eintrag("verkauf")
+    html, _ = mail_signatur.signatur_html("verkauf", eintrag=eintrag, firma=FIRMA_MIT_MARKUP,
+                                          nutzer={"email_signature": X}, sprache="de")
+    _pruefen(html)
+    # Signatur des Nutzers 1; Firma, Telefon, E-Mail, Website, Anschrift
+    # (Strasse, PLZ, Ort) = 7.
+    assert html.count("&lt;img") == 8, html
+
+
+def test_abgeschaltete_signatur_escaped():
+    eintrag = {**SIGNATUR_MIT_MARKUP, "aktiv": False}
+    html, anhaenge = mail_signatur.signatur_html(
+        "verkauf", eintrag=eintrag, firma=FIRMA_MIT_MARKUP,
+        nutzer={"first_name": X, "last_name": X}, sprache="de")
+    _pruefen(html)
+    assert anhaenge == [] and "<table" not in html
 
 
 # Die Vorlage der Verkaufsanfrage (`generate_inquiry_email_html`) ist am
@@ -98,8 +154,7 @@ def test_angebot_und_ab(dienst, belegart, sprache, empfaenger):
     (Ansprechpartner und Kunde), Signatur, Firmenname und Freitext."""
     html = dienst.generate_customer_email_html(
         belegart, KUNDE_MIT_MARKUP, language=sprache, custom_message=X,
-        empfaenger=[empfaenger],
-        signatur_html=signatur({"email_signature": X}, {"company_name": X}))
+        empfaenger=[empfaenger], signatur_html=_signatur("verkauf", sprache))
     _pruefen(html)
     # Die Anrede ist persoenlich - sonst stuende der Nachname gar nicht drin.
     assert html.count("&lt;img") >= 3, "Nachname, Freitext und Signatur muessen escaped vorkommen"
@@ -128,12 +183,14 @@ def test_bestellung(dienst, sprache):
     order = {"order_number": X, "order_date": X, "delivery_date": X, "shipping_date": X,
              "delivery_method": X, "payment_terms": X, "notes": X,
              "items": [_position(purchase_price_per_1000=10)]}
+    sig = _signatur("einkauf", sprache)
     html = dienst.generate_purchase_order_email_html(
         order, LIEFERANT_MIT_MARKUP, sprache, custom_message=X, laufzettel_hinweise=[X],
-        empfaenger=["ahmet@lieferant.de"])
+        empfaenger=["ahmet@lieferant.de"], signatur_html=sig)
     _pruefen(html)
-    # Anrede (Vor- bzw. Nachname), Nummer, Datum, Hinweis, Notiz, Freitext
-    assert html.count("&lt;img") == 6, html
+    # Anrede (Vor- bzw. Nachname), Nummer, Datum, Hinweis, Notiz, Freitext,
+    # dazu die Signatur (siehe `test_mail_signatur_jedes_feld_escaped`)
+    assert html.count("&lt;img") == 6 + 12, html
 
 
 def _einkaufsanfrage():
@@ -151,7 +208,8 @@ def test_einkaufsanfrage(dienst, sprache):
     _pruefen(dienst.generate_purchase_inquiry_email_html(
         _einkaufsanfrage(), LIEFERANT_MIT_MARKUP, language=sprache,
         product_settings=PRODUKT_EINSTELLUNGEN, article_translations=UEBERSETZUNGEN,
-        empfaenger=["ahmet@lieferant.de"]))
+        empfaenger=["ahmet@lieferant.de"], signatur_html=_signatur("einkauf", sprache)))
+
 
 
 def test_einkaufsanfrage_mit_freitext(dienst):

@@ -188,6 +188,48 @@ def pruefe_logo_url(wert: Optional[str]) -> Optional[str]:
     return wert.strip()
 
 
+#: Hoechstgroesse eines Logos in einer Mail-Signatur (CLAUDE.md 5.9c,
+#: „Mail-Signaturen“) - es geht mit **jeder** Mail als Inline-Anhang hinaus.
+MAX_SIGNATUR_LOGO_BYTES = 500 * 1024
+
+#: Nur, was Mailprogramme zuverlaessig anzeigen: kein SVG, kein WebP.
+SIGNATUR_LOGO_TYPEN = {"png": "png", "jpeg": "jpeg", "jpg": "jpeg", "gif": "gif"}
+
+
+def pruefe_signatur_logo(wert: Optional[str]) -> Optional[str]:
+    """Das Logo einer Mail-Signatur als Data-URL pruefen.
+
+    Strenger als :func:`pruefe_logo_data`: nur PNG, JPEG oder GIF, hoechstens
+    `MAX_SIGNATUR_LOGO_BYTES`, und die ersten Bytes muessen zum Typ passen.
+    Leer -> ``None``. Liefert die bereinigte Data-URL (``jpg`` als ``jpeg``).
+    """
+    if wert is None:
+        return None
+    if not isinstance(wert, str):
+        raise ValueError("Logo muss ein Bild als data:image/…;base64 sein")
+    if not wert.strip():
+        return None
+    treffer = _LOGO_DATA_URL.fullmatch(wert.strip())
+    if not treffer:
+        raise ValueError("Logo muss ein Bild als data:image/…;base64 sein")
+    typ = SIGNATUR_LOGO_TYPEN.get(treffer.group(1))
+    if not typ:
+        raise ValueError("Logo: nur PNG, JPEG oder GIF – andere Formate zeigen "
+                         "viele Mailprogramme nicht an")
+    daten = re.sub(r"\s", "", treffer.group(2))
+    if len(daten) > (MAX_SIGNATUR_LOGO_BYTES + 2) // 3 * 4 + 4:
+        raise ValueError("Logo ist größer als 500 KB")
+    try:
+        roh = base64.b64decode(daten, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("Logo: ungültige Base64-Daten")
+    if len(roh) > MAX_SIGNATUR_LOGO_BYTES:
+        raise ValueError("Logo ist größer als 500 KB")
+    if not roh or not _LOGO_SIGNATUREN[typ](roh):
+        raise ValueError(f"Logo ist kein {typ.upper()}-Bild")
+    return f"data:image/{typ};base64,{daten}"
+
+
 #: Hoechstlaenge der AGB-Adresse.
 MAX_AGB_ADRESSE = 200
 

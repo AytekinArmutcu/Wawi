@@ -2476,13 +2476,16 @@ async def render_quote_email(db, doc: dict, language: str, message: str, *,
 
     ``belegart`` ist ``"quote"`` oder ``"confirmation"``.
 
-    Liefert ``(html, templates_map, customer_data)``; die Aufrufer im
-    Versandweg nutzen ``templates_map`` gleich für das PDF weiter. Die Mail
-    selbst braucht die Templates nicht mehr – sie führt keine Positionen.
+    Liefert ``(html, templates_map, customer_data, inline_anhaenge)``; die
+    Aufrufer im Versandweg nutzen ``templates_map`` gleich für das PDF
+    weiter. Die Mail selbst braucht die Templates nicht mehr – sie führt
+    keine Positionen. ``inline_anhaenge`` ist das Logo der Signatur
+    „Verkauf“ (CLAUDE.md 5.9c, „Mail-Signaturen“): der Versand gibt es an
+    ``send_email``, die Vorschau setzt es als ``data:`` ein.
     """
     from services import email_service
-    from services.email_service import signatur
     from .helpers import load_templates_for_items
+    from .helpers.signaturen import signatur_fuer_mail
 
     customer_data = None
     if doc.get("customer_id"):
@@ -2499,12 +2502,13 @@ async def render_quote_email(db, doc: dict, language: str, message: str, *,
     if len(empfaenger) > 1:
         _, _, interne = await erlaubte_adressen(db)
 
+    signatur_html, inline_anhaenge = await signatur_fuer_mail(
+        db, belegart, current_user, language, company_settings=company_settings or {})
     html = email_service.generate_customer_email_html(
         belegart, customer_data, language=language, custom_message=message,
-        empfaenger=empfaenger, interne=interne,
-        signatur_html=signatur(current_user, company_settings),
+        empfaenger=empfaenger, interne=interne, signatur_html=signatur_html,
     )
-    return html, templates_map, customer_data
+    return html, templates_map, customer_data, inline_anhaenge
 
 
 @router.post("/sales-quotes/{quote_id}/email-preview")
@@ -2514,6 +2518,8 @@ async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(def
     Body: ``{"language": "de", "message": "...", "recipient_emails": [...]}`` –
     die Empfänger bestimmen die Anrede wie beim Versand (CLAUDE.md 5.9c).
     """
+    from services.email_service import vorschau_mit_logo
+
     db = get_db()
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
@@ -2521,12 +2527,14 @@ async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(def
 
     language = preview_data.get("language", "de")
     message = preview_data.get("message", "")
-    html, _, _ = await render_quote_email(
+    html, _, _, inline_anhaenge = await render_quote_email(
         db, quote, language, message, belegart="quote", current_user=current_user,
         empfaenger=vorschau_empfaenger(preview_data))
     return {
         "subject": preview_data.get("subject") or f"Angebot {quote.get('quote_number', '')}",
-        "html": html,
+        # Das Logo der Signatur als data:-URI - ein cid: kann der Browser
+        # nicht aufloesen (CLAUDE.md 5.9c). Nur in der Vorschau.
+        "html": vorschau_mit_logo(html, inline_anhaenge),
         # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
         "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
@@ -2571,7 +2579,7 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         pdf_service.set_company_info(company_settings)
 
     # E-Mail-HTML über denselben Helper wie die Vorschau
-    html_content, templates_map, customer_data = await render_quote_email(
+    html_content, templates_map, customer_data, inline_anhaenge = await render_quote_email(
         db, quote, language, message, belegart="quote", current_user=current_user,
         empfaenger=recipient_emails)
 
@@ -2607,14 +2615,17 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     if geprueft:
         attachments.append(geprueft)
     
-    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a). Das Logo der
+    # Signatur geht inline mit (cid:), nicht in `attachments` - es gehoert
+    # nicht ins Versandprotokoll (CLAUDE.md 5.9c).
     absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
         absender=absender,
         to=recipient_emails,
         subject=subject,
         html_content=html_content,
-        attachments=attachments
+        attachments=attachments,
+        inline_attachments=inline_anhaenge,
     )
 
     # Erst pruefen, dann den Status setzen (AUDIT.md #16): sonst meldet die
@@ -3326,6 +3337,8 @@ async def preview_order_confirmation_email(confirmation_id: str, preview_data: d
     Body: ``{"language", "message", "recipient_emails"}`` – die Empfänger
     bestimmen die Anrede wie beim Versand (CLAUDE.md 5.9c).
     """
+    from services.email_service import vorschau_mit_logo
+
     db = get_db()
     confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
     if not confirmation:
@@ -3333,13 +3346,13 @@ async def preview_order_confirmation_email(confirmation_id: str, preview_data: d
 
     language = preview_data.get("language", "de")
     message = preview_data.get("message", "")
-    html, _, _ = await render_quote_email(
+    html, _, _, inline_anhaenge = await render_quote_email(
         db, confirmation, language, message, belegart="confirmation",
         current_user=current_user, empfaenger=vorschau_empfaenger(preview_data))
     number = confirmation.get("confirmation_number", "")
     return {
         "subject": preview_data.get("subject") or f"Auftragsbestätigung {number}",
-        "html": html,
+        "html": vorschau_mit_logo(html, inline_anhaenge),
         # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
         "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
@@ -3377,7 +3390,7 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
         pdf_service.set_company_info(company_settings)
 
     # E-Mail-HTML über denselben Helper wie die Vorschau
-    html_content, templates_map, customer_data = await render_quote_email(
+    html_content, templates_map, customer_data, inline_anhaenge = await render_quote_email(
         db, confirmation, language, message, belegart="confirmation",
         current_user=current_user, empfaenger=recipient_emails)
 
@@ -3412,14 +3425,16 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     if geprueft:
         attachments.append(geprueft)
     
-    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a). Das Logo der
+    # Signatur inline (cid:), nicht in `attachments` (CLAUDE.md 5.9c).
     absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
         absender=absender,
         to=recipient_emails,
         subject=subject,
         html_content=html_content,
-        attachments=attachments
+        attachments=attachments,
+        inline_attachments=inline_anhaenge,
     )
 
     assert_mail_versendet(result, "Die Auftragsbestaetigung")

@@ -284,6 +284,15 @@ async def startup_event():
             "bereits Dubletten in der Sammlung - erst bereinigen, dann neu starten."
         ) from exc
 
+    # Je Mail-Signatur (einkauf, verkauf, buchhaltung) genau ein Dokument
+    # (CLAUDE.md 5.9c, „Mail-Signaturen“). Das erste Speichern legt es per
+    # Upsert an; zwei gleichzeitige erste Speichern legten ohne den Index zwei
+    # an. Bestehende Dubletten verhindern den Start nicht.
+    try:
+        await db.mail_signaturen.create_index("key", unique=True, name="mail_signatur_key")
+    except Exception as exc:
+        logger.warning(f"Index mail_signatur_key nicht angelegt: {exc}")
+
     # Versandprotokoll (AUDIT.md #7): gelesen wird es immer je Beleg, gesucht
     # wird darin nach Kunde, Lieferant und Absender. Kein Unique-Index - ein
     # Beleg darf mehrfach an dieselbe Adresse gehen, das ist keine Dublette,

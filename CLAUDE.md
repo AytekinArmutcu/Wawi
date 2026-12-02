@@ -4814,10 +4814,11 @@ von der Abweichungs-Mail nie gesetzt).
   `absender: {from, reply_to}`; `shared/EmailPreviewPanel` (Angebot, AB,
   Bestellung, Einkaufsanfrage, Rechnung) zeigt „Von: … · Antwort an: …“. Der
   Abweichungs-Dialog zeigt es noch nicht.
-- **Signaturen bleiben**, wie sie sind (Angebot/AB: Signatur des Nutzers;
-  Rechnung: Firmensignatur; Einkaufsanfrage/Bestellung: feste
-  Einkaufssignatur) – bei Einkauf und Rechnung liegen Absender (Mitarbeiter)
-  und Signatur (Abteilung/Firma) damit auseinander.
+- **Die Signatur hängt nicht am Absender**: unter jeder der fünf Belegmails
+  steht eine der drei pflegbaren Firmensignaturen (Einkauf, Verkauf,
+  Buchhaltung, §5.9c „Mail-Signaturen“), darüber je nach Einstellung der
+  persönliche Teil des Absenders. Absender (Mitarbeiter) und Firmenblock
+  (Abteilung/Firma) liegen damit bewusst auseinander.
 
 **Eigenes Postfach (SMTP)** (seit 2026-12-01, `services/smtp_versand.py`,
 `routes/helpers/postfach.py`, Endpunkte `/auth/smtp` in `routes/auth.py`).
@@ -5035,8 +5036,10 @@ fest und meldet jedes andere `"status": "sent"` unter `routes/`.
 
 Seit 2026-10-13 sind die Mails zu **Angebot**, **Auftragsbestätigung** und
 **Rechnung** reine Anschreiben, mit dem Betreiber abgestimmt. Alles
-Fachliche steht im angehängten PDF. Die Rechnung hat eigene Texte und
-unterschreibt mit der Firma statt mit dem Absender (unten, „Rechnung“).
+Fachliche steht im angehängten PDF. Die Rechnung hat eigene Texte (unten,
+„Rechnung“). Unterschrieben wird mit einer der drei Firmensignaturen (unten,
+„Mail-Signaturen“): Angebot und AB mit „Verkauf“, die Rechnung mit
+„Buchhaltung“.
 
 ```
 {Anrede},
@@ -5044,7 +5047,7 @@ unterschreibt mit der Firma statt mit dem Absender (unten, „Rechnung“).
 <Freitext aus dem Versand-Dialog, falls vorhanden>
 <Schlusssatz je Belegart>
 <Grußformel>
-<Signatur des Absenders>
+<Signatur: persönlicher Teil (je nach Einstellung) + Firmenblock mit Logo>
 ```
 
 - **Weggefallen:** der graue Kasten mit Nummer, Datum, Gültigkeit und
@@ -5106,23 +5109,25 @@ reine Funktion). Persönlich nur bei **genau einem** externen Empfänger:
   Muster“.
 - Beim Pseudonymisieren geht `salutation` mit (`loeschen.kunde_pseudonym`).
 
-**Signatur** (`email_service.signatur(user, company_settings)`):
+**Signatur:** die Firmensignatur „Verkauf“ (unten, „Mail-Signaturen“).
+Persönlicher Teil darüber aus dem Profil des Absenders:
 
 - `User.email_signature`, gesetzt nur vom Nutzer selbst über
   `PATCH /users/me` (Profilseite, Feld „E-Mail-Signatur“). Höchstens
   `auth.MAX_SIGNATUR` = 2000 Zeichen (sonst 422), außen bereinigt, leer oder
   `null` löscht sie. Nicht im Mitarbeiterformular und nicht in `UserUpdate`.
-- **Rückfall** ohne eigene Signatur: Vor- und Nachname des Absenders,
-  Firmenname, Telefon, E-Mail und Website aus den Firmendaten, je eine
-  Zeile, nur was gesetzt ist.
 - Wird **nicht übersetzt**. Jede Zeile escaped, Umbrüche als `<br>`
-  (`clean_text_block` für die eigene Signatur).
+  (`clean_text_block`).
+- `email_service.signatur(user, company_settings)` (eigene Signatur, sonst
+  Name + Firmenname/Telefon/E-Mail/Website) gilt nur noch, wenn die
+  Firmensignatur abgeschaltet ist.
 - Die Auskunft (§5.12) gibt sie mit dem Zugang heraus (`users` ganz, ohne
   Passwort); beim Pseudonymisieren geht sie (`loeschen.mitarbeiter_pseudonym`).
 
 **Vorschau = Versand.** `routes/sales.render_quote_email` bekommt `belegart`,
 `current_user` (Signatur) und `empfaenger` (Anrede), alle drei als
-Pflicht-Schlüsselwörter. Der Versand gibt `recipient_emails` weiter, die
+Pflicht-Schlüsselwörter, und liefert das Signatur-Logo als vierten Wert
+(Versand: `inline_attachments`, Vorschau: `data:`). Der Versand gibt `recipient_emails` weiter, die
 Vorschau (`POST /sales-quotes/{id}/email-preview`,
 `/order-confirmations/{id}/email-preview`) nimmt dafür `recipient_emails`
 (Liste) im Rumpf, ungeprüft und ohne Pflicht — sie verschickt nichts. Der
@@ -5147,7 +5152,7 @@ Anbei erhalten Sie Ihre Rechnung {Rechnungsnummer} vom {Datum}.
 <Freitext aus dem Dialog, falls vorhanden>
 Bei Rückfragen stehen wir Ihnen gerne unter {Rechnungsmail} oder unter {Telefon} zur Verfügung.
 Mit freundlichen Grüßen
-<Firmenname / Straße / PLZ Ort>
+<Signatur „Buchhaltung“: Firmenblock mit Logo, ohne Person (Vorgabe)>
 ```
 
 | Platzhalter | Quelle (`email_service.rechnungsfelder`) |
@@ -5163,9 +5168,10 @@ Mit freundlichen Grüßen
   steht nur der andere da, ohne „oder“; fehlen beide, entfällt der Satz.
 - Jeder Platzhalter wird escaped (`_e`); die Vorlage selbst ist Text. Ein
   fehlender Platzhalter bleibt leer statt eines Fehlers.
-- **Die Signatur ist die Firma** (`email_service.firmensignatur`):
-  Firmenname, Straße, PLZ und Ort, nur gesetzte Zeilen, escaped, `<br>`.
-  Keine persönliche Signatur, kein farbiger Kopf.
+- **Die Signatur ist die Firma**: die Firmensignatur „Buchhaltung“ (unten,
+  „Mail-Signaturen“), in der Vorgabe ohne persönlichen Teil. Bis 2026-12-02
+  standen hier Firmenname, Straße, PLZ und Ort als Textzeilen
+  (`email_service.firmensignatur`, entfallen).
 - **Anrede** wie oben über `anrede()`; der Dialog hat nur einen Empfänger,
   `interne` greift erst bei mehreren.
 - **Sprache nur im Mailtext.** Der Versand nimmt `language` (Vorgabe „de“),
@@ -5185,15 +5191,15 @@ Mit freundlichen Grüßen
   `None`. Beide stehen **nicht** in `oeffentlich.OEFFENTLICHE_FELDER`, also
   nicht im Impressum.
 - Tests: `tests/test_kundenmail.py` (Teil 3 und 4: Texte, Datum, Rückfrage,
-  Rückfälle, Firmen-Signatur, Escaping, Vorschau über die API),
+  Rückfälle, Signatur „Buchhaltung“, Escaping, Vorschau über die API),
   `tests/test_rechnungs_mail_escaped.py` (Escaping über den gemeinsamen Weg,
   der Sucher über alle Versender und dass `routes/invoices.py` keine eigene
   Vorlage mehr baut), `accounting/modals/EmailModal.test.jsx`.
 
 **Einkaufsanfrage und Bestellung** (seit 2026-10-13, mit dem Betreiber
 abgestimmt): eigene Texte in DE/EN/TR, eine persönliche Anrede aus den
-Ansprechpartnern des Lieferanten und die Signatur der Einkaufsabteilung mit
-Logo.
+Ansprechpartnern des Lieferanten und die Firmensignatur „Einkauf“ mit Logo
+(unten, „Mail-Signaturen“).
 
 ```
 {Anrede}
@@ -5202,7 +5208,8 @@ Logo.
 <Freitext aus dem Versand-Dialog, falls vorhanden>
 <Schluss>
 <Gruß>
-<Signatur der Einkaufsabteilung (Tabelle mit Logo)>
+<Signatur „Einkauf“: persönlicher Teil + Firmenblock (Tabelle mit Logo)>
+
 ```
 
 | | Einkaufsanfrage | Bestellung |
@@ -5296,26 +5303,17 @@ Adresse an genau einem Ansprechpartner, gilt er (wie beim Kunden).
   `ContactPerson.salutation`. Beim Pseudonymisieren gehen die Ansprechpartner
   ganz (`loeschen.lieferant_pseudonym`, `contacts: []`) und mit ihnen die Anrede.
 
-**Signatur mit Inline-Logo.**
-
-- `backend/services/templates/signaturen/einkauf.html` (Tabelle, Rumpf ohne
-  `<html>`) und `einkauf-logo.png`. `email_service.einkaufssignatur()` liest
-  die Vorlage einmal (`lru_cache`) und hängt sie **unescaped** an: eine
-  Firmenvorlage aus dem Repo, kein Nutzertext. Sprachunabhängig, gilt nur für
-  Einkaufsanfrage und Bestellung.
-- Das Logo steht dort als `<img src="cid:einkauf-logo">` und geht als
-  **Inline-Anhang** mit: `send_email(…, inline_attachments=[einkauf_logo_anhang()])`
-  (`content_id` laut Resend-SDK 2.19, `content_type: image/png`). Resend
-  bekommt beide Listen als `attachments`; der Aufrufer schreibt nur
-  `attachments` ins Versandprotokoll – **das Logo zählt nicht als Anhang**.
-- **Vorschau:** `vorschau_mit_logo` ersetzt `cid:einkauf-logo` durch
-  `data:image/png;base64,…` – nur in der Vorschau-Antwort, ein `cid:` kann
-  der Browser nicht auflösen. DOMPurify lässt `data:` an `<img>` stehen, die
-  CSP erlaubt `img-src data:` (Caddyfile, nginx, Backend).
+**Signatur mit Inline-Logo:** die Firmensignatur „Einkauf“ (unten,
+„Mail-Signaturen“). Bis 2026-12-02 eine feste Vorlage im Repo
+(`templates/signaturen/einkauf.html`, entfallen); ihre Werte sind heute die
+Vorgaben der Signatur „Einkauf“, das Logo `einkauf-logo.png` deren
+Logo-Rückfall.
 
 **Vorschau = Versand.** `routes/purchase.render_purchase_order_email` und
-`render_purchase_inquiry_email` nehmen `empfaenger` als Pflicht-Schlüsselwort;
-Versand und Vorschau rendern darüber. Die Vorschau-Rümpfe nehmen
+`render_purchase_inquiry_email` nehmen `empfaenger` und `current_user` (für
+den persönlichen Teil der Signatur) als Pflicht-Schlüsselwörter und liefern
+das Signatur-Logo als letzten Wert mit; Versand und Vorschau rendern darüber.
+Die Vorschau-Rümpfe nehmen
 `recipient_emails` (`versand.vorschau_empfaenger`, ohne Pflicht, ungeprüft;
 dieselbe Funktion nutzt jetzt auch `sales.py`). Die Anfrage-Vorschau nimmt
 dazu `message`, `filter_supplier_id`, `selected_item_ids`, `rpt_selections`
@@ -5332,7 +5330,90 @@ Versand in-process mit `send_email` als Attrappe samt Protokoll ohne Logo),
 `tests/test_mail_stammdaten_escaped.py`, `PurchaseInquiryEmailModal.test.jsx`,
 `purchase-order-detail/EmailModal.test.jsx`, `utils/mailPreview.test.js`.
 
+**Mail-Signaturen** (seit 2026-12-02; `services/mail_signatur.py` rendert
+ohne Datenbank, `routes/helpers/signaturen.signatur_fuer_mail` lädt
+Dokument, Firmendaten und Nutzer; Eingabe `models/mail_signatur.py`). Die
+eine Stelle für die Signatur aller fünf Belegmails; die Abweichungs-Mail
+(§5.5) und alle PDFs sind nicht betroffen.
+
+| Signatur (`key`) | Belege | Vorgabe ohne Dokument |
+|---|---|---|
+| `einkauf` | Einkaufsanfrage, Bestellung | aktiv, mit Person; Firma, Telefon, E-Mail, Website, Anschrift und Abteilung (de „Einkaufsabteilung“, en „Purchasing department“, tr „Satın alma departmanı“) aus der früheren festen Vorlage; Logo-Rückfall `templates/signaturen/einkauf-logo.png` |
+| `verkauf` | Angebot, AB | aktiv, mit Person; Felder leer = Firmendaten; Logo-Rückfall Firmenlogo |
+| `buchhaltung` | Rechnung | aktiv, **ohne** Person; sonst wie `verkauf` |
+
+- **Sammlung `mail_signaturen`**, ein Dokument je `key` (Unique-Index
+  `mail_signatur_key`, `server.py`), eigenes `id`. Felder: `aktiv`,
+  `mit_person`, `bezeichnung: {de, en, tr}`, `firma`, `telefon`, `email`,
+  `website`, `anschrift`, `zusatz`, `logo_data`, `updated_at` – **kein**
+  `updated_by`, die Sammlung bleibt ohne Personenbezug. Es wird nichts
+  geseedet: ein fehlendes Dokument (oder Feld) gilt als Vorgabe
+  (`mail_signatur.VORGABEN`/`eintrag`), das erste `PUT` legt es an. Überlebt
+  den DB-Reset wie die Firmendaten.
+- **Regel** (`mail_signatur.signatur_html(art, eintrag=…, firma=…, nutzer=…,
+  sprache=…) → (html, inline_anhaenge)`):
+  - `aktiv` → [persönlicher Teil, wenn `mit_person`] + Firmenblock;
+  - nicht `aktiv` → nur `email_service.signatur(nutzer, firmendaten)` wie
+    vor 2026-12-02 (eigene Signatur oder Name + Firmenname/Telefon/E-Mail/
+    Website) – eine Mail ohne jede Signatur gibt es nicht.
+- **Persönlicher Teil** bei aktivem Block: `User.email_signature`
+  (`clean_text_block`), sonst Vor- und Nachname, `job_title` und `phone` des
+  Absenders, nur gesetzte Zeilen. Firmenangaben stehen dann nur im Block.
+- **Firmenblock:** Tabelle 480 px, Logo links (78 px breit, `height:auto`),
+  Trennstrich `#ddaec1`, rechts Bezeichnung (fett, 18 px), Firma (grau),
+  Telefon/E-Mail/Website, Anschrift; `zusatz` (mehrzeilig) unter dem Block.
+  Ohne Bezeichnung rückt die Firma in die Titelzeile, ohne Logo fällt die
+  Bildspalte samt Strich weg, ohne Text und Logo gibt es keinen Block.
+  - Leere Felder = Firmendaten, beim Rendern aufgelöst, nie gespeichert:
+    `company_name`, `phone`, `email`, `website`, Anschrift „Straße, PLZ Ort“.
+  - Bezeichnung in der Mailsprache, sonst Deutsch, sonst keine.
+  - **Jeder Wert escaped.** Links: `tel:` nur aus Ziffern und führendem `+`,
+    `mailto:` nur für eine Adresse nach `absender.gueltige_adresse`, Website
+    nur als `http(s)`-Link für einen sauberen Host mit Pfad (ohne Schema
+    `https://`). Sonst Text in einem `span`, nie `javascript:`/`data:`.
+- **Logo:** eigenes `logo_data` → (nur `einkauf`) mitgeliefertes PNG →
+  Firmenlogo, nur wenn PNG/JPEG/GIF bis 500 KB → keins. `logo_url` wird nie
+  verwendet (kein Abruf fremder Adressen). Im HTML `cid:signatur-logo-<key>`,
+  dazu ein Inline-Anhang `{filename, content (Base64), content_type,
+  content_id}` an `send_email(inline_attachments=…)` – für Resend **und**
+  SMTP. **Nie im Versandprotokoll**, es ist kein gewählter Anhang.
+- **Vorschau:** `email_service.vorschau_mit_logo(html, inline_anhaenge)`
+  ersetzt jedes `cid:` der Anhänge durch `data:<typ>;base64,…` – nur in der
+  Vorschau-Antwort. DOMPurify lässt `data:` an `<img>` stehen, die CSP
+  erlaubt `img-src data:`.
+- **Einbau:** `render_quote_email`, `render_invoice_email`,
+  `render_purchase_order_email` und `render_purchase_inquiry_email` holen die
+  Signatur über `signatur_fuer_mail(db, belegart, current_user, sprache)` in
+  der Mailsprache; Versand und Vorschau gehen denselben Weg. Die Signatur ist
+  ein Block und steht ungeklammert (kein `<p>`) am Ende der Mail.
+- **Logo-Prüfung** (`models/settings.pruefe_signatur_logo`): nur
+  `data:image/png|jpeg|gif;base64` (kein SVG, kein WebP – viele
+  Mailprogramme zeigen sie nicht), höchstens `MAX_SIGNATUR_LOGO_BYTES` =
+  500 KB, die ersten Bytes passen zum Typ. `logo_data` steht in
+  `strenges_json.DATEI_FELDER`; die 4-MB-Grenze im Caddyfile reicht.
+
+**API** (`routes/settings.py`, Modul-Wächter `settings`):
+
+| Endpunkt | Recht | Rumpf / Antwort |
+|---|---|---|
+| `GET /api/mail-signatures` | `can_view_settings` | Liste der drei, je `{key, titel, belege, aktiv, mit_person, bezeichnung:{de,en,tr}, firma, telefon, email, website, anschrift, zusatz, logo_data, logo_quelle, vorgaben, updated_at}`; `logo_data` nur das eigene, `logo_quelle` `eigen`/`vorgabe`/`firma`/`kein`, `vorgaben` = Firmendaten für leere Felder |
+| `PUT /api/mail-signatures/{key}` | nur **Admin** (wie `PUT /company-settings`), sonst 403 | dieselben Felder, alle optional; weggelassen = unverändert, die Bezeichnung je genannter Sprache, `logo_data: null`/`""` entfernt das eigene Logo; Antwort wie ein Listeneintrag |
+| `POST /api/mail-signatures/{key}/preview` | `can_edit_settings` | ungespeicherter Stand wie beim `PUT` plus `language` (`de`/`en`/`tr`); Antwort `{html}`: kleines HTML-Dokument mit Grußzeile und Signatur, Logo als `data:`, persönlicher Teil mit dem aufrufenden Nutzer; schreibt nichts |
+
+- Unbekannter `key` → 404. Längen (422): Bezeichnung je 120, Firma 200,
+  Telefon 60, E-Mail 320 (und gültig oder leer), Website 200, Anschrift 300,
+  Zusatz 1000; keine Steuer- oder unsichtbaren Zeichen, im Zusatz nur der
+  Zeilenumbruch. Unbekannte Schlüssel im Rumpf werden ignoriert.
+- Frontend (Einstellungen) folgt im selben PR.
+- Tests: `tests/test_mail_signaturen.py` (Regel, Vorgaben, Rückfälle,
+  Logo-Kette, Links, Escaping, Eingabe; API mit Sicherung und Wiederherstellung
+  der Sammlung, Rechte, Vorschauen aller fünf Belege),
+  `tests/test_mail_stammdaten_escaped.py` (jedes Signaturfeld mit Markup),
+  `tests/test_kundenmail.py`, `tests/test_lieferantenmail.py`,
+  `tests/test_rechnungs_mail_escaped.py`.
+
 ---
+
 
 ### 5.10 Belegübersichten: Seitengrenze und Filter
 
@@ -6500,7 +6581,10 @@ Felder, Weg durch die API mit PDF-Text über PyPDF2),
 `product_templates` ·
 `product_template_versions` · `field_library` · `product_settings` ·
 `company_settings` · `business_rules` · `note_templates` · `email_attachments` ·
+`mail_signaturen` (drei Firmensignaturen der Belegmails, §5.9c; ohne
+Personenbezug, überlebt den Reset) ·
 `transport_providers` · `customer_history` ·
+
 Ordner: `sales_folders`, `quote_folders`, `confirmation_folders`, `purchase_folders`, `order_folders`
 
 Ordner sind **user-privat**, sofern nicht `is_public: true`. Umbenennen und

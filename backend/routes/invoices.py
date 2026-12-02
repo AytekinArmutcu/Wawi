@@ -3499,23 +3499,29 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
 # INVOICE EMAIL SEND
 # ============================================================================
 
-async def render_invoice_email(db, invoice: dict, language: str, message, empfaenger=()):
+async def render_invoice_email(db, invoice: dict, language: str, message, empfaenger=(), *,
+                               current_user):
     """E-Mail-HTML der Rechnung, fuer **Versand und Vorschau** (CLAUDE.md 5.9c).
 
     Ein reines Anschreiben wie bei Angebot und AB: Anrede (``anrede``, mit
     ``interne`` bei mehr als einem Empfaenger), Dank fuer die Bestellung beim
     Markennamen, Rechnungsnummer und -datum, Freitext, Rueckfrage-Satz mit
-    Rechnungsmail und Telefon, Grussformel und die **Firma** als Signatur -
-    nicht der Absender. Jeder eingesetzte Wert ist escaped (AUDIT.md #65),
-    das baut `email_service.generate_customer_email_html`.
+    Rechnungsmail und Telefon, Grussformel und die Signatur „Buchhaltung“
+    (CLAUDE.md 5.9c, „Mail-Signaturen“; ``current_user`` nur, wenn sie den
+    persoenlichen Teil zeigt oder abgeschaltet ist). Jeder eingesetzte Wert
+    ist escaped (AUDIT.md #65), das baut
+    `email_service.generate_customer_email_html`.
 
     Die Sprache wirkt nur auf den Mailtext: das Rechnungs-PDF kennt keine
     (`pdf_service.generate_invoice_html`) und bleibt deutsch.
 
-    Liefert ``(html, customer_data)``.
+    Liefert ``(html, customer_data, inline_anhaenge)``; ``inline_anhaenge``
+    ist das Logo der Signatur (Versand: an ``send_email``, Vorschau: als
+    ``data:`` eingesetzt).
     """
     from services import email_service
-    from services.email_service import firmensignatur, rechnungsfelder
+    from services.email_service import rechnungsfelder
+    from .helpers.signaturen import signatur_fuer_mail
 
     customer_data = None
     if invoice.get("customer_id"):
@@ -3527,13 +3533,15 @@ async def render_invoice_email(db, invoice: dict, language: str, message, empfae
     if len(empfaenger) > 1:
         _, _, interne = await erlaubte_adressen(db)
 
+    signatur_html, inline_anhaenge = await signatur_fuer_mail(
+        db, "invoice", current_user, language, company_settings=company_settings)
     html = email_service.generate_customer_email_html(
         "invoice", customer_data, language=language, custom_message=message,
         empfaenger=empfaenger, interne=interne,
         felder=rechnungsfelder(invoice, company_settings, language),
-        signatur_html=firmensignatur(company_settings),
+        signatur_html=signatur_html,
     )
-    return html, customer_data
+    return html, customer_data, inline_anhaenge
 
 
 @router.post("/invoices/{invoice_id}/email-preview")
@@ -3544,6 +3552,8 @@ async def preview_invoice_email(invoice_id: str, preview_data: dict = Body(defau
     bestimmen die Anrede wie beim Versand, sind aber keine Pflicht und werden
     nicht geprueft: die Vorschau verschickt nichts.
     """
+    from services.email_service import vorschau_mit_logo
+
     db = get_db()
     invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
     if not invoice:
@@ -3557,12 +3567,14 @@ async def preview_invoice_email(invoice_id: str, preview_data: dict = Body(defau
     empfaenger = [a.strip() for a in roh if isinstance(a, str) and a.strip()]
 
     language = preview_data.get("language") or "de"
-    html, _ = await render_invoice_email(
-        db, invoice, language, preview_data.get("message", ""), empfaenger)
+    html, _, inline_anhaenge = await render_invoice_email(
+        db, invoice, language, preview_data.get("message", ""), empfaenger,
+        current_user=current_user)
     number = invoice.get("invoice_number", "")
     return {
         "subject": preview_data.get("subject") or f"Rechnung {number}",
-        "html": html,
+        # Das Logo der Signatur als data:-URI (CLAUDE.md 5.9c). Nur in der Vorschau.
+        "html": vorschau_mit_logo(html, inline_anhaenge),
         # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
         "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
@@ -3596,8 +3608,9 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     language = email_data.get("language") or "de"
 
     # E-Mail-HTML ueber denselben Renderer wie die Vorschau.
-    email_html, customer_data = await render_invoice_email(
-        db, invoice, language, email_data.get("message", ""), [recipient_email])
+    email_html, customer_data, inline_anhaenge = await render_invoice_email(
+        db, invoice, language, email_data.get("message", ""), [recipient_email],
+        current_user=current_user)
 
     company_settings, cliche_multipliers = await _prepare_pdf_service(db, invoice.get('items'))
 
@@ -3630,14 +3643,16 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     if geprueft:
         attachments.append(geprueft)
 
-    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a). Das Logo der
+    # Signatur inline (cid:), nicht in `attachments` (CLAUDE.md 5.9c).
     absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
         absender=absender,
         to=recipient_email,
         subject=subject,
         html_content=email_html,
-        attachments=attachments
+        attachments=attachments,
+        inline_attachments=inline_anhaenge,
     )
 
     # Der teuerste Fall des Befunds: die Rechnung galt als versendet, obwohl
