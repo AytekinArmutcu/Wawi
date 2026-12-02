@@ -5531,6 +5531,23 @@ Lieferanten.
 | `PATCH /api/users/me` | angemeldet | zusätzlich `email_signature_html` (Text oder `null`/leer = löschen; 422 über 20.000 Zeichen) und `email_signature_modus` (`text`/`html`, `null`/leer = `text`). Schalter aus: `modus: "html"` oder nicht-leeres HTML → **409** „Eigene HTML-Signaturen sind nicht freigegeben – bitte den Administrator fragen.“ Antwort `ProfilAntwort`: der Zugang samt `email_signature_html`, `email_signature_modus`, `signatur_html_erlaubt` und `email_signature_html_entfernt` (nur mit `email_signature_html` im Rumpf, sonst `null`) |
 | `GET /api/users/{id}` | Admin oder selbst | `ProfilAntwort`; `signatur_html_erlaubt` nur für den eigenen Zugang, sonst `null` |
 
+- Frontend: Reiter „Signaturen“ mit Umschalter „Gestaltung“ (Felder / Eigenes HTML)
+  in `settings/mail-signaturen/SignaturFormular.jsx`; im HTML-Modus Textarea,
+  Platzhalter-Liste (Klick fügt an der Cursorposition ein, `{{logo}}` als
+  `<img src="{{logo}}">`) und Hinweis „Beim Bereinigen entfernt“ aus
+  `settings/mail-signaturen/HtmlSignaturFeld.jsx` (auch fürs Profil); die
+  Felder bleiben eingeklappt als „Werte für die Platzhalter“. Nach dem
+  Speichern steht das bereinigte HTML aus der Antwort in der Textarea; die
+  Meldung des Speicherns bleibt bis zur nächsten Änderung. Schalter für
+  Mitarbeiter-HTML `settings/mail-signaturen/SignaturOptionen.jsx` (speichert
+  sofort, springt bei Fehler zurück, nur Admin). Profil:
+  `settings/ProfilSignatur.jsx` (`useProfilSignatur`): Umschalter Text/HTML
+  nur mit `signatur_html_erlaubt`, Modus und HTML gehen nur dann in den
+  PATCH; Vorschau des **gespeicherten** Stands über
+  `POST /mail-signatures/verkauf/preview` nur für Admins bzw. mit
+  `can_edit_settings` (die Vorschau ist ein POST im Modul `settings`), sonst
+  ein Hinweis. Tests `settings/MailSignaturenPage.test.jsx`,
+  `settings/ProfilePage.test.jsx`.
 - Tests: `tests/test_signatur_html.py` (XSS-Sammlung durch Speichern und
   Rendern, Generator-Signatur, Bericht, Platzhalter samt bösartiger Werte,
   `{{logo}}` mit/ohne Logo, Regel, Profil-HTML mit/ohne Schalter, API samt
