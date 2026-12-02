@@ -10,8 +10,9 @@ import SignaturVorschau from './mail-signaturen/SignaturVorschau';
  * Einstellungen → E-Mail-Signaturen (CLAUDE.md §5.9c, „Mail-Signaturen“).
  * Dünne Shell: Zustand im Hook, Darstellung in den Sub-Komponenten.
  * Speichern darf nur ein Admin (wie die Firmendaten); der Server prüft das.
+ * `eingebettet`: als Reiter in Einstellungen → E-Mail, ohne eigene Überschrift.
  */
-const MailSignaturenPage = ({ apiClient, user }) => {
+const MailSignaturenPage = ({ apiClient, user, eingebettet = false }) => {
   const nutzer = user || angemeldeterNutzer();
   const istAdmin = nutzer?.role === 'admin';
   const s = useMailSignaturen({ apiClient, istAdmin });
@@ -19,7 +20,7 @@ const MailSignaturenPage = ({ apiClient, user }) => {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">E-Mail-Signaturen</h1>
+        {eingebettet ? null : <h1 className="text-2xl font-bold text-gray-900">E-Mail-Signaturen</h1>}
         <p className="text-gray-600">
           Der Firmenblock unter Ihren Mails – je Abteilung einmal gepflegt. Leere Felder übernehmen die Firmendaten.
         </p>

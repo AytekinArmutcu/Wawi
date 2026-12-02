@@ -5,7 +5,8 @@ import { useToast } from '../../hooks/use-toast';
 import { Plus, Trash2, FileText, Upload, Download, X, Edit, Save } from 'lucide-react';
 
 import { useConfirm } from '../../hooks/useConfirm';
-const EmailAttachmentsPage = ({ apiClient }) => {
+// `eingebettet`: als Reiter in Einstellungen → E-Mail, ohne eigene Überschrift.
+const EmailAttachmentsPage = ({ apiClient, eingebettet = false }) => {
   const { toast } = useToast();
   const confirm = useConfirm();
   const fileInputRef = useRef(null);
@@ -204,8 +205,8 @@ const EmailAttachmentsPage = ({ apiClient }) => {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">E-Mail-Anlagen</h1>
-          <p className="text-gray-600 mt-1">
+          {eingebettet ? null : <h1 className="text-2xl font-bold">E-Mail-Anlagen</h1>}
+          <p className={eingebettet ? 'text-gray-600' : 'text-gray-600 mt-1'}>
             Verwalten Sie feste Anlagen wie AGB, DSGVO oder andere Dokumente, die Sie an E-Mails anhängen können.
           </p>
         </div>

@@ -5404,11 +5404,17 @@ eine Stelle für die Signatur aller fünf Belegmails; die Abweichungs-Mail
   Telefon 60, E-Mail 320 (und gültig oder leer), Website 200, Anschrift 300,
   Zusatz 1000; keine Steuer- oder unsichtbaren Zeichen, im Zusatz nur der
   Zeilenumbruch. Unbekannte Schlüssel im Rumpf werden ignoriert.
-- Frontend: Einstellungen → E-Mail-Signaturen (`/settings/mail-signatures`,
-  Modul `settings` wie „Unternehmen“), Shell `settings/MailSignaturenPage.js`,
+- Frontend: Einstellungen → E-Mail → Signaturen (`/settings/email?tab=signaturen`,
+  Modul `settings` wie „Unternehmen“). Die Seite `settings/EmailEinstellungenPage.js`
+  trägt die Reiter „Anlagen“ und „Signaturen“; ein besuchter Reiter bleibt
+  eingehängt (nur `hidden`), damit ungespeicherte Änderungen den Wechsel
+  überleben. Die alten Adressen `/settings/email-attachments` und
+  `/settings/mail-signatures` leiten um. Signaturen: Shell
+  `settings/MailSignaturenPage.js` (mit `eingebettet` ohne eigene Überschrift),
   Hook und Teile in `settings/mail-signaturen/`; `logo_data` geht nur bei
   geändertem Logo mit, Vorschau entprellt im `<iframe sandbox>`, Speichern
-  nur für Admins. Test `settings/MailSignaturenPage.test.jsx`.
+  nur für Admins. Tests `settings/MailSignaturenPage.test.jsx`,
+  `settings/EmailEinstellungenPage.test.jsx`.
 - Tests: `tests/test_mail_signaturen.py` (Regel, Vorgaben, Rückfälle,
   Logo-Kette, Links, Escaping, Eingabe; API mit Sicherung und Wiederherstellung
   der Sammlung, Rechte, Vorschauen aller fünf Belege),
@@ -7503,7 +7509,7 @@ Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
 - Buchhaltung: Ausgangsrechnungen · Eingangsrechnungen · Rechnungskorrekturen · Mahnwesen · DATEV-Export
 - Geschäftsregeln: Preiskalkulation · Gewichtsberechnung · Einkauf · Transport · Einheiten ·
   Nummernkreise · DATEV
-- Einstellungen: Profil · Unternehmen · Produkt · E-Mail-Anlagen · E-Mail-Signaturen · Geschäftsregeln ·
+- Einstellungen: Profil · Unternehmen · Produkt · E-Mail (Anlagen · Signaturen) · Geschäftsregeln ·
   Mitarbeiter* · Datenbank* · Produkt-Templates* (*= admin-only)
 
 **Markenfarbe:** `#86154B` (Bordeaux/Violett) — für aktive Nav-Zustände und Akzente.

@@ -268,3 +268,19 @@ describe('MailSignaturenPage – Vorschau', () => {
     expect(TOAST).not.toHaveBeenCalled();
   });
 });
+
+// Als Reiter in Einstellungen → E-Mail (`eingebettet`): ohne eigene
+// Überschrift, der erklärende Satz bleibt.
+describe('MailSignaturenPage – eingebettet', () => {
+  it('ohne `eingebettet` mit Überschrift', async () => {
+    await zeigen();
+    expect(screen.getByRole('heading', { level: 1, name: 'E-Mail-Signaturen' })).toBeInTheDocument();
+  });
+
+  it('mit `eingebettet` ohne <h1>, der Satz bleibt', async () => {
+    render(<MailSignaturenPage apiClient={apiAttrappe()} user={ADMIN} eingebettet />);
+    await waitFor(() => expect(screen.getByTestId('signatur-karte-einkauf')).toBeInTheDocument());
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(screen.getByText(/Der Firmenblock unter Ihren Mails/)).toBeInTheDocument();
+  });
+});
