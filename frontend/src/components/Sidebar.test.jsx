@@ -86,3 +86,26 @@ describe('Sidebar – Firmenkopf', () => {
     expect(screen.getByTestId('sidebar-firmenlogo').tagName.toLowerCase()).toBe('svg');
   });
 });
+
+// Einstellungen → E-Mail-Signaturen (CLAUDE.md §5.9c): direkt nach den
+// E-Mail-Anlagen, sichtbar wie „Unternehmen“ (die Route prüft das Modul).
+describe('Sidebar – Einstellungen', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('„E-Mail-Signaturen“ steht direkt nach „E-Mail-Anlagen“', async () => {
+    vi.resetModules();
+    const apiClient = (await import('../utils/apiClient')).default;
+    apiClient.get.mockResolvedValue({ data: {} });
+    const Sidebar = (await import('./Sidebar')).default;
+    const mitarbeiter = { id: 'm1', role: 'employee', permissions: {} };
+    render(
+      <MemoryRouter initialEntries={['/settings/profile']}>
+        <Sidebar user={mitarbeiter} onLogout={() => {}} />
+      </MemoryRouter>,
+    );
+    const link = await screen.findByRole('link', { name: 'E-Mail-Signaturen' });
+    expect(link).toHaveAttribute('href', '/settings/mail-signatures');
+    const namen = screen.getAllByRole('link').map((a) => a.textContent.trim());
+    expect(namen[namen.indexOf('E-Mail-Anlagen') + 1]).toBe('E-Mail-Signaturen');
+  });
+});

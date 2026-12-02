@@ -28,6 +28,7 @@ import ProfilePage from './components/settings/ProfilePage';
 import ProductSettingsPage from './components/settings/ProductSettingsPage';
 import ProductTemplatesPage from './components/settings/ProductTemplatesPage';
 import EmailAttachmentsPage from './components/settings/EmailAttachmentsPage';
+import MailSignaturenPage from './components/settings/MailSignaturenPage';
 import BusinessRulesPage from './components/settings/BusinessRulesPage';
 import DatabaseSettingsPage from './components/settings/DatabaseSettingsPage';
 
@@ -425,6 +426,13 @@ function App() {
                 <AppLayout user={user} onLogout={handleLogout}>
                   <ProtectedRoute requiredModule="settings" user={user} hasPermission={hasPermission} canViewModule={canViewModule}>
                     <EmailAttachmentsPage apiClient={apiClient} />
+                  </ProtectedRoute>
+                </AppLayout>
+              } />
+              <Route path="/settings/mail-signatures" element={
+                <AppLayout user={user} onLogout={handleLogout}>
+                  <ProtectedRoute requiredModule="settings" user={user} hasPermission={hasPermission} canViewModule={canViewModule}>
+                    <MailSignaturenPage apiClient={apiClient} user={user} />
                   </ProtectedRoute>
                 </AppLayout>
               } />

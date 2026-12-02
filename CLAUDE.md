@@ -5404,7 +5404,11 @@ eine Stelle für die Signatur aller fünf Belegmails; die Abweichungs-Mail
   Telefon 60, E-Mail 320 (und gültig oder leer), Website 200, Anschrift 300,
   Zusatz 1000; keine Steuer- oder unsichtbaren Zeichen, im Zusatz nur der
   Zeilenumbruch. Unbekannte Schlüssel im Rumpf werden ignoriert.
-- Frontend (Einstellungen) folgt im selben PR.
+- Frontend: Einstellungen → E-Mail-Signaturen (`/settings/mail-signatures`,
+  Modul `settings` wie „Unternehmen“), Shell `settings/MailSignaturenPage.js`,
+  Hook und Teile in `settings/mail-signaturen/`; `logo_data` geht nur bei
+  geändertem Logo mit, Vorschau entprellt im `<iframe sandbox>`, Speichern
+  nur für Admins. Test `settings/MailSignaturenPage.test.jsx`.
 - Tests: `tests/test_mail_signaturen.py` (Regel, Vorgaben, Rückfälle,
   Logo-Kette, Links, Escaping, Eingabe; API mit Sicherung und Wiederherstellung
   der Sammlung, Rechte, Vorschauen aller fünf Belege),
@@ -7499,7 +7503,7 @@ Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
 - Buchhaltung: Ausgangsrechnungen · Eingangsrechnungen · Rechnungskorrekturen · Mahnwesen · DATEV-Export
 - Geschäftsregeln: Preiskalkulation · Gewichtsberechnung · Einkauf · Transport · Einheiten ·
   Nummernkreise · DATEV
-- Einstellungen: Profil · Unternehmen · Produkt · E-Mail-Anlagen · Geschäftsregeln ·
+- Einstellungen: Profil · Unternehmen · Produkt · E-Mail-Anlagen · E-Mail-Signaturen · Geschäftsregeln ·
   Mitarbeiter* · Datenbank* · Produkt-Templates* (*= admin-only)
 
 **Markenfarbe:** `#86154B` (Bordeaux/Violett) — für aktive Nav-Zustände und Akzente.

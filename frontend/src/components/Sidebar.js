@@ -120,6 +120,7 @@ const Sidebar = ({ user, onLogout }) => {
         { name: 'Unternehmen', href: '/settings/company' },
         { name: 'Produkt', href: '/settings/product' },
         { name: 'E-Mail-Anlagen', href: '/settings/email-attachments' },
+        { name: 'E-Mail-Signaturen', href: '/settings/mail-signatures' },
         // Admin-only wie im Backend (AUDIT.md #11): daran haengen Nummernkreise,
         // DATEV-Konten und die Gewichtsformel.
         { name: 'Geschäftsregeln', href: '/settings/business-rules', adminOnly: true },
