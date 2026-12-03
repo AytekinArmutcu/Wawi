@@ -36,6 +36,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 OHNE_ID_INDEX = {
     "company_settings",   # ein Dokument
     "product_settings",   # ein Dokument
+    "demo_seed",          # ein Dokument (Marke des Demobestands, CLAUDE.md 5.16)
     "product_templates", "field_library", "note_templates", "email_attachments",
     # Ordner: je Nutzer eine Handvoll
     "sales_folders", "quote_folders", "confirmation_folders", "purchase_folders",

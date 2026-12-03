@@ -79,6 +79,9 @@ services:
       # Make.com-Webhooks: ohne sie melden Transport- und Preiskalkulation 503.
       - MAKE_TRANSPORT_WEBHOOK_URL=${MAKE_TRANSPORT_WEBHOOK_URL:-}
       - MAKE_PRICECALC_WEBHOOK_URL=${MAKE_PRICECALC_WEBHOOK_URL:-}
+      # Passwort der vier Demo-Zugaenge beim DB-Reset mit Demobestand
+      # (CLAUDE.md 5.16). Leer: die Zugaenge werden angelegt und deaktiviert.
+      - DEMO_PASSWORD=${DEMO_PASSWORD:-}
       # Der Dev-Stack verschickt keine echte Post (AUDIT.md #71). Ohne diese
       # beiden Zeilen kam der Resend-Schluessel aus der gemounteten
       # backend/.env: server.py laedt sie mit override=False, und alles, was
