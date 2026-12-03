@@ -139,6 +139,9 @@ OHNE_PERSONENBEZUG = {
     "note_templates", "number_counters", "product_settings",
     "product_template_versions", "stock_articles",
     "transport_providers",
+    # Die Marke der Demodaten (`services/demo_seed`): Version, Datum, Mengen -
+    # bewusst ohne Nutzer oder Adresse.
+    "demo_seed",
     # Die drei Mail-Signaturen (CLAUDE.md 5.9c): Firmenangaben, bewusst ohne
     # `updated_by` - niemand steht darin.
     "mail_signaturen",

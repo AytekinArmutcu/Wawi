@@ -64,12 +64,13 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 │   │                             #   confirmations, folders, merging, suche, updates, ids, …
 │   ├── services/                 # pdf_service, pdf_security, email_service, template_renderer,
 │   │                             #   logistics_service, sample_service, datev_service,
-│   │                             #   customer_analytics
+│   │                             #   customer_analytics, demo_seed/ (Demobestand, §5.16)
 │   │   └── templates/            # HTML-Templates je Belegart (je ein render())
 │   ├── utils/                    # weight, pricing, tax, address, attachments, uploads,
 │   │                             #   mail_guard, format
 │   ├── constants/price_calc.py   # Feste Kalkulations-Wertelisten
-│   ├── scripts/                  # create_admin.py, idempotente migrate_*.py, repair_*.py
+│   ├── scripts/                  # create_admin.py, seed_demo.py (§5.16), idempotente
+│   │                             #   migrate_*.py, repair_*.py
 │   └── tests/                    # ~160 pytest-Dateien, überwiegend Integrationstests gegen
 │                                 #   laufende API; Testdaten ueber tests/_testdaten.py
 ├── frontend/src/
@@ -6744,6 +6745,101 @@ Felder, Weg durch die API mit PDF-Text über PyPDF2),
 `sales/quote/form/QuotePositionForm.test.jsx`,
 `sales/quote/QuoteItemCard.test.jsx`.
 
+### 5.16 Demodaten
+
+Seit 2026-12-03 (gebaut ab 2026-11-10). Ein vorführbarer Bestand „einmal für das ganze Programm“:
+Demo-Firma (nur wenn die Firmendaten fehlen), 12 Kunden (ein Interessent,
+ein inaktiver), 6 Lieferanten (de/en/tr), 8 Produkte mit Templates, drei
+Lagerwaren, zwei Handelsvertreter, vier Demo-Mitarbeiter und 32 Vorgänge
+über die letzten rund drei Monate – Anfrage bis Mahnlauf, jede Belegart in
+ihren wesentlichen Status, jede Stufe des Vorgangsstands (§5.14). Code in
+`backend/services/demo_seed/`.
+
+**Zwei Auslöser, eine Funktion** (`seed_demo(db, passwort=…, admin_id=…)`):
+
+| Weg | Passwort der Demo-Zugänge |
+|---|---|
+| `python -m scripts.seed_demo` (Probelauf), `--apply` schreibt | `DEMO_PASSWORD` aus der Umgebung, Pflicht (Exit 2 ohne) |
+| DB-Reset, Option „Vollständiger Demobestand“ (`seed_mode: "demo"`) | `DEMO_PASSWORD` des Backend-Dienstes, optional |
+
+- **Nur in eine leere Datenbank.** `pruefen` zählt die Geschäftsdaten
+  (`GESCHAEFTSDATEN`: Kunden außer dem Lager-Kunden, Lieferanten, Produkte,
+  jeder Beleg, eine frühere Marke) und verlangt einen aktiven Admin; sonst
+  `DemoAbbruch` mit den Gründen, **bevor** etwas geschrieben ist. Ein Server
+  mit Bestand wird also vorher bewusst zurückgesetzt (der Reset-Weg tut beides
+  in einem Aufruf).
+- **Echte Endpunkte, in-process** (`motor.Motor`): ein `httpx`-Client mit
+  `ASGITransport` gegen eine App aus `routes.api_router` (`baue_app`), mit dem
+  Token des Zugangs, der den Schritt im Betrieb ausführt. Wächter, Modelle,
+  Nummernkreise und Summen laufen mit. **Nie** aufgerufen werden `send-email`
+  und die Make-Webhooks (`AUSSENWIRKUNG`, harte Sperre);
+  `purchase-inquiries/{id}/convert-to-quote` läuft mit einer Attrappe der
+  Transportkalkulation (`ENTSCHAERFT`).
+- **Direkt geschrieben** wird nur, wofür es im Betrieb ein äußeres Ereignis
+  gibt: die Rückdatierung (`Motor.datieren`, Feldlisten `KOPFDATEN`, eine
+  Differenz je Beleg, Datentyp bleibt), der Versand (`markiere_versendet` +
+  `protokolliere`, nur an `example.com`/`.example`), die Tokens, die
+  `days_overdue` eines zurückliegenden Mahnlaufs und die Auszahlung einer
+  Provision.
+- **Marke** `demo_seed` (ein Dokument, ohne Personenbezug): `begonnen`, nach
+  dem Lauf `fertig` mit den Mengen. Scheitert ein Schritt (`SeedFehler`),
+  bleibt sie auf `begonnen` und die Datenbank halb gefüllt; aufgeräumt wird
+  über den Reset. Der Reset leert die Sammlung mit.
+- **Demo-Zugänge** (Verkauf, Einkauf, Lager, Buchhaltung, je mit passenden
+  Rechten und Profil): mit Passwort aktiv, ohne (nur der Reset-Weg) mit
+  zufälligem Passwort angelegt und am Ende **deaktiviert** – Angebot, Bestellung
+  und Rechnung zeigen ihren Bearbeiter, deshalb fehlen sie nicht. Vorhandene
+  Zugänge werden übernommen und behalten Passwort und Zustand. Freischalten
+  unter Einstellungen → Mitarbeiter.
+- **Der Reset** (`routes/settings.reset_database`): `seed_mode` `none` |
+  `basic` | `demo`, ohne `seed_mode` gilt `seed_data` (wahr → basic), sonst
+  422. Bei `demo` prüft er Passwort und Admin **vor** dem Leeren (409, nichts
+  gelöscht), leert wie immer und ruft dann `seed_demo`. Antwort zusätzlich
+  `demo: {mengen, schritte, zugaenge_aktiv}`; `DemoAbbruch` nach dem Leeren
+  → 409, gescheiterter Schritt → 500 „teilweise gefüllt, Reset wiederholen“,
+  im Log nur Domains. Nach einem Demobestand stehen gebuchte Rechnungen, jeder
+  weitere Reset läuft über `RESET-INCLUDING-INVOICES` (§6). Oberfläche:
+  `settings/DatabaseSettingsPage.js`, Dreierauswahl „Nach dem Zurücksetzen“
+  (`reset-mode-none|basic|demo`, Vorauswahl basic). Der Lauf dauert rund 10 s;
+  Caddy und nginx lassen 120 s, `apiClient` hat kein Timeout.
+- **Wie die Oberfläche heute** (seit 2026-12-03, Abgleich mit main). Was der
+  Browser baut und der Server nicht, baut die Demo nach – mit Spiegeltest
+  über Node gegen die echte Datei:
+  - **Preiszeilen der Einkaufsanfrage** (§5.4): `bausteine.preiszeilen_der_position`
+    = `shared/preiszeilenErzeugen.preiszeilenDerPosition(position, [])`,
+    Material × Druck × Menge mit voller Identität, Beschriftung über
+    `bausteine.beschriftung` (wie `utils/propertyResolver`). Der Hauptweg
+    (Kontor) hat 12 Zeilen; OPP 1-farbig kam ohne Preis und ist nicht
+    angeboten.
+  - **Freigabe** (`bausteine.freigabe_position` =
+    `quote/freigabeAuswahl.freigabePosition`, Auswahllisten): `offered_spec`,
+    `selected_*`, Template-Alternativen aufgelöst.
+  - **„Bestellt“** trägt vorher den Klischee-EK ein, wo die Bestellung
+    „Klischee EK prüfen“ zeigt (`klischee_ek_eintragen`, rund 80 % des
+    Kundenbetrags, §5.4), und datiert jede AB zurück, die der Schritt anlegt
+    (eine AB je Angebot, die Sammelbestellung bekommt zwei, §5.5e).
+- **Einen Vorgang ergänzen:** in `verkauf`, `auftraege`, `lager` oder
+  `buchhaltung` eine Funktion `vorgang(m, alle) -> dict`, die ihre Schritte
+  mit `m.schritt(m.tag(-n), "Name", aufruf)` beim Zeitplan anmeldet (alle
+  Schritte laufen nach Datum sortiert, so steigen Nummern und Daten
+  gemeinsam), aus den Bausteinen in `bausteine` (je Endpunkt in der Rolle,
+  die ihn im Betrieb ausführt), dazu eine Zeile in `UEBERSICHT` des Moduls.
+  Neue Stammdaten in `stammdaten` nur mit Demo-Adressen.
+
+Tests: `tests/test_demo_seed.py` (Rückdatierung, Sperre, Adressen, Rechte,
+Preiszeilen und Freigabe gegen die JS-Dateien; gegen eine eigene
+Wegwerf-Datenbank Skript-Abbrüche, ein voller Lauf mit Attrappen für Mail
+und Netzwerk, Mengen, Status, Vorgangsstand, Listen, PDFs, Nummern, Daten).
+**Die vollen Läufe nehmen den echten Zeitpunkt als Laufdatum** (`LAUF`), wie
+Reset und Skript: die Endpunkte vergleichen mit der echten Uhr (geplante
+Auslagerung „in der Zukunft“, Mahnlauf „fällig vor jetzt“). Mit dem festen
+Datum des Baus (10.11.) scheiterte der Lauf ab dem Tag danach; das feste
+`LAUFDATUM` gilt nur noch für die Tests ohne Datenbank.
+`tests/test_reset_demobestand.py` (`seed_mode`,
+Prüfung vor dem Leeren, Demo über den Reset mit und ohne Passwort, starke
+Bestätigung danach, 500 bei gescheitertem Schritt),
+`settings/DatabaseSettingsPage.test.jsx`.
+
 ---
 
 ## 6. MongoDB-Collections
@@ -6765,6 +6861,7 @@ Felder, Weg durch die API mit PDF-Text über PyPDF2),
 `mail_signaturen` (drei Firmensignaturen der Belegmails, §5.9c; ohne
 Personenbezug, überlebt den Reset) ·
 `transport_providers` · `customer_history` ·
+`demo_seed` (Marke des Demobestands, §5.16; der Reset leert sie mit) ·
 
 Ordner: `sales_folders`, `quote_folders`, `confirmation_folders`, `purchase_folders`, `order_folders`
 
@@ -6821,7 +6918,8 @@ Löschen darf der Ersteller oder ein Admin (sonst 403, AUDIT.md #30).
 > Entwurf oder bereits an DATEV übergeben sind, antwortet
 > `POST /settings/reset-database` mit **409** und verlangt
 > `{"confirm": "RESET-INCLUDING-INVOICES"}`. Geprüft wird **vor** dem ersten
-> Löschen. Woran ein Beleg als gebucht gilt, steht je Sammlung in
+> Löschen. Was danach entsteht, sagt `seed_mode` (`none`, `basic`, `demo` –
+> der Demobestand, §5.16). Woran ein Beleg als gebucht gilt, steht je Sammlung in
 > `_gebucht_filter` — bei der **Gutschrift** über `settlement_status`, nicht
 > über `status`: der bleibt in der Praxis auf `draft` stehen (40 von 40 im
 > echten Bestand).
@@ -7537,6 +7635,7 @@ cd frontend && yarn install && yarn start   # Vite-Dev-Server, Port 3000
 | `MAIL_MAX_PER_USER`, `MAIL_WINDOW_SECONDS` | backend | Versandbremse je Nutzer, Defaults 30 / 600 (§5.9a) |
 | `SENT_EMAILS_AUFBEWAHRUNG_TAGE` | backend | Aufbewahrung des Versandprotokolls in Tagen; leer = unbegrenzt (§5.9a) |
 | `SMTP_SECRET_KEY` | backend | Schlüssel für die Passwörter des eigenen Postfachs (§5.9a), mindestens 32 Zeichen (`openssl rand -hex 32`); leer = Versand über das eigene Postfach aus. Gewechselt oder verloren: alle tragen ihr Postfach-Passwort neu ein |
+| `DEMO_PASSWORD` | backend | Passwort der vier Demo-Zugänge, für `scripts.seed_demo` Pflicht, für den Reset mit Demobestand optional (leer = Zugänge deaktiviert, §5.16) |
 | `API_DOCS` | backend | `1` schaltet `/docs`, `/redoc`, `/openapi.json` ein; ohne sind sie aus (AUDIT.md #105). Der Dev-Stack setzt es, der Server-Stack nicht, ein nativer Start braucht es selbst |
 | `TRUST_FORWARDED_FOR` | backend | nur für einen Proxy vor einem uvicorn **ohne** `--proxy-headers`; sonst leer lassen (§5.8) |
 | `REACT_APP_BACKEND_URL` | frontend (Build-Arg) | leer ⇒ relatives `/api`; nur in `utils/apiClient.js` und `utils/downloadFile.js` gelesen |
