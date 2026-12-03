@@ -83,9 +83,8 @@ def lagerverkauf(m: Motor, alle: dict, name: str, kunde: str, lagerware: str, me
 
     ``rechnung_aus_lieferschein``: die Buchhaltung schreibt die Rechnung
     schon vor der Abholung aus dem Lieferschein (mit ``freight_id``, dann
-    legt "Abgeholt" keine zweite an, §5.6b). So entsteht eine Rechnung mit
-    Datumsfeldern als Datum - die automatische schreibt sie als Text, und
-    der Mahnlauf vergleicht ``due_date`` als Datum (siehe Bericht).
+    legt "Abgeholt" keine zweite an, §5.6b) - der zweite Weg zur Rechnung
+    neben der automatischen.
     """
     v = alle.setdefault(name, {})
     t = {"angebot": start, "versand": m.nach(start, stunde=b.stunde(start) + 2)}

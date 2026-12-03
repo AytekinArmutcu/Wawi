@@ -176,8 +176,10 @@ async def mahnlauf(m: Motor, kunde: str, ziel: datetime) -> dict:
 def mahnlaeufe(m: Motor, alle: dict) -> dict:
     v = alle.setdefault("mahnlaeufe", {})
     t_erinnerung = m.tag(-21, stunde=9)
-    t_heute_1 = m.tag(0, stunde=8, minute=30)
-    t_heute_2 = m.tag(0, stunde=8, minute=45)
+    # Heute frueh - laeuft die Demo vor 08:45, eine halbe Stunde vor dem
+    # Laufdatum (nichts der Demo liegt nach dem Laufdatum).
+    t_heute_1 = min(m.tag(0, stunde=8, minute=30), m.jetzt - timedelta(minutes=30))
+    t_heute_2 = t_heute_1 + timedelta(minutes=15)
 
     async def pfoten_1():
         v["pfoten_1"] = await mahnlauf(m, "pfotenglueck", t_erinnerung)

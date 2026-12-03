@@ -50,7 +50,14 @@ from services.demo_seed.motor import (KOPFDATEN, Motor, SeedFehler, ist_demo_adr
 DEMO_PASSWORT = "Demo-Passwort-2026!"
 ADMIN_PASSWORT = "Admin-Passwort-2026!"
 ADMIN_EMAIL = "demo-admin@example.com"
+#: Festes Laufdatum fuer die Tests ohne Datenbank (Rueckdatierung, `tag`/`nach`).
 LAUFDATUM = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+#: Laufdatum der Laeufe gegen die Datenbank: jetzt, wie im Betrieb (Reset und
+#: Skript laufen immer mit dem echten Zeitpunkt). Die Endpunkte vergleichen mit
+#: der echten Uhr - die geplante Auslagerung muss in der Zukunft liegen, der
+#: Mahnlauf nimmt Rechnungen, die vor *jetzt* faellig sind. Mit einem festen
+#: Datum in der Vergangenheit scheiterte der volle Lauf ab dem Tag danach.
+LAUF = datetime.now(timezone.utc).replace(second=0, microsecond=0)
 
 
 # ---------------------------------------------------------------------------
@@ -218,6 +225,107 @@ def test_transportpreise_in_der_form_von_make():
     nl = motor_modul.transport_preise(180, "nl")
     assert set(nl["raben"]) == {"nl"} and "pm_logitics" not in nl
     assert motor_modul._preis_aus_text(nl["raben"]["nl"]) > motor_modul._preis_aus_text(de["raben"]["de"])
+
+
+# Wie die Oberflaeche: Preiszeilen der Einkaufsanfrage und Freigabe (Spiegel
+# ueber Node aus den echten Dateien, CLAUDE.md 5.4). Der Server erzeugt keine
+# Preiszeilen - die Demo baut sie wie die Maske, und dieser Vergleich haelt
+# beide aneinander.
+
+_ERZEUGEN = "components/shared/preiszeilenErzeugen.js"
+_FREIGABE = "components/sales/quote/freigabeAuswahl.js"
+
+_HEADER = {"article_id": "a1", "article_name": "Headerbeutel", "material": "ldpe",
+           "material_thickness": 40, "material_look": "transparent", "print_sides": "one_sided",
+           "color_count": "2", "print_motif": "logo", "quantity": 10000,
+           "staffed_prices": [{"quantity": 10000, "price_per_1000": None},
+                              {"quantity": 25000, "price_per_1000": None},
+                              {"quantity": 50000, "price_per_1000": None}],
+           "material_alternatives": [{"material": "opp", "material_thickness": 35,
+                                      "material_look": "transparent"}],
+           "print_alternatives": [{"print_sides": "one_sided", "color_count": "1", "print_motif": "logo"}]}
+
+_POSITIONEN = [
+    _HEADER,
+    # nur Staffeln
+    {"material": "paper", "material_thickness": 60, "quantity": 10000,
+     "staffed_prices": [{"quantity": 10000}, {"quantity": 25000}, {"quantity": 0}, {"quantity": "25000"}]},
+    # nur Alternativen, ohne Menge
+    {"material": "ldpe", "material_thickness": "40", "print_sides": "two_sided", "color_count": 2,
+     "material_alternatives": [{"material": "hdpe", "material_thickness": 30}],
+     "print_alternatives": [{"print_sides": "none"}]},
+    # Optik-Alternative und Verbund
+    {"material": "pet", "material_thickness": 12, "material_look": "matt",
+     "compound_materials": [{"material": "pe", "thickness": 60}], "quantity": 20000,
+     "material_alternatives": [{"material": "pet", "material_thickness": 12, "material_look": "glaenzend",
+                                "compound_materials": [{"material": "pe", "thickness": 60}]}]},
+    # eine Kombination, eine Menge: keine Zeilen
+    {"material": "ldpe", "material_thickness": 50, "quantity": 5000},
+    {},
+]
+
+
+def test_preiszeilen_wie_die_maske():
+    from _node import js_aufrufen
+
+    from services.demo_seed.bausteine import preiszeilen_der_position
+
+    js = js_aufrufen(_ERZEUGEN, "preiszeilenDerPosition", [[p, []] for p in _POSITIONEN])
+    py = [json.loads(json.dumps(preiszeilen_der_position(p))) for p in _POSITIONEN]
+    assert py == js
+    assert len(py[0]) == 12 and sum(z["is_base"] for z in py[0]) == 1
+    assert py[0][0]["label"] == "ldpe 40 µ – one_sided / 2 / Motiv: logo – 10.000 Stk"
+    assert py[4] == [] and py[5] == []
+
+
+def test_beschriftung_wie_property_resolver():
+    """`beschriftung` loest wie `utils/propertyResolver.createPropertyResolver`."""
+    from services.demo_seed.bausteine import beschriftung, preiszeilen_der_position
+
+    aufloesen = beschriftung({"material_types": [{"value": "ldpe", "label": "LDPE"},
+                                                 {"value": "opp", "label": "OPP"}],
+                              "color_count_options": [{"value": "2", "label": "2 Farben"}]})
+    assert aufloesen("ldpe", "material") == "LDPE" and aufloesen("pvc", "material") == "pvc"
+    assert aufloesen("one_sided", "print_sides") == "1-seitig"   # Altwert ohne Einstellung
+    assert aufloesen("none", "print_sides") == "none" and aufloesen(None, "material") is None
+    zeilen = preiszeilen_der_position(_HEADER, aufloesen)
+    assert zeilen[0]["label"] == "LDPE 40 µ – 1-seitig / 2 Farben / Motiv: logo – 10.000 Stk"
+    assert beschriftung(None)("one_sided", "print_sides") == "1-seitig"
+
+
+_FREIGABEN = [
+    ({"quantity": 10000, "material": "ldpe", "material_thickness": 50, "color_count": "2",
+      "staffed_prices": [{"quantity": 10000}, {"quantity": 25000}],
+      "template_values": {"buendelung": {"primary": "100er", "alternatives": ["500er"]}, "kerbe": True}},
+     {"menge": None, "materialAlt": -1, "druckAlt": -1}),
+    ({"quantity": 10000, "selected_quantity": 25000, "material": "paper", "material_thickness": 60},
+     {"menge": 10000, "materialAlt": -1, "druckAlt": -1}),
+    # Alternative gewaehlt
+    (_HEADER, {"menge": 25000, "materialAlt": 0, "druckAlt": 0}),
+    # schon gesichertes Angebot bleibt
+    ({**_HEADER, "material": "opp", "offered_spec": {"material": "ldpe", "material_thickness": 40}},
+     {"menge": None, "materialAlt": -1, "druckAlt": -1}),
+    # Altzeilen: kein offered_spec
+    ({**_HEADER, "variants": [{"material": "ldpe", "material_thickness": 40, "quantity": 10000}]},
+     {"menge": None, "materialAlt": -1, "druckAlt": -1}),
+    # Freigabe vor Schritt D mit Alternative: kein offered_spec
+    ({**_HEADER, "selected_quantity": 10000, "selected_material_alt": 0},
+     {"menge": None, "materialAlt": 0, "druckAlt": -1}),
+]
+
+
+def test_freigabe_wie_der_dialog():
+    from _node import js_aufrufen
+
+    from services.demo_seed.bausteine import freigabe_position
+
+    js = js_aufrufen(_FREIGABE, "freigabePosition", [[p, a] for p, a in _FREIGABEN])
+    py = [json.loads(json.dumps(freigabe_position(p, menge=a["menge"], material_alt=a["materialAlt"],
+                                                  druck_alt=a["druckAlt"]))) for p, a in _FREIGABEN]
+    assert py == js
+    assert py[0]["offered_spec"]["material"] == "ldpe" and py[0]["template_values"]["buendelung"] == "100er"
+    assert py[2]["material"] == "opp" and py[2]["color_count"] == "1"
+    assert "offered_spec" not in py[4] and "offered_spec" not in py[5]
 
 
 def test_demo_adressen():
@@ -462,7 +570,7 @@ def _env(url, db_name, **extra):
     env = {**os.environ, "MONGO_URL": url, "DB_NAME": db_name,
            "JWT_SECRET": os.environ.get("JWT_SECRET") or "d" * 40, "RESEND_API_KEY": "",
            "MAKE_TRANSPORT_WEBHOOK_URL": "", "MAKE_PRICECALC_WEBHOOK_URL": "",
-           "LAUFDATUM": LAUFDATUM.isoformat(), "PYTHONIOENCODING": "utf-8"}
+           "LAUFDATUM": LAUF.isoformat(), "PYTHONIOENCODING": "utf-8"}
     env.pop("DEMO_PASSWORD", None)
     env.update(extra)
     return env
@@ -641,7 +749,7 @@ def test_rueckdatierung(geseedet):
     from utils.liefertermine import deutsche_zeit
 
     _, _, db, _, _ = geseedet
-    m = Motor(None, admin_id="x", laufdatum=LAUFDATUM)
+    m = Motor(None, admin_id="x", laufdatum=LAUF)
     start = m.tag(-84)
     angebot = db.sales_quotes.find_one()
     assert isinstance(angebot["created_at"], datetime)
@@ -664,7 +772,7 @@ def test_rueckdatierung(geseedet):
     ab = db.order_confirmations.find_one()
     assert ab["created_at"].replace(tzinfo=timezone.utc) == bestellt
     for eintrag in db.sent_emails.find():
-        assert eintrag["sent_at"] < LAUFDATUM.replace(tzinfo=None)
+        assert eintrag["sent_at"] < LAUF.replace(tzinfo=None)
     # Stammsaetze liegen vor den Vorgaengen, in der Reihenfolge der Nummern.
     kunden = sorted(db.customers.find({"customer_type": "kunde", "is_internal_warehouse": {"$ne": True}}),
                     key=lambda c: c["customer_number"])
@@ -692,8 +800,14 @@ def test_beispielvorgang_vollstaendig(geseedet):
     assert ab["confirmation_number"] == f"AB-{jahr}-00001" and ab["status"] == "confirmed"
     assert ab["purchase_order_id"] == bestellung["id"]
     # Betraege aus der Logik des Betriebs: AB aus dem Angebot, Bestellung mit EK.
+    # Das Klischee der Bestellung ist der Einkauf (CLAUDE.md 5.4): das Angebot
+    # kennt ihn nicht, der Einkauf traegt ihn vor "Bestellt" nach (75 statt
+    # der 95 des Kunden, zwei Farben).
     assert ab["total_amount"] == angebot["total_amount"]
-    assert bestellung["total_amount"] == pytest.approx(20000 / 1000 * 41.0 + 2 * 95.0)
+    assert angebot["items"][0]["cliche_costs"] == 95.0
+    assert bestellung["items"][0]["cliche_costs"] == 75.0
+    assert not bestellung["items"][0].get("cliche_ek_pruefen")
+    assert bestellung["total_amount"] == pytest.approx(20000 / 1000 * 41.0 + 2 * 75.0)
     # Artikel ueber _auto_link_articles, mit Nummer.
     position = angebot["items"][0]
     assert position["variant_id"] and position["variant_number"]
@@ -813,9 +927,21 @@ def test_statusverteilung(geseedet):
     assert any(a.get("baseProvider") == "dpd_1paket" or a.get("baseProvider") == "ups_1paket" for a in auswahl)
     assert any(a.get("palType") == "euro" for a in auswahl)
     ea_angebot = db.sales_quotes.find_one({"purchase_inquiry_id": {"$ne": None}})
+    # Preis je Kombination (CLAUDE.md 5.4): 2 Materialien x 2 Drucke x 3
+    # Staffeln, volle Identitaet; OPP 1-farbig kam ohne Preis und ist nicht
+    # angeboten, die uebrigen tragen EK, Lieferant und VK.
     varianten = ea_angebot["items"][0]["variants"]
-    assert len(varianten) == 6 and all(v.get("selected_vk_per_1000") for v in varianten)
+    angeboten = [v for v in varianten if v.get("is_offered") is not False]
+    assert len(varianten) == 12 and len(angeboten) == 9
+    assert all(v.get("key_version") == 2 for v in varianten)
+    assert all(v.get("selected_vk_per_1000") and v.get("purchase_price_per_1000") and v.get("supplier_id")
+               for v in angeboten)
+    assert {(v["material"], v["color_count"]) for v in varianten if v not in angeboten} == {("opp", "1")}
     assert {v["material"] for v in varianten} == {"ldpe", "opp"}
+    assert sum(1 for v in varianten if v.get("is_base")) == 1
+    # Bestellte Bestellungen tragen den Klischee-Einkauf (der Einkauf traegt
+    # ihn vor "Bestellt" ein); nur ein Entwurf darf "Klischee EK pruefen" zeigen.
+    assert db.purchase_orders.count_documents({"status": "ordered", "items.cliche_ek_pruefen": True}) == 0
     # Positionen: Template-Alternative, Schmueckung, Kunden-Artikelnummer, Notiz, RPT.
     items = [i for q in db.sales_quotes.find() for i in q["items"]]
     assert any(isinstance(i.get("template_values", {}).get("buendelung"), dict) for i in items)
@@ -855,7 +981,7 @@ def test_dashboard_und_lager(geseedet):
         assert dash.get(kennzahl), kennzahl
     # "Provisionen" zaehlt den laufenden Monat (`dashboard._provisionen_des_monats`)
     # - eine Provision entsteht im Monat des Laufdatums.
-    if datetime.now(timezone.utc).strftime("%Y-%m") == LAUFDATUM.strftime("%Y-%m"):
+    if datetime.now(timezone.utc).strftime("%Y-%m") == LAUF.strftime("%Y-%m"):
         assert dash.get("total_commissions", 0) > 0
     lager = aus["bestand"]["lager"]
     stufen = {z.get("stock_level") for z in lager["items"]}
@@ -917,7 +1043,7 @@ def test_alles_rueckdatiert(geseedet):
     Terminen und Fristen (`ZUKUNFT`). Stammsaetze, Zugaenge und Einstellungen
     zaehlen nicht (der Abschluss schreibt sie heute)."""
     _, _, db, _, _ = geseedet
-    grenze = LAUFDATUM.replace(tzinfo=None)
+    grenze = LAUF.replace(tzinfo=None)
     zu_spaet = set()
 
     def lauf(sammlung, pfad, wert):

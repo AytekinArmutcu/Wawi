@@ -741,7 +741,7 @@ class Motor:
         feste, aus dem Gewicht gerechnete Preise in der Form, die Make
         liefert (``results[{titel, daten: [{anbieter: {land: "12,34"}, …}]}]``,
         Preise als Text mit Komma). Kombinationen bildet dieselbe Regel wie
-        Dialog und Automatik (`services.transport_kombinationen`), also findet
+        Dialog und Automatik (`utils.transport_kombinationen`), also findet
         der Dialog die Ergebnisse ueber ``titel == label`` wieder.
 
         ``auswahl``: Stelle der Kombination, deren Preis uebernommen wird
@@ -752,7 +752,7 @@ class Motor:
         """
         import math
 
-        from services.transport_kombinationen import PAKETVERSAND_VORGABE, kombinationen
+        from utils.transport_kombinationen import PAKETVERSAND_VORGABE, kombinationen
 
         angebot = await self.get(f"/api/sales-quotes/{angebot_id}", als=als)
         kunde = await self.get(f"/api/customers/{angebot['customer_id']}", als=als)

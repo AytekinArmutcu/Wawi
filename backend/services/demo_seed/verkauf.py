@@ -16,7 +16,8 @@ UEBERSICHT = {
     "im_einkauf": "Pfotenglück - Anfrage Druckverschlussbeutel, Einkaufsanfrage an Ningbo und Ege "
                   "versendet, noch ohne Preise (Vorgang: im Einkauf)",
     "hauptweg": "Kontor Textilhandel - Headerbeutel: Verkaufsanfrage -> Einkaufsanfrage an Weser und "
-                "Marmara -> Preise (2 Materialien x 3 Staffeln) -> Angebot über convert-to-quote, "
+                "Marmara -> Preise je Kombination (2 Materialien x 2 Drucke x 3 Staffeln, OPP 1-farbig "
+                "nicht angeboten) -> Angebot über convert-to-quote, "
                 "versendet (Vorgang: angeboten)",
     "freigegeben": "Bäckerei Sonnenkorn - Papier-Seitenfaltenbeutel, Paketversand berechnet, "
                    "freigegeben mit Laufzettel, noch nicht bestellt (Vorgang: freigegeben)",
@@ -133,7 +134,12 @@ def hauptweg(m: Motor, alle: dict) -> dict:
     t_vk = m.nach(t_angebot, stunde=10)
     t_an_kunde = m.nach(t_angebot, stunde=16)
     staffeln = (10000, 25000, 50000)
-    material = {"ldpe": ("weser", 40, (71.0, 58.0, 49.0)), "opp": ("marmara", 35, (64.0, 52.0, 44.0))}
+    #: Die Antworten der Lieferanten je Material und Farbanzahl: EK je Staffel.
+    #: Marmara bietet OPP nur 2-farbig an - die 1-farbige Kombination bleibt
+    #: ohne Preis und wird nicht angeboten ("Anbieten" aus).
+    material = {"ldpe": "weser", "opp": "marmara"}
+    preisliste = {("ldpe", "2"): (71.0, 58.0, 49.0), ("ldpe", "1"): (66.0, 54.0, 45.5),
+                  ("opp", "2"): (64.0, 52.0, 44.0)}
 
     async def anfrage():
         vorlage = await b.druckdatei(
@@ -166,27 +172,30 @@ def hauptweg(m: Motor, alle: dict) -> dict:
         await ea_versenden(m, v["einkaufsanfrage"]["id"], ["weser", "marmara"], ziel=t_versand)
 
     async def preise():
-        """Die Antworten der Lieferanten - wie der Einkauf sie in der
-        Einkaufsanfrage eintraegt: je Material und Staffel eine Variante mit
-        Lieferant, EK und Lieferzeit (`variantenZuStaffeln`)."""
+        """Die Antworten der Lieferanten - wie der Einkauf sie in der Maske
+        der Einkaufsanfrage eintraegt (Preis je Kombination, CLAUDE.md 5.4):
+        die Zeilen Material x Druck x Menge, wie die Maske sie zeigt
+        (`bausteine.preiszeilen_der_position`), je Zeile EK, Lieferant und
+        Lieferzeit; ohne Preis "Anbieten" aus."""
         ea = await m.get(f"/api/purchase-inquiries/{v['einkaufsanfrage']['id']}", als="einkauf")
         item = ea["items"][0]
-        varianten = []
-        for mat, (lieferant, staerke, preise) in material.items():
-            l = m.stamm.lieferant(lieferant)
-            for menge, ek in zip(staffeln, preise):
-                varianten.append({
-                    "label": f"{mat.upper()} {staerke} µ – {menge:,} Stk".replace(",", "."),
-                    "material": mat, "material_thickness": staerke, "quantity": menge,
-                    "is_base": not varianten, "supplier_id": l["id"], "supplier_name": l["name"],
-                    "purchase_price_per_1000": ek,
-                    "delivery_time_min": l["delivery_time_min"], "delivery_time_max": l["delivery_time_max"]})
+        zeilen = await b.preiszeilen_mit_beschriftung(m, item)
+        for zeile in zeilen:
+            preise = preisliste.get((zeile["material"], zeile["color_count"]))
+            if preise is None:
+                zeile["is_offered"] = False
+                continue
+            l = m.stamm.lieferant(material[zeile["material"]])
+            zeile.update(supplier_id=l["id"], supplier_name=l["name"],
+                         purchase_price_per_1000=preise[staffeln.index(zeile["quantity"])],
+                         delivery_time_min=l["delivery_time_min"], delivery_time_max=l["delivery_time_max"])
         weser = m.stamm.lieferant("weser")
-        item.update(variants=varianten, supplier_id=weser["id"], supplier_name=weser["name"],
-                    purchase_price_per_1000=material["ldpe"][2][0], cliche_costs=110.0,
+        item.update(variants=zeilen, supplier_id=weser["id"], supplier_name=weser["name"],
+                    purchase_price_per_1000=preisliste[("ldpe", "2")][0], cliche_costs=110.0,
                     delivery_time_min=1, delivery_time_max=1)
         await m.put(f"/api/purchase-inquiries/{ea['id']}", als="einkauf",
-                    json={"items": ea["items"], "notes": "Preise Weser (LDPE) und Marmara (OPP) liegen vor."})
+                    json={"items": ea["items"], "notes": "Preise Weser (LDPE, 1- und 2-farbig) und "
+                                                         "Marmara (OPP, nur 2-farbig) liegen vor."})
         await m.datieren("purchase_inquiries", ea["id"], t_preise, felder=("updated_at",))
         # Der Endpunkt spiegelt die Preise in die Verkaufsanfrage zurueck.
         await m.datieren("sales_inquiries", v["anfrage"]["id"], t_preise, felder=("updated_at",))
@@ -200,11 +209,13 @@ def hauptweg(m: Motor, alle: dict) -> dict:
         v["angebot_id"] = antwort["id"]
 
     async def vk():
-        """Der Verkauf setzt je Variante den VK (Aufschlag ~38 %)."""
+        """Der Verkauf setzt je angebotener Preiszeile den VK (Aufschlag
+        ~38 %); nicht angebotene Zeilen bleiben ohne."""
         q = await m.get(f"/api/sales-quotes/{v['angebot_id']}", als="verkauf")
         for item in q["items"]:
             for variante in item.get("variants") or []:
-                variante["selected_vk_per_1000"] = round(variante["purchase_price_per_1000"] * 1.38, 1)
+                if variante.get("is_offered") is not False and variante.get("purchase_price_per_1000"):
+                    variante["selected_vk_per_1000"] = round(variante["purchase_price_per_1000"] * 1.38, 1)
         await m.put(f"/api/sales-quotes/{q['id']}", als="verkauf", json={
             "items": q["items"], "valid_until": b.frist(t_vk, 30).isoformat(),
             "notes": "Preise je 1.000 Stück, zzgl. Klischeekosten pro Farbe."})
