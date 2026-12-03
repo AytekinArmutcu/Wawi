@@ -2,9 +2,10 @@
 Die Dashboards je Bereich (seit 2026-12-02, CLAUDE.md 5.8).
 
 ``GET /dashboard/bereiche`` nennt die Reiter, die ein Nutzer sehen darf,
-``GET /dashboard/bereich/{name}`` liefert einen davon: „Zu erledigen“ (Zahlen,
-die eine Handlung brauchen) und „Wie läuft es“ (Kennzahlen, wo sinnvoll mit
-Vorjahr). Gerechnet wird **nur hier**, die Oberfläche zeigt an.
+``GET /dashboard/bereich/{name}`` liefert einen davon: die Kennzahlen (wo
+sinnvoll mit Vorjahr und einer Zusatzzeile, etwa dem Jahreswert) und „Zu
+erledigen“ (Zahlen, die eine Handlung brauchen). Gerechnet wird **nur hier**,
+die Oberfläche zeigt an.
 
 **Jede Zahl prüft ihr eigenes Leserecht** (wie ``dashboard.KENNZAHLEN``,
 AUDIT.md #131): ein :class:`Eintrag` trägt seine Rechte, ohne eines davon wird
@@ -184,6 +185,21 @@ def _mehrzahl(n: int, eins: str, viele: str) -> str:
     return f"{number_de(n, 0)} {eins if n == 1 else viele}"
 
 
+def _euro(wert) -> str:
+    """Ganze Euro wie die Kachel selbst (die Oberfläche rundet ihren Wert)."""
+    return f"{number_de(wert, 0)} €"
+
+
+def _jahr_zeile(wert) -> str:
+    """Zusatzzeile einer Monatskachel: derselbe Wert seit dem 1. Januar."""
+    return f"Jahr: {_euro(wert)}"
+
+
+def _schnitt(werte, stellen: int = 1):
+    werte = list(werte)
+    return round(sum(werte) / len(werte), stellen) if werte else None
+
+
 def _aelteste(heute: date, werte) -> str | None:
     """„älteste seit N Tagen“ über die Tage, ``None`` ohne einen lesbaren."""
     tage = [t for t in (deutsches_datum(w) for w in werte) if t is not None]
@@ -308,7 +324,16 @@ def rohertrag_der_positionen(positionen) -> tuple:
     ``convert-to-purchase-order``), sonst der der Position. Ohne EK zählt die
     Position nicht - ein Rohertrag ohne Einkauf wäre der Umsatz.
     """
-    summe, gezaehlt = 0.0, 0
+    rohertrag, gezaehlt, _vk = rohertrag_teile(positionen)
+    return rohertrag, gezaehlt
+
+
+def rohertrag_teile(positionen) -> tuple:
+    """``(rohertrag, positionen_mit_ek, vk_mit_ek)`` - wie
+    :func:`rohertrag_der_positionen`, dazu der VK netto **derselben**
+    Positionen. Die Marge ist Rohertrag durch diesen VK: gegen den ganzen
+    Auftragseingang gerechnet drückte jede Position ohne EK sie nach unten."""
+    summe, gezaehlt, vk_summe = 0.0, 0, 0.0
     for p in positionen or []:
         if not isinstance(p, dict) or p.get("approved") is False:
             continue
@@ -319,8 +344,64 @@ def rohertrag_der_positionen(positionen) -> tuple:
         menge = effective_quantity(p)
         _preis, vk = invoice_position_price(p)
         summe += vk - ek * menge / 1000
+        vk_summe += vk
         gezaehlt += 1
-    return round(summe, 2), gezaehlt
+    return round(summe, 2), gezaehlt, round(vk_summe, 2)
+
+
+#: Fenster der Durchschnitte (Zahlungsdauer, Lieferzeit, Auftragswert ...).
+FENSTER_TAGE = 90
+
+
+def zahlungsdauer(rechnungen, heute: date, tage: int = FENSTER_TAGE) -> tuple:
+    """``(schnitt_in_tagen, anzahl)`` über die bezahlten Ausgangsrechnungen
+    (``paid``, kein Storno-Beleg), deren **letzte** Zahlung in den letzten
+    ``tage`` Tagen einging: Tage vom Rechnungsdatum (ohne es ``created_at``)
+    bis zu dieser Zahlung. Vorkasse (Zahlung vor der Rechnung) zählt als 0.
+    Ohne lesbares Datum zählt die Rechnung nicht."""
+    ab = heute - timedelta(days=tage)
+    dauern = []
+    for r in rechnungen:
+        if r.get("status") != "paid" or r.get("is_storno"):
+            continue
+        gestellt = deutsches_datum(r.get("invoice_date") or r.get("created_at"))
+        zahltage = [t for t in (deutsches_datum(p.get("date") or p.get("created_at"))
+                                for p in r.get("payments") or [] if isinstance(p, dict))
+                    if t is not None]
+        if gestellt is None or not zahltage:
+            continue
+        letzte = max(zahltage)
+        if ab <= letzte <= heute:
+            dauern.append(max(0, (letzte - gestellt).days))
+    if not dauern:
+        return None, 0
+    return round(sum(dauern) / len(dauern), 1), len(dauern)
+
+
+def puenktlich(eingang: date, kw: tuple | None) -> bool | None:
+    """Kam die Ware spätestens in der zugesagten Woche? ``kw`` = ``(ISO-Jahr,
+    KW)``; ohne zugesagte Woche gibt es keine Aussage (``None``)."""
+    if kw is None:
+        return None
+    iso = eingang.isocalendar()
+    return (iso[0], iso[1]) <= kw
+
+
+def auftragsbestand(auftraege, berechnet) -> tuple:
+    """``(betrag, vorgaenge)`` - bestätigt und noch nicht berechnet.
+
+    ``auftraege`` = ``[(schluessel, ab_netto), ...]``, ``berechnet`` =
+    ``[(schluessel, rechnungs_netto), ...]``; der Schlüssel ist das Angebot
+    (mehrere ABs und Rechnungen eines Vorgangs gehören zusammen). Je Vorgang
+    bleibt, was die ABs über die Rechnungen hinausgehen - eine Teilrechnung
+    mindert, eine Überlieferung macht den Bestand nicht negativ."""
+    soll, ist = {}, {}
+    for schluessel, netto in auftraege:
+        soll[schluessel] = soll.get(schluessel, 0.0) + _zahl(netto)
+    for schluessel, netto in berechnet:
+        ist[schluessel] = ist.get(schluessel, 0.0) + _zahl(netto)
+    offen = [rest for rest in (round(soll[s] - ist.get(s, 0.0), 2) for s in soll) if rest > 0]
+    return round(sum(offen), 2), len(offen)
 
 
 # ---------------------------------------------------------------------------
@@ -341,7 +422,7 @@ OFFEN_STATUS = ("sent", "overdue")
 NACHFASSEN_TAGE = 14
 
 _POSITIONSFELDER = ("quantity", "sent_to_logistics", "received_quantity", "total_price",
-                    "cliche_costs", "color_count", "approved")
+                    "cliche_costs", "color_count", "approved", "received_at")
 
 
 class Kontext:
@@ -464,13 +545,25 @@ class Kontext:
             transport_costs=frachtbetrag(angebot, await self.frei_haus_schwelle()))
         return netto
 
+    async def angebote_voll(self, ids: list) -> list:
+        """Genau diese Angebote mit Positionen (für :meth:`angebot_netto`),
+        eine Abfrage."""
+        ids = sorted(set(ids))
+        if not ids:
+            return []
+        return await self._einmal(("ang_voll", tuple(ids)), lambda: self._alle(
+            "sales_quotes", {"id": {"$in": ids}},
+            {"_id": 0, "id": 1, "status": 1, "items": 1, "transport_costs": 1,
+             "transport_calculation_data": 1}, "Angebote des Monats"))
+
     async def abs_kopf(self) -> list:
         """Alle ABs ohne Positionen (``subtotal`` ist ihr angezeigter Betrag -
         die AB rechnet beim Lesen nicht nach, CLAUDE.md 5.6b)."""
         return await self._einmal("abs", lambda: self._alle(
             "order_confirmations", {},
             {"_id": 0, "id": 1, "status": 1, "created_by": 1, "seller_id": 1, "created_at": 1,
-             "sales_quote_id": 1, "subtotal": 1}, "Auftragsbestätigungen"))
+             "sales_quote_id": 1, "subtotal": 1, "customer_id": 1, "customer_name": 1},
+            "Auftragsbestätigungen"))
 
     async def ab_positionen(self, ids: list) -> dict:
         """``{ab_id: items}`` für genau diese ABs, eine Abfrage."""
@@ -504,7 +597,7 @@ class Kontext:
         Zusammengeführte (``merged``) sind in ihrer Sammelbestellung."""
         projektion = {"_id": 0, "id": 1, "order_number": 1, "status": 1, "merged_into": 1,
                       "shipping_date": 1, "delivery_week": 1, "delivery_year": 1,
-                      "created_at": 1, "ordered_at": 1}
+                      "created_at": 1, "ordered_at": 1, "supplier_id": 1, "supplier_name": 1}
         projektion.update({f"items.{f}": 1 for f in _POSITIONSFELDER})
         return await self._einmal("best", lambda: self._alle(
             "purchase_orders",
@@ -519,13 +612,33 @@ class Kontext:
             {"_id": 0, "id": 1, "status": 1, "is_storno": 1, "invoice_date": 1,
              "created_at": 1, "due_date": 1, "customer_id": 1, "customer_name": 1,
              "items": 1, "transport_costs": 1, "paid_amount": 1, "payments": 1,
-             "freight_id": 1}, "Ausgangsrechnungen"))
+             "freight_id": 1, "order_confirmation_id": 1, "sales_quote_id": 1},
+            "Ausgangsrechnungen"))
 
     async def gutschriften(self) -> list:
         return await self._einmal("gs", lambda: self._alle(
             "credit_notes", {},
             {"_id": 0, "id": 1, "credit_date": 1, "created_at": 1, "customer_id": 1,
-             "items": 1, "transport_costs": 1}, "Gutschriften"))
+             "items": 1, "transport_costs": 1, "settlement_status": 1}, "Gutschriften"))
+
+    async def eingangsrechnungen(self) -> list:
+        """Unbezahlte Eingangsrechnungen (``is_paid`` nicht gesetzt)."""
+        return await self._einmal("er", lambda: self._alle(
+            "incoming_invoices", {"is_paid": {"$ne": True}},
+            {"_id": 0, "due_date": 1, "gross_amount": 1, "net_amount": 1},
+            "Eingangsrechnungen"))
+
+    async def abgeholte_frachten(self) -> list:
+        """``registered_freight``, die raus ist: im Warenausgang „Abgeholt“
+        (``outgoing_status = picked_up``) oder als Fracht ``abgeholt`` /
+        ``zugestellt``."""
+        return await self._einmal("fracht_raus", lambda: self._alle(
+            "registered_freight",
+            {"$or": [{"outgoing_status": "picked_up"},
+                     {"status": {"$in": ["abgeholt", "zugestellt"]}}]},
+            {"_id": 0, "id": 1, "invoice_id": 1, "outgoing_status_history": 1,
+             "pickup_date": 1, "updated_at": 1, "created_at": 1, "packing_item_ids": 1},
+            "versendete Frachten"))
 
     async def steuerkunden(self) -> dict:
         """Die Kunden aller Rechnungen und Gutschriften, nur die Felder des
@@ -704,10 +817,80 @@ async def _auftragseingang(k: Kontext, zeitraum: Zeitraum) -> tuple:
 
 
 async def auftragseingang_monat(k: Kontext) -> dict:
-    """Netto (``subtotal``) der ABs des laufenden Monats, ohne stornierte."""
+    """Netto (``subtotal``) der ABs des laufenden Monats, ohne stornierte;
+    Zusatzzeile: dasselbe seit dem 1. Januar."""
     wert, _ = await _auftragseingang(k, k.zeit.monat)
     vorjahr, _ = await _auftragseingang(k, k.zeit.monat_vorjahr)
-    return {"wert": wert, "vorjahr": vorjahr}
+    jahr, _ = await _auftragseingang(k, k.zeit.jahr)
+    return {"wert": wert, "vorjahr": vorjahr, "zusatz": _jahr_zeile(jahr)}
+
+
+def _fenster(k: Kontext, tage: int = FENSTER_TAGE) -> Zeitraum:
+    """Die letzten ``tage`` Tage bis heute."""
+    return Zeitraum(k.zeit.heute - timedelta(days=tage), k.zeit.heute)
+
+
+async def angebote_monat(k: Kontext) -> dict:
+    """Angebote, angelegt (``created_at``) im laufenden Monat, jeder Status,
+    ohne die Quellen eines Sammelangebots (``merged_into`` - das Sammelangebot
+    zählt selbst). Hinweis: ihr Netto wie in der Angebotsliste."""
+    async def im(zeitraum: Zeitraum) -> list:
+        return [q for q in await k.angebote_kurz()
+                if _nicht_zusammengefuehrt(q)
+                and zeitraum.enthaelt(deutsches_datum(q.get("created_at")))
+                and await k.mein_angebot(q)]
+    monat = await im(k.zeit.monat)
+    vorjahr = await im(k.zeit.monat_vorjahr)
+    netto = await _netto_summe(k, await k.angebote_voll([q["id"] for q in monat if q.get("id")]))
+    return {"wert": len(monat), "vorjahr": len(vorjahr),
+            "hinweis": f"Wert {_euro(netto)} netto" if monat else None}
+
+
+async def auftragswert_90(k: Kontext) -> dict:
+    """Durchschnittlicher Nettobetrag (``subtotal``) der ABs der letzten 90
+    Tage, ohne stornierte."""
+    _summe, abs_ = await _auftragseingang(k, _fenster(k))
+    werte = [_zahl(ab.get("subtotal")) for ab in abs_]
+    return {"wert": _schnitt(werte, 2),
+            "hinweis": f"aus {_mehrzahl(len(werte), 'Auftrag', 'Aufträgen')}" if werte else None}
+
+
+async def anfrage_bis_angebot_90(k: Kontext) -> dict:
+    """Tage von der Verkaufsanfrage (``created_at``) bis zu ihrem **ersten**
+    Angebot (``created_at``), im Schnitt über die Angebote der letzten 90
+    Tage. Die Anfrage eines Angebots: ``inquiry_id``, sonst über die
+    Einkaufsanfrage (``purchase_inquiry_id`` -> ``sales_inquiry_id``) - wie
+    :func:`offene_anfragen`. Ein Angebot ohne Anfrage zählt nicht."""
+    anfragen = {a.get("id"): a for a in await k.verkaufsanfragen()}
+    ea_zu_va = {e.get("id"): e.get("sales_inquiry_id") for e in await k.einkaufsanfragen()}
+    erste: dict = {}
+    for q in await k.angebote_kurz():
+        va_id = q.get("inquiry_id") or ea_zu_va.get(q.get("purchase_inquiry_id"))
+        ende = zeitpunkt(q.get("created_at"))
+        if not va_id or va_id not in anfragen or ende is None:
+            continue
+        if va_id not in erste or ende < erste[va_id][0]:
+            erste[va_id] = (ende, q)
+    fenster = _fenster(k)
+    dauern = []
+    for va_id, (ende, q) in erste.items():
+        start = zeitpunkt(anfragen[va_id].get("created_at"))
+        if start is None or ende < start or not fenster.enthaelt(deutsche_zeit(ende).date()):
+            continue
+        if await k.mein_angebot(q):
+            dauern.append((ende - start).total_seconds() / 86400)
+    return {"wert": _schnitt(dauern),
+            "hinweis": (f"Ø aus {_mehrzahl(len(dauern), 'Angebot', 'Angeboten')}"
+                        if dauern else "kein Angebot aus einer Anfrage in 90 Tagen")}
+
+
+async def neue_anfragen_monat(k: Kontext) -> dict:
+    """Verkaufsanfragen, angelegt (``created_at``) im laufenden Monat."""
+    anfragen = [a for a in await k.verkaufsanfragen() if k.meine_anfrage(a)]
+
+    def im(zeitraum: Zeitraum) -> int:
+        return sum(1 for a in anfragen if zeitraum.enthaelt(deutsches_datum(a.get("created_at"))))
+    return {"wert": im(k.zeit.monat), "vorjahr": im(k.zeit.monat_vorjahr)}
 
 
 async def abschlussquote_90(k: Kontext) -> dict:
@@ -829,7 +1012,170 @@ async def _bestellvolumen(k: Kontext, zeitraum: Zeitraum) -> float:
 
 async def bestellvolumen_monat(k: Kontext) -> dict:
     return {"wert": await _bestellvolumen(k, k.zeit.monat),
-            "vorjahr": await _bestellvolumen(k, k.zeit.monat_vorjahr)}
+            "vorjahr": await _bestellvolumen(k, k.zeit.monat_vorjahr),
+            "zusatz": _jahr_zeile(await _bestellvolumen(k, k.zeit.jahr))}
+
+
+async def ware_unterwegs(k: Kontext) -> dict:
+    """Einkaufswert netto (``bestellsumme``) der Positionen bestellter
+    Bestellungen, die noch nicht im Wareneingang sind
+    (:func:`_offene_lieferungen`) - Ware, die bestellt ist und noch kommt."""
+    faktoren = await k.klischee_faktoren()
+    offene = _offene_lieferungen(await k.bestellungen())
+    wert = sum(bestellsumme(offen, faktoren) for _b, _kw, offen in offene)
+    menge = sum(_zahl(p.get("quantity")) for _b, _kw, offen in offene for p in offen)
+    return {"wert": round(wert, 2),
+            "hinweis": (f"{_mehrzahl(len(offene), 'Bestellung', 'Bestellungen')} · {_stueck(menge)}"
+                        if offene else None)}
+
+
+#: Einkaufsanfragen, an denen noch gearbeitet wird.
+EINKAUFSANFRAGE_OFFEN = ("draft", "pending", "sent")
+
+
+async def offene_einkaufsanfragen(k: Kontext) -> dict:
+    """``purchase_inquiries`` im Entwurf, offen oder beim Lieferanten."""
+    offen = [e for e in await k.einkaufsanfragen() if e.get("status") in EINKAUFSANFRAGE_OFFEN]
+    beim_lieferanten = sum(1 for e in offen if e.get("status") == "sent")
+    return {"wert": len(offen),
+            "hinweis": (f"davon {number_de(beim_lieferanten, 0)} beim Lieferanten"
+                        if beim_lieferanten else None)}
+
+
+#: Hinweis der Zahlen, die das Eingangsdatum brauchen, solange es keines gibt.
+OHNE_EINGANGSDATUM = "noch kein Wareneingang mit Datum"
+
+
+def wareneingaenge(bestellungen) -> list:
+    """``[(bestellung, position, eingangstag), ...]`` - Positionen bestellter
+    Bestellungen (nicht zusammengeführt) mit Ist-Menge **und** Eingangsdatum.
+
+    ``received_at`` schreibt der Wareneingang seit 2026-12-03 bei der ersten
+    Erfassung (``PUT /warehouse/incoming/receive``). Ältere Wareneingänge
+    haben keines und zählen nicht - ein geratenes Datum wäre schlimmer als
+    eine fehlende Zahl."""
+    ergebnis = []
+    for b in bestellungen:
+        if b.get("status") not in BESTELLT or not _nicht_zusammengefuehrt(b):
+            continue
+        for p in b.get("items") or []:
+            if not isinstance(p, dict) or _zahl(p.get("received_quantity")) <= 0:
+                continue
+            tag = deutsches_datum(p.get("received_at"))
+            if tag is not None:
+                ergebnis.append((b, p, tag))
+    return ergebnis
+
+
+async def _eingaenge_im_fenster(k: Kontext) -> list:
+    fenster = _fenster(k)
+    return [(b, p, tag) for b, p, tag in wareneingaenge(await k.bestellungen())
+            if fenster.enthaelt(tag)]
+
+
+async def toleranzabweichungen_90(k: Kontext) -> dict:
+    """Wareneingänge der letzten 90 Tage, deren Ist-Menge
+    (``received_quantity``) außerhalb der Mengentoleranz der **bestellten**
+    Menge (``quantity``) liegt - Grenzen aus ``warehouse.check_tolerance``.
+
+    Bewusst gegen die Bestellmenge, nicht wie die Spalte „Toleranz“ im
+    Wareneingang gegen die vom Lieferanten gemeldete Menge
+    (``delivered_quantity``): dort geht es um die Zählung (stimmt die
+    Lieferung mit dem Lieferschein?), hier um den Lieferanten - 40.000
+    geliefert und gezählt bei 50.000 bestellt ist im Wareneingang in Ordnung
+    und für den Einkauf eine Unterlieferung."""
+    from routes.warehouse import check_tolerance
+
+    eingaenge = await _eingaenge_im_fenster(k)
+    if not eingaenge:
+        return {"wert": None, "hinweis": OHNE_EINGANGSDATUM}
+    ausserhalb = 0
+    for _b, p, _tag in eingaenge:
+        bestellt = int(_zahl(p.get("quantity")))
+        if check_tolerance(bestellt, _zahl(p.get("received_quantity")))["status"] != "ok":
+            ausserhalb += 1
+    return {"wert": ausserhalb,
+            "hinweis": (f"von {_mehrzahl(len(eingaenge), 'Wareneingang', 'Wareneingängen')}"
+                        " · Ist-Menge gegen Bestellmenge")}
+
+
+async def liefertreue_90(k: Kontext) -> dict:
+    """Anteil der Wareneingänge der letzten 90 Tage, die spätestens in der
+    zugesagten Liefer-KW ankamen (:func:`puenktlich`, KW aus ``liefer_kw`` -
+    wie „Lieferungen überfällig“). Ohne zugesagte KW zählt die Position nicht."""
+    gewertet = rechtzeitig = 0
+    for b, _p, tag in await _eingaenge_im_fenster(k):
+        kw, jahr = liefer_kw(b)
+        urteil = puenktlich(tag, (jahr, kw) if kw and jahr else None)
+        if urteil is None:
+            continue
+        gewertet += 1
+        rechtzeitig += urteil
+    if not gewertet:
+        return {"wert": None, "hinweis": OHNE_EINGANGSDATUM}
+    return {"wert": round(rechtzeitig / gewertet * 100, 1),
+            "hinweis": (f"{number_de(rechtzeitig, 0)} von "
+                        f"{_mehrzahl(gewertet, 'Position', 'Positionen')} in der zugesagten KW")}
+
+
+async def lieferzeit_90(k: Kontext) -> dict:
+    """Tage vom Bestellen (``ordered_at``, davor ``created_at``) bis zum
+    Wareneingang (``received_at``), im Schnitt über die Wareneingänge der
+    letzten 90 Tage."""
+    dauern = []
+    for b, _p, tag in await _eingaenge_im_fenster(k):
+        bestellt = deutsches_datum(b.get("ordered_at") or b.get("created_at"))
+        if bestellt is not None and tag >= bestellt:
+            dauern.append((tag - bestellt).days)
+    if not dauern:
+        return {"wert": None, "hinweis": OHNE_EINGANGSDATUM}
+    return {"wert": _schnitt(dauern),
+            "hinweis": f"Bestellt bis Wareneingang · {_mehrzahl(len(dauern), 'Position', 'Positionen')}"}
+
+
+async def bestellvolumen_12_monate(k: Kontext) -> list:
+    """EK netto je Monat wie :func:`_bestellvolumen` (Bestellzeitpunkt
+    ``ordered_at``, davor ``created_at``) - der laufende Monat stimmt mit
+    „Bestellvolumen im Monat“."""
+    faktoren = await k.klischee_faktoren()
+    return monatsreihe(k.zeit.heute, [
+        (deutsches_datum(b.get("ordered_at") or b.get("created_at")),
+         bestellsumme(b.get("items") or [], faktoren))
+        for b in await k.bestellungen()
+        if b.get("status") in BESTELLT and _nicht_zusammengefuehrt(b)])
+
+
+async def top_lieferanten(k: Kontext) -> list:
+    """Die fünf Lieferanten mit dem höchsten Bestellvolumen im laufenden Jahr
+    (wie :func:`_bestellvolumen`); der Name aus dem Lieferantenstamm, sonst
+    der an der Bestellung."""
+    faktoren = await k.klischee_faktoren()
+    je_lieferant, namen = {}, {}
+    for b in await k.bestellungen():
+        lieferant = b.get("supplier_id")
+        if not lieferant or b.get("status") not in BESTELLT or not _nicht_zusammengefuehrt(b):
+            continue
+        if not k.zeit.jahr.enthaelt(deutsches_datum(b.get("ordered_at") or b.get("created_at"))):
+            continue
+        je_lieferant[lieferant] = (je_lieferant.get(lieferant, 0.0)
+                                   + bestellsumme(b.get("items") or [], faktoren))
+        if b.get("supplier_name"):
+            namen.setdefault(lieferant, b["supplier_name"])
+    beste = _beste(je_lieferant)
+    ids = [lid for _netto, lid in beste]
+    stamm = {}
+    if ids:
+        stamm = {s["id"]: s.get("name") for s in await k.db.suppliers.find(
+            {"id": {"$in": ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(len(ids))}
+    return [{"lieferant_id": lid, "name": stamm.get(lid) or namen.get(lid) or "Unbekannt",
+             "netto": round(netto, 2)} for netto, lid in beste]
+
+
+def _beste(je_schluessel: dict, anzahl: int = 5) -> list:
+    """``[(betrag, schluessel), ...]`` - die höchsten Beträge über 0, bei
+    Gleichstand nach Schlüssel (feste Reihenfolge)."""
+    return sorted(((betrag, s) for s, betrag in je_schluessel.items() if betrag > 0),
+                  key=lambda t: (-t[0], t[1]))[:anzahl]
 
 
 # ............................................................... Buchhaltung
@@ -852,13 +1198,8 @@ async def versendet_nicht_berechnet(k: Kontext) -> dict:
     Rechnung (er steht unter „Rechnungsentwürfe“)."""
     berechnet = {r.get("freight_id") for r in await k.rechnungen()
                  if r.get("freight_id") and not r.get("is_storno")}
-    frachten = await k._alle(
-        "registered_freight",
-        {"$or": [{"outgoing_status": "picked_up"}, {"status": {"$in": ["abgeholt", "zugestellt"]}}],
-         "invoice_id": {"$in": [None, ""]}},
-        {"_id": 0, "id": 1, "outgoing_status_history": 1, "pickup_date": 1,
-         "updated_at": 1, "created_at": 1}, "versendete Frachten")
-    offen = [f for f in frachten if f.get("id") not in berechnet]
+    offen = [f for f in await k.abgeholte_frachten()
+             if not f.get("invoice_id") and f.get("id") not in berechnet]
     return {"anzahl": len(offen),
             "hinweis": _aelteste(k.zeit.heute, [_abholzeit(f) for f in offen])}
 
@@ -890,22 +1231,24 @@ async def eingangsrechnungen_faellig(k: Kontext) -> dict:
     Tage (überfällige eingeschlossen). Betrag ``gross_amount``, ohne ihn
     ``net_amount`` - zu zahlen ist brutto."""
     bis = k.zeit.heute + timedelta(days=7)
-    docs = await k._alle("incoming_invoices", {"is_paid": {"$ne": True}},
-                         {"_id": 0, "due_date": 1, "gross_amount": 1, "net_amount": 1},
-                         "Eingangsrechnungen")
     faellig, ueberfaellig, summe = 0, 0, 0.0
-    for d in docs:
+    for d in await k.eingangsrechnungen():
         tag = deutsches_datum(d.get("due_date"))
         if tag is None or tag > bis:
             continue
         faellig += 1
         ueberfaellig += tag < k.zeit.heute
-        summe += _zahl(d.get("gross_amount")) or _zahl(d.get("net_amount"))
+        summe += _zu_zahlen(d)
     hinweis = None
     if faellig:
         hinweis = (f"davon {number_de(ueberfaellig, 0)} überfällig · brutto"
                    if ueberfaellig else "brutto")
     return {"anzahl": faellig, "betrag": round(summe, 2), "hinweis": hinweis}
+
+
+def _zu_zahlen(eingangsrechnung: dict) -> float:
+    """``gross_amount``, ohne ihn ``net_amount`` - zu zahlen ist brutto."""
+    return _zahl(eingangsrechnung.get("gross_amount")) or _zahl(eingangsrechnung.get("net_amount"))
 
 
 #: Text je Belegart der DATEV-Buchungen.
@@ -968,8 +1311,94 @@ async def _zahlungen(k: Kontext, zeitraum: Zeitraum) -> tuple:
 async def zahlungseingaenge_monat(k: Kontext) -> dict:
     wert, anzahl = await _zahlungen(k, k.zeit.monat)
     vorjahr, _ = await _zahlungen(k, k.zeit.monat_vorjahr)
+    jahr, _ = await _zahlungen(k, k.zeit.jahr)
     return {"wert": wert, "vorjahr": vorjahr,
-            "hinweis": _mehrzahl(anzahl, "Zahlung", "Zahlungen")}
+            "hinweis": _mehrzahl(anzahl, "Zahlung", "Zahlungen"),
+            "zusatz": _jahr_zeile(jahr)}
+
+
+async def zahlungsdauer_90(k: Kontext) -> dict:
+    """Wie lange Kunden bis zur Zahlung brauchen (:func:`zahlungsdauer`)."""
+    schnitt, anzahl = zahlungsdauer(await k.rechnungen(), k.zeit.heute)
+    return {"wert": schnitt,
+            "hinweis": (f"Rechnungsdatum bis Zahlung · "
+                        f"{_mehrzahl(anzahl, 'Rechnung', 'Rechnungen')}"
+                        if anzahl else "keine bezahlte Rechnung in 90 Tagen")}
+
+
+def _ueberfaellig(k: Kontext, rechnung: dict) -> bool:
+    """``due_date`` vor jetzt - dieselbe Grenze wie im Mahnwesen; ohne
+    Fälligkeit ist nichts überfällig."""
+    return (zeitpunkt(rechnung.get("due_date")) or k.zeit.jetzt) < k.zeit.jetzt
+
+
+async def forderungen_ueberfaellig(k: Kontext) -> dict:
+    """Offener Betrag (brutto) der offenen Ausgangsrechnungen, die fällig
+    waren (:meth:`Kontext.offene_rechnungen`, :func:`_ueberfaellig`)."""
+    faellig = [(r, b) for r, b in await k.offene_rechnungen() if _ueberfaellig(k, r)]
+    hinweis = None
+    if faellig:
+        teile = [_mehrzahl(len(faellig), "Rechnung", "Rechnungen"),
+                 _aelteste(k.zeit.heute, [r.get("due_date") for r, _b in faellig])]
+        hinweis = " · ".join(t for t in teile if t)
+    return {"wert": round(sum(b for _r, b in faellig), 2), "hinweis": hinweis}
+
+
+async def verbindlichkeiten(k: Kontext) -> dict:
+    """Unbezahlte Eingangsrechnungen, brutto (:func:`_zu_zahlen`)."""
+    offen = await k.eingangsrechnungen()
+    return {"wert": round(sum(_zu_zahlen(d) for d in offen), 2),
+            "hinweis": (f"{_mehrzahl(len(offen), 'Rechnung', 'Rechnungen')} · brutto"
+                        if offen else None)}
+
+
+async def offene_gutschriften(k: Kontext) -> dict:
+    """Gutschriften, die weder verrechnet noch ausgezahlt sind
+    (``settlement_status = offen``, CLAUDE.md 5.6a) - Guthaben der Kunden,
+    brutto wie auf dem Beleg."""
+    offen = [g for g in await k.gutschriften()
+             if (g.get("settlement_status") or "offen") == "offen"]
+    brutto = sum([(await k.summen(g))[1] for g in offen])
+    return {"wert": round(abs(brutto), 2),
+            "hinweis": _mehrzahl(len(offen), "Gutschrift", "Gutschriften") if offen else None}
+
+
+async def laufende_mahnungen(k: Kontext) -> dict:
+    """Offene Ausgangsrechnungen, zu denen es eine Mahnung gibt
+    (``dunning_processes.invoice_id``). Eine bezahlte Rechnung zählt nicht
+    mehr, auch wenn ihre Mahnung stehen bleibt."""
+    offen = {r.get("id"): b for r, b in await k.offene_rechnungen() if r.get("id")}
+    gemahnt = set()
+    if offen:
+        gemahnt = await k._distinct("dunning_processes", "invoice_id",
+                                    {"invoice_id": {"$in": sorted(offen)}})
+    betrag = sum(offen[i] for i in gemahnt if i in offen)
+    return {"wert": len(gemahnt),
+            "hinweis": f"offen {_euro(betrag)}, brutto" if gemahnt else None}
+
+
+#: So weit schaut die Vorschau.
+VORSCHAU_TAGE = 30
+
+
+async def vorschau_30(k: Kontext) -> dict:
+    """Was in 30 Tagen fällig ist, Forderungen minus Verbindlichkeiten.
+
+    Forderungen: offener Betrag der offenen Ausgangsrechnungen mit
+    ``due_date`` bis heute + 30 Tage (überfällige eingeschlossen).
+    Verbindlichkeiten: unbezahlte Eingangsrechnungen ebenso. Ein Beleg ohne
+    Fälligkeit gilt als fällig - er steht offen da. Keine Planung: weder
+    Skonto noch offene Gutschriften noch künftige Belege."""
+    bis = k.zeit.heute + timedelta(days=VORSCHAU_TAGE)
+
+    def faellig(wert) -> bool:
+        return (deutsches_datum(wert) or k.zeit.heute) <= bis
+    forderungen = sum(b for r, b in await k.offene_rechnungen() if faellig(r.get("due_date")))
+    schulden = sum(_zu_zahlen(d) for d in await k.eingangsrechnungen()
+                   if faellig(d.get("due_date")))
+    return {"wert": round(forderungen - schulden, 2),
+            "hinweis": (f"Forderungen {_euro(forderungen)} · "
+                        f"Verbindlichkeiten {_euro(schulden)}")}
 
 
 async def _provisionen(k: Kontext) -> list:
@@ -996,7 +1425,8 @@ async def provisionen_monat(k: Kontext) -> dict:
     """Wie ``dashboard._provisionen_des_monats`` (``commission_date`` im
     Monat, jeder Status), aber mit dem deutschen Monat."""
     return {"wert": await _provisionen_im(k, k.zeit.monat),
-            "vorjahr": await _provisionen_im(k, k.zeit.monat_vorjahr)}
+            "vorjahr": await _provisionen_im(k, k.zeit.monat_vorjahr),
+            "zusatz": _jahr_zeile(await _provisionen_im(k, k.zeit.jahr))}
 
 
 async def op_alter_liste(k: Kontext) -> list:
@@ -1144,6 +1574,89 @@ async def geplante_auslagerungen_7_tage(k: Kontext) -> dict:
     return {"wert": len(treffer), "hinweis": _stueck(menge) if treffer else None}
 
 
+async def wareneingaenge_monat(k: Kontext) -> dict:
+    """Positionen mit Wareneingang (``received_at``) im laufenden Monat;
+    Hinweis: ihre Ist-Menge. Gibt es noch gar kein Eingangsdatum, fehlt der
+    Wert, statt 0 zu behaupten (:data:`OHNE_EINGANGSDATUM`)."""
+    alle = wareneingaenge(await k.bestellungen())
+    if not alle:
+        return {"wert": None, "hinweis": OHNE_EINGANGSDATUM}
+    monat = [p for _b, p, tag in alle if k.zeit.monat.enthaelt(tag)]
+    menge = sum(_zahl(p.get("received_quantity")) for p in monat)
+    return {"wert": len(monat), "hinweis": _stueck(menge) if monat else None}
+
+
+async def warenausgaenge_monat(k: Kontext) -> dict:
+    """Frachten, die im laufenden Monat rausgingen
+    (:meth:`Kontext.abgeholte_frachten`, Zeitpunkt :func:`_abholzeit`)."""
+    tage = [deutsches_datum(_abholzeit(f)) for f in await k.abgeholte_frachten()]
+
+    def im(zeitraum: Zeitraum) -> int:
+        return sum(1 for tag in tage if zeitraum.enthaelt(tag))
+    return {"wert": im(k.zeit.monat), "vorjahr": im(k.zeit.monat_vorjahr),
+            "hinweis": "abgeholte Frachten"}
+
+
+async def lagerwert(k: Kontext) -> dict:
+    """Eingelagerte Menge (``offen``) mal EK des Lagerware-Stammsatzes
+    (``purchase_price_per_1000``), über die Zeilen des Lagerbestand-Tabs.
+    Eine Zeile ohne Stammsatz oder ohne EK hat keinen Wert und wird im
+    Hinweis gezählt."""
+    wert, ohne_ek = 0.0, 0
+    for z in (await k.lagerbestand()).get("items") or []:
+        menge = _zahl(z.get("offen"))
+        if menge <= 0:
+            continue
+        ek = _zahl((z.get("stock_article") or {}).get("purchase_price_per_1000"))
+        if ek <= 0:
+            ohne_ek += 1
+            continue
+        wert += menge * ek / 1000
+    hinweis = "eingelagerte Menge × EK"
+    if ohne_ek:
+        hinweis += f" · {number_de(ohne_ek, 0)} Artikel ohne EK"
+    return {"wert": round(wert, 2), "hinweis": hinweis}
+
+
+async def musterbestand(k: Kontext) -> dict:
+    """``sample_articles`` mit Bestand; aufgebraucht heißt ``quantity`` 0
+    (CLAUDE.md 5.5b)."""
+    mit = await k.db.sample_articles.count_documents({"quantity": {"$gt": 0}})
+    leer = await k.db.sample_articles.count_documents({"quantity": {"$not": {"$gt": 0}}})
+    return {"wert": mit,
+            "hinweis": f"{number_de(leer, 0)} aufgebraucht" if leer else None}
+
+
+async def durchlaufzeit_90(k: Kontext) -> dict:
+    """Tage von der Übergabe an die Logistik bis zur Abholung, im Schnitt
+    über die Positionen der Frachten, die in den letzten 90 Tagen rausgingen.
+
+    Beginn: ``created_at`` der Verpackungsposition - sie entsteht, wenn der
+    Wareneingang die Ware an die Logistik gibt. Nur Positionen aus einer
+    Bestellung (``purchase_order_id``): eine aus dem Lager entnommene
+    entsteht erst beim Auslagern. Ende: :func:`_abholzeit` ihrer Fracht."""
+    fenster = _fenster(k)
+    abgeholt = {}
+    for f in await k.abgeholte_frachten():
+        tag = deutsches_datum(_abholzeit(f))
+        if fenster.enthaelt(tag):
+            for pid in f.get("packing_item_ids") or []:
+                abgeholt[pid] = tag
+    dauern = []
+    if abgeholt:
+        positionen = await k._alle(
+            "packing_items",
+            {"id": {"$in": sorted(abgeholt)}, "purchase_order_id": {"$nin": [None, ""]}},
+            {"_id": 0, "id": 1, "created_at": 1}, "versendete Positionen")
+        for p in positionen:
+            beginn = deutsches_datum(p.get("created_at"))
+            if beginn is not None and abgeholt[p["id"]] >= beginn:
+                dauern.append((abgeholt[p["id"]] - beginn).days)
+    return {"wert": _schnitt(dauern),
+            "hinweis": (f"Logistik bis Abholung · {_mehrzahl(len(dauern), 'Position', 'Positionen')}"
+                        if dauern else "keine Abholung in 90 Tagen")}
+
+
 # ............................................................... Überblick
 
 async def offene_posten(k: Kontext) -> dict:
@@ -1152,45 +1665,140 @@ async def offene_posten(k: Kontext) -> dict:
     dieselbe Grenze wie im Mahnwesen."""
     offen = await k.offene_rechnungen()
     gesamt = round(sum(b for _r, b in offen), 2)
-    faellig = round(sum(b for r, b in offen
-                        if (zeitpunkt(r.get("due_date")) or k.zeit.jetzt) < k.zeit.jetzt), 2)
+    faellig = round(sum(b for r, b in offen if _ueberfaellig(k, r)), 2)
     # Ganze Euro wie der Wert der Kachel darueber (die Oberflaeche rundet ihn).
     return {"wert": gesamt, "hinweis": f"davon {number_de(faellig, 0)} € überfällig"}
 
 
 async def _rohertrag(k: Kontext, zeitraum: Zeitraum) -> tuple:
-    eingang, abs_ = await _auftragseingang(k, zeitraum)
+    """``(rohertrag, vk_mit_ek)`` über die ABs des Zeitraums
+    (:func:`rohertrag_teile`)."""
+    _eingang, abs_ = await _auftragseingang(k, zeitraum)
     positionen = await k.ab_positionen([ab["id"] for ab in abs_ if ab.get("id")])
-    rohertrag = 0.0
+    rohertrag = vk = 0.0
     for ab in abs_:
-        rohertrag += rohertrag_der_positionen(positionen.get(ab.get("id")))[0]
-    return round(rohertrag, 2), eingang
+        teil, _n, teil_vk = rohertrag_teile(positionen.get(ab.get("id")))
+        rohertrag += teil
+        vk += teil_vk
+    return round(rohertrag, 2), round(vk, 2)
+
+
+def _marge(rohertrag: float, vk: float):
+    """Rohertrag durch den VK derselben Positionen in Prozent, ``None`` ohne VK."""
+    return round(rohertrag / vk * 100, 1) if vk else None
+
+
+_NUR_MIT_EK = "nur Positionen mit EK"
 
 
 async def rohertrag_monat(k: Kontext) -> dict:
     """ABs des Monats (wie :func:`auftragseingang_monat`): VK netto minus EK x
-    Menge, nur Positionen mit EK (:func:`rohertrag_der_positionen`)."""
-    wert, eingang = await _rohertrag(k, k.zeit.monat)
+    Menge, nur Positionen mit EK (:func:`rohertrag_der_positionen`). Hinweis:
+    die Marge, Zusatzzeile: der Rohertrag seit dem 1. Januar."""
+    wert, vk = await _rohertrag(k, k.zeit.monat)
     vorjahr, _ = await _rohertrag(k, k.zeit.monat_vorjahr)
-    hinweis = "nur Positionen mit EK"
-    if eingang:
-        anteil = round(wert / eingang * 100)
-        hinweis = f"{number_de(anteil, 0)} % vom Auftragseingang · {hinweis}"
-    return {"wert": wert, "vorjahr": vorjahr, "hinweis": hinweis}
+    jahr, _ = await _rohertrag(k, k.zeit.jahr)
+    marge = _marge(wert, vk)
+    hinweis = _NUR_MIT_EK if marge is None else f"Marge {number_de(marge, 1)} % · {_NUR_MIT_EK}"
+    return {"wert": wert, "vorjahr": vorjahr, "hinweis": hinweis, "zusatz": _jahr_zeile(jahr)}
+
+
+async def marge_monat(k: Kontext) -> dict:
+    """Rohertrag durch VK der ABs des Monats (:func:`_marge`), nur Positionen
+    mit EK. Kein Vorjahr als Veränderung: „+12 %“ zwischen zwei Prozentwerten
+    läse jeder als Prozentpunkte - der Vorjahreswert steht im Hinweis."""
+    marge = _marge(*await _rohertrag(k, k.zeit.monat))
+    vorjahr = _marge(*await _rohertrag(k, k.zeit.monat_vorjahr))
+    hinweis = _NUR_MIT_EK
+    if vorjahr is not None:
+        hinweis = f"Vorjahr {number_de(vorjahr, 1)} % · {hinweis}"
+    return {"wert": marge, "hinweis": hinweis}
+
+
+async def auftragsbestand_offen(k: Kontext) -> dict:
+    """Bestätigt, noch nicht berechnet (:func:`auftragsbestand`).
+
+    ABs außer ``cancelled`` mit ``subtotal`` gegen das Netto ihrer
+    Ausgangsrechnungen (``document_totals``). Eine Rechnung gehört zum Vorgang
+    über ``order_confirmation_id``, sonst ``sales_quote_id``. Ein Entwurf
+    zählt als Rechnung (wie bei „Versendet, nicht berechnet“), ein
+    Storno-Beleg und die stornierte Rechnung nicht - der Auftrag ist dann
+    wieder offen."""
+    abs_ = [ab for ab in await k.abs_kopf() if ab.get("status") != "cancelled" and ab.get("id")]
+    vorgang = {ab["id"]: ab.get("sales_quote_id") or ab["id"] for ab in abs_}
+    auftraege = [(vorgang[ab["id"]], ab.get("subtotal")) for ab in abs_]
+    berechnet = []
+    for r in await k.rechnungen():
+        if r.get("is_storno") or r.get("status") == "storniert":
+            continue
+        schluessel = vorgang.get(r.get("order_confirmation_id")) or r.get("sales_quote_id")
+        if schluessel:
+            berechnet.append((schluessel, (await k.summen(r))[0]))
+    betrag, anzahl = auftragsbestand(auftraege, berechnet)
+    return {"wert": betrag,
+            "hinweis": (f"{_mehrzahl(anzahl, 'Auftrag', 'Aufträge')} · bestätigt, "
+                        "noch nicht berechnet")}
 
 
 async def umsatz_12_monate(k: Kontext) -> list:
     """Netto je Monat (:meth:`Kontext.umsatzbelege`), die letzten zwölf,
     ältester zuerst, Monate ohne Umsatz mit 0. Der laufende bis heute - so
     stimmt er mit „Umsatz Monat“ überein."""
-    summen = {m: 0.0 for m in letzte_monate(k.zeit.heute)}
-    for tag, _k, _n, netto in await k.umsatzbelege():
-        if tag is None or tag > k.zeit.heute:
+    return monatsreihe(k.zeit.heute, [(tag, netto) for tag, _k, _n, netto
+                                      in await k.umsatzbelege()])
+
+
+def monatsreihe(heute: date, betraege) -> list:
+    """``betraege`` = ``[(tag, netto), ...]`` -> die letzten zwölf Monate,
+    ältester zuerst, Monate ohne Betrag mit 0, nichts nach heute."""
+    summen = {m: 0.0 for m in letzte_monate(heute)}
+    for tag, netto in betraege:
+        if tag is None or tag > heute:
             continue
         if (tag.year, tag.month) in summen:
             summen[(tag.year, tag.month)] += netto
     return [{"monat": f"{j:04d}-{m:02d}", "netto": round(summen[(j, m)], 2)}
             for j, m in summen]
+
+
+async def _meine_abs(k: Kontext) -> list:
+    return [ab for ab in await k.abs_kopf()
+            if ab.get("status") != "cancelled" and await k.meine_ab(ab)]
+
+
+async def auftragseingang_12_monate(k: Kontext) -> list:
+    """Netto (``subtotal``) der ABs je Monat nach ``created_at``, ohne
+    stornierte - der laufende Monat stimmt mit „Auftragseingang im Monat“."""
+    return monatsreihe(k.zeit.heute, [(deutsches_datum(ab.get("created_at")),
+                                       _zahl(ab.get("subtotal"))) for ab in await _meine_abs(k)])
+
+
+async def top_kunden_auftrag(k: Kontext) -> list:
+    """Die fünf Kunden mit dem höchsten Auftragseingang im laufenden Jahr
+    (ABs wie :func:`auftragseingang_12_monate`)."""
+    je_kunde, namen = {}, {}
+    for ab in await _meine_abs(k):
+        kunden_id = ab.get("customer_id")
+        if not kunden_id or not k.zeit.jahr.enthaelt(deutsches_datum(ab.get("created_at"))):
+            continue
+        je_kunde[kunden_id] = je_kunde.get(kunden_id, 0.0) + _zahl(ab.get("subtotal"))
+        if ab.get("customer_name"):
+            namen.setdefault(kunden_id, ab["customer_name"])
+    return await _kunden_rangliste(k, je_kunde, namen)
+
+
+async def _kunden_rangliste(k: Kontext, je_kunde: dict, namen: dict) -> list:
+    """Die fünf höchsten Beträge mit dem Namen aus dem Kundenstamm
+    (``kunden_anzeige``), sonst dem am Beleg."""
+    beste = _beste(je_kunde)
+    ids = [kid for _netto, kid in beste]
+    kunden = {}
+    if ids:
+        kunden = {c["id"]: c for c in await k.db.customers.find(
+            {"id": {"$in": ids}},
+            {"_id": 0, "id": 1, "company": 1, "first_name": 1, "last_name": 1}).to_list(len(ids))}
+    return [{"kunde_id": kid, "name": kunden_anzeige(kunden.get(kid), namen.get(kid) or "Unbekannt"),
+             "netto": round(netto, 2)} for netto, kid in beste]
 
 
 async def top_kunden(k: Kontext) -> list:
@@ -1203,16 +1811,7 @@ async def top_kunden(k: Kontext) -> list:
         je_kunde[kunden_id] = je_kunde.get(kunden_id, 0.0) + netto
         if name:
             namen.setdefault(kunden_id, name)
-    beste = sorted(((netto, kid) for kid, netto in je_kunde.items() if netto > 0),
-                   key=lambda t: (-t[0], t[1]))[:5]
-    ids = [kid for _netto, kid in beste]
-    kunden = {}
-    if ids:
-        kunden = {c["id"]: c for c in await k.db.customers.find(
-            {"id": {"$in": ids}},
-            {"_id": 0, "id": 1, "company": 1, "first_name": 1, "last_name": 1}).to_list(len(ids))}
-    return [{"kunde_id": kid, "name": kunden_anzeige(kunden.get(kid), namen.get(kid) or "Unbekannt"),
-             "netto": round(netto, 2)} for netto, kid in beste]
+    return await _kunden_rangliste(k, je_kunde, namen)
 
 
 # ---------------------------------------------------------------------------
@@ -1245,6 +1844,11 @@ BUCHHALTUNG = ("can_view_accounting",)
 PROVISIONEN = ("can_view_commissions",)
 LAGER = ("can_view_stock",)
 LOGISTIK = ("can_view_logistics",)
+#: Das Musterlager gehört zu den Stammdaten (CLAUDE.md 4).
+STAMMDATEN = ("can_view_master_data",)
+
+#: Einheiten einer Kennzahl - Vertrag mit ``dashboard/format.js``.
+EINHEITEN = ("eur", "stueck", "prozent", "anzahl", "tage")
 
 
 BEREICHE = {
@@ -1255,9 +1859,19 @@ BEREICHE = {
             Eintrag("umsatz_jahr", "Umsatz im Jahr", BUCHHALTUNG, umsatz_jahr, "eur"),
             Eintrag("auftragseingang_monat", "Auftragseingang im Monat", VERKAUF,
                     auftragseingang_monat, "eur"),
+            Eintrag("auftragsbestand", "Auftragsbestand", VERKAUF, auftragsbestand_offen, "eur"),
             Eintrag("angebots_pipeline", "Angebote beim Kunden", VERKAUF, offene_angebote, "eur"),
-            Eintrag("offene_posten", "Offene Posten", BUCHHALTUNG, offene_posten, "eur"),
+            Eintrag("abschlussquote_90", "Abschlussquote (90 Tage)", VERKAUF,
+                    abschlussquote_90, "prozent"),
             Eintrag("rohertrag_monat", "Rohertrag im Monat", VERKAUF, rohertrag_monat, "eur"),
+            Eintrag("marge_monat", "Marge im Monat", VERKAUF, marge_monat, "prozent"),
+            Eintrag("offene_posten", "Offene Posten", BUCHHALTUNG, offene_posten, "eur"),
+            Eintrag("forderungen_ueberfaellig", "Überfällige Forderungen", BUCHHALTUNG,
+                    forderungen_ueberfaellig, "eur"),
+            Eintrag("zahlungsdauer_90", "Ø Zahlungsdauer (90 Tage)", BUCHHALTUNG,
+                    zahlungsdauer_90, "tage"),
+            Eintrag("bestellvolumen_monat", "Bestellvolumen im Monat", EINKAUF,
+                    bestellvolumen_monat, "eur"),
         ),
         zusatz={
             "umsatz_12_monate": (BUCHHALTUNG, umsatz_12_monate),
@@ -1277,12 +1891,24 @@ BEREICHE = {
                     lagerware_nicht_ausgelagert),
         ),
         kennzahlen=(
-            Eintrag("offene_angebote", "Offene Angebote", VERKAUF, offene_angebote, "eur"),
             Eintrag("auftragseingang_monat", "Auftragseingang im Monat", VERKAUF,
                     auftragseingang_monat, "eur"),
+            Eintrag("rohertrag_monat", "Rohertrag im Monat", VERKAUF, rohertrag_monat, "eur"),
+            Eintrag("offene_angebote", "Offene Angebote", VERKAUF, offene_angebote, "eur"),
             Eintrag("abschlussquote_90", "Abschlussquote (90 Tage)", VERKAUF,
                     abschlussquote_90, "prozent"),
+            Eintrag("angebote_monat", "Angebote im Monat", VERKAUF, angebote_monat, "anzahl"),
+            Eintrag("auftragswert_90", "Ø Auftragswert (90 Tage)", VERKAUF,
+                    auftragswert_90, "eur"),
+            Eintrag("anfrage_bis_angebot_90", "Anfrage bis Angebot (90 Tage)", VERKAUF,
+                    anfrage_bis_angebot_90, "tage"),
+            Eintrag("neue_anfragen_monat", "Neue Anfragen im Monat", VERKAUF,
+                    neue_anfragen_monat, "anzahl"),
         ),
+        zusatz={
+            "auftragseingang_12_monate": (VERKAUF, auftragseingang_12_monate),
+            "top_kunden_auftrag": (VERKAUF, top_kunden_auftrag),
+        },
     ),
     "einkauf": Bereich(
         rechte=EINKAUF,
@@ -1302,9 +1928,20 @@ BEREICHE = {
                     lieferungen_diese_kw, "anzahl"),
             Eintrag("lieferungen_naechste_kw", "Lieferungen nächste KW", EINKAUF,
                     lieferungen_naechste_kw, "anzahl"),
+            Eintrag("ware_unterwegs", "Ware unterwegs", EINKAUF, ware_unterwegs, "eur"),
             Eintrag("bestellvolumen_monat", "Bestellvolumen im Monat", EINKAUF,
                     bestellvolumen_monat, "eur"),
+            Eintrag("offene_einkaufsanfragen", "Offene Einkaufsanfragen", EINKAUF,
+                    offene_einkaufsanfragen, "anzahl"),
+            Eintrag("toleranzabweichungen_90", "Toleranzabweichungen (90 Tage)", EINKAUF,
+                    toleranzabweichungen_90, "anzahl"),
+            Eintrag("liefertreue_90", "Liefertreue (90 Tage)", EINKAUF, liefertreue_90, "prozent"),
+            Eintrag("lieferzeit_90", "Ø Lieferzeit (90 Tage)", EINKAUF, lieferzeit_90, "tage"),
         ),
+        zusatz={
+            "bestellvolumen_12_monate": (EINKAUF, bestellvolumen_12_monate),
+            "top_lieferanten": (EINKAUF, top_lieferanten),
+        },
     ),
     "buchhaltung": Bereich(
         rechte=BUCHHALTUNG,
@@ -1323,6 +1960,16 @@ BEREICHE = {
             Eintrag("umsatz_jahr", "Umsatz im Jahr", BUCHHALTUNG, umsatz_jahr, "eur"),
             Eintrag("zahlungseingaenge_monat", "Zahlungseingänge im Monat", BUCHHALTUNG,
                     zahlungseingaenge_monat, "eur"),
+            Eintrag("offene_posten", "Offene Posten", BUCHHALTUNG, offene_posten, "eur"),
+            Eintrag("zahlungsdauer_90", "Ø Zahlungsdauer (90 Tage)", BUCHHALTUNG,
+                    zahlungsdauer_90, "tage"),
+            Eintrag("verbindlichkeiten", "Offene Eingangsrechnungen", BUCHHALTUNG,
+                    verbindlichkeiten, "eur"),
+            Eintrag("vorschau_30", "Vorschau 30 Tage", BUCHHALTUNG, vorschau_30, "eur"),
+            Eintrag("offene_gutschriften", "Offene Gutschriften", BUCHHALTUNG,
+                    offene_gutschriften, "eur"),
+            Eintrag("laufende_mahnungen", "Laufende Mahnungen", BUCHHALTUNG,
+                    laufende_mahnungen, "anzahl"),
             Eintrag("provisionen_offen", "Provisionen offen", PROVISIONEN,
                     provisionen_offen, "eur"),
             Eintrag("provisionen_monat", "Provisionen im Monat", PROVISIONEN,
@@ -1346,11 +1993,19 @@ BEREICHE = {
         ),
         kennzahlen=(
             Eintrag("lagerbestand", "Lagerbestand", LOGISTIK, lagerbestand, "stueck"),
+            Eintrag("lagerwert", "Lagerwert", LOGISTIK, lagerwert, "eur"),
             Eintrag("lagerware_kritisch", "Lagerware kritisch", LOGISTIK,
                     lagerware_kritisch, "anzahl"),
             Eintrag("zulauf", "Zulauf", LOGISTIK, zulauf, "stueck"),
             Eintrag("geplante_auslagerungen_7_tage", "Geplante Auslagerungen (7 Tage)",
                     LOGISTIK, geplante_auslagerungen_7_tage, "anzahl"),
+            Eintrag("wareneingaenge_monat", "Wareneingänge im Monat", LAGER,
+                    wareneingaenge_monat, "anzahl"),
+            Eintrag("warenausgaenge_monat", "Warenausgänge im Monat", LAGER,
+                    warenausgaenge_monat, "anzahl"),
+            Eintrag("durchlaufzeit_90", "Ø Durchlaufzeit (90 Tage)", LAGER + LOGISTIK,
+                    durchlaufzeit_90, "tage"),
+            Eintrag("musterbestand", "Muster im Bestand", STAMMDATEN, musterbestand, "anzahl"),
         ),
     ),
 }
@@ -1431,8 +2086,12 @@ async def _zeilen(k: Kontext, eintraege, art: str) -> list:
                 vorjahr = None if vorjahr is None else int(vorjahr)
             elif e.einheit == "eur":
                 wert, vorjahr = _runden(wert), _runden(vorjahr)
+            elif e.einheit == "tage":
+                wert = None if wert is None else round(float(wert), 1)
+            # `zusatz`: eine zweite Zeile unter dem Wert (etwa „Jahr: …“),
+            # fertig formuliert wie der Hinweis.
             zeile.update(wert=wert, einheit=e.einheit, vorjahr=vorjahr,
-                         hinweis=werte.get("hinweis"))
+                         hinweis=werte.get("hinweis"), zusatz=werte.get("zusatz"))
         zeilen.append(zeile)
     return zeilen
 

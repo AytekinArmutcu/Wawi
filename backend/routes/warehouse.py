@@ -472,7 +472,19 @@ async def receive_items(data: dict = Body(...), current_user: User = Depends(get
         if not aktuell:
             results.append({"order_id": order_id, "error": "Order not found"})
             continue
-        
+
+        # Wann die Ware ankam (seit 2026-12-03, fuer Liefertreue, Lieferzeit
+        # und Wareneingaenge im Dashboard): nur bei der ersten Erfassung, eine
+        # spaetere Korrektur der Menge verschiebt das Datum nicht. Die
+        # Bedingung laeuft ueber `$expr`, nicht ueber
+        # `items.<i>.received_at: None` (CLAUDE.md 5.5b).
+        if received_qty > 0:
+            await db.purchase_orders.update_one(
+                {"id": order_id,
+                 "$expr": {"$eq": [_positionsfeld(idx, "received_at", None), None]}},
+                {"$set": {f"items.{idx}.received_at": datetime.now(timezone.utc)}},
+            )
+
         # `total_received` ist eine reine Summe ueber die Positionen. Sie wird
         # aus dem frisch zurueckgegebenen Dokument neu gebildet, damit sie zu
         # einem Stand passt, den es wirklich gab.

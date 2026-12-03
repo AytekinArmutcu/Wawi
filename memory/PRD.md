@@ -54,6 +54,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Demodaten: vorführbarer Bestand über Skript und DB-Reset, an main angeglichen (Preis je Kombination, Freigabe, Klischee-EK, AB je Angebot) – 2026-12-03
 - Glocke im Kopf: dringende Aufgaben aus den Dashboards – 2026-12-03
 - Prüfskripte: Lager-Belege ohne Fund, Frei Haus in der Anleitung – 2026-12-03
+- Dashboards: Kennzahlen oben, Aufgaben als Leiste, mehr Kennzahlen je Bereich – 2026-12-03
 
 ## November 2026
 

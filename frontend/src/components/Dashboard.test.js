@@ -53,7 +53,7 @@ const VERKAUF = {
     { schluessel: 'neu_vom_server', titel: 'Etwas Neues', anzahl: 1, betrag: null, hinweis: null },
   ],
   kennzahlen: [
-    { schluessel: 'umsatz_jahr', titel: 'Umsatz Jahr', wert: 84300, einheit: 'eur', vorjahr: 75000, hinweis: 'netto' },
+    { schluessel: 'umsatz_jahr', titel: 'Umsatz Jahr', wert: 84300, einheit: 'eur', vorjahr: 75000, hinweis: 'netto', zusatz: 'Jahr: 512.400 €' },
     { schluessel: 'menge', titel: 'Menge', wert: 412000, einheit: 'stueck', vorjahr: 0, hinweis: null },
     { schluessel: 'quote', titel: 'Abschlussquote', wert: null, einheit: 'prozent', vorjahr: null, hinweis: null },
   ],
@@ -161,30 +161,46 @@ describe('Dashboard: Verkauf', () => {
     expect(client.get).toHaveBeenCalledWith('/dashboard/bereich/verkauf', { params: { nur_meine: false } });
   });
 
-  it('Zeilen „Zu erledigen" verlinken laut Tabelle, ein unbekannter Schluessel ohne Link', async () => {
+  it('Leiste „Zu erledigen": Felder verlinken laut Tabelle, ein unbekannter Schluessel ohne Link', async () => {
     zeigen(api({ '/dashboard/bereiche': bereiche('verkauf'), '/dashboard/bereich/verkauf': VERKAUF }));
 
     const anfragen = await screen.findByTestId('dashboard-todo-offene_anfragen');
     expect(anfragen.tagName).toBe('A');
     expect(anfragen).toHaveAttribute('href', '/sales/inquiries');
-    expect(anfragen).toHaveTextContent('Offene Anfragen');
-    expect(anfragen).toHaveTextContent('ohne Angebot');
     expect(anfragen).toHaveTextContent('3');
+    expect(anfragen).toHaveTextContent('Offene Anfragen');
+    // Hinweis und Betrag stehen beim Ueberfahren, nicht im Feld.
+    expect(anfragen).toHaveAttribute('title', 'ohne Angebot');
+    expect(anfragen).not.toHaveTextContent('ohne Angebot');
 
     const freigegeben = screen.getByTestId('dashboard-todo-freigegeben_ohne_ab');
     expect(freigegeben).toHaveAttribute('href', '/sales/quotes');
-    expect(freigegeben).toHaveTextContent('12.500 €');
+    expect(freigegeben).toHaveAttribute('title', '12.500 €');
 
-    // Eine Zeile mit 0 bleibt sichtbar.
-    expect(screen.getByTestId('dashboard-todo-angebote_nachfassen')).toHaveTextContent('0');
+    // Ein erledigter Punkt (0) steht nicht mehr da.
+    expect(screen.queryByTestId('dashboard-todo-angebote_nachfassen')).not.toBeInTheDocument();
 
     const neu = screen.getByTestId('dashboard-todo-neu_vom_server');
     expect(neu.tagName).not.toBe('A');
     expect(neu).toHaveTextContent('Etwas Neues');
+    expect(neu).not.toHaveAttribute('title');
     expect(screen.queryByTestId('dashboard-nichts-zu-erledigen')).not.toBeInTheDocument();
   });
 
-  it('Kennzahlen: Wert, Hinweis und Vorjahr', async () => {
+  it('die Kennzahlen stehen ueber der Leiste, ohne Ueberschrift', async () => {
+    zeigen(api({ '/dashboard/bereiche': bereiche('verkauf'), '/dashboard/bereich/verkauf': VERKAUF }));
+
+    const bereich = await screen.findByTestId('dashboard-bereich-verkauf');
+    const kennzahlen = within(bereich).getByTestId('dashboard-kennzahlen');
+    const leiste = within(bereich).getByTestId('dashboard-zu-erledigen');
+    const abschnitte = Array.from(bereich.children);
+    expect(abschnitte.indexOf(kennzahlen)).toBe(0);
+    expect(abschnitte.indexOf(leiste)).toBe(1);
+    expect(screen.queryByText('Wie läuft es')).not.toBeInTheDocument();
+    expect(within(leiste).getByText('Zu erledigen')).toBeInTheDocument();
+  });
+
+  it('Kennzahlen: Wert, Hinweis, Vorjahr und Zusatzzeile', async () => {
     zeigen(api({ '/dashboard/bereiche': bereiche('verkauf'), '/dashboard/bereich/verkauf': VERKAUF }));
 
     const umsatz = await screen.findByTestId('dashboard-kpi-umsatz_jahr');
@@ -192,6 +208,10 @@ describe('Dashboard: Verkauf', () => {
     expect(umsatz).toHaveTextContent('84.300 €');
     expect(umsatz).toHaveTextContent('netto');
     expect(within(umsatz).getByTestId('dashboard-kpi-vorjahr')).toHaveTextContent('+12 % zum Vorjahr');
+    expect(within(umsatz).getByTestId('dashboard-kpi-zusatz')).toHaveTextContent('Jahr: 512.400 €');
+    // Ohne `zusatz` keine leere Zeile.
+    expect(within(screen.getByTestId('dashboard-kpi-menge')).queryByTestId('dashboard-kpi-zusatz'))
+      .not.toBeInTheDocument();
 
     const menge = screen.getByTestId('dashboard-kpi-menge');
     expect(menge).toHaveTextContent('412.000 Stk.');
@@ -200,7 +220,23 @@ describe('Dashboard: Verkauf', () => {
     expect(screen.getByTestId('dashboard-kpi-quote')).toHaveTextContent('–');
   });
 
-  it('alles 0: „Nichts zu erledigen", die Zeilen bleiben', async () => {
+  it('eine Dauer steht in Tagen', async () => {
+    zeigen(api({
+      '/dashboard/bereiche': bereiche('einkauf'),
+      '/dashboard/bereich/einkauf': {
+        kennzahlen: [
+          { schluessel: 'lieferzeit_90', titel: 'Ø Lieferzeit', wert: 23.4, einheit: 'tage', hinweis: null },
+          { schluessel: 'liefertreue_90', titel: 'Liefertreue', wert: null, einheit: 'prozent', hinweis: 'noch kein Wareneingang mit Datum' },
+        ],
+      },
+    }));
+    expect(await screen.findByTestId('dashboard-kpi-lieferzeit_90')).toHaveTextContent('23,4 Tage');
+    const treue = screen.getByTestId('dashboard-kpi-liefertreue_90');
+    expect(treue).toHaveTextContent('–');
+    expect(treue).toHaveTextContent('noch kein Wareneingang mit Datum');
+  });
+
+  it('alles 0: „Nichts zu erledigen", kein Feld', async () => {
     zeigen(api({
       '/dashboard/bereiche': bereiche('verkauf'),
       '/dashboard/bereich/verkauf': {
@@ -208,7 +244,7 @@ describe('Dashboard: Verkauf', () => {
       },
     }));
     expect(await screen.findByTestId('dashboard-nichts-zu-erledigen')).toHaveTextContent('Nichts zu erledigen');
-    expect(screen.getByTestId('dashboard-todo-offene_anfragen')).toBeInTheDocument();
+    expect(screen.queryByTestId('dashboard-todo-offene_anfragen')).not.toBeInTheDocument();
   });
 });
 
@@ -238,7 +274,10 @@ describe('Dashboard: Ueberblick und Buchhaltung', () => {
   const UEBERBLICK = {
     bereich: 'ueberblick',
     stand: '2026-12-02T08:00:00',
-    aufgaben_je_bereich: [{ bereich: 'verkauf', anzahl: 7 }, { bereich: 'lager', anzahl: 1 }],
+    aufgaben_je_bereich: [
+      { bereich: 'verkauf', anzahl: 7 }, { bereich: 'einkauf', anzahl: 0 },
+      { bereich: 'buchhaltung', anzahl: 2 }, { bereich: 'lager', anzahl: 1 },
+    ],
     // Der Server schickt im Überblick eine leere Liste - sie darf keinen
     // zweiten Kasten „Zu erledigen" erzeugen.
     zu_erledigen: [],
@@ -258,8 +297,18 @@ describe('Dashboard: Ueberblick und Buchhaltung', () => {
     zeigen(client);
 
     const zeile = await screen.findByTestId('dashboard-aufgaben-verkauf');
-    expect(zeile).toHaveTextContent('Verkauf · 7 Aufgaben');
-    expect(screen.getByTestId('dashboard-aufgaben-lager')).toHaveTextContent('Lager & Logistik · 1 Aufgabe');
+    expect(zeile.tagName).toBe('BUTTON');
+    expect(zeile).toHaveTextContent('7');
+    expect(zeile).toHaveTextContent('Verkauf');
+    expect(zeile).toHaveAttribute('title', 'Verkauf: 7 Aufgaben');
+    expect(screen.getByTestId('dashboard-aufgaben-lager'))
+      .toHaveAttribute('title', 'Lager & Logistik: 1 Aufgabe');
+    // Die Buchhaltung hat hier keinen Reiter: nur Text, kein Knopf.
+    const buchhaltung = screen.getByTestId('dashboard-aufgaben-buchhaltung');
+    expect(buchhaltung.tagName).not.toBe('BUTTON');
+    expect(buchhaltung).toHaveTextContent('2');
+    // Ein Bereich ohne offene Aufgabe steht nicht in der Leiste.
+    expect(screen.queryByTestId('dashboard-aufgaben-einkauf')).not.toBeInTheDocument();
     expect(screen.queryByTestId('dashboard-nichts-zu-erledigen')).not.toBeInTheDocument();
     expect(screen.getByText('Umsatz netto, letzte 12 Monate')).toBeInTheDocument();
     expect(screen.getByTestId('dashboard-umsatz-2026-03')).toHaveTextContent('Mär');
@@ -272,6 +321,39 @@ describe('Dashboard: Ueberblick und Buchhaltung', () => {
     expect(await screen.findByTestId('dashboard-bereich-verkauf')).toBeInTheDocument();
     expect(screen.getByTestId('dashboard-tab-verkauf')).toHaveAttribute('aria-selected', 'true');
     expect(window.localStorage.getItem(SPEICHER_REITER)).toBe('verkauf');
+  });
+
+  it('Verkauf und Einkauf zeigen ihren Verlauf und ihre Rangliste', async () => {
+    const monate = Array.from({ length: 12 }, (_, i) => ({
+      monat: `2026-${String(i + 1).padStart(2, '0')}`, netto: (i + 1) * 1000,
+    }));
+    const client = api({
+      '/dashboard/bereiche': bereiche('verkauf', 'einkauf'),
+      '/dashboard/bereich/verkauf': {
+        stand: '2026-12-02T08:00:00',
+        auftragseingang_12_monate: monate,
+        top_kunden_auftrag: [{ kunde_id: 'k1', name: 'Muster GmbH', netto: 92000 }],
+      },
+      '/dashboard/bereich/einkauf': {
+        stand: '2026-12-02T08:00:00',
+        bestellvolumen_12_monate: monate,
+        top_lieferanten: [],
+      },
+    });
+    zeigen(client);
+
+    expect(await screen.findByText('Auftragseingang netto, letzte 12 Monate')).toBeInTheDocument();
+    expect(screen.getByTestId('dashboard-auftragseingang-2026-03')).toHaveTextContent('3');
+    const rangliste = screen.getByTestId('dashboard-top-kunden-auftrag');
+    expect(rangliste).toHaveTextContent('Top 5 Kunden 2026');
+    expect(rangliste).toHaveTextContent('nach Auftragseingang, netto');
+    expect(rangliste).toHaveTextContent('92.000 €');
+    expect(screen.queryByTestId('dashboard-top-kunden')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('dashboard-tab-einkauf'));
+    expect(await screen.findByText('Bestellvolumen netto, letzte 12 Monate')).toBeInTheDocument();
+    expect(screen.getByTestId('dashboard-top-lieferanten'))
+      .toHaveTextContent('Noch keine Bestellung in diesem Jahr.');
   });
 
   it('Buchhaltung zeigt offene Posten nach Alter', async () => {

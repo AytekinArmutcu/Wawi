@@ -8,34 +8,50 @@ const FARBE = {
   keine: 'text-gray-400',
 };
 
-/** Eine Kennzahl: Titel, Wert, Hinweis und – falls geliefert – das Vorjahr. */
+/**
+ * Eine Kennzahl: Titel, Wert und darunter – jeweils nur, wenn geliefert –
+ * das Vorjahr, die Zusatzzeile des Servers (etwa „Jahr: 512.400 €") und der
+ * Hinweis.
+ */
 const Karte = ({ kennzahl }) => {
   const vergleich = vorjahrVergleich(kennzahl.wert, kennzahl.vorjahr, kennzahl.einheit);
   return (
-    <div className="rounded-lg bg-gray-50 p-4" data-testid={`dashboard-kpi-${kennzahl.schluessel}`}>
+    <div
+      className="min-w-0 rounded-lg border border-gray-200 bg-white p-3 sm:p-4"
+      data-testid={`dashboard-kpi-${kennzahl.schluessel}`}
+    >
       <p className="text-xs font-medium text-gray-500">{kennzahl.titel}</p>
-      <p className="mt-1 text-2xl font-semibold text-gray-900 whitespace-nowrap">
+      <p className="mt-1 text-xl font-semibold text-gray-900 whitespace-nowrap sm:text-2xl">
         {formatWert(kennzahl.wert, kennzahl.einheit)}
       </p>
-      {kennzahl.hinweis && <p className="mt-1 text-xs text-gray-500">{kennzahl.hinweis}</p>}
       {vergleich && (
         <p className={`mt-1 text-xs font-medium ${FARBE[vergleich.richtung]}`} data-testid="dashboard-kpi-vorjahr">
           {vergleich.text}
         </p>
       )}
+      {kennzahl.zusatz && (
+        <p className="mt-1 text-xs font-medium text-gray-700" data-testid="dashboard-kpi-zusatz">
+          {kennzahl.zusatz}
+        </p>
+      )}
+      {kennzahl.hinweis && <p className="mt-1 text-xs text-gray-500">{kennzahl.hinweis}</p>}
     </div>
   );
 };
 
-/** „Wie läuft es": Kennzahl-Karten im Raster, auf schmalen Schirmen einspaltig. */
+/**
+ * Die Kennzahl-Karten, ganz oben im Bereich und ohne Überschrift (seit
+ * 2026-12-03): auf dem Handy zwei Spalten, sonst so viele, wie hinpassen.
+ */
 const Kennzahlen = ({ kennzahlen }) => (
-  <section className="space-y-3" data-testid="dashboard-kennzahlen">
-    <h3 className="text-base font-semibold text-gray-900">Wie läuft es</h3>
-    <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(13rem,1fr))]">
-      {kennzahlen.map((kennzahl) => (
-        <Karte key={kennzahl.schluessel} kennzahl={kennzahl} />
-      ))}
-    </div>
+  <section
+    aria-label="Kennzahlen"
+    className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))]"
+    data-testid="dashboard-kennzahlen"
+  >
+    {kennzahlen.map((kennzahl) => (
+      <Karte key={kennzahl.schluessel} kennzahl={kennzahl} />
+    ))}
   </section>
 );
 

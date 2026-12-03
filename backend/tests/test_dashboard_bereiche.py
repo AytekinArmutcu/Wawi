@@ -42,26 +42,48 @@ TIMEOUT = 120
 #: Der Vertrag mit der Oberfläche: Schlüssel je Bereich und Block.
 VERTRAG = {
     "ueberblick": (set(), {"umsatz_monat", "umsatz_jahr", "auftragseingang_monat",
-                           "angebots_pipeline", "offene_posten", "rohertrag_monat"}),
+                           "auftragsbestand", "angebots_pipeline", "abschlussquote_90",
+                           "rohertrag_monat", "marge_monat", "offene_posten",
+                           "forderungen_ueberfaellig", "zahlungsdauer_90",
+                           "bestellvolumen_monat"}),
     "verkauf": ({"offene_anfragen", "angebote_entwurf", "angebote_nachfassen",
                  "freigegeben_ohne_ab", "lagerware_nicht_ausgelagert"},
-                {"offene_angebote", "auftragseingang_monat", "abschlussquote_90"}),
+                {"auftragseingang_monat", "rohertrag_monat", "offene_angebote",
+                 "abschlussquote_90", "angebote_monat", "auftragswert_90",
+                 "anfrage_bis_angebot_90", "neue_anfragen_monat"}),
     "einkauf": ({"anfragen_warten_auf_preis", "freigegeben_nicht_bestellt", "bestellentwuerfe",
                  "lieferungen_ueberfaellig", "lagerware_unter_mindestbestand"},
-                {"lieferungen_diese_kw", "lieferungen_naechste_kw", "bestellvolumen_monat"}),
+                {"lieferungen_diese_kw", "lieferungen_naechste_kw", "ware_unterwegs",
+                 "bestellvolumen_monat", "offene_einkaufsanfragen", "toleranzabweichungen_90",
+                 "liefertreue_90", "lieferzeit_90"}),
     "buchhaltung": ({"versendet_nicht_berechnet", "rechnungsentwuerfe", "ueberfaellige_rechnungen",
                      "eingangsrechnungen_faellig", "nicht_an_datev"},
-                    {"umsatz_monat", "umsatz_jahr", "zahlungseingaenge_monat",
+                    {"umsatz_monat", "umsatz_jahr", "zahlungseingaenge_monat", "offene_posten",
+                     "zahlungsdauer_90", "verbindlichkeiten", "vorschau_30",
+                     "offene_gutschriften", "laufende_mahnungen",
                      "provisionen_offen", "provisionen_monat"}),
     "lager": ({"wareneingaenge_diese_woche", "erfasst_nicht_an_logistik", "in_kommissionierung",
                "bereit_zur_abholung", "offene_musterauftraege", "offene_pickliste"},
-              {"lagerbestand", "lagerware_kritisch", "zulauf", "geplante_auslagerungen_7_tage"}),
+              {"lagerbestand", "lagerwert", "lagerware_kritisch", "zulauf",
+               "geplante_auslagerungen_7_tage", "wareneingaenge_monat",
+               "warenausgaenge_monat", "durchlaufzeit_90", "musterbestand"}),
+}
+#: Weitere Felder der Antwort je Bereich (Verläufe und Ranglisten).
+ZUSATZ = {
+    "ueberblick": {"umsatz_12_monate", "top_kunden"},
+    "verkauf": {"auftragseingang_12_monate", "top_kunden_auftrag"},
+    "einkauf": {"bestellvolumen_12_monate", "top_lieferanten"},
+    "buchhaltung": {"op_alter"},
+    "lager": set(),
 }
 LAGER_BLOCK = {"wareneingaenge_diese_woche", "erfasst_nicht_an_logistik", "in_kommissionierung",
-               "bereit_zur_abholung", "offene_musterauftraege"}
-LOGISTIK_BLOCK = {"offene_pickliste", "lagerbestand", "lagerware_kritisch", "zulauf",
-                  "geplante_auslagerungen_7_tage"}
+               "bereit_zur_abholung", "offene_musterauftraege", "wareneingaenge_monat",
+               "warenausgaenge_monat", "durchlaufzeit_90"}
+LOGISTIK_BLOCK = {"offene_pickliste", "lagerbestand", "lagerwert", "lagerware_kritisch", "zulauf",
+                  "geplante_auslagerungen_7_tage", "durchlaufzeit_90"}
 PROVISIONEN = {"provisionen_offen", "provisionen_monat"}
+#: Was eine Kennzahl-Zeile trägt - Vertrag mit ``dashboard/Kennzahlen.jsx``.
+KENNZAHL_FELDER = {"schluessel", "titel", "wert", "einheit", "vorjahr", "hinweis", "zusatz"}
 
 
 # ===========================================================================
@@ -177,6 +199,78 @@ def test_rohertrag_nur_mit_ek():
     ]
     assert m.rohertrag_der_positionen(positionen) == (300.0, 1)
     assert m.rohertrag_der_positionen(None) == (0.0, 0)
+    # Die Marge rechnet gegen den VK derselben Positionen (1.000), nicht gegen
+    # alle 1.260 - sonst drückte die Position ohne EK sie.
+    assert m.rohertrag_teile(positionen) == (300.0, 1, 1000.0)
+    assert m._marge(300.0, 1000.0) == 30.0
+    assert m._marge(0.0, 0.0) is None
+
+
+def test_zahlungsdauer_ueber_die_letzte_zahlung():
+    m = _modul()
+    heute = date(2026, 12, 3)
+    rechnungen = [
+        # 20 Tage: Rechnung 01.11., letzte Zahlung 21.11.
+        {"status": "paid", "invoice_date": "2026-11-01",
+         "payments": [{"date": "2026-11-10", "amount": 50}, {"date": "2026-11-21", "amount": 50}]},
+        # Vorkasse: Zahlung vor der Rechnung = 0 Tage.
+        {"status": "paid", "invoice_date": "2026-11-20", "payments": [{"date": "2026-11-15"}]},
+        # Zu alt: letzte Zahlung vor mehr als 90 Tagen.
+        {"status": "paid", "invoice_date": "2026-05-01", "payments": [{"date": "2026-06-01"}]},
+        # Nicht bezahlt, Storno-Beleg, ohne Zahlungsdatum: zählen nicht.
+        {"status": "sent", "invoice_date": "2026-11-01", "payments": [{"date": "2026-11-05"}]},
+        {"status": "paid", "is_storno": True, "invoice_date": "2026-11-01",
+         "payments": [{"date": "2026-11-05"}]},
+        {"status": "paid", "invoice_date": "2026-11-01", "payments": []},
+    ]
+    assert m.zahlungsdauer(rechnungen, heute) == (10.0, 2)
+    assert m.zahlungsdauer([], heute) == (None, 0)
+
+
+def test_puenktlich_in_der_zugesagten_woche():
+    m = _modul()
+    assert m.puenktlich(date(2026, 12, 3), (2026, 49)) is True      # KW 49
+    assert m.puenktlich(date(2026, 12, 3), (2026, 50)) is True      # früher als zugesagt
+    assert m.puenktlich(date(2026, 12, 3), (2026, 48)) is False
+    assert m.puenktlich(date(2027, 1, 4), (2026, 53)) is False      # ISO-Jahr zählt mit
+    assert m.puenktlich(date(2026, 12, 3), None) is None
+
+
+def test_auftragsbestand_je_vorgang():
+    m = _modul()
+    auftraege = [("a", 1000.0), ("a", 500.0), ("b", 300.0), ("c", 200.0)]
+    berechnet = [("a", 600.0), ("b", 400.0), ("x", 99.0)]
+    # a: 1.500 - 600 = 900; b: überliefert, nicht negativ; c: ganz offen.
+    assert m.auftragsbestand(auftraege, berechnet) == (1100.0, 2)
+    assert m.auftragsbestand([], []) == (0.0, 0)
+
+
+def test_wareneingaenge_nur_mit_datum():
+    m = _modul()
+    tag = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    bestellungen = [
+        {"status": "ordered", "items": [
+            {"received_quantity": 100, "received_at": tag},
+            {"received_quantity": 100},                       # Altbestand ohne Datum
+            {"received_quantity": 0, "received_at": tag},     # Menge zurückgenommen
+        ]},
+        {"status": "draft", "items": [{"received_quantity": 5, "received_at": tag}]},
+        {"status": "ordered", "merged_into": "x",
+         "items": [{"received_quantity": 5, "received_at": tag}]},
+    ]
+    treffer = m.wareneingaenge(bestellungen)
+    assert [(p["received_quantity"], t) for _b, p, t in treffer] == [(100, date(2026, 12, 1))]
+
+
+def test_monatsreihe_zwoelf_monate():
+    m = _modul()
+    heute = date(2026, 3, 15)
+    reihe = m.monatsreihe(heute, [(date(2026, 3, 1), 10.0), (date(2026, 3, 20), 99.0),
+                                  (date(2025, 4, 30), 5.0), (date(2025, 3, 31), 7.0),
+                                  (None, 3.0)])
+    assert len(reihe) == 12
+    assert reihe[0] == {"monat": "2025-04", "netto": 5.0}
+    assert reihe[-1] == {"monat": "2026-03", "netto": 10.0}, "nichts nach heute"
 
 
 def test_vertrag_der_schluessel():
@@ -188,9 +282,18 @@ def test_vertrag_der_schluessel():
         assert {e.schluessel for e in b.zu_erledigen} == zu_erledigen, name
         assert {e.schluessel for e in b.kennzahlen} == kennzahlen, name
         assert all(e.einheit is None for e in b.zu_erledigen), name
-        assert all(e.einheit in ("eur", "stueck", "prozent", "anzahl") for e in b.kennzahlen), name
-    assert set(m.BEREICHE["ueberblick"].zusatz) == {"umsatz_12_monate", "top_kunden"}
-    assert set(m.BEREICHE["buchhaltung"].zusatz) == {"op_alter"}
+        assert all(e.einheit in m.EINHEITEN for e in b.kennzahlen), name
+        assert set(b.zusatz) == ZUSATZ[name], name
+    assert m.EINHEITEN == ("eur", "stueck", "prozent", "anzahl", "tage")
+
+
+def test_einheiten_kennt_die_oberflaeche():
+    """Jede Einheit der Tabelle hat ein Format in ``dashboard/format.js`` -
+    eine unbekannte fiele dort still auf „Anzahl“ zurück."""
+    quelle = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "components"
+              / "dashboard" / "format.js").read_text(encoding="utf-8")
+    block = re.search(r"const FORMATE = \{(.*?)\};", quelle, re.S).group(1)
+    assert set(re.findall(r"^\s*(\w+):", block, re.M)) == set(_modul().EINHEITEN)
 
 
 def test_jedes_recht_gibt_es():
@@ -237,7 +340,8 @@ def test_eine_zahl_die_scheitert_reisst_den_rest_nicht_mit(monkeypatch, caplog):
     assert antwort["zu_erledigen"][0] == {"schluessel": "gut", "titel": "Gut", "anzahl": 3,
                                           "betrag": None, "hinweis": "geht"}
     assert antwort["kennzahlen"] == [{"schluessel": "zahl", "titel": "Zahl", "wert": 1.23,
-                                      "einheit": "eur", "vorjahr": None, "hinweis": None}]
+                                      "einheit": "eur", "vorjahr": None, "hinweis": None,
+                                      "zusatz": None}]
     assert "extra" not in antwort
     assert antwort["nur_meine"] is True and antwort["bereich"] == "verkauf"
     assert "kaputt" in caplog.text and "RuntimeError" in caplog.text
@@ -391,7 +495,9 @@ def test_der_admin_sieht_alles(admin):
             assert set(z) == {"schluessel", "titel", "anzahl", "betrag", "hinweis"}
             assert isinstance(z["anzahl"], int)
         for z in antwort["kennzahlen"]:
-            assert set(z) == {"schluessel", "titel", "wert", "einheit", "vorjahr", "hinweis"}
+            assert set(z) == KENNZAHL_FELDER
+        for feld in ZUSATZ[name]:
+            assert isinstance(antwort[feld], list), f"{name}.{feld}"
 
     ueberblick = _bereich(s, "ueberblick")
     monate = ueberblick["umsatz_12_monate"]
@@ -408,6 +514,20 @@ def test_der_admin_sieht_alles(admin):
         assert aufgaben["anzahl"] == summe, bereich
     for feld in ("op_alter", "umsatz_12_monate", "top_kunden", "aufgaben_je_bereich"):
         assert feld not in _bereich(s, "verkauf"), feld
+    verkauf = _bereich(s, "verkauf")
+    assert len(verkauf["auftragseingang_12_monate"]) == 12
+    assert len(verkauf["top_kunden_auftrag"]) <= 5
+    einkauf = _bereich(s, "einkauf")
+    assert len(einkauf["top_lieferanten"]) <= 5
+    assert len(einkauf["bestellvolumen_12_monate"]) == 12
+    # Die Monatskacheln nennen den Jahreswert in ihrer Zusatzzeile.
+    for bereich, schluessel in (("verkauf", "auftragseingang_monat"),
+                                ("verkauf", "rohertrag_monat"),
+                                ("einkauf", "bestellvolumen_monat"),
+                                ("buchhaltung", "zahlungseingaenge_monat"),
+                                ("buchhaltung", "provisionen_monat")):
+        zusatz = _zeile(_bereich(s, bereich), schluessel)["zusatz"]
+        assert re.fullmatch(r"Jahr: -?[\d.]+ €", zusatz), (schluessel, zusatz)
 
 
 # ===========================================================================
@@ -660,6 +780,8 @@ def test_umsatz_mit_storno_gutschrift_und_op_alter(daten):
     daten.direkt.append(("credit_notes", r.json()["id"]))
     gutgeschrieben = _bereich(s, "buchhaltung")
     assert delta(gutgeschrieben, "umsatz_monat", "wert") == 200.0
+    assert delta(gutgeschrieben, "offene_gutschriften", "wert") == 119.0, \
+        "Guthaben des Kunden, brutto"
 
     # Offener Posten, 45 Tage alt und seit 10 Tagen fällig.
     dritte = _rechnung(daten, kunde, 1000, 100.0)          # 100,00 netto, 119,00 brutto
@@ -692,3 +814,124 @@ def test_auftragseingang_und_lagerware(daten):
     assert eingang["vorjahr"] is not None
     assert (_zeile(nachher, "lagerware_nicht_ausgelagert")["anzahl"]
             - _zeile(vorher, "lagerware_nicht_ausgelagert")["anzahl"]) == 1
+
+
+# ===========================================================================
+# Die erweiterten Kennzahlen (seit 2026-12-03)
+# ===========================================================================
+
+def _lesen(sammlung: str, dok_id: str) -> dict:
+    client, db = _mongo()
+    try:
+        return db[sammlung].find_one({"id": dok_id}, {"_id": 0})
+    finally:
+        client.close()
+
+
+def _einfuegen(daten, sammlung: str, dok: dict) -> dict:
+    """Direkt in die Datenbank, wo die API eine Datei verlangt; wird über
+    ``daten.direkt`` wieder entfernt."""
+    dok = {"id": str(uuid.uuid4()), **dok}
+    client, db = _mongo()
+    try:
+        db[sammlung].insert_one(dict(dok))
+    finally:
+        client.close()
+    daten.direkt.append((sammlung, dok["id"]))
+    return dok
+
+
+def _wert(antwort, schluessel) -> float:
+    """Der Wert einer Kennzahl; ``None`` (noch keine Daten) zählt als 0."""
+    return _zeile(antwort, schluessel)["wert"] or 0
+
+
+@braucht_db
+def test_wareneingang_schreibt_das_datum_einmal(daten):
+    """``received_at`` entsteht bei der ersten Erfassung und bleibt bei einer
+    Korrektur stehen; daran hängen Wareneingänge, Lieferzeit und Toleranz."""
+    s = daten.s
+    lager_vorher, einkauf_vorher = _bereich(s, "lager"), _bereich(s, "einkauf")
+    vorgang = daten.bestellt()
+    oid = vorgang["bestellung"]["id"]
+    menge = vorgang["bestellung"]["items"][0]["quantity"]
+    assert "received_at" not in _lesen("purchase_orders", oid)["items"][0]
+
+    def erfassen(ist):
+        r = s.put(f"{BASE_URL}/api/warehouse/incoming/receive", timeout=TIMEOUT,
+                  json={"items": [{"order_id": oid, "item_index": 0, "delivered_quantity": ist}]})
+        assert r.status_code == 200, r.text
+        return _lesen("purchase_orders", oid)["items"][0]
+
+    erfasst = erfassen(menge)
+    erster = erfasst["received_at"]
+    assert isinstance(erster, datetime), "als Datum, nicht als Text (CLAUDE.md 5.10)"
+
+    lager, einkauf = _bereich(s, "lager"), _bereich(s, "einkauf")
+    assert _wert(lager, "wareneingaenge_monat") - _wert(lager_vorher, "wareneingaenge_monat") == 1
+    assert _zeile(einkauf, "lieferzeit_90")["wert"] is not None
+    toleranz = _zeile(einkauf, "toleranzabweichungen_90")
+    assert toleranz["wert"] == _wert(einkauf_vorher, "toleranzabweichungen_90"), \
+        "die volle Menge liegt in der Toleranz"
+    assert toleranz["hinweis"].startswith("von ")
+
+    # Korrektur auf ein Zehntel: das Datum bleibt, die Toleranz ist gerissen.
+    korrigiert = erfassen(max(1, menge // 10))
+    assert korrigiert["received_at"] == erster
+    einkauf = _bereich(s, "einkauf")
+    assert (_wert(einkauf, "toleranzabweichungen_90")
+            - _wert(einkauf_vorher, "toleranzabweichungen_90")) == 1
+
+
+@braucht_db
+def test_auftragsbestand_sinkt_mit_der_rechnung(daten):
+    s = daten.s
+
+    def bestand() -> float:
+        return _zeile(_bereich(s, "ueberblick"), "auftragsbestand")["wert"]
+
+    vorher = bestand()
+    angebot = daten.angebot(positionen=[_position(daten, quantity=10000, price_per_1000=120.0)])
+    ab = daten.auftragsbestaetigung(angebot["id"])
+    assert round(bestand() - vorher, 2) == round(ab["subtotal"], 2)
+
+    # Teilrechnung über die halbe Menge: 600,00 netto.
+    r = s.post(f"{BASE_URL}/api/invoices", timeout=30, json={
+        "invoice_type": "outgoing", "customer_id": ab["customer_id"],
+        "customer_name": ab.get("customer_name") or "TEST_Dashboard",
+        "order_confirmation_id": ab["id"],
+        "items": [{"article_name": "TEST_Dashboard Teilrechnung", "quantity": 5000,
+                   "price_per_1000": 120.0}]})
+    assert r.status_code == 200, r.text
+    daten.direkt.append(("invoices", r.json()["id"]))
+    assert round(bestand() - vorher, 2) == round(ab["subtotal"] - 600.0, 2)
+
+
+@braucht_db
+def test_angebote_im_monat_mit_wert(daten):
+    s = daten.s
+    vorher = _bereich(s, "verkauf")
+    daten.angebot(positionen=[_position(daten, quantity=10000, price_per_1000=120.0)])
+    nachher = _bereich(s, "verkauf")
+    zeile = _zeile(nachher, "angebote_monat")
+    assert zeile["wert"] - _wert(vorher, "angebote_monat") == 1
+    assert re.fullmatch(r"Wert [\d.]+ € netto", zeile["hinweis"]), zeile["hinweis"]
+    assert zeile["vorjahr"] is not None
+
+
+@braucht_db
+def test_verbindlichkeiten_und_vorschau(daten):
+    s = daten.s
+    vorher = _bereich(s, "buchhaltung")
+    faellig = (datetime.now(timezone.utc) + timedelta(days=10)).date().isoformat()
+    _einfuegen(daten, "incoming_invoices", {
+        "supplier_name": "TEST_Dashboard Lieferant", "invoice_number": "TEST_Dashboard-ER",
+        "is_paid": False, "gross_amount": 238.0, "net_amount": 200.0, "due_date": faellig})
+    nachher = _bereich(s, "buchhaltung")
+
+    def delta(schluessel):
+        return round(_wert(nachher, schluessel) - _wert(vorher, schluessel), 2)
+    assert delta("verbindlichkeiten") == 238.0
+    assert delta("vorschau_30") == -238.0, "in 30 Tagen fällig mindert die Vorschau"
+    assert (_zeile(nachher, "eingangsrechnungen_faellig")["anzahl"]
+            == _zeile(vorher, "eingangsrechnungen_faellig")["anzahl"]), "erst in 10 Tagen fällig"
