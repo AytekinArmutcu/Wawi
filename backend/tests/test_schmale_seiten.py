@@ -11,6 +11,10 @@ Reiterleisten und Tabellen hinaus. Behoben ueber ein Muster (CLAUDE.md §7,
 * `reiterleiste` - wischbar,
 * jede Tabelle in einem eigenen `overflow-x-auto`-Kasten.
 
+Seit 2026-12-03 gilt das auch fuer die Dialoge: Tabellen im eigenen Kasten,
+Raster schmal ein- oder zweispaltig (Laufzettel, Rechnungsformular, Gutschrift),
+Kopfzeilen umbrechend (Transportrechner, Laufzettel-Ansicht).
+
 Gemessen wird das mit Playwright (memory/prd/2026-12.md); dieser Sucher haelt
 nur fest, dass das Muster nicht still verschwindet. Kein Browser, keine API.
 """
@@ -19,16 +23,6 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2] / "frontend" / "src"
 KOMPONENTEN = SRC / "components"
-
-# Tabellen in Dialogen sind nicht Teil der Seitenpruefung vom 2026-12-03.
-DIALOG_TABELLEN = {
-    "accounting/dunning/DunningRunModal.jsx": "Dialog Mahnlauf",
-    "accounting/modals/CreditNoteModal.js": "Dialog Gutschrift",
-    "accounting/modals/FinalInvoiceModal.js": "Dialog Schlussrechnung",
-    "sales/quote/CombinationsTable.js": "im Dialog Transportrechner",
-    "sales/quote/RunningSheetModal.js": "Dialog Laufzettel",
-    "sales/quote/ViewRunningSheetModal.js": "Dialog Laufzettel",
-}
 
 # Breite Raster aus festen Spalten: schmal als Ganzes wischbar.
 BREITE_RASTER = (
@@ -80,8 +74,6 @@ def test_bausteine_nicht_in_app_css():
 def test_jede_tabelle_im_scrollkasten():
     fehlt = []
     for rel, zeilen in _quellen():
-        if rel in DIALOG_TABELLEN:
-            continue
         for i, zeile in enumerate(zeilen):
             if not re.search(r"<table\b", zeile):
                 continue
@@ -90,11 +82,6 @@ def test_jede_tabelle_im_scrollkasten():
                 fehlt.append(f"{rel}:{i + 1}")
     assert not fehlt, ("Tabelle ohne overflow-x-auto-Kasten (bei 390 px abgeschnitten): "
                        + ", ".join(fehlt))
-
-
-def test_dialog_ausnahmen_gibt_es_noch():
-    for rel in DIALOG_TABELLEN:
-        assert "<table" in (KOMPONENTEN / rel).read_text(encoding="utf-8"), rel
 
 
 def test_seitenkopf_statt_justify_between():
@@ -125,3 +112,42 @@ def test_bestellung_schmal_einspaltig():
     quelle = (KOMPONENTEN / "purchase" / "PurchaseOrderDetailPage.js").read_text(encoding="utf-8")
     assert "grid grid-cols-1 md:grid-cols-3" in quelle
     assert 'className="grid grid-cols-3' not in quelle
+
+
+# Dialoge (2026-12-03): was bei 390 px abgeschnitten oder unbedienbar eng war.
+# Je Datei die Klassen, die das schmale Layout tragen.
+DIALOGE_SCHMAL = {
+    # drei Spalten nebeneinander -> schmal untereinander
+    "sales/quote/RunningSheetModal.js": ["grid grid-cols-3 max-md:grid-cols-1"],
+    "sales/quote/ViewRunningSheetModal.js": ["grid grid-cols-3 max-md:grid-cols-1",
+                                             "flex justify-between items-center max-md:flex-wrap"],
+    # Positionszeile (5 Spalten) und Lieferanschrift (4) -> zwei Spalten
+    "accounting/modals/InvoiceFormModal.js": ["grid grid-cols-5 max-md:grid-cols-2",
+                                              "grid grid-cols-4 max-md:grid-cols-2"],
+    # Grund und Verrechnungsart untereinander
+    "accounting/modals/CreditNoteModal.js": ["grid grid-cols-2 max-md:grid-cols-1"],
+    # die Tabelle drueckte den Dialog sonst ueber den Bildschirm (min-width: auto)
+    "accounting/dunning/DunningRunModal.jsx": ["max-md:min-w-0"],
+    # Kopf der Ergebniskarte bricht um
+    "sales/quote/TransportResultCard.js": ["flex justify-between items-center max-md:flex-wrap"],
+}
+
+
+def test_dialoge_schmal():
+    fehlt = []
+    for rel, klassen in DIALOGE_SCHMAL.items():
+        quelle = (KOMPONENTEN / rel).read_text(encoding="utf-8")
+        fehlt += [f"{rel}: {k}" for k in klassen if k not in quelle]
+    assert not fehlt, "Schmales Dialog-Layout fehlt: " + "; ".join(fehlt)
+
+
+def test_dialog_raster_ohne_grenze_nicht_zurueck():
+    """Die alten Raster ohne schmale Variante kommen nicht wieder."""
+    alt = {
+        "sales/quote/RunningSheetModal.js": '"grid grid-cols-3 gap-4',
+        "sales/quote/ViewRunningSheetModal.js": '"grid grid-cols-3 gap-4',
+        "accounting/modals/InvoiceFormModal.js": '"grid grid-cols-5 gap-2',
+    }
+    zurueck = [rel for rel, muster in alt.items()
+               if muster in (KOMPONENTEN / rel).read_text(encoding="utf-8")]
+    assert not zurueck, "Raster ohne max-md-Variante: " + ", ".join(zurueck)
