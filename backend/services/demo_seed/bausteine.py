@@ -537,7 +537,8 @@ async def bestellt(m: Motor, oid: str, *, ziel: datetime, angebot_id: str | None
     await klischee_ek_eintragen(m, oid, ziel=ziel)
     vorher = {a["id"] async for a in m.db.order_confirmations.find({}, {"_id": 0, "id": 1})}
     await m.put(f"/api/purchase-orders/{oid}", als="einkauf", json={"status": "ordered"})
-    await m.datieren("purchase_orders", oid, ziel, felder=("updated_at",), bestellt_am=ziel)
+    # `ordered_at` stempelt "Bestellt" seit 2026-12-02 (Bestellvolumen im Dashboard).
+    await m.datieren("purchase_orders", oid, ziel, felder=("ordered_at", "updated_at"), bestellt_am=ziel)
     abs_ = await m.db.order_confirmations.find(bestellung_der_ab_filter(oid), {"_id": 0}).to_list(None)
     for ab in abs_:
         if ab["id"] not in vorher:

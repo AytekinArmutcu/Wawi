@@ -431,7 +431,10 @@ LISTEN = ["/api/sales-inquiries", "/api/purchase-inquiries", "/api/sales-quotes"
           "/api/internal-warehouse-stock", "/api/warehouse/incoming/items",
           "/api/warehouse/packing/items", "/api/warehouse/outgoing/items", "/api/customers",
           "/api/suppliers", "/api/articles", "/api/decorated-articles", "/api/sales-folders",
-          "/api/quote-folders", "/api/order-folders", "/api/dashboard"]
+          "/api/quote-folders", "/api/order-folders", "/api/dashboard", "/api/dashboard/bereiche",
+          "/api/dashboard/bereich/ueberblick", "/api/dashboard/bereich/verkauf",
+          "/api/dashboard/bereich/einkauf", "/api/dashboard/bereich/buchhaltung",
+          "/api/dashboard/bereich/lager"]
 
 
 async def bestand(db, c, mit_pdf):

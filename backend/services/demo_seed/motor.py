@@ -174,7 +174,8 @@ def ist_demo_adresse(adresse: str) -> bool:
 #: Sammlung                     spaetere Ereignisse (Beispiele)
 #: ============================ ==================================================
 #: sales_quotes                 Freigabe ``approved_at``; Versand ``sent_at``
-#: purchase_orders              Versand ``sent_at``; Termine per ``bestellt_am``
+#: purchase_orders              "Bestellt" ``ordered_at``; Versand ``sent_at``;
+#:                              Termine per ``bestellt_am``
 #: order_confirmations          Versand ``sent_at``
 #: invoices                     Versand ``sent_at``; Zahlung ``payments[-1].date``,
 #:                              ``paid_date``; DATEV ``datev_exported_at``
