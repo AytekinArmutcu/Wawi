@@ -4478,6 +4478,13 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   - „Bestellt“ schreibt dafür `ordered_at` an die Bestellung; ohne das Feld
     zählt das Bestellvolumen nach `created_at`.
   - `tests/test_dashboard_bereiche.py`.
+  - **Die Glocke im Kopf** (seit 2026-12-03) zeigt die dringenden Aufgaben:
+    `GET /dashboard/glocke?nur_meine=` rechnet die Schlüssel aus `GLOCKE`
+    über dieselben Einträge, Rechte und Bereichsgrenzen wie das Dashboard,
+    nur Anzahlen > 0, ohne Rechte leer statt 403. Die Oberfläche
+    (`dashboard/AufgabenGlocke.jsx`) lädt beim Seitenwechsel (höchstens alle
+    30 s), alle 5 Minuten, nie im verborgenen Tab, „Nur meine“ teilt sie mit
+    dem Dashboard (`dashboard/speicher.js`). `tests/test_dashboard_glocke.py`.
 - **Kundenumsatz verlangt Buchhaltung** (seit 2026-10-07):
   `GET /customers/{id}/sales` und `/products` prüfen zusätzlich
   `can_view_accounting` (`customers.UMSATZ_RECHT`). Der Kunden-Router hängt am

@@ -1,6 +1,7 @@
 import React from 'react';
-import { Bell, Menu } from 'lucide-react';
+import { Menu } from 'lucide-react';
 import GlobalSearch from './GlobalSearch';
+import AufgabenGlocke from './dashboard/AufgabenGlocke';
 import { initialen, nutzerName } from '../utils/sessionUser';
 
 // Auf schmalen Bildschirmen (mobil, unter 768 px, seit 2026-12-02) steht links
@@ -37,9 +38,7 @@ const Header = ({ user, mobil = false, menueOffen = false, onMenue, menueKnopfRe
             </h1>
             <p className="text-xs text-gray-500 truncate">{currentTime}</p>
           </div>
-          <button className="p-2 text-gray-400 hover:text-gray-600 rounded-md hover:bg-gray-100 flex-shrink-0">
-            <Bell className="h-5 w-5" />
-          </button>
+          <AufgabenGlocke mobil />
           <div className="h-8 w-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
             <span className="text-sm font-medium text-white" title={nutzerName(user)}>
               {initialen(user)}
@@ -66,10 +65,8 @@ const Header = ({ user, mobil = false, menueOffen = false, onMenue, menueKnopfRe
         <div className="flex items-center space-x-4">
           <GlobalSearch />
 
-          {/* Notifications */}
-          <button className="p-2 text-gray-400 hover:text-gray-600 rounded-md hover:bg-gray-100">
-            <Bell className="h-5 w-5" />
-          </button>
+          {/* Dringende Aufgaben aus den Dashboards */}
+          <AufgabenGlocke />
 
           {/* User avatar */}
           <div className="h-8 w-8 bg-primary rounded-full flex items-center justify-center">
