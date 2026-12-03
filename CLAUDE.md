@@ -6999,16 +6999,29 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
     `max-md:min-w-0` am Dialog (Mahnlauf). Bündige Dialoge ohne Seitenrand
     (Schlussrechnung, Zahlung, Fracht, Lager-Pick) sind gewollt so
     geblieben.
-  - **Bekannt, offen:** ein Overlay, das innerhalb einer Seite mit
-    `space-y-6` gerendert wird, erbt `margin-top: 1.5rem` und beginnt 24 px
-    unter der Oberkante (auch am Desktop).
+  - **Overlays erben keinen Abstand** (seit 2026-12-03, auf jeder Breite).
+    Ein eigener Dialog (`fixed inset-0` oder `.modal-overlay`) steht meist
+    direkt in einer Seite mit `space-y-6`; Tailwinds
+    `.space-y-6 > :not([hidden]) ~ :not([hidden])` (Spezifität 0,3,0) gab ihm
+    `margin-top`: das Overlay begann 24 px (unter `space-y-4` 16 px) unter
+    der Oberkante, der Kopf blieb hell, das Fenster saß 12 px zu tief – 38
+    von 40 gemessenen Dialogzuständen. Eine Regel in `index.css` setzt
+    Overlays direkt unter `space-y-*`/`space-x-*` auf `margin: 0`, mit
+    Spezifität (0,4,0) – eins über den space-Regeln. Gleich hoch reichte
+    nicht: die **Varianten** (`sm:space-x-4` …) setzt Tailwind ans Ende des
+    Stylesheets, hinter jede Regel in `index.css`. Ein `margin: 0` an
+    `.fixed.inset-0` (0,2,0) allein verliert. **Neue Overlays** als
+    `fixed inset-0` oder `.modal-overlay`, nicht
+    `fixed top-0 left-0 w-full h-full`; `test_overlay_ohne_abstand.py`
+    hält Regel und Muster fest.
   - **Neue Seiten und Dialoge:** Kopf mit `seitenkopf`, Tabellen im Kasten.
     `backend/tests/test_schmale_seiten.py` meldet eine `<h1>` unter einem
     eigenen `justify-between` und jede Tabelle ohne Kasten, auch in
     Dialogen; `DIALOGE_SCHMAL` hält die tragenden Klassen der gerichteten
     Dialoge fest.
   - Tests: `components/AppLayout.test.jsx`, `hooks/useIstDesktop.test.js`,
-    `backend/tests/test_schmale_seiten.py`.
+    `backend/tests/test_schmale_seiten.py`,
+    `backend/tests/test_overlay_ohne_abstand.py`.
 - **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,
   Gewichtsformel, Preis-Kalk-Listen, der Klischee-Faktor
   (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`), der Steuersatz

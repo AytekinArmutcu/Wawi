@@ -49,6 +49,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Seiten auf schmalen Bildschirmen: Kopf, Reiter und Tabellen – 2026-12-03
 - Kürzel-Kreis unsichtbar: App.css überschrieb Tailwind-Farbvariablen – 2026-12-03
 - Dialoge auf schmalen Bildschirmen – 2026-12-03
+- Overlays der Dialoge beginnen nicht mehr 24 px zu tief – 2026-12-03
 
 ## November 2026
 
