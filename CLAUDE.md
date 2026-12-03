@@ -7195,6 +7195,19 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   übrige Block alter Hilfsklassen** (`.flex`, `.hidden`, `.p-4`, `.w-full`,
   `.text-sm` …) steht noch und überschreibt ebenso, z. B. Varianten wie
   `md:p-6`; keine weiteren Tailwind-Namen dort ergänzen.
+  **Dasselbe gilt für CSS-Variablen** (seit 2026-12-03). `tailwind.config.js`
+  liest die Themenfarben als `hsl(var(--primary))`, `index.css` setzt dafür
+  HSL-Tripel. `App.css` setzte `--primary`, `--secondary` und `--accent` als
+  Hex-Wert und gewann; `hsl(#86154B)` ist ungültig, also war jede Klasse wie
+  `bg-primary`, `bg-secondary`, `focus:bg-accent` durchsichtig (Kürzel-Kreis
+  in Kopf und Seitenleiste, gesetzte Schalter und Checkboxen ohne eigenes
+  `bg-[#86154B]`, Hervorhebung in Select und Dropdown). Die eigenen Farben von
+  `App.css` heißen jetzt `--brand`, `--brand-dark`, `--brand-light`; die
+  Markenfarbe für Tailwind steht als `--primary` in `index.css`
+  (`331.3 72.9% 30.4%` = `#86154B`). **Keine Variable aus `index.css` in
+  `App.css` setzen** und an diesen Farben kein `bg-opacity-*`, sondern
+  `bg-primary/10` – `hsl(var(…))` kennt `--tw-bg-opacity` nicht.
+  `src/farbvariablen.test.js` prüft beides.
 - **Kein leerer `catch` im Frontend** (seit 2026-09-25, AUDIT.md #138). Wer eine
   Liste lädt, meldet den Fehler mit `.catch(ladefehler(toast, 'Lieferanten'))`
   (`utils/ladefehler.js`). Ein bewusster Rückfall schreibt seinen Grund als
@@ -7682,6 +7695,8 @@ Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
   Mitarbeiter* · Datenbank* · Produkt-Templates* (*= admin-only)
 
 **Markenfarbe:** `#86154B` (Bordeaux/Violett) — für aktive Nav-Zustände und Akzente.
+In Tailwind `primary` (`bg-primary`, `text-primary`, `bg-primary/10`), in
+`App.css` `var(--brand)` (§7, „`App.css` steht hinter Tailwind“).
 
 **Vokabular UI ↔ Code** (Stand 2026-08-15). Die UI-Begriffe sind bewusst andere als
 die Bezeichner im Code; beim Ändern von Anzeigetexten nie den technischen Wert
